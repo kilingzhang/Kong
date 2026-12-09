@@ -53,16 +53,17 @@ func (s *Server) currentNodeCardLocked() kongproto.NodeCard {
 
 func (s *Server) nodeCardLocked(capVal kongproto.NodeCapabilities) kongproto.NodeCard {
 
-	irohRelay := strings.TrimSpace(s.network.IrohRelayURL)
-	if irohRelay == "" {
-		irohRelay, _ = meshconn.IrohRelayDialConfig(
-			s.settings.IrohRelays, s.settings.IrohRelayURL, s.settings.IrohFixedRelayURL, s.settings.IrohDisableDefaultRelays)
+	// The relays the endpoint holds, its home relay first; before it has reported
+	// them, the owner's relays it is configured to hold.
+	relays := kongproto.IrohRelayURLs(s.network.IrohRelays)
+	if len(relays) == 0 {
+		relays = meshconn.OwnerRelayURLs(s.settings.IrohRelays, s.settings.IrohRelayURL)
 	}
 	var p2pInfo kongproto.P2PChannelInfo
 	if key := strings.ToLower(strings.TrimSpace(s.network.IrohEndpointID)); key != "" {
 		p2pInfo = kongproto.P2PChannelInfo{
 			EndpointID:  key,
-			RelayURL:    irohRelay,
+			RelayURLs:   relays,
 			DirectAddrs: kongproto.FilterPublishableIrohDirectAddrs(s.network.IrohDirectAddrs),
 		}
 	}

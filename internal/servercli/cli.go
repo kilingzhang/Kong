@@ -604,9 +604,15 @@ func p2pServerCommand(target cliTarget, args []string) int {
 
 	fmt.Printf("Iroh P2P Diagnostics\n")
 	fmt.Printf("  endpoint_id:      %s\n", res.IrohEndpointID)
-	fmt.Printf("  home_relay:       %s (connected=%t)\n", res.IrohRelayURL, res.RelayConnected)
-	if res.RelayError != "" {
-		fmt.Printf("  relay_error:      %s\n", res.RelayError)
+	for i, r := range res.Relays {
+		label := "relay:           "
+		if i == 0 {
+			label = "nearest_relay:   "
+		}
+		fmt.Printf("  %s %s (connected=%t, %d ms)\n", label, r.URL, r.Connected, r.LatencyMs)
+		if r.Error != "" {
+			fmt.Printf("    error:          %s\n", r.Error)
+		}
 	}
 	if res.ActiveProxyURL != "" {
 		fmt.Printf("  relay_proxy:      %s\n", res.ActiveProxyURL)

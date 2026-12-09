@@ -245,10 +245,9 @@ func (a *Controller) agentGitBranchForServer(serverID, rootPath string) (string,
 			var fetchErr error
 			if remoteFS || a.gwMgr.HasControlBackendFor(sid) {
 				if a.gwMgr.HasControlBackendFor(sid) {
-					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+					ctx := context.Background()
 					var info kongrpc.FSGitInfoOutput
 					err := a.gwMgr.CallServerNode(ctx, sid, "fs.git_info", kongrpc.FSGitInfoInput{Path: target, BranchOnly: true}, &info)
-					cancel()
 					if err == nil {
 						branch = info.Branch
 						isRepo = info.IsRepo

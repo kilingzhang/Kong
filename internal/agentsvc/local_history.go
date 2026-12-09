@@ -151,7 +151,7 @@ func (s *Service) buildCompletedProviderTurnSnapshot(
 	var completedTurn *agentproto.HydrateTurn
 	for i := range liveTurns {
 		if turnID == "" || liveTurns[i].TurnID == turnID {
-			cp := cloneTurnForBudget(liveTurns[i])
+			cp := cloneHydrateTurn(liveTurns[i])
 			completedTurn = &cp
 			break
 		}
@@ -415,7 +415,7 @@ func (s *Service) commitLocalHistoryTurn(ns, sessionID string, turn agentproto.H
 }
 
 func upsertPersistedTurn(turns []agentproto.HydrateTurn, completed agentproto.HydrateTurn) []agentproto.HydrateTurn {
-	cp := cloneTurnForBudget(completed)
+	cp := cloneHydrateTurn(completed)
 	for i, t := range turns {
 		if t.TurnID == cp.TurnID {
 			turns[i] = cp
@@ -527,7 +527,7 @@ func (s *Service) hydrateLocalSession(ctx context.Context, sess agentproto.Sessi
 		LastSeq:         snapSeq,
 	}
 	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
-	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
+	pageHydrateResult(&res)
 	return res, nil
 }
 
@@ -545,16 +545,13 @@ func (s *Service) loadLocalPersistedTurns(sess agentproto.Session) (turns []agen
 	return snap.Turns, snap.ThreadID, true
 }
 
-func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID string, budget int) (agentproto.OlderTurnsResult, bool) {
+func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID string) (agentproto.OlderTurnsResult, bool) {
 	allTurns, effThreadID, handled := s.loadLocalPersistedTurns(sess)
 	if !handled {
 		return agentproto.OlderTurnsResult{}, false
 	}
 	if strings.TrimSpace(beforeTurnID) == "" {
 		return agentproto.OlderTurnsResult{}, true
-	}
-	if budget <= 0 {
-		budget = olderTurnsBudgetBytes
 	}
 	if liveTurns, _ := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), allTurns); len(liveTurns) > len(allTurns) {
 		allTurns = liveTurns
@@ -574,7 +571,7 @@ func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID stri
 	start := max(0, len(olderAll)-olderTurnsTargetTurns)
 	slice := make([]agentproto.HydrateTurn, len(olderAll[start:]))
 	for i, t := range olderAll[start:] {
-		slice[i] = cloneTurnForBudget(t)
+		slice[i] = cloneHydrateTurn(t)
 	}
 	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
 		if hk, ok := drv.(DriverHistoryHook); ok {
@@ -583,11 +580,9 @@ func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID stri
 	}
 	stripConversationContextFromTurns(slice, sess)
 	CompactHistoricalTurnTraces(slice)
-	res := agentproto.HydrateResult{Turns: slice}
-	trimHydrateResultToBudget(&res, budget)
 	return agentproto.OlderTurnsResult{
-		Turns:   res.Turns,
-		HasMore: len(res.Turns) < len(olderAll),
+		Turns:   slice,
+		HasMore: start > 0,
 	}, true
 }
 

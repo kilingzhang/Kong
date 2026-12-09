@@ -310,7 +310,7 @@ func (h *peerHub) Reconcile() {
 			p.record.AuthFailed != rec.AuthFailed
 		if credChanged || cardChanged || p.record.Label != rec.Label ||
 			!slices.Equal(p.record.Endpoints, rec.Endpoints) ||
-			p.record.IrohRelayURL != rec.IrohRelayURL ||
+			!slices.Equal(p.record.IrohRelayURLs, rec.IrohRelayURLs) ||
 			!slices.Equal(p.record.IrohDirectAddrs, rec.IrohDirectAddrs) ||
 			cardHeartbeatAtMs(rec.Card) > cardHeartbeatAtMs(p.record.Card) {
 			p.record = rec
@@ -709,11 +709,9 @@ func (h *peerHub) syncMeshProfileWithPeer(ctx context.Context, peerID string, cl
 	if h == nil || h.server == nil || cli == nil {
 		return
 	}
-	syncCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
 	localProf := h.server.MeshProfileSnapshot()
 	var out kongrpc.MeshProfileSyncOutput
-	if err := cli.Call(syncCtx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
+	if err := cli.Call(ctx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
 		Profile:      localProf,
 		Forwarded:    true,
 		SenderHostID: h.server.hostID,
@@ -774,8 +772,7 @@ func (h *peerHub) BroadcastMeshProfileExcept(profile kongproto.MeshProfile, excl
 
 	for _, tgt := range targets {
 		go func(target syncTarget) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var out kongrpc.MeshProfileSyncOutput
 			if err := target.cli.Call(ctx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
 				Profile:      profile,

@@ -401,8 +401,7 @@ func (r *Controller) remoteDesktopToggleVirtualDisplay() {
 	st.busy = true
 	r.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Display kongproto.RemoteHostDisplay `json:"display"`
 		}
@@ -448,8 +447,7 @@ func (r *Controller) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w,
 		client := cur.client
 		oldID := cur.avDisplay.virtualDisplayID
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var out struct {
 				Display kongproto.RemoteHostDisplay `json:"display"`
 			}
@@ -489,8 +487,7 @@ func (r *Controller) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w,
 }
 
 func (r *Controller) remoteDesktopFetchDisplayModes(gen uint64, client *kongrpc.Client, displayID uint32) {
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	var out struct {
 		Modes []kongproto.RemoteHostDisplayMode `json:"modes"`
 	}
@@ -513,8 +510,7 @@ func (r *Controller) remoteDesktopSetDisplayMode(displayID uint32, w, h int, hid
 	client := st.client
 	gen := st.gen
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		if err := client.Call(ctx, "remotehost.display.set_mode", map[string]any{
 			"display_id": displayID, "width": w, "height": h, "hidpi": hidpi,
 		}, nil); err == nil {
@@ -532,8 +528,7 @@ func (r *Controller) remoteDesktopRestoreDisplayModes() {
 	gen := st.gen
 	displayID := st.target.DisplayID
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		if err := client.Call(ctx, "remotehost.display.restore_modes", map[string]any{}, nil); err == nil && displayID != 0 {
 			r.remoteDesktopFetchDisplayModes(gen, client, displayID)
 		}

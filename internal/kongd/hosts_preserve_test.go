@@ -231,7 +231,7 @@ func TestReconcileICloudPeersPreservesUserSettings(t *testing.T) {
 		Channels: kongproto.NodeChannelManifest{
 			P2P: kongproto.P2PChannelInfo{
 				EndpointID:  macKey,
-				RelayURL:    "https://relay-old.example:7842/",
+				RelayURLs:   []string{"https://relay-old.example:7842/"},
 				DirectAddrs: []string{"10.0.0.42:7843"},
 			},
 		},
@@ -289,8 +289,8 @@ func TestReconcileICloudPeersPreservesUserSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("user edit put failed: %v", err)
 	}
-	if edited.Card == nil || edited.Card.Label != "Mac-mini" || edited.IrohRelayURL != "https://relay-old.example:7842/" {
-		t.Fatalf("hs.put dropped Card or IrohRelayURL: card=%+v relay=%q", edited.Card, edited.IrohRelayURL)
+	if edited.Card == nil || edited.Card.Label != "Mac-mini" || !slices.Equal(edited.IrohRelayURLs, []string{"https://relay-old.example:7842/"}) {
+		t.Fatalf("hs.put dropped Card or IrohRelayURLs: card=%+v relays=%q", edited.Card, edited.IrohRelayURLs)
 	}
 
 	// Re-running reconcile with unchanged cards must report changed=false and keep every edit.

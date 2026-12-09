@@ -1255,7 +1255,7 @@ func TestMultiEngineLoadOlderTurnsAndLocalFirstSingleTurnLookup(t *testing.T) {
 	}
 
 	// 2. LoadOlderTurns across multi-engine switch boundary pages from Codex turn back into Antigravity + Claude turns.
-	older, err := svc.LoadOlderTurns(context.Background(), sess.ID, "turn-3-codex", 0)
+	older, err := svc.LoadOlderTurns(context.Background(), sess.ID, "turn-3-codex")
 	if err != nil {
 		t.Fatalf("LoadOlderTurns(turn-3-codex): %v", err)
 	}

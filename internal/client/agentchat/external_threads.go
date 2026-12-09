@@ -45,8 +45,7 @@ func ListExternalThreads(h ExternalThreadsHost, driver, projectID string, done f
 	h.EnsureServerReadyForAction(sid)
 	gen := h.ServerGenFor(sid)
 	h.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), externalSyncTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Threads []agentproto.ExternalThreadCandidate `json:"threads"`
 		}
@@ -97,8 +96,7 @@ func SyncExternalThreads(h ExternalThreadsHost, driver, projectID string, thread
 	h.EnsureServerReadyForAction(sid)
 	gen := h.ServerGenFor(sid)
 	h.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), externalSyncTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Imported int                       `json:"imported"`
 			Index    *agentproto.IndexSnapshot `json:"index,omitempty"`

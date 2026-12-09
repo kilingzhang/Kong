@@ -14,8 +14,6 @@ const (
 	// phoneJournalSize is how many link events and request records the
 	// phone keeps of each.
 	phoneJournalSize = 1000
-	// journalUploadTimeout bounds one upload.
-	journalUploadTimeout = 15 * time.Second
 )
 
 var (
@@ -52,17 +50,6 @@ func (g *Manager) recordPhoneRequest(device string, rec kongrpc.RequestRecord) {
 
 const journalUploadMethod = "mesh.journal.upload"
 
-// journalFlood journals a flood_detected alarm of the phone's requests to
-// device.
-func (g *Manager) journalFlood(device string, rec kongrpc.FloodRecord) {
-	if rec.Node != "" {
-		device = rec.Node
-	}
-	g.phoneJournal().AddLink(kongproto.LinkJournalEntry{
-		AtMs: rec.At.UnixMilli(), Device: device, Event: "flood_detected", Reason: rec.Reason, Method: rec.Method,
-	})
-}
-
 // uploadJournal keeps the computer's copy of the phone's journal current
 // while the session lasts: once at the start, then after new entries
 // settle. Each upload carries the whole journal and replaces the previous
@@ -80,15 +67,13 @@ func (g *Manager) uploadJournal(ctx context.Context, cli *kongrpc.Client, labelO
 		}
 		links, requests := j.Snapshot()
 		self, _ := meshconn.ClientLinkStatus()
-		upCtx, cancel := context.WithTimeout(ctx, journalUploadTimeout)
-		_ = cli.Call(upCtx, journalUploadMethod, kongproto.MeshJournalUploadInput{Journal: kongproto.MeshJournal{
+		_ = cli.Call(ctx, journalUploadMethod, kongproto.MeshJournalUploadInput{Journal: kongproto.MeshJournal{
 			Device:   self.EndpointID,
 			Label:    label,
 			Kind:     kongproto.DeviceKindPhone,
 			Links:    links,
 			Requests: requests,
 		}}, nil)
-		cancel()
 		last = time.Now()
 		select {
 		case <-ctx.Done():

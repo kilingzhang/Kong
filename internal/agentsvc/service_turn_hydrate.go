@@ -4,7 +4,6 @@ package agentsvc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"hash/fnv"
 	"kong/internal/agentproto"
@@ -138,7 +137,7 @@ func cloneHydrateResult(src agentproto.HydrateResult) agentproto.HydrateResult {
 	if len(src.Turns) > 0 {
 		cp.Turns = make([]agentproto.HydrateTurn, len(src.Turns))
 		for i, t := range src.Turns {
-			cp.Turns[i] = cloneTurnForBudget(t)
+			cp.Turns[i] = cloneHydrateTurn(t)
 		}
 	}
 	if len(src.PendingRequests) > 0 {
@@ -194,8 +193,6 @@ func knownTurnsFlightKey(sessionID string, known []agentproto.KnownTurnFingerpri
 		_, _ = h.Write([]byte(k.Status))
 		_, _ = h.Write([]byte{0})
 		b := strconv.AppendInt(buf[:0], int64(k.ItemCount), 10)
-		b = append(b, ',')
-		b = strconv.AppendInt(b, int64(k.OmittedItems), 10)
 		if k.OverlayVersion != nil {
 			b = append(b, ',')
 			b = strconv.AppendInt(b, *k.OverlayVersion, 10)
@@ -370,35 +367,17 @@ func (s *Service) HydrateSessionWithKnownTurnsAndOverlays(
 }
 
 // hydrateWithoutProviderHistory keeps the authoritative Turns field empty for
-// older clients. The additive field carries recent durable cards within the
-// normal attach budget and does not create provider paging cursors.
+// older clients. The additive field carries the session's durable cards and
+// does not create provider paging cursors.
 func (s *Service) hydrateWithoutProviderHistory(res agentproto.HydrateResult) agentproto.HydrateResult {
 	res.SupplementalItems = []agentproto.SupplementalHistoryItem{}
-	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
-	records := s.loadPersistedSchedulerEvents(res.Session.ID)
-	if len(records) == 0 {
-		return res
-	}
-	baseSize, _ := fullHydrateResultSize(&res)
-	remaining := hydrateBudgetBytes - baseSize
-	for i := len(records) - 1; i >= 0; i-- {
-		rec := records[i]
+	pageHydrateResult(&res)
+	for _, rec := range s.loadPersistedSchedulerEvents(res.Session.ID) {
 		if rec.Item == nil || rec.Meta.Module != "resource_protection" {
 			continue
 		}
-		entry := agentproto.SupplementalHistoryItem{TurnID: rec.TurnID, Item: *rec.Item}
-		data, err := json.Marshal(entry)
-		if err != nil || len(data) > hydrateBudgetBytes-baseSize {
-			continue
-		}
-		if len(data)+1 > remaining {
-			break
-		}
-		remaining -= len(data) + 1
-		entry.Item = cloneTurnItem(entry.Item)
-		res.SupplementalItems = append(res.SupplementalItems, entry)
+		res.SupplementalItems = append(res.SupplementalItems, agentproto.SupplementalHistoryItem{TurnID: rec.TurnID, Item: cloneTurnItem(*rec.Item)})
 	}
-	slices.Reverse(res.SupplementalItems)
 	return res
 }
 

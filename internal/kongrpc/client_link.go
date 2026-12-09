@@ -169,10 +169,11 @@ func (c *Client) IrohPathInfo() (irohp2p.ConnInfo, bool) {
 // ClientLinkStats reports transport path, latency, and cumulative wire counters
 // for an active Client connection.
 type ClientLinkStats struct {
-	Transport     string
-	PathKind      string
+	Transport string
+	PathKind  string
+	// SelectedAddr is the road in use: a socket address, a tailnet
+	// address, or a relay URL.
 	SelectedAddr  string
-	RelayURL      string
 	RTTMs         int
 	TxBytes       uint64
 	RxBytes       uint64
@@ -197,7 +198,6 @@ func (c *Client) LinkStats() ClientLinkStats {
 		if st, ok := meshconn.LinkConnStats(l); ok {
 			out.PathKind = strings.TrimSpace(st.PathKind)
 			out.SelectedAddr = strings.TrimSpace(st.SelectedAddr)
-			out.RelayURL = strings.TrimSpace(st.RelayURL)
 			if st.RTTMs > 0 {
 				out.RTTMs = int(st.RTTMs)
 			}
@@ -207,7 +207,6 @@ func (c *Client) LinkStats() ClientLinkStats {
 		} else if info, ok := meshconn.LinkPath(l); ok {
 			out.PathKind = strings.TrimSpace(info.PathKind)
 			out.SelectedAddr = strings.TrimSpace(info.SelectedAddr)
-			out.RelayURL = strings.TrimSpace(info.RelayURL)
 			if info.RTTMs > 0 {
 				out.RTTMs = int(info.RTTMs)
 			}

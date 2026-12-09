@@ -569,8 +569,7 @@ func (r *Controller) remoteDesktopRefreshPrivacyStatus() {
 	}
 	gen := st.gen
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var res kongproto.RemoteHostPrivacyState
 		if err := client.Call(ctx, "remotehost.privacy.status", map[string]any{}, &res); err != nil {
 			return
@@ -600,8 +599,7 @@ func (r *Controller) callPrivacyRPC(method string, payload map[string]any) {
 	ps.mu.Unlock()
 	r.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var res kongproto.RemoteHostPrivacyState
 		err := client.Call(ctx, method, payload, &res)
 		r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {

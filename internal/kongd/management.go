@@ -106,11 +106,6 @@ func validateServerSettings(v kongproto.ServerSettings) error {
 			return errors.New("iroh_relay_url must contain valid https:// or http:// URLs")
 		}
 	}
-	if v.IrohFixedRelayURL != "" {
-		if _, err := meshconn.ValidateIrohRelayURL(v.IrohFixedRelayURL); err != nil {
-			return errors.New("iroh_fixed_relay_url must be a valid https:// or http:// URL")
-		}
-	}
 	return nil
 }
 
@@ -219,7 +214,6 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	v.TailscaleMode = strings.TrimSpace(v.TailscaleMode)
 	v.APNSRelayURL = strings.TrimSpace(v.APNSRelayURL)
 	v.APNSRelayToken = strings.TrimSpace(v.APNSRelayToken)
-	v.IrohFixedRelayURL = strings.TrimSpace(v.IrohFixedRelayURL)
 	v.AdvertiseTags = strings.Join(splitAdvertiseTags(v.AdvertiseTags), ",")
 	authKey := strings.TrimSpace(v.AuthKey)
 	v.AuthKey = "" // never persist one-time auth_key to disk or status
@@ -444,8 +438,8 @@ func (s *Server) reconcileLinksAndAddresses() {
 		return
 	}
 	s.mu.Lock()
-	relayCSV, disableDefaultRelays := meshconn.IrohRelayDialConfig(
-		s.settings.IrohRelays, s.settings.IrohRelayURL, s.settings.IrohFixedRelayURL, s.settings.IrohDisableDefaultRelays)
+	relayCSV := meshconn.EffectiveIrohRelayDialCSV(s.settings.IrohRelays, s.settings.IrohRelayURL)
+	disableDefaultRelays := s.settings.IrohDisableDefaultRelays
 	disableDiscovery := s.settings.IrohDisablePublicDiscovery
 	hostID := s.hostID
 	hostLabel := s.currentHostLabelLocked()

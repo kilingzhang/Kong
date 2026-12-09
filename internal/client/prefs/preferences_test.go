@@ -68,7 +68,6 @@ func TestDifferFromDefaultsIgnoresNonSettingsState(t *testing.T) {
 		"s1": "p1",
 	}
 	p.Developer.LastReportedCrashKey = "crash-1"
-	p.Network.IrohFixedRelayURL = "https://relay.example/"
 	if DifferFromDefaults(p) {
 		t.Fatal("non-settings metadata should be ignored by DifferFromDefaults")
 	}

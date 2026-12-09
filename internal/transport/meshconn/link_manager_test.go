@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +57,23 @@ func (d *testDevice) eventsOf(kind string) []LinkEvent {
 		}
 	}
 	return out
+}
+
+// waitMove waits for the first path_changed event after since that took the
+// link to one of paths, and returns it.
+func waitMove(t *testing.T, d *testDevice, since time.Time, timeout time.Duration, paths ...string) LinkEvent {
+	t.Helper()
+	for end := time.Now().Add(timeout); ; {
+		for _, ev := range d.eventsOf("path_changed") {
+			if ev.At.After(since) && slices.Contains(paths, ev.Path) {
+				return ev
+			}
+		}
+		if time.Now().After(end) {
+			t.Fatalf("no move to %v after %v: %+v", paths, since, d.eventsOf("path_changed"))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func setFaults(t *testing.T, rules ...irohp2p.FaultRule) {
@@ -264,6 +282,31 @@ func waitPath(t *testing.T, l Link, kind string, within time.Duration) time.Dura
 	return 0
 }
 
+// waitAlivePath waits until the link's connection has a live path of kind,
+// selected or not.
+func waitAlivePath(t *testing.T, l Link, kind string, within time.Duration) time.Duration {
+	t.Helper()
+	start := time.Now()
+	for time.Since(start) < within {
+		pl := l.(*peerLink)
+		pl.mu.Lock()
+		c := pl.conn
+		pl.mu.Unlock()
+		if c != nil {
+			if info, err := c.conn.Info(); err == nil {
+				for _, p := range info.Paths {
+					if p.Kind == kind && p.Alive {
+						return time.Since(start)
+					}
+				}
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("no live %s path after %v; paths: %s", kind, within, describePaths(l))
+	return 0
+}
+
 func describePaths(l Link) string {
 	pl, ok := l.(*peerLink)
 	if !ok {
@@ -391,6 +434,42 @@ func TestLinkTailnetOnlyNetwork(t *testing.T) {
 	echo(t, la, "over the tailnet")
 }
 
+func TestLinkTailnetPathThroughOneWayACL(t *testing.T) {
+	// Each side's Tailscale node refuses flows it did not open, as a node
+	// does with a sender its ACL refuses (tag:dev may reach tag:remote,
+	// tag:remote may not reach tag:dev). Only a dials, so a alone opens the
+	// tailnet path, and b's node refuses it until b, which accepted the
+	// link, knocks on a's tailnet address and so opens the flow itself.
+	a, b := newTestDevice(t), newTestDevice(t)
+	refusesOthers := func(addr string) irohp2p.FaultRule {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			t.Fatalf("tailnet address %q: %v", addr, err)
+		}
+		p, _ := strconv.Atoi(port)
+		return irohp2p.FaultRule{Road: "tailnet", IP: host, Port: p, RepliesOnly: true}
+	}
+	setFaults(t, refusesOthers(a.tailnet), refusesOthers(b.tailnet))
+	t.Cleanup(func() { setFaults(t) })
+	a.mgr.SetDevices([]Device{b.device(true, true)})
+	la := a.mgr.Link(b.info.EndpointID)
+	waitUp(t, la, 15*time.Second)
+	// b learns a's roads only now, with the link up, so b never dials.
+	b.mgr.SetDevices([]Device{a.device(true, true)})
+	// A knock goes out at most 5 s after b learns a's tailnet address, and
+	// a tries the road again every 5 s.
+	took := waitAlivePath(t, la, "tailnet", 15*time.Second)
+	t.Logf("the tailnet path opened %v after b registered a", took)
+	if c := la.(*peerLink).conn; c == nil || c.initiator != normalizeKey(a.info.EndpointID) {
+		t.Fatalf("the link is not a's dial, so b's own dial may have opened the flow")
+	}
+	if dials := len(b.eventsOf("connecting")); dials > 0 {
+		t.Fatalf("b dialed a %d times; only a may dial in this test", dials)
+	}
+	echo(t, la, "a to b over the tailnet")
+	echo(t, b.mgr.Link(a.info.EndpointID), "b to a over the tailnet")
+}
+
 func TestLinkPathDeathMovesWithoutDrop(t *testing.T) {
 	// Direct is the faster road; the tailnet is slower but alive.
 	setFaults(t, irohp2p.FaultRule{Road: "tailnet", DelayMs: 15})
@@ -403,6 +482,7 @@ func TestLinkPathDeathMovesWithoutDrop(t *testing.T) {
 	waitPath(t, la, "direct", 25*time.Second)
 	downsBefore := len(a.eventsOf("down"))
 
+	died := time.Now()
 	setFaults(t, irohp2p.FaultRule{Road: "direct", Blocked: true}, irohp2p.FaultRule{Road: "tailnet", DelayMs: 15})
 	took := waitPath(t, la, "tailnet", 6*time.Second)
 	t.Logf("traffic moved to the tailnet %v after the direct road died", took)
@@ -410,6 +490,11 @@ func TestLinkPathDeathMovesWithoutDrop(t *testing.T) {
 		t.Fatalf("the link dropped while its path moved: state %v, downs %v", la.State(), a.eventsOf("down"))
 	}
 	echo(t, la, "still here")
+	// The journal says the road died, and names it.
+	ev := waitMove(t, a, died, 3*time.Second, "tailnet")
+	if ev.Reason != "dead" || ev.Move == nil || ev.Move.HoldMs != 0 || (ev.Move.From.Path != "direct" && ev.Move.From.Path != "lan") || ev.Move.To.Path != "tailnet" {
+		t.Fatalf("move off the dead road journaled as %q %+v", ev.Reason, ev.Move)
+	}
 }
 
 func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
@@ -454,15 +539,27 @@ func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
 	waitOnLAN(t, a, la, 30*time.Second)
 
 	// The direct road starts losing 13% of its packets.
+	lossy := time.Now()
 	setFaults(t, slices.Concat(oneLAN, []irohp2p.FaultRule{{Road: "direct", DelayMs: 25, LossPermille: 130}, {Road: "tailnet", DelayMs: 40}})...)
 	took := waitPath(t, la, "tailnet", 20*time.Second)
 	t.Logf("moved off the lossy direct road after %v", took)
+	// The journal says the tailnet was cheaper for the whole hold, and what
+	// both roads measured: the road left losing, the road taken clean.
+	ev := waitMove(t, a, lossy, 3*time.Second, "tailnet")
+	t.Logf("journaled %q %+v", ev.Reason, ev.Move)
+	if ev.Reason != "cheaper" || ev.Move == nil || ev.Move.HoldMs < 10_000 || ev.Move.From.LossPermille < 30 || ev.Move.To.Path != "tailnet" || ev.Move.To.RTTMs <= 0 {
+		t.Fatalf("move off the lossy road journaled as %q %+v", ev.Reason, ev.Move)
+	}
 
+	recovered := time.Now()
 	setFaults(t, clean...)
 	back := waitPath(t, la, "direct", 90*time.Second)
 	t.Logf("returned to the direct road %v after it recovered", back)
 	if la.State() != LinkUp {
 		t.Fatalf("link state %v", la.State())
+	}
+	if ev := waitMove(t, a, recovered, 3*time.Second, "lan", "direct"); ev.Reason != "cheaper" && ev.Reason != "lan" {
+		t.Fatalf("return to the direct road journaled as %q %+v", ev.Reason, ev.Move)
 	}
 }
 

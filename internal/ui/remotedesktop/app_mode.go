@@ -241,8 +241,7 @@ func (r *Controller) remoteDesktopSetDefaultZoom(steps int) {
 	}
 	client := st.client
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		_ = client.Call(ctx, "remotehost.window.action", map[string]any{
 			"pid":       0,
 			"window_id": uint32(0),
@@ -323,8 +322,7 @@ func (r *Controller) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 	w, h := r.remoteDesktopAppModeDesiredVirtualSize(st)
 	st.appStage.appVirtualEnsuring = true
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Display kongproto.RemoteHostDisplay `json:"display"`
 		}
@@ -375,8 +373,7 @@ func (r *Controller) remoteDesktopEnsureAppModeVirtualDisplayAsync(gen uint64) {
 			applied <- true
 		})
 		if !<-applied && err == nil && out.Display.ID != 0 && client != nil {
-			dCtx, dCancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer dCancel()
+			dCtx := context.Background()
 			_ = client.Call(dCtx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 		}
 	}()
@@ -556,8 +553,7 @@ func (r *Controller) remoteDesktopFetchAppIconsAsync(gen uint64, client *kongrpc
 	}
 	st.appLib.iconsPhase = rdAppIconsLoading
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var appOut struct {
 			Apps []kongproto.RemoteHostApp `json:"apps"`
 		}
@@ -593,8 +589,7 @@ func (r *Controller) remoteDesktopRefreshAppLibrarySession(st *remoteDesktopStat
 	reorder := !st.appLib.appOrderLocked
 	st.appLib.appsLoading = true
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var winOut struct {
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}

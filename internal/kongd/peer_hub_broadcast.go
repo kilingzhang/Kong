@@ -344,8 +344,6 @@ func (h *peerHub) reattachPeerSubscriptions(ctx context.Context, p *peerEntry, c
 		wg.Add(1)
 		go func(t subTarget) {
 			defer wg.Done()
-			aCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-			defer cancel()
 			params := map[string]any{
 				"session_id": t.sid,
 				"hydrate":    false,
@@ -354,7 +352,7 @@ func (h *peerHub) reattachPeerSubscriptions(ctx context.Context, p *peerEntry, c
 				params["after_seq"] = t.lastSeq
 				params["batch_replay"] = true
 			}
-			_ = cli.CallForwarded(aCtx, "agent.session.attach", params, nil)
+			_ = cli.CallForwarded(ctx, "agent.session.attach", params, nil)
 		}(tgt)
 	}
 	wg.Wait()

@@ -22,8 +22,7 @@ func (u *Controller) adaptMigration(featureID string, autoSend bool) {
 	gen := u.host.ServerGen()
 	u.LastErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Project agentproto.Project        `json:"project"`
 			Session agentproto.Session        `json:"session"`
@@ -166,8 +165,7 @@ func (u *Controller) saveVersion(sourceSlot, name string, forceNew bool) {
 	gen := u.host.ServerGen()
 	u.LastErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Version *kongproto.SavedVersion  `json:"version"`
 			Status  kongproto.StatusSnapshot `json:"status"`
@@ -212,8 +210,7 @@ func (u *Controller) renameVersion(versionID, newName string) {
 	gen := u.host.ServerGen()
 	u.LastErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Version *kongproto.SavedVersion  `json:"version"`
 			Status  kongproto.StatusSnapshot `json:"status"`
@@ -248,8 +245,7 @@ func (u *Controller) deleteVersion(versionID string) {
 	gen := u.host.ServerGen()
 	u.LastErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Status kongproto.StatusSnapshot `json:"status"`
 		}
@@ -289,8 +285,7 @@ func (u *Controller) developFromVersion(versionID string) {
 	u.LastErr = ""
 	u.ApplyErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Session agentproto.Session        `json:"session"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
@@ -351,8 +346,7 @@ func (u *Controller) switchToSavedVersion(v kongproto.SavedVersion) {
 	u.host.InvalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			ReadyForHotswap bool                     `json:"ready_for_hotswap"`
 			Rebuilding      bool                     `json:"rebuilding"`

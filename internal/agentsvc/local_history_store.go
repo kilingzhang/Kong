@@ -9,7 +9,6 @@ import (
 	"kong/internal/kongdb"
 	"strings"
 	"sync"
-	"time"
 )
 
 const (
@@ -45,18 +44,6 @@ type PendingNativeFork struct {
 	InheritedTurns int    `json:"inherited_turns"`
 }
 
-const (
-	itemDetailCacheTTL        = 30 * time.Second
-	itemDetailCacheMaxEntries = 16
-	itemDetailCacheMaxBytes   = 8 << 20
-)
-
-type cachedItemDetail struct {
-	turnID   string
-	encoded  []byte
-	cachedAt time.Time
-}
-
 type localHistoryCacheKey struct {
 	namespace string
 	sessionID string
@@ -66,90 +53,7 @@ type localHistoryStore struct {
 	mu          sync.Mutex
 	cache       map[localHistoryCacheKey]PersistedSessionHistory
 	stamps      map[localHistoryCacheKey]sessionDiskFileStamp
-	detailCache map[itemKey]cachedItemDetail
 	saveGen     uint64
-}
-
-func (c *localHistoryStore) getItemDetail(sessionID, turnID, itemID string, now time.Time) (string, []byte, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.detailCache) == 0 {
-		return "", nil, false
-	}
-	if turnID != "" {
-		k := itemKey{sessionID: sessionID, turnID: turnID, itemID: itemID}
-		entry, ok := c.detailCache[k]
-		if !ok {
-			return "", nil, false
-		}
-		if now.Sub(entry.cachedAt) > itemDetailCacheTTL {
-			delete(c.detailCache, k)
-			return "", nil, false
-		}
-		return entry.turnID, entry.encoded, true
-	}
-	for k, entry := range c.detailCache {
-		if k.sessionID == sessionID && k.itemID == itemID {
-			if now.Sub(entry.cachedAt) > itemDetailCacheTTL {
-				delete(c.detailCache, k)
-				return "", nil, false
-			}
-			return entry.turnID, entry.encoded, true
-		}
-	}
-	return "", nil, false
-}
-
-func (c *localHistoryStore) putItemDetail(sessionID, turnID, itemID string, encoded []byte, now time.Time) {
-	if len(encoded) == 0 || len(encoded) > itemDetailCacheMaxBytes || sessionID == "" || itemID == "" {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.detailCache == nil {
-		c.detailCache = make(map[itemKey]cachedItemDetail, itemDetailCacheMaxEntries)
-	}
-	for k, entry := range c.detailCache {
-		if now.Sub(entry.cachedAt) > itemDetailCacheTTL {
-			delete(c.detailCache, k)
-		}
-	}
-	if len(c.detailCache) >= itemDetailCacheMaxEntries {
-		var (
-			oldestKey itemKey
-			oldestAt  time.Time
-			hasOldest bool
-		)
-		for k, entry := range c.detailCache {
-			if !hasOldest || entry.cachedAt.Before(oldestAt) {
-				oldestKey = k
-				oldestAt = entry.cachedAt
-				hasOldest = true
-			}
-		}
-		if hasOldest {
-			delete(c.detailCache, oldestKey)
-		}
-	}
-	c.detailCache[itemKey{sessionID: sessionID, turnID: turnID, itemID: itemID}] = cachedItemDetail{
-		turnID:   turnID,
-		encoded:  encoded,
-		cachedAt: now,
-	}
-}
-
-func (c *localHistoryStore) deleteItemDetail(sessionID, turnID, itemID string) {
-	c.mu.Lock()
-	delete(c.detailCache, itemKey{sessionID: sessionID, turnID: turnID, itemID: itemID})
-	c.mu.Unlock()
-}
-
-func (c *localHistoryStore) invalidateSessionItemDetailsLocked(sessionID string) {
-	for k := range c.detailCache {
-		if k.sessionID == sessionID {
-			delete(c.detailCache, k)
-		}
-	}
 }
 
 func clonePersistedSessionHistory(in PersistedSessionHistory) PersistedSessionHistory {
@@ -166,7 +70,7 @@ func clonePersistedSessionHistory(in PersistedSessionHistory) PersistedSessionHi
 	if len(in.Turns) > 0 {
 		out.Turns = make([]agentproto.HydrateTurn, len(in.Turns))
 		for i, t := range in.Turns {
-			out.Turns[i] = cloneTurnForBudget(t)
+			out.Turns[i] = cloneHydrateTurn(t)
 		}
 	}
 	return out
@@ -377,7 +281,6 @@ func (s *Service) storeLocalHistory(namespace, sessionID string, doc PersistedSe
 	s.localHist.mu.Lock()
 	defer s.localHist.mu.Unlock()
 	s.localHist.saveGen++
-	s.localHist.invalidateSessionItemDetailsLocked(sessionID)
 	if s.localHist.cache == nil {
 		s.localHist.cache = make(map[localHistoryCacheKey]PersistedSessionHistory)
 	}
@@ -427,7 +330,6 @@ func (s *Service) deleteLocalHistory(namespace, sessionID string) {
 	key := localHistoryCacheKey{namespace: ns, sessionID: sessionID}
 	s.localHist.mu.Lock()
 	s.localHist.saveGen++
-	s.localHist.invalidateSessionItemDetailsLocked(sessionID)
 	delete(s.localHist.cache, key)
 	delete(s.localHist.stamps, key)
 	if s.db != nil {

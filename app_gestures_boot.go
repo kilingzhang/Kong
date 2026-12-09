@@ -447,6 +447,7 @@ func (a *app) releaseSingleInstance() {
 }
 
 func runMain(args []string, baseOpts LaunchOptions) int {
+	kongproto.SetTransportWords(kit.TransportErrorText)
 	opts := parseLaunchOptions(args, baseOpts)
 	if opts.Canary && opts.CanaryUserDataDir == "" {
 		if tmp, err := os.MkdirTemp("", "kong-canary-userdata-*"); err == nil {

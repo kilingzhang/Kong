@@ -445,10 +445,8 @@ func (tp *translatePlugin) invokeBorrow(ctx context.Context, in kongrpc.MeshTran
 	if !ok || cli == nil {
 		return kongrpc.MeshTranslateInvokeOutput{}, errors.New("no mesh peer available for translation")
 	}
-	bCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
 	var out kongrpc.MeshTranslateInvokeOutput
-	if err := cli.Call(bCtx, "mesh.translate.invoke", in, &out); err != nil {
+	if err := cli.Call(ctx, "mesh.translate.invoke", in, &out); err != nil {
 		return kongrpc.MeshTranslateInvokeOutput{}, err
 	}
 	return out, nil

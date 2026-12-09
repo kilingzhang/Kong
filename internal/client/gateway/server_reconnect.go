@@ -258,18 +258,14 @@ func (g *Manager) AcceptServerStatus(st kongproto.ServerStatus) {
 	}
 	if changed {
 		g.host.AdoptServerIrohRelaysIfPrefsEmpty(st.Settings)
-		effCSV, disableDefaults := meshconn.IrohRelayDialConfig(
-			st.Settings.IrohRelays, st.Settings.IrohRelayURL, st.Settings.IrohFixedRelayURL, st.Settings.IrohDisableDefaultRelays)
-		meshconn.SetClientLinkRelays(effCSV, st.Settings.IrohDisablePublicDiscovery, disableDefaults)
+		effCSV := meshconn.EffectiveIrohRelayDialCSV(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
+		meshconn.SetClientLinkRelays(effCSV, st.Settings.IrohDisablePublicDiscovery, st.Settings.IrohDisableDefaultRelays)
 	}
 	g.host.SyncTailscaleStatus(st, g.srv.Ops.Busy)
 	g.ObserveTailscaleNotifications(wasObserved, prevNet, st.Network, st.Settings)
 	if !g.srv.Ops.Busy && !g.srv.PrefsSync.SettingsDirty && !g.srv.PrefsSync.SettingsQueued && changed {
 		g.srv.PrefsSync.Draft = st.Settings
 		g.srv.PrefsSync.DraftReady = true
-		if g.prefs != nil {
-			g.prefs.Network.IrohFixedRelayURL = strings.TrimSpace(st.Settings.IrohFixedRelayURL)
-		}
 	}
 	for _, client := range st.Clients {
 		if client.ID == g.srv.ClientID {

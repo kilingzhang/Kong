@@ -158,10 +158,8 @@ func (s *Server) runRemoteExecOnPeer(ctx context.Context, plan remoteExecPlanner
 	// instead of its own default.
 	in.MaxOutputBytes = resolved.MaxOutputBytes
 	in.TimeoutMs = int(resolved.Timeout / time.Millisecond)
-	peerCtx, cancel := context.WithTimeout(ctx, resolved.Timeout+remoteExecPeerGrace)
-	defer cancel()
 	var out kongproto.RemoteExecOutput
-	if err := cli.Call(peerCtx, remoteExecMethod, in, &out); err != nil {
+	if err := cli.Call(ctx, remoteExecMethod, in, &out); err != nil {
 		return nil, remoteExecPeerError(device.name(), err)
 	}
 	return json.Marshal(out)

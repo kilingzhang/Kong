@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -413,8 +412,7 @@ func (ctrl *Controller) RemoveWorktree(serverID, wtPath, projectRoot string, for
 		srvID = ctrl.host.LocalServerID()
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := ctrl.host.CallAgentRPCWithGeneration(ctx, srvID, "worktree.remove", map[string]any{
 			"worktree_path": wtPath,
 			"project_root":  projectRoot,
@@ -439,8 +437,7 @@ func (ctrl *Controller) CheckoutPR(blockID, serverID, repoRoot, projectID, sessi
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			PRNumber     int    `json:"pr_number"`
 			Branch       string `json:"branch"`
@@ -479,8 +476,7 @@ func (ctrl *Controller) RebindSession(blockID, serverID, sessionID, wtPath, bran
 			srvID = serverID
 		}
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			err := ctrl.host.CallAgentRPCWithGeneration(ctx, srvID, "agent.worktree.rebind", map[string]any{
 				"session_id":    rawSID,
 				"worktree_path": wtPath,

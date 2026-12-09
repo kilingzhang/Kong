@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -513,7 +514,7 @@ func (l *linkService) NetworkChanged() {
 		if next == proxy {
 			return
 		}
-		if live, err := ep.Info(); err == nil && live.RelayConnected {
+		if live, err := ep.Info(); err == nil && live.RelayConnected() {
 			return
 		}
 		l.mu.Lock()
@@ -568,7 +569,7 @@ func (l *linkService) Probe(ctx context.Context, force bool) p2p.ProbeResult {
 		}
 	}
 	info, err := ep.Info()
-	if err == nil && force && !info.RelayConnected && (!disableDefault || cfg.relayCSV != "") {
+	if err == nil && force && !info.RelayConnected() && (!disableDefault || cfg.relayCSV != "") {
 		oCtx, oCancel := context.WithTimeout(ctx, 5*time.Second)
 		if online, oErr := ep.WaitOnline(oCtx); oErr == nil {
 			info = online
@@ -592,16 +593,14 @@ func (l *linkService) Probe(ctx context.Context, force bool) p2p.ProbeResult {
 	hasPublic := len(publicAddrs) > 0
 	res := p2p.ProbeResult{
 		IrohEndpointID:    info.EndpointID,
-		IrohRelayURL:      info.RelayURL,
-		RelayConnected:    info.RelayConnected,
-		RelayError:        strings.TrimSpace(info.RelayError),
+		Relays:            meshconn.RelayStatuses(info),
 		DirectAddrs:       directAddrs,
 		PublicAddrs:       publicAddrs,
 		HasPublicAddr:     hasPublic,
 		FakeIPTUNDetected: fakeIPTUN,
 		ActiveProxyURL:    proxy,
 		HolePunchReady:    hasPublic,
-		Warnings:          meshconn.BuildP2PProbeWarningsInternal(info.RelayConnected, hasPublic, fakeIPTUN, info.RelayURL, relayProbes),
+		Warnings:          meshconn.BuildP2PProbeWarnings(meshconn.RelayStatuses(info), hasPublic, fakeIPTUN, relayProbes),
 		RelayProbes:       relayProbes,
 		ProbedAt:          time.Now().UTC(),
 	}
@@ -633,30 +632,51 @@ func (s *Server) recordLinkEvent(ev meshconn.LinkEvent) {
 	case "up":
 		s.logger.Printf("link %s up: %s %s rtt=%dms (%s, %s Kong %s)", peer, ev.Path, ev.Addr, ev.RTTMs, ev.Reason, ev.PeerKind, ev.PeerBuild)
 	case "path_changed":
-		s.logger.Printf("link %s path_changed: %s %s rtt=%dms loss=%d/1000 (%s)", peer, ev.Path, ev.Addr, ev.RTTMs, ev.LossPermille, ev.Reason)
+		s.logger.Printf("link %s path_changed: %s", peer, describeMove(ev))
 	default:
 		s.logger.Printf("link %s %s: %s", peer, ev.Event, ev.Reason)
 	}
 }
 
+// describeMove prints a path change for the log: the road taken, why, and
+// the road left, each as the selector measured it.
+func describeMove(ev meshconn.LinkEvent) string {
+	road := func(r kongproto.PathRoad) string {
+		return fmt.Sprintf("%s %s rtt=%dms loss=%d/1000", r.Path, r.Addr, r.RTTMs, r.LossPermille)
+	}
+	if ev.Move == nil {
+		return fmt.Sprintf("%s %s rtt=%dms loss=%d/1000", ev.Path, ev.Addr, ev.RTTMs, ev.LossPermille)
+	}
+	out := road(ev.Move.To) + " (" + firstNonEmptyString(ev.Reason, "unexplained")
+	if ev.Move.From.Path != "" {
+		out += ", from " + road(ev.Move.From)
+	}
+	if ev.Move.HoldMs > 0 {
+		out += fmt.Sprintf(", held %s", time.Duration(ev.Move.HoldMs)*time.Millisecond)
+	}
+	return out + ")"
+}
+
 // recordFlood notes a flood_detected alarm of one of this server's clients
 // to device.
 func (s *Server) recordFlood(device string, rec kongrpc.FloodRecord) {
-	node := rec.Node
-	if node == "" {
-		node = device
-	}
-	s.meshJournal().AddLink(kongproto.LinkJournalEntry{
-		AtMs: rec.At.UnixMilli(), Device: node, Event: "flood_detected", Reason: rec.Reason, Method: rec.Method,
-	})
+	e := rec.Entry(device)
+	s.meshJournal().AddLink(e)
 	if s.logger == nil {
 		return
 	}
-	feature := rec.Feature
-	if feature == "" {
-		feature = "forwarded"
+	s.logger.Printf("flood_detected: %s %s from %s (%d refused)", e.Device, rec.Method, firstNonEmptyString(rec.Feature, "forwarded"), rec.Rejected)
+}
+
+// recordPause notes calls of one of this server's links to one method of
+// device being paused after the device left several unanswered.
+func (s *Server) recordPause(device string, rec kongrpc.PauseRecord) {
+	e := rec.Entry(device)
+	s.meshJournal().AddLink(e)
+	if s.logger == nil {
+		return
 	}
-	s.logger.Printf("flood_detected: %s %s from %s (%s, %d refused)", node, rec.Method, feature, rec.Reason, rec.Rejected)
+	s.logger.Printf("paused: %s %s for %s after %s (%s)", e.Device, rec.Method, rec.For, rec.Cause, firstNonEmptyString(rec.Feature, "forwarded"))
 }
 
 // sshPeerLink returns the link to a server reached only by SSH.
@@ -693,6 +713,20 @@ func (s *Server) authorizeLinkRequest(r *http.Request) (kongproto.Principal, err
 	return p, nil
 }
 
+// relaysChanged reports whether the relays held, or their connections,
+// changed; latencies move with every network check and do not count.
+func relaysChanged(a, b []kongproto.IrohRelayStatus) bool {
+	if len(a) != len(b) {
+		return true
+	}
+	for i := range a {
+		if a[i].URL != b[i].URL || a[i].Connected != b[i].Connected || a[i].Error != b[i].Error {
+			return true
+		}
+	}
+	return false
+}
+
 // applyIrohEndpointInfo publishes the endpoint's key and observed addresses
 // in the network status other devices are introduced with.
 func (s *Server) applyIrohEndpointInfo(info irohp2p.EndpointInfo) {
@@ -704,23 +738,17 @@ func (s *Server) applyIrohEndpointInfo(info irohp2p.EndpointInfo) {
 			next.P2PAddresses = []string{ep}
 		}
 	}
-	if info.RelayURL != "" {
-		next.IrohRelayURL = info.RelayURL
-	}
+	next.IrohRelays = meshconn.RelayStatuses(info)
 	raw := kongproto.UniqueTrimmedStrings(info.DirectAddrs)
 	pub, fakeIPTUN := kongproto.ClassifyIrohDirectAddrs(raw)
 	next.IrohDirectAddrs = kongproto.FilterPublishableIrohDirectAddrs(raw)
 	next.IrohHasPublicAddr = len(pub) > 0
 	next.IrohFakeIPTUN = fakeIPTUN
-	next.IrohRelayConnected = info.RelayConnected
-	next.IrohRelayError = strings.TrimSpace(info.RelayError)
 	changed := next.IrohEndpointID != s.network.IrohEndpointID ||
-		next.IrohRelayURL != s.network.IrohRelayURL ||
+		relaysChanged(next.IrohRelays, s.network.IrohRelays) ||
 		strings.Join(next.IrohDirectAddrs, ",") != strings.Join(s.network.IrohDirectAddrs, ",") ||
 		next.IrohHasPublicAddr != s.network.IrohHasPublicAddr ||
 		next.IrohFakeIPTUN != s.network.IrohFakeIPTUN ||
-		next.IrohRelayConnected != s.network.IrohRelayConnected ||
-		next.IrohRelayError != s.network.IrohRelayError ||
 		strings.Join(next.P2PAddresses, ",") != strings.Join(s.network.P2PAddresses, ",")
 	s.network = next
 	if changed {

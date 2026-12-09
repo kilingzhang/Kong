@@ -49,7 +49,7 @@ func pairingTestCard(key, hostID, label string) kongproto.NodeCard {
 		Label:   label,
 		Channels: kongproto.NodeChannelManifest{
 			Tailscale: kongproto.TailscaleChannelInfo{Addrs: []string{"100.64.0.10:7843"}},
-			P2P:       kongproto.P2PChannelInfo{EndpointID: key, RelayURL: "https://relay.example"},
+			P2P:       kongproto.P2PChannelInfo{EndpointID: key, RelayURLs: []string{"https://relay.example"}},
 		},
 	}
 }

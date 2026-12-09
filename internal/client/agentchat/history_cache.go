@@ -27,7 +27,7 @@ func (sv *SessionCore) EstimateDetachedHistoryBytes() int64 {
 		n += renderHistoryItemBytes(item)
 	}
 	n += historyMapSlotBytes * (len(sv.ItemByID) + len(sv.ItemByTurnAndID) + len(sv.TurnStatus) +
-		len(sv.TurnServerItemCount) + len(sv.OlderPull.TurnOmitted) +
+		len(sv.TurnServerItemCount) +
 		len(sv.Disclosures.ToolCompactHeights) + len(sv.Disclosures.UserMsgMeasured) + len(sv.Disclosures.UserMsgOverflow) +
 		len(sv.Disclosures.TurnStartedAtMs) + len(sv.Disclosures.TurnCompletedAtMs) + len(sv.Disclosures.TurnDurationMs))
 	for _, offsets := range sv.Disclosures.ToolSectionOffsets {

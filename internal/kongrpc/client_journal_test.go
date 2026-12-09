@@ -35,9 +35,8 @@ func TestOnRequestRecordsStallsOnly(t *testing.T) {
 		mu.Unlock()
 	}})
 	call := func(node string, budget time.Duration) error {
-		ctx, cancel := context.WithTimeout(context.Background(), budget)
-		defer cancel()
-		return c.CallNode(ctx, node, guardSharedMethod, nil, nil)
+		c.testBudget = map[string]time.Duration{guardSharedMethod: budget}
+		return c.CallNode(context.Background(), node, guardSharedMethod, nil, nil)
 	}
 	if err := call("fast", 5*time.Second); err != nil {
 		t.Fatalf("fast: %v", err)
@@ -52,9 +51,7 @@ func TestOnRequestRecordsStallsOnly(t *testing.T) {
 		t.Fatal("stalled: no error")
 	}
 	// A bulk transfer takes as long as it needs.
-	bulkCtx, bulkCancel := context.WithTimeout(context.Background(), time.Second)
-	defer bulkCancel()
-	if err := c.CallNode(bulkCtx, "slow", "agent.session.wire_trace", nil, nil); err != nil {
+	if err := c.CallNode(context.Background(), "slow", "agent.session.wire_trace", nil, nil); err != nil {
 		t.Fatalf("bulk: %v", err)
 	}
 
@@ -70,6 +67,14 @@ func TestOnRequestRecordsStallsOnly(t *testing.T) {
 	}
 	if stalled.Node != "stalled" || stalled.Outcome != kongproto.ErrCodeDeadlineExceeded || stalled.Took < 250*time.Millisecond {
 		t.Fatalf("stalled request recorded as %+v", stalled)
+	}
+	// Where the time went: the slow reply started late and carried "{}";
+	// the stalled one never started.
+	if tm := slow.Timing; tm.ReplyStart < 500*time.Millisecond || tm.ReplyBytes != 2 || tm.Queued > 100*time.Millisecond {
+		t.Fatalf("slow request timing %+v", tm)
+	}
+	if tm := stalled.Timing; tm.ReplyStart != 0 || tm.ReplyBytes != 0 {
+		t.Fatalf("stalled request timing %+v", tm)
 	}
 	e := stalled.Entry("device-key")
 	if e.Device != "stalled" || e.Lane != "normal" || e.Outcome != kongproto.ErrCodeDeadlineExceeded || e.DeadlineMs <= 0 || e.DeadlineMs > 300 {
@@ -91,6 +96,7 @@ func TestForwardRecordsSlowReplyBody(t *testing.T) {
 	var got []RequestRecord
 	c := newGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(kongproto.HeaderHandlerMs, "42")
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
 		time.Sleep(600 * time.Millisecond)
@@ -102,7 +108,7 @@ func TestForwardRecordsSlowReplyBody(t *testing.T) {
 	}})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	reply, err := c.Forward(ctx, guardSharedMethod, []byte(`{}`), false, "")
+	reply, err := c.Forward(ctx, guardSharedMethod, []byte(`{}`), false, "", false)
 	if err != nil {
 		t.Fatalf("forward: %v", err)
 	}
@@ -120,5 +126,13 @@ func TestForwardRecordsSlowReplyBody(t *testing.T) {
 	defer mu.Unlock()
 	if len(got) != 1 || got[0].Outcome != "ok" || got[0].Took < 500*time.Millisecond {
 		t.Fatalf("slow reply recorded as %+v", got)
+	}
+	// The reply started at once; the handler's own time and the bytes read
+	// are noted, and the handler time is passed on to the forwarder.
+	if tm := got[0].Timing; tm.ReplyStart <= 0 || tm.ReplyStart > 400*time.Millisecond || tm.Handler != 42*time.Millisecond || tm.ReplyBytes != 2 {
+		t.Fatalf("forwarded reply timing %+v", tm)
+	}
+	if reply.Header.Get(kongproto.HeaderHandlerMs) != "42" {
+		t.Fatalf("forwarded reply headers %v lack the handler time", reply.Header)
 	}
 }

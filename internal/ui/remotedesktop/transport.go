@@ -76,15 +76,15 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 	}
 	hostID := strings.TrimSpace(snap.ServerHostID)
 	selectedID := strings.TrimSpace(snap.Store.SelectedGatewayID())
-	var matchedID, matchedHostID, matchedLabel, matchedIrohRelay, matchedToken, matchedSource string
-	var matchedEndpoints, matchedDirectAddrs []string
+	var matchedID, matchedHostID, matchedLabel, matchedToken, matchedSource string
+	var matchedEndpoints, matchedRelays, matchedDirectAddrs []string
 	var matchedCard *kongproto.NodeCard
 	var matchedMode kongproto.RemoteDesktopMode
 	var matchedAppleAddr, matchedAppleUser string
 	found := false
 	setMatched := func(g gateway.BootstrapGateway) {
 		matchedID, matchedHostID, matchedLabel = g.ID, g.HostID, g.Label
-		matchedIrohRelay, matchedToken, matchedSource = g.IrohRelayURL, g.Token, g.Source
+		matchedRelays, matchedToken, matchedSource = g.IrohRelayURLs, g.Token, g.Source
 		matchedEndpoints, matchedDirectAddrs, matchedCard = g.Endpoints, g.IrohDirectAddrs, g.Card
 		matchedMode, matchedAppleAddr, matchedAppleUser = g.RemoteDesktopMode, g.AppleShareAddr, g.AppleShareUser
 		found = true
@@ -129,7 +129,7 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 		HostID:            kit.FirstNonEmptyString(matchedHostID, hostID),
 		Label:             lbl,
 		Endpoints:         eps,
-		IrohRelayURL:      kit.FirstNonEmptyString(matchedIrohRelay, snap.ServerIrohURL),
+		IrohRelayURLs:     firstNonEmptyList(matchedRelays, snap.ServerRelays),
 		IrohDirectAddrs:   slices.Clone(matchedDirectAddrs),
 		Token:             matchedToken,
 		Source:            matchedSource,
@@ -169,7 +169,7 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 		}
 		return wantKey != "" && key != "" && wantKey == key
 	}
-	mergeFields := func(hostID, token, irohRelay string, directAddrs, endpoints []string, card *kongproto.NodeCard) {
+	mergeFields := func(hostID, token string, relays, directAddrs, endpoints []string, card *kongproto.NodeCard) {
 		if strings.TrimSpace(rec.HostID) == "" && strings.TrimSpace(hostID) != "" {
 			rec.HostID = strings.TrimSpace(hostID)
 			wantHostID = rec.HostID
@@ -177,8 +177,8 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 		if strings.TrimSpace(rec.Token) == "" && strings.TrimSpace(token) != "" {
 			rec.Token = strings.TrimSpace(token)
 		}
-		if strings.TrimSpace(rec.IrohRelayURL) == "" && strings.TrimSpace(irohRelay) != "" {
-			rec.IrohRelayURL = strings.TrimSpace(irohRelay)
+		if len(rec.IrohRelayURLs) == 0 && len(relays) > 0 {
+			rec.IrohRelayURLs = slices.Clone(relays)
 		}
 		if len(rec.IrohDirectAddrs) == 0 && len(directAddrs) > 0 {
 			rec.IrohDirectAddrs = slices.Clone(directAddrs)
@@ -207,7 +207,7 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 	}
 	recordKey := func(r kongproto.HostRecord) string { return kongproto.NodeCardFromHostRecord(r).DeviceKey() }
 	gatewayKey := func(g gateway.BootstrapGateway) string {
-		return recordKey(kongproto.HostRecord{HostID: g.HostID, Endpoints: g.Endpoints, IrohRelayURL: g.IrohRelayURL, IrohDirectAddrs: g.IrohDirectAddrs, Card: g.Card})
+		return recordKey(kongproto.HostRecord{HostID: g.HostID, Endpoints: g.Endpoints, IrohRelayURLs: g.IrohRelayURLs, IrohDirectAddrs: g.IrohDirectAddrs, Card: g.Card})
 	}
 
 	snap := r.host.HostEnrichmentSnapshot()
@@ -226,13 +226,13 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 				continue
 			}
 			if matchesIdentity(g.ID, g.HostID, gatewayKey(g)) {
-				mergeFields(g.HostID, g.Token, g.IrohRelayURL, g.IrohDirectAddrs, g.Endpoints, g.Card)
+				mergeFields(g.HostID, g.Token, g.IrohRelayURLs, g.IrohDirectAddrs, g.Endpoints, g.Card)
 				break
 			}
 		}
 		for _, g := range entries {
 			if matchesIdentity(g.ID, g.HostID, gatewayKey(g)) {
-				mergeFields(g.HostID, g.Token, g.IrohRelayURL, g.IrohDirectAddrs, g.Endpoints, g.Card)
+				mergeFields(g.HostID, g.Token, g.IrohRelayURLs, g.IrohDirectAddrs, g.Endpoints, g.Card)
 			}
 		}
 	}
@@ -245,7 +245,7 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 			if cardCopy.HostID != "" || cardCopy.DeviceKey() != "" {
 				cardPtr = &cardCopy
 			}
-			mergeFields(entry.HostID, entry.Token, entry.IrohRelayURL, entry.IrohDirectAddrs, entry.Endpoints, cardPtr)
+			mergeFields(entry.HostID, entry.Token, entry.IrohRelayURLs, entry.IrohDirectAddrs, entry.Endpoints, cardPtr)
 		}
 	}
 
@@ -253,7 +253,7 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 	for _, h := range snap.GatewayHosts {
 		if matchesIdentity(h.ID, h.HostID, recordKey(h)) {
 			mergePrefs(h.RemoteDesktopMode, h.AppleShareAddr, h.AppleShareUser)
-			mergeFields(h.HostID, h.Token, h.IrohRelayURL, h.IrohDirectAddrs, h.Endpoints, h.Card)
+			mergeFields(h.HostID, h.Token, h.IrohRelayURLs, h.IrohDirectAddrs, h.Endpoints, h.Card)
 		}
 	}
 	return rec
@@ -317,4 +317,14 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 		}
 	}
 	return nil, lastErr
+}
+
+// firstNonEmptyList returns a copy of the first list that is not empty.
+func firstNonEmptyList(lists ...[]string) []string {
+	for _, l := range lists {
+		if len(l) > 0 {
+			return slices.Clone(l)
+		}
+	}
+	return nil
 }

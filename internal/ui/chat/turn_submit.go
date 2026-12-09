@@ -396,12 +396,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		wireAtts, wireMedia, stageErr = a.gwMgr.StageRemoteTurnAttachments(stageCtx, plan.sid, plan.atts, plan.cleanMedia)
 		stageCancel()
 	}
-	rpcTimeout := 10 * time.Second
-	if plan.atomicInitialTurn {
-		rpcTimeout = 35 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
-	defer cancel()
+	ctx := context.Background()
 	var out struct {
 		Session       agentproto.Session                `json:"session"`
 		Index         *agentproto.IndexSnapshot         `json:"index,omitempty"`
@@ -817,8 +812,7 @@ func (a *Controller) agentSearchFilesAsync(blockID, projectID, query string) {
 	gen := a.gwMgr.ServerGenFor(sid)
 	dispatch := func() {
 		a.gwMgr.RunAgentRPC(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var out struct {
 				Hits []agentproto.FuzzyFileHit `json:"hits"`
 			}
@@ -897,8 +891,7 @@ func (a *Controller) agentEnsureSkillsLoadedForEngine(projectID, engine string, 
 
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Skills []agentproto.SkillMeta `json:"skills"`
 		}

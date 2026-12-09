@@ -48,6 +48,7 @@ func (l *peerLink) adopt(qc *quicConn) {
 	l.lastErr = ""
 	l.restartUntil = time.Time{}
 	l.path = irohp2p.ConnInfo{}
+	l.road = nextRoad()
 	l.setStateLocked(LinkUp)
 	l.mu.Unlock()
 	switch {

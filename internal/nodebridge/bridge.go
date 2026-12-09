@@ -314,14 +314,12 @@ func (inst *loopbackPortProxy) ensureTicket(ctx context.Context, cli *kongrpc.Cl
 	if cur := inst.ticket.Load(); fresh(cur) {
 		return cur.Ticket, nil
 	}
-	tCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	var out kongrpc.LoopbackTicketOutput
 	targetNode := inst.nodeID
 	if isLocalToGateway(cli, targetNode) {
 		targetNode = ""
 	}
-	if err := cli.CallNode(tCtx, targetNode, "workspace.loopback_ticket", kongrpc.LoopbackTicketInput{Port: inst.port}, &out); err != nil {
+	if err := cli.CallNode(ctx, targetNode, "workspace.loopback_ticket", kongrpc.LoopbackTicketInput{Port: inst.port}, &out); err != nil {
 		return "", err
 	}
 	if out.Ticket == "" {
@@ -408,14 +406,12 @@ func (inst *deviceLoopbackProxy) ensureTicket(ctx context.Context, cli *kongrpc.
 	if cur := inst.ticket.Load(); fresh(cur) {
 		return cur.Ticket, nil
 	}
-	tCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
 	var out kongproto.HubTicketOutput
 	targetNode := inst.nodeID
 	if isLocalToGateway(cli, targetNode) {
 		targetNode = ""
 	}
-	if err := cli.CallNode(tCtx, targetNode, "device.hub_ticket", struct{}{}, &out); err != nil {
+	if err := cli.CallNode(ctx, targetNode, "device.hub_ticket", struct{}{}, &out); err != nil {
 		return "", err
 	}
 	if out.Ticket == "" {

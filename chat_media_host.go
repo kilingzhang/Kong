@@ -146,9 +146,8 @@ func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInpu
 	if m.Path != "" {
 		sid := normalizeServerID(serverID)
 		if a.gwMgr().UsesGatewayFS(sid) && a.gwMgr().HasControlBackendFor(sid) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx := context.Background()
 			data, _, truncated, err := a.gwMgr().ReadNodeFileBytes(ctx, sid, m.Path, kit.FilePreviewMaxImageSize)
-			cancel()
 			if err == nil && !truncated && len(data) > 0 {
 				return data, filepath.Ext(m.Path), nil
 			}

@@ -4,7 +4,6 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
 	"strings"
@@ -171,14 +170,7 @@ func (d *Driver) HydrateSession(
 	res.Warnings = d.svc.WarningsForSession(sessionID)
 	res.ModelReroute = d.svc.ModelRerouteForSession(sessionID)
 	res.PromptSuggestion = d.svc.PromptSuggestionForHydrate(sessionID, res)
-	turnsBeforeTrim := len(res.Turns)
-	agentsvc.TrimHydrateResultToBudget(&res, agentsvc.HydrateBudgetBytes())
-	if d.svc.RestoreViewedImagesFromRollout(rpcCtx, sessionID, fetched.rolloutPath, res.Turns) {
-		agentsvc.TrimHydrateResultToBudget(&res, agentsvc.HydrateBudgetBytes())
-	}
-	if res.IncrementalPrefixTurns > 0 && len(res.Turns) < turnsBeforeTrim {
-		res.IncrementalPrefixTurns = 0
-	}
+	d.svc.RestoreViewedImagesFromRollout(rpcCtx, sessionID, fetched.rolloutPath, res.Turns)
 	if threadID != "" {
 		d.svc.DiagEvent("agent", "thread.hydrate", agentsvc.DiagHydrateFields(sess, res, string(fetched.historyMode), fetched.ephemeral, fetched.rolloutPath, time.Since(started).Milliseconds()))
 	}
@@ -422,10 +414,9 @@ func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appse
 	const (
 		pageLimit   = uint32(50)
 		maxPages    = 20
-		maxTurns    = 50
 		itemWaveMax = 4
 	)
-	fetchBudget := agentsvc.HydrateBudgetBytes() + agentsvc.HydrateBudgetBytes()/4
+	maxTurns := agentsvc.HydrateTurnsPage()
 	desc := protocol.SortDirectionDesc
 	notLoaded := protocol.TurnItemsViewNotLoaded
 	newestFirst := make([]protocol.Turn, 0, pageLimit)
@@ -469,7 +460,7 @@ func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appse
 		return nil, truncated, newestFirst[0].ID, matchedKnown
 	}
 
-	kept, fetchedBytes := 0, 0
+	kept := 0
 	for waveStart := 0; waveStart < loadLimit; waveStart += itemWaveMax {
 		waveEnd := min(waveStart+itemWaveMax, loadLimit)
 		var wg sync.WaitGroup
@@ -489,26 +480,7 @@ func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appse
 			}
 		}
 		wg.Wait()
-		waveConverted := convertTurns(newestFirst[waveStart:waveEnd])
-		agentsvc.StripConversationContextFromTurns(waveConverted, sess)
-		compactFrom := 0
-		if waveStart == 0 && len(waveConverted) > 0 && newestFirst[0].Status == protocol.TurnStatusInProgress {
-			compactFrom = 1
-		}
-		if compactFrom < len(waveConverted) {
-			agentsvc.CompactHistoricalTurnTraces(waveConverted[compactFrom:])
-		}
-		for i := waveStart; i < waveEnd; i++ {
-			if b, err := json.Marshal(&waveConverted[i-waveStart]); err == nil {
-				fetchedBytes += len(b)
-			} else {
-				fetchedBytes += 4096
-			}
-		}
 		kept = waveEnd
-		if fetchedBytes >= fetchBudget {
-			break
-		}
 	}
 	prevTurnID, incrementalPrefix := "", 0
 	if matchedKnown > 0 && kept == loadLimit {

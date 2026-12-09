@@ -322,8 +322,7 @@ func (c *Controller) EnsureStateLoaded(serverID string, force bool) {
 	st.loading = true
 	st.loadErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var snap kongproto.ServiceState
 		err := c.host.CallServerNode(ctx, sid, "device.state", nil, &snap)
 		c.host.PostUIUpdate(func() {
@@ -363,12 +362,7 @@ func (c *Controller) refreshListAsync(serverID string, in kongproto.ListInput) {
 	st.pendingOp = op
 	st.opErr = ""
 	go func() {
-		timeout := 60 * time.Second
-		if in.UpdateTool != "" {
-			timeout = 10 * time.Minute
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 		var snap kongproto.ServiceState
 		err := c.host.CallServerNode(ctx, sid, "device.list", in, &snap)
 		c.host.PostUIUpdate(func() {
@@ -403,8 +397,7 @@ func (c *Controller) configureAsync(serverID, kind string, in kongproto.Configur
 	st.pendingOp = kind
 	st.opErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		defer cancel()
+		ctx := context.Background()
 		var snap kongproto.ServiceState
 		err := c.host.CallServerNode(ctx, sid, "device.configure", in, &snap)
 		c.host.PostUIUpdate(func() {
@@ -443,8 +436,7 @@ func (c *Controller) openForSurfaceAsync(title *string, view *SurfaceViewerState
 	st.opErr = ""
 	c.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-		defer cancel()
+		ctx := context.Background()
 		var sess kongproto.DeviceSession
 		err := c.host.CallServerNode(ctx, sid, "device.open", kongproto.OpenInput{
 			ThreadID: threadID,
@@ -492,8 +484,7 @@ func (c *Controller) closeSessionAsync(serverID, threadID, hostID, deviceID stri
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := c.host.CallServerNode(ctx, sid, "device.close", kongproto.CloseInput{
 			ThreadID: threadID,
 			HostID:   hostID,
@@ -528,8 +519,7 @@ func (c *Controller) RefreshDetailAsync(serverID, hostID, deviceID string, force
 	}
 	st.detailLoading[key] = true
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var det kongproto.DeviceDetail
 		err := c.host.CallServerNode(ctx, sid, "device.detail", kongproto.DetailInput{HostID: hostID, DeviceID: deviceID}, &det)
 		c.host.PostUIUpdate(func() {
@@ -563,8 +553,7 @@ func (c *Controller) runActionAsync(serverID, hostID, deviceID string, in kongpr
 	st.actionErr[key] = ""
 	c.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var det kongproto.DeviceDetail
 		err := c.host.CallServerNode(ctx, sid, "device.action", in, &det)
 		c.host.PostUIUpdate(func() {
@@ -601,8 +590,7 @@ func (c *Controller) saveScreenshotAsync(serverID, hostID, deviceID, deviceName 
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongproto.ScreenshotOutput
 		err := c.host.CallServerNode(ctx, sid, "device.screenshot", kongproto.ScreenshotInput{HostID: hostID, DeviceID: deviceID}, &out)
 		var savedPath string

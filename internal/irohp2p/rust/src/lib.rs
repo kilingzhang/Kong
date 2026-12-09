@@ -25,7 +25,9 @@ use iroh::{
 use mygo::*;
 use noq_proto::congestion::Bbr3Config;
 use noq_proto::MtuDiscoveryConfig;
+use iroh::endpoint::transports::FourTuple;
 use path_select::KongPathSelector;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -49,6 +51,11 @@ const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(9);
 /// The close code that says another connection between the same two devices
 /// takes this one's place.
 const CLOSE_REPLACED: u32 = 1;
+
+/// How often the side that accepted a link knocks on the dialer's tailnet
+/// addresses while the link has no tailnet path (see `tailnet`). The dialer
+/// tries a road with no path again about as often (iroh patch 4).
+const TAILNET_KNOCK_INTERVAL: Duration = Duration::from_secs(5);
 
 static TOKIO_RT: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
@@ -219,11 +226,15 @@ fn peer_endpoint_addr(peer: &PeerAddr) -> Result<EndpointAddr, Error> {
         .parse()
         .map_err(|e| Error::other(format!("invalid iroh endpoint id {id_str:?}: {e}")))?;
     let mut addr = EndpointAddr::new(peer_id);
-    let relay_raw = peer.relay_url.trim();
-    if !relay_raw.is_empty() {
-        let rurl: RelayUrl = relay_raw
+    // Every relay the device holds: the link opens a path through each.
+    for raw in &peer.relays {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let rurl: RelayUrl = raw
             .parse()
-            .map_err(|e| Error::other(format!("invalid peer relay URL {relay_raw:?}: {e}")))?;
+            .map_err(|e| Error::other(format!("invalid peer relay URL {raw:?}: {e}")))?;
         addr = addr.with_relay_url(rurl);
     }
     for raw in &peer.direct_addrs {
@@ -233,36 +244,81 @@ fn peer_endpoint_addr(peer: &PeerAddr) -> Result<EndpointAddr, Error> {
             }
         }
     }
-    for raw in &peer.tailnet_addrs {
-        if let Ok(sa) = raw.trim().parse::<SocketAddr>() {
-            addr = addr.with_addrs([TransportAddr::Custom(tailnet::encode_addr(sa))]);
-        }
+    for sa in peer_tailnet_addrs(peer) {
+        addr = addr.with_addrs([TransportAddr::Custom(tailnet::encode_addr(sa))]);
     }
     Ok(addr)
 }
 
-fn endpoint_info(ep: &IrohEndpoint) -> EndpointInfo {
-    let addr = ep.addr();
-    let mut relay_url = addr
-        .relay_urls()
-        .next()
-        .map(|u| u.to_string())
-        .unwrap_or_default();
-    let statuses = ep.home_relay_status().get();
-    let mut relay_connected = false;
-    let mut relay_error = String::new();
-    for st in &statuses {
-        if st.is_connected() {
-            relay_connected = true;
-            if relay_url.is_empty() {
-                relay_url = st.url().to_string();
+fn peer_tailnet_addrs(peer: &PeerAddr) -> Vec<SocketAddr> {
+    peer.tailnet_addrs
+        .iter()
+        .filter_map(|raw| raw.trim().parse::<SocketAddr>().ok())
+        .collect()
+}
+
+/// Knocks on the dialer's tailnet addresses while an accepted link has no
+/// tailnet path, so a Tailscale ACL that refuses the dialer still lets its
+/// path in as replies. Ends with the connection.
+fn spawn_tailnet_knocker(rt: &Runtime, tailnet: tailnet::Tailnet, conn: &Connection) {
+    let peer = conn.remote_id();
+    let weak = conn.weak_handle();
+    rt.spawn(async move {
+        loop {
+            let Some(conn) = weak.upgrade() else { return };
+            if conn.close_reason().is_some() {
+                return;
             }
-        } else if relay_error.is_empty() {
-            if let Some(err) = st.last_error() {
-                relay_error = format!("{}: {err}", st.url());
+            let has_tailnet_path = conn.paths().iter().any(|p| {
+                matches!(p.remote_addr(), TransportAddr::Custom(c) if tailnet::decode_addr(c).is_some())
+            });
+            drop(conn);
+            if !has_tailnet_path {
+                for dst in tailnet.peer_addrs(&peer) {
+                    tailnet.knock(dst);
+                }
             }
+            tokio::time::sleep(TAILNET_KNOCK_INTERVAL).await;
+        }
+    });
+}
+
+/// The relays an endpoint holds: the home relay, the nearest overall, first,
+/// then each of the owner's relays. The order stays put while latencies move
+/// (iroh changes its home relay only when another is clearly nearer), so a
+/// device's card does not change with every network check.
+fn held_relays(ep: &IrohEndpoint) -> Vec<RelayInfo> {
+    let mut latency: HashMap<RelayUrl, Duration> = HashMap::new();
+    if let Some(report) = ep.net_report().get() {
+        for (_, url, d) in report.relay_latency.iter() {
+            latency
+                .entry(url.clone())
+                .and_modify(|best| *best = (*best).min(d))
+                .or_insert(d);
         }
     }
+    let mut relays: Vec<RelayInfo> = Vec::new();
+    for st in ep.home_relay_status().get().into_iter().chain(ep.held_relay_status()) {
+        let url = st.url().to_string();
+        if relays.iter().any(|r| r.url == url) {
+            continue;
+        }
+        relays.push(RelayInfo {
+            latency_ms: latency.get(st.url()).map(|d| d.as_millis().max(1) as i64).unwrap_or(0),
+            connected: st.is_connected(),
+            error: if st.is_connected() {
+                String::new()
+            } else {
+                st.last_error().map(|e| e.to_string()).unwrap_or_default()
+            },
+            url,
+        });
+    }
+    relays
+}
+
+fn endpoint_info(ep: &IrohEndpoint) -> EndpointInfo {
+    let addr = ep.addr();
     let raw_addrs: Vec<SocketAddr> = addr.ip_addrs().copied().collect();
     let direct_addrs = tun_bypass::filter_direct_addrs(&raw_addrs)
         .into_iter()
@@ -270,9 +326,7 @@ fn endpoint_info(ep: &IrohEndpoint) -> EndpointInfo {
         .collect();
     EndpointInfo {
         endpoint_id: ep.id().to_string(),
-        relay_url,
-        relay_connected,
-        relay_error,
+        relays: held_relays(ep),
         direct_addrs,
     }
 }
@@ -305,6 +359,7 @@ impl Faults for NativeFaults {
                 delay: Duration::from_millis(r.delay_ms.max(0) as u64),
                 rate_kbps: u32::try_from(r.rate_kbps.max(0)).unwrap_or(u32::MAX),
                 queue: Duration::from_millis(r.queue_ms.max(0) as u64),
+                replies_only: r.replies_only,
             });
         }
         faults::set(out);
@@ -418,6 +473,11 @@ impl NativeEndpoint {
             .ok_or(Error::Closed)
     }
 
+    fn tailnet(&self) -> Result<tailnet::Tailnet, Error> {
+        let guard = self.inner.lock().unwrap();
+        guard.as_ref().map(|slot| slot.tailnet.clone()).ok_or(Error::Closed)
+    }
+
     fn selector(&self) -> Result<Arc<KongPathSelector>, Error> {
         self.inner
             .lock()
@@ -500,7 +560,9 @@ impl Endpoint for NativeEndpoint {
                 builder = builder.direct_interfaces(Arc::new(ifaces::PhysicalInterfaces));
             }
 
-            builder = builder.relay_mode(build_relay_mode(&custom_relays, cfg.disable_default_relays));
+            builder = builder
+                .relay_mode(build_relay_mode(&custom_relays, cfg.disable_default_relays))
+                .hold_relays(custom_relays.iter().map(|(url, _)| url.clone()));
 
             let proxy_raw = cfg.proxy_url.trim();
             if !proxy_raw.is_empty() {
@@ -641,6 +703,7 @@ impl Endpoint for NativeEndpoint {
                 res = rx_guard.recv() => res.ok_or(Error::Closed),
             }
         })?;
+        spawn_tailnet_knocker(tokio_rt()?, self.tailnet()?, &conn);
         Ok(Arc::new(NativeConn {
             conn,
             selector: self.selector()?,
@@ -651,6 +714,7 @@ impl Endpoint for NativeEndpoint {
         let ep = self.get()?;
         let selector = self.selector()?;
         let addr = peer_endpoint_addr(&peer)?;
+        self.tailnet()?.set_peer(addr.id, peer_tailnet_addrs(&peer));
         let alpn_bytes = alpn.trim().as_bytes().to_vec();
         let conn = block_with_ctx(ctx, async move {
             ep.connect(addr, &alpn_bytes)
@@ -668,15 +732,14 @@ impl Endpoint for NativeEndpoint {
                 .map(|slot| slot.memory_lookup.clone())
                 .ok_or(Error::Closed)?
         };
-        lookup.add_endpoint_info(peer_endpoint_addr(&peer)?);
+        let addr = peer_endpoint_addr(&peer)?;
+        self.tailnet()?.set_peer(addr.id, peer_tailnet_addrs(&peer));
+        lookup.add_endpoint_info(addr);
         Ok(())
     }
 
     fn set_tailnet(&self, _ctx: &Context, cfg: TailnetConfig) -> Result<TailnetInfo, Error> {
-        let tn = {
-            let guard = self.inner.lock().unwrap();
-            guard.as_ref().map(|slot| slot.tailnet.clone()).ok_or(Error::Closed)?
-        };
+        let tn = self.tailnet()?;
         let mode = tailnet::Mode::parse(&cfg.bind, &cfg.gateway, &cfg.addr).map_err(Error::other)?;
         let (addr, local) = tn
             .configure(tokio_rt()?, mode)
@@ -733,6 +796,17 @@ fn describe_remote(addr: &TransportAddr) -> Option<(path_select::PathKind, Strin
     }
 }
 
+/// Kind, address, RTT and loss of one end of a move, for the journal.
+fn move_end(path: &FourTuple, m: &path_select::Measured) -> (String, String, i64, i64) {
+    let addr = describe_remote(&TransportAddr::from(path.remote())).map(|(_, a)| a).unwrap_or_default();
+    (
+        m.kind.as_str().to_string(),
+        addr,
+        m.rtt.as_millis() as i64,
+        (m.loss * 1000.0).round() as i64,
+    )
+}
+
 impl Conn for NativeConn {
     fn info(&self) -> Result<ConnInfo, Error> {
         let mut out = ConnInfo {
@@ -752,15 +826,23 @@ impl Conn for NativeConn {
                 selected: p.is_selected(),
                 alive: measured.as_ref().is_none_or(|m| m.alive),
             };
-            if kind == path_select::PathKind::Relay && out.relay_url.is_empty() {
-                out.relay_url = addr.clone();
-            }
             if info.selected {
                 out.path_kind = info.kind.clone();
                 out.rtt_ms = info.rtt_ms;
                 out.selected_addr = addr;
             }
             out.paths.push(info);
+        }
+        if let Some(m) = self.selector.last_move(&self.conn.remote_id()) {
+            out.move_reason = m.reason.as_str().to_string();
+            out.move_ago_ms = m.at.elapsed().as_millis() as i64;
+            out.move_hold_ms = m.hold.as_millis() as i64;
+            if let Some((path, measured)) = &m.left {
+                (out.move_from_kind, out.move_from_addr, out.move_from_rtt_ms, out.move_from_loss_permille) =
+                    move_end(path, measured);
+            }
+            (out.move_to_kind, out.move_to_addr, out.move_to_rtt_ms, out.move_to_loss_permille) =
+                move_end(&m.taken.0, &m.taken.1);
         }
         Ok(out)
     }
@@ -779,7 +861,6 @@ impl Conn for NativeConn {
             path_kind: info.path_kind,
             rtt_ms: info.rtt_ms,
             selected_addr: info.selected_addr,
-            relay_url: info.relay_url,
             sent_packets: cs.sent_packets,
             lost_packets: cs.lost_packets,
             sent_bytes: cs.sent_bytes,

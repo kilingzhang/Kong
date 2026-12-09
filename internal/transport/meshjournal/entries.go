@@ -18,6 +18,7 @@ func LinkEntry(ev meshconn.LinkEvent) kongproto.LinkJournalEntry {
 		LossPermille: ev.LossPermille,
 		PeerBuild:    ev.PeerBuild,
 		PeerKind:     ev.PeerKind,
+		Move:         ev.Move,
 	}
 }
 

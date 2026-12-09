@@ -92,10 +92,9 @@ func (d *Controller) ProbeRemoteP2PHostAsync(hostID string) {
 	d.P2PDiag.RemoteP2PProbing[hostID] = true
 	d.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx := context.Background()
 		var res p2p.ProbeResult
 		err := d.host.CallServerNode(ctx, hostID, "p2p.probe", map[string]any{"force": true}, &res)
-		cancel()
 		apply := func() {
 			delete(d.P2PDiag.RemoteP2PProbing, hostID)
 			if err == nil {
@@ -154,15 +153,13 @@ func (d *Controller) RunP2PDiagnosticsAsync() {
 		hasPublic := len(pubAddrs) > 0
 		res := p2p.ProbeResult{
 			IrohEndpointID:    info.EndpointID,
-			IrohRelayURL:      info.RelayURL,
-			RelayConnected:    info.RelayConnected,
-			RelayError:        strings.TrimSpace(info.RelayError),
+			Relays:            meshconn.RelayStatuses(info),
 			DirectAddrs:       append([]string(nil), info.DirectAddrs...),
 			PublicAddrs:       pubAddrs,
 			HasPublicAddr:     hasPublic,
 			FakeIPTUNDetected: fakeIP,
 			HolePunchReady:    hasPublic,
-			Warnings:          meshconn.BuildP2PProbeWarnings(info.RelayConnected, hasPublic, fakeIP, info.RelayURL, probes),
+			Warnings:          meshconn.BuildP2PProbeWarnings(meshconn.RelayStatuses(info), hasPublic, fakeIP, probes),
 			RelayProbes:       probes,
 			ProbedAt:          time.Now().UTC(),
 		}
@@ -179,15 +176,20 @@ func (d *Controller) RunP2PDiagnosticsAsync() {
 	}()
 }
 
-func p2pRelayHostLabel(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
+// p2pRelayHostLabels is the hosts of relay URLs, comma separated.
+func p2pRelayHostLabels(urls []string) string {
+	var hosts []string
+	for _, raw := range urls {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		if ru, err := url.Parse(trimmed); err == nil && ru.Hostname() != "" {
+			trimmed = ru.Hostname()
+		}
+		hosts = append(hosts, strings.TrimSuffix(trimmed, "."))
 	}
-	if ru, err := url.Parse(trimmed); err == nil && ru.Hostname() != "" {
-		return strings.TrimSuffix(ru.Hostname(), ".")
-	}
-	return strings.TrimSuffix(trimmed, ".")
+	return strings.Join(hosts, ",")
 }
 
 func (d *Controller) hostHasP2PRoute(rec kongproto.HostRecord, conn RemoteConnInfo) bool {
@@ -209,14 +211,8 @@ func (d *Controller) effectiveP2PProbeSnapshot() p2p.ProbeResult {
 	if res.IrohEndpointID == "" {
 		res.IrohEndpointID = n.IrohEndpointID
 	}
-	if res.IrohRelayURL == "" {
-		res.IrohRelayURL = n.IrohRelayURL
-	}
-	if !res.RelayConnected && n.IrohRelayConnected {
-		res.RelayConnected = true
-	}
-	if res.RelayError == "" {
-		res.RelayError = n.IrohRelayError
+	if len(res.Relays) == 0 {
+		res.Relays = append([]kongproto.IrohRelayStatus(nil), n.IrohRelays...)
 	}
 	if len(res.DirectAddrs) == 0 && len(n.IrohDirectAddrs) > 0 {
 		res.DirectAddrs = append([]string(nil), n.IrohDirectAddrs...)
@@ -238,9 +234,19 @@ func (d *Controller) effectiveP2PProbeSnapshot() p2p.ProbeResult {
 		res.FakeIPTUNDetected = true
 	}
 	if len(res.Warnings) == 0 && (res.IrohEndpointID != "" || len(res.RelayProbes) > 0) {
-		res.Warnings = meshconn.BuildP2PProbeWarnings(res.RelayConnected, res.HasPublicAddr, res.FakeIPTUNDetected, res.IrohRelayURL, res.RelayProbes)
+		res.Warnings = meshconn.BuildP2PProbeWarnings(res.Relays, res.HasPublicAddr, res.FakeIPTUNDetected, res.RelayProbes)
 	}
 	return res
+}
+
+// firstRelayError is the first connection error among relays.
+func firstRelayError(relays []kongproto.IrohRelayStatus) string {
+	for _, r := range relays {
+		if r.Error != "" {
+			return r.Error
+		}
+	}
+	return ""
 }
 
 type p2pVerdictKind int
@@ -261,8 +267,8 @@ func classifyP2PVerdict(tx locales.Messages, probe p2p.ProbeResult) (p2pVerdictK
 		return false
 	}
 	switch {
-	case !probe.RelayConnected && (probe.RelayError != "" || hasWarn(p2p.WarnRelayDisconnected)):
-		detail := probe.RelayError
+	case !kongproto.IrohRelaysConnected(probe.Relays) && (firstRelayError(probe.Relays) != "" || hasWarn(p2p.WarnRelayDisconnected)):
+		detail := firstRelayError(probe.Relays)
 		if detail == "" {
 			detail = tx.ServerP2PDiagVerdictDisconnectedDetail()
 		}
@@ -285,9 +291,11 @@ func (d *Controller) formatP2PDiagnosticsReport(probe p2p.ProbeResult) string {
 		b.WriteString("Probed At: " + probe.ProbedAt.Local().Format(time.RFC3339) + "\n")
 	}
 	b.WriteString(fmt.Sprintf("Endpoint ID: %s\n", probe.IrohEndpointID))
-	b.WriteString(fmt.Sprintf("Home Relay: %s (connected=%t)\n", probe.IrohRelayURL, probe.RelayConnected))
-	if probe.RelayError != "" {
-		b.WriteString(fmt.Sprintf("Relay Error: %s\n", probe.RelayError))
+	for _, r := range probe.Relays {
+		b.WriteString(fmt.Sprintf("Relay: %s (connected=%t, %d ms)\n", r.URL, r.Connected, r.LatencyMs))
+		if r.Error != "" {
+			b.WriteString(fmt.Sprintf("Relay Error: %s\n", r.Error))
+		}
 	}
 	if probe.ActiveProxyURL != "" {
 		b.WriteString(fmt.Sprintf("Relay Proxy: %s\n", probe.ActiveProxyURL))
@@ -337,7 +345,7 @@ func (d *Controller) formatP2PDiagnosticsReport(probe p2p.ProbeResult) string {
 		}
 		peerPub, peerFake := kongproto.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
 		line := fmt.Sprintf("  - %s: state=%s rtt=%dms relay=%s peer_public=%d peer_fake_ip=%t disconnects=%d",
-			kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(rec), d.host.Msg().DevicesPairedUnnamed()), state, conn.RTTMs, p2pRelayHostLabel(rec.IrohRelayURL), len(peerPub), peerFake, conn.DisconnectCount)
+			kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(rec), d.host.Msg().DevicesPairedUnnamed()), state, conn.RTTMs, p2pRelayHostLabels(rec.IrohRelayURLs), len(peerPub), peerFake, conn.DisconnectCount)
 		if conn.LastDisconnectReason != "" {
 			line += fmt.Sprintf(" last_disconnect=%q", conn.LastDisconnectReason)
 		} else if conn.LastErr != "" {
@@ -398,7 +406,8 @@ func (d *Controller) renderP2PDiagVerdictAndLocal(c *ui.Context, dc p2pDiagDialo
 	ui.Column(c.Key("p2p-diag-local")).FillWidth().Gap(6).Children(func() {
 		ui.Text(c, tx.ServerP2PDiagLocalSection()).FontSize(12).FontWeight(600).TextColor(p.Muted)
 		ui.Column(c).FillWidth().Padding(8, 12).Radius(10).Background(dc.trackColor).Border(1, t.Text.Alpha(.08)).Gap(6).Children(func() {
-			relayVal := kit.FirstNonEmptyString(d.FormatIrohRelayDisplay(probe.IrohRelayURL), tx.ServerP2PDiagNone())
+			connectedRelays, _ := d.connectedRelayLabels(probe.Relays)
+			relayVal := kit.FirstNonEmptyString(connectedRelays, tx.ServerP2PDiagNone())
 			routeVal := kit.FirstNonEmptyString(probe.ActiveProxyURL, tx.ServerP2PDiagRouteDirect())
 			pubVal := tx.ServerP2PDiagPublicMissing()
 			pubColor := p.Warning
@@ -414,7 +423,7 @@ func (d *Controller) renderP2PDiagVerdictAndLocal(c *ui.Context, dc p2pDiagDialo
 			if len(probe.DirectAddrs) > 0 {
 				localVal = strings.Join(probe.DirectAddrs, ", ")
 			}
-			diagKVRow(c, p, d.host.MonoFontFamily(), tx.ServerP2PDiagHomeRelay(), relayVal, p.Text)
+			diagKVRow(c, p, d.host.MonoFontFamily(), tx.ServerP2PDiagRelays(), relayVal, p.Text)
 			diagKVRow(c, p, d.host.MonoFontFamily(), tx.ServerP2PDiagProxyRoute(), routeVal, p.Text)
 			diagKVRow(c, p, d.host.MonoFontFamily(), tx.ServerP2PDiagPublicUDP(), pubVal, pubColor)
 			diagKVRow(c, p, d.host.MonoFontFamily(), tx.ServerP2PDiagDirectAddrs(), localVal, p.Muted)
@@ -450,7 +459,7 @@ func (d *Controller) renderP2PDiagRelaysSection(c *ui.Context, dc p2pDiagDialogC
 				ui.Text(c, tx.ServerP2PDiagNoProbes()).FontSize(12).TextColor(p.Muted)
 				return
 			}
-			activeHost := strings.ToLower(meshconn.FormatIrohRelayHost(probe.IrohRelayURL))
+			connected := connectedRelayHosts(probe.Relays)
 			for idx, pr := range probe.RelayProbes {
 				if idx > 0 {
 					ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(.07))
@@ -461,7 +470,7 @@ func (d *Controller) renderP2PDiagRelaysSection(c *ui.Context, dc p2pDiagDialogC
 				if isCustom && strings.TrimSpace(customMatch.Name) != "" {
 					displayLabel = strings.TrimSpace(customMatch.Name)
 				}
-				isActive := activeHost != "" && strings.EqualFold(host, activeHost)
+				isActive := connected[strings.ToLower(host)]
 				rttText, rttColor := tx.ServerP2PProbeRelayUnreachable(), p.Danger
 				if pr.Reachable {
 					rttText = fmt.Sprintf("%d ms", pr.RTTMs)
@@ -485,7 +494,7 @@ func (d *Controller) renderP2PDiagRelaysSection(c *ui.Context, dc p2pDiagDialogC
 							}
 							if isActive {
 								ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Accent.Alpha(.16)).Center().Shrink(0).Children(func() {
-									ui.Text(c, tx.ServerP2PDiagActiveTag()).FontSize(10).FontWeight(600).TextColor(p.Accent).SingleLine()
+									ui.Text(c, tx.ServerP2PDiagConnectedTag()).FontSize(10).FontWeight(600).TextColor(p.Accent).SingleLine()
 								})
 							}
 							if pr.FakeIP {
@@ -555,12 +564,20 @@ func (d *Controller) renderP2PDiagPeersSection(c *ui.Context, dc p2pDiagDialogCt
 				peerPub, peerFake := kongproto.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
 				var details []string
 				remoteProbe, hasRemoteProbe := d.P2PDiag.RemoteP2PProbes[rec.ID]
-				relayHint := rec.IrohRelayURL
-				if hasRemoteProbe && remoteProbe.IrohRelayURL != "" {
-					relayHint = remoteProbe.IrohRelayURL
+				relayHint := rec.IrohRelayURLs
+				if hasRemoteProbe {
+					if urls := kongproto.IrohRelayURLs(remoteProbe.Relays); len(urls) > 0 {
+						relayHint = urls
+					}
 				}
-				if rh := d.FormatIrohRelayDisplay(relayHint); rh != "" {
-					details = append(details, rh)
+				var relayNames []string
+				for _, u := range relayHint {
+					if rh := d.FormatIrohRelayDisplay(u); rh != "" {
+						relayNames = append(relayNames, rh)
+					}
+				}
+				if len(relayNames) > 0 {
+					details = append(details, strings.Join(relayNames, ", "))
 				}
 				if hasRemoteProbe {
 					if remoteProbe.HolePunchReady && len(remoteProbe.PublicAddrs) > 0 {

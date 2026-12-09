@@ -70,6 +70,7 @@ func (p *pipeDgramConn) AcceptStream(context.Context) (meshconn.Stream, error) {
 func (p *pipeDgramConn) State() meshconn.LinkState { return meshconn.LinkUp }
 func (p *pipeDgramConn) Peer() string              { return "pipe" }
 func (p *pipeDgramConn) Kind() string              { return "quic" }
+func (p *pipeDgramConn) Road() uint64              { return 0 }
 func (p *pipeDgramConn) Done() <-chan struct{}     { return p.closed }
 
 func (p *pipeDgramConn) Close() error {

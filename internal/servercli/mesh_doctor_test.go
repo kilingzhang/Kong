@@ -40,10 +40,13 @@ func TestMeshDoctorAttributesAStall(t *testing.T) {
 					{AtMs: at(3 * time.Hour), Device: "keymacbook", Event: "down", Reason: "idle timeout"},
 					{AtMs: at(20 * time.Minute), Count: 2, LastAtMs: at(10 * time.Minute), Device: "keymacbook", Event: "down", Reason: "idle timeout"},
 					{AtMs: at(9 * time.Minute), Device: "keymacbook", Event: "up", State: "up", Path: "relay"},
-					{AtMs: at(8 * time.Minute), Device: "host-mb", Event: "flood_detected", Reason: "breaker_open", Method: "fs.list"},
+					{AtMs: at(8 * time.Minute), Device: "host-mb", Event: "flood_detected", Method: "fs.list"},
+					{AtMs: at(7 * time.Minute), Device: "keymacbook", Event: "paused", Reason: "deadline_exceeded", Method: "fs.list", PausedMs: 5000},
+					{AtMs: at(6 * time.Minute), Device: "keymacbook", Event: "path_changed", Reason: "dead", Path: "relay"},
+					{AtMs: at(5 * time.Minute), Count: 2, Device: "keymacbook", Event: "path_changed", Reason: "cheaper", Path: "direct"},
 				},
 				Requests: []kongproto.RequestJournalEntry{
-					{AtMs: at(5 * time.Minute), Device: "keymacbook", Method: "fs.list", Lane: "normal", DurationMs: 10000, DeadlineMs: 10000, Outcome: "deadline_exceeded", Path: "relay"},
+					{AtMs: at(5 * time.Minute), Device: "keymacbook", Method: "fs.list", Lane: "normal", DurationMs: 10000, DeadlineMs: 10000, Outcome: "deadline_exceeded", Path: "relay", QueuedMs: 300},
 				},
 			},
 			Phones: []kongproto.MeshJournal{{
@@ -52,7 +55,7 @@ func TestMeshDoctorAttributesAStall(t *testing.T) {
 					{AtMs: at(30 * time.Minute), Device: "keystudio", Event: "up", State: "up", Path: "tailnet", RTTMs: 45},
 				},
 				Requests: []kongproto.RequestJournalEntry{
-					{AtMs: at(2 * time.Minute), Device: "keystudio", Method: "session.list", Lane: "normal", DurationMs: 4200, DeadlineMs: 10000, Outcome: "ok", Path: "tailnet"},
+					{AtMs: at(2 * time.Minute), Device: "keystudio", Method: "session.list", Lane: "normal", DurationMs: 4200, DeadlineMs: 10000, Outcome: "ok", Path: "tailnet", ReplyStartMs: 3900, HandlerMs: 3600, ReplyBytes: 650 << 10},
 				},
 			}},
 		},
@@ -71,14 +74,14 @@ func TestMeshDoctorAttributesAStall(t *testing.T) {
 		"* relay    relay.example.net",
 		"  direct   203.0.113.7:41641                    150 ms  loss 12.0%",
 		"  direct   192.168.1.20:41641                   silent",
-		"drops 2, hung 1, floods 1",
+		"drops 2, path changes 3 (cheaper 2, dead 1), hung 1, paused 1, floods 1",
 		"Kong mesh doctor, last 1h\n",
 		"iPhone (phone, journal from 1m ago, via Studio)",
 		"↔ Studio",
 		"slow 1",
 		"Old Mac: not read (offline)",
-		"iPhone → Studio  session.list (normal)  4.2s of 10s  ok  tailnet",
-		"Studio → MacBook  fs.list (normal)  10s of 10s  deadline_exceeded  relay",
+		"iPhone → Studio  session.list (normal)  4.2s of 10s  ok  tailnet  (reply at 3.9s, handler 3.6s, 650 KB)",
+		"Studio → MacBook  fs.list (normal)  10s of 10s  deadline_exceeded  relay  (queued 300ms, no reply)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor output lacks %q:\n%s", want, out)

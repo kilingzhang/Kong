@@ -7,19 +7,22 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 )
 
 // The client owns every limit on what it puts on the wire: the lane limits
-// of each device it reaches, one breaker per device and method, sharing of
-// identical in-flight calls, the flood alarm, and the one retry.
+// of each device it reaches, one breaker per method of the device across its
+// link, sharing of identical in-flight calls, the flood alarm, and the one
+// retry.
 
 const (
-	// breakerFailures in a row for one device and method open its breaker.
+	// breakerFailures calls in a row that one device did not answer, for one
+	// method, open its breaker.
 	breakerFailures = 5
 	// An open breaker stays open breakerOpenMin, doubling up to
-	// breakerOpenMax while its trial calls keep failing.
+	// breakerOpenMax while its trial calls keep going unanswered.
 	breakerOpenMin = 5 * time.Second
-	breakerOpenMax = 5 * time.Minute
+	breakerOpenMax = 30 * time.Second
 	// floodRejects refused calls within floodWindow for one device and
 	// method raise flood_detected; the alarm stays up until floodWindow
 	// passes without a refusal.
@@ -28,17 +31,47 @@ const (
 )
 
 // FloodRecord is one flood_detected alarm: a feature put more calls on one
-// device and method than the link takes.
+// device and method than the link takes, and more than floodRejects of them
+// were refused within floodWindow.
 type FloodRecord struct {
 	At     time.Time
 	Node   string // "" is the server the client connects to
 	Method string
 	// Feature is the calling feature, from the call's context.
 	Feature string
-	// Reason is "breaker_open" or "rejected".
-	Reason string
 	// Rejected counts the calls refused in the window so far.
 	Rejected int
+}
+
+// Entry is the link journal entry of the alarm. device names the device the
+// calls were for when the record's Node is the client's server.
+func (r FloodRecord) Entry(device string) kongproto.LinkJournalEntry {
+	return kongproto.LinkJournalEntry{
+		AtMs: r.At.UnixMilli(), Device: firstNonEmpty(r.Node, device), Event: "flood_detected", Method: r.Method,
+	}
+}
+
+// PauseRecord is a breaker opening: calls to one method of one device are
+// refused for a while after the device left several unanswered.
+type PauseRecord struct {
+	At     time.Time
+	Node   string // "" is the server the client connects to
+	Method string
+	// Feature is the calling feature of the last unanswered call.
+	Feature string
+	// For is how long calls are refused.
+	For time.Duration
+	// Cause is the error code of the call that opened the breaker.
+	Cause string
+}
+
+// Entry is the link journal entry of the pause. device names the device the
+// calls were for when the record's Node is the client's server.
+func (r PauseRecord) Entry(device string) kongproto.LinkJournalEntry {
+	return kongproto.LinkJournalEntry{
+		AtMs: r.At.UnixMilli(), Device: firstNonEmpty(r.Node, device), Event: "paused",
+		Reason: r.Cause, Method: r.Method, PausedMs: r.For.Milliseconds(),
+	}
 }
 
 type featureKey struct{}
@@ -75,10 +108,78 @@ func (g *callGuard) clock() time.Time {
 }
 
 type breaker struct {
+	// failures counts the calls in a row the device did not answer.
 	failures int
 	openFor  time.Duration
 	until    time.Time
 	trial    bool
+	// road is the road of the link these calls went on (meshconn.Link.Road):
+	// a breaker belongs to one road and closes when the link takes another.
+	road uint64
+}
+
+// outcome is what one call says about the device behind its breaker.
+type outcome uint8
+
+const (
+	// outcomeUnknown says nothing about the device: the caller cancelled,
+	// the link lost its road or was down, or the device is restarting.
+	outcomeUnknown outcome = iota
+	// outcomeAnswered: the device answered, however slowly, even with an
+	// error of its method or a reply that later stalled.
+	outcomeAnswered
+	// outcomeUnanswered: no reply started within the budget, or the device
+	// replied that it is overloaded or failed internally.
+	outcomeUnanswered
+)
+
+// judge reads a call's result for the breaker. replied is set when err is
+// the device's own error reply rather than a failure of this hop.
+func judge(err error, replied bool) outcome {
+	if err == nil {
+		return outcomeAnswered
+	}
+	apiErr, ok := kongproto.AsAPIError(err)
+	if !ok {
+		return outcomeUnknown
+	}
+	if replied {
+		switch apiErr.Code {
+		case kongproto.ErrCodeOverloaded, kongproto.ErrCodeInternal:
+			return outcomeUnanswered
+		case kongproto.ErrCodeRestarting:
+			return outcomeUnknown
+		}
+		return outcomeAnswered
+	}
+	switch apiErr.Code {
+	case kongproto.ErrCodeDeadlineExceeded:
+		return outcomeUnanswered
+	case kongproto.ErrCodeStalled:
+		return outcomeAnswered
+	}
+	return outcomeUnknown
+}
+
+// breakerRoad reports whether calls to node have a breaker on this client,
+// and the road its link travels now. A breaker sits only on the hop that
+// crosses the network: this client's own link to the device it connects
+// to. Calls it sends through that device to another one have their breaker
+// there, so one device's silence never pauses them twice.
+func (c *Client) breakerRoad(node string) (bool, uint64) {
+	if node != "" || !c.usesLink() {
+		return false, 0
+	}
+	if l := c.currentLink(); l != nil {
+		return true, l.Road()
+	}
+	return true, 0
+}
+
+// linkUp reports whether the client's link is up.
+func (c *Client) linkUp() bool {
+	l := c.currentLink()
+	return l != nil && l.State() == meshconn.LinkUp
 }
 
 type floodWatch struct {
@@ -90,10 +191,12 @@ type floodWatch struct {
 
 // admit checks the breaker of node and method, then takes a slot in the
 // method's lane on node, waiting in the lane's short queue when it is full.
-// The returned function reports the call's outcome and frees the slot.
-func (c *Client) admit(ctx context.Context, node string, spec kongproto.MethodSpec) (done func(error), err error) {
+// The returned function frees the slot and reports the call's result: its
+// error, and whether that error is the device's own reply.
+func (c *Client) admit(ctx context.Context, node string, spec kongproto.MethodSpec) (done func(err error, replied bool), err error) {
 	g := &c.guard
 	key := guardKey{node, spec.Name}
+	guarded, road := c.breakerRoad(node)
 	now := g.clock()
 	g.mu.Lock()
 	if g.breakers == nil {
@@ -102,6 +205,12 @@ func (c *Client) admit(ctx context.Context, node string, spec kongproto.MethodSp
 		g.floods = make(map[guardKey]*floodWatch)
 	}
 	b := g.breakers[key]
+	if b != nil && b.road != road {
+		// The link came up again or took another road: what went
+		// unanswered before says nothing about the road it travels now.
+		delete(g.breakers, key)
+		b = nil
+	}
 	trial := false
 	if b != nil && b.openFor > 0 {
 		if now.Before(b.until) || b.trial {
@@ -112,7 +221,9 @@ func (c *Client) admit(ctx context.Context, node string, spec kongproto.MethodSp
 			rec := c.noteRejectLocked(ctx, key, now)
 			g.mu.Unlock()
 			c.raise(rec)
-			return nil, kongproto.ErrOverloaded("calls to this device are paused after repeated failures", wait)
+			paused := kongproto.ErrOverloaded("calls to this device are paused: it left several unanswered", wait)
+			paused.Paused = true
+			return nil, paused
 		}
 		b.trial = true
 		trial = true
@@ -140,63 +251,84 @@ func (c *Client) admit(ctx context.Context, node string, spec kongproto.MethodSp
 		}
 		return nil, err
 	}
-	return func(callErr error) {
+	return func(callErr error, replied bool) {
 		release()
-		c.recordOutcome(ctx, key, callErr)
+		if !guarded {
+			return
+		}
+		o := judge(callErr, replied)
+		if o == outcomeUnanswered {
+			if _, now := c.breakerRoad(node); now != road || !c.linkUp() {
+				// The link was down or moved while the call waited: the
+				// road failed, not the device.
+				o = outcomeUnknown
+			}
+		}
+		c.recordOutcome(ctx, key, road, trial, o, callErr)
 	}, nil
 }
 
-// recordOutcome feeds a call's outcome to its breaker.
-func (c *Client) recordOutcome(ctx context.Context, key guardKey, err error) {
+// recordOutcome feeds the outcome of a call on road to its breaker; trial is
+// set for the one call an open breaker let through after its window.
+func (c *Client) recordOutcome(ctx context.Context, key guardKey, road uint64, trial bool, o outcome, err error) {
 	g := &c.guard
 	g.mu.Lock()
 	b := g.breakers[key]
-	if !breakerFailure(err) {
+	if b != nil && b.road != road {
+		// A call that set out before the link took another road.
+		g.mu.Unlock()
+		return
+	}
+	switch o {
+	case outcomeAnswered:
 		if b != nil {
 			delete(g.breakers, key)
 		}
 		g.mu.Unlock()
 		return
+	case outcomeUnknown:
+		if trial && b != nil {
+			// The trial told nothing; the next call is the trial.
+			b.trial = false
+		}
+		g.mu.Unlock()
+		return
 	}
 	if b == nil {
-		b = &breaker{}
+		b = &breaker{road: road}
 		g.breakers[key] = b
 	}
+	if b.openFor > 0 && !trial {
+		// A call that set out before the breaker opened: once open, only
+		// its trial decides.
+		g.mu.Unlock()
+		return
+	}
 	b.failures++
-	var rec *FloodRecord
-	if b.trial || b.failures >= breakerFailures {
-		switch {
-		case b.trial:
+	var rec *PauseRecord
+	if trial || b.failures >= breakerFailures {
+		if trial {
 			b.openFor = min(b.openFor*2, breakerOpenMax)
-		case b.openFor == 0:
+		} else {
 			b.openFor = breakerOpenMin
 		}
 		now := g.clock()
 		b.until = now.Add(b.openFor)
 		b.trial = false
-		rec = c.noteFloodLocked(ctx, key, now, "breaker_open")
+		rec = &PauseRecord{At: now, Node: key.node, Method: key.method, Feature: FeatureFrom(ctx), For: b.openFor, Cause: errorCode(err)}
 	}
 	g.mu.Unlock()
-	c.raise(rec)
+	if rec != nil && c.opts.OnPause != nil {
+		c.opts.OnPause(*rec)
+	}
 }
 
-// breakerFailure reports whether err means the device did not serve the
-// call: it did not answer in time, the link broke, it refused for load, or
-// it failed internally. The caller's own cancel and the method's own errors
-// do not count.
-func breakerFailure(err error) bool {
-	if err == nil {
-		return false
+// errorCode is err's code, or "error" for an error without one.
+func errorCode(err error) string {
+	if apiErr, ok := kongproto.AsAPIError(err); ok {
+		return journalErrorCode(apiErr.Code)
 	}
-	apiErr, ok := kongproto.AsAPIError(err)
-	if !ok {
-		return false
-	}
-	switch apiErr.Code {
-	case kongproto.ErrCodeDeadlineExceeded, kongproto.ErrCodeLinkLost, kongproto.ErrCodeOverloaded, kongproto.ErrCodeInternal:
-		return true
-	}
-	return false
+	return "error"
 }
 
 // noteRejectLocked counts a refused call and returns the alarm to raise, if
@@ -204,10 +336,11 @@ func breakerFailure(err error) bool {
 func (c *Client) noteRejectLocked(ctx context.Context, key guardKey, now time.Time) *FloodRecord {
 	w := c.floodWatchLocked(key, now)
 	w.rejected++
-	if w.rejected > floodRejects {
-		return c.noteFloodLocked(ctx, key, now, "rejected")
+	if w.rejected <= floodRejects || w.raised {
+		return nil
 	}
-	return nil
+	w.raised = true
+	return &FloodRecord{At: now, Node: key.node, Method: key.method, Feature: FeatureFrom(ctx), Rejected: w.rejected}
 }
 
 func (c *Client) floodWatchLocked(key guardKey, now time.Time) *floodWatch {
@@ -223,16 +356,6 @@ func (c *Client) floodWatchLocked(key guardKey, now time.Time) *floodWatch {
 	return w
 }
 
-// noteFloodLocked returns the alarm for key unless one is already up.
-func (c *Client) noteFloodLocked(ctx context.Context, key guardKey, now time.Time, reason string) *FloodRecord {
-	w := c.floodWatchLocked(key, now)
-	if w.raised {
-		return nil
-	}
-	w.raised = true
-	return &FloodRecord{At: now, Node: key.node, Method: key.method, Feature: FeatureFrom(ctx), Reason: reason, Rejected: w.rejected}
-}
-
 func (c *Client) raise(rec *FloodRecord) {
 	if rec != nil && c.opts.OnFlood != nil {
 		c.opts.OnFlood(*rec)
@@ -242,16 +365,18 @@ func (c *Client) raise(rec *FloodRecord) {
 // flight is one shared call: identical calls in flight to the same device
 // wait for its answer instead of sending their own.
 type flight struct {
-	done    chan struct{}
-	data    json.RawMessage
-	err     error
+	done chan struct{}
+	data json.RawMessage
+	err  error
+	// timing is the shared call's, from its own start.
+	timing  RequestTiming
 	waiters int
 	cancel  context.CancelFunc
 }
 
 // shared runs send once for every identical call in flight under key. The
 // shared request ends when it is answered or when every caller gave up.
-func (c *Client) shared(ctx context.Context, key string, send func(context.Context) (json.RawMessage, error)) (json.RawMessage, error) {
+func (c *Client) shared(ctx context.Context, key string, timing *RequestTiming, send func(context.Context, *RequestTiming) (json.RawMessage, error)) (json.RawMessage, error) {
 	g := &c.guard
 	g.mu.Lock()
 	if g.flights == nil {
@@ -259,17 +384,13 @@ func (c *Client) shared(ctx context.Context, key string, send func(context.Conte
 	}
 	f := g.flights[key]
 	if f == nil {
+		// The call runs on its own clock and ends early only when every
+		// caller waiting for it has left.
 		fctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		if dl, ok := ctx.Deadline(); ok {
-			var cancelDL context.CancelFunc
-			fctx, cancelDL = context.WithDeadline(fctx, dl)
-			stop := cancel
-			cancel = func() { cancelDL(); stop() }
-		}
 		f = &flight{done: make(chan struct{}), cancel: cancel}
 		g.flights[key] = f
 		go func() {
-			f.data, f.err = send(fctx)
+			f.data, f.err = send(fctx, &f.timing)
 			g.mu.Lock()
 			if g.flights[key] == f {
 				delete(g.flights, key)
@@ -283,6 +404,7 @@ func (c *Client) shared(ctx context.Context, key string, send func(context.Conte
 	g.mu.Unlock()
 	select {
 	case <-f.done:
+		*timing = f.timing
 		return f.data, f.err
 	case <-ctx.Done():
 		g.mu.Lock()

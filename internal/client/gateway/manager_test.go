@@ -1105,41 +1105,6 @@ func TestApplyBootstrapAndMeshNodesIngestsAccountLimits(t *testing.T) {
 	}
 }
 
-func TestAcceptServerStatusMirrorsFixedRelay(t *testing.T) {
-	rt := gateway.NewRuntime()
-	p := prefs.Default()
-	host := &stubGatewayHost{desktop: true}
-	srv := &gateway.ServerRuntime{
-		Status: kongproto.ServerStatus{HostID: "hostid:self"},
-	}
-	mgr := gateway.NewManager(gateway.ManagerConfig{
-		RT:    &rt,
-		Srv:   srv,
-		Prefs: &p,
-		Host:  host,
-	})
-
-	const fixedIroh = "https://relay-a.example:7842/"
-	mgr.AcceptServerStatus(kongproto.ServerStatus{
-		HostID: "hostid:self",
-		Settings: kongproto.ServerSettings{
-			Hostname:          "studio",
-			IrohFixedRelayURL: fixedIroh,
-		},
-	})
-
-	if p.Network.IrohFixedRelayURL != fixedIroh {
-		t.Fatalf("p.Network.IrohFixedRelayURL = %q, want %q", p.Network.IrohFixedRelayURL, fixedIroh)
-	}
-	if srv.PrefsSync.Draft.IrohFixedRelayURL != fixedIroh {
-		t.Fatalf("Draft.IrohFixedRelayURL = %q, want %q", srv.PrefsSync.Draft.IrohFixedRelayURL, fixedIroh)
-	}
-	if srv.PrefsSync.SettingsQueued || srv.PrefsSync.SettingsDirty {
-		t.Fatalf("AcceptServerStatus should not queue settings overwrite: queued=%v dirty=%v",
-			srv.PrefsSync.SettingsQueued, srv.PrefsSync.SettingsDirty)
-	}
-}
-
 // A peer's link state and path reach its connection snapshot, and a path
 // change (direct to relay) bumps the state revision so its badge redraws.
 func TestApplyMeshNodesSnapshotCarriesLinkPath(t *testing.T) {

@@ -457,4 +457,3 @@ func TestRemoteHostControlSupersedesSameSubjectAndRejectsOtherPeer(t *testing.T)
 		t.Fatal("expected control_lease_conflict when a different device tries to take control")
 	}
 }
-

@@ -29,7 +29,7 @@ var ErrOutdatedServer = errors.New("the Kong Server running on this computer is 
 
 // Request headers.
 const (
-	// HeaderBudgetMs is the time the caller still waits for the reply, in
+	// HeaderBudgetMs is the time left until the reply must start, in
 	// milliseconds. It shrinks at every hop; the handler's context ends with it.
 	HeaderBudgetMs = "Kong-Budget-Ms"
 	// HeaderLane names the lane the request travels in.
@@ -49,10 +49,16 @@ const (
 	HeaderOmitIndex = "Kong-Omit-Index"
 )
 
+// HeaderHandlerMs is a reply header: how long the handler of the device that
+// answered ran, in milliseconds. Forwarders pass it on unchanged, so the
+// caller can tell the other device's time from the network's.
+const HeaderHandlerMs = "Kong-Handler-Ms"
+
 // Transport error codes. These are the only errors the session layer itself
 // produces; everything else comes from the handler.
 const (
 	ErrCodeDeadlineExceeded  = "deadline_exceeded"
+	ErrCodeStalled           = "stalled"
 	ErrCodeCancelled         = "cancelled"
 	ErrCodeLinkLost          = "link_lost"
 	ErrCodeRestarting        = "restarting"
@@ -64,16 +70,23 @@ const (
 // IsTransportErrorCode reports whether code is one of the transport errors.
 func IsTransportErrorCode(code string) bool {
 	switch code {
-	case ErrCodeDeadlineExceeded, ErrCodeCancelled, ErrCodeLinkLost, ErrCodeRestarting,
+	case ErrCodeDeadlineExceeded, ErrCodeStalled, ErrCodeCancelled, ErrCodeLinkLost, ErrCodeRestarting,
 		ErrCodeOverloaded, ErrCodeUnsupportedByPeer, ErrCodeUpdateRequired:
 		return true
 	}
 	return false
 }
 
-// ErrDeadlineExceeded is the APIError a caller gets when its deadline passed.
+// ErrDeadlineExceeded is the APIError a caller gets when no reply started
+// within the request's budget.
 func ErrDeadlineExceeded(msg string) *APIError {
 	return &APIError{Code: ErrCodeDeadlineExceeded, Status: http.StatusGatewayTimeout, Message: msg}
+}
+
+// ErrStalled is the APIError a caller gets when a reply that had started
+// stopped arriving for ReplyStallTimeout.
+func ErrStalled(msg string) *APIError {
+	return &APIError{Code: ErrCodeStalled, Status: http.StatusGatewayTimeout, Message: msg}
 }
 
 // ErrLinkLost is the APIError a caller gets when the stream to the other

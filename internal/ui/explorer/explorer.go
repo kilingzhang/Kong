@@ -164,8 +164,7 @@ func (ep *explorerPane) ensureDir(ex *Controller, dir string, force bool) {
 
 func (ex *Controller) readExplorerDirRemote(serverID, dir string) *explorerDirData {
 	data := &explorerDirData{}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	in := kongrpc.FSListInput{
 		Path:          dir,
 		IncludeHidden: true,

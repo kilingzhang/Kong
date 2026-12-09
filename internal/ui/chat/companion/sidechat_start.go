@@ -138,8 +138,7 @@ func (ctrl *Controller) dispatchSideChatStart(in sideChatStartInput) {
 	ctrl.host.EnsureServerReadyForAction(sid)
 	gen := ctrl.host.ServerGenFor(sid)
 	ctrl.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), SideChatOpTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Session agentproto.Session        `json:"session"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
@@ -263,8 +262,7 @@ func (ctrl *Controller) CreateSideChatAndStartTurn(req SideChatTurnReq) {
 	ctrl.host.EnsureServerReadyForAction(sid)
 	gen := ctrl.host.ServerGenFor(sid)
 	ctrl.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), SideChatOpTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Session agentproto.Session        `json:"session"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`

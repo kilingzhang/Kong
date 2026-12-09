@@ -288,8 +288,7 @@ func (w *Controller) ensureRightPanelPRs(rpID string, rp *RightPanelPane, server
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.FSGitPullRequestsOutput
 		err := w.host.CallServerNode(ctx, sid, "fs.git_prs", kongrpc.FSGitPullRequestsInput{Path: cleanRoot}, &out)
 		mygo.RunOnMain(func() {

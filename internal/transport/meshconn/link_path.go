@@ -1,10 +1,10 @@
 package meshconn
 
 import (
-	"fmt"
 	"time"
 
 	"kong/internal/irohp2p"
+	"kong/internal/kongproto"
 )
 
 // The path a link's connection travels, and its measurements.
@@ -33,11 +33,14 @@ func (l *peerLink) watchPath(qc *quicConn) {
 		l.path = info
 		loss := selectedLoss(info)
 		var event, reason string
+		var move *kongproto.PathMove
 		switch {
 		case prev.PathKind == "":
 			l.reportedRTT, l.reportedLoss = info.RTTMs, loss
 		case prev.PathKind != info.PathKind || prev.SelectedAddr != info.SelectedAddr:
-			event, reason = "path_changed", fmt.Sprintf("from %s %s", prev.PathKind, prev.SelectedAddr)
+			event = "path_changed"
+			reason, move = pathMove(prev, info)
+			l.road = nextRoad()
 		case measurementMoved(l.reportedRTT, info.RTTMs, l.reportedLoss, loss):
 			event = "measured"
 		}
@@ -46,8 +49,29 @@ func (l *peerLink) watchPath(qc *quicConn) {
 		}
 		l.mu.Unlock()
 		if event != "" {
-			l.m.emit(LinkEvent{Peer: l.key, Event: event, State: LinkUp, Reason: reason, Path: PathClass(info.PathKind, info.SelectedAddr), Addr: info.SelectedAddr, RTTMs: info.RTTMs, LossPermille: loss})
+			l.m.emit(LinkEvent{Peer: l.key, Event: event, State: LinkUp, Reason: reason, Path: PathClass(info.PathKind, info.SelectedAddr), Addr: info.SelectedAddr, RTTMs: info.RTTMs, LossPermille: loss, Move: move})
 		}
+	}
+}
+
+// pathMove says why the link moved from prev's path to info's, and what both
+// roads measured, from the selector's record of its last move. A move the
+// record does not explain, such as a second one between two looks, reports
+// both roads as they stand, with no reason.
+func pathMove(prev, info irohp2p.ConnInfo) (string, *kongproto.PathMove) {
+	if info.MoveReason != "" && info.MoveToAddr == info.SelectedAddr && time.Duration(info.MoveAgoMs)*time.Millisecond <= 2*linkPathPoll {
+		m := &kongproto.PathMove{
+			To:     kongproto.PathRoad{Path: PathClass(info.MoveToKind, info.MoveToAddr), Addr: info.MoveToAddr, RTTMs: info.MoveToRTTMs, LossPermille: info.MoveToLossPermille},
+			HoldMs: info.MoveHoldMs,
+		}
+		if info.MoveFromKind != "" {
+			m.From = kongproto.PathRoad{Path: PathClass(info.MoveFromKind, info.MoveFromAddr), Addr: info.MoveFromAddr, RTTMs: info.MoveFromRTTMs, LossPermille: info.MoveFromLossPermille}
+		}
+		return info.MoveReason, m
+	}
+	return "", &kongproto.PathMove{
+		From: kongproto.PathRoad{Path: PathClass(prev.PathKind, prev.SelectedAddr), Addr: prev.SelectedAddr, RTTMs: prev.RTTMs, LossPermille: selectedLoss(prev)},
+		To:   kongproto.PathRoad{Path: PathClass(info.PathKind, info.SelectedAddr), Addr: info.SelectedAddr, RTTMs: info.RTTMs, LossPermille: selectedLoss(info)},
 	}
 }
 

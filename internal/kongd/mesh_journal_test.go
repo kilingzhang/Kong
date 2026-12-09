@@ -32,7 +32,10 @@ func TestMeshJournalHoldsTheEvidence(t *testing.T) {
 	now := time.Now()
 	srv.recordLinkEvent(meshconn.LinkEvent{At: now, Peer: "keymac", Event: "connecting", State: meshconn.LinkConnecting})
 	srv.recordLinkEvent(meshconn.LinkEvent{At: now, Peer: "keymac", Event: "up", State: meshconn.LinkUp, Path: "relay", RTTMs: 180, PeerBuild: "0.3.0", PeerKind: "computer"})
-	srv.recordFlood("keymac", kongrpc.FloodRecord{At: now, Method: "fs.list", Reason: "breaker_open"})
+	srv.recordLinkEvent(meshconn.LinkEvent{At: now, Peer: "keymac", Event: "path_changed", State: meshconn.LinkUp, Reason: "dead", Path: "tailnet", RTTMs: 40,
+		Move: &kongproto.PathMove{From: kongproto.PathRoad{Path: "direct", RTTMs: 30, LossPermille: 130}, To: kongproto.PathRoad{Path: "tailnet", RTTMs: 40}}})
+	srv.recordPause("keymac", kongrpc.PauseRecord{At: now, Method: "fs.list", For: 5 * time.Second, Cause: kongproto.ErrCodeDeadlineExceeded})
+	srv.recordFlood("keymac", kongrpc.FloodRecord{At: now, Method: "fs.list", Rejected: 101})
 	srv.recordRequest("keymac", kongrpc.RequestRecord{At: now, Method: "fs.list", Lane: kongproto.LaneNormal, Took: 10 * time.Second, Deadline: 10 * time.Second, Outcome: kongproto.ErrCodeDeadlineExceeded, Path: "relay"})
 
 	phone := kongproto.Principal{Kind: "paired_bearer", PairedClientID: "phone-1", Transport: "link", RemoteAddr: "p2p://" + phoneKey}
@@ -62,9 +65,11 @@ func TestMeshJournalHoldsTheEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	links := out.Self.Links
-	if len(links) != 2 || links[0].Event != "up" || links[0].PeerBuild != "0.3.0" || links[0].Path != "relay" ||
-		links[1].Event != "flood_detected" || links[1].Method != "fs.list" {
-		t.Fatalf("link journal %+v, want the up (not the dial start) and the flood", links)
+	if len(links) != 4 || links[0].Event != "up" || links[0].PeerBuild != "0.3.0" || links[0].Path != "relay" ||
+		links[1].Event != "path_changed" || links[1].Reason != "dead" || links[1].Move == nil || links[1].Move.From.LossPermille != 130 ||
+		links[2].Event != "paused" || links[2].Method != "fs.list" || links[2].PausedMs != 5000 || links[2].Reason != kongproto.ErrCodeDeadlineExceeded ||
+		links[3].Event != "flood_detected" || links[3].Method != "fs.list" {
+		t.Fatalf("link journal %+v, want the up (not the dial start), the move, the pause and the flood", links)
 	}
 	if r := out.Self.Requests; len(r) != 1 || r[0].Device != "keymac" || r[0].Outcome != kongproto.ErrCodeDeadlineExceeded || r[0].Path != "relay" {
 		t.Fatalf("request journal %+v", r)

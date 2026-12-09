@@ -51,7 +51,7 @@ func propNodeCardGen() *rapid.Generator[NodeCard] {
 		card.Channels.Tailscale.DNSName = rapid.SampledFrom([]string{"", "mac.tail1234.ts.net", " mac.tail1234.ts.net. ", "mac.ts.net..", "mac.ts.net .", ". ."}).Draw(t, "dnsName")
 		card.Channels.Tailscale.Addrs = rapid.SliceOfN(tailnetAddr, 0, 4).Draw(t, "tsAddrs")
 		card.Channels.P2P.EndpointID = rapid.OneOf(rapid.Just(""), rapid.Just("hostid:AA"), rapid.Map(propMixedCaseHexGen(64), func(h string) string { return " " + h })).Draw(t, "endpointID")
-		card.Channels.P2P.RelayURL = rapid.SampledFrom([]string{"", " https://relay.example "}).Draw(t, "relayURL")
+		card.Channels.P2P.RelayURLs = rapid.SliceOfN(rapid.SampledFrom([]string{"", " https://relay.example ", "https://relay.example", "https://relay-b.example"}), 0, 3).Draw(t, "relayURLs")
 		card.Channels.P2P.DirectAddrs = rapid.SliceOfN(directAddr, 0, 4).Draw(t, "directAddrs")
 		card.Presence = NodePresence{
 			State:          NodePresenceState(rapid.SampledFrom([]string{"", "online", " ONLINE ", "Sleeping", "stopped", "offline", "restarting", "zombie"}).Draw(t, "state")),
@@ -353,12 +353,12 @@ func TestProp_SupersededSelfCardNeverClaimsLiveForeignDevice(t *testing.T) {
 	})
 }
 
-// Domain: the 16 fields of ServerSettings. Changing any single field makes two
+// Domain: the 15 fields of ServerSettings. Changing any single field makes two
 // otherwise equal settings unequal, so a settings change is never mistaken for
 // "nothing to save"; nil and empty relay lists stay equal.
 func TestProof_ServerSettingsEqualCoversEveryField(t *testing.T) {
 	typ := reflect.TypeOf(ServerSettings{})
-	if typ.NumField() != 16 {
+	if typ.NumField() != 15 {
 		t.Fatalf("ServerSettings has %d fields; update this proof's stated domain", typ.NumField())
 	}
 	for i := 0; i < typ.NumField(); i++ {

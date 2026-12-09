@@ -26,22 +26,17 @@ func genHydrateWindow(t *rapid.T, allowRunning bool) []agentproto.HydrateTurn {
 			items[j] = agentproto.TurnItem{ID: fmt.Sprintf("it-%d-%d", i, j), Kind: "assistant", Status: "completed"}
 		}
 		turns[i] = agentproto.HydrateTurn{TurnID: fmt.Sprintf("turn-%d", i), Status: rapid.SampledFrom(statuses).Draw(t, "status"), Items: items}
-		if rapid.Bool().Draw(t, "truncated") {
-			turns[i].ItemsTruncated = true
-			turns[i].OmittedItems = rapid.IntRange(1, 4).Draw(t, "omitted")
-		}
 	}
 	return turns
 }
 
 // fingerprintOf is what a client that holds turn exactly as served reports back.
 func fingerprintOf(turn agentproto.HydrateTurn) agentproto.KnownTurnFingerprint {
-	return agentproto.KnownTurnFingerprint{TurnID: turn.TurnID, Status: turn.Status, ItemCount: len(turn.Items), OmittedItems: turn.OmittedItems}
+	return agentproto.KnownTurnFingerprint{TurnID: turn.TurnID, Status: turn.Status, ItemCount: len(turn.Items)}
 }
 
 // fingerprintDescribes is the test's own reading of "the client already has
-// this settled turn": same turn, same status, and either the same trimmed view
-// or the complete turn of which the server now shows a trimmed view.
+// this settled turn": same turn, same status, same items.
 func fingerprintDescribes(kt agentproto.KnownTurnFingerprint, st agentproto.HydrateTurn) bool {
 	if kt.TurnID != st.TurnID || !strings.EqualFold(kt.Status, st.Status) {
 		return false
@@ -51,25 +46,18 @@ func fingerprintDescribes(kt agentproto.KnownTurnFingerprint, st agentproto.Hydr
 	default:
 		return false
 	}
-	sameView := kt.ItemCount == len(st.Items) && kt.OmittedItems == st.OmittedItems
-	fullCopy := st.ItemsTruncated && kt.OmittedItems == 0 && kt.ItemCount == len(st.Items)+st.OmittedItems
-	return sameView || fullCopy
+	return kt.ItemCount == len(st.Items)
 }
 
 // TestProp_UnchangedSettledWindowHydratesToNothing covers the 14dee74b hydration
 // fix: a client that reports the server's own window back, turn for turn,
-// receives an empty delta, including when turns were served trimmed.
+// receives an empty delta.
 func TestProp_UnchangedSettledWindowHydratesToNothing(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		window := genHydrateWindow(t, false)
 		known := make([]agentproto.KnownTurnFingerprint, len(window))
 		for i, turn := range window {
 			known[i] = fingerprintOf(turn)
-			// A client that kept the complete turn reports every item.
-			if turn.ItemsTruncated && rapid.Bool().Draw(t, "clientHasFullTurn") {
-				known[i].ItemCount += turn.OmittedItems
-				known[i].OmittedItems = 0
-			}
 		}
 		// The client may hold older turns the server window no longer includes.
 		older := rapid.IntRange(0, 2).Draw(t, "olderKnown")
@@ -98,13 +86,11 @@ func TestProp_KnownTurnTrimNeverHidesAChange(t *testing.T) {
 		}
 		if len(known) > 0 && rapid.Bool().Draw(t, "staleTurn") {
 			kt := &known[rapid.IntRange(0, len(known)-1).Draw(t, "staleIndex")]
-			switch rapid.SampledFrom([]string{"status", "count", "omitted", "id"}).Draw(t, "staleField") {
+			switch rapid.SampledFrom([]string{"status", "count", "id"}).Draw(t, "staleField") {
 			case "status":
 				kt.Status = "running"
 			case "count":
 				kt.ItemCount++
-			case "omitted":
-				kt.OmittedItems += 7
 			case "id":
 				kt.TurnID = "rolled-back-" + kt.TurnID
 			}

@@ -743,8 +743,7 @@ func (r *Controller) remoteDesktopAcquireControl() {
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			LeaseID string `json:"lease_id"`
 		}
@@ -768,7 +767,7 @@ func (r *Controller) remoteDesktopAcquireControl() {
 					case kongproto.ErrCodePermissionNeedsRestart:
 						st.detail = "needs_restart"
 					default:
-						st.detail = apiErr.Message
+						st.detail = apiErr.Text()
 					}
 				} else {
 					st.detail = err.Error()
@@ -844,8 +843,7 @@ func (r *Controller) remoteDesktopReleaseControl() {
 	r.syncRemoteDesktopNativeInteraction()
 	r.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		_ = client.Call(ctx, "remotehost.control.release", map[string]any{
 			"session_id": sessionID, "lease_id": leaseID,
 		}, nil)

@@ -179,7 +179,7 @@ func normalizeHostRecord(in kongproto.HostRecord, defaultSource string) (kongpro
 	out.Icon = strings.TrimSpace(out.Icon)
 	out.SSHAgent = strings.TrimSpace(out.SSHAgent)
 	out.Token = strings.TrimSpace(out.Token)
-	out.IrohRelayURL = strings.TrimSpace(out.IrohRelayURL)
+	out.IrohRelayURLs = kongproto.UniqueTrimmedStrings(out.IrohRelayURLs)
 	out.IrohDirectAddrs = kongproto.UniqueTrimmedStrings(out.IrohDirectAddrs)
 	out.RegistryAccount = strings.TrimSpace(out.RegistryAccount)
 	out.RegistryCredentialVersion = strings.TrimSpace(out.RegistryCredentialVersion)
@@ -491,8 +491,8 @@ func mergeMatchedHostRecord(in, ex kongproto.HostRecord, mergeEndpoints bool) ko
 		in.RegistryCredentialIssuedAtUnix = 0
 	}
 	if sameIdentity {
-		if strings.TrimSpace(in.IrohRelayURL) == "" && strings.TrimSpace(ex.IrohRelayURL) != "" {
-			in.IrohRelayURL = ex.IrohRelayURL
+		if len(in.IrohRelayURLs) == 0 && len(ex.IrohRelayURLs) > 0 {
+			in.IrohRelayURLs = ex.IrohRelayURLs
 		}
 		if len(in.IrohDirectAddrs) == 0 && len(ex.IrohDirectAddrs) > 0 {
 			in.IrohDirectAddrs = slices.Clone(ex.IrohDirectAddrs)

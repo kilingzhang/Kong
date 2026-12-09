@@ -442,8 +442,7 @@ func (r *Controller) unlockFailureText(detail string) string {
 }
 
 func (r *Controller) remoteDesktopAutoUnlockAsync(gen uint64, client *kongrpc.Client) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	var res kongproto.RemoteHostUnlockResult
 	err := client.Call(ctx, "remotehost.unlock", map[string]any{}, &res)
 	var status kongproto.RemoteHostStatus
@@ -490,8 +489,7 @@ func (r *Controller) remoteDesktopSubmitUnlockModal() {
 	st.unlockUI.unlockErr = ""
 	r.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		if mode == "configure" {
 			on := true
 			var status kongproto.RemoteHostStatus
@@ -552,8 +550,7 @@ func (r *Controller) remoteDesktopToggleHostSecurity(cfg kongproto.RemoteHostUnl
 	st.unlockUI.unlockBusy = true
 	r.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var status kongproto.RemoteHostStatus
 		err := client.Call(ctx, "remotehost.unlock.configure", cfg, &status)
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
@@ -579,8 +576,7 @@ func (r *Controller) remoteDesktopLockScreen() {
 	client := st.client
 	isWindowsHost := strings.EqualFold(st.status.Platform, "windows")
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		if err := client.Call(ctx, "remotehost.lock", map[string]any{}, nil); err != nil {
 			if isWindowsHost {
 				return

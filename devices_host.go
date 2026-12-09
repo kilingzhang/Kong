@@ -166,14 +166,12 @@ func (h *devicesHost) ApplyLocalP2PProbeResult(res p2p.ProbeResult) {
 	if res.IrohEndpointID != "" {
 		netSt.IrohEndpointID = res.IrohEndpointID
 	}
-	if res.IrohRelayURL != "" {
-		netSt.IrohRelayURL = res.IrohRelayURL
+	if len(res.Relays) > 0 {
+		netSt.IrohRelays = append([]kongproto.IrohRelayStatus(nil), res.Relays...)
 	}
 	netSt.IrohDirectAddrs = append([]string(nil), res.DirectAddrs...)
 	netSt.IrohHasPublicAddr = res.HasPublicAddr
 	netSt.IrohFakeIPTUN = res.FakeIPTUNDetected
-	netSt.IrohRelayConnected = res.RelayConnected
-	netSt.IrohRelayError = res.RelayError
 }
 func (h *devicesHost) AcceptServerStatus(st kongproto.ServerStatus) {
 	h.a.gwMgr().AcceptServerStatus(st)
@@ -343,7 +341,7 @@ func (h *devicesHost) CloudRegistrySnapshot() []devicesui.CloudRegistryHost {
 			HostID:          item.HostID,
 			Label:           kit.FirstDisplayHostLabel(item.Label),
 			Endpoints:       item.Endpoints,
-			IrohRelayURL:    item.IrohRelayURL,
+			IrohRelayURLs:   item.IrohRelayURLs,
 			IrohDirectAddrs: item.IrohDirectAddrs,
 			Token:           item.Token,
 			Card:            item.Card,
@@ -563,7 +561,7 @@ func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bo
 			HostID:          h.HostID,
 			Label:           kit.FirstDisplayHostLabel(h.Label),
 			Endpoints:       append([]string(nil), h.Endpoints...),
-			IrohRelayURL:    h.IrohRelayURL,
+			IrohRelayURLs:   append([]string(nil), h.IrohRelayURLs...),
 			IrohDirectAddrs: append([]string(nil), h.IrohDirectAddrs...),
 			Card:            &cardCopy,
 			Source:          "icloud",
@@ -683,8 +681,7 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	}
 	gen := a.gwMgr().ServerGenFor(sid)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		raw, err := a.gwMgr().CallNodeRaw(ctx, sid, "agent.project.add", map[string]any{
 			"name":      baseName,
 			"root_path": cleanPath,

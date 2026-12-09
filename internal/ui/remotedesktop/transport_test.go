@@ -107,7 +107,7 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 		HostID:          "host-peer-mac",
 		Label:           "Peer Mac",
 		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(peerKey)},
-		IrohRelayURL:    "https://relay.example.com/",
+		IrohRelayURLs:   []string{"https://relay.example.com/"},
 		IrohDirectAddrs: []string{"192.168.1.60:51820"},
 		Token:           "tok-icloud-peer",
 		Source:          "icloud",
@@ -135,11 +135,11 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 		GatewayHosts: h.hosts,
 		CloudRegistry: []CloudHostEntry{
 			{
-				HostID:       "host-cloud-only",
-				Label:        "Cloud Mac",
-				Endpoints:    []string{kongproto.FormatIrohP2PEndpoint(cloudKey)},
-				IrohRelayURL: "https://relay.example.com/",
-				Token:        "tok-cloud-registry",
+				HostID:        "host-cloud-only",
+				Label:         "Cloud Mac",
+				Endpoints:     []string{kongproto.FormatIrohP2PEndpoint(cloudKey)},
+				IrohRelayURLs: []string{"https://relay.example.com/"},
+				Token:         "tok-cloud-registry",
 				Card: kongproto.NodeCard{HostID: "host-cloud-only", Channels: kongproto.NodeChannelManifest{
 					P2P: kongproto.P2PChannelInfo{EndpointID: cloudKey, DirectAddrs: []string{"192.168.1.61:51820"}},
 				}},
@@ -153,7 +153,7 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 	if !ok || rec.ID != "peer-id-1" {
 		t.Fatalf("expected SessionHost to match peer-id-1, ok=%v rec=%+v", ok, rec)
 	}
-	if rec.Token != "tok-icloud-peer" || rec.IrohRelayURL != "https://relay.example.com/" || !slices.Equal(rec.IrohDirectAddrs, []string{"192.168.1.60:51820"}) {
+	if rec.Token != "tok-icloud-peer" || !slices.Equal(rec.IrohRelayURLs, []string{"https://relay.example.com/"}) || !slices.Equal(rec.IrohDirectAddrs, []string{"192.168.1.60:51820"}) {
 		t.Fatalf("expected bootstrapStore credentials and roads merged into peer record, got %+v", rec)
 	}
 

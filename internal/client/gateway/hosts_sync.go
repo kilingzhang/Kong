@@ -6,7 +6,6 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/pathfmt"
 	"strings"
-	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -59,8 +58,7 @@ func (g *Manager) SyncRemoteHostsFromLocalServer() {
 				g.SyncRemoteHostsFromLocalServer()
 			}
 		}()
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongproto.HostsListOutput
 		if err := g.CallServerNode(ctx, LocalServerID, "hosts.list", nil, &out); err == nil {
 			g.host.PostHubUIUpdate(func() {

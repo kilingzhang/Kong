@@ -190,9 +190,6 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 		"turn-3": base.Add(230 * time.Second).UnixMilli(),
 		"turn-4": base.Add(300 * time.Second).UnixMilli(),
 	}
-	sv.OlderPull.TurnOmitted = map[string]*chat.AgentTurnOmittedState{
-		"turn-2": {Count: 3},
-	}
 	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: base.UnixMilli(), Text: "Filter all session warnings in UI"},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", Command: "go vet .", DurationMs: 99_000},
@@ -239,10 +236,6 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 		t.Fatalf("expected 2 Copy buttons (one per real user turn), got %d", copyBtnCount)
 	}
 
-	if !tt.HasText(a.msg().AgentTurnLoadEarlierSteps(3)) {
-		t.Fatalf("expected omitted items control for continuation turn-2 to remain visible; texts=%v", tt.Texts())
-	}
-
 	ans1Box, ok1 := tt.Find("Running background tests now.")
 	work2Box, okW2 := tt.Find("Ran go test .")
 	ans2Box, ok2 := tt.Find("Tests passed; checking signing environment.")
@@ -251,9 +244,8 @@ func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *tes
 		t.Fatalf("missing expected continuation nodes: ok1=%v okW2=%v ok2=%v okT3=%v texts=%v", ok1, okW2, ok2, okT3, tt.Texts())
 	}
 	// Intra-turn spacing between merged segments must stay compact (no 22pt invisible footer + 26pt turn gap).
-	// Note turn-2 also renders the "Load 3 earlier steps" button above Ran go test ., so check ans-2 -> think-3 directly.
 	if gap1 := work2Box.Y - (ans1Box.Y + ans1Box.H); gap1 >= 60 {
-		t.Fatalf("expected compact intra-turn gap between ans-1 and work-2 (with omitted control), got %.1f", gap1)
+		t.Fatalf("expected compact intra-turn gap between ans-1 and work-2, got %.1f", gap1)
 	}
 	if gap2 := think3Box.Y - (ans2Box.Y + ans2Box.H); gap2 >= 26 {
 		t.Fatalf("expected compact intra-turn gap between ans-2 and think-3, got %.1f", gap2)

@@ -17,8 +17,10 @@ import (
 type sshLink struct {
 	opts sshtunnel.Options
 
-	mu      sync.Mutex
-	tun     *sshtunnel.Tunnel
+	mu  sync.Mutex
+	tun *sshtunnel.Tunnel
+	// road is the road of tun (see Link.Road).
+	road    uint64
 	opening bool
 	closed  bool
 	changed chan struct{}
@@ -82,6 +84,7 @@ func (l *sshLink) OpenStream(ctx context.Context, _ kongproto.Lane) (Stream, err
 		fresh = l.tun
 	} else {
 		l.tun = fresh
+		l.road = nextRoad()
 	}
 	l.notifyLocked()
 	l.mu.Unlock()
@@ -134,8 +137,17 @@ func SSHLinkMode(l Link) string {
 	return sl.tun.Mode()
 }
 
-func (l *sshLink) Peer() string          { return l.opts.Endpoint }
-func (l *sshLink) Kind() string          { return "ssh" }
+func (l *sshLink) Peer() string { return l.opts.Endpoint }
+func (l *sshLink) Kind() string { return "ssh" }
+
+func (l *sshLink) Road() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.tun == nil {
+		return 0
+	}
+	return l.road
+}
 func (l *sshLink) Done() <-chan struct{} { return l.done }
 
 func (l *sshLink) Close() error {

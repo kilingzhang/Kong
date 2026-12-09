@@ -570,9 +570,8 @@ func (u *Controller) fetchUsageSummaries(force bool) {
 		hostID := sid
 		u.host.RunAsync(func() {
 			var sum kongproto.Summary
-			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+			ctx := context.Background()
 			err := u.host.CallUsageRPC(ctx, hostID, "usage.summary", in, &sum)
-			cancel()
 
 			u.host.PublishUI(func() {
 				if u.HostData.SummaryGen != gen {
@@ -651,9 +650,8 @@ func (u *Controller) FetchLimits(force bool) {
 		hostID := sid
 		u.host.RunAsync(func() {
 			var snap kongproto.LimitsSnapshot
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			ctx := context.Background()
 			err := u.host.CallUsageRPC(ctx, hostID, "usage.limits", map[string]bool{"refresh": force}, &snap)
-			cancel()
 			u.host.PublishUI(func() {
 				if u.HostData.LimitsGen != gen {
 					return
@@ -711,9 +709,8 @@ func (u *Controller) EnsureLimitsForServer(serverID string) {
 
 	u.host.RunAsync(func() {
 		var snap kongproto.LimitsSnapshot
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx := context.Background()
 		err := u.host.CallUsageRPC(ctx, sid, "usage.limits", map[string]bool{"refresh": false}, &snap)
-		cancel()
 		u.host.PublishUI(func() {
 			if u.HostData.LimitsGen != gen {
 				return

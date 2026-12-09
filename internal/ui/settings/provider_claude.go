@@ -225,12 +225,6 @@ func (s *Controller) RefreshClaudeStatusForServerAsync(serverID string, force bo
 	}
 	query := &agentchat.ClaudeStatusQuery{Generation: gen, Fallback: false}
 	form.StatusQuery = query
-	fastTimeout := 4 * time.Second
-	liveTimeout := 25 * time.Second
-	if sid != kit.LocalServerID {
-		fastTimeout = 10 * time.Second
-		liveTimeout = 35 * time.Second
-	}
 	go func() {
 		var st agentproto.ClaudeStatus
 		var err error
@@ -240,10 +234,9 @@ func (s *Controller) RefreshClaudeStatusForServerAsync(serverID string, force bo
 		var cached agentproto.ClaudeStatus
 		haveCached := false
 		if !force {
-			fastCtx, fastCancel := context.WithTimeout(context.Background(), fastTimeout)
+			fastCtx := context.Background()
 			var cachedSnap agentproto.ProviderStatusSnapshot
 			cacheErr := gw.CallServerNode(fastCtx, sid, "provider.status", map[string]any{"driver": agentproto.EngineClaude}, &cachedSnap)
-			fastCancel()
 			if cacheErr == nil {
 				cached, _ = agentproto.DecodeProviderStatusDetail[agentproto.ClaudeStatus](cachedSnap)
 				haveCached = true
@@ -267,8 +260,7 @@ func (s *Controller) RefreshClaudeStatusForServerAsync(serverID string, force bo
 				}
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var liveSnap agentproto.ProviderStatusSnapshot
 		err = gw.CallServerNode(ctx, sid, "provider.refresh", map[string]any{"driver": agentproto.EngineClaude, "force": force}, &liveSnap)
 		if err == nil {
@@ -316,8 +308,7 @@ func (s *Controller) RunClaudeRPCForServer(serverID, method string, payload any,
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 		var (
 			st  agentproto.ClaudeStatus
 			err error

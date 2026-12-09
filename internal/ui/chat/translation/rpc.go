@@ -134,8 +134,7 @@ func (c *Controller) RefreshModelsAsync() {
 	c.Mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.TranslationModelsOutput
 		err := c.host.CallNode(ctx, target, "plugin.translation.models", kongrpc.TranslationModelsInput{
 			ProviderID: providerID,
@@ -187,8 +186,7 @@ func (c *Controller) TestConnectionAsync() {
 	c.Mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.TranslationTestOutput
 		err := c.host.CallNode(ctx, target, "plugin.translation.test", kongrpc.TranslationTestInput{
 			ProviderID: providerID,
@@ -240,8 +238,7 @@ func (c *Controller) RefreshCacheStatsAsync() {
 	c.Mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.TranslationCacheStatsOutput
 		err := c.host.CallNode(ctx, target, "plugin.translation.cache.stats", nil, &out)
 		c.PostUIUpdate(func() {
@@ -284,8 +281,7 @@ func (c *Controller) ClearCacheAsync() {
 	c.host.InvalidateSettingsViews()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.TranslationCacheClearOutput
 		err := c.host.CallNode(ctx, target, "plugin.translation.cache.clear", nil, &out)
 		c.PostUIUpdate(func() {
@@ -321,8 +317,7 @@ func (c *Controller) RequestItemTranslation(sessionID, _ string, itemID, fallbac
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var ov agentproto.TurnItemOverlay
 		err := c.host.CallNode(ctx, ownerSID, "plugin.translation.retranslate_item", kongrpc.TranslationRetranslateInput{
 			SessionID: rawSessionID,
@@ -351,8 +346,7 @@ func (c *Controller) StopItemTranslation(sessionID, itemID string) {
 	c.host.DeleteDirectItemOverlay(sessionID, itemID)
 	ownerSID, rawSessionID := splitServerEntityID(sessionID)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.TranslationCancelOutput
 		_ = c.host.CallNode(ctx, ownerSID, "plugin.translation.cancel_item", kongrpc.TranslationCancelInput{
 			SessionID: rawSessionID,

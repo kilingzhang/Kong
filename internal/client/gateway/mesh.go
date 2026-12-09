@@ -191,7 +191,7 @@ func (g *Manager) RemoteConnSnapshot(serverID string) (ServerConnState, bool) {
 					rec.HostID = strings.TrimSpace(gwID)
 				}
 				rec.Endpoints = slices.Clone(gw.Endpoints)
-				rec.IrohRelayURL = gw.IrohRelayURL
+				rec.IrohRelayURLs = slices.Clone(gw.IrohRelayURLs)
 				rec.IrohDirectAddrs = slices.Clone(gw.IrohDirectAddrs)
 				rec.Source = gw.Source
 				rec.Card = gw.Card
@@ -528,8 +528,7 @@ func (g *Manager) RetryRemoteHostAsync(serverID string) {
 		target = ""
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.MeshNodesListOutput
 		in := kongrpc.MeshPeersReconcileInput{HostID: target, Retry: true}
 		if err := g.CallServerNode(ctx, LocalServerID, "mesh.peers.reconcile", in, &out); err == nil && len(out.Nodes) > 0 {
@@ -577,8 +576,7 @@ func (g *Manager) WakeIdleRemoteHostConnect(serverID string) {
 	g.rt.Mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.MeshNodesListOutput
 		in := kongrpc.MeshPeersReconcileInput{HostID: sid, ProbeOnce: true}
 		if err := g.CallServerNode(ctx, LocalServerID, "mesh.peers.reconcile", in, &out); err == nil && len(out.Nodes) > 0 {
@@ -626,8 +624,7 @@ func (g *Manager) PingRemoteHost(serverID string) {
 
 	go func() {
 		start := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var stResp kongproto.ServerStatus
 		err := g.CallServerNode(ctx, sid, "server.status", nil, &stResp)
 		rtt := time.Since(start).Milliseconds()
@@ -679,7 +676,7 @@ func (g *Manager) ActiveIngressLinkStats() (kongrpc.MeshLinkStats, bool) {
 		LostPackets:   ls.LostPackets,
 	}
 	if ls.PathKind == "relay" {
-		out.RelayNode = ls.RelayURL
+		out.RelayNode = ls.SelectedAddr
 	} else {
 		out.RemoteAddr = ls.SelectedAddr
 	}

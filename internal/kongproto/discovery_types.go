@@ -13,7 +13,7 @@ type DiscoveredHost struct {
 	Label           string   `json:"label"`
 	Endpoints       []string `json:"endpoints"`
 	IrohEndpointID  string   `json:"iroh_endpoint_id,omitempty"`
-	IrohRelayURL    string   `json:"iroh_relay_url,omitempty"`
+	IrohRelayURLs   []string `json:"iroh_relay_urls,omitempty"`
 	IrohDirectAddrs []string `json:"iroh_direct_addrs,omitempty"`
 	Source          string   `json:"source"` // "icloud" | "tailscale" | "lan"
 	RequiresPairing bool     `json:"requires_pairing"`
@@ -39,8 +39,8 @@ func (d DiscoveredHost) LinkCard() NodeCard {
 	if card.DeviceKey() == "" {
 		card.Channels.P2P.EndpointID = strings.TrimSpace(d.IrohEndpointID)
 	}
-	if card.Channels.P2P.RelayURL == "" {
-		card.Channels.P2P.RelayURL = strings.TrimSpace(d.IrohRelayURL)
+	if len(card.Channels.P2P.RelayURLs) == 0 {
+		card.Channels.P2P.RelayURLs = slices.Clone(d.IrohRelayURLs)
 	}
 	if len(card.Channels.P2P.DirectAddrs) == 0 {
 		card.Channels.P2P.DirectAddrs = append([]string(nil), d.IrohDirectAddrs...)
@@ -74,7 +74,7 @@ func normalizeDiscoveredHost(host DiscoveredHost) DiscoveredHost {
 	host.Source = NormalizeDiscoverySource(host.Source)
 	host.Endpoints = slices.Clone(host.Endpoints)
 	host.IrohEndpointID = strings.ToLower(strings.TrimSpace(host.IrohEndpointID))
-	host.IrohRelayURL = strings.TrimSpace(host.IrohRelayURL)
+	host.IrohRelayURLs = UniqueTrimmedStrings(host.IrohRelayURLs)
 	host.IrohDirectAddrs = UniqueTrimmedStrings(host.IrohDirectAddrs)
 	token := strings.TrimSpace(host.Token)
 	recordID := strings.TrimSpace(host.RecordID)
@@ -156,8 +156,8 @@ func MergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 				if strings.TrimSpace(d.Label) != "" {
 					existing.Label = d.Label
 				}
-				if d.IrohRelayURL != "" {
-					existing.IrohRelayURL = d.IrohRelayURL
+				if len(d.IrohRelayURLs) > 0 {
+					existing.IrohRelayURLs = d.IrohRelayURLs
 				}
 				if d.IrohEndpointID != "" {
 					existing.IrohEndpointID = d.IrohEndpointID
@@ -166,8 +166,8 @@ func MergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 					existing.Card = d.Card
 				}
 			} else {
-				if existing.IrohRelayURL == "" && d.IrohRelayURL != "" {
-					existing.IrohRelayURL = d.IrohRelayURL
+				if len(existing.IrohRelayURLs) == 0 && len(d.IrohRelayURLs) > 0 {
+					existing.IrohRelayURLs = d.IrohRelayURLs
 				}
 				if existing.IrohEndpointID == "" && d.IrohEndpointID != "" {
 					existing.IrohEndpointID = d.IrohEndpointID

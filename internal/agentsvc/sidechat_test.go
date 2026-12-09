@@ -796,7 +796,7 @@ func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
 	if err != nil || !slices.Equal(turnIDs(hydrated.Turns), []string{firstID, secondID}) {
 		t.Fatalf("hydrate of legacy side chat: turns=%v err=%v", turnIDs(hydrated.Turns), err)
 	}
-	older, err := svc.LoadOlderTurns(ctx, side.ID, secondID, 0)
+	older, err := svc.LoadOlderTurns(ctx, side.ID, secondID)
 	if err != nil || older.HasMore || !slices.Equal(turnIDs(older.Turns), []string{firstID}) {
 		t.Fatalf("older turns of legacy side chat: turns=%v more=%v err=%v", turnIDs(older.Turns), older.HasMore, err)
 	}
@@ -992,7 +992,7 @@ func TestMergeBackPrefixesAreStrippedFromHistoryAndLiveItems(t *testing.T) {
 		t.Fatalf("live user text = %q, want %q", streamed, wantStream)
 	}
 
-	older, err := svc.LoadOlderTurns(ctx, parent.ID, "boundary", 0)
+	older, err := svc.LoadOlderTurns(ctx, parent.ID, "boundary")
 	if err != nil {
 		t.Fatal(err)
 	}

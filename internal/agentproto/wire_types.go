@@ -116,25 +116,12 @@ type OlderTurnsResult struct {
 	HasMore bool          `json:"has_more,omitempty"`
 }
 
-// TurnItemsPageResult is one page of omitted intermediate items inside a single
-// turn, preceding beforeItemID in chronological order.
-type TurnItemsPageResult struct {
-	TurnID        string     `json:"turn_id"`
-	Items         []TurnItem `json:"items"`
-	HasMore       bool       `json:"has_more,omitempty"`
-	OmittedItems  int        `json:"omitted_items,omitempty"`
-	OmittedBefore string     `json:"omitted_before,omitempty"`
-}
-
-// ItemDetailChunkResult carries one bounded byte slice of a full JSON-encoded
-// TurnItem so arbitrarily large items can be pulled below MaxMessageBytes.
-type ItemDetailChunkResult struct {
-	TurnID     string `json:"turn_id"`
-	ItemID     string `json:"item_id"`
-	Chunk      []byte `json:"chunk,omitempty"`
-	NextOffset int    `json:"next_offset,omitempty"`
-	TotalBytes int    `json:"total_bytes"`
-	HasMore    bool   `json:"has_more,omitempty"`
+// ItemDetailResult is a turn item in full, for one the session opened with
+// in short.
+type ItemDetailResult struct {
+	TurnID string   `json:"turn_id"`
+	ItemID string   `json:"item_id"`
+	Item   TurnItem `json:"item"`
 }
 
 // TitleEvent reports the outcome of a title generation the user asked for, so

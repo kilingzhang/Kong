@@ -29,11 +29,11 @@ type EndpointConfig struct {
 	SecretKeyHex string
 	// ALPN is the QUIC ALPN protocol identifier (e.g. "kong-p2p/1").
 	ALPN string
-	// RelayURL optionally adds one or more comma/whitespace-separated custom
-	// iroh-relay HTTPS URLs. Unless DisableDefaultRelays is true, custom relays
-	// are merged with default global relays so Iroh benchmarks all relays and
-	// automatically picks the lowest-latency home relay (e.g. domestic in CN,
-	// global overseas).
+	// RelayURL lists the owner's relays, comma/whitespace-separated iroh-relay
+	// HTTPS URLs. The endpoint holds every one of them: it stays connected to
+	// each, so other devices can reach it through any of them. Unless
+	// DisableDefaultRelays is true they are merged with the default global
+	// relays, and the nearest relay overall is held as well.
 	RelayURL string
 	// ProxyURL optionally routes relay/discovery HTTPS traffic through an explicit HTTP(S) proxy.
 	ProxyURL string
@@ -83,17 +83,27 @@ type PathInfo struct {
 
 // EndpointInfo summarizes an active Iroh endpoint's identity and observed coordinates.
 type EndpointInfo struct {
-	EndpointID     string   // 64-char lowercase hex Ed25519 public key
-	RelayURL       string   // active home relay URL, if connected
-	RelayConnected bool     // true when connected to at least one home relay
-	RelayError     string   // most recent home relay connection error, if any
-	DirectAddrs    []string // observed UDP socket addresses (ip:port)
+	EndpointID string // 64-char lowercase hex Ed25519 public key
+	// Relays are the relays the endpoint holds: the home relay, the nearest
+	// overall, first, then each of the owner's relays.
+	Relays      []RelayInfo
+	DirectAddrs []string // observed UDP socket addresses (ip:port)
+}
+
+// RelayInfo is one relay an endpoint holds.
+type RelayInfo struct {
+	URL       string
+	Connected bool
+	LatencyMs int64  // round trip the last network check measured; 0 before one
+	Error     string // the last connection error while not connected
 }
 
 // PeerAddr identifies a remote device plus its known roads.
 type PeerAddr struct {
-	EndpointID   string
-	RelayURL     string
+	EndpointID string
+	// Relays are the URLs of the relays the device holds; the link opens a
+	// path through each.
+	Relays       []string
 	DirectAddrs  []string
 	TailnetAddrs []string // tailnet socket addresses ("ip:port")
 }
@@ -104,8 +114,23 @@ type ConnInfo struct {
 	PathKind     string // kind of the selected path: "direct", "tailnet", or "relay"
 	RTTMs        int64
 	SelectedAddr string // selected UDP socket ip:port, tailnet address, or relay URL
-	RelayURL     string // attached Iroh relay URL on this connection
 	Paths        []PathInfo
+	// The selector's last change of path for this device: why, and what the
+	// path left and the path taken measured when it decided. MoveReason is
+	// empty before the first, else "first", "dead", "lan" or "cheaper".
+	MoveReason           string
+	MoveAgoMs            int64 // milliseconds since the move
+	MoveFromKind         string
+	MoveFromAddr         string
+	MoveFromRTTMs        int64
+	MoveFromLossPermille int64
+	MoveToKind           string
+	MoveToAddr           string
+	MoveToRTTMs          int64
+	MoveToLossPermille   int64
+	// MoveHoldMs is how long a cheaper path had to stay cheaper before the
+	// move (zero for a move that is not held).
+	MoveHoldMs int64
 }
 
 // ConnStats reports live transport counters and path telemetry for blackhole
@@ -114,7 +139,6 @@ type ConnStats struct {
 	PathKind           string // kind of the selected path: "direct", "tailnet", or "relay"
 	RTTMs              int64
 	SelectedAddr       string
-	RelayURL           string
 	SentPackets        uint64
 	LostPackets        uint64
 	SentBytes          uint64
@@ -174,6 +198,10 @@ type FaultRule struct {
 	DelayMs      int64  // added one-way delay
 	RateKbps     int64  // bottleneck rate in kbit/s, each destination with its own queue; 0 for none
 	QueueMs      int64  // longest wait in the bottleneck queue before a packet is dropped; 0 for no limit
+	// RepliesOnly passes a packet only on a flow its destination opened,
+	// after the destination sent to the sender, as a Tailscale node does with
+	// a packet its ACL refuses. Tailnet road only.
+	RepliesOnly bool
 }
 
 // Faults injects loss, blocking and delay into the roads of every endpoint

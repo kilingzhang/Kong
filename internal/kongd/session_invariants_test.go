@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,11 +41,15 @@ func waitHandlerEnded(t *testing.T, ended <-chan error, within time.Duration) er
 	}
 }
 
-// No request outlives its deadline on the caller, and the server ends the
-// handler at the budget the caller sent.
-func TestSessionRequestEndsAtCallerDeadline(t *testing.T) {
+// A caller's deadline does not shorten a method's budget, and the server
+// ends the handler at the budget the caller sent.
+func TestSessionRequestEndsAtItsBudget(t *testing.T) {
 	srv, cfg, _, _, _ := startInProcessServer(t, false, false)
 	_, ended := blockUntilDone(srv, "remotehost.status")
+	srv.RegisterMethod("remotehost.apps", func(ctx context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+		time.Sleep(400 * time.Millisecond)
+		return map[string]any{}, nil
+	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -54,21 +59,15 @@ func TestSessionRequestEndsAtCallerDeadline(t *testing.T) {
 	}
 	defer cli.Close(ctx)
 
-	callCtx, callCancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	callCtx, callCancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer callCancel()
-	began := time.Now()
-	err = cli.Call(callCtx, "remotehost.status", nil, nil)
-	if elapsed := time.Since(began); elapsed > time.Second {
-		t.Fatalf("call returned %s after a 300ms deadline", elapsed)
+	if err := cli.Call(callCtx, "remotehost.apps", nil, nil); err != nil {
+		t.Fatalf("a 100 ms caller deadline cut a call its method allows: %v", err)
 	}
-	if apiErr, ok := kongproto.AsAPIError(err); !ok || apiErr.Code != kongproto.ErrCodeDeadlineExceeded {
-		t.Fatalf("expected deadline_exceeded, got %v", err)
-	}
-	waitHandlerEnded(t, ended, 2*time.Second)
 
 	// A caller that sends only a budget gets the server's own answer when it
 	// runs out, not a reply that waits on the handler.
-	began = time.Now()
+	began := time.Now()
 	status, body := postTestRPC(t, unixHTTPClient(cfg.SocketPath), "http://localhost", "", "", "remotehost.status", nil, http.Header{
 		kongproto.HeaderBudgetMs: {"200"},
 	})
@@ -81,6 +80,29 @@ func TestSessionRequestEndsAtCallerDeadline(t *testing.T) {
 	}
 	if err := waitHandlerEnded(t, ended, 2*time.Second); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("handler saw %v, want its budget to run out", err)
+	}
+}
+
+// Every answered request says how long its handler ran, so the caller can
+// tell the other device's time from the network's.
+func TestSessionReplyCarriesHandlerTime(t *testing.T) {
+	srv, cfg, _, _, _ := startInProcessServer(t, false, false)
+	srv.RegisterMethod("remotehost.status", func(ctx context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+		time.Sleep(150 * time.Millisecond)
+		return map[string]any{}, nil
+	})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost"+kongproto.RPCPathPrefix+"remotehost.status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := unixHTTPClient(cfg.SocketPath).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	ms, err := strconv.ParseInt(resp.Header.Get(kongproto.HeaderHandlerMs), 10, 64)
+	if resp.StatusCode != http.StatusOK || err != nil || ms < 150 || ms > 2000 {
+		t.Fatalf("reply %d with %s %q, want the handler's 150 ms", resp.StatusCode, kongproto.HeaderHandlerMs, resp.Header.Get(kongproto.HeaderHandlerMs))
 	}
 }
 

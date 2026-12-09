@@ -10,7 +10,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // renderSnugAllAppsSpringBoard renders Snug's 4-column iOS SpringBoard icon grid
@@ -515,13 +514,12 @@ func (r *Controller) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWin
 		action = fmt.Sprintf("bring:%d", displayID)
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx := context.Background()
 		err := client.Call(ctx, "remotehost.window.action", map[string]any{
 			"pid":       win.PID,
 			"window_id": win.ID,
 			"action":    action,
 		}, nil)
-		cancel()
 		if err != nil {
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				delete(cur.appStage.desktopBroughtWinIDs, win.ID)
@@ -531,13 +529,12 @@ func (r *Controller) remoteDesktopBringDesktopWindow(win kongproto.RemoteHostWin
 		var winOut struct {
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
-		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		rCtx := context.Background()
 		if wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				cur.windows = winOut.Windows
 			})
 		}
-		rCancel()
 	}()
 }
 
@@ -553,13 +550,12 @@ func (r *Controller) remoteDesktopPutBackDesktopWindow(win kongproto.RemoteHostW
 	client := st.client
 	gen := st.gen
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx := context.Background()
 		err := client.Call(ctx, "remotehost.window.action", map[string]any{
 			"pid":       win.PID,
 			"window_id": win.ID,
 			"action":    "put_back",
 		}, nil)
-		cancel()
 		if err != nil {
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				if cur.appStage.desktopBroughtWinIDs == nil {
@@ -575,12 +571,11 @@ func (r *Controller) remoteDesktopPutBackDesktopWindow(win kongproto.RemoteHostW
 		var winOut struct {
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
-		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		rCtx := context.Background()
 		if wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				cur.windows = winOut.Windows
 			})
 		}
-		rCancel()
 	}()
 }

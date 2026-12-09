@@ -146,8 +146,7 @@ func (a *Controller) agentSetSessionSelectionFull(sessionID string, upd agentpro
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		params := map[string]any{
 			"session_id":       sessionID,
 			"engine":           normEngine,
@@ -758,8 +757,7 @@ func (a *Controller) agentResumeSession(blockID, continuePrompt string) {
 		sessionID := sess.ID
 		sid, _ := kit.SplitServerEntityID(sessionID)
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			_, err := a.gwMgr.CallAgentRPC(ctx, sid, "resource.protection.resume", map[string]any{"session_id": sessionID}, nil)
 			if err != nil {
 				mygo.RunOnMain(func() { a.ShowAgentActionFailure(sessionID, a.gwMgr.FormatAppError(err)); a.Host.InvalidateAllWindows() })

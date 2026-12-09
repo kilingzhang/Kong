@@ -64,56 +64,6 @@ func (a *Controller) renderAgentHistoryEarlierControl(c *ui.Context, sessionID s
 	})
 }
 
-func (a *Controller) renderAgentTurnOmittedControl(c *ui.Context, args agentTurnOmittedArgs) {
-	sessionID, turnID, om, sv, tones, p, tx :=
-		args.SessionID, args.turnID, args.om, args.Sv, args.Tones, args.P, args.Tx
-	if om == nil || om.Count <= 0 {
-		return
-	}
-	label := tx.AgentTurnLoadEarlierSteps(om.Count)
-	if om.Busy {
-		label = tx.AgentTurnLoadingEarlierSteps()
-	}
-	key := "chat-turn-omitted-" + sessionID + "-" + turnID
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	ui.Row(c.Key(key)).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
-		btn := ui.ButtonBase(c.Key(key+"-btn")).Height(kit.WorkspaceControlSize(c, 24)).
-			Padding(0, 10, 0, 8).Radius(12).Gap(5).
-			AlignItems(ui.Center).Justify(ui.Center).Label(label)
-		switch {
-		case btn.Pressed() && !om.Busy:
-			btn.Background(p.Pressed)
-		case btn.Hovered() && !om.Busy:
-			btn.Background(p.Hover)
-		default:
-			btn.Background(tones.CardBg.Alpha(0.65))
-		}
-		btn.Border(0.5, tones.CardBorder)
-		btn.Children(func() {
-			color := tones.Secondary
-			if (btn.Hovered() || btn.Pressed()) && !om.Busy {
-				color = p.Text
-			}
-			if om.Busy {
-				kit.RenderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, disableMotion)
-			} else {
-				kit.AgentHistoryUpIcon.DrawView(c, 11, color, 0, false).Shrink(0)
-			}
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(color).FontFeatures("tnum").SingleLine()
-		})
-		btn.OnClick(func() {
-			if om.Busy {
-				return
-			}
-			if a.agentPullUnsupported(sessionID, sv) {
-				a.Host.QueueToast("info", tx.AgentHistoryNeedsServerUpdate(), "")
-				return
-			}
-			a.agentLoadTurnItems(sessionID, turnID)
-		})
-	})
-}
-
 func (a *Controller) RenderAgentItemPullStatus(c *ui.Context, args AgentItemPullStatusArgs) {
 	t, p, tones, tx, sessionID, sv, item, key :=
 		args.T, args.P, args.Tones, args.Tx, args.SessionID, args.Sv, args.Item, args.Key

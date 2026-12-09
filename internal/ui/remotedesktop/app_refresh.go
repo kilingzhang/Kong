@@ -112,8 +112,7 @@ func (r *Controller) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongrpc
 	if client == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	var winOut struct {
 		Windows []kongproto.RemoteHostWindow `json:"windows"`
 	}

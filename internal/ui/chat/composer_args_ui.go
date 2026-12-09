@@ -364,16 +364,6 @@ type AgentTraceToolStepArgs struct {
 	showStepTimer bool
 }
 
-type agentTurnOmittedArgs struct {
-	SessionID string
-	turnID    string
-	om        *AgentTurnOmittedState
-	Sv        *SessionView
-	Tones     kit.AgentTones
-	P         kit.Palette
-	Tx        locales.Messages
-}
-
 type AgentItemPullStatusArgs struct {
 	T         *ui.Theme
 	P         kit.Palette

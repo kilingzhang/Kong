@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -68,7 +67,7 @@ func (h *remoteDesktopHost) IngressHostSnapshot() remotedesktop.IngressHostSnaps
 		ServerHostID:   strings.TrimSpace(h.a.server.Status.HostID),
 		ServerLabel:    kit.FirstDisplayHostLabel(h.a.server.Status.HostLabel),
 		ServerNodeCard: h.a.server.Status.NodeCard,
-		ServerIrohURL:  h.a.server.Status.Network.IrohRelayURL,
+		ServerRelays:   kongproto.IrohRelayURLs(h.a.server.Status.Network.IrohRelays),
 	}
 }
 
@@ -86,7 +85,7 @@ func (h *remoteDesktopHost) HostEnrichmentSnapshot() remotedesktop.HostEnrichmen
 			HostID:          e.HostID,
 			Label:           kit.FirstDisplayHostLabel(e.Label),
 			Endpoints:       e.Endpoints,
-			IrohRelayURL:    e.IrohRelayURL,
+			IrohRelayURLs:   e.IrohRelayURLs,
 			IrohDirectAddrs: e.IrohDirectAddrs,
 			Token:           e.Token,
 			Card:            e.Card,
@@ -122,7 +121,7 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 				HostID:          strings.TrimSpace(rec.HostID),
 				Label:           kit.HostRecordDisplayLabel(rec),
 				Endpoints:       slices.Clone(rec.Endpoints),
-				IrohRelayURL:    strings.TrimSpace(rec.IrohRelayURL),
+				IrohRelayURLs:   slices.Clone(rec.IrohRelayURLs),
 				IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
 				Card:            rec.Card,
 				Source:          kit.FirstNonEmptyString(strings.TrimSpace(rec.Source), "paired"),
@@ -136,8 +135,7 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 		saveRec.Token = strings.TrimSpace(rec.Token)
 		mgr := h.a.gwMgr()
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var out kongproto.HostsPutOutput
 			if err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
 				mgr.RunHubUIUpdate(func() {
@@ -256,8 +254,7 @@ func (h *remoteDesktopHost) SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord)
 	if gw := h.a.gateway(); gw != nil {
 		mgr := h.a.gwMgr()
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var out kongproto.HostsPutOutput
 			if err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
 				mgr.RunHubUIUpdate(func() {

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -806,8 +805,7 @@ func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onRepor
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var rep agentproto.WorktreeCleanupReport
 		_, _, err := a.gwMgr().CallAgentRPCWithGeneration(ctx, target, "worktree.cleanup.run", map[string]any{
 			"project_id": rawPID,

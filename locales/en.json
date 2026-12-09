@@ -637,15 +637,6 @@
   "agentHistoryLoadEarlier": "Load earlier turns",
   "agentHistoryLoadingEarlier": "Loading earlier turns…",
   "agentHistoryNeedsServerUpdate": "The Kong server needs to update before earlier turns can load.",
-  "agentTurnLoadEarlierSteps": "Load {count, plural, one {# earlier step} other {# earlier steps}}",
-  "@agentTurnLoadEarlierSteps": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "agentTurnLoadingEarlierSteps": "Loading earlier steps…",
   "agentItemLoadFull": "Load full content",
   "agentItemLoadingFull": "Loading full content…",
   "agentWorkingLive": "Working",
@@ -4903,14 +4894,14 @@
   "serverP2PDiagLocalSection": "This Device",
   "serverP2PDiagRelaysSection": "Relay Latency & DNS",
   "serverP2PDiagPeersSection": "Remote P2P Hosts",
-  "serverP2PDiagHomeRelay": "Home Relay",
+  "serverP2PDiagRelays": "Relays",
   "serverP2PDiagProxyRoute": "Relay Route",
   "serverP2PDiagPublicUDP": "Public UDP",
   "serverP2PDiagDirectAddrs": "Observed Addrs",
   "serverP2PDiagRouteDirect": "Direct (OS route)",
   "serverP2PDiagPublicMissing": "Not discovered (relay only)",
   "serverP2PDiagNone": "None",
-  "serverP2PDiagActiveTag": "Active",
+  "serverP2PDiagConnectedTag": "Connected",
   "serverP2PDiagProbing": "Probing relays and DNS…",
   "serverP2PDiagNoProbes": "Click Run Again to measure relay latency and DNS resolution.",
   "serverP2PDiagRunAgain": "Run Again",
@@ -4949,7 +4940,7 @@
   "serverBackgroundKeepAlive": "Background Keep-Alive",
   "serverBackgroundKeepAliveDetail": "Keep remote connections alive with heartbeats while Kong is in the background or the screen is locked.",
   "serverIrohRelayLabel": "Custom Iroh Relay (Optional)",
-  "serverIrohRelayDetail": "Personal self-hosted iroh-relay nodes (not an official service). Merged with global relays by default so domestic traffic picks your fastest node automatically.",
+  "serverIrohRelayDetail": "Your own iroh-relay servers (not an official service). Every computer stays connected to all of them, and each pair of devices uses whichever path is fastest between them. Global relays are added unless turned off.",
   "serverIrohRelayManage": "Manage Relays",
   "serverIrohRelayAdd": "Add Relay",
   "serverIrohRelayEdit": "Edit",
@@ -4989,19 +4980,6 @@
   "serverIrohRelaySyncICloud": "Synced privately across your devices via iCloud",
   "serverIrohRelaySyncLocal": "Saved locally on this device",
   "serverIrohRelayCopyAll": "Copy URLs",
-  "serverIrohRelayAutoSelect": "Automatically pick the fastest",
-  "serverIrohRelayAutoDetail": "Uses the lowest-latency relay from your relay pool.",
-  "serverIrohRelayFixedTag": "Fixed",
-  "serverIrohRelayUseFixed": "Use",
-  "serverIrohRelayFixedMergeNote": "A fixed relay is used alone; other relays are not merged.",
-  "serverIrohRelayFixedNoteFmt": "Pinned to {relay}",
-  "@serverIrohRelayFixedNoteFmt": {
-    "placeholders": {
-      "relay": {
-        "type": "String"
-      }
-    }
-  },
   "serverIrohPrivateDiscoveryLabel": "Private Discovery Only",
   "serverIrohPrivateDiscoveryDetail": "Disable public Iroh DNS discovery and rely on iCloud Mesh, pairing bundles, and local network only.",
   "serverThisDeviceHeading": "This Device",
@@ -8024,5 +8002,97 @@
         "type": "String"
       }
     }
-  }
+  },
+  "netErrNoAnswerFmt": "{device} did not answer in time",
+  "@netErrNoAnswerFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrNoAnswerRoadFmt": "{device} did not answer in time ({road})",
+  "@netErrNoAnswerRoadFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "road": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrStalledFmt": "The reply from {device} stopped arriving",
+  "@netErrStalledFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrStalledRoadFmt": "The reply from {device} stopped arriving ({road})",
+  "@netErrStalledRoadFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "road": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrPausedFmt": "Calls to {device} are paused for {seconds} s",
+  "@netErrPausedFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrBusyFmt": "{device} is busy; try again in a moment",
+  "@netErrBusyFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrLinkLostFmt": "The connection to {device} was lost",
+  "@netErrLinkLostFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrRestartingFmt": "{device} is restarting",
+  "@netErrRestartingFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrCancelled": "The request was cancelled",
+  "netErrNeedsNewerFmt": "{device} needs a newer Kong for this",
+  "@netErrNeedsNewerFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrVersionMismatchFmt": "{device} and this device run Kong versions that cannot connect; update the older one",
+  "@netErrVersionMismatchFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrOtherDevice": "the other device",
+  "netErrOtherDeviceStart": "The other device"
 }

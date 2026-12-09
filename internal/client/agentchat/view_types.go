@@ -101,14 +101,6 @@ type RenderItem struct {
 	Optimistic         bool
 }
 
-// TurnOmittedState tracks truncated historical items inside a turn before full pull.
-type TurnOmittedState struct {
-	Count        int
-	BeforeItemID string
-	Busy         bool
-	Error        bool
-}
-
 // PendingItemApproval records a locally resolved item approval waiting for reconciliation.
 type PendingItemApproval struct {
 	Outcome     string
@@ -267,7 +259,6 @@ type SessionOlderPullState struct {
 	PullUnsupportedGen        uint64
 	OlderPullSeq              uint64
 	ActiveItemPulls           int
-	TurnOmitted               map[string]*TurnOmittedState
 	OldestLoadedTurnID        string
 	PendingOlder              *agentproto.OlderTurnsResult
 }

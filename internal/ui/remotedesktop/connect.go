@@ -506,9 +506,9 @@ func (r *Controller) startRemoteDesktopTargetSession(st *remoteDesktopState, tar
 		stream, err := client.DialHostStream(ctx, res.SessionID, res.Ticket)
 		if err != nil {
 			if res.SessionID != "" {
-				sCtx, sCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				_ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": res.SessionID}, nil)
-				sCancel()
+				go func(sid string) {
+					_ = client.Call(context.Background(), "remotehost.capture.stop", map[string]any{"session_id": sid}, nil)
+				}(res.SessionID)
 			}
 			r.handleRemoteDesktopStartFailure(gen, streamGen, client, snapshot, err)
 			return
@@ -790,8 +790,7 @@ func (r *Controller) attachRemoteHostStream(p remoteHostStreamAttachParams) {
 		_ = stream.Close()
 		if client != nil && sessionID != "" {
 			go func() {
-				sCtx, sCancel := context.WithTimeout(context.Background(), 4*time.Second)
-				defer sCancel()
+				sCtx := context.Background()
 				_ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
 			}()
 		}

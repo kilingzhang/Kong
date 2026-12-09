@@ -8,7 +8,6 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/cosmos"
 	"kong/internal/kongrpc"
-	"kong/internal/pathfmt"
 	toolcards "kong/internal/ui/chat/toolcards"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
@@ -18,35 +17,21 @@ import (
 const agentMaxClientOutputBytes = 64 * 1024
 
 const (
-	// codexAttachTimeout bounds one codex.session.attach round trip. It stays
-	// longer than the server's internal 15s hydrate budget so the server's
-	// descriptive error can reach the UI before the client gives up.
-	agentAttachTimeout = 20 * time.Second
-	// remoteAgentAttachTimeout gives high-latency P2P/relay links enough room
-	// for server hydration plus transfer of a bounded 450 KiB hydrate payload.
-	remoteAgentAttachTimeout = 30 * time.Second
 	// remoteAgentDetachGrace keeps recently-viewed remote sessions subscribed
 	// briefly after switching away so flipping back and forth is instant with
 	// zero detach/re-attach round trips or missed live events.
 	remoteAgentDetachGrace = 5 * time.Second
 	// remoteAgentSwitchDebounce delays uncached remote hydrations briefly only
 	// when another attach on the same host is already in flight, avoiding piles
-	// of 450 KiB payloads while rapidly clicking or arrow-keying through sessions.
+	// of whole-session replies while rapidly clicking or arrow-keying through
+	// sessions.
 	remoteAgentSwitchDebounce = 120 * time.Millisecond
 )
-
-func agentAttachTimeoutForServer(ownerSID string) time.Duration {
-	if pathfmt.NormalizeServerID(ownerSID) != gateway.LocalServerID {
-		return remoteAgentAttachTimeout
-	}
-	return agentAttachTimeout
-}
 
 type AgentPendingReplace = agentchat.PendingReplace
 type agentPaneDraft = agentchat.PaneDraft
 type AgentRenderItem = agentchat.RenderItem
 type AgentRenderDetailMeta = agentchat.RenderDetailMeta
-type AgentTurnOmittedState = agentchat.TurnOmittedState
 type agentPendingItemApproval = agentchat.PendingItemApproval
 
 type SessionView struct {

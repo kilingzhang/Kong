@@ -17,8 +17,6 @@ import (
 	"kong/internal/agentsvc"
 )
 
-const defaultRPCTimeout = 30 * time.Second
-
 var (
 	_ agentsvc.ProviderDriver  = (*Driver)(nil)
 	_ agentsvc.ProviderSession = (*Session)(nil)
@@ -39,7 +37,6 @@ type ClientDialer func(ctx context.Context, serverID string) (ControlClient, err
 type Options struct {
 	Dial            ClientDialer
 	DefaultServerID string
-	RPCTimeout      time.Duration
 }
 
 // Driver implements agentsvc.ProviderDriver by delegating sessions targeting a remote ServerID
@@ -47,7 +44,6 @@ type Options struct {
 type Driver struct {
 	dial            ClientDialer
 	defaultServerID string
-	rpcTimeout      time.Duration
 
 	mu       sync.Mutex
 	closed   bool
@@ -57,14 +53,9 @@ type Driver struct {
 
 // NewDriver constructs a remote kong.control.v1 ProviderDriver.
 func NewDriver(opts Options) *Driver {
-	timeout := opts.RPCTimeout
-	if timeout <= 0 {
-		timeout = defaultRPCTimeout
-	}
 	return &Driver{
 		dial:            opts.Dial,
 		defaultServerID: strings.TrimSpace(opts.DefaultServerID),
-		rpcTimeout:      timeout,
 		clients:         make(map[string]ControlClient),
 		sessions:        make(map[*Session]struct{}),
 	}
@@ -142,9 +133,6 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	cwd := strings.TrimSpace(cfg.Cwd)
 	engine := agentproto.EngineForProfile(cfg.Profile)
 
-	rpcCtx, cancel := context.WithTimeout(ctx, d.rpcTimeout)
-	defer cancel()
-
 	var remoteSessionID string
 	var initialDiff string
 
@@ -153,7 +141,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		var forkResp struct {
 			Session agentproto.Session `json:"session"`
 		}
-		err = client.Call(rpcCtx, "agent.session.fork", map[string]any{
+		err = client.Call(ctx, "agent.session.fork", map[string]any{
 			"session_id":       strings.TrimSpace(cfg.ForkFromNativeThreadID),
 			"last_turn_id":     strings.TrimSpace(cfg.ResumeAtTurnID),
 			"model":            model,
@@ -168,7 +156,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 			return nil, fmt.Errorf("remote agent.session.fork (%s) returned empty session id", serverID)
 		}
 		var attachResp agentproto.HydrateResult
-		if err := client.Call(rpcCtx, "agent.session.attach", map[string]any{
+		if err := client.Call(ctx, "agent.session.attach", map[string]any{
 			"session_id": remoteSessionID,
 			"hydrate":    false,
 		}, &attachResp); err != nil {
@@ -179,7 +167,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	case strings.TrimSpace(cfg.ResumeNativeThreadID) != "":
 		remoteSessionID = strings.TrimSpace(cfg.ResumeNativeThreadID)
 		var attachResp agentproto.HydrateResult
-		if err := client.Call(rpcCtx, "agent.session.attach", map[string]any{
+		if err := client.Call(ctx, "agent.session.attach", map[string]any{
 			"session_id": remoteSessionID,
 			"hydrate":    false,
 		}, &attachResp); err != nil {
@@ -194,7 +182,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		var projResp struct {
 			Project agentproto.Project `json:"project"`
 		}
-		if err := client.Call(rpcCtx, "agent.project.add", map[string]any{
+		if err := client.Call(ctx, "agent.project.add", map[string]any{
 			"name":      filepath.Base(cwd),
 			"root_path": cwd,
 		}, &projResp); err != nil {
@@ -207,7 +195,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		var createResp struct {
 			Session agentproto.Session `json:"session"`
 		}
-		if err := client.Call(rpcCtx, "agent.session.create", map[string]any{
+		if err := client.Call(ctx, "agent.session.create", map[string]any{
 			"project_id":       projResp.Project.ID,
 			"model":            model,
 			"reasoning_effort": effort,
@@ -269,10 +257,8 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 	if err != nil {
 		return nil, err
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, d.rpcTimeout)
-	defer cancel()
 	var st agentproto.ProviderStatusSnapshot
-	if err := client.Call(rpcCtx, "provider.status", map[string]any{
+	if err := client.Call(ctx, "provider.status", map[string]any{
 		"driver": agentproto.EngineCodex,
 	}, &st); err != nil {
 		return nil, err
@@ -304,12 +290,10 @@ func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentproto.Skill
 	if err != nil {
 		return nil, err
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, d.rpcTimeout)
-	defer cancel()
 	var resp struct {
 		Skills []agentproto.SkillMeta `json:"skills"`
 	}
-	if err := client.Call(rpcCtx, "agent.skills.list", map[string]any{
+	if err := client.Call(ctx, "agent.skills.list", map[string]any{
 		"cwd": strings.TrimSpace(cwd),
 	}, &resp); err != nil {
 		return nil, err
@@ -471,13 +455,10 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	remoteID := s.remoteSessionID
 	s.mu.Unlock()
 
-	rpcCtx, cancel := context.WithTimeout(ctx, s.driver.rpcTimeout)
-	defer cancel()
-
 	var resp struct {
 		TurnID string `json:"turn_id"`
 	}
-	err := s.client.Call(rpcCtx, "agent.turn.start", map[string]any{
+	err := s.client.Call(ctx, "agent.turn.start", map[string]any{
 		"session_id":       remoteID,
 		"prompt":           buildRemotePrompt(req),
 		"model":            effModel,
@@ -515,14 +496,11 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	remoteID := s.remoteSessionID
 	s.mu.Unlock()
 
-	rpcCtx, cancel := context.WithTimeout(ctx, s.driver.rpcTimeout)
-	defer cancel()
-
 	var resp struct {
 		TurnID  string `json:"turn_id"`
 		Steered bool   `json:"steered"`
 	}
-	err := s.client.Call(rpcCtx, "agent.turn.steer", agentproto.StartTurnOptions{
+	err := s.client.Call(ctx, "agent.turn.steer", agentproto.StartTurnOptions{
 		SessionID:       remoteID,
 		Prompt:          buildRemotePrompt(req),
 		Model:           effModel,
@@ -553,9 +531,7 @@ func (s *Session) InterruptTurn(ctx context.Context, _ string) error {
 	remoteID := s.remoteSessionID
 	s.mu.Unlock()
 
-	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	return s.client.Call(rpcCtx, "agent.turn.interrupt", map[string]any{
+	return s.client.Call(ctx, "agent.turn.interrupt", map[string]any{
 		"session_id": remoteID,
 	}, nil)
 }
@@ -580,12 +556,10 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	}
 	s.mu.Unlock()
 
-	rpcCtx, cancel := context.WithTimeout(ctx, s.driver.rpcTimeout)
-	defer cancel()
 	var resp struct {
 		Session agentproto.Session `json:"session"`
 	}
-	err := s.client.Call(rpcCtx, "agent.session.fork", map[string]any{
+	err := s.client.Call(ctx, "agent.session.fork", map[string]any{
 		"session_id":       srcID,
 		"last_turn_id":     strings.TrimSpace(opts.LastTurnID),
 		"exclude_turns":    opts.ExcludeTurns,
@@ -621,11 +595,13 @@ func (s *Session) Close() error {
 	delete(s.driver.sessions, s)
 	s.driver.mu.Unlock()
 
-	detachCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	_ = s.client.Call(detachCtx, "agent.session.detach", map[string]any{
-		"session_id": remoteID,
-	}, nil)
+	// Detaching is a courtesy: the remote drops a gone subscriber anyway, so
+	// closing does not wait for the link.
+	go func(c ControlClient) {
+		_ = c.Call(context.Background(), "agent.session.detach", map[string]any{
+			"session_id": remoteID,
+		}, nil)
+	}(s.client)
 	return nil
 }
 
@@ -763,8 +739,7 @@ func (s *Session) forwardRemoteApproval(pending agentproto.PendingRequest) {
 		dec = agentproto.RequestDecision{Action: "deny"}
 	}
 
-	rpcCtx, rpcCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer rpcCancel()
+	rpcCtx := context.Background()
 	_ = s.client.Call(rpcCtx, "agent.request.respond", map[string]any{
 		"session_id": s.remoteSessionID,
 		"request_id": pending.ID,

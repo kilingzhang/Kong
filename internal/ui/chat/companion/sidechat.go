@@ -533,8 +533,7 @@ func (ctrl *Controller) DiscardUnusedSideChat(sessionID string) {
 	sid, _ := ctrl.host.SplitServerEntityID(sessionID)
 	gen := ctrl.host.ServerGenFor(sid)
 	ctrl.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
 			Deleted bool                      `json:"deleted"`
@@ -561,8 +560,7 @@ func (ctrl *Controller) PromoteSideChat(sessionID string) {
 	sid, _ := ctrl.host.SplitServerEntityID(sessionID)
 	gen := ctrl.host.ServerGenFor(sid)
 	ctrl.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Session agentproto.Session        `json:"session"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
@@ -600,8 +598,7 @@ func (ctrl *Controller) MergeBackSideChat(sessionID string) {
 	sid, _ := ctrl.host.SplitServerEntityID(sessionID)
 	gen := ctrl.host.ServerGenFor(sid)
 	ctrl.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Session agentproto.Session        `json:"session"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`

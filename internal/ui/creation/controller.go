@@ -426,8 +426,7 @@ func (u *Controller) RefreshStatus() {
 	payload := u.bundlePayload(true)
 	u.Loading = true
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var snap kongproto.StatusSnapshot
 		err := u.host.CallLocalNode(ctx, "creation.status", payload, &snap)
 		u.runOnMain(func() {
@@ -481,8 +480,7 @@ func (u *Controller) OpenSession(createNew bool) {
 	u.LastErr = ""
 	u.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Project agentproto.Project        `json:"project"`
 			Session agentproto.Session        `json:"session"`
@@ -540,8 +538,7 @@ func (u *Controller) callSetupMethod(method string) {
 	u.LastErr = ""
 	u.ApplyErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Started bool                     `json:"started"`
 			Status  kongproto.StatusSnapshot `json:"status"`
@@ -577,8 +574,7 @@ func (u *Controller) TriggerBuild(featureID, title string) {
 	u.LastErr = ""
 	u.ApplyErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Started bool                     `json:"started"`
 			Status  kongproto.StatusSnapshot `json:"status"`
@@ -616,8 +612,7 @@ func (u *Controller) ToggleFeature(featureID string, enabled bool) {
 	gen := u.host.ServerGen()
 	u.LastErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Feature     kongproto.FeaturePatch   `json:"feature"`
 			AllDisabled bool                     `json:"all_disabled"`
@@ -651,8 +646,7 @@ func (u *Controller) ExportPatch(featureID string, now time.Time, copyClipboard 
 	gen := u.host.ServerGen()
 	u.LastErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var res kongproto.ExportResult
 		err := u.host.CallLocalNode(ctx, "creation.feature.export_patch", map[string]any{
 			"feature_id": featureID,

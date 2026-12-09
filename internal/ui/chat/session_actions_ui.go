@@ -173,8 +173,7 @@ func (a *Controller) AgentForkSession(sessionID, lastTurnID string) {
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentForkOpTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Session agentproto.Session        `json:"session"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
@@ -207,7 +206,6 @@ func (a *Controller) agentPrepareRehydrateReset(sessionID string) {
 	sv.ResetTimelineItems()
 	sv.historyRetention.paged = false
 	sv.OlderPull.OldestLoadedTurnID = ""
-	sv.OlderPull.TurnOmitted = nil
 	sv.TurnStatus = nil
 	sv.TurnServerItemCount = nil
 	sv.Disclosures.AnsweredUserInputs = nil
@@ -252,8 +250,7 @@ func (a *Controller) agentRollbackSession(sessionID string, numTurns uint32) {
 	sv.RewindInFlight++
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var hyd agentproto.HydrateResult
 		_, rpcGen, err := a.gwMgr.CallAgentRPCWithGeneration(ctx, sid, "agent.session.rollback", map[string]any{
 			"session_id": sessionID,
@@ -305,8 +302,7 @@ func (a *Controller) agentRevertSession(sessionID, beforeTurnID string, restore 
 	sv.RewindInFlight++
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentRewindOpTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var hyd agentproto.HydrateResult
 		_, rpcGen, err := a.gwMgr.CallAgentRPCWithGeneration(ctx, sid, "agent.session.revert", map[string]any{
 			"session_id":     sessionID,
@@ -365,8 +361,7 @@ func (a *Controller) agentUnarchiveSessionWithResult(sessionID string, done func
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
@@ -453,8 +448,7 @@ func (a *Controller) AgentDeleteSessionWithResult(sessionID string, done func(bo
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
@@ -527,8 +521,7 @@ func (a *Controller) AgentMarkSessionRead(sessionID string) {
 	a.Host.MobileRuntime().SyncLiveActivity()
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
@@ -641,8 +634,7 @@ func (a *Controller) AgentSetSessionUnread(sessionID string, unread bool) {
 	}
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
@@ -717,8 +709,7 @@ func (a *Controller) agentStartReview(sessionID string, opts agentproto.ReviewSt
 	sv.ClearTurnError()
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentReviewOpTimeout)
-		defer cancel()
+		ctx := context.Background()
 		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.review.start", opts, nil)
 		a.Host.AgentRunOnMain(func() {
 			if a.gwMgr.ServerGenFor(sid) == gen && err != nil {
@@ -772,8 +763,7 @@ func (a *Controller) agentDismissAgentWarning(sessionID, message string) {
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.dismiss_warning", map[string]any{
 			"session_id": sessionID,
 			"message":    message,

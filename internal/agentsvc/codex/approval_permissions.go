@@ -344,18 +344,18 @@ func convertLegacyFileChanges(changes map[string]protocol.FileChangeWrapper) []a
 		case *protocol.AddFileChange:
 			if v != nil {
 				meta.Kind = "add"
-				meta.Diff, meta.Additions, meta.Deletions, _ = agentsvc.NormalizeFileChangeDiffWithLimit("add", v.Content, true, agentsvc.HydrateBudgetBytes())
+				meta.Diff, meta.Additions, meta.Deletions, _ = agentsvc.NormalizeFileChangeDiffWithLimit("add", v.Content, true, 0)
 			}
 		case *protocol.DeleteFileChange:
 			if v != nil {
 				meta.Kind = "delete"
-				meta.Diff, meta.Additions, meta.Deletions, _ = agentsvc.NormalizeFileChangeDiffWithLimit("delete", v.Content, true, agentsvc.HydrateBudgetBytes())
+				meta.Diff, meta.Additions, meta.Deletions, _ = agentsvc.NormalizeFileChangeDiffWithLimit("delete", v.Content, true, 0)
 			}
 		case *protocol.UpdateFileChange:
 			if v != nil {
 				meta.Kind = "update"
 				meta.MovePath = derefStr(v.MovePath)
-				meta.Diff, meta.Additions, meta.Deletions, _ = agentsvc.NormalizeFileChangeDiffWithLimit("update", v.UnifiedDiff, false, agentsvc.HydrateBudgetBytes())
+				meta.Diff, meta.Additions, meta.Deletions, _ = agentsvc.NormalizeFileChangeDiffWithLimit("update", v.UnifiedDiff, false, 0)
 			}
 		}
 		out = append(out, meta)

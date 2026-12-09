@@ -111,8 +111,7 @@ func (c *ScheduledTasksController) RefreshForServerAsync(serverID string) {
 	}
 	st.Loading = true
 	c.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var res agentproto.ScheduledTaskListResult
 		err := c.host.CallServerNode(ctx, sid, "agent.scheduled_tasks.list", nil, &res)
 		c.host.PostUIUpdate(func() {
@@ -142,8 +141,7 @@ func (c *ScheduledTasksController) callTaskNodeRPC(
 		return
 	}
 	c.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 		err := c.host.CallServerNode(ctx, sid, method, in, out)
 		c.host.PostUIUpdate(func() {
 			if err == nil && refreshOnOK {

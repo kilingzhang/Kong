@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -57,8 +58,9 @@ func reconnectDelay(attempt int) time.Duration {
 // roads it can be reached on. Introduction channels (iCloud registry,
 // pairing, LAN discovery, tailnet membership) fill it.
 type Device struct {
-	Key          string // device key: the Ed25519 Iroh endpoint ID, 64 hex
-	RelayURL     string
+	Key string // device key: the Ed25519 Iroh endpoint ID, 64 hex
+	// Relays are the relays the device holds, its home relay first.
+	Relays       []string
 	DirectAddrs  []string
 	TailnetAddrs []string
 }
@@ -72,7 +74,7 @@ func DeviceFromCard(c kongproto.NodeCard) (Device, bool) {
 	}
 	return Device{
 		Key:          key,
-		RelayURL:     strings.TrimSpace(c.Channels.P2P.RelayURL),
+		Relays:       slices.Clone(c.Channels.P2P.RelayURLs),
 		DirectAddrs:  kongproto.FilterDialableIrohDirectAddrs(c.Channels.P2P.DirectAddrs),
 		TailnetAddrs: c.Channels.Tailscale.LinkAddrs(),
 	}, true
@@ -81,7 +83,7 @@ func DeviceFromCard(c kongproto.NodeCard) (Device, bool) {
 func (d Device) peerAddr() irohp2p.PeerAddr {
 	return irohp2p.PeerAddr{
 		EndpointID:   d.Key,
-		RelayURL:     d.RelayURL,
+		Relays:       d.Relays,
 		DirectAddrs:  d.DirectAddrs,
 		TailnetAddrs: d.TailnetAddrs,
 	}
@@ -106,6 +108,8 @@ type LinkEvent struct {
 	// PeerBuild and PeerKind come from the other device's hello ("up").
 	PeerBuild string
 	PeerKind  string
+	// Move is what a "path_changed" left and took; Reason then says why.
+	Move *kongproto.PathMove
 }
 
 // LinkStatus is a snapshot of one link.
@@ -445,6 +449,8 @@ type peerLink struct {
 	attempts   int
 	lastErr    string
 	path       irohp2p.ConnInfo
+	// road is the road the link travels now (see Link.Road).
+	road uint64
 	// reported is the delay and loss last sent in an event.
 	reportedRTT  int64
 	reportedLoss int64
@@ -536,8 +542,13 @@ func (l *peerLink) setDevice(d Device) {
 	}
 }
 
+// sameSet reports whether a and b hold the same strings, in any order.
+func sameSet(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
 func sameDevice(a, b Device) bool {
-	return a.Key == b.Key && a.RelayURL == b.RelayURL &&
+	return a.Key == b.Key && sameSet(a.Relays, b.Relays) &&
 		strings.Join(a.DirectAddrs, ",") == strings.Join(b.DirectAddrs, ",") &&
 		strings.Join(a.TailnetAddrs, ",") == strings.Join(b.TailnetAddrs, ",")
 }
@@ -829,6 +840,12 @@ func (l *peerLink) State() LinkState {
 func (l *peerLink) Peer() string { return l.key }
 func (l *peerLink) Kind() string { return "quic" }
 
+func (l *peerLink) Road() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.road
+}
+
 // Done is closed when the current connection ends.
 func (l *peerLink) Done() <-chan struct{} {
 	l.mu.Lock()
@@ -870,6 +887,7 @@ func (a *absentLink) MaxDatagramSize() int                         { return 0 }
 func (a *absentLink) State() LinkState                             { return LinkDown }
 func (a *absentLink) Peer() string                                 { return a.key }
 func (a *absentLink) Kind() string                                 { return "quic" }
+func (a *absentLink) Road() uint64                                 { return 0 }
 func (a *absentLink) Close() error                                 { return nil }
 func (a *absentLink) Done() <-chan struct{} {
 	ch := make(chan struct{})

@@ -198,7 +198,7 @@ func (d *Driver) hydrateAntigravitySession(ctx context.Context, sess agentproto.
 	res.PendingSystemEvents = d.svc.PendingSystemEvents(sess.ID)
 	res.Warnings = d.svc.SessionWarnings(sess.ID)
 
-	agentsvc.TrimHydrateResultToBudget(&res, agentsvc.HydrateBudgetBytes())
+	agentsvc.PageHydrateResult(&res)
 	return res, nil
 }
 

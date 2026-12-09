@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -204,8 +203,19 @@ func (g *Manager) recordFlood(rec kongrpc.FloodRecord) {
 		"node":     rec.Node,
 		"method":   rec.Method,
 		"feature":  rec.Feature,
-		"reason":   rec.Reason,
 		"rejected": rec.Rejected,
+	})
+}
+
+// recordPause notes calls of this app's links to one method of a device
+// being paused after the device left several unanswered.
+func (g *Manager) recordPause(rec kongrpc.PauseRecord) {
+	g.host.RecordDiag("mesh", "paused", map[string]any{
+		"node":    rec.Node,
+		"method":  rec.Method,
+		"feature": rec.Feature,
+		"for_ms":  rec.For.Milliseconds(),
+		"cause":   rec.Cause,
 	})
 }
 
@@ -379,8 +389,7 @@ func (g *Manager) RefreshIngressPairedClientsAsync() {
 	seq := g.rt.PairedFetchSeq
 	g.rt.Mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Clients []kongproto.PairedClientSummary `json:"clients"`
 		}

@@ -39,6 +39,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/daemonctl":             {"internal/kongproto": true, "internal/pathfmt": true, "internal/applecloud": true, "internal/fdlimit": true, "internal/resourcediag": true},
 	"internal/transport/remotertp":   {"internal/kongproto": true},
 	"internal/transport/portfwd":     {"internal/kongproto": true},
+	"internal/transport/p2p":         {"internal/kongproto": true},
 	"internal/transport/netproxy":    {"internal/kongproto": true},
 	"internal/transport/meshconn":    {"internal/kongproto": true, "internal/pathfmt": true, "internal/irohp2p": true, "internal/transport/p2p": true, "internal/transport/netproxy": true, "internal/transport/sshtunnel": true},
 	"internal/transport/sshtunnel":   {"internal/transport/sshagent": true, "internal/transport/sshaskpass": true},

@@ -24,14 +24,15 @@ func recordLinkDevice(rec kongproto.HostRecord) (meshconn.Device, bool) {
 	}
 	d := meshconn.Device{
 		Key:         key,
-		RelayURL:    strings.TrimSpace(rec.IrohRelayURL),
+		Relays:      kongproto.UniqueTrimmedStrings(rec.IrohRelayURLs),
 		DirectAddrs: kongproto.FilterDialableIrohDirectAddrs(rec.IrohDirectAddrs),
 	}
 	if rec.Card != nil {
 		p := rec.Card.Channels.P2P
 		if strings.EqualFold(strings.TrimSpace(p.EndpointID), key) {
-			if d.RelayURL == "" {
-				d.RelayURL = strings.TrimSpace(p.RelayURL)
+			if len(p.RelayURLs) > 0 {
+				// The card is the device's own word on the relays it holds.
+				d.Relays = kongproto.UniqueTrimmedStrings(p.RelayURLs)
 			}
 			d.DirectAddrs = kongproto.UniqueTrimmedStrings(append(d.DirectAddrs, kongproto.FilterDialableIrohDirectAddrs(p.DirectAddrs)...))
 		}
@@ -67,6 +68,9 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshco
 		AgentIndexDelta: true,
 		OnFlood: func(rec kongrpc.FloodRecord) {
 			h.server.recordFlood(device, rec)
+		},
+		OnPause: func(rec kongrpc.PauseRecord) {
+			h.server.recordPause(device, rec)
 		},
 		OnRequest: func(rec kongrpc.RequestRecord) {
 			h.server.recordRequest(device, rec)
@@ -125,10 +129,8 @@ func (h *peerHub) bootstrapPeer(ctx context.Context, p *peerEntry, cli *kongrpc.
 		knownInst = p.idx.lastInstanceID
 	}
 	p.mu.RUnlock()
-	bootCtx, bootCancel := context.WithTimeout(ctx, 10*time.Second)
-	defer bootCancel()
 	var boot kongrpc.BootstrapOutput
-	err := cli.Call(bootCtx, "server.bootstrap", kongrpc.BootstrapInput{
+	err := cli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
 		WantDataTickets:    false,
 		PeerOnly:           true,
 		OmitArchived:       true,

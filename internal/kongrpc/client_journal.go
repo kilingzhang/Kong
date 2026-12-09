@@ -1,6 +1,9 @@
 package kongrpc
 
 import (
+	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"kong/internal/kongproto"
@@ -32,6 +35,33 @@ type RequestRecord struct {
 	// Path is the path the link took when the request ended: "lan", "direct",
 	// "tailnet", "relay", "ssh" or "local".
 	Path string
+	// Timing is where the time went.
+	Timing RequestTiming
+}
+
+// RequestTiming is where one request's time went. A request that shared
+// another's call reports that call's timing, from the call's start.
+type RequestTiming struct {
+	// Queued is how long it waited for its lane.
+	Queued time.Duration
+	// ReplyStart is when the reply began, from the start; zero when no
+	// reply came.
+	ReplyStart time.Duration
+	// Handler is how long the other device's handler ran, by its own
+	// account.
+	Handler time.Duration
+	// ReplyBytes counts the reply's bytes that arrived.
+	ReplyBytes int64
+}
+
+// replied notes the start of a reply at the time since started, and the
+// handler time the reply reports.
+func (t *RequestTiming) replied(started time.Time, h http.Header) {
+	t.ReplyStart = max(time.Since(started), time.Millisecond)
+	t.Handler = 0
+	if ms, err := strconv.ParseInt(h.Get(kongproto.HeaderHandlerMs), 10, 64); err == nil && ms >= 0 {
+		t.Handler = time.Duration(ms) * time.Millisecond
+	}
 }
 
 // Entry is the request journal entry of the record. device names the device
@@ -41,33 +71,25 @@ func (r RequestRecord) Entry(device string) kongproto.RequestJournalEntry {
 		device = r.Node
 	}
 	return kongproto.RequestJournalEntry{
-		AtMs:       r.At.UnixMilli(),
-		Device:     device,
-		DeviceKind: r.PeerKind,
-		Method:     r.Method,
-		Lane:       r.Lane.String(),
-		DurationMs: r.Took.Milliseconds(),
-		DeadlineMs: r.Deadline.Milliseconds(),
-		Outcome:    r.Outcome,
-		Path:       r.Path,
+		AtMs:         r.At.UnixMilli(),
+		Device:       device,
+		DeviceKind:   r.PeerKind,
+		Method:       r.Method,
+		Lane:         r.Lane.String(),
+		DurationMs:   r.Took.Milliseconds(),
+		DeadlineMs:   r.Deadline.Milliseconds(),
+		Outcome:      r.Outcome,
+		Path:         r.Path,
+		QueuedMs:     r.Timing.Queued.Milliseconds(),
+		ReplyStartMs: r.Timing.ReplyStart.Milliseconds(),
+		HandlerMs:    r.Timing.Handler.Milliseconds(),
+		ReplyBytes:   r.Timing.ReplyBytes,
 	}
-}
-
-// requestDeadline is the budget a request starting now has: the method's
-// default or the caller's earlier deadline.
-func requestDeadline(ctx interface{ Deadline() (time.Time, bool) }, spec kongproto.MethodSpec) time.Duration {
-	budget := spec.Budget()
-	if dl, ok := ctx.Deadline(); ok {
-		if left := time.Until(dl); budget <= 0 || left < budget {
-			return left
-		}
-	}
-	return budget
 }
 
 // observeRequest hands a request that belongs in the request journal to
 // OnRequest.
-func (c *Client) observeRequest(node string, spec kongproto.MethodSpec, started time.Time, deadline time.Duration, err error) {
+func (c *Client) observeRequest(node string, spec kongproto.MethodSpec, started time.Time, deadline time.Duration, timing *RequestTiming, err error) {
 	observe := c.opts.OnRequest
 	if observe == nil {
 		return
@@ -100,6 +122,7 @@ func (c *Client) observeRequest(node string, spec kongproto.MethodSpec, started 
 		Deadline: deadline,
 		Outcome:  outcome,
 		Path:     c.requestPath(node),
+		Timing:   *timing,
 	})
 }
 
@@ -107,7 +130,7 @@ func (c *Client) observeRequest(node string, spec kongproto.MethodSpec, started 
 // never answered.
 func unansweredCode(code string) bool {
 	switch code {
-	case kongproto.ErrCodeDeadlineExceeded, kongproto.ErrCodeTimeout, kongproto.ErrCodeLinkLost,
+	case kongproto.ErrCodeDeadlineExceeded, kongproto.ErrCodeStalled, kongproto.ErrCodeTimeout, kongproto.ErrCodeLinkLost,
 		kongproto.ErrCodeRestarting, kongproto.ErrCodeOverloaded, kongproto.ErrCodeClientUnavailable,
 		kongproto.ErrCodeUpdateRequired:
 		return true
@@ -125,20 +148,61 @@ func journalErrorCode(code string) string {
 	return "error"
 }
 
-// requestPath names the path a request to node travels now.
+// requestPath is the path the link to node takes now: "lan", "direct",
+// "tailnet", "relay", or the link's kind without paths.
 func (c *Client) requestPath(node string) string {
+	path, _ := c.requestRoad(node)
+	return path
+}
+
+// requestRoad is the path the link to node takes now and that path's delay
+// in milliseconds (0 when not known).
+func (c *Client) requestRoad(node string) (string, int64) {
 	if node != "" && node == c.Node() {
 		if info, ok := c.nodePath(); ok {
-			return info.PathKind
+			return info.PathKind, info.RTTMs
 		}
-		return ""
+		return "", 0
 	}
 	l := c.currentLink()
 	if l == nil {
-		return ""
+		return "", 0
 	}
 	if info, ok := meshconn.LinkPath(l); ok {
-		return info.PathKind
+		return info.PathKind, info.RTTMs
 	}
-	return l.Kind()
+	return l.Kind(), 0
+}
+
+// describeFailure names, on a transport error of the client's own hop, the
+// device that did not answer and, for one that got no reply in time, the
+// road its link took with that road's delay, so the error reads as a
+// sentence. An error a forwarder passed on keeps the names it came with.
+func (c *Client) describeFailure(node string, err error) error {
+	apiErr, ok := err.(*kongproto.APIError)
+	if !ok || apiErr == nil || !kongproto.IsTransportErrorCode(apiErr.Code) || apiErr.Device != "" {
+		return err
+	}
+	out := *apiErr
+	out.Device = c.deviceLabel(node)
+	if out.Code == kongproto.ErrCodeDeadlineExceeded || out.Code == kongproto.ErrCodeStalled {
+		if path, rtt := c.requestRoad(node); path != "local" {
+			out.Road, out.RoadMs = path, rtt
+		}
+	}
+	return &out
+}
+
+// deviceLabel is the name of the device a request to node is for, or ""
+// when the client does not know it.
+func (c *Client) deviceLabel(node string) string {
+	if node != "" && node != c.Node() {
+		return ""
+	}
+	if l := strings.TrimSpace(c.opts.HostLabel); l != "" {
+		return l
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.TrimSpace(c.status.HostLabel)
 }

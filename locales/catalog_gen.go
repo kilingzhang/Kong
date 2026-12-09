@@ -4838,28 +4838,6 @@ func (msgs Messages) AgentHistoryNeedsServerUpdate() string {
 	return Catalog.Format(msgs.locale, "agentHistoryNeedsServerUpdate", nil)
 }
 
-// AgentTurnLoadEarlierSteps says "Load {count, plural, one {# earlier step} other {# earlier steps}}"
-// in the language the app shows.
-func AgentTurnLoadEarlierSteps(count int) string {
-	return In(i18n.Locale()).AgentTurnLoadEarlierSteps(count)
-}
-
-// AgentTurnLoadEarlierSteps says "Load {count, plural, one {# earlier step} other {# earlier steps}}"
-// in the language of msgs.
-func (msgs Messages) AgentTurnLoadEarlierSteps(count int) string {
-	return Catalog.Format(msgs.locale, "agentTurnLoadEarlierSteps", map[string]any{"count": count})
-}
-
-// AgentTurnLoadingEarlierSteps says "Loading earlier steps…"
-// in the language the app shows.
-func AgentTurnLoadingEarlierSteps() string { return In(i18n.Locale()).AgentTurnLoadingEarlierSteps() }
-
-// AgentTurnLoadingEarlierSteps says "Loading earlier steps…"
-// in the language of msgs.
-func (msgs Messages) AgentTurnLoadingEarlierSteps() string {
-	return Catalog.Format(msgs.locale, "agentTurnLoadingEarlierSteps", nil)
-}
-
 // AgentItemLoadFull says "Load full content"
 // in the language the app shows.
 func AgentItemLoadFull() string { return In(i18n.Locale()).AgentItemLoadFull() }
@@ -23044,14 +23022,14 @@ func (msgs Messages) ServerP2PDiagPeersSection() string {
 	return Catalog.Format(msgs.locale, "serverP2PDiagPeersSection", nil)
 }
 
-// ServerP2PDiagHomeRelay says "Home Relay"
+// ServerP2PDiagRelays says "Relays"
 // in the language the app shows.
-func ServerP2PDiagHomeRelay() string { return In(i18n.Locale()).ServerP2PDiagHomeRelay() }
+func ServerP2PDiagRelays() string { return In(i18n.Locale()).ServerP2PDiagRelays() }
 
-// ServerP2PDiagHomeRelay says "Home Relay"
+// ServerP2PDiagRelays says "Relays"
 // in the language of msgs.
-func (msgs Messages) ServerP2PDiagHomeRelay() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagHomeRelay", nil)
+func (msgs Messages) ServerP2PDiagRelays() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagRelays", nil)
 }
 
 // ServerP2PDiagProxyRoute says "Relay Route"
@@ -23114,14 +23092,14 @@ func (msgs Messages) ServerP2PDiagNone() string {
 	return Catalog.Format(msgs.locale, "serverP2PDiagNone", nil)
 }
 
-// ServerP2PDiagActiveTag says "Active"
+// ServerP2PDiagConnectedTag says "Connected"
 // in the language the app shows.
-func ServerP2PDiagActiveTag() string { return In(i18n.Locale()).ServerP2PDiagActiveTag() }
+func ServerP2PDiagConnectedTag() string { return In(i18n.Locale()).ServerP2PDiagConnectedTag() }
 
-// ServerP2PDiagActiveTag says "Active"
+// ServerP2PDiagConnectedTag says "Connected"
 // in the language of msgs.
-func (msgs Messages) ServerP2PDiagActiveTag() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagActiveTag", nil)
+func (msgs Messages) ServerP2PDiagConnectedTag() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagConnectedTag", nil)
 }
 
 // ServerP2PDiagProbing says "Probing relays and DNS…"
@@ -23432,11 +23410,11 @@ func (msgs Messages) ServerIrohRelayLabel() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayLabel", nil)
 }
 
-// ServerIrohRelayDetail says "Personal self-hosted iroh-relay nodes (not an official service). Merged with global relays by default so domestic tra…"
+// ServerIrohRelayDetail says "Your own iroh-relay servers (not an official service). Every computer stays connected to all of them, and each pair o…"
 // in the language the app shows.
 func ServerIrohRelayDetail() string { return In(i18n.Locale()).ServerIrohRelayDetail() }
 
-// ServerIrohRelayDetail says "Personal self-hosted iroh-relay nodes (not an official service). Merged with global relays by default so domestic tra…"
+// ServerIrohRelayDetail says "Your own iroh-relay servers (not an official service). Every computer stays connected to all of them, and each pair o…"
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayDetail() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayDetail", nil)
@@ -23702,68 +23680,6 @@ func ServerIrohRelayCopyAll() string { return In(i18n.Locale()).ServerIrohRelayC
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayCopyAll() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayCopyAll", nil)
-}
-
-// ServerIrohRelayAutoSelect says "Automatically pick the fastest"
-// in the language the app shows.
-func ServerIrohRelayAutoSelect() string { return In(i18n.Locale()).ServerIrohRelayAutoSelect() }
-
-// ServerIrohRelayAutoSelect says "Automatically pick the fastest"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayAutoSelect() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayAutoSelect", nil)
-}
-
-// ServerIrohRelayAutoDetail says "Uses the lowest-latency relay from your relay pool."
-// in the language the app shows.
-func ServerIrohRelayAutoDetail() string { return In(i18n.Locale()).ServerIrohRelayAutoDetail() }
-
-// ServerIrohRelayAutoDetail says "Uses the lowest-latency relay from your relay pool."
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayAutoDetail() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayAutoDetail", nil)
-}
-
-// ServerIrohRelayFixedTag says "Fixed"
-// in the language the app shows.
-func ServerIrohRelayFixedTag() string { return In(i18n.Locale()).ServerIrohRelayFixedTag() }
-
-// ServerIrohRelayFixedTag says "Fixed"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayFixedTag() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayFixedTag", nil)
-}
-
-// ServerIrohRelayUseFixed says "Use"
-// in the language the app shows.
-func ServerIrohRelayUseFixed() string { return In(i18n.Locale()).ServerIrohRelayUseFixed() }
-
-// ServerIrohRelayUseFixed says "Use"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayUseFixed() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayUseFixed", nil)
-}
-
-// ServerIrohRelayFixedMergeNote says "A fixed relay is used alone; other relays are not merged."
-// in the language the app shows.
-func ServerIrohRelayFixedMergeNote() string { return In(i18n.Locale()).ServerIrohRelayFixedMergeNote() }
-
-// ServerIrohRelayFixedMergeNote says "A fixed relay is used alone; other relays are not merged."
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayFixedMergeNote() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayFixedMergeNote", nil)
-}
-
-// ServerIrohRelayFixedNoteFmt says "Pinned to {relay}"
-// in the language the app shows.
-func ServerIrohRelayFixedNoteFmt(relay string) string {
-	return In(i18n.Locale()).ServerIrohRelayFixedNoteFmt(relay)
-}
-
-// ServerIrohRelayFixedNoteFmt says "Pinned to {relay}"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayFixedNoteFmt(relay string) string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayFixedNoteFmt", map[string]any{"relay": relay})
 }
 
 // ServerIrohPrivateDiscoveryLabel says "Private Discovery Only"
@@ -42648,4 +42564,142 @@ func AgentReqPushHooksWarningFmt(hooks string) string {
 // in the language of msgs.
 func (msgs Messages) AgentReqPushHooksWarningFmt(hooks string) string {
 	return Catalog.Format(msgs.locale, "agentReqPushHooksWarningFmt", map[string]any{"hooks": hooks})
+}
+
+// NetErrNoAnswerFmt says "{device} did not answer in time"
+// in the language the app shows.
+func NetErrNoAnswerFmt(device string) string { return In(i18n.Locale()).NetErrNoAnswerFmt(device) }
+
+// NetErrNoAnswerFmt says "{device} did not answer in time"
+// in the language of msgs.
+func (msgs Messages) NetErrNoAnswerFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrNoAnswerFmt", map[string]any{"device": device})
+}
+
+// NetErrNoAnswerRoadFmt says "{device} did not answer in time ({road})"
+// in the language the app shows.
+func NetErrNoAnswerRoadFmt(device string, road string) string {
+	return In(i18n.Locale()).NetErrNoAnswerRoadFmt(device, road)
+}
+
+// NetErrNoAnswerRoadFmt says "{device} did not answer in time ({road})"
+// in the language of msgs.
+func (msgs Messages) NetErrNoAnswerRoadFmt(device string, road string) string {
+	return Catalog.Format(msgs.locale, "netErrNoAnswerRoadFmt", map[string]any{"device": device, "road": road})
+}
+
+// NetErrStalledFmt says "The reply from {device} stopped arriving"
+// in the language the app shows.
+func NetErrStalledFmt(device string) string { return In(i18n.Locale()).NetErrStalledFmt(device) }
+
+// NetErrStalledFmt says "The reply from {device} stopped arriving"
+// in the language of msgs.
+func (msgs Messages) NetErrStalledFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrStalledFmt", map[string]any{"device": device})
+}
+
+// NetErrStalledRoadFmt says "The reply from {device} stopped arriving ({road})"
+// in the language the app shows.
+func NetErrStalledRoadFmt(device string, road string) string {
+	return In(i18n.Locale()).NetErrStalledRoadFmt(device, road)
+}
+
+// NetErrStalledRoadFmt says "The reply from {device} stopped arriving ({road})"
+// in the language of msgs.
+func (msgs Messages) NetErrStalledRoadFmt(device string, road string) string {
+	return Catalog.Format(msgs.locale, "netErrStalledRoadFmt", map[string]any{"device": device, "road": road})
+}
+
+// NetErrPausedFmt says "Calls to {device} are paused for {seconds} s"
+// in the language the app shows.
+func NetErrPausedFmt(device string, seconds string) string {
+	return In(i18n.Locale()).NetErrPausedFmt(device, seconds)
+}
+
+// NetErrPausedFmt says "Calls to {device} are paused for {seconds} s"
+// in the language of msgs.
+func (msgs Messages) NetErrPausedFmt(device string, seconds string) string {
+	return Catalog.Format(msgs.locale, "netErrPausedFmt", map[string]any{"device": device, "seconds": seconds})
+}
+
+// NetErrBusyFmt says "{device} is busy; try again in a moment"
+// in the language the app shows.
+func NetErrBusyFmt(device string) string { return In(i18n.Locale()).NetErrBusyFmt(device) }
+
+// NetErrBusyFmt says "{device} is busy; try again in a moment"
+// in the language of msgs.
+func (msgs Messages) NetErrBusyFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrBusyFmt", map[string]any{"device": device})
+}
+
+// NetErrLinkLostFmt says "The connection to {device} was lost"
+// in the language the app shows.
+func NetErrLinkLostFmt(device string) string { return In(i18n.Locale()).NetErrLinkLostFmt(device) }
+
+// NetErrLinkLostFmt says "The connection to {device} was lost"
+// in the language of msgs.
+func (msgs Messages) NetErrLinkLostFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrLinkLostFmt", map[string]any{"device": device})
+}
+
+// NetErrRestartingFmt says "{device} is restarting"
+// in the language the app shows.
+func NetErrRestartingFmt(device string) string { return In(i18n.Locale()).NetErrRestartingFmt(device) }
+
+// NetErrRestartingFmt says "{device} is restarting"
+// in the language of msgs.
+func (msgs Messages) NetErrRestartingFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrRestartingFmt", map[string]any{"device": device})
+}
+
+// NetErrCancelled says "The request was cancelled"
+// in the language the app shows.
+func NetErrCancelled() string { return In(i18n.Locale()).NetErrCancelled() }
+
+// NetErrCancelled says "The request was cancelled"
+// in the language of msgs.
+func (msgs Messages) NetErrCancelled() string {
+	return Catalog.Format(msgs.locale, "netErrCancelled", nil)
+}
+
+// NetErrNeedsNewerFmt says "{device} needs a newer Kong for this"
+// in the language the app shows.
+func NetErrNeedsNewerFmt(device string) string { return In(i18n.Locale()).NetErrNeedsNewerFmt(device) }
+
+// NetErrNeedsNewerFmt says "{device} needs a newer Kong for this"
+// in the language of msgs.
+func (msgs Messages) NetErrNeedsNewerFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrNeedsNewerFmt", map[string]any{"device": device})
+}
+
+// NetErrVersionMismatchFmt says "{device} and this device run Kong versions that cannot connect; update the older one"
+// in the language the app shows.
+func NetErrVersionMismatchFmt(device string) string {
+	return In(i18n.Locale()).NetErrVersionMismatchFmt(device)
+}
+
+// NetErrVersionMismatchFmt says "{device} and this device run Kong versions that cannot connect; update the older one"
+// in the language of msgs.
+func (msgs Messages) NetErrVersionMismatchFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrVersionMismatchFmt", map[string]any{"device": device})
+}
+
+// NetErrOtherDevice says "the other device"
+// in the language the app shows.
+func NetErrOtherDevice() string { return In(i18n.Locale()).NetErrOtherDevice() }
+
+// NetErrOtherDevice says "the other device"
+// in the language of msgs.
+func (msgs Messages) NetErrOtherDevice() string {
+	return Catalog.Format(msgs.locale, "netErrOtherDevice", nil)
+}
+
+// NetErrOtherDeviceStart says "The other device"
+// in the language the app shows.
+func NetErrOtherDeviceStart() string { return In(i18n.Locale()).NetErrOtherDeviceStart() }
+
+// NetErrOtherDeviceStart says "The other device"
+// in the language of msgs.
+func (msgs Messages) NetErrOtherDeviceStart() string {
+	return Catalog.Format(msgs.locale, "netErrOtherDeviceStart", nil)
 }

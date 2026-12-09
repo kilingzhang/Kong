@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/url"
 	"strings"
-	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -158,8 +157,7 @@ func (c *Controller) ClearBlock(blockID, terminalID string) {
 		return
 	}
 	go func(nodeID, id string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		_ = c.host.CallServerNode(ctx, nodeID, "terminal.clear", map[string]string{"terminal_id": id}, nil)
 	}(sid, rawID)
 }
@@ -194,8 +192,7 @@ func (c *Controller) RestartBlock(blockID string) {
 	if (v.chrome.attachedRemote || targetSID != kit.LocalServerID) && c.host.HasControlBackendFor(targetSID) && rawTermID != "" {
 		serverGen := c.host.ServerGenFor(targetSID)
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var info kongproto.SessionInfo
 			err := c.host.CallServerNode(ctx, targetSID, "terminal.restart", params, &info)
 			qInfo := c.host.QualifySingleTerminalInfo(targetSID, info)

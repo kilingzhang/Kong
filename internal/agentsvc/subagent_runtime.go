@@ -70,7 +70,7 @@ func (s *Service) SyncSubagentChildTranscript(childSessionID string, turns []age
 	if !localHistoryTurnsEqual(doc.Turns, turns) {
 		cloned := make([]agentproto.HydrateTurn, len(turns))
 		for i, t := range turns {
-			cloned[i] = cloneTurnForBudget(t)
+			cloned[i] = cloneHydrateTurn(t)
 		}
 		doc.Turns = cloned
 		s.saveLocalHistory(ns, sid, doc)

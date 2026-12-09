@@ -368,6 +368,10 @@ func TestLinkMovesToTheLANPath(t *testing.T) {
 			t.Fatalf("link left the LAN path: %+v", ev)
 		}
 	}
+	// The journal says the LAN took the link, leaving the road it was on.
+	if ev := waitMove(t, a, start, time.Second, "lan"); ev.Reason != "lan" || ev.Move == nil || ev.Move.From.Path == "" || ev.Move.From.Path == "lan" {
+		t.Fatalf("move onto the LAN journaled as %q %+v", ev.Reason, ev.Move)
+	}
 }
 
 // TestLinkSteadyNetworkKeepsItsPath: on a steady network with two roads of

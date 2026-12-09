@@ -31,6 +31,14 @@ type callOptions struct {
 	// idempotencyKey is sent with a request that is not idempotent by
 	// itself, so its one retry cannot apply it twice.
 	idempotencyKey string
+	// zstd offers a compressed reply.
+	zstd bool
+}
+
+// toAnotherDevice reports whether a request crosses the network: the client
+// reaches its server over a link, or the request names another node.
+func (c *Client) toAnotherDevice(o callOptions) bool {
+	return c.usesLink() || c.target(o) != ""
 }
 
 // target is the node a request goes to: "" for the server itself.
@@ -93,65 +101,135 @@ func (c *Client) CallForwarded(ctx context.Context, method string, params any, o
 }
 
 // ForwardedReply is the reply to a request a server forwards for one of its
-// clients: the status and body as the peer sent them.
+// clients: the status, the headers to pass on, and the body as the peer sent
+// them.
 type ForwardedReply struct {
 	Status int
+	Header http.Header
 	Body   io.ReadCloser
+}
+
+// forwardedHeader keeps the reply headers a forwarder passes on. A
+// compressed reply stays compressed: the forwarder passes its bytes through.
+func forwardedHeader(h http.Header) http.Header {
+	out := http.Header{}
+	for _, k := range []string{kongproto.HeaderHandlerMs, "Content-Encoding"} {
+		if v := h.Get(k); v != "" {
+			out.Set(k, v)
+		}
+	}
+	return out
 }
 
 // Forward sends a request on behalf of one of the server's own clients and
 // returns the peer's reply unread, so the caller can pass it straight on.
 // The request runs as an external caller on the peer and is never forwarded
-// again. ctx carries the caller's remaining budget and cancel.
-// idempotencyKey is the caller's key for a request that is not idempotent
-// by itself, passed on so the peer answers a retry from the first result.
-func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIndex bool, idempotencyKey string) (_ ForwardedReply, err error) {
+// again. ctx carries the caller's cancel and, as its deadline, the budget the
+// request has left; once the peer's reply starts, it fails only when it
+// stalls. idempotencyKey is the caller's key for a request that is not
+// idempotent by itself, passed on so the peer answers a retry from the first
+// result. acceptZstd passes on the caller's offer of a compressed reply,
+// which then reaches the caller as the peer sent it.
+func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIndex bool, idempotencyKey string, acceptZstd bool) (_ ForwardedReply, err error) {
 	spec := methodSpec(method)
-	o := callOptions{forwarded: true, omitIndex: omitIndex, idempotencyKey: idempotencyKey}
-	started, deadline := time.Now(), requestDeadline(ctx, spec)
+	o := callOptions{forwarded: true, omitIndex: omitIndex, idempotencyKey: idempotencyKey, zstd: acceptZstd}
+	budget := c.budgetOf(spec)
+	if dl, ok := ctx.Deadline(); ok {
+		budget = max(time.Until(dl), time.Millisecond)
+	}
+	started, clock := time.Now(), c.newClock(ctx, budget, "")
+	timing := &RequestTiming{}
 	// An answered request ends when the caller has read and closed the
 	// reply, so a reply that arrives slowly counts toward its time.
 	answered := false
 	defer func() {
 		if !answered {
-			c.observeRequest("", spec, started, deadline, err)
+			clock.end()
+			c.observeRequest("", spec, started, budget, timing, err)
+			err = c.describeFailure("", err)
 		}
 	}()
 	if !c.peerServes("", method) {
 		return ForwardedReply{}, kongproto.ErrUnsupportedByPeer(method)
 	}
-	done, err := c.admit(ctx, "", spec)
+	done, err := c.admit(clock.ctx, "", spec)
 	if err != nil {
 		return ForwardedReply{}, err
 	}
+	timing.Queued = time.Since(started)
 	for attempt := 0; ; attempt++ {
-		req, cancel, err := c.newRPCRequest(ctx, o, method, body)
+		req, err := c.newRPCRequest(clock, o, method, body)
 		if err != nil {
-			done(err)
+			done(err, false)
 			return ForwardedReply{}, err
 		}
 		resp, err := c.sessionHTTP().Do(req)
 		if err == nil {
 			answered = true
-			release := func() {
-				cancel()
-				done(nil)
-				c.observeRequest("", spec, started, deadline, nil)
+			clock.replyStarted()
+			timing.replied(started, resp.Header)
+			body := &cancelOnClose{ReadCloser: clock.body(resp.Body), keepHead: resp.StatusCode != http.StatusOK}
+			body.cancel = func() {
+				err := body.err
+				if err != nil {
+					err = transportError(clock.ctx, err)
+				}
+				clock.end()
+				if err == nil && body.keepHead {
+					done(forwardedError(resp, body.head), true)
+				} else {
+					done(err, false)
+				}
+				timing.ReplyBytes = body.n
+				c.observeRequest("", spec, started, budget, timing, err)
 			}
-			return ForwardedReply{Status: resp.StatusCode, Body: &cancelOnClose{ReadCloser: resp.Body, cancel: release}}, nil
+			return ForwardedReply{Status: resp.StatusCode, Header: forwardedHeader(resp.Header), Body: body}, nil
 		}
-		err = transportError(req.Context(), err)
-		cancel()
-		if attempt > 0 || !c.mayRetry(ctx, spec, o, err) {
-			done(err)
+		err = transportError(clock.ctx, err)
+		if attempt > 0 || !c.mayRetry(clock, spec, o, err) {
+			done(err, false)
 			return ForwardedReply{}, err
 		}
 	}
 }
 
+// cancelOnClose counts a reply's bytes, keeps the error that ended its
+// reading, and calls cancel when it is closed.
 type cancelOnClose struct {
 	io.ReadCloser
 	cancel func()
+	n      int64
+	err    error
+	// keepHead keeps the first maxErrorReplyBytes of the reply in head: an
+	// error reply, which the breaker reads once it has passed through.
+	keepHead bool
+	head     []byte
+}
+
+// maxErrorReplyBytes bounds how much of a forwarded error reply is kept to
+// read its code; error replies are a few hundred bytes.
+const maxErrorReplyBytes = 64 << 10
+
+// forwardedError is the error a forwarded reply with a status other than
+// 200 carries, read from its first bytes.
+func forwardedError(resp *http.Response, head []byte) error {
+	plain, err := DecodeReply(resp.Header, head)
+	if err != nil {
+		plain = nil
+	}
+	return decodeAPIError(resp.StatusCode, plain)
+}
+
+func (b *cancelOnClose) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.keepHead && len(b.head) < maxErrorReplyBytes {
+		b.head = append(b.head, p[:min(n, maxErrorReplyBytes-len(b.head))]...)
+	}
+	b.n += int64(n)
+	if err != nil && err != io.EOF {
+		b.err = err
+	}
+	return n, err
 }
 
 func (b *cancelOnClose) Close() error {
@@ -170,9 +248,9 @@ func newIdempotencyKey() string {
 // mayRetry reports whether a request that failed with err gets its one
 // retry, and waits until it can go: only after this hop's own stream broke
 // (link_lost) or the receiver is restarting, only for a request that cannot
-// apply twice, and only inside its deadline. A request that waits for its
-// link to come back keeps its deadline.
-func (c *Client) mayRetry(ctx context.Context, spec kongproto.MethodSpec, o callOptions, err error) bool {
+// apply twice, and only inside its budget. A request that waits for its
+// link to come back keeps its budget.
+func (c *Client) mayRetry(clock *requestClock, spec kongproto.MethodSpec, o callOptions, err error) bool {
 	apiErr, ok := kongproto.AsAPIError(err)
 	if !ok || (apiErr.Code != kongproto.ErrCodeLinkLost && apiErr.Code != kongproto.ErrCodeRestarting) {
 		return false
@@ -180,13 +258,13 @@ func (c *Client) mayRetry(ctx context.Context, spec kongproto.MethodSpec, o call
 	if !spec.Idempotent && o.idempotencyKey == "" {
 		return false
 	}
-	if ctx.Err() != nil || (c.life != nil && c.life.Err() != nil) {
+	if !clock.again() {
 		return false
 	}
 	if l := c.currentLink(); l != nil && l.State() != meshconn.LinkUp && meshconn.LinkReportsState(l) {
 		for l.State() != meshconn.LinkUp {
 			select {
-			case <-ctx.Done():
+			case <-clock.ctx.Done():
 				return false
 			case <-meshconn.LinkStateChanged(l):
 			}
@@ -200,19 +278,6 @@ func errClientClosed() *kongproto.APIError {
 	return &kongproto.APIError{Code: kongproto.ErrCodeCancelled, Status: 499, Message: "client closed"}
 }
 
-// requestBudget returns ctx bounded by the method's default budget when the
-// caller set no earlier deadline. A bulk method has no total budget.
-func requestBudget(ctx context.Context, spec kongproto.MethodSpec) (context.Context, context.CancelFunc) {
-	budget := spec.Budget()
-	if budget <= 0 {
-		return context.WithCancel(ctx)
-	}
-	if dl, ok := ctx.Deadline(); ok && time.Until(dl) <= budget {
-		return context.WithCancel(ctx)
-	}
-	return context.WithTimeout(ctx, budget)
-}
-
 func methodSpec(method string) kongproto.MethodSpec {
 	if spec, ok := kongproto.LookupMethod(method); ok {
 		return spec
@@ -220,24 +285,26 @@ func methodSpec(method string) kongproto.MethodSpec {
 	return kongproto.MethodSpec{Name: method, Lane: kongproto.LaneNormal}
 }
 
-// newRPCRequest builds the request for method. The returned cancel releases
-// the request's budget and must be called once the reply is read.
-func (c *Client) newRPCRequest(ctx context.Context, o callOptions, method string, body []byte) (*http.Request, context.CancelFunc, error) {
+// budgetOf is the budget of a request for spec: the method table's.
+func (c *Client) budgetOf(spec kongproto.MethodSpec) time.Duration {
+	if c.testBudget != nil {
+		if d, ok := c.testBudget[spec.Name]; ok {
+			return d
+		}
+	}
+	return spec.Budget()
+}
+
+// newRPCRequest builds one exchange of a request on its clock.
+func (c *Client) newRPCRequest(clock *requestClock, o callOptions, method string, body []byte) (*http.Request, error) {
 	if c.life != nil && c.life.Err() != nil {
-		return nil, nil, errClientClosed()
+		return nil, errClientClosed()
 	}
 	spec := methodSpec(method)
-	ctx, cancel := requestBudget(ctx, spec)
-	if c.life != nil {
-		stop := context.AfterFunc(c.life, cancel)
-		release := cancel
-		cancel = func() { stop(); release() }
-	}
-	ctx = meshconn.WithLane(ctx, spec.Lane)
+	ctx := meshconn.WithLane(clock.ctx, spec.Lane)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+c.endpointHostHeader()+kongproto.RPCPathPrefix+method, bytes.NewReader(body))
 	if err != nil {
-		cancel()
-		return nil, nil, err
+		return nil, err
 	}
 	for k, v := range c.authHeaders() {
 		req.Header[k] = v
@@ -245,8 +312,8 @@ func (c *Client) newRPCRequest(ctx context.Context, o callOptions, method string
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(kongproto.HeaderLane, spec.Lane.String())
 	req.Header.Set(kongproto.HeaderClient, c.id)
-	if dl, ok := ctx.Deadline(); ok {
-		req.Header.Set(kongproto.HeaderBudgetMs, strconv.FormatInt(max(1, time.Until(dl).Milliseconds()), 10))
+	if left := clock.remaining(); left > 0 {
+		req.Header.Set(kongproto.HeaderBudgetMs, strconv.FormatInt(left.Milliseconds(), 10))
 	}
 	if node := c.target(o); node != "" {
 		req.Header.Set(kongproto.HeaderNode, node)
@@ -260,7 +327,10 @@ func (c *Client) newRPCRequest(ctx context.Context, o callOptions, method string
 	if o.idempotencyKey != "" {
 		req.Header.Set(kongproto.HeaderIdempotencyKey, o.idempotencyKey)
 	}
-	return req, cancel, nil
+	if o.zstd {
+		offerZstd(req.Header)
+	}
+	return req, nil
 }
 
 func (c *Client) call(ctx context.Context, o callOptions, method string, params any, decode func(json.RawMessage) error) (_ json.RawMessage, err error) {
@@ -296,34 +366,45 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 
 	spec := methodSpec(method)
 	node := c.target(o)
-	started, deadline := time.Now(), requestDeadline(ctx, spec)
-	defer func() { c.observeRequest(node, spec, started, deadline, err) }()
+	o.zstd = c.toAnotherDevice(o)
+	budget := c.budgetOf(spec)
+	started := time.Now()
+	timing := &RequestTiming{}
+	defer func() { c.observeRequest(node, spec, started, budget, timing, err) }()
+	defer func() { err = c.describeFailure(node, err) }()
 	if !c.peerServes(node, method) {
 		stage = "unsupported"
 		return nil, kongproto.ErrUnsupportedByPeer(method)
 	}
-	if spec.Ordered {
-		stage = "ordered_wait"
-		select {
-		case <-c.ordered:
-			defer func() { c.ordered <- struct{}{} }()
-		case <-ctx.Done():
-			return nil, contextError(ctx)
-		}
-	}
-
 	if !spec.Idempotent && o.idempotencyKey == "" {
 		o.idempotencyKey = newIdempotencyKey()
 	}
 	var data json.RawMessage
 	if spec.Shared {
+		// The shared call runs on its own clock; each caller waits for it
+		// until it cancels.
 		stage = "shared"
-		data, err = c.shared(ctx, node+"\x00"+method+"\x00"+string(body), func(ctx context.Context) (json.RawMessage, error) {
-			data, _, err := c.guardedSend(ctx, o, node, spec, body)
+		wait, stop := cancelOnly(ctx)
+		defer stop()
+		data, err = c.shared(wait, node+"\x00"+method+"\x00"+string(body), timing, func(ctx context.Context, t *RequestTiming) (json.RawMessage, error) {
+			clock := c.newClock(ctx, budget, node)
+			defer clock.end()
+			data, _, err := c.guardedSend(clock, o, node, spec, body, time.Now(), t)
 			return data, err
 		})
 	} else {
-		data, stage, err = c.guardedSend(ctx, o, node, spec, body)
+		clock := c.newClock(ctx, budget, node)
+		defer clock.end()
+		if spec.Ordered {
+			stage = "ordered_wait"
+			select {
+			case <-c.ordered:
+				defer func() { c.ordered <- struct{}{} }()
+			case <-clock.ctx.Done():
+				return nil, contextError(clock.ctx)
+			}
+		}
+		data, stage, err = c.guardedSend(clock, o, node, spec, body, started, timing)
 	}
 	if err != nil {
 		return nil, err
@@ -338,16 +419,18 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 }
 
 // guardedSend sends one request through the client's admission, with its
-// one retry. It returns the stage it ended in.
-func (c *Client) guardedSend(ctx context.Context, o callOptions, node string, spec kongproto.MethodSpec, body []byte) (json.RawMessage, string, error) {
-	done, err := c.admit(ctx, node, spec)
+// one retry, on its clock, and notes its timing from started. It returns
+// the stage it ended in.
+func (c *Client) guardedSend(clock *requestClock, o callOptions, node string, spec kongproto.MethodSpec, body []byte, started time.Time, timing *RequestTiming) (json.RawMessage, string, error) {
+	done, err := c.admit(clock.ctx, node, spec)
 	if err != nil {
 		return nil, "admission", err
 	}
+	timing.Queued = time.Since(started)
 	for attempt := 0; ; attempt++ {
-		data, stage, err := c.sendOnce(ctx, o, spec.Name, body)
-		if err == nil || attempt > 0 || stage == "response_error" && !isRestarting(err) || !c.mayRetry(ctx, spec, o, err) {
-			done(err)
+		data, stage, err := c.sendOnce(clock, o, spec.Name, body, started, timing)
+		if err == nil || attempt > 0 || stage == "response_error" && !isRestarting(err) || !c.mayRetry(clock, spec, o, err) {
+			done(err, stage == "response_error")
 			return data, stage, err
 		}
 	}
@@ -360,20 +443,25 @@ func isRestarting(err error) bool {
 
 // sendOnce makes one exchange on its own stream. An error reply ends in
 // stage "response_error"; any other failure is this hop's own.
-func (c *Client) sendOnce(ctx context.Context, o callOptions, method string, body []byte) (json.RawMessage, string, error) {
-	req, cancel, err := c.newRPCRequest(ctx, o, method, body)
+func (c *Client) sendOnce(clock *requestClock, o callOptions, method string, body []byte, started time.Time, timing *RequestTiming) (json.RawMessage, string, error) {
+	req, err := c.newRPCRequest(clock, o, method, body)
 	if err != nil {
 		return nil, "request", err
 	}
-	defer cancel()
 	resp, err := c.sessionHTTP().Do(req)
 	if err != nil {
-		return nil, "request", transportError(req.Context(), err)
+		return nil, "request", transportError(clock.ctx, err)
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes))
+	clock.replyStarted()
+	timing.replied(started, resp.Header)
+	data, err := io.ReadAll(io.LimitReader(clock.body(resp.Body), maxReplyBytes))
+	timing.ReplyBytes = int64(len(data))
 	if err != nil {
-		return nil, "reply_read", transportError(req.Context(), err)
+		return nil, "reply_read", transportError(clock.ctx, err)
+	}
+	if data, err = DecodeReply(resp.Header, data); err != nil {
+		return nil, "reply_read", kongproto.NewAPIError(kongproto.ErrCodeInternal, http.StatusBadGateway, "reply could not be decompressed: "+err.Error())
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "response_error", decodeAPIError(resp.StatusCode, data)
@@ -409,8 +497,15 @@ func decodeAPIError(status int, data []byte) *kongproto.APIError {
 
 // contextError reports why ctx ended as a transport error.
 func contextError(ctx context.Context) *kongproto.APIError {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return kongproto.ErrDeadlineExceeded("deadline exceeded")
+	cause := context.Cause(ctx)
+	switch {
+	case errors.Is(cause, errBudgetPassed), errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return kongproto.ErrDeadlineExceeded("no reply within the budget")
+	case errors.Is(cause, errReplyStalled):
+		return kongproto.ErrStalled("the reply stopped arriving")
+	}
+	if apiErr, ok := kongproto.AsAPIError(cause); ok {
+		return apiErr
 	}
 	return &kongproto.APIError{Code: kongproto.ErrCodeCancelled, Status: 499, Message: "cancelled"}
 }

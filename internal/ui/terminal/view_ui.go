@@ -343,8 +343,7 @@ func (ctrl *Controller) BindAgentSession(terminalID, agentSessionID string, remo
 			return
 		}
 		go func(nodeID, tid, asid string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			_ = ctrl.host.CallServerNode(ctx, nodeID, "terminal.bind_session", kongproto.BindSessionParams{
 				TerminalID:     tid,
 				AgentSessionID: asid,

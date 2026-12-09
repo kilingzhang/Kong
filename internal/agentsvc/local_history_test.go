@@ -275,7 +275,7 @@ func TestUnifiedProviderHistoryPersistsMediaAndAdaptsCrossCuttingFeatures(t *tes
 			}
 
 			// 1. LoadOlderTurns must return turn1 before turn2.
-			older, err := restarted.LoadOlderTurns(context.Background(), sess.ID, turn2, olderTurnsBudgetBytes)
+			older, err := restarted.LoadOlderTurns(context.Background(), sess.ID, turn2)
 			if err != nil {
 				t.Fatalf("LoadOlderTurns: %v", err)
 			}

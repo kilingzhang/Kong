@@ -297,8 +297,7 @@ func (h *peerHub) resyncPeerAgentIndex(p *peerEntry, cli *kongrpc.Client) {
 	if h == nil || h.server == nil || p == nil || cli == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	var snap agentproto.IndexSnapshot
 	if err := cli.Call(ctx, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
 		return
@@ -434,8 +433,7 @@ func (h *peerHub) DetachAllForClient(caller *clientState) {
 			continue
 		}
 		go func(c *kongrpc.Client, sid string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			_ = c.CallForwarded(ctx, "agent.session.detach", map[string]string{"session_id": sid}, nil)
 		}(cli, key.sessionID)
 	}
@@ -534,7 +532,7 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 	}
 
 	omitIndex := caller.supportsFeature(kongproto.FeatureAgentIndexDelta) && caller.supportsFeature(kongproto.FeatureOmitMutationIndex)
-	reply, err := cli.Forward(ctx, req.Method, req.Payload, omitIndex, req.IdempotencyKey)
+	reply, err := cli.Forward(ctx, req.Method, req.Payload, omitIndex, req.IdempotencyKey, req.AcceptZstd)
 	if err != nil {
 		apiErr, ok := kongproto.AsAPIError(err)
 		if !ok {
@@ -544,6 +542,9 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 		return
 	}
 	defer reply.Body.Close()
+	for k, v := range reply.Header {
+		w.Header()[k] = v
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if req.Method == "agent.session.create" && caller != nil && reply.Status == http.StatusOK {
 		raw, rErr := io.ReadAll(io.LimitReader(reply.Body, kongproto.MaxRequestBytes))
@@ -556,7 +557,10 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 				ID string `json:"id"`
 			} `json:"session"`
 		}
-		if json.Unmarshal(raw, &created) == nil && strings.TrimSpace(created.Session.ID) != "" {
+		// The reply passes on as the peer sent it; only the session ID is
+		// read here.
+		plain, _ := kongrpc.DecodeReply(reply.Header, raw)
+		if json.Unmarshal(plain, &created) == nil && strings.TrimSpace(created.Session.ID) != "" {
 			h.trackRemoteAttach(caller, targetCanonicalID, strings.TrimSpace(created.Session.ID))
 		}
 		w.WriteHeader(reply.Status)
@@ -564,7 +568,11 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 		return
 	}
 	w.WriteHeader(reply.Status)
-	_, _ = io.Copy(flushWriter{w}, reply.Body)
+	if _, err := io.Copy(flushWriter{w}, reply.Body); err != nil {
+		// A reply cut short, by a stall or a lost link on either side, must
+		// not end as if it were complete.
+		panic(http.ErrAbortHandler)
+	}
 }
 
 // flushWriter passes each chunk of a joined reply on at once.
@@ -837,7 +845,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			AuthError:            p.authError,
 			LastError:            p.lastError,
 			Endpoints:            slices.Clone(p.record.Endpoints),
-			IrohRelayURL:         p.record.IrohRelayURL,
+			IrohRelayURLs:        slices.Clone(p.record.IrohRelayURLs),
 			IrohDirectAddrs:      slices.Clone(p.record.IrohDirectAddrs),
 			Capabilities:         p.caps.capabilities,
 			NodeCard:             cardPtr,

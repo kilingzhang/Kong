@@ -52,7 +52,7 @@ func TestCallToUnservedMethodNeverReachesTheWire(t *testing.T) {
 	if err := cli.Call(ctx, guardBackgroundMethod, nil, nil); !kongproto.IsUnsupportedByPeer(err) {
 		t.Fatalf("unserved method: %v, want unsupported_by_peer", err)
 	}
-	if _, err := cli.Forward(ctx, guardBackgroundMethod, []byte("{}"), false, ""); !kongproto.IsUnsupportedByPeer(err) {
+	if _, err := cli.Forward(ctx, guardBackgroundMethod, []byte("{}"), false, "", false); !kongproto.IsUnsupportedByPeer(err) {
 		t.Fatalf("forwarded unserved method: %v, want unsupported_by_peer", err)
 	}
 	// What another node serves is for the server that reaches it to judge.

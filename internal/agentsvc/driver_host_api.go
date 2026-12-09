@@ -625,9 +625,6 @@ func (s *Service) PendingCountForSession(sessionID string) int {
 	return s.pendingCountForSession(sessionID)
 }
 
-func HydrateBudgetBytes() int {
-	return hydrateBudgetBytes
-}
 
 func FilterSideChatTurns(turns []agentproto.HydrateTurn, sess agentproto.Session) []agentproto.HydrateTurn {
 	return filterSideChatTurns(turns, sess)
@@ -779,7 +776,7 @@ const MaxItemOutputBytes = maxItemOutputBytes
 func CanonicalPathKey(raw string) string { return canonicalPathKey(raw) }
 func EqualCleanPaths(a, b string) bool   { return equalCleanPaths(a, b) }
 func CloneTurnForBudget(t agentproto.HydrateTurn) agentproto.HydrateTurn {
-	return cloneTurnForBudget(t)
+	return cloneHydrateTurn(t)
 }
 func CompareSemverStrings(a, b string) int { return compareSemverStrings(a, b) }
 
