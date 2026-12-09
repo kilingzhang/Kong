@@ -46,7 +46,6 @@ func (s *Server) pruneObsoletePreSQLiteFiles() {
 			"host_id",
 			"farm.json",
 			"hostcap.json",
-			"feedback-dispatch.json",
 			"icloud-registry.json",
 			"icloud-mesh-token.json",
 			"icloud-mesh-identity",
