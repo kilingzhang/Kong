@@ -479,11 +479,10 @@ func addRecentCrashReports(zw *zip.Writer, crashDir, home string, projects []Pro
 			continue
 		}
 		name := ent.Name()
-		lower := strings.ToLower(name)
-		if !strings.HasPrefix(lower, "kong") {
+		if !isKongCrashFileName(name) {
 			continue
 		}
-		if !strings.HasSuffix(lower, ".ips") && !strings.HasSuffix(lower, ".crash") {
+		if strings.HasSuffix(strings.ToLower(name), ".ips") && !isKongIPSCrashFile(filepath.Join(crashDir, name)) {
 			continue
 		}
 		info, iErr := ent.Info()

@@ -110,6 +110,13 @@ function sanitizeCrashSignature(raw: unknown): string {
   return s;
 }
 
+function sanitizeCrashIncidentID(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const s = raw.trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9._-]{7,127}$/.test(s)) return "";
+  return s;
+}
+
 function escapeFence(s: string): string {
   return s.replace(/```/g, "`\u200b``");
 }
@@ -167,6 +174,7 @@ interface NormalizedReport {
   locale: string;
   deviceModel: string;
   crashSignature: string;
+  crashIncidentID: string;
   crashSource: string;
   crashTrace: string;
   diagnosticsSummary: string;
@@ -638,6 +646,9 @@ function buildIssueBody(r: NormalizedReport, receivedAtISO: string, uploadedAtta
   if (r.crashSignature) {
     lines.push(`<!-- kong-crash-sig:${r.crashSignature} -->`);
   }
+  if (r.crashIncidentID) {
+    lines.push(`<!-- kong-crash-incident:${r.crashIncidentID} -->`);
+  }
   const meta = {
     kind: r.kind,
     trigger: r.trigger || undefined,
@@ -649,6 +660,7 @@ function buildIssueBody(r: NormalizedReport, receivedAtISO: string, uploadedAtta
     locale: r.locale,
     device_model: r.deviceModel,
     crash_signature: r.crashSignature || undefined,
+    crash_incident_id: r.crashIncidentID || undefined,
     crash_source: r.crashSource || undefined,
     attachments_count: uploadedAttachments.length || undefined,
     received_at: receivedAtISO,
@@ -677,6 +689,7 @@ function buildIssueBody(r: NormalizedReport, receivedAtISO: string, uploadedAtta
   if (r.locale) lines.push(`| Locale | \`${r.locale}\` |`);
   if (r.contact) lines.push(`| Contact | ${r.contact.replace(/\|/g, "\\|")} |`);
   if (r.crashSignature) lines.push(`| Crash Signature | \`${r.crashSignature}\` |`);
+  if (r.crashIncidentID) lines.push(`| Crash Incident | \`${r.crashIncidentID}\` |`);
   if (r.crashSource) lines.push(`| Crash Source | \`${r.crashSource}\` |`);
   if (uploadedAttachments.length > 0) lines.push(`| Attachments | \`${uploadedAttachments.length}\` |`);
   lines.push(`| Received At | \`${receivedAtISO}\` |`);
@@ -710,12 +723,16 @@ function buildIssueBody(r: NormalizedReport, receivedAtISO: string, uploadedAtta
 }
 
 function buildDeduplicatedComment(r: NormalizedReport, receivedAtISO: string, uploadedAttachments: UploadedAttachment[] = []): string {
-  const lines = [
+  const lines = [];
+  if (r.crashIncidentID) {
+    lines.push(`<!-- kong-crash-incident:${r.crashIncidentID} -->`, "");
+  }
+  lines.push(
     `### Additional Crash Occurrence (\`${receivedAtISO}\`)`,
     "",
     `- **Platform**: \`${r.platform}\`${r.osVersion ? ` (${r.osVersion})` : ""}`,
     `- **App Version**: \`${r.appVersion || "unknown"}\`${r.arch ? ` / \`${r.arch}\`` : ""}`,
-  ];
+  );
   if (r.deviceModel) lines.push(`- **Device**: \`${r.deviceModel}\``);
   if (r.contact) lines.push(`- **Contact**: ${r.contact}`);
   if (r.message) {
@@ -748,29 +765,63 @@ function githubHeaders(token: string): Record<string, string> {
   };
 }
 
+interface CrashIssueMatch {
+  number: number;
+  incidentMatch: boolean;
+}
+
 async function findOpenCrashIssue(
   apiBase: string,
   owner: string,
   repo: string,
   token: string,
   crashSignature: string,
+  crashIncidentID: string,
   fetchImpl: typeof fetch,
-): Promise<number | null> {
-  if (!crashSignature) return null;
-  const marker = `<!-- kong-crash-sig:${crashSignature} -->`;
+): Promise<{ ok: true; match: CrashIssueMatch | null } | { ok: false }> {
+  if (!crashSignature && !crashIncidentID) {
+    return { ok: true, match: null };
+  }
+  const signatureMarker = crashSignature ? `<!-- kong-crash-sig:${crashSignature} -->` : "";
+  const incidentMarker = crashIncidentID ? `<!-- kong-crash-incident:${crashIncidentID} -->` : "";
   const url = `${apiBase}/repos/${owner}/${repo}/issues?state=open&labels=type:crash&per_page=50&sort=updated&direction=desc`;
   const resp = await fetchImpl(url, { method: "GET", headers: githubHeaders(token) });
-  if (!resp.ok) return null;
+  if (!resp.ok) return { ok: false };
   const issues: any = await resp.json();
-  if (!Array.isArray(issues)) return null;
+  if (!Array.isArray(issues)) return { ok: false };
+  let signatureMatch: number | null = null;
   for (const issue of issues) {
-    if (issue && !issue.pull_request && typeof issue.body === "string" && issue.body.includes(marker)) {
-      if (typeof issue.number === "number" && issue.number > 0) {
-        return issue.number;
-      }
+    if (!issue || issue.pull_request || typeof issue.body !== "string") continue;
+    if (typeof issue.number !== "number" || issue.number <= 0) continue;
+    if (incidentMarker && issue.body.includes(incidentMarker)) {
+      return { ok: true, match: { number: issue.number, incidentMatch: true } };
+    }
+    if (signatureMarker && issue.body.includes(signatureMarker) && signatureMatch === null) {
+      signatureMatch = issue.number;
     }
   }
-  return null;
+  return {
+    ok: true,
+    match: signatureMatch === null ? null : { number: signatureMatch, incidentMatch: false },
+  };
+}
+
+async function issueCommentsContainMarker(
+  apiBase: string,
+  owner: string,
+  repo: string,
+  token: string,
+  issueNumber: number,
+  marker: string,
+  fetchImpl: typeof fetch,
+): Promise<boolean | null> {
+  if (!marker) return false;
+  const url = `${apiBase}/repos/${owner}/${repo}/issues/${issueNumber}/comments?per_page=100`;
+  const resp = await fetchImpl(url, { method: "GET", headers: githubHeaders(token) });
+  if (!resp.ok) return null;
+  const comments: any = await resp.json();
+  if (!Array.isArray(comments)) return null;
+  return comments.some((comment) => comment && typeof comment.body === "string" && comment.body.includes(marker));
 }
 
 export async function handleRequest(
@@ -892,6 +943,7 @@ export async function handleRequest(
     locale: truncateText(body.locale, 32),
     deviceModel: truncateText(body.device_model, 64),
     crashSignature: sanitizeCrashSignature(body.crash_signature),
+    crashIncidentID: sanitizeCrashIncidentID(body.crash_incident_id),
     crashSource: truncateText(body.crash_source, 96),
     crashTrace: truncateText(body.crash_trace, 48_000),
     diagnosticsSummary: truncateText(body.diagnostics_summary, 32_000),
@@ -925,36 +977,83 @@ export async function handleRequest(
     }
     const uploadedAttachments = [...report.preUploadedAttachments, ...uploadRes.uploaded];
 
-    if (report.kind === "crash" && report.crashSignature) {
-      const existingNum = await findOpenCrashIssue(
+    if (report.kind === "crash" && (report.crashSignature || report.crashIncidentID)) {
+      const lookup = await findOpenCrashIssue(
         apiBase,
         parsedRepo.owner,
         parsedRepo.repo,
         ghToken,
         report.crashSignature,
+        report.crashIncidentID,
         fetchImpl,
       );
-      if (existingNum !== null) {
+      if (!lookup.ok) {
+        return jsonResponse({ ok: false, reason: "github_crash_lookup_failed" }, 502);
+      }
+      const existing = lookup.match;
+      if (existing?.incidentMatch) {
+        return jsonResponse(
+          {
+            ok: true,
+            id: `GH-${existing.number}`,
+            issueNumber: existing.number,
+            deduplicated: true,
+          },
+          200,
+        );
+      }
+      if (existing !== null) {
+        const incidentMarker = report.crashIncidentID
+          ? `<!-- kong-crash-incident:${report.crashIncidentID} -->`
+          : "";
+        if (incidentMarker) {
+          const duplicateIncident = await issueCommentsContainMarker(
+            apiBase,
+            parsedRepo.owner,
+            parsedRepo.repo,
+            ghToken,
+            existing.number,
+            incidentMarker,
+            fetchImpl,
+          );
+          if (duplicateIncident === null) {
+            return jsonResponse({ ok: false, reason: "github_crash_lookup_failed" }, 502);
+          }
+          if (duplicateIncident) {
+            return jsonResponse(
+              {
+                ok: true,
+                id: `GH-${existing.number}`,
+                issueNumber: existing.number,
+                deduplicated: true,
+              },
+              200,
+            );
+          }
+        }
         const commentResp = await fetchImpl(
-          `${apiBase}/repos/${parsedRepo.owner}/${parsedRepo.repo}/issues/${existingNum}/comments`,
+          `${apiBase}/repos/${parsedRepo.owner}/${parsedRepo.repo}/issues/${existing.number}/comments`,
           {
             method: "POST",
             headers: githubHeaders(ghToken),
             body: JSON.stringify({ body: buildDeduplicatedComment(report, receivedAtISO, uploadedAttachments) }),
           },
         );
-        if (commentResp.ok) {
-          const payload: Record<string, unknown> = {
-            ok: true,
-            id: `GH-${existingNum}`,
-            issueNumber: existingNum,
-            deduplicated: true,
-          };
-          if (uploadedAttachments.length > 0) {
-            payload.uploadedAttachments = uploadedAttachments.length;
-          }
-          return jsonResponse(payload, 200);
+        if (!commentResp.ok) {
+          // Never create a second issue when an existing signature match was
+          // found but its occurrence comment could not be written.
+          return jsonResponse({ ok: false, reason: "github_crash_comment_failed" }, 502);
         }
+        const payload: Record<string, unknown> = {
+          ok: true,
+          id: `GH-${existing.number}`,
+          issueNumber: existing.number,
+          deduplicated: true,
+        };
+        if (uploadedAttachments.length > 0) {
+          payload.uploadedAttachments = uploadedAttachments.length;
+        }
+        return jsonResponse(payload, 200);
       }
     }
 

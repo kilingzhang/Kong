@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import socket
 import socketserver
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -35,14 +36,16 @@ def make_issue(
     updated_at="2026-11-24T01:00:00Z",
     comments=(),
     title="Sample issue",
+    body="",
     source="github",
+    kind="bug",
 ):
     return {
         "source": source,
         "id": f"GH-{number}",
         "number": number,
         "tf_id": "",
-        "kind": "bug",
+        "kind": kind,
         "platform": "ios",
         "created_date": created_date,
         "updated_at": updated_at,
@@ -50,6 +53,7 @@ def make_issue(
         "state": state,
         "version": "1.2.3",
         "title": title,
+        "body": body,
         "last_note": "",
         "comments": list(comments),
         "url": f"https://github.com/kilingzhang/kong-feedback/issues/{number}",
@@ -102,7 +106,7 @@ class TestFeedbackDispatchStateMachine(unittest.TestCase):
         self.assertEqual(len(res["dispatched"]), 1)
         self.assertEqual(res["dispatched"][0]["id"], "GH-21")
         self.assertEqual(res["dispatched"][0]["dispatch_key"], "gh-issue-21-r1")
-        self.assertEqual(edits, [(21, (CF.STATUS_QUEUED,), ())])
+        self.assertEqual(edits, [(21, (CF.STATUS_QUEUED, CF.AUTO_FIX_ELIGIBLE), ())])
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0]["issue"]["number"], 21)
         self.assertEqual(len(comments), 1)
@@ -135,7 +139,7 @@ class TestFeedbackDispatchStateMachine(unittest.TestCase):
         self.assertEqual(
             edits,
             [
-                (22, (CF.STATUS_QUEUED,), ()),
+                (22, (CF.STATUS_QUEUED, CF.AUTO_FIX_ELIGIBLE), ()),
                 (22, (), (CF.STATUS_QUEUED,)),
             ],
         )
@@ -161,7 +165,13 @@ class TestFeedbackDispatchStateMachine(unittest.TestCase):
 
         self.assertEqual(res["dispatched"], [])
         self.assertEqual(len(res["failed"]), 1)
-        self.assertEqual(edits, [(23, (CF.STATUS_QUEUED,), ()), (23, (), (CF.STATUS_QUEUED,))])
+        self.assertEqual(
+            edits,
+            [
+                (23, (CF.STATUS_QUEUED, CF.AUTO_FIX_ELIGIBLE), ()),
+                (23, (), (CF.STATUS_QUEUED,)),
+            ],
+        )
 
     def test_long_running_in_progress_never_reclaimed_and_respects_max_inflight_3(self):
         # Issue 10 & 11 have been running for 3 hours (> 15 min interval, > 30 min stale threshold)
@@ -254,6 +264,112 @@ class TestFeedbackDispatchStateMachine(unittest.TestCase):
         # Slot was freed so GH-31 dispatched cleanly, and GH-30 was NOT retried.
         self.assertEqual([d["id"] for d in res["dispatched"]], ["GH-31"])
 
+    def test_expired_in_progress_lease_escalates_and_frees_slot(self):
+        lease_start = CF.format_iso_utc(self.now - timedelta(hours=7))
+        edits = []
+        comments = []
+        issues = [
+            make_issue(50, labels=[CF.STATUS_IN_PROGRESS], updated_at=lease_start),
+            make_issue(51, created_date="2026-11-24T07:30:00Z"),
+        ]
+        res = CF.dispatch_open_issues(
+            "kilingzhang/kong-feedback",
+            issues,
+            self.cfg,
+            now=self.now,
+            ensure_labels_fn=lambda *a, **kw: None,
+            edit_labels_fn=lambda repo, num, add_labels=(), remove_labels=(): edits.append(
+                (num, tuple(add_labels), tuple(remove_labels))
+            ),
+            comment_fn=lambda repo, num, body: comments.append((num, body)),
+            post_webhook_fn=lambda *a: (202, "accepted", {"delivery_id": "delivery:51", "outcome": "accepted"}),
+            wait_settle_fn=lambda tid, did: (True, ""),
+        )
+
+        self.assertEqual(res["escalated_in_progress"], [
+            {"id": "GH-50", "number": 50, "age_minutes": 420.0},
+        ])
+        self.assertEqual(edits[0], (50, (CF.STATUS_NEEDS_HUMAN,), (CF.STATUS_IN_PROGRESS, CF.STATUS_QUEUED)))
+        self.assertIn(CF.STATUS_NEEDS_HUMAN, comments[0][1])
+        self.assertEqual([d["id"] for d in res["dispatched"]], ["GH-51"])
+
+    def test_fresh_lease_heartbeat_keeps_in_progress_issue_active(self):
+        old = CF.format_iso_utc(self.now - timedelta(hours=7))
+        fresh = CF.format_iso_utc(self.now - timedelta(minutes=4))
+        lease = f'<!-- kong-lease {{"heartbeat_at":"{fresh}","issue":"GH-60"}} -->'
+        issues = [
+            make_issue(
+                60,
+                labels=[CF.STATUS_IN_PROGRESS],
+                updated_at=old,
+                comments=[{"body": f"working\n{lease}"}],
+            ),
+        ]
+        res = CF.dispatch_open_issues(
+            "kilingzhang/kong-feedback",
+            issues,
+            self.cfg,
+            now=self.now,
+            ensure_labels_fn=lambda *a, **kw: None,
+            edit_labels_fn=lambda *a, **kw: self.fail("fresh lease must not be edited"),
+            comment_fn=lambda *a: self.fail("fresh lease must not be commented"),
+            post_webhook_fn=lambda *a: self.fail("fresh lease must not be dispatched again"),
+            wait_settle_fn=lambda tid, did: (True, ""),
+        )
+        self.assertEqual(res["inflight"], ["GH-60"])
+        self.assertEqual(res["escalated_in_progress"], [])
+
+    def test_auto_fix_routing_skips_diagnosis_only_and_non_bugs(self):
+        self.assertEqual(CF.classify_auto_fix(make_issue(61, kind="crash"))[0], "eligible")
+        self.assertEqual(
+            CF.classify_auto_fix(make_issue(62, kind="bug", title="窗口布局错位"))[0],
+            "diagnose-only",
+        )
+        self.assertEqual(
+            CF.classify_auto_fix(make_issue(63, kind="bug", title="请求超时，重连失败"))[0],
+            "diagnose-only",
+        )
+        self.assertEqual(
+            CF.classify_auto_fix(make_issue(64, kind="feedback", title="想要一个设置项"))[0],
+            "needs-human",
+        )
+        self.assertEqual(
+            CF.classify_auto_fix(make_issue(65, kind="bug", labels=[CF.AUTO_FIX_NEEDS_HUMAN]))[0],
+            "needs-human",
+        )
+
+    def test_unknown_settle_state_keeps_issue_queued_and_is_reported(self):
+        edits = []
+        comments = []
+        issues = [make_issue(70)]
+        res = CF.dispatch_open_issues(
+            "kilingzhang/kong-feedback",
+            issues,
+            self.cfg,
+            now=self.now,
+            ensure_labels_fn=lambda *a, **kw: None,
+            edit_labels_fn=lambda repo, num, add_labels=(), remove_labels=(): edits.append(
+                (num, tuple(add_labels), tuple(remove_labels))
+            ),
+            comment_fn=lambda repo, num, body: comments.append((num, body)),
+            post_webhook_fn=lambda *a: (
+                202,
+                "accepted",
+                {"delivery_id": "delivery:unknown", "outcome": "accepted"},
+            ),
+            wait_settle_fn=lambda tid, did: (CF.SETTLE_UNKNOWN, "Kong delivery is unavailable"),
+        )
+
+        self.assertEqual(res["dispatched"], [])
+        self.assertEqual(len(res["unknown"]), 1)
+        self.assertEqual(res["unknown"][0]["id"], "GH-70")
+        self.assertEqual(
+            edits,
+            [(70, (CF.STATUS_QUEUED, CF.AUTO_FIX_ELIGIBLE), ())],
+        )
+        self.assertIn("could not be verified", comments[0][1])
+        self.assertIn('"outcome":"unverified"', comments[0][1])
+
     def test_retry_after_human_clears_needs_human_increments_attempt(self):
         prior = '<!-- kong-dispatch {"delivery_id":"d1","dispatch_key":"gh-issue-40-r1","dispatched_at":"2026-11-24T04:00:00Z","attempt":1} -->'
         issues = [make_issue(40, labels=[], comments=[{"body": prior}])]
@@ -339,6 +455,221 @@ class TestFeedbackDispatchStateMachine(unittest.TestCase):
                     self.assertFalse(second)
             with CF.single_instance_lock(lock_file) as third:
                 self.assertTrue(third)
+
+
+class TestDispatchConfigFallback(unittest.TestCase):
+    def make_kong_db(self, path, tasks):
+        conn = sqlite3.connect(path)
+        try:
+            conn.execute(
+                """
+                CREATE TABLE scheduled_tasks (
+                    id            TEXT PRIMARY KEY,
+                    project_id    TEXT NOT NULL DEFAULT '',
+                    enabled       INTEGER NOT NULL DEFAULT 1,
+                    data_json     TEXT NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                )
+                """
+            )
+            for record in tasks:
+                conn.execute(
+                    "INSERT INTO scheduled_tasks VALUES (?, ?, ?, ?, ?)",
+                    (
+                        record["task"]["id"],
+                        record["task"].get("project_id", ""),
+                        1,
+                        json.dumps(record),
+                        0,
+                    ),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def webhook_record(self, task_id, title, token, secret, enabled=True):
+        return {
+            "task": {
+                "id": task_id,
+                "title": title,
+                "enabled": enabled,
+                "schedule": {"type": "webhook"},
+            },
+            "webhook_token": token,
+            "webhook_secret": secret,
+        }
+
+    def test_missing_file_rebuilds_config_from_kong_db(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "kong.db"
+            self.make_kong_db(db_path, [
+                self.webhook_record(
+                    "scheduled-task:kong-feedback-auto-fix",
+                    "Feedback Auto-Fix (kong-feedback)",
+                    "token-123",
+                    "secret-456",
+                ),
+            ])
+            cfg = CF.load_dispatch_config(
+                Path(td) / "missing.json",
+                db_path=db_path,
+                allow_db_fallback=True,
+            )
+
+        self.assertEqual(cfg["task_id"], "scheduled-task:kong-feedback-auto-fix")
+        self.assertEqual(
+            cfg["webhook_path"],
+            "/api/hooks/scheduled-task:kong-feedback-auto-fix/token-123",
+        )
+        self.assertEqual(cfg["hmac_secret"], "secret-456")
+        self.assertEqual(cfg["socket_path"], str(CF.DEFAULT_KONG_SOCKET))
+
+    def test_db_fallback_ignores_disabled_and_non_webhook_tasks(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "kong.db"
+            disabled = self.webhook_record(
+                "scheduled-task:kong-feedback-auto-fix",
+                "Feedback Auto-Fix (kong-feedback)",
+                "token-disabled",
+                "secret-disabled",
+                enabled=False,
+            )
+            cron = {
+                "task": {
+                    "id": "scheduled-task:nightly",
+                    "title": "Nightly",
+                    "enabled": True,
+                    "schedule": {"type": "cron"},
+                },
+                "webhook_token": "token-cron",
+                "webhook_secret": "cron-secret",
+            }
+            self.make_kong_db(db_path, [disabled, cron])
+            with self.assertRaises(RuntimeError):
+                CF.load_dispatch_config_from_kong_db(db_path=db_path)
+
+    def test_db_fallback_requires_exact_task_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "kong.db"
+            self.make_kong_db(db_path, [
+                self.webhook_record(
+                    "scheduled-task:kong-feedback-auto-fix-old",
+                    "Feedback Auto-Fix (kong-feedback)",
+                    "token-old",
+                    "secret-old",
+                ),
+            ])
+            with self.assertRaises(RuntimeError) as ctx:
+                CF.load_dispatch_config_from_kong_db(
+                    task_id="scheduled-task:kong-feedback-auto-fix",
+                    db_path=db_path,
+                )
+            self.assertIn("scheduled-task:kong-feedback-auto-fix", str(ctx.exception))
+            self.assertIn("available", str(ctx.exception))
+
+
+class TestFeedbackHealth(unittest.TestCase):
+    def test_health_records_success_queue_counts_and_resets_failures(self):
+        with tempfile.TemporaryDirectory() as td:
+            health_path = Path(td) / "health.json"
+            now = datetime(2026, 11, 24, 8, 0, tzinfo=timezone.utc)
+            CF.write_health_state(
+                {
+                    **CF.default_health_state(),
+                    "ok": False,
+                    "consecutive_failures": 2,
+                    "last_error": "previous failure",
+                },
+                health_path,
+            )
+            state = CF.record_health_run(
+                health_path,
+                now=now,
+                testflight_attempted=True,
+                testflight_error="",
+                dispatch_attempted=True,
+                dispatch_error="",
+                gh_items=[
+                    make_issue(80, labels=[CF.STATUS_QUEUED]),
+                    make_issue(81, labels=[CF.STATUS_IN_PROGRESS]),
+                    make_issue(82),
+                ],
+                dispatch_res={"dispatched": [{"id": "GH-83"}], "failed": [], "unknown": []},
+            )
+            self.assertTrue(state["ok"])
+            self.assertEqual(state["consecutive_failures"], 0)
+            self.assertEqual(state["dispatch"]["queued"], 1)
+            self.assertEqual(state["dispatch"]["in_progress"], 1)
+            self.assertEqual(state["dispatch"]["unclaimed"], 1)
+            self.assertEqual(state["dispatch"]["dispatched"], 1)
+            self.assertEqual(state["dispatch"]["failed"], 0)
+            self.assertEqual(state["dispatch"]["unknown"], 0)
+            self.assertEqual(CF.cmd_health(type("Args", (), {"health_file": health_path, "json": True})()), 0)
+
+    def test_health_reports_setup_failure_and_surfaces_unverified_dispatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            health_path = Path(td) / "health.json"
+            now = datetime(2026, 11, 24, 8, 0, tzinfo=timezone.utc)
+            state = CF.record_health_run(
+                health_path,
+                now=now,
+                testflight_attempted=False,
+                testflight_error="",
+                dispatch_attempted=True,
+                dispatch_error="Dispatch setup failed: missing config",
+                gh_items=[],
+                dispatch_res={"dispatched": [], "failed": [], "unknown": []},
+            )
+            self.assertFalse(state["ok"])
+            self.assertEqual(state["consecutive_failures"], 1)
+            self.assertIn("missing config", state["last_error"])
+            self.assertEqual(
+                CF.record_health_run(
+                    health_path,
+                    now=now + timedelta(minutes=15),
+                    testflight_attempted=False,
+                    testflight_error="",
+                    dispatch_attempted=True,
+                    dispatch_error="",
+                    gh_items=[],
+                    dispatch_res={"dispatched": [], "failed": [], "unknown": [
+                        {"id": "GH-90", "error": "delivery unverified"},
+                    ]},
+                )["dispatch"]["unknown"],
+                1,
+            )
+
+    def test_health_command_returns_nonzero_when_unhealthy(self):
+        with tempfile.TemporaryDirectory() as td:
+            health_path = Path(td) / "health.json"
+            CF.write_health_state(CF.default_health_state(), health_path)
+            args = type("Args", (), {"health_file": health_path, "json": True})()
+            self.assertEqual(CF.cmd_health(args), 1)
+
+    def test_heartbeat_posts_a_lease_marker(self):
+        calls = []
+        original = CF.comment_issue
+        CF.comment_issue = lambda repo, number, body: calls.append((repo, number, body))
+        try:
+            args = type(
+                "Args",
+                (),
+                {
+                    "issue": "GH-91",
+                    "repo": "kilingzhang/kong-feedback",
+                    "note": "still running",
+                    "lease_minutes": 180,
+                    "json": False,
+                    "quiet": True,
+                },
+            )()
+            self.assertEqual(CF.cmd_heartbeat(args), 0)
+        finally:
+            CF.comment_issue = original
+        self.assertEqual(len(calls), 1)
+        self.assertIn("still running", calls[0][2])
+        self.assertIn("<!-- kong-lease", calls[0][2])
+        self.assertIn('"lease_minutes":180', calls[0][2])
 
 
 if __name__ == "__main__":

@@ -62,6 +62,55 @@ final class RemoteViewportCoreTests: XCTestCase {
         }
     }
 
+    func testPortraitZoomedSlackAnchorsToTopForTrackpadBand() {
+        var state = RemoteViewportState()
+        state.zoom = 2.03
+        let view = CGRect(x: 0, y: 0, width: 402, height: 697)
+        let remoteSize = CGSize(width: 2448, height: 1376)
+
+        let centered = state.imageRect(
+            viewBounds: view,
+            remoteSize: remoteSize,
+            screenScale: 3,
+            isBottomUpY: false
+        )
+        XCTAssertGreaterThan(centered.minY, 100)
+        XCTAssertEqual(centered.minY, view.height - centered.maxY, accuracy: 0.5)
+
+        let anchored = state.imageRect(
+            viewBounds: view,
+            remoteSize: remoteSize,
+            screenScale: 3,
+            isBottomUpY: false,
+            anchorZoomedSlackAtTop: true
+        )
+        XCTAssertEqual(anchored.minY, 0, accuracy: 0.5)
+        XCTAssertGreaterThan(view.height - anchored.maxY, 200)
+
+        // Fit-to-window stays vertically centered even in the portrait trackpad mode.
+        state.zoom = 1
+        let fit = state.imageRect(
+            viewBounds: view,
+            remoteSize: remoteSize,
+            screenScale: 3,
+            isBottomUpY: false,
+            anchorZoomedSlackAtTop: true
+        )
+        XCTAssertEqual(fit.minY, (view.height - fit.height) * 0.5, accuracy: 0.5)
+
+        // Landscape keeps the centered zoom behavior.
+        state.zoom = 2.03
+        let landscape = CGRect(x: 0, y: 0, width: 697, height: 402)
+        let landscapeRect = state.imageRect(
+            viewBounds: landscape,
+            remoteSize: remoteSize,
+            screenScale: 3,
+            isBottomUpY: false,
+            anchorZoomedSlackAtTop: true
+        )
+        XCTAssertEqual(landscapeRect.minY, (landscape.height - landscapeRect.height) * 0.5, accuracy: 0.5)
+    }
+
     func testPanSignsAndClampingRespectAxisOrientation() {
         let bounds = CGRect(x: 0, y: 0, width: 1000, height: 500)
         let remoteSize = CGSize(width: 1000, height: 500)

@@ -40,12 +40,13 @@ type FeedbackAttachment struct {
 }
 
 type PendingCrashReport struct {
-	Key       string
-	Source    string
-	SizeBytes int64
-	ModTime   time.Time
-	Signature string
-	Trace     string
+	Key        string
+	Source     string
+	SizeBytes  int64
+	ModTime    time.Time
+	IncidentID string
+	Signature  string
+	Trace      string
 }
 
 type FeedbackReportState struct {
@@ -118,6 +119,7 @@ type FeedbackReportPayload struct {
 	Locale              string                       `json:"locale,omitempty"`
 	DeviceModel         string                       `json:"device_model,omitempty"`
 	CrashSignature      string                       `json:"crash_signature,omitempty"`
+	CrashIncidentID     string                       `json:"crash_incident_id,omitempty"`
 	CrashSource         string                       `json:"crash_source,omitempty"`
 	CrashTrace          string                       `json:"crash_trace,omitempty"`
 	DiagnosticsSummary  string                       `json:"diagnostics_summary,omitempty"`

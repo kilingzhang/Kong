@@ -762,7 +762,13 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private var unliftedImageRect: CGRect {
-        viewport.imageRect(viewBounds: bounds, remoteSize: remoteSize, screenScale: screenScale, isBottomUpY: false)
+        viewport.imageRect(
+            viewBounds: bounds,
+            remoteSize: remoteSize,
+            screenScale: screenScale,
+            isBottomUpY: false,
+            anchorZoomedSlackAtTop: true
+        )
     }
 
     private var imageRect: CGRect {

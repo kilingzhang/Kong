@@ -81,8 +81,150 @@ func isHexDigit(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
+// isKongCrashFileName reports whether name follows the macOS crash-report
+// naming convention for the Kong process. Modern reports are named
+// "<process>-<timestamp>.ips"; legacy reports use a "<process>*.crash" name.
+// Requiring a boundary after "kong" keeps unrelated tools such as kong_wsbench
+// out of crash detection and diagnostic uploads.
+func isKongCrashFileName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case strings.HasSuffix(lower, ".ips"):
+		return strings.HasPrefix(lower, "kong-")
+	case strings.HasSuffix(lower, ".crash"):
+		return strings.HasPrefix(lower, "kong")
+	}
+	return false
+}
+
+const kongAppBundleID = "app.kong"
+
+type ipsProcessIdentity struct {
+	bundleID string
+	procName string
+	procPath string
+}
+
+func ipsProcPathBelongsToKong(procPath string) bool {
+	normalized := strings.ToLower(filepath.ToSlash(strings.TrimSpace(procPath)))
+	return strings.HasSuffix(normalized, "/kong.app/contents/macos/kong")
+}
+
+func ipsIdentityBelongsToKong(identity ipsProcessIdentity) bool {
+	return strings.EqualFold(strings.TrimSpace(identity.bundleID), kongAppBundleID) &&
+		strings.EqualFold(strings.TrimSpace(identity.procName), "Kong") &&
+		ipsProcPathBelongsToKong(identity.procPath)
+}
+
+// parseIPSProcessIdentity extracts the fields that prove the report came from
+// Kong. The decoder stops as soon as those fields are known, so large tail
+// sections such as vmSummary do not make a valid report unreadable.
+func parseIPSProcessIdentity(raw []byte) (ipsProcessIdentity, bool) {
+	hdr, bodyRaw, ok := splitIPSCrashParts(raw)
+	if !ok {
+		return ipsProcessIdentity{}, false
+	}
+	identity := ipsProcessIdentity{bundleID: strings.TrimSpace(hdr.BundleID)}
+	if bodyRaw[0] != '{' {
+		return ipsProcessIdentity{}, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(bodyRaw))
+	tok, err := dec.Token()
+	if err != nil {
+		return ipsProcessIdentity{}, false
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return ipsProcessIdentity{}, false
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return ipsProcessIdentity{}, false
+		}
+		key, _ := keyTok.(string)
+		switch key {
+		case "procName":
+			if err := dec.Decode(&identity.procName); err != nil {
+				return ipsProcessIdentity{}, false
+			}
+		case "procPath":
+			if err := dec.Decode(&identity.procPath); err != nil {
+				return ipsProcessIdentity{}, false
+			}
+		case "bundleInfo":
+			var bundleInfo struct {
+				Identifier string `json:"CFBundleIdentifier"`
+			}
+			if err := dec.Decode(&bundleInfo); err != nil {
+				return ipsProcessIdentity{}, false
+			}
+			if strings.TrimSpace(identity.bundleID) == "" {
+				identity.bundleID = strings.TrimSpace(bundleInfo.Identifier)
+			}
+		default:
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return ipsProcessIdentity{}, false
+			}
+		}
+		if identity.bundleID != "" && identity.procName != "" && identity.procPath != "" {
+			break
+		}
+	}
+	return identity, true
+}
+
+func summarizeIncompleteIPSCrash(hdr ipsHeaderJSON, identity ipsProcessIdentity) string {
+	var b strings.Builder
+	b.WriteString("=== macOS Crash Report (.ips, incomplete) ===\n")
+	fmt.Fprintf(&b, "App: %s", ipsFirstNonEmpty(hdr.AppName, identity.procName, "Kong"))
+	if v := strings.TrimSpace(hdr.AppVersion); v != "" {
+		fmt.Fprintf(&b, " %s", v)
+	}
+	if v := strings.TrimSpace(hdr.BuildVersion); v != "" {
+		fmt.Fprintf(&b, " (%s)", v)
+	}
+	if v := strings.TrimSpace(identity.bundleID); v != "" {
+		fmt.Fprintf(&b, " [%s]", v)
+	}
+	b.WriteByte('\n')
+	if identity.procName != "" {
+		fmt.Fprintf(&b, "Process: %s\n", identity.procName)
+	}
+	if identity.procPath != "" {
+		fmt.Fprintf(&b, "Path: %s\n", identity.procPath)
+	}
+	if v := strings.TrimSpace(hdr.Timestamp); v != "" {
+		fmt.Fprintf(&b, "Captured: %s\n", v)
+	}
+	if v := strings.TrimSpace(hdr.OSVersion); v != "" {
+		fmt.Fprintf(&b, "OS: %s\n", v)
+	}
+	if v := strings.TrimSpace(hdr.IncidentID); v != "" {
+		fmt.Fprintf(&b, "Incident: %s\n", v)
+	}
+	fmt.Fprintf(
+		&b,
+		"Note: crash report exceeded the %d-byte read limit; stack details were truncated.\n",
+		maxIPSReadBytes,
+	)
+	return b.String()
+}
+
+// isKongIPSCrashFile verifies both the report header and the process identity
+// in the body. A Kong-looking filename or bundle identifier alone is not enough
+// to attribute a report to the installed Kong app.
+func isKongIPSCrashFile(path string) bool {
+	raw, err := readRegularHeadNoFollow(path, maxIPSReadBytes)
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	identity, ok := parseIPSProcessIdentity(raw)
+	return ok && ipsIdentityBelongsToKong(identity)
+}
+
 // detectPendingCrashReport inspects the rotated Go crash log (<stateDir>/diagnostics/go-crash.log.1)
-// and, on macOS, recent Kong*.ips/.crash files in crashDir. Returns nil if no newer crash
+// and, on macOS, recent Kong crash reports in crashDir. Returns nil if no newer crash
 // exists than lastReportedKey (or if only stale .ips reports from an older app version exist).
 func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 	type cand struct {
@@ -115,8 +257,7 @@ func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 					continue
 				}
 				name := ent.Name()
-				lower := strings.ToLower(name)
-				if !strings.HasPrefix(lower, "kong") || (!strings.HasSuffix(lower, ".ips") && !strings.HasSuffix(lower, ".crash")) {
+				if !isKongCrashFileName(name) {
 					continue
 				}
 				info, iErr := ent.Info()
@@ -159,29 +300,58 @@ func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 			return nil
 		}
 		if strings.HasSuffix(strings.ToLower(c.source), ".ips") {
-			if rawIPS, err := readRegularHeadNoFollow(c.path, maxIPSReadBytes); err == nil && len(bytes.TrimSpace(rawIPS)) > 0 {
-				if hdr, _, ok := splitIPSCrashParts(rawIPS); ok && ipsCrashOlderThan(hdr.AppVersion, curVer) {
+			rawIPS, err := readRegularHeadNoFollow(c.path, maxIPSReadBytes)
+			if err != nil || len(bytes.TrimSpace(rawIPS)) == 0 {
+				continue
+			}
+			hdr, _, ok := splitIPSCrashParts(rawIPS)
+			if !ok {
+				continue
+			}
+			if ipsCrashOlderThan(hdr.AppVersion, curVer) {
+				continue
+			}
+			identity, identityOK := parseIPSProcessIdentity(rawIPS)
+			if !identityOK || !ipsIdentityBelongsToKong(identity) {
+				continue
+			}
+			if parsed, ok := parseAndSummarizeIPSCrash(rawIPS); ok {
+				if ipsCrashOlderThan(parsed.appVersion, curVer) {
 					continue
 				}
-				if parsed, ok := parseAndSummarizeIPSCrash(rawIPS); ok {
-					if ipsCrashOlderThan(parsed.appVersion, curVer) {
-						continue
-					}
-					redacted := redact.Secrets(RedactDiagnosticPaths(parsed.summary, opts.Home, opts.Projects))
-					redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
-					sig := parsed.signature
-					if sig == "" {
-						sig = computeCrashSignature(redacted)
-					}
-					return &PendingCrashReport{
-						Key:       c.key,
-						Source:    c.source,
-						SizeBytes: c.size,
-						ModTime:   c.mtime,
-						Signature: sig,
-						Trace:     redacted,
-					}
+				redacted := redact.Secrets(RedactDiagnosticPaths(parsed.summary, opts.Home, opts.Projects))
+				redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
+				sig := parsed.signature
+				if sig == "" {
+					sig = computeCrashSignature(redacted)
 				}
+				return &PendingCrashReport{
+					Key:        c.key,
+					Source:     c.source,
+					SizeBytes:  c.size,
+					ModTime:    c.mtime,
+					IncidentID: parsed.incidentID,
+					Signature:  sig,
+					Trace:      redacted,
+				}
+			}
+			// The identity is verified, but the report is larger than the read
+			// cap. Preserve a useful incomplete summary instead of dropping the
+			// crash or reinterpreting its JSON tail as a Go crash log.
+			redacted := redact.Secrets(RedactDiagnosticPaths(
+				summarizeIncompleteIPSCrash(hdr, identity),
+				opts.Home,
+				opts.Projects,
+			))
+			redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
+			return &PendingCrashReport{
+				Key:        c.key,
+				Source:     c.source,
+				SizeBytes:  c.size,
+				ModTime:    c.mtime,
+				IncidentID: strings.TrimSpace(hdr.IncidentID),
+				Signature:  computeCrashSignature(redacted),
+				Trace:      redacted,
 			}
 		}
 		raw, err := readRegularTailNoFollow(c.path, maxFeedbackCrashTraceBytes)
@@ -230,6 +400,7 @@ func ipsCrashOlderThan(reportVersion, currentVersion string) bool {
 type parsedIPSCrash struct {
 	appVersion string
 	bundleID   string
+	incidentID string
 	signature  string
 	summary    string
 }
@@ -530,6 +701,7 @@ func parseAndSummarizeIPSCrash(raw []byte) (parsedIPSCrash, bool) {
 	return parsedIPSCrash{
 		appVersion: appVer,
 		bundleID:   bundleID,
+		incidentID: strings.TrimSpace(hdr.IncidentID),
 		signature:  sig,
 		summary:    b.String(),
 	}, true
