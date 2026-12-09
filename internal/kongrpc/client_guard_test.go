@@ -358,6 +358,7 @@ func TestBackgroundFloodInvariant(t *testing.T) {
 		floods.Add(1)
 		floodRec.Store(rec)
 	}
+	c.testBudget = map[string]time.Duration{guardBackgroundMethod: 1500 * time.Millisecond}
 
 	const calls = 10000
 	ctx := WithFeature(context.Background(), "test.flood")
@@ -369,9 +370,7 @@ func TestBackgroundFloodInvariant(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				cctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-				defer cancel()
-				err := c.CallNode(cctx, "dev1", guardBackgroundMethod, nil, nil)
+				err := c.CallNode(ctx, "dev1", guardBackgroundMethod, nil, nil)
 				if apiErr, ok := kongproto.AsAPIError(err); ok && apiErr.Code == kongproto.ErrCodeOverloaded {
 					refused.Add(1)
 				}

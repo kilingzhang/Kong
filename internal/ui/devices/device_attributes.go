@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
@@ -226,8 +225,7 @@ func (d *Controller) saveDeviceLabels(serverID string, draft *deviceLabelsDraft)
 	draft.Err = ""
 	labels := append([]string{}, draft.Labels...)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var card kongproto.NodeCard
 		err := d.host.CallServerNode(ctx, serverID, "mesh.device.labels.set", map[string]any{"labels": labels}, &card)
 		d.host.RunHubUIUpdate(func() {

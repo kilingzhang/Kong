@@ -37,8 +37,7 @@ func (d *Controller) ensureRemoteSSHProbeLoaded(force bool) {
 	}
 	gen := d.host.ServerGenFor(targetSID)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var caps sshconfig.ClientCapabilities
 		_ = d.host.CallServerNode(ctx, targetSID, "ssh.config.capabilities", kongrpc.SSHConfigCapabilitiesInput{}, &caps)
 		var agOut kongrpc.SSHAgentsListOutput
@@ -347,8 +346,7 @@ func (d *Controller) OpenSSHConfigImportModal() {
 	}
 	gen := d.host.ServerGenFor(targetSID)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.SSHConfigHostsOutput
 		err := d.host.CallServerNode(ctx, targetSID, "ssh.config.hosts", kongrpc.SSHConfigHostsInput{}, &out)
 		apply := func() {
@@ -399,8 +397,7 @@ func (d *Controller) ImportSelectedSSHHosts() {
 	d.host.InvalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var lastOut kongproto.HostsPutOutput
 		var firstErr error
 		for _, h := range chosen {

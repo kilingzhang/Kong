@@ -392,8 +392,7 @@ func (s *Controller) RunAntigravityAuthRPCForServer(serverID, method string, pay
 	}
 	gen := gw.ServerGenFor(sid)
 	gw.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 		var snap agentproto.ProviderStatusSnapshot
 		err := gw.CallServerNode(ctx, sid, method, payload, &snap)
 		st, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](snap)

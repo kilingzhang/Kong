@@ -72,12 +72,10 @@ func (r *Controller) remoteDesktopAwaitWindow(
 			stale = ctx.Err() == nil
 			return stale, nil
 		}
-		wCtx, wCancel := context.WithTimeout(ctx, 4*time.Second)
-		defer wCancel()
 		var out struct {
 			Windows []kongproto.RemoteHostWindow `json:"windows"`
 		}
-		if err := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &out); err != nil {
+		if err := client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &out); err != nil {
 			return false, err
 		}
 		for i := range out.Windows {
@@ -461,7 +459,7 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 		// both newly created windows AND unhidden existing windows (Snug DeskSet.openWindow).
 		beforeShown := map[uint32]bool{}
 		{
-			bCtx, bCancel := context.WithTimeout(context.Background(), 4*time.Second)
+			bCtx := context.Background()
 			var pre struct {
 				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
@@ -474,15 +472,13 @@ func (r *Controller) remoteDesktopOpenRemoteApp(appEntry kongproto.RemoteHostApp
 					}
 				}
 			}
-			bCancel()
 		}
 
-		openCtx, openCancel := context.WithTimeout(context.Background(), 12*time.Second)
+		openCtx := context.Background()
 		openErr := client.Call(openCtx, "remotehost.app.open", map[string]any{
 			"bundle_id": appEntry.BundleID,
 			"path":      appEntry.Path,
 		}, nil)
-		openCancel()
 		if openErr != nil {
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				if cur.appStage.appOpGen != opGen {
@@ -569,7 +565,7 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 
 		beforeShown := map[uint32]bool{}
 		{
-			bCtx, bCancel := context.WithTimeout(context.Background(), 4*time.Second)
+			bCtx := context.Background()
 			var pre struct {
 				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}
@@ -580,16 +576,14 @@ func (r *Controller) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 					}
 				}
 			}
-			bCancel()
 		}
 
-		actCtx, actCancel := context.WithTimeout(context.Background(), 8*time.Second)
+		actCtx := context.Background()
 		actErr := client.Call(actCtx, "remotehost.window.action", map[string]any{
 			"pid":       grp.pid,
 			"window_id": uint32(0),
 			"action":    "new_window",
 		}, nil)
-		actCancel()
 		if actErr != nil {
 			r.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
 				if cur.appStage.appOpGen != opGen {

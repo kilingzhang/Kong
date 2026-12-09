@@ -250,8 +250,6 @@ func (ex *Controller) loadFilePreviewContentRemote(parentCtx context.Context, se
 	if !ex.host.HasControlBackendFor(serverID) {
 		return fileLoadResult{kind: fileKindError, errText: "host disconnected"}
 	}
-	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
-	defer cancel()
 
 	// Each request is a round trip to the host, so read a likely text file
 	// while fs.stat is in flight. The window matches the one chosen after
@@ -264,13 +262,13 @@ func (ex *Controller) loadFilePreviewContentRemote(parentCtx context.Context, se
 		}
 		early = make(chan remoteTextRead, 1)
 		go func() {
-			raw, total, truncated, err := ex.host.ReadNodeFileBytes(ctx, serverID, path, limit)
+			raw, total, truncated, err := ex.host.ReadNodeFileBytes(parentCtx, serverID, path, limit)
 			early <- remoteTextRead{raw: raw, total: total, truncated: truncated, err: err}
 		}()
 	}
 
 	var st kongrpc.FSStatOutput
-	err := ex.host.CallServerNode(ctx, serverID, "fs.stat", kongrpc.FSStatInput{Path: path}, &st)
+	err := ex.host.CallServerNode(parentCtx, serverID, "fs.stat", kongrpc.FSStatInput{Path: path}, &st)
 	if err != nil {
 		return fileLoadResult{kind: fileKindError, errText: err.Error()}
 	}
@@ -301,7 +299,7 @@ func (ex *Controller) loadFilePreviewContentRemote(parentCtx context.Context, se
 		if targetLine > 0 && st.Size > limit {
 			limit = int64(kit.FilePreviewMaxLineBytes)
 		}
-		rd.raw, rd.total, rd.truncated, rd.err = ex.host.ReadNodeFileBytes(ctx, serverID, path, limit)
+		rd.raw, rd.total, rd.truncated, rd.err = ex.host.ReadNodeFileBytes(parentCtx, serverID, path, limit)
 	}
 	if rd.err != nil {
 		return fileLoadResult{kind: fileKindError, errText: rd.err.Error()}

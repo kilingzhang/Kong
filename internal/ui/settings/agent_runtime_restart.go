@@ -2,7 +2,6 @@ package settings
 
 import (
 	"context"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -63,8 +62,7 @@ func (s *Controller) runProviderRuntimeRestart(driver string, force bool) {
 	}
 	gen := gw.ServerGenFor(sid)
 	gw.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var resp agentproto.ProviderRuntimeRestartResponse
 		err := gw.CallServerNode(ctx, sid, "provider.runtime.restart", map[string]any{
 			"driver": driver,

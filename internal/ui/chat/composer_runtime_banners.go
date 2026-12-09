@@ -125,8 +125,7 @@ func (a *Controller) startClaudeMCPAuthForServer(blockID, serverID, sessionID, s
 	}
 	driver := a.mcpDriverForSession(sessionID)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			AuthURL string `json:"auth_url"`
 		}
@@ -178,8 +177,7 @@ func (a *Controller) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, 
 	}
 	driver := a.mcpDriverForSession(sessionID)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := a.gwMgr.CallServerNode(ctx, sid, "provider.mcp.oauth_callback", map[string]any{
 			"driver":       driver,
 			"session_id":   rawSessionID,
@@ -222,8 +220,7 @@ func (a *Controller) reconnectClaudeMCPServerForServer(serverID, sessionID, serv
 	}
 	driver := a.mcpDriverForSession(sessionID)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := a.gwMgr.CallServerNode(ctx, sid, "provider.mcp.reconnect", map[string]any{
 			"driver":      driver,
 			"session_id":  rawSessionID,

@@ -297,8 +297,7 @@ func (h *peerHub) resyncPeerAgentIndex(p *peerEntry, cli *kongrpc.Client) {
 	if h == nil || h.server == nil || p == nil || cli == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	var snap agentproto.IndexSnapshot
 	if err := cli.Call(ctx, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
 		return
@@ -434,8 +433,7 @@ func (h *peerHub) DetachAllForClient(caller *clientState) {
 			continue
 		}
 		go func(c *kongrpc.Client, sid string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			_ = c.CallForwarded(ctx, "agent.session.detach", map[string]string{"session_id": sid}, nil)
 		}(cli, key.sessionID)
 	}
@@ -567,7 +565,11 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 		return
 	}
 	w.WriteHeader(reply.Status)
-	_, _ = io.Copy(flushWriter{w}, reply.Body)
+	if _, err := io.Copy(flushWriter{w}, reply.Body); err != nil {
+		// A reply cut short, by a stall or a lost link on either side, must
+		// not end as if it were complete.
+		panic(http.ErrAbortHandler)
+	}
 }
 
 // flushWriter passes each chunk of a joined reply on at once.

@@ -528,8 +528,7 @@ func (g *Manager) RetryRemoteHostAsync(serverID string) {
 		target = ""
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.MeshNodesListOutput
 		in := kongrpc.MeshPeersReconcileInput{HostID: target, Retry: true}
 		if err := g.CallServerNode(ctx, LocalServerID, "mesh.peers.reconcile", in, &out); err == nil && len(out.Nodes) > 0 {
@@ -577,8 +576,7 @@ func (g *Manager) WakeIdleRemoteHostConnect(serverID string) {
 	g.rt.Mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.MeshNodesListOutput
 		in := kongrpc.MeshPeersReconcileInput{HostID: sid, ProbeOnce: true}
 		if err := g.CallServerNode(ctx, LocalServerID, "mesh.peers.reconcile", in, &out); err == nil && len(out.Nodes) > 0 {
@@ -626,8 +624,7 @@ func (g *Manager) PingRemoteHost(serverID string) {
 
 	go func() {
 		start := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var stResp kongproto.ServerStatus
 		err := g.CallServerNode(ctx, sid, "server.status", nil, &stResp)
 		rtt := time.Since(start).Milliseconds()

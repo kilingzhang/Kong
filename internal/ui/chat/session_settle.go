@@ -118,12 +118,7 @@ func (a *Controller) settleSessionHostGroup(
 	}
 	gen := a.gwMgr.ServerGenFor(group.sid)
 	a.gwMgr.RunAgentRPC(func() {
-		timeout := 5 * time.Second
-		if len(group.ids) > 1 {
-			timeout = 10 * time.Second
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 
 		var out struct {
 			SettledIDs []string                  `json:"settled_ids,omitempty"`

@@ -683,8 +683,7 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	}
 	gen := a.gwMgr().ServerGenFor(sid)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		raw, err := a.gwMgr().CallNodeRaw(ctx, sid, "agent.project.add", map[string]any{
 			"name":      baseName,
 			"root_path": cleanPath,

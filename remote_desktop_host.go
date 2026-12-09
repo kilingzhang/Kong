@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -136,8 +135,7 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 		saveRec.Token = strings.TrimSpace(rec.Token)
 		mgr := h.a.gwMgr()
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var out kongproto.HostsPutOutput
 			if err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
 				mgr.RunHubUIUpdate(func() {
@@ -256,8 +254,7 @@ func (h *remoteDesktopHost) SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord)
 	if gw := h.a.gateway(); gw != nil {
 		mgr := h.a.gwMgr()
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var out kongproto.HostsPutOutput
 			if err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
 				mgr.RunHubUIUpdate(func() {

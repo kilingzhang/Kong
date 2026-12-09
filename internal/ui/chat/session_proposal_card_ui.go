@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -208,8 +207,7 @@ func (a *Controller) AgentStartSessionProposal(callerSessionID, proposalID, bloc
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Proposal agentproto.SessionProposalMeta `json:"proposal"`
 			Session  agentproto.Session             `json:"session"`
@@ -255,8 +253,7 @@ func (a *Controller) AgentDismissSessionProposal(callerSessionID, proposalID str
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.session.dismiss_proposal", map[string]any{
 			"proposal_id": pid,
 		}, nil)

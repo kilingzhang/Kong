@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"sync"
-	"time"
 
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
@@ -273,8 +272,7 @@ func (s *ProfileSync) applyReconciledServerProfile(pushed, out kongproto.MeshPro
 }
 
 func (s *ProfileSync) pushMeshProfileInline(gw Client, next, reqBase kongproto.MeshProfile, gen uint64) {
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	var out kongproto.MeshProfile
 	if err := gw.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": next, "base": reqBase}, &out); err != nil {
 		return
@@ -321,10 +319,9 @@ func (s *ProfileSync) drainMeshProfileQueue() {
 		s.pending = false
 		s.mu.Unlock()
 
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx := context.Background()
 		var out kongproto.MeshProfile
 		err := curGW.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": profile, "base": reqBase}, &out)
-		cancel()
 
 		var syncOut *kongproto.MeshProfile
 		s.mu.Lock()

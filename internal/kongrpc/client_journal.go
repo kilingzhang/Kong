@@ -86,18 +86,6 @@ func (r RequestRecord) Entry(device string) kongproto.RequestJournalEntry {
 	}
 }
 
-// requestDeadline is the budget a request starting now has: the method's
-// default or the caller's earlier deadline.
-func requestDeadline(ctx interface{ Deadline() (time.Time, bool) }, spec kongproto.MethodSpec) time.Duration {
-	budget := spec.Budget()
-	if dl, ok := ctx.Deadline(); ok {
-		if left := time.Until(dl); budget <= 0 || left < budget {
-			return left
-		}
-	}
-	return budget
-}
-
 // observeRequest hands a request that belongs in the request journal to
 // OnRequest.
 func (c *Client) observeRequest(node string, spec kongproto.MethodSpec, started time.Time, deadline time.Duration, timing *RequestTiming, err error) {
@@ -141,7 +129,7 @@ func (c *Client) observeRequest(node string, spec kongproto.MethodSpec, started 
 // never answered.
 func unansweredCode(code string) bool {
 	switch code {
-	case kongproto.ErrCodeDeadlineExceeded, kongproto.ErrCodeTimeout, kongproto.ErrCodeLinkLost,
+	case kongproto.ErrCodeDeadlineExceeded, kongproto.ErrCodeStalled, kongproto.ErrCodeTimeout, kongproto.ErrCodeLinkLost,
 		kongproto.ErrCodeRestarting, kongproto.ErrCodeOverloaded, kongproto.ErrCodeClientUnavailable,
 		kongproto.ErrCodeUpdateRequired:
 		return true

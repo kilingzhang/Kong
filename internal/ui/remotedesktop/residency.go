@@ -417,10 +417,9 @@ func (r *Controller) runSessionReconnectWait(args rdReconnectWaitArgs) {
 }
 
 func (r *Controller) tryFastStreamRecover(gen, seq uint64, client *kongrpc.Client) bool {
-	pCtx, pCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	pCtx := context.Background()
 	var probe kongproto.RemoteHostStatus
 	pErr := client.Call(pCtx, "remotehost.status", map[string]any{}, &probe)
-	pCancel()
 	if pErr != nil {
 		return false
 	}
@@ -486,14 +485,13 @@ func (r *Controller) tryFastStreamRecover(gen, seq uint64, client *kongrpc.Clien
 
 	var refreshedDisplays []kongproto.RemoteHostDisplay
 	if target.Kind == "display" {
-		dCtx, dCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		dCtx := context.Background()
 		var dOut struct {
 			Displays []kongproto.RemoteHostDisplay `json:"displays"`
 		}
 		if dErr := client.Call(dCtx, "remotehost.displays", map[string]any{}, &dOut); dErr == nil && len(dOut.Displays) > 0 {
 			refreshedDisplays = dOut.Displays
 		}
-		dCancel()
 	}
 
 	resCh := make(chan bool, 1)

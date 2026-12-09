@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
@@ -282,10 +281,9 @@ func (s *ProfileSync) executeNodeConfigTask(q *nodeConfigQueue, qKey string, tas
 		if cNC, cOK := s.host.NodeConfigFor(task.nodeID); cOK {
 			base = cNC
 		} else {
-			ctxGet, cancelGet := context.WithTimeout(context.Background(), 6*time.Second)
+			ctxGet := context.Background()
 			var fetched kongproto.NodeConfig
 			getErr := gw.CallNode(ctxGet, qKey, "config.node.get", struct{}{}, &fetched)
-			cancelGet()
 			if getErr != nil {
 				return kongproto.NodeConfig{}, getErr
 			}
@@ -311,8 +309,7 @@ func (s *ProfileSync) executeNodeConfigTask(q *nodeConfigQueue, qKey string, tas
 		wireNC.Translation.ClearAPIKey = true
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	var out kongproto.NodeConfig
 	err := gw.CallNode(ctx, qKey, "config.node.set", kongproto.NodeConfigSetInput{Config: wireNC}, &out)
 	return out, err
@@ -330,8 +327,7 @@ func (s *ProfileSync) FetchNodeConfigAsync(nodeID string, onDone func(kongproto.
 	target := s.host.TargetNodeID(nodeID)
 	gen := s.currentGatewayGen()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongproto.NodeConfig
 		err := gw.CallNode(ctx, target, "config.node.get", struct{}{}, &out)
 		if s.currentGatewayGen() != gen {

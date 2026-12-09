@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -390,8 +389,7 @@ func (g *Manager) RefreshIngressPairedClientsAsync() {
 	seq := g.rt.PairedFetchSeq
 	g.rt.Mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Clients []kongproto.PairedClientSummary `json:"clients"`
 		}

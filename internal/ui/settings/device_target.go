@@ -286,8 +286,7 @@ func (s *Controller) RefreshRemoteDeviceStatusAsync(serverID string, force bool)
 	gen := gw.ServerGenFor(serverID)
 	st.SrvConn.StatusLoading = true
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var status kongproto.ServerStatus
 		err := gw.CallServerNode(ctx, serverID, "management.status", nil, &status)
 		if err != nil {
@@ -352,8 +351,7 @@ func (s *Controller) RefreshRemoteDevicePairedClientsAsync(serverID string, forc
 	st.SrvConn.PairedFetchSeq++
 	seq := st.SrvConn.PairedFetchSeq
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Clients []kongproto.PairedClientSummary `json:"clients"`
 		}
@@ -387,8 +385,7 @@ func (s *Controller) RefreshRemoteDeviceHostStatusAsync(serverID string, force b
 	gen := gw.ServerGenFor(serverID)
 	st.SrvConn.RemoteHostLoading = true
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var status kongproto.RemoteHostStatus
 		err := gw.CallServerNode(ctx, serverID, "remotehost.status", map[string]any{}, &status)
 		gw.RunServerMain(func() {
@@ -424,8 +421,7 @@ func (s *Controller) RefreshRemoteDeviceIntegrationsAsync(serverID string, force
 	if !st.CodexAgyBins.CodexBinaryLoading && (!st.CodexAgyBins.CodexBinaryLoaded || force) {
 		st.CodexAgyBins.CodexBinaryLoading = true
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var bin agentproto.ProviderBinaryState
 			err := gw.CallServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &bin)
 			s.RunOnCodexBinaryMain(func() {
@@ -446,8 +442,7 @@ func (s *Controller) RefreshRemoteDeviceIntegrationsAsync(serverID string, force
 	if !st.CodexAgyBins.AgyBinaryLoading && (!st.CodexAgyBins.AgyBinaryLoaded || force) {
 		st.CodexAgyBins.AgyBinaryLoading = true
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var bin agentproto.ProviderBinaryState
 			err := gw.CallServerNode(ctx, serverID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &bin)
 			s.RunOnCodexBinaryMain(func() {
@@ -468,8 +463,7 @@ func (s *Controller) RefreshRemoteDeviceIntegrationsAsync(serverID string, force
 	if !st.ExtKongBins.ExtCLILoading && (!st.ExtKongBins.ExtCLILoaded || force) {
 		st.ExtKongBins.ExtCLILoading = true
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var m map[string]agentproto.ProviderBinaryState
 			err := gw.CallServerNode(ctx, serverID, "provider.binary.list", nil, &m)
 			s.RunOnCodexBinaryMain(func() {

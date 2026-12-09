@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -435,8 +434,7 @@ func (ctrl *Controller) CancelSetup(blockID, sessionID string) {
 	}
 	serverID, rawSID := ctrl.host.SplitServerEntityID(sid)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var res agentproto.CancelWorktreeSetupResult
 		err := ctrl.host.CallAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.cancel", map[string]any{
 			"session_id": rawSID,
@@ -468,8 +466,7 @@ func (ctrl *Controller) WorkLocallyFromSetup(sessionID string) {
 	}
 	serverID, rawSID := ctrl.host.SplitServerEntityID(sid)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := ctrl.host.CallAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.work_locally", map[string]any{
 			"session_id": rawSID,
 		}, nil)
@@ -499,8 +496,7 @@ func (ctrl *Controller) RetrySetup(sessionID string) {
 	}
 	serverID, rawSID := ctrl.host.SplitServerEntityID(sid)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := ctrl.host.CallAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.retry", map[string]any{
 			"session_id": rawSID,
 		}, nil)
@@ -528,8 +524,7 @@ func (ctrl *Controller) ContinueSetup(sessionID string) {
 	}
 	serverID, rawSID := ctrl.host.SplitServerEntityID(sid)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := ctrl.host.CallAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.continue", map[string]any{
 			"session_id": rawSID,
 		}, nil)
@@ -556,8 +551,7 @@ func (ctrl *Controller) FetchSettingsForServer(serverID string, onDone func(agen
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out agentproto.WorktreeSettings
 		err := ctrl.host.CallAgentRPCWithGeneration(ctx, target, "worktree.settings.get", nil, &out)
 		ctrl.host.RunOnMain(func() {
@@ -594,8 +588,7 @@ func (ctrl *Controller) UpdateSettingsForServer(serverID string, next agentproto
 		target = localID
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out agentproto.WorktreeSettings
 		err := ctrl.host.CallAgentRPCWithGeneration(ctx, target, "worktree.settings.update", map[string]any{
 			"settings": next,

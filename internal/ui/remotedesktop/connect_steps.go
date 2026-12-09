@@ -3,7 +3,6 @@ package remotedesktop
 import (
 	"context"
 	"sync"
-	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -154,8 +153,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 				}
 			}
 			go func() {
-				dCtx, dCancel := context.WithTimeout(context.Background(), 6*time.Second)
-				defer dCancel()
+				dCtx := context.Background()
 				_ = client.Call(dCtx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 			}()
 		}
@@ -171,8 +169,7 @@ func (r *Controller) remoteDesktopApplyConnectedHostState(gen uint64, client *ko
 	})
 	if len(displays) > 0 {
 		go func() {
-			wCtx, wCancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer wCancel()
+			wCtx := context.Background()
 			var bgWins struct {
 				Windows []kongproto.RemoteHostWindow `json:"windows"`
 			}

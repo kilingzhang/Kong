@@ -170,12 +170,7 @@ func (a *Controller) AgentGitSummaryForServer(serverID, rootPath, baseRef string
 		reqGen := entry.gen
 		srvGen := a.gwMgr.ServerGenFor(sid)
 		run := func() {
-			timeout := 8 * time.Second
-			if remoteFS {
-				timeout = 12 * time.Second
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
+			ctx := context.Background()
 			var out kongrpc.FSGitSummaryOutput
 			var err error
 			if a.gwMgr.HasControlBackendFor(sid) {
@@ -274,8 +269,7 @@ func (a *Controller) FetchGitBranchesForServer(serverID, rootPath string, done f
 	}
 	srvGen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.FSGitBranchesOutput
 		var err error
 		if a.gwMgr.HasControlBackendFor(sid) {
@@ -309,8 +303,7 @@ func (a *Controller) CheckoutGitBranchForServer(serverID string, in kongrpc.FSGi
 	}
 	srvGen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.FSGitCheckoutOutput
 		var err error
 		if a.gwMgr.HasControlBackendFor(sid) {
@@ -348,8 +341,7 @@ func (a *Controller) ExecGitActionForServer(serverID string, in kongrpc.FSGitAct
 	}
 	srvGen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.FSGitActionOutput
 		var err error
 		if a.gwMgr.HasControlBackendFor(sid) {
@@ -383,8 +375,7 @@ func (a *Controller) FetchGitDiffForServer(serverID string, in kongrpc.FSGitDiff
 	}
 	srvGen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.FSGitDiffOutput
 		var err error
 		if a.gwMgr.HasControlBackendFor(sid) {

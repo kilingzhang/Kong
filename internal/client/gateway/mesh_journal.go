@@ -14,8 +14,6 @@ const (
 	// phoneJournalSize is how many link events and request records the
 	// phone keeps of each.
 	phoneJournalSize = 1000
-	// journalUploadTimeout bounds one upload.
-	journalUploadTimeout = 15 * time.Second
 )
 
 var (
@@ -69,15 +67,13 @@ func (g *Manager) uploadJournal(ctx context.Context, cli *kongrpc.Client, labelO
 		}
 		links, requests := j.Snapshot()
 		self, _ := meshconn.ClientLinkStatus()
-		upCtx, cancel := context.WithTimeout(ctx, journalUploadTimeout)
-		_ = cli.Call(upCtx, journalUploadMethod, kongproto.MeshJournalUploadInput{Journal: kongproto.MeshJournal{
+		_ = cli.Call(ctx, journalUploadMethod, kongproto.MeshJournalUploadInput{Journal: kongproto.MeshJournal{
 			Device:   self.EndpointID,
 			Label:    label,
 			Kind:     kongproto.DeviceKindPhone,
 			Links:    links,
 			Requests: requests,
 		}}, nil)
-		cancel()
 		last = time.Now()
 		select {
 		case <-ctx.Done():

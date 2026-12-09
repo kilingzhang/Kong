@@ -630,8 +630,7 @@ func runRemoteEphemeralCommand(client *kongrpc.Client, shellScript string, timeo
 	}
 	termID := created.ID
 	defer func() {
-		cCtx, cCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cCancel()
+		cCtx := context.Background()
 		_ = client.Call(cCtx, "terminal.close", map[string]any{"terminal_id": termID}, nil)
 	}()
 

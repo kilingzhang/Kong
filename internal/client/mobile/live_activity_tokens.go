@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -286,8 +285,7 @@ func (c *Controller) SyncLiveActivityTokensToServer(serverID string) {
 }
 
 func (c *Controller) registerTokensRPC(sid, sig string, cl *kongrpc.Client, in kongrpc.LiveActivityRegisterInput) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	err := c.host.CallServerNode(ctx, sid, "liveactivity.register", in, nil)
 	if err == nil {
 		return
@@ -332,8 +330,7 @@ func (c *Controller) unregisterLiveActivityOnAllServers(activityID string) {
 		}
 		targetSID := sid
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			_ = c.host.CallServerNode(ctx, targetSID, "liveactivity.unregister", in, nil)
 		}()
 	}

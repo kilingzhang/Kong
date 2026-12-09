@@ -5,7 +5,6 @@ package kongd
 import (
 	"context"
 	"sync"
-	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -37,16 +36,15 @@ func (s *Server) selectTaskDevice(ctx context.Context, requirements kongproto.De
 	}
 
 	// Only already-connected peers with matching static attributes need a live
-	// request. All calls share one deadline and run outside the mesh locks.
+	// request. The calls run at once, outside the mesh locks; the probe's short
+	// budget in the method table keeps a slow device from holding the choice.
 	peers := s.transports.peerHub.taskDevicePeers(requirements)
-	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	var probes sync.WaitGroup
 	choices := make([]taskDeviceChoice, len(peers))
 	for i, peer := range peers {
 		probes.Go(func() {
 			var sample kongproto.DeviceResources
-			err := peer.client.Call(probeCtx, "mesh.device.resources", map[string]string{"project_root": projectRoot}, &sample)
+			err := peer.client.Call(ctx, "mesh.device.resources", map[string]string{"project_root": projectRoot}, &sample)
 			if err == nil && requirements.MatchesResources(sample) {
 				choices[i] = taskDeviceChoice{id: peer.id, activeTurns: sample.ActiveTurns}
 			}

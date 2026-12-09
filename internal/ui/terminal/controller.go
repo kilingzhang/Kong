@@ -275,8 +275,7 @@ func (c *Controller) closeBackendSession(terminalID string) {
 	}
 	sid, rawID := kit.SplitServerEntityID(terminalID)
 	go func(nodeID, id string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		if c.host.HasControlBackendFor(nodeID) {
 			_ = c.host.CallServerNode(ctx, nodeID, "terminal.close", map[string]string{"terminal_id": id}, nil)
 		}
@@ -491,8 +490,7 @@ func (c *Controller) AttachClient(meta BlockMeta, v *BlockView) {
 	blockID := meta.BlockID
 
 	go func(tryGet bool, rawID string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 
 		var info kongproto.SessionInfo
 		var err error

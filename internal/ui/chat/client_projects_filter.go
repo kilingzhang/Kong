@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 func (a *Controller) AgentOpenProjectPickerWithDone(targetBlockID string, onPicked func()) {
@@ -123,8 +122,7 @@ func (a *Controller) agentAddDroppedProjectPaths(targetBlockID string, paths []s
 func (a *Controller) AgentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 	gen := a.gwMgr.ServerGenFor(gateway.LocalServerID)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Project agentproto.Project        `json:"project"`
 			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
@@ -182,8 +180,7 @@ func (a *Controller) AgentRemoveProject(projectID string) {
 	sid, _ := kit.SplitServerEntityID(projectID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
@@ -211,8 +208,7 @@ func (a *Controller) AgentSetProjectPinned(projectID string, pinned bool) {
 	sid, _ := kit.SplitServerEntityID(projectID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
@@ -250,8 +246,7 @@ func (a *Controller) AgentSetProjectScripts(projectID string, scripts []agentpro
 	sid, _ := kit.SplitServerEntityID(projectID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
@@ -296,8 +291,7 @@ func (a *Controller) AgentSetSessionPinned(sessionID string, pinned bool) {
 	}
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
@@ -339,8 +333,7 @@ func (a *Controller) AgentMovePinnedSession(sessionID string, delta int) {
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}

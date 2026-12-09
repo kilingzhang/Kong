@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
@@ -306,8 +305,7 @@ func (s *Controller) fetchAIProviderModelsAsync(target string) {
 	s.host.InvalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.AIProviderModelsOutput
 		err := s.host.CallServerNode(ctx, target, "ai.provider.models", in, &out)
 		s.host.PostHubUIUpdate(func() {
@@ -342,8 +340,7 @@ func (s *Controller) testAIProviderAsync(target string, tx locales.Messages) {
 	s.host.InvalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.AIProviderTestOutput
 		err := s.host.CallServerNode(ctx, target, "ai.provider.test", in, &out)
 		s.host.PostHubUIUpdate(func() {

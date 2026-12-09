@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"strings"
-	"time"
 
 	"kong/internal/agentproto"
 )
@@ -22,12 +21,7 @@ func (a *Controller) archiveSessionHostGroup(group settleHostGroup) {
 	a.gwMgr.EnsureServerReadyForAction(group.sid)
 	gen := a.gwMgr.ServerGenFor(group.sid)
 	a.gwMgr.RunAgentRPC(func() {
-		timeout := 12 * time.Second
-		if len(group.ids) > 1 {
-			timeout = 20 * time.Second
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 
 		var out struct {
 			ArchivedIDs []string                  `json:"archived_ids,omitempty"`
@@ -114,12 +108,7 @@ func (a *Controller) unarchiveSessionHostGroup(group settleHostGroup) {
 	a.gwMgr.EnsureServerReadyForAction(group.sid)
 	gen := a.gwMgr.ServerGenFor(group.sid)
 	a.gwMgr.RunAgentRPC(func() {
-		timeout := 12 * time.Second
-		if len(group.ids) > 1 {
-			timeout = 20 * time.Second
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 
 		var out struct {
 			UnarchivedIDs []string                  `json:"unarchived_ids,omitempty"`
@@ -218,12 +207,7 @@ func (a *Controller) clearUnreadHostGroup(
 	}
 	gen := a.gwMgr.ServerGenFor(group.sid)
 	a.gwMgr.RunAgentRPC(func() {
-		timeout := 5 * time.Second
-		if len(group.ids) > 1 {
-			timeout = 10 * time.Second
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 
 		var out struct {
 			UpdatedIDs []string                  `json:"updated_ids,omitempty"`

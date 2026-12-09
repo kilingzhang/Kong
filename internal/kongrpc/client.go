@@ -120,6 +120,10 @@ type Client struct {
 	// request still in flight with it.
 	life    context.Context
 	endLife context.CancelFunc
+	// testBudget replaces methods' budgets, and testStall the stall time, in
+	// this package's tests.
+	testBudget map[string]time.Duration
+	testStall  time.Duration
 	// ordered holds one token: methods declared ordered run one at a time,
 	// in the order this client sent them.
 	ordered chan struct{}
@@ -623,10 +627,9 @@ func (c *Client) Close(ctx context.Context) {
 	c.closing = true
 	c.mu.Unlock()
 	if welcomed {
-		// Tell the server now instead of leaving it to the grace period.
-		byeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 500*time.Millisecond)
-		_, _ = c.call(byeCtx, callOptions{local: true}, "client.close", nil, nil)
-		cancel()
+		// Tell the server now instead of leaving it to the grace period. The
+		// method's short budget keeps a lost link from holding the close.
+		_, _ = c.call(context.WithoutCancel(ctx), callOptions{local: true}, "client.close", nil, nil)
 	}
 	c.Abandon()
 }

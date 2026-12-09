@@ -18,13 +18,15 @@ const (
 	LaneNormal
 	// LaneBackground carries checks, sync, presence and prefetch.
 	LaneBackground
-	// LaneBulk carries large or long transfers. A bulk request has no total
-	// time limit; it fails when no progress arrives for BulkIdleTimeout.
+	// LaneBulk carries large or long transfers. A bulk request has no budget
+	// while the link is up.
 	LaneBulk
 )
 
-// BulkIdleTimeout is how long a bulk request may go without progress.
-const BulkIdleTimeout = 15 * time.Second
+// ReplyStallTimeout is how long a reply that has started may go without a
+// byte before it fails with `stalled`, in every lane and on every hop. A
+// started reply is never cut off for taking long, only for stopping.
+const ReplyStallTimeout = 15 * time.Second
 
 // LanePolicy is the per-link admission policy for one lane.
 type LanePolicy struct {
@@ -33,8 +35,8 @@ type LanePolicy struct {
 	// NewPerSecond limits how many requests may start per second per link;
 	// zero means no rate limit beyond Concurrent.
 	NewPerSecond int
-	// Deadline is the default total time budget of a request in this lane;
-	// zero means no total budget (bulk).
+	// Deadline is the default budget of a request in this lane: the time
+	// until its reply starts. Zero means none while the link is up (bulk).
 	Deadline time.Duration
 	// Priority is the stream send priority; higher is sent first.
 	Priority int
@@ -43,7 +45,7 @@ type LanePolicy struct {
 var lanePolicies = map[Lane]LanePolicy{
 	LaneInteractive: {Concurrent: 64, Deadline: 10 * time.Second, Priority: 3},
 	LaneNormal:      {Concurrent: 32, Deadline: 15 * time.Second, Priority: 2},
-	LaneBackground:  {Concurrent: 4, NewPerSecond: 2, Deadline: 15 * time.Second, Priority: 1},
+	LaneBackground:  {Concurrent: 4, NewPerSecond: 2, Deadline: 60 * time.Second, Priority: 1},
 	LaneBulk:        {Concurrent: 4, Priority: 0},
 }
 
@@ -91,7 +93,7 @@ func ParseLane(s string) (Lane, bool) {
 type MethodSpec struct {
 	Name string
 	Lane Lane
-	// Deadline overrides the lane's default total budget when non-zero.
+	// Deadline overrides the lane's budget when non-zero.
 	Deadline time.Duration
 	// Idempotent methods may be retried once after the link was lost or the
 	// receiver restarted, within the original deadline.
@@ -104,8 +106,9 @@ type MethodSpec struct {
 	Description string
 }
 
-// Budget returns the total time budget a call gets when its caller sets no
-// earlier deadline. Zero means the method has no total budget (bulk).
+// Budget returns the method's budget: the time until its reply starts. It is
+// the only budget a request gets; a caller's deadline does not shorten it.
+// Zero means none while the link is up (bulk).
 func (m MethodSpec) Budget() time.Duration {
 	if m.Deadline > 0 {
 		return m.Deadline

@@ -547,8 +547,7 @@ func (a *Controller) AgentRemoveProjectApprovalRule(projectID, ruleID string) {
 	sid, _ := kit.SplitServerEntityID(pid)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}

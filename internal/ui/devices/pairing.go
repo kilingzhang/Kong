@@ -469,8 +469,7 @@ func (d *Controller) CancelServerPairing() {
 			return
 		}
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			_ = d.host.CallServerNode(ctx, targetID, "management.pairing.cancel", nil, nil)
 		}()
 		d.host.InvalidateAllWindows()

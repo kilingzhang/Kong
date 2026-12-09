@@ -4,7 +4,6 @@ import (
 	"context"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
@@ -163,8 +162,7 @@ func (s *Controller) testSystemOneAsync(target string, tx locales.Messages) {
 	s.host.InvalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.SystemOneTestOutput
 		err := s.host.CallServerNode(ctx, target, "ai.systemone.test", in, &out)
 		s.host.PostHubUIUpdate(func() {

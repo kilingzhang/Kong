@@ -150,8 +150,7 @@ func (s *Controller) RunCodexAuthRPCForServer(serverID, method string, payload a
 	}
 	gen := gw.ServerGenFor(sid)
 	gw.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 		var snap agentproto.ProviderStatusSnapshot
 		err := gw.CallServerNode(ctx, sid, method, payload, &snap)
 		st, decoded := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](snap)

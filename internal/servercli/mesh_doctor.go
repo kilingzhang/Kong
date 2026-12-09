@@ -19,9 +19,6 @@ import (
 	"kong/internal/kongrpc"
 )
 
-// meshDoctorTimeout bounds reading one computer.
-const meshDoctorTimeout = 8 * time.Second
-
 func dispatchMeshGroup(target cliTarget, args []string) int {
 	if len(args) == 0 {
 		printMeshUsage(os.Stderr)
@@ -127,8 +124,6 @@ func readMeshComputers(ctx context.Context, c *kongrpc.Client) []meshComputerRep
 }
 
 func readMeshComputer(ctx context.Context, c *kongrpc.Client, node string) meshComputerReport {
-	ctx, cancel := context.WithTimeout(ctx, meshDoctorTimeout)
-	defer cancel()
 	r := meshComputerReport{HostID: node}
 	var stats kongrpc.MeshLinksStatsOutput
 	if err := c.CallNode(ctx, node, "mesh.links.stats", nil, &stats); err != nil {

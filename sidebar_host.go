@@ -665,31 +665,27 @@ func (a *app) triggerSidebarPullRefresh() {
 	}
 
 	a.gwMgr().RunAgentRPC(func() {
-		type refreshResult struct {
-			sid  string
-			gen  uint64
-			snap agentproto.IndexSnapshot
-		}
-		var (
-			mu      sync.Mutex
-			wg      sync.WaitGroup
-			results []refreshResult
-		)
+		// Each device's list shows as soon as it arrives, so a slow device
+		// holds back only the spinner.
 		fetchOne := func(t refreshTarget) {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
 			var snap agentproto.IndexSnapshot
-			if _, err := a.gwMgr().CallAgentRPC(ctx, t.sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err == nil {
-				mu.Lock()
-				results = append(results, refreshResult{sid: t.sid, gen: t.gen, snap: snap})
-				mu.Unlock()
+			if _, err := a.gwMgr().CallAgentRPC(context.Background(), t.sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
+				return
 			}
+			a.chatCtrl().AgentRunMain(func() {
+				if a.gwMgr().ServerGenFor(t.sid) == t.gen {
+					a.gwMgr().RecordServerAgentIndex(t.sid, snap)
+					a.chatCtrl().SyncAgentAttachments()
+				}
+				a.invalidateAllWindows()
+			})
 		}
 		if a.gwMgr().IsInlineTestGateway() {
 			for _, target := range targets {
 				fetchOne(target)
 			}
 		} else {
+			var wg sync.WaitGroup
 			for _, target := range targets {
 				wg.Add(1)
 				go func(t refreshTarget) {
@@ -700,14 +696,6 @@ func (a *app) triggerSidebarPullRefresh() {
 			wg.Wait()
 		}
 		a.chatCtrl().AgentRunMain(func() {
-			for _, res := range results {
-				if a.gwMgr().ServerGenFor(res.sid) == res.gen {
-					a.gwMgr().RecordServerAgentIndex(res.sid, res.snap)
-				}
-			}
-			if len(results) > 0 {
-				a.chatCtrl().SyncAgentAttachments()
-			}
 			a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing = false
 			a.invalidateAllWindows()
 		})

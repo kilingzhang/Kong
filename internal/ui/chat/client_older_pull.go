@@ -46,8 +46,7 @@ func (a *Controller) agentLoadOlderSessionWithMode(sessionID string, prefetched 
 	gen := a.gwMgr.ServerGenFor(ownerSID)
 	started := time.Now()
 	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var res agentproto.OlderTurnsResult
 		_, err := a.gwMgr.CallAgentRPC(ctx, ownerSID, "agent.session.older_turns", map[string]any{
 			"session_id":     sessionID,
@@ -264,8 +263,7 @@ func (a *Controller) agentLoadTurnItems(sessionID, turnID string) {
 	gen := a.gwMgr.ServerGenFor(ownerSID)
 	started := time.Now()
 	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var res agentproto.TurnItemsPageResult
 		_, err := a.gwMgr.CallAgentRPC(ctx, ownerSID, "agent.session.turn_items", map[string]any{
 			"session_id":     sessionID,
@@ -448,8 +446,7 @@ func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, 
 	effTurnID := kit.FirstNonEmptyString(turnID, target.TurnID)
 	started := time.Now()
 	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		const chunkSize = 384 * 1024
 		const maxChunks = 32
 		var rawBuf []byte

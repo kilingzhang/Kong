@@ -635,8 +635,7 @@ func (a *Controller) SyncAgentExperimentalSettings() {
 	}
 	cfg := agentproto.ExperimentalConfig{PromptSuggestions: enabled}
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		_ = a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.experimental.configure", cfg, nil)
 	})
 }
@@ -714,8 +713,7 @@ func (a *Controller) SyncAgentArchivePolicySettings() {
 		return
 	}
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out agentproto.ArchivePolicyConfig
 		if err := a.gwMgr.CallServerNode(ctx, gateway.LocalServerID, "agent.archive_policy.configure", cfg, &out); err == nil {
 			var idx agentproto.IndexSnapshot

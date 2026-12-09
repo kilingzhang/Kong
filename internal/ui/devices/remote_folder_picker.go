@@ -74,8 +74,7 @@ func (d *Controller) LoadRemoteFolderPickerDir(targetPath string) {
 	d.host.InvalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out kongrpc.FSListOutput
 		err := d.host.CallServerNode(ctx, st.ServerID, "fs.list", kongrpc.FSListInput{
 			Path:          cleanTarget,
@@ -140,8 +139,7 @@ func (d *Controller) CreateRemotePickerSubfolder() {
 	d.host.InvalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var created struct {
 			Path string `json:"path"`
 		}

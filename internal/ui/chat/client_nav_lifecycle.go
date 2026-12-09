@@ -364,8 +364,7 @@ func (a *Controller) AgentRenameSession(sessionID, title string) {
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}
@@ -439,8 +438,7 @@ func (a *Controller) AgentRegenerateSessionTitle(sessionID string) {
 	a.gwMgr.EnsureServerReadyForAction(sid)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Index *agentproto.IndexSnapshot `json:"index,omitempty"`
 		}

@@ -196,8 +196,7 @@ func (s *Controller) ApplyRemoteServerSettings(serverID string, next kongproto.S
 	s.host.InvalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var updated kongproto.ServerStatus
 		err := gw.CallServerNode(ctx, serverID, "management.settings.update", submitted, &updated)
 		gw.RunServerMain(func() {
@@ -329,8 +328,7 @@ func (s *Controller) RemoteServerCancelTailscaleLogin(serverID string) {
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := gw.CallServerNode(ctx, serverID, "management.network.logout", nil, nil)
 		var latest kongproto.ServerStatus
 		stErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &latest)
@@ -370,8 +368,7 @@ func (s *Controller) RemoteServerLogoutTailscale(serverID string, confirmed bool
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := gw.CallServerNode(ctx, serverID, "management.network.logout", nil, nil)
 		var latest kongproto.ServerStatus
 		stErr := gw.CallServerNode(ctx, serverID, "management.status", nil, &latest)
@@ -407,8 +404,7 @@ func (s *Controller) RemoteServerCreatePairing(serverID string) {
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var pair kongproto.PairingInfo
 		err := gw.CallServerNode(ctx, serverID, "management.pairing.create", nil, &pair)
 		var bitmap *ui.Bitmap
@@ -456,8 +452,7 @@ func (s *Controller) RemoteServerRevokePairedClient(serverID, pairedID string, c
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Revoked bool                            `json:"revoked"`
 			Clients []kongproto.PairedClientSummary `json:"clients"`
@@ -493,8 +488,7 @@ func (s *Controller) RemoteServerSetDevicePermissions(serverID, clientID string,
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := gw.CallServerNode(ctx, serverID, "remotehost.device.set_permissions", map[string]any{
 			"client_id":            clientID,
 			"host_screen_view":     view,
@@ -537,8 +531,7 @@ func (s *Controller) RemoteServerConfigureUnlock(serverID string, cfg kongproto.
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var status kongproto.RemoteHostStatus
 		err := gw.CallServerNode(ctx, serverID, "remotehost.unlock.configure", cfg, &status)
 		gw.RunServerMain(func() {
@@ -569,8 +562,7 @@ func (s *Controller) RemoteServerStopAllSharing(serverID string) {
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		err := gw.CallServerNode(ctx, serverID, "remotehost.stop_all", map[string]any{}, nil)
 		gw.RunServerMain(func() {
 			if gw.ServerGenFor(serverID) != gen {
@@ -597,8 +589,7 @@ func (s *Controller) RemoteServerProbeP2P(serverID string) {
 	gen := gw.ServerGenFor(serverID)
 	s.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var res p2p.ProbeResult
 		err := gw.CallServerNode(ctx, serverID, "p2p.probe", kongproto.P2PProbeInput{Force: true}, &res)
 		gw.RunServerMain(func() {

@@ -190,8 +190,7 @@ func (c *Controller) FetchTrace(sessionID string, forceFull bool) {
 	gen := c.host.ServerGenForSession(sessionID)
 
 	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		res, err := c.host.CallWireTrace(ctx, sessionID, afterOffset, 250)
 		finish := func() {
 			cur := c.EnsureState(sessionID)
@@ -250,8 +249,7 @@ func (c *Controller) fetchTraceTurn(sessionID string, turnIndex int) {
 	c.host.InvalidateAllWindows()
 
 	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		res, err := c.host.CallWireTraceTurn(ctx, sessionID, turnIndex)
 		finish := func() {
 			cur := c.EnsureState(sessionID)

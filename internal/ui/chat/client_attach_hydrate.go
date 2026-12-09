@@ -110,15 +110,8 @@ func (a *Controller) RefreshAntigravityStatusForServerAsync(serverID string) {
 		a.gw.Mu.Unlock()
 	}
 	gen := a.gwMgr.ServerGenFor(sid)
-	statusTimeout := 12 * time.Second
-	refreshTimeout := 30 * time.Second
-	if sid != gateway.LocalServerID {
-		statusTimeout = 20 * time.Second
-		refreshTimeout = 45 * time.Second
-	}
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), statusTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var stSnap agentproto.ProviderStatusSnapshot
 		err := a.gwMgr.CallServerNode(ctx, sid, "provider.status", map[string]any{
 			"driver": agentproto.EngineAntigravity,
@@ -177,13 +170,12 @@ func (a *Controller) RefreshAntigravityStatusForServerAsync(serverID string) {
 					applyInitial()
 				}
 
-				refCtx, refCancel := context.WithTimeout(context.Background(), refreshTimeout)
+				refCtx := context.Background()
 				var refSnap agentproto.ProviderStatusSnapshot
 				refErr := a.gwMgr.CallServerNode(refCtx, sid, "provider.refresh", map[string]any{
 					"driver":         agentproto.EngineAntigravity,
 					"refresh_models": true,
 				}, &refSnap)
-				refCancel()
 				refreshed, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](refSnap)
 				if refErr == nil && (len(refreshed.Models) > 0 || refreshed.Installed) {
 					st = refreshed
@@ -267,8 +259,7 @@ func (a *Controller) agentDetachSession(sessionID string) {
 	sv.Hydration.AttachOp++
 	op := sv.Hydration.AttachOp
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		_, err := a.gwMgr.CallAgentRPC(ctx, ownerSID, "agent.session.detach", map[string]any{"session_id": sessionID}, nil)
 		a.Host.PostHubUIUpdate(func() {
 			view := a.State.Sessions[sessionID]
@@ -358,8 +349,7 @@ func (a *Controller) agentAttachSession(sessionID string, hydrate, metadataOnly 
 	}
 	gen := a.gwMgr.ServerGenFor(ownerSID)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentAttachTimeoutForServer(ownerSID))
-		defer cancel()
+		ctx := context.Background()
 		res, rpcGen, err := a.chatPort().AttachSession(ctx, ownerSID, agentchat.AttachRequest{
 			SessionID:   sessionID,
 			Hydrate:     hydrate,
@@ -588,8 +578,7 @@ func (a *Controller) AgentForceRefreshSession(sessionID string) {
 
 	gen := a.gwMgr.ServerGenFor(ownerSID)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentAttachTimeoutForServer(ownerSID))
-		defer cancel()
+		ctx := context.Background()
 		var res agentproto.HydrateResult
 		_, rpcGen, err := a.gwMgr.CallAgentRPCWithGeneration(ctx, ownerSID, "agent.session.refresh", map[string]any{
 			"session_id": sessionID,

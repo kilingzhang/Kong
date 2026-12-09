@@ -193,24 +193,20 @@ func (w *rdDialogWatch) pending(asking *kongproto.RemoteHostWindow, settled func
 }
 
 func rdListWindows(ctx context.Context, client *kongrpc.Client) ([]kongproto.RemoteHostWindow, error) {
-	cCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	var out struct {
 		Windows []kongproto.RemoteHostWindow `json:"windows"`
 	}
-	err := client.Call(cCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &out)
+	err := client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &out)
 	return out.Windows, err
 }
 
 // rdAppRunning reports whether the app with pid still runs on the remote
 // host.
 func rdAppRunning(ctx context.Context, client *kongrpc.Client, pid int) (bool, error) {
-	cCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	var out struct {
 		Apps []kongproto.RemoteHostApp `json:"apps"`
 	}
-	if err := client.Call(cCtx, "remotehost.apps", map[string]any{"include_icons": false}, &out); err != nil {
+	if err := client.Call(ctx, "remotehost.apps", map[string]any{"include_icons": false}, &out); err != nil {
 		return false, err
 	}
 	for _, ap := range out.Apps {

@@ -292,13 +292,9 @@ func (c *Client) shared(ctx context.Context, key string, timing *RequestTiming, 
 	}
 	f := g.flights[key]
 	if f == nil {
+		// The call runs on its own clock and ends early only when every
+		// caller waiting for it has left.
 		fctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		if dl, ok := ctx.Deadline(); ok {
-			var cancelDL context.CancelFunc
-			fctx, cancelDL = context.WithDeadline(fctx, dl)
-			stop := cancel
-			cancel = func() { cancelDL(); stop() }
-		}
 		f = &flight{done: make(chan struct{}), cancel: cancel}
 		g.flights[key] = f
 		go func() {

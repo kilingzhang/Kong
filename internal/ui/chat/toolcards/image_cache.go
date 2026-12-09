@@ -244,9 +244,7 @@ func (ctrl *Controller) ReadNodeImagePreviewBytes(ctx context.Context, serverID,
 	if err := ctx.Err(); err != nil {
 		return RemoteImageFetchResult{TransientErr: true}, err
 	}
-	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	raw, totalSize, truncated, rpcErr := ctrl.host.ReadNodeFileBytes(rpcCtx, serverID, path, maxBytes)
-	cancel()
+	raw, totalSize, truncated, rpcErr := ctrl.host.ReadNodeFileBytes(ctx, serverID, path, maxBytes)
 	if rpcErr == nil {
 		return RemoteImageFetchResult{
 			Data:      raw,

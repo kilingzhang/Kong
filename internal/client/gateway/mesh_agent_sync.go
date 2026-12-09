@@ -88,12 +88,7 @@ func qualifyAgentIndexDelta(serverID string, delta agentproto.IndexDelta) agentp
 func (g *Manager) ResyncAgentIndexAsync(serverID string) {
 	sid := pathfmt.NormalizeServerID(serverID)
 	go func() {
-		timeout := 10 * time.Second
-		if sid != LocalServerID {
-			timeout = 25 * time.Second
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
+		ctx := context.Background()
 		var snap agentproto.IndexSnapshot
 		if _, err := g.CallAgentRPC(ctx, sid, "agent.index.list", kongproto.AgentIndexListInput{OmitArchived: true}, &snap); err != nil {
 			return

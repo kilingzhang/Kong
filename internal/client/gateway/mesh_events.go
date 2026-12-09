@@ -8,7 +8,6 @@ import (
 	"kong/internal/pathfmt"
 	"reflect"
 	"strings"
-	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -302,8 +301,7 @@ func (g *Manager) EnsureArchivedSessionsLoadedAsync(serverID string) {
 	g.rt.Mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			Revision         uint64               `json:"revision"`
 			ArchivedSessions []agentproto.Session `json:"archived_sessions"`

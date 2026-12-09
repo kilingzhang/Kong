@@ -472,10 +472,8 @@ func (s *Server) relayWOLWakeViaPeerHub(
 	}
 	var lastErr error
 	for _, helper := range helpers {
-		relayCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		var out meshWOLWakeResult
-		err := helper.client.Call(relayCtx, "mesh.wol.wake", relayReq, &out)
-		cancel()
+		err := helper.client.Call(ctx, "mesh.wol.wake", relayReq, &out)
 		if err == nil {
 			out.RelayedVia = helper.id
 			return out, nil

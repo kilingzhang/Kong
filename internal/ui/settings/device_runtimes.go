@@ -238,11 +238,10 @@ func (s *Controller) RunTargetBinaryRPC(driver, method string, payload any, time
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
-			refCtx, refCancel := context.WithTimeout(context.Background(), 8*time.Second)
+			refCtx := context.Background()
 			if rErr := gw.CallServerNode(refCtx, sid, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
-			refCancel()
 		}
 		s.RunOnCodexBinaryMain(func() {
 			clearBusy(sid)

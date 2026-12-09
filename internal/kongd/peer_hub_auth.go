@@ -128,10 +128,8 @@ func (h *peerHub) bootstrapPeer(ctx context.Context, p *peerEntry, cli *kongrpc.
 		knownInst = p.idx.lastInstanceID
 	}
 	p.mu.RUnlock()
-	bootCtx, bootCancel := context.WithTimeout(ctx, 10*time.Second)
-	defer bootCancel()
 	var boot kongrpc.BootstrapOutput
-	err := cli.Call(bootCtx, "server.bootstrap", kongrpc.BootstrapInput{
+	err := cli.Call(ctx, "server.bootstrap", kongrpc.BootstrapInput{
 		WantDataTickets:    false,
 		PeerOnly:           true,
 		OmitArchived:       true,

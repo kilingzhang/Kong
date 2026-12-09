@@ -62,11 +62,10 @@ func (r *Controller) remoteDesktopRunWindowAction(pid int, windowID uint32, acti
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx := context.Background()
 		err := meta.client.Call(ctx, "remotehost.window.action", map[string]any{
 			"pid": pid, "window_id": windowID, "action": action,
 		}, nil)
-		cancel()
 		if err != nil {
 			r.rollbackFailedRDWindowAction(meta, err)
 			return
@@ -117,8 +116,7 @@ func (r *Controller) remoteDesktopRestoreAppWindows(showToast bool) {
 	}
 	client := st.client
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		_ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
 	}()
 }
@@ -337,8 +335,7 @@ func (r *Controller) remoteDesktopTakeLosslessSnapshot() {
 		st.appShot.appShotGen++
 		shotGen := st.appShot.appShotGen
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer cancel()
+			ctx := context.Background()
 			var out struct {
 				PNG []byte `json:"png"`
 			}
@@ -572,9 +569,8 @@ func (r *Controller) sendMobilePiPSnapshot(st *remoteDesktopState, hostLabel str
 			var res kongproto.RemoteHostStartResult
 			if err := client.Call(ctx, "remotehost.capture.start", opts, &res); err == nil && res.SessionID != "" {
 				defer func() {
-					sCtx, sCancel := context.WithTimeout(context.Background(), 2*time.Second)
+					sCtx := context.Background()
 					_ = client.Call(sCtx, "remotehost.capture.stop", map[string]any{"session_id": res.SessionID}, nil)
-					sCancel()
 				}()
 				if stream, dErr := client.DialHostStream(ctx, res.SessionID, res.Ticket); dErr == nil {
 					frame, fErr := stream.ReadFrame(ctx)

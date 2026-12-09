@@ -228,10 +228,9 @@ func (d *Controller) RefreshConnectionsMonitorOnce() {
 	d.ConnMonitor.Loading = true
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx := context.Background()
 		var out kongrpc.MeshLinksStatsOutput
 		err := d.host.CallServerNode(ctx, kit.LocalServerID, "mesh.links.stats", struct{}{}, &out)
-		cancel()
 
 		ingress, _ := d.host.ActiveIngressLinkStats()
 		media := d.host.ActiveMediaLinks()

@@ -92,10 +92,9 @@ func (d *Controller) ProbeRemoteP2PHostAsync(hostID string) {
 	d.P2PDiag.RemoteP2PProbing[hostID] = true
 	d.host.InvalidateAllWindows()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx := context.Background()
 		var res p2p.ProbeResult
 		err := d.host.CallServerNode(ctx, hostID, "p2p.probe", map[string]any{"force": true}, &res)
-		cancel()
 		apply := func() {
 			delete(d.P2PDiag.RemoteP2PProbing, hostID)
 			if err == nil {

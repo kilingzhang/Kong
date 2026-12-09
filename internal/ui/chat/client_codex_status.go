@@ -232,23 +232,16 @@ func (a *Controller) RefreshCodexStatusForServerAsync(serverID string) {
 		a.gw.Mu.Unlock()
 	}
 	gen := a.gwMgr.ServerGenFor(sid)
-	cachedTimeout := 3 * time.Second
-	liveTimeout := 12 * time.Second
-	if sid != gateway.LocalServerID {
-		cachedTimeout = 8 * time.Second
-		liveTimeout = 25 * time.Second
-	}
 	a.gwMgr.RunAgentRPC(func() {
 		// Stage 1 (SWR fast path): fetch disk/memory cached Codex models immediately
 		// without waiting for codex app-server cold startup when client has no models yet.
 		if !alreadyHasModels {
-			fastCtx, fastCancel := context.WithTimeout(context.Background(), cachedTimeout)
+			fastCtx := context.Background()
 			var cachedSnap agentproto.ProviderStatusSnapshot
 			cacheErr := a.gwMgr.CallServerNode(fastCtx, sid, "provider.status", map[string]any{
 				"driver": agentproto.EngineCodex,
 				"cached": true,
 			}, &cachedSnap)
-			fastCancel()
 			cached, _ := agentproto.DecodeProviderStatusDetail[agentproto.DaemonStatus](cachedSnap)
 			if cacheErr == nil && len(cached.Models) > 0 {
 				snap := cached
@@ -280,8 +273,7 @@ func (a *Controller) RefreshCodexStatusForServerAsync(serverID string) {
 		}
 
 		// Stage 2: live provider.status refresh for Codex.
-		ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
-		defer cancel()
+		ctx := context.Background()
 		var liveSnap agentproto.ProviderStatusSnapshot
 		err := a.gwMgr.CallServerNode(ctx, sid, "provider.status", map[string]any{
 			"driver": agentproto.EngineCodex,
@@ -333,8 +325,7 @@ func (a *Controller) RefreshFakeProviderStatusForServerAsync(serverID string) {
 	gen := a.gwMgr.ServerGenFor(sid)
 	locale := a.Host.CurrentLocale()
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var snap agentproto.ProviderStatusSnapshot
 		err := a.gwMgr.CallServerNode(ctx, sid, "provider.configure", map[string]any{
 			"driver": agentproto.EngineFake,

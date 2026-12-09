@@ -26,7 +26,6 @@ const (
 	remoteCodeLinkStatMissingTTL     = 30 * time.Second
 	remoteCodeLinkStatMinBackoff     = 15 * time.Second
 	remoteCodeLinkStatMaxBackoff     = 2 * time.Minute
-	remoteCodeLinkStatTimeout        = 5 * time.Second
 	remoteCodeLinkStatMaxConcurrency = 4
 )
 
@@ -140,10 +139,9 @@ func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exis
 			remoteCodeLinkStatSem <- struct{}{}
 			defer func() { <-remoteCodeLinkStatSem }()
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), remoteCodeLinkStatTimeout)
+		ctx := context.Background()
 		var st kongrpc.FSStatOutput
 		err := g.CallServerNode(ctx, sid, "fs.stat", kongrpc.FSStatInput{Path: absPath}, &st)
-		cancel()
 
 		finish := func() {
 			if g.fsCache.RemoteCodeLinkStatCache == nil {

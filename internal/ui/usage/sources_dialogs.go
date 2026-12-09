@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
@@ -381,8 +380,7 @@ func (u *Controller) saveLimitSourcesPatch(
 	patch := kongproto.UsageSettingsPatch{LimitSources: sources}
 
 	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 
 		var updated kongproto.UsageSettings
 		err := u.host.CallUsageRPC(ctx, hostID, "usage.settings.update", patch, &updated)
@@ -526,8 +524,7 @@ func (u *Controller) confirmUsageRedeem() {
 	u.HostData.RedeemStatus = ""
 
 	run := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
+		ctx := context.Background()
 
 		var res kongproto.ConsumeResetCreditResult
 		err := u.host.CallUsageRPC(ctx, hostID, "usage.limits.consumeResetCredit", in, &res)

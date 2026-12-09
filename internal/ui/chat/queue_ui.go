@@ -379,8 +379,7 @@ func (a *Controller) agentMoveQueuedTurn(sessionID, queueID, targetID string, be
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.turn.queue.move", map[string]any{
 			"session_id": sessionID,
 			"queue_id":   queueID,
@@ -425,8 +424,7 @@ func (a *Controller) agentRemoveQueuedTurn(sessionID, queueID string) {
 	sid, _ := kit.SplitServerEntityID(sessionID)
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var out struct {
 			QueuedTurns []agentproto.QueuedTurn `json:"queued_turns"`
 		}
@@ -676,8 +674,7 @@ func (a *Controller) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 	a.SyncAgentAttachments()
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
+		ctx := context.Background()
 		var res agentproto.SteerQueuedTurnResult
 		_, sentGen, err := a.gwMgr.CallAgentRPCWithGeneration(ctx, sid, "agent.turn.queue.steer", map[string]any{
 			"session_id": sessionID,

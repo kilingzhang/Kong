@@ -194,8 +194,7 @@ func probeLocalServer(cfg daemonctl.Config) (kongproto.ServerStatus, *kongrpc.Cl
 }
 
 func requestAppRelaunch(client *kongrpc.Client) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
+	ctx := context.Background()
 	var out map[string]any
 	err := client.Call(ctx, "client.perform", kongproto.ClientPerformInput{Action: "relaunch_app"}, &out)
 	return err

@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongproto"
@@ -641,9 +640,8 @@ func (u *Controller) savePriceOverrideDialog(tx locales.Messages) {
 
 		run := func() {
 			var updated kongproto.UsageSettings
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx := context.Background()
 			err := u.host.CallUsageRPC(ctx, hostID, "usage.settings.update", patch, &updated)
-			cancel()
 			u.host.PublishUI(func() {
 				if err != nil {
 					if kongproto.IsUnsupportedByPeer(err) {

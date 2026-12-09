@@ -35,9 +35,8 @@ func TestOnRequestRecordsStallsOnly(t *testing.T) {
 		mu.Unlock()
 	}})
 	call := func(node string, budget time.Duration) error {
-		ctx, cancel := context.WithTimeout(context.Background(), budget)
-		defer cancel()
-		return c.CallNode(ctx, node, guardSharedMethod, nil, nil)
+		c.testBudget = map[string]time.Duration{guardSharedMethod: budget}
+		return c.CallNode(context.Background(), node, guardSharedMethod, nil, nil)
 	}
 	if err := call("fast", 5*time.Second); err != nil {
 		t.Fatalf("fast: %v", err)
@@ -52,9 +51,7 @@ func TestOnRequestRecordsStallsOnly(t *testing.T) {
 		t.Fatal("stalled: no error")
 	}
 	// A bulk transfer takes as long as it needs.
-	bulkCtx, bulkCancel := context.WithTimeout(context.Background(), time.Second)
-	defer bulkCancel()
-	if err := c.CallNode(bulkCtx, "slow", "agent.session.wire_trace", nil, nil); err != nil {
+	if err := c.CallNode(context.Background(), "slow", "agent.session.wire_trace", nil, nil); err != nil {
 		t.Fatalf("bulk: %v", err)
 	}
 
