@@ -143,7 +143,7 @@ func (s *Controller) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme,
 	}
 	if s.h.PhoneBottomDockActive() {
 		hwBottom, kbOpen := kit.PhoneBottomInsets(c, s.h.Viewport())
-		listPadBottom = kit.PhoneDockScrollPadBottom(hwBottom, kbOpen)
+		listPadBottom = kit.PhoneDockScrollPadBottom(s.h.Viewport(), hwBottom, kbOpen)
 	}
 	list.Children(func() {
 		ui.Column(c).Padding(0, 0, listPadBottom, 0).Gap(searchGap).MinWidth(0).Children(func() {

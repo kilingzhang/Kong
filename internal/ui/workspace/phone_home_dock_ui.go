@@ -84,15 +84,25 @@ func (w *Controller) renderPhoneHomeDock(
 	hwBottom float32,
 ) {
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
-	bottomOffset := kit.PhoneDockBottomOffset(hwBottom)
+	compact := vp.IsShort()
+	dockH := kit.PhoneDockHeightFor(vp)
+	bottomOffset := kit.PhoneDockBottomOffset(vp, hwBottom)
 	dock := ui.Row(c.Key("phone-home-dock")).Absolute().Left(14+vp.SafeLeft).Right(14+vp.SafeRight).Bottom(bottomOffset).
-		Height(kit.PhoneDockHeight).Gap(8).AlignItems(ui.Center).ZIndex(12).PassThrough()
+		Height(dockH).Gap(8).AlignItems(ui.Center).ZIndex(12).PassThrough()
+	if compact {
+		// Landscape keeps the pill and orb together in the middle instead
+		// of stretching four tabs across the whole phone.
+		dock.Justify(ui.Center)
+	}
 	dock.Children(func() {
-		pill := ui.Row(c.Key("phone-home-dock-pill")).Grow(1).MinWidth(0).Height(52).
-			Radius(26).Padding(4).Gap(2).AlignItems(ui.Center)
+		pill := ui.Row(c.Key("phone-home-dock-pill")).Grow(1).MinWidth(0).Height(dockH).
+			Radius(dockH/2).Padding(4).Gap(2).AlignItems(ui.Center)
+		if compact {
+			pill.MaxWidth(kit.PhoneDockCompactMaxWidth)
+		}
 		kit.ApplyMobileFloatingPillGlass(c, pill, kit.MobileFloatingPillOpts{
 			Palette:       p,
-			Radius:        26,
+			Radius:        dockH / 2,
 			Interactive:   false,
 			Desktop:       w.IsDesktopPlatform(),
 			GlassMaterial: w.host.Material() == 0,
@@ -126,13 +136,33 @@ func (w *Controller) renderPhoneHomeDock(
 			},
 		}
 
+		// Drop every label together when the widest one cannot fit its tab
+		// (large text on a small phone) instead of showing truncated "…".
+		pillW := vp.WindowW - 28 - vp.SafeLeft - vp.SafeRight - 8 - dockH
+		if compact {
+			pillW = min(pillW, kit.PhoneDockCompactMaxWidth)
+		}
+		tabW := (pillW - 8 - 3*2) / 4
+		labelSize, labelNeed := float32(10.5), float32(0)
+		if compact {
+			labelSize = 12
+		}
+		for _, spec := range tabs {
+			lw, _ := c.MeasureText(0, ui.Span{Text: spec.label, Size: labelSize, Weight: 600})
+			if compact {
+				lw += 22 + 5 + 6 // icon beside the label
+			}
+			labelNeed = max(labelNeed, lw+4)
+		}
+		iconOnly := vp.WindowW > 0 && tabW < labelNeed
+
 		pill.Children(func() {
 			for _, spec := range tabs {
-				w.renderPhoneHomeDockTab(c, t, p, spec, disableMotion)
+				w.renderPhoneHomeDockTab(c, t, p, spec, compact, iconOnly, disableMotion)
 			}
 		})
 
-		w.renderPhoneNewTaskOrb(c, p, tx, disableMotion)
+		w.renderPhoneNewTaskOrb(c, p, tx, dockH, disableMotion)
 	})
 }
 
@@ -152,11 +182,17 @@ func (w *Controller) renderPhoneHomeDockTab(
 	t *ui.Theme,
 	p kit.Palette,
 	spec phoneDockTabSpec,
+	compact bool,
+	iconOnly bool,
 	disableMotion bool,
 ) {
 	active := w.PhoneShell.Tab == spec.tab
-	btn := ui.ButtonBase(c.Key(spec.key)).Grow(1).MinWidth(kit.MinTouchTarget).Height(44).
-		Radius(22).Center().Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
+	btnH := float32(44)
+	if compact {
+		btnH = kit.PhoneDockCompactHeight - 8
+	}
+	btn := ui.ButtonBase(c.Key(spec.key)).Grow(1).MinWidth(kit.MinTouchTarget).Height(btnH).
+		Radius(btnH/2).Center().Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
 
 	fg := p.Text.Mix(p.Muted, 0.42)
 	if active {
@@ -179,7 +215,11 @@ func (w *Controller) renderPhoneHomeDockTab(
 	kit.ApplyTouchPressScale(c, btn, 0.94, disableMotion)
 
 	btn.Children(func() {
-		ui.Column(c).Center().Gap(2).Children(func() {
+		stack := ui.Column(c).Center().Gap(2)
+		if compact {
+			stack = ui.Row(c).Center().Gap(5)
+		}
+		stack.Children(func() {
 			ui.Box(c).Size(22, 18).Center().Children(func() {
 				spec.icon.StandardView(c, fg)
 				if spec.badge != "" {
@@ -195,7 +235,14 @@ func (w *Controller) renderPhoneHomeDockTab(
 					})
 				}
 			})
-			ui.Text(c, spec.label).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
+			if iconOnly {
+				return
+			}
+			labelSize := float32(10.5)
+			if compact {
+				labelSize = 12
+			}
+			ui.Text(c, spec.label).FontSize(labelSize).FontWeight(600).TextColor(fg).SingleLine()
 		})
 	})
 
@@ -226,10 +273,10 @@ func (w *Controller) renderPhoneHomeDockTab(
 	})
 }
 
-func (w *Controller) renderPhoneNewTaskOrb(c *ui.Context, p kit.Palette, tx locales.Messages, disableMotion bool) {
+func (w *Controller) renderPhoneNewTaskOrb(c *ui.Context, p kit.Palette, tx locales.Messages, size float32, disableMotion bool) {
 	label := tx.MobileNewTaskOrb()
-	orb := ui.ButtonBase(c.Key("phone-dock-new-task-orb")).Size(52, 52).Shrink(0).
-		Radius(26).Center().Label(label).Tooltip(label)
+	orb := ui.ButtonBase(c.Key("phone-dock-new-task-orb")).Size(size, size).Shrink(0).
+		Radius(size/2).Center().Label(label).Tooltip(label)
 
 	topCol := p.Accent.Mix(ui.Hex("#ffffff"), 0.14)
 	botCol := p.Accent

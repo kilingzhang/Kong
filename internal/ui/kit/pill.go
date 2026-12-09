@@ -620,10 +620,10 @@ func RenderPillInlineTextOrMarquee(c *ui.Context, o PillMarqueeOpts) {
 		return
 	}
 
-	var totalW float32
+	var totalW, titleW float32
 	if o.Title != "" {
-		w, _ := c.MeasureText(0, ui.Span{Text: o.Title, Size: 13, Weight: 600})
-		totalW += w
+		titleW, _ = c.MeasureText(0, ui.Span{Text: o.Title, Size: 13, Weight: 600})
+		totalW += titleW
 	}
 	if o.Body != "" {
 		w, _ := c.MeasureText(0, ui.Span{Text: o.Body, Size: 13, Weight: 500})
@@ -635,16 +635,20 @@ func RenderPillInlineTextOrMarquee(c *ui.Context, o PillMarqueeOpts) {
 
 	overflow := totalW - o.MaxTextW
 	if overflow <= 2 || o.DisableMotion || o.MaxTextW <= 0 {
+		// Without the marquee a title wider than the pill ellipsizes and the
+		// body (still reachable by expanding the toast) gives up its room;
+		// otherwise the title stays whole and the body takes the ellipsis.
+		titleOverflows := o.MaxTextW > 0 && titleW > o.MaxTextW
 		ui.Row(c).FillWidth().MinWidth(0).Height(20).Clip().Gap(6).AlignItems(ui.Center).Children(func() {
 			if o.Title != "" {
 				t := ui.Text(c, o.Title).FontSize(13).FontWeight(600).TextColor(o.TitleColor).SingleLine().Ellipsis("…")
-				if o.Body == "" {
-					t.Shrink(1)
+				if o.Body == "" || titleOverflows {
+					t.Shrink(1).MinWidth(0)
 				} else {
 					t.Shrink(0)
 				}
 			}
-			if o.Body != "" {
+			if o.Body != "" && !titleOverflows {
 				ui.Text(c, o.Body).FontSize(13).FontWeight(500).TextColor(o.BodyColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			}
 		})

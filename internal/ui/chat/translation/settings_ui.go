@@ -64,7 +64,7 @@ func (c *Controller) RenderSummaryRow(ctx *ui.Context, p kit.Palette) {
 	ui.Row(ctx.Key("tools-translation-row")).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center).Children(func() {
 		ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(ctx, tx.ExtTransName()).FontSize(13).TextColor(p.Text).SingleLine()
-			ui.Text(ctx, tx.ExtTransSummary()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			ui.Text(ctx, tx.ExtTransSummary()).FontSize(11.5).TextColor(p.Muted).MaxLines(2).Ellipsis("…")
 		})
 		ui.Row(ctx).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 			enabledVal := tp.Enabled
@@ -129,7 +129,7 @@ func (c *Controller) RenderSettingsMainCard(ctx *ui.Context, p kit.Palette, _ ui
 	testMsg := c.TestProbe.TestMsg
 	c.Mu.Unlock()
 
-	ui.Column(ctx.Key("translation-main-card")).FillWidth().Padding(12, 16).Gap(10).Children(func() {
+	ui.Column(ctx.Key("translation-main-card")).FillWidth().Padding(10, 0).Gap(10).Children(func() {
 		c.renderMainCardHeader(ctx, p, tx, tp, st)
 		if !tp.Enabled {
 			return

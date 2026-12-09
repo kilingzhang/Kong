@@ -35,13 +35,32 @@ func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p
 		{key: "mobile-filter-settled", kind: kit.PhoneFilterSettled, label: tx.MobileFilterSettled()},
 	}
 
-	ui.Row(c.Key("mobile-status-filter-pills")).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-		for _, item := range items {
+	// Pills share the row equally when every label fits at its natural
+	// width; otherwise they keep that width and the row scrolls sideways
+	// edge to edge, so a narrow phone never truncates a label.
+	const pillPadX, pillGap float32 = 12, 6
+	var natural [len(items)]float32
+	total := pillGap * float32(len(items)-1)
+	for i, item := range items {
+		w, _ := c.MeasureText(0, ui.Span{Text: item.label, Size: 12.5, Weight: 600})
+		natural[i] = w + 2*pillPadX
+		total += natural[i]
+	}
+	winW, _ := c.Size()
+	vp := s.h.Viewport()
+	bleedL, bleedR := 14+vp.SafeLeft, 14+vp.SafeRight
+	fits := total <= winW-bleedL-bleedR
+
+	renderPills := func() {
+		for i, item := range items {
 			spec := item
 			active := s.search.PhoneStatusFilter == spec.kind
-			btn := ui.ButtonBase(c.Key(spec.key)).Grow(1).MinWidth(0).MinHeight(38).
-				Padding(0, 6).Radius(19).Center().Role(ui.RoleTab).
+			btn := ui.ButtonBase(c.Key(spec.key)).MinWidth(natural[i]).Shrink(0).MinHeight(38).
+				Padding(0, pillPadX).Radius(19).Center().Role(ui.RoleTab).
 				AccessSelected(active).Label(spec.label)
+			if fits {
+				btn.Grow(1)
+			}
 
 			fg := sideTones.Section
 			weight := 500
@@ -67,7 +86,7 @@ func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p
 			kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 			btn.Children(func() {
 				ui.Text(c, spec.label).FontSize(12.5).FontWeight(weight).
-					TextColor(fg).SingleLine().Ellipsis("…")
+					TextColor(fg).SingleLine()
 			})
 			kit.BindTouchClick(c, btn, func() {
 				s.h.TouchHapticSelection(c)
@@ -77,6 +96,19 @@ func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p
 				}
 			})
 		}
+	}
+	if fits {
+		ui.Row(c.Key("mobile-status-filter-pills")).FillWidth().Shrink(0).Gap(pillGap).AlignItems(ui.Center).Children(renderPills)
+		return
+	}
+	scrollSt := ui.Local(c.Root(), "mobile-status-filter-pills-st", func() ui.ScrollState { return ui.ScrollState{} })
+	// An explicit width: FillWidth with negative margins would only shift
+	// the strip left and still clip it at the body's right padding.
+	ui.Box(c.Key("mobile-status-filter-pills-wrap")).Width(winW).Shrink(0).Margin(0, 0, 0, -bleedL).Children(func() {
+		ui.ScrollHorizontal(c.Key("mobile-status-filter-pills-scroll")).FillWidth().
+			TrackScroll(scrollSt).ScrollbarAxes(false, false).Children(func() {
+			ui.Row(c.Key("mobile-status-filter-pills")).Gap(pillGap).Padding(0, bleedR, 0, bleedL).AlignItems(ui.Center).Children(renderPills)
+		})
 	})
 }
 

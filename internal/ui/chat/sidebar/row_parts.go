@@ -177,14 +177,14 @@ func (s *Controller) buildSidebarSessionRowElement(
 		if elapsed := c.Now().Sub(s.shelves.HoverCard.Since); elapsed < HoverCardDelay {
 			c.After(HoverCardDelay - elapsed)
 		}
-		row.Bind(&s.shelves.HoverCard.Anchor)
+		rc.previews.bindHoverAnchor(s, sess.ID, row)
 		rc.previews.hover = &sidebarHoverCardRequest{session: sess}
 	} else if s.shelves.HoverCard.SessionID == sess.ID {
 		s.shelves.HoverCard.RowHovered = false
 		if c.Now().Sub(s.shelves.HoverCard.Since) < HoverCardDelay {
 			s.shelves.HoverCard = SidebarHoverCardState{}
 		} else {
-			row.Bind(&s.shelves.HoverCard.Anchor)
+			rc.previews.bindHoverAnchor(s, sess.ID, row)
 			if !s.shelves.HoverCard.CardHovered && s.shelves.HoverCard.CloseAt.IsZero() {
 				s.shelves.HoverCard.CloseAt = c.Now().Add(hoverCardCloseGrace)
 				c.After(hoverCardCloseGrace)

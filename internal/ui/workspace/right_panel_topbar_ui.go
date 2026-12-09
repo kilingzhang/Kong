@@ -628,7 +628,11 @@ func (w *Controller) renderRightPanelAddSurfaceControl(c *ui.Context, rc *rightP
 							})
 							ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						} else {
-							item.icon.StandardView(c, icTone).Shrink(0)
+							// A fixed icon box keeps every label on one edge,
+							// whatever each glyph's own width.
+							ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
+								item.icon.StandardView(c, icTone)
+							})
 							ui.Text(c, item.label).FontSize(13).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
 						if sheet {
@@ -817,7 +821,11 @@ func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanel
 								})
 								ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							} else {
-								item.icon.StandardView(c, icTone).Shrink(0)
+								// A fixed icon box keeps every label on one edge,
+								// whatever each glyph's own width.
+								ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
+									item.icon.StandardView(c, icTone)
+								})
 								ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							}
 							if touch || rc.flags.fullScreenPhonePage {

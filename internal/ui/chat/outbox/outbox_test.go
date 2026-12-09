@@ -4,7 +4,9 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -18,6 +20,7 @@ type fakeOutboxHost struct {
 	activeGatewayID string
 	restoredPrompt  string
 	invalidations   int
+	dispatchCalls   int
 }
 
 func (h *fakeOutboxHost) IsDesktopPlatform() bool     { return false }
@@ -31,10 +34,15 @@ func (h *fakeOutboxHost) MatchesGatewayHostID(saved string) bool {
 	}
 	return strings.EqualFold(saved, h.activeGatewayID)
 }
-func (h *fakeOutboxHost) HasControlBackendFor(string) bool          { return !h.offline }
-func (h *fakeOutboxHost) BumpSessionContentSeq(string)              {}
-func (h *fakeOutboxHost) InvalidateAllWindows()                     { h.invalidations++ }
-func (h *fakeOutboxHost) DispatchEntry(Entry, func(error))          {}
+func (h *fakeOutboxHost) HasControlBackendFor(string) bool { return !h.offline }
+func (h *fakeOutboxHost) BumpSessionContentSeq(string)     {}
+func (h *fakeOutboxHost) InvalidateAllWindows()            { h.invalidations++ }
+func (h *fakeOutboxHost) DispatchEntry(_ Entry, onResult func(error)) {
+	h.dispatchCalls++
+	if onResult != nil {
+		onResult(nil)
+	}
+}
 func (h *fakeOutboxHost) TranslationEnabledFor(string, string) bool { return false }
 func (h *fakeOutboxHost) IsTranslationError(error) bool             { return false }
 func (h *fakeOutboxHost) FormatError(err error) string              { return err.Error() }
@@ -72,6 +80,7 @@ func TestOutboxPersistenceEditAndRetryDrain(t *testing.T) {
 
 	// Reload into a fresh Controller to verify persistence on disk.
 	reloaded := NewController(&fakeOutboxHost{stateDir: dir})
+	reloaded.TestRetryDelay = time.Hour
 	entries := reloaded.EntriesForSession("sess-1")
 	if len(entries) != 1 || entries[0].ID != e1.ID {
 		t.Fatalf("expected persisted entry %q, got %+v", e1.ID, entries)
@@ -102,6 +111,7 @@ func TestOutboxGatewayHostIsolation(t *testing.T) {
 	dir := t.TempDir()
 	host := &fakeOutboxHost{stateDir: dir, activeGatewayID: "gw-a"}
 	ctrl := NewController(host)
+	ctrl.TestRetryDelay = time.Hour
 
 	e := ctrl.Enqueue(EnqueueRequest{SessionID: "sess-1", BlockID: "b-1", Prompt: "msg-a"})
 	if e.GatewayHostID != "gw-a" {
@@ -145,6 +155,8 @@ func TestOutboxRetryKeepsClientMessageIDAcrossRestart(t *testing.T) {
 	})
 
 	reloaded := NewController(&fakeOutboxHost{stateDir: dir})
+	reloaded.TestRetryDelay = time.Hour
+	t.Cleanup(reloaded.cancelRetry)
 	var seen []string
 	attempt := 0
 	reloaded.TestSendHook = func(entry Entry) error {
@@ -180,6 +192,8 @@ func TestOutboxMigratesLegacyEntriesToClientMessageID(t *testing.T) {
 	writeOutboxDiskSnapshot(filepath.Join(dir, OutboxFileName), []Entry{legacy})
 
 	ctrl := NewController(&fakeOutboxHost{stateDir: dir})
+	ctrl.TestRetryDelay = time.Hour
+	t.Cleanup(ctrl.cancelRetry)
 	entries := ctrl.EntriesForSession("sess-1")
 	if len(entries) != 1 || entries[0].ClientMessageID == "" {
 		t.Fatalf("legacy entry client message id = %+v, want generated id", entries)
@@ -199,6 +213,8 @@ func TestOutboxMigratesLegacyEntriesToClientMessageID(t *testing.T) {
 	ctrl.DrainForServer(localServerID)
 
 	reloaded := NewController(&fakeOutboxHost{stateDir: dir})
+	reloaded.TestRetryDelay = time.Hour
+	t.Cleanup(reloaded.cancelRetry)
 	var retried []string
 	reloaded.TestSendHook = func(entry Entry) error {
 		retried = append(retried, entry.ClientMessageID)
@@ -211,5 +227,67 @@ func TestOutboxMigratesLegacyEntriesToClientMessageID(t *testing.T) {
 	}
 	if len(retried) != 1 || retried[0] != generated {
 		t.Fatalf("legacy retry ids = %v, want [%s]", retried, generated)
+	}
+}
+
+// A transient send failure can leave the server looking connected (a zombie
+// socket). The outbox must retry on its own instead of waiting for a
+// connection event that may never come.
+func TestOutboxRetriesTransientFailureWithoutReconnectEvent(t *testing.T) {
+	host := &fakeOutboxHost{stateDir: t.TempDir()}
+	ctrl := NewController(host)
+	ctrl.TestRetryDelay = 5 * time.Millisecond
+	pending := make(chan func(), 8)
+	ctrl.TestRunOnMain = func(fn func()) { pending <- fn }
+
+	var attempts atomic.Int32
+	ctrl.TestSendHook = func(Entry) error {
+		if attempts.Add(1) == 1 {
+			return errors.New("context deadline exceeded")
+		}
+		return nil
+	}
+
+	ctrl.Enqueue(EnqueueRequest{SessionID: "sess-1", BlockID: "b-1", Prompt: "hello"})
+	deadline := time.After(2 * time.Second)
+	for len(ctrl.EntriesForSession("sess-1")) > 0 {
+		select {
+		case fn := <-pending:
+			fn()
+		case <-deadline:
+			t.Fatalf("outbox entry stayed queued after transient failure; attempts=%d", attempts.Load())
+		}
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("expected a retry after the transient failure, got %d attempts", got)
+	}
+}
+
+// While the target server is offline, retries wait for the reconnect flush
+// instead of polling in the background.
+func TestOutboxDoesNotRetryWhileServerOffline(t *testing.T) {
+	host := &fakeOutboxHost{stateDir: t.TempDir(), offline: true}
+	ctrl := NewController(host)
+	ctrl.TestRetryDelay = 5 * time.Millisecond
+	pending := make(chan func(), 8)
+	ctrl.TestRunOnMain = func(fn func()) { pending <- fn }
+
+	ctrl.Enqueue(EnqueueRequest{SessionID: "sess-1", BlockID: "b-1", Prompt: "hello"})
+	select {
+	case <-pending:
+		t.Fatal("outbox scheduled a retry while the server was offline")
+	case <-time.After(30 * time.Millisecond):
+	}
+	if host.dispatchCalls != 0 {
+		t.Fatalf("expected no send attempts while offline, got %d", host.dispatchCalls)
+	}
+
+	host.offline = false
+	ctrl.DrainForAllConnected()
+	if host.dispatchCalls != 1 {
+		t.Fatalf("expected reconnect flush to send once, got %d", host.dispatchCalls)
+	}
+	if got := ctrl.EntriesForSession("sess-1"); len(got) != 0 {
+		t.Fatalf("expected reconnect flush to clear the entry, got %+v", got)
 	}
 }

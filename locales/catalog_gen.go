@@ -37130,11 +37130,11 @@ func (msgs Messages) ShortcutActionClientWindowFullscreenToggle() string {
 	return Catalog.Format(msgs.locale, "shortcutAction_client_window_fullscreen_toggle", nil)
 }
 
-// ShortcutActionClientClose says "Close"
+// ShortcutActionClientClose says "Close Pane or Window"
 // in the language the app shows.
 func ShortcutActionClientClose() string { return In(i18n.Locale()).ShortcutActionClientClose() }
 
-// ShortcutActionClientClose says "Close"
+// ShortcutActionClientClose says "Close Pane or Window"
 // in the language of msgs.
 func (msgs Messages) ShortcutActionClientClose() string {
 	return Catalog.Format(msgs.locale, "shortcutAction_client_close", nil)

@@ -21,6 +21,9 @@ const (
 	StateQueued    = "queued"
 	StateSending   = "sending"
 	StateFailed    = "failed"
+
+	outboxRetryBaseDelay = 2 * time.Second
+	outboxRetryMaxDelay  = 30 * time.Second
 )
 
 // Controller manages durable offline message queueing, editing, retries, and ordered draining.
@@ -35,6 +38,13 @@ type Controller struct {
 	inFlight        map[string]bool
 	ForceEnabled    bool
 	TestSendHook    func(entry Entry) error
+	TestRunOnMain   func(fn func())
+	TestRetryDelay  time.Duration
+
+	retryMu         sync.Mutex
+	retryTimer      *time.Timer
+	retryGeneration uint64
+	retryAttempt    int
 
 	saveMu         sync.Mutex
 	saveWake       chan struct{}
@@ -275,6 +285,7 @@ func IsRetryableNetErr(err error) bool {
 		"no route to host",
 		"i/o timeout",
 		"timed out",
+		"deadline exceeded",
 		"offline",
 	} {
 		if strings.Contains(low, needle) {
@@ -319,6 +330,7 @@ func (c *Controller) Enqueue(req EnqueueRequest) Entry {
 	c.save()
 	c.host.BumpSessionContentSeq(req.SessionID)
 	c.host.InvalidateAllWindows()
+	c.scheduleRetry()
 	return entry
 }
 
@@ -364,6 +376,9 @@ func (c *Controller) RemoveEntry(id string) bool {
 		c.save()
 		c.host.BumpSessionContentSeq(sessID)
 		c.host.InvalidateAllWindows()
+		if len(c.entries) == 0 {
+			c.cancelRetry()
+		}
 		return true
 	}
 	return false
@@ -443,6 +458,90 @@ func (c *Controller) DrainForAllConnected() {
 	}
 }
 
+// scheduleRetry arms a backoff retry for queued entries whose server still
+// has a control backend. A reconnect event drains immediately; this timer
+// covers a zombie socket that never produces one.
+func (c *Controller) scheduleRetry() {
+	if c == nil || c.host == nil {
+		return
+	}
+	c.retryMu.Lock()
+	defer c.retryMu.Unlock()
+	if c.retryTimer != nil {
+		return
+	}
+	if !c.hasQueuedOnlineEntry() {
+		c.retryAttempt = 0
+		return
+	}
+	c.retryAttempt++
+	delay := c.retryDelay()
+	gen := c.retryGeneration
+	c.retryTimer = time.AfterFunc(delay, func() { c.fireRetry(gen) })
+}
+
+func (c *Controller) retryDelay() time.Duration {
+	if c.TestRetryDelay > 0 {
+		return c.TestRetryDelay
+	}
+	delay := outboxRetryBaseDelay
+	for i := 1; i < c.retryAttempt && delay < outboxRetryMaxDelay; i++ {
+		delay *= 2
+	}
+	if delay > outboxRetryMaxDelay {
+		delay = outboxRetryMaxDelay
+	}
+	return delay
+}
+
+func (c *Controller) fireRetry(gen uint64) {
+	c.runOnMain(func() {
+		c.retryMu.Lock()
+		if c.retryGeneration != gen || c.retryTimer == nil {
+			c.retryMu.Unlock()
+			return
+		}
+		c.retryTimer = nil
+		c.retryMu.Unlock()
+		c.DrainForAllConnected()
+	})
+}
+
+func (c *Controller) cancelRetry() {
+	c.retryMu.Lock()
+	c.retryGeneration++
+	if c.retryTimer != nil {
+		c.retryTimer.Stop()
+		c.retryTimer = nil
+	}
+	c.retryAttempt = 0
+	c.retryMu.Unlock()
+}
+
+func (c *Controller) hasQueuedOnlineEntry() bool {
+	for _, e := range c.entries {
+		if e.State != StateQueued || !c.matchesActiveGateway(e) {
+			continue
+		}
+		if c.TestSendHook != nil || !c.IsServerOffline(e.ServerID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Controller) runOnMain(fn func()) {
+	if c.TestRunOnMain != nil {
+		c.TestRunOnMain(fn)
+		return
+	}
+	if c.host != nil && c.host.RuntimeReady() {
+		mygo.RunOnMain(fn)
+		return
+	}
+	fn()
+}
+
 // DrainForServer dispatches at most one queued entry per session in FIFO order.
 func (c *Controller) DrainForServer(sid string) {
 	if c == nil {
@@ -517,6 +616,7 @@ func (c *Controller) dispatchEntry(entry Entry) {
 			}
 			c.save()
 			c.host.InvalidateAllWindows()
+			c.scheduleRetry()
 		}
 		if c.host.RuntimeReady() {
 			mygo.RunOnMain(finish)

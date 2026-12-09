@@ -297,6 +297,22 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 			showBadge := leafW <= 0 || leafW >= 95
 			showName := !(w.NavA.PhoneWorkspace || (leafW > 0 && (leafW < 180 || (showHeaderActions && leafW < 280) || (isCreationPane && creationW > 0 && creationW < 460))))
 			if showBadge || showName {
+				// The project crumb keeps a readable minimum so a long
+				// session title truncates first instead of reducing the
+				// project to a single letter.
+				crumbNameMinW := float32(0)
+				if showName && !isCreationPane {
+					nameW, _ := c.MeasureText(0, ui.Span{Text: proj.Name, Size: m.FontSize})
+					crumbNameMinW = min(nameW+1, 84)
+				}
+				crumbMinW := float32(8)
+				if showBadge {
+					crumbMinW += 20
+					if crumbNameMinW > 0 {
+						crumbMinW += 5
+					}
+				}
+				crumbMinW += crumbNameMinW
 				crumbChildren := func() {
 					if showBadge {
 						badgeBg, badgeFg := kit.ProjectBadgeColors(t.Dark, p, proj.Name)
@@ -316,7 +332,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 							// whole and let the session title take the truncation.
 							name = tx.CreationSessionTitle()
 						}
-						ui.Text(c, name).FontSize(m.FontSize).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						ui.Text(c, name).FontSize(m.FontSize).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(crumbNameMinW)
 					}
 				}
 				if isCreationPane {
@@ -338,7 +354,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 					open := ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: "hdr-project-sheet-" + blk.ID}, func() bool { return false })
 					crumb := ui.ButtonBase(c.Key("hdr-proj-crumb-"+blk.ID)).
 						Height(kit.WorkspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(5).
-						AlignItems(ui.Center).Shrink(1).MinWidth(0).
+						AlignItems(ui.Center).Shrink(1).MinWidth(crumbMinW).
 						Role(ui.RolePopUpButton).
 						Label(tx.AgentHeaderProjectCrumb(kit.ProjectDisplayName(tx, proj))).
 						Tooltip(pathfmt.ShortenHome(proj.RootPath))

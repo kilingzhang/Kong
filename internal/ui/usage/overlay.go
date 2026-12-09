@@ -146,7 +146,7 @@ func (u *Controller) RenderPhoneTab(c *ui.Context, t *ui.Theme, p kit.Palette, m
 	if u.host.IsDesktopPlatform() {
 		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
 	}
-	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, kbOpen)
+	padBottom := kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)
 
 	u.syncUsageSegments()
 	tabRoot := ui.Column(c.Key("phone-usage-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
