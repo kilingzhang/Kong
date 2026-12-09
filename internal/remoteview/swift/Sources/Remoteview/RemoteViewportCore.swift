@@ -33,7 +33,17 @@ struct RemoteViewportState: Equatable, Sendable {
         max(4.0, actualSizeZoom(viewSize: viewSize, remoteSize: remoteSize, screenScale: screenScale) * 2.0)
     }
 
-    func imageRect(viewBounds: CGRect, remoteSize: CGSize, screenScale: CGFloat, isBottomUpY: Bool) -> CGRect {
+    /// - Parameter anchorZoomedSlackAtTop: In a portrait view, pins a zoomed
+    ///   frame that still has vertical slack to the top edge. The unused height
+    ///   then becomes one thumb-reachable trackpad band below the video instead
+    ///   of two wasted letterbox bands.
+    func imageRect(
+        viewBounds: CGRect,
+        remoteSize: CGSize,
+        screenScale: CGFloat,
+        isBottomUpY: Bool,
+        anchorZoomedSlackAtTop: Bool = false
+    ) -> CGRect {
         guard viewBounds.width > 0, viewBounds.height > 0, remoteSize.width > 0, remoteSize.height > 0 else {
             return viewBounds
         }
@@ -42,7 +52,7 @@ struct RemoteViewportState: Equatable, Sendable {
         let w = round(remoteSize.width * scale * bs) / bs
         let h = round(remoteSize.height * scale * bs) / bs
         let originX: CGFloat
-        let originY: CGFloat
+        var originY: CGFloat
         if zoom <= 1.001 {
             originX = round(((viewBounds.width - w) * 0.5) * bs) / bs
             originY = round(((viewBounds.height - h) * 0.5) * bs) / bs
@@ -52,6 +62,11 @@ struct RemoteViewportState: Equatable, Sendable {
             let rawY = viewBounds.midY - normalizedY * h
             originX = round(rawX * bs) / bs
             originY = round(rawY * bs) / bs
+            if anchorZoomedSlackAtTop, viewBounds.height > viewBounds.width, h < viewBounds.height - 0.5 {
+                originY = isBottomUpY
+                    ? round((viewBounds.height - h) * bs) / bs
+                    : 0
+            }
         }
         return CGRect(x: originX, y: originY, width: w, height: h)
     }

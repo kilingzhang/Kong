@@ -326,33 +326,60 @@ func (r *Controller) renderRDVirtualCursorAndHold(c *ui.Context, ch rdChromePale
 	}
 }
 
+// remoteDesktopPortraitTrackpadZoneRect reports the rounded thumb pad etched
+// into the empty lower letterbox in portrait trackpad mode. The native iOS
+// surface pins a zoomed frame with vertical slack to the top edge, so the
+// entire unused band stays below the video and remains thumb-reachable.
+func remoteDesktopPortraitTrackpadZoneRect(st *remoteDesktopState, bounds ui.Rect, topAnchoredZoom bool) (ui.Rect, bool) {
+	if st == nil || !st.cursorClip.trackpadMode || st.leaseID == "" ||
+		st.target.Kind != "display" || st.softKB.keyboardOpen {
+		return ui.Rect{}, false
+	}
+	if bounds.W <= 0 || bounds.H <= 0 || bounds.H <= bounds.W {
+		return ui.Rect{}, false
+	}
+	fw, fh := st.decoder.frameW, st.decoder.frameH
+	if fw <= 0 || fh <= 0 {
+		fw, fh = 1920, 1080
+	}
+	_, ly, _, lh := remoteDesktopLetterbox(bounds.W, bounds.H, fw, fh)
+	imageBottom := ly + lh
+	if st.zoom > 1.01 {
+		if !topAnchoredZoom {
+			return ui.Rect{}, false
+		}
+		imageBottom = lh * float32(st.zoom)
+	}
+	emptyBottom := bounds.H - imageBottom
+	if emptyBottom < 170 {
+		return ui.Rect{}, false
+	}
+	padTop := imageBottom + 14
+	padH := emptyBottom - 86
+	if padH < 96 {
+		return ui.Rect{}, false
+	}
+	return ui.Rect{X: 16, Y: padTop, W: bounds.W - 32, H: padH}, true
+}
+
 func renderRDPortraitTrackpadZone(c *ui.Context, tx locales.Messages, st *remoteDesktopState, bounds ui.Rect) {
+	topAnchoredZoom := st.surface != nil && st.usesNativeVideoSurface()
+	zone, ok := remoteDesktopPortraitTrackpadZoneRect(st, bounds, topAnchoredZoom)
+	if !ok {
+		return
+	}
 	// In mobile Portrait Trackpad mode, gently etch the empty lower letterbox
 	// region as a dedicated MacBook Trackpad zone so the user's thumb never
 	// blocks the remote Mac screen.
-	if st.cursorClip.trackpadMode && st.leaseID != "" && st.target.Kind == "display" && !st.softKB.keyboardOpen && st.zoom <= 1.01 {
-		fw, fh := st.decoder.frameW, st.decoder.frameH
-		if fw <= 0 || fh <= 0 {
-			fw, fh = 1920, 1080
-		}
-		_, ly, _, lh := remoteDesktopLetterbox(bounds.W, bounds.H, fw, fh)
-		emptyBottom := bounds.H - (ly + lh)
-		if bounds.H > bounds.W && emptyBottom >= 170 {
-			padTop := ly + lh + 14
-			padH := emptyBottom - 86
-			if padH >= 96 {
-				ui.Box(c.Key("rd-portrait-trackpad-zone")).Absolute().IgnoreInput(true).
-					Left(16).Right(16).Top(padTop).Height(padH).Radius(18).
-					Background(ui.RGBA(255, 255, 255, 0.025)).Border(0.5, ui.RGBA(255, 255, 255, 0.08)).
-					Center().Padding(12).Children(func() {
-					ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						kit.RDCursorIcon.StandardView(c, ui.RGBA(243, 245, 250, 0.24))
-						ui.Text(c, tx.RemoteDesktopTrackpadGuide()).FontSize(11).TextColor(ui.RGBA(243, 245, 250, 0.34)).TextAlign(ui.Center)
-					})
-				})
-			}
-		}
-	}
+	ui.Box(c.Key("rd-portrait-trackpad-zone")).Absolute().IgnoreInput(true).
+		Left(zone.X).Top(zone.Y).Size(zone.W, zone.H).Radius(18).
+		Background(ui.RGBA(255, 255, 255, 0.025)).Border(0.5, ui.RGBA(255, 255, 255, 0.08)).
+		Center().Padding(12).Children(func() {
+		ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			kit.RDCursorIcon.StandardView(c, ui.RGBA(243, 245, 250, 0.24))
+			ui.Text(c, tx.RemoteDesktopTrackpadGuide()).FontSize(11).TextColor(ui.RGBA(243, 245, 250, 0.34)).TextAlign(ui.Center)
+		})
+	})
 }
 
 func (r *Controller) renderRDVideoCanvasOverlays(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, showVirtualCursor, dropOver bool) {
