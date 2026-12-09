@@ -80,8 +80,16 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 				scrollGate = s.mobileSwipeScrollGateActive(c, kit.MobileSwipeListStateFor(c))
 				previews.initSwipeGate(scrollGate)
 			}
-			if s.h.UseTouchUI(c) && list.PullToRefresh(&s.shelves.SidebarRefresh) {
-				s.h.TriggerSidebarPullRefresh()
+			if s.h.UseTouchUI(c) {
+				// A refresh indicator pinned to the viewport would draw over
+				// rows the list scrolls under it. Release the hold once the
+				// list leaves the top; the fetch continues in the background.
+				if s.shelves.SidebarRefresh.Refreshing && s.shelves.SidebarListScroll.Y > 1 {
+					s.shelves.SidebarRefresh.Refreshing = false
+				}
+				if list.PullToRefresh(&s.shelves.SidebarRefresh) {
+					s.h.TriggerSidebarPullRefresh()
+				}
 			}
 			lastSidebarH := ui.Local(c.Root(), "sidebar-last-viewport-h", func() float32 { return 0 })
 			viewportH := list.LayoutBounds().H

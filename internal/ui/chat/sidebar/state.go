@@ -124,6 +124,7 @@ type ShelfState struct {
 	HoverCard                 SidebarHoverCardState
 	SidebarRefresh            ui.RefreshState
 	SidebarRefreshSeq         uint64
+	SidebarRefreshInFlight    bool
 	Drag                      SidebarDragState
 	Triage                    DesktopTriageState
 	virtTopsBuf               []float32
