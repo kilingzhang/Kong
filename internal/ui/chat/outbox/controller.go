@@ -25,16 +25,16 @@ const (
 
 // Controller manages durable offline message queueing, editing, retries, and ordered draining.
 type Controller struct {
-	host         Host
-	loaded       bool
-	loading      bool
+	host            Host
+	loaded          bool
+	loading         bool
 	dirtyDuringLoad bool
-	loadDone     chan struct{}
-	seq          uint64
-	entries      []Entry
-	inFlight     map[string]bool
-	ForceEnabled bool
-	TestSendHook func(entry Entry) error
+	loadDone        chan struct{}
+	seq             uint64
+	entries         []Entry
+	inFlight        map[string]bool
+	ForceEnabled    bool
+	TestSendHook    func(entry Entry) error
 
 	saveMu         sync.Mutex
 	saveWake       chan struct{}
@@ -101,6 +101,10 @@ func parseOutboxDiskEntries(raw []byte) []Entry {
 		if e.ServerID == "" {
 			sid, _ := splitServerEntityID(e.SessionID)
 			e.ServerID = sid
+		}
+		e.ClientMessageID = strings.TrimSpace(e.ClientMessageID)
+		if e.ClientMessageID == "" {
+			e.ClientMessageID = agentproto.NewClientMessageID()
 		}
 		clean = append(clean, e)
 	}
@@ -297,6 +301,7 @@ func (c *Controller) Enqueue(req EnqueueRequest) Entry {
 		ServerID:        normalizeServerID(sid),
 		BlockID:         req.BlockID,
 		Prompt:          req.Prompt,
+		ClientMessageID: strings.TrimSpace(req.ClientMessageID),
 		Engine:          strings.TrimSpace(req.Engine),
 		Model:           req.Model,
 		Effort:          req.Effort,

@@ -13,18 +13,19 @@ import (
 )
 
 type turnRuntimeState struct {
-	runtimeMu             sync.Mutex
-	activeTurnBySession   map[string]string
-	startingTurnBySession map[string]*pendingTurnStart
-	startTimeout          time.Duration
-	turnStartedAt         map[turnKey]time.Time
-	thoughtStartedAt      map[itemKey]time.Time
-	liveFileChanges       map[itemKey][]agentproto.FileChangeMeta
-	runningCompactions    map[turnKey][]string
-	stepTimingBySession   map[string]*stepTimingState
-	turnDiffBySession     map[string]string
-	warningsBySession     map[string][]string
-	dismissedWarnBySess   map[string]map[string]bool
+	runtimeMu               sync.Mutex
+	activeTurnBySession     map[string]string
+	startingTurnBySession   map[string]*pendingTurnStart
+	turnStartGates          map[string]chan struct{}
+	startTimeout            time.Duration
+	turnStartedAt           map[turnKey]time.Time
+	thoughtStartedAt        map[itemKey]time.Time
+	liveFileChanges         map[itemKey][]agentproto.FileChangeMeta
+	runningCompactions      map[turnKey][]string
+	stepTimingBySession     map[string]*stepTimingState
+	turnDiffBySession       map[string]string
+	warningsBySession       map[string][]string
+	dismissedWarnBySess     map[string]map[string]bool
 	modelRerouteBySession   map[string]string
 	experimentalCfg         agentproto.ExperimentalConfig
 	promptSuggestions       map[string]agentproto.PromptSuggestion
@@ -32,6 +33,8 @@ type turnRuntimeState struct {
 	inFlightSamples         map[string]*inFlightPromptSample
 	lastTurnPromptBySession map[string]lastTurnUserPrompt
 	abortedStartInterrupt   map[string]time.Time
+	clientTurnFlights       map[string]*clientTurnFlight
+	clientTurnRecords       map[string]clientTurnRecord
 	sampleSeq               atomic.Uint64
 	titleSamples            map[string]*inFlightTitleSample
 	titleAttempts           map[string]int

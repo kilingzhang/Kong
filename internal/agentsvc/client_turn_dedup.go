@@ -1,0 +1,350 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+	"time"
+
+	"kong/internal/agentproto"
+)
+
+const (
+	clientTurnReplayTTL = 24 * time.Hour
+	clientTurnRecordCap = 4096
+	clientMessageIDMax  = 128
+)
+
+type clientTurnFlight struct {
+	done chan struct{}
+	res  agentproto.EnqueueTurnResult
+	err  error
+}
+
+type clientTurnRecord struct {
+	TurnID  string
+	QueueID string
+	At      time.Time
+}
+
+func clientTurnKey(sessionID, clientMessageID string) string {
+	return strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(clientMessageID)
+}
+
+// normalizeClientMessageID bounds a client-controlled idempotency key. Long
+// keys are hashed so the replay map cannot grow without bound.
+func normalizeClientMessageID(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ""
+	}
+	if len(id) <= clientMessageIDMax {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// ExistingClientTurn returns the outcome already produced for a repeated
+// client_message_id. Interactive clients reuse the key when a weak network
+// forces them to retry a send whose acknowledgement was lost.
+func (s *Service) ExistingClientTurn(sessionID, clientMessageID string) (agentproto.EnqueueTurnResult, bool) {
+	if s == nil {
+		return agentproto.EnqueueTurnResult{}, false
+	}
+	sid := strings.TrimSpace(sessionID)
+	cid := normalizeClientMessageID(clientMessageID)
+	if sid == "" || cid == "" {
+		return agentproto.EnqueueTurnResult{}, false
+	}
+	key := clientTurnKey(sid, cid)
+	now := s.NowTime()
+
+	sess, _, found := s.store.FindSession(sid)
+	if !found {
+		return agentproto.EnqueueTurnResult{}, false
+	}
+	var queued *agentproto.QueuedTurn
+	var rec clientTurnRecord
+	for attempt := 0; attempt < 2; attempt++ {
+		var ok bool
+		rec, ok = s.clientTurnRecord(key, now)
+		if !ok {
+			return agentproto.EnqueueTurnResult{}, false
+		}
+		if rec.TurnID != "" {
+			break
+		}
+		if qt, ok := s.findQueuedTurn(sid, rec.QueueID); ok {
+			qtCopy := agentproto.CloneQueuedTurn(qt)
+			queued = &qtCopy
+			break
+		}
+		if attempt == 0 {
+			// The queue item may have started between reading the record and
+			// scanning the queue, which upgrades the record to a turn id.
+			continue
+		}
+		return agentproto.EnqueueTurnResult{}, false
+	}
+	return agentproto.EnqueueTurnResult{
+		Session:     sess,
+		Queued:      queued,
+		TurnID:      rec.TurnID,
+		QueuedTurns: s.QueuedTurns(sid),
+		Dispatched:  rec.TurnID != "",
+	}, true
+}
+
+func (s *Service) clientTurnRecord(key string, now time.Time) (clientTurnRecord, bool) {
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	rec, ok := s.turnRT.clientTurnRecords[key]
+	if ok && now.Sub(rec.At) > clientTurnReplayTTL {
+		delete(s.turnRT.clientTurnRecords, key)
+		return clientTurnRecord{}, false
+	}
+	return rec, ok
+}
+
+func (s *Service) findQueuedTurn(sessionID, queueID string) (agentproto.QueuedTurn, bool) {
+	qid := strings.TrimSpace(queueID)
+	if qid == "" {
+		return agentproto.QueuedTurn{}, false
+	}
+	s.queue.queueMu.Lock()
+	defer s.queue.queueMu.Unlock()
+	for _, qt := range s.queue.queuedBySession[sessionID] {
+		if qt.ID == qid {
+			return qt, true
+		}
+	}
+	return agentproto.QueuedTurn{}, false
+}
+
+// StartTurnWithClientMessageID starts an interactive turn request from a
+// client. A repeated client_message_id returns the earlier outcome. When the
+// session is already busy, the message joins the queue instead of surfacing a
+// provider "active turn" error.
+//
+// prompt must already be translated for opts.SkipTranslation; the queue
+// fallback therefore records SkipTranslation to avoid translating it twice.
+func (s *Service) StartTurnWithClientMessageID(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.EnqueueTurnResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sid := strings.TrimSpace(sessionID)
+	cid := normalizeClientMessageID(opts.ClientMessageID)
+	if cid == "" {
+		// Older clients do not send a key. They still get the busy-to-queue
+		// behavior so a weak-network retry can never tear down a live turn.
+		return s.startOrQueueClientTurn(ctx, sid, prompt, opts)
+	}
+	opts.ClientMessageID = cid
+
+	key := clientTurnKey(sid, cid)
+	return s.runClientTurnOnce(ctx, sid, cid, key, func() (agentproto.EnqueueTurnResult, error) {
+		return s.startOrQueueClientTurn(ctx, sid, prompt, opts)
+	})
+}
+
+// EnqueueTurnWithClientMessageID appends a follow-up turn and replays the
+// earlier outcome when the client retries the same key.
+func (s *Service) EnqueueTurnWithClientMessageID(ctx context.Context, opts agentproto.StartTurnOptions) (agentproto.EnqueueTurnResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sid := strings.TrimSpace(opts.SessionID)
+	cid := normalizeClientMessageID(opts.ClientMessageID)
+	if cid == "" {
+		return s.EnqueueTurn(ctx, opts)
+	}
+	opts.ClientMessageID = cid
+	key := clientTurnKey(sid, cid)
+	return s.runClientTurnOnce(ctx, sid, cid, key, func() (agentproto.EnqueueTurnResult, error) {
+		return s.EnqueueTurn(ctx, opts)
+	})
+}
+
+func (s *Service) runClientTurnOnce(ctx context.Context, sessionID, clientMessageID, key string, run func() (agentproto.EnqueueTurnResult, error)) (agentproto.EnqueueTurnResult, error) {
+	if res, ok := s.ExistingClientTurn(sessionID, clientMessageID); ok {
+		return res, nil
+	}
+
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.clientTurnFlights == nil {
+		s.turnRT.clientTurnFlights = make(map[string]*clientTurnFlight)
+	}
+	if flight := s.turnRT.clientTurnFlights[key]; flight != nil {
+		s.turnRT.runtimeMu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.res, flight.err
+		case <-ctx.Done():
+			return agentproto.EnqueueTurnResult{}, ctx.Err()
+		}
+	}
+	flight := &clientTurnFlight{done: make(chan struct{})}
+	s.turnRT.clientTurnFlights[key] = flight
+	s.turnRT.runtimeMu.Unlock()
+
+	res, err := run()
+	if err == nil && (res.TurnID != "" || res.Queued != nil) {
+		s.storeClientTurnResult(key, res)
+	}
+
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.clientTurnFlights[key] == flight {
+		delete(s.turnRT.clientTurnFlights, key)
+	}
+	flight.res, flight.err = res, err
+	s.turnRT.runtimeMu.Unlock()
+	close(flight.done)
+	return res, err
+}
+
+func (s *Service) startOrQueueClientTurn(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.EnqueueTurnResult, error) {
+	release, err := s.acquireTurnStartGate(ctx, sessionID)
+	if err != nil {
+		return agentproto.EnqueueTurnResult{}, err
+	}
+	defer release()
+
+	if res, ok := s.ExistingClientTurn(sessionID, opts.ClientMessageID); ok {
+		return res, nil
+	}
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok {
+		return agentproto.EnqueueTurnResult{}, ErrSessionNotFound
+	}
+	if s.isSessionBusyForQueue(sessionID, sess) {
+		return s.enqueueClientTurn(ctx, sessionID, prompt, opts)
+	}
+
+	startedSess, turnID, startErr := s.StartTurnWithOptions(ctx, sessionID, prompt, opts)
+	if startErr == nil {
+		return startTurnResult(startedSess, turnID), nil
+	}
+	if IsTurnInProgressError(startErr) {
+		return s.enqueueClientTurn(ctx, sessionID, prompt, opts)
+	}
+	// A request that lost its reply may still have started the turn.
+	if res, ok := s.ExistingClientTurn(sessionID, opts.ClientMessageID); ok {
+		return res, nil
+	}
+	return agentproto.EnqueueTurnResult{}, startErr
+}
+
+func (s *Service) enqueueClientTurn(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.EnqueueTurnResult, error) {
+	qopts := opts.ToStartTurnOptions(sessionID, prompt)
+	qopts.SkipTranslation = true
+	return s.EnqueueTurn(ctx, qopts)
+}
+
+func startTurnResult(sess agentproto.Session, turnID string) agentproto.EnqueueTurnResult {
+	turnID = strings.TrimSpace(turnID)
+	return agentproto.EnqueueTurnResult{
+		Session:    sess,
+		Dispatched: turnID != "",
+		TurnID:     turnID,
+	}
+}
+
+// acquireTurnStartGate serializes RPC-driven starts for one session so a
+// second request cannot race the first into the provider's active-turn check.
+func (s *Service) acquireTurnStartGate(ctx context.Context, sessionID string) (func(), error) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return func() {}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.turnStartGates == nil {
+		s.turnRT.turnStartGates = make(map[string]chan struct{})
+	}
+	gate := s.turnRT.turnStartGates[sid]
+	if gate == nil {
+		gate = make(chan struct{}, 1)
+		s.turnRT.turnStartGates[sid] = gate
+	}
+	s.turnRT.runtimeMu.Unlock()
+
+	select {
+	case gate <- struct{}{}:
+		return func() { <-gate }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *Service) storeClientTurnResult(key string, res agentproto.EnqueueTurnResult) {
+	rec := clientTurnRecord{TurnID: strings.TrimSpace(res.TurnID), At: s.NowTime()}
+	if rec.TurnID == "" {
+		if res.Queued == nil || strings.TrimSpace(res.Queued.ID) == "" {
+			return
+		}
+		rec.QueueID = strings.TrimSpace(res.Queued.ID)
+	}
+	s.turnRT.runtimeMu.Lock()
+	if existing, ok := s.turnRT.clientTurnRecords[key]; ok && existing.TurnID != "" && rec.TurnID == "" {
+		rec = existing
+	}
+	s.rememberClientTurnLocked(key, rec)
+	s.turnRT.runtimeMu.Unlock()
+}
+
+// rememberClientTurnStartLocked records that clientMessageID started turnID.
+// Callers must hold turnRT.runtimeMu.
+func (s *Service) rememberClientTurnStartLocked(sessionID, clientMessageID, turnID string) {
+	cid := normalizeClientMessageID(clientMessageID)
+	tid := strings.TrimSpace(turnID)
+	if cid == "" || tid == "" {
+		return
+	}
+	s.rememberClientTurnLocked(clientTurnKey(sessionID, cid), clientTurnRecord{TurnID: tid, At: s.NowTime()})
+}
+
+// rememberClientTurnLocked stores one replay record and bounds the map size.
+// Callers must hold turnRT.runtimeMu.
+func (s *Service) rememberClientTurnLocked(key string, rec clientTurnRecord) {
+	if s.turnRT.clientTurnRecords == nil {
+		s.turnRT.clientTurnRecords = make(map[string]clientTurnRecord)
+	}
+	if rec.At.IsZero() {
+		rec.At = s.NowTime()
+	}
+	s.turnRT.clientTurnRecords[key] = rec
+	if len(s.turnRT.clientTurnRecords) <= clientTurnRecordCap {
+		return
+	}
+	for k, r := range s.turnRT.clientTurnRecords {
+		if rec.At.Sub(r.At) > clientTurnReplayTTL {
+			delete(s.turnRT.clientTurnRecords, k)
+		}
+	}
+	for k := range s.turnRT.clientTurnRecords {
+		if len(s.turnRT.clientTurnRecords) <= clientTurnRecordCap {
+			break
+		}
+		delete(s.turnRT.clientTurnRecords, k)
+	}
+}
+
+// setPendingTurnClientMessage attaches the idempotency key to the in-flight
+// start so a later finishTurnStart can record which turn it produced.
+func (s *Service) setPendingTurnClientMessage(sessionID string, p *pendingTurnStart, clientMessageID string) {
+	cid := normalizeClientMessageID(clientMessageID)
+	if s == nil || p == nil || cid == "" {
+		return
+	}
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.startingTurnBySession[sessionID] == p {
+		p.clientMessageID = cid
+	}
+	s.turnRT.runtimeMu.Unlock()
+}

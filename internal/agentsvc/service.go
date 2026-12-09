@@ -121,6 +121,9 @@ type pendingTurnStart struct {
 	startSent          bool
 	completedTurnIDs   map[string]bool
 	diagnosisID        string
+	clientMessageID    string
+	priorActiveTurnID  string
+	priorTurnStartedAt *int64
 }
 
 // Service manages Codex projects, sessions, lazy shared app-server lifecycle,
@@ -248,6 +251,7 @@ func New(opts Options) (*Service, error) {
 		turnRT: turnRuntimeState{
 			activeTurnBySession:   make(map[string]string),
 			startingTurnBySession: make(map[string]*pendingTurnStart),
+			turnStartGates:        make(map[string]chan struct{}),
 			turnStartedAt:         make(map[turnKey]time.Time),
 			thoughtStartedAt:      make(map[itemKey]time.Time),
 			liveFileChanges:       make(map[itemKey][]agentproto.FileChangeMeta),
@@ -756,8 +760,8 @@ func buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken string, sh
 				"tool_timeout_sec": 3900,
 				"disabled_tools":   directTools,
 				"http_headers": map[string]string{
-					"Authorization":                "Bearer " + tok,
-					"X-Kong-Exclude-Direct-Tools":  "1",
+					"Authorization":               "Bearer " + tok,
+					"X-Kong-Exclude-Direct-Tools": "1",
 				},
 			},
 			"kong-ctrlmcp-direct": map[string]any{

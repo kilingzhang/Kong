@@ -12,6 +12,7 @@ import (
 type StartTurnRequest struct {
 	SessionID       string                       `json:"session_id"`
 	Prompt          string                       `json:"prompt"`
+	ClientMessageID string                       `json:"client_message_id,omitempty"`
 	Engine          string                       `json:"engine,omitempty"`
 	Model           string                       `json:"model,omitempty"`
 	ReasoningEffort string                       `json:"reasoning_effort,omitempty"`
@@ -32,8 +33,11 @@ type StartTurnRequest struct {
 
 // StartTurnResult reports the updated session and assigned turn ID returned by the backend.
 type StartTurnResult struct {
-	Session agentproto.Session `json:"session"`
-	TurnID  string             `json:"turn_id"`
+	Session     agentproto.Session      `json:"session"`
+	TurnID      string                  `json:"turn_id"`
+	Queued      *agentproto.QueuedTurn  `json:"queued,omitempty"`
+	QueuedTurns []agentproto.QueuedTurn `json:"queued_turns,omitempty"`
+	Dispatched  bool                    `json:"dispatched,omitempty"`
 }
 
 // AttachRequest configures an attach/hydrate RPC against a conversation session.

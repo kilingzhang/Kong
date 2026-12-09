@@ -33,6 +33,8 @@ type SubmittedTurnOutcome struct {
 	cleanMentions []agentproto.MentionInput
 	outSession    agentproto.Session
 	OutTurnID     string
+	Queued        *agentproto.QueuedTurn
+	QueuedTurns   []agentproto.QueuedTurn
 	Err           error
 }
 
@@ -51,6 +53,9 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 		}
 		return
 	}
+	if strings.TrimSpace(req.ClientMessageID) == "" {
+		req.ClientMessageID = agentproto.NewClientMessageID()
+	}
 	sv := a.State.EnsureSessionView(sessionID)
 	if sess, ok := a.AgentFindSession(sessionID); ok && sess.HasActiveWork() {
 		if req.OnStart != nil {
@@ -61,7 +66,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 			BlockID: blockID, SessionID: sessionID, Prompt: prompt, Engine: engine,
 			Model: req.Model, Effort: req.Effort, sandboxMode: req.SandboxMode, ServiceTier: req.ServiceTier,
 			Attachments: atts, Media: cleanMedia, Skills: cleanSkills, Mentions: cleanMentions,
-			skipTranslation: req.SkipTranslation,
+			clientMessageID: req.ClientMessageID, skipTranslation: req.SkipTranslation,
 		})
 		return
 	}
@@ -128,6 +133,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 			startReq := agentchat.StartTurnRequest{
 				SessionID:       req.SessionID,
 				Prompt:          providerPrompt,
+				ClientMessageID: req.ClientMessageID,
 				Engine:          req.Engine,
 				Model:           req.Model,
 				ReasoningEffort: req.Effort,
@@ -152,6 +158,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 			Req: req, Sid: sid, Sv: sv, optID: optID, Gen: gen,
 			atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
 			outSession: out.Session, OutTurnID: out.TurnID, Err: err,
+			Queued: out.Queued, QueuedTurns: out.QueuedTurns,
 		}
 		a.AgentRunMain(func() {
 			a.FinishSubmittedTurnOnMain(outcome)
@@ -193,7 +200,7 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 			sv.Status = "idle"
 			a.SetAgentSessionStatus(sessionID, "idle", "")
 			a.Host.Outbox().Enqueue(outboxui.EnqueueRequest{
-				SessionID: sessionID, BlockID: blockID, Prompt: prompt, Engine: req.Engine,
+				SessionID: sessionID, BlockID: blockID, Prompt: prompt, ClientMessageID: req.ClientMessageID, Engine: req.Engine,
 				Model: req.Model, Effort: req.Effort, SandboxMode: req.SandboxMode, ServiceTier: req.ServiceTier,
 				Attachments: o.atts, Media: o.cleanMedia, Skills: o.cleanSkills, Mentions: o.cleanMentions,
 				SkipTranslation: req.SkipTranslation,
@@ -218,6 +225,25 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 		sv.Status = "error"
 		sv.ContentSeq++
 		a.SetAgentSessionStatus(sessionID, "error", sv.TurnError)
+	} else if o.Queued != nil || (o.OutTurnID == "" && len(o.QueuedTurns) > 0) {
+		removeUnacceptedOptimisticAgentItem(sv, o.optID)
+		queued := o.QueuedTurns
+		if len(queued) == 0 && o.Queued != nil {
+			queued = []agentproto.QueuedTurn{*o.Queued}
+		}
+		sv.Sched.QueuedTurns = agentchat.MergeServerQueuedTurns(sv.Sched.QueuedTurns, queued)
+		sv.Status = "running"
+		sv.ContentSeq++
+		a.SetAgentSessionStatus(sessionID, "running", "")
+		if o.outSession.ID != "" {
+			a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
+				s.UserSelection = o.outSession.UserSelection
+				s.ProviderThreads = o.outSession.ProviderThreads
+				s.ActiveThreadRef = o.outSession.ActiveThreadRef
+				return true
+			})
+			a.reconcilePaneSelectionAfterSessionUpdate(blockID, o.outSession)
+		}
 	} else if o.OutTurnID != "" {
 		if !sv.isTurnSettled(o.OutTurnID) {
 			sv.ActiveTurnID = o.OutTurnID
@@ -544,6 +570,9 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 	if sessionID == "" || (trimmed == "" && len(cleanMedia) == 0 && len(atts) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0) {
 		return
 	}
+	if strings.TrimSpace(req.clientMessageID) == "" {
+		req.clientMessageID = agentproto.NewClientMessageID()
+	}
 	sv := a.State.EnsureSessionView(sessionID)
 
 	var steerEngine string
@@ -620,6 +649,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 	opts := agentproto.StartTurnOptions{
 		SessionID:       sessionID,
 		Prompt:          providerPrompt,
+		ClientMessageID: req.clientMessageID,
 		Engine:          steerEngine,
 		Model:           model,
 		ReasoningEffort: effort,

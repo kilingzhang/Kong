@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"kong/internal/agentproto"
 )
 
 func (s *Service) beginTurnStart(sessionID string, diagnosisIDs ...string) *pendingTurnStart {
@@ -21,6 +23,13 @@ func (s *Service) beginTurnStart(sessionID string, diagnosisIDs ...string) *pend
 		return nil
 	}
 	delete(s.turnRT.abortedStartInterrupt, sessionID)
+	p.priorActiveTurnID = s.turnRT.activeTurnBySession[sessionID]
+	if p.priorActiveTurnID != "" {
+		if startedAt, ok := s.turnRT.turnStartedAt[turnKey{sessionID: sessionID, turnID: p.priorActiveTurnID}]; ok {
+			ms := startedAt.UnixMilli()
+			p.priorTurnStartedAt = &ms
+		}
+	}
 	s.turnRT.startingTurnBySession[sessionID] = p
 	s.beginTurnStepTimerLocked(sessionID, time.Now())
 	cancelJob := s.invalidatePromptSuggestionLocked(sessionID, true)
@@ -59,6 +68,46 @@ func (s *Service) consumeAbortedStartInterrupt(sessionID string) bool {
 
 func (s *Service) abortTurnStart(sessionID string, p *pendingTurnStart) {
 	s.abortTurnStartWithErr(sessionID, p, nil)
+}
+
+// abandonTurnStart drops a start the provider rejected because another turn
+// is already active. Unlike abortTurnStartWithErr, it never deletes the live
+// turn or records an error: the rejected request lost a race with a turn that
+// is still running.
+func (s *Service) abandonTurnStart(sessionID string, p *pendingTurnStart) {
+	if s == nil || p == nil {
+		return
+	}
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.startingTurnBySession[sessionID] == p {
+		delete(s.turnRT.startingTurnBySession, sessionID)
+	}
+	if p.priorActiveTurnID != "" && s.turnRT.activeTurnBySession[sessionID] == "" {
+		s.turnRT.activeTurnBySession[sessionID] = p.priorActiveTurnID
+		if p.priorTurnStartedAt != nil {
+			s.turnRT.turnStartedAt[turnKey{sessionID: sessionID, turnID: p.priorActiveTurnID}] = time.UnixMilli(*p.priorTurnStartedAt)
+		}
+	}
+	startedAt := p.priorTurnStartedAt
+	if startedAt == nil {
+		if turnID := s.turnRT.activeTurnBySession[sessionID]; turnID != "" {
+			if at, ok := s.turnRT.turnStartedAt[turnKey{sessionID: sessionID, turnID: turnID}]; ok {
+				ms := at.UnixMilli()
+				startedAt = &ms
+			}
+		}
+	}
+	s.turnRT.runtimeMu.Unlock()
+
+	_, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+		st.Status = "running"
+		st.TurnStartPending = false
+		st.TurnStartedAt = startedAt
+		st.ClearErrorState()
+	})
+	if err == nil {
+		s.notifyIndexChanged(s.withPendingCounts(snap))
+	}
 }
 
 func (s *Service) abortTurnStartWithErr(sessionID string, p *pendingTurnStart, startErr error) {
@@ -106,6 +155,9 @@ func (s *Service) finishTurnStart(sessionID string, p *pendingTurnStart, turnID 
 			s.turnRT.turnStartedAt[k] = time.Now()
 		}
 		s.ensureTurnStepTimerLocked(sessionID, time.Now())
+		if p != nil {
+			s.rememberClientTurnStartLocked(sessionID, p.clientMessageID, turnID)
+		}
 	}
 	idle := len(s.turnRT.activeTurnBySession) == 0 && len(s.turnRT.startingTurnBySession) == 0
 	interrupt := p != nil && p.interruptRequested && turnID != ""
@@ -147,6 +199,9 @@ func (s *Service) onNotificationTurnStarted(sessionID, turnID string) bool {
 			s.turnRT.turnStartedAt[k] = time.Now()
 		}
 		s.ensureTurnStepTimerLocked(sessionID, time.Now())
+		if p != nil {
+			s.rememberClientTurnStartLocked(sessionID, p.clientMessageID, turnID)
+		}
 	}
 	cancelJob := s.invalidatePromptSuggestionLocked(sessionID, true)
 	interrupt := false

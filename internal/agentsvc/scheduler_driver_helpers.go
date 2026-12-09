@@ -320,11 +320,16 @@ func (s *Service) persistAndDispatchDriverTurn(
 	if pending == nil {
 		return agentproto.Session{}, "", agentproto.ErrResourcePaused
 	}
+	s.setPendingTurnClientMessage(sessionID, pending, opts.ClientMessageID)
 	turnReq.OnTurnStartSent = func() bool {
 		return s.markTurnStartSent(sessionID, pending)
 	}
 	turnID, startErr := s.startProviderTurnBounded(ctx, sessionID, managed.ps, turnReq)
 	if startErr != nil {
+		if IsTurnInProgressError(startErr) {
+			s.abandonTurnStart(sessionID, pending)
+			return agentproto.Session{}, "", startErr
+		}
 		if errors.Is(startErr, ErrTurnStartAbortedBeforeSend) {
 			s.abortTurnStartWithErr(sessionID, pending, startErr)
 			s.releaseTurnSlot(sessionID)
@@ -397,6 +402,7 @@ func buildProviderTurnRequest(
 	}
 	return ProviderTurnRequest{
 		SessionID:            sess.ID,
+		ClientMessageID:      opts.ClientMessageID,
 		Prompt:               prep.reqPrompt,
 		RawPrompt:            prompt,
 		TitleSeed:            firstNonEmptyString(opts.TitleSeed, opts.FallbackTitleSeed),

@@ -130,6 +130,7 @@ func (s *session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	appendCtx := append(slices.Clone(req.AppendContext), req.UserTurnContext...)
 	turnOpts := agentproto.TurnOptions{
+		ClientMessageID:      req.ClientMessageID,
 		Engine:               agentproto.EngineAntigravity,
 		Model:                effModel,
 		ReasoningEffort:      effEffort,

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"kong/internal/agentproto"
+	"strings"
 
 	"kong/internal/resourcediag"
 )
@@ -41,6 +42,33 @@ var ErrSteerNeedsOwnTurn = errors.New("Skills can't join a running turn; this me
 
 // ErrTurnStartAbortedBeforeSend indicates a turn start was interrupted before dispatch on the wire.
 var ErrTurnStartAbortedBeforeSend = errors.New("turn start interrupted before dispatch")
+
+// ErrTurnInProgress reports that the provider still owns an active turn for the session.
+var ErrTurnInProgress = errors.New("session already has an active turn")
+
+// IsTurnInProgressError reports whether err means a turn is already running.
+// Providers phrase this differently, and the host must treat every phrasing as
+// the same retryable state instead of as a failed turn.
+func IsTurnInProgressError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrTurnInProgress) {
+		return true
+	}
+	msg := strings.ToLower(strings.TrimSpace(err.Error()))
+	for _, needle := range []string{
+		"already has an active turn",
+		"turn is already in progress",
+		"session turn already active",
+		"turn already in progress",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
 
 // ErrDriverClosed indicates a ProviderDriver has already been closed and cannot open or drive sessions.
 var ErrDriverClosed = errors.New("provider driver is closed")

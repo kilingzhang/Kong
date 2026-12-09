@@ -17,6 +17,7 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 		var in struct {
 			SessionID       string                       `json:"session_id"`
 			Prompt          string                       `json:"prompt"`
+			ClientMessageID string                       `json:"client_message_id"`
 			Engine          string                       `json:"engine"`
 			Model           string                       `json:"model"`
 			ReasoningEffort string                       `json:"reasoning_effort"`
@@ -41,6 +42,7 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}
 		turnOpts := agentproto.TurnOptions{
+			ClientMessageID: in.ClientMessageID,
 			Engine:          in.Engine,
 			Model:           in.Model,
 			ReasoningEffort: in.ReasoningEffort,
@@ -72,14 +74,11 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 				turnOpts.TitleSeed = in.Prompt
 			}
 		}
-		sess, turnID, err := s.agent.StartTurnWithOptions(ctx, in.SessionID, effectivePrompt, turnOpts)
+		res, err := s.agent.StartTurnWithClientMessageID(ctx, in.SessionID, effectivePrompt, turnOpts)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
-		return marshalResp(map[string]any{
-			"session": sess,
-			"turn_id": turnID,
-		})
+		return marshalResp(res)
 
 	case "agent.turn.enqueue":
 		var in agentproto.StartTurnOptions
@@ -89,7 +88,7 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}
-		res, err := s.agent.EnqueueTurn(ctx, in)
+		res, err := s.agent.EnqueueTurnWithClientMessageID(ctx, in)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

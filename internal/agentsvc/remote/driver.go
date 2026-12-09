@@ -459,16 +459,17 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		TurnID string `json:"turn_id"`
 	}
 	err := s.client.Call(ctx, "agent.turn.start", map[string]any{
-		"session_id":       remoteID,
-		"prompt":           buildRemotePrompt(req),
-		"model":            effModel,
-		"reasoning_effort": effEffort,
-		"runtime_mode":     effMode,
-		"service_tier":     effTier,
-		"attachments":      req.Attachments,
-		"media":            req.Media,
-		"skills":           req.Skills,
-		"mentions":         req.Mentions,
+		"session_id":        remoteID,
+		"prompt":            buildRemotePrompt(req),
+		"client_message_id": req.ClientMessageID,
+		"model":             effModel,
+		"reasoning_effort":  effEffort,
+		"runtime_mode":      effMode,
+		"service_tier":      effTier,
+		"attachments":       req.Attachments,
+		"media":             req.Media,
+		"skills":            req.Skills,
+		"mentions":          req.Mentions,
 	}, &resp)
 	if err != nil {
 		return "", fmt.Errorf("remote agent.turn.start (%s): %w", s.serverID, err)

@@ -604,6 +604,7 @@ type MentionInput struct {
 type StartTurnOptions struct {
 	SessionID       string         `json:"session_id"`
 	Prompt          string         `json:"prompt"`
+	ClientMessageID string         `json:"client_message_id,omitempty"`
 	Engine          string         `json:"engine,omitempty"`
 	Model           string         `json:"model,omitempty"`
 	ReasoningEffort string         `json:"reasoning_effort,omitempty"`

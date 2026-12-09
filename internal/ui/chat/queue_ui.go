@@ -1,13 +1,13 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
-	"kong/internal/client/gateway"
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
+	"kong/internal/ui/kit"
 	"math"
 	"slices"
 	"strings"
@@ -195,6 +195,9 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 	if sessionID == "" || (trimmed == "" && len(cleanMedia) == 0 && len(atts) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0) {
 		return
 	}
+	if strings.TrimSpace(req.clientMessageID) == "" {
+		req.clientMessageID = agentproto.NewClientMessageID()
+	}
 	sv := a.State.EnsureSessionView(sessionID)
 	sv.PromptSuggestion = nil
 
@@ -204,6 +207,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 		ID:              optQueueID,
 		CreatedAtMs:     time.Now().UnixMilli(),
 		Prompt:          prompt,
+		ClientMessageID: req.clientMessageID,
 		Engine:          engine,
 		Model:           model,
 		ReasoningEffort: effort,
@@ -243,6 +247,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 	opts := agentproto.StartTurnOptions{
 		SessionID:       sessionID,
 		Prompt:          a.CanonicalizeSessionReferences(prompt),
+		ClientMessageID: req.clientMessageID,
 		Engine:          engine,
 		Model:           model,
 		ReasoningEffort: effort,

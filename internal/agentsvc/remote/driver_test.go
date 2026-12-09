@@ -192,11 +192,24 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 		t.Fatalf("SwitchModelInSession: %v", err)
 	}
 	turnID, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
-		SessionID: "local-sess-1",
-		Prompt:    "Run remote GPU benchmarks",
+		SessionID:       "local-sess-1",
+		ClientMessageID: "cmid-remote-turn",
+		Prompt:          "Run remote GPU benchmarks",
 	})
 	if err != nil || turnID != "rturn-1" {
 		t.Fatalf("StartTurn = (%q, %v), want (rturn-1, nil)", turnID, err)
+	}
+	fakeClient.mu.Lock()
+	var remoteClientMessageID any
+	for _, call := range fakeClient.calls {
+		if call.Method == "agent.turn.start" {
+			remoteClientMessageID = call.Params["client_message_id"]
+			break
+		}
+	}
+	fakeClient.mu.Unlock()
+	if remoteClientMessageID != "cmid-remote-turn" {
+		t.Fatalf("remote client_message_id = %v, want cmid-remote-turn", remoteClientMessageID)
 	}
 
 	// Stream structured timeline events, unified diff, file changes, token usage, and an interactive question!

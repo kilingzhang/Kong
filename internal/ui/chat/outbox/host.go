@@ -18,6 +18,7 @@ type Entry struct {
 	ServerID        string                    `json:"serverId"`
 	BlockID         string                    `json:"blockId,omitempty"`
 	Prompt          string                    `json:"prompt"`
+	ClientMessageID string                    `json:"clientMessageId,omitempty"`
 	Engine          string                    `json:"engine,omitempty"`
 	Model           string                    `json:"model,omitempty"`
 	Effort          string                    `json:"effort,omitempty"`
@@ -39,6 +40,7 @@ type EnqueueRequest struct {
 	SessionID       string
 	BlockID         string
 	Prompt          string
+	ClientMessageID string
 	Engine          string
 	Model           string
 	Effort          string

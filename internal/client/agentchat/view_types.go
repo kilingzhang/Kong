@@ -173,6 +173,7 @@ type TurnSubmitRequest struct {
 	ProjectID       string
 	BlockID         string
 	Prompt          string
+	ClientMessageID string
 	Engine          string
 	Model           string
 	Effort          string
