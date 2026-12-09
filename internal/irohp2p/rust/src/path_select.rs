@@ -25,7 +25,11 @@
 //! one, and seen for 5 s (see `SETTLED_AFTER`), takes its place in the same
 //! wait. A move does not restart the wait for a better road either: when the
 //! path just moved to turns out worse than a third one within 5 s, the link
-//! moves on without another hold, but never straight back. Direct, tailnet
+//! moves on without another hold, but never straight back. Each move doubles
+//! the hold before the next, up to `MAX_HOLD`, and the hold returns to
+//! `SWITCH_HOLD` after `HOLD_RESET_AFTER` without a move: each move restarts
+//! the congestion controller on the new road, so two roads that keep trading
+//! places cost more in moves than the better of them gains. Direct, tailnet
 //! and relay paths compete on cost, so a relay carries the traffic whenever
 //! it is clearly the better road, for example beside a direct line that loses
 //! packets.
@@ -63,8 +67,15 @@ use crate::tailnet::TAILNET_TRANSPORT_ID;
 
 /// Loss and RTT are measured over this window.
 pub(crate) const WINDOW: Duration = Duration::from_secs(10);
-/// A cheaper path must stay cheaper this long before the link moves to it.
+/// A cheaper path must stay cheaper this long before the link moves to it,
+/// on a link that has not moved for `HOLD_RESET_AFTER`.
 pub(crate) const SWITCH_HOLD: Duration = Duration::from_secs(10);
+/// Each move doubles the hold before the next, up to this: 10 s, then 20,
+/// 40, 80 and 160 while moves keep coming. On 2026-12-09 one pair moved 75
+/// times in 6 hours between roads within a third of each other's cost.
+pub(crate) const MAX_HOLD: Duration = Duration::from_secs(160);
+/// The hold returns to `SWITCH_HOLD` after this long without a move.
+pub(crate) const HOLD_RESET_AFTER: Duration = Duration::from_secs(600);
 /// A path must be at least this much cheaper (fraction of the current cost).
 pub(crate) const SWITCH_MARGIN: f64 = 0.8;
 /// A waiting path that stops being cheap enough for up to this long keeps
@@ -341,8 +352,9 @@ struct LastMove {
     at: Instant,
     left: FourTuple,
     to: FourTuple,
-    /// When the wait that ended in this move began.
+    /// When the wait that ended in this move began, and the hold it had.
     waited_since: Instant,
+    held: Duration,
 }
 
 /// Why the link moved to another path.
@@ -390,12 +402,35 @@ struct LinkState {
     last_move: Option<LastMove>,
     /// The last move of any kind.
     record: Option<MoveRecord>,
+    /// The hold the last move left for the next one, and when it was made.
+    /// The first path of a link is no move.
+    next_hold: Duration,
+    moved_at: Option<Instant>,
+}
+
+impl LinkState {
+    /// The hold a wait that starts now has.
+    fn hold(&self, now: Instant) -> Duration {
+        match self.moved_at {
+            Some(at) if now.duration_since(at) < HOLD_RESET_AFTER => self.next_hold.max(SWITCH_HOLD),
+            _ => SWITCH_HOLD,
+        }
+    }
+
+    /// Notes a move: the next one waits twice as long, up to `MAX_HOLD`. A
+    /// move that was not held, off a dead path, counts as well.
+    fn moved(&mut self, now: Instant) {
+        self.next_hold = (self.hold(now) * 2).min(MAX_HOLD);
+        self.moved_at = Some(now);
+    }
 }
 
 #[derive(Debug)]
 struct Pending {
     candidate: FourTuple,
     since: Instant,
+    /// How long the candidate must stay cheaper (see `LinkState::hold`).
+    hold: Duration,
     /// The last time the candidate was cheap enough.
     last_ok: Instant,
 }
@@ -609,6 +644,7 @@ impl KongPathSelector {
                     taken: (best_path.clone(), best_m),
                     hold: Duration::ZERO,
                 });
+                link_state.moved(now);
                 st.pending.remove(cur);
                 return Some(best_path);
             }
@@ -640,21 +676,22 @@ impl KongPathSelector {
             match waiting.as_ref().map(|m| m.cost() <= threshold) {
                 Some(true) => {
                     p.last_ok = now;
-                    if now.duration_since(p.since) >= SWITCH_HOLD {
-                        let (next, waited_since) = (p.candidate.clone(), p.since);
+                    if now.duration_since(p.since) >= p.hold {
+                        let (next, waited_since, held) = (p.candidate.clone(), p.since, p.hold);
                         st.pending.remove(cur);
                         if let Some(h) = st.history.get_mut(cur) {
                             h.left = Some((now, cur_m.loss));
                         }
                         let link_state = st.links.entry(link).or_default();
-                        link_state.last_move = Some(LastMove { at: now, left: cur.clone(), to: next.clone(), waited_since });
+                        link_state.last_move = Some(LastMove { at: now, left: cur.clone(), to: next.clone(), waited_since, held });
                         link_state.record = Some(MoveRecord {
                             at: now,
                             reason: MoveReason::Cheaper,
                             left: Some((cur.clone(), cur_m)),
                             taken: (next.clone(), waiting.unwrap_or(best_m)),
-                            hold: SWITCH_HOLD,
+                            hold: held,
                         });
+                        link_state.moved(now);
                         return Some(next);
                     }
                     return None;
@@ -673,18 +710,21 @@ impl KongPathSelector {
         // replaced once it carries the traffic (a second address on the same
         // lossy line); when it turns out worse than a third path within
         // SWITCH_GRACE of the move, the wait that led to it counts, and the
-        // link moves on at the next decision. A move straight back waits.
-        let since = match st.links.get(&link).and_then(|l| l.last_move.as_ref()) {
+        // link moves on at the next decision, on the hold that wait had. A
+        // move straight back waits, on the doubled hold.
+        let link_state = st.links.entry(link).or_default();
+        let (since, hold) = match link_state.last_move.as_ref() {
             Some(m) if m.to == *cur && m.left != best_path && now.duration_since(m.at) <= SWITCH_GRACE => {
-                m.waited_since
+                (m.waited_since, m.held)
             }
-            _ => now,
+            _ => (now, link_state.hold(now)),
         };
         st.pending.insert(
             cur.clone(),
             Pending {
                 candidate: best_path,
                 since,
+                hold,
                 last_ok: now,
             },
         );
@@ -1022,6 +1062,81 @@ mod tests {
         paths[0].1.acc.lost += 1;
         run(&sel, start, 20, &mut cur, &mut paths, &mut sw, 5);
         assert_eq!(sw.len(), 1, "moved on one lost probe: {sw:?}");
+    }
+
+    /// Two roads whose delays trade places every `period` seconds for
+    /// `secs`; returns the moves after the first path.
+    fn trade_places(sel: &KongPathSelector, start: Instant, period: u64, secs: u64, cur: &mut Option<FourTuple>) -> Vec<u64> {
+        let mut sw = Vec::new();
+        let mut paths = vec![(direct(), Sim::new(40, 100, 0.0)), (tailnet_road(), Sim::new(40, 100, 0.0))];
+        for i in 0..secs {
+            let a = (i / period) % 2 == 0;
+            paths[0].1.leg_ms = if a { 15 } else { 30 };
+            paths[1].1.leg_ms = if a { 30 } else { 15 };
+            run(sel, start, 1, cur, &mut paths, &mut sw, i);
+        }
+        sw.iter().map(|(t, _)| *t).filter(|t| *t > 0).collect()
+    }
+
+    #[test]
+    fn roads_trading_places_settle() {
+        for period in [6u64, 12, 30, 60, 90] {
+            let sel = KongPathSelector::default();
+            let mut cur = None;
+            let moves = trade_places(&sel, Instant::now(), period, 1800, &mut cur);
+            for (i, t) in moves.iter().enumerate() {
+                let in_window = moves[i..].iter().take_while(|u| **u < t + 300).count();
+                assert!(in_window <= 3, "period {period}s: {in_window} moves in 5 min from {t}s: {moves:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_move_doubles_the_hold_until_ten_quiet_minutes() {
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = None;
+        // Roads that trade places every minute: the link follows with holds
+        // of 10, 20 and 40 s; an 80 s hold outlasts each road's lead.
+        let moves = trade_places(&sel, start, 60, 600, &mut cur);
+        assert_eq!(moves.len(), 3, "{moves:?}");
+        assert_eq!(record(&sel).hold, Duration::from_secs(40));
+        let last = *moves.last().unwrap();
+
+        // A steady network for ten minutes after the last move: then a
+        // clearly better road takes over within 12 s, on the first hold.
+        let mut sw = Vec::new();
+        let on = cur.clone().unwrap();
+        let other = if on == direct() { tailnet_road() } else { direct() };
+        let mut paths = vec![(on.clone(), Sim::new(40, 100, 0.0)), (other.clone(), Sim::new(44, 100, 0.0))];
+        // From 600 s, where trade_places stopped, to 600 s after the last move.
+        run(&sel, start, last, &mut cur, &mut paths, &mut sw, 600);
+        assert!(sw.is_empty(), "moved on a steady network: {sw:?}");
+        paths[1].1.leg_ms = 10;
+        run(&sel, start, 12, &mut cur, &mut paths, &mut sw, last + 600);
+        assert_eq!(cur, Some(other), "{sw:?}");
+        assert_eq!(record(&sel).hold, SWITCH_HOLD);
+    }
+
+    #[test]
+    fn a_move_off_a_dead_path_counts_toward_the_hold() {
+        let sel = KongPathSelector::default();
+        let start = Instant::now();
+        let mut cur = None;
+        let mut sw = Vec::new();
+        let mut paths = vec![(direct(), Sim::new(20, 100, 0.0)), (relay(), Sim::new(60, 1, 0.0))];
+        run(&sel, start, 5, &mut cur, &mut paths, &mut sw, 0);
+        paths[0].1.alive = false;
+        run(&sel, start, 10, &mut cur, &mut paths, &mut sw, 5);
+        assert_eq!(cur, Some(relay()), "{sw:?}");
+        assert_eq!(record(&sel).reason, MoveReason::Dead);
+        // Direct answers again and is clearly cheaper: it waits 20 s, not 10.
+        paths[0].1.alive = true;
+        run(&sel, start, 30, &mut cur, &mut paths, &mut sw, 15);
+        let back = sw.iter().find(|(t, p)| *t >= 15 && *p == direct()).expect("moved back").0;
+        let r = record(&sel);
+        assert_eq!((r.reason, r.hold), (MoveReason::Cheaper, Duration::from_secs(20)));
+        assert!(back >= 15 + 20, "moved back after {}s, want a 20 s hold: {sw:?}", back - 15);
     }
 
     #[test]
