@@ -31,7 +31,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
 	}
 	totalTopH := topInset + rowH
-	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, kbOpen)
+	padBottom := kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)
 	emptyMinH := max(float32(240), vp.WindowH-totalTopH-padBottom-20)
 
 	ui.Box(c.Key("phone-pulse-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {

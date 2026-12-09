@@ -108,7 +108,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			}
 			if s.h.PhoneBottomDockActive() {
 				hwBottom, kbOpen := kit.PhoneBottomInsets(c, s.h.Viewport())
-				listPadBottom = kit.PhoneDockScrollPadBottom(hwBottom, kbOpen)
+				listPadBottom = kit.PhoneDockScrollPadBottom(s.h.Viewport(), hwBottom, kbOpen)
 			}
 			list.Children(func() {
 				ui.Column(c.Key("sidebar-session-lists")).MinHeight(viewportH).MinWidth(0).Padding(0, 0, listPadBottom, 0).Gap(listGap).Shrink(0).Children(func() {

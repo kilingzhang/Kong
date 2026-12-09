@@ -151,7 +151,18 @@ func SortedIn(p prefs.ShortcutPreferences, query, locale string) []Action {
 	}
 	if strings.Contains(query, "+") {
 		sort.SliceStable(out, func(i, j int) bool { return Priority(p, out[i].ID) < Priority(p, out[j].ID) })
+		return out
 	}
+	// The settings list draws one heading per run of a category, so keep each
+	// category contiguous (in the order it first appears in the catalog) even
+	// when the bundled metadata interleaves them.
+	rank := map[string]int{}
+	for _, a := range Actions {
+		if _, ok := rank[a.Category]; !ok {
+			rank[a.Category] = len(rank)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rank[out[i].Category] < rank[out[j].Category] })
 	return out
 }
 

@@ -26,7 +26,9 @@ func (u *Controller) renderUsageTopbarBreadcrumb(c *ui.Context, uc usageTopbarCt
 	p, tx, phone := uc.p, uc.tx, uc.phone
 	ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
 		if !phone {
-			ui.Text(c, tx.UsageTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine()
+			// The filter chips carry 10pt of hover padding; match it after the
+			// title so both slashes sit centered between their neighbours.
+			ui.Text(c, tx.UsageTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine().Margin(0, 10, 0, 0)
 			ui.Text(c, "/").FontSize(12.5).TextColor(p.Tertiary).SingleLine()
 		}
 		u.renderUsageHostFilterControl(c, uc)
