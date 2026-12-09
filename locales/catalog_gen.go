@@ -26574,6 +26574,16 @@ func (msgs Messages) RemoteDesktopBringBack() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopBringBack", nil)
 }
 
+// RemoteDesktopScreenAppFailed says "Couldn't open this computer in its own app"
+// in the language the app shows.
+func RemoteDesktopScreenAppFailed() string { return In(i18n.Locale()).RemoteDesktopScreenAppFailed() }
+
+// RemoteDesktopScreenAppFailed says "Couldn't open this computer in its own app"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopScreenAppFailed() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopScreenAppFailed", nil)
+}
+
 // RemoteDesktopFitWindow says "Fit to window"
 // in the language the app shows.
 func RemoteDesktopFitWindow() string { return In(i18n.Locale()).RemoteDesktopFitWindow() }

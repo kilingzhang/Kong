@@ -326,11 +326,11 @@ func (r *Controller) renderRDDesktopWindowButtons(c *ui.Context, args rdDesktopS
 	tx := args.tx
 	st := r.remoteDesktopState()
 	if args.nativeWindow {
-		if r.host.WorkspaceAnchorBlockID() != "" {
+		if dock := r.dockAction(); dock != nil {
 			if rdToolbarRoom(c, st) >= 1140 {
-				r.renderRDDockPill(c, ch, tx)
+				r.renderRDDockPill(c, ch, tx, dock)
 			} else {
-				r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-dock-sidebar-btn", ch: ch, icon: kit.WSChangesPanelIcon, tip: tx.RemoteDesktopDockInSidebar(), onClick: r.dockRemoteDesktopToRightPanel})
+				r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "rd-dock-sidebar-btn", ch: ch, icon: kit.WSChangesPanelIcon, tip: tx.RemoteDesktopDockInSidebar(), onClick: dock})
 			}
 		}
 		fsIcon := kit.RDFullScreenIcon
@@ -359,7 +359,19 @@ func (r *Controller) renderRDDesktopWindowButtons(c *ui.Context, args rdDesktopS
 	r.rdChromeIconBtn(c, rdChromeIconBtnOpts{key: "remote-desktop-close", ch: ch, icon: kit.CloseIcon, tip: tx.RemoteDesktopClose(), dangerHover: true, onClick: args.closePanel})
 }
 
-func (r *Controller) renderRDDockPill(c *ui.Context, ch rdChromePalette, tx locales.Messages) {
+// dockAction moves the screen in this window back to the main window's side
+// panel; nil where there is none to take it.
+func (r *Controller) dockAction() func() {
+	if dock := r.host.MainAppDock(); dock != nil {
+		return dock
+	}
+	if r.host.WorkspaceAnchorBlockID() != "" {
+		return r.dockRemoteDesktopToRightPanel
+	}
+	return nil
+}
+
+func (r *Controller) renderRDDockPill(c *ui.Context, ch rdChromePalette, tx locales.Messages, dock func()) {
 	btn := ui.ButtonBase(c.Key("rd-dock-sidebar-btn")).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
 		Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(tx.RemoteDesktopDockInSidebar())
 	if btn.Hovered() || btn.Pressed() {
@@ -371,7 +383,7 @@ func (r *Controller) renderRDDockPill(c *ui.Context, ch rdChromePalette, tx loca
 			ui.Text(c, tx.RemoteDesktopDockInSidebar()).FontSize(11.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 		})
 	})
-	btn.OnClick(r.dockRemoteDesktopToRightPanel)
+	btn.OnClick(dock)
 }
 
 type rdPrivacyUIState struct {

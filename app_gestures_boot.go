@@ -8,6 +8,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/hostsys"
 	"kong/internal/client/prefs"
+	"kong/internal/client/screenapp"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -269,6 +271,8 @@ func parseLaunchOptions(args []string, base LaunchOptions) LaunchOptions {
 		switch key {
 		case "--slot":
 			opts.Slot = strings.TrimSpace(nextVal())
+		case screenapp.Arg:
+			opts.ScreenApp = true
 		case "--canary":
 			if hasEq {
 				opts.Canary = val == "" || val == "1" || strings.EqualFold(val, "true")
@@ -406,6 +410,7 @@ func (a *app) configureLifecycle() {
 		a.releaseSingleInstance()
 		a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
 		a.remoteDesktop().CloseAll(true)
+		a.waitForScreenApps(screenAppQuitWait)
 		a.voice().CloseSpeechRuntime()
 		a.shell().StopUpdaterRuntime()
 		a.cloudMesh().StopRuntime()
@@ -452,6 +457,11 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	if opts.CanaryUserDataDir != "" {
 		mygo.App.SetPath(mygo.PathUserData, opts.CanaryUserDataDir)
 	}
+	// Before the single-instance guard: a screen app runs beside the app that
+	// started it.
+	if opts.ScreenApp {
+		return runScreenApp()
+	}
 	var singleInstance *hostsys.SingleInstanceGuard
 	if shouldEnforceSingleInstance(opts) {
 		guard, primary, err := hostsys.AcquireSingleInstance(hostsys.DefaultSingleInstanceScopeDir())
@@ -474,6 +484,10 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 	defer a.cloudMesh().StopRuntime()
 	defer a.gwMgr().ShutdownRemoteHub()
 	a.subsystems.launchOpts = opts
+	// Cmd+Tab and the Dock are what screen apps are for, so only macOS has them.
+	if runtime.GOOS == "darwin" && kit.PlatformDesktop && !opts.Canary {
+		a.subsystems.screenApps.command = screenAppCommand(opts.Slot)
+	}
 	if err := a.loadPreferences(); err != nil {
 		log.Printf("Settings: %v", err)
 		a.setSettingsError(errLoadPreferences, err)

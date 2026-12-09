@@ -138,6 +138,22 @@ type ShellWindowPort interface {
 	SendSnapshotToActiveSession(pngBytes []byte, windowTitle string) bool
 }
 
+// ScreenAppPort runs computers' screens as apps of their own.
+type ScreenAppPort interface {
+	// ScreenAppsAvailable reports whether screens can have their own apps: on a
+	// desktop, outside a screen app.
+	ScreenAppsAvailable() bool
+	// StartScreenApp starts rec's app. onExit runs on the UI thread once the
+	// app has gone.
+	StartScreenApp(rec kongproto.HostRecord, onExit func()) (ScreenApp, error)
+	// MainAppDock asks the main app to take this screen into its side panel; it
+	// is nil outside a screen app.
+	MainAppDock() func()
+	// OpensInPanel reports whether the user keeps a computer in the side panel.
+	OpensInPanel(key string) bool
+	SetOpensInPanel(key string, inPanel bool)
+}
+
 // EmbeddedPanelPort coordinates embedding Remote Desktop inside the workspace Right Panel.
 type EmbeddedPanelPort interface {
 	WorkspaceAnchorBlockID() string
@@ -177,6 +193,7 @@ type AppLifecyclePort interface {
 type Host interface {
 	HostTransportPort
 	ShellWindowPort
+	ScreenAppPort
 	EmbeddedPanelPort
 	PrefsAndLocalePort
 	AppLifecyclePort

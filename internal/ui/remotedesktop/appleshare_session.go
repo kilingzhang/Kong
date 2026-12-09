@@ -721,7 +721,9 @@ func (r *Controller) attachAppleShareSession(gen uint64, sess *appleshare.Sessio
 		hasSurface  bool
 		attachErr   error
 	)
+	attached := make(chan struct{})
 	r.host.RunHubUIUpdate(func() {
+		defer close(attached)
 		cur := r.sessionByGen(gen)
 		if cur == nil || !cur.open || cur.gen != gen {
 			attachErr = errors.New("session superseded")
@@ -793,6 +795,8 @@ func (r *Controller) attachAppleShareSession(gen uint64, sess *appleshare.Sessio
 			r.invalidateRemoteDesktopWindow()
 		}
 	})
+	// The frame pumps need the view, which the queued update above makes.
+	<-attached
 	if attachErr != nil {
 		return nil, false, attachErr
 	}

@@ -275,3 +275,6 @@ func (a *app) agentPickImages(blockID string, camera bool) {
 		a.agentRunOnMain(func() { a.chatCtrl().AgentAttachFiles(blockID, paths...) })
 	}()
 }
+
+// runScreenApp is a desktop's (screen_app.go): a phone has one app, one screen.
+func runScreenApp() int { return 1 }

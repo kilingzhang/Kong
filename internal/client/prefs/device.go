@@ -135,6 +135,7 @@ func DevicePreferencesFrom(p Preferences) DevicePreferences {
 			CloseWindowAction:     p.RemoteDesktop.CloseWindowAction,
 			KeepBackgroundFullFPS: p.RemoteDesktop.KeepBackgroundFullFPS,
 			AutoPiPOnMinimize:     p.RemoteDesktop.AutoPiPOnMinimize,
+			PanelHosts:            append([]string(nil), p.RemoteDesktop.PanelHosts...),
 		},
 		Composer: DeviceComposerPreferences{LastProjectID: p.Composer.LastProjectID},
 	}
@@ -185,6 +186,7 @@ func ApplyDevicePreferences(dst *Preferences, d DevicePreferences) {
 		CloseWindowAction:     d.RemoteDesktop.CloseWindowAction,
 		KeepBackgroundFullFPS: d.RemoteDesktop.KeepBackgroundFullFPS,
 		AutoPiPOnMinimize:     d.RemoteDesktop.AutoPiPOnMinimize,
+		PanelHosts:            append([]string(nil), d.RemoteDesktop.PanelHosts...),
 	}
 	dst.Composer.LastProjectID = d.Composer.LastProjectID
 	NormalizeAll(dst)

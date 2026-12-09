@@ -489,17 +489,24 @@ int main(int argc, char *argv[]) {
 
         BOOL isCLI = (argc >= 2 && (strcmp(argv[1], "server") == 0 || strcmp(argv[1], "api") == 0 || strcmp(argv[1], "plugin") == 0 || strcmp(argv[1], "creation") == 0 || strcmp(argv[1], "inspect") == 0));
         BOOL isCanary = NO;
+        BOOL isScreenApp = NO;
         NSString *cliSlot = nil;
         for (int i = 1; i < argc; i++) {
             NSString *arg = [NSString stringWithUTF8String:argv[i]];
             if ([arg isEqualToString:@"--canary"] || [arg isEqualToString:@"--canary=1"] || [arg isEqualToString:@"--canary=true"]) {
                 isCanary = YES;
+            } else if ([arg isEqualToString:@"--screen-app"]) {
+                isScreenApp = YES;
             } else if ([arg hasPrefix:@"--slot="]) {
                 cliSlot = [arg substringFromIndex:7];
             } else if ([arg isEqualToString:@"--slot"] && i + 1 < argc) {
                 cliSlot = [NSString stringWithUTF8String:argv[++i]];
             }
         }
+        // Only a launch of the app itself counts toward crash-loop recovery: the
+        // CLI, a canary, and a remote computer's screen app (which the running
+        // app starts on its own slot) leave that state alone.
+        BOOL tracksBoot = !isCLI && !isCanary && !isScreenApp;
         // Kong draws its own Metal performance overlay from in-process metrics,
         // so never load Apple's libMTLHud (which deadlocks on Paravirt GPUs).
         applyMetalHUDLaunchEnvironment(NO);
@@ -527,7 +534,7 @@ int main(int argc, char *argv[]) {
             targetSlot = @"factory";
         }
 
-        if (![targetSlot isEqualToString:@"factory"] && !isCLI && !isCanary) {
+        if (![targetSlot isEqualToString:@"factory"] && tracksBoot) {
             const char *safeEnv = getenv("KONG_SAFE_MODE");
             BOOL optionHeld = (CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) & kCGEventFlagMaskAlternate) != 0;
             if ((safeEnv != NULL && strcmp(safeEnv, "1") == 0) || optionHeld) {
@@ -538,7 +545,7 @@ int main(int argc, char *argv[]) {
 
         NSDictionary *sentinelDict = nil;
         NSInteger sentinelAttempts = 0;
-        if (![targetSlot isEqualToString:@"factory"] && !isCLI && !isCanary) {
+        if (![targetSlot isEqualToString:@"factory"] && tracksBoot) {
             sentinelDict = readJSONDictNoFollow(sentinelPath, 32 * 1024);
             if (sentinelDict != nil && [sentinelDict[@"slot"] isEqualToString:targetSlot]) {
                 sentinelAttempts = [sentinelDict[@"attempts"] integerValue];
@@ -569,7 +576,7 @@ int main(int argc, char *argv[]) {
                     (bundleSrcSHA.length > 0 && ![mSrcSHA isEqualToString:bundleSrcSHA])) {
                     fallbackReason = [NSString stringWithFormat:@"official_upgrade:%@->%@", mBaseVer, bundleVersion];
                     upgradedFromSlot = targetSlot;
-                    if (!isCLI && !isCanary) {
+                    if (tracksBoot) {
                         writeJSONAtomic(activePath, @{@"active_slot": @"factory", @"upgraded_from_slot": targetSlot});
                     }
                 } else {
@@ -625,7 +632,7 @@ int main(int argc, char *argv[]) {
             return 127;
         }
 
-        if (![resolvedSlot isEqualToString:@"factory"] && !isCanary) {
+        if (![resolvedSlot isEqualToString:@"factory"] && tracksBoot) {
             writeJSONAtomic(sentinelPath, @{@"slot": resolvedSlot, @"attempts": @(sentinelAttempts + 1)});
         }
 

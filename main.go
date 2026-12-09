@@ -49,6 +49,8 @@ type LaunchOptions struct {
 	BootFallbackReason  string
 	UpgradedFromSlot    string
 	HostResolvedSlot    bool
+	// ScreenApp runs one computer's screen for the main app (screen_app.go).
+	ScreenApp bool
 }
 
 const (

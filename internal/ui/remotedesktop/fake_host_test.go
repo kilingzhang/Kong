@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/screenapp"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -63,6 +64,11 @@ type fakeHost struct {
 	replyNoticeSessionID  string
 	sentSnapshots         [][]byte
 	sentSnapshotTitles    []string
+	screenApps            bool
+	startScreenAppErr     error
+	startedApps           []*fakeScreenApp
+	mainDock              func()
+	opensInPanel          map[string]bool
 }
 
 func newTestController(t *testing.T) (*Controller, *fakeHost) {
@@ -349,3 +355,35 @@ func startMockControlWSServer(t *testing.T) (string, <-chan string) {
 	t.Cleanup(srv.Close)
 	return strings.TrimPrefix(srv.URL, "http://"), methods
 }
+
+func (h *fakeHost) ScreenAppsAvailable() bool { return h.screenApps }
+func (h *fakeHost) StartScreenApp(rec kongproto.HostRecord, onExit func()) (ScreenApp, error) {
+	if h.startScreenAppErr != nil {
+		return nil, h.startScreenAppErr
+	}
+	app := &fakeScreenApp{rec: rec, exit: onExit}
+	h.startedApps = append(h.startedApps, app)
+	return app, nil
+}
+func (h *fakeHost) MainAppDock() func()          { return h.mainDock }
+func (h *fakeHost) OpensInPanel(key string) bool { return h.opensInPanel[key] }
+func (h *fakeHost) SetOpensInPanel(key string, inPanel bool) {
+	if h.opensInPanel == nil {
+		h.opensInPanel = map[string]bool{}
+	}
+	h.opensInPanel[key] = inPanel
+}
+
+type fakeScreenApp struct {
+	rec     kongproto.HostRecord
+	exit    func()
+	shown   int
+	minimon int
+	closed  bool
+	report  screenapp.Report
+}
+
+func (a *fakeScreenApp) Show()                    { a.shown++ }
+func (a *fakeScreenApp) ToggleMiniMonitor()       { a.minimon++ }
+func (a *fakeScreenApp) Close()                   { a.closed = true }
+func (a *fakeScreenApp) Report() screenapp.Report { return a.report }

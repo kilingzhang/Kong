@@ -125,9 +125,14 @@ func (a *app) openRemoteDesktopWindow(title string) bool {
 		StateKey:             "remote-desktop",
 		Content: ui.View(func(c *ui.Context) {
 			// A window on its way out draws nothing: the screen has moved on.
-			if a.winLifecycle.desktopWin == w {
-				a.remoteDesktop().WindowView(c)
+			if a.winLifecycle.desktopWin != w {
+				return
 			}
+			if a.subsystems.screenApps.child {
+				a.drawScreenAppWindow(c)
+				return
+			}
+			a.remoteDesktop().WindowView(c)
 		}),
 		Page: mygo.PageOptions{DevTools: mygo.DevToolsEnabled},
 	})

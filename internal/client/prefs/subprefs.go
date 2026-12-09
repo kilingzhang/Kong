@@ -162,6 +162,9 @@ type RemoteDesktopPreferences struct {
 	CloseWindowAction     string         `json:"closeWindowAction,omitempty"`
 	KeepBackgroundFullFPS bool           `json:"keepBackgroundFullFPS,omitempty"`
 	AutoPiPOnMinimize     bool           `json:"autoPiPOnMinimize,omitempty"`
+	// PanelHosts are the computers kept in the side panel; the others open as
+	// apps of their own on a desktop.
+	PanelHosts []string `json:"panelHosts,omitempty"`
 }
 
 func normalizeRemoteDesktopMaxFPS(fps int) int {

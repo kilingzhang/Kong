@@ -146,6 +146,12 @@ func (r *Controller) restoreSessionVisibility(st *remoteDesktopState) {
 	}
 	st.softKB.pausedAt = time.Time{}
 	st.softKB.pausedForBackground = false
+	// A screen with no place here but a window of its own gets its own app.
+	if st.connMeta.embeddedRPBlockID == "" && !st.appLib.miniMonitor.active && r.host.ScreenAppsAvailable() {
+		if rec, ok := r.sessionRecord(st); ok && r.openScreenApp(rec) {
+			return
+		}
+	}
 	if st.connMeta.embeddedRPBlockID != "" && !r.host.HasDedicatedWindow() && r.embedInPanel(st) {
 		r.showMainWindow()
 	} else {

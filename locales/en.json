@@ -5366,6 +5366,7 @@
   "remoteDesktopInWindowDetail": "This screen is open in its own window.",
   "remoteDesktopShowWindow": "Show window",
   "remoteDesktopBringBack": "Bring back here",
+  "remoteDesktopScreenAppFailed": "Couldn't open this computer in its own app",
   "remoteDesktopFitWindow": "Fit to window",
   "remoteDesktopMoreControls": "Controls",
   "remoteDesktopViewOnly": "View only",
