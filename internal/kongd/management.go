@@ -284,6 +284,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.reconcileDirectAndAddresses()
+	probe := s.probeStatus()
 	s.mu.Lock()
 	if !v.LANEnabled && len(s.network.TailscaleAddresses) == 0 && s.network.Address == "" {
 		s.transports.pairing.cancel()
@@ -291,9 +292,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if ncChanged {
 		s.broadcastAllLocked("node_config_changed", savedNC)
 	}
-	s.broadcastAllLocked("server_settings_changed", s.statusLocked(nil))
+	s.broadcastAllLocked("server_settings_changed", s.statusLocked(nil, probe))
 	callerP := principalFromContext(r.Context())
-	st := s.statusLocked(&callerP)
+	st := s.statusLocked(&callerP, probe)
 	s.mu.Unlock()
 	if !slicesEqualRelays(old.IrohRelays, v.IrohRelays) || old.IrohDisableDefaultRelays != v.IrohDisableDefaultRelays {
 		s.syncNetworkRelaysToMeshProfile(v.IrohRelays, v.IrohDisableDefaultRelays)
@@ -314,6 +315,7 @@ func (s *Server) handleClientPreferences(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, 400, map[string]string{"error": "Client label is too long."})
 		return
 	}
+	probe := s.probeStatus()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.clients[v.ClientID]
@@ -330,7 +332,7 @@ func (s *Server) handleClientPreferences(w http.ResponseWriter, r *http.Request)
 	c.Info = &info
 	c.RemoteControl = v.RemoteControl
 	s.broadcastAllLocked("client_changed", nil)
-	writeJSON(w, 200, s.statusForRequestLocked(r))
+	writeJSON(w, 200, s.statusForRequestLocked(r, probe))
 }
 func validClientAction(action, arg string) bool {
 	switch action {
@@ -656,8 +658,8 @@ func (s *Server) setNetworkError(err error) {
 	s.mu.Unlock()
 }
 
-func (s *Server) statusForRequestLocked(r *http.Request) kongproto.ServerStatus {
-	st := s.statusLocked(nil)
+func (s *Server) statusForRequestLocked(r *http.Request, probe statusProbe) kongproto.ServerStatus {
+	st := s.statusLocked(nil, probe)
 	if requestPrincipal(r) != "" {
 		st.PID = 0
 		st.InstanceID = ""
@@ -774,10 +776,7 @@ func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p kong
 	verb := "POST"
 	switch method {
 	case "management.status":
-		s.mu.Lock()
-		st := s.statusLocked(&p)
-		s.mu.Unlock()
-		return marshalResp(st)
+		return marshalResp(s.status(&p))
 	case "management.settings.update":
 		handler = s.handleSettings
 		verb = "PUT"

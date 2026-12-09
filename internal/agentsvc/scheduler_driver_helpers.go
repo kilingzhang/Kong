@@ -439,14 +439,16 @@ func (s *Service) recordDispatchedDriverTurn(
 	turnStartedAt int64,
 ) agentproto.Session {
 	isSlashCmd := isNativeSlashCommandPrompt(prep.reqPrompt)
+	// Read before the store lock: some drivers look their thread ID up in the store.
+	nativeThreadID := strings.TrimSpace(managed.ps.NativeThreadID())
 	finalSess, err := s.updateTurnSession(in.sess.ID, func(st *agentproto.Session) {
 		st.TurnStartPending = false
 		st.MessageCount++
 		if !isSlashCmd && in.handoff != nil {
 			st.PendingHandoff = nil
 		}
-		if tid := strings.TrimSpace(managed.ps.NativeThreadID()); tid != "" {
-			st.BindProviderThread(in.effProfile.Driver, in.effProfile.ProviderInstanceID, in.effProfile.ServerID, tid, turnStartedAt)
+		if nativeThreadID != "" {
+			st.BindProviderThread(in.effProfile.Driver, in.effProfile.ProviderInstanceID, in.effProfile.ServerID, nativeThreadID, turnStartedAt)
 		}
 		if prep.mergeBackPrefix != "" {
 			sc := st.EnsureSideChatState()

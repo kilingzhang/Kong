@@ -342,9 +342,7 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{DirectListenAddr: "127.0.0.1:0"})
 	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{DirectListenAddr: "127.0.0.1:0"})
 
-	srvB.mu.Lock()
-	stB := srvB.statusLocked(nil)
-	srvB.mu.Unlock()
+	stB := srvB.status(nil)
 	lanB := stB.Network.LANAddresses[0]
 
 	connectUnix := func(dir string) *kongrpc.Client {

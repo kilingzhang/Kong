@@ -24,10 +24,10 @@ func TestServerStopRefusesWhileDesktopShared(t *testing.T) {
 	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, subj)); err != nil {
 		t.Fatal(err)
 	}
-	if apiErr := srv.stopBlockedLocked(false); apiErr == nil || apiErr.Code != kongproto.ErrCodeConflict {
+	if apiErr := srv.stopBlocked(false); apiErr == nil || apiErr.Code != kongproto.ErrCodeConflict {
 		t.Fatalf("stop guard = %+v, want conflict", apiErr)
 	}
-	if apiErr := srv.stopBlockedLocked(true); apiErr != nil {
+	if apiErr := srv.stopBlocked(true); apiErr != nil {
 		t.Fatalf("forced stop guard = %+v", apiErr)
 	}
 }

@@ -296,12 +296,8 @@ func TestPortfwdMeshProxyAllowlistAndSingleHopForwarding(t *testing.T) {
 	srvA, _, dirA := startPhase1TestServer(t, daemonctl.Config{DirectListenAddr: "127.0.0.1:0"})
 	srvB, _, dirB := startPhase1TestServer(t, daemonctl.Config{DirectListenAddr: "127.0.0.1:0"})
 
-	srvA.mu.Lock()
-	stA := srvA.statusLocked(nil)
-	srvA.mu.Unlock()
-	srvB.mu.Lock()
-	stB := srvB.statusLocked(nil)
-	srvB.mu.Unlock()
+	stA := srvA.status(nil)
+	stB := srvB.status(nil)
 	if len(stA.Network.LANAddresses) == 0 || len(stB.Network.LANAddresses) == 0 {
 		t.Fatalf("expected DirectListenAddr LAN endpoints: A=%+v B=%+v", stA.Network, stB.Network)
 	}

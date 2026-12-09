@@ -119,15 +119,6 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	go func() {
 		defer func() {
 			turnCancel()
-			s.mu.Lock()
-			if s.activeTurnID == turnID {
-				s.lastTurnID = turnID
-				s.activeTurnID = ""
-				s.activeTurnCancel = nil
-				s.activeTurnDone = nil
-				s.inFlightTools = nil
-			}
-			s.mu.Unlock()
 			close(turnDone)
 			s.armIdleTimer()
 		}()
@@ -204,6 +195,18 @@ func (s *Session) finalizeTurnResult(nativeID, turnID string, res protocol.Promp
 		}
 		s.mu.Unlock()
 	}
+
+	// Free the turn before announcing it: a queued message can be dispatched
+	// the moment turn_completed arrives.
+	s.mu.Lock()
+	if s.activeTurnID == turnID {
+		s.lastTurnID = turnID
+		s.activeTurnID = ""
+		s.activeTurnCancel = nil
+		s.activeTurnDone = nil
+		s.inFlightTools = nil
+	}
+	s.mu.Unlock()
 
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",

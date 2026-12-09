@@ -42,9 +42,7 @@ func TestReconcileDirectAndTailnetNoDeadlock(t *testing.T) {
 					})
 				case 3:
 					_ = s.buildHelpObject()
-					s.mu.Lock()
-					_ = s.statusLocked(nil)
-					s.mu.Unlock()
+					_ = s.status(nil)
 				}
 			}
 		}(w)

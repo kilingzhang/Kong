@@ -338,7 +338,8 @@ func (d *Driver) emitActiveAntigravitySubagentUpdate(
 			wantInterval = backoff
 		}
 		if nextStall != nil && nextStall.TimeoutAtMs > 0 {
-			if rem := time.Duration(nextStall.TimeoutAtMs-nowMs) * time.Millisecond; rem > 0 && rem < wantInterval {
+			// Zero is possible: a wake a hair before the deadline truncates to it.
+			if rem := time.Duration(nextStall.TimeoutAtMs-nowMs) * time.Millisecond; rem < wantInterval {
 				wantInterval = max(rem, 10*time.Millisecond)
 			}
 		}

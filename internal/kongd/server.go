@@ -257,6 +257,8 @@ func (cc *controlConn) encodeResyncFrameLocked(nodeID, sessionID string) []byte 
 	return encoded
 }
 
+// enqueueNodeEvent never waits on the network: broadcasts call it while holding
+// s.mu, so a client being dropped gets its close frame from another goroutine.
 func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.RawMessage) {
 	droppableSessID, isDroppable := droppableSessionEventID(evType, rawPayload)
 	cc.mu.Lock()
@@ -294,7 +296,7 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 				pending := len(cc.inflight)
 				cc.mu.Unlock()
 				cc.logConnectionFailure("event_enqueue", "event_too_large", kongproto.WSCloseMessageTooBig, pending)
-				_ = cc.ws.CloseWithStatus(kongproto.WSCloseMessageTooBig, "event exceeds message limit")
+				go cc.ws.CloseWithStatus(kongproto.WSCloseMessageTooBig, "event exceeds message limit")
 				return
 			}
 			frames = chunked
@@ -303,7 +305,7 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 			pending := len(cc.inflight)
 			cc.mu.Unlock()
 			cc.logConnectionFailure("event_enqueue", "event_too_large", kongproto.WSCloseMessageTooBig, pending)
-			_ = cc.ws.CloseWithStatus(kongproto.WSCloseMessageTooBig, "event exceeds message limit")
+			go cc.ws.CloseWithStatus(kongproto.WSCloseMessageTooBig, "event exceeds message limit")
 			return
 		}
 	} else {
@@ -332,7 +334,7 @@ func (cc *controlConn) enqueueNodeEvent(nodeID, evType string, rawPayload json.R
 		pending := len(cc.inflight)
 		cc.mu.Unlock()
 		cc.logConnectionFailure("event_enqueue", reason, kongproto.WSClosePolicyViolation, pending)
-		_ = cc.ws.CloseWithStatus(kongproto.WSClosePolicyViolation, "event backlog exceeded")
+		go cc.ws.CloseWithStatus(kongproto.WSClosePolicyViolation, "event backlog exceeded")
 		return
 	}
 	cc.mu.Unlock()

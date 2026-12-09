@@ -549,10 +549,14 @@ func (s *Server) updateNodeConfig(ctx context.Context, incoming kongproto.NodeCo
 		s.agent.ConfigureExternalCLISharedPolicy(ctx, incoming.Integrations.RuntimeUpdatePolicy, incoming.Integrations.RuntimeCheckIntervalHours)
 	}
 
+	var probe statusProbe
+	if netChanged || proxyChanged {
+		probe = s.probeStatus()
+	}
 	s.mu.Lock()
 	s.broadcastAllLocked("node_config_changed", incoming)
 	if netChanged || proxyChanged {
-		s.broadcastAllLocked("server_settings_changed", s.statusLocked(nil))
+		s.broadcastAllLocked("server_settings_changed", s.statusLocked(nil, probe))
 	}
 	s.mu.Unlock()
 	return incoming, nil

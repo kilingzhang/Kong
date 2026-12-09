@@ -141,8 +141,9 @@ func TestClientOwnershipAndRemoteRedaction(t *testing.T) {
 	}
 	r := httptest.NewRequest("GET", "/api/status", nil)
 	r = r.WithContext(context.WithValue(r.Context(), principalKey{}, "alice"))
+	probe := s.probeStatus()
 	s.mu.Lock()
-	st := s.statusForRequestLocked(r)
+	st := s.statusForRequestLocked(r, probe)
 	s.mu.Unlock()
 	if st.SocketPath != "" || st.Network.AuthURL != "" || st.PID != 0 || st.ResponsiblePath != "" || len(st.Listeners) != 0 || st.You != nil {
 		t.Fatal("remote status leaked local metadata", st)

@@ -569,11 +569,8 @@ func (s *Server) handleHTTPStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	s.mu.Lock()
-	st := s.statusLocked(&p)
-	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(st)
+	_ = json.NewEncoder(w).Encode(s.status(&p))
 }
 
 func (s *Server) handleHTTPHelp(w http.ResponseWriter, r *http.Request) {

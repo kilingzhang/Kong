@@ -22,7 +22,7 @@ func TestStatusIncludesServerDomainAndActiveTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := srv.statusLocked(nil)
+	st := srv.status(nil)
 	if st.ServerDomain != "domain-test-0123456789" {
 		t.Fatalf("server domain = %q, want the injected build domain", st.ServerDomain)
 	}

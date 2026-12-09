@@ -13,7 +13,9 @@ import (
 	"time"
 )
 
-func (s *Server) nodeCapabilitiesLocked() *kongproto.NodeCapabilities {
+// nodeCapabilities asks the screen sharing subsystem what this machine can do.
+// It reads nothing guarded by s.mu.
+func (s *Server) nodeCapabilities() *kongproto.NodeCapabilities {
 	hostname, _ := os.Hostname()
 	features := []string{"agent", "terminal", "fs", "p2p"}
 	var screenOK, axOK, remoteOK bool
@@ -46,11 +48,10 @@ func (s *Server) nodeCapabilitiesLocked() *kongproto.NodeCapabilities {
 }
 
 func (s *Server) currentNodeCardLocked() kongproto.NodeCard {
-	caps := s.nodeCapabilitiesLocked()
-	var capVal kongproto.NodeCapabilities
-	if caps != nil {
-		capVal = *caps
-	}
+	return s.nodeCardLocked(*s.nodeCapabilities())
+}
+
+func (s *Server) nodeCardLocked(capVal kongproto.NodeCapabilities) kongproto.NodeCard {
 
 	var tsEndpoints []string
 	for _, a := range s.network.TailscaleAddresses {

@@ -22,14 +22,15 @@ type pendingPerformEntry struct {
 	ch     chan kongproto.ClientReplyInput
 }
 
-// stopBlockedLocked reports why server.stop must be refused unless the caller
-// already confirmed the interruption. The remoteHost check is re-read here, after
-// the caller's first probe, so a share that started in between still wins.
-func (s *Server) stopBlockedLocked(force bool) *kongproto.APIError {
+// stopBlocked reports why server.stop must be refused unless the caller already
+// confirmed the interruption. The remoteHost check is re-read here, after the
+// caller's first probe, so a share that started in between still wins. It asks
+// other subsystems, so it runs without s.mu.
+func (s *Server) stopBlocked(force bool) *kongproto.APIError {
 	if force {
 		return nil
 	}
-	if turns := s.activeTurnCountLocked(); turns > 0 {
+	if turns := s.activeTurnCount(); turns > 0 {
 		return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, fmt.Sprintf("server has %d active turn(s); stopping requires confirmation (force)", turns))
 	}
 	if streams, leases := s.remoteHost.Busy(); streams > 0 || leases > 0 {
@@ -38,16 +39,45 @@ func (s *Server) stopBlockedLocked(force bool) *kongproto.APIError {
 	return nil
 }
 
-func (s *Server) statusLocked(caller *kongproto.Principal) kongproto.ServerStatus {
+// statusProbe is the part of a status document that other subsystems own. Asking
+// them takes their locks and can be slow, so it happens before s.mu is taken: a
+// stuck agent or screen share then delays that one reply, not every request.
+type statusProbe struct {
+	activeTurns   int
+	screenViewers int
+	controlLeases int
+	capabilities  kongproto.NodeCapabilities
+	proxy         kongproto.ProxyStatus
+}
+
+func (s *Server) probeStatus() statusProbe {
+	viewers, leases := s.remoteHost.Busy()
+	return statusProbe{
+		activeTurns:   s.activeTurnCount(),
+		screenViewers: viewers,
+		controlLeases: leases,
+		capabilities:  *s.nodeCapabilities(),
+		proxy:         netproxy.EffectiveStatus(),
+	}
+}
+
+// status builds the status document. A caller that also needs s.mu for other
+// work calls probeStatus before locking and statusLocked inside.
+func (s *Server) status(caller *kongproto.Principal) kongproto.ServerStatus {
+	probe := s.probeStatus()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.statusLocked(caller, probe)
+}
+
+func (s *Server) statusLocked(caller *kongproto.Principal, probe statusProbe) kongproto.ServerStatus {
 	var youCopy *kongproto.Principal
 	if caller != nil {
 		cp := *caller
 		youCopy = &cp
 	}
-	viewers, leases := s.remoteHost.Busy()
-	card := s.currentNodeCardLocked()
+	card := s.nodeCardLocked(probe.capabilities)
 	caps := card.Capabilities
-	proxySt := netproxy.EffectiveStatus()
 	return kongproto.ServerStatus{
 		APIRevision:     kongproto.CurrentAPIRevision,
 		HostID:          s.hostID,
@@ -73,17 +103,17 @@ func (s *Server) statusLocked(caller *kongproto.Principal) kongproto.ServerStatu
 		Listeners:     slices.Clone(s.listeners),
 		You:           youCopy,
 		ServerDomain:  ServerDomainID(),
-		ActiveTurns:   s.activeTurnCountLocked(),
-		ScreenViewers: viewers,
-		ControlLeases: leases,
+		ActiveTurns:   probe.activeTurns,
+		ScreenViewers: probe.screenViewers,
+		ControlLeases: probe.controlLeases,
 		Capabilities:  &caps,
 		NodeCard:      &card,
-		Proxy:         &proxySt,
+		Proxy:         &probe.proxy,
 	}
 }
 
-// activeTurnCountLocked counts sessions whose turn a server restart would cut.
-func (s *Server) activeTurnCountLocked() int {
+// activeTurnCount counts sessions whose turn a server restart would cut.
+func (s *Server) activeTurnCount() int {
 	if s.agent == nil {
 		return 0
 	}
@@ -285,6 +315,17 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 			}
 		}
 	}
+	// Takes the settings lock, which must not be acquired while holding s.mu.
+	var legacyPrefs json.RawMessage
+	if in.NeedLegacyDevicePreferences && !isMeshPeer {
+		legacyPrefs = s.LegacyDevicePreferencesRaw()
+		if legacyPrefs == nil {
+			// A non-nil empty document tells a current client that this server
+			// understood the request and has no pre-migration snapshot to adopt.
+			legacyPrefs = json.RawMessage("{}")
+		}
+	}
+	probe := s.probeStatus()
 	s.mu.Lock()
 	clientID := ""
 	if cc != nil && cc.client != nil {
@@ -292,20 +333,14 @@ func (s *Server) handleServerBootstrap(ctx context.Context, cc *controlConn, p k
 	}
 	out := kongrpc.BootstrapOutput{
 		ClientID:            clientID,
-		ServerStatus:        s.statusLocked(&p),
+		ServerStatus:        s.statusLocked(&p, probe),
 		AgentIndex:          agentIndex,
 		AgentIndexUnchanged: indexUnchanged,
 		AgentIndexDeltas:    indexDeltas,
 		Terminals:           terminals,
 		DataTickets:         dataTickets,
-	}
-	if in.NeedLegacyDevicePreferences && !isMeshPeer {
-		out.LegacyDevicePreferences = s.LegacyDevicePreferencesRaw()
-		if out.LegacyDevicePreferences == nil {
-			// A non-nil empty document tells a current client that this server
-			// understood the request and has no pre-migration snapshot to adopt.
-			out.LegacyDevicePreferences = json.RawMessage("{}")
-		}
+
+		LegacyDevicePreferences: legacyPrefs,
 	}
 	if !in.Lite {
 		out.NodeConfig = nodeCfg
@@ -329,10 +364,7 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongprot
 	switch method {
 	// --- Server Lifecycle & Introspection ---
 	case "server.status":
-		s.mu.Lock()
-		st := s.statusLocked(&p)
-		s.mu.Unlock()
-		return marshalResp(st)
+		return marshalResp(s.status(&p))
 
 	case "server.bootstrap":
 		return s.handleServerBootstrap(ctx, cc, p, payload)
@@ -356,11 +388,10 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p kongprot
 		if reason == "" {
 			reason = kongproto.StopReasonStopping
 		}
-		s.mu.Lock()
-		if apiErr := s.stopBlockedLocked(in.Force); apiErr != nil {
-			s.mu.Unlock()
+		if apiErr := s.stopBlocked(in.Force); apiErr != nil {
 			return nil, apiErr
 		}
+		s.mu.Lock()
 		if in.IfIdle {
 			callerID := ""
 			if cc != nil && cc.client != nil {
