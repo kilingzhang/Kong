@@ -694,8 +694,7 @@ func (d *Controller) renderMobileRemoteHostRow(
 				*menuOpen = !*menuOpen
 			})
 
-			d.renderMobileRemoteHostActionSheet(c, mobileHostActionSheetArgs{
-				anchor:      moreBtn,
+			d.renderMobileRemoteHostActionSheet(c, moreBtn, mobileHostActionSheetArgs{
 				p:           p,
 				tx:          tx,
 				popupColor:  popupColor,
@@ -718,7 +717,6 @@ func (d *Controller) renderMobileRemoteHostRow(
 }
 
 type mobileHostActionSheetArgs struct {
-	anchor      ui.Element
 	p           kit.Palette
 	tx          locales.Messages
 	popupColor  ui.Color
@@ -730,11 +728,11 @@ type mobileHostActionSheetArgs struct {
 	menuOpen    *bool
 }
 
-func (d *Controller) renderMobileRemoteHostActionSheet(c *ui.Context, a mobileHostActionSheetArgs) {
+func (d *Controller) renderMobileRemoteHostActionSheet(c *ui.Context, anchor ui.Element, a mobileHostActionSheetArgs) {
 	t := c.Theme()
 	p, tx, hostRec, conn, meta := a.p, a.tx, a.hostRec, a.conn, a.meta
 	hostDisplay, statusCol, menuOpen := a.hostDisplay, a.statusCol, a.menuOpen
-	kit.PhonePopoverOrSheet(c, a.anchor, kit.PhonePopoverSheetOpts{
+	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{
 		Key:              "remote-host-actions-sheet-" + hostRec.ID,
 		Open:             menuOpen,
 		Title:            hostDisplay,
