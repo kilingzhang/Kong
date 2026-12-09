@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
@@ -242,14 +243,24 @@ func appleShareViaKong(rec kongproto.HostRecord) bool {
 	return len(rec.Endpoints) > 0
 }
 
-// appleShareRelay opens the stream to Kong on rec's Mac. The control
-// connection under it closes with the stream.
+// appleShareRelay opens the stream to Kong on rec's Mac over the same encrypted
+// control connection remote desktop streams over. That connection closes with
+// the stream.
 func (r *Controller) appleShareRelay(rec kongproto.HostRecord) func(context.Context) (net.Conn, error) {
 	return func(ctx context.Context) (net.Conn, error) {
 		if r.openRelay != nil {
 			return r.openRelay(ctx, rec)
 		}
-		client, err := r.DialHost(ctx, rec)
+		rec := r.enrichRemoteDesktopHostRecord(rec)
+		device, _ := gateway.PairingDeviceProof(kongproto.PairingProofConnection, rec.Token)
+		client, err := dialRemoteDesktopControl(ctx, remoteDesktopDialOptions{
+			Record:          rec,
+			PrimaryEndpoint: r.desktopEndpointFor(rec),
+			StateDir:        r.host.StateDir(),
+			ViaServer:       r.host.IsDesktopPlatform(),
+			ClientLabel:     r.host.ClientLabelLookup()(ctx),
+			PairingDevice:   device,
+		})
 		if err != nil {
 			return nil, err
 		}
