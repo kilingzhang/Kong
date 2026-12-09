@@ -762,6 +762,12 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 		ClientLabel: "kongd-remote-driver",
 		ClientKind:  "agent",
 		OnEvent:     adapter.onEvent,
+		OnFlood: func(rec kongrpc.FloodRecord) {
+			s.recordFlood(peerDeviceID(*found), rec)
+		},
+		OnPause: func(rec kongrpc.PauseRecord) {
+			s.recordPause(peerDeviceID(*found), rec)
+		},
 		OnRequest: func(rec kongrpc.RequestRecord) {
 			s.recordRequest(peerDeviceID(*found), rec)
 		},

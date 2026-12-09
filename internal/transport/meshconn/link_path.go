@@ -40,6 +40,7 @@ func (l *peerLink) watchPath(qc *quicConn) {
 		case prev.PathKind != info.PathKind || prev.SelectedAddr != info.SelectedAddr:
 			event = "path_changed"
 			reason, move = pathMove(prev, info)
+			l.road = nextRoad()
 		case measurementMoved(l.reportedRTT, info.RTTMs, l.reportedLoss, loss):
 			event = "measured"
 		}

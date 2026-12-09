@@ -3,6 +3,7 @@ package kongrpc
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"kong/internal/kongproto"
+	"kong/internal/transport/meshconn"
 )
 
 // Methods with the specs these tests need.
@@ -162,20 +164,69 @@ func (f *fakeClock) Add(d time.Duration) {
 	f.mu.Unlock()
 }
 
+// roadLink is the link of a breaker test client: the client still dials
+// through CustomDial, while the link says whether it is up and which road it
+// travels.
+type roadLink struct {
+	road atomic.Uint64
+	down atomic.Bool
+}
+
+func newRoadLink() *roadLink {
+	l := &roadLink{}
+	l.road.Store(1)
+	return l
+}
+
+func (l *roadLink) OpenStream(context.Context, kongproto.Lane) (meshconn.Stream, error) {
+	return nil, meshconn.ErrLinkDown
+}
+func (l *roadLink) AcceptStream(context.Context) (meshconn.Stream, error) {
+	return nil, meshconn.ErrLinkDown
+}
+func (l *roadLink) SendDatagram([]byte) error                    { return meshconn.ErrLinkDown }
+func (l *roadLink) ReadDatagram(context.Context) ([]byte, error) { return nil, meshconn.ErrLinkDown }
+func (l *roadLink) MaxDatagramSize() int                         { return 0 }
+func (l *roadLink) Peer() string                                 { return "dev1" }
+func (l *roadLink) Kind() string                                 { return "quic" }
+func (l *roadLink) Road() uint64                                 { return l.road.Load() }
+func (l *roadLink) Done() <-chan struct{}                        { return make(chan struct{}) }
+func (l *roadLink) Close() error                                 { return nil }
+func (l *roadLink) State() meshconn.LinkState {
+	if l.down.Load() {
+		return meshconn.LinkDown
+	}
+	return meshconn.LinkUp
+}
+
+// newLinkGuardTestClient returns a client whose requests reach handler and
+// which crosses the network on link, so its calls to the device it
+// connects to have a breaker.
+func newLinkGuardTestClient(t *testing.T, handler http.Handler, link meshconn.Link, opts ClientOptions) *Client {
+	t.Helper()
+	opts.Link = link
+	return newGuardTestClient(t, handler, opts)
+}
+
+func isPaused(err error) bool {
+	apiErr, ok := kongproto.AsAPIError(err)
+	return ok && apiErr.Code == kongproto.ErrCodeOverloaded && apiErr.RetryAfterMs > 0
+}
+
 func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 	var requests atomic.Int32
 	var healthy atomic.Bool
 	var pauses []PauseRecord
 	var floods []FloodRecord
 	var recMu sync.Mutex
-	c := newGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newLinkGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if healthy.Load() {
 			_, _ = w.Write([]byte(`{}`))
 			return
 		}
 		writeAPIErr(w, kongproto.NewAPIError(kongproto.ErrCodeInternal, http.StatusInternalServerError, "boom"))
-	}), ClientOptions{
+	}), newRoadLink(), ClientOptions{
 		OnPause: func(rec PauseRecord) {
 			recMu.Lock()
 			pauses = append(pauses, rec)
@@ -190,7 +241,7 @@ func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1000, 0)}
 	c.guard.now = clock.Now
 	ctx := WithFeature(context.Background(), "test.breaker")
-	call := func() error { return c.CallNode(ctx, "dev1", guardInteractiveMethod, nil, nil) }
+	call := func() error { return c.Call(ctx, guardInteractiveMethod, nil, nil) }
 
 	for i := 0; i < breakerFailures; i++ {
 		if err := call(); err == nil {
@@ -202,9 +253,7 @@ func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 	}
 	// Open: refused locally with overloaded and a retry-after.
 	for i := 0; i < 200; i++ {
-		err := call()
-		apiErr, ok := kongproto.AsAPIError(err)
-		if !ok || apiErr.Code != kongproto.ErrCodeOverloaded || apiErr.RetryAfterMs <= 0 {
+		if err := call(); !isPaused(err) {
 			t.Fatalf("call to an open breaker: %v, want overloaded", err)
 		}
 	}
@@ -214,11 +263,11 @@ func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 	// One pause, naming the feature, the failure and how long; the 200
 	// refusals that followed raise one flood alarm.
 	recMu.Lock()
-	if len(pauses) != 1 || pauses[0].Feature != "test.breaker" || pauses[0].Node != "dev1" || pauses[0].Method != guardInteractiveMethod ||
+	if len(pauses) != 1 || pauses[0].Feature != "test.breaker" || pauses[0].Node != "" || pauses[0].Method != guardInteractiveMethod ||
 		pauses[0].Cause != kongproto.ErrCodeInternal || pauses[0].For != breakerOpenMin {
 		t.Fatalf("pauses = %+v, want one for test.breaker after internal errors", pauses)
 	}
-	if e := pauses[0].Entry("ignored"); e.Event != "paused" || e.Device != "dev1" || e.Reason != kongproto.ErrCodeInternal || e.PausedMs != breakerOpenMin.Milliseconds() {
+	if e := pauses[0].Entry("dev1"); e.Event != "paused" || e.Device != "dev1" || e.Reason != kongproto.ErrCodeInternal || e.PausedMs != breakerOpenMin.Milliseconds() {
 		t.Fatalf("pause entry %+v", e)
 	}
 	if len(floods) != 1 || floods[0].Rejected != floodRejects+1 {
@@ -226,28 +275,31 @@ func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 	}
 	recMu.Unlock()
 
-	// After the window one trial goes through; it fails, so the breaker
-	// opens again for twice as long.
-	clock.Add(breakerOpenMin)
-	if err := call(); err == nil {
-		t.Fatal("failing trial succeeded")
+	// After each window one trial goes through; while it fails, the
+	// breaker opens again for twice as long, up to breakerOpenMax.
+	open := breakerOpenMin
+	for _, want := range []time.Duration{10 * time.Second, 20 * time.Second, 30 * time.Second, 30 * time.Second} {
+		clock.Add(open - time.Millisecond)
+		if err := call(); !isPaused(err) {
+			t.Fatalf("call before the %v window ended: %v, want paused", open, err)
+		}
+		clock.Add(time.Millisecond)
+		sent := requests.Load()
+		if err := call(); err == nil || isPaused(err) || requests.Load() != sent+1 {
+			t.Fatalf("trial after %v: %v, want a sent call that fails", open, err)
+		}
+		recMu.Lock()
+		got := pauses[len(pauses)-1].For
+		recMu.Unlock()
+		if got != want {
+			t.Fatalf("after a failed trial the breaker opened for %v, want %v", got, want)
+		}
+		open = want
 	}
-	recMu.Lock()
-	if len(pauses) != 2 || pauses[1].For != 2*breakerOpenMin {
-		t.Fatalf("pauses = %+v, want a second one for %v", pauses, 2*breakerOpenMin)
-	}
-	recMu.Unlock()
-	if requests.Load() != breakerFailures+1 {
-		t.Fatal("the trial call was not sent")
-	}
-	clock.Add(breakerOpenMin)
-	if err := call(); err == nil || requests.Load() != breakerFailures+1 {
-		t.Fatal("breaker did not double its open time after a failed trial")
-	}
-	clock.Add(breakerOpenMin)
+	clock.Add(open)
 	healthy.Store(true)
 	if err := call(); err != nil {
-		t.Fatalf("trial after the doubled window: %v", err)
+		t.Fatalf("trial after the last window: %v", err)
 	}
 	// A successful trial closes it.
 	for i := 0; i < 3; i++ {
@@ -259,15 +311,187 @@ func TestBreakerOpensTrialsAndDoubles(t *testing.T) {
 
 func TestBreakerIgnoresMethodErrors(t *testing.T) {
 	var requests atomic.Int32
-	c := newGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	c := newLinkGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		if requests.Load()%2 == 0 {
+			// The device answered, even if only to say the next hop broke.
+			writeAPIErr(w, kongproto.ErrLinkLost("the next hop broke"))
+			return
+		}
 		writeAPIErr(w, kongproto.NewAPIError(kongproto.ErrCodeNotFound, http.StatusNotFound, "no such thing"))
-	}), ClientOptions{})
+	}), newRoadLink(), ClientOptions{})
 	for i := 0; i < 3*breakerFailures; i++ {
-		_ = c.CallNode(context.Background(), "dev1", guardInteractiveMethod, nil, nil)
+		_ = c.Call(context.Background(), guardInteractiveMethod, nil, nil)
 	}
 	if requests.Load() != 3*breakerFailures {
 		t.Fatalf("method errors opened the breaker: %d requests of %d", requests.Load(), 3*breakerFailures)
+	}
+}
+
+// A device that answers slowly, or whose replies stall, is never paused.
+func TestBreakerNeverPausesASlowDevice(t *testing.T) {
+	var requests atomic.Int32
+	c := newLinkGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"part":`))
+		w.(http.Flusher).Flush()
+		if n%2 == 0 {
+			// The reply stops arriving.
+			<-r.Context().Done()
+			return
+		}
+		// The reply takes longer than the budget, but keeps arriving.
+		for i := 0; i < 4; i++ {
+			time.Sleep(40 * time.Millisecond)
+			_, _ = w.Write([]byte(` `))
+			w.(http.Flusher).Flush()
+		}
+		_, _ = w.Write([]byte(`1}`))
+	}), newRoadLink(), ClientOptions{})
+	c.testBudget = map[string]time.Duration{guardInteractiveMethod: 100 * time.Millisecond}
+	c.testStall = 100 * time.Millisecond
+	var stalled, answered int
+	for i := 0; i < 3*breakerFailures; i++ {
+		err := c.Call(context.Background(), guardInteractiveMethod, nil, nil)
+		switch apiErr, _ := kongproto.AsAPIError(err); {
+		case err == nil:
+			answered++
+		case apiErr != nil && apiErr.Code == kongproto.ErrCodeStalled:
+			stalled++
+		default:
+			t.Fatalf("call %d: %v, want a whole reply or a stall", i, err)
+		}
+	}
+	if requests.Load() != 3*breakerFailures || stalled == 0 || answered == 0 {
+		t.Fatalf("requests %d, stalled %d, answered %d: a slow device was paused", requests.Load(), stalled, answered)
+	}
+}
+
+// A device that stops answering is paused within five calls, and calls the
+// caller gave up on in between say nothing either way.
+func TestBreakerPausesADeviceThatDoesNotAnswer(t *testing.T) {
+	var requests atomic.Int32
+	c := newLinkGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		<-r.Context().Done()
+	}), newRoadLink(), ClientOptions{})
+	c.testBudget = map[string]time.Duration{guardInteractiveMethod: 50 * time.Millisecond}
+	for i := 0; i < breakerFailures; i++ {
+		err := c.Call(context.Background(), guardInteractiveMethod, nil, nil)
+		if apiErr, ok := kongproto.AsAPIError(err); !ok || apiErr.Code != kongproto.ErrCodeDeadlineExceeded {
+			t.Fatalf("call %d: %v, want no reply within the budget", i, err)
+		}
+		if i == 2 {
+			ctx, cancel := context.WithCancel(context.Background())
+			sent := requests.Load()
+			go func() {
+				waitUntil(t, func() bool { return requests.Load() > sent })
+				cancel()
+			}()
+			if err := c.Call(ctx, guardInteractiveMethod, nil, nil); err == nil {
+				t.Fatal("a cancelled call got an answer")
+			}
+		}
+	}
+	sent := requests.Load()
+	if err := c.Call(context.Background(), guardInteractiveMethod, nil, nil); !isPaused(err) {
+		t.Fatalf("call after %d unanswered: %v, want paused", breakerFailures, err)
+	}
+	if requests.Load() != sent {
+		t.Fatal("a paused call was sent")
+	}
+}
+
+// When the link comes up again or takes another road, its breakers close at
+// once; a call that timed out while the link was down never counts.
+func TestBreakerClosesWhenTheLinkTakesAnotherRoad(t *testing.T) {
+	var requests atomic.Int32
+	var healthy atomic.Bool
+	link := newRoadLink()
+	c := newLinkGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if healthy.Load() {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		writeAPIErr(w, kongproto.ErrOverloaded("busy", time.Second))
+	}), link, ClientOptions{})
+	call := func() error { return c.Call(context.Background(), guardInteractiveMethod, nil, nil) }
+	for i := 0; i < breakerFailures; i++ {
+		_ = call()
+	}
+	if err := call(); !isPaused(err) {
+		t.Fatalf("call after %d overloaded replies: %v, want paused", breakerFailures, err)
+	}
+	link.road.Add(1)
+	healthy.Store(true)
+	if err := call(); err != nil {
+		t.Fatalf("call after the link took another road: %v", err)
+	}
+
+	// Unanswered calls while the link is down are the road's failure.
+	healthy.Store(false)
+	slow := newLinkGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}), link, ClientOptions{})
+	slow.testBudget = map[string]time.Duration{guardInteractiveMethod: 30 * time.Millisecond}
+	link.down.Store(true)
+	for i := 0; i < 2*breakerFailures; i++ {
+		if err := slow.Call(context.Background(), guardInteractiveMethod, nil, nil); isPaused(err) {
+			t.Fatalf("call %d paused while the link was down", i)
+		}
+	}
+}
+
+// Only the hop that crosses the network has a breaker: a client that reaches
+// a device through its own server, or through the device it connects to,
+// sends every call.
+func TestBreakerOnlyOnTheHopThatCrossesTheNetwork(t *testing.T) {
+	var requests atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		writeAPIErr(w, kongproto.NewAPIError(kongproto.ErrCodeInternal, http.StatusInternalServerError, "boom"))
+	})
+	local := newGuardTestClient(t, handler, ClientOptions{})
+	through := newLinkGuardTestClient(t, handler, newRoadLink(), ClientOptions{})
+	for _, c := range []*Client{local, through} {
+		requests.Store(0)
+		for i := 0; i < 3*breakerFailures; i++ {
+			if err := c.CallNode(context.Background(), "dev2", guardInteractiveMethod, nil, nil); isPaused(err) {
+				t.Fatalf("call %d to dev2 paused", i)
+			}
+		}
+		if requests.Load() != 3*breakerFailures {
+			t.Fatalf("requests = %d, want every call sent", requests.Load())
+		}
+	}
+}
+
+// A forwarding server's link counts the error replies it passes through.
+func TestBreakerCountsForwardedErrorReplies(t *testing.T) {
+	var requests atomic.Int32
+	c := newLinkGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		writeAPIErr(w, kongproto.ErrOverloaded("busy", time.Second))
+	}), newRoadLink(), ClientOptions{})
+	for i := 0; i < breakerFailures; i++ {
+		reply, err := c.Forward(context.Background(), guardInteractiveMethod, []byte(`{}`), false, "", false)
+		if err != nil {
+			t.Fatalf("forward %d: %v", i, err)
+		}
+		body, _ := io.ReadAll(reply.Body)
+		_ = reply.Body.Close()
+		if reply.Status != http.StatusServiceUnavailable || !strings.Contains(string(body), kongproto.ErrCodeOverloaded) {
+			t.Fatalf("forward %d passed through %d %q", i, reply.Status, body)
+		}
+	}
+	if _, err := c.Forward(context.Background(), guardInteractiveMethod, []byte(`{}`), false, "", false); !isPaused(err) {
+		t.Fatalf("forward after %d overloaded replies: %v, want paused", breakerFailures, err)
+	}
+	if requests.Load() != breakerFailures {
+		t.Fatalf("requests = %d, want %d", requests.Load(), breakerFailures)
 	}
 }
 
@@ -423,5 +647,27 @@ func waitUntil(t *testing.T, cond func() bool) {
 			t.Fatal("condition not met in time")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Calls in flight when the breaker opens neither stretch its window nor
+// journal it again.
+func TestBreakerOpensOnceForCallsInFlight(t *testing.T) {
+	var pauses atomic.Int32
+	c := newLinkGuardTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}), newRoadLink(), ClientOptions{OnPause: func(PauseRecord) { pauses.Add(1) }})
+	c.testBudget = map[string]time.Duration{guardInteractiveMethod: 100 * time.Millisecond}
+	var wg sync.WaitGroup
+	for i := 0; i < 3*breakerFailures; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = c.Call(context.Background(), guardInteractiveMethod, nil, nil)
+		}()
+	}
+	wg.Wait()
+	if n := pauses.Load(); n != 1 {
+		t.Fatalf("%d calls in flight opened the breaker %d times, want once", 3*breakerFailures, n)
 	}
 }

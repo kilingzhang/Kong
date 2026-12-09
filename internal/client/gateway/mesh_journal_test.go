@@ -64,7 +64,7 @@ func TestPhoneUploadsItsJournal(t *testing.T) {
 	if first.Label != "iPhone" || first.Kind != kongproto.DeviceKindPhone || len(first.Requests) != 1 || first.Requests[0].Method != "session.list" {
 		t.Fatalf("first upload %+v, want the one stalled request and not the failed upload", first)
 	}
-	g.phoneJournal().AddLink(kongrpc.PauseRecord{At: time.Now(), Method: "fs.list", For: 5 * time.Second, Cause: kongproto.ErrCodeLinkLost}.Entry("keystudio"))
+	g.phoneJournal().AddLink(kongrpc.PauseRecord{At: time.Now(), Method: "fs.list", For: 5 * time.Second, Cause: kongproto.ErrCodeDeadlineExceeded}.Entry("keystudio"))
 	second := next()
 	if len(second.Links) != 1 || second.Links[0].Event != "paused" || second.Links[0].Device != "keystudio" || len(second.Requests) != 1 {
 		t.Fatalf("second upload %+v, want the whole journal with the new pause", second)

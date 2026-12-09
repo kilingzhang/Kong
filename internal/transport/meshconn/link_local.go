@@ -57,6 +57,7 @@ func (l *localLink) State() LinkState {
 
 func (l *localLink) Peer() string          { return "local" }
 func (l *localLink) Kind() string          { return "local" }
+func (l *localLink) Road() uint64          { return 0 }
 func (l *localLink) Done() <-chan struct{} { return l.done }
 
 func (l *localLink) Close() error {

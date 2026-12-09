@@ -319,6 +319,13 @@ func (h *clientLinkHandle) State() LinkState {
 
 func (h *clientLinkHandle) Peer() string { return h.key }
 func (h *clientLinkHandle) Kind() string { return "quic" }
+
+func (h *clientLinkHandle) Road() uint64 {
+	if l, _ := h.cur(); l != nil {
+		return l.Road()
+	}
+	return 0
+}
 func (h *clientLinkHandle) Close() error { return nil }
 
 func (h *clientLinkHandle) Done() <-chan struct{} {

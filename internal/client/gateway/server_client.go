@@ -238,7 +238,6 @@ func (g *Manager) ConnectServerAsync() {
 				g.host.RecordControlFailure(LocalServerID, f)
 			},
 			OnFlood: g.recordFlood,
-			OnPause: g.recordPause,
 			OnPerform: func(ctx context.Context, action string, args json.RawMessage) (any, error) {
 				return g.HandleClientPerformRequest(ctx, action, args)
 			},

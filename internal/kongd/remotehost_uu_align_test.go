@@ -298,6 +298,7 @@ func (c *fakeAlignDgramConn) AcceptStream(context.Context) (meshconn.Stream, err
 func (c *fakeAlignDgramConn) State() meshconn.LinkState { return meshconn.LinkUp }
 func (c *fakeAlignDgramConn) Peer() string              { return "fake" }
 func (c *fakeAlignDgramConn) Kind() string              { return "quic" }
+func (c *fakeAlignDgramConn) Road() uint64              { return 0 }
 func (c *fakeAlignDgramConn) Done() <-chan struct{}     { return c.done }
 func (c *fakeAlignDgramConn) Close() error              { return nil }
 

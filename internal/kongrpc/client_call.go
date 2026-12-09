@@ -159,7 +159,7 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 	for attempt := 0; ; attempt++ {
 		req, err := c.newRPCRequest(clock, o, method, body)
 		if err != nil {
-			done(err)
+			done(err, false)
 			return ForwardedReply{}, err
 		}
 		resp, err := c.sessionHTTP().Do(req)
@@ -167,14 +167,18 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 			answered = true
 			clock.replyStarted()
 			timing.replied(started, resp.Header)
-			body := &cancelOnClose{ReadCloser: clock.body(resp.Body)}
+			body := &cancelOnClose{ReadCloser: clock.body(resp.Body), keepHead: resp.StatusCode != http.StatusOK}
 			body.cancel = func() {
 				err := body.err
 				if err != nil {
 					err = transportError(clock.ctx, err)
 				}
 				clock.end()
-				done(err)
+				if err == nil && body.keepHead {
+					done(forwardedError(resp, body.head), true)
+				} else {
+					done(err, false)
+				}
 				timing.ReplyBytes = body.n
 				c.observeRequest("", spec, started, budget, timing, err)
 			}
@@ -182,7 +186,7 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 		}
 		err = transportError(clock.ctx, err)
 		if attempt > 0 || !c.mayRetry(clock, spec, o, err) {
-			done(err)
+			done(err, false)
 			return ForwardedReply{}, err
 		}
 	}
@@ -195,10 +199,31 @@ type cancelOnClose struct {
 	cancel func()
 	n      int64
 	err    error
+	// keepHead keeps the first maxErrorReplyBytes of the reply in head: an
+	// error reply, which the breaker reads once it has passed through.
+	keepHead bool
+	head     []byte
+}
+
+// maxErrorReplyBytes bounds how much of a forwarded error reply is kept to
+// read its code; error replies are a few hundred bytes.
+const maxErrorReplyBytes = 64 << 10
+
+// forwardedError is the error a forwarded reply with a status other than
+// 200 carries, read from its first bytes.
+func forwardedError(resp *http.Response, head []byte) error {
+	plain, err := DecodeReply(resp.Header, head)
+	if err != nil {
+		plain = nil
+	}
+	return decodeAPIError(resp.StatusCode, plain)
 }
 
 func (b *cancelOnClose) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
+	if b.keepHead && len(b.head) < maxErrorReplyBytes {
+		b.head = append(b.head, p[:min(n, maxErrorReplyBytes-len(b.head))]...)
+	}
 	b.n += int64(n)
 	if err != nil && err != io.EOF {
 		b.err = err
@@ -403,7 +428,7 @@ func (c *Client) guardedSend(clock *requestClock, o callOptions, node string, sp
 	for attempt := 0; ; attempt++ {
 		data, stage, err := c.sendOnce(clock, o, spec.Name, body, started, timing)
 		if err == nil || attempt > 0 || stage == "response_error" && !isRestarting(err) || !c.mayRetry(clock, spec, o, err) {
-			done(err)
+			done(err, stage == "response_error")
 			return data, stage, err
 		}
 	}

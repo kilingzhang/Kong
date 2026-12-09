@@ -207,8 +207,8 @@ func (g *Manager) recordFlood(rec kongrpc.FloodRecord) {
 	})
 }
 
-// recordPause notes calls of this app to one method of a device being
-// paused after repeated failures.
+// recordPause notes calls of this app's links to one method of a device
+// being paused after the device left several unanswered.
 func (g *Manager) recordPause(rec kongrpc.PauseRecord) {
 	g.host.RecordDiag("mesh", "paused", map[string]any{
 		"node":    rec.Node,

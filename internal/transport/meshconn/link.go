@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync/atomic"
 
 	"kong/internal/kongproto"
 )
@@ -84,11 +85,22 @@ type Link interface {
 	Peer() string
 	// Kind is "quic", "local" or "ssh".
 	Kind() string
+	// Road names the road the link travels now. It takes a new value
+	// whenever the link comes up or changes path, and keeps it while the
+	// link stays on the same road. It is 0 while there is none, and always
+	// for a link on the same machine.
+	Road() uint64
 	// Done is closed once the link can carry no more streams.
 	Done() <-chan struct{}
 	// Close tears the link down; open streams fail.
 	Close() error
 }
+
+// roads numbers every road any link of this process takes, so two links, or
+// the links of a replaced endpoint, never share a road number.
+var roads atomic.Uint64
+
+func nextRoad() uint64 { return roads.Add(1) }
 
 var (
 	// ErrLinkDown is returned when a stream is opened on a link that is gone.

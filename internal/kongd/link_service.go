@@ -670,8 +670,8 @@ func (s *Server) recordFlood(device string, rec kongrpc.FloodRecord) {
 	s.logger.Printf("flood_detected: %s %s from %s (%d refused)", e.Device, rec.Method, firstNonEmptyString(rec.Feature, "forwarded"), rec.Rejected)
 }
 
-// recordPause notes calls of one of this server's clients to one method of
-// device being paused after repeated failures.
+// recordPause notes calls of one of this server's links to one method of
+// device being paused after the device left several unanswered.
 func (s *Server) recordPause(device string, rec kongrpc.PauseRecord) {
 	e := rec.Entry(device)
 	s.meshJournal().AddLink(e)

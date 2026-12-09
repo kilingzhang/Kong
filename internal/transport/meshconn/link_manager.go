@@ -447,6 +447,8 @@ type peerLink struct {
 	attempts   int
 	lastErr    string
 	path       irohp2p.ConnInfo
+	// road is the road the link travels now (see Link.Road).
+	road uint64
 	// reported is the delay and loss last sent in an event.
 	reportedRTT  int64
 	reportedLoss int64
@@ -831,6 +833,12 @@ func (l *peerLink) State() LinkState {
 func (l *peerLink) Peer() string { return l.key }
 func (l *peerLink) Kind() string { return "quic" }
 
+func (l *peerLink) Road() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.road
+}
+
 // Done is closed when the current connection ends.
 func (l *peerLink) Done() <-chan struct{} {
 	l.mu.Lock()
@@ -872,6 +880,7 @@ func (a *absentLink) MaxDatagramSize() int                         { return 0 }
 func (a *absentLink) State() LinkState                             { return LinkDown }
 func (a *absentLink) Peer() string                                 { return a.key }
 func (a *absentLink) Kind() string                                 { return "quic" }
+func (a *absentLink) Road() uint64                                 { return 0 }
 func (a *absentLink) Close() error                                 { return nil }
 func (a *absentLink) Done() <-chan struct{} {
 	ch := make(chan struct{})
