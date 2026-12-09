@@ -13,6 +13,7 @@ import (
 
 type sidebarPreviewRequests struct {
 	hover          *sidebarHoverCardRequest
+	anchorBound    bool
 	frameReady     bool
 	surf           kit.AgentSurfaceSpec
 	sideTones      kit.AgentSidebarTones
@@ -22,6 +23,24 @@ type sidebarPreviewRequests struct {
 	motionDisabled bool
 	swipeGate      int8 // 0=unset, 1=false, 2=true
 	nextTimer      time.Duration
+}
+
+// bindHoverAnchor binds the shared hover-card anchor at most once per build.
+// Several sidebar rows can report a hover in the same pass, and MyGo panics
+// when a shared Handle is bound to more than one element in one build.
+func (pr *sidebarPreviewRequests) bindHoverAnchor(s *Controller, sessID string, row ui.Element) {
+	if s == nil || s.shelves.HoverCard.SessionID != sessID {
+		return
+	}
+	if pr == nil {
+		row.Bind(&s.shelves.HoverCard.Anchor)
+		return
+	}
+	if pr.anchorBound {
+		return
+	}
+	pr.anchorBound = true
+	row.Bind(&s.shelves.HoverCard.Anchor)
 }
 
 func (pr *sidebarPreviewRequests) ensureFrame(s *Controller, c *ui.Context, t *ui.Theme, p kit.Palette) {
