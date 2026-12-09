@@ -28,16 +28,17 @@ func agentAnyItemDetailTruncated(items []*AgentRenderItem) *AgentRenderItem {
 }
 
 type AgentTimelineTraceCtx struct {
-	T                  *ui.Theme
-	P                  kit.Palette
-	Tones              kit.AgentTones
-	Tx                 locales.Messages
-	Pv                 *PaneView
-	BlockID            string
-	Sv                 *SessionView
-	ProjectRoot        string
-	TraceKey           string
-	AutoOpenThoughtKey string
+	T                   *ui.Theme
+	P                   kit.Palette
+	Tones               kit.AgentTones
+	Tx                  locales.Messages
+	Pv                  *PaneView
+	BlockID             string
+	Sv                  *SessionView
+	ProjectRoot         string
+	TraceKey            string
+	AutoOpenThoughtKey  string
+	previewedThoughtKey string
 }
 
 type agentThoughtOpenMode uint8
@@ -210,6 +211,10 @@ func (a *Controller) renderAgentWorkItemsChronological(
 				if items[k].DurationMs > 0 {
 					subDur += items[k].DurationMs
 				}
+			}
+			if tc.previewedThoughtKey != "" && agentchat.ItemKey(it) == tc.previewedThoughtKey {
+				i = j
+				continue
 			}
 			if subRunning {
 				for m := j; m < len(items); m++ {

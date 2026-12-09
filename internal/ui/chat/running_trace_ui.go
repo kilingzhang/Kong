@@ -234,16 +234,16 @@ func (a *Controller) renderAgentQuietThoughtMarkdown(
 
 func (a *Controller) renderAgentMinimalLiveThought(
 	c *ui.Context, tc AgentTimelineTraceCtx, mdOpts *markdown.Options, lt agentLiveThoughtSpan,
-) {
+) bool {
 	stateKey := tc.TraceKey + ":think:" + lt.key
 	gs := tc.Sv.TimelineGroupState(stateKey)
 	if gs.Override < 0 {
-		return
+		return false
 	}
 	body := agentThoughtGroupBody(lt.items)
 	truncItem := agentAnyItemDetailTruncated(lt.items)
 	if body == "" && truncItem == nil {
-		return
+		return false
 	}
 	sessID := ""
 	if blk := a.Host.EnsureLayout().Blocks[tc.BlockID]; blk != nil {
@@ -268,6 +268,7 @@ func (a *Controller) renderAgentMinimalLiveThought(
 			})
 		}
 	})
+	return true
 }
 
 func (a *Controller) renderAgentMinimalWorkingRow(
@@ -400,8 +401,8 @@ func (a *Controller) renderAgentMinimalRunningTrace(c *ui.Context, args agentMin
 		a.RenderAgentTimelineGroup(c, tcLive, sg, false, false, 0)
 	}
 
-	if len(args.liveThought.items) > 0 {
-		a.renderAgentMinimalLiveThought(c, tcLive, mdOpts, args.liveThought)
+	if len(args.liveThought.items) > 0 && a.renderAgentMinimalLiveThought(c, tcLive, mdOpts, args.liveThought) {
+		args.previewedThoughtKey = args.liveThought.key
 	}
 	a.renderAgentMinimalWorkTimeline(c, args, mdOpts, timelineGroups, elapsedMs, args.liveThought)
 }
@@ -708,6 +709,7 @@ func (a *Controller) renderAgentMinimalWorkGroup(
 			tcEph := AgentTimelineTraceCtx{
 				T: t, P: p, Tones: tones, Tx: tx, Pv: pv,
 				BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, TraceKey: traceKey,
+				previewedThoughtKey: args.previewedThoughtKey,
 			}
 			a.renderAgentTimelineBody(c, tcEph, agentTimelineBodySpec{stateKey: ephemeralKey, prog: ephProg, Expanded: ephExpanded}, func() {
 				a.renderAgentWorkItemsChronological(c, tcEph, mdOpts, allWorkItems, false, 0)

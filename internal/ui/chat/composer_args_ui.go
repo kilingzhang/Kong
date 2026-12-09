@@ -190,22 +190,23 @@ type agentRollbackViewArgs struct {
 }
 
 type agentMinimalTraceArgs struct {
-	T             *ui.Theme
-	P             kit.Palette
-	Tones         kit.AgentTones
-	Tx            locales.Messages
-	Pv            *PaneView
-	BlockID       string
-	Sv            *SessionView
-	gs            *AgentTimelineGroupState
-	sessTurnStart int64
-	ProjectRoot   string
-	TraceKey      string
-	Seg           AgentTurnSegment
-	Sum           AgentTurnTraceSummary
-	Groups        []AgentTimelineGroup
-	liveThought   agentLiveThoughtSpan
-	tick          bool
+	T                   *ui.Theme
+	P                   kit.Palette
+	Tones               kit.AgentTones
+	Tx                  locales.Messages
+	Pv                  *PaneView
+	BlockID             string
+	Sv                  *SessionView
+	gs                  *AgentTimelineGroupState
+	sessTurnStart       int64
+	ProjectRoot         string
+	TraceKey            string
+	Seg                 AgentTurnSegment
+	Sum                 AgentTurnTraceSummary
+	Groups              []AgentTimelineGroup
+	liveThought         agentLiveThoughtSpan
+	previewedThoughtKey string
+	tick                bool
 }
 
 type agentMinimalWorkRenderArgs struct {
