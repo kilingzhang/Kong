@@ -31,14 +31,21 @@ libc = "0.2"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
-# iroh 1.5.0 with Kong's patches: path selection every second, tailnet and
-# proxy addresses never direct, and one direct socket per physical
-# interface. See third_party/iroh/KONG-PATCHES.md.
-# noq-proto 1.5.0 with each path's raw RTT sample in its stats, for the path
-# selector. See third_party/noq-proto/KONG-PATCHES.md.
+# iroh and noq-proto 1.5.0 with Kong's patches, from Kong's own forks
+# (github.com/kilingzhang/iroh and github.com/kilingzhang/noq, branch
+# kong-1.5). Each commit pinned here is tagged kong-1.5.N in its fork, whose
+# KONG-PATCHES.md lists the patches and how to change or upgrade them. Push
+# a fork before pinning its commit here. For local edits, see
+# docs/specs/mesh-network.md.
+# The sibling crates of iroh in that repository are patched to the same
+# commit, so the build holds one copy of each, not one from crates.io and one
+# from the fork.
 [patch.crates-io]
-iroh = { path = "../../../third_party/iroh" }
-noq-proto = { path = "../../../third_party/noq-proto" }
+iroh = { git = "https://github.com/kilingzhang/iroh", rev = "1ab15a27d7167d0a474c917a1ac2ab2997258f2c" } # kong-1.5.2
+iroh-base = { git = "https://github.com/kilingzhang/iroh", rev = "1ab15a27d7167d0a474c917a1ac2ab2997258f2c" } # kong-1.5.2
+iroh-dns = { git = "https://github.com/kilingzhang/iroh", rev = "1ab15a27d7167d0a474c917a1ac2ab2997258f2c" } # kong-1.5.2
+iroh-relay = { git = "https://github.com/kilingzhang/iroh", rev = "1ab15a27d7167d0a474c917a1ac2ab2997258f2c" } # kong-1.5.2
+noq-proto = { git = "https://github.com/kilingzhang/noq", rev = "64192a5a0b6eff2f383da0ca61c4d310904853cc" } # kong-1.5.1
 
 # macOS ld_prime + strip=debuginfo strips proc-macro metadata when MACOSX_DEPLOYMENT_TARGET != 11.0.
 [profile.release]

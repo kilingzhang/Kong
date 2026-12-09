@@ -50,8 +50,8 @@
 //! instead (see `round_trip_estimate`).
 //!
 //! iroh asks the selector on every path event and, with Kong's patch, once a
-//! second; see `third_party/iroh/KONG-PATCHES.md`. The raw RTT sample comes
-//! from Kong's patch to noq; see `third_party/noq-proto/KONG-PATCHES.md`.
+//! second; see `KONG-PATCHES.md` in Kong's iroh fork. The raw RTT sample comes
+//! from Kong's patch to noq; see `KONG-PATCHES.md` in Kong's noq fork.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
