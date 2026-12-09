@@ -10,9 +10,19 @@
 //!   carries the tailnet address it is for (to the gateway) or from (from the
 //!   gateway) in front of the QUIC packet: family (4 or 6), address, port.
 //!
+//! Only the side that dialed a link opens its paths, and a Tailscale node
+//! admits a packet its ACL refuses only as a reply on a flow the node opened
+//! itself. With a one-way ACL (tag:dev may reach tag:remote, tag:remote may
+//! not reach tag:dev), a link dialed from the refused side would never get a
+//! tailnet path. So the side that accepted a link knocks: while the link has
+//! no tailnet path it sends [`KNOCK`] to the dialer's tailnet addresses, which
+//! opens the flow on its own node, and the dialer's next path attempt comes
+//! in as a reply. Receivers drop knocks.
+//!
 //! A tailnet address of a peer is a `CustomAddr` with `TAILNET_TRANSPORT_ID`
 //! and the socket address as data (address bytes, then the port big-endian).
 
+use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroUsize;
@@ -21,7 +31,7 @@ use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use iroh::endpoint::transports::{CustomEndpoint, CustomSender, CustomTransport, RecvInfo, Transmit};
-use iroh_base::CustomAddr;
+use iroh_base::{CustomAddr, EndpointId};
 use tokio::net::UdpSocket;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
@@ -32,6 +42,11 @@ pub(crate) const TAILNET_TRANSPORT_ID: u64 = 0x6b6f_6e67_746e;
 
 const RECV_QUEUE: usize = 1024;
 const MAX_PACKET: usize = 65_535;
+
+/// The knock: too short to be a QUIC packet (an older receiver's QUIC drops
+/// it unanswered: 11 bytes is below the smallest packet it would answer with
+/// a stateless reset) and with the QUIC fixed bit clear.
+pub(crate) const KNOCK: &[u8] = b"\x00kong-knock";
 
 /// Encodes a tailnet socket address as a custom address.
 pub(crate) fn encode_addr(sa: SocketAddr) -> CustomAddr {
@@ -158,6 +173,8 @@ struct Shared {
     active: RwLock<Option<Active>>,
     deliver: Mutex<Option<mpsc::Sender<Packet>>>,
     local: Mutex<Option<CustomAddr>>,
+    /// The tailnet addresses of every device the endpoint was told about.
+    peers: Mutex<HashMap<EndpointId, Vec<SocketAddr>>>,
 }
 
 /// The tailnet transport of one endpoint.
@@ -174,8 +191,42 @@ impl Tailnet {
                 active: RwLock::new(None),
                 deliver: Mutex::new(None),
                 local: Mutex::new(None),
+                peers: Mutex::new(HashMap::new()),
             }),
         }
+    }
+
+    /// Records the tailnet addresses of a device; none forgets it.
+    pub(crate) fn set_peer(&self, id: EndpointId, addrs: Vec<SocketAddr>) {
+        let mut peers = self.shared.peers.lock().unwrap();
+        if addrs.is_empty() {
+            peers.remove(&id);
+        } else {
+            peers.insert(id, addrs);
+        }
+    }
+
+    /// The tailnet addresses of a device, if it has any.
+    pub(crate) fn peer_addrs(&self, id: &EndpointId) -> Vec<SocketAddr> {
+        self.shared.peers.lock().unwrap().get(id).cloned().unwrap_or_default()
+    }
+
+    /// Sends a knock to `dst`, which opens the flow on this device's
+    /// Tailscale node. Nothing is sent while the tailnet is off.
+    pub(crate) fn knock(&self, dst: SocketAddr) {
+        let guard = self.shared.active.read().unwrap();
+        let Some(active) = guard.as_ref() else {
+            return;
+        };
+        if crate::faults::active(crate::faults::Road::Tailnet) {
+            let src = self.shared.local.lock().unwrap().as_ref().and_then(decode_addr);
+            if crate::faults::judge_from(crate::faults::Road::Tailnet, src, dst, KNOCK.len())
+                == crate::faults::Verdict::Drop
+            {
+                return;
+            }
+        }
+        let _ = send_now(active, dst, KNOCK);
     }
 
     /// Switches the mode. Returns this device's tailnet address, and the
@@ -264,6 +315,10 @@ async fn read_loop(shared: Arc<Shared>, sock: Arc<UdpSocket>, gateway: Option<So
             }
             None => (src, Bytes::copy_from_slice(&buf[..n])),
         };
+        // A knock has done its work by leaving the sender's node.
+        if data.as_ref() == KNOCK {
+            continue;
+        }
         let tx = shared.deliver.lock().unwrap().clone();
         if let Some(tx) = tx {
             // A full queue drops the packet, as a full socket buffer would.
@@ -356,7 +411,7 @@ impl CustomSender for TailnetSender {
         &self,
         cx: &mut Context,
         dst: &CustomAddr,
-        _src: Option<&CustomAddr>,
+        src: Option<&CustomAddr>,
         transmit: &Transmit<'_>,
     ) -> Poll<io::Result<()>> {
         let Some(dst) = decode_addr(dst) else {
@@ -368,7 +423,10 @@ impl CustomSender for TailnetSender {
             return Poll::Ready(Ok(()));
         };
         if crate::faults::active(crate::faults::Road::Tailnet) {
-            match crate::faults::judge(crate::faults::Road::Tailnet, dst, transmit.contents.len()) {
+            let src = src
+                .and_then(decode_addr)
+                .or_else(|| self.shared.local.lock().unwrap().as_ref().and_then(decode_addr));
+            match crate::faults::judge_from(crate::faults::Road::Tailnet, src, dst, transmit.contents.len()) {
                 crate::faults::Verdict::Pass => {}
                 crate::faults::Verdict::Drop => return Poll::Ready(Ok(())),
                 crate::faults::Verdict::Delay(d) => {
@@ -464,5 +522,27 @@ mod tests {
             }
         );
         assert!(Mode::parse("", "127.0.0.1:5000", "").is_err());
+    }
+
+    #[test]
+    fn a_knock_is_never_a_quic_packet() {
+        // QUIC v1 sets the fixed bit (0x40) in every packet's first byte, and
+        // the knock is shorter than the smallest packet a QUIC endpoint
+        // answers with a stateless reset (21 bytes).
+        assert_eq!(KNOCK[0] & 0x40, 0);
+        assert!(KNOCK.len() <= 21);
+    }
+
+    #[test]
+    fn peers_are_remembered_and_forgotten() {
+        let tn = Tailnet::new();
+        let id = iroh_base::SecretKey::from_bytes(&[7u8; 32]).public();
+        let addr: SocketAddr = "100.64.0.3:7843".parse().unwrap();
+        tn.set_peer(id, vec![addr]);
+        assert_eq!(tn.peer_addrs(&id), vec![addr]);
+        tn.set_peer(id, Vec::new());
+        assert!(tn.peer_addrs(&id).is_empty());
+        // With the tailnet off a knock sends nothing and does not fail.
+        tn.knock(addr);
     }
 }

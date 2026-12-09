@@ -50,6 +50,11 @@ const LINK_IDLE_TIMEOUT: Duration = Duration::from_secs(9);
 /// takes this one's place.
 const CLOSE_REPLACED: u32 = 1;
 
+/// How often the side that accepted a link knocks on the dialer's tailnet
+/// addresses while the link has no tailnet path (see `tailnet`). The dialer
+/// tries a road with no path again about as often (iroh patch 4).
+const TAILNET_KNOCK_INTERVAL: Duration = Duration::from_secs(5);
+
 static TOKIO_RT: OnceLock<Result<Runtime, String>> = OnceLock::new();
 
 fn tokio_rt() -> Result<&'static Runtime, Error> {
@@ -233,12 +238,43 @@ fn peer_endpoint_addr(peer: &PeerAddr) -> Result<EndpointAddr, Error> {
             }
         }
     }
-    for raw in &peer.tailnet_addrs {
-        if let Ok(sa) = raw.trim().parse::<SocketAddr>() {
-            addr = addr.with_addrs([TransportAddr::Custom(tailnet::encode_addr(sa))]);
-        }
+    for sa in peer_tailnet_addrs(peer) {
+        addr = addr.with_addrs([TransportAddr::Custom(tailnet::encode_addr(sa))]);
     }
     Ok(addr)
+}
+
+fn peer_tailnet_addrs(peer: &PeerAddr) -> Vec<SocketAddr> {
+    peer.tailnet_addrs
+        .iter()
+        .filter_map(|raw| raw.trim().parse::<SocketAddr>().ok())
+        .collect()
+}
+
+/// Knocks on the dialer's tailnet addresses while an accepted link has no
+/// tailnet path, so a Tailscale ACL that refuses the dialer still lets its
+/// path in as replies. Ends with the connection.
+fn spawn_tailnet_knocker(rt: &Runtime, tailnet: tailnet::Tailnet, conn: &Connection) {
+    let peer = conn.remote_id();
+    let weak = conn.weak_handle();
+    rt.spawn(async move {
+        loop {
+            let Some(conn) = weak.upgrade() else { return };
+            if conn.close_reason().is_some() {
+                return;
+            }
+            let has_tailnet_path = conn.paths().iter().any(|p| {
+                matches!(p.remote_addr(), TransportAddr::Custom(c) if tailnet::decode_addr(c).is_some())
+            });
+            drop(conn);
+            if !has_tailnet_path {
+                for dst in tailnet.peer_addrs(&peer) {
+                    tailnet.knock(dst);
+                }
+            }
+            tokio::time::sleep(TAILNET_KNOCK_INTERVAL).await;
+        }
+    });
 }
 
 fn endpoint_info(ep: &IrohEndpoint) -> EndpointInfo {
@@ -305,6 +341,7 @@ impl Faults for NativeFaults {
                 delay: Duration::from_millis(r.delay_ms.max(0) as u64),
                 rate_kbps: u32::try_from(r.rate_kbps.max(0)).unwrap_or(u32::MAX),
                 queue: Duration::from_millis(r.queue_ms.max(0) as u64),
+                replies_only: r.replies_only,
             });
         }
         faults::set(out);
@@ -416,6 +453,11 @@ impl NativeEndpoint {
             .as_ref()
             .map(|slot| slot.ep.clone())
             .ok_or(Error::Closed)
+    }
+
+    fn tailnet(&self) -> Result<tailnet::Tailnet, Error> {
+        let guard = self.inner.lock().unwrap();
+        guard.as_ref().map(|slot| slot.tailnet.clone()).ok_or(Error::Closed)
     }
 
     fn selector(&self) -> Result<Arc<KongPathSelector>, Error> {
@@ -641,6 +683,7 @@ impl Endpoint for NativeEndpoint {
                 res = rx_guard.recv() => res.ok_or(Error::Closed),
             }
         })?;
+        spawn_tailnet_knocker(tokio_rt()?, self.tailnet()?, &conn);
         Ok(Arc::new(NativeConn {
             conn,
             selector: self.selector()?,
@@ -651,6 +694,7 @@ impl Endpoint for NativeEndpoint {
         let ep = self.get()?;
         let selector = self.selector()?;
         let addr = peer_endpoint_addr(&peer)?;
+        self.tailnet()?.set_peer(addr.id, peer_tailnet_addrs(&peer));
         let alpn_bytes = alpn.trim().as_bytes().to_vec();
         let conn = block_with_ctx(ctx, async move {
             ep.connect(addr, &alpn_bytes)
@@ -668,15 +712,14 @@ impl Endpoint for NativeEndpoint {
                 .map(|slot| slot.memory_lookup.clone())
                 .ok_or(Error::Closed)?
         };
-        lookup.add_endpoint_info(peer_endpoint_addr(&peer)?);
+        let addr = peer_endpoint_addr(&peer)?;
+        self.tailnet()?.set_peer(addr.id, peer_tailnet_addrs(&peer));
+        lookup.add_endpoint_info(addr);
         Ok(())
     }
 
     fn set_tailnet(&self, _ctx: &Context, cfg: TailnetConfig) -> Result<TailnetInfo, Error> {
-        let tn = {
-            let guard = self.inner.lock().unwrap();
-            guard.as_ref().map(|slot| slot.tailnet.clone()).ok_or(Error::Closed)?
-        };
+        let tn = self.tailnet()?;
         let mode = tailnet::Mode::parse(&cfg.bind, &cfg.gateway, &cfg.addr).map_err(Error::other)?;
         let (addr, local) = tn
             .configure(tokio_rt()?, mode)

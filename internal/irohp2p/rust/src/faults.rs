@@ -1,8 +1,9 @@
-//! Fault injection for Kong's in-process mesh tests: loss, blocking, delay and
-//! a bottleneck with a queue, per road and destination address. Nothing is
-//! installed until a test sets rules; production never does.
+//! Fault injection for Kong's in-process mesh tests: loss, blocking, delay, a
+//! bottleneck with a queue, and a Tailscale ACL that refuses the sender, per
+//! road and destination address. Nothing is installed until a test sets
+//! rules; production never does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -29,6 +30,10 @@ pub(crate) struct Rule {
     /// The longest a packet waits in the bottleneck queue; a packet that would
     /// wait longer is dropped. Zero for a queue without limit.
     pub queue: Duration,
+    /// A packet passes only on a flow its destination opened: after the
+    /// destination sent to the sender. This is what a Tailscale node does
+    /// with a packet its ACL refuses. Tailnet road only.
+    pub replies_only: bool,
 }
 
 /// What happens to one packet.
@@ -43,12 +48,16 @@ static RULES: RwLock<Vec<Rule>> = RwLock::new(Vec::new());
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// When each destination's bottleneck is next free.
 static QUEUES: Mutex<Option<HashMap<SocketAddr, Instant>>> = Mutex::new(None);
+/// Every (sender, destination) pair a tailnet packet was sent on while rules
+/// are set, which `replies_only` reads as the flows each node opened.
+static FLOWS: Mutex<Option<HashSet<(SocketAddr, SocketAddr)>>> = Mutex::new(None);
 
 /// Replaces every rule. An empty list removes fault injection.
 pub(crate) fn set(rules: Vec<Rule>) {
     let direct = rules.iter().any(|r| r.road == Road::Direct);
     *RULES.write().unwrap() = rules;
     *QUEUES.lock().unwrap() = None;
+    *FLOWS.lock().unwrap() = None;
     if direct {
         iroh::endpoint::set_ip_send_filter(Some(Arc::new(|dst: SocketAddr, len: usize| {
             match judge(Road::Direct, dst, len) {
@@ -67,6 +76,19 @@ pub(crate) fn set(rules: Vec<Rule>) {
 /// delays each send by its wait in the destination's queue plus the time the
 /// rate takes to carry it, so sends leave in order.
 pub(crate) fn judge(road: Road, dst: SocketAddr, len: usize) -> Verdict {
+    judge_from(road, None, dst, len)
+}
+
+/// Decides one send of `len` bytes from `src`, when the sender knows its own
+/// address, and records the flow for `replies_only` rules.
+pub(crate) fn judge_from(road: Road, src: Option<SocketAddr>, dst: SocketAddr, len: usize) -> Verdict {
+    let mut opened_by_dst = false;
+    if let Some(src) = src {
+        let mut flows = FLOWS.lock().unwrap();
+        let flows = flows.get_or_insert_with(HashSet::new);
+        flows.insert((src, dst));
+        opened_by_dst = flows.contains(&(dst, src));
+    }
     let rules = RULES.read().unwrap();
     let Some(rule) = rules
         .iter()
@@ -76,7 +98,7 @@ pub(crate) fn judge(road: Road, dst: SocketAddr, len: usize) -> Verdict {
     else {
         return Verdict::Pass;
     };
-    if rule.blocked {
+    if rule.blocked || (rule.replies_only && !opened_by_dst) {
         return Verdict::Drop;
     }
     if rule.loss_permille > 0 {
@@ -123,14 +145,14 @@ mod tests {
     fn loss_rate_is_exact_and_blocking_drops_all() {
         let _turn = TURN.lock().unwrap();
         let dst: SocketAddr = "127.0.0.1:5000".parse().unwrap();
-        set(vec![Rule { road: Road::Tailnet, ip: None, port: 5000, loss_permille: 130, blocked: false, delay: Duration::ZERO, rate_kbps: 0, queue: Duration::ZERO }]);
+        set(vec![Rule { road: Road::Tailnet, ip: None, port: 5000, loss_permille: 130, blocked: false, delay: Duration::ZERO, rate_kbps: 0, queue: Duration::ZERO, replies_only: false }]);
         let dropped = (0..1000).filter(|_| judge(Road::Tailnet, dst, 100) == Verdict::Drop).count();
         assert_eq!(dropped, 130);
         assert_eq!(judge(Road::Tailnet, "127.0.0.1:5001".parse().unwrap(), 100), Verdict::Pass);
-        set(vec![Rule { road: Road::Tailnet, ip: None, port: 0, loss_permille: 0, blocked: true, delay: Duration::ZERO, rate_kbps: 0, queue: Duration::ZERO }]);
+        set(vec![Rule { road: Road::Tailnet, ip: None, port: 0, loss_permille: 0, blocked: true, delay: Duration::ZERO, rate_kbps: 0, queue: Duration::ZERO, replies_only: false }]);
         assert_eq!(judge(Road::Tailnet, dst, 100), Verdict::Drop);
         let ip = Some("127.0.0.2".parse().unwrap());
-        set(vec![Rule { road: Road::Tailnet, ip, port: 0, loss_permille: 0, blocked: true, delay: Duration::ZERO, rate_kbps: 0, queue: Duration::ZERO }]);
+        set(vec![Rule { road: Road::Tailnet, ip, port: 0, loss_permille: 0, blocked: true, delay: Duration::ZERO, rate_kbps: 0, queue: Duration::ZERO, replies_only: false }]);
         assert_eq!(judge(Road::Tailnet, dst, 100), Verdict::Pass);
         assert_eq!(judge(Road::Tailnet, "127.0.0.2:5000".parse().unwrap(), 100), Verdict::Drop);
         set(Vec::new());
@@ -152,6 +174,7 @@ mod tests {
             delay: Duration::from_millis(5),
             rate_kbps: 1000,
             queue: Duration::from_millis(35),
+            replies_only: false,
         }]);
         let delays: Vec<Verdict> = (0..5).map(|_| judge(Road::Tailnet, dst, 1250)).collect();
         let ms = |v: &Verdict| match v {
@@ -166,6 +189,44 @@ mod tests {
         assert_eq!(delays[4], Verdict::Drop);
         // Another destination has its own queue.
         assert!(matches!(judge(Road::Tailnet, "127.0.0.1:6001".parse().unwrap(), 1250), Verdict::Delay(_)));
+        set(Vec::new());
+    }
+
+    #[test]
+    fn replies_only_admits_flows_the_destination_opened() {
+        let _turn = TURN.lock().unwrap();
+        let a: SocketAddr = "127.0.0.1:7001".parse().unwrap();
+        let b: SocketAddr = "127.0.0.1:7002".parse().unwrap();
+        // b refuses a, as a Tailscale ACL that lets b reach a but not back.
+        set(vec![Rule {
+            road: Road::Tailnet,
+            ip: None,
+            port: b.port(),
+            loss_permille: 0,
+            blocked: false,
+            delay: Duration::ZERO,
+            rate_kbps: 0,
+            queue: Duration::ZERO,
+            replies_only: true,
+        }]);
+        assert_eq!(judge_from(Road::Tailnet, Some(a), b, 100), Verdict::Drop);
+        assert_eq!(judge(Road::Tailnet, b, 100), Verdict::Drop);
+        // b opens the flow; a's packets come in as replies.
+        assert_eq!(judge_from(Road::Tailnet, Some(b), a, 11), Verdict::Pass);
+        assert_eq!(judge_from(Road::Tailnet, Some(a), b, 100), Verdict::Pass);
+        // New rules forget the flows.
+        set(vec![Rule {
+            road: Road::Tailnet,
+            ip: None,
+            port: b.port(),
+            loss_permille: 0,
+            blocked: false,
+            delay: Duration::ZERO,
+            rate_kbps: 0,
+            queue: Duration::ZERO,
+            replies_only: true,
+        }]);
+        assert_eq!(judge_from(Road::Tailnet, Some(a), b, 100), Verdict::Drop);
         set(Vec::new());
     }
 }
