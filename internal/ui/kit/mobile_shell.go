@@ -442,7 +442,11 @@ func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) 
 		themeIcon = AgentSunIcon
 	}
 	p := opts.Palette
-	pillH := float32(38)
+	itemSize := opts.ButtonSize
+	if itemSize < MinTouchTarget {
+		itemSize = MinTouchTarget
+	}
+	pillH := itemSize
 	pillR := pillH / 2
 	capsule := ui.Row(c.Key(opts.KeyPrefix+"-utilities-capsule")).
 		Height(pillH).Padding(0, 3).Gap(2).AlignItems(ui.Center).Shrink(0)
@@ -453,7 +457,7 @@ func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) 
 		ApplyPhoneCardElevation(capsule, dark)
 	}
 	renderItem := func(key, label string, icon IconRef, onClick func()) {
-		btn := ui.ButtonBase(c.Key(key)).Size(36, 32).Radius(16).Center().Shrink(0).
+		btn := ui.ButtonBase(c.Key(key)).Size(itemSize, itemSize).Radius(itemSize / 2).Center().Shrink(0).
 			Label(label).Tooltip(label)
 		fg := p.Muted
 		if btn.Pressed() {

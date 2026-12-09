@@ -597,6 +597,15 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 
 	click(t, tt, "Edited 1 file · 3 steps")
 	assertHeaderLockedFrames("snappy-trace-expand", "Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
+	// The disclosure hold keeps the clicked header stationary for about half a
+	// second; the jump-to-latest pill fades in once that settle window ends.
+	for range 90 {
+		if hasJumpLatest(tt, a) {
+			break
+		}
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
 	if pv.Creating.PinnedBottom || pv.Scroll.MaxY <= maxYBefore+60 || !hasJumpLatest(tt, a) {
 		t.Fatalf("expected downward trace expand to grow MaxY without chasing bottom: pinned=%v maxY=%.1f->%.1f", pv.Creating.PinnedBottom, maxYBefore, pv.Scroll.MaxY)
 	}
@@ -609,6 +618,13 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 
 	click(t, tt, "Edited 1 file · 3 steps")
 	assertHeaderLockedFrames("reopen-trace-for-step", "Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
+	for range 90 {
+		if hasJumpLatest(tt, a) {
+			break
+		}
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
 	click(t, tt, a.msg().AgentJumpToLatest())
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()

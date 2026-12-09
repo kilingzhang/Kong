@@ -597,7 +597,14 @@ func (s *Controller) renderSidebarListBody(c *ui.Context, a sidebarListBodyArgs)
 					s.renderAgentSidebarHeader(c, t, p, m, tx)
 					s.renderMobileStatusFilterPills(c, t, p, tx)
 				}
-				listCol := ui.Column(c.Key("sidebar-session-lists")).MinWidth(0).Gap(listGap).Shrink(0)
+				// The list column carries the viewport min height so its
+				// trailing Spacer still pins the bottom drawers to the bottom.
+				// With in-scroll phone chrome the chrome takes that space.
+				listMinH := viewportH
+				if scrollPhoneChrome {
+					listMinH = max(0, viewportH-102)
+				}
+				listCol := ui.Column(c.Key("sidebar-session-lists")).MinHeight(listMinH).MinWidth(0).Gap(listGap).Shrink(0)
 				if phoneRoot && !kit.MotionDisabled(s.h.Motion(), c) && !c.Instant() {
 					prevFilter := ui.Local(c.Root(), "phone-status-filter-prev", func() kit.PhoneSessionFilter {
 						return s.search.PhoneStatusFilter

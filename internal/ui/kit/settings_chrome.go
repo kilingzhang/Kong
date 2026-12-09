@@ -127,7 +127,7 @@ func SettingsRow(c *ui.Context, p Palette, title, detail string, control func())
 	labelMinW := float32(0)
 	if IsPhoneWorkspace(c) {
 		row.Wrap().GapX(12).GapY(8)
-		labelMinW = 112
+		labelMinW = 176
 	}
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(labelMinW).Gap(2).Children(func() {

@@ -665,9 +665,7 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 			a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y, a.chatCtrl().State.SidebarShelves.SidebarListScroll.MaxY)
 	}
 
-	if err := tt.Click("Kong"); err != nil {
-		t.Fatalf("tap Kong header to scroll session list to top: %v", err)
-	}
+	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileTabSessions())
 	tt.Frame()
 	if a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y > 1 {
 		t.Fatalf("expected tapping Kong brand header to scroll session list back to top, got Y=%.1f", a.chatCtrl().State.SidebarShelves.SidebarListScroll.Y)
