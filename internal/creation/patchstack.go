@@ -1,3 +1,5 @@
+// Package creation builds Creation Mode changes as a patch stack and runs their gates.
+// Active spec: docs/specs/creation-and-observability.md
 package creation
 
 import (

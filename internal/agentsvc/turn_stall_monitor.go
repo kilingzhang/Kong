@@ -2,6 +2,8 @@
 
 package agentsvc
 
+// Active spec: docs/specs/resource-protection.md
+
 import (
 	"context"
 	"kong/internal/agentproto"

@@ -1,5 +1,6 @@
 // Package agentproto provides zero-dependency engine identifiers and
 // declarative capability contracts shared across UI, client adapters, and L1/L2 drivers.
+// Active spec: docs/specs/scheduling-and-sessions.md
 package agentproto
 
 import "strings"

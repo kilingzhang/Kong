@@ -4,6 +4,7 @@
 // the Creation Mode agent. Every command returns bounded, redacted metadata;
 // it never writes to the store, never accepts raw SQL or arbitrary file paths,
 // and never reads message bodies.
+// Active spec: docs/specs/creation-and-observability.md
 package agentinspect
 
 import (

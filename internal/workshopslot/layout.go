@@ -1,3 +1,5 @@
+// Package workshopslot owns Creation Mode build slots, canary checks, and promotion.
+// Active spec: docs/specs/creation-and-observability.md
 package workshopslot
 
 import (

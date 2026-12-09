@@ -34,7 +34,7 @@ func checkMarkdownRelativeLinks(t *testing.T, docRelPath, content string) {
 }
 
 func TestDocHygieneLivingDocsLinksAndSpecIndex(t *testing.T) {
-	for _, doc := range []string{"README.md", "CONTRIBUTING.md", "AGENTS.md", "docs/specs/README.md"} {
+	for _, doc := range []string{"README.md", "PRODUCT.md", "CONTRIBUTING.md", "AGENTS.md", "docs/specs/README.md"} {
 		raw, err := os.ReadFile(doc)
 		if err != nil {
 			t.Fatalf("read living doc %s: %v", doc, err)
@@ -47,6 +47,21 @@ func TestDocHygieneLivingDocsLinksAndSpecIndex(t *testing.T) {
 			}
 		}
 		checkMarkdownRelativeLinks(t, doc, txt)
+	}
+
+	index, err := os.ReadFile("docs/specs/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs, err := filepath.Glob("docs/specs/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range specs {
+		name := filepath.Base(spec)
+		if name != "README.md" && !strings.Contains(string(index), "("+name+")") {
+			t.Errorf("docs/specs/README.md does not list %s", name)
+		}
 	}
 }
 

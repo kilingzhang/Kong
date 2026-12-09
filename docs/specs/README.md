@@ -1,8 +1,19 @@
 # Kong Specifications
 
-Active specifications preserved due to concurrent workspace edits:
+Product vision and confirmed scope: [PRODUCT.md](../../PRODUCT.md). Visual design: [DESIGN.md](../../DESIGN.md).
 
-- [mobile-experience.md](mobile-experience.md)
-- [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md)
-- [mcp-apps.md](mcp-apps.md) (proposed)
-- [mesh-network.md](mesh-network.md) (proposed)
+Each domain spec describes the code as it is: ownership, state boundaries, and invariants. When a change moves a boundary or breaks an invariant, update the spec in the same change. Each file's `Status` line says whether it is active or still a proposal.
+
+## Domains
+
+- [scheduling-and-sessions.md](scheduling-and-sessions.md): sessions across engines, side chats, schedulers, scheduled tasks, MCP and CLI capabilities
+- [worktrees.md](worktrees.md): Git worktree creation, setup, handoff, and cleanup
+- [resource-protection.md](resource-protection.md): per-session CPU and memory budgets, stall detection
+- [creation-and-observability.md](creation-and-observability.md): Creation Mode and `kong inspect`
+- [mesh-network.md](mesh-network.md): device links, request lanes, and network evidence
+- [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md): remote desktop, Apple Screen Sharing, host permissions
+- [mobile-experience.md](mobile-experience.md): iPhone and iPad experience
+
+## Proposals
+
+- [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls

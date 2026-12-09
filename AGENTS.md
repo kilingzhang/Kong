@@ -6,3 +6,4 @@
 - **Release policy**: Publish macOS and iOS betas together with `./script/publish-release.sh --publish --beta`. Promote a release to stable only on explicit user request, reusing that beta's commit with updated version and build metadata.
 - **Concurrent sessions**: Re-read target files right before editing, check `ps` before building or installing, and preserve unrelated uncommitted edits from sibling sessions.
 - **Clean replacement**: When changing a requirement, protocol, or UI flow, delete the superseded code branches, fields, RPCs, locale keys, and retired tests in the same change.
+- **Product and domain docs**: [PRODUCT.md](PRODUCT.md) holds the confirmed product vision; change it only with the user's explicit agreement. [docs/specs/README.md](docs/specs/README.md) lists the domain specs: update the matching spec when a change moves a domain boundary or invariant. Slimming agent instructions never deletes these files.

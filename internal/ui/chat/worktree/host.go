@@ -1,3 +1,5 @@
+// Package worktree renders worktree setup, branch, and removal UI for chat sessions.
+// Active spec: docs/specs/worktrees.md
 package worktree
 
 import (

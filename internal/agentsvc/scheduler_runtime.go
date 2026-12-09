@@ -1,5 +1,7 @@
 //go:build !ios && !android
 
+// Package agentsvc runs Kong sessions across provider engines, schedulers, and scheduled tasks.
+// Active spec: docs/specs/scheduling-and-sessions.md
 package agentsvc
 
 import (
