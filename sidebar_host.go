@@ -634,7 +634,13 @@ func (a *app) triggerSidebarPullRefresh() {
 	if a == nil {
 		return
 	}
-	a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq++
+	shelves := &a.chatCtrl().State.SidebarShelves
+	if shelves.SidebarRefreshInFlight {
+		return
+	}
+	shelves.SidebarRefreshInFlight = true
+	shelves.SidebarRefreshSeq++
+	seq := shelves.SidebarRefreshSeq
 	a.gwMgr().RefreshServerStatus()
 	a.chatCtrl().RefreshCodexStatusAsync()
 	if a.winLifecycle.runtimeReady {
@@ -659,7 +665,8 @@ func (a *app) triggerSidebarPullRefresh() {
 	a.gw.Mu.RUnlock()
 
 	if len(targets) == 0 {
-		a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing = false
+		shelves.SidebarRefreshInFlight = false
+		shelves.SidebarRefresh.Refreshing = false
 		a.invalidateAllWindows()
 		return
 	}
@@ -696,7 +703,11 @@ func (a *app) triggerSidebarPullRefresh() {
 			wg.Wait()
 		}
 		a.chatCtrl().AgentRunMain(func() {
-			a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing = false
+			// A newer pull owns the indicator; an older fetch must not clear it.
+			if a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq == seq {
+				a.chatCtrl().State.SidebarShelves.SidebarRefreshInFlight = false
+				a.chatCtrl().State.SidebarShelves.SidebarRefresh.Refreshing = false
+			}
 			a.invalidateAllWindows()
 		})
 	})
