@@ -315,7 +315,7 @@ func sliceTurnsForFork(allTurns []agentproto.HydrateTurn, opts agentproto.ForkSe
 		}
 		forkedTurns = make([]agentproto.HydrateTurn, limit)
 		for i := 0; i < limit; i++ {
-			forkedTurns[i] = cloneTurnForBudget(allTurns[i])
+			forkedTurns[i] = cloneHydrateTurn(allTurns[i])
 		}
 	} else {
 		limit = 0

@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
@@ -14,9 +13,9 @@ import (
 	"unicode/utf8"
 )
 
-// codexLoadOlderSession fetches one page of turns older than the oldest turn
-// currently rendered. The initial hydrate is capped by a transport budget, so
-// long sessions page the rest of their persisted history on demand.
+// agentLoadOlderSession fetches one page of turns older than the oldest turn
+// currently rendered. Opening a session sends its latest turns, so long
+// sessions page the rest of their persisted history on demand.
 func (a *Controller) agentLoadOlderSession(sessionID string) {
 	a.agentLoadOlderSessionWithMode(sessionID, false)
 }
@@ -183,35 +182,6 @@ func (sv *SessionView) OlderAutoDeferred() bool {
 	return sv != nil && sv.OlderPull.OlderDeferredActiveTurnID != "" && sv.ActiveTurnID != "" && sv.OlderPull.OlderDeferredActiveTurnID == sv.ActiveTurnID
 }
 
-func (sv *SessionView) setTurnOmittedFromHydrateTurn(t agentproto.HydrateTurn, preserveBusy bool) {
-	if sv == nil || t.TurnID == "" {
-		return
-	}
-	if t.ItemsTruncated && t.OmittedItems > 0 {
-		if sv.OlderPull.TurnOmitted == nil {
-			sv.OlderPull.TurnOmitted = make(map[string]*AgentTurnOmittedState)
-		}
-		existing := sv.OlderPull.TurnOmitted[t.TurnID]
-		if existing != nil {
-			existing.Count = t.OmittedItems
-			existing.BeforeItemID = t.OmittedBefore
-			if !preserveBusy {
-				existing.Busy = false
-			}
-			existing.Error = false
-			return
-		}
-		sv.OlderPull.TurnOmitted[t.TurnID] = &AgentTurnOmittedState{
-			Count:        t.OmittedItems,
-			BeforeItemID: t.OmittedBefore,
-		}
-		return
-	}
-	if sv.OlderPull.TurnOmitted != nil {
-		delete(sv.OlderPull.TurnOmitted, t.TurnID)
-	}
-}
-
 func agentHydrateHasEarlierTurns(res agentproto.HydrateResult) bool {
 	if res.HasEarlierTurns != nil {
 		return *res.HasEarlierTurns
@@ -239,181 +209,14 @@ func (a *Controller) agentPullUnsupported(sessionID string, sv *SessionView) boo
 	return a.gwMgr.ServerGenFor(ownerSID) == sv.OlderPull.PullUnsupportedGen
 }
 
-// codexLoadTurnItems pulls one page of omitted intermediate steps inside turnID.
-func (a *Controller) agentLoadTurnItems(sessionID, turnID string) {
-	if sessionID == "" || turnID == "" {
-		return
-	}
-	sv := a.State.EnsureSessionView(sessionID)
-	om := sv.OlderPull.TurnOmitted[turnID]
-	if om == nil || om.Count <= 0 || om.Busy || a.agentPullUnsupported(sessionID, sv) {
-		return
-	}
-	ownerSID, _ := kit.SplitServerEntityID(sessionID)
-	if !a.gwMgr.HasControlBackendFor(ownerSID) {
-		return
-	}
-	beforeItemID := om.BeforeItemID
-	pullSeq := sv.OlderPull.OlderPullSeq
-	om.Busy = true
-	om.Error = false
-	sv.historyRetention.pullsInFlight++
-	sv.ContentSeq++
-	a.Host.InvalidateAllWindows()
-	gen := a.gwMgr.ServerGenFor(ownerSID)
-	started := time.Now()
-	run := func() {
-		ctx := context.Background()
-		var res agentproto.TurnItemsPageResult
-		_, err := a.gwMgr.CallAgentRPC(ctx, ownerSID, "agent.session.turn_items", map[string]any{
-			"session_id":     sessionID,
-			"turn_id":        turnID,
-			"before_item_id": beforeItemID,
-		}, &res)
-		finish := func() {
-			view := a.State.EnsureSessionView(sessionID)
-			view.historyRetention.pullsInFlight = max(0, view.historyRetention.pullsInFlight-1)
-			defer a.pruneHistoryAfterSessionWork(sessionID)
-			stalePull := a.gwMgr.ServerGenFor(ownerSID) != gen || view.OlderPull.OlderPullSeq != pullSeq
-			curOm := view.OlderPull.TurnOmitted[turnID]
-			if !stalePull && curOm != nil {
-				curOm.Busy = false
-			}
-			if stalePull {
-				a.Host.InvalidateAllWindows()
-				return
-			}
-			elapsed := time.Since(started)
-			if err != nil || elapsed >= 500*time.Millisecond {
-				a.recordAgentPullDiag("turn_items", sessionID, turnID, "", len(res.Items), elapsed, err)
-			}
-			if err != nil {
-				if kongproto.IsUnsupportedByPeer(err) {
-					view.OlderPull.PullUnsupportedGen = a.gwMgr.ServerGenFor(ownerSID)
-					view.ContentSeq++
-					a.Host.InvalidateAllWindows()
-					a.Host.QueueToast("info", a.Host.Msg().AgentHistoryNeedsServerUpdate(), "")
-					return
-				}
-				if curOm != nil {
-					curOm.Error = true
-				}
-				view.ContentSeq++
-				a.Host.InvalidateAllWindows()
-				a.Host.QueueErrorToast(err)
-				return
-			}
-			a.applyAgentTurnItems(sessionID, turnID, beforeItemID, res)
-		}
-		a.Host.PostHubUIUpdate(finish)
-	}
-	if a.Host.RuntimeReady() {
-		go run()
-	} else {
-		run()
-	}
-}
-
-func (a *Controller) applyAgentTurnItems(sessionID, turnID, requestedBeforeID string, res agentproto.TurnItemsPageResult) {
-	sv := a.State.EnsureSessionView(sessionID)
-	sess, _ := a.AgentFindSession(sessionID)
-	seen := make(map[string]bool, len(sv.Items))
-	for _, existing := range sv.Items {
-		if existing != nil && existing.ID != "" {
-			seen[existing.ID] = true
-		}
-	}
-	synthTurn := agentproto.HydrateTurn{TurnID: turnID, Status: "completed"}
-	added := make([]*AgentRenderItem, 0, len(res.Items))
-	for _, it := range res.Items {
-		if it.ID != "" && seen[it.ID] {
-			continue
-		}
-		text := it.Text
-		if it.Kind == "user" {
-			text = AgentUserMessageText(text, sess)
-		}
-		ri := AgentRenderItemFromHydrate(synthTurn, it, text)
-		if ri.UIKey == "" && ri.ID != "" {
-			ri.UIKey = ri.ID
-		}
-		_ = agentchat.ItemKey(ri)
-		agentchat.ApplyPendingItemApproval(sv.core(), ri)
-		added = append(added, ri)
-		if it.ID != "" {
-			seen[it.ID] = true
-		}
-	}
-	if res.HasMore && res.OmittedItems > 0 {
-		if sv.OlderPull.TurnOmitted == nil {
-			sv.OlderPull.TurnOmitted = make(map[string]*AgentTurnOmittedState)
-		}
-		sv.OlderPull.TurnOmitted[turnID] = &AgentTurnOmittedState{
-			Count:        res.OmittedItems,
-			BeforeItemID: res.OmittedBefore,
-		}
-	} else if sv.OlderPull.TurnOmitted != nil {
-		delete(sv.OlderPull.TurnOmitted, turnID)
-	}
-	if len(added) == 0 {
-		sv.ContentSeq++
-		a.Host.InvalidateAllWindows()
-		return
-	}
-	if sv.TurnServerItemCount != nil && sv.TurnServerItemCount[turnID] > 0 {
-		sv.TurnServerItemCount[turnID] += len(added)
-	}
-
-	insertIdx := -1
-	if requestedBeforeID != "" {
-		for idx, existing := range sv.Items {
-			if existing != nil && existing.TurnID == turnID && existing.ID == requestedBeforeID {
-				insertIdx = idx
-				break
-			}
-		}
-	}
-	if insertIdx < 0 {
-		lastUserIdx := -1
-		firstNonUserIdx := -1
-		for idx, existing := range sv.Items {
-			if existing == nil || existing.TurnID != turnID {
-				continue
-			}
-			if existing.Kind == "user" {
-				lastUserIdx = idx
-			} else if firstNonUserIdx < 0 {
-				firstNonUserIdx = idx
-			}
-		}
-		switch {
-		case firstNonUserIdx >= 0:
-			insertIdx = firstNonUserIdx
-		case lastUserIdx >= 0:
-			insertIdx = lastUserIdx + 1
-		default:
-			insertIdx = len(sv.Items)
-		}
-	}
-	merged := make([]*AgentRenderItem, 0, len(sv.Items)+len(added))
-	merged = append(merged, sv.Items[:insertIdx]...)
-	merged = append(merged, added...)
-	merged = append(merged, sv.Items[insertIdx:]...)
-	sv.historyRetention.paged = true
-	sv.Items = merged
-	sv.RebuildItemIndexes()
-	sv.ContentSeq++
-	a.agentScheduleAutoItemPulls(sessionID, sv)
-	a.Host.InvalidateAllWindows()
-}
-
 // codexPullItemDetailDeferred starts an item detail pull without mutating
 // contentSeq synchronously inside a UI build pass.
 func (a *Controller) agentPullItemDetailDeferred(sessionID, turnID, itemID string) {
 	a.agentStartItemDetailPull(sessionID, turnID, itemID, false)
 }
 
-// codexPullItemDetail pulls the full untruncated TurnItem in bounded chunks.
+// AgentPullItemDetail pulls the full TurnItem of one the session opened
+// with in short.
 func (a *Controller) AgentPullItemDetail(sessionID, turnID, itemID string) {
 	a.agentStartItemDetailPull(sessionID, turnID, itemID, true)
 }
@@ -446,41 +249,13 @@ func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, 
 	effTurnID := kit.FirstNonEmptyString(turnID, target.TurnID)
 	started := time.Now()
 	run := func() {
-		ctx := context.Background()
-		const chunkSize = 384 * 1024
-		const maxChunks = 32
-		var rawBuf []byte
-		offset := 0
-		var pullErr error
-		for chunkIdx := 0; chunkIdx < maxChunks; chunkIdx++ {
-			var chunkRes agentproto.ItemDetailChunkResult
-			_, pullErr = a.gwMgr.CallAgentRPC(ctx, ownerSID, "agent.session.item_detail", map[string]any{
-				"session_id": sessionID,
-				"turn_id":    effTurnID,
-				"item_id":    itemID,
-				"offset":     offset,
-				"max_bytes":  chunkSize,
-			}, &chunkRes)
-			if pullErr != nil {
-				break
-			}
-			if len(rawBuf) == 0 && chunkRes.TotalBytes > 0 && chunkRes.TotalBytes <= 12*1024*1024 {
-				rawBuf = make([]byte, 0, chunkRes.TotalBytes)
-			}
-			rawBuf = append(rawBuf, chunkRes.Chunk...)
-			if !chunkRes.HasMore || chunkRes.NextOffset <= offset {
-				break
-			}
-			offset = chunkRes.NextOffset
-		}
-		var fullItem agentproto.TurnItem
-		if pullErr == nil {
-			if len(rawBuf) == 0 {
-				pullErr = errors.New("empty item payload")
-			} else {
-				pullErr = json.Unmarshal(rawBuf, &fullItem)
-			}
-		}
+		var res agentproto.ItemDetailResult
+		_, pullErr := a.gwMgr.CallAgentRPC(context.Background(), ownerSID, "agent.session.item_detail", map[string]any{
+			"session_id": sessionID,
+			"turn_id":    effTurnID,
+			"item_id":    itemID,
+		}, &res)
+		fullItem := res.Item
 		finish := func() {
 			view := a.State.EnsureSessionView(sessionID)
 			defer a.pruneHistoryAfterSessionWork(sessionID)
@@ -496,7 +271,11 @@ func (a *Controller) agentStartItemDetailPull(sessionID, turnID, itemID string, 
 			}
 			elapsed := time.Since(started)
 			if pullErr != nil || elapsed >= 500*time.Millisecond {
-				a.recordAgentPullDiag("item_detail", sessionID, effTurnID, itemID, len(rawBuf), elapsed, pullErr)
+				size := 0
+				if b, err := json.Marshal(fullItem); err == nil && pullErr == nil {
+					size = len(b)
+				}
+				a.recordAgentPullDiag("item_detail", sessionID, effTurnID, itemID, size, elapsed, pullErr)
 			}
 			if pullErr != nil {
 				if kongproto.IsUnsupportedByPeer(pullErr) {

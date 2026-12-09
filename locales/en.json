@@ -637,15 +637,6 @@
   "agentHistoryLoadEarlier": "Load earlier turns",
   "agentHistoryLoadingEarlier": "Loading earlier turns…",
   "agentHistoryNeedsServerUpdate": "The Kong server needs to update before earlier turns can load.",
-  "agentTurnLoadEarlierSteps": "Load {count, plural, one {# earlier step} other {# earlier steps}}",
-  "@agentTurnLoadEarlierSteps": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "agentTurnLoadingEarlierSteps": "Loading earlier steps…",
   "agentItemLoadFull": "Load full content",
   "agentItemLoadingFull": "Loading full content…",
   "agentWorkingLive": "Working",

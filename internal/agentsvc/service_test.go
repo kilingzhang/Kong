@@ -2,7 +2,6 @@ package agentsvc
 
 import (
 	"context"
-	"fmt"
 	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
@@ -1062,59 +1061,6 @@ func TestRespondRequestUserInputEmitsMaskedAnsweredInputBeforeUnblock(t *testing
 	}
 	if gotEnv := ansItem.AnsweredInput.Answers["q_env"]; len(gotEnv) != 1 || gotEnv[0] != "staging" {
 		t.Fatalf("expected staging answer in emitted TurnItem, got %v", gotEnv)
-	}
-}
-
-func TestTrimHydrateResultToBudgetBinarySearchMatchesMinimumDrop(t *testing.T) {
-	makeTurns := func(n int) []agentproto.HydrateTurn {
-		turns := make([]agentproto.HydrateTurn, n)
-		for i := range turns {
-			turns[i] = agentproto.HydrateTurn{
-				TurnID: fmt.Sprintf("turn-%02d", i),
-				Status: "completed",
-				Items: []agentproto.TurnItem{
-					{ID: fmt.Sprintf("u-%02d", i), Kind: "user", Text: strings.Repeat("x", 1024)},
-					{ID: fmt.Sprintf("a-%02d", i), Kind: "assistant", Text: strings.Repeat("y", 2048)},
-				},
-			}
-		}
-		return turns
-	}
-
-	full := agentproto.HydrateResult{
-		Session: agentproto.Session{ID: "sess-budget", Title: "Budget Test", Status: "idle"},
-		Turns:   makeTurns(20),
-	}
-	totalSz, ok := fullHydrateResultSize(&full)
-	if !ok {
-		t.Fatal("failed to marshal full HydrateResult")
-	}
-
-	for _, budgetFrac := range []int{25, 50, 75, 95} {
-		budget := (totalSz * budgetFrac) / 100
-
-		// Compute reference minimum drop linearly.
-		ref := agentproto.HydrateResult{
-			Session: full.Session,
-			Turns:   makeTurns(20),
-		}
-		for len(ref.Turns) > 1 {
-			if sz, _ := fullHydrateResultSize(&ref); sz <= budget {
-				break
-			}
-			ref.Turns = ref.Turns[1:]
-			ref.Truncated = true
-		}
-
-		got := agentproto.HydrateResult{
-			Session: full.Session,
-			Turns:   makeTurns(20),
-		}
-		trimHydrateResultToBudget(&got, budget)
-		if got.Truncated != ref.Truncated || len(got.Turns) != len(ref.Turns) || got.Turns[0].TurnID != ref.Turns[0].TurnID {
-			t.Fatalf("budget %d (%d%%): got turns=%d first=%s, want turns=%d first=%s",
-				budget, budgetFrac, len(got.Turns), got.Turns[0].TurnID, len(ref.Turns), ref.Turns[0].TurnID)
-		}
 	}
 }
 

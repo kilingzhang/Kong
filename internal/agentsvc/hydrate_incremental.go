@@ -53,7 +53,7 @@ func turnOverlayVersion(t agentproto.HydrateTurn) int64 {
 }
 
 // TrimHydrateResultForKnownTurns removes an unchanged settled turn prefix that
-// the client already holds in memory or disk cache, turning a full 450 KiB
+// the client already holds in memory or disk cache, turning a full
 // re-hydration into a turn-level incremental delta. If any rollback/revert or
 // mismatch is detected, res is left untouched so the client receives the full
 // authoritative window.
@@ -92,13 +92,7 @@ func TrimHydrateResultForKnownTurns(res *agentproto.HydrateResult, known []agent
 		if kt.ItemCount <= 0 {
 			break
 		}
-		if st.ItemsTruncated {
-			exactTrimMatch := kt.OmittedItems == st.OmittedItems && kt.ItemCount == len(st.Items)
-			clientHasFullTurn := kt.OmittedItems == 0 && st.OmittedItems > 0 && kt.ItemCount == len(st.Items)+st.OmittedItems
-			if !exactTrimMatch && !clientHasFullTurn {
-				break
-			}
-		} else if kt.OmittedItems != 0 || len(st.Items) != kt.ItemCount {
+		if len(st.Items) != kt.ItemCount {
 			break
 		}
 		if kt.OverlayVersion != nil && turnOverlayVersion(st) != *kt.OverlayVersion {

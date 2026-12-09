@@ -4838,28 +4838,6 @@ func (msgs Messages) AgentHistoryNeedsServerUpdate() string {
 	return Catalog.Format(msgs.locale, "agentHistoryNeedsServerUpdate", nil)
 }
 
-// AgentTurnLoadEarlierSteps says "Load {count, plural, one {# earlier step} other {# earlier steps}}"
-// in the language the app shows.
-func AgentTurnLoadEarlierSteps(count int) string {
-	return In(i18n.Locale()).AgentTurnLoadEarlierSteps(count)
-}
-
-// AgentTurnLoadEarlierSteps says "Load {count, plural, one {# earlier step} other {# earlier steps}}"
-// in the language of msgs.
-func (msgs Messages) AgentTurnLoadEarlierSteps(count int) string {
-	return Catalog.Format(msgs.locale, "agentTurnLoadEarlierSteps", map[string]any{"count": count})
-}
-
-// AgentTurnLoadingEarlierSteps says "Loading earlier steps…"
-// in the language the app shows.
-func AgentTurnLoadingEarlierSteps() string { return In(i18n.Locale()).AgentTurnLoadingEarlierSteps() }
-
-// AgentTurnLoadingEarlierSteps says "Loading earlier steps…"
-// in the language of msgs.
-func (msgs Messages) AgentTurnLoadingEarlierSteps() string {
-	return Catalog.Format(msgs.locale, "agentTurnLoadingEarlierSteps", nil)
-}
-
 // AgentItemLoadFull says "Load full content"
 // in the language the app shows.
 func AgentItemLoadFull() string { return In(i18n.Locale()).AgentItemLoadFull() }

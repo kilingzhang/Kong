@@ -67,9 +67,9 @@ func TestReplyOnceAnswersARetryWithTheFirstResult(t *testing.T) {
 		return http.StatusOK, []byte(`{"run":` + string(rune('0'+n)) + `}`), true
 	}
 	first := httptest.NewRecorder()
-	a.replyOnce(context.Background(), first, "dev1\x00key-1", reply)
+	a.replyOnce(context.Background(), first, nil, "dev1\x00key-1", reply)
 	retry := httptest.NewRecorder()
-	a.replyOnce(context.Background(), retry, "dev1\x00key-1", reply)
+	a.replyOnce(context.Background(), retry, nil, "dev1\x00key-1", reply)
 	if runs.Load() != 1 {
 		t.Fatalf("request ran %d times, want once", runs.Load())
 	}
@@ -77,7 +77,7 @@ func TestReplyOnceAnswersARetryWithTheFirstResult(t *testing.T) {
 		t.Fatalf("retry got %d %q, want the first reply %q", retry.Code, retry.Body.String(), first.Body.String())
 	}
 	// Another key runs again.
-	a.replyOnce(context.Background(), httptest.NewRecorder(), "dev1\x00key-2", reply)
+	a.replyOnce(context.Background(), httptest.NewRecorder(), nil, "dev1\x00key-2", reply)
 	if runs.Load() != 2 {
 		t.Fatal("a request with another key did not run")
 	}
@@ -99,13 +99,13 @@ func TestReplyOnceRetryWaitsForTheFirst(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		a.replyOnce(context.Background(), httptest.NewRecorder(), "k", reply)
+		a.replyOnce(context.Background(), httptest.NewRecorder(), nil, "k", reply)
 	}()
 	<-started
 	retry := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
-		a.replyOnce(context.Background(), retry, "k", reply)
+		a.replyOnce(context.Background(), retry, nil, "k", reply)
 		close(done)
 	}()
 	select {
@@ -131,9 +131,9 @@ func TestReplyOnceRerunsWhenTheFirstKeptNothing(t *testing.T) {
 		}
 		return http.StatusOK, []byte(`{"ok":true}`), true
 	}
-	a.replyOnce(context.Background(), httptest.NewRecorder(), "k", reply)
+	a.replyOnce(context.Background(), httptest.NewRecorder(), nil, "k", reply)
 	retry := httptest.NewRecorder()
-	a.replyOnce(context.Background(), retry, "k", reply)
+	a.replyOnce(context.Background(), retry, nil, "k", reply)
 	if runs.Load() != 2 || retry.Code != http.StatusOK {
 		t.Fatalf("runs=%d code=%d, want the retry to run the request", runs.Load(), retry.Code)
 	}

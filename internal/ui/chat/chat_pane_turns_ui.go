@@ -755,7 +755,6 @@ func (a *Controller) renderChatPaneTurnSegments(
 	segIdx := *st.segIdx
 	seenTraceKeys, seenAnswered := st.seenTraceKeys, st.seenAnswered
 	lastAssistantInterrupted := *st.lastAssistantInterrupted
-	var seenOmittedTurns map[string]bool
 	for _, seg := range turn {
 		curIdx := segIdx
 		segIdx++
@@ -787,25 +786,8 @@ func (a *Controller) renderChatPaneTurnSegments(
 					}
 					a.renderAgentUserMetaRow(c, agentUserMetaRowArgs{Tones: tones, P: p, Tx: tx, BlockID: blk.ID, Item: seg.UserItem, Sv: sv, turnHovered: turnHovered})
 				})
-			} else if seg.TurnID != "" && len(sv.OlderPull.TurnOmitted) > 0 && !seenOmittedTurns[seg.TurnID] {
-				if seenOmittedTurns == nil {
-					seenOmittedTurns = make(map[string]bool, 4)
-				}
-				seenOmittedTurns[seg.TurnID] = true
-				if om := sv.OlderPull.TurnOmitted[seg.TurnID]; om != nil && om.Count > 0 {
-					a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{SessionID: sess.ID, turnID: seg.TurnID, om: om, Sv: sv, Tones: tones, P: p, Tx: tx})
-				}
 			}
 			continue
-		}
-		if seg.TurnID != "" && len(sv.OlderPull.TurnOmitted) > 0 && !seenOmittedTurns[seg.TurnID] {
-			if seenOmittedTurns == nil {
-				seenOmittedTurns = make(map[string]bool, 4)
-			}
-			seenOmittedTurns[seg.TurnID] = true
-			if om := sv.OlderPull.TurnOmitted[seg.TurnID]; om != nil && om.Count > 0 {
-				a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{SessionID: sess.ID, turnID: seg.TurnID, om: om, Sv: sv, Tones: tones, P: p, Tx: tx})
-			}
 		}
 		if seg.CompactionItem != nil {
 			a.renderAgentCompactionNotice(c, t, p, tones, tx, pv, seg.CompactionItem)
@@ -863,11 +845,6 @@ func (a *Controller) renderChatPaneTurnSegments(
 				pv.Creating.streamingActive = true
 			}
 		})
-	}
-	if len(turn) > 0 && turn[0].TurnID != "" && len(sv.OlderPull.TurnOmitted) > 0 && !seenOmittedTurns[turn[0].TurnID] {
-		if om := sv.OlderPull.TurnOmitted[turn[0].TurnID]; om != nil && om.Count > 0 {
-			a.renderAgentTurnOmittedControl(c, agentTurnOmittedArgs{SessionID: sess.ID, turnID: turn[0].TurnID, om: om, Sv: sv, Tones: tones, P: p, Tx: tx})
-		}
 	}
 	*st.segIdx = segIdx
 	*st.lastAssistantInterrupted = lastAssistantInterrupted

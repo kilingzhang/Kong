@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestTurnMediaHelpersAndBudgetTrimUnit(t *testing.T) {
+func TestTurnMediaHelpersUnit(t *testing.T) {
 	for _, imgPath := range []string{"a.png", "b.JPG", " c.jpeg ", "d.gif", "e.webp", "f.bmp", "g.tif", "h.TIFF"} {
 		if !agentproto.IsImageAttachmentExt(imgPath) {
 			t.Fatalf("expected IsImageAttachmentExt(%q) == true", imgPath)
@@ -56,39 +56,6 @@ func TestTurnMediaHelpersAndBudgetTrimUnit(t *testing.T) {
 	wantAtts := []string{"/tmp/shot.png", "/tmp/voice.m4a", "/tmp/vector.svg", "/tmp/extra.wav", "/tmp/main.go"}
 	if !slices.Equal(cleanAtts, wantAtts) {
 		t.Fatalf("cleanAttachments=%v, want %v", cleanAtts, wantAtts)
-	}
-
-	hugeDataURI := "data:image/png;base64," + strings.Repeat("A", 600*1024)
-	budgetTurns := []agentproto.HydrateTurn{
-		{
-			TurnID: "t-budget",
-			Status: "completed",
-			Items: []agentproto.TurnItem{
-				{
-					ID:          "u-huge",
-					Kind:        "user",
-					Text:        "check images",
-					Attachments: []string{"/tmp/photo.png"},
-					Media: []agentproto.MediaInput{
-						{Kind: agentproto.MediaKindLocalImage, Path: "/tmp/photo.png", Detail: agentproto.ImageDetailHigh},
-						{Kind: agentproto.MediaKindImage, URL: "https://example.com/normal.png", Detail: agentproto.ImageDetailLow},
-						{Kind: agentproto.MediaKindImage, FileID: "file-keep"},
-						{Kind: agentproto.MediaKindImage, URL: hugeDataURI},
-					},
-				},
-			},
-		},
-	}
-	trimmed, wasTrunc := trimHydrateTurnsToBudget(agentproto.Session{ID: "sess-1"}, "", budgetTurns, 8*1024)
-	if !wasTrunc || len(trimmed) != 1 || len(trimmed[0].Items[0].Media) != 4 {
-		t.Fatalf("unexpected trimmed budget turns: trunc=%v turns=%+v", wasTrunc, trimmed)
-	}
-	gotMedia := trimmed[0].Items[0].Media
-	if gotMedia[0].Path != "/tmp/photo.png" || gotMedia[1].URL != "https://example.com/normal.png" || gotMedia[2].FileID != "file-keep" {
-		t.Fatalf("expected normal media entries preserved in Phase C, got %+v", gotMedia)
-	}
-	if len(gotMedia[3].URL) > 128 || len(gotMedia[3].URL) >= len(hugeDataURI) {
-		t.Fatalf("expected huge inline data: URL clamped in Phase C, got len=%d", len(gotMedia[3].URL))
 	}
 
 	tmp := t.TempDir()

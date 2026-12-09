@@ -857,12 +857,11 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, caller *
 		var in struct {
 			SessionID    string `json:"session_id"`
 			BeforeTurnID string `json:"before_turn_id"`
-			BudgetBytes  int    `json:"budget_bytes"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
-		resp, err := s.agent.LoadOlderTurns(ctx, in.SessionID, in.BeforeTurnID, in.BudgetBytes)
+		resp, err := s.agent.LoadOlderTurns(ctx, in.SessionID, in.BeforeTurnID)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
@@ -877,37 +876,16 @@ func (s *Server) dispatchAgentSessionHydrateMethod(ctx context.Context, caller *
 
 func (s *Server) dispatchAgentSessionInspectMethod(ctx context.Context, caller *clientState, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
-	case "agent.session.turn_items":
-		var in struct {
-			SessionID    string `json:"session_id"`
-			TurnID       string `json:"turn_id"`
-			BeforeItemID string `json:"before_item_id"`
-			BudgetBytes  int    `json:"budget_bytes"`
-		}
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.TurnID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id and turn_id are required")
-		}
-		resp, err := s.agent.LoadTurnItems(ctx, in.SessionID, in.TurnID, in.BeforeItemID, in.BudgetBytes)
-		if err != nil {
-			return nil, mapAgentError(err)
-		}
-		if s.overlays != nil {
-			s.overlays.HydrateTurnItems(in.SessionID, resp.Items)
-		}
-		return marshalResp(resp)
-
 	case "agent.session.item_detail":
 		var in struct {
 			SessionID string `json:"session_id"`
 			TurnID    string `json:"turn_id"`
 			ItemID    string `json:"item_id"`
-			Offset    int    `json:"offset"`
-			MaxBytes  int    `json:"max_bytes"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.ItemID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id and item_id are required")
 		}
-		resp, err := s.agent.LoadItemDetail(ctx, in.SessionID, in.TurnID, in.ItemID, in.Offset, in.MaxBytes)
+		resp, err := s.agent.LoadItemDetail(ctx, in.SessionID, in.TurnID, in.ItemID)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

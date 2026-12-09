@@ -81,9 +81,6 @@ type HydrateTurn struct {
 	ErrorResetAt   string     `json:"error_reset_at,omitempty"`
 	PromptDropped  bool       `json:"prompt_dropped,omitempty"`
 	Items          []TurnItem `json:"items"`
-	ItemsTruncated bool       `json:"items_truncated,omitempty"`
-	OmittedItems   int        `json:"omitted_items,omitempty"`
-	OmittedBefore  string     `json:"omitted_before,omitempty"`
 }
 
 // PromptSuggestion holds a predicted next user message tied to a completed turn.
@@ -223,7 +220,6 @@ type KnownTurnFingerprint struct {
 	TurnID         string `json:"turn_id"`
 	Status         string `json:"status"`
 	ItemCount      int    `json:"item_count"`
-	OmittedItems   int    `json:"omitted_items,omitempty"`
 	OverlayVersion *int64 `json:"overlay_version,omitempty"`
 }
 

@@ -23,7 +23,8 @@ const (
 	remoteAgentDetachGrace = 5 * time.Second
 	// remoteAgentSwitchDebounce delays uncached remote hydrations briefly only
 	// when another attach on the same host is already in flight, avoiding piles
-	// of 450 KiB payloads while rapidly clicking or arrow-keying through sessions.
+	// of whole-session replies while rapidly clicking or arrow-keying through
+	// sessions.
 	remoteAgentSwitchDebounce = 120 * time.Millisecond
 )
 
@@ -31,7 +32,6 @@ type AgentPendingReplace = agentchat.PendingReplace
 type agentPaneDraft = agentchat.PaneDraft
 type AgentRenderItem = agentchat.RenderItem
 type AgentRenderDetailMeta = agentchat.RenderDetailMeta
-type AgentTurnOmittedState = agentchat.TurnOmittedState
 type agentPendingItemApproval = agentchat.PendingItemApproval
 
 type SessionView struct {

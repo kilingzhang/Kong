@@ -526,8 +526,6 @@
   "agentHistoryLoadEarlier": "加载更早的轮次",
   "agentHistoryLoadingEarlier": "正在加载更早的轮次…",
   "agentHistoryNeedsServerUpdate": "Kong 服务端需要更新后才能加载更早的轮次。",
-  "agentTurnLoadEarlierSteps": "加载更早的 {count, plural, other {# 个步骤}}",
-  "agentTurnLoadingEarlierSteps": "正在加载更早的步骤…",
   "agentItemLoadFull": "加载完整内容",
   "agentItemLoadingFull": "正在加载完整内容…",
   "agentWorkingLive": "处理中",

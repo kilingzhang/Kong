@@ -249,9 +249,7 @@ func (d *Driver) collectCompletedTurnItems(sess agentproto.Session, n protocol.T
 		d.svc.DiagEvent("agent", "turn.answer_missing", fields)
 	}
 	if len(turnTurns[0].Items) > 0 {
-		if trimmed, _ := agentsvc.TrimHydrateTurnsToBudget(sess, "", turnTurns, 256*1024); len(trimmed) == 1 {
-			return trimmed[0].Items
-		}
+		return turnTurns[0].Items
 	}
 	return nil
 }

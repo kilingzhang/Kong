@@ -22,7 +22,6 @@ import (
 )
 
 const (
-	hydrateBudgetBytes      = 450 * 1024
 	turnRPCWaitTimeout      = 30 * time.Second
 	maxModelListPages       = 10
 	autoTitleMaxRunes       = 44
@@ -30,8 +29,6 @@ const (
 	maxHydrateItemTextBytes = 256 * 1024
 	maxPullItemTextBytes    = 8 * 1024 * 1024
 	maxPullItemOutputBytes  = 512 * 1024
-	itemDetailChunkDefault  = 384 * 1024
-	itemDetailChunkMax      = 512 * 1024
 )
 
 // Options configures a Codex service instance owned by kongd.

@@ -4,7 +4,6 @@ package codex
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
 	"strings"
@@ -36,7 +35,6 @@ func (d *Driver) LoadOlderTurns(
 	sess agentproto.Session,
 	proj agentproto.Project,
 	beforeTurnID string,
-	budget int,
 ) (agentproto.OlderTurnsResult, error) {
 	if d.svc == nil {
 		return agentproto.OlderTurnsResult{}, agentsvc.ErrUnsupportedCapability
@@ -55,10 +53,6 @@ func (d *Driver) LoadOlderTurns(
 	if err != nil {
 		return agentproto.OlderTurnsResult{}, err
 	}
-	if budget <= 0 {
-		budget = agentsvc.HydrateBudgetBytes()
-	}
-
 	pages, boundaryPage, boundaryIdx, err := walkOlderTurnPages(rpcCtx, proc, threadID, beforeTurnID)
 	if err != nil {
 		return agentproto.OlderTurnsResult{}, err
@@ -91,7 +85,7 @@ func (d *Driver) LoadOlderTurns(
 		startIdx = totalOlder - olderTurnsTargetTurns
 	}
 	picked := olderCandidates[startIdx:]
-	rawTurns, err := d.loadOlderTurnItemsInWaves(rpcCtx, proc, sess, threadID, picked, budget)
+	rawTurns, err := d.loadOlderTurnItemsInWaves(rpcCtx, proc, threadID, picked)
 	if err != nil {
 		return agentproto.OlderTurnsResult{}, err
 	}
@@ -107,15 +101,12 @@ func (d *Driver) LoadOlderTurns(
 	turns, _ = d.svc.HydrateSubagentInputItemsFromRollout(sess, rolloutPath, "", turns)
 	agentsvc.StripConversationContextFromTurns(turns, sess)
 	agentsvc.CompactHistoricalTurnTraces(turns)
-	res := agentproto.HydrateResult{Turns: turns}
-	agentsvc.TrimHydrateResultToBudget(&res, budget)
-	if d.svc.RestoreViewedImagesFromRollout(rpcCtx, sess.ID, rolloutPath, res.Turns) {
-		agentsvc.CompactHistoricalTurnTraces(res.Turns)
-		agentsvc.TrimHydrateResultToBudget(&res, budget)
+	if d.svc.RestoreViewedImagesFromRollout(rpcCtx, sess.ID, rolloutPath, turns) {
+		agentsvc.CompactHistoricalTurnTraces(turns)
 	}
 	return agentproto.OlderTurnsResult{
-		Turns:   res.Turns,
-		HasMore: len(res.Turns) < totalOlder,
+		Turns:   turns,
+		HasMore: len(turns) < totalOlder,
 	}, nil
 }
 
@@ -141,21 +132,15 @@ func collectOlderCandidateTurns(sess agentproto.Session, pages []olderTurnPage, 
 	return candidates
 }
 
-// loadOlderTurnItemsInWaves fetches per-turn items from newest to oldest in bounded
-// parallel waves and stops once the compacted wave payload fills the byte budget.
+// loadOlderTurnItemsInWaves loads the items of the picked turns, newest
+// first, a few turns at a time.
 func (d *Driver) loadOlderTurnItemsInWaves(
 	ctx context.Context,
 	proc *appserver.Process,
-	sess agentproto.Session,
 	threadID string,
 	picked []protocol.Turn,
-	budget int,
 ) ([]protocol.Turn, error) {
 	loadedStart := len(picked)
-	accumBytes := 0
-	// Allow a small margin over budget so StripConversationContext / JSON envelope
-	// variance does not stop a wave early while still skipping unneeded older turns.
-	targetBytes := budget + budget/8
 	for end := len(picked); end > 0; {
 		if ctx.Err() != nil {
 			if loadedStart == len(picked) {
@@ -177,16 +162,7 @@ func (d *Driver) loadOlderTurnItemsInWaves(
 		}
 		wg.Wait()
 		loadedStart = start
-		waveConverted := convertTurns(picked[start:end])
-		agentsvc.StripConversationContextFromTurns(waveConverted, sess)
-		agentsvc.CompactHistoricalTurnTraces(waveConverted)
-		if raw, err := json.Marshal(waveConverted); err == nil {
-			accumBytes += len(raw)
-		}
 		end = start
-		if accumBytes >= targetBytes {
-			break
-		}
 	}
 	return picked[loadedStart:], nil
 }

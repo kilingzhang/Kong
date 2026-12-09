@@ -26,7 +26,9 @@ type rpcRequest struct {
 	// IdempotencyKey is the caller's key for a request that is not
 	// idempotent by itself.
 	IdempotencyKey string
-	Payload        json.RawMessage
+	// AcceptZstd is the caller's offer of a compressed reply.
+	AcceptZstd bool
+	Payload    json.RawMessage
 	// Budget is the time the caller still waits, or zero when it sent none.
 	Budget     time.Duration
 	admittedAt time.Time
@@ -56,6 +58,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		Forwarded:      r.Header.Get(kongproto.HeaderForwarded) == "1",
 		OmitIndex:      r.Header.Get(kongproto.HeaderOmitIndex) == "1",
 		IdempotencyKey: strings.TrimSpace(r.Header.Get(kongproto.HeaderIdempotencyKey)),
+		AcceptZstd:     kongrpc.OffersZstd(r.Header),
 		admittedAt:     time.Now(),
 	}
 	spec, declared := kongproto.LookupMethod(req.Method)
@@ -125,10 +128,10 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return http.StatusOK, res, true
 	}
 	if req.IdempotencyKey != "" && !spec.Idempotent {
-		s.rpcAdmission.replyOnce(ctx, w, callerKey+"\x00"+req.IdempotencyKey, run)
+		s.rpcAdmission.replyOnce(ctx, w, r, callerKey+"\x00"+req.IdempotencyKey, run)
 	} else {
 		status, body, _ := run()
-		writeReply(w, status, body)
+		kongrpc.WriteReply(w, r, status, body)
 	}
 	if shutdownAfterResponse {
 		if f, ok := w.(http.Flusher); ok {
@@ -157,7 +160,7 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		apiErr = kongproto.NewAPIError(kongproto.ErrCodeInternal, http.StatusInternalServerError, err.Error())
 	}
 	status, body := apiErrorReply(apiErr)
-	writeReply(w, status, body)
+	kongrpc.WriteReply(w, nil, status, body)
 }
 
 // apiErrorReply is the status and body of an APIError reply.
@@ -301,27 +304,29 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	err := s.writeEvents(ctx, w, cl, welcome)
+	err := s.writeEvents(ctx, w, r, cl, welcome)
 	if err != nil && ctx.Err() == nil {
 		s.logEventsFailure(p, "write", "stream_failed")
 	}
 	s.endEventsStream(cl, stream)
 }
 
-// writeEvents writes the welcome and then the client's events as they come.
-// A client that does not read only slows this stream: its outbox keeps
-// what it can and the sender never waits.
-func (s *Server) writeEvents(ctx context.Context, w http.ResponseWriter, cl *clientState, welcome kongproto.EventsWelcome) error {
-	flusher, _ := w.(http.Flusher)
+// writeEvents writes the welcome and then the client's events as they come,
+// compressed when the client offered it. A client that does not read only
+// slows this stream: its outbox keeps what it can and the sender never
+// waits.
+func (s *Server) writeEvents(ctx context.Context, w http.ResponseWriter, r *http.Request, cl *clientState, welcome kongproto.EventsWelcome) error {
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
+	out := kongrpc.NewFrameWriter(w, r)
+	defer out.Close()
 	w.WriteHeader(http.StatusOK)
 	line, _ := json.Marshal(welcome)
-	if _, err := w.Write(append(line, '\n')); err != nil {
+	if _, err := out.Write(append(line, '\n')); err != nil {
 		return err
 	}
-	if flusher != nil {
-		flusher.Flush()
+	if err := out.Flush(); err != nil {
+		return err
 	}
 	resetFrame, _ := json.Marshal(kongproto.EventsReset{Type: kongproto.EventsFrameReset})
 	resetFrame = append(resetFrame, '\n')
@@ -329,17 +334,19 @@ func (s *Server) writeEvents(ctx context.Context, w http.ResponseWriter, cl *cli
 	for {
 		frames, last, reset := cl.out.next(after)
 		if reset {
-			if _, err := w.Write(resetFrame); err != nil {
+			if _, err := out.Write(resetFrame); err != nil {
 				return err
 			}
 		}
 		for _, f := range frames {
-			if _, err := w.Write(f); err != nil {
+			if _, err := out.Write(f); err != nil {
 				return err
 			}
 		}
-		if (reset || len(frames) > 0) && flusher != nil {
-			flusher.Flush()
+		if reset || len(frames) > 0 {
+			if err := out.Flush(); err != nil {
+				return err
+			}
 		}
 		after = last
 		cl.out.markWritten(last)

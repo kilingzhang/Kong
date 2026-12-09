@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -499,9 +498,6 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status, sv.ActiveTurnID = "running", "turn-long"
-	sv.OlderPull.TurnOmitted = map[string]*chat.AgentTurnOmittedState{
-		"turn-long": {Count: 386},
-	}
 
 	mkCompact := func(id string, fromTok, toTok, durMs int64) *chat.AgentRenderItem {
 		return &chat.AgentRenderItem{
@@ -545,11 +541,6 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	loadLabel := a.msg().AgentTurnLoadEarlierSteps(386)
-	loadBtn, okLoad := tt.AccessByRole(ui.RoleButton, loadLabel)
-	if !okLoad {
-		t.Fatalf("expected omitted steps pill button %q, access=%+v", loadLabel, tt.AccessAll())
-	}
 	subSingleBtn, okSingle := tt.AccessByRole(ui.RoleButton, "Engine Compile · Completed")
 	subGroupBtn, okGroup := tt.AccessByRole(ui.RoleButton, "2 subagents · 2 failed")
 	if !okSingle || !okGroup {
@@ -560,9 +551,6 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	phase3Btn, okPhase3 := findAccessContaining(tt, "· 9 steps")
 	if !okPhase1 || !okPhase2 || !okPhase3 {
 		t.Fatalf("expected one work row per phase around subagent groups, phase1=%v phase2=%v phase3=%v texts=%v", okPhase1, okPhase2, okPhase3, tt.Texts())
-	}
-	if math.Abs(float64(loadBtn.Bounds.X-(phase1Btn.Bounds.X+6))) > 8 {
-		t.Fatalf("expected Load earlier steps pill left-aligned near trace column (loadX=%.1f workX=%.1f)", loadBtn.Bounds.X, phase1Btn.Bounds.X)
 	}
 	for _, txt := range tt.Texts() {
 		if strings.HasPrefix(txt, "Compacted context") {

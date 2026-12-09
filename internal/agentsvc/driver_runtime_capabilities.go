@@ -138,7 +138,7 @@ type ProcessRecycleController interface {
 
 // HistoryPageProvider supplies paginated older turns and single-turn detail hydration.
 type HistoryPageProvider interface {
-	LoadOlderTurns(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string, budget int) (agentproto.OlderTurnsResult, error)
+	LoadOlderTurns(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string) (agentproto.OlderTurnsResult, error)
 	LoadSingleHydratedTurn(ctx context.Context, sess agentproto.Session, proj agentproto.Project, turnID, itemID string, textCap, outputCap int) (agentproto.HydrateTurn, bool, error)
 }
 

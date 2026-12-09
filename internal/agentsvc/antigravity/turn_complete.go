@@ -353,9 +353,7 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 
 	var eventTurnItems []agentproto.TurnItem
 	if foundSess && len(finalItems) > 0 && persistTurn {
-		if trimmed, _ := agentsvc.TrimHydrateTurnsToBudget(sess, "", []agentproto.HydrateTurn{completedTurn}, 256*1024); len(trimmed) == 1 {
-			eventTurnItems = trimmed[0].Items
-		}
+		eventTurnItems = completedTurn.Items
 	}
 
 	bgState := d.svc.BackgroundTaskStateForSession(ts.sessionID)

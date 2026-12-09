@@ -81,7 +81,7 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess agentproto
 		}
 	}
 
-	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
+	pageHydrateResult(&res)
 	return res, nil
 }
 
@@ -365,13 +365,10 @@ func (s *Service) codexHistoryPageProvider(sess agentproto.Session) (HistoryPage
 	return hp, ok
 }
 
-func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string, budget int) (agentproto.OlderTurnsResult, error) {
+func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto.Session, proj agentproto.Project, beforeTurnID string) (agentproto.OlderTurnsResult, error) {
 	cleanBefore := strings.TrimSpace(beforeTurnID)
 	if cleanBefore == "" {
 		return agentproto.OlderTurnsResult{}, nil
-	}
-	if budget <= 0 {
-		budget = olderTurnsBudgetBytes
 	}
 	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, true)
 	allTurns := mergeChronologicalMultiEngineTurns(buckets)
@@ -395,8 +392,8 @@ func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto
 			break
 		}
 	}
-	if codexPagingOK && (idx == 0 || idx < 0 || (codexBucketLen >= 50 && cleanBefore == codexOldestID)) {
-		res, err := codexDrv.LoadOlderTurns(ctx, sess, proj, cleanBefore, budget)
+	if codexPagingOK && (idx == 0 || idx < 0 || (codexBucketLen >= hydrateTurnsPage && cleanBefore == codexOldestID)) {
+		res, err := codexDrv.LoadOlderTurns(ctx, sess, proj, cleanBefore)
 		if err != nil {
 			return agentproto.OlderTurnsResult{}, err
 		}
@@ -404,19 +401,18 @@ func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto
 			olderNonCodex := allTurns[:idx]
 			combined := make([]agentproto.HydrateTurn, 0, len(olderNonCodex)+len(res.Turns))
 			for _, t := range olderNonCodex {
-				combined = append(combined, cloneTurnForBudget(t))
+				combined = append(combined, cloneHydrateTurn(t))
 			}
 			combined = append(combined, res.Turns...)
 			stripConversationContextFromTurns(combined, sess)
 			CompactHistoricalTurnTraces(combined)
-			if len(combined) > olderTurnsTargetTurns {
-				combined = combined[len(combined)-olderTurnsTargetTurns:]
+			total := len(combined)
+			if total > olderTurnsTargetTurns {
+				combined = combined[total-olderTurnsTargetTurns:]
 			}
-			trimRes := agentproto.HydrateResult{Turns: combined}
-			trimHydrateResultToBudget(&trimRes, budget)
 			return agentproto.OlderTurnsResult{
-				Turns:   trimRes.Turns,
-				HasMore: len(trimRes.Turns) < len(olderNonCodex)+len(res.Turns),
+				Turns:   combined,
+				HasMore: len(combined) < total,
 			}, nil
 		}
 		if len(res.Turns) > 0 || idx <= 0 {
@@ -430,18 +426,16 @@ func (s *Service) loadOlderMultiEngineTurns(ctx context.Context, sess agentproto
 	start := max(0, len(olderAll)-olderTurnsTargetTurns)
 	slice := make([]agentproto.HydrateTurn, len(olderAll[start:]))
 	for i, t := range olderAll[start:] {
-		slice[i] = cloneTurnForBudget(t)
+		slice[i] = cloneHydrateTurn(t)
 	}
 	stripConversationContextFromTurns(slice, sess)
 	CompactHistoricalTurnTraces(slice)
-	res := agentproto.HydrateResult{Turns: slice}
-	trimHydrateResultToBudget(&res, budget)
-	hasMore := len(res.Turns) < len(olderAll)
-	if !hasMore && codexPagingOK && codexBucketLen >= 50 && codexOldestID != "" && olderAll[0].TurnID == codexOldestID {
+	hasMore := start > 0
+	if !hasMore && codexPagingOK && codexBucketLen >= hydrateTurnsPage && codexOldestID != "" && olderAll[0].TurnID == codexOldestID {
 		hasMore = true
 	}
 	return agentproto.OlderTurnsResult{
-		Turns:   res.Turns,
+		Turns:   slice,
 		HasMore: hasMore,
 	}, nil
 }

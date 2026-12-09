@@ -218,6 +218,9 @@ func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt tim
 		req.Header[k] = v
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.usesLink() {
+		offerZstd(req.Header)
+	}
 
 	// The welcome must arrive in time; after it the stream lives as long as
 	// the link carries it.
@@ -242,7 +245,13 @@ func (c *Client) streamEvents(ctx context.Context, first chan<- error) (upAt tim
 		return time.Time{}, decodeAPIError(resp.StatusCode, data)
 	}
 
-	dec := json.NewDecoder(bufio.NewReaderSize(resp.Body, 64<<10))
+	frames, closeFrames, err := frameReader(resp)
+	if err != nil {
+		openTimer.Stop()
+		return time.Time{}, err
+	}
+	defer closeFrames()
+	dec := json.NewDecoder(bufio.NewReaderSize(frames, 64<<10))
 	var welcome kongproto.EventsWelcome
 	if err := dec.Decode(&welcome); err != nil || welcome.Type != kongproto.EventsFrameWelcome || welcome.ClientID != c.id {
 		openTimer.Stop()

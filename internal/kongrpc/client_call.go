@@ -31,6 +31,14 @@ type callOptions struct {
 	// idempotencyKey is sent with a request that is not idempotent by
 	// itself, so its one retry cannot apply it twice.
 	idempotencyKey string
+	// zstd offers a compressed reply.
+	zstd bool
+}
+
+// toAnotherDevice reports whether a request crosses the network: the client
+// reaches its server over a link, or the request names another node.
+func (c *Client) toAnotherDevice(o callOptions) bool {
+	return c.usesLink() || c.target(o) != ""
 }
 
 // target is the node a request goes to: "" for the server itself.
@@ -101,11 +109,14 @@ type ForwardedReply struct {
 	Body   io.ReadCloser
 }
 
-// forwardedHeader keeps the reply headers a forwarder passes on.
+// forwardedHeader keeps the reply headers a forwarder passes on. A
+// compressed reply stays compressed: the forwarder passes its bytes through.
 func forwardedHeader(h http.Header) http.Header {
 	out := http.Header{}
-	if v := h.Get(kongproto.HeaderHandlerMs); v != "" {
-		out.Set(kongproto.HeaderHandlerMs, v)
+	for _, k := range []string{kongproto.HeaderHandlerMs, "Content-Encoding"} {
+		if v := h.Get(k); v != "" {
+			out.Set(k, v)
+		}
 	}
 	return out
 }
@@ -117,10 +128,11 @@ func forwardedHeader(h http.Header) http.Header {
 // request has left; once the peer's reply starts, it fails only when it
 // stalls. idempotencyKey is the caller's key for a request that is not
 // idempotent by itself, passed on so the peer answers a retry from the first
-// result.
-func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIndex bool, idempotencyKey string) (_ ForwardedReply, err error) {
+// result. acceptZstd passes on the caller's offer of a compressed reply,
+// which then reaches the caller as the peer sent it.
+func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIndex bool, idempotencyKey string, acceptZstd bool) (_ ForwardedReply, err error) {
 	spec := methodSpec(method)
-	o := callOptions{forwarded: true, omitIndex: omitIndex, idempotencyKey: idempotencyKey}
+	o := callOptions{forwarded: true, omitIndex: omitIndex, idempotencyKey: idempotencyKey, zstd: acceptZstd}
 	budget := c.budgetOf(spec)
 	if dl, ok := ctx.Deadline(); ok {
 		budget = max(time.Until(dl), time.Millisecond)
@@ -289,6 +301,9 @@ func (c *Client) newRPCRequest(clock *requestClock, o callOptions, method string
 	if o.idempotencyKey != "" {
 		req.Header.Set(kongproto.HeaderIdempotencyKey, o.idempotencyKey)
 	}
+	if o.zstd {
+		offerZstd(req.Header)
+	}
 	return req, nil
 }
 
@@ -325,6 +340,7 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 
 	spec := methodSpec(method)
 	node := c.target(o)
+	o.zstd = c.toAnotherDevice(o)
 	budget := c.budgetOf(spec)
 	started := time.Now()
 	timing := &RequestTiming{}
@@ -416,6 +432,9 @@ func (c *Client) sendOnce(clock *requestClock, o callOptions, method string, bod
 	timing.ReplyBytes = int64(len(data))
 	if err != nil {
 		return nil, "reply_read", transportError(clock.ctx, err)
+	}
+	if data, err = DecodeReply(resp.Header, data); err != nil {
+		return nil, "reply_read", kongproto.NewAPIError(kongproto.ErrCodeInternal, http.StatusBadGateway, "reply could not be decompressed: "+err.Error())
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, "response_error", decodeAPIError(resp.StatusCode, data)

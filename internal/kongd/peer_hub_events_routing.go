@@ -532,7 +532,7 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 	}
 
 	omitIndex := caller.supportsFeature(kongproto.FeatureAgentIndexDelta) && caller.supportsFeature(kongproto.FeatureOmitMutationIndex)
-	reply, err := cli.Forward(ctx, req.Method, req.Payload, omitIndex, req.IdempotencyKey)
+	reply, err := cli.Forward(ctx, req.Method, req.Payload, omitIndex, req.IdempotencyKey, req.AcceptZstd)
 	if err != nil {
 		apiErr, ok := kongproto.AsAPIError(err)
 		if !ok {
@@ -557,7 +557,10 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 				ID string `json:"id"`
 			} `json:"session"`
 		}
-		if json.Unmarshal(raw, &created) == nil && strings.TrimSpace(created.Session.ID) != "" {
+		// The reply passes on as the peer sent it; only the session ID is
+		// read here.
+		plain, _ := kongrpc.DecodeReply(reply.Header, raw)
+		if json.Unmarshal(plain, &created) == nil && strings.TrimSpace(created.Session.ID) != "" {
 			h.trackRemoteAttach(caller, targetCanonicalID, strings.TrimSpace(created.Session.ID))
 		}
 		w.WriteHeader(reply.Status)

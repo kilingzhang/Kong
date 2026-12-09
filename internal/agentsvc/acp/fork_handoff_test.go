@@ -314,8 +314,28 @@ func TestGenericACPForkNegotiationAndBudgetedFallback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("HydrateSession: %v", err)
 		}
-		if len(hyd.Turns) != 108 {
-			t.Fatalf("expected 108 hydrated turns (107 copied + 1 new), got %d", len(hyd.Turns))
+		// It opens with the latest 50 turns; the older pages hold the rest
+		// of the 107 copied turns and the new one.
+		if len(hyd.Turns) != agentsvc.HydrateTurnsPage() || hyd.HasEarlierTurns == nil || !*hyd.HasEarlierTurns {
+			t.Fatalf("expected the latest %d turns with earlier ones marked, got %d", agentsvc.HydrateTurnsPage(), len(hyd.Turns))
+		}
+		total, before := len(hyd.Turns), hyd.Turns[0].TurnID
+		for range 10 {
+			older, err := svc.LoadOlderTurns(ctx, forked.ID, before)
+			if err != nil {
+				t.Fatalf("LoadOlderTurns(%s): %v", before, err)
+			}
+			if len(older.Turns) == 0 {
+				break
+			}
+			total += len(older.Turns)
+			before = older.Turns[0].TurnID
+			if !older.HasMore {
+				break
+			}
+		}
+		if total != 108 {
+			t.Fatalf("expected 108 turns (107 copied + 1 new) across the pages, got %d", total)
 		}
 		lastTurn := hyd.Turns[len(hyd.Turns)-1]
 		for _, it := range lastTurn.Items {

@@ -257,23 +257,6 @@ func (ms *agentHydrateMergeState) preserveOlderTurnsPrefix(res agentproto.Hydrat
 			sv.Truncated = prevTruncated
 		}
 	}
-	if sv.OlderPull.TurnOmitted != nil {
-		var resTurnIDs map[string]bool
-		if !force && len(res.Turns) > 0 {
-			resTurnIDs = make(map[string]bool, len(res.Turns))
-			for _, t := range res.Turns {
-				if t.TurnID != "" {
-					resTurnIDs[t.TurnID] = true
-				}
-			}
-		}
-		for tid := range sv.OlderPull.TurnOmitted {
-			if !preservedOlderTurns[tid] && !resTurnIDs[tid] {
-				delete(sv.OlderPull.TurnOmitted, tid)
-			}
-		}
-	}
-
 	ms.items = items
 }
 

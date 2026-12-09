@@ -104,7 +104,7 @@ func TestStoppedReplyFailsAsStalled(t *testing.T) {
 
 	var got []RequestRecord
 	c.opts.OnRequest = func(r RequestRecord) { got = append(got, r) }
-	reply, err := c.Forward(context.Background(), guardSharedMethod, nil, false, "")
+	reply, err := c.Forward(context.Background(), guardSharedMethod, nil, false, "", false)
 	if err != nil {
 		t.Fatalf("forward: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestForwardKeepsTheArrivingBudget(t *testing.T) {
 	c := newGuardTestClient(t, slowBody(5, 100*time.Millisecond), ClientOptions{})
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	reply, err := c.Forward(ctx, guardSharedMethod, nil, false, "")
+	reply, err := c.Forward(ctx, guardSharedMethod, nil, false, "", false)
 	if err != nil {
 		t.Fatalf("forward: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestForwardKeepsTheArrivingBudget(t *testing.T) {
 	}), ClientOptions{})
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel2()
-	_, err = quiet.Forward(ctx2, guardSharedMethod, nil, false, "")
+	_, err = quiet.Forward(ctx2, guardSharedMethod, nil, false, "", false)
 	if apiErr, ok := kongproto.AsAPIError(err); !ok || apiErr.Code != kongproto.ErrCodeDeadlineExceeded {
 		t.Fatalf("got %v, want deadline_exceeded", err)
 	}

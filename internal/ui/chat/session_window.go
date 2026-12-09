@@ -56,7 +56,6 @@ func (sv *SessionView) recordHydrateTurnMetaWithForce(t agentproto.HydrateTurn, 
 		}
 		sv.Disclosures.TurnCompletedAtMs[t.TurnID] = t.CompletedAtMs
 	}
-	sv.setTurnOmittedFromHydrateTurn(t, !force)
 }
 
 // buildKnownTurnFingerprints summarizes completed turns already in memory so
@@ -116,10 +115,6 @@ func BuildKnownTurnFingerprints(sv *SessionView) []agentproto.KnownTurnFingerpri
 			// the server re-sends them with authoritative overlay state.
 			continue
 		}
-		omitted := 0
-		if sv.OlderPull.TurnOmitted != nil && sv.OlderPull.TurnOmitted[acc.turnID] != nil && sv.OlderPull.TurnOmitted[acc.turnID].Count > 0 {
-			omitted = sv.OlderPull.TurnOmitted[acc.turnID].Count
-		}
 		status := ""
 		if acc.turnID == sv.ActiveTurnID || !acc.allDone {
 			status = "inProgress"
@@ -138,7 +133,6 @@ func BuildKnownTurnFingerprints(sv *SessionView) []agentproto.KnownTurnFingerpri
 			TurnID:         acc.turnID,
 			Status:         status,
 			ItemCount:      itemCount,
-			OmittedItems:   omitted,
 			OverlayVersion: &ovVer,
 		})
 	}

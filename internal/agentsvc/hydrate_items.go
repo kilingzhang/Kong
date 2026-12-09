@@ -3,7 +3,6 @@
 package agentsvc
 
 import (
-	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
 	"path/filepath"
@@ -226,18 +225,7 @@ func isNoRolloutError(err error) bool {
 	return strings.Contains(msg, "no rollout") || strings.Contains(msg, "not materialized yet")
 }
 
-func fullHydrateResultSize(res *agentproto.HydrateResult) (int, bool) {
-	if res == nil {
-		return 0, false
-	}
-	encoded, err := json.Marshal(*res)
-	if err != nil {
-		return 0, false
-	}
-	return len(encoded), true
-}
-
-func cloneTurnForBudget(t agentproto.HydrateTurn) agentproto.HydrateTurn {
+func cloneHydrateTurn(t agentproto.HydrateTurn) agentproto.HydrateTurn {
 	cloned := t
 	cloned.Items = make([]agentproto.TurnItem, len(t.Items))
 	for i, it := range t.Items {
@@ -299,38 +287,6 @@ func CompactHistoricalTurnTraces(turns []agentproto.HydrateTurn) {
 		markExpandableItemDetails(turns[i].Items)
 		shrinkTurnTraceFields(turns[i].Items, 256, 0, 0, 8)
 	}
-}
-
-func turnsHaveShrinkableTrace(turns []agentproto.HydrateTurn) bool {
-	for i := range turns {
-		for j := range turns[i].Items {
-			it := &turns[i].Items[j]
-			for k := range it.Media {
-				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(it.Media[k].URL)), "data:") && len(it.Media[k].URL) > 1024 {
-					return true
-				}
-			}
-			if isPrimaryTurnProseKind(it.Kind) {
-				continue
-			}
-			if it.Kind == agentproto.TurnItemKindNotification {
-				if len(it.Text) > 256 || len(it.Output) > maxNotificationBodyBytes {
-					return true
-				}
-				continue
-			}
-			if len(it.Text) > 256 || it.ThoughtText != "" || len(it.ThoughtSummary) > 160 ||
-				it.Output != "" || len(it.Command) > 256 || len(it.Query) > 256 || len(it.Changes) > 4 {
-				return true
-			}
-			for k := range it.Changes {
-				if it.Changes[k].Diff != "" {
-					return true
-				}
-			}
-		}
-	}
-	return false
 }
 
 const maxNotificationBodyBytes = 4096
@@ -435,257 +391,6 @@ func shrinkTurnTraceFields(items []agentproto.TurnItem, traceLimit, outputLimit,
 	}
 }
 
-func shrinkTurnProseFields(items []agentproto.TurnItem, textLimit int) {
-	for i := range items {
-		it := &items[i]
-		if !isPrimaryTurnProseKind(it.Kind) {
-			continue
-		}
-		if len(it.Text) > textLimit {
-			it.Text = truncateUTF8Bytes(it.Text, textLimit)
-			it.DetailTruncated = true
-		}
-	}
-}
-
-func shrinkTurnItemFields(items []agentproto.TurnItem, textLimit, diffLimit, maxChanges int) {
-	shrinkTurnTraceFields(items, textLimit, textLimit, diffLimit, maxChanges)
-	shrinkTurnProseFields(items, textLimit)
-}
-
-func shrinkMultiTurnTracesToFitBudget(res *agentproto.HydrateResult, budget int) bool {
-	if res == nil || len(res.Turns) <= 1 {
-		return false
-	}
-	latestIdx := len(res.Turns) - 1
-	latest := res.Turns[latestIdx]
-	latestIsActive := latest.Status == "running" || (res.ActiveTurnID != "" && latest.TurnID == res.ActiveTurnID)
-	checkTurns := res.Turns
-	if latestIsActive {
-		checkTurns = res.Turns[:latestIdx]
-	}
-	if !turnsHaveShrinkableTrace(checkTurns) {
-		return false
-	}
-	shrunk := make([]agentproto.HydrateTurn, len(res.Turns))
-	for i := range res.Turns {
-		shrunk[i] = cloneTurnForBudget(res.Turns[i])
-		if !latestIsActive || i < latestIdx {
-			markExpandableItemDetails(shrunk[i].Items)
-		}
-	}
-	res.Turns = shrunk
-
-	fits := func() bool {
-		sz, ok := fullHydrateResultSize(res)
-		return !ok || sz <= budget
-	}
-
-	// Phase A: shrink older turns (0 .. n-2) collapsed trace payloads first.
-	for i := 0; i < latestIdx; i++ {
-		shrinkTurnTraceFields(shrunk[i].Items, 256, 0, 0, 8)
-	}
-	if fits() {
-		return true
-	}
-
-	// Phase B: shrink latest completed turn trace ladder while keeping all prose
-	// intact. Never strip an actively running latest turn just to keep older turns.
-	if !latestIsActive {
-		latestPtr := &shrunk[latestIdx]
-		traceSteps := []struct {
-			traceLimit  int
-			outputLimit int
-			diffLimit   int
-			maxChanges  int
-		}{
-			{16 * 1024, 16 * 1024, 8 * 1024, 32},
-			{4 * 1024, 4 * 1024, 2 * 1024, 16},
-			{256, 0, 0, 4},
-		}
-		for _, st := range traceSteps {
-			shrinkTurnTraceFields(latestPtr.Items, st.traceLimit, st.outputLimit, st.diffLimit, st.maxChanges)
-			if fits() {
-				return true
-			}
-		}
-	}
-
-	// Phase C: tighten older turn change lists if still slightly over budget.
-	for i := 0; i < latestIdx; i++ {
-		shrinkTurnTraceFields(shrunk[i].Items, 256, 0, 0, 4)
-	}
-	return fits()
-}
-
-func trimHydrateResultToBudget(res *agentproto.HydrateResult, budget int) {
-	if res == nil || budget <= 0 {
-		return
-	}
-	if len(res.TurnDiff) > maxTurnDiffBytes {
-		res.TurnDiff = truncateHeadTailUTF8Bytes(res.TurnDiff, maxTurnDiffBytes)
-	}
-	if sz, ok := fullHydrateResultSize(res); !ok || sz <= budget {
-		return
-	}
-	if len(res.TurnDiff) > 64*1024 {
-		res.TurnDiff = truncateHeadTailUTF8Bytes(res.TurnDiff, 64*1024)
-		if sz, ok := fullHydrateResultSize(res); !ok || sz <= budget {
-			return
-		}
-	}
-
-	if n := len(res.Turns); n > 1 {
-		if shrinkMultiTurnTracesToFitBudget(res, budget) {
-			return
-		}
-		origTurns := res.Turns
-		res.Truncated = true
-		hasEarlier := true
-		res.HasEarlierTurns = &hasEarlier
-		res.Turns = origTurns[n-1:]
-		res.PreviousTurnID = origTurns[n-2].TurnID
-		if sz, ok := fullHydrateResultSize(res); !ok || sz <= budget {
-			lo, hi := 1, n-1
-			for lo < hi {
-				mid := lo + (hi-lo)/2
-				res.Turns = origTurns[mid:]
-				if msz, mok := fullHydrateResultSize(res); !mok || msz <= budget {
-					hi = mid
-				} else {
-					lo = mid + 1
-				}
-			}
-			res.Turns = origTurns[lo:]
-			res.PreviousTurnID = origTurns[lo-1].TurnID
-			return
-		}
-	}
-
-	if len(res.Turns) == 1 {
-		if res.HasEarlierTurns == nil {
-			noEarlier := false
-			res.HasEarlierTurns = &noEarlier
-		}
-		res.Truncated = true
-		single := cloneTurnForBudget(res.Turns[0])
-		markExpandableItemDetails(single.Items)
-		res.Turns = []agentproto.HydrateTurn{single}
-
-		// Phase 1: shrink and strip collapsed tool/thought payloads first while
-		// keeping user prompts, assistant answers, commentary, plans, and
-		// compaction dividers completely intact.
-		traceSteps := []struct {
-			traceLimit  int
-			outputLimit int
-			diffLimit   int
-			maxChanges  int
-		}{
-			{64 * 1024, 64 * 1024, 32 * 1024, 64},
-			{16 * 1024, 16 * 1024, 8 * 1024, 32},
-			{4 * 1024, 4 * 1024, 2 * 1024, 16},
-			{1024, 1024, 512, 8},
-			{256, 0, 0, 4},
-		}
-		for _, st := range traceSteps {
-			shrinkTurnTraceFields(res.Turns[0].Items, st.traceLimit, st.outputLimit, st.diffLimit, st.maxChanges)
-			if sz, ok := fullHydrateResultSize(res); !ok || sz <= budget {
-				return
-			}
-		}
-
-		// Phase 1b: if single oversized prose messages alone exceed a large fraction
-		// of the transport budget (e.g., 600 KiB user + 600 KiB assistant), cap
-		// only those oversized prose fields before dropping trace step headers.
-		if budget >= 8*1024 {
-			for _, proseCap := range []int{budget / 2, budget / 3} {
-				shrinkTurnProseFields(res.Turns[0].Items, proseCap)
-				if sz, ok := fullHydrateResultSize(res); !ok || sz <= budget {
-					return
-				}
-			}
-		}
-
-		// Phase 2: omit oldest middle trace items when item headers themselves
-		// exceed budget, recording the omitted count and boundary for pull paging.
-		items := res.Turns[0].Items
-		prefixEnd := 0
-		for prefixEnd < len(items) && items[prefixEnd].Kind == "user" {
-			prefixEnd++
-		}
-		suffixStart := len(items)
-		if suffixStart > prefixEnd && items[suffixStart-1].Kind == "assistant" {
-			suffixStart--
-		}
-		mid := items[prefixEnd:suffixStart]
-		omitted := res.Turns[0].OmittedItems
-		for len(mid) > 0 {
-			drop := 1
-			if len(mid) > 8 {
-				drop = len(mid) / 2
-			}
-			mid = mid[drop:]
-			omitted += drop
-			rebuilt := make([]agentproto.TurnItem, 0, prefixEnd+len(mid)+(len(items)-suffixStart))
-			rebuilt = append(rebuilt, items[:prefixEnd]...)
-			rebuilt = append(rebuilt, mid...)
-			rebuilt = append(rebuilt, items[suffixStart:]...)
-			res.Turns[0].Items = rebuilt
-			res.Turns[0].ItemsTruncated = true
-			res.Turns[0].OmittedItems = omitted
-			switch {
-			case len(mid) > 0:
-				res.Turns[0].OmittedBefore = mid[0].ID
-			case suffixStart < len(items):
-				res.Turns[0].OmittedBefore = items[suffixStart].ID
-			default:
-				res.Turns[0].OmittedBefore = ""
-			}
-			if sz, ok := fullHydrateResultSize(res); !ok || sz <= budget {
-				return
-			}
-		}
-
-		// Phase 3: final prose fallback for tiny budgets (e.g. unit-test 4 KiB pages).
-		for _, proseCap := range []int{16 * 1024, 4 * 1024, 1024, 256, 64} {
-			shrinkTurnItemFields(res.Turns[0].Items, proseCap, min(32, proseCap/2), 2)
-			if sz, ok := fullHydrateResultSize(res); !ok || sz <= budget {
-				return
-			}
-		}
-	}
-
-	// Phase 4: trim auxiliary diff/answered payloads if non-turn fields push over budget.
-	for _, diffCap := range []int{16 * 1024, 4 * 1024, 0} {
-		if len(res.TurnDiff) > diffCap {
-			if diffCap == 0 {
-				res.TurnDiff = ""
-			} else {
-				res.TurnDiff = truncateHeadTailUTF8Bytes(res.TurnDiff, diffCap)
-			}
-			if sz, ok := fullHydrateResultSize(res); !ok || sz <= budget {
-				return
-			}
-		}
-	}
-	if len(res.AnsweredInputs) > 8 {
-		res.AnsweredInputs = res.AnsweredInputs[len(res.AnsweredInputs)-8:]
-	}
-}
-
-func trimHydrateTurnsToBudget(sess agentproto.Session, activeTurnID string, turns []agentproto.HydrateTurn, budget int) ([]agentproto.HydrateTurn, bool) {
-	if len(turns) == 0 || budget <= 0 {
-		return turns, false
-	}
-	res := agentproto.HydrateResult{
-		Session:      sess,
-		Turns:        turns,
-		ActiveTurnID: activeTurnID,
-	}
-	trimHydrateResultToBudget(&res, budget)
-	return res.Turns, res.Truncated
-}
-
 func joinNonEmpty(parts []string, sep string) string {
 	filtered := parts[:0:0]
 	for _, p := range parts {
@@ -701,16 +406,6 @@ func durationFromMsPtrs(startMs, endMs *int64) int64 {
 		return 0
 	}
 	return *endMs - *startMs
-}
-
-// TrimHydrateResultToBudget caps res within byte budget (0 drops turn budget checks).
-func TrimHydrateResultToBudget(res *agentproto.HydrateResult, budget int) {
-	trimHydrateResultToBudget(res, budget)
-}
-
-// TrimHydrateTurnsToBudget trims turns within byte budget, returning the sliced turns and truncation flag.
-func TrimHydrateTurnsToBudget(sess agentproto.Session, activeTurnID string, turns []agentproto.HydrateTurn, budget int) ([]agentproto.HydrateTurn, bool) {
-	return trimHydrateTurnsToBudget(sess, activeTurnID, turns, budget)
 }
 
 // DeriveSessionTitle extracts a normalized placeholder title from a user prompt.

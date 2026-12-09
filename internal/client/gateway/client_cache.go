@@ -544,11 +544,6 @@ func buildCachedHydrateResultFromView(sv *agentchat.SessionCore, sess agentproto
 				CompletedAtMs: sv.Disclosures.TurnCompletedAtMs[ri.TurnID],
 				DurationMs:    sv.Disclosures.TurnDurationMs[ri.TurnID],
 			}
-			if om := sv.OlderPull.TurnOmitted[ri.TurnID]; om != nil && om.Count > 0 {
-				t.ItemsTruncated = true
-				t.OmittedItems = om.Count
-				t.OmittedBefore = om.BeforeItemID
-			}
 			idx = len(turns)
 			byTurn[ri.TurnID] = idx
 			turns = append(turns, t)

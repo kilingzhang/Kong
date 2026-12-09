@@ -20,8 +20,7 @@ const (
 	TestRolloutScanChunkSize             = rolloutScanChunkSize
 	TestSchedulerContextOpenTag          = schedulerContextOpenTag
 	TestSchedulerContextCloseTag         = schedulerContextCloseTag
-	TestHydrateBudgetBytes               = hydrateBudgetBytes
-	TestOlderTurnsBudgetBytes            = olderTurnsBudgetBytes
+	TestHydrateTurnsPage                 = hydrateTurnsPage
 	TestLocalHistoryNamespaceAntigravity = LocalHistoryNamespaceAntigravity
 )
 
@@ -33,8 +32,8 @@ var (
 	TestMakeMergeBackPrefix               = agentproto.MakeMergeBackPrefix
 	TestMakeSideChatContext               = makeSideChatContext
 	TestCleanSessionMediaKey              = cleanSessionMediaKey
-	TestTrimHydrateResultToBudget         = trimHydrateResultToBudget
-	TestCloneTurnForBudget                = cloneTurnForBudget
+	TestPageHydrateResult                 = pageHydrateResult
+	TestCloneHydrateTurn                  = cloneHydrateTurn
 	TestNewDeltaBatcherWithConfig         = newDeltaBatcherWithConfig
 	TestAgentHostTarget                   = agentHostTarget
 	TestWaitResourceCheck                 = waitResourceCheck

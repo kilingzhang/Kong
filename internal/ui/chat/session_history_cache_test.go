@@ -621,7 +621,7 @@ func TestSyncAgentAttachmentsMetadataAttachPreservesHydratedReplay(t *testing.T)
 	}
 }
 
-func TestNonForceHydratePreservesInFlightOlderAndTurnOmittedPulls(t *testing.T) {
+func TestNonForceHydratePreservesInFlightOlderPull(t *testing.T) {
 	a, host, backend := newHistoryTestController(t)
 	host.runtimeReady = true
 	a.State.Index.Sessions = []agentproto.Session{{ID: "pull-preserve", Status: "idle"}}
@@ -629,9 +629,6 @@ func TestNonForceHydratePreservesInFlightOlderAndTurnOmittedPulls(t *testing.T) 
 	sv.Hydration.Hydrated = true
 	sv.Truncated = true
 	sv.OlderPull.OldestLoadedTurnID = "turn-4"
-	sv.OlderPull.TurnOmitted = map[string]*AgentTurnOmittedState{
-		"turn-5": {Count: 3, BeforeItemID: "a-5"},
-	}
 	sv.Items = []*AgentRenderItem{
 		{ID: "a-4", TurnID: "turn-4", Kind: "assistant", Status: "completed", Completed: true, Text: "older answer 4"},
 		{ID: "a-5", TurnID: "turn-5", Kind: "assistant", Status: "completed", Completed: true, Text: "recent answer 5"},
@@ -642,8 +639,6 @@ func TestNonForceHydratePreservesInFlightOlderAndTurnOmittedPulls(t *testing.T) 
 
 	olderReqStarted := make(chan struct{})
 	releaseOlderReq := make(chan struct{})
-	itemsReqStarted := make(chan struct{})
-	releaseItemsReq := make(chan struct{})
 	backend.call = func(method string, _ any, out any) error {
 		switch method {
 		case "agent.session.older_turns":
@@ -658,39 +653,26 @@ func TestNonForceHydratePreservesInFlightOlderAndTurnOmittedPulls(t *testing.T) 
 				HasMore: false,
 			}
 			return nil
-		case "agent.session.turn_items":
-			close(itemsReqStarted)
-			<-releaseItemsReq
-			*out.(*agentproto.TurnItemsPageResult) = agentproto.TurnItemsPageResult{
-				TurnID: "turn-5",
-				Items:  []agentproto.TurnItem{{ID: "cmd-5-stale", Kind: "command", Status: "completed", Command: "pwd"}},
-			}
-			return nil
 		default:
 			return fmt.Errorf("unexpected RPC %s", method)
 		}
 	}
 
 	a.agentLoadOlderSession("pull-preserve")
-	a.agentLoadTurnItems("pull-preserve", "turn-5")
 	<-olderReqStarted
-	<-itemsReqStarted
-	if !sv.OlderPull.OlderBusy || !sv.OlderPull.TurnOmitted["turn-5"].Busy {
-		t.Fatalf("expected both OlderBusy and TurnOmitted[turn-5].Busy true")
+	if !sv.OlderPull.OlderBusy {
+		t.Fatalf("expected OlderBusy true")
 	}
 
 	// Non-force hydrate with a newly added recent turn while preserving the older prefix
-	// must NOT reset OlderBusy or TurnOmitted[turn-5].Busy.
+	// must NOT reset OlderBusy.
 	a.ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
 		Session: agentproto.Session{ID: "pull-preserve", Status: "idle"},
 		Turns: []agentproto.HydrateTurn{
 			{
-				TurnID:         "turn-5",
-				Status:         "completed",
-				ItemsTruncated: true,
-				OmittedItems:   3,
-				OmittedBefore:  "a-5",
-				Items:          []agentproto.TurnItem{{ID: "a-5", Kind: "assistant", Status: "completed", Text: "recent answer 5"}},
+				TurnID: "turn-5",
+				Status: "completed",
+				Items:  []agentproto.TurnItem{{ID: "a-5", Kind: "assistant", Status: "completed", Text: "recent answer 5"}},
 			},
 			{
 				TurnID: "turn-6",
@@ -707,39 +689,12 @@ func TestNonForceHydratePreservesInFlightOlderAndTurnOmittedPulls(t *testing.T) 
 	if sv.OlderPull.OldestLoadedTurnID != "turn-4" {
 		t.Fatalf("OldestLoadedTurnID = %q, want turn-4", sv.OlderPull.OldestLoadedTurnID)
 	}
-	if om := sv.OlderPull.TurnOmitted["turn-5"]; om == nil || !om.Busy {
-		t.Fatalf("non-force hydrate clobbered TurnOmitted[turn-5].Busy: %+v", om)
-	}
 
 	// Release older_turns -> still applies cleanly because OlderPullSeq did not bump.
 	close(releaseOlderReq)
 	awaitHistoryUIUpdate(t, host)
 	if sv.OlderPull.OlderBusy || len(sv.Items) == 0 || sv.Items[0].ID != "a-3" {
 		t.Fatalf("expected preserved in-flight older_turns to prepend a-3, got %+v", sv.Items)
-	}
-
-	// Force hydrate resets TurnOmitted.Busy and bumps OlderPullSeq so the stale turn_items response is discarded.
-	a.ApplyAgentHydrateResultWithOptions(agentproto.HydrateResult{
-		Session: agentproto.Session{ID: "pull-preserve", Status: "idle"},
-		Turns: []agentproto.HydrateTurn{{
-			TurnID:         "turn-5",
-			Status:         "completed",
-			ItemsTruncated: true,
-			OmittedItems:   3,
-			OmittedBefore:  "a-5",
-			Items:          []agentproto.TurnItem{{ID: "a-5", Kind: "assistant", Status: "completed", Text: "fresh turn 5"}},
-		}},
-	}, true, false)
-	if om := sv.OlderPull.TurnOmitted["turn-5"]; om == nil || om.Busy {
-		t.Fatalf("expected force hydrate to reset TurnOmitted[turn-5].Busy, got %+v", om)
-	}
-
-	close(releaseItemsReq)
-	awaitHistoryUIUpdate(t, host)
-	for _, it := range sv.Items {
-		if it != nil && it.ID == "cmd-5-stale" {
-			t.Fatalf("expected stale pre-force turn_items response discarded, found in %+v", sv.Items)
-		}
 	}
 }
 

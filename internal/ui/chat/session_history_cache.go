@@ -180,7 +180,6 @@ func (sv *SessionView) evictDetachedHistory() {
 	sv.Truncated = false
 	sv.OlderPull.OldestLoadedTurnID = ""
 	sv.OlderPull.OlderDeferredActiveTurnID = ""
-	sv.OlderPull.TurnOmitted = nil
 	sv.Disclosures.TurnStartedAtMs = nil
 	sv.Disclosures.TurnDurationMs = nil
 	sv.Disclosures.TurnCompletedAtMs = nil

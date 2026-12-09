@@ -206,7 +206,6 @@ func (a *Controller) agentPrepareRehydrateReset(sessionID string) {
 	sv.ResetTimelineItems()
 	sv.historyRetention.paged = false
 	sv.OlderPull.OldestLoadedTurnID = ""
-	sv.OlderPull.TurnOmitted = nil
 	sv.TurnStatus = nil
 	sv.TurnServerItemCount = nil
 	sv.Disclosures.AnsweredUserInputs = nil
