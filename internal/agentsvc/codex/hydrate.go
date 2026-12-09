@@ -158,6 +158,10 @@ func (d *Driver) HydrateSession(
 	res.HasEarlierTurns = &hasEarlier
 	res.PreviousTurnID = paginatedPrevID
 	res.IncrementalPrefixTurns = fetched.incrementalPrefix
+	if res.IncrementalPrefixTurns == 0 {
+		// A page ends at its size, whatever the provider's own paging gave.
+		agentsvc.PageHydrateResult(&res)
+	}
 	res.Session.PendingCount = d.svc.PendingCountForSession(sessionID)
 	res.PendingRequests = d.svc.PendingRequests(sessionID)
 	res.AnsweredInputs = d.svc.AnsweredInputsForSession(sessionID)

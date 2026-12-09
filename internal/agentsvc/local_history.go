@@ -568,7 +568,7 @@ func (s *Service) loadOlderLocalTurns(sess agentproto.Session, beforeTurnID stri
 		return agentproto.OlderTurnsResult{}, true
 	}
 	olderAll := allTurns[:idx]
-	start := max(0, len(olderAll)-olderTurnsTargetTurns)
+	start := pageStart(olderAll, olderTurnsTargetTurns)
 	slice := make([]agentproto.HydrateTurn, len(olderAll[start:]))
 	for i, t := range olderAll[start:] {
 		slice[i] = cloneHydrateTurn(t)

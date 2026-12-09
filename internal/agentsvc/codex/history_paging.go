@@ -104,6 +104,8 @@ func (d *Driver) LoadOlderTurns(
 	if d.svc.RestoreViewedImagesFromRollout(rpcCtx, sess.ID, rolloutPath, turns) {
 		agentsvc.CompactHistoricalTurnTraces(turns)
 	}
+	// A page ends at its size: the turns before it stay older.
+	turns = turns[agentsvc.PageStart(turns, len(turns)):]
 	return agentproto.OlderTurnsResult{
 		Turns:   turns,
 		HasMore: len(turns) < totalOlder,

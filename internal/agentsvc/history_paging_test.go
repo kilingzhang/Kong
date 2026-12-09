@@ -18,10 +18,12 @@ import (
 type historyPageTransport struct {
 	codexMockTransport
 	turnIDs []string
+	// answerBytes is the length of each turn's answer.
+	answerBytes int
 }
 
-func newHistoryPageTransport(turnIDs []string) *historyPageTransport {
-	tr := &historyPageTransport{turnIDs: turnIDs}
+func newHistoryPageTransport(turnIDs []string, answerBytes int) *historyPageTransport {
+	tr := &historyPageTransport{turnIDs: turnIDs, answerBytes: answerBytes}
 	tr.codexMockTransport.onSend = tr.handle
 	return tr
 }
@@ -76,7 +78,7 @@ func (h *historyPageTransport) handle(ctx context.Context, req agentsvc.MockJSON
 					},
 					map[string]any{
 						"type": "agentMessage", "id": "a-" + id,
-						"text": "answer " + id + " " + strings.Repeat("z", 2048),
+						"text": "answer " + id + " " + strings.Repeat("z", h.answerBytes),
 					},
 				}
 			}
@@ -115,7 +117,7 @@ func (h *historyPageTransport) handle(ctx context.Context, req agentsvc.MockJSON
 					"turnId": in.TurnID,
 					"item": map[string]any{
 						"type": "agentMessage", "id": "a-" + in.TurnID,
-						"text": "answer " + in.TurnID + " " + strings.Repeat("z", 2048),
+						"text": "answer " + in.TurnID + " " + strings.Repeat("z", h.answerBytes),
 					},
 				},
 			},
@@ -127,12 +129,17 @@ func (h *historyPageTransport) handle(ctx context.Context, req agentsvc.MockJSON
 
 func newHistoryPagingService(t *testing.T, turnIDs []string) (*agentsvc.Service, string) {
 	t.Helper()
+	return newSizedHistoryPagingService(t, turnIDs, 2048)
+}
+
+func newSizedHistoryPagingService(t *testing.T, turnIDs []string, answerBytes int) (*agentsvc.Service, string) {
+	t.Helper()
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tr := newHistoryPageTransport(turnIDs)
+	tr := newHistoryPageTransport(turnIDs, answerBytes)
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
@@ -199,6 +206,34 @@ func TestLoadOlderTurnsPagesFromTheOldestEnd(t *testing.T) {
 	}
 	if len(res.Turns) != 24 || res.Turns[0].TurnID != "turn-05" || res.Turns[23].TurnID != "turn-28" {
 		t.Fatalf("expected turns 05 to 28 adjacent to turn-29, got %+v", turnIDs(res.Turns))
+	}
+	for _, turn := range res.Turns {
+		if len(turn.Items) != 2 {
+			t.Fatalf("turn %s lost items: %+v", turn.TurnID, turn.Items)
+		}
+	}
+}
+
+// A page of older turns also ends at its size: heavy turns come fewer to a
+// page, the page still ends right before the boundary, and the turns
+// before it stay older.
+func TestLoadOlderTurnsPageEndsAtItsSize(t *testing.T) {
+	ids := make([]string, 30)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("turn-%02d", i)
+	}
+	svc, sessionID := newSizedHistoryPagingService(t, ids, 200<<10)
+
+	res, err := svc.LoadOlderTurns(context.Background(), sessionID, "turn-29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(res.Turns)
+	if n < 8 || n > 12 {
+		t.Fatalf("page of 200 KiB turns holds %d turns, want about 10 (2 MiB)", n)
+	}
+	if !res.HasMore || res.Turns[n-1].TurnID != "turn-28" || res.Turns[0].TurnID != fmt.Sprintf("turn-%02d", 29-n) {
+		t.Fatalf("expected the %d turns right before turn-29 with more remaining, got %v hasMore=%v", n, turnIDs(res.Turns), res.HasMore)
 	}
 	for _, turn := range res.Turns {
 		if len(turn.Items) != 2 {
@@ -592,7 +627,7 @@ func TestPageHydrateResultKeepsTheLatestTurnsWhole(t *testing.T) {
 	turns := make([]agentproto.HydrateTurn, 60)
 	for i := range turns {
 		turns[i] = agentproto.HydrateTurn{TurnID: fmt.Sprintf("turn-%02d", i), Status: "completed", Items: []agentproto.TurnItem{
-			{ID: fmt.Sprintf("cmd-%02d", i), Kind: "command", Output: strings.Repeat("build output line\n", 3000)},
+			{ID: fmt.Sprintf("cmd-%02d", i), Kind: "command", Output: strings.Repeat("build output line\n", 300)},
 		}}
 	}
 	res := agentproto.HydrateResult{Turns: turns}
@@ -613,5 +648,92 @@ func TestPageHydrateResultKeepsTheLatestTurnsWhole(t *testing.T) {
 	agentsvc.TestPageHydrateResult(&short)
 	if len(short.Turns) != 3 || short.Truncated || short.HasEarlierTurns != nil {
 		t.Fatalf("short session changed: %d turns, truncated=%v", len(short.Turns), short.Truncated)
+	}
+}
+
+// sizedTurns makes n turns whose output is outputBytes long.
+func sizedTurns(n, outputBytes int) []agentproto.HydrateTurn {
+	turns := make([]agentproto.HydrateTurn, n)
+	for i := range turns {
+		turns[i] = agentproto.HydrateTurn{TurnID: fmt.Sprintf("turn-%02d", i), Status: "completed", Items: []agentproto.TurnItem{
+			{ID: fmt.Sprintf("cmd-%02d", i), Kind: "command", Output: strings.Repeat("x", outputBytes)},
+		}}
+	}
+	return turns
+}
+
+// A page ends at its size: a session of heavy turns opens with the newest
+// few, whole, and the rest comes as older pages. Opening it never sends the
+// many megabytes that a slow road cannot carry in one piece.
+func TestPageHydrateResultEndsAPageAtItsSize(t *testing.T) {
+	turns := sizedTurns(40, 100<<10)
+	res := agentproto.HydrateResult{Turns: turns}
+	agentsvc.TestPageHydrateResult(&res)
+
+	n := len(res.Turns)
+	if n < 15 || n >= 25 {
+		t.Fatalf("page of 100 KiB turns holds %d turns, want about 20 (2 MiB)", n)
+	}
+	if last := res.Turns[n-1].TurnID; last != "turn-39" {
+		t.Fatalf("page ends at %s, want the newest turn-39", last)
+	}
+	first := fmt.Sprintf("turn-%02d", 40-n)
+	if res.Turns[0].TurnID != first || res.PreviousTurnID != fmt.Sprintf("turn-%02d", 40-n-1) {
+		t.Fatalf("page starts at %s with previous %q, want to start at %s", res.Turns[0].TurnID, res.PreviousTurnID, first)
+	}
+	if !res.Truncated || res.HasEarlierTurns == nil || !*res.HasEarlierTurns {
+		t.Fatal("earlier turns not marked")
+	}
+	raw, err := json.Marshal(res.Turns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > agentsvc.TestPageBytes+(100<<10) {
+		t.Fatalf("page is %d bytes, over the %d byte size", len(raw), agentsvc.TestPageBytes)
+	}
+	for _, turn := range res.Turns {
+		if len(turn.Items[0].Output) != 100<<10 {
+			t.Fatalf("turn %s cut to %d bytes", turn.TurnID, len(turn.Items[0].Output))
+		}
+	}
+}
+
+// A turn larger than a page is never cut and never left out: it is the
+// page, alone, and the turns before it follow as older pages.
+func TestPageHydrateResultSendsAnOversizedNewestTurnWhole(t *testing.T) {
+	turns := sizedTurns(5, 1<<10)
+	turns[4] = sizedTurns(1, 3*agentsvc.TestPageBytes)[0]
+	turns[4].TurnID = "turn-04"
+	res := agentproto.HydrateResult{Turns: turns}
+	agentsvc.TestPageHydrateResult(&res)
+	if len(res.Turns) != 1 || res.Turns[0].TurnID != "turn-04" || len(res.Turns[0].Items[0].Output) != 3*agentsvc.TestPageBytes {
+		t.Fatalf("page holds %d turns, want the oversized newest turn alone and whole", len(res.Turns))
+	}
+	if res.PreviousTurnID != "turn-03" || !res.Truncated {
+		t.Fatalf("previous %q truncated=%v, want turn-03 and truncated", res.PreviousTurnID, res.Truncated)
+	}
+}
+
+// The turn before a page is the one the page's previous_turn_id names, so
+// paging backwards from the end reaches every turn once, in order.
+func TestPageStartWalksEverySessionTurnOnce(t *testing.T) {
+	turns := sizedTurns(130, 90<<10)
+	turns[40] = sizedTurns(1, 3*agentsvc.TestPageBytes)[0]
+	turns[40].TurnID = "turn-40"
+	end, pages, seen := len(turns), 0, 0
+	for end > 0 {
+		start := agentsvc.TestPageStart(turns[:end], 24)
+		if start >= end {
+			t.Fatalf("page %d from %d does not move back", pages, end)
+		}
+		if end-start > 24 {
+			t.Fatalf("page %d holds %d turns, over 24", pages, end-start)
+		}
+		seen += end - start
+		end = start
+		pages++
+	}
+	if seen != len(turns) {
+		t.Fatalf("pages held %d turns, want %d", seen, len(turns))
 	}
 }

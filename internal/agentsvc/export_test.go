@@ -21,6 +21,7 @@ const (
 	TestSchedulerContextOpenTag          = schedulerContextOpenTag
 	TestSchedulerContextCloseTag         = schedulerContextCloseTag
 	TestHydrateTurnsPage                 = hydrateTurnsPage
+	TestPageBytes                        = pageBytes
 	TestLocalHistoryNamespaceAntigravity = LocalHistoryNamespaceAntigravity
 )
 
@@ -33,6 +34,7 @@ var (
 	TestMakeSideChatContext               = makeSideChatContext
 	TestCleanSessionMediaKey              = cleanSessionMediaKey
 	TestPageHydrateResult                 = pageHydrateResult
+	TestPageStart                         = pageStart
 	TestCloneHydrateTurn                  = cloneHydrateTurn
 	TestNewDeltaBatcherWithConfig         = newDeltaBatcherWithConfig
 	TestAgentHostTarget                   = agentHostTarget

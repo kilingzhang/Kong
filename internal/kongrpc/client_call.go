@@ -466,6 +466,14 @@ func (c *Client) sendOnce(clock *requestClock, o callOptions, method string, bod
 	if resp.StatusCode != http.StatusOK {
 		return nil, "response_error", decodeAPIError(resp.StatusCode, data)
 	}
+	if len(data) > 0 && !json.Valid(data) {
+		// A reply that ends before its JSON does was cut on the way, by a
+		// stream closed early or a hop that gave up. It is the link's
+		// failure, not the method's: it is repeated once like a lost link
+		// and ends as one, never as a JSON error the caller cannot read.
+		timing.ReplyBytes = int64(len(data))
+		return nil, "reply_incomplete", kongproto.ErrLinkLost("the reply ended before its end")
+	}
 	return data, "reply_read", nil
 }
 

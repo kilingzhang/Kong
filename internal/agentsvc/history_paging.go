@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// olderTurnsTargetTurns is the size of a page of older turns. They load in
-// pages as the person scrolls up, so a session reaches its whole persisted
-// history; each page's turns are whole.
+// olderTurnsTargetTurns is the most turns in a page of older turns, which
+// also ends at pageBytes. They load in pages as the person scrolls up, so a
+// session reaches its whole persisted history; each page's turns are whole.
 const olderTurnsTargetTurns = 24
 
 // LoadOlderTurns returns the page of turns that precede beforeTurnID,
