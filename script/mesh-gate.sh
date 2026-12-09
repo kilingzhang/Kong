@@ -76,7 +76,36 @@ rust_row() {
   fi
 }
 
+# pins: passes when each commit of Kong's iroh and noq forks that
+# internal/irohp2p/rust/Cargo.toml pins is the one Cargo.lock holds and is
+# tagged in its fork, so the fork can never lose a commit a Kong release
+# builds against. Without a network the tags cannot be read: it says so and
+# passes.
+pins() {
+  status=PASS
+  note=
+  list=$(sed -n 's|.*git = "\(https://github.com/kilingzhang/[a-z]*\)", rev = "\([0-9a-f]*\)".*|\1 \2|p' internal/irohp2p/rust/Cargo.toml | sort -u)
+  [ -n "$list" ] || { status=FAIL; note="no pinned fork commit in Cargo.toml"; }
+  while read -r url rev; do
+    [ -n "$url" ] || continue
+    if ! grep -q "source = \"git+$url?rev=$rev#$rev\"" internal/irohp2p/rust/Cargo.lock; then
+      status=FAIL
+      note="$note Cargo.lock does not hold $rev of $url;"
+    elif tags=$(git ls-remote --tags "$url" 'kong-*' 2>/dev/null) && [ -n "$tags" ]; then
+      echo "$tags" | grep -q "^$rev" || { status=FAIL; note="$note $rev is not tagged in $url;"; }
+    else
+      note="$note tags of $url unreadable, not checked;"
+    fi
+  done <<PINS
+$list
+PINS
+  printf '%-4s  %-60s\n' "$status" "   Pinned fork commits are tagged in their forks"
+  [ -z "$note" ] || echo "       $note"
+  [ "$status" = PASS ] || failed=1
+}
+
 echo "Kong mesh gate"
+pins
 row "1  One connection per device pair" \
   "./internal/transport/meshconn TestLinkBothDialKeepOneConnection"
 row "2  Tailscale-only networks connect" \
