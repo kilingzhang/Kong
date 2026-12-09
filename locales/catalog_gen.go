@@ -23022,14 +23022,14 @@ func (msgs Messages) ServerP2PDiagPeersSection() string {
 	return Catalog.Format(msgs.locale, "serverP2PDiagPeersSection", nil)
 }
 
-// ServerP2PDiagHomeRelay says "Home Relay"
+// ServerP2PDiagRelays says "Relays"
 // in the language the app shows.
-func ServerP2PDiagHomeRelay() string { return In(i18n.Locale()).ServerP2PDiagHomeRelay() }
+func ServerP2PDiagRelays() string { return In(i18n.Locale()).ServerP2PDiagRelays() }
 
-// ServerP2PDiagHomeRelay says "Home Relay"
+// ServerP2PDiagRelays says "Relays"
 // in the language of msgs.
-func (msgs Messages) ServerP2PDiagHomeRelay() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagHomeRelay", nil)
+func (msgs Messages) ServerP2PDiagRelays() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagRelays", nil)
 }
 
 // ServerP2PDiagProxyRoute says "Relay Route"
@@ -23092,14 +23092,14 @@ func (msgs Messages) ServerP2PDiagNone() string {
 	return Catalog.Format(msgs.locale, "serverP2PDiagNone", nil)
 }
 
-// ServerP2PDiagActiveTag says "Active"
+// ServerP2PDiagConnectedTag says "Connected"
 // in the language the app shows.
-func ServerP2PDiagActiveTag() string { return In(i18n.Locale()).ServerP2PDiagActiveTag() }
+func ServerP2PDiagConnectedTag() string { return In(i18n.Locale()).ServerP2PDiagConnectedTag() }
 
-// ServerP2PDiagActiveTag says "Active"
+// ServerP2PDiagConnectedTag says "Connected"
 // in the language of msgs.
-func (msgs Messages) ServerP2PDiagActiveTag() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagActiveTag", nil)
+func (msgs Messages) ServerP2PDiagConnectedTag() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagConnectedTag", nil)
 }
 
 // ServerP2PDiagProbing says "Probing relays and DNS…"
@@ -23410,11 +23410,11 @@ func (msgs Messages) ServerIrohRelayLabel() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayLabel", nil)
 }
 
-// ServerIrohRelayDetail says "Personal self-hosted iroh-relay nodes (not an official service). Merged with global relays by default so domestic tra…"
+// ServerIrohRelayDetail says "Your own iroh-relay servers (not an official service). Every computer stays connected to all of them, and each pair o…"
 // in the language the app shows.
 func ServerIrohRelayDetail() string { return In(i18n.Locale()).ServerIrohRelayDetail() }
 
-// ServerIrohRelayDetail says "Personal self-hosted iroh-relay nodes (not an official service). Merged with global relays by default so domestic tra…"
+// ServerIrohRelayDetail says "Your own iroh-relay servers (not an official service). Every computer stays connected to all of them, and each pair o…"
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayDetail() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayDetail", nil)
@@ -23680,68 +23680,6 @@ func ServerIrohRelayCopyAll() string { return In(i18n.Locale()).ServerIrohRelayC
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayCopyAll() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayCopyAll", nil)
-}
-
-// ServerIrohRelayAutoSelect says "Automatically pick the fastest"
-// in the language the app shows.
-func ServerIrohRelayAutoSelect() string { return In(i18n.Locale()).ServerIrohRelayAutoSelect() }
-
-// ServerIrohRelayAutoSelect says "Automatically pick the fastest"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayAutoSelect() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayAutoSelect", nil)
-}
-
-// ServerIrohRelayAutoDetail says "Uses the lowest-latency relay from your relay pool."
-// in the language the app shows.
-func ServerIrohRelayAutoDetail() string { return In(i18n.Locale()).ServerIrohRelayAutoDetail() }
-
-// ServerIrohRelayAutoDetail says "Uses the lowest-latency relay from your relay pool."
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayAutoDetail() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayAutoDetail", nil)
-}
-
-// ServerIrohRelayFixedTag says "Fixed"
-// in the language the app shows.
-func ServerIrohRelayFixedTag() string { return In(i18n.Locale()).ServerIrohRelayFixedTag() }
-
-// ServerIrohRelayFixedTag says "Fixed"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayFixedTag() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayFixedTag", nil)
-}
-
-// ServerIrohRelayUseFixed says "Use"
-// in the language the app shows.
-func ServerIrohRelayUseFixed() string { return In(i18n.Locale()).ServerIrohRelayUseFixed() }
-
-// ServerIrohRelayUseFixed says "Use"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayUseFixed() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayUseFixed", nil)
-}
-
-// ServerIrohRelayFixedMergeNote says "A fixed relay is used alone; other relays are not merged."
-// in the language the app shows.
-func ServerIrohRelayFixedMergeNote() string { return In(i18n.Locale()).ServerIrohRelayFixedMergeNote() }
-
-// ServerIrohRelayFixedMergeNote says "A fixed relay is used alone; other relays are not merged."
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayFixedMergeNote() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayFixedMergeNote", nil)
-}
-
-// ServerIrohRelayFixedNoteFmt says "Pinned to {relay}"
-// in the language the app shows.
-func ServerIrohRelayFixedNoteFmt(relay string) string {
-	return In(i18n.Locale()).ServerIrohRelayFixedNoteFmt(relay)
-}
-
-// ServerIrohRelayFixedNoteFmt says "Pinned to {relay}"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayFixedNoteFmt(relay string) string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayFixedNoteFmt", map[string]any{"relay": relay})
 }
 
 // ServerIrohPrivateDiscoveryLabel says "Private Discovery Only"

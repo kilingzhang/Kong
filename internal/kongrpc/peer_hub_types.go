@@ -38,7 +38,7 @@ type MeshNodeSummary struct {
 	AuthError            string                              `json:"auth_error,omitempty"`
 	LastError            string                              `json:"last_error,omitempty"`
 	Endpoints            []string                            `json:"endpoints,omitempty"`
-	IrohRelayURL         string                              `json:"iroh_relay_url,omitempty"`
+	IrohRelayURLs        []string                            `json:"iroh_relay_urls,omitempty"`
 	IrohDirectAddrs      []string                            `json:"iroh_direct_addrs,omitempty"`
 	Capabilities         *kongproto.NodeCapabilities         `json:"capabilities,omitempty"`
 	NodeCard             *kongproto.NodeCard                 `json:"node_card,omitempty"`

@@ -272,7 +272,7 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongproto.Discove
 				Label:           lbl,
 				Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
 				IrohEndpointID:  key,
-				IrohRelayURL:    card.Channels.P2P.RelayURL,
+				IrohRelayURLs:   card.Channels.P2P.RelayURLs,
 				IrohDirectAddrs: card.Channels.P2P.DirectAddrs,
 				Source:          "tailscale",
 				Card:            &card,

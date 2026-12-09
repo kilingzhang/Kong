@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -13,7 +14,7 @@ import (
 func (d *Controller) renderNodeP2PDiagnosticsNote(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView) {
 	n := m.status.Network
 	p2pWarn := ""
-	if n.IrohRelayConnected && !n.IrohHasPublicAddr && len(n.IrohDirectAddrs) > 0 {
+	if kongproto.IrohRelaysConnected(n.IrohRelays) && !n.IrohHasPublicAddr && len(n.IrohDirectAddrs) > 0 {
 		if n.IrohFakeIPTUN {
 			p2pWarn = tx.ServerP2PWarningFakeIPTUN()
 		} else {
@@ -183,11 +184,12 @@ func (d *Controller) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, ca
 	kit.SettingsCard(c, card, func() {
 		linkDetail := tx.ServerDeviceLinkDetail()
 		if m.connected {
+			relays, relayErr := d.connectedRelayLabels(n.IrohRelays)
 			switch {
-			case n.IrohRelayError != "" && !n.IrohRelayConnected:
-				linkDetail = tx.ServerP2PErrorFmt(n.IrohRelayError)
-			case n.IrohRelayURL != "":
-				linkDetail = tx.ServerP2PRelayFmt(d.FormatIrohRelayDisplay(n.IrohRelayURL))
+			case relays == "" && relayErr != "":
+				linkDetail = tx.ServerP2PErrorFmt(relayErr)
+			case relays != "":
+				linkDetail = tx.ServerP2PRelayFmt(relays)
 			case n.IrohEndpointID != "":
 				linkDetail = tx.ServerP2PReady()
 			default:
@@ -255,4 +257,18 @@ func (d *Controller) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, ca
 	if tailscaleOn && (n.SignedIn || n.ActiveTailscaleMode == "tsnet" || m.draft.TailscaleMode == "tsnet" || !m.isIngress) {
 		d.renderNodeNetworkTailscaleAdvancedCard(c, p, card, m, trackColor)
 	}
+}
+
+// connectedRelayLabels names the relays a device is connected to, home relay
+// first, or returns the first error when it is connected to none.
+func (d *Controller) connectedRelayLabels(relays []kongproto.IrohRelayStatus) (labels, firstErr string) {
+	var names []string
+	for _, r := range relays {
+		if r.Connected {
+			names = append(names, d.FormatIrohRelayDisplay(r.URL))
+		} else if firstErr == "" && r.Error != "" {
+			firstErr = r.Error
+		}
+	}
+	return strings.Join(names, ", "), firstErr
 }

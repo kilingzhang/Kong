@@ -514,7 +514,7 @@ func (l *linkService) NetworkChanged() {
 		if next == proxy {
 			return
 		}
-		if live, err := ep.Info(); err == nil && live.RelayConnected {
+		if live, err := ep.Info(); err == nil && live.RelayConnected() {
 			return
 		}
 		l.mu.Lock()
@@ -569,7 +569,7 @@ func (l *linkService) Probe(ctx context.Context, force bool) p2p.ProbeResult {
 		}
 	}
 	info, err := ep.Info()
-	if err == nil && force && !info.RelayConnected && (!disableDefault || cfg.relayCSV != "") {
+	if err == nil && force && !info.RelayConnected() && (!disableDefault || cfg.relayCSV != "") {
 		oCtx, oCancel := context.WithTimeout(ctx, 5*time.Second)
 		if online, oErr := ep.WaitOnline(oCtx); oErr == nil {
 			info = online
@@ -593,16 +593,14 @@ func (l *linkService) Probe(ctx context.Context, force bool) p2p.ProbeResult {
 	hasPublic := len(publicAddrs) > 0
 	res := p2p.ProbeResult{
 		IrohEndpointID:    info.EndpointID,
-		IrohRelayURL:      info.RelayURL,
-		RelayConnected:    info.RelayConnected,
-		RelayError:        strings.TrimSpace(info.RelayError),
+		Relays:            meshconn.RelayStatuses(info),
 		DirectAddrs:       directAddrs,
 		PublicAddrs:       publicAddrs,
 		HasPublicAddr:     hasPublic,
 		FakeIPTUNDetected: fakeIPTUN,
 		ActiveProxyURL:    proxy,
 		HolePunchReady:    hasPublic,
-		Warnings:          meshconn.BuildP2PProbeWarningsInternal(info.RelayConnected, hasPublic, fakeIPTUN, info.RelayURL, relayProbes),
+		Warnings:          meshconn.BuildP2PProbeWarnings(meshconn.RelayStatuses(info), hasPublic, fakeIPTUN, relayProbes),
 		RelayProbes:       relayProbes,
 		ProbedAt:          time.Now().UTC(),
 	}
@@ -715,6 +713,20 @@ func (s *Server) authorizeLinkRequest(r *http.Request) (kongproto.Principal, err
 	return p, nil
 }
 
+// relaysChanged reports whether the relays held, or their connections,
+// changed; latencies move with every network check and do not count.
+func relaysChanged(a, b []kongproto.IrohRelayStatus) bool {
+	if len(a) != len(b) {
+		return true
+	}
+	for i := range a {
+		if a[i].URL != b[i].URL || a[i].Connected != b[i].Connected || a[i].Error != b[i].Error {
+			return true
+		}
+	}
+	return false
+}
+
 // applyIrohEndpointInfo publishes the endpoint's key and observed addresses
 // in the network status other devices are introduced with.
 func (s *Server) applyIrohEndpointInfo(info irohp2p.EndpointInfo) {
@@ -726,23 +738,17 @@ func (s *Server) applyIrohEndpointInfo(info irohp2p.EndpointInfo) {
 			next.P2PAddresses = []string{ep}
 		}
 	}
-	if info.RelayURL != "" {
-		next.IrohRelayURL = info.RelayURL
-	}
+	next.IrohRelays = meshconn.RelayStatuses(info)
 	raw := kongproto.UniqueTrimmedStrings(info.DirectAddrs)
 	pub, fakeIPTUN := kongproto.ClassifyIrohDirectAddrs(raw)
 	next.IrohDirectAddrs = kongproto.FilterPublishableIrohDirectAddrs(raw)
 	next.IrohHasPublicAddr = len(pub) > 0
 	next.IrohFakeIPTUN = fakeIPTUN
-	next.IrohRelayConnected = info.RelayConnected
-	next.IrohRelayError = strings.TrimSpace(info.RelayError)
 	changed := next.IrohEndpointID != s.network.IrohEndpointID ||
-		next.IrohRelayURL != s.network.IrohRelayURL ||
+		relaysChanged(next.IrohRelays, s.network.IrohRelays) ||
 		strings.Join(next.IrohDirectAddrs, ",") != strings.Join(s.network.IrohDirectAddrs, ",") ||
 		next.IrohHasPublicAddr != s.network.IrohHasPublicAddr ||
 		next.IrohFakeIPTUN != s.network.IrohFakeIPTUN ||
-		next.IrohRelayConnected != s.network.IrohRelayConnected ||
-		next.IrohRelayError != s.network.IrohRelayError ||
 		strings.Join(next.P2PAddresses, ",") != strings.Join(s.network.P2PAddresses, ",")
 	s.network = next
 	if changed {

@@ -37,7 +37,7 @@ type BootstrapGateway struct {
 	HostID            string                      `json:"host_id,omitempty"`
 	Label             string                      `json:"label,omitempty"`
 	Endpoints         []string                    `json:"endpoints,omitempty"`
-	IrohRelayURL      string                      `json:"iroh_relay_url,omitempty"`
+	IrohRelayURLs     []string                    `json:"iroh_relay_urls,omitempty"`
 	IrohDirectAddrs   []string                    `json:"iroh_direct_addrs,omitempty"`
 	Card              *kongproto.NodeCard         `json:"card,omitempty"`
 	Source            string                      `json:"source,omitempty"` // "paired" | "icloud" | "manual"
@@ -63,7 +63,7 @@ func bootstrapGatewayCard(gw BootstrapGateway) kongproto.NodeCard {
 		HostID:          gw.HostID,
 		Label:           gw.Label,
 		Endpoints:       gw.Endpoints,
-		IrohRelayURL:    gw.IrohRelayURL,
+		IrohRelayURLs:   gw.IrohRelayURLs,
 		IrohDirectAddrs: gw.IrohDirectAddrs,
 	})
 }
@@ -314,8 +314,8 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 			if gw.LastConnected == 0 {
 				gw.LastConnected = s.entries[i].LastConnected
 			}
-			if gw.IrohRelayURL == "" {
-				gw.IrohRelayURL = s.entries[i].IrohRelayURL
+			if len(gw.IrohRelayURLs) == 0 {
+				gw.IrohRelayURLs = s.entries[i].IrohRelayURLs
 			}
 			if len(gw.Endpoints) == 0 {
 				gw.Endpoints = s.entries[i].Endpoints
@@ -483,7 +483,7 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 					HostID:          strings.TrimSpace(h.HostID),
 					Label:           strings.TrimSpace(h.Label),
 					Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
-					IrohRelayURL:    strings.TrimSpace(h.IrohRelayURL),
+					IrohRelayURLs:   kongproto.UniqueTrimmedStrings(h.IrohRelayURLs),
 					IrohDirectAddrs: slices.Clone(h.IrohDirectAddrs),
 					Source:          "paired",
 					Token:           strings.TrimSpace(h.Token),
@@ -551,7 +551,7 @@ func ResolveSelectedBootstrapGateway(
 				HostID:          card.HostID,
 				Label:           card.Label,
 				Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
-				IrohRelayURL:    card.Channels.P2P.RelayURL,
+				IrohRelayURLs:   slices.Clone(card.Channels.P2P.RelayURLs),
 				IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
 				Card:            &cardCopy,
 				Source:          "icloud",

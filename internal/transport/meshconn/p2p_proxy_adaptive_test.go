@@ -172,7 +172,7 @@ func TestClassifyIrohDirectAddrsAndProbeWarnings(t *testing.T) {
 		t.Fatalf("expected no public addrs and fakeIPTUN=true, got pub=%v fake=%t", pub, fake)
 	}
 
-	warnings := BuildP2PProbeWarningsInternal(true, false, fake, "https://usw1-1.relay.n0.iroh.link./", []p2p.RelayProbeResult{
+	warnings := BuildP2PProbeWarnings([]kongproto.IrohRelayStatus{{URL: "https://usw1-1.relay.n0.iroh.link./", Connected: true}}, false, fake, []p2p.RelayProbeResult{
 		{URL: "https://usw1-1.relay.n0.iroh.link/", Reachable: true, RTTMs: 480, ResolvedIP: "198.18.0.30", FakeIP: true},
 	})
 	wantWarnings := []string{p2p.WarnFakeIPTUNBlockingQAD, p2p.WarnHighRelayLatency}
@@ -188,7 +188,7 @@ func TestClassifyIrohDirectAddrsAndProbeWarnings(t *testing.T) {
 		t.Fatalf("expected public addr without fakeIPTUN, got pub=%v fake=%t", pub2, fake2)
 	}
 
-	warningsOK := BuildP2PProbeWarningsInternal(true, true, false, "https://relay-cn.example.com/", []p2p.RelayProbeResult{
+	warningsOK := BuildP2PProbeWarnings([]kongproto.IrohRelayStatus{{URL: "https://relay-cn.example.com/", Connected: true}}, true, false, []p2p.RelayProbeResult{
 		{URL: "https://relay-cn.example.com", Reachable: true, RTTMs: 28, ResolvedIP: "114.114.114.114"},
 	})
 	if len(warningsOK) != 0 {

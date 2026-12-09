@@ -248,7 +248,7 @@ func TestIrohLiveN0DiscoveryAndRelayConnect(t *testing.T) {
 		cur, _ := srvEP.Info()
 		t.Fatalf("server WaitOnline: %v (info=%+v)", err, cur)
 	}
-	t.Logf("server online: id=%s relay=%s addrs=%v", onlineInfo.EndpointID, onlineInfo.RelayURL, onlineInfo.DirectAddrs)
+	t.Logf("server online: id=%s relays=%v addrs=%v", onlineInfo.EndpointID, onlineInfo.Relays, onlineInfo.DirectAddrs)
 
 	accepted := make(chan Conn, 1)
 	go func() {

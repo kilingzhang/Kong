@@ -310,7 +310,7 @@ func (h *peerHub) Reconcile() {
 			p.record.AuthFailed != rec.AuthFailed
 		if credChanged || cardChanged || p.record.Label != rec.Label ||
 			!slices.Equal(p.record.Endpoints, rec.Endpoints) ||
-			p.record.IrohRelayURL != rec.IrohRelayURL ||
+			!slices.Equal(p.record.IrohRelayURLs, rec.IrohRelayURLs) ||
 			!slices.Equal(p.record.IrohDirectAddrs, rec.IrohDirectAddrs) ||
 			cardHeartbeatAtMs(rec.Card) > cardHeartbeatAtMs(p.record.Card) {
 			p.record = rec

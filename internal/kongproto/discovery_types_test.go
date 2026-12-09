@@ -2,6 +2,7 @@ package kongproto
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -64,7 +65,7 @@ func TestMergeDiscoveredHostsPrefersCloudIdentityOverEarlierLAN(t *testing.T) {
 		Label:          "Peer",
 		Endpoints:      []string{FormatIrohP2PEndpoint(testKeyPeer)},
 		IrohEndpointID: testKeyPeer,
-		IrohRelayURL:   "https://relay.example",
+		IrohRelayURLs:  []string{"https://relay.example"},
 		Source:         "icloud",
 		Token:          "registry-access-token",
 		RecordID:       "/registry/peer",
@@ -82,7 +83,7 @@ func TestMergeDiscoveredHostsPrefersCloudIdentityOverEarlierLAN(t *testing.T) {
 	if peer.Token != "registry-access-token" || peer.RecordID != "/registry/peer" {
 		t.Fatalf("iCloud credential was lost: %+v", peer)
 	}
-	if peer.Card != cloudCard || peer.IrohRelayURL != "https://relay.example" {
+	if peer.Card != cloudCard || !slices.Equal(peer.IrohRelayURLs, []string{"https://relay.example"}) {
 		t.Fatalf("iCloud card and relay did not replace the local network ones: %+v", peer)
 	}
 }

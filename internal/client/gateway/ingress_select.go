@@ -266,7 +266,7 @@ func (g *Manager) LookupBootstrapGatewayForSwitch(targetID string) (BootstrapGat
 	if hasMesh {
 		if gw, ok := linkedBootstrapGateway(kongproto.HostRecord{
 			ID: meshNode.ID, HostID: meshNode.HostID, Label: meshNode.Label, Endpoints: meshNode.Endpoints,
-			IrohRelayURL: meshNode.IrohRelayURL, IrohDirectAddrs: meshNode.IrohDirectAddrs, Card: meshNode.NodeCard,
+			IrohRelayURLs: meshNode.IrohRelayURLs, IrohDirectAddrs: meshNode.IrohDirectAddrs, Card: meshNode.NodeCard,
 		}); ok {
 			return gw, hostRec, true
 		}
@@ -286,7 +286,7 @@ func linkedBootstrapGateway(rec kongproto.HostRecord) (BootstrapGateway, bool) {
 		HostID:          rec.HostID,
 		Label:           rec.Label,
 		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
-		IrohRelayURL:    rec.IrohRelayURL,
+		IrohRelayURLs:   append([]string(nil), rec.IrohRelayURLs...),
 		IrohDirectAddrs: append([]string(nil), rec.IrohDirectAddrs...),
 		Card:            rec.Card,
 		Token:           rec.Token,

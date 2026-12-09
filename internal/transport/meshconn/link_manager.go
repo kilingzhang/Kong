@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -57,8 +58,9 @@ func reconnectDelay(attempt int) time.Duration {
 // roads it can be reached on. Introduction channels (iCloud registry,
 // pairing, LAN discovery, tailnet membership) fill it.
 type Device struct {
-	Key          string // device key: the Ed25519 Iroh endpoint ID, 64 hex
-	RelayURL     string
+	Key string // device key: the Ed25519 Iroh endpoint ID, 64 hex
+	// Relays are the relays the device holds, its home relay first.
+	Relays       []string
 	DirectAddrs  []string
 	TailnetAddrs []string
 }
@@ -72,7 +74,7 @@ func DeviceFromCard(c kongproto.NodeCard) (Device, bool) {
 	}
 	return Device{
 		Key:          key,
-		RelayURL:     strings.TrimSpace(c.Channels.P2P.RelayURL),
+		Relays:       slices.Clone(c.Channels.P2P.RelayURLs),
 		DirectAddrs:  kongproto.FilterDialableIrohDirectAddrs(c.Channels.P2P.DirectAddrs),
 		TailnetAddrs: c.Channels.Tailscale.LinkAddrs(),
 	}, true
@@ -81,7 +83,7 @@ func DeviceFromCard(c kongproto.NodeCard) (Device, bool) {
 func (d Device) peerAddr() irohp2p.PeerAddr {
 	return irohp2p.PeerAddr{
 		EndpointID:   d.Key,
-		RelayURL:     d.RelayURL,
+		Relays:       d.Relays,
 		DirectAddrs:  d.DirectAddrs,
 		TailnetAddrs: d.TailnetAddrs,
 	}
@@ -540,8 +542,13 @@ func (l *peerLink) setDevice(d Device) {
 	}
 }
 
+// sameSet reports whether a and b hold the same strings, in any order.
+func sameSet(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
 func sameDevice(a, b Device) bool {
-	return a.Key == b.Key && a.RelayURL == b.RelayURL &&
+	return a.Key == b.Key && sameSet(a.Relays, b.Relays) &&
 		strings.Join(a.DirectAddrs, ",") == strings.Join(b.DirectAddrs, ",") &&
 		strings.Join(a.TailnetAddrs, ",") == strings.Join(b.TailnetAddrs, ",")
 }

@@ -17,59 +17,35 @@ import (
 	"kong/internal/ui/kit"
 )
 
-// PersonalIrohRelaysSnapshot returns the user's configured custom Iroh relays and default-relay disable flag.
+// PersonalIrohRelaysSnapshot returns the owner's relays and whether the
+// default relays are turned off.
 func (d *Controller) PersonalIrohRelaysSnapshot() ([]kongproto.CustomIrohRelay, bool) {
-	relays, disableDef, _ := d.personalIrohConfigSnapshot()
-	return relays, disableDef
-}
-
-// PersonalIrohFixedRelaySnapshot returns this machine's pinned Iroh home relay,
-// or an empty string when automatic selection is active.
-func (d *Controller) PersonalIrohFixedRelaySnapshot() string {
-	_, _, fixed := d.personalIrohConfigSnapshot()
-	return fixed
-}
-
-func (d *Controller) personalIrohConfigSnapshot() ([]kongproto.CustomIrohRelay, bool, string) {
 	prefs := d.host.Prefs()
-	fixed := strings.TrimSpace(prefs.Network.IrohFixedRelayURL)
-	if sid := d.host.EffectiveSettingsTarget(); sid != localServerID {
-		if r, ok := d.host.RemoteDeviceSnapshot(sid); ok {
-			fixed = strings.TrimSpace(r.Draft.IrohFixedRelayURL)
-		}
-	} else if snap := d.host.LocalServerSnapshot(); snap.DraftReady {
-		fixed = strings.TrimSpace(snap.Draft.IrohFixedRelayURL)
+	if len(prefs.Network.IrohRelays) > 0 || prefs.Network.IrohRelaysUpdatedAtUnix > 0 {
+		return append([]kongproto.CustomIrohRelay(nil), prefs.Network.IrohRelays...), prefs.Network.IrohDisableDefaultRelays
 	}
-	if len(prefs.Network.IrohRelays) > 0 || prefs.Network.IrohRelaysUpdatedAtUnix > 0 || prefs.Network.IrohFixedRelayURL != "" {
-		return append([]kongproto.CustomIrohRelay(nil), prefs.Network.IrohRelays...),
-			prefs.Network.IrohDisableDefaultRelays, fixed
-	}
-	tryDraft := func(draft kongproto.ServerSettings) ([]kongproto.CustomIrohRelay, bool, string, bool) {
+	fromDraft := func(draft kongproto.ServerSettings) ([]kongproto.CustomIrohRelay, bool, bool) {
 		if len(draft.IrohRelays) > 0 {
-			return append([]kongproto.CustomIrohRelay(nil), draft.IrohRelays...),
-				draft.IrohDisableDefaultRelays, fixed, true
+			return append([]kongproto.CustomIrohRelay(nil), draft.IrohRelays...), draft.IrohDisableDefaultRelays, true
 		}
 		if strings.TrimSpace(draft.IrohRelayURL) != "" {
 			if parsed, err := meshconn.ParseLegacyIrohRelayCSV(draft.IrohRelayURL); err == nil && len(parsed) > 0 {
-				return parsed, draft.IrohDisableDefaultRelays, fixed, true
+				return parsed, draft.IrohDisableDefaultRelays, true
 			}
 		}
-		if fixed != "" {
-			return nil, draft.IrohDisableDefaultRelays, fixed, true
-		}
-		return nil, false, "", false
+		return nil, false, false
 	}
 	if sid := d.host.EffectiveSettingsTarget(); sid != localServerID {
 		if r, ok := d.host.RemoteDeviceSnapshot(sid); ok {
-			if relays, disableDef, resolvedFixed, ok := tryDraft(r.Draft); ok {
-				return relays, disableDef, resolvedFixed
+			if relays, disableDef, ok := fromDraft(r.Draft); ok {
+				return relays, disableDef
 			}
 		}
 	}
-	if relays, disableDef, resolvedFixed, ok := tryDraft(d.host.LocalServerSnapshot().Draft); ok {
-		return relays, disableDef, resolvedFixed
+	if relays, disableDef, ok := fromDraft(d.host.LocalServerSnapshot().Draft); ok {
+		return relays, disableDef
 	}
-	return nil, prefs.Network.IrohDisableDefaultRelays, fixed
+	return nil, prefs.Network.IrohDisableDefaultRelays
 }
 
 // FormatIrohRelayDisplay returns the user-facing name or shortened host label for an Iroh relay URL.
@@ -81,10 +57,9 @@ func (d *Controller) FormatIrohRelayDisplay(rawURL string) string {
 // ApplyPersonalIrohRelaysToClient gives the app's link endpoint the relays
 // from preferences and the server draft.
 func (d *Controller) ApplyPersonalIrohRelaysToClient() {
-	relays, disableDef, fixed := d.personalIrohConfigSnapshot()
+	relays, disableDef := d.PersonalIrohRelaysSnapshot()
 	draft := d.host.LocalServerSnapshot().Draft
-	effCSV, pinDefaults := meshconn.IrohRelayDialConfig(relays, draft.IrohRelayURL, fixed, disableDef)
-	meshconn.SetClientLinkRelays(effCSV, draft.IrohDisablePublicDiscovery, pinDefaults)
+	meshconn.SetClientLinkRelays(meshconn.EffectiveIrohRelayDialCSV(relays, draft.IrohRelayURL), draft.IrohDisablePublicDiscovery, disableDef)
 }
 
 // AdoptServerIrohRelaysIfPrefsEmpty imports server relay config into empty local preferences once.
@@ -154,13 +129,6 @@ func (d *Controller) CommitPersonalIrohRelays(relays []kongproto.CustomIrohRelay
 	}
 	prefs.Network.IrohRelays = norm
 	prefs.Network.IrohDisableDefaultRelays = disableDefaultRelays
-	fixedCleared := false
-	if fixed := d.PersonalIrohFixedRelaySnapshot(); fixed != "" {
-		if match, ok := meshconn.MatchCustomIrohRelay(fixed, norm); ok && !match.Enabled {
-			prefs.Network.IrohFixedRelayURL = ""
-			fixedCleared = true
-		}
-	}
 	prefs.Network.IrohRelaysUpdatedAtUnix = nowUnix
 	d.host.PreferencesChanged()
 
@@ -168,49 +136,9 @@ func (d *Controller) CommitPersonalIrohRelays(relays []kongproto.CustomIrohRelay
 		draft.IrohRelays = append([]kongproto.CustomIrohRelay(nil), norm...)
 		draft.IrohRelayURL = csv
 		draft.IrohDisableDefaultRelays = disableDefaultRelays
-		if fixedCleared {
-			draft.IrohFixedRelayURL = ""
-		}
 	})
 	d.ApplyPersonalIrohRelaysToClient()
 	d.SyncPersonalIrohRelaysToServer()
-	if fixedCleared {
-		snap := d.host.LocalServerSnapshot()
-		if snap.DraftReady && snap.Ops.Connected && !snap.Ops.Connecting && !snap.Ops.Stopping &&
-			strings.TrimSpace(snap.Status.Settings.IrohFixedRelayURL) != "" {
-			d.host.ApplyServerSettings()
-		}
-	}
-	d.host.InvalidateAllWindows()
-	return nil
-}
-
-// SetPersonalIrohFixedRelay pins this machine's Iroh home relay. An empty
-// value restores automatic lowest-latency selection.
-func (d *Controller) SetPersonalIrohFixedRelay(raw string) error {
-	fixed := strings.TrimSpace(raw)
-	if fixed != "" {
-		normalized, err := meshconn.ValidateIrohRelayURL(fixed)
-		if err != nil {
-			return err
-		}
-		fixed = normalized
-	}
-	prefs := d.host.Prefs()
-	if strings.EqualFold(strings.TrimSpace(d.PersonalIrohFixedRelaySnapshot()), fixed) &&
-		strings.EqualFold(strings.TrimSpace(prefs.Network.IrohFixedRelayURL), fixed) {
-		return nil
-	}
-	prefs.Network.IrohFixedRelayURL = fixed
-	d.host.UpdateLocalServerDraft(func(draft *kongproto.ServerSettings) {
-		draft.IrohFixedRelayURL = fixed
-	})
-	d.ApplyPersonalIrohRelaysToClient()
-	snap := d.host.LocalServerSnapshot()
-	if snap.DraftReady && snap.Ops.Connected && !snap.Ops.Connecting && !snap.Ops.Stopping &&
-		strings.TrimSpace(snap.Status.Settings.IrohFixedRelayURL) != fixed {
-		d.host.ApplyServerSettings()
-	}
 	d.host.InvalidateAllWindows()
 	return nil
 }
@@ -320,12 +248,6 @@ func (d *Controller) TogglePersonalIrohRelay(id string, enabled bool) {
 // DeletePersonalIrohRelay removes one custom relay by ID.
 func (d *Controller) DeletePersonalIrohRelay(id string) {
 	relays, disableDef := d.PersonalIrohRelaysSnapshot()
-	fixedWasDeleted := false
-	if fixed := d.PersonalIrohFixedRelaySnapshot(); fixed != "" {
-		if match, ok := meshconn.MatchCustomIrohRelay(fixed, relays); ok && match.ID == id {
-			fixedWasDeleted = true
-		}
-	}
 	next := make([]kongproto.CustomIrohRelay, 0, len(relays))
 	for _, r := range relays {
 		if r.ID != id {
@@ -342,9 +264,6 @@ func (d *Controller) DeletePersonalIrohRelay(id string) {
 		disableDef = false
 	}
 	_ = d.CommitPersonalIrohRelays(next, disableDef)
-	if fixedWasDeleted {
-		_ = d.SetPersonalIrohFixedRelay("")
-	}
 }
 
 // SetPersonalIrohMergeGlobal sets whether default relays remain enabled alongside custom relays.
@@ -405,85 +324,19 @@ func (d *Controller) relayProbeForURL(rawURL string) (p2p.RelayProbeResult, bool
 	return p2p.RelayProbeResult{}, false
 }
 
-func sameIrohRelayURL(a, b string) bool {
-	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
-		return false
-	}
-	na, errA := meshconn.ValidateIrohRelayURL(a)
-	nb, errB := meshconn.ValidateIrohRelayURL(b)
-	if errA == nil && errB == nil {
-		return strings.EqualFold(na, nb)
-	}
-	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
-}
-
-// renderPersonalIrohRelayPickRow renders one radio-style choice for this
-// machine's Iroh home relay. Auto and a single fixed relay are the only modes.
-type personalIrohRelayPickRowOpts struct {
-	Key      string
-	Label    string
-	Detail   string
-	Active   bool
-	Disabled bool
-	OnSelect func()
-}
-
-func (d *Controller) renderPersonalIrohRelayPickRow(c *ui.Context, p kit.Palette, o personalIrohRelayPickRowOpts) {
-	t := c.Theme()
-	row := ui.ButtonBase(c.Key(o.Key)).FillWidth().Padding(6, 10).Radius(8).Gap(8).
-		AlignItems(ui.Center).Justify(ui.Start).Label(o.Label).AccessSelected(o.Active).
-		Disabled(o.Disabled)
-	if o.Active {
-		row.Background(p.Accent.Alpha(.14)).Border(1, p.Accent.Alpha(.30))
-	} else if !o.Disabled {
-		if row.Pressed() {
-			row.Background(p.Pressed)
-		} else if kit.TouchHover(c, row) {
-			row.Background(t.Text.Alpha(.06))
-		}
-	}
-	row.OnClick(func() {
-		if o.Disabled {
-			return
-		}
-		kit.PlayTouchHapticSelection(c)
-		o.OnSelect()
-	})
-	row.Children(func() {
-		ui.Box(c).Size(14, 14).Center().Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
-			ring := ui.Rect{X: r.X + 1.5, Y: r.Y + 1.5, W: 11, H: 11}
-			pt.Stroke(ring, p.Muted.Alpha(.55), ring.W/2, 1.4)
-			if o.Active {
-				pt.Fill(ui.Rect{X: r.X + 4.5, Y: r.Y + 4.5, W: 5, H: 5}, p.Accent, 2.5)
-			}
-		})
-		ui.Column(c).MinWidth(0).Grow(1).Gap(1).Children(func() {
-			col := p.Text
-			if o.Active {
-				col = p.Accent
-			}
-			ui.Text(c, o.Label).FontSize(12.5).FontWeight(500).TextColor(col).SingleLine()
-			if o.Detail != "" {
-				ui.Text(c, o.Detail).FontSize(10.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
-			}
-		})
-	})
-}
-
 type personalIrohRelayRowOpts struct {
-	KeyPrefix  string
-	ActiveHost string
-	FixedURL   string
-	Relay      kongproto.CustomIrohRelay
-	Disabled   bool
-	ShowSep    bool
+	KeyPrefix string
+	Connected bool
+	Relay     kongproto.CustomIrohRelay
+	Disabled  bool
+	ShowSep   bool
 }
 
 func (d *Controller) renderPersonalIrohRelayRow(c *ui.Context, p kit.Palette, o personalIrohRelayRowOpts) {
 	tx := d.host.Tx(c)
 	t := c.Theme()
 	r := o.Relay
-	keyPrefix, activeHost, fixedURL, disabled := o.KeyPrefix, o.ActiveHost, o.FixedURL, o.Disabled
+	keyPrefix, disabled := o.KeyPrefix, o.Disabled
 	if o.ShowSep {
 		ui.Box(c).FillWidth().Height(1).Background(t.Text.Alpha(.07))
 	}
@@ -492,8 +345,7 @@ func (d *Controller) renderPersonalIrohRelayRow(c *ui.Context, p kit.Palette, o 
 	if title == "" {
 		title = host
 	}
-	isActive := r.Enabled && activeHost != "" && strings.EqualFold(host, activeHost)
-	isFixed := r.Enabled && sameIrohRelayURL(fixedURL, r.URL)
+	isActive := r.Enabled && o.Connected
 	pr, probed := d.relayProbeForURL(r.URL)
 	dotColor := p.Muted.Alpha(.45)
 	rttText := ""
@@ -530,7 +382,7 @@ func (d *Controller) renderPersonalIrohRelayRow(c *ui.Context, p kit.Palette, o 
 				ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
 				if isActive {
 					ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(p.Accent.Alpha(.16)).Center().Shrink(0).Children(func() {
-						ui.Text(c, tx.ServerP2PDiagActiveTag()).FontSize(10).FontWeight(600).TextColor(p.Accent).SingleLine()
+						ui.Text(c, tx.ServerP2PDiagConnectedTag()).FontSize(10).FontWeight(600).TextColor(p.Accent).SingleLine()
 					})
 				}
 				if strings.TrimSpace(r.Token) != "" {
@@ -548,17 +400,6 @@ func (d *Controller) renderPersonalIrohRelayRow(c *ui.Context, p kit.Palette, o 
 		})
 		if rttText != "" {
 			ui.Text(c, rttText).FontSize(11.5).FontWeight(600).Font(d.host.MonoFontFamily()).TextColor(rttColor).SingleLine().Shrink(0)
-		}
-		if isFixed {
-			ui.Box(c).Height(20).Padding(0, 7).Radius(5).Background(p.Accent.Alpha(.16)).
-				Border(1, p.Accent.Alpha(.32)).Center().Shrink(0).Children(func() {
-				ui.Text(c, tx.ServerIrohRelayFixedTag()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
-			})
-		} else {
-			kit.SettingsButton(c, keyPrefix+"-relay-fix-"+r.ID, p, tx.ServerIrohRelayUseFixed()).
-				Height(24).
-				Disabled(disabled || !r.Enabled).
-				OnClick(func() { _ = d.SetPersonalIrohFixedRelay(r.URL) })
 		}
 		kit.SettingsButton(c, keyPrefix+"-relay-edit-"+r.ID, p, tx.ServerIrohRelayEdit()).
 			Height(24).
@@ -647,9 +488,7 @@ func (d *Controller) renderPersonalIrohRelaysSection(c *ui.Context, p kit.Palett
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	relays, disableDef := d.PersonalIrohRelaysSnapshot()
-	fixedURL := d.PersonalIrohFixedRelaySnapshot()
-	probe := d.effectiveP2PProbeSnapshot()
-	activeHost := strings.ToLower(meshconn.FormatIrohRelayHost(probe.IrohRelayURL))
+	connected := connectedRelayHosts(d.effectiveP2PProbeSnapshot().Relays)
 	services := c.Services()
 
 	cloudAvailable := d.host.AppleCloudStatusSnapshot().Status.State == "available"
@@ -685,23 +524,6 @@ func (d *Controller) renderPersonalIrohRelaysSection(c *ui.Context, p kit.Palett
 				OnClick(d.OpenAddPersonalIrohRelay)
 		})
 
-		ui.Column(c.Key(keyPrefix + "-relay-mode")).FillWidth().Gap(4).Children(func() {
-			d.renderPersonalIrohRelayPickRow(
-				c, p, personalIrohRelayPickRowOpts{
-					Key:      keyPrefix + "-relay-mode-auto",
-					Label:    tx.ServerIrohRelayAutoSelect(),
-					Detail:   tx.ServerIrohRelayAutoDetail(),
-					Active:   fixedURL == "",
-					Disabled: disabled,
-					OnSelect: func() { _ = d.SetPersonalIrohFixedRelay("") },
-				},
-			)
-			if fixedURL != "" {
-				ui.Text(c, tx.ServerIrohRelayFixedNoteFmt(d.FormatIrohRelayDisplay(fixedURL))).
-					FontSize(10.5).TextColor(p.Muted).Padding(2, 10).SingleLine().Ellipsis("…")
-			}
-		})
-
 		if len(relays) == 0 && !d.P2PDiag.P2PRelayEditorOpen {
 			ui.Text(c, tx.ServerIrohRelayEmpty()).FontSize(11.5).TextColor(p.Muted)
 		} else if len(relays) > 0 {
@@ -709,12 +531,11 @@ func (d *Controller) renderPersonalIrohRelaysSection(c *ui.Context, p kit.Palett
 				Background(trackColor).Border(1, t.Text.Alpha(.08)).Gap(8).Children(func() {
 				for idx, relay := range relays {
 					d.renderPersonalIrohRelayRow(c, p, personalIrohRelayRowOpts{
-						KeyPrefix:  keyPrefix,
-						ActiveHost: activeHost,
-						FixedURL:   fixedURL,
-						Relay:      relay,
-						Disabled:   disabled,
-						ShowSep:    idx > 0,
+						KeyPrefix: keyPrefix,
+						Connected: connected[strings.ToLower(meshconn.FormatIrohRelayHost(relay.URL))],
+						Relay:     relay,
+						Disabled:  disabled,
+						ShowSep:   idx > 0,
 					})
 				}
 			})
@@ -724,7 +545,7 @@ func (d *Controller) renderPersonalIrohRelaysSection(c *ui.Context, p kit.Palett
 			d.renderPersonalIrohRelayEditor(c, p, trackColor, keyPrefix, disabled)
 		}
 
-		if len(relays) > 0 && fixedURL == "" {
+		if len(relays) > 0 {
 			mergeGlobal := !disableDef
 			kit.SettingsRow(c, p, tx.ServerIrohRelayMergeGlobalLabel(), tx.ServerIrohRelayMergeGlobalDetail(), func() {
 				kit.SettingsSwitchKeyed(c.Key(keyPrefix+"-relay-merge-global"), &mergeGlobal).
@@ -732,8 +553,6 @@ func (d *Controller) renderPersonalIrohRelaysSection(c *ui.Context, p kit.Palett
 					Disabled(disabled).
 					OnChange(func() { d.SetPersonalIrohMergeGlobal(mergeGlobal) })
 			})
-		} else if fixedURL != "" {
-			ui.Text(c, tx.ServerIrohRelayFixedMergeNote()).FontSize(11).TextColor(p.Muted)
 		}
 
 		syncNote := tx.ServerIrohRelaySyncLocal()
@@ -742,4 +561,15 @@ func (d *Controller) renderPersonalIrohRelaysSection(c *ui.Context, p kit.Palett
 		}
 		ui.Text(c, syncNote).FontSize(11).TextColor(p.Muted)
 	})
+}
+
+// connectedRelayHosts is the lowercased hosts of the connected relays.
+func connectedRelayHosts(relays []kongproto.IrohRelayStatus) map[string]bool {
+	out := make(map[string]bool, len(relays))
+	for _, r := range relays {
+		if r.Connected {
+			out[strings.ToLower(meshconn.FormatIrohRelayHost(r.URL))] = true
+		}
+	}
+	return out
 }

@@ -39,7 +39,7 @@ type CloudRegistryHost struct {
 	HostID          string
 	Label           string
 	Endpoints       []string
-	IrohRelayURL    string
+	IrohRelayURLs   []string
 	IrohDirectAddrs []string
 	Token           string
 	Card            kongproto.NodeCard

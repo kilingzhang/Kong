@@ -33,7 +33,7 @@ type CloudHostEntry struct {
 	HostID          string
 	Label           string
 	Endpoints       []string
-	IrohRelayURL    string
+	IrohRelayURLs   []string
 	IrohDirectAddrs []string
 	Token           string
 	Card            kongproto.NodeCard
@@ -47,7 +47,8 @@ type IngressHostSnapshot struct {
 	ServerHostID   string
 	ServerLabel    string
 	ServerNodeCard *kongproto.NodeCard
-	ServerIrohURL  string
+	// ServerRelays are the relays the ingress server holds.
+	ServerRelays []string
 }
 
 // HostEnrichmentSnapshot holds local gateway/iCloud caches used to fill redacted peer credentials.

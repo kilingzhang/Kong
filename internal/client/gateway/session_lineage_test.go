@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"kong/internal/agentproto"
-	"kong/internal/pathfmt"
 	"kong/internal/client/prefs"
+	"kong/internal/pathfmt"
 )
 
 func TestQualifyAndUnqualifySessionLineage(t *testing.T) {

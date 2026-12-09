@@ -372,8 +372,10 @@ func (d *Controller) mobileDeviceStatusSection(c *ui.Context, p kit.Palette, car
 
 		kit.SettingsRule(c, p)
 		p2pDetail := tx.ServerP2PDeviceReady()
-		if info, active := meshconn.ClientLinkStatus(); active && info.RelayURL != "" {
-			p2pDetail = tx.ServerP2PRelayFmt(d.FormatIrohRelayDisplay(info.RelayURL))
+		if info, active := meshconn.ClientLinkStatus(); active {
+			if relays, _ := d.connectedRelayLabels(meshconn.RelayStatuses(info)); relays != "" {
+				p2pDetail = tx.ServerP2PRelayFmt(relays)
+			}
 		}
 		kit.SettingsRow(c, p, tx.ServerDeviceLink(), p2pDetail, func() {
 			kit.SettingsButton(c, "mobile-p2p-diagnose", p, tx.ServerP2PDiagnose()).

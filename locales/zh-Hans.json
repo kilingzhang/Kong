@@ -3115,14 +3115,14 @@
   "serverP2PDiagLocalSection": "本机节点",
   "serverP2PDiagRelaysSection": "中继测速与 DNS",
   "serverP2PDiagPeersSection": "远端 P2P 主机链路",
-  "serverP2PDiagHomeRelay": "当前中继",
+  "serverP2PDiagRelays": "中继",
   "serverP2PDiagProxyRoute": "中继路由",
   "serverP2PDiagPublicUDP": "公网 UDP",
   "serverP2PDiagDirectAddrs": "本机探测地址",
   "serverP2PDiagRouteDirect": "直连（系统路由）",
   "serverP2PDiagPublicMissing": "未发现（仅能走中继）",
   "serverP2PDiagNone": "无",
-  "serverP2PDiagActiveTag": "当前",
+  "serverP2PDiagConnectedTag": "已连接",
   "serverP2PDiagProbing": "正在测速与检查 DNS…",
   "serverP2PDiagNoProbes": "点击「重新诊断」测量各中继延迟与 DNS 解析。",
   "serverP2PDiagRunAgain": "重新诊断",
@@ -3161,7 +3161,7 @@
   "serverBackgroundKeepAlive": "后台连接保活",
   "serverBackgroundKeepAliveDetail": "切到后台或锁屏后保持远程连接不断开，并持续维持心跳保活。",
   "serverIrohRelayLabel": "自定义 Iroh 中继（可选）",
-  "serverIrohRelayDetail": "仅用于你自己的自建 iroh-relay 节点（非官方服务）。默认与全球公共中继合并自动测速择优，实现国内走自建、海外走全球。",
+  "serverIrohRelayDetail": "你自建的 iroh-relay 节点（非官方服务）。每台电脑会同时连上所有自建中继，每两台设备之间自动走最快的那条路。默认还会加入全球公共中继，可以关闭。",
   "serverIrohRelayManage": "管理中继",
   "serverIrohRelayAdd": "添加节点",
   "serverIrohRelayEdit": "编辑",
@@ -3201,19 +3201,6 @@
   "serverIrohRelaySyncICloud": "通过 iCloud 在你的设备间私有同步",
   "serverIrohRelaySyncLocal": "仅保存于本机",
   "serverIrohRelayCopyAll": "复制地址",
-  "serverIrohRelayAutoSelect": "自动选择最快",
-  "serverIrohRelayAutoDetail": "从本机中继池里自动选延迟最低的节点。",
-  "serverIrohRelayFixedTag": "固定",
-  "serverIrohRelayUseFixed": "使用此中继",
-  "serverIrohRelayFixedNoteFmt": "已固定到 {relay}",
-  "serverIrohRelayFixedMergeNote": "固定中继时只使用这一个中继。",
-  "@serverIrohRelayFixedNoteFmt": {
-    "placeholders": {
-      "relay": {
-        "type": "String"
-      }
-    }
-  },
   "serverIrohPrivateDiscoveryLabel": "仅使用私有发现",
   "serverIrohPrivateDiscoveryDetail": "关闭公网 Iroh DNS 发现，仅通过 iCloud 自动组网、配对码与局域网发现对端。",
   "serverThisDeviceHeading": "此设备",

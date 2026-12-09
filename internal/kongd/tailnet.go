@@ -94,12 +94,10 @@ func (t *tailnetService) publish(v kongproto.NetworkStatus) {
 	t.owner.mu.Lock()
 	v.P2PAddresses = t.owner.network.P2PAddresses
 	v.IrohEndpointID = t.owner.network.IrohEndpointID
-	v.IrohRelayURL = t.owner.network.IrohRelayURL
+	v.IrohRelays = t.owner.network.IrohRelays
 	v.IrohDirectAddrs = t.owner.network.IrohDirectAddrs
 	v.IrohHasPublicAddr = t.owner.network.IrohHasPublicAddr
 	v.IrohFakeIPTUN = t.owner.network.IrohFakeIPTUN
-	v.IrohRelayConnected = t.owner.network.IrohRelayConnected
-	v.IrohRelayError = t.owner.network.IrohRelayError
 	v.Address = primaryRemoteAddress(v)
 	prevConnected := t.owner.network.State == "connected"
 	settingsNormalized := false

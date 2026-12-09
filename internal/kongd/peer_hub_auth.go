@@ -24,14 +24,15 @@ func recordLinkDevice(rec kongproto.HostRecord) (meshconn.Device, bool) {
 	}
 	d := meshconn.Device{
 		Key:         key,
-		RelayURL:    strings.TrimSpace(rec.IrohRelayURL),
+		Relays:      kongproto.UniqueTrimmedStrings(rec.IrohRelayURLs),
 		DirectAddrs: kongproto.FilterDialableIrohDirectAddrs(rec.IrohDirectAddrs),
 	}
 	if rec.Card != nil {
 		p := rec.Card.Channels.P2P
 		if strings.EqualFold(strings.TrimSpace(p.EndpointID), key) {
-			if d.RelayURL == "" {
-				d.RelayURL = strings.TrimSpace(p.RelayURL)
+			if len(p.RelayURLs) > 0 {
+				// The card is the device's own word on the relays it holds.
+				d.Relays = kongproto.UniqueTrimmedStrings(p.RelayURLs)
 			}
 			d.DirectAddrs = kongproto.UniqueTrimmedStrings(append(d.DirectAddrs, kongproto.FilterDialableIrohDirectAddrs(p.DirectAddrs)...))
 		}

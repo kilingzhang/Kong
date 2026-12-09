@@ -147,7 +147,7 @@ func ClientLink(ctx context.Context, d Device) (Link, error) {
 	}
 	o := clientLinks
 	o.mu.Lock()
-	if prev, ok := o.devices[d.Key]; ok && o.pinned[d.Key] && d.RelayURL == "" && len(d.DirectAddrs) == 0 && len(d.TailnetAddrs) == 0 {
+	if prev, ok := o.devices[d.Key]; ok && o.pinned[d.Key] && len(d.Relays) == 0 && len(d.DirectAddrs) == 0 && len(d.TailnetAddrs) == 0 {
 		// A bare key from a caller keeps the roads the registry knows.
 		d = prev
 	}
@@ -500,7 +500,7 @@ func ClientLinksNetworkChanged() {
 		if ResolveAdaptiveIrohProxy(ctx, cfg.relayCSV, cfg.disableDefaultRelays) == proxy {
 			return
 		}
-		if live, err := ep.Info(); err == nil && live.RelayConnected {
+		if live, err := ep.Info(); err == nil && live.RelayConnected() {
 			return
 		}
 		o.mu.Lock()

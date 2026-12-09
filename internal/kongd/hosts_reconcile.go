@@ -39,8 +39,8 @@ func (hs *hostStore) applyNodeCard(card kongproto.NodeCard) (bool, kongproto.Hos
 		return false, kongproto.HostsListOutput{}
 	}
 	rec.Card = &norm
-	if norm.Channels.P2P.RelayURL != "" {
-		rec.IrohRelayURL = norm.Channels.P2P.RelayURL
+	if len(norm.Channels.P2P.RelayURLs) > 0 {
+		rec.IrohRelayURLs = norm.Channels.P2P.RelayURLs
 	}
 	rec.IrohDirectAddrs = norm.Channels.P2P.DirectAddrs
 	if key := strings.ToLower(strings.TrimSpace(norm.Channels.P2P.EndpointID)); kongproto.IsIrohEndpointID(key) {
@@ -179,7 +179,7 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			HostID:          card.HostID,
 			Label:           label,
 			Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
-			IrohRelayURL:    card.Channels.P2P.RelayURL,
+			IrohRelayURLs:   slices.Clone(card.Channels.P2P.RelayURLs),
 			IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
 			Token:           token,
 			Disabled:        hadPrev && prev.Disabled,
@@ -317,7 +317,7 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 				next.Label = uniqueICloudPeerLabel(raw.Label, hid, existing, prev.ID)
 			}
 			next.Endpoints = []string{kongproto.FormatIrohP2PEndpoint(key)}
-			next.IrohRelayURL = card.Channels.P2P.RelayURL
+			next.IrohRelayURLs = card.Channels.P2P.RelayURLs
 			next.IrohDirectAddrs = card.Channels.P2P.DirectAddrs
 			next.Card = &card
 			next.Source = "tailscale"
@@ -341,7 +341,7 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 			HostID:          hid,
 			Label:           uniqueICloudPeerLabel(raw.Label, hid, existing, id),
 			Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
-			IrohRelayURL:    card.Channels.P2P.RelayURL,
+			IrohRelayURLs:   card.Channels.P2P.RelayURLs,
 			IrohDirectAddrs: card.Channels.P2P.DirectAddrs,
 			Card:            &card,
 			Source:          "tailscale",

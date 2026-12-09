@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
 	"kong/internal/transport/p2p"
 )
@@ -144,25 +145,16 @@ func EffectiveIrohRelayDialCSV(relays []kongproto.CustomIrohRelay, legacyCSV str
 	return strings.Join(urls, ", ")
 }
 
-// IrohRelayDialConfig resolves the relay CSV and default-relay flag for an
-// endpoint. A non-empty fixedURL pins this machine to exactly that home relay
-// and always disables the default relay map so Iroh cannot benchmark another
-// node first. Pinning a disabled custom relay falls back to automatic selection.
-func IrohRelayDialConfig(relays []kongproto.CustomIrohRelay, legacyCSV, fixedURL string, disableDefaults bool) (csv string, disable bool) {
-	fixed := strings.TrimSpace(fixedURL)
-	if fixed == "" {
-		return EffectiveIrohRelayDialCSV(relays, legacyCSV), disableDefaults
+// OwnerRelayURLs returns the URLs of the owner's enabled relays, without
+// their tokens: the relays every computer holds.
+func OwnerRelayURLs(relays []kongproto.CustomIrohRelay, legacyCSV string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(EffectiveIrohRelayCSV(relays, legacyCSV), func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	}) {
+		out = append(out, f)
 	}
-	if match, ok := MatchCustomIrohRelay(fixed, relays); ok {
-		if !match.Enabled {
-			return EffectiveIrohRelayDialCSV(relays, legacyCSV), disableDefaults
-		}
-		return attachRelayAuthToken(match.URL, match.Token), true
-	}
-	if normalized, err := ValidateIrohRelayURL(fixed); err == nil {
-		return normalized, true
-	}
-	return EffectiveIrohRelayDialCSV(relays, legacyCSV), disableDefaults
+	return out
 }
 
 func attachRelayAuthToken(rawURL, token string) string {
@@ -263,4 +255,14 @@ func ProbeSingleIrohRelayWithToken(ctx context.Context, rawURL, token string) p2
 		}
 	}
 	return results[0]
+}
+
+// RelayStatuses is the status of the relays an endpoint holds, the nearest
+// first.
+func RelayStatuses(info irohp2p.EndpointInfo) []kongproto.IrohRelayStatus {
+	out := make([]kongproto.IrohRelayStatus, 0, len(info.Relays))
+	for _, r := range info.Relays {
+		out = append(out, kongproto.IrohRelayStatus{URL: r.URL, Connected: r.Connected, LatencyMs: r.LatencyMs, Error: strings.TrimSpace(r.Error)})
+	}
+	return out
 }

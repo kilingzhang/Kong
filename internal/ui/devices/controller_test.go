@@ -219,15 +219,13 @@ func TestControllerTailscaleValidationAndP2PDiagnosticsReport(t *testing.T) {
 		HostID:    "hostid:local",
 		HostLabel: "Studio Mac",
 		Network: kongproto.NetworkStatus{
-			IrohEndpointID:     strings.Repeat("ab", 32),
-			IrohRelayURL:       "https://relay.example.com/",
-			IrohRelayConnected: true,
+			IrohEndpointID: strings.Repeat("ab", 32),
+			IrohRelays:     []kongproto.IrohRelayStatus{{URL: "https://relay.example.com/", Connected: true}},
 		},
 	}
 	d.P2PDiag.P2PProbe = p2p.ProbeResult{
 		IrohEndpointID:    strings.Repeat("ab", 32),
-		IrohRelayURL:      "https://relay.example.com/",
-		RelayConnected:    true,
+		Relays:            []kongproto.IrohRelayStatus{{URL: "https://relay.example.com/", Connected: true}},
 		FakeIPTUNDetected: true,
 		RelayProbes: []p2p.RelayProbeResult{{
 			URL:       "https://relay.example.com/",

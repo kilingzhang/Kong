@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -152,8 +153,10 @@ type TailscaleChannelInfo struct {
 
 // P2PChannelInfo is the device key and the direct and relay roads to it.
 type P2PChannelInfo struct {
-	EndpointID  string   `json:"endpoint_id,omitempty"`
-	RelayURL    string   `json:"relay_url,omitempty"`
+	EndpointID string `json:"endpoint_id,omitempty"`
+	// RelayURLs are the relays the device holds, its home relay first; a link
+	// opens a path through each.
+	RelayURLs   []string `json:"relay_urls,omitempty"`
 	DirectAddrs []string `json:"direct_addrs,omitempty"`
 }
 
@@ -198,7 +201,7 @@ func (c NodeCard) Normalized() NodeCard {
 	if !IsIrohEndpointID(out.Channels.P2P.EndpointID) {
 		out.Channels.P2P.EndpointID = ""
 	}
-	out.Channels.P2P.RelayURL = strings.TrimSpace(out.Channels.P2P.RelayURL)
+	out.Channels.P2P.RelayURLs = UniqueTrimmedStrings(out.Channels.P2P.RelayURLs)
 	out.Channels.P2P.DirectAddrs = FilterPublishableIrohDirectAddrs(out.Channels.P2P.DirectAddrs)
 	out.Presence.State = NormalizeNodePresenceState(out.Presence.State)
 	out.Presence.Epoch = strings.TrimSpace(out.Presence.Epoch)
@@ -287,8 +290,8 @@ func NodeCardFromHostRecord(r HostRecord) NodeCard {
 			}
 		}
 	}
-	if card.Channels.P2P.RelayURL == "" {
-		card.Channels.P2P.RelayURL = strings.TrimSpace(r.IrohRelayURL)
+	if len(card.Channels.P2P.RelayURLs) == 0 {
+		card.Channels.P2P.RelayURLs = slices.Clone(r.IrohRelayURLs)
 	}
 	if len(card.Channels.P2P.DirectAddrs) == 0 && len(r.IrohDirectAddrs) > 0 {
 		card.Channels.P2P.DirectAddrs = append([]string(nil), r.IrohDirectAddrs...)

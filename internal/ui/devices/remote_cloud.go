@@ -104,7 +104,7 @@ func (d *Controller) SaveDiscoveredHost(item kongproto.DiscoveredHost) {
 		HostID:          item.HostID,
 		Label:           kit.FirstDisplayHostLabel(item.Label, card.Label, card.Capabilities.Hostname),
 		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
-		IrohRelayURL:    card.Channels.P2P.RelayURL,
+		IrohRelayURLs:   slices.Clone(card.Channels.P2P.RelayURLs),
 		IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
 		Card:            &card,
 		Token:           token,

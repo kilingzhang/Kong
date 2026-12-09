@@ -423,7 +423,7 @@ func hostRecordFromBootstrapGateway(gw gateway.BootstrapGateway) kongproto.HostR
 		Label:           kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname),
 		Endpoints:       slices.Clone(gw.Endpoints),
 		Token:           gw.Token,
-		IrohRelayURL:    gw.IrohRelayURL,
+		IrohRelayURLs:   slices.Clone(gw.IrohRelayURLs),
 		IrohDirectAddrs: slices.Clone(gw.IrohDirectAddrs),
 		Source:          gw.Source,
 		Card:            gw.Card,

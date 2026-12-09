@@ -75,9 +75,22 @@ deliberately: copy the new release over `src/`, then reapply these patches.
    for the link journal (why, and what the road left and the road taken
    measured), and the hold of the next move. None for test contexts.
 
+9. **Every owner relay is held** (`HeldRelays` in
+   `src/socket/transports/relay/actor.rs`). Upstream keeps a connection only
+   to the home relay and closes any other after a minute idle. A relay
+   delivers only to a device connected to it, so a device dialing through
+   a relay its peer had dropped never reached it. With `Builder::hold_relays`,
+   the endpoint connects to every listed relay at start, reconnects to each
+   like the home relay, and never reaps them; `Endpoint::held_relay_status`
+   reports each one's connection for the node card and the network page.
+   The home relay still decides where the endpoint says it lives; the
+   dialer opens a path through every relay the card lists (patch 4) and the
+   selector measures them.
+
 Public additions: `iroh::endpoint::Builder::direct_interfaces`,
 `iroh::endpoint::DirectInterfaces`, `iroh::endpoint::DirectInterface`,
 `iroh::endpoint::interface_for`,
 `iroh::endpoint::set_ip_send_filter`, `iroh::endpoint::SendVerdict`,
 `iroh::endpoint::is_excluded_direct_ip`, `PathSelectionData::path_key` and
-`PathSelectionContext::remote_id`.
+`PathSelectionContext::remote_id`, `iroh::endpoint::Builder::hold_relays`
+and `iroh::endpoint::Endpoint::held_relay_status`.

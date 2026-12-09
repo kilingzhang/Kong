@@ -254,7 +254,7 @@ func buildPairedHostRecord(ex kongproto.PairExchangeResult, introduced kongproto
 		HostID:          card.HostID,
 		Label:           card.Label,
 		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(card.DeviceKey())},
-		IrohRelayURL:    card.Channels.P2P.RelayURL,
+		IrohRelayURLs:   append([]string(nil), card.Channels.P2P.RelayURLs...),
 		IrohDirectAddrs: append([]string(nil), card.Channels.P2P.DirectAddrs...),
 		Token:           tok,
 		Source:          "user",

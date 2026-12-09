@@ -34,7 +34,7 @@ type HostRecord struct {
 	Icon                           string            `json:"icon,omitempty"`
 	SSHAgent                       string            `json:"ssh_agent,omitempty"`
 	Token                          string            `json:"token,omitempty"`
-	IrohRelayURL                   string            `json:"iroh_relay_url,omitempty"`
+	IrohRelayURLs                  []string          `json:"iroh_relay_urls,omitempty"`
 	IrohDirectAddrs                []string          `json:"iroh_direct_addrs,omitempty"`
 	Disabled                       bool              `json:"disabled,omitempty"`
 	AuthFailed                     bool              `json:"auth_failed,omitempty"`

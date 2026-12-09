@@ -25,7 +25,7 @@ func TestResolveClientCandidatesReachesDeviceByKeyWithCard(t *testing.T) {
 		Label:   "peer",
 		Channels: kongproto.NodeChannelManifest{
 			Tailscale: kongproto.TailscaleChannelInfo{Addrs: []string{"100.64.0.9:7843"}},
-			P2P:       kongproto.P2PChannelInfo{EndpointID: key, RelayURL: "https://relay.example"},
+			P2P:       kongproto.P2PChannelInfo{EndpointID: key, RelayURLs: []string{"https://relay.example"}},
 		},
 	}
 	if _, err := kongd.PutHostRecordInStateDir(stateDir, kongproto.HostRecord{
@@ -50,7 +50,7 @@ func TestResolveClientCandidatesReachesDeviceByKeyWithCard(t *testing.T) {
 	if c.BearerToken != "paired-token" || c.Card == nil || c.Card.DeviceKey() != key {
 		t.Fatalf("device candidate = %+v, want the paired token and card", c)
 	}
-	if !slices.Contains(c.Card.Channels.Tailscale.Addrs, "100.64.0.9:7843") || c.Card.Channels.P2P.RelayURL != "https://relay.example" {
+	if !slices.Contains(c.Card.Channels.Tailscale.Addrs, "100.64.0.9:7843") || !slices.Equal(c.Card.Channels.P2P.RelayURLs, []string{"https://relay.example"}) {
 		t.Fatalf("device candidate lost the card's roads: %+v", c.Card.Channels)
 	}
 }

@@ -845,7 +845,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			AuthError:            p.authError,
 			LastError:            p.lastError,
 			Endpoints:            slices.Clone(p.record.Endpoints),
-			IrohRelayURL:         p.record.IrohRelayURL,
+			IrohRelayURLs:        slices.Clone(p.record.IrohRelayURLs),
 			IrohDirectAddrs:      slices.Clone(p.record.IrohDirectAddrs),
 			Capabilities:         p.caps.capabilities,
 			NodeCard:             cardPtr,

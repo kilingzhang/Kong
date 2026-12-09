@@ -191,7 +191,7 @@ func (g *Manager) RemoteConnSnapshot(serverID string) (ServerConnState, bool) {
 					rec.HostID = strings.TrimSpace(gwID)
 				}
 				rec.Endpoints = slices.Clone(gw.Endpoints)
-				rec.IrohRelayURL = gw.IrohRelayURL
+				rec.IrohRelayURLs = slices.Clone(gw.IrohRelayURLs)
 				rec.IrohDirectAddrs = slices.Clone(gw.IrohDirectAddrs)
 				rec.Source = gw.Source
 				rec.Card = gw.Card
@@ -676,7 +676,7 @@ func (g *Manager) ActiveIngressLinkStats() (kongrpc.MeshLinkStats, bool) {
 		LostPackets:   ls.LostPackets,
 	}
 	if ls.PathKind == "relay" {
-		out.RelayNode = ls.RelayURL
+		out.RelayNode = ls.SelectedAddr
 	} else {
 		out.RemoteAddr = ls.SelectedAddr
 	}

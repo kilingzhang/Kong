@@ -11,7 +11,6 @@ type ServerSettings struct {
 	IrohRelays                 []CustomIrohRelay `json:"iroh_relays,omitempty"`
 	IrohDisableDefaultRelays   bool              `json:"iroh_disable_default_relays,omitempty"`
 	IrohDisablePublicDiscovery bool              `json:"iroh_disable_public_discovery,omitempty"`
-	IrohFixedRelayURL          string            `json:"iroh_fixed_relay_url,omitempty"`
 	APNSRelayURL               string            `json:"apns_relay_url,omitempty"`
 	APNSRelayToken             string            `json:"apns_relay_token,omitempty"`
 	TailscaleEnabled           bool              `json:"tailscale_enabled"`
@@ -32,7 +31,6 @@ func (a ServerSettings) Equal(b ServerSettings) bool {
 		slices.Equal(a.IrohRelays, b.IrohRelays) &&
 		a.IrohDisableDefaultRelays == b.IrohDisableDefaultRelays &&
 		a.IrohDisablePublicDiscovery == b.IrohDisablePublicDiscovery &&
-		a.IrohFixedRelayURL == b.IrohFixedRelayURL &&
 		a.APNSRelayURL == b.APNSRelayURL &&
 		a.APNSRelayToken == b.APNSRelayToken &&
 		a.TailscaleEnabled == b.TailscaleEnabled &&
@@ -66,12 +64,10 @@ type NetworkStatus struct {
 	TailscaleAddresses  []string            `json:"tailscale_addresses,omitempty"`
 	P2PAddresses        []string            `json:"p2p_addresses,omitempty"`
 	IrohEndpointID      string              `json:"iroh_endpoint_id,omitempty"`
-	IrohRelayURL        string              `json:"iroh_relay_url,omitempty"`
+	IrohRelays          []IrohRelayStatus   `json:"iroh_relays,omitempty"`
 	IrohDirectAddrs     []string            `json:"iroh_direct_addrs,omitempty"`
 	IrohHasPublicAddr   bool                `json:"iroh_has_public_addr,omitempty"`
 	IrohFakeIPTUN       bool                `json:"iroh_fake_ip_tun,omitempty"`
-	IrohRelayConnected  bool                `json:"iroh_relay_connected,omitempty"`
-	IrohRelayError      string              `json:"iroh_relay_error,omitempty"`
 	Address             string              `json:"address,omitempty"`
 	AuthURL             string              `json:"auth_url,omitempty"`
 	LoginName           string              `json:"login_name,omitempty"`
@@ -111,4 +107,34 @@ type CommandResult struct {
 	State     string    `json:"state"`
 	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// IrohRelayStatus is one relay a device holds: every computer holds each of
+// the owner's relays and the nearest relay overall.
+type IrohRelayStatus struct {
+	URL       string `json:"url"`
+	Connected bool   `json:"connected,omitempty"`
+	// LatencyMs is the round trip the last network check measured; 0
+	// before one.
+	LatencyMs int64  `json:"latency_ms,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// IrohRelayURLs returns the URLs of relays, in order.
+func IrohRelayURLs(relays []IrohRelayStatus) []string {
+	out := make([]string, 0, len(relays))
+	for _, r := range relays {
+		out = append(out, r.URL)
+	}
+	return out
+}
+
+// IrohRelaysConnected reports whether any of relays is connected.
+func IrohRelaysConnected(relays []IrohRelayStatus) bool {
+	for _, r := range relays {
+		if r.Connected {
+			return true
+		}
+	}
+	return false
 }

@@ -67,7 +67,7 @@ func (h *remoteDesktopHost) IngressHostSnapshot() remotedesktop.IngressHostSnaps
 		ServerHostID:   strings.TrimSpace(h.a.server.Status.HostID),
 		ServerLabel:    kit.FirstDisplayHostLabel(h.a.server.Status.HostLabel),
 		ServerNodeCard: h.a.server.Status.NodeCard,
-		ServerIrohURL:  h.a.server.Status.Network.IrohRelayURL,
+		ServerRelays:   kongproto.IrohRelayURLs(h.a.server.Status.Network.IrohRelays),
 	}
 }
 
@@ -85,7 +85,7 @@ func (h *remoteDesktopHost) HostEnrichmentSnapshot() remotedesktop.HostEnrichmen
 			HostID:          e.HostID,
 			Label:           kit.FirstDisplayHostLabel(e.Label),
 			Endpoints:       e.Endpoints,
-			IrohRelayURL:    e.IrohRelayURL,
+			IrohRelayURLs:   e.IrohRelayURLs,
 			IrohDirectAddrs: e.IrohDirectAddrs,
 			Token:           e.Token,
 			Card:            e.Card,
@@ -121,7 +121,7 @@ func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
 				HostID:          strings.TrimSpace(rec.HostID),
 				Label:           kit.HostRecordDisplayLabel(rec),
 				Endpoints:       slices.Clone(rec.Endpoints),
-				IrohRelayURL:    strings.TrimSpace(rec.IrohRelayURL),
+				IrohRelayURLs:   slices.Clone(rec.IrohRelayURLs),
 				IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
 				Card:            rec.Card,
 				Source:          kit.FirstNonEmptyString(strings.TrimSpace(rec.Source), "paired"),

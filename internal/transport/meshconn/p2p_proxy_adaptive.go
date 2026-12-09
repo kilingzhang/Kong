@@ -510,9 +510,12 @@ func ProbeIrohRelaysDetailed(ctx context.Context, targets []string, proxyURL str
 	return out
 }
 
-func BuildP2PProbeWarningsInternal(relayConnected, hasPublicAddr, fakeIPTUN bool, activeRelayURL string, probes []p2p.RelayProbeResult) []string {
+// BuildP2PProbeWarnings returns structured diagnostic warning codes from the
+// relays an endpoint holds (its home relay, the nearest, first) and relay
+// probe measurements.
+func BuildP2PProbeWarnings(relays []kongproto.IrohRelayStatus, hasPublicAddr, fakeIPTUN bool, probes []p2p.RelayProbeResult) []string {
 	var warnings []string
-	if !relayConnected {
+	if !kongproto.IrohRelaysConnected(relays) {
 		warnings = append(warnings, p2p.WarnRelayDisconnected)
 	}
 	if !hasPublicAddr {
@@ -522,8 +525,9 @@ func BuildP2PProbeWarningsInternal(relayConnected, hasPublicAddr, fakeIPTUN bool
 			warnings = append(warnings, p2p.WarnNoPublicUDPAddr)
 		}
 	}
-	if activeRelayURL != "" && len(probes) > 0 {
-		activeKey := normalizeRelayHostKey(activeRelayURL)
+	// Even the nearest relay held is far away.
+	if len(relays) > 0 && len(probes) > 0 {
+		activeKey := normalizeRelayHostKey(relays[0].URL)
 		for _, pr := range probes {
 			if normalizeRelayHostKey(pr.URL) == activeKey && pr.Reachable && pr.RTTMs >= irohHighRelayLatencyMs {
 				warnings = append(warnings, p2p.WarnHighRelayLatency)
@@ -539,10 +543,4 @@ func BuildP2PProbeWarningsInternal(relayConnected, hasPublicAddr, fakeIPTUN bool
 func ProbeIrohRelays(ctx context.Context, customRelayURL string, disableDefaultRelays bool, proxyURL string) []p2p.RelayProbeResult {
 	targets := ParseIrohRelayProbeTargets(customRelayURL, disableDefaultRelays)
 	return ProbeIrohRelaysDetailed(ctx, targets, proxyURL, nil)
-}
-
-// BuildP2PProbeWarnings returns structured diagnostic warning codes from live
-// endpoint and relay probe measurements.
-func BuildP2PProbeWarnings(relayConnected, hasPublicAddr, fakeIPTUN bool, activeRelayURL string, probes []p2p.RelayProbeResult) []string {
-	return BuildP2PProbeWarningsInternal(relayConnected, hasPublicAddr, fakeIPTUN, activeRelayURL, probes)
 }

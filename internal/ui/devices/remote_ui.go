@@ -159,7 +159,7 @@ func saveMobilePairedGateway(store *gateway.BootstrapGatewayStore, rec kongproto
 	gwID := kit.FirstNonEmptyString(rec.ID, rec.HostID)
 	return gwID, store.Put(gateway.BootstrapGateway{
 		ID: gwID, HostID: rec.HostID, Label: kit.HostRecordDisplayLabel(rec), Endpoints: rec.Endpoints,
-		IrohRelayURL: rec.IrohRelayURL, IrohDirectAddrs: rec.IrohDirectAddrs, Card: rec.Card,
+		IrohRelayURLs: rec.IrohRelayURLs, IrohDirectAddrs: rec.IrohDirectAddrs, Card: rec.Card,
 		Source: "paired", Preferred: true, Token: rec.Token,
 	})
 }

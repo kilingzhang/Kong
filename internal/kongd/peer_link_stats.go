@@ -198,7 +198,7 @@ func linkStats(l meshconn.Link) kongrpc.MeshLinkStats {
 		out.PathKind = info.PathKind
 		out.RTTMs = int(info.RTTMs)
 		if info.PathKind == "relay" {
-			out.RelayNode = firstNonEmptyString(hostFromURL(info.SelectedAddr), hostFromURL(info.RelayURL))
+			out.RelayNode = hostFromURL(info.SelectedAddr)
 		} else {
 			out.RemoteAddr = info.SelectedAddr
 		}
