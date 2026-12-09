@@ -81,8 +81,44 @@ func isHexDigit(c byte) bool {
 	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
+// isKongCrashFileName reports whether name follows the macOS crash-report
+// naming convention for the Kong process. Modern reports are named
+// "<process>-<timestamp>.ips"; legacy reports use a "<process>*.crash" name.
+// Requiring a boundary after "kong" keeps unrelated tools such as kong_wsbench
+// out of crash detection and diagnostic uploads.
+func isKongCrashFileName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case strings.HasSuffix(lower, ".ips"):
+		return strings.HasPrefix(lower, "kong-")
+	case strings.HasSuffix(lower, ".crash"):
+		return strings.HasPrefix(lower, "kong")
+	}
+	return false
+}
+
+// ipsHeaderBelongsToKong verifies that an .ips report was produced by Kong.
+// The bundle identifier is authoritative; reports without one must name the
+// app exactly "Kong" so similarly named processes are not misattributed.
+func ipsHeaderBelongsToKong(hdr ipsHeaderJSON) bool {
+	if id := strings.ToLower(strings.TrimSpace(hdr.BundleID)); id != "" {
+		return id == "app.kong" || strings.HasPrefix(id, "app.kong.")
+	}
+	return strings.EqualFold(strings.TrimSpace(hdr.AppName), "Kong")
+}
+
+// isKongIPSCrashFile verifies the report header identifies the Kong app.
+func isKongIPSCrashFile(path string) bool {
+	raw, err := readRegularHeadNoFollow(path, maxIPSReadBytes)
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	hdr, _, ok := splitIPSCrashParts(raw)
+	return ok && ipsHeaderBelongsToKong(hdr)
+}
+
 // detectPendingCrashReport inspects the rotated Go crash log (<stateDir>/diagnostics/go-crash.log.1)
-// and, on macOS, recent Kong*.ips/.crash files in crashDir. Returns nil if no newer crash
+// and, on macOS, recent Kong crash reports in crashDir. Returns nil if no newer crash
 // exists than lastReportedKey (or if only stale .ips reports from an older app version exist).
 func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 	type cand struct {
@@ -115,8 +151,7 @@ func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 					continue
 				}
 				name := ent.Name()
-				lower := strings.ToLower(name)
-				if !strings.HasPrefix(lower, "kong") || (!strings.HasSuffix(lower, ".ips") && !strings.HasSuffix(lower, ".crash")) {
+				if !isKongCrashFileName(name) {
 					continue
 				}
 				info, iErr := ent.Info()
@@ -159,28 +194,34 @@ func detectPendingCrashReport(opts DetectCrashOpts) *PendingCrashReport {
 			return nil
 		}
 		if strings.HasSuffix(strings.ToLower(c.source), ".ips") {
-			if rawIPS, err := readRegularHeadNoFollow(c.path, maxIPSReadBytes); err == nil && len(bytes.TrimSpace(rawIPS)) > 0 {
-				if hdr, _, ok := splitIPSCrashParts(rawIPS); ok && ipsCrashOlderThan(hdr.AppVersion, curVer) {
+			rawIPS, err := readRegularHeadNoFollow(c.path, maxIPSReadBytes)
+			if err != nil || len(bytes.TrimSpace(rawIPS)) == 0 {
+				continue
+			}
+			hdr, _, ok := splitIPSCrashParts(rawIPS)
+			if !ok || !ipsHeaderBelongsToKong(hdr) {
+				continue
+			}
+			if ipsCrashOlderThan(hdr.AppVersion, curVer) {
+				continue
+			}
+			if parsed, ok := parseAndSummarizeIPSCrash(rawIPS); ok {
+				if ipsCrashOlderThan(parsed.appVersion, curVer) {
 					continue
 				}
-				if parsed, ok := parseAndSummarizeIPSCrash(rawIPS); ok {
-					if ipsCrashOlderThan(parsed.appVersion, curVer) {
-						continue
-					}
-					redacted := redact.Secrets(RedactDiagnosticPaths(parsed.summary, opts.Home, opts.Projects))
-					redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
-					sig := parsed.signature
-					if sig == "" {
-						sig = computeCrashSignature(redacted)
-					}
-					return &PendingCrashReport{
-						Key:       c.key,
-						Source:    c.source,
-						SizeBytes: c.size,
-						ModTime:   c.mtime,
-						Signature: sig,
-						Trace:     redacted,
-					}
+				redacted := redact.Secrets(RedactDiagnosticPaths(parsed.summary, opts.Home, opts.Projects))
+				redacted = truncateUTF8Bytes(strings.TrimSpace(redacted), maxFeedbackCrashTraceBytes)
+				sig := parsed.signature
+				if sig == "" {
+					sig = computeCrashSignature(redacted)
+				}
+				return &PendingCrashReport{
+					Key:       c.key,
+					Source:    c.source,
+					SizeBytes: c.size,
+					ModTime:   c.mtime,
+					Signature: sig,
+					Trace:     redacted,
 				}
 			}
 		}

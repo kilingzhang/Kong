@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -123,10 +124,14 @@ func TestDetectPendingCrashReportRedactsAndDeduplicates(t *testing.T) {
 }
 
 func makeSyntheticIPSReport(appVer, bundleID, excSignal, procPath, extraPad string) []byte {
-	hdr := fmt.Sprintf(`{"app_name":"Kong","timestamp":"2026-11-23 18:49:33.00 +0800","app_version":%q,"build_version":"1","bundleID":%q,"os_version":"macOS 27.2 (26B123)","incident_id":"11111111-2222-3333-4444-555555555555"}`, appVer, bundleID)
+	return makeSyntheticIPSReportFor("Kong", appVer, bundleID, excSignal, procPath, extraPad)
+}
+
+func makeSyntheticIPSReportFor(appName, appVer, bundleID, excSignal, procPath, extraPad string) []byte {
+	hdr := fmt.Sprintf(`{"app_name":%q,"timestamp":"2026-11-23 18:49:33.00 +0800","app_version":%q,"build_version":"1","bundleID":%q,"os_version":"macOS 27.2 (26B123)","incident_id":"11111111-2222-3333-4444-555555555555"}`, appName, appVer, bundleID)
 	body := fmt.Sprintf(`{
   "captureTime": "2026-11-23 18:49:33.1234 +0800",
-  "procName": "Kong",
+  "procName": %q,
   "procPath": %q,
   "pid": 4242,
   "parentProc": "launchd",
@@ -150,7 +155,7 @@ func makeSyntheticIPSReport(appVer, bundleID, excSignal, procPath, extraPad stri
     {"name": "libKongCore.dylib", "uuid": "eeee-ffff", "path": "/Applications/Kong.app/Contents/Frameworks/libKongCore.dylib"}
   ],
   "vmSummary": %q
-}`, procPath, bundleID, excSignal, appVer, bundleID, extraPad)
+}`, appName, procPath, bundleID, excSignal, appVer, bundleID, extraPad)
 	return []byte(hdr + "\n" + body)
 }
 
@@ -245,6 +250,70 @@ func TestDetectPendingCrashReportFiltersOlderIPSAcrossReadCap(t *testing.T) {
 		CrashDir: crashDir, Home: fakeHome, CurrentAppVersion: "0.2.29", Now: time.Now(),
 	}); found != nil {
 		t.Fatalf("expected older-version .ips beyond read cap to be filtered, got %+v", found)
+	}
+}
+
+func TestDetectPendingCrashReportIgnoresNonKongProcessIPS(t *testing.T) {
+	tmp := t.TempDir()
+	crashDir := filepath.Join(tmp, "DiagnosticReports")
+	if err := os.MkdirAll(crashDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Regression for kong-feedback#34: ReportCrash wrote an .ips file for an
+	// ad-hoc benchmark binary named kong_wsbench. It is not a Kong crash.
+	benchBytes := makeSyntheticIPSReportFor("kong_wsbench", "", "", "SIGABRT", "/private/tmp/kong_wsbench", "")
+	if err := os.WriteFile(filepath.Join(crashDir, "kong_wsbench-2026-12-06-050307.ips"), benchBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found := detectPendingCrashReport(DetectCrashOpts{
+		CrashDir: crashDir, Home: "/Users/alice", CurrentAppVersion: "0.2.61", Now: time.Now(),
+	}); found != nil {
+		t.Fatalf("expected kong_wsbench crash to be ignored, got %+v", found)
+	}
+
+	// A Kong-looking filename must not override the report's process identity.
+	if err := os.WriteFile(filepath.Join(crashDir, "Kong-2026-12-06-050307.ips"), benchBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found := detectPendingCrashReport(DetectCrashOpts{
+		CrashDir: crashDir, Home: "/Users/alice", CurrentAppVersion: "0.2.61", Now: time.Now(),
+	}); found != nil {
+		t.Fatalf("expected non-Kong .ips with a Kong-like filename to be ignored, got %+v", found)
+	}
+}
+
+func TestAddRecentCrashReportsSkipsNonKongProcessIPS(t *testing.T) {
+	tmp := t.TempDir()
+	crashDir := filepath.Join(tmp, "DiagnosticReports")
+	if err := os.MkdirAll(crashDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	benchBytes := makeSyntheticIPSReportFor("kong_wsbench", "", "", "SIGABRT", "/private/tmp/kong_wsbench", "")
+	if err := os.WriteFile(filepath.Join(crashDir, "kong_wsbench-2026-12-06-050307.ips"), benchBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kongBytes := makeSyntheticIPSReport("0.2.61", "app.kong", "SIGABRT", "/Applications/Kong.app/Contents/MacOS/Kong", "")
+	if err := os.WriteFile(filepath.Join(crashDir, "Kong-2026-12-06-050307.ips"), kongBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	addRecentCrashReports(zw, crashDir, "/Users/alice", nil, time.Now())
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+	}
+	if len(names) != 1 || names[0] != "crashes/Kong-2026-12-06-050307.ips" {
+		t.Fatalf("expected only the Kong crash report in diagnostics, got %v", names)
 	}
 }
 
