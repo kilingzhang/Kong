@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import socket
 import socketserver
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -339,6 +340,98 @@ class TestFeedbackDispatchStateMachine(unittest.TestCase):
                     self.assertFalse(second)
             with CF.single_instance_lock(lock_file) as third:
                 self.assertTrue(third)
+
+
+class TestDispatchConfigFallback(unittest.TestCase):
+    def make_kong_db(self, path, tasks):
+        conn = sqlite3.connect(path)
+        try:
+            conn.execute(
+                """
+                CREATE TABLE scheduled_tasks (
+                    id            TEXT PRIMARY KEY,
+                    project_id    TEXT NOT NULL DEFAULT '',
+                    enabled       INTEGER NOT NULL DEFAULT 1,
+                    data_json     TEXT NOT NULL,
+                    updated_at_ms INTEGER NOT NULL
+                )
+                """
+            )
+            for record in tasks:
+                conn.execute(
+                    "INSERT INTO scheduled_tasks VALUES (?, ?, ?, ?, ?)",
+                    (
+                        record["task"]["id"],
+                        record["task"].get("project_id", ""),
+                        1,
+                        json.dumps(record),
+                        0,
+                    ),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def webhook_record(self, task_id, title, token, secret, enabled=True):
+        return {
+            "task": {
+                "id": task_id,
+                "title": title,
+                "enabled": enabled,
+                "schedule": {"type": "webhook"},
+            },
+            "webhook_token": token,
+            "webhook_secret": secret,
+        }
+
+    def test_missing_file_rebuilds_config_from_kong_db(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "kong.db"
+            self.make_kong_db(db_path, [
+                self.webhook_record(
+                    "scheduled-task:kong-feedback-auto-fix",
+                    "Feedback Auto-Fix (kong-feedback)",
+                    "token-123",
+                    "secret-456",
+                ),
+            ])
+            cfg = CF.load_dispatch_config(
+                Path(td) / "missing.json",
+                db_path=db_path,
+                allow_db_fallback=True,
+            )
+
+        self.assertEqual(cfg["task_id"], "scheduled-task:kong-feedback-auto-fix")
+        self.assertEqual(
+            cfg["webhook_path"],
+            "/api/hooks/scheduled-task:kong-feedback-auto-fix/token-123",
+        )
+        self.assertEqual(cfg["hmac_secret"], "secret-456")
+        self.assertEqual(cfg["socket_path"], str(CF.DEFAULT_KONG_SOCKET))
+
+    def test_db_fallback_ignores_disabled_and_non_webhook_tasks(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "kong.db"
+            disabled = self.webhook_record(
+                "scheduled-task:kong-feedback-auto-fix",
+                "Feedback Auto-Fix (kong-feedback)",
+                "token-disabled",
+                "secret-disabled",
+                enabled=False,
+            )
+            cron = {
+                "task": {
+                    "id": "scheduled-task:nightly",
+                    "title": "Nightly",
+                    "enabled": True,
+                    "schedule": {"type": "cron"},
+                },
+                "webhook_token": "token-cron",
+                "webhook_secret": "cron-secret",
+            }
+            self.make_kong_db(db_path, [disabled, cron])
+            with self.assertRaises(RuntimeError):
+                CF.load_dispatch_config_from_kong_db(db_path=db_path)
 
 
 if __name__ == "__main__":

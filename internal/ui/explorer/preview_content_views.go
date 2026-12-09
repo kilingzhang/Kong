@@ -545,6 +545,8 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 						}
 						ex.host.SeekAudioPlayback(targetFrac)
 					})
+					// The exit transition can paint this scrubber after the element expires.
+					showThumb := active || scrub.Hovered() || scrubbing
 					scrub.Draw(func(pt *ui.Painter, r ui.Rect) {
 						trackH := float32(4)
 						ty := r.Y + (r.H-trackH)*0.5
@@ -552,7 +554,7 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 						if frac > 0 {
 							pt.Fill(ui.Rect{X: r.X, Y: ty, W: r.W * frac, H: trackH}, p.Accent, 2)
 						}
-						if active || scrub.Hovered() || scrubbing {
+						if showThumb {
 							kx := r.X + r.W*frac - 5
 							ky := r.Y + r.H*0.5 - 5
 							pt.Fill(ui.Rect{X: kx, Y: ky, W: 10, H: 10}, p.Accent, 5)

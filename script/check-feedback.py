@@ -10,6 +10,9 @@ Unclaimed open issues can be dispatched directly to Kong's local Unix-socket
 Webhook Scheduled Task (`dispatch` / `run`) using a GitHub-label state machine
 (`status:queued` -> `status:in-progress` -> `status:done` / `status:needs-human`)
 with concurrency backpressure and stale-queue protection.
+
+Dispatch credentials come from `feedback-dispatch.json` when present; if that
+file is gone, they are rebuilt from the local `kong.db` scheduled-task record.
 """
 
 import argparse
@@ -25,6 +28,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -33,12 +37,15 @@ import urllib.request
 DEFAULT_APP_ID = "6836250287"
 DEFAULT_FEEDBACK_REPO = "kilingzhang/kong-feedback"
 DEFAULT_DISPATCH_CONFIG = Path.home() / "Library/Application Support/Kong/feedback-dispatch.json"
+DEFAULT_KONG_DB = Path.home() / "Library/Application Support/Kong/kong.db"
+DEFAULT_DISPATCH_TASK_ID = "scheduled-task:kong-feedback-auto-fix"
 DEFAULT_KONG_SOCKET = Path.home() / "Library/Application Support/Kong/server.sock"
 DEFAULT_KONG_CLI = Path("/Applications/Kong.app/Contents/Helpers/kong")
 DEFAULT_LOCK_PATH = Path.home() / "Library/Logs/Kong/feedback-dispatch.lock"
 DEFAULT_MAX_INFLIGHT = 3
 DEFAULT_STALE_QUEUED_MINUTES = 30
 DEFAULT_DISPATCH_SPACING_SECONDS = 3.0
+DISPATCH_WEBHOOK_ROUTE_PREFIX = "/api/hooks"
 
 TF_MARKER_RE = re.compile(r"<!--\s*kong-tf-id:([A-Za-z0-9_\-]+)\s*-->")
 DISPATCH_MARKER_RE = re.compile(r"<!--\s*kong-dispatch\s+(\{.*?\})\s*-->")
@@ -494,22 +501,94 @@ def compute_hmac_signature(secret, raw_body, prefix="sha256="):
     return f"{prefix}{digest}"
 
 
-def load_dispatch_config(config_path=DEFAULT_DISPATCH_CONFIG):
-    path = Path(config_path)
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Dispatch config not found at {path}. Create the Kong webhook scheduled task first."
-        )
-    data = json.loads(path.read_text(encoding="utf-8"))
+def finalize_dispatch_config(data, source):
     if not data.get("webhook_path"):
-        raise ValueError(f"Missing webhook_path in {path}")
+        raise ValueError(f"Missing webhook_path in {source}")
     if not data.get("hmac_secret"):
-        raise ValueError(f"Missing hmac_secret in {path}")
+        raise ValueError(f"Missing hmac_secret in {source}")
     data.setdefault("socket_path", str(DEFAULT_KONG_SOCKET))
     data.setdefault("max_inflight", DEFAULT_MAX_INFLIGHT)
     data.setdefault("stale_queued_minutes", DEFAULT_STALE_QUEUED_MINUTES)
     data.setdefault("dispatch_spacing_seconds", DEFAULT_DISPATCH_SPACING_SECONDS)
     return data
+
+
+def load_dispatch_config_from_kong_db(task_id=DEFAULT_DISPATCH_TASK_ID, db_path=DEFAULT_KONG_DB):
+    """Rebuild the dispatch config from Kong's SQLite scheduled-task record.
+
+    The webhook token and HMAC secret live in kong.db, so a state-directory
+    cleanup cannot permanently break the feedback pipeline.
+    """
+    path = Path(db_path)
+    if not path.exists():
+        raise FileNotFoundError(f"Kong database not found at {path}")
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2.0)
+    except sqlite3.Error as exc:
+        raise RuntimeError(f"Cannot open Kong database {path} read-only: {exc}") from exc
+    try:
+        rows = conn.execute("SELECT id, data_json FROM scheduled_tasks").fetchall()
+    except sqlite3.Error as exc:
+        raise RuntimeError(f"Cannot read scheduled tasks from {path}: {exc}") from exc
+    finally:
+        conn.close()
+
+    candidates = []
+    for _, raw in rows:
+        try:
+            record = json.loads(raw or "{}")
+        except (TypeError, ValueError):
+            continue
+        task = record.get("task") or {}
+        if (task.get("schedule") or {}).get("type") != "webhook" or not task.get("enabled", True):
+            continue
+        candidate_id = str(task.get("id") or "").strip()
+        token = str(record.get("webhook_token") or "").strip()
+        secret = str(record.get("webhook_secret") or "").strip()
+        if not candidate_id or not token or not secret:
+            continue
+        search_text = " ".join(
+            str(task.get(key) or "") for key in ("id", "title", "prompt")
+        ).lower()
+        candidates.append((candidate_id, search_text, {
+            "task_id": candidate_id,
+            "webhook_path": f"{DISPATCH_WEBHOOK_ROUTE_PREFIX}/{candidate_id}/{token}",
+            "hmac_secret": secret,
+        }))
+
+    if task_id:
+        for candidate_id, _, config in candidates:
+            if candidate_id == task_id:
+                return finalize_dispatch_config(config, f"{path} ({candidate_id})")
+    matching = [config for _, search_text, config in candidates if "kong-feedback" in search_text]
+    if len(matching) == 1:
+        return finalize_dispatch_config(matching[0], path)
+    if len(candidates) == 1:
+        return finalize_dispatch_config(candidates[0][2], path)
+    if not candidates:
+        raise RuntimeError(f"No enabled webhook scheduled task with a token and secret in {path}")
+    names = ", ".join(candidate_id for candidate_id, _, _ in candidates)
+    raise RuntimeError(f"Multiple webhook scheduled tasks in {path}; cannot choose one: {names}")
+
+
+def load_dispatch_config(
+    config_path=DEFAULT_DISPATCH_CONFIG,
+    db_path=DEFAULT_KONG_DB,
+    allow_db_fallback=None,
+):
+    path = Path(config_path)
+    if path.exists():
+        return finalize_dispatch_config(json.loads(path.read_text(encoding="utf-8")), path)
+    if allow_db_fallback is None:
+        allow_db_fallback = path == Path(DEFAULT_DISPATCH_CONFIG)
+    if not allow_db_fallback:
+        raise FileNotFoundError(f"Dispatch config not found at {path}")
+    try:
+        return load_dispatch_config_from_kong_db(db_path=db_path)
+    except Exception as exc:
+        raise FileNotFoundError(
+            f"Dispatch config not found at {path}, and the Kong database fallback failed: {exc}"
+        ) from exc
 
 
 def post_kong_webhook(socket_path, webhook_path, hmac_secret, payload, timeout=15.0):

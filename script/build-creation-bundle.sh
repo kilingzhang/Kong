@@ -409,6 +409,11 @@ CLANG_DEFINES=""
 if [ "$WITH_E2E" -eq 1 ]; then
   CORE_TAGS="kong_core,e2e"
   CLANG_DEFINES="-DKONG_HOST_TEST_KEY_ENV=1"
+elif [ "$RELEASE_BUILD" -eq 1 ] && [ -z "${MYGO_INSPECTOR:-}" ]; then
+  # The release core is built outside `mygo build`, so add the production
+  # tag here as well. Without it, stale ui.Element checks panic instead of
+  # being compiled out as a no-op.
+  CORE_TAGS="kong_core,mygo_noinspector"
 fi
 
 MYGO_META_LDFLAGS="$(python3 - "$REPO_ROOT/mygo.json" "$BUNDLE_NAME" "$BUNDLE_ID" <<'PY'
