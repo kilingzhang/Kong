@@ -34,7 +34,7 @@ func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palet
 		rowH = max(barHeight, kit.PhoneTopBarRowHeight)
 	}
 	totalTopH := topInset + rowH
-	padBottom := kit.PhoneDockScrollPadBottom(hwBottom, kbOpen)
+	padBottom := kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)
 
 	ui.Box(c.Key("phone-nodes-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
 		scroll := ui.Scroll(c.Key("phone-nodes-scroll")).Absolute().Fill().
@@ -81,6 +81,13 @@ func (w *Controller) renderPhoneNodesTopBar(
 		topBg.A = 255
 		kit.ApplyMobileOverlayPaneGlass(c, bar, topBg, w.IsDesktopPlatform(), w.host.Material() == 0)
 	}
+	// The Pair button drops its label when the title would otherwise
+	// truncate, as on a 320pt phone.
+	winW, _ := c.Size()
+	titleW, _ := c.MeasureText(0, ui.Span{Text: tx.MobileNodesTitle(), Size: 20, Weight: 700})
+	pairTextW, _ := c.MeasureText(0, ui.Span{Text: pairLabel, Size: 13, Weight: 600})
+	barInnerW := winW - 28 - vp.SafeLeft - vp.SafeRight
+	pairIconOnly := titleW+8+kit.MinTouchTarget+8+(24+16+6+pairTextW) > barInnerW
 	bar.Children(func() {
 		ui.Text(c, tx.MobileNodesTitle()).FontSize(20).FontWeight(700).TextColor(p.Text).SingleLine()
 		ui.Spacer(c)
@@ -107,6 +114,9 @@ func (w *Controller) renderPhoneNodesTopBar(
 		}
 		pairBtn := ui.ButtonBase(c.Key("phone-nodes-pair-btn")).MinHeight(kit.MinTouchTarget).
 			Padding(0, 12).Radius(12).Gap(6).Center().Shrink(0).Label(pairLabel)
+		if pairIconOnly {
+			pairBtn.MinWidth(kit.MinTouchTarget).Padding(0).Tooltip(pairLabel)
+		}
 		if pairBtn.Pressed() {
 			pairBg = p.Accent.Alpha(0.24)
 		}
@@ -114,7 +124,9 @@ func (w *Controller) renderPhoneNodesTopBar(
 		kit.ApplyTouchPressScale(c, pairBtn, 0.94, disableMotion)
 		pairBtn.Children(func() {
 			kit.AddIcon.StandardView(c, p.Accent)
-			ui.Text(c, pairLabel).FontSize(13).FontWeight(600).TextColor(p.Accent).SingleLine()
+			if !pairIconOnly {
+				ui.Text(c, pairLabel).FontSize(13).FontWeight(600).TextColor(p.Accent).SingleLine()
+			}
 		})
 		kit.BindTouchClick(c, pairBtn, func() {
 			w.TouchHapticSelection(c)

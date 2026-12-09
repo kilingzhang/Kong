@@ -226,7 +226,22 @@ func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32)
 const (
 	PhoneTopBarRowHeight float32 = 44
 	PhoneDockHeight      float32 = 52
+	// PhoneDockCompactHeight is the home dock on a short (landscape)
+	// phone, where icons sit beside their labels as in iOS's compact tab
+	// bar so the list keeps its height.
+	PhoneDockCompactHeight float32 = 40
+	// PhoneDockCompactMaxWidth caps the landscape tab pill so four tabs
+	// do not stretch across a wide phone in landscape.
+	PhoneDockCompactMaxWidth float32 = 460
 )
+
+// PhoneDockHeightFor returns the home dock height for the viewport.
+func PhoneDockHeightFor(vp ViewportProfile) float32 {
+	if vp.IsShort() {
+		return PhoneDockCompactHeight
+	}
+	return PhoneDockHeight
+}
 
 // PhoneShellBleedInsets returns how far a full-bleed phone root page inside
 // shell (which MyGo's root already pads by SafeArea) expands outward to reach
@@ -252,10 +267,17 @@ func PhoneTopSafeInset(vp ViewportProfile, desktop bool) float32 {
 
 // PhoneDockBottomOffset returns the distance from the physical bottom edge of
 // the screen to the floating Liquid Glass home dock pill (20pt on 34pt Home
-// Indicator iPhones, 12pt when hwBottom == 0).
-func PhoneDockBottomOffset(hwBottom float32) float32 {
+// Indicator iPhones, 12pt when hwBottom == 0, and tighter on a short
+// landscape viewport so the list keeps its height).
+func PhoneDockBottomOffset(vp ViewportProfile, hwBottom float32) float32 {
 	if hwBottom <= 0 {
+		if vp.IsShort() {
+			return 8
+		}
 		return 12
+	}
+	if vp.IsShort() {
+		return max(float32(8), hwBottom-14)
 	}
 	return max(float32(14), hwBottom-14)
 }
@@ -278,11 +300,15 @@ func PhoneBottomInsets(c *ui.Context, vp ViewportProfile) (hwBottom float32, kbO
 // PhoneDockScrollPadBottom returns bottom scroll content padding behind the
 // floating home dock so resting shelves clear the dock while scrolled items
 // glide underneath it to the screen edge.
-func PhoneDockScrollPadBottom(hwBottom float32, keyboardOpen bool) float32 {
+func PhoneDockScrollPadBottom(vp ViewportProfile, hwBottom float32, keyboardOpen bool) float32 {
 	if keyboardOpen {
 		return 12
 	}
-	return PhoneDockBottomOffset(hwBottom) + PhoneDockHeight + 16
+	gap := float32(16)
+	if vp.IsShort() {
+		gap = 10
+	}
+	return PhoneDockBottomOffset(vp, hwBottom) + PhoneDockHeightFor(vp) + gap
 }
 
 func MobileBadgeCountText(n int) string {

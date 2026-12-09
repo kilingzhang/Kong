@@ -171,8 +171,10 @@ func (ctrl *Controller) renderOnboardingAppearanceStep(c *ui.Context, frame Over
 		vp = ctrl.host.UpdateViewportProfile(c)
 	}
 	narrowCard := vp.UsableW < 560
+	// Flatten the scheme previews only when the card is actually short of
+	// room; a compact-but-roomy window (800×600) keeps readable previews.
 	previewH := float32(55)
-	if compact {
+	if compact && (narrowCard || vp.UsableH < 560) {
 		previewH = 34
 	}
 	ctrl.renderOnboardingCard(c, "onboard-card-appearance", t, p, compact, func() {

@@ -101,7 +101,7 @@ func (u *Controller) renderUsageLimitSourcesHostPills(c *ui.Context, p kit.Palet
 			} else {
 				pill.Background(p.SurfaceRaised).Border(1, p.Border)
 			}
-			if !selected && pill.Hovered() {
+			if !selected && kit.TouchHover(c, pill) {
 				pill.Background(p.Hover)
 			}
 			fg := p.Text
@@ -299,7 +299,7 @@ func (u *Controller) renderUsageLimitSourcesDialog(
 					})
 					closeBtn := ui.ButtonBase(c.Key("usage-hubs-close")).Size(closeSize, closeSize).Radius(7).Center().
 						Label(tx.UsageClose()).Disabled(u.Dialogs.HubsSaving)
-					if closeBtn.Hovered() {
+					if kit.TouchHover(c, closeBtn) {
 						closeBtn.Background(p.Hover)
 					}
 					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
@@ -485,7 +485,7 @@ func (u *Controller) renderUsageRedeemDialog(
 					ui.Text(c, tx.UsageLimitsRedeemTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
 					closeBtn := ui.ButtonBase(c.Key("usage-redeem-close")).Size(closeSize, closeSize).Radius(7).Center().
 						Label(tx.UsageClose()).Disabled(u.HostData.RedeemBusy)
-					if closeBtn.Hovered() {
+					if kit.TouchHover(c, closeBtn) {
 						closeBtn.Background(p.Hover)
 					}
 					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })

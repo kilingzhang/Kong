@@ -103,6 +103,7 @@ func (s *Controller) historyImportSection(c *ui.Context, p kit.Palette, card ui.
 	}
 	kit.SettingsHeading(c, p, tx.HistoryImportHeading(), first)
 	ready := s.historyImportReady(st.ProjectID)
+	projectOptions := s.HistoryImportProjectOptions(tx)
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsRow(c, p, tx.HistoryImportAgentTitle(), tx.HistoryImportAgentDesc(), func() {
 			sel := kit.SettingsSelect(c, &st.Agent, historyImportAgentOptions(tx))
@@ -110,7 +111,6 @@ func (s *Controller) historyImportSection(c *ui.Context, p kit.Palette, card ui.
 			sel.OnChange(func() { s.historyImportSelectionChangedFor(target) })
 		})
 		kit.SettingsRule(c, p)
-		projectOptions := s.HistoryImportProjectOptions(tx)
 		kit.SettingsRow(c, p, tx.HistoryImportProjectTitle(), tx.HistoryImportProjectDesc(), func() {
 			if len(projectOptions) == 0 {
 				kit.SettingsUnavailable(c, tx.HistoryImportNoProject())
@@ -131,6 +131,12 @@ func (s *Controller) historyImportSection(c *ui.Context, p kit.Palette, card ui.
 		}
 	}
 
+	if st.ProjectID == "" && len(projectOptions) == 0 {
+		// Without a project there is nothing to list: keep the explanation
+		// under the card instead of an empty "Importable sessions" section.
+		kit.SettingsFootnote(c, p, tx.HistoryImportFootnote())
+		return
+	}
 	kit.SettingsHeading(c, p, tx.HistoryImportSessionsHeading(), false)
 	if st.ProjectID == "" || !ready {
 		msg := tx.HistoryImportFootnote()

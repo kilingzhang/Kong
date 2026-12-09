@@ -590,11 +590,24 @@ func (a *Controller) renderModelEffortSection(c *ui.Context, fc *modelEffortFram
 
 func (a *Controller) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFrameCtx) {
 	p, tones, surf, tx, st, keyID := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.st, fc.KeyID
-	placeholder := tx.ComposerPickerSearchAllPlaceholder()
+	// Placeholders from the most to the least specific; the input shows the
+	// first that fits its width, since a placeholder cannot ellipsize.
+	placeholders := []string{tx.ComposerPickerSearchAllPlaceholder(), tx.AgentModelSearchPlaceholder()}
 	if !fc.CanSwitchEngine {
-		placeholder = tx.AgentModelSearchPlaceholder()
+		placeholders = placeholders[1:]
 	} else if fc.hasOrchestrations {
-		placeholder = tx.ComposerPickerSearchWithOrchPlaceholder()
+		placeholders = append([]string{tx.ComposerPickerSearchWithOrchPlaceholder()}, placeholders...)
+	}
+	fitPlaceholder := func(inputW, size float32) string {
+		if inputW <= 0 {
+			return placeholders[0]
+		}
+		for _, ph := range placeholders {
+			if w, _ := c.MeasureText(0, ui.Span{Text: ph, Size: size}); w <= inputW-4 {
+				return ph
+			}
+		}
+		return placeholders[len(placeholders)-1]
 	}
 	if fc.sheet {
 		ui.Row(c.Key("model-picker-search-wrap-" + keyID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -607,7 +620,8 @@ func (a *Controller) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFr
 					FocusBind(fc.searchFocused, true).
 					Grow(1).MinWidth(0).Height(34).
 					FontSize(14).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
-					Placeholder(placeholder).Label(tx.AgentModelSearchPlaceholder())
+					Label(tx.AgentModelSearchPlaceholder())
+				in.Placeholder(fitPlaceholder(in.LayoutBounds().W, 14))
 				if in.Focused() {
 					searchRow.Border(1, p.Accent.Alpha(0.75))
 				}
@@ -668,7 +682,8 @@ func (a *Controller) renderModelPickerSearchBar(c *ui.Context, fc *modelEffortFr
 		in := ui.TextInputBase(c.Key("model-picker-search-"+keyID), st.Query).
 			Grow(1).MinWidth(0).Height(searchH - 4).
 			FontSize(12.5).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
-			Placeholder(placeholder).Label(tx.AgentModelSearchPlaceholder())
+			Label(tx.AgentModelSearchPlaceholder())
+		in.Placeholder(fitPlaceholder(in.LayoutBounds().W, 12.5))
 		if autoFocus := ui.Local(in, "model-search-autofocus", func() bool { return false }); !*autoFocus {
 			*autoFocus = true
 			in.Focus()

@@ -4605,7 +4605,7 @@
   "systemDebugAdvancedHeading": "诊断与开发工具",
   "shortcutAction_client_window_close": "关闭窗口",
   "shortcutAction_client_window_fullscreen_toggle": "切换全屏",
-  "shortcutAction_client_close": "关闭",
+  "shortcutAction_client_close": "关闭分屏或窗口",
   "shortcutAction_client_palette_toggle": "命令面板…",
   "shortcutAction_client_settings": "设置…",
   "shortcutAction_client_diagnostics": "Kong 诊断",

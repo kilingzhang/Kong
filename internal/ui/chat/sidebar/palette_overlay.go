@@ -376,8 +376,12 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 	}
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
-	} else if highlighted || kit.TouchHover(c, btn) {
+	} else if highlighted {
 		btn.Background(surf.RowSelected)
+	} else if kit.TouchHover(c, btn) {
+		// A resting pointer must not read as a second selection while the
+		// keyboard moves the highlight.
+		btn.Background(surf.RowHover)
 	}
 	kit.ApplyTouchPressScale(c, btn, 0.985, kit.MotionDisabled(s.h.Motion(), c))
 	if btn.Clicked() {

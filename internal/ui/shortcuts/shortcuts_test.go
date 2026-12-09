@@ -146,3 +146,19 @@ func TestControllerRecordingMenuAndDispatch(t *testing.T) {
 		t.Fatal("expected DisplayFor(client.settings)")
 	}
 }
+
+func TestSortedInKeepsCategoriesContiguous(t *testing.T) {
+	t.Parallel()
+	seen := map[string]bool{}
+	prev := ""
+	for _, a := range SortedIn(prefs.DefaultShortcutPreferences(), "", "en") {
+		if a.Category == prev {
+			continue
+		}
+		if seen[a.Category] {
+			t.Fatalf("category %q appears in more than one run; the settings list would repeat its heading", a.Category)
+		}
+		seen[a.Category] = true
+		prev = a.Category
+	}
+}

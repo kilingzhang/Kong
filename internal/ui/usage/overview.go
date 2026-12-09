@@ -68,7 +68,7 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 					if isCost && merged.UnpricedShare > 0 {
 						infoBtn := ui.ButtonBase(c.Key("usage-unpriced-info")).Size(18, 18).Radius(9).Center().
 							Label(tx.UsageUnpriced()).Tooltip(tx.UsageUnpricedInfo(kongproto.FormatPercent(merged.UnpricedShare)))
-						if infoBtn.Hovered() {
+						if kit.TouchHover(c, infoBtn) {
 							infoBtn.Background(p.Hover)
 						}
 						infoBtn.Children(func() { kit.InfoIcon.StandardView(c, p.Muted) })
@@ -362,14 +362,30 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 			peak = v
 		}
 	}
+	// Size the number columns to their widest value so a narrow phone leaves
+	// the model name readable room instead of fixed desktop widths.
+	costW, tokW := usageTextW(c, tx.UsageColCost(), 11, 600), usageTextW(c, tx.UsageColTokens(), 11, 600)
+	for _, m := range models {
+		costTxt := kongproto.FormatUSD(m.CostUSD)
+		if m.IsCostUnknown() {
+			costTxt = tx.UsageUnpriced()
+		}
+		costW = max(costW, usageTextW(c, costTxt, 12, 400))
+		tokW = max(tokW, usageTextW(c, kongproto.FormatTokens(m.Totals.Total()), 12, 400))
+	}
+	costW, tokW = max(costW+4, 48), max(tokW+4, 44)
+	rankW := float32(24)
+	if compact {
+		rankW = 16
+	}
 	ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
-		ui.Text(c, tx.UsageColRank()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(24)
+		ui.Text(c, tx.UsageColRank()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(rankW)
 		ui.Text(c, tx.UsageColModel()).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(0)
-		ui.Text(c, tx.UsageColCost()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(84).TextAlign(ui.End)
+		ui.Text(c, tx.UsageColCost()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(costW).TextAlign(ui.End)
 		if !compact {
 			ui.Text(c, tx.UsageColShare()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(64).TextAlign(ui.End)
 		}
-		ui.Text(c, tx.UsageColTokens()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(78).TextAlign(ui.End)
+		ui.Text(c, tx.UsageColTokens()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(tokW).TextAlign(ui.End)
 	})
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
 		for idx, m := range models {
@@ -399,16 +415,21 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 			}
 			rowKey := fmt.Sprintf("usage-model-row-%s-%s-%d", m.Provider, m.Model, idx)
 			btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().Padding(8, 8).Radius(8).Label(m.Model)
-			if btn.Hovered() {
+			if kit.TouchHover(c, btn) {
 				btn.Background(p.Hover)
 			}
 			btn.Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, strconv.Itoa(idx+1)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).Width(24)
+					ui.Text(c, strconv.Itoa(idx+1)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).Width(rankW)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-							usageProviderIcon(m.Provider).StandardView(c, col)
-							ui.Text(c, m.Model).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+							usageProviderIcon(m.Provider).StandardView(c, col).Shrink(0)
+							name := ui.Text(c, m.Model).FontSize(12.5).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
+							if compact {
+								name.MaxLines(2).Ellipsis("…")
+							} else {
+								name.SingleLine().Ellipsis("…")
+							}
 						})
 						if barFrac > 0 {
 							ui.Box(c).FillWidth().Height(2).Radius(1).Background(p.SurfaceSubtle).Children(func() {
@@ -416,17 +437,23 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 							})
 						}
 					})
-					ui.Text(c, costTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(84).TextAlign(ui.End).SingleLine()
+					ui.Text(c, costTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(costW).TextAlign(ui.End).SingleLine()
 					if !compact {
 						ui.Text(c, shareTxt).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).Width(64).TextAlign(ui.End).SingleLine()
 					}
-					ui.Text(c, kongproto.FormatTokens(m.Totals.Total())).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(78).TextAlign(ui.End).SingleLine()
+					ui.Text(c, kongproto.FormatTokens(m.Totals.Total())).FontSize(12).FontFeatures("tnum").TextColor(p.Text).Width(tokW).TextAlign(ui.End).SingleLine()
 				})
 			})
 			provCopy, modelCopy := m.Provider, m.Model
 			btn.OnClick(func() { u.openUsageModelDialog(provCopy, modelCopy) })
 		}
 	})
+}
+
+// usageTextW measures one line of table text.
+func usageTextW(c *ui.Context, text string, size float32, weight int) float32 {
+	w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight})
+	return w
 }
 
 func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel string, compact bool) {
