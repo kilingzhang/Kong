@@ -278,7 +278,7 @@ func (w *Controller) renderPhoneThreadNavBackButton(c *ui.Context, p kit.Palette
 	backBtn.Children(func() {
 		visSize := max(float32(36), backSize-6)
 		vis := ui.Box(c).Size(visSize, visSize).Radius(visSize / 2).Center()
-		if !kit.ApplyMobileControlGlass(c, vis, p, visSize/2, true, backBtn.Pressed(), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+		if !kit.ApplyMobileControlGlass(c, vis, p, kit.MobileControlGlassOpts{Radius: visSize / 2, Interactive: true, Pressed: backBtn.Pressed(), IsDesktop: w.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
 			if backBtn.Pressed() {
 				vis.Background(p.Pressed)
 			} else if kit.TouchHover(c, backBtn) {
@@ -403,7 +403,7 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 		} else {
 			vis.Padding(0, 12)
 		}
-		if kit.ApplyMobileControlGlass(c, vis, p, 18, true, pill.Pressed(), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+		if kit.ApplyMobileControlGlass(c, vis, p, kit.MobileControlGlassOpts{Radius: 18, Interactive: true, Pressed: pill.Pressed(), IsDesktop: w.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
 			if wsOpen || meta.wsCount > 0 {
 				vis.Border(0.75, p.Accent.Alpha(0.45))
 			}
@@ -452,7 +452,7 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	moreBtn.Children(func() {
 		visSize := max(float32(36), moreSize-6)
 		vis := ui.Box(c).Size(visSize, visSize).Radius(visSize / 2).Center()
-		if !kit.ApplyMobileControlGlass(c, vis, p, visSize/2, true, moreBtn.Pressed(), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+		if !kit.ApplyMobileControlGlass(c, vis, p, kit.MobileControlGlassOpts{Radius: visSize / 2, Interactive: true, Pressed: moreBtn.Pressed(), IsDesktop: w.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
 			if moreBtn.Pressed() {
 				vis.Background(p.Pressed)
 			} else if kit.TouchHover(c, moreBtn) {

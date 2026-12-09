@@ -20,14 +20,30 @@ type cardVisFlags struct {
 	diff       bool
 }
 
-type cardExtraVisFlags struct {
-	servers       bool
-	services      bool
-	automations   bool
-	lineage       bool
-	sideChats     bool
-	usageLimits   bool
-	contextWindow bool
+// cardExtraVisItem identifies one optional thread-details section; the visible
+// set is stored as a bitmask so the layout state does not accumulate booleans.
+type cardExtraVisItem uint8
+
+const (
+	cardExtraServers cardExtraVisItem = 1 << iota
+	cardExtraServices
+	cardExtraAutomations
+	cardExtraLineage
+	cardExtraSideChats
+	cardExtraUsageLimits
+	cardExtraContextWindow
+)
+
+type cardExtraVisFlags uint8
+
+func (f cardExtraVisFlags) has(item cardExtraVisItem) bool { return f&cardExtraVisFlags(item) != 0 }
+
+func (f *cardExtraVisFlags) set(item cardExtraVisItem, visible bool) {
+	if visible {
+		*f |= cardExtraVisFlags(item)
+		return
+	}
+	*f &^= cardExtraVisFlags(item)
 }
 
 type cardDataFlags struct {
@@ -115,7 +131,7 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 	if density == DensityFull && ctrl.host.IsItemVisible("servers") && out.dataFlags.hasProj && out.root != "" {
 		out.servers = ctrl.CachedLocalDevServers(blk.ID)
 	}
-	out.extraVis.servers = density == DensityFull && ctrl.host.IsItemVisible("servers") && len(out.servers) > 0
+	out.extraVis.set(cardExtraServers, density == DensityFull && ctrl.host.IsItemVisible("servers") && len(out.servers) > 0)
 	if density == DensityFull && out.dataFlags.hasSession {
 		out.services = ctrl.CachedSessionServices(out.sid, out.sess.ID)
 		if countSessionServiceLive(out.services) != out.sess.ActiveServiceCount {
@@ -123,7 +139,7 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 			out.services = ctrl.CachedSessionServices(out.sid, out.sess.ID)
 		}
 	}
-	out.extraVis.services = density == DensityFull && out.dataFlags.hasSession && (len(out.services) > 0 || out.sess.PinnedByService)
+	out.extraVis.set(cardExtraServices, density == DensityFull && out.dataFlags.hasSession && (len(out.services) > 0 || out.sess.PinnedByService))
 
 	if density == DensityFull && out.dataFlags.hasSession {
 		if out.sv.Orchestrator != nil && out.sv.Orchestrator.Enabled {
@@ -147,17 +163,19 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 		out.sideChats = ctrl.host.SideChatsFor(out.sess.ID)
 		out.dataFlags.canCreateChat = ctrl.host.SideChatDisabledReason(tx, blk.ID) == ""
 	}
-	out.extraVis.automations = density == DensityFull && ctrl.host.IsItemVisible("automations") && (out.orcState != nil || out.goalState != nil || len(out.boundSchedTasks) > 0 || len(out.claudeCrons) > 0)
-	out.extraVis.lineage = density == DensityFull && ctrl.host.IsItemVisible("lineage") && (out.dataFlags.hasParentSess || len(out.childSubagents) > 0)
-	out.extraVis.sideChats = density == DensityFull && ctrl.host.IsItemVisible("sideChats") && out.dataFlags.hasSession && (len(out.sideChats) > 0 || out.dataFlags.canCreateChat)
-	out.extraVis.usageLimits = ctrl.host.IsItemVisible("usageLimits")
-	if out.extraVis.usageLimits {
+	out.extraVis.set(cardExtraAutomations, density == DensityFull && ctrl.host.IsItemVisible("automations") && (out.orcState != nil || out.goalState != nil || len(out.boundSchedTasks) > 0 || len(out.claudeCrons) > 0))
+	out.extraVis.set(cardExtraLineage, density == DensityFull && ctrl.host.IsItemVisible("lineage") && (out.dataFlags.hasParentSess || len(out.childSubagents) > 0))
+	out.extraVis.set(cardExtraSideChats, density == DensityFull && ctrl.host.IsItemVisible("sideChats") && out.dataFlags.hasSession && (len(out.sideChats) > 0 || out.dataFlags.canCreateChat))
+	usageLimitsVis := ctrl.host.IsItemVisible("usageLimits")
+	out.extraVis.set(cardExtraUsageLimits, usageLimitsVis)
+	if usageLimitsVis {
 		ctrl.host.FetchUsageLimits(false)
 	}
-	out.extraVis.contextWindow = ctrl.host.IsItemVisible("contextWindow")
+	contextWindowVis := ctrl.host.IsItemVisible("contextWindow")
+	out.extraVis.set(cardExtraContextWindow, contextWindowVis)
 
 	// Reset cached core density heights when the visible static item set changes.
-	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t%t", out.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, out.extraVis.usageLimits, out.extraVis.contextWindow, out.sess.HasRunningServices())
+	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t%t", out.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, usageLimitsVis, contextWindowVis, out.sess.HasRunningServices())
 	if st.Layout.CardCoreKey != coreKey {
 		st.Layout.CardCoreKey = coreKey
 		st.Layout.CardCoreFullH = 0
@@ -166,7 +184,7 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 
 	out.secFlags.sec1Visible = out.vis.runContext || out.vis.openIn || out.vis.scripts
 	out.secFlags.sec2Visible = out.vis.branch || out.vis.gitActions || out.vis.diff
-	out.secFlags.anyVisible = out.secFlags.sec1Visible || out.secFlags.sec2Visible || out.extraVis.servers || out.extraVis.services || out.extraVis.automations || out.extraVis.lineage || out.extraVis.sideChats || out.extraVis.usageLimits || out.extraVis.contextWindow
+	out.secFlags.anyVisible = out.secFlags.sec1Visible || out.secFlags.sec2Visible || out.extraVis != 0
 	return out
 }
 
@@ -291,27 +309,27 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 			beginSection: beginSection,
 			trackDynamic: trackDynamic,
 		}
-		if layout.extraVis.servers {
+		if layout.extraVis.has(cardExtraServers) {
 			ctrl.renderServersSection(c, tc, layout.servers)
 		}
-		if layout.extraVis.services {
+		if layout.extraVis.has(cardExtraServices) {
 			ctrl.renderServicesSection(c, tc, layout.services)
 		}
-		if layout.extraVis.automations {
+		if layout.extraVis.has(cardExtraAutomations) {
 			ctrl.renderAutomationsSection(c, tc, automationsInput{
 				orcState: layout.orcState, goalState: layout.goalState,
 				claudeCrons: layout.claudeCrons,
 				schedSrvID:  layout.schedSrvID, schedTZ: layout.schedTZ, boundSchedTasks: layout.boundSchedTasks,
 			})
 		}
-		if layout.extraVis.lineage {
+		if layout.extraVis.has(cardExtraLineage) {
 			ctrl.renderLineageSection(c, tc, layout.parentSess, layout.dataFlags.hasParentSess, layout.childSubagents)
 		}
-		if layout.extraVis.sideChats {
+		if layout.extraVis.has(cardExtraSideChats) {
 			ctrl.renderSideChatsSection(c, tc, layout.sideChats, layout.dataFlags.canCreateChat)
 		}
-		if layout.extraVis.usageLimits || layout.extraVis.contextWindow {
-			ctrl.renderUsageAndContextSections(c, tc, layout.extraVis.usageLimits, layout.extraVis.contextWindow)
+		if layout.extraVis.has(cardExtraUsageLimits) || layout.extraVis.has(cardExtraContextWindow) {
+			ctrl.renderUsageAndContextSections(c, tc, layout.extraVis.has(cardExtraUsageLimits), layout.extraVis.has(cardExtraContextWindow))
 		}
 	})
 }

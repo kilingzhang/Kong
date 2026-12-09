@@ -102,10 +102,21 @@ func ApplyMobileTopBarFrostedGlass(c *ui.Context, bar ui.Element, surface ui.Col
 	return true
 }
 
+// MobileControlGlassOpts describes how a compact control should render its glass.
+type MobileControlGlassOpts struct {
+	Radius        float32
+	Interactive   bool
+	Pressed       bool
+	IsDesktop     bool
+	GlassMaterial bool
+}
+
 // ApplyMobileControlGlass applies pure Apple iOS 26 Liquid Frosted Glass to
 // compact floating controls (search pills, segmented tracks, circular nav buttons)
 // with real Snell's-law bezel refraction, Gaussian frost blur, and specular rim.
-func ApplyMobileControlGlass(c *ui.Context, el ui.Element, p Palette, radius float32, interactive, pressed, isDesktop, glassMaterial bool) bool {
+func ApplyMobileControlGlass(c *ui.Context, el ui.Element, p Palette, opts MobileControlGlassOpts) bool {
+	radius, interactive, pressed := opts.Radius, opts.Interactive, opts.Pressed
+	isDesktop, glassMaterial := opts.IsDesktop, opts.GlassMaterial
 	if !MobileLiquidGlassActive(c, isDesktop, glassMaterial) {
 		return false
 	}

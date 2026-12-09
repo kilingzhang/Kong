@@ -180,31 +180,9 @@ type Service struct {
 
 // New constructs a Service backed by persistent metadata in <opts.StateDir>/kong.db.
 func New(opts Options) (*Service, error) {
-	var db *kongdb.DB
-	if opts.DB != nil {
-		db = opts.DB.Clone()
-	} else if strings.TrimSpace(opts.StateDir) != "" {
-		opened, err := kongdb.OpenStateDir(opts.StateDir)
-		if err != nil {
-			return nil, err
-		}
-		db = opened
-	}
-	store, err := NewStoreWithDB(db)
+	db, store, dismissedWarnings, recoveredSessions, err := openServiceStore(opts)
 	if err != nil {
-		if db != nil {
-			_ = db.Close()
-		}
 		return nil, err
-	}
-	if opts.Now != nil {
-		store.now = opts.Now
-	}
-	// A fresh process owns none of the previous process's foreground or background work.
-	recoveredSessions, _ := store.RecoverRunningSessions()
-	dismissedWarnings := make(map[string]bool)
-	for _, key := range store.DismissedWarningKeys() {
-		dismissedWarnings[key] = true
 	}
 	configuredVer := strings.TrimSpace(opts.ServerVersion)
 	svc := &Service{
@@ -250,72 +228,117 @@ func New(opts Options) (*Service, error) {
 			binaryAutoCheckIntervalOverride: opts.BinaryAutoCheckIntervalOverride,
 			purePATHOnly:                    opts.PurePATHOnly || os.Getenv("KONG_CODEX_PURE_PATH") == "1",
 		},
-		turnRT: turnRuntimeState{
-			activeTurnBySession:   make(map[string]string),
-			startingTurnBySession: make(map[string]*pendingTurnStart),
-			turnStartGates:        make(map[string]chan struct{}),
-			turnStartedAt:         make(map[turnKey]time.Time),
-			thoughtStartedAt:      make(map[itemKey]time.Time),
-			liveFileChanges:       make(map[itemKey][]agentproto.FileChangeMeta),
-			runningCompactions:    make(map[turnKey][]string),
-			stepTimingBySession:   make(map[string]*stepTimingState),
-			turnDiffBySession:     make(map[string]string),
-			warningsBySession:     make(map[string][]string),
-			dismissedWarnBySess:   make(map[string]map[string]bool),
-			modelRerouteBySession: make(map[string]string),
-			promptSuggestions:     make(map[string]agentproto.PromptSuggestion),
-			inFlightSamples:       make(map[string]*inFlightPromptSample),
-			titleSamples:          make(map[string]*inFlightTitleSample),
-			titleAttempts:         make(map[string]int),
-		},
-		reqs: pendingRequestStore{
-			pendingReqs: make(map[string]*pendingRequestEntry),
-		},
-		tokens: tokenTelemetryState{
-			tokenUsageBySession:       make(map[string]agentproto.TokenUsageSnapshot),
-			preCompactTokensBySession: make(map[string]int64),
-		},
-		streams: itemStreamState{
-			itemMetaBySess:             make(map[string]map[string]trackedItemMeta),
-			pendingCompactToItemBySess: make(map[string]string),
-			injectedDevItemsBySess:     make(map[string][]json.RawMessage),
-			awaitingContextRestore:     make(map[string]bool),
-			steeredMarkers:             make(map[string][]steeredTurnMarker),
-			answeredInputsBySess:       make(map[string][]agentproto.AnsweredInputRecord),
-			streamBySession:            make(map[string]*sessionStreamState),
-			cmdOutput:                  NewCommandOutputHub(),
-		},
-		queue: turnQueueState{
-			queuedBySession:   make(map[string][]agentproto.QueuedTurn),
-			pendingSysEvents:  make(map[string][]pendingSystemEventRecord),
-			drainingBySession: make(map[string]bool),
-		},
-		subagents: subagentRuntimeState{
-			parentThreadByChild: make(map[string]string),
-		},
-		hooks: hookRegistryState{
-			dynamicTools:         make(map[string]DynamicToolHandler),
-			switcher:             NewProviderSwitchService(),
-			drivers:              make(map[string]ProviderDriver),
-			hookChain:            opts.HookChain,
-			mcpGateway:           opts.MCPGateway,
-			worktreeMgr:          opts.Worktrees,
-			recentCommandsBySess: make(map[string][]agentproto.CommandSummary),
-			touchedFilesBySess:   make(map[string][]string),
-		},
-		bgSearch: bgSearchRecoveryState{
-			searchInFlight: make(map[string]*inFlightFileSearch),
-		},
-		providers: providerSessionPool{
-			providerSessions: make(map[string]*managedProviderSession),
-		},
-		sched: schedCoordinatorState{
-			turnTrackBySess: make(map[string]*activeTurnTracking),
-		},
-		wt: worktreeServiceState{
-			worktreeLaunches: make(map[string]*worktreeLaunchState),
-		},
 	}
+	svc.initRuntimeState(opts)
+	svc.startRuntime(opts, recoveredSessions)
+	if err := svc.startSessionServices(opts); err != nil {
+		return nil, err
+	}
+	return svc, nil
+}
+
+// openServiceStore opens the service database and recovers the previous process's work markers.
+func openServiceStore(opts Options) (*kongdb.DB, *Store, map[string]bool, []agentproto.Session, error) {
+	var db *kongdb.DB
+	if opts.DB != nil {
+		db = opts.DB.Clone()
+	} else if strings.TrimSpace(opts.StateDir) != "" {
+		opened, err := kongdb.OpenStateDir(opts.StateDir)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		db = opened
+	}
+	store, err := NewStoreWithDB(db)
+	if err != nil {
+		if db != nil {
+			_ = db.Close()
+		}
+		return nil, nil, nil, nil, err
+	}
+	if opts.Now != nil {
+		store.now = opts.Now
+	}
+	// A fresh process owns none of the previous process's foreground or background work.
+	recoveredSessions, _ := store.RecoverRunningSessions()
+	dismissedWarnings := make(map[string]bool)
+	for _, key := range store.DismissedWarningKeys() {
+		dismissedWarnings[key] = true
+	}
+	return db, store, dismissedWarnings, recoveredSessions, nil
+}
+
+// initRuntimeState fills the in-memory maps and sub-states New needs before any work runs.
+func (svc *Service) initRuntimeState(opts Options) {
+	svc.turnRT = turnRuntimeState{
+		activeTurnBySession:   make(map[string]string),
+		startingTurnBySession: make(map[string]*pendingTurnStart),
+		turnStartGates:        make(map[string]chan struct{}),
+		turnStartedAt:         make(map[turnKey]time.Time),
+		thoughtStartedAt:      make(map[itemKey]time.Time),
+		liveFileChanges:       make(map[itemKey][]agentproto.FileChangeMeta),
+		runningCompactions:    make(map[turnKey][]string),
+		stepTimingBySession:   make(map[string]*stepTimingState),
+		turnDiffBySession:     make(map[string]string),
+		warningsBySession:     make(map[string][]string),
+		dismissedWarnBySess:   make(map[string]map[string]bool),
+		modelRerouteBySession: make(map[string]string),
+		promptSuggestions:     make(map[string]agentproto.PromptSuggestion),
+		inFlightSamples:       make(map[string]*inFlightPromptSample),
+		titleSamples:          make(map[string]*inFlightTitleSample),
+		titleAttempts:         make(map[string]int),
+	}
+	svc.reqs = pendingRequestStore{
+		pendingReqs: make(map[string]*pendingRequestEntry),
+	}
+	svc.tokens = tokenTelemetryState{
+		tokenUsageBySession:       make(map[string]agentproto.TokenUsageSnapshot),
+		preCompactTokensBySession: make(map[string]int64),
+	}
+	svc.streams = itemStreamState{
+		itemMetaBySess:             make(map[string]map[string]trackedItemMeta),
+		pendingCompactToItemBySess: make(map[string]string),
+		injectedDevItemsBySess:     make(map[string][]json.RawMessage),
+		awaitingContextRestore:     make(map[string]bool),
+		steeredMarkers:             make(map[string][]steeredTurnMarker),
+		answeredInputsBySess:       make(map[string][]agentproto.AnsweredInputRecord),
+		streamBySession:            make(map[string]*sessionStreamState),
+		cmdOutput:                  NewCommandOutputHub(),
+	}
+	svc.queue = turnQueueState{
+		queuedBySession:   make(map[string][]agentproto.QueuedTurn),
+		pendingSysEvents:  make(map[string][]pendingSystemEventRecord),
+		drainingBySession: make(map[string]bool),
+	}
+	svc.subagents = subagentRuntimeState{
+		parentThreadByChild: make(map[string]string),
+	}
+	svc.hooks = hookRegistryState{
+		dynamicTools:         make(map[string]DynamicToolHandler),
+		switcher:             NewProviderSwitchService(),
+		drivers:              make(map[string]ProviderDriver),
+		hookChain:            opts.HookChain,
+		mcpGateway:           opts.MCPGateway,
+		worktreeMgr:          opts.Worktrees,
+		recentCommandsBySess: make(map[string][]agentproto.CommandSummary),
+		touchedFilesBySess:   make(map[string][]string),
+	}
+	svc.bgSearch = bgSearchRecoveryState{
+		searchInFlight: make(map[string]*inFlightFileSearch),
+	}
+	svc.providers = providerSessionPool{
+		providerSessions: make(map[string]*managedProviderSession),
+	}
+	svc.sched = schedCoordinatorState{
+		turnTrackBySess: make(map[string]*activeTurnTracking),
+	}
+	svc.wt = worktreeServiceState{
+		worktreeLaunches: make(map[string]*worktreeLaunchState),
+	}
+}
+
+// startRuntime wires the background coordinators and starts the recovery work.
+func (svc *Service) startRuntime(opts Options, recoveredSessions []agentproto.Session) {
 	svc.wt.worktreeSetupTracker = NewWorktreeSetupTracker(func(sessionID string, snap *agentproto.WorktreeSetupSnapshot) {
 		svc.wt.worktreeLaunchMu.Lock()
 		cb := svc.wt.onWorktreeSetupChanged
@@ -355,6 +378,10 @@ func New(opts Options) (*Service, error) {
 	svc.initExperimentalConfig()
 	svc.initAutoArchivePolicy()
 	svc.initScheduledTasks()
+}
+
+// startSessionServices creates and reconciles the per-session service manager.
+func (svc *Service) startSessionServices(opts Options) error {
 	sessionServices, err := services.NewManager(services.Options{
 		StateDir: opts.StateDir,
 		Now:      opts.Now,
@@ -388,11 +415,11 @@ func New(opts Options) (*Service, error) {
 		KeepOnClose: true,
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	svc.sessionServices = sessionServices
 	svc.reconcileSessionServices()
-	return svc, nil
+	return nil
 }
 
 // Index returns the current projects and sessions, including archived sessions.

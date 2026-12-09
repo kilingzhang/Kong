@@ -98,6 +98,7 @@ var foundationInfraPkgs = map[string]bool{
 
 var domainPkgs = map[string]bool{
 	"internal/agentsvc":             true,
+	"internal/agentsvc/services":    true,
 	"internal/devicesvc":            true,
 	"internal/remotehost":           true,
 	"internal/remotehost/linuxhost": true,
@@ -377,7 +378,7 @@ func validateLayerEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (
 			return "", "", false
 		}
 		if dst.layer == layerDomain &&
-			((srcPkg == "internal/agentsvc" && (dstPkg == "internal/usagesvc" || dstPkg == "internal/usagesvc/limits")) ||
+			((srcPkg == "internal/agentsvc" && (dstPkg == "internal/usagesvc" || dstPkg == "internal/usagesvc/limits" || dstPkg == "internal/agentsvc/services")) ||
 				(srcPkg == "internal/usagesvc" && dstPkg == "internal/usagesvc/limits")) {
 			return "", "", false
 		}

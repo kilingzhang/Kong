@@ -55,22 +55,48 @@ func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p
 	fits := total <= availRowW
 
 	if fits {
-		s.renderMobileStatusFilterTrack(c, t, p, sideTones, items, natural, availRowW, pillPadX, disableMotion)
+		s.renderMobileStatusFilterTrack(c, mobileFilterTrackArgs{
+			mobileFilterPillsArgs: mobileFilterPillsArgs{
+				t: t, p: p, sideTones: sideTones, items: items, natural: natural,
+				pillPadX: pillPadX, disableMotion: disableMotion,
+			},
+			availRowW: availRowW,
+		})
 		return
 	}
-	s.renderMobileStatusFilterScrollPills(c, t, p, sideTones, items, natural, winW, bleedL, bleedR, pillPadX, pillGap, disableMotion)
+	s.renderMobileStatusFilterScrollPills(c, mobileFilterScrollPillsArgs{
+		mobileFilterPillsArgs: mobileFilterPillsArgs{
+			t: t, p: p, sideTones: sideTones, items: items, natural: natural,
+			pillPadX: pillPadX, disableMotion: disableMotion,
+		},
+		winW: winW, bleedL: bleedL, bleedR: bleedR, pillGap: pillGap,
+	})
 }
 
-func (s *Controller) renderMobileStatusFilterTrack(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	sideTones kit.AgentSidebarTones,
-	items [5]mobileFilterPillSpec,
-	natural [5]float32,
-	availRowW, pillPadX float32,
-	disableMotion bool,
-) {
+type mobileFilterPillsArgs struct {
+	t             *ui.Theme
+	p             kit.Palette
+	sideTones     kit.AgentSidebarTones
+	items         [5]mobileFilterPillSpec
+	natural       [5]float32
+	pillPadX      float32
+	disableMotion bool
+}
+
+type mobileFilterTrackArgs struct {
+	mobileFilterPillsArgs
+	availRowW float32
+}
+
+type mobileFilterScrollPillsArgs struct {
+	mobileFilterPillsArgs
+	winW, bleedL, bleedR, pillGap float32
+}
+
+func (s *Controller) renderMobileStatusFilterTrack(c *ui.Context, a mobileFilterTrackArgs) {
+	t, p := a.t, a.p
+	sideTones, items, natural := a.sideTones, a.items, a.natural
+	availRowW, pillPadX, disableMotion := a.availRowW, a.pillPadX, a.disableMotion
 	type filterTrackRects struct {
 		rects  [len(items)]ui.Rect
 		inited bool
@@ -97,7 +123,7 @@ func (s *Controller) renderMobileStatusFilterTrack(
 	}
 	track := ui.Row(c.Key("mobile-status-filter-pills")).FillWidth().Shrink(0).
 		Height(38).Padding(3).Gap(2).Radius(19).AlignItems(ui.Center)
-	if !kit.ApplyMobileControlGlass(c, track, p, 19, false, false, s.h.IsDesktopPlatform(), s.h.Material() == 0) {
+	if !kit.ApplyMobileControlGlass(c, track, p, kit.MobileControlGlassOpts{Radius: 19, Interactive: false, Pressed: false, IsDesktop: s.h.IsDesktopPlatform(), GlassMaterial: s.h.Material() == 0}) {
 		track.Background(trackBg).Border(0.5, trackBorder)
 	}
 	trackB := track.LayoutBounds()
@@ -170,16 +196,11 @@ func (s *Controller) renderMobileStatusFilterTrack(
 	})
 }
 
-func (s *Controller) renderMobileStatusFilterScrollPills(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	sideTones kit.AgentSidebarTones,
-	items [5]mobileFilterPillSpec,
-	natural [5]float32,
-	winW, bleedL, bleedR, pillPadX, pillGap float32,
-	disableMotion bool,
-) {
+func (s *Controller) renderMobileStatusFilterScrollPills(c *ui.Context, a mobileFilterScrollPillsArgs) {
+	t, p := a.t, a.p
+	sideTones, items, natural := a.sideTones, a.items, a.natural
+	pillPadX, disableMotion := a.pillPadX, a.disableMotion
+	winW, bleedL, bleedR, pillGap := a.winW, a.bleedL, a.bleedR, a.pillGap
 	renderScrollPills := func() {
 		for i, item := range items {
 			spec := item

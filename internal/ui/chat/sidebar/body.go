@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topPadding float32) {
@@ -80,128 +81,17 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 				s.search.PhoneStatusFilter, c.Now(), activeSessionID, recents,
 			)
 		}
-		dragFrame := sidebarDragFrame{isDraggingAny: s.shelves.Drag.SessionID != ""}
-		listWrap := ui.Box(c.Key("sidebar-projects-wrap")).Grow(1).MinHeight(0).MinWidth(0)
-		s.attachSidebarListDetachTarget(c, listWrap, &dragFrame)
-		listWrap.Children(func() {
-			list := agentSidebarScroll(c, "sidebar-projects-scroll", &s.shelves.SidebarListScroll)
-			previews := sidebarPreviewRequests{}
-			previews.ensureFrame(s, c, t, p)
-			scrollGate := false
-			if s.h.UseTouchUI(c) {
-				scrollGate = s.mobileSwipeScrollGateActive(c, kit.MobileSwipeListStateFor(c))
-				previews.initSwipeGate(scrollGate)
-			}
-			if s.h.UseTouchUI(c) {
-				// A refresh indicator pinned to the viewport would draw over
-				// rows the list scrolls under it. Release the hold once the
-				// list leaves the top; the fetch continues in the background.
-				if s.shelves.SidebarRefresh.Refreshing && s.shelves.SidebarListScroll.Y > 1 {
-					s.shelves.SidebarRefresh.Refreshing = false
-				}
-				if list.PullToRefresh(&s.shelves.SidebarRefresh) {
-					s.h.TriggerSidebarPullRefresh()
-				}
-			}
-			lastSidebarH := ui.Local(c.Root(), "sidebar-last-viewport-h", func() float32 { return 0 })
-			viewportH := list.LayoutBounds().H
-			if viewportH > 0 {
-				*lastSidebarH = viewportH
-			} else if *lastSidebarH > 0 {
-				viewportH = *lastSidebarH
-			} else if _, winH := c.Size(); winH > topPadding+110 {
-				hdrOffset := float32(110)
-				if phoneRoot {
-					hdrOffset = 148
-					if s.h.PhoneBottomDockActive() {
-						hdrOffset += kit.PhoneTopSafeInset(s.h.Viewport(), s.h.IsDesktopPlatform())
-					}
-				}
-				if winH > topPadding+hdrOffset {
-					viewportH = winH - topPadding - hdrOffset
-				}
-			}
-			scrollY := s.shelves.SidebarListScroll.Y
-			listPadBottom := float32(0)
-			if kit.UsesTouchControls(c) {
-				listPadBottom = 10
-			}
-			if s.h.PhoneBottomDockActive() {
-				hwBottom, kbOpen := kit.PhoneBottomInsets(c, s.h.Viewport())
-				listPadBottom = kit.PhoneDockScrollPadBottom(s.h.Viewport(), hwBottom, kbOpen)
-			}
-			list.Children(func() {
-				innerPadT, innerPadR, innerPadL := float32(0), float32(0), float32(0)
-				if scrollPhoneChrome {
-					innerPadT, innerPadR, innerPadL = 4, bodyPadRight, bodyPadLeft
-				}
-				ui.Column(c.Key("sidebar-scroll-inner")).MinHeight(viewportH).MinWidth(0).
-					Padding(innerPadT, innerPadR, listPadBottom, innerPadL).Gap(bodyGap).Shrink(0).Children(func() {
-					if scrollPhoneChrome {
-						s.renderAgentSidebarHeader(c, t, p, m, tx)
-						s.renderMobileStatusFilterPills(c, t, p, tx)
-					}
-					listCol := ui.Column(c.Key("sidebar-session-lists")).MinWidth(0).Gap(listGap).Shrink(0)
-					if phoneRoot && !kit.MotionDisabled(s.h.Motion(), c) && !c.Instant() {
-						prevFilter := ui.Local(c.Root(), "phone-status-filter-prev", func() kit.PhoneSessionFilter {
-							return s.search.PhoneStatusFilter
-						})
-						if *prevFilter != s.search.PhoneStatusFilter {
-							*prevFilter = s.search.PhoneStatusFilter
-							listCol.Jump("phone-filter-fade", 0)
-						}
-						fp := listCol.AnimateTo("phone-filter-fade", 1, kit.MotionMicroAnim(kit.MotionContextMode(c)))
-						if fp < 0.995 {
-							listCol.Opacity(0.18+0.82*fp).Translate(0, (1-fp)*6)
-						}
-					}
-					listCol.Children(func() {
-						sectionStartY := float32(0)
-						if scrollPhoneChrome {
-							// 44pt search + 8pt gap + 38pt filter track + 8pt gap + 4pt top pad
-							sectionStartY = 102
-						}
-						baseSec := sidebarSectionArgs{
-							t: t, p: p, sideTones: sideTones, m: m, tx: tx,
-							activeSessionID: activeSessionID, previews: &previews,
-							scrollY: scrollY, viewH: viewportH, sectionY: sectionStartY, drag: &dragFrame,
-						}
-						s.renderAgentSidebarSessionLists(c, sidebarSessionListsArgs{
-							baseSec:   baseSec,
-							pinned:    pinned,
-							recents:   recents,
-							working:   working,
-							scheduled: scheduled,
-							older:     older,
-							settled:   settled,
-							listGap:   listGap,
-						})
-					})
-				})
-			})
-			if phoneRoot {
-				pageBg := kit.PhonePageCanvas(t.Dark, p)
-				if scrollY > 0.5 {
-					edgeAlpha := min(float32(1), scrollY/18)
-					kit.RenderMobileTopScrollEdgeOpacity(c, "sidebar-top-edge", pageBg, 28, edgeAlpha, s.h.IsDesktopPlatform(), s.h.Material() == 0)
-				}
-				if s.h.PhoneBottomDockActive() {
-					hwBottom, kbOpen := kit.PhoneBottomInsets(c, s.h.Viewport())
-					if !kbOpen {
-						dockFadeH := kit.PhoneDockBottomOffset(s.h.Viewport(), hwBottom) + kit.PhoneDockHeightFor(s.h.Viewport())*0.65
-						kit.RenderMobileBottomScrollEdge(c, "sidebar-bottom-edge", pageBg, dockFadeH, s.h.IsDesktopPlatform(), s.h.Material() == 0)
-					}
-				}
-			}
-			previews.flushTimer(c)
-			if !dragFrame.isDraggingAny && dragFrame.activeSessionID == "" {
-				s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
-			} else {
-				s.shelves.HoverCard = SidebarHoverCardState{}
-			}
-			s.renderSidebarDetachDropZone(c, t, p, m, tx, &dragFrame)
+		drag := sidebarDragFrame{isDraggingAny: s.shelves.Drag.SessionID != ""}
+		s.renderSidebarListBody(c, sidebarListBodyArgs{
+			t: t, p: p, m: m, tx: tx, sideTones: sideTones,
+			activeSessionID: activeSessionID, phoneRoot: phoneRoot,
+			scrollPhoneChrome: scrollPhoneChrome, topPadding: topPadding,
+			bodyPadLeft: bodyPadLeft, bodyPadRight: bodyPadRight,
+			bodyGap: bodyGap, listGap: listGap,
+			working: working, pinned: pinned, recents: recents,
+			scheduled: scheduled, older: older, settled: settled,
+			drag: &drag,
 		})
-		s.reconcileSidebarDragState(c, &dragFrame)
 		if !s.h.PhoneBottomDockActive() {
 			s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
 			s.renderAgentSidebarFooter(c, t, p, tones, tx)
@@ -613,4 +503,159 @@ func (s *Controller) Buckets(now time.Time) (working, pinned, recents, scheduled
 	_, _, _, _, _, _, anyRunning = s.FamilyBuckets(now)
 	cache := &s.shelves.SidebarBucketsCache
 	return cache.Working, cache.Pinned, cache.Recents, cache.Scheduled, cache.Older, cache.Settled, anyRunning
+}
+
+type sidebarListBodyArgs struct {
+	t                 *ui.Theme
+	p                 kit.Palette
+	m                 kit.UIMetrics
+	tx                locales.Messages
+	sideTones         kit.AgentSidebarTones
+	activeSessionID   string
+	phoneRoot         bool
+	scrollPhoneChrome bool
+	topPadding        float32
+	bodyPadLeft       float32
+	bodyPadRight      float32
+	bodyGap           float32
+	listGap           float32
+	working           []SessionFamily
+	pinned            []SessionFamily
+	recents           []SessionFamily
+	scheduled         []SessionFamily
+	older             []SessionFamily
+	settled           []SessionFamily
+	drag              *sidebarDragFrame
+}
+
+// renderSidebarListBody builds the scrollable session list and reconciles drag state.
+func (s *Controller) renderSidebarListBody(c *ui.Context, a sidebarListBodyArgs) {
+	t, p, m, tx := a.t, a.p, a.m, a.tx
+	sideTones, activeSessionID := a.sideTones, a.activeSessionID
+	phoneRoot, scrollPhoneChrome := a.phoneRoot, a.scrollPhoneChrome
+	topPadding := a.topPadding
+	bodyPadLeft, bodyPadRight, bodyGap, listGap := a.bodyPadLeft, a.bodyPadRight, a.bodyGap, a.listGap
+	working, pinned, recents, scheduled, older, settled := a.working, a.pinned, a.recents, a.scheduled, a.older, a.settled
+	dragFrame := *a.drag
+	listWrap := ui.Box(c.Key("sidebar-projects-wrap")).Grow(1).MinHeight(0).MinWidth(0)
+	s.attachSidebarListDetachTarget(c, listWrap, &dragFrame)
+	listWrap.Children(func() {
+		list := agentSidebarScroll(c, "sidebar-projects-scroll", &s.shelves.SidebarListScroll)
+		previews := sidebarPreviewRequests{}
+		previews.ensureFrame(s, c, t, p)
+		scrollGate := false
+		if s.h.UseTouchUI(c) {
+			scrollGate = s.mobileSwipeScrollGateActive(c, kit.MobileSwipeListStateFor(c))
+			previews.initSwipeGate(scrollGate)
+		}
+		if s.h.UseTouchUI(c) {
+			// A refresh indicator pinned to the viewport would draw over
+			// rows the list scrolls under it. Release the hold once the
+			// list leaves the top; the fetch continues in the background.
+			if s.shelves.SidebarRefresh.Refreshing && s.shelves.SidebarListScroll.Y > 1 {
+				s.shelves.SidebarRefresh.Refreshing = false
+			}
+			if list.PullToRefresh(&s.shelves.SidebarRefresh) {
+				s.h.TriggerSidebarPullRefresh()
+			}
+		}
+		lastSidebarH := ui.Local(c.Root(), "sidebar-last-viewport-h", func() float32 { return 0 })
+		viewportH := list.LayoutBounds().H
+		if viewportH > 0 {
+			*lastSidebarH = viewportH
+		} else if *lastSidebarH > 0 {
+			viewportH = *lastSidebarH
+		} else if _, winH := c.Size(); winH > topPadding+110 {
+			hdrOffset := float32(110)
+			if phoneRoot {
+				hdrOffset = 148
+				if s.h.PhoneBottomDockActive() {
+					hdrOffset += kit.PhoneTopSafeInset(s.h.Viewport(), s.h.IsDesktopPlatform())
+				}
+			}
+			if winH > topPadding+hdrOffset {
+				viewportH = winH - topPadding - hdrOffset
+			}
+		}
+		scrollY := s.shelves.SidebarListScroll.Y
+		listPadBottom := float32(0)
+		if kit.UsesTouchControls(c) {
+			listPadBottom = 10
+		}
+		if s.h.PhoneBottomDockActive() {
+			hwBottom, kbOpen := kit.PhoneBottomInsets(c, s.h.Viewport())
+			listPadBottom = kit.PhoneDockScrollPadBottom(s.h.Viewport(), hwBottom, kbOpen)
+		}
+		list.Children(func() {
+			innerPadT, innerPadR, innerPadL := float32(0), float32(0), float32(0)
+			if scrollPhoneChrome {
+				innerPadT, innerPadR, innerPadL = 4, bodyPadRight, bodyPadLeft
+			}
+			ui.Column(c.Key("sidebar-scroll-inner")).MinHeight(viewportH).MinWidth(0).
+				Padding(innerPadT, innerPadR, listPadBottom, innerPadL).Gap(bodyGap).Shrink(0).Children(func() {
+				if scrollPhoneChrome {
+					s.renderAgentSidebarHeader(c, t, p, m, tx)
+					s.renderMobileStatusFilterPills(c, t, p, tx)
+				}
+				listCol := ui.Column(c.Key("sidebar-session-lists")).MinWidth(0).Gap(listGap).Shrink(0)
+				if phoneRoot && !kit.MotionDisabled(s.h.Motion(), c) && !c.Instant() {
+					prevFilter := ui.Local(c.Root(), "phone-status-filter-prev", func() kit.PhoneSessionFilter {
+						return s.search.PhoneStatusFilter
+					})
+					if *prevFilter != s.search.PhoneStatusFilter {
+						*prevFilter = s.search.PhoneStatusFilter
+						listCol.Jump("phone-filter-fade", 0)
+					}
+					fp := listCol.AnimateTo("phone-filter-fade", 1, kit.MotionMicroAnim(kit.MotionContextMode(c)))
+					if fp < 0.995 {
+						listCol.Opacity(0.18+0.82*fp).Translate(0, (1-fp)*6)
+					}
+				}
+				listCol.Children(func() {
+					sectionStartY := float32(0)
+					if scrollPhoneChrome {
+						// 44pt search + 8pt gap + 38pt filter track + 8pt gap + 4pt top pad
+						sectionStartY = 102
+					}
+					baseSec := sidebarSectionArgs{
+						t: t, p: p, sideTones: sideTones, m: m, tx: tx,
+						activeSessionID: activeSessionID, previews: &previews,
+						scrollY: scrollY, viewH: viewportH, sectionY: sectionStartY, drag: &dragFrame,
+					}
+					s.renderAgentSidebarSessionLists(c, sidebarSessionListsArgs{
+						baseSec:   baseSec,
+						pinned:    pinned,
+						recents:   recents,
+						working:   working,
+						scheduled: scheduled,
+						older:     older,
+						settled:   settled,
+						listGap:   listGap,
+					})
+				})
+			})
+		})
+		if phoneRoot {
+			pageBg := kit.PhonePageCanvas(t.Dark, p)
+			if scrollY > 0.5 {
+				edgeAlpha := min(float32(1), scrollY/18)
+				kit.RenderMobileTopScrollEdgeOpacity(c, "sidebar-top-edge", pageBg, 28, edgeAlpha, s.h.IsDesktopPlatform(), s.h.Material() == 0)
+			}
+			if s.h.PhoneBottomDockActive() {
+				hwBottom, kbOpen := kit.PhoneBottomInsets(c, s.h.Viewport())
+				if !kbOpen {
+					dockFadeH := kit.PhoneDockBottomOffset(s.h.Viewport(), hwBottom) + kit.PhoneDockHeightFor(s.h.Viewport())*0.65
+					kit.RenderMobileBottomScrollEdge(c, "sidebar-bottom-edge", pageBg, dockFadeH, s.h.IsDesktopPlatform(), s.h.Material() == 0)
+				}
+			}
+		}
+		previews.flushTimer(c)
+		if !dragFrame.isDraggingAny && dragFrame.activeSessionID == "" {
+			s.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
+		} else {
+			s.shelves.HoverCard = SidebarHoverCardState{}
+		}
+		s.renderSidebarDetachDropZone(c, t, p, m, tx, &dragFrame)
+	})
+	s.reconcileSidebarDragState(c, &dragFrame)
 }

@@ -239,7 +239,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 	}
 
 	applySurface := func(box ui.Element) ui.Color {
-		if !a.authFailed && kit.ApplyMobileControlGlass(c, box, p, radius, false, false, d.host.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+		if !a.authFailed && kit.ApplyMobileControlGlass(c, box, p, kit.MobileControlGlassOpts{Radius: radius, Interactive: false, Pressed: false, IsDesktop: d.host.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
 			return p.Text
 		}
 		if !a.authFailed {
@@ -291,7 +291,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 		Padding(9, 10, 10, 10).Gap(8)
 	textCol := applySurface(box)
 	box.Children(func() {
-		ui.Row(c.Key(a.key + "-top")).FillWidth().Padding(0, 2, 0, 0).Gap(3).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key(a.key+"-top")).FillWidth().Padding(0, 2, 0, 0).Gap(3).AlignItems(ui.Center).Children(func() {
 			remoteStatusDot(c, remoteStatusDotOpts{
 				key: a.key + "-dot", p: p, color: a.dotColor, size: 7,
 				pulsing: a.pulsing, disableMotion: a.disableMotion,

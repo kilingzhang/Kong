@@ -206,6 +206,14 @@ func registerBuiltInControlTools(
 	orcMod *orchestrator.Module,
 	swarmMod *swarm.Module,
 ) {
+	registerGoalAndPlanTools(gw, svc, goalMod, orcMod)
+	registerSwarmTools(gw, svc, swarmMod)
+	registerWorktreeTools(gw, svc)
+	registerServiceTools(gw, svc)
+	registerScheduleTools(gw, svc)
+}
+
+func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMod *goal.Module, orcMod *orchestrator.Module) {
 	_ = gw.SetToolHandler(ctrlmcp.ToolGoalComplete, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := goalMod.HandleGoalComplete(ctx, caller.SessionID, args)
 		if err == nil {
@@ -232,7 +240,9 @@ func registerBuiltInControlTools(
 		}
 		return res, err
 	})
+}
 
+func registerSwarmTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, swarmMod *swarm.Module) {
 	_ = gw.SetToolHandler(ctrlmcp.ToolSwarmManage, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmManage, args)
 	})
@@ -252,7 +262,9 @@ func registerBuiltInControlTools(
 		}
 		return res, err
 	})
+}
 
+func registerWorktreeTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 	_ = gw.SetToolHandler(ctrlmcp.ToolWorktreeStatus, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleWorktreeStatusMCP(ctx, caller.SessionID, args)
 	})
@@ -260,7 +272,9 @@ func registerBuiltInControlTools(
 	_ = gw.SetToolHandler(ctrlmcp.ToolWorktreeHandoff, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleWorktreeHandoffMCP(ctx, caller.SessionID, args)
 	})
+}
 
+func registerServiceTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 	mapServiceErr := func(toolName string, err error) error {
 		if errors.Is(err, agentsvc.ErrSessionServiceReadOnly) {
 			return &ctrlmcp.GatewayError{
@@ -316,7 +330,9 @@ func registerBuiltInControlTools(
 		}
 		return json.Marshal(agentproto.SessionServiceLogsResult{Log: logText, Truncated: truncated})
 	})
+}
 
+func registerScheduleTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 	exposeScheduledTaskTools := func(sess *agentproto.Session) bool {
 		return sess != nil && !sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
 	}

@@ -398,7 +398,7 @@ func PhoneTopBarIconButton(c *ui.Context, opts PhoneTopBarIconButtonOpts) ui.Ele
 	btn.Children(func() {
 		visSize := max(float32(36), size-6)
 		vis := ui.Box(c).Size(visSize, visSize).Radius(visSize / 2).Center()
-		usedGlass := ApplyMobileControlGlass(c, vis, p, visSize/2, true, btn.Pressed(), PlatformDesktop, MobileGlassContextActive(c))
+		usedGlass := ApplyMobileControlGlass(c, vis, p, MobileControlGlassOpts{Radius: visSize / 2, Interactive: true, Pressed: btn.Pressed(), IsDesktop: PlatformDesktop, GlassMaterial: MobileGlassContextActive(c)})
 		if !usedGlass {
 			if btn.Pressed() {
 				vis.Background(p.Pressed)
@@ -446,7 +446,7 @@ func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) 
 	pillR := pillH / 2
 	capsule := ui.Row(c.Key(opts.KeyPrefix+"-utilities-capsule")).
 		Height(pillH).Padding(0, 3).Gap(2).AlignItems(ui.Center).Shrink(0)
-	if !ApplyMobileControlGlass(c, capsule, p, pillR, true, false, PlatformDesktop, MobileGlassContextActive(c)) {
+	if !ApplyMobileControlGlass(c, capsule, p, MobileControlGlassOpts{Radius: pillR, Interactive: true, Pressed: false, IsDesktop: PlatformDesktop, GlassMaterial: MobileGlassContextActive(c)}) {
 		dark := opts.Theme != nil && opts.Theme.Dark
 		cardBg, cardBorder := PhoneCardSurface(dark, p)
 		capsule.Radius(pillR).Background(cardBg).Border(0.5, cardBorder)

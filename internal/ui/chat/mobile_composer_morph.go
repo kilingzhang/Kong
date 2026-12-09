@@ -165,7 +165,7 @@ func (a *Controller) applyMobileComposerCardChrome(
 ) float32 {
 	radius := 18 + 8*(1-morph)
 	card.Radius(radius)
-	if kit.ApplyMobileControlGlass(c, card, p, radius, false, false, a.Host.IsDesktopPlatform(), a.Host.Material() == 0) {
+	if kit.ApplyMobileControlGlass(c, card, p, kit.MobileControlGlassOpts{Radius: radius, Interactive: false, Pressed: false, IsDesktop: a.Host.IsDesktopPlatform(), GlassMaterial: a.Host.Material() == 0}) {
 		return radius
 	}
 	bg := surf.PopoverBg

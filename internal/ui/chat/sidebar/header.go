@@ -82,7 +82,7 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 	searchHovered := searchBox.Hovered()
 	if searchFocused {
 		if spec.phoneRoot {
-			if kit.ApplyMobileControlGlass(c, searchBox, p, spec.fieldRadius, false, false, s.h.IsDesktopPlatform(), s.h.Material() == 0) {
+			if kit.ApplyMobileControlGlass(c, searchBox, p, kit.MobileControlGlassOpts{Radius: spec.fieldRadius, Interactive: false, Pressed: false, IsDesktop: s.h.IsDesktopPlatform(), GlassMaterial: s.h.Material() == 0}) {
 				searchBox.Border(1, p.Accent.Alpha(0.65))
 			} else {
 				focusBg, _ := kit.PhoneCardSurface(t.Dark, p)
@@ -101,7 +101,7 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 			searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.55))
 		}
 	} else if spec.phoneRoot {
-		if !kit.ApplyMobileControlGlass(c, searchBox, p, spec.fieldRadius, false, false, s.h.IsDesktopPlatform(), s.h.Material() == 0) {
+		if !kit.ApplyMobileControlGlass(c, searchBox, p, kit.MobileControlGlassOpts{Radius: spec.fieldRadius, Interactive: false, Pressed: false, IsDesktop: s.h.IsDesktopPlatform(), GlassMaterial: s.h.Material() == 0}) {
 			cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
 			searchBox.Background(cardBg).Border(0.5, cardBorder)
 			kit.ApplyPhoneCardElevation(searchBox, t.Dark)

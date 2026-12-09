@@ -109,7 +109,7 @@ func (w *Controller) renderNewTaskSheetHeader(
 			Center().Shrink(0).Label(tx.UsageClose()).Tooltip(tx.UsageClose())
 		closeBtn.Children(func() {
 			vis := ui.Box(c).Fill().Radius(18).Center()
-			if !kit.ApplyMobileControlGlass(c, vis, p, 18, true, closeBtn.Pressed(), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+			if !kit.ApplyMobileControlGlass(c, vis, p, kit.MobileControlGlassOpts{Radius: 18, Interactive: true, Pressed: closeBtn.Pressed(), IsDesktop: w.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
 				bg := p.Text.Alpha(0.07)
 				if closeBtn.Pressed() {
 					bg = p.Pressed

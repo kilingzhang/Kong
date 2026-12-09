@@ -135,7 +135,25 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 	}
 	args := parseControlMCPJSONMap(item.Query)
 	out := parseControlMCPJSONMap(item.Output)
+	if label, ok := controlMCPSessionStepLabel(tx, name, args, out, running); ok {
+		return label, true
+	}
+	if label, ok := controlMCPScheduleStepLabel(tx, name, running); ok {
+		return label, true
+	}
+	if label, ok := controlMCPWorktreeServiceStepLabel(tx, name, args, running); ok {
+		return label, true
+	}
+	if label, ok := controlMCPDeviceStepLabel(tx, name, running); ok {
+		return label, true
+	}
+	if label, ok := controlMCPAgentStepLabel(tx, name, running); ok {
+		return label, true
+	}
+	return "", false
+}
 
+func controlMCPSessionStepLabel(tx locales.Messages, name string, args, out map[string]any, running bool) (string, bool) {
 	switch name {
 	case "session_list":
 		if running {
@@ -215,6 +233,12 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 			return tx.CtrlMcpSessionDeleteCountFmt(n), true
 		}
 		return tx.CtrlMcpSessionDeleteDone(), true
+	}
+	return "", false
+}
+
+func controlMCPScheduleStepLabel(tx locales.Messages, name string, running bool) (string, bool) {
+	switch name {
 	case "schedule_save":
 		if running {
 			return tx.SchedTaskMcpScheduleRunning(), true
@@ -235,6 +259,12 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 			return tx.SchedTaskMcpRunRunning(), true
 		}
 		return tx.SchedTaskMcpRunDone(), true
+	}
+	return "", false
+}
+
+func controlMCPWorktreeServiceStepLabel(tx locales.Messages, name string, args map[string]any, running bool) (string, bool) {
+	switch name {
 	case "worktree_status":
 		if running {
 			return tx.CtrlMcpWorktreeStatusRunning(), true
@@ -271,6 +301,12 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 			return tx.CtrlMcpServiceLogsRunning(), true
 		}
 		return tx.CtrlMcpServiceLogsDone(), true
+	}
+	return "", false
+}
+
+func controlMCPDeviceStepLabel(tx locales.Messages, name string, running bool) (string, bool) {
+	switch name {
 	case "device_list":
 		if running {
 			return tx.CtrlMcpDeviceListRunning(), true
@@ -291,6 +327,12 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 			return tx.CtrlMcpDeviceCloseRunning(), true
 		}
 		return tx.CtrlMcpDeviceCloseDone(), true
+	}
+	return "", false
+}
+
+func controlMCPAgentStepLabel(tx locales.Messages, name string, running bool) (string, bool) {
+	switch name {
 	case "swarm_manage":
 		if running {
 			return tx.CtrlMcpSwarmManageRunning(), true
