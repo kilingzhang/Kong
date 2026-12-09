@@ -504,11 +504,35 @@ func (d *Driver) recycleProcess(onlyIfInside string, force bool) (recycled bool,
 		d.mu.Unlock()
 		return false, false
 	}
+	d.mu.Unlock()
+
+	switch d.codexServiceState() {
+	case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+		d.mu.Lock()
+		if !d.closed && d.procState.proc == proc {
+			d.procState.needsRecycle = true
+		}
+		d.mu.Unlock()
+		d.setCodexServicePinned(true)
+		if d.svc != nil {
+			d.svc.DiagEvent("codex", "process.recycle_deferred_service", map[string]any{
+				"force": force,
+			})
+		}
+		return false, true
+	}
+
+	d.mu.Lock()
+	if d.procState.proc != proc || d.closed {
+		d.mu.Unlock()
+		return false, false
+	}
 	rootPID, cliMarker, _, unsubs, closedWaiters := d.resetProcStateLocked(proc)
 	killFn := d.killFn
 	psFn := d.psFn
 	d.procState.binPath = ""
 	d.mu.Unlock()
+	d.setCodexServicePinned(false)
 
 	for _, ch := range closedWaiters {
 		close(ch)
@@ -659,9 +683,11 @@ func withAppServerDeadline[T any](d *Driver, ctx context.Context, proc *appserve
 	if d != nil {
 		timeout = d.effectiveRPCTimeout()
 	}
+	callerBoundDeadline := false
 	if dl, ok := ctx.Deadline(); ok {
 		if rem := time.Until(dl); rem < timeout {
 			timeout = rem
+			callerBoundDeadline = true
 		}
 	}
 	if timeout <= 0 {
@@ -682,14 +708,14 @@ func withAppServerDeadline[T any](d *Driver, ctx context.Context, proc *appserve
 
 	select {
 	case r := <-done:
-		if r.err != nil && ctx.Err() == nil && errors.Is(r.err, context.DeadlineExceeded) && errors.Is(rpcCtx.Err(), context.DeadlineExceeded) {
+		if r.err != nil && !callerBoundDeadline && ctx.Err() == nil && errors.Is(r.err, context.DeadlineExceeded) && errors.Is(rpcCtx.Err(), context.DeadlineExceeded) {
 			if d != nil {
 				d.retireWedgedProcess(proc, opName)
 			}
 		}
 		return r.val, r.err
 	case <-rpcCtx.Done():
-		if ctx.Err() == nil && errors.Is(rpcCtx.Err(), context.DeadlineExceeded) {
+		if !callerBoundDeadline && ctx.Err() == nil && errors.Is(rpcCtx.Err(), context.DeadlineExceeded) {
 			if d != nil {
 				d.retireWedgedProcess(proc, opName)
 			}
@@ -701,6 +727,24 @@ func withAppServerDeadline[T any](d *Driver, ctx context.Context, proc *appserve
 
 func (d *Driver) retireWedgedProcess(proc *appserver.Process, opName string) {
 	if d == nil || proc == nil {
+		return
+	}
+	// A wedged app-server may still be keeping a user-started dev server or MCP
+	// listener alive. Never tear the tree down until a completed probe proves
+	// that no listener remains; an unavailable probe is not proof.
+	switch d.codexServiceState() {
+	case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+		d.mu.Lock()
+		if !d.closed && d.procState.proc == proc {
+			d.procState.needsRecycle = true
+		}
+		d.mu.Unlock()
+		d.setCodexServicePinned(true)
+		if d.svc != nil {
+			d.svc.DiagEvent("codex", "process.retire_deferred_service", map[string]any{
+				"operation": opName,
+			})
+		}
 		return
 	}
 	d.mu.Lock()

@@ -20,48 +20,48 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 	} else {
 		// 0b. View Mode Segmented Control (Desktop | Apps — PC/iPad default Desktop, Phone default Apps).
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, tx.RemoteDesktopViewMode()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
-		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
-			isApp := r.remoteDesktopIsAppMode(st)
-			r.rdMobileSegment(c, "rd-viewmode-desktop", ch, tx.RemoteDesktopViewModeDesktop(), !isApp, func() {
-				r.remoteDesktopSetViewMode(rdViewModeDesktop)
-				st.menusA.mobileSheetOpen = false
-				r.host.InvalidateAllWindows()
-			})
-			r.rdMobileSegment(c, "rd-viewmode-app", ch, tx.RemoteDesktopViewModeApp(), isApp, func() {
-				r.remoteDesktopSetViewMode(rdViewModeApp)
-				st.menusA.mobileSheetOpen = false
-				r.host.InvalidateAllWindows()
-			})
-		})
-	})
-
-	// 0b. Snug Default App Text Size (ZoomBook default steps, clears per-app overrides)
-	// & quick Restore All Windows when in App Mode.
-	if r.remoteDesktopIsAppMode(st) {
-		curDefZoom := rdEffectiveDefaultZoom(st)
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.RemoteDesktopAppDefaultTextSize()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Text(c, tx.RemoteDesktopViewMode()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
 			ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
-				for _, step := range []int{0, 1, 2, 3, 4} {
-					s := step
-					lbl := "0"
-					if s > 0 {
-						lbl = fmt.Sprintf("+%d", s)
-					}
-					r.rdMobileSegment(c, fmt.Sprintf("rd-def-zoom-%d", s), ch, lbl, curDefZoom == s, func() {
-						r.remoteDesktopSetDefaultZoom(s)
-					})
-				}
+				isApp := r.remoteDesktopIsAppMode(st)
+				r.rdMobileSegment(c, "rd-viewmode-desktop", ch, tx.RemoteDesktopViewModeDesktop(), !isApp, func() {
+					r.remoteDesktopSetViewMode(rdViewModeDesktop)
+					st.menusA.mobileSheetOpen = false
+					r.host.InvalidateAllWindows()
+				})
+				r.rdMobileSegment(c, "rd-viewmode-app", ch, tx.RemoteDesktopViewModeApp(), isApp, func() {
+					r.remoteDesktopSetViewMode(rdViewModeApp)
+					st.menusA.mobileSheetOpen = false
+					r.host.InvalidateAllWindows()
+				})
 			})
 		})
-		if st.appLib.appModeUsed {
-			r.rdMobileActionTile(c, "rd-m-app-restore-all", ch, kit.RefreshIcon, tx.RemoteDesktopAppRestoreWindows(), false, func() {
-				st.menusA.mobileSheetOpen = false
-				r.remoteDesktopRestoreAppWindows(true)
+
+		// 0b. Snug Default App Text Size (ZoomBook default steps, clears per-app overrides)
+		// & quick Restore All Windows when in App Mode.
+		if r.remoteDesktopIsAppMode(st) {
+			curDefZoom := rdEffectiveDefaultZoom(st)
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, tx.RemoteDesktopAppDefaultTextSize()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+				ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
+					for _, step := range []int{0, 1, 2, 3, 4} {
+						s := step
+						lbl := "0"
+						if s > 0 {
+							lbl = fmt.Sprintf("+%d", s)
+						}
+						r.rdMobileSegment(c, fmt.Sprintf("rd-def-zoom-%d", s), ch, lbl, curDefZoom == s, func() {
+							r.remoteDesktopSetDefaultZoom(s)
+						})
+					}
+				})
 			})
+			if st.appLib.appModeUsed {
+				r.rdMobileActionTile(c, "rd-m-app-restore-all", ch, kit.RefreshIcon, tx.RemoteDesktopAppRestoreWindows(), false, func() {
+					st.menusA.mobileSheetOpen = false
+					r.remoteDesktopRestoreAppWindows(true)
+				})
+			}
 		}
-	}
 	}
 
 	// 1. Interaction Mode Segmented Control (Trackpad | Direct | View-only).
@@ -101,42 +101,42 @@ func (r *Controller) renderRDMobileModeAndQualitySections(c *ui.Context, ch rdCh
 	// 2. Quality Segmented Control (Kong Server only).
 	if !st.isAppleShare() {
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, tx.RemoteDesktopQualityLabel()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
-		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
-			r.rdMobileSegment(c, "rd-mq-high", ch, tx.RemoteDesktopQualityHigh(), st.quality == rdQualityHigh || st.quality == "", func() {
-				st.menusA.mobileSheetOpen = false
-				r.remoteDesktopSetQuality(rdQualityHigh)
-			})
-			r.rdMobileSegment(c, "rd-mq-bal", ch, tx.RemoteDesktopQualityBalanced(), st.quality == rdQualityBalanced, func() {
-				st.menusA.mobileSheetOpen = false
-				r.remoteDesktopSetQuality(rdQualityBalanced)
-			})
-			r.rdMobileSegment(c, "rd-mq-low", ch, tx.RemoteDesktopQualityLow(), st.quality == rdQualityLow, func() {
-				st.menusA.mobileSheetOpen = false
-				r.remoteDesktopSetQuality(rdQualityLow)
+			ui.Text(c, tx.RemoteDesktopQualityLabel()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
+				r.rdMobileSegment(c, "rd-mq-high", ch, tx.RemoteDesktopQualityHigh(), st.quality == rdQualityHigh || st.quality == "", func() {
+					st.menusA.mobileSheetOpen = false
+					r.remoteDesktopSetQuality(rdQualityHigh)
+				})
+				r.rdMobileSegment(c, "rd-mq-bal", ch, tx.RemoteDesktopQualityBalanced(), st.quality == rdQualityBalanced, func() {
+					st.menusA.mobileSheetOpen = false
+					r.remoteDesktopSetQuality(rdQualityBalanced)
+				})
+				r.rdMobileSegment(c, "rd-mq-low", ch, tx.RemoteDesktopQualityLow(), st.quality == rdQualityLow, func() {
+					st.menusA.mobileSheetOpen = false
+					r.remoteDesktopSetQuality(rdQualityLow)
+				})
 			})
 		})
-	})
 
-	// 2a. Frame Rate Cap Segmented Control (60 / 120 / 144 fps).
-	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
-		curFPS := remoteDesktopEffectiveMaxFPS(st.decoder.targetFPS)
-		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
-			r.rdMobileSegment(c, "rd-mfps-60", ch, "60 fps", curFPS == rdFPS60, func() {
-				st.menusA.mobileSheetOpen = false
-				r.remoteDesktopSetFPS(rdFPS60)
-			})
-			r.rdMobileSegment(c, "rd-mfps-120", ch, "120 fps", curFPS == rdFPS120, func() {
-				st.menusA.mobileSheetOpen = false
-				r.remoteDesktopSetFPS(rdFPS120)
-			})
-			r.rdMobileSegment(c, "rd-mfps-144", ch, "144 fps", curFPS == rdFPS144, func() {
-				st.menusA.mobileSheetOpen = false
-				r.remoteDesktopSetFPS(rdFPS144)
+		// 2a. Frame Rate Cap Segmented Control (60 / 120 / 144 fps).
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
+			ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+			curFPS := remoteDesktopEffectiveMaxFPS(st.decoder.targetFPS)
+			ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
+				r.rdMobileSegment(c, "rd-mfps-60", ch, "60 fps", curFPS == rdFPS60, func() {
+					st.menusA.mobileSheetOpen = false
+					r.remoteDesktopSetFPS(rdFPS60)
+				})
+				r.rdMobileSegment(c, "rd-mfps-120", ch, "120 fps", curFPS == rdFPS120, func() {
+					st.menusA.mobileSheetOpen = false
+					r.remoteDesktopSetFPS(rdFPS120)
+				})
+				r.rdMobileSegment(c, "rd-mfps-144", ch, "144 fps", curFPS == rdFPS144, func() {
+					st.menusA.mobileSheetOpen = false
+					r.remoteDesktopSetFPS(rdFPS144)
+				})
 			})
 		})
-	})
 	}
 
 	// 2b. Pointer Size Segmented Control (1x / 1.5x / 2x) for small mobile screens.
@@ -323,8 +323,8 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 							r.remoteDesktopOpenUnlockModal("configure")
 						})
 					} else {
-						editBtn := ui.ButtonBase(c.Key("rd-m-autounlock-edit")).Height(30).Padding(0, 10).Radius(8).Center().Shrink(0).
-							Background(ch.pillHover).Border(0.5, ch.pillBorder).Label(rhText("UnlockPasswordEdit")).Disabled(st.unlockUI.unlockBusy)
+						editBtn := ui.ButtonBase(c.Key("rd-m-autounlock-edit")).Height(32).Padding(0, 11).Radius(9).Center().Shrink(0).
+							Background(ch.pillHover).Label(rhText("UnlockPasswordEdit")).Disabled(st.unlockUI.unlockBusy)
 						editBtn.Children(func() {
 							ui.Text(c, rhText("UnlockPasswordEdit")).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 						})
@@ -333,8 +333,8 @@ func (r *Controller) renderRDMobileHostSecuritySection(c *ui.Context, ch rdChrom
 							st.menusA.mobileSheetOpen = false
 							r.remoteDesktopOpenUnlockModal("configure")
 						})
-						offBtn := ui.ButtonBase(c.Key("rd-m-autounlock-off")).Height(30).Padding(0, 10).Radius(8).Center().Shrink(0).
-							Background(ch.pillHover).Border(0.5, ch.pillBorder).Label(rhText("AutoUnlockDisable")).Disabled(st.unlockUI.unlockBusy)
+						offBtn := ui.ButtonBase(c.Key("rd-m-autounlock-off")).Height(32).Padding(0, 11).Radius(9).Center().Shrink(0).
+							Background(ch.pillHover).Label(rhText("AutoUnlockDisable")).Disabled(st.unlockUI.unlockBusy)
 						offBtn.Children(func() {
 							ui.Text(c, rhText("AutoUnlockDisable")).FontSize(12).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
 						})
@@ -577,7 +577,7 @@ func (r *Controller) rdMobileSegment(c *ui.Context, key string, ch rdChromePalet
 
 func (r *Controller) rdMobileActionTile(c *ui.Context, key string, ch rdChromePalette, icon kit.IconRef, label string, disabled bool, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).Grow(1).Height(44).Padding(0, 14).Radius(12).
-		Background(ch.pillBg).Border(0.5, ch.pillBorder).AlignItems(ui.Center).Justify(ui.Start).
+		Background(ch.pillBg).AlignItems(ui.Center).Justify(ui.Start).
 		Label(label).Disabled(disabled)
 	fg := ch.fgPrimary
 	if disabled {

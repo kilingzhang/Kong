@@ -87,21 +87,25 @@ type Driver struct {
 	procFn        func(ctx context.Context) (*appserver.Process, int, error)
 	psFn          func(ctx context.Context) ([]ProcessEntry, error)
 	killFn        func(pid int, sig syscall.Signal) error
+	serviceProbe  func(rootPID int) agentsvc.ServiceProbeState
 
-	mu                  sync.RWMutex
-	closed              bool
-	rpcTimeout          time.Duration
-	procState           driverProcState
-	catalog             driverCatalogState
-	authState           agentproto.CodexAuthState
-	credentialCleanupAt time.Time
-	attachedClients     map[*protocol.Client]*attachedClientState
-	sessionsByThread    map[string]*Session
-	sessionsByID        map[string]*Session
-	parentByChildThread map[string]string
-	turnDiffs           turnDiffTracker
-	turnTrack           codexTurnTracker
-	dynamicTools        map[string]DynamicToolHandler
+	mu                        sync.RWMutex
+	closed                    bool
+	rpcTimeout                time.Duration
+	servicePinned             bool
+	servicePinRecheck         *time.Timer
+	servicePinRecheckInterval time.Duration
+	procState                 driverProcState
+	catalog                   driverCatalogState
+	authState                 agentproto.CodexAuthState
+	credentialCleanupAt       time.Time
+	attachedClients           map[*protocol.Client]*attachedClientState
+	sessionsByThread          map[string]*Session
+	sessionsByID              map[string]*Session
+	parentByChildThread       map[string]string
+	turnDiffs                 turnDiffTracker
+	turnTrack                 codexTurnTracker
+	dynamicTools              map[string]DynamicToolHandler
 }
 
 // NewDriver constructs a Codex ProviderDriver backed by opts.Service or opts.ProcessProvider.
@@ -385,6 +389,8 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 
 // Close marks the driver closed, detaches listeners, and closes the shared process.
 func (d *Driver) Close() error {
+	d.setCodexServicePinned(false)
+	d.stopCodexServicePinRecheck()
 	d.mu.Lock()
 	d.closed = true
 	attached := d.attachedClients

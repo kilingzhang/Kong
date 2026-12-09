@@ -66,7 +66,7 @@ type Options struct {
 }
 
 // Driver implements agentsvc.ProviderDriver for Claude Code using persistent bidirectional
-// `stream-json` child processes, 2m idle exit guarded by DelegatedTaskWillWake + native background
+// `stream-json` child processes, 30m idle exit guarded by DelegatedTaskWillWake + native background
 // tasks, transparent `--resume`, `mcp_set_servers` control frames, `can_use_tool` in all modes, and clean env isolation.
 type Driver struct {
 	svc                     *agentsvc.Service
@@ -87,6 +87,7 @@ type Driver struct {
 	instanceEnv             map[string]map[string]string
 	baseEnv                 []string
 	idleTimeout             time.Duration
+	serviceProbe            func(rootPID int) agentsvc.ServiceProbeState
 	bootTimeout             time.Duration
 	mcpRegTimeout           time.Duration
 	mcpTimeoutMs            int
@@ -663,11 +664,15 @@ func (d *Driver) RestartRuntime(force bool) (restarted bool, deferred bool) {
 		}
 	}
 	for _, s := range sessions {
-		if s.restartProcessNow(force) {
+		restartedSession, deferredSession := s.restartProcessNow(force)
+		if restartedSession {
 			restarted = true
 		}
+		if deferredSession {
+			deferred = true
+		}
 	}
-	return restarted, false
+	return restarted, deferred
 }
 
 func (d *Driver) runtimePluginDirs(cwd string) []string {

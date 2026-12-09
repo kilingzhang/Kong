@@ -75,17 +75,20 @@ func (a *Controller) RenderAgentStopTaskButton(c *ui.Context, opts AgentStopTask
 	}
 	if a.agentStopTaskConfirming(c, confirmKey) {
 		ui.Row(c.Key(keyPrefix+"-confirm-wrap")).Shrink(0).Gap(4).Margin(0, 0, 0, marginLeft).AlignItems(ui.Center).Children(func() {
-			confirmBtn := ui.ButtonBase(c.Key(keyPrefix+"-confirm")).Height(btnH).Padding(0, padX).Radius(btnR).
-				Center().Shrink(0).Background(p.Danger.Alpha(0.20)).Border(0.75, p.Danger.Alpha(0.55)).
-				Label(tx.AgentStopTaskConfirmAction()).Tooltip(hint)
-			if confirmBtn.Pressed() {
-				confirmBtn.Background(p.Danger.Alpha(0.36))
-			} else if kit.TouchHover(c, confirmBtn) {
-				confirmBtn.Background(p.Danger.Alpha(0.28))
-			}
-			kit.ApplyTouchPressScale(c, confirmBtn, 0.94, disableMotion)
+			confirmBtn := ui.ButtonBase(c.Key(keyPrefix + "-confirm")).Height(btnH).Radius(btnR).
+				Center().Shrink(0).Label(tx.AgentStopTaskConfirmAction()).Tooltip(hint)
 			confirmBtn.Children(func() {
-				ui.Text(c, tx.AgentStopTaskConfirmAction()).FontSize(fontSize).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
+				vis := ui.Box(c).FillHeight().Padding(0, padX).Radius(btnR).Center().
+					Background(p.Danger.Alpha(0.20)).Border(0.75, p.Danger.Alpha(0.55))
+				if confirmBtn.Pressed() {
+					vis.Background(p.Danger.Alpha(0.36))
+				} else if kit.TouchHover(c, confirmBtn) {
+					vis.Background(p.Danger.Alpha(0.28))
+				}
+				kit.ApplyTouchPressScaleTarget(c, confirmBtn, vis, 0.92, disableMotion)
+				vis.Children(func() {
+					ui.Text(c, tx.AgentStopTaskConfirmAction()).FontSize(fontSize).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
+				})
 			})
 			confirmBtn.OnClick(func() {
 				a.Host.TouchHapticSelection(c)
@@ -97,16 +100,19 @@ func (a *Controller) RenderAgentStopTaskButton(c *ui.Context, opts AgentStopTask
 				c.Services().Invalidate()
 			})
 
-			cancelBtn := ui.ButtonBase(c.Key(keyPrefix+"-cancel")).Height(btnH).Padding(0, padX).Radius(btnR).
-				Center().Shrink(0).Background(p.Hover).Label(tx.ServerCancel())
-			if cancelBtn.Pressed() {
-				cancelBtn.Background(p.Selected)
-			} else if kit.TouchHover(c, cancelBtn) {
-				cancelBtn.Background(p.Pressed)
-			}
-			kit.ApplyTouchPressScale(c, cancelBtn, 0.94, disableMotion)
+			cancelBtn := ui.ButtonBase(c.Key(keyPrefix + "-cancel")).Height(btnH).Radius(btnR).
+				Center().Shrink(0).Label(tx.ServerCancel())
 			cancelBtn.Children(func() {
-				ui.Text(c, tx.ServerCancel()).FontSize(fontSize).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				vis := ui.Box(c).FillHeight().Padding(0, padX).Radius(btnR).Center().Background(p.Hover)
+				if cancelBtn.Pressed() {
+					vis.Background(p.Selected)
+				} else if kit.TouchHover(c, cancelBtn) {
+					vis.Background(p.Pressed)
+				}
+				kit.ApplyTouchPressScaleTarget(c, cancelBtn, vis, 0.92, disableMotion)
+				vis.Children(func() {
+					ui.Text(c, tx.ServerCancel()).FontSize(fontSize).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				})
 			})
 			cancelBtn.OnClick(func() {
 				a.Host.TouchHapticSelection(c)
@@ -118,16 +124,19 @@ func (a *Controller) RenderAgentStopTaskButton(c *ui.Context, opts AgentStopTask
 		return
 	}
 
-	stopBtn := ui.ButtonBase(c.Key(keyPrefix)).Height(btnH).Padding(0, padX).Margin(0, 0, 0, marginLeft).Radius(btnR).
-		Center().Shrink(0).Background(p.DangerContainer).Label(tx.AgentStopTaskAction()).Tooltip(hint)
-	if stopBtn.Pressed() {
-		stopBtn.Background(p.Danger.Alpha(0.28))
-	} else if kit.TouchHover(c, stopBtn) {
-		stopBtn.Background(p.Danger.Alpha(0.20))
-	}
-	kit.ApplyTouchPressScale(c, stopBtn, 0.94, disableMotion)
+	stopBtn := ui.ButtonBase(c.Key(keyPrefix)).Height(btnH).Margin(0, 0, 0, marginLeft).Radius(btnR).
+		Center().Shrink(0).Label(tx.AgentStopTaskAction()).Tooltip(hint)
 	stopBtn.Children(func() {
-		ui.Text(c, tx.AgentStopTaskAction()).FontSize(fontSize).FontWeight(500).TextColor(p.DangerOnContainer).SingleLine()
+		vis := ui.Box(c).FillHeight().Padding(0, padX).Radius(btnR).Center().Background(p.DangerContainer)
+		if stopBtn.Pressed() {
+			vis.Background(p.Danger.Alpha(0.28))
+		} else if kit.TouchHover(c, stopBtn) {
+			vis.Background(p.Danger.Alpha(0.20))
+		}
+		kit.ApplyTouchPressScaleTarget(c, stopBtn, vis, 0.92, disableMotion)
+		vis.Children(func() {
+			ui.Text(c, tx.AgentStopTaskAction()).FontSize(fontSize).FontWeight(500).TextColor(p.DangerOnContainer).SingleLine()
+		})
 	})
 	stopBtn.OnClick(func() {
 		a.Host.TouchHapticSelection(c)
@@ -717,7 +726,6 @@ func (a *Controller) renderAgentBannerMessage(c *ui.Context, args agentStatusBan
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	btn := ui.ButtonBase(c.Key(args.Key + "-jump")).Grow(1).MinWidth(0).MinHeight(pillH).
 		Justify(ui.Start).AlignItems(ui.Center).KeepFocus().Label(args.Text).Tooltip(args.JumpLabel)
-	kit.ApplyTouchPressScale(c, btn, 0.985, disableMotion)
 	btn.Children(func() {
 		pill := ui.Row(c.Key(args.Key+"-jump-pill")).MaxWidthPercent(100).MinWidth(0).MinHeight(pillH).
 			Padding(0, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center)
@@ -726,6 +734,7 @@ func (a *Controller) renderAgentBannerMessage(c *ui.Context, args agentStatusBan
 		} else if btn.Hovered() {
 			pill.Background(p.Hover)
 		}
+		kit.ApplyTouchPressScaleTarget(c, btn, pill, 0.97, disableMotion)
 		pill.Children(func() {
 			text().Shrink(1)
 			kit.RenderAgentTraceChevron(c, 0, tones.Secondary)

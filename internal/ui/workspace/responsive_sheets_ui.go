@@ -239,12 +239,12 @@ func (w *Controller) renderPhoneRootThreadHost(c *ui.Context, tr phoneRootThread
 	}
 	if popFrac > 0.005 {
 		w.renderPhoneSessionListPage(c, tr.t, tr.p, tr.m, tr.h).ZIndex(0).
-			Cache().Translate(-tr.windowW*0.22*(1-popFrac), 0).IgnoreInput(true)
+			Cache().Translate(-tr.windowW*0.30*(1-popFrac), 0).IgnoreInput(true)
 		ui.Box(c.Key("phone-root-scrim")).Absolute().
 			Top(-tr.bleedTop).Right(-tr.bleedRight).Bottom(-tr.bleedBottom).Left(-tr.bleedLeft).ZIndex(1).
-			Background(ui.RGBA(0, 0, 0, 0.16*(1-popFrac))).IgnoreInput(true)
+			Background(ui.RGBA(0, 0, 0, 0.18*(1-popFrac))).IgnoreInput(true)
 		threadHost.BorderWidth(0, 0, 0, 0.5).BorderColor(tr.p.Border.Alpha(0.75)).
-			Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*(1-popFrac)))
+			Shadow(-12, 0, 28, 0, ui.RGBA(0, 0, 0, 0.26*(1-popFrac)))
 	}
 	threadHost.Children(func() {
 		pageBody := ui.Column(c.Key("phone-thread-page-body")).Grow(1).MinHeight(0).FillWidth().
@@ -275,19 +275,19 @@ type phoneRootTransitionArgs struct {
 func (w *Controller) renderPhoneRootTransition(c *ui.Context, tr phoneRootTransitionArgs) {
 	edgeSep := tr.p.Border.Alpha(0.75)
 	underlay := w.renderPhoneSessionListPage(c, tr.t, tr.p, tr.m, tr.h).ZIndex(0).
-		Cache().Translate(-tr.windowW*0.22*tr.rootPos, 0)
+		Cache().Translate(-tr.windowW*0.30*tr.rootPos, 0)
 	if tr.pushing {
 		underlay.IgnoreInput(true)
 	}
 	ui.Box(c.Key("phone-root-scrim")).Absolute().
 		Top(-tr.bleedTop).Right(-tr.bleedRight).Bottom(-tr.bleedBottom).Left(-tr.bleedLeft).ZIndex(1).
-		Background(ui.RGBA(0, 0, 0, 0.16*tr.rootPos)).IgnoreInput(true)
+		Background(ui.RGBA(0, 0, 0, 0.18*tr.rootPos)).IgnoreInput(true)
 	threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().
 		Top(-tr.bleedTop).Right(-tr.bleedRight).Bottom(-tr.bleedBottom).Left(-tr.bleedLeft).ZIndex(2).
 		Background(tr.threadBg).Clip().
 		BorderWidth(0, 0, 0, 0.5).BorderColor(edgeSep).
 		Translate(tr.windowW*(1-tr.rootPos), 0).
-		Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, 0.24*tr.rootPos))
+		Shadow(-12, 0, 28, 0, ui.RGBA(0, 0, 0, 0.26*tr.rootPos))
 	if !tr.pushing {
 		threadHost.IgnoreInput(true)
 	}
@@ -379,7 +379,10 @@ func (w *Controller) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.E
 		if imeOpen {
 			maxH = max(float32(180), winH-topPad-backdropBottom-8)
 		}
-		panel.FillWidth().MaxWidth(max(float32(240), vp.UsableW)).MaxHeight(maxH).Radius(18, 18, 0, 0)
+		// Keep modal focus anchored on the sheet container instead of the first
+		// text input so dismissing the iOS keyboard (SurfaceTextInputEnded)
+		// cannot bounce focus straight back into a TextInput on the next frame.
+		panel.FillWidth().MaxWidth(max(float32(240), vp.UsableW)).MaxHeight(maxH).Radius(18, 18, 0, 0).TabStop(false).FocusRing(false)
 		extraBottom := float32(0)
 		if !imeOpen {
 			extraBottom = bottom
@@ -399,6 +402,12 @@ func (w *Controller) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.E
 		targetW = min(maxDesktopW, availW)
 	}
 	panel.Width(targetW).MaxHeight(availH)
+	if w.UseTouchUI(c) {
+		// Keep modal focus anchored on the dialog panel on touch devices (such as
+		// iPad wide viewports) so dismissing the software keyboard cannot bounce
+		// focus straight back into the first TextInput on the next frame.
+		panel.TabStop(false).FocusRing(false)
+	}
 	kit.ApplyAdaptiveDialogMotion(c, backdrop, panel, false, false)
 	return false, max(float32(160), availH-136)
 }
@@ -548,4 +557,3 @@ func (w *Controller) RenderCompactSidebar(c *ui.Context, t *ui.Theme, p kit.Pale
 		})
 	})
 }
-

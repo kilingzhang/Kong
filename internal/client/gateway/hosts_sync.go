@@ -226,12 +226,18 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 			}
 		}
 	}
+	var pruned []string
 	for id, st := range g.rt.Nodes {
 		if st == nil || (!st.InMesh && !hostKeep[id] && !st.Connected) {
 			delete(g.rt.Nodes, id)
+			pruned = append(pruned, id)
 		}
 	}
+	g.rt.MeshSnapshotApplied = true
 	g.rt.Mu.Unlock()
+	if len(pruned) > 0 {
+		g.DeleteClientCacheNodes(pruned...)
+	}
 	g.BumpStateRev()
 	g.finalizeMeshNodesSnapshot(nodes, deltaMismatchPeers, wentOffline, cameOnline, deferAttach)
 }

@@ -8,6 +8,10 @@ import (
 	"strings"
 )
 
+type rpTabMatchKey struct {
+	blockID string
+}
+
 type rightPanelRenderFlags struct {
 	fadeContent          bool
 	reserveTitleBarRight bool
@@ -243,145 +247,149 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 			kit.ApplyHorizontalScrollFadeMask(tabsScroll, &rp.TabScroll)
 			bindRightPanelTabScrollInput(c, tabsScroll, rp)
 			tabsScroll.Children(func() {
-			canReorder := len(rp.Surfaces) > 1 && !touch
-			narrowTouchTabs := touch && ((contentPaneW > 0 && contentPaneW < 450) || w.host.Viewport().IsCompact())
-			var dragMoveID, dragTargetID string
-			var dragMoveBefore bool
-			for i, s := range rp.Surfaces {
-				surfItem := s
-				idx := i
-				isActive := surfItem.ID == rp.ActiveSurfaceID
-				showTabClose := !narrowTouchTabs || isActive || len(rp.Surfaces) <= 1
-				tabTitle := w.resolveRightPanelTabTitle(rc, surfItem)
-				padRight := float32(6)
-				if !showTabClose {
-					padRight = 10
-				}
-				tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(tabH).Padding(0, padRight, 0, 10).Radius(8).Gap(5).
-					AlignItems(ui.Center).Shrink(0)
-				if rp.RevealSurfaceID == surfItem.ID {
-					tabRow.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
-					rp.RevealSurfaceID = ""
-				}
-				if isActive {
-					tabRow.Background(surf.RowSelected)
-				} else if tabRow.Hovered() {
-					tabRow.Background(p.Hover)
-				}
-				tabRow.HandleInput(func(ev ui.InputEvent) bool {
-					if ev.Button != 2 {
+				canReorder := len(rp.Surfaces) > 1 && !touch
+				narrowTouchTabs := touch && ((contentPaneW > 0 && contentPaneW < 450) || w.host.Viewport().IsCompact())
+				var dragMoveID, dragTargetID string
+				var dragMoveBefore bool
+				for i, s := range rp.Surfaces {
+					surfItem := s
+					idx := i
+					isActive := surfItem.ID == rp.ActiveSurfaceID
+					showTabClose := !narrowTouchTabs || isActive || len(rp.Surfaces) <= 1
+					tabTitle := w.resolveRightPanelTabTitle(rc, surfItem)
+					padRight := float32(6)
+					if !showTabClose {
+						padRight = 10
+					}
+					tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(tabH).Padding(0, padRight, 0, 10).Radius(8).Gap(5).
+						AlignItems(ui.Center).Shrink(0)
+					if rp.RevealSurfaceID == surfItem.ID {
+						tabRow.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
+						rp.RevealSurfaceID = ""
+					}
+					if !isActive && tabRow.Hovered() {
+						tabRow.Background(p.Hover)
+					}
+					kit.ApplyHoverColorTransition(c, tabRow)
+					tabRow.HandleInput(func(ev ui.InputEvent) bool {
+						if ev.Button != 2 {
+							return false
+						}
+						switch ev.Kind {
+						case ui.InputPointerDown:
+							return true
+						case ui.InputPointerUp:
+							if !ev.Canceled {
+								w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
+							}
+							return true
+						}
 						return false
-					}
-					switch ev.Kind {
-					case ui.InputPointerDown:
-						return true
-					case ui.InputPointerUp:
-						if !ev.Canceled {
-							w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
-						}
-						return true
-					}
-					return false
-				})
-				if canReorder {
-					drag, dropped := ui.Drop[rightPanelTabDrag](tabRow)
-					if !dropped {
-						drag, _ = ui.DragOver[rightPanelTabDrag](tabRow)
-					}
-					if drag.rpID == blk.ID && drag.surfID != "" && drag.surfID != surfItem.ID {
-						from := slices.IndexFunc(rp.Surfaces, func(x *RightPanelSurface) bool { return x.ID == drag.surfID })
-						if from >= 0 {
-							before := from > idx
-							if dropped {
-								dragMoveID, dragTargetID, dragMoveBefore = drag.surfID, surfItem.ID, before
-							} else {
-								tabRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-									x := r.X
-									if !before {
-										x += r.W - 2
-									}
-									pt.Fill(ui.Rect{X: x, Y: r.Y + 4, W: 2, H: max(0, r.H-8)}, p.Accent, 1)
-								})
-							}
-						}
-					}
-				}
-				tabIcon := RightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
-				tabFg := tones.Secondary
-				if isActive {
-					tabFg = p.Text
-				}
-				disableTabMotion := kit.MotionDisabled(w.host.Motion(), c)
-				tabRow.Children(func() {
-					selBtn := ui.ButtonBase(c.Key("rp-tab-sel-" + surfItem.ID)).Height(tabSelH).Gap(5).
-						AlignItems(ui.Center).Label(tabTitle).AccessSelected(isActive)
+					})
 					if canReorder {
-						selBtn.Drag(rightPanelTabDrag{rpID: blk.ID, surfID: surfItem.ID})
-						if selBtn.Dragging() {
-							tabRow.Opacity(0.42)
+						drag, dropped := ui.Drop[rightPanelTabDrag](tabRow)
+						if !dropped {
+							drag, _ = ui.DragOver[rightPanelTabDrag](tabRow)
 						}
-					}
-					if selBtn.Pressed() && !isActive {
-						tabRow.Background(p.Pressed)
-					}
-					kit.ApplyTouchPressScale(c, tabRow, 0.96, disableTabMotion)
-					selBtn.Children(func() {
-						tabIcon.StandardView(c, tabFg).Shrink(0)
-						tabMaxW := float32(140)
-						if narrowTouchTabs {
-							if isActive {
-								tabMaxW = 156
-							} else {
-								tabMaxW = 104
+						if drag.rpID == blk.ID && drag.surfID != "" && drag.surfID != surfItem.ID {
+							from := slices.IndexFunc(rp.Surfaces, func(x *RightPanelSurface) bool { return x.ID == drag.surfID })
+							if from >= 0 {
+								before := from > idx
+								if dropped {
+									dragMoveID, dragTargetID, dragMoveBefore = drag.surfID, surfItem.ID, before
+								} else {
+									tabRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+										x := r.X
+										if !before {
+											x += r.W - 2
+										}
+										pt.Fill(ui.Rect{X: x, Y: r.Y + 4, W: 2, H: max(0, r.H-8)}, p.Accent, 1)
+									})
+								}
 							}
 						}
-						ui.Text(c, tabTitle).FontSize(12.5).FontWeight(func() int {
-							if isActive {
-								return 600
+					}
+					tabIcon := RightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
+					tabFg := tones.Secondary
+					if isActive {
+						tabFg = p.Text
+					}
+					disableTabMotion := kit.MotionDisabled(w.host.Motion(), c)
+					tabRow.Children(func() {
+						if isActive {
+							glide := ui.Box(c.Key("rp-tab-glide-" + surfItem.ID)).
+								Absolute().Fill().ZIndex(-1).Radius(8).Background(surf.RowSelected).IgnoreInput(true)
+							kit.ApplySharedSelectionMatch(c, glide, rpTabMatchKey{blockID: blk.ID})
+						}
+						selBtn := ui.ButtonBase(c.Key("rp-tab-sel-" + surfItem.ID)).Height(tabSelH).Gap(5).
+							AlignItems(ui.Center).Label(tabTitle).AccessSelected(isActive)
+						if canReorder {
+							selBtn.Drag(rightPanelTabDrag{rpID: blk.ID, surfID: surfItem.ID})
+							if selBtn.Dragging() {
+								tabRow.Opacity(0.42)
 							}
-							return 500
-						}()).TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
-					})
-					selBtn.OnClick(func() {
-						w.TouchHapticSelection(c)
-						w.ActivateRightPanelSurface(blk.ID, rp, surfItem.ID)
-					})
+						}
+						if selBtn.Pressed() && !isActive {
+							tabRow.Background(p.Pressed)
+						}
+						kit.ApplyTouchPressScale(c, tabRow, 0.96, disableTabMotion)
+						selBtn.Children(func() {
+							tabIcon.StandardView(c, tabFg).Shrink(0)
+							tabMaxW := float32(140)
+							if narrowTouchTabs {
+								if isActive {
+									tabMaxW = 156
+								} else {
+									tabMaxW = 104
+								}
+							}
+							ui.Text(c, tabTitle).FontSize(12.5).FontWeight(func() int {
+								if isActive {
+									return 600
+								}
+								return 500
+							}()).TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
+						})
+						selBtn.OnClick(func() {
+							w.TouchHapticSelection(c)
+							w.ActivateRightPanelSurface(blk.ID, rp, surfItem.ID)
+						})
 
-					if showTabClose {
-						closeBtn := ui.ButtonBase(c.Key("rp-tab-close-"+surfItem.ID)).Size(tabCloseSz, tabCloseSz).Radius(6).Center().Shrink(0).
-							Label(tx.RpTabClose() + " " + tabTitle).Tooltip(tx.RpTabClose())
-						if closeBtn.Pressed() {
-							closeBtn.Background(p.Pressed)
-						} else if kit.TouchHover(c, closeBtn) {
-							closeBtn.Background(p.Hover)
+						if showTabClose {
+							closeBtn := ui.ButtonBase(c.Key("rp-tab-close-"+surfItem.ID)).Size(tabCloseSz, tabCloseSz).Radius(6).Center().Shrink(0).
+								Label(tx.RpTabClose() + " " + tabTitle).Tooltip(tx.RpTabClose())
+							if closeBtn.Pressed() {
+								closeBtn.Background(p.Pressed)
+							} else if kit.TouchHover(c, closeBtn) {
+								closeBtn.Background(p.Hover)
+							}
+							kit.ApplyTouchPressScale(c, closeBtn, 0.90, disableTabMotion)
+							showCloseGlyph := isActive || kit.TouchHover(c, tabRow) || kit.TouchHover(c, closeBtn) || touch
+							closeTone := tones.Tertiary
+							if !showCloseGlyph {
+								closeTone = closeTone.Alpha(0.35)
+							}
+							closeBtn.Children(func() {
+								kit.CloseIcon.StandardView(c, closeTone)
+							})
+							closeBtn.OnClick(func() {
+								w.TouchHapticLight(c)
+								w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
+							})
 						}
-						kit.ApplyTouchPressScale(c, closeBtn, 0.90, disableTabMotion)
-						showCloseGlyph := isActive || kit.TouchHover(c, tabRow) || kit.TouchHover(c, closeBtn) || touch
-						closeTone := tones.Tertiary
-						if !showCloseGlyph {
-							closeTone = closeTone.Alpha(0.35)
-						}
-						closeBtn.Children(func() {
-							kit.CloseIcon.StandardView(c, closeTone)
-						})
-						closeBtn.OnClick(func() {
-							w.TouchHapticLight(c)
-							w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
-						})
-					}
-				})
-				w.attachRightPanelTabContextMenu(c, tabRow, rc, surfItem, tabTitle, idx)
-			}
-			if dragMoveID != "" {
-				w.MoveRightPanelSurface(blk.ID, rp, dragMoveID, dragTargetID, dragMoveBefore)
-			}
+					})
+					w.attachRightPanelTabContextMenu(c, tabRow, rc, surfItem, tabTitle, idx)
+				}
+				if dragMoveID != "" {
+					w.MoveRightPanelSurface(blk.ID, rp, dragMoveID, dragTargetID, dragMoveBefore)
+				}
 			})
 			if rp.TabScroll.X > 2 {
-				ui.Box(c.Key("rp-tabs-fade-l-"+blk.ID)).Absolute().Left(0).Top(0).Bottom(0).Width(14).
+				ui.Box(c.Key("rp-tabs-fade-l-" + blk.ID)).Absolute().Left(0).Top(0).Bottom(0).Width(14).
 					LinearGradient(ui.LinearGradient{Angle: 90, From: fadeCol, To: fadeCol.Alpha(0)}).IgnoreInput(true)
 			}
 			if rp.TabScroll.MaxX-rp.TabScroll.X > 2 {
-				ui.Box(c.Key("rp-tabs-fade-r-"+blk.ID)).Absolute().Right(0).Top(0).Bottom(0).Width(14).
+				ui.Box(c.Key("rp-tabs-fade-r-" + blk.ID)).Absolute().Right(0).Top(0).Bottom(0).Width(14).
 					LinearGradient(ui.LinearGradient{Angle: 90, From: fadeCol.Alpha(0), To: fadeCol}).IgnoreInput(true)
 			}
 		})

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Merge a verified feedback worktree branch into a local target branch.
 
-The script serializes merges with an exclusive file lock, refuses anything
-other than a fast-forward, and checks dirty files before Git touches the
-working tree. It never resets, checks out, or discards local changes.
+The script serializes merges with an exclusive file lock, verifies the source
+commit in a clean temporary worktree before touching the target branch,
+refuses anything other than a fast-forward, and checks dirty files before Git
+touches the working tree. It never resets, checks out, or discards local
+changes.
 """
 
 import argparse
@@ -11,8 +13,10 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -105,6 +109,70 @@ def exclusive_lock(lock_path, wait_seconds):
         raise
 
 
+def remove_verification_worktree(repo, worktree_path):
+    remove = run_git(repo, "worktree", "remove", "--force", str(worktree_path), check=False)
+    if remove.returncode == 0:
+        return ""
+    shutil.rmtree(worktree_path, ignore_errors=True)
+    prune = run_git(repo, "worktree", "prune", check=False)
+    if prune.returncode != 0:
+        return (
+            remove.stderr.strip()
+            or prune.stderr.strip()
+            or "failed to remove the verification worktree"
+        )
+    return ""
+
+
+def verify_source_commit(repo, source_head, verify_command):
+    verify_root = Path(tempfile.mkdtemp(prefix="kong-feedback-verify-"))
+    worktree_path = verify_root / "worktree"
+    verification = {
+        "ok": False,
+        "exit_code": None,
+        "output": "",
+        "phase": "pre_merge",
+        "worktree": str(worktree_path),
+    }
+    try:
+        add = run_git(
+            repo,
+            "worktree",
+            "add",
+            "--detach",
+            str(worktree_path),
+            source_head,
+            check=False,
+        )
+        if add.returncode != 0:
+            raise MergeError(
+                "verify_worktree_failed",
+                add.stderr.strip() or add.stdout.strip() or "git worktree add failed",
+                source_head=source_head,
+            )
+        verify = subprocess.run(
+            verify_command,
+            cwd=worktree_path,
+            shell=True,
+            capture_output=True,
+            text=True,
+        )
+        output = (verify.stdout + verify.stderr).strip()
+        verification.update(
+            {
+                "ok": verify.returncode == 0,
+                "exit_code": verify.returncode,
+                "output": output[-12000:],
+            }
+        )
+        return verification
+    finally:
+        cleanup_error = remove_verification_worktree(repo, worktree_path)
+        shutil.rmtree(verify_root, ignore_errors=True)
+        if cleanup_error:
+            verification["cleanup_error"] = cleanup_error
+
+
 def merge_feedback_branch(
     repo=DEFAULT_REPO,
     source_ref="",
@@ -164,6 +232,22 @@ def merge_feedback_branch(
                 paths=overlaps,
             )
 
+        verification = None
+        if verify_command.strip():
+            verification = verify_source_commit(repo, source_head, verify_command)
+            if not verification["ok"]:
+                return {
+                    "ok": False,
+                    "status": "verification_failed",
+                    "repo": str(repo),
+                    "target": target,
+                    "previous_head": previous_head,
+                    "head": previous_head,
+                    "source_head": source_head,
+                    "changed_paths": touched,
+                    "verification": verification,
+                }
+
         merge = run_git(repo, "merge", "--ff-only", source_head, check=False)
         if merge.returncode != 0:
             raise MergeError(
@@ -182,23 +266,8 @@ def merge_feedback_branch(
             "changed_paths": touched,
         }
 
-        if verify_command.strip():
-            verify = subprocess.run(
-                verify_command,
-                cwd=repo,
-                shell=True,
-                capture_output=True,
-                text=True,
-            )
-            output = (verify.stdout + verify.stderr).strip()
-            result["verification"] = {
-                "ok": verify.returncode == 0,
-                "exit_code": verify.returncode,
-                "output": output[-12000:],
-            }
-            if verify.returncode != 0:
-                result["ok"] = False
-                result["status"] = "verification_failed"
+        if verification is not None:
+            result["verification"] = verification
         return result
     finally:
         try:
@@ -217,7 +286,7 @@ def main():
     parser.add_argument(
         "--verify",
         default="",
-        help="Optional verification command to run after the fast-forward merge",
+        help="Optional verification command to run in a clean worktree at the source commit before the fast-forward merge",
     )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
@@ -249,11 +318,14 @@ def main():
     elif result["status"] == "up_to_date":
         print(f"[OK] {args.target} is already at {result['head']}.")
     else:
-        print(f"[OK] {args.target}: {result['previous_head'][:12]} -> {result['head'][:12]}")
+        label = "OK" if result.get("ok") else "FAIL"
+        print(f"[{label}] {args.target}: {result['previous_head'][:12]} -> {result['head'][:12]}")
         verification = result.get("verification")
         if verification:
-            label = "OK" if verification["ok"] else "FAIL"
-            print(f"[{label}] verification exited {verification['exit_code']}")
+            verify_label = "OK" if verification["ok"] else "FAIL"
+            print(
+                f"[{verify_label}] pre-merge verification exited {verification['exit_code']}"
+            )
     return 0 if result.get("ok") else 1
 
 

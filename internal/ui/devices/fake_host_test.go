@@ -51,27 +51,29 @@ type fakeHost struct {
 	gatewayRoute      string
 	switchGatewayIDs  []string
 	mobileRetryCount  int
+	altGateway        *gateway.BootstrapGateway
 
-	fetchICloudFn      func(context.Context)
-	callNodeRawFn      func(context.Context, string, string, any) (json.RawMessage, error)
-	callServerNodeFn   func(context.Context, string, string, any, any) error
-	openExternalURLFn  func(string) error
-	applySettingsCount int
-	connectCount       int
-	refreshCount       int
-	invalidateCount    int
-	preferencesSaved   int
-	pendingOpenURL     string
-	openedDesktopHosts []string
-	openedProjects     [][2]string
-	lastToastTitle     string
-	lastToastBody      string
-	lastErrToast       error
-	nodeConfigs        map[string]kongproto.NodeConfig
-	savedProxies       []kongproto.NodeProxyConfig
-	ingressLinkStats   *kongrpc.MeshLinkStats
-	mediaLinks         []MediaLinkInfo
-	gw                 gateway.Client
+	fetchICloudFn       func(context.Context)
+	callNodeRawFn       func(context.Context, string, string, any) (json.RawMessage, error)
+	callServerNodeFn    func(context.Context, string, string, any, any) error
+	openExternalURLFn   func(string) error
+	applySettingsCount  int
+	connectCount        int
+	refreshCount        int
+	invalidateCount     int
+	preferencesSaved    int
+	pendingOpenURL      string
+	openedDesktopHosts  []string
+	openedSettingsHosts []string
+	openedProjects      [][2]string
+	lastToastTitle      string
+	lastToastBody       string
+	lastErrToast        error
+	nodeConfigs         map[string]kongproto.NodeConfig
+	savedProxies        []kongproto.NodeProxyConfig
+	ingressLinkStats    *kongrpc.MeshLinkStats
+	mediaLinks          []MediaLinkInfo
+	gw                  gateway.Client
 }
 
 func newFakeHost() *fakeHost {
@@ -125,18 +127,20 @@ func (f *fakeHost) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, opt
 func (f *fakeHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
 	return false
 }
-func (f *fakeHost) InvalidateAllWindows()                    { f.invalidateCount++ }
-func (f *fakeHost) RunHubUIUpdate(fn func())                 { fn() }
-func (f *fakeHost) RunServerMain(fn func())                  { fn() }
-func (f *fakeHost) RuntimeReady() bool                       { return false }
-func (f *fakeHost) FormatAppError(err error) string          { return err.Error() }
-func (f *fakeHost) QueueErrorToast(err error)                { f.lastErrToast = err }
-func (f *fakeHost) ActionBlockedToast(t, b string)           { f.lastToastTitle, f.lastToastBody = t, b }
-func (f *fakeHost) SetPendingOpenURL(raw string)             { f.pendingOpenURL = raw }
-func (f *fakeHost) SettingsSubpage() string                  { return f.subpage }
-func (f *fakeHost) NavigateSettingsSubpage(sub string)       { f.subpage = sub }
-func (f *fakeHost) ShowDevicesSettings()                     {}
-func (f *fakeHost) OpenDeviceSettingsForHost(string, string) {}
+func (f *fakeHost) InvalidateAllWindows()              { f.invalidateCount++ }
+func (f *fakeHost) RunHubUIUpdate(fn func())           { fn() }
+func (f *fakeHost) RunServerMain(fn func())            { fn() }
+func (f *fakeHost) RuntimeReady() bool                 { return false }
+func (f *fakeHost) FormatAppError(err error) string    { return err.Error() }
+func (f *fakeHost) QueueErrorToast(err error)          { f.lastErrToast = err }
+func (f *fakeHost) ActionBlockedToast(t, b string)     { f.lastToastTitle, f.lastToastBody = t, b }
+func (f *fakeHost) SetPendingOpenURL(raw string)       { f.pendingOpenURL = raw }
+func (f *fakeHost) SettingsSubpage() string            { return f.subpage }
+func (f *fakeHost) NavigateSettingsSubpage(sub string) { f.subpage = sub }
+func (f *fakeHost) ShowDevicesSettings()               {}
+func (f *fakeHost) OpenDeviceSettingsForHost(id, _ string) {
+	f.openedSettingsHosts = append(f.openedSettingsHosts, id)
+}
 func (f *fakeHost) RenderAdvancedSubpageRow(*ui.Context, kit.Palette, ui.Color, string, string, string) {
 }
 func (f *fakeHost) EffectiveSettingsTarget() string { return f.target }
@@ -151,6 +155,9 @@ func (f *fakeHost) CanPairServer() bool                     { return f.canPair }
 func (f *fakeHost) HasControlBackendFor(string) bool        { return f.hasControl }
 func (f *fakeHost) HasIngressGatewayTarget() bool           { return f.hasIngress }
 func (f *fakeHost) ServerLabel(serverID string) string {
+	if (serverID == "" || serverID == localServerID) && f.gatewayLabel != "" {
+		return f.gatewayLabel
+	}
 	for _, r := range f.remoteHosts {
 		if r.ID == serverID {
 			return r.Label
@@ -244,6 +251,9 @@ func (f *fakeHost) SwitchIngressGatewayAsync(id string) {
 	f.switchGatewayIDs = append(f.switchGatewayIDs, id)
 }
 func (f *fakeHost) FindAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool) {
+	if f.altGateway != nil {
+		return *f.altGateway, true
+	}
 	return gateway.BootstrapGateway{}, false
 }
 func (f *fakeHost) SyncTrayMenu()                                {}

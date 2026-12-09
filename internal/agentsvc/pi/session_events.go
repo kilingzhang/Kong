@@ -117,6 +117,19 @@ func (s *Session) armIdleTimer() {
 	s.idleTimer = time.AfterFunc(s.driver.idleTimeout, s.onIdleTimeout)
 }
 
+func (s *Session) armIdleTimerAfter(delay time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopIdleTimerLocked()
+	if !s.alive || s.activeTurnID != "" || s.client == nil || s.driver == nil {
+		return
+	}
+	if delay <= 0 {
+		delay = s.driver.idleTimeout
+	}
+	s.idleTimer = time.AfterFunc(delay, s.onIdleTimeout)
+}
+
 func (s *Session) onIdleTimeout() {
 	s.mu.Lock()
 	if !s.alive || s.activeTurnID != "" || s.client == nil {
@@ -124,7 +137,13 @@ func (s *Session) onIdleTimeout() {
 		s.mu.Unlock()
 		return
 	}
+	if len(s.outlivingTools) > 0 || len(s.inFlightTools) > 0 {
+		s.mu.Unlock()
+		s.armIdleTimer()
+		return
+	}
 	guard := s.delegatedTaskWillWake
+	client := s.client
 	s.mu.Unlock()
 
 	// Match T3 Code ProviderSessionManager's delegatedTaskWillWake guard.
@@ -132,12 +151,92 @@ func (s *Session) onIdleTimeout() {
 		s.armIdleTimer()
 		return
 	}
+	if client != nil && client.PID() > 0 {
+		switch s.unmanagedServiceState(client.PID()) {
+		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+			s.setServicePinned(true)
+			s.armIdleTimerAfter(30 * time.Second)
+			return
+		default:
+			s.setServicePinned(false)
+		}
+	}
 	_ = s.Close()
+}
+
+func (s *Session) unmanagedServiceState(rootPID int) agentsvc.ServiceProbeState {
+	if rootPID <= 1 {
+		return agentsvc.ServiceProbeNone
+	}
+	if s != nil && s.driver != nil && s.driver.serviceProbe != nil {
+		return s.driver.serviceProbe(rootPID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return agentsvc.ProbeProviderService(ctx, rootPID)
+}
+
+// OwnsProviderService reports whether the live Pi process still owns a user
+// listener, so provider switches and context clears cannot kill it.
+func (s *Session) OwnsProviderService() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	client := s.client
+	s.mu.Unlock()
+	if client == nil || client.PID() <= 1 {
+		return false
+	}
+	switch s.unmanagedServiceState(client.PID()) {
+	case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+		s.setServicePinned(true)
+		return true
+	default:
+		s.setServicePinned(false)
+		return false
+	}
+}
+
+func (s *Session) setServicePinned(pinned bool) {
+	s.mu.Lock()
+	if pinned && !s.alive {
+		s.mu.Unlock()
+		return
+	}
+	if s.servicePinned == pinned {
+		s.mu.Unlock()
+		return
+	}
+	s.servicePinned = pinned
+	sessionID := s.sessionID
+	s.mu.Unlock()
+	if s.driver == nil || s.driver.svc == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	_, _, _ = s.driver.svc.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
+		if st.PinnedByService == pinned {
+			return false
+		}
+		st.PinnedByService = pinned
+		return true
+	})
 }
 
 // ForkSession returns ErrUnsupportedCapability so Kong falls back to portable history handoff.
 func (s *Session) ForkSession(_ context.Context, _ agentsvc.ProviderForkOptions) (string, error) {
 	return "", agentsvc.ErrUnsupportedCapability
+}
+
+// RunningBackgroundTaskCount reports tools that outlived their turn and are
+// still executing in the live Pi process.
+func (s *Session) RunningBackgroundTaskCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.alive {
+		return 0
+	}
+	return len(s.outlivingTools)
 }
 
 // Close terminates the underlying `pi --mode rpc` subprocess.
@@ -149,6 +248,7 @@ func (s *Session) Close() error {
 	client := s.client
 	s.mu.Unlock()
 
+	s.setServicePinned(false)
 	if s.driver != nil {
 		s.driver.mu.Lock()
 		delete(s.driver.sessions, s)
@@ -167,6 +267,7 @@ func (s *Session) handleDisconnected(err error) {
 	activeID := s.activeTurnID
 	aborted := s.activeAborted
 	s.mu.Unlock()
+	s.setServicePinned(false)
 	if activeID != "" {
 		status := "failed"
 		errText := "pi process exited unexpectedly"
@@ -177,7 +278,14 @@ func (s *Session) handleDisconnected(err error) {
 			errText = err.Error()
 		}
 		s.finishActiveTurn(status, errText)
+		return
 	}
+	s.failOutlivingTools("failed", "Pi stopped before the tool completed.")
+}
+
+type terminalPiTool struct {
+	id   string
+	meta inFlightPiTool
 }
 
 func (s *Session) finishActiveTurn(status, errText string) {
@@ -185,6 +293,7 @@ func (s *Session) finishActiveTurn(status, errText string) {
 	turnID := s.activeTurnID
 	nativeID := s.nativeThreadID
 	doneCh := s.activeTurnDone
+	alive := s.alive
 	if turnID == "" {
 		s.mu.Unlock()
 		return
@@ -193,8 +302,29 @@ func (s *Session) finishActiveTurn(status, errText string) {
 	s.activeTurnDone = nil
 	s.activeAborted = false
 	s.activeTurnErr = ""
+	var terminal []terminalPiTool
+	if status == "completed" && alive && len(s.inFlightTools) > 0 {
+		if s.outlivingTools == nil {
+			s.outlivingTools = make(map[string]inFlightPiTool)
+		}
+		for id, meta := range s.inFlightTools {
+			s.outlivingTools[id] = meta
+		}
+	} else {
+		for id, meta := range s.inFlightTools {
+			terminal = append(terminal, terminalPiTool{id: id, meta: meta})
+		}
+	}
+	if !alive {
+		for id, meta := range s.outlivingTools {
+			terminal = append(terminal, terminalPiTool{id: id, meta: meta})
+		}
+		s.outlivingTools = nil
+	}
 	s.inFlightTools = nil
 	s.mu.Unlock()
+
+	s.emitTerminalPiTools(nativeID, turnID, terminal, status, errText, alive)
 
 	s.flushOpenStreamItem(nativeID, turnID)
 	s.emitEvent(agentproto.SessionEvent{
@@ -209,6 +339,83 @@ func (s *Session) finishActiveTurn(status, errText string) {
 		close(doneCh)
 	}
 	s.armIdleTimer()
+}
+
+// failOutlivingTools emits terminal item events for tools that outlived their
+// turn when the Pi process dies between turns, so the UI cannot keep showing
+// them as running forever.
+func (s *Session) failOutlivingTools(status, errText string) {
+	s.mu.Lock()
+	nativeID := s.nativeThreadID
+	terminal := make([]terminalPiTool, 0, len(s.outlivingTools))
+	for id, meta := range s.outlivingTools {
+		terminal = append(terminal, terminalPiTool{id: id, meta: meta})
+	}
+	s.outlivingTools = nil
+	s.mu.Unlock()
+	if len(terminal) == 0 {
+		return
+	}
+	s.emitTerminalPiTools(nativeID, "", terminal, status, errText, false)
+}
+
+func (s *Session) emitTerminalPiTools(nativeID, turnID string, terminal []terminalPiTool, status, errText string, alive bool) {
+	nowMs := time.Now().UnixMilli()
+	for _, entry := range terminal {
+		id, meta := entry.id, entry.meta
+		itemStatus := status
+		if !alive {
+			itemStatus = "failed"
+		}
+		if itemStatus == "" || itemStatus == "completed" {
+			itemStatus = "interrupted"
+		}
+		output := errText
+		if output == "" {
+			output = "Pi stopped before the tool completed."
+		}
+		var exitCode *int32
+		if meta.StepKind == agentsvc.StepKindCommand {
+			code := int32(1)
+			exitCode = &code
+		}
+		durationMs := max(int64(0), nowMs-meta.StartedAtMs)
+		eventTurnID := meta.TurnID
+		if strings.TrimSpace(eventTurnID) == "" {
+			eventTurnID = turnID
+		}
+		s.emitEvent(agentproto.SessionEvent{
+			Type:      "item_completed",
+			SessionID: s.sessionID,
+			ThreadID:  nativeID,
+			TurnID:    eventTurnID,
+			ItemID:    id,
+			Item: &agentproto.TurnItem{
+				ID:            id,
+				Kind:          meta.ItemKind,
+				ToolName:      meta.ToolName,
+				Command:       meta.Command,
+				Cwd:           meta.Cwd,
+				Output:        output,
+				ExitCode:      exitCode,
+				Status:        itemStatus,
+				StartedAtMs:   meta.StartedAtMs,
+				CompletedAtMs: nowMs,
+				DurationMs:    durationMs,
+			},
+		})
+		s.emitStep(agentsvc.StepEvent{
+			TurnID:      eventTurnID,
+			Kind:        meta.StepKind,
+			ToolName:    meta.ToolName,
+			Command:     meta.Command,
+			Cwd:         meta.Cwd,
+			ExitCode:    exitCode,
+			StderrTail:  output,
+			StartedAtMs: meta.StartedAtMs,
+			DurationMs:  durationMs,
+		})
+	}
 }
 
 func (s *Session) streamTextChunk(nativeID, turnID, itemKind, deltaType, text string) {
@@ -406,7 +613,7 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 		go s.handleExtensionUIRequest(raw, turnID)
 		return
 	}
-	if turnID == "" && head.Type != "agent_start" {
+	if turnID == "" && head.Type != "agent_start" && head.Type != "tool_execution_end" {
 		return
 	}
 
@@ -522,6 +729,7 @@ func (s *Session) handlePiToolExecutionStart(raw json.RawMessage, nativeID, turn
 	}
 	nowMs := time.Now().UnixMilli()
 	meta := inFlightPiTool{
+		TurnID:      turnID,
 		ItemKind:    itemKind,
 		StepKind:    stepKind,
 		ToolName:    toolName,
@@ -533,6 +741,7 @@ func (s *Session) handlePiToolExecutionStart(raw json.RawMessage, nativeID, turn
 	if s.inFlightTools == nil {
 		s.inFlightTools = make(map[string]inFlightPiTool)
 	}
+	delete(s.outlivingTools, callID)
 	s.inFlightTools[callID] = meta
 	s.mu.Unlock()
 
@@ -568,6 +777,10 @@ func (s *Session) handlePiToolExecutionEnd(raw json.RawMessage, nativeID, turnID
 	s.mu.Lock()
 	meta, hasMeta := s.inFlightTools[callID]
 	delete(s.inFlightTools, callID)
+	if !hasMeta {
+		meta, hasMeta = s.outlivingTools[callID]
+	}
+	delete(s.outlivingTools, callID)
 	s.mu.Unlock()
 	if !hasMeta {
 		ik, sk := piToolClassification(ev.ToolName)
@@ -578,6 +791,9 @@ func (s *Session) handlePiToolExecutionEnd(raw json.RawMessage, nativeID, turnID
 			Cwd:         s.cwd,
 			StartedAtMs: time.Now().UnixMilli(),
 		}
+	}
+	if strings.TrimSpace(meta.TurnID) != "" {
+		turnID = meta.TurnID
 	}
 
 	nowMs := time.Now().UnixMilli()

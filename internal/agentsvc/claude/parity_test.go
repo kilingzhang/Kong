@@ -71,6 +71,16 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 	if chipStr, ok := chipRaw.(string); !ok || chipStr != "/agents-skills:outline 画一个架构页" {
 		t.Fatalf("expected chip req.Skills to dispatch '/agents-skills:outline 画一个架构页', got %#v", chipRaw)
 	}
+	loopChipRaw := buildClaudeUserContent(agentsvc.ProviderTurnRequest{
+		Prompt: "/loop 10m Refactor the project in Rust",
+		Skills: []agentproto.SkillInput{{
+			Name: "lang-refactor",
+			Path: "/tmp/repo/.agents/skills/lang-refactor/SKILL.md",
+		}},
+	}, nil)
+	if loopChipStr, ok := loopChipRaw.(string); !ok || loopChipStr != "/loop 10m /agents-skills:lang-refactor Refactor the project in Rust" {
+		t.Fatalf("expected /loop to remain the leading command, got %#v", loopChipRaw)
+	}
 
 	req := agentsvc.ProviderTurnRequest{
 		Prompt: "Inspect this $review",

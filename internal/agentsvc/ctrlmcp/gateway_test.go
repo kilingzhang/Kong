@@ -39,6 +39,10 @@ func rootSessionTools() []string {
 		ToolSessionHandoff,
 		ToolSessionUpdate,
 		ToolSessionDelete,
+		ToolServiceStart,
+		ToolServiceStop,
+		ToolServiceList,
+		ToolServiceLogs,
 	}
 }
 

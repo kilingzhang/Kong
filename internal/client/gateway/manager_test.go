@@ -17,6 +17,7 @@ import (
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
+	"kong/internal/clientcache"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
@@ -1143,4 +1144,139 @@ func TestApplyMeshNodesSnapshotCarriesLinkPath(t *testing.T) {
 	if mgr.StateRev() == rev {
 		t.Fatal("a link path change did not bump the state revision")
 	}
+}
+
+func waitForCachedNodeIDs(t *testing.T, dbPath string, want []string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		st, err := clientcache.Open(dbPath)
+		if err == nil {
+			nodes, lErr := st.LoadNodeIndexes()
+			_ = st.Close()
+			if lErr == nil {
+				got := make([]string, 0, len(nodes))
+				for _, n := range nodes {
+					got = append(got, n.NodeID)
+				}
+				slices.Sort(got)
+				wantSorted := slices.Clone(want)
+				slices.Sort(wantSorted)
+				if slices.Equal(got, wantSorted) {
+					return
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			st, _ := clientcache.Open(dbPath)
+			var got []string
+			if st != nil {
+				nodes, _ := st.LoadNodeIndexes()
+				_ = st.Close()
+				for _, n := range nodes {
+					got = append(got, n.NodeID)
+				}
+			}
+			t.Fatalf("cached node_indexes = %v, want %v", got, want)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func TestPruneStaleCachedNodeIndexesOnMeshSnapshot(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
+	seed, err := clientcache.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open seed cache: %v", err)
+	}
+	for _, id := range []string{gateway.LocalServerID, "host:active-peer", "host:peer-legacy"} {
+		if err := seed.SaveNodeIndex(clientcache.CachedNodeIndex{
+			NodeID:     id,
+			InstanceID: "inst-" + id,
+			Revision:   10,
+			AgentIndex: agentproto.IndexSnapshot{
+				Revision: 10,
+				Sessions: []agentproto.Session{{ID: "sess-1", Title: "Session on " + id}},
+			},
+		}); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+	_ = seed.Close()
+
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: true}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  host,
+	})
+	defer mgr.CloseClientCache()
+
+	mgr.InitClientCacheAt(dbPath)
+	if _, ok := rt.Nodes["host:peer-legacy"]; !ok {
+		t.Fatal("expected cold-start cache load to populate host:peer-legacy before live snapshot")
+	}
+
+	// Authoritative mesh snapshot reports only host:active-peer (even while offline).
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{
+		ID:     "host:active-peer",
+		HostID: "hostid:active",
+		Label:  "Active Peer",
+		Online: false,
+	}})
+
+	if _, ok := rt.Nodes["host:peer-legacy"]; ok {
+		t.Fatal("expected stale host:peer-legacy pruned from runtime nodes")
+	}
+	if _, ok := rt.Nodes["host:active-peer"]; !ok {
+		t.Fatal("expected offline known peer host:active-peer preserved in runtime nodes")
+	}
+	waitForCachedNodeIDs(t, dbPath, []string{gateway.LocalServerID, "host:active-peer"})
+}
+
+func TestLateClientCacheLoadDoesNotResurrectStaleNodes(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
+	seed, err := clientcache.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open seed cache: %v", err)
+	}
+	for _, id := range []string{gateway.LocalServerID, "host:active-peer", "host:peer-legacy"} {
+		if err := seed.SaveNodeIndex(clientcache.CachedNodeIndex{
+			NodeID:     id,
+			InstanceID: "inst-" + id,
+			Revision:   5,
+			AgentIndex: agentproto.IndexSnapshot{Revision: 5},
+		}); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+	_ = seed.Close()
+
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: false}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Connected: true, Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  host,
+	})
+	defer mgr.CloseClientCache()
+
+	// Live mesh snapshot arrives before async client-cache load finishes.
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{
+		ID:     "host:active-peer",
+		HostID: "hostid:active",
+		Label:  "Active Peer",
+		Online: true,
+	}})
+
+	mgr.InitClientCacheAt(dbPath)
+	if _, ok := rt.Nodes["host:peer-legacy"]; ok {
+		t.Fatal("late cache load must not resurrect stale host:peer-legacy after live mesh snapshot")
+	}
+	waitForCachedNodeIDs(t, dbPath, []string{gateway.LocalServerID, "host:active-peer"})
 }

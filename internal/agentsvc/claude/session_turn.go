@@ -81,7 +81,8 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 	prevEffort := s.effort
 	prevCW := s.procState.startedContextWindow
 	prevOpenedPerm := s.mcp.openedPermissionMode
-	hasBg := s.runningBackgroundTaskCountLocked() > 0 || s.hasPendingWakeupLocked(time.Now())
+	hasBg := s.runningBackgroundTaskCountLocked() > 0 || s.hasPendingWakeupLocked(time.Now()) ||
+		s.hasActiveClaudeCronLocked() || s.procState.servicePinned
 	activeTurn := s.turn.activeTurnID
 	procEnv := s.procState.procEnv
 	s.mu.Unlock()
@@ -100,7 +101,7 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 
 	if binaryUpgraded || pinnedChanged || clearingEffort || permMismatch || cwChanged {
 		if hasBg {
-			return errors.New("cannot restart Claude Code to apply model/settings change while background tasks are running")
+			return errors.New("cannot restart Claude Code to apply model/settings change while background work or session services are running")
 		}
 		if activeTurn == "" {
 			return s.restartClaudeSessionForSelection(ctx, sel)
@@ -163,9 +164,18 @@ func (s *Session) commitClaudeSelectionState(sel claudeSelectionSwitchSpec, rest
 }
 
 func (s *Session) restartClaudeSessionForSelection(ctx context.Context, sel claudeSelectionSwitchSpec) error {
-	s.commitClaudeSelectionState(sel, true)
 	s.mu.Lock()
 	oldProc := s.proc
+	s.mu.Unlock()
+	if oldProc != nil && oldProc.PID() > 0 {
+		switch s.unmanagedServiceState(oldProc.PID()) {
+		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+			s.setServicePinned(true)
+			return errors.New("cannot restart Claude Code to apply model/settings change while a session service is running")
+		}
+	}
+	s.commitClaudeSelectionState(sel, true)
+	s.mu.Lock()
 	s.proc = nil
 	s.procState.idleExited = true
 	s.mu.Unlock()
@@ -265,6 +275,29 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return "", errors.New("claude session closed")
+	}
+	if s.turn.activeTurnID != "" || s.turn.starting {
+		s.mu.Unlock()
+		return "", errors.New("claude session already has an active turn")
+	}
+	s.turn.starting = true
+	s.stopIdleTimerLocked()
+	s.mu.Unlock()
+	started := false
+	defer func() {
+		if started {
+			return
+		}
+		s.mu.Lock()
+		s.turn.starting = false
+		s.mu.Unlock()
+		s.armIdleTimer()
+	}()
+
 	s.recycleStaleClaudeProcBeforeTurn(req.AllowedTools, req.DisallowedTools)
 
 	proc, err := s.ensureWarmProcess(ctx)
@@ -284,11 +317,8 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.mu.Unlock()
 		return "", errors.New("claude session closed")
 	}
-	if s.turn.activeTurnID != "" {
-		s.mu.Unlock()
-		return "", errors.New("claude session already has an active turn")
-	}
 	turnID, nativeID, promptUUID, tails, budget := s.resetClaudeTurnStateLocked(req.TurnIDHint)
+	started = true
 	s.mu.Unlock()
 
 	drainDetachedTaskTails(tails)
@@ -350,8 +380,13 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools []string) {
 	s.mu.Lock()
 	hasLiveProc := s.proc != nil && s.proc.Alive()
+	liveProcPID := 0
+	if hasLiveProc {
+		liveProcPID = s.proc.PID()
+	}
 	existingNativeID := s.nativeThreadID
-	hasBgWork := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.scheduledWakeups) > 0 || s.hasPendingWakeupLocked(time.Now())
+	hasBgWork := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.scheduledWakeups) > 0 ||
+		s.hasPendingWakeupLocked(time.Now()) || s.procState.servicePinned
 	hasResumeAnchor := s.resumeAtTurnID != ""
 	var emittedCopy map[string]struct{}
 	if hasLiveProc && existingNativeID != "" && !hasBgWork && !hasResumeAnchor && len(s.stream.emittedMessageUUIDs) > 0 {
@@ -372,8 +407,15 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 	if len(emittedCopy) > 0 {
 		cfgDir := settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), procEnvCopy)
 		if TranscriptHasUnseenMessages(cfgDir, existingNativeID, emittedCopy) {
+			if liveProcPID > 0 {
+				switch s.unmanagedServiceState(liveProcPID) {
+				case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+					return
+				}
+			}
 			s.mu.Lock()
-			if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 {
+			if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
+				!s.hasActiveClaudeCronLocked() && !s.procState.servicePinned {
 				stale := s.proc
 				s.proc = nil
 				s.procState.idleExited = true
@@ -390,9 +432,26 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 		if s.driver.pluginDirs != nil {
 			wantPluginDirs = s.driver.pluginDirs(s.cwd)
 		}
+		s.mu.Lock()
+		pluginDirsDiffer := s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
+			!s.hasActiveClaudeCronLocked() && !s.procState.servicePinned &&
+			!slices.Equal(s.procState.startedPluginDirs, wantPluginDirs)
+		pluginPID := 0
+		if pluginDirsDiffer && s.proc != nil {
+			pluginPID = s.proc.PID()
+		}
+		s.mu.Unlock()
+		if pluginDirsDiffer && pluginPID > 0 {
+			switch s.unmanagedServiceState(pluginPID) {
+			case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+				return
+			}
+		}
 		var staleProc *claudeSDK.Session
 		s.mu.Lock()
-		if s.proc != nil && s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
+		if pluginDirsDiffer && s.proc != nil && (pluginPID == 0 || s.proc.PID() == pluginPID) &&
+			s.turn.activeTurnID == "" && s.runningBackgroundTaskCountLocked() == 0 &&
+			!s.hasActiveClaudeCronLocked() && !s.procState.servicePinned &&
 			!slices.Equal(s.procState.startedPluginDirs, wantPluginDirs) {
 			s.stopIdleTimerLocked()
 			staleProc = s.proc
@@ -477,6 +536,7 @@ func (s *Session) resetClaudeTurnStateLocked(reqTurnIDHint string) (turnID, nati
 	nativeID = s.nativeThreadID
 	promptUUID = protocol.GenerateUUIDv4()
 	s.turn.activeTurnID = turnID
+	s.turn.starting = false
 	s.turn.lastTurnID = ""
 	s.turn.activeTurnDone = make(chan struct{})
 	s.turn.activePromptUUID = promptUUID

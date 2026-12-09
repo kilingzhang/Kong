@@ -73,17 +73,38 @@ func IsSubagentAsyncLaunchAck(rawToolUseResult, rawContent json.RawMessage) bool
 	trimmed := bytes.TrimSpace(rawToolUseResult)
 	if len(trimmed) > 0 && trimmed[0] == '{' {
 		var obj struct {
-			IsAsync bool   `json:"isAsync"`
-			Status  string `json:"status"`
+			IsAsync        bool   `json:"isAsync"`
+			Status         string `json:"status"`
+			Success        bool   `json:"success"`
+			Message        string `json:"message"`
+			ResumedAgentID string `json:"resumedAgentId"`
 		}
 		if json.Unmarshal(trimmed, &obj) == nil {
 			if obj.IsAsync || strings.TrimSpace(obj.Status) == "async_launched" {
 				return true
 			}
+			if strings.TrimSpace(obj.ResumedAgentID) != "" ||
+				(obj.Success && strings.HasPrefix(strings.TrimSpace(obj.Message), "Resuming agent ")) {
+				return true
+			}
 		}
 	}
 	txt := strings.TrimSpace(ExtractToolContentText(rawContent))
-	return strings.HasPrefix(txt, "Async agent launched successfully.")
+	if strings.HasPrefix(txt, "Async agent launched successfully.") || strings.HasPrefix(txt, "Resuming agent ") {
+		return true
+	}
+	if strings.HasPrefix(txt, "{") {
+		var obj struct {
+			Success        bool   `json:"success"`
+			Message        string `json:"message"`
+			ResumedAgentID string `json:"resumedAgentId"`
+		}
+		if json.Unmarshal([]byte(txt), &obj) == nil {
+			return strings.TrimSpace(obj.ResumedAgentID) != "" ||
+				(obj.Success && strings.HasPrefix(strings.TrimSpace(obj.Message), "Resuming agent "))
+		}
+	}
+	return false
 }
 
 // ToolResultSettlesSubagent reports whether an Agent tool_result settles the subagent immediately.

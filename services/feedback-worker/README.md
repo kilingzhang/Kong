@@ -113,10 +113,12 @@ python3 script/merge-feedback-branch.py fix/example \
 ```
 
 The helper takes `/tmp/kong-feedback-merge.lock`, refuses a dirty overlap or a
-non-fast-forward branch, and never resets or discards local changes. A
-post-merge verification failure is returned as a non-zero result with the
-merged commit SHA, so the caller can open a human triage issue instead of
-pretending the merge was clean.
+non-fast-forward branch, and never resets or discards local changes. It runs
+the optional `--verify` command in a clean temporary worktree at the source
+commit before the fast-forward, so a verification failure leaves the target
+branch untouched and returns a non-zero result with the source commit SHA.
+The command must be self-contained because the temporary worktree contains
+only tracked files at that commit.
 
 ## Crash Payload
 

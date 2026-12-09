@@ -131,6 +131,7 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 				"name":    "kong-ctrlmcp",
 				"version": "1.0.0",
 			},
+			"instructions": ServerInstructions,
 		})
 
 	case "ping":

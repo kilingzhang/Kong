@@ -53,8 +53,8 @@ func (f *fakeHost) PopoverSurface(_ *ui.Theme, p kit.Palette) (ui.Color, ui.Colo
 	return p.SurfaceRaised, p.Border
 }
 func (f *fakeHost) UsesTouchUI(*ui.Context) bool { return false }
-func (f *fakeHost) IsDesktopPlatform() bool        { return f.isDesktop }
-func (f *fakeHost) EmbeddedVisible() bool { return f.embeddedVisible }
+func (f *fakeHost) IsDesktopPlatform() bool      { return f.isDesktop }
+func (f *fakeHost) EmbeddedVisible() bool        { return f.embeddedVisible }
 func (f *fakeHost) ActivateEmbeddedHost() bool {
 	if !f.canActivateEmbedded {
 		return false
@@ -78,19 +78,22 @@ func (f *fakeHost) GestureNavAnim(*ui.Context) ui.Animation {
 }
 func (f *fakeHost) TouchHapticSelection(*ui.Context) {}
 func (f *fakeHost) TouchHapticLight(*ui.Context)     {}
-func (f *fakeHost) Tx(*ui.Context) locales.Messages { return locales.In("en") }
-func (f *fakeHost) Msg() locales.Messages           { return locales.In("en") }
+func (f *fakeHost) Tx(*ui.Context) locales.Messages  { return locales.In("en") }
+func (f *fakeHost) Msg() locales.Messages            { return locales.In("en") }
 func (f *fakeHost) FormatAppError(_ locales.Messages, err error) string {
 	if err == nil {
 		return ""
 	}
 	return err.Error()
 }
-func (f *fakeHost) PaletteOpen() bool             { return false }
-func (f *fakeHost) DismissOffset() *ui.Point      { return &f.dismissOff }
-func (f *fakeHost) RefreshControl() *ui.RefreshState { return &f.refreshCtrl }
-func (f *fakeHost) CloseCompactSidebar()          { f.closedSide++ }
-func (f *fakeHost) ShowMainWindow()               { f.shownWin++ }
+func (f *fakeHost) PaletteOpen() bool                  { return false }
+func (f *fakeHost) DismissOffset() *ui.Point           { return &f.dismissOff }
+func (f *fakeHost) RefreshControl() *ui.RefreshState   { return &f.refreshCtrl }
+func (f *fakeHost) CloseCompactSidebar()               { f.closedSide++ }
+func (f *fakeHost) ShowMainWindow()                    { f.shownWin++ }
+func (f *fakeHost) MobileToggleAppearance(*ui.Context) {}
+func (f *fakeHost) OpenSettings()                      {}
+func (f *fakeHost) AnySessionRunning() bool            { return false }
 func (f *fakeHost) OpenInternalBrowserURL(serverID, rawURL string) {
 	f.mu.Lock()
 	f.openedURLs = append(f.openedURLs, [2]string{serverID, rawURL})

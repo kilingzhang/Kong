@@ -17,6 +17,20 @@ type usageShareSegment struct {
 	color      ui.Color
 }
 
+func usageCardSurface(dark bool, p kit.Palette, compact bool) (bg, border ui.Color) {
+	if compact {
+		return kit.PhoneCardSurface(dark, p)
+	}
+	return p.SurfaceRaised, p.Border
+}
+
+func usageCardBorderWidth(compact bool) float32 {
+	if compact {
+		return 0.5
+	}
+	return 1
+}
+
 type usageTopbarRenderArgs struct {
 	t         *ui.Theme
 	p         kit.Palette
@@ -124,7 +138,11 @@ func (u *Controller) renderUsageScrollBody(c *ui.Context, args usageBodyRenderAr
 		}
 	}
 	uScroll.Children(func() {
-		ui.Column(c).FillWidth().Padding(args.padTop, args.padRight, args.padBottom, args.padLeft).Gap(20).Children(func() {
+		bodyGap := float32(20)
+		if args.compact {
+			bodyGap = 14
+		}
+		ui.Column(c).FillWidth().Padding(args.padTop, args.padRight, args.padBottom, args.padLeft).Gap(bodyGap).Children(func() {
 			if up.Metric == "limits" {
 				u.renderUsageLimitsSection(c, t, p, tx, args.compact)
 			} else {
@@ -163,7 +181,7 @@ func (u *Controller) RenderPhoneTab(c *ui.Context, t *ui.Theme, p kit.Palette, m
 		})
 		u.renderUsageScrollBody(c, usageBodyRenderArgs{
 			t: t, p: p, tx: tx, win: win, merged: merged, summaryLoading: summaryLoading,
-			compact: true, padTop: 14, padRight: 14 + vp.SafeRight, padBottom: padBottom, padLeft: 14 + vp.SafeLeft,
+			compact: true, padTop: 6, padRight: 14 + vp.SafeRight, padBottom: padBottom, padLeft: 14 + vp.SafeLeft,
 		})
 		u.renderUsageSubDialogs(c, t, p, tx, win, merged)
 	})
@@ -318,8 +336,10 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 		t: t, p: p, tx: tx, popupColor: popupColor, menuOpts: menuOpts,
 		showingLimits: showingLimits, compact: compact, phone: phone, embedded: embedded,
 	}
-	bar := ui.Column(c.Key("usage-topbar")).FillWidth().Shrink(0).
-		BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border)
+	bar := ui.Column(c.Key("usage-topbar")).FillWidth().Shrink(0)
+	if !embedded {
+		bar.BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border)
+	}
 	renderBreadcrumb := func() { u.renderUsageTopbarBreadcrumb(c, uc) }
 	renderPickers := func() { u.renderUsageTopbarPickers(c, uc) }
 	renderIconActions := func() { u.renderUsageTopbarIconActions(c, uc) }
@@ -334,18 +354,41 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 				padTop = args.topInset
 				padRight = 14 + args.safeRight
 				padLeft = 14 + args.safeLeft
+				padBot = 8
 				titleRowMinH = args.rowH
 				titleFontSize = 20
 			}
 			ui.Column(c).FillWidth().Padding(padTop, padRight, padBot, padLeft).Gap(8).Children(func() {
 				ui.Row(c).FillWidth().MinHeight(titleRowMinH).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					titleTxt := ui.Text(c, tx.UsageTitle()).FontSize(titleFontSize).TextColor(p.Text).SingleLine()
 					if embedded {
-						titleTxt.FontWeight(700)
+						disableMotion := u.host.MotionDisabled(c)
+						kit.PhoneHomeTopBarTitle(c, kit.PhoneHomeTopBarTitleOpts{
+							Key:           "phone-usage-title",
+							Title:         tx.MobileTabUsage(),
+							Theme:         t,
+							Palette:       p,
+							Running:       u.host.AnySessionRunning(),
+							DisableMotion: disableMotion,
+							Height:        u.host.TouchControlSize(c, 28),
+							OnClick: func() {
+								if u.Scroll.Y > 1 {
+									u.host.TouchHapticLight(c)
+									u.ScrollToTop(kit.ScrollGlideAnim(int(u.host.MotionMode())), disableMotion)
+									c.Invalidate()
+								}
+							},
+						})
 					} else {
-						titleTxt.FontWeight(600)
+						ui.Text(c, tx.UsageTitle()).FontSize(titleFontSize).FontWeight(600).TextColor(p.Text).SingleLine()
 					}
-					ui.Row(c).Gap(2).Margin(0, -6, 0, 0).AlignItems(ui.Center).Children(renderIconActions)
+					actionGap := float32(2)
+					actionRightBleed := float32(-6)
+					if embedded {
+						actionGap = kit.PhoneTopBarActionGap
+						actionRightBleed = kit.PhoneTopBarActionRightBleed
+					}
+					ui.Row(c.Key("phone-usage-top-actions")).Gap(actionGap).
+						Margin(0, actionRightBleed, 0, 0).AlignItems(ui.Center).Children(renderIconActions)
 				})
 				usageSegmented(c, "usage-metric-seg-phone", u.usageSegmentedAnim(), &u.MetricSeg, metricLabels...).
 					FillWidth().OnChange(func() {
@@ -358,6 +401,10 @@ func (u *Controller) renderUsageTopbar(c *ui.Context, args usageTopbarRenderArgs
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderPickers)
 				})
 			})
+			if embedded && u.Scroll.Y > 2 {
+				kit.ApplyMobileTopBarFrostedGlass(c, bar, kit.PhonePageCanvas(t.Dark, p), kit.PlatformDesktop, kit.MobileGlassContextActive(c))
+				kit.PhoneHomeTopBarScrollHairline(c, "phone-usage-topbar-hairline", p)
+			}
 			return
 		}
 

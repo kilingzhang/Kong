@@ -269,9 +269,15 @@ func (s *iosSQLiteStore) DeleteNodeIndex(nodeID string) error {
 	if err != nil {
 		return err
 	}
-	defer C.kc_finalize(stmt)
 	bindText(stmt, 1, id)
 	C.kc_step(stmt)
+	C.kc_finalize(stmt)
+
+	if sStmt, err := s.prepare(sqlDeleteNodeSessions); err == nil {
+		bindText(sStmt, 1, id)
+		C.kc_step(sStmt)
+		C.kc_finalize(sStmt)
+	}
 	return nil
 }
 

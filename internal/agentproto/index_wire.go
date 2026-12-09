@@ -16,6 +16,7 @@ const (
 	wireSubagentResultMaxRunes         = 160
 	wireSettledSubagentResultMaxRunes  = 120
 	wireOrchestratorActivePlanMaxBytes = 4096
+	wireClaudeCronPromptMaxBytes       = 4096
 	wireLastErrorMaxBytes              = 512
 
 	// subagentPromptStoreMaxBytes caps persisted ProviderSubagent.Prompt in
@@ -158,6 +159,13 @@ func ProjectSessionForWire(sess Session) Session {
 	out.Schedulers = sess.Schedulers.Clone()
 	if out.Schedulers.Orchestrator != nil && len(out.Schedulers.Orchestrator.ActivePlan) > wireOrchestratorActivePlanMaxBytes {
 		out.Schedulers.Orchestrator.ActivePlan = TruncateWireUTF8Bytes(out.Schedulers.Orchestrator.ActivePlan, wireOrchestratorActivePlanMaxBytes)
+	}
+	if out.Schedulers.ClaudeCron != nil {
+		for i := range out.Schedulers.ClaudeCron.Jobs {
+			if len(out.Schedulers.ClaudeCron.Jobs[i].Prompt) > wireClaudeCronPromptMaxBytes {
+				out.Schedulers.ClaudeCron.Jobs[i].Prompt = TruncateWireUTF8Bytes(out.Schedulers.ClaudeCron.Jobs[i].Prompt, wireClaudeCronPromptMaxBytes)
+			}
+		}
 	}
 
 	if len(out.LastError) > wireLastErrorMaxBytes {

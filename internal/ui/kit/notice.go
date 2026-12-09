@@ -81,6 +81,16 @@ func ApplyNoticeSurface(el ui.Element, c *ui.Context, o NoticeSurfaceOpts) Notic
 	p := o.Palette
 
 	baseBg := o.BaseBg
+	cardBorder := o.CardBorder
+	if touch {
+		cardBg, phoneBorder := PhoneCardSurface(dark, p)
+		if baseBg.A == 0 {
+			baseBg = cardBg
+		}
+		if cardBorder.A == 0 {
+			cardBorder = phoneBorder
+		}
+	}
 	if baseBg.A == 0 {
 		baseBg = p.SurfaceRaised
 	}
@@ -89,7 +99,6 @@ func ApplyNoticeSurface(el ui.Element, c *ui.Context, o NoticeSurfaceOpts) Notic
 	}
 	baseBg.A = 255
 
-	cardBorder := o.CardBorder
 	if cardBorder.A == 0 {
 		cardBorder = p.Border
 	}
@@ -97,6 +106,19 @@ func ApplyNoticeSurface(el ui.Element, c *ui.Context, o NoticeSurfaceOpts) Notic
 	bg := baseBg
 	border := cardBorder
 	text := p.Text
+	if touch {
+		// Keep touch notices clean and neutral so inline banners match mobile cards;
+		// leading dots/icons carry warning/accent/success state, while danger adds a
+		// subtle tint for error emphasis.
+		if o.Tone == NoticeToneDanger {
+			bg = baseBg.Mix(p.Danger, MapBoolFloat(dark, 0.09, 0.035))
+			bg.A = 255
+			border = p.Danger.Alpha(MapBoolFloat(dark, 0.30, 0.22))
+			text = p.DangerOnContainer
+		}
+		el.Background(bg).Border(0.5, border).Radius(o.Radius).NoShadow()
+		return NoticeSurfaceStyle{Bg: bg, Border: border, Text: text}
+	}
 	switch o.Tone {
 	case NoticeToneWarning:
 		bg = baseBg.Mix(p.Warning, MapBoolFloat(dark, 0.11, 0.06))

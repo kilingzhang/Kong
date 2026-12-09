@@ -284,11 +284,18 @@ func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []ag
 		}
 	}
 
-	if len(mediaBlocks) == 0 && (dispatch == nil || dispatch.LeadingText == "") {
-		if dispatch != nil && dispatch.CommandText != "" {
-			return dispatch.CommandText
+	if len(mediaBlocks) == 0 {
+		if dispatch == nil {
+			return baseText
 		}
-		return baseText
+		switch {
+		case dispatch.LeadingText != "" && dispatch.CommandText == "":
+			return dispatch.LeadingText
+		case dispatch.LeadingText == "" && dispatch.CommandText != "":
+			return dispatch.CommandText
+		case dispatch.LeadingText == "" && dispatch.CommandText == "":
+			return baseText
+		}
 	}
 
 	blocks := make([]map[string]any, 0, len(mediaBlocks)+2)

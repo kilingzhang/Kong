@@ -65,6 +65,9 @@ type Host interface {
 	HasGateway() bool
 	CallNodeWorkspacePortsList(ctx context.Context, sid, root string) ([]LocalDevServerEntry, error)
 	CallNodeWorkspacePortStop(ctx context.Context, sid, root string, pid int) error
+	CallNodeSessionServicesList(ctx context.Context, sid, sessionID string) ([]agentproto.SessionService, error)
+	CallNodeSessionServiceStop(ctx context.Context, sid, sessionID, serviceID string) (agentproto.SessionService, error)
+	CallNodeSessionServiceLogs(ctx context.Context, sid, sessionID, serviceID string, tail int) (kongrpc.SessionServiceLogsOutput, error)
 	GitSummaryForServer(sid, root, base string, force bool) (kongrpc.FSGitSummaryOutput, bool, string)
 	FetchGitBranchesForServer(sid, root string, onDone func(kongrpc.FSGitBranchesOutput, error))
 	CheckoutGitBranchForServer(sid string, in kongrpc.FSGitCheckoutInput, onDone func(kongrpc.FSGitCheckoutOutput, error))
@@ -114,11 +117,23 @@ type Host interface {
 
 // Controller manages thread-details card layout, workspace header controls, git actions, and modals.
 type Controller struct {
-	host              Host
-	localServersCache LocalServersCacheState
+	host                 Host
+	localServersCache    LocalServersCacheState
+	sessionServicesCache map[string]*SessionServicesCacheState
+	sessionServiceUI     SessionServiceUIState
 }
 
 // NewController constructs a thread-details controller backed by host.
 func NewController(host Host) *Controller {
-	return &Controller{host: host}
+	return &Controller{
+		host:                 host,
+		sessionServicesCache: make(map[string]*SessionServicesCacheState),
+		sessionServiceUI: SessionServiceUIState{
+			LogsOpen:    make(map[string]bool),
+			Logs:        make(map[string]kongrpc.SessionServiceLogsOutput),
+			LogsLoading: make(map[string]bool),
+			LogsErr:     make(map[string]string),
+			StopBusy:    make(map[string]bool),
+		},
+	}
 }

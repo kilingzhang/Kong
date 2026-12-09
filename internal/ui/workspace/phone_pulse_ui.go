@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,14 +13,19 @@ import (
 )
 
 // RenderPhonePulseTab renders the cross-device Pulse feed showing pending
-// confirmations, running live sessions, and theme/settings top controls.
+// confirmations, unread results, running live sessions, and top controls.
 func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32, pendingTotal int) {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
 	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
 
 	approvals := w.host.MobilePendingApprovalItems(tx)
-	running := w.phonePulseRunningSessions()
+	pulseSkip := make(map[string]struct{}, len(approvals))
+	for _, item := range approvals {
+		pulseSkip[item.SessionID] = struct{}{}
+	}
+	unread := w.phonePulseUnreadSessions(pulseSkip)
+	running := w.phonePulseRunningSessions(pulseSkip)
 	if len(approvals) > pendingTotal {
 		pendingTotal = len(approvals)
 	}
@@ -35,17 +41,32 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 	emptyMinH := max(float32(240), vp.WindowH-totalTopH-padBottom-20)
 
 	ui.Box(c.Key("phone-pulse-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
-		scroll := ui.Scroll(c.Key("phone-pulse-scroll")).Absolute().Fill().
+		// Start the viewport under the top bar so the system refresh indicator
+		// lands below the safe area instead of over the status bar.
+		scroll := ui.Scroll(c.Key("phone-pulse-scroll")).Absolute().Top(totalTopH).Right(0).Bottom(0).Left(0).
 			TrackScroll(&w.PhoneShell.PulseScroll).ScrollbarAxes(false, true)
+		if w.UseTouchUI(c) {
+			if rc := w.host.MobileRefreshControl(); rc != nil {
+				// The indicator is pinned to the viewport, so release it once
+				// the feed scrolls under it; the fetch continues in the background.
+				if rc.Refreshing && w.PhoneShell.PulseScroll.Y > 1 {
+					rc.Refreshing = false
+				}
+				if scroll.PullToRefresh(rc) {
+					w.host.MobileTriggerRefresh()
+				}
+			}
+		}
 		scrollViewH := scroll.LayoutBounds().H
 		if scrollViewH <= 0 {
 			scrollViewH = max(float32(200), vp.WindowH-totalTopH-padBottom)
 		}
 		lastRunTopY := ui.Local(c.Root(), "phone-pulse-run-top-y", func() float32 { return 0 })
+		lastUnreadTopY := ui.Local(c.Root(), "phone-pulse-unread-top-y", func() float32 { return 0 })
 		scroll.Children(func() {
 			ui.Column(c.Key("phone-pulse-content")).FillWidth().MinWidth(0).
-				Padding(totalTopH+4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(12).Children(func() {
-				if len(approvals) == 0 && len(running) == 0 {
+				Padding(4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(12).Children(func() {
+				if len(approvals) == 0 && len(unread) == 0 && len(running) == 0 {
 					w.renderPhonePulseEmpty(c, t, p, tx, emptyMinH)
 					return
 				}
@@ -55,14 +76,51 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 						w.renderPhonePulseApprovalCard(c, t, p, tx, item, disableMotion)
 					}
 				}
+				if len(unread) > 0 {
+					statusColors := kit.SidebarSessionStatusColors(t.Dark)
+					hdrRow := w.renderPhonePulseSectionHeaderTone(
+						c, p, "phone-pulse-unread-hdr", tx.MobilePulseUnreadHeading(), len(unread),
+						phonePulseUnreadTone(unread, statusColors),
+					)
+					rowsTopY := *lastUnreadTopY
+					if sb, hb := scroll.LayoutBounds(), hdrRow.LayoutBounds(); hb.H > 0 && sb.H > 0 {
+						rowsTopY = hb.Y - sb.Y + w.PhoneShell.PulseScroll.Y + hb.H + 12
+						*lastUnreadTopY = rowsTopY
+					} else if len(approvals) == 0 {
+						rowsTopY = 4 + 24 + 12
+					}
+					if len(unread) > 12 && rowsTopY > 0 {
+						overscan := max(float32(140), scrollViewH*0.25)
+						first, last, topH, botH, virtual := kit.VirtualRowRange(w.PhoneShell.PulseScroll.Y, scrollViewH, rowsTopY, 56, 12, len(unread), overscan)
+						if virtual {
+							if topH > 0 {
+								ui.Box(c.Key("phone-pulse-unread-vpad-top")).FillWidth().Height(topH).Shrink(0)
+							}
+							for i := first; i < last; i++ {
+								w.renderPhonePulseUnreadRow(c, t, p, m, tx, unread[i], disableMotion)
+							}
+							if botH > 0 {
+								ui.Box(c.Key("phone-pulse-unread-vpad-bot")).FillWidth().Height(botH).Shrink(0)
+							}
+						} else {
+							for _, sess := range unread {
+								w.renderPhonePulseUnreadRow(c, t, p, m, tx, sess, disableMotion)
+							}
+						}
+					} else {
+						for _, sess := range unread {
+							w.renderPhonePulseUnreadRow(c, t, p, m, tx, sess, disableMotion)
+						}
+					}
+				}
 				if len(running) > 0 {
 					hdrRow := w.renderPhonePulseSectionHeader(c, p, "phone-pulse-running-hdr", tx.MobilePulseRunningHeading(), len(running), false)
 					rowsTopY := *lastRunTopY
 					if sb, hb := scroll.LayoutBounds(), hdrRow.LayoutBounds(); hb.H > 0 && sb.H > 0 {
 						rowsTopY = hb.Y - sb.Y + w.PhoneShell.PulseScroll.Y + hb.H + 12
 						*lastRunTopY = rowsTopY
-					} else if len(approvals) == 0 {
-						rowsTopY = totalTopH + 4 + 24 + 12
+					} else if len(approvals) == 0 && len(unread) == 0 {
+						rowsTopY = 4 + 24 + 12
 					}
 					if len(running) > 12 && rowsTopY > 0 {
 						overscan := max(float32(140), scrollViewH*0.25)
@@ -87,6 +145,15 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 			})
 		})
 
+		if w.PhoneShell.PulseScroll.Y > 0.5 {
+			edgeAlpha := min(float32(1), w.PhoneShell.PulseScroll.Y/18)
+			kit.RenderMobileTopScrollEdgeOpacity(c, "phone-pulse-top-edge", kit.PhonePageCanvas(t.Dark, p), 24, edgeAlpha, w.IsDesktopPlatform(), w.host.Material() == 0)
+		}
+		if !kbOpen {
+			dockFadeH := kit.PhoneDockBottomOffset(vp, hwBottom) + kit.PhoneDockHeightFor(vp)*0.65
+			kit.RenderMobileBottomScrollEdge(c, "phone-pulse-bottom-edge", kit.PhonePageCanvas(t.Dark, p), dockFadeH, w.IsDesktopPlatform(), w.host.Material() == 0)
+		}
+
 		w.renderPhonePulseTopBar(c, phonePulseTopBarArgs{
 			t: t, p: p, tx: tx, vp: vp, topInset: topInset, rowH: rowH,
 			pendingTotal: pendingTotal, disableMotion: disableMotion,
@@ -105,11 +172,81 @@ type phonePulseTopBarArgs struct {
 	disableMotion bool
 }
 
-func (w *Controller) phonePulseRunningSessions() []agentproto.Session {
+func (w *Controller) phonePulseUnreadSessions(skip map[string]struct{}) []agentproto.Session {
+	visible := w.host.MobileVisibleSessions()
+	var unread []agentproto.Session
+	for _, sess := range visible {
+		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() {
+			continue
+		}
+		if !sess.HasUnread || sess.HasActiveWork() || sess.Status == "running" {
+			continue
+		}
+		if sess.PendingCount > 0 || sess.PendingApprovalCount > 0 {
+			continue
+		}
+		if _, ok := skip[sess.ID]; ok {
+			continue
+		}
+		unread = append(unread, sess)
+	}
+	sort.SliceStable(unread, func(i, j int) bool {
+		ri, rj := phonePulseUnreadRank(unread[i]), phonePulseUnreadRank(unread[j])
+		if ri != rj {
+			return ri < rj
+		}
+		if unread[i].UpdatedAt != unread[j].UpdatedAt {
+			return unread[i].UpdatedAt > unread[j].UpdatedAt
+		}
+		return unread[i].ID < unread[j].ID
+	})
+	return unread
+}
+
+func phonePulseUnreadRank(sess agentproto.Session) int {
+	switch {
+	case sess.Status == "error":
+		return 0
+	case kit.SessionHasPlanReady(sess):
+		return 1
+	default:
+		return 2
+	}
+}
+
+func phonePulseUnreadTone(sessions []agentproto.Session, colors kit.SidebarSessionColors) ui.Color {
+	allFailed, allPlanReady := len(sessions) > 0, len(sessions) > 0
+	for _, sess := range sessions {
+		if sess.Status != "error" {
+			allFailed = false
+		}
+		if !kit.SessionHasPlanReady(sess) {
+			allPlanReady = false
+		}
+	}
+	if allFailed {
+		return colors.Failed
+	}
+	if allPlanReady {
+		return colors.PlanReady
+	}
+	return colors.Completed
+}
+
+func (w *Controller) phonePulseRunningSessions(skip map[string]struct{}) []agentproto.Session {
 	visible := w.host.MobileVisibleSessions()
 	var running []agentproto.Session
 	for _, sess := range visible {
-		if sess.ArchivedAt == nil && !sess.IsHiddenChild() && sess.Status == "running" {
+		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() {
+			continue
+		}
+		if sess.PendingCount > 0 || sess.PendingApprovalCount > 0 {
+			continue
+		}
+		if _, ok := skip[sess.ID]; ok {
+			continue
+		}
+		if sess.Status == "running" || sess.HasActiveWork() {
 			running = append(running, sess)
 		}
 	}
@@ -125,31 +262,48 @@ func (w *Controller) renderPhonePulseTopBar(c *ui.Context, args phonePulseTopBar
 		Gap(8).AlignItems(ui.Center).ZIndex(6)
 	scrolled := w.PhoneShell.PulseScroll.Y > 4
 	if scrolled {
-		topBg := p.Canvas
-		topBg.A = 255
-		kit.ApplyMobileOverlayPaneGlass(c, bar, topBg, w.IsDesktopPlatform(), w.host.Material() == 0)
+		topBg := kit.PhonePageCanvas(t.Dark, p)
+		kit.ApplyMobileTopBarFrostedGlass(c, bar, topBg, w.IsDesktopPlatform(), w.host.Material() == 0)
 	}
 	bar.Children(func() {
-		ui.Text(c, tx.MobileTabPulse()).FontSize(20).FontWeight(700).TextColor(p.Text).SingleLine()
+		kit.PhoneHomeTopBarTitle(c, kit.PhoneHomeTopBarTitleOpts{
+			Key:           "phone-pulse-title",
+			Title:         tx.MobileTabPulse(),
+			Theme:         t,
+			Palette:       p,
+			Running:       w.host.AnySessionRunning(),
+			DisableMotion: disableMotion,
+			Height:        w.TouchControlSize(c, 28),
+			OnClick: func() {
+				if w.PhoneShell.PulseScroll.Y > 1 {
+					w.TouchHapticLight(c)
+					w.scrollPhoneStateToTop(&w.PhoneShell.PulseScroll, disableMotion)
+					c.Invalidate()
+				}
+			},
+		})
 		if pendingTotal > 0 {
 			badgeCol := p.Danger
 			badgeBg := p.DangerContainer
 			if badgeBg.A == 0 {
 				badgeBg = badgeCol.Alpha(0.14)
 			}
-			ui.Row(c.Key("phone-pulse-pending-chip")).Height(22).Padding(0, 8).Radius(11).
-				Center().Background(badgeBg).Border(0.5, badgeCol.Alpha(0.32)).Children(func() {
-				ui.Text(c, kit.MobileBadgeCountText(pendingTotal)).FontSize(12).FontWeight(700).
-					FontFeatures("tnum").TextColor(badgeCol).SingleLine()
+			chip := kit.ApplySubtleFadeEnterExit(c, ui.Row(c.Key("phone-pulse-pending-chip")).Height(22).Padding(0, 8).Radius(11).
+				Center().Background(badgeBg), 0)
+			chip.Children(func() {
+				kit.ApplyNumericRollTransition(c, ui.Text(c, kit.MobileBadgeCountText(pendingTotal)).FontSize(12).FontWeight(700).
+					FontFeatures("tnum").TextColor(badgeCol).SingleLine(), false)
 			})
 		}
 		ui.Spacer(c)
 
-		w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-pulse", disableMotion)
+		ui.Row(c.Key("phone-pulse-top-actions")).Gap(kit.PhoneTopBarActionGap).
+			Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {
+			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-pulse", disableMotion)
+		})
 
 		if scrolled {
-			ui.Box(c.Key("phone-pulse-topbar-hairline")).Absolute().Left(0).Right(0).Bottom(0).
-				Height(0.5).Background(p.Border.Alpha(0.65)).IgnoreInput(true)
+			kit.PhoneHomeTopBarScrollHairline(c, "phone-pulse-topbar-hairline", p)
 		}
 	})
 }
@@ -162,45 +316,21 @@ func (w *Controller) renderPhoneHomeTopBarUtilities(
 	keyPrefix string,
 	disableMotion bool,
 ) {
-	btnSize := w.TouchControlSize(c, 44)
-	themeBtn := ui.ButtonBase(c.Key(keyPrefix+"-theme-toggle")).Size(btnSize, btnSize).
-		Radius(12).Center().Shrink(0).
-		Label(tx.SidebarToggleAppearance()).Tooltip(tx.SidebarToggleAppearance())
-	themeFg := p.Muted
-	if themeBtn.Pressed() {
-		themeBtn.Background(p.Pressed)
-		themeFg = p.Text
-	} else if kit.TouchHover(c, themeBtn) {
-		themeBtn.Background(p.Hover)
-		themeFg = p.Text
-	}
-	kit.ApplyTouchPressScale(c, themeBtn, 0.92, disableMotion)
-	themeIcon := kit.AgentMoonIcon
-	if t.Dark {
-		themeIcon = kit.AgentSunIcon
-	}
-	themeBtn.Children(func() { themeIcon.StandardView(c, themeFg) })
-	kit.BindTouchClick(c, themeBtn, func() {
-		w.TouchHapticSelection(c)
-		w.host.MobileToggleAppearance(c)
-	})
-
-	cfgBtn := ui.ButtonBase(c.Key(keyPrefix+"-settings-btn")).Size(btnSize, btnSize).
-		Radius(12).Center().Shrink(0).
-		Label(tx.SidebarOpenSettings()).Tooltip(tx.SidebarOpenSettings())
-	cfgFg := p.Muted
-	if cfgBtn.Pressed() {
-		cfgBtn.Background(p.Pressed)
-		cfgFg = p.Text
-	} else if kit.TouchHover(c, cfgBtn) {
-		cfgBtn.Background(p.Hover)
-		cfgFg = p.Text
-	}
-	kit.ApplyTouchPressScale(c, cfgBtn, 0.92, disableMotion)
-	cfgBtn.Children(func() { kit.SettingsIcon.StandardView(c, cfgFg) })
-	kit.BindTouchClick(c, cfgBtn, func() {
-		w.TouchHapticSelection(c)
-		w.host.OpenSettings()
+	kit.PhoneHomeTopBarUtilities(c, kit.PhoneHomeTopBarUtilitiesOpts{
+		Theme:         t,
+		Palette:       p,
+		Tx:            tx,
+		KeyPrefix:     keyPrefix,
+		ButtonSize:    w.TouchControlSize(c, 44),
+		DisableMotion: disableMotion,
+		OnToggleTheme: func() {
+			w.TouchHapticSelection(c)
+			w.host.MobileToggleAppearance(c)
+		},
+		OnOpenSettings: func() {
+			w.TouchHapticSelection(c)
+			w.host.OpenSettings()
+		},
 	})
 }
 
@@ -226,13 +356,23 @@ func (w *Controller) renderPhonePulseSectionHeader(
 	if urgent {
 		tone = p.Danger
 	}
+	return w.renderPhonePulseSectionHeaderTone(c, p, key, title, count, tone)
+}
+
+func (w *Controller) renderPhonePulseSectionHeaderTone(
+	c *ui.Context,
+	p kit.Palette,
+	key, title string,
+	count int,
+	tone ui.Color,
+) ui.Element {
 	row := ui.Row(c.Key(key)).FillWidth().Padding(2, 2, 0, 2).Gap(6).AlignItems(ui.Center)
 	row.Children(func() {
 		ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Muted).SingleLine().Grow(1).MinWidth(0)
 		ui.Box(c).Height(20).Padding(0, 7).Radius(10).Center().
 			Background(tone.Alpha(0.12)).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d", count)).FontSize(11).FontWeight(600).
-				FontFeatures("tnum").TextColor(tone).SingleLine()
+			kit.ApplyNumericRollTransition(c, ui.Text(c, fmt.Sprintf("%d", count)).FontSize(11).FontWeight(600).
+				FontFeatures("tnum").TextColor(tone).SingleLine(), false)
 		})
 	})
 	return row
@@ -246,22 +386,19 @@ func (w *Controller) renderPhonePulseApprovalCard(
 	item kit.MobileApprovalCardItem,
 	disableMotion bool,
 ) {
-	cardBg := p.SurfaceRaised
-	if cardBg.A == 0 {
-		cardBg = p.SurfaceSubtle
-	}
-	borderCol := p.Border.Alpha(0.85)
-	borderW := float32(0.75)
+	cardBg, borderCol := kit.PhoneCardSurface(t.Dark, p)
+	borderW := float32(0.5)
 	if item.RiskDanger {
 		borderCol = p.Danger.Alpha(0.58)
 		borderW = 1
 	}
 	cardKey := fmt.Sprintf("pulse-approval-%s-%s", item.SessionID, item.RequestID)
-	card := ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Radius(14).Padding(12).Gap(8).
-		Background(cardBg).Border(borderW, borderCol)
+	card := kit.ApplyCollapseTransition(c, ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Radius(kit.PhoneCardRadius).Padding(12).Gap(8).
+		Background(cardBg).Border(borderW, borderCol))
+	kit.ApplyPhoneCardElevation(card, t.Dark)
 
 	card.Children(func() {
-		w.renderPhonePulseApprovalMeta(c, p, item)
+		w.renderPhonePulseApprovalMeta(c, t, p, item)
 
 		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			if item.RiskDanger {
@@ -276,8 +413,8 @@ func (w *Controller) renderPhonePulseApprovalCard(
 			if item.QueueLen > 1 {
 				ui.Box(c).Height(18).Padding(0, 6).Radius(9).Center().
 					Background(p.Warning.Alpha(0.16)).Children(func() {
-					ui.Text(c, fmt.Sprintf("+%d", item.QueueLen-1)).FontSize(10.5).FontWeight(600).
-						FontFeatures("tnum").TextColor(p.Warning).SingleLine()
+					kit.ApplyNumericRollTransition(c, ui.Text(c, fmt.Sprintf("+%d", item.QueueLen-1)).FontSize(10.5).FontWeight(600).
+						FontFeatures("tnum").TextColor(p.Warning).SingleLine(), false)
 				})
 			}
 		})
@@ -313,7 +450,7 @@ func (w *Controller) renderPhonePulseApprovalCard(
 	})
 }
 
-func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, p kit.Palette, item kit.MobileApprovalCardItem) {
+func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, t *ui.Theme, p kit.Palette, item kit.MobileApprovalCardItem) {
 	ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 		if host := strings.TrimSpace(item.HostLabel); host != "" {
 			ui.Row(c).Height(20).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
@@ -332,7 +469,7 @@ func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, p kit.Palette, 
 		if eng := strings.TrimSpace(item.Engine); eng != "" {
 			ui.Row(c).Height(20).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
 				Background(p.Text.Alpha(0.06)).Children(func() {
-				kit.EngineBrandIcon(eng).DrawView(c, 12, p.Muted, 0, false)
+				kit.EngineBrandIcon(eng).DrawView(c, 12, kit.EngineBrandColor(eng, t.Dark, p.Muted, false, false), 0, false)
 				ui.Text(c, eng).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
 			})
 		}
@@ -359,16 +496,18 @@ func (w *Controller) renderPhonePulseApprovalActions(
 		if appFg.A == 0 {
 			appFg = ui.Hex("#ffffff")
 		}
-		approveBtn := ui.ButtonBase(c.Key(cardKey+"-approve")).Grow(1).MinHeight(40).
-			Radius(10).Padding(0, 10).Center().Label(tx.MobilePulseApprove())
-		fill := appBg
-		if approveBtn.Pressed() {
-			fill = appBg.Mix(ui.Hex("#000000"), 0.14)
-		}
-		approveBtn.Background(fill)
-		kit.ApplyTouchPressScale(c, approveBtn, 0.96, disableMotion)
+		approveBtn := ui.ButtonBase(c.Key(cardKey + "-approve")).Grow(1).MinHeight(38).
+			Radius(10).Center().Label(tx.MobilePulseApprove())
 		approveBtn.Children(func() {
-			ui.Text(c, tx.MobilePulseApprove()).FontSize(13).FontWeight(600).TextColor(appFg).SingleLine()
+			fill := appBg
+			if approveBtn.Pressed() {
+				fill = appBg.Mix(ui.Hex("#000000"), 0.14)
+			}
+			vis := ui.Box(c).FillWidth().MinHeight(38).Padding(0, 10).Radius(10).Center().Background(fill)
+			kit.ApplyTouchPressScaleTarget(c, approveBtn, vis, 0.94, disableMotion)
+			vis.Children(func() {
+				ui.Text(c, tx.MobilePulseApprove()).FontSize(13).FontWeight(600).TextColor(appFg).SingleLine()
+			})
 		})
 		approveBtn.OnClick(func() {
 			dec := agentproto.RequestDecision{
@@ -384,17 +523,20 @@ func (w *Controller) renderPhonePulseApprovalActions(
 
 		rejBg := p.DangerContainer
 		if rejBg.A == 0 {
-			rejBg = p.Danger.Alpha(0.14)
+			rejBg = p.Danger.Alpha(0.11)
 		}
-		rejectBtn := ui.ButtonBase(c.Key(cardKey+"-reject")).MinHeight(40).
-			Radius(10).Padding(0, 12).Center().Label(tx.MobilePulseReject())
-		if rejectBtn.Pressed() {
-			rejBg = p.Danger.Alpha(0.24)
-		}
-		rejectBtn.Background(rejBg).Border(0.5, p.Danger.Alpha(0.32))
-		kit.ApplyTouchPressScale(c, rejectBtn, 0.96, disableMotion)
+		rejectBtn := ui.ButtonBase(c.Key(cardKey + "-reject")).MinHeight(38).
+			Radius(10).Center().Label(tx.MobilePulseReject())
 		rejectBtn.Children(func() {
-			ui.Text(c, tx.MobilePulseReject()).FontSize(13).FontWeight(600).TextColor(p.Danger).SingleLine()
+			bg := rejBg
+			if rejectBtn.Pressed() {
+				bg = p.Danger.Alpha(0.22)
+			}
+			vis := ui.Box(c).MinHeight(38).Padding(0, 12).Radius(10).Center().Background(bg)
+			kit.ApplyTouchPressScaleTarget(c, rejectBtn, vis, 0.94, disableMotion)
+			vis.Children(func() {
+				ui.Text(c, tx.MobilePulseReject()).FontSize(13).FontWeight(600).TextColor(p.Danger).SingleLine()
+			})
 		})
 		rejectBtn.OnClick(func() {
 			act := "decline"
@@ -408,18 +550,20 @@ func (w *Controller) renderPhonePulseApprovalActions(
 			})
 		})
 
-		openBtn := ui.ButtonBase(c.Key(cardKey+"-open")).MinHeight(40).
-			Radius(10).Padding(0, 12).Center().Label(tx.MobilePulseOpenThread())
-		openBg := p.SurfaceSubtle
-		if openBtn.Pressed() {
-			openBg = p.Pressed
-		} else if kit.TouchHover(c, openBtn) {
-			openBg = p.Hover
-		}
-		openBtn.Background(openBg).Border(0.5, p.Border.Alpha(0.75))
-		kit.ApplyTouchPressScale(c, openBtn, 0.96, disableMotion)
+		openBtn := ui.ButtonBase(c.Key(cardKey + "-open")).MinHeight(38).
+			Radius(10).Center().Label(tx.MobilePulseOpenThread())
 		openBtn.Children(func() {
-			ui.Text(c, tx.MobilePulseOpenThread()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
+			openBg := p.Text.Alpha(0.06)
+			if openBtn.Pressed() {
+				openBg = p.Pressed
+			} else if kit.TouchHover(c, openBtn) {
+				openBg = p.Hover
+			}
+			vis := ui.Box(c).MinHeight(38).Padding(0, 12).Radius(10).Center().Background(openBg)
+			kit.ApplyTouchPressScaleTarget(c, openBtn, vis, 0.94, disableMotion)
+			vis.Children(func() {
+				ui.Text(c, tx.MobilePulseOpenThread()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
 		})
 		openBtn.OnClick(func() {
 			w.TouchHapticSelection(c)
@@ -439,33 +583,24 @@ func (w *Controller) renderPhonePulseRunningRow(
 	disableMotion bool,
 ) {
 	statusColors := kit.SidebarSessionStatusColors(t.Dark)
+	stalled := (sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) || kit.SessionHasActiveTurnStall(sess)
+	statusColor := statusColors.Running
+	if stalled {
+		statusColor = statusColors.Pending
+	}
 	title := strings.TrimSpace(sess.Title)
 	if title == "" {
 		title = tx.AgentNewSession()
 	}
-	cardBg := p.SurfaceRaised
-	if cardBg.A == 0 {
-		cardBg = p.SurfaceSubtle
+	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+	label := title
+	if stalled {
+		label += " · " + tx.SidebarStalled()
 	}
-	btn := ui.ButtonBase(c.Key("pulse-running-"+sess.ID)).FillWidth().MinHeight(56).
-		Radius(13).Padding(10, 12).Gap(10).AlignItems(ui.Center).Label(title)
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else {
-		btn.Background(cardBg)
-	}
-	btn.Border(0.5, p.Border.Alpha(0.75))
-	kit.ApplyTouchPressScale(c, btn, 0.985, disableMotion)
+	btn := ui.ButtonBase(c.Key("pulse-running-" + sess.ID)).FillWidth().MinHeight(56).
+		Radius(kit.PhoneCardRadius).AlignItems(ui.Stretch).Label(label)
 
-	sid := kit.AgentSessionServerID(sess)
-	hostLabel := ""
-	if sid != kit.LocalServerID {
-		hostLabel = kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
-	}
-	projName := ""
-	if proj, ok := w.host.FindProject(sess.ProjectID); ok {
-		projName = kit.ProjectDisplayName(tx, proj)
-	}
+	projName, hostLabel := w.phonePulseSessionMeta(tx, sess)
 	effEngine := sess.EffectiveEngine()
 	startMs := max(sess.UpdatedAt, sess.CreatedAt)
 	if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
@@ -477,28 +612,154 @@ func (w *Controller) renderPhonePulseRunningRow(
 	}
 
 	btn.Children(func() {
-		ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
-			kit.RenderPixelOrbitSpinner(c, 13, t.Dark, kit.SidebarStatusSpritePalette(statusColors.Running), disableMotion)
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, title).FontSize(max(14.5, m.FontSize+1)).FontWeight(600).
-				TextColor(p.Text).SingleLine().Ellipsis("…")
-			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				if projName != "" {
-					ui.Text(c, projName).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		vis := ui.Row(c).FillWidth().MinHeight(56).Radius(kit.PhoneCardRadius).
+			Padding(10, 12).Gap(10).AlignItems(ui.Center).Border(0.5, cardBorder)
+		if btn.Pressed() {
+			vis.Background(kit.PhoneCardPressedSurface(t.Dark, p))
+		} else {
+			vis.Background(cardBg)
+			kit.ApplyPhoneCardElevation(vis, t.Dark)
+		}
+		kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.98, disableMotion)
+		vis.Children(func() {
+			ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
+				if stalled {
+					kit.RenderPixelPendingBeacon(c, 13, t.Dark, kit.SidebarStatusSpritePalette(statusColor))
+				} else {
+					kit.RenderPixelOrbitSpinner(c, 13, t.Dark, kit.SidebarStatusSpritePalette(statusColor), disableMotion)
 				}
-				if branch := strings.TrimSpace(sess.Branch); branch != "" {
-					ui.Text(c, branch).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
-				}
-				if hostLabel != "" {
-					ui.Text(c, hostLabel).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(0)
-				}
-				kit.EngineBrandIcon(effEngine).DrawView(c, 12.5, p.Muted, 0, false)
 			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, title).FontSize(max(14.5, m.FontSize+1)).FontWeight(600).
+					TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+					if stalled {
+						ui.Text(c, tx.SidebarStalled()).FontSize(11).FontWeight(600).
+							TextColor(statusColors.Pending).SingleLine().Shrink(0)
+					}
+					w.renderPhonePulseSessionMetaRow(c, t, p, projName, strings.TrimSpace(sess.Branch), hostLabel, effEngine)
+				})
+			})
+			ui.Text(c, kit.FormatSidebarDuration(tx, elapsed)).FontSize(12).FontWeight(500).
+				FontFeatures("tnum").TextColor(statusColor).SingleLine().Shrink(0)
+			kit.RenderDisclosureChevron(c, 12, 0.72, 0, p.Muted.Alpha(0.7))
 		})
-		ui.Text(c, kit.FormatSidebarDuration(tx, elapsed)).FontSize(12).FontWeight(500).
-			FontFeatures("tnum").TextColor(statusColors.Running).SingleLine().Shrink(0)
-		kit.RenderDisclosureChevron(c, 12, 0.72, 0, p.Muted.Alpha(0.7))
+	})
+
+	btn.OnClick(func() {
+		w.TouchHapticSelection(c)
+		w.PhoneShell.EnteredFromPulse = true
+		w.host.MobileOpenSessionInThread(sess.ID)
+	})
+}
+
+func (w *Controller) renderPhonePulseSessionMetaRow(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	projName, branch, hostLabel, effEngine string,
+) {
+	if projName != "" {
+		ui.Text(c, projName).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+	}
+	if branch != "" {
+		if projName != "" {
+			ui.Text(c, "·").FontSize(12).TextColor(p.Muted.Alpha(0.7)).SingleLine().Shrink(0)
+		}
+		ui.Text(c, branch).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
+	}
+	if hostLabel != "" {
+		ui.Row(c).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
+			kit.SidebarMachineIcon.DrawView(c, 11, p.Muted, 0, true).Shrink(0)
+			ui.Text(c, hostLabel).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(0)
+		})
+	}
+	kit.EngineBrandIcon(effEngine).DrawView(c, 12.5, kit.EngineBrandColor(effEngine, t.Dark, p.Muted, false, false), 0, false).Shrink(0)
+}
+
+func (w *Controller) phonePulseSessionMeta(tx locales.Messages, sess agentproto.Session) (projName, hostLabel string) {
+	sid := kit.AgentSessionServerID(sess)
+	if sid != kit.LocalServerID {
+		hostLabel = kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
+	}
+	if proj, ok := w.host.FindProject(sess.ProjectID); ok {
+		projName = kit.ProjectDisplayName(tx, proj)
+	}
+	return projName, hostLabel
+}
+
+func (w *Controller) renderPhonePulseUnreadRow(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	m kit.UIMetrics,
+	tx locales.Messages,
+	sess agentproto.Session,
+	disableMotion bool,
+) {
+	statusColors := kit.SidebarSessionStatusColors(t.Dark)
+	statusColor := statusColors.Completed
+	statusLabel := ""
+	switch {
+	case sess.Status == "error":
+		statusColor = statusColors.Failed
+		statusLabel = tx.MobileLiveActivityTurnFailed()
+	case kit.SessionHasPlanReady(sess):
+		statusColor = statusColors.PlanReady
+		statusLabel = tx.SidebarStatusPlanReady()
+	}
+	title := strings.TrimSpace(sess.Title)
+	if title == "" {
+		title = tx.AgentNewSession()
+	}
+	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+	label := title
+	if statusLabel != "" {
+		label += " · " + statusLabel
+	}
+	btn := ui.ButtonBase(c.Key("pulse-unread-" + sess.ID)).FillWidth().MinHeight(56).
+		Radius(kit.PhoneCardRadius).AlignItems(ui.Stretch).Label(label)
+
+	projName, hostLabel := w.phonePulseSessionMeta(tx, sess)
+	effEngine := sess.EffectiveEngine()
+	updatedMs := sess.UpdatedAt
+	if updatedMs <= 0 {
+		updatedMs = sess.CreatedAt
+	}
+	var elapsed time.Duration
+	if updatedMs > 0 {
+		elapsed = max(0, c.Now().Sub(time.UnixMilli(updatedMs)))
+	}
+	trailing := kit.FormatSidebarDuration(tx, elapsed)
+	if statusLabel != "" {
+		trailing = statusLabel + " · " + trailing
+	}
+
+	btn.Children(func() {
+		vis := ui.Row(c).FillWidth().MinHeight(56).Radius(kit.PhoneCardRadius).
+			Padding(10, 12).Gap(10).AlignItems(ui.Center).Border(0.5, cardBorder)
+		if btn.Pressed() {
+			vis.Background(kit.PhoneCardPressedSurface(t.Dark, p))
+		} else {
+			vis.Background(cardBg)
+			kit.ApplyPhoneCardElevation(vis, t.Dark)
+		}
+		kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.98, disableMotion)
+		vis.Children(func() {
+			ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
+				ui.Box(c).Size(8, 8).Radius(4).Background(statusColor)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, title).FontSize(max(14.5, m.FontSize+1)).FontWeight(600).
+					TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+					w.renderPhonePulseSessionMetaRow(c, t, p, projName, strings.TrimSpace(sess.Branch), hostLabel, effEngine)
+				})
+			})
+			ui.Text(c, trailing).FontSize(12).FontWeight(500).
+				FontFeatures("tnum").TextColor(statusColor).SingleLine().Shrink(0)
+			kit.RenderDisclosureChevron(c, 12, 0.72, 0, p.Muted.Alpha(0.7))
+		})
 	})
 
 	btn.OnClick(func() {

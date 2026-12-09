@@ -294,6 +294,9 @@ func (r *Controller) remoteDesktopMobileStage(c *ui.Context, p kit.Palette, tx l
 		backdrop.Background(ch.stageBg).Padding(0).AlignItems(ui.Stretch).Justify(ui.Start)
 		panel.Column().Fill().Background(ch.stageBg).Padding(0).Gap(0).Clip()
 		panel.Children(func() {
+			// Anchor modal focus on a neutral sibling so dismissing the iOS soft
+			// keyboard cannot bounce focus back into rd-mobile-kb-input.
+			kit.RenderModalFocusAnchor(c, "rd-mobile-focus-anchor")
 			if !controlling {
 				c.OnShortcut(0, ui.KeyEscape, closePanel)
 			}

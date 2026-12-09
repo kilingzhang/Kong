@@ -133,6 +133,9 @@ func (s *Service) sampleWarmThreadHandoff(
 	if threadID == "" {
 		return "", errors.New("empty previous native thread id")
 	}
+	if ps := s.activeProviderSession(sess.ID); ps != nil && providerSessionOwnsService(ps) {
+		return "", errors.New("previous provider is still running a session service")
+	}
 	prevProf := agentproto.ExecutionProfile{
 		Driver:             prevBinding.Driver,
 		ProviderInstanceID: prevBinding.ProviderInstanceID,

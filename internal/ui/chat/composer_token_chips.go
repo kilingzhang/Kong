@@ -19,6 +19,46 @@ const (
 	composerTokenChipRadius float32 = 7
 )
 
+// inlineLegacyAgentComposerSkills folds skill chips restored from older
+// drafts, queued turns, and session snapshots into the draft as normal
+// inline skill tokens.
+func inlineLegacyAgentComposerSkills(pv *PaneView) {
+	if pv == nil || len(pv.SelectedSkills) == 0 {
+		return
+	}
+	catalog := make([]agentproto.SkillMeta, 0, len(pv.SelectedSkills))
+	for _, sk := range pv.SelectedSkills {
+		catalog = append(catalog, agentproto.SkillMeta{Name: sk.Name, Path: sk.Path, Enabled: true})
+	}
+	present := make(map[string]bool, len(pv.SelectedSkills))
+	for _, tok := range agentchat.ScanSkillTokens(pv.Draft, catalog) {
+		present[strings.ToLower(tok.Name)] = true
+	}
+	var missing []string
+	seen := make(map[string]bool, len(pv.SelectedSkills))
+	for _, sk := range pv.SelectedSkills {
+		name := strings.TrimSpace(sk.Name)
+		key := strings.ToLower(name)
+		if name == "" || present[key] || seen[key] {
+			continue
+		}
+		seen[key] = true
+		missing = append(missing, name)
+	}
+	if len(missing) > 0 {
+		draft := strings.TrimRight(pv.Draft, " \t")
+		for _, name := range missing {
+			if draft != "" && !strings.HasSuffix(draft, "\n") {
+				draft += " "
+			}
+			draft += "$" + name + " "
+		}
+		pv.Draft = draft
+		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: draft}
+	}
+	pv.SelectedSkills = nil
+}
+
 // agentComposerBuiltinCommands is the set of slash commands Kong itself acts
 // on. It mirrors the ids used by the slash popup without depending on the
 // current session's menu, since a chip only marks a command that already ran

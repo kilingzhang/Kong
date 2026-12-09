@@ -1,13 +1,17 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
+	"context"
+	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/kongrpc"
+	chat "kong/internal/ui/chat"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -88,6 +92,111 @@ func TestResolveThreadDetailsCardDensity(t *testing.T) {
 	}
 	if got := threaddetails.ResolveCardDensity(160, 320, 180); got != threaddetails.DensityEssential {
 		t.Fatalf("got %q, want essential", got)
+	}
+}
+
+func TestThreadDetailsServiceBadgeAndPinnedNotice(t *testing.T) {
+	a := newApp()
+	defer a.term.Shutdown()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.ThreadDetailsOpen = true
+
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	gw := a.setTestAgentService(svc)
+	service := agentproto.SessionService{
+		ID: "svc-1", Name: "web", Command: "npm run dev", Port: 3000, State: agentproto.SessionServiceRunning,
+	}
+	gw.Handle("agent.services.list", func(context.Context, string, json.RawMessage) (any, error) {
+		return kongrpc.SessionServicesListOutput{Services: []agentproto.SessionService{service}}, nil
+	})
+	gw.Handle("agent.services.logs", func(context.Context, string, json.RawMessage) (any, error) {
+		return kongrpc.SessionServiceLogsOutput{Log: "ready on 3000\n"}, nil
+	})
+	gw.Handle("agent.services.stop", func(context.Context, string, json.RawMessage) (any, error) {
+		stopped := service
+		stopped.State = agentproto.SessionServiceStopped
+		return kongrpc.SessionServiceStopOutput{Service: stopped}, nil
+	})
+	proj, _, err := svc.AddProject("demo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := svc.CreateSession(proj.ID, "Services Test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess.ID {
+			snap.Sessions[i].ActiveServiceCount = 1
+			snap.Sessions[i].PinnedByService = true
+		}
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	for _, id := range []string{
+		"runContext", "openIn", "scripts", "branch", "gitActions", "diff", "servers",
+		"automations", "lineage", "sideChats", "usageLimits", "contextWindow",
+	} {
+		a.gwMgr().SetThreadDetailsItemVisible(id, false)
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+	tt.Frame()
+
+	tx := a.msg()
+	waitText := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if tt.HasText(want) {
+				return
+			}
+			tt.Frame()
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %q, texts=%v", want, tt.Texts())
+	}
+	if !tt.HasText(fmt.Sprintf("%s · 1", tx.TdItemServices())) {
+		t.Fatalf("expected service count badge, texts=%v", tt.Texts())
+	}
+	if !tt.HasText(tx.TdServicePinnedTitle()) || !tt.HasText(tx.TdServicePinnedBody()) {
+		t.Fatalf("expected pinned service notice, texts=%v", tt.Texts())
+	}
+	waitText("web")
+	if !tt.HasText(":3000 · npm run dev") || !tt.HasText(tx.TdServiceStateRunning()) {
+		t.Fatalf("expected service row details, texts=%v", tt.Texts())
+	}
+	click(t, tt, tx.TdServiceLogs())
+	waitText("ready on 3000")
+	click(t, tt, tx.TdServiceStop())
+	deadline := time.Now().Add(2 * time.Second)
+	for gw.CallCount("agent.services.stop") != 1 && time.Now().Before(deadline) {
+		tt.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := gw.CallCount("agent.services.stop"); got != 1 {
+		t.Fatalf("stop RPC calls = %d, want 1", got)
+	}
+}
+
+func TestRawSessionServiceEntityID(t *testing.T) {
+	cases := map[string]string{
+		"":                 "",
+		"sess-1":           "sess-1",
+		"@remote-1/sess-1": "sess-1",
+	}
+	for input, want := range cases {
+		if got := rawSessionServiceEntityID(input); got != want {
+			t.Fatalf("rawSessionServiceEntityID(%q) = %q, want %q", input, got, want)
+		}
 	}
 }
 

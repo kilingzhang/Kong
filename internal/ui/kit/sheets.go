@@ -3,19 +3,37 @@ package kit
 import (
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
-// ApplyMobileSheetGlass applies an opaque raised surface to mobile bottom sheets
-// so underlying screen text never bleeds through behind sheet controls.
+// ApplyMobileSheetGlass applies high-frost Liquid Glass to mobile bottom sheets
+// when Glass mode is active, falling back to an opaque raised surface when
+// Reduce Transparency or Classic material is active.
 func ApplyMobileSheetGlass(c *ui.Context, panel ui.Element, bg ui.Color) bool {
 	solid := bg
 	if solid.A == 0 && c != nil {
 		solid = c.Theme().Surface
 	}
 	solid.A = 255
-	panel.Background(solid)
-	return MobileGlassContextActive(c)
+	if !MobileGlassContextActive(c) {
+		panel.Background(solid)
+		return false
+	}
+	if useShaderBackdropGlass(c, PlatformDesktop) {
+		tintAlpha := float32(0.56)
+		if c != nil && c.Theme().Dark {
+			tintAlpha = 0.52
+		}
+		panel.Material(glass.Glass{
+			Style:   glass.Regular,
+			Tint:    solid.Alpha(tintAlpha),
+			Clarity: 0.04,
+		})
+		return true
+	}
+	panel.Background(solid.Alpha(0.92))
+	return true
 }
 
 type PhonePopoverSheetOpts struct {
@@ -377,4 +395,13 @@ func MobileSwipeListStateFor(c *ui.Context) *MobileSwipeListState {
 	return ui.Local(c.Root(), MobileSwipeListStateKey{}, func() MobileSwipeListState {
 		return MobileSwipeListState{}
 	})
+}
+
+// RenderModalFocusAnchor emits an invisible, in-flow, non-tab-stop focus sink
+// for zero-gap modal containers (such as full-screen stages) so MyGo's modal
+// focus trap lands on a neutral sibling rather than bouncing focus back into
+// the first TextInput when the iOS/iPadOS software keyboard is dismissed.
+func RenderModalFocusAnchor(c *ui.Context, key string) {
+	ui.Box(c.Key(key)).Size(0, 0).Shrink(0).
+		AccessHidden(true).TabStop(false).FocusRing(false)
 }

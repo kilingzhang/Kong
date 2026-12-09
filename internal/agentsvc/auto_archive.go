@@ -79,7 +79,7 @@ func isAutoArchiveSettledCandidate(sess agentproto.Session) bool {
 	if sess.PinnedAt != nil {
 		return false
 	}
-	if sess.HasActiveWork() || sess.AwaitingInput || sess.ResourcePaused() {
+	if sess.HasActiveWork() || sess.HasRunningServices() || sess.AwaitingInput || sess.ResourcePaused() {
 		return false
 	}
 	if sess.PendingCount > 0 || sess.PendingApprovalCount > 0 {
@@ -142,7 +142,7 @@ func (s *Service) autoArchiveFamilyHasWorkWithSessions(
 		if !ok || sess.ArchivedAt != nil {
 			continue
 		}
-		if sess.HasActiveWork() || sess.AwaitingInput || sess.ResourcePaused() ||
+		if sess.HasActiveWork() || sess.HasRunningServices() || sess.AwaitingInput || sess.ResourcePaused() ||
 			s.pendingCountForSession(id) > 0 || s.hasActiveTurnOrWorkForSession(id) {
 			return true
 		}

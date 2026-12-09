@@ -83,7 +83,7 @@ func (a *Controller) renderCodexSignInBanner(
 			Palette:       p,
 			Key:           "codex-banner-login-" + blkKey,
 			Label:         label,
-			Variant:       kit.NoticeActionAccentSolid,
+			Variant:       kit.NoticeActionAccentTint,
 			DisableMotion: disableMotion,
 			OnClick: func() {
 				a.Host.RunCodexAuthRPCForServer(serverID, "provider.auth.login", map[string]any{"driver": agentproto.EngineCodex}, 30*time.Second)
@@ -128,7 +128,7 @@ func (a *Controller) renderCodexWaitingAuthBanner(
 				Palette:       p,
 				Key:           "codex-wait-open-" + blkKey,
 				Label:         tx.CodexAccountOpenPageAction(),
-				Variant:       kit.NoticeActionAccentSolid,
+				Variant:       kit.NoticeActionAccentTint,
 				DisableMotion: disableMotion,
 				OnClick: func() {
 					a.AgentOpenInternalURL(anchorBlockForBanner(blkKey), serverID, authURL)

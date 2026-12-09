@@ -425,8 +425,9 @@ def resolve_ios_push_helper(workspace, env):
 
 def sync_ios(
     explicit_devices=None,
-    profile_name="Kong Development",
-    live_activity_profile="Kong Live Activity Development",
+    profile_name="Kong XR Ad Hoc",
+    live_activity_profile="Kong Live Activity XR Ad Hoc",
+    distribution="ad-hoc",
     hosts=None,
     use_mesh=True,
 ):
@@ -441,7 +442,7 @@ def sync_ios(
         cfg_path = workspace / "mygo.json"
         cfg = json.loads(cfg_path.read_text())
         ios_cfg = cfg.setdefault("ios", {})
-        ios_cfg["distribution"] = "development"
+        ios_cfg["distribution"] = distribution
         ios_cfg["provisioningProfile"] = profile_name
         for ext in ios_cfg.get("extensions", []):
             if isinstance(ext, dict) and "KongLiveActivity.appex" in str(ext.get("path", "")):
@@ -456,7 +457,7 @@ def sync_ios(
             build_num = str(ios_cfg.get("buildNumber", "1"))
             run("bash", str(live_activity_script), "--sdk", "iphoneos",
                 "--version", ver, "--build-number", build_num, cwd=workspace, env=env)
-        print(f"==> Building iOS development bundle (profile: {profile_name})", flush=True)
+        print(f"==> Building iOS {distribution} bundle (profile: {profile_name})", flush=True)
         run("go", "tool", "mygo", "build", "-platform", "ios", cwd=workspace, env=env)
 
         out_dir = workspace / cfg.get("out", "build") / "ios-arm64"
@@ -522,10 +523,12 @@ def main():
                         help="skip macOS build/install and only build + install iOS to connected physical iOS devices")
     parser.add_argument("--ios-device", action="append", metavar="UDID_OR_NAME",
                         help="target specific connected physical iOS device(s) (repeatable; implies --sync-ios)")
-    parser.add_argument("--ios-profile", default="Kong Development",
-                        help="Xcode development provisioning profile name for iOS installs (default: 'Kong Development')")
-    parser.add_argument("--ios-live-activity-profile", default="Kong Live Activity Development",
-                        help="Xcode development provisioning profile for KongLiveActivity.appex (default: 'Kong Live Activity Development')")
+    parser.add_argument("--ios-profile", default="Kong XR Ad Hoc",
+                        help="iOS provisioning profile name for direct installs (default: 'Kong XR Ad Hoc', uses Production CloudKit)")
+    parser.add_argument("--ios-live-activity-profile", default="Kong Live Activity XR Ad Hoc",
+                        help="iOS provisioning profile for KongLiveActivity.appex (default: 'Kong Live Activity XR Ad Hoc')")
+    parser.add_argument("--ios-distribution", choices=("ad-hoc", "development"), default=None,
+                        help="iOS signing distribution mode (default: inferred from --ios-profile; ad-hoc uses Production CloudKit)")
     parser.add_argument("--ios-local-only", action="store_true",
                         help="only probe local devicectl instead of also probing enabled remote mesh Macs for paired iOS devices")
     parser.add_argument("--sync-all", action="store_true",
@@ -572,10 +575,14 @@ def main():
         if do_mesh:
             sync_mesh(APP, args.sync_host, force=args.force_sync)
         if do_ios:
+            ios_dist = args.ios_distribution
+            if not ios_dist:
+                ios_dist = "development" if "development" in args.ios_profile.lower() else "ad-hoc"
             sync_ios(
                 explicit_devices=args.ios_device,
                 profile_name=args.ios_profile,
                 live_activity_profile=args.ios_live_activity_profile,
+                distribution=ios_dist,
                 hosts=args.sync_host,
                 use_mesh=not args.ios_local_only,
             )

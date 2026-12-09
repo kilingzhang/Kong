@@ -36,6 +36,9 @@ type Host interface {
 	RefreshControl() *ui.RefreshState
 	CloseCompactSidebar()
 	ShowMainWindow()
+	MobileToggleAppearance(c *ui.Context)
+	OpenSettings()
+	AnySessionRunning() bool
 	OpenInternalBrowserURL(serverID, rawURL string)
 	InvalidateAllWindows()
 	MarkVisibleActiveSessionRead()

@@ -70,6 +70,20 @@ func (h *usageHost) ShowMainWindow() {
 		h.a.win.Focus()
 	}
 }
+func (h *usageHost) MobileToggleAppearance(c *ui.Context) {
+	if c != nil && c.Theme().Dark {
+		h.a.prefs.Interface.Scheme = 1
+	} else {
+		h.a.prefs.Interface.Scheme = 2
+	}
+	h.a.preferencesChanged()
+}
+func (h *usageHost) OpenSettings() {
+	h.a.openSettings()
+}
+func (h *usageHost) AnySessionRunning() bool {
+	return h.a.sidebarUI().AnySessionRunning()
+}
 func (h *usageHost) OpenInternalBrowserURL(serverID, rawURL string) {
 	if h.a.openInternalBrowserURL("", serverID, rawURL) && h.a.wsCtrl().IsDesktopPlatform() {
 		h.ShowMainWindow()

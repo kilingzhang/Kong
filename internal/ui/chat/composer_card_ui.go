@@ -56,6 +56,8 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 			} else if expBtn.Hovered() {
 				expBtn.Background(surf.RowHover)
 			}
+			kit.ApplyHoverColorTransition(c, expBtn)
+			kit.ApplyTouchPressScale(c, expBtn, 0.94, fc.DisableMotion)
 			expCol := tones.Secondary
 			if pv.CompFocus.ComposerExpanded {
 				expCol = p.Accent
@@ -88,12 +90,11 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 				Label(voiceLbl).Tooltip(voiceLbl)
 			if voiceBtn.Pressed() {
 				voiceBtn.Background(p.Pressed)
-				if !fc.DisableMotion && !kit.UsesTouchControls(c) {
-					voiceBtn.Scale(0.96, 0.96)
-				}
 			} else if voiceBtn.Hovered() {
 				voiceBtn.Background(surf.RowHover)
 			}
+			kit.ApplyHoverColorTransition(c, voiceBtn)
+			kit.ApplyTouchPressScale(c, voiceBtn, 0.94, fc.DisableMotion)
 			voiceBtn.Children(func() {
 				kit.MicIcon.StandardView(c, tones.Secondary)
 			})
@@ -289,6 +290,7 @@ func (a *Controller) renderComposerInputRow(
 func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnifiedComposerArgs) {
 	t, p, tones, tx := args.T, args.P, args.Tones, args.Tx
 	blk, pv, proj, hasProj := args.Blk, args.Pv, args.Proj, args.HasProj
+	inlineLegacyAgentComposerSkills(pv)
 	effModel, shownEffort, effSandbox := args.EffModel, args.ShownEffort, args.effSandbox
 	running, isDraft := args.Running, args.IsDraft
 	onSubmit, onInterrupt := args.OnSubmit, args.onInterrupt
@@ -391,18 +393,28 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 	group.Children(func() {
 		var fileDragOver bool
 		compactResting := a.mobileComposerCompactResting(c, group, blk, pv, sv, isDraft)
+		cardBorderW := float32(0.75)
+		cardShadowY := float32(6)
+		cardShadowBlur := float32(24)
+		cardShadowCol := ui.RGBA(15, 18, 30, .065)
+		if t.Dark {
+			cardShadowCol = ui.RGBA(0, 0, 0, .24)
+		} else {
+			cardBorderW = 0.5
+		}
 		card := workbench.ComposerCard(c.Key("composer-card-"+blk.ID), workbench.ComposerStyle{
-			Radius: 16, Background: surf.PopoverBg, BorderWidth: 0.75, BorderColor: tones.CardBorder,
-			ShadowY: 4, ShadowBlur: 18, ShadowColor: ui.RGBA(0, 0, 0, .07),
+			Radius: 18, Background: surf.PopoverBg, BorderWidth: cardBorderW, BorderColor: tones.CardBorder,
+			ShadowY: cardShadowY, ShadowBlur: cardShadowBlur, ShadowColor: cardShadowCol,
 		}, func(card ui.Element) {
 			fc.local = ui.Local(card, "composer-smart-state", func() agentComposerSmartLocal { return agentComposerSmartLocal{} })
 			fileDragOver = a.handleAgentComposerDrop(c, blk.ID, card)
 		})
+		kit.ApplyHoverColorTransition(c, card)
 		fc.composerMorph = 1
-		fc.cardRadius = 16
+		fc.cardRadius = 18
 		if !isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() {
 			fc.composerMorph = a.mobileComposerMorphProgress(c, card, compactResting, disableMotion)
-			fc.cardRadius = a.applyMobileComposerCardChrome(c, t, card, surf, tones, fc.composerMorph)
+			fc.cardRadius = a.applyMobileComposerCardChrome(c, t, p, card, surf, tones, fc.composerMorph)
 		}
 		a.applyComposerSendFeedback(c, fc, card)
 		fc.vpFlags.compactCapsuleInline = compactResting && fc.composerMorph < 0.35

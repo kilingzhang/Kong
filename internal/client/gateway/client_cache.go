@@ -115,9 +115,20 @@ func (g *Manager) InitClientCacheAt(dbPath string) {
 
 func (g *Manager) applyLoadedNodeIndexes(entries []clientcache.CachedNodeIndex) bool {
 	loadedAny := false
+	var stale []string
 	g.rt.Mu.Lock()
 	if g.rt.Nodes == nil {
 		g.rt.Nodes = make(map[string]*MeshNodeState, len(entries))
+	}
+	liveAuthoritative := g.rt.MeshSnapshotApplied
+	var hostKeep map[string]bool
+	if liveAuthoritative {
+		hostKeep = make(map[string]bool, len(g.rt.Hosts))
+		for _, h := range g.rt.Hosts {
+			if hid := pathfmt.NormalizeServerID(h.ID); hid != "" && hid != LocalServerID {
+				hostKeep[hid] = true
+			}
+		}
 	}
 	for _, entry := range entries {
 		id := pathfmt.NormalizeServerID(entry.NodeID)
@@ -136,6 +147,10 @@ func (g *Manager) applyLoadedNodeIndexes(entries []clientcache.CachedNodeIndex) 
 		}
 		node := g.rt.Nodes[id]
 		if node == nil {
+			if liveAuthoritative && !hostKeep[id] {
+				stale = append(stale, id)
+				continue
+			}
 			node = &MeshNodeState{ServerConnState: ServerConnState{Gen: 1}}
 			g.rt.Nodes[id] = node
 		}
@@ -151,7 +166,57 @@ func (g *Manager) applyLoadedNodeIndexes(entries []clientcache.CachedNodeIndex) 
 		}
 	}
 	g.rt.Mu.Unlock()
+	if len(stale) > 0 {
+		g.DeleteClientCacheNodes(stale...)
+	}
 	return loadedAny
+}
+
+// DeleteClientCacheNodes cancels any pending debounced saves for nodeIDs and
+// removes their cached node indexes and sessions from client-cache.db.
+func (g *Manager) DeleteClientCacheNodes(nodeIDs ...string) {
+	if g == nil || len(nodeIDs) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(nodeIDs))
+	seen := make(map[string]bool, len(nodeIDs))
+	for _, raw := range nodeIDs {
+		sid := pathfmt.NormalizeServerID(raw)
+		if sid == "" || seen[sid] {
+			continue
+		}
+		seen[sid] = true
+		ids = append(ids, sid)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	g.rt.Cache.Mu.Lock()
+	for _, sid := range ids {
+		if t := g.rt.Cache.IndexTimers[sid]; t != nil {
+			t.Stop()
+			delete(g.rt.Cache.IndexTimers, sid)
+		}
+	}
+	for sessID, t := range g.rt.Cache.SessionTimers {
+		ownerSID, _ := pathfmt.SplitServerEntityID(sessID)
+		if seen[pathfmt.NormalizeServerID(ownerSID)] {
+			if t != nil {
+				t.Stop()
+			}
+			delete(g.rt.Cache.SessionTimers, sessID)
+		}
+	}
+	st := g.rt.Cache.Store
+	g.rt.Cache.Mu.Unlock()
+	if st == nil {
+		return
+	}
+	go func() {
+		for _, sid := range ids {
+			_ = st.DeleteNodeIndex(sid)
+		}
+	}()
 }
 
 func (g *Manager) CloseClientCache() {

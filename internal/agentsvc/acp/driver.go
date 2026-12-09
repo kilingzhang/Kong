@@ -50,6 +50,7 @@ type Driver struct {
 	modelCatalog func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
 	skillCatalog func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	idleTimeout  time.Duration
+	serviceProbe func(rootPID int) agentsvc.ServiceProbeState
 
 	mu                 sync.RWMutex
 	closed             bool
@@ -473,6 +474,8 @@ type Session struct {
 	alive                   bool
 	clientGen               uint64
 	idleTimer               *time.Timer
+	servicePinned           bool
+	startingTurn            bool
 	activeTurnID            string
 	lastTurnID              string
 	activeTurnCancel        context.CancelFunc
@@ -539,7 +542,14 @@ func (s *Session) CurrentEffort() string {
 func (s *Session) RunningBackgroundTaskCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.bg.outlivingBgTools) + len(s.bg.carryoverSubagents)
+	ids := make(map[string]struct{}, len(s.bg.outlivingBgTools)+len(s.bg.carryoverSubagents))
+	for id := range s.bg.outlivingBgTools {
+		ids[id] = struct{}{}
+	}
+	for id := range s.bg.carryoverSubagents {
+		ids[id] = struct{}{}
+	}
+	return len(ids)
 }
 
 // BackgroundTaskItemIDs returns the IDs of outliving background tool items on s.
@@ -581,27 +591,115 @@ func (s *Session) armIdleTimer() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopIdleTimerLocked()
-	if !s.alive || s.activeTurnID != "" || s.client == nil || s.driver == nil || s.driver.idleTimeout <= 0 {
+	if !s.alive || s.startingTurn || s.activeTurnID != "" || s.client == nil || s.driver == nil || s.driver.idleTimeout <= 0 {
 		return
 	}
 	s.idleTimer = time.AfterFunc(s.driver.idleTimeout, s.onIdleTimeout)
 }
 
+func (s *Session) armIdleTimerAfter(delay time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopIdleTimerLocked()
+	if !s.alive || s.startingTurn || s.activeTurnID != "" || s.client == nil || s.driver == nil {
+		return
+	}
+	if delay <= 0 {
+		delay = s.driver.idleTimeout
+	}
+	s.idleTimer = time.AfterFunc(delay, s.onIdleTimeout)
+}
+
 func (s *Session) onIdleTimeout() {
 	s.mu.Lock()
-	if !s.alive || s.activeTurnID != "" || s.client == nil {
+	if !s.alive || s.startingTurn || s.activeTurnID != "" || s.client == nil {
 		s.idleTimer = nil
 		s.mu.Unlock()
 		return
 	}
+	if len(s.bg.outlivingBgTools) > 0 {
+		s.mu.Unlock()
+		s.armIdleTimer()
+		return
+	}
 	guard := s.delegatedTaskWillWake
+	client := s.client
 	s.mu.Unlock()
 
 	if guard != nil && guard() {
 		s.armIdleTimer()
 		return
 	}
+	if client != nil && client.PID() > 0 {
+		switch s.unmanagedServiceState(client.PID()) {
+		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+			s.setServicePinned(true)
+			s.armIdleTimerAfter(30 * time.Second)
+			return
+		default:
+			s.setServicePinned(false)
+		}
+	}
 	_ = s.Close()
+}
+
+func (s *Session) unmanagedServiceState(rootPID int) agentsvc.ServiceProbeState {
+	if rootPID <= 1 {
+		return agentsvc.ServiceProbeNone
+	}
+	if s != nil && s.driver != nil && s.driver.serviceProbe != nil {
+		return s.driver.serviceProbe(rootPID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return agentsvc.ProbeProviderService(ctx, rootPID)
+}
+
+// OwnsProviderService reports whether the live ACP client still owns a user
+// listener, so provider switches and context clears cannot kill it.
+func (s *Session) OwnsProviderService() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	client := s.client
+	s.mu.Unlock()
+	if client == nil || client.PID() <= 1 {
+		return false
+	}
+	switch s.unmanagedServiceState(client.PID()) {
+	case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+		s.setServicePinned(true)
+		return true
+	default:
+		s.setServicePinned(false)
+		return false
+	}
+}
+
+func (s *Session) setServicePinned(pinned bool) {
+	s.mu.Lock()
+	if pinned && !s.alive {
+		s.mu.Unlock()
+		return
+	}
+	if s.servicePinned == pinned {
+		s.mu.Unlock()
+		return
+	}
+	s.servicePinned = pinned
+	sessionID := s.sessionID
+	s.mu.Unlock()
+	if s.driver == nil || s.driver.svc == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	_, _, _ = s.driver.svc.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
+		if st.PinnedByService == pinned {
+			return false
+		}
+		st.PinnedByService = pinned
+		return true
+	})
 }
 
 // ListSlashCommands returns cached slash commands advertised via `available_commands_update`.

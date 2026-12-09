@@ -44,6 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_session_hydrates_lru
 			updated_at_ms = excluded.updated_at_ms
 	`
 	sqlDeleteNodeIndex      = `DELETE FROM node_indexes WHERE node_id = ?`
+	sqlDeleteNodeSessions   = `DELETE FROM session_hydrates WHERE server_id = ?`
 	sqlSelectSessionHydrate = `
 		SELECT session_id, server_id, instance_id, last_seq, updated_at_ms, payload_zst
 		FROM session_hydrates WHERE session_id = ?

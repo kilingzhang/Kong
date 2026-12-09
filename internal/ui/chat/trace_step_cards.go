@@ -17,6 +17,8 @@ import (
 	"kong/internal/ui/kit"
 )
 
+type reviewTargetMatchKey struct{}
+
 func renderSessionActionPopoverFrame(
 	c *ui.Context, t *ui.Theme, surf kit.AgentSurfaceSpec, panel ui.Element,
 	width float32, title string, anchor ui.Element,
@@ -90,21 +92,27 @@ func (a *Controller) renderAgentReviewTargetChips(c *ui.Context, surf kit.AgentS
 			selected := pv.ReqDeck.reviewTargetKind == opt.Kind
 			btn := ui.ButtonBase(c.Key("review-tgt-"+opt.Kind)).Height(tgtH).Padding(0, 12).Radius(9).
 				Center().Label(opt.Label).AccessSelected(selected)
-			if selected {
-				btn.Background(surf.SegmentActiveBg).Border(0.5, p.Accent.Alpha(0.38))
-			} else if btn.Pressed() {
-				btn.Background(p.Pressed).Border(0.5, surf.PopoverBorder)
-			} else if kit.TouchHover(c, btn) {
-				btn.Background(surf.RowHover).Border(0.5, surf.PopoverBorder)
-			} else {
-				btn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
+			if !selected {
+				if btn.Pressed() {
+					btn.Background(p.Pressed).Border(0.5, surf.PopoverBorder)
+				} else if kit.TouchHover(c, btn) {
+					btn.Background(surf.RowHover).Border(0.5, surf.PopoverBorder)
+				} else {
+					btn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
+				}
 			}
+			kit.ApplyHoverColorTransition(c, btn)
 			kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 			fg := tones.Secondary
 			if selected {
 				fg = p.Accent
 			}
 			btn.Children(func() {
+				if selected {
+					glide := ui.Box(c.Key("review-tgt-glide-"+opt.Kind)).Absolute().Fill().ZIndex(-1).Radius(9).
+						Background(surf.SegmentActiveBg).Border(0.5, p.Accent.Alpha(0.38)).IgnoreInput(true)
+					kit.ApplySharedSelectionMatch(c, glide, reviewTargetMatchKey{})
+				}
 				ui.Text(c, opt.Label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
 			})
 			kind := opt.Kind
@@ -212,7 +220,7 @@ func (a *Controller) renderAgentReviewBody(c *ui.Context, surf kit.AgentSurfaceS
 		(pv.ReqDeck.reviewTargetKind == "custom" && strings.TrimSpace(pv.ReqDeck.reviewInstructions) != "")
 
 	if pv.ReqDeck.ReviewError != "" && !reviewPending {
-		errRow := ui.Row(c.Key("review-pop-error")).FillWidth().Padding(6, 9).Gap(8).AlignItems(ui.Center)
+		errRow := kit.ApplyCollapseTransition(c, ui.Row(c.Key("review-pop-error")).FillWidth().Padding(6, 9).Gap(8).AlignItems(ui.Center))
 		errStyle := kit.ApplyNoticeSurface(errRow, c, kit.NoticeSurfaceOpts{
 			Palette:    p,
 			CardBorder: tones.CardBorder,

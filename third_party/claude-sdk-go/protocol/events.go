@@ -307,6 +307,42 @@ func (e TaskNotificationEvent) EventType() string { return "system:task_notifica
 func (e TaskNotificationEvent) Meta() FrameMeta   { return e.MetaData }
 func (TaskNotificationEvent) isClaudeEvent()      {}
 
+// ScheduledTaskFireEvent carries `system` (`subtype: "scheduled_task_fire"`),
+// emitted when a session cron or self-paced wakeup fires.
+type ScheduledTaskFireEvent struct {
+	MetaData FrameMeta
+	TaskID   string `json:"taskId"`
+	Cron     string `json:"cron"`
+	CronKind string `json:"cronKind"`
+	TaskKind string `json:"taskKind"`
+	Prompt   string `json:"prompt"`
+	Content  string `json:"content"`
+}
+
+func (e ScheduledTaskFireEvent) EventType() string { return "system:scheduled_task_fire" }
+func (e ScheduledTaskFireEvent) Meta() FrameMeta   { return e.MetaData }
+func (ScheduledTaskFireEvent) isClaudeEvent()      {}
+
+// SessionCronCarryTask is one job inside a `session_cron_carry` attachment.
+type SessionCronCarryTask struct {
+	ID        string `json:"id"`
+	Cron      string `json:"cron"`
+	Prompt    string `json:"prompt"`
+	CreatedAt int64  `json:"createdAt"`
+	Recurring bool   `json:"recurring"`
+}
+
+// SessionCronCarryEvent carries transcript attachment metadata that rehydrates
+// live session cron jobs after compaction or resume.
+type SessionCronCarryEvent struct {
+	MetaData FrameMeta
+	Tasks    []SessionCronCarryTask
+}
+
+func (e SessionCronCarryEvent) EventType() string { return "attachment:session_cron_carry" }
+func (e SessionCronCarryEvent) Meta() FrameMeta   { return e.MetaData }
+func (SessionCronCarryEvent) isClaudeEvent()      {}
+
 // TaskUpdatedEvent carries `system` (`subtype: "task_updated"`).
 type TaskUpdatedEvent struct {
 	MetaData FrameMeta
@@ -720,6 +756,21 @@ func DecodeFrame(line []byte) (Event, error) {
 		}
 		return PromptSuggestionEvent{MetaData: meta, Suggestion: f.Suggestion, Text: f.Text}, nil
 
+	case "attachment":
+		var f struct {
+			Attachment struct {
+				Type  string                 `json:"type"`
+				Tasks []SessionCronCarryTask `json:"tasks"`
+			} `json:"attachment"`
+		}
+		if err := json.Unmarshal(trimmed, &f); err != nil {
+			return nil, err
+		}
+		if f.Attachment.Type == "session_cron_carry" {
+			return SessionCronCarryEvent{MetaData: meta, Tasks: f.Attachment.Tasks}, nil
+		}
+		return UnknownFrameEvent{MetaData: meta}, nil
+
 	case "stream_event":
 		var f struct {
 			Event StreamInnerEvent `json:"event"`
@@ -885,6 +936,28 @@ func decodeSystemFrame(meta FrameMeta, trimmed []byte) (Event, error) {
 			return nil, err
 		}
 		return TaskNotificationEvent{MetaData: meta, Frame: f}, nil
+
+	case "scheduled_task_fire":
+		var f struct {
+			TaskID   string `json:"taskId"`
+			Cron     string `json:"cron"`
+			CronKind string `json:"cronKind"`
+			TaskKind string `json:"taskKind"`
+			Prompt   string `json:"prompt"`
+			Content  string `json:"content"`
+		}
+		if err := json.Unmarshal(trimmed, &f); err != nil {
+			return nil, err
+		}
+		return ScheduledTaskFireEvent{
+			MetaData: meta,
+			TaskID:   strings.TrimSpace(f.TaskID),
+			Cron:     strings.TrimSpace(f.Cron),
+			CronKind: strings.TrimSpace(f.CronKind),
+			TaskKind: strings.TrimSpace(f.TaskKind),
+			Prompt:   f.Prompt,
+			Content:  f.Content,
+		}, nil
 
 	case "task_updated":
 		var f struct {

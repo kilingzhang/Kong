@@ -1,12 +1,15 @@
 package threaddetails
 
 import (
+	"context"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestResolveCardLayoutMatchesT3Code(t *testing.T) {
@@ -96,4 +99,104 @@ func TestCollectBranchListsAndPaneMenus(t *testing.T) {
 	if GitActionLabel(tx, "commit") == "" || ProjectScriptIconRef("test") != kit.ScriptTestIcon {
 		t.Fatal("unexpected helper outputs")
 	}
+}
+
+func TestClaudeCronRowTitle(t *testing.T) {
+	cases := map[string]string{
+		"/loop 10m Refactor the project in Rust":   "Refactor the project in Rust",
+		"/loop /agents-skills:review Check layout": "Check layout",
+		"/proactive 10m Check the deploy\nsecond":  "Check the deploy",
+		"Inspect the interaction design\nsecond":   "Inspect the interaction design",
+	}
+	for input, want := range cases {
+		if got := claudeCronRowTitle(input); got != want {
+			t.Fatalf("claudeCronRowTitle(%q) = %q, want %q", input, got, want)
+		}
+	}
+	if !isClaudeCronIntervalToken("10m") || !isClaudeCronIntervalToken("2H") || isClaudeCronIntervalToken("m10") {
+		t.Fatal("unexpected interval token detection")
+	}
+}
+
+func TestSessionServicePresentationHelpers(t *testing.T) {
+	tx := locales.In("en")
+	if got := sessionServiceStateLabel(tx, agentproto.SessionServiceRunning); got != "Running" {
+		t.Fatalf("running label = %q", got)
+	}
+	if got := sessionServiceStateLabel(tx, agentproto.SessionServiceFailed); got != "Failed" {
+		t.Fatalf("failed label = %q", got)
+	}
+	if !sessionServiceIsLive(agentproto.SessionServiceStarting) ||
+		!sessionServiceIsLive(agentproto.SessionServiceRunning) ||
+		sessionServiceIsLive(agentproto.SessionServiceStopped) ||
+		sessionServiceIsLive(agentproto.SessionServiceFailed) {
+		t.Fatal("unexpected live service states")
+	}
+	if got := shortServiceCommand("  npm   run dev\n--host 0.0.0.0  "); got != "npm run dev" {
+		t.Fatalf("shortServiceCommand = %q", got)
+	}
+	first := []agentproto.SessionService{{ID: "a", Name: "web", State: agentproto.SessionServiceRunning, Port: 3000, UpdatedAtMs: 1}}
+	if !sameSessionServices(first, append([]agentproto.SessionService(nil), first...)) {
+		t.Fatal("expected identical service lists to compare equal")
+	}
+	changed := append([]agentproto.SessionService(nil), first...)
+	changed[0].State = agentproto.SessionServiceFailed
+	if sameSessionServices(first, changed) {
+		t.Fatal("expected changed service state to compare different")
+	}
+	if got := sessionServiceDisplayName(agentproto.SessionService{ID: "svc-1"}); got != "svc-1" {
+		t.Fatalf("display name = %q", got)
+	}
+}
+
+type serviceCacheTestHost struct {
+	Host
+	services  []agentproto.SessionService
+	listCalls atomic.Int32
+	stopCalls atomic.Int32
+}
+
+func (h *serviceCacheTestHost) HasGateway() bool                    { return true }
+func (h *serviceCacheTestHost) NormalizeServerID(sid string) string { return sid }
+func (h *serviceCacheTestHost) PostHubUIUpdate(fn func())           { fn() }
+func (h *serviceCacheTestHost) InvalidateAllWindows()               {}
+func (h *serviceCacheTestHost) QueueErrorToast(error)               {}
+func (h *serviceCacheTestHost) CallNodeSessionServicesList(context.Context, string, string) ([]agentproto.SessionService, error) {
+	h.listCalls.Add(1)
+	return append([]agentproto.SessionService(nil), h.services...), nil
+}
+func (h *serviceCacheTestHost) CallNodeSessionServiceStop(_ context.Context, _, _, serviceID string) (agentproto.SessionService, error) {
+	h.stopCalls.Add(1)
+	return agentproto.SessionService{ID: serviceID, State: agentproto.SessionServiceStopped}, nil
+}
+
+func TestCachedSessionServicesRefreshesOnDemandAndAfterStop(t *testing.T) {
+	host := &serviceCacheTestHost{
+		services: []agentproto.SessionService{{
+			ID: "svc-1", Name: "web", Command: "npm run dev", Port: 3000, State: agentproto.SessionServiceRunning,
+		}},
+	}
+	ctrl := NewController(host)
+	waitFor := func(cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if cond() {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("timed out waiting for service cache")
+	}
+
+	ctrl.CachedSessionServices("local", "sess-1")
+	waitFor(func() bool { return len(ctrl.CachedSessionServices("local", "sess-1")) == 1 })
+	ctrl.CachedSessionServices("local", "sess-1")
+	time.Sleep(5 * time.Millisecond)
+	if got := host.listCalls.Load(); got != 1 {
+		t.Fatalf("list calls within cache TTL = %d, want 1", got)
+	}
+
+	ctrl.StopSessionService("local", "sess-1", "svc-1")
+	waitFor(func() bool { return host.stopCalls.Load() == 1 && host.listCalls.Load() == 2 })
 }

@@ -474,6 +474,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 func spawnAntigravityStdioProcess(spec agentproto.AntigravitySpawnSpec) (agentproto.AntigravityStdioPipes, error) {
 	cmd := exec.Command(spec.ExecutablePath, spec.Args...)
 	agentsvc.HideExecCmdWindow(cmd)
+	agentsvc.SetProcessGroup(cmd)
 	if spec.Dir != "" {
 		cmd.Dir = spec.Dir
 	}
@@ -506,8 +507,13 @@ func spawnAntigravityStdioProcess(spec agentproto.AntigravitySpawnSpec) (agentpr
 		Stderr: stderrPipe,
 		Wait:   cmd.Wait,
 		Kill: func() error {
-			if cmd.Process != nil {
-				return cmd.Process.Kill()
+			if cmd.Process == nil {
+				return nil
+			}
+			pid := cmd.Process.Pid
+			_ = agentsvc.KillProcessGroup(pid, 250*time.Millisecond)
+			if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				return err
 			}
 			return nil
 		},

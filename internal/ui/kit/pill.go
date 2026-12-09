@@ -213,11 +213,24 @@ func ApplyPillSurfaceCore(el ui.Element, c *ui.Context, o PillSurfaceOpts) ui.El
 	p, radius, tinted, hovered, pressed, opaque := o.Palette, o.Radius, o.Tinted, o.Hovered, o.Pressed, o.Opaque
 	t := c.Theme()
 	prefs := c.Preferences()
-	glass := o.GlassMaterial && !prefs.ReduceTransparency
+	useGlass := o.GlassMaterial && !prefs.ReduceTransparency
 
 	el.Radius(radius)
 
-	face := pillSurfaceBaseFace(t, p, glass, tinted)
+	if useGlass && !opaque && MobileGlassContextActive(c) && useShaderBackdropGlass(c, PlatformDesktop) {
+		ApplyMobileFloatingPillGlass(c, el, MobileFloatingPillOpts{
+			Palette:       p,
+			Radius:        radius,
+			Interactive:   false,
+			Hovered:       hovered,
+			Pressed:       pressed,
+			Desktop:       PlatformDesktop,
+			GlassMaterial: o.GlassMaterial,
+		})
+		return el
+	}
+
+	face := pillSurfaceBaseFace(t, p, useGlass, tinted)
 	if opaque {
 		face.A = 255
 	}
@@ -237,7 +250,7 @@ func ApplyPillSurfaceCore(el ui.Element, c *ui.Context, o PillSurfaceOpts) ui.El
 			shadowY, shadowBlur, shadowSpread, shadowAlpha = 3, 9, 0, 0.04
 		case hovered:
 			hover := ui.Hex("#ffffff")
-			if glass {
+			if useGlass {
 				hover = ui.RGBA(255, 255, 255, 0.97)
 			}
 			if tinted {

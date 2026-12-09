@@ -246,3 +246,47 @@ func TestAutoArchiveVisibleFamilyDeferralAndDetach(t *testing.T) {
 		}
 	})
 }
+
+func TestAutoArchiveSkipsSessionsWithRunningServices(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*agentproto.Session)
+		clear  func(*agentproto.Session)
+	}{
+		{
+			name:   "detached_service",
+			mutate: func(st *agentproto.Session) { st.ActiveServiceCount = 1 },
+			clear:  func(st *agentproto.Session) { st.ActiveServiceCount = 0 },
+		},
+		{
+			name:   "pinned_unmanaged_service",
+			mutate: func(st *agentproto.Session) { st.PinnedByService = true },
+			clear:  func(st *agentproto.Session) { st.PinnedByService = false },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, project := newLifecycleService(t)
+			sess := createArchiveFamilySession(t, svc, project.ID, "", agentproto.LineageKindRoot)
+			if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+				tc.mutate(st)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			markArchiveExpired(t, svc, sess.ID)
+			if count := svc.SweepExpiredSettledSessions(context.Background()); count != 0 {
+				t.Fatalf("archived session with running service: %d", count)
+			}
+			assertArchiveFamily(t, svc, false, sess.ID)
+
+			if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
+				tc.clear(st)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if count := svc.SweepExpiredSettledSessions(context.Background()); count != 1 {
+				t.Fatalf("idle session without services: archived=%d", count)
+			}
+			assertArchiveFamily(t, svc, true, sess.ID)
+		})
+	}
+}

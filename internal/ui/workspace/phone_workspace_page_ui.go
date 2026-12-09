@@ -170,7 +170,7 @@ func (w *Controller) renderPhoneWorkspaceBodyHost(
 		if allowUnderlay {
 			kit.ResetPhoneModalUnderlayProgress(c)
 		}
-		wsBody := ui.Column(c.Key("phone-ws-page-body-"+rpBlk.ID)).Fill().MinWidth(0).MinHeight(0).
+		wsBody := ui.Column(c.Key("phone-ws-page-body-" + rpBlk.ID)).Fill().MinWidth(0).MinHeight(0).
 			Background(args.ThreadBg).Clip()
 		if cacheBody {
 			wsBody.Cache()
@@ -362,38 +362,41 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 			if title == "" {
 				title = tx.AgentSideChatFleeting()
 			}
-			row := ui.ButtonBase(c.Key(keyPrefix+blk.ID+"-"+sc.ID)).
-				FillWidth().Height(rowH).Padding(0, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).
+			row := ui.ButtonBase(c.Key(keyPrefix + blk.ID + "-" + sc.ID)).
+				FillWidth().Height(rowH).Radius(rowRadius).AlignItems(ui.Stretch).
 				Label(title)
-			if touch {
-				row.Background(p.SurfaceSubtle).Border(0.5, p.Border)
-			}
-			if row.Pressed() {
-				row.Background(p.Pressed)
-			} else if kit.TouchHover(c, row) {
-				row.Background(surf.RowHover)
-			}
-			if touch {
-				kit.ApplyTouchPressScale(c, row, 0.97, disableMotion)
-			}
 			row.Children(func() {
+				vis := ui.Row(c).Fill().Padding(0, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center)
 				if touch {
-					ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
-						Background(p.Accent.Alpha(0.11)).Children(func() {
-						kit.AgentSideChatIcon.StandardView(c, p.Accent)
-					})
-					ui.Text(c, title).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				} else {
-					kit.AgentSideChatIcon.StandardView(c, tones.Secondary).Shrink(0)
-					ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					vis.Background(p.Text.Alpha(0.045))
 				}
-				if sc.HasActiveWork() {
-					ui.Row(c).Height(20).Padding(0, 7).Radius(10).Gap(4).AlignItems(ui.Center).
-						Background(p.AccentContainer).Shrink(0).Children(func() {
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
-						ui.Text(c, tx.MobileFilterRunning()).FontSize(10.5).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
-					})
+				if row.Pressed() {
+					vis.Background(p.Pressed)
+				} else if kit.TouchHover(c, row) {
+					vis.Background(surf.RowHover)
 				}
+				if touch {
+					kit.ApplyTouchPressScaleTarget(c, row, vis, 0.97, disableMotion)
+				}
+				vis.Children(func() {
+					if touch {
+						ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
+							Background(p.Accent.Alpha(0.11)).Children(func() {
+							kit.AgentSideChatIcon.StandardView(c, p.Accent)
+						})
+						ui.Text(c, title).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					} else {
+						kit.AgentSideChatIcon.StandardView(c, tones.Secondary).Shrink(0)
+						ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					}
+					if sc.HasActiveWork() {
+						ui.Row(c).Height(20).Padding(0, 7).Radius(10).Gap(4).AlignItems(ui.Center).
+							Background(p.AccentContainer).Shrink(0).Children(func() {
+							ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
+							ui.Text(c, tx.MobileFilterRunning()).FontSize(10.5).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
+						})
+					}
+				})
 			})
 			row.OnClick(func() {
 				w.TouchHapticSelection(c)
@@ -443,29 +446,32 @@ func (w *Controller) renderRightPanelReopenClosedButton(c *ui.Context, rc *right
 	}
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 	ui.Box(c.Key(keyPrefix+"wrap-"+blk.ID)).FillWidth().Padding(8, 0, 0, 0).Children(func() {
-		btn := ui.ButtonBase(c.Key(keyPrefix+blk.ID)).
-			FillWidth().Height(rowH).Padding(0, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).
+		btn := ui.ButtonBase(c.Key(keyPrefix + blk.ID)).
+			FillWidth().Height(rowH).Radius(rowRadius).AlignItems(ui.Stretch).
 			Label(tx.RpTabReopenClosed())
-		if touch {
-			btn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
-		}
-		if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if kit.TouchHover(c, btn) {
-			btn.Background(surf.RowHover)
-		}
-		kit.ApplyTouchPressScale(c, btn, 0.97, disableMotion)
 		btn.Children(func() {
+			vis := ui.Row(c).Fill().Padding(0, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center)
 			if touch {
-				ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
-					Background(p.Text.Alpha(0.07)).Children(func() {
-					kit.ImgEditUndoIcon.StandardView(c, p.Text)
-				})
-				ui.Text(c, tx.RpTabReopenClosed()).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			} else {
-				kit.ImgEditUndoIcon.StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, tx.RpTabReopenClosed()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				vis.Background(p.Text.Alpha(0.045))
 			}
+			if btn.Pressed() {
+				vis.Background(p.Pressed)
+			} else if kit.TouchHover(c, btn) {
+				vis.Background(surf.RowHover)
+			}
+			kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.97, disableMotion)
+			vis.Children(func() {
+				if touch {
+					ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
+						Background(p.Text.Alpha(0.07)).Children(func() {
+						kit.ImgEditUndoIcon.StandardView(c, p.Text)
+					})
+					ui.Text(c, tx.RpTabReopenClosed()).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				} else {
+					kit.ImgEditUndoIcon.StandardView(c, tones.Secondary).Shrink(0)
+					ui.Text(c, tx.RpTabReopenClosed()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				}
+			})
 		})
 		btn.OnClick(func() {
 			w.TouchHapticSelection(c)

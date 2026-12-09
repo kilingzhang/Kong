@@ -8,6 +8,7 @@ import (
 	claudeSDK "github.com/kilingzhang/claude-sdk-go/claude"
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"strings"
 	"sync"
 	"time"
@@ -237,6 +238,13 @@ func (s *Session) stopAllBackgroundTasks(ctx context.Context) error {
 	wg.Wait()
 	if stopErr == nil {
 		return nil
+	}
+	if proc.PID() > 0 {
+		switch s.unmanagedServiceState(proc.PID()) {
+		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+			s.setServicePinned(true)
+			return stopErr
+		}
 	}
 
 	s.mu.Lock()

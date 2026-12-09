@@ -55,23 +55,20 @@ func (g *Manager) prepareMobileIngressConnectOnMain(gw BootstrapGateway, switche
 			g.srv.ConnLife.Lost = false
 			g.srv.Status = kongproto.ServerStatus{}
 			g.rt.Mu.Lock()
+			staleCacheNodes := make([]string, 0, len(g.rt.Nodes)+1)
+			staleCacheNodes = append(staleCacheNodes, LocalServerID)
+			for id := range g.rt.Nodes {
+				staleCacheNodes = append(staleCacheNodes, id)
+			}
 			g.rt.Nodes = make(map[string]*MeshNodeState)
+			g.rt.MeshSnapshotApplied = false
 			clear(g.rt.NodeConfigs)
 			g.rt.Hosts = nil
 			g.rt.HostsHash = ""
 			g.rt.LocalAgentIndex = agentproto.IndexSnapshot{}
 			g.rt.Mu.Unlock()
 			g.BumpStateRev()
-			g.rt.Cache.Mu.Lock()
-			if t := g.rt.Cache.IndexTimers[LocalServerID]; t != nil {
-				t.Stop()
-				delete(g.rt.Cache.IndexTimers, LocalServerID)
-			}
-			cacheStore := g.rt.Cache.Store
-			g.rt.Cache.Mu.Unlock()
-			if cacheStore != nil {
-				go func() { _ = cacheStore.DeleteNodeIndex(LocalServerID) }()
-			}
+			g.DeleteClientCacheNodes(staleCacheNodes...)
 			if oldGW != nil {
 				go func(old Client) {
 					_ = old.Close(context.Background())

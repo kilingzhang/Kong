@@ -283,34 +283,6 @@ func renderAgentComposerDropOverlay(c *ui.Context, p kit.Palette, surf kit.Agent
 	})
 }
 
-func renderAgentComposerSkillChips(c *ui.Context, args AgentComposerDeckArgs) {
-	p, surf, tx, blk, pv := args.P, args.Surf, args.Tx, args.Blk, args.Pv
-	for idx, sk := range pv.SelectedSkills {
-		i := idx
-		skillName := sk.Name
-		ui.Row(c.Key("composer-skill-"+blk.ID+"-"+skillName+"-"+strconv.Itoa(i))).
-			Height(26).Padding(0, 4, 0, 8).Radius(7).Gap(5).AlignItems(ui.Center).
-			Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.32)).Children(func() {
-			ui.Text(c, "$"+skillName).FontSize(11.5).FontWeight(500).TextColor(p.Accent).
-				MaxWidth(160).SingleLine().Ellipsis("…")
-			rm := ui.ButtonBase(c.Key("composer-skill-rm-"+blk.ID+"-"+strconv.Itoa(i))).
-				Size(16, 16).Radius(4).Center().
-				Label(tx.AgentRemoveChip() + " $" + skillName).Tooltip(tx.AgentRemoveChip())
-			if rm.Pressed() {
-				rm.Background(p.Pressed)
-			} else if rm.Hovered() {
-				rm.Background(surf.RowHover)
-			}
-			rm.Children(func() { kit.CloseIcon.StandardView(c, p.Accent) })
-			rm.OnClick(func() {
-				if i >= 0 && i < len(pv.SelectedSkills) {
-					pv.SelectedSkills = append(pv.SelectedSkills[:i], pv.SelectedSkills[i+1:]...)
-				}
-			})
-		})
-	}
-}
-
 func (a *Controller) renderAgentComposerImageChip(c *ui.Context, args AgentComposerDeckArgs, i int, m agentproto.MediaInput, renderRemove func()) {
 	p, tones, surf, tx, blk, projectRoot := args.P, args.Tones, args.Surf, args.Tx, args.Blk, args.ProjectRoot
 	src := AgentMediaItemSource(m)
@@ -456,11 +428,10 @@ func (a *Controller) renderAgentComposerFileChip(c *ui.Context, args AgentCompos
 func (a *Controller) renderAgentComposerChips(c *ui.Context, args AgentComposerDeckArgs) {
 	p, tones, surf, tx, blk, pv := args.P, args.Tones, args.Surf, args.Tx, args.Blk, args.Pv
 	media, _ := AgentNormalizeMediaAndAttachments(pv.Media, pv.Attachments)
-	if len(pv.SelectedSkills) == 0 && len(media) == 0 {
+	if len(media) == 0 {
 		return
 	}
 	ui.Row(c.Key("composer-attachments-" + blk.ID)).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		renderAgentComposerSkillChips(c, args)
 		for idx, item := range media {
 			i := idx
 			m := item

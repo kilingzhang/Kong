@@ -135,15 +135,29 @@ func notificationSoundPreviewButton(c *ui.Context, p kit.Palette, key, label, ac
 	if disabled {
 		foreground = p.Muted.Alpha(.45)
 	}
+	touch := kit.UsesTouchControls(c)
 	h := kit.WorkspaceControlSize(c, 26)
 	r := float32(7)
-	if kit.UsesTouchControls(c) {
-		h = max(h, 38)
+	if touch {
+		h = 34
 		r = 9
 	}
-	b := ui.ButtonBase(c.Key(key)).Label(accessibility).Height(h).Padding(0, 10).Radius(r).
+	b := ui.ButtonBase(c.Key(key)).Label(accessibility).Height(h).Padding(0, 11).Radius(r).
 		Gap(6).Center().Shrink(0).Disabled(disabled)
-	b.Background(kit.SettingsButtonFill(t, segmentColor, kit.TouchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.12))
+	if touch {
+		bg := t.Text.Alpha(.06)
+		if t.Dark {
+			bg = t.Text.Alpha(.09)
+		}
+		if b.Pressed() {
+			bg = p.Pressed
+		} else if kit.TouchHover(c, b) {
+			bg = p.Hover
+		}
+		b.Background(bg)
+	} else {
+		b.Background(kit.SettingsButtonFill(t, segmentColor, kit.TouchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.12))
+	}
 	kit.ApplyTouchPressScale(c, b, 0.95, c.Preferences().ReduceMotion)
 	if b.Clicked() {
 		kit.PlayTouchHapticSelection(c)
@@ -311,11 +325,16 @@ func (s *Controller) generalNotificationsSubpage(c *ui.Context, p kit.Palette, c
 			positionDetail = tx.NotifChannelNeedsInApp()
 		}
 		kit.SettingsRow(c, p, tx.NotifPosition(), positionDetail, func() {
+			touch := kit.UsesTouchControls(c)
 			gridW, gridH, cellW, cellH, cellR := float32(118), float32(74), float32(31), float32(18), float32(4)
-			if kit.UsesTouchControls(c) {
-				gridW, gridH, cellW, cellH, cellR = 160, 88, 44, 32, 6
+			if touch {
+				gridW, gridH, cellW, cellH, cellR = 160, 88, 44, 32, 7
 			}
-			ui.Column(c).Width(gridW).Height(gridH).Padding(6).Radius(10).Background(trackColor).Border(1, t.Text.Alpha(.14)).Justify(ui.SpaceBetween).Children(func() {
+			gridBox := ui.Column(c).Width(gridW).Height(gridH).Padding(6).Radius(10).Background(trackColor).Justify(ui.SpaceBetween)
+			if !touch {
+				gridBox.Border(1, t.Text.Alpha(.14))
+			}
+			gridBox.Children(func() {
 				for row := 0; row < 2; row++ {
 					ui.Row(c).Gap(6).Children(func() {
 						for col := 0; col < 3; col++ {
@@ -323,7 +342,7 @@ func (s *Controller) generalNotificationsSubpage(c *ui.Context, p kit.Palette, c
 							label := NotificationPositionLabel(tx, i)
 							b := ui.ButtonBase(c.Key("notif-pos-" + string(rune('0'+i)))).Label(label).Width(cellW).Height(cellH).Radius(cellR).Center().Disabled(!n.Tabs)
 							if i == n.Position {
-								b.Background(p.Accent).Border(1, p.Accent)
+								b.Background(p.Accent)
 								b.Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
 							} else {
 								cellBg := segmentColor
@@ -332,7 +351,10 @@ func (s *Controller) generalNotificationsSubpage(c *ui.Context, p kit.Palette, c
 								} else if kit.TouchHover(c, b) {
 									cellBg = cellBg.Mix(t.Text, .08)
 								}
-								b.Background(cellBg).Border(1, t.Text.Alpha(.12))
+								b.Background(cellBg)
+								if !touch {
+									b.Border(1, t.Text.Alpha(.12))
+								}
 							}
 							kit.ApplyTouchPressScale(c, b, 0.92, s.host.MotionDisabled(c))
 							b.OnClick(func() {

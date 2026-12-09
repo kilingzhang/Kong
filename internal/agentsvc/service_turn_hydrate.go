@@ -465,6 +465,9 @@ func (s *Service) Close() error {
 	if closer, ok := s.hooks.worktreeMgr.(interface{ Close() error }); ok && closer != nil {
 		_ = closer.Close()
 	}
+	if s.sessionServices != nil {
+		_ = s.sessionServices.Close(context.Background())
+	}
 	_ = s.store.Close()
 	if s.db != nil {
 		_ = s.db.Close()

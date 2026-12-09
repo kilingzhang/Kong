@@ -26,6 +26,7 @@ type claudeProcLifecycle struct {
 	startedClaudeVersion      string
 	startedPluginDirs         []string
 	recycleForExtensionChange bool
+	servicePinned             bool
 }
 
 type claudeMCPSessionState struct {
@@ -44,6 +45,7 @@ type claudeMCPSessionState struct {
 }
 
 type claudeTurnExecState struct {
+	starting           bool
 	activeTurnID       string
 	lastTurnID         string
 	activeTurnDone     chan struct{}
@@ -112,6 +114,7 @@ type claudeTaskTrackerState struct {
 	monitorCallIDs               map[string]bool // tool_use IDs for Monitor calls even when reported as local_bash
 	monitorTasks                 map[string]bool
 	scheduledWakeups             map[string]bool
+	claudeCrons                  map[string]agentproto.ClaudeCronJob
 	stopTaskWaiters              map[string]chan struct{}
 	pendingWakeupUntil           time.Time
 	pendingWakeupTimer           *time.Timer

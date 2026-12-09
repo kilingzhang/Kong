@@ -11,6 +11,8 @@ import (
 
 const phoneNewTaskSheetKey = "phone-new-task-sheet"
 
+type mobileNewTaskProjectMatchKey struct{}
+
 // RenderPhoneNewTaskSheet presents the workspace setup sheet for a new
 // cross-device session. Engine and prompt selection happen on the session page.
 func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics) {
@@ -105,16 +107,21 @@ func (w *Controller) renderNewTaskSheetHeader(
 
 		closeBtn := ui.ButtonBase(c.Key("phone-new-task-close")).Size(36, 36).Radius(18).
 			Center().Shrink(0).Label(tx.UsageClose()).Tooltip(tx.UsageClose())
-		bg := p.Text.Alpha(0.07)
-		if closeBtn.Pressed() {
-			bg = p.Pressed
-		} else if kit.TouchHover(c, closeBtn) {
-			bg = p.Hover
-		}
-		closeBtn.Background(bg)
-		kit.ApplyTouchPressScale(c, closeBtn, 0.92, disableMotion)
 		closeBtn.Children(func() {
-			kit.CloseIcon.StandardView(c, p.Muted)
+			vis := ui.Box(c).Fill().Radius(18).Center()
+			if !kit.ApplyMobileControlGlass(c, vis, p, 18, true, closeBtn.Pressed(), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+				bg := p.Text.Alpha(0.07)
+				if closeBtn.Pressed() {
+					bg = p.Pressed
+				} else if kit.TouchHover(c, closeBtn) {
+					bg = p.Hover
+				}
+				vis.Background(bg)
+			}
+			kit.ApplyTouchPressScaleTarget(c, closeBtn, vis, 0.88, disableMotion)
+			vis.Children(func() {
+				kit.CloseIcon.StandardView(c, p.Muted)
+			})
 		})
 		kit.BindTouchClick(c, closeBtn, func() {
 			w.TouchHapticLight(c)
@@ -185,20 +192,23 @@ func (w *Controller) renderNewTaskProjectGroup(
 				curHost := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(curSID))
 				expanded := w.PhoneShell.NewTaskProjectExpanded
 				summaryBtn := ui.ButtonBase(c.Key("new-task-proj-summary")).FillWidth().MinHeight(50).
-					Padding(8, 12).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
+					Padding(8, 12).AlignItems(ui.Center).Justify(ui.Start).
 					AccessSelected(expanded).Label(curName)
 				if summaryBtn.Pressed() {
 					summaryBtn.Background(p.Pressed)
 				}
-				kit.ApplyTouchPressScale(c, summaryBtn, 0.99, disableMotion)
 				summaryBtn.Children(func() {
-					kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
-						Dark: t.Dark, P: p, Name: curName, Size: 24, Radius: 6, FontSize: 10.5,
+					vis := ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center)
+					kit.ApplyTouchPressScaleTarget(c, summaryBtn, vis, 0.985, disableMotion)
+					vis.Children(func() {
+						kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
+							Dark: t.Dark, P: p, Name: curName, Size: 24, Radius: 6, FontSize: 10.5,
+						})
+						kit.ApplyContentMorphTransition(c, ui.Text(c, curName).FontSize(14).FontWeight(600).TextColor(p.Text).
+							Grow(1).MinWidth(0).SingleLine().Ellipsis("…"))
+						renderProjHostBadge(curHost)
+						kit.ChevronUpDown.StandardView(c, p.Muted).Shrink(0)
 					})
-					ui.Text(c, curName).FontSize(14).FontWeight(600).TextColor(p.Text).
-						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					renderProjHostBadge(curHost)
-					kit.ChevronUpDown.StandardView(c, p.Muted).Shrink(0)
 				})
 				summaryBtn.OnClick(func() {
 					w.TouchHapticSelection(c)
@@ -207,58 +217,70 @@ func (w *Controller) renderNewTaskProjectGroup(
 				if !expanded {
 					return
 				}
-				ui.Box(c).FillWidth().Height(0.5).Background(p.Border.Alpha(0.75))
 			}
 
-			ui.Scroll(c.Key("new-task-proj-list-scroll")).FillWidth().MaxHeight(208).ScrollbarAxes(false, true).Children(func() {
-				ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-					for i, proj := range projects {
-						projItem := proj
-						if i > 0 {
-							ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(p.Border.Alpha(0.75))
-						}
-						selected := draft.ProjectID == projItem.ID
-						projName := kit.ProjectDisplayName(tx, projItem)
-						sid, _ := kit.SplitServerEntityID(projItem.ID)
-						hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
+			listWrap := kit.ApplyCollapseTransition(c, ui.Column(c.Key("new-task-proj-list-wrap")).FillWidth().MinWidth(0))
+			listWrap.Children(func() {
+				if len(projects) > 1 {
+					ui.Box(c).FillWidth().Height(0.5).Background(p.Border.Alpha(0.75))
+				}
+				ui.Scroll(c.Key("new-task-proj-list-scroll")).FillWidth().MaxHeight(208).ScrollbarAxes(false, true).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).Children(func() {
+						for i, proj := range projects {
+							projItem := proj
+							if i > 0 {
+								ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(p.Border.Alpha(0.75))
+							}
+							selected := draft.ProjectID == projItem.ID
+							projName := kit.ProjectDisplayName(tx, projItem)
+							sid, _ := kit.SplitServerEntityID(projItem.ID)
+							hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
 
-						row := ui.ButtonBase(c.Key("new-task-proj-"+projItem.ID)).FillWidth().MinHeight(46).
-							Padding(8, 12).Gap(10).AlignItems(ui.Center).Justify(ui.Start).
-							AccessSelected(selected).Label(projName)
-						if selected {
+							row := ui.ButtonBase(c.Key("new-task-proj-"+projItem.ID)).FillWidth().MinHeight(46).
+								Padding(8, 12).AlignItems(ui.Center).Justify(ui.Start).
+								AccessSelected(selected).Label(projName)
 							rowBg := p.AccentContainer
 							if rowBg.A == 0 {
 								rowBg = p.Accent.Alpha(0.12)
 							}
-							row.Background(rowBg)
-						} else if row.Pressed() {
-							row.Background(p.Pressed)
-						}
-						kit.ApplyTouchPressScale(c, row, 0.99, disableMotion)
-						row.Children(func() {
-							kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
-								Dark:     t.Dark,
-								P:        p,
-								Name:     projName,
-								Size:     24,
-								Radius:   6,
-								FontSize: 10.5,
-							})
-							ui.Text(c, projName).FontSize(14).FontWeight(500).TextColor(p.Text).
-								Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-							renderProjHostBadge(hostLbl)
-							if selected {
-								kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
+							if !selected && row.Pressed() {
+								row.Background(p.Pressed)
 							}
-						})
-						row.OnClick(func() {
-							w.TouchHapticSelection(c)
-							draft.ProjectID = projItem.ID
-							w.PhoneShell.NewTaskProjectExpanded = false
-							w.host.MobileEnsureEnginesForProject(projItem.ID)
-							w.syncNewTaskDraftDefaults(draft, projects)
-						})
-					}
+							kit.ApplyHoverColorTransition(c, row)
+							row.Children(func() {
+								if selected {
+									glide := ui.Box(c.Key("new-task-proj-glide-" + projItem.ID)).
+										Absolute().Fill().ZIndex(-1).Background(rowBg).IgnoreInput(true)
+									kit.ApplySharedSelectionMatch(c, glide, mobileNewTaskProjectMatchKey{})
+								}
+								vis := ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center)
+								kit.ApplyTouchPressScaleTarget(c, row, vis, 0.985, disableMotion)
+								vis.Children(func() {
+									kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{
+										Dark:     t.Dark,
+										P:        p,
+										Name:     projName,
+										Size:     24,
+										Radius:   6,
+										FontSize: 10.5,
+									})
+									ui.Text(c, projName).FontSize(14).FontWeight(500).TextColor(p.Text).
+										Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+									renderProjHostBadge(hostLbl)
+									if selected {
+										kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
+									}
+								})
+							})
+							row.OnClick(func() {
+								w.TouchHapticSelection(c)
+								draft.ProjectID = projItem.ID
+								w.PhoneShell.NewTaskProjectExpanded = false
+								w.host.MobileEnsureEnginesForProject(projItem.ID)
+								w.syncNewTaskDraftDefaults(draft, projects)
+							})
+						}
+					})
 				})
 			})
 		})
@@ -315,21 +337,26 @@ func (w *Controller) renderNewTaskContinueFooter(
 	disableMotion bool,
 ) {
 	btn := ui.ButtonBase(c.Key("new-task-continue-btn")).FillWidth().Height(46).
-		Radius(12).Center().Shrink(0).Label(tx.AgentNewSession())
-	bg := p.Accent
-	if btn.Pressed() {
-		bg = p.Accent.Mix(ui.Hex("#000000"), 0.14)
-	} else if kit.TouchHover(c, btn) {
-		bg = p.Accent.Mix(ui.Hex("#ffffff"), 0.08)
-	}
-	btn.Background(bg)
-	kit.ApplyTouchPressScale(c, btn, 0.97, disableMotion)
+		Radius(14).Center().Shrink(0).Label(tx.AgentNewSession())
 	fg := p.AccentOnSolid
 	if fg.A == 0 {
 		fg = ui.Hex("#ffffff")
 	}
 	btn.Children(func() {
-		ui.Text(c, tx.AgentNewSession()).FontSize(15).FontWeight(600).TextColor(fg).SingleLine()
+		vis := ui.Box(c).Fill().Radius(14).Center()
+		if !kit.ApplyMobileTintedOrbGlass(c, vis, p.Accent, 14, btn.Pressed(), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+			bg := p.Accent
+			if btn.Pressed() {
+				bg = p.Accent.Mix(ui.Hex("#000000"), 0.14)
+			} else if kit.TouchHover(c, btn) {
+				bg = p.Accent.Mix(ui.Hex("#ffffff"), 0.08)
+			}
+			vis.Background(bg)
+		}
+		kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.96, disableMotion)
+		vis.Children(func() {
+			ui.Text(c, tx.AgentNewSession()).FontSize(15).FontWeight(600).TextColor(fg).SingleLine()
+		})
 	})
 	kit.BindTouchClick(c, btn, func() {
 		projID := draft.ProjectID

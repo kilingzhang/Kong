@@ -211,7 +211,8 @@ func (d *Controller) renderActiveIngressGatewaySection(c *ui.Context, p kit.Pale
 			})
 		}
 
-		if d.host.IsDesktopPlatform() {
+		hasRecoveryActions := !connected && !switching && d.host.HasIngressGatewayTarget()
+		if d.host.IsDesktopPlatform() || !hasRecoveryActions {
 			ui.Row(c.Key("active-ingress-gateway-row")).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 				renderSummary()
 				ui.Row(c.Key("active-ingress-gateway-actions")).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderActions)
@@ -250,12 +251,24 @@ func (d *Controller) renderIngressSwitchControl(c *ui.Context, args ingressSwitc
 	if args.Switching {
 		btnLabel = args.Tx.GatewayIngressSwitching()
 	}
-	btn := kit.SettingsButton(c, "ingress-gateway-switch", args.P, btnLabel).Disabled(args.Switching)
-	btn.OnClick(func() {
-		d.host.TouchHapticSelection(c)
-		d.host.ToggleIngressSwitchMenuOpen()
-		d.host.InvalidateAllWindows()
-	})
+	var btn ui.Element
+	if !d.host.IsDesktopPlatform() {
+		btn = renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+			key: "ingress-gateway-switch", p: args.P, label: btnLabel,
+			accent: true, softFill: true, disabled: args.Switching,
+			onClick: func() {
+				d.host.ToggleIngressSwitchMenuOpen()
+				d.host.InvalidateAllWindows()
+			},
+		})
+	} else {
+		btn = kit.SettingsButton(c, "ingress-gateway-switch", args.P, btnLabel).Disabled(args.Switching)
+		btn.OnClick(func() {
+			d.host.TouchHapticSelection(c)
+			d.host.ToggleIngressSwitchMenuOpen()
+			d.host.InvalidateAllWindows()
+		})
+	}
 	kit.PhonePopoverOrSheet(c, btn, kit.PhonePopoverSheetOpts{
 		Key:              "ingress-switch-sheet",
 		Open:             d.host.IngressSwitchMenuOpenPtr(),

@@ -526,145 +526,164 @@ func (s *Controller) renderScheduledTaskRow(
 	busy := st.BusyTaskKeys[taskKey]
 	isWebhook := task.Schedule.Type == agentproto.ScheduleTypeWebhook
 
-	row := ui.Row(c.Key("sched-task-row-"+taskKey)).FillWidth().Padding(11, 0).Gap(12).AlignItems(ui.Start)
-	row.Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, task.Title).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
-				if proj, ok := s.host.FindProject(kit.QualifyServerEntityID(serverID, task.ProjectID)); ok {
-					ui.Box(c).Padding(1, 6).Radius(5).Background(p.Text.Alpha(.06)).Shrink(0).Children(func() {
-						ui.Text(c, s.host.ProjectDisplayName(tx, proj)).FontSize(10.5).TextColor(p.Muted).SingleLine()
-					})
+	isPhone := kit.IsPhoneWorkspace(c)
+	renderEnableSwitch := func() {
+		enabledVal := task.Enabled
+		sw := kit.SettingsSwitchKeyed(c.Key("sched-task-enable-"+taskKey), &enabledVal).
+			Label(tx.SchedTaskEnableLabelFmt(task.Title)).Disabled(busy)
+		sw.OnChange(func() {
+			next := enabledVal
+			st.BusyTaskKeys[taskKey] = true
+			s.host.SetScheduledTaskEnabledAsync(serverID, task.ID, next, func(_ agentproto.ScheduledTask, err error) {
+				delete(st.BusyTaskKeys, taskKey)
+				if err != nil {
+					s.host.SetScheduledTasksError(serverID, err.Error())
 				}
 			})
-
-			promptPreview := strings.ReplaceAll(strings.TrimSpace(task.Prompt), "\n", " ")
-			if len(promptPreview) > 160 {
-				promptPreview = promptPreview[:160] + "…"
-			}
-			ui.Text(c, promptPreview).FontSize(12).TextColor(p.Muted).MaxLines(2)
-			if task.DeviceRequirements != nil {
-				deviceLabel := tx.DevicePlacementAutomatic()
-				if task.SessionID != "" {
-					if session, ok := s.host.FindSessionAny(kit.QualifyServerEntityID(serverID, task.SessionID)); ok {
-						deviceLabel = s.SettingsTargetLabel(tx, kit.ExecutionDeviceServerID(session))
-					}
-				}
-				ui.Text(c, tx.DevicePlacementTitle()+": "+deviceLabel).FontSize(11.5).TextColor(p.Muted)
-			}
-
-			ui.Row(c).FillWidth().Wrap().GapX(8).GapY(4).AlignItems(ui.Center).Children(func() {
-				schedText := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, timeZone)
-				var stateText string
-				switch {
-				case !task.Enabled:
-					stateText = tx.SchedTaskStatusPaused()
-				case isWebhook:
-					stateText = tx.SchedTaskStatusListening()
-				case task.NextRunAt != "":
-					stateText = tx.SchedTaskNextRunFmt(kit.FormatScheduledRelativeTime(tx, task.NextRunAt, now))
-				default:
-					stateText = tx.SchedTaskStatusNotScheduled()
-				}
-				ui.Text(c, schedText+" · "+stateText).FontSize(11.5).TextColor(p.Muted)
-
-				if task.LastRunStatus != "" && task.LastRunStatus != agentproto.ScheduledRunStatusNever {
-					s.renderScheduledRunStatusBadge(c, p, tx, task.LastRunStatus)
-				}
-
-				linkSessID := ""
-				linkLabel := tx.SchedTaskOpenThread()
-				if task.SessionID != "" && agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID) != agentproto.ScheduledThreadModeNewThread {
-					linkSessID = kit.QualifyServerEntityID(serverID, task.SessionID)
-					if sess, ok := s.host.FindSessionAny(linkSessID); ok && strings.TrimSpace(sess.Title) != "" {
-						linkLabel = sess.Title
-					}
-				} else if lastSessID := strings.TrimSpace(task.LastRunSessionID); lastSessID != "" {
-					qualLastSessID := kit.QualifyServerEntityID(serverID, lastSessID)
-					if sess, ok := s.host.FindSessionAny(qualLastSessID); ok {
-						linkSessID = qualLastSessID
-						if strings.TrimSpace(sess.Title) != "" {
-							linkLabel = sess.Title
-						}
-					}
-				}
-				if linkSessID != "" {
-					linkBtn := ui.ButtonBase(c.Key("sched-task-thread-"+taskKey)).Label(linkLabel).
-						Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.10)).Center()
-					if kit.TouchHover(c, linkBtn) {
-						linkBtn.Background(p.Accent.Alpha(.18))
-					}
-					linkBtn.Children(func() {
-						ui.Text(c, linkLabel).FontSize(11).TextColor(p.Accent).SingleLine().Ellipsis("…").MaxWidth(180)
-					})
-					linkBtn.OnClick(func() {
-						s.host.BindActivePaneToSession(linkSessID)
-						s.Window.InWindowOpen = false
-						s.host.CloseSettingsWindow()
-						s.host.ShowMainWindow()
-						s.host.InvalidateAllWindows()
-					})
-				}
-			})
-
-			if strings.TrimSpace(task.LastRunError) != "" {
-				errColor := p.Danger
-				ui.Text(c, task.LastRunError).FontSize(11.5).TextColor(errColor).Selectable()
-			}
+		})
+	}
+	renderActionIcons := func() {
+		editBtn := kit.SettingsIconButton(c, "sched-task-edit-"+taskKey, p, tx.SchedTaskEditAction(), kit.WSEditIcon).
+			Tooltip(tx.SchedTaskEditAction()).Disabled(busy)
+		editBtn.OnClick(func() {
+			s.OpenEditScheduledTaskEditor(serverID, task)
 		})
 
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			enabledVal := task.Enabled
-			sw := kit.SettingsSwitchKeyed(c.Key("sched-task-enable-"+taskKey), &enabledVal).
-				Label(tx.SchedTaskEnableLabelFmt(task.Title)).Disabled(busy)
-			sw.OnChange(func() {
-				next := enabledVal
+		if isWebhook {
+			delivBtn := kit.SettingsIconButton(c, "sched-task-deliveries-"+taskKey, p, tx.SchedTaskDeliveriesAction(), kit.FileDocIcon).
+				Tooltip(tx.SchedTaskDeliveriesAction()).Disabled(busy)
+			delivBtn.OnClick(func() {
+				s.OpenScheduledTaskDeliveries(serverID, task)
+			})
+		} else {
+			runBtn := kit.SettingsIconButton(c, "sched-task-run-"+taskKey, p, tx.SchedTaskRunNowAction(), kit.WSPlayOutlineIcon).
+				Tooltip(tx.SchedTaskRunNowAction()).Disabled(busy)
+			runBtn.OnClick(func() {
 				st.BusyTaskKeys[taskKey] = true
-				s.host.SetScheduledTaskEnabledAsync(serverID, task.ID, next, func(_ agentproto.ScheduledTask, err error) {
+				s.host.RunScheduledTaskNowAsync(serverID, task.ID, func(_ agentproto.ScheduledTaskRunNowResult, err error) {
 					delete(st.BusyTaskKeys, taskKey)
 					if err != nil {
 						s.host.SetScheduledTasksError(serverID, err.Error())
+					} else {
+						s.host.QueueToast("info", tx.SchedTaskRunNowStartedFmt(task.Title), "")
 					}
 				})
 			})
+		}
 
-			editBtn := kit.SettingsIconButton(c, "sched-task-edit-"+taskKey, p, tx.SchedTaskEditAction(), kit.WSEditIcon).
-				Tooltip(tx.SchedTaskEditAction()).Disabled(busy)
-			editBtn.OnClick(func() {
-				s.OpenEditScheduledTaskEditor(serverID, task)
-			})
+		delBtn := kit.SettingsIconButton(c, "sched-task-delete-"+taskKey, p, tx.SchedTaskDeleteAction(), kit.WSTrashIcon).
+			Tooltip(tx.SchedTaskDeleteAction()).Disabled(busy)
+		delBtn.OnClick(func() {
+			st.DeleteServerID = serverID
+			st.DeleteTaskID = task.ID
+			st.DeleteTitle = task.Title
+			st.DeleteOpen = true
+			s.host.InvalidateAllWindows()
+		})
+	}
 
-			if isWebhook {
-				delivBtn := kit.SettingsIconButton(c, "sched-task-deliveries-"+taskKey, p, tx.SchedTaskDeliveriesAction(), kit.FileDocIcon).
-					Tooltip(tx.SchedTaskDeliveriesAction()).Disabled(busy)
-				delivBtn.OnClick(func() {
-					s.OpenScheduledTaskDeliveries(serverID, task)
-				})
-			} else {
-				runBtn := kit.SettingsIconButton(c, "sched-task-run-"+taskKey, p, tx.SchedTaskRunNowAction(), kit.WSPlayOutlineIcon).
-					Tooltip(tx.SchedTaskRunNowAction()).Disabled(busy)
-				runBtn.OnClick(func() {
-					st.BusyTaskKeys[taskKey] = true
-					s.host.RunScheduledTaskNowAsync(serverID, task.ID, func(_ agentproto.ScheduledTaskRunNowResult, err error) {
-						delete(st.BusyTaskKeys, taskKey)
-						if err != nil {
-							s.host.SetScheduledTasksError(serverID, err.Error())
-						} else {
-							s.host.QueueToast("info", tx.SchedTaskRunNowStartedFmt(task.Title), "")
-						}
-					})
+	renderDetails := func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, task.Title).FontSize(13.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
+			if proj, ok := s.host.FindProject(kit.QualifyServerEntityID(serverID, task.ProjectID)); ok {
+				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Text.Alpha(.06)).Shrink(0).Children(func() {
+					ui.Text(c, s.host.ProjectDisplayName(tx, proj)).FontSize(10.5).TextColor(p.Muted).SingleLine()
 				})
 			}
+			if isPhone {
+				ui.Spacer(c)
+				renderEnableSwitch()
+			}
+		})
 
-			delBtn := kit.SettingsIconButton(c, "sched-task-delete-"+taskKey, p, tx.SchedTaskDeleteAction(), kit.WSTrashIcon).
-				Tooltip(tx.SchedTaskDeleteAction()).Disabled(busy)
-			delBtn.OnClick(func() {
-				st.DeleteServerID = serverID
-				st.DeleteTaskID = task.ID
-				st.DeleteTitle = task.Title
-				st.DeleteOpen = true
-				s.host.InvalidateAllWindows()
-			})
+		promptPreview := strings.ReplaceAll(strings.TrimSpace(task.Prompt), "\n", " ")
+		if len(promptPreview) > 160 {
+			promptPreview = promptPreview[:160] + "…"
+		}
+		ui.Text(c, promptPreview).FontSize(12).TextColor(p.Muted).MaxLines(2)
+		if task.DeviceRequirements != nil {
+			deviceLabel := tx.DevicePlacementAutomatic()
+			if task.SessionID != "" {
+				if session, ok := s.host.FindSessionAny(kit.QualifyServerEntityID(serverID, task.SessionID)); ok {
+					deviceLabel = s.SettingsTargetLabel(tx, kit.ExecutionDeviceServerID(session))
+				}
+			}
+			ui.Text(c, tx.DevicePlacementTitle()+": "+deviceLabel).FontSize(11.5).TextColor(p.Muted)
+		}
+
+		ui.Row(c).FillWidth().Wrap().GapX(8).GapY(4).AlignItems(ui.Center).Children(func() {
+			schedText := kit.FormatScheduledTaskScheduleLabel(tx, task.Schedule, timeZone)
+			var stateText string
+			switch {
+			case !task.Enabled:
+				stateText = tx.SchedTaskStatusPaused()
+			case isWebhook:
+				stateText = tx.SchedTaskStatusListening()
+			case task.NextRunAt != "":
+				stateText = tx.SchedTaskNextRunFmt(kit.FormatScheduledRelativeTime(tx, task.NextRunAt, now))
+			default:
+				stateText = tx.SchedTaskStatusNotScheduled()
+			}
+			ui.Text(c, schedText+" · "+stateText).FontSize(11.5).TextColor(p.Muted)
+
+			if task.LastRunStatus != "" && task.LastRunStatus != agentproto.ScheduledRunStatusNever {
+				s.renderScheduledRunStatusBadge(c, p, tx, task.LastRunStatus)
+			}
+
+			linkSessID := ""
+			linkLabel := tx.SchedTaskOpenThread()
+			if task.SessionID != "" && agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID) != agentproto.ScheduledThreadModeNewThread {
+				linkSessID = kit.QualifyServerEntityID(serverID, task.SessionID)
+				if sess, ok := s.host.FindSessionAny(linkSessID); ok && strings.TrimSpace(sess.Title) != "" {
+					linkLabel = sess.Title
+				}
+			} else if lastSessID := strings.TrimSpace(task.LastRunSessionID); lastSessID != "" {
+				qualLastSessID := kit.QualifyServerEntityID(serverID, lastSessID)
+				if sess, ok := s.host.FindSessionAny(qualLastSessID); ok {
+					linkSessID = qualLastSessID
+					if strings.TrimSpace(sess.Title) != "" {
+						linkLabel = sess.Title
+					}
+				}
+			}
+			if linkSessID != "" {
+				linkBtn := ui.ButtonBase(c.Key("sched-task-thread-"+taskKey)).Label(linkLabel).
+					Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.10)).Center()
+				if kit.TouchHover(c, linkBtn) {
+					linkBtn.Background(p.Accent.Alpha(.18))
+				}
+				linkBtn.Children(func() {
+					ui.Text(c, linkLabel).FontSize(11).TextColor(p.Accent).SingleLine().Ellipsis("…").MaxWidth(180)
+				})
+				linkBtn.OnClick(func() {
+					s.host.BindActivePaneToSession(linkSessID)
+					s.Window.InWindowOpen = false
+					s.host.CloseSettingsWindow()
+					s.host.ShowMainWindow()
+					s.host.InvalidateAllWindows()
+				})
+			}
+		})
+
+		if strings.TrimSpace(task.LastRunError) != "" {
+			ui.Text(c, task.LastRunError).FontSize(11.5).TextColor(p.Danger).Selectable()
+		}
+	}
+
+	if isPhone {
+		ui.Column(c.Key("sched-task-row-"+taskKey)).FillWidth().Padding(11, 0).Gap(8).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(renderDetails)
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(renderActionIcons)
+		})
+		return
+	}
+
+	row := ui.Row(c.Key("sched-task-row-"+taskKey)).FillWidth().Padding(11, 0).Gap(12).AlignItems(ui.Start)
+	row.Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(renderDetails)
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			renderEnableSwitch()
+			renderActionIcons()
 		})
 	})
 }

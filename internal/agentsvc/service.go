@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/services"
 	"kong/internal/aiprovider"
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongdb"
@@ -147,6 +148,7 @@ type Service struct {
 	resourceActions    ResourceProtectionActions
 	stallMonitor       *turnStallMonitor
 	locale             func() string
+	sessionServices    *services.Manager
 	bgSearch           bgSearchRecoveryState
 	closed             atomic.Bool
 	serverSocketPath   string
@@ -353,6 +355,43 @@ func New(opts Options) (*Service, error) {
 	svc.initExperimentalConfig()
 	svc.initAutoArchivePolicy()
 	svc.initScheduledTasks()
+	sessionServices, err := services.NewManager(services.Options{
+		StateDir: opts.StateDir,
+		Now:      opts.Now,
+		EnvForSession: func(sessionID string) []string {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			env, _ := svc.BuildBaseEnvironment(ctx)
+			for key, value := range svc.sessionToolEnvironment(sessionID) {
+				env = append(env, key+"="+value)
+			}
+			return env
+		},
+		Diag: func(category, event string, fields map[string]any) {
+			svc.diagEvent(category, event, fields)
+		},
+		OnChanged: func(sessionID string, list []agentproto.SessionService) {
+			live := 0
+			for _, item := range list {
+				if item.State == agentproto.SessionServiceRunning || item.State == agentproto.SessionServiceStarting {
+					live++
+				}
+			}
+			_, _, _ = svc.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
+				if st.ActiveServiceCount == live {
+					return false
+				}
+				st.ActiveServiceCount = live
+				return true
+			})
+		},
+		KeepOnClose: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	svc.sessionServices = sessionServices
+	svc.reconcileSessionServices()
 	return svc, nil
 }
 
@@ -381,6 +420,26 @@ func (s *Service) AddProject(name, rootPath string) (agentproto.Project, agentpr
 
 // RemoveProject archives a project and its sessions from active views.
 func (s *Service) RemoveProject(projectID string) (agentproto.IndexSnapshot, error) {
+	var projectSessionIDs []string
+	for _, sess := range s.store.Snapshot().Sessions {
+		if sess.ProjectID == projectID && sess.ArchivedAt == nil {
+			projectSessionIDs = append(projectSessionIDs, sess.ID)
+		}
+	}
+	// Route every affected session through the normal archive path first. It
+	// stops managed services, closes the provider session, cancels turns and
+	// hooks, clears streams and media, and pauses goals. Removing the project
+	// directly would leave all of that runtime state behind.
+	for _, sessionID := range projectSessionIDs {
+		sess, _, ok := s.store.FindSessionAny(sessionID)
+		if !ok || sess.ArchivedAt != nil {
+			continue
+		}
+		if _, err := s.archiveSession(context.Background(), sessionID, false); err != nil && !errors.Is(err, ErrSessionNotFound) {
+			s.notifyIndexChanged(s.store.Snapshot())
+			return agentproto.IndexSnapshot{}, err
+		}
+	}
 	snap, err := s.store.RemoveProject(projectID)
 	if err != nil {
 		return agentproto.IndexSnapshot{}, err
@@ -610,8 +669,12 @@ func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (a
 
 // ArchiveSession marks a session archived locally and archives the upstream Codex thread if running.
 func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (agentproto.IndexSnapshot, error) {
+	return s.archiveSession(ctx, sessionID, true)
+}
+
+func (s *Service) archiveSession(ctx context.Context, sessionID string, notify bool) (agentproto.IndexSnapshot, error) {
 	for _, childID := range s.store.ChildSessionIDs(sessionID) {
-		if _, err := s.ArchiveSession(ctx, childID); err != nil && !errors.Is(err, ErrSessionNotFound) {
+		if _, err := s.archiveSession(ctx, childID, notify); err != nil && !errors.Is(err, ErrSessionNotFound) {
 			return agentproto.IndexSnapshot{}, err
 		}
 	}
@@ -629,6 +692,7 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (agentpr
 		}
 		st.SettledAt = nil
 		st.UsageLimitRecovery = nil
+		st.PinnedByService = false
 		if g := st.Schedulers.Goal; g != nil && agentproto.NormalizeThreadGoalStatus(g.Status) == "active" {
 			g.Status = "paused"
 			g.UpdatedAt = nowMs / 1000
@@ -645,6 +709,7 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (agentpr
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	s.clearActiveTurn(sessionID)
 	s.clearTurnCycleStartedAt(sessionID)
+	s.StopSessionServicesForSession(ctx, sessionID)
 	s.closeLiveProviderSession(sessionID)
 	s.takeTurnTracking(sessionID)
 	s.clearTurnSlotState(sessionID)
@@ -677,7 +742,9 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (agentpr
 		NewWorktreeCleanupService(s).OnSessionArchived(ctx, sess)
 	}
 	snap = s.withPendingCounts(s.store.Snapshot())
-	s.notifyIndexChanged(snap)
+	if notify {
+		s.notifyIndexChanged(snap)
+	}
 	return snap, nil
 }
 

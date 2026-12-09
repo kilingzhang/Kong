@@ -106,12 +106,26 @@ func (s *Controller) renderScheduledTaskModelAndRuntimeRow(
 					Selected:  &d.RuntimeMode,
 					Effective: d.RuntimeMode,
 				})
-				sandbox.Height(28).Padding(0, 10).Radius(8).Border(1, t.Text.Alpha(0.12)).
-					Disabled(controlsDisabled)
-				if controlsDisabled {
-					sandbox.Opacity(0.55)
-				} else if !sandbox.Pressed() && !kit.TouchHover(c, sandbox) {
-					sandbox.Background(kit.SettingsButtonFill(t, segmentColor, false, false))
+				touch := kit.UsesTouchControls(c)
+				if touch {
+					sandbox.Height(34).Padding(0, 12).Radius(9).Disabled(controlsDisabled)
+					if controlsDisabled {
+						sandbox.Opacity(0.55)
+					} else if !sandbox.Pressed() && !kit.TouchHover(c, sandbox) {
+						bg := t.Text.Alpha(.06)
+						if t.Dark {
+							bg = t.Text.Alpha(.09)
+						}
+						sandbox.Background(bg)
+					}
+				} else {
+					sandbox.Height(28).Padding(0, 10).Radius(8).Border(1, t.Text.Alpha(0.12)).
+						Disabled(controlsDisabled)
+					if controlsDisabled {
+						sandbox.Opacity(0.55)
+					} else if !sandbox.Pressed() && !kit.TouchHover(c, sandbox) {
+						sandbox.Background(kit.SettingsButtonFill(t, segmentColor, false, false))
+					}
 				}
 			})
 		})

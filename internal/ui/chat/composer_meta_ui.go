@@ -117,9 +117,6 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 	}
 	if meBtn.Pressed() {
 		meBtn.Background(p.Pressed)
-		if !disableMotion && !kit.UsesTouchControls(c) {
-			meBtn.Scale(0.98, 0.98)
-		}
 	} else if pv.PickerUI.ModelPickerOpen {
 		meBtn.Background(surf.RowSelected)
 	} else if meBtn.Hovered() {
@@ -131,6 +128,8 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 	} else if compactDocked {
 		meBtn.Background(p.SurfaceSubtle)
 	}
+	kit.ApplySmoothWidthTransition(c, meBtn)
+	kit.ApplyTouchPressScale(c, meBtn, 0.97, disableMotion)
 	meBtn.Children(func() {
 		if orchActive {
 			kit.AgentPlanRunIcon.StandardView(c, p.Accent).Shrink(0)
@@ -331,7 +330,7 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 		renderComposerMetaScroll(c, blk.ID, tones, compactDocked, renderMeta)
 		return
 	}
-	renderMeta(ui.Row(c.Key("composer-meta-"+blk.ID)).FillWidth().MinWidth(0))
+	renderMeta(ui.Row(c.Key("composer-meta-" + blk.ID)).FillWidth().MinWidth(0))
 }
 
 type composerMetaRightArgs struct {
@@ -418,7 +417,7 @@ func (a *Controller) renderComposerMetaRightCluster(c *ui.Context, args composer
 }
 
 func renderComposerMetaScroll(c *ui.Context, blockID string, tones kit.AgentTones, compactDocked bool, renderMeta func(ui.Element)) {
-	scroll := ui.ScrollHorizontal(c.Key("composer-meta-scroll-"+blockID)).FillWidth().MinWidth(0)
+	scroll := ui.ScrollHorizontal(c.Key("composer-meta-scroll-" + blockID)).FillWidth().MinWidth(0)
 	if compactDocked {
 		st := ui.Local(c.Root(), "composer-meta-scroll-st-"+blockID, func() ui.ScrollState { return ui.ScrollState{} })
 		kit.ApplyHorizontalScrollFadeMask(scroll.TrackScroll(st).ScrollbarAxes(false, false), st)
@@ -427,7 +426,7 @@ func renderComposerMetaScroll(c *ui.Context, blockID string, tones kit.AgentTone
 		scroll.ScrollbarStyle(style).KeepScrollbars(true).Padding(0, 0, style.TrackWidth)
 	}
 	scroll.Children(func() {
-		renderMeta(ui.Row(c.Key("composer-meta-"+blockID)).MinWidthPercent(100))
+		renderMeta(ui.Row(c.Key("composer-meta-" + blockID)).MinWidthPercent(100))
 	})
 }
 

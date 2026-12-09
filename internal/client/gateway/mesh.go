@@ -504,12 +504,17 @@ func (g *Manager) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 			st.Connecting = false
 		}
 	}
+	var pruned []string
 	for id, st := range g.rt.Nodes {
 		if !keep[id] && (st == nil || !st.InMesh) {
 			delete(g.rt.Nodes, id)
+			pruned = append(pruned, id)
 		}
 	}
 	g.rt.Mu.Unlock()
+	if len(pruned) > 0 {
+		g.DeleteClientCacheNodes(pruned...)
+	}
 	g.BumpStateRev()
 
 	g.host.ClearMachineFilter(keep, g.HasRemoteHosts())

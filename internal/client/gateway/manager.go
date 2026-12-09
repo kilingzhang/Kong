@@ -49,6 +49,7 @@ type Runtime struct {
 	NeedLegacyDevicePreferences bool
 	NodeConfigs                 map[string]kongproto.NodeConfig
 	Nodes                       map[string]*MeshNodeState
+	MeshSnapshotApplied         bool
 	Hosts                       []kongproto.HostRecord
 	HostsHash                   string
 	HostsDiags                  []string

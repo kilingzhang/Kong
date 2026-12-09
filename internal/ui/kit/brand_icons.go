@@ -39,9 +39,17 @@ func brandIcon(name string) IconRef {
 	return IconRef{SVG: brandSVG(name)}
 }
 
+func normalizeEngineBrandKey(engine string) string {
+	v := strings.ToLower(strings.TrimSpace(engine))
+	v = strings.ReplaceAll(v, " ", "")
+	v = strings.ReplaceAll(v, "-", "")
+	v = strings.ReplaceAll(v, "_", "")
+	return v
+}
+
 // EngineBrandIcon returns the bundled brand IconRef for an AI engine identifier.
 func EngineBrandIcon(engine string) IconRef {
-	v := strings.ToLower(strings.TrimSpace(engine))
+	v := normalizeEngineBrandKey(engine)
 	if v == "" {
 		v = "codex"
 	}
@@ -62,5 +70,55 @@ func EngineBrandIcon(engine string) IconRef {
 		return KimiBrandIcon
 	default:
 		return CodexBrandIcon
+	}
+}
+
+// EngineBrandColor returns the semantic brand tint for an AI engine icon so
+// Sessions, Pulse, and Usage render matching provider colors.
+func EngineBrandColor(engine string, dark bool, fallback ui.Color, emphasized, compactRest bool) ui.Color {
+	if compactRest {
+		return fallback
+	}
+	alpha := float32(0.72)
+	if dark {
+		alpha = 0.80
+	}
+	if emphasized {
+		alpha = 0.92
+	}
+	v := normalizeEngineBrandKey(engine)
+	switch v {
+	case "codex", "openai":
+		if dark {
+			return ui.Hex("#7c6df0").Alpha(alpha)
+		}
+		return ui.Hex("#6c63ff").Alpha(alpha)
+	case "claudecode", "claude":
+		return ui.Hex("#d97757").Alpha(alpha)
+	case "antigravity":
+		return ui.Hex("#5b87bf").Alpha(alpha)
+	case "gemini", "geminicli":
+		return ui.Hex("#4c8bf5").Alpha(alpha)
+	case "grok":
+		if dark {
+			return ui.Hex("#a5b4fc").Alpha(alpha)
+		}
+		return ui.Hex("#4f46e5").Alpha(alpha)
+	case "opencode":
+		return ui.Hex("#5b9bbd").Alpha(alpha)
+	case "pi":
+		return ui.Hex("#4d9f8a").Alpha(alpha)
+	case "cursor":
+		if dark {
+			return ui.Hex("#8ea6c2").Alpha(alpha)
+		}
+		return ui.Hex("#6b7f99").Alpha(alpha)
+	case "muse":
+		return ui.Hex("#0866ff").Alpha(alpha)
+	default:
+		if emphasized {
+			return fallback.Alpha(0.88)
+		}
+		return fallback
 	}
 }

@@ -104,7 +104,10 @@ func (s *Session) registerClaudeSubagentStart(turnID, nativeID, effToolUseID str
 		if sub.launchTurnID == "" || reopen {
 			sub.launchTurnID = launchTurn
 		}
-		if effToolUseID != "" {
+		// A SendMessage resume reports the new tool_use id in task_started, but the
+		// record's launch tool_use id stays the stable identity used by replay and
+		// subagent transcript lookup.
+		if effToolUseID != "" && sub.toolUseID == "" {
 			sub.toolUseID = effToolUseID
 		}
 		if taskType != "" {

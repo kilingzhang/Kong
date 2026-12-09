@@ -464,6 +464,7 @@ func (s *Service) HandleUpstreamThreadDeleted(threadID string) {
 	s.clearSessionExtraRuntime(sess.ID)
 	s.clearSessionStreamState(sess.ID)
 	s.cleanupSessionMediaDir(sess.ID)
+	s.DeleteSessionServices(context.Background(), sess.ID)
 	if _, snap, err := s.store.DeleteSession(sess.ID); err == nil {
 		s.notifyIndexChanged(snap)
 	}
@@ -478,19 +479,10 @@ func (s *Service) HandleUpstreamThreadArchived(threadID string) {
 	if !ok {
 		return
 	}
-	nowMs := time.Now().UnixMilli()
-	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
-	s.clearActiveTurn(sess.ID)
-	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.ArchivedAt = &nowMs
-		st.Status = "archived"
-		st.TurnStartedAt = nil
-		st.PinnedAt = nil
-		st.PinOrderKey = ""
-		st.SettledAt = nil
-	}); err == nil {
-		s.notifyIndexChanged(snap)
-	}
+	// Reuse the explicit archive path so upstream archive and local archive
+	// leave identical runtime state: services stopped, provider closed, turns
+	// and queues cleared, media removed, and goals paused.
+	_, _ = s.ArchiveSession(context.Background(), sess.ID)
 }
 
 // HandleUpstreamThreadUnarchived restores an archived session when unarchived externally.

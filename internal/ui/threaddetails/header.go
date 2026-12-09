@@ -2,6 +2,7 @@ package threaddetails
 
 import (
 	"context"
+	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -89,6 +90,196 @@ func (ctrl *Controller) StopWorkspaceDevServer(blockID string, pid int) {
 			ctrl.host.InvalidateAllWindows()
 		})
 	}()
+}
+
+const (
+	sessionServicesCacheTTL   = 8 * time.Second
+	sessionServiceLogsTail    = 120
+	sessionServiceRPCTimeout  = 8 * time.Second
+	sessionServiceStopTimeout = 20 * time.Second
+)
+
+func (ctrl *Controller) sessionServicesKey(sid, sessionID string) string {
+	sid = strings.TrimSpace(sid)
+	sessionID = strings.TrimSpace(sessionID)
+	if ctrl != nil && ctrl.host != nil {
+		sid = strings.TrimSpace(ctrl.host.NormalizeServerID(sid))
+	}
+	return sid + "\x00" + sessionID
+}
+
+func (ctrl *Controller) sessionServiceUIKey(sessionID, serviceID string) string {
+	return strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(serviceID)
+}
+
+func (ctrl *Controller) serviceUIState() *SessionServiceUIState {
+	if ctrl.sessionServiceUI.LogsOpen == nil {
+		ctrl.sessionServiceUI.LogsOpen = make(map[string]bool)
+	}
+	if ctrl.sessionServiceUI.Logs == nil {
+		ctrl.sessionServiceUI.Logs = make(map[string]kongrpc.SessionServiceLogsOutput)
+	}
+	if ctrl.sessionServiceUI.LogsLoading == nil {
+		ctrl.sessionServiceUI.LogsLoading = make(map[string]bool)
+	}
+	if ctrl.sessionServiceUI.LogsErr == nil {
+		ctrl.sessionServiceUI.LogsErr = make(map[string]string)
+	}
+	if ctrl.sessionServiceUI.StopBusy == nil {
+		ctrl.sessionServiceUI.StopBusy = make(map[string]bool)
+	}
+	return &ctrl.sessionServiceUI
+}
+
+func (ctrl *Controller) invalidateSessionServicesCache(sid, sessionID string) {
+	if ctrl == nil {
+		return
+	}
+	if entry := ctrl.sessionServicesCache[ctrl.sessionServicesKey(sid, sessionID)]; entry != nil {
+		entry.CheckedAt = time.Time{}
+	}
+}
+
+// CachedSessionServices loads managed services for one session on demand and
+// reuses the result briefly, matching the workspace port-list cache.
+func (ctrl *Controller) CachedSessionServices(sid, sessionID string) []agentproto.SessionService {
+	if ctrl == nil || ctrl.host == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || !ctrl.host.HasGateway() {
+		return nil
+	}
+	if ctrl.sessionServicesCache == nil {
+		ctrl.sessionServicesCache = make(map[string]*SessionServicesCacheState)
+	}
+	key := ctrl.sessionServicesKey(sid, sessionID)
+	entry := ctrl.sessionServicesCache[key]
+	if entry == nil {
+		entry = &SessionServicesCacheState{}
+		ctrl.sessionServicesCache[key] = entry
+	}
+	if !entry.CheckedAt.IsZero() && time.Since(entry.CheckedAt) < sessionServicesCacheTTL {
+		return entry.Services
+	}
+	if entry.Loading {
+		return entry.Services
+	}
+
+	entry.Loading = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), sessionServiceRPCTimeout)
+		found, err := ctrl.host.CallNodeSessionServicesList(ctx, sid, sessionID)
+		cancel()
+		ctrl.host.PostHubUIUpdate(func() {
+			entry.Loading = false
+			entry.CheckedAt = time.Now()
+			if err != nil {
+				return
+			}
+			changed := !sameSessionServices(entry.Services, found)
+			entry.Services = found
+			if changed {
+				ctrl.host.InvalidateAllWindows()
+			}
+		})
+	}()
+	return entry.Services
+}
+
+// StopSessionService terminates one managed service and refreshes the listing.
+func (ctrl *Controller) StopSessionService(sid, sessionID, serviceID string) {
+	if ctrl == nil || ctrl.host == nil {
+		return
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	serviceID = strings.TrimSpace(serviceID)
+	if sessionID == "" || serviceID == "" || !ctrl.host.HasGateway() {
+		return
+	}
+	uiState := ctrl.serviceUIState()
+	uiKey := ctrl.sessionServiceUIKey(sessionID, serviceID)
+	if uiState.StopBusy[uiKey] {
+		return
+	}
+	uiState.StopBusy[uiKey] = true
+	ctrl.host.InvalidateAllWindows()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), sessionServiceStopTimeout)
+		_, err := ctrl.host.CallNodeSessionServiceStop(ctx, sid, sessionID, serviceID)
+		cancel()
+		ctrl.host.PostHubUIUpdate(func() {
+			delete(uiState.StopBusy, uiKey)
+			if err != nil {
+				ctrl.host.QueueErrorToast(err)
+			} else {
+				ctrl.invalidateSessionServicesCache(sid, sessionID)
+				ctrl.CachedSessionServices(sid, sessionID)
+			}
+			ctrl.host.InvalidateAllWindows()
+		})
+	}()
+}
+
+// ToggleSessionServiceLogs expands or collapses one service's log tail and
+// loads the tail the first time it opens.
+func (ctrl *Controller) ToggleSessionServiceLogs(sid, sessionID string, service agentproto.SessionService) {
+	if ctrl == nil || ctrl.host == nil {
+		return
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	serviceID := strings.TrimSpace(service.ID)
+	if sessionID == "" || serviceID == "" || !ctrl.host.HasGateway() {
+		return
+	}
+	uiState := ctrl.serviceUIState()
+	uiKey := ctrl.sessionServiceUIKey(sessionID, serviceID)
+	open := !uiState.LogsOpen[uiKey]
+	uiState.LogsOpen[uiKey] = open
+	if open {
+		if _, loaded := uiState.Logs[uiKey]; !loaded && !uiState.LogsLoading[uiKey] {
+			uiState.LogsLoading[uiKey] = true
+			delete(uiState.LogsErr, uiKey)
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), sessionServiceRPCTimeout)
+				out, err := ctrl.host.CallNodeSessionServiceLogs(ctx, sid, sessionID, serviceID, sessionServiceLogsTail)
+				cancel()
+				ctrl.host.PostHubUIUpdate(func() {
+					delete(uiState.LogsLoading, uiKey)
+					if err != nil {
+						uiState.LogsErr[uiKey] = err.Error()
+					} else {
+						delete(uiState.LogsErr, uiKey)
+						uiState.Logs[uiKey] = out
+					}
+					ctrl.host.InvalidateAllWindows()
+				})
+			}()
+		}
+	} else {
+		delete(uiState.Logs, uiKey)
+		delete(uiState.LogsErr, uiKey)
+	}
+	ctrl.host.InvalidateAllWindows()
+}
+
+func sameSessionServices(a, b []agentproto.SessionService) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].ID != b[i].ID ||
+			a[i].Name != b[i].Name ||
+			a[i].Command != b[i].Command ||
+			a[i].State != b[i].State ||
+			a[i].Port != b[i].Port ||
+			a[i].PID != b[i].PID ||
+			a[i].Error != b[i].Error ||
+			a[i].UpdatedAtMs != b[i].UpdatedAtMs {
+			return false
+		}
+	}
+	return true
 }
 
 // OpenWorkspacePopover opens the thread-details popover or switches to the requested sub-view.
@@ -329,6 +520,7 @@ func (ctrl *Controller) RenderHeaderActions(c *ui.Context, args HeaderActionsArg
 				btn.Background(p.Hover)
 				tone = p.Text
 			}
+			kit.ApplyHoverColorTransition(c, btn)
 			kit.ApplyTouchPressScale(c, btn, 0.92, disableMotion)
 			btn.Children(func() { icon.ActionView(c, tone) })
 			kit.BindTouchClick(c, btn, func() {

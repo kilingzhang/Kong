@@ -301,7 +301,7 @@ func (a *Controller) renderClaudeComposerBanner(
 				Palette:       p,
 				Key:           "claude-banner-signin-" + blkKey,
 				Label:         tx.ClaudeBannerSignInAction(),
-				Variant:       kit.NoticeActionAccentSolid,
+				Variant:       kit.NoticeActionAccentTint,
 				DisableMotion: disableMotion,
 				OnClick: func() {
 					a.Host.RunClaudeRPCForServer(sid, "provider.auth.login", map[string]any{"driver": agentproto.EngineClaude}, 20*time.Second)
@@ -352,7 +352,7 @@ func (a *Controller) renderClaudeMissingBinaryBanner(c *ui.Context, p kit.Palett
 				Palette:       p,
 				Key:           "claude-banner-install-" + blkKey,
 				Label:         tx.ClaudeBannerInstallAction(),
-				Variant:       kit.NoticeActionAccentSolid,
+				Variant:       kit.NoticeActionAccentTint,
 				DisableMotion: a.Host.AgentMotionDisabled(c),
 				OnClick: func() {
 					a.gwMgr.InstallExternalCLIBinaryAsync(agentproto.EngineClaude)
@@ -377,7 +377,7 @@ func (a *Controller) renderClaudeWaitingAuthBanner(c *ui.Context, p kit.Palette,
 				Palette:       p,
 				Key:           "claude-wait-open-" + blkKey,
 				Label:         tx.AgyBannerOpenLinkAction(),
-				Variant:       kit.NoticeActionAccentSolid,
+				Variant:       kit.NoticeActionAccentTint,
 				DisableMotion: disableMotion,
 				OnClick:       func() { a.AgentOpenInternalURL(anchorBlockForBanner(blkKey), sid, authURL) },
 			})
@@ -448,7 +448,7 @@ func (a *Controller) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx
 					CardBorder:    tones.CardBorder,
 					Key:           "claude-mcp-signin-" + pKey,
 					Label:         tx.ClaudeBannerMCPAuthSignIn(),
-					Variant:       kit.NoticeActionAccentSolid,
+					Variant:       kit.NoticeActionAccentTint,
 					Disabled:      prompt.busy,
 					DisableMotion: disableMotion,
 					OnClick: func() {
@@ -497,7 +497,7 @@ func (a *Controller) renderClaudeMCPAuthBanners(c *ui.Context, p kit.Palette, tx
 				CardBorder:    tones.CardBorder,
 				Key:           "claude-mcp-finish-" + pKey,
 				Label:         tx.ClaudeBannerMCPAuthFinish(),
-				Variant:       kit.NoticeActionAccentSolid,
+				Variant:       kit.NoticeActionAccentTint,
 				Disabled:      prompt.busy || strings.TrimSpace(prompt.callbackURL) == "",
 				DisableMotion: disableMotion,
 				OnClick:       submitCB,
@@ -560,7 +560,7 @@ func (a *Controller) renderClaudeStaleCompactionBanner(c *ui.Context, p kit.Pale
 			CardBorder:    tones.CardBorder,
 			Key:           "claude-banner-compact-" + blkKey,
 			Label:         tx.ClaudeBannerCompactAction(),
-			Variant:       kit.NoticeActionAccentSolid,
+			Variant:       kit.NoticeActionAccentTint,
 			DisableMotion: disableMotion,
 			OnClick: func() {
 				if a.State.ClaudePrompts.dismissedCompact == nil {
@@ -769,7 +769,7 @@ func (a *Controller) renderAntigravityMissingBinaryBanner(c *ui.Context, p kit.P
 				Palette:       p,
 				Key:           "agy-banner-install-btn",
 				Label:         lbl,
-				Variant:       kit.NoticeActionAccentSolid,
+				Variant:       kit.NoticeActionAccentTint,
 				Disabled:      a.State.BinExtA.AgyBinaryReqBusy || active,
 				DisableMotion: disableMotion,
 				OnClick: func() {
@@ -804,7 +804,7 @@ func (a *Controller) renderAntigravitySignInBanner(c *ui.Context, p kit.Palette,
 			Palette:       p,
 			Key:           "agy-banner-signin-btn-" + serverID,
 			Label:         tx.AgyBannerSignInAction(),
-			Variant:       kit.NoticeActionAccentSolid,
+			Variant:       kit.NoticeActionAccentTint,
 			Disabled:      a.State.ProviderStat.AgySettings.Busy,
 			DisableMotion: disableMotion,
 			OnClick: func() {
@@ -874,7 +874,7 @@ func (a *Controller) renderAntigravityWaitingAuthBanner(
 				CardBorder:    tones.CardBorder,
 				Key:           "agy-wait-open-" + blkKey,
 				Label:         tx.AgyBannerOpenLinkAction(),
-				Variant:       kit.NoticeActionAccentSolid,
+				Variant:       kit.NoticeActionAccentTint,
 				DisableMotion: disableMotion,
 				OnClick: func() {
 					a.AgentOpenInternalURL(blkID, serverID, authURL)

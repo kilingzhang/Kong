@@ -152,6 +152,22 @@ type LocalServersCacheState struct {
 	Servers   []LocalDevServerEntry
 }
 
+// SessionServicesCacheState caches the managed service listing for one session.
+type SessionServicesCacheState struct {
+	Loading   bool
+	CheckedAt time.Time
+	Services  []agentproto.SessionService
+}
+
+// SessionServiceUIState tracks per-service log expansion and request state.
+type SessionServiceUIState struct {
+	LogsOpen    map[string]bool
+	Logs        map[string]kongrpc.SessionServiceLogsOutput
+	LogsLoading map[string]bool
+	LogsErr     map[string]string
+	StopBusy    map[string]bool
+}
+
 // EnvOption describes an execution host environment entry.
 type EnvOption struct {
 	ServerID string

@@ -254,8 +254,13 @@ func (d *Controller) buildRemoteDeviceNodeView(tx locales.Messages, sid string) 
 
 func (d *Controller) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, text func(string) string) {
 	t := c.Theme()
-	ui.Row(c).Padding(12, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Image(c, kit.KubaiIcon("devices")).Size(34, 34).Shrink(0)
+	isMobile := !d.host.IsDesktopPlatform()
+	iconSz := float32(34)
+	if isMobile {
+		iconSz = 28
+	}
+	ui.Row(c).Padding(11, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Image(c, kit.KubaiIcon("devices")).Size(iconSz, iconSz).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Text(c, m.serverTitle).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -352,9 +357,21 @@ func (d *Controller) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx
 			})
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			kit.SettingsPrimaryButton(c, "server-pair-"+m.serverID, p, tx.ServerPairNewDevice()).
-				Disabled(!m.pairView.canPair).
-				OnClick(m.pairView.onPair)
+			if isMobile {
+				renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+					key:      "server-pair-" + m.serverID,
+					p:        p,
+					label:    tx.ServerPairNewDevice(),
+					accent:   true,
+					softFill: true,
+					disabled: !m.pairView.canPair,
+					onClick:  m.pairView.onPair,
+				})
+			} else {
+				kit.SettingsPrimaryButton(c, "server-pair-"+m.serverID, p, tx.ServerPairNewDevice()).
+					Disabled(!m.pairView.canPair).
+					OnClick(m.pairView.onPair)
+			}
 			if m.isLocalUnix {
 				if m.connected {
 					kit.SettingsDangerButton(c, "server-stop", p, text("Stop")).Disabled(m.disabled).OnClick(d.host.ConfirmStopServer)
@@ -376,10 +393,10 @@ func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette
 		modeIdx = 1
 	}
 	kit.SettingsRule(c, p)
-	kit.SettingsRow(c, p, "Tailscale", "", func() {
+	renderTSModeSeg := func(minW float32) {
 		kit.SettingsSegmented(c, "node-ts-mode-"+m.serverID, d.host.MotionMode(), &modeIdx, tx.ServerTailscaleModeAuto(), tx.ServerTailscaleModeOff()).
 			Label(tx.ServerTailscaleModeLabel()).
-			MinWidth(152).Shrink(0).
+			MinWidth(minW).Shrink(0).
 			Disabled(m.disabled).
 			OnChange(func() {
 				next := m.draft
@@ -392,13 +409,67 @@ func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette
 				}
 				m.onApplySettings(next)
 			})
-	})
+	}
+	if !d.host.IsDesktopPlatform() {
+		ui.Row(c).FillWidth().Padding(10, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "Tailscale").FontSize(13.5).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+			renderTSModeSeg(132)
+		})
+	} else {
+		kit.SettingsRow(c, p, "Tailscale", "", func() { renderTSModeSeg(152) })
+	}
 
 	if modeIdx != 0 {
 		return
 	}
 	kit.SettingsRule(c, p)
 	enrolling := !n.SignedIn && !m.tsView.tsSigningOut && (m.tsView.tsAuthURL != "" || m.tsView.tsSigningIn || (m.draft.TailscaleEnabled && m.draft.TailscaleMode != "off" && n.State == "starting"))
+	if !d.host.IsDesktopPlatform() {
+		t := c.Theme()
+		ui.Row(c).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(28, 28).Radius(8).Background(trackColor).Border(0.5, t.Text.Alpha(.08)).Center().Shrink(0).Children(func() {
+				kit.TailnetIcon.StandardView(c, p.Muted)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, m.tsView.tsStatusTitle).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				if m.tsView.tsStatusDetail != "" {
+					ui.Text(c, m.tsView.tsStatusDetail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+				}
+			})
+			switch {
+			case n.ActiveTailscaleMode == "tailscaled" && n.SignedIn:
+				if len(n.TailscaleAddresses) > 0 {
+					ui.Text(c, n.TailscaleAddresses[0]).FontSize(11.5).Font(d.host.MonoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…").MaxWidth(140)
+				}
+			case m.tsView.tsSigningOut:
+				renderMobileCompactGhostAction(c, mobileCompactActionOpts{key: "server-signout-" + m.serverID, p: p, label: text("SignOut"), disabled: true})
+			case n.SignedIn || n.NeedsMachineAuth:
+				renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+					key: "server-signout-" + m.serverID, p: p, label: text("SignOut"),
+					danger: true, softFill: true, disabled: m.disabled, onClick: m.tsView.onTSSignOut,
+				})
+			case enrolling && m.tsView.onTSCancel != nil:
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+					if m.tsView.tsAuthURL != "" && m.tsView.onTSReopen != nil {
+						renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+							key: "server-signin-reopen", p: p, label: tx.ServerTailscaleReopen(),
+							accent: true, softFill: true, disabled: !m.connected || m.stopping, onClick: m.tsView.onTSReopen,
+						})
+					}
+					renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+						key: "server-signin-cancel", p: p, label: text("Cancel"),
+						disabled: !m.connected || m.stopping, onClick: m.tsView.onTSCancel,
+					})
+				})
+			default:
+				renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+					key: "server-signin-" + m.serverID, p: p, label: tx.ServerTailscaleSignInAction(),
+					accent: true, softFill: true, disabled: m.disabled || m.tsView.tsSigningIn, onClick: m.tsView.onTSSignIn,
+				})
+			}
+		})
+		return
+	}
 	kit.ServerIdentityRow(c, p, m.tsView.tsStatusTitle, m.tsView.tsStatusDetail, trackColor, func() {
 		switch {
 		case n.ActiveTailscaleMode == "tailscaled" && n.SignedIn:
@@ -474,13 +545,29 @@ func (d *Controller) renderDevicesPrimaryNodeCard(c *ui.Context, p kit.Palette, 
 			if snap.LastErr != "" {
 				cloudDetail = snap.LastErr
 			}
-			kit.SettingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
-				if snap.Status.State == "available" || snap.Status.State == "temporarily_unavailable" {
-					kit.SettingsButton(c, "server-icloud-sync", p, tx.ServerICloudSyncNow()).
-						Disabled(snap.Syncing).
-						OnClick(d.host.TriggerCloudMeshSyncAndPublish)
-				}
-			})
+			if !d.host.IsDesktopPlatform() {
+				ui.Row(c).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, tx.ServerICloudMesh()).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+						ui.Text(c, cloudDetail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+					})
+					if snap.Status.State == "available" || snap.Status.State == "temporarily_unavailable" {
+						renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+							key: "server-icloud-sync", p: p, label: tx.ServerICloudSyncNow(),
+							accent: true, softFill: true, disabled: snap.Syncing,
+							onClick: d.host.TriggerCloudMeshSyncAndPublish,
+						})
+					}
+				})
+			} else {
+				kit.SettingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
+					if snap.Status.State == "available" || snap.Status.State == "temporarily_unavailable" {
+						kit.SettingsButton(c, "server-icloud-sync", p, tx.ServerICloudSyncNow()).
+							Disabled(snap.Syncing).
+							OnClick(d.host.TriggerCloudMeshSyncAndPublish)
+					}
+				})
+			}
 		}
 
 		d.renderDevicesNodeTailscaleRows(c, p, tx, m, trackColor, text)

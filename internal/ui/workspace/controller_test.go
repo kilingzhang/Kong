@@ -30,6 +30,8 @@ type fakeWorkspaceHost struct {
 	terminalFocused    []string
 	ensuredEngineProj  []string
 	threadDetailsCalls []string
+	refreshControl     ui.RefreshState
+	refreshTriggered   int
 }
 
 func newFakeWorkspaceHost() *fakeWorkspaceHost {
@@ -91,7 +93,7 @@ func (h *fakeWorkspaceHost) RootCompanionParentID(sessionID string) string { ret
 func (h *fakeWorkspaceHost) MobilePendingApprovalItems(locales.Messages) []kit.MobileApprovalCardItem {
 	return nil
 }
-func (h *fakeWorkspaceHost) MobileTotalPendingCount() int { return 0 }
+func (h *fakeWorkspaceHost) MobileTotalPendingCount() int                                     { return 0 }
 func (h *fakeWorkspaceHost) MobileRespondApproval(string, string, agentproto.RequestDecision) {}
 func (h *fakeWorkspaceHost) MobileHostCards(locales.Messages) []kit.MobileHostCardItem {
 	return nil
@@ -102,8 +104,10 @@ func (h *fakeWorkspaceHost) MobileToggleRemoteDesktopPiP(string)                
 func (h *fakeWorkspaceHost) MobileDisconnectRemoteDesktop(string)                     {}
 func (h *fakeWorkspaceHost) MobileOpenPairHostEntry()                                 {}
 func (h *fakeWorkspaceHost) MobileOpenConnectionsMonitor()                            {}
-func (h *fakeWorkspaceHost) MobileUserProjects() []agentproto.Project { return h.projectsList }
+func (h *fakeWorkspaceHost) MobileUserProjects() []agentproto.Project                 { return h.projectsList }
 func (h *fakeWorkspaceHost) MobileVisibleSessions() []agentproto.Session              { return nil }
+func (h *fakeWorkspaceHost) MobileRefreshControl() *ui.RefreshState                   { return &h.refreshControl }
+func (h *fakeWorkspaceHost) MobileTriggerRefresh()                                    { h.refreshTriggered++ }
 func (h *fakeWorkspaceHost) MobileServerLabel(serverID string) string                 { return serverID }
 func (h *fakeWorkspaceHost) MobileEngineDisplayLabel(_ locales.Messages, engine string) string {
 	return engine
@@ -116,28 +120,28 @@ func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, bool)
 	return ""
 }
 func (h *fakeWorkspaceHost) MobileSideChatsFor(string) []agentproto.Session { return nil }
-func (h *fakeWorkspaceHost) MobileToggleAppearance(*ui.Context) {}
+func (h *fakeWorkspaceHost) MobileToggleAppearance(*ui.Context)             {}
 func (h *fakeWorkspaceHost) MobileRenderUsageTab(*ui.Context, *ui.Theme, kit.Palette, kit.UIMetrics, float32) {
 }
-func (h *fakeWorkspaceHost) MobileActivateUsageTab()                {}
-func (h *fakeWorkspaceHost) MobileDeactivateUsageTab()              {}
-func (h *fakeWorkspaceHost) MobileScrollUsageTabToTop(bool)         {}
-func (h *fakeWorkspaceHost) SessionPinned(string) bool { return false }
-func (h *fakeWorkspaceHost) ToggleSessionPin(string)                    {}
-func (h *fakeWorkspaceHost) SessionCopyID(string) string                { return "" }
-func (h *fakeWorkspaceHost) RenameSession(string, string)               {}
-func (h *fakeWorkspaceHost) RegenerateSessionTitle(string)              {}
-func (h *fakeWorkspaceHost) RuntimeReady() bool                        { return false }
-func (h *fakeWorkspaceHost) RequestArchiveWithCheck(string)             {}
-func (h *fakeWorkspaceHost) Motion() int                                { return int(kit.MotionOff) }
-func (h *fakeWorkspaceHost) Tx(*ui.Context) locales.Messages            { return locales.In("en") }
+func (h *fakeWorkspaceHost) MobileActivateUsageTab()         {}
+func (h *fakeWorkspaceHost) MobileDeactivateUsageTab()       {}
+func (h *fakeWorkspaceHost) MobileScrollUsageTabToTop(bool)  {}
+func (h *fakeWorkspaceHost) SessionPinned(string) bool       { return false }
+func (h *fakeWorkspaceHost) ToggleSessionPin(string)         {}
+func (h *fakeWorkspaceHost) SessionCopyID(string) string     { return "" }
+func (h *fakeWorkspaceHost) RenameSession(string, string)    {}
+func (h *fakeWorkspaceHost) RegenerateSessionTitle(string)   {}
+func (h *fakeWorkspaceHost) RuntimeReady() bool              { return false }
+func (h *fakeWorkspaceHost) RequestArchiveWithCheck(string)  {}
+func (h *fakeWorkspaceHost) Motion() int                     { return int(kit.MotionOff) }
+func (h *fakeWorkspaceHost) Tx(*ui.Context) locales.Messages { return locales.In("en") }
 func (h *fakeWorkspaceHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaces(0, t, p)
 }
-func (h *fakeWorkspaceHost) UseGlassMaterial() bool                            { return false }
-func (h *fakeWorkspaceHost) CreationModeEnabled() bool                         { return false }
-func (h *fakeWorkspaceHost) BlurChatInputs(*ui.Context) bool                   { return false }
-func (h *fakeWorkspaceHost) TerminalBlurAllViews(*ui.Context) bool             { return false }
+func (h *fakeWorkspaceHost) UseGlassMaterial() bool                { return false }
+func (h *fakeWorkspaceHost) CreationModeEnabled() bool             { return false }
+func (h *fakeWorkspaceHost) BlurChatInputs(*ui.Context) bool       { return false }
+func (h *fakeWorkspaceHost) TerminalBlurAllViews(*ui.Context) bool { return false }
 func (h *fakeWorkspaceHost) ThreadDetailsOpenWorkspacePopover(_ *ui.Context, blockID, _ string) {
 	h.threadDetailsCalls = append(h.threadDetailsCalls, blockID)
 }
@@ -495,4 +499,3 @@ func TestWorkspaceAdaptiveSheetGesturePhoneDefaults(t *testing.T) {
 		t.Fatal("expected dragging inside workspace sheet header strip to dismiss sheet")
 	}
 }
-

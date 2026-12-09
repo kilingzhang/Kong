@@ -44,6 +44,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 	if strings.HasPrefix(method, "agent.worktree.") {
 		return s.dispatchWorktreeAgentMethod(ctx, method, payload)
 	}
+	if strings.HasPrefix(method, "agent.services.") {
+		return s.dispatchAgentServicesMethod(ctx, method, payload)
+	}
 
 	handlers := []func() (json.RawMessage, *kongproto.APIError){
 		func() (json.RawMessage, *kongproto.APIError) {

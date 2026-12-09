@@ -5096,7 +5096,38 @@
   "tdItemGitActions": "Git actions",
   "tdItemDiff": "Changes",
   "tdItemServers": "Servers",
+  "tdItemServices": "Services",
+  "tdServicePinnedTitle": "Agent kept warm",
+  "tdServicePinnedBody": "An unmanaged service is listening in its process tree.",
+  "tdServiceStop": "Stop service",
+  "tdServiceLogs": "Logs",
+  "tdServiceLogsHide": "Hide logs",
+  "tdServiceLogsLoading": "Loading logs…",
+  "tdServiceLogsEmpty": "No log output yet.",
+  "tdServiceLogsFailed": "Could not load logs.",
+  "tdServiceLogsTruncated": "Earlier output is truncated.",
+  "tdServiceStateStarting": "Starting",
+  "tdServiceStateRunning": "Running",
+  "tdServiceStateStopped": "Stopped",
+  "tdServiceStateFailed": "Failed",
   "tdItemAutomations": "Automations",
+  "tdClaudeLoopTitle": "Claude /loop",
+  "tdClaudeLoopNextFmt": "Next {when}",
+  "@tdClaudeLoopNextFmt": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
+  "tdClaudeLoopLastFiredFmt": "Last fired {when}",
+  "@tdClaudeLoopLastFiredFmt": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      }
+    }
+  },
   "tdItemLineage": "Lineage",
   "tdItemSideChats": "Side chats",
   "tdItemUsageLimits": "Usage limits",
@@ -7528,6 +7559,30 @@
       }
     }
   },
+  "ctrlMcpServiceStartRunning": "Starting service",
+  "ctrlMcpServiceStartDone": "Started service",
+  "ctrlMcpServiceStartNamedFmt": "Started service “{name}”",
+  "@ctrlMcpServiceStartNamedFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlMcpServiceStopRunning": "Stopping service",
+  "ctrlMcpServiceStopDone": "Stopped service",
+  "ctrlMcpServiceStopNamedFmt": "Stopped service “{name}”",
+  "@ctrlMcpServiceStopNamedFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlMcpServiceListRunning": "Listing services",
+  "ctrlMcpServiceListDone": "Listed services",
+  "ctrlMcpServiceLogsRunning": "Reading service logs",
+  "ctrlMcpServiceLogsDone": "Read service logs",
   "ctrlMcpWorktreeStatusRunning": "Checking worktree status",
   "ctrlMcpWorktreeStatusDone": "Checked worktree status",
   "ctrlMcpWorktreeHandoffRunning": "Switching to worktree",
@@ -7607,9 +7662,10 @@
   "mobileTabUsage": "Usage",
   "mobileNewTaskOrb": "New Task",
   "mobilePulseHeading": "Needs Confirmation",
+  "mobilePulseUnreadHeading": "Unread",
   "mobilePulseRunningHeading": "Running Live",
   "mobilePulseEmptyTitle": "All Clear",
-  "mobilePulseEmptyDesc": "Running tasks and command confirmations across your devices appear here.",
+  "mobilePulseEmptyDesc": "Running tasks, unread results, and command confirmations across your devices appear here.",
   "mobilePulseApprove": "Approve",
   "mobilePulseReject": "Reject",
   "mobilePulseOpenThread": "Open Thread",
@@ -7628,7 +7684,6 @@
   "mobileFilterRunningEmptyDesc": "Start a task and its progress will appear here.",
   "mobileFilterApprovalEmptyDesc": "Approval requests from running sessions will appear here.",
   "mobileFilterSettledEmptyDesc": "Sessions you settle will appear here.",
-  "mobileNodesTitle": "Devices & Nodes",
   "mobileNodesPairScan": "Pair Host",
   "mobileNodesSnugControl": "App Mode",
   "mobileNodesDesktopControl": "Desktop",

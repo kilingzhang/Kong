@@ -3,6 +3,8 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"image/png"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -442,4 +444,138 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 	if !ttEmpty.HasText(tx.RemoteEmptyTitle()) {
 		t.Fatalf("expected empty title %q when BootstrapStore is empty, got %v", tx.RemoteEmptyTitle(), ttEmpty.Texts())
 	}
+}
+
+func TestMobileDevicesSettingsCompactLayoutAndActionSheets(t *testing.T) {
+	h := newFakeHost()
+	h.desktop = false
+	h.locale = "zh-Hans"
+	h.hasControl = true
+	h.hasIngress = true
+	h.gatewayID = "host:dev"
+	h.gatewayLabel = "dev"
+	h.gatewayRoute = "relay"
+	h.localSnap = LocalServerSnapshot{
+		Ops:        LocalServerOpsFlags{Connected: true},
+		DraftReady: true,
+		Status: kongproto.ServerStatus{
+			Running:   true,
+			StartedAt: time.Now().Add(-113 * time.Minute),
+			Version:   "0.2.62",
+			Network: kongproto.NetworkStatus{
+				SignedIn:  true,
+				LoginName: "kong-dev.ts.example.net",
+			},
+			Proxy: &kongproto.ProxyStatus{
+				Mode:     kongproto.ProxyModeSystem,
+				Active:   true,
+				Source:   "system",
+				ProxyURL: "http://127.0.0.1:7890",
+			},
+			NodeCard: &kongproto.NodeCard{
+				HostID:   "host:dev",
+				Platform: "darwin",
+				Capabilities: kongproto.NodeCapabilities{
+					OS:   "darwin",
+					Arch: "arm64",
+				},
+				Hardware: &kongproto.DeviceHardware{
+					Chip:        "Apple M4",
+					MemoryBytes: 16 << 30,
+				},
+			},
+		},
+		Draft: kongproto.ServerSettings{
+			TailscaleEnabled: true,
+			TailscaleMode:    "auto",
+		},
+	}
+	h.remoteHosts = []kongproto.HostRecord{
+		{ID: "dev-remote", HostID: "host:dev-remote", Label: "dev-remote", Source: "icloud", RegistryManaged: true, Endpoints: []string{"https://dev-remote.local:8421"}},
+		{ID: "build-pc", HostID: "host:build-pc", Label: "build-pc", Endpoints: []string{"https://build-pc.local:8421"}},
+		{ID: "game", HostID: "host:game", Label: "game", Source: "icloud", RegistryManaged: true, Endpoints: []string{"https://game.local:8421"}},
+	}
+	h.remoteConns["dev-remote"] = RemoteConnInfo{Connected: true, LinkPath: "direct", RTTMs: 85}
+	h.remoteConns["build-pc"] = RemoteConnInfo{Connected: true, LinkPath: "lan", RTTMs: 8}
+	h.remoteConns["game"] = RemoteConnInfo{Connected: true, LinkPath: "direct", RTTMs: 66}
+	h.ingressClients = []kongproto.PairedClientSummary{
+		{ID: "c1", Label: "iPhone"},
+		{ID: "c2", Label: "iPad"},
+	}
+
+	d := New(h)
+	tx := h.Msg()
+	renderTheme := ui.LightTheme()
+	tt := ui.NewTester(func(c *ui.Context) {
+		*c.Theme() = *renderTheme
+		p := kit.Colors(c.Theme().Dark)
+		bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+		ui.Scroll(c.Key("mobile-devices-settings-scroll")).Fill().Background(bg).Children(func() {
+			ui.Column(c).FillWidth().Padding(14, 16, 20, 16).Children(func() {
+				d.RenderDevicesSettings(c, p, card)
+			})
+		})
+	}, 390, 1140)
+	tt.Frame()
+
+	for _, want := range []string{
+		"Apple M4 · 16 GiB · macOS",
+		"dev-remote",
+		"build-pc",
+		"game",
+		tx.ProxyStatusUsingFmt("http://127.0.0.1:7890"),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing mobile devices text %q; texts=%v", want, tt.Texts())
+		}
+	}
+	// Mobile host rows keep secondary actions inside the bottom action sheet instead of cluttering each row.
+	if tt.HasText(tx.RemoteRemove()) {
+		t.Fatalf("expected Remove action to live in host action sheet on mobile, not inline; texts=%v", tt.Texts())
+	}
+
+	saveSnapshot := func(name string) {
+		dir := os.Getenv("KONG_RENDER_DIR")
+		if dir == "" {
+			return
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveSnapshot("mobile-devices-settings-light")
+
+	// Tapping a connected remote host row opens its settings directly.
+	if err := tt.Click("dev-remote"); err != nil {
+		t.Fatalf("click dev-remote row: %v", err)
+	}
+	if len(h.openedSettingsHosts) != 1 || h.openedSettingsHosts[0] != "dev-remote" {
+		t.Fatalf("openedSettingsHosts = %v, want [dev-remote]", h.openedSettingsHosts)
+	}
+
+	// Tapping trailing more button opens the native host action sheet.
+	moreNode, ok := tt.AccessByRole(ui.RoleButton, "build-pc · "+tx.FilePreviewMoreActions())
+	if !ok {
+		t.Fatalf("missing more actions button for build-pc; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(moreNode.Bounds.X+moreNode.Bounds.W/2, moreNode.Bounds.Y+moreNode.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText(tx.RemoteRemove()) || !tt.HasText(tx.RemoteEdit()) {
+		t.Fatalf("expected Edit and Remove inside host action sheet; texts=%v", tt.Texts())
+	}
+	saveSnapshot("mobile-devices-settings-sheet")
+
+	// Close sheet and render dark-mode snapshot.
+	tt.ClickAt(moreNode.Bounds.X+moreNode.Bounds.W/2, moreNode.Bounds.Y+moreNode.Bounds.H/2)
+	renderTheme = ui.DarkTheme()
+	tt.Frame()
+	saveSnapshot("mobile-devices-settings-dark")
 }

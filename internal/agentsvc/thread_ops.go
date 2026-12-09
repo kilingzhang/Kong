@@ -326,6 +326,7 @@ func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string
 	s.clearSessionWakeWatcher(sessionID)
 	s.deletePersistedSchedulerEvents(sessionID)
 	s.cleanupSessionMediaDir(sessionID)
+	s.DeleteSessionServices(ctx, sessionID)
 
 	_, snap, err := s.store.DeleteSession(sessionID)
 	if err != nil {

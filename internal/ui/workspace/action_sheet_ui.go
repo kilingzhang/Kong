@@ -62,6 +62,7 @@ func (w *Controller) AttachAdaptiveContextMenuLazy(
 	// sheet through the context-menu hook above, so the long-press path stays
 	// on touch pointers, where a header drag is never a window drag.
 	if kit.HasTouchPointer(c) && (el.LongPressed() || el.RightClicked()) {
+		w.TouchHapticMedium(c)
 		w.openPhoneActionSheet(c, open)
 	}
 	if !*open {
@@ -189,16 +190,24 @@ func (w *Controller) RenderPhoneActionSheet(
 						ui.Box(c).FillWidth().Height(0.5).Margin(3, 8).Background(p.Border).Shrink(0)
 						continue
 					}
-					rowBg := p.SurfaceSubtle
-					rowBorder := p.Border
+					rowBg := ui.RGBA(255, 255, 255, 0.56)
+					rowBorder := ui.RGBA(255, 255, 255, 0.72)
+					if t.Dark {
+						rowBg = ui.RGBA(255, 255, 255, 0.075)
+						rowBorder = ui.RGBA(255, 255, 255, 0.12)
+					}
+					if !kit.MobileGlassContextActive(c) {
+						rowBg = p.SurfaceSubtle
+						rowBorder = p.Border
+					}
 					labelCol := p.Text
 					iconBg := p.Text.Alpha(0.06)
 					iconCol := tones.Secondary
 					if item.Destructive {
-						rowBg = p.Danger.Alpha(0.09)
-						rowBorder = p.Danger.Alpha(0.24)
+						rowBg = p.Danger.Alpha(0.11)
+						rowBorder = p.Danger.Alpha(0.28)
 						labelCol = p.Danger
-						iconBg = p.Danger.Alpha(0.14)
+						iconBg = p.Danger.Alpha(0.15)
 						iconCol = p.Danger
 					} else if item.Checked {
 						rowBg = surf.RowSelected
@@ -208,48 +217,53 @@ func (w *Controller) RenderPhoneActionSheet(
 						iconCol = p.Accent
 					}
 
-					row := ui.ButtonBase(c.Key(key+"-item-"+strconv.Itoa(idx))).
-						FillWidth().MinHeight(44).Padding(7, 12).Radius(12).Gap(12).
-						AlignItems(ui.Center).Justify(ui.Start).
-						Background(rowBg).Border(0.5, rowBorder).
+					row := ui.ButtonBase(c.Key(key + "-item-" + strconv.Itoa(idx))).
+						FillWidth().MinHeight(46).Radius(12).
+						AlignItems(ui.Stretch).Justify(ui.Center).
 						Label(item.Label).AccessSelected(item.Checked).Disabled(item.Disabled)
 					if item.Disabled {
 						row.Opacity(0.45)
-					} else if row.Pressed() {
-						row.Background(p.Pressed)
-					}
-					if !item.Disabled {
-						kit.ApplyTouchPressScale(c, row, 0.98, disableMotion)
 					}
 					row.Children(func() {
-						if item.Icon != nil {
-							ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
-								Background(iconBg).Children(func() {
-								item.Icon.StandardView(c, iconCol)
-							})
-						} else if hasAnyIcon {
-							ui.Box(c).Size(28, 28).Shrink(0)
+						vis := ui.Row(c).FillWidth().MinHeight(46).Padding(7, 12).Radius(12).Gap(12).
+							AlignItems(ui.Center).Justify(ui.Start).
+							Background(rowBg).Border(0.5, rowBorder)
+						if !item.Disabled && row.Pressed() {
+							vis.Background(p.Pressed)
 						}
-						if item.Subtitle != "" {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						if !item.Disabled {
+							kit.ApplyTouchPressScaleTarget(c, row, vis, 0.97, disableMotion)
+						}
+						vis.Children(func() {
+							if item.Icon != nil {
+								ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
+									Background(iconBg).Children(func() {
+									item.Icon.StandardView(c, iconCol)
+								})
+							} else if hasAnyIcon {
+								ui.Box(c).Size(28, 28).Shrink(0)
+							}
+							if item.Subtitle != "" {
+								ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+									txt := ui.Text(c, item.Label).FontSize(14.5).FontWeight(500).TextColor(labelCol).
+										SingleLine().Ellipsis("…")
+									if item.Checked || item.Destructive {
+										txt.FontWeight(600)
+									}
+									ui.Text(c, item.Subtitle).FontSize(12).TextColor(tones.Secondary).
+										SingleLine().Ellipsis("…")
+								})
+							} else {
 								txt := ui.Text(c, item.Label).FontSize(14.5).FontWeight(500).TextColor(labelCol).
-									SingleLine().Ellipsis("…")
+									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 								if item.Checked || item.Destructive {
 									txt.FontWeight(600)
 								}
-								ui.Text(c, item.Subtitle).FontSize(12).TextColor(tones.Secondary).
-									SingleLine().Ellipsis("…")
-							})
-						} else {
-							txt := ui.Text(c, item.Label).FontSize(14.5).FontWeight(500).TextColor(labelCol).
-								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							if item.Checked || item.Destructive {
-								txt.FontWeight(600)
 							}
-						}
-						if item.Checked {
-							kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
-						}
+							if item.Checked {
+								kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
+							}
+						})
 					})
 					if !item.Disabled {
 						row.OnClick(func() {

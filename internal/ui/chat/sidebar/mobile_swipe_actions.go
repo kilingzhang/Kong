@@ -11,20 +11,22 @@ import (
 )
 
 const (
-	mobileSwipeScrollGateWindow     = 120 * time.Millisecond
-	mobileSwipeActionBtnWidth       = float32(76)
-	mobileSwipeSingleBtnWidth       = float32(84)
-	mobileSwipeOpenPhysicalRatio    = float32(0.45)
-	mobileSwipeOpenFlickMinPhys     = float32(24)
-	mobileSwipeOpenFlickProjRatio   = float32(0.72)
-	mobileSwipeClosePhysicalRatio   = float32(0.68)
-	mobileSwipeCloseProjRatio       = float32(0.62)
-	mobileSwipeFullCommitWidthRatio = float32(0.115)
-	mobileSwipeFullCommitMinOver    = float32(38)
-	mobileSwipeFullCommitMaxOver    = float32(48)
+	mobileSwipeScrollGateWindow     = 45 * time.Millisecond
+	mobileSwipeActionBtnWidth       = float32(78)
+	mobileSwipeSingleBtnWidth       = float32(88)
+	mobileSwipeTrayLeadGap          = float32(6)
+	mobileSwipeTrayTileGap          = float32(6)
+	mobileSwipeOpenPhysicalRatio    = float32(0.42)
+	mobileSwipeOpenFlickMinPhys     = float32(20)
+	mobileSwipeOpenFlickProjRatio   = float32(0.65)
+	mobileSwipeClosePhysicalRatio   = float32(0.66)
+	mobileSwipeCloseProjRatio       = float32(0.60)
+	mobileSwipeFullCommitWidthRatio = float32(0.11)
+	mobileSwipeFullCommitMinOver    = float32(36)
+	mobileSwipeFullCommitMaxOver    = float32(46)
 	mobileSwipeDetentHysteresis     = float32(10)
-	mobileSwipeOpenHapticRatio      = float32(0.92)
-	mobileSwipeOpenHapticResetRatio = float32(0.76)
+	mobileSwipeOpenHapticRatio      = float32(0.90)
+	mobileSwipeOpenHapticResetRatio = float32(0.74)
 	mobileSwipeCollapseDuration     = 200 * time.Millisecond
 )
 
@@ -50,29 +52,44 @@ func mobileSwipeLeadingCushion(over float32) float32 {
 	return (over * stiffness * maxShift) / (maxShift + over*stiffness)
 }
 
-func (s *Controller) mobileSwipeSnapAnim(c *ui.Context) ui.Animation {
+func (s *Controller) mobileSwipeSnapAnim(c *ui.Context, opening bool) ui.Animation {
 	if kit.MotionDisabled(s.h.Motion(), c) || (c != nil && c.Instant()) {
 		return ui.Animation{Duration: time.Millisecond}
 	}
-	// Critically damped, weighted iOS-style springs: carry the finger's release
-	// velocity into a grounded settle without papery overshoot or wobble.
+	// Crisp Apple Mail-style spring: subtle momentum settle when flicking open
+	// into the action tray, critically damped when closing back to rest.
+	bounce := 0.0
+	if opening {
+		bounce = 0.08
+	}
 	switch kit.MotionMode(s.h.Motion()) {
 	case kit.MotionSnappy:
+		dur := 285 * time.Millisecond
+		if opening {
+			dur = 305 * time.Millisecond
+		}
 		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  340 * time.Millisecond,
-			Bounce:    0,
+			Duration:  dur,
+			Bounce:    bounce,
 			Precision: 0.2,
 		}}
 	case kit.MotionOverdrive:
+		if opening {
+			bounce = 0.14
+		}
 		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  300 * time.Millisecond,
-			Bounce:    0.04,
+			Duration:  255 * time.Millisecond,
+			Bounce:    bounce,
 			Precision: 0.2,
 		}}
 	default:
+		dur := 325 * time.Millisecond
+		if opening {
+			dur = 345 * time.Millisecond
+		}
 		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  400 * time.Millisecond,
-			Bounce:    0,
+			Duration:  dur,
+			Bounce:    bounce,
 			Precision: 0.2,
 		}}
 	}
@@ -145,30 +162,20 @@ type mobileSwipeActionBtnSpec struct {
 	label        string
 	displayLabel string
 	icon         kit.IconRef
-	circleBg     ui.Color
-	textCol      ui.Color
+	tileBg       ui.Color
 	width        float32
-	circleW      float32
-	badgeScale   float32
+	radius       float32
+	tileScale    float32
 	alpha        float32
+	labelAlpha   float32
 	parallaxX    float32
+	alignLeading bool
 	hidden       bool
 	onTap        func()
 }
 
 func mobileSwipeOpaqueBacking(t *ui.Theme, p kit.Palette) ui.Color {
-	out := p.Canvas
-	out.A = 255
-	if !t.Dark {
-		if p.SurfaceRaised.A > 0 {
-			out = p.SurfaceRaised
-			out.A = 255
-		}
-	} else {
-		out = p.Canvas.Mix(p.Text, 0.045)
-		out.A = 255
-	}
-	return out
+	return kit.PhoneCardOpaqueSurface(t.Dark, p)
 }
 
 func (s *Controller) touchHapticMedium(c *ui.Context) {
@@ -271,7 +278,7 @@ func (s *Controller) stepMobileSwipeForegroundDrag(c *ui.Context, fg, press ui.E
 				}
 				return ui.Point{}
 			},
-			Animation: s.mobileSwipeSnapAnim(c),
+			Animation: s.mobileSwipeSnapAnim(c, rowSt.Offset.X <= -actionsW*0.5 || rowSt.LastShownX <= -actionsW*0.42),
 		})
 		if dragEl.Dragging() || dragEl.Transitioning() || isOpen || rowSt.WasDragging || kit.AbsF(rowSt.Offset.X) > 0.05 || kit.AbsF(rowSt.LastShownX) > 0.05 {
 			dragOff := dragEl.DragOffset()
@@ -377,13 +384,13 @@ func (s *Controller) stepMobileSwipeForegroundDrag(c *ui.Context, fg, press ui.E
 }
 
 func renderMobileSwipeTrayButton(c *ui.Context, b mobileSwipeActionBtnSpec, disableMotion bool) {
-	key, label, icon, circleBg, textCol := b.key, b.label, b.icon, b.circleBg, b.textCol
-	width, circleW, badgeScale, alpha, parallaxX, hidden, onTap := b.width, b.circleW, b.badgeScale, b.alpha, b.parallaxX, b.hidden, b.onTap
-	if width <= 1 || alpha <= 0.02 {
+	key, label, icon, tileBg := b.key, b.label, b.icon, b.tileBg
+	width, radius, tileScale, alpha, labelAlpha, parallaxX, hidden, onTap := b.width, b.radius, b.tileScale, b.alpha, b.labelAlpha, b.parallaxX, b.hidden, b.onTap
+	if width <= 2 || alpha <= 0.02 {
 		return
 	}
 	btn := ui.ButtonBase(c.Key(key)).
-		Width(width).FillHeight().Center().Column().Gap(3).
+		Width(width).FillHeight().Center().
 		Opacity(alpha).Label(label)
 	if !disableMotion && parallaxX > 0.25 {
 		btn.Translate(parallaxX, 0)
@@ -391,52 +398,81 @@ func renderMobileSwipeTrayButton(c *ui.Context, b mobileSwipeActionBtnSpec, disa
 	if hidden {
 		btn.IgnoreInput(true).AccessHidden(true)
 	} else {
-		kit.ApplyTouchPressScale(c, btn, 0.92, disableMotion)
 		btn.OnClick(onTap)
 	}
 	btn.Children(func() {
-		circleH := float32(34)
-		badge := ui.Box(c).Size(circleW, circleH).Radius(circleH / 2).Center().
-			Background(circleBg)
-		if !disableMotion && kit.AbsF(badgeScale-1) > 0.002 {
-			badge.Scale(badgeScale, badgeScale)
+		topCol := tileBg.Mix(ui.Hex("#ffffff"), 0.18).Alpha(0.92)
+		botCol := tileBg.Mix(ui.Hex("#000000"), 0.04).Alpha(0.94)
+		if !hidden && btn.Pressed() {
+			topCol = tileBg.Mix(ui.Hex("#000000"), 0.08).Alpha(0.96)
+			botCol = tileBg.Mix(ui.Hex("#000000"), 0.16).Alpha(0.98)
 		}
-		badge.Children(func() {
-			icon.StandardView(c, ui.RGB(255, 255, 255)).Shrink(0)
+		tile := ui.Column(c).Fill().Radius(radius).
+			LinearGradient(ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: topCol, At: 0},
+					{Color: botCol, At: 1},
+				},
+			}).
+			Border(0.75, ui.RGBA(255, 255, 255, 0.36)).
+			Shadow(0, 3, 10, 0, tileBg.Alpha(0.24)).
+			Gap(3).Clip()
+		if b.alignLeading {
+			tile.AlignItems(ui.Start).Justify(ui.Center).Padding(0, 14, 0, 18)
+		} else {
+			tile.Center().Padding(0, 6)
+		}
+		if !disableMotion {
+			if !hidden && btn.Pressed() {
+				kit.ApplyTouchPressScaleTarget(c, btn, tile, 0.93, disableMotion)
+			} else if kit.AbsF(tileScale-1) > 0.002 {
+				tile.Scale(tileScale, tileScale)
+			}
+		}
+		tile.Children(func() {
+			iconCol := ui.RGB(255, 255, 255)
+			icon.StandardView(c, iconCol).Shrink(0)
+			if labelAlpha > 0.04 {
+				shownLabel := label
+				if b.displayLabel != "" {
+					shownLabel = b.displayLabel
+				}
+				lbl := ui.Text(c, shownLabel).FontSize(11).FontWeight(600).TextColor(iconCol).SingleLine()
+				if labelAlpha < 0.99 {
+					lbl.Opacity(labelAlpha)
+				}
+			}
 		})
-		shownLabel := label
-		if b.displayLabel != "" {
-			shownLabel = b.displayLabel
-		}
-		ui.Text(c, shownLabel).FontSize(10.5).FontWeight(600).TextColor(textCol).SingleLine()
 	})
 }
 
 func (s *Controller) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeEvalCtx, shownX float32, dragging bool) {
-	t, p, tx, spec, listSt, rowSt := sc.t, sc.p, sc.tx, sc.spec, sc.listSt, sc.rowSt
+	p, tx, spec, listSt, rowSt := sc.p, sc.tx, sc.spec, sc.listSt, sc.rowSt
 	actionsW, fullSwipeThresh := sc.actionsW, sc.fullSwipeThresh
 	canFullSwipeSettle, disableMotion, beginCommit := sc.canFullSwipeSettle, sc.disableMotion, sc.beginCommit
-	revealW := max(actionsW, -shownX)
-	dragRatio := mobileSwipeClamp01((-shownX - 8) / max(float32(1), actionsW-8))
+	revealW := max(float32(0), -shownX)
+	if revealW <= mobileSwipeTrayLeadGap+2 {
+		return
+	}
+	dragRatio := mobileSwipeClamp01((revealW - 6) / max(float32(1), actionsW-6))
 	revealEase := 1 - (1-dragRatio)*(1-dragRatio)
-	revealScale := 0.72 + 0.28*revealEase
-	revealAlpha := mobileSwipeClamp01(dragRatio * 1.25)
+	revealScale := 0.88 + 0.12*revealEase
+	revealAlpha := mobileSwipeClamp01((revealW - 4) / 14)
 	anticipation := float32(0)
-	if canFullSwipeSettle && -shownX > actionsW {
-		anticipation = mobileSwipeClamp01((-shownX - actionsW) / max(float32(1), fullSwipeThresh-actionsW))
+	if canFullSwipeSettle && revealW > actionsW {
+		anticipation = mobileSwipeClamp01((revealW - actionsW) / max(float32(1), fullSwipeThresh-actionsW))
 	}
-	fullArmed := (rowSt.CommitAnim.Committing == "settle") || (canFullSwipeSettle && dragging && (rowSt.CrossedFull || -shownX >= fullSwipeThresh))
+	fullArmed := (rowSt.CommitAnim.Committing == "settle") || (canFullSwipeSettle && dragging && (rowSt.CrossedFull || revealW >= fullSwipeThresh))
 	archiveCommitting := rowSt.CommitAnim.Committing == "archive"
+	tileRadius := max(float32(10), spec.SessRadius)
 
-	trayBg := p.Canvas
-	if t.Dark {
-		trayBg = p.Canvas.Mix(p.SurfaceSubtle, 0.45)
-	}
-	trayBg.A = 255
+	// Transparent tray lets the recessed grouped page canvas show cleanly in the
+	// 6pt gutters between the sliding card and the full-height semantic tiles.
 	tray := ui.Row(c.Key(spec.RowKey+"-swipe-tray")).
 		Absolute().Top(0).Bottom(0).Right(0).Width(revealW).ZIndex(0).
-		Radius(spec.SessRadius).Background(trayBg).Padding(0, 8).Gap(6).
-		AlignItems(ui.Center).Justify(ui.End).Clip()
+		Padding(0, 0, 0, mobileSwipeTrayLeadGap).Gap(mobileSwipeTrayTileGap).
+		AlignItems(ui.Stretch).Justify(ui.End).Clip()
 
 	fullTarget := float32(0)
 	if fullArmed {
@@ -446,18 +482,20 @@ func (s *Controller) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeE
 	if !disableMotion && canFullSwipeSettle && !archiveCommitting {
 		fullT = tray.AnimateTo("swipe-full-t", fullTarget, ui.Animation{
 			Spring: ui.SpringOptions{
-				Duration:  240 * time.Millisecond,
-				Bounce:    0.08,
+				Duration:  230 * time.Millisecond,
+				Bounce:    0.12,
 				Precision: 0.005,
 			},
 		})
 		fullT = max(float32(0), min(float32(1.06), fullT))
 	}
 	fullClamp := mobileSwipeClamp01(fullT)
-	parallaxX := (1 - revealEase) * 14 * (1 - fullClamp)
+	parallaxX := (1 - revealEase) * 8 * (1 - fullClamp)
+	availW := max(float32(0), revealW-mobileSwipeTrayLeadGap)
 
 	tray.Children(func() {
 		renderAction := func(b mobileSwipeActionBtnSpec) {
+			b.radius = tileRadius
 			b.parallaxX = parallaxX
 			renderMobileSwipeTrayButton(c, b, disableMotion)
 		}
@@ -468,11 +506,14 @@ func (s *Controller) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeE
 				pinLbl = tx.AgentUnpinSession()
 				pinIcon = kit.AgentPinSlashIcon
 			}
+			labelAlpha := mobileSwipeClamp01((availW - 40) / 18)
 			renderAction(mobileSwipeActionBtnSpec{
 				key: spec.RowKey + "-swipe-pin", label: pinLbl, icon: pinIcon,
-				circleBg: p.Accent, textCol: p.Accent,
-				width: mobileSwipeSingleBtnWidth - 16, circleW: 34,
-				badgeScale: revealScale, alpha: revealAlpha,
+				tileBg:     p.Accent,
+				width:      availW,
+				tileScale:  revealScale,
+				alpha:      revealAlpha,
+				labelAlpha: labelAlpha,
 				onTap: func() {
 					s.h.TouchHapticLight(c)
 					rowSt.Offset = ui.Point{}
@@ -483,26 +524,43 @@ func (s *Controller) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeE
 			return
 		}
 
-		baseBtnW := mobileSwipeActionBtnWidth - 10
 		if archiveCommitting {
-			pillW := max(float32(56), min(revealW-24, 108))
 			renderAction(mobileSwipeActionBtnSpec{
 				key: spec.RowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: kit.AgentArchiveIcon,
-				circleBg: p.Danger, textCol: p.Danger,
-				width: max(baseBtnW, revealW-16), circleW: pillW,
-				badgeScale: 1.04, alpha: revealAlpha, hidden: true,
+				tileBg:       p.Danger,
+				width:        availW,
+				tileScale:    1,
+				alpha:        revealAlpha,
+				labelAlpha:   1,
+				alignLeading: true,
+				hidden:       true,
 			})
 			return
 		}
 
+		// Two full-height semantic tiles proportionally track the revealed width,
+		// with anticipation bias toward the primary settle tile past actionsW.
+		pairAvail := max(float32(0), availW-mobileSwipeTrayTileGap)
+		baseArchiveW := pairAvail * 0.48
+		baseSettleW := pairAvail - baseArchiveW
+		if anticipation > 0 && fullClamp < 0.99 {
+			shift := min(baseArchiveW*0.18, 12*anticipation)
+			baseArchiveW -= shift
+			baseSettleW += shift
+		}
+
 		archVis := 1 - fullClamp
-		if archVis > 0.04 {
+		archW := baseArchiveW * archVis
+		if archVis > 0.04 && archW > 4 {
+			archLabelAlpha := mobileSwipeClamp01((archW-42)/16) * archVis
 			renderAction(mobileSwipeActionBtnSpec{
 				key: spec.RowKey + "-swipe-archive", label: tx.AgentArchiveSession(), displayLabel: tx.CatArchive(), icon: kit.AgentArchiveIcon,
-				circleBg: p.Danger, textCol: p.Danger,
-				width: baseBtnW * archVis, circleW: 34,
-				badgeScale: revealScale * (0.72 + 0.28*archVis), alpha: revealAlpha * archVis,
-				hidden: fullArmed,
+				tileBg:     p.Danger,
+				width:      archW,
+				tileScale:  revealScale * (0.86 + 0.14*archVis),
+				alpha:      revealAlpha * archVis,
+				labelAlpha: archLabelAlpha,
+				hidden:     fullArmed,
 				onTap: func() {
 					s.touchHapticMedium(c)
 					beginCommit("archive", shownX)
@@ -510,18 +568,18 @@ func (s *Controller) renderMobileSwipeActionTray(c *ui.Context, sc *mobileSwipeE
 			})
 		}
 
-		expandedBtnW := max(baseBtnW, revealW-16)
-		settleBtnW := baseBtnW + (expandedBtnW-baseBtnW)*fullClamp
-		baseCircleW := float32(34) + 6*anticipation
-		pillCircleW := max(float32(56), min(revealW-24, 108))
-		settleCircleW := baseCircleW + (pillCircleW-baseCircleW)*fullClamp
-		settleScale := revealScale*(1+0.04*anticipation)*(1-fullClamp) + (1+0.05*fullT)*fullClamp
+		settleW := baseSettleW + (availW-baseSettleW)*fullClamp
+		settleScale := revealScale*(1+0.025*anticipation)*(1-fullClamp) + (1+0.03*fullT)*fullClamp
+		settleLabelAlpha := mobileSwipeClamp01((settleW - 42) / 16)
 		renderAction(mobileSwipeActionBtnSpec{
 			key: spec.RowKey + "-swipe-settle", label: spec.ActionLabel, icon: spec.ActionIcon,
-			circleBg: p.Accent, textCol: p.Accent,
-			width: settleBtnW, circleW: settleCircleW,
-			badgeScale: settleScale, alpha: revealAlpha,
-			hidden: rowSt.CommitAnim.Committing != "",
+			tileBg:       p.Accent,
+			width:        settleW,
+			tileScale:    settleScale,
+			alpha:        revealAlpha,
+			labelAlpha:   settleLabelAlpha,
+			alignLeading: fullClamp > 0.55,
+			hidden:       rowSt.CommitAnim.Committing != "",
 			onTap: func() {
 				s.h.TouchHapticLight(c)
 				beginCommit("settle", shownX)
@@ -627,7 +685,7 @@ func (s *Controller) mobileSwipeRowWrap(
 	opaqueBacking := mobileSwipeOpaqueBacking(t, p)
 	host.Children(func() {
 		fgBg := ui.Color{}
-		if rowSt.LastShownX < -0.5 || rowSt.Offset.X < -0.5 || rowSt.CommitAnim.Committing != "" {
+		if rowSt.LastShownX < -0.1 || rowSt.Offset.X < -0.1 || isOpen || rowSt.WasDragging || rowSt.CommitAnim.Committing != "" {
 			fgBg = opaqueBacking
 		}
 		suppressClick := func() bool {
@@ -653,22 +711,22 @@ func (s *Controller) mobileSwipeRowWrap(
 		fg.ZIndex(1)
 
 		shownX, dragging, transitioning := s.stepMobileSwipeForegroundDrag(c, fg, press, sc)
-		if kit.AbsF(shownX) > 0.5 || rowSt.CommitAnim.Committing != "" {
+		if kit.AbsF(shownX) > 0.25 || rowSt.CommitAnim.Committing != "" {
 			host.Clip()
 		}
-		if shownX < -0.5 {
+		if shownX < -0.1 {
 			if fgBg.A == 0 {
 				fg.Background(opaqueBacking)
 			}
-			shadowFrac := min(float32(1), (-shownX)/28)
-			shadowAlpha := float32(0.14) * shadowFrac
+			shadowFrac := min(float32(1), (-shownX)/20)
+			shadowAlpha := float32(0.11) * shadowFrac
 			if t.Dark {
 				shadowAlpha = 0.28 * shadowFrac
 			}
-			fg.Shadow(4, 0, 12, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+			fg.Shadow(5, 1, 14, 0, ui.RGBA(0, 0, 0, shadowAlpha))
 			s.renderMobileSwipeActionTray(c, sc, shownX, dragging)
 		}
-		setRowActive(rowSt.CommitAnim.Committing != "" || dragging || transitioning || kit.AbsF(rowSt.Offset.X) > 0.5 || kit.AbsF(shownX) > 0.5)
+		setRowActive(rowSt.CommitAnim.Committing != "" || dragging || transitioning || kit.AbsF(rowSt.Offset.X) > 0.25 || kit.AbsF(shownX) > 0.25)
 	})
 }
 

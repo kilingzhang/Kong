@@ -94,6 +94,7 @@ func (s *Controller) renderAgentRecentsShelf(c *ui.Context, sec sidebarSectionAr
 							btn.Background(sec.p.Hover)
 							tone = sec.p.Text
 						}
+						kit.ApplyHoverColorTransition(c, btn)
 						btn.Children(func() {
 							kit.AgentSettleCheckIcon.DrawView(c, 11, tone, 0, true)
 							ui.Text(c, sec.tx.SidebarSettleRead()).
@@ -134,8 +135,8 @@ func (s *Controller) renderDesktopShelfHeaderWithCount(
 			trailingAction(hovered)
 		}
 		if count > 0 {
-			ui.Text(c, strconv.Itoa(count)).FontSize(max(10.5, sec.m.FontSize-2.5)).FontWeight(400).
-				FontFeatures("tnum").TextColor(sec.sideTones.Meta).SingleLine().Shrink(0)
+			kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(count)).FontSize(max(10.5, sec.m.FontSize-2.5)).FontWeight(400).
+				FontFeatures("tnum").TextColor(sec.sideTones.Meta).SingleLine().Shrink(0), false)
 		}
 	})
 }
@@ -317,13 +318,11 @@ func sidebarPriority(sess agentproto.Session, pending int) sidebarSessionPriorit
 	}
 }
 
-
 // ShelfBucketsFull returns flattened visible session buckets derived from grouped families.
 func (s *Controller) ShelfBucketsFull() (working, pinned, recents, scheduled, settled []agentproto.Session, anyRunning bool) {
 	wf, pf, rf, scf, stf, anyRunning := s.ShelfFamilyBucketsFull()
 	return flattenFamilies(wf), flattenFamilies(pf), flattenFamilies(rf), flattenFamilies(scf), flattenFamilies(stf), anyRunning
 }
-
 
 func (s *Controller) renderAgentDrawerHeader(
 	c *ui.Context, sec sidebarSectionArgs, hdrSpec agentSidebarDrawerHeaderSpec,
@@ -371,8 +370,8 @@ func (s *Controller) renderAgentDrawerHeader(
 
 func (s *Controller) renderAgentShelfHeader(c *ui.Context, sideTones kit.AgentSidebarTones, m kit.UIMetrics, key, label string) {
 	if s.h.UsesPhoneSessionRoot() {
-		ui.Row(c.Key(key)).Height(28).Padding(4, 4, 2, 4).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
+		ui.Row(c.Key(key)).Height(28).Padding(4, 2, 2, 2).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
 		})
 		return
 	}

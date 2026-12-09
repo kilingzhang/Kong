@@ -3,7 +3,6 @@ package sidebar
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
@@ -11,50 +10,7 @@ import (
 )
 
 func EngineBrandColor(engine string, dark bool, fallback ui.Color, emphasized, compactRest bool) ui.Color {
-	if compactRest {
-		return fallback
-	}
-	alpha := float32(0.72)
-	if dark {
-		alpha = 0.80
-	}
-	if emphasized {
-		alpha = 0.92
-	}
-	switch prefs.NormalizeFavoriteAgentID(engine) {
-	case agentproto.EngineCodex, "openai":
-		if dark {
-			return ui.Hex("#7c6df0").Alpha(alpha)
-		}
-		return ui.Hex("#6c63ff").Alpha(alpha)
-	case "claudecode", "claude":
-		return ui.Hex("#d97757").Alpha(alpha)
-	case agentproto.EngineAntigravity:
-		return ui.Hex("#5b87bf").Alpha(alpha)
-	case "gemini", "geminicli":
-		return ui.Hex("#4c8bf5").Alpha(alpha)
-	case "grok":
-		if dark {
-			return ui.Hex("#a5b4fc").Alpha(alpha)
-		}
-		return ui.Hex("#4f46e5").Alpha(alpha)
-	case "opencode":
-		return ui.Hex("#5b9bbd").Alpha(alpha)
-	case "pi":
-		return ui.Hex("#4d9f8a").Alpha(alpha)
-	case "cursor":
-		if dark {
-			return ui.Hex("#8ea6c2").Alpha(alpha)
-		}
-		return ui.Hex("#6b7f99").Alpha(alpha)
-	case "muse":
-		return ui.Hex("#0866ff").Alpha(alpha)
-	default:
-		if emphasized {
-			return fallback.Alpha(0.88)
-		}
-		return fallback
-	}
+	return kit.EngineBrandColor(engine, dark, fallback, emphasized, compactRest)
 }
 
 func (s *Controller) AnySessionRunning() bool {
@@ -89,50 +45,71 @@ type sidebarHeaderActionsArgs struct {
 }
 
 func (s *Controller) sidebarHeaderIconButtonTone(c *ui.Context, t *ui.Theme, p kit.Palette, surf kit.AgentSurfaceSpec, btn ui.Element, spec sidebarHeaderLayoutSpec, active bool) ui.Color {
+	if spec.phoneRoot {
+		if active {
+			btn.Background(p.AccentContainer)
+			return p.Accent
+		}
+		if btn.Pressed() {
+			btn.Background(p.Text.Alpha(0.12))
+		} else if btn.Hovered() {
+			btn.Background(p.Text.Alpha(0.06))
+		}
+		return kit.SidebarChromeIconTone(s.h.Material(), t, p, btn.Hovered() || btn.Pressed() || active)
+	}
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
-		if !spec.disableMotion && !kit.UsesTouchControls(c) {
-			btn.Scale(0.95, 0.95)
-		}
 	} else if btn.Hovered() || active {
 		btn.Background(surf.RowHover)
-	} else if spec.phoneRoot {
-		btn.Background(surf.RowHover.Alpha(0.75))
 	}
+	kit.ApplyHoverColorTransition(c, btn)
+	kit.ApplyTouchPressScale(c, btn, 0.94, spec.disableMotion)
 	return kit.SidebarChromeIconTone(s.h.Material(), t, p, btn.Hovered() || btn.Pressed() || active)
 }
 
-func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, args sidebarHeaderActionsArgs) {
+func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Element, args sidebarHeaderActionsArgs) {
 	t, p, surf, m, tx, sideTones, spec :=
 		args.t, args.p, args.surf, args.m, args.tx, args.sideTones, args.spec
 	searchFocused := s.search.SearchHandle.Focused(c)
-	padX := float32(7)
-	if spec.phoneRoot {
-		padX = 11
-	}
 	searchBox := ui.Row(c.Key("sidebar-search-box")).
 		Grow(1).MinWidth(0).Height(spec.searchH).Radius(spec.fieldRadius).
-		Padding(0, padX).Gap(7).AlignItems(ui.Center)
+		Gap(7).AlignItems(ui.Center)
+	if spec.phoneRoot {
+		searchBox.Padding(0, 5, 0, 14)
+	} else {
+		searchBox.Padding(0, 7)
+	}
 	searchHovered := searchBox.Hovered()
 	if searchFocused {
-		focusBg := surf.RowHover
-		if !t.Dark {
-			if s.h.Material() == 0 {
-				focusBg = ui.RGBA(255, 255, 255, 0.78)
+		if spec.phoneRoot {
+			if kit.ApplyMobileControlGlass(c, searchBox, p, spec.fieldRadius, false, false, s.h.IsDesktopPlatform(), s.h.Material() == 0) {
+				searchBox.Border(1, p.Accent.Alpha(0.65))
 			} else {
-				focusBg = p.SurfaceRaised
+				focusBg, _ := kit.PhoneCardSurface(t.Dark, p)
+				searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.60))
+				kit.ApplyPhoneCardElevation(searchBox, t.Dark)
 			}
+		} else {
+			focusBg := surf.RowHover
+			if !t.Dark {
+				if s.h.Material() == 0 {
+					focusBg = ui.RGBA(255, 255, 255, 0.78)
+				} else {
+					focusBg = p.SurfaceRaised
+				}
+			}
+			searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.55))
 		}
-		searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.55))
 	} else if spec.phoneRoot {
-		bg := surf.RowHover
-		if !t.Dark {
-			bg = p.SurfaceSubtle
+		if !kit.ApplyMobileControlGlass(c, searchBox, p, spec.fieldRadius, false, false, s.h.IsDesktopPlatform(), s.h.Material() == 0) {
+			cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+			searchBox.Background(cardBg).Border(0.5, cardBorder)
+			kit.ApplyPhoneCardElevation(searchBox, t.Dark)
 		}
-		searchBox.Background(bg).Border(0.5, p.Border.Alpha(0.65))
 	} else if searchHovered || kit.UsesTouchControls(c) {
 		searchBox.Background(surf.RowHover)
 	}
+	kit.ApplyHoverColorTransition(c, searchBox)
 	searchBox.Children(func() {
 		iconTone := sideTones.Meta
 		if searchFocused || searchHovered {
@@ -207,6 +184,11 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, args sidebarHead
 				s.search.SearchHighlightIdx = 0
 				s.search.SearchHandle.Focus()
 			})
+		}
+		if spec.phoneRoot {
+			s.renderSidebarFilterScopeChip(c, p, sideTones, m, tx, args.scopedProjects)
+			ui.Box(c).Size(0.5, 18).Background(p.Border.Alpha(0.65)).Shrink(0)
+			s.renderSidebarHeaderActionButtons(c, headerRow, args)
 		}
 	})
 }
@@ -305,7 +287,7 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 	hasProjects := len(s.h.IndexProjects()) > 0 || s.h.HasRemoteHosts()
 	actionGap := float32(2)
 	if spec.phoneRoot {
-		actionGap = 6
+		actionGap = 2
 	}
 	ui.Row(c.Key("sidebar-header-actions")).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
 		if kit.UsesTouchControls(c) {
@@ -314,9 +296,14 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 				Label(tx.PaletteTitle()).Tooltip(tx.PaletteTitle())
 			palTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, palBtn, spec, false)
 			palBtn.Children(func() {
-				kit.AgentBoltOutlineIcon.StandardView(c, palTone)
+				vis := ui.Box(c).Center()
+				kit.ApplyTouchPressScaleTarget(c, palBtn, vis, 0.88, spec.disableMotion)
+				vis.Children(func() {
+					kit.AgentBoltOutlineIcon.StandardView(c, palTone)
+				})
 			})
 			kit.BindTouchClick(c, palBtn, func() {
+				s.h.TouchHapticLight(c)
 				s.h.SetCompactSidebarOpen(false)
 				s.OpenQuickPalette(false)
 			})
@@ -358,9 +345,14 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 				Label(filterLabel).Tooltip(filterLabel)
 			filterIconTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, filterBtn, spec, s.search.ProjectFilterOpen)
 			filterBtn.Children(func() {
-				s.renderSidebarFilterButtonContent(c, args, filterIconTone, machineFiltered)
+				vis := ui.Box(c).Center()
+				kit.ApplyTouchPressScaleTarget(c, filterBtn, vis, 0.88, spec.disableMotion)
+				vis.Children(func() {
+					s.renderSidebarFilterButtonContent(c, args, filterIconTone, machineFiltered)
+				})
 			})
 			kit.BindTouchClick(c, filterBtn, func() {
+				s.h.TouchHapticSelection(c)
 				next := !s.search.ProjectFilterOpen
 				s.search.ProjectFilterOpen = next
 				if next {
@@ -410,11 +402,11 @@ func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.
 		disableMotion: kit.MotionDisabled(s.h.Motion(), c),
 	}
 	if phoneRoot {
-		spec.searchH = max(spec.searchH, 44)
-		spec.btnSize = max(spec.btnSize, 44)
-		spec.fieldRadius = 11
+		spec.searchH = 42
+		spec.btnSize = 34
+		spec.fieldRadius = spec.searchH / 2
 		spec.headerPadH = 0
-		spec.headerGap = 6
+		spec.headerGap = 8
 	}
 	args := sidebarHeaderActionsArgs{
 		t:              t,
@@ -433,9 +425,11 @@ func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.
 		FillWidth().Shrink(0).Padding(0, spec.headerPadH, 0, spec.headerPadH).Gap(spec.headerGap).
 		AlignItems(ui.Center).MinWidth(0)
 	headerRow.Children(func() {
-		s.renderSidebarSearchInputBox(c, args)
-		s.renderSidebarFilterScopeChip(c, p, args.sideTones, m, tx, args.scopedProjects)
-		s.renderSidebarHeaderActionButtons(c, headerRow, args)
+		s.renderSidebarSearchInputBox(c, headerRow, args)
+		if !spec.phoneRoot {
+			s.renderSidebarFilterScopeChip(c, p, args.sideTones, m, tx, args.scopedProjects)
+			s.renderSidebarHeaderActionButtons(c, headerRow, args)
+		}
 	})
 }
 

@@ -590,6 +590,20 @@ func (h *workspaceHost) MobileVisibleSessions() []agentproto.Session {
 	return h.a.chatCtrl().AgentVisibleSessions()
 }
 
+func (h *workspaceHost) MobileRefreshControl() *ui.RefreshState {
+	if h == nil || h.a == nil {
+		return nil
+	}
+	return &h.a.chatCtrl().State.SidebarShelves.SidebarRefresh
+}
+
+func (h *workspaceHost) MobileTriggerRefresh() {
+	if h == nil || h.a == nil {
+		return
+	}
+	h.a.triggerSidebarPullRefresh()
+}
+
 func (h *workspaceHost) MobileServerLabel(serverID string) string {
 	if h == nil || h.a == nil {
 		return ""

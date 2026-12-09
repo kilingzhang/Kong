@@ -44,6 +44,9 @@ func (s *Service) acquireManagedProviderSession(
 			if s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 				return nil, errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 			}
+			if providerSessionOwnsService(existing.ps) {
+				return nil, errors.New("The previous provider is still running a user service. Stop the service before switching agents or restarting the provider.")
+			}
 			existing.markDetached()
 			_ = existing.ps.Close()
 		}

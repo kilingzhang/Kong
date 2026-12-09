@@ -60,6 +60,8 @@ func (s *Session) handleSystemEvent(ev protocol.Event) {
 		s.handleTaskProgressFrame(turnID, nativeID, e.Frame)
 	case protocol.TaskNotificationEvent:
 		s.handleTaskNotificationFrame(turnID, nativeID, e.Frame)
+	case protocol.ScheduledTaskFireEvent:
+		s.handleClaudeScheduledTaskFire(e)
 	case protocol.APIRetryEvent:
 		s.handleAPIRetryFrame(turnID, nativeID, e)
 	}
@@ -696,7 +698,7 @@ func (s *Session) handleAPIRetryFrame(turnID, nativeID string, ar protocol.APIRe
 				intrCtx, cancel := context.WithTimeout(context.Background(), protocol.DefaultInterruptGrace)
 				_ = proc.Interrupt(intrCtx)
 				cancel()
-				_ = proc.Close()
+				s.closeProcessUnlessService(proc)
 			}
 		})
 	}

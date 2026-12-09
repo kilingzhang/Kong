@@ -561,6 +561,9 @@ func StyleTurnGhostAction(c *ui.Context, btn ui.Element, p kit.Palette, activeAc
 	case activeAccent:
 		btn.Background(p.Accent.Alpha(0.12))
 	}
+	if !disableMotion {
+		kit.ApplyHoverColorTransition(c, btn)
+	}
 
 	pressTarget := float32(1)
 	if btn.Pressed() {

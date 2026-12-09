@@ -64,16 +64,19 @@ func antigravityClientBehindWindow(client *agyACPClient, window int64) bool {
 
 // recycleIdleAntigravityClients replaces spawned agy processes that have no work in flight. Busy
 // processes keep serving until their turn ends; the next client request respawns them.
-func (d *Driver) recycleIdleAntigravityClients() {
+func (d *Driver) recycleIdleAntigravityClients() (restarted, deferred bool) {
 	if d.hasAntigravityBackgroundWork(time.Now()) {
-		return
+		return false, true
 	}
 	d.agy.rt.mu.Lock()
 	clients := []*agyACPClient{d.agy.rt.client, d.agy.rt.restrictedClient}
 	d.agy.rt.mu.Unlock()
 	for _, client := range clients {
-		d.recycleAntigravityClientIf(client, "")
+		clientRestarted, clientDeferred := d.recycleAntigravityClientIf(client, "")
+		restarted = restarted || clientRestarted
+		deferred = deferred || clientDeferred
 	}
+	return restarted, deferred
 }
 
 // RestartRuntime implements agentsvc.RuntimeRestarter. Without force it only recycles when
@@ -91,9 +94,7 @@ func (d *Driver) RestartRuntime(force bool) (restarted bool, deferred bool) {
 		return false, true
 	}
 	if force {
-		d.recycleAntigravityClient()
-	} else {
-		d.recycleIdleAntigravityClients()
+		return d.recycleAntigravityClient()
 	}
-	return true, false
+	return d.recycleIdleAntigravityClients()
 }

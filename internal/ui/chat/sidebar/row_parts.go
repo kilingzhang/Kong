@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+type sidebarSelectionMatchKey struct{}
+
 type sidebarRowDensity uint8
 
 const (
@@ -41,48 +43,48 @@ type sidebarRowFrameFlags struct {
 }
 
 type sidebarRowRenderCtx struct {
-	t              *ui.Theme
-	p              kit.Palette
-	m              kit.UIMetrics
-	tx             locales.Messages
-	surf           kit.AgentSurfaceSpec
-	sideTones      kit.AgentSidebarTones
-	statusColors   kit.SidebarSessionColors
-	sess           agentproto.Session
-	proj           agentproto.Project
-	previews       *sidebarPreviewRequests
-	keyPrefix      string
-	title          string
-	projLabel      string
-	projText       string
-	hostLabel      string
-	statusLabel    string
-	statusTip      string
-	actionLabel    string
-	actionIcon     kit.IconRef
-	statusTone     ui.Color
-	fgBacking      ui.Color
-	labelColor     ui.Color
-	sessRowH       float32
-	sessRadius     float32
-	monogramSize   float32
-	monogramRadius float32
-	titleLineH     float32
-	metaLineH      float32
-	pinW           float32
-	pinH           float32
+	t                *ui.Theme
+	p                kit.Palette
+	m                kit.UIMetrics
+	tx               locales.Messages
+	surf             kit.AgentSurfaceSpec
+	sideTones        kit.AgentSidebarTones
+	statusColors     kit.SidebarSessionColors
+	sess             agentproto.Session
+	proj             agentproto.Project
+	previews         *sidebarPreviewRequests
+	keyPrefix        string
+	title            string
+	projLabel        string
+	projText         string
+	hostLabel        string
+	statusLabel      string
+	statusTip        string
+	actionLabel      string
+	actionIcon       kit.IconRef
+	statusTone       ui.Color
+	fgBacking        ui.Color
+	labelColor       ui.Color
+	sessRowH         float32
+	sessRadius       float32
+	monogramSize     float32
+	monogramRadius   float32
+	titleLineH       float32
+	metaLineH        float32
+	pinW             float32
+	pinH             float32
 	reopenSize       float32
 	pendingCount     int
 	pendingApprovals int
 	recentPosition   int
-	titleWeight    int
-	rowRole        sidebarRowRole
-	density        sidebarRowDensity
-	familyRootID   string
-	drag           *sidebarDragFrame
-	flags          sidebarRowFlags
-	work           sidebarRowWorkFlags
-	frame          sidebarRowFrameFlags
+	titleWeight      int
+	rowRole          sidebarRowRole
+	density          sidebarRowDensity
+	familyRootID     string
+	drag             *sidebarDragFrame
+	flags            sidebarRowFlags
+	work             sidebarRowWorkFlags
+	frame            sidebarRowFrameFlags
 }
 
 func (s *Controller) renderSidebarSessionRenameRow(
@@ -205,6 +207,12 @@ func (s *Controller) buildSidebarSessionRowElement(
 	}
 
 	row.Children(func() {
+		if active && !phoneRoot {
+			selBg := ui.Box(c.Key("sidebar-active-glide-" + keyPrefix + sess.ID)).
+				Absolute().Fill().ZIndex(-1).Radius(rc.sessRadius).IgnoreInput(true)
+			s.paintDesktopActiveRowSurface(rc, selBg)
+			kit.ApplySharedSelectionMatch(c, selBg, sidebarSelectionMatchKey{})
+		}
 		openSession := func() {
 			if suppressClick != nil && suppressClick() {
 				return
@@ -490,39 +498,40 @@ func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *si
 	active, phoneRoot, glass, searchHighlighted := rc.flags.active, rc.flags.phoneRoot, rc.flags.glass, rc.flags.searchHighlighted
 	rowHovered := rc.frame.rowHovered
 	if active {
-		if glass && !phoneRoot {
-			el.LinearGradient(kit.SelectionCapsule(t.Dark)).BorderLinearGradient(kit.SelectionRim(t.Dark))
+		if !phoneRoot {
+			// Active desktop surface is painted by the shared-element Match
+			// layer inside row so selection glides smoothly between sessions.
+			return
+		}
+		cardBg := surf.RowSelected
+		cardBorder := p.BorderStrong.Alpha(0.55)
+		if !t.Dark {
+			cardBg = p.SurfaceRaised
+			if cardBg.A == 0 || p.Canvas != ui.Hex("#f6f7fb") {
+				cardBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.90)
+			}
+			cardBg.A = 255
 		} else {
-			cardBg := surf.RowSelected
-			cardBorder := p.BorderStrong.Alpha(0.75)
-			if !t.Dark {
-				cardBg = p.SurfaceRaised
-				if cardBg.A == 0 || p.Canvas != ui.Hex("#f6f7fb") {
-					cardBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.90)
-					cardBg.A = 255
-				}
-				cardBorder = p.Text.Alpha(0.06)
+			cardBg = p.Text.Alpha(0.075)
+			cardBorder = p.Text.Alpha(0.14)
+		}
+		el.Background(cardBg).Border(1, cardBorder)
+	} else if pressed {
+		if phoneRoot || fgBacking.A > 0 {
+			if fgBacking.A > 0 {
+				// Keep sliding swipe cards crisp and opaque; never let the
+				// underlying action tiles bleed through a translucent press tint.
+				el.Background(fgBacking)
 				if phoneRoot {
-					cardBg.A = 255
-					cardBorder = p.BorderStrong.Alpha(0.55)
+					_, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+					el.Border(0.5, cardBorder)
 				}
 			} else {
-				cardBg = p.Text.Alpha(0.11)
-				if p.Canvas == ui.Hex("#10131e") {
-					cardBg = ui.Hex("#23293e")
-				}
-				cardBorder = p.Text.Alpha(0.07)
-				if phoneRoot {
-					cardBg = p.Text.Alpha(0.075)
-					cardBorder = p.Text.Alpha(0.14)
-				}
+				_, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+				el.Background(kit.PhoneCardPressedSurface(t.Dark, p)).Border(0.5, cardBorder)
 			}
-			el.Background(cardBg).Border(1, cardBorder)
-		}
-	} else if pressed {
-		el.Background(p.Pressed)
-		if phoneRoot {
-			el.Border(0.5, p.Border.Alpha(0.55))
+		} else {
+			el.Background(p.Pressed)
 		}
 	} else if searchHighlighted {
 		el.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.45))
@@ -541,19 +550,46 @@ func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *si
 		}
 		el.Background(hoverBg)
 	} else if phoneRoot {
-		cardBg := p.Text.Alpha(0.045)
-		cardBorder := p.Text.Alpha(0.075)
-		if !t.Dark {
-			cardBg = p.SurfaceRaised
-			if cardBg.A == 0 {
-				cardBg = ui.Hex("#ffffff")
-			}
-			cardBorder = p.Text.Alpha(0.07)
-		} else if fgBacking.A > 0 {
+		cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+		if t.Dark && fgBacking.A > 0 {
 			cardBg = fgBacking
 		}
 		el.Background(cardBg).Border(0.5, cardBorder)
+		if fgBacking.A == 0 {
+			kit.ApplyPhoneCardElevation(el, t.Dark)
+		}
 	}
+	if !phoneRoot && fgBacking.A == 0 {
+		kit.ApplyHoverColorTransition(c, el)
+	}
+}
+
+func (s *Controller) paintDesktopActiveRowSurface(rc *sidebarRowRenderCtx, el ui.Element) {
+	t, p, surf := rc.t, rc.p, rc.surf
+	if rc.flags.glass {
+		el.Border(kit.SelectionRimWidth(t.Dark), ui.Color{}).
+			LinearGradient(kit.SelectionCapsule(t.Dark)).
+			BorderLinearGradient(kit.SelectionRim(t.Dark))
+		return
+	}
+	cardBg := surf.RowSelected
+	cardBorder := p.BorderStrong.Alpha(0.75)
+	if !t.Dark {
+		cardBg = p.SurfaceRaised
+		if cardBg.A == 0 || p.Canvas != ui.Hex("#f6f7fb") {
+			cardBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.90)
+			cardBg.A = 255
+		}
+		cardBorder = p.Text.Alpha(0.06)
+		el.Shadow(0, 1, 3, 0, ui.RGBA(15, 18, 30, 0.055))
+	} else {
+		cardBg = p.Text.Alpha(0.11)
+		if p.Canvas == ui.Hex("#10131e") {
+			cardBg = ui.Hex("#23293e")
+		}
+		cardBorder = p.Text.Alpha(0.07)
+	}
+	el.Background(cardBg).Border(1, cardBorder)
 }
 
 func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, branch string, openSession func()) ui.Element {
@@ -604,7 +640,7 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 	content.Column().FillWidth().Shrink(0).MinWidth(0).Padding(rowPadV, rowPadH, rowPadV, rowPadH).
 		Gap(rowGap).AlignItems(ui.Start).Justify(ui.Center)
 	var pinSlot ui.Element
-	content.Children(func() {
+	renderRowBody := func() {
 		renderStatus := func() { s.renderSidebarRowStatusBadge(c, rc, metaFontSize) }
 
 		titleRow := ui.Row(c.Key(keyPrefix + "title-" + sess.ID)).FillWidth().Height(titleLineH).
@@ -664,6 +700,15 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 		})
 
 		s.renderFullSidebarSessionRowMeta(c, rc, branch, engineLabel, metaFontSize, monogram)
+	}
+	content.Children(func() {
+		if phoneRoot && rc.fgBacking.A == 0 {
+			inner := ui.Column(c).FillWidth().MinWidth(0).Gap(rowGap).AlignItems(ui.Start).Justify(ui.Center)
+			kit.ApplyTouchPressScaleTarget(c, btn, inner, 0.988, kit.MotionDisabled(s.h.Motion(), c))
+			inner.Children(renderRowBody)
+			return
+		}
+		renderRowBody()
 	})
 	if glass {
 		row.Border(kit.SelectionRimWidth(t.Dark), ui.Color{})
@@ -873,6 +918,7 @@ func (s *Controller) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Elem
 		} else if pb.Hovered() {
 			pb.Background(p.Hover)
 		}
+		kit.ApplyHoverColorTransition(c, pb)
 		pinIcon := kit.AgentPinIcon
 		pinTone := sideTones.Section
 		if active || rowHovered {
@@ -899,6 +945,7 @@ func (s *Controller) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Elem
 		} else if action.Hovered() {
 			action.Background(p.Hover)
 		}
+		kit.ApplySubtleFadeEnterExit(c, action, 0)
 		tone := sideTones.Section
 		if action.Hovered() || action.Pressed() {
 			tone = p.Text

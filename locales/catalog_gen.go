@@ -24578,6 +24578,146 @@ func (msgs Messages) TdItemServers() string {
 	return Catalog.Format(msgs.locale, "tdItemServers", nil)
 }
 
+// TdItemServices says "Services"
+// in the language the app shows.
+func TdItemServices() string { return In(i18n.Locale()).TdItemServices() }
+
+// TdItemServices says "Services"
+// in the language of msgs.
+func (msgs Messages) TdItemServices() string {
+	return Catalog.Format(msgs.locale, "tdItemServices", nil)
+}
+
+// TdServicePinnedTitle says "Agent kept warm"
+// in the language the app shows.
+func TdServicePinnedTitle() string { return In(i18n.Locale()).TdServicePinnedTitle() }
+
+// TdServicePinnedTitle says "Agent kept warm"
+// in the language of msgs.
+func (msgs Messages) TdServicePinnedTitle() string {
+	return Catalog.Format(msgs.locale, "tdServicePinnedTitle", nil)
+}
+
+// TdServicePinnedBody says "An unmanaged service is listening in its process tree."
+// in the language the app shows.
+func TdServicePinnedBody() string { return In(i18n.Locale()).TdServicePinnedBody() }
+
+// TdServicePinnedBody says "An unmanaged service is listening in its process tree."
+// in the language of msgs.
+func (msgs Messages) TdServicePinnedBody() string {
+	return Catalog.Format(msgs.locale, "tdServicePinnedBody", nil)
+}
+
+// TdServiceStop says "Stop service"
+// in the language the app shows.
+func TdServiceStop() string { return In(i18n.Locale()).TdServiceStop() }
+
+// TdServiceStop says "Stop service"
+// in the language of msgs.
+func (msgs Messages) TdServiceStop() string {
+	return Catalog.Format(msgs.locale, "tdServiceStop", nil)
+}
+
+// TdServiceLogs says "Logs"
+// in the language the app shows.
+func TdServiceLogs() string { return In(i18n.Locale()).TdServiceLogs() }
+
+// TdServiceLogs says "Logs"
+// in the language of msgs.
+func (msgs Messages) TdServiceLogs() string {
+	return Catalog.Format(msgs.locale, "tdServiceLogs", nil)
+}
+
+// TdServiceLogsHide says "Hide logs"
+// in the language the app shows.
+func TdServiceLogsHide() string { return In(i18n.Locale()).TdServiceLogsHide() }
+
+// TdServiceLogsHide says "Hide logs"
+// in the language of msgs.
+func (msgs Messages) TdServiceLogsHide() string {
+	return Catalog.Format(msgs.locale, "tdServiceLogsHide", nil)
+}
+
+// TdServiceLogsLoading says "Loading logs…"
+// in the language the app shows.
+func TdServiceLogsLoading() string { return In(i18n.Locale()).TdServiceLogsLoading() }
+
+// TdServiceLogsLoading says "Loading logs…"
+// in the language of msgs.
+func (msgs Messages) TdServiceLogsLoading() string {
+	return Catalog.Format(msgs.locale, "tdServiceLogsLoading", nil)
+}
+
+// TdServiceLogsEmpty says "No log output yet."
+// in the language the app shows.
+func TdServiceLogsEmpty() string { return In(i18n.Locale()).TdServiceLogsEmpty() }
+
+// TdServiceLogsEmpty says "No log output yet."
+// in the language of msgs.
+func (msgs Messages) TdServiceLogsEmpty() string {
+	return Catalog.Format(msgs.locale, "tdServiceLogsEmpty", nil)
+}
+
+// TdServiceLogsFailed says "Could not load logs."
+// in the language the app shows.
+func TdServiceLogsFailed() string { return In(i18n.Locale()).TdServiceLogsFailed() }
+
+// TdServiceLogsFailed says "Could not load logs."
+// in the language of msgs.
+func (msgs Messages) TdServiceLogsFailed() string {
+	return Catalog.Format(msgs.locale, "tdServiceLogsFailed", nil)
+}
+
+// TdServiceLogsTruncated says "Earlier output is truncated."
+// in the language the app shows.
+func TdServiceLogsTruncated() string { return In(i18n.Locale()).TdServiceLogsTruncated() }
+
+// TdServiceLogsTruncated says "Earlier output is truncated."
+// in the language of msgs.
+func (msgs Messages) TdServiceLogsTruncated() string {
+	return Catalog.Format(msgs.locale, "tdServiceLogsTruncated", nil)
+}
+
+// TdServiceStateStarting says "Starting"
+// in the language the app shows.
+func TdServiceStateStarting() string { return In(i18n.Locale()).TdServiceStateStarting() }
+
+// TdServiceStateStarting says "Starting"
+// in the language of msgs.
+func (msgs Messages) TdServiceStateStarting() string {
+	return Catalog.Format(msgs.locale, "tdServiceStateStarting", nil)
+}
+
+// TdServiceStateRunning says "Running"
+// in the language the app shows.
+func TdServiceStateRunning() string { return In(i18n.Locale()).TdServiceStateRunning() }
+
+// TdServiceStateRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) TdServiceStateRunning() string {
+	return Catalog.Format(msgs.locale, "tdServiceStateRunning", nil)
+}
+
+// TdServiceStateStopped says "Stopped"
+// in the language the app shows.
+func TdServiceStateStopped() string { return In(i18n.Locale()).TdServiceStateStopped() }
+
+// TdServiceStateStopped says "Stopped"
+// in the language of msgs.
+func (msgs Messages) TdServiceStateStopped() string {
+	return Catalog.Format(msgs.locale, "tdServiceStateStopped", nil)
+}
+
+// TdServiceStateFailed says "Failed"
+// in the language the app shows.
+func TdServiceStateFailed() string { return In(i18n.Locale()).TdServiceStateFailed() }
+
+// TdServiceStateFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) TdServiceStateFailed() string {
+	return Catalog.Format(msgs.locale, "tdServiceStateFailed", nil)
+}
+
 // TdItemAutomations says "Automations"
 // in the language the app shows.
 func TdItemAutomations() string { return In(i18n.Locale()).TdItemAutomations() }
@@ -24586,6 +24726,38 @@ func TdItemAutomations() string { return In(i18n.Locale()).TdItemAutomations() }
 // in the language of msgs.
 func (msgs Messages) TdItemAutomations() string {
 	return Catalog.Format(msgs.locale, "tdItemAutomations", nil)
+}
+
+// TdClaudeLoopTitle says "Claude /loop"
+// in the language the app shows.
+func TdClaudeLoopTitle() string { return In(i18n.Locale()).TdClaudeLoopTitle() }
+
+// TdClaudeLoopTitle says "Claude /loop"
+// in the language of msgs.
+func (msgs Messages) TdClaudeLoopTitle() string {
+	return Catalog.Format(msgs.locale, "tdClaudeLoopTitle", nil)
+}
+
+// TdClaudeLoopNextFmt says "Next {when}"
+// in the language the app shows.
+func TdClaudeLoopNextFmt(when string) string { return In(i18n.Locale()).TdClaudeLoopNextFmt(when) }
+
+// TdClaudeLoopNextFmt says "Next {when}"
+// in the language of msgs.
+func (msgs Messages) TdClaudeLoopNextFmt(when string) string {
+	return Catalog.Format(msgs.locale, "tdClaudeLoopNextFmt", map[string]any{"when": when})
+}
+
+// TdClaudeLoopLastFiredFmt says "Last fired {when}"
+// in the language the app shows.
+func TdClaudeLoopLastFiredFmt(when string) string {
+	return In(i18n.Locale()).TdClaudeLoopLastFiredFmt(when)
+}
+
+// TdClaudeLoopLastFiredFmt says "Last fired {when}"
+// in the language of msgs.
+func (msgs Messages) TdClaudeLoopLastFiredFmt(when string) string {
+	return Catalog.Format(msgs.locale, "tdClaudeLoopLastFiredFmt", map[string]any{"when": when})
 }
 
 // TdItemLineage says "Lineage"
@@ -39774,6 +39946,110 @@ func (msgs Messages) CtrlMcpSessionDeleteCountFmt(count int) string {
 	return Catalog.Format(msgs.locale, "ctrlMcpSessionDeleteCountFmt", map[string]any{"count": count})
 }
 
+// CtrlMcpServiceStartRunning says "Starting service"
+// in the language the app shows.
+func CtrlMcpServiceStartRunning() string { return In(i18n.Locale()).CtrlMcpServiceStartRunning() }
+
+// CtrlMcpServiceStartRunning says "Starting service"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceStartRunning() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceStartRunning", nil)
+}
+
+// CtrlMcpServiceStartDone says "Started service"
+// in the language the app shows.
+func CtrlMcpServiceStartDone() string { return In(i18n.Locale()).CtrlMcpServiceStartDone() }
+
+// CtrlMcpServiceStartDone says "Started service"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceStartDone() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceStartDone", nil)
+}
+
+// CtrlMcpServiceStartNamedFmt says "Started service “{name}”"
+// in the language the app shows.
+func CtrlMcpServiceStartNamedFmt(name string) string {
+	return In(i18n.Locale()).CtrlMcpServiceStartNamedFmt(name)
+}
+
+// CtrlMcpServiceStartNamedFmt says "Started service “{name}”"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceStartNamedFmt(name string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceStartNamedFmt", map[string]any{"name": name})
+}
+
+// CtrlMcpServiceStopRunning says "Stopping service"
+// in the language the app shows.
+func CtrlMcpServiceStopRunning() string { return In(i18n.Locale()).CtrlMcpServiceStopRunning() }
+
+// CtrlMcpServiceStopRunning says "Stopping service"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceStopRunning() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceStopRunning", nil)
+}
+
+// CtrlMcpServiceStopDone says "Stopped service"
+// in the language the app shows.
+func CtrlMcpServiceStopDone() string { return In(i18n.Locale()).CtrlMcpServiceStopDone() }
+
+// CtrlMcpServiceStopDone says "Stopped service"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceStopDone() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceStopDone", nil)
+}
+
+// CtrlMcpServiceStopNamedFmt says "Stopped service “{name}”"
+// in the language the app shows.
+func CtrlMcpServiceStopNamedFmt(name string) string {
+	return In(i18n.Locale()).CtrlMcpServiceStopNamedFmt(name)
+}
+
+// CtrlMcpServiceStopNamedFmt says "Stopped service “{name}”"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceStopNamedFmt(name string) string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceStopNamedFmt", map[string]any{"name": name})
+}
+
+// CtrlMcpServiceListRunning says "Listing services"
+// in the language the app shows.
+func CtrlMcpServiceListRunning() string { return In(i18n.Locale()).CtrlMcpServiceListRunning() }
+
+// CtrlMcpServiceListRunning says "Listing services"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceListRunning() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceListRunning", nil)
+}
+
+// CtrlMcpServiceListDone says "Listed services"
+// in the language the app shows.
+func CtrlMcpServiceListDone() string { return In(i18n.Locale()).CtrlMcpServiceListDone() }
+
+// CtrlMcpServiceListDone says "Listed services"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceListDone() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceListDone", nil)
+}
+
+// CtrlMcpServiceLogsRunning says "Reading service logs"
+// in the language the app shows.
+func CtrlMcpServiceLogsRunning() string { return In(i18n.Locale()).CtrlMcpServiceLogsRunning() }
+
+// CtrlMcpServiceLogsRunning says "Reading service logs"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceLogsRunning() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceLogsRunning", nil)
+}
+
+// CtrlMcpServiceLogsDone says "Read service logs"
+// in the language the app shows.
+func CtrlMcpServiceLogsDone() string { return In(i18n.Locale()).CtrlMcpServiceLogsDone() }
+
+// CtrlMcpServiceLogsDone says "Read service logs"
+// in the language of msgs.
+func (msgs Messages) CtrlMcpServiceLogsDone() string {
+	return Catalog.Format(msgs.locale, "ctrlMcpServiceLogsDone", nil)
+}
+
 // CtrlMcpWorktreeStatusRunning says "Checking worktree status"
 // in the language the app shows.
 func CtrlMcpWorktreeStatusRunning() string { return In(i18n.Locale()).CtrlMcpWorktreeStatusRunning() }
@@ -40376,6 +40652,16 @@ func (msgs Messages) MobilePulseHeading() string {
 	return Catalog.Format(msgs.locale, "mobilePulseHeading", nil)
 }
 
+// MobilePulseUnreadHeading says "Unread"
+// in the language the app shows.
+func MobilePulseUnreadHeading() string { return In(i18n.Locale()).MobilePulseUnreadHeading() }
+
+// MobilePulseUnreadHeading says "Unread"
+// in the language of msgs.
+func (msgs Messages) MobilePulseUnreadHeading() string {
+	return Catalog.Format(msgs.locale, "mobilePulseUnreadHeading", nil)
+}
+
 // MobilePulseRunningHeading says "Running Live"
 // in the language the app shows.
 func MobilePulseRunningHeading() string { return In(i18n.Locale()).MobilePulseRunningHeading() }
@@ -40396,11 +40682,11 @@ func (msgs Messages) MobilePulseEmptyTitle() string {
 	return Catalog.Format(msgs.locale, "mobilePulseEmptyTitle", nil)
 }
 
-// MobilePulseEmptyDesc says "Running tasks and command confirmations across your devices appear here."
+// MobilePulseEmptyDesc says "Running tasks, unread results, and command confirmations across your devices appear here."
 // in the language the app shows.
 func MobilePulseEmptyDesc() string { return In(i18n.Locale()).MobilePulseEmptyDesc() }
 
-// MobilePulseEmptyDesc says "Running tasks and command confirmations across your devices appear here."
+// MobilePulseEmptyDesc says "Running tasks, unread results, and command confirmations across your devices appear here."
 // in the language of msgs.
 func (msgs Messages) MobilePulseEmptyDesc() string {
 	return Catalog.Format(msgs.locale, "mobilePulseEmptyDesc", nil)
@@ -40588,16 +40874,6 @@ func MobileFilterSettledEmptyDesc() string { return In(i18n.Locale()).MobileFilt
 // in the language of msgs.
 func (msgs Messages) MobileFilterSettledEmptyDesc() string {
 	return Catalog.Format(msgs.locale, "mobileFilterSettledEmptyDesc", nil)
-}
-
-// MobileNodesTitle says "Devices & Nodes"
-// in the language the app shows.
-func MobileNodesTitle() string { return In(i18n.Locale()).MobileNodesTitle() }
-
-// MobileNodesTitle says "Devices & Nodes"
-// in the language of msgs.
-func (msgs Messages) MobileNodesTitle() string {
-	return Catalog.Format(msgs.locale, "mobileNodesTitle", nil)
 }
 
 // MobileNodesPairScan says "Pair Host"

@@ -19,6 +19,7 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 	case "session_list", "session_read", "session_search", "session_targets",
 		"session_start", "session_send", "session_handoff", "session_update", "session_delete",
 		"schedule_list", "schedule_save", "schedule_run", "schedule_delete",
+		"service_list", "service_start", "service_stop", "service_logs",
 		"worktree_status", "worktree_handoff",
 		"device_list", "device_open", "device_screenshot", "device_close",
 		"swarm_manage", "swarm_post", "swarm_board", "swarm_wait",
@@ -244,6 +245,32 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 			return tx.CtrlMcpWorktreeHandoffRunning(), true
 		}
 		return tx.CtrlMcpWorktreeHandoffDone(), true
+	case "service_start":
+		if running {
+			return tx.CtrlMcpServiceStartRunning(), true
+		}
+		if name := jsonMapString(args, "name"); name != "" {
+			return tx.CtrlMcpServiceStartNamedFmt(name), true
+		}
+		return tx.CtrlMcpServiceStartDone(), true
+	case "service_stop":
+		if running {
+			return tx.CtrlMcpServiceStopRunning(), true
+		}
+		if name := jsonMapString(args, "service"); name != "" {
+			return tx.CtrlMcpServiceStopNamedFmt(name), true
+		}
+		return tx.CtrlMcpServiceStopDone(), true
+	case "service_list":
+		if running {
+			return tx.CtrlMcpServiceListRunning(), true
+		}
+		return tx.CtrlMcpServiceListDone(), true
+	case "service_logs":
+		if running {
+			return tx.CtrlMcpServiceLogsRunning(), true
+		}
+		return tx.CtrlMcpServiceLogsDone(), true
 	case "device_list":
 		if running {
 			return tx.CtrlMcpDeviceListRunning(), true

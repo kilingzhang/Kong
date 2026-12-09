@@ -144,3 +144,59 @@ func TestServerUpdatePromptDoesNotShowZeroInterruptedSessionsWhenIdle(t *testing
 		t.Fatalf("expected idle pending detail %q, texts=%v", a.msg().ServerUpdatePendingDetail(), tt.Texts())
 	}
 }
+
+func TestServerUpdateCountsPinnedServiceAndBackgroundSessionsAsBusy(t *testing.T) {
+	cases := []struct {
+		name string
+		sess agentproto.Session
+	}{
+		{name: "service pin", sess: agentproto.Session{ID: "sess-pinned", Status: "idle", PinnedByService: true}},
+		{name: "background task", sess: agentproto.Session{ID: "sess-background", Status: "idle", BackgroundTaskCount: 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newApp()
+			a.prefs.Interface.Language = "en"
+			a.server.Connected = true
+			a.shell().ServerUpdate.LocalDomainReady = true
+			a.shell().ServerUpdate.LocalDomain = "domain-new"
+			a.shell().ServerUpdate.UpdatePending = true
+			a.shell().ServerUpdate.UpdatePrompted = false
+
+			a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+				Revision: 1,
+				Sessions: []agentproto.Session{tc.sess},
+			})
+
+			if got := a.gwMgr().LocalServerActiveTurns(); got != 1 {
+				t.Fatalf("LocalServerActiveTurns = %d, want 1", got)
+			}
+			if got, known := a.shell().ServerUpdateTurns(); !known || got != 1 {
+				t.Fatalf("ServerUpdateTurns = (%d, %v), want (1, true)", got, known)
+			}
+			a.shell().MaybeAdvanceServerUpdate()
+			if !a.shell().ServerUpdate.UpdatePromptOpen {
+				t.Fatal("expected update prompt while a pinned service or background task keeps the session busy")
+			}
+		})
+	}
+}
+
+func TestServerUpdateAllowsDetachedServiceToSurvive(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.Connected = true
+	a.shell().ServerUpdate.LocalDomainReady = true
+	a.shell().ServerUpdate.LocalDomain = "domain-new"
+	a.shell().ServerUpdate.UpdatePending = true
+	a.shell().ServerUpdate.UpdatePrompted = false
+
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Sessions: []agentproto.Session{{ID: "sess-service", Status: "idle", ActiveServiceCount: 1}},
+	})
+
+	if got := a.gwMgr().LocalServerActiveTurns(); got != 0 {
+		t.Fatalf("LocalServerActiveTurns = %d, want 0 for a detached service", got)
+	}
+}

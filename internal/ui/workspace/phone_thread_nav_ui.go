@@ -64,13 +64,14 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 	meta.rowW = winW - leftPad - rightPad
 
 	navRow := ui.Row(c.Key("phone-thread-nav-bar")).FillWidth().Height(navH).Shrink(0).
-		Padding(topInset, rightPad, 0, leftPad).Gap(4).AlignItems(ui.Center)
+		Padding(topInset, rightPad, 0, leftPad).Gap(6).AlignItems(ui.Center)
+	kit.ApplyMobileTopBarFrostedGlass(c, navRow, kit.PhonePageCanvas(t.Dark, p), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c))
 	if w.IsDesktopPlatform() {
 		navRow.DragWindow()
 	}
 	navRow.Children(func() {
 		ui.Box(c.Key("phone-thread-nav-hairline")).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
-			Background(p.Border.Alpha(0.65)).IgnoreInput(true)
+			Background(p.Border.Alpha(0.45)).IgnoreInput(true)
 
 		w.renderPhoneThreadNavBackButton(c, p, tx, disableMotion)
 		w.renderPhoneThreadNavTitleButton(c, p, tx, wl, win, meta, disableMotion)
@@ -267,23 +268,31 @@ func (w *Controller) phonePaneIcon(blk *kit.UIBlock) kit.IconRef {
 func (w *Controller) renderPhoneThreadNavBackButton(c *ui.Context, p kit.Palette, tx locales.Messages, disableMotion bool) {
 	backSize := w.TouchControlSize(c, 32)
 	backBtn := ui.ButtonBase(c.Key("phone-thread-nav-back")).
-		Size(backSize, backSize).Shrink(0).Radius(10).Center().
+		Size(backSize, backSize).Shrink(0).Radius(backSize / 2).Center().
 		Role(ui.RoleButton).Label(tx.NavBack()).Tooltip(tx.NavBack())
-	backCol := p.Text.Alpha(0.86)
-	if backBtn.Pressed() {
-		backBtn.Background(p.Pressed)
-		backCol = p.Text
-	} else if kit.TouchHover(c, backBtn) {
-		backBtn.Background(p.Hover)
+	backCol := p.Text.Alpha(0.90)
+	if backBtn.Pressed() || kit.TouchHover(c, backBtn) {
 		backCol = p.Text
 	}
-	kit.ApplyTouchPressScale(c, backBtn, 0.92, disableMotion)
 	pending := w.host.MobileTotalPendingCount() > 0
 	backBtn.Children(func() {
-		kit.NavBackIcon.StandardView(c, backCol)
+		visSize := max(float32(36), backSize-6)
+		vis := ui.Box(c).Size(visSize, visSize).Radius(visSize / 2).Center()
+		if !kit.ApplyMobileControlGlass(c, vis, p, visSize/2, true, backBtn.Pressed(), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+			if backBtn.Pressed() {
+				vis.Background(p.Pressed)
+			} else if kit.TouchHover(c, backBtn) {
+				vis.Background(p.Hover)
+			}
+		}
+		kit.ApplyTouchPressScaleTarget(c, backBtn, vis, 0.88, disableMotion)
+		vis.Children(func() {
+			kit.NavBackIcon.StandardView(c, backCol)
+		})
 		if pending {
-			ui.Box(c.Key("phone-thread-nav-back-dot")).Absolute().Top(6).Right(6).
-				Size(7, 7).Radius(3.5).Background(p.Accent).IgnoreInput(true)
+			ring := kit.PhonePageCanvas(c.Theme().Dark, p)
+			ui.Box(c.Key("phone-thread-nav-back-dot")).Absolute().Top(4).Right(4).
+				Size(9, 9).Radius(4.5).Background(p.Accent).Border(1.5, ring).IgnoreInput(true)
 		}
 	})
 	kit.BindTouchClick(c, backBtn, func() {
@@ -312,17 +321,18 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 		blkKey = meta.menuBlk.ID
 	}
 	titleBtn := ui.ButtonBase(c.Key("phone-thread-nav-title-"+blkKey)).
-		Grow(1).Shrink(1).MinWidth(0).MinHeight(38).Padding(2, 6).Radius(8).
+		Grow(1).Shrink(1).MinWidth(0).MinHeight(38).Padding(2, 6).Radius(10).
 		AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleButton).Label(meta.sessTitle)
 	if titleBtn.Pressed() {
 		titleBtn.Background(p.Pressed)
 	} else if kit.TouchHover(c, titleBtn) {
 		titleBtn.Background(p.Hover)
 	}
-	kit.ApplyTouchPressScale(c, titleBtn, 0.97, disableMotion)
 	canOpenDetails := w.phoneThreadDetailsBlock(meta.menuBlk) && (meta.menuBlk.SessionID != "" || meta.subtitle != "")
 	titleBtn.Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(1).AlignItems(ui.Start).Clip().Children(func() {
+		vis := ui.Column(c).FillWidth().MinWidth(0).Gap(1).AlignItems(ui.Start).Clip()
+		kit.ApplyTouchPressScaleTarget(c, titleBtn, vis, 0.96, disableMotion)
+		vis.Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, meta.sessTitle).FontSize(14.5).FontWeight(600).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
@@ -381,29 +391,42 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	sideW := w.TouchControlSize(c, 32) + w.TouchControlSize(c, 30) + 3*4
 	iconOnly := meta.rowW > 0 && meta.rowW-sideW-(labelW+22) < min(titleNeed, phoneNavMinTitleW)
 	pill := ui.ButtonBase(c.Key("phone-thread-nav-ws")).
-		Height(32).Radius(16).Gap(4).Center().Shrink(0).
-		Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.28)).
+		Height(36).Radius(18).Center().Shrink(0).
 		Role(ui.RoleButton).Label(wsLabel).AccessSelected(wsOpen)
 	if iconOnly {
-		pill.MinWidth(38).Padding(0, 9).Tooltip(wsLabel)
-	} else {
-		pill.Padding(0, 11)
+		pill.MinWidth(38).Tooltip(wsLabel)
 	}
-	if pill.Pressed() {
-		pill.Background(p.AccentContainer.Mix(p.Text, 0.08))
-	}
-	kit.ApplyTouchPressScale(c, pill, 0.94, disableMotion)
 	pill.Children(func() {
+		vis := ui.Row(c).FillHeight().Radius(18).Gap(4).Center()
 		if iconOnly {
-			kit.WorkspaceIcon.DrawView(c, 15, p.AccentOnContainer, 0, true)
-			if meta.wsCount > 0 {
-				ui.Text(c, strconv.Itoa(meta.wsCount)).FontSize(12.5).FontWeight(600).
-					TextColor(p.AccentOnContainer).FontFeatures("tnum").SingleLine()
-			}
-			return
+			vis.MinWidth(38).Padding(0, 9)
+		} else {
+			vis.Padding(0, 12)
 		}
-		ui.Text(c, wsLabel).FontSize(12.5).FontWeight(600).TextColor(p.AccentOnContainer).
-			FontFeatures("tnum").SingleLine()
+		if kit.ApplyMobileControlGlass(c, vis, p, 18, true, pill.Pressed(), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+			if wsOpen || meta.wsCount > 0 {
+				vis.Border(0.75, p.Accent.Alpha(0.45))
+			}
+		} else {
+			bg := p.AccentContainer
+			if pill.Pressed() {
+				bg = p.AccentContainer.Mix(p.Text, 0.08)
+			}
+			vis.Background(bg)
+		}
+		kit.ApplyTouchPressScaleTarget(c, pill, vis, 0.92, disableMotion)
+		vis.Children(func() {
+			if iconOnly {
+				kit.WorkspaceIcon.DrawView(c, 15, p.AccentOnContainer, 0, true)
+				if meta.wsCount > 0 {
+					ui.Text(c, strconv.Itoa(meta.wsCount)).FontSize(12.5).FontWeight(600).
+						TextColor(p.AccentOnContainer).FontFeatures("tnum").SingleLine()
+				}
+				return
+			}
+			ui.Text(c, wsLabel).FontSize(12.5).FontWeight(600).TextColor(p.AccentOnContainer).
+				FontFeatures("tnum").SingleLine()
+		})
 	})
 	kit.BindTouchClick(c, pill, func() {
 		w.TouchHapticSelection(c)
@@ -420,19 +443,26 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	}
 	moreSize := w.TouchControlSize(c, 30)
 	moreBtn := ui.ButtonBase(c.Key("phone-thread-nav-more-"+blkKey)).
-		Size(moreSize, moreSize).Radius(9).Center().Shrink(0).
+		Size(moreSize, moreSize).Radius(moreSize / 2).Center().Shrink(0).
 		Role(ui.RoleButton).Label(tx.LayoutPaneActions()).Tooltip(tx.LayoutPaneActions())
 	moreTone := p.Muted
-	if moreBtn.Pressed() {
-		moreBtn.Background(p.Pressed)
-		moreTone = p.Text
-	} else if kit.TouchHover(c, moreBtn) {
-		moreBtn.Background(p.Hover)
+	if moreBtn.Pressed() || kit.TouchHover(c, moreBtn) {
 		moreTone = p.Text
 	}
-	kit.ApplyTouchPressScale(c, moreBtn, 0.92, disableMotion)
 	moreBtn.Children(func() {
-		(kit.IconRef{Symbol: "ellipsis"}).StandardView(c, moreTone)
+		visSize := max(float32(36), moreSize-6)
+		vis := ui.Box(c).Size(visSize, visSize).Radius(visSize / 2).Center()
+		if !kit.ApplyMobileControlGlass(c, vis, p, visSize/2, true, moreBtn.Pressed(), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c)) {
+			if moreBtn.Pressed() {
+				vis.Background(p.Pressed)
+			} else if kit.TouchHover(c, moreBtn) {
+				vis.Background(p.Hover)
+			}
+		}
+		kit.ApplyTouchPressScaleTarget(c, moreBtn, vis, 0.88, disableMotion)
+		vis.Children(func() {
+			(kit.IconRef{Symbol: "ellipsis"}).StandardView(c, moreTone)
+		})
 	})
 	menuLayer := meta.menuLayer
 	menuBlk := meta.menuBlk
@@ -717,7 +747,7 @@ func (w *Controller) renderPhoneThreadNavRenameSheet(
 			w.BlurFocusedInputs(c)
 		}
 		box := ui.Row(c.Key("phone-nav-rename-box")).FillWidth().Height(42).Padding(0, 12).Radius(10).
-			AlignItems(ui.Center).Background(p.SurfaceSubtle).Border(1, p.Border)
+			AlignItems(ui.Center).Background(p.SurfaceSubtle).Border(0.5, p.Border)
 		box.Children(func() {
 			in := ui.TextInputBase(c.Key("phone-nav-rename-in"), &rn.title).Bind(&rn.handle).
 				Grow(1).FillHeight().MinWidth(0).FontSize(15).TextColor(p.Text).
@@ -733,11 +763,17 @@ func (w *Controller) renderPhoneThreadNavRenameSheet(
 			in.OnSubmit(commit)
 		})
 		ui.Row(c).FillWidth().Gap(8).Padding(4, 0, 0, 0).Children(func() {
-			cancelBtn := ui.ButtonBase(c.Key("phone-nav-rename-cancel")).Grow(1).Height(42).Radius(10).
-				Center().Background(p.SurfaceSubtle).Border(0.5, p.Border).Label(tx.AgentRenameCancel())
-			kit.ApplyTouchPressScale(c, cancelBtn, 0.96, disableMotion)
+			cancelBtn := ui.ButtonBase(c.Key("phone-nav-rename-cancel")).Grow(1).Height(42).Radius(12).
+				Center().Label(tx.AgentRenameCancel())
 			cancelBtn.Children(func() {
-				ui.Text(c, tx.AgentRenameCancel()).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+				vis := ui.Box(c).Fill().Radius(12).Center().Background(p.Text.Alpha(0.06))
+				if cancelBtn.Pressed() {
+					vis.Background(p.Pressed)
+				}
+				kit.ApplyTouchPressScaleTarget(c, cancelBtn, vis, 0.95, disableMotion)
+				vis.Children(func() {
+					ui.Text(c, tx.AgentRenameCancel()).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+				})
 			})
 			cancelBtn.OnClick(func() {
 				w.TouchHapticLight(c)
@@ -745,11 +781,14 @@ func (w *Controller) renderPhoneThreadNavRenameSheet(
 				rn.needFocus = false
 				w.BlurFocusedInputs(c)
 			})
-			saveBtn := ui.ButtonBase(c.Key("phone-nav-rename-save")).Grow(1).Height(42).Radius(10).
-				Center().Background(p.Accent).Label(tx.AgentRenameSave())
-			kit.ApplyTouchPressScale(c, saveBtn, 0.96, disableMotion)
+			saveBtn := ui.ButtonBase(c.Key("phone-nav-rename-save")).Grow(1).Height(42).Radius(12).
+				Center().Label(tx.AgentRenameSave())
 			saveBtn.Children(func() {
-				ui.Text(c, tx.AgentRenameSave()).FontSize(14).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				vis := ui.Box(c).Fill().Radius(12).Center().Background(p.Accent)
+				kit.ApplyTouchPressScaleTarget(c, saveBtn, vis, 0.95, disableMotion)
+				vis.Children(func() {
+					ui.Text(c, tx.AgentRenameSave()).FontSize(14).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				})
 			})
 			saveBtn.OnClick(func() {
 				w.TouchHapticSelection(c)

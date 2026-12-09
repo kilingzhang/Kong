@@ -2,11 +2,13 @@ package gateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"kong/internal/applecloud"
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 )
@@ -61,6 +63,9 @@ func TestBootstrapStoreKeychainSeparationAndLegacyMigration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "composer_drafts.json"), []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "icloud-registry.json"), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	secrets := &memBootstrapSecrets{}
 	storePath := filepath.Join(dir, gateway.BootstrapGatewaysFileName)
@@ -91,6 +96,9 @@ func TestBootstrapStoreKeychainSeparationAndLegacyMigration(t *testing.T) {
 	if len(list) != 1 || list[0].Token != "secret-bearer-token-123" ||
 		len(list[0].Endpoints) != 1 || list[0].Endpoints[0] != "p2p://"+strings.Repeat("9a", 32) {
 		t.Fatalf("unexpected reloaded gateways (a host without a device key cannot be reached): %+v", list)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "icloud-registry.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected legacy icloud-registry.json to be removed, stat err=%v", err)
 	}
 }
 
@@ -309,5 +317,82 @@ func TestBootstrapStoreICloudPutPreservesCustomLabelAndSettings(t *testing.T) {
 	}
 	if got2.Label != "Studio New" {
 		t.Fatalf("expected uncustomized iCloud label to follow remote rename to Studio New, got %q", got2.Label)
+	}
+}
+
+func TestResolveSelectedBootstrapGatewayPrunesStaleICloudOnLiveSnapshotOnly(t *testing.T) {
+	ctx := context.Background()
+	secrets := &memBootstrapSecrets{}
+	storePath := filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName)
+	store := gateway.NewBootstrapGatewayStore(storePath, secrets)
+
+	_ = store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid:keep",
+		HostID:    "hostid:keep",
+		Label:     "Keep Mac",
+		Endpoints: []string{testDeviceEP("a1")},
+		Source:    "icloud",
+		Token:     "tok-keep",
+	})
+	_ = store.Put(gateway.BootstrapGateway{
+		ID:        "icloud:hostid:stale",
+		HostID:    "hostid:stale",
+		Label:     "Removed Mac",
+		Endpoints: []string{testDeviceEP("b2")},
+		Source:    "icloud",
+		Token:     "tok-stale",
+	})
+	_ = store.Put(gateway.BootstrapGateway{
+		ID:        "paired:hostid:manual",
+		HostID:    "hostid:manual",
+		Label:     "Paired Mac",
+		Endpoints: []string{testDeviceEP("c3")},
+		Source:    "paired",
+		Token:     "tok-paired",
+	})
+	_ = store.SetSelectedGatewayID("icloud:hostid:stale")
+
+	// Empty iCloud snapshot (e.g. offline/error) must NOT prune cached iCloud entries.
+	if sel, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, func(context.Context) []applecloud.CloudNodeEntry {
+		return nil
+	}); !ok || sel.ID != "icloud:hostid:stale" {
+		t.Fatalf("offline iCloud fetch should keep cached selection, got ok=%v sel=%+v", ok, sel)
+	}
+	if len(store.List()) != 3 {
+		t.Fatalf("expected all 3 gateways kept on empty iCloud fetch, got %d", len(store.List()))
+	}
+
+	// Non-empty live iCloud snapshot prunes removed iCloud entries and keeps paired ones.
+	cardBytes, err := json.Marshal(kongproto.NodeCard{
+		Version: 1,
+		HostID:  "hostid:keep",
+		Label:   "Keep Mac",
+		Channels: kongproto.NodeChannelManifest{
+			P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("a1", 32)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, func(context.Context) []applecloud.CloudNodeEntry {
+		return []applecloud.CloudNodeEntry{{
+			HostID:       "hostid:keep",
+			NodeCardJSON: string(cardBytes),
+			AccessToken:  "tok-keep-fresh",
+		}}
+	})
+	if !ok || sel.ID == "icloud:hostid:stale" {
+		t.Fatalf("expected selection moved off removed iCloud gateway, got ok=%v sel=%+v", ok, sel)
+	}
+	for _, g := range store.List() {
+		if g.ID == "icloud:hostid:stale" {
+			t.Fatalf("stale iCloud gateway survived live CloudKit snapshot: %+v", store.List())
+		}
+	}
+	if len(store.List()) != 2 {
+		t.Fatalf("expected live iCloud + paired gateways kept (2 total), got %+v", store.List())
+	}
+	if _, err := secrets.Get("icloud:hostid:stale"); err == nil {
+		t.Fatal("expected removed iCloud gateway secret to be deleted from keychain")
 	}
 }

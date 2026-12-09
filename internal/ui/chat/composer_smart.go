@@ -318,20 +318,7 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
 			Start: trig.Start,
 			End:   trig.End,
-			Text:  "",
-		}
-		dup := false
-		for _, sk := range pv.SelectedSkills {
-			if sk.Name == item.skill.Name && sk.Path == item.skill.Path {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			pv.SelectedSkills = append(pv.SelectedSkills, agentproto.SkillInput{
-				Name: item.skill.Name,
-				Path: item.skill.Path,
-			})
+			Text:  "$" + item.skill.Name + " ",
 		}
 	case "/":
 		slashSID := a.Host.BlockWorkspaceServerID(blk)

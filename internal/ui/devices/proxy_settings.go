@@ -79,31 +79,60 @@ func (d *Controller) renderDeviceProxyCard(c *ui.Context, p kit.Palette, card ui
 
 	kit.SettingsCardGap(c)
 	kit.SettingsCard(c, card, func() {
-		ui.Row(c.Key("device-proxy-row-"+m.serverID)).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, tx.ProxySettingsTitle()).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
-				if detail != "" {
-					detailCol := p.Muted
-					if draft.Err != "" || (proxySt != nil && proxySt.Error != "") {
-						detailCol = p.Danger
+		isPhone := kit.IsPhoneWorkspace(c)
+		selMode := mode
+		renderModeSelect := func(minW float32) {
+			sel := kit.SettingsSelect(c.Key("device-proxy-mode-"+m.serverID), &selMode, []kit.SelectOption{
+				{Value: kongproto.ProxyModeOff, Label: tx.ProxyModeOff()},
+				{Value: kongproto.ProxyModeSystem, Label: tx.ProxyModeSystem()},
+				{Value: kongproto.ProxyModeManual, Label: tx.ProxyModeManual()},
+			}).Label(tx.ProxySettingsTitle()).MinWidth(minW).Disabled(m.disabled)
+			sel.OnChange(func() {
+				saveConfig(selMode, draft.URL, draft.NoProxy)
+			})
+		}
+		detailCol := p.Muted
+		if draft.Err != "" || (proxySt != nil && proxySt.Error != "") {
+			detailCol = p.Danger
+		}
+		if isPhone {
+			ui.Column(c.Key("device-proxy-row-"+m.serverID)).FillWidth().Padding(10, 0).Gap(5).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, tx.ProxySettingsTitle()).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+					statusDotCol := p.Muted.Alpha(0.45)
+					statusTxt := tx.ProxyStatusDisabled()
+					statusFg := p.Muted
+					if isActive {
+						statusDotCol = p.Success
+						statusTxt = tx.ProxyStatusEnabled()
+						statusFg = p.Accent
 					}
-					ui.Text(c, detail).FontSize(11.5).TextColor(detailCol).SingleLine().Ellipsis("…")
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(statusDotCol)
+						ui.Text(c, statusTxt).FontSize(12).FontWeight(500).TextColor(statusFg).SingleLine()
+					})
+					ui.Spacer(c)
+					renderModeSelect(104)
+				})
+				if detail != "" {
+					ui.Text(c, detail).FontSize(12).TextColor(detailCol).SingleLine().Ellipsis("…")
 				}
 			})
+		} else {
+			ui.Row(c.Key("device-proxy-row-"+m.serverID)).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, tx.ProxySettingsTitle()).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
+					if detail != "" {
+						ui.Text(c, detail).FontSize(11.5).TextColor(detailCol).SingleLine().Ellipsis("…")
+					}
+				})
 
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				renderDeviceProxyStatusBadge(c, p, tx, isActive)
-				selMode := mode
-				sel := kit.SettingsSelect(c.Key("device-proxy-mode-"+m.serverID), &selMode, []kit.SelectOption{
-					{Value: kongproto.ProxyModeOff, Label: tx.ProxyModeOff()},
-					{Value: kongproto.ProxyModeSystem, Label: tx.ProxyModeSystem()},
-					{Value: kongproto.ProxyModeManual, Label: tx.ProxyModeManual()},
-				}).Label(tx.ProxySettingsTitle()).MinWidth(132).Disabled(m.disabled)
-				sel.OnChange(func() {
-					saveConfig(selMode, draft.URL, draft.NoProxy)
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+					renderDeviceProxyStatusBadge(c, p, tx, isActive)
+					renderModeSelect(132)
 				})
 			})
-		})
+		}
 
 		if mode == kongproto.ProxyModeManual {
 			kit.SettingsRule(c, p)
@@ -112,24 +141,49 @@ func (d *Controller) renderDeviceProxyCard(c *ui.Context, p kit.Palette, card ui
 			submitManual := func() {
 				saveConfig(kongproto.ProxyModeManual, draft.URL, draft.NoProxy)
 			}
-			kit.SettingsRow(c, p, tx.ProxyManualURLLabel(), "", func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-					kit.SettingsTextField(c, "device-proxy-url-"+m.serverID, &draft.URL, tx.ProxyManualURLLabel(), tx.ProxyManualURLPlaceholder(), 240).
+			if isPhone {
+				ui.Column(c).FillWidth().Padding(10, 0).Gap(6).Children(func() {
+					ui.Text(c, tx.ProxyManualURLLabel()).FontSize(13).TextColor(p.Text)
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						kit.SettingsTextField(c, "device-proxy-url-"+m.serverID, &draft.URL, tx.ProxyManualURLLabel(), tx.ProxyManualURLPlaceholder(), 0).
+							Grow(1).MinWidth(0).Disabled(m.disabled).
+							OnChange(func() { draft.Err = "" }).
+							OnSubmit(submitManual)
+						renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+							key: "device-proxy-save-" + m.serverID, p: p, label: tx.ProxyManualSave(),
+							accent: true, softFill: true, disabled: m.disabled || !dirty, onClick: submitManual,
+						})
+					})
+				})
+				kit.SettingsRule(c, p)
+				ui.Column(c).FillWidth().Padding(10, 0).Gap(6).Children(func() {
+					ui.Text(c, tx.ProxyManualNoProxyLabel()).FontSize(13).TextColor(p.Text)
+					ui.Text(c, tx.ProxyManualNoProxyDesc()).FontSize(11.5).TextColor(p.Muted)
+					kit.SettingsTextField(c, "device-proxy-noproxy-"+m.serverID, &draft.NoProxy, tx.ProxyManualNoProxyLabel(), "localhost, 127.0.0.1, *.local", 0).
+						FillWidth().Disabled(m.disabled).
+						OnChange(func() { draft.Err = "" }).
+						OnSubmit(submitManual)
+				})
+			} else {
+				kit.SettingsRow(c, p, tx.ProxyManualURLLabel(), "", func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+						kit.SettingsTextField(c, "device-proxy-url-"+m.serverID, &draft.URL, tx.ProxyManualURLLabel(), tx.ProxyManualURLPlaceholder(), 240).
+							Disabled(m.disabled).
+							OnChange(func() { draft.Err = "" }).
+							OnSubmit(submitManual)
+						kit.SettingsPrimaryButton(c, "device-proxy-save-"+m.serverID, p, tx.ProxyManualSave()).
+							Disabled(m.disabled || !dirty).
+							OnClick(submitManual)
+					})
+				})
+				kit.SettingsRule(c, p)
+				kit.SettingsRow(c, p, tx.ProxyManualNoProxyLabel(), tx.ProxyManualNoProxyDesc(), func() {
+					kit.SettingsTextField(c, "device-proxy-noproxy-"+m.serverID, &draft.NoProxy, tx.ProxyManualNoProxyLabel(), "localhost, 127.0.0.1, *.local", 240).
 						Disabled(m.disabled).
 						OnChange(func() { draft.Err = "" }).
 						OnSubmit(submitManual)
-					kit.SettingsPrimaryButton(c, "device-proxy-save-"+m.serverID, p, tx.ProxyManualSave()).
-						Disabled(m.disabled || !dirty).
-						OnClick(submitManual)
 				})
-			})
-			kit.SettingsRule(c, p)
-			kit.SettingsRow(c, p, tx.ProxyManualNoProxyLabel(), tx.ProxyManualNoProxyDesc(), func() {
-				kit.SettingsTextField(c, "device-proxy-noproxy-"+m.serverID, &draft.NoProxy, tx.ProxyManualNoProxyLabel(), "localhost, 127.0.0.1, *.local", 240).
-					Disabled(m.disabled).
-					OnChange(func() { draft.Err = "" }).
-					OnSubmit(submitManual)
-			})
+			}
 		}
 	})
 }

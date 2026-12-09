@@ -409,6 +409,47 @@ func (s *BootstrapGatewayStore) RemoveBySource(source string) {
 	_ = s.saveLocked()
 }
 
+// PruneStaleICloud removes cached source=="icloud" entries whose HostID is no
+// longer present in a live, non-empty CloudKit snapshot. Paired and manual
+// gateways are never removed.
+func (s *BootstrapGatewayStore) PruneStaleICloud(liveHostIDs map[string]bool) int {
+	if s == nil || len(liveHostIDs) == 0 {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	next := s.entries[:0]
+	for _, g := range s.entries {
+		if strings.EqualFold(strings.TrimSpace(g.Source), "icloud") {
+			hid := strings.ToLower(strings.TrimSpace(g.HostID))
+			if hid == "" {
+				hid = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(g.ID), "icloud:"))
+			}
+			if !liveHostIDs[hid] {
+				if s.secrets != nil {
+					_ = s.secrets.Delete(g.ID)
+				}
+				if strings.EqualFold(s.selectedID, g.ID) || (g.HostID != "" && strings.EqualFold(s.selectedID, g.HostID)) {
+					s.selectedID = ""
+				}
+				removed++
+				continue
+			}
+		}
+		next = append(next, g)
+	}
+	if removed == 0 {
+		return 0
+	}
+	s.entries = next
+	if s.selectedID == "" && len(s.entries) > 0 {
+		s.selectedID = s.entries[0].ID
+	}
+	_ = s.saveLocked()
+	return removed
+}
+
 func (s *BootstrapGatewayStore) saveLocked() error {
 	if s.path == "" {
 		return nil
@@ -512,6 +553,7 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 		"composer_drafts.json",
 		"remote_hosts_cache.json",
 		"cloud_registry_cache.json",
+		"icloud-registry.json",
 	} {
 		_ = os.Remove(filepath.Join(dir, obsolete))
 	}
@@ -528,6 +570,7 @@ func ResolveSelectedBootstrapGateway(
 	icloudPeers func(ctx context.Context) []applecloud.CloudNodeEntry,
 ) (BootstrapGateway, bool) {
 	if icloudPeers != nil {
+		liveHostIDs := make(map[string]bool)
 		for _, entry := range icloudPeers(ctx) {
 			tok := strings.TrimSpace(entry.AccessToken)
 			if tok == "" {
@@ -545,6 +588,7 @@ func ResolveSelectedBootstrapGateway(
 			if card.HostID == "" || key == "" {
 				continue
 			}
+			liveHostIDs[strings.ToLower(card.HostID)] = true
 			cardCopy := card
 			gw := BootstrapGateway{
 				ID:              "icloud:" + card.HostID,
@@ -560,6 +604,9 @@ func ResolveSelectedBootstrapGateway(
 			if store != nil {
 				_ = store.Put(gw)
 			}
+		}
+		if store != nil && len(liveHostIDs) > 0 {
+			store.PruneStaleICloud(liveHostIDs)
 		}
 	}
 	if store == nil {

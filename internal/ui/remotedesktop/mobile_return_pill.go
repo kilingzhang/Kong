@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/ui/kit"
@@ -76,9 +77,8 @@ func (r *Controller) renderMobileReturnToChatPill(c *ui.Context, args rdMobileRe
 		Justify(ui.Center).Children(func() {
 		if hasReply {
 			pillText := kit.FirstNonEmptyString(strings.TrimSpace(noticeLbl), args.tx.MobileRDReturnAgentReplied())
-			btn := ui.ButtonBase(c.Key("rd-mobile-return-pill")).Height(34).Padding(0, 12, 0, 10).Radius(17).
-				Center().Background(ui.RGBA(14, 24, 22, 0.92)).Border(1, args.ch.emeraldRim).
-				Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.48)).Label(pillText)
+			btn := ui.ButtonBase(c.Key("rd-mobile-return-pill")).Height(34).Radius(17).
+				Center().Label(pillText)
 			pulseSt := ui.Local(c.Root(), rdReplyPulseKey{}, func() rdReplyPulseState {
 				return rdReplyPulseState{started: c.Now(), notice: pillText}
 			})
@@ -87,7 +87,19 @@ func (r *Controller) renderMobileReturnToChatPill(c *ui.Context, args rdMobileRe
 				pulseSt.notice = pillText
 			}
 			btn.Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				vis := ui.Row(c).FillHeight().Padding(0, 12, 0, 10).Radius(17).Gap(6).AlignItems(ui.Center).
+					Border(1, args.ch.emeraldRim).Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.42))
+				if kit.MobileGlassContextActive(c) {
+					vis.Material(glass.Glass{
+						Style:       glass.Regular,
+						Tint:        ui.RGBA(14, 24, 22, 0.68),
+						Interactive: true,
+					})
+				} else {
+					vis.Background(ui.RGBA(14, 24, 22, 0.92))
+				}
+				kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.94, !animatePulse)
+				vis.Children(func() {
 					dot := ui.Box(c.Key("rd-return-reply-dot")).Size(14, 14).Shrink(0)
 					dot.Draw(func(pt *ui.Painter, rect ui.Rect) {
 						cx := rect.X + rect.W/2

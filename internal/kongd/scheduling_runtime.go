@@ -261,6 +261,62 @@ func registerBuiltInControlTools(
 		return svc.HandleWorktreeHandoffMCP(ctx, caller.SessionID, args)
 	})
 
+	mapServiceErr := func(toolName string, err error) error {
+		if errors.Is(err, agentsvc.ErrSessionServiceReadOnly) {
+			return &ctrlmcp.GatewayError{
+				Code:    ctrlmcp.ErrCodeCapabilityDenied,
+				Message: err.Error(),
+				Tool:    toolName,
+			}
+		}
+		return err
+	}
+
+	_ = gw.SetToolHandler(ctrlmcp.ToolServiceStart, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		var req agentproto.SessionServiceStartRequest
+		if err := json.Unmarshal(args, &req); err != nil {
+			return nil, err
+		}
+		res, err := svc.StartSessionService(ctx, caller.SessionID, req)
+		if err != nil {
+			return nil, mapServiceErr(ctrlmcp.ToolServiceStart, err)
+		}
+		return json.Marshal(res)
+	})
+
+	_ = gw.SetToolHandler(ctrlmcp.ToolServiceStop, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		var in struct {
+			Service string `json:"service"`
+		}
+		if err := json.Unmarshal(args, &in); err != nil {
+			return nil, err
+		}
+		service, err := svc.StopSessionService(ctx, caller.SessionID, in.Service)
+		if err != nil {
+			return nil, mapServiceErr(ctrlmcp.ToolServiceStop, err)
+		}
+		return json.Marshal(agentproto.SessionServiceStopResult{Service: service})
+	})
+
+	_ = gw.SetToolHandler(ctrlmcp.ToolServiceList, func(_ context.Context, caller ctrlmcp.CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
+		return json.Marshal(agentproto.SessionServiceListResult{Services: svc.ListSessionServices(caller.SessionID)})
+	})
+
+	_ = gw.SetToolHandler(ctrlmcp.ToolServiceLogs, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		var in struct {
+			Service string `json:"service"`
+			Tail    int    `json:"tail"`
+		}
+		if err := json.Unmarshal(args, &in); err != nil {
+			return nil, err
+		}
+		logText, truncated, err := svc.SessionServiceLogs(caller.SessionID, in.Service, in.Tail)
+		if err != nil {
+			return nil, mapServiceErr(ctrlmcp.ToolServiceLogs, err)
+		}
+		return json.Marshal(agentproto.SessionServiceLogsResult{Log: logText, Truncated: truncated})
+	})
+
 	exposeScheduledTaskTools := func(sess *agentproto.Session) bool {
 		return sess != nil && !sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
 	}

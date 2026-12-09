@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
+	"kong/locales"
 )
 
 // PhoneRootTab selects the active top-level phone home tab in the bottom dock.
@@ -225,7 +226,13 @@ func ApplyCupertinoUnderlayTransform(c *ui.Context, el ui.Element, prog float32)
 
 const (
 	PhoneTopBarRowHeight float32 = 44
-	PhoneDockHeight      float32 = 52
+	// PhoneCardRadius follows the DESIGN.md Fibonacci 13pt card radius across all phone tabs.
+	PhoneCardRadius float32 = 13
+	// PhoneTopBarActionGap spaces adjacent top-bar glass controls across all phone home tabs.
+	PhoneTopBarActionGap float32 = 8
+	// PhoneTopBarActionRightBleed keeps top-bar glass pills flush with the 14pt card edge below.
+	PhoneTopBarActionRightBleed float32 = 0
+	PhoneDockHeight             float32 = 52
 	// PhoneDockCompactHeight is the home dock on a short (landscape)
 	// phone, where icons sit beside their labels as in iOS's compact tab
 	// bar so the list keeps its height.
@@ -234,6 +241,244 @@ const (
 	// do not stretch across a wide phone in landscape.
 	PhoneDockCompactMaxWidth float32 = 460
 )
+
+// PhonePageCanvas returns the recessed iOS insetGrouped page backdrop behind
+// elevated phone cards so cards carry clear physical depth instead of sitting
+// flat on a near-identical canvas.
+func PhonePageCanvas(dark bool, p Palette) ui.Color {
+	if dark {
+		bg := p.Canvas
+		bg.A = 255
+		return bg
+	}
+	bg := p.SurfaceSubtle
+	if bg.A == 0 || bg == p.SurfaceRaised || bg == p.Canvas {
+		bg = p.Canvas.Mix(p.Text, 0.045)
+	}
+	bg.A = 255
+	return bg
+}
+
+// PhoneCardSurface returns the shared frosted card fill and luminous 0.5pt rim
+// for phone home cards across Pulse, Sessions, Nodes, and Usage.
+func PhoneCardSurface(dark bool, p Palette) (bg, border ui.Color) {
+	bg = p.SurfaceRaised
+	if !dark {
+		if bg.A == 0 {
+			bg = ui.Hex("#ffffff")
+		}
+		// Translucent frosted white card lets the soft ambient backdrop breathe
+		// subtly through while keeping text razor-sharp and zero-pass at 120Hz.
+		return bg.Alpha(0.78), ui.RGBA(255, 255, 255, 0.88)
+	}
+	if bg.A == 0 {
+		bg = p.SurfaceSubtle
+	}
+	return bg.Alpha(0.72), ui.RGBA(255, 255, 255, 0.13)
+}
+
+// PhoneCardOpaqueSurface returns the fully opaque (A=255) visual match for a
+// phone card over PhonePageCanvas, used by sliding swipe rows so underlying
+// action tiles never bleed through.
+func PhoneCardOpaqueSurface(dark bool, p Palette) ui.Color {
+	cardBg, _ := PhoneCardSurface(dark, p)
+	canvas := PhonePageCanvas(dark, p)
+	alpha := float32(cardBg.A) / 255
+	out := canvas.Mix(ui.RGB(cardBg.R, cardBg.G, cardBg.B), alpha)
+	out.A = 255
+	return out
+}
+
+// PhoneCardPressedSurface returns an opaque pressed card fill so pressed or
+// swiped phone cards never become translucent and bleed underlying layers.
+func PhoneCardPressedSurface(dark bool, p Palette) ui.Color {
+	cardBg := PhoneCardOpaqueSurface(dark, p)
+	var out ui.Color
+	if dark {
+		out = cardBg.Mix(ui.Hex("#ffffff"), 0.09)
+	} else {
+		out = cardBg.Mix(p.Text, 0.055)
+	}
+	out.A = 255
+	return out
+}
+
+// ApplyPhoneCardElevation adds a restrained iOS ambient shadow to elevated phone
+// cards in light mode so frosted cards float crisply above the mist backdrop.
+func ApplyPhoneCardElevation(el ui.Element, dark bool) {
+	if dark {
+		el.Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, 0.22))
+		return
+	}
+	el.Shadow(0, 2, 10, 0, ui.RGBA(20, 26, 48, 0.055))
+}
+
+// PhoneHomeTopBarScrollHairline renders the 0.5pt bottom divider shared by all
+// four phone home top bars once their body scrolls past rest.
+func PhoneHomeTopBarScrollHairline(c *ui.Context, key string, p Palette) {
+	ui.Box(c.Key(key)).Absolute().Left(0).Right(0).Bottom(0).
+		Height(0.5).Background(p.Border.Alpha(0.65)).IgnoreInput(true)
+}
+
+// PhoneHomeTopBarTitleOpts configures the unified brand mark + page title
+// shared by all four phone home tabs (Pulse, Sessions, Nodes, Usage).
+type PhoneHomeTopBarTitleOpts struct {
+	Key           string
+	Title         string
+	Theme         *ui.Theme
+	Palette       Palette
+	Running       bool
+	DisableMotion bool
+	Height        float32
+	OnClick       func()
+}
+
+// PhoneHomeTopBarTitle renders the shared 18pt cosmic pixel Kong mark beside
+// the 20pt bold tab title so all four phone home tabs keep a single brand identity.
+func PhoneHomeTopBarTitle(c *ui.Context, opts PhoneHomeTopBarTitleOpts) ui.Element {
+	dark := opts.Theme != nil && opts.Theme.Dark
+	renderInner := func() {
+		RenderPixelKongMark(c, 18, dark, opts.Palette, opts.Running, opts.DisableMotion)
+		ui.Text(c, opts.Title).FontSize(20).FontWeight(700).TextColor(opts.Palette.Text).SingleLine()
+	}
+	if opts.OnClick != nil {
+		h := opts.Height
+		if h <= 0 {
+			h = PhoneTopBarRowHeight
+		}
+		btn := ui.ButtonBase(c.Key(opts.Key)).Height(h).Padding(0, 6, 0, 0).Radius(8).
+			AlignItems(ui.Center).TabStop(false).FocusRing(false).Label(opts.Title)
+		btn.Children(func() {
+			vis := ui.Row(c).Gap(8).AlignItems(ui.Center)
+			ApplyTouchPressScaleTarget(c, btn, vis, 0.95, opts.DisableMotion)
+			vis.Children(renderInner)
+		})
+		btn.OnClick(opts.OnClick)
+		return btn
+	}
+	row := ui.Row(c.Key(opts.Key)).Gap(8).AlignItems(ui.Center)
+	row.Children(renderInner)
+	return row
+}
+
+// PhoneTopBarIconButtonOpts configures a ghost icon action in a phone home top bar.
+type PhoneTopBarIconButtonOpts struct {
+	Key           string
+	Label         string
+	Tooltip       string
+	Icon          IconRef
+	RenderIcon    func(fg ui.Color)
+	Size          float32
+	Palette       Palette
+	DisableMotion bool
+	Disabled      bool
+	OnClick       func()
+}
+
+// PhoneTopBarIconButton renders a unified circular Liquid Glass icon button
+// with a 44pt touch target across all four phone home tabs.
+func PhoneTopBarIconButton(c *ui.Context, opts PhoneTopBarIconButtonOpts) ui.Element {
+	size := opts.Size
+	if size <= 0 {
+		size = MinTouchTarget
+	}
+	tip := opts.Tooltip
+	if tip == "" {
+		tip = opts.Label
+	}
+	p := opts.Palette
+	btn := ui.ButtonBase(c.Key(opts.Key)).Size(size, size).Radius(size / 2).Center().Shrink(0).
+		Label(opts.Label).Tooltip(tip).Disabled(opts.Disabled)
+	fg := p.Muted
+	if btn.Pressed() {
+		fg = p.Text
+	} else if TouchHover(c, btn) {
+		fg = p.Text
+	}
+	btn.Children(func() {
+		visSize := max(float32(36), size-6)
+		vis := ui.Box(c).Size(visSize, visSize).Radius(visSize / 2).Center()
+		usedGlass := ApplyMobileControlGlass(c, vis, p, visSize/2, true, btn.Pressed(), PlatformDesktop, MobileGlassContextActive(c))
+		if !usedGlass {
+			if btn.Pressed() {
+				vis.Background(p.Pressed)
+			} else if TouchHover(c, btn) {
+				vis.Background(p.Hover)
+			}
+		}
+		ApplyTouchPressScaleTarget(c, btn, vis, 0.88, opts.DisableMotion)
+		vis.Children(func() {
+			if opts.RenderIcon != nil {
+				opts.RenderIcon(fg)
+				return
+			}
+			opts.Icon.StandardView(c, fg)
+		})
+	})
+	if opts.OnClick != nil {
+		BindTouchClick(c, btn, opts.OnClick)
+	}
+	return btn
+}
+
+// PhoneHomeTopBarUtilitiesOpts configures the shared theme + settings utilities
+// pinned to the trailing edge of every phone home tab top bar.
+type PhoneHomeTopBarUtilitiesOpts struct {
+	Theme          *ui.Theme
+	Palette        Palette
+	Tx             locales.Messages
+	KeyPrefix      string
+	ButtonSize     float32
+	DisableMotion  bool
+	OnToggleTheme  func()
+	OnOpenSettings func()
+}
+
+// PhoneHomeTopBarUtilities renders the shared theme-toggle and settings icons
+// inside one sleek iOS 26 Liquid Glass capsule pill, flush with the 14pt page rail.
+func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) {
+	themeIcon := AgentMoonIcon
+	if opts.Theme != nil && opts.Theme.Dark {
+		themeIcon = AgentSunIcon
+	}
+	p := opts.Palette
+	pillH := float32(38)
+	pillR := pillH / 2
+	capsule := ui.Row(c.Key(opts.KeyPrefix+"-utilities-capsule")).
+		Height(pillH).Padding(0, 3).Gap(2).AlignItems(ui.Center).Shrink(0)
+	if !ApplyMobileControlGlass(c, capsule, p, pillR, true, false, PlatformDesktop, MobileGlassContextActive(c)) {
+		dark := opts.Theme != nil && opts.Theme.Dark
+		cardBg, cardBorder := PhoneCardSurface(dark, p)
+		capsule.Radius(pillR).Background(cardBg).Border(0.5, cardBorder)
+		ApplyPhoneCardElevation(capsule, dark)
+	}
+	renderItem := func(key, label string, icon IconRef, onClick func()) {
+		btn := ui.ButtonBase(c.Key(key)).Size(36, 32).Radius(16).Center().Shrink(0).
+			Label(label).Tooltip(label)
+		fg := p.Muted
+		if btn.Pressed() {
+			fg = p.Text
+			btn.Background(p.Text.Alpha(0.12))
+		} else if TouchHover(c, btn) {
+			fg = p.Text
+			btn.Background(p.Text.Alpha(0.06))
+		}
+		btn.Children(func() {
+			vis := ui.Box(c).Center()
+			ApplyTouchPressScaleTarget(c, btn, vis, 0.86, opts.DisableMotion)
+			vis.Children(func() {
+				icon.StandardView(c, fg)
+			})
+		})
+		if onClick != nil {
+			BindTouchClick(c, btn, onClick)
+		}
+	}
+	capsule.Children(func() {
+		renderItem(opts.KeyPrefix+"-theme-toggle", opts.Tx.SidebarToggleAppearance(), themeIcon, opts.OnToggleTheme)
+		renderItem(opts.KeyPrefix+"-settings-btn", opts.Tx.SidebarOpenSettings(), SettingsIcon, opts.OnOpenSettings)
+	})
+}
 
 // PhoneDockHeightFor returns the home dock height for the viewport.
 func PhoneDockHeightFor(vp ViewportProfile) float32 {

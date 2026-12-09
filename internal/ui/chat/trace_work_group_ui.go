@@ -128,6 +128,7 @@ func (a *Controller) renderAgentThoughtDisclosure(
 				} else if kit.TouchHover(c, row) {
 					row.Background(p.Hover)
 				}
+				kit.ApplyHoverColorTransition(c, row)
 				kit.ApplyTouchPressScale(c, row, 0.985, disableMotion)
 			}
 			row.Children(func() {

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kong/internal/agentsvc"
 	"kong/internal/binmgr"
 )
 
@@ -97,6 +98,9 @@ type antigravityClientRuntime struct {
 	supportedRuntimeModes map[string][]string
 	connFactory           agentproto.AntigravityConnFactory
 	mcpProvider           agentproto.AntigravityMCPProvider
+	serviceProbe          func(rootPID int) agentsvc.ServiceProbeState
+	restartPending        bool
+	servicePinRecheck     *time.Timer
 }
 
 type agyManagedActiveRecord struct {

@@ -84,3 +84,49 @@ func TestSQLiteClientCacheRoundTripAndLRUEviction(t *testing.T) {
 		t.Fatal("expected newly saved s3 to remain cached")
 	}
 }
+
+func TestDeleteNodeIndexAlsoDeletesNodeSessions(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), FileName)
+	st, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("open client cache: %v", err)
+	}
+	defer st.Close()
+
+	for _, id := range []string{"host:stale", "host:keep"} {
+		if err := st.SaveNodeIndex(CachedNodeIndex{
+			NodeID:     id,
+			InstanceID: "inst-" + id,
+			Revision:   1,
+			AgentIndex: agentproto.IndexSnapshot{Revision: 1},
+		}); err != nil {
+			t.Fatalf("SaveNodeIndex %s: %v", id, err)
+		}
+		if err := st.SaveSession(CachedSessionHydrate{
+			SessionID:  "@" + id + "/sess-1",
+			ServerID:   id,
+			InstanceID: "inst-" + id,
+			Hydrate:    agentproto.HydrateResult{Session: agentproto.Session{ID: "@" + id + "/sess-1"}},
+		}); err != nil {
+			t.Fatalf("SaveSession %s: %v", id, err)
+		}
+	}
+
+	if err := st.DeleteNodeIndex("host:stale"); err != nil {
+		t.Fatalf("DeleteNodeIndex: %v", err)
+	}
+
+	nodes, err := st.LoadNodeIndexes()
+	if err != nil {
+		t.Fatalf("LoadNodeIndexes: %v", err)
+	}
+	if len(nodes) != 1 || nodes[0].NodeID != "host:keep" {
+		t.Fatalf("remaining node indexes = %+v, want only host:keep", nodes)
+	}
+	if _, ok, err := st.LoadSession("@host:stale/sess-1"); err != nil || ok {
+		t.Fatalf("expected stale node session deleted, got ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := st.LoadSession("@host:keep/sess-1"); err != nil || !ok {
+		t.Fatalf("expected kept node session intact, got ok=%v err=%v", ok, err)
+	}
+}

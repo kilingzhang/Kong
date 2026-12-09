@@ -29,12 +29,7 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 		}
 	}
 
-	_, activeSurface, _, _ := w.host.MainSurfaces(t, p)
-	bg := activeSurface
-	if bg.A < 255 {
-		bg = p.Canvas
-	}
-	bg.A = 255
+	bg := kit.PhonePageCanvas(t.Dark, p)
 
 	headerH := kit.PhoneTopBarRowHeight
 	if w.IsDesktopPlatform() {
@@ -46,8 +41,22 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 		Top(-bleedTop).Right(-bleedRight).Bottom(-bleedBottom).Left(-bleedLeft).
 		Background(bg).Clip()
 	root.Children(func() {
+		kit.RenderPhoneLiquidBackdrop(c, "phone-home-liquid-backdrop", t.Dark, p, w.host.Material() == 0)
 		kit.ResetPhoneModalUnderlayProgress(c)
-		body := ui.Column(c.Key("phone-home-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
+		body := ui.Column(c.Key("phone-home-body")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).ZIndex(1)
+		if !kit.MotionDisabled(w.host.Motion(), c) && !c.Instant() {
+			prevTab := ui.Local(c.Root(), "phone-home-prev-tab", func() kit.PhoneRootTab {
+				return w.PhoneShell.Tab
+			})
+			if *prevTab != w.PhoneShell.Tab {
+				*prevTab = w.PhoneShell.Tab
+				body.Jump("phone-tab-fade", 0)
+			}
+			tp := body.AnimateTo("phone-tab-fade", 1, kit.MotionMicroAnim(kit.MotionContextMode(c)))
+			if tp < 0.995 {
+				body.Opacity(0.25+0.75*tp).Translate(0, (1-tp)*5)
+			}
+		}
 		body.Children(func() {
 			switch w.PhoneShell.Tab {
 			case kit.PhoneTabPulse:
@@ -87,7 +96,7 @@ func (w *Controller) renderPhoneHomeDock(
 	compact := vp.IsShort()
 	dockH := kit.PhoneDockHeightFor(vp)
 	bottomOffset := kit.PhoneDockBottomOffset(vp, hwBottom)
-	dock := ui.Row(c.Key("phone-home-dock")).Absolute().Left(14+vp.SafeLeft).Right(14+vp.SafeRight).Bottom(bottomOffset).
+	dock := ui.Row(c.Key("phone-home-dock")).Absolute().Left(14 + vp.SafeLeft).Right(14 + vp.SafeRight).Bottom(bottomOffset).
 		Height(dockH).Gap(8).AlignItems(ui.Center).ZIndex(12).PassThrough()
 	if compact {
 		// Landscape keeps the pill and orb together in the middle instead
@@ -96,7 +105,7 @@ func (w *Controller) renderPhoneHomeDock(
 	}
 	dock.Children(func() {
 		pill := ui.Row(c.Key("phone-home-dock-pill")).Grow(1).MinWidth(0).Height(dockH).
-			Radius(dockH/2).Padding(4).Gap(2).AlignItems(ui.Center)
+			Radius(dockH / 2).Padding(4).Gap(2).AlignItems(ui.Center)
 		if compact {
 			pill.MaxWidth(kit.PhoneDockCompactMaxWidth)
 		}
@@ -157,6 +166,48 @@ func (w *Controller) renderPhoneHomeDock(
 		iconOnly := vp.WindowW > 0 && tabW < labelNeed
 
 		pill.Children(func() {
+			activeIdx := 1
+			for i, spec := range tabs {
+				if w.PhoneShell.Tab == spec.tab {
+					activeIdx = i
+					break
+				}
+			}
+			measuredPillW := pill.LayoutBounds().W
+			if measuredPillW <= 40 {
+				measuredPillW = pillW
+			}
+			slotW := max(float32(0), (measuredPillW-8-3*2)/4)
+			btnH := float32(44)
+			if compact {
+				btnH = kit.PhoneDockCompactHeight - 8
+			}
+			if slotW > 1 {
+				targetX := float32(activeIdx) * (slotW + 2)
+				inited := ui.Local(pill, "phone-dock-ind-init", func() bool { return false })
+				var indX float32
+				if disableMotion || c.Instant() || !*inited {
+					*inited = true
+					indX = pill.Jump("phone-dock-ind-x", targetX)
+				} else {
+					anim := kit.MotionSelectionGlideAnim(kit.MotionMode(w.host.Motion()))
+					anim.Spring.Precision = 0.2
+					indX = pill.AnimateTo("phone-dock-ind-x", targetX, anim)
+				}
+				selBg := ui.RGBA(255, 255, 255, 0.72).Mix(p.Accent, 0.07)
+				selBorder := ui.RGBA(255, 255, 255, 0.90)
+				selShadow := ui.RGBA(0, 0, 0, 0.07)
+				if t.Dark {
+					selBg = ui.RGBA(255, 255, 255, 0.16).Mix(p.Accent, 0.14)
+					selBorder = ui.RGBA(255, 255, 255, 0.24)
+					selShadow = ui.RGBA(0, 0, 0, 0.28)
+				}
+				ui.Box(c.Key("phone-dock-active-indicator")).
+					Absolute().Top(4).Bottom(4).Left(4+indX).Width(slotW).
+					Radius(btnH/2).Background(selBg).Border(0.5, selBorder).
+					Shadow(0, 2, 8, 0, selShadow).
+					ZIndex(0).PassThrough().IgnoreInput(true).AccessHidden(true)
+			}
 			for _, spec := range tabs {
 				w.renderPhoneHomeDockTab(c, t, p, spec, compact, iconOnly, disableMotion)
 			}
@@ -192,33 +243,26 @@ func (w *Controller) renderPhoneHomeDockTab(
 		btnH = kit.PhoneDockCompactHeight - 8
 	}
 	btn := ui.ButtonBase(c.Key(spec.key)).Grow(1).MinWidth(kit.MinTouchTarget).Height(btnH).
-		Radius(btnH/2).Center().Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
+		Radius(btnH / 2).Center().ZIndex(1).Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
 
 	fg := p.Text.Mix(p.Muted, 0.42)
 	if active {
-		selBg := p.AccentContainer
-		if selBg.A == 0 {
-			selBg = p.SurfaceRaised
-		}
-		if t.Dark && selBg.A > 0 {
-			selBg = selBg.Alpha(0.92)
-		}
-		btn.Background(selBg).Border(0.5, p.Accent.Alpha(0.24))
 		fg = p.Accent
 	} else if btn.Pressed() {
-		btn.Background(p.Pressed)
+		btn.Background(p.Pressed.Alpha(0.55))
 		fg = p.Text
 	} else if kit.TouchHover(c, btn) {
 		btn.Background(p.Hover)
 		fg = p.Text
 	}
-	kit.ApplyTouchPressScale(c, btn, 0.94, disableMotion)
+	kit.ApplyHoverColorTransition(c, btn)
 
 	btn.Children(func() {
 		stack := ui.Column(c).Center().Gap(2)
 		if compact {
 			stack = ui.Row(c).Center().Gap(5)
 		}
+		kit.ApplyTouchPressScaleTarget(c, btn, stack, 0.90, disableMotion)
 		stack.Children(func() {
 			ui.Box(c).Size(22, 18).Center().Children(func() {
 				spec.icon.StandardView(c, fg)
@@ -227,11 +271,12 @@ func (w *Controller) renderPhoneHomeDockTab(
 					if badgeBg.A == 0 {
 						badgeBg = ui.Hex("#ef4444")
 					}
-					ui.Box(c.Key(spec.key+"-badge")).Absolute().Top(-3).Right(-10).
+					badgeBox := kit.ApplySmoothWidthTransition(c, ui.Box(c.Key(spec.key+"-badge")).Absolute().Top(-3).Right(-10).
 						MinWidth(16).Height(15).Padding(0, 4).Radius(7.5).Center().
-						Background(badgeBg).IgnoreInput(true).Children(func() {
-						ui.Text(c, spec.badge).FontSize(9.5).FontWeight(700).FontFeatures("tnum").
-							TextColor(ui.Hex("#ffffff")).SingleLine()
+						Background(badgeBg).IgnoreInput(true))
+					badgeBox.Children(func() {
+						kit.ApplyNumericRollTransition(c, ui.Text(c, spec.badge).FontSize(9.5).FontWeight(700).FontFeatures("tnum").
+							TextColor(ui.Hex("#ffffff")).SingleLine(), false)
 					})
 				}
 			})
@@ -276,9 +321,9 @@ func (w *Controller) renderPhoneHomeDockTab(
 func (w *Controller) renderPhoneNewTaskOrb(c *ui.Context, p kit.Palette, tx locales.Messages, size float32, disableMotion bool) {
 	label := tx.MobileNewTaskOrb()
 	orb := ui.ButtonBase(c.Key("phone-dock-new-task-orb")).Size(size, size).Shrink(0).
-		Radius(size/2).Center().Label(label).Tooltip(label)
+		Radius(size / 2).Center().Label(label).Tooltip(label)
 
-	topCol := p.Accent.Mix(ui.Hex("#ffffff"), 0.14)
+	topCol := p.Accent.Mix(ui.Hex("#ffffff"), 0.16)
 	botCol := p.Accent
 	if orb.Pressed() {
 		topCol = p.Accent
@@ -287,22 +332,26 @@ func (w *Controller) renderPhoneNewTaskOrb(c *ui.Context, p kit.Palette, tx loca
 		topCol = p.Accent.Mix(ui.Hex("#ffffff"), 0.22)
 		botCol = p.Accent.Mix(ui.Hex("#ffffff"), 0.05)
 	}
-	orb.LinearGradient(ui.LinearGradient{
-		Angle: 180,
-		Stops: []ui.GradientStop{
-			{Color: topCol, At: 0},
-			{Color: botCol, At: 1},
-		},
-	}).Border(1, p.Accent.Mix(ui.Hex("#ffffff"), 0.26)).
-		Shadow(0, 6, 18, 0, p.Accent.Alpha(0.36))
-	kit.ApplyTouchPressScale(c, orb, 0.92, disableMotion)
-
 	fg := p.AccentOnSolid
 	if fg.A == 0 {
 		fg = ui.Hex("#ffffff")
 	}
 	orb.Children(func() {
-		kit.NewTabIcon.DrawView(c, 20, fg, 0, true)
+		vis := ui.Box(c).Fill().Radius(size / 2).Center()
+		if !kit.ApplyMobileTintedOrbGlass(c, vis, p.Accent, size/2, orb.Pressed(), w.IsDesktopPlatform(), w.host.Material() == 0) {
+			vis.LinearGradient(ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: topCol, At: 0},
+					{Color: botCol, At: 1},
+				},
+			}).Border(1, p.Accent.Mix(ui.Hex("#ffffff"), 0.30)).
+				Shadow(0, 6, 18, 0, p.Accent.Alpha(0.38))
+		}
+		kit.ApplyTouchPressScaleTarget(c, orb, vis, 0.90, disableMotion)
+		vis.Children(func() {
+			kit.NewTabIcon.DrawView(c, 20, fg, 0, true)
+		})
 	})
 	kit.BindTouchClick(c, orb, func() {
 		w.BlurFocusedInputs(c)

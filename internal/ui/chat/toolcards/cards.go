@@ -110,6 +110,7 @@ func renderToolCardFloatingActions(c *ui.Context, o floatActionsOpts) {
 					btn.Background(p.Hover)
 					openCol = p.Text
 				}
+				kit.ApplyHoverColorTransition(c, btn)
 				kit.ApplyTouchPressScale(c, btn, 0.90, kit.MotionContextDisabled(c))
 				btn.Children(func() {
 					kit.ExternalOpenIcon.StandardView(c, openCol)
@@ -148,15 +149,18 @@ func (ctrl *Controller) RenderToolCard(c *ui.Context, args CardArgs) {
 	if isShellCard {
 		if t.Dark {
 			cardBg = p.Text.Alpha(0.028)
-			cardBorder = p.Text.Alpha(0.12)
+			cardBorder = p.Text.Alpha(0.11)
 		} else {
-			cardBg = p.Text.Alpha(0.014)
-			cardBorder = p.Text.Alpha(0.10)
+			cardBg = p.Text.Alpha(0.016)
+			cardBorder = p.Text.Alpha(0.08)
 		}
-		cardBorderW = 0.75
+		cardBorderW = 0.5
 	}
-	card := ui.Column(c.Key("tool-card-"+itemKey)).Radius(10).MinHeight(30).FillWidth().
+	card := ui.Column(c.Key("tool-card-"+itemKey)).Radius(12).MinHeight(30).FillWidth().
 		Background(cardBg).Border(cardBorderW, cardBorder).MinWidth(0).Shrink(0).Clip()
+	if !t.Dark {
+		card.Shadow(0, 1, 3, 0, ui.RGBA(15, 18, 30, 0.032))
+	}
 	ctrl.host.TrackDisclosureAnchor(blockID, "tool-more:"+itemKey, card)
 	cardHovered := card.Hovered()
 
@@ -275,14 +279,15 @@ func (ctrl *Controller) renderToolMoreFooter(c *ui.Context, card ui.Element, o t
 	} else {
 		moreBtn.Background(ct.FooterBg)
 	}
+	kit.ApplyHoverColorTransition(c, moreBtn)
 	moreBtn.Children(func() {
 		chev := kit.AgentMoreChevDn
 		if full {
 			chev = kit.AgentMoreChevUp
 		}
-		chev.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, moreLabel).FontSize(11).FontWeight(500).TextColor(tones.Secondary).
-			FontFeatures("tnum").SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+		kit.ApplyIconSwapTransition(c, chev.StandardView(c, tones.Secondary)).Shrink(0)
+		kit.ApplyContentMorphTransition(c, ui.Text(c, moreLabel).FontSize(11).FontWeight(500).TextColor(tones.Secondary).
+			FontFeatures("tnum").SingleLine().Ellipsis("…").MinWidth(0).Shrink(1))
 	})
 	moreBtn.OnClick(func() {
 		next := !full
@@ -497,6 +502,7 @@ func renderToolCardCopyButton(c *ui.Context, p kit.Palette, tones kit.AgentTones
 	} else if kit.TouchHover(c, btn) {
 		btn.Background(p.Hover)
 	}
+	kit.ApplyHoverColorTransition(c, btn)
 	kit.ApplyTouchPressScale(c, btn, 0.90, kit.MotionContextDisabled(c))
 	ic := kit.CopyIcon
 	col := tones.Secondary

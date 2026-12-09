@@ -39,8 +39,24 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.mu.Unlock()
 		return "", errors.New("acp session already has an active turn")
 	}
+	if s.startingTurn {
+		s.mu.Unlock()
+		return "", errors.New("acp session already has an active turn")
+	}
+	s.startingTurn = true
+	s.stopIdleTimerLocked()
 	curModel, curEffort, curTier := s.model, s.effort, s.serviceTier
 	s.mu.Unlock()
+	started := false
+	defer func() {
+		if started {
+			return
+		}
+		s.mu.Lock()
+		s.startingTurn = false
+		s.mu.Unlock()
+		s.armIdleTimer()
+	}()
 
 	wantModel := strings.TrimSpace(req.Model)
 	wantEffort := strings.TrimSpace(req.Effort)
@@ -81,8 +97,9 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	client := s.client
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	turnDone := make(chan struct{})
-	s.stopIdleTimerLocked()
 	s.activeTurnID = turnID
+	s.startingTurn = false
+	started = true
 	s.activeTurnCancel = turnCancel
 	s.activeTurnDone = turnDone
 	s.stream.Reset()
@@ -462,6 +479,7 @@ func (s *Session) Close() error {
 	cancel := s.activeTurnCancel
 	s.mu.Unlock()
 
+	s.setServicePinned(false)
 	if cancel != nil {
 		cancel()
 	}
@@ -502,6 +520,7 @@ func (s *Session) handleDisconnected(gen uint64, discErr error) {
 	nativeID := s.nativeThreadID
 	cancel := s.activeTurnCancel
 	s.mu.Unlock()
+	s.setServicePinned(false)
 	if cancel != nil {
 		cancel()
 	}

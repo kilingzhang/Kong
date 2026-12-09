@@ -22,6 +22,7 @@ type cardVisFlags struct {
 
 type cardExtraVisFlags struct {
 	servers       bool
+	services      bool
 	automations   bool
 	lineage       bool
 	sideChats     bool
@@ -53,8 +54,10 @@ type cardLayoutState struct {
 	sess            agentproto.Session
 	sv              SessionViewInfo
 	servers         []LocalDevServerEntry
+	services        []agentproto.SessionService
 	orcState        *agentproto.OrchestratorState
 	goalState       *agentproto.GoalState
+	claudeCrons     []agentproto.ClaudeCronJob
 	schedSrvID      string
 	boundSchedTasks []agentproto.ScheduledTask
 	schedTZ         string
@@ -113,6 +116,14 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 		out.servers = ctrl.CachedLocalDevServers(blk.ID)
 	}
 	out.extraVis.servers = density == DensityFull && ctrl.host.IsItemVisible("servers") && len(out.servers) > 0
+	if density == DensityFull && out.dataFlags.hasSession {
+		out.services = ctrl.CachedSessionServices(out.sid, out.sess.ID)
+		if countSessionServiceLive(out.services) != out.sess.ActiveServiceCount {
+			ctrl.invalidateSessionServicesCache(out.sid, out.sess.ID)
+			out.services = ctrl.CachedSessionServices(out.sid, out.sess.ID)
+		}
+	}
+	out.extraVis.services = density == DensityFull && out.dataFlags.hasSession && (len(out.services) > 0 || out.sess.PinnedByService)
 
 	if density == DensityFull && out.dataFlags.hasSession {
 		if out.sv.Orchestrator != nil && out.sv.Orchestrator.Enabled {
@@ -122,6 +133,9 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 		}
 		if out.sess.Schedulers.Goal != nil && out.sess.Schedulers.Goal.Status == "active" {
 			out.goalState = out.sess.Schedulers.Goal
+		}
+		if out.sess.Schedulers.ClaudeCron != nil {
+			out.claudeCrons = append([]agentproto.ClaudeCronJob(nil), out.sess.Schedulers.ClaudeCron.Jobs...)
 		}
 		if ctrl.host.IsItemVisible("automations") {
 			out.schedSrvID, out.boundSchedTasks, out.schedTZ = ctrl.host.ScheduledTasksForSession(out.sess.ID)
@@ -133,7 +147,7 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 		out.sideChats = ctrl.host.SideChatsFor(out.sess.ID)
 		out.dataFlags.canCreateChat = ctrl.host.SideChatDisabledReason(tx, blk.ID) == ""
 	}
-	out.extraVis.automations = density == DensityFull && ctrl.host.IsItemVisible("automations") && (out.orcState != nil || out.goalState != nil || len(out.boundSchedTasks) > 0)
+	out.extraVis.automations = density == DensityFull && ctrl.host.IsItemVisible("automations") && (out.orcState != nil || out.goalState != nil || len(out.boundSchedTasks) > 0 || len(out.claudeCrons) > 0)
 	out.extraVis.lineage = density == DensityFull && ctrl.host.IsItemVisible("lineage") && (out.dataFlags.hasParentSess || len(out.childSubagents) > 0)
 	out.extraVis.sideChats = density == DensityFull && ctrl.host.IsItemVisible("sideChats") && out.dataFlags.hasSession && (len(out.sideChats) > 0 || out.dataFlags.canCreateChat)
 	out.extraVis.usageLimits = ctrl.host.IsItemVisible("usageLimits")
@@ -143,7 +157,7 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 	out.extraVis.contextWindow = ctrl.host.IsItemVisible("contextWindow")
 
 	// Reset cached core density heights when the visible static item set changes.
-	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t", out.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, out.extraVis.usageLimits, out.extraVis.contextWindow)
+	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t%t", out.sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, out.extraVis.usageLimits, out.extraVis.contextWindow, out.sess.HasRunningServices())
 	if st.Layout.CardCoreKey != coreKey {
 		st.Layout.CardCoreKey = coreKey
 		st.Layout.CardCoreFullH = 0
@@ -152,7 +166,7 @@ func (ctrl *Controller) prepareCardLayout(args cardArgs) cardLayoutState {
 
 	out.secFlags.sec1Visible = out.vis.runContext || out.vis.openIn || out.vis.scripts
 	out.secFlags.sec2Visible = out.vis.branch || out.vis.gitActions || out.vis.diff
-	out.secFlags.anyVisible = out.secFlags.sec1Visible || out.secFlags.sec2Visible || out.extraVis.servers || out.extraVis.automations || out.extraVis.lineage || out.extraVis.sideChats || out.extraVis.usageLimits || out.extraVis.contextWindow
+	out.secFlags.anyVisible = out.secFlags.sec1Visible || out.secFlags.sec2Visible || out.extraVis.servers || out.extraVis.services || out.extraVis.automations || out.extraVis.lineage || out.extraVis.sideChats || out.extraVis.usageLimits || out.extraVis.contextWindow
 	return out
 }
 
@@ -198,6 +212,24 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 		}
 		beginSection := func(key string) ui.Element {
 			return beginSectionWithSep(key, true)
+		}
+
+		if layout.sess.ActiveServiceCount > 0 || layout.sess.PinnedByService {
+			container := p.SuccessContainer
+			foreground := p.SuccessOnContainer
+			label := fmt.Sprintf("%s · %d", tx.TdItemServices(), layout.sess.ActiveServiceCount)
+			if layout.sess.ActiveServiceCount == 0 {
+				container = p.WarningContainer
+				foreground = p.WarningOnContainer
+				label = tx.TdServicePinnedTitle()
+			}
+			ui.Row(c.Key("td-service-badge-"+blk.ID)).FillWidth().Padding(8, 8, 4, 8).Children(func() {
+				chip := ui.Row(c).Height(20).Padding(0, 8).Radius(10).Gap(5).AlignItems(ui.Center).Shrink(0).Background(container)
+				chip.Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(foreground).Shrink(0)
+					ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(foreground).SingleLine()
+				})
+			})
 		}
 
 		if !layout.secFlags.anyVisible {
@@ -262,10 +294,14 @@ func (ctrl *Controller) renderCardBody(c *ui.Context, args cardArgs) {
 		if layout.extraVis.servers {
 			ctrl.renderServersSection(c, tc, layout.servers)
 		}
+		if layout.extraVis.services {
+			ctrl.renderServicesSection(c, tc, layout.services)
+		}
 		if layout.extraVis.automations {
 			ctrl.renderAutomationsSection(c, tc, automationsInput{
 				orcState: layout.orcState, goalState: layout.goalState,
-				schedSrvID: layout.schedSrvID, schedTZ: layout.schedTZ, boundSchedTasks: layout.boundSchedTasks,
+				claudeCrons: layout.claudeCrons,
+				schedSrvID:  layout.schedSrvID, schedTZ: layout.schedTZ, boundSchedTasks: layout.boundSchedTasks,
 			})
 		}
 		if layout.extraVis.lineage {

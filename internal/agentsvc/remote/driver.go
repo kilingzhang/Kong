@@ -216,6 +216,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		instID = "remote:" + serverID
 	}
 
+	approvalCtx, approvalCancel := context.WithCancel(context.Background())
 	s := &Session{
 		driver:             d,
 		client:             client,
@@ -235,6 +236,8 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		onStep:             cfg.OnStep,
 		onApproval:         cfg.OnApproval,
 		alive:              true,
+		approvalCtx:        approvalCtx,
+		approvalCancel:     approvalCancel,
 	}
 	s.unsubscribe = client.SubscribeSessionEvents(remoteSessionID, s.handleRemoteEvent)
 
@@ -360,6 +363,8 @@ type Session struct {
 	alive          bool
 	unsubscribe    func()
 	approvalWG     sync.WaitGroup
+	approvalCtx    context.Context
+	approvalCancel context.CancelFunc
 }
 
 func (s *Session) Driver() string             { return agentproto.DriverRemote }
@@ -585,8 +590,13 @@ func (s *Session) Close() error {
 	unsub := s.unsubscribe
 	s.unsubscribe = nil
 	remoteID := s.remoteSessionID
+	cancelApprovals := s.approvalCancel
+	s.approvalCancel = nil
 	s.mu.Unlock()
 
+	if cancelApprovals != nil {
+		cancelApprovals()
+	}
 	if unsub != nil {
 		unsub()
 	}
@@ -716,7 +726,11 @@ func (s *Session) handleRemoteEvent(ev agentproto.SessionEvent) {
 }
 
 func (s *Session) forwardRemoteApproval(pending agentproto.PendingRequest) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	parent := s.approvalCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
 
 	var rawArgs json.RawMessage
@@ -739,8 +753,12 @@ func (s *Session) forwardRemoteApproval(pending agentproto.PendingRequest) {
 	if err != nil {
 		dec = agentproto.RequestDecision{Action: "deny"}
 	}
+	if parent.Err() != nil {
+		return
+	}
 
-	rpcCtx := context.Background()
+	rpcCtx, rpcCancel := context.WithTimeout(parent, 10*time.Second)
+	defer rpcCancel()
 	_ = s.client.Call(rpcCtx, "agent.request.respond", map[string]any{
 		"session_id": s.remoteSessionID,
 		"request_id": pending.ID,

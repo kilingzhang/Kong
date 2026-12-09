@@ -633,15 +633,17 @@ func (g *Manager) RunningSessionCount() int {
 		if sid, _ := pathfmt.SplitServerEntityID(s.ID); sid != LocalServerID {
 			continue
 		}
-		if agentproto.SessionHasActiveWork(s) {
+		if agentproto.SessionHasActiveWork(s) || s.PinnedByService {
 			n++
 		}
 	}
 	return n
 }
 
-// localServerActiveTurns returns the number of active sessions on the local
-// device that a local Kong Server stop/restart would interrupt.
+// localServerActiveTurns returns the number of local sessions that a local
+// Kong Server stop/restart would interrupt: running turns, background work,
+// and sessions pinned by an unmanaged service in the provider process tree.
+// Detached session services survive the restart and do not block it.
 func (g *Manager) LocalServerActiveTurns() int {
 	return max(g.RunningSessionCount(), g.srv.Status.ActiveTurns)
 }

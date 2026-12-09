@@ -137,6 +137,10 @@ func (ctl *Controller) RenderWindowPillToasts(c *ui.Context, p kit.Palette) {
 			pos = 1
 		}
 		topPad := max(float32(16), vp.SafeTop+8)
+		if vp.IsCompact() {
+			// Clear the 44pt phone top bar so banners do not collide with the page title.
+			topPad = max(topPad, kit.PhoneTopSafeInset(vp, ctl.host.IsDesktopPlatform())+kit.PhoneTopBarRowHeight+4)
+		}
 		rightPad := max(float32(16), vp.SafeRight+8)
 		bottomPad := max(float32(16), vp.SafeBottom+8)
 		leftPad := max(float32(16), vp.SafeLeft+8)

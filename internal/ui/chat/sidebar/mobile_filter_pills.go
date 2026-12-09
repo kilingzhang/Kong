@@ -7,6 +7,8 @@ import (
 	"kong/locales"
 )
 
+type mobileScrollFilterMatchKey struct{}
+
 type mobileFilterPillSpec struct {
 	key   string
 	kind  kit.PhoneSessionFilter
@@ -35,12 +37,12 @@ func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p
 		{key: "mobile-filter-settled", kind: kit.PhoneFilterSettled, label: tx.MobileFilterSettled()},
 	}
 
-	// Pills share the row equally when every label fits at its natural
-	// width; otherwise they keep that width and the row scrolls sideways
-	// edge to edge, so a narrow phone never truncates a label.
-	const pillPadX, pillGap float32 = 12, 6
+	// Pills share a recessed iOS segmented track with a spring-gliding active
+	// capsule when every label fits; otherwise they keep their natural width
+	// and scroll sideways edge to edge so narrow phones never truncate a label.
+	const pillPadX, pillGap float32 = 10, 4
 	var natural [len(items)]float32
-	total := pillGap * float32(len(items)-1)
+	total := pillGap*float32(len(items)-1) + 6
 	for i, item := range items {
 		w, _ := c.MeasureText(0, ui.Span{Text: item.label, Size: 12.5, Weight: 600})
 		natural[i] = w + 2*pillPadX
@@ -49,44 +51,182 @@ func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p
 	winW, _ := c.Size()
 	vp := s.h.Viewport()
 	bleedL, bleedR := 14+vp.SafeLeft, 14+vp.SafeRight
-	fits := total <= winW-bleedL-bleedR
+	availRowW := winW - bleedL - bleedR
+	fits := total <= availRowW
 
-	renderPills := func() {
+	if fits {
+		s.renderMobileStatusFilterTrack(c, t, p, sideTones, items, natural, availRowW, pillPadX, disableMotion)
+		return
+	}
+	s.renderMobileStatusFilterScrollPills(c, t, p, sideTones, items, natural, winW, bleedL, bleedR, pillPadX, pillGap, disableMotion)
+}
+
+func (s *Controller) renderMobileStatusFilterTrack(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	sideTones kit.AgentSidebarTones,
+	items [5]mobileFilterPillSpec,
+	natural [5]float32,
+	availRowW, pillPadX float32,
+	disableMotion bool,
+) {
+	type filterTrackRects struct {
+		rects  [len(items)]ui.Rect
+		inited bool
+	}
+	st := ui.Local(c.Root(), "mobile-filter-track-rects", func() filterTrackRects { return filterTrackRects{} })
+	trackBg := p.Text.Alpha(0.06)
+	trackBorder := p.Text.Alpha(0.05)
+	indBg := ui.RGBA(255, 255, 255, 0.86)
+	indBorder := ui.RGBA(255, 255, 255, 0.92)
+	indShadow := ui.RGBA(0, 0, 0, 0.08)
+	if t.Dark {
+		trackBg = ui.RGBA(255, 255, 255, 0.065)
+		trackBorder = ui.RGBA(255, 255, 255, 0.07)
+		indBg = ui.RGBA(255, 255, 255, 0.16)
+		indBorder = ui.RGBA(255, 255, 255, 0.24)
+		indShadow = ui.RGBA(0, 0, 0, 0.28)
+	}
+	activeIdx := 0
+	for i, item := range items {
+		if s.search.PhoneStatusFilter == item.kind {
+			activeIdx = i
+			break
+		}
+	}
+	track := ui.Row(c.Key("mobile-status-filter-pills")).FillWidth().Shrink(0).
+		Height(38).Padding(3).Gap(2).Radius(19).AlignItems(ui.Center)
+	if !kit.ApplyMobileControlGlass(c, track, p, 19, false, false, s.h.IsDesktopPlatform(), s.h.Material() == 0) {
+		track.Background(trackBg).Border(0.5, trackBorder)
+	}
+	trackB := track.LayoutBounds()
+	trackW := trackB.W
+	if trackW <= 40 {
+		trackW = availRowW
+	}
+	targetX, targetW := float32(3), max(float32(0), (trackW-6-2*float32(len(items)-1))/float32(len(items)))
+	if r := st.rects[activeIdx]; r.W > 1 && trackB.W > 40 {
+		targetX = r.X - trackB.X
+		targetW = r.W
+	} else {
+		targetX = 3 + float32(activeIdx)*(targetW+2)
+	}
+	var indX, indW float32
+	if disableMotion || c.Instant() || !st.inited {
+		st.inited = true
+		indX = track.Jump("mobile-filter-ind-x", targetX)
+		indW = track.Jump("mobile-filter-ind-w", targetW)
+	} else {
+		anim := kit.MotionSelectionGlideAnim(kit.MotionMode(s.h.Motion()))
+		anim.Spring.Precision = 0.2
+		indX = track.AnimateTo("mobile-filter-ind-x", targetX, anim)
+		indW = track.AnimateTo("mobile-filter-ind-w", targetW, anim)
+	}
+	track.Children(func() {
+		if indW > 1 {
+			ui.Box(c.Key("mobile-filter-active-indicator")).
+				Absolute().Top(3).Bottom(3).Left(indX).Width(indW).
+				Radius(16).Background(indBg).Border(0.5, indBorder).
+				Shadow(0, 1, 5, 0, indShadow).
+				ZIndex(0).PassThrough().IgnoreInput(true).AccessHidden(true)
+		}
 		for i, item := range items {
 			spec := item
 			active := s.search.PhoneStatusFilter == spec.kind
-			btn := ui.ButtonBase(c.Key(spec.key)).MinWidth(natural[i]).Shrink(0).MinHeight(38).
-				Padding(0, pillPadX).Radius(19).Center().Role(ui.RoleTab).
-				AccessSelected(active).Label(spec.label)
-			if fits {
-				btn.Grow(1)
+			btn := ui.ButtonBase(c.Key(spec.key)).MinWidth(natural[i]).Grow(1).Shrink(0).
+				FillHeight().Padding(0, pillPadX).Radius(16).Center().ZIndex(1).
+				Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
+			if b := btn.LayoutBounds(); b.W > 1 {
+				st.rects[i] = b
 			}
-
 			fg := sideTones.Section
 			weight := 500
 			if active {
-				bg := p.AccentContainer
-				if bg.A == 0 {
-					bg = p.Accent.Alpha(0.16)
+				fg = p.Text
+				if !t.Dark {
+					fg = p.Accent
 				}
-				btn.Background(bg).Border(1, p.Accent.Alpha(0.45))
-				fg = p.Accent
 				weight = 600
-			} else {
-				bg := p.Text.Alpha(0.05)
-				if btn.Pressed() {
-					bg = p.Pressed
-					fg = p.Text
-				} else if kit.TouchHover(c, btn) {
-					bg = p.Hover
+			} else if btn.Pressed() || kit.TouchHover(c, btn) {
+				fg = p.Text
+			}
+			btn.Children(func() {
+				vis := ui.Box(c).Center()
+				kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.92, disableMotion)
+				vis.Children(func() {
+					ui.Text(c, spec.label).FontSize(12.5).FontWeight(weight).
+						TextColor(fg).SingleLine()
+				})
+			})
+			kit.BindTouchClick(c, btn, func() {
+				s.h.TouchHapticSelection(c)
+				if s.search.PhoneStatusFilter != spec.kind {
+					s.search.PhoneStatusFilter = spec.kind
+					s.shelves.SidebarListScroll.Y = 0
+				}
+			})
+		}
+	})
+}
+
+func (s *Controller) renderMobileStatusFilterScrollPills(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	sideTones kit.AgentSidebarTones,
+	items [5]mobileFilterPillSpec,
+	natural [5]float32,
+	winW, bleedL, bleedR, pillPadX, pillGap float32,
+	disableMotion bool,
+) {
+	renderScrollPills := func() {
+		for i, item := range items {
+			spec := item
+			active := s.search.PhoneStatusFilter == spec.kind
+			btn := ui.ButtonBase(c.Key(spec.key)).MinWidth(natural[i]).Shrink(0).MinHeight(36).
+				Radius(18).Center().Role(ui.RoleTab).
+				AccessSelected(active).Label(spec.label)
+			fg := sideTones.Section
+			weight := 500
+			cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+			pillBg := p.Text.Alpha(0.055)
+			pillBorder := ui.Transparent
+			if active {
+				pillBg = cardBg
+				pillBorder = cardBorder
+				fg = p.Accent
+				if t.Dark {
 					fg = p.Text
 				}
-				btn.Background(bg).Border(0.5, p.Border.Alpha(0.65))
+				weight = 600
+			} else if btn.Pressed() {
+				pillBg = p.Pressed
+				fg = p.Text
+			} else if kit.TouchHover(c, btn) {
+				pillBg = p.Hover
+				fg = p.Text
 			}
-			kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
 			btn.Children(func() {
-				ui.Text(c, spec.label).FontSize(12.5).FontWeight(weight).
-					TextColor(fg).SingleLine()
+				vis := ui.Box(c).Fill().Padding(0, pillPadX).Radius(18).Center()
+				if !active {
+					vis.Background(pillBg)
+					kit.ApplyHoverColorTransition(c, vis)
+				}
+				kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.93, disableMotion)
+				vis.Children(func() {
+					if active {
+						glide := ui.Box(c.Key("mobile-scroll-filter-glide-" + spec.key)).
+							Absolute().Fill().ZIndex(-1).Radius(18).Background(pillBg).IgnoreInput(true)
+						if pillBorder.A > 0 {
+							glide.Border(0.5, pillBorder)
+						}
+						kit.ApplyPhoneCardElevation(glide, t.Dark)
+						kit.ApplySharedSelectionMatch(c, glide, mobileScrollFilterMatchKey{})
+					}
+					ui.Text(c, spec.label).FontSize(12.5).FontWeight(weight).
+						TextColor(fg).SingleLine()
+				})
 			})
 			kit.BindTouchClick(c, btn, func() {
 				s.h.TouchHapticSelection(c)
@@ -97,17 +237,13 @@ func (s *Controller) renderMobileStatusFilterPills(c *ui.Context, t *ui.Theme, p
 			})
 		}
 	}
-	if fits {
-		ui.Row(c.Key("mobile-status-filter-pills")).FillWidth().Shrink(0).Gap(pillGap).AlignItems(ui.Center).Children(renderPills)
-		return
-	}
 	scrollSt := ui.Local(c.Root(), "mobile-status-filter-pills-st", func() ui.ScrollState { return ui.ScrollState{} })
 	// An explicit width: FillWidth with negative margins would only shift
 	// the strip left and still clip it at the body's right padding.
 	ui.Box(c.Key("mobile-status-filter-pills-wrap")).Width(winW).Shrink(0).Margin(0, 0, 0, -bleedL).Children(func() {
 		ui.ScrollHorizontal(c.Key("mobile-status-filter-pills-scroll")).FillWidth().
 			TrackScroll(scrollSt).ScrollbarAxes(false, false).Children(func() {
-			ui.Row(c.Key("mobile-status-filter-pills")).Gap(pillGap).Padding(0, bleedR, 0, bleedL).AlignItems(ui.Center).Children(renderPills)
+			ui.Row(c.Key("mobile-status-filter-pills")).Gap(pillGap).Padding(0, bleedR, 0, bleedL).AlignItems(ui.Center).Children(renderScrollPills)
 		})
 	})
 }
@@ -169,7 +305,7 @@ func (s *Controller) renderPhoneAllSessionLists(c *ui.Context, args sidebarSessi
 	activeSessionID := base.activeSessionID
 	const rowGap float32 = 6
 	hdrH := s.sidebarShelfHeaderHeight()
-	curY := float32(0)
+	curY := base.sectionY
 	rendered := false
 
 	if len(args.pinned) > 0 {
@@ -238,7 +374,7 @@ func (s *Controller) renderPhoneAllSessionLists(c *ui.Context, args sidebarSessi
 
 func (s *Controller) renderPhoneFilteredSessionLists(c *ui.Context, args sidebarSessionListsArgs) {
 	base := args.baseSec
-	curY := float32(0)
+	curY := base.sectionY
 	sections := 0
 	render := func(families []SessionFamily, spec phoneFilteredShelfSpec) {
 		if len(families) == 0 {

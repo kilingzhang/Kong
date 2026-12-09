@@ -434,23 +434,6 @@ func (sw *SwarmBinding) Clone() *SwarmBinding {
 	return &cp
 }
 
-// SessionSchedulers holds all three orthogonal built-in scheduler states.
-// When all three pointers are nil (default), the session runs in standard single-model mode.
-type SessionSchedulers struct {
-	Goal         *GoalState         `json:"goal,omitempty"`
-	Orchestrator *OrchestratorState `json:"orchestrator,omitempty"`
-	Swarm        *SwarmBinding      `json:"swarm,omitempty"`
-}
-
-// Clone returns a deep copy of SessionSchedulers.
-func (sc SessionSchedulers) Clone() SessionSchedulers {
-	return SessionSchedulers{
-		Goal:         sc.Goal.Clone(),
-		Orchestrator: sc.Orchestrator.Clone(),
-		Swarm:        sc.Swarm.Clone(),
-	}
-}
-
 // ProviderThreadBinding binds a Kong Session to one native vendor thread.
 type ProviderThreadBinding struct {
 	Ref                    string `json:"ref"`
@@ -564,37 +547,39 @@ func (e *SessionErrorState) ClearErrorState() {
 
 // Session represents a Schema v2 multi-engine conversational Agent session tied to a Project.
 type Session struct {
-	ID                    string                  `json:"id"`
-	ProjectID             string                  `json:"project_id"`
-	Title                 string                  `json:"title,omitempty"`
-	TitleAuto             bool                    `json:"title_auto,omitempty"`
-	Branch                string                  `json:"branch,omitempty"`
-	TitlePending          bool                    `json:"title_pending,omitempty"`
-	Lineage               SessionLineage          `json:"lineage"`
-	SideChat              *SideChatState          `json:"side_chat,omitempty"`
-	ProviderSubagent      *ProviderSubagentMeta   `json:"provider_subagent,omitempty"`
-	UserSelection         ExecutionProfile        `json:"user_selection"`
-	RuntimeMode           string                  `json:"runtime_mode"` // NormalizeRuntimeMode("") == "full-access"; child sessions inherit it
-	WorktreeLeaseID       string                  `json:"worktree_lease_id,omitempty"`
-	WorktreePath          string                  `json:"worktree_path,omitempty"`
-	TaskFolderRoot        string                  `json:"task_folder_root,omitempty"`
-	ScheduledTaskID       string                  `json:"scheduled_task_id,omitempty"`
-	ProviderThreads       []ProviderThreadBinding `json:"provider_threads"`
-	ActiveThreadRef       string                  `json:"active_thread_ref"`
+	ID                    string                   `json:"id"`
+	ProjectID             string                   `json:"project_id"`
+	Title                 string                   `json:"title,omitempty"`
+	TitleAuto             bool                     `json:"title_auto,omitempty"`
+	Branch                string                   `json:"branch,omitempty"`
+	TitlePending          bool                     `json:"title_pending,omitempty"`
+	Lineage               SessionLineage           `json:"lineage"`
+	SideChat              *SideChatState           `json:"side_chat,omitempty"`
+	ProviderSubagent      *ProviderSubagentMeta    `json:"provider_subagent,omitempty"`
+	UserSelection         ExecutionProfile         `json:"user_selection"`
+	RuntimeMode           string                   `json:"runtime_mode"` // NormalizeRuntimeMode("") == "full-access"; child sessions inherit it
+	WorktreeLeaseID       string                   `json:"worktree_lease_id,omitempty"`
+	WorktreePath          string                   `json:"worktree_path,omitempty"`
+	TaskFolderRoot        string                   `json:"task_folder_root,omitempty"`
+	ScheduledTaskID       string                   `json:"scheduled_task_id,omitempty"`
+	ProviderThreads       []ProviderThreadBinding  `json:"provider_threads"`
+	ActiveThreadRef       string                   `json:"active_thread_ref"`
 	PendingHandoff        *PendingHandoffState     `json:"pending_handoff,omitempty"`
 	OpeningThreadReadTool *bool                    `json:"-"`
 	Schedulers            SessionSchedulers        `json:"schedulers,omitempty"`
 	ResourceProtection    *ResourceProtection      `json:"resource_protection,omitempty"`
 	UsageLimitRecovery    *UsageLimitRecoveryState `json:"usage_limit_recovery,omitempty"`
 	RestartRecovery       *RestartRecoveryState    `json:"restart_recovery,omitempty"`
-	Status                string                  `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
-	InterruptedByRestart  bool                    `json:"interrupted_by_restart,omitempty"`
-	TurnStartPending      bool                    `json:"turn_start_pending,omitempty"` // running, but the provider has not accepted the turn yet
-	AwaitingInput         bool                    `json:"awaiting_input,omitempty"`
+	Status                string                   `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
+	InterruptedByRestart  bool                     `json:"interrupted_by_restart,omitempty"`
+	TurnStartPending      bool                     `json:"turn_start_pending,omitempty"` // running, but the provider has not accepted the turn yet
+	AwaitingInput         bool                     `json:"awaiting_input,omitempty"`
 	SessionUnreadState
-	MessageCount         int `json:"message_count,omitempty"`
-	PendingCount         int `json:"pendingCount,omitempty"`
-	PendingApprovalCount int `json:"pendingApprovalCount,omitempty"`
+	MessageCount         int  `json:"message_count,omitempty"`
+	PendingCount         int  `json:"pendingCount,omitempty"`
+	PendingApprovalCount int  `json:"pendingApprovalCount,omitempty"`
+	ActiveServiceCount   int  `json:"active_service_count,omitempty"`
+	PinnedByService      bool `json:"pinned_by_service,omitempty"`
 	SessionBackgroundState
 	SessionPinState
 	Triage        *SessionTriageState    `json:"triage,omitempty"`
@@ -612,6 +597,12 @@ type Session struct {
 // finite background tasks, or a pending post-task wakeup handoff.
 func (s Session) HasActiveWork() bool {
 	return s.Status == "running" || s.BackgroundTaskCount > 0 || s.BackgroundWakeupPending
+}
+
+// HasRunningServices reports whether the session owns detached services or is
+// pinned by an unmanaged listener in its provider process tree.
+func (s Session) HasRunningServices() bool {
+	return s.ActiveServiceCount > 0 || s.PinnedByService
 }
 
 const (
@@ -971,7 +962,7 @@ func (s Session) IsProviderNativeSubagent() bool {
 	return s.ProviderSubagent.Origin == "" || s.ProviderSubagent.Origin == SubagentOriginProviderNative
 }
 
-// HasActiveSchedulers reports whether any of Goal, Orchestrator, or Swarm is active on s.
+// HasActiveSchedulers reports whether a built-in scheduler or Claude cron is active on s.
 func (s Session) HasActiveSchedulers() bool {
 	if s.Schedulers.Goal != nil && NormalizeThreadGoalStatus(s.Schedulers.Goal.Status) == "active" {
 		return true
@@ -980,6 +971,9 @@ func (s Session) HasActiveSchedulers() bool {
 		return true
 	}
 	if s.Schedulers.Swarm != nil && s.Schedulers.Swarm.SwarmID != "" {
+		return true
+	}
+	if s.Schedulers.ClaudeCron != nil && len(s.Schedulers.ClaudeCron.Jobs) > 0 {
 		return true
 	}
 	return false

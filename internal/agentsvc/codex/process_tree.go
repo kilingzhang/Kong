@@ -69,6 +69,11 @@ func ReapNewDescendants(
 
 // ReapCodexDaemonTree terminates descendants of rootPID and any detached child
 // processes carrying envMarker when app-server exits or shuts down (#47123).
+//
+// Codex sessions share one long-lived app-server, so this teardown intentionally
+// has a larger blast radius than per-turn subprocess reaping in engine-local
+// drivers. Call it only when the shared app-server is exiting or being reset,
+// never to end an individual turn.
 func ReapCodexDaemonTree(
 	ctx context.Context,
 	rootPID int,

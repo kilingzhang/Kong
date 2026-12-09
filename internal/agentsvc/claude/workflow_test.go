@@ -150,6 +150,16 @@ func TestClaudeWorkflowRunHandlesAndSettleHelpers(t *testing.T) {
 	if !protocol.IsSubagentAsyncLaunchAck(nil, json.RawMessage(`"Async agent launched successfully. agentId: a1"`)) {
 		t.Fatal("expected async launch text detection")
 	}
+	resumeAck := json.RawMessage(`{"success":true,"message":"Resuming agent a44c0ed","resumedAgentId":"a44c0ed810da9e4f3"}`)
+	if !protocol.IsSubagentAsyncLaunchAck(resumeAck, nil) {
+		t.Fatal("expected SendMessage resume ACK detection")
+	}
+	if !protocol.IsSubagentAsyncLaunchAck(nil, json.RawMessage(`"{\"success\":true,\"message\":\"Resuming agent a44c0ed\"}"`)) {
+		t.Fatal("expected text-encoded SendMessage resume ACK detection")
+	}
+	if protocol.ToolResultSettlesSubagent(false, resumeAck, nil) {
+		t.Fatal("SendMessage resume ACK must not settle subagent")
+	}
 	if protocol.ToolResultSettlesSubagent(false, rawWF, nil) {
 		t.Fatal("local_workflow handle ACK must not settle subagent")
 	}

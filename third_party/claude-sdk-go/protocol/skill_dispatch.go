@@ -86,8 +86,16 @@ func InjectUnmentionedChipSkills(baseText string, mentionsFrom int, chipNames []
 		return baseText[:mentionsFrom] + prefixTokens
 	}
 	trimmedLead := strings.TrimLeft(userSuffix, " \t\r\n")
+	if isLoopPrompt(trimmedLead) {
+		return insertLoopSkillMentions(baseText[:mentionsFrom], userSuffix, prefixTokens)
+	}
 	if strings.HasPrefix(strings.ToLower(trimmedLead), "/goal ") || strings.EqualFold(trimmedLead, "/goal") {
 		return strings.TrimRight(baseText, " \t\r\n") + " " + prefixTokens
+	}
+	if strings.HasPrefix(trimmedLead, "/") {
+		// Claude Code expands only the leading slash command. Hoisting a chip
+		// skill in front of an explicit command silently replaces that command.
+		return baseText
 	}
 	return baseText[:mentionsFrom] + prefixTokens + " " + strings.TrimLeft(userSuffix, " ")
 }
@@ -153,11 +161,78 @@ func PlanSkillDispatchFrom(prompt string, mentionsFrom int, skills map[string]Sk
 		return nil
 	}
 	trimmedLead := strings.TrimLeft(prompt[mentionsFrom:], " \t\r\n")
+	if isLoopPrompt(trimmedLead) {
+		return formatLoopSkillDispatch(prompt, hits)
+	}
 	isGoalPrompt := strings.HasPrefix(strings.ToLower(trimmedLead), "/goal ") || strings.EqualFold(trimmedLead, "/goal")
 	if isGoalPrompt {
 		return formatGoalSkillDispatch(prompt, hits)
 	}
+	if strings.HasPrefix(trimmedLead, "/") {
+		// Preserve explicitly typed slash commands. This includes command
+		// arguments that happen to be $skill mentions.
+		return nil
+	}
 	return formatStandardSkillDispatch(prompt, hits)
+}
+
+func leadingSlashCommand(text string) string {
+	trimmed := strings.TrimLeft(text, " \t\r\n")
+	if !strings.HasPrefix(trimmed, "/") {
+		return ""
+	}
+	end := 1
+	for end < len(trimmed) {
+		switch trimmed[end] {
+		case ' ', '\t', '\r', '\n':
+			return trimmed[:end]
+		}
+		end++
+	}
+	return trimmed
+}
+
+func isLoopPrompt(text string) bool {
+	switch strings.ToLower(leadingSlashCommand(text)) {
+	case "/loop", "/proactive":
+		return true
+	default:
+		return false
+	}
+}
+
+func isLoopIntervalToken(token string) bool {
+	return loopIntervalRE.MatchString(token)
+}
+
+func insertLoopSkillMentions(prefix, suffix, skillTokens string) string {
+	lead := strings.TrimLeft(suffix, " \t\r\n")
+	base := prefix + suffix[:len(suffix)-len(lead)]
+	commandEnd := 0
+	for commandEnd < len(lead) && !isSkillDispatchSpace(lead[commandEnd]) {
+		commandEnd++
+	}
+	tokenStart := commandEnd
+	for tokenStart < len(lead) && isSkillDispatchSpace(lead[tokenStart]) {
+		tokenStart++
+	}
+	tokenEnd := tokenStart
+	for tokenEnd < len(lead) && !isSkillDispatchSpace(lead[tokenEnd]) {
+		tokenEnd++
+	}
+	if tokenEnd > tokenStart && isLoopIntervalToken(lead[tokenStart:tokenEnd]) {
+		return base + lead[:tokenEnd] + " " + skillTokens + lead[tokenEnd:]
+	}
+	return base + lead[:commandEnd] + " " + skillTokens + lead[commandEnd:]
+}
+
+func isSkillDispatchSpace(b byte) bool {
+	switch b {
+	case ' ', '\t', '\r', '\n':
+		return true
+	default:
+		return false
+	}
 }
 
 func scanSkillMentionHits(prompt string, mentionsFrom int, skills map[string]SkillTarget) []skillMatchHit {
@@ -233,6 +308,32 @@ func formatGoalSkillDispatch(prompt string, hits []skillMatchHit) *SkillDispatch
 	}
 }
 
+// formatLoopSkillDispatch keeps /loop as the leading slash command and rewrites
+// chip mentions in place. Promoting a chip to the leading command would make
+// Claude run the skill once and pass "/loop ..." to it as arguments.
+func formatLoopSkillDispatch(prompt string, hits []skillMatchHit) *SkillDispatch {
+	annotated := make(map[string]bool)
+	var out strings.Builder
+	cursor := 0
+	for _, h := range hits {
+		cmdName := EffectiveSkillCommandName(h.name, h.skill)
+		out.WriteString(prompt[cursor:h.start])
+		out.WriteByte('/')
+		out.WriteString(cmdName)
+		if h.skill.UserInvocationOnly && !annotated[cmdName] && strings.TrimSpace(h.skill.Path) != "" {
+			out.WriteString(" [The user invoked this skill. Follow the instructions at: ")
+			out.WriteString(h.skill.Path)
+			out.WriteByte(']')
+			annotated[cmdName] = true
+		}
+		cursor = h.end
+	}
+	out.WriteString(prompt[cursor:])
+	return &SkillDispatch{
+		LeadingText: strings.TrimRight(out.String(), " \t\r\n"),
+	}
+}
+
 func formatStandardSkillDispatch(prompt string, hits []skillMatchHit) *SkillDispatch {
 	last := hits[len(hits)-1]
 	lastCmd := EffectiveSkillCommandName(last.name, last.skill)
@@ -274,6 +375,7 @@ func isSkillNameContByte(b byte) bool {
 }
 
 var scientificNumRE = regexp.MustCompile(`^[0-9][0-9_]*[eE][+-]?[0-9]+$`)
+var loopIntervalRE = regexp.MustCompile(`^[0-9]+[smhdSMHD]$`)
 
 func isNumericToken(s string) bool {
 	if s == "" {

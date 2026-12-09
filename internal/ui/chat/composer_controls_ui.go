@@ -64,17 +64,21 @@ type composerRenderCtx struct {
 
 func (a *Controller) applyComposerSendFeedback(c *ui.Context, fc *composerRenderCtx, card ui.Element) {
 	t, p, pv := fc.T, fc.P, fc.Pv
-	if !fc.DisableMotion && !pv.LastSendAt.IsZero() {
+	if fc.DisableMotion || !a.Host.IsOverdriveMotion(c) {
+		if fc.DisableMotion && !pv.LastSendAt.IsZero() {
+			pv.LastSendAt = time.Time{}
+		}
+		return
+	}
+	if !pv.LastSendAt.IsZero() {
 		raw := c.Now().Sub(pv.LastSendAt).Seconds() / 0.22
 		if raw >= 0 && raw < 1 {
 			primary, secondary, tertiary := kit.PixelAccents(t.Dark, p)
 			u := float32(1 - math.Pow(1-raw, 3))
 			fade := float32(1 - raw)
 			energy := a.Host.HD2DEnergyScale(c)
-			if a.Host.IsOverdriveMotion(c) {
-				if dx, dy, active := kit.HD2DMicroShakeOffset(c.Now(), pv.LastSendAt, 1.15, fc.DisableMotion); active {
-					card.Translate(dx, dy)
-				}
+			if dx, dy, active := kit.HD2DMicroShakeOffset(c.Now(), pv.LastSendAt, 1.15, fc.DisableMotion); active {
+				card.Translate(dx, dy)
 			}
 			c.AnimationFrame()
 			card.DrawOver(func(pt *ui.Painter, r ui.Rect) {
@@ -101,8 +105,6 @@ func (a *Controller) applyComposerSendFeedback(c *ui.Context, fc *composerRender
 		} else {
 			pv.LastSendAt = time.Time{}
 		}
-	} else if fc.DisableMotion && !pv.LastSendAt.IsZero() {
-		pv.LastSendAt = time.Time{}
 	}
 }
 
@@ -117,12 +119,11 @@ func (a *Controller) renderComposerAttachButton(c *ui.Context, fc *composerRende
 		Label(tx.AgentAttachFiles()).Tooltip(tx.AgentAttachFiles())
 	if attachBtn.Pressed() {
 		attachBtn.Background(p.Pressed)
-		if !fc.DisableMotion && !kit.UsesTouchControls(c) {
-			attachBtn.Scale(0.96, 0.96)
-		}
 	} else if attachBtn.Hovered() {
 		attachBtn.Background(surf.RowHover)
 	}
+	kit.ApplyHoverColorTransition(c, attachBtn)
+	kit.ApplyTouchPressScale(c, attachBtn, 0.94, fc.DisableMotion)
 	attachCol := tones.Secondary
 	if len(pv.Media) > 0 || len(pv.Attachments) > 0 {
 		attachCol = p.Accent
@@ -268,6 +269,7 @@ func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRe
 	} else if kit.TouchHover(c, acceptBtn) {
 		acceptBtn.Background(surf.RowHover)
 	}
+	kit.ApplyHoverColorTransition(c, acceptBtn)
 	kit.ApplyTouchPressScale(c, acceptBtn, 0.96, fc.DisableMotion)
 	acceptBtn.Children(func() {
 		pillLabel := tx.AgentPromptSuggestionTabPill()
@@ -295,6 +297,7 @@ func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRe
 		} else if kit.TouchHover(c, dismissBtn) {
 			dismissBtn.Background(surf.RowHover)
 		}
+		kit.ApplyHoverColorTransition(c, dismissBtn)
 		kit.ApplyTouchPressScale(c, dismissBtn, 0.92, fc.DisableMotion)
 		dismissBtn.Children(func() { kit.CloseIcon.StandardView(c, tones.Secondary) })
 		kit.BindTouchClick(c, dismissBtn, func() {
@@ -589,12 +592,14 @@ func (a *Controller) applyComposerPointerAndFocusGlow(c *ui.Context, fc *compose
 		}
 		cardRadius := fc.cardRadius
 		card.Draw(func(pt *ui.Painter, r ui.Rect) {
-			glowAlpha := kit.MapBoolFloat(t.Dark, 0.14, 0.08) * glowStrength
+			glowAlpha := kit.MapBoolFloat(t.Dark, 0.08, 0.045) * glowStrength
 			pt.Clip(r, cardRadius, func() {
-				kit.DrawHD2DGlow(pt, r.X+22, r.Y+16, 46, primary, glowAlpha)
-				kit.DrawHD2DGlow(pt, r.X+r.W-24, r.Y+r.H-16, 46, tertiary, glowAlpha)
-				inset := ui.Rect{X: r.X + 4, Y: r.Y + 4, W: max(0, r.W-8), H: max(0, r.H-8)}
-				kit.DrawPixelCornerBrackets(pt, inset, 6, 1, tertiary.Alpha(0.28*glowStrength))
+				kit.DrawHD2DGlow(pt, r.X+22, r.Y+16, 42, primary, glowAlpha)
+				kit.DrawHD2DGlow(pt, r.X+r.W-24, r.Y+r.H-16, 42, tertiary, glowAlpha)
+				if fc.vpFlags.dragOver || fc.ultraActive {
+					inset := ui.Rect{X: r.X + 4, Y: r.Y + 4, W: max(0, r.W-8), H: max(0, r.H-8)}
+					kit.DrawPixelCornerBrackets(pt, inset, 6, 1, tertiary.Alpha(0.24*glowStrength))
+				}
 			})
 		})
 	}

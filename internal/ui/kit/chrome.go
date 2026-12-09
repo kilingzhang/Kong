@@ -57,6 +57,7 @@ func LeafAction(c *ui.Context, p Palette, tone ui.Color, key string, icon IconRe
 	} else if TouchHover(c, b) {
 		b.Background(p.Hover)
 	}
+	ApplyHoverColorTransition(c, b)
 	ApplyTouchPressScale(c, b, 0.92, c.Preferences().ReduceMotion)
 	b.Children(func() { icon.ActionView(c, tone) })
 	BindTouchClick(c, b, func() {
@@ -97,6 +98,8 @@ func RenderPreviewShellButton(c *ui.Context, p Palette, key string, icon IconRef
 	} else if btn.Hovered() {
 		btn.Background(p.Hover)
 	}
+	ApplyHoverColorTransition(c, btn)
+	ApplyTouchPressScale(c, btn, 0.96, c.Preferences().ReduceMotion)
 	btn.Children(func() {
 		icon.StandardView(c, p.Text)
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()

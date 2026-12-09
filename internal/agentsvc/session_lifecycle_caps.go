@@ -604,6 +604,9 @@ func (s *Service) ClearSessionContext(ctx context.Context, sessionID string) (ag
 	if s.hasActiveOrStartingTurn(sid) || s.hasBackgroundWorkForSession(sid, time.Now()) {
 		return sess, errors.New("cannot clear context while the session has an active turn or running background work")
 	}
+	if providerSessionOwnsService(s.activeProviderSession(sid)) {
+		return sess, errors.New("cannot clear context while the session is running a service")
+	}
 	s.closeLiveProviderSession(sid)
 	updated, snap, err := s.store.UpdateSession(sid, func(st *agentproto.Session) {
 		st.ActiveThreadRef = ""

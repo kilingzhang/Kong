@@ -19,6 +19,12 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 	s.shelves.HoveredProjectID = ""
 
 	phoneRoot := s.h.UsesPhoneSessionRoot()
+	searching := strings.TrimSpace(*s.searchQuery) != ""
+	hasProjects := s.h.HasRemoteHosts() || len(s.h.IndexProjects()) > 0
+	// On phone outside active search, keep Search + Filter glass capsules inside
+	// the scroll list so Pull-to-Refresh rubber-bands the whole surface cleanly
+	// under the top bar and card shadows never clip at side gutters.
+	scrollPhoneChrome := phoneRoot && !searching && hasProjects
 	bodyPadLeft, bodyPadRight, bodyPadBottom := float32(8), float32(8), float32(6)
 	bodyGap := float32(2)
 	listGap := float32(1)
@@ -27,14 +33,20 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 		bodyPadLeft = 14 + vp.SafeLeft
 		bodyPadRight = 14 + vp.SafeRight
 		bodyPadBottom = 0
-		bodyGap = 6
-		listGap = 4
+		bodyGap = 8
+		listGap = 6
 	}
-	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Padding(topPadding, bodyPadRight, bodyPadBottom, bodyPadLeft).Gap(bodyGap).Children(func() {
-		s.renderAgentSidebarHeader(c, t, p, m, tx)
-		s.renderMobileStatusFilterPills(c, t, p, tx)
+	outerPadL, outerPadR := bodyPadLeft, bodyPadRight
+	if scrollPhoneChrome {
+		outerPadL, outerPadR = 0, 0
+	}
+	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Padding(topPadding, outerPadR, bodyPadBottom, outerPadL).Gap(bodyGap).Children(func() {
+		if !scrollPhoneChrome {
+			s.renderAgentSidebarHeader(c, t, p, m, tx)
+			s.renderMobileStatusFilterPills(c, t, p, tx)
+		}
 
-		if !s.h.HasRemoteHosts() && len(s.h.IndexProjects()) == 0 {
+		if !hasProjects {
 			ui.Column(c.Key("sidebar-no-projects")).Grow(1).Padding(6, 10).Children(func() {
 				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
 			})
@@ -45,7 +57,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			return
 		}
 
-		if strings.TrimSpace(*s.searchQuery) != "" {
+		if searching {
 			s.renderAgentSidebarSearchResults(c, t, p, m, tx, activeSessionID)
 			if !s.h.PhoneBottomDockActive() {
 				s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
@@ -119,26 +131,67 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 				listPadBottom = kit.PhoneDockScrollPadBottom(s.h.Viewport(), hwBottom, kbOpen)
 			}
 			list.Children(func() {
-				ui.Column(c.Key("sidebar-session-lists")).MinHeight(viewportH).MinWidth(0).Padding(0, 0, listPadBottom, 0).Gap(listGap).Shrink(0).Children(func() {
-					baseSec := sidebarSectionArgs{
-						t: t, p: p, sideTones: sideTones, m: m, tx: tx,
-						activeSessionID: activeSessionID, previews: &previews,
-						scrollY: scrollY, viewH: viewportH, drag: &dragFrame,
+				innerPadT, innerPadR, innerPadL := float32(0), float32(0), float32(0)
+				if scrollPhoneChrome {
+					innerPadT, innerPadR, innerPadL = 4, bodyPadRight, bodyPadLeft
+				}
+				ui.Column(c.Key("sidebar-scroll-inner")).MinHeight(viewportH).MinWidth(0).
+					Padding(innerPadT, innerPadR, listPadBottom, innerPadL).Gap(bodyGap).Shrink(0).Children(func() {
+					if scrollPhoneChrome {
+						s.renderAgentSidebarHeader(c, t, p, m, tx)
+						s.renderMobileStatusFilterPills(c, t, p, tx)
 					}
-					s.renderAgentSidebarSessionLists(c, sidebarSessionListsArgs{
-						baseSec:   baseSec,
-						pinned:    pinned,
-						recents:   recents,
-						working:   working,
-						scheduled: scheduled,
-						older:     older,
-						settled:   settled,
-						listGap:   listGap,
+					listCol := ui.Column(c.Key("sidebar-session-lists")).MinWidth(0).Gap(listGap).Shrink(0)
+					if phoneRoot && !kit.MotionDisabled(s.h.Motion(), c) && !c.Instant() {
+						prevFilter := ui.Local(c.Root(), "phone-status-filter-prev", func() kit.PhoneSessionFilter {
+							return s.search.PhoneStatusFilter
+						})
+						if *prevFilter != s.search.PhoneStatusFilter {
+							*prevFilter = s.search.PhoneStatusFilter
+							listCol.Jump("phone-filter-fade", 0)
+						}
+						fp := listCol.AnimateTo("phone-filter-fade", 1, kit.MotionMicroAnim(kit.MotionContextMode(c)))
+						if fp < 0.995 {
+							listCol.Opacity(0.18+0.82*fp).Translate(0, (1-fp)*6)
+						}
+					}
+					listCol.Children(func() {
+						sectionStartY := float32(0)
+						if scrollPhoneChrome {
+							// 44pt search + 8pt gap + 38pt filter track + 8pt gap + 4pt top pad
+							sectionStartY = 102
+						}
+						baseSec := sidebarSectionArgs{
+							t: t, p: p, sideTones: sideTones, m: m, tx: tx,
+							activeSessionID: activeSessionID, previews: &previews,
+							scrollY: scrollY, viewH: viewportH, sectionY: sectionStartY, drag: &dragFrame,
+						}
+						s.renderAgentSidebarSessionLists(c, sidebarSessionListsArgs{
+							baseSec:   baseSec,
+							pinned:    pinned,
+							recents:   recents,
+							working:   working,
+							scheduled: scheduled,
+							older:     older,
+							settled:   settled,
+							listGap:   listGap,
+						})
 					})
 				})
 			})
-			if phoneRoot && scrollY > 1 {
-				kit.RenderMobileTopScrollEdge(c, "sidebar-top-edge", p.Canvas, 16, s.h.IsDesktopPlatform(), s.h.Material() == 0)
+			if phoneRoot {
+				pageBg := kit.PhonePageCanvas(t.Dark, p)
+				if scrollY > 0.5 {
+					edgeAlpha := min(float32(1), scrollY/18)
+					kit.RenderMobileTopScrollEdgeOpacity(c, "sidebar-top-edge", pageBg, 28, edgeAlpha, s.h.IsDesktopPlatform(), s.h.Material() == 0)
+				}
+				if s.h.PhoneBottomDockActive() {
+					hwBottom, kbOpen := kit.PhoneBottomInsets(c, s.h.Viewport())
+					if !kbOpen {
+						dockFadeH := kit.PhoneDockBottomOffset(s.h.Viewport(), hwBottom) + kit.PhoneDockHeightFor(s.h.Viewport())*0.65
+						kit.RenderMobileBottomScrollEdge(c, "sidebar-bottom-edge", pageBg, dockFadeH, s.h.IsDesktopPlatform(), s.h.Material() == 0)
+					}
+				}
 			}
 			previews.flushTimer(c)
 			if !dragFrame.isDraggingAny && dragFrame.activeSessionID == "" {

@@ -105,29 +105,40 @@ func MotionControlAnim(mode MotionMode) ui.Animation {
 	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.20, Precision: 0.001}}
 	default:
-		return ui.Animation{Duration: 175 * time.Millisecond, Ease: MotionEaseOut}
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.02, Precision: 0.001}}
+	}
+}
+
+func MotionSelectionGlideAnim(mode MotionMode) ui.Animation {
+	switch mode {
+	case MotionNatural:
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 250 * time.Millisecond, Bounce: 0.08, Precision: 0.001}}
+	case MotionOverdrive:
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 190 * time.Millisecond, Bounce: 0.16, Precision: 0.001}}
+	default:
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 205 * time.Millisecond, Bounce: 0.03, Precision: 0.001}}
 	}
 }
 
 func MotionPopoverAnim(mode MotionMode) ui.Animation {
 	switch mode {
 	case MotionNatural:
-		return ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.05, Precision: 0.001}}
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 215 * time.Millisecond, Bounce: 0.05, Precision: 0.001}}
 	case MotionOverdrive:
 		return ui.Animation{Spring: ui.SpringOptions{Duration: 175 * time.Millisecond, Bounce: 0.14, Precision: 0.001}}
 	default:
-		return ui.Animation{Duration: 160 * time.Millisecond, Ease: MotionEaseOut}
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 185 * time.Millisecond, Bounce: 0.02, Precision: 0.001}}
 	}
 }
 
 func MotionDisclosureAnimForMode(mode MotionMode) ui.Animation {
 	switch mode {
 	case MotionNatural:
-		return ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.08, Precision: 0.001}}
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.06, Precision: 0.001}}
 	case MotionOverdrive:
-		return ui.Animation{Spring: ui.SpringOptions{Duration: 175 * time.Millisecond, Bounce: 0.16, Precision: 0.001}}
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0.15, Precision: 0.001}}
 	default:
-		return ui.Animation{Duration: 170 * time.Millisecond, Ease: MotionEaseOut}
+		return ui.Animation{Spring: ui.SpringOptions{Duration: 190 * time.Millisecond, Bounce: 0.02, Precision: 0.001}}
 	}
 }
 
@@ -419,10 +430,112 @@ func ApplyCollapseTransition(c *ui.Context, el ui.Element) ui.Element {
 	anim := MotionDisclosureAnimForMode(MotionContextMode(c))
 	return el.Transition(ui.ElementTransition{
 		Animation:    &anim,
-		ExitDuration: 125 * time.Millisecond,
+		ExitDuration: 135 * time.Millisecond,
 		ExitEase:     MotionEaseOut,
-		Enter:        &ui.Motion{Collapse: true, Opacity: 0},
-		Exit:         &ui.Motion{Collapse: true, Opacity: 0},
+		Enter:        &ui.Motion{Collapse: true, Opacity: 0, Blur: 1.5},
+		Exit:         &ui.Motion{Collapse: true, Opacity: 0, Blur: 1.5},
+	})
+}
+
+// ApplyHoverColorTransition smoothly interpolates background, border, and
+// shadow changes on interactive surfaces (buttons, rows, chips, inputs) so
+// pointer hover and focus states never snap abruptly, while keeping zero cost
+// at rest and honoring MotionOff / ReduceMotion.
+func ApplyHoverColorTransition(c *ui.Context, el ui.Element) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
+		return el
+	}
+	dur := 120 * time.Millisecond
+	if MotionContextMode(c) == MotionNatural {
+		dur = 145 * time.Millisecond
+	}
+	return el.Transition(ui.ElementTransition{
+		Colors:   true,
+		Shadows:  true,
+		Duration: dur,
+		Ease:     MotionEaseOut,
+	})
+}
+
+// ApplySharedSelectionMatch glides a shared selection highlight or pill from
+// the previously selected element to the newly selected one using MyGo's
+// matched geometry transition, with spring interruptibility and zero idle cost.
+// The backdrop is always ordered below flow siblings via ZIndex(-1).
+func ApplySharedSelectionMatch(c *ui.Context, el ui.Element, matchKey any) ui.Element {
+	el.ZIndex(-1)
+	if c == nil || matchKey == nil || MotionContextDisabled(c) {
+		return el
+	}
+	anim := MotionSelectionGlideAnim(MotionContextMode(c))
+	return el.Transition(ui.ElementTransition{
+		Match:     matchKey,
+		Position:  true,
+		Size:      true,
+		Colors:    true,
+		Shadows:   true,
+		Animation: &anim,
+	})
+}
+
+// ApplySmoothSizeTransition springs an element's width, height, colors, and
+// shadows when its state or label changes (e.g., morphing action buttons or
+// expanding inline panels).
+func ApplySmoothSizeTransition(c *ui.Context, el ui.Element) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
+		return el
+	}
+	anim := MotionControlAnim(MotionContextMode(c))
+	return el.Transition(ui.ElementTransition{
+		Size:      true,
+		Colors:    true,
+		Shadows:   true,
+		Animation: &anim,
+	})
+}
+
+// ApplySmoothWidthTransition springs an element's width and colors smoothly
+// while leaving height driven immediately by layout (ideal for toolbar pills
+// and action buttons).
+func ApplySmoothWidthTransition(c *ui.Context, el ui.Element) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
+		return el
+	}
+	anim := MotionControlAnim(MotionContextMode(c))
+	return el.Transition(ui.ElementTransition{
+		Width:     true,
+		Colors:    true,
+		Shadows:   true,
+		Animation: &anim,
+	})
+}
+
+// ApplyContentMorphTransition applies MyGo's paint-only character morph
+// transition when text changes in place (status labels, action badges, picker
+// summaries), with zero layout rebuild cost.
+func ApplyContentMorphTransition(c *ui.Context, textEl ui.Element) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
+		return textEl
+	}
+	anim := MotionControlAnim(MotionContextMode(c))
+	return textEl.ContentTransition(ui.ContentTransition{
+		Morph:     true,
+		Animation: &anim,
+	})
+}
+
+// ApplySubtleFadeEnterExit gives inline banners, chips, and contextual rows a
+// calm enter/exit with slight vertical travel and micro-blur.
+func ApplySubtleFadeEnterExit(c *ui.Context, el ui.Element, yOffset float32) ui.Element {
+	if c == nil || MotionContextDisabled(c) {
+		return el
+	}
+	anim := MotionPopoverAnim(MotionContextMode(c))
+	return el.Transition(ui.ElementTransition{
+		Animation:    &anim,
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     MotionEaseOut,
+		Enter:        &ui.Motion{Y: yOffset, Opacity: 0.01, Scale: 0.97, Blur: 1.5},
+		Exit:         &ui.Motion{Y: yOffset, Opacity: 0, Scale: 0.97, Blur: 1.5},
 	})
 }
 

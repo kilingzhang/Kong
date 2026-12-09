@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 )
 
@@ -135,6 +136,26 @@ func TestAgentComposerTokenChipsRenderCommandsAndSkills(t *testing.T) {
 		Name: "slides", Path: filepath.Join(root, ".agents", "skills", "slides", "SKILL.md"),
 		Description: "Build slide decks", Enabled: true,
 	}}
+	pv.Draft = ""
+	pv.TriggerUI.PendingTextReplace = &agentchat.PendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+	tt.Frame()
+	tt.ClickAt(field.Bounds.X+20, field.Bounds.Y+field.Bounds.H/2)
+	tt.Type("$sli")
+	tt.Frame()
+	if pv.TriggerUI.ComposerTriggerKind != "$" {
+		t.Fatalf("expected skill popup after typing $sli, got %q", pv.TriggerUI.ComposerTriggerKind)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	tt.Frame()
+	if pv.Draft != "$slides " || len(pv.SelectedSkills) != 0 {
+		t.Fatalf("expected popup selection to inline $slides, got draft=%q selected=%+v", pv.Draft, pv.SelectedSkills)
+	}
+	if len(pv.ComposerChips.Rects) != 1 {
+		t.Fatalf("expected one inline skill chip after popup selection, got %+v", pv.ComposerChips.Rects)
+	}
+	saveSnapshot(t, tt, "composer-token-chips-selected-skill")
+
 	pv.Draft = "$slides plan the deck"
 	tt.Frame()
 	tt.Frame()

@@ -568,6 +568,7 @@ func (s *Session) emitToolResult(nativeID, turnID, toolUseID string, rawContent 
 	}
 
 	lowerTool := strings.ToLower(strings.TrimSpace(meta.ToolName))
+	s.handleClaudeCronToolResult(meta.ToolName, meta.RawInput, rawToolUseResult, rawContent, isError)
 	if lowerTool == "todowrite" {
 		return
 	}

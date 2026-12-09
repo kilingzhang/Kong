@@ -121,7 +121,7 @@ func (s *Session) armUnansweredTimerLocked(expectedTurn string) {
 			intrCtx, cancel := context.WithTimeout(context.Background(), protocol.DefaultInterruptGrace)
 			_ = proc.Interrupt(intrCtx)
 			cancel()
-			_ = proc.Close()
+			s.closeProcessUnlessService(proc)
 		}
 	})
 }
@@ -259,6 +259,7 @@ func (s *Session) Close() error {
 	s.proc = nil
 	s.mu.Unlock()
 
+	s.setServicePinned(false)
 	stopForkedSkillPollers(pollers)
 	abortDetachedTaskTails(tails)
 
@@ -306,6 +307,8 @@ func (s *Session) handleSDKEvent(ev protocol.Event) {
 		s.handleUserFrame(typed)
 	case protocol.ResultEvent:
 		s.finalizeResultFrame(&typed.Frame, false)
+	case protocol.SessionCronCarryEvent:
+		s.handleClaudeSessionCronCarry(typed.Tasks)
 	case protocol.SystemInitEvent,
 		protocol.SystemStatusEvent,
 		protocol.SystemTitleChangedEvent,

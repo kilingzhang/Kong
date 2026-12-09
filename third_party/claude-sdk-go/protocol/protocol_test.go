@@ -288,6 +288,39 @@ func TestToolsDialogsWorkflowBudgetSkillsAndSidecars(t *testing.T) {
 		t.Fatalf("PlanSkillDispatch = %+v", disp)
 	}
 
+	loopSkills := map[string]SkillTarget{
+		"lang-refactor": {Path: "/repo/.agents/skills/lang-refactor/SKILL.md"},
+	}
+	loopPrompt := "/loop 10m Refactor the project in Rust"
+	injected := InjectUnmentionedChipSkills(loopPrompt, 0, []string{"lang-refactor"}, loopSkills)
+	if injected != "/loop 10m $lang-refactor Refactor the project in Rust" {
+		t.Fatalf("expected /loop interval before chip, got %q", injected)
+	}
+	loopDisp := PlanSkillDispatchFrom(injected, 0, loopSkills)
+	if loopDisp == nil || loopDisp.LeadingText != "/loop 10m /lang-refactor Refactor the project in Rust" || loopDisp.CommandText != "" {
+		t.Fatalf("expected /loop to stay leading, got %+v", loopDisp)
+	}
+	multiSkills := map[string]SkillTarget{
+		"lang-refactor": {Path: "/repo/.agents/skills/lang-refactor/SKILL.md"},
+		"review":        {Path: "/repo/.agents/skills/review/SKILL.md"},
+	}
+	multiInjected := InjectUnmentionedChipSkills("/loop 10m Refactor and review", 0, []string{"lang-refactor", "review"}, multiSkills)
+	if multiInjected != "/loop 10m $lang-refactor $review Refactor and review" {
+		t.Fatalf("expected multiple chips after the /loop interval, got %q", multiInjected)
+	}
+	multiDisp := PlanSkillDispatchFrom(multiInjected, 0, multiSkills)
+	if multiDisp == nil || multiDisp.LeadingText != "/loop 10m /lang-refactor /review Refactor and review" || multiDisp.CommandText != "" {
+		t.Fatalf("expected multiple /loop chips to stay in place, got %+v", multiDisp)
+	}
+
+	plainSlash := "/review-pr 1234"
+	if got := InjectUnmentionedChipSkills(plainSlash, 0, []string{"lang-refactor"}, loopSkills); got != plainSlash {
+		t.Fatalf("expected explicit slash command to stay untouched, got %q", got)
+	}
+	if disp := PlanSkillDispatchFrom("/review-pr $lang-refactor 1234", 0, loopSkills); disp != nil {
+		t.Fatalf("expected explicit slash command dispatch to stay untouched, got %+v", disp)
+	}
+
 	nbPath := filepath.Join(t.TempDir(), "sample.ipynb")
 	nbJSON := `{"cells":[{"cell_type":"markdown","source":["# Title\n"]},{"cell_type":"code","source":["print(1)"]}]}`
 	if err := os.WriteFile(nbPath, []byte(nbJSON), 0o600); err != nil {

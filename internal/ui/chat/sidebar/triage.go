@@ -11,6 +11,8 @@ import (
 	"kong/locales"
 )
 
+type sidebarTriageMatchKey struct{}
+
 // DrawerAlertSummary aggregates status counts inside a sidebar drawer or project group.
 type DrawerAlertSummary struct {
 	Pending int
@@ -398,14 +400,14 @@ func (s *Controller) renderDesktopTriageBar(
 	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
 
 	type pillSpec struct {
-		key      string
-		kind     DesktopStatusFilter
-		label    string
-		count    int
-		dot      ui.Color
-		hasDot   bool
-		tint     ui.Color
-		tintBg   ui.Color
+		key    string
+		kind   DesktopStatusFilter
+		label  string
+		count  int
+		dot    ui.Color
+		hasDot bool
+		tint   ui.Color
+		tintBg ui.Color
 	}
 	attnColor := statusColors.Completed
 	switch {
@@ -449,18 +451,18 @@ func (s *Controller) renderDesktopTriageBar(
 				spec := item
 				active := s.shelves.Triage.Filter == spec.kind
 				btn := ui.ButtonBase(c.Key(spec.key)).
-					Height(22).Padding(0, 7).Radius(6).Gap(4).
+					Height(22).Padding(0, 7).Radius(7).Gap(4).
 					AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
 					Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
 				fg := sideTones.Section
 				weight := 400
+				activeBg := surf.RowSelected
 				if active {
 					weight = 500
 					if spec.tintBg.A > 0 {
-						btn.Background(spec.tintBg)
+						activeBg = spec.tintBg
 						fg = spec.tint
 					} else {
-						btn.Background(surf.RowSelected)
 						fg = p.Text
 					}
 				} else if btn.Pressed() {
@@ -470,8 +472,14 @@ func (s *Controller) renderDesktopTriageBar(
 					btn.Background(surf.RowHover)
 					fg = p.Text
 				}
+				kit.ApplyHoverColorTransition(c, btn)
 				kit.ApplyTouchPressScale(c, btn, 0.96, disableMotion)
 				btn.Children(func() {
+					if active {
+						glideBg := ui.Box(c.Key("sidebar-triage-glide-" + spec.key)).
+							Absolute().Fill().ZIndex(-1).Radius(7).Background(activeBg).IgnoreInput(true)
+						kit.ApplySharedSelectionMatch(c, glideBg, sidebarTriageMatchKey{})
+					}
 					if spec.hasDot {
 						ui.Box(c).Size(5, 5).Radius(2.5).Background(spec.dot).Shrink(0)
 					}
@@ -481,9 +489,9 @@ func (s *Controller) renderDesktopTriageBar(
 						if !active {
 							cntColor = sideTones.Meta
 						}
-						ui.Text(c, strconv.Itoa(spec.count)).
+						kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(spec.count)).
 							FontSize(max(10.5, pillFont-0.5)).FontWeight(500).
-							FontFeatures("tnum").TextColor(cntColor).SingleLine()
+							FontFeatures("tnum").TextColor(cntColor).SingleLine(), false)
 					}
 				})
 				btn.OnClick(func() {
@@ -518,6 +526,7 @@ func (s *Controller) renderDesktopTriageBar(
 		} else if grpBtn.Hovered() {
 			grpBtn.Background(surf.RowHover)
 		}
+		kit.ApplyHoverColorTransition(c, grpBtn)
 		kit.ApplyTouchPressScale(c, grpBtn, 0.94, disableMotion)
 		grpBtn.Children(func() {
 			kit.AgentFolderIcon.StandardView(c, grpTone)

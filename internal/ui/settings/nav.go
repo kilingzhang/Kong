@@ -97,6 +97,8 @@ func (s *Controller) computeStackNav(c *ui.Context, rootRow ui.Element, stacked 
 	return nav, navProgress
 }
 
+type settingsCategoryMatchKey struct{}
+
 type categoryRowArgs struct {
 	sc          *navRenderCtx
 	keySuffix   string
@@ -115,19 +117,27 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 	rowMinH, rowPadX, rowRadius, iconSz := args.rowMinH, args.rowPadX, args.rowRadius, args.iconSz
 	p, m, tx, selected, stacked := sc.p, sc.m, sc.tx, sc.selected, sc.stacked
 	title := categoryTitle(tx, category.ID)
+	isSelected := s.Nav.Selected == index && (!stacked || !s.Nav.ShowCategories)
+	useSharedGlide := isSelected && !stacked && interactive
 	row := ui.ButtonBase(c.Key(category.ID+keySuffix)).Label(title).Role(ui.RoleTab).AccessSelected(s.Nav.Selected == index && !stacked).
 		FillWidth().MinHeight(rowMinH).Padding(6, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).Justify(ui.Start)
-	if s.Nav.Selected == index && (!stacked || !s.Nav.ShowCategories) {
+	if isSelected && !useSharedGlide {
 		row.Background(selected)
-	} else if interactive && row.Pressed() {
+	} else if !isSelected && interactive && row.Pressed() {
 		row.Background(p.Pressed)
-	} else if interactive && kit.TouchHover(c, row) {
+	} else if !isSelected && interactive && kit.TouchHover(c, row) {
 		row.Background(p.Hover)
 	}
 	if interactive {
+		kit.ApplyHoverColorTransition(c, row)
 		kit.ApplyTouchPressScale(c, row, 0.985, s.host.MotionDisabled(c))
 	}
 	row.Children(func() {
+		if useSharedGlide {
+			glide := ui.Box(c.Key("settings-cat-glide-" + category.ID + keySuffix)).
+				Absolute().Fill().ZIndex(-1).Radius(rowRadius).Background(selected).IgnoreInput(true)
+			kit.ApplySharedSelectionMatch(c, glide, settingsCategoryMatchKey{})
+		}
 		categoryIcon(c, category, iconSz)
 		label := ui.Text(c, title).FontSize(m.FontSize).TextColor(p.Text).SingleLine().Grow(1)
 		if s.Nav.Selected == index && (!stacked || !s.Nav.ShowCategories) {
@@ -298,8 +308,15 @@ func (s *Controller) renderCategorySearchBox(c *ui.Context, sc *navRenderCtx, in
 			searchFontSize = 14
 		}
 	}
-	ui.Row(c).Height(s.host.TouchControlSize(c, m.SettingsSearchHeight)).Margin(searchMarginTop, searchMarginX, 8, searchMarginX).Padding(0, searchPadX).Gap(6).AlignItems(ui.Center).Radius(searchRadius).
-		Background(search).Border(1, p.Text.Alpha(.09)).Children(func() {
+	searchFocused := interactive && s.Nav.SearchHandle.Focused(c)
+	searchBorder := p.Text.Alpha(.09)
+	if searchFocused {
+		searchBorder = p.Accent.Alpha(.55)
+	}
+	searchRow := ui.Row(c.Key("settings-search-box")).Height(s.host.TouchControlSize(c, m.SettingsSearchHeight)).Margin(searchMarginTop, searchMarginX, 8, searchMarginX).Padding(0, searchPadX).Gap(6).AlignItems(ui.Center).Radius(searchRadius).
+		Background(search).Border(1, searchBorder)
+	kit.ApplyHoverColorTransition(c, searchRow)
+	searchRow.Children(func() {
 		kit.SearchIcon.StandardView(c, p.Muted)
 		if interactive {
 			ui.TextInput(c.Key("settings-search"), &s.Nav.Query).Bind(&s.Nav.SearchHandle).Label(tx.SettingsSearchPlaceholder()).Placeholder(tx.SettingsSearchPlaceholder()).Grow(1).MinWidth(0).
@@ -506,9 +523,17 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 				Background(card).Border(1, p.Text.Alpha(.10)).Shrink(0)
 			history.Children(func() {
 				disableMotion := s.host.PillMotionDisabled(c)
-				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-back", Label: tx.SettingsBack(), Icon: kit.BackIcon, Disabled: s.Nav.Position == 0, Action: func() { s.moveHistory(-1); s.host.ShortcutSettingsDidNavigate(); s.RefreshActiveSettingsTargetData(false) }, Palette: p, DisableMotion: disableMotion})
+				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-back", Label: tx.SettingsBack(), Icon: kit.BackIcon, Disabled: s.Nav.Position == 0, Action: func() {
+					s.moveHistory(-1)
+					s.host.ShortcutSettingsDidNavigate()
+					s.RefreshActiveSettingsTargetData(false)
+				}, Palette: p, DisableMotion: disableMotion})
 				ui.Box(c).Width(1).Height(12).AlignSelf(ui.Center).Background(p.Text.Alpha(.10))
-				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-forward", Label: tx.SettingsForward(), Icon: kit.ForwardIcon, Disabled: s.Nav.Position+1 >= len(s.Nav.History), Action: func() { s.moveHistory(1); s.host.ShortcutSettingsDidNavigate(); s.RefreshActiveSettingsTargetData(false) }, Palette: p, DisableMotion: disableMotion})
+				kit.SettingsHistoryButton(c, kit.SettingsHistoryBtnOpts{Key: "history-forward", Label: tx.SettingsForward(), Icon: kit.ForwardIcon, Disabled: s.Nav.Position+1 >= len(s.Nav.History), Action: func() {
+					s.moveHistory(1)
+					s.host.ShortcutSettingsDidNavigate()
+					s.RefreshActiveSettingsTargetData(false)
+				}, Palette: p, DisableMotion: disableMotion})
 			})
 		}
 		if s.Nav.Subpage != "" {
@@ -521,6 +546,7 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 				if kit.TouchHover(c, crumb) {
 					crumb.Background(p.Hover)
 				}
+				kit.ApplyHoverColorTransition(c, crumb)
 				crumb.Children(func() {
 					ui.Text(c, parentTitle).FontSize(14).TextColor(p.Muted).SingleLine().Shrink(0)
 				})
@@ -533,6 +559,7 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 					if kit.TouchHover(c, mid) {
 						mid.Background(p.Hover)
 					}
+					kit.ApplyHoverColorTransition(c, mid)
 					mid.Children(func() {
 						ui.Text(c, midTitle).FontSize(14).TextColor(p.Muted).SingleLine().Shrink(0)
 					})

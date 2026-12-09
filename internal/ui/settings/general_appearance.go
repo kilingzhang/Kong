@@ -280,14 +280,15 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 						active := *mMotionSeg == seg
 						btn := ui.ButtonBase(c.Key(fmt.Sprintf("interface-motion-choice-%d", seg))).
 							MinWidth(130).MinHeight(s.host.TouchControlSize(c, 36)).Grow(1).Padding(0, 12).
-							Radius(8).Center().Label(opt.label).AccessSelected(active)
+							Radius(9).Center().Label(opt.label).AccessSelected(active)
 						if active {
-							btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.5))
+							btn.Background(p.AccentContainer)
 						} else if btn.Pressed() {
-							btn.Background(p.Pressed).Border(1, p.Border)
+							btn.Background(p.Pressed)
 						} else {
-							btn.Background(p.SurfaceSubtle).Border(1, p.Border)
+							btn.Background(p.Text.Alpha(0.06))
 						}
+						kit.ApplyTouchPressScale(c, btn, 0.96, s.host.MotionDisabled(c))
 						txtCol := p.Text
 						weight := 500
 						if active {

@@ -552,6 +552,7 @@ func (s *Store) UnarchiveSession(sessionID string) (agentproto.Session, agentpro
 	if next.Status == "archived" || next.Status == "" {
 		next.Status = "idle"
 	}
+	next.PinnedByService = false
 	next.UpdatedAt = s.now().UnixMilli()
 	if err := s.replaceSessionLocked(idx, next); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err

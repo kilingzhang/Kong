@@ -354,3 +354,11 @@ func (c *rpcClient) Close() error {
 	}
 	return nil
 }
+
+// PID returns the spawned Pi child process ID, or 0 for in-memory transports.
+func (c *rpcClient) PID() int {
+	if c == nil {
+		return 0
+	}
+	return c.pipes.PID
+}

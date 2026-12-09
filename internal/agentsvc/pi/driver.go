@@ -51,6 +51,7 @@ type Driver struct {
 	modelCatalog func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
 	skillCatalog func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
 	idleTimeout  time.Duration
+	serviceProbe func(rootPID int) agentsvc.ServiceProbeState
 
 	mu                   sync.RWMutex
 	closed               bool
@@ -437,6 +438,7 @@ func (d *Driver) Close() error {
 }
 
 type inFlightPiTool struct {
+	TurnID      string
 	ItemKind    string
 	StepKind    agentsvc.StepKind
 	ToolName    string
@@ -465,6 +467,7 @@ type Session struct {
 	mu                    sync.Mutex
 	alive                 bool
 	idleTimer             *time.Timer
+	servicePinned         bool
 	nativeThreadID        string
 	model                 string
 	effort                string
@@ -477,6 +480,7 @@ type Session struct {
 	openStreamText        strings.Builder
 	openStreamStart       int64
 	inFlightTools         map[string]inFlightPiTool
+	outlivingTools        map[string]inFlightPiTool
 	cumUsage              agentproto.TokenUsageSnapshot
 	turnStepUsageRecorded bool
 }

@@ -215,15 +215,25 @@ func TouchHover(c *ui.Context, el ui.Element) bool {
 
 type touchPressActiveKey struct{}
 
-// applyTouchPressScale gives pressable controls tactile spring compression on
-// pointer-down and a crisp damped recovery on release across both touch and
-// desktop viewports, settling to zero transform overhead and zero idle frames
-// or animation channel lookups at rest.
+// ApplyTouchPressScale gives pressable controls tactile spring compression on
+// pointer-down and a crisp damped recovery on release on desktop viewports. On
+// touch viewports prefer ApplyTouchPressScaleTarget with a separate visual child
+// so hit-test bounds never shrink on rim taps.
 func ApplyTouchPressScale(c *ui.Context, el ui.Element, pressedScale float32, disableMotion bool) {
 	if c == nil || disableMotion || UsesTouchControls(c) {
 		return
 	}
 	ApplyInteractivePressScale(c, el, DesktopPressScaleFromTouch(pressedScale), pressedScale, disableMotion)
+}
+
+// ApplyTouchPressScaleTarget drives tactile press-scale compression from
+// pressEl's pressed state while scaling visualEl across both iOS touch and
+// desktop pointers without shrinking pressEl's hit-test bounds.
+func ApplyTouchPressScaleTarget(c *ui.Context, pressEl, visualEl ui.Element, pressedScale float32, disableMotion bool) {
+	if c == nil || disableMotion || !pressEl.Valid() || !visualEl.Valid() {
+		return
+	}
+	ApplyInteractivePressScaleTarget(c, pressEl, visualEl, DesktopPressScaleFromTouch(pressedScale), pressedScale, disableMotion)
 }
 
 // applyHorizontalScrollFadeMask is intentionally a no-op: MaskLinearGradient

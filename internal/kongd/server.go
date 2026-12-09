@@ -162,14 +162,14 @@ func (cl *clientState) enqueueEvent(evType string, rawPayload json.RawMessage) {
 }
 
 func (cl *clientState) enqueueNodeEvent(nodeID, evType string, rawPayload json.RawMessage) {
-	if cl == nil {
+	if cl == nil || cl.out == nil {
 		return
 	}
 	cl.out.push(nodeID, evType, rawPayload)
 }
 
 func (cl *clientState) clearSessionResync(sessionID string) {
-	if cl == nil || sessionID == "" {
+	if cl == nil || cl.out == nil || sessionID == "" {
 		return
 	}
 	cl.out.clearResync(sessionID)

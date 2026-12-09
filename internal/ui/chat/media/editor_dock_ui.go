@@ -392,6 +392,9 @@ func (ctr *Controller) RenderEditorOverlayForWindow(c *ui.Context, _ *ui.Theme, 
 			backdrop.Background(ui.RGBA(8, 9, 13, 0.88)).Center().Padding(topPad, sidePadR, botPad, sidePadL)
 			panel.Column().Width(panelW).MaxWidthPercent(98).Gap(10).AlignItems(ui.Center).Label(tx.AgentImageEditorTitle())
 		}
+		if isTouch {
+			panel.TabStop(false).FocusRing(false)
+		}
 		if !st.Open {
 			return
 		}

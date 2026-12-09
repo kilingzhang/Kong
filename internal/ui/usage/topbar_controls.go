@@ -55,16 +55,30 @@ func (u *Controller) renderUsageHostFilterControl(c *ui.Context, uc usageTopbarC
 		AlignItems(ui.Center).Label(hostLabel).Shrink(1)
 	kit.ApplyTouchPressScale(c, hostBtn, 0.95, u.host.MotionDisabled(c))
 	if phone {
+		filtered := u.HostData.SelectedHosts != nil
 		hostBtn.Children(func() {
-			chip := ui.Row(c).Height(32).Padding(0, 10).Radius(9).Gap(5).AlignItems(ui.Center).Shrink(1)
-			if hostBtn.Pressed() {
-				chip.Background(p.Pressed).Border(0.75, p.Border)
+			chip := ui.Row(c).Height(34).Padding(0, 12).Radius(17).Gap(5).AlignItems(ui.Center).Shrink(1)
+			fg := p.Text
+			iconFg := p.Muted
+			if filtered {
+				bg := p.AccentContainer
+				if bg.A == 0 {
+					bg = p.Accent.Alpha(0.16)
+				}
+				if hostBtn.Pressed() {
+					bg = p.Accent.Alpha(0.24)
+				}
+				chip.Background(bg).Border(1, p.Accent.Alpha(0.45))
+				fg = p.Accent
+				iconFg = p.Accent
+			} else if hostBtn.Pressed() {
+				chip.Background(p.Pressed).Border(0.5, p.Border.Alpha(0.65))
 			} else {
-				chip.Background(p.SurfaceSubtle).Border(0.75, p.Border)
+				chip.Background(p.Text.Alpha(0.05)).Border(0.5, p.Border.Alpha(0.65))
 			}
 			chip.Children(func() {
-				ui.Text(c, hostLabel).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
-				kit.ChevronUpDown.StandardView(c, p.Muted)
+				ui.Text(c, hostLabel).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Shrink(1)
+				kit.ChevronUpDown.StandardView(c, iconFg)
 			})
 		})
 	} else {
@@ -268,16 +282,30 @@ func (u *Controller) renderUsageProviderFilterControl(c *ui.Context, uc usageTop
 		AlignItems(ui.Center).Label(provLabel).Shrink(1)
 	kit.ApplyTouchPressScale(c, provBtn, 0.95, u.host.MotionDisabled(c))
 	if phone {
+		filtered := visCount < len(kongproto.AllProviders)
 		provBtn.Children(func() {
-			chip := ui.Row(c).Height(32).Padding(0, 10).Radius(9).Gap(5).AlignItems(ui.Center).Shrink(1)
-			if provBtn.Pressed() {
-				chip.Background(p.Pressed).Border(0.75, p.Border)
+			chip := ui.Row(c).Height(34).Padding(0, 12).Radius(17).Gap(5).AlignItems(ui.Center).Shrink(1)
+			fg := p.Text
+			iconFg := p.Muted
+			if filtered {
+				bg := p.AccentContainer
+				if bg.A == 0 {
+					bg = p.Accent.Alpha(0.16)
+				}
+				if provBtn.Pressed() {
+					bg = p.Accent.Alpha(0.24)
+				}
+				chip.Background(bg).Border(1, p.Accent.Alpha(0.45))
+				fg = p.Accent
+				iconFg = p.Accent
+			} else if provBtn.Pressed() {
+				chip.Background(p.Pressed).Border(0.5, p.Border.Alpha(0.65))
 			} else {
-				chip.Background(p.SurfaceSubtle).Border(0.75, p.Border)
+				chip.Background(p.Text.Alpha(0.05)).Border(0.5, p.Border.Alpha(0.65))
 			}
 			chip.Children(func() {
-				ui.Text(c, provLabel).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
-				kit.ChevronUpDown.StandardView(c, p.Muted)
+				ui.Text(c, provLabel).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Shrink(1)
+				kit.ChevronUpDown.StandardView(c, iconFg)
 			})
 		})
 	} else {
@@ -386,14 +414,14 @@ func (u *Controller) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) 
 			kit.ApplyTouchPressScale(c, pBtn, 0.95, u.host.MotionDisabled(c))
 			if phone {
 				pBtn.Children(func() {
-					chip := ui.Row(c).Height(32).Padding(0, 10).Radius(9).Gap(5).AlignItems(ui.Center)
+					chip := ui.Row(c).Height(34).Padding(0, 12).Radius(17).Gap(5).AlignItems(ui.Center)
 					if pBtn.Pressed() {
-						chip.Background(p.Pressed).Border(0.75, p.Border)
+						chip.Background(p.Pressed).Border(0.5, p.Border.Alpha(0.65))
 					} else {
-						chip.Background(p.SurfaceSubtle).Border(0.75, p.Border)
+						chip.Background(p.Text.Alpha(0.05)).Border(0.5, p.Border.Alpha(0.65))
 					}
 					chip.Children(func() {
-						ui.Text(c, dayLabels[curIdx]).FontSize(13).TextColor(p.Text).SingleLine()
+						ui.Text(c, dayLabels[curIdx]).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
 						kit.ChevronUpDown.StandardView(c, p.Muted)
 					})
 				})
@@ -483,10 +511,51 @@ func (u *Controller) renderUsageTopbarPickers(c *ui.Context, uc usageTopbarCtx) 
 
 func (u *Controller) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarCtx) {
 	t, p, tx, phone := uc.t, uc.p, uc.tx, uc.phone
+	disableMotion := u.host.MotionDisabled(c)
+	if uc.embedded {
+		btnSize := u.host.TouchControlSize(c, 44)
+		kit.PhoneTopBarIconButton(c, kit.PhoneTopBarIconButtonOpts{
+			Key:           "usage-refresh-btn",
+			Label:         tx.UsageRefresh(),
+			Size:          btnSize,
+			Palette:       p,
+			DisableMotion: disableMotion,
+			Disabled:      u.Refreshing,
+			RenderIcon: func(fg ui.Color) {
+				if u.Refreshing {
+					kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, disableMotion)
+				} else {
+					kit.RefreshIcon.StandardView(c, fg)
+				}
+			},
+			OnClick: func() {
+				u.host.TouchHapticSelection(c)
+				u.refreshUsageActive()
+			},
+		})
+		kit.PhoneHomeTopBarUtilities(c, kit.PhoneHomeTopBarUtilitiesOpts{
+			Theme:         t,
+			Palette:       p,
+			Tx:            tx,
+			KeyPrefix:     "phone-usage",
+			ButtonSize:    btnSize,
+			DisableMotion: disableMotion,
+			OnToggleTheme: func() {
+				u.host.TouchHapticSelection(c)
+				u.host.MobileToggleAppearance(c)
+			},
+			OnOpenSettings: func() {
+				u.host.TouchHapticSelection(c)
+				u.host.OpenSettings()
+			},
+		})
+		return
+	}
+
 	iconBtnSize := u.host.TouchControlSize(c, 28)
 	refBtn := ui.ButtonBase(c.Key("usage-refresh-btn")).Size(iconBtnSize, iconBtnSize).Radius(8).Center().
 		Label(tx.UsageRefresh()).Tooltip(tx.UsageRefresh()).Disabled(u.Refreshing)
-	kit.ApplyTouchPressScale(c, refBtn, 0.92, u.host.MotionDisabled(c))
+	kit.ApplyTouchPressScale(c, refBtn, 0.92, disableMotion)
 	if phone {
 		refBtn.Children(func() {
 			pill := ui.Box(c).Size(32, 32).Radius(16).Center()
@@ -497,7 +566,7 @@ func (u *Controller) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarC
 			}
 			pill.Children(func() {
 				if u.Refreshing {
-					kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, u.host.MotionDisabled(c))
+					kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, disableMotion)
 				} else {
 					kit.RefreshIcon.StandardView(c, p.Muted)
 				}
@@ -511,7 +580,7 @@ func (u *Controller) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarC
 		}
 		refBtn.Children(func() {
 			if u.Refreshing {
-				kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, u.host.MotionDisabled(c))
+				kit.RenderPixelOrbitSpinner(c, 14, t.Dark, p, disableMotion)
 			} else {
 				kit.RefreshIcon.StandardView(c, p.Muted)
 			}
@@ -522,13 +591,9 @@ func (u *Controller) renderUsageTopbarIconActions(c *ui.Context, uc usageTopbarC
 		u.refreshUsageActive()
 	})
 
-	if uc.embedded {
-		return
-	}
-
 	closeBtn := ui.ButtonBase(c.Key("usage-close-btn")).Size(iconBtnSize, iconBtnSize).Radius(8).Center().
 		Label(tx.UsageClose()).Tooltip(tx.UsageClose())
-	kit.ApplyTouchPressScale(c, closeBtn, 0.92, u.host.MotionDisabled(c))
+	kit.ApplyTouchPressScale(c, closeBtn, 0.92, disableMotion)
 	if phone {
 		closeBtn.Children(func() {
 			pill := ui.Box(c).Size(32, 32).Radius(16).Center()

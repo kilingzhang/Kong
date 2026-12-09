@@ -104,6 +104,20 @@ func clickAccessBelow(t *testing.T, tt *ui.Tester, role ui.Role, label string, m
 	return ui.Rect{}
 }
 
+func clickAccessCoveringY(t *testing.T, tt *ui.Tester, role ui.Role, label string, y float32) ui.Rect {
+	t.Helper()
+	for _, info := range tt.AccessAll() {
+		if info.Role == role && info.Name == label && info.Bounds.W > 0 && info.Bounds.H > 0 &&
+			info.Bounds.Y <= y && info.Bounds.Y+info.Bounds.H >= y {
+			tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+			tt.Frame()
+			return info.Bounds
+		}
+	}
+	t.Fatalf("missing accessibility node covering y=%v role=%v label=%q; texts=%v", y, role, label, tt.Texts())
+	return ui.Rect{}
+}
+
 func seedPendingCommandRequest(a *app, sessionID, reqID, command, reason string) {
 	sv := a.chatCtrl().State.EnsureSessionView(sessionID)
 	sv.PendingRequests = []agentproto.PendingRequest{
@@ -188,12 +202,14 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	a.winLifecycle.fullScreen = true
 	tt.Frame()
-	if brand, ok := tt.Find("Kong"); ok {
+	if titleBtn, ok := tt.AccessByRole(ui.RoleButton, tx.MobileTabSessions()); ok {
 		if search, okSearch := tt.AccessByRole(ui.RoleTextField, tx.SidebarSearchPlaceholder()); okSearch {
-			if gap := search.Bounds.Y - (brand.Y + brand.H); gap > 16 {
-				t.Fatalf("expected no macOS traffic-light spacer below Kong header on mobile fullscreen, got gap=%.1f (brand=%+v search=%+v)", gap, brand, search.Bounds)
+			if gap := search.Bounds.Y - (titleBtn.Bounds.Y + titleBtn.Bounds.H); gap > 16 {
+				t.Fatalf("expected no macOS traffic-light spacer below Sessions header on mobile fullscreen, got gap=%.1f (title=%+v search=%+v)", gap, titleBtn.Bounds, search.Bounds)
 			}
 		}
+	} else {
+		t.Fatalf("expected unified phone Sessions header button %q; texts=%v", tx.MobileTabSessions(), tt.Texts())
 	}
 	a.winLifecycle.fullScreen = false
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
@@ -213,22 +229,26 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	a.prefs.Interface.Scheme = darkPrevScheme
 	tt.Frame()
 
-	// Switch dock tabs and verify state transitions.
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())
-	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabSessions {
-		t.Fatalf("expected Sessions tab active, got %v", a.wsCtrl().PhoneShell.Tab)
-	}
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabNodes())
-	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabNodes {
-		t.Fatalf("expected Nodes tab active, got %v", a.wsCtrl().PhoneShell.Tab)
-	}
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabUsage())
-	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabUsage {
-		t.Fatalf("expected Usage tab active, got %v", a.wsCtrl().PhoneShell.Tab)
-	}
-	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabPulse())
-	if a.wsCtrl().PhoneShell.Tab != kit.PhoneTabPulse {
-		t.Fatalf("expected Pulse tab active, got %v", a.wsCtrl().PhoneShell.Tab)
+	// Switch dock tabs and verify unified top-bar theme/settings utilities across all 4 tabs.
+	for _, tc := range []struct {
+		lbl string
+		tab kit.PhoneRootTab
+	}{
+		{tx.MobileTabSessions(), kit.PhoneTabSessions},
+		{tx.MobileTabNodes(), kit.PhoneTabNodes},
+		{tx.MobileTabUsage(), kit.PhoneTabUsage},
+		{tx.MobileTabPulse(), kit.PhoneTabPulse},
+	} {
+		clickAccessCenter(t, tt, ui.RoleTab, tc.lbl)
+		if a.wsCtrl().PhoneShell.Tab != tc.tab {
+			t.Fatalf("expected tab %v active, got %v", tc.tab, a.wsCtrl().PhoneShell.Tab)
+		}
+		if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarToggleAppearance()); !ok {
+			t.Fatalf("expected unified appearance toggle button on %q tab", tc.lbl)
+		}
+		if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarOpenSettings()); !ok {
+			t.Fatalf("expected unified settings button on %q tab", tc.lbl)
+		}
 	}
 
 	// Soft keyboard hides the bottom dock; closing keyboard restores it.
@@ -313,6 +333,178 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	}
 	if _, ok := tt.Find(tx.MobilePulseEmptyDesc()); !ok {
 		t.Fatalf("missing Pulse empty description %q", tx.MobilePulseEmptyDesc())
+	}
+}
+
+func TestMobileHomePulseShowsUnreadResults(t *testing.T) {
+	a, _, tt, tx := newMobileHomeTestApp(t)
+	nowMs := time.Now().UnixMilli()
+
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: []agentproto.Session{
+			{
+				ID: "sess-unread", ProjectID: "proj-1", Title: "Unread result", Status: "idle",
+				Branch: "feat/unread", HasUnread: true, UpdatedAt: nowMs - 2*60*1000,
+			},
+			{
+				ID: "sess-fail", ProjectID: "proj-1", Title: "Failed result", Status: "error",
+				HasUnread: true, LastError: "go test ./... failed", UpdatedAt: nowMs - 3*60*1000,
+			},
+			{
+				ID: "sess-plan", ProjectID: "proj-1", Title: "Plan result", Status: "idle",
+				HasUnread: true, Triage: &agentproto.SessionTriageState{PlanReady: true},
+				UpdatedAt: nowMs - 4*60*1000,
+			},
+			{
+				ID: "sess-run", ProjectID: "proj-1", Title: "Running now", Status: "running",
+				TurnStartedAt: &nowMs, UpdatedAt: nowMs,
+			},
+			{
+				ID: "sess-stall", ProjectID: "proj-1", Title: "Stalled run", Status: "running",
+				TurnStartedAt: &nowMs, TurnStall: &agentproto.SessionStallState{
+					Kind: agentproto.StallKindSilentOutput, SinceMs: nowMs - 10*60*1000,
+				}, UpdatedAt: nowMs,
+			},
+			{
+				ID: "sess-read", ProjectID: "proj-1", Title: "Already read", Status: "idle",
+				UpdatedAt: nowMs - 1000,
+			},
+		},
+	})
+	tt.Frame()
+
+	for _, want := range []string{
+		tx.MobilePulseUnreadHeading(), "Unread result", "Failed result", "Plan result",
+		tx.MobilePulseRunningHeading(), "Running now", "Stalled run",
+	} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("missing %q in Pulse; texts=%v", want, tt.Texts())
+		}
+	}
+	if _, ok := tt.Find("Already read"); ok {
+		t.Fatalf("read session must not appear in Pulse; texts=%v", tt.Texts())
+	}
+
+	unreadHdr, ok := tt.Find(tx.MobilePulseUnreadHeading())
+	if !ok {
+		t.Fatal("missing unread section header")
+	}
+	runningHdr, ok := tt.Find(tx.MobilePulseRunningHeading())
+	if !ok {
+		t.Fatal("missing running section header")
+	}
+	if unreadHdr.Y >= runningHdr.Y {
+		t.Fatalf("expected unread results above running sessions, unreadY=%.1f runningY=%.1f", unreadHdr.Y, runningHdr.Y)
+	}
+
+	sawFailedLabel, sawPlanLabel, sawStalledLabel := false, false, false
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, tx.MobileLiveActivityTurnFailed()) {
+			sawFailedLabel = true
+		}
+		if strings.Contains(text, tx.SidebarStatusPlanReady()) {
+			sawPlanLabel = true
+		}
+		if strings.Contains(text, tx.SidebarStalled()) {
+			sawStalledLabel = true
+		}
+	}
+	if !sawFailedLabel || !sawPlanLabel || !sawStalledLabel {
+		t.Fatalf("missing attention labels: failed=%v plan=%v stalled=%v texts=%v",
+			sawFailedLabel, sawPlanLabel, sawStalledLabel, tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pulse-unread-light", tt)
+	lightScheme := a.prefs.Interface.Scheme
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pulse-unread-dark", tt)
+	a.prefs.Interface.Scheme = lightScheme
+	tt.Frame()
+
+	if err := tt.Click("Unread result"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	wl := a.wsCtrl().EnsureLayout()
+	activeBlk := a.chatCtrl().PrimaryChatBlockInWindow(wl.ActiveWindow())
+	if !a.wsCtrl().PhoneShell.EnteredFromPulse || a.wsCtrl().NavA.PhoneOnSessionList ||
+		activeBlk == nil || activeBlk.SessionID != "sess-unread" {
+		t.Fatalf("open unread result from Pulse failed: enteredFromPulse=%v onList=%v blk=%+v",
+			a.wsCtrl().PhoneShell.EnteredFromPulse, a.wsCtrl().NavA.PhoneOnSessionList, activeBlk)
+	}
+}
+
+func TestMobileHomePulsePullToRefresh(t *testing.T) {
+	a, _, tt, _ := newMobileHomeTestApp(t)
+	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
+	nowMs := time.Now().UnixMilli()
+
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+	sessions := make([]agentproto.Session, 0, 14)
+	for i := 0; i < 14; i++ {
+		sessions = append(sessions, agentproto.Session{
+			ID: fmt.Sprintf("sess-unread-%02d", i), ProjectID: "proj-1",
+			Title: fmt.Sprintf("Unread result %02d", i), Status: "idle",
+			HasUnread: true, UpdatedAt: nowMs - int64(i)*60_000,
+		})
+	}
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: sessions,
+	})
+	settle := func() {
+		for range 30 {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	rowY := func() float32 {
+		t.Helper()
+		n, ok := tt.Find("Unread result 00")
+		if !ok {
+			t.Fatalf("missing unread row; texts=%v", tt.Texts())
+		}
+		return n.Y
+	}
+	settle()
+	restY := rowY()
+
+	h := &workspaceHost{a: a}
+	rc := h.MobileRefreshControl()
+	if rc != &a.chatCtrl().State.SidebarShelves.SidebarRefresh {
+		t.Fatal("Pulse must share the sidebar pull-to-refresh state")
+	}
+
+	// A completed pull holds the feed down and shows the indicator. Only a
+	// scroll container that installed PullToRefresh reacts to this state.
+	rc.Refreshing = true
+	settle()
+	if heldY := rowY(); heldY < restY+40 {
+		t.Fatalf("refresh hold did not move the feed down: rest y=%.1f held y=%.1f", restY, heldY)
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pulse-pull-refresh", tt)
+
+	a.wsCtrl().PhoneShell.PulseScroll.Y = 120
+	tt.Frame()
+	if rc.Refreshing {
+		t.Fatal("refresh indicator stayed pinned after the feed scrolled away from the top")
+	}
+	a.wsCtrl().PhoneShell.PulseScroll.Y = 0
+	settle()
+	if afterY := rowY(); afterY > restY+2 {
+		t.Fatalf("feed kept the refresh hold after finishing: rest y=%.1f after y=%.1f", restY, afterY)
+	}
+
+	seqBefore := a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq
+	h.MobileTriggerRefresh()
+	if seq := a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq; seq != seqBefore+1 {
+		t.Fatalf("Pulse pull must start one refresh, seq before=%d after=%d", seqBefore, seq)
 	}
 }
 
@@ -624,7 +816,8 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	isDesktop = false
 	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 
-	// Populate a paired remote host, online state, running remote session, and resident RD entry.
+	// Populate paired remote hosts (including lowercase platform & verbose Intel chip),
+	// online state, running remote session, and resident RD entry.
 	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
 		Hosts: []kongproto.HostRecord{
 			{
@@ -633,10 +826,23 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 				Label:     "Mac Studio",
 				Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("5a", 32))},
 				Card: &kongproto.NodeCard{
-					Platform: "macOS",
+					Platform: "macos",
 					Hardware: &kongproto.DeviceHardware{
 						Chip:        "Apple M4 Max",
 						MemoryBytes: 64 << 30,
+					},
+				},
+			},
+			{
+				ID:        "win-box",
+				HostID:    "host:win-box",
+				Label:     "build-pc",
+				Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("5b", 32))},
+				Card: &kongproto.NodeCard{
+					Platform: "windows",
+					Hardware: &kongproto.DeviceHardware{
+						Chip:        "13th Gen Intel(R) Core(TM) i7-13700K CPU @ 3.40GHz",
+						MemoryBytes: 32 << 30,
 					},
 				},
 			},
@@ -646,6 +852,10 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	if st := a.gw.Nodes["mac-studio"]; st != nil {
 		st.Connected = true
 		st.LinkPath = "direct"
+	}
+	if st := a.gw.Nodes["win-box"]; st != nil {
+		st.Connected = true
+		st.LinkPath = "lan"
 	}
 	a.gw.Mu.Unlock()
 	a.gwMgr().RecordServerAgentIndex("mac-studio", agentproto.IndexSnapshot{
@@ -671,6 +881,8 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	for _, expected := range []string{
 		"Mac Studio",
 		"macOS · Apple M4 Max · 64 GB",
+		"build-pc",
+		"Windows · Core i7-13700K · 32 GB",
 		kit.TransportBadgeText(tx, "direct"),
 		tx.MobileNodesRunningCountFmt(1),
 		tx.MobileNodesInPiP(),
@@ -681,20 +893,21 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes", tt)
 
-	// Host card control mode callbacks ("app" vs "desktop").
+	// Host row control mode callbacks (row tap -> "app", trailing icon -> "desktop").
 	specR, ok := tt.Find("macOS · Apple M4 Max · 64 GB")
 	if !ok {
 		t.Fatalf("missing Mac Studio spec bounds; texts=%v", tt.Texts())
 	}
+	rowTargetY := specR.Y + specR.H/2
 	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesSnugControl())
 	if recHost.openedHostID != localServerID || recHost.openedViewMode != "app" {
 		t.Fatalf("expected ingress gateway app-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
 	}
-	clickAccessBelow(t, tt, ui.RoleButton, tx.MobileNodesSnugControl(), specR.Y)
+	clickAccessCoveringY(t, tt, ui.RoleButton, tx.MobileNodesSnugControl(), rowTargetY)
 	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "app" {
 		t.Fatalf("expected app-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
 	}
-	clickAccessBelow(t, tt, ui.RoleButton, tx.MobileNodesDesktopControl(), specR.Y)
+	clickAccessCoveringY(t, tt, ui.RoleButton, tx.MobileNodesDesktopControl(), rowTargetY)
 	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "desktop" {
 		t.Fatalf("expected desktop-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
 	}
@@ -712,6 +925,13 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	clickAccessCenter(t, tt, ui.RoleButton, tx.RemoteDesktopDisconnect())
 	if recHost.disconnectedKey != "mac-studio" {
 		t.Fatalf("expected disconnect key mac-studio, got %q", recHost.disconnectedKey)
+	}
+
+	// Verify dark-mode rendering snapshot too when KONG_RENDER_DIR is active.
+	if os.Getenv("KONG_RENDER_DIR") != "" {
+		recHost.residents = nil
+		clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarToggleAppearance())
+		savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-dark", tt)
 	}
 }
 

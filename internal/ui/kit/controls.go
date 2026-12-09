@@ -17,7 +17,7 @@ func SegmentedControlBase(c *ui.Context, key any, anim ui.Animation, padX float3
 	parts := ui.SegmentedBase(c, value, len(labels))
 	track := parts.Track
 	t := c.Theme()
-	touch := UsesTouchControls(c)
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
 	_, _, _, _, _, trackColor, segmentColor, _ := SettingsSurfacesFor(t)
 	trackH := float32(28)
 	trackPad := float32(2)
@@ -26,14 +26,17 @@ func SegmentedControlBase(c *ui.Context, key any, anim ui.Animation, padX float3
 	segRadius := float32(6)
 	fontSize := float32(12.5)
 	if touch {
-		trackH = 38
+		trackH = 34
 		trackPad = 3
-		trackRadius = 10
-		segH = 32
-		segRadius = 8
+		trackRadius = 9
+		segH = 28
+		segRadius = 7
 		fontSize = 13
 	}
-	track.Height(trackH).Padding(trackPad).Gap(2).Radius(trackRadius).Background(trackColor).Border(1, t.Text.Alpha(.08))
+	track.Height(trackH).Padding(trackPad).Gap(2).Radius(trackRadius).Background(trackColor)
+	if !touch {
+		track.Border(1, t.Text.Alpha(.08))
+	}
 	if !growDesktop {
 		track.Shrink(0)
 	}
@@ -65,6 +68,7 @@ func SegmentedControlBase(c *ui.Context, key any, anim ui.Animation, padX float3
 			} else if i != *value && b.Pressed() {
 				b.Background(t.Text.Alpha(.07))
 			}
+			ApplyHoverColorTransition(c, b)
 			labelColor := t.Text.Mix(t.TextMuted, .38)
 			weight := 400
 			if i == *value {
@@ -109,7 +113,7 @@ func SettingsSwitch(c *ui.Context, value *bool) ui.Element {
 
 func SettingsSwitchKeyed(c *ui.Context, value *bool) ui.Element {
 	t := c.Theme()
-	touch := UsesTouchControls(c)
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
 	swW, swH, swR := float32(36), float32(18), float32(9)
 	if touch {
 		swW, swH, swR = 46, 26, 13
@@ -199,26 +203,38 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 	if b.Changed() {
 		PlayTouchHapticSelection(c)
 	}
-	fill := segmentColor
-	if t.Dark {
-		fill = t.Background.Mix(ui.Hex("#ffffff"), .08)
-	}
-	if b.Pressed() {
-		fill = fill.Mix(t.Text, .07)
-	} else if TouchHover(c, b) {
-		fill = fill.Mix(t.Text, .035)
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
+	var fill ui.Color
+	if touch {
+		fill = mobileSoftNeutralFill(t, TouchHover(c, b), b.Pressed())
+	} else {
+		fill = segmentColor
+		if t.Dark {
+			fill = t.Background.Mix(ui.Hex("#ffffff"), .08)
+		}
+		if b.Pressed() {
+			fill = fill.Mix(t.Text, .07)
+		} else if TouchHover(c, b) {
+			fill = fill.Mix(t.Text, .035)
+		}
 	}
 	ctrlH := WorkspaceControlSize(c, 26)
 	radius := float32(7)
 	fontSize := float32(12.5)
-	if UsesTouchControls(c) {
-		ctrlH = max(ctrlH, 40)
+	minW := float32(132)
+	if touch {
+		ctrlH = 34
 		radius = 9
-		fontSize = 13.5
+		fontSize = 13
+		minW = 104
 	}
-	b.Height(ctrlH).Padding(0, 8, 0, 11).Gap(8).Radius(radius).
-		Background(fill).Border(1, t.Text.Alpha(.12)).
-		TextColor(t.Text).Justify(ui.SpaceBetween).MinWidth(132)
+	b.MinHeight(ctrlH).Padding(0, 9, 0, 11).Gap(6).Radius(radius).
+		Background(fill).
+		TextColor(t.Text).Justify(ui.SpaceBetween).MinWidth(minW)
+	if !touch {
+		b.Height(ctrlH).Border(1, t.Text.Alpha(.12))
+	}
+	ApplyHoverColorTransition(c, b)
 	ApplyTouchPressScale(c, b, 0.97, c.Preferences().ReduceMotion)
 	shownLabel := *selected
 	if shownLabel == "" {
@@ -231,10 +247,14 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 		}
 	}
 	b.Children(func() {
-		ui.Text(c, shownLabel).FontSize(fontSize).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1)
-		ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
-			ChevronUpDown.StandardView(c, t.TextMuted)
-		})
+		ApplyContentMorphTransition(c, ui.Text(c, shownLabel).FontSize(fontSize).FontWeight(500).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1))
+		if touch {
+			ChevronUpDown.StandardView(c, t.TextMuted).Shrink(0)
+		} else {
+			ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
+				ChevronUpDown.StandardView(c, t.TextMuted)
+			})
+		}
 	})
 
 	if IsPhoneWorkspace(c) {
@@ -254,7 +274,7 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 						case item.Pressed():
 							item.Background(t.Text.Alpha(.10))
 						case isCurrent:
-							item.Background(selectedColor).Border(0.5, t.Accent.Alpha(.35))
+							item.Background(selectedColor)
 						}
 						ApplyTouchPressScale(c, item, 0.985, c.Preferences().ReduceMotion)
 						item.Children(func() {
@@ -298,6 +318,7 @@ func SettingsSelect(c *ui.Context, selected *string, options []SelectOption, opt
 				case item.Highlighted(), opt.Value == *selected:
 					item.Background(selectedColor)
 				}
+				ApplyHoverColorTransition(c, item)
 				isCurrent := opt.Value == *selected
 				item.Children(func() {
 					ui.Box(c).Size(12, 12).Shrink(0).Center().Children(func() {
@@ -327,27 +348,57 @@ func SettingsButtonFill(t *ui.Theme, segmentColor ui.Color, hovered, pressed boo
 	return fill
 }
 
+func mobileSoftNeutralFill(t *ui.Theme, hovered, pressed bool) ui.Color {
+	if t.Dark {
+		if pressed {
+			return t.Text.Alpha(.18)
+		}
+		if hovered {
+			return t.Text.Alpha(.13)
+		}
+		return t.Text.Alpha(.09)
+	}
+	if pressed {
+		return t.Text.Alpha(.12)
+	}
+	if hovered {
+		return t.Text.Alpha(.085)
+	}
+	return t.Text.Alpha(.058)
+}
+
 func SettingsButton(c *ui.Context, key string, p Palette, label string) ui.Element {
 	t := c.Theme()
 	_, _, _, _, _, _, segmentColor, _ := SettingsSurfacesFor(t)
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
 	h := WorkspaceControlSize(c, 26)
 	padX := float32(12)
 	r := float32(7)
 	fontSize := float32(12.5)
-	if UsesTouchControls(c) {
-		h = max(h, 40)
-		padX = 14
-		r = 10
-		fontSize = 13.5
+	weight := 400
+	if touch {
+		h = 34
+		padX = 12
+		r = 9
+		fontSize = 13
+		weight = 500
 	}
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(0, padX).Radius(r).Center().Shrink(0)
-	b.Background(SettingsButtonFill(t, segmentColor, TouchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.13))
+	b := ui.ButtonBase(c.Key(key)).Label(label).MinHeight(h).Padding(0, padX).Radius(r).Center().Shrink(0)
+	if touch {
+		b.Background(mobileSoftNeutralFill(t, TouchHover(c, b), b.Pressed()))
+	} else {
+		b.Height(h).Background(SettingsButtonFill(t, segmentColor, TouchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.13))
+	}
+	ApplyHoverColorTransition(c, b)
 	ApplyTouchPressScale(c, b, 0.96, c.Preferences().ReduceMotion)
 	if b.Clicked() {
 		PlayTouchHapticSelection(c)
 	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(fontSize).SingleLine().TextColor(p.Text)
+		txt := ui.Text(c, label).FontSize(fontSize).SingleLine().TextColor(p.Text)
+		if weight != 400 {
+			txt.FontWeight(weight)
+		}
 	})
 	return b
 }
@@ -358,23 +409,22 @@ func SettingsButton(c *ui.Context, key string, p Palette, label string) ui.Eleme
 // inside, preventing boxed buttons from colliding with the header hairline.
 func SettingsHeaderActionButton(c *ui.Context, key string, p Palette, label string) ui.Element {
 	t := c.Theme()
-	_, _, _, _, _, _, segmentColor, _ := SettingsSurfacesFor(t)
-	if !UsesTouchControls(c) {
+	if !UsesTouchControls(c) && !IsPhoneWorkspace(c) {
 		return SettingsButton(c, key, p, label)
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(label).
 		MinHeight(MinTouchTarget).MinWidth(MinTouchTarget).Center().Shrink(0)
 	_, _, _ = b.PressedPointer()
-	fill := SettingsButtonFill(t, segmentColor, TouchHover(c, b), b.Pressed())
+	fill := mobileSoftNeutralFill(t, TouchHover(c, b), b.Pressed())
 	if b.Clicked() {
 		PlayTouchHapticLight(c)
 	}
 	b.Children(func() {
 		pill := ui.Row(c).Height(32).MinWidth(MinTouchTarget).Padding(0, 14).Radius(16).Center().
-			Background(fill).Border(0.75, t.Text.Alpha(.13))
+			Background(fill)
 		ApplyInteractivePressScaleTarget(c, b, pill, DesktopPressScaleFromTouch(0.94), 0.94, c.Preferences().ReduceMotion)
 		pill.Children(func() {
-			ui.Text(c, label).FontSize(14).FontWeight(500).SingleLine().TextColor(p.Text)
+			ui.Text(c, label).FontSize(13.5).FontWeight(500).SingleLine().TextColor(p.Text)
 		})
 	})
 	return b
@@ -382,48 +432,60 @@ func SettingsHeaderActionButton(c *ui.Context, key string, p Palette, label stri
 
 func SettingsPrimaryButton(c *ui.Context, key string, p Palette, label string) ui.Element {
 	white := ui.Hex("#ffffff")
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
 	h := WorkspaceControlSize(c, 26)
 	padX := float32(12)
 	r := float32(7)
 	fontSize := float32(12.5)
-	if UsesTouchControls(c) {
-		h = max(h, 40)
-		padX = 16
+	weight := 500
+	if touch {
+		h = 34
+		padX = 14
 		r = 9
-		fontSize = 13.5
+		fontSize = 13
+		weight = 600
 	}
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(0, padX).Radius(r).Center().Shrink(0)
+	b := ui.ButtonBase(c.Key(key)).Label(label).MinHeight(h).Padding(0, padX).Radius(r).Center().Shrink(0)
 	fill := p.Accent
 	if b.Pressed() {
 		fill = fill.Mix(ui.Hex("#000000"), .12)
 	} else if TouchHover(c, b) {
 		fill = fill.Mix(white, .10)
 	}
-	b.Background(fill).Border(1, p.Accent.Mix(white, .18))
+	b.Background(fill)
+	if !touch {
+		b.Height(h).Border(1, p.Accent.Mix(white, .18))
+	}
+	ApplyHoverColorTransition(c, b)
 	ApplyTouchPressScale(c, b, 0.96, c.Preferences().ReduceMotion)
 	if b.Clicked() {
 		PlayTouchHapticMedium(c)
 	}
+	fg := p.AccentOnSolid
+	if fg.A == 0 {
+		fg = white
+	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(fontSize).FontWeight(500).SingleLine().TextColor(p.AccentOnSolid)
+		ui.Text(c, label).FontSize(fontSize).FontWeight(weight).SingleLine().TextColor(fg)
 	})
 	return b
 }
 
 func SettingsDangerButton(c *ui.Context, key string, p Palette, label string) ui.Element {
 	t := c.Theme()
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
 	h := WorkspaceControlSize(c, 26)
 	padX := float32(12)
 	r := float32(7)
 	fontSize := float32(12.5)
-	if UsesTouchControls(c) {
-		h = max(h, 40)
-		padX = 16
+	if touch {
+		h = 34
+		padX = 14
 		r = 9
-		fontSize = 13.5
+		fontSize = 13
 	}
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(0, padX).Radius(r).Center().Shrink(0)
-	fill := p.Danger.Alpha(.12)
+	b := ui.ButtonBase(c.Key(key)).Label(label).MinHeight(h).Padding(0, padX).Radius(r).Center().Shrink(0)
+	fill := p.Danger.Alpha(.11)
 	border := p.Danger.Alpha(.34)
 	fg := p.Danger
 	if t.Dark {
@@ -432,11 +494,15 @@ func SettingsDangerButton(c *ui.Context, key string, p Palette, label string) ui
 		fg = p.Danger.Mix(ui.Hex("#ffffff"), .18)
 	}
 	if b.Pressed() {
-		fill = p.Danger.Alpha(.26)
+		fill = p.Danger.Alpha(.24)
 	} else if TouchHover(c, b) {
-		fill = p.Danger.Alpha(.21)
+		fill = p.Danger.Alpha(.18)
 	}
-	b.Background(fill).Border(1, border)
+	b.Background(fill)
+	if !touch {
+		b.Height(h).Border(1, border)
+	}
+	ApplyHoverColorTransition(c, b)
 	ApplyTouchPressScale(c, b, 0.96, c.Preferences().ReduceMotion)
 	if b.Clicked() {
 		PlayTouchHapticWarning(c)
@@ -450,20 +516,30 @@ func SettingsDangerButton(c *ui.Context, key string, p Palette, label string) ui
 func SettingsIconButton(c *ui.Context, key string, p Palette, label string, icon IconRef) ui.Element {
 	t := c.Theme()
 	_, _, _, _, _, _, segmentColor, _ := SettingsSurfacesFor(t)
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
 	sz := WorkspaceControlSize(c, 26)
 	r := float32(7)
-	if UsesTouchControls(c) {
-		sz = max(sz, 38)
+	if touch {
+		sz = 34
 		r = 9
 	}
 	b := ui.ButtonBase(c.Key(key)).Label(label).Size(sz, sz).Radius(r).Center().Shrink(0)
-	b.Background(SettingsButtonFill(t, segmentColor, TouchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.12))
+	iconCol := p.Text
+	if touch {
+		b.Background(mobileSoftNeutralFill(t, TouchHover(c, b), b.Pressed()))
+		if !b.Pressed() && !TouchHover(c, b) {
+			iconCol = p.Muted
+		}
+	} else {
+		b.Background(SettingsButtonFill(t, segmentColor, TouchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.12))
+	}
+	ApplyHoverColorTransition(c, b)
 	ApplyTouchPressScale(c, b, 0.93, c.Preferences().ReduceMotion)
 	if b.Clicked() {
 		PlayTouchHapticSelection(c)
 	}
 	b.Children(func() {
-		icon.StandardView(c, p.Text)
+		icon.StandardView(c, iconCol)
 	})
 	return b
 }
@@ -471,7 +547,9 @@ func SettingsIconButton(c *ui.Context, key string, p Palette, label string, icon
 func SettingsTextField(c *ui.Context, key string, value *string, label, placeholder string, width float32) ui.Element {
 	t := c.Theme()
 	_, _, cardColor, searchBg, _, _, _, _ := SettingsSurfacesFor(t)
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
 	fieldBg := searchBg
+	borderW := float32(1)
 	borderCol := t.Text.Alpha(.18)
 	if !t.Dark {
 		fieldBg = cardColor.Mix(t.Text, .028)
@@ -480,19 +558,32 @@ func SettingsTextField(c *ui.Context, key string, value *string, label, placehol
 	h := WorkspaceControlSize(c, 28)
 	r := float32(7)
 	fontSize := float32(12.5)
-	if UsesTouchControls(c) {
-		h = max(h, 40)
+	if touch {
+		h = 36
 		r = 9
 		fontSize = 13.5
+		borderW = 0.5
+		if t.Dark {
+			fieldBg = t.Text.Alpha(.065)
+			borderCol = t.Text.Alpha(.14)
+		} else {
+			fieldBg = t.Text.Alpha(.042)
+			borderCol = t.Text.Alpha(.11)
+		}
 	}
 	in := ui.TextInput(c.Key(key), value).Label(label).Placeholder(placeholder).
 		Height(h).Padding(0, 11).Radius(r).FontSize(fontSize).
-		Background(fieldBg).Border(1, borderCol).Shrink(1)
+		Background(fieldBg).Border(borderW, borderCol).Shrink(1)
 	if in.Focused() {
 		in.Border(1.25, t.Accent.Alpha(.65))
 	}
+	ApplyHoverColorTransition(c, in)
 	if width > 0 {
-		in.Width(width).MinWidth(min(width, 160))
+		if IsPhoneWorkspace(c) && width >= 140 {
+			in.Grow(1).MinWidth(min(width, 110))
+		} else {
+			in.Width(width).MinWidth(min(width, 160))
+		}
 	}
 	return in
 }

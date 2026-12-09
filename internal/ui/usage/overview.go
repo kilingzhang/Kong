@@ -48,6 +48,8 @@ func renderUsageNoticesCard(c *ui.Context, p kit.Palette, tx locales.Messages, m
 func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
 	t, p, tx, win, merged := uv.t, uv.p, uv.tx, uv.win, uv.merged
 	metric := u.host.UsagePrefs().Metric
+	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
+	cardBorderW := usageCardBorderWidth(compact)
 	heroLeft := func() {
 		col := ui.Column(c).Gap(12)
 		if compact {
@@ -140,8 +142,8 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 							}
 							secondary = tx.UsageProviderSecondaryTokens(kongproto.FormatPercent(share), kongproto.FormatUSD(pt.CostUSD))
 						}
-						ui.Row(c.Key("prov-rank-"+string(pt.Provider))).FillWidth().Padding(7, 10).Radius(9).
-							Background(p.SurfaceRaised).Border(1, p.Border).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Row(c.Key("prov-rank-"+string(pt.Provider))).FillWidth().Padding(7, 10).Radius(kit.PhoneCardRadius).
+							Background(cardBg).Border(cardBorderW, cardBorder).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Box(c).Size(7, 7).Radius(3.5).Shrink(0).Background(col)
 							usageProviderIcon(pt.Provider).StandardView(c, col)
 							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
@@ -172,8 +174,8 @@ func (u *Controller) renderUsageOverviewHero(c *ui.Context, uv usageViewCtx, isC
 		} else if !isCost {
 			chartTitle = tx.UsageDailyTokensTitle()
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Padding(14, 16).Gap(10).Radius(13).
-			Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Padding(14, 16).Gap(10).Radius(kit.PhoneCardRadius).
+			Background(cardBg).Border(cardBorderW, cardBorder).Children(func() {
 			ui.Text(c, chartTitle).FontSize(13).FontWeight(600).TextColor(p.Text)
 			u.renderUsageProviderChart(c, uv, usageChartSpec{key: "usage-main-chart", metric: metric})
 		})
@@ -209,12 +211,14 @@ func (u *Controller) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading
 			hostErrors = append(hostErrors, u.host.ServerLabel(sid)+": "+e)
 		}
 	}
+	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
+	cardBorderW := usageCardBorderWidth(compact)
 	if loading && len(merged.Buckets) == 0 && len(hostErrors) == 0 {
-		ui.Column(c).FillWidth().Gap(16).Children(func() {
-			ui.Box(c).FillWidth().Height(220).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).Center().Children(func() {
+		ui.Column(c).FillWidth().Gap(14).Children(func() {
+			ui.Box(c).FillWidth().Height(220).Radius(kit.PhoneCardRadius).Background(cardBg).Border(cardBorderW, cardBorder).Center().Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, u.host.MotionDisabled(c))
 			})
-			ui.Box(c).FillWidth().Height(76).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
+			ui.Box(c).FillWidth().Height(76).Radius(kit.PhoneCardRadius).Background(cardBg).Border(cardBorderW, cardBorder)
 		})
 		return
 	}
@@ -223,22 +227,22 @@ func (u *Controller) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading
 	u.renderUsageOverviewHero(c, uv, isCost, compact)
 
 	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
-		renderUsageStatCard(c, p, tx.UsageStatProcessed(), kongproto.FormatTokens(merged.Totals.Total()))
-		renderUsageStatCard(c, p, tx.UsageStatCachedInput(), kongproto.FormatTokens(merged.Totals.CachedInputTokens))
-		renderUsageStatCard(c, p, tx.UsageStatUncachedInput(), kongproto.FormatTokens(merged.Totals.UncachedInputTokens))
-		renderUsageStatCard(c, p, tx.UsageStatOutput(), kongproto.FormatTokens(merged.Totals.OutputTokens))
-		renderUsageStatCard(c, p, tx.UsageStatCacheSavings(), kongproto.FormatUSD(merged.CacheSavingsUSD))
+		renderUsageStatCard(c, t, p, compact, tx.UsageStatProcessed(), kongproto.FormatTokens(merged.Totals.Total()))
+		renderUsageStatCard(c, t, p, compact, tx.UsageStatCachedInput(), kongproto.FormatTokens(merged.Totals.CachedInputTokens))
+		renderUsageStatCard(c, t, p, compact, tx.UsageStatUncachedInput(), kongproto.FormatTokens(merged.Totals.UncachedInputTokens))
+		renderUsageStatCard(c, t, p, compact, tx.UsageStatOutput(), kongproto.FormatTokens(merged.Totals.OutputTokens))
+		renderUsageStatCard(c, t, p, compact, tx.UsageStatCacheSavings(), kongproto.FormatUSD(merged.CacheSavingsUSD))
 	})
 
 	if merged.Totals.Total() > 0 {
 		ui.Column(c).FillWidth().Gap(14).Children(func() {
 			if isCost {
-				renderUsageCategoryCostBar(c, t, p, tx, "overview-cost-cat", merged.CategoryCost)
+				renderUsageCategoryCostBar(c, t, p, tx, compact, "overview-cost-cat", merged.CategoryCost)
 				if merged.SpeedCost.Fast+merged.SpeedCost.Ultrafast > 0 {
-					renderUsageSpeedCostBar(c, t, p, tx, "overview-speed-cat", merged.SpeedCost)
+					renderUsageSpeedCostBar(c, t, p, tx, compact, "overview-speed-cat", merged.SpeedCost)
 				}
 			} else {
-				renderUsageTokenTypeBar(c, t, p, tx, "overview-tok-cat", merged.Totals)
+				renderUsageTokenTypeBar(c, t, p, tx, compact, "overview-tok-cat", merged.Totals)
 			}
 		})
 	}
@@ -246,25 +250,30 @@ func (u *Controller) renderUsageOverview(c *ui.Context, uv usageViewCtx, loading
 	u.renderUsageBreakdownSection(c, uv, isCost, compact)
 }
 
-func renderUsageStatCard(c *ui.Context, p kit.Palette, label, value string) {
-	ui.Column(c).Grow(1).MinWidth(130).Padding(10, 12).Gap(3).Radius(11).
-		Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
+func renderUsageStatCard(c *ui.Context, t *ui.Theme, p kit.Palette, compact bool, label, value string) {
+	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
+	radius := float32(11)
+	if compact {
+		radius = kit.PhoneCardRadius
+	}
+	ui.Column(c).Grow(1).MinWidth(130).Padding(10, 12).Gap(3).Radius(radius).
+		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).Children(func() {
 		ui.Text(c, label).FontSize(11).TextColor(p.Muted).SingleLine()
 		kit.ApplyNumericRollTransition(c, ui.Text(c, value).FontSize(16).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 	})
 }
 
-func renderUsageTokenTypeBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, key string, tot kongproto.TokenTotals) {
+func renderUsageTokenTypeBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, compact bool, key string, tot kongproto.TokenTotals) {
 	segs := []usageShareSegment{
 		{key: "in", label: tx.UsageSegInput(), value: float64(tot.UncachedInputTokens), valueLabel: kongproto.FormatTokens(tot.UncachedInputTokens), color: p.Text.Mix(p.Canvas, 0.40)},
 		{key: "cr", label: tx.UsageSegCacheRead(), value: float64(tot.CachedInputTokens), valueLabel: kongproto.FormatTokens(tot.CachedInputTokens), color: p.Text.Mix(p.Canvas, 0.70)},
 		{key: "cw", label: tx.UsageSegCacheWrite(), value: float64(tot.CacheCreationTokens), valueLabel: kongproto.FormatTokens(tot.CacheCreationTokens), color: p.Text.Mix(p.Canvas, 0.28)},
 		{key: "out", label: tx.UsageSegOutput(), value: float64(tot.OutputTokens), valueLabel: kongproto.FormatTokens(tot.OutputTokens), color: p.Text},
 	}
-	renderUsageShareBar(c, t, p, key, tx.UsageTokensByType(), "", segs)
+	renderUsageShareBar(c, usageShareBarArgs{t: t, p: p, compact: compact, key: key, title: tx.UsageTokensByType(), segments: segs})
 }
 
-func renderUsageCategoryCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, key string, cat kongproto.MergedCategoryCost) {
+func renderUsageCategoryCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, compact bool, key string, cat kongproto.MergedCategoryCost) {
 	segs := []usageShareSegment{
 		{key: "in", label: tx.UsageSegInput(), value: cat.Input, valueLabel: kongproto.FormatUSD(cat.Input), color: p.Text.Mix(p.Canvas, 0.40)},
 		{key: "cr", label: tx.UsageSegCacheRead(), value: cat.CacheRead, valueLabel: kongproto.FormatUSD(cat.CacheRead), color: p.Text.Mix(p.Canvas, 0.70)},
@@ -274,10 +283,10 @@ func renderUsageCategoryCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx lo
 	if cat.Unsplit >= 0.005 {
 		segs = append(segs, usageShareSegment{key: "other", label: tx.UsageSegOther(), value: cat.Unsplit, valueLabel: kongproto.FormatUSD(cat.Unsplit), color: p.Text.Mix(p.Canvas, 0.56)})
 	}
-	renderUsageShareBar(c, t, p, key, tx.UsageCostByType(), "", segs)
+	renderUsageShareBar(c, usageShareBarArgs{t: t, p: p, compact: compact, key: key, title: tx.UsageCostByType(), segments: segs})
 }
 
-func renderUsageSpeedCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, key string, sp kongproto.MergedSpeedCost) {
+func renderUsageSpeedCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, compact bool, key string, sp kongproto.MergedSpeedCost) {
 	aside := ""
 	if sp.Premium > 0.005 {
 		aside = tx.UsageSpeedPremium(kongproto.FormatUSD(sp.Premium))
@@ -287,18 +296,21 @@ func renderUsageSpeedCostBar(c *ui.Context, t *ui.Theme, p kit.Palette, tx local
 		{key: "fast", label: tx.UsageSegFast(), value: sp.Fast, valueLabel: kongproto.FormatUSD(sp.Fast), color: p.Text.Mix(p.Canvas, 0.34)},
 		{key: "ultra", label: tx.UsageSegUltrafast(), value: sp.Ultrafast, valueLabel: kongproto.FormatUSD(sp.Ultrafast), color: p.Text},
 	}
-	renderUsageShareBar(c, t, p, key, tx.UsageCostBySpeed(), aside, segs)
+	renderUsageShareBar(c, usageShareBarArgs{t: t, p: p, compact: compact, key: key, title: tx.UsageCostBySpeed(), aside: aside, segments: segs})
 }
 
-func renderUsageShareBar(
-	c *ui.Context,
-	_ *ui.Theme,
-	p kit.Palette,
-	key string,
-	title string,
-	aside string,
-	segments []usageShareSegment,
-) {
+type usageShareBarArgs struct {
+	t        *ui.Theme
+	p        kit.Palette
+	compact  bool
+	key      string
+	title    string
+	aside    string
+	segments []usageShareSegment
+}
+
+func renderUsageShareBar(c *ui.Context, args usageShareBarArgs) {
+	t, p, compact, key, title, aside, segments := args.t, args.p, args.compact, args.key, args.title, args.aside, args.segments
 	var nonZero []usageShareSegment
 	total := 0.0
 	for _, s := range segments {
@@ -311,8 +323,13 @@ func renderUsageShareBar(
 		return
 	}
 
-	ui.Column(c.Key("share-"+key)).FillWidth().Padding(12, 14).Gap(8).Radius(12).
-		Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
+	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
+	radius := float32(12)
+	if compact {
+		radius = kit.PhoneCardRadius
+	}
+	ui.Column(c.Key("share-"+key)).FillWidth().Padding(12, 14).Gap(8).Radius(radius).
+		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(p.Text)
 			if aside != "" {
@@ -513,13 +530,14 @@ func renderUsageTimeBreakdownTable(c *ui.Context, uv usageViewCtx, timeLabel str
 }
 
 func (u *Controller) renderUsageBreakdownSection(c *ui.Context, uv usageViewCtx, isCost, compact bool) {
-	p, tx, win := uv.p, uv.tx, uv.win
+	t, p, tx, win := uv.t, uv.p, uv.tx, uv.win
 	timeLabel := tx.UsageBreakdownTabDay()
 	if win.Resolution == kongproto.ResolutionHour {
 		timeLabel = tx.UsageBreakdownTabHour()
 	}
-	ui.Column(c.Key("usage-breakdown")).FillWidth().Padding(14, 16).Gap(12).Radius(13).
-		Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
+	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
+	ui.Column(c.Key("usage-breakdown")).FillWidth().Padding(14, 16).Gap(12).Radius(kit.PhoneCardRadius).
+		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			usageSegmented(c, "usage-breakdown-seg", u.usageSegmentedAnim(), &u.BreakdownSeg, tx.UsageBreakdownTabModel(), timeLabel).OnChange(func() {
 				if u.BreakdownSeg == 1 {

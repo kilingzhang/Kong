@@ -230,13 +230,13 @@ func (u *Controller) renderUsageModelDialog(
 							if !model.IsCostUnknown() {
 								costVal = kongproto.FormatUSD(model.CostUSD)
 							}
-							renderUsageStatCard(c, p, tx.UsageColCost(), costVal)
-							renderUsageStatCard(c, p, tx.UsageColTokens(), kongproto.FormatTokens(model.Totals.Total()))
+							renderUsageStatCard(c, t, p, sheet, tx.UsageColCost(), costVal)
+							renderUsageStatCard(c, t, p, sheet, tx.UsageColTokens(), kongproto.FormatTokens(model.Totals.Total()))
 							if per1M, ok := model.Per1MTokensUSD(); ok {
-								renderUsageStatCard(c, p, tx.UsageModelPer1M(), kongproto.FormatUSD(per1M))
+								renderUsageStatCard(c, t, p, sheet, tx.UsageModelPer1M(), kongproto.FormatUSD(per1M))
 							}
 							if hit, ok := model.CacheHitShare(); ok {
-								renderUsageStatCard(c, p, tx.UsageModelCacheHit(), kongproto.FormatPercent(hit))
+								renderUsageStatCard(c, t, p, sheet, tx.UsageModelCacheHit(), kongproto.FormatPercent(hit))
 							}
 						})
 
@@ -247,13 +247,13 @@ func (u *Controller) renderUsageModelDialog(
 
 						// Share bars
 						if !model.IsCostUnknown() && model.CostUSD > 0 {
-							renderUsageCategoryCostBar(c, t, p, tx, "model-cost-cat", model.CategoryCost)
+							renderUsageCategoryCostBar(c, t, p, tx, sheet, "model-cost-cat", model.CategoryCost)
 						}
 						if model.Totals.Total() > 0 {
-							renderUsageTokenTypeBar(c, t, p, tx, "model-tok-cat", model.Totals)
+							renderUsageTokenTypeBar(c, t, p, tx, sheet, "model-tok-cat", model.Totals)
 						}
 						if model.SpeedCost.Fast+model.SpeedCost.Ultrafast > 0 {
-							renderUsageSpeedCostBar(c, t, p, tx, "model-speed-cat", model.SpeedCost)
+							renderUsageSpeedCostBar(c, t, p, tx, sheet, "model-speed-cat", model.SpeedCost)
 						}
 					})
 				})

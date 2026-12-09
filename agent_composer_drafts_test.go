@@ -1,11 +1,11 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	chat "kong/internal/ui/chat"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,8 +101,8 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	pv.ReqDeck.ReqActiveID = "req-1"
 	pv.ReqDeck.ReqDraftAnswers = map[string][]string{"q1": {"Allow"}}
 	tt.Frame()
-	if pv.Draft != "unsent draft in s1" {
-		t.Fatalf("expected typed s1 draft, got %q", pv.Draft)
+	if pv.Draft != "unsent draft in s1 $review " || len(pv.SelectedSkills) != 0 {
+		t.Fatalf("expected s1 draft with inline skill token, got draft=%q skills=%+v", pv.Draft, pv.SelectedSkills)
 	}
 
 	// 2. Switch to s2 -> s1 draft is isolated and s2 gets its own draft.
@@ -117,14 +117,14 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	// 3. Switch back to s1 -> s1's unsent draft and metadata return.
 	a.chatCtrl().SwitchBlockSession(blk, s1.ID)
 	tt.Frame()
-	if pv.Draft != "unsent draft in s1" {
-		t.Fatalf("expected restored s1 draft, got %q", pv.Draft)
+	if pv.Draft != "unsent draft in s1 $review " {
+		t.Fatalf("expected restored s1 draft with inline skill token, got %q", pv.Draft)
 	}
 	if len(pv.Attachments) != 1 || pv.Attachments[0] != noteFile {
 		t.Fatalf("expected restored s1 attachment, got %v", pv.Attachments)
 	}
-	if len(pv.SelectedSkills) != 1 || pv.SelectedSkills[0].Name != "review" {
-		t.Fatalf("expected restored s1 skill, got %+v", pv.SelectedSkills)
+	if len(pv.SelectedSkills) != 0 {
+		t.Fatalf("expected restored s1 skill to stay inline, got %+v", pv.SelectedSkills)
 	}
 	if len(pv.Mentions) != 1 || pv.Mentions[0].Name != "note.txt" {
 		t.Fatalf("expected restored s1 mention, got %+v", pv.Mentions)
@@ -187,7 +187,7 @@ func TestComposerDraftsPersistAcrossSessionSwitchAndRestart(t *testing.T) {
 	svB1.PendingRequests = []agentproto.PendingRequest{pendingReq}
 	b.chatCtrl().SwitchBlockSession(blkB, s1.ID)
 	ttB.Frame()
-	if pvB.Draft != "unsent draft in s1" || len(pvB.Attachments) != 1 || pvB.Attachments[0] != noteFile {
+	if pvB.Draft != "unsent draft in s1 $review " || len(pvB.Attachments) != 1 || pvB.Attachments[0] != noteFile {
 		t.Fatalf("expected s1 draft+attachment after restart, got draft=%q atts=%v", pvB.Draft, pvB.Attachments)
 	}
 	if !slices.Equal(pvB.ReqDeck.ReqDraftAnswers["q1"], []string{"Allow"}) {

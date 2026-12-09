@@ -65,3 +65,87 @@ func TestClaudeRestartRuntimeDefersWhenBusyAndForcesOnDemand(t *testing.T) {
 		t.Fatal("forced restart must close the busy process")
 	}
 }
+
+func TestClaudeForcedRestartDefersWhileServiceListenerExists(t *testing.T) {
+	for _, state := range []agentsvc.ServiceProbeState{agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown} {
+		t.Run(serviceProbeStateName(state), func(t *testing.T) {
+			fp := newAlignmentFakeProc()
+			drv := NewDriver(Options{
+				ExecutablePath: "/fake/claude",
+				ProcessFactory: fp.factory,
+			})
+			defer drv.Close()
+			ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+				SessionID:   "sess-restart-service",
+				Cwd:         t.TempDir(),
+				RuntimeMode: agentproto.RuntimeModeFullAccess,
+				OnEvent:     func(agentproto.SessionEvent) {},
+			})
+			if err != nil {
+				t.Fatalf("OpenSession: %v", err)
+			}
+			cs := ps.(*Session)
+			drv.serviceProbe = func(int) agentsvc.ServiceProbeState { return state }
+
+			restarted, deferred := drv.RestartRuntime(true)
+			if restarted || !deferred {
+				t.Fatalf("RestartRuntime = (%v, %v), want (false, true)", restarted, deferred)
+			}
+			cs.mu.Lock()
+			kept := cs.proc != nil
+			pinned := cs.procState.servicePinned
+			cs.mu.Unlock()
+			if !kept {
+				t.Fatal("service-owning Claude process was closed")
+			}
+			if !pinned {
+				t.Fatal("service-owning Claude session was not pinned")
+			}
+		})
+	}
+}
+
+func TestClaudeSelectionRestartDefersWhileServiceListenerExists(t *testing.T) {
+	fp := newAlignmentFakeProc()
+	drv := NewDriver(Options{
+		ExecutablePath: "/fake/claude",
+		ProcessFactory: fp.factory,
+	})
+	defer drv.Close()
+	ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:   "sess-selection-service",
+		Cwd:         t.TempDir(),
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent:     func(agentproto.SessionEvent) {},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	cs := ps.(*Session)
+	drv.serviceProbe = func(int) agentsvc.ServiceProbeState { return agentsvc.ServiceProbeFound }
+
+	if err := cs.restartClaudeSessionForSelection(context.Background(), claudeSelectionSwitchSpec{}); err == nil {
+		t.Fatal("selection restart succeeded while a service listener was running")
+	}
+	cs.mu.Lock()
+	kept := cs.proc != nil
+	pinned := cs.procState.servicePinned
+	cs.mu.Unlock()
+	if !kept {
+		t.Fatal("selection restart closed a service-owning Claude process")
+	}
+	if !pinned {
+		t.Fatal("selection restart did not pin the service-owning session")
+	}
+}
+
+func serviceProbeStateName(state agentsvc.ServiceProbeState) string {
+	switch state {
+	case agentsvc.ServiceProbeFound:
+		return "found"
+	case agentsvc.ServiceProbeUnknown:
+		return "unknown"
+	default:
+		return "none"
+	}
+}

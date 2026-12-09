@@ -74,7 +74,7 @@ func deviceAttributeRows(tx locales.Messages, card *kongproto.NodeCard) [][2]str
 		hardware = *card.Hardware
 	}
 	rows := [][2]string{
-		{tx.DeviceAttributeOS(), kit.FirstNonEmptyString(card.Capabilities.OS, card.Platform)},
+		{tx.DeviceAttributeOS(), formatDeviceAttributeOS(kit.FirstNonEmptyString(card.Capabilities.OS, card.Platform))},
 		{tx.DeviceAttributeArch(), card.Capabilities.Arch},
 		{tx.DeviceAttributeModel(), hardware.Model},
 		{tx.DeviceAttributeChip(), hardware.Chip},
@@ -98,7 +98,7 @@ func deviceAttributeSummary(card *kongproto.NodeCard) string {
 	if card.Hardware != nil && card.Hardware.MemoryBytes > 0 {
 		parts = append(parts, kit.FormatDeviceMemory(card.Hardware.MemoryBytes))
 	}
-	parts = append(parts, kit.FirstNonEmptyString(card.Capabilities.OS, card.Platform))
+	parts = append(parts, formatDeviceAttributeOS(kit.FirstNonEmptyString(card.Capabilities.OS, card.Platform)))
 	summary := make([]string, 0, len(parts))
 	for _, part := range parts {
 		if part != "" {
@@ -106,6 +106,22 @@ func deviceAttributeSummary(card *kongproto.NodeCard) string {
 		}
 	}
 	return strings.Join(summary, " · ")
+}
+
+func formatDeviceAttributeOS(raw string) string {
+	s := strings.TrimSpace(raw)
+	switch strings.ToLower(s) {
+	case "darwin", "macos":
+		return "macOS"
+	case "windows":
+		return "Windows"
+	case "linux":
+		return "Linux"
+	case "ios":
+		return "iOS"
+	default:
+		return s
+	}
 }
 
 func (d *Controller) renderDeviceAttributeGrid(c *ui.Context, p kit.Palette, tx locales.Messages, card *kongproto.NodeCard) {
@@ -144,33 +160,72 @@ func (d *Controller) renderDeviceLabels(c *ui.Context, p kit.Palette, tx locales
 	}
 	locked := draft.Saving || !view.connected
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(c.Theme())
-	kit.SettingsRow(c, p, tx.DeviceLabelsTitle(), tx.DeviceLabelsHint(), func() {
-		ui.Column(c).Shrink(0).Gap(8).AlignItems(ui.End).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.SettingsTextField(c, "device-label-input", &draft.Input, tx.DeviceLabelsNew(), tx.DeviceLabelsNew(), 200).
+	if kit.IsPhoneWorkspace(c) {
+		ui.Column(c).FillWidth().Padding(10, 0).Gap(8).Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				ui.Text(c, tx.DeviceLabelsTitle()).FontSize(13.5).FontWeight(500).TextColor(p.Text)
+				ui.Text(c, tx.DeviceLabelsHint()).FontSize(11.5).TextColor(p.Muted)
+			})
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				kit.SettingsTextField(c, "device-label-input", &draft.Input, tx.DeviceLabelsNew(), tx.DeviceLabelsNew(), 0).
+					Grow(1).MinWidth(0).
 					Disabled(locked).
 					OnSubmit(func() { addDeviceLabel(draft) })
-				kit.SettingsButton(c, "device-label-add", p, tx.DeviceLabelsAdd()).
-					Height(28).
-					Disabled(locked || strings.TrimSpace(draft.Input) == "").
-					OnClick(func() { addDeviceLabel(draft) })
+				renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+					key: "device-label-add", p: p, label: tx.DeviceLabelsAdd(),
+					accent: true, softFill: true,
+					disabled: locked || strings.TrimSpace(draft.Input) == "",
+					onClick:  func() { addDeviceLabel(draft) },
+				})
 			})
 			if draft.Dirty {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					kit.SettingsButton(c, "device-label-cancel", p, tx.DeviceLabelsCancel()).
-						Disabled(draft.Saving).
-						OnClick(func() {
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+					renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+						key: "device-label-cancel", p: p, label: tx.DeviceLabelsCancel(),
+						disabled: draft.Saving,
+						onClick: func() {
 							draft.Dirty = false
 							draft.Input = ""
 							draft.Err = ""
-						})
-					kit.SettingsPrimaryButton(c, "device-label-save", p, tx.DeviceLabelsSave()).
-						Disabled(locked).
-						OnClick(func() { d.saveDeviceLabels(view.serverID, draft) })
+						},
+					})
+					renderMobileCompactGhostAction(c, mobileCompactActionOpts{
+						key: "device-label-save", p: p, label: tx.DeviceLabelsSave(),
+						accent: true, softFill: true, disabled: locked,
+						onClick: func() { d.saveDeviceLabels(view.serverID, draft) },
+					})
 				})
 			}
 		})
-	})
+	} else {
+		kit.SettingsRow(c, p, tx.DeviceLabelsTitle(), tx.DeviceLabelsHint(), func() {
+			ui.Column(c).Shrink(0).Gap(8).AlignItems(ui.End).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					kit.SettingsTextField(c, "device-label-input", &draft.Input, tx.DeviceLabelsNew(), tx.DeviceLabelsNew(), 200).
+						Disabled(locked).
+						OnSubmit(func() { addDeviceLabel(draft) })
+					kit.SettingsButton(c, "device-label-add", p, tx.DeviceLabelsAdd()).
+						Height(28).
+						Disabled(locked || strings.TrimSpace(draft.Input) == "").
+						OnClick(func() { addDeviceLabel(draft) })
+				})
+				if draft.Dirty {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						kit.SettingsButton(c, "device-label-cancel", p, tx.DeviceLabelsCancel()).
+							Disabled(draft.Saving).
+							OnClick(func() {
+								draft.Dirty = false
+								draft.Input = ""
+								draft.Err = ""
+							})
+						kit.SettingsPrimaryButton(c, "device-label-save", p, tx.DeviceLabelsSave()).
+							Disabled(locked).
+							OnClick(func() { d.saveDeviceLabels(view.serverID, draft) })
+					})
+				}
+			})
+		})
+	}
 	if len(draft.Labels) > 0 {
 		d.renderDeviceLabelChips(c, p, trackColor, tx, view, draft)
 	}

@@ -182,11 +182,10 @@ func AgentReqActionButton(c *ui.Context, o AgentReqButtonOpts) ui.Element {
 		AgentTrayFieldSurface(btn, dark, p, tones, TouchHover(c, btn), btn.Pressed())
 	}
 	if !disabled {
-		if touch {
-			ApplyTouchPressScale(c, btn, 0.95, disableMotion)
-		} else if btn.Pressed() && !disableMotion {
-			btn.Scale(0.96, 0.96)
-		}
+		ApplySmoothWidthTransition(c, btn)
+		ApplyInteractivePressScale(c, btn, 0.965, 0.95, disableMotion)
+	} else {
+		ApplySmoothWidthTransition(c, btn)
 	}
 	BindTouchClickEnabled(c, btn, !disabled, func() {
 		if !disabled && onClick != nil {
@@ -225,11 +224,8 @@ func AgentReqGhostButton(c *ui.Context, o AgentReqButtonOpts) ui.Element {
 		} else if TouchHover(c, btn) {
 			btn.Background(surf.RowHover)
 		}
-		if touch {
-			ApplyTouchPressScale(c, btn, 0.95, disableMotion)
-		} else if btn.Pressed() && !disableMotion {
-			btn.Scale(0.96, 0.96)
-		}
+		ApplyHoverColorTransition(c, btn)
+		ApplyInteractivePressScale(c, btn, 0.965, 0.95, disableMotion)
 	}
 	BindTouchClickEnabled(c, btn, !disabled, func() {
 		if !disabled && onClick != nil {

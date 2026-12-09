@@ -110,7 +110,10 @@ func (s *sqliteStore) DeleteNodeIndex(nodeID string) error {
 	if s.closed || s.db == nil {
 		return nil
 	}
-	_, err := s.db.Exec(sqlDeleteNodeIndex, id)
+	if _, err := s.db.Exec(sqlDeleteNodeIndex, id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(sqlDeleteNodeSessions, id)
 	return err
 }
 

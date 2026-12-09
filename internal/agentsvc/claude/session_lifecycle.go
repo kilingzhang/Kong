@@ -35,6 +35,7 @@ type Session struct {
 	onStep                func(agentsvc.StepEvent)
 	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 	mu                    sync.Mutex
+	procSpawnMu           sync.Mutex
 	proc                  *claudeSDK.Session
 	closed                bool
 	procState             claudeProcLifecycle
@@ -374,6 +375,7 @@ func (s *Session) bootProcessAttempt(
 }
 
 func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, forkSession bool) error {
+	s.hydrateClaudeCronState()
 	startCfg := s.prepareStartConfigLocked()
 	rt := s.resolveLaunchRuntime(ctx, resumeID, &startCfg)
 
@@ -653,6 +655,8 @@ func (s *Session) sendMCPServersControl(ctx context.Context, proc *claudeSDK.Ses
 }
 
 func (s *Session) ensureWarmProcess(ctx context.Context) (*claudeSDK.Session, error) {
+	s.procSpawnMu.Lock()
+	defer s.procSpawnMu.Unlock()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -686,7 +690,7 @@ func (s *Session) stopIdleTimerLocked() {
 func (s *Session) armIdleTimer() {
 	s.mu.Lock()
 	s.stopIdleTimerLocked()
-	if s.closed || s.turn.activeTurnID != "" || s.proc == nil {
+	if s.closed || s.turn.activeTurnID != "" || s.turn.starting || s.proc == nil {
 		s.mu.Unlock()
 		return
 	}
@@ -698,49 +702,82 @@ func (s *Session) armIdleTimer() {
 	s.mu.Unlock()
 }
 
+func (s *Session) armIdleTimerAfter(delay time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopIdleTimerLocked()
+	if s.closed || s.turn.activeTurnID != "" || s.turn.starting || s.proc == nil {
+		return
+	}
+	if delay <= 0 {
+		delay = s.driver.idleTimeout
+	}
+	s.procState.idleTimer = time.AfterFunc(delay, s.onIdleTimeout)
+}
+
 func (s *Session) recycleForExtensionChangeNow() {
 	s.restartProcessNow(false)
 }
 
-// hasActiveWorkLocked reports whether a turn, background task, or scheduled wakeup is in flight.
+// hasActiveWorkLocked reports whether a turn, background task, scheduled wakeup,
+// or live session cron is in flight.
 func (s *Session) hasActiveWorkLocked() bool {
-	return s.turn.activeTurnID != "" || s.runningBackgroundTaskCountLocked() > 0 || s.hasPendingWakeupLocked(time.Now())
+	return s.turn.activeTurnID != "" || s.turn.starting || s.procState.servicePinned || s.runningBackgroundTaskCountLocked() > 0 ||
+		s.hasPendingWakeupLocked(time.Now()) || s.hasActiveClaudeCronLocked()
 }
 
 // restartProcessNow closes this session's warm process so the next turn respawns it with
-// fresh settings. Without force a busy process is left alone and false is returned.
-func (s *Session) restartProcessNow(force bool) bool {
+// fresh settings. Without force a busy process is left alone. A live user listener always
+// defers the restart, even with force, so settings changes cannot kill a dev server.
+func (s *Session) restartProcessNow(force bool) (restarted, deferred bool) {
 	s.mu.Lock()
 	if s.closed || s.proc == nil {
 		s.mu.Unlock()
-		return false
+		return false, false
 	}
-	s.procState.recycleForExtensionChange = true
+	proc := s.proc
 	if !force && s.hasActiveWorkLocked() {
 		s.mu.Unlock()
-		return false
+		return false, true
 	}
+	s.mu.Unlock()
+
+	if proc.PID() > 0 {
+		switch s.unmanagedServiceState(proc.PID()) {
+		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+			s.setServicePinned(true)
+			return false, true
+		}
+	}
+
+	s.mu.Lock()
+	if s.closed || s.proc != proc {
+		s.mu.Unlock()
+		return false, false
+	}
+	s.procState.recycleForExtensionChange = true
 	s.stopIdleTimerLocked()
-	proc := s.proc
 	s.proc = nil
 	s.procState.idleExited = true
 	s.procState.idlePinStartedAt = time.Time{}
 	s.procState.recycleForExtensionChange = false
 	s.mu.Unlock()
 	_ = proc.Close()
-	return true
+	return true, false
 }
 
 func (s *Session) onIdleTimeout() {
 	s.mu.Lock()
-	if s.closed || s.turn.activeTurnID != "" || s.proc == nil {
+	if s.closed || s.turn.activeTurnID != "" || s.turn.starting || s.proc == nil {
 		s.procState.idleTimer = nil
 		s.mu.Unlock()
 		return
 	}
-	hasProcessBoundBg := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.heldWakeNotifications) > 0 || s.hasPendingWakeupLocked(time.Now())
+	hasProcessBoundBg := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.heldWakeNotifications) > 0 ||
+		s.hasPendingWakeupLocked(time.Now()) || s.hasActiveClaudeCronLocked()
 	guard := s.delegatedTaskWillWake
 	pinStart := s.procState.idlePinStartedAt
+	proc := s.proc
 	s.mu.Unlock()
 
 	if hasProcessBoundBg {
@@ -762,12 +799,29 @@ func (s *Session) onIdleTimeout() {
 		}
 	}
 
+	if proc != nil && proc.PID() > 0 {
+		switch s.unmanagedServiceState(proc.PID()) {
+		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+			s.setServicePinned(true)
+			s.armIdleTimerAfter(30 * time.Second)
+			return
+		default:
+			s.setServicePinned(false)
+		}
+	}
+
 	s.mu.Lock()
-	if s.closed || s.turn.activeTurnID != "" || s.proc == nil {
+	if s.closed || s.turn.activeTurnID != "" || s.turn.starting || s.proc == nil {
 		s.mu.Unlock()
 		return
 	}
-	proc := s.proc
+	if s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.heldWakeNotifications) > 0 ||
+		s.hasPendingWakeupLocked(time.Now()) || s.hasActiveClaudeCronLocked() {
+		s.mu.Unlock()
+		s.armIdleTimer()
+		return
+	}
+	proc = s.proc
 	nativeID := s.nativeThreadID
 	hadBgTasks := s.runningBackgroundTaskCountLocked() > 0 || s.clearPendingWakeupLocked()
 	tails := s.clearBackgroundTasksLocked()
@@ -777,6 +831,7 @@ func (s *Session) onIdleTimeout() {
 	s.procState.idlePinStartedAt = time.Time{}
 	s.mu.Unlock()
 
+	s.setServicePinned(false)
 	drainDetachedTaskTails(tails)
 	s.finalizeRunningSubagentsOnExit(nativeID, true)
 	if hadBgTasks {
@@ -790,6 +845,85 @@ func (s *Session) onIdleTimeout() {
 	_ = proc.Close()
 }
 
+func (s *Session) unmanagedServiceState(rootPID int) agentsvc.ServiceProbeState {
+	if rootPID <= 1 {
+		return agentsvc.ServiceProbeNone
+	}
+	if s != nil && s.driver != nil && s.driver.serviceProbe != nil {
+		return s.driver.serviceProbe(rootPID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// Claude starts user-configured MCP servers as direct children; a listening
+	// MCP server is still a user-visible service, so include direct children.
+	return agentsvc.ProbeProviderService(ctx, rootPID)
+}
+
+// OwnsProviderService reports whether the live Claude process still owns a
+// user listener, so provider switches and context clears cannot kill it.
+func (s *Session) OwnsProviderService() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	if proc == nil || proc.PID() <= 1 {
+		return false
+	}
+	switch s.unmanagedServiceState(proc.PID()) {
+	case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+		s.setServicePinned(true)
+		return true
+	default:
+		s.setServicePinned(false)
+		return false
+	}
+}
+
+// closeProcessUnlessService terminates a provider process only when a completed
+// probe proves that it owns no listener. Turn-level recovery timers must not
+// destroy a dev server or MCP listener that the user still needs.
+func (s *Session) closeProcessUnlessService(proc *claudeSDK.Session) bool {
+	if proc == nil {
+		return true
+	}
+	if proc.PID() > 0 {
+		switch s.unmanagedServiceState(proc.PID()) {
+		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+			s.setServicePinned(true)
+			return false
+		}
+	}
+	_ = proc.Close()
+	return true
+}
+
+func (s *Session) setServicePinned(pinned bool) {
+	s.mu.Lock()
+	if pinned && s.closed {
+		s.mu.Unlock()
+		return
+	}
+	if s.procState.servicePinned == pinned {
+		s.mu.Unlock()
+		return
+	}
+	s.procState.servicePinned = pinned
+	sID := s.sessionID
+	s.mu.Unlock()
+	if s.driver == nil || s.driver.svc == nil || strings.TrimSpace(sID) == "" {
+		return
+	}
+	_, _, _ = s.driver.svc.UpdateSessionAny(sID, false, func(st *agentproto.Session) bool {
+		if st.PinnedByService == pinned {
+			return false
+		}
+		st.PinnedByService = pinned
+		return true
+	})
+}
+
 func (s *Session) spawnProcessPipes(ctx context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
 	pipes, err := s.driver.factory(ctx, spec)
 	if err == nil {
@@ -799,6 +933,7 @@ func (s *Session) spawnProcessPipes(ctx context.Context, spec transport.LaunchSp
 }
 
 func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
+	s.setServicePinned(false)
 	if proc != nil && proc.PID() > 0 {
 		go sharedDescendantTracker.CleanupOnExit(proc.PID())
 	}

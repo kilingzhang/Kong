@@ -223,6 +223,32 @@ func (h *threadDetailsHost) CallNodeWorkspacePortStop(ctx context.Context, sid, 
 	_, err := h.a.gwMgr().CallNodeRaw(ctx, sid, "workspace.ports.stop", kongrpc.WorkspacePortStopInput{RootPath: root, PID: pid})
 	return err
 }
+func (h *threadDetailsHost) CallNodeSessionServicesList(ctx context.Context, sid, sessionID string) ([]agentproto.SessionService, error) {
+	sessionID = rawSessionServiceEntityID(sessionID)
+	var out kongrpc.SessionServicesListOutput
+	if err := h.a.gwMgr().CallNode(ctx, sid, "agent.services.list", kongrpc.SessionServicesListInput{SessionID: sessionID}, &out); err != nil {
+		return nil, err
+	}
+	return out.Services, nil
+}
+func (h *threadDetailsHost) CallNodeSessionServiceStop(ctx context.Context, sid, sessionID, serviceID string) (agentproto.SessionService, error) {
+	sessionID = rawSessionServiceEntityID(sessionID)
+	var out kongrpc.SessionServiceStopOutput
+	err := h.a.gwMgr().CallNode(ctx, sid, "agent.services.stop", kongrpc.SessionServiceStopInput{SessionID: sessionID, Service: serviceID}, &out)
+	return out.Service, err
+}
+func (h *threadDetailsHost) CallNodeSessionServiceLogs(ctx context.Context, sid, sessionID, serviceID string, tail int) (kongrpc.SessionServiceLogsOutput, error) {
+	sessionID = rawSessionServiceEntityID(sessionID)
+	var out kongrpc.SessionServiceLogsOutput
+	err := h.a.gwMgr().CallNode(ctx, sid, "agent.services.logs", kongrpc.SessionServiceLogsInput{SessionID: sessionID, Service: serviceID, Tail: tail}, &out)
+	return out, err
+}
+
+func rawSessionServiceEntityID(sessionID string) string {
+	_, raw := splitServerEntityID(sessionID)
+	return strings.TrimSpace(raw)
+}
+
 func (h *threadDetailsHost) GitSummaryForServer(sid, root, base string, force bool) (kongrpc.FSGitSummaryOutput, bool, string) {
 	return h.a.chatCtrl().AgentGitSummaryForServer(sid, root, base, force)
 }

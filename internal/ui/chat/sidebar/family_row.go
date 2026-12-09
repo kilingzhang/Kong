@@ -65,6 +65,9 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 
 	glass := s.h.Material() == 0
 	cardBg, cardBorder, divColor, railColor := familyCardChromeColors(t, p, glass)
+	if phoneRoot {
+		cardBg, cardBorder = kit.PhoneCardSurface(t.Dark, p)
+	}
 	expanded := s.isFamilyExpanded(fam, spec.activeSessionID)
 	summary := s.summarizeFamilyChildren(fam)
 
@@ -72,6 +75,9 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 		FillWidth().MinWidth(0).Shrink(0).
 		Padding(cardPad).Radius(cardRadius).
 		Background(cardBg).Border(0.5, cardBorder)
+	if phoneRoot {
+		kit.ApplyPhoneCardElevation(card, t.Dark)
+	}
 	dropHover := s.attachFamilyCardDropTarget(c, card, fam, cardRadius, p, expanded, spec.drag)
 	prog := kit.Progress(card, "fam-open-"+parent.ID, expanded, s.h.Motion(), c)
 
@@ -111,10 +117,10 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 					FillWidth().MinWidth(0).
 					Padding(childTopPad, 0, 0, indentLeft).Shrink(0)
 				content.Children(func() {
-					ui.Box(c.Key(keyPrefix+"fam-rail-"+parent.ID)).
-						Absolute().Left(4.5).Top(childTopPad+4).Bottom(6).
+					ui.Box(c.Key(keyPrefix + "fam-rail-" + parent.ID)).
+						Absolute().Left(4.5).Top(childTopPad + 4).Bottom(6).
 						Width(1.5).Radius(1).Background(railColor).IgnoreInput(true)
-					ui.Column(c.Key(keyPrefix+"fam-rows-"+parent.ID)).
+					ui.Column(c.Key(keyPrefix + "fam-rows-" + parent.ID)).
 						FillWidth().MinWidth(0).Gap(childGap).Shrink(0).Children(func() {
 						for i := range visibleChildren {
 							child := visibleChildren[i]

@@ -123,16 +123,22 @@ type usagePoolRenderCtx struct {
 	compact bool
 }
 
-func (u *Controller) renderUsageLimitsEmptyState(
-	c *ui.Context,
-	p kit.Palette,
-	tx locales.Messages,
-	antigravityAuthUnavailable bool,
-	onlyAPIKey bool,
-	hostErrors []string,
-) {
-	card := ui.Column(c.Key("usage-limits-empty")).FillWidth().Padding(28, 24).Gap(10).Radius(13).
-		Background(p.SurfaceRaised).Border(1, p.Border).AlignItems(ui.Center)
+type usageLimitsEmptyArgs struct {
+	t                          *ui.Theme
+	p                          kit.Palette
+	tx                         locales.Messages
+	compact                    bool
+	antigravityAuthUnavailable bool
+	onlyAPIKey                 bool
+	hostErrors                 []string
+}
+
+func (u *Controller) renderUsageLimitsEmptyState(c *ui.Context, args usageLimitsEmptyArgs) {
+	t, p, tx, compact := args.t, args.p, args.tx, args.compact
+	antigravityAuthUnavailable, onlyAPIKey, hostErrors := args.antigravityAuthUnavailable, args.onlyAPIKey, args.hostErrors
+	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
+	card := ui.Column(c.Key("usage-limits-empty")).FillWidth().Padding(28, 24).Gap(10).Radius(kit.PhoneCardRadius).
+		Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder).AlignItems(ui.Center)
 	card.Children(func() {
 		kit.UsageIcon.StandardView(c, p.Muted)
 		ui.Text(c, tx.UsageLimitsEmptyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
@@ -256,11 +262,13 @@ func (u *Controller) renderUsageLimitsSection(
 	allErrors = append(allErrors, poolErrors...)
 
 	if !hasWindows && loading {
+		cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
+		cardBorderW := usageCardBorderWidth(compact)
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			ui.Box(c).FillWidth().Height(92).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).Center().Children(func() {
+			ui.Box(c).FillWidth().Height(92).Radius(kit.PhoneCardRadius).Background(cardBg).Border(cardBorderW, cardBorder).Center().Children(func() {
 				kit.RenderPixelOrbitSpinner(c, 16, t.Dark, p, u.host.MotionDisabled(c))
 			})
-			ui.Box(c).FillWidth().Height(92).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
+			ui.Box(c).FillWidth().Height(92).Radius(kit.PhoneCardRadius).Background(cardBg).Border(cardBorderW, cardBorder)
 		})
 		return
 	}
@@ -269,11 +277,23 @@ func (u *Controller) renderUsageLimitsSection(
 		if antigravityAuthUnavailable && len(poolErrors) == 1 {
 			allErrors = append(append([]string(nil), authErrors...), hostErrors...)
 		}
-		u.renderUsageLimitsEmptyState(c, p, tx, antigravityAuthUnavailable, onlyAPIKey, allErrors)
+		u.renderUsageLimitsEmptyState(c, usageLimitsEmptyArgs{
+			t:                          t,
+			p:                          p,
+			tx:                         tx,
+			compact:                    compact,
+			antigravityAuthUnavailable: antigravityAuthUnavailable,
+			onlyAPIKey:                 onlyAPIKey,
+			hostErrors:                 allErrors,
+		})
 		return
 	}
 
-	ui.Column(c.Key("usage-limits-pools")).FillWidth().Gap(20).Children(func() {
+	poolsGap := float32(20)
+	if compact {
+		poolsGap = 14
+	}
+	ui.Column(c.Key("usage-limits-pools")).FillWidth().Gap(poolsGap).Children(func() {
 		u.renderUsageLimitsRedeemBanner(c, p, tx)
 		for _, pool := range pools {
 			if len(pool.Windows) == 0 && !pool.HasCredits {
@@ -344,9 +364,9 @@ func usageAuthRequiredText(tx locales.Messages, prov kongproto.ProviderKind, hos
 
 func (u *Controller) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, winCount int) {
 	t, p, tx, prov, win, now, compact := pc.t, pc.p, pc.tx, pc.prov, pc.win, pc.now, pc.compact
-	_ = t
+	cardBg, cardBorder := usageCardSurface(t.Dark, p, compact)
 	card := ui.Column(c.Key("pool-win-"+string(prov)+"-"+win.PoolKey)).FillWidth().
-		Padding(14, 16).Gap(12).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
+		Padding(14, 16).Gap(12).Radius(kit.PhoneCardRadius).Background(cardBg).Border(usageCardBorderWidth(compact), cardBorder)
 
 	winTitle, winDesc := usageCursorWindowDetails(prov, win, winCount, tx)
 

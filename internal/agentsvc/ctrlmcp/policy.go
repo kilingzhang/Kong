@@ -32,7 +32,15 @@ const (
 	ToolScheduleSave     = "schedule_save"
 	ToolScheduleRun      = "schedule_run"
 	ToolScheduleDelete   = "schedule_delete"
+	ToolServiceStart     = "service_start"
+	ToolServiceStop      = "service_stop"
+	ToolServiceList      = "service_list"
+	ToolServiceLogs      = "service_logs"
 )
+
+// ServerInstructions is returned in the MCP initialize response so every
+// provider knows how to keep long-running processes alive.
+const ServerInstructions = "Start long-running session processes (dev servers, watchers, databases, workers) with service_start instead of a raw background shell command. Keep the command in the foreground; do not daemonize or fork. Detached services survive provider idle reclamation and Kong restarts. Use service_list, service_logs, and service_stop to manage them."
 
 // DirectToolNames returns the long-blocking / delegation tools exposed on the direct MCP entry
 // with longer timeouts and omitted from deferred/code-mode buckets (#49422).
@@ -244,6 +252,12 @@ var (
 	schemaDeviceClose = json.RawMessage(`{"type":"object","properties":{"device_id":{"type":"string","description":"Device to close. None: close all here."},"host_id":{"type":"string","description":"Optional device host id."},"shutdown":{"type":"boolean","description":"Also turn it off. Default false."}},"additionalProperties":false}`)
 
 	schemaRemoteExec = json.RawMessage(`{"type":"object","properties":{"command":{"type":"array","items":{"type":"string"},"minItems":1,"description":"Program and arguments to run without a TTY, for example [\"git\",\"status\"]. With shell set, pass exactly one element holding the script text."},"host":{"type":"string","description":"Target Kong device ID, host ID or label. Defaults to this device."},"shell":{"type":"string","description":"Run the single command element as a script through this shell, for example /bin/zsh or powershell. Use \"default\" for the login shell of the target device."},"cwd":{"type":"string","description":"Absolute working directory on the target device. Defaults to the user home directory."},"env":{"type":"object","additionalProperties":{"type":"string"},"description":"Extra environment variables for the command."},"stdin":{"type":"string","description":"Text piped to the command (at most 65536 bytes)."},"timeout_ms":{"type":"integer","minimum":1000,"maximum":600000,"description":"Overall time limit in milliseconds (default 120000)."},"max_output_bytes":{"type":"integer","minimum":1024,"maximum":8388608,"description":"Per-stream output cap in bytes (default 65536 for sessions)."}},"required":["command"],"additionalProperties":false}`)
+
+	schemaServiceStart = json.RawMessage(`{"type":"object","properties":{"name":{"type":"string","description":"Short human-readable service name. Defaults to the command basename."},"command":{"type":"string","description":"Shell command to start the service in the foreground, for example \"npm run dev\". Do not daemonize or fork; the started process must stay in the foreground."},"cwd":{"type":"string","description":"Optional working directory inside the session workspace. Defaults to the session cwd."},"port":{"type":"integer","minimum":1,"maximum":65535,"description":"Expected TCP port. When omitted, Kong tries to detect the first listening port owned by the service."},"wait_ms":{"type":"integer","minimum":0,"maximum":10000,"description":"How long to wait for the process to survive startup (default 1200ms)."},"env":{"type":"object","additionalProperties":{"type":"string"},"description":"Extra environment variables for the service."}},"required":["command"],"additionalProperties":false}`)
+
+	schemaServiceTarget = json.RawMessage(`{"type":"object","properties":{"service":{"type":"string","description":"Service id or name from service_list."}},"required":["service"],"additionalProperties":false}`)
+
+	schemaServiceLogs = json.RawMessage(`{"type":"object","properties":{"service":{"type":"string","description":"Service id or name from service_list."},"tail":{"type":"integer","minimum":1,"maximum":1000,"description":"Number of log lines to return (default 200)."}},"required":["service"],"additionalProperties":false}`)
 )
 
 // BuiltInToolDecls returns the canonical built-in control tool declarations.
@@ -414,7 +428,60 @@ func builtInCoreToolDecls() []ToolDecl {
 
 func allBuiltInToolDecls() []ToolDecl {
 	base := builtInCoreToolDecls()
-	return append(base, builtInSessionToolDecls()...)
+	base = append(base, builtInSessionToolDecls()...)
+	return append(base, builtInServiceToolDecls()...)
+}
+
+func builtInServiceToolDecls() []ToolDecl {
+	expose := func(sess *agentproto.Session) bool {
+		return sess != nil && !sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
+	}
+	return []ToolDecl{
+		{
+			Name:          ToolServiceStart,
+			Domain:        "service",
+			Action:        "start",
+			Description:   "Start a long-running process (dev server, watcher, database, worker) that must survive the agent going idle. Detached services are owned by the session and are not killed when the provider process is reclaimed. Use this instead of a raw background shell command for anything that should keep running across turns.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
+			InputSchema:   schemaServiceStart,
+			ExposeToModel: expose,
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolServiceStop,
+			Domain:        "service",
+			Action:        "stop",
+			Description:   "Stop a detached session service by id or name. This terminates the service process tree, not the agent.",
+			Risk:          agentproto.CapabilityRiskWrite,
+			CLIExposed:    true,
+			InputSchema:   schemaServiceTarget,
+			ExposeToModel: expose,
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolServiceList,
+			Domain:        "service",
+			Action:        "list",
+			Description:   "List detached services owned by this session with state, pid, port, and log path.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
+			InputSchema:   json.RawMessage(`{"type":"object","additionalProperties":false}`),
+			ExposeToModel: expose,
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolServiceLogs,
+			Domain:        "service",
+			Action:        "logs",
+			Description:   "Read the last log lines of a detached session service.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    true,
+			InputSchema:   schemaServiceLogs,
+			ExposeToModel: expose,
+			TargetCheck:   TargetCallerSelf,
+		},
+	}
 }
 
 func builtInDeclByName(name string) (ToolDecl, bool) {

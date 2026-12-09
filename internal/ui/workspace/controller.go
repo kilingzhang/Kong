@@ -467,6 +467,8 @@ type Host interface {
 	MobileOpenConnectionsMonitor()
 	MobileUserProjects() []agentproto.Project
 	MobileVisibleSessions() []agentproto.Session
+	MobileRefreshControl() *ui.RefreshState
+	MobileTriggerRefresh()
 	MobileServerLabel(serverID string) string
 	MobileEngineDisplayLabel(tx locales.Messages, engine string) string
 	MobileEnsureEnginesForProject(projectID string)

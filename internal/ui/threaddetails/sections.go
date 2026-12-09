@@ -31,6 +31,7 @@ type cardRenderCtx struct {
 type automationsInput struct {
 	orcState        *agentproto.OrchestratorState
 	goalState       *agentproto.GoalState
+	claudeCrons     []agentproto.ClaudeCronJob
 	schedSrvID      string
 	schedTZ         string
 	boundSchedTasks []agentproto.ScheduledTask
@@ -85,10 +86,214 @@ func (ctrl *Controller) renderServersSection(c *ui.Context, tc *cardRenderCtx, s
 	})
 }
 
+func (ctrl *Controller) renderServicesSection(c *ui.Context, tc *cardRenderCtx, services []agentproto.SessionService) {
+	p, tones, tx := tc.p, tc.tones, tc.tx
+	blk, sess := tc.blk, tc.sess
+	if len(services) == 0 && !sess.PinnedByService {
+		return
+	}
+	live := 0
+	for _, service := range services {
+		if sessionServiceIsLive(service.State) {
+			live++
+		}
+	}
+	sec := tc.beginSection("td-sec-services-" + blk.ID)
+	tc.trackDynamic(sec)
+	sec.Children(func() {
+		ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Text(c, tx.TdItemServices()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Grow(1)
+			if live > 0 {
+				chip := ui.Row(c).Height(16).Padding(0, 6).Radius(8).Center().Shrink(0).Background(p.SuccessContainer)
+				chip.Children(func() {
+					ui.Text(c, strconv.Itoa(live)).FontSize(10).FontWeight(600).TextColor(p.SuccessOnContainer).SingleLine()
+				})
+			}
+		})
+		if sess.PinnedByService {
+			ui.Row(c.Key("td-svc-pinned-"+blk.ID)).FillWidth().Padding(4, 8, 6, 8).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Warning).Shrink(0)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, tx.TdServicePinnedTitle()).FontSize(11.5).FontWeight(600).TextColor(p.Warning)
+					ui.Text(c, tx.TdServicePinnedBody()).FontSize(10.5).TextColor(tones.Secondary)
+				})
+			})
+		}
+		for _, service := range services {
+			ctrl.renderSessionServiceRow(c, tc, service)
+		}
+	})
+}
+
+func (ctrl *Controller) renderSessionServiceRow(c *ui.Context, tc *cardRenderCtx, service agentproto.SessionService) {
+	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
+	blk, sess := tc.blk, tc.sess
+	uiState := ctrl.serviceUIState()
+	uiKey := ctrl.sessionServiceUIKey(sess.ID, service.ID)
+	stateTone := sessionServiceStateColor(p, service.State)
+	stateLabel := sessionServiceStateLabel(tx, service.State)
+	rowKey := "td-svc-" + blk.ID + "-" + service.ID
+
+	ui.Column(c.Key(rowKey)).FillWidth().Padding(2, 8, 4, 8).Gap(2).Children(func() {
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(7, 7).Radius(3.5).Background(stateTone).Shrink(0)
+			ui.Text(c, sessionServiceDisplayName(service)).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, stateLabel).FontSize(10.5).TextColor(stateTone).SingleLine().Shrink(0)
+
+			stopSz := ctrl.host.TouchControlSize(c, 26)
+			stopBtn := ui.ButtonBase(c.Key("td-svc-stop-"+blk.ID+"-"+service.ID)).
+				Size(stopSz, stopSz).Radius(6).Center().Shrink(0).
+				Label(tx.TdServiceStop()).Tooltip(tx.TdServiceStop())
+			stopDisabled := !sessionServiceIsLive(service.State) || uiState.StopBusy[uiKey]
+			stopBtn.Disabled(stopDisabled)
+			if stopBtn.Hovered() && !stopDisabled {
+				stopBtn.Background(surf.RowHover)
+			}
+			stopBtn.Children(func() {
+				tone := p.Danger
+				if stopDisabled {
+					tone = tones.Tertiary
+				}
+				kit.TdStopIcon.StandardView(c, tone)
+			})
+			stopBtn.OnClick(func() {
+				ctrl.StopSessionService(tc.sid, sess.ID, service.ID)
+			})
+		})
+
+		command := shortServiceCommand(service.Command)
+		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			label := command
+			if service.Port > 0 {
+				port := fmt.Sprintf(":%d", service.Port)
+				if label == "" {
+					label = port
+				} else {
+					label = port + " · " + label
+				}
+			}
+			if label != "" {
+				text := ui.Text(c, label).Font(ctrl.host.MonoFontFamily()).FontSize(10.5).
+					TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if command != "" {
+					text.Tooltip(command)
+				}
+			} else {
+				ui.Box(c).Grow(1)
+			}
+			logLabel := tx.TdServiceLogs()
+			if uiState.LogsOpen[uiKey] {
+				logLabel = tx.TdServiceLogsHide()
+			}
+			logBtn := ui.ButtonBase(c.Key("td-svc-logs-"+blk.ID+"-"+service.ID)).
+				Height(22).Padding(0, 6).Radius(5).Shrink(0).Label(logLabel).Tooltip(logLabel)
+			if logBtn.Hovered() {
+				logBtn.Background(surf.RowHover)
+			}
+			logBtn.Children(func() {
+				ui.Text(c, logLabel).FontSize(10.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			})
+			logBtn.OnClick(func() {
+				ctrl.ToggleSessionServiceLogs(tc.sid, sess.ID, service)
+			})
+		})
+
+		if !uiState.LogsOpen[uiKey] {
+			return
+		}
+		switch {
+		case uiState.LogsLoading[uiKey]:
+			ui.Text(c, tx.TdServiceLogsLoading()).FontSize(10.5).TextColor(tones.Tertiary)
+		case uiState.LogsErr[uiKey] != "":
+			ui.Text(c, tx.TdServiceLogsFailed()).FontSize(10.5).TextColor(p.Danger).Tooltip(uiState.LogsErr[uiKey])
+		default:
+			out := uiState.Logs[uiKey]
+			logText := strings.TrimSpace(out.Log)
+			if logText == "" {
+				ui.Text(c, tx.TdServiceLogsEmpty()).FontSize(10.5).TextColor(tones.Tertiary)
+				return
+			}
+			ui.Box(c.Key("td-svc-log-box-"+blk.ID+"-"+service.ID)).FillWidth().Radius(6).
+				Background(p.Canvas).Border(1, surf.PopoverBorder).Clip().Children(func() {
+				ui.Scroll(c.Key("td-svc-log-scroll-"+blk.ID+"-"+service.ID)).FillWidth().MaxHeight(140).Padding(6, 8).Children(func() {
+					ui.Column(c).FillWidth().Selectable().Children(func() {
+						ui.Text(c, logText).Font(ctrl.host.MonoFontFamily()).FontSize(10.5).TextColor(tones.Secondary)
+					})
+				})
+			})
+			if out.Truncated {
+				ui.Text(c, tx.TdServiceLogsTruncated()).FontSize(10).TextColor(tones.Tertiary).Padding(2, 0)
+			}
+		}
+	})
+}
+
+func sessionServiceDisplayName(service agentproto.SessionService) string {
+	if name := strings.TrimSpace(service.Name); name != "" {
+		return name
+	}
+	if id := strings.TrimSpace(service.ID); id != "" {
+		return id
+	}
+	return "service"
+}
+
+func shortServiceCommand(command string) string {
+	command = strings.TrimSpace(command)
+	if first, _, ok := strings.Cut(command, "\n"); ok {
+		command = first
+	}
+	return strings.Join(strings.Fields(command), " ")
+}
+
+func sessionServiceIsLive(state agentproto.SessionServiceState) bool {
+	return state == agentproto.SessionServiceStarting || state == agentproto.SessionServiceRunning
+}
+
+func countSessionServiceLive(services []agentproto.SessionService) int {
+	live := 0
+	for _, service := range services {
+		if sessionServiceIsLive(service.State) {
+			live++
+		}
+	}
+	return live
+}
+
+func sessionServiceStateLabel(tx locales.Messages, state agentproto.SessionServiceState) string {
+	switch state {
+	case agentproto.SessionServiceStarting:
+		return tx.TdServiceStateStarting()
+	case agentproto.SessionServiceRunning:
+		return tx.TdServiceStateRunning()
+	case agentproto.SessionServiceStopped:
+		return tx.TdServiceStateStopped()
+	case agentproto.SessionServiceFailed:
+		return tx.TdServiceStateFailed()
+	default:
+		return string(state)
+	}
+}
+
+func sessionServiceStateColor(p kit.Palette, state agentproto.SessionServiceState) ui.Color {
+	switch state {
+	case agentproto.SessionServiceStarting:
+		return p.Warning
+	case agentproto.SessionServiceRunning:
+		return p.Success
+	case agentproto.SessionServiceFailed:
+		return p.Danger
+	default:
+		return p.Tertiary
+	}
+}
+
 func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCtx, in automationsInput) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
 	blk, st, sv, sess := tc.blk, tc.st, tc.sv, tc.sess
 	orcState, goalState := in.orcState, in.goalState
+	claudeCrons := in.claudeCrons
 	schedSrvID, schedTZ, boundSchedTasks := in.schedSrvID, in.schedTZ, in.boundSchedTasks
 
 	sec := tc.beginSection("td-sec-automations-" + blk.ID)
@@ -135,6 +340,12 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 				ui.Text(c, tx.TdAutomationActiveGoal()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 			})
 		}
+		if len(claudeCrons) > 0 {
+			now := c.Now()
+			for _, job := range claudeCrons {
+				ctrl.renderClaudeCronRow(c, tc, job, now)
+			}
+		}
 		if len(boundSchedTasks) > 0 {
 			now := c.Now()
 			for _, task := range boundSchedTasks {
@@ -142,6 +353,110 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 			}
 		}
 	})
+}
+
+func (ctrl *Controller) renderClaudeCronRow(c *ui.Context, tc *cardRenderCtx, job agentproto.ClaudeCronJob, now time.Time) {
+	p, tones, tx := tc.p, tc.tones, tc.tx
+	blk := tc.blk
+	schedule := strings.TrimSpace(job.HumanSchedule)
+	if schedule == "" {
+		schedule = strings.TrimSpace(job.Cron)
+	}
+	subParts := []string{tx.TdClaudeLoopTitle()}
+	if schedule != "" {
+		subParts = append(subParts, schedule)
+	}
+	switch {
+	case job.NextFireAt > 0:
+		subParts = append(subParts, tx.TdClaudeLoopNextFmt(kit.FormatScheduledRelativeTime(tx, unixMillisISO(job.NextFireAt), now)))
+	case job.LastFiredAt > 0:
+		subParts = append(subParts, tx.TdClaudeLoopLastFiredFmt(kit.FormatScheduledRelativeTime(tx, unixMillisISO(job.LastFiredAt), now)))
+	}
+	title := claudeCronRowTitle(job.Prompt)
+	if title == "" {
+		title = tx.TdClaudeLoopTitle()
+	}
+	tooltip := strings.TrimSpace(strings.Join([]string{
+		tx.TdClaudeLoopTitle(),
+		schedule,
+		strings.TrimSpace(job.Prompt),
+	}, "\n"))
+	row := ui.Row(c.Key("td-auto-claude-cron-"+blk.ID+"-"+job.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Tooltip(tooltip)
+	row.Children(func() {
+		ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Accent).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			ui.Text(c, strings.Join(subParts, " · ")).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+		})
+	})
+}
+
+func claudeCronRowTitle(prompt string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
+	line = strings.TrimSpace(line)
+	for _, cmd := range []string{"/loop", "/proactive"} {
+		if len(line) < len(cmd) || !strings.EqualFold(line[:len(cmd)], cmd) {
+			continue
+		}
+		if len(line) > len(cmd) && line[len(cmd)] != ' ' && line[len(cmd)] != '\t' {
+			continue
+		}
+		rest := strings.TrimSpace(line[len(cmd):])
+		if fields := strings.Fields(rest); len(fields) > 0 {
+			token := fields[0]
+			if isClaudeCronIntervalToken(token) {
+				rest = strings.TrimSpace(strings.TrimPrefix(rest, token))
+			}
+		}
+		for {
+			fields := strings.Fields(rest)
+			if len(fields) == 0 || !isClaudeCronCommandToken(fields[0]) {
+				break
+			}
+			rest = strings.TrimSpace(strings.TrimPrefix(rest, fields[0]))
+		}
+		return rest
+	}
+	return line
+}
+
+func isClaudeCronCommandToken(token string) bool {
+	if len(token) < 2 || token[0] != '/' {
+		return false
+	}
+	for _, r := range token[1:] {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-', r == '_', r == '.', r == ':':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func isClaudeCronIntervalToken(token string) bool {
+	if len(token) < 2 {
+		return false
+	}
+	switch token[len(token)-1] {
+	case 's', 'S', 'm', 'M', 'h', 'H', 'd', 'D':
+	default:
+		return false
+	}
+	for i := 0; i < len(token)-1; i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func unixMillisISO(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
 }
 
 func (ctrl *Controller) renderScheduledTaskRow(

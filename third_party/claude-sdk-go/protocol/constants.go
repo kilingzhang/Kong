@@ -9,7 +9,8 @@ import (
 
 const (
 	// DefaultIdleTimeout is how long an idle persistent process stays alive before exit.
-	DefaultIdleTimeout = 2 * time.Minute
+	// It matches the ACP and Pi defaults so provider reclaim behavior is consistent.
+	DefaultIdleTimeout = 30 * time.Minute
 	// DefaultMaxIdlePinDuration caps how long background tasks can pin an idle session.
 	DefaultMaxIdlePinDuration = 4 * time.Hour
 	// DefaultRetryBudgetTimeout bounds gateway/transient retry attempts per turn.

@@ -110,8 +110,25 @@ class TestMergeFeedbackBranch(unittest.TestCase):
         self.assertEqual(result["status"], "merged")
         self.assertEqual((self.repo / "notes.txt").read_text(encoding="utf-8"), "unrelated\n")
 
-    def test_verification_failure_is_reported_after_merge(self):
+    def test_verification_runs_against_source_before_merge(self):
         source_head = self.commit_branch("fix/test", "fix.txt", "from source\n")
+        result = MERGE.merge_feedback_branch(
+            self.repo,
+            "fix/test",
+            lock_path=self.lock,
+            wait_seconds=1,
+            verify_command="test \"$(cat fix.txt)\" = 'from source'",
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "merged")
+        self.assertEqual(result["head"], source_head)
+        self.assertEqual(result["verification"]["phase"], "pre_merge")
+        self.assertTrue(result["verification"]["ok"])
+        self.assertFalse(Path(result["verification"]["worktree"]).exists())
+
+    def test_verification_failure_leaves_main_untouched(self):
+        self.commit_branch("fix/test", "fix.txt", "from source\n")
+        main_head = git(self.repo, "rev-parse", "HEAD").stdout.strip()
         result = MERGE.merge_feedback_branch(
             self.repo,
             "fix/test",
@@ -121,9 +138,12 @@ class TestMergeFeedbackBranch(unittest.TestCase):
         )
         self.assertFalse(result["ok"])
         self.assertEqual(result["status"], "verification_failed")
-        self.assertEqual(result["head"], source_head)
+        self.assertEqual(result["head"], main_head)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD").stdout.strip(), main_head)
+        self.assertFalse((self.repo / "fix.txt").exists())
         self.assertEqual(result["verification"]["exit_code"], 7)
         self.assertIn("verification failed", result["verification"]["output"])
+        self.assertFalse(Path(result["verification"]["worktree"]).exists())
 
     def test_merge_error_serializes_as_json(self):
         error = MERGE.MergeError("dirty_overlap", "overlap", paths=["fix.txt"])

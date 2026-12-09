@@ -256,7 +256,7 @@ func (a *Controller) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette
 			Palette:       p,
 			Key:           "codex-banner-install-btn",
 			Label:         label,
-			Variant:       kit.NoticeActionAccentSolid,
+			Variant:       kit.NoticeActionAccentTint,
 			Disabled:      a.State.BinCodex.BinaryReqBusy || active,
 			DisableMotion: disableMotion,
 			OnClick: func() {

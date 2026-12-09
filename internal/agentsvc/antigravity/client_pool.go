@@ -11,6 +11,7 @@ import (
 	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -165,7 +166,12 @@ func (d *Driver) ensureAntigravityClientForMode(ctx context.Context, projectRoot
 	// deciding whether it is safe to recycle an existing client for a different workspace.
 	bgBusy := d.hasAntigravityBackgroundWork(time.Now())
 
-	var staleClient *agyACPClient
+	var (
+		staleClient    *agyACPClient
+		staleCandidate *agyACPClient
+		staleThreadIDs []string
+		pinnedClient   *agyACPClient
+	)
 	d.agy.rt.mu.Lock()
 	if d.agy.rt.closing {
 		d.agy.rt.mu.Unlock()
@@ -177,19 +183,55 @@ func (d *Driver) ensureAntigravityClientForMode(ctx context.Context, projectRoot
 			d.agy.rt.mu.Unlock()
 			return cur, nil
 		}
-		staleClient = cur
-		*slotPtr = nil
-		for tid, meta := range d.agy.rt.loadedSessions {
-			if meta.client == cur || meta.client == nil {
-				delete(d.agy.rt.loadedSessions, tid)
-			}
-		}
+		staleCandidate = cur
 	}
 	authCfg := d.agy.auth.persisted
 	acct := d.computeAntigravityAccountLocked()
 	d.agy.rt.mu.Unlock()
 
+	if staleCandidate != nil {
+		switch d.antigravityClientServiceState(staleCandidate) {
+		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+			// Keep the process unless a completed probe proves no listener exists.
+			pinnedClient = staleCandidate
+		default:
+			d.agy.rt.mu.Lock()
+			if d.agy.rt.closing {
+				d.agy.rt.mu.Unlock()
+				return nil, errors.New("service closed")
+			}
+			if *slotPtr == staleCandidate && !bgBusy &&
+				!d.antigravityClientHasWorkLocked(staleCandidate, time.Now()) {
+				staleClient = staleCandidate
+				*slotPtr = nil
+				for tid, meta := range d.agy.rt.loadedSessions {
+					if meta.client == staleClient || meta.client == nil {
+						staleThreadIDs = append(staleThreadIDs, tid)
+						delete(d.agy.rt.loadedSessions, tid)
+					}
+				}
+			} else if *slotPtr == staleCandidate {
+				cur := staleCandidate
+				d.agy.rt.mu.Unlock()
+				return cur, nil
+			} else if cur := *slotPtr; cur != nil {
+				d.agy.rt.mu.Unlock()
+				return cur, nil
+			}
+			d.agy.rt.mu.Unlock()
+		}
+	}
+
+	if pinnedClient != nil {
+		d.setAntigravityClientPinned(pinnedClient, true)
+		d.agy.rt.mu.Lock()
+		d.agy.rt.restartPending = true
+		d.agy.rt.mu.Unlock()
+		d.scheduleAntigravityServicePinRecheck()
+		return pinnedClient, nil
+	}
 	if staleClient != nil {
+		d.setAntigravityThreadIDsPinned(staleThreadIDs, false)
 		_ = staleClient.Close()
 	}
 	if issue := antigravityAuthConfigIssue(authCfg); issue != "" {
@@ -275,6 +317,7 @@ func (d *Driver) spawnAntigravityClientForSlot(ctx context.Context, authCfg pers
 		OnElicitation:   d.handleAntigravityElicitationRequest,
 		OnReadTextFile:  d.handleAntigravityReadTextFile,
 		OnDisconnected: func(discErr error) {
+			d.setAntigravityClientPinned(spawned, false)
 			var abortOutOfTurn []*agyActiveTurnState
 			var detachedThreads []string
 			d.agy.rt.mu.Lock()
@@ -362,17 +405,21 @@ func isSafeAntigravityThreadID(threadID string) bool {
 	return tid != "" && !strings.ContainsAny(tid, `/\`) && !strings.Contains(tid, "..")
 }
 
-func (d *Driver) recycleAntigravityClientIf(target *agyACPClient, excludeThreadID string) {
+func (d *Driver) recycleAntigravityClientIf(target *agyACPClient, excludeThreadID string) (restarted, deferred bool) {
 	if target == nil {
-		return
+		return false, false
 	}
+	servicePinned := d.antigravityClientHasDetachedService(target)
 	var abortOutOfTurn []*agyActiveTurnState
 	var detachedThreads []string
+	var detachedThreadIDs []string
 	var matched, busyWithOthers, closeExcluded bool
 	d.agy.rt.mu.Lock()
 	if d.agy.rt.client == target || d.agy.rt.restrictedClient == target {
 		matched = true
-		if d.antigravityClientHasOtherWorkLocked(target, excludeThreadID, time.Now()) {
+		if servicePinned {
+			// Keep the shared agy process alive; it owns a user service.
+		} else if d.antigravityClientHasOtherWorkLocked(target, excludeThreadID, time.Now()) {
 			busyWithOthers = true
 			if excludeThreadID != "" {
 				if meta, ok := d.agy.rt.loadedSessions[excludeThreadID]; ok && (meta.client == target || meta.client == nil) {
@@ -381,12 +428,28 @@ func (d *Driver) recycleAntigravityClientIf(target *agyACPClient, excludeThreadI
 				}
 			}
 		} else {
+			for tid, meta := range d.agy.rt.loadedSessions {
+				if meta.client == target || meta.client == nil {
+					detachedThreadIDs = append(detachedThreadIDs, tid)
+				}
+			}
 			abortOutOfTurn, detachedThreads = d.detachAntigravityClientLocked(target)
 		}
 	}
 	d.agy.rt.mu.Unlock()
 	if !matched {
-		return
+		return false, false
+	}
+	if servicePinned {
+		d.setAntigravityClientPinned(target, true)
+		d.agy.rt.mu.Lock()
+		d.agy.rt.restartPending = true
+		d.agy.rt.mu.Unlock()
+		d.scheduleAntigravityServicePinRecheck()
+		d.svc.DiagEvent("antigravity", "client.recycle_skipped_service", map[string]any{
+			"thread_id": excludeThreadID,
+		})
+		return false, true
 	}
 	if busyWithOthers {
 		d.svc.DiagEvent("antigravity", "client.recycle_skipped_busy", map[string]any{
@@ -397,8 +460,9 @@ func (d *Driver) recycleAntigravityClientIf(target *agyACPClient, excludeThreadI
 			_ = target.SessionClose(closeCtx, excludeThreadID)
 			cancel()
 		}
-		return
+		return false, true
 	}
+	d.setAntigravityThreadIDsPinned(detachedThreadIDs, false)
 	for _, ts := range abortOutOfTurn {
 		ts.requestOutOfTurnFinish("disconnected")
 	}
@@ -407,31 +471,65 @@ func (d *Driver) recycleAntigravityClientIf(target *agyACPClient, excludeThreadI
 	}
 	d.svc.CheckpointBackgroundWork(false)
 	go func() { _ = target.Close() }()
+	return true, false
 }
 
-func (d *Driver) recycleAntigravityClient() {
-	var abortOutOfTurn []*agyActiveTurnState
-	var detachedThreads []string
-	var clients []*agyACPClient
+// recycleAntigravityClient tears down both client slots. Clients that own a
+// user listener are kept alive and pinned; their replacement is deferred until
+// the service stops.
+func (d *Driver) recycleAntigravityClient() (restarted, deferred bool) {
+	var candidates []*agyACPClient
 	d.agy.rt.mu.Lock()
 	if d.agy.rt.client != nil {
-		clients = append(clients, d.agy.rt.client)
-		d.agy.rt.client = nil
+		candidates = append(candidates, d.agy.rt.client)
 	}
 	if d.agy.rt.restrictedClient != nil {
-		clients = append(clients, d.agy.rt.restrictedClient)
-		d.agy.rt.restrictedClient = nil
-	}
-	d.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
-	for _, ts := range d.agy.rt.activeTurns {
-		if ts != nil && ts.isOutOfTurn {
-			abortOutOfTurn = append(abortOutOfTurn, ts)
-		}
-	}
-	for tid := range d.agy.rt.detachedTools {
-		detachedThreads = append(detachedThreads, tid)
+		candidates = append(candidates, d.agy.rt.restrictedClient)
 	}
 	d.agy.rt.mu.Unlock()
+
+	var clients []*agyACPClient
+	for _, client := range candidates {
+		switch d.antigravityClientServiceState(client) {
+		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
+			d.setAntigravityClientPinned(client, true)
+			d.scheduleAntigravityServicePinRecheck()
+			if d.svc != nil {
+				d.svc.DiagEvent("antigravity", "client.recycle_deferred_service", map[string]any{
+					"pid": client.pipes.PID,
+				})
+			}
+			deferred = true
+		default:
+			clients = append(clients, client)
+		}
+	}
+	d.agy.rt.mu.Lock()
+	d.agy.rt.restartPending = deferred
+	d.agy.rt.mu.Unlock()
+	if len(clients) == 0 {
+		return false, deferred
+	}
+
+	var abortOutOfTurn []*agyActiveTurnState
+	var detachedThreads []string
+	var threadIDs []string
+	d.agy.rt.mu.Lock()
+	for _, client := range clients {
+		if d.agy.rt.client != client && d.agy.rt.restrictedClient != client {
+			continue
+		}
+		for tid, meta := range d.agy.rt.loadedSessions {
+			if meta.client == client {
+				threadIDs = append(threadIDs, tid)
+			}
+		}
+		abort, detached := d.detachAntigravityClientLocked(client)
+		abortOutOfTurn = append(abortOutOfTurn, abort...)
+		detachedThreads = append(detachedThreads, detached...)
+	}
+	d.agy.rt.mu.Unlock()
+	d.setAntigravityThreadIDsPinned(threadIDs, false)
 	for _, ts := range abortOutOfTurn {
 		ts.requestOutOfTurnFinish("disconnected")
 	}
@@ -442,6 +540,7 @@ func (d *Driver) recycleAntigravityClient() {
 	for _, cur := range clients {
 		go func(c *agyACPClient) { _ = c.Close() }(cur)
 	}
+	return true, deferred
 }
 
 func (d *Driver) closeAntigravityRuntime() {
@@ -449,9 +548,14 @@ func (d *Driver) closeAntigravityRuntime() {
 	var abortOutOfTurn []*agyActiveTurnState
 	var detachedThreads []string
 	var clients []*agyACPClient
+	var threadIDs []string
 	var turnDone []<-chan struct{}
 	d.agy.rt.mu.Lock()
 	d.agy.rt.closing = true
+	if d.agy.rt.servicePinRecheck != nil {
+		d.agy.rt.servicePinRecheck.Stop()
+		d.agy.rt.servicePinRecheck = nil
+	}
 	if d.agy.rt.client != nil {
 		clients = append(clients, d.agy.rt.client)
 		d.agy.rt.client = nil
@@ -459,6 +563,11 @@ func (d *Driver) closeAntigravityRuntime() {
 	if d.agy.rt.restrictedClient != nil {
 		clients = append(clients, d.agy.rt.restrictedClient)
 		d.agy.rt.restrictedClient = nil
+	}
+	for tid, meta := range d.agy.rt.loadedSessions {
+		if meta.client != nil && slices.Contains(clients, meta.client) {
+			threadIDs = append(threadIDs, tid)
+		}
 	}
 	d.agy.rt.loadedSessions = make(map[string]agyLoadedSessionMeta)
 	for _, ts := range d.agy.rt.activeTurns {
@@ -477,6 +586,7 @@ func (d *Driver) closeAntigravityRuntime() {
 		detachedThreads = append(detachedThreads, tid)
 	}
 	d.agy.rt.mu.Unlock()
+	d.setAntigravityThreadIDsPinned(threadIDs, false)
 	for _, ts := range abortOutOfTurn {
 		ts.requestOutOfTurnFinish("disconnected")
 	}

@@ -1,11 +1,11 @@
 package workspace
 
 import (
-	"log"
-	"math"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
+	"log"
+	"math"
 )
 
 func (w *Controller) RenderDesktopWorkspace(c *ui.Context, bar ui.TitleBar, shell ui.Element, args DesktopWorkspaceArgs) {
@@ -75,35 +75,56 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 			titleBarBox.DragWindow()
 		}
 		titleBarBox.Children(func() {
+			if phoneRoot {
+				tx := w.host.Tx(c)
+				disableMotion := kit.MotionDisabled(w.host.Motion(), c)
+				ui.Row(c.Key("phone-sessions-topbar")).Fill().
+					Padding(topInset, 14+vp.SafeRight, 0, 14+vp.SafeLeft).
+					Gap(8).AlignItems(ui.Center).Children(func() {
+					kit.PhoneHomeTopBarTitle(c, kit.PhoneHomeTopBarTitleOpts{
+						Key:           "sidebar-brand-row",
+						Title:         tx.MobileTabSessions(),
+						Theme:         t,
+						Palette:       p,
+						Running:       w.host.AnySessionRunning(),
+						DisableMotion: disableMotion,
+						Height:        w.TouchControlSize(c, 28),
+						OnClick: func() {
+							if w.host.SidebarListScrollY() > 1 {
+								w.TouchHapticLight(c)
+								w.host.ScrollSidebarListToTop(disableMotion)
+								c.Invalidate()
+							}
+						},
+					})
+					ui.Spacer(c)
+					ui.Row(c.Key("phone-sessions-top-actions")).Gap(kit.PhoneTopBarActionGap).
+						Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {
+						w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-sessions", disableMotion)
+					})
+				})
+				if w.host.SidebarListScrollY() > 2 {
+					kit.ApplyMobileTopBarFrostedGlass(c, titleBarBox, kit.PhonePageCanvas(t.Dark, p), w.IsDesktopPlatform(), w.host.Material() == 0)
+					kit.PhoneHomeTopBarScrollHairline(c, "phone-root-nav-hairline", p)
+				}
+				return
+			}
 			// The brand lives in the title bar beside the native traffic
 			// lights, so the sidebar header starts with search.
 			bar := c.TitleBar()
 			brandLeft := float32(16)
 			brandTop := max(0, (barHeight-w.TouchControlSize(c, 28))/2)
-			if phoneRoot {
-				brandLeft = 14 + vp.SafeLeft
-				brandTop = topInset + max(0, (rowH-w.TouchControlSize(c, 28))/2)
-			}
 			if w.IsDesktopPlatform() && bar.Left > 0 {
 				brandLeft = bar.Left + 8
 			}
 			brandH := w.TouchControlSize(c, 28)
 			brand := ui.ButtonBase(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top(brandTop).
-				Height(brandH).Padding(0, 6, 0, 0).Radius(8).Gap(func() float32 {
-				if phoneRoot {
-					return 8
-				}
-				return 6
-			}()).AlignItems(ui.Center).TabStop(false).FocusRing(false).Label("Kong")
+				Height(brandH).Padding(0, 6, 0, 0).Radius(8).Gap(6).
+				AlignItems(ui.Center).TabStop(false).FocusRing(false).Label("Kong")
 			kit.ApplyTouchPressScale(c, brand, 0.96, kit.MotionDisabled(w.host.Motion(), c))
 			brand.Children(func() {
-				if phoneRoot {
-					kit.RenderPixelKongMark(c, 18, t.Dark, p, w.host.AnySessionRunning(), kit.MotionDisabled(w.host.Motion(), c))
-					ui.Text(c, "Kong").FontSize(20).FontWeight(700).TextColor(p.Text).SingleLine()
-				} else {
-					kit.RenderPixelKongMark(c, 14, t.Dark, p, w.host.AnySessionRunning(), kit.MotionDisabled(w.host.Motion(), c))
-					ui.Text(c, "Kong").FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
-				}
+				kit.RenderPixelKongMark(c, 14, t.Dark, p, w.host.AnySessionRunning(), kit.MotionDisabled(w.host.Motion(), c))
+				ui.Text(c, "Kong").FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
 			brand.OnClick(func() {
 				if w.host.SidebarListScrollY() > 1 {
@@ -112,19 +133,7 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 					c.Invalidate()
 				}
 			})
-			if phoneRoot {
-				size := w.TouchControlSize(c, 44)
-				tx := w.host.Tx(c)
-				ui.Row(c.Key("phone-sessions-top-actions")).Absolute().
-					Top(topInset+(rowH-size)/2).Right(max(10, vp.SafeRight+float32(bar.Right)+4)).
-					Gap(4).AlignItems(ui.Center).Children(func() {
-					w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-sessions", kit.MotionDisabled(w.host.Motion(), c))
-				})
-				if w.host.SidebarListScrollY() > 4 {
-					ui.Box(c.Key("phone-root-nav-hairline")).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
-						Background(p.Border.Alpha(0.65)).IgnoreInput(true)
-				}
-			} else if w.NavA.CompactWorkspace {
+			if w.NavA.CompactWorkspace {
 				size := w.TouchControlSize(c, 28)
 				if w.UseTouchUI(c) {
 					tx := w.host.Tx(c)

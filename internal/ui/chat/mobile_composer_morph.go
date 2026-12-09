@@ -152,40 +152,30 @@ func (a *Controller) mobileComposerMorphProgress(c *ui.Context, host ui.Element,
 
 // applyMobileComposerCardChrome applies the animated capsule radius (26pt full
 // pill at rest -> 16pt expanded card) and Liquid Glass (or crisp solid fallback)
-// surface with soft floating elevation to the phone docked composer card.
+// applyMobileComposerCardChrome applies Liquid Frosted Glass to the phone
+// docked composer capsule & expanded bay when Glass mode is active.
 func (a *Controller) applyMobileComposerCardChrome(
 	c *ui.Context,
 	t *ui.Theme,
+	p kit.Palette,
 	card ui.Element,
 	surf kit.AgentSurfaceSpec,
 	tones kit.AgentTones,
 	morph float32,
 ) float32 {
-	radius := 16 + 10*(1-morph)
+	radius := 18 + 8*(1-morph)
 	card.Radius(radius)
-	// The docked phone composer occupies its own Column row below timelineWrap
-	// over a solid opaque canvas, so nothing scrolls behind it. Using a crisp
-	// opaque raised surface avoids a full-width backdrop-blur pass every frame
-	// during chat scrolling while preserving the pill radius and elevation.
+	if kit.ApplyMobileControlGlass(c, card, p, radius, false, false, a.Host.IsDesktopPlatform(), a.Host.Material() == 0) {
+		return radius
+	}
 	bg := surf.PopoverBg
 	bg.A = 255
-	card.Background(bg).NoShadow()
-	if !kit.UsesTouchControls(c) {
-		if kit.MobileLiquidGlassActive(c, a.Host.IsDesktopPlatform(), a.Host.Material() == 0) {
-			shadowAlpha := float32(0.06)
-			if t.Dark {
-				shadowAlpha = 0.22
-			}
-			card.Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, shadowAlpha))
-		} else {
-			shadowAlpha := float32(0.05)
-			if t.Dark {
-				shadowAlpha = 0.16
-			}
-			card.Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, shadowAlpha))
-		}
+	card.Background(bg).Border(0.75, tones.CardBorder)
+	shadowAlpha := float32(0.06)
+	if t.Dark {
+		shadowAlpha = 0.22
 	}
-	card.Border(0.75, tones.CardBorder)
+	card.Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, shadowAlpha))
 	return radius
 }
 
@@ -442,19 +432,27 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 			jp.Transition(ui.ElementTransition{Width: true, Duration: 190 * time.Millisecond, Ease: kit.MotionEaseOut})
 		}
 		if liveStreamPill {
-			jp.Height(jumpHitH).MinWidth(jumpHitH).Padding(0, 14).Radius(jumpHitH / 2).Gap(7)
+			jp.Height(jumpHitH).MinWidth(jumpHitH).Radius(jumpHitH / 2)
 		} else {
 			jp.Size(jumpHitH, jumpHitH).Radius(jumpHitH / 2)
 		}
-		kit.ApplyMobileFloatingPillGlass(c, jp, kit.MobileFloatingPillOpts{Palette: p, Radius: jumpHitH / 2, Interactive: true, Hovered: jp.Hovered(), Pressed: jp.Pressed(), Desktop: a.Host.IsDesktopPlatform(), GlassMaterial: a.Host.Material() == 0})
-		kit.ApplyTouchPressScale(c, jp, 0.92, disableMotion)
 		jp.Children(func() {
+			vis := ui.Row(c).FillHeight().Radius(jumpHitH / 2).Center()
 			if liveStreamPill {
-				kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.Host.AgentMotionDisabled(c))
-				ui.Text(c, tx.AgentStreamingLivePill()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
+				vis.MinWidth(jumpHitH).Padding(0, 14).Gap(7)
+			} else {
+				vis.Size(jumpHitH, jumpHitH)
 			}
-			ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
-				kit.AgentChevronRight.StandardView(c, p.Text)
+			kit.ApplyMobileFloatingPillGlass(c, vis, kit.MobileFloatingPillOpts{Palette: p, Radius: jumpHitH / 2, Interactive: true, Hovered: jp.Hovered(), Pressed: jp.Pressed(), Desktop: a.Host.IsDesktopPlatform(), GlassMaterial: a.Host.Material() == 0})
+			kit.ApplyTouchPressScaleTarget(c, jp, vis, 0.90, disableMotion)
+			vis.Children(func() {
+				if liveStreamPill {
+					kit.RenderPixelOrbitSpinner(c, 11, t.Dark, p, a.Host.AgentMotionDisabled(c))
+					ui.Text(c, tx.AgentStreamingLivePill()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
+				}
+				ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
+					kit.AgentChevronRight.StandardView(c, p.Text)
+				})
 			})
 		})
 		glideAnim := a.Host.AgentScrollGlideAnim()

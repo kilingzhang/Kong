@@ -221,15 +221,32 @@ func (s *Controller) renderSchedEditorCadenceFields(c *ui.Context, p kit.Palette
 						day := day
 						active := d.Weekdays[day]
 						lbl := scheduledTaskWeekdayLabel(tx, day)
-						dayBtn := ui.ButtonBase(c.Key(fmt.Sprintf("sched-ed-day-%d", day))).
-							Label(lbl).Size(30, 26).Radius(6).Center().Disabled(st.EditorUI.EditorSaving)
-						if active {
-							dayBtn.Background(p.Accent).Border(1, p.Accent)
-						} else if kit.TouchHover(c, dayBtn) {
-							dayBtn.Background(p.Hover).Border(1, p.Text.Alpha(.14))
-						} else {
-							dayBtn.Background(p.Text.Alpha(.04)).Border(1, p.Text.Alpha(.12))
+						daySize := float32(30)
+						dayH := float32(26)
+						dayR := float32(6)
+						touch := kit.UsesTouchControls(c)
+						if touch {
+							daySize = 34
+							dayH = 32
+							dayR = 8
 						}
+						dayBtn := ui.ButtonBase(c.Key(fmt.Sprintf("sched-ed-day-%d", day))).
+							Label(lbl).Size(daySize, dayH).Radius(dayR).Center().Disabled(st.EditorUI.EditorSaving)
+						if active {
+							dayBtn.Background(p.Accent)
+						} else if kit.TouchHover(c, dayBtn) {
+							dayBtn.Background(p.Hover)
+						} else {
+							dayBtn.Background(p.Text.Alpha(.06))
+						}
+						if !touch {
+							if active {
+								dayBtn.Border(1, p.Accent)
+							} else {
+								dayBtn.Border(1, p.Text.Alpha(.12))
+							}
+						}
+						kit.ApplyTouchPressScale(c, dayBtn, 0.93, s.host.MotionDisabled(c))
 						dayBtn.Children(func() {
 							fg := p.Text
 							if active {

@@ -466,15 +466,22 @@ func (a *Controller) renderAgentScheduledPromptCard(c *ui.Context, args Schedule
 		} else if kit.TouchHover(c, hdr) {
 			hdr.Background(p.Hover)
 		}
+		kit.ApplyHoverColorTransition(c, hdr)
 		hdr.Children(func() {
 			kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
 			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			ui.Box(c).Padding(1, 6).Radius(99).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
 				ui.Text(c, tx.SchedTaskPromptBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
 			})
-			deg := float32(0)
+			targetDeg := float32(0)
 			if expanded {
-				deg = 90
+				targetDeg = 90
+			}
+			deg := targetDeg
+			if kit.MotionContextDisabled(c) {
+				deg = hdr.Jump("sched-chev", targetDeg)
+			} else {
+				deg = hdr.AnimateTo("sched-chev", targetDeg, kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c)))
 			}
 			kit.RenderDisclosureChevron(c, 12, 0.8, deg, tones.Tertiary)
 		})
@@ -496,12 +503,15 @@ func (a *Controller) renderAgentScheduledPromptCard(c *ui.Context, args Schedule
 		}
 
 		if expanded {
-			ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder)
-			body := ui.Box(c.Key("sched-prompt-body-"+userKey)).FillWidth().Padding(8, 14, 10, 14)
-			a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
-				Tones: tones, P: p, Tx: tx, Sv: sv,
-				Pv:       args.Pv,
-				location: a.AgentMessageLocation(blockID, projectRoot), Item: item,
+			wrap := kit.ApplyCollapseTransition(c, ui.Column(c.Key("sched-prompt-body-wrap-"+userKey)).FillWidth().MinWidth(0))
+			wrap.Children(func() {
+				ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder)
+				body := ui.Box(c.Key("sched-prompt-body-"+userKey)).FillWidth().Padding(8, 14, 10, 14)
+				a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
+					Tones: tones, P: p, Tx: tx, Sv: sv,
+					Pv:       args.Pv,
+					location: a.AgentMessageLocation(blockID, projectRoot), Item: item,
+				})
 			})
 		}
 	})

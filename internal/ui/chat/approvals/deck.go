@@ -36,12 +36,11 @@ func (ctrl *Controller) DrawSparkBurst(
 		return
 	}
 	primary, _, tertiary := kit.PixelAccents(t.Dark, p)
-	shakeAmp := float32(1.0)
-	if ctrl.host.OverdriveMotion(c) {
-		shakeAmp = 1.55
-	}
-	if dx, dy, active := kit.HD2DMicroShakeOffset(c.Now(), burstAt, shakeAmp, disableMotion); active {
-		group.Translate(dx, dy)
+	overdrive := ctrl.host.OverdriveMotion(c)
+	if overdrive {
+		if dx, dy, active := kit.HD2DMicroShakeOffset(c.Now(), burstAt, 1.55, disableMotion); active {
+			group.Translate(dx, dy)
+		}
 	}
 	dxFromRight := st.burstDXFromRight
 	dyFromBottom := st.burstDYFromBottom
@@ -51,18 +50,23 @@ func (ctrl *Controller) DrawSparkBurst(
 		if raw < 0.75 {
 			beamProg := float32(raw / 0.75)
 			sx := r.X + beamProg*r.W
-			sweepAlpha := float32(math.Sin(float64(beamProg)*math.Pi)) * kit.MapBoolFloat(t.Dark, 0.85, 0.65)
-			kit.DrawHD2DGlow(pt, sx, r.Y+2, 22, tertiary.Mix(primary, 0.30), sweepAlpha*0.55)
+			sweepAlpha := float32(math.Sin(float64(beamProg)*math.Pi)) * kit.MapBoolFloat(t.Dark, 0.55, 0.42)
+			if overdrive {
+				sweepAlpha = float32(math.Sin(float64(beamProg)*math.Pi)) * kit.MapBoolFloat(t.Dark, 0.85, 0.65)
+			}
+			kit.DrawHD2DGlow(pt, sx, r.Y+2, 20, tertiary.Mix(primary, 0.30), sweepAlpha*0.50)
 			barStart := max(r.X, sx-12)
 			barEnd := min(r.X+r.W, sx+12)
 			if barEnd > barStart {
-				pt.Fill(ui.Rect{X: barStart, Y: r.Y + 1, W: barEnd - barStart, H: 2},
+				pt.Fill(ui.Rect{X: barStart, Y: r.Y + 1, W: barEnd - barStart, H: 1.5},
 					tertiary.Mix(ui.Hex("#ffffff"), 0.45).Alpha(sweepAlpha), 0)
 			}
 		}
-		ox := r.X + r.W - dxFromRight
-		oy := r.Y + r.H - dyFromBottom
-		kit.DrawHD2DShockwaveBurst(pt, ox, oy, float32(raw), scale, t.Dark, p)
+		if overdrive {
+			ox := r.X + r.W - dxFromRight
+			oy := r.Y + r.H - dyFromBottom
+			kit.DrawHD2DShockwaveBurst(pt, ox, oy, float32(raw), scale, t.Dark, p)
+		}
 	})
 }
 

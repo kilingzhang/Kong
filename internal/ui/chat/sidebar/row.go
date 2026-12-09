@@ -68,9 +68,9 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	}
 
 	title := s.h.SessionTitleText(sess.Title)
-	sessRadius := float32(6)
+	sessRadius := float32(9)
 	if phoneRoot {
-		sessRadius = 12
+		sessRadius = kit.PhoneCardRadius
 		if compact {
 			sessRadius = 10
 		}
@@ -140,7 +140,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		pendingCount:     pendingCount,
 		pendingApprovals: pendingApprovals,
 		recentPosition:   recentPosition,
-		rowRole: spec.rowRole, density: density, familyRootID: spec.familyRootID, drag: spec.drag,
+		rowRole:          spec.rowRole, density: density, familyRootID: spec.familyRootID, drag: spec.drag,
 		flags: sidebarRowFlags{
 			active: active, phoneRoot: phoneRoot,
 			glass: glass, searchHighlighted: searchHighlighted, hasProj: hasProj,

@@ -26,6 +26,7 @@ func ServerErrorRow(c *ui.Context, key string, p Palette, tx locales.Messages, m
 		if dismiss.Hovered() {
 			dismiss.Background(p.Hover)
 		}
+		ApplyHoverColorTransition(c, dismiss)
 		dismiss.Children(func() {
 			CloseIcon.StandardView(c, p.Danger)
 		})
@@ -36,8 +37,12 @@ func ServerErrorRow(c *ui.Context, key string, p Palette, tx locales.Messages, m
 func ServerIdentityRow(c *ui.Context, p Palette, title, detail string, badgeBg ui.Color, control func()) {
 	t := c.Theme()
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(30, 30).Radius(8).Background(badgeBg).Border(1, t.Text.Alpha(.08)).Center().Children(func() { TailnetIcon.StandardView(c, p.Muted) })
-		ui.Column(c).Grow(1).Children(func() { SettingsRow(c, p, title, detail, control) })
+		box := ui.Box(c).Size(30, 30).Radius(8).Background(badgeBg).Center().Shrink(0)
+		if !UsesTouchControls(c) {
+			box.Border(1, t.Text.Alpha(.08))
+		}
+		box.Children(func() { TailnetIcon.StandardView(c, p.Muted) })
+		ui.Column(c).Grow(1).MinWidth(0).Children(func() { SettingsRow(c, p, title, detail, control) })
 	})
 }
 
@@ -63,6 +68,7 @@ func SettingsHistoryButton(c *ui.Context, opts SettingsHistoryBtnOpts) {
 		b.Background(p.Pressed)
 		pressTarget = 0.94
 	}
+	ApplyHoverColorTransition(c, b)
 	var pressScale float32 = 1
 	if disableMotion {
 		pressScale = b.Jump("pill-press", pressTarget)
@@ -82,26 +88,34 @@ func SettingsHistoryButton(c *ui.Context, opts SettingsHistoryBtnOpts) {
 
 func SettingsCard(c *ui.Context, color ui.Color, body func()) {
 	t := c.Theme()
-	border := t.Text.Alpha(.075)
+	border := t.Text.Alpha(.06)
 	if t.Dark {
 		border = t.Text.Alpha(.085)
 	}
 	if c.Preferences().HighContrast {
 		border = t.Border
 	}
-	ui.Column(c).FillWidth().Radius(13).Background(color).Border(1, border).Padding(2, 16).Children(body)
+	card := ui.Column(c).FillWidth().Radius(13).Background(color).Border(1, border).Padding(2, 16)
+	if !t.Dark {
+		card.Shadow(0, 1, 4, 0, ui.RGBA(15, 18, 30, .04))
+	}
+	card.Children(body)
 }
 
 func SettingsBleedCard(c *ui.Context, color ui.Color, body func()) {
 	t := c.Theme()
-	border := t.Text.Alpha(.075)
+	border := t.Text.Alpha(.06)
 	if t.Dark {
 		border = t.Text.Alpha(.085)
 	}
 	if c.Preferences().HighContrast {
 		border = t.Border
 	}
-	ui.Column(c).FillWidth().Radius(13).Clip().Background(color).Border(1, border).Padding(2, 0).Children(body)
+	card := ui.Column(c).FillWidth().Radius(13).Clip().Background(color).Border(1, border).Padding(2, 0)
+	if !t.Dark {
+		card.Shadow(0, 1, 4, 0, ui.RGBA(15, 18, 30, .04))
+	}
+	card.Children(body)
 }
 
 func SettingsCardGap(c *ui.Context) {
@@ -112,8 +126,8 @@ func SettingsRow(c *ui.Context, p Palette, title, detail string, control func())
 	row := ui.Row(c).MinHeight(Metrics(false).SettingsRowHeight).Padding(9, 0).Gap(16).AlignItems(ui.Center)
 	labelMinW := float32(0)
 	if IsPhoneWorkspace(c) {
-		row.Wrap().GapX(16).GapY(8)
-		labelMinW = 176
+		row.Wrap().GapX(12).GapY(8)
+		labelMinW = 112
 	}
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(labelMinW).Gap(2).Children(func() {
@@ -190,6 +204,7 @@ func SettingsDisclosureCustomRow(c *ui.Context, key string, p Palette, label str
 	} else if TouchHover(c, row) {
 		row.Background(p.Hover)
 	}
+	ApplyHoverColorTransition(c, row)
 	ApplyTouchPressScale(c, row, 0.985, c.Preferences().ReduceMotion)
 	row.Children(func() {
 		body()
@@ -215,12 +230,19 @@ func SettingsExpandCustomRow(c *ui.Context, key string, p Palette, label string,
 	} else if TouchHover(c, row) {
 		row.Background(p.Hover)
 	}
+	ApplyHoverColorTransition(c, row)
 	ApplyTouchPressScale(c, row, 0.985, c.Preferences().ReduceMotion)
 	row.Children(func() {
 		body()
-		degrees := float32(0)
+		targetDeg := float32(0)
 		if open {
-			degrees = 90
+			targetDeg = 90
+		}
+		degrees := targetDeg
+		if MotionContextDisabled(c) {
+			degrees = row.Jump("expand-chev", targetDeg)
+		} else {
+			degrees = row.AnimateTo("expand-chev", targetDeg, MotionDisclosureAnimForMode(MotionContextMode(c)))
 		}
 		RenderDisclosureChevron(c, 12, 0.75, degrees, p.Muted)
 	})
