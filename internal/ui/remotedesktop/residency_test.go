@@ -23,7 +23,20 @@ import (
 
 func dialMockStreamSession(t *testing.T) (*kongrpc.Client, *kongrpc.RemoteHostStream, <-chan map[string]any) {
 	t.Helper()
+	return dialMockStreamSessionWithRPC(t, nil)
+}
+
+func dialMockStreamSessionWithRPC(
+	t *testing.T,
+	handle func(testrpc.Request) (any, *kongproto.APIError),
+) (*kongrpc.Client, *kongrpc.RemoteHostStream, <-chan map[string]any) {
+	t.Helper()
 	streamMsgs := make(chan map[string]any, 32)
+	if handle == nil {
+		handle = func(testrpc.Request) (any, *kongproto.APIError) {
+			return json.RawMessage(`{}`), nil
+		}
+	}
 	srv := httptest.NewServer(&testrpc.Server{
 		Features: []string{kongproto.FeatureRemoteHostV1},
 		Other: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -53,9 +66,7 @@ func dialMockStreamSession(t *testing.T) (*kongrpc.Client, *kongrpc.RemoteHostSt
 				}
 			}
 		}),
-		Handle: func(req testrpc.Request) (any, *kongproto.APIError) {
-			return json.RawMessage(`{}`), nil
-		},
+		Handle: handle,
 	})
 	t.Cleanup(srv.Close)
 
@@ -544,6 +555,47 @@ func TestAcquireControlDoesNotBlockReconnect(t *testing.T) {
 	if st.busy {
 		t.Fatal("remoteDesktopAcquireControl must not set st.busy (would block stream reconnect)")
 	}
+}
+
+func TestAcquireControlDeadlineKeepsStreamLive(t *testing.T) {
+	r, h := newTestController(t)
+	updateDone := make(chan struct{}, 1)
+	r.host = &rdAcquireSyncHost{fakeHost: h, updateDone: updateDone}
+	cli, stream, _ := dialMockStreamSessionWithRPC(t, func(req testrpc.Request) (any, *kongproto.APIError) {
+		if req.Method == "remotehost.control.acquire" {
+			return nil, kongproto.ErrDeadlineExceeded("no reply within the budget")
+		}
+		return json.RawMessage(`{}`), nil
+	})
+
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = r.allocateGen()
+	st.phase = remoteDesktopStreaming
+	st.client = cli
+	st.stream = stream
+	st.sessionID = "rhs-acquire-deadline"
+	st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
+
+	r.remoteDesktopAcquireControl()
+	select {
+	case <-updateDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for control acquisition to finish")
+	}
+	if err := stream.Ping(time.Now().UnixMicro()); err != nil {
+		t.Fatalf("control acquisition deadline closed the screen stream: %v", err)
+	}
+}
+
+type rdAcquireSyncHost struct {
+	*fakeHost
+	updateDone chan struct{}
+}
+
+func (h *rdAcquireSyncHost) PostHubUIUpdate(fn func()) {
+	h.fakeHost.PostHubUIUpdate(fn)
+	h.updateDone <- struct{}{}
 }
 
 func TestRenderEmbeddedSurfacePreservesOSOcclusionAndVisibility(t *testing.T) {

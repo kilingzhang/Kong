@@ -754,7 +754,7 @@ func (r *Controller) remoteDesktopAcquireControl() {
 				st.leaseInput.pendingInputs = nil
 				st.leaseInput.pendingClipboardSync = false
 				if st.stream != nil && st.client == client &&
-					(errors.Is(err, context.DeadlineExceeded) || kongproto.IsLinkLost(err) || errors.Is(err, kongrpc.ErrNotConnected)) {
+					(kongproto.IsLinkLost(err) || errors.Is(err, kongrpc.ErrNotConnected)) {
 					st.stream.AbortStalled(err)
 					return
 				}
