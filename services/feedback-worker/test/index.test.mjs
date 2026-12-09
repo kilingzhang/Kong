@@ -100,6 +100,189 @@ describe("kong-feedback-worker", () => {
     assert.match(calls[1].body.body, /Additional Crash Occurrence/);
   });
 
+  it("deduplicates a crash incident that is already in the issue body", async () => {
+    const calls = [];
+    const sig = "a1b2c3d4e5f6";
+    const incident = "11111111-2222-3333-4444-555555555555";
+    const fetchImpl = async (url, init) => {
+      calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(init.body) : null });
+      return new Response(
+        JSON.stringify([
+          {
+            number: 17,
+            body: `<!-- kong-crash-sig:${sig} -->\n<!-- kong-crash-incident:${incident} -->\nold crash`,
+          },
+        ]),
+        { status: 200 },
+      );
+    };
+
+    const req = new Request("https://feedback.test/v1/crash", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-incident-body" },
+      body: JSON.stringify({
+        kind: "crash",
+        platform: "macos",
+        app_version: "0.2.60",
+        crash_signature: sig,
+        crash_incident_id: incident,
+        crash_trace: "panic: nil pointer dereference",
+      }),
+    });
+
+    const resp = await handleRequest(req, baseEnv, {
+      fetchImpl,
+      nowMs: () => Date.UTC(2026, 11, 9, 9, 0, 0),
+    });
+    assert.equal(resp.status, 200);
+    assert.equal((await resp.json()).deduplicated, true);
+    assert.equal(calls.length, 1);
+  });
+
+  it("adds a new occurrence for the same signature with a new incident id", async () => {
+    const calls = [];
+    const sig = "a1b2c3d4e5f6";
+    const newIncident = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const fetchImpl = async (url, init) => {
+      calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(init.body) : null });
+      if (init?.method === "GET" && url.includes("/comments")) {
+        return new Response(JSON.stringify([{ body: "old occurrence" }]), { status: 200 });
+      }
+      if (init?.method === "GET") {
+        return new Response(
+          JSON.stringify([
+            {
+              number: 17,
+              body: `<!-- kong-crash-sig:${sig} -->\n<!-- kong-crash-incident:old-incident -->\nold crash`,
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ id: 999 }), { status: 201 });
+    };
+
+    const req = new Request("https://feedback.test/v1/crash", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-new-incident" },
+      body: JSON.stringify({
+        kind: "crash",
+        platform: "macos",
+        app_version: "0.2.60",
+        crash_signature: sig,
+        crash_incident_id: newIncident,
+        crash_trace: "panic: nil pointer dereference",
+      }),
+    });
+
+    const resp = await handleRequest(req, baseEnv, {
+      fetchImpl,
+      nowMs: () => Date.UTC(2026, 11, 9, 9, 5, 0),
+    });
+    assert.equal(resp.status, 200);
+    assert.equal((await resp.json()).deduplicated, true);
+    const commentCall = calls.find((call) => call.url.endsWith("/issues/17/comments") && call.method === "POST");
+    assert.ok(commentCall);
+    assert.match(commentCall.body.body, new RegExp(`kong-crash-incident:${newIncident}`));
+  });
+
+  it("deduplicates an incident already recorded in occurrence comments", async () => {
+    const calls = [];
+    const sig = "a1b2c3d4e5f6";
+    const incident = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+    const fetchImpl = async (url, init) => {
+      calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(init.body) : null });
+      if (init?.method === "GET" && url.includes("/comments")) {
+        return new Response(
+          JSON.stringify([{ body: `<!-- kong-crash-incident:${incident} -->\n### Additional Crash Occurrence` }]),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify([
+          { number: 17, body: `<!-- kong-crash-sig:${sig} -->\nold crash` },
+        ]),
+        { status: 200 },
+      );
+    };
+
+    const req = new Request("https://feedback.test/v1/crash", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-comment-incident" },
+      body: JSON.stringify({
+        kind: "crash",
+        platform: "macos",
+        crash_signature: sig,
+        crash_incident_id: incident,
+        crash_trace: "panic: nil pointer dereference",
+      }),
+    });
+
+    const resp = await handleRequest(req, baseEnv, {
+      fetchImpl,
+      nowMs: () => Date.UTC(2026, 11, 9, 9, 10, 0),
+    });
+    assert.equal(resp.status, 200);
+    assert.equal((await resp.json()).deduplicated, true);
+    assert.equal(calls.some((call) => call.method === "POST"), false);
+  });
+
+  it("fails closed when crash deduplication lookup is unavailable", async () => {
+    const fetchImpl = async () => new Response("upstream error", { status: 500 });
+    const req = new Request("https://feedback.test/v1/crash", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-lookup-fail" },
+      body: JSON.stringify({
+        kind: "crash",
+        platform: "macos",
+        crash_signature: "a1b2c3d4e5f6",
+        crash_incident_id: "cccccccc-dddd-eeee-ffff-111111111111",
+        crash_trace: "panic: nil pointer dereference",
+      }),
+    });
+    const resp = await handleRequest(req, baseEnv, {
+      fetchImpl,
+      nowMs: () => Date.UTC(2026, 11, 9, 9, 15, 0),
+    });
+    assert.equal(resp.status, 502);
+    assert.equal((await resp.json()).reason, "github_crash_lookup_failed");
+  });
+
+  it("does not create a duplicate issue when the occurrence comment fails", async () => {
+    const sig = "a1b2c3d4e5f6";
+    const fetchImpl = async (url, init) => {
+      if (init?.method === "GET" && url.includes("/comments")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (init?.method === "GET") {
+        return new Response(
+          JSON.stringify([
+            { number: 17, body: `<!-- kong-crash-sig:${sig} -->\nold crash` },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response("comment failed", { status: 500 });
+    };
+    const req = new Request("https://feedback.test/v1/crash", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-comment-fail" },
+      body: JSON.stringify({
+        kind: "crash",
+        platform: "macos",
+        crash_signature: sig,
+        crash_incident_id: "dddddddd-eeee-ffff-1111-222222222222",
+        crash_trace: "panic: nil pointer dereference",
+      }),
+    });
+    const resp = await handleRequest(req, baseEnv, {
+      fetchImpl,
+      nowMs: () => Date.UTC(2026, 11, 9, 9, 20, 0),
+    });
+    assert.equal(resp.status, 502);
+    assert.equal((await resp.json()).reason, "github_crash_comment_failed");
+  });
+
   it("enforces optional FEEDBACK_APP_TOKEN and rejects empty feedback", async () => {
     const authedEnv = { ...baseEnv, FEEDBACK_APP_TOKEN: "top-secret-client-token" };
     const unauthResp = await handleRequest(
