@@ -206,7 +206,7 @@ Second round (0.2.61), from the second audit. Same rules: one branch, one commit
    - **Invariant**: From one computer, every road change of every pair names its reason and both roads' cost, and every journaled request splits its time into waiting, the other device's handler, and the line.
 9. **[Session: The request clock]**
    - **Scope**: The budget runs until the reply starts; a started reply fails only after 15 s without a byte (`stalled`), in every lane and on every forwarding hop. The client ignores the deadline of a caller's context. Background budget 60 s. Deletes the app's own timeouts around calls (remote session open, mark read, file checks, draft saves, profile sync and the rest) and the unused bulk idle constant.
-   - **Invariant**: A 650 KB reply over a path with 1 s of delay and 30% loss arrives whole on the first try; a reply that stops arriving fails within 16 s; no caller's timeout shortens a method's budget.
+   - **Invariant**: A 650 KB reply over a path with a 1 s round trip and 30% loss arrives whole on the first try; a reply that stops arriving fails within 16 s; no caller's timeout shortens a method's budget.
 10. **[Session: Compression, no size cap]**
    - **Scope**: zstd replies and events frames on requests that offer it, offered by every request to another device; a forwarding server passes them through. Deletes the hydrate trimming and its 450 KiB budget.
    - **Invariant**: A session open's reply crosses the link at most a quarter of its JSON size; a device from before this group still gets plain replies.
@@ -225,6 +225,7 @@ Second round (0.2.61), from the second audit. Same rules: one branch, one commit
 15. **[Verification Gate: The second audit's conditions]**
    - **Scope**: Gate rows for a large reply over a slow lossy path, a slow device not being paused, two roads trading places, and the tailnet under a one-way ACL.
    - **Invariant**: Every row of section 7 passes.
+   - **Implemented** as rows 14 to 17 of `script/mesh-gate.sh`. The large reply crosses a real link between two in-process devices through Kong's own client, compressed as a session open is; it took 8 to 21 s in trials, so the old 20 s cut would have failed some. Roads trading places is checked on the path selector itself.
 
 ## 6. Removed
 
@@ -263,7 +264,7 @@ Second round (0.2.61), from the second audit. Same rules: one branch, one commit
 | Two devices on one LAN | Talk through the router's public address | On the LAN path within 20 s, and never off it while it works |
 | A clean direct path about as fast as the relay in use | Stays on the relay, 2 to 4 Mbit/s | On the direct path within 12 s |
 | Explaining a stall | Manual log reading per device; phone unreadable | One command, every device |
-| A 650 KB reply over a path with 1 s delay and 30% loss | Cut at 20 s and fetched again, every time | Arrives whole on the first try |
+| A 650 KB reply over a path with a 1 s round trip and 30% loss | Cut at 20 s and fetched again, every time | Arrives whole on the first try |
 | A device that answers in 50 ms over a slow line | Paused by the breaker after five timeouts | Never paused |
 | Two roads whose costs trade places every few seconds | A move every 11 s to 2 min | At most 3 moves in 5 minutes |
 | A tailnet under a one-way ACL, dialed from the refused side | No tailnet road | On the tailnet road |

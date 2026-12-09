@@ -107,6 +107,14 @@ row "13 One command explains a stall" \
   "./internal/kongd TestMeshJournalHoldsTheEvidence" \
   "./internal/client/gateway TestPhoneUploadsItsJournal" \
   "./internal/servercli TestMeshDoctorAttributesAStall"
+row "14 650 KB over 1 s and 30% loss: whole, first try" \
+  "./internal/kongrpc TestLargeReplyOverASlowLossyRoad TestStoppedReplyFailsAsStalled"
+row "15 A device that answers slowly is never paused" \
+  "./internal/kongrpc TestBreakerNeverPausesASlowDevice"
+rust_row "16 Two roads trading places: at most 3 moves in 5 minutes" \
+  path_select::tests::roads_trading_places_settle
+row "17 Tailnet under a one-way ACL: on the tailnet road" \
+  "./internal/transport/meshconn TestLinkTailnetPathThroughOneWayACL"
 row "   Zero work at rest; no stranger dialed" \
   "./internal/transport/meshconn TestLinkAtRestOnlyKeepsAlive"
 
