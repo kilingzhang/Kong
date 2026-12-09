@@ -21,12 +21,11 @@ const (
 	appleSecurityDH32 = 32
 )
 
-// dial performs the cleartext RFB handshake and returns the connection ready
-// for the Apple prelude. The returned wrap key decrypts the first rekey.
-func dial(ctx context.Context, opts Options) (*wire, ServerInfo, []byte, int, error) {
-	addr := strings.TrimSpace(opts.Addr)
+// connect opens the TCP connection, defaulting to the Screen Sharing port.
+func connect(ctx context.Context, addr string) (net.Conn, error) {
+	addr = strings.TrimSpace(addr)
 	if addr == "" {
-		return nil, ServerInfo{}, nil, 0, errors.New("appleshare: address is required")
+		return nil, errors.New("appleshare: address is required")
 	}
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		addr = net.JoinHostPort(addr, "5900")
@@ -35,20 +34,22 @@ func dial(ctx context.Context, opts Options) (*wire, ServerInfo, []byte, int, er
 	d := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, ServerInfo{}, nil, 0, fmt.Errorf("appleshare: dial %s: %w", addr, err)
+		return nil, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
-	w := newWire(conn)
+	return conn, nil
+}
 
+// handshake performs the cleartext RFB exchange and leaves the connection ready
+// for the Apple prelude. The returned wrap key decrypts the first rekey.
+func handshake(w *wire, opts Options) (ServerInfo, []byte, int, error) {
 	version, err := negotiateVersion(w)
 	if err != nil {
-		_ = conn.Close()
-		return nil, ServerInfo{}, nil, 0, err
+		return ServerInfo{}, nil, 0, err
 	}
 
 	secType, err := selectSecurity(w, version, opts)
 	if err != nil {
-		_ = conn.Close()
-		return nil, ServerInfo{}, nil, 0, err
+		return ServerInfo{}, nil, 0, err
 	}
 
 	var wrapKey []byte
@@ -56,38 +57,37 @@ func dial(ctx context.Context, opts Options) (*wire, ServerInfo, []byte, int, er
 	case SecurityNone:
 	case SecurityVNCAuth:
 		if err := authenticateVNC(w, opts.Password); err != nil {
-			_ = conn.Close()
-			return nil, ServerInfo{}, nil, 0, err
+			return ServerInfo{}, nil, 0, err
 		}
 	case SecurityAppleDH, 31, 32:
 		wrapKey, err = authenticateAppleDH(w, opts.Username, opts.Password)
 		if err != nil {
-			_ = conn.Close()
-			return nil, ServerInfo{}, nil, 0, err
+			return ServerInfo{}, nil, 0, err
 		}
 	}
 	if err := readSecurityResult(w); err != nil {
-		_ = conn.Close()
-		return nil, ServerInfo{}, nil, 0, err
+		return ServerInfo{}, nil, 0, err
 	}
 
 	if err := w.writeMessage([]byte{clientInitFlag}); err != nil {
-		_ = conn.Close()
-		return nil, ServerInfo{}, nil, 0, fmt.Errorf("appleshare: write ClientInit: %w", err)
+		return ServerInfo{}, nil, 0, fmt.Errorf("appleshare: write ClientInit: %w", err)
 	}
 	info, err := readServerInit(w)
 	if err != nil {
-		_ = conn.Close()
-		return nil, ServerInfo{}, nil, 0, err
+		return ServerInfo{}, nil, 0, err
 	}
-	opts.log(fmt.Sprintf("screen sharing %s: %dx%d %q", addr, info.Width, info.Height, info.Name))
-	return w, info, wrapKey, version, nil
+	peer := fmt.Sprint(w.conn.RemoteAddr())
+	if _, relayed := w.conn.(*relayConn); relayed {
+		peer = "via Kong on the Mac"
+	}
+	opts.log(fmt.Sprintf("screen sharing %s: %dx%d %q", peer, info.Width, info.Height, info.Name))
+	return info, wrapKey, version, nil
 }
 
 func negotiateVersion(w *wire) (int, error) {
 	banner := make([]byte, 12)
 	if err := w.readFull(banner); err != nil {
-		return 0, fmtShortRead("protocol version", err)
+		return 0, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	text := string(banner)
 	if !strings.HasPrefix(text, "RFB ") {

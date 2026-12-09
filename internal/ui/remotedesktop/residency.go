@@ -640,15 +640,9 @@ func (r *Controller) NotifyHostRoutePolicyChanged(recordID, hostID string, prevR
 		shouldReconnect := false
 		switch {
 		case st.isAppleShare():
-			if st.applePreferredMode() == kongproto.RemoteDesktopModeAuto &&
-				(nextFixed == kongproto.HostRouteChannelP2P || nextFixed == kongproto.HostRouteChannelRelay || nextFixed == kongproto.HostRouteChannelSSH) {
-				shouldReconnect = true
-			} else if strings.TrimSpace(rec.AppleShareAddr) == "" &&
-				(nextFixed == kongproto.HostRouteChannelLAN || nextFixed == kongproto.HostRouteChannelTailscale) {
-				if nextAddr := deriveAppleShareAddr(rec); nextAddr != "" && !strings.EqualFold(nextAddr, strings.TrimSpace(st.apple.addr)) {
-					shouldReconnect = true
-				}
-			}
+			// The Mac's Kong carries the session over the host route, so a new
+			// route takes a new connection.
+			shouldReconnect = nextFixed != prevFixed || p2pChanged
 		case st.residency.reconnecting || st.phase == remoteDesktopConnecting || st.phase == remoteDesktopError || st.phase == remoteDesktopNeedsEncryption:
 			shouldReconnect = true
 		case st.client != nil:

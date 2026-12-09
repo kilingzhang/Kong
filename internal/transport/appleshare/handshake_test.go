@@ -150,6 +150,10 @@ func runFakeAppleServer(ln net.Listener) error {
 	binary.BigEndian.PutUint16(update[2:4], 1)
 	binary.BigEndian.PutUint32(update[12:16], uint32(EncodingAppleRekey))
 	copy(update[16:], rekey)
+	// macOS 27 sends a status notice ahead of the rekey.
+	if _, err := conn.Write([]byte{serverMsgAppleStatus, 0, 0, 4, 0, 1, 0, 4}); err != nil {
+		return err
+	}
 	if _, err := conn.Write(update); err != nil {
 		return err
 	}

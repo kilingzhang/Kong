@@ -272,6 +272,7 @@ func (s *Session) sendDisplayConfiguration(name string, widthPoints, heightPoint
 	if err := s.w.writeMessage(setDisplayConfiguration(name, widthPoints, heightPoints, scale)); err != nil {
 		return err
 	}
+	s.rememberDisplay(name, widthPoints, heightPoints, scale)
 	if s.hp != nil && (s.hp.isActive() || s.hp.isNegotiating()) {
 		s.hp.reoffer("display resize")
 		return nil

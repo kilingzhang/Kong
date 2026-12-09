@@ -1,14 +1,27 @@
 package appleshare
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
+	"net"
 	"time"
 )
 
 var (
+	// ErrNoAnswer indicates nothing answered as Screen Sharing: the Mac is asleep
+	// or offline, or Screen Sharing is off. A proxy or VPN on the way can turn a
+	// refused connection into a reset, so these cases cannot be told apart.
+	ErrNoAnswer = errors.New("appleshare: no answer from Screen Sharing")
+	// ErrNoHighPerformance ends a session whose High-Performance media never
+	// started. macOS keeps the picture back on that connection, so dial again
+	// with HighPerformance off.
+	ErrNoHighPerformance = errors.New("appleshare: high performance unavailable")
+	// ErrRelayUnavailable means the relay could not be opened: Kong on the
+	// Mac is not reachable, so its Screen Sharing may still answer directly.
+	ErrRelayUnavailable = errors.New("appleshare: relay unavailable")
 	// ErrAuthFailed indicates the Screen Sharing server rejected the supplied credentials.
 	ErrAuthFailed = errors.New("appleshare: authentication failed")
 	// ErrEndedByHost indicates the remote user closed the Screen Sharing session on the Mac.
@@ -162,7 +175,13 @@ type ServerInfo struct {
 // virtual display; when either is zero the session mirrors the Mac's current
 // main display instead.
 type Options struct {
-	Addr       string
+	// Addr is the Screen Sharing address. A relayed session ignores it.
+	Addr string
+	// Relay, when set, opens a stream to Kong on the shared Mac, which
+	// connects to its own Screen Sharing and carries the session and its
+	// High-Performance media (see ServeRelay). Media then works through any
+	// route Kong has, where the Mac's UDP could not reach this device.
+	Relay      func(ctx context.Context) (net.Conn, error)
 	Username   string
 	Password   string
 	ViewWidth  int
@@ -175,8 +194,6 @@ type Options struct {
 	Encodings []Encoding
 	// HighPerformance enables Adaptive Media negotiation (HEVC/H.264 + AAC-ELD over SRTP/UDP).
 	HighPerformance bool
-	// AudioEnabled requests server system audio in the High-Performance media offer.
-	AudioEnabled bool
 	// PreferH264 omits HEVC from the video offer so servers select H.264.
 	PreferH264 bool
 	// Stripes selects how many horizontal video stripes to request (1-4; 0 defaults to 4).
@@ -221,7 +238,6 @@ type HPAudioPacket struct {
 type HPStatus struct {
 	Active         bool
 	Negotiating    bool
-	AudioActive    bool
 	Codec          HPCodec
 	Width          int
 	Height         int

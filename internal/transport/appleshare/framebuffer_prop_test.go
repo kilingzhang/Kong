@@ -331,7 +331,7 @@ func propZRLERunLength(dst []byte, n int) []byte {
 }
 
 // propZRLEEncode encodes a block with the raw, solid and plain RLE tile
-// types, using the 4-byte pixels this decoder reads.
+// types, with three-byte pixels on the wire.
 func propZRLEEncode(t *rapid.T, block []byte, w, h int) []byte {
 	var out []byte
 	for ty := 0; ty < h; ty += zrleTileSize {
@@ -347,9 +347,12 @@ func propZRLEEncode(t *rapid.T, block []byte, w, h int) []byte {
 			}
 			switch mode := rapid.IntRange(0, 2).Draw(t, "tileMode"); {
 			case mode == 0 && solid:
-				out = append(append(out, 1), tile[:4]...)
+				out = append(append(out, 1), tile[:3]...)
 			case mode == 1:
-				out = append(append(out, 0), tile...)
+				out = append(out, 0)
+				for i := 0; i < len(tile); i += 4 {
+					out = append(out, tile[i:i+3]...)
+				}
 			default:
 				out = append(out, 128)
 				for i := 0; i < len(tile); {
@@ -357,7 +360,7 @@ func propZRLEEncode(t *rapid.T, block []byte, w, h int) []byte {
 					for i+run*4 < len(tile) && bytes.Equal(tile[i:i+3], tile[i+run*4:i+run*4+3]) {
 						run++
 					}
-					out = propZRLERunLength(append(out, tile[i:i+4]...), run)
+					out = propZRLERunLength(append(out, tile[i:i+3]...), run)
 					i += run * 4
 				}
 			}
@@ -429,21 +432,17 @@ func TestProp_ZRLETileStaysInsideItsRect(t *testing.T) {
 // Regression: a packed palette of 3 colours uses 2-bit indices, and index 3
 // read past the palette and panicked.
 func TestZRLEPackedPaletteIndexOutOfRangeIsAnError(t *testing.T) {
-	tile := append([]byte{3}, make([]byte, 12)...)
+	tile := append([]byte{3}, make([]byte, 9)...)
 	tile = append(tile, 0xC0)
 	if err := readZRLETile(bytes.NewReader(tile), newFrame(2, 2), 0, 0, 2, 2); err == nil {
 		t.Fatal("palette index 3 of 3 accepted")
 	}
 }
 
-// The palette tile types below are written by hand from RFC 6143 section
-// 7.7.6. The decoder reads them differently, so they stay skipped until a
-// capture from a real macOS server settles which side is right.
+// The palette tile types below are written by hand from RFC 6143 section 7.7.6,
+// which is what a macOS server sends.
 func TestProp_ZRLEPaletteTilesFollowRFC6143(t *testing.T) {
-	t.Skip("COUNTEREXAMPLE: ZRLE palette tiles disagree with RFC 6143 7.7.6 " +
-		"(palette RLE indices are one byte each, packed palettes of 5-16 colours use 4 bits and pad each row); " +
-		"the RFC also makes a pixel 3 bytes for the negotiated format. Not verified against a real macOS server.")
-	a, b := []byte{10, 20, 30, 0}, []byte{40, 50, 60, 0}
+	a, b := []byte{10, 20, 30}, []byte{40, 50, 60}
 	cases := []struct {
 		name string
 		w, h int
@@ -452,7 +451,7 @@ func TestProp_ZRLEPaletteTilesFollowRFC6143(t *testing.T) {
 	}{
 		{"palette RLE, one byte per run", 3, 1, append(append([]byte{130}, append(a, b...)...), 0, 1, 0), [][]byte{a, b, a}},
 		{"packed palette, rows padded to a byte", 2, 2, append(append([]byte{2}, append(a, b...)...), 0x40, 0x80), [][]byte{a, b, b, a}},
-		{"packed palette of 5 uses 4 bits", 2, 1, append(append([]byte{5}, bytes.Repeat(append(a, b...), 3)[:20]...), 0x01), [][]byte{a, b}},
+		{"packed palette of 5 uses 4 bits", 2, 1, append(append([]byte{5}, bytes.Repeat(append(a, b...), 3)[:15]...), 0x01), [][]byte{a, b}},
 	}
 	for _, tc := range cases {
 		img := newFrame(tc.w, tc.h)

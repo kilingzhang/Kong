@@ -209,49 +209,6 @@ func TestNotifyHostActiveRouteChangedFollowsHostInAutoModeOnly(t *testing.T) {
 	})
 }
 
-func TestStartRemoteDesktopAutoConnectSkipsAppleShareForPinnedP2P(t *testing.T) {
-	r, ah := newAsyncTestController(t)
-	ah.desktop = true
-	ah.p2pDialFor = func(_ kongproto.HostRecord, _ string) func(context.Context) (meshconn.P2PDialResult, error) {
-		return func(_ context.Context) (meshconn.P2PDialResult, error) {
-			return meshconn.P2PDialResult{}, context.DeadlineExceeded
-		}
-	}
-	defer ah.syncUI(t, func() { r.Close(false) })
-
-	p2pID := strings.Repeat("e", 64)
-	rec := kongproto.HostRecord{
-		ID:                "host:mac",
-		HostID:            p2pID,
-		Label:             "Mac Studio",
-		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
-		AppleShareAddr:    "192.168.1.20:5900",
-		AppleShareUser:    "dev",
-		Endpoints:         []string{"p2p://" + p2pID},
-		RoutePolicy: kongproto.HostRoutePolicy{
-			Mode:    kongproto.HostRouteModeFixed,
-			Channel: kongproto.HostRouteChannelP2P,
-		},
-	}
-	_ = ah.SaveAppleSharePassword(appleShareSecretKey(rec, "192.168.1.20:5900", "dev"), "secret")
-
-	ah.syncUI(t, func() {
-		st, key, _ := r.activatePoolKey(rec)
-		st.open = true
-		st.gen = r.allocateGen()
-		st.connMeta.sessionKey = key
-		st.recordID = rec.ID
-		st.hostID = rec.HostID
-		r.startRemoteDesktopAutoConnect(st, rec)
-		if st.apple == nil || st.apple.mode != kongproto.RemoteDesktopModeKong {
-			t.Fatalf("expected pinned P2P auto-connect to select Kong mode directly, got %+v", st.apple)
-		}
-		if st.apple.connecting {
-			t.Fatal("expected Apple Share probe not to start under fixed P2P route policy")
-		}
-	})
-}
-
 func TestRunSessionReconnectWaitDropsNonCompliantExistingClient(t *testing.T) {
 	p2pID := strings.Repeat("f", 64)
 	mockAddr, methods := startMockControlWSServer(t)

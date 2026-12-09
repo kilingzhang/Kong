@@ -17,6 +17,7 @@ import (
 	"math/big"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -96,7 +97,7 @@ func testBuildAnswerBlob(t *testing.T, audioSSRC, videoBaseSSRC uint32, w, h, st
 
 func TestHPNegotiateOfferAndAnswerRoundTrip(t *testing.T) {
 	now := time.Unix(1730000000, 500_000_000)
-	st, offer, err := buildMediaStreamOffer(4, false, true, now)
+	st, offer, err := buildMediaStreamOffer(4, false, now)
 	if err != nil {
 		t.Fatalf("buildMediaStreamOffer: %v", err)
 	}
@@ -139,27 +140,18 @@ func TestHPNegotiateOfferAndAnswerRoundTrip(t *testing.T) {
 	if ssrc, ok, _ := findProtoVarintField(aDesc, 1); !ok || uint32(ssrc) != st.clientAudioSSRC {
 		t.Fatalf("client audio ssrc=%d ok=%v, want %d", ssrc, ok, st.clientAudioSSRC)
 	}
-	if bitrate, ok, _ := findProtoVarintField(aDesc, 4); !ok || bitrate != hpAudioBitrateOn {
-		t.Fatalf("audio bitrate=%d ok=%v, want %d", bitrate, ok, hpAudioBitrateOn)
+	if bitrate, ok, _ := findProtoVarintField(aDesc, 4); !ok || bitrate != hpAudioBitrate {
+		t.Fatalf("audio bitrate=%d ok=%v, want %d", bitrate, ok, hpAudioBitrate)
 	}
 
-	_, mutedOffer, err := buildMediaStreamOffer(2, true, false, now)
+	_, h264Offer, err := buildMediaStreamOffer(2, true, now)
 	if err != nil {
-		t.Fatalf("buildMediaStreamOffer muted: %v", err)
+		t.Fatalf("buildMediaStreamOffer h264: %v", err)
 	}
-	maLen := int(binary.BigEndian.Uint16(mutedOffer[10:12]))
-	maProto, err := decodeAnswerMediaBlob(mutedOffer[aBlobOff : aBlobOff+maLen])
-	if err != nil {
-		t.Fatalf("decode muted audio offer: %v", err)
-	}
-	maDesc, _, _ := findProtoBytesField(maProto, 3)
-	if bitrate, ok, _ := findProtoVarintField(maDesc, 4); !ok || bitrate != 0 {
-		t.Fatalf("muted audio bitrate=%d ok=%v, want 0", bitrate, ok)
-	}
-
-	mvLen := int(binary.BigEndian.Uint16(mutedOffer[12:14]))
+	maLen := int(binary.BigEndian.Uint16(h264Offer[10:12]))
+	mvLen := int(binary.BigEndian.Uint16(h264Offer[12:14]))
 	mvOff := aBlobOff + maLen + hpKeyBlobLen
-	mvProto, err := decodeAnswerMediaBlob(mutedOffer[mvOff : mvOff+mvLen])
+	mvProto, err := decodeAnswerMediaBlob(h264Offer[mvOff : mvOff+mvLen])
 	if err != nil {
 		t.Fatalf("decode video offer: %v", err)
 	}
@@ -519,7 +511,7 @@ func TestHPLoopbackMediaResizeAndAudio(t *testing.T) {
 		offersSeen := 0
 		var clientVideoAddr *net.UDPAddr
 		var clientAudioAddr *net.UDPAddr
-		var clientVideoIn *srtpContext
+		var clientVideoIn atomic.Pointer[srtpContext] // replaced per offer while the reader runs
 		var clientAudioOutKey []byte
 		var clientVideoOutKey []byte
 
@@ -540,7 +532,9 @@ func TestHPLoopbackMediaResizeAndAudio(t *testing.T) {
 				vKeys := rec[36+92+aLen : 36+92+aLen+92]
 				clientAudioOutKey = append([]byte(nil), aKeys[46:92]...)
 				clientVideoOutKey = append([]byte(nil), vKeys[46:92]...)
-				clientVideoIn, _ = newSRTPContext(vKeys[:46])
+				if in, err := newSRTPContext(vKeys[:46]); err == nil {
+					clientVideoIn.Store(in)
+				}
 
 				ansBody := testBuildAnswerBlob(t, 0x6000, 0x5000, 640, 360, 2)
 				ansWrapped := make([]byte, 2+len(ansBody))
@@ -562,8 +556,8 @@ func TestHPLoopbackMediaResizeAndAudio(t *testing.T) {
 								if rErr != nil {
 									return
 								}
-								if clientVideoIn != nil && n > 14 && isRTCPPayloadType(buf[1]) {
-									if plain, uErr := clientVideoIn.unprotectRTCP(buf[:n]); uErr == nil && len(plain) >= 16 {
+								if in := clientVideoIn.Load(); in != nil && n > 14 && isRTCPPayloadType(buf[1]) {
+									if plain, uErr := in.unprotectRTCP(buf[:n]); uErr == nil && len(plain) >= 16 {
 										if binary.BigEndian.Uint32(plain[0:4]) == 0x80CC0003 {
 											ackSeen <- uint16(binary.BigEndian.Uint32(plain[12:16]))
 										}
@@ -604,7 +598,6 @@ func TestHPLoopbackMediaResizeAndAudio(t *testing.T) {
 		Username:        "dev",
 		Password:        "pw",
 		HighPerformance: true,
-		AudioEnabled:    true,
 		Stripes:         2,
 		HPTimeout:       3 * time.Second,
 	})
@@ -694,7 +687,9 @@ func TestHPLoopbackMediaResizeAndAudio(t *testing.T) {
 	_ = sess.Close()
 }
 
-func TestHPTimeoutFallbackToTCPFramebuffer(t *testing.T) {
+// macOS keeps the picture back on a connection whose media offer went nowhere,
+// so the session ends and the viewer dials again without High-Performance.
+func TestHPUnansweredOfferEndsTheSession(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -767,24 +762,9 @@ func TestHPTimeoutFallbackToTCPFramebuffer(t *testing.T) {
 
 		// Announce HP via 0x456, then deliberately ignore client's 0x1c.
 		_ = sec.writeMsg(conn, testMakeFakeRectUpdate(int32(EncodingAppleDeviceInfo), 0, 0, []byte{0, 2, 0, 0}))
-
-		sentFrame := false
 		for {
-			rec, err := sec.readMsg(br)
-			if err != nil {
+			if _, err := sec.readMsg(br); err != nil {
 				return
-			}
-			if len(rec) > 0 && rec[0] == msgFramebufferUpdate && rec[1] == 0 && !sentFrame {
-				// After fallback triggers RequestFullUpdate, deliver Raw RGBA frame!
-				sentFrame = true
-				raw := make([]byte, 16+4*2*4)
-				binary.BigEndian.PutUint16(raw[2:4], 1)
-				binary.BigEndian.PutUint16(raw[8:10], 4)
-				binary.BigEndian.PutUint16(raw[10:12], 2)
-				for i := 16; i < len(raw); i += 4 {
-					raw[i], raw[i+1], raw[i+2], raw[i+3] = 0x33, 0x44, 0x55, 0xff
-				}
-				_ = sec.writeMsg(conn, raw)
 			}
 		}
 	}()
@@ -803,44 +783,16 @@ func TestHPTimeoutFallbackToTCPFramebuffer(t *testing.T) {
 	}
 	defer sess.Close()
 
-	fallbackCh := make(chan HPStatus, 4)
-	frameCh := make(chan struct{}, 4)
-	sess.OnHPStatus(func(st HPStatus) {
-		if !st.Active && st.FallbackReason != "" {
-			fallbackCh <- st
-		}
-	})
-	sess.OnFrame(func() {
-		select {
-		case frameCh <- struct{}{}:
-		default:
-		}
-	})
-	go func() { _ = sess.Run(ctx) }()
-
+	ended := make(chan error, 1)
+	go func() { ended <- sess.Run(ctx) }()
 	select {
-	case st := <-fallbackCh:
-		if st.FallbackReason == "" {
-			t.Fatal("expected fallback reason")
+	case err := <-ended:
+		if !errors.Is(err, ErrNoHighPerformance) {
+			t.Fatalf("Run = %v, want ErrNoHighPerformance", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for HP fallback status")
+		t.Fatal("session stayed open on a connection with no picture")
 	}
-
-	var raw []byte
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		select {
-		case <-frameCh:
-		case <-time.After(50 * time.Millisecond):
-		}
-		w, h, cp := sess.CopyFrame(raw)
-		raw = cp
-		if w == 4 && h == 2 && len(cp) >= 32 && cp[0] == 0x33 && cp[1] == 0x44 && cp[2] == 0x55 {
-			return
-		}
-	}
-	t.Fatal("expected fallback TCP RFB pixels after HP timeout")
 }
 
 // Keep unused-import guards satisfied if zlib is validated here too.

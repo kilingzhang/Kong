@@ -27096,6 +27096,18 @@ func (msgs Messages) RemoteDesktopAppleShareMissingCreds() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopAppleShareMissingCreds", nil)
 }
 
+// RemoteDesktopAppleShareMissingLogin says "Enter the macOS username and password."
+// in the language the app shows.
+func RemoteDesktopAppleShareMissingLogin() string {
+	return In(i18n.Locale()).RemoteDesktopAppleShareMissingLogin()
+}
+
+// RemoteDesktopAppleShareMissingLogin says "Enter the macOS username and password."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppleShareMissingLogin() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppleShareMissingLogin", nil)
+}
+
 // RemoteDesktopAppleShareAuthFailed says "macOS rejected the sign-in. Check the account name (not your Apple ID), the password, and that the account may use Sc…"
 // in the language the app shows.
 func RemoteDesktopAppleShareAuthFailed() string {
@@ -27116,6 +27128,18 @@ func RemoteDesktopAppleShareEnded() string { return In(i18n.Locale()).RemoteDesk
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopAppleShareEnded() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopAppleShareEnded", nil)
+}
+
+// RemoteDesktopAppleShareNoAnswer says "Screen Sharing did not answer at {address}. On that Mac, turn on Screen Sharing in System Settings > General > Sharin…"
+// in the language the app shows.
+func RemoteDesktopAppleShareNoAnswer(address string) string {
+	return In(i18n.Locale()).RemoteDesktopAppleShareNoAnswer(address)
+}
+
+// RemoteDesktopAppleShareNoAnswer says "Screen Sharing did not answer at {address}. On that Mac, turn on Screen Sharing in System Settings > General > Sharin…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppleShareNoAnswer(address string) string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppleShareNoAnswer", map[string]any{"address": address})
 }
 
 // RemoteDesktopAppleShareConnect says "Connect"
@@ -27320,6 +27344,18 @@ func RemoteDesktopToastAutoPickedApple() string {
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopToastAutoPickedApple() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopToastAutoPickedApple", nil)
+}
+
+// RemoteDesktopToastAppleShareStandard says "High performance unavailable, using standard mode"
+// in the language the app shows.
+func RemoteDesktopToastAppleShareStandard() string {
+	return In(i18n.Locale()).RemoteDesktopToastAppleShareStandard()
+}
+
+// RemoteDesktopToastAppleShareStandard says "High performance unavailable, using standard mode"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopToastAppleShareStandard() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopToastAppleShareStandard", nil)
 }
 
 // RemoteDesktopToastAutoFallbackKong says "Apple Screen Sharing unavailable, switched to Kong Server"

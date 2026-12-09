@@ -11,6 +11,7 @@ import (
 	"kong/internal/remoteview"
 	"kong/internal/ui/kit"
 	"kong/locales"
+	"net"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -28,6 +29,8 @@ type Controller struct {
 	idle    remoteDesktopState
 	nextGen uint64
 	mini    rdMiniWindow
+	// openRelay, when set, replaces the trip to Kong on the Mac in tests.
+	openRelay func(ctx context.Context, rec kongproto.HostRecord) (net.Conn, error)
 }
 
 // New constructs a Remote Desktop feature controller backed by the given shell Host.

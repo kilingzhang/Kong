@@ -215,8 +215,9 @@ func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesk
 		pref = kongproto.NormalizeRemoteDesktopMode(rec.RemoteDesktopMode)
 	}
 	if (pref == kongproto.RemoteDesktopModeAppleShare || pref == kongproto.RemoteDesktopModeAuto) &&
-		strings.TrimSpace(rec.AppleShareAddr) == "" && st.apple != nil {
-		// Re-derive the Apple Share address from the latest RoutePolicy and endpoints.
+		strings.TrimSpace(rec.AppleShareAddr) == "" && st.apple != nil && st.apple.addr == st.apple.derivedAddr {
+		// Re-derive the Apple Share address from the latest RoutePolicy and
+		// endpoints. A typed address stays.
 		st.apple.addr = ""
 	}
 	oldClient := st.client

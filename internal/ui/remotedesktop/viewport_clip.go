@@ -476,11 +476,6 @@ func (r *Controller) remoteDesktopToggleAudio() {
 		_ = st.svc.SetAudioEnabled(on)
 	}
 	if st.isAppleShare() {
-		if st.apple != nil && st.apple.session != nil {
-			sess := st.apple.session
-			enabled := st.avDisplay.audioEnabled
-			go sess.SetAudioEnabled(enabled)
-		}
 		r.host.InvalidateAllWindows()
 		return
 	}
