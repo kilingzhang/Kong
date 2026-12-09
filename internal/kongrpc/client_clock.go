@@ -15,7 +15,7 @@ import (
 // honours the cancel of the caller's context and ignores its deadline, so no
 // caller can quietly shorten a method's limit. A reply that has started is
 // never cut off for taking long; it fails only when no byte of it arrives
-// for kongproto.ReplyStallTimeout.
+// for kongproto.ReplyStallAfter its road's round trip.
 
 var (
 	errBudgetPassed = errors.New("no reply within the budget")
@@ -33,27 +33,37 @@ type requestClock struct {
 	budget time.Duration
 	until  time.Time
 
-	// stall is how long a started reply may go without a byte.
-	stall time.Duration
+	// stall is how long a started reply may go without a byte, asked again
+	// at most once a second so it follows the road's round trip.
+	stall func() time.Duration
 
 	mu    sync.Mutex
 	timer *time.Timer
 	// replying is set while a reply is arriving: the timer then counts the
 	// time since its last byte.
 	replying bool
+	// stallNow is the stall time last asked for, and askedAt when.
+	stallNow time.Duration
+	askedAt  time.Time
 }
 
 // newClock starts the clock of a request with budget (zero for none), for a
 // caller whose context is parent.
-func (c *Client) newClock(parent context.Context, budget time.Duration) *requestClock {
-	stall := kongproto.ReplyStallTimeout
-	if c.testStall > 0 {
-		stall = c.testStall
-	}
-	return newRequestClock(parent, budget, stall, c.life)
+func (c *Client) newClock(parent context.Context, budget time.Duration, node string) *requestClock {
+	return newRequestClock(parent, budget, func() time.Duration { return c.stallFor(node) }, c.life)
 }
 
-func newRequestClock(parent context.Context, budget, stall time.Duration, life context.Context) *requestClock {
+// stallFor is how long a started reply from node may go without a byte: the
+// time its road's round trip allows.
+func (c *Client) stallFor(node string) time.Duration {
+	if c.testStall > 0 {
+		return c.testStall
+	}
+	_, rttMs := c.requestRoad(node)
+	return kongproto.ReplyStallAfter(time.Duration(rttMs) * time.Millisecond)
+}
+
+func newRequestClock(parent context.Context, budget time.Duration, stall func() time.Duration, life context.Context) *requestClock {
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(parent))
 	k := &requestClock{ctx: ctx, cancel: cancel, budget: budget, stall: stall}
 	k.stop = append(k.stop, context.AfterFunc(parent, func() {
@@ -88,14 +98,23 @@ func (k *requestClock) replyStarted() {
 		k.timer.Stop()
 	}
 	k.replying = true
-	k.timer = time.AfterFunc(k.stall, func() { k.cancel(errReplyStalled) })
+	k.timer = time.AfterFunc(k.stallTime(), func() { k.cancel(errReplyStalled) })
+}
+
+// stallTime is how long the reply may go without a byte now. The caller
+// holds k.mu.
+func (k *requestClock) stallTime() time.Duration {
+	if now := time.Now(); k.askedAt.IsZero() || now.Sub(k.askedAt) >= time.Second {
+		k.stallNow, k.askedAt = k.stall(), now
+	}
+	return k.stallNow
 }
 
 // progress notes a byte of the reply.
 func (k *requestClock) progress() {
 	k.mu.Lock()
 	if k.replying {
-		k.timer.Reset(k.stall)
+		k.timer.Reset(k.stallTime())
 	}
 	k.mu.Unlock()
 }

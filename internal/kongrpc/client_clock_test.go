@@ -145,3 +145,16 @@ func TestForwardKeepsTheArrivingBudget(t *testing.T) {
 		t.Fatalf("got %v, want deadline_exceeded", err)
 	}
 }
+
+// A reply is allowed to go silent for longer on a slower road: the stall
+// time a client asks for follows the round trip of the road to the node.
+func TestStallTimeFollowsTheRoad(t *testing.T) {
+	c := newGuardTestClient(t, slowBody(1, 0), ClientOptions{})
+	if got := c.stallFor("dev1"); got != kongproto.ReplyStallTimeout {
+		t.Fatalf("stall without a measured road = %v, want %v", got, kongproto.ReplyStallTimeout)
+	}
+	c.testStall = 123 * time.Millisecond
+	if got := c.stallFor("dev1"); got != 123*time.Millisecond {
+		t.Fatalf("test stall = %v, want 123ms", got)
+	}
+}

@@ -137,7 +137,7 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 	if dl, ok := ctx.Deadline(); ok {
 		budget = max(time.Until(dl), time.Millisecond)
 	}
-	started, clock := time.Now(), c.newClock(ctx, budget)
+	started, clock := time.Now(), c.newClock(ctx, budget, "")
 	timing := &RequestTiming{}
 	// An answered request ends when the caller has read and closed the
 	// reply, so a reply that arrives slowly counts toward its time.
@@ -387,13 +387,13 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 		wait, stop := cancelOnly(ctx)
 		defer stop()
 		data, err = c.shared(wait, node+"\x00"+method+"\x00"+string(body), timing, func(ctx context.Context, t *RequestTiming) (json.RawMessage, error) {
-			clock := c.newClock(ctx, budget)
+			clock := c.newClock(ctx, budget, node)
 			defer clock.end()
 			data, _, err := c.guardedSend(clock, o, node, spec, body, time.Now(), t)
 			return data, err
 		})
 	} else {
-		clock := c.newClock(ctx, budget)
+		clock := c.newClock(ctx, budget, node)
 		defer clock.end()
 		if spec.Ordered {
 			stage = "ordered_wait"

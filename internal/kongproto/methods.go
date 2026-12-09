@@ -23,10 +23,30 @@ const (
 	LaneBulk
 )
 
-// ReplyStallTimeout is how long a reply that has started may go without a
+// ReplyStallTimeout is the least a reply that has started may go without a
 // byte before it fails with `stalled`, in every lane and on every hop. A
 // started reply is never cut off for taking long, only for stopping.
 const ReplyStallTimeout = 15 * time.Second
+
+// ReplyStallRoundTrips is how many round trips of its road a started reply
+// may go without a byte beyond ReplyStallTimeout. A sender whose flight was
+// lost waits twice, four times, eight times the round trip before sending
+// again, so on a live road that loses a third of its packets a reply is
+// silent for ten round trips and more at times (13 s at a 1 s round trip,
+// on a link that had measured a clean road a moment before). A road that
+// really died is ended by the link within 10 s, whatever this allows.
+const ReplyStallRoundTrips = 16
+
+// maxStallRoundTrip bounds the round trip ReplyStallAfter counts: a road
+// slower than this is as good as dead, and the link says so.
+const maxStallRoundTrip = 10 * time.Second
+
+// ReplyStallAfter is how long a started reply may go without a byte on a
+// road with round trip rtt (zero when not known) before it fails with
+// `stalled`.
+func ReplyStallAfter(rtt time.Duration) time.Duration {
+	return ReplyStallTimeout + ReplyStallRoundTrips*min(max(rtt, 0), maxStallRoundTrip)
+}
 
 // LanePolicy is the per-link admission policy for one lane.
 type LanePolicy struct {
