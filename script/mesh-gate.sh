@@ -84,7 +84,7 @@ row "2  Tailscale-only networks connect" \
 row "3  13% loss: on the relay within 20 s, and back" \
   "./internal/transport/meshconn TestLinkLossyDirectMovesToCleanRoadAndBack"
 row "4  No request alive past its deadline" \
-  "./internal/kongd TestSessionRequestEndsAtCallerDeadline TestSessionCancelReachesHandler TestSessionClosedClientEndsItsRequests"
+  "./internal/kongd TestSessionRequestEndsAtItsBudget TestSessionCancelReachesHandler TestSessionClosedClientEndsItsRequests"
 row "5  Lane limit; flood_detected within 60 s" \
   "./internal/kongrpc TestBackgroundFloodInvariant"
 row "6  Dead path noticed in 6 s, link Down at 10 s" \
