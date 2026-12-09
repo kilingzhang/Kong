@@ -12,6 +12,7 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -23,11 +24,14 @@ type Controller struct {
 	sessionOrder []string
 	activeKey    string
 	// away is the side panel tab left behind while the screen is in its own
-	// window.
-	away    rdPanelTab
-	idle    remoteDesktopState
-	nextGen uint64
-	mini    rdMiniWindow
+	// app or window.
+	away rdPanelTab
+	apps rdScreenApps
+	// releases counts remote computers still being told of a disconnect.
+	releases sync.WaitGroup
+	idle     remoteDesktopState
+	nextGen  uint64
+	mini     rdMiniWindow
 }
 
 // New constructs a Remote Desktop feature controller backed by the given shell Host.
@@ -493,6 +497,11 @@ func (r *Controller) canQuickOpenRemoteDesktop(blockID string) bool {
 }
 
 func (r *Controller) isRemoteDesktopActiveForBlock(blockID string) bool {
+	if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
+		if _, a := r.screenAppFor(rec); a != nil {
+			return true
+		}
+	}
 	st := r.remoteDesktopState()
 	if !st.open {
 		return false
@@ -563,6 +572,10 @@ func (r *Controller) openRemoteDesktopForBlock(blockID string) {
 		// Opening again from the main window shows that window; a host picked
 		// by hand switches it.
 		if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
+			if st, _ := r.findSessionForRecord(rec); st != nil && r.isActiveSession(st) {
+				r.restoreSessionVisibility(st)
+				return
+			}
 			r.openRemoteDesktopHostInWindow(rec, false)
 			return
 		}
@@ -572,11 +585,7 @@ func (r *Controller) openRemoteDesktopForBlock(blockID string) {
 		}
 	}
 	if rec, ok := r.sessionRemoteDesktopHost(blockID); ok {
-		if r.host.IsDesktopPlatform() && anchorID != "" {
-			r.openRemoteDesktopHostEmbedded(rec, anchorID)
-			return
-		}
-		r.openRemoteDesktopHostInWindow(rec, false)
+		r.openComputer(rec, anchorID)
 		return
 	}
 	hosts := r.enabledRemoteHosts()
@@ -584,18 +593,32 @@ func (r *Controller) openRemoteDesktopForBlock(blockID string) {
 	case 0:
 		r.host.OpenSettingsCategory("devices")
 	case 1:
-		if r.host.IsDesktopPlatform() && anchorID != "" {
-			r.openRemoteDesktopHostEmbedded(hosts[0], anchorID)
-			return
-		}
-		r.openRemoteDesktopHostInWindow(hosts[0], false)
+		r.openComputer(hosts[0], anchorID)
 	default:
-		r.OpenHostPicker(anchorID)
+		r.openHostPicker(anchorID, false)
 	}
 }
 
+// openComputer shows rec's screen where it is, or else where it belongs: its
+// own app, or the side panel of anchorID.
+func (r *Controller) openComputer(rec kongproto.HostRecord, anchorID string) {
+	if _, a := r.screenAppFor(rec); a != nil {
+		a.app.Show()
+		return
+	}
+	if r.host.IsDesktopPlatform() && anchorID != "" && !r.opensInOwnApp(rec) {
+		r.openRemoteDesktopHostEmbedded(rec, anchorID)
+		return
+	}
+	r.openRemoteDesktopHostInWindow(rec, false)
+}
+
 func (r *Controller) openRemoteDesktopHost(rec kongproto.HostRecord) {
-	if r.host.IsDesktopPlatform() && !r.screenInOwnWindow() {
+	if _, a := r.screenAppFor(rec); a != nil {
+		a.app.Show()
+		return
+	}
+	if r.host.IsDesktopPlatform() && !r.screenInOwnWindow() && !r.opensInOwnApp(rec) {
 		if anchorID := r.remoteDesktopWorkspaceAnchorBlockID(); anchorID != "" {
 			r.host.CloseInWindowSettings()
 			r.openRemoteDesktopHostEmbedded(rec, anchorID)
@@ -621,7 +644,13 @@ func (r *Controller) openRemoteDesktopHostEmbedded(rec kongproto.HostRecord, anc
 		r.openRemoteDesktopHostInWindow(rec, false)
 		return ""
 	}
-	if r.screenInOwnWindow() {
+	if key, a := r.screenAppFor(rec); a != nil {
+		r.setAwayTab(rdPanelTab{rpID: rpID, surfID: surfID})
+		r.apps.away = key
+		a.app.Show()
+		return surfID
+	}
+	if r.screenInOwnWindow() && !r.host.ScreenAppsAvailable() {
 		r.setAwayTab(rdPanelTab{rpID: rpID, surfID: surfID})
 		r.openRemoteDesktopHostInWindow(rec, false)
 		return surfID
@@ -659,6 +688,9 @@ func (r *Controller) openRemoteDesktopHostEmbedded(rec kongproto.HostRecord, anc
 }
 
 func (r *Controller) openRemoteDesktopHostInWindow(rec kongproto.HostRecord, inSettings bool) {
+	if r.openScreenApp(rec) {
+		return
+	}
 	r.startRemoteDesktopHostSession(rec, inSettings, "", "", true)
 }
 
@@ -704,8 +736,8 @@ func (r *Controller) RenderEmbeddedSurface(c *ui.Context, opts EmbeddedSurfaceOp
 	st.cursorClip.readClipboard = services.ReadClipboard
 	st.cursorClip.writeClipboard = services.WriteClipboard
 	if r.isAwayTab(opts.RightPanelID, opts.SurfaceID) {
-		if opts.SetTitle != nil && strings.TrimSpace(st.label) != "" {
-			opts.SetTitle(strings.TrimSpace(st.label))
+		if label, _ := r.awayScreen(); opts.SetTitle != nil && label != "" {
+			opts.SetTitle(label)
 		}
 		r.renderRDAwayTab(c, opts)
 		return true
@@ -775,26 +807,39 @@ func (r *Controller) IsCoveringMainWindow() bool {
 
 // EmbeddedTitle returns the live connected host label when the Right Panel tab owns this session.
 func (r *Controller) EmbeddedTitle(rpID, surfID string) (string, bool) {
-	st := r.remoteDesktopState()
-	if r.IsEmbeddedAt(rpID, surfID) || r.isAwayTab(rpID, surfID) {
-		if label := kit.FirstDisplayHostLabel(st.label); label != "" {
-			return label, true
-		}
+	var label string
+	switch {
+	case r.isAwayTab(rpID, surfID):
+		label, _ = r.awayScreen()
+	case r.IsEmbeddedAt(rpID, surfID):
+		label = r.remoteDesktopState().label
 	}
-	return "", false
+	label = kit.FirstDisplayHostLabel(label)
+	return label, label != ""
 }
 
 // EmbeddedHostArg returns the persisted host ID/record ID when the Right Panel tab owns this session.
 func (r *Controller) EmbeddedHostArg(rpID, surfID string) string {
-	if r.IsEmbeddedAt(rpID, surfID) || r.isAwayTab(rpID, surfID) {
+	if r.isAwayTab(rpID, surfID) {
+		_, recordID := r.awayScreen()
+		return recordID
+	}
+	if r.IsEmbeddedAt(rpID, surfID) {
 		return kit.FirstNonEmptyString(r.RecordID(), r.remoteDesktopState().hostID)
 	}
 	return ""
 }
 
-// OpenHostPicker opens the host picker modal targeting anchorBlockID inside the workspace.
+// OpenHostPicker opens the host picker modal for the side panel of anchorBlockID.
 func (r *Controller) OpenHostPicker(anchorBlockID string) {
+	r.openHostPicker(anchorBlockID, true)
+}
+
+// openHostPicker asks which computer to open. forPanel keeps the answer in the
+// side panel; otherwise it opens where that computer belongs.
+func (r *Controller) openHostPicker(anchorBlockID string, forPanel bool) {
 	st := r.remoteDesktopState()
+	st.connMeta.pickerForPanel = forPanel
 	st.connMeta.openInSettings = false
 	st.connMeta.pickerTargetBlockID = anchorBlockID
 	st.pickerOpen = true
@@ -843,6 +888,7 @@ func (r *Controller) CloseIfEmbedded(rpID, surfID string, notifyHost bool) {
 	if r.isAwayTab(rpID, surfID) {
 		// Only the way back closes: the window keeps the screen.
 		r.away = rdPanelTab{}
+		r.apps.away = ""
 		return
 	}
 	if !r.IsEmbeddedAt(rpID, surfID) {

@@ -405,16 +405,14 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 							targetBlockID := st.connMeta.pickerTargetBlockID
 							st.pickerOpen = false
 							st.connMeta.pickerTargetBlockID = ""
-							if targetBlockID != "" || r.host.IsDesktopPlatform() {
-								if targetBlockID == "" {
-									targetBlockID = r.remoteDesktopWorkspaceAnchorBlockID()
-								}
-								if targetBlockID != "" {
-									r.openRemoteDesktopHostEmbedded(hostRec, targetBlockID)
-									return
-								}
+							if targetBlockID == "" && r.host.IsDesktopPlatform() {
+								targetBlockID = r.remoteDesktopWorkspaceAnchorBlockID()
 							}
-							r.openRemoteDesktopHostInWindow(hostRec, false)
+							if st.connMeta.pickerForPanel && targetBlockID != "" {
+								r.openRemoteDesktopHostEmbedded(hostRec, targetBlockID)
+								return
+							}
+							r.openComputer(hostRec, targetBlockID)
 						})
 					}
 				})

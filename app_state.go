@@ -165,6 +165,7 @@ type appFeatureSubsystems struct {
 	markdown       *markdownui.Controller
 	media          *mediaui.Controller
 	remoteDesktop  *remotedesktop.Controller
+	screenApps     screenAppsState
 	cloudMesh      *cloudmesh.Controller
 	mobile         *mobileclient.Controller
 	outbox         *outboxui.Controller

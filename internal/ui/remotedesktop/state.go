@@ -13,6 +13,7 @@ type rdConnTargetState struct {
 	sessionKey          string
 	openInSettings      bool
 	pickerTargetBlockID string
+	pickerForPanel      bool
 	embeddedRPBlockID   string
 	embeddedSurfaceID   string
 	barScroll           ui.ScrollState

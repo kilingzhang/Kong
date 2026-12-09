@@ -2,6 +2,7 @@ package remotedesktop
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -199,7 +200,7 @@ func (r *Controller) parkActiveSessionForSwitch() {
 // ResidentSessions returns a snapshot of all live, connecting, or reconnecting
 // Remote Desktop sessions in deterministic open order.
 func (r *Controller) ResidentSessions() []ResidentSessionSummary {
-	if r == nil || len(r.sessions) == 0 {
+	if r == nil || len(r.sessions)+len(r.apps.order) == 0 {
 		return nil
 	}
 	var fallbackLabels map[string]string
@@ -280,13 +281,17 @@ func (r *Controller) ResidentSessions() []ResidentSessionSummary {
 			collect(key, st)
 		}
 	}
-	return out
+	return append(out, r.screenAppSessions()...)
 }
 
 // FocusSession brings a backgrounded or pooled Remote Desktop session back into
 // the foreground window and switches it to active streaming limits.
 func (r *Controller) FocusSession(key string) {
 	if r == nil {
+		return
+	}
+	if a := r.apps.byKey[key]; a != nil {
+		a.app.Show()
 		return
 	}
 	st := r.sessionByKey(key)
@@ -303,6 +308,10 @@ func (r *Controller) FocusSession(key string) {
 // ToggleFloatingPiPForSession focuses key (if needed) and toggles Floating PiP.
 func (r *Controller) ToggleFloatingPiPForSession(key string) {
 	if r == nil {
+		return
+	}
+	if a := r.apps.byKey[key]; a != nil {
+		a.app.ToggleMiniMonitor()
 		return
 	}
 	st := r.sessionByKey(key)
@@ -334,7 +343,7 @@ func (r *Controller) ToggleFloatingPiPForSession(key string) {
 // notifies the remote host to release control & stop capture, and closes the
 // dedicated window if it was active.
 func (r *Controller) DisconnectSession(key string, notifyHost bool) {
-	if r == nil {
+	if r == nil || r.closeScreenApp(key) {
 		return
 	}
 	st := r.sessionByKey(key)
@@ -356,6 +365,9 @@ func (r *Controller) DisconnectSession(key string, notifyHost bool) {
 func (r *Controller) CloseAll(notifyHost bool) {
 	if r == nil {
 		return
+	}
+	for _, key := range slices.Clone(r.apps.order) {
+		r.closeScreenApp(key)
 	}
 	keys := make([]string, 0, len(r.sessions))
 	for key := range r.sessions {
@@ -415,7 +427,11 @@ func (r *Controller) disconnectSessionWith(st *remoteDesktopState, notifyHost, i
 	if !shouldNotify {
 		return
 	}
-	go releaseAndStopRemoteSession(client, sessionID, leaseID, destroyVD, restoreWins)
+	r.releases.Add(1)
+	go func() {
+		defer r.releases.Done()
+		releaseAndStopRemoteSession(client, sessionID, leaseID, destroyVD, restoreWins)
+	}()
 }
 
 func releaseAndStopRemoteSession(client *kongrpc.Client, sessionID, leaseID string, destroyVD, restoreWins bool) {
@@ -514,5 +530,5 @@ func (r *Controller) ActiveMediaLinks() []ActiveMediaLinkSummary {
 			collect(key, st)
 		}
 	}
-	return out
+	return append(out, r.screenAppMediaLinks()...)
 }

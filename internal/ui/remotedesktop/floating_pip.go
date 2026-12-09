@@ -34,7 +34,7 @@ func (r *Controller) enterRDFloatingPiP(st *remoteDesktopState) {
 	if st.connMeta.embeddedRPBlockID != "" {
 		if r.host.IsDesktopPlatform() && !r.host.PhoneWorkspace() {
 			fromPanel = true
-			r.popOutRemoteDesktopToWindow()
+			r.moveToOwnWindow(st)
 		} else {
 			prevRP := st.connMeta.embeddedRPBlockID
 			prevSurf := st.connMeta.embeddedSurfaceID

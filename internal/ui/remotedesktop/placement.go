@@ -5,12 +5,14 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 )
 
-// The remote screen is in one place at a time: a side panel tab, or its own
-// window beside the main one. It stays where the user put it, and moving it
-// keeps the connection.
+// The remote screen is in one place at a time: a side panel tab, its own app
+// (screen_apps.go), or, for the mini monitor and where there are no screen
+// apps, a window of this process beside the main one. Moving between the panel
+// and such a window keeps the connection; an app makes its own.
 
 type rdPanelTab struct{ rpID, surfID string }
 
@@ -33,10 +35,20 @@ func (r *Controller) screenInOwnWindow() bool {
 	return st.open && st.connMeta.embeddedRPBlockID == "" && r.host.HasDedicatedWindow()
 }
 
-// isAwayTab reports whether a side panel tab is standing in for the screen
-// while its own window shows it.
+// isAwayTab reports whether a side panel tab is standing in for a screen that
+// its own app or window shows.
 func (r *Controller) isAwayTab(rpID, surfID string) bool {
-	return r.away == (rdPanelTab{rpID: rpID, surfID: surfID}) && r.screenInOwnWindow()
+	return rpID != "" && r.away == (rdPanelTab{rpID: rpID, surfID: surfID}) &&
+		(r.apps.away != "" || r.screenInOwnWindow())
+}
+
+// awayScreen is the name and record ID of the screen the way back tab stands for.
+func (r *Controller) awayScreen() (label, recordID string) {
+	if a := r.apps.byKey[r.apps.away]; a != nil {
+		return remoteDesktopRecordDisplayLabel(a.rec), kit.FirstNonEmptyString(a.rec.ID, a.rec.HostID)
+	}
+	st := r.remoteDesktopState()
+	return strings.TrimSpace(st.label), kit.FirstNonEmptyString(st.recordID, st.hostID)
 }
 
 func (r *Controller) setAwayTab(tab rdPanelTab) {
@@ -44,6 +56,7 @@ func (r *Controller) setAwayTab(tab rdPanelTab) {
 		r.detachEmbeddedRemoteDesktopTab(r.away.rpID, r.away.surfID)
 	}
 	r.away = tab
+	r.apps.away = ""
 }
 
 // takeAwayTab readies tab to show the screen itself again.
@@ -86,11 +99,36 @@ func (r *Controller) embedInPanel(st *remoteDesktopState) bool {
 	return true
 }
 
+// sessionRecord is the host record st connects to.
+func (r *Controller) sessionRecord(st *remoteDesktopState) (kongproto.HostRecord, bool) {
+	for _, rec := range r.enabledRemoteHosts() {
+		if (st.recordID != "" && strings.EqualFold(rec.ID, st.recordID)) ||
+			(st.hostID != "" && strings.EqualFold(rec.HostID, st.hostID)) {
+			return rec, true
+		}
+	}
+	return kongproto.HostRecord{}, false
+}
+
+// popOutRemoteDesktopToWindow gives the screen its own app, and the computer
+// keeps opening that way.
 func (r *Controller) popOutRemoteDesktopToWindow() {
 	st := r.remoteDesktopState()
 	if !st.open {
 		return
 	}
+	if rec, ok := r.sessionRecord(st); ok && r.host.ScreenAppsAvailable() {
+		r.host.SetOpensInPanel(canonicalSessionKey(rec), false)
+		if r.openScreenApp(rec) {
+			return
+		}
+	}
+	r.moveToOwnWindow(st)
+}
+
+// moveToOwnWindow moves the screen to a window of this process, keeping the
+// connection.
+func (r *Controller) moveToOwnWindow(st *remoteDesktopState) {
 	r.leavePanel(st)
 	st.setParked(rdParkNone)
 	st.clearOcclusion()
@@ -131,22 +169,28 @@ func (r *Controller) showMainWindow() {
 // closeOwnWindow closes the screen's window for good, with the side panel tab
 // that stood for it.
 func (r *Controller) closeOwnWindow() {
-	r.takeAwayTab(rdPanelTab{})
+	if r.apps.away == "" {
+		r.takeAwayTab(rdPanelTab{})
+	}
 	r.host.CloseDedicatedWindow()
 }
 
-// renderRDAwayTab is the side panel tab while the screen is in its own window.
+// renderRDAwayTab is the side panel tab while the screen is somewhere of its own.
 func (r *Controller) renderRDAwayTab(c *ui.Context, opts EmbeddedSurfaceOpts) {
 	p, tx := opts.Palette, opts.Tx
 	st := r.remoteDesktopState()
-	title := strings.TrimSpace(st.label)
+	show := func() { r.restoreSessionVisibility(st) }
+	dock := r.dockRemoteDesktopToRightPanel
+	if a := r.apps.byKey[r.apps.away]; a != nil {
+		show = a.app.Show
+		dock = func() { r.TakeIntoPanel(a.app) }
+	}
+	title, _ := r.awayScreen()
 	if title == "" {
 		title = tx.RpSurfaceRemoteDesktop()
 	}
 	kit.RenderFilePreviewEmptyCard(c, p, kit.WSRemoteDesktopIcon, title, tx.RemoteDesktopInWindowDetail(), func() {
-		kit.SettingsButton(c, "rd-away-show", p, tx.RemoteDesktopShowWindow()).OnClick(func() {
-			r.restoreSessionVisibility(st)
-		})
-		kit.SettingsPrimaryButton(c, "rd-away-dock", p, tx.RemoteDesktopBringBack()).OnClick(r.dockRemoteDesktopToRightPanel)
+		kit.SettingsButton(c, "rd-away-show", p, tx.RemoteDesktopShowWindow()).OnClick(show)
+		kit.SettingsPrimaryButton(c, "rd-away-dock", p, tx.RemoteDesktopBringBack()).OnClick(dock)
 	})
 }
