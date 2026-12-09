@@ -210,7 +210,12 @@ func (l *peerLink) handshakeFailed(qc *quicConn, err error) {
 	update = update && apiErr.Code == kongproto.ErrCodeUpdateRequired
 	l.mu.Lock()
 	live := l.conn != nil && !l.conn.closed()
-	l.lastErr = "hello: " + err.Error()
+	if update {
+		// Kept as the reason a stream on this link then fails with.
+		l.lastErr = "hello: " + apiErr.Message
+	} else {
+		l.lastErr = "hello: " + err.Error()
+	}
 	var ev *LinkEvent
 	switch {
 	case live:

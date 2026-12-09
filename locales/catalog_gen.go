@@ -42565,3 +42565,141 @@ func AgentReqPushHooksWarningFmt(hooks string) string {
 func (msgs Messages) AgentReqPushHooksWarningFmt(hooks string) string {
 	return Catalog.Format(msgs.locale, "agentReqPushHooksWarningFmt", map[string]any{"hooks": hooks})
 }
+
+// NetErrNoAnswerFmt says "{device} did not answer in time"
+// in the language the app shows.
+func NetErrNoAnswerFmt(device string) string { return In(i18n.Locale()).NetErrNoAnswerFmt(device) }
+
+// NetErrNoAnswerFmt says "{device} did not answer in time"
+// in the language of msgs.
+func (msgs Messages) NetErrNoAnswerFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrNoAnswerFmt", map[string]any{"device": device})
+}
+
+// NetErrNoAnswerRoadFmt says "{device} did not answer in time ({road})"
+// in the language the app shows.
+func NetErrNoAnswerRoadFmt(device string, road string) string {
+	return In(i18n.Locale()).NetErrNoAnswerRoadFmt(device, road)
+}
+
+// NetErrNoAnswerRoadFmt says "{device} did not answer in time ({road})"
+// in the language of msgs.
+func (msgs Messages) NetErrNoAnswerRoadFmt(device string, road string) string {
+	return Catalog.Format(msgs.locale, "netErrNoAnswerRoadFmt", map[string]any{"device": device, "road": road})
+}
+
+// NetErrStalledFmt says "The reply from {device} stopped arriving"
+// in the language the app shows.
+func NetErrStalledFmt(device string) string { return In(i18n.Locale()).NetErrStalledFmt(device) }
+
+// NetErrStalledFmt says "The reply from {device} stopped arriving"
+// in the language of msgs.
+func (msgs Messages) NetErrStalledFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrStalledFmt", map[string]any{"device": device})
+}
+
+// NetErrStalledRoadFmt says "The reply from {device} stopped arriving ({road})"
+// in the language the app shows.
+func NetErrStalledRoadFmt(device string, road string) string {
+	return In(i18n.Locale()).NetErrStalledRoadFmt(device, road)
+}
+
+// NetErrStalledRoadFmt says "The reply from {device} stopped arriving ({road})"
+// in the language of msgs.
+func (msgs Messages) NetErrStalledRoadFmt(device string, road string) string {
+	return Catalog.Format(msgs.locale, "netErrStalledRoadFmt", map[string]any{"device": device, "road": road})
+}
+
+// NetErrPausedFmt says "Calls to {device} are paused for {seconds} s"
+// in the language the app shows.
+func NetErrPausedFmt(device string, seconds string) string {
+	return In(i18n.Locale()).NetErrPausedFmt(device, seconds)
+}
+
+// NetErrPausedFmt says "Calls to {device} are paused for {seconds} s"
+// in the language of msgs.
+func (msgs Messages) NetErrPausedFmt(device string, seconds string) string {
+	return Catalog.Format(msgs.locale, "netErrPausedFmt", map[string]any{"device": device, "seconds": seconds})
+}
+
+// NetErrBusyFmt says "{device} is busy; try again in a moment"
+// in the language the app shows.
+func NetErrBusyFmt(device string) string { return In(i18n.Locale()).NetErrBusyFmt(device) }
+
+// NetErrBusyFmt says "{device} is busy; try again in a moment"
+// in the language of msgs.
+func (msgs Messages) NetErrBusyFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrBusyFmt", map[string]any{"device": device})
+}
+
+// NetErrLinkLostFmt says "The connection to {device} was lost"
+// in the language the app shows.
+func NetErrLinkLostFmt(device string) string { return In(i18n.Locale()).NetErrLinkLostFmt(device) }
+
+// NetErrLinkLostFmt says "The connection to {device} was lost"
+// in the language of msgs.
+func (msgs Messages) NetErrLinkLostFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrLinkLostFmt", map[string]any{"device": device})
+}
+
+// NetErrRestartingFmt says "{device} is restarting"
+// in the language the app shows.
+func NetErrRestartingFmt(device string) string { return In(i18n.Locale()).NetErrRestartingFmt(device) }
+
+// NetErrRestartingFmt says "{device} is restarting"
+// in the language of msgs.
+func (msgs Messages) NetErrRestartingFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrRestartingFmt", map[string]any{"device": device})
+}
+
+// NetErrCancelled says "The request was cancelled"
+// in the language the app shows.
+func NetErrCancelled() string { return In(i18n.Locale()).NetErrCancelled() }
+
+// NetErrCancelled says "The request was cancelled"
+// in the language of msgs.
+func (msgs Messages) NetErrCancelled() string {
+	return Catalog.Format(msgs.locale, "netErrCancelled", nil)
+}
+
+// NetErrNeedsNewerFmt says "{device} needs a newer Kong for this"
+// in the language the app shows.
+func NetErrNeedsNewerFmt(device string) string { return In(i18n.Locale()).NetErrNeedsNewerFmt(device) }
+
+// NetErrNeedsNewerFmt says "{device} needs a newer Kong for this"
+// in the language of msgs.
+func (msgs Messages) NetErrNeedsNewerFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrNeedsNewerFmt", map[string]any{"device": device})
+}
+
+// NetErrVersionMismatchFmt says "{device} and this device run Kong versions that cannot connect; update the older one"
+// in the language the app shows.
+func NetErrVersionMismatchFmt(device string) string {
+	return In(i18n.Locale()).NetErrVersionMismatchFmt(device)
+}
+
+// NetErrVersionMismatchFmt says "{device} and this device run Kong versions that cannot connect; update the older one"
+// in the language of msgs.
+func (msgs Messages) NetErrVersionMismatchFmt(device string) string {
+	return Catalog.Format(msgs.locale, "netErrVersionMismatchFmt", map[string]any{"device": device})
+}
+
+// NetErrOtherDevice says "the other device"
+// in the language the app shows.
+func NetErrOtherDevice() string { return In(i18n.Locale()).NetErrOtherDevice() }
+
+// NetErrOtherDevice says "the other device"
+// in the language of msgs.
+func (msgs Messages) NetErrOtherDevice() string {
+	return Catalog.Format(msgs.locale, "netErrOtherDevice", nil)
+}
+
+// NetErrOtherDeviceStart says "The other device"
+// in the language the app shows.
+func NetErrOtherDeviceStart() string { return In(i18n.Locale()).NetErrOtherDeviceStart() }
+
+// NetErrOtherDeviceStart says "The other device"
+// in the language of msgs.
+func (msgs Messages) NetErrOtherDeviceStart() string {
+	return Catalog.Format(msgs.locale, "netErrOtherDeviceStart", nil)
+}

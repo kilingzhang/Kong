@@ -72,7 +72,7 @@ func LinkSummaryText(tx locales.Messages, path string, rttMs, lossPermille int64
 func LinkQualityText(tx locales.Messages, rttMs, lossPermille int64) string {
 	parts := make([]string, 0, 2)
 	if rttMs > 0 {
-		parts = append(parts, fmt.Sprintf("%d ms", rttMs))
+		parts = append(parts, kongproto.DelayText(rttMs))
 	}
 	if lossPermille > 0 {
 		parts = append(parts, tx.ConnMonitorLossFmt(fmt.Sprintf("%.1f", float64(lossPermille)/10)))

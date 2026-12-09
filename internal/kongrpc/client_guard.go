@@ -221,7 +221,9 @@ func (c *Client) admit(ctx context.Context, node string, spec kongproto.MethodSp
 			rec := c.noteRejectLocked(ctx, key, now)
 			g.mu.Unlock()
 			c.raise(rec)
-			return nil, kongproto.ErrOverloaded("calls to this device are paused: it left several unanswered", wait)
+			paused := kongproto.ErrOverloaded("calls to this device are paused: it left several unanswered", wait)
+			paused.Paused = true
+			return nil, paused
 		}
 		b.trial = true
 		trial = true

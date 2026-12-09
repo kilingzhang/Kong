@@ -8002,5 +8002,97 @@
         "type": "String"
       }
     }
-  }
+  },
+  "netErrNoAnswerFmt": "{device} did not answer in time",
+  "@netErrNoAnswerFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrNoAnswerRoadFmt": "{device} did not answer in time ({road})",
+  "@netErrNoAnswerRoadFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "road": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrStalledFmt": "The reply from {device} stopped arriving",
+  "@netErrStalledFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrStalledRoadFmt": "The reply from {device} stopped arriving ({road})",
+  "@netErrStalledRoadFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "road": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrPausedFmt": "Calls to {device} are paused for {seconds} s",
+  "@netErrPausedFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrBusyFmt": "{device} is busy; try again in a moment",
+  "@netErrBusyFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrLinkLostFmt": "The connection to {device} was lost",
+  "@netErrLinkLostFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrRestartingFmt": "{device} is restarting",
+  "@netErrRestartingFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrCancelled": "The request was cancelled",
+  "netErrNeedsNewerFmt": "{device} needs a newer Kong for this",
+  "@netErrNeedsNewerFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrVersionMismatchFmt": "{device} and this device run Kong versions that cannot connect; update the older one",
+  "@netErrVersionMismatchFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrOtherDevice": "the other device",
+  "netErrOtherDeviceStart": "The other device"
 }

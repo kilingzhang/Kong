@@ -3,6 +3,7 @@ package kongrpc
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"kong/internal/kongproto"
@@ -147,20 +148,61 @@ func journalErrorCode(code string) string {
 	return "error"
 }
 
-// requestPath names the path a request to node travels now.
+// requestPath is the path the link to node takes now: "lan", "direct",
+// "tailnet", "relay", or the link's kind without paths.
 func (c *Client) requestPath(node string) string {
+	path, _ := c.requestRoad(node)
+	return path
+}
+
+// requestRoad is the path the link to node takes now and that path's delay
+// in milliseconds (0 when not known).
+func (c *Client) requestRoad(node string) (string, int64) {
 	if node != "" && node == c.Node() {
 		if info, ok := c.nodePath(); ok {
-			return info.PathKind
+			return info.PathKind, info.RTTMs
 		}
-		return ""
+		return "", 0
 	}
 	l := c.currentLink()
 	if l == nil {
-		return ""
+		return "", 0
 	}
 	if info, ok := meshconn.LinkPath(l); ok {
-		return info.PathKind
+		return info.PathKind, info.RTTMs
 	}
-	return l.Kind()
+	return l.Kind(), 0
+}
+
+// describeFailure names, on a transport error of the client's own hop, the
+// device that did not answer and, for one that got no reply in time, the
+// road its link took with that road's delay, so the error reads as a
+// sentence. An error a forwarder passed on keeps the names it came with.
+func (c *Client) describeFailure(node string, err error) error {
+	apiErr, ok := err.(*kongproto.APIError)
+	if !ok || apiErr == nil || !kongproto.IsTransportErrorCode(apiErr.Code) || apiErr.Device != "" {
+		return err
+	}
+	out := *apiErr
+	out.Device = c.deviceLabel(node)
+	if out.Code == kongproto.ErrCodeDeadlineExceeded || out.Code == kongproto.ErrCodeStalled {
+		if path, rtt := c.requestRoad(node); path != "local" {
+			out.Road, out.RoadMs = path, rtt
+		}
+	}
+	return &out
+}
+
+// deviceLabel is the name of the device a request to node is for, or ""
+// when the client does not know it.
+func (c *Client) deviceLabel(node string) string {
+	if node != "" && node != c.Node() {
+		return ""
+	}
+	if l := strings.TrimSpace(c.opts.HostLabel); l != "" {
+		return l
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.TrimSpace(c.status.HostLabel)
 }

@@ -409,8 +409,8 @@ func APIErrorMessage(err error) string {
 		return ""
 	}
 	var apiErr *kongproto.APIError
-	if errors.As(err, &apiErr) && strings.TrimSpace(apiErr.Message) != "" {
-		return strings.TrimSpace(apiErr.Message)
+	if errors.As(err, &apiErr) {
+		return strings.TrimSpace(apiErr.Text())
 	}
 	return err.Error()
 }

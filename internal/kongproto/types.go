@@ -12,13 +12,47 @@ type APIError struct {
 	Status  int    `json:"status"`
 	// RetryAfterMs tells an overloaded caller when to try again.
 	RetryAfterMs int64 `json:"retry_after_ms,omitempty"`
+	// Paused marks an overloaded error of a caller that stopped calling a
+	// device which left several calls unanswered.
+	Paused bool `json:"paused,omitempty"`
+	// Device, Road and RoadMs belong to a transport error: the device that
+	// did not answer, and the path its link took then ("lan", "direct",
+	// "tailnet", "relay", "ssh") with that path's delay. The client whose
+	// hop failed fills them, and a forwarder passes them on.
+	Device string `json:"device,omitempty"`
+	Road   string `json:"road,omitempty"`
+	RoadMs int64  `json:"road_ms,omitempty"`
 }
 
+// Error is a transport error's sentence, else the code, status and message.
 func (e *APIError) Error() string {
 	if e == nil {
 		return ""
 	}
+	if IsTransportErrorCode(e.Code) {
+		return TransportText(e)
+	}
+	return e.Detail()
+}
+
+// Detail is the error's code, status and message, for logs and diagnostics.
+func (e *APIError) Detail() string {
+	if e == nil {
+		return ""
+	}
 	return fmt.Sprintf("%s (%d): %s", e.Code, e.Status, e.Message)
+}
+
+// Text is what people read of the error: a transport error's sentence,
+// else the message the handler gave.
+func (e *APIError) Text() string {
+	if e == nil {
+		return ""
+	}
+	if IsTransportErrorCode(e.Code) || e.Message == "" {
+		return e.Error()
+	}
+	return e.Message
 }
 
 func NewAPIError(code string, status int, msg string) *APIError {

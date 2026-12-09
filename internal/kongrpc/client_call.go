@@ -146,6 +146,7 @@ func (c *Client) Forward(ctx context.Context, method string, body []byte, omitIn
 		if !answered {
 			clock.end()
 			c.observeRequest("", spec, started, budget, timing, err)
+			err = c.describeFailure("", err)
 		}
 	}()
 	if !c.peerServes("", method) {
@@ -370,6 +371,7 @@ func (c *Client) call(ctx context.Context, o callOptions, method string, params 
 	started := time.Now()
 	timing := &RequestTiming{}
 	defer func() { c.observeRequest(node, spec, started, budget, timing, err) }()
+	defer func() { err = c.describeFailure(node, err) }()
 	if !c.peerServes(node, method) {
 		stage = "unsupported"
 		return nil, kongproto.ErrUnsupportedByPeer(method)

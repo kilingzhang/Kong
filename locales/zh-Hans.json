@@ -5111,5 +5111,97 @@
   "extTransBackendMissingWarn": "所选 AI 模型服务已被删除，请重新选择或切换为自定义接口。",
   "extTransBackendDisabledWarn": "该 AI 模型服务当前处于停用状态，请先在「编码代理」中启用。",
   "extTransModelFollowProviderFmt": "跟随服务默认（{model}）",
-  "agentReqPushHooksWarningFmt": "执行推送时可能会运行仓库中的 Git 钩子（{hooks}）。"
+  "agentReqPushHooksWarningFmt": "执行推送时可能会运行仓库中的 Git 钩子（{hooks}）。",
+  "netErrNoAnswerFmt": "{device} 没有及时回应",
+  "@netErrNoAnswerFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrNoAnswerRoadFmt": "{device} 没有及时回应（{road}）",
+  "@netErrNoAnswerRoadFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "road": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrStalledFmt": "{device} 的回复中途停了",
+  "@netErrStalledFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrStalledRoadFmt": "{device} 的回复中途停了（{road}）",
+  "@netErrStalledRoadFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "road": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrPausedFmt": "对 {device} 的调用暂停 {seconds} 秒",
+  "@netErrPausedFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrBusyFmt": "{device} 正忙，请稍后再试",
+  "@netErrBusyFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrLinkLostFmt": "与 {device} 的连接断开了",
+  "@netErrLinkLostFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrRestartingFmt": "{device} 正在重启",
+  "@netErrRestartingFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrCancelled": "请求已取消",
+  "netErrNeedsNewerFmt": "{device} 上的 Kong 版本太旧，不支持这项操作",
+  "@netErrNeedsNewerFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrVersionMismatchFmt": "{device} 与本机的 Kong 版本无法互通，请更新较旧的一方",
+  "@netErrVersionMismatchFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "netErrOtherDevice": "对方设备",
+  "netErrOtherDeviceStart": "对方设备"
 }

@@ -767,7 +767,7 @@ func (r *Controller) remoteDesktopAcquireControl() {
 					case kongproto.ErrCodePermissionNeedsRestart:
 						st.detail = "needs_restart"
 					default:
-						st.detail = apiErr.Message
+						st.detail = apiErr.Text()
 					}
 				} else {
 					st.detail = err.Error()
