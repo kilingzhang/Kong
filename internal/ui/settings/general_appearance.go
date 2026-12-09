@@ -104,7 +104,7 @@ func (s *Controller) generalSettings(c *ui.Context, p kit.Palette, card ui.Color
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Text(c, verTitle).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
 					if verDetail != "" {
-						ui.Text(c, verDetail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+						ui.Text(c, verDetail).FontSize(11.5).TextColor(p.Muted).MaxLines(3).Ellipsis("…")
 					}
 				})
 				kit.SettingsButton(c, "updates-quick-check", p, tx.UpdatesActionCheck()).

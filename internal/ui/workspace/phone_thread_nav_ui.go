@@ -20,6 +20,9 @@ type phoneThreadNavMeta struct {
 	sessTitle  string
 	subtitle   string
 	wsCount    int
+	// rowW is the nav row's inner width, which decides whether the
+	// workspace pill keeps its label or folds to an icon.
+	rowW float32
 }
 
 type phoneNavRenameKey struct{}
@@ -57,6 +60,8 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 	navH := topInset + rowH
 	leftPad := max(float32(8), max(vp.SafeLeft, float32(bar.Left))+6)
 	rightPad := max(float32(10), max(vp.SafeRight, float32(bar.Right))+8)
+	winW, _ := c.Size()
+	meta.rowW = winW - leftPad - rightPad
 
 	navRow := ui.Row(c.Key("phone-thread-nav-bar")).FillWidth().Height(navH).Shrink(0).
 		Padding(topInset, rightPad, 0, leftPad).Gap(4).AlignItems(ui.Center)
@@ -365,15 +370,38 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	} else if len(meta.tiledIDs) > 0 {
 		anchorID = meta.tiledIDs[0]
 	}
+	// The labeled pill folds to an icon only when the title would need the
+	// room: a short title keeps the label, and a long one keeps at least
+	// phoneNavMinTitleW so a narrow phone still shows a readable title.
+	const phoneNavMinTitleW float32 = 190
+	labelW, _ := c.MeasureText(0, ui.Span{Text: wsLabel, Size: 12.5, Weight: 600})
+	titleW, _ := c.MeasureText(0, ui.Span{Text: meta.sessTitle, Size: 14.5, Weight: 600})
+	subW, _ := c.MeasureText(0, ui.Span{Text: meta.subtitle, Size: 11})
+	titleNeed := max(titleW+14, subW) + 12 // chevron + gap, button padding
+	sideW := w.TouchControlSize(c, 32) + w.TouchControlSize(c, 30) + 3*4
+	iconOnly := meta.rowW > 0 && meta.rowW-sideW-(labelW+22) < min(titleNeed, phoneNavMinTitleW)
 	pill := ui.ButtonBase(c.Key("phone-thread-nav-ws")).
-		Height(32).Padding(0, 11).Radius(16).Gap(4).Center().Shrink(0).
+		Height(32).Radius(16).Gap(4).Center().Shrink(0).
 		Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.28)).
 		Role(ui.RoleButton).Label(wsLabel).AccessSelected(wsOpen)
+	if iconOnly {
+		pill.MinWidth(38).Padding(0, 9).Tooltip(wsLabel)
+	} else {
+		pill.Padding(0, 11)
+	}
 	if pill.Pressed() {
 		pill.Background(p.AccentContainer.Mix(p.Text, 0.08))
 	}
 	kit.ApplyTouchPressScale(c, pill, 0.94, disableMotion)
 	pill.Children(func() {
+		if iconOnly {
+			kit.WorkspaceIcon.DrawView(c, 15, p.AccentOnContainer, 0, true)
+			if meta.wsCount > 0 {
+				ui.Text(c, strconv.Itoa(meta.wsCount)).FontSize(12.5).FontWeight(600).
+					TextColor(p.AccentOnContainer).FontFeatures("tnum").SingleLine()
+			}
+			return
+		}
 		ui.Text(c, wsLabel).FontSize(12.5).FontWeight(600).TextColor(p.AccentOnContainer).
 			FontFeatures("tnum").SingleLine()
 	})

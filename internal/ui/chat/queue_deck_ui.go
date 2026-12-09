@@ -231,16 +231,29 @@ func (a *Controller) renderAgentQueuedTurnsDeckBody(c *ui.Context, args agentQue
 					}
 				})
 
-				ui.Scroll(c.Key("composer-queue-scroll-" + blk.ID)).
-					FillWidth().MinWidth(0).MaxHeight(listMaxH).Gap(5).Children(func() {
-					for idx, qt := range items {
-						if compactMobile {
-							a.renderCompactMobileQueuedTurnRow(c, args, qt, idx)
-							continue
+				listScroll := ui.Local(c.Root(), "composer-queue-scroll-st-"+blk.ID, func() ui.ScrollState { return ui.ScrollState{} })
+				ui.Box(c.Key("composer-queue-scroll-wrap-" + blk.ID)).FillWidth().MinWidth(0).Children(func() {
+					ui.Scroll(c.Key("composer-queue-scroll-" + blk.ID)).
+						FillWidth().MinWidth(0).MaxHeight(listMaxH).Gap(5).TrackScroll(listScroll).Children(func() {
+						for idx, qt := range items {
+							if compactMobile {
+								a.renderCompactMobileQueuedTurnRow(c, args, qt, idx)
+								continue
+							}
+							if mID, tID, before := a.renderDesktopQueuedTurnRow(c, args, qt, idx, confirmed); mID != "" {
+								movedID, targetID, moveBefore = mID, tID, before
+							}
 						}
-						if mID, tID, before := a.renderDesktopQueuedTurnRow(c, args, qt, idx, confirmed); mID != "" {
-							movedID, targetID, moveBefore = mID, tID, before
-						}
+					})
+					// Queued turns past the list's height fade out at its
+					// bottom edge instead of ending on a cut-off card.
+					if listScroll.MaxY > 1 && listScroll.Y < listScroll.MaxY-1 {
+						ui.Box(c.Key("composer-queue-scroll-fade-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).
+							Height(22).IgnoreInput(true).
+							LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+								{Color: sectionBg.Alpha(0), At: 0},
+								{Color: sectionBg, At: 1},
+							}})
 					}
 				})
 			})
@@ -506,9 +519,7 @@ func (a *Controller) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQ
 					previewMC := userMessageBodyRenderCtx{
 						Tones: tones, P: p, Tx: tx, pv: args.Pv, location: a.AgentMessageLocation(blk.ID, args.ProjectRoot),
 					}
-					maxPreviewH := float32(2) * a.Host.ContentFontSize() * a.Host.ProseLineHeight()
-					a.renderUserMessageMarkdown(c, previewMC, preview).
-						FillWidth().MinWidth(0).MaxHeight(maxPreviewH).Clip()
+					a.renderCompactQueuedTurnPreview(c, previewMC, preview, cardBg, blk.ID+"-"+item.ID)
 				})
 			})
 			ui.Row(c.Key("queued-actions-" + blk.ID + "-" + item.ID)).
@@ -761,5 +772,31 @@ func (a *Controller) renderDesktopQueuedTurnRowActions(c *ui.Context, args agent
 			return
 		}
 		a.agentRemoveQueuedTurn(blk.SessionID, item.ID)
+	})
+}
+
+// renderCompactQueuedTurnPreview shows a phone queued turn's prompt clipped
+// to two lines. When the prompt runs past them, the end of the last line
+// fades out, so it never stops mid-word with no sign that more follows.
+func (a *Controller) renderCompactQueuedTurnPreview(c *ui.Context, mc userMessageBodyRenderCtx, preview string, cardBg ui.Color, key string) {
+	lineH := a.Host.ContentFontSize() * a.Host.ProseLineHeight()
+	ui.Box(c.Key("queued-preview-" + key)).FillWidth().MinWidth(0).Children(func() {
+		md := a.renderUserMessageMarkdown(c, mc, preview).
+			FillWidth().MinWidth(0).MaxHeight(2 * lineH).Clip()
+		w := md.LayoutBounds().W
+		if w <= 0 {
+			return
+		}
+		span := ui.Span{Text: preview, Size: a.Host.ContentFontSize()}
+		_, oneH := c.MeasureText(0, ui.Span{Text: "Ag", Size: span.Size})
+		if _, h := c.MeasureText(w, span); oneH <= 0 || h <= 2.5*oneH {
+			return
+		}
+		ui.Box(c.Key("queued-preview-fade-" + key)).Absolute().Right(0).Bottom(0).
+			Width(64).Height(lineH).IgnoreInput(true).
+			LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+				{Color: cardBg.Alpha(0), At: 0},
+				{Color: cardBg, At: 0.75},
+			}})
 	})
 }

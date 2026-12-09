@@ -666,19 +666,35 @@ func (ctrl *Controller) renderUserInputCard(c *ui.Context, args userInputCardArg
 		scrollMaxH := float32(240)
 		vp := ctrl.host.Viewport()
 		if vp.DockedComposer && vp.IsCompactOrShort() {
-			scrollMaxH = 160
+			// A docked phone composer gives the options about a third of
+			// the usable height, so a typical three or four options show
+			// without scrolling; the keyboard takes that room back.
+			scrollMaxH = max(160, min(300, vp.UsableH*0.34))
 			if vp.KeyboardOpen {
 				scrollMaxH = 120
 			}
 		}
-		sc := ui.Scroll(c.Key("docked-q-scroll-"+req.ID+"-"+q.ID)).FillWidth().MaxHeight(scrollMaxH).
-			TrackScroll(st.scrollForQuestions(req.ID+"-"+q.ID)).ScrollbarAxes(false, true).
-			ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
-		sc.Children(func() {
-			ui.Column(c.Key("docked-q-body-" + req.ID + "-" + q.ID)).FillWidth().MinWidth(0).Gap(3).Children(func() {
-				ctrl.renderUserInputCardOptionsList(c, qc)
-				ctrl.renderUserInputCardOtherField(c, qc)
+		qScroll := st.scrollForQuestions(req.ID + "-" + q.ID)
+		ui.Box(c.Key("docked-q-scroll-wrap-" + req.ID + "-" + q.ID)).FillWidth().MinWidth(0).Children(func() {
+			sc := ui.Scroll(c.Key("docked-q-scroll-"+req.ID+"-"+q.ID)).FillWidth().MaxHeight(scrollMaxH).
+				TrackScroll(qScroll).ScrollbarAxes(false, true).
+				ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
+			sc.Children(func() {
+				ui.Column(c.Key("docked-q-body-" + req.ID + "-" + q.ID)).FillWidth().MinWidth(0).Gap(3).Children(func() {
+					ctrl.renderUserInputCardOptionsList(c, qc)
+					ctrl.renderUserInputCardOtherField(c, qc)
+				})
 			})
+			// More options below the fold fade out at the bottom edge; a
+			// touch scroll bar stays hidden until the list moves.
+			if qScroll.MaxY > 1 && qScroll.Y < qScroll.MaxY-1 {
+				ui.Box(c.Key("docked-q-scroll-fade-" + req.ID + "-" + q.ID)).Absolute().Left(0).Right(0).Bottom(0).
+					Height(28).IgnoreInput(true).
+					LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+						{Color: surf.PopoverBg.Alpha(0), At: 0},
+						{Color: surf.PopoverBg, At: 1},
+					}})
+			}
 		})
 		ctrl.renderUserInputCardFooter(c, qc, closing)
 	})

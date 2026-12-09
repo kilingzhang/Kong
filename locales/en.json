@@ -7065,7 +7065,7 @@
   "systemDebugAdvancedHeading": "Diagnostics & developer tools",
   "shortcutAction_client_window_close": "Close Window",
   "shortcutAction_client_window_fullscreen_toggle": "Toggle Full Screen",
-  "shortcutAction_client_close": "Close",
+  "shortcutAction_client_close": "Close Pane or Window",
   "shortcutAction_client_palette_toggle": "Command Palette…",
   "shortcutAction_client_settings": "Settings…",
   "shortcutAction_client_diagnostics": "Kong Diagnostics",

@@ -168,7 +168,7 @@ func (u *Controller) renderUsageLimitsRedeemBanner(c *ui.Context, p kit.Palette,
 			Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
 			ui.Text(c, u.HostData.RedeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 			cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
-			if cls.Hovered() {
+			if kit.TouchHover(c, cls) {
 				cls.Background(p.Hover)
 			}
 			cls.Children(func() { kit.CloseIcon.StandardView(c, p.DangerOnContainer) })
@@ -181,7 +181,7 @@ func (u *Controller) renderUsageLimitsRedeemBanner(c *ui.Context, p kit.Palette,
 			Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
 			ui.Text(c, u.HostData.RedeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
 			cls := ui.ButtonBase(c.Key("usage-redeem-status-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
-			if cls.Hovered() {
+			if kit.TouchHover(c, cls) {
 				cls.Background(p.Hover)
 			}
 			cls.Children(func() { kit.CloseIcon.StandardView(c, p.AccentOnContainer) })
@@ -301,7 +301,7 @@ func (u *Controller) renderUsageLimitsSection(
 						btn := ui.ButtonBase(c.Key("pool-chatgpt-usage-"+string(prov))).
 							Height(24).Padding(0, 8).Radius(6).Gap(5).AlignItems(ui.Center).
 							Label(tx.UsageManageChatGPT())
-						if btn.Hovered() {
+						if kit.TouchHover(c, btn) {
 							btn.Background(p.Hover)
 						}
 						btn.Children(func() {
@@ -407,15 +407,14 @@ type poolSegmentFillArgs struct {
 	animRemFrac float32
 	seg         kongproto.PoolSegment
 	paceLineCol ui.Color
-	stackedSeg  bool
 }
 
 func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, args poolSegmentFillArgs) {
 	if r.W <= 2 || r.H <= 2 {
 		return
 	}
-	barColor, fillAlpha, animRemFrac, seg, paceLineCol, stackedSeg :=
-		args.barColor, args.fillAlpha, args.animRemFrac, args.seg, args.paceLineCol, args.stackedSeg
+	barColor, fillAlpha, animRemFrac, seg, paceLineCol :=
+		args.barColor, args.fillAlpha, args.animRemFrac, args.seg, args.paceLineCol
 	remFrac := max(float32(0), min(float32(1), animRemFrac))
 	fillW := r.W * remFrac
 
@@ -469,15 +468,14 @@ func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, args poolSegmentFillArgs) {
 	}
 
 	if paceX >= 0 {
-		if stackedSeg {
-			if guideH := r.H - 12; guideH > 0 {
-				pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 6, W: 2, H: guideH}, paceLineCol.Alpha(0.26), 0)
-			}
-			pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 1, W: 2, H: 5}, paceLineCol.Alpha(0.82), 1)
-			pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + r.H - 6, W: 2, H: 5}, paceLineCol.Alpha(0.82), 1)
-		} else {
-			pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 3, W: 2, H: r.H - 6}, paceLineCol.Alpha(0.85), 1)
+		// Solid ticks at the edges and a faint guide between them, so the
+		// marker stays readable without striking through the account label
+		// drawn across the bar.
+		if guideH := r.H - 12; guideH > 0 {
+			pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 6, W: 2, H: guideH}, paceLineCol.Alpha(0.26), 0)
 		}
+		pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 1, W: 2, H: 5}, paceLineCol.Alpha(0.82), 1)
+		pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + r.H - 6, W: 2, H: 5}, paceLineCol.Alpha(0.82), 1)
 	}
 }
 
@@ -570,7 +568,7 @@ func (u *Controller) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc 
 				}
 				emailBtn := ui.ButtonBase(c.Key("reveal-email-"+segKey)).FillWidth().Padding(4, 6).Radius(6).
 					Tooltip(tx.UsageLimitsRevealEmail()).Label(tx.UsageLimitsAccountLabel())
-				if emailBtn.Hovered() {
+				if kit.TouchHover(c, emailBtn) {
 					emailBtn.Background(p.Hover)
 				}
 				emailBtn.Children(func() {
@@ -717,7 +715,7 @@ func (u *Controller) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg
 		Label(strings.Join(labelParts, " "))
 	trackBg := p.SurfaceSubtle
 	borderCol := p.Border
-	if btn.Hovered() || isActive {
+	if kit.TouchHover(c, btn) || isActive {
 		borderCol = p.BorderStrong
 	}
 	btn.Background(trackBg).Border(1, borderCol)
@@ -736,7 +734,6 @@ func (u *Controller) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg
 			animRemFrac: animRemFrac,
 			seg:         seg,
 			paceLineCol: p.Text,
-			stackedSeg:  stackedSeg,
 		})
 	})
 

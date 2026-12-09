@@ -186,7 +186,10 @@ func ApplyMarkdownTableTheme(th *markdown.Theme, dark bool, text, border ui.Colo
 		th.TableStripe = text.Alpha(0.008)
 	}
 	th.TableRadius = 10
-	th.TableFillWidth = !compactViewport && !compactExcerpt
+	// MyGo fills only containers of 520pt and up, so a compact window
+	// between that and the phone breakpoint uses its width instead of
+	// leaving a narrow, heavily wrapped table beside empty space.
+	th.TableFillWidth = !compactExcerpt
 	switch {
 	case compactExcerpt:
 		th.TableRadius = 7

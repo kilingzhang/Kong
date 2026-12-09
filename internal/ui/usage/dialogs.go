@@ -215,7 +215,7 @@ func (u *Controller) renderUsageModelDialog(
 					})
 					closeBtn := ui.ButtonBase(c.Key("usage-model-close")).Size(closeSize, closeSize).Radius(7).Center().
 						Label(tx.UsageClose()).Tooltip(tx.UsageClose())
-					if closeBtn.Hovered() {
+					if kit.TouchHover(c, closeBtn) {
 						closeBtn.Background(p.Hover)
 					}
 					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
@@ -320,7 +320,7 @@ func (u *Controller) renderUsagePriceOverridesDialog(
 					})
 					closeBtn := ui.ButtonBase(c.Key("usage-price-close")).Size(closeSize, closeSize).Radius(7).Center().
 						Label(tx.UsageClose()).Disabled(u.Dialogs.PriceDialogSaving)
-					if closeBtn.Hovered() {
+					if kit.TouchHover(c, closeBtn) {
 						closeBtn.Background(p.Hover)
 					}
 					closeBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })
@@ -440,7 +440,7 @@ func (u *Controller) renderPriceOverrideRow(
 	renderDelBtn := func() {
 		delBtn := ui.ButtonBase(c.Key("price-del-"+row.Key)).Size(28, 28).Radius(7).Center().
 			Label(tx.UsagePriceReset()).Tooltip(tx.UsagePriceReset()).Disabled(u.Dialogs.PriceDialogSaving)
-		if delBtn.Hovered() {
+		if kit.TouchHover(c, delBtn) {
 			delBtn.Background(p.Hover)
 		}
 		delBtn.Children(func() { kit.CloseIcon.StandardView(c, p.Muted) })

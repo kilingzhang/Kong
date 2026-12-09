@@ -585,7 +585,8 @@ func renderRightPanelKbdBadge(c *ui.Context, surf kit.AgentSurfaceSpec, tones ki
 		fg = tones.Tertiary.Alpha(0.55)
 		bg = surf.SegmentTrackBg.Alpha(0.45)
 	}
-	ui.Box(c).Height(18).MinWidth(18).Padding(0, 5).Radius(4).Center().Shrink(0).
+	// One width for single-letter keys, so M and W line up with B and F.
+	ui.Box(c).Height(18).MinWidth(20).Padding(0, 4).Radius(4).Center().Shrink(0).
 		Background(bg).Border(0.5, surf.PopoverBorder.Alpha(0.45)).Children(func() {
 		ui.Text(c, text).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
 	})
