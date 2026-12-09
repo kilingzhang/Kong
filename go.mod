@@ -10,7 +10,6 @@ require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20260811164956-006e29f97886
 	github.com/charmbracelet/x/ansi v0.11.8
 	github.com/charmbracelet/x/vt v0.1.0
-	github.com/coder/websocket v1.8.15
 	github.com/dominicnunez/codex-sdk-go v0.0.0-20261115153820-0f80ca55be55
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.10.0
@@ -47,6 +46,7 @@ require (
 	github.com/clipperhouse/displaywidth v0.11.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
+	github.com/coder/websocket v1.8.15 // indirect
 	github.com/creachadair/msync v0.10.1 // indirect
 	github.com/dblohm7/wingoes v0.0.0-20260526185140-fb298caac7ca // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
@@ -102,7 +102,7 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.11.1-0.20261207211931-761fe09e6761
+replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.11.1-0.20261209012336-7fd70aa01e9a
 
 replace github.com/dominicnunez/codex-sdk-go => ./third_party/codex-sdk-go
 
