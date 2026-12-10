@@ -334,8 +334,8 @@ func TestItemFormatDeliveryBase64AndQuotedPatchPath(t *testing.T) {
 		t.Fatalf("expected inline base64 data URI stripped into Detail, got %+v", dyn.Media)
 	}
 
-	if got := quotedPatchPath("a/", "dir\tfile\n.txt"); got != `"a/dir\tfile\n.txt"` {
-		t.Fatalf("quotedPatchPath control chars = %q", got)
+	if got := agentproto.QuoteGitPatchPath("a/", "dir\tfile\n.txt"); got != `"a/dir\tfile\n.txt"` {
+		t.Fatalf("QuoteGitPatchPath control chars = %q", got)
 	}
 }
 

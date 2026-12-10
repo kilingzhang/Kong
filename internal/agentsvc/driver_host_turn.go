@@ -71,10 +71,6 @@ func ExtractInlineTranscriptAttachments(text string) (string, []agentproto.Media
 	return extractInlineTranscriptAttachments(text)
 }
 
-func NormalizeFileChangeDiff(kind, raw string, rawIsPlainContent bool) (normalized string, add, del int) {
-	return normalizeFileChangeDiff(kind, raw, rawIsPlainContent)
-}
-
 func NormalizeMediaAndAttachments(attachments []string, media []agentproto.MediaInput) ([]string, []agentproto.MediaInput) {
 	return normalizeMediaAndAttachments(attachments, media)
 }

@@ -320,53 +320,15 @@ func EffectiveFileChangeCounts(ch agentproto.FileChangeMeta) (adds, dels int) {
 }
 
 func patchPreviewUnquotePath(s string) string {
-	if decoded, err := strconv.Unquote(s); err == nil {
-		return decoded
-	}
-	return s
+	return agentproto.UnquoteGitPath(s)
 }
 
 func patchPreviewPath(s string) string {
-	s = patchPreviewUnquotePath(strings.SplitN(s, "\t", 2)[0])
-	if s == "/dev/null" {
-		return ""
-	}
-	if strings.HasPrefix(s, "a/") || strings.HasPrefix(s, "b/") {
-		s = s[2:]
-	}
-	return s
+	return agentproto.StripGitDiffPathPrefix(s)
 }
 
 func splitPatchDiffGitPair(pair string) (oldPath, newPath string, ok bool) {
-	if strings.HasPrefix(pair, `"`) {
-		endOld := -1
-		escaped := false
-		for i := 1; i < len(pair); i++ {
-			if escaped {
-				escaped = false
-				continue
-			}
-			if pair[i] == '\\' {
-				escaped = true
-				continue
-			}
-			if pair[i] == '"' {
-				endOld = i + 1
-				break
-			}
-		}
-		if endOld > 0 && endOld < len(pair) && pair[endOld] == ' ' {
-			return patchPreviewPath(pair[:endOld]), patchPreviewPath(pair[endOld+1:]), true
-		}
-	}
-	sep := strings.LastIndex(pair, ` "b/`)
-	if sep < 0 {
-		sep = strings.LastIndex(pair, " b/")
-	}
-	if sep < 0 {
-		return "", "", false
-	}
-	return patchPreviewPath(pair[:sep]), patchPreviewPath(pair[sep+1:]), true
+	return agentproto.SplitDiffGitHeaderPair(pair)
 }
 
 func ParsePatchPreview(text string) *PatchPreviewData {

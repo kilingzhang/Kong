@@ -47,19 +47,19 @@ func synthesizeUntrackedUnifiedDiff(root, relPath string) (string, bool) {
 	data := buf[:n]
 
 	var b strings.Builder
-	b.WriteString("diff --git a/")
-	b.WriteString(relPath)
-	b.WriteString(" b/")
-	b.WriteString(relPath)
+	b.WriteString("diff --git ")
+	b.WriteString(agentproto.QuoteGitPatchPath("a/", relPath))
+	b.WriteByte(' ')
+	b.WriteString(agentproto.QuoteGitPatchPath("b/", relPath))
 	b.WriteString("\nnew file mode 100644\n")
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		b.WriteString("Binary files /dev/null and b/")
-		b.WriteString(relPath)
+		b.WriteString("Binary files /dev/null and ")
+		b.WriteString(agentproto.QuoteGitPatchPath("b/", relPath))
 		b.WriteString(" differ\n")
 		return b.String(), true
 	}
-	b.WriteString("--- /dev/null\n+++ b/")
-	b.WriteString(relPath)
+	b.WriteString("--- /dev/null\n+++ ")
+	b.WriteString(agentproto.QuoteGitPatchPath("b/", relPath))
 	b.WriteByte('\n')
 	if len(data) == 0 {
 		return b.String(), true

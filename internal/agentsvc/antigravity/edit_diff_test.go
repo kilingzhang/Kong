@@ -340,3 +340,83 @@ func TestAntigravityImagePathNewFileAndTranscriptParsing(t *testing.T) {
 		t.Fatalf("unexpected transcript items: read=%v list=%v openPage=%v assistant=%v items=%+v", sawRead, sawList, sawOpenPage, sawAssistant, turns[0].Items)
 	}
 }
+
+func TestAntigravityCQuotedPatchPathAndLargeNewFileDiff(t *testing.T) {
+	// C-quoted git patch with empty e.Path / fallbackPath must decode octal UTF-8 filename and emit diff --git header.
+	rawContent, err := json.Marshal([]map[string]any{{
+		"type":    "diff",
+		"oldText": "old\n",
+		"newText": "new\n",
+		"patch": map[string]any{
+			"text": "diff --git \"a/\\344\\270\\255/f 1.go\" \"b/\\344\\270\\255/f 1.go\"\n--- \"a/\\344\\270\\255/f 1.go\"\n+++ \"b/\\344\\270\\255/f 1.go\"\n@@ -1 +1 @@\n-old\n+new\n",
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, unified := extractAntigravityDiffContent(rawContent, "", "")
+	if len(changes) != 1 || changes[0].Path != "中/f 1.go" {
+		t.Fatalf("expected unquoted UTF-8 path, got %+v", changes)
+	}
+	if files, adds, dels := agentproto.ParseDiffLineStats(unified); files != 1 || adds != 1 || dels != 1 {
+		t.Fatalf("ParseDiffLineStats = (%d, %d, %d), want (1, 1, 1); diff:\n%s", files, adds, dels, unified)
+	}
+
+	// New file diff > 8 KB (previously agyToolTextLimit) and < 64 KB must no longer be silently dropped.
+	var bigLines strings.Builder
+	for i := 0; i < 400; i++ {
+		bigLines.WriteString("const paddedLineValue = 12345678901234567890\n")
+	}
+	rawInput, _ := json.Marshal(map[string]any{
+		"TargetFile":  "/repo/big.go",
+		"CodeContent": bigLines.String(),
+	})
+	diffBody, addCount, omitted, matched := buildAntigravityNewFileDiff("big.go", rawInput)
+	if !matched || omitted || addCount != 400 || diffBody == "" {
+		t.Fatalf("expected large new file diff retained: matched=%v omitted=%v add=%d diffLen=%d", matched, omitted, addCount, len(diffBody))
+	}
+}
+
+func TestAntigravityUsageUpdateEmitsStepAndContextWindowFallback(t *testing.T) {
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	drv := NewDriver(Options{Service: svc})
+	svc.RegisterDriver(drv)
+	defer drv.Close()
+
+	proj, _, err := svc.AddProject("agy-usage", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Usage",
+		Engine:    agentproto.EngineAntigravity,
+		Model:     "gemini-2.5-pro",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ts := &agyActiveTurnState{
+		sessionID: sess.ID,
+		threadID:  "thr-agy-usage",
+		turnID:    "turn-agy-usage",
+	}
+	drv.applyAntigravityUsageUpdate(ts, 1234, 0)
+
+	u := svc.TokenUsageForSession(sess.ID)
+	if u == nil || u.LastTurnTotalTokens != 1234 {
+		t.Fatalf("expected LastTurnTotalTokens=1234, got %+v", u)
+	}
+	if u.ModelContextWindow == nil || *u.ModelContextWindow != 1_000_000 {
+		t.Fatalf("expected gemini fallback ModelContextWindow=1000000, got %+v", u.ModelContextWindow)
+	}
+	if got := svc.ResolveSessionModelContextWindow(sess.ID); got != 1_000_000 {
+		t.Fatalf("ResolveSessionModelContextWindow = %d, want 1000000", got)
+	}
+}

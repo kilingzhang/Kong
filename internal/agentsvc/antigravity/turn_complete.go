@@ -299,7 +299,7 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 		}
 		finalItems[i] = cp
 	}
-	cumDiff := strings.Join(ts.cumulativeDif, "\n")
+	cumDiff := ts.cumulativeDiff.Render()
 	ts.mu.Unlock()
 
 	persistTurn := !ts.isOutOfTurn || len(finalItems) > 0 || errMsg != ""

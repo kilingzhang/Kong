@@ -43,8 +43,8 @@ func TestRenderTurnDiffBlockMatchesGitLayout(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := renderTurnDiffBlock(tc.in); got != tc.want {
-				t.Fatalf("renderTurnDiffBlock mismatch\n got: %q\nwant: %q", got, tc.want)
+			if got := agentproto.RenderUnifiedDiffBlock(tc.in); got != tc.want {
+				t.Fatalf("RenderUnifiedDiffBlock mismatch\n got: %q\nwant: %q", got, tc.want)
 			}
 		})
 	}

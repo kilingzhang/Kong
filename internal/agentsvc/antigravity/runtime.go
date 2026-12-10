@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"strconv"
 	"strings"
 	"sync"
@@ -176,7 +177,7 @@ type agyActiveTurnState struct {
 	curStreamKind          string // "", "thought", "assistant", "plan"
 	curStreamID            string
 	itemSeq                int
-	cumulativeDif          []string
+	cumulativeDiff         agentsvc.TurnDiffAccumulator
 	pendingInstState       *agyPromptInstructionState
 	pendingRuntimeInfo     string
 	deliveredInlineContext bool

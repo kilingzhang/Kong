@@ -4,7 +4,6 @@ package antigravity
 
 import (
 	"encoding/json"
-	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"path/filepath"
@@ -250,7 +249,7 @@ func applyAntigravityFileChangeUpdate(
 						omitted: true,
 					}
 				} else if locatedPatch != "" {
-					diffBody, add, del := agentsvc.NormalizeFileChangeDiff("update", locatedPatch, false)
+					diffBody, add, del, _ := agentsvc.NormalizeFileChangeDiffForPathWithLimit(relPath, "update", locatedPatch, false, agentsvc.MaxItemOutputBytes)
 					out.Changes = []agentproto.FileChangeMeta{{
 						Path:      relPath,
 						Kind:      "update",
@@ -259,7 +258,7 @@ func applyAntigravityFileChangeUpdate(
 						Diff:      diffBody,
 					}}
 					if diffBody != "" {
-						unifiedPatch = fmt.Sprintf("--- a/%s\n+++ b/%s\n%s", relPath, relPath, diffBody)
+						unifiedPatch = agentproto.RenderUnifiedDiffBlock(out.Changes[0])
 					}
 					nextCachedEdit = &agyCachedEditDiff{
 						changes:   append([]agentproto.FileChangeMeta(nil), out.Changes...),
@@ -267,8 +266,8 @@ func applyAntigravityFileChangeUpdate(
 					}
 				}
 			} else if !hasPre {
-				if addDiff, addCount, omitted, matched := buildAntigravityNewFileDiff(u.RawInput); matched {
-					relPath := relativizePathIfUnder(locPath, projectRoot)
+				relPath := relativizePathIfUnder(locPath, projectRoot)
+				if addDiff, addCount, omitted, matched := buildAntigravityNewFileDiff(relPath, u.RawInput); matched {
 					if omitted {
 						out.Changes = []agentproto.FileChangeMeta{{
 							Path: relPath,
@@ -286,7 +285,7 @@ func applyAntigravityFileChangeUpdate(
 							Additions: addCount,
 							Diff:      addDiff,
 						}}
-						unifiedPatch = fmt.Sprintf("--- /dev/null\n+++ b/%s\n%s", relPath, addDiff)
+						unifiedPatch = agentproto.RenderUnifiedDiffBlock(out.Changes[0])
 						nextCachedEdit = &agyCachedEditDiff{
 							changes:   append([]agentproto.FileChangeMeta(nil), out.Changes...),
 							patchText: unifiedPatch,
@@ -448,6 +447,9 @@ func extractAntigravityDiffContent(raw json.RawMessage, fallbackPath, projectRoo
 			continue
 		}
 		pth := agentsvc.FirstNonEmptyString(e.Path, fallbackPath)
+		if pth == "" && e.Patch != nil && e.Patch.Text != "" {
+			pth = extractDiffPathFromPatchText(e.Patch.Text)
+		}
 		if pth == "" {
 			continue
 		}
@@ -466,81 +468,58 @@ func extractAntigravityDiffContent(raw json.RawMessage, fallbackPath, projectRoo
 		var add, del int
 		switch {
 		case e.Patch != nil && strings.TrimSpace(e.Patch.Text) != "" && !isCutAntigravityToolText(e.Patch.Text):
-			diffBody, add, del = agentsvc.NormalizeFileChangeDiff(kind, e.Patch.Text, false)
+			diffBody, add, del, _ = agentsvc.NormalizeFileChangeDiffForPathWithLimit(relPath, kind, e.Patch.Text, false, agentsvc.MaxItemOutputBytes)
 		case isCutAntigravityToolText(oldStr) || isCutAntigravityToolText(e.NewText):
 			// Omit truncated old/new text instead of rendering truncation markers as file content.
 		case kind == "add":
-			diffBody, add, del = agentsvc.NormalizeFileChangeDiff("add", e.NewText, true)
+			diffBody, add, del, _ = agentsvc.NormalizeFileChangeDiffForPathWithLimit(relPath, "add", e.NewText, true, agentsvc.MaxItemOutputBytes)
 		case kind == "delete":
-			diffBody, add, del = agentsvc.NormalizeFileChangeDiff("delete", oldStr, true)
+			diffBody, add, del, _ = agentsvc.NormalizeFileChangeDiffForPathWithLimit(relPath, "delete", oldStr, true, agentsvc.MaxItemOutputBytes)
 		default:
-			synth := buildSimpleUnifiedHunk(oldStr, e.NewText)
-			diffBody, add, del = agentsvc.NormalizeFileChangeDiff("update", synth, false)
+			synth, _ := buildUnifiedHunkAtLine(oldStr, e.NewText, 1, 0, nil)
+			diffBody, add, del, _ = agentsvc.NormalizeFileChangeDiffForPathWithLimit(relPath, "update", synth, false, agentsvc.MaxItemOutputBytes)
 		}
-		changes = append(changes, agentproto.FileChangeMeta{
+		ch := agentproto.FileChangeMeta{
 			Path:      relPath,
 			Kind:      kind,
 			Additions: add,
 			Deletions: del,
 			Diff:      diffBody,
-		})
+		}
+		changes = append(changes, ch)
 		if diffBody != "" {
-			allPatches = append(allPatches, fmt.Sprintf("--- a/%s\n+++ b/%s\n%s", relPath, relPath, diffBody))
+			allPatches = append(allPatches, agentproto.RenderUnifiedDiffBlock(ch))
 		}
 	}
-	return changes, strings.Join(allPatches, "\n")
+	return changes, strings.Join(allPatches, "")
 }
 
-func buildSimpleUnifiedHunk(oldText, newText string) string {
-	oldClean := strings.ReplaceAll(oldText, "\r\n", "\n")
-	newClean := strings.ReplaceAll(newText, "\r\n", "\n")
-	if oldClean == newClean {
-		return ""
+func extractDiffPathFromPatchText(patchText string) string {
+	var oldCand, newCand string
+	norm := strings.ReplaceAll(strings.ReplaceAll(patchText, "\r\n", "\n"), "\r", "\n")
+	for _, line := range strings.Split(norm, "\n") {
+		if after, ok := strings.CutPrefix(line, "diff --git "); ok {
+			oldP, newP, parsed := agentproto.SplitDiffGitHeaderPair(after)
+			if parsed {
+				if newP != "" {
+					return newP
+				}
+				if oldP != "" {
+					return oldP
+				}
+			}
+		}
+		if after, ok := strings.CutPrefix(line, "--- "); ok && oldCand == "" {
+			oldCand = agentproto.StripGitDiffPathPrefix(after)
+		}
+		if after, ok := strings.CutPrefix(line, "+++ "); ok && newCand == "" {
+			newCand = agentproto.StripGitDiffPathPrefix(after)
+		}
+		if strings.HasPrefix(line, "@@ ") {
+			break
+		}
 	}
-	oldLines := strings.Split(strings.TrimSuffix(oldClean, "\n"), "\n")
-	newLines := strings.Split(strings.TrimSuffix(newClean, "\n"), "\n")
-	if oldClean == "" {
-		oldLines = nil
-	}
-	if newClean == "" {
-		newLines = nil
-	}
-
-	prefix := 0
-	for prefix < len(oldLines) && prefix < len(newLines) && oldLines[prefix] == newLines[prefix] {
-		prefix++
-	}
-	suffix := 0
-	for suffix < (len(oldLines)-prefix) && suffix < (len(newLines)-prefix) &&
-		oldLines[len(oldLines)-1-suffix] == newLines[len(newLines)-1-suffix] {
-		suffix++
-	}
-
-	ctxStart := max(0, prefix-3)
-	oldEnd := len(oldLines) - suffix
-	newEnd := len(newLines) - suffix
-	oldCtxEnd := min(len(oldLines), oldEnd+3)
-	newCtxEnd := min(len(newLines), newEnd+3)
-
-	var b strings.Builder
-	fmt.Fprintf(&b, "@@ -%d,%d +%d,%d @@", ctxStart+1, oldCtxEnd-ctxStart, ctxStart+1, newCtxEnd-ctxStart)
-	for i := ctxStart; i < prefix; i++ {
-		b.WriteString("\n ")
-		b.WriteString(oldLines[i])
-	}
-	for i := prefix; i < oldEnd; i++ {
-		b.WriteString("\n-")
-		b.WriteString(oldLines[i])
-	}
-	for i := prefix; i < newEnd; i++ {
-		b.WriteString("\n+")
-		b.WriteString(newLines[i])
-	}
-	for i := oldEnd; i < oldCtxEnd; i++ {
-		b.WriteString("\n ")
-		b.WriteString(oldLines[i])
-	}
-	return b.String()
+	return agentsvc.FirstNonEmptyString(newCand, oldCand)
 }
 
 func extractAntigravityToolContentText(raw json.RawMessage) string {

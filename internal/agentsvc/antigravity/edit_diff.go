@@ -177,11 +177,7 @@ func extractAntigravitySecurityWarning(opt agyPermissionOption) string {
 	if text == "" {
 		return ""
 	}
-	runes := []rune(text)
-	if len(runes) > agyWarningTextLimit {
-		return string(runes[:agyWarningTextLimit-3]) + "..."
-	}
-	return text
+	return agentsvc.TruncateUTF8Runes(text, agyWarningTextLimit)
 }
 
 type agyReplacementChunk struct {
@@ -442,7 +438,7 @@ func buildAntigravityLocatedPatch(
 		return "", false, false
 	}
 	patch := strings.Join(hunks, "\n")
-	if len(patch) > agyToolTextLimit {
+	if len(patch) > agyEditTextBudget {
 		return "", true, true
 	}
 	return patch, false, true
@@ -580,7 +576,7 @@ func normalizeAntigravityLocalImagePath(raw string) string {
 
 // buildAntigravityNewFileDiff extracts CodeContent/Content from write_to_file / write_file
 // rawInput so newly created files display an "add" diff preview in full-access mode.
-func buildAntigravityNewFileDiff(rawInput json.RawMessage) (string, int, bool, bool) {
+func buildAntigravityNewFileDiff(relPath string, rawInput json.RawMessage) (string, int, bool, bool) {
 	if len(rawInput) == 0 {
 		return "", 0, false, false
 	}
@@ -598,10 +594,7 @@ func buildAntigravityNewFileDiff(rawInput json.RawMessage) (string, int, bool, b
 	if isCutAntigravityToolText(content) || len(content) > agyEditTextBudget {
 		return "", 0, true, true
 	}
-	diffBody, add, _ := agentsvc.NormalizeFileChangeDiff("add", content, true)
-	if len(diffBody) > agyToolTextLimit {
-		return "", 0, true, true
-	}
+	diffBody, add, _, _ := agentsvc.NormalizeFileChangeDiffForPathWithLimit(relPath, "add", content, true, agentsvc.MaxItemOutputBytes)
 	return diffBody, add, false, true
 }
 

@@ -425,12 +425,15 @@ func ParseDiffLineStats(unifiedDiff string) (files, added, deleted int) {
 	if trimmed == "" {
 		return 0, 0, 0
 	}
+	var plusFileHeaders int
 	inHunk := false
 	for _, line := range strings.Split(unifiedDiff, "\n") {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			files++
 			inHunk = false
+		case !inHunk && strings.HasPrefix(line, "+++ "):
+			plusFileHeaders++
 		case strings.HasPrefix(line, "@@ "):
 			inHunk = true
 		case inHunk && strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++"):
@@ -438,6 +441,9 @@ func ParseDiffLineStats(unifiedDiff string) (files, added, deleted int) {
 		case inHunk && strings.HasPrefix(line, "-") && !strings.HasPrefix(line, "---"):
 			deleted++
 		}
+	}
+	if files == 0 && plusFileHeaders > 0 {
+		files = plusFileHeaders
 	}
 	return files, added, deleted
 }
