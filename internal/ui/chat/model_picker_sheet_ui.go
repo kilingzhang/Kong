@@ -219,7 +219,7 @@ func (a *Controller) renderModelPickerRows(c *ui.Context, fc *modelEffortFrameCt
 	scope, q := fc.Scope, fc.q
 	scopeLoading := q == "" && scope != ComposerScopeFavorites && scope != ComposerScopeOrchestration && a.Host.ModelCatalogLoadingForEngine(fc.popSID, scope)
 	if len(fc.visibleRows) == 0 {
-		a.renderModelPickerEmptyState(c, fc, scopeLoading)
+		a.renderModelPickerEmptyState(c, fc, scopeLoading, viewH)
 		return
 	}
 	rm := modelPickerRowMetrics{

@@ -109,27 +109,36 @@ type CompanionTabStripArgs struct {
 
 // SubagentRowArgs configures rendering an individual subagent timeline row.
 type SubagentRowArgs struct {
-	Theme   *ui.Theme
-	Palette kit.Palette
-	Tones   kit.AgentTones
-	Tx      locales.Messages
-	BlockID string
-	Item    *RenderItem
-}
-
-// SubagentGroupArgs configures rendering a collapsible group of subagent timeline rows.
-type SubagentGroupArgs struct {
 	Theme       *ui.Theme
 	Palette     kit.Palette
 	Tones       kit.AgentTones
 	Tx          locales.Messages
 	BlockID     string
-	SessionID   string
-	SessionView any
-	TraceKey    string
-	GroupKey    string
-	Items       []*RenderItem
-	ForceOpen   bool
+	Item        *RenderItem
+	TwoColumn   bool
+	GutterMode  uint8 // 0 = standard/inline, 1 = A3 20pt left gutter, 2 = drawer rail-mounted node (+10pt), 3 = align settled row with active siblings
+	HoverStop   bool
+	ShowRoleTag bool
+}
+
+// SubagentGroupArgs configures rendering a collapsible group of subagent timeline rows.
+type SubagentGroupArgs struct {
+	Theme              *ui.Theme
+	Palette            kit.Palette
+	Tones              kit.AgentTones
+	Tx                 locales.Messages
+	BlockID            string
+	SessionID          string
+	SessionView        any
+	TraceKey           string
+	GroupKey           string
+	Items              []*RenderItem
+	ForceOpen          bool
+	TwoColumn          bool
+	GutterMode         uint8
+	HoverStop          bool
+	ShowRoleTag        bool
+	RunningSummaryOnly bool
 }
 
 // WorkflowOpeningBlockArgs configures the structured workflow plan card in timeline headers or items.
@@ -164,4 +173,15 @@ type NotificationRowArgs struct {
 	BlockID       string
 	Item          *RenderItem
 	OnOpenSession func(sessionID string)
+}
+
+// AgentMarkdownOpts selects transcript Markdown rendering for agent-generated
+// content in companion rows, details, and tooltips.
+type AgentMarkdownOpts struct {
+	BlockID      string
+	Source       string
+	Tone         ui.Color
+	ToneOverride bool
+	MaxLines     int
+	Preview      bool
 }

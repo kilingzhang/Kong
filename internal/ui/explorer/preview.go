@@ -2,13 +2,19 @@ package explorer
 
 import (
 	"context"
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/client/previewfs"
 	"kong/internal/ui/kit"
-	"time"
 )
+
+func previewHostBlockID(blockID string) string {
+	return strings.TrimSuffix(blockID, "#preview")
+}
 
 // ============================================================================
 // Preview Routing
@@ -111,6 +117,9 @@ type filePreviewPane struct {
 	softWrap          bool
 	copiedAt          time.Time
 	diffView          fpDiffViewState
+	edit              fpEditState
+	outline           fpOutlineState
+	siblings          fpSiblingState
 }
 
 func newFilePreviewPane() *filePreviewPane {

@@ -1,8 +1,9 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
+	toolcards "kong/internal/ui/chat/toolcards"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -286,10 +287,25 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 			objExpandKey := "session-goal-objective-" + sess.ID
 			objExpanded := !shortKB && longObjective && sv != nil && sv.Disclosures.ExpandedTools != nil && sv.Disclosures.ExpandedTools[objExpandKey]
 			objFontSize := max(13.5, a.Host.ContentFontSize())
+			goalMdOpts := a.AgentMarkdownOptions(c, t, args.Pv, blockID, args.ProjectRoot, tx, AgentMarkdownChatStyle)
+			if cloned := toolcards.CloneMarkdownOptions(goalMdOpts); cloned != nil {
+				if cloned.Theme != nil {
+					theme := *cloned.Theme
+					theme.FontSize = objFontSize
+					theme.LineHeight = max(1.35, a.Host.ProseLineHeight()-0.10)
+					cloned.Theme = &theme
+				}
+				goalMdOpts = cloned
+			}
+			renderObjective := func(tone ui.Color, maxLines int) ui.Element {
+				return a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+					T: t, Pv: args.Pv, BlockID: blockID, ProjectRoot: args.ProjectRoot, Tx: tx,
+					Source: presentation.objective, Style: AgentMarkdownChatStyle, MarkdownOpts: goalMdOpts,
+					Tone: tone, ToneOverride: true, MaxLines: maxLines,
+				})
+			}
 			if !longObjective {
-				ui.Text(c, presentation.objective).
-					FontSize(objFontSize).FontWeight(600).
-					TextColor(p.Text).FillWidth().MinWidth(0)
+				renderObjective(p.Text, 0).FillWidth().MinWidth(0)
 			} else {
 				previewLine := FirstSingleLine(presentation.objective)
 				objToggle := ui.ButtonBase(c.Key("session-goal-obj-toggle-"+sess.ID)).
@@ -299,9 +315,7 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 				}
 				objToggle.Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, previewLine).
-							FontSize(objFontSize).FontWeight(600).
-							TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						renderObjective(p.Text, 1)
 						if objExpanded {
 							kit.ProfileDisclosureOpenIcon.StandardView(c, tones.Tertiary).Shrink(0)
 						} else {
@@ -321,9 +335,9 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 				if objExpanded {
 					ui.Scroll(c.Key("session-goal-obj-scroll-"+sess.ID)).FillWidth().MaxHeight(120).
 						ScrollbarAxes(false, true).MinWidth(0).Children(func() {
-						ui.Text(c, presentation.objective).
-							FontSize(max(12.5, a.Host.ContentFontSize()-0.5)).
-							TextColor(tones.Secondary).FillWidth().MinWidth(0).Padding(2, 0, 2, 0)
+						ui.Box(c).FillWidth().MinWidth(0).Padding(2, 0, 2, 0).Children(func() {
+							renderObjective(tones.Secondary, 0).FillWidth().MinWidth(0)
+						})
 					})
 				}
 			}
@@ -431,8 +445,7 @@ func (a *Controller) renderAgentSessionGoalCompletionFooter(
 				ui.Text(c, toggleLabel).FontSize(11).FontWeight(600).
 					TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				if !comp.Expanded && previewText != "" {
-					ui.Text(c, previewText).FontSize(12).TextColor(tones.Secondary).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					a.renderAgentSummaryPreviewMarkdown(c, t, args.BlockID, args.ProjectRoot, tx, previewText, tones.Secondary)
 				} else {
 					ui.Box(c).Grow(1).MinWidth(0)
 				}
@@ -459,15 +472,15 @@ func (a *Controller) renderAgentSessionGoalCompletionFooter(
 				ui.Column(c.Key("session-goal-comp-body-"+sess.ID)).FillWidth().MinWidth(0).
 					Padding(0, comp.PadX, 11, comp.PadX).Gap(9).Children(func() {
 					if comp.Summary != "" {
-						ui.Text(c, comp.Summary).FontSize(12.5).TextColor(p.Text).FillWidth().MinWidth(0)
+						a.renderAgentSummaryMarkdown(c, t, args.Pv, args.BlockID, args.ProjectRoot, tx, comp.Summary)
 					} else if comp.rawDetail != "" {
-						ui.Text(c, comp.rawDetail).FontSize(12.5).TextColor(p.Text).FillWidth().MinWidth(0)
+						a.renderAgentSummaryMarkdown(c, t, args.Pv, args.BlockID, args.ProjectRoot, tx, comp.rawDetail)
 					}
 					if comp.evidence != "" {
 						ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
 							ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(11).FontWeight(600).
 								TextColor(tones.Tertiary).SingleLine()
-							ui.Text(c, comp.evidence).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+							a.renderAgentSummaryMarkdown(c, t, args.Pv, args.BlockID, args.ProjectRoot, tx, comp.evidence)
 						})
 					}
 				})

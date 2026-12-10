@@ -35,6 +35,7 @@ type PendingSystemEventsStripOpts struct {
 	AvailableHeight   float32
 	OnOpenSession     func(sessionID string)
 	OnHapticSelection func()
+	RenderMarkdown    func(c *ui.Context, src string, tone ui.Color) ui.Element
 }
 
 func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args AgentComposerDeckArgs) {
@@ -67,6 +68,12 @@ func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args Agen
 		},
 		OnHapticSelection: func() {
 			a.Host.TouchHapticSelection(c)
+		},
+		RenderMarkdown: func(rc *ui.Context, src string, tone ui.Color) ui.Element {
+			return a.RenderAgentMarkdown(rc, AgentMarkdownRenderOpts{
+				BlockID: blk.ID, ProjectRoot: args.ProjectRoot, Tx: args.Tx,
+				Source: src, Style: AgentMarkdownChatStyle, Tone: tone,
+			})
 		},
 	})
 }
@@ -182,7 +189,7 @@ func renderCollapsedMobileSystemEventsBar(
 	})
 	ui.Column(c.Key("composer-sys-events-" + keyBase)).FillWidth().MinWidth(0).
 		Background(sectionBg).Children(func() {
-		btn := ui.ButtonBase(c.Key("composer-sys-events-expand-" + keyBase)).
+		btn := ui.ButtonBase(c.Key("composer-sys-events-expand-"+keyBase)).
 			FillWidth().MinWidth(0).Height(barH).Padding(0, 10).Gap(6).AlignItems(ui.Center).
 			Label(tx.SysNotifPendingDeckTitle(len(opts.Events)))
 		btn.KeepFocus()
@@ -233,7 +240,7 @@ func renderPendingSystemEventRow(
 	rowKey := keyBase + "-" + ev.ID
 	expanded := bodyText != "" && st.expanded[ev.ID]
 
-	card := ui.Column(c.Key("sys-ev-row-" + rowKey)).FillWidth().MinWidth(0).
+	card := ui.Column(c.Key("sys-ev-row-"+rowKey)).FillWidth().MinWidth(0).
 		Radius(8).Padding(5, 8).Gap(5).
 		Background(tones.CardBg.Alpha(0.62)).Border(0.5, tones.CardBorder)
 	if tooltip != "" {
@@ -285,10 +292,14 @@ func renderPendingSystemEventRow(
 			}
 		})
 		if expanded {
-			ui.Scroll(c.Key("sys-ev-body-scroll-"+rowKey)).FillWidth().MinWidth(0).MaxHeight(120).Children(func() {
+			ui.Scroll(c.Key("sys-ev-body-scroll-" + rowKey)).FillWidth().MinWidth(0).MaxHeight(120).Children(func() {
 				ui.Box(c.Key("sys-ev-body-"+rowKey)).FillWidth().MinWidth(0).Padding(6, 8).Radius(6).
 					Background(p.Canvas.Alpha(0.65)).Border(0.5, tones.CardBorder).Children(func() {
-					ui.Text(c, bodyText).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+					if opts.RenderMarkdown != nil {
+						opts.RenderMarkdown(c, bodyText, tones.Secondary)
+					} else {
+						ui.Text(c, bodyText).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+					}
 				})
 			})
 		}

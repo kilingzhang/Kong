@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/ui/kit"
-	"kong/internal/workbench"
 	"kong/locales"
 )
 
@@ -541,7 +540,10 @@ func (ctrl *Controller) prepareWebSearchCard(
 			mdSrc := FormatWebSearchMarkdown(shown)
 			ui.Column(c.Key("ws-md-"+item.ID)).Padding(7, rPad, 7, 9).Gap(2.5).FillWidth().MinWidth(0).Children(func() {
 				if mdSrc != "" {
-					workbench.RenderMarkdown(c, mdSrc, cardMdOpts, false)
+					RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+						Source: mdSrc,
+						Opts:   cardMdOpts,
+					})
 				}
 				if w.HiddenCount > 0 {
 					ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()

@@ -22,61 +22,15 @@ type userMessageBodyRenderCtx struct {
 	sidebarPreview bool
 }
 
-func (a *Controller) renderUserMessageSkillMentionChips(c *ui.Context, mc userMessageBodyRenderCtx) {
-	tones, p, tx, location, item, itemKey, sidebarPreview := mc.Tones, mc.P, mc.Tx, mc.location, mc.Item, mc.itemKey, mc.sidebarPreview
-	if item.Phase == "steer" || len(item.Skills) > 0 || len(item.Mentions) > 0 {
+func (a *Controller) renderUserMessagePhaseBadges(c *ui.Context, mc userMessageBodyRenderCtx) {
+	p, tx, item := mc.P, mc.Tx, mc.Item
+	if item != nil && item.Phase == "steer" {
 		ui.Row(c).Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
-			if item.Phase == "steer" {
-				ui.Box(c).Padding(2, 7).Radius(99).Background(p.Accent.Alpha(0.12)).Children(func() {
-					ui.Text(c, tx.AgentSteeredBadge()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
-				})
-			}
-			for idx, sk := range item.Skills {
-				ui.Box(c.Key("user-skill-"+itemKey+"-"+strconv.Itoa(idx))).
-					Padding(2, 7).Radius(99).
-					Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.28)).Children(func() {
-					ui.Text(c, "$"+sk.Name).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
-				})
-			}
-			for idx, mn := range item.Mentions {
-				lbl, tip, tgt, canOpen := agentMentionChipDisplay(location.ProjectRoot, mn)
-				if lbl == "" {
-					continue
-				}
-				if canOpen {
-					mBtn := ui.ButtonBase(c.Key("user-mention-"+itemKey+"-"+strconv.Itoa(idx))).
-						Padding(2, 7).Radius(99).Center().
-						Background(tones.CardBg).Border(0.5, tones.CardBorder).Label(lbl)
-					kit.KeepPreviewControlInView(mBtn, sidebarPreview)
-					if tip != "" {
-						mBtn.Tooltip(tip)
-					}
-					if mBtn.Hovered() {
-						mBtn.Background(p.Hover)
-					}
-					mBtn.Children(func() {
-						ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-					})
-					mBtn.OnClick(func() {
-						tgt.ServerID = location.ServerID
-						a.Host.OpenFilePreviewFromBlock(location.BlockID, location.ProjectRoot, tgt)
-						c.Services().Invalidate()
-					})
-				} else {
-					chip := ui.Box(c.Key("user-mention-"+itemKey+"-"+strconv.Itoa(idx))).
-						Padding(2, 7).Radius(99).
-						Background(tones.CardBg).Border(0.5, tones.CardBorder)
-					if tip != "" {
-						chip.Tooltip(tip)
-					}
-					chip.Children(func() {
-						ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-					})
-				}
-			}
+			ui.Box(c).Padding(2, 7).Radius(99).Background(p.Accent.Alpha(0.12)).Children(func() {
+				ui.Text(c, tx.AgentSteeredBadge()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+			})
 		})
 	}
-
 }
 
 func (a *Controller) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRenderCtx, imageItems []agentproto.MediaInput) {
@@ -345,8 +299,8 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 	if refs := CollectAgentPromptReferences(displayText); len(refs) > 0 {
 		a.renderAgentUserCitationBody(c, agentCitationCardArgs{
 			P: p, Tones: tones, Tx: tx,
-			BlockID: location.BlockID, Key: itemKey, Text: displayText,
-			refs: refs, Item: item, sidebarPreview: sidebarPreview,
+			BlockID: location.BlockID, ProjectRoot: location.ProjectRoot, Key: itemKey, Text: displayText,
+			Pv: mc.pv, refs: refs, Item: item, sidebarPreview: sidebarPreview,
 		})
 		a.Host.Translation().RenderUserSubtext(c, tones.Tertiary, tx.ChatTransEnglishPrefix(), a.TranslationSnapshotForBlock(location.BlockID, item), sidebarPreview)
 		return ui.Element{}, false, nil
@@ -436,6 +390,42 @@ func (a *Controller) renderUserMessageTextAndClamp(c *ui.Context, mc userMessage
 // view the transcript uses for replies, so lists, emphasis, code and links
 // read as they were written.
 func (a *Controller) renderUserMessageMarkdown(c *ui.Context, mc userMessageBodyRenderCtx, text string) ui.Element {
+	return a.renderUserMessageMarkdownSegment(c, mc, text, true)
+}
+
+func (a *Controller) renderUserMessageMarkdownSegment(c *ui.Context, mc userMessageBodyRenderCtx, text string, allowLeadingCommand bool) ui.Element {
 	opts := a.AgentMarkdownOptions(c, c.Theme(), mc.pv, mc.location.BlockID, mc.location.ProjectRoot, mc.Tx, agentMarkdownUserStyle)
+	var mentions []agentproto.MentionInput
+	if mc.Item != nil {
+		mentions = mc.Item.Mentions
+	}
+	leadingCmd := ""
+	if allowLeadingCommand {
+		leadingCmd = a.agentUserMessageLeadingCommand(mc.location.BlockID, mc.pv, text)
+	}
+	if mc.pv != nil {
+		prevMentions := mc.pv.MdLayout.userChipMentions
+		prevCmd := mc.pv.MdLayout.userChipCommand
+		prevFull := mc.pv.MdLayout.userChipFullText
+		mc.pv.MdLayout.userChipMentions = mentions
+		mc.pv.MdLayout.userChipCommand = leadingCmd
+		mc.pv.MdLayout.userChipFullText = strings.TrimLeft(text, " \t\r\n")
+		el := workbench.RenderMarkdown(c, text, opts, false)
+		mc.pv.MdLayout.userChipMentions = prevMentions
+		mc.pv.MdLayout.userChipCommand = prevCmd
+		mc.pv.MdLayout.userChipFullText = prevFull
+		return el
+	}
+	a.setUserMessageInlineChipFunc(userMessageInlineChipArgs{
+		Opts:           opts,
+		BlockID:        mc.location.BlockID,
+		ProjectRoot:    mc.location.ProjectRoot,
+		P:              mc.P,
+		Tones:          mc.Tones,
+		Dark:           c.Theme().Dark,
+		StaticMentions: mentions,
+		StaticText:     text,
+		NoCommand:      !allowLeadingCommand,
+	})
 	return workbench.RenderMarkdown(c, text, opts, false)
 }

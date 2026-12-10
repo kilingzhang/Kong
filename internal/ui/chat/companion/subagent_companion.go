@@ -92,6 +92,7 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 			} else if label == "" {
 				label = tx.AgentSideChatFleeting()
 			}
+			labelPlain := cleanAgentLabel(label)
 			tabRow := ui.Row(c.Key("companion-tab-"+blk.ID+"-"+tabID)).Height(22).Padding(0, 4, 0, 7).
 				Radius(6).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0)
 			if selected {
@@ -101,7 +102,7 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 			}
 			tabRow.Children(func() {
 				btn := ui.ButtonBase(c.Key("companion-tab-btn-"+blk.ID+"-"+tabID)).Height(20).
-					Padding(0, 2).Radius(4).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Label(label)
+					Padding(0, 2).Radius(4).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Label(labelPlain)
 				if btn.Hovered() && !selected {
 					btn.Background(p.Hover)
 				}
@@ -124,7 +125,11 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 					if selected {
 						textCol = p.Text
 					}
-					ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(textCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					if md, ok := ctrl.renderAgentLine(c, blk.ID, label, textCol); ok {
+						md.Grow(1).Shrink(1).MinWidth(0)
+					} else {
+						ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(textCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					}
 				})
 				btn.OnClick(func() {
 					if hasWin {
@@ -202,8 +207,12 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 
 		ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, subStatus)).Shrink(0)
 
-		ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
-			SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
+		if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
+			md.Grow(1).Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
+		} else {
+			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
+				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
+		}
 
 		if showModel {
 			modelMaxW := float32(130)
@@ -236,7 +245,7 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 
 		if hasParent && !narrow {
 			parentBtn := ui.ButtonBase(c.Key("subagent-bar-parent-"+blockID)).Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
-				Label(tx.AgentSubagentOpenParent()).Tooltip(tx.AgentSubagentOpenParent() + " · " + parentTitle)
+				Label(tx.AgentSubagentOpenParent()).Tooltip(tx.AgentSubagentOpenParent() + " · " + cleanAgentLabel(parentTitle))
 			if parentBtn.Pressed() {
 				parentBtn.Background(p.Pressed)
 			} else if parentBtn.Hovered() {
@@ -291,19 +300,27 @@ func (ctrl *Controller) RenderSubagentContextBanner(
 		if hasParent {
 			parentBtn := ui.ButtonBase(c.Key("subagent-context-open-"+blockID)).
 				Height(22).Padding(0, 6).Radius(6).MinWidth(0).Shrink(1).
-				Label(parentTitle).Tooltip(tx.AgentSubagentOpenParent())
+				Label(cleanAgentLabel(parentTitle)).Tooltip(tx.AgentSubagentOpenParent())
 			if parentBtn.Hovered() {
 				parentBtn.Background(p.Hover)
 			}
 			parentBtn.Children(func() {
-				ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Secondary); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				}
 			})
 			parentBtn.OnClick(func() {
 				ctrl.SubagentParentNavigate(parent, blockID)
 				c.Services().Invalidate()
 			})
 		} else {
-			ui.Text(c, parentTitle).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Tertiary); ok {
+				md.Grow(1).Shrink(1).MinWidth(0)
+			} else {
+				ui.Text(c, parentTitle).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			}
 		}
 	})
 }

@@ -293,6 +293,51 @@ func derivePromptSessionTitle(prompt string) string {
 	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
 }
 
+// agentPromptTitleText removes the $skill tokens a user wrote from the
+// prompt a placeholder session title is derived from: the title names the
+// task, not the skill that was attached to it.
+func (a *Controller) agentPromptTitleText(prompt, projectID, engine string) string {
+	if a == nil || prompt == "" || !strings.ContainsRune(prompt, '$') {
+		return prompt
+	}
+	tokens := agentchat.ScanSkillTokens(prompt, a.agentEnsureSkillsLoadedForEngine(projectID, engine, false))
+	if len(tokens) == 0 {
+		return prompt
+	}
+	runes := []rune(prompt)
+	var out strings.Builder
+	cursor := 0
+	for _, tok := range tokens {
+		if tok.Start < cursor || tok.End > len(runes) {
+			continue
+		}
+		out.WriteString(string(runes[cursor:tok.Start]))
+		cursor = tok.End
+	}
+	out.WriteString(string(runes[cursor:]))
+	return collapseTitleSpaces(out.String())
+}
+
+// collapseTitleSpaces turns the runs of spaces a removed $skill token leaves
+// behind into single spaces, so the title reads as one sentence.
+func collapseTitleSpaces(s string) string {
+	var out strings.Builder
+	out.Grow(len(s))
+	pending := false
+	for _, r := range s {
+		if r == ' ' || r == '\t' {
+			pending = true
+			continue
+		}
+		if pending && out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		pending = false
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
 func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
 	if projectID == "" {
 		return
@@ -631,7 +676,7 @@ func (a *Controller) ApplyBoundAtomicTurnStart(sv *SessionView, pv *PaneView, re
 		if !hasServerUser {
 			optItem := req.PrebuiltOpt
 			if optItem == nil {
-				cleanMedia, cleanAtts := AgentNormalizeMediaAndAttachments(req.Media, req.Attachments)
+				cleanMedia, cleanAtts := AgentCombinePromptAndExplicitMedia(req.Prompt, req.Media, req.Attachments)
 				cleanSkills := agentchat.CleanSkills(req.Skills)
 				cleanMentions := agentchat.PruneMentions(req.Prompt, req.Mentions)
 				optItem = a.NewOptimisticAgentUserItem(req.Prompt, strings.TrimSpace(req.Prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)

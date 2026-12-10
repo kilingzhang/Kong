@@ -128,9 +128,6 @@ func (s *Controller) cliRuntimeAccountHintsForServer(tx locales.Messages, server
 				out.ClaudeHint = tx.ClaudeAccountStatusSignedIn()
 			}
 		}
-		out.ClaudeAllowManage = strings.TrimSpace(cst.Config.ConfigDir) != "" ||
-			len(cst.Config.Env) > 0 ||
-			len(cst.Config.Instances) > 1
 	}
 	if ast, ok := s.host.AntigravityStatusForServer(sid); ok {
 		if ast.Account.SignedIn {
@@ -139,7 +136,16 @@ func (s *Controller) cliRuntimeAccountHintsForServer(tx locales.Messages, server
 				out.AgyHint = tx.ServerSignedIn()
 			}
 		}
-		out.AgyAllowManage = ast.AuthConfig.HasAPIKey || strings.TrimSpace(ast.AuthConfig.GCPProject) != ""
+	}
+	if pi := s.piProviderStateFor(sid); pi.Loaded {
+		if pi.Status.AuthStatus == agentproto.ExternalCLIAuthAuthenticated {
+			if len(pi.Status.AuthProviders) > 0 {
+				out.PiHint = strings.TrimSpace(pi.Status.AuthProviders[0].Provider)
+			}
+			if out.PiHint == "" {
+				out.PiHint = tx.ServerSignedIn()
+			}
+		}
 	}
 	return out
 }

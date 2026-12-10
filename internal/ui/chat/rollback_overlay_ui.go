@@ -318,8 +318,7 @@ func (a *Controller) AgentRestoreDraft(sessionID string, restore *agentRestoreDr
 		pv := a.State.EnsurePaneView(blk.ID)
 		pv.Draft = restore.Text
 		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: restore.Text}
-		pv.Attachments = agentchat.CloneStrings(restore.Attachments)
-		pv.Media = agentchat.CloneMedia(restore.Media)
+		pv.Media, pv.Attachments = AgentFilterMediaNotInPrompt(restore.Text, restore.Media, restore.Attachments)
 		pv.SelectedSkills = agentchat.CloneSkills(restore.Skills)
 		pv.Mentions = agentchat.CloneMentions(restore.Mentions)
 		pv.CompFocus.ComposerHandle.Focus()

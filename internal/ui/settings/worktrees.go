@@ -12,14 +12,16 @@ import (
 )
 
 type WorktreesDraftState struct {
-	TargetServerID string
-	ScopeProjectID string
-	DirDraft       string
-	PrefixDraft    string
-	InstrDraft     string
-	DirInited      bool
-	PrefixInited   bool
-	InstrInited    bool
+	TargetServerID  string
+	ScopeProjectID  string
+	DirDraft        string
+	PrefixDraft     string
+	InstrDraft      string
+	ExtraAliasDraft string
+	ExtraPathDraft  string
+	DirInited       bool
+	PrefixInited    bool
+	InstrInited     bool
 }
 
 type WorktreesUIState struct {
@@ -501,5 +503,8 @@ func (s *Controller) worktreesAdvancedSection(c *ui.Context, p kit.Palette, card
 			s.renderWorktreeBranchAndDirSection(c, st)
 			s.renderWorktreeCleanupSection(c, st)
 		})
+		if st.isProjectScope {
+			s.renderProjectExtraRootsCard(c, st, card)
+		}
 	})
 }

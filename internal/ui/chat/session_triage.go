@@ -262,13 +262,13 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 	}
 
 	var topSum *agentproto.PendingRequestSummary
-	var pendingSnippet string
+	var pendingSnippet, pendingMarkdown string
 	if sv != nil && len(sv.PendingRequests) > 0 {
 		topSum = agentproto.SummarizePendingRequestForIndex(sv.PendingRequests[0])
-		pendingSnippet = summarizePreviewPendingRequest(sv.PendingRequests[0])
+		pendingSnippet, pendingMarkdown = summarizePreviewPendingRequest(sv.PendingRequests[0])
 	} else if ok && sess.TopPending != nil {
 		topSum = agentproto.ClonePendingRequestSummary(sess.TopPending)
-		pendingSnippet = summarizePendingSummary(topSum)
+		pendingSnippet, pendingMarkdown = summarizePendingSummary(topSum)
 	}
 	if topSum != nil {
 		statusTitle := tx.SidebarPreviewPending()
@@ -279,6 +279,7 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 			StatusKind:         "pending",
 			StatusTitle:        statusTitle,
 			Snippet:            pendingSnippet,
+			SnippetMarkdown:    pendingMarkdown,
 			ChangedFiles:       changedFiles,
 			AddedLines:         addedLines,
 			DeletedLines:       deletedLines,
@@ -377,23 +378,23 @@ func (a *Controller) settledPreviewStatus(unread, planReady bool) (kind, title s
 	return "idle", tx.SidebarUnreadResult()
 }
 
-func summarizePendingSummary(sum *agentproto.PendingRequestSummary) string {
+func summarizePendingSummary(sum *agentproto.PendingRequestSummary) (snippet, markdown string) {
 	if sum == nil {
-		return ""
+		return "", ""
 	}
 	if sum.Command != "" {
-		return "$ " + sum.Command
+		return "$ " + sum.Command, ""
 	}
 	if sum.Reason != "" {
-		return sum.Reason
+		return sum.Reason, agentproto.PreviewMarkdownSource(sum.Reason)
 	}
 	if sum.ToolName != "" {
-		return sum.ToolName
+		return sum.ToolName, ""
 	}
 	if sum.TargetPath != "" {
-		return filepath.Base(sum.TargetPath)
+		return filepath.Base(sum.TargetPath), ""
 	}
-	return ""
+	return "", ""
 }
 
 // AgentQuickRespondPending submits an approval/denial decision without switching the active workspace pane,
@@ -626,28 +627,28 @@ func countPreviewFileChangeItems(sv *SessionView) int {
 	return len(seen)
 }
 
-func summarizePreviewPendingRequest(req agentproto.PendingRequest) string {
+func summarizePreviewPendingRequest(req agentproto.PendingRequest) (snippet, markdown string) {
 	if cmd := collapsePreviewText(req.Command, 130); cmd != "" {
-		return "$ " + cmd
+		return "$ " + cmd, ""
 	}
 	if len(req.Questions) > 0 {
-		if q := collapsePreviewText(req.Questions[0].Question, 130); q != "" {
-			return q
+		if raw := strings.TrimSpace(req.Questions[0].Question); raw != "" {
+			return collapsePreviewText(raw, 130), agentproto.PreviewMarkdownSource(raw)
 		}
 	}
-	if reason := collapsePreviewText(req.Reason, 130); reason != "" {
-		return reason
+	if raw := strings.TrimSpace(req.Reason); raw != "" {
+		return collapsePreviewText(raw, 130), agentproto.PreviewMarkdownSource(raw)
 	}
 	if req.ToolName != "" {
 		if req.ServerName != "" {
-			return collapsePreviewText(req.ServerName+"/"+req.ToolName, 130)
+			return collapsePreviewText(req.ServerName+"/"+req.ToolName, 130), ""
 		}
-		return collapsePreviewText(req.ToolName, 130)
+		return collapsePreviewText(req.ToolName, 130), ""
 	}
 	if len(req.Changes) > 0 && req.Changes[0].Path != "" {
-		return filepath.Base(req.Changes[0].Path)
+		return filepath.Base(req.Changes[0].Path), ""
 	}
-	return ""
+	return "", ""
 }
 
 func previewItemSnippet(it *AgentRenderItem) string {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	citpkg "kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
@@ -20,7 +21,7 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 		args.Tones, args.P, args.Tx, args.Sv, args.location, args.Item, args.sidebarPreview
 	itemKey := agentchat.ItemKey(item)
 	media, _ := AgentNormalizeMediaAndAttachments(item.Media, item.Attachments)
-	media = agentUserMediaWithoutMentionFiles(media, item.Mentions)
+	media = a.agentUserMediaWithoutMentionFiles(location, item, media)
 	trimmedText := strings.TrimSpace(item.Text)
 	hideText := trimmedText == "" || (len(media) > 0 && trimmedText == AgentOptimisticMediaLabel("", item.Media, item.Attachments))
 
@@ -48,7 +49,7 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 	var recordOverflow func(float32)
 	body.Children(func() {
 		ui.Column(c).MinWidth(0).Gap(7).Children(func() {
-			a.renderUserMessageSkillMentionChips(c, mc)
+			a.renderUserMessagePhaseBadges(c, mc)
 			a.renderUserMessageImageGallery(c, mc, imageItems)
 			a.renderUserMessageAudioList(c, mc, audioItems)
 			a.renderUserMessageFileChips(c, mc, fileItems)
@@ -70,9 +71,44 @@ func (a *Controller) renderAgentUserMessageBody(c *ui.Context, body ui.Element, 
 	}
 }
 
-// agentUserMediaWithoutMentionFiles keeps a file referenced by @ visible only
-// through its mention chip, rather than also rendering the derived file chip.
-func agentUserMediaWithoutMentionFiles(media []agentproto.MediaInput, mentions []agentproto.MentionInput) []agentproto.MediaInput {
+// agentUserMediaWithoutMentionFiles keeps files and media already present inline
+// inside the message text (as @mention or inline citation cards) out of the top
+// attachment strip so they are shown only once at their authored position.
+func (a *Controller) agentUserMediaWithoutMentionFiles(
+	location UserMessageLocation, item *AgentRenderItem, media []agentproto.MediaInput,
+) []agentproto.MediaInput {
+	if item == nil || len(media) == 0 {
+		return media
+	}
+	if strings.ContainsRune(item.Text, '[') {
+		restored := citpkg.RestoreInPrompt(item.Text)
+		media, _ = AgentFilterMediaNotInPrompt(restored, media, nil)
+		if len(media) == 0 {
+			return nil
+		}
+	}
+	mentions := item.Mentions
+	if strings.ContainsRune(item.Text, '@') {
+		var fileExists func(string) bool
+		if location.ProjectRoot != "" && a != nil && a.gwMgr != nil {
+			fileExists = func(absPath string) bool {
+				exists, _ := a.gwMgr.AgentCachedFileExistsForServer(location.ServerID, absPath)
+				return exists
+			}
+		}
+		if inlineToks := agentScanInlineMentionTokens(item.Text, location.ProjectRoot, item.Mentions, fileExists); len(inlineToks) > 0 {
+			combined := make([]agentproto.MentionInput, len(mentions), len(mentions)+len(inlineToks))
+			copy(combined, mentions)
+			for _, tok := range inlineToks {
+				combined = append(combined, tok.Mention)
+			}
+			mentions = combined
+		}
+	}
+	return agentFilterMediaByMentions(media, mentions)
+}
+
+func agentFilterMediaByMentions(media []agentproto.MediaInput, mentions []agentproto.MentionInput) []agentproto.MediaInput {
 	if len(media) == 0 || len(mentions) == 0 {
 		return media
 	}
@@ -181,8 +217,8 @@ func (a *Controller) renderAgentUserMessageToggle(c *ui.Context, tones kit.Agent
 }
 
 func (a *Controller) renderAgentRunningActionCluster(c *ui.Context, args agentRunningClusterArgs) {
-	p, tx, pv, local, actionSize, hasContent, disableMotion, fireWithMode, onInterrupt :=
-		args.P, args.Tx, args.Pv, args.local, args.actionSize, args.hasContent, args.DisableMotion, args.fireWithMode, args.onInterrupt
+	p, tx, blk, pv, local, actionSize, hasContent, disableMotion, fireWithMode :=
+		args.P, args.Tx, args.Blk, args.Pv, args.local, args.actionSize, args.hasContent, args.DisableMotion, args.fireWithMode
 	showSendToQueue := hasContent && !pv.Creating.CreatingSession
 	defaultSteer := a.gwMgr.DefaultFollowUpSteer()
 	sendDraftWithMode := func(steerNow bool) {
@@ -248,7 +284,9 @@ func (a *Controller) renderAgentRunningActionCluster(c *ui.Context, args agentRu
 		OnSend: func() {
 			sendDraftWithMode(defaultSteer)
 		},
-		OnStop: onInterrupt,
+		OnStop: func() {
+			a.AgentRequestStopTurn(blk.SessionID)
+		},
 		Style: workbench.ComposerActionStyle{
 			Size:   actionSize,
 			Radius: actionSize / 2,
@@ -268,7 +306,7 @@ func (a *Controller) renderAgentRunningActionCluster(c *ui.Context, args agentRu
 			StopHover:      p.Danger.Alpha(0.18),
 			StopForeground: p.DangerOnContainer,
 			StopLabel:      tx.AgentStop(),
-			StopTooltip:    tx.AgentStop() + " (Esc)",
+			StopTooltip:    tx.AgentStop(),
 			StopIcon:       func(c *ui.Context, col ui.Color) { kit.AgentStopIcon.StandardView(c, col) },
 		},
 		SendScale:        scale,
@@ -283,7 +321,7 @@ func (a *Controller) renderAgentRunningActionCluster(c *ui.Context, args agentRu
 func (a *Controller) renderAgentTouchRunningActions(
 	c *ui.Context, args agentRunningClusterArgs, st agentRunningClusterRenderState,
 ) {
-	p, tx, blk, pv, onInterrupt := args.P, args.Tx, args.Blk, args.Pv, args.onInterrupt
+	p, tx, blk, pv := args.P, args.Tx, args.Blk, args.Pv
 	sendDraftWithMode := func(steerNow bool) {
 		if pv.TransUI.Busy {
 			return
@@ -322,9 +360,7 @@ func (a *Controller) renderAgentTouchRunningActions(
 		})
 		kit.BindTouchClick(c, stopBtn, func() {
 			a.Host.TouchHapticWarning(c)
-			if onInterrupt != nil {
-				onInterrupt()
-			}
+			a.AgentRequestStopTurn(blk.SessionID)
 		})
 
 		if st.showSendToQueue {

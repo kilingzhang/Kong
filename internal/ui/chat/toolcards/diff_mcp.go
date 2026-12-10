@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/internal/workbench"
 	"kong/locales"
 )
 
@@ -459,7 +458,10 @@ func (ctrl *Controller) prepareMcpCard(c *ui.Context, args cardPrepArgs) CardPre
 				if outMarkdown {
 					ui.Column(c.Key("mcp-md-"+itemKey)).Padding(7, rPad, 7, 9).Gap(3).FillWidth().MinWidth(0).Children(func() {
 						renderToolCardSectionTitle(c, tones, tx.AgentToolSectionResult())
-						workbench.RenderMarkdown(c, MarkdownPreviewSlice(outLines, ow.HeadEnd), cardMdOpts, false)
+						RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+							Source: MarkdownPreviewSlice(outLines, ow.HeadEnd),
+							Opts:   cardMdOpts,
+						})
 						if ow.HiddenCount > 0 {
 							ui.Text(c, "…").Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(11)).TextColor(tones.Tertiary).SingleLine()
 						}

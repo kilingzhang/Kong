@@ -152,10 +152,9 @@ type CLIRuntimeBinarySnapshot struct {
 
 // CLIRuntimeAccountHints carries summary account labels for primary CLI rows.
 type CLIRuntimeAccountHints struct {
-	ClaudeHint        string
-	ClaudeAllowManage bool
-	AgyHint           string
-	AgyAllowManage    bool
+	ClaudeHint string
+	AgyHint    string
+	PiHint     string
 }
 
 // ProviderRuntime bundles pointers to client-owned provider, gateway, and binary

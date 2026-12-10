@@ -82,7 +82,7 @@ func (ex *Controller) renderConfigPreviewView(c *ui.Context, p kit.Palette, tx l
 			}
 		})
 		cfgList := ui.List(c.Key("fp-config-list-"+blockID), &state.List, len(rows)).Grow(1).MinHeight(0).Selectable()
-		ex.host.AttachPanelSelectable(c, blockID, ex.selectionSource(blockID, "file"), cfgList)
+		ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "file"), cfgList)
 		cfgList.ItemKey(func(i int) any { return rows[i].Path }).Rows(func(row ui.ListRow) {
 			r := rows[row.Index]
 			n := r.Node

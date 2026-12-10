@@ -366,6 +366,212 @@ func (msgs Messages) DevicePlacementAny() string {
 	return Catalog.Format(msgs.locale, "devicePlacementAny", nil)
 }
 
+// DevicePlacementAttachRemote says "Keep project files on this computer and let another device work remotely"
+// in the language the app shows.
+func DevicePlacementAttachRemote() string { return In(i18n.Locale()).DevicePlacementAttachRemote() }
+
+// DevicePlacementAttachRemote says "Keep project files on this computer and let another device work remotely"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementAttachRemote() string {
+	return Catalog.Format(msgs.locale, "devicePlacementAttachRemote", nil)
+}
+
+// DevicePlacementFSKitDisabled says "Turn on Kong Remote Workspace in System Settings -> Login Items & Extensions -> File System Extensions on that Mac."
+// in the language the app shows.
+func DevicePlacementFSKitDisabled() string { return In(i18n.Locale()).DevicePlacementFSKitDisabled() }
+
+// DevicePlacementFSKitDisabled says "Turn on Kong Remote Workspace in System Settings -> Login Items & Extensions -> File System Extensions on that Mac."
+// in the language of msgs.
+func (msgs Messages) DevicePlacementFSKitDisabled() string {
+	return Catalog.Format(msgs.locale, "devicePlacementFSKitDisabled", nil)
+}
+
+// DevicePlacementOpenFSKitSettings says "Open File System Extensions"
+// in the language the app shows.
+func DevicePlacementOpenFSKitSettings() string {
+	return In(i18n.Locale()).DevicePlacementOpenFSKitSettings()
+}
+
+// DevicePlacementOpenFSKitSettings says "Open File System Extensions"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementOpenFSKitSettings() string {
+	return Catalog.Format(msgs.locale, "devicePlacementOpenFSKitSettings", nil)
+}
+
+// DevicePlacementMountReady says "Virtual workspace mount ready"
+// in the language the app shows.
+func DevicePlacementMountReady() string { return In(i18n.Locale()).DevicePlacementMountReady() }
+
+// DevicePlacementMountReady says "Virtual workspace mount ready"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementMountReady() string {
+	return Catalog.Format(msgs.locale, "devicePlacementMountReady", nil)
+}
+
+// DevicePlacementMountUnavailableFmt says "Remote mount unavailable ({reason})"
+// in the language the app shows.
+func DevicePlacementMountUnavailableFmt(reason string) string {
+	return In(i18n.Locale()).DevicePlacementMountUnavailableFmt(reason)
+}
+
+// DevicePlacementMountUnavailableFmt says "Remote mount unavailable ({reason})"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementMountUnavailableFmt(reason string) string {
+	return Catalog.Format(msgs.locale, "devicePlacementMountUnavailableFmt", map[string]any{"reason": reason})
+}
+
+// DevicePlacementStatusFSKitDisabled says "FSKit disabled"
+// in the language the app shows.
+func DevicePlacementStatusFSKitDisabled() string {
+	return In(i18n.Locale()).DevicePlacementStatusFSKitDisabled()
+}
+
+// DevicePlacementStatusFSKitDisabled says "FSKit disabled"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementStatusFSKitDisabled() string {
+	return Catalog.Format(msgs.locale, "devicePlacementStatusFSKitDisabled", nil)
+}
+
+// DevicePlacementStatusFSKitMissing says "FSKit missing"
+// in the language the app shows.
+func DevicePlacementStatusFSKitMissing() string {
+	return In(i18n.Locale()).DevicePlacementStatusFSKitMissing()
+}
+
+// DevicePlacementStatusFSKitMissing says "FSKit missing"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementStatusFSKitMissing() string {
+	return Catalog.Format(msgs.locale, "devicePlacementStatusFSKitMissing", nil)
+}
+
+// DevicePlacementStatusWinFspMissing says "WinFsp missing"
+// in the language the app shows.
+func DevicePlacementStatusWinFspMissing() string {
+	return In(i18n.Locale()).DevicePlacementStatusWinFspMissing()
+}
+
+// DevicePlacementStatusWinFspMissing says "WinFsp missing"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementStatusWinFspMissing() string {
+	return Catalog.Format(msgs.locale, "devicePlacementStatusWinFspMissing", nil)
+}
+
+// DevicePlacementStatusFuseUnavailable says "FUSE3 unavailable"
+// in the language the app shows.
+func DevicePlacementStatusFuseUnavailable() string {
+	return In(i18n.Locale()).DevicePlacementStatusFuseUnavailable()
+}
+
+// DevicePlacementStatusFuseUnavailable says "FUSE3 unavailable"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementStatusFuseUnavailable() string {
+	return Catalog.Format(msgs.locale, "devicePlacementStatusFuseUnavailable", nil)
+}
+
+// DevicePlacementStatusRequiresMacOS26 says "Requires macOS 26+"
+// in the language the app shows.
+func DevicePlacementStatusRequiresMacOS26() string {
+	return In(i18n.Locale()).DevicePlacementStatusRequiresMacOS26()
+}
+
+// DevicePlacementStatusRequiresMacOS26 says "Requires macOS 26+"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementStatusRequiresMacOS26() string {
+	return Catalog.Format(msgs.locale, "devicePlacementStatusRequiresMacOS26", nil)
+}
+
+// ExtraRootsHeading says "External folders for remote agents"
+// in the language the app shows.
+func ExtraRootsHeading() string { return In(i18n.Locale()).ExtraRootsHeading() }
+
+// ExtraRootsHeading says "External folders for remote agents"
+// in the language of msgs.
+func (msgs Messages) ExtraRootsHeading() string {
+	return Catalog.Format(msgs.locale, "extraRootsHeading", nil)
+}
+
+// ExtraRootsDesc says "Let remote agents read specific folders outside this repo (such as Unreal Engine SDKs) without copying project files."
+// in the language the app shows.
+func ExtraRootsDesc() string { return In(i18n.Locale()).ExtraRootsDesc() }
+
+// ExtraRootsDesc says "Let remote agents read specific folders outside this repo (such as Unreal Engine SDKs) without copying project files."
+// in the language of msgs.
+func (msgs Messages) ExtraRootsDesc() string {
+	return Catalog.Format(msgs.locale, "extraRootsDesc", nil)
+}
+
+// ExtraRootsAllowAll says "Allow reading any folder on this host (*)"
+// in the language the app shows.
+func ExtraRootsAllowAll() string { return In(i18n.Locale()).ExtraRootsAllowAll() }
+
+// ExtraRootsAllowAll says "Allow reading any folder on this host (*)"
+// in the language of msgs.
+func (msgs Messages) ExtraRootsAllowAll() string {
+	return Catalog.Format(msgs.locale, "extraRootsAllowAll", nil)
+}
+
+// ExtraRootsAddBtn says "Add folder"
+// in the language the app shows.
+func ExtraRootsAddBtn() string { return In(i18n.Locale()).ExtraRootsAddBtn() }
+
+// ExtraRootsAddBtn says "Add folder"
+// in the language of msgs.
+func (msgs Messages) ExtraRootsAddBtn() string {
+	return Catalog.Format(msgs.locale, "extraRootsAddBtn", nil)
+}
+
+// ExtraRootsAliasPlaceholder says "Alias (e.g. ue-sdk)"
+// in the language the app shows.
+func ExtraRootsAliasPlaceholder() string { return In(i18n.Locale()).ExtraRootsAliasPlaceholder() }
+
+// ExtraRootsAliasPlaceholder says "Alias (e.g. ue-sdk)"
+// in the language of msgs.
+func (msgs Messages) ExtraRootsAliasPlaceholder() string {
+	return Catalog.Format(msgs.locale, "extraRootsAliasPlaceholder", nil)
+}
+
+// ExtraRootsPathPlaceholder says "/path/to/external/dir"
+// in the language the app shows.
+func ExtraRootsPathPlaceholder() string { return In(i18n.Locale()).ExtraRootsPathPlaceholder() }
+
+// ExtraRootsPathPlaceholder says "/path/to/external/dir"
+// in the language of msgs.
+func (msgs Messages) ExtraRootsPathPlaceholder() string {
+	return Catalog.Format(msgs.locale, "extraRootsPathPlaceholder", nil)
+}
+
+// ExtraRootsUnrealBannerFmt says "Detected Unreal Engine project. Allow remote agents read-only access to {path}?"
+// in the language the app shows.
+func ExtraRootsUnrealBannerFmt(path string) string {
+	return In(i18n.Locale()).ExtraRootsUnrealBannerFmt(path)
+}
+
+// ExtraRootsUnrealBannerFmt says "Detected Unreal Engine project. Allow remote agents read-only access to {path}?"
+// in the language of msgs.
+func (msgs Messages) ExtraRootsUnrealBannerFmt(path string) string {
+	return Catalog.Format(msgs.locale, "extraRootsUnrealBannerFmt", map[string]any{"path": path})
+}
+
+// ExtraRootsUnrealAllowBtn says "Allow Unreal Engine read-only"
+// in the language the app shows.
+func ExtraRootsUnrealAllowBtn() string { return In(i18n.Locale()).ExtraRootsUnrealAllowBtn() }
+
+// ExtraRootsUnrealAllowBtn says "Allow Unreal Engine read-only"
+// in the language of msgs.
+func (msgs Messages) ExtraRootsUnrealAllowBtn() string {
+	return Catalog.Format(msgs.locale, "extraRootsUnrealAllowBtn", nil)
+}
+
+// ExtraRootsEmpty says "No external folders configured."
+// in the language the app shows.
+func ExtraRootsEmpty() string { return In(i18n.Locale()).ExtraRootsEmpty() }
+
+// ExtraRootsEmpty says "No external folders configured."
+// in the language of msgs.
+func (msgs Messages) ExtraRootsEmpty() string {
+	return Catalog.Format(msgs.locale, "extraRootsEmpty", nil)
+}
+
 // SettingsEllipsis says "Settings…"
 // in the language the app shows.
 func SettingsEllipsis() string { return In(i18n.Locale()).SettingsEllipsis() }
@@ -4898,6 +5104,16 @@ func (msgs Messages) AgentTurnJumpTooltip(index int) string {
 	return Catalog.Format(msgs.locale, "agentTurnJumpTooltip", map[string]any{"index": index})
 }
 
+// AgentThinkingNow says "Thinking"
+// in the language the app shows.
+func AgentThinkingNow() string { return In(i18n.Locale()).AgentThinkingNow() }
+
+// AgentThinkingNow says "Thinking"
+// in the language of msgs.
+func (msgs Messages) AgentThinkingNow() string {
+	return Catalog.Format(msgs.locale, "agentThinkingNow", nil)
+}
+
 // AgentThoughtDone says "Thought"
 // in the language the app shows.
 func AgentThoughtDone() string { return In(i18n.Locale()).AgentThoughtDone() }
@@ -4906,6 +5122,18 @@ func AgentThoughtDone() string { return In(i18n.Locale()).AgentThoughtDone() }
 // in the language of msgs.
 func (msgs Messages) AgentThoughtDone() string {
 	return Catalog.Format(msgs.locale, "agentThoughtDone", nil)
+}
+
+// AgentTraceExecutedSteps says "{count, plural, one {# step} other {# steps}}"
+// in the language the app shows.
+func AgentTraceExecutedSteps(count int) string {
+	return In(i18n.Locale()).AgentTraceExecutedSteps(count)
+}
+
+// AgentTraceExecutedSteps says "{count, plural, one {# step} other {# steps}}"
+// in the language of msgs.
+func (msgs Messages) AgentTraceExecutedSteps(count int) string {
+	return Catalog.Format(msgs.locale, "agentTraceExecutedSteps", map[string]any{"count": count})
 }
 
 // AgentTraceSteps says "· {count, plural, one {# step} other {# steps}}"
@@ -4956,6 +5184,18 @@ func AgentWorkedFor(duration string) string { return In(i18n.Locale()).AgentWork
 // in the language of msgs.
 func (msgs Messages) AgentWorkedFor(duration string) string {
 	return Catalog.Format(msgs.locale, "agentWorkedFor", map[string]any{"duration": duration})
+}
+
+// AgentWorkedForSubagents says "Worked for {duration} · {count, plural, one {# subagent} other {# subagents}}"
+// in the language the app shows.
+func AgentWorkedForSubagents(duration string, count int) string {
+	return In(i18n.Locale()).AgentWorkedForSubagents(duration, count)
+}
+
+// AgentWorkedForSubagents says "Worked for {duration} · {count, plural, one {# subagent} other {# subagents}}"
+// in the language of msgs.
+func (msgs Messages) AgentWorkedForSubagents(duration string, count int) string {
+	return Catalog.Format(msgs.locale, "agentWorkedForSubagents", map[string]any{"duration": duration, "count": count})
 }
 
 // AgentGroupExplored says "Explored {count, plural, one {# file} other {# files}}"
@@ -9254,14 +9494,24 @@ func (msgs Messages) AgentQueueDeckHintRunning() string {
 	return Catalog.Format(msgs.locale, "agentQueueDeckHintRunning", nil)
 }
 
-// AgentQueueDeckHintPaused says "Auto-send paused"
+// AgentQueueDeckExpandTooltip says "Expand queued messages"
 // in the language the app shows.
-func AgentQueueDeckHintPaused() string { return In(i18n.Locale()).AgentQueueDeckHintPaused() }
+func AgentQueueDeckExpandTooltip() string { return In(i18n.Locale()).AgentQueueDeckExpandTooltip() }
 
-// AgentQueueDeckHintPaused says "Auto-send paused"
+// AgentQueueDeckExpandTooltip says "Expand queued messages"
 // in the language of msgs.
-func (msgs Messages) AgentQueueDeckHintPaused() string {
-	return Catalog.Format(msgs.locale, "agentQueueDeckHintPaused", nil)
+func (msgs Messages) AgentQueueDeckExpandTooltip() string {
+	return Catalog.Format(msgs.locale, "agentQueueDeckExpandTooltip", nil)
+}
+
+// AgentQueueDeckCollapseTooltip says "Collapse queued messages"
+// in the language the app shows.
+func AgentQueueDeckCollapseTooltip() string { return In(i18n.Locale()).AgentQueueDeckCollapseTooltip() }
+
+// AgentQueueDeckCollapseTooltip says "Collapse queued messages"
+// in the language of msgs.
+func (msgs Messages) AgentQueueDeckCollapseTooltip() string {
+	return Catalog.Format(msgs.locale, "agentQueueDeckCollapseTooltip", nil)
 }
 
 // AgentQueueReorderTooltip says "Drag to reorder. When focused, use Up or Down."
@@ -15800,26 +16050,28 @@ func (msgs Messages) AgentCopiedError() string {
 	return Catalog.Format(msgs.locale, "agentCopiedError", nil)
 }
 
-// ExperimentalMinimalStreamTitle says "Minimal streaming timeline"
+// ExperimentalExpandDetailedStepsTitle says "Always expand detailed steps"
 // in the language the app shows.
-func ExperimentalMinimalStreamTitle() string {
-	return In(i18n.Locale()).ExperimentalMinimalStreamTitle()
+func ExperimentalExpandDetailedStepsTitle() string {
+	return In(i18n.Locale()).ExperimentalExpandDetailedStepsTitle()
 }
 
-// ExperimentalMinimalStreamTitle says "Minimal streaming timeline"
+// ExperimentalExpandDetailedStepsTitle says "Always expand detailed steps"
 // in the language of msgs.
-func (msgs Messages) ExperimentalMinimalStreamTitle() string {
-	return Catalog.Format(msgs.locale, "experimentalMinimalStreamTitle", nil)
+func (msgs Messages) ExperimentalExpandDetailedStepsTitle() string {
+	return Catalog.Format(msgs.locale, "experimentalExpandDetailedStepsTitle", nil)
 }
 
-// ExperimentalMinimalStreamDesc says "During a reply, show tool steps in one expandable status line and fold earlier progress notes. Turn this off to see e…"
+// ExperimentalExpandDetailedStepsDesc says "Show every tool call and reasoning step inline while replying. Turn off to keep the timeline focused on the current a…"
 // in the language the app shows.
-func ExperimentalMinimalStreamDesc() string { return In(i18n.Locale()).ExperimentalMinimalStreamDesc() }
+func ExperimentalExpandDetailedStepsDesc() string {
+	return In(i18n.Locale()).ExperimentalExpandDetailedStepsDesc()
+}
 
-// ExperimentalMinimalStreamDesc says "During a reply, show tool steps in one expandable status line and fold earlier progress notes. Turn this off to see e…"
+// ExperimentalExpandDetailedStepsDesc says "Show every tool call and reasoning step inline while replying. Turn off to keep the timeline focused on the current a…"
 // in the language of msgs.
-func (msgs Messages) ExperimentalMinimalStreamDesc() string {
-	return Catalog.Format(msgs.locale, "experimentalMinimalStreamDesc", nil)
+func (msgs Messages) ExperimentalExpandDetailedStepsDesc() string {
+	return Catalog.Format(msgs.locale, "experimentalExpandDetailedStepsDesc", nil)
 }
 
 // MetalHudTitle says "Metal performance HUD"
@@ -18842,6 +19094,88 @@ func (msgs Messages) UsageLimitsWindowCredit() string {
 	return Catalog.Format(msgs.locale, "usageLimitsWindowCredit", nil)
 }
 
+// UsageLimitsWindowSpend says "Monthly spend limit"
+// in the language the app shows.
+func UsageLimitsWindowSpend() string { return In(i18n.Locale()).UsageLimitsWindowSpend() }
+
+// UsageLimitsWindowSpend says "Monthly spend limit"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsWindowSpend() string {
+	return Catalog.Format(msgs.locale, "usageLimitsWindowSpend", nil)
+}
+
+// UsageLimitsSpendOfCap says "{used} of {limit}"
+// in the language the app shows.
+func UsageLimitsSpendOfCap(used string, limit string) string {
+	return In(i18n.Locale()).UsageLimitsSpendOfCap(used, limit)
+}
+
+// UsageLimitsSpendOfCap says "{used} of {limit}"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsSpendOfCap(used string, limit string) string {
+	return Catalog.Format(msgs.locale, "usageLimitsSpendOfCap", map[string]any{"used": used, "limit": limit})
+}
+
+// UsageLimitsSpendSpent says "{used} spent"
+// in the language the app shows.
+func UsageLimitsSpendSpent(used string) string { return In(i18n.Locale()).UsageLimitsSpendSpent(used) }
+
+// UsageLimitsSpendSpent says "{used} spent"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsSpendSpent(used string) string {
+	return Catalog.Format(msgs.locale, "usageLimitsSpendSpent", map[string]any{"used": used})
+}
+
+// UsageLimitsSpendUnlimited says "Unlimited"
+// in the language the app shows.
+func UsageLimitsSpendUnlimited() string { return In(i18n.Locale()).UsageLimitsSpendUnlimited() }
+
+// UsageLimitsSpendUnlimited says "Unlimited"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsSpendUnlimited() string {
+	return Catalog.Format(msgs.locale, "usageLimitsSpendUnlimited", nil)
+}
+
+// UsageLimitsSpendCreditUnit says "credits"
+// in the language the app shows.
+func UsageLimitsSpendCreditUnit() string { return In(i18n.Locale()).UsageLimitsSpendCreditUnit() }
+
+// UsageLimitsSpendCreditUnit says "credits"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsSpendCreditUnit() string {
+	return Catalog.Format(msgs.locale, "usageLimitsSpendCreditUnit", nil)
+}
+
+// UsageLimitsSpendUsedLabel says "Spent"
+// in the language the app shows.
+func UsageLimitsSpendUsedLabel() string { return In(i18n.Locale()).UsageLimitsSpendUsedLabel() }
+
+// UsageLimitsSpendUsedLabel says "Spent"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsSpendUsedLabel() string {
+	return Catalog.Format(msgs.locale, "usageLimitsSpendUsedLabel", nil)
+}
+
+// UsageLimitsSpendLimitLabel says "Limit"
+// in the language the app shows.
+func UsageLimitsSpendLimitLabel() string { return In(i18n.Locale()).UsageLimitsSpendLimitLabel() }
+
+// UsageLimitsSpendLimitLabel says "Limit"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsSpendLimitLabel() string {
+	return Catalog.Format(msgs.locale, "usageLimitsSpendLimitLabel", nil)
+}
+
+// UsageLimitsSpendReached says "Limit reached"
+// in the language the app shows.
+func UsageLimitsSpendReached() string { return In(i18n.Locale()).UsageLimitsSpendReached() }
+
+// UsageLimitsSpendReached says "Limit reached"
+// in the language of msgs.
+func (msgs Messages) UsageLimitsSpendReached() string {
+	return Catalog.Format(msgs.locale, "usageLimitsSpendReached", nil)
+}
+
 // UsageLimitsResetsLabel says "Resets"
 // in the language the app shows.
 func UsageLimitsResetsLabel() string { return In(i18n.Locale()).UsageLimitsResetsLabel() }
@@ -20036,6 +20370,18 @@ func (msgs Messages) AgentSubagentsCount(count string) string {
 	return Catalog.Format(msgs.locale, "agentSubagentsCount", map[string]any{"count": count})
 }
 
+// AgentSubagentsRunningCount says "{count, plural, one {# subagent running} other {# subagents running}}"
+// in the language the app shows.
+func AgentSubagentsRunningCount(count int) string {
+	return In(i18n.Locale()).AgentSubagentsRunningCount(count)
+}
+
+// AgentSubagentsRunningCount says "{count, plural, one {# subagent running} other {# subagents running}}"
+// in the language of msgs.
+func (msgs Messages) AgentSubagentsRunningCount(count int) string {
+	return Catalog.Format(msgs.locale, "agentSubagentsRunningCount", map[string]any{"count": count})
+}
+
 // AgentSubagentStatusSpawning says "Starting"
 // in the language the app shows.
 func AgentSubagentStatusSpawning() string { return In(i18n.Locale()).AgentSubagentStatusSpawning() }
@@ -20738,6 +21084,264 @@ func PiBinInstallAction() string { return In(i18n.Locale()).PiBinInstallAction()
 // in the language of msgs.
 func (msgs Messages) PiBinInstallAction() string {
 	return Catalog.Format(msgs.locale, "piBinInstallAction", nil)
+}
+
+// PiAccountHeading says "Pi Account & Models"
+// in the language the app shows.
+func PiAccountHeading() string { return In(i18n.Locale()).PiAccountHeading() }
+
+// PiAccountHeading says "Pi Account & Models"
+// in the language of msgs.
+func (msgs Messages) PiAccountHeading() string {
+	return Catalog.Format(msgs.locale, "piAccountHeading", nil)
+}
+
+// PiAccountStatusTitle says "Account status"
+// in the language the app shows.
+func PiAccountStatusTitle() string { return In(i18n.Locale()).PiAccountStatusTitle() }
+
+// PiAccountStatusTitle says "Account status"
+// in the language of msgs.
+func (msgs Messages) PiAccountStatusTitle() string {
+	return Catalog.Format(msgs.locale, "piAccountStatusTitle", nil)
+}
+
+// PiAccountStatusLoading says "Loading Pi status…"
+// in the language the app shows.
+func PiAccountStatusLoading() string { return In(i18n.Locale()).PiAccountStatusLoading() }
+
+// PiAccountStatusLoading says "Loading Pi status…"
+// in the language of msgs.
+func (msgs Messages) PiAccountStatusLoading() string {
+	return Catalog.Format(msgs.locale, "piAccountStatusLoading", nil)
+}
+
+// PiAccountStatusUnknown says "Pi status unavailable"
+// in the language the app shows.
+func PiAccountStatusUnknown() string { return In(i18n.Locale()).PiAccountStatusUnknown() }
+
+// PiAccountStatusUnknown says "Pi status unavailable"
+// in the language of msgs.
+func (msgs Messages) PiAccountStatusUnknown() string {
+	return Catalog.Format(msgs.locale, "piAccountStatusUnknown", nil)
+}
+
+// PiAccountStatusSignedInFmt says "Signed in with {provider}"
+// in the language the app shows.
+func PiAccountStatusSignedInFmt(provider string) string {
+	return In(i18n.Locale()).PiAccountStatusSignedInFmt(provider)
+}
+
+// PiAccountStatusSignedInFmt says "Signed in with {provider}"
+// in the language of msgs.
+func (msgs Messages) PiAccountStatusSignedInFmt(provider string) string {
+	return Catalog.Format(msgs.locale, "piAccountStatusSignedInFmt", map[string]any{"provider": provider})
+}
+
+// PiAccountStatusConfiguredFmt says "Configured with {provider}"
+// in the language the app shows.
+func PiAccountStatusConfiguredFmt(provider string) string {
+	return In(i18n.Locale()).PiAccountStatusConfiguredFmt(provider)
+}
+
+// PiAccountStatusConfiguredFmt says "Configured with {provider}"
+// in the language of msgs.
+func (msgs Messages) PiAccountStatusConfiguredFmt(provider string) string {
+	return Catalog.Format(msgs.locale, "piAccountStatusConfiguredFmt", map[string]any{"provider": provider})
+}
+
+// PiAccountStatusConfigured says "Configured"
+// in the language the app shows.
+func PiAccountStatusConfigured() string { return In(i18n.Locale()).PiAccountStatusConfigured() }
+
+// PiAccountStatusConfigured says "Configured"
+// in the language of msgs.
+func (msgs Messages) PiAccountStatusConfigured() string {
+	return Catalog.Format(msgs.locale, "piAccountStatusConfigured", nil)
+}
+
+// PiAccountStatusSignedOut says "Not signed in"
+// in the language the app shows.
+func PiAccountStatusSignedOut() string { return In(i18n.Locale()).PiAccountStatusSignedOut() }
+
+// PiAccountStatusSignedOut says "Not signed in"
+// in the language of msgs.
+func (msgs Messages) PiAccountStatusSignedOut() string {
+	return Catalog.Format(msgs.locale, "piAccountStatusSignedOut", nil)
+}
+
+// PiAccountInstallHint says "Install Pi to read its account and model configuration."
+// in the language the app shows.
+func PiAccountInstallHint() string { return In(i18n.Locale()).PiAccountInstallHint() }
+
+// PiAccountInstallHint says "Install Pi to read its account and model configuration."
+// in the language of msgs.
+func (msgs Messages) PiAccountInstallHint() string {
+	return Catalog.Format(msgs.locale, "piAccountInstallHint", nil)
+}
+
+// PiAccountAuthProvidersTitle says "Authentication"
+// in the language the app shows.
+func PiAccountAuthProvidersTitle() string { return In(i18n.Locale()).PiAccountAuthProvidersTitle() }
+
+// PiAccountAuthProvidersTitle says "Authentication"
+// in the language of msgs.
+func (msgs Messages) PiAccountAuthProvidersTitle() string {
+	return Catalog.Format(msgs.locale, "piAccountAuthProvidersTitle", nil)
+}
+
+// PiAccountModelsTitle says "Models"
+// in the language the app shows.
+func PiAccountModelsTitle() string { return In(i18n.Locale()).PiAccountModelsTitle() }
+
+// PiAccountModelsTitle says "Models"
+// in the language of msgs.
+func (msgs Messages) PiAccountModelsTitle() string {
+	return Catalog.Format(msgs.locale, "piAccountModelsTitle", nil)
+}
+
+// PiAccountModelsNone says "No models found"
+// in the language the app shows.
+func PiAccountModelsNone() string { return In(i18n.Locale()).PiAccountModelsNone() }
+
+// PiAccountModelsNone says "No models found"
+// in the language of msgs.
+func (msgs Messages) PiAccountModelsNone() string {
+	return Catalog.Format(msgs.locale, "piAccountModelsNone", nil)
+}
+
+// PiAccountModelsCountFmt says "{count} models"
+// in the language the app shows.
+func PiAccountModelsCountFmt(count int) string {
+	return In(i18n.Locale()).PiAccountModelsCountFmt(count)
+}
+
+// PiAccountModelsCountFmt says "{count} models"
+// in the language of msgs.
+func (msgs Messages) PiAccountModelsCountFmt(count int) string {
+	return Catalog.Format(msgs.locale, "piAccountModelsCountFmt", map[string]any{"count": count})
+}
+
+// PiAccountDefaultModelTitle says "Default model"
+// in the language the app shows.
+func PiAccountDefaultModelTitle() string { return In(i18n.Locale()).PiAccountDefaultModelTitle() }
+
+// PiAccountDefaultModelTitle says "Default model"
+// in the language of msgs.
+func (msgs Messages) PiAccountDefaultModelTitle() string {
+	return Catalog.Format(msgs.locale, "piAccountDefaultModelTitle", nil)
+}
+
+// PiAccountDefaultModelUnset says "Not set"
+// in the language the app shows.
+func PiAccountDefaultModelUnset() string { return In(i18n.Locale()).PiAccountDefaultModelUnset() }
+
+// PiAccountDefaultModelUnset says "Not set"
+// in the language of msgs.
+func (msgs Messages) PiAccountDefaultModelUnset() string {
+	return Catalog.Format(msgs.locale, "piAccountDefaultModelUnset", nil)
+}
+
+// PiAccountThinkingFmt says "thinking {level}"
+// in the language the app shows.
+func PiAccountThinkingFmt(level string) string { return In(i18n.Locale()).PiAccountThinkingFmt(level) }
+
+// PiAccountThinkingFmt says "thinking {level}"
+// in the language of msgs.
+func (msgs Messages) PiAccountThinkingFmt(level string) string {
+	return Catalog.Format(msgs.locale, "piAccountThinkingFmt", map[string]any{"level": level})
+}
+
+// PiAuthProviderFmt says "{provider} ({type})"
+// in the language the app shows.
+func PiAuthProviderFmt(provider string, type_ string) string {
+	return In(i18n.Locale()).PiAuthProviderFmt(provider, type_)
+}
+
+// PiAuthProviderFmt says "{provider} ({type})"
+// in the language of msgs.
+func (msgs Messages) PiAuthProviderFmt(provider string, type_ string) string {
+	return Catalog.Format(msgs.locale, "piAuthProviderFmt", map[string]any{"provider": provider, "type": type_})
+}
+
+// PiConfigHeading says "Pi Configuration"
+// in the language the app shows.
+func PiConfigHeading() string { return In(i18n.Locale()).PiConfigHeading() }
+
+// PiConfigHeading says "Pi Configuration"
+// in the language of msgs.
+func (msgs Messages) PiConfigHeading() string {
+	return Catalog.Format(msgs.locale, "piConfigHeading", nil)
+}
+
+// PiConfigDirTitle says "Config folder"
+// in the language the app shows.
+func PiConfigDirTitle() string { return In(i18n.Locale()).PiConfigDirTitle() }
+
+// PiConfigDirTitle says "Config folder"
+// in the language of msgs.
+func (msgs Messages) PiConfigDirTitle() string {
+	return Catalog.Format(msgs.locale, "piConfigDirTitle", nil)
+}
+
+// PiConfigFilesTitle says "Config files"
+// in the language the app shows.
+func PiConfigFilesTitle() string { return In(i18n.Locale()).PiConfigFilesTitle() }
+
+// PiConfigFilesTitle says "Config files"
+// in the language of msgs.
+func (msgs Messages) PiConfigFilesTitle() string {
+	return Catalog.Format(msgs.locale, "piConfigFilesTitle", nil)
+}
+
+// PiConfigFilesDesc says "auth.json · models.json · settings.json"
+// in the language the app shows.
+func PiConfigFilesDesc() string { return In(i18n.Locale()).PiConfigFilesDesc() }
+
+// PiConfigFilesDesc says "auth.json · models.json · settings.json"
+// in the language of msgs.
+func (msgs Messages) PiConfigFilesDesc() string {
+	return Catalog.Format(msgs.locale, "piConfigFilesDesc", nil)
+}
+
+// PiConfigCommandTitle says "Pi CLI"
+// in the language the app shows.
+func PiConfigCommandTitle() string { return In(i18n.Locale()).PiConfigCommandTitle() }
+
+// PiConfigCommandTitle says "Pi CLI"
+// in the language of msgs.
+func (msgs Messages) PiConfigCommandTitle() string {
+	return Catalog.Format(msgs.locale, "piConfigCommandTitle", nil)
+}
+
+// PiConfigCommandDesc says "Run pi config in a terminal to change providers and other Pi settings."
+// in the language the app shows.
+func PiConfigCommandDesc() string { return In(i18n.Locale()).PiConfigCommandDesc() }
+
+// PiConfigCommandDesc says "Run pi config in a terminal to change providers and other Pi settings."
+// in the language of msgs.
+func (msgs Messages) PiConfigCommandDesc() string {
+	return Catalog.Format(msgs.locale, "piConfigCommandDesc", nil)
+}
+
+// PiAccountCopyPathAction says "Copy path"
+// in the language the app shows.
+func PiAccountCopyPathAction() string { return In(i18n.Locale()).PiAccountCopyPathAction() }
+
+// PiAccountCopyPathAction says "Copy path"
+// in the language of msgs.
+func (msgs Messages) PiAccountCopyPathAction() string {
+	return Catalog.Format(msgs.locale, "piAccountCopyPathAction", nil)
+}
+
+// PiAccountCopyCommandAction says "Copy command"
+// in the language the app shows.
+func PiAccountCopyCommandAction() string { return In(i18n.Locale()).PiAccountCopyCommandAction() }
+
+// PiAccountCopyCommandAction says "Copy command"
+// in the language of msgs.
+func (msgs Messages) PiAccountCopyCommandAction() string {
+	return Catalog.Format(msgs.locale, "piAccountCopyCommandAction", nil)
 }
 
 // CursorBinTitle says "Cursor CLI"
@@ -33464,6 +34068,46 @@ func (msgs Messages) AgentStopCommandHint() string {
 	return Catalog.Format(msgs.locale, "agentStopCommandHint", nil)
 }
 
+// AgentStopConfirmTitle says "Stop this task?"
+// in the language the app shows.
+func AgentStopConfirmTitle() string { return In(i18n.Locale()).AgentStopConfirmTitle() }
+
+// AgentStopConfirmTitle says "Stop this task?"
+// in the language of msgs.
+func (msgs Messages) AgentStopConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "agentStopConfirmTitle", nil)
+}
+
+// AgentStopConfirmBody says "The running task will stop immediately. Work already generated will be kept."
+// in the language the app shows.
+func AgentStopConfirmBody() string { return In(i18n.Locale()).AgentStopConfirmBody() }
+
+// AgentStopConfirmBody says "The running task will stop immediately. Work already generated will be kept."
+// in the language of msgs.
+func (msgs Messages) AgentStopConfirmBody() string {
+	return Catalog.Format(msgs.locale, "agentStopConfirmBody", nil)
+}
+
+// AgentStopConfirmCancel says "Keep running"
+// in the language the app shows.
+func AgentStopConfirmCancel() string { return In(i18n.Locale()).AgentStopConfirmCancel() }
+
+// AgentStopConfirmCancel says "Keep running"
+// in the language of msgs.
+func (msgs Messages) AgentStopConfirmCancel() string {
+	return Catalog.Format(msgs.locale, "agentStopConfirmCancel", nil)
+}
+
+// AgentStopConfirmAction says "Stop task"
+// in the language the app shows.
+func AgentStopConfirmAction() string { return In(i18n.Locale()).AgentStopConfirmAction() }
+
+// AgentStopConfirmAction says "Stop task"
+// in the language of msgs.
+func (msgs Messages) AgentStopConfirmAction() string {
+	return Catalog.Format(msgs.locale, "agentStopConfirmAction", nil)
+}
+
 // AgentFastModeCooldown says "Fast mode cooling down"
 // in the language the app shows.
 func AgentFastModeCooldown() string { return In(i18n.Locale()).AgentFastModeCooldown() }
@@ -39550,6 +40194,56 @@ func (msgs Messages) SysNotifSessionMessageFmt(title string) string {
 	return Catalog.Format(msgs.locale, "sysNotifSessionMessageFmt", map[string]any{"title": title})
 }
 
+// SysNotifAnswerHidden says "Codex safety moderation hid this reply"
+// in the language the app shows.
+func SysNotifAnswerHidden() string { return In(i18n.Locale()).SysNotifAnswerHidden() }
+
+// SysNotifAnswerHidden says "Codex safety moderation hid this reply"
+// in the language of msgs.
+func (msgs Messages) SysNotifAnswerHidden() string {
+	return Catalog.Format(msgs.locale, "sysNotifAnswerHidden", nil)
+}
+
+// SysNotifAnswerBlocked says "Codex safety moderation blocked this reply"
+// in the language the app shows.
+func SysNotifAnswerBlocked() string { return In(i18n.Locale()).SysNotifAnswerBlocked() }
+
+// SysNotifAnswerBlocked says "Codex safety moderation blocked this reply"
+// in the language of msgs.
+func (msgs Messages) SysNotifAnswerBlocked() string {
+	return Catalog.Format(msgs.locale, "sysNotifAnswerBlocked", nil)
+}
+
+// SysNotifAnswerWellbeing says "This reply was withheld. If things are hard right now, you don't have to face them alone. Reach out to someone you tr…"
+// in the language the app shows.
+func SysNotifAnswerWellbeing() string { return In(i18n.Locale()).SysNotifAnswerWellbeing() }
+
+// SysNotifAnswerWellbeing says "This reply was withheld. If things are hard right now, you don't have to face them alone. Reach out to someone you tr…"
+// in the language of msgs.
+func (msgs Messages) SysNotifAnswerWellbeing() string {
+	return Catalog.Format(msgs.locale, "sysNotifAnswerWellbeing", nil)
+}
+
+// SysWellbeingNotePrompt says "If things are hard right now, you don't have to face them alone. Reach out to someone you trust, or find a local cris…"
+// in the language the app shows.
+func SysWellbeingNotePrompt() string { return In(i18n.Locale()).SysWellbeingNotePrompt() }
+
+// SysWellbeingNotePrompt says "If things are hard right now, you don't have to face them alone. Reach out to someone you trust, or find a local cris…"
+// in the language of msgs.
+func (msgs Messages) SysWellbeingNotePrompt() string {
+	return Catalog.Format(msgs.locale, "sysWellbeingNotePrompt", nil)
+}
+
+// SysWellbeingNoteAnswer says "If this answer touches on something hard for you, support is available. Reach out to someone you trust, or find a loc…"
+// in the language the app shows.
+func SysWellbeingNoteAnswer() string { return In(i18n.Locale()).SysWellbeingNoteAnswer() }
+
+// SysWellbeingNoteAnswer says "If this answer touches on something hard for you, support is available. Reach out to someone you trust, or find a loc…"
+// in the language of msgs.
+func (msgs Messages) SysWellbeingNoteAnswer() string {
+	return Catalog.Format(msgs.locale, "sysWellbeingNoteAnswer", nil)
+}
+
 // SysNotifExtensionEventFmt says "Feedback from {source}"
 // in the language the app shows.
 func SysNotifExtensionEventFmt(source string) string {
@@ -42978,4 +43672,652 @@ func NetErrOtherDeviceStart() string { return In(i18n.Locale()).NetErrOtherDevic
 // in the language of msgs.
 func (msgs Messages) NetErrOtherDeviceStart() string {
 	return Catalog.Format(msgs.locale, "netErrOtherDeviceStart", nil)
+}
+
+// ExplorerSearchPlaceholder says "Search files…"
+// in the language the app shows.
+func ExplorerSearchPlaceholder() string { return In(i18n.Locale()).ExplorerSearchPlaceholder() }
+
+// ExplorerSearchPlaceholder says "Search files…"
+// in the language of msgs.
+func (msgs Messages) ExplorerSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "explorerSearchPlaceholder", nil)
+}
+
+// ExplorerSearchNoMatches says "No matching files"
+// in the language the app shows.
+func ExplorerSearchNoMatches() string { return In(i18n.Locale()).ExplorerSearchNoMatches() }
+
+// ExplorerSearchNoMatches says "No matching files"
+// in the language of msgs.
+func (msgs Messages) ExplorerSearchNoMatches() string {
+	return Catalog.Format(msgs.locale, "explorerSearchNoMatches", nil)
+}
+
+// ExplorerSearchMatches says "{count, plural, one {# match} other {# matches}}"
+// in the language the app shows.
+func ExplorerSearchMatches(count int) string { return In(i18n.Locale()).ExplorerSearchMatches(count) }
+
+// ExplorerSearchMatches says "{count, plural, one {# match} other {# matches}}"
+// in the language of msgs.
+func (msgs Messages) ExplorerSearchMatches(count int) string {
+	return Catalog.Format(msgs.locale, "explorerSearchMatches", map[string]any{"count": count})
+}
+
+// ExplorerSearchTruncated says "Showing top matches"
+// in the language the app shows.
+func ExplorerSearchTruncated() string { return In(i18n.Locale()).ExplorerSearchTruncated() }
+
+// ExplorerSearchTruncated says "Showing top matches"
+// in the language of msgs.
+func (msgs Messages) ExplorerSearchTruncated() string {
+	return Catalog.Format(msgs.locale, "explorerSearchTruncated", nil)
+}
+
+// ExplorerFilterChanged says "Changed ({count})"
+// in the language the app shows.
+func ExplorerFilterChanged(count int) string { return In(i18n.Locale()).ExplorerFilterChanged(count) }
+
+// ExplorerFilterChanged says "Changed ({count})"
+// in the language of msgs.
+func (msgs Messages) ExplorerFilterChanged(count int) string {
+	return Catalog.Format(msgs.locale, "explorerFilterChanged", map[string]any{"count": count})
+}
+
+// ExplorerFilterAll says "All files"
+// in the language the app shows.
+func ExplorerFilterAll() string { return In(i18n.Locale()).ExplorerFilterAll() }
+
+// ExplorerFilterAll says "All files"
+// in the language of msgs.
+func (msgs Messages) ExplorerFilterAll() string {
+	return Catalog.Format(msgs.locale, "explorerFilterAll", nil)
+}
+
+// ExplorerClearSearch says "Clear search"
+// in the language the app shows.
+func ExplorerClearSearch() string { return In(i18n.Locale()).ExplorerClearSearch() }
+
+// ExplorerClearSearch says "Clear search"
+// in the language of msgs.
+func (msgs Messages) ExplorerClearSearch() string {
+	return Catalog.Format(msgs.locale, "explorerClearSearch", nil)
+}
+
+// ExplorerSort says "Sort"
+// in the language the app shows.
+func ExplorerSort() string { return In(i18n.Locale()).ExplorerSort() }
+
+// ExplorerSort says "Sort"
+// in the language of msgs.
+func (msgs Messages) ExplorerSort() string {
+	return Catalog.Format(msgs.locale, "explorerSort", nil)
+}
+
+// ExplorerSortNameAsc says "Name (A–Z)"
+// in the language the app shows.
+func ExplorerSortNameAsc() string { return In(i18n.Locale()).ExplorerSortNameAsc() }
+
+// ExplorerSortNameAsc says "Name (A–Z)"
+// in the language of msgs.
+func (msgs Messages) ExplorerSortNameAsc() string {
+	return Catalog.Format(msgs.locale, "explorerSortNameAsc", nil)
+}
+
+// ExplorerSortNameDesc says "Name (Z–A)"
+// in the language the app shows.
+func ExplorerSortNameDesc() string { return In(i18n.Locale()).ExplorerSortNameDesc() }
+
+// ExplorerSortNameDesc says "Name (Z–A)"
+// in the language of msgs.
+func (msgs Messages) ExplorerSortNameDesc() string {
+	return Catalog.Format(msgs.locale, "explorerSortNameDesc", nil)
+}
+
+// ExplorerSortModified says "Recently Modified"
+// in the language the app shows.
+func ExplorerSortModified() string { return In(i18n.Locale()).ExplorerSortModified() }
+
+// ExplorerSortModified says "Recently Modified"
+// in the language of msgs.
+func (msgs Messages) ExplorerSortModified() string {
+	return Catalog.Format(msgs.locale, "explorerSortModified", nil)
+}
+
+// ExplorerSortSize says "Size"
+// in the language the app shows.
+func ExplorerSortSize() string { return In(i18n.Locale()).ExplorerSortSize() }
+
+// ExplorerSortSize says "Size"
+// in the language of msgs.
+func (msgs Messages) ExplorerSortSize() string {
+	return Catalog.Format(msgs.locale, "explorerSortSize", nil)
+}
+
+// ExplorerSortType says "Type"
+// in the language the app shows.
+func ExplorerSortType() string { return In(i18n.Locale()).ExplorerSortType() }
+
+// ExplorerSortType says "Type"
+// in the language of msgs.
+func (msgs Messages) ExplorerSortType() string {
+	return Catalog.Format(msgs.locale, "explorerSortType", nil)
+}
+
+// ExplorerNewFile says "New File"
+// in the language the app shows.
+func ExplorerNewFile() string { return In(i18n.Locale()).ExplorerNewFile() }
+
+// ExplorerNewFile says "New File"
+// in the language of msgs.
+func (msgs Messages) ExplorerNewFile() string {
+	return Catalog.Format(msgs.locale, "explorerNewFile", nil)
+}
+
+// ExplorerNewFolder says "New Folder"
+// in the language the app shows.
+func ExplorerNewFolder() string { return In(i18n.Locale()).ExplorerNewFolder() }
+
+// ExplorerNewFolder says "New Folder"
+// in the language of msgs.
+func (msgs Messages) ExplorerNewFolder() string {
+	return Catalog.Format(msgs.locale, "explorerNewFolder", nil)
+}
+
+// ExplorerCollapseAll says "Collapse All"
+// in the language the app shows.
+func ExplorerCollapseAll() string { return In(i18n.Locale()).ExplorerCollapseAll() }
+
+// ExplorerCollapseAll says "Collapse All"
+// in the language of msgs.
+func (msgs Messages) ExplorerCollapseAll() string {
+	return Catalog.Format(msgs.locale, "explorerCollapseAll", nil)
+}
+
+// ExplorerTogglePreview says "Toggle Preview Pane"
+// in the language the app shows.
+func ExplorerTogglePreview() string { return In(i18n.Locale()).ExplorerTogglePreview() }
+
+// ExplorerTogglePreview says "Toggle Preview Pane"
+// in the language of msgs.
+func (msgs Messages) ExplorerTogglePreview() string {
+	return Catalog.Format(msgs.locale, "explorerTogglePreview", nil)
+}
+
+// ExplorerToggleTree says "Toggle File Tree"
+// in the language the app shows.
+func ExplorerToggleTree() string { return In(i18n.Locale()).ExplorerToggleTree() }
+
+// ExplorerToggleTree says "Toggle File Tree"
+// in the language of msgs.
+func (msgs Messages) ExplorerToggleTree() string {
+	return Catalog.Format(msgs.locale, "explorerToggleTree", nil)
+}
+
+// ExplorerParentDir says "Parent Folder"
+// in the language the app shows.
+func ExplorerParentDir() string { return In(i18n.Locale()).ExplorerParentDir() }
+
+// ExplorerParentDir says "Parent Folder"
+// in the language of msgs.
+func (msgs Messages) ExplorerParentDir() string {
+	return Catalog.Format(msgs.locale, "explorerParentDir", nil)
+}
+
+// ExplorerOpenInTab says "Open in Tab"
+// in the language the app shows.
+func ExplorerOpenInTab() string { return In(i18n.Locale()).ExplorerOpenInTab() }
+
+// ExplorerOpenInTab says "Open in Tab"
+// in the language of msgs.
+func (msgs Messages) ExplorerOpenInTab() string {
+	return Catalog.Format(msgs.locale, "explorerOpenInTab", nil)
+}
+
+// ExplorerRename says "Rename…"
+// in the language the app shows.
+func ExplorerRename() string { return In(i18n.Locale()).ExplorerRename() }
+
+// ExplorerRename says "Rename…"
+// in the language of msgs.
+func (msgs Messages) ExplorerRename() string {
+	return Catalog.Format(msgs.locale, "explorerRename", nil)
+}
+
+// ExplorerDelete says "Delete"
+// in the language the app shows.
+func ExplorerDelete() string { return In(i18n.Locale()).ExplorerDelete() }
+
+// ExplorerDelete says "Delete"
+// in the language of msgs.
+func (msgs Messages) ExplorerDelete() string {
+	return Catalog.Format(msgs.locale, "explorerDelete", nil)
+}
+
+// ExplorerDeleteConfirm says "Delete \"{name}\"?"
+// in the language the app shows.
+func ExplorerDeleteConfirm(name string) string { return In(i18n.Locale()).ExplorerDeleteConfirm(name) }
+
+// ExplorerDeleteConfirm says "Delete \"{name}\"?"
+// in the language of msgs.
+func (msgs Messages) ExplorerDeleteConfirm(name string) string {
+	return Catalog.Format(msgs.locale, "explorerDeleteConfirm", map[string]any{"name": name})
+}
+
+// ExplorerDeleteConfirmDir says "Delete folder \"{name}\" and its contents?"
+// in the language the app shows.
+func ExplorerDeleteConfirmDir(name string) string {
+	return In(i18n.Locale()).ExplorerDeleteConfirmDir(name)
+}
+
+// ExplorerDeleteConfirmDir says "Delete folder \"{name}\" and its contents?"
+// in the language of msgs.
+func (msgs Messages) ExplorerDeleteConfirmDir(name string) string {
+	return Catalog.Format(msgs.locale, "explorerDeleteConfirmDir", map[string]any{"name": name})
+}
+
+// ExplorerCopyRelPath says "Copy Relative Path"
+// in the language the app shows.
+func ExplorerCopyRelPath() string { return In(i18n.Locale()).ExplorerCopyRelPath() }
+
+// ExplorerCopyRelPath says "Copy Relative Path"
+// in the language of msgs.
+func (msgs Messages) ExplorerCopyRelPath() string {
+	return Catalog.Format(msgs.locale, "explorerCopyRelPath", nil)
+}
+
+// ExplorerMoreActions says "More actions"
+// in the language the app shows.
+func ExplorerMoreActions() string { return In(i18n.Locale()).ExplorerMoreActions() }
+
+// ExplorerMoreActions says "More actions"
+// in the language of msgs.
+func (msgs Messages) ExplorerMoreActions() string {
+	return Catalog.Format(msgs.locale, "explorerMoreActions", nil)
+}
+
+// ExplorerNewFilePlaceholder says "File name (e.g. notes.md)"
+// in the language the app shows.
+func ExplorerNewFilePlaceholder() string { return In(i18n.Locale()).ExplorerNewFilePlaceholder() }
+
+// ExplorerNewFilePlaceholder says "File name (e.g. notes.md)"
+// in the language of msgs.
+func (msgs Messages) ExplorerNewFilePlaceholder() string {
+	return Catalog.Format(msgs.locale, "explorerNewFilePlaceholder", nil)
+}
+
+// ExplorerNewFolderPlaceholder says "Folder name"
+// in the language the app shows.
+func ExplorerNewFolderPlaceholder() string { return In(i18n.Locale()).ExplorerNewFolderPlaceholder() }
+
+// ExplorerNewFolderPlaceholder says "Folder name"
+// in the language of msgs.
+func (msgs Messages) ExplorerNewFolderPlaceholder() string {
+	return Catalog.Format(msgs.locale, "explorerNewFolderPlaceholder", nil)
+}
+
+// ExplorerRenamePlaceholder says "New name"
+// in the language the app shows.
+func ExplorerRenamePlaceholder() string { return In(i18n.Locale()).ExplorerRenamePlaceholder() }
+
+// ExplorerRenamePlaceholder says "New name"
+// in the language of msgs.
+func (msgs Messages) ExplorerRenamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "explorerRenamePlaceholder", nil)
+}
+
+// ExplorerCreateAction says "Create"
+// in the language the app shows.
+func ExplorerCreateAction() string { return In(i18n.Locale()).ExplorerCreateAction() }
+
+// ExplorerCreateAction says "Create"
+// in the language of msgs.
+func (msgs Messages) ExplorerCreateAction() string {
+	return Catalog.Format(msgs.locale, "explorerCreateAction", nil)
+}
+
+// ExplorerRenameAction says "Rename"
+// in the language the app shows.
+func ExplorerRenameAction() string { return In(i18n.Locale()).ExplorerRenameAction() }
+
+// ExplorerRenameAction says "Rename"
+// in the language of msgs.
+func (msgs Messages) ExplorerRenameAction() string {
+	return Catalog.Format(msgs.locale, "explorerRenameAction", nil)
+}
+
+// ExplorerDeleteAction says "Delete"
+// in the language the app shows.
+func ExplorerDeleteAction() string { return In(i18n.Locale()).ExplorerDeleteAction() }
+
+// ExplorerDeleteAction says "Delete"
+// in the language of msgs.
+func (msgs Messages) ExplorerDeleteAction() string {
+	return Catalog.Format(msgs.locale, "explorerDeleteAction", nil)
+}
+
+// ExplorerCancelAction says "Cancel"
+// in the language the app shows.
+func ExplorerCancelAction() string { return In(i18n.Locale()).ExplorerCancelAction() }
+
+// ExplorerCancelAction says "Cancel"
+// in the language of msgs.
+func (msgs Messages) ExplorerCancelAction() string {
+	return Catalog.Format(msgs.locale, "explorerCancelAction", nil)
+}
+
+// ExplorerInvalidName says "Enter a valid file or folder name"
+// in the language the app shows.
+func ExplorerInvalidName() string { return In(i18n.Locale()).ExplorerInvalidName() }
+
+// ExplorerInvalidName says "Enter a valid file or folder name"
+// in the language of msgs.
+func (msgs Messages) ExplorerInvalidName() string {
+	return Catalog.Format(msgs.locale, "explorerInvalidName", nil)
+}
+
+// ExplorerNameExists says "An item with that name already exists"
+// in the language the app shows.
+func ExplorerNameExists() string { return In(i18n.Locale()).ExplorerNameExists() }
+
+// ExplorerNameExists says "An item with that name already exists"
+// in the language of msgs.
+func (msgs Messages) ExplorerNameExists() string {
+	return Catalog.Format(msgs.locale, "explorerNameExists", nil)
+}
+
+// ExplorerOverviewFiles says "{count, plural, one {# file} other {# files}}"
+// in the language the app shows.
+func ExplorerOverviewFiles(count int) string { return In(i18n.Locale()).ExplorerOverviewFiles(count) }
+
+// ExplorerOverviewFiles says "{count, plural, one {# file} other {# files}}"
+// in the language of msgs.
+func (msgs Messages) ExplorerOverviewFiles(count int) string {
+	return Catalog.Format(msgs.locale, "explorerOverviewFiles", map[string]any{"count": count})
+}
+
+// ExplorerOverviewFolders says "{count, plural, one {# folder} other {# folders}}"
+// in the language the app shows.
+func ExplorerOverviewFolders(count int) string {
+	return In(i18n.Locale()).ExplorerOverviewFolders(count)
+}
+
+// ExplorerOverviewFolders says "{count, plural, one {# folder} other {# folders}}"
+// in the language of msgs.
+func (msgs Messages) ExplorerOverviewFolders(count int) string {
+	return Catalog.Format(msgs.locale, "explorerOverviewFolders", map[string]any{"count": count})
+}
+
+// ExplorerOverviewModified says "{count} changed"
+// in the language the app shows.
+func ExplorerOverviewModified(count int) string {
+	return In(i18n.Locale()).ExplorerOverviewModified(count)
+}
+
+// ExplorerOverviewModified says "{count} changed"
+// in the language of msgs.
+func (msgs Messages) ExplorerOverviewModified(count int) string {
+	return Catalog.Format(msgs.locale, "explorerOverviewModified", map[string]any{"count": count})
+}
+
+// ExplorerOverviewQuickOpen says "Quick Open"
+// in the language the app shows.
+func ExplorerOverviewQuickOpen() string { return In(i18n.Locale()).ExplorerOverviewQuickOpen() }
+
+// ExplorerOverviewQuickOpen says "Quick Open"
+// in the language of msgs.
+func (msgs Messages) ExplorerOverviewQuickOpen() string {
+	return Catalog.Format(msgs.locale, "explorerOverviewQuickOpen", nil)
+}
+
+// ExplorerOverviewChanges says "Changed in Git"
+// in the language the app shows.
+func ExplorerOverviewChanges() string { return In(i18n.Locale()).ExplorerOverviewChanges() }
+
+// ExplorerOverviewChanges says "Changed in Git"
+// in the language of msgs.
+func (msgs Messages) ExplorerOverviewChanges() string {
+	return Catalog.Format(msgs.locale, "explorerOverviewChanges", nil)
+}
+
+// ExplorerOverviewEmptyHint says "Select a file on the left to preview, or double-click to open a tab."
+// in the language the app shows.
+func ExplorerOverviewEmptyHint() string { return In(i18n.Locale()).ExplorerOverviewEmptyHint() }
+
+// ExplorerOverviewEmptyHint says "Select a file on the left to preview, or double-click to open a tab."
+// in the language of msgs.
+func (msgs Messages) ExplorerOverviewEmptyHint() string {
+	return Catalog.Format(msgs.locale, "explorerOverviewEmptyHint", nil)
+}
+
+// ExplorerOverviewShortcuts says "↑↓ Navigate · ←→ Expand · ↵ Open · / Search · F2 Rename"
+// in the language the app shows.
+func ExplorerOverviewShortcuts() string { return In(i18n.Locale()).ExplorerOverviewShortcuts() }
+
+// ExplorerOverviewShortcuts says "↑↓ Navigate · ←→ Expand · ↵ Open · / Search · F2 Rename"
+// in the language of msgs.
+func (msgs Messages) ExplorerOverviewShortcuts() string {
+	return Catalog.Format(msgs.locale, "explorerOverviewShortcuts", nil)
+}
+
+// FilePreviewReload says "Reload"
+// in the language the app shows.
+func FilePreviewReload() string { return In(i18n.Locale()).FilePreviewReload() }
+
+// FilePreviewReload says "Reload"
+// in the language of msgs.
+func (msgs Messages) FilePreviewReload() string {
+	return Catalog.Format(msgs.locale, "filePreviewReload", nil)
+}
+
+// FilePreviewRevealInFiles says "Reveal in Files"
+// in the language the app shows.
+func FilePreviewRevealInFiles() string { return In(i18n.Locale()).FilePreviewRevealInFiles() }
+
+// FilePreviewRevealInFiles says "Reveal in Files"
+// in the language of msgs.
+func (msgs Messages) FilePreviewRevealInFiles() string {
+	return Catalog.Format(msgs.locale, "filePreviewRevealInFiles", nil)
+}
+
+// FilePreviewPinToTab says "Open in Tab"
+// in the language the app shows.
+func FilePreviewPinToTab() string { return In(i18n.Locale()).FilePreviewPinToTab() }
+
+// FilePreviewPinToTab says "Open in Tab"
+// in the language of msgs.
+func (msgs Messages) FilePreviewPinToTab() string {
+	return Catalog.Format(msgs.locale, "filePreviewPinToTab", nil)
+}
+
+// FilePreviewEdit says "Edit"
+// in the language the app shows.
+func FilePreviewEdit() string { return In(i18n.Locale()).FilePreviewEdit() }
+
+// FilePreviewEdit says "Edit"
+// in the language of msgs.
+func (msgs Messages) FilePreviewEdit() string {
+	return Catalog.Format(msgs.locale, "filePreviewEdit", nil)
+}
+
+// FilePreviewSave says "Save"
+// in the language the app shows.
+func FilePreviewSave() string { return In(i18n.Locale()).FilePreviewSave() }
+
+// FilePreviewSave says "Save"
+// in the language of msgs.
+func (msgs Messages) FilePreviewSave() string {
+	return Catalog.Format(msgs.locale, "filePreviewSave", nil)
+}
+
+// FilePreviewSaved says "Saved"
+// in the language the app shows.
+func FilePreviewSaved() string { return In(i18n.Locale()).FilePreviewSaved() }
+
+// FilePreviewSaved says "Saved"
+// in the language of msgs.
+func (msgs Messages) FilePreviewSaved() string {
+	return Catalog.Format(msgs.locale, "filePreviewSaved", nil)
+}
+
+// FilePreviewDiscard says "Discard"
+// in the language the app shows.
+func FilePreviewDiscard() string { return In(i18n.Locale()).FilePreviewDiscard() }
+
+// FilePreviewDiscard says "Discard"
+// in the language of msgs.
+func (msgs Messages) FilePreviewDiscard() string {
+	return Catalog.Format(msgs.locale, "filePreviewDiscard", nil)
+}
+
+// FilePreviewUnsaved says "Unsaved"
+// in the language the app shows.
+func FilePreviewUnsaved() string { return In(i18n.Locale()).FilePreviewUnsaved() }
+
+// FilePreviewUnsaved says "Unsaved"
+// in the language of msgs.
+func (msgs Messages) FilePreviewUnsaved() string {
+	return Catalog.Format(msgs.locale, "filePreviewUnsaved", nil)
+}
+
+// FilePreviewExternalChanged says "Changed on disk while editing"
+// in the language the app shows.
+func FilePreviewExternalChanged() string { return In(i18n.Locale()).FilePreviewExternalChanged() }
+
+// FilePreviewExternalChanged says "Changed on disk while editing"
+// in the language of msgs.
+func (msgs Messages) FilePreviewExternalChanged() string {
+	return Catalog.Format(msgs.locale, "filePreviewExternalChanged", nil)
+}
+
+// FilePreviewKeepMine says "Keep Mine"
+// in the language the app shows.
+func FilePreviewKeepMine() string { return In(i18n.Locale()).FilePreviewKeepMine() }
+
+// FilePreviewKeepMine says "Keep Mine"
+// in the language of msgs.
+func (msgs Messages) FilePreviewKeepMine() string {
+	return Catalog.Format(msgs.locale, "filePreviewKeepMine", nil)
+}
+
+// FilePreviewCopyContent says "Copy File Contents"
+// in the language the app shows.
+func FilePreviewCopyContent() string { return In(i18n.Locale()).FilePreviewCopyContent() }
+
+// FilePreviewCopyContent says "Copy File Contents"
+// in the language of msgs.
+func (msgs Messages) FilePreviewCopyContent() string {
+	return Catalog.Format(msgs.locale, "filePreviewCopyContent", nil)
+}
+
+// FilePreviewCopiedContent says "Copied contents"
+// in the language the app shows.
+func FilePreviewCopiedContent() string { return In(i18n.Locale()).FilePreviewCopiedContent() }
+
+// FilePreviewCopiedContent says "Copied contents"
+// in the language of msgs.
+func (msgs Messages) FilePreviewCopiedContent() string {
+	return Catalog.Format(msgs.locale, "filePreviewCopiedContent", nil)
+}
+
+// FilePreviewOutline says "Outline"
+// in the language the app shows.
+func FilePreviewOutline() string { return In(i18n.Locale()).FilePreviewOutline() }
+
+// FilePreviewOutline says "Outline"
+// in the language of msgs.
+func (msgs Messages) FilePreviewOutline() string {
+	return Catalog.Format(msgs.locale, "filePreviewOutline", nil)
+}
+
+// FilePreviewOutlineEmpty says "No headings"
+// in the language the app shows.
+func FilePreviewOutlineEmpty() string { return In(i18n.Locale()).FilePreviewOutlineEmpty() }
+
+// FilePreviewOutlineEmpty says "No headings"
+// in the language of msgs.
+func (msgs Messages) FilePreviewOutlineEmpty() string {
+	return Catalog.Format(msgs.locale, "filePreviewOutlineEmpty", nil)
+}
+
+// FilePreviewSiblings says "Sibling Files"
+// in the language the app shows.
+func FilePreviewSiblings() string { return In(i18n.Locale()).FilePreviewSiblings() }
+
+// FilePreviewSiblings says "Sibling Files"
+// in the language of msgs.
+func (msgs Messages) FilePreviewSiblings() string {
+	return Catalog.Format(msgs.locale, "filePreviewSiblings", nil)
+}
+
+// FilePreviewImageZoomIn says "Zoom In"
+// in the language the app shows.
+func FilePreviewImageZoomIn() string { return In(i18n.Locale()).FilePreviewImageZoomIn() }
+
+// FilePreviewImageZoomIn says "Zoom In"
+// in the language of msgs.
+func (msgs Messages) FilePreviewImageZoomIn() string {
+	return Catalog.Format(msgs.locale, "filePreviewImageZoomIn", nil)
+}
+
+// FilePreviewImageZoomOut says "Zoom Out"
+// in the language the app shows.
+func FilePreviewImageZoomOut() string { return In(i18n.Locale()).FilePreviewImageZoomOut() }
+
+// FilePreviewImageZoomOut says "Zoom Out"
+// in the language of msgs.
+func (msgs Messages) FilePreviewImageZoomOut() string {
+	return Catalog.Format(msgs.locale, "filePreviewImageZoomOut", nil)
+}
+
+// FilePreviewImageFit says "Fit"
+// in the language the app shows.
+func FilePreviewImageFit() string { return In(i18n.Locale()).FilePreviewImageFit() }
+
+// FilePreviewImageFit says "Fit"
+// in the language of msgs.
+func (msgs Messages) FilePreviewImageFit() string {
+	return Catalog.Format(msgs.locale, "filePreviewImageFit", nil)
+}
+
+// FilePreviewImageActual says "Actual Size (100%)"
+// in the language the app shows.
+func FilePreviewImageActual() string { return In(i18n.Locale()).FilePreviewImageActual() }
+
+// FilePreviewImageActual says "Actual Size (100%)"
+// in the language of msgs.
+func (msgs Messages) FilePreviewImageActual() string {
+	return Catalog.Format(msgs.locale, "filePreviewImageActual", nil)
+}
+
+// FilePreviewImageBackdrop says "Switch Background"
+// in the language the app shows.
+func FilePreviewImageBackdrop() string { return In(i18n.Locale()).FilePreviewImageBackdrop() }
+
+// FilePreviewImageBackdrop says "Switch Background"
+// in the language of msgs.
+func (msgs Messages) FilePreviewImageBackdrop() string {
+	return Catalog.Format(msgs.locale, "filePreviewImageBackdrop", nil)
+}
+
+// FilePreviewModifiedAt says "Updated {time}"
+// in the language the app shows.
+func FilePreviewModifiedAt(time_ string) string {
+	return In(i18n.Locale()).FilePreviewModifiedAt(time_)
+}
+
+// FilePreviewModifiedAt says "Updated {time}"
+// in the language of msgs.
+func (msgs Messages) FilePreviewModifiedAt(time_ string) string {
+	return Catalog.Format(msgs.locale, "filePreviewModifiedAt", map[string]any{"time": time_})
+}
+
+// FilePreviewReadOnly says "Read-only"
+// in the language the app shows.
+func FilePreviewReadOnly() string { return In(i18n.Locale()).FilePreviewReadOnly() }
+
+// FilePreviewReadOnly says "Read-only"
+// in the language of msgs.
+func (msgs Messages) FilePreviewReadOnly() string {
+	return Catalog.Format(msgs.locale, "filePreviewReadOnly", nil)
 }

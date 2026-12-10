@@ -7,9 +7,46 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 )
+
+// AgentMarkdownOpts selects the shared transcript Markdown renderer for
+// agent-authored text shown in thread details.
+type AgentMarkdownOpts struct {
+	BlockID      string
+	Source       string
+	Tone         ui.Color
+	ToneOverride bool
+	MaxLines     int
+	Preview      bool
+}
+
+type agentMarkdownRenderer interface {
+	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
+}
+
+func (ctrl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) (ui.Element, bool) {
+	if ctrl == nil || ctrl.host == nil || strings.TrimSpace(opts.Source) == "" {
+		return ui.Element{}, false
+	}
+	renderer, ok := ctrl.host.(agentMarkdownRenderer)
+	if !ok {
+		return ui.Element{}, false
+	}
+	return renderer.RenderAgentMarkdown(c, opts), true
+}
+
+func (ctrl *Controller) renderAgentLine(c *ui.Context, blockID, source string, tone ui.Color) (ui.Element, bool) {
+	return ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+		BlockID: blockID, Source: source, Tone: tone, ToneOverride: true, MaxLines: 1, Preview: true,
+	})
+}
+
+func cleanAgentLabel(source string) string {
+	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(strings.TrimSpace(source), 0))
+}
 
 // Host provides workspace, session, preferences, RPC, and theme integration to Controller.
 type Host interface {

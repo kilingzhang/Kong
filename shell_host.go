@@ -550,6 +550,7 @@ func (h *shellHost) TrayTriageItems(limit int) ([]shellui.TrayTriageItem, int) {
 			StatusKind:         prev.StatusKind,
 			StatusLabel:        statusLabel,
 			Snippet:            prev.Snippet,
+			SnippetMarkdown:    prev.SnippetMarkdown,
 			DiffSummary:        diffSummary,
 			RequestID:          prev.PendingRequestID,
 			RiskLevel:          string(prev.RiskLevel),
@@ -561,6 +562,16 @@ func (h *shellHost) TrayTriageItems(limit int) ([]shellui.TrayTriageItem, int) {
 		})
 	}
 	return out, total
+}
+func (h *shellHost) RenderAgentMarkdown(c *ui.Context, opts shellui.AgentMarkdownOpts) ui.Element {
+	style := chat.AgentMarkdownChatStyle
+	if opts.Preview {
+		style = chat.AgentMarkdownPreviewStyle
+	}
+	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
+		BlockID: opts.BlockID, Source: opts.Source, Style: style,
+		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
+	})
 }
 func (h *shellHost) ExecuteTrayTriageAction(act shellui.TrayTriageAction) {
 	switch act.Kind {

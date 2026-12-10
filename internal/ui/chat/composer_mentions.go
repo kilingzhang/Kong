@@ -347,8 +347,7 @@ func (a *Controller) agentSubmitOrSteerModeDispatch(blockID, prompt string, stee
 		sess, hasSess := a.AgentFindSession(blk.SessionID)
 		sv := a.State.Sessions[blk.SessionID]
 		if (hasSess && sess.HasActiveWork()) || (sv != nil && sv.Status == "running") {
-			atts := agentchat.CloneStrings(pv.Attachments)
-			media := agentchat.CloneMedia(pv.Media)
+			media, atts := AgentCombinePromptAndExplicitMedia(prompt, pv.Media, pv.Attachments)
 			skills := a.AgentResolveSubmissionSkills(blk, pv, prompt, pv.SelectedSkills)
 			mentions := agentchat.PruneMentions(prompt, pv.Mentions)
 			effEngine := a.effectivePaneEngine(blk, pv)
@@ -491,8 +490,7 @@ func (a *Controller) AgentSubmitPrompt(blockID, prompt string, skipTranslation b
 	if pv.Creating.CreatingSession {
 		return
 	}
-	atts := agentchat.CloneStrings(pv.Attachments)
-	media := agentchat.CloneMedia(pv.Media)
+	media, atts := AgentCombinePromptAndExplicitMedia(prompt, pv.Media, pv.Attachments)
 	skills := a.AgentResolveSubmissionSkills(blk, pv, prompt, pv.SelectedSkills)
 	mentions := agentchat.PruneMentions(prompt, pv.Mentions)
 	if strings.TrimSpace(prompt) == "" && len(media) == 0 && len(atts) == 0 && len(skills) == 0 && len(mentions) == 0 {
@@ -564,9 +562,9 @@ func (a *Controller) AgentSubmitPrompt(blockID, prompt string, skipTranslation b
 
 	proj, hasProj := a.AgentPaneProject(blk)
 	if !hasProj || proj.ID == "" {
-		pv.Draft = a.Host.Translation().UserOriginalPromptForSent(blk.SessionID, blockID, prompt)
-		pv.Attachments = atts
-		pv.Media = media
+		origPrompt := a.Host.Translation().UserOriginalPromptForSent(blk.SessionID, blockID, prompt)
+		pv.Draft = origPrompt
+		pv.Media, pv.Attachments = AgentFilterMediaNotInPrompt(origPrompt, media, atts)
 		pv.SelectedSkills = skills
 		pv.Mentions = mentions
 		return
@@ -630,11 +628,12 @@ func RestoreAgentFailedDraft(pv *PaneView, prompt string, atts []string, cleanMe
 		pv.Draft = prompt
 		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: prompt}
 	}
-	if len(pv.Attachments) == 0 && len(atts) > 0 {
-		pv.Attachments = append([]string(nil), atts...)
+	restoredMedia, restoredAtts := AgentFilterMediaNotInPrompt(prompt, cleanMedia, atts)
+	if len(pv.Attachments) == 0 && len(restoredAtts) > 0 {
+		pv.Attachments = append([]string(nil), restoredAtts...)
 	}
-	if len(pv.Media) == 0 && len(cleanMedia) > 0 {
-		pv.Media = agentchat.CloneMedia(cleanMedia)
+	if len(pv.Media) == 0 && len(restoredMedia) > 0 {
+		pv.Media = agentchat.CloneMedia(restoredMedia)
 	}
 	if len(pv.SelectedSkills) == 0 && len(cleanSkills) > 0 {
 		pv.SelectedSkills = append([]agentproto.SkillInput(nil), cleanSkills...)

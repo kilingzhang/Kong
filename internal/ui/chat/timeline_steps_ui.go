@@ -56,6 +56,21 @@ func (a *Controller) agentStopTaskConfirming(c *ui.Context, confirmKey string) b
 	return false
 }
 
+// IsAgentStopTaskConfirming reports whether confirmKey is currently awaiting confirmation.
+func (a *Controller) IsAgentStopTaskConfirming(c *ui.Context, confirmKey string) bool {
+	if a == nil || confirmKey == "" || a.State.MediaModals.stopTaskConfirmKey != confirmKey {
+		return false
+	}
+	if a.State.MediaModals.stopTaskConfirmAt.IsZero() {
+		return true
+	}
+	now := time.Now()
+	if c != nil {
+		now = c.Now()
+	}
+	return now.Sub(a.State.MediaModals.stopTaskConfirmAt) < agentStopTaskConfirmTimeout
+}
+
 // renderAgentStopTaskButton renders the inline Stop pill with a two-step
 // confirmation step before invoking onConfirm.
 func (a *Controller) RenderAgentStopTaskButton(c *ui.Context, opts AgentStopTaskButtonOpts) {
@@ -220,6 +235,7 @@ func (a *Controller) renderAgentAssistantItem(c *ui.Context, args agentAssistant
 			Pane: paneTr, SessionID: sessIDForTr, EffEngine: engForTr,
 			Item: a.TranslationSnapshotForBlock(blockID, item), DisableMotion: a.Host.AgentMotionDisabled(c),
 		})
+		a.renderAgentWellbeingNote(c, p, tones, tx, itemKey, item)
 
 		// Only the terminal assistant message of a turn owns the footer. When
 		// one turn includes several final answers, repeating Copy/Fork/Ended
@@ -476,7 +492,8 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 			a.Host.Companion().RenderMergeBackNotice(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
 			if sess.ID != "" {
 				a.renderAgentSessionGoalLine(c, AgentComposerDeckArgs{
-					T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Sv: sv, Sess: sess,
+					T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Pv: pv, Sv: sv, Sess: sess,
+					ProjectRoot: proj.RootPath,
 				})
 			}
 			a.RenderAgentUnifiedComposer(c, AgentUnifiedComposerArgs{
@@ -485,9 +502,6 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 				Running: running, IsDraft: false, columnWidth: lane.Width, sideChatRow: sideChatRow,
 				OnSubmit: func(text string) {
 					a.AgentSubmitOrSteer(blk.ID, AgentPrepareSubmitText(pv, text))
-				},
-				onInterrupt: func() {
-					a.AgentInterruptTurn(sess.ID)
 				},
 			})
 		})

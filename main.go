@@ -711,6 +711,7 @@ func (a *app) view(c *ui.Context) {
 	a.sidebarUI().RenderDecisionDeckOverlay(c, t, p, m)
 	a.sidebarUI().RenderSettleReadConfirmOverlay(c, t, p, m)
 	a.chatCtrl().AgentRollbackOverlay(c, t, p)
+	a.chatCtrl().AgentStopConfirmOverlay(c, t, p)
 	a.companion().RenderSideChatDeleteOverlay(c, t, p)
 	a.worktreeUI().RenderOrphanDeleteModal(c, t, p, kit.AgentTones(a.agentChatTones(t, p)), a.agentSurfaces(t, p), a.tx(c))
 	a.media().RenderVideoPreviewOverlay(c, t, p)

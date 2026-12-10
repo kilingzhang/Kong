@@ -29,8 +29,12 @@ func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
 	ui.Row(c.Key("sidechat-hdr-title-" + blockID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
 		if inRightPanel && kit.IsPhoneWorkspace(c) {
 			if hasParent {
-				ui.Text(c, parentTitle).FontSize(12).FontWeight(500).TextColor(args.Tones.Secondary).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, args.Tones.Secondary); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, parentTitle).FontSize(12).FontWeight(500).TextColor(args.Tones.Secondary).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
 			}
 			return
 		}
@@ -48,8 +52,12 @@ func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
 			if title == "" {
 				title = tx.AgentSideChatFleeting()
 			}
-			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
-				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(title)
+			if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
+				md.Grow(1).Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
+			} else {
+				ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
+					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
+			}
 		}
 	})
 
@@ -72,8 +80,9 @@ func (ctrl *Controller) renderSideChatHeaderActions(c *ui.Context, args HeaderAr
 
 	ui.Row(c.Key("sidechat-hdr-actions-" + blockID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
 		if hasParent && !narrow {
+			parentLabel := cleanAgentLabel(parentTitle)
 			parentBtn := ui.ButtonBase(c.Key("sidechat-parent-"+blockID)).Size(btnSize, btnSize).Radius(8).Center().Shrink(0).
-				Label(parentTitle).Tooltip(tx.AgentSideChatParentHint() + " · " + parentTitle)
+				Label(parentLabel).Tooltip(tx.AgentSideChatParentHint() + " · " + parentLabel)
 			if parentBtn.Pressed() {
 				parentBtn.Background(p.Pressed)
 			} else if kit.TouchHover(c, parentBtn) {
@@ -233,7 +242,7 @@ func (ctrl *Controller) RenderSideChatContextBanner(c *ui.Context, p kit.Palette
 			}
 			parentBtn := ui.ButtonBase(c.Key("sidechat-context-open-"+blockID)).
 				Height(btnH).Padding(0, 8).Radius(7).MinWidth(0).Shrink(1).AlignItems(ui.Center).
-				Label(parentTitle).Tooltip(tx.AgentSideChatParentHint())
+				Label(cleanAgentLabel(parentTitle)).Tooltip(tx.AgentSideChatParentHint())
 			if parentBtn.Pressed() {
 				parentBtn.Background(p.Pressed)
 			} else if kit.TouchHover(c, parentBtn) {
@@ -241,7 +250,11 @@ func (ctrl *Controller) RenderSideChatContextBanner(c *ui.Context, p kit.Palette
 			}
 			kit.ApplyTouchPressScale(c, parentBtn, 0.96, ctrl.host.MotionDisabled(c))
 			parentBtn.Children(func() {
-				ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Secondary); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				}
 			})
 			parentBtn.OnClick(func() {
 				ctrl.host.TouchHapticSelection(c)
@@ -249,7 +262,11 @@ func (ctrl *Controller) RenderSideChatContextBanner(c *ui.Context, p kit.Palette
 				c.Services().Invalidate()
 			})
 		} else {
-			ui.Text(c, parentTitle).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Tertiary); ok {
+				md.Grow(1).Shrink(1).MinWidth(0)
+			} else {
+				ui.Text(c, parentTitle).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			}
 		}
 	})
 }
@@ -331,9 +348,10 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 		}
 		for _, chat := range waiting {
 			title := firstNonEmptyString(strings.TrimSpace(chat.Title), tx.AgentSideChatFleeting())
+			titleLabel := cleanAgentLabel(title)
 			link := ui.ButtonBase(c.Key("sidechat-waiting-link-"+chat.ID)).
 				MinHeight(linkH).Height(linkH).MinWidth(0).Padding(0, 8).Radius(linkH/2).
-				AlignItems(ui.Center).Border(0.5, tones.CardBorder).Label(title).Tooltip(title)
+				AlignItems(ui.Center).Border(0.5, tones.CardBorder).Label(titleLabel).Tooltip(titleLabel)
 			if link.Pressed() {
 				link.Background(p.Pressed)
 			} else if kit.TouchHover(c, link) {
@@ -343,7 +361,11 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 			}
 			kit.ApplyTouchPressScale(c, link, 0.96, disableMotion)
 			link.Children(func() {
-				ui.Text(c, title).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				if md, ok := ctrl.renderAgentLine(c, blockID, title, tones.Secondary); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, title).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+				}
 			})
 			link.OnClick(func() {
 				ctrl.host.TouchHapticSelection(c)
@@ -442,7 +464,14 @@ func (ctrl *Controller) RenderSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, 
 		c.OnWindowShortcut(0, ui.KeyEscape, closeDialog)
 		btnH := ctrl.host.TouchControlSize(c, 28)
 		panel.Children(func() {
-			ui.Text(c, tx.AgentSideChatDeleteConfirmTitle(state.Title)).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+			title := tx.AgentSideChatDeleteConfirmTitle(state.Title)
+			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+				Source: title, Tone: p.Text, ToneOverride: true, MaxLines: 3,
+			}); ok {
+				md.FillWidth().MinWidth(0)
+			} else {
+				ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+			}
 			ui.Text(c, tx.AgentSideChatDeleteConfirmBody()).FontSize(12.5).TextColor(tones.Secondary)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
 				kit.SettingsButton(c, "sidechat-delete-cancel", p, tx.AgentRollbackCancelAction()).

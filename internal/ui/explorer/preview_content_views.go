@@ -274,7 +274,7 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 			}
 
 			listCol := ui.Column(c.Key(fp.diffView.revision)).Bind(&rf.colHandle).Padding(6, 0).MinWidthPercent(100).Selectable()
-			ex.host.AttachPanelSelectable(c, blockID, ex.selectionSource(blockID, "diff"), listCol)
+			ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "diff"), listCol)
 			if fp.softWrap {
 				if rf.frozen && rf.frozenColW > 1 {
 					listCol.Width(rf.frozenColW).MinWidth(0).Shrink(0)
@@ -361,9 +361,10 @@ func (ex *Controller) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p ki
 		fp.edState.LineHeight = max(1.2, ex.host.ProseLineHeight()-0.02)
 	}
 	fp.edState.SoftWrap = fp.softWrap
-	fp.edState.ReadOnly = true
+	fp.edState.ReadOnly = !fp.edit.editing
 	fp.edState.NoScrollPastEnd = true
 	fp.edState.KeepScrollbars = true
+	ex.bindFilePreviewEditorSaveShortcut(fp)
 
 	if fp.targetLine > 0 && fp.edState.Buffer != nil {
 		total := max(1, fp.edState.Buffer.LineCount())
@@ -401,6 +402,10 @@ func (ex *Controller) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p ki
 			ex.appendAddToChatMenu(c, menu, tx, blockID, fp)
 			if menu.Item(tx.FilePreviewGoToLine()).Chosen() {
 				fp.edState.Run(editor.GoToLine)
+			}
+			if fp.edState.Buffer != nil && menu.Item(tx.FilePreviewCopyContent()).Chosen() {
+				services.WriteClipboard(fp.edState.Buffer.String())
+				ex.host.QueueToast("success", tx.FilePreviewCopiedContent(), "")
 			}
 			if menu.Item(tx.AgentCopyPath()).Chosen() {
 				services.WriteClipboard(fp.path)
@@ -440,7 +445,7 @@ func (ex *Controller) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p ki
 		edEl = editor.View(c, &fp.edState).MinHeight(0).MinWidth(0)
 		return edEl
 	})
-	ex.host.SyncPanelEditorSelection(c, blockID, ex.selectionSource(blockID, "file"), &fp.edState, edEl)
+	ex.host.SyncPanelEditorSelection(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "file"), &fp.edState, edEl)
 }
 
 func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
@@ -670,8 +675,24 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
 			ui.Text(c, filePreviewTokenLabel(tx, fp.tokenEstimate)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 		}
+		if !fp.modTime.IsZero() {
+			if mt := explorerFormatCompactTime(tx, fp.modTime); mt != "" {
+				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+				ui.Text(c, tx.FilePreviewModifiedAt(mt)).FontSize(11).TextColor(p.Muted).SingleLine()
+			}
+		}
 
 		ui.Box(c).Grow(1)
+
+		if fp.edit.editing {
+			if fp.isDirty() {
+				ui.Text(c, tx.FilePreviewUnsaved()).FontSize(11).FontWeight(600).TextColor(p.Warning).SingleLine()
+			} else if !fp.edit.savedAt.IsZero() && time.Since(fp.edit.savedAt) < 3*time.Second {
+				ui.Text(c, tx.FilePreviewSaved()).FontSize(11).FontWeight(500).TextColor(p.Success).SingleLine()
+			}
+		} else if fp.showingSourceText() && fp.edState.Buffer != nil {
+			ui.Text(c, tx.FilePreviewReadOnly()).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
+		}
 
 		if fp.showingSourceText() && fp.edState.Buffer != nil {
 			cur := fp.edState.CursorPos()

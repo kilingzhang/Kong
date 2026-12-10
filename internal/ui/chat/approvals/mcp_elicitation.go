@@ -61,7 +61,13 @@ func (ctrl *Controller) renderUserInputBody(c *ui.Context, rc reqRenderCtx) {
 				if question != "" || q.Optional {
 					ui.Row(c.Key("req-q-title-row-" + req.ID + "-" + q.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 						if question != "" {
-							ui.Text(c, question).FontSize(13).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
+							if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+								BlockID: rc.BlockID, Source: question, Style: AgentMarkdownChatStyle,
+							}); ok {
+								md.Grow(1).Shrink(1).MinWidth(0)
+							} else {
+								ui.Text(c, question).FontSize(13).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
+							}
 						}
 						if q.Optional {
 							kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
@@ -173,9 +179,23 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 						})
 					}
 					ui.Column(c.Key(key + "-txt")).Grow(1).Shrink(1).Gap(2).MinWidth(0).Children(func() {
-						ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).FillWidth().MinWidth(0)
+						if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+							BlockID: rc.BlockID, Source: title, Style: AgentMarkdownChatStyle,
+							Tone: p.Text, ToneOverride: true,
+						}); ok {
+							md.FillWidth().MinWidth(0)
+						} else {
+							ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).FillWidth().MinWidth(0)
+						}
 						if strings.TrimSpace(desc) != "" {
-							ui.Text(c, strings.TrimSpace(desc)).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+							if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+								BlockID: rc.BlockID, Source: strings.TrimSpace(desc), Style: AgentMarkdownCardStyle,
+								Tone: tones.Secondary, ToneOverride: true,
+							}); ok {
+								md.FillWidth().MinWidth(0)
+							} else {
+								ui.Text(c, strings.TrimSpace(desc)).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+							}
 						}
 					})
 					if selected {
@@ -632,20 +652,23 @@ func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCt
 						badgeText := tx.AgentSubagentAttributionBadge(subTitle)
 						if req.SubagentSessionID != "" {
 							btn := ui.ButtonBase(c.Key("inline-mcp-subagent-"+req.ID)).Height(20).Padding(0, 7).
-								Radius(99).Center().Label(badgeText).Tooltip(tx.AgentSubagentOpenHint()).
+								Radius(99).Center().Label(cleanAgentLabel(badgeText)).Tooltip(tx.AgentSubagentOpenHint()).
 								Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28))
 							if btn.Hovered() {
 								btn.Background(p.Accent.Alpha(0.20))
 							}
 							btn.Children(func() {
-								ui.Text(c, badgeText).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+								ctrl.renderAgentPillContent(c, rc.BlockID, badgeText, p.Accent, false)
 							})
 							btn.OnClick(func() {
 								ctrl.host.OpenSubagentPane(req.SubagentSessionID, rc.BlockID)
 								c.Services().Invalidate()
 							})
 						} else {
-							kit.AgentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
+							ctrl.renderAgentPillBadge(c, agentPillBadgeOpts{
+								BlockID: rc.BlockID, Key: "inline-mcp-subagent-" + req.ID, Source: badgeText,
+								Bg: p.Accent.Alpha(0.12), Border: p.Accent.Alpha(0.28), Fg: p.Accent,
+							})
 						}
 					}
 					if serverName != "" {
@@ -663,7 +686,7 @@ func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCt
 			}
 		})
 		if reason != "" {
-			ui.Text(c, reason).FontSize(12.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+			ctrl.renderApprovalReason(c, rc, "req-mcp-reason-"+req.ID, 12.5)
 		}
 		if len(req.PushHooks) > 0 {
 			renderSessionScopeWarningRow(c, p, "req-mcp-push-hooks-"+req.ID, tx.AgentReqPushHooksWarningFmt(strings.Join(req.PushHooks, ", ")))

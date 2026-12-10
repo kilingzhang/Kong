@@ -195,6 +195,16 @@ func (a *Controller) renderAgentComposerCitations(
 				return
 			}
 			if match.Citation.IsFile() {
+				if m, isMedia := AgentCitationToMedia(match.Citation); isMedia {
+					tip := fileCitationTooltip(match.Citation)
+					if agentMediaHasRichPreview(m) {
+						tip = tx.AgentPreviewFileTooltip(label)
+					}
+					link.Tooltip(tip).OnClick(func() {
+						a.Host.PreviewComposerMedia(blk.ID, args.ProjectRoot, -1, m, label)
+					})
+					return
+				}
 				link.Tooltip(fileCitationTooltip(match.Citation)).OnClick(func() { a.openFileCitation(blk.ID, match.Citation) })
 				return
 			}

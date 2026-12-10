@@ -190,7 +190,10 @@ func (a *Controller) renderAgentCitationCard(c *ui.Context, args agentCitationCa
 func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitationCardArgs) {
 	p, tones, tx, blockID, key, text, refs, item, sidebarPreview :=
 		args.P, args.Tones, args.Tx, args.BlockID, args.Key, args.Text, args.refs, args.Item, args.sidebarPreview
-	pv := a.State.Panes[blockID]
+	pv := args.Pv
+	if pv == nil && blockID != "" {
+		pv = a.State.Panes[blockID]
+	}
 	var altCitations []citpkg.Match
 	enOnly := a.translationPrefsForBlock(blockID).ReadingMode == prefs.TranslationModeEnglish
 	if !sidebarPreview && item != nil {
@@ -202,45 +205,29 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 			altCitations = citpkg.Collect(citpkg.RestoreInPrompt(altSource))
 		}
 	}
-	renderText := func(part string) {
+	mc := userMessageBodyRenderCtx{
+		Tones: tones, P: p, Tx: tx, pv: pv,
+		location: a.AgentMessageLocation(blockID, args.ProjectRoot),
+		Item:     item, itemKey: key, sidebarPreview: sidebarPreview,
+	}
+	firstText := true
+	renderText := func(part string, atStart bool) {
 		if strings.TrimSpace(part) != "" {
 			part = strings.Trim(part, "\r\n")
 			if sidebarPreview {
 				part = strings.Join(strings.Fields(part), " ")
+				ui.Text(c, part).FontSize(a.Host.ContentFontSize()).
+					LineHeight(a.Host.ProseLineHeight()).TextColor(p.Text).MinWidth(0).
+					SingleLine().Ellipsis("…")
+				return
 			}
-			prose := ui.Text(c, part).FontSize(a.Host.ContentFontSize()).
-				LineHeight(a.Host.ProseLineHeight()).TextColor(p.Text).MinWidth(0)
-			if sidebarPreview {
-				prose.SingleLine().Ellipsis("…")
-			}
+			a.renderUserMessageMarkdownSegment(c, mc, part, atStart && firstText)
+			firstText = false
 		}
 	}
-	isFile := func(i int) bool { return refs[i].Session == nil && refs[i].Citation.IsFile() }
-	cursor := 0
-	citIdx := 0
-	for i := 0; i < len(refs); i++ {
+	isInlineRef := func(i int) bool { return isUserInlineRef(refs[i]) }
+	renderInlineRef := func(i int, refKey string) {
 		match := refs[i]
-		renderText(text[cursor:match.Start])
-		refKey := fmt.Sprintf("%s-%d", key, i)
-		if isFile(i) {
-			// Neighbouring files share a row instead of taking a line each.
-			last := i
-			for last+1 < len(refs) && isFile(last+1) && strings.TrimSpace(text[refs[last].End:refs[last+1].Start]) == "" {
-				last++
-			}
-			ui.Row(c.Key("user-file-refs-" + refKey)).Wrap().Gap(6).MinWidth(0).Children(func() {
-				for j := i; j <= last; j++ {
-					chip := a.renderAgentCitationCard(c, agentCitationCardArgs{
-						P: p, BlockID: blockID, cit: refs[j].Citation,
-						Key: fmt.Sprintf("%s-%d", key, j), sidebarPreview: sidebarPreview,
-					})
-					kit.KeepPreviewControlInView(chip, sidebarPreview)
-				}
-			})
-			citIdx += last - i + 1
-			cursor, i = refs[last].End, last
-			continue
-		}
 		if match.Session != nil {
 			label := a.agentPromptReferenceLabel(tx, match)
 			link := ui.ButtonBase(c.Key("user-session-reference-"+refKey)).
@@ -258,6 +245,59 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 				ui.Text(c, "· "+match.Session.displayTitle(tx)).FontSize(12).FontWeight(500).TextColor(p.AccentOnContainer).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
+			return
+		}
+		chip := a.renderAgentCitationCard(c, agentCitationCardArgs{
+			P: p, Tx: tx, BlockID: blockID, ProjectRoot: args.ProjectRoot, cit: match.Citation,
+			Key: refKey, sidebarPreview: sidebarPreview,
+		})
+		kit.KeepPreviewControlInView(chip, sidebarPreview)
+	}
+
+	renderInlineSegText := func(part string, atStart bool) {
+		trimmed := strings.Trim(part, " \t\r\n")
+		if trimmed == "" {
+			return
+		}
+		if el := a.renderUserMessageMarkdownSegment(c, mc, trimmed, atStart && firstText); el.Valid() {
+			el.MinWidth(0).Shrink(1)
+		}
+		firstText = false
+	}
+
+	cursor := 0
+	citIdx := 0
+	for i := 0; i < len(refs); i++ {
+		match := refs[i]
+		if isInlineRef(i) && !sidebarPreview {
+			var citDelta int
+			cursor, i, citDelta = a.renderUserInlineRefGroup(c, userInlineRefGroupArgs{
+				text: text, refs: refs, key: key, cursor: cursor, index: i,
+				renderText: renderText, renderInlineSegText: renderInlineSegText, renderInlineRef: renderInlineRef,
+			})
+			citIdx += citDelta
+			continue
+		}
+
+		renderText(text[cursor:match.Start], cursor == 0)
+		refKey := fmt.Sprintf("%s-%d", key, i)
+		if isInlineRef(i) && match.Citation.IsFile() {
+			last := i
+			for last+1 < len(refs) && refs[last+1].Session == nil && refs[last+1].Citation.IsFile() &&
+				strings.TrimSpace(text[refs[last].End:refs[last+1].Start]) == "" {
+				last++
+			}
+			ui.Row(c.Key("user-file-refs-" + refKey)).Wrap().Gap(6).MinWidth(0).Children(func() {
+				for j := i; j <= last; j++ {
+					renderInlineRef(j, fmt.Sprintf("%s-%d", key, j))
+				}
+			})
+			citIdx += last - i + 1
+			cursor, i = refs[last].End, last
+			continue
+		}
+		if match.Session != nil {
+			renderInlineRef(i, refKey)
 		} else {
 			transQuote := ""
 			transComment := ""
@@ -274,7 +314,7 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 			}
 			citIdx++
 			card := a.renderAgentCitationCard(c, agentCitationCardArgs{
-				T: c.Theme(), P: p, Tones: tones, Tx: tx, BlockID: blockID, Pv: pv,
+				T: c.Theme(), P: p, Tones: tones, Tx: tx, BlockID: blockID, ProjectRoot: args.ProjectRoot, Pv: pv,
 				cit: match.Citation, altCit: altCit, translatedQuote: transQuote, translatedComment: transComment,
 				Key: refKey, sidebarPreview: sidebarPreview,
 			})
@@ -282,7 +322,99 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 		}
 		cursor = match.End
 	}
-	renderText(text[cursor:])
+	renderText(text[cursor:], cursor == 0)
+}
+
+func isUserInlineRef(match AgentPromptReference) bool {
+	return match.Session != nil || match.Citation.IsFile()
+}
+
+type userInlineRefGroupArgs struct {
+	text                string
+	refs                []AgentPromptReference
+	key                 string
+	cursor              int
+	index               int
+	renderText          func(part string, atStart bool)
+	renderInlineSegText func(part string, atStart bool)
+	renderInlineRef     func(i int, refKey string)
+}
+
+// renderUserInlineRefGroup renders one run of inline references that share a
+// paragraph line with their prose. It returns the cursor and ref index the
+// caller resumes from plus how many quote citations the run consumed.
+func (a *Controller) renderUserInlineRefGroup(c *ui.Context, g userInlineRefGroupArgs) (cursor, last, citDelta int) {
+	text, refs, key := g.text, g.refs, g.key
+	i := g.index
+	match := refs[i]
+	cursor = g.cursor
+	// Collect contiguous inline refs and single-line prose up to the next
+	// blank line / block break or non-inline quote citation card.
+	last = i
+	hasProseBefore := strings.TrimSpace(text[cursor:match.Start]) != "" && !strings.ContainsRune(text[cursor:match.Start], '\n')
+	if hasProseBefore {
+		// Find start of the paragraph line that owns match.Start so preceding
+		// block paragraphs still render normally.
+		segText := text[cursor:match.Start]
+		if nl := strings.LastIndexByte(segText, '\n'); nl >= 0 {
+			g.renderText(segText[:nl+1], cursor == 0)
+			cursor += nl + 1
+		}
+	} else {
+		g.renderText(text[cursor:match.Start], cursor == 0)
+		cursor = match.Start
+	}
+
+	for last+1 < len(refs) && isUserInlineRef(refs[last+1]) && !strings.ContainsRune(text[refs[last].End:refs[last+1].Start], '\n') {
+		last++
+	}
+	// Extend trailing text on the same paragraph line up to the next newline (or end / next quote ref).
+	endLimit := len(text)
+	if last+1 < len(refs) {
+		endLimit = refs[last+1].Start
+	}
+	trailEnd := endLimit
+	if nl := strings.IndexByte(text[refs[last].End:endLimit], '\n'); nl >= 0 {
+		trailEnd = refs[last].End + nl + 1
+	}
+	// If there are adjacent inline refs with only whitespace on a line, or mixed single-line prose + inline refs,
+	// place them together inside one wrapping Row so authored cards stay inline.
+	mixedProse := strings.TrimSpace(text[cursor:match.Start]) != "" ||
+		strings.TrimSpace(text[refs[last].End:trailEnd]) != ""
+	for j := i; j < last; j++ {
+		if strings.TrimSpace(text[refs[j].End:refs[j+1].Start]) != "" {
+			mixedProse = true
+			break
+		}
+	}
+	if !mixedProse && refs[i].Citation.IsFile() {
+		// Preserve consecutive standalone file-chip row grouping when there is no prose.
+		standaloneLast := i
+		for standaloneLast+1 < len(refs) && refs[standaloneLast+1].Session == nil && refs[standaloneLast+1].Citation.IsFile() &&
+			strings.TrimSpace(text[refs[standaloneLast].End:refs[standaloneLast+1].Start]) == "" {
+			standaloneLast++
+		}
+		last = standaloneLast
+		trailEnd = refs[last].End
+	}
+
+	rowKey := fmt.Sprintf("user-file-refs-%s-%d", key, i)
+	if mixedProse {
+		rowKey = fmt.Sprintf("user-inline-refs-%s-%d", key, i)
+	}
+	ui.Row(c.Key(rowKey)).Wrap().Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
+		segCursor := cursor
+		for j := i; j <= last; j++ {
+			g.renderInlineSegText(text[segCursor:refs[j].Start], segCursor == 0)
+			g.renderInlineRef(j, fmt.Sprintf("%s-%d", key, j))
+			if refs[j].Session == nil {
+				citDelta++
+			}
+			segCursor = refs[j].End
+		}
+		g.renderInlineSegText(text[segCursor:trailEnd], segCursor == 0)
+	})
+	return trailEnd, last, citDelta
 }
 
 func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationCardArgs) (ui.Element, bool) {

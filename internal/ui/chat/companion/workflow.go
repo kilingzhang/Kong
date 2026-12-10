@@ -122,19 +122,50 @@ type subagentRowElemArgs struct {
 	canOpen    bool
 	isWorkflow bool
 	minHeight  float32
+	twoColumn  bool
+	gutterMode uint8
+	flushRight bool
 }
 
 func (ctrl *Controller) buildSubagentRowElement(c *ui.Context, args subagentRowElemArgs) (el ui.Element, hovered, pressed bool) {
+	padY := float32(3)
+	padL := float32(6)
+	padR := float32(6)
+	marginL := float32(-6)
+	marginR := float32(0)
+	if args.twoColumn {
+		padY = 2
+	}
+	if args.gutterMode == 1 {
+		padL = 4
+		padR = 6
+		marginL = -4
+		if args.flushRight {
+			marginR = -6
+		}
+	} else if args.gutterMode == 2 || (args.twoColumn && args.gutterMode == 0) {
+		padL = 6
+		padR = 6
+		marginL = -6
+		if args.flushRight {
+			marginR = -6
+		}
+	}
 	if args.canOpen {
 		openHint := args.tx.AgentSubagentOpenHint()
 		if args.isWorkflow {
 			openHint = args.tx.AgentWorkflowOpenHint()
 		}
-		btn := ui.ButtonBase(c.Key(args.rowKey)).MaxWidthPercent(100).MinWidth(0).Shrink(1).
-			MinHeight(args.minHeight).Radius(7).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).
+		btn := ui.ButtonBase(c.Key(args.rowKey)).MinWidth(0).
+			MinHeight(args.minHeight).Radius(7).Padding(padY, padR, padY, padL).Margin(0, marginR, 0, marginL).
 			Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 			Label(args.title + " · " + args.statusText).
 			Description(openHint)
+		if args.twoColumn {
+			btn.Grow(1)
+		} else {
+			btn.MaxWidthPercent(100).Shrink(1)
+		}
 		if btn.Pressed() {
 			btn.Background(args.p.Pressed)
 			pressed = true
@@ -152,9 +183,14 @@ func (ctrl *Controller) buildSubagentRowElement(c *ui.Context, args subagentRowE
 		})
 		return btn, hovered, pressed
 	}
-	row := ui.Row(c.Key(args.rowKey)).MaxWidthPercent(100).MinWidth(0).Shrink(1).
-		MinHeight(args.minHeight).Radius(7).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).
+	row := ui.Row(c.Key(args.rowKey)).MinWidth(0).
+		MinHeight(args.minHeight).Radius(7).Padding(padY, padR, padY, padL).Margin(0, marginR, 0, marginL).
 		Gap(4).AlignItems(ui.Center).Justify(ui.Start)
+	if args.twoColumn {
+		row.Grow(1)
+	} else {
+		row.MaxWidthPercent(100).Shrink(1)
+	}
 	return row, false, false
 }
 
@@ -215,7 +251,7 @@ func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 		btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().MinWidth(0).
 			MinHeight(kit.WorkspaceControlSize(c, 28)).Radius(7).Padding(4, 8, 4, 8).
 			Gap(6).AlignItems(ui.Center).Justify(ui.Start).
-			Label(ag.Label + " · " + statusLabel).
+			Label(cleanAgentLabel(ag.Label) + " · " + statusLabel).
 			Description(tx.AgentWorkflowMemberOpenHint())
 		if btn.Pressed() {
 			btn.Background(p.Pressed)
@@ -242,8 +278,12 @@ func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 		} else {
 			ui.Box(c).Size(6, 6).Radius(3).Background(tone).Shrink(0)
 		}
-		ui.Text(c, ag.Label).FontSize(12.5).FontWeight(500).TextColor(p.Text).
-			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if md, ok := ctrl.renderAgentLine(c, args.BlockID, ag.Label, p.Text); ok {
+			md.Grow(1).Shrink(1).MinWidth(0)
+		} else {
+			ui.Text(c, ag.Label).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		}
 		if metrics != "" {
 			ui.Text(c, metrics).FontSize(11).TextColor(tones.Tertiary).FontFeatures("tnum").
 				SingleLine().Shrink(0)
@@ -262,9 +302,10 @@ func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 	ctrl.renderSubagentTooltip(c, rowEl, subagentTooltipArgs{
 		t: t, p: p, tones: tones, tx: tx, title: ag.Label, model: ag.Model, effort: ag.Effort,
 		statusLabel: statusLabel, elapsedLabel: elapsedLabel,
-		promptPreview: agentproto.CleanSubagentResultPreview(ag.Prompt, 220),
-		preview:       agentproto.CleanSubagentResultPreview(firstNonEmptyString(ag.Result, ag.Prompt), 280),
-		status:        ag.State,
+		blockID:      args.BlockID,
+		promptSource: ag.Prompt,
+		resultSource: firstNonEmptyString(ag.Result, ag.Prompt),
+		status:       ag.State,
 	})
 }
 
@@ -288,8 +329,12 @@ func (ctrl *Controller) renderWorkflowOpeningPhaseSection(
 	ui.Column(c.Key(phaseKey)).FillWidth().MinWidth(0).Gap(3).Children(func() {
 		if title != "" {
 			ui.Row(c).FillWidth().Padding(2, 4, 2, 4).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if md, ok := ctrl.renderAgentLine(c, args.BlockID, title, tones.Secondary); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				}
 				if len(members) > 0 {
 					ui.Text(c, tx.AgentWorkflowProgressCount(settled, len(members))).
 						FontSize(11).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -343,8 +388,12 @@ func (ctrl *Controller) RenderWorkflowOpeningBlock(c *ui.Context, args WorkflowO
 			badge.Children(func() {
 				ui.Text(c, tx.AgentWorkflowLabel()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
 			})
-			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).
-				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if md, ok := ctrl.renderAgentLine(c, args.BlockID, title, p.Text); ok {
+				md.Grow(1).Shrink(1).MinWidth(0)
+			} else {
+				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).
+					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			}
 			if len(aggParts) > 0 {
 				ui.Text(c, strings.Join(aggParts, " · ")).FontSize(11).TextColor(tones.Tertiary).
 					FontFeatures("tnum").SingleLine().Shrink(0)
@@ -428,7 +477,7 @@ func (ctrl *Controller) renderTDWorkflowMemberRow(
 
 	var rowEl ui.Element
 	if canOpen {
-		btn := ui.ButtonBase(c.Key(key)).FillWidth().Label(ag.Label).
+		btn := ui.ButtonBase(c.Key(key)).FillWidth().Label(cleanAgentLabel(ag.Label)).
 			Tooltip(tx.AgentWorkflowMemberOpenHint() + " · " + statusLabel)
 		kit.StyleThreadDetailsRow(c, btn, kit.ThreadDetailsRowOpts{
 			Palette:       p,
@@ -448,7 +497,11 @@ func (ctrl *Controller) renderTDWorkflowMemberRow(
 	}
 	rowEl.Children(func() {
 		ui.Box(c).Size(5, 5).Radius(2.5).Background(tone).Shrink(0)
-		ui.Text(c, ag.Label).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if md, ok := ctrl.renderAgentLine(c, args.BlockID, ag.Label, p.Text); ok {
+			md.Grow(1).Shrink(1).MinWidth(0)
+		} else {
+			ui.Text(c, ag.Label).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		}
 		if metrics != "" {
 			ui.Text(c, metrics).FontSize(10.5).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
 		}
@@ -499,7 +552,7 @@ func (ctrl *Controller) RenderTDWorkflowLineageRow(c *ui.Context, args WorkflowL
 			})
 
 			openBtn := ui.ButtonBase(c.Key("td-wf-open-" + blockID + "-" + sub.ID)).
-				Grow(1).MinWidth(0).Label(subTitle).
+				Grow(1).MinWidth(0).Label(cleanAgentLabel(subTitle)).
 				Tooltip(tx.AgentWorkflowOpenHint() + " · " + SubagentStatusLabel(tx, subStatus))
 			kit.StyleThreadDetailsRow(c, openBtn, kit.ThreadDetailsRowOpts{
 				Palette:       p,
@@ -510,8 +563,12 @@ func (ctrl *Controller) RenderTDWorkflowLineageRow(c *ui.Context, args WorkflowL
 			})
 			openBtn.Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, subStatus)).Shrink(0)
-				ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if md, ok := ctrl.renderAgentLine(c, blockID, subTitle, p.Text); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				}
 				if wfSummary != "" {
 					ui.Text(c, wfSummary).FontSize(11).TextColor(tones.Tertiary).FontFeatures("tnum").
 						SingleLine().Shrink(0)
@@ -553,7 +610,7 @@ func (ctrl *Controller) RenderTDWorkflowLineageRow(c *ui.Context, args WorkflowL
 						}
 					}
 					phBtn := ui.ButtonBase(c.Key("td-wf-ph-"+blockID+"-"+phKey)).FillWidth().MinWidth(0).
-						Radius(6).Padding(3, 6, 3, 6).Gap(5).AlignItems(ui.Center).Label(ph.Title)
+						Radius(6).Padding(3, 6, 3, 6).Gap(5).AlignItems(ui.Center).Label(cleanAgentLabel(ph.Title))
 					if phBtn.Hovered() {
 						phBtn.Background(p.Hover)
 					}
@@ -565,8 +622,12 @@ func (ctrl *Controller) RenderTDWorkflowLineageRow(c *ui.Context, args WorkflowL
 						ui.Box(c).Size(10, 10).Center().Rotate(rot).Shrink(0).Children(func() {
 							kit.WSChevronRightIcon.StandardView(c, tones.Tertiary)
 						})
-						ui.Text(c, ph.Title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						if md, ok := ctrl.renderAgentLine(c, blockID, ph.Title, tones.Secondary); ok {
+							md.Grow(1).Shrink(1).MinWidth(0)
+						} else {
+							ui.Text(c, ph.Title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).
+								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						}
 						ui.Text(c, tx.AgentWorkflowProgressCount(phDone, len(members))).FontSize(10.5).
 							TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
 					})

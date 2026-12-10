@@ -5,6 +5,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/labelmotion"
+	companionui "kong/internal/ui/chat/companion"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -15,8 +16,9 @@ import (
 )
 
 const (
-	agentLiveThoughtMaxHeight     float32 = 180
-	agentThoughtExpandedMaxHeight float32 = 320
+	agentLiveThoughtMaxHeight        float32 = 180
+	agentLiveThoughtCompactMaxHeight float32 = 58
+	agentThoughtExpandedMaxHeight    float32 = 320
 )
 
 type agentLiveThoughtSpan struct {
@@ -25,6 +27,7 @@ type agentLiveThoughtSpan struct {
 	items      []*AgentRenderItem
 	durationMs int64
 	running    bool
+	atTail     bool
 }
 
 func agentThoughtHasRenderableContent(it *AgentRenderItem) bool {
@@ -119,6 +122,7 @@ func latestLiveThoughtSpan(items []*AgentRenderItem) agentLiveThoughtSpan {
 		items:      span,
 		durationMs: durationMs,
 		running:    anyRunning && !hasLaterItem,
+		atTail:     !hasLaterItem,
 	}
 }
 
@@ -255,14 +259,20 @@ func (a *Controller) agentBlockSessionID(blockID string) string {
 
 func agentTimelineLoaderSize(traceFont float32) float32 {
 	if traceFont <= 14.5 {
-		return 15.5
+		return 16
 	}
-	return max(float32(15.5), float32(math.Round(float64(traceFont*1.12)*2)/2))
+	return max(float32(16), float32(math.Round(float64(traceFont*1.15))))
 }
 
 func RenderAgentTimelineLoader(c *ui.Context, sessionID string, traceFont float32, dark bool, p kit.Palette, disableMotion bool) ui.Element {
 	return kit.RenderSessionLoadingSprite(c, sessionID, agentTimelineLoaderSize(traceFont), dark, p, disableMotion).
 		Margin(0, 3, 0, 0)
+}
+
+func renderAgentTimelineGutterLoader(c *ui.Context, sessionID string, traceFont float32, dark bool, p kit.Palette, disableMotion bool) {
+	ui.Box(c).Width(20).Height(18).Center().Shrink(0).Children(func() {
+		kit.RenderSessionLoadingSprite(c, sessionID, agentTimelineLoaderSize(traceFont), dark, p, disableMotion)
+	})
 }
 
 func syncSettledTurnTraceState(
@@ -309,8 +319,8 @@ func syncSettledTurnTraceState(
 	if !disableMotion {
 		if doneAt, ok := sv.Disclosures.TraceCompletedAt[traceKey]; ok {
 			elapsed := c.Now().Sub(doneAt)
-			if elapsed >= 0 && elapsed < 240*time.Millisecond {
-				glintProg = 1 - float32(elapsed)/float32(240*time.Millisecond)
+			if elapsed >= 0 && elapsed < 380*time.Millisecond {
+				glintProg = 1 - float32(elapsed)/float32(380*time.Millisecond)
 				c.AnimationFrame()
 			} else {
 				delete(sv.Disclosures.TraceCompletedAt, traceKey)
@@ -322,10 +332,9 @@ func syncSettledTurnTraceState(
 	return workedExpanded, glintProg
 }
 
-// agentAnyEphemeralGroupExpanded reports whether the user expanded any live
-// work phase. Minimal streaming renders one expandable row per chronological
-// work phase, so inheriting expansion must check every phase key, not only the
-// first one.
+// agentAnyEphemeralGroupExpanded reports whether the user expanded the live
+// focused history drawer or an earlier work phase, so settling preserves that
+// inspection state on Worked for.
 func agentAnyEphemeralGroupExpanded(sv *SessionView, traceKey string) bool {
 	if sv == nil {
 		return false
@@ -358,12 +367,30 @@ func (a *Controller) renderRunningTurnTrace(
 			sv.Disclosures.TraceWasRunning = make(map[string]bool)
 		}
 		sv.Disclosures.TraceWasRunning[traceKey] = true
-		liveCol := kit.AgentTraceLabelColor(t.Dark, p, false)
-		ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-			MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-			RenderAgentTimelineLoader(c, kit.FirstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
-			labelmotion.RenderMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol,
-				kit.AgentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)).Shrink(1)
+		liveCol := p.Text.Alpha(0.88)
+		if t.Dark {
+			liveCol = p.Text.Alpha(0.90)
+		}
+		if a.prefs.Developer.ExpandDetailedSteps {
+			liveCol = kit.AgentTraceLabelColor(t.Dark, p, false)
+			ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
+				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+				RenderAgentTimelineLoader(c, kit.FirstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
+				labelmotion.RenderMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol,
+					kit.AgentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)).Shrink(1)
+			})
+			return
+		}
+		shimmerStyle := kit.AgentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)
+		shimmerStyle.Weight = 500
+		ui.Row(c.Key("trace-live-wrap-"+traceKey)).FillWidth().MinWidth(0).Children(func() {
+			ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).Grow(1).
+				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(2, 6, 2, 4).Margin(0, -6, 0, -4).Radius(7).Gap(4).AlignItems(ui.Center).Children(func() {
+				renderAgentTimelineGutterLoader(c, kit.FirstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
+				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
+					labelmotion.RenderMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol, shimmerStyle).Shrink(1)
+				})
+			})
 		})
 		return
 	}
@@ -378,10 +405,10 @@ func (a *Controller) renderRunningTurnTrace(
 	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
 	liveThought := latestLiveThoughtSpan(seg.TraceItems)
 	tc.AutoOpenThoughtKey = liveThought.key
-	if a.prefs.Developer.MinimalStream && !forceGroupsOpen {
+	if !a.prefs.Developer.ExpandDetailedSteps && !forceGroupsOpen {
 		col.Jump("worked-open-"+traceKey, 0)
 		col.Children(func() {
-			a.renderAgentMinimalRunningTrace(c, agentMinimalTraceArgs{
+			a.renderAgentFocusedRunningTrace(c, agentMinimalTraceArgs{
 				T: t, P: p, Tones: tc.Tones, Tx: tx, Pv: pv,
 				BlockID: blockID, Sv: sv, ProjectRoot: tc.ProjectRoot,
 				TraceKey: traceKey, Seg: seg, Sum: sum, Groups: groups,
@@ -405,6 +432,86 @@ func (a *Controller) renderRunningTurnTrace(
 	})
 }
 
+func (a *Controller) collectWorkedSubagents(workedGroups []AgentTimelineGroup) (total int, active []*AgentRenderItem) {
+	for _, g := range workedGroups {
+		if g.Kind != agentTimelineSubagents {
+			continue
+		}
+		for _, it := range g.Items {
+			if it == nil {
+				continue
+			}
+			total++
+			isActive := !it.Completed || agentproto.IsSubagentActiveStatus(it.Status)
+			if a.Host != nil && a.Host.Companion() != nil {
+				compIt := ToCompanionRenderItem(it)
+				meta, sess := a.Host.Companion().SubagentMetaForItem(compIt)
+				isActive = agentproto.IsSubagentActiveStatus(companionui.SubagentEffectiveStatus(compIt, meta, sess))
+			}
+			if isActive {
+				active = append(active, it)
+			}
+		}
+	}
+	return total, active
+}
+
+func paintWorkedForGlint(pt *ui.Painter, r ui.Rect, glintProg float32, primary, secondary, tertiary ui.Color) {
+	if r.W <= 0 || r.H <= 0 {
+		return
+	}
+	u := 1 - glintProg
+	sweepA := float32(math.Sin(float64(u) * math.Pi))
+	kit.DrawHD2DGlow(pt, r.X+r.W*(0.08+0.84*u), r.Y+r.H*0.5, max(24, r.H*1.5), tertiary.Mix(primary, 0.40), sweepA*0.18)
+	cx := float32(math.Round(float64(r.X + 4)))
+	cy := float32(math.Round(float64(r.Y + r.H*0.5)))
+	sparkA := glintProg * 0.90
+	coreCol := tertiary.Mix(ui.RGB(255, 255, 255), 0.45).Alpha(sparkA)
+	armCol := primary.Alpha(sparkA * 0.85)
+	tipCol := secondary.Alpha(sparkA * 0.50)
+	pt.Fill(ui.Rect{X: cx - 0.75, Y: cy - 0.75, W: 1.5, H: 1.5}, coreCol, 0)
+	pt.Fill(ui.Rect{X: cx - 2.25, Y: cy - 0.75, W: 1.5, H: 1.5}, armCol, 0)
+	pt.Fill(ui.Rect{X: cx + 0.75, Y: cy - 0.75, W: 1.5, H: 1.5}, armCol, 0)
+	pt.Fill(ui.Rect{X: cx - 0.75, Y: cy - 2.25, W: 1.5, H: 1.5}, armCol, 0)
+	pt.Fill(ui.Rect{X: cx - 0.75, Y: cy + 0.75, W: 1.5, H: 1.5}, armCol, 0)
+	pt.Fill(ui.Rect{X: cx - 3.75, Y: cy - 0.75, W: 1.5, H: 1.5}, tipCol, 0)
+	pt.Fill(ui.Rect{X: cx + 2.25, Y: cy - 0.75, W: 1.5, H: 1.5}, tipCol, 0)
+	pt.Fill(ui.Rect{X: cx - 0.75, Y: cy - 3.75, W: 1.5, H: 1.5}, tipCol, 0)
+	pt.Fill(ui.Rect{X: cx - 0.75, Y: cy + 2.25, W: 1.5, H: 1.5}, tipCol, 0)
+}
+
+func (a *Controller) renderWorkedForCollapsedExtras(
+	c *ui.Context, tc AgentTimelineTraceCtx, seg AgentTurnSegment, activeSubagents []*AgentRenderItem,
+) {
+	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey :=
+		tc.T, tc.P, tc.Tones, tc.Tx, tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot, tc.TraceKey
+	if len(activeSubagents) == 1 || len(activeSubagents) == 2 {
+		for _, sub := range activeSubagents {
+			a.Host.Companion().RenderSubagentRow(c, companionui.SubagentRowArgs{
+				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
+				BlockID: blockID, Item: ToCompanionRenderItem(sub),
+				TwoColumn: true, GutterMode: 1, HoverStop: true, ShowRoleTag: true,
+			})
+		}
+	} else if len(activeSubagents) >= 3 {
+		a.Host.Companion().RenderSubagentGroup(c, companionui.SubagentGroupArgs{
+			Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
+			BlockID: blockID, SessionView: sv, TraceKey: traceKey,
+			GroupKey: "active-settled", Items: ToCompanionRenderItems(activeSubagents),
+			TwoColumn: true, GutterMode: 1, HoverStop: true, ShowRoleTag: true, RunningSummaryOnly: true,
+		})
+	}
+	bg := agentBackgroundRunningItems(seg.TraceItems)
+	deliv := agentCollapsedDeliverableItems(sv, seg)
+	if len(bg) > 0 || len(deliv) > 0 {
+		mdOpts := a.AgentTraceMarkdownOptions(c, AgentMarkdownOptsArgs{T: t, P: p, Tones: tones, Pv: pv, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx})
+		a.renderAgentBackgroundRunningSection(c, tc, mdOpts, bg, traceKey+":bg", true)
+		for _, it := range deliv {
+			a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, showStepTimer: true})
+		}
+	}
+}
+
 func (a *Controller) renderWorkedForDisclosure(
 	c *ui.Context,
 	tc AgentTimelineTraceCtx,
@@ -412,14 +519,15 @@ func (a *Controller) renderWorkedForDisclosure(
 	sum AgentTurnTraceSummary,
 	groups []AgentTimelineGroup,
 	workedExpanded bool,
+	glintProg float32,
 ) {
-	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey := tc.T, tc.P, tc.Tones, tc.Tx, tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot, tc.TraceKey
+	t, p, tx, pv, sv, projectRoot, traceKey := tc.T, tc.P, tc.Tx, tc.Pv, tc.Sv, tc.ProjectRoot, tc.TraceKey
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	traceFont := a.Host.ScaledDocFont(13.5)
 	forceGroupsOpen := sv.Disclosures.ExpandedThoughts[traceKey]
 	workedGroups := groups
 	var standaloneRichGroups []AgentTimelineGroup
-	if a.prefs.Developer.MinimalStream {
+	if !a.prefs.Developer.ExpandDetailedSteps {
 		var nonRich []AgentTimelineGroup
 		for _, g := range workedGroups {
 			if g.Kind == AgentTimelineText && len(g.Items) > 0 && AgentIsRichCommentary(g.Items[0].Text) {
@@ -435,6 +543,7 @@ func (a *Controller) renderWorkedForDisclosure(
 		}
 	}
 
+	totalSubagents, activeSettledSubagents := a.collectWorkedSubagents(workedGroups)
 	duration := sum.TraceDurMs
 	if duration <= 0 {
 		for _, g := range groups {
@@ -447,7 +556,12 @@ func (a *Controller) renderWorkedForDisclosure(
 	answerStreaming := seg.AnswerItem != nil && (!seg.AnswerItem.Completed || seg.AnswerItem.Status == "running")
 	label := AgentToolGroupSummary(tx, projectRoot, seg.TraceItems)
 	if !answerStreaming && duration > 0 {
-		label = tx.AgentWorkedFor(FormatAgentWorkDuration(duration))
+		durText := FormatAgentWorkDuration(duration)
+		if totalSubagents > 0 {
+			label = tx.AgentWorkedForSubagents(durText, totalSubagents)
+		} else {
+			label = tx.AgentWorkedFor(durText)
+		}
 	}
 	compactionSuffix := ""
 	if sum.CompactionCount > 0 {
@@ -458,21 +572,12 @@ func (a *Controller) renderWorkedForDisclosure(
 	if pv != nil && ((workedExpanded && bodyProg < 0.999) || (!workedExpanded && bodyProg > 0.005)) {
 		pv.ScrollAnchor.DisclosureAnimating = true
 	}
-	var bodyGroups, collapsedSubagents []AgentTimelineGroup
-	if workedExpanded || bodyProg > 0.005 {
-		bodyGroups = workedGroups
-	} else {
-		for _, g := range workedGroups {
-			if g.Kind == agentTimelineSubagents {
-				collapsedSubagents = append(collapsedSubagents, g)
-			} else {
-				bodyGroups = append(bodyGroups, g)
-			}
-		}
-	}
 	col.Children(func() {
 		ui.Column(c.Key("worked-disclosure-" + traceKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
-			accessLabel := kit.FirstNonEmptyString(agentTraceSummaryLabel(tx, seg.TraceItems), label)
+			accessLabel := label
+			if summary := strings.TrimSpace(strings.TrimPrefix(agentTraceSummaryLabel(tx, seg.TraceItems), "·")); summary != "" && summary != label {
+				accessLabel += " · " + summary
+			}
 			if compactionSuffix != "" {
 				accessLabel += " " + compactionSuffix
 			}
@@ -486,16 +591,27 @@ func (a *Controller) renderWorkedForDisclosure(
 				} else if row.Hovered() {
 					row.Background(p.Hover)
 				}
+				kit.ApplyHoverColorTransition(c, row)
+				kit.ApplyTouchPressScale(c, row, 0.985, disableMotion)
 				row.Children(func() {
 					activeRow := row.Hovered() || row.Pressed()
 					labelCol := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
 					chevCol := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
-					labelmotion.RenderMorphLabel(c, "worked-label-"+traceKey, label, traceFont, labelCol,
-						labelmotion.Style{DisableMotion: disableMotion}).Shrink(1)
-					if compactionSuffix != "" {
-						ui.Text(c, compactionSuffix).FontSize(traceFont).TextColor(chevCol).FontFeatures("tnum").SingleLine().Shrink(0)
+					if glintProg > 0.01 && !disableMotion {
+						primary, secondary, tertiary := kit.PixelAccents(t.Dark, p)
+						labelCol = labelCol.Mix(primary, glintProg*0.30)
+						row.Draw(func(pt *ui.Painter, r ui.Rect) {
+							paintWorkedForGlint(pt, r, glintProg, primary, secondary, tertiary)
+						})
 					}
-					kit.RenderAgentTraceChevron(c, bodyProg*90, chevCol)
+					ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+						labelmotion.RenderMorphLabel(c, "worked-label-"+traceKey, label, traceFont, labelCol,
+							labelmotion.Style{DisableMotion: disableMotion}).Shrink(1)
+						if compactionSuffix != "" {
+							ui.Text(c, compactionSuffix).FontSize(traceFont).TextColor(chevCol).FontFeatures("tnum").SingleLine().Shrink(0)
+						}
+					})
+					kit.RenderAgentTraceCompactChevron(c, bodyProg*90, chevCol)
 				})
 				row.OnClick(func() {
 					next := !workedExpanded
@@ -519,11 +635,26 @@ func (a *Controller) renderWorkedForDisclosure(
 				var inner ui.Element
 				clip.Children(func() {
 					inner = ui.Column(c.Key("worked-body-"+traceKey)).FillWidth().MinWidth(0).Shrink(0).
-						Padding(3, 0, 4, 16).Gap(2)
+						Padding(3, 0, 4, 24).Gap(2)
+					inner.Draw(func(pt *ui.Painter, r ui.Rect) {
+						if r.H > 6 {
+							pt.FillGradient(ui.Rect{X: r.X + 9.5, Y: r.Y + 3, W: 1.0, H: r.H - 6}, ui.LinearGradient{
+								Angle: 180,
+								Stops: []ui.GradientStop{
+									{Color: tc.Tones.Rail.Alpha(0.15), At: 0},
+									{Color: tc.Tones.Rail.Alpha(0.72), At: 0.08},
+									{Color: tc.Tones.Rail.Alpha(0.72), At: 0.92},
+									{Color: tc.Tones.Rail.Alpha(0.15), At: 1},
+								},
+							}, 0)
+						}
+					})
 					inner.Translate(0, (1-bodyProg)*-4)
 					inner.Opacity(max(0, min(1, bodyProg)))
 					inner.Children(func() {
-						a.renderAgentTimelineGroups(c, tc, bodyGroups, forceGroupsOpen, true, 0)
+						tcBody := tc
+						tcBody.CompactSubagents = true
+						a.renderAgentTimelineGroups(c, tcBody, workedGroups, forceGroupsOpen, true, 0)
 					})
 				})
 				if bodyProg < 0.999 {
@@ -532,18 +663,7 @@ func (a *Controller) renderWorkedForDisclosure(
 			}
 		})
 		if !workedExpanded && bodyProg <= 0.005 {
-			bg := agentBackgroundRunningItems(seg.TraceItems)
-			deliv := agentCollapsedDeliverableItems(sv, seg)
-			if len(bg) > 0 || len(deliv) > 0 {
-				mdOpts := a.AgentTraceMarkdownOptions(c, AgentMarkdownOptsArgs{T: t, P: p, Tones: tones, Pv: pv, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx})
-				a.renderAgentBackgroundRunningSection(c, tc, mdOpts, bg, traceKey+":bg")
-				for _, it := range deliv {
-					a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts, Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: projectRoot, Item: it, showStepTimer: true})
-				}
-			}
-		}
-		for _, sg := range collapsedSubagents {
-			a.RenderAgentTimelineGroup(c, tc, sg, false, false, 0)
+			a.renderWorkedForCollapsedExtras(c, tc, seg, activeSettledSubagents)
 		}
 		for _, rg := range standaloneRichGroups {
 			a.RenderAgentTimelineGroup(c, tc, rg, false, false, 0)
@@ -618,7 +738,7 @@ func (a *Controller) RenderAgentTurnTrace(c *ui.Context, tc AgentTimelineTraceCt
 		}
 		sv.Disclosures.WorkedFor[traceKey] = true
 	}
-	a.renderWorkedForDisclosure(c, tc, seg, sum, groups, workedExpanded || revealOpen)
+	a.renderWorkedForDisclosure(c, tc, seg, sum, groups, workedExpanded || revealOpen, glintProg)
 }
 
 func agentIsMarkdownHeadingLine(line string) bool {

@@ -2,96 +2,16 @@ package workspace
 
 import (
 	"fmt"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongrpc"
-	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
 
 func (w *Controller) renderRightPanelFilesSurface(c *ui.Context, rc *rightPanelRenderCtx, subBlk *kit.UIBlock) {
-	t, p, tones, surf, tx, fadeContent := rc.t, rc.p, rc.tones, rc.surf, rc.tx, rc.flags.fadeContent
-	root := w.host.ExplorerRoot(subBlk.ID)
-	rootLabel := pathfmt.ShortenHome(root)
-	if w.UseTouchUI(c) {
-		if proj, ok := w.host.PaneProject(subBlk); ok && strings.TrimSpace(proj.Name) != "" {
-			rootLabel = proj.Name
-		} else if base := filepath.Base(root); base != "" && base != "." && base != "/" {
-			rootLabel = base
-		}
-	}
-	barH := w.TouchControlSize(c, 32)
-	btnSz := w.TouchControlSize(c, 22)
-	btnRadius := float32(6)
-	if w.UseTouchUI(c) {
-		btnRadius = 8
-	}
-	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
-	ui.Row(c.Key("rp-files-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).Padding(0, 12).Gap(6).AlignItems(ui.Center).Children(func() {
-		kit.ExplorerIcon.StandardView(c, p.Accent).Shrink(0)
-		ui.Text(c, rootLabel).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(pathfmt.ShortenHome(root))
-
-		hidIcon := kit.EyeIcon
-		hidTip := tx.ExplorerShowHidden()
-		if subBlk.ExplorerShowHidden {
-			hidIcon = kit.EyeSlashIcon
-			hidTip = tx.ExplorerHideHidden()
-		}
-		hidBtn := ui.ButtonBase(c.Key("rp-files-hid-"+subBlk.ID)).Size(btnSz, btnSz).Radius(btnRadius).Center().Shrink(0).
-			Label(hidTip).Tooltip(hidTip)
-		if hidBtn.Pressed() {
-			hidBtn.Background(p.Pressed)
-		} else if kit.TouchHover(c, hidBtn) {
-			hidBtn.Background(p.Hover)
-		}
-		kit.ApplyTouchPressScale(c, hidBtn, 0.92, disableMotion)
-		hidBtn.Children(func() { hidIcon.ActionView(c, tones.Secondary) })
-		hidBtn.OnClick(func() {
-			w.TouchHapticSelection(c)
-			subBlk.ExplorerShowHidden = !subBlk.ExplorerShowHidden
-			c.Services().Invalidate()
-		})
-
-		refBtn := ui.ButtonBase(c.Key("rp-files-ref-"+subBlk.ID)).Size(btnSz, btnSz).Radius(btnRadius).Center().Shrink(0).
-			Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
-		if refBtn.Pressed() {
-			refBtn.Background(p.Pressed)
-		} else if kit.TouchHover(c, refBtn) {
-			refBtn.Background(p.Hover)
-		}
-		kit.ApplyTouchPressScale(c, refBtn, 0.92, disableMotion)
-		refBtn.Children(func() { kit.RefreshIcon.ActionView(c, tones.Secondary) })
-		refBtn.OnClick(func() {
-			w.TouchHapticLight(c)
-			w.host.RefreshExplorerPane(subBlk.ID)
-		})
-
-		if root != "" && !w.UseTouchUI(c) && w.host.CanOpenInLocalHostShell(w.host.ExplorerServerID(subBlk.ID)) {
-			revealBtn := ui.ButtonBase(c.Key("rp-files-reveal-"+subBlk.ID)).Size(btnSz, btnSz).Radius(btnRadius).Center().Shrink(0).
-				Label(tx.ExplorerRevealRoot()).Tooltip(tx.ExplorerRevealRoot())
-			if revealBtn.Pressed() {
-				revealBtn.Background(p.Pressed)
-			} else if revealBtn.Hovered() {
-				revealBtn.Background(p.Hover)
-			}
-			revealBtn.Children(func() { kit.FolderIcon.ActionView(c, tones.Secondary) })
-			revealBtn.OnClick(func() {
-				if w.host.RuntimeReady() {
-					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(root)
-				}
-			})
-		}
-	})
-	if surf.HeaderHairline.A > 0 {
-		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
-	}
-	ui.Column(c.Key("rp-files-tree-" + subBlk.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
-		w.host.RenderExplorerBlock(c, t, p, kit.Metrics(w.host.Density() == 1), subBlk.ID, fadeContent)
-	})
+	w.host.RenderExplorerBlock(c, rc.t, rc.p, kit.Metrics(w.host.Density() == 1), subBlk.ID, rc.flags.fadeContent, rc.contentPaneW)
 }
 
 func prStateBadgeColors(p kit.Palette, tx locales.Messages, pr kongrpc.FSGitPullRequestItem) (label string, bg, fg ui.Color) {
@@ -173,9 +93,15 @@ func (w *Controller) renderRightPanelSinglePRSurface(c *ui.Context, rc *rightPan
 					ui.Text(c, "-"+kit.FormatGitStatCount(pr.Deletions)).FontSize(11.5).FontWeight(500).TextColor(p.Danger).FontFeatures("tnum").SingleLine()
 				}
 			})
-			if strings.TrimSpace(pr.Body) != "" {
+			if body := strings.TrimSpace(pr.Body); body != "" {
 				ui.Box(c).FillWidth().Height(0.5).Background(surf.HeaderHairline)
-				ui.Text(c, strings.TrimSpace(pr.Body)).FontSize(12.5).TextColor(p.Text)
+				if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: rc.blk.ID, Source: body,
+				}); ok {
+					md.FillWidth().MinWidth(0)
+				} else {
+					ui.Text(c, body).FontSize(12.5).TextColor(p.Text)
+				}
 			}
 		})
 	})

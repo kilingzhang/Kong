@@ -334,10 +334,23 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 			})
 		}
 		if goalState != nil {
+			objective := strings.TrimSpace(goalState.Objective)
 			goalRow := ui.Row(c.Key("td-auto-goal-"+blk.ID)).FillWidth().Height(30).Padding(0, 10).Gap(8).AlignItems(ui.Center)
+			if objective != "" {
+				goalRow.Tooltip(cleanAgentLabel(objective))
+			}
 			goalRow.Children(func() {
 				kit.TdAutomateIcon.StandardView(c, p.Success).Shrink(0)
-				ui.Text(c, tx.TdAutomationActiveGoal()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
+				ui.Text(c, tx.TdAutomationActiveGoal()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).
+					SingleLine().Shrink(0)
+				if objective != "" {
+					if md, ok := ctrl.renderAgentLine(c, blk.ID, objective, p.Text); ok {
+						md.Grow(1).Shrink(1).MinWidth(0)
+					} else {
+						ui.Text(c, objective).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					}
+				}
 			})
 		}
 		if len(claudeCrons) > 0 {
@@ -379,13 +392,19 @@ func (ctrl *Controller) renderClaudeCronRow(c *ui.Context, tc *cardRenderCtx, jo
 	tooltip := strings.TrimSpace(strings.Join([]string{
 		tx.TdClaudeLoopTitle(),
 		schedule,
-		strings.TrimSpace(job.Prompt),
+		cleanAgentLabel(job.Prompt),
 	}, "\n"))
 	row := ui.Row(c.Key("td-auto-claude-cron-"+blk.ID+"-"+job.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Tooltip(tooltip)
 	row.Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Accent).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+				BlockID: blk.ID, Source: title, Tone: p.Text, MaxLines: 1, Preview: true,
+			}); ok {
+				md.FillWidth().MinWidth(0)
+			} else {
+				ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			}
 			ui.Text(c, strings.Join(subParts, " · ")).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
 	})
@@ -487,7 +506,13 @@ func (ctrl *Controller) renderScheduledTaskRow(
 	ui.Row(c.Key("td-auto-sched-"+blk.ID+"-"+task.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, task.Title).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+				BlockID: blk.ID, Source: task.Title, Tone: p.Text, MaxLines: 1, Preview: true,
+			}); ok {
+				md.FillWidth().MinWidth(0)
+			} else {
+				ui.Text(c, task.Title).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+			}
 			ui.Text(c, subLine).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
 		editBtn := ui.ButtonBase(c.Key("td-auto-sched-edit-"+blk.ID+"-"+task.ID)).
@@ -521,14 +546,14 @@ func (ctrl *Controller) renderScheduledTaskRow(
 					if err != nil {
 						ctrl.host.QueueErrorToast(err)
 					} else {
-						ctrl.host.QueueToast("info", tx.SchedTaskRunNowStartedFmt(task.Title), "")
+						ctrl.host.QueueToast("info", tx.SchedTaskRunNowStartedFmt(cleanAgentLabel(task.Title)), "")
 					}
 				})
 			})
 		}
 		enabledVal := task.Enabled
 		sw := kit.SettingsSwitchKeyed(c.Key("td-auto-sched-sw-"+blk.ID+"-"+task.ID), &enabledVal).
-			Label(tx.SchedTaskEnableLabelFmt(task.Title)).Disabled(busy)
+			Label(tx.SchedTaskEnableLabelFmt(cleanAgentLabel(task.Title))).Disabled(busy)
 		sw.OnChange(func() {
 			next := enabledVal
 			ctrl.host.SetScheduledTaskBusy(taskKey, true)
@@ -619,11 +644,15 @@ func (ctrl *Controller) renderLineageSection(
 			if pTitle == "" {
 				pTitle = tx.TdParentSession()
 			}
-			pBtn := ui.ButtonBase(c.Key("td-lineage-parent-" + blk.ID)).FillWidth().Label(pTitle)
+			pBtn := ui.ButtonBase(c.Key("td-lineage-parent-" + blk.ID)).FillWidth().Label(cleanAgentLabel(pTitle))
 			ctrl.styleRow(c, pBtn, p, surf, false, false)
 			pBtn.Children(func() {
 				kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, pTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if md, ok := ctrl.renderAgentLine(c, blk.ID, pTitle, p.Text); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, pTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				}
 			})
 			targetSessID := parentSess.ID
 			pBtn.OnClick(func() {
@@ -719,12 +748,16 @@ func (ctrl *Controller) renderSubagentListRow(c *ui.Context, tc *cardRenderCtx, 
 	subTitle := agentproto.FormatSubagentDisplayTitle(subPath, subRole, sub.Title, sub.ActiveNativeThreadID())
 	subStatus := kit.FirstNonEmptyString(subSt, agentproto.SubagentStatusCompleted)
 	subBtn := ui.ButtonBase(c.Key("td-lineage-sub-" + blk.ID + "-" + sub.ID)).
-		FillWidth().Label(subTitle).
+		FillWidth().Label(cleanAgentLabel(subTitle)).
 		Tooltip(tx.AgentSubagentOpenHint() + " · " + ctrl.host.SubagentStatusLabel(tx, subStatus))
 	ctrl.styleRow(c, subBtn, p, surf, false, false)
 	subBtn.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(ctrl.host.SubagentStatusTone(p, tones, subStatus)).Shrink(0)
-		ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if md, ok := ctrl.renderAgentLine(c, blk.ID, subTitle, p.Text); ok {
+			md.Grow(1).Shrink(1).MinWidth(0)
+		} else {
+			ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		}
 		kit.WSChevronRightIcon.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	subBtn.OnClick(func() {
@@ -775,11 +808,15 @@ func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx,
 					if scTitle == "" {
 						scTitle = tx.AgentSideChatFleeting()
 					}
-					scBtn := ui.ButtonBase(c.Key("td-sc-row-" + blk.ID + "-" + scSess.ID)).FillWidth().Label(scTitle)
+					scBtn := ui.ButtonBase(c.Key("td-sc-row-" + blk.ID + "-" + scSess.ID)).FillWidth().Label(cleanAgentLabel(scTitle))
 					ctrl.styleRow(c, scBtn, p, surf, false, false)
 					scBtn.Children(func() {
 						kit.RpSideChatIcon.StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, scTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						if md, ok := ctrl.renderAgentLine(c, blk.ID, scTitle, p.Text); ok {
+							md.Grow(1).Shrink(1).MinWidth(0)
+						} else {
+							ui.Text(c, scTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						}
 					})
 					scBtn.OnClick(func() {
 						st.DismissTransient()
@@ -839,21 +876,43 @@ func (ctrl *Controller) renderUsageAndContextSections(c *ui.Context, tc *cardRen
 					if acct.Driver != "" {
 						wLabel = string(acct.Driver) + " · " + wLabel
 					}
-					ui.Column(c).FillWidth().Padding(3, 8).Gap(4).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-							ui.Text(c, wLabel).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							ui.Text(c, fmt.Sprintf("%.0f%%", math.Round(pct))).FontSize(11.5).FontWeight(600).
+					// A spend cap is read as money. An account without one has no
+					// percentage or bar to show.
+					valueText := fmt.Sprintf("%.0f%%", math.Round(pct))
+					asMoney := w.Spend != nil && strings.TrimSpace(w.Spend.Used) != ""
+					if asMoney {
+						valueText = kit.SpendSummaryText(tx, w.Spend)
+					}
+					showBar := w.Spend == nil || (!w.Spend.Unlimited && strings.TrimSpace(w.Spend.Used) == "")
+					// An amount is wider than a percentage, so it takes its own
+					// line under the window's name instead of squeezing it.
+					rowGap := float32(4)
+					if asMoney {
+						rowGap = 2
+					}
+					ui.Column(c).FillWidth().Padding(3, 8).Gap(rowGap).Children(func() {
+						if asMoney {
+							ui.Text(c, wLabel).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+							ui.Text(c, valueText).FontSize(13).FontWeight(600).
 								TextColor(p.Text).FontFeatures("tnum").SingleLine()
-						})
-						ui.Box(c).FillWidth().Height(4).Radius(2).Background(surf.SegmentTrackBg).Clip().Children(func() {
-							barColor := p.Accent
-							if pct >= 90 {
-								barColor = p.Danger
-							} else if pct >= 75 {
-								barColor = p.Warning
-							}
-							ui.Box(c).WidthPercent(float32(pct)).FillHeight().Radius(2).Background(barColor)
-						})
+						} else {
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+								ui.Text(c, wLabel).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								ui.Text(c, valueText).FontSize(11.5).FontWeight(600).
+									TextColor(p.Text).FontFeatures("tnum").SingleLine()
+							})
+						}
+						if showBar {
+							ui.Box(c).FillWidth().Height(4).Radius(2).Background(surf.SegmentTrackBg).Clip().Children(func() {
+								barColor := p.Accent
+								if reached, known := w.Spend.SpendCapReached(); (known && reached) || pct >= 90 {
+									barColor = p.Danger
+								} else if pct >= 75 {
+									barColor = p.Warning
+								}
+								ui.Box(c).WidthPercent(float32(pct)).FillHeight().Radius(2).Background(barColor)
+							})
+						}
 					})
 					if shownAny {
 						break

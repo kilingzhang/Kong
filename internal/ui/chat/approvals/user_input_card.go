@@ -204,20 +204,23 @@ func (ctrl *Controller) renderUserInputCardHeader(c *ui.Context, qc *userInputQu
 			badgeText := tx.AgentSubagentAttributionBadge(subTitle)
 			if req.SubagentSessionID != "" {
 				btn := ui.ButtonBase(c.Key("inline-q-subagent-"+req.ID)).Height(20).Padding(0, 7).
-					Radius(99).Center().Label(badgeText).Tooltip(tx.AgentSubagentOpenHint()).
+					Radius(99).Center().Label(cleanAgentLabel(badgeText)).Tooltip(tx.AgentSubagentOpenHint()).
 					Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28))
 				if btn.Hovered() {
 					btn.Background(p.Accent.Alpha(0.20))
 				}
 				btn.Children(func() {
-					ui.Text(c, badgeText).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+					ctrl.renderAgentPillContent(c, qc.blockID, badgeText, p.Accent, false)
 				})
 				btn.OnClick(func() {
 					ctrl.host.OpenSubagentPane(req.SubagentSessionID, qc.blockID)
 					c.Services().Invalidate()
 				})
 			} else {
-				kit.AgentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
+				ctrl.renderAgentPillBadge(c, agentPillBadgeOpts{
+					BlockID: qc.blockID, Key: "inline-q-subagent-" + req.ID, Source: badgeText,
+					Bg: p.Accent.Alpha(0.12), Border: p.Accent.Alpha(0.28), Fg: p.Accent,
+				})
 			}
 		}
 		if len(q.Options) > 1 {
@@ -316,7 +319,13 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 		}
 		qRow.Children(func() {
 			if question != "" {
-				ui.Text(c, question).FontSize(14).TextColor(p.Text).Shrink(1).MinWidth(0)
+				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: qc.blockID, Source: question, Style: AgentMarkdownChatStyle,
+				}); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, question).FontSize(14).TextColor(p.Text).Shrink(1).MinWidth(0)
+				}
 			}
 			if q.Optional {
 				kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
@@ -338,7 +347,7 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 		}
 		row := ui.ButtonBase(c.Key("inline-q-opt-"+req.ID+"-"+q.ID+"-"+strconv.Itoa(idx))).
 			FillWidth().MinHeight(rowH).Padding(6, 10, 6, 8).Radius(10).Gap(8).
-			AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(choice.Label).Disabled(submitting)
+			AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(cleanAgentLabel(choice.Label)).Disabled(submitting)
 		if row.Pressed() {
 			row.Background(p.Pressed)
 		} else if sel {
@@ -374,11 +383,25 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 			}
 			ui.Column(c.Key("inline-q-opt-text-" + req.ID + "-" + q.ID + "-" + strconv.Itoa(idx))).
 				Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, choice.Label).FontSize(14).TextColor(labelColor).
-					FillWidth().MinWidth(0).MaxLines(3).Ellipsis("…")
+				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: qc.blockID, Source: choice.Label, Style: AgentMarkdownChatStyle,
+					Tone: labelColor, ToneOverride: true, MaxLines: 3,
+				}); ok {
+					md.FillWidth().MinWidth(0)
+				} else {
+					ui.Text(c, choice.Label).FontSize(14).TextColor(labelColor).
+						FillWidth().MinWidth(0).MaxLines(3).Ellipsis("…")
+				}
 				if desc := strings.TrimSpace(choice.Description); desc != "" {
-					ui.Text(c, desc).FontSize(12).TextColor(tones.Tertiary).
-						FillWidth().MinWidth(0).MaxLines(2).Ellipsis("…")
+					if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: qc.blockID, Source: desc, Style: AgentMarkdownCardStyle,
+						Tone: tones.Tertiary, ToneOverride: true, MaxLines: 2,
+					}); ok {
+						md.FillWidth().MinWidth(0)
+					} else {
+						ui.Text(c, desc).FontSize(12).TextColor(tones.Tertiary).
+							FillWidth().MinWidth(0).MaxLines(2).Ellipsis("…")
+					}
 				}
 				if prev := strings.TrimSpace(choice.Preview); prev != "" {
 					ui.Box(c).FillWidth().Padding(4, 7).Margin(2, 0, 0, 0).Radius(6).
@@ -713,6 +736,7 @@ type answeredCardStyle struct {
 	p           kit.Palette
 	tones       kit.AgentTones
 	tx          locales.Messages
+	blockID     string
 	dark        bool
 	monoFont    string
 	qFontSize   float32
@@ -728,12 +752,13 @@ type answeredCardStyle struct {
 	mutedChipBg ui.Color
 }
 
-func (ctrl *Controller) buildAnsweredCardStyle(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages) answeredCardStyle {
+func (ctrl *Controller) buildAnsweredCardStyle(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string) answeredCardStyle {
 	dark := c.Theme().Dark
 	st := answeredCardStyle{
 		p:           p,
 		tones:       tones,
 		tx:          tx,
+		blockID:     blockID,
 		dark:        dark,
 		monoFont:    ctrl.host.MonoFontFamily(),
 		qFontSize:   ctrl.host.ScaledDocFont(13),
@@ -817,8 +842,15 @@ func (ctrl *Controller) renderAnsweredInputAnswers(c *ui.Context, st answeredCar
 					ui.Box(c).Height(18).Center().Shrink(0).Children(func() {
 						kit.AgentCheckIcon.StandardView(c, st.p.Accent)
 					})
-					ui.Text(c, ans).FontSize(st.ansFontSize).FontWeight(500).LineHeight(1.4).
-						TextColor(st.p.Text).Shrink(1).MinWidth(0).MaxLines(4).Ellipsis("…")
+					if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: st.blockID, Source: ans, Style: AgentMarkdownCardStyle,
+						Tone: st.p.Text, ToneOverride: true, MaxLines: 4,
+					}); ok {
+						md.Grow(1).Shrink(1).MinWidth(0)
+					} else {
+						ui.Text(c, ans).FontSize(st.ansFontSize).FontWeight(500).LineHeight(1.4).
+							TextColor(st.p.Text).Shrink(1).MinWidth(0).MaxLines(4).Ellipsis("…")
+					}
 				})
 			}
 		})
@@ -845,12 +877,26 @@ func (ctrl *Controller) renderAnsweredInputEntry(c *ui.Context, st answeredCardS
 		question := strings.TrimSpace(q.Question)
 		renderQText := func() {
 			if header != "" && header != question {
-				ui.Text(c, header).FontSize(11).FontWeight(600).TextColor(st.tones.Tertiary).
-					FillWidth().MinWidth(0).SingleLine().Ellipsis("…")
+				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: st.blockID, Source: header, Style: AgentMarkdownPreviewStyle,
+					Tone: st.tones.Tertiary, ToneOverride: true, MaxLines: 1,
+				}); ok {
+					md.FillWidth().MinWidth(0)
+				} else {
+					ui.Text(c, header).FontSize(11).FontWeight(600).TextColor(st.tones.Tertiary).
+						FillWidth().MinWidth(0).SingleLine().Ellipsis("…")
+				}
 			}
 			if question != "" {
-				ui.Text(c, question).FontSize(st.qFontSize).LineHeight(1.48).TextColor(st.tones.Secondary).
-					FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
+				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: st.blockID, Source: question, Style: AgentMarkdownCardStyle,
+					Tone: st.tones.Secondary, ToneOverride: true, MaxLines: 4,
+				}); ok {
+					md.FillWidth().MinWidth(0)
+				} else {
+					ui.Text(c, question).FontSize(st.qFontSize).LineHeight(1.48).TextColor(st.tones.Secondary).
+						FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
+				}
 			}
 		}
 		if multiQ {
@@ -875,8 +921,8 @@ func (ctrl *Controller) renderAnsweredInputEntry(c *ui.Context, st answeredCardS
 }
 
 // RenderAnsweredInputCard renders a single resolved user-input Q&A card inline in the timeline.
-func (ctrl *Controller) RenderAnsweredInputCard(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, id string, rec AnsweredUserInput) {
-	st := ctrl.buildAnsweredCardStyle(c, p, tones, tx)
+func (ctrl *Controller) RenderAnsweredInputCard(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID, id string, rec AnsweredUserInput) {
+	st := ctrl.buildAnsweredCardStyle(c, p, tones, tx, blockID)
 	hasAnswer := answeredRecordHasAnswer(rec)
 	multiQ := len(rec.Questions) > 1
 	ui.Column(c.Key("answered-input-"+id)).FillWidth().MinWidth(0).Padding(4, 0, 4, 0).Children(func() {
@@ -912,7 +958,18 @@ func (ctrl *Controller) RenderAnsweredInputCard(c *ui.Context, p kit.Palette, to
 // unscoped records with an empty TurnID when turnID is "") that were not already
 // rendered inline inside a turn segment. Records scoped to another unloaded or
 // truncated turn are skipped so they never stick to the bottom of the timeline.
-func (ctrl *Controller) RenderAnsweredUserInputs(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, answered map[string]AnsweredUserInput, turnID string, seen map[string]bool) {
+type AnsweredUserInputsRenderOpts struct {
+	Palette  kit.Palette
+	Tones    kit.AgentTones
+	Tx       locales.Messages
+	BlockID  string
+	Answered map[string]AnsweredUserInput
+	TurnID   string
+	Seen     map[string]bool
+}
+
+func (ctrl *Controller) RenderAnsweredUserInputs(c *ui.Context, opts AnsweredUserInputsRenderOpts) {
+	p, tones, tx, blockID, answered, turnID, seen := opts.Palette, opts.Tones, opts.Tx, opts.BlockID, opts.Answered, opts.TurnID, opts.Seen
 	if len(answered) == 0 {
 		return
 	}
@@ -938,6 +995,6 @@ func (ctrl *Controller) RenderAnsweredUserInputs(c *ui.Context, p kit.Palette, t
 	})
 	for _, item := range records {
 		seen[item.id] = true
-		ctrl.RenderAnsweredInputCard(c, p, tones, tx, item.id, item.rec)
+		ctrl.RenderAnsweredInputCard(c, p, tones, tx, blockID, item.id, item.rec)
 	}
 }

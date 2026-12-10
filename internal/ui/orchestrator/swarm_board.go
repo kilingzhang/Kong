@@ -266,9 +266,11 @@ func (ctrl *Controller) RenderSwarmBoardBlock(c *ui.Context, args SwarmBoardBloc
 
 		mode := "adaptive"
 		goalTitle := tx.SwarmBoardTitle()
+		hasPlanGoal := false
 		if vb.Plan != nil {
 			if strings.TrimSpace(vb.Plan.Goal) != "" {
 				goalTitle = strings.TrimSpace(vb.Plan.Goal)
+				hasPlanGoal = true
 			}
 			if strings.EqualFold(vb.Plan.Mode, "strict") {
 				mode = "strict"
@@ -276,8 +278,15 @@ func (ctrl *Controller) RenderSwarmBoardBlock(c *ui.Context, args SwarmBoardBloc
 		}
 		ui.Column(c.Key("swarm-hdr-"+args.BlockID)).FillWidth().Padding(10, 12, 8, 12).Gap(8).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, goalTitle).FontSize(13).FontWeight(600).TextColor(p.Text).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if hasPlanGoal {
+					ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: args.BlockID, Source: goalTitle, Tone: p.Text,
+						MaxLines: 1, Preview: true,
+					}).Grow(1).MinWidth(0)
+				} else {
+					ui.Text(c, goalTitle).FontSize(13).FontWeight(600).TextColor(p.Text).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				}
 				endBtn := ui.ButtonBase(c.Key("swarm-end-btn-"+args.BlockID)).
 					Height(24).Padding(0, 8).Radius(6).Center().Shrink(0).
 					Background(p.Danger.Alpha(0.12)).Border(1, p.Danger.Alpha(0.32)).
@@ -338,7 +347,9 @@ func (ctrl *Controller) RenderSwarmBoardBlock(c *ui.Context, args SwarmBoardBloc
 				ui.Box(c).Padding(2, 8).Radius(10).Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.32)).Shrink(0).Children(func() {
 					ui.Text(c, tx.SwarmBoardNeedsYou()).FontSize(10.5).FontWeight(600).TextColor(p.WarningOnContainer).SingleLine()
 				})
-				ui.Text(c, reason).FontSize(11.5).TextColor(style.Text).Grow(1).MinWidth(0)
+					ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: args.BlockID, Source: reason, Tone: style.Text, ToneOverride: true, MaxLines: 3,
+					}).Grow(1).MinWidth(0)
 			})
 		}
 		if len(vb.WaitingOnCoordinator) > 0 {

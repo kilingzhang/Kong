@@ -74,7 +74,7 @@ func (a *Controller) renderComposerToolbarRow(c *ui.Context, fc *composerRenderC
 				pv.CompFocus.ComposerExpanded = !pv.CompFocus.ComposerExpanded
 				if pv.CompFocus.ComposerExpanded {
 					if qst := a.getAgentQueueDeckState(blk.ID, false); qst != nil {
-						qst.mobileExpanded = false
+						qst.collapse.collapsed = true
 					}
 				}
 			})
@@ -229,7 +229,7 @@ func (a *Controller) renderComposerInputRow(
 			tokenChipDraft := pv.Draft
 			if !voiceLocked {
 				tokenChipArgs = agentComposerTokenChipArgs{
-					T: t, P: p, Blk: blk, Pv: pv, Proj: fc.Proj, HasProj: fc.HasProj,
+					T: t, P: p, Tones: tones, Blk: blk, Pv: pv, Proj: fc.Proj, HasProj: fc.HasProj,
 				}
 				a.snapAgentComposerTokenChipSelection(in, tokenChipArgs)
 				trig, trigItems = a.syncAgentComposerTrigger(in, AgentComposerTriggerArgs{
@@ -293,7 +293,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 	inlineLegacyAgentComposerSkills(pv)
 	effModel, shownEffort, effSandbox := args.EffModel, args.ShownEffort, args.effSandbox
 	running, isDraft := args.Running, args.IsDraft
-	onSubmit, onInterrupt := args.OnSubmit, args.onInterrupt
+	onSubmit := args.OnSubmit
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	touchTargets := kit.UsesTouchControls(c)
 	shortKB := a.Host.Viewport().DockedComposer && a.Host.Viewport().IsShort() && a.Host.Viewport().KeyboardOpen
@@ -388,7 +388,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 			touchTargets: touchTargets, shortKB: shortKB, compactKB: compactKB,
 		},
 		barHeight: barHeight, iconTarget: iconTarget, availAboveKB: availAboveKB,
-		fireSend: fireSend, fireWithMode: fireWithMode, fireAlternate: fireAlternate, onInterrupt: onInterrupt,
+		fireSend: fireSend, fireWithMode: fireWithMode, fireAlternate: fireAlternate,
 	}
 	group.Children(func() {
 		var fileDragOver bool

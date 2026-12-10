@@ -200,7 +200,10 @@ type Host interface {
 
 	RenderTimelineLoader(c *ui.Context, sessionID string, fontSize float32, dark bool, p kit.Palette, disableMotion bool)
 	RenderStopTaskButton(c *ui.Context, opts StopTaskButtonOpts)
+	IsStopTaskConfirming(c *ui.Context, confirmKey string) bool
+	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
 	RenderTraceChevron(c *ui.Context, rotDeg float32, col ui.Color)
+	RenderTraceExternalArrow(c *ui.Context, col ui.Color)
 	TraceLabelColor(dark bool, p kit.Palette, active bool) ui.Color
 	TraceMetaColor(dark bool, p kit.Palette, active bool) ui.Color
 	TraceStatusGutter(c *ui.Context) ui.Element

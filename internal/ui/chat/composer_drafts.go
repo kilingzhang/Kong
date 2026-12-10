@@ -201,7 +201,7 @@ func applyPersistedDraftFieldsToPane(d agentchat.PersistedDraft, pv *PaneView) {
 	pv.Attachments = agentchat.CloneStrings(d.Attachments)
 	pv.Media = agentchat.CloneMedia(d.Media)
 	if len(pv.Attachments) > 0 || len(pv.Media) > 0 {
-		pv.Media, pv.Attachments = AgentNormalizeMediaAndAttachments(pv.Media, pv.Attachments)
+		pv.Media, pv.Attachments = AgentFilterMediaNotInPrompt(pv.Draft, pv.Media, pv.Attachments)
 	}
 	pv.SelectedSkills = agentchat.CloneSkills(d.SelectedSkills)
 	pv.Mentions = agentchat.CloneMentions(d.Mentions)
@@ -642,7 +642,7 @@ func (a *Controller) RestoreComposerDraftMissingFieldsForPane(blk *kit.UIBlock, 
 		pv.Media = agentchat.CloneMedia(d.Media)
 	}
 	if len(pv.Attachments) > 0 || len(pv.Media) > 0 {
-		pv.Media, pv.Attachments = AgentNormalizeMediaAndAttachments(pv.Media, pv.Attachments)
+		pv.Media, pv.Attachments = AgentFilterMediaNotInPrompt(pv.Draft, pv.Media, pv.Attachments)
 	}
 	if len(pv.SelectedSkills) == 0 && len(d.SelectedSkills) > 0 {
 		pv.SelectedSkills = agentchat.CloneSkills(d.SelectedSkills)

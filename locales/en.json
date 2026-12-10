@@ -33,6 +33,39 @@
   "devicePlacementMinMemory": "Minimum memory",
   "devicePlacementMinAvailableMemory": "Minimum available memory",
   "devicePlacementAny": "No minimum",
+  "devicePlacementAttachRemote": "Keep project files on this computer and let another device work remotely",
+  "devicePlacementFSKitDisabled": "Turn on Kong Remote Workspace in System Settings -> Login Items & Extensions -> File System Extensions on that Mac.",
+  "devicePlacementOpenFSKitSettings": "Open File System Extensions",
+  "devicePlacementMountReady": "Virtual workspace mount ready",
+  "devicePlacementMountUnavailableFmt": "Remote mount unavailable ({reason})",
+  "@devicePlacementMountUnavailableFmt": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "devicePlacementStatusFSKitDisabled": "FSKit disabled",
+  "devicePlacementStatusFSKitMissing": "FSKit missing",
+  "devicePlacementStatusWinFspMissing": "WinFsp missing",
+  "devicePlacementStatusFuseUnavailable": "FUSE3 unavailable",
+  "devicePlacementStatusRequiresMacOS26": "Requires macOS 26+",
+  "extraRootsHeading": "External folders for remote agents",
+  "extraRootsDesc": "Let remote agents read specific folders outside this repo (such as Unreal Engine SDKs) without copying project files.",
+  "extraRootsAllowAll": "Allow reading any folder on this host (*)",
+  "extraRootsAddBtn": "Add folder",
+  "extraRootsAliasPlaceholder": "Alias (e.g. ue-sdk)",
+  "extraRootsPathPlaceholder": "/path/to/external/dir",
+  "extraRootsUnrealBannerFmt": "Detected Unreal Engine project. Allow remote agents read-only access to {path}?",
+  "@extraRootsUnrealBannerFmt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "extraRootsUnrealAllowBtn": "Allow Unreal Engine read-only",
+  "extraRootsEmpty": "No external folders configured.",
   "settingsEllipsis": "Settings…",
   "settingsTitle": "Settings",
   "hideSidebar": "Hide Sidebar",
@@ -650,7 +683,16 @@
       }
     }
   },
+  "agentThinkingNow": "Thinking",
   "agentThoughtDone": "Thought",
+  "agentTraceExecutedSteps": "{count, plural, one {# step} other {# steps}}",
+  "@agentTraceExecutedSteps": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "agentTraceSteps": "· {count, plural, one {# step} other {# steps}}",
   "@agentTraceSteps": {
     "placeholders": {
@@ -688,6 +730,17 @@
     "placeholders": {
       "duration": {
         "type": "String"
+      }
+    }
+  },
+  "agentWorkedForSubagents": "Worked for {duration} · {count, plural, one {# subagent} other {# subagents}}",
+  "@agentWorkedForSubagents": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
       }
     }
   },
@@ -1841,7 +1894,8 @@
     }
   },
   "agentQueueDeckHintRunning": "Sends after active turn",
-  "agentQueueDeckHintPaused": "Auto-send paused",
+  "agentQueueDeckExpandTooltip": "Expand queued messages",
+  "agentQueueDeckCollapseTooltip": "Collapse queued messages",
   "agentQueueReorderTooltip": "Drag to reorder. When focused, use Up or Down.",
   "agentQueueSendNowButton": "Send now",
   "agentQueueSendNowTooltip": "Send this queued message now",
@@ -3367,8 +3421,8 @@
   "agentRetryAction": "Retry",
   "agentCopyError": "Copy Error",
   "agentCopiedError": "Copied",
-  "experimentalMinimalStreamTitle": "Minimal streaming timeline",
-  "experimentalMinimalStreamDesc": "During a reply, show tool steps in one expandable status line and fold earlier progress notes. Turn this off to see each step as it happens.",
+  "experimentalExpandDetailedStepsTitle": "Always expand detailed steps",
+  "experimentalExpandDetailedStepsDesc": "Show every tool call and reasoning step inline while replying. Turn off to keep the timeline focused on the current activity.",
   "metalHudTitle": "Metal performance HUD",
   "metalHudDesc": "Show real-time Metal FPS, GPU time, CPU frame time, and frame drops over the main window. Applies immediately.",
   "metalHudLayoutTitle": "Overlay content",
@@ -4014,6 +4068,31 @@
   "usageLimitsWindowWeekly": "Weekly",
   "usageLimitsWindowMonthly": "Monthly",
   "usageLimitsWindowCredit": "Monthly credit limit",
+  "usageLimitsWindowSpend": "Monthly spend limit",
+  "usageLimitsSpendOfCap": "{used} of {limit}",
+  "@usageLimitsSpendOfCap": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsSpendSpent": "{used} spent",
+  "@usageLimitsSpendSpent": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsSpendUnlimited": "Unlimited",
+  "usageLimitsSpendCreditUnit": "credits",
+  "usageLimitsSpendUsedLabel": "Spent",
+  "usageLimitsSpendLimitLabel": "Limit",
+  "usageLimitsSpendReached": "Limit reached",
   "usageLimitsResetsLabel": "Resets",
   "usageHostNeedsUpdate": "Update Kong Server on this host to view its usage.",
   "ingressNeedsKongUpdate": "Update Kong on this computer to connect.",
@@ -4217,6 +4296,14 @@
   "remoteSourceICloud": "iCloud",
   "agentSubagentLabel": "Subagent",
   "agentSubagentsCount": "{count} subagents",
+  "agentSubagentsRunningCount": "{count, plural, one {# subagent running} other {# subagents running}}",
+  "@agentSubagentsRunningCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "agentSubagentStatusSpawning": "Starting",
   "agentSubagentStatusRunning": "Running",
   "agentSubagentStatusWaiting": "Waiting",
@@ -4394,6 +4481,69 @@
   "grokBinInstallAction": "Install Grok",
   "piBinTitle": "Pi",
   "piBinInstallAction": "Install Pi",
+  "piAccountHeading": "Pi Account & Models",
+  "piAccountStatusTitle": "Account status",
+  "piAccountStatusLoading": "Loading Pi status…",
+  "piAccountStatusUnknown": "Pi status unavailable",
+  "piAccountStatusSignedInFmt": "Signed in with {provider}",
+  "@piAccountStatusSignedInFmt": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "piAccountStatusConfiguredFmt": "Configured with {provider}",
+  "@piAccountStatusConfiguredFmt": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "piAccountStatusConfigured": "Configured",
+  "piAccountStatusSignedOut": "Not signed in",
+  "piAccountInstallHint": "Install Pi to read its account and model configuration.",
+  "piAccountAuthProvidersTitle": "Authentication",
+  "piAccountModelsTitle": "Models",
+  "piAccountModelsNone": "No models found",
+  "piAccountModelsCountFmt": "{count} models",
+  "@piAccountModelsCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "piAccountDefaultModelTitle": "Default model",
+  "piAccountDefaultModelUnset": "Not set",
+  "piAccountThinkingFmt": "thinking {level}",
+  "@piAccountThinkingFmt": {
+    "placeholders": {
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "piAuthProviderFmt": "{provider} ({type})",
+  "@piAuthProviderFmt": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      },
+      "type": {
+        "type": "String"
+      }
+    }
+  },
+  "piConfigHeading": "Pi Configuration",
+  "piConfigDirTitle": "Config folder",
+  "piConfigFilesTitle": "Config files",
+  "piConfigFilesDesc": "auth.json · models.json · settings.json",
+  "piConfigCommandTitle": "Pi CLI",
+  "piConfigCommandDesc": "Run pi config in a terminal to change providers and other Pi settings.",
+  "piAccountCopyPathAction": "Copy path",
+  "piAccountCopyCommandAction": "Copy command",
   "cursorBinTitle": "Cursor CLI",
   "cursorBinInstallAction": "Install Cursor",
   "kimiBinTitle": "Kimi CLI",
@@ -6418,6 +6568,10 @@
   "agentStopTaskAction": "Stop",
   "agentStopTaskConfirmAction": "Confirm Stop",
   "agentStopCommandHint": "Stop this background command",
+  "agentStopConfirmTitle": "Stop this task?",
+  "agentStopConfirmBody": "The running task will stop immediately. Work already generated will be kept.",
+  "agentStopConfirmCancel": "Keep running",
+  "agentStopConfirmAction": "Stop task",
   "agentFastModeCooldown": "Fast mode cooling down",
   "claudeOption1MContext": "1M Context",
   "claudeOptionThinking": "Thinking",
@@ -7465,6 +7619,11 @@
       }
     }
   },
+  "sysNotifAnswerHidden": "Codex safety moderation hid this reply",
+  "sysNotifAnswerBlocked": "Codex safety moderation blocked this reply",
+  "sysNotifAnswerWellbeing": "This reply was withheld. If things are hard right now, you don't have to face them alone. Reach out to someone you trust, or find a local crisis helpline at findahelpline.org. If you're in immediate danger, contact local emergency services.",
+  "sysWellbeingNotePrompt": "If things are hard right now, you don't have to face them alone. Reach out to someone you trust, or find a local crisis helpline at findahelpline.org. If you're in immediate danger, contact local emergency services.",
+  "sysWellbeingNoteAnswer": "If this answer touches on something hard for you, support is available. Reach out to someone you trust, or find a local crisis helpline at findahelpline.org. If you're in immediate danger, contact local emergency services.",
   "sysNotifExtensionEventFmt": "Feedback from {source}",
   "@sysNotifExtensionEventFmt": {
     "placeholders": {
@@ -8149,5 +8308,125 @@
     }
   },
   "netErrOtherDevice": "the other device",
-  "netErrOtherDeviceStart": "The other device"
+  "netErrOtherDeviceStart": "The other device",
+  "explorerSearchPlaceholder": "Search files…",
+  "explorerSearchNoMatches": "No matching files",
+  "explorerSearchMatches": "{count, plural, one {# match} other {# matches}}",
+  "@explorerSearchMatches": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerSearchTruncated": "Showing top matches",
+  "explorerFilterChanged": "Changed ({count})",
+  "@explorerFilterChanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerFilterAll": "All files",
+  "explorerClearSearch": "Clear search",
+  "explorerSort": "Sort",
+  "explorerSortNameAsc": "Name (A–Z)",
+  "explorerSortNameDesc": "Name (Z–A)",
+  "explorerSortModified": "Recently Modified",
+  "explorerSortSize": "Size",
+  "explorerSortType": "Type",
+  "explorerNewFile": "New File",
+  "explorerNewFolder": "New Folder",
+  "explorerCollapseAll": "Collapse All",
+  "explorerTogglePreview": "Toggle Preview Pane",
+  "explorerToggleTree": "Toggle File Tree",
+  "explorerParentDir": "Parent Folder",
+  "explorerOpenInTab": "Open in Tab",
+  "explorerRename": "Rename…",
+  "explorerDelete": "Delete",
+  "explorerDeleteConfirm": "Delete \"{name}\"?",
+  "@explorerDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "explorerDeleteConfirmDir": "Delete folder \"{name}\" and its contents?",
+  "@explorerDeleteConfirmDir": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "explorerCopyRelPath": "Copy Relative Path",
+  "explorerMoreActions": "More actions",
+  "explorerNewFilePlaceholder": "File name (e.g. notes.md)",
+  "explorerNewFolderPlaceholder": "Folder name",
+  "explorerRenamePlaceholder": "New name",
+  "explorerCreateAction": "Create",
+  "explorerRenameAction": "Rename",
+  "explorerDeleteAction": "Delete",
+  "explorerCancelAction": "Cancel",
+  "explorerInvalidName": "Enter a valid file or folder name",
+  "explorerNameExists": "An item with that name already exists",
+  "explorerOverviewFiles": "{count, plural, one {# file} other {# files}}",
+  "@explorerOverviewFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerOverviewFolders": "{count, plural, one {# folder} other {# folders}}",
+  "@explorerOverviewFolders": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerOverviewModified": "{count} changed",
+  "@explorerOverviewModified": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerOverviewQuickOpen": "Quick Open",
+  "explorerOverviewChanges": "Changed in Git",
+  "explorerOverviewEmptyHint": "Select a file on the left to preview, or double-click to open a tab.",
+  "explorerOverviewShortcuts": "↑↓ Navigate · ←→ Expand · ↵ Open · / Search · F2 Rename",
+  "filePreviewReload": "Reload",
+  "filePreviewRevealInFiles": "Reveal in Files",
+  "filePreviewPinToTab": "Open in Tab",
+  "filePreviewEdit": "Edit",
+  "filePreviewSave": "Save",
+  "filePreviewSaved": "Saved",
+  "filePreviewDiscard": "Discard",
+  "filePreviewUnsaved": "Unsaved",
+  "filePreviewExternalChanged": "Changed on disk while editing",
+  "filePreviewKeepMine": "Keep Mine",
+  "filePreviewCopyContent": "Copy File Contents",
+  "filePreviewCopiedContent": "Copied contents",
+  "filePreviewOutline": "Outline",
+  "filePreviewOutlineEmpty": "No headings",
+  "filePreviewSiblings": "Sibling Files",
+  "filePreviewImageZoomIn": "Zoom In",
+  "filePreviewImageZoomOut": "Zoom Out",
+  "filePreviewImageFit": "Fit",
+  "filePreviewImageActual": "Actual Size (100%)",
+  "filePreviewImageBackdrop": "Switch Background",
+  "filePreviewModifiedAt": "Updated {time}",
+  "@filePreviewModifiedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewReadOnly": "Read-only"
 }

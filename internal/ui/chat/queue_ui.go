@@ -14,15 +14,24 @@ import (
 	"time"
 )
 
+type queueDeckCollapseState struct {
+	sessionID        string
+	collapsed        bool
+	userToggled      bool
+	jumpBodyProg     bool
+	prevAutoCollapse bool
+	prevKBOpen       bool
+	lastBodyH        float32
+}
+
 type agentQueueDeckUIState struct {
-	seenClosed     bool
-	openPrimed     bool
-	animOut        bool
-	snap           []agentproto.QueuedTurn
-	snapRun        bool
-	lastH          float32
-	mobileExpanded bool
-	prevKBOpen     bool
+	seenClosed bool
+	openPrimed bool
+	animOut    bool
+	snap       []agentproto.QueuedTurn
+	snapRun    bool
+	lastH      float32
+	collapse   queueDeckCollapseState
 }
 
 type agentQueueDrag struct {
@@ -188,7 +197,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 	blockID, sessionID, prompt, engine, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions, priority :=
 		req.BlockID, req.SessionID, req.Prompt, req.Engine, req.Model, req.Effort, req.sandboxMode, req.ServiceTier, req.Attachments, req.Media, req.Skills, req.Mentions, req.priority
 	trimmed := strings.TrimSpace(prompt)
-	cleanMedia, atts := AgentNormalizeMediaAndAttachments(media, attachments)
+	cleanMedia, atts := AgentCombinePromptAndExplicitMedia(prompt, media, attachments)
 	cleanSkills := agentchat.CleanSkills(skills)
 	cleanMentions := agentchat.PruneMentions(prompt, mentions)
 	engine = strings.TrimSpace(engine)
@@ -489,12 +498,13 @@ func (a *Controller) AgentEditQueuedTurn(c *ui.Context, blockID, sessionID, queu
 		nextDraft = pv.Draft
 	}
 	pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: nextDraft}
-	for _, att := range target.Attachments {
+	restoredMedia, restoredAtts := AgentFilterMediaNotInPrompt(editPrompt, target.Media, target.Attachments)
+	for _, att := range restoredAtts {
 		if !slices.Contains(pv.Attachments, att) {
 			pv.Attachments = append(pv.Attachments, att)
 		}
 	}
-	pv.Media = append(pv.Media, agentchat.CloneMedia(target.Media)...)
+	pv.Media = append(pv.Media, restoredMedia...)
 	for _, sk := range target.Skills {
 		exists := false
 		for _, cur := range pv.SelectedSkills {

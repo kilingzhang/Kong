@@ -40,6 +40,9 @@ func usageWindowTitle(w kongproto.PoolWindow, tx locales.Messages) string {
 	case "apiPercentUsed":
 		return tx.UsageLimitsCursorOtherModels()
 	}
+	if w.Spend != nil && w.Spend.Unit == kongproto.SpendUnitUsd {
+		return tx.UsageLimitsWindowSpend()
+	}
 	switch w.PoolKey {
 	case "monthly:individual":
 		return tx.UsageLimitsWindowCredit()
@@ -370,22 +373,43 @@ func (u *Controller) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, 
 
 	winTitle, winDesc := usageCursorWindowDetails(prov, win, winCount, tx)
 
+	// A monthly spend cap leads with the amount spent. An uncapped account has
+	// no percentage, bar or pace to show, so its accounts are listed instead.
+	spendShown := win.Spend != nil && strings.TrimSpace(win.Spend.Used) != ""
+	spendUnlimited := spendShown && win.Spend.Unlimited
+
 	renderSummary := func() {
 		ui.Column(c).MinWidth(168).Shrink(0).Gap(4).Children(func() {
 			ui.Text(c, winTitle).FontSize(12).FontWeight(500).TextColor(p.Muted).SingleLine()
 			if winDesc != "" {
 				ui.Text(c, winDesc).FontSize(11).TextColor(p.Muted).MaxWidth(220)
 			}
-			remStr := fmt.Sprintf("%d", win.RemainingPercent)
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-				kit.ApplyNumericRollTransition(c, ui.Text(c, tx.UsageLimitsRemaining(remStr)).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
-			})
+			if spendShown {
+				renderSpendHeadline(c, p, tx, win.Spend)
+			} else {
+				remStr := fmt.Sprintf("%d", win.RemainingPercent)
+				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
+					kit.ApplyNumericRollTransition(c, ui.Text(c, tx.UsageLimitsRemaining(remStr)).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+				})
+			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				if spendShown && !spendUnlimited {
+					ui.Text(c, tx.UsageLimitsRemaining(fmt.Sprintf("%d", win.RemainingPercent))).
+						FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+				}
+				if spendShown {
+					if reached, known := win.Spend.SpendCapReached(); known && reached && !spendUnlimited {
+						usageTextBadge(c, p, tx.UsageLimitsSpendReached(), true)
+					}
+					if spendUnlimited {
+						usageTextBadge(c, p, tx.UsageLimitsSpendUnlimited(), false)
+					}
+				}
 				if win.Pace.Valid {
 					paceTxt, paceCol := usagePaceTextAndColor(win.Pace, p, tx)
 					ui.Text(c, paceTxt).FontSize(11.5).TextColor(paceCol).SingleLine()
 				}
-				if len(win.Segments) > 1 && win.NextRefillAt != "" && win.NextRefillPct > 0 {
+				if !spendUnlimited && len(win.Segments) > 1 && win.NextRefillAt != "" && win.NextRefillPct > 0 {
 					if rt, err := time.Parse(time.RFC3339, win.NextRefillAt); err == nil {
 						rem := rt.Sub(now)
 						if rem > 0 {
@@ -399,10 +423,14 @@ func (u *Controller) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, 
 	}
 
 	renderBar := func() {
+		if spendUnlimited {
+			u.renderUnlimitedSpendAccounts(c, pc)
+			return
+		}
 		multi := len(win.Segments) > 1
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			for idx, seg := range win.Segments {
-				segKey := string(prov) + "|" + win.PoolKey + "|" + seg.AccountKey + "|" + fmt.Sprintf("%d", idx)
+				segKey := segmentKey(prov, win.PoolKey, seg, idx)
 				u.renderPoolSegment(c, pc, seg, segKey, multi)
 			}
 		})
@@ -419,6 +447,110 @@ func (u *Controller) renderPoolWindowCard(c *ui.Context, pc usagePoolRenderCtx, 
 			})
 		}
 	})
+}
+
+// spendAmountSlot marks where the amount goes inside a localized phrase, so a
+// language can put its words before or after the amount.
+const spendAmountSlot = "\x00"
+
+func usageTextBadge(c *ui.Context, p kit.Palette, text string, alerted bool) {
+	bg, fg := usageCreditsBadgeColors(p, alerted)
+	ui.Box(c).Padding(2, 6).Radius(4).Background(bg).Children(func() {
+		ui.Text(c, text).FontSize(10.5).FontWeight(600).TextColor(fg).SingleLine()
+	})
+}
+
+// renderSpendHeadline leads a spend cap with the amount spent in its unit. The
+// cap, or the word "spent" for an account without one, sits beside it quietly.
+func renderSpendHeadline(c *ui.Context, p kit.Palette, tx locales.Messages, spend *kongproto.SpendCap) {
+	used := kit.SpendFigureText(spend.Unit, spend.Used)
+	phrase := tx.UsageLimitsSpendSpent(spendAmountSlot)
+	if spend.HasCap() {
+		phrase = tx.UsageLimitsSpendOfCap(spendAmountSlot, kit.SpendFigureText(spend.Unit, spend.Limit))
+	}
+	before, after, _ := strings.Cut(phrase, spendAmountSlot)
+	before, after = strings.TrimSpace(before), strings.TrimSpace(after)
+	// Credits are named after their figure, as each language of the app writes them.
+	if word := kit.SpendUnitWord(tx, spend.Unit); word != "" {
+		after = strings.TrimSpace(word + " " + after)
+	}
+	ui.Row(c).Gap(6).AlignItems(ui.Baseline).Children(func() {
+		if before != "" {
+			ui.Text(c, before).FontSize(13).TextColor(p.Muted).SingleLine()
+		}
+		kit.ApplyNumericRollTransition(c, ui.Text(c, used).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
+		if after != "" {
+			ui.Text(c, after).FontSize(13).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+		}
+	})
+}
+
+// segmentKey identifies one account's segment of a pooled window across renders.
+func segmentKey(prov kongproto.ProviderKind, poolKey string, seg kongproto.PoolSegment, idx int) string {
+	return string(prov) + "|" + poolKey + "|" + seg.AccountKey + "|" + fmt.Sprintf("%d", idx)
+}
+
+func (u *Controller) segmentDisplayName(seg kongproto.PoolSegment) string {
+	if seg.Email == "" {
+		return seg.ServerLabel
+	}
+	if u.RevealedEmails[seg.Email] {
+		return seg.Email
+	}
+	return kongproto.MaskEmail(seg.Email)
+}
+
+// segmentValueText is the figure shown for one account inside a window: its
+// spend for a spend cap, and its remaining percentage otherwise.
+func segmentValueText(tx locales.Messages, seg kongproto.PoolSegment) string {
+	if seg.Spend != nil && strings.TrimSpace(seg.Spend.Used) != "" {
+		return kit.SpendAmountText(tx, seg.Spend.Unit, seg.Spend.Used)
+	}
+	return fmt.Sprintf("%d%%", seg.RemainingPercent)
+}
+
+func (u *Controller) toggleSegmentPopover(segKey string) {
+	if u.LimitPopoverOpen && u.ActiveSegKey == segKey {
+		u.LimitPopoverOpen = false
+		u.ActiveSegKey = ""
+		return
+	}
+	u.ActiveSegKey = segKey
+	u.LimitPopoverOpen = true
+}
+
+// renderUnlimitedSpendAccounts lists each account's spend in place of the bar.
+// An uncapped account has no percentage to draw, and the rows keep the account
+// details reachable.
+func (u *Controller) renderUnlimitedSpendAccounts(c *ui.Context, pc usagePoolRenderCtx) {
+	ui.Column(c.Key("pool-spend-" + string(pc.prov) + "-" + pc.win.PoolKey)).Grow(1).MinWidth(0).Gap(6).Children(func() {
+		for idx, seg := range pc.win.Segments {
+			segKey := segmentKey(pc.prov, pc.win.PoolKey, seg, idx)
+			u.renderUnlimitedSpendAccountRow(c, pc, seg, segKey)
+		}
+	})
+}
+
+func (u *Controller) renderUnlimitedSpendAccountRow(c *ui.Context, pc usagePoolRenderCtx, seg kongproto.PoolSegment, segKey string) {
+	p := pc.p
+	isActive := u.LimitPopoverOpen && u.ActiveSegKey == segKey
+	btn := ui.ButtonBase(c.Key("seg-" + segKey)).FillWidth().Height(32).Radius(8).
+		Label(u.segmentDisplayName(seg) + " " + segmentValueText(pc.tx, seg))
+	borderCol := p.Border
+	if kit.TouchHover(c, btn) || isActive {
+		borderCol = p.BorderStrong
+	}
+	btn.Background(p.SurfaceSubtle).Border(1, borderCol)
+	btn.Children(func() {
+		ui.Row(c).Fill().Padding(0, 10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Text(c, u.segmentDisplayName(seg)).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			ui.Text(c, segmentValueText(pc.tx, seg)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+		})
+	})
+	btn.OnClick(func() { u.toggleSegmentPopover(segKey) })
+	if isActive {
+		u.renderPoolSegmentPopover(c, btn, pc, seg, segKey)
+	}
 }
 
 type poolSegmentFillArgs struct {
@@ -501,14 +633,7 @@ func paintPoolSegmentFill(pt *ui.Painter, r ui.Rect, args poolSegmentFillArgs) {
 
 func (u *Controller) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePoolRenderCtx, seg kongproto.PoolSegment, creditsBadgeTxt string, trackBg ui.Color, multi, stackedSeg bool) {
 	p, now := pc.p, pc.now
-	nameText := seg.ServerLabel
-	if seg.Email != "" {
-		if u.RevealedEmails[seg.Email] {
-			nameText = seg.Email
-		} else {
-			nameText = kongproto.MaskEmail(seg.Email)
-		}
-	}
+	nameText := u.segmentDisplayName(seg)
 	renderBadges := func() {
 		if creditsBadgeTxt != "" {
 			bg, fg := usageCreditsBadgeColors(p, kongproto.IsDepletedCredits(seg.Credits))
@@ -541,7 +666,7 @@ func (u *Controller) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePo
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				ui.Text(c, nameText).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				if multi {
-					ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+					ui.Text(c, segmentValueText(pc.tx, seg)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
 				}
 			})
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(renderBadges)
@@ -552,7 +677,7 @@ func (u *Controller) renderPoolSegmentBadgesAndContent(c *ui.Context, pc usagePo
 		ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
 			ui.Text(c, nameText).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
 			if multi {
-				ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+				ui.Text(c, segmentValueText(pc.tx, seg)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 			}
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderBadges)
@@ -572,8 +697,12 @@ func (u *Controller) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc 
 		ui.Column(c).FillWidth().Gap(7).Children(func() {
 			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, usageWindowTitle(win, tx)).FontSize(12.5).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.UsageLimitsRemaining(fmt.Sprintf("%d", seg.RemainingPercent))).
-					FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text)
+				// The compatibility percentage of an uncapped account is not a figure to show.
+				headerValue := tx.UsageLimitsRemaining(fmt.Sprintf("%d", seg.RemainingPercent))
+				if seg.Spend != nil && !seg.Spend.HasCap() {
+					headerValue = segmentValueText(tx, seg)
+				}
+				ui.Text(c, headerValue).FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text)
 			})
 			detailRow := func(label, value string) {
 				ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).Children(func() {
@@ -626,6 +755,14 @@ func (u *Controller) renderPoolSegmentPopover(c *ui.Context, btn ui.Element, pc 
 			if seg.Pace.Valid {
 				paceTxt, _ := usagePaceTextAndColor(seg.Pace, p, tx)
 				detailRow(tx.UsageLimitsEvenPaceLabel(), fmt.Sprintf("%d%% · %s", seg.Pace.PaceRemainingPercent, paceTxt))
+			}
+			if seg.Spend != nil {
+				detailRow(tx.UsageLimitsSpendUsedLabel(), kit.SpendAmountText(tx, seg.Spend.Unit, seg.Spend.Used))
+				limitVal := tx.UsageLimitsSpendUnlimited()
+				if seg.Spend.HasCap() {
+					limitVal = kit.SpendAmountText(tx, seg.Spend.Unit, seg.Spend.Limit)
+				}
+				detailRow(tx.UsageLimitsSpendLimitLabel(), limitVal)
 			}
 			if kongproto.HasDisplayableCredits(seg.Credits) {
 				val := kongproto.FormatCreditsBalance(seg.Credits.Balance)
@@ -716,11 +853,7 @@ func (u *Controller) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg
 			creditsBadgeTxt = tx.UsageLimitsCreditsBadge(kongproto.FormatCreditsBalance(seg.Credits.Balance))
 		}
 	}
-	labelParts := []string{}
-	if seg.Email != "" {
-		labelParts = append(labelParts, seg.Email)
-	}
-	labelParts = append(labelParts, fmt.Sprintf("%d%%", seg.RemainingPercent))
+	labelParts := []string{u.segmentDisplayName(seg), segmentValueText(pc.tx, seg)}
 	if creditsBadgeTxt != "" {
 		labelParts = append(labelParts, creditsBadgeTxt)
 	}
@@ -761,15 +894,7 @@ func (u *Controller) renderPoolSegment(c *ui.Context, pc usagePoolRenderCtx, seg
 		u.renderPoolSegmentBadgesAndContent(c, pc, seg, creditsBadgeTxt, trackBg, multi, stackedSeg)
 	})
 
-	btn.OnClick(func() {
-		if u.LimitPopoverOpen && u.ActiveSegKey == segKey {
-			u.LimitPopoverOpen = false
-			u.ActiveSegKey = ""
-		} else {
-			u.ActiveSegKey = segKey
-			u.LimitPopoverOpen = true
-		}
-	})
+	btn.OnClick(func() { u.toggleSegmentPopover(segKey) })
 
 	if isActive {
 		u.renderPoolSegmentPopover(c, btn, pc, seg, segKey)

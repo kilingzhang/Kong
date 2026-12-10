@@ -36,13 +36,17 @@ func (a *Controller) renderAgentForkContextBanner(c *ui.Context, p kit.Palette, 
 				return
 			}
 			openBtn := ui.ButtonBase(c.Key(key+"-open")).Height(22).Padding(0, 6).Radius(6).MinWidth(0).Shrink(1).
-				Label(tx.AgentForkedFrom() + " " + sourceTitle).Tooltip(tx.AgentForkedFromHint())
+				Label(tx.AgentForkedFrom() + " " + agentproto.CleanSubagentResultPreview(sourceTitle, 0)).
+				Tooltip(tx.AgentForkedFromHint())
 			if openBtn.Hovered() {
 				openBtn.Background(p.Hover)
 			}
 			openBtn.Children(func() {
-				ui.Text(c, sourceTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).
-					SingleLine().Ellipsis("…")
+				md := a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+					BlockID: blk.ID, Source: sourceTitle, Style: agentMarkdownExcerptStyle,
+					Tone: tones.Secondary, MaxLines: 1,
+				})
+				md.Grow(1).Shrink(1).MinWidth(0)
 			})
 			openBtn.OnClick(func() {
 				a.agentForkSourceOpen(sourceID)

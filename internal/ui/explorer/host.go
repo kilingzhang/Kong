@@ -94,6 +94,7 @@ type RenderExplorerOpts struct {
 	Metrics     kit.UIMetrics
 	BlockID     string
 	FadeContent bool
+	PaneW       float32
 }
 
 type RenderPreviewOpts struct {
@@ -147,7 +148,9 @@ type WorkspacePort interface {
 	SetExplorerServerID(blockID, serverID string)
 	SetExplorerExpanded(blockID string, expanded map[string]bool)
 	ToggleExplorerExpanded(blockID, path string) bool
+	ToggleExplorerShowHidden(blockID string) bool
 	SetExplorerSelectedPath(blockID, path string)
+	RevealFileInExplorer(sourceBlockID, projectRoot, targetPath, serverID string)
 	SetFilePreviewBlockMeta(blockID, serverID, filePath, turnDiffSessionID string)
 	RecordWorkspaceNav()
 	InvalidateAllWindows()

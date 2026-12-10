@@ -1,9 +1,9 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"kong/internal/client/gateway"
+	chat "kong/internal/ui/chat"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,17 +28,17 @@ type terminalHost struct {
 	a *app
 }
 
-func (h *terminalHost) MainWindow() *mygo.Window                   { return h.a.win }
-func (h *terminalHost) DesktopPlatform() bool                      { return h.a.wsCtrl().IsDesktopPlatform() }
-func (h *terminalHost) UseTouchUI(c *ui.Context) bool              { return h.a.wsCtrl().UseTouchUI(c) }
-func (h *terminalHost) MotionDisabled(c *ui.Context) bool          { return h.a.agentMotionDisabled(c) }
-func (h *terminalHost) TouchHapticLight(c *ui.Context)             { h.a.wsCtrl().TouchHapticLight(c) }
-func (h *terminalHost) TouchHapticSelection(c *ui.Context)         { h.a.wsCtrl().TouchHapticSelection(c) }
-func (h *terminalHost) BlurFocusedInputs(c *ui.Context)            { h.a.wsCtrl().BlurFocusedInputs(c) }
-func (h *terminalHost) Tx(c *ui.Context) locales.Messages          { return h.a.tx(c) }
-func (h *terminalHost) Msg() locales.Messages                      { return h.a.msg() }
-func (h *terminalHost) Material() int                              { return h.a.material }
-func (h *terminalHost) TerminalPrefs() prefs.TerminalPreferences   { return h.a.prefs.Terminal }
+func (h *terminalHost) MainWindow() *mygo.Window                 { return h.a.win }
+func (h *terminalHost) DesktopPlatform() bool                    { return h.a.wsCtrl().IsDesktopPlatform() }
+func (h *terminalHost) UseTouchUI(c *ui.Context) bool            { return h.a.wsCtrl().UseTouchUI(c) }
+func (h *terminalHost) MotionDisabled(c *ui.Context) bool        { return h.a.agentMotionDisabled(c) }
+func (h *terminalHost) TouchHapticLight(c *ui.Context)           { h.a.wsCtrl().TouchHapticLight(c) }
+func (h *terminalHost) TouchHapticSelection(c *ui.Context)       { h.a.wsCtrl().TouchHapticSelection(c) }
+func (h *terminalHost) BlurFocusedInputs(c *ui.Context)          { h.a.wsCtrl().BlurFocusedInputs(c) }
+func (h *terminalHost) Tx(c *ui.Context) locales.Messages        { return h.a.tx(c) }
+func (h *terminalHost) Msg() locales.Messages                    { return h.a.msg() }
+func (h *terminalHost) Material() int                            { return h.a.material }
+func (h *terminalHost) TerminalPrefs() prefs.TerminalPreferences { return h.a.prefs.Terminal }
 func (h *terminalHost) NotificationPrefs() prefs.NotificationPreferences {
 	return h.a.prefs.Notifications
 }
@@ -837,8 +837,24 @@ func (h *companionHost) RenderStopTaskButton(c *ui.Context, opts companionui.Sto
 		PadX: opts.PadX, DisableMotion: opts.DisableMotion, OnConfirm: opts.OnConfirm,
 	})
 }
+func (h *companionHost) IsStopTaskConfirming(c *ui.Context, confirmKey string) bool {
+	return h.a.chatCtrl().IsAgentStopTaskConfirming(c, confirmKey)
+}
+func (h *companionHost) RenderAgentMarkdown(c *ui.Context, opts companionui.AgentMarkdownOpts) ui.Element {
+	style := chat.AgentMarkdownChatStyle
+	if opts.Preview {
+		style = chat.AgentMarkdownPreviewStyle
+	}
+	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
+		BlockID: opts.BlockID, Source: opts.Source, Style: style,
+		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
+	})
+}
 func (h *companionHost) RenderTraceChevron(c *ui.Context, rotDeg float32, col ui.Color) {
 	kit.RenderAgentTraceChevron(c, rotDeg, col)
+}
+func (h *companionHost) RenderTraceExternalArrow(c *ui.Context, col ui.Color) {
+	kit.RenderAgentTraceExternalArrow(c, col)
 }
 func (h *companionHost) TraceLabelColor(dark bool, p kit.Palette, active bool) ui.Color {
 	return kit.AgentTraceLabelColor(dark, p, active)
@@ -846,8 +862,10 @@ func (h *companionHost) TraceLabelColor(dark bool, p kit.Palette, active bool) u
 func (h *companionHost) TraceMetaColor(dark bool, p kit.Palette, active bool) ui.Color {
 	return kit.AgentTraceMetaColor(dark, p, active)
 }
-func (h *companionHost) TraceStatusGutter(c *ui.Context) ui.Element { return chat.AgentTraceStatusGutter(c) }
-func (h *companionHost) FormatWorkDuration(ms int64) string         { return chat.FormatAgentWorkDuration(ms) }
+func (h *companionHost) TraceStatusGutter(c *ui.Context) ui.Element {
+	return chat.AgentTraceStatusGutter(c)
+}
+func (h *companionHost) FormatWorkDuration(ms int64) string { return chat.FormatAgentWorkDuration(ms) }
 func (h *companionHost) FormatSentTime(ms int64, now time.Time) string {
 	return chat.FormatAgentSentTime(ms, now)
 }

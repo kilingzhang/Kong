@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -11,6 +12,76 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
+
+func TestSessionProposalCardRendersTLDRThroughMarkdown(t *testing.T) {
+	tx := locales.In("en")
+	var calls []struct {
+		src      string
+		maxLines int
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		RenderSessionProposalCard(c, SessionProposalCardOpts{
+			Palette: p,
+			Tones:   kit.AgentChatTones(0, c.Theme(), p),
+			Tx:      tx,
+			ItemKey: "proposal-1",
+			Proposal: &agentproto.SessionProposalMeta{
+				ProposalID: "proposal-1",
+				Status:     agentproto.SessionProposalPending,
+				Title:      "**Plan** title",
+				TLDR:       "**Bold token** and `code token`",
+			},
+			RenderMarkdown: func(mc *ui.Context, src string, tone ui.Color, maxLines int) ui.Element {
+				calls = append(calls, struct {
+					src      string
+					maxLines int
+				}{src: src, maxLines: maxLines})
+				rendered := strings.NewReplacer("**", "", "`", "").Replace(src)
+				return ui.Text(mc.Key("rendered-"+src), rendered)
+			},
+		})
+	}, 520, 300)
+	tester.Frame()
+
+	// A tester frame measures and paints, so each element can reach the
+	// renderer more than once. Compare the distinct requests in order.
+	var unique []struct {
+		src      string
+		maxLines int
+	}
+	seen := make(map[struct {
+		src      string
+		maxLines int
+	}]bool)
+	for _, call := range calls {
+		key := struct {
+			src      string
+			maxLines int
+		}{call.src, call.maxLines}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		unique = append(unique, call)
+	}
+	if len(unique) != 2 || unique[0].src != "**Plan** title" || unique[0].maxLines != 1 ||
+		unique[1].src != "**Bold token** and `code token`" || unique[1].maxLines != 4 {
+		t.Fatalf("proposal prose did not reach the Markdown renderer with the expected bounds: %+v", calls)
+	}
+	if !tester.HasText("Plan title") {
+		t.Fatalf("rendered proposal title is missing; texts=%v", tester.Texts())
+	}
+	if !tester.HasText("Bold token and code token") {
+		t.Fatalf("rendered TLDR is missing; texts=%v", tester.Texts())
+	}
+	if tester.HasText("**Plan** title") {
+		t.Fatalf("raw proposal title still shows; texts=%v", tester.Texts())
+	}
+	if tester.HasText("**Bold token** and `code token`") {
+		t.Fatalf("raw proposal TLDR still shows; texts=%v", tester.Texts())
+	}
+}
 
 func TestSessionProposalCardStatesAndClicks(t *testing.T) {
 	tx := locales.In("en")

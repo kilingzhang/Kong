@@ -714,7 +714,7 @@ func (a *Controller) agentIsSkillsLoading(projectID, engine string) bool {
 	return a.State.StatCaches.SkillsLoading[cacheKey]
 }
 
-// agentMergeTypedFileMentions adds @relative/path tokens that resolve to real
+// AgentMergeTypedFileMentions adds @relative/path tokens that resolve to real
 // files in the project. The composer popup already records the files a user
 // picks, but typing a complete path is equally explicit and must reach the
 // provider as a mention input on submission.
@@ -729,9 +729,94 @@ func AgentMergeTypedFileMentions(prompt, projectRoot string, mentions []agentpro
 			seen[filepath.Clean(m.Path)] = struct{}{}
 		}
 	}
-	runes := []rune(prompt)
+	for _, tok := range agentScanInlineMentionTokens(prompt, projectRoot, nil, kit.FileExistsOnDisk) {
+		cleanPath := filepath.Clean(tok.Mention.Path)
+		if cleanPath == "" {
+			continue
+		}
+		if _, exists := seen[cleanPath]; !exists {
+			out = append(out, tok.Mention)
+			seen[cleanPath] = struct{}{}
+		}
+	}
+	return out
+}
+
+type agentInlineMentionToken struct {
+	Start    int
+	End      int
+	Mention  agentproto.MentionInput
+	MatchIdx int
+}
+
+// agentScanInlineMentionTokens finds @mention tokens in text (at rune offsets)
+// that either match an explicit mention in mentions or resolve to an existing
+// project file via fileExists.
+func agentScanInlineMentionTokens(
+	text, projectRoot string, mentions []agentproto.MentionInput, fileExists func(string) bool,
+) []agentInlineMentionToken {
+	if text == "" || !strings.ContainsRune(text, '@') {
+		return nil
+	}
+	type cand struct {
+		runes    []rune
+		idx      int
+		mention  agentproto.MentionInput
+		runeLen  int
+	}
+	var cands []cand
+	for idx, m := range mentions {
+		seen := make(map[string]bool, 3)
+		addCand := func(raw string) {
+			raw = strings.TrimPrefix(strings.TrimSpace(raw), "@")
+			if raw == "" || seen[raw] {
+				return
+			}
+			seen[raw] = true
+			rs := []rune(raw)
+			cands = append(cands, cand{runes: rs, idx: idx, mention: m, runeLen: len(rs)})
+		}
+		addCand(m.Name)
+		addCand(m.Path)
+		if projectRoot != "" && m.Path != "" && !strings.Contains(m.Path, "://") {
+			if rel := kit.RelPath(projectRoot, m.Path); rel != "" {
+				addCand(filepath.ToSlash(rel))
+			}
+		}
+	}
+	// Prefer longer explicit mention names so a prefix never shadows a full path.
+	for i := 1; i < len(cands); i++ {
+		for j := i; j > 0 && cands[j].runeLen > cands[j-1].runeLen; j-- {
+			cands[j], cands[j-1] = cands[j-1], cands[j]
+		}
+	}
+
+	runes := []rune(text)
+	var out []agentInlineMentionToken
 	for i := 0; i < len(runes); i++ {
-		if runes[i] != '@' || i > 0 && !agentTypedMentionBoundary(runes[i-1]) {
+		if runes[i] != '@' || (i > 0 && !agentTypedMentionBoundary(runes[i-1])) {
+			continue
+		}
+		matched := false
+		for _, c := range cands {
+			end := i + 1 + c.runeLen
+			if end > len(runes) || !agentRunesEqual(runes[i+1:end], c.runes) {
+				continue
+			}
+			if !agentMentionTokenEndBoundary(runes, end) {
+				continue
+			}
+			out = append(out, agentInlineMentionToken{
+				Start:    i,
+				End:      end,
+				Mention:  c.mention,
+				MatchIdx: c.idx,
+			})
+			i = end - 1
+			matched = true
+			break
+		}
+		if matched || projectRoot == "" || fileExists == nil {
 			continue
 		}
 		end := i + 1
@@ -741,39 +826,76 @@ func AgentMergeTypedFileMentions(prompt, projectRoot string, mentions []agentpro
 		if end == i+1 {
 			continue
 		}
-		raw := strings.TrimSpace(string(runes[i+1 : end]))
+		rawRunes := runes[i+1 : end]
+		raw := strings.TrimSpace(string(rawRunes))
 		trimmed := strings.TrimRightFunc(raw, func(r rune) bool {
-			return strings.ContainsRune(".,;:!?，。；：、!?)]}）】》」』", r)
+			return strings.ContainsRune(".,;:!?，。；：、!?)]}）】》」』\"'", r)
 		})
-		for _, candidate := range []string{raw, trimmed} {
-			if candidate == "" {
+		for ci, candidate := range []string{raw, trimmed} {
+			if candidate == "" || (ci == 1 && candidate == raw) {
 				continue
 			}
-			target, ok := kit.ParseFilePreviewTarget(candidate, projectRoot)
-			if !ok || !kit.FileExistsOnDisk(target.Path) {
+			target, ok := kit.ParseFilePreviewTargetWithExists(candidate, projectRoot, fileExists)
+			if !ok || !fileExists(target.Path) {
 				continue
 			}
-			cleanPath := filepath.Clean(target.Path)
-			if _, exists := seen[cleanPath]; !exists {
-				out = append(out, agentproto.MentionInput{
+			tokEnd := end
+			if ci == 1 {
+				tokEnd = i + 1 + len([]rune(candidate))
+			}
+			out = append(out, agentInlineMentionToken{
+				Start: i,
+				End:   tokEnd,
+				Mention: agentproto.MentionInput{
 					Name: filepath.ToSlash(candidate),
-					Path: cleanPath,
-				})
-				seen[cleanPath] = struct{}{}
-			}
+					Path: filepath.Clean(target.Path),
+				},
+				MatchIdx: -1,
+			})
+			i = tokEnd - 1
 			break
 		}
-		i = end - 1
 	}
 	return out
 }
 
+func agentRunesEqual(a, b []rune) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func agentTypedMentionBoundary(r rune) bool {
-	return unicode.IsSpace(r) || strings.ContainsRune("([{（【《「『\"'", r)
+	return unicode.IsSpace(r) ||
+		unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) ||
+		strings.ContainsRune("([{（【《「『\"'，。；：、！？", r)
 }
 
 func agentTypedMentionDelimiter(r rune) bool {
 	return strings.ContainsRune("，。；：、,;!?", r)
+}
+
+func agentMentionTokenEndBoundary(runes []rune, end int) bool {
+	if end >= len(runes) {
+		return true
+	}
+	r := runes[end]
+	if unicode.IsSpace(r) {
+		return true
+	}
+	if r == '.' || r == ':' {
+		if end+1 < len(runes) && (unicode.IsLetter(runes[end+1]) || unicode.IsDigit(runes[end+1]) || runes[end+1] == '/' || runes[end+1] == '_') {
+			return false
+		}
+		return true
+	}
+	return strings.ContainsRune(",;!?，。；：、!?)]}）】》」』\"'", r)
 }
 
 func (a *Controller) AgentResolvePaneTurnOptions(blk *kit.UIBlock, pv *PaneView) (model, effort, sandbox, serviceTier string) {

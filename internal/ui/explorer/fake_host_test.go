@@ -2,8 +2,10 @@ package explorer
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,7 +33,10 @@ type fakeHost struct {
 	openedInternalURL [][3]string
 	usesGateway       bool
 	hasBackend        bool
+	failSearch        bool
 	previewCaller     previewfs.CallFunc
+	gitInfo           kongrpc.FSGitInfoOutput
+	openedRightPanel  []kit.FilePreviewTarget
 	motionEnabled     bool
 	uiFont            string
 	monoFont          string
@@ -70,7 +75,8 @@ func (f *fakeHost) CallServerNode(ctx context.Context, sid, m string, in, out an
 	if f.callServerFn != nil {
 		return f.callServerFn(ctx, sid, m, in, out)
 	}
-	if m == "fs.list" {
+	switch m {
+	case "fs.list":
 		if req, ok := in.(kongrpc.FSListInput); ok {
 			if resp, ok := out.(*kongrpc.FSListOutput); ok {
 				entries, err := os.ReadDir(req.Path)
@@ -78,6 +84,9 @@ func (f *fakeHost) CallServerNode(ctx context.Context, sid, m string, in, out an
 					return err
 				}
 				for _, de := range entries {
+					if !req.IncludeHidden && strings.HasPrefix(de.Name(), ".") {
+						continue
+					}
 					info, _ := de.Info()
 					var sz int64
 					var mod string
@@ -95,6 +104,103 @@ func (f *fakeHost) CallServerNode(ctx context.Context, sid, m string, in, out an
 				}
 				return nil
 			}
+		}
+	case "fs.git_info":
+		if resp, ok := out.(*kongrpc.FSGitInfoOutput); ok {
+			*resp = f.gitInfo
+			return nil
+		}
+	case "fs.search":
+		if f.failSearch {
+			return errors.New("method not found: fs.search")
+		}
+		if req, ok := in.(kongrpc.FSSearchInput); ok {
+			if resp, ok := out.(*kongrpc.FSSearchOutput); ok {
+				q := strings.ToLower(strings.TrimSpace(req.Query))
+				resp.Root = req.Path
+				_ = filepath.WalkDir(req.Path, func(p string, d os.DirEntry, err error) error {
+					if err != nil || p == req.Path {
+						return nil
+					}
+					if !req.IncludeHidden && strings.HasPrefix(d.Name(), ".") {
+						if d.IsDir() {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+					rel, _ := filepath.Rel(req.Path, p)
+					rel = filepath.ToSlash(rel)
+					if strings.Contains(strings.ToLower(rel), q) {
+						info, _ := d.Info()
+						var sz int64
+						var mod string
+						if info != nil {
+							sz = info.Size()
+							mod = info.ModTime().UTC().Format(time.RFC3339)
+						}
+						resp.Entries = append(resp.Entries, kongrpc.FSSearchEntry{
+							Name: d.Name(), RelPath: rel, Path: p, IsDir: d.IsDir(), Size: sz, ModTime: mod,
+						})
+					}
+					return nil
+				})
+				return nil
+			}
+		}
+	case "fs.write":
+		if req, ok := in.(kongrpc.FSWriteInput); ok {
+			if req.CreateOnly {
+				if _, err := os.Stat(req.Path); err == nil {
+					return errors.New("409 file already exists")
+				}
+			}
+			if err := os.MkdirAll(filepath.Dir(req.Path), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(req.Path, []byte(req.Content), 0o644); err != nil {
+				return err
+			}
+			if resp, ok := out.(*kongrpc.FSWriteOutput); ok {
+				resp.Path = req.Path
+				resp.Size = int64(len(req.Content))
+				resp.ModTime = time.Now().UTC().Format(time.RFC3339)
+			}
+			return nil
+		}
+	case "fs.mkdir":
+		if req, ok := in.(kongrpc.FSMkdirInput); ok {
+			return os.MkdirAll(req.Path, 0o755)
+		}
+	case "fs.rename":
+		if req, ok := in.(kongrpc.FSRenameInput); ok {
+			if _, err := os.Stat(req.NewPath); err == nil {
+				return errors.New("409 target already exists")
+			}
+			if err := os.Rename(req.OldPath, req.NewPath); err != nil {
+				return err
+			}
+			if resp, ok := out.(*kongrpc.FSRenameOutput); ok {
+				resp.OldPath = req.OldPath
+				resp.NewPath = req.NewPath
+			}
+			return nil
+		}
+	case "fs.delete":
+		if req, ok := in.(kongrpc.FSDeleteInput); ok {
+			var err error
+			if req.Recursive {
+				err = os.RemoveAll(req.Path)
+			} else {
+				err = os.Remove(req.Path)
+			}
+			if err != nil {
+				return err
+			}
+			if resp, ok := out.(*kongrpc.FSDeleteOutput); ok {
+				resp.Path = req.Path
+				resp.Deleted = true
+			}
+			return nil
 		}
 	}
 	return nil
@@ -138,6 +244,7 @@ func (f *fakeHost) FindSession(id string) (agentproto.Session, bool) {
 	return s, ok
 }
 func (f *fakeHost) OpenFileInRightPanel(_ string, projectRoot string, target kit.FilePreviewTarget) bool {
+	f.openedRightPanel = append(f.openedRightPanel, target)
 	id := "fp-1"
 	if _, ok := f.blocks[id]; !ok {
 		f.blocks[id] = BlockRef{ID: id, Kind: "file_preview", ServerID: kit.LocalServerID}
@@ -190,10 +297,22 @@ func (f *fakeHost) ToggleExplorerExpanded(id, path string) bool {
 	f.blocks[id] = b
 	return true
 }
+func (f *fakeHost) ToggleExplorerShowHidden(id string) bool {
+	b := f.blocks[id]
+	b.ExplorerShowHidden = !b.ExplorerShowHidden
+	f.blocks[id] = b
+	return b.ExplorerShowHidden
+}
 func (f *fakeHost) SetExplorerSelectedPath(id, path string) {
 	b := f.blocks[id]
 	b.ExplorerSelectedPath = path
 	f.blocks[id] = b
+}
+func (f *fakeHost) RevealFileInExplorer(sourceBlockID, projectRoot, targetPath, serverID string) {
+	expID, ok := f.OpenRightPanelExplorer(sourceBlockID, projectRoot, serverID)
+	if ok && f.ex != nil {
+		f.ex.RevealPathInExplorer(expID, targetPath)
+	}
 }
 func (f *fakeHost) SetFilePreviewBlockMeta(id, sid, filePath, turnDiffSID string) {
 	b := f.blocks[id]
@@ -244,8 +363,8 @@ func (f *fakeHost) ChatTones(*ui.Theme, kit.Palette) kit.PreviewTones           
 func (f *fakeHost) CardColors(*ui.Theme, kit.Palette, kit.PreviewTones) kit.PreviewCardColors {
 	return kit.PreviewCardColors{}
 }
-func (f *fakeHost) AgentSurfaces(*ui.Theme, kit.Palette) kit.AgentSurfaceSpec {
-	return kit.AgentSurfaceSpec{}
+func (f *fakeHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
+	return kit.AgentSurfaces(0, t, p)
 }
 func (f *fakeHost) InactivePaneSurface(*ui.Theme, kit.Palette) ui.Color {
 	return ui.Transparent

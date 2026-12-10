@@ -47,6 +47,7 @@ type shimmerWidthKey struct{}
 type shimmerWidthCache struct {
 	text     string
 	fontSize float32
+	weight   int
 	width    float32
 }
 
@@ -66,13 +67,14 @@ func (e shimmerEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitma
 }
 
 func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color ui.Color, style Style) {
-	span := ui.Span{Text: text, Size: fontSize, Features: "tnum"}
+	span := ui.Span{Text: text, Size: fontSize, Weight: style.Weight, Features: "tnum"}
 	label := ui.RichText(c, span).TextColor(color).SingleLine().Shrink(1).MinWidth(0)
 	wCache := ui.Local(label, shimmerWidthKey{}, func() shimmerWidthCache { return shimmerWidthCache{} })
-	if wCache.text != text || wCache.fontSize != fontSize {
+	if wCache.text != text || wCache.fontSize != fontSize || wCache.weight != style.Weight {
 		wCache.width, _ = c.MeasureText(0, span)
 		wCache.text = text
 		wCache.fontSize = fontSize
+		wCache.weight = style.Weight
 	}
 	width := wCache.width
 	if width > 460 {

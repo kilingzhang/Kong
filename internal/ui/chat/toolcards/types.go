@@ -22,15 +22,15 @@ const (
 	// FullDiffBudget caps rendered diff rows in expanded file_change cards.
 	FullDiffBudget = 1000
 
-	maxThumbCacheEntries             = 64
-	imageThumbRevalidateLocalTTL     = 1 * time.Second
-	imageThumbRevalidateRemoteOKTTL  = 5 * time.Minute
+	maxThumbCacheEntries              = 64
+	imageThumbRevalidateLocalTTL      = 1 * time.Second
+	imageThumbRevalidateRemoteOKTTL   = 5 * time.Minute
 	imageThumbRevalidateRemoteFailTTL = 10 * time.Second
-	remoteImagePreviewMaxDim         = 1440
-	remoteImagePreviewQuality        = 82
-	remoteImageDiskCacheMaxBytes     = 128 * 1024 * 1024
-	remoteImageDiskCacheMaxFiles     = 256
-	remoteImageFetchMaxConcurrent    = 3
+	remoteImagePreviewMaxDim          = 1440
+	remoteImagePreviewQuality         = 82
+	remoteImageDiskCacheMaxBytes      = 128 * 1024 * 1024
+	remoteImageDiskCacheMaxFiles      = 256
+	remoteImageFetchMaxConcurrent     = 3
 )
 
 // Item carries the tool-card projection of a timeline render item.
@@ -102,13 +102,16 @@ type CardArgs struct {
 
 // SchedulerEventCardArgs configures rendering of a chronological scheduler/goal milestone card.
 type SchedulerEventCardArgs struct {
-	T       *ui.Theme
-	P       kit.Palette
-	Tones   kit.AgentTones
-	Tx      locales.Messages
-	Session SessionView
-	BlockID string
-	Item    *Item
+	T             *ui.Theme
+	P             kit.Palette
+	Tones         kit.AgentTones
+	Tx            locales.Messages
+	Session       SessionView
+	BlockID       string
+	ProjectRoot   string
+	ProseMdOpts   *markdown.Options
+	PreviewMdOpts *markdown.Options
+	Item          *Item
 }
 
 // MarkdownOptsArgs configures markdown options resolution for a tool card.

@@ -255,8 +255,7 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 						ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(titleColor).
 							SingleLine().Shrink(0)
 						ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-						ui.Text(c, preview).FontSize(11.5).TextColor(tones.Secondary).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ctrl.renderSchedulerEventMarkdown(c, args, preview, tones.Secondary, 1)
 					} else {
 						ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(titleColor).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -293,14 +292,14 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 							ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
 								ui.Text(c, tx.SchedGoalEventSummaryLabel()).FontSize(10.5).FontWeight(600).
 									TextColor(tones.Tertiary).SingleLine()
-								ui.Text(c, compSummary).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
+								ctrl.renderSchedulerEventMarkdown(c, args, compSummary, p.Text, 0)
 							})
 						}
 						if compEvidence != "" {
 							ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
 								ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(10.5).FontWeight(600).
 									TextColor(tones.Tertiary).SingleLine()
-								ui.Text(c, compEvidence).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+								ctrl.renderSchedulerEventMarkdown(c, args, compEvidence, tones.Secondary, 0)
 							})
 						}
 					})
@@ -310,7 +309,7 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 						ui.Box(c).Width(1.5).FillHeight().Radius(0.75).Background(accentColor.Alpha(0.45)).Shrink(0)
 						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 							if detail != "" {
-								ui.Text(c, detail).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+								ctrl.renderSchedulerEventMarkdown(c, args, detail, tones.Secondary, 0)
 							}
 							if targetSeq > 0 {
 								jumpLabel := fmt.Sprintf("#%d", targetSeq)
@@ -330,5 +329,31 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 				}
 			}
 		})
+	})
+}
+
+func (ctrl *Controller) renderSchedulerEventMarkdown(
+	c *ui.Context,
+	args SchedulerEventCardArgs,
+	src string,
+	tone ui.Color,
+	maxLines int,
+) ui.Element {
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return ui.Element{}
+	}
+	opts := args.ProseMdOpts
+	if maxLines == 1 && args.PreviewMdOpts != nil {
+		opts = args.PreviewMdOpts
+	}
+	if opts == nil && ctrl != nil && ctrl.host != nil {
+		opts = ctrl.host.CardMarkdownOptions(c, MarkdownOptsArgs{
+			T: args.T, P: args.P, Tones: args.Tones,
+			BlockID: args.BlockID, ProjectRoot: args.ProjectRoot, Tx: args.Tx,
+		})
+	}
+	return RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+		Source: src, Opts: opts, Tone: tone, ToneOverride: true, MaxLines: maxLines,
 	})
 }

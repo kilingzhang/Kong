@@ -2,13 +2,12 @@ package explorer
 
 import (
 	"fmt"
+	"strconv"
+	"time"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/locales"
-	"math"
-	"path/filepath"
-	"strconv"
-	"time"
 
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
@@ -67,58 +66,6 @@ func filePreviewNoticeMessage(tx locales.Messages, fp *filePreviewPane) string {
 	}
 }
 
-func (ex *Controller) renderFilePreviewImageBody(c *ui.Context, p kit.Palette, blk *BlockRef, fp *filePreviewPane, paneW float32) {
-	viewW := fp.mediaView.imgViewport.Bounds(c).W
-	viewH := fp.mediaView.imgViewport.Bounds(c).H
-	if viewW <= 0 {
-		viewW = max(float32(120), paneW)
-	}
-	if viewH <= 0 {
-		if blk.LastBoundsH > 0 {
-			viewH = max(float32(160), blk.LastBoundsH-80)
-		} else if _, winH := c.Size(); winH > 0 {
-			viewH = max(float32(160), winH-160)
-		}
-	}
-	imgW, imgH := float32(fp.mediaView.imgW), float32(fp.mediaView.imgH)
-	if imgW <= 0 || imgH <= 0 {
-		imgW, imgH = ui.ImageSize(fp.mediaView.imgSrc)
-	}
-	if imgW <= 0 || imgH <= 0 {
-		imgW, imgH = 320, 240
-	}
-	maxW := max(float32(80), min(viewW-76, 640))
-	maxH := max(float32(60), min(viewH-76, 460))
-	scale := min(maxW/imgW, maxH/imgH)
-	if scale > 1 {
-		scale = 1
-	}
-	drawW := max(float32(1), float32(math.Round(float64(imgW*scale))))
-	drawH := max(float32(1), float32(math.Round(float64(imgH*scale))))
-	ui.Column(c.Key("fp-img-wrap-" + blk.ID)).Fill().Padding(24).Center().
-		Bind(&fp.mediaView.imgViewport).Children(func() {
-		card := ui.Box(c.Key("fp-img-card-"+blk.ID)).Padding(14).Radius(10).
-			Background(p.SurfaceSubtle).Border(0.5, p.Border)
-		card.Children(func() {
-			src := fp.mediaView.imgSrc
-			if src == nil {
-				return
-			}
-			name := filepath.Base(fp.path)
-			width, height, size := fp.mediaView.imgW, fp.mediaView.imgH, fp.fileSize
-			gifData := fp.mediaView.imgGIF
-			btn := ui.ButtonBase(c.Key("fp-img-open-"+blk.ID)).Size(drawW, drawH).
-				Label(name).Cursor(ui.CursorZoomIn)
-			btn.Children(func() {
-				ui.Image(c, src).Fill().Radius(6)
-			})
-			btn.OnClick(func() {
-				ex.host.OpenImagePreview(name, src, width, height, size, gifData)
-			})
-		})
-	})
-}
-
 func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePreviewViewArgs, m kit.UIMetrics, blk *BlockRef, canOpenShell bool) {
 	t, p, tx, blockID, fp, paneW := args.t, args.p, args.tx, args.blockID, args.fp, args.paneW
 	services := c.Services()
@@ -127,7 +74,7 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 		ex.renderFilePreviewDiffView(c, args, services)
 	case fp.loading:
 		ui.Column(c.Key("fp-loading-" + blockID)).Fill().Center().Gap(8).Children(func() {
-			kit.StatusWorkingIcon.StandardView(c, p.Accent)
+			kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, ex.host.MotionDisabled(c))
 			ui.Text(c, tx.FilePreviewLoading()).FontSize(m.SmallFont).TextColor(p.Muted)
 		})
 	case fp.kind == fileKindNotFound:
@@ -201,18 +148,56 @@ func (ex *Controller) renderFilePreviewBodyContent(c *ui.Context, args filePrevi
 	}
 }
 
+type filePreviewRenderOpts struct {
+	t            *ui.Theme
+	p            kit.Palette
+	m            kit.UIMetrics
+	blk          *BlockRef
+	previewKey   string
+	hostBlockID  string
+	fadeContent  bool
+	paneW        float32
+	inlineMode   bool
+	onPinToTab   func()
+	onToggleTree func()
+}
+
 func (ex *Controller) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *BlockRef, fadeContent bool, paneW float32) {
+	ex.renderFilePreviewBlockWithHost(c, filePreviewRenderOpts{
+		t:           t,
+		p:           p,
+		m:           m,
+		blk:         blk,
+		previewKey:  blk.ID,
+		hostBlockID: blk.ID,
+		fadeContent: fadeContent,
+		paneW:       paneW,
+	})
+}
+
+func (ex *Controller) renderFilePreviewBlockWithHost(c *ui.Context, opts filePreviewRenderOpts) {
+	t, p, m, blk := opts.t, opts.p, opts.m, opts.blk
+	previewKey := opts.previewKey
+	if previewKey == "" && blk != nil {
+		previewKey = blk.ID
+	}
+	hostID := opts.hostBlockID
+	if hostID == "" {
+		hostID = previewHostBlockID(previewKey)
+	}
 	tx := ex.host.Tx(c)
-	fp := ex.ensureFilePreviewPane(blk.ID)
-	if sid := blk.DefaultServerID(); sid != kit.LocalServerID && fp.serverID == kit.LocalServerID {
-		fp.serverID = sid
+	fp := ex.ensureFilePreviewPane(previewKey)
+	if blk != nil {
+		if sid := blk.DefaultServerID(); sid != kit.LocalServerID && fp.serverID == kit.LocalServerID {
+			fp.serverID = sid
+		}
 	}
 	canOpenShell := ex.host.CanOpenInLocalHostShell(fp.serverID)
-	root := ui.Column(c.Key("file-preview-root-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
+	root := ui.Column(c.Key("file-preview-root-" + previewKey)).Grow(1).MinHeight(0).MinWidth(0)
 	motionOpacity := ex.computeFilePreviewEntranceOpacity(c, fp)
 
 	root.Children(func() {
-		if fadeContent {
+		if opts.fadeContent {
 			inact := ex.host.InactivePaneSurface(t, p)
 			defer kit.RenderInactivePaneFadeScrim(c, t.Dark, p, inact)
 		}
@@ -221,17 +206,29 @@ func (ex *Controller) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.P
 			return
 		}
 
+		ex.renderFilePreviewInspectorBar(c, filePreviewInspectorBarArgs{
+			t:            t,
+			p:            p,
+			m:            m,
+			tx:           tx,
+			blockID:      previewKey,
+			hostBlockID:  hostID,
+			fp:           fp,
+			paneW:        opts.paneW,
+			inlineMode:   opts.inlineMode,
+			onPinToTab:   opts.onPinToTab,
+			onToggleTree: opts.onToggleTree,
+		})
 		ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
-		ex.renderFilePreviewInspectorBar(c, filePreviewInspectorBarArgs{p: p, m: m, tx: tx, blockID: blk.ID, fp: fp, paneW: paneW})
-		ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
+		ex.renderFilePreviewEditConflictBanner(c, p, tx, previewKey, fp)
 
 		if notice := filePreviewNoticeMessage(tx, fp); notice != "" {
-			ui.Row(c.Key("fp-trunc-"+blk.ID)).Height(26).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
+			ui.Row(c.Key("fp-trunc-"+previewKey)).Height(26).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).
 				Background(p.WarningContainer).Children(func() {
 				kit.StatusErrorIcon.StandardView(c, p.WarningOnContainer)
 				ui.Text(c, notice).FontSize(11).TextColor(p.WarningOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 				if canOpenShell {
-					openBtn := ui.ButtonBase(c.Key("fp-trunc-open-"+blk.ID)).Size(20, 20).Radius(5).
+					openBtn := ui.ButtonBase(c.Key("fp-trunc-open-"+previewKey)).Size(20, 20).Radius(5).
 						Center().Label(tx.FilePreviewOpenExternal()).Tooltip(tx.FilePreviewOpenExternal())
 					if openBtn.Pressed() {
 						openBtn.Background(p.WarningOnContainer.Alpha(0.16))
@@ -249,12 +246,12 @@ func (ex *Controller) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.P
 			ui.Box(c).Height(0.5).Shrink(0).Background(p.Border)
 		}
 
-		bodyWrap := ui.Column(c.Key("fp-body-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
+		bodyWrap := ui.Column(c.Key("fp-body-" + previewKey)).Grow(1).MinHeight(0).MinWidth(0)
 		if motionOpacity < 0.999 {
 			bodyWrap.Opacity(motionOpacity)
 		}
 		bodyWrap.Children(func() {
-			ex.renderFilePreviewBodyContent(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: blk.ID, fp: fp, paneW: paneW}, m, blk, canOpenShell)
+			ex.renderFilePreviewBodyContent(c, filePreviewViewArgs{t: t, p: p, tx: tx, blockID: previewKey, fp: fp, paneW: opts.paneW}, m, blk, canOpenShell)
 		})
 
 		if fp.isShowingDiff() || fp.kind == fileKindCode || fp.kind == fileKindMarkdown ||
@@ -263,7 +260,7 @@ func (ex *Controller) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.P
 			fp.kind == fileKindJSONL || fp.kind == fileKindNotebook || fp.kind == fileKindPatch ||
 			fp.kind == fileKindSQLite || fp.kind == fileKindConfig || fp.kind == fileKindEnv {
 			ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
-			ex.renderFilePreviewStatusFooter(c, p, tx, blk.ID, fp)
+			ex.renderFilePreviewStatusFooter(c, p, tx, previewKey, fp)
 		}
 	})
 }

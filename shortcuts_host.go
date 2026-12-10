@@ -375,14 +375,20 @@ func (h *shortcutsHost) HandleFindShortcut(op string) bool {
 	if blk == nil {
 		return false
 	}
-	if sub := h.a.wsCtrl().ActiveRightPanelSubBlock(blk); sub != nil && sub.Kind == blockKindFilePreview {
-		blk = sub
+	if sub := h.a.wsCtrl().ActiveRightPanelSubBlock(blk); sub != nil {
+		if sub.Kind == blockKindFilePreview || sub.Kind == blockKindExplorer || sub.Kind == blockKindTerminal {
+			blk = sub
+		}
 	}
 	switch blk.Kind {
 	case blockKindTerminal:
 		return h.a.term.HandleFindShortcut(blk.ID, op)
 	case blockKindFilePreview:
 		if h.a.explorer().HandlePreviewFindShortcut(blk.ID, op) {
+			return true
+		}
+	case blockKindExplorer:
+		if h.a.explorer().HandleExplorerFindShortcut(blk.ID, op) {
 			return true
 		}
 	}

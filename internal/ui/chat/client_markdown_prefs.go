@@ -1,15 +1,15 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"net/url"
@@ -166,7 +166,20 @@ const (
 	AgentMarkdownChatStyle AgentMarkdownStyle = iota
 	agentMarkdownExcerptStyle
 	agentMarkdownUserStyle
+	agentMarkdownCardStyle
 )
+
+// AgentMarkdownPreviewStyle selects the compact excerpt typography used by
+// collapsed summaries and one-line agent-content previews.
+const AgentMarkdownPreviewStyle = agentMarkdownExcerptStyle
+
+// AgentMarkdownUserStyle selects the user-message Markdown variant. It keeps
+// the composer's text readable without offering agent-only code actions.
+const AgentMarkdownUserStyle = agentMarkdownUserStyle
+
+// AgentMarkdownCardStyle selects the compact tool-card Markdown variant for
+// secondary prose inside cards, popovers, and approval surfaces.
+const AgentMarkdownCardStyle = agentMarkdownCardStyle
 
 func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneView, blockID, projectRoot string, tx locales.Messages, style AgentMarkdownStyle) *markdown.Options {
 	p := a.Host.ThemePalette(t.Dark, kit.Colors(t.Dark))
@@ -309,6 +322,17 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{
 		Pv: pv, BlockID: blockID, ServerID: serverID, ProjectRoot: projectRoot, remoteFS: remoteFS, Tx: tx,
 	})
+	if userBubble {
+		a.configureAgentUserMessageSkillChips(userMessageInlineChipArgs{
+			Opts:        opts,
+			BlockID:     blockID,
+			ProjectRoot: projectRoot,
+			Pv:          pv,
+			P:           p,
+			Tones:       tones,
+			Dark:        t.Dark,
+		})
+	}
 	if cachedKey != nil {
 		*cachedKey = key
 	}
@@ -531,7 +555,7 @@ func (a *Controller) agentOfferedPromptSuggestion(blk *kit.UIBlock, pv *PaneView
 	if pv.Draft != "" || agentHasSendableContent(pv) || len(sv.PendingRequests) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0 {
 		return ""
 	}
-		if pv.PickerUI.ModelPickerOpen || pv.ReqDeck.ReviewPopoverOpen || pv.ReqDeck.ContextPopoverOpen || pv.ReqDeck.CreationPopoverOpen || a.Host.TDBlockingOrMenuOpen(blk.ID) {
+	if pv.PickerUI.ModelPickerOpen || pv.ReqDeck.ReviewPopoverOpen || pv.ReqDeck.ContextPopoverOpen || pv.ReqDeck.CreationPopoverOpen || a.Host.TDBlockingOrMenuOpen(blk.ID) {
 		return ""
 	}
 	if sv.ActiveTurnID != "" || sv.Status == "running" || sv.Interrupted || sv.Status == "interrupted" || sv.Status == "error" {

@@ -30,19 +30,19 @@ type agentPaletteNavState struct {
 }
 
 type indexDerivedCache struct {
-	valid             bool
-	indexRev          uint64
-	mutSeq            uint64
-	gwStateRev        uint64
-	sessLen           int
-	projLen           int
-	archLen           int
-	sessFirstID       string
-	sessLastID        string
-	projFirstID       string
-	projLastID        string
-	archFirstID       string
-	archLastID        string
+	valid               bool
+	indexRev            uint64
+	mutSeq              uint64
+	gwStateRev          uint64
+	sessLen             int
+	projLen             int
+	archLen             int
+	sessFirstID         string
+	sessLastID          string
+	projFirstID         string
+	projLastID          string
+	archFirstID         string
+	archLastID          string
 	hasHiddenCreation   bool
 	userProjects        []agentproto.Project
 	visibleSessions     []agentproto.Session
@@ -106,6 +106,7 @@ type agentExtCLIBinUIState = gateway.ExtCLIBinState
 
 type agentMediaOverlayState struct {
 	RollbackConfirm       AgentRollbackConfirm
+	StopConfirm           AgentStopConfirm
 	SideChatDeleteConfirm companionui.SideChatDeleteConfirm
 	OrphanWTConfirm       worktreeui.OrphanConfirm
 	stopTaskConfirmKey    string

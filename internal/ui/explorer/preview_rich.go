@@ -490,12 +490,12 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 			}
 			e.PreventDefault()
 			if e.UserInitiated {
-				ex.host.OpenInternalBrowserURL(fp.blockID, fp.serverID, e.URL)
+				ex.host.OpenInternalBrowserURL(previewHostBlockID(fp.blockID), fp.serverID, e.URL)
 			}
 		})
 		wv.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
 			if req.UserInitiated || !ex.host.IsDesktopPlatform() {
-				ex.host.OpenInternalBrowserURL(fp.blockID, fp.serverID, req.URL)
+				ex.host.OpenInternalBrowserURL(previewHostBlockID(fp.blockID), fp.serverID, req.URL)
 			}
 			return nil
 		})

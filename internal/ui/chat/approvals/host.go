@@ -1,6 +1,7 @@
 package approvals
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -15,9 +16,49 @@ type Controller struct {
 	host Host
 }
 
+// AgentMarkdownStyle selects the shared transcript typography used for
+// agent-authored prose shown inside approval and user-input cards.
+type AgentMarkdownStyle uint8
+
+const (
+	AgentMarkdownChatStyle AgentMarkdownStyle = iota
+	AgentMarkdownPreviewStyle
+	AgentMarkdownCardStyle
+)
+
+// AgentMarkdownOpts describes one agent-authored Markdown block rendered by
+// the chat transcript pipeline through the optional host capability.
+type AgentMarkdownOpts struct {
+	BlockID      string
+	Source       string
+	Style        AgentMarkdownStyle
+	Tone         ui.Color
+	ToneOverride bool
+	MaxLines     int
+	Streaming    bool
+}
+
+type agentMarkdownRenderer interface {
+	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
+}
+
 // New constructs an approvals Controller backed by host.
 func New(host Host) *Controller {
 	return &Controller{host: host}
+}
+
+// renderAgentMarkdown renders agent-authored prose through the shared chat
+// Markdown pipeline when the host provides it. Older and test hosts without
+// the optional capability keep their plain-text fallback.
+func (ctrl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) (ui.Element, bool) {
+	if ctrl == nil || ctrl.host == nil || strings.TrimSpace(opts.Source) == "" {
+		return ui.Element{}, false
+	}
+	renderer, ok := ctrl.host.(agentMarkdownRenderer)
+	if !ok {
+		return ui.Element{}, false
+	}
+	return renderer.RenderAgentMarkdown(c, opts), true
 }
 
 // Host supplies application services and layout/session state needed by approval cards

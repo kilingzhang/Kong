@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/workbench"
+	toolcards "kong/internal/ui/chat/toolcards"
 )
 
 // AgentPreviewMarkdown renders the Markdown source of a session's latest reply
@@ -24,22 +24,32 @@ func (a *Controller) AgentPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agent
 		blockID = blk.ID
 	}
 	opts := a.AgentMarkdownOptions(c, t, nil, blockID, a.agentBlockProjectRoot(blockID, sess.ID), a.Host.Tx(c), agentMarkdownExcerptStyle)
-	opts.Theme.FontSize = a.Host.ScaledDocFont(11.5)
-	opts.Theme.Text = textColor
-	opts.Theme.Strong = textColor
+	opts = toolcards.CloneMarkdownOptions(opts)
+	if opts == nil || opts.Theme == nil {
+		return ui.Element{}
+	}
+	theme := *opts.Theme
+	theme.FontSize = a.Host.ScaledDocFont(11.5)
+	theme.Text = textColor
+	theme.Strong = textColor
 	// Blocks read as continuous lines, as the plain snippet did, so the line
-	// clamp below cuts between lines rather than through one. The theme takes
-	// zero as unset, so the gaps are made negligible rather than zero, and a
-	// heading keeps its weight at the size of the text around it.
-	opts.Theme.BlockSpacing = previewBlockGapEm
-	opts.Theme.ItemSpacing = previewBlockGapEm
-	for i := range opts.Theme.Headings {
-		h := &opts.Theme.Headings[i]
+	// clamp in the shared renderer cuts between lines rather than through one.
+	// The theme takes zero as unset, so the gaps are made negligible rather
+	// than zero, and a heading keeps its weight at the size of the text around
+	// it.
+	theme.BlockSpacing = previewBlockGapEm
+	theme.ItemSpacing = previewBlockGapEm
+	for i := range theme.Headings {
+		h := &theme.Headings[i]
 		h.Size, h.Top, h.Bottom = 1, previewBlockGapEm, previewBlockGapEm
 	}
-	el := workbench.RenderMarkdown(c, src, opts, true)
-	lineH := opts.Theme.FontSize * (opts.Theme.LineHeight + previewBlockGapEm)
-	return el.FillWidth().MinWidth(0).MaxHeight(float32(maxLines) * lineH).Clip()
+	opts.Theme = &theme
+	return toolcards.RenderAgentMarkdownElement(c, toolcards.AgentMarkdownElementOpts{
+		Source:    src,
+		Opts:      opts,
+		MaxLines:  maxLines,
+		Streaming: true,
+	})
 }
 
 // previewBlockGapEm is the block gap of a preview: small enough to read as

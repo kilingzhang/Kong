@@ -80,8 +80,48 @@ type fpMediaViewState struct {
 	imgHash         [32]byte
 	hasImgHash      bool
 	imgViewport     ui.Handle
+	imgZoom         float32
+	imgBackdrop     uint8
+	imgScroll       ui.ScrollState
 	entrancePending bool
 	entranceAt      time.Time
+}
+
+type fpEditState struct {
+	editing          bool
+	saving           bool
+	externalModified bool
+	saveErr          string
+	savedAt          time.Time
+	baseContent      string
+	baseVersion      uint64
+}
+
+type mdOutlineItem struct {
+	level int
+	title string
+	slug  string
+	line  int
+}
+
+type fpOutlineState struct {
+	open     bool
+	textHash uint64
+	items    []mdOutlineItem
+}
+
+type previewSiblingItem struct {
+	name  string
+	path  string
+	isDir bool
+}
+
+type fpSiblingState struct {
+	open    bool
+	loading bool
+	dir     string
+	errText string
+	items   []previewSiblingItem
 }
 
 type diffGutterLabels struct{ old, new string }

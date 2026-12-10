@@ -57,6 +57,16 @@ func (h *orchestratorHost) LoadScreenshotImage(path string) ui.ImageSource {
 	}
 	return nil
 }
+func (h *orchestratorHost) RenderAgentMarkdown(c *ui.Context, opts orchestratorui.AgentMarkdownOpts) ui.Element {
+	style := chat.AgentMarkdownChatStyle
+	if opts.Preview {
+		style = chat.AgentMarkdownPreviewStyle
+	}
+	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
+		BlockID: opts.BlockID, Source: opts.Source, Style: style,
+		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
+	})
+}
 func (h *orchestratorHost) EnsureOrchestratorSplitOpen(chatBlockID, sessionID string) string {
 	return h.a.ensureOrchestratorSplitOpen(chatBlockID, sessionID)
 }

@@ -22,6 +22,7 @@ type TrayTriageItem struct {
 	StatusKind         string // "pending" | "error" | "stalled" | "plan_ready" | "idle"
 	StatusLabel        string
 	Snippet            string
+	SnippetMarkdown    string
 	DiffSummary        string
 	RequestID          string
 	RiskLevel          string // "low" | "medium" | "high"
@@ -138,7 +139,7 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 			Padding(4, 7).Gap(3).Background(p.Hover.Alpha(0.55)).Border(0.5, p.Border.Alpha(0.35)).
 			Children(func() {
 				ui.Row(c).FillWidth().Height(15).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-					titleBtn := ui.ButtonBase(c.Key("tray-triage-title-"+it.SessionID)).
+					titleBtn := ui.ButtonBase(c.Key("tray-triage-title-" + it.SessionID)).
 						Grow(1).MinWidth(0).Height(15).Gap(5).AlignItems(ui.Center).
 						Label(title).Tooltip(it.StatusLabel)
 					titleBtn.Children(func() {
@@ -159,8 +160,19 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 					if snippet == "" {
 						snippet = it.StatusLabel
 					}
-					ui.Text(c, snippet).FontSize(10.5).TextColor(p.Muted).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					if mdSource := strings.TrimSpace(it.SnippetMarkdown); mdSource != "" {
+						if md, ok := ctl.renderAgentMarkdown(c, AgentMarkdownOpts{
+							Source: mdSource, Tone: p.Muted, ToneOverride: true, Preview: true, MaxLines: 1,
+						}); ok {
+							md.Grow(1).MinWidth(0)
+						} else {
+							ui.Text(c, snippet).FontSize(10.5).TextColor(p.Muted).
+								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						}
+					} else {
+						ui.Text(c, snippet).FontSize(10.5).TextColor(p.Muted).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					}
 					switch {
 					case it.StatusKind == "pending" && it.CanQuickApprove:
 						actionBtn("allow", tx.TrayTriageApprove(), ui.RGBA(255, 255, 255, 1), p.Accent, ui.Color{}, func() {

@@ -201,7 +201,7 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 			services.Invalidate()
 			return
 		}
-		if ex.host.OpenInternalBrowserURL(blockID, fp.serverID, dest) {
+		if ex.host.OpenInternalBrowserURL(previewHostBlockID(blockID), fp.serverID, dest) {
 			services.Invalidate()
 			return
 		}

@@ -19,8 +19,8 @@ type fileChangeDiffPreview struct {
 }
 
 func (ctrl *Controller) renderFileChangeApprovalBody(c *ui.Context, rc reqRenderCtx) {
-	dark, p, tones, tx, req :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Req
+	dark, p, tones, req :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Req
 	previewRoot := ctrl.host.PaneProjectRoot(rc.BlockID)
 	if previewRoot == "" {
 		previewRoot = kit.FirstNonEmptyString(req.GrantRoot, req.Cwd)
@@ -29,15 +29,7 @@ func (ctrl *Controller) renderFileChangeApprovalBody(c *ui.Context, rc reqRender
 	monoFont := ctrl.host.MonoFontFamily()
 	monoMedium := ctrl.host.ScaledCardMonoFont(11.5)
 	ui.Column(c.Key("req-fc-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
-		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if kit.ApprovalTextNeedsSpecialRender(reason) {
-				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-					Key: "req-fc-reason-" + req.ID, Text: reason, FontSize: ctrl.host.ScaledDocFont(12), TextColor: tones.Secondary,
-				}).FillWidth()
-			} else {
-				ui.Text(c, reason).FontSize(ctrl.host.ScaledDocFont(12)).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-			}
-		}
+		ctrl.renderApprovalReason(c, rc, "req-fc-reason-"+req.ID, ctrl.host.ScaledDocFont(12))
 
 		if len(req.Changes) > 0 {
 			diffPrev, hasDiffPreview := ctrl.renderFileChangeList(c, rc, previewRoot)

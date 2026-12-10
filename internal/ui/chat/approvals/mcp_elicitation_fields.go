@@ -54,17 +54,25 @@ func (ctrl *Controller) renderMcpURLRow(c *ui.Context, rc reqRenderCtx) {
 
 func (ctrl *Controller) renderMcpField(c *ui.Context, rc reqRenderCtx, field agentproto.ElicitationField) {
 	p, tones, tx, draft, req := rc.Palette, rc.Tones, rc.Tx, rc.Draft, rc.Req
-	fieldLabel := kit.FirstNonEmptyString(strings.TrimSpace(field.Title), field.Name)
+	fieldLabelSource := kit.FirstNonEmptyString(strings.TrimSpace(field.Title), field.Name)
+	fieldLabel := cleanAgentLabel(fieldLabelSource)
 	vals := draft.answersFor(field.Name)
 	valid, errMsg := validateMcpField(tx, field, vals)
 
 	ui.Column(c.Key("mcp-field-" + req.ID + "-" + field.Name)).FillWidth().Gap(5).MinWidth(0).Children(func() {
 		if field.Type == "boolean" {
-			ctrl.renderMcpBooleanField(c, rc, field, fieldLabel, vals)
+			ctrl.renderMcpBooleanField(c, rc, field, fieldLabelSource, fieldLabel, vals)
 			return
 		}
 		ui.Row(c.Key("mcp-field-hdr-" + req.ID + "-" + field.Name)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-			ui.Text(c, fieldLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+				BlockID: rc.BlockID, Source: fieldLabelSource, Style: AgentMarkdownPreviewStyle,
+				Tone: p.Text, ToneOverride: true, MaxLines: 1,
+			}); ok {
+				md.Shrink(1).MinWidth(0)
+			} else {
+				ui.Text(c, fieldLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			}
 			if field.Required {
 				kit.AgentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
 			}
@@ -76,7 +84,14 @@ func (ctrl *Controller) renderMcpField(c *ui.Context, rc reqRenderCtx, field age
 		})
 
 		if strings.TrimSpace(field.Description) != "" {
-			ui.Text(c, strings.TrimSpace(field.Description)).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+				BlockID: rc.BlockID, Source: strings.TrimSpace(field.Description), Style: AgentMarkdownCardStyle,
+				Tone: tones.Secondary, ToneOverride: true,
+			}); ok {
+				md.FillWidth().MinWidth(0)
+			} else {
+				ui.Text(c, strings.TrimSpace(field.Description)).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+			}
 		}
 
 		switch {
@@ -96,7 +111,7 @@ func (ctrl *Controller) renderMcpField(c *ui.Context, rc reqRenderCtx, field age
 	})
 }
 
-func (ctrl *Controller) renderMcpBooleanField(c *ui.Context, rc reqRenderCtx, field agentproto.ElicitationField, fieldLabel string, vals []string) {
+func (ctrl *Controller) renderMcpBooleanField(c *ui.Context, rc reqRenderCtx, field agentproto.ElicitationField, fieldLabelSource, fieldLabel string, vals []string) {
 	dark, p, tones, surf, tx, draft, req, submitting, disableMotion :=
 		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Req, rc.Submitting, rc.DisableMotion
 	checked := len(vals) > 0 && (strings.EqualFold(strings.TrimSpace(vals[0]), "true") || vals[0] == "1")
@@ -131,13 +146,27 @@ func (ctrl *Controller) renderMcpBooleanField(c *ui.Context, rc reqRenderCtx, fi
 	toggleBtn.Children(func() {
 		ui.Column(c.Key("mcp-bool-info-" + req.ID + "-" + field.Name)).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c.Key("mcp-bool-title-" + req.ID + "-" + field.Name)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-				ui.Text(c, fieldLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: rc.BlockID, Source: fieldLabelSource, Style: AgentMarkdownPreviewStyle,
+					Tone: p.Text, ToneOverride: true, MaxLines: 1,
+				}); ok {
+					md.Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, fieldLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
 				if field.Required {
 					kit.AgentReqPillBadge(c, p.Accent.Alpha(0.10), p.Accent.Alpha(0.24), p.Accent, tx.AgentReqRequiredBadge(), false)
 				}
 			})
 			if desc := strings.TrimSpace(field.Description); desc != "" {
-				ui.Text(c, desc).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: rc.BlockID, Source: desc, Style: AgentMarkdownCardStyle,
+					Tone: tones.Secondary, ToneOverride: true,
+				}); ok {
+					md.FillWidth().MinWidth(0)
+				} else {
+					ui.Text(c, desc).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+				}
 			}
 		})
 		ui.Row(c.Key("mcp-bool-right-" + req.ID + "-" + field.Name)).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -167,10 +196,11 @@ func (ctrl *Controller) renderMcpOptionField(c *ui.Context, rc reqRenderCtx, fie
 	ui.Row(c.Key("mcp-opts-" + req.ID + "-" + field.Name)).FillWidth().Wrap().Gap(6).MinWidth(0).Children(func() {
 		for idx, opt := range field.Options {
 			choice := opt
+			choiceLabel := cleanAgentLabel(choice.Label)
 			selected := cur == choice.Value
 			optBtn := ui.ButtonBase(c.Key("mcp-opt-"+req.ID+"-"+field.Name+"-"+strconv.Itoa(idx))).
 				MinHeight(30).Padding(5, 12).Radius(8).Gap(6).AlignItems(ui.Center).
-				Label(choice.Label).AccessSelected(selected).Disabled(submitting)
+				Label(choiceLabel).AccessSelected(selected).Disabled(submitting)
 			weight := 500
 			if selected {
 				weight = 600
@@ -189,7 +219,14 @@ func (ctrl *Controller) renderMcpOptionField(c *ui.Context, rc reqRenderCtx, fie
 				if selected {
 					kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
 				}
-				ui.Text(c, choice.Label).FontSize(12.5).FontWeight(weight).TextColor(p.Text).SingleLine()
+				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: rc.BlockID, Source: choice.Label, Style: AgentMarkdownPreviewStyle,
+					Tone: p.Text, ToneOverride: true, MaxLines: 1,
+				}); ok {
+					md.Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, choiceLabel).FontSize(12.5).FontWeight(weight).TextColor(p.Text).SingleLine()
+				}
 			})
 			optBtn.OnClick(func() {
 				if selected && !field.Required {
@@ -208,6 +245,7 @@ func (ctrl *Controller) renderMcpArrayField(c *ui.Context, rc reqRenderCtx, fiel
 	ui.Row(c.Key("mcp-arr-" + req.ID + "-" + field.Name)).FillWidth().Wrap().Gap(6).MinWidth(0).Children(func() {
 		for idx, opt := range field.Options {
 			choice := opt
+			choiceLabel := cleanAgentLabel(choice.Label)
 			selected := false
 			for _, curVal := range vals {
 				if curVal == choice.Value {
@@ -217,7 +255,7 @@ func (ctrl *Controller) renderMcpArrayField(c *ui.Context, rc reqRenderCtx, fiel
 			}
 			optBtn := ui.ButtonBase(c.Key("mcp-arr-opt-"+req.ID+"-"+field.Name+"-"+strconv.Itoa(idx))).
 				MinHeight(30).Padding(5, 12).Radius(8).Gap(6).AlignItems(ui.Center).
-				Label(choice.Label).AccessSelected(selected).Disabled(submitting)
+				Label(choiceLabel).AccessSelected(selected).Disabled(submitting)
 			weight := 500
 			if selected {
 				weight = 600
@@ -242,7 +280,14 @@ func (ctrl *Controller) renderMcpArrayField(c *ui.Context, rc reqRenderCtx, fiel
 				} else {
 					box.Border(1, tones.Tertiary.Alpha(0.55))
 				}
-				ui.Text(c, choice.Label).FontSize(12.5).FontWeight(weight).TextColor(p.Text).SingleLine()
+				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: rc.BlockID, Source: choice.Label, Style: AgentMarkdownPreviewStyle,
+					Tone: p.Text, ToneOverride: true, MaxLines: 1,
+				}); ok {
+					md.Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, choiceLabel).FontSize(12.5).FontWeight(weight).TextColor(p.Text).SingleLine()
+				}
 			})
 			optBtn.OnClick(func() {
 				selSet := make(map[string]bool, len(vals))

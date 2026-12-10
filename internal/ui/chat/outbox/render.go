@@ -45,8 +45,12 @@ func (ctrl *Controller) renderBubble(c *ui.Context, t *ui.Theme, opts RenderOpts
 			body = ctrl.host.OptimisticMediaLabel("", item.Media, item.Attachments)
 		}
 		if body != "" {
-			ui.Text(c, body).FontSize(ctrl.host.ContentFontSize()).LineHeight(ctrl.host.ProseLineHeight()).
-				TextColor(p.Text).MinWidth(0)
+			if opts.RenderMarkdown != nil {
+				opts.RenderMarkdown(c, body, p.Text)
+			} else {
+				ui.Text(c, body).FontSize(ctrl.host.ContentFontSize()).LineHeight(ctrl.host.ProseLineHeight()).
+					TextColor(p.Text).MinWidth(0)
+			}
 		}
 	})
 }

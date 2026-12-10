@@ -43,6 +43,11 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 		s.antigravityAccountSettingsSection(c, p, card)
 		s.antigravityAccountAdvancedSection(c, p, card)
 		return
+	case "agent_pi":
+		s.ensurePiProviderStatusFor(s.SettingsPreviewServerID())
+		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EnginePi)
+		s.piAccountSettingsSection(c, p, card)
+		return
 	case "agent_profiles":
 		s.executionProfilesSettingsSection(c, p, card, true)
 		return
@@ -214,9 +219,9 @@ func (s *Controller) sessionsBehaviorAdvancedSection(c *ui.Context, p kit.Palett
 				})
 		})
 		kit.SettingsRule(c, p)
-		kit.SettingsRow(c, p, tx.ExperimentalMinimalStreamTitle(), tx.ExperimentalMinimalStreamDesc(), func() {
-			kit.SettingsSwitchKeyed(c.Key("labs-minimal-stream"), &prefDoc.Developer.MinimalStream).
-				Label(tx.ExperimentalMinimalStreamTitle()).
+		kit.SettingsRow(c, p, tx.ExperimentalExpandDetailedStepsTitle(), tx.ExperimentalExpandDetailedStepsDesc(), func() {
+			kit.SettingsSwitchKeyed(c.Key("labs-expand-detailed-steps"), &prefDoc.Developer.ExpandDetailedSteps).
+				Label(tx.ExperimentalExpandDetailedStepsTitle()).
 				OnChange(onChange)
 		})
 	})

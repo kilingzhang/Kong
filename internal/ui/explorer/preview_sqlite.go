@@ -173,12 +173,12 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 						var active bool
 						firstRow, lastRow, topPadH, botPadH, active = kit.VirtualRowRange(state.Scroll.Y, scViewH, 34, rowH, 0, len(table.Rows), max(float32(220), scViewH*0.5))
 						if active && firstRow == lastRow && topPadH > 0 {
-							ui.Box(c.Key("sqlite-vpad-all-"+blockID)).FillWidth().Height(topPadH).Shrink(0)
+							ui.Box(c.Key("sqlite-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
 							return
 						}
 					}
 					if topPadH > 0 {
-						ui.Box(c.Key("sqlite-vpad-top-"+blockID)).FillWidth().Height(topPadH).Shrink(0)
+						ui.Box(c.Key("sqlite-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
 					}
 					measured := false
 					for i := firstRow; i < lastRow; i++ {
@@ -191,7 +191,7 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 						}
 					}
 					if botPadH > 0 {
-						ui.Box(c.Key("sqlite-vpad-bot-"+blockID)).FillWidth().Height(botPadH).Shrink(0)
+						ui.Box(c.Key("sqlite-vpad-bot-" + blockID)).FillWidth().Height(botPadH).Shrink(0)
 					}
 				})
 			})

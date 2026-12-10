@@ -114,7 +114,7 @@ func TestAgentBackgroundRunningSummaryCollapsesAndExpands(t *testing.T) {
 			ctrl.renderAgentBackgroundRunningSection(c, AgentTimelineTraceCtx{
 				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
 				BlockID: "block-bg", Sv: sv, TraceKey: "turn-bg",
-			}, nil, items, "turn-bg:bg")
+			}, nil, items, "turn-bg:bg", false)
 		})
 	}, 390, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, Pointer: ui.PointerCoarse}})
 	tt.UsePointer(ui.PointerTouch, 0)

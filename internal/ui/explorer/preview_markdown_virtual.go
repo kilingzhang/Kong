@@ -671,7 +671,7 @@ func (ex *Controller) renderFilePreviewMarkdownBody(c *ui.Context, args filePrev
 						}
 						if fp.mdView.mdVirtual.normalized != "" {
 							doc := workbench.RenderNormalizedMarkdown(c, fp.mdView.mdVirtual.normalized, mdOpts, false)
-							ex.host.AttachPanelSelectable(c, blockID, ex.selectionSource(blockID, "file"), doc)
+							ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "file"), doc)
 						}
 					})
 				})
@@ -718,7 +718,7 @@ func (ex *Controller) renderFilePreviewMarkdownBody(c *ui.Context, args filePrev
 						ex.renderAgentContextCard(c, p, tx, blockID, fp, fp.agentContext)
 					}
 					selCol := ui.Column(c.Key("fp-md-vcol-" + blockID)).FillWidth().MinWidth(0).Selectable()
-					ex.host.AttachPanelSelectable(c, blockID, ex.selectionSource(blockID, "file"), selCol)
+					ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "file"), selCol)
 					if c.Preferences().Pointer != ui.PointerCoarse {
 						selCol.ContextMenu(func(m *ui.Menu) {
 							m.EditItems()

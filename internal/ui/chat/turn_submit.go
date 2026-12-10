@@ -42,7 +42,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 	sessionID, blockID, prompt := req.SessionID, req.BlockID, req.Prompt
 	trimmed := strings.TrimSpace(prompt)
 	providerPrompt := citation.ExpandForProvider(a.CanonicalizeSessionReferences(prompt))
-	cleanMedia, atts := AgentNormalizeMediaAndAttachments(req.Media, req.Attachments)
+	cleanMedia, atts := AgentCombinePromptAndExplicitMedia(prompt, req.Media, req.Attachments)
 	cleanSkills := agentchat.CleanSkills(req.Skills)
 	cleanMentions := agentchat.PruneMentions(prompt, req.Mentions)
 	engine := strings.TrimSpace(req.Engine)
@@ -268,31 +268,33 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 }
 
 type createSessionTurnPlan struct {
-	deviceRequirements *kongproto.DeviceRequirements
-	req                AgentTurnSubmitRequest
-	sid                string
-	gen                uint64
-	createConnEpoch    uint64
-	effEngine          string
-	initTitle          string
-	providerPrompt     string
-	ctxWindow          string
-	AlwaysThinking     *bool
-	Ultracode          bool
-	atomicInitialTurn  bool
-	launchStrategy     *agentproto.WorkspaceStrategy
-	atts               []string
-	cleanMedia         []agentproto.MediaInput
-	cleanSkills        []agentproto.SkillInput
-	cleanMentions      []agentproto.MentionInput
-	clearCreatingPane  func() *AgentRenderItem
-	restoreOnError     func()
+	deviceRequirements  *kongproto.DeviceRequirements
+	targetServerID      string
+	workspaceAttachMode string
+	req                 AgentTurnSubmitRequest
+	sid                 string
+	gen                 uint64
+	createConnEpoch     uint64
+	effEngine           string
+	initTitle           string
+	providerPrompt      string
+	ctxWindow           string
+	AlwaysThinking      *bool
+	Ultracode           bool
+	atomicInitialTurn   bool
+	launchStrategy      *agentproto.WorkspaceStrategy
+	atts                []string
+	cleanMedia          []agentproto.MediaInput
+	cleanSkills         []agentproto.SkillInput
+	cleanMentions       []agentproto.MentionInput
+	clearCreatingPane   func() *AgentRenderItem
+	restoreOnError      func()
 }
 
 func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	projectID, blockID, prompt := req.ProjectID, req.BlockID, req.Prompt
 	trimmed := strings.TrimSpace(prompt)
-	cleanMedia, atts := AgentNormalizeMediaAndAttachments(req.Media, req.Attachments)
+	cleanMedia, atts := AgentCombinePromptAndExplicitMedia(prompt, req.Media, req.Attachments)
 	cleanSkills := agentchat.CleanSkills(req.Skills)
 	cleanMentions := agentchat.PruneMentions(prompt, req.Mentions)
 	if projectID == "" || (trimmed == "" && len(cleanMedia) == 0 && len(atts) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0) {
@@ -318,7 +320,7 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	a.clearPersistedComposerDraftByKey(agentchat.UnboundDraftKey(projectID))
 	effEngine := a.effectivePaneEngine(blk, pv)
 	delete(a.State.CollapsedProjects, projectID)
-	initTitle := derivePromptSessionTitle(trimmed)
+	initTitle := derivePromptSessionTitle(a.agentPromptTitleText(trimmed, projectID, effEngine))
 	if initTitle == "" {
 		initTitle = AgentOptimisticMediaLabel("", cleanMedia, atts)
 	}
@@ -406,6 +408,8 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	}
 	if pv != nil {
 		plan.deviceRequirements = agentproto.CloneDeviceRequirements(pv.DevicePlacement.Requirements)
+		plan.targetServerID = strings.TrimSpace(pv.DevicePlacement.TargetServerID)
+		plan.workspaceAttachMode = strings.TrimSpace(pv.DevicePlacement.WorkspaceAttachMode)
 	}
 	a.gwMgr.RunAgentRPC(func() {
 		a.runCreateSessionAndTurnRPC(plan)
@@ -438,6 +442,18 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		params := map[string]any{"project_id": req.ProjectID, "attach": true}
 		if plan.deviceRequirements != nil {
 			params["device_requirements"] = plan.deviceRequirements
+		}
+		if plan.targetServerID != "" {
+			attachMode := plan.workspaceAttachMode
+			if attachMode == "" {
+				attachMode = kongproto.WorkspaceAttachModeAttach
+			}
+			params["workspace_attach_mode"] = attachMode
+			params["user_selection"] = map[string]any{
+				"engine":                plan.effEngine,
+				"server_id":             plan.targetServerID,
+				"workspace_attach_mode": attachMode,
+			}
 		}
 		if plan.launchStrategy != nil {
 			params["workspace_strategy"] = plan.launchStrategy
@@ -564,7 +580,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 		req.BlockID, req.SessionID, req.Prompt, req.Model, req.Effort, req.sandboxMode, req.ServiceTier, req.Attachments, req.Media, req.Skills, req.Mentions
 	trimmed := strings.TrimSpace(prompt)
 	providerPrompt := citation.ExpandForProvider(a.CanonicalizeSessionReferences(prompt))
-	cleanMedia, atts := AgentNormalizeMediaAndAttachments(media, attachments)
+	cleanMedia, atts := AgentCombinePromptAndExplicitMedia(prompt, media, attachments)
 	cleanSkills := agentchat.CleanSkills(skills)
 	cleanMentions := agentchat.PruneMentions(prompt, mentions)
 	if sessionID == "" || (trimmed == "" && len(cleanMedia) == 0 && len(atts) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0) {

@@ -56,8 +56,13 @@ func TestParseReadLinesAndPlanHelpers(t *testing.T) {
 }
 
 func TestWebSearchAndMarkdownHelpers(t *testing.T) {
-	if !LooksLikeMarkdown("## Heading\nbody") || LooksLikeMarkdown("plain output line") {
-		t.Fatal("unexpected LooksLikeMarkdown result")
+	for _, src := range []string{"## Heading\nbody", "**bold token**", "`code token`"} {
+		if !LooksLikeMarkdown(src) {
+			t.Fatalf("expected Markdown detection for %q", src)
+		}
+	}
+	if LooksLikeMarkdown("plain output line") {
+		t.Fatal("plain output line must not look like Markdown")
 	}
 	md := FormatWebSearchMarkdown([]string{"Example — https://example.com", "  ## Details ... > Quote"})
 	if !strings.Contains(md, "**Example** — <https://example.com>") || !strings.Contains(md, "## Details") {

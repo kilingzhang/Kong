@@ -261,7 +261,13 @@ func (ctrl *Controller) renderSwarmMessageLog(c *ui.Context, args swarmBoardPane
 						})
 						bodyText, shotCaps := StripSwarmScreenshotLines(m.Text)
 						if bodyText != "" {
-							ui.Text(c, bodyText).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
+							if ctrl.host == nil {
+								ui.Text(c, bodyText).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
+							} else {
+								ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
+									BlockID: blockID, Source: bodyText, Tone: p.Text,
+								})
+							}
 						}
 						if len(shotCaps) > 0 {
 							ui.Row(c).FillWidth().Gap(5).Wrap().Padding(2, 0, 0, 0).Children(func() {

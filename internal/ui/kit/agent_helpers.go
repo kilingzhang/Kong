@@ -216,6 +216,25 @@ func RenderAgentTraceChevron(c *ui.Context, degrees float32, color ui.Color) {
 	})
 }
 
+// RenderAgentTraceCompactChevron renders a vertically compact disclosure chevron
+// for step chips and dense timeline headers without bloating row height.
+func RenderAgentTraceCompactChevron(c *ui.Context, degrees float32, color ui.Color) {
+	box := ui.Box(c).Size(10, 12).Center().Shrink(0).Scale(0.68, 0.68)
+	if degrees != 0 {
+		box.Rotate(degrees)
+	}
+	box.Children(func() {
+		AgentTraceChevronRight.StandardView(c, color)
+	})
+}
+
+// RenderAgentTraceExternalArrow renders the subtle diagonal arrow used on rows that open a child session.
+func RenderAgentTraceExternalArrow(c *ui.Context, color ui.Color) {
+	ui.Box(c).Size(10, 13).Center().Shrink(0).Scale(0.76, 0.76).Children(func() {
+		AgentTraceExternalIcon.StandardView(c, color)
+	})
+}
+
 // AgentTraceLabelColor returns the primary label color for trace headers.
 func AgentTraceLabelColor(dark bool, p Palette, active bool) ui.Color {
 	if active {

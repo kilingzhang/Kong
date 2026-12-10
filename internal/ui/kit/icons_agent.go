@@ -164,6 +164,16 @@ var (
 				`</svg>`,
 		)),
 	}
+	AgentTraceExternalIcon = IconRef{
+		Symbol: "arrow.up.right",
+		Weight: sfsymbols.Light,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M4.2 11.8L11.8 4.2"/>` +
+				`<path d="M6.3 4.2H11.8V9.7"/>` +
+				`</svg>`,
+		)),
+	}
 	AgentSendIcon = IconRef{
 		Symbol: "arrow.up",
 		Weight: sfsymbols.Medium,

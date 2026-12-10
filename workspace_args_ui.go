@@ -114,6 +114,16 @@ func (h *threadDetailsHost) CanShowThreadDetails(blockID string) bool {
 	_, _, proj, hasProj := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(blk)
 	return !(hasProj && proj.IsCreation())
 }
+func (h *threadDetailsHost) RenderAgentMarkdown(c *ui.Context, opts threaddetails.AgentMarkdownOpts) ui.Element {
+	style := chat.AgentMarkdownChatStyle
+	if opts.Preview {
+		style = chat.AgentMarkdownPreviewStyle
+	}
+	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
+		BlockID: opts.BlockID, Source: opts.Source, Style: style,
+		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
+	})
+}
 func (h *threadDetailsHost) CanOpenInLocalHostShell(sid string) bool {
 	return h.a.gwMgr().CanOpenInLocalHostShell(sid)
 }

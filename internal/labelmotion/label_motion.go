@@ -36,6 +36,7 @@ type Style struct {
 	DisableMotion bool
 	Shimmer       bool
 	Lightweight   bool
+	Weight        int
 	Highlight     ui.Color
 	Glow          ui.Color
 }
@@ -162,7 +163,7 @@ func newAgentShimmerBand(c *ui.Context, text string, fontSize float32, style Sty
 	if !style.Shimmer || style.DisableMotion || c.Instant() {
 		return agentShimmerBand{}
 	}
-	total, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Features: "tnum"})
+	total, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: style.Weight, Features: "tnum"})
 	return agentShimmerBandAt(c.Now(), total, style)
 }
 
@@ -244,8 +245,11 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 			renderAgentShimmerText(c, text, fontSize, color, style)
 			return
 		}
-		ui.Text(c, text).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Ellipsis("…").
+		txt := ui.Text(c, text).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Ellipsis("…").
 			Shrink(1).MinWidth(0)
+		if style.Weight > 0 {
+			txt.FontWeight(style.Weight)
+		}
 	}
 	if style.DisableMotion || c.Instant() || st.prev == "" || st.prev == text {
 		if !style.Shimmer || style.Glow.A == 0 {
@@ -267,6 +271,7 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 		return row
 	}
 	lightweight := style.Lightweight || isTouchLightweight(c)
+	weight := style.Weight
 	prefix, suffix, oldMid, newMid = agentSnapLabelWordBounds(prefix, suffix, oldMid, newMid)
 	shimmer := agentShimmerBand{}
 	if !lightweight {
@@ -282,11 +287,11 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 			row.Children(func() {
 				x := float32(0)
 				if prefix != "" {
-					x += renderAgentSegmentText(c, prefix, x, fontSize, color, shimmer)
+					x += renderAgentSegmentText(c, prefix, x, fontSize, weight, color, shimmer)
 				}
-				x += renderAgentBlurToken(c, oldMid, newMid, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer, Lightweight: lightweight})
+				x += renderAgentBlurToken(c, oldMid, newMid, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Weight: weight, Color: color, Shimmer: shimmer, Lightweight: lightweight})
 				if suffix != "" {
-					renderAgentSegmentText(c, suffix, x, fontSize, color, shimmer)
+					renderAgentSegmentText(c, suffix, x, fontSize, weight, color, shimmer)
 				}
 			})
 			return row
@@ -325,47 +330,47 @@ func RenderMorphLabel(c *ui.Context, key, text string, fontSize float32, color u
 	row.Children(func() {
 		x := float32(0)
 		if prefix != "" {
-			x += renderAgentSegmentText(c, prefix, x, fontSize, color, shimmer)
+			x += renderAgentSegmentText(c, prefix, x, fontSize, weight, color, shimmer)
 		}
 		unitIdx := 0
 		for i := range oldTokens {
 			oldTok, newTok := oldTokens[i], newTokens[i]
 			if oldTok.text == newTok.text {
-				x += renderAgentSegmentText(c, newTok.text, x, fontSize, color, shimmer)
+				x += renderAgentSegmentText(c, newTok.text, x, fontSize, weight, color, shimmer)
 				continue
 			}
 			if oldTok.digits && newTok.digits && len([]rune(oldTok.text)) == len([]rune(newTok.text)) {
 				or, nr := []rune(oldTok.text), []rune(newTok.text)
 				for k := range or {
 					if or[k] == nr[k] {
-						x += renderAgentSegmentText(c, string(nr[k]), x, fontSize, color, shimmer)
+						x += renderAgentSegmentText(c, string(nr[k]), x, fontSize, weight, color, shimmer)
 						continue
 					}
 					delay := time.Duration(unitIdx) * DigitStagger
 					p := MorphEase(float32(elapsed-delay) / float32(MorphDur))
-					x += renderAgentRollingDigit(c, or[k], nr[k], agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer, Lightweight: lightweight})
+					x += renderAgentRollingDigit(c, or[k], nr[k], agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Weight: weight, Color: color, Shimmer: shimmer, Lightweight: lightweight})
 					unitIdx++
 				}
 				continue
 			}
 			delay := time.Duration(unitIdx) * DigitStagger
 			p := MorphEase(float32(elapsed-delay) / float32(MorphDur))
-			x += renderAgentBlurToken(c, oldTok.text, newTok.text, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Color: color, Shimmer: shimmer, Lightweight: lightweight})
+			x += renderAgentBlurToken(c, oldTok.text, newTok.text, agentMorphTokenStyle{Progress: p, XStart: x, FontSize: fontSize, Weight: weight, Color: color, Shimmer: shimmer, Lightweight: lightweight})
 			unitIdx++
 		}
 		if suffix != "" {
-			renderAgentSegmentText(c, suffix, x, fontSize, color, shimmer)
+			renderAgentSegmentText(c, suffix, x, fontSize, weight, color, shimmer)
 		}
 	})
 	return row
 }
 
-func agentExactSpanAdvance(c *ui.Context, text string, fontSize float32) (width, height float32) {
+func agentExactSpanAdvance(c *ui.Context, text string, fontSize float32, weight int) (width, height float32) {
 	if text == "" {
 		return 0, 0
 	}
-	guardW, guardH := c.MeasureText(0, ui.Span{Text: "||", Size: fontSize, Features: "tnum"})
-	wrappedW, wrappedH := c.MeasureText(0, ui.Span{Text: "|" + text + "|", Size: fontSize, Features: "tnum"})
+	guardW, guardH := c.MeasureText(0, ui.Span{Text: "||", Size: fontSize, Weight: weight, Features: "tnum"})
+	wrappedW, wrappedH := c.MeasureText(0, ui.Span{Text: "|" + text + "|", Size: fontSize, Weight: weight, Features: "tnum"})
 	w := wrappedW - guardW
 	if w < 0 {
 		w = 0
@@ -373,8 +378,8 @@ func agentExactSpanAdvance(c *ui.Context, text string, fontSize float32) (width,
 	return w, max(guardH, wrappedH)
 }
 
-func renderAgentSegmentText(c *ui.Context, text string, xStart, fontSize float32, color ui.Color, shimmer agentShimmerBand) float32 {
-	fullW, _ := agentExactSpanAdvance(c, text, fontSize)
+func renderAgentSegmentText(c *ui.Context, text string, xStart, fontSize float32, weight int, color ui.Color, shimmer agentShimmerBand) float32 {
+	fullW, _ := agentExactSpanAdvance(c, text, fontSize, weight)
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		ui.Box(c).Width(fullW).Shrink(0)
@@ -383,11 +388,14 @@ func renderAgentSegmentText(c *ui.Context, text string, xStart, fontSize float32
 	leadTrim := strings.TrimLeft(text, " ")
 	leadW := float32(0)
 	if len(leadTrim) < len(text) {
-		leadW, _ = agentExactSpanAdvance(c, text[:len(text)-len(leadTrim)], fontSize)
+		leadW, _ = agentExactSpanAdvance(c, text[:len(text)-len(leadTrim)], fontSize, weight)
 	}
 	if !shimmer.active {
 		ui.Box(c).Width(fullW).Padding(0, 0, 0, leadW).Shrink(0).Children(func() {
-			ui.Text(c, trimmed).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Shrink(0)
+			txt := ui.Text(c, trimmed).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Shrink(0)
+			if weight > 0 {
+				txt.FontWeight(weight)
+			}
 		})
 		return fullW
 	}
@@ -396,11 +404,11 @@ func renderAgentSegmentText(c *ui.Context, text string, xStart, fontSize float32
 	x := xStart + leadW
 	for _, r := range runes {
 		s := string(r)
-		w, _ := agentExactSpanAdvance(c, s, fontSize)
+		w, _ := agentExactSpanAdvance(c, s, fontSize, weight)
 		xc := x + w/2
 		col := shimmer.colorAt(xc, color)
 		sh := shimmer.shadowAt(xc)
-		spans = append(spans, ui.Span{Text: s, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"})
+		spans = append(spans, ui.Span{Text: s, Size: fontSize, Weight: weight, Color: col, Shadow: sh, Features: "tnum"})
 		x += w
 	}
 	ui.Box(c).Width(fullW).Padding(0, 0, 0, leadW).Shrink(0).Children(func() {
@@ -413,6 +421,7 @@ type agentMorphTokenStyle struct {
 	Progress    float32
 	XStart      float32
 	FontSize    float32
+	Weight      int
 	Color       ui.Color
 	Shimmer     agentShimmerBand
 	Lightweight bool
@@ -421,12 +430,12 @@ type agentMorphTokenStyle struct {
 // renderCodexBlurToken crossfades one changed word or number run while smoothly
 // interpolating its width so trailing text glides without jumping.
 func renderAgentBlurToken(c *ui.Context, oldText, newText string, st agentMorphTokenStyle) float32 {
-	p, xStart, fontSize, color, shimmer := st.Progress, st.XStart, st.FontSize, st.Color, st.Shimmer
+	p, xStart, fontSize, weight, color, shimmer := st.Progress, st.XStart, st.FontSize, st.Weight, st.Color, st.Shimmer
 	if p >= 0.999 {
-		return renderAgentSegmentText(c, newText, xStart, fontSize, color, shimmer)
+		return renderAgentSegmentText(c, newText, xStart, fontSize, weight, color, shimmer)
 	}
-	oldW, oldH := agentExactSpanAdvance(c, oldText, fontSize)
-	newW, newH := agentExactSpanAdvance(c, newText, fontSize)
+	oldW, oldH := agentExactSpanAdvance(c, oldText, fontSize, weight)
+	newW, newH := agentExactSpanAdvance(c, newText, fontSize, weight)
 	slotH := max(oldH, newH)
 	if slotH < fontSize {
 		slotH = float32(math.Ceil(float64(fontSize * 1.28)))
@@ -442,7 +451,7 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, st agentMorphT
 	box.Children(func() {
 		alphaOut := clamp01(1 - p*1.45)
 		if alphaOut > 0.01 && oldText != "" {
-			oldEl := ui.RichText(c, ui.Span{Text: oldText, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
+			oldEl := ui.RichText(c, ui.Span{Text: oldText, Size: fontSize, Weight: weight, Color: col, Shadow: sh, Features: "tnum"}).
 				SingleLine().Absolute().Left(0).Top(0).Opacity(alphaOut).IgnoreInput(true).AccessHidden(true)
 			if !st.Lightweight {
 				if sig := 1.15 * p; sig > 0.05 {
@@ -454,7 +463,7 @@ func renderAgentBlurToken(c *ui.Context, oldText, newText string, st agentMorphT
 		if alphaIn < 0.001 {
 			alphaIn = 0.001
 		}
-		newEl := ui.RichText(c, ui.Span{Text: newText, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
+		newEl := ui.RichText(c, ui.Span{Text: newText, Size: fontSize, Weight: weight, Color: col, Shadow: sh, Features: "tnum"}).
 			SingleLine().Absolute().Left(0).Top(0).Opacity(alphaIn)
 		if !st.Lightweight {
 			if sig := 1.15 * (1 - p); sig > 0.05 {
@@ -503,10 +512,10 @@ func AccentShimmerGlow(dark bool, accent ui.Color) ui.Color {
 }
 
 func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, st agentMorphTokenStyle) float32 {
-	p, xStart, fontSize, color, shimmer := st.Progress, st.XStart, st.FontSize, st.Color, st.Shimmer
+	p, xStart, fontSize, weight, color, shimmer := st.Progress, st.XStart, st.FontSize, st.Weight, st.Color, st.Shimmer
 	oldS, newS := string(oldDigit), string(newDigit)
-	wOld, hOld := c.MeasureText(0, ui.Span{Text: oldS, Size: fontSize, Features: "tnum"})
-	wNew, hNew := c.MeasureText(0, ui.Span{Text: newS, Size: fontSize, Features: "tnum"})
+	wOld, hOld := c.MeasureText(0, ui.Span{Text: oldS, Size: fontSize, Weight: weight, Features: "tnum"})
+	wNew, hNew := c.MeasureText(0, ui.Span{Text: newS, Size: fontSize, Weight: weight, Features: "tnum"})
 	slotW := max(wOld, wNew)
 	if slotW < fontSize*0.45 {
 		slotW = fontSize * 0.58
@@ -530,7 +539,7 @@ func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, st agentMor
 			newY = -travel * (1 - p)
 		}
 		if alpha := 1 - p; alpha > 0.01 {
-			oldEl := ui.RichText(c, ui.Span{Text: oldS, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
+			oldEl := ui.RichText(c, ui.Span{Text: oldS, Size: fontSize, Weight: weight, Color: col, Shadow: sh, Features: "tnum"}).
 				SingleLine().Absolute().Left(0).Top(0).
 				Translate(0, oldY).Opacity(alpha).IgnoreInput(true).AccessHidden(true)
 			if !st.Lightweight {
@@ -539,7 +548,7 @@ func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, st agentMor
 				}
 			}
 		}
-		newEl := ui.RichText(c, ui.Span{Text: newS, Size: fontSize, Color: col, Shadow: sh, Features: "tnum"}).
+		newEl := ui.RichText(c, ui.Span{Text: newS, Size: fontSize, Weight: weight, Color: col, Shadow: sh, Features: "tnum"}).
 			SingleLine().Absolute().Left(0).Top(0).
 			Translate(0, newY).Opacity(p).IgnoreInput(true).AccessHidden(true)
 		if !st.Lightweight {

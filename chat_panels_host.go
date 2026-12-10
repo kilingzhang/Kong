@@ -638,6 +638,21 @@ type approvalsHost struct {
 
 func (h *approvalsHost) Messages(c *ui.Context) locales.Messages { return h.a.tx(c) }
 func (h *approvalsHost) Viewport() kit.ViewportProfile           { return h.a.viewport }
+func (h *approvalsHost) RenderAgentMarkdown(c *ui.Context, opts approvalsui.AgentMarkdownOpts) ui.Element {
+	style := chat.AgentMarkdownChatStyle
+	switch opts.Style {
+	case approvalsui.AgentMarkdownPreviewStyle:
+		style = chat.AgentMarkdownPreviewStyle
+	case approvalsui.AgentMarkdownCardStyle:
+		style = chat.AgentMarkdownCardStyle
+	}
+	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
+		BlockID: opts.BlockID, Tx: h.a.tx(c),
+		Source: opts.Source, Style: style,
+		Tone: opts.Tone, ToneOverride: opts.ToneOverride,
+		MaxLines: opts.MaxLines, Streaming: opts.Streaming,
+	})
+}
 func (h *approvalsHost) Surfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return h.a.agentSurfaces(t, p)
 }

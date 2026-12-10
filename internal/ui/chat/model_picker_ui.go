@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx, scopeLoading bool) {
+func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortFrameCtx, scopeLoading bool, viewH float32) {
 	p, tones, surf, tx, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.st
 	keyID, popSID, scope, q := fc.KeyID, fc.popSID, fc.Scope, fc.q
 	if scopeLoading {
@@ -21,10 +21,10 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 		return
 	}
 	if scope == ComposerScopeFavorites && q == "" {
-		ui.Column(c.Key("model-fav-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
-			AlignItems(ui.Start).Children(func() {
-			ui.Text(c, tx.AgentModelFavoritesEmpty()).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary)
-			ui.Text(c, tx.ComposerPickerFavSubtitle()).FontSize(11.5).TextColor(tones.Tertiary)
+		ui.Column(c.Key("model-fav-empty-"+keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
+			Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Text(c, tx.AgentModelFavoritesEmpty()).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary).TextAlign(ui.Center)
+			ui.Text(c, tx.ComposerPickerFavSubtitle()).FontSize(11.5).TextColor(tones.Tertiary).TextAlign(ui.Center)
 			browseLbl := tx.ComposerPickerBrowseCurrentFmt(fc.activeAgentLabel)
 			browseBtn := ui.ButtonBase(c.Key("model-fav-browse-agent-"+keyID)).
 				Height(a.Host.TouchControlSize(c, 26)).Padding(0, 12).Radius(8).Gap(5).
@@ -51,15 +51,15 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 	}
 	if scope == agentproto.EngineClaude && q == "" {
 		clSt, _ := a.Host.ClaudeStatusForServer(popSID)
-		ui.Column(c.Key("model-claude-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
-			AlignItems(ui.Start).Children(func() {
+		ui.Column(c.Key("model-claude-empty-"+keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
+			Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			msg := tx.ClaudeStatusAuthRequired()
 			if !clSt.Installed {
 				msg = tx.ClaudeStatusMissingBinary()
 			}
-			ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary)
+			ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary).TextAlign(ui.Center)
 			emptyBtnH := a.Host.TouchControlSize(c, 26)
-			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if !clSt.Installed && popSID == kit.LocalServerID {
 					instBtn := ui.ButtonBase(c.Key("model-claude-install-"+keyID)).
 						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
@@ -105,15 +105,15 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 	}
 	if scope == agentproto.EngineAntigravity && q == "" {
 		agySt, _ := a.AntigravityStatusForServer(popSID)
-		ui.Column(c.Key("model-agy-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
-			AlignItems(ui.Start).Children(func() {
+		ui.Column(c.Key("model-agy-empty-"+keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
+			Padding(0, 10).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			msg := tx.AgyStatusAuthRequired()
 			if !agySt.Installed {
 				msg = tx.AgyStatusMissingBinary()
 			}
-			ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary)
+			ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary).TextAlign(ui.Center)
 			emptyBtnH := a.Host.TouchControlSize(c, 26)
-			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().Gap(6).Wrap().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if agySt.Installed && !agySt.Account.SignedIn {
 					signBtn := ui.ButtonBase(c.Key("model-agy-signin-"+keyID)).
 						Height(emptyBtnH).Padding(0, 12).Radius(8).Center().
@@ -168,7 +168,8 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 			return
 		}
 	}
-	ui.Row(c).Padding(12, 8).Children(func() {
+	ui.Row(c.Key("model-no-matches-" + keyID)).FillWidth().MinHeight(max(float32(48), viewH)).
+		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		ui.Text(c, tx.AgentModelNoMatches()).FontSize(12).TextColor(tones.Tertiary)
 	})
 }

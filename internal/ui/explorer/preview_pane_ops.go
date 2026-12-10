@@ -36,7 +36,7 @@ func (ex *Controller) followPreviewLink(blockID string, fp *filePreviewPane, tar
 	if target.ServerID == "" {
 		target.ServerID = fp.serverID
 	}
-	if ex.host.ShowOpenFileTab(blockID, fp.projectRoot, target) {
+	if !strings.HasSuffix(blockID, "#preview") && ex.host.ShowOpenFileTab(previewHostBlockID(blockID), fp.projectRoot, target) {
 		ex.host.RecordWorkspaceNav()
 		return
 	}
@@ -354,7 +354,11 @@ func (ex *Controller) syncFilePreviewAfterFileChange(sessionID string, changes [
 				fp.applyTargetDiff(tgt, false)
 			}
 			if completed || fp.kind == fileKindNotFound || !fp.loading {
-				fp.reloadDiskData(ex)
+				if fp.isDirty() {
+					fp.edit.externalModified = true
+				} else {
+					fp.reloadDiskData(ex)
+				}
 			}
 			break
 		}
@@ -408,6 +412,14 @@ func (fp *filePreviewPane) openTarget(ex *Controller, target kit.FilePreviewTarg
 		fp.git = previewfs.GitFileInfo{}
 		fp.agentContext = nil
 		fp.frontMatter = nil
+		fp.edit = fpEditState{}
+		fp.outline = fpOutlineState{}
+		fp.siblings = fpSiblingState{}
+		fp.mediaView.imgZoom = 0
+		fp.mediaView.imgBackdrop = 0
+		fp.mediaView.imgScroll = ui.ScrollState{}
+		fp.edState.ReadOnly = true
+		fp.edState.OnInput = nil
 	}
 	fp.path = target.Path
 	fp.projectRoot = projectRoot

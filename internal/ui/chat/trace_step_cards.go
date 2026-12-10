@@ -535,20 +535,31 @@ func (a *Controller) PrepareAgentTraceStepCard(
 					})
 				}
 				if promptText != "" {
-					ui.Text(c, promptText).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+					a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+						BlockID: blockID, ProjectRoot: projectRoot, Tx: tx,
+						Source: promptText, MarkdownOpts: cardMdOpts,
+						Tone: tones.Secondary, ToneOverride: true,
+					})
 				}
 				if outText != "" {
 					outCol := tones.Secondary
 					if item.Status == "failed" {
 						outCol = p.Danger
 					}
-					ui.Text(c, outText).FontSize(11.5).TextColor(outCol).FillWidth().MinWidth(0)
+					a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+						BlockID: blockID, ProjectRoot: projectRoot, Tx: tx,
+						Source: outText, MarkdownOpts: cardMdOpts,
+						Tone: outCol, ToneOverride: true,
+					})
 				}
 			})
 		}
 		return toolcards.CardPrep{Actions: actions, RenderBody: renderBody}, true
 
-	case "review_entered", "review_exited", "hook_prompt", "hook", "tool_output":
+	case "review_entered", "review_exited", "hook_prompt":
+		return a.Host.ToolCards().PrepareAgentProseCard(c, tones, cardMdOpts, ToToolCardItem(item)), true
+
+	case "hook", "tool_output":
 		return a.Host.ToolCards().PrepareGenericCard(c, tones, cardMdOpts, ToToolCardItem(item)), true
 
 	case "unknown_item":

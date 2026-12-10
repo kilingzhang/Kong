@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -102,6 +103,114 @@ func TestSystemEventNotificationRowsRenderAndInteract(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = f.Close()
+	}
+}
+
+// A restricted answer renders as a moderation notice: no body, no session link, no raw text.
+func TestRestrictedAnswerNotificationRowsRenderModerationNotice(t *testing.T) {
+	tx := locales.In("en")
+	ctrl := NewController(nil)
+	items := []*RenderItem{
+		{
+			ItemKey:       "hidden-1",
+			Source:        agentproto.TurnItemSourceAnswerHidden,
+			Status:        agentproto.SubagentStatusCompleted,
+			StartedAtMs:   1000,
+			CompletedAtMs: 1500,
+		},
+		{
+			ItemKey: "blocked-1",
+			Source:  agentproto.TurnItemSourceAnswerBlocked,
+			Status:  agentproto.SubagentStatusCompleted,
+		},
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		tones := kit.AgentChatTones(0, c.Theme(), p)
+		ui.Column(c.Key("notif-harness")).Fill().Padding(16).Gap(10).Background(p.Canvas).Children(func() {
+			for _, it := range items {
+				ctrl.RenderNotificationRow(c, NotificationRowArgs{
+					Theme:   c.Theme(),
+					Palette: p,
+					Tones:   tones,
+					Tx:      tx,
+					BlockID: "blk-1",
+					Item:    it,
+				})
+			}
+		})
+	}, 680, 160)
+	tester.Frame()
+
+	for _, want := range []string{tx.SysNotifAnswerHidden(), tx.SysNotifAnswerBlocked()} {
+		if !tester.HasText(want) {
+			t.Fatalf("missing moderation notice %q; texts=%v", want, tester.Texts())
+		}
+	}
+	if tester.HasText(tx.SysNotifShowDetails()) || tester.HasText(tx.SysNotifOpenSession()) {
+		t.Fatalf("a moderation notice must not offer details or a session link; texts=%v", tester.Texts())
+	}
+}
+
+// A wellbeing helpline note replaces a hidden answer and must read in full: it wraps
+// instead of truncating, in every language.
+func TestWellbeingNoticeRowReadsInFull(t *testing.T) {
+	ctrl := NewController(nil)
+	for _, tc := range []struct {
+		name  string
+		lang  string
+		start string
+		end   string
+	}{
+		{name: "english", lang: "en", start: "This reply was withheld.", end: "contact local emergency services."},
+		{name: "simplified chinese", lang: "zh-Hans", start: "这条回复已隐藏。", end: "请立即联系当地急救服务。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := locales.In(tc.lang)
+			tester := ui.NewTester(func(c *ui.Context) {
+				p := kit.Colors(c.Theme().Dark)
+				tones := kit.AgentChatTones(0, c.Theme(), p)
+				ui.Column(c.Key("notif-harness")).Fill().Padding(16).Background(p.Canvas).Children(func() {
+					ctrl.RenderNotificationRow(c, NotificationRowArgs{
+						Theme:   c.Theme(),
+						Palette: p,
+						Tones:   tones,
+						Tx:      tx,
+						BlockID: "blk-1",
+						Item: &RenderItem{
+							ItemKey:       "wellbeing-1",
+							Source:        agentproto.TurnItemSourceAnswerWellbeing,
+							Status:        agentproto.SubagentStatusCompleted,
+							StartedAtMs:   1000,
+							CompletedAtMs: 1500,
+						},
+					})
+				})
+			}, 420, 220)
+			tester.Frame()
+
+			for _, want := range []string{tc.start, tc.end} {
+				if !tester.HasText(want) {
+					t.Fatalf("the wellbeing note must show %q in full; texts=%v", want, tester.Texts())
+				}
+			}
+			if tester.HasText("…") {
+				t.Fatalf("the wellbeing note must not truncate; texts=%v", tester.Texts())
+			}
+			if tester.HasText(tx.SysNotifAnswerHidden()) {
+				t.Fatalf("a wellbeing note must not fall back to the generic hidden notice; texts=%v", tester.Texts())
+			}
+			var noteHeight float32
+			for _, info := range tester.AccessAll() {
+				if strings.Contains(info.Name, tc.start) {
+					noteHeight = info.Bounds.H
+				}
+			}
+			if noteHeight < 40 {
+				t.Fatalf("the wellbeing note must wrap over several lines, got height %.1f; access=%v", noteHeight, tester.AccessAll())
+			}
+		})
 	}
 }
 

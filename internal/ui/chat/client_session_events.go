@@ -38,6 +38,10 @@ func (a *Controller) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
 	if (evStepKind == "" || evStepKind == "completed" || evStepKind == "running") && ev.Item != nil && ev.Item.Kind != "" {
 		evStepKind = ev.Item.Kind
 	}
+	if ev.Item != nil && agentproto.IsRestrictedAnswer(*ev.Item) {
+		// Moderation replaces the content, but the answer still ends a model step.
+		evStepKind = "assistant"
+	}
 	promoteOnModelStep := a.sessionUsesModelStepBackgroundPromotion(ev.SessionID)
 	if agentchat.IsModelStepKind(evStepKind) && (ev.Type == "item_started" || ev.Type == "item_completed") {
 		a.recordAgentRunningToolsDiag(sv, ev)
@@ -481,6 +485,10 @@ func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.S
 			kind = "commentary"
 		}
 		ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, kind)
+		if agentchat.IsRestrictedAnswerItem(ri) {
+			// Safety moderation replaced this answer; a late delta must not revive its text.
+			return
+		}
 		if ev.Status == "commentary" && ri.Kind != kind {
 			ri.Kind = kind
 			sv.UpdatePendingBackgroundCommand(ri)
@@ -568,6 +576,10 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 			return
 		}
 	}
+	if ev.Item != nil && agentproto.IsRestrictedAnswer(*ev.Item) {
+		a.applyAgentRestrictedAnswerCompleted(sv, ev, kind)
+		return
+	}
 	ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, kind)
 	if sv.streamedReply.item == ri {
 		sv.streamedReply.release()
@@ -638,6 +650,19 @@ func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto
 	}
 	a.settleOvertakenAgentThoughts(sv, ev)
 
+}
+
+// applyAgentRestrictedAnswerCompleted replaces an answer that provider safety moderation
+// restricted with its notification. It is the only completed handler that runs for such an
+// item: the generic merge would copy the raw answer text back out of the event.
+func (a *Controller) applyAgentRestrictedAnswerCompleted(sv *SessionView, ev agentproto.SessionEvent, itemKind string) {
+	ri := a.findOrCreateAgentRenderItem(sv, ev.ItemID, ev.TurnID, itemKind)
+	if sv.streamedReply.item == ri {
+		sv.streamedReply.release()
+	}
+	agentchat.RestrictAnswerItem(ri, *ev.Item)
+	sv.UpdatePendingBackgroundCommand(ri)
+	a.settleOvertakenAgentThoughts(sv, ev)
 }
 
 func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto.SessionEvent) {

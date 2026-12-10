@@ -301,7 +301,7 @@ func (w *Controller) detachAndParkSessionBlock(b *kit.UIBlock) {
 		// Park the client stream but leave the PTY running in the
 		// background, as terminal panes always have.
 		w.host.TerminalDetachView(b.ID)
-	case kit.BlockKindFilePreview:
+	case kit.BlockKindFilePreview, kit.BlockKindExplorer:
 		// A hidden preview gives up its native video player and web
 		// view; rendering the pane again opens them back up.
 		w.host.DetachPreviewMedia(b.ID)

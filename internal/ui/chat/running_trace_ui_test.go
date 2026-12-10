@@ -70,7 +70,7 @@ func (h *runningTraceTestHost) ProseLineHeight() float32 {
 	return 1.62
 }
 
-func TestMinimalLiveThoughtUsesSingleExpandedScrollBody(t *testing.T) {
+func TestFocusedLiveThoughtUsesSingleExpandedScrollBody(t *testing.T) {
 	const thoughtText = "Checking the shared timeline scroll state"
 
 	fake := newFakeChatHost()
@@ -101,7 +101,7 @@ func TestMinimalLiveThoughtUsesSingleExpandedScrollBody(t *testing.T) {
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		p := kit.Colors(c.Theme().Dark)
 		ui.Column(c).Padding(16).Children(func() {
-			ctrl.renderAgentMinimalRunningTrace(c, agentMinimalTraceArgs{
+			ctrl.renderAgentFocusedRunningTrace(c, agentMinimalTraceArgs{
 				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p), Tx: tx,
 				BlockID: "block-live-thought", Sv: sv, ProjectRoot: "/tmp",
 				TraceKey: "turn-live-thought",
@@ -120,7 +120,7 @@ func TestMinimalLiveThoughtUsesSingleExpandedScrollBody(t *testing.T) {
 		}
 	}
 	if count != 1 {
-		t.Fatalf("expected the live thought body once, got %d; texts=%v", count, tt.Texts())
+		t.Fatalf("expected the thought body once inside expanded history, got %d; texts=%v", count, tt.Texts())
 	}
 	commandRendered := false
 	for _, info := range tt.AccessAll() {

@@ -59,6 +59,26 @@ func inlineLegacyAgentComposerSkills(pv *PaneView) {
 	pv.SelectedSkills = nil
 }
 
+// agentComposerDraftHasSkill reports whether the draft already names the
+// skill outside the trigger being replaced, so choosing it again does not
+// write a second $skill token.
+func agentComposerDraftHasSkill(draft, name string, triggerStart, triggerEnd int) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	catalog := []agentproto.SkillMeta{{Name: name, Enabled: true}}
+	for _, tok := range agentchat.ScanSkillTokens(draft, catalog) {
+		if tok.Start >= triggerStart && tok.End <= triggerEnd {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(tok.Name), name) {
+			return true
+		}
+	}
+	return false
+}
+
 // agentComposerBuiltinCommands is the set of slash commands Kong itself acts
 // on. It mirrors the ids used by the slash popup without depending on the
 // current session's menu, since a chip only marks a command that already ran
@@ -77,15 +97,23 @@ var agentComposerBuiltinCommands = map[string]bool{
 	"swarm":        true,
 }
 
+type composerTokenChipKind uint8
+
+const (
+	composerChipCommand composerTokenChipKind = iota
+	composerChipSkill
+	composerChipMention
+)
+
 type agentComposerTokenChip struct {
-	Start   int
-	End     int
-	Text    string
-	TextW   float32
-	TextH   float32
-	CardW   float32
-	CardH   float32
-	IsSkill bool
+	Start  int
+	End    int
+	Text   string
+	TextW  float32
+	TextH  float32
+	CardW  float32
+	CardH  float32
+	Kind   composerTokenChipKind
 }
 
 // selection snaps an interior endpoint outward so mouse selections and caret
@@ -110,6 +138,7 @@ func (chip agentComposerTokenChip) selection(anchor, caret int) (int, int) {
 type agentComposerTokenChipArgs struct {
 	T       *ui.Theme
 	P       kit.Palette
+	Tones   kit.AgentTones
 	Blk     *kit.UIBlock
 	Pv      *PaneView
 	Proj    agentproto.Project
@@ -127,9 +156,9 @@ func (a *Controller) snapAgentComposerTokenChipSelection(in ui.Element, args age
 	runes := []rune(args.Pv.Draft)
 	var settled []agentComposerTokenChip
 	for _, chip := range a.agentComposerTokenChipRanges(args.Pv.Draft, args) {
-		// Leave a trailing $skill unlocked until trigger state decides whether
-		// the completion popup owns it.
-		if chip.IsSkill && chip.End == len(runes) {
+		// Leave a trailing $skill or @mention unlocked until trigger state
+		// decides whether the completion popup owns it.
+		if (chip.Kind == composerChipSkill || chip.Kind == composerChipMention) && chip.End == len(runes) {
 			continue
 		}
 		settled = append(settled, chip)
@@ -177,11 +206,23 @@ func (a *Controller) renderAgentComposerTokenChips(
 	}
 
 	dark := args.T != nil && args.T.Dark
-	style := composerTokenChipStyle{
+	tones := args.Tones
+	if tones == (kit.AgentTones{}) && a.Host != nil && args.T != nil {
+		tones = a.Host.AgentChatTones(args.T, args.P)
+	}
+	accentFg, accentBg, accentBorder := agentAccentInlineChipColors(args.P, dark)
+	accentStyle := composerTokenChipStyle{
 		fontSize:  fontSize,
-		textColor: args.P.Accent,
-		fill:      args.P.Accent.Alpha(kit.MapBoolFloat(dark, 0.15, 0.08)),
-		border:    args.P.Accent.Alpha(kit.MapBoolFloat(dark, 0.32, 0.22)),
+		textColor: accentFg,
+		fill:      accentBg,
+		border:    accentBorder,
+	}
+	mentionFg, mentionBg, mentionBorder := agentMentionInlineChipColors(args.P, tones, dark)
+	mentionStyle := composerTokenChipStyle{
+		fontSize:  fontSize,
+		textColor: mentionFg,
+		fill:      mentionBg,
+		border:    mentionBorder,
 	}
 	// The body paints before its children, which places the card fill and
 	// label under the input's selection highlight and caret.
@@ -189,11 +230,15 @@ func (a *Controller) renderAgentComposerTokenChips(
 		drawAll := func() {
 			rects := pv.ComposerChips.Rects[:0]
 			for _, chip := range chips {
+				chipStyle := accentStyle
+				if chip.Kind == composerChipMention {
+					chipStyle = mentionStyle
+				}
 				for _, r := range in.TextRangeRects(chip.Start, chip.Start+1) {
 					if r.W <= 1 || r.H <= 1 {
 						continue
 					}
-					card := drawAgentComposerTokenChipCard(pt, chip, r, bodyBox, style)
+					card := drawAgentComposerTokenChipCard(pt, chip, r, bodyBox, chipStyle)
 					rects = append(rects, card)
 					break
 				}
@@ -367,6 +412,10 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 	runes := []rune(draft)
 	var chips []agentComposerTokenChip
 	engine := a.effectivePaneEngine(args.Blk, args.Pv)
+	serverID := a.Host.BlockWorkspaceServerID(args.Blk)
+	if serverID == gateway.LocalServerID && args.HasProj && args.Proj.ID != "" {
+		serverID, _ = kit.SplitServerEntityID(args.Proj.ID)
+	}
 	if strings.Contains(draft, "$") && args.HasProj && args.Proj.ID != "" {
 		skills := a.agentEnsureSkillsLoadedForEngine(args.Proj.ID, engine, false)
 		for _, tok := range agentchat.ScanSkillTokens(draft, skills) {
@@ -379,19 +428,43 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 				continue
 			}
 			chips = append(chips, agentComposerTokenChip{
-				Start:   tok.Start,
-				End:     tok.End,
-				Text:    string(runes[tok.Start:tok.End]),
-				IsSkill: true,
+				Start: tok.Start,
+				End:   tok.End,
+				Text:  string(runes[tok.Start:tok.End]),
+				Kind:  composerChipSkill,
 			})
 		}
 	}
-	serverID := a.Host.BlockWorkspaceServerID(args.Blk)
-	if serverID == gateway.LocalServerID && args.HasProj && args.Proj.ID != "" {
-		serverID, _ = kit.SplitServerEntityID(args.Proj.ID)
+	if strings.Contains(draft, "@") {
+		projectRoot := ""
+		if args.HasProj {
+			projectRoot = args.Proj.RootPath
+		}
+		var fileExists func(string) bool
+		if projectRoot != "" && a.gwMgr != nil {
+			fileExists = func(absPath string) bool {
+				exists, _ := a.gwMgr.AgentCachedFileExistsForServer(serverID, absPath)
+				return exists
+			}
+		}
+		for _, tok := range agentScanInlineMentionTokens(draft, projectRoot, args.Pv.Mentions, fileExists) {
+			if args.Trig.Kind == "@" && args.Trig.Start == tok.Start && tok.End == len(runes) {
+				continue
+			}
+			if tok.Start < 0 || tok.End > len(runes) || tok.Start >= tok.End {
+				continue
+			}
+			chips = append(chips, agentComposerTokenChip{
+				Start: tok.Start,
+				End:   tok.End,
+				Text:  string(runes[tok.Start:tok.End]),
+				Kind:  composerChipMention,
+			})
+		}
 	}
 	if chip, ok := a.agentComposerCommandChip(draft, serverID, engine); ok && chip.Start >= 0 && chip.End <= len(runes) && chip.Start < chip.End {
 		chip.Text = string(runes[chip.Start:chip.End])
+		chip.Kind = composerChipCommand
 		chips = append(chips, chip)
 	}
 	if len(chips) > 1 {

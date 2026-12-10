@@ -105,6 +105,17 @@ func (h *settingsHost) ApplyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UI
 	return h.a.applyTheme(c)
 }
 
+func (h *settingsHost) RenderAgentMarkdown(c *ui.Context, opts settingsui.AgentMarkdownOpts) ui.Element {
+	style := chat.AgentMarkdownChatStyle
+	if opts.Preview {
+		style = chat.AgentMarkdownPreviewStyle
+	}
+	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
+		BlockID: opts.BlockID, Source: opts.Source, Style: style,
+		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
+	})
+}
+
 func (h *settingsHost) RegisterShortcuts(c *ui.Context)         { h.a.shortcuts().Register(c) }
 func (h *settingsHost) ShortcutSettingsDidNavigate()            { h.a.shortcutSettingsDidNavigate() }
 func (h *settingsHost) CancelShortcutRecording()                { h.a.shortcuts().CancelRecording() }

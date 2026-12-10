@@ -35,6 +35,7 @@ type Host interface {
 	SlotProfileDetail(tx locales.Messages, slotID string) (modelLabel, effortLabel string)
 	ExecutionProfiles() []agentproto.ExecutionProfile
 	LoadScreenshotImage(path string) ui.ImageSource
+	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
 
 	EnsureOrchestratorSplitOpen(chatBlockID, sessionID string) string
 	TriggerOrchestratorEnable(sessionID, plannerSlot, executorSlot string)
@@ -53,6 +54,17 @@ type Host interface {
 	SwarmBoardJumpToSeq(sessionID string, seq int64)
 	RequestSwarmBoardDeltaOnce(sessionID, swarmID string, afterSeq int64)
 	StartSwarm(blockID, sessionID, goal, mode string)
+}
+
+// AgentMarkdownOpts selects transcript Markdown rendering for agent-generated
+// content in Orchestrator and Swarm surfaces.
+type AgentMarkdownOpts struct {
+	BlockID      string
+	Source       string
+	Tone         ui.Color
+	ToneOverride bool
+	MaxLines     int
+	Preview      bool
 }
 
 // PaneUIState stores per-session scroll, dismiss, and tab selection for the Orchestrator pane.

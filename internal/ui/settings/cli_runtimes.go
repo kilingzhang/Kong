@@ -46,10 +46,9 @@ type cliRuntimeRowSpec struct {
 }
 
 type cliRuntimeRowRenderOpts struct {
-	summaryMode                bool
-	subpage                    string
-	accountHint                string
-	allowManageWhenUninstalled bool
+	summaryMode bool
+	subpage     string
+	accountHint string
 }
 
 type runtimeUninstallDialogArgs struct {
@@ -215,6 +214,20 @@ func (s *Controller) externalCLIRowSpec(tx locales.Messages, driver string) cliR
 	}
 	drv := driver
 	opID := st.OperationID
+	if driver == agentproto.EnginePi {
+		if pi := s.piProviderStateFor(previewSID); pi.Loaded && pi.Status.Installed {
+			st.Installed = true
+			if st.ExecutablePath == "" {
+				st.ExecutablePath = pi.Status.BinaryPath
+			}
+			if st.InstalledVersion == "" {
+				st.InstalledVersion = pi.Status.Version
+			}
+			if st.AuthStatus == "" {
+				st.AuthStatus = pi.Status.AuthStatus
+			}
+		}
+	}
 	return cliRuntimeRowSpec{
 		keyPrefix:      keyPrefix,
 		icon:           icon,
@@ -343,13 +356,12 @@ func (s *Controller) cliRuntimeSingleSubpage(c *ui.Context, p kit.Palette, card 
 
 func (s *Controller) renderCLIRuntimeSummaryRow(
 	c *ui.Context, p kit.Palette, spec cliRuntimeRowSpec,
-	subpage, accountHint string, allowManageWhenUninstalled bool,
+	subpage, accountHint string,
 ) {
 	s.renderCLIRuntimeRowCore(c, p, spec, cliRuntimeRowRenderOpts{
-		summaryMode:                true,
-		subpage:                    subpage,
-		accountHint:                accountHint,
-		allowManageWhenUninstalled: allowManageWhenUninstalled,
+		summaryMode: true,
+		subpage:     subpage,
+		accountHint: accountHint,
 	})
 }
 
@@ -425,10 +437,6 @@ func (s *Controller) renderCLIRuntimeRowCore(c *ui.Context, p kit.Palette, spec 
 				if isRetry && spec.retryAriaLabel != "" {
 					btn.Label(spec.retryAriaLabel)
 				}
-				if opts.summaryMode && opts.allowManageWhenUninstalled && opts.subpage != "" {
-					kit.SettingsButton(c, spec.keyPrefix+"-manage", p, tx.AgentsManageAction()).
-						OnClick(func() { s.NavigateSubpage(opts.subpage) })
-				}
 				return
 			}
 
@@ -502,20 +510,29 @@ func clamp01(v float32) float32 {
 func (s *Controller) cliRuntimesMainSection(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
 	previewSID := s.SettingsPreviewServerID()
+	s.ensurePiProviderStatusFor(previewSID)
 	hints := s.cliRuntimeAccountHintsForServer(tx, previewSID)
 
 	kit.SettingsHeadingRow(c, p, tx.AgentsMainHeading(), nil, true)
 
 	kit.SettingsCard(c, card, func() {
-		s.renderCLIRuntimeSummaryRow(c, p, s.codexCLIRowSpec(tx), "agent_codex", "", false)
+		s.renderCLIRuntimeSummaryRow(c, p, s.codexCLIRowSpec(tx), "agent_codex", "")
 		kit.SettingsRule(c, p)
-		s.renderCLIRuntimeSummaryRow(c, p, s.externalCLIRowSpec(tx, agentproto.EngineClaude), "agent_claude", hints.ClaudeHint, hints.ClaudeAllowManage)
+		s.renderCLIRuntimeSummaryRow(c, p, s.externalCLIRowSpec(tx, agentproto.EngineClaude), "agent_claude", hints.ClaudeHint)
 		kit.SettingsRule(c, p)
-		s.renderCLIRuntimeSummaryRow(c, p, s.agyCLIRowSpec(tx), "agent_antigravity", hints.AgyHint, hints.AgyAllowManage)
+		s.renderCLIRuntimeSummaryRow(c, p, s.agyCLIRowSpec(tx), "agent_antigravity", hints.AgyHint)
 
 		hiddenOptionalCount := 0
 		for _, drv := range []string{agentproto.EnginePi, agentproto.EngineOpenCode, agentproto.EngineGrok, agentproto.EngineCursor, agentproto.EngineKimi} {
 			spec := s.externalCLIRowSpec(tx, drv)
+			if drv == agentproto.EnginePi {
+				hiddenOptionalCount++
+				if s.CLIRuntimes.MoreExpanded {
+					kit.SettingsRule(c, p)
+					s.renderCLIRuntimeSummaryRow(c, p, spec, "agent_pi", hints.PiHint)
+				}
+				continue
+			}
 			if shouldAutoShowSecondaryCLI(spec.state) {
 				kit.SettingsRule(c, p)
 				s.renderCLIRuntimeRow(c, p, spec)

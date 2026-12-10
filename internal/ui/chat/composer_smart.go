@@ -150,6 +150,9 @@ func AgentComposerFileIcon(path string) kit.IconRef {
 	if AgentIsAudioPath(path) {
 		return kit.AudioWaveIcon
 	}
+	if agentproto.IsVideoAttachmentExt(path) || kit.IsVideoPreviewExt(path) {
+		return kit.FileVideoIcon
+	}
 	if agentIsImagePath(path) {
 		return kit.FileImageIcon
 	}
@@ -315,10 +318,16 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 			})
 		}
 	case "$":
+		text := "$" + item.skill.Name + " "
+		if agentComposerDraftHasSkill(pv.Draft, item.skill.Name, trig.Start, trig.End) {
+			// The skill is already written in the draft: selecting it again
+			// clears the half-typed trigger instead of adding a second token.
+			text = ""
+		}
 		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
 			Start: trig.Start,
 			End:   trig.End,
-			Text:  "$" + item.skill.Name + " ",
+			Text:  text,
 		}
 	case "/":
 		slashSID := a.Host.BlockWorkspaceServerID(blk)
@@ -454,7 +463,6 @@ type AgentUnifiedComposerArgs struct {
 	Running     bool
 	IsDraft     bool
 	OnSubmit    func(string)
-	onInterrupt func()
 }
 
 type agentBottomContextStripArgs struct {
@@ -705,7 +713,8 @@ func (a *Controller) AgentDraftUnsupportedModalityForEngine(serverID, engine str
 
 	hasAudioDraft := false
 	hasImageDraft := false
-	for _, m := range pv.Media {
+	inlineMedia, _ := AgentExtractInlineCitationMedia(pv.Draft)
+	for _, m := range append(inlineMedia, pv.Media...) {
 		switch m.Kind {
 		case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 			hasAudioDraft = true

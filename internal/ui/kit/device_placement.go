@@ -12,11 +12,13 @@ import (
 )
 
 type DevicePlacementState struct {
-	Requirements *kongproto.DeviceRequirements
-	Open         bool
-	NoMatch      bool
-	hardwareOpen bool
-	hostID       string
+	Requirements        *kongproto.DeviceRequirements
+	TargetServerID      string
+	WorkspaceAttachMode string
+	Open                bool
+	NoMatch             bool
+	hardwareOpen        bool
+	hostID              string
 }
 
 func (state *DevicePlacementState) SelectHost(serverID string) {
@@ -60,7 +62,14 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 	label := tx.DevicePlacementThisDevice()
 	resolved := ""
 	if options.Cards != nil {
-		resolved = devicePlacementCardLabel(options.Cards(), state.hostID, options.HostLabel)
+		lookupHost := state.hostID
+		if strings.TrimSpace(state.TargetServerID) != "" {
+			lookupHost = state.TargetServerID
+		}
+		resolved = devicePlacementCardLabel(options.Cards(), lookupHost, options.HostLabel)
+		if resolved == "" && strings.TrimSpace(state.TargetServerID) != "" {
+			resolved = state.TargetServerID
+		}
 	}
 	if resolved == "" {
 		resolved = DisplayHostLabel(options.HostLabel)
@@ -104,11 +113,14 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 		DragHeaderHeight: 56,
 	}, func(panel ui.Element, sheet bool) {
 		if !sheet {
-			panel.Width(320).Padding(12).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
+			panel.Width(380).Padding(14, 16).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).
+				AttachTo(anchor, ui.AnchorBottom, ui.AnchorTop).Margin(6, 0, 0, 0)
 		}
-		ui.Scroll(c.Key(key + "-scroll")).FillWidth().MaxHeight(340).Shrink(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, tx.DevicePlacementTitle()).FontWeight(600).TextColor(p.Text)
+		ui.Scroll(c.Key(key + "-scroll")).FillWidth().MaxHeight(360).Shrink(1).MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().Gap(10).Children(func() {
+				if !sheet {
+					ui.Text(c, tx.DevicePlacementTitle()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
+				}
 				automatic := state.Requirements != nil
 				SettingsRow(c, p, tx.DevicePlacementAutomatic(), "", func() {
 					SettingsSwitchKeyed(c.Key(key+"-automatic"), &automatic).Label(tx.DevicePlacementAutomatic()).Disabled(disabled).OnChange(func() {
@@ -119,6 +131,7 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 						}
 					})
 				})
+				SettingsRule(c, p)
 				if state.Requirements != nil {
 					var cards []kongproto.NodeCard
 					if options.Cards != nil {
@@ -132,11 +145,106 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 						renderDeviceHardwareFilters(c, key, p, tx, state.Requirements, cards, disabled)
 					}
 				} else {
-					ui.Text(c, tx.DevicePlacementKeepHost()).FontSize(12).TextColor(p.Muted)
+					var cards []kongproto.NodeCard
+					if options.Cards != nil {
+						cards = options.Cards()
+					}
+					if len(cards) > 0 {
+						targetOpts := []SelectOption{{Value: "", Label: tx.DevicePlacementThisDevice()}}
+						var selectedCard *kongproto.NodeCard
+						for i := range cards {
+							card := cards[i]
+							hid := strings.TrimSpace(card.HostID)
+							if hid == "" || hid == state.hostID {
+								continue
+							}
+							lbl := FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname)
+							if lbl == "" {
+								lbl = hid
+							}
+							if !card.Capabilities.SupportsAttachedWorkspace && card.Capabilities.AttachedWorkspaceStatus != "" {
+								lbl = lbl + " (" + attachedWorkspaceStatusLabel(tx, card.Capabilities.AttachedWorkspaceStatus) + ")"
+							}
+							targetOpts = append(targetOpts, SelectOption{Value: hid, Label: lbl})
+							if strings.EqualFold(hid, strings.TrimSpace(state.TargetServerID)) {
+								selectedCard = &cards[i]
+							}
+						}
+						if len(targetOpts) > 1 {
+							curTarget := strings.TrimSpace(state.TargetServerID)
+							sel := SettingsSelect(c.Key(key+"-remote-target"), &curTarget, targetOpts).FillWidth().Label(tx.DevicePlacementTitle()).Disabled(disabled)
+							if sel.Changed() {
+								state.TargetServerID = curTarget
+								if curTarget != "" {
+									state.WorkspaceAttachMode = kongproto.WorkspaceAttachModeAttach
+								} else {
+									state.WorkspaceAttachMode = ""
+								}
+							}
+							if state.TargetServerID == "" {
+								ui.Text(c, tx.DevicePlacementKeepHost()).FontSize(12).TextColor(p.Muted)
+							} else {
+								renderAttachedPlacementStatusCard(c, key, p, tx, selectedCard)
+							}
+						} else {
+							ui.Text(c, tx.DevicePlacementKeepHost()).FontSize(12).TextColor(p.Muted)
+						}
+					} else {
+						ui.Text(c, tx.DevicePlacementKeepHost()).FontSize(12).TextColor(p.Muted)
+					}
 				}
-				ui.Button(c.Key(key+"-done"), tx.DialogOK()).MinHeight(WorkspaceControlSize(c, 28)).OnClick(func() { state.Open = false })
+				ui.Row(c.Key(key+"-footer")).FillWidth().Justify(ui.End).Margin(2, 0, 0, 0).Children(func() {
+					SettingsButton(c, key+"-done", p, tx.DialogOK()).MinWidth(72).OnClick(func() { state.Open = false })
+				})
 			})
 		})
+	})
+}
+
+func attachedWorkspaceStatusLabel(tx locales.Messages, raw string) string {
+	switch strings.TrimSpace(raw) {
+	case kongproto.AttachedWorkspaceStatusFSKitDisabled:
+		return tx.DevicePlacementStatusFSKitDisabled()
+	case kongproto.AttachedWorkspaceStatusFSKitMissing:
+		return tx.DevicePlacementStatusFSKitMissing()
+	case kongproto.AttachedWorkspaceStatusWinFspMissing:
+		return tx.DevicePlacementStatusWinFspMissing()
+	case kongproto.AttachedWorkspaceStatusFuseUnavailable:
+		return tx.DevicePlacementStatusFuseUnavailable()
+	case kongproto.AttachedWorkspaceStatusUnsupportedOS:
+		return tx.DevicePlacementStatusRequiresMacOS26()
+	default:
+		return raw
+	}
+}
+
+func renderAttachedPlacementStatusCard(c *ui.Context, key string, p Palette, tx locales.Messages, selectedCard *kongproto.NodeCard) {
+	ui.Column(c.Key(key+"-attach-info")).FillWidth().Padding(10, 12).Radius(9).Gap(8).
+		Background(p.SurfaceSubtle).Border(1, p.Border).Children(func() {
+		ui.Text(c, tx.DevicePlacementAttachRemote()).FontSize(12).TextColor(p.Muted)
+		if selectedCard == nil {
+			return
+		}
+		if selectedCard.Capabilities.SupportsAttachedWorkspace {
+			ui.Row(c.Key(key+"-ready-badge")).FillWidth().Padding(6, 10).Radius(7).
+				Background(p.SuccessContainer).Children(func() {
+				ui.Text(c, tx.DevicePlacementMountReady()).FontSize(12).FontWeight(500).TextColor(p.Success)
+			})
+			return
+		}
+		if selectedCard.Capabilities.AttachedWorkspaceStatus == kongproto.AttachedWorkspaceStatusFSKitDisabled {
+			ui.Row(c.Key(key+"-fskit-warn")).FillWidth().Padding(7, 10).Radius(7).
+				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.22)).Children(func() {
+				ui.Text(c, tx.DevicePlacementFSKitDisabled()).FontSize(11.5).TextColor(p.Danger)
+			})
+			return
+		}
+		if st := selectedCard.Capabilities.AttachedWorkspaceStatus; st != "" {
+			ui.Row(c.Key(key+"-unavail-warn")).FillWidth().Padding(7, 10).Radius(7).
+				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.22)).Children(func() {
+				ui.Text(c, tx.DevicePlacementMountUnavailableFmt(attachedWorkspaceStatusLabel(tx, st))).FontSize(11.5).TextColor(p.Danger)
+			})
+		}
 	})
 }
 

@@ -215,6 +215,7 @@ type Controller struct {
 	SchedTasks             ScheduledTasksState
 	CLIRuntimes            CLIRuntimesUIState
 	AgentRuntimeRestart    map[string]*agentRuntimeRestartUIState
+	PiProviders            map[string]*PiProviderUIState
 	CodexAuth              CodexAuthUIState
 	AIProviders            AIProvidersUIState
 	RemoteDevices          map[string]*RemoteDeviceSettingsState
@@ -394,6 +395,8 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.ClaudeBinTitle()
 	case "agent_antigravity":
 		return tx.AgyBinTitle()
+	case "agent_pi":
+		return tx.PiBinTitle()
 	case "agent_profiles":
 		return tx.SchedProfilesBuiltInHeading()
 	case "agent_ai_providers":

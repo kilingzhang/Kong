@@ -278,6 +278,9 @@ func CollectAgentPromptReferences(text string) []AgentPromptReference {
 
 func (a *Controller) agentPromptReferenceLabel(tx locales.Messages, ref AgentPromptReference) string {
 	if ref.Session == nil {
+		if m, ok := AgentCitationToMedia(ref.Citation); ok {
+			return AgentMediaDisplayName(tx, m)
+		}
 		return citation.Label(ref.Citation)
 	}
 	return a.Host.EngineDisplayLabel(tx, ref.Session.AgentType) + " · " + ref.Session.displayTitle(tx)

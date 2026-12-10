@@ -140,14 +140,28 @@ func (a *Controller) revealComposerAddition(c *ui.Context, target *kit.UIBlock) 
 }
 
 func fileCitationTooltip(cit citpkg.Citation) string {
-	return pathfmt.ShortenHome(cit.Location())
+	loc := cit.Location()
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(loc)), "data:") {
+		if name := strings.TrimSpace(cit.Name); name != "" {
+			return name
+		}
+	}
+	return pathfmt.ShortenHome(loc)
 }
 
 func fileCitationIcon(cit citpkg.Citation) kit.IconRef {
+	switch cit.MediaKind {
+	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
+		return kit.FileImageIcon
+	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
+		return kit.AudioWaveIcon
+	case agentproto.MediaKindLocalVideo, agentproto.MediaKindVideo:
+		return kit.FileVideoIcon
+	}
 	if strings.HasSuffix(cit.Path, "/") {
 		return kit.FolderIcon
 	}
-	return kit.FilePreviewIconForPath(cit.Path)
+	return kit.FilePreviewIconForPath(cit.Location())
 }
 
 // openFileCitation shows an attached file at its lines.
@@ -172,11 +186,22 @@ func (a *Controller) openFileCitation(blockID string, cit citpkg.Citation) {
 func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitationCardArgs) ui.Element {
 	p, cit := args.P, args.cit
 	label := citpkg.Label(cit)
+	tooltip := fileCitationTooltip(cit)
+	var mediaItem agentproto.MediaInput
+	isMedia := false
+	if m, ok := AgentCitationToMedia(cit); ok {
+		mediaItem = m
+		isMedia = true
+		label = AgentMediaDisplayName(args.Tx, m)
+		if agentMediaHasRichPreview(m) {
+			tooltip = args.Tx.AgentPreviewFileTooltip(label)
+		}
+	}
 	chip := ui.ButtonBase(c.Key("file-context-"+args.Key)).
 		AlignSelf(ui.Start).MaxWidth(480).MinWidth(0).
 		Padding(5, 8).Gap(5).AlignItems(ui.Center).Radius(8).
 		Background(p.Accent.Alpha(0.08)).Cursor(ui.CursorPointer).
-		Role(ui.RoleLink).Label(label).Tooltip(fileCitationTooltip(cit))
+		Role(ui.RoleLink).Label(label).Tooltip(tooltip)
 	if args.sidebarPreview {
 		chip.Padding(0, 8).Height(kit.AgentSidebarPreviewControlHeight)
 	}
@@ -186,6 +211,10 @@ func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitatio
 	kit.ApplyTouchPressScale(c, chip, 0.98, a.Host.AgentMotionDisabled(c))
 	chip.OnClick(func() {
 		a.Host.TouchHapticSelection(c)
+		if isMedia {
+			a.Host.PreviewMediaAt(a.AgentMessageLocation(args.BlockID, args.ProjectRoot), mediaItem, label)
+			return
+		}
 		a.openFileCitation(args.BlockID, cit)
 	})
 	chip.Children(func() {

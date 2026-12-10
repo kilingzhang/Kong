@@ -297,10 +297,84 @@ func (h *explorerHost) ToggleExplorerExpanded(blockID, path string) bool {
 	return true
 }
 
+func (h *explorerHost) ToggleExplorerShowHidden(blockID string) bool {
+	blk := h.blockByID(blockID)
+	if blk == nil {
+		return false
+	}
+	blk.ExplorerShowHidden = !blk.ExplorerShowHidden
+	return blk.ExplorerShowHidden
+}
+
 func (h *explorerHost) SetExplorerSelectedPath(blockID, path string) {
 	if blk := h.blockByID(blockID); blk != nil {
 		blk.ExplorerSelectedPath = path
 	}
+}
+
+func pathWithinExplorerRoot(root, target string) bool {
+	if strings.TrimSpace(root) == "" || strings.TrimSpace(target) == "" {
+		return false
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanTarget := filepath.Clean(target)
+	rel, err := filepath.Rel(cleanRoot, cleanTarget)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (h *explorerHost) RevealFileInExplorer(sourceBlockID, projectRoot, targetPath, serverID string) {
+	if strings.TrimSpace(targetPath) == "" {
+		return
+	}
+	targetClean := filepath.Clean(targetPath)
+	if src := h.blockByID(sourceBlockID); src != nil && src.Kind == blockKindExplorer {
+		curRoot := h.a.explorer().ExplorerRoot(src.ID)
+		if pathWithinExplorerRoot(curRoot, targetClean) {
+			h.a.explorer().RevealPathInExplorer(src.ID, targetClean)
+			return
+		}
+	}
+	rootOverride := ""
+	ws := h.a.wsCtrl()
+	wl := ws.EnsureLayout()
+	rpID, defaultSID, ok := h.EnsureRightPanel(sourceBlockID)
+	if !ok {
+		return
+	}
+	if serverID == "" {
+		serverID = defaultSID
+	}
+	var existingRoot string
+	if rp := ws.EnsureRightPanelPane(rpID); rp != nil {
+		for _, s := range rp.Surfaces {
+			if s.Kind == rpKindFiles && s.SubBlockID != "" {
+				existingRoot = h.a.explorer().ExplorerRoot(s.SubBlockID)
+				break
+			}
+		}
+	}
+	anchor := ws.ResolveRightPanelOwnerChat(wl, wl.Blocks[rpID])
+	if anchor == nil {
+		anchor = wl.Blocks[sourceBlockID]
+	}
+	_, anchorRoot, _, _ := ws.AgentBlockEffectiveServerAndRoot(anchor)
+	switch {
+	case pathWithinExplorerRoot(existingRoot, targetClean):
+		rootOverride = ""
+	case pathWithinExplorerRoot(anchorRoot, targetClean):
+		rootOverride = ""
+	case pathWithinExplorerRoot(projectRoot, targetClean):
+		rootOverride = filepath.Clean(projectRoot)
+	default:
+		rootOverride = filepath.Dir(targetClean)
+	}
+	expID, ok := h.OpenRightPanelExplorer(sourceBlockID, rootOverride, serverID)
+	if !ok || expID == "" {
+		return
+	}
+	h.a.explorer().RevealPathInExplorer(expID, targetClean)
+	h.RecordWorkspaceNav()
+	h.a.invalidateAllWindows()
 }
 
 func (h *explorerHost) SetFilePreviewBlockMeta(blockID, serverID, filePath, turnDiffSessionID string) {

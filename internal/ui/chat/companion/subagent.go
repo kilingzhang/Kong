@@ -1,7 +1,6 @@
 package companion
 
 import (
-	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +31,65 @@ func FormatSubagentDisplayTitle(meta agentproto.SubagentStateMeta, sess *agentpr
 		}
 	}
 	return agentproto.FormatSubagentDisplayTitle(agentPath, role, title, threadID)
+}
+
+func isGenericSubagentRoleTitle(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "explore", "root", "subagent", "general-purpose", "general purpose", "general", "agent", "worker":
+		return true
+	}
+	return false
+}
+
+// FormatSubagentTimelineTitle extracts a specific task label for timeline rows
+// (falling back to prompt preview when Title is a generic role like "Explore"),
+// along with an optional secondary role badge when distinct.
+func FormatSubagentTimelineTitle(meta agentproto.SubagentStateMeta, sess *agentproto.Session, it *RenderItem) (title, roleTag string) {
+	rawTitle := strings.TrimSpace(meta.Title)
+	rawRole := strings.TrimSpace(meta.Role)
+	promptSource := strings.TrimSpace(meta.Message)
+	if sess != nil {
+		if rawTitle == "" {
+			rawTitle = strings.TrimSpace(sess.Title)
+		}
+		if sess.ProviderSubagent != nil {
+			if rawRole == "" {
+				rawRole = strings.TrimSpace(sess.ProviderSubagent.Role)
+			}
+			if promptSource == "" {
+				promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
+			}
+		}
+	}
+	if promptSource == "" && it != nil {
+		promptSource = strings.TrimSpace(it.Text)
+	}
+
+	switch {
+	case rawTitle != "" && !isGenericSubagentRoleTitle(rawTitle) && !agentproto.IsRootAgentPath(rawTitle):
+		title = rawTitle
+	case sess != nil && strings.TrimSpace(sess.Title) != "" && !isGenericSubagentRoleTitle(sess.Title) && !agentproto.IsRootAgentPath(sess.Title):
+		title = strings.TrimSpace(sess.Title)
+	default:
+		if clean := agentproto.CleanSubagentResultPreview(promptSource, 96); clean != "" {
+			title = SubagentMiddleTruncate(clean, 56)
+		} else {
+			title = FormatSubagentDisplayTitle(meta, sess)
+		}
+	}
+
+	if rawRole != "" && !agentproto.IsRootAgentPath(rawRole) {
+		formattedRole := agentproto.FormatSubagentDisplayTitle("", rawRole, "", "")
+		if formattedRole != "" && !strings.EqualFold(formattedRole, "root") && !strings.EqualFold(formattedRole, "subagent") {
+			roleTag = formattedRole
+		}
+	} else if isGenericSubagentRoleTitle(rawTitle) && rawTitle != "" && !strings.EqualFold(rawTitle, "root") && !strings.EqualFold(rawTitle, "subagent") {
+		roleTag = rawTitle
+	}
+	if roleTag != "" && strings.EqualFold(roleTag, title) {
+		roleTag = ""
+	}
+	return title, roleTag
 }
 
 // FormatSubagentSessionTitle formats a display title directly from a subagent Session.
@@ -239,27 +297,28 @@ func (ctrl *Controller) SubagentMetaForItem(it *RenderItem) (agentproto.Subagent
 }
 
 type subagentTooltipArgs struct {
-	t             *ui.Theme
-	p             kit.Palette
-	tones         kit.AgentTones
-	tx            locales.Messages
-	title         string
-	model         string
-	effort        string
-	statusLabel   string
-	elapsedLabel  string
-	branch        string
-	worktree      string
-	envLabel      string
-	promptPreview string
-	preview       string
-	status        string
+	t            *ui.Theme
+	p            kit.Palette
+	tones        kit.AgentTones
+	tx           locales.Messages
+	title        string
+	model        string
+	effort       string
+	statusLabel  string
+	elapsedLabel string
+	branch       string
+	worktree     string
+	envLabel     string
+	blockID      string
+	promptSource string
+	resultSource string
+	status       string
 }
 
 func (ctrl *Controller) renderSubagentTooltip(c *ui.Context, row ui.Element, args subagentTooltipArgs) {
 	t, p, tones, tx := args.t, args.p, args.tones, args.tx
 	title, model, effort, statusLabel, elapsedLabel := args.title, args.model, args.effort, args.statusLabel, args.elapsedLabel
-	branch, worktree, envLabel, promptPreview, preview, status := args.branch, args.worktree, args.envLabel, args.promptPreview, args.preview, args.status
+	branch, worktree, envLabel, status := args.branch, args.worktree, args.envLabel, args.status
 	ui.TooltipBase(c, row, func(tip ui.Element) {
 		surf := ctrl.host.AgentSurfaces(t, p)
 		tip.AttachTo(row, ui.AnchorTopEnd, ui.AnchorTopStart).MarginStart(8).
@@ -270,8 +329,12 @@ func (ctrl *Controller) renderSubagentTooltip(c *ui.Context, row ui.Element, arg
 		tip.Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, status)).Shrink(0)
-				ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(p.Text).
-					Grow(1).Shrink(1).MinWidth(0)
+				if md, ok := ctrl.renderAgentLine(c, args.blockID, title, p.Text); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, cleanAgentLabel(title)).FontSize(12).FontWeight(600).TextColor(p.Text).
+						Grow(1).Shrink(1).MinWidth(0)
+				}
 				if elapsedLabel != "" {
 					ui.Text(c, elapsedLabel).FontSize(11).TextColor(tones.Tertiary).
 						FontFeatures("tnum").SingleLine().Shrink(0)
@@ -300,14 +363,24 @@ func (ctrl *Controller) renderSubagentTooltip(c *ui.Context, row ui.Element, arg
 				}
 				ui.Text(c, strings.Join(loc, " · ")).FontSize(10.5).TextColor(tones.Tertiary)
 			}
-			if promptPreview != "" && promptPreview != preview {
+			if strings.TrimSpace(args.promptSource) != "" && strings.TrimSpace(args.promptSource) != strings.TrimSpace(args.resultSource) {
 				ui.Box(c).FillWidth().Padding(0, 0, 0, 7).
 					BorderWidth(0, 0, 0, 2).BorderColor(p.Accent.Alpha(0.35)).Children(func() {
-					ui.Text(c, promptPreview).FontSize(11).TextColor(tones.Tertiary)
+					if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: args.blockID, Source: args.promptSource, Tone: tones.Tertiary, ToneOverride: true,
+					}); !ok {
+						ui.Text(c, agentproto.CleanSubagentResultPreview(args.promptSource, 220)).
+							FontSize(11).TextColor(tones.Tertiary)
+					}
 				})
 			}
-			if preview != "" {
-				ui.Text(c, preview).FontSize(11.5).TextColor(tones.Secondary)
+			if strings.TrimSpace(args.resultSource) != "" {
+				if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: args.blockID, Source: args.resultSource, Tone: tones.Secondary, ToneOverride: true,
+				}); !ok {
+					ui.Text(c, agentproto.CleanSubagentResultPreview(args.resultSource, 280)).
+						FontSize(11.5).TextColor(tones.Secondary)
+				}
 			}
 		})
 	})
@@ -330,24 +403,43 @@ func SubagentEffectiveEngine(meta agentproto.SubagentStateMeta, sess *agentproto
 	return agentproto.EngineCodex
 }
 
-// RenderSubagentRow draws a single subagent timeline row with click-to-open companion navigation.
-func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
-	if ctrl == nil {
-		return
-	}
-	t, p, tones, tx, blockID, it :=
-		args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID, args.Item
-	if it == nil {
-		return
-	}
+type subagentRowView struct {
+	meta           agentproto.SubagentStateMeta
+	sess           *agentproto.Session
+	status         string
+	title          string
+	roleTag        string
+	model          string
+	effort         string
+	branch         string
+	worktree       string
+	envLabel       string
+	elapsedLabel   string
+	statusLabel    string
+	promptSource   string
+	previewSource  string
+	targetID       string
+	blkSessionID   string
+	wfSummary      string
+	stopTaskID     string
+	stopHint       string
+	confirmKey     string
+	rowKey         string
+	active         bool
+	canOpen        bool
+	isWorkflow     bool
+	showStopAction bool
+}
+
+func (ctrl *Controller) resolveSubagentRowView(c *ui.Context, args SubagentRowArgs) subagentRowView {
+	tx, blockID, it := args.Tx, args.BlockID, args.Item
 	meta, sess := ctrl.SubagentMetaForItem(it)
 	status := SubagentEffectiveStatus(it, meta, sess)
-	title := FormatSubagentDisplayTitle(meta, sess)
-	model := meta.Model
-	effort := meta.ReasoningEffort
-	branch := meta.Branch
-	worktree := meta.WorktreePath
-	envLabel := meta.RemoteEnvironmentLabel
+	title, roleTag := FormatSubagentTimelineTitle(meta, sess, it)
+	if !args.TwoColumn && args.GutterMode == 0 {
+		title = FormatSubagentDisplayTitle(meta, sess)
+	}
+	model, effort, branch, worktree, envLabel := meta.Model, meta.ReasoningEffort, meta.Branch, meta.WorktreePath, meta.RemoteEnvironmentLabel
 	if sess != nil {
 		model = firstNonEmptyString(model, sess.UserSelection.Model)
 		effort = firstNonEmptyString(effort, sess.UserSelection.Effort)
@@ -357,20 +449,14 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 			envLabel = firstNonEmptyString(envLabel, sess.ProviderSubagent.RemoteEnvironmentLabel)
 		}
 	}
-
-	nowMs := c.Now().UnixMilli()
-	_, _, elapsedMs, active := SubagentTiming(nowMs, it, meta, sess, status)
+	_, _, elapsedMs, active := SubagentTiming(c.Now().UnixMilli(), it, meta, sess, status)
 	if active && !c.WindowHidden() {
 		c.After(time.Second)
 	}
-	elapsedLabel := ctrl.host.FormatWorkDuration(elapsedMs)
-	statusLabel := SubagentStatusLabel(tx, status)
-	_ = SubagentCardDetail(tx, it, meta, sess, status)
 	promptSource := strings.TrimSpace(meta.Message)
 	if promptSource == "" && sess != nil && sess.ProviderSubagent != nil {
 		promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
 	}
-	promptPreview := agentproto.CleanSubagentResultPreview(promptSource, 220)
 	previewSource := meta.Result
 	if previewSource == "" && sess != nil && sess.ProviderSubagent != nil {
 		previewSource = sess.ProviderSubagent.Result
@@ -378,15 +464,11 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 	if previewSource == "" {
 		previewSource = firstNonEmptyString(it.Text, promptSource)
 	}
-	tooltipPreview := agentproto.CleanSubagentResultPreview(previewSource, 280)
-
 	targetID := ""
 	if sess != nil && sess.ID != "" {
 		targetID = sess.ID
 	}
-	canOpen := targetID != ""
 	isWorkflow := IsWorkflowSubagent(meta, sess)
-	wfSummary := WorkflowProgressSummary(tx, EffectiveSubagentWorkflow(meta, sess))
 	rowEngine := SubagentEffectiveEngine(meta, sess)
 	var blkSessionID string
 	if blk, ok := ctrl.host.BlockByID(blockID); ok {
@@ -414,270 +496,242 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 	if stopSID == ctrl.host.LocalServerID() && sess != nil && sess.ProjectID != "" {
 		stopSID, _ = ctrl.host.SplitServerEntityID(sess.ProjectID)
 	}
-	showSubagentStop := active && stopTaskID != "" && ctrl.host.SupportsStopTask(stopSID, rowEngine)
 	stopHint := tx.AgentSubagentStopHint()
 	if isWorkflow {
 		stopHint = tx.AgentWorkflowStopHint()
 	}
+	return subagentRowView{
+		meta: meta, sess: sess, status: status, title: title, roleTag: roleTag,
+		model: model, effort: effort, branch: branch, worktree: worktree, envLabel: envLabel,
+		elapsedLabel: ctrl.host.FormatWorkDuration(elapsedMs), statusLabel: SubagentStatusLabel(tx, status),
+		promptSource: promptSource, previewSource: previewSource, targetID: targetID, blkSessionID: blkSessionID,
+		wfSummary:  WorkflowProgressSummary(tx, EffectiveSubagentWorkflow(meta, sess)),
+		stopTaskID: stopTaskID, stopHint: stopHint, confirmKey: blockID + ":subagent:" + stopTaskID,
+		rowKey: firstNonEmptyString(it.ID, targetID, "item"), active: active, canOpen: targetID != "",
+		isWorkflow: isWorkflow, showStopAction: active && stopTaskID != "" && ctrl.host.SupportsStopTask(stopSID, rowEngine),
+	}
+}
 
-	rowKey := "subagent-row-" + firstNonEmptyString(it.ID, targetID, "item")
-	minHeight := kit.WorkspaceControlSize(c, 26)
-	rowFont := ctrl.host.ScaledDocFont(13.5)
-	dark := t.Dark
-	disableMotion := ctrl.host.MotionDisabled(c)
-	rowWrap := ui.Column(c.Key("subagent-row-wrap-" + firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(0)
-	rowWrap.Children(func() {
-		renderRowBtn := func() {
-			row, hovered, pressed := ctrl.buildSubagentRowElement(c, subagentRowElemArgs{
-				p: p, tx: tx, rowKey: rowKey, title: title, statusText: statusLabel,
-				blockID: blockID, targetID: targetID, canOpen: canOpen, isWorkflow: isWorkflow,
-				minHeight: minHeight,
-			})
-			activeRow := hovered || pressed
-			labelCol := ctrl.host.TraceLabelColor(dark, p, activeRow)
-			metaCol := ctrl.host.TraceMetaColor(dark, p, activeRow)
-
-			row.Children(func() {
-				if active {
-					ctrl.host.RenderTimelineLoader(c, blkSessionID, rowFont, dark, p, disableMotion)
-				} else if status == agentproto.SubagentStatusFailed || status == agentproto.SubagentStatusWaiting {
-					ctrl.host.TraceStatusGutter(c).Children(func() {
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(SubagentStatusTone(p, tones, status))
-					})
-				}
-
-				ui.Text(c, title).FontSize(rowFont).TextColor(labelCol).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-
-				if envLabel != "" {
-					badge := ui.Box(c).Padding(1, 5).Radius(99).
-						Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0)
-					badge.Children(func() {
-						ui.Text(c, envLabel).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
-					})
-				}
-
-				if wfSummary != "" {
-					ui.RichText(c,
-						ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
-						ui.Span{Text: wfSummary, Size: rowFont, Color: metaCol, Features: "tnum"},
-					).SingleLine().Shrink(0)
-				}
-
-				statusColor := metaCol
-				if active || status == agentproto.SubagentStatusFailed || status == agentproto.SubagentStatusWaiting {
-					statusColor = SubagentStatusTone(p, tones, status)
-				}
-				ui.RichText(c,
-					ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
-					ui.Span{Text: statusLabel, Size: rowFont, Color: statusColor},
-				).SingleLine().Shrink(0)
-				if elapsedLabel != "" && active {
-					ui.Text(c, elapsedLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				if canOpen {
-					ctrl.host.RenderTraceChevron(c, 0, metaCol)
-				}
-			})
-
-			ctrl.renderSubagentTooltip(c, row, subagentTooltipArgs{
-				t: t, p: p, tones: tones, tx: tx, title: title, model: model, effort: effort,
-				statusLabel: statusLabel, elapsedLabel: elapsedLabel, branch: branch, worktree: worktree,
-				envLabel: envLabel, promptPreview: promptPreview, preview: tooltipPreview, status: status,
-			})
-		}
-
-		ui.Row(c.Key("subagent-row-bar-" + firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			renderRowBtn()
-			if showSubagentStop {
-				ctrl.host.RenderStopTaskButton(c, StopTaskButtonOpts{
-					Palette: p, Tones: tones, Tx: tx,
-					KeyPrefix:  "subagent-row-stop-" + firstNonEmptyString(it.ID, targetID, "item"),
-					ConfirmKey: blockID + ":subagent:" + stopTaskID,
-					Hint:       stopHint,
-					PadX:       9,
-					DisableMotion: disableMotion,
-					OnConfirm:  func() { ctrl.host.StopClaudeTaskForSession(blockID, stopTaskID) },
+func (ctrl *Controller) renderSubagentRowGutter(
+	c *ui.Context, args SubagentRowArgs, v subagentRowView, rowFont float32, dark, disableMotion bool,
+) {
+	p, tones := args.Palette, args.Tones
+	_, secondary, tertiary := kit.PixelAccents(dark, p)
+	switch {
+	case args.GutterMode == 1:
+		ui.Box(c).Width(20).Height(18).Center().Shrink(0).Children(func() {
+			switch {
+			case v.status == agentproto.SubagentStatusSpawning || v.status == agentproto.SubagentStatusRunning:
+				base := secondary.Mix(tertiary, 0.45)
+				hi := tertiary.Mix(ui.RGB(255, 255, 255), 0.30)
+				kit.RenderPixelStateDot(c, 6, base, hi, true, disableMotion)
+			case v.status == agentproto.SubagentStatusWaiting:
+				kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.RGB(255, 255, 255), 0.30), true, disableMotion)
+			case v.status == agentproto.SubagentStatusFailed:
+				kit.RenderPixelStateDot(c, 6, p.Danger, p.Danger.Mix(p.Warning, 0.25), false, disableMotion)
+			default:
+				ui.Box(c).Size(3, 3).Background(tones.Tertiary.Alpha(0.45))
+			}
+		})
+	case args.GutterMode == 2:
+		nodeGutter := ui.Box(c.Key("trace-status")).Absolute().Left(-14).Top(0).Bottom(0).
+			Width(12).Center().IgnoreInput(true).AccessHidden(true)
+		nodeGutter.Children(func() {
+			switch {
+			case v.status == agentproto.SubagentStatusFailed:
+				ui.Box(c).Size(10, 10).Radius(5).Center().Background(p.Canvas).Children(func() {
+					kit.RenderPixelStateDot(c, 6, p.Danger, p.Danger.Mix(p.Warning, 0.25), false, disableMotion)
+				})
+			case v.status == agentproto.SubagentStatusWaiting:
+				ui.Box(c).Size(10, 10).Radius(5).Center().Background(p.Canvas).Children(func() {
+					kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.RGB(255, 255, 255), 0.30), true, disableMotion)
+				})
+			case v.status == agentproto.SubagentStatusSpawning || v.status == agentproto.SubagentStatusRunning:
+				base := secondary.Mix(tertiary, 0.45)
+				hi := tertiary.Mix(ui.RGB(255, 255, 255), 0.30)
+				ui.Box(c).Size(10, 10).Radius(5).Center().Background(p.Canvas).Children(func() {
+					kit.RenderPixelStateDot(c, 6, base, hi, true, disableMotion)
+				})
+			default:
+				ui.Box(c).Size(8, 8).Radius(4).Center().Background(p.Canvas).Children(func() {
+					ui.Box(c).Size(4, 4).Background(tones.Tertiary.Alpha(0.55))
 				})
 			}
 		})
-	})
+	case v.active:
+		ctrl.host.RenderTimelineLoader(c, v.blkSessionID, rowFont, dark, p, disableMotion)
+	case args.GutterMode == 3:
+		ui.Box(c).Size(16, 16).Margin(0, 3, 0, 0).Center().Shrink(0).Children(func() {
+			dotCol := tones.Tertiary.Alpha(0.45)
+			if v.status == agentproto.SubagentStatusFailed || v.status == agentproto.SubagentStatusWaiting {
+				dotCol = SubagentStatusTone(p, tones, v.status)
+			}
+			ui.Box(c).Size(4, 4).Background(dotCol)
+		})
+	case v.status == agentproto.SubagentStatusFailed || v.status == agentproto.SubagentStatusWaiting:
+		dotCol := SubagentStatusTone(p, tones, v.status)
+		var gutter ui.Element
+		if args.TwoColumn && args.GutterMode == 0 {
+			gutter = ui.Box(c.Key("trace-status")).Absolute().Left(-16).Top(0).Bottom(0).
+				Width(10).Center().IgnoreInput(true).AccessHidden(true)
+		} else {
+			gutter = ctrl.host.TraceStatusGutter(c)
+		}
+		gutter.Children(func() {
+			kit.RenderPixelStateDot(c, 6, dotCol, dotCol.Mix(ui.RGB(255, 255, 255), 0.25), v.status == agentproto.SubagentStatusWaiting, disableMotion)
+		})
+	}
 }
 
-// RenderSubagentGroup draws either a single subagent row or a collapsible group of subagent rows.
-func (ctrl *Controller) RenderSubagentGroup(c *ui.Context, args SubagentGroupArgs) {
-	if ctrl == nil {
-		return
-	}
-	t, p, tones, tx, blockID, traceKey := args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID, args.TraceKey
-	if len(args.Items) == 0 {
-		return
-	}
-	if len(args.Items) == 1 {
-		ctrl.RenderSubagentRow(c, SubagentRowArgs{Theme: t, Palette: p, Tones: tones, Tx: tx, BlockID: blockID, Item: args.Items[0]})
-		return
-	}
-
-	nowMs := c.Now().UnixMilli()
-	var workingCount, waitingCount, doneCount, failedCount, stoppedCount int
-	var minStart, maxEnd int64
-	anyActive := false
-	for _, it := range args.Items {
-		meta, sess := ctrl.SubagentMetaForItem(it)
-		status := SubagentEffectiveStatus(it, meta, sess)
-		switch status {
-		case agentproto.SubagentStatusSpawning, agentproto.SubagentStatusRunning:
-			workingCount++
-			anyActive = true
-		case agentproto.SubagentStatusWaiting:
-			waitingCount++
-			anyActive = true
-		case agentproto.SubagentStatusFailed:
-			failedCount++
-		case agentproto.SubagentStatusInterrupted:
-			stoppedCount++
-		default:
-			doneCount++
-		}
-		startMs, endMs, _, _ := SubagentTiming(nowMs, it, meta, sess, status)
-		if startMs > 0 && (minStart == 0 || startMs < minStart) {
-			minStart = startMs
-		}
-		if endMs > maxEnd {
-			maxEnd = endMs
-		}
-	}
-	if anyActive && !c.WindowHidden() {
-		c.After(time.Second)
-	}
-	wallEnd := maxEnd
-	if anyActive {
-		wallEnd = nowMs
-	}
-	var wallMs int64
-	if minStart > 0 && wallEnd > minStart {
-		wallMs = wallEnd - minStart
-	}
-	wallLabel := ctrl.host.FormatWorkDuration(wallMs)
-
-	type subagentMixPart struct {
-		text    string
-		tone    ui.Color
-		useMeta bool
-	}
-	var mix []string
-	var mixParts []subagentMixPart
-	addMix := func(text string, tone ui.Color, useMeta bool) {
-		mix = append(mix, text)
-		mixParts = append(mixParts, subagentMixPart{text: text, tone: tone, useMeta: useMeta})
-	}
-	if workingCount > 0 {
-		addMix(tx.AgentSubagentMixWorking(strconv.Itoa(workingCount)), p.Accent, false)
-	}
-	if waitingCount > 0 {
-		addMix(tx.AgentSubagentMixWaiting(strconv.Itoa(waitingCount)), p.Warning, false)
-	}
-	if doneCount > 0 {
-		addMix(tx.AgentSubagentMixDone(strconv.Itoa(doneCount)), ui.Color{}, true)
-	}
-	if failedCount > 0 {
-		addMix(tx.AgentSubagentMixFailed(strconv.Itoa(failedCount)), p.Danger, false)
-	}
-	if stoppedCount > 0 {
-		addMix(tx.AgentSubagentMixStopped(strconv.Itoa(stoppedCount)), ui.Color{}, true)
-	}
-	mixLabel := strings.Join(mix, " · ")
-	countLabel := tx.AgentSubagentsCount(strconv.Itoa(len(args.Items)))
-
-	groupKey := traceKey + ":subgrp:" + args.GroupKey
-	expanded, flip := ctrl.host.ToggleSubagentGroupExpanded(args.SessionID, args.SessionView, groupKey, args.ForceOpen)
-
-	col := ui.Column(c.Key("subagent-grp-col-" + groupKey)).FillWidth().MinWidth(0).Gap(5)
-	prog := ctrl.host.AgentProgress(col, "subgrp-open-"+groupKey, expanded, c)
-	if (expanded && prog < 0.999) || (!expanded && prog > 0.005) {
-		ctrl.host.SetDisclosureAnimating(blockID)
-	}
-
-	var blkSessionID string
-	if blk, ok := ctrl.host.BlockByID(blockID); ok {
-		blkSessionID = blk.SessionID
-	}
-	disableMotion := ctrl.host.MotionDisabled(c)
-	col.Children(func() {
-		rowFont := ctrl.host.ScaledDocFont(13.5)
-		ui.Row(c.Key("subagent-grp-hdr-wrap-" + groupKey)).FillWidth().MinWidth(0).Children(func() {
-			hdr := ui.ButtonBase(c.Key("subagent-grp-hdr-"+groupKey)).MaxWidthPercent(100).MinWidth(0).Shrink(1).
-				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).
-				AlignItems(ui.Center).Justify(ui.Start).
-				Label(countLabel + " · " + mixLabel)
-			if hdr.Pressed() {
-				hdr.Background(p.Pressed)
-			} else if hdr.Hovered() {
-				hdr.Background(p.Hover)
-			}
-
-			activeRow := hdr.Hovered() || hdr.Pressed()
-			labelCol := ctrl.host.TraceLabelColor(t.Dark, p, activeRow)
-			metaCol := ctrl.host.TraceMetaColor(t.Dark, p, activeRow)
-
-			hdr.Children(func() {
-				if anyActive {
-					ctrl.host.RenderTimelineLoader(c, blkSessionID, rowFont, t.Dark, p, disableMotion)
-				} else if failedCount > 0 || waitingCount > 0 {
-					dotColor := p.Warning
-					if failedCount > 0 {
-						dotColor = p.Danger
-					}
-					ctrl.host.TraceStatusGutter(c).Children(func() {
-						ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(dotColor)
-					})
-				}
-				ui.Text(c, countLabel).FontSize(rowFont).TextColor(labelCol).
-					FontFeatures("tnum").SingleLine().Shrink(0)
-				if len(mixParts) > 0 {
-					spans := make([]ui.Span, 0, len(mixParts)*2)
-					for _, part := range mixParts {
-						partCol := part.tone
-						if part.useMeta {
-							partCol = metaCol
-						}
-						spans = append(spans,
-							ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
-							ui.Span{Text: part.text + " ", Size: rowFont, Color: partCol, Features: "tnum"},
-						)
-					}
-					spans[len(spans)-1].Text = mixParts[len(mixParts)-1].text
-					ui.RichText(c, spans...).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				}
-				if wallLabel != "" && anyActive {
-					ui.Text(c, wallLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
-				}
-				ctrl.host.RenderTraceChevron(c, prog*90, metaCol)
-			})
-
-			hdr.OnClick(func() {
-				if flip != nil {
-					flip()
-				}
-				c.Services().Invalidate()
-			})
+func (ctrl *Controller) renderSubagentRowFields(
+	c *ui.Context, args SubagentRowArgs, v subagentRowView, rowFont float32, labelCol, metaCol ui.Color,
+) {
+	p, tones := args.Palette, args.Tones
+	renderEnvBadge := func() {
+		badge := ui.Box(c).Padding(1, 5).Radius(99).
+			Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0)
+		badge.Children(func() {
+			ui.Text(c, v.envLabel).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
 		})
-
-		if expanded || prog > 0.005 {
-			body := ui.Column(c.Key("subagent-grp-body-"+groupKey)).FillWidth().MinWidth(0).
-				Padding(3, 0, 4, 16).Gap(2).Clip().
-				Opacity(max(0, min(1, prog))).IgnoreInput(!expanded)
-			if prog < 0.999 {
-				body.MaxHeight(max(1, 560*prog))
+	}
+	if args.TwoColumn {
+		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			if md, ok := ctrl.renderAgentLine(c, args.BlockID, v.title, labelCol); ok {
+				md.Grow(1).Shrink(1).MinWidth(0)
+			} else {
+				ui.Text(c, v.title).FontSize(rowFont).TextColor(labelCol).
+					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			}
-			body.Children(func() {
-				for _, item := range args.Items {
-					ctrl.RenderSubagentRow(c, SubagentRowArgs{
-						Theme: t, Palette: p, Tones: tones, Tx: tx,
-						BlockID: blockID, Item: item,
-					})
+			if args.ShowRoleTag && v.roleTag != "" {
+				pillBg := p.Text.Alpha(0.045)
+				pillBorder := p.Text.Alpha(0.08)
+				pillFg := p.Text.Alpha(0.50)
+				if args.Theme != nil && args.Theme.Dark {
+					pillBg = p.Text.Alpha(0.065)
+					pillBorder = p.Text.Alpha(0.10)
+					pillFg = p.Text.Alpha(0.54)
 				}
-			})
+				ui.Box(c).Padding(1.5, 6).Radius(99).Background(pillBg).Border(0.5, pillBorder).Shrink(0).Children(func() {
+					ui.Text(c, v.roleTag).FontSize(10.5).FontWeight(500).TextColor(pillFg).SingleLine()
+				})
+			}
+			if v.envLabel != "" {
+				renderEnvBadge()
+			}
+			if v.wfSummary != "" {
+				ui.Text(c, v.wfSummary).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+			}
+		})
+		ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+			hasStatus := v.status == agentproto.SubagentStatusFailed || v.status == agentproto.SubagentStatusWaiting || v.status == agentproto.SubagentStatusInterrupted
+			if hasStatus {
+				statusColor := metaCol
+				if v.status == agentproto.SubagentStatusFailed || v.status == agentproto.SubagentStatusWaiting {
+					statusColor = SubagentStatusTone(p, tones, v.status)
+				}
+				ui.Text(c, v.statusLabel).FontSize(max(11.0, rowFont-1)).TextColor(statusColor).SingleLine().Shrink(0)
+			}
+			if hasStatus && v.elapsedLabel != "" {
+				ui.Text(c, "·").FontSize(max(11.0, rowFont-1)).TextColor(metaCol).SingleLine().Shrink(0)
+			}
+			if v.elapsedLabel != "" || v.canOpen {
+				ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
+					if v.elapsedLabel != "" {
+						ui.Text(c, v.elapsedLabel).FontSize(max(11.0, rowFont-1)).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+					}
+					if v.canOpen {
+						ctrl.host.RenderTraceExternalArrow(c, metaCol)
+					}
+				})
+			}
+		})
+		return
+	}
+	if md, ok := ctrl.renderAgentLine(c, args.BlockID, v.title, labelCol); ok {
+		md.Grow(1).Shrink(1).MinWidth(0)
+	} else {
+		ui.Text(c, v.title).FontSize(rowFont).TextColor(labelCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+	}
+	if v.envLabel != "" {
+		renderEnvBadge()
+	}
+	if v.wfSummary != "" {
+		ui.RichText(c,
+			ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
+			ui.Span{Text: v.wfSummary, Size: rowFont, Color: metaCol, Features: "tnum"},
+		).SingleLine().Shrink(0)
+	}
+	statusColor := metaCol
+	if v.active || v.status == agentproto.SubagentStatusFailed || v.status == agentproto.SubagentStatusWaiting {
+		statusColor = SubagentStatusTone(p, tones, v.status)
+	}
+	ui.RichText(c,
+		ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
+		ui.Span{Text: v.statusLabel, Size: rowFont, Color: statusColor},
+	).SingleLine().Shrink(0)
+	if v.elapsedLabel != "" && v.active {
+		ui.Text(c, v.elapsedLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+	}
+	if v.canOpen {
+		ctrl.host.RenderTraceExternalArrow(c, metaCol)
+	}
+}
+
+// RenderSubagentRow draws a single subagent timeline row with click-to-open companion navigation.
+func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
+	if ctrl == nil || args.Item == nil {
+		return
+	}
+	t, p, tones, tx, blockID := args.Theme, args.Palette, args.Tones, args.Tx, args.BlockID
+	v := ctrl.resolveSubagentRowView(c, args)
+	minHeight := kit.WorkspaceControlSize(c, 26)
+	rowFont := ctrl.host.ScaledDocFont(13.5)
+	if args.TwoColumn {
+		rowFont = max(12.0, ctrl.host.ScaledDocFont(12.5))
+		if args.GutterMode != 1 {
+			minHeight = kit.WorkspaceControlSize(c, 23)
 		}
+	}
+	dark := t.Dark
+	disableMotion := ctrl.host.MotionDisabled(c)
+	rowWrap := ui.Column(c.Key("subagent-row-wrap-" + v.rowKey)).FillWidth().MinWidth(0).Gap(0)
+	rowWrap.Children(func() {
+		rowBar := ui.Row(c.Key("subagent-row-bar-" + v.rowKey)).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center)
+		rowBarHovered := rowBar.Hovered()
+		showStop := v.showStopAction && (!args.HoverStop || rowBarHovered || kit.UsesTouchControls(c) || ctrl.host.IsStopTaskConfirming(c, v.confirmKey))
+		rowBar.Children(func() {
+			row, hovered, pressed := ctrl.buildSubagentRowElement(c, subagentRowElemArgs{
+				p: p, tx: tx, rowKey: "subagent-row-" + v.rowKey, title: cleanAgentLabel(v.title), statusText: v.statusLabel,
+				blockID: blockID, targetID: v.targetID, canOpen: v.canOpen, isWorkflow: v.isWorkflow,
+				minHeight: minHeight, twoColumn: args.TwoColumn, gutterMode: args.GutterMode,
+				flushRight: !showStop,
+			})
+			activeRow := hovered || pressed
+			labelCol := ctrl.host.TraceLabelColor(dark, p, activeRow)
+			if args.TwoColumn && args.GutterMode == 1 {
+				labelCol = p.Text.Alpha(0.60)
+				if activeRow {
+					labelCol = p.Text.Alpha(0.84)
+				}
+			}
+			metaCol := ctrl.host.TraceMetaColor(dark, p, activeRow)
+			row.Children(func() {
+				ctrl.renderSubagentRowGutter(c, args, v, rowFont, dark, disableMotion)
+				ctrl.renderSubagentRowFields(c, args, v, rowFont, labelCol, metaCol)
+			})
+			ctrl.renderSubagentTooltip(c, row, subagentTooltipArgs{
+				t: t, p: p, tones: tones, tx: tx, title: v.title, model: v.model, effort: v.effort,
+				statusLabel: v.statusLabel, elapsedLabel: v.elapsedLabel, branch: v.branch, worktree: v.worktree,
+				envLabel: v.envLabel, blockID: blockID, promptSource: v.promptSource, resultSource: v.previewSource, status: v.status,
+			})
+			if showStop {
+				ctrl.host.RenderStopTaskButton(c, StopTaskButtonOpts{
+					Palette: p, Tones: tones, Tx: tx,
+					KeyPrefix: "subagent-row-stop-" + v.rowKey, ConfirmKey: v.confirmKey,
+					Hint: v.stopHint, PadX: 8, DisableMotion: disableMotion,
+					OnConfirm: func() { ctrl.host.StopClaudeTaskForSession(blockID, v.stopTaskID) },
+				})
+			}
+		})
 	})
 }

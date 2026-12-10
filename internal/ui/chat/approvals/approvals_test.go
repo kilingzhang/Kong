@@ -326,7 +326,7 @@ func TestRenderAnsweredInputCardVisuals(t *testing.T) {
 					ui.Column(c).MaxWidth(760).FillWidth().Gap(10).Children(func() {
 						ui.Text(c, "等待后台观察器返回结果。").FontSize(14).TextColor(p.Text)
 						for _, item := range tc.cards {
-							ctrl.RenderAnsweredInputCard(c, p, tones, tx, item.id, item.rec)
+							ctrl.RenderAnsweredInputCard(c, p, tones, tx, "", item.id, item.rec)
 						}
 					})
 				})

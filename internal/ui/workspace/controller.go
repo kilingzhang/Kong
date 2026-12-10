@@ -372,7 +372,7 @@ type Host interface {
 	OpenCreationWorkshop()
 
 	RenderFilePreviewBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32)
-	RenderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool)
+	RenderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blockID string, fadeContent bool, paneW float32)
 	ExplorerRoot(blockID string) string
 	ExplorerServerID(blockID string) string
 	RefreshExplorerPane(blockID string)

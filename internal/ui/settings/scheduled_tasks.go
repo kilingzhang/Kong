@@ -596,11 +596,7 @@ func (s *Controller) renderScheduledTaskRow(
 			}
 		})
 
-		promptPreview := strings.ReplaceAll(strings.TrimSpace(task.Prompt), "\n", " ")
-		if len(promptPreview) > 160 {
-			promptPreview = promptPreview[:160] + "…"
-		}
-		ui.Text(c, promptPreview).FontSize(12).TextColor(p.Muted).MaxLines(2)
+		s.renderScheduledTaskPromptPreview(c, p, task.Prompt)
 		if task.DeviceRequirements != nil {
 			deviceLabel := tx.DevicePlacementAutomatic()
 			if task.SessionID != "" {
@@ -686,6 +682,21 @@ func (s *Controller) renderScheduledTaskRow(
 			renderActionIcons()
 		})
 	})
+}
+
+func (s *Controller) renderScheduledTaskPromptPreview(c *ui.Context, p kit.Palette, prompt string) {
+	prompt = strings.TrimSpace(prompt)
+	promptPreview := strings.ReplaceAll(prompt, "\n", " ")
+	if len(promptPreview) > 160 {
+		promptPreview = promptPreview[:160] + "…"
+	}
+	if md, ok := s.renderAgentMarkdown(c, AgentMarkdownOpts{
+		Source: prompt, Tone: p.Muted, ToneOverride: true, MaxLines: 2,
+	}); ok {
+		md.FillWidth().MinWidth(0)
+	} else if promptPreview != "" {
+		ui.Text(c, promptPreview).FontSize(12).TextColor(p.Muted).MaxLines(2)
+	}
 }
 
 func (s *Controller) renderScheduledRunStatusBadge(c *ui.Context, p kit.Palette, tx locales.Messages, status string) {

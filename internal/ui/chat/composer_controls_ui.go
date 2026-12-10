@@ -59,7 +59,6 @@ type composerRenderCtx struct {
 	fireSend          func(string)
 	fireWithMode      func(string, bool)
 	fireAlternate     func(string)
-	onInterrupt       func()
 }
 
 func (a *Controller) applyComposerSendFeedback(c *ui.Context, fc *composerRenderCtx, card ui.Element) {
@@ -315,7 +314,7 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 		a.renderAgentRunningActionCluster(c, agentRunningClusterArgs{
 			P: p, Tx: tx, Blk: blk, Pv: pv, local: fc.local,
 			actionSize: actionHeight, hasContent: hasContent, DisableMotion: fc.DisableMotion,
-			fireWithMode: fc.fireWithMode, onInterrupt: fc.onInterrupt,
+			fireWithMode: fc.fireWithMode,
 		})
 		return
 	}
@@ -642,12 +641,6 @@ func (a *Controller) handleComposerTextKey(
 			fc.local.skillCardHovered = false
 			return true
 		}
-		if fc.Running && fc.onInterrupt != nil {
-			if strings.TrimSpace(k.Text()) == "" {
-				fc.onInterrupt()
-			}
-			return true
-		}
 		if k.Mods == 0 && !fc.Running && fc.offeredSuggestion != "" && k.Text() == "" && sv != nil && sv.PromptSuggestion != nil {
 			a.agentDismissPromptSuggestion(blk.SessionID, sv.PromptSuggestion.TurnID)
 			k.SetText("")
@@ -708,7 +701,7 @@ func (a *Controller) handleComposerTextKey(
 			return false
 		}
 		text := k.Text()
-		hasContent := strings.TrimSpace(text) != "" || len(pv.Media) > 0 || len(pv.Attachments) > 0 || len(pv.SelectedSkills) > 0 || len(pv.Mentions) > 0
+		hasContent := AgentHasSendableComposerContent(text, pv)
 		if pv.Creating.CreatingSession || pv.TransUI.Busy {
 			return true
 		}
@@ -731,7 +724,7 @@ func (a *Controller) handleComposerTextKey(
 	}
 	if agentComposerSubmitKey(k, fc.vpFlags.touchTargets) {
 		text := k.Text()
-		hasContent := strings.TrimSpace(text) != "" || len(pv.Media) > 0 || len(pv.Attachments) > 0 || len(pv.SelectedSkills) > 0 || len(pv.Mentions) > 0
+		hasContent := AgentHasSendableComposerContent(text, pv)
 		if !hasContent || pv.Creating.CreatingSession || pv.TransUI.Busy {
 			return true
 		}
@@ -776,6 +769,8 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 		inputBody.Padding(10, 12, 8, 12).Gap(4)
 	} else if fc.hasPendingReq {
 		inputBody.Padding(12, 14, 10, 14).Gap(6)
+	} else if sv != nil && (len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0) {
+		inputBody.Padding(14, 14, 14, 14).Gap(8)
 	}
 	inputBody.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {

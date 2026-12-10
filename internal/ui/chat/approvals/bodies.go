@@ -26,6 +26,68 @@ type reqRenderCtx struct {
 	DisableMotion bool
 }
 
+func cleanAgentLabel(source string) string {
+	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(strings.TrimSpace(source), 0))
+}
+
+func (ctrl *Controller) renderAgentPillContent(c *ui.Context, blockID, source string, fg ui.Color, tnum bool) {
+	if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+		BlockID: blockID, Source: source, Style: AgentMarkdownPreviewStyle,
+		Tone: fg, ToneOverride: true, MaxLines: 1,
+	}); ok {
+		md.Shrink(1).MinWidth(0)
+		return
+	}
+	txt := ui.Text(c, cleanAgentLabel(source)).FontSize(10.5).FontWeight(500).TextColor(fg).SingleLine()
+	if tnum {
+		txt.FontFeatures("tnum")
+	}
+}
+
+type agentPillBadgeOpts struct {
+	BlockID string
+	Key     string
+	Source  string
+	Bg      ui.Color
+	Border  ui.Color
+	Fg      ui.Color
+	Tnum    bool
+}
+
+func (ctrl *Controller) renderAgentPillBadge(c *ui.Context, opts agentPillBadgeOpts) {
+	box := ui.Box(c.Key(opts.Key)).Padding(2, 7).Radius(5).Background(opts.Bg).Shrink(0)
+	if opts.Border.A > 0 {
+		box.Border(0.5, opts.Border)
+	}
+	box.Children(func() {
+		ctrl.renderAgentPillContent(c, opts.BlockID, opts.Source, opts.Fg, opts.Tnum)
+	})
+}
+
+// renderApprovalReason renders the natural-language reason attached to an
+// approval request as agent prose. Command text, paths, and JSON keep their
+// dedicated monospace renderers.
+func (ctrl *Controller) renderApprovalReason(c *ui.Context, rc reqRenderCtx, key string, size float32) {
+	reason := strings.TrimSpace(rc.Req.Reason)
+	if reason == "" {
+		return
+	}
+	if kit.ApprovalTextNeedsSpecialRender(reason) {
+		kit.RenderApprovalText(c, rc.Palette, rc.Tones, rc.Tx, kit.ApprovalTextRenderOpts{
+			Key: key, Text: reason, FontSize: size, TextColor: rc.Tones.Secondary,
+		}).FillWidth()
+		return
+	}
+	if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+		BlockID: rc.BlockID, Source: reason, Style: AgentMarkdownCardStyle,
+		Tone: rc.Tones.Secondary, ToneOverride: true,
+	}); ok {
+		md.FillWidth().MinWidth(0)
+		return
+	}
+	ui.Text(c, reason).FontSize(size).TextColor(rc.Tones.Secondary).FillWidth().MinWidth(0)
+}
+
 func (rc reqRenderCtx) dark() bool {
 	return rc.Theme != nil && rc.Theme.Dark
 }
@@ -120,27 +182,33 @@ func (ctrl *Controller) renderPendingRequestCard(
 						badgeText := tx.AgentSubagentAttributionBadge(subTitle)
 						if req.SubagentSessionID != "" {
 							btn := ui.ButtonBase(c.Key("req-subagent-badge-"+req.ID)).Height(20).Padding(0, 7).
-								Radius(99).Center().Label(badgeText).Tooltip(tx.AgentSubagentOpenHint()).
+								Radius(99).Center().Label(cleanAgentLabel(badgeText)).Tooltip(tx.AgentSubagentOpenHint()).
 								Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28))
 							if btn.Hovered() {
 								btn.Background(p.Accent.Alpha(0.20))
 							}
 							btn.Children(func() {
-								ui.Text(c, badgeText).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+								ctrl.renderAgentPillContent(c, rc.BlockID, badgeText, p.Accent, false)
 							})
 							btn.OnClick(func() {
 								ctrl.host.OpenSubagentPane(req.SubagentSessionID, rc.BlockID)
 								c.Services().Invalidate()
 							})
 						} else {
-							kit.AgentReqPillBadge(c, p.Accent.Alpha(0.12), p.Accent.Alpha(0.28), p.Accent, badgeText, false)
+							ctrl.renderAgentPillBadge(c, agentPillBadgeOpts{
+								BlockID: rc.BlockID, Key: "req-subagent-badge-" + req.ID, Source: badgeText,
+								Bg: p.Accent.Alpha(0.12), Border: p.Accent.Alpha(0.28), Fg: p.Accent,
+							})
 						}
 					}
 					if req.Kind == agentproto.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "" {
 						kit.AgentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, req.ToolNamespace, false)
 					}
 					if activeQHeader != "" {
-						kit.AgentReqPillBadge(c, p.AccentContainer, p.Accent.Alpha(0.24), p.AccentOnContainer, activeQHeader, false)
+						ctrl.renderAgentPillBadge(c, agentPillBadgeOpts{
+							BlockID: rc.BlockID, Key: "req-q-header-badge-" + req.ID, Source: activeQHeader,
+							Bg: p.AccentContainer, Border: p.Accent.Alpha(0.24), Fg: p.AccentOnContainer,
+						})
 					}
 					if req.ForwardedToDispatcher {
 						kit.AgentReqPillBadge(c, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, tx.AgentReqForwardedDispatcher(), false)
@@ -184,15 +252,7 @@ func (ctrl *Controller) renderCommandApprovalBody(c *ui.Context, rc reqRenderCtx
 	monoReg := ctrl.host.ScaledCardMonoFont(11)
 	monoCode := ctrl.host.ScaledCardMonoFont(12)
 	ui.Column(c.Key("req-cmd-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
-		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if kit.ApprovalTextNeedsSpecialRender(reason) {
-				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-					Key: "req-cmd-reason-" + req.ID, Text: reason, FontSize: ctrl.host.ScaledDocFont(12), TextColor: tones.Secondary,
-				}).FillWidth()
-			} else {
-				ui.Text(c, reason).FontSize(ctrl.host.ScaledDocFont(12)).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-			}
-		}
+		ctrl.renderApprovalReason(c, rc, "req-cmd-reason-"+req.ID, ctrl.host.ScaledDocFont(12))
 
 		if strings.TrimSpace(req.Cwd) != "" || req.NetworkHost != "" || req.NetworkProtocol != "" {
 			ui.Row(c.Key("req-cmd-meta")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
@@ -403,15 +463,7 @@ func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRende
 	}
 
 	ui.Column(c.Key("req-perm-body")).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
-		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if kit.ApprovalTextNeedsSpecialRender(reason) {
-				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-					Key: "req-perm-reason-" + req.ID, Text: reason, FontSize: 12, TextColor: tones.Secondary,
-				}).FillWidth()
-			} else {
-				ui.Text(c, reason).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-			}
-		}
+		ctrl.renderApprovalReason(c, rc, "req-perm-reason-"+req.ID, 12)
 
 		if req.Permissions != nil {
 			pm := req.Permissions
@@ -560,15 +612,7 @@ func (ctrl *Controller) renderDynamicToolCallBody(c *ui.Context, rc reqRenderCtx
 				ui.Text(c, req.ToolName).Font(monoFont).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 		}
-		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			if kit.ApprovalTextNeedsSpecialRender(reason) {
-				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-					Key: "req-dyntool-reason-" + req.ID, Text: reason, FontSize: 12, TextColor: tones.Secondary,
-				}).FillWidth()
-			} else {
-				ui.Text(c, reason).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-			}
-		}
+		ctrl.renderApprovalReason(c, rc, "req-dyntool-reason-"+req.ID, 12)
 		if argsText := strings.TrimSpace(req.ToolArguments); argsText != "" {
 			argsBox := ui.Box(c.Key("req-dyntool-args-"+req.ID)).FillWidth().Padding(7, 10)
 			kit.AgentPixelBracketSurface(argsBox, dark, p, tones, false)

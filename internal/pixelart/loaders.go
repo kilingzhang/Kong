@@ -467,16 +467,21 @@ func drawLEDMatrix7x7(pt *ui.Painter, spec ledMatrixDrawSpec) {
 		}
 		rad = min(px*0.26, float32(2.5))
 	}
-	gridSize := cell * 7
-	ox := r.X + float32(math.Round(float64((r.W-gridSize)*0.5)*2.0))/2.0
-	oy := r.Y + float32(math.Round(float64((r.H-gridSize)*0.5)*2.0))/2.0
-	inset := float32(math.Round(float64((cell-px)*0.5)*2.0)) / 2.0
+	visibleSpan := float32(6)*cell + px
+	var ox, oy float32
+	if cell <= 2.0 {
+		ox = float32(math.Round(float64(r.X + (r.W-visibleSpan)*0.5)))
+		oy = float32(math.Round(float64(r.Y + (r.H-visibleSpan)*0.5)))
+	} else {
+		ox = float32(math.Round(float64(r.X+(r.W-visibleSpan)*0.5)*2.0)) / 2.0
+		oy = float32(math.Round(float64(r.Y+(r.H-visibleSpan)*0.5)*2.0)) / 2.0
+	}
 
 	ledHue := p.Primary
 	if bloomStrength > 0.01 {
 		glowA := mapBoolFloat(dark, 0.28, 0.13) * clamp01(bloomStrength)
-		glowR := gridSize * mapBoolFloat(dark, 0.62, 0.52)
-		cosmos.DrawGlow(pt, ox+bloomX*gridSize, oy+bloomY*gridSize, glowR, ledHue, glowA)
+		glowR := visibleSpan * mapBoolFloat(dark, 0.62, 0.52)
+		cosmos.DrawGlow(pt, ox+bloomX*visibleSpan, oy+bloomY*visibleSpan, glowR, ledHue, glowA)
 	}
 
 	hotCore := ledHue.Mix(ui.RGB(255, 255, 255), 0.74)
@@ -485,14 +490,14 @@ func drawLEDMatrix7x7(pt *ui.Painter, spec ledMatrixDrawSpec) {
 	}
 
 	for row := 0; row < 7; row++ {
-		y := oy + float32(row)*cell + inset
+		y := oy + float32(row)*cell
 		for col := 0; col < 7; col++ {
 			v := levels[row][col]
 			var colr ui.Color
 			if dark {
 				if v <= 0.65 {
 					t := v / 0.65
-					colr = ledHue.Alpha(0.17 + 0.79*t)
+					colr = ledHue.Alpha(0.11 + 0.85*t)
 				} else {
 					hot := (v - 0.65) / 0.35
 					colr = ledHue.Mix(hotCore, hot).Alpha(0.96 + 0.04*hot)
@@ -500,14 +505,14 @@ func drawLEDMatrix7x7(pt *ui.Painter, spec ledMatrixDrawSpec) {
 			} else {
 				if v <= 0.70 {
 					t := v / 0.70
-					colr = ledHue.Alpha(0.14 + 0.80*t)
+					colr = ledHue.Alpha(0.075 + 0.875*t)
 				} else {
 					hot := (v - 0.70) / 0.30
-					colr = ledHue.Mix(hotCore, hot).Alpha(0.94 + 0.06*hot)
+					colr = ledHue.Mix(hotCore, hot).Alpha(0.95 + 0.05*hot)
 				}
 			}
 			pt.Fill(ui.Rect{
-				X: ox + float32(col)*cell + inset,
+				X: ox + float32(col)*cell,
 				Y: y,
 				W: px,
 				H: px,

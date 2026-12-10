@@ -60,6 +60,9 @@ type RenderOpts struct {
 	Tx             locales.Messages
 	BlockID        string
 	SessionID      string
+	// RenderMarkdown draws the queued prompt with the transcript's user-message
+	// Markdown style. When nil, the bubble falls back to plain text.
+	RenderMarkdown func(c *ui.Context, src string, tone ui.Color) ui.Element
 }
 
 // Host provides platform, draft-restore, dispatch, and styling hooks for outbox items.

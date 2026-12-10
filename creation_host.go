@@ -1,9 +1,9 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"errors"
+	chat "kong/internal/ui/chat"
 	"math"
 	"os"
 	"runtime"
@@ -25,7 +25,6 @@ import (
 	orchestratorui "kong/internal/ui/orchestrator"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
-	"kong/internal/workbench"
 	"kong/internal/workshopslot"
 	"kong/locales"
 )
@@ -513,7 +512,9 @@ func (h *scheduledTasksHost) OpenScheduledTasksSettingsUI(sid string, editTask *
 	}
 	h.a.invalidateAllWindows()
 }
-func (h *scheduledTasksHost) IndexSnapshot() agentproto.IndexSnapshot { return h.a.chatCtrl().State.Index }
+func (h *scheduledTasksHost) IndexSnapshot() agentproto.IndexSnapshot {
+	return h.a.chatCtrl().State.Index
+}
 func (h *scheduledTasksHost) EnsureModelCatalogsAsync(sid string) {
 	if cxSt, ok := h.a.chatCtrl().CodexStatusForServer(sid); !ok || len(cxSt.Models) == 0 {
 		h.a.chatCtrl().RefreshCodexStatusForServerAsync(sid)
@@ -564,10 +565,12 @@ func (a *app) orchestratorPaneArgs(c *ui.Context, t *ui.Theme, p kit.Palette, bl
 			if proj, ok := a.chatCtrl().AgentFindProject(sess.ProjectID); ok {
 				projectRoot = proj.RootPath
 			}
-			mdOpts := a.chatCtrl().AgentMarkdownOptions(c, t, pv, blk.ID, projectRoot, tx, chat.AgentMarkdownChatStyle)
 			planText := strings.TrimSpace(orc.ActivePlan)
 			renderPlan = func() {
-				workbench.RenderMarkdown(c, planText, mdOpts, false)
+				a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
+					T: t, Pv: pv, BlockID: blk.ID, ProjectRoot: projectRoot, Tx: tx,
+					Source: planText, Style: chat.AgentMarkdownChatStyle,
+				})
 			}
 		}
 	}
@@ -807,8 +810,7 @@ func (h *companionHost) PrepareComposerSideChatStart(parentBlockID, prompt strin
 	}
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[parentBlockID]
 	pv := h.a.chatCtrl().State.EnsurePaneView(parentBlockID)
-	out.Attachments = agentchat.CloneStrings(pv.Attachments)
-	out.Media = agentchat.CloneMedia(pv.Media)
+	out.Media, out.Attachments = chat.AgentCombinePromptAndExplicitMedia(prompt, pv.Media, pv.Attachments)
 	out.Skills = h.a.chatCtrl().AgentResolveSubmissionSkills(blk, pv, prompt, pv.SelectedSkills)
 	out.OrigMentions = agentchat.CloneMentions(pv.Mentions)
 	merged := out.OrigMentions

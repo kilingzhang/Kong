@@ -453,7 +453,7 @@ func (w *Controller) hideRightPanelBlock(win *kit.WorkspaceWindow, rpBlk, anchor
 			w.host.ParkAndSavePaneDraft(sub)
 		case kit.BlockKindTerminal:
 			w.host.TerminalDetachView(sub.ID)
-		case kit.BlockKindFilePreview:
+		case kit.BlockKindFilePreview, kit.BlockKindExplorer:
 			w.host.DetachPreviewMedia(sub.ID)
 		case kit.BlockKindWireInspector:
 			w.host.CloseWireInspectorBlock(sub)

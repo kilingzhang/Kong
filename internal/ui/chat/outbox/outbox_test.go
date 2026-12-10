@@ -143,6 +143,43 @@ func TestOutboxGatewayHostIsolation(t *testing.T) {
 	}
 }
 
+func TestOutboxRenderPromptUsesMarkdownCallback(t *testing.T) {
+	dir := t.TempDir()
+	ctrl := NewController(&fakeOutboxHost{stateDir: dir})
+	ctrl.Enqueue(EnqueueRequest{
+		SessionID: "sess-1",
+		BlockID:   "b-1",
+		Prompt:    "**Bold token** and `code token`",
+	})
+
+	var source string
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		ctrl.RenderItems(c, c.Theme(), RenderOpts{
+			Palette:        p,
+			SecondaryColor: p.Muted,
+			Tx:             locales.In("en"),
+			BlockID:        "b-1",
+			SessionID:      "sess-1",
+			RenderMarkdown: func(mc *ui.Context, src string, _ ui.Color) ui.Element {
+				source = src
+				return ui.Text(mc.Key("rendered-outbox"), "Bold token and code token")
+			},
+		})
+	}, 520, 220)
+	tester.Frame()
+
+	if source != "**Bold token** and `code token`" {
+		t.Fatalf("outbox prompt did not reach the Markdown renderer: %q", source)
+	}
+	if !tester.HasText("Bold token and code token") {
+		t.Fatalf("rendered outbox prompt is missing; texts=%v", tester.Texts())
+	}
+	if tester.HasText("**Bold token** and `code token`") {
+		t.Fatalf("raw outbox prompt still shows; texts=%v", tester.Texts())
+	}
+}
+
 func TestOutboxRetryKeepsClientMessageIDAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	const clientMessageID = "cmid-outbox-retry"

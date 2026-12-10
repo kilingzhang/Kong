@@ -41,6 +41,12 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 	switch it.Source {
 	case agentproto.TurnItemSourceWorktreeHandoff:
 		return WorktreeHandoffNotificationLabel(tx, it), "", detail
+	case agentproto.TurnItemSourceAnswerHidden:
+		return tx.SysNotifAnswerHidden(), "", ""
+	case agentproto.TurnItemSourceAnswerBlocked:
+		return tx.SysNotifAnswerBlocked(), "", ""
+	case agentproto.TurnItemSourceAnswerWellbeing:
+		return tx.SysNotifAnswerWellbeing(), "", ""
 	case agentproto.TurnItemSourceSessionWake:
 		subject := firstNonEmptyString(title, strings.TrimSpace(it.Query))
 		if status == agentproto.SubagentStatusFailed {
@@ -158,13 +164,37 @@ func (ctrl *Controller) renderSystemNotificationEntry(
 		Radius(radius).Padding(padY, padX).Gap(gap).
 		Background(tones.CardBg.Alpha(bgAlpha)).Border(0.5, tones.CardBorder)
 	if tooltip != "" {
-		col.Tooltip(tooltip)
+		col.Tooltip(cleanAgentLabel(tooltip))
 	}
 	col.Children(func() {
-		ui.Row(c.Key("generic-notif-hdr-"+key)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, status)).Shrink(0)
-			ui.Text(c, label).FontSize(docFont12).TextColor(tones.Secondary).
-				SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+		// A helpline note must read in full, so it wraps instead of truncating and
+		// the status dot stays centered on its first line.
+		wrapsLabel := it.Source == agentproto.TurnItemSourceAnswerWellbeing
+		header := ui.Row(c.Key("generic-notif-hdr-" + key)).FillWidth().MinWidth(0).Gap(8)
+		if wrapsLabel {
+			header = header.AlignItems(ui.Start)
+		} else {
+			header = header.AlignItems(ui.Center)
+		}
+		header.Children(func() {
+			dot := ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, status)).Shrink(0)
+			maxLines := 1
+			if wrapsLabel {
+				maxLines = 3
+				dot.MarginTop(docFont12*0.68 - 3)
+			}
+			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+				BlockID: args.BlockID, Source: label, Tone: tones.Secondary, ToneOverride: true, MaxLines: maxLines,
+			}); ok {
+				md.Grow(1).Shrink(1).MinWidth(0)
+			} else {
+				labelText := ui.Text(c, cleanAgentLabel(label)).FontSize(docFont12).TextColor(tones.Secondary).Grow(1).Shrink(1).MinWidth(0)
+				if wrapsLabel {
+					labelText.LineHeight(1.45)
+				} else {
+					labelText.SingleLine().Ellipsis("…")
+				}
+			}
 			if badge != "" {
 				ui.Box(c).Padding(1, 6).Radius(99).Background(p.Hover).Shrink(0).Children(func() {
 					ui.Text(c, badge).FontSize(docFont11).TextColor(tones.Tertiary).SingleLine()
@@ -210,7 +240,11 @@ func (ctrl *Controller) renderSystemNotificationEntry(
 		if expanded {
 			ui.Box(c.Key("notif-body-"+key)).FillWidth().MinWidth(0).Padding(6, 8).Radius(6).
 				Background(p.Canvas.Alpha(0.6)).Border(0.5, tones.CardBorder).Children(func() {
-				ui.Text(c, bodyText).FontSize(docFont11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+				if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: args.BlockID, Source: bodyText, Tone: tones.Secondary, ToneOverride: true,
+				}); !ok {
+					ui.Text(c, bodyText).FontSize(docFont11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+				}
 			})
 		}
 	})
@@ -247,9 +281,6 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 	}
 
 	previewSource := firstNonEmptyString(it.Text, fallbackResult)
-	preview := agentproto.CleanSubagentResultPreview(previewSource, 160)
-	tooltipPreview := agentproto.CleanSubagentResultPreview(previewSource, 280)
-	promptPreview := agentproto.CleanSubagentResultPreview(promptSource, 220)
 	_, _, elapsedMs, _ := SubagentTiming(c.Now().UnixMilli(), it, meta, sess, status)
 	elapsedLabel := ctrl.host.FormatWorkDuration(elapsedMs)
 	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, meta.CompletedAtMs, it.SentAtMs)
@@ -272,7 +303,7 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 	if canOpen {
 		btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().MinWidth(0).
 			Radius(9).Padding(7, 10, 7, 9).Gap(9).AlignItems(ui.Center).Justify(ui.Start).
-			Label(title + " · " + statusLabel).
+			Label(cleanAgentLabel(title) + " · " + statusLabel).
 			Description(tx.AgentSubagentOpenHint())
 		switch {
 		case btn.Pressed():
@@ -308,8 +339,12 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(ctrl.host.ScaledDocFont(12.5)).FontWeight(500).TextColor(p.Text).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
+					md.Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, cleanAgentLabel(title)).FontSize(ctrl.host.ScaledDocFont(12.5)).FontWeight(500).TextColor(p.Text).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
 				if envLabel != "" {
 					ui.Box(c).Padding(1, 5).Radius(99).
 						Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0).
@@ -319,7 +354,7 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 				}
 			})
 
-			detailLine := preview
+			detailLine := strings.TrimSpace(previewSource)
 			if detailLine == "" {
 				detailLine = statusLabel
 			}
@@ -327,12 +362,17 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 			if status == agentproto.SubagentStatusFailed {
 				detailColor = p.Danger
 			}
-			ui.Text(c, detailLine).FontSize(ctrl.host.ScaledDocFont(11.5)).TextColor(detailColor).
-				SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
+			if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+				BlockID: args.BlockID, Source: previewSource, Tone: detailColor,
+				ToneOverride: true, Preview: true, MaxLines: 1,
+			}); !ok {
+				ui.Text(c, detailLine).FontSize(ctrl.host.ScaledDocFont(11.5)).TextColor(detailColor).
+					SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
+			}
 		})
 
 		ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			if preview != "" {
+			if strings.TrimSpace(previewSource) != "" {
 				statusCol := tones.Tertiary
 				if status == agentproto.SubagentStatusFailed {
 					statusCol = p.Danger
@@ -353,7 +393,8 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 		t: t, p: p, tones: tones, tx: tx,
 		title: title, model: model, effort: effort, statusLabel: statusLabel,
 		elapsedLabel: elapsedLabel, branch: branch, worktree: worktree,
-		envLabel: envLabel, promptPreview: promptPreview, preview: tooltipPreview,
+		envLabel: envLabel, blockID: args.BlockID,
+		promptSource: promptSource, resultSource: previewSource,
 		status: status,
 	})
 }

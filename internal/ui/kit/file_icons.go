@@ -6,6 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+
+	"kong/internal/previewfmt"
 )
 
 var (
@@ -135,4 +137,68 @@ func MarkdownFileLinkIcon(dest, projectRoot string, size float32, dark bool, p P
 			pt.RichText(tx, ty, 0, sp)
 		},
 	}, true
+}
+
+// FileTreeIconSpec returns the icon and semantic tint for an Explorer row or file header.
+func FileTreeIconSpec(path string, isDir, isOpen, dark bool, p Palette) (IconRef, ui.Color) {
+	pick := func(lightHex, darkHex string) ui.Color {
+		if dark {
+			return ui.Hex(darkHex)
+		}
+		return ui.Hex(lightHex)
+	}
+	if isDir {
+		ic := FolderIcon
+		if isOpen {
+			ic = FolderOpenIcon
+		}
+		return ic, pick("#4f74b3", "#7aa2f7").Mix(p.Accent, 0.22)
+	}
+	ic := FilePreviewIconForPath(path)
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(path)))
+	switch base {
+	case "skill.md":
+		return ic, p.Accent
+	case "agents.md", "agent.md", "claude.md", "gemini.md":
+		return ic, pick("#7c3aed", "#a78bfa")
+	}
+	ext := strings.ToLower(filepath.Ext(base))
+	switch {
+	case IsImageFileExt(path):
+		return ic, pick("#059669", "#34d399")
+	case IsVideoPreviewExt(path):
+		return ic, pick("#e11d48", "#fb7185")
+	case IsAudioPreviewExt(path):
+		return ic, pick("#7c3aed", "#c084fc")
+	case IsPDFPreviewExt(path):
+		return ic, pick("#dc2626", "#f87171")
+	case IsCSVPreviewExt(path), previewfmt.IsSQLitePath(path):
+		return ic, pick("#0d9488", "#2dd4bf")
+	case previewfmt.IsEnvPath(path):
+		return ic, pick("#d97706", "#fbbf24")
+	case previewfmt.IsPatchExt(path):
+		return ic, pick("#ea580c", "#fb923c")
+	case previewfmt.IsNotebookExt(path):
+		return ic, pick("#ea580c", "#fdba74")
+	case previewfmt.IsJSONLExt(path):
+		return ic, pick("#7c3aed", "#c084fc")
+	case IsHTMLPreviewExt(path):
+		return ic, pick("#d97706", "#fbbf24")
+	case IsMarkdownFileExt(path):
+		return ic, pick("#3b6b9c", "#7dd3fc")
+	}
+	switch ext {
+	case ".go", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+		".swift", ".rs", ".py", ".pyi", ".json", ".jsonc", ".yaml", ".yml", ".toml",
+		".sh", ".zsh", ".bash", ".css", ".scss", ".less", ".xml", ".sql",
+		".c", ".h", ".cc", ".cpp", ".hpp", ".m", ".mm":
+		return ic, fileLinkBadgeSpec(path, dark, p).color
+	}
+	if ic.Symbol == FileCodeIcon.Symbol {
+		return ic, pick("#4f46e5", "#818cf8")
+	}
+	if ic.Symbol == ConfigIcon.Symbol {
+		return ic, pick("#7c3aed", "#c084fc")
+	}
+	return ic, p.Muted
 }

@@ -25,12 +25,25 @@ func New(host Host) *Controller {
 	}
 }
 
+func inlinePreviewBlockID(explorerBlockID string) string {
+	return explorerBlockID + "#preview"
+}
+
 func (ex *Controller) DestroyExplorerPane(blockID string) {
 	ex.destroyExplorerPane(blockID)
+	ex.destroyFilePreviewPane(inlinePreviewBlockID(blockID))
 }
 
 func (ex *Controller) RefreshExplorerPane(blockID string) {
 	ex.refreshExplorerPane(blockID)
+}
+
+func (ex *Controller) RevealPathInExplorer(blockID, targetPath string) {
+	ex.revealPathInExplorer(blockID, targetPath)
+}
+
+func (ex *Controller) HandleExplorerFindShortcut(blockID, op string) bool {
+	return ex.handleExplorerFindShortcut(blockID, op)
 }
 
 func (ex *Controller) ExplorerServerID(blockID string) string {
@@ -66,7 +79,7 @@ func (ex *Controller) RenderExplorerBlock(c *ui.Context, opts RenderExplorerOpts
 	if !ok {
 		return
 	}
-	ex.renderExplorerBlock(c, opts.Theme, opts.Palette, opts.Metrics, &blk, opts.FadeContent)
+	ex.renderExplorerBlock(c, opts.Theme, opts.Palette, opts.Metrics, &blk, opts.FadeContent, opts.PaneW)
 }
 
 func (ex *Controller) DestroyFilePreviewPane(blockID string) {
@@ -74,9 +87,11 @@ func (ex *Controller) DestroyFilePreviewPane(blockID string) {
 }
 
 func (ex *Controller) DetachPreviewMedia(blockID string) {
-	if fp := ex.previews[blockID]; fp != nil {
-		fp.closeVideoPlayer(ex)
-		fp.closeDocView()
+	for _, id := range []string{blockID, inlinePreviewBlockID(blockID)} {
+		if fp := ex.previews[id]; fp != nil {
+			fp.closeVideoPlayer(ex)
+			fp.closeDocView()
+		}
 	}
 }
 
@@ -115,18 +130,25 @@ func (ex *Controller) RenderMermaidBlock(c *ui.Context, p kit.Palette, b *markdo
 
 func (ex *Controller) HandlePreviewFindShortcut(blockID, op string) bool {
 	fp := ex.previews[blockID]
-	if fp == nil {
+	if fp == nil || fp.edState.Buffer == nil {
 		return false
+	}
+	if op == "open" && fp.kind == fileKindMarkdown && fp.mdView.mdPreviewMode {
+		fp.mdView.mdPreviewMode = false
+		fp.diffView.diffViewMode = false
 	}
 	switch op {
 	case "open":
 		fp.edState.Run(editor.Find)
+		ex.host.InvalidateAllWindows()
 		return true
 	case "next":
 		fp.edState.Run(editor.FindNext)
+		ex.host.InvalidateAllWindows()
 		return true
 	case "prev":
 		fp.edState.Run(editor.FindPrevious)
+		ex.host.InvalidateAllWindows()
 		return true
 	}
 	return false

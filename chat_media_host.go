@@ -188,18 +188,27 @@ func (a *app) agentReplaceMediaImage(
 			}
 		}
 	}
-	if idx < 0 {
-		return
+	var prev agentproto.MediaInput
+	var displayName string
+	inDraft := false
+	if idx >= 0 {
+		prev = pv.Media[idx]
+		displayName = strings.TrimSpace(prev.Name)
+		if displayName == "" && prev.Path != "" {
+			displayName = filepath.Base(prev.Path)
+		}
+		if displayName == "" {
+			displayName = filepath.Base(savedPath)
+		}
+	} else {
+		var ok bool
+		prev, displayName, ok = chat.AgentReplaceInlineMediaImage(pv, target.Media, savedPath)
+		if !ok {
+			return
+		}
+		inDraft = true
 	}
 
-	prev := pv.Media[idx]
-	displayName := strings.TrimSpace(prev.Name)
-	if displayName == "" && prev.Path != "" {
-		displayName = filepath.Base(prev.Path)
-	}
-	if displayName == "" {
-		displayName = filepath.Base(savedPath)
-	}
 	if a.chatCtrl().State.MediaModals.ImageEditorOriginals == nil {
 		a.chatCtrl().State.MediaModals.ImageEditorOriginals = make(map[string]agentproto.MediaInput)
 	}
@@ -211,29 +220,31 @@ func (a *app) agentReplaceMediaImage(
 	}
 	a.chatCtrl().State.MediaModals.ImageEditorOriginals[savedPath] = orig
 
-	pv.Media[idx] = agentproto.MediaInput{
-		Kind:     agentproto.MediaKindLocalImage,
-		Path:     savedPath,
-		Name:     displayName,
-		MimeType: "image/png",
-		Detail:   prev.Detail,
-	}
+	if !inDraft {
+		pv.Media[idx] = agentproto.MediaInput{
+			Kind:     agentproto.MediaKindLocalImage,
+			Path:     savedPath,
+			Name:     displayName,
+			MimeType: "image/png",
+			Detail:   prev.Detail,
+		}
 
-	nextAtts := make([]string, 0, len(pv.Attachments)+1)
-	seen := make(map[string]struct{}, len(pv.Attachments)+1)
-	for _, pth := range pv.Attachments {
-		if prev.Path != "" && pth == prev.Path {
-			continue
+		nextAtts := make([]string, 0, len(pv.Attachments)+1)
+		seen := make(map[string]struct{}, len(pv.Attachments)+1)
+		for _, pth := range pv.Attachments {
+			if prev.Path != "" && pth == prev.Path {
+				continue
+			}
+			if _, dup := seen[pth]; !dup {
+				seen[pth] = struct{}{}
+				nextAtts = append(nextAtts, pth)
+			}
 		}
-		if _, dup := seen[pth]; !dup {
-			seen[pth] = struct{}{}
-			nextAtts = append(nextAtts, pth)
+		if _, dup := seen[savedPath]; !dup {
+			nextAtts = append(nextAtts, savedPath)
 		}
+		pv.Attachments = nextAtts
 	}
-	if _, dup := seen[savedPath]; !dup {
-		nextAtts = append(nextAtts, savedPath)
-	}
-	pv.Attachments = nextAtts
 
 	if previewBmp != nil {
 		now := time.Now()

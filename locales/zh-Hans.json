@@ -33,6 +33,25 @@
   "devicePlacementMinMemory": "最低内存",
   "devicePlacementMinAvailableMemory": "最低可用内存",
   "devicePlacementAny": "不限制",
+  "devicePlacementAttachRemote": "将项目资料留在本机，选择其他设备上的 Agent 远程协同工作",
+  "devicePlacementFSKitDisabled": "请在该 Mac 的「系统设置 -> 通用 -> 登录项与扩展 -> 文件系统扩展」中启用 Kong 远程工作区扩展。",
+  "devicePlacementOpenFSKitSettings": "打开文件系统扩展设置",
+  "devicePlacementMountReady": "虚拟工作区挂载已就绪",
+  "devicePlacementMountUnavailableFmt": "远程挂载不可用（{reason}）",
+  "devicePlacementStatusFSKitDisabled": "未启用 FSKit",
+  "devicePlacementStatusFSKitMissing": "未安装 FSKit 扩展",
+  "devicePlacementStatusWinFspMissing": "未安装 WinFsp",
+  "devicePlacementStatusFuseUnavailable": "FUSE3 不可用",
+  "devicePlacementStatusRequiresMacOS26": "需要 macOS 26+",
+  "extraRootsHeading": "外援 Agent 可查阅的外部目录",
+  "extraRootsDesc": "允许其他设备上的 Agent 在不拷贝代码的前提下，只读查阅项目外目录（例如 UE 引擎安装目录）。",
+  "extraRootsAllowAll": "允许查阅本机任意目录 (*)",
+  "extraRootsAddBtn": "添加目录",
+  "extraRootsAliasPlaceholder": "别名（如 ue-sdk）",
+  "extraRootsPathPlaceholder": "输入本机目录绝对路径",
+  "extraRootsUnrealBannerFmt": "检测到 Unreal Engine 项目，是否允许外援 Agent 只读查阅 {path}？",
+  "extraRootsUnrealAllowBtn": "允许只读查阅 UE 目录",
+  "extraRootsEmpty": "尚未配置外部目录。",
   "settingsEllipsis": "设置…",
   "settingsTitle": "设置",
   "hideSidebar": "收起侧栏",
@@ -532,12 +551,15 @@
   "agentThinkingBare": "思考中",
   "agentThinkingLive": "思考中…",
   "agentTurnJumpTooltip": "跳转到第 {index} 轮",
+  "agentThinkingNow": "正在思考",
   "agentThoughtDone": "思考过程",
+  "agentTraceExecutedSteps": "已执行 {count, plural, other {# 步}}",
   "agentTraceSteps": "· {count, plural, other {# 步}}",
   "agentTraceCompactions": "· 压缩 {count, plural, other {# 次}}",
   "agentThinkingFor": "思考 {duration}",
   "agentThoughtFor": "已思考 {duration}",
   "agentWorkedFor": "工作了 {duration}",
+  "agentWorkedForSubagents": "工作了 {duration} · {count, plural, other {# 个子代理}}",
   "agentGroupExplored": "已查看 {count, plural, other {# 个文件}}",
   "agentGroupRan": "运行了 {count, plural, other {# 条命令}}",
   "agentGroupEdited": "编辑了 {count, plural, other {# 个文件}}",
@@ -1047,7 +1069,8 @@
   "agentComposerCollapseInput": "收起输入框",
   "agentQueueDeckTitle": "排队中 ({count})",
   "agentQueueDeckHintRunning": "当前回合完成后自动发送",
-  "agentQueueDeckHintPaused": "已暂停自动发送",
+  "agentQueueDeckExpandTooltip": "展开排队消息",
+  "agentQueueDeckCollapseTooltip": "收起排队消息",
   "agentQueueReorderTooltip": "拖动调整发送顺序，聚焦时也可用方向键上下移动",
   "agentQueueSendNowButton": "立即发送",
   "agentQueueSendNowTooltip": "立即发送此排队消息",
@@ -1817,8 +1840,8 @@
   "agentRetryAction": "重试",
   "agentCopyError": "复制错误信息",
   "agentCopiedError": "已复制",
-  "experimentalMinimalStreamTitle": "极简流式时间线",
-  "experimentalMinimalStreamDesc": "回复时，工具步骤合为一行，点开可看详情；较早的简短进展也会收起。关闭后，每一步都按顺序显示。",
+  "experimentalExpandDetailedStepsTitle": "始终展开详细步骤",
+  "experimentalExpandDetailedStepsDesc": "回复时按顺序展开每一步工具与思考细节。关闭时默认收起过程，只聚焦当前活动。",
   "metalHudTitle": "Metal 性能浮层",
   "metalHudDesc": "在主窗口上显示实时 Metal 帧率、GPU 耗时、CPU 耗时与慢帧/丢帧统计。开关即时生效。",
   "metalHudLayoutTitle": "浮层内容",
@@ -2277,6 +2300,31 @@
   "usageLimitsWindowWeekly": "每周额度",
   "usageLimitsWindowMonthly": "每月额度",
   "usageLimitsWindowCredit": "月度信用额度",
+  "usageLimitsWindowSpend": "月度消费上限",
+  "usageLimitsSpendOfCap": "{used} / 上限 {limit}",
+  "@usageLimitsSpendOfCap": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsSpendSpent": "已用 {used}",
+  "@usageLimitsSpendSpent": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsSpendUnlimited": "不限量",
+  "usageLimitsSpendCreditUnit": "积分",
+  "usageLimitsSpendUsedLabel": "已用",
+  "usageLimitsSpendLimitLabel": "上限",
+  "usageLimitsSpendReached": "已达上限",
   "usageLimitsResetsLabel": "重置时间",
   "usageHostNeedsUpdate": "请更新该主机上的 Kong 服务以查看用量。",
   "ingressNeedsKongUpdate": "请更新这台电脑上的 Kong 后再连接。",
@@ -2480,6 +2528,7 @@
   "remoteSourceICloud": "iCloud",
   "agentSubagentLabel": "子代理",
   "agentSubagentsCount": "{count} 个子代理",
+  "agentSubagentsRunningCount": "{count} 个子代理运行中",
   "agentSubagentStatusSpawning": "启动中",
   "agentSubagentStatusRunning": "运行中",
   "agentSubagentStatusWaiting": "等待中",
@@ -2657,6 +2706,69 @@
   "grokBinInstallAction": "安装 Grok",
   "piBinTitle": "Pi",
   "piBinInstallAction": "安装 Pi",
+  "piAccountHeading": "Pi 账号与模型",
+  "piAccountStatusTitle": "账号状态",
+  "piAccountStatusLoading": "正在读取 Pi 状态…",
+  "piAccountStatusUnknown": "Pi 状态不可用",
+  "piAccountStatusSignedInFmt": "已登录 {provider}",
+  "@piAccountStatusSignedInFmt": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "piAccountStatusConfiguredFmt": "已配置 {provider}",
+  "@piAccountStatusConfiguredFmt": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      }
+    }
+  },
+  "piAccountStatusConfigured": "已配置",
+  "piAccountStatusSignedOut": "未登录",
+  "piAccountInstallHint": "安装 Pi 后可读取账号和模型配置。",
+  "piAccountAuthProvidersTitle": "鉴权",
+  "piAccountModelsTitle": "模型",
+  "piAccountModelsNone": "未找到模型",
+  "piAccountModelsCountFmt": "{count} 个模型",
+  "@piAccountModelsCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "piAccountDefaultModelTitle": "默认模型",
+  "piAccountDefaultModelUnset": "未设置",
+  "piAccountThinkingFmt": "思考等级 {level}",
+  "@piAccountThinkingFmt": {
+    "placeholders": {
+      "level": {
+        "type": "String"
+      }
+    }
+  },
+  "piAuthProviderFmt": "{provider}（{type}）",
+  "@piAuthProviderFmt": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      },
+      "type": {
+        "type": "String"
+      }
+    }
+  },
+  "piConfigHeading": "Pi 配置",
+  "piConfigDirTitle": "配置目录",
+  "piConfigFilesTitle": "配置文件",
+  "piConfigFilesDesc": "auth.json · models.json · settings.json",
+  "piConfigCommandTitle": "Pi 命令行",
+  "piConfigCommandDesc": "在终端运行 pi config 可以修改 provider 和其他 Pi 设置。",
+  "piAccountCopyPathAction": "复制路径",
+  "piAccountCopyCommandAction": "复制命令",
   "cursorBinTitle": "Cursor CLI",
   "cursorBinInstallAction": "安装 Cursor",
   "kimiBinTitle": "Kimi CLI",
@@ -4177,6 +4289,10 @@
   "agentStopTaskAction": "停止",
   "agentStopTaskConfirmAction": "确认停止",
   "agentStopCommandHint": "停止该后台命令",
+  "agentStopConfirmTitle": "停止当前任务？",
+  "agentStopConfirmBody": "正在执行的任务会立即停止，已经生成的内容会保留。",
+  "agentStopConfirmCancel": "继续运行",
+  "agentStopConfirmAction": "停止任务",
   "agentFastModeCooldown": "极速模式冷却中",
   "claudeOption1MContext": "1M 上下文",
   "claudeOptionThinking": "思考",
@@ -4837,6 +4953,11 @@
   "sysNotifSessionWakeFailedFmt": "会话“{title}”执行失败",
   "sysNotifSessionHandoffFmt": "来自会话“{title}”的任务交接",
   "sysNotifSessionMessageFmt": "来自会话“{title}”的消息",
+  "sysNotifAnswerHidden": "Codex 的安全审核隐藏了这条回复",
+  "sysNotifAnswerBlocked": "Codex 的安全审核拦截了这条回复",
+  "sysNotifAnswerWellbeing": "这条回复已隐藏。如果你现在正处在难熬的时刻，不必独自面对。可以联系信任的人，或在 findahelpline.org 查找你所在地区的心理援助热线。如果你面临紧急危险，请立即联系当地急救服务。",
+  "sysWellbeingNotePrompt": "如果你现在正处在难熬的时刻，不必独自面对。可以联系信任的人，或在 findahelpline.org 查找你所在地区的心理援助热线。如果你面临紧急危险，请立即联系当地急救服务。",
+  "sysWellbeingNoteAnswer": "如果这条回答涉及让你难受的内容，你可以寻求帮助。联系信任的人，或在 findahelpline.org 查找你所在地区的心理援助热线。如果你面临紧急危险，请立即联系当地急救服务。",
   "sysNotifExtensionEventFmt": "收到 {source} 反馈",
   "sysNotifSchedulerSwarm": "Swarm 看板消息",
   "sysNotifSchedulerPlan": "调度器已交接至规划复审",
@@ -5230,5 +5351,125 @@
     }
   },
   "netErrOtherDevice": "对方设备",
-  "netErrOtherDeviceStart": "对方设备"
+  "netErrOtherDeviceStart": "对方设备",
+  "explorerSearchPlaceholder": "搜索文件…",
+  "explorerSearchNoMatches": "没有匹配的文件",
+  "explorerSearchMatches": "共 {count} 个匹配",
+  "@explorerSearchMatches": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerSearchTruncated": "仅显示前部分匹配",
+  "explorerFilterChanged": "已改动 ({count})",
+  "@explorerFilterChanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerFilterAll": "全部文件",
+  "explorerClearSearch": "清除搜索",
+  "explorerSort": "排序",
+  "explorerSortNameAsc": "名称 (A–Z)",
+  "explorerSortNameDesc": "名称 (Z–A)",
+  "explorerSortModified": "最近修改",
+  "explorerSortSize": "文件大小",
+  "explorerSortType": "文件类型",
+  "explorerNewFile": "新建文件",
+  "explorerNewFolder": "新建文件夹",
+  "explorerCollapseAll": "全部折叠",
+  "explorerTogglePreview": "切换预览面板",
+  "explorerToggleTree": "切换文件树",
+  "explorerParentDir": "上级文件夹",
+  "explorerOpenInTab": "在新标签页打开",
+  "explorerRename": "重命名…",
+  "explorerDelete": "删除",
+  "explorerDeleteConfirm": "确认删除“{name}”？",
+  "@explorerDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "explorerDeleteConfirmDir": "确认删除文件夹“{name}”及其所有内容？",
+  "@explorerDeleteConfirmDir": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "explorerCopyRelPath": "复制相对路径",
+  "explorerMoreActions": "更多操作",
+  "explorerNewFilePlaceholder": "输入文件名（如 notes.md）",
+  "explorerNewFolderPlaceholder": "输入文件夹名称",
+  "explorerRenamePlaceholder": "输入新名称",
+  "explorerCreateAction": "创建",
+  "explorerRenameAction": "重命名",
+  "explorerDeleteAction": "删除",
+  "explorerCancelAction": "取消",
+  "explorerInvalidName": "请输入有效的文件或文件夹名称",
+  "explorerNameExists": "同名文件或文件夹已存在",
+  "explorerOverviewFiles": "{count} 个文件",
+  "@explorerOverviewFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerOverviewFolders": "{count} 个文件夹",
+  "@explorerOverviewFolders": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerOverviewModified": "{count} 项改动",
+  "@explorerOverviewModified": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "explorerOverviewQuickOpen": "常用文件",
+  "explorerOverviewChanges": "Git 改动",
+  "explorerOverviewEmptyHint": "点击左侧文件即可预览，双击可在独立标签页中打开。",
+  "explorerOverviewShortcuts": "↑↓ 选择 · ←→ 展开 · ↵ 打开 · / 搜索 · F2 重命名",
+  "filePreviewReload": "重新加载",
+  "filePreviewRevealInFiles": "在文件树中定位",
+  "filePreviewPinToTab": "在标签页中打开",
+  "filePreviewEdit": "编辑",
+  "filePreviewSave": "保存",
+  "filePreviewSaved": "已保存",
+  "filePreviewDiscard": "放弃",
+  "filePreviewUnsaved": "未保存",
+  "filePreviewExternalChanged": "文件已在磁盘上变更",
+  "filePreviewKeepMine": "保留当前编辑",
+  "filePreviewCopyContent": "复制文件内容",
+  "filePreviewCopiedContent": "已复制文件内容",
+  "filePreviewOutline": "大纲",
+  "filePreviewOutlineEmpty": "无标题",
+  "filePreviewSiblings": "同级文件",
+  "filePreviewImageZoomIn": "放大",
+  "filePreviewImageZoomOut": "缩小",
+  "filePreviewImageFit": "适应",
+  "filePreviewImageActual": "实际大小 (100%)",
+  "filePreviewImageBackdrop": "切换背景",
+  "filePreviewModifiedAt": "更新于 {time}",
+  "@filePreviewModifiedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewReadOnly": "只读"
 }

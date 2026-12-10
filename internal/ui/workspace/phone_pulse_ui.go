@@ -419,9 +419,18 @@ func (w *Controller) renderPhonePulseApprovalCard(
 			}
 		})
 
-		if strings.TrimSpace(item.Summary) != "" {
-			ui.Text(c, strings.TrimSpace(item.Summary)).FontSize(12.5).TextColor(p.Muted).
-				MaxLines(3).Ellipsis("…")
+		if summary := strings.TrimSpace(item.Summary); summary != "" {
+			if item.Kind == string(agentproto.PendingRequestDynamicToolCall) {
+				ui.Text(c, summary).FontSize(12.5).TextColor(p.Muted).
+					MaxLines(3).Ellipsis("…")
+			} else if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+				Source: summary, Tone: p.Muted, ToneOverride: true, MaxLines: 3,
+			}); ok {
+				md.FillWidth().MinWidth(0)
+			} else {
+				ui.Text(c, summary).FontSize(12.5).TextColor(p.Muted).
+					MaxLines(3).Ellipsis("…")
+			}
 		}
 
 		if cmd := strings.TrimSpace(item.CommandPreview); cmd != "" {

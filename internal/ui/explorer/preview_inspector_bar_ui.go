@@ -133,12 +133,17 @@ func renderFilePreviewTimedCopy(c *ui.Context, o filePreviewTimedCopyOpts) {
 }
 
 type filePreviewInspectorBarArgs struct {
-	p       kit.Palette
-	m       kit.UIMetrics
-	tx      locales.Messages
-	blockID string
-	fp      *filePreviewPane
-	paneW   float32
+	t            *ui.Theme
+	p            kit.Palette
+	m            kit.UIMetrics
+	tx           locales.Messages
+	blockID      string
+	hostBlockID  string
+	fp           *filePreviewPane
+	paneW        float32
+	inlineMode   bool
+	onPinToTab   func()
+	onToggleTree func()
 }
 
 type filePreviewInspectorActionState struct {
@@ -149,7 +154,14 @@ type filePreviewInspectorActionState struct {
 }
 
 func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args filePreviewInspectorBarArgs, compactBar bool, barW float32) {
-	p, tx, blockID, fp := args.p, args.tx, args.blockID, args.fp
+	t, p, tx, blockID, fp := args.t, args.p, args.tx, args.blockID, args.fp
+	hostID := args.hostBlockID
+	if hostID == "" {
+		hostID = previewHostBlockID(blockID)
+	}
+	if args.inlineMode && args.onToggleTree != nil {
+		kit.LeafAction(c, p, p.Muted, "fp-tree-toggle-"+blockID, kit.SidebarIcon, tx.ExplorerToggleTree(), args.onToggleTree)
+	}
 	displayPath := fp.displayPath(tx)
 	dirPart, basePart := kit.SplitDisplayPath(displayPath, fp.projectRoot)
 	hasDiff := fp.hasDiff()
@@ -197,7 +209,7 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 						ui.Text(c, label).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
 					})
 					seg.OnClick(func() {
-						ex.openExplorerInWorkspaceForServer(blockID, dir, fp.serverID)
+						ex.host.RevealFileInExplorer(hostID, fp.projectRoot, dir, fp.serverID)
 					})
 					ui.Text(c, "›").FontSize(11.5).TextColor(p.Tertiary).SingleLine().Shrink(0)
 				}
@@ -205,8 +217,29 @@ func (ex *Controller) renderFilePreviewInspectorBreadcrumbs(c *ui.Context, args 
 		})
 	}
 	if !compactBar {
-		ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
-			Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(pathfmt.ShortenHome(displayPath))
+		canSib := fp.turnDiffSessionID == "" && fp.path != ""
+		if canSib {
+			sibBtn := ui.ButtonBase(c.Key("fp-sib-btn-"+blockID)).Height(22).Padding(0, 5).Radius(5).
+				AlignItems(ui.Center).Gap(3).MinWidth(0).Shrink(1).Label(basePart).Tooltip(pathfmt.ShortenHome(displayPath))
+			if sibBtn.Pressed() {
+				sibBtn.Background(p.Pressed)
+			} else if sibBtn.Hovered() || fp.siblings.open {
+				sibBtn.Background(p.Hover)
+			}
+			sibBtn.Children(func() {
+				ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
+					Ellipsis("…").MinWidth(0).Shrink(1)
+			})
+			sibBtn.OnClick(func() {
+				fp.siblings.open = !fp.siblings.open
+			})
+			if t != nil {
+				ex.renderFilePreviewSiblingsPopover(c, t, p, tx, blockID, fp, sibBtn)
+			}
+		} else {
+			ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
+				Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(pathfmt.ShortenHome(displayPath))
+		}
 	} else {
 		subContext := strings.TrimSuffix(dirPart, "/")
 		if subContext == "" && fp.langName != "" {
@@ -251,6 +284,14 @@ func (ex *Controller) renderFilePreviewModeSwitch(c *ui.Context, args filePrevie
 					active: !fp.diffView.diffViewMode && fp.previewModeActive(),
 					onClick: func() {
 						fp.diffView.diffViewMode = false
+						if fp.edit.editing {
+							if fp.isDirty() && fp.edState.Buffer != nil {
+								fp.reparseTextMetadata(ex, fp.edState.Buffer.String())
+							} else {
+								fp.edit.editing = false
+								fp.edState.ReadOnly = true
+							}
+						}
 						fp.setPreviewMode(true)
 					},
 				},
@@ -283,10 +324,20 @@ func (ex *Controller) renderFilePreviewModeSwitch(c *ui.Context, args filePrevie
 	} else if !hasDiff && fp.supportsPreviewMode() {
 		segItems = []filePreviewSegItem{
 			{
-				key:     "fp-render-mode-" + blockID,
-				label:   tx.FilePreviewModeRendered(),
-				active:  fp.previewModeActive(),
-				onClick: func() { fp.setPreviewMode(true) },
+				key:    "fp-render-mode-" + blockID,
+				label:  tx.FilePreviewModeRendered(),
+				active: fp.previewModeActive(),
+				onClick: func() {
+					if fp.edit.editing {
+						if fp.isDirty() && fp.edState.Buffer != nil {
+							fp.reparseTextMetadata(ex, fp.edState.Buffer.String())
+						} else {
+							fp.edit.editing = false
+							fp.edState.ReadOnly = true
+						}
+					}
+					fp.setPreviewMode(true)
+				},
 			},
 			{
 				key:    "fp-source-mode-" + blockID,
@@ -349,16 +400,60 @@ func (ex *Controller) renderFilePreviewGitPill(c *ui.Context, p kit.Palette, tx 
 	})
 }
 
+func (ex *Controller) renderFilePreviewEditControls(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+	if !fp.canEdit() {
+		return
+	}
+	if !fp.edit.editing {
+		kit.LeafAction(c, p, p.Muted, "fp-edit-"+blockID, kit.WSEditIcon, tx.FilePreviewEdit(), func() {
+			fp.enterEditMode(ex)
+		})
+		return
+	}
+	dirty := fp.isDirty()
+	saveBg := p.SurfaceRaised
+	saveFg := p.Muted
+	if dirty {
+		saveBg = p.Accent
+		saveFg = p.AccentOnSolid
+	}
+	saveBtn := ui.ButtonBase(c.Key("fp-save-"+blockID)).Height(22).Padding(0, 8).Radius(6).
+		Gap(4).Center().Shrink(0).Background(saveBg).Border(0.5, p.Border.Alpha(0.75)).Label(tx.FilePreviewSave())
+	saveBtn.Children(func() {
+		kit.SaveIcon.View(c, 13, saveFg)
+		ui.Text(c, tx.FilePreviewSave()).FontSize(11).FontWeight(600).TextColor(saveFg).SingleLine()
+		if dirty {
+			ui.Box(c).Size(5, 5).Radius(2.5).Background(saveFg)
+		}
+	})
+	saveBtn.OnClick(func() {
+		fp.saveEdit(ex)
+	})
+	kit.LeafAction(c, p, p.Muted, "fp-discard-"+blockID, kit.CloseIcon, tx.FilePreviewDiscard(), func() {
+		fp.discardEdit(ex)
+	})
+}
+
 func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args filePreviewInspectorBarArgs, st filePreviewInspectorActionState) {
-	p, tx, blockID, fp := args.p, args.tx, args.blockID, args.fp
+	t, p, tx, blockID, fp := args.t, args.p, args.tx, args.blockID, args.fp
+	hostID := args.hostBlockID
+	if hostID == "" {
+		hostID = previewHostBlockID(blockID)
+	}
 	services := c.Services()
 	ui.Row(c.Key("fp-actions-" + blockID)).Shrink(0).MinWidth(0).MaxWidthPercent(100).
 		Gap(2).Wrap().AlignItems(ui.Center).Children(func() {
 		now := c.Now()
 		ex.renderFilePreviewGitPill(c, p, tx, blockID, fp)
-		if st.onDisk && ex.host.CanAddToChat(blockID) {
+		if !st.compactBar {
+			ex.renderFilePreviewEditControls(c, p, tx, blockID, fp)
+		}
+		if args.inlineMode && args.onPinToTab != nil {
+			kit.LeafAction(c, p, p.Accent, "fp-pin-tab-"+blockID, kit.AgentPinIcon, tx.FilePreviewPinToTab(), args.onPinToTab)
+		}
+		if st.onDisk && ex.host.CanAddToChat(hostID) {
 			kit.LeafAction(c, p, p.Muted, "fp-add-to-chat-"+blockID, kit.AgentPaperclipIcon, tx.FilePreviewAddFileToChat(), func() {
-				ex.addPreviewFileToChat(c, blockID, fp)
+				ex.addPreviewFileToChat(c, hostID, fp)
 			})
 		}
 
@@ -406,6 +501,10 @@ func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args file
 			return
 		}
 
+		if fp.kind == fileKindMarkdown && !fp.edit.editing && t != nil {
+			ex.renderFilePreviewOutlineButton(c, t, p, tx, blockID, fp)
+		}
+
 		showingCode := fp.showingSourceText()
 		if showingCode && fp.edState.Buffer != nil {
 			if !st.compactBar || st.barW >= 360 {
@@ -430,11 +529,41 @@ func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args file
 			}
 		}
 
+		if !st.compactBar && st.onDisk && !fp.edit.editing && fp.turnDiffSessionID == "" {
+			kit.LeafAction(c, p, p.Muted, "fp-reload-"+blockID, kit.RefreshIcon, tx.FilePreviewReload(), func() {
+				fp.reloadDiskData(ex)
+			})
+			if !args.inlineMode {
+				kit.LeafAction(c, p, p.Muted, "fp-reveal-files-"+blockID, kit.RevealInTreeIcon, tx.FilePreviewRevealInFiles(), func() {
+					ex.host.RevealFileInExplorer(hostID, fp.projectRoot, fp.path, fp.serverID)
+				})
+			}
+		}
+
 		stdOpts := filePreviewStandardActionOptions{
 			p: p, services: services, blockID: blockID, tx: tx, now: now,
 			includeCopyPath: true, allowShell: true,
 		}
 		if st.compactBar {
+			if fp.canEdit() {
+				if fp.edit.editing {
+					overflowItems = append(overflowItems,
+						fpMenuItem{label: tx.FilePreviewSave(), run: func() { fp.saveEdit(ex) }},
+						fpMenuItem{label: tx.FilePreviewDiscard(), run: func() { fp.discardEdit(ex) }},
+					)
+				} else {
+					overflowItems = append(overflowItems, fpMenuItem{label: tx.FilePreviewEdit(), run: func() { fp.enterEditMode(ex) }})
+				}
+			}
+			if st.onDisk && !fp.edit.editing && fp.turnDiffSessionID == "" {
+				overflowItems = append(overflowItems, fpMenuItem{label: tx.FilePreviewReload(), run: func() { fp.reloadDiskData(ex) }})
+			}
+			if fp.diskHasReadableText() && fp.edState.Buffer != nil {
+				overflowItems = append(overflowItems, fpMenuItem{
+					label: tx.FilePreviewCopyContent(),
+					run:   func() { services.WriteClipboard(fp.edState.Buffer.String()) },
+				})
+			}
 			overflowItems = ex.appendFilePreviewStandardOverflowItems(c, fp, overflowItems, stdOpts)
 			ex.renderFilePreviewMoreMenu(c, p, tx, blockID, overflowItems)
 			return

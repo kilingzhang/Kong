@@ -156,9 +156,11 @@ func (a *Controller) agentMediaDuration(m agentproto.MediaInput) time.Duration {
 	if m.DurationMs > 0 {
 		return time.Duration(m.DurationMs) * time.Millisecond
 	}
-	if m.Path != "" {
-		if meta := a.Host.Voice().ProbeAudioMeta(m.Path); meta.Duration > 0 {
-			return meta.Duration
+	if m.Path != "" && a != nil && a.Host != nil {
+		if voiceCtrl := a.Host.Voice(); voiceCtrl != nil {
+			if meta := voiceCtrl.ProbeAudioMeta(m.Path); meta.Duration > 0 {
+				return meta.Duration
+			}
 		}
 	}
 	return 0
@@ -427,7 +429,7 @@ func (a *Controller) renderAgentComposerFileChip(c *ui.Context, args AgentCompos
 
 func (a *Controller) renderAgentComposerChips(c *ui.Context, args AgentComposerDeckArgs) {
 	p, tones, surf, tx, blk, pv := args.P, args.Tones, args.Surf, args.Tx, args.Blk, args.Pv
-	media, _ := AgentNormalizeMediaAndAttachments(pv.Media, pv.Attachments)
+	media, _ := AgentFilterMediaNotInPrompt(pv.Draft, pv.Media, pv.Attachments)
 	if len(media) == 0 {
 		return
 	}
@@ -435,6 +437,7 @@ func (a *Controller) renderAgentComposerChips(c *ui.Context, args AgentComposerD
 		for idx, item := range media {
 			i := idx
 			m := item
+			key, _ := AgentMediaDedupKey(m)
 			displayName := AgentMediaDisplayName(tx, m)
 			renderRemove := func() {
 				rm := ui.ButtonBase(c.Key("chip-rm-"+blk.ID+"-"+strconv.Itoa(i))).
@@ -446,7 +449,7 @@ func (a *Controller) renderAgentComposerChips(c *ui.Context, args AgentComposerD
 					rm.Background(surf.RowHover)
 				}
 				rm.Children(func() { kit.CloseIcon.StandardView(c, tones.Tertiary) })
-				rm.OnClick(func() { a.agentRemoveMedia(blk.ID, i) })
+				rm.OnClick(func() { a.agentRemoveMediaByKey(blk.ID, key) })
 			}
 			switch m.Kind {
 			case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
@@ -741,40 +744,6 @@ func (a *Controller) renderAgentVoiceRecordingBar(c *ui.Context, args AgentCompo
 		a.Host.TouchHapticMedium(c)
 		a.Host.Voice().FinishVoiceRecord(blk.ID)
 	})
-}
-
-func agentMentionChipDisplay(projectRoot string, m agentproto.MentionInput) (label, tooltip string, target kit.FilePreviewTarget, canOpen bool) {
-	name := strings.TrimSpace(m.Name)
-	rawPath := strings.TrimSpace(m.Path)
-	if name == "" && rawPath != "" {
-		if idx := strings.Index(rawPath, "://"); idx > 0 {
-			rest := strings.Trim(rawPath[idx+3:], "/")
-			if slash := strings.LastIndexByte(rest, '/'); slash >= 0 && slash+1 < len(rest) {
-				name = rest[slash+1:]
-			} else if rest != "" {
-				name = rest
-			} else {
-				name = rawPath
-			}
-		} else {
-			name = filepath.Base(rawPath)
-		}
-	}
-	if name == "" {
-		return "", "", kit.FilePreviewTarget{}, false
-	}
-	label = "@" + strings.TrimPrefix(name, "@")
-	tooltip = rawPath
-	if rawPath != "" && !strings.Contains(rawPath, "://") {
-		if tgt, ok := kit.ParseFilePreviewTarget(rawPath, projectRoot); ok {
-			target = tgt
-			canOpen = true
-		}
-		if rel := kit.RelPath(projectRoot, rawPath); rel != "" {
-			tooltip = rel
-		}
-	}
-	return label, tooltip, target, canOpen
 }
 
 func (a *Controller) renderAgentUserBubbleBox(c *ui.Context, args agentUserBubbleBoxArgs) {

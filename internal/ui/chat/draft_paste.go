@@ -7,6 +7,7 @@ import (
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
+	"math"
 	"net/url"
 	"os"
 	"path"
@@ -14,6 +15,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"kong/internal/pathfmt"
@@ -329,6 +332,29 @@ func agentAudioMIMETypeForExt(ext string) string {
 	}
 }
 
+func agentVideoMIMETypeForExt(ext string) string {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".mov":
+		return "video/quicktime"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".avi":
+		return "video/x-msvideo"
+	case ".mpg", ".mpeg":
+		return "video/mpeg"
+	case ".3gp":
+		return "video/3gpp"
+	case ".ogv":
+		return "video/ogg"
+	case ".m2ts":
+		return "video/mp2t"
+	default:
+		return ""
+	}
+}
+
 func agentMediaURLDisplayName(rawURL string) string {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
@@ -340,6 +366,9 @@ func agentMediaURLDisplayName(rawURL string) string {
 			mimeType := strings.ToLower(strings.TrimSpace(strings.Split(header, ";")[0]))
 			if strings.HasPrefix(mimeType, "audio/") {
 				return "audio"
+			}
+			if strings.HasPrefix(mimeType, "video/") {
+				return "video"
 			}
 			if strings.HasPrefix(mimeType, "image/") {
 				return "image"
@@ -370,6 +399,17 @@ func agentIsRemoteAudioURL(rawURL, mimeType string) bool {
 	return agentproto.IsAudioAttachmentExt(rawURL)
 }
 
+func agentIsRemoteVideoURL(rawURL, mimeType string) bool {
+	lowerURL := strings.ToLower(strings.TrimSpace(rawURL))
+	if strings.HasPrefix(lowerURL, "data:video/") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(mimeType)), "video/") {
+		return true
+	}
+	if parsed, err := url.Parse(strings.TrimSpace(rawURL)); err == nil && parsed.Path != "" {
+		return agentproto.IsVideoAttachmentExt(parsed.Path)
+	}
+	return agentproto.IsVideoAttachmentExt(rawURL)
+}
+
 func agentClassifyLocalMedia(cleanPath string) agentproto.MediaInput {
 	name := filepath.Base(cleanPath)
 	switch {
@@ -386,6 +426,13 @@ func agentClassifyLocalMedia(cleanPath string) agentproto.MediaInput {
 			Path:     cleanPath,
 			Name:     name,
 			MimeType: agentAudioMIMETypeForExt(filepath.Ext(cleanPath)),
+		}
+	case agentproto.IsVideoAttachmentExt(cleanPath):
+		return agentproto.MediaInput{
+			Kind:     agentproto.MediaKindLocalVideo,
+			Path:     cleanPath,
+			Name:     name,
+			MimeType: agentVideoMIMETypeForExt(filepath.Ext(cleanPath)),
 		}
 	default:
 		return agentproto.MediaInput{
@@ -418,12 +465,18 @@ func agentNormalizeMediaItem(raw agentproto.MediaInput) (agentproto.MediaInput, 
 				item.MimeType = inferred.MimeType
 			}
 		case item.URL != "" || item.FileID != "":
-			if agentIsRemoteAudioURL(item.URL, item.MimeType) {
+			switch {
+			case agentIsRemoteAudioURL(item.URL, item.MimeType):
 				item.Kind = agentproto.MediaKindAudio
-			} else {
+			case agentIsRemoteVideoURL(item.URL, item.MimeType):
+				item.Kind = agentproto.MediaKindVideo
+			default:
 				item.Kind = agentproto.MediaKindImage
 			}
 		}
+	}
+	if item.Kind == agentproto.MediaKindLocalVideo && item.MimeType == "" && item.Path != "" {
+		item.MimeType = agentVideoMIMETypeForExt(filepath.Ext(item.Path))
 	}
 
 	var key string
@@ -513,15 +566,139 @@ func AgentNormalizeMediaAndAttachments(media []agentproto.MediaInput, attachment
 	return outMedia, outAtts
 }
 
+func AgentMediaDedupKey(raw agentproto.MediaInput) (string, bool) {
+	_, key, ok := agentNormalizeMediaItem(raw)
+	return key, ok
+}
+
+func AgentMediaToCitation(raw agentproto.MediaInput) (citation.Citation, bool) {
+	item, _, ok := agentNormalizeMediaItem(raw)
+	if !ok {
+		return citation.Citation{}, false
+	}
+	cit := citation.Citation{
+		Version:    citation.Version,
+		Path:       item.Path,
+		MediaKind:  item.Kind,
+		MediaURL:   item.URL,
+		FileID:     item.FileID,
+		Name:       item.Name,
+		Detail:     item.Detail,
+		DurationMs: item.DurationMs,
+		MimeType:   item.MimeType,
+	}
+	if !cit.Valid() {
+		return citation.Citation{}, false
+	}
+	return cit, true
+}
+
+func AgentCitationToMedia(cit citation.Citation) (agentproto.MediaInput, bool) {
+	if !cit.IsMedia() {
+		return agentproto.MediaInput{}, false
+	}
+	item, _, ok := agentNormalizeMediaItem(agentproto.MediaInput{
+		Kind:       cit.MediaKind,
+		Path:       cit.Path,
+		URL:        cit.MediaURL,
+		FileID:     cit.FileID,
+		Name:       cit.Name,
+		Detail:     cit.Detail,
+		DurationMs: cit.DurationMs,
+		MimeType:   cit.MimeType,
+	})
+	return item, ok
+}
+
+func AgentExtractInlineCitationMedia(prompt string) ([]agentproto.MediaInput, []string) {
+	if !strings.Contains(prompt, "[") {
+		return nil, nil
+	}
+	matches := citation.Collect(prompt)
+	if len(matches) == 0 {
+		return nil, nil
+	}
+	var raw []agentproto.MediaInput
+	for _, m := range matches {
+		if item, ok := AgentCitationToMedia(m.Citation); ok {
+			raw = append(raw, item)
+		}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	return AgentNormalizeMediaAndAttachments(raw, nil)
+}
+
+func AgentFilterMediaNotInPrompt(prompt string, media []agentproto.MediaInput, attachments []string) ([]agentproto.MediaInput, []string) {
+	baseMedia, baseAtts := AgentNormalizeMediaAndAttachments(media, attachments)
+	inlineMedia, _ := AgentExtractInlineCitationMedia(prompt)
+	if len(inlineMedia) == 0 || (len(baseMedia) == 0 && len(baseAtts) == 0) {
+		return baseMedia, baseAtts
+	}
+	inlineKeys := make(map[string]struct{}, len(inlineMedia))
+	for _, m := range inlineMedia {
+		if key, ok := AgentMediaDedupKey(m); ok {
+			inlineKeys[key] = struct{}{}
+		}
+	}
+	outMedia := make([]agentproto.MediaInput, 0, len(baseMedia))
+	for _, m := range baseMedia {
+		if key, ok := AgentMediaDedupKey(m); ok {
+			if _, covered := inlineKeys[key]; covered {
+				continue
+			}
+		}
+		outMedia = append(outMedia, m)
+	}
+	outAtts := make([]string, 0, len(baseAtts))
+	for _, p := range baseAtts {
+		if _, covered := inlineKeys["path:"+strings.TrimSpace(p)]; covered {
+			continue
+		}
+		outAtts = append(outAtts, p)
+	}
+	if len(outMedia) == 0 {
+		outMedia = nil
+	}
+	if len(outAtts) == 0 {
+		outAtts = nil
+	}
+	return outMedia, outAtts
+}
+
+func AgentCombinePromptAndExplicitMedia(prompt string, media []agentproto.MediaInput, attachments []string) ([]agentproto.MediaInput, []string) {
+	inlineMedia, inlineAtts := AgentExtractInlineCitationMedia(prompt)
+	if len(inlineMedia) == 0 && len(inlineAtts) == 0 {
+		return AgentNormalizeMediaAndAttachments(media, attachments)
+	}
+	combinedMedia := make([]agentproto.MediaInput, 0, len(inlineMedia)+len(media))
+	combinedMedia = append(combinedMedia, inlineMedia...)
+	combinedMedia = append(combinedMedia, media...)
+	combinedAtts := make([]string, 0, len(inlineAtts)+len(attachments))
+	combinedAtts = append(combinedAtts, inlineAtts...)
+	combinedAtts = append(combinedAtts, attachments...)
+	return AgentNormalizeMediaAndAttachments(combinedMedia, combinedAtts)
+}
+
+func AgentHasSendableComposerContent(draft string, pv *PaneView) bool {
+	if strings.TrimSpace(draft) != "" {
+		return true
+	}
+	if pv == nil {
+		return false
+	}
+	return len(pv.Media) > 0 ||
+		len(pv.Attachments) > 0 ||
+		len(pv.SelectedSkills) > 0 ||
+		len(pv.Mentions) > 0
+}
+
 func agentHasSendableContent(pv *PaneView) bool {
 	if pv == nil {
 		return false
 	}
-	return strings.TrimSpace(pv.Draft) != "" ||
-		len(pv.Media) > 0 ||
-		len(pv.Attachments) > 0 ||
-		len(pv.SelectedSkills) > 0 ||
-		len(pv.Mentions) > 0
+	return AgentHasSendableComposerContent(pv.Draft, pv)
 }
 
 func (a *Controller) AgentAttachMedia(blockID string, items ...agentproto.MediaInput) {
@@ -529,19 +706,23 @@ func (a *Controller) AgentAttachMedia(blockID string, items ...agentproto.MediaI
 		return
 	}
 	pv := a.State.EnsurePaneView(blockID)
-	baseMedia, baseAtts := AgentNormalizeMediaAndAttachments(pv.Media, pv.Attachments)
-	seen := make(map[string]struct{}, len(baseMedia)+len(items))
-	for _, existing := range baseMedia {
-		if _, key, ok := agentNormalizeMediaItem(existing); ok {
+	baseMedia, _ := AgentNormalizeMediaAndAttachments(pv.Media, pv.Attachments)
+	inlineMedia, _ := AgentExtractInlineCitationMedia(pv.Draft)
+
+	seen := make(map[string]struct{}, len(baseMedia)+len(inlineMedia)+len(items))
+	for _, m := range baseMedia {
+		if key, ok := AgentMediaDedupKey(m); ok {
 			seen[key] = struct{}{}
 		}
 	}
-	seenPaths := make(map[string]struct{}, len(baseAtts))
-	for _, p := range baseAtts {
-		seenPaths[p] = struct{}{}
+	for _, m := range inlineMedia {
+		if key, ok := AgentMediaDedupKey(m); ok {
+			seen[key] = struct{}{}
+		}
 	}
 
-	changed := false
+	var serialized strings.Builder
+	added := 0
 	for _, raw := range items {
 		item, key, ok := agentNormalizeMediaItem(raw)
 		if !ok {
@@ -551,25 +732,85 @@ func (a *Controller) AgentAttachMedia(blockID string, items ...agentproto.MediaI
 			continue
 		}
 		if item.Kind == agentproto.MediaKindLocalAudio && item.DurationMs <= 0 && item.Path != "" {
-			if meta := a.Host.Voice().ProbeAudioMeta(item.Path); meta.Duration > 0 {
-				item.DurationMs = meta.Duration.Milliseconds()
+			if voiceCtrl := a.Host.Voice(); voiceCtrl != nil {
+				if meta := voiceCtrl.ProbeAudioMeta(item.Path); meta.Duration > 0 {
+					item.DurationMs = meta.Duration.Milliseconds()
+				}
 			}
+		}
+		cit, citOK := AgentMediaToCitation(item)
+		if !citOK {
+			continue
 		}
 		seen[key] = struct{}{}
-		baseMedia = append(baseMedia, item)
-		if item.Path != "" {
-			if _, exists := seenPaths[item.Path]; !exists {
-				seenPaths[item.Path] = struct{}{}
-				baseAtts = append(baseAtts, item.Path)
-			}
-		}
-		changed = true
+		serialized.WriteString(citation.Serialize(cit))
+		serialized.WriteByte(' ')
+		added++
+	}
+	if added == 0 {
+		return
 	}
 
-	if changed {
-		pv.Media = baseMedia
-		pv.Attachments = baseAtts
-		a.Host.InvalidateAllWindows()
+	preDraft := pv.Draft
+	runes := []rune(preDraft)
+	start, end := len(runes), len(runes)
+	if pv.TriggerUI.ComposerSelTracked {
+		start = max(0, min(pv.TriggerUI.ComposerSelStart, len(runes)))
+		end = max(start, min(pv.TriggerUI.ComposerSelEnd, len(runes)))
+	}
+	insertText := serialized.String()
+	if start > 0 && runes[start-1] != '\n' && !unicode.IsSpace(runes[start-1]) {
+		insertText = " " + insertText
+	}
+	postDraft := string(runes[:start]) + insertText + string(runes[end:])
+	pv.Draft = postDraft
+
+	newCaret := start + utf8.RuneCountInString(insertText)
+	if prev := pv.TriggerUI.PendingTextReplace; prev != nil && prev.HasPre && preDraft == prev.PostText {
+		prevEnd := prev.Start + utf8.RuneCountInString(prev.Text)
+		if start == prevEnd && end == start {
+			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
+				Start:    prev.Start,
+				End:      prev.End,
+				Text:     prev.Text + insertText,
+				HasPre:   true,
+				PreText:  prev.PreText,
+				PostText: postDraft,
+			}
+		} else {
+			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
+				Start:    0,
+				End:      math.MaxInt,
+				Text:     postDraft,
+				HasPre:   true,
+				PreText:  prev.PreText,
+				PostText: postDraft,
+			}
+		}
+	} else {
+		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
+			Start:    start,
+			End:      end,
+			Text:     insertText,
+			HasPre:   true,
+			PreText:  preDraft,
+			PostText: postDraft,
+		}
+	}
+	pv.TriggerUI.ComposerSelStart = newCaret
+	pv.TriggerUI.ComposerSelEnd = newCaret
+	pv.TriggerUI.ComposerSelTracked = true
+	a.Host.InvalidateAllWindows()
+}
+
+func agentMediaHasRichPreview(m agentproto.MediaInput) bool {
+	switch m.Kind {
+	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage,
+		agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio,
+		agentproto.MediaKindLocalVideo, agentproto.MediaKindVideo:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -651,6 +892,13 @@ func (a *Controller) agentAttachDroppedURLs(blockID string, urls []string) (atta
 					Name: agentMediaURLDisplayName(trimmed),
 				})
 				attached++
+			case agentproto.IsVideoAttachmentExt(parsed.Path):
+				a.AgentAttachMedia(blockID, agentproto.MediaInput{
+					Kind: agentproto.MediaKindVideo,
+					URL:  trimmed,
+					Name: agentMediaURLDisplayName(trimmed),
+				})
+				attached++
 			case agentproto.IsImageAttachmentExt(parsed.Path):
 				a.AgentAttachMedia(blockID, agentproto.MediaInput{
 					Kind:   agentproto.MediaKindImage,
@@ -667,44 +915,4 @@ func (a *Controller) agentAttachDroppedURLs(blockID string, urls []string) (atta
 		}
 	}
 	return attached, textURLs
-}
-
-func (a *Controller) agentRemoveMedia(blockID string, idx int) {
-	if a == nil || blockID == "" {
-		return
-	}
-	pv := a.State.Panes[blockID]
-	if pv == nil || idx < 0 || idx >= len(pv.Media) {
-		return
-	}
-	removed := pv.Media[idx]
-	pv.Media = append(pv.Media[:idx], pv.Media[idx+1:]...)
-	if removed.Path != "" && len(pv.Attachments) > 0 {
-		filtered := make([]string, 0, len(pv.Attachments))
-		for _, p := range pv.Attachments {
-			if p != removed.Path {
-				filtered = append(filtered, p)
-			}
-		}
-		pv.Attachments = filtered
-	}
-	if len(pv.Media) == 0 && len(pv.Attachments) == 0 {
-		pv.Media = nil
-		pv.Attachments = nil
-	} else {
-		// Sync any remaining local media paths into pv.attachments without restoring removed entries.
-		seen := make(map[string]struct{}, len(pv.Attachments))
-		for _, p := range pv.Attachments {
-			seen[p] = struct{}{}
-		}
-		for _, m := range pv.Media {
-			if m.Path != "" {
-				if _, ok := seen[m.Path]; !ok {
-					seen[m.Path] = struct{}{}
-					pv.Attachments = append(pv.Attachments, m.Path)
-				}
-			}
-		}
-	}
-	a.Host.InvalidateAllWindows()
 }

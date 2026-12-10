@@ -6,8 +6,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
-	"kong/internal/workbench"
 	"kong/locales"
 )
 
@@ -156,11 +156,11 @@ func ChecklistSummary(body string) (done, total int, current string) {
 			done++
 		case "doing":
 			if current == "" {
-				current = firstSingleLine(st.label)
+				current = firstSingleLine(agentproto.CleanSubagentResultPreview(st.label, 120))
 			}
 		case "todo":
 			if firstTodo == "" {
-				firstTodo = firstSingleLine(st.label)
+				firstTodo = firstSingleLine(agentproto.CleanSubagentResultPreview(st.label, 120))
 			}
 		}
 	}
@@ -336,7 +336,10 @@ func (ctrl *Controller) preparePlanCard(
 				rPad = 12
 			}
 			ui.Box(c.Key("trace-plan-md-"+itemKey)).Padding(7, rPad, 7, 9).MinWidth(0).FillWidth().Children(func() {
-				workbench.RenderMarkdown(c, shown, cardMdOpts, false)
+				RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+					Source: shown,
+					Opts:   cardMdOpts,
+				})
 			})
 		}
 		return CardPrep{
@@ -362,7 +365,10 @@ func (ctrl *Controller) preparePlanCard(
 		ui.Column(c).Padding(7, rPad, 7, 9).Gap(4).FillWidth().MinWidth(0).Children(func() {
 			if notes != "" {
 				ui.Box(c.Key("trace-plan-notes-" + itemKey)).MinWidth(0).FillWidth().Children(func() {
-					workbench.RenderMarkdown(c, notes, cardMdOpts, false)
+					RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+						Source: notes,
+						Opts:   cardMdOpts,
+					})
 				})
 			}
 			for i := 0; i < w.HeadEnd; i++ {
@@ -384,7 +390,13 @@ func (ctrl *Controller) preparePlanCard(
 					if st.state == "done" {
 						textCol = tones.Secondary
 					}
-					ui.Text(c, st.label).FontSize(11.5).TextColor(textCol).MinWidth(0).Grow(1)
+					RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+						Source:       st.label,
+						Opts:         cardMdOpts,
+						Tone:         textCol,
+						ToneOverride: true,
+						MaxLines:     1,
+					})
 				})
 			}
 			if w.HiddenCount > 0 {
@@ -424,9 +436,6 @@ func (ctrl *Controller) prepareCollabCard(
 		return CardPrep{Actions: actions}
 	}
 
-	promptMarkdown := LooksLikeMarkdown(item.Text)
-	outMarkdown := LooksLikeMarkdown(item.Output)
-
 	renderBody := func(fullView bool) {
 		pw, ow, sw := pWin, oWin, sWin
 		if fullView {
@@ -442,7 +451,12 @@ func (ctrl *Controller) prepareCollabCard(
 			ui.Column(c.Key("collab-"+keySuffix+"-"+itemKey)).Padding(7, rPad, 7, 9).Gap(3).FillWidth().MinWidth(0).Children(func() {
 				renderToolCardSectionTitle(c, tones, title)
 				if asMarkdown {
-					workbench.RenderMarkdown(c, MarkdownPreviewSlice(lines, w.HeadEnd), cardMdOpts, false)
+					RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+						Source:       MarkdownPreviewSlice(lines, w.HeadEnd),
+						Opts:         cardMdOpts,
+						Tone:         col,
+						ToneOverride: true,
+					})
 				} else {
 					for i := 0; i < w.HeadEnd; i++ {
 						txt := ui.Text(c, lines[i]).FontSize(11.5).TextColor(col).FillWidth().MinWidth(0)
@@ -490,10 +504,17 @@ func (ctrl *Controller) prepareCollabCard(
 								kit.RenderToolCardBadge(c, badgeBg, badgeBorder, badgeFg, status, false)
 							})
 							if msg := strings.TrimSpace(sa.Message); msg != "" && len(outLines) == 0 {
-								txt := ui.Text(c, msg).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-								if !fullView {
-									txt.MaxLines(2).Ellipsis("…")
+								maxLines := 2
+								if fullView {
+									maxLines = 0
 								}
+								RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+									Source:       msg,
+									Opts:         cardMdOpts,
+									Tone:         tones.Secondary,
+									ToneOverride: true,
+									MaxLines:     maxLines,
+								})
 							}
 						})
 					}
@@ -506,13 +527,13 @@ func (ctrl *Controller) prepareCollabCard(
 				}
 			}
 			if len(promptLines) > 0 {
-				renderSec("prompt", tx.AgentToolSectionPrompt(), promptLines, pw, tones.Secondary, promptMarkdown)
+				renderSec("prompt", tx.AgentToolSectionPrompt(), promptLines, pw, tones.Secondary, true)
 			}
 			if len(promptLines) > 0 && len(outLines) > 0 {
 				ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
 			}
 			if len(outLines) > 0 {
-				renderSec("out", tx.AgentToolSectionResult(), outLines, ow, p.Text, outMarkdown)
+				renderSec("out", tx.AgentToolSectionResult(), outLines, ow, p.Text, true)
 			}
 		})
 	}
@@ -528,6 +549,21 @@ func (ctrl *Controller) prepareCollabCard(
 func (ctrl *Controller) PrepareGenericCard(
 	c *ui.Context, tones kit.AgentTones, cardMdOpts *markdown.Options, item *Item,
 ) CardPrep {
+	return ctrl.prepareGenericCard(c, tones, cardMdOpts, item, false)
+}
+
+// PrepareAgentProseCard prepares a fallback body for agent-authored prose that
+// must always use the shared Markdown renderer, even when it has no block
+// structure for the heuristic to detect.
+func (ctrl *Controller) PrepareAgentProseCard(
+	c *ui.Context, tones kit.AgentTones, cardMdOpts *markdown.Options, item *Item,
+) CardPrep {
+	return ctrl.prepareGenericCard(c, tones, cardMdOpts, item, true)
+}
+
+func (ctrl *Controller) prepareGenericCard(
+	c *ui.Context, tones kit.AgentTones, cardMdOpts *markdown.Options, item *Item, forceMarkdown bool,
+) CardPrep {
 	itemKey := cardItemKey(item)
 	body := kit.FirstNonEmptyString(item.Output, item.Text)
 	lines := kit.SplitLines(body)
@@ -536,7 +572,7 @@ func (ctrl *Controller) PrepareGenericCard(
 	}
 	win := ComputeLineWindow(len(lines), 6, 0, 1)
 	hasMore := win.HiddenCount > 0
-	isMarkdown := LooksLikeMarkdown(body)
+	isMarkdown := forceMarkdown || LooksLikeMarkdown(body)
 
 	renderBody := func(fullView bool) {
 		w := win
@@ -549,7 +585,12 @@ func (ctrl *Controller) PrepareGenericCard(
 		}
 		ui.Column(c.Key("generic-md-"+itemKey)).Padding(7, rPad, 7, 9).Gap(2).FillWidth().MinWidth(0).Children(func() {
 			if isMarkdown {
-				workbench.RenderMarkdown(c, MarkdownPreviewSlice(lines, w.HeadEnd), cardMdOpts, false)
+				RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+					Source:       MarkdownPreviewSlice(lines, w.HeadEnd),
+					Opts:         cardMdOpts,
+					Tone:         tones.Secondary,
+					ToneOverride: true,
+				})
 			} else {
 				for i := 0; i < w.HeadEnd; i++ {
 					txt := ui.Text(c, lines[i]).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)

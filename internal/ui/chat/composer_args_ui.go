@@ -152,7 +152,6 @@ type agentRunningClusterArgs struct {
 	hasContent    bool
 	DisableMotion bool
 	fireWithMode  func(string, bool)
-	onInterrupt   func()
 }
 
 type agentRunningClusterRenderState struct {
@@ -207,16 +206,6 @@ type agentMinimalTraceArgs struct {
 	liveThought         agentLiveThoughtSpan
 	previewedThoughtKey string
 	tick                bool
-}
-
-type agentMinimalWorkRenderArgs struct {
-	stateKey     string
-	live         bool
-	allWorkItems []*AgentRenderItem
-	liveThought  agentLiveThoughtSpan
-	activeTool   *AgentRenderItem
-	mdOpts       *markdown.Options
-	elapsedMs    int64
 }
 
 type citationToolbarArgs struct {
@@ -364,6 +353,8 @@ type AgentTraceToolStepArgs struct {
 	Item          *AgentRenderItem
 	glintProg     float32
 	showStepTimer bool
+	focusedGutter bool
+	drawerCompact bool
 }
 
 type AgentItemPullStatusArgs struct {

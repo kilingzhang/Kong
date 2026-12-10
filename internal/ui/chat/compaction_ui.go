@@ -135,36 +135,32 @@ func noteAgentClientCompactionCompleted(sv *SessionView, ri *AgentRenderItem) {
 	sv.PreCompactTokens = 0
 }
 
-func formatAgentCompactionNoticeText(tx locales.Messages, it *AgentRenderItem) string {
+func formatAgentCompactionParts(tx locales.Messages, it *AgentRenderItem) (headline, meta string) {
 	if it == nil {
-		return tx.AgentToolCompacted()
+		return tx.AgentToolCompacted(), ""
 	}
 	running := !it.Completed || it.Status == "running"
 	if running {
-		base := tx.AgentToolCompacting()
 		if it.DetailMeta.CompactedFromTokens > 0 {
-			return base + " · " + formatAgentTokenCount(it.DetailMeta.CompactedFromTokens)
+			meta = formatAgentTokenCount(it.DetailMeta.CompactedFromTokens)
 		}
-		return base
+		return tx.AgentToolCompacting(), meta
 	}
-
 	if it.Status == "failed" || it.Status == "interrupted" {
-		base := tx.AgentToolCompactFailed()
+		headline = tx.AgentToolCompactFailed()
 		if it.Status == "interrupted" {
-			base = tx.AgentToolCompactInterrupted()
+			headline = tx.AgentToolCompactInterrupted()
 		}
-		parts := []string{base}
+		var parts []string
 		if it.DetailMeta.CompactedFromTokens > 0 {
 			parts = append(parts, formatAgentTokenCount(it.DetailMeta.CompactedFromTokens))
 		}
 		if dur := FormatAgentWorkDuration(it.DurationMs); dur != "" {
 			parts = append(parts, dur)
 		}
-		return strings.Join(parts, " · ")
+		return headline, strings.Join(parts, " · ")
 	}
-
 	var parts []string
-	parts = append(parts, tx.AgentToolCompacted())
 	switch {
 	case it.DetailMeta.CompactedFromTokens > 0 && it.DetailMeta.CompactedToTokens > 0:
 		parts = append(parts, formatAgentTokenCount(it.DetailMeta.CompactedFromTokens)+" → "+formatAgentTokenCount(it.DetailMeta.CompactedToTokens))
@@ -176,7 +172,15 @@ func formatAgentCompactionNoticeText(tx locales.Messages, it *AgentRenderItem) s
 	if dur := FormatAgentWorkDuration(it.DurationMs); dur != "" {
 		parts = append(parts, dur)
 	}
-	return strings.Join(parts, " · ")
+	return tx.AgentToolCompacted(), strings.Join(parts, " · ")
+}
+
+func formatAgentCompactionNoticeText(tx locales.Messages, it *AgentRenderItem) string {
+	headline, meta := formatAgentCompactionParts(tx, it)
+	if meta != "" {
+		return headline + " · " + meta
+	}
+	return headline
 }
 
 func (a *Controller) renderAgentInlineCompactionRow(c *ui.Context, tc AgentTimelineTraceCtx, it *AgentRenderItem) {
@@ -191,7 +195,8 @@ func (a *Controller) renderAgentInlineCompactionRow(c *ui.Context, tc AgentTimel
 	if key == "" {
 		key = it.TurnID
 	}
-	label := formatAgentCompactionNoticeText(tc.Tx, it)
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	headline, meta := formatAgentCompactionParts(tc.Tx, it)
 	textColor := tc.Tones.Tertiary
 	if running {
 		textColor = tc.Tones.Secondary
@@ -199,17 +204,36 @@ func (a *Controller) renderAgentInlineCompactionRow(c *ui.Context, tc AgentTimel
 		textColor = tc.P.Danger
 	}
 	ui.Row(c.Key("compaction-inline-" + key)).FillWidth().MinWidth(0).
-		MinHeight(kit.WorkspaceControlSize(c, 24)).Padding(2, 0, 2, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-		switch {
-		case running:
-			kit.RenderPixelOrbitSpinner(c, 11, tc.T.Dark, tc.P, a.Host.AgentMotionDisabled(c))
-		case it.Status == "failed":
-			ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(tc.P.Danger).Shrink(0)
-		default:
-			kit.AgentCompactIcon.DrawView(c, 12, tc.Tones.Tertiary, 0, false).Shrink(0)
+		MinHeight(kit.WorkspaceControlSize(c, 22)).Padding(2, 0, 2, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+		drawCompactIcon := func(iconSize float32) {
+			switch {
+			case running:
+				kit.RenderPixelOrbitSpinner(c, iconSize-1, tc.T.Dark, tc.P, disableMotion)
+			case it.Status == "failed":
+				kit.RenderPixelStateDot(c, 6, tc.P.Danger, tc.P.Danger.Mix(tc.P.Warning, 0.25), false, disableMotion)
+			default:
+				kit.AgentCompactIcon.DrawView(c, iconSize, tc.Tones.Tertiary, 0, false).Shrink(0)
+			}
 		}
-		ui.Text(c, label).FontSize(max(11.5, a.Host.ScaledDocFont(12.0))).
-			TextColor(textColor).FontFeatures("tnum").SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		if tc.CompactSubagents {
+			ui.Box(c.Key("compaction-rail-node-" + key)).Absolute().Left(-20).Top(0).Bottom(0).
+				Width(12).Center().IgnoreInput(true).AccessHidden(true).Children(func() {
+				ui.Box(c).Size(12, 12).Radius(6).Center().Background(tc.P.Canvas).Children(func() {
+					drawCompactIcon(11)
+				})
+			})
+		}
+		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			if !tc.CompactSubagents {
+				drawCompactIcon(12)
+			}
+			ui.Text(c, headline).FontSize(max(11.5, a.Host.ScaledDocFont(12.0))).
+				TextColor(textColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		})
+		if meta != "" {
+			ui.Text(c, meta).FontSize(max(11.0, a.Host.ScaledDocFont(11.5))).
+				TextColor(tc.Tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
+		}
 	})
 }
 

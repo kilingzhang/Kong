@@ -277,6 +277,17 @@ func mergePrevIntoHydratedRenderItem(ri, prev *AgentRenderItem, itemKind string)
 	if prev.DurationMs > 0 && ri.DurationMs <= 0 {
 		ri.DurationMs = prev.DurationMs
 	}
+	// A restricted answer never inherits the text an earlier view streamed.
+	if agentproto.IsRestrictedAnswer(agentproto.TurnItem{Kind: itemKind, Source: ri.Source}) {
+		agentchat.RestrictAnswerItem(ri, agentproto.TurnItem{
+			Kind:          itemKind,
+			Source:        ri.Source,
+			StartedAtMs:   ri.StartedAtMs,
+			CompletedAtMs: ri.CompletedAtMs,
+			DurationMs:    ri.DurationMs,
+		})
+		return
+	}
 	if ri.DetailMeta.DetailTruncated && !prev.DetailMeta.DetailTruncated {
 		ri.Text = prev.Text
 		ri.ThoughtSummary = prev.ThoughtSummary
@@ -637,7 +648,7 @@ func AgentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 			sentAt = t.StartedAtMs
 		}
 	}
-	return &AgentRenderItem{
+	ri := &AgentRenderItem{
 		ID:                 it.ID,
 		TurnID:             t.TurnID,
 		Kind:               it.Kind,
@@ -685,6 +696,10 @@ func AgentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 			HasDetail:           it.HasDetail,
 		},
 	}
+	if agentproto.IsRestrictedAnswer(it) {
+		agentchat.RestrictAnswerItem(ri, it)
+	}
+	return ri
 }
 
 // Merge by durable item ID. Existing provider rows keep their order and their

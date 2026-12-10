@@ -873,6 +873,90 @@ var (
 				`</svg>`,
 		)),
 	}
+	FolderOpenIcon = IconRef{
+		Symbol: "folder.fill",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M2 4.25A1.5 1.5 0 0 1 3.5 2.75h2.6l1.2 1.35h4.7a1.5 1.5 0 0 1 1.5 1.5v.9"/>` +
+				`<path d="M1.75 7.1a1 1 0 0 1 .98-.8h10.54a1 1 0 0 1 .98 1.2l-.9 4.5a1.5 1.5 0 0 1-1.47 1.2H3.48a1.5 1.5 0 0 1-1.47-1.2l-.26-4.9Z"/>` +
+				`</svg>`,
+		)),
+	}
+	NewFileIcon = IconRef{
+		Symbol: "doc.badge.plus",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M8.75 2.25H4.25a1.25 1.25 0 0 0-1.25 1.25v9a1.25 1.25 0 0 0 1.25 1.25h4.5"/>` +
+				`<path d="M8.75 2.25v2.75h2.75"/>` +
+				`<path d="M11.75 9.25v4M9.75 11.25h4"/>` +
+				`</svg>`,
+		)),
+	}
+	NewFolderIcon = IconRef{
+		Symbol: "folder.badge.plus",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M8.5 13H3.5A1.5 1.5 0 0 1 2 11.5V4.25a1.5 1.5 0 0 1 1.5-1.5h2.75l1.3 1.4h4.95a1.5 1.5 0 0 1 1.5 1.5V8"/>` +
+				`<path d="M11.75 9.5v4M9.75 11.5h4"/>` +
+				`</svg>`,
+		)),
+	}
+	SortIcon = IconRef{
+		Symbol: "arrow.up.arrow.down",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M5 13V3.25M2.75 5.5 5 3.25 7.25 5.5"/>` +
+				`<path d="M11 3v9.75M8.75 10.5 11 12.75l2.25-2.25"/>` +
+				`</svg>`,
+		)),
+	}
+	CollapseAllIcon = IconRef{
+		Symbol: "rectangle.compress.vertical",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M3 8h10"/>` +
+				`<path d="M8 2.25v3.5M6 4.1 8 6l2-1.9"/>` +
+				`<path d="M8 13.75v-3.5M6 11.9 8 10l2 1.9"/>` +
+				`</svg>`,
+		)),
+	}
+	OutlineIcon = IconRef{
+		Symbol: "list.dash.header.rectangle",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="2.25" y="2.5" width="11.5" height="3" rx="0.8"/>` +
+				`<path d="M3 8.75h1.5M6.5 8.75h6.5M4.5 12h1.5M8 12h5"/>` +
+				`</svg>`,
+		)),
+	}
+	RevealInTreeIcon = IconRef{
+		Symbol: "sidebar.left",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="1.75" y="2.5" width="12.5" height="11" rx="2"/>` +
+				`<path d="M6 2.5v11M3.5 5.5h1M3.5 8h1M3.5 10.5h1"/>` +
+				`</svg>`,
+		)),
+	}
+	SaveIcon = IconRef{
+		Symbol: "square.and.arrow.down",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M8 2.25v7.5M5.5 7.25 8 9.75l2.5-2.5"/>` +
+				`<path d="M3 10.25v2.25a1.25 1.25 0 0 0 1.25 1.25h7.5A1.25 1.25 0 0 0 13 12.5v-2.25"/>` +
+				`</svg>`,
+		)),
+	}
+	ZoomInIcon  = RDZoomInIcon
+	ZoomOutIcon = RDZoomOutIcon
 )
 
 // NotificationStatusGlyph draws a compact circular status badge for notification rows.

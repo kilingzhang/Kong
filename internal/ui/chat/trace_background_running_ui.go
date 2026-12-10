@@ -13,7 +13,7 @@ import (
 // The individual rows, including their stop controls, stay available when the
 // summary is expanded.
 func (a *Controller) renderAgentBackgroundRunningSection(
-	c *ui.Context, tc AgentTimelineTraceCtx, mdOpts *markdown.Options, items []*AgentRenderItem, stateKey string,
+	c *ui.Context, tc AgentTimelineTraceCtx, mdOpts *markdown.Options, items []*AgentRenderItem, stateKey string, focusedGutter bool,
 ) {
 	if len(items) == 0 {
 		return
@@ -24,13 +24,20 @@ func (a *Controller) renderAgentBackgroundRunningSection(
 		a.RenderAgentTraceToolStep(c, AgentTraceToolStepArgs{
 			T: t, P: p, Tones: tones, Tx: tx, traceMdOpts: mdOpts,
 			Pv: pv, BlockID: blockID, Sv: sv, ProjectRoot: tc.ProjectRoot,
-			Item: items[0], showStepTimer: true,
+			Item: items[0], showStepTimer: true, focusedGutter: focusedGutter,
 		})
 		return
 	}
 
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	traceFont := a.Host.ScaledDocFont(13.5)
+	minHeight := kit.WorkspaceControlSize(c, 26)
+	padY, padL, padR, marginL, marginR := float32(3), float32(6), float32(8), float32(-6), float32(0)
+	if focusedGutter {
+		traceFont = max(12.0, a.Host.ScaledDocFont(12.5))
+		minHeight = kit.WorkspaceControlSize(c, 24)
+		padY, padL, padR, marginL, marginR = 2, 4, 6, -4, -6
+	}
 	gs := sv.TimelineGroupState(stateKey)
 	if agentRevealPendingTargets(pv, items) {
 		gs.Override = 1
@@ -40,8 +47,8 @@ func (a *Controller) renderAgentBackgroundRunningSection(
 	ui.Column(c.Key("timeline-bg-running-" + stateKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		var rowProg float32
 		ui.Row(c.Key("timeline-row-wrap-" + stateKey)).FillWidth().MinWidth(0).Children(func() {
-			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
-				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
+			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(minHeight).
+				Padding(padY, padR, padY, padL).Margin(0, marginR, 0, marginL).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				MinWidth(0).Shrink(1).Label(label)
 			TrackAgentDisclosureAnchor(pv, "bg-running:"+stateKey, row)
 			rowProg = a.Host.AgentProgress(row, "timeline-expand-"+stateKey, expanded, c)
@@ -55,15 +62,32 @@ func (a *Controller) renderAgentBackgroundRunningSection(
 			}
 			kit.ApplyTouchPressScale(c, row, 0.985, disableMotion)
 			row.Children(func() {
-				AgentTraceStatusGutter(c).Children(func() {
-					ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent)
-				})
+				primary, _, tertiary := kit.PixelAccents(t.Dark, p)
+				if focusedGutter {
+					ui.Box(c).Width(20).Height(18).Center().Shrink(0).Children(func() {
+						kit.RenderPixelStateDot(c, 6, primary, tertiary, true, disableMotion)
+					})
+				} else {
+					AgentTraceStatusGutter(c).Children(func() {
+						kit.RenderPixelStateDot(c, 6, primary, tertiary, true, disableMotion)
+					})
+				}
 				activeRow := kit.TouchHover(c, row) || row.Pressed()
 				color := kit.AgentTraceLabelColor(t.Dark, p, activeRow)
+				if focusedGutter {
+					color = p.Text.Alpha(0.60)
+					if activeRow {
+						color = p.Text.Alpha(0.84)
+					}
+				}
 				metaCol := kit.AgentTraceMetaColor(t.Dark, p, activeRow)
 				labelmotion.RenderMorphLabel(c, "bg-running-label-"+stateKey, label, traceFont, color,
 					kit.AgentShimmerStyle(t.Dark, p, color, false, disableMotion)).Shrink(1)
-				kit.RenderAgentTraceChevron(c, rowProg*90, metaCol)
+				if focusedGutter {
+					kit.RenderAgentTraceCompactChevron(c, rowProg*90, metaCol)
+				} else {
+					kit.RenderAgentTraceChevron(c, rowProg*90, metaCol)
+				}
 			})
 			row.OnClick(func() {
 				a.Host.TouchHapticSelection(c)

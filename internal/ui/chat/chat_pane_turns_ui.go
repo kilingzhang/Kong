@@ -7,6 +7,7 @@ import (
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
+	approvalsui "kong/internal/ui/chat/approvals"
 	companionui "kong/internal/ui/chat/companion"
 	outboxui "kong/internal/ui/chat/outbox"
 	worktreeui "kong/internal/ui/chat/worktree"
@@ -27,32 +28,32 @@ func NoteChatStreamReveal(pv *PaneView, el ui.Element) bool {
 }
 
 type chatPaneRenderFlags struct {
-	hasMobileOutbox       bool
-	sessionChanged        bool
-	holdingDisclosure     bool
-	followBottom          bool
+	hasMobileOutbox   bool
+	sessionChanged    bool
+	holdingDisclosure bool
+	followBottom      bool
 }
 
 type chatPaneRenderCtx struct {
-	T            *ui.Theme
-	P            kit.Palette
-	M            kit.UIMetrics
-	Tx           locales.Messages
-	Tones        kit.AgentTones
-	Blk          *kit.UIBlock
-	Pv           *PaneView
-	Sv           *SessionView
-	Sess         agentproto.Session
-	Proj         agentproto.Project
-	lane         kit.ChatCanvasLane
-	PaneW        float32
-	livePaneW    float32
-	ColMaxW      float32
-	sidePad      float32
-	prevMaxY     float32
-	prevScrollY  float32
-	bottomPad    float32
-	flags        chatPaneRenderFlags
+	T           *ui.Theme
+	P           kit.Palette
+	M           kit.UIMetrics
+	Tx          locales.Messages
+	Tones       kit.AgentTones
+	Blk         *kit.UIBlock
+	Pv          *PaneView
+	Sv          *SessionView
+	Sess        agentproto.Session
+	Proj        agentproto.Project
+	lane        kit.ChatCanvasLane
+	PaneW       float32
+	livePaneW   float32
+	ColMaxW     float32
+	sidePad     float32
+	prevMaxY    float32
+	prevScrollY float32
+	bottomPad   float32
+	flags       chatPaneRenderFlags
 }
 
 type chatTurnSegState struct {
@@ -553,7 +554,10 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered, &lastAssistantInterrupted)
 
 	if sv != nil {
-		a.Host.Approvals().RenderAnsweredUserInputs(c, p, tones, tx, sv.Disclosures.AnsweredUserInputs, "", seenAnswered)
+		a.Host.Approvals().RenderAnsweredUserInputs(c, approvalsui.AnsweredUserInputsRenderOpts{
+			Palette: p, Tones: tones, Tx: tx, BlockID: blk.ID,
+			Answered: sv.Disclosures.AnsweredUserInputs, Seen: seenAnswered,
+		})
 	}
 	a.Host.Outbox().RenderItems(c, t, outboxui.RenderOpts{
 		Palette:        p,
@@ -561,6 +565,12 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 		Tx:             tx,
 		BlockID:        blk.ID,
 		SessionID:      sess.ID,
+		RenderMarkdown: func(mc *ui.Context, src string, tone ui.Color) ui.Element {
+			return a.RenderAgentMarkdown(mc, AgentMarkdownRenderOpts{
+				BlockID: blk.ID, ProjectRoot: a.agentBlockProjectRoot(blk.ID, sess.ID), Tx: tx,
+				Source: src, Style: AgentMarkdownUserStyle, Tone: tone,
+			})
+		},
 	})
 	a.renderAgentSessionNoticesBar(c, p, tones, surf, tx, sv, sess)
 	a.Host.Companion().RenderSideChatWaitingBanner(c, p, tx, blk.ID, sess)
@@ -576,8 +586,6 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 	a.renderAgentTurnErrorBanner(c, tones, p, tx, blk, sess.ID, sv)
 	a.RenderAgentClaudePoolCooldownBanner(c, tones, p, tx, blk, pv, sv)
 }
-
-
 
 func (a *Controller) renderChatPaneDisplayTurns(
 	c *ui.Context, rc *chatPaneRenderCtx,
@@ -647,14 +655,14 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			pv.MdLayout.turnCollapseDefer--
 		}
 		loopSt := displayTurnLoopState{
-			bandTop:     bandTop,
-			bandBot:     bandBot,
-			collapseTop: bandTop - collapseHysteresis,
-			collapseBot: bandBot + collapseHysteresis,
-			estY:        18,
-			keepEdges:   keepEdges,
-			totalTurns:  len(displayTurns),
-			canCollapse: canVirt && (pv.ScrollAnchor.LastMaxY > 0 || seededInitial),
+			bandTop:               bandTop,
+			bandBot:               bandBot,
+			collapseTop:           bandTop - collapseHysteresis,
+			collapseBot:           bandBot + collapseHysteresis,
+			estY:                  18,
+			keepEdges:             keepEdges,
+			totalTurns:            len(displayTurns),
+			canCollapse:           canVirt && (pv.ScrollAnchor.LastMaxY > 0 || seededInitial),
 			deferLiveCollapse:     deferLiveCollapse,
 			deferTrailingCollapse: contentChanged,
 			estYValid:             true,
@@ -755,6 +763,7 @@ func (a *Controller) renderChatPaneTurnSegments(
 	segIdx := *st.segIdx
 	seenTraceKeys, seenAnswered := st.seenTraceKeys, st.seenAnswered
 	lastAssistantInterrupted := *st.lastAssistantInterrupted
+	seenAnswerInTurn := false
 	for _, seg := range turn {
 		curIdx := segIdx
 		segIdx++
@@ -823,7 +832,11 @@ func (a *Controller) renderChatPaneTurnSegments(
 		if traceInfo.Show && (sv.Disclosures.ExpandedThoughts[traceKey] || sv.Disclosures.WorkedFor[traceKey]) && traceInfo.HasExpandableSteps {
 			replyGap = 10
 		}
-		ui.Column(c.Key("turn-reply-" + traceKey)).FillWidth().MinWidth(0).Gap(replyGap).PassThrough().Children(func() {
+		replyCol := ui.Column(c.Key("turn-reply-" + traceKey)).FillWidth().MinWidth(0).Gap(replyGap).PassThrough()
+		if seenAnswerInTurn {
+			replyCol.Margin(8, 0, 0, 0)
+		}
+		replyCol.Children(func() {
 			for _, it := range seg.TraceItems {
 				if it != nil && it.Kind == agentproto.TurnItemKindAnsweredInput {
 					markAnsweredInputItemSeen(seenAnswered, it)
@@ -841,6 +854,7 @@ func (a *Controller) renderChatPaneTurnSegments(
 				terminalAnswer := terminalAnswerKey != "" && ansKey == terminalAnswerKey
 				reserveFooter := terminalAnswer || (rawTerminalAnswerKey != "" && ansKey == rawTerminalAnswerKey)
 				a.renderAgentAssistantItem(c, agentAssistantItemArgs{T: t, P: p, Tones: tones, Tx: tx, Pv: pv, BlockID: blk.ID, Sv: sv, ProjectRoot: proj.RootPath, Item: seg.AnswerItem, turnHovered: turnHovered, isLatestTurn: isLatestTurn, terminalAnswer: terminalAnswer, reserveFooter: reserveFooter})
+				seenAnswerInTurn = true
 			} else if seg.AnswerItem != nil {
 				pv.Creating.streamingActive = true
 			}

@@ -313,6 +313,9 @@ type paneMarkdownLayoutCache struct {
 	userMdOptsKeyDark     AgentMdOptsKey
 	mdFrameServices       ui.Services
 	mdFrameTx             locales.Messages
+	userChipMentions      []agentproto.MentionInput
+	userChipCommand       string
+	userChipFullText      string
 	codeLinkCacheRoot     string
 	codeLinkCacheRemoteFS bool
 	CodeLinkCacheServerID string

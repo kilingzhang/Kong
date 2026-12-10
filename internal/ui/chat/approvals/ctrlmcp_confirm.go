@@ -147,9 +147,7 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 	}
 
 	ui.Column(c.Key("req-ctrlmcp-body-"+req.ID)).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
-		if reason := strings.TrimSpace(req.Reason); reason != "" {
-			ui.Text(c, reason).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-		}
+		ctrl.renderApprovalReason(c, rc, "req-ctrlmcp-reason-"+req.ID, 12)
 
 		switch toolName {
 		case "session_delete":
