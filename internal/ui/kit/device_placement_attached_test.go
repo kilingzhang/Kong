@@ -37,11 +37,15 @@ func TestDevicePlacementSelectsRemoteAttachedWorkspaceAndShowsFSKitHint(t *testi
 	state := DevicePlacementState{}
 	state.SelectHost(LocalServerID)
 
+	openedFor := ""
+	refreshed := false
 	tester := ui.NewTesterWith(func(c *ui.Context) {
 		ui.Column(c).Fill().Padding(12).Children(func() {
 			RenderDevicePlacement(c, "placement-remote", Colors(false), tx, &state, DevicePlacementOptions{
-				HostLabel: "MacBook",
-				Cards:     func() []kongproto.NodeCard { return cards },
+				HostLabel:           "MacBook",
+				Cards:               func() []kongproto.NodeCard { return cards },
+				OnOpenFSKitSettings: func(serverID string) { openedFor = serverID },
+				OnRefreshDevices:    func() { refreshed = true },
 			})
 		})
 	}, 480, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -63,6 +67,18 @@ func TestDevicePlacementSelectsRemoteAttachedWorkspaceAndShowsFSKitHint(t *testi
 	}
 	if !tester.HasText(tx.DevicePlacementFSKitDisabled()) {
 		t.Fatal("expected FSKit disabled guidance when AttachedWorkspaceStatus == fskit_disabled")
+	}
+	if err := tester.Click(tx.DevicePlacementOpenRemoteFSKitFmt("Mac Studio")); err != nil {
+		t.Fatalf("click remote FSKit settings action: %v", err)
+	}
+	if openedFor != "host:mac-studio" {
+		t.Fatalf("openedFor = %q, want host:mac-studio", openedFor)
+	}
+	if err := tester.Click(tx.DevicePlacementRefreshStatus()); err != nil {
+		t.Fatalf("click refresh status action: %v", err)
+	}
+	if !refreshed {
+		t.Fatal("expected refresh callback invoked")
 	}
 
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
@@ -108,8 +124,10 @@ func TestDevicePlacementSelectsRemoteAttachedWorkspaceAndShowsFSKitHint(t *testi
 				ui.Column(c).Fill().Padding(24).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, zhTx.AgentNewSession()).FontSize(20).FontWeight(600).TextColor(Colors(false).Text).Margin(0, 0, 12, 0)
 					RenderDevicePlacement(c, "preview-"+filename, Colors(false), zhTx, &st, DevicePlacementOptions{
-						HostLabel: "MacBook Pro",
-						Cards:     func() []kongproto.NodeCard { return zhCards },
+						HostLabel:           "MacBook Pro",
+						Cards:               func() []kongproto.NodeCard { return zhCards },
+						OnOpenFSKitSettings: func(string) {},
+						OnRefreshDevices:    func() {},
 					})
 				})
 			}, 760, 540, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})

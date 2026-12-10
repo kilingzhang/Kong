@@ -51,14 +51,23 @@ func DevicePlacementLabels(cards []kongproto.NodeCard, selected []string) []stri
 }
 
 type DevicePlacementOptions struct {
-	HostLabel       string
-	Cards           func() []kongproto.NodeCard
-	Disabled        bool
-	HideLocalDevice bool
+	HostLabel           string
+	Cards               func() []kongproto.NodeCard
+	Disabled            bool
+	HideLocalDevice     bool
+	LocalHostID         string // Real host ID of the machine running this UI; never offered as a remote target.
+	OnOpenFSKitSettings func(serverID string)
+	OnRefreshDevices    func()
 }
 
 func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState, options DevicePlacementOptions) {
 	disabled := options.Disabled
+	localHostID := strings.TrimSpace(options.LocalHostID)
+	// A target saved before local cards were filtered must fall back to this device.
+	if localHostID != "" && strings.EqualFold(strings.TrimSpace(state.TargetServerID), localHostID) {
+		state.TargetServerID = ""
+		state.WorkspaceAttachMode = ""
+	}
 	label := tx.DevicePlacementThisDevice()
 	resolved := ""
 	if options.Cards != nil {
@@ -155,7 +164,7 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 						for i := range cards {
 							card := cards[i]
 							hid := strings.TrimSpace(card.HostID)
-							if hid == "" || hid == state.hostID {
+							if hid == "" || strings.EqualFold(hid, state.hostID) || (localHostID != "" && strings.EqualFold(hid, localHostID)) {
 								continue
 							}
 							lbl := FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname)
@@ -184,7 +193,7 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 							if state.TargetServerID == "" {
 								ui.Text(c, tx.DevicePlacementKeepHost()).FontSize(12).TextColor(p.Muted)
 							} else {
-								renderAttachedPlacementStatusCard(c, key, p, tx, selectedCard)
+								renderAttachedPlacementStatusCard(c, key, p, tx, selectedCard, options)
 							}
 						} else {
 							ui.Text(c, tx.DevicePlacementKeepHost()).FontSize(12).TextColor(p.Muted)
@@ -218,7 +227,7 @@ func attachedWorkspaceStatusLabel(tx locales.Messages, raw string) string {
 	}
 }
 
-func renderAttachedPlacementStatusCard(c *ui.Context, key string, p Palette, tx locales.Messages, selectedCard *kongproto.NodeCard) {
+func renderAttachedPlacementStatusCard(c *ui.Context, key string, p Palette, tx locales.Messages, selectedCard *kongproto.NodeCard, options DevicePlacementOptions) {
 	ui.Column(c.Key(key+"-attach-info")).FillWidth().Padding(10, 12).Radius(9).Gap(8).
 		Background(p.SurfaceSubtle).Border(1, p.Border).Children(func() {
 		ui.Text(c, tx.DevicePlacementAttachRemote()).FontSize(12).TextColor(p.Muted)
@@ -233,9 +242,27 @@ func renderAttachedPlacementStatusCard(c *ui.Context, key string, p Palette, tx 
 			return
 		}
 		if selectedCard.Capabilities.AttachedWorkspaceStatus == kongproto.AttachedWorkspaceStatusFSKitDisabled {
-			ui.Row(c.Key(key+"-fskit-warn")).FillWidth().Padding(7, 10).Radius(7).
+			ui.Column(c.Key(key+"-fskit-warn")).FillWidth().Padding(8, 10).Radius(7).Gap(8).
 				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.22)).Children(func() {
 				ui.Text(c, tx.DevicePlacementFSKitDisabled()).FontSize(11.5).TextColor(p.Danger)
+				if options.OnOpenFSKitSettings != nil || options.OnRefreshDevices != nil {
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+						if options.OnOpenFSKitSettings != nil {
+							devName := FirstDisplayHostLabel(selectedCard.Label, selectedCard.Capabilities.Hostname)
+							openLabel := tx.DevicePlacementOpenFSKitSettings()
+							if devName != "" {
+								openLabel = tx.DevicePlacementOpenRemoteFSKitFmt(devName)
+							}
+							sid := strings.TrimSpace(selectedCard.HostID)
+							SettingsPrimaryButton(c, key+"-open-fskit", p, openLabel).
+								OnClick(func() { options.OnOpenFSKitSettings(sid) })
+						}
+						if options.OnRefreshDevices != nil {
+							SettingsButton(c, key+"-refresh-fskit", p, tx.DevicePlacementRefreshStatus()).
+								OnClick(options.OnRefreshDevices)
+						}
+					})
+				}
 			})
 			return
 		}

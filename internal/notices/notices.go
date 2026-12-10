@@ -14,6 +14,9 @@ type Service interface {
 	RequestAuthorization(ctx context.Context) (string, error)
 	// OpenSettings opens the system's notification settings.
 	OpenSettings(ctx context.Context) error
+	// OpenSystemSettingsPane opens a supported macOS System Settings pane such as
+	// "extensions" (File System Extensions) or "local-network".
+	OpenSystemSettingsPane(ctx context.Context, pane string) error
 	// Play previews a notification sound at the requested normalized volume.
 	//mygo:mainthread
 	Play(name string, volume float64) error

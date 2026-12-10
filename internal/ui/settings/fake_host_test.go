@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -506,6 +507,24 @@ func (f *fakeHost) PreviewNotificationSound(_ *ui.Context, _ *prefs.Notification
 }
 func (f *fakeHost) SetNotificationPositionPreview(_ int, _, _ string) {}
 func (f *fakeHost) RenderNotificationStatusGlyph(_ *ui.Context, _ kit.Palette, _ string) {
+}
+func (f *fakeHost) SystemPermissionsForTarget(targetServerID string) SystemPermissionsSnapshot {
+	return SystemPermissionsSnapshot{TargetServerID: targetServerID}
+}
+func (f *fakeHost) RefreshSystemPermissionsAsync(_ string) {}
+func (f *fakeHost) TriggerSystemPermission(_, _, _ string) {}
+func (f *fakeHost) InspectFileExtensionDefault(ext string) (FileAssociationStatus, error) {
+	return FileAssociationStatus{
+		Extension:     strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), "."),
+		CanSetDefault: true,
+	}, nil
+}
+func (f *fakeHost) SetKongDefaultForExtension(ext string) (FileAssociationStatus, error) {
+	return FileAssociationStatus{
+		Extension:     strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ext)), "."),
+		IsKongDefault: true,
+		CanSetDefault: true,
+	}, nil
 }
 func (f *fakeHost) EnsureArchivedSessionsLoadedAsync(_ string) {}
 func (f *fakeHost) ArchivedSessionsIndex() (uint64, []agentproto.Session, int) {

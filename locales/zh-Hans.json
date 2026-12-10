@@ -36,6 +36,40 @@
   "devicePlacementAttachRemote": "将项目资料留在本机，选择其他设备上的 Agent 远程协同工作",
   "devicePlacementFSKitDisabled": "请在该 Mac 的「系统设置 -> 通用 -> 登录项与扩展 -> 文件系统扩展」中启用 Kong 远程工作区扩展。",
   "devicePlacementOpenFSKitSettings": "打开文件系统扩展设置",
+  "devicePlacementOpenRemoteFSKitFmt": "在 {device} 上打开设置",
+  "devicePlacementRefreshStatus": "重新检测",
+  "permTitle": "系统权限",
+  "permRowDesc": "查看已授权、未申请与待开启的系统权限，并可重新发起授权",
+  "permSummaryPendingFmt": "{count} 项待开启",
+  "permSummaryAllReady": "全部已就绪",
+  "permRefreshBtn": "重新检查状态",
+  "permGroupRemote": "远程协同与虚拟挂载",
+  "permGroupMedia": "麦克风与相机",
+  "permGroupNotices": "系统通知",
+  "permStatusGranted": "已授权",
+  "permStatusNotDetermined": "未申请",
+  "permStatusDenied": "待开启",
+  "permStatusOnDemand": "按需触发",
+  "permActionRequest": "立即申请",
+  "permActionGuide": "引导开启",
+  "permActionOpenSettings": "打开设置",
+  "permFSKitTitle": "虚拟工作区挂载（文件系统扩展）",
+  "permFSKitDescMac": "让其他设备在不拷贝代码的情况下直接挂载读写本机项目（KongFSKitExtension）",
+  "permFSKitDescWin": "通过 WinFsp 挂载远端或本机虚拟工作区，无需同步代码",
+  "permFSKitDescLinux": "通过 FUSE3（/dev/fuse）挂载虚拟工作区，无需同步代码",
+  "permScreenRecTitle": "屏幕录制",
+  "permScreenRecDesc": "允许已配对设备通过远程桌面查看当前电脑画面",
+  "permAccessTitle": "辅助功能",
+  "permAccessDesc": "允许远程桌面在本机注入鼠标与键盘操作",
+  "permLocalNetTitle": "本地网络",
+  "permLocalNetDesc": "在局域网内发现你的其他设备（首次扫网时由系统自动弹窗）",
+  "permMicTitle": "麦克风",
+  "permMicDesc": "在会话中录制语音消息与语音听写",
+  "permCamTitle": "相机",
+  "permCamDesc": "扫描设备配对二维码或拍摄图片附件",
+  "permNotifTitle": "系统通知",
+  "permNotifDesc": "推送任务完成、审批请求与节点状态提醒",
+  "permViewAllLink": "查看全部权限状态 →",
   "devicePlacementMountReady": "虚拟工作区挂载已就绪",
   "devicePlacementMountUnavailableFmt": "远程挂载不可用（{reason}）",
   "devicePlacementStatusFSKitDisabled": "未启用 FSKit",
@@ -5480,5 +5514,26 @@
       }
     }
   },
-  "filePreviewReadOnly": "只读"
+  "filePreviewReadOnly": "只读",
+  "defaultOpenerTitle": "默认文件与文件夹打开器",
+  "defaultOpenerRowDesc": "在访达中用分屏查看器打开文件夹或指定后缀文件",
+  "defaultOpenerIntroTitle": "从访达直接打开",
+  "defaultOpenerIntroDesc": "在访达中右键任意文件夹或文件选择「打开方式 → Kong」，或拖到程序坞图标，即可在分屏查看器中打开；也可在下方将任意后缀设为默认用 Kong 打开。",
+  "defaultOpenerExtLabel": "文件后缀",
+  "defaultOpenerExtPlaceholder": "如 md、json、go、log、xxxx",
+  "defaultOpenerCheck": "检查",
+  "defaultOpenerSetDefault": "设为默认打开器",
+  "defaultOpenerAlreadyDefault": "已默认使用 Kong 打开",
+  "defaultOpenerCurrentFmt": "当前默认：{app}",
+  "@defaultOpenerCurrentFmt": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "defaultOpenerNoDefault": "暂未设置默认打开应用",
+  "defaultOpenerPresetsHeading": "常用后缀快捷设置",
+  "defaultOpenerBundleRequired": "需要在打包后的 Kong.app 中才能修改系统默认打开方式。",
+  "defaultOpenerRefresh": "刷新"
 }

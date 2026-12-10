@@ -19,6 +19,7 @@ import (
 type runnerMountManager struct {
 	srv     *Server
 	mounter wsfsmount.Mounter
+	custom  bool
 
 	mu      sync.Mutex
 	byAttID map[string]*wsfsmount.MountHandle
@@ -33,6 +34,7 @@ func newRunnerMountManager(srv *Server, customMounter wsfsmount.Mounter) *runner
 	return &runnerMountManager{
 		srv:     srv,
 		mounter: m,
+		custom:  customMounter != nil,
 		byAttID: make(map[string]*wsfsmount.MountHandle),
 		bySess:  make(map[string]string),
 	}

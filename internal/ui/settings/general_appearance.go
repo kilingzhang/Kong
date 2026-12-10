@@ -48,6 +48,12 @@ func (s *Controller) generalSettings(c *ui.Context, p kit.Palette, card ui.Color
 	case "notifications":
 		s.generalNotificationsSubpage(c, p, card)
 		return
+	case "permissions":
+		s.generalPermissionsSubpage(c, p, card)
+		return
+	case "default_opener":
+		s.generalDefaultOpenerSubpage(c, p, card)
+		return
 	case "working", "blocked", "error", "done":
 		s.notificationStatusSubpage(c, p, card, s.Nav.Subpage)
 		return
@@ -82,6 +88,8 @@ func (s *Controller) generalSettings(c *ui.Context, p kit.Palette, card ui.Color
 	}
 
 	s.generalNotificationsMainSection(c, p, card)
+	s.generalPermissionsSummaryCard(c, p, card)
+	s.defaultOpenerSummaryCard(c, p, card)
 
 	activeUpdate, checkingUpdate := s.host.UpdatePhase()
 	kit.SettingsHeading(c, p, tx.UpdatesHeading())

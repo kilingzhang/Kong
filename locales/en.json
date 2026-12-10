@@ -36,6 +36,54 @@
   "devicePlacementAttachRemote": "Keep project files on this computer and let another device work remotely",
   "devicePlacementFSKitDisabled": "Turn on Kong Remote Workspace in System Settings -> Login Items & Extensions -> File System Extensions on that Mac.",
   "devicePlacementOpenFSKitSettings": "Open File System Extensions",
+  "devicePlacementOpenRemoteFSKitFmt": "Open Settings on {device}",
+  "@devicePlacementOpenRemoteFSKitFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "devicePlacementRefreshStatus": "Re-check",
+  "permTitle": "System Permissions",
+  "permRowDesc": "Review requested, unrequested, and missing OS permissions",
+  "permSummaryPendingFmt": "{count} need attention",
+  "@permSummaryPendingFmt": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "permSummaryAllReady": "All ready",
+  "permRefreshBtn": "Refresh Status",
+  "permGroupRemote": "Remote Collaboration & Virtual Mount",
+  "permGroupMedia": "Microphone & Camera",
+  "permGroupNotices": "Notifications",
+  "permStatusGranted": "Granted",
+  "permStatusNotDetermined": "Not requested",
+  "permStatusDenied": "Needs enabling",
+  "permStatusOnDemand": "On demand",
+  "permActionRequest": "Request Now",
+  "permActionGuide": "Guide to Enable",
+  "permActionOpenSettings": "Open Settings",
+  "permFSKitTitle": "Virtual Workspace Mount",
+  "permFSKitDescMac": "Lets remote devices read and edit local projects without copying code (KongFSKitExtension)",
+  "permFSKitDescWin": "Lets remote devices mount local projects via WinFsp without syncing code",
+  "permFSKitDescLinux": "Lets remote devices mount local projects via FUSE3 (/dev/fuse)",
+  "permScreenRecTitle": "Screen Recording",
+  "permScreenRecDesc": "Lets paired devices view this Mac's screen in Remote Desktop",
+  "permAccessTitle": "Accessibility",
+  "permAccessDesc": "Lets Remote Desktop control mouse and keyboard input on this Mac",
+  "permLocalNetTitle": "Local Network",
+  "permLocalNetDesc": "Discovers your paired devices on LAN (triggered by macOS on first scan)",
+  "permMicTitle": "Microphone",
+  "permMicDesc": "Records voice messages and speech dictation in sessions",
+  "permCamTitle": "Camera",
+  "permCamDesc": "Scans pairing QR codes and captures photo attachments",
+  "permNotifTitle": "Notifications",
+  "permNotifDesc": "Sends task completion, approval, and network status alerts",
+  "permViewAllLink": "All Permissions →",
   "devicePlacementMountReady": "Virtual workspace mount ready",
   "devicePlacementMountUnavailableFmt": "Remote mount unavailable ({reason})",
   "@devicePlacementMountUnavailableFmt": {
@@ -8451,5 +8499,26 @@
       }
     }
   },
-  "filePreviewReadOnly": "Read-only"
+  "filePreviewReadOnly": "Read-only",
+  "defaultOpenerTitle": "Default File & Folder Opener",
+  "defaultOpenerRowDesc": "Open folders and .ext files from Finder in the split viewer",
+  "defaultOpenerIntroTitle": "Open from Finder",
+  "defaultOpenerIntroDesc": "Right-click any folder or file in Finder and choose Open With -> Kong, or drag it onto Kong's Dock icon. For any file extension, set Kong as the default opener below.",
+  "defaultOpenerExtLabel": "File Extension",
+  "defaultOpenerExtPlaceholder": "e.g. md, json, go, log, xxxx",
+  "defaultOpenerCheck": "Check",
+  "defaultOpenerSetDefault": "Set Kong as Default",
+  "defaultOpenerAlreadyDefault": "Kong is already the default",
+  "defaultOpenerCurrentFmt": "Current default: {app}",
+  "@defaultOpenerCurrentFmt": {
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "defaultOpenerNoDefault": "No default app assigned yet",
+  "defaultOpenerPresetsHeading": "Common Extensions",
+  "defaultOpenerBundleRequired": "Packaged Kong.app is required to update system file associations.",
+  "defaultOpenerRefresh": "Refresh"
 }

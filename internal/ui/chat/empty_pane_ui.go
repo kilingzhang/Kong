@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"context"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
+	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/locales"
@@ -106,6 +108,7 @@ func (a *Controller) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimap
 			})
 			targetY := max(float32(0), pv.turnMinimapY[idx]-18)
 			dotBtn.OnClick(func() {
+				pv.ScrollAnchor.PinnedTopFollow = false
 				pv.Creating.PinnedBottom = false
 				pv.ScrollAnchor.HoldScrollFrames = 0
 				if disableMotion {
@@ -237,9 +240,23 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 				if hostLabel == "" && !a.Host.IsDesktopPlatform() && (effSID == "" || effSID == kit.LocalServerID) {
 					hostLabel = kit.FirstDisplayHostLabel(a.gwMgr.ServerLabelOrEmpty(kit.LocalServerID))
 				}
+				localHostID := ""
+				if a.Host.IsDesktopPlatform() {
+					localHostID = strings.TrimSpace(a.Host.ServerHostID())
+				}
 				kit.RenderDevicePlacement(c, "new-session-placement-"+blk.ID, p, tx, &pv.DevicePlacement, kit.DevicePlacementOptions{
 					HostLabel: hostLabel, Cards: a.gwMgr.DeviceNodeCards, Disabled: pv.Creating.CreatingSession,
-					HideLocalDevice: !a.Host.IsDesktopPlatform(),
+					HideLocalDevice: !a.Host.IsDesktopPlatform(), LocalHostID: localHostID,
+					OnOpenFSKitSettings: func(serverID string) {
+						go func() {
+							var out kongproto.WSFSOpenSettingsOutput
+							_ = a.gwMgr.CallServerNode(context.Background(), serverID, "wsfs.open_settings", nil, &out)
+							a.gwMgr.RefreshServerStatus()
+						}()
+					},
+					OnRefreshDevices: func() {
+						a.gwMgr.RefreshServerStatus()
+					},
 				})
 			}
 
@@ -325,7 +342,6 @@ func (a *Controller) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.
 	b.Children(func() {
 		kit.AgentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, shownText).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(maxLabelW).MinWidth(0)
-		kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	b.OnClick(func() {
 		a.Host.TouchHapticSelection(c)

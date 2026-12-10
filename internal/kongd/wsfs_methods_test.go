@@ -273,4 +273,14 @@ func TestWSFSAndWorkspaceRPCsOverMeshLink(t *testing.T) {
 	if err := cliToA.Call(ctx, "wsfs.stat", kongproto.WSFSStatInput{WSFSAuth: auth, Path: "README.md"}, nil); err == nil {
 		t.Fatal("expected released lease stat to fail")
 	}
+
+	// 6. wsfs.open_settings reports availability without spawning UI under custom test mounter.
+	srvA.transports.wsfsMounts = newRunnerMountManager(srvA, &testInMemMounter{mountDir: t.TempDir()})
+	var openOut kongproto.WSFSOpenSettingsOutput
+	if err := cliToA.Call(ctx, "wsfs.open_settings", nil, &openOut); err != nil {
+		t.Fatalf("wsfs.open_settings: %v", err)
+	}
+	if !openOut.SupportsAttachedWorkspace || openOut.AttachedWorkspaceStatus != kongproto.AttachedWorkspaceStatusReady {
+		t.Fatalf("unexpected wsfs.open_settings result: %+v", openOut)
+	}
 }

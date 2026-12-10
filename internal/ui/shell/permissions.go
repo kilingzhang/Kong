@@ -1,0 +1,316 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/plugins/permissionflow"
+	"kong/internal/kongproto"
+)
+
+// PermissionEntry describes the live state of one local OS permission.
+type PermissionEntry struct {
+	ID         string
+	State      string // "granted" | "not_determined" | "denied" | "on_demand" | "unsupported"
+	DetailCode string
+	Busy       bool
+	Err        string
+}
+
+// PermissionRuntime holds cached passive permission probes and active request
+// / System Settings guide workflows for the local client app.
+type PermissionRuntime struct {
+	Mu       sync.Mutex
+	Inited   bool
+	Scanning bool
+	Entries  map[string]PermissionEntry
+	Gen      uint64
+}
+
+// LocalPermissions returns a snapshot of local OS permission states. If no probe
+// has been cached yet, it runs a synchronous passive check first.
+func (ctl *Controller) LocalPermissions() map[string]PermissionEntry {
+	if ctl == nil {
+		return nil
+	}
+	ctl.Perms.Mu.Lock()
+	inited := ctl.Perms.Inited
+	ctl.Perms.Mu.Unlock()
+	if !inited {
+		ctl.RefreshLocalPermissionsSync()
+	}
+	ctl.Perms.Mu.Lock()
+	defer ctl.Perms.Mu.Unlock()
+	out := make(map[string]PermissionEntry, len(ctl.Perms.Entries))
+	for k, v := range ctl.Perms.Entries {
+		out[k] = v
+	}
+	return out
+}
+
+// RefreshLocalPermissionsAsync triggers an asynchronous passive permission probe
+// and invalidates settings windows when updated.
+func (ctl *Controller) RefreshLocalPermissionsAsync() {
+	if ctl == nil {
+		return
+	}
+	ctl.Perms.Mu.Lock()
+	ctl.Perms.Scanning = true
+	ctl.Perms.Mu.Unlock()
+	go func() {
+		ctl.RefreshLocalPermissionsSync()
+		ctl.runNoticesOnMain(func() {
+			if ctl.host != nil {
+				ctl.host.InvalidateSettingsWindow()
+			}
+		})
+	}()
+}
+
+// RefreshLocalPermissionsSync synchronously runs passive OS permission probes
+// (zero system prompts) and updates the cached runtime table.
+func (ctl *Controller) RefreshLocalPermissionsSync() {
+	if ctl == nil {
+		return
+	}
+	entries := ctl.probeLocalPermissionEntries()
+	ctl.Perms.Mu.Lock()
+	if ctl.Perms.Entries == nil {
+		ctl.Perms.Entries = make(map[string]PermissionEntry, len(entries))
+	}
+	for id, ent := range entries {
+		if prev, ok := ctl.Perms.Entries[id]; ok && prev.Busy {
+			ent.Busy = true
+		}
+		ctl.Perms.Entries[id] = ent
+	}
+	ctl.Perms.Inited = true
+	ctl.Perms.Scanning = false
+	ctl.Perms.Gen++
+	ctl.Perms.Mu.Unlock()
+}
+
+func (ctl *Controller) probeLocalPermissionEntries() map[string]PermissionEntry {
+	out := make(map[string]PermissionEntry, 8)
+	out["fskit"] = probeLocalWorkspaceMountPermission()
+
+	if runtime.GOOS == "darwin" {
+		out["screen_recording"] = checkPermissionFlowEntry("screen_recording", permissionflow.ScreenRecording)
+		out["accessibility"] = checkPermissionFlowEntry("accessibility", permissionflow.Accessibility)
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
+		out["local_network"] = PermissionEntry{ID: "local_network", State: "on_demand"}
+	}
+	out["microphone"] = checkPermissionFlowEntry("microphone", permissionflow.Microphone)
+	out["camera"] = checkPermissionFlowEntry("camera", permissionflow.Camera)
+
+	notifState, _, notifErr := ctl.NotificationPermission()
+	out["notifications"] = normalizeNotificationPermissionEntry(notifState, notifErr)
+	return out
+}
+
+func checkPermissionFlowEntry(id string, p permissionflow.Permission) PermissionEntry {
+	st, err := permissionflow.Check(p)
+	if errors.Is(err, errors.ErrUnsupported) {
+		return PermissionEntry{ID: id, State: "unsupported"}
+	}
+	if err != nil {
+		return PermissionEntry{ID: id, State: "not_determined", Err: err.Error()}
+	}
+	return PermissionEntry{ID: id, State: permissionFlowStatusString(st)}
+}
+
+func permissionFlowStatusString(st permissionflow.Status) string {
+	switch st {
+	case permissionflow.Granted:
+		return "granted"
+	case permissionflow.Denied:
+		return "denied"
+	case permissionflow.NotDetermined:
+		return "not_determined"
+	default:
+		return "not_determined"
+	}
+}
+
+func normalizeNotificationPermissionEntry(state string, err error) PermissionEntry {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "ios" {
+		return PermissionEntry{ID: "notifications", State: "unsupported"}
+	}
+	ent := PermissionEntry{ID: "notifications"}
+	if err != nil {
+		ent.Err = err.Error()
+	}
+	switch strings.TrimSpace(strings.ToLower(state)) {
+	case "authorized":
+		ent.State = "granted"
+	case "denied":
+		ent.State = "denied"
+	default:
+		ent.State = "not_determined"
+	}
+	return ent
+}
+
+func (ctl *Controller) setPermissionBusy(id string, busy bool, errMsg string) {
+	ctl.Perms.Mu.Lock()
+	if ctl.Perms.Entries == nil {
+		ctl.Perms.Entries = make(map[string]PermissionEntry)
+	}
+	ent := ctl.Perms.Entries[id]
+	ent.ID = id
+	ent.Busy = busy
+	if errMsg != "" || !busy {
+		ent.Err = errMsg
+	}
+	ctl.Perms.Entries[id] = ent
+	ctl.Perms.Mu.Unlock()
+	ctl.runNoticesOnMain(func() {
+		if ctl.host != nil {
+			ctl.host.InvalidateSettingsWindow()
+		}
+	})
+}
+
+// TriggerLocalPermission runs request / guide / open_settings for one local
+// permission without blocking the UI thread.
+func (ctl *Controller) TriggerLocalPermission(id, action string) {
+	if ctl == nil {
+		return
+	}
+	switch id {
+	case "fskit":
+		ctl.triggerLocalFSKitAction()
+		return
+	case "local_network":
+		ctl.openLocalSystemSettingsPane("local_network", "local-network")
+		return
+	case "notifications":
+		ctl.triggerLocalNotificationPermission(action)
+		return
+	}
+	pf, ok := mapPermissionFlowTarget(id)
+	if !ok {
+		return
+	}
+	ctl.setPermissionBusy(id, true, "")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		var err error
+		switch action {
+		case "request":
+			_, err = permissionflow.Request(ctx, pf)
+		case "guide":
+			_, err = permissionflow.Guide(ctx, pf, permissionflow.GuideOptions{})
+		default:
+			err = permissionflow.OpenSettings(pf)
+		}
+		ctl.RefreshLocalPermissionsSync()
+		errMsg := ""
+		if err != nil && !errors.Is(err, context.Canceled) {
+			errMsg = err.Error()
+		}
+		ctl.setPermissionBusy(id, false, errMsg)
+	}()
+}
+
+func mapPermissionFlowTarget(id string) (permissionflow.Permission, bool) {
+	switch id {
+	case "screen_recording":
+		return permissionflow.ScreenRecording, true
+	case "accessibility":
+		return permissionflow.Accessibility, true
+	case "microphone":
+		return permissionflow.Microphone, true
+	case "camera":
+		return permissionflow.Camera, true
+	default:
+		return "", false
+	}
+}
+
+func (ctl *Controller) openLocalSystemSettingsPane(id, pane string) {
+	ctl.setPermissionBusy(id, true, "")
+	go func() {
+		var err error
+		if svc, sErr := ctl.notificationService(); sErr == nil && svc != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			err = svc.OpenSystemSettingsPane(ctx, pane)
+			cancel()
+		} else {
+			err = sErr
+		}
+		errMsg := ""
+		if err != nil {
+			errMsg = err.Error()
+		}
+		ctl.setPermissionBusy(id, false, errMsg)
+	}()
+}
+
+func (ctl *Controller) triggerLocalNotificationPermission(action string) {
+	ctl.setPermissionBusy("notifications", true, "")
+	go func() {
+		svc, err := ctl.notificationService()
+		if err != nil {
+			ctl.setPermissionBusy("notifications", false, err.Error())
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if action == "request" {
+			next, reqErr := svc.RequestAuthorization(ctx)
+			ctl.Notices.Mu.Lock()
+			ctl.Notices.Permission = next
+			ctl.Notices.PermissionErr = reqErr
+			ctl.Notices.Mu.Unlock()
+			err = reqErr
+		} else {
+			err = svc.OpenSettings(ctx)
+		}
+		ctl.RefreshLocalPermissionsSync()
+		errMsg := ""
+		if err != nil {
+			errMsg = err.Error()
+		}
+		ctl.setPermissionBusy("notifications", false, errMsg)
+	}()
+}
+
+// LocalFSKitPollInterval controls FSKit enable polling frequency during active guide.
+const localFSKitPollInterval = 1200 * time.Millisecond
+
+func (ctl *Controller) triggerLocalFSKitAction() {
+	ctl.setPermissionBusy("fskit", true, "")
+	go func() {
+		var openErr error
+		if svc, err := ctl.notificationService(); err == nil && svc != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			openErr = svc.OpenSystemSettingsPane(ctx, "extensions")
+			cancel()
+		}
+		if openErr != nil {
+			openErr = openLocalFSKitSettingsFallback()
+		}
+		errMsg := ""
+		if openErr != nil {
+			errMsg = openErr.Error()
+		}
+		// Poll passively so UI turns green immediately when the user flips the System Settings switch.
+		deadline := time.Now().Add(90 * time.Second)
+		for time.Now().Before(deadline) {
+			ent := probeLocalWorkspaceMountPermission()
+			if ent.State == "granted" || ent.DetailCode != kongproto.AttachedWorkspaceStatusFSKitDisabled {
+				break
+			}
+			time.Sleep(localFSKitPollInterval)
+		}
+		ctl.RefreshLocalPermissionsSync()
+		ctl.setPermissionBusy("fskit", false, errMsg)
+	}()
+}

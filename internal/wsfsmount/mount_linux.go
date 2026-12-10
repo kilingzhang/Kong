@@ -362,6 +362,11 @@ func (f *wsFuseFile) Release(ctx context.Context) syscall.Errno {
 	return f.Flush(ctx)
 }
 
+// OpenFileSystemExtensionsSettings is macOS-only.
+func OpenFileSystemExtensionsSettings() error {
+	return errors.ErrUnsupported
+}
+
 // cleanLeftoverLinuxMounts best-effort unmounts stale kongws mounts inside stateDir on startup.
 func CleanOrphanMounts(stateDir string) {
 	wsDir := filepath.Join(strings.TrimSpace(stateDir), "ws")

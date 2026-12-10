@@ -4,6 +4,7 @@ package wsfsmount
 
 import (
 	"context"
+	"errors"
 
 	"kong/internal/kongproto"
 	"kong/internal/wsfsclient"
@@ -22,5 +23,7 @@ func (unsupportedMounter) CheckAvailable() (bool, string) {
 func (unsupportedMounter) Mount(_ context.Context, _ *wsfsclient.Client, _ string) (*MountHandle, error) {
 	return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusUnsupportedOS, "remote workspace mounting is not supported on this OS")
 }
+
+func OpenFileSystemExtensionsSettings() error { return errors.ErrUnsupported }
 
 func CleanOrphanMounts(_ string) {}

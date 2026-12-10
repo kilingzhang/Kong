@@ -353,6 +353,15 @@ type Host interface {
 	SetNotificationPositionPreview(pos int, previewTitle, label string)
 	RenderNotificationStatusGlyph(c *ui.Context, p kit.Palette, statusName string)
 
+	// System Permissions
+	SystemPermissionsForTarget(targetServerID string) SystemPermissionsSnapshot
+	RefreshSystemPermissionsAsync(targetServerID string)
+	TriggerSystemPermission(targetServerID, permID, action string)
+
+	// Default File & Folder Opener
+	InspectFileExtensionDefault(ext string) (FileAssociationStatus, error)
+	SetKongDefaultForExtension(ext string) (FileAssociationStatus, error)
+
 	// Archive
 	EnsureArchivedSessionsLoadedAsync(serverID string)
 	ArchivedSessionsIndex() (rev uint64, archived []agentproto.Session, projCount int)

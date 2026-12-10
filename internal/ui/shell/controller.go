@@ -24,6 +24,7 @@ type Controller struct {
 	AppIcon       AppIconState
 	Dispatch      UIDispatcher
 	ServerUpdate  ServerUpdateState
+	Perms         PermissionRuntime
 	OpenInAppHook func(appID, dirPath string) error
 }
 

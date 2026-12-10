@@ -30,6 +30,32 @@ final class NativeService: Service {
         }
     }
 
+    func openSystemSettingsPane(pane: String) async throws {
+        let candidates: [String]
+        switch pane {
+        case "extensions", "fskit":
+            candidates = [
+                "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+                "x-apple.systempreferences:com.apple.ExtensionsPreferences",
+            ]
+        case "local-network":
+            candidates = [
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
+                "x-apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork",
+            ]
+        default:
+            candidates = [
+                "x-apple.systempreferences:com.apple.preference.security",
+            ]
+        }
+        for raw in candidates {
+            if let url = URL(string: raw), NSWorkspace.shared.open(url) {
+                return
+            }
+        }
+        throw NSError(domain: "Kong.Notices", code: 5, userInfo: [NSLocalizedDescriptionKey: "Requested System Settings pane could not be opened."])
+    }
+
     @MainActor func play(name: String, volume: Double) throws {
         guard let sound = ChipSound(name: name) else {
             throw NSError(domain: "Kong.Notices", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown notification sound."])

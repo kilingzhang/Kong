@@ -257,6 +257,24 @@ func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fs
 	}
 }
 
+// OpenFileSystemExtensionsSettings registers a bundled KongFSKitExtension
+// if present and opens macOS System Settings -> Login Items & Extensions.
+func OpenFileSystemExtensionsSettings() error {
+	if exe, err := os.Executable(); err == nil {
+		// Try standard app layout: Kong.app/Contents/MacOS/<bin> -> ../Extensions/KongFSKitExtension.appex
+		appex := filepath.Clean(filepath.Join(filepath.Dir(exe), "..", "Extensions", "KongFSKitExtension.appex"))
+		if _, statErr := os.Stat(appex); statErr == nil {
+			_ = exec.Command("pluginkit", "-a", appex).Run()
+		}
+	}
+	//archlint:allow ARCH-TCC macOS Login Items & Extensions pane is outside TCC permissionflow
+	if err := exec.Command("open", "x-apple.systempreferences:com.apple.LoginItems-Settings.extension").Start(); err == nil {
+		return nil
+	}
+	//archlint:allow ARCH-TCC macOS Extensions pane fallback is outside TCC permissionflow
+	return exec.Command("open", "x-apple.systempreferences:com.apple.ExtensionsPreferences").Start()
+}
+
 // CleanOrphanMounts unmounts leftover FSKit mounts in <stateDir>/ws on startup.
 func CleanOrphanMounts(stateDir string) {
 	wsDir := filepath.Join(strings.TrimSpace(stateDir), "ws")

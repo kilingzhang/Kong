@@ -35,6 +35,10 @@ func (s *audioService) OpenSettings(context.Context) error {
 	return errors.ErrUnsupported
 }
 
+func (s *audioService) OpenSystemSettingsPane(context.Context, string) error {
+	return errors.ErrUnsupported
+}
+
 func (s *audioService) Play(name string, volume float64) error {
 	key := strings.ToLower(strings.TrimSpace(name))
 	s.mu.Lock()

@@ -111,6 +111,8 @@ func IsNodeScopedPage(catID, subpage string) bool {
 	switch catID {
 	case "devices", "agents", "scheduled_tasks", "tools", "advanced":
 		return true
+	case "general":
+		return subpage == "permissions"
 	case "sessions":
 		return subpage == ResourceProtectionPage || subpage == "import_history" || subpage == "worktrees" || subpage == "archive"
 	default:
@@ -220,6 +222,7 @@ type Controller struct {
 	AIProviders            AIProvidersUIState
 	RemoteDevices          map[string]*RemoteDeviceSettingsState
 	BinarySettingsScroll   ui.ScrollState
+	DefaultOpener          DefaultOpenerState
 	searchIndex            map[string]string
 }
 
@@ -381,6 +384,10 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return categoryTitle(tx, Categories[s.Nav.Selected].ID)
 	case "notifications":
 		return tx.CatNotifications()
+	case "permissions":
+		return tx.PermTitle()
+	case "default_opener":
+		return tx.DefaultOpenerTitle()
 	case "working", "blocked", "error", "done":
 		return notifStatusTitle(tx, subpage)
 	case "shortcuts":

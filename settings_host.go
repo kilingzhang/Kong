@@ -9,6 +9,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	"kong/internal/client/hostsys"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	chat "kong/internal/ui/chat"
@@ -832,4 +833,25 @@ func (h *settingsHost) RunWorktreeCleanupNow(serverID, projectID string, onRepor
 			a.invalidateAllWindows()
 		})
 	}()
+}
+
+func toSettingsFileAssocStatus(info hostsys.FileAssociationInfo) settingsui.FileAssociationStatus {
+	return settingsui.FileAssociationStatus{
+		Extension:       info.Extension,
+		UTI:             info.UTI,
+		DefaultAppName:  info.DefaultAppName,
+		DefaultBundleID: info.DefaultBundleID,
+		IsKongDefault:   info.IsKongDefault,
+		CanSetDefault:   info.CanSetDefault,
+	}
+}
+
+func (h *settingsHost) InspectFileExtensionDefault(ext string) (settingsui.FileAssociationStatus, error) {
+	info, err := hostsys.InspectFileExtensionDefault(ext)
+	return toSettingsFileAssocStatus(info), err
+}
+
+func (h *settingsHost) SetKongDefaultForExtension(ext string) (settingsui.FileAssociationStatus, error) {
+	info, err := hostsys.SetKongDefaultForExtension(ext)
+	return toSettingsFileAssocStatus(info), err
 }

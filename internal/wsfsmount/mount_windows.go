@@ -5,6 +5,7 @@ package wsfsmount
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -782,6 +783,11 @@ func winReadDirectoryCB(fsPtr, ctxID uintptr, _, markerPtr, bufPtr unsafe.Pointe
 		}
 	}
 	return statusSuccess
+}
+
+// OpenFileSystemExtensionsSettings is macOS-only.
+func OpenFileSystemExtensionsSettings() error {
+	return errors.ErrUnsupported
 }
 
 // CleanOrphanMounts removes stale mount directories under <stateDir>/ws on startup.

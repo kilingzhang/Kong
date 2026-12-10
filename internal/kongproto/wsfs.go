@@ -336,3 +336,11 @@ type AIProxyStreamInput struct {
 	Headers    map[string]string `json:"headers,omitempty"`
 	Body       []byte            `json:"body,omitempty"`
 }
+
+// WSFSOpenSettingsOutput reports the result of opening System Settings for
+// remote workspace mounting (FSKit extension on macOS) and its current status.
+type WSFSOpenSettingsOutput struct {
+	Opened                    bool   `json:"opened"`
+	SupportsAttachedWorkspace bool   `json:"supports_attached_workspace"`
+	AttachedWorkspaceStatus   string `json:"attached_workspace_status"`
+}

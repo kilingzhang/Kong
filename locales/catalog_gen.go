@@ -398,6 +398,350 @@ func (msgs Messages) DevicePlacementOpenFSKitSettings() string {
 	return Catalog.Format(msgs.locale, "devicePlacementOpenFSKitSettings", nil)
 }
 
+// DevicePlacementOpenRemoteFSKitFmt says "Open Settings on {device}"
+// in the language the app shows.
+func DevicePlacementOpenRemoteFSKitFmt(device string) string {
+	return In(i18n.Locale()).DevicePlacementOpenRemoteFSKitFmt(device)
+}
+
+// DevicePlacementOpenRemoteFSKitFmt says "Open Settings on {device}"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementOpenRemoteFSKitFmt(device string) string {
+	return Catalog.Format(msgs.locale, "devicePlacementOpenRemoteFSKitFmt", map[string]any{"device": device})
+}
+
+// DevicePlacementRefreshStatus says "Re-check"
+// in the language the app shows.
+func DevicePlacementRefreshStatus() string { return In(i18n.Locale()).DevicePlacementRefreshStatus() }
+
+// DevicePlacementRefreshStatus says "Re-check"
+// in the language of msgs.
+func (msgs Messages) DevicePlacementRefreshStatus() string {
+	return Catalog.Format(msgs.locale, "devicePlacementRefreshStatus", nil)
+}
+
+// PermTitle says "System Permissions"
+// in the language the app shows.
+func PermTitle() string { return In(i18n.Locale()).PermTitle() }
+
+// PermTitle says "System Permissions"
+// in the language of msgs.
+func (msgs Messages) PermTitle() string {
+	return Catalog.Format(msgs.locale, "permTitle", nil)
+}
+
+// PermRowDesc says "Review requested, unrequested, and missing OS permissions"
+// in the language the app shows.
+func PermRowDesc() string { return In(i18n.Locale()).PermRowDesc() }
+
+// PermRowDesc says "Review requested, unrequested, and missing OS permissions"
+// in the language of msgs.
+func (msgs Messages) PermRowDesc() string {
+	return Catalog.Format(msgs.locale, "permRowDesc", nil)
+}
+
+// PermSummaryPendingFmt says "{count} need attention"
+// in the language the app shows.
+func PermSummaryPendingFmt(count string) string {
+	return In(i18n.Locale()).PermSummaryPendingFmt(count)
+}
+
+// PermSummaryPendingFmt says "{count} need attention"
+// in the language of msgs.
+func (msgs Messages) PermSummaryPendingFmt(count string) string {
+	return Catalog.Format(msgs.locale, "permSummaryPendingFmt", map[string]any{"count": count})
+}
+
+// PermSummaryAllReady says "All ready"
+// in the language the app shows.
+func PermSummaryAllReady() string { return In(i18n.Locale()).PermSummaryAllReady() }
+
+// PermSummaryAllReady says "All ready"
+// in the language of msgs.
+func (msgs Messages) PermSummaryAllReady() string {
+	return Catalog.Format(msgs.locale, "permSummaryAllReady", nil)
+}
+
+// PermRefreshBtn says "Refresh Status"
+// in the language the app shows.
+func PermRefreshBtn() string { return In(i18n.Locale()).PermRefreshBtn() }
+
+// PermRefreshBtn says "Refresh Status"
+// in the language of msgs.
+func (msgs Messages) PermRefreshBtn() string {
+	return Catalog.Format(msgs.locale, "permRefreshBtn", nil)
+}
+
+// PermGroupRemote says "Remote Collaboration & Virtual Mount"
+// in the language the app shows.
+func PermGroupRemote() string { return In(i18n.Locale()).PermGroupRemote() }
+
+// PermGroupRemote says "Remote Collaboration & Virtual Mount"
+// in the language of msgs.
+func (msgs Messages) PermGroupRemote() string {
+	return Catalog.Format(msgs.locale, "permGroupRemote", nil)
+}
+
+// PermGroupMedia says "Microphone & Camera"
+// in the language the app shows.
+func PermGroupMedia() string { return In(i18n.Locale()).PermGroupMedia() }
+
+// PermGroupMedia says "Microphone & Camera"
+// in the language of msgs.
+func (msgs Messages) PermGroupMedia() string {
+	return Catalog.Format(msgs.locale, "permGroupMedia", nil)
+}
+
+// PermGroupNotices says "Notifications"
+// in the language the app shows.
+func PermGroupNotices() string { return In(i18n.Locale()).PermGroupNotices() }
+
+// PermGroupNotices says "Notifications"
+// in the language of msgs.
+func (msgs Messages) PermGroupNotices() string {
+	return Catalog.Format(msgs.locale, "permGroupNotices", nil)
+}
+
+// PermStatusGranted says "Granted"
+// in the language the app shows.
+func PermStatusGranted() string { return In(i18n.Locale()).PermStatusGranted() }
+
+// PermStatusGranted says "Granted"
+// in the language of msgs.
+func (msgs Messages) PermStatusGranted() string {
+	return Catalog.Format(msgs.locale, "permStatusGranted", nil)
+}
+
+// PermStatusNotDetermined says "Not requested"
+// in the language the app shows.
+func PermStatusNotDetermined() string { return In(i18n.Locale()).PermStatusNotDetermined() }
+
+// PermStatusNotDetermined says "Not requested"
+// in the language of msgs.
+func (msgs Messages) PermStatusNotDetermined() string {
+	return Catalog.Format(msgs.locale, "permStatusNotDetermined", nil)
+}
+
+// PermStatusDenied says "Needs enabling"
+// in the language the app shows.
+func PermStatusDenied() string { return In(i18n.Locale()).PermStatusDenied() }
+
+// PermStatusDenied says "Needs enabling"
+// in the language of msgs.
+func (msgs Messages) PermStatusDenied() string {
+	return Catalog.Format(msgs.locale, "permStatusDenied", nil)
+}
+
+// PermStatusOnDemand says "On demand"
+// in the language the app shows.
+func PermStatusOnDemand() string { return In(i18n.Locale()).PermStatusOnDemand() }
+
+// PermStatusOnDemand says "On demand"
+// in the language of msgs.
+func (msgs Messages) PermStatusOnDemand() string {
+	return Catalog.Format(msgs.locale, "permStatusOnDemand", nil)
+}
+
+// PermActionRequest says "Request Now"
+// in the language the app shows.
+func PermActionRequest() string { return In(i18n.Locale()).PermActionRequest() }
+
+// PermActionRequest says "Request Now"
+// in the language of msgs.
+func (msgs Messages) PermActionRequest() string {
+	return Catalog.Format(msgs.locale, "permActionRequest", nil)
+}
+
+// PermActionGuide says "Guide to Enable"
+// in the language the app shows.
+func PermActionGuide() string { return In(i18n.Locale()).PermActionGuide() }
+
+// PermActionGuide says "Guide to Enable"
+// in the language of msgs.
+func (msgs Messages) PermActionGuide() string {
+	return Catalog.Format(msgs.locale, "permActionGuide", nil)
+}
+
+// PermActionOpenSettings says "Open Settings"
+// in the language the app shows.
+func PermActionOpenSettings() string { return In(i18n.Locale()).PermActionOpenSettings() }
+
+// PermActionOpenSettings says "Open Settings"
+// in the language of msgs.
+func (msgs Messages) PermActionOpenSettings() string {
+	return Catalog.Format(msgs.locale, "permActionOpenSettings", nil)
+}
+
+// PermFSKitTitle says "Virtual Workspace Mount"
+// in the language the app shows.
+func PermFSKitTitle() string { return In(i18n.Locale()).PermFSKitTitle() }
+
+// PermFSKitTitle says "Virtual Workspace Mount"
+// in the language of msgs.
+func (msgs Messages) PermFSKitTitle() string {
+	return Catalog.Format(msgs.locale, "permFSKitTitle", nil)
+}
+
+// PermFSKitDescMac says "Lets remote devices read and edit local projects without copying code (KongFSKitExtension)"
+// in the language the app shows.
+func PermFSKitDescMac() string { return In(i18n.Locale()).PermFSKitDescMac() }
+
+// PermFSKitDescMac says "Lets remote devices read and edit local projects without copying code (KongFSKitExtension)"
+// in the language of msgs.
+func (msgs Messages) PermFSKitDescMac() string {
+	return Catalog.Format(msgs.locale, "permFSKitDescMac", nil)
+}
+
+// PermFSKitDescWin says "Lets remote devices mount local projects via WinFsp without syncing code"
+// in the language the app shows.
+func PermFSKitDescWin() string { return In(i18n.Locale()).PermFSKitDescWin() }
+
+// PermFSKitDescWin says "Lets remote devices mount local projects via WinFsp without syncing code"
+// in the language of msgs.
+func (msgs Messages) PermFSKitDescWin() string {
+	return Catalog.Format(msgs.locale, "permFSKitDescWin", nil)
+}
+
+// PermFSKitDescLinux says "Lets remote devices mount local projects via FUSE3 (/dev/fuse)"
+// in the language the app shows.
+func PermFSKitDescLinux() string { return In(i18n.Locale()).PermFSKitDescLinux() }
+
+// PermFSKitDescLinux says "Lets remote devices mount local projects via FUSE3 (/dev/fuse)"
+// in the language of msgs.
+func (msgs Messages) PermFSKitDescLinux() string {
+	return Catalog.Format(msgs.locale, "permFSKitDescLinux", nil)
+}
+
+// PermScreenRecTitle says "Screen Recording"
+// in the language the app shows.
+func PermScreenRecTitle() string { return In(i18n.Locale()).PermScreenRecTitle() }
+
+// PermScreenRecTitle says "Screen Recording"
+// in the language of msgs.
+func (msgs Messages) PermScreenRecTitle() string {
+	return Catalog.Format(msgs.locale, "permScreenRecTitle", nil)
+}
+
+// PermScreenRecDesc says "Lets paired devices view this Mac's screen in Remote Desktop"
+// in the language the app shows.
+func PermScreenRecDesc() string { return In(i18n.Locale()).PermScreenRecDesc() }
+
+// PermScreenRecDesc says "Lets paired devices view this Mac's screen in Remote Desktop"
+// in the language of msgs.
+func (msgs Messages) PermScreenRecDesc() string {
+	return Catalog.Format(msgs.locale, "permScreenRecDesc", nil)
+}
+
+// PermAccessTitle says "Accessibility"
+// in the language the app shows.
+func PermAccessTitle() string { return In(i18n.Locale()).PermAccessTitle() }
+
+// PermAccessTitle says "Accessibility"
+// in the language of msgs.
+func (msgs Messages) PermAccessTitle() string {
+	return Catalog.Format(msgs.locale, "permAccessTitle", nil)
+}
+
+// PermAccessDesc says "Lets Remote Desktop control mouse and keyboard input on this Mac"
+// in the language the app shows.
+func PermAccessDesc() string { return In(i18n.Locale()).PermAccessDesc() }
+
+// PermAccessDesc says "Lets Remote Desktop control mouse and keyboard input on this Mac"
+// in the language of msgs.
+func (msgs Messages) PermAccessDesc() string {
+	return Catalog.Format(msgs.locale, "permAccessDesc", nil)
+}
+
+// PermLocalNetTitle says "Local Network"
+// in the language the app shows.
+func PermLocalNetTitle() string { return In(i18n.Locale()).PermLocalNetTitle() }
+
+// PermLocalNetTitle says "Local Network"
+// in the language of msgs.
+func (msgs Messages) PermLocalNetTitle() string {
+	return Catalog.Format(msgs.locale, "permLocalNetTitle", nil)
+}
+
+// PermLocalNetDesc says "Discovers your paired devices on LAN (triggered by macOS on first scan)"
+// in the language the app shows.
+func PermLocalNetDesc() string { return In(i18n.Locale()).PermLocalNetDesc() }
+
+// PermLocalNetDesc says "Discovers your paired devices on LAN (triggered by macOS on first scan)"
+// in the language of msgs.
+func (msgs Messages) PermLocalNetDesc() string {
+	return Catalog.Format(msgs.locale, "permLocalNetDesc", nil)
+}
+
+// PermMicTitle says "Microphone"
+// in the language the app shows.
+func PermMicTitle() string { return In(i18n.Locale()).PermMicTitle() }
+
+// PermMicTitle says "Microphone"
+// in the language of msgs.
+func (msgs Messages) PermMicTitle() string {
+	return Catalog.Format(msgs.locale, "permMicTitle", nil)
+}
+
+// PermMicDesc says "Records voice messages and speech dictation in sessions"
+// in the language the app shows.
+func PermMicDesc() string { return In(i18n.Locale()).PermMicDesc() }
+
+// PermMicDesc says "Records voice messages and speech dictation in sessions"
+// in the language of msgs.
+func (msgs Messages) PermMicDesc() string {
+	return Catalog.Format(msgs.locale, "permMicDesc", nil)
+}
+
+// PermCamTitle says "Camera"
+// in the language the app shows.
+func PermCamTitle() string { return In(i18n.Locale()).PermCamTitle() }
+
+// PermCamTitle says "Camera"
+// in the language of msgs.
+func (msgs Messages) PermCamTitle() string {
+	return Catalog.Format(msgs.locale, "permCamTitle", nil)
+}
+
+// PermCamDesc says "Scans pairing QR codes and captures photo attachments"
+// in the language the app shows.
+func PermCamDesc() string { return In(i18n.Locale()).PermCamDesc() }
+
+// PermCamDesc says "Scans pairing QR codes and captures photo attachments"
+// in the language of msgs.
+func (msgs Messages) PermCamDesc() string {
+	return Catalog.Format(msgs.locale, "permCamDesc", nil)
+}
+
+// PermNotifTitle says "Notifications"
+// in the language the app shows.
+func PermNotifTitle() string { return In(i18n.Locale()).PermNotifTitle() }
+
+// PermNotifTitle says "Notifications"
+// in the language of msgs.
+func (msgs Messages) PermNotifTitle() string {
+	return Catalog.Format(msgs.locale, "permNotifTitle", nil)
+}
+
+// PermNotifDesc says "Sends task completion, approval, and network status alerts"
+// in the language the app shows.
+func PermNotifDesc() string { return In(i18n.Locale()).PermNotifDesc() }
+
+// PermNotifDesc says "Sends task completion, approval, and network status alerts"
+// in the language of msgs.
+func (msgs Messages) PermNotifDesc() string {
+	return Catalog.Format(msgs.locale, "permNotifDesc", nil)
+}
+
+// PermViewAllLink says "All Permissions →"
+// in the language the app shows.
+func PermViewAllLink() string { return In(i18n.Locale()).PermViewAllLink() }
+
+// PermViewAllLink says "All Permissions →"
+// in the language of msgs.
+func (msgs Messages) PermViewAllLink() string {
+	return Catalog.Format(msgs.locale, "permViewAllLink", nil)
+}
+
 // DevicePlacementMountReady says "Virtual workspace mount ready"
 // in the language the app shows.
 func DevicePlacementMountReady() string { return In(i18n.Locale()).DevicePlacementMountReady() }
@@ -44414,4 +44758,146 @@ func FilePreviewReadOnly() string { return In(i18n.Locale()).FilePreviewReadOnly
 // in the language of msgs.
 func (msgs Messages) FilePreviewReadOnly() string {
 	return Catalog.Format(msgs.locale, "filePreviewReadOnly", nil)
+}
+
+// DefaultOpenerTitle says "Default File & Folder Opener"
+// in the language the app shows.
+func DefaultOpenerTitle() string { return In(i18n.Locale()).DefaultOpenerTitle() }
+
+// DefaultOpenerTitle says "Default File & Folder Opener"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerTitle() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerTitle", nil)
+}
+
+// DefaultOpenerRowDesc says "Open folders and .ext files from Finder in the split viewer"
+// in the language the app shows.
+func DefaultOpenerRowDesc() string { return In(i18n.Locale()).DefaultOpenerRowDesc() }
+
+// DefaultOpenerRowDesc says "Open folders and .ext files from Finder in the split viewer"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerRowDesc() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerRowDesc", nil)
+}
+
+// DefaultOpenerIntroTitle says "Open from Finder"
+// in the language the app shows.
+func DefaultOpenerIntroTitle() string { return In(i18n.Locale()).DefaultOpenerIntroTitle() }
+
+// DefaultOpenerIntroTitle says "Open from Finder"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerIntroTitle() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerIntroTitle", nil)
+}
+
+// DefaultOpenerIntroDesc says "Right-click any folder or file in Finder and choose Open With -> Kong, or drag it onto Kong's Dock icon. For any file…"
+// in the language the app shows.
+func DefaultOpenerIntroDesc() string { return In(i18n.Locale()).DefaultOpenerIntroDesc() }
+
+// DefaultOpenerIntroDesc says "Right-click any folder or file in Finder and choose Open With -> Kong, or drag it onto Kong's Dock icon. For any file…"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerIntroDesc() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerIntroDesc", nil)
+}
+
+// DefaultOpenerExtLabel says "File Extension"
+// in the language the app shows.
+func DefaultOpenerExtLabel() string { return In(i18n.Locale()).DefaultOpenerExtLabel() }
+
+// DefaultOpenerExtLabel says "File Extension"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerExtLabel() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerExtLabel", nil)
+}
+
+// DefaultOpenerExtPlaceholder says "e.g. md, json, go, log, xxxx"
+// in the language the app shows.
+func DefaultOpenerExtPlaceholder() string { return In(i18n.Locale()).DefaultOpenerExtPlaceholder() }
+
+// DefaultOpenerExtPlaceholder says "e.g. md, json, go, log, xxxx"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerExtPlaceholder() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerExtPlaceholder", nil)
+}
+
+// DefaultOpenerCheck says "Check"
+// in the language the app shows.
+func DefaultOpenerCheck() string { return In(i18n.Locale()).DefaultOpenerCheck() }
+
+// DefaultOpenerCheck says "Check"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerCheck() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerCheck", nil)
+}
+
+// DefaultOpenerSetDefault says "Set Kong as Default"
+// in the language the app shows.
+func DefaultOpenerSetDefault() string { return In(i18n.Locale()).DefaultOpenerSetDefault() }
+
+// DefaultOpenerSetDefault says "Set Kong as Default"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerSetDefault() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerSetDefault", nil)
+}
+
+// DefaultOpenerAlreadyDefault says "Kong is already the default"
+// in the language the app shows.
+func DefaultOpenerAlreadyDefault() string { return In(i18n.Locale()).DefaultOpenerAlreadyDefault() }
+
+// DefaultOpenerAlreadyDefault says "Kong is already the default"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerAlreadyDefault() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerAlreadyDefault", nil)
+}
+
+// DefaultOpenerCurrentFmt says "Current default: {app}"
+// in the language the app shows.
+func DefaultOpenerCurrentFmt(app string) string {
+	return In(i18n.Locale()).DefaultOpenerCurrentFmt(app)
+}
+
+// DefaultOpenerCurrentFmt says "Current default: {app}"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerCurrentFmt(app string) string {
+	return Catalog.Format(msgs.locale, "defaultOpenerCurrentFmt", map[string]any{"app": app})
+}
+
+// DefaultOpenerNoDefault says "No default app assigned yet"
+// in the language the app shows.
+func DefaultOpenerNoDefault() string { return In(i18n.Locale()).DefaultOpenerNoDefault() }
+
+// DefaultOpenerNoDefault says "No default app assigned yet"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerNoDefault() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerNoDefault", nil)
+}
+
+// DefaultOpenerPresetsHeading says "Common Extensions"
+// in the language the app shows.
+func DefaultOpenerPresetsHeading() string { return In(i18n.Locale()).DefaultOpenerPresetsHeading() }
+
+// DefaultOpenerPresetsHeading says "Common Extensions"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerPresetsHeading() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerPresetsHeading", nil)
+}
+
+// DefaultOpenerBundleRequired says "Packaged Kong.app is required to update system file associations."
+// in the language the app shows.
+func DefaultOpenerBundleRequired() string { return In(i18n.Locale()).DefaultOpenerBundleRequired() }
+
+// DefaultOpenerBundleRequired says "Packaged Kong.app is required to update system file associations."
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerBundleRequired() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerBundleRequired", nil)
+}
+
+// DefaultOpenerRefresh says "Refresh"
+// in the language the app shows.
+func DefaultOpenerRefresh() string { return In(i18n.Locale()).DefaultOpenerRefresh() }
+
+// DefaultOpenerRefresh says "Refresh"
+// in the language of msgs.
+func (msgs Messages) DefaultOpenerRefresh() string {
+	return Catalog.Format(msgs.locale, "defaultOpenerRefresh", nil)
 }

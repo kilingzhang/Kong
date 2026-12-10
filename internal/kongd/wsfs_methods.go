@@ -13,6 +13,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/wsfs"
+	"kong/internal/wsfsmount"
 )
 
 type wsfsModule struct {
@@ -290,6 +291,34 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 		}
 		return kongproto.WSFSLeaseReleaseOutput{Released: store.Release(in.AttachmentID)}, nil
 	})
+
+	s.RegisterMethod("wsfs.open_settings", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
+		if !canManageDevice(p) {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs.open_settings requires an authenticated owner or paired device")
+		}
+		opened := false
+		if s.cfg.StateDir == "" || !s.hasCustomWSFSMounter() {
+			if err := wsfsmount.OpenFileSystemExtensionsSettings(); err == nil {
+				opened = true
+			}
+		}
+		var ok bool
+		var status string
+		if s.transports.wsfsMounts != nil && s.transports.wsfsMounts.mounter != nil {
+			ok, status = s.transports.wsfsMounts.mounter.CheckAvailable()
+		} else {
+			ok, status = wsfsmount.NewMounter(s.cfg.StateDir).CheckAvailable()
+		}
+		return kongproto.WSFSOpenSettingsOutput{
+			Opened:                    opened,
+			SupportsAttachedWorkspace: ok,
+			AttachedWorkspaceStatus:   status,
+		}, nil
+	})
+}
+
+func (s *Server) hasCustomWSFSMounter() bool {
+	return s != nil && s.transports.wsfsMounts != nil && s.transports.wsfsMounts.custom
 }
 
 // handleWSFSChangesHTTP streams NDJSON `WSFSChangeEvent` invalidation frames

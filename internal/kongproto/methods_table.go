@@ -313,6 +313,7 @@ var methodTable = []MethodSpec{
 	{Name: "wsfs.lease.release", Lane: LaneNormal, Idempotent: true, Description: "Release an active remote attached workspace lease and stop its host watcher."},
 	{Name: "wsfs.lease.renew", Lane: LaneBackground, Idempotent: true, Description: "Renew an active remote attached workspace lease."},
 	{Name: "wsfs.mkdir", Lane: LaneNormal, Ordered: true, Description: "Create a directory in a leased Workspace Host root."},
+	{Name: "wsfs.open_settings", Lane: LaneNormal, Description: "Open OS File System Extensions settings on a macOS runner host and return current attached workspace readiness."},
 	{Name: "wsfs.read", Lane: LaneNormal, Idempotent: true, Description: "Read a bounded chunk of a <= 4 MiB file from a leased Workspace Host root."},
 	{Name: "wsfs.read_bulk", Lane: LaneBulk, Idempotent: true, Description: "Stream-read a > 4 MiB file from a leased Workspace Host root bypassing memory cache."},
 	{Name: "wsfs.readdir_plus", Lane: LaneNormal, Idempotent: true, Description: "List directory entries with stat metadata in a single round-trip."},

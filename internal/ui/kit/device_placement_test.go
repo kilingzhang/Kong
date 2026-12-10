@@ -104,6 +104,53 @@ func TestDevicePlacementKeepsExplicitHost(t *testing.T) {
 	}
 }
 
+func TestDevicePlacementOmitsThisMachineFromRemoteTargets(t *testing.T) {
+	tx := locales.In("en")
+	cards := []kongproto.NodeCard{
+		{
+			HostID: "hostid:local-machine",
+			Label:  "Local Duplicate",
+			Capabilities: kongproto.NodeCapabilities{
+				AttachedWorkspaceStatus: kongproto.AttachedWorkspaceStatusFSKitMissing,
+			},
+		},
+		{
+			HostID: "hostid:studio",
+			Label:  "Mac Studio",
+			Capabilities: kongproto.NodeCapabilities{
+				SupportsAttachedWorkspace: true,
+			},
+		},
+	}
+	state := DevicePlacementState{TargetServerID: "hostid:local-machine"}
+	state.SelectHost("self")
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(12).Children(func() {
+			RenderDevicePlacement(c, "placement-local-filter", Colors(false), tx, &state, DevicePlacementOptions{
+				HostLabel:   "dev",
+				LocalHostID: "hostid:local-machine",
+				Cards:       func() []kongproto.NodeCard { return cards },
+			})
+		})
+	}, 480, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+	if state.TargetServerID != "" {
+		t.Fatalf("stale local target must be cleared, got %q", state.TargetServerID)
+	}
+	if err := tester.Click(tx.DevicePlacementTitle() + ": dev"); err != nil {
+		t.Fatalf("open placement menu: %v", err)
+	}
+	if err := tester.Click(tx.DevicePlacementThisDevice()); err != nil {
+		t.Fatalf("open remote device picker: %v", err)
+	}
+	if tester.HasText("Local Duplicate") {
+		t.Fatalf("local machine must not be offered as a remote target; texts=%v", tester.Texts())
+	}
+	if !tester.HasText("Mac Studio") {
+		t.Fatalf("expected the remote target to stay selectable; texts=%v", tester.Texts())
+	}
+}
+
 func TestDevicePlacementHidesRawHostID(t *testing.T) {
 	state := DevicePlacementState{}
 	tx := locales.In("en")
