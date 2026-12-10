@@ -119,6 +119,14 @@ func detectAgentComposerTrigger(draft string, selStart, selEnd int) AgentCompose
 	if selStart > len(runes) {
 		return AgentComposerTrigger{}
 	}
+	if strings.Contains(draft, "[") {
+		for _, ref := range CollectAgentPromptReferences(draft) {
+			rStart, rEnd := AssistantCitationByteRangeToRune(draft, ref.Start, ref.End)
+			if rStart < selStart && selStart <= rEnd {
+				return AgentComposerTrigger{}
+			}
+		}
+	}
 	start := selStart - 1
 	for start >= 0 && !unicode.IsSpace(runes[start]) {
 		start--
