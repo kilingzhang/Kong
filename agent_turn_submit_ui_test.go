@@ -1069,8 +1069,9 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	if pv.Scroll.MaxY < 60 {
 		t.Fatalf("expected scrollable timeline MaxY >= 60 for 3-input test, got %.1f", pv.Scroll.MaxY)
 	}
-	if !pv.Creating.PinnedBottom || pv.Scroll.Y < pv.Scroll.MaxY-2 {
-		t.Fatalf("expected auto-follow pinned at bottom before user scroll inputs, pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+	if pv.Creating.PinnedBottom || pv.ScrollAnchor.PinnedTopStageKey == "" || !pv.ScrollAnchor.PinnedTopFollow {
+		t.Fatalf("expected steer message pinned at top before user scroll inputs, bottomPinned=%v topKey=%q topFollow=%v Y=%.1f MaxY=%.1f",
+			pv.Creating.PinnedBottom, pv.ScrollAnchor.PinnedTopStageKey, pv.ScrollAnchor.PinnedTopFollow, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	paneRect := ui.Rect{X: 280, Y: 60, W: 700, H: 460}

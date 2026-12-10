@@ -517,6 +517,9 @@ func (a *Controller) SetAgentSessionStatus(sessionID, status, lastError string) 
 			a.Host.MaybeAdvanceServerUpdate()
 		}
 	}
+	if status == "error" {
+		a.releaseChatPanePinTopForSession(sessionID)
+	}
 	a.Host.MobileRuntime().SyncLiveActivity()
 }
 

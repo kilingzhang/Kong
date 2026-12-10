@@ -54,6 +54,36 @@ func (a *Controller) armSessionPinTop(sessionID, itemKey string) {
 	}
 }
 
+// releaseChatPanePinTopForSession drops a pinned turn when the session ends in
+// error so the error banner and its Retry action return to view at the bottom.
+func (a *Controller) releaseChatPanePinTopForSession(sessionID string) {
+	if a == nil || a.Host == nil || sessionID == "" {
+		return
+	}
+	layout := a.Host.EnsureLayout()
+	if layout == nil {
+		return
+	}
+	changed := false
+	for _, blk := range layout.Blocks {
+		if blk == nil || blk.SessionID != sessionID {
+			continue
+		}
+		pv := a.State.Panes[blk.ID]
+		if pv == nil || (pv.ScrollAnchor.PinnedTopStageKey == "" && pv.ScrollAnchor.PinnedTopSessionID == "") {
+			continue
+		}
+		clearChatPanePinTop(pv)
+		pv.Creating.PinnedBottom = true
+		pv.ScrollAnchor.HoldScrollFrames = 0
+		pv.Scroll.Y = math.MaxFloat32
+		changed = true
+	}
+	if changed {
+		a.Host.InvalidateAllWindows()
+	}
+}
+
 type latestTurnPinStageOpts struct {
 	pv                           *PaneView
 	turn                         []AgentTurnSegment
