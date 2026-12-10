@@ -416,8 +416,12 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 	if serverID == gateway.LocalServerID && args.HasProj && args.Proj.ID != "" {
 		serverID, _ = kit.SplitServerEntityID(args.Proj.ID)
 	}
-	if strings.Contains(draft, "$") && args.HasProj && args.Proj.ID != "" {
-		skills := a.agentEnsureSkillsLoadedForEngine(args.Proj.ID, engine, false)
+	if strings.Contains(draft, "$") {
+		var skills []agentproto.SkillMeta
+		if args.HasProj && args.Proj.ID != "" {
+			skills = a.agentEnsureSkillsLoadedForEngine(args.Proj.ID, engine, false)
+		}
+		skills = agentMergeSkillCatalogWithInputs(skills, args.Pv.SelectedSkills)
 		for _, tok := range agentchat.ScanSkillTokens(draft, skills) {
 			// Skip an actively typed trailing $skill while its popup is open so
 			// longer names sharing a prefix remain editable.

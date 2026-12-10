@@ -118,6 +118,8 @@ func (h *userBubbleTestHost) NewMarkdownImageLoader(string, *kongrpc.Client, str
 func (h *userBubbleTestHost) EngineInstalledStatusForServer(string, string) (bool, bool) {
 	return true, true
 }
+func (h *userBubbleTestHost) ClaudeSlashCommandsForServer(string) []string      { return nil }
+func (h *userBubbleTestHost) AntigravitySlashCommandsForServer(string) []string { return nil }
 func (h *userBubbleTestHost) Tx(*ui.Context) locales.Messages          { return locales.In("zh-Hans") }
 func (h *userBubbleTestHost) EnsureLayout() *kit.WorkspaceLayout       { return h.layout }
 func (h *userBubbleTestHost) ThemePalette(_ bool, p kit.Palette) kit.Palette {
@@ -574,5 +576,107 @@ func TestAgentUserMessageInlineMediaCitationCardsGallery(t *testing.T) {
 		tt.SetDark(true)
 		tt.Frame()
 		savePNG("user-bubble-inline-media-dark.png")
+	}
+}
+
+func TestAgentUserMessageInlineSkillFallbackWhenCatalogColdOrAgentsPrefixed(t *testing.T) {
+	root := t.TempDir()
+	skillPath := filepath.Join(root, ".agents", "skills", "lang-refactor", "SKILL.md")
+
+	fake := newFakeChatHost()
+	ctrl, _ := newTestChatController(fake)
+	ctrl.gwMgr = nil
+	blk := &kit.UIBlock{ID: "blk-cold-skill", Kind: kit.BlockKindAgentChat, ProjectID: "proj-cold", SessionID: "sess-cold"}
+	ctrl.State.Index.Projects = []agentproto.Project{{ID: "proj-cold", Name: "Kong", RootPath: root}}
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID: "sess-cold", ProjectID: "proj-cold", Status: "idle",
+		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineClaude},
+	}}
+	// Leave SkillsByProject empty to simulate cold mobile/remote state.
+	host := &userBubbleTestHost{
+		backgroundRunningTestHost: &backgroundRunningTestHost{fakeChatHost: fake},
+		trans:                     &translationui.Controller{},
+		md:                        markdownui.New(&userBubbleMDHost{}),
+		layout:                    &kit.WorkspaceLayout{Blocks: map[string]*kit.UIBlock{blk.ID: blk}},
+	}
+	ctrl.Host = host
+	pv := ctrl.State.EnsurePaneView(blk.ID)
+	sv := ctrl.State.EnsureSessionView(blk.SessionID)
+	tx := locales.In("zh-Hans")
+
+	coldItem := &AgentRenderItem{
+		ID:     "u-cold-skill",
+		TurnID: "t-1",
+		Kind:   "user",
+		Text:   "$lang-refactor",
+		Skills: []agentproto.SkillInput{{Name: "lang-refactor", Path: skillPath}},
+	}
+	prefixedItem := &AgentRenderItem{
+		ID:     "u-prefixed-skill",
+		TurnID: "t-2",
+		Kind:   "user",
+		Text:   "$lang-refactor check",
+		Skills: []agentproto.SkillInput{{Name: "agents-skills:lang-refactor", Path: skillPath}},
+	}
+
+	view := func(c *ui.Context) {
+		tTheme := c.Theme()
+		p := kit.Colors(tTheme.Dark)
+		tones := kit.AgentChatTones(0, tTheme, p)
+		ui.Column(c.Key("cold-skill-gallery")).Fill().Padding(24).Gap(12).Background(p.Canvas).AlignItems(ui.End).Children(func() {
+			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
+				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
+				BlockID: blk.ID, ProjectRoot: root, Item: coldItem, PaneW: 420,
+			})
+			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
+				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
+				BlockID: blk.ID, ProjectRoot: root, Item: prefixedItem, PaneW: 420,
+			})
+		})
+	}
+
+	tt := ui.NewTesterWith(view, 460, 220, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	tt.SetScale(2)
+	tt.Frame()
+
+	// Both bubbles expose $lang-refactor as inline chips (no top pill),
+	// and clicking the inline chip in each bubble opens the skill file preview.
+	var skillRects []ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Name == "$lang-refactor" && info.Bounds.W > 0 && info.Bounds.W < 105 {
+			skillRects = append(skillRects, info)
+		}
+	}
+	if len(skillRects) != 2 {
+		t.Fatalf("expected 2 inline $lang-refactor chips, got %d; access=%v", len(skillRects), tt.AccessAll())
+	}
+	for i, rect := range skillRects {
+		tt.ClickAt(rect.Bounds.X+rect.Bounds.W/2, rect.Bounds.Y+rect.Bounds.H/2)
+		tt.Frame()
+		if host.openedCnt != i+1 || filepath.Clean(host.openedFile.Path) != filepath.Clean(skillPath) {
+			t.Fatalf("bubble %d: expected click on cold inline skill to open %q, got cnt=%d target=%+v", i, skillPath, host.openedCnt, host.openedFile)
+		}
+	}
+
+	// Verify /agents-skills:lang-refactor leading command also resolves when catalog is cold.
+	cmd := ctrl.agentUserMessageLeadingCommand(blk.ID, pv, "/agents-skills:lang-refactor check this", prefixedItem.Skills...)
+	if cmd != "/agents-skills:lang-refactor" {
+		t.Fatalf("leading command = %q, want /agents-skills:lang-refactor", cmd)
+	}
+
+	// Verify composer trigger detection stays suppressed when caret sits inside a citation payload containing @ or $.
+	citWithAt := citpkg.Serialize(citpkg.Citation{
+		Version:   citpkg.Version,
+		Path:      filepath.Join(root, "@folder", "shot.png"),
+		MediaKind: agentproto.MediaKindLocalImage,
+		Name:      "shot.png",
+	})
+	draft := "Look " + citWithAt + " next"
+	atOffset := strings.Index(draft, "@folder") + 4
+	runeAt := len([]rune(draft[:atOffset]))
+	if trig := detectAgentComposerTrigger(draft, runeAt, runeAt); trig.Kind != "" {
+		t.Fatalf("expected trigger inside citation path suppressed, got %+v", trig)
 	}
 }

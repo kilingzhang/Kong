@@ -464,6 +464,10 @@ func buildSkillLookup(skills []agentproto.SkillMeta) map[string]agentproto.Skill
 				namespaces = append(namespaces, ns)
 			}
 			byNamespace[ns] = append(byNamespace[ns], sk)
+		} else if bare, ok := strings.CutPrefix(lowerName, "agents-skills:"); ok && bare != "" {
+			if _, exists := byName[bare]; !exists {
+				byName[bare] = sk
+			}
 		}
 	}
 	for _, ns := range namespaces {

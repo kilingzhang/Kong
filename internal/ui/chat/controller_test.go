@@ -23,6 +23,7 @@ type fakeGatewayHost struct {
 }
 
 func (fakeGatewayHost) IsAgentIndexLoaded() bool { return false }
+func (fakeGatewayHost) IsRuntimeReady() bool     { return false }
 func (fakeGatewayHost) FindSession(string) (agentproto.Session, bool) {
 	return agentproto.Session{}, false
 }

@@ -31,6 +31,7 @@ func (a *Controller) renderUserMessagePhaseBadges(c *ui.Context, mc userMessageB
 			})
 		})
 	}
+	a.renderUnmatchedUserMessageChips(c, mc)
 }
 
 func (a *Controller) renderUserMessageImageGallery(c *ui.Context, mc userMessageBodyRenderCtx, imageItems []agentproto.MediaInput) {

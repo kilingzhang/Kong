@@ -935,6 +935,10 @@ func (a *Controller) agentEnsureSkillsLoadedForEngine(projectID, engine string, 
 		a.Host.InvalidateAllWindows()
 	}
 
+	if a.gwMgr == nil {
+		delete(a.State.StatCaches.SkillsLoading, cacheKey)
+		return cached
+	}
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
 		ctx := context.Background()

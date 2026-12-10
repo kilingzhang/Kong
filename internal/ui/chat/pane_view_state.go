@@ -314,6 +314,7 @@ type paneMarkdownLayoutCache struct {
 	mdFrameServices       ui.Services
 	mdFrameTx             locales.Messages
 	userChipMentions      []agentproto.MentionInput
+	userChipSkills        []agentproto.SkillInput
 	userChipCommand       string
 	userChipFullText      string
 	codeLinkCacheRoot     string

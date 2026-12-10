@@ -129,13 +129,18 @@ func (a *Controller) renderAgentComposerSkillPreview(c *ui.Context, in, inputBod
 		return
 	}
 	st := &pv.SkillCard
-	if !hasProj || proj.ID == "" || !strings.Contains(pv.Draft, "$") {
+	if !strings.Contains(pv.Draft, "$") || ((!hasProj || proj.ID == "") && len(pv.SelectedSkills) == 0) {
 		st.dismiss()
 		st.HoverKey = ""
 		local.skillCardHovered = false
 		return
 	}
-	tokens := agentchat.ScanSkillTokens(pv.Draft, a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false))
+	var skills []agentproto.SkillMeta
+	if hasProj && proj.ID != "" {
+		skills = a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false)
+	}
+	skills = agentMergeSkillCatalogWithInputs(skills, pv.SelectedSkills)
+	tokens := agentchat.ScanSkillTokens(pv.Draft, skills)
 	if len(tokens) == 0 {
 		st.dismiss()
 		st.HoverKey = ""
