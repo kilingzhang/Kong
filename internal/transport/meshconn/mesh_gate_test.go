@@ -323,6 +323,7 @@ func TestLinkMovesToTheLANPath(t *testing.T) {
 	for ip := range lanIPs {
 		faults = append(faults, irohp2p.FaultRule{Road: "direct", IP: ip, DelayMs: 3})
 	}
+	faults = append(faults, localBridgeBlocked(lanIPs)...)
 	setFaults(t, faults...)
 	t.Cleanup(func() { setFaults(t) })
 	a.mgr.SetDevices([]Device{b.device(true, true)})

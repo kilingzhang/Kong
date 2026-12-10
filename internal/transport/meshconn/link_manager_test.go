@@ -114,6 +114,55 @@ func lanIPs(d *testDevice) []string {
 	return ips
 }
 
+// localBridgeBlocked returns rules that block direct paths to this machine's
+// private addresses that the test devices do not advertise. Both endpoints
+// run on one host, so the kernel also answers them on interfaces such as a
+// VM bridge; two real devices cannot reach those, and letting the selector
+// settle on one would measure a road the network does not offer.
+func localBridgeBlocked(advertised map[string]bool) []irohp2p.FaultRule {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var rules []irohp2p.FaultRule
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			v4 := ip.To4()
+			if v4 == nil || !v4.IsPrivate() {
+				continue
+			}
+			s := v4.String()
+			if advertised[s] || seen[s] {
+				continue
+			}
+			seen[s] = true
+			rules = append(rules, irohp2p.FaultRule{Road: "direct", IP: s, Blocked: true})
+		}
+	}
+	return rules
+}
+
+// advertisedLANs collects lanIPs into a set for localBridgeBlocked.
+func advertisedLANs(d *testDevice) map[string]bool {
+	out := map[string]bool{}
+	for _, ip := range lanIPs(d) {
+		out[ip] = true
+	}
+	return out
+}
+
 // waitOnLAN waits until the link is on this machine's LAN address, when it
 // has one: the LAN rule moves the link there once that path has answered
 // for a few seconds. The test devices dial each other at the loopback
@@ -511,6 +560,7 @@ func TestLinkLossyDirectMovesToCleanRoadAndBack(t *testing.T) {
 	// looks clean on its probes alone: right for two separate networks, not
 	// the road this test measures.
 	oneLAN := extraLANBlocked(a)
+	oneLAN = slices.Concat(oneLAN, localBridgeBlocked(advertisedLANs(a)))
 	clean := slices.Concat(oneLAN, []irohp2p.FaultRule{{Road: "direct", DelayMs: 25}, {Road: "tailnet", DelayMs: 40}})
 	setFaults(t, clean...)
 	t.Cleanup(func() { setFaults(t) })
