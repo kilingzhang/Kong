@@ -687,3 +687,140 @@ func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
 		t.Fatalf("expected new project current branch 'develop' in placeholder; texts=%v", tt.Texts())
 	}
 }
+
+type pulseLayoutTestHost struct {
+	*fakeWorkspaceHost
+	visible     []agentproto.Session
+	titleHandle ui.Handle
+}
+
+func (h *pulseLayoutTestHost) Material() int { return 0 }
+
+func (h *pulseLayoutTestHost) AnySessionRunning() bool { return len(h.visible) > 0 }
+
+func (h *pulseLayoutTestHost) MobileVisibleSessions() []agentproto.Session {
+	return h.visible
+}
+
+func (h *pulseLayoutTestHost) RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element {
+	el := ui.RichText(c, ui.Span{Text: cleanAgentLabel(opts.Source), Size: opts.FontSize, Weight: opts.FontWeight, Color: opts.Tone}).
+		FontSize(opts.FontSize).FontWeight(opts.FontWeight).TextColor(opts.Tone).
+		SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+	if opts.Source == "0-IMG_6670.png 第二行水平没对齐 发现了吗" {
+		el.Bind(&h.titleHandle)
+	}
+	return el
+}
+
+func (h *pulseLayoutTestHost) MobileServerLabel(serverID string) string {
+	return serverID
+}
+
+func (h *pulseLayoutTestHost) MobileProjectBranch(proj agentproto.Project) (string, bool) {
+	if out, ok := h.projectBranches[proj.ID]; ok {
+		return out.Current, out.IsRepo
+	}
+	return "", false
+}
+
+func TestPhonePulseRunningCardAlignmentAndLongTitle(t *testing.T) {
+	now := time.Now()
+	t32s := now.Add(-32 * time.Second).UnixMilli()
+	t1m := now.Add(-65 * time.Second).UnixMilli()
+	t3m := now.Add(-3 * time.Minute).UnixMilli()
+
+	base := newFakeWorkspaceHost()
+	base.viewport.PhoneLayout = true
+	base.projects["proj-kong"] = agentproto.Project{ID: "proj-kong", Name: "Kong", RootPath: "/srv/kong"}
+	base.projects["@game/proj-voice"] = agentproto.Project{ID: "@game/proj-voice", Name: "web-audio", RootPath: "/srv/web-audio"}
+	base.projectBranches = map[string]kongrpc.FSGitBranchesOutput{
+		"proj-kong":        {IsRepo: true, Current: "main"},
+		"@game/proj-voice": {IsRepo: true, Current: "develop"},
+	}
+
+	host := &pulseLayoutTestHost{
+		fakeWorkspaceHost: base,
+		visible: []agentproto.Session{
+			{
+				ID:            "sess-1",
+				ProjectID:     "proj-kong",
+				Title:         "Optimize UI Display Layout",
+				Status:        "running",
+				Branch:        "main",
+				TurnStartedAt: &t32s,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineAntigravity},
+				UpdatedAt:     now.UnixMilli(),
+			},
+			{
+				ID:            "sess-2",
+				ProjectID:     "proj-kong",
+				Title:         "0-IMG_6670.png 第二行水平没对齐 发现了吗",
+				Status:        "running",
+				Branch:        "main",
+				TurnStartedAt: &t1m,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EnginePi},
+				UpdatedAt:     now.UnixMilli() - 1000,
+			},
+			{
+				ID:            "@game/sess-3",
+				ProjectID:     "@game/proj-voice",
+				Title:         "重构示例服务并核对其行为",
+				Status:        "running",
+				Branch:        "develop",
+				TurnStartedAt: &t3m,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineClaude},
+				UpdatedAt:     now.UnixMilli() - 2000,
+			},
+		},
+	}
+
+	ctrl := New(host)
+	nonDesktop := false
+	ctrl.NavB.PlatformDesktopOverride = &nonDesktop
+
+	var titleBounds ui.Rect
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Column(c).Fill().Background(kit.PhonePageCanvas(false, p)).Children(func() {
+			ctrl.RenderPhonePulseTab(c, c.Theme(), p, kit.Metrics(true), kit.PhoneTopBarRowHeight, 0)
+		})
+		titleBounds = host.titleHandle.Bounds(c)
+	}, 390, 844, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
+	})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+
+	saveWorkspaceTestSnapshot(t, tt, "phone-pulse-layout-390")
+
+	dur1m, ok := tt.Find("1m")
+	if !ok {
+		t.Fatalf("missing 1m label; texts=%v", tt.Texts())
+	}
+	if titleBounds.W <= 0 || titleBounds.X+titleBounds.W > dur1m.X+0.5 {
+		t.Fatalf("long title overlapped trailing duration: title=%+v dur=%+v", titleBounds, dur1m)
+	}
+	projVoice, ok := tt.Find("web-audio")
+	if !ok {
+		t.Fatalf("missing web-audio; texts=%v", tt.Texts())
+	}
+	branchDev, ok := tt.Find("develop")
+	if !ok {
+		t.Fatalf("missing develop; texts=%v", tt.Texts())
+	}
+	hostGame, ok := tt.Find("game")
+	if !ok {
+		t.Fatalf("missing game; texts=%v", tt.Texts())
+	}
+	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	if diff := centerY(projVoice) - centerY(branchDev); diff < -1.0 || diff > 1.0 {
+		t.Fatalf("project and branch centers misaligned: proj=%+v branch=%+v diff=%.2f", projVoice, branchDev, diff)
+	}
+	if diff := centerY(projVoice) - centerY(hostGame); diff < -1.0 || diff > 1.0 {
+		t.Fatalf("project and host centers misaligned: proj=%+v host=%+v diff=%.2f", projVoice, hostGame, diff)
+	}
+	if !(hostGame.X < projVoice.X && projVoice.X < branchDev.X) {
+		t.Fatalf("expected row 2 order device -> project -> branch, got host=%+v proj=%+v branch=%+v", hostGame, projVoice, branchDev)
+	}
+}

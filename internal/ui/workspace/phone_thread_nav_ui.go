@@ -374,26 +374,28 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 				if canOpenDetails {
-					kit.WSChevronDownIcon.DrawView(c, 10, p.Muted, 0, true).Shrink(0)
+					kit.WSChevronDownIcon.DrawView(c, 10, p.Muted, 0, true).Shrink(0).Translate(0, 0.75)
 				}
 			})
 			if meta.engine != "" || meta.subtitle != "" {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().Height(16).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 					if meta.engine != "" {
-						icon := kit.EngineBrandIcon(meta.engine).DrawView(
-							c,
-							11.5,
-							kit.EngineBrandColor(meta.engine, c.Theme().Dark, p.Muted, false, false),
-							0,
-							false,
-						).Shrink(0)
-						if meta.engineLabel != "" {
-							icon.Label(meta.engineLabel)
-						}
+						ui.Box(c).Size(12, 16).Center().Shrink(0).Children(func() {
+							icon := kit.EngineBrandIcon(meta.engine).DrawView(
+								c,
+								kit.EngineBrandOpticalSize(meta.engine, 9.5),
+								kit.EngineBrandColor(meta.engine, c.Theme().Dark, p.Muted, false, false),
+								0,
+								false,
+							).Translate(0, 0.5)
+							if meta.engineLabel != "" {
+								icon.Label(meta.engineLabel)
+							}
+						})
 					}
 					if meta.subtitle != "" {
 						ui.Text(c, meta.subtitle).FontSize(11).TextColor(p.Muted).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Translate(0, -0.5)
 					}
 				})
 			}

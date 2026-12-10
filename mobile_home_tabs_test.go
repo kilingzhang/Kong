@@ -1876,3 +1876,113 @@ func TestMobileHomePulseShowsBranchAndWorktree(t *testing.T) {
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "sessions-branch-wt-light", tt)
 }
+
+func TestMobileHomePulseLayoutAlignmentAndLongTitleTruncation(t *testing.T) {
+	a, _, tt, _ := newMobileHomeTestApp(t)
+	nowMs := time.Now().UnixMilli()
+	t32s := nowMs - 32*1000
+	t1m := nowMs - 65*1000
+	t3m := nowMs - 3*60*1000 - 15*1000
+
+	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
+		Hosts: []kongproto.HostRecord{
+			{
+				ID:        "game",
+				HostID:    "host:game",
+				Label:     "game",
+				Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("6c", 32))},
+			},
+		},
+	})
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{
+			{ID: "proj-kong", Name: "Kong", RootPath: "/srv/kong"},
+		},
+		Sessions: []agentproto.Session{
+			{
+				ID:            "sess-opt",
+				ProjectID:     "proj-kong",
+				Title:         "Optimize UI Display Layout",
+				Status:        "running",
+				Branch:        "main",
+				TurnStartedAt: &t32s,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineAntigravity},
+				UpdatedAt:     nowMs,
+			},
+			{
+				ID:            "sess-long",
+				ProjectID:     "proj-kong",
+				Title:         "0-IMG_6670.png 第二行水平没对齐 发现了吗",
+				Status:        "running",
+				Branch:        "main",
+				TurnStartedAt: &t1m,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EnginePi},
+				UpdatedAt:     nowMs - 1000,
+			},
+		},
+	})
+	a.gwMgr().RecordServerAgentIndex("game", agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{
+			{ID: "proj-voice", Name: "web-audio", RootPath: "/srv/web-audio"},
+		},
+		Sessions: []agentproto.Session{
+			{
+				ID:            "sess-rust",
+				ProjectID:     "proj-voice",
+				Title:         "重构示例服务并核对其行为",
+				Status:        "running",
+				Branch:        "develop",
+				TurnStartedAt: &t3m,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineClaude},
+				UpdatedAt:     nowMs - 2000,
+			},
+		},
+	})
+	tt.Frame()
+	tt.Frame()
+
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pulse-alignment-repro-light", tt)
+
+	dur1m, ok := tt.Find("1m")
+	if !ok {
+		t.Fatalf("missing 1m duration label; texts=%v", tt.Texts())
+	}
+	img := tt.Image()
+	// Verify a clean gap exists immediately left of the "1m" duration label (no title glyph bleed).
+	for y := int(dur1m.Y); y < int(dur1m.Y+dur1m.H); y++ {
+		for x := int(dur1m.X) - 5; x <= int(dur1m.X)-2; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R < 220 && c.G < 220 && c.B < 220 {
+				t.Fatalf("long title glyph bled into gap before 1m at (%d,%d): rgb=(%d,%d,%d) dur=%+v", x, y, c.R, c.G, c.B, dur1m)
+			}
+		}
+	}
+
+	projVoice, ok := tt.Find("web-audio")
+	if !ok {
+		t.Fatalf("missing web-audio label; texts=%v", tt.Texts())
+	}
+	branchDev, ok := tt.Find("develop")
+	if !ok {
+		t.Fatalf("missing develop branch label; texts=%v", tt.Texts())
+	}
+	hostGame, ok := tt.Find("game")
+	if !ok {
+		t.Fatalf("missing game host label; texts=%v", tt.Texts())
+	}
+
+	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	if diff := centerY(projVoice) - centerY(branchDev); diff < -1.5 || diff > 1.5 {
+		t.Fatalf("project and branch centers misaligned: proj=%+v branch=%+v diff=%.2f", projVoice, branchDev, diff)
+	}
+	if diff := centerY(projVoice) - centerY(hostGame); diff < -1.5 || diff > 1.5 {
+		t.Fatalf("project and host centers misaligned: proj=%+v host=%+v diff=%.2f", projVoice, hostGame, diff)
+	}
+	if !(hostGame.X < projVoice.X && projVoice.X < branchDev.X) {
+		t.Fatalf("expected row 2 order device -> project -> branch, got host=%+v proj=%+v branch=%+v", hostGame, projVoice, branchDev)
+	}
+}
