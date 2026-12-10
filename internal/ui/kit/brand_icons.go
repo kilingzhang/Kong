@@ -73,6 +73,21 @@ func EngineBrandIcon(engine string) IconRef {
 	}
 }
 
+// EngineBrandOpticalSize scales a target visual icon height so marks with wide
+// internal viewBox padding (such as Claude's) match full-bleed marks optically.
+func EngineBrandOpticalSize(engine string, targetSize float32) float32 {
+	switch normalizeEngineBrandKey(engine) {
+	case "claudecode", "claude":
+		return targetSize * 1.24
+	case "kimi":
+		return targetSize * 1.12
+	case "opencode":
+		return targetSize * 1.05
+	default:
+		return targetSize
+	}
+}
+
 // EngineBrandColor returns the semantic brand tint for an AI engine icon so
 // Sessions, Pulse, and Usage render matching provider colors.
 func EngineBrandColor(engine string, dark bool, fallback ui.Color, emphasized, compactRest bool) ui.Color {

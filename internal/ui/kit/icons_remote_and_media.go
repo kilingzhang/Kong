@@ -739,4 +739,6 @@ var (
 			`<path d="m3 13 3.4-.8L13 5.6a1.4 1.4 0 0 0 0-2l-.6-.6a1.4 1.4 0 0 0-2 0L3.8 9.6 3 13zm6.2-8.8 2.6 2.6"/>` +
 			`</svg>`,
 	))
+	// CitationCommentIcon marks a user note attached to a file or media chip.
+	CitationCommentIcon = ImgEditCalloutIcon
 )
