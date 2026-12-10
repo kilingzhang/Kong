@@ -10,7 +10,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	sidebarui "kong/internal/ui/chat/sidebar"
-	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	"kong/locales"
@@ -114,11 +113,14 @@ func (h *sidebarHost) PinnedSessionMoveBounds(id string) (bool, bool) {
 func (h *sidebarHost) CachedGitBranchForProject(p agentproto.Project) (string, bool) {
 	return h.a.chatCtrl().AgentCachedGitBranchForProject(p)
 }
+func (h *sidebarHost) ActiveGitBranchForProject(p agentproto.Project) (string, bool) {
+	return h.a.chatCtrl().AgentGitBranchForProject(p)
+}
+func (h *sidebarHost) GitBranchCacheRev() uint64 {
+	return h.a.chatCtrl().GitBranchCacheRev()
+}
 func (h *sidebarHost) SyncPending(c *ui.Context, projectID string) bool {
 	return h.a.chatCtrl().AgentPendingOpActive(c, chat.AgentPendingOpKey(chat.AgentPendingSync, projectID))
-}
-func (h *sidebarHost) WorktreeSidebarLabel(sess agentproto.Session) string {
-	return worktreeui.SidebarSessionLabel(sess)
 }
 func (h *sidebarHost) EngineDisplayLabel(tx locales.Messages, engine string) string {
 	return h.a.settingsCtrl().EngineDisplayLabel(tx, engine)

@@ -65,6 +65,7 @@ func (a *Controller) InvalidateGitStateForRepo(serverID, rootPath string) {
 	clean := strings.TrimSpace(rootPath)
 	if clean != "" && a.State.StatCaches.GitBranchCache != nil {
 		delete(a.State.StatCaches.GitBranchCache, kit.QualifyServerEntityID(sid, filepath.Clean(clean)))
+		a.State.StatCaches.GitBranchCacheRev++
 	}
 	a.invalidateGitSummaryCache(sid, clean)
 	a.Host.GitPanel().InvalidateRepo(sid, clean)
@@ -90,6 +91,7 @@ func (a *Controller) refreshGitStateAfterTurn(sessionID string) {
 	a.invalidateGitSummaryCache(sid, cleanRoot)
 	if a.State.StatCaches.GitBranchCache != nil {
 		delete(a.State.StatCaches.GitBranchCache, kit.QualifyServerEntityID(sid, cleanRoot))
+		a.State.StatCaches.GitBranchCacheRev++
 	}
 
 	// Only trigger network/subprocess refreshes when an open Changes panel or open Workspace popover watches this repo.
@@ -232,6 +234,7 @@ func (a *Controller) AgentGitSummaryForServer(serverID, rootPath, baseRef string
 						CheckedAt:   doneAt,
 						NextCheckAt: doneAt.Add(branchTTL),
 					}
+					a.State.StatCaches.GitBranchCacheRev++
 				}
 				a.Host.InvalidateAllWindows()
 			}

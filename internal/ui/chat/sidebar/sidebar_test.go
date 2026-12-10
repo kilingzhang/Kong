@@ -174,8 +174,9 @@ func (h *testHost) IsSessionInScope(sess agentproto.Session) bool {
 }
 func (h *testHost) SingleMachineFilterID() string                  { return "" }
 func (h *testHost) CachedGitBranchForProject(agentproto.Project) (string, bool) { return "", false }
+func (h *testHost) ActiveGitBranchForProject(agentproto.Project) (string, bool) { return "", false }
+func (h *testHost) GitBranchCacheRev() uint64                                 { return 0 }
 func (h *testHost) SyncPending(*ui.Context, string) bool           { return false }
-func (h *testHost) WorktreeSidebarLabel(sess agentproto.Session) string { return sess.Branch }
 func (h *testHost) EngineDisplayLabel(_ locales.Messages, e string) string {
 	if e == "" {
 		return "Codex"

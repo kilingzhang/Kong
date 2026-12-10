@@ -63,6 +63,38 @@ type NewMobileTaskDraft struct {
 	UseWorktree bool
 }
 
+// NewMobileTaskBranchState holds transient branch metadata and picker state for the New Cross-Device Task sheet.
+type NewMobileTaskBranchState struct {
+	ProjectID       string
+	Branches        []kongrpc.FSGitBranchItem
+	Current         string
+	IsRepo          bool
+	Loading         bool
+	Err             string
+	Loaded          bool
+	Expanded        bool
+	FilterActive    bool
+	LastPicked      string
+	InputWasFocused bool
+	ReqGen          uint64
+}
+
+// ResetForProject clears cached branch list and picker state when switching target projects.
+func (s *NewMobileTaskBranchState) ResetForProject(projectID string) {
+	s.ReqGen++
+	s.ProjectID = projectID
+	s.Branches = nil
+	s.Current = ""
+	s.IsRepo = false
+	s.Loading = false
+	s.Err = ""
+	s.Loaded = false
+	s.Expanded = false
+	s.FilterActive = false
+	s.LastPicked = ""
+	s.InputWasFocused = false
+}
+
 // PhoneShellState holds the phone root tab, modal sheet, and scroll states.
 type PhoneShellState struct {
 	Tab                    kit.PhoneRootTab
@@ -70,6 +102,7 @@ type PhoneShellState struct {
 	PulseScroll            ui.ScrollState
 	NodesScroll            ui.ScrollState
 	NewTask                NewMobileTaskDraft
+	NewTaskBranches        NewMobileTaskBranchState
 	TabAutoSeeded          bool
 	EnteredFromPulse       bool
 	NavAnimating           bool
@@ -472,6 +505,8 @@ type Host interface {
 	MobileServerLabel(serverID string) string
 	MobileEngineDisplayLabel(tx locales.Messages, engine string) string
 	MobileEnsureEnginesForProject(projectID string)
+	MobileProjectBranch(proj agentproto.Project) (string, bool)
+	MobileFetchProjectBranches(proj agentproto.Project, onDone func(kongrpc.FSGitBranchesOutput, error))
 	MobileOpenSessionInThread(sessionID string)
 	MobileCreateCrossDeviceSession(projectID, branch string, useWorktree bool) string
 	MobileSideChatsFor(parentSessionID string) []agentproto.Session

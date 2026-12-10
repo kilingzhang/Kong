@@ -15,6 +15,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	usageui "kong/internal/ui/usage"
@@ -1035,6 +1036,82 @@ func TestMobileHomeTabsNewTaskSheetOpensNewSession(t *testing.T) {
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-new-session-page", tt)
 }
 
+func TestMobileNewTaskSheetRemoteGitBranchesAndCurrentBranch(t *testing.T) {
+	a, gw, tt, tx := newMobileHomeTestApp(t)
+	gw.Handle("fs.git_info", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return kongrpc.FSGitInfoOutput{
+			IsRepo: true,
+			Root:   "/Users/dev/studio",
+			Branch: "main",
+		}, nil
+	})
+	gw.Handle("fs.git_branches", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return kongrpc.FSGitBranchesOutput{
+			IsRepo:  true,
+			Root:    "/Users/dev/studio",
+			Current: "main",
+			Branches: []kongrpc.FSGitBranchItem{
+				{Name: "main", Current: true},
+				{Name: "release/0.3"},
+				{Name: "origin/main", Remote: true},
+			},
+		}, nil
+	})
+	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
+		Hosts: []kongproto.HostRecord{
+			{
+				ID:        "mac-studio",
+				HostID:    "host:mac-studio",
+				Label:     "Mac Studio",
+				Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("5a", 32))},
+			},
+		},
+	})
+	a.gw.Mu.Lock()
+	if st := a.gw.Nodes["mac-studio"]; st != nil {
+		st.Connected = true
+	}
+	a.gw.Mu.Unlock()
+	a.gwMgr().RecordServerAgentIndex("mac-studio", agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{{ID: "proj-remote", Name: "Kong Studio", RootPath: "/Users/dev/studio"}},
+	})
+
+	tt.Frame()
+	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNewTaskOrb())
+	tt.Frame()
+
+	// Current branch is shown when Worktree is OFF.
+	if !tt.HasText(tx.MobileNewTaskCurrentBranch()) || !tt.HasText("main") {
+		t.Fatalf("expected current branch main shown when worktree is off; texts=%v", tt.Texts())
+	}
+
+	// Enable Worktree, open dropdown, select release/0.3, and start session.
+	clickAccessCenter(t, tt, ui.RoleSwitch, tx.MobileNewTaskWorktree())
+	tt.Frame()
+	if !tt.HasText(tx.MobileNewTaskBaseBranchCurrentFmt("main")) {
+		t.Fatalf("expected base branch placeholder to show current branch main; texts=%v", tt.Texts())
+	}
+	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNewTaskBranchPicker())
+	tt.Frame()
+	clickAccessCenter(t, tt, ui.RoleButton, "release/0.3")
+	tt.Frame()
+	if got := a.wsCtrl().PhoneShell.NewTask.Branch; got != "release/0.3" {
+		t.Fatalf("expected picked branch release/0.3, got %q", got)
+	}
+	clickAccessCenter(t, tt, ui.RoleButton, tx.AgentNewSession())
+
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
+	blk := a.chatCtrl().PrimaryChatBlockInWindow(win)
+	if blk == nil {
+		t.Fatal("expected active chat block")
+	}
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	if pv.WtPicker.Mode != agentproto.WorkspaceStrategyWorktree || pv.WtPicker.BaseBranch != "release/0.3" {
+		t.Fatalf("expected worktree base branch release/0.3, got mode=%q base=%q", pv.WtPicker.Mode, pv.WtPicker.BaseBranch)
+	}
+}
+
 func TestMobileOpenSessionInThreadHydratesSession(t *testing.T) {
 	a, gw, tt, tx := newMobileHomeTestApp(t)
 	nowMs := time.Now().UnixMilli()
@@ -1680,4 +1757,122 @@ func TestMobileHomeTabsGlobalUsageFeedbackPaletteAndScroll(t *testing.T) {
 	a.shell().Feedback.Open = false
 	a.settings.Window.InWindowOpen = false
 	tt.Frame()
+}
+
+func TestMobileHomePulseShowsBranchAndWorktree(t *testing.T) {
+	a, gw, tt, tx := newMobileHomeTestApp(t)
+	nowMs := time.Now().UnixMilli()
+
+	gitInfoCalls := 0
+	gw.Handle("fs.git_info", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in kongrpc.FSGitInfoInput
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, err
+		}
+		if !in.BranchOnly {
+			t.Fatalf("expected BranchOnly=true for Pulse branch fetch, got %+v", in)
+		}
+		gitInfoCalls++
+		return kongrpc.FSGitInfoOutput{
+			IsRepo: true,
+			Root:   in.Path,
+			Branch: "release/2.0",
+		}, nil
+	})
+
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabPulse
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{
+			{ID: "proj-kong", Name: "Kong", RootPath: "/srv/kong"},
+			{ID: "@peer-game/proj-vote", Name: "web-portal", RootPath: "/srv/web-portal"},
+		},
+		Sessions: []agentproto.Session{
+			{
+				ID:            "sess-wt-pend",
+				ProjectID:     "proj-kong",
+				Title:         "Approve worktree migration",
+				Status:        "idle",
+				WorktreePath:  "/tmp/wt/kong/feat-migrate-a1b2c3d4",
+				Branch:        "feat/migrate",
+				PendingCount:  1,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineClaude},
+				UpdatedAt:     nowMs,
+			},
+			{
+				ID:            "sess-proj-branch",
+				ProjectID:     "proj-kong",
+				Title:         "Publish New Version",
+				Status:        "running",
+				TurnStartedAt: &nowMs,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineClaude},
+				UpdatedAt:     nowMs - 1000,
+			},
+			{
+				ID:            "sess-wt-branch",
+				ProjectID:     "proj-kong",
+				Title:         "Check Session Status And Output",
+				Status:        "running",
+				WorktreePath:  "/tmp/wt/kong/feat-status-99887766",
+				Branch:        "feat/session-status",
+				TurnStartedAt: &nowMs,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineAntigravity},
+				UpdatedAt:     nowMs - 2000,
+			},
+			{
+				ID:            "@peer-game/sess-wt-detached",
+				ProjectID:     "@peer-game/proj-vote",
+				Title:         "重写示例网站的订单接口",
+				Status:        "running",
+				WorktreePath:  `D:\worktrees\web-portal\wt-vote-service`,
+				TurnStartedAt: &nowMs,
+				UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineClaude},
+				UpdatedAt:     nowMs - 3000,
+			},
+		},
+	})
+	seedPendingCommandRequest(a, "sess-wt-pend", "req-wt-1", "git status", "Check worktree status")
+	tt.Frame()
+
+	for _, want := range []string{
+		"release/2.0",
+		"feat/session-status",
+		"wt-vote-service",
+		"feat/migrate",
+		"wt",
+	} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("expected %q in Pulse branch/worktree meta; texts=%v", want, tt.Texts())
+		}
+	}
+	// Ensure hashed worktree dir is NOT shown when sess.Branch is available.
+	if _, ok := tt.Find("feat-status-99887766"); ok {
+		t.Fatalf("did not expect raw hashed worktree dirname when branch is set; texts=%v", tt.Texts())
+	}
+	// Agent must render as brand logo only (no visible "Claude Code" text label).
+	if _, ok := tt.AccessByRole(ui.RoleText, "Claude Code"); ok {
+		t.Fatalf("expected agent to render logo only without visible text label; texts=%v", tt.Texts())
+	}
+	if gitInfoCalls != 1 {
+		t.Fatalf("expected exactly 1 cached fs.git_info call for proj-kong, got %d", gitInfoCalls)
+	}
+
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pulse-branch-wt-light", tt)
+	prevScheme := a.prefs.Interface.Scheme
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pulse-branch-wt-dark", tt)
+	a.prefs.Interface.Scheme = prevScheme
+	tt.Frame()
+
+	// Verify Sessions tab also renders checkout metadata consistently.
+	clickAccessCenter(t, tt, ui.RoleTab, tx.MobileTabSessions())
+	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
+	for _, want := range []string{"release/2.0", "feat/session-status", "wt-vote-service", "wt"} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("expected %q in Sessions list; texts=%v", want, tt.Texts())
+		}
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "sessions-branch-wt-light", tt)
 }

@@ -16,10 +16,12 @@ type phoneThreadNavMeta struct {
 	menuLayer  *kit.WindowLayer
 	chatBlk    *kit.UIBlock
 	menuBlk    *kit.UIBlock
-	tiledIDs   []string
-	sessTitle  string
-	subtitle   string
-	wsCount    int
+	tiledIDs    []string
+	sessTitle   string
+	subtitle    string
+	engine      string
+	engineLabel string
+	wsCount     int
 	// rowW is the nav row's inner width, which decides whether the
 	// workspace pill keeps its label or folds to an icon.
 	rowW float32
@@ -183,25 +185,38 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 		}
 	}
 	branch := ""
-	if hasSess {
-		branch = strings.TrimSpace(sess.Branch)
-	}
-	if branch == "" && gitErr == "" {
+	if gitErr == "" {
 		branch = strings.TrimSpace(gitSum.Branch)
 	}
+	if hasSess {
+		checkout := kit.ResolveSessionCheckoutDisplay(sess, branch)
+		if checkout.IsWorktree {
+			if checkout.Label != "" {
+				branch = "wt · " + checkout.Label
+			} else {
+				branch = "wt"
+			}
+		} else {
+			branch = checkout.Label
+		}
+	}
+	effEngine := ""
 	engineLbl := ""
 	if hasSess {
 		if eng := strings.TrimSpace(sess.EffectiveEngine()); eng != "" {
+			effEngine = eng
 			engineLbl = strings.TrimSpace(w.host.MobileEngineDisplayLabel(tx, eng))
 		}
 	}
 
-	parts := make([]string, 0, 3)
-	for _, part := range []string{hostLbl, branch, engineLbl} {
+	parts := make([]string, 0, 2)
+	for _, part := range []string{hostLbl, branch} {
 		if part != "" {
 			parts = append(parts, part)
 		}
 	}
+	meta.engine = effEngine
+	meta.engineLabel = engineLbl
 	meta.subtitle = strings.Join(parts, " · ")
 	meta.wsCount = w.countPhoneWorkspaceOpenTabs(win, meta.chatBlk)
 	return meta
@@ -328,7 +343,7 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 	} else if kit.TouchHover(c, titleBtn) {
 		titleBtn.Background(p.Hover)
 	}
-	canOpenDetails := w.phoneThreadDetailsBlock(meta.menuBlk) && (meta.menuBlk.SessionID != "" || meta.subtitle != "")
+	canOpenDetails := w.phoneThreadDetailsBlock(meta.menuBlk) && (meta.menuBlk.SessionID != "" || meta.subtitle != "" || meta.engine != "")
 	titleBtn.Children(func() {
 		vis := ui.Column(c).FillWidth().MinWidth(0).Gap(1).AlignItems(ui.Start).Clip()
 		kit.ApplyTouchPressScaleTarget(c, titleBtn, vis, 0.96, disableMotion)
@@ -340,9 +355,25 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 					kit.WSChevronDownIcon.DrawView(c, 10, p.Muted, 0, true).Shrink(0)
 				}
 			})
-			if meta.subtitle != "" {
-				ui.Text(c, meta.subtitle).FontSize(11).TextColor(p.Muted).
-					SingleLine().Ellipsis("…").MaxWidthPercent(100)
+			if meta.engine != "" || meta.subtitle != "" {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+					if meta.engine != "" {
+						icon := kit.EngineBrandIcon(meta.engine).DrawView(
+							c,
+							11.5,
+							kit.EngineBrandColor(meta.engine, c.Theme().Dark, p.Muted, false, false),
+							0,
+							false,
+						).Shrink(0)
+						if meta.engineLabel != "" {
+							icon.Label(meta.engineLabel)
+						}
+					}
+					if meta.subtitle != "" {
+						ui.Text(c, meta.subtitle).FontSize(11).TextColor(p.Muted).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					}
+				})
 			}
 		})
 	})

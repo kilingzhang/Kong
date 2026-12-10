@@ -141,7 +141,7 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 	cardMaxWidth := max(HoverCardMinWidth, min(HoverCardMaxWidth, max(rightRoom, leftRoom)))
 
 	meta := s.hoverCardSessionMeta(tx, sess)
-	title, proj, hasProj, branch, effEngine, engineLabel, modelLabel, hostLabel := meta.title, meta.proj, meta.hasProj, meta.branch, meta.effEngine, meta.engineLabel, meta.modelLabel, meta.hostLabel
+	title, proj, hasProj, checkout, effEngine, engineLabel, modelLabel, hostLabel := meta.title, meta.proj, meta.hasProj, meta.checkout, meta.effEngine, meta.engineLabel, meta.modelLabel, meta.hostLabel
 	projectName := tx.AgentProjectFolder()
 	projectBadge := ""
 	if hasProj {
@@ -195,19 +195,26 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(sideTones.TitleActive).
 				MaxLines(2).Ellipsis("…").MinWidth(0)
 			ui.Column(c).Gap(4).MinWidth(0).Children(func() {
-				if hasProj || branch != "" {
+				if hasProj || checkout.Label != "" || checkout.IsWorktree {
 					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 						if hasProj {
 							kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: projectBadge, Size: 13, Radius: 3.5, FontSize: 7})
 							ui.Text(c, projectName).FontSize(11.5).TextColor(sideTones.TitleRecede).
 								SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 						}
-						if branch != "" {
-							if hasProj {
-								ui.Text(c, "·").FontSize(11.5).TextColor(sideTones.Meta).SingleLine().Shrink(0)
-							}
-							ui.Text(c, branch).FontSize(11.5).TextColor(sideTones.Meta).
-								SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
+						if checkout.Label != "" || checkout.IsWorktree {
+							kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
+								Dark:          t.Dark,
+								Palette:       p,
+								Display:       checkout,
+								FontSize:      11.5,
+								IconSize:      10.5,
+								BadgeFontSize: 9.5,
+								PillHeight:    15,
+								LabelColor:    sideTones.Meta,
+								Shrink:        2,
+								Tooltip:       kit.SessionCheckoutTooltip(tx, checkout),
+							})
 						}
 					})
 				}
@@ -265,7 +272,7 @@ type hoverCardMeta struct {
 	title        string
 	proj         agentproto.Project
 	hasProj      bool
-	branch       string
+	checkout     kit.SessionCheckoutDisplay
 	effEngine    string
 	engineLabel  string
 	modelLabel   string
@@ -296,10 +303,11 @@ func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.S
 			hostLabel = tx.HostLocalLabel()
 		}
 	}
-	branch := strings.TrimSpace(sess.Branch)
-	if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
-		branch, _ = s.h.CachedGitBranchForProject(proj)
+	projBranch := ""
+	if strings.TrimSpace(sess.WorktreePath) == "" && strings.TrimSpace(sess.Branch) == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
+		projBranch, _ = s.h.CachedGitBranchForProject(proj)
 	}
+	checkout := kit.ResolveSessionCheckoutDisplay(sess, projBranch)
 	sel := s.h.SessionSelectionDisplay(tx, sess)
 	effEngine := strings.TrimSpace(sel.Engine)
 	if effEngine == "" {
@@ -324,7 +332,7 @@ func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.S
 		title:        title,
 		proj:         proj,
 		hasProj:      hasProj,
-		branch:       branch,
+		checkout:     checkout,
 		effEngine:    effEngine,
 		engineLabel:  engineLabel,
 		modelLabel:   modelLabel,

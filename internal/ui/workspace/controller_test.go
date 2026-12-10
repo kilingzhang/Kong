@@ -29,6 +29,8 @@ type fakeWorkspaceHost struct {
 	terminalInited     []string
 	terminalFocused    []string
 	ensuredEngineProj  []string
+	projectBranches    map[string]kongrpc.FSGitBranchesOutput
+	branchFetchCalls   []string
 	threadDetailsCalls []string
 	refreshControl     ui.RefreshState
 	refreshTriggered   int
@@ -114,6 +116,18 @@ func (h *fakeWorkspaceHost) MobileEngineDisplayLabel(_ locales.Messages, engine 
 }
 func (h *fakeWorkspaceHost) MobileEnsureEnginesForProject(projectID string) {
 	h.ensuredEngineProj = append(h.ensuredEngineProj, projectID)
+}
+func (h *fakeWorkspaceHost) MobileProjectBranch(proj agentproto.Project) (string, bool) {
+	if out, ok := h.projectBranches[proj.ID]; ok {
+		return out.Current, out.IsRepo
+	}
+	return "", false
+}
+func (h *fakeWorkspaceHost) MobileFetchProjectBranches(proj agentproto.Project, onDone func(kongrpc.FSGitBranchesOutput, error)) {
+	h.branchFetchCalls = append(h.branchFetchCalls, proj.ID)
+	if onDone != nil {
+		onDone(h.projectBranches[proj.ID], nil)
+	}
 }
 func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string) {}
 func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, bool) string {
@@ -370,22 +384,39 @@ func TestPhoneNewTaskSheetCollapsibleProjectPicker(t *testing.T) {
 
 func TestPhoneThreadNavTitleOpensThreadDetails(t *testing.T) {
 	host := newFakeWorkspaceHost()
+	host.sessions["sess-bound-1"] = agentproto.Session{
+		ID:            "sess-bound-1",
+		ProjectID:     "@mac-studio/proj-1",
+		Title:         "Optimize 120Hz",
+		Branch:        "wt",
+		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineAntigravity},
+	}
 	ctrl := New(host)
 	wl := ctrl.EnsureLayout()
 	win := wl.ActiveWindow()
 	chatBlk := host.PrimaryChatBlockInWindow(win)
 	chatBlk.SessionID = "sess-bound-1"
+	chatBlk.ProjectID = "@mac-studio/proj-1"
 
+	var renderedMeta phoneThreadNavMeta
 	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Row(c).Fill().Center().Children(func() {
-			ctrl.renderPhoneThreadNavTitleButton(c, kit.Colors(false), locales.In("en"), wl, win, phoneThreadNavMeta{
-				menuBlk:   chatBlk,
-				sessTitle: "Optimize 120Hz",
-				subtitle:  "Mac Studio · main · Codex",
-			}, true)
+		renderedMeta = ctrl.resolvePhoneThreadNavMeta(c, locales.In("en"), wl, win)
+		ui.Row(c).Fill().Center().Padding(0, 12).Children(func() {
+			ctrl.renderPhoneThreadNavTitleButton(c, kit.Colors(false), locales.In("en"), wl, win, renderedMeta, true)
 		})
 	}, 402, 64, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}})
 	tt.Frame()
+
+	if renderedMeta.engine != agentproto.EngineAntigravity {
+		t.Fatalf("expected meta.engine=%q, got %q", agentproto.EngineAntigravity, renderedMeta.engine)
+	}
+	if renderedMeta.subtitle != "mac-studio · wt" {
+		t.Fatalf("expected subtitle 'mac-studio · wt' without engine name text, got %q", renderedMeta.subtitle)
+	}
+	if !tt.HasText("mac-studio · wt") || tt.HasText("Antigravity ·") {
+		t.Fatalf("expected compact subtitle with engine logo instead of engine name; texts=%v", tt.Texts())
+	}
+	saveWorkspaceTestSnapshot(t, tt, "phone-thread-nav-title-402")
 
 	titleBtn, ok := tt.AccessByRole(ui.RoleButton, "Optimize 120Hz")
 	if !ok {
@@ -497,5 +528,162 @@ func TestWorkspaceAdaptiveSheetGesturePhoneDefaults(t *testing.T) {
 		hdrBtn.Bounds.X+hdrBtn.Bounds.W/2, hdrBtn.Bounds.Y+hdrBtn.Bounds.H/2+220)
 	if open {
 		t.Fatal("expected dragging inside workspace sheet header strip to dismiss sheet")
+	}
+}
+
+func TestPhoneNewTaskSheetBranchPickerAndCurrentBranch(t *testing.T) {
+	host := newFakeWorkspaceHost()
+	host.viewport.PhoneLayout = true
+	host.projectsList = []agentproto.Project{
+		{ID: "@mac-studio/proj-1", Name: "Kong", RootPath: "/Users/dev/Kong"},
+		{ID: "@mac-studio/proj-2", Name: "SecondRepo", RootPath: "/Users/dev/SecondRepo"},
+	}
+	host.projectBranches = map[string]kongrpc.FSGitBranchesOutput{
+		"@mac-studio/proj-1": {
+			IsRepo:  true,
+			Current: "wt",
+			Branches: []kongrpc.FSGitBranchItem{
+				{Name: "wt", Current: true},
+				{Name: "main"},
+				{Name: "feat/mobile-branch-picker"},
+				{Name: "origin/main", Remote: true},
+			},
+		},
+		"@mac-studio/proj-2": {
+			IsRepo:  true,
+			Current: "develop",
+			Branches: []kongrpc.FSGitBranchItem{
+				{Name: "develop", Current: true},
+				{Name: "main"},
+			},
+		},
+	}
+
+	ctrl := New(host)
+	nonDesktop := false
+	ctrl.NavB.PlatformDesktopOverride = &nonDesktop
+	ctrl.PhoneShell.ActiveModal = kit.PhoneModalNewTask
+
+	tx := locales.In("en")
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		ctrl.RenderPhoneNewTaskSheet(c, c.Theme(), kit.Colors(false), kit.Metrics(true))
+	}, 402, 874, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+
+	// When Worktree is OFF, current branch is shown and base-branch text field is hidden.
+	if !tt.HasText(tx.MobileNewTaskCurrentBranch()) || !tt.HasText("wt") {
+		t.Fatalf("expected current branch row showing wt when worktree is off; texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTextField, tx.WtReposBaseInputPlaceholder()); ok {
+		t.Fatal("did not expect base branch input when worktree switch is off")
+	}
+	saveWorkspaceTestSnapshot(t, tt, "new-task-branch-off-402")
+
+	// Toggle Worktree ON -> base branch combobox appears with current branch in placeholder.
+	swEl, ok := tt.AccessByRole(ui.RoleSwitch, tx.MobileNewTaskWorktree())
+	if !ok {
+		t.Fatalf("missing worktree switch; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(swEl.Bounds.X+swEl.Bounds.W/2, swEl.Bounds.Y+swEl.Bounds.H/2)
+	tt.Frame()
+
+	if !ctrl.PhoneShell.NewTask.UseWorktree {
+		t.Fatal("expected UseWorktree=true after clicking switch")
+	}
+	if !tt.HasText(tx.MobileNewTaskBaseBranchCurrentFmt("wt")) {
+		t.Fatalf("expected placeholder showing current branch wt; texts=%v", tt.Texts())
+	}
+
+	// Open branch dropdown via chevron button -> shows current, local, and remote branches.
+	dropBtn, ok := tt.AccessByRole(ui.RoleButton, tx.MobileNewTaskBranchPicker())
+	if !ok {
+		t.Fatalf("missing branch dropdown button; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(dropBtn.Bounds.X+dropBtn.Bounds.W/2, dropBtn.Bounds.Y+dropBtn.Bounds.H/2)
+	tt.Frame()
+
+	for _, want := range []string{"wt", "main", "feat/mobile-branch-picker", "origin/main", tx.FilePreviewAgentContextCurrent(), tx.MobileNewTaskBranchRemoteTag()} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q in expanded branch dropdown; texts=%v", want, tt.Texts())
+		}
+	}
+	saveWorkspaceTestSnapshot(t, tt, "new-task-branch-dropdown-402")
+
+	// Pick a branch from the dropdown -> fills draft.Branch and collapses dropdown.
+	pickEl, ok := tt.AccessByRole(ui.RoleButton, "feat/mobile-branch-picker")
+	if !ok {
+		t.Fatalf("missing feat/mobile-branch-picker option; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(pickEl.Bounds.X+pickEl.Bounds.W/2, pickEl.Bounds.Y+pickEl.Bounds.H/2)
+	tt.Frame()
+
+	if ctrl.PhoneShell.NewTask.Branch != "feat/mobile-branch-picker" {
+		t.Fatalf("expected Branch=feat/mobile-branch-picker, got %q", ctrl.PhoneShell.NewTask.Branch)
+	}
+	if ctrl.PhoneShell.NewTaskBranches.Expanded {
+		t.Fatal("expected branch dropdown to collapse after picking an option")
+	}
+
+	// Reopen dropdown via chevron -> all branches are still shown (not filtered down to LastPicked).
+	dropBtn, ok = tt.AccessByRole(ui.RoleButton, tx.MobileNewTaskBranchPicker())
+	if !ok {
+		t.Fatalf("missing branch dropdown button on reopen; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(dropBtn.Bounds.X+dropBtn.Bounds.W/2, dropBtn.Bounds.Y+dropBtn.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText("origin/main") {
+		t.Fatalf("expected full branch list when reopening dropdown via chevron; texts=%v", tt.Texts())
+	}
+
+	// Clear branch via clear button, then focus input and type to filter branches.
+	clearBtn, ok := tt.AccessByRole(ui.RoleButton, tx.MobileNewTaskBranchClear())
+	if !ok {
+		t.Fatalf("missing clear branch button; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(clearBtn.Bounds.X+clearBtn.Bounds.W/2, clearBtn.Bounds.Y+clearBtn.Bounds.H/2)
+	tt.Frame()
+	if ctrl.PhoneShell.NewTask.Branch != "" {
+		t.Fatalf("expected cleared Branch, got %q", ctrl.PhoneShell.NewTask.Branch)
+	}
+
+	inEl, ok := tt.AccessByRole(ui.RoleTextField, tx.MobileNewTaskBaseBranchCurrentFmt("wt"))
+	if !ok {
+		t.Fatalf("missing base branch text input; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(inEl.Bounds.X+inEl.Bounds.W/2, inEl.Bounds.Y+inEl.Bounds.H/2)
+	tt.Type("main")
+	tt.Frame()
+
+	if !ctrl.PhoneShell.NewTaskBranches.Expanded {
+		t.Fatal("expected typing in branch input to keep dropdown expanded")
+	}
+	if !tt.HasText("origin/main") || tt.HasText("feat/mobile-branch-picker") {
+		t.Fatalf("expected typed query 'main' to filter branch dropdown; texts=%v", tt.Texts())
+	}
+
+	// Switching project resets Branch and refreshes current branch to the new project's branch.
+	sumBtn, ok := tt.AccessByRole(ui.RoleButton, "Kong")
+	if !ok {
+		t.Fatalf("missing project summary button; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(sumBtn.Bounds.X+sumBtn.Bounds.W/2, sumBtn.Bounds.Y+sumBtn.Bounds.H/2)
+	tt.Frame()
+	secProj, ok := tt.AccessByRole(ui.RoleButton, "SecondRepo")
+	if !ok {
+		t.Fatalf("missing SecondRepo option; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(secProj.Bounds.X+secProj.Bounds.W/2, secProj.Bounds.Y+secProj.Bounds.H/2)
+	tt.Frame()
+
+	if ctrl.PhoneShell.NewTask.ProjectID != "@mac-studio/proj-2" {
+		t.Fatalf("expected switched ProjectID=@mac-studio/proj-2, got %q", ctrl.PhoneShell.NewTask.ProjectID)
+	}
+	if ctrl.PhoneShell.NewTask.Branch != "" {
+		t.Fatalf("expected Branch cleared after switching project, got %q", ctrl.PhoneShell.NewTask.Branch)
+	}
+	if !tt.HasText(tx.MobileNewTaskBaseBranchCurrentFmt("develop")) {
+		t.Fatalf("expected new project current branch 'develop' in placeholder; texts=%v", tt.Texts())
 	}
 }

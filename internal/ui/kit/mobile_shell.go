@@ -43,6 +43,7 @@ type MobileApprovalCardItem struct {
 	SessionTitle   string
 	HostLabel      string
 	Branch         string
+	IsWorktree     bool
 	Engine         string
 	RequestID      string
 	Kind           string

@@ -164,6 +164,13 @@ func (a *Controller) AgentSelectProjectForPane(blockID, projectID string) {
 	a.RecordWorkspaceNav()
 }
 
+func (a *Controller) GitBranchCacheRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return a.State.StatCaches.GitBranchCacheRev
+}
+
 func (a *Controller) AgentGitBranchForProject(proj agentproto.Project) (string, bool) {
 	sid, _ := kit.SplitServerEntityID(proj.ID)
 	return a.agentGitBranchForServer(sid, proj.RootPath)
@@ -315,6 +322,7 @@ func (a *Controller) agentGitBranchForServer(serverID, rootPath string) (string,
 					loading:     false,
 				}
 				if changed {
+					a.State.StatCaches.GitBranchCacheRev++
 					a.Host.InvalidateAllWindows()
 				}
 			}

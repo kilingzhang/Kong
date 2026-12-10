@@ -260,13 +260,17 @@ func (s *Controller) buildSidebarSessionRowElement(
 		case rowDensityCompact:
 			press = s.renderCompactActiveSidebarSessionRow(c, row, rc, openSession)
 		default:
-			branch := strings.TrimSpace(sess.Branch)
-			if wtLbl := s.h.WorktreeSidebarLabel(sess); wtLbl != "" {
-				branch = wtLbl
-			} else if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
-				branch, _ = s.h.CachedGitBranchForProject(proj)
+			projBranch := ""
+			if strings.TrimSpace(sess.WorktreePath) == "" && strings.TrimSpace(sess.Branch) == "" &&
+				hasProj && strings.TrimSpace(proj.RootPath) != "" {
+				if sess.SettledAt == nil && (phoneRoot || rc.work.activelyRunning || rc.work.waitingBackground || sess.HasUnread || rc.pendingCount > 0) {
+					projBranch, _ = s.h.ActiveGitBranchForProject(proj)
+				} else {
+					projBranch, _ = s.h.CachedGitBranchForProject(proj)
+				}
 			}
-			press = s.renderFullSidebarSessionRow(c, row, rc, branch, openSession)
+			checkout := kit.ResolveSessionCheckoutDisplay(sess, projBranch)
+			press = s.renderFullSidebarSessionRow(c, row, rc, checkout, openSession)
 		}
 		if dropHover {
 			s.renderSidebarStandaloneDropBadge(c, rc.t, p, rc.m, rc.tx, rc.sessRowH)
@@ -592,7 +596,7 @@ func (s *Controller) paintDesktopActiveRowSurface(rc *sidebarRowRenderCtx, el ui
 	el.Background(cardBg).Border(1, cardBorder)
 }
 
-func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, branch string, openSession func()) ui.Element {
+func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, checkout kit.SessionCheckoutDisplay, openSession func()) ui.Element {
 	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
 	sess, proj := rc.sess, rc.proj
 	keyPrefix, title, projLabel := rc.keyPrefix, rc.title, rc.projLabel
@@ -699,7 +703,7 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 			})
 		})
 
-		s.renderFullSidebarSessionRowMeta(c, rc, branch, engineLabel, metaFontSize, monogram)
+		s.renderFullSidebarSessionRowMeta(c, rc, checkout, engineLabel, metaFontSize, monogram)
 	}
 	content.Children(func() {
 		if phoneRoot && rc.fgBacking.A == 0 {
@@ -721,11 +725,12 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 func (s *Controller) renderFullSidebarSessionRowMeta(
 	c *ui.Context,
 	rc *sidebarRowRenderCtx,
-	branch, engineLabel string,
+	checkout kit.SessionCheckoutDisplay,
+	engineLabel string,
 	metaFontSize float32,
 	monogram func(size, radius, fontSize float32),
 ) {
-	t, tx := rc.t, rc.tx
+	t, p, tx := rc.t, rc.p, rc.tx
 	sess := rc.sess
 	keyPrefix, projText, hostLabel := rc.keyPrefix, rc.projText, rc.hostLabel
 	metaLineH, pinW := rc.metaLineH, rc.pinW
@@ -736,20 +741,29 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 		metaLineH = max(18, metaLineH+2)
 	}
 	effEngine := s.effectiveSessionEngine(sess)
+	checkoutTag := func(shrink float32) {
+		kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
+			Dark:           t.Dark,
+			Palette:        p,
+			Display:        checkout,
+			FontSize:       metaFontSize,
+			IconSize:       max(10, metaFontSize-1),
+			BadgeFontSize:  max(9.5, metaFontSize-2),
+			PillHeight:     max(14, metaFontSize+3),
+			LabelColor:     sideTones.Meta,
+			Shrink:         shrink,
+			TextTranslateY: -0.75,
+			Tooltip:        kit.SessionCheckoutTooltip(tx, checkout),
+		})
+	}
 
 	meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(metaLineH).
 		Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
 	meta.Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
 			if rc.flags.hideProjectMeta {
-				if branch != "" {
-					ui.Text(c, branch).FontSize(metaFontSize).FontWeight(400).TextColor(sideTones.Meta).
-						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).
-						Translate(0, -0.75)
-				} else {
-					ui.Text(c, engineLabel).FontSize(metaFontSize).FontWeight(400).TextColor(sideTones.Meta).
-						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).
-						Translate(0, -0.75)
+				if checkout.Label != "" || checkout.IsWorktree {
+					checkoutTag(1)
 				}
 			} else {
 				monogram(rc.monogramSize, rc.monogramRadius, func() float32 {
@@ -758,16 +772,15 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 					}
 					return 7.5
 				}())
-				ui.Text(c, projText).FontSize(metaFontSize).FontWeight(400).
-					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).
+				hasCheckout := checkout.Label != "" || checkout.IsWorktree
+				projTxt := ui.Text(c, projText).FontSize(metaFontSize).FontWeight(400).
+					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
 					Translate(0, -0.75)
-				if branch != "" {
-					ui.Text(c, "·").FontSize(metaFontSize).FontWeight(400).
-						TextColor(sideTones.Meta.Alpha(0.7)).SingleLine().Shrink(0).
-						Translate(0, -0.75)
-					ui.Text(c, branch).FontSize(metaFontSize).FontWeight(400).TextColor(sideTones.Meta).
-						SingleLine().Ellipsis("…").Shrink(2).MinWidth(0).
-						Translate(0, -0.75)
+				if hasCheckout {
+					projTxt.MaxWidth(116).Shrink(0)
+					checkoutTag(1)
+				} else {
+					projTxt.Shrink(1)
 				}
 			}
 		})

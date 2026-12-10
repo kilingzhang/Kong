@@ -299,3 +299,159 @@ func SessionHasPlanReady(sess agentproto.Session) bool {
 	return !SessionHasActiveWork(sess) && sess.HasUnread && sess.Status != "error" &&
 		sess.Triage != nil && sess.Triage.PlanReady
 }
+
+// SessionCheckoutDisplay describes a session's active Git branch or isolated worktree label.
+type SessionCheckoutDisplay struct {
+	Label        string
+	IsWorktree   bool
+	WorktreePath string
+}
+
+// RemotePathBase returns the final path segment of raw, splitting on both '/' and '\\'
+// so remote Windows/Linux worktree paths format cleanly on Darwin/iOS clients.
+func RemotePathBase(raw string) string {
+	clean := strings.TrimSpace(raw)
+	clean = strings.TrimRight(clean, "/\\")
+	if clean == "" {
+		return ""
+	}
+	if idx := strings.LastIndexAny(clean, "/\\"); idx >= 0 {
+		clean = clean[idx+1:]
+	}
+	if clean == "" || clean == "." {
+		return ""
+	}
+	return clean
+}
+
+// ResolveSessionCheckoutDisplay resolves the concise branch or worktree label for sess.
+// Worktree sessions prefer sess.Branch (avoiding hash-suffixed directory noise) and fall
+// back to the worktree folder basename; direct sessions use sess.Branch or projectBranch.
+func ResolveSessionCheckoutDisplay(sess agentproto.Session, projectBranch string) SessionCheckoutDisplay {
+	wt := strings.TrimSpace(sess.WorktreePath)
+	br := strings.TrimSpace(sess.Branch)
+	if wt != "" {
+		lbl := br
+		if lbl == "" {
+			lbl = RemotePathBase(wt)
+		}
+		return SessionCheckoutDisplay{
+			Label:        lbl,
+			IsWorktree:   true,
+			WorktreePath: wt,
+		}
+	}
+	if br != "" {
+		return SessionCheckoutDisplay{Label: br}
+	}
+	return SessionCheckoutDisplay{Label: strings.TrimSpace(projectBranch)}
+}
+
+// SessionCheckoutTooltip returns a localized tooltip describing disp.
+func SessionCheckoutTooltip(tx locales.Messages, disp SessionCheckoutDisplay) string {
+	if disp.IsWorktree {
+		if disp.WorktreePath != "" {
+			return tx.WtModeLockedTooltipFmt(disp.WorktreePath)
+		}
+		if disp.Label != "" {
+			return tx.WtModeExistingFmt(disp.Label)
+		}
+		return tx.WtBadgeWorktree()
+	}
+	if disp.Label != "" {
+		return tx.AgentGitBranchTooltip(disp.Label)
+	}
+	return ""
+}
+
+// SessionCheckoutTagOpts configures rendering a session's Git branch or worktree tag.
+type SessionCheckoutTagOpts struct {
+	Dark           bool
+	Palette        Palette
+	Display        SessionCheckoutDisplay
+	FontSize       float32
+	IconSize       float32
+	BadgeFontSize  float32
+	PillHeight     float32
+	LabelColor     ui.Color
+	IconColor      ui.Color
+	Shrink         float32
+	TextTranslateY float32
+	Tooltip        string
+}
+
+// RenderSessionCheckoutTag renders a compact branch indicator or worktree ("wt") badge + label.
+func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
+	disp := opts.Display
+	if !disp.IsWorktree && disp.Label == "" {
+		return
+	}
+	fontSize := opts.FontSize
+	if fontSize <= 0 {
+		fontSize = 11.5
+	}
+	iconSize := opts.IconSize
+	if iconSize <= 0 {
+		iconSize = max(10, fontSize-1)
+	}
+	labelColor := opts.LabelColor
+	if labelColor.A == 0 {
+		labelColor = opts.Palette.Muted
+	}
+	iconColor := opts.IconColor
+	if iconColor.A == 0 {
+		iconColor = labelColor.Alpha(0.85)
+	}
+	shrink := opts.Shrink
+	if shrink <= 0 {
+		shrink = 2
+	}
+	rowGap := float32(3)
+	if disp.IsWorktree {
+		rowGap = 4
+	}
+	row := ui.Row(c).Gap(rowGap).AlignItems(ui.Center).Shrink(shrink).MinWidth(0)
+	if strings.TrimSpace(opts.Tooltip) != "" {
+		row.Tooltip(opts.Tooltip)
+	}
+	row.Children(func() {
+		if disp.IsWorktree {
+			pillH := opts.PillHeight
+			if pillH <= 0 {
+				pillH = max(14, fontSize+4)
+			}
+			badgeSize := opts.BadgeFontSize
+			if badgeSize <= 0 {
+				badgeSize = max(9.5, fontSize-1.5)
+			}
+			pillBg := opts.Palette.Accent.Alpha(0.12)
+			if opts.Dark {
+				pillBg = opts.Palette.Accent.Alpha(0.18)
+			}
+			pill := ui.Box(c).Height(pillH).Padding(0, 4.5).Radius(4).Center().Shrink(0).Background(pillBg)
+			if opts.TextTranslateY != 0 {
+				pill.Translate(0, opts.TextTranslateY*0.5)
+			}
+			pill.Children(func() {
+				ui.Text(c, "wt").FontSize(badgeSize).FontWeight(700).TextColor(opts.Palette.Accent).SingleLine()
+			})
+			if disp.Label != "" {
+				txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(500).TextColor(labelColor).
+					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if opts.TextTranslateY != 0 {
+					txt.Translate(0, opts.TextTranslateY)
+				}
+			}
+			return
+		}
+		ic := GitIcon.DrawView(c, iconSize, iconColor, 0, true).Shrink(0)
+		if opts.TextTranslateY != 0 {
+			ic.Translate(0, opts.TextTranslateY*0.25)
+		}
+		txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(400).TextColor(labelColor).
+			SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		if opts.TextTranslateY != 0 {
+			txt.Translate(0, opts.TextTranslateY)
+		}
+	})
+}

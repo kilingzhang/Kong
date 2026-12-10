@@ -206,7 +206,11 @@ func (s *Controller) renderDecisionDeckCardBody(c *ui.Context, dc decisionDeckRe
 	if dc.hasProj {
 		projectName = kit.ProjectDisplayName(tx, dc.proj)
 	}
-	branch := strings.TrimSpace(sess.Branch)
+	projBranch := ""
+	if strings.TrimSpace(sess.WorktreePath) == "" && strings.TrimSpace(sess.Branch) == "" && dc.hasProj && strings.TrimSpace(dc.proj.RootPath) != "" {
+		projBranch, _ = s.h.CachedGitBranchForProject(dc.proj)
+	}
+	checkout := kit.ResolveSessionCheckoutDisplay(sess, projBranch)
 	effEngine := s.effectiveSessionEngine(sess)
 	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
 
@@ -218,15 +222,22 @@ func (s *Controller) renderDecisionDeckCardBody(c *ui.Context, dc decisionDeckRe
 				if dc.hasProj {
 					ui.Text(c, projectName).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 				}
-				if branch != "" {
-					if dc.hasProj {
-						ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine()
-					}
-					ui.Text(c, branch).FontSize(12).TextColor(tones.Tertiary).SingleLine()
+				if checkout.Label != "" || checkout.IsWorktree {
+					kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
+						Dark:          dc.t.Dark,
+						Palette:       dc.p,
+						Display:       checkout,
+						FontSize:      12,
+						IconSize:      11,
+						BadgeFontSize: 10,
+						PillHeight:    16,
+						LabelColor:    tones.Tertiary,
+						Shrink:        2,
+						Tooltip:       kit.SessionCheckoutTooltip(tx, checkout),
+					})
 				}
-				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine()
-				kit.EngineBrandIcon(effEngine).StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, engineLabel).FontSize(12).TextColor(tones.Secondary).SingleLine()
+				kit.EngineBrandIcon(effEngine).DrawView(c, 13, kit.EngineBrandColor(effEngine, dc.t.Dark, tones.Secondary, false, false), 0, false).
+					Shrink(0).Label(engineLabel).Tooltip(engineLabel)
 			})
 		})
 

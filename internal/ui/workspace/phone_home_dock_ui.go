@@ -357,6 +357,9 @@ func (w *Controller) renderPhoneNewTaskOrb(c *ui.Context, p kit.Palette, tx loca
 		w.BlurFocusedInputs(c)
 		w.TouchHapticSelection(c)
 		w.PhoneShell.NewTaskProjectExpanded = false
+		w.PhoneShell.NewTaskBranches.Expanded = false
+		w.PhoneShell.NewTaskBranches.FilterActive = false
+		w.PhoneShell.NewTaskBranches.Loaded = false
 		w.PhoneShell.ActiveModal = kit.PhoneModalNewTask
 		if w.PhoneShell.NewTask.ProjectID != "" {
 			w.host.MobileEnsureEnginesForProject(w.PhoneShell.NewTask.ProjectID)

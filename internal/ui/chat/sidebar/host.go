@@ -187,8 +187,9 @@ type Host interface {
 	ClearSidebarFilters()
 	PinnedSessionMoveBounds(sessionID string) (canUp, canDown bool)
 	CachedGitBranchForProject(proj agentproto.Project) (string, bool)
+	ActiveGitBranchForProject(proj agentproto.Project) (string, bool)
+	GitBranchCacheRev() uint64
 	SyncPending(c *ui.Context, projectID string) bool
-	WorktreeSidebarLabel(sess agentproto.Session) string
 	EngineDisplayLabel(tx locales.Messages, engine string) string
 	EffectiveSessionEngine(sess agentproto.Session) string
 	SessionSelectionDisplay(tx locales.Messages, sess agentproto.Session) SessionSelectionDisplay

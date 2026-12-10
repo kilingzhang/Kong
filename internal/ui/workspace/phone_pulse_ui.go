@@ -468,7 +468,19 @@ func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, t *ui.Theme, p 
 				ui.Text(c, kit.DisplayHostLabel(host)).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
 			})
 		}
-		if branch := strings.TrimSpace(item.Branch); branch != "" {
+		if item.IsWorktree {
+			pillBg := p.Accent.Alpha(0.12)
+			if t.Dark {
+				pillBg = p.Accent.Alpha(0.18)
+			}
+			ui.Row(c).Height(20).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
+				Background(pillBg).Children(func() {
+				ui.Text(c, "wt").FontSize(10.5).FontWeight(700).TextColor(p.Accent).SingleLine()
+				if branch := strings.TrimSpace(item.Branch); branch != "" {
+					ui.Text(c, branch).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…")
+				}
+			})
+		} else if branch := strings.TrimSpace(item.Branch); branch != "" {
 			ui.Row(c).Height(20).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
 				Background(p.Text.Alpha(0.06)).Children(func() {
 				kit.GitIcon.DrawView(c, 11.5, p.Muted, 0, true)
@@ -476,10 +488,9 @@ func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, t *ui.Theme, p 
 			})
 		}
 		if eng := strings.TrimSpace(item.Engine); eng != "" {
-			ui.Row(c).Height(20).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).
-				Background(p.Text.Alpha(0.06)).Children(func() {
-				kit.EngineBrandIcon(eng).DrawView(c, 12, kit.EngineBrandColor(eng, t.Dark, p.Muted, false, false), 0, false)
-				ui.Text(c, eng).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
+			ui.Box(c).Height(20).Padding(0, 6).Radius(6).Center().
+				Background(p.Text.Alpha(0.06)).Tooltip(eng).Children(func() {
+				kit.EngineBrandIcon(eng).DrawView(c, 12.5, kit.EngineBrandColor(eng, t.Dark, p.Muted, false, false), 0, false).Label(eng)
 			})
 		}
 		if title := strings.TrimSpace(item.SessionTitle); title != "" {
@@ -610,6 +621,7 @@ func (w *Controller) renderPhonePulseRunningRow(
 		Radius(kit.PhoneCardRadius).AlignItems(ui.Stretch).Label(label)
 
 	projName, hostLabel := w.phonePulseSessionMeta(tx, sess)
+	checkout := w.phonePulseSessionCheckout(sess)
 	effEngine := sess.EffectiveEngine()
 	startMs := max(sess.UpdatedAt, sess.CreatedAt)
 	if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
@@ -646,7 +658,10 @@ func (w *Controller) renderPhonePulseRunningRow(
 						ui.Text(c, tx.SidebarStalled()).FontSize(11).FontWeight(600).
 							TextColor(statusColors.Pending).SingleLine().Shrink(0)
 					}
-					w.renderPhonePulseSessionMetaRow(c, t, p, projName, strings.TrimSpace(sess.Branch), hostLabel, effEngine)
+					w.renderPhonePulseSessionMetaRow(c, phonePulseMetaRowArgs{
+						t: t, p: p, tx: tx,
+						projName: projName, checkout: checkout, hostLabel: hostLabel, effEngine: effEngine,
+					})
 				})
 			})
 			ui.Text(c, kit.FormatSidebarDuration(tx, elapsed)).FontSize(12).FontWeight(500).
@@ -662,28 +677,62 @@ func (w *Controller) renderPhonePulseRunningRow(
 	})
 }
 
-func (w *Controller) renderPhonePulseSessionMetaRow(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	projName, branch, hostLabel, effEngine string,
-) {
-	if projName != "" {
-		ui.Text(c, projName).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-	}
-	if branch != "" {
+type phonePulseMetaRowArgs struct {
+	t         *ui.Theme
+	p         kit.Palette
+	tx        locales.Messages
+	projName  string
+	checkout  kit.SessionCheckoutDisplay
+	hostLabel string
+	effEngine string
+}
+
+func (w *Controller) renderPhonePulseSessionMetaRow(c *ui.Context, args phonePulseMetaRowArgs) {
+	t, p, tx := args.t, args.p, args.tx
+	projName, checkout, hostLabel, effEngine := args.projName, args.checkout, args.hostLabel, args.effEngine
+	ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		hasCheckout := checkout.Label != "" || checkout.IsWorktree
 		if projName != "" {
-			ui.Text(c, "·").FontSize(12).TextColor(p.Muted.Alpha(0.7)).SingleLine().Shrink(0)
+			projTxt := ui.Text(c, projName).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
+			if hasCheckout {
+				// Keep short project names like "web-portal" intact while letting long branch names truncate first.
+				projTxt.MaxWidth(116).Shrink(0)
+			} else {
+				projTxt.Shrink(1)
+			}
 		}
-		ui.Text(c, branch).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
-	}
+		if hasCheckout {
+			kit.RenderSessionCheckoutTag(c, kit.SessionCheckoutTagOpts{
+				Dark:          t.Dark,
+				Palette:       p,
+				Display:       checkout,
+				FontSize:      11.5,
+				IconSize:      10.5,
+				BadgeFontSize: 10,
+				PillHeight:    16,
+				LabelColor:    p.Muted,
+				Shrink:        1,
+				Tooltip:       kit.SessionCheckoutTooltip(tx, checkout),
+			})
+		}
+	})
 	if hostLabel != "" {
-		ui.Row(c).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Shrink(0).MaxWidth(104).Gap(2).AlignItems(ui.Center).Children(func() {
 			kit.SidebarMachineIcon.DrawView(c, 11, p.Muted, 0, true).Shrink(0)
-			ui.Text(c, hostLabel).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(0)
+			ui.Text(c, hostLabel).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 	}
 	kit.EngineBrandIcon(effEngine).DrawView(c, 12.5, kit.EngineBrandColor(effEngine, t.Dark, p.Muted, false, false), 0, false).Shrink(0)
+}
+
+func (w *Controller) phonePulseSessionCheckout(sess agentproto.Session) kit.SessionCheckoutDisplay {
+	projBranch := ""
+	if strings.TrimSpace(sess.WorktreePath) == "" && strings.TrimSpace(sess.Branch) == "" {
+		if proj, ok := w.host.FindProject(sess.ProjectID); ok && strings.TrimSpace(proj.RootPath) != "" {
+			projBranch, _ = w.host.MobileProjectBranch(proj)
+		}
+	}
+	return kit.ResolveSessionCheckoutDisplay(sess, projBranch)
 }
 
 func (w *Controller) phonePulseSessionMeta(tx locales.Messages, sess agentproto.Session) (projName, hostLabel string) {
@@ -730,6 +779,7 @@ func (w *Controller) renderPhonePulseUnreadRow(
 		Radius(kit.PhoneCardRadius).AlignItems(ui.Stretch).Label(label)
 
 	projName, hostLabel := w.phonePulseSessionMeta(tx, sess)
+	checkout := w.phonePulseSessionCheckout(sess)
 	effEngine := sess.EffectiveEngine()
 	updatedMs := sess.UpdatedAt
 	if updatedMs <= 0 {
@@ -762,7 +812,10 @@ func (w *Controller) renderPhonePulseUnreadRow(
 				ui.Text(c, title).FontSize(max(14.5, m.FontSize+1)).FontWeight(600).
 					TextColor(p.Text).SingleLine().Ellipsis("…")
 				ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-					w.renderPhonePulseSessionMetaRow(c, t, p, projName, strings.TrimSpace(sess.Branch), hostLabel, effEngine)
+					w.renderPhonePulseSessionMetaRow(c, phonePulseMetaRowArgs{
+						t: t, p: p, tx: tx,
+						projName: projName, checkout: checkout, hostLabel: hostLabel, effEngine: effEngine,
+					})
 				})
 			})
 			ui.Text(c, trailing).FontSize(12).FontWeight(500).

@@ -1,10 +1,12 @@
 package workspace
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -28,6 +30,11 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 	projects := w.host.MobileUserProjects()
 	draft := &w.PhoneShell.NewTask
 	w.syncNewTaskDraftDefaults(draft, projects)
+	curProj, hasCurProj := findProjectByID(projects, draft.ProjectID)
+	currentBranch, _ := w.resolveNewTaskProjectBranch(curProj, hasCurProj)
+	if hasCurProj {
+		w.ensureNewTaskBranches(curProj, false)
+	}
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 
 	anchor := ui.Box(c.Key("phone-new-task-anchor")).Absolute().Right(20).Bottom(20).
@@ -48,7 +55,11 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 			ui.Column(c.Key("phone-new-task-form")).FillWidth().MinWidth(0).
 				Padding(4, 2, 10, 2).Gap(14).Children(func() {
 				w.renderNewTaskProjectGroup(c, t, p, tx, draft, projects, disableMotion)
-				w.renderNewTaskWorktreeGroup(c, t, p, tx, draft)
+				w.renderNewTaskWorktreeGroup(c, newTaskWorktreeArgs{
+					T: t, P: p, Tx: tx, Draft: draft,
+					CurProj: curProj, HasCurProj: hasCurProj,
+					CurrentBranch: currentBranch, DisableMotion: disableMotion,
+				})
 			})
 		})
 
@@ -56,10 +67,85 @@ func (w *Controller) RenderPhoneNewTaskSheet(c *ui.Context, t *ui.Theme, p kit.P
 	})
 
 	if wasOpen && !isOpen && w.PhoneShell.ActiveModal == kit.PhoneModalNewTask {
-		w.PhoneShell.ActiveModal = kit.PhoneModalNone
-		w.PhoneShell.NewTaskProjectExpanded = false
-		kit.ClearPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey)
+		w.resetNewTaskTransientUI(c)
 	}
+}
+
+func findProjectByID(projects []agentproto.Project, id string) (agentproto.Project, bool) {
+	for _, proj := range projects {
+		if proj.ID == id {
+			return proj, true
+		}
+	}
+	return agentproto.Project{}, false
+}
+
+func (w *Controller) resetNewTaskTransientUI(c *ui.Context) {
+	w.PhoneShell.ActiveModal = kit.PhoneModalNone
+	w.PhoneShell.NewTaskProjectExpanded = false
+	w.PhoneShell.NewTaskBranches.Expanded = false
+	w.PhoneShell.NewTaskBranches.FilterActive = false
+	w.PhoneShell.NewTaskBranches.Loaded = false
+	w.PhoneShell.NewTaskBranches.InputWasFocused = false
+	kit.ClearPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey)
+}
+
+func (w *Controller) resolveNewTaskProjectBranch(proj agentproto.Project, ok bool) (string, bool) {
+	if !ok || strings.TrimSpace(proj.RootPath) == "" {
+		return "", false
+	}
+	branch, isRepo := w.host.MobileProjectBranch(proj)
+	st := &w.PhoneShell.NewTaskBranches
+	if st.ProjectID == proj.ID {
+		if st.Loaded && strings.TrimSpace(st.Current) != "" {
+			branch = st.Current
+		} else if strings.TrimSpace(branch) == "" && strings.TrimSpace(st.Current) != "" {
+			branch = st.Current
+		}
+		if strings.TrimSpace(branch) == "" {
+			for _, br := range st.Branches {
+				if br.Current && !br.Remote && strings.TrimSpace(br.Name) != "" {
+					branch = br.Name
+					break
+				}
+			}
+		}
+		isRepo = isRepo || st.IsRepo
+	}
+	return strings.TrimSpace(branch), isRepo
+}
+
+func (w *Controller) ensureNewTaskBranches(proj agentproto.Project, force bool) {
+	if proj.ID == "" || strings.TrimSpace(proj.RootPath) == "" {
+		return
+	}
+	st := &w.PhoneShell.NewTaskBranches
+	if st.ProjectID != proj.ID {
+		st.ResetForProject(proj.ID)
+	}
+	if !force && (st.Loaded || st.Loading) {
+		return
+	}
+	st.ReqGen++
+	gen := st.ReqGen
+	st.Loading = true
+	st.Err = ""
+	w.host.MobileFetchProjectBranches(proj, func(out kongrpc.FSGitBranchesOutput, err error) {
+		if st.ProjectID != proj.ID || st.ReqGen != gen {
+			return
+		}
+		st.Loading = false
+		st.Loaded = true
+		if err != nil {
+			st.Err = err.Error()
+		} else {
+			st.Err = ""
+			st.IsRepo = out.IsRepo
+			st.Current = strings.TrimSpace(out.Current)
+			st.Branches = out.Branches
+		}
+		w.host.InvalidateAllWindows()
+	})
 }
 
 func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, projects []agentproto.Project) {
@@ -89,6 +175,10 @@ func (w *Controller) syncNewTaskDraftDefaults(draft *NewMobileTaskDraft, project
 		draft.ProjectID = picked
 	}
 	if draft.ProjectID != "" && draft.ProjectID != prevProjID {
+		if prevProjID != "" {
+			draft.Branch = ""
+		}
+		w.PhoneShell.NewTaskBranches.ResetForProject(draft.ProjectID)
 		w.host.MobileEnsureEnginesForProject(draft.ProjectID)
 	}
 }
@@ -126,9 +216,7 @@ func (w *Controller) renderNewTaskSheetHeader(
 		kit.BindTouchClick(c, closeBtn, func() {
 			w.TouchHapticLight(c)
 			*isOpen = false
-			w.PhoneShell.ActiveModal = kit.PhoneModalNone
-			w.PhoneShell.NewTaskProjectExpanded = false
-			kit.ClearPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey)
+			w.resetNewTaskTransientUI(c)
 		})
 	})
 }
@@ -274,7 +362,11 @@ func (w *Controller) renderNewTaskProjectGroup(
 							})
 							row.OnClick(func() {
 								w.TouchHapticSelection(c)
-								draft.ProjectID = projItem.ID
+								if draft.ProjectID != projItem.ID {
+									draft.ProjectID = projItem.ID
+									draft.Branch = ""
+									w.PhoneShell.NewTaskBranches.ResetForProject(projItem.ID)
+								}
 								w.PhoneShell.NewTaskProjectExpanded = false
 								w.host.MobileEnsureEnginesForProject(projItem.ID)
 								w.syncNewTaskDraftDefaults(draft, projects)
@@ -287,13 +379,20 @@ func (w *Controller) renderNewTaskProjectGroup(
 	})
 }
 
-func (w *Controller) renderNewTaskWorktreeGroup(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-	draft *NewMobileTaskDraft,
-) {
+type newTaskWorktreeArgs struct {
+	T             *ui.Theme
+	P             kit.Palette
+	Tx            locales.Messages
+	Draft         *NewMobileTaskDraft
+	CurProj       agentproto.Project
+	HasCurProj    bool
+	CurrentBranch string
+	DisableMotion bool
+}
+
+func (w *Controller) renderNewTaskWorktreeGroup(c *ui.Context, args newTaskWorktreeArgs) {
+	t, p, tx, draft := args.T, args.P, args.Tx, args.Draft
+	curProj, hasCurProj, currentBranch, disableMotion := args.CurProj, args.HasCurProj, args.CurrentBranch, args.DisableMotion
 	cardBg := p.SurfaceSubtle
 	if cardBg.A == 0 {
 		cardBg = p.Canvas
@@ -302,6 +401,8 @@ func (w *Controller) renderNewTaskWorktreeGroup(
 	if t.Dark {
 		fieldBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.06)
 	}
+	st := &w.PhoneShell.NewTaskBranches
+
 	ui.Column(c.Key("new-task-wt-group")).FillWidth().MinWidth(0).Radius(13).
 		Background(cardBg).Border(0.5, p.Border.Alpha(0.8)).Clip().Children(func() {
 		ui.Row(c.Key("new-task-wt-row")).FillWidth().MinHeight(52).Padding(10, 12).
@@ -314,16 +415,350 @@ func (w *Controller) renderNewTaskWorktreeGroup(
 			kit.SettingsSwitchKeyed(c, &draft.UseWorktree).Label(tx.MobileNewTaskWorktree())
 		})
 
-		ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(p.Border.Alpha(0.75))
+		if !draft.UseWorktree {
+			st.Expanded = false
+			st.FilterActive = false
+			st.InputWasFocused = false
+			if currentBranch == "" {
+				return
+			}
+			curWrap := kit.ApplyCollapseTransition(c, ui.Column(c.Key("new-task-cur-branch-wrap")).FillWidth().MinWidth(0))
+			curWrap.Children(func() {
+				ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(p.Border.Alpha(0.75))
+				ui.Row(c.Key("new-task-cur-branch-row")).FillWidth().MinHeight(42).
+					Padding(6, 12).Gap(8).AlignItems(ui.Center).Background(fieldBg).Children(func() {
+					kit.GitIcon.StandardView(c, p.Muted).Shrink(0)
+					ui.Text(c, tx.MobileNewTaskCurrentBranch()).FontSize(13).TextColor(p.Muted).Shrink(0).SingleLine()
+					ui.Box(c).Grow(1).MinWidth(8)
+					ui.Row(c.Key("new-task-cur-branch-pill")).Padding(3, 8).Radius(7).
+						Background(p.Text.Alpha(0.06)).MaxWidth(210).AlignItems(ui.Center).Children(func() {
+						kit.ApplyContentMorphTransition(c, ui.Text(c, currentBranch).FontSize(12.5).FontWeight(500).
+							TextColor(p.Text).SingleLine().Ellipsis("…"))
+					})
+				})
+			})
+			return
+		}
 
-		branchRow := ui.Row(c.Key("new-task-branch-row")).FillWidth().Height(42).
-			Padding(0, 12).Gap(8).AlignItems(ui.Center).Background(fieldBg)
-		branchRow.Children(func() {
-			kit.GitIcon.StandardView(c, p.Muted).Shrink(0)
-			ui.TextInputBase(c.Key("new-task-branch-in"), &draft.Branch).
-				Grow(1).FillHeight().MinWidth(0).FontSize(13.5).TextColor(p.Text).
-				Placeholder(tx.WtReposBaseInputPlaceholder()).PlaceholderColor(p.Muted).
-				Label(tx.WtReposBaseInputPlaceholder())
+		wtWrap := kit.ApplyCollapseTransition(c, ui.Column(c.Key("new-task-wt-branch-wrap")).FillWidth().MinWidth(0))
+		wtWrap.Children(func() {
+			ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(p.Border.Alpha(0.75))
+
+			placeholder := tx.WtReposBaseInputPlaceholder()
+			if currentBranch != "" {
+				placeholder = tx.MobileNewTaskBaseBranchCurrentFmt(currentBranch)
+			}
+
+			branchRow := ui.Row(c.Key("new-task-branch-row")).FillWidth().Height(44).
+				Padding(0, 8, 0, 12).Gap(6).AlignItems(ui.Center).Background(fieldBg)
+			branchRow.Children(func() {
+				kit.GitIcon.StandardView(c, p.Muted).Shrink(0)
+				in := ui.TextInputBase(c.Key("new-task-branch-in"), &draft.Branch).
+					Grow(1).FillHeight().MinWidth(0).FontSize(13.5).TextColor(p.Text).
+					Placeholder(placeholder).PlaceholderColor(p.Muted).
+					Label(placeholder)
+				focused := in.Focused()
+				if focused && !st.InputWasFocused && (len(st.Branches) > 0 || st.Loading) {
+					st.Expanded = true
+				}
+				st.InputWasFocused = focused
+				in.OnChange(func() {
+					st.LastPicked = ""
+					st.FilterActive = strings.TrimSpace(draft.Branch) != ""
+					if len(st.Branches) > 0 || st.Loading || st.FilterActive {
+						st.Expanded = true
+					}
+				})
+				in.OnSubmit(func() {
+					st.Expanded = false
+					st.FilterActive = false
+					w.BlurFocusedInputs(c)
+				})
+
+				if strings.TrimSpace(draft.Branch) != "" {
+					clearBtn := ui.ButtonBase(c.Key("new-task-branch-clear")).Size(28, 28).Radius(14).
+						Center().Shrink(0).Label(tx.MobileNewTaskBranchClear())
+					clearBtn.Children(func() {
+						vis := ui.Box(c).Size(20, 20).Radius(10).Center()
+						if clearBtn.Pressed() {
+							vis.Background(p.Pressed)
+						} else {
+							vis.Background(p.Text.Alpha(0.08))
+						}
+						kit.ApplyTouchPressScaleTarget(c, clearBtn, vis, 0.88, disableMotion)
+						vis.Children(func() {
+							kit.CloseIcon.DrawView(c, 10, p.Muted, 0, true)
+						})
+					})
+					clearBtn.OnClick(func() {
+						w.TouchHapticLight(c)
+						draft.Branch = ""
+						st.LastPicked = ""
+						st.FilterActive = false
+					})
+				}
+
+				dropBtn := ui.ButtonBase(c.Key("new-task-branch-dropdown")).Size(32, 32).Radius(8).
+					Center().Shrink(0).AccessSelected(st.Expanded).Label(tx.MobileNewTaskBranchPicker())
+				dropBtn.Children(func() {
+					vis := ui.Box(c).Size(28, 28).Radius(7).Center()
+					if dropBtn.Pressed() {
+						vis.Background(p.Pressed)
+					} else if st.Expanded {
+						vis.Background(p.Accent.Alpha(0.12))
+					} else if kit.TouchHover(c, dropBtn) {
+						vis.Background(p.Hover)
+					}
+					kit.ApplyTouchPressScaleTarget(c, dropBtn, vis, 0.90, disableMotion)
+					chevCol := p.Muted
+					if st.Expanded {
+						chevCol = p.Accent
+					}
+					vis.Children(func() {
+						kit.ChevronUpDown.StandardView(c, chevCol)
+					})
+				})
+				dropBtn.OnClick(func() {
+					w.TouchHapticSelection(c)
+					st.Expanded = !st.Expanded
+					if st.Expanded {
+						st.FilterActive = false
+						w.BlurFocusedInputs(c)
+						if hasCurProj {
+							w.ensureNewTaskBranches(curProj, false)
+						}
+					}
+				})
+			})
+
+			w.renderNewTaskBranchDropdown(c, args)
+		})
+	})
+}
+
+type newTaskBranchOption struct {
+	Key       string
+	Name      string
+	IsCurrent bool
+	Remote    bool
+}
+
+func collectNewTaskBranchOptions(branches []kongrpc.FSGitBranchItem, currentBranch, query string) (options []newTaskBranchOption, exactMatch bool) {
+	qTrim := strings.TrimSpace(query)
+	ql := strings.ToLower(qTrim)
+	seenLocal := make(map[string]bool, len(branches))
+	seenRemote := make(map[string]bool, len(branches))
+
+	var locals []newTaskBranchOption
+	var remotes []newTaskBranchOption
+
+	if currentBranch != "" {
+		if qTrim != "" && currentBranch == qTrim {
+			exactMatch = true
+		}
+		if ql == "" || strings.Contains(strings.ToLower(currentBranch), ql) {
+			locals = append(locals, newTaskBranchOption{
+				Key:       "cur-" + currentBranch,
+				Name:      currentBranch,
+				IsCurrent: true,
+			})
+		}
+		seenLocal[currentBranch] = true
+	}
+
+	for i, br := range branches {
+		name := strings.TrimSpace(br.Name)
+		if name == "" {
+			continue
+		}
+		if qTrim != "" && name == qTrim {
+			exactMatch = true
+		}
+		if !br.Remote {
+			if seenLocal[name] {
+				continue
+			}
+			seenLocal[name] = true
+			if ql != "" && !strings.Contains(strings.ToLower(name), ql) {
+				continue
+			}
+			locals = append(locals, newTaskBranchOption{
+				Key:       fmt.Sprintf("l-%d-%s", i, name),
+				Name:      name,
+				IsCurrent: br.Current || name == currentBranch,
+			})
+		} else {
+			if seenRemote[name] {
+				continue
+			}
+			seenRemote[name] = true
+			if ql != "" && !strings.Contains(strings.ToLower(name), ql) {
+				continue
+			}
+			remotes = append(remotes, newTaskBranchOption{
+				Key:    fmt.Sprintf("r-%d-%s", i, name),
+				Name:   name,
+				Remote: true,
+			})
+		}
+	}
+
+	options = make([]newTaskBranchOption, 0, len(locals)+len(remotes))
+	options = append(options, locals...)
+	options = append(options, remotes...)
+	return options, exactMatch
+}
+
+func (w *Controller) renderNewTaskBranchDropdown(c *ui.Context, args newTaskWorktreeArgs) {
+	t, p, tx, draft := args.T, args.P, args.Tx, args.Draft
+	curProj, hasCurProj, currentBranch, disableMotion := args.CurProj, args.HasCurProj, args.CurrentBranch, args.DisableMotion
+	st := &w.PhoneShell.NewTaskBranches
+	if !st.Expanded {
+		return
+	}
+	listWrap := kit.ApplyCollapseTransition(c, ui.Column(c.Key("new-task-branch-list-wrap")).FillWidth().MinWidth(0))
+	listWrap.Children(func() {
+		ui.Box(c).FillWidth().Height(0.5).Background(p.Border.Alpha(0.75))
+
+		if st.Loading && len(st.Branches) == 0 {
+			ui.Row(c).FillWidth().Padding(12).Center().Gap(8).Children(func() {
+				kit.RenderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
+				ui.Text(c, tx.MobileNewTaskBranchesLoading()).FontSize(12.5).TextColor(p.Muted)
+			})
+			return
+		}
+
+		if st.Err != "" && len(st.Branches) == 0 && currentBranch == "" {
+			ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tx.WorkspaceBranchesEmpty()).FontSize(12.5).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine()
+				if hasCurProj {
+					retryBtn := ui.ButtonBase(c.Key("new-task-branch-retry")).Padding(5, 10).Radius(7).
+						Background(p.AccentContainer).Label(tx.MobileNewTaskBranchesRetry())
+					retryBtn.Children(func() {
+						ui.Text(c, tx.MobileNewTaskBranchesRetry()).FontSize(12).FontWeight(600).TextColor(p.Accent).SingleLine()
+					})
+					retryBtn.OnClick(func() {
+						w.TouchHapticSelection(c)
+						w.ensureNewTaskBranches(curProj, true)
+					})
+				}
+			})
+			return
+		}
+
+		query := ""
+		if st.FilterActive {
+			query = strings.TrimSpace(draft.Branch)
+		}
+		options, exactMatch := collectNewTaskBranchOptions(st.Branches, currentBranch, query)
+		selectedBranch := strings.TrimSpace(draft.Branch)
+
+		if len(options) == 0 && query == "" {
+			ui.Text(c, tx.WorkspaceBranchesEmpty()).FontSize(12.5).TextColor(p.Muted).Padding(12)
+			return
+		}
+
+		rowBg := p.AccentContainer
+		if rowBg.A == 0 {
+			rowBg = p.Accent.Alpha(0.12)
+		}
+		badgeBg := p.AccentContainer
+		if badgeBg.A == 0 {
+			badgeBg = p.Accent.Alpha(0.12)
+		}
+
+		pickBranch := func(name string) {
+			w.TouchHapticSelection(c)
+			draft.Branch = name
+			st.LastPicked = name
+			st.FilterActive = false
+			st.Expanded = false
+			w.BlurFocusedInputs(c)
+		}
+
+		ui.Scroll(c.Key("new-task-branch-list-scroll")).FillWidth().MaxHeight(184).ScrollbarAxes(false, true).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Children(func() {
+				rowIdx := 0
+				if query != "" && !exactMatch {
+					customLbl := tx.MobileNewTaskBranchUseCustomFmt(query)
+					customBtn := ui.ButtonBase(c.Key("new-task-branch-use-custom")).FillWidth().MinHeight(44).
+						Padding(6, 12).AlignItems(ui.Center).Justify(ui.Start).Label(customLbl)
+					if customBtn.Pressed() {
+						customBtn.Background(p.Pressed)
+					}
+					kit.ApplyHoverColorTransition(c, customBtn)
+					customBtn.Children(func() {
+						vis := ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center)
+						kit.ApplyTouchPressScaleTarget(c, customBtn, vis, 0.985, disableMotion)
+						vis.Children(func() {
+							kit.GitIcon.StandardView(c, p.Accent).Shrink(0)
+							ui.Text(c, customLbl).FontSize(13.5).FontWeight(500).TextColor(p.Accent).
+								Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+						})
+					})
+					customBtn.OnClick(func() {
+						pickBranch(query)
+					})
+					rowIdx++
+				}
+
+				for _, opt := range options {
+					item := opt
+					if rowIdx > 0 {
+						ui.Box(c).FillWidth().Height(0.5).Margin(0, 12).Background(p.Border.Alpha(0.75))
+					}
+					rowIdx++
+
+					selected := selectedBranch == item.Name || (selectedBranch == "" && item.IsCurrent)
+					row := ui.ButtonBase(c.Key("new-task-branch-opt-"+item.Key)).FillWidth().MinHeight(44).
+						Padding(6, 12).AlignItems(ui.Center).Justify(ui.Start).
+						AccessSelected(selected).Label(item.Name)
+					if selected {
+						row.Background(rowBg)
+					} else if row.Pressed() {
+						row.Background(p.Pressed)
+					}
+					kit.ApplyHoverColorTransition(c, row)
+					row.Children(func() {
+						vis := ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center)
+						kit.ApplyTouchPressScaleTarget(c, row, vis, 0.985, disableMotion)
+						vis.Children(func() {
+							iconCol := p.Muted
+							if selected || item.IsCurrent {
+								iconCol = p.Accent
+							}
+							kit.GitIcon.StandardView(c, iconCol).Shrink(0)
+							fw := 500
+							if selected {
+								fw = 600
+							}
+							ui.Text(c, item.Name).FontSize(13.5).FontWeight(fw).TextColor(p.Text).
+								Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+							if item.IsCurrent {
+								curBadgeBg := badgeBg
+								if selected {
+									curBadgeBg = p.Accent.Alpha(0.15)
+								}
+								ui.Row(c).Padding(2, 6).Radius(5).Background(curBadgeBg).Shrink(0).Children(func() {
+									ui.Text(c, tx.FilePreviewAgentContextCurrent()).FontSize(10.5).FontWeight(600).
+										TextColor(p.Accent).SingleLine()
+								})
+							} else if item.Remote {
+								ui.Row(c).Padding(2, 6).Radius(5).Background(p.Text.Alpha(0.06)).Shrink(0).Children(func() {
+									ui.Text(c, tx.MobileNewTaskBranchRemoteTag()).FontSize(10.5).FontWeight(500).
+										TextColor(p.Muted).SingleLine()
+								})
+							}
+							if selected {
+								kit.CheckIcon.StandardView(c, p.Accent).Shrink(0)
+							}
+						})
+					})
+					row.OnClick(func() {
+						pickBranch(item.Name)
+					})
+				}
+			})
 		})
 	})
 }
@@ -364,8 +799,7 @@ func (w *Controller) renderNewTaskContinueFooter(
 		useWT := draft.UseWorktree
 		w.TouchHapticMedium(c)
 		*isOpen = false
-		w.PhoneShell.ActiveModal = kit.PhoneModalNone
-		kit.ClearPhoneModalUnderlayProgress(c, phoneNewTaskSheetKey)
+		w.resetNewTaskTransientUI(c)
 		if targetID := w.host.MobileCreateCrossDeviceSession(projID, branch, useWT); targetID != "" {
 			draft.Branch = ""
 		}

@@ -84,6 +84,7 @@ type agentFrontendCaches struct {
 	CodeLinkStatCache       map[string]bool
 	RemoteCodeLinkStatCache map[string]*AgentRemoteStatEntry
 	GitBranchCache          map[string]*AgentGitBranchEntry
+	GitBranchCacheRev       uint64
 	GitSummaryCache         map[string]*agentGitSummaryEntry
 	SkillsByProject         map[string][]agentproto.SkillMeta
 	SkillsLoading           map[string]bool

@@ -11,6 +11,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -39,6 +40,7 @@ func (h *workspaceHost) mobileFeedSignature() uint64 {
 	mix(cc.IndexMutationSeq())
 	mix(cc.PendingRequestsRev())
 	mix(cc.GatewayStateRev())
+	mix(cc.GitBranchCacheRev())
 	mix(uint64(len(sessions)))
 	mixString := func(value string) {
 		for i := 0; i < len(value); i++ {
@@ -68,6 +70,8 @@ func (h *workspaceHost) mobileFeedSignature() uint64 {
 			mix(uint64(s.Status[0]) | (uint64(len(s.Status)) << 8))
 		}
 		mix(uint64(s.PendingCount))
+		mixString(s.Branch)
+		mixString(s.WorktreePath)
 		if s.ArchivedAt != nil {
 			mix(1)
 		}
@@ -110,11 +114,19 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 		if strings.TrimSpace(sessTitle) == "" {
 			sessTitle = tx.AgentNewSession()
 		}
+		projBranch := ""
+		if strings.TrimSpace(sess.WorktreePath) == "" && strings.TrimSpace(sess.Branch) == "" {
+			if proj, ok := h.a.chatCtrl().AgentFindProject(sess.ProjectID); ok && strings.TrimSpace(proj.RootPath) != "" {
+				projBranch, _ = h.a.chatCtrl().AgentGitBranchForProject(proj)
+			}
+		}
+		checkout := kit.ResolveSessionCheckoutDisplay(sess, projBranch)
 		out = append(out, kit.MobileApprovalCardItem{
 			SessionID:      sess.ID,
 			SessionTitle:   sessTitle,
 			HostLabel:      hostLbl,
-			Branch:         strings.TrimSpace(sess.Branch),
+			Branch:         checkout.Label,
+			IsWorktree:     checkout.IsWorktree,
 			Engine:         engLbl,
 			RequestID:      req.ID,
 			Kind:           string(req.Kind),
@@ -629,6 +641,24 @@ func (h *workspaceHost) MobileEnsureEnginesForProject(projectID string) {
 	h.a.chatCtrl().EnsureModelCatalogsForServerAsync(sid)
 }
 
+func (h *workspaceHost) MobileProjectBranch(proj agentproto.Project) (string, bool) {
+	if h == nil || h.a == nil || strings.TrimSpace(proj.RootPath) == "" {
+		return "", false
+	}
+	return h.a.chatCtrl().AgentGitBranchForProject(proj)
+}
+
+func (h *workspaceHost) MobileFetchProjectBranches(proj agentproto.Project, onDone func(kongrpc.FSGitBranchesOutput, error)) {
+	if h == nil || h.a == nil || strings.TrimSpace(proj.RootPath) == "" {
+		if onDone != nil {
+			onDone(kongrpc.FSGitBranchesOutput{}, nil)
+		}
+		return
+	}
+	sid, _ := kit.SplitServerEntityID(proj.ID)
+	h.a.chatCtrl().FetchGitBranchesForServer(sid, proj.RootPath, onDone)
+}
+
 func (h *workspaceHost) MobileOpenSessionInThread(sessionID string) {
 	if h == nil || h.a == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -672,9 +702,7 @@ func (h *workspaceHost) MobileCreateCrossDeviceSession(projectID, branch string,
 		pv := chatCtrl.State.EnsurePaneView(targetID)
 		if useWorktree {
 			pv.WtPicker.Mode = agentproto.WorkspaceStrategyWorktree
-			if strings.TrimSpace(branch) != "" {
-				pv.WtPicker.BaseBranch = strings.TrimSpace(branch)
-			}
+			pv.WtPicker.BaseBranch = strings.TrimSpace(branch)
 		} else {
 			pv.WtPicker.Mode = agentproto.WorkspaceStrategyLocal
 		}
