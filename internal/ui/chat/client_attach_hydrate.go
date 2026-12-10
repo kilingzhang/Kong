@@ -90,6 +90,16 @@ func (a *Controller) refreshAntigravityStatusAsync() {
 }
 
 func (a *Controller) RefreshAntigravityStatusForServerAsync(serverID string) {
+	a.refreshAntigravityStatusForServerAsync(serverID, false)
+}
+
+// RefreshAntigravityModelsForServerAsync forces a live Antigravity model probe
+// even when the cached snapshot already contains models.
+func (a *Controller) RefreshAntigravityModelsForServerAsync(serverID string) {
+	a.refreshAntigravityStatusForServerAsync(serverID, true)
+}
+
+func (a *Controller) refreshAntigravityStatusForServerAsync(serverID string, refreshModels bool) {
 	sid := pathfmt.NormalizeServerID(serverID)
 	if !a.gwMgr.HasControlBackendFor(sid) {
 		return
@@ -117,13 +127,26 @@ func (a *Controller) RefreshAntigravityStatusForServerAsync(serverID string) {
 			"driver": agentproto.EngineAntigravity,
 		}, &stSnap)
 		st, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](stSnap)
+		resetAutoRefresh := false
+		if refreshModels {
+			var refSnap agentproto.ProviderStatusSnapshot
+			refErr := a.gwMgr.CallServerNode(ctx, sid, "provider.refresh", map[string]any{
+				"driver":         agentproto.EngineAntigravity,
+				"refresh_models": true,
+			}, &refSnap)
+			refreshed, _ := agentproto.DecodeProviderStatusDetail[agentproto.AntigravityStatus](refSnap)
+			if refErr == nil {
+				st, err = refreshed, nil
+			} else if err != nil {
+				err = refErr
+			}
+		}
 		// If Antigravity is installed and signed in on this server, but its cold-start
 		// in-memory/disk model cache is empty, self-heal via provider.refresh
 		// instead of leaving the picker permanently empty. Apply the initial status first
 		// (keeping loading=true) and clear antigravityAutoRefreshed if the refresh fails
 		// so a transient P2P/Tailscale timeout never locks the server empty.
-		shouldAutoDiscover := err == nil && st.Installed && st.Account.SignedIn && len(st.Models) == 0
-		resetAutoRefresh := false
+		shouldAutoDiscover := !refreshModels && err == nil && st.Installed && st.Account.SignedIn && len(st.Models) == 0
 		if shouldAutoDiscover {
 			alreadyTried := false
 			if sid == gateway.LocalServerID {

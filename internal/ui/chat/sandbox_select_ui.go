@@ -1,10 +1,10 @@
 package chat
 
 import (
-	"kong/internal/pathfmt"
 	"context"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/pathfmt"
 	"slices"
 	"strings"
 	"time"
@@ -220,7 +220,6 @@ func (a *Controller) AgentSandboxSelect(c *ui.Context, t *ui.Theme, p kit.Palett
 		if !compactSand {
 			ui.Text(c, shownLabel).FontSize(12).TextColor(labelColor).SingleLine()
 		}
-		kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 
 	sel.Popup(func(panel ui.Element) {
@@ -306,7 +305,6 @@ func (a *Controller) renderAgentSandboxPhoneButton(
 		if !compactSand {
 			ui.Text(c, shownLabel).FontSize(12).TextColor(labelColor).SingleLine()
 		}
-		kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	b.OnClick(func() {
 		a.Host.TouchHapticSelection(c)

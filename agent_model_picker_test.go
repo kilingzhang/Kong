@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"kong/internal/agentproto"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/testpreview"
 	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 )
@@ -82,6 +84,7 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	tt.Scroll(scrollArea.Bounds.X+scrollArea.Bounds.W/2, scrollArea.Bounds.Y+scrollArea.Bounds.H/2, 0, 1000)
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
+	saveSchedulingRenderSnapshot(t, tt, "model-picker-refresh-scrolled")
 
 	lessLbl := "‹ " + a.msg().AgentModelShowLess()
 	lessBtn, ok := tt.AccessByRole(ui.RoleButton, lessLbl)
@@ -200,6 +203,7 @@ func TestAgentModelPickerActionEmptyStatesCentered(t *testing.T) {
 			pickerEmptyTarget{ui.RoleText, a.msg().ComposerPickerFavSubtitle()},
 			pickerEmptyTarget{ui.RoleButton, a.msg().ComposerPickerBrowseCurrentFmt("Codex")},
 		)
+		saveSchedulingRenderSnapshot(t, tt, "model-picker-empty-favorites-centered")
 	})
 
 	t.Run("claude login", func(t *testing.T) {
@@ -216,6 +220,7 @@ func TestAgentModelPickerActionEmptyStatesCentered(t *testing.T) {
 			pickerEmptyTarget{ui.RoleButton, a.msg().ClaudeBannerSignInAction()},
 			pickerEmptyTarget{ui.RoleButton, a.msg().AgyBannerSettingsAction()},
 		)
+		saveSchedulingRenderSnapshot(t, tt, "model-picker-empty-claude-login-centered")
 	})
 
 	t.Run("antigravity login", func(t *testing.T) {
@@ -231,6 +236,7 @@ func TestAgentModelPickerActionEmptyStatesCentered(t *testing.T) {
 			pickerEmptyTarget{ui.RoleButton, a.msg().AgyBannerSignInAction()},
 			pickerEmptyTarget{ui.RoleButton, a.msg().AgyBannerSettingsAction()},
 		)
+		saveSchedulingRenderSnapshot(t, tt, "model-picker-empty-antigravity-login-centered")
 	})
 }
 
@@ -298,6 +304,188 @@ func assertModelPickerEmptyCentered(t *testing.T, tt pickerEmptyAccessTester, ta
 func rectInside(inner, outer ui.Rect) bool {
 	return inner.X >= outer.X && inner.Y >= outer.Y &&
 		inner.X+inner.W <= outer.X+outer.W && inner.Y+inner.H <= outer.Y+outer.H
+}
+
+func TestAgentModelPickerRefreshActions(t *testing.T) {
+	t.Run("codex", func(t *testing.T) {
+		_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+		gw := pickerFakeGateway(t, a)
+		openPickerScope(t, a, tt, blkID, agentproto.EngineCodex)
+
+		refreshLbl := a.msg().ExtCliRefreshModelsAction()
+		if _, ok := tt.AccessByRole(ui.RoleButton, refreshLbl); !ok {
+			t.Fatalf("missing Codex refresh button, texts=%v", tt.Texts())
+		}
+		saveSchedulingRenderSnapshot(t, tt, "model-picker-refresh-codex")
+		before := gw.CallCount("provider.status")
+		click(t, tt, refreshLbl)
+		waitForPicker(t, tt, "Codex model refresh request", func() bool {
+			return gw.CallCount("provider.status") > before
+		})
+		waitForPicker(t, tt, "refreshed Codex model list", func() bool {
+			_, stale := tt.AccessByRole(ui.RoleOption, "GPT-5.4-Mini")
+			_, current := tt.AccessByRole(ui.RoleOption, "GPT-5.4")
+			return !stale && current
+		})
+	})
+
+	t.Run("claude", func(t *testing.T) {
+		_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+		gw := pickerFakeGateway(t, a)
+		a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+			Installed:  true,
+			Probed:     true,
+			AuthStatus: agentproto.ClaudeAuthStatusAuthenticated,
+			Models: []agentproto.ModelOption{{
+				Model:                  "claude-sonnet-4-5",
+				DisplayName:            "Claude Sonnet 4.5",
+				IsDefault:              true,
+				DefaultReasoningEffort: "high",
+				SupportedEfforts:       []string{"low", "medium", "high"},
+			}},
+		})
+		openPickerScope(t, a, tt, blkID, agentproto.EngineClaude)
+
+		refreshLbl := a.msg().ExtCliRefreshModelsAction()
+		if _, ok := tt.AccessByRole(ui.RoleButton, refreshLbl); !ok {
+			t.Fatalf("missing Claude refresh button, texts=%v", tt.Texts())
+		}
+		saveSchedulingRenderSnapshot(t, tt, "model-picker-refresh-claude")
+		before := gw.CallCount("provider.refresh")
+		click(t, tt, refreshLbl)
+		waitForPicker(t, tt, "Claude model refresh request", func() bool {
+			return gw.CallCount("provider.refresh") > before
+		})
+		if !pickerCallHasTrue(gw, "provider.refresh", "force") {
+			t.Fatalf("Claude refresh was not forced: %+v", gw.Calls())
+		}
+	})
+
+	t.Run("antigravity", func(t *testing.T) {
+		_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+		gw := pickerFakeGateway(t, a)
+		a.chatCtrl().ApplyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
+			Installed: true,
+			Account:   agentproto.AccountStatus{SignedIn: true},
+			Models: []agentproto.ModelOption{{
+				Model:       "gemini-3-pro",
+				DisplayName: "Gemini 3 Pro",
+				IsDefault:   true,
+			}},
+		})
+		openPickerScope(t, a, tt, blkID, agentproto.EngineAntigravity)
+
+		refreshLbl := a.msg().ExtCliRefreshModelsAction()
+		if _, ok := tt.AccessByRole(ui.RoleButton, refreshLbl); !ok {
+			t.Fatalf("missing Antigravity refresh button, texts=%v", tt.Texts())
+		}
+		saveSchedulingRenderSnapshot(t, tt, "model-picker-refresh-antigravity")
+		before := gw.CallCount("provider.refresh")
+		click(t, tt, refreshLbl)
+		waitForPicker(t, tt, "Antigravity model refresh request", func() bool {
+			return gw.CallCount("provider.refresh") > before
+		})
+		if !pickerCallHasTrue(gw, "provider.refresh", "refresh_models") {
+			t.Fatalf("Antigravity refresh did not request models: %+v", gw.Calls())
+		}
+	})
+}
+
+func TestAgentModelPickerRefreshDisabledWhileLoading(t *testing.T) {
+	t.Run("codex", func(t *testing.T) {
+		_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+		a.chatCtrl().State.ProviderStat.DaemonLoading = true
+		t.Cleanup(func() { a.chatCtrl().State.ProviderStat.DaemonLoading = false })
+		openPickerScope(t, a, tt, blkID, agentproto.EngineCodex)
+		assertPickerRefreshDisabled(t, tt, a.msg().ExtCliRefreshModelsAction())
+	})
+
+	t.Run("antigravity", func(t *testing.T) {
+		_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+		a.chatCtrl().ApplyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
+			Installed: true,
+			Account:   agentproto.AccountStatus{SignedIn: true},
+			Models: []agentproto.ModelOption{{
+				Model:       "gemini-3-pro",
+				DisplayName: "Gemini 3 Pro",
+				IsDefault:   true,
+			}},
+		})
+		a.chatCtrl().State.ProviderStat.AntigravityLoading = true
+		t.Cleanup(func() { a.chatCtrl().State.ProviderStat.AntigravityLoading = false })
+		openPickerScope(t, a, tt, blkID, agentproto.EngineAntigravity)
+		assertPickerRefreshDisabled(t, tt, a.msg().ExtCliRefreshModelsAction())
+	})
+}
+
+func TestAgentModelPickerRefreshAbsentInFavorites(t *testing.T) {
+	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	openPickerScope(t, a, tt, blkID, chat.ComposerScopeFavorites)
+	if info, ok := tt.AccessByRole(ui.RoleButton, a.msg().ExtCliRefreshModelsAction()); ok {
+		t.Fatalf("favorites picker unexpectedly shows refresh at %+v", info.Bounds)
+	}
+}
+
+func openPickerScope(t *testing.T, a *app, tt *testpreview.Tester, blkID, scope string) {
+	t.Helper()
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.ModelListOpen = true
+	pv.PickerUI.ModelPickerQuery = ""
+	pv.PickerUI.ModelPickerScope = scope
+	tt.Frame()
+	tt.Frame()
+}
+
+func pickerFakeGateway(t *testing.T, a *app) *FakeGateway {
+	t.Helper()
+	gw, ok := a.gwMgr().Gateway().(*FakeGateway)
+	if !ok {
+		t.Fatalf("expected fake gateway, got %T", a.gwMgr().Gateway())
+	}
+	return gw
+}
+
+func pickerCallHasTrue(gw *FakeGateway, method, key string) bool {
+	for _, call := range gw.Calls() {
+		if call.Method != method {
+			continue
+		}
+		var params map[string]any
+		if json.Unmarshal(call.Params, &params) != nil {
+			continue
+		}
+		if value, _ := params[key].(bool); value {
+			return true
+		}
+	}
+	return false
+}
+
+func waitForPicker(t *testing.T, tt *testpreview.Tester, want string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if cond() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s, texts=%v", want, tt.Texts())
+		}
+		tt.Frame()
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func assertPickerRefreshDisabled(t *testing.T, tt *testpreview.Tester, label string) {
+	t.Helper()
+	info, ok := tt.AccessByRole(ui.RoleButton, label)
+	if !ok {
+		t.Fatalf("missing refresh button %q, texts=%v", label, tt.Texts())
+	}
+	if !info.Disabled {
+		t.Fatalf("refresh button %q is not disabled while loading", label)
+	}
 }
 
 func starButtonAtY(all []ui.AccessInfo, label string, y float32) (ui.AccessInfo, bool) {
@@ -413,6 +601,18 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	}
 	saveMobileRenderPNG(t, dir, "mobile-model-picker-01-browse", tt)
 
+	// The refresh action is pinned below the scroll area, so it stays visible
+	// without scrolling the model rows.
+	refreshLbl := a.msg().ExtCliRefreshModelsAction()
+	refreshBtn, ok := tt.AccessByRole(ui.RoleButton, refreshLbl)
+	if !ok {
+		t.Fatalf("missing pinned mobile refresh button, texts=%v", tt.Texts())
+	}
+	if refreshBtn.Bounds.Y < 0 || refreshBtn.Bounds.Y+refreshBtn.Bounds.H > 852 {
+		t.Fatalf("mobile refresh button is outside the viewport: %+v", refreshBtn.Bounds)
+	}
+	saveMobileRenderPNG(t, dir, "mobile-model-picker-03-refresh", tt)
+
 	// 2. Verify active agent pill (Antigravity) is visible without horizontal scroll,
 	//    and at least 5 model rows fit cleanly in browse mode.
 	agyPill, ok := tt.AccessByRole(ui.RoleButton, "Antigravity")
@@ -494,4 +694,44 @@ func TestMobileModelPickerNoKeyboardTrapAndSearchMode(t *testing.T) {
 	if pv.PickerUI.ModelPickerOpen {
 		t.Fatal("expected Done button to close mobile model picker sheet")
 	}
+}
+
+func TestMobileModelPickerRefreshPinnedLandscape(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
+	a.prefs.Interface.Language = "en"
+	a.chatCtrl().ApplyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
+		Installed: true,
+		Account:   agentproto.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
+		Models: []agentproto.ModelOption{
+			{Model: "gemini-4-neon", DisplayName: "Gemini 4 Neon", IsDefault: true, DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high"}},
+			{Model: "gemini-4-carbon", DisplayName: "Gemini 4 Carbon", DefaultReasoningEffort: "high", SupportedEfforts: []string{"low", "medium", "high"}},
+			{Model: "gemini-4-argon", DisplayName: "Gemini 4 Argon", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
+		},
+	})
+	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
+	pv.PickerUI.EngineOverride = agentproto.EngineAntigravity
+	pv.PickerUI.ModelOverride = "gemini-4-neon"
+	pv.PickerUI.EffortOverride = "high"
+
+	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(a.view, 844, 390, ui.TesterOptions{Preferences: prefs, Dark: true})
+	tt.SetInsets(0, 47, 21, 47)
+	tt.Frame()
+	tt.Frame()
+	if !a.viewport.IsShort() || a.viewport.UsableW < 540 {
+		t.Fatalf("expected short landscape viewport, got %+v", a.viewport)
+	}
+
+	pv.PickerUI.ModelPickerOpen = true
+	tt.Frame()
+	tt.Frame()
+	refresh, ok := tt.AccessByRole(ui.RoleButton, a.msg().ExtCliRefreshModelsAction())
+	if !ok {
+		t.Fatalf("missing pinned landscape refresh button, texts=%v", tt.Texts())
+	}
+	if refresh.Bounds.Y+refresh.Bounds.H > 390-21+1 {
+		t.Fatalf("landscape refresh button is clipped by the bottom safe area: %+v", refresh.Bounds)
+	}
+	saveMobileRenderPNG(t, dir, "mobile-model-picker-landscape-refresh", tt)
 }

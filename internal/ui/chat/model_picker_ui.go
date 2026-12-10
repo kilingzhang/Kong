@@ -176,7 +176,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 
 func (a *Controller) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortFrameCtx, scopeLoading bool) {
 	p, tones, surf, tx, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.st
-	keyID, popSID, scope := fc.KeyID, fc.popSID, fc.Scope
+	keyID, scope := fc.KeyID, fc.Scope
 	if scopeLoading && len(fc.visibleRows) == 1 && fc.visibleRows[0].Value == "" {
 		ui.Row(c.Key("model-loading-footer-"+keyID+"-"+scope)).FillWidth().Padding(6, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ExplorerLoading()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
@@ -202,28 +202,86 @@ func (a *Controller) renderModelPickerRowsFooter(c *ui.Context, fc *modelEffortF
 			*st.Expanded = !*st.Expanded
 		})
 	}
-	if fc.q == "" && kit.IsSecondaryOptionalCLIDriver(scope) {
-		a.gwMgr.EnsureExtCLIMaps()
-		loadingKey := a.gwMgr.ExternalEngineModelsKey(popSID, scope)
-		isLoading := a.State.BinExtB.ExtModelsLoading[loadingKey]
-		refreshLbl := tx.ExtCliRefreshModelsAction()
-		refreshBtn := ui.ButtonBase(c.Key("model-ext-refresh-"+keyID+"-"+scope)).
-			FillWidth().MinHeight(a.Host.TouchControlSize(c, 26)).Radius(8).Padding(0, 8).
-			AlignItems(ui.Center).Justify(ui.Center).Label(refreshLbl).Disabled(isLoading)
-		if isLoading {
-			refreshBtn.Opacity(0.5)
-		} else if refreshBtn.Pressed() {
-			refreshBtn.Background(p.Pressed)
-		} else if kit.TouchHover(c, refreshBtn) {
-			refreshBtn.Background(surf.RowHover)
-		}
-		kit.ApplyTouchPressScale(c, refreshBtn, 0.97, fc.DisableMotion)
-		refreshBtn.Children(func() { ui.Text(c, refreshLbl).FontSize(11.5).TextColor(tones.Tertiary).SingleLine() })
-		refreshBtn.OnClick(func() {
-			a.Host.TouchHapticSelection(c)
-			a.gwMgr.RefreshExternalEngineModelsAsync(popSID, scope, true)
-		})
+}
+
+// modelPickerRefreshEngine reports the canonical engine a model picker scope can
+// refresh. Favorites and orchestration scopes have no provider model catalog.
+func modelPickerRefreshEngine(scope string) (string, bool) {
+	eng, ok := agentproto.ParseEngine(scope)
+	if !ok {
+		return "", false
 	}
+	switch eng {
+	case agentproto.EngineCodex, agentproto.EngineClaude, agentproto.EngineAntigravity:
+		return eng, true
+	}
+	if kit.IsSecondaryOptionalCLIDriver(eng) {
+		return eng, true
+	}
+	return "", false
+}
+
+func modelPickerCanRefresh(scope, query string) (string, bool) {
+	if strings.TrimSpace(query) != "" {
+		return "", false
+	}
+	return modelPickerRefreshEngine(scope)
+}
+
+func (a *Controller) refreshModelPickerScope(c *ui.Context, popSID, engine string) {
+	switch engine {
+	case agentproto.EngineCodex:
+		a.RefreshCodexStatusForServerAsync(popSID)
+	case agentproto.EngineClaude:
+		a.Host.RefreshClaudeStatusForServerAsync(popSID, true)
+	case agentproto.EngineAntigravity:
+		a.RefreshAntigravityModelsForServerAsync(popSID)
+	default:
+		if kit.IsSecondaryOptionalCLIDriver(engine) {
+			a.gwMgr.RefreshExternalEngineModelsAsync(popSID, engine, true)
+		}
+	}
+	a.Host.InvalidateAllWindows()
+}
+
+func (a *Controller) renderModelPickerRefreshFooter(c *ui.Context, fc *modelEffortFrameCtx, keySuffix string) {
+	if _, ok := modelPickerCanRefresh(fc.Scope, fc.q); !ok {
+		return
+	}
+	ui.Column(c.Key("model-picker-refresh-footer-"+fc.KeyID+"-"+keySuffix)).
+		FillWidth().Shrink(0).Padding(6, 0, 0, 0).
+		BorderWidth(1, 0, 0, 0).BorderColor(fc.Surf.PopoverBorder).
+		Children(func() {
+			a.renderModelPickerRefreshAction(c, fc, keySuffix)
+		})
+}
+
+func (a *Controller) renderModelPickerRefreshAction(c *ui.Context, fc *modelEffortFrameCtx, keySuffix string) {
+	p, tones, surf, tx := fc.P, fc.Tones, fc.Surf, fc.Tx
+	engine, ok := modelPickerCanRefresh(fc.Scope, fc.q)
+	if !ok {
+		return
+	}
+	loading := a.Host.ModelCatalogLoadingForEngine(fc.popSID, engine)
+	label := tx.ExtCliRefreshModelsAction()
+	btn := ui.ButtonBase(c.Key("model-refresh-"+fc.KeyID+"-"+engine+"-"+keySuffix)).
+		FillWidth().Height(a.Host.TouchControlSize(c, 26)).Padding(0, 8).Radius(8).Center().
+		Label(label).Disabled(loading)
+	if loading {
+		btn.Opacity(0.5)
+	} else if btn.Pressed() {
+		btn.Background(p.Pressed)
+	} else if kit.TouchHover(c, btn) {
+		btn.Background(surf.RowHover)
+	}
+	kit.ApplyTouchPressScale(c, btn, 0.97, fc.DisableMotion)
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+	})
+	btn.OnClick(func() {
+		a.Host.TouchHapticSelection(c)
+		a.refreshModelPickerScope(c, fc.popSID, engine)
+	})
 }
 
 func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx, railW, panelMaxH float32) {
@@ -381,15 +439,15 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 	winW, winH := c.Size()
 	type modelSplitWidthCacheKey struct{ keyID string }
 	type modelSplitWidthCache struct {
-		agentsLen     int
-		firstAgent    string
-		rowsLen       int
-		firstRow      string
-		lastRow       string
-		hasOrc        bool
-		hasConfigOrc  bool
-		railW         float32
-		rawPanelW     float32
+		agentsLen    int
+		firstAgent   string
+		rowsLen      int
+		firstRow     string
+		lastRow      string
+		hasOrc       bool
+		hasConfigOrc bool
+		railW        float32
+		rawPanelW    float32
 	}
 	wCache := ui.Local(c.Root(), modelSplitWidthCacheKey{keyID: fc.KeyID}, func() modelSplitWidthCache {
 		return modelSplitWidthCache{}
@@ -498,11 +556,16 @@ func (a *Controller) renderModelPickerDesktopSplit(c *ui.Context, fc *modelEffor
 	}
 	rightPane.Children(func() {
 		a.renderModelPickerSearchBar(c, fc)
-		scrollMaxH := max(float32(96), panelMaxH-52)
+		refreshFooterH := float32(0)
+		if _, ok := modelPickerCanRefresh(fc.Scope, fc.q); ok {
+			refreshFooterH = a.Host.TouchControlSize(c, 26) + 13
+		}
+		scrollMaxH := max(float32(96), panelMaxH-52-refreshFooterH)
 		deskScrollSt := ui.Local(c.Root(), "model-picker-desk-scroll-st-"+fc.KeyID, func() ui.ScrollState { return ui.ScrollState{} })
 		ui.Scroll(c.Key("model-picker-scroll-" + fc.KeyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(scrollMaxH).TrackScroll(deskScrollSt).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() { a.renderModelPickerRows(c, fc, deskScrollSt.Y, scrollMaxH) })
 		})
+		a.renderModelPickerRefreshFooter(c, fc, "desktop")
 	})
 }
 

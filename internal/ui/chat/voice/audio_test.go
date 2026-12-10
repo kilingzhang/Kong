@@ -1,0 +1,90 @@
+package voice
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"kong/internal/kongrpc"
+)
+
+type remoteAudioTestHost struct {
+	*fakeHost
+	usesGatewayFS bool
+	fetchCalls    atomic.Int32
+	fetched       chan struct{}
+}
+
+func (h *remoteAudioTestHost) UsesGatewayFS(string) bool        { return h.usesGatewayFS }
+func (h *remoteAudioTestHost) HasControlBackendFor(string) bool { return h.usesGatewayFS }
+func (h *remoteAudioTestHost) CallServerNode(_ context.Context, _ string, method string, _ any, out any) error {
+	if method == "fs.stat" {
+		if st, ok := out.(*kongrpc.FSStatOutput); ok {
+			st.Exists = true
+			st.Size = 128
+		}
+	}
+	return nil
+}
+func (h *remoteAudioTestHost) FetchNodeMediaToCache(_ context.Context, _ string, _ string, _ int64, _ time.Time, _ int64, _ string) (string, error) {
+	h.fetchCalls.Add(1)
+	if h.fetched != nil {
+		select {
+		case h.fetched <- struct{}{}:
+		default:
+		}
+	}
+	return "", nil
+}
+
+func TestLocalAudioOnRemoteServerAvoidsRemoteDownload(t *testing.T) {
+	stateDir := t.TempDir()
+	voiceDir := filepath.Join(stateDir, "voice")
+	if err := os.MkdirAll(voiceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	localClip := filepath.Join(voiceDir, "memo.wav")
+	if err := os.WriteFile(localClip, []byte("not-decoded-yet"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := &remoteAudioTestHost{
+		fakeHost:      &fakeHost{stateDir: stateDir},
+		usesGatewayFS: true,
+		fetched:       make(chan struct{}, 1),
+	}
+	ctrl := New(h)
+
+	if got := ctrl.ResolvedAudioSource("dev", localClip); got != localClip {
+		t.Fatalf("ResolvedAudioSource(local client file) = %q, want %q", got, localClip)
+	}
+	if ctrl.RemoteAudioLoading("dev", localClip) {
+		t.Fatal("expected RemoteAudioLoading false for local client recording")
+	}
+
+	ctrl.ToggleAudioPlaybackForServer("dev", localClip)
+	if n := h.fetchCalls.Load(); n != 0 {
+		t.Fatalf("expected zero remote fetches for local recording, got %d", n)
+	}
+	if ctrl.RemoteAudioLoading("dev", localClip) {
+		t.Fatal("expected RemoteAudioLoading to stay false for local recording")
+	}
+
+	// Non-existent remote workspace audio on "dev" still uses remote loading.
+	remoteClip := "/Users/dev/Kong/testdata/remote.wav"
+	if ctrl.RemoteAudioLoading("dev", remoteClip) {
+		t.Fatal("expected initial RemoteAudioLoading false before toggle")
+	}
+	ctrl.ToggleAudioPlaybackForServer("dev", remoteClip)
+	select {
+	case <-h.fetched:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected remote clip on dev to trigger FetchNodeMediaToCache")
+	}
+	if n := h.fetchCalls.Load(); n == 0 {
+		t.Fatal("expected fetchCalls > 0 for remote clip")
+	}
+}

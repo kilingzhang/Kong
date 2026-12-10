@@ -377,6 +377,7 @@ type SessionCheckoutTagOpts struct {
 	IconColor      ui.Color
 	Shrink         float32
 	TextTranslateY float32
+	IconTranslateY float32
 	Tooltip        string
 }
 
@@ -445,7 +446,9 @@ func RenderSessionCheckoutTag(c *ui.Context, opts SessionCheckoutTagOpts) {
 			return
 		}
 		ic := GitIcon.DrawView(c, iconSize, iconColor, 0, true).Shrink(0)
-		if opts.TextTranslateY != 0 {
+		if opts.IconTranslateY != 0 {
+			ic.Translate(0, opts.IconTranslateY)
+		} else if opts.TextTranslateY != 0 {
 			ic.Translate(0, opts.TextTranslateY*0.25)
 		}
 		txt := ui.Text(c, disp.Label).FontSize(fontSize).FontWeight(400).TextColor(labelColor).

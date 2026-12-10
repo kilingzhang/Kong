@@ -247,7 +247,11 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 			hdr.Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 					if isProviderSwitch && switchToEngine != "" {
-						kit.EngineBrandIcon(switchToEngine).DrawView(c, 12, tones.Secondary, 0, false).Shrink(0)
+						ui.Box(c).Size(12, 16).Center().Shrink(0).Children(func() {
+							kit.EngineBrandIcon(switchToEngine).DrawView(
+								c, kit.EngineBrandOpticalSize(switchToEngine, 10), tones.Secondary, 0, false,
+							).Translate(0, 0.5)
+						})
 					} else if isGoalEvent {
 						goalIcon.StandardView(c, accentColor).Shrink(0)
 					} else {
@@ -262,8 +266,9 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 						ctrl.renderSchedulerEventMarkdown(c, args, title, titleColor, 1)
 					}
 					if transition != "" {
-						ui.Box(c).Padding(1.5, 6.5).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(0).Children(func() {
-							ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(accentColor).SingleLine()
+						ui.Box(c).Padding(1.5, 6.5).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(2).MinWidth(0).Children(func() {
+							ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(accentColor).
+								SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 						})
 					}
 					if hasDetails {

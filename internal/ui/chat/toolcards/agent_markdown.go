@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/agentproto"
 	"kong/internal/workbench"
 )
@@ -57,7 +58,13 @@ func RenderAgentMarkdownElement(c *ui.Context, args AgentMarkdownElementOpts) ui
 		o.Theme = &theme
 		opts = o
 	}
-	el := workbench.RenderMarkdown(c, src, opts, args.Streaming || previewCut)
+	streaming := args.Streaming || previewCut
+	if args.MaxLines == 1 {
+		if single, ok := renderSingleLineMarkdownRichText(c, src, opts, streaming); ok {
+			return single
+		}
+	}
+	el := workbench.RenderMarkdown(c, src, opts, streaming)
 	if args.MaxLines > 0 {
 		lineH := opts.Theme.FontSize * opts.Theme.LineHeight
 		el = el.MaxHeight(float32(args.MaxLines) * lineH).Clip()
@@ -73,11 +80,173 @@ func RenderAgentMarkdownElement(c *ui.Context, args AgentMarkdownElementOpts) ui
 			})
 		}
 		if width > 0 {
-			return el.Width(width + 2).Shrink(1).MinWidth(0)
+			return el.MaxWidth(width + 2).Shrink(1).MinWidth(0)
 		}
 		return el.Shrink(1).MinWidth(0)
 	}
 	return el.FillWidth().MinWidth(0)
+}
+
+type singleLineInlineStyle struct {
+	weight int
+	italic bool
+	strike bool
+	code   bool
+	inLink bool
+	color  ui.Color
+}
+
+// renderSingleLineMarkdownRichText turns single-block inline Markdown into one
+// ui.RichText so single-line titles and previews truncate with an ellipsis and
+// never overflow Column containers.
+func renderSingleLineMarkdownRichText(c *ui.Context, src string, opts *markdown.Options, streaming bool) (ui.Element, bool) {
+	if opts == nil || opts.Theme == nil || opts.ColorLiterals || opts.RichTokens || opts.InlineChip != nil {
+		return ui.Element{}, false
+	}
+	th := opts.Theme
+	ext := opts.Extensions
+	if ext == 0 {
+		ext = parser.Default
+	}
+	doc := parser.New(ext)
+	doc.SetStreaming(streaming)
+	doc.Set(workbench.NormalizeMarkdownText(src))
+	if doc.Len() != 2 {
+		return ui.Element{}, false
+	}
+	blk := doc.Block(1)
+	if blk.Next != 2 || (blk.Kind != parser.Paragraph && blk.Kind != parser.Heading) {
+		return ui.Element{}, false
+	}
+
+	baseSize := th.FontSize
+	if baseSize <= 0 {
+		baseSize = 13
+	}
+	baseWeight := 0
+	baseColor := th.Text
+	if blk.Kind == parser.Heading {
+		h := th.Headings[blk.Level-1]
+		if h.Size > 0 {
+			baseSize = th.FontSize * h.Size
+		}
+		if h.Weight > 0 {
+			baseWeight = h.Weight
+		}
+		if h.Color.A != 0 {
+			baseColor = h.Color
+		}
+	}
+	strongWeight := th.StrongWeight
+	if strongWeight <= 0 {
+		strongWeight = max(baseWeight, 600)
+	}
+	codeScale := th.InlineCodeSize
+	if codeScale <= 0 {
+		codeScale = th.CodeSize
+	}
+	if codeScale <= 0 {
+		codeScale = 0.875
+	}
+	codeSize := baseSize * codeScale
+
+	inlines := doc.Inlines(1)
+	var spans []ui.Span
+	var walk func(from, to int, st singleLineInlineStyle) bool
+	walk = func(from, to int, st singleLineInlineStyle) bool {
+		for k := from; k < to; k = inlines[k].Next {
+			n := &inlines[k]
+			switch n.Kind {
+			case parser.Text, parser.Mention, parser.Reference:
+				if n.Text == "" {
+					continue
+				}
+				spans = append(spans, singleLineSpan(n.Text, th, baseSize, codeSize, st))
+			case parser.SoftBreak, parser.LineBreak:
+				spans = append(spans, singleLineSpan(" ", th, baseSize, codeSize, st))
+			case parser.Code:
+				if n.Text == "" {
+					continue
+				}
+				cs := st
+				cs.code = true
+				spans = append(spans, singleLineSpan(n.Text, th, baseSize, codeSize, cs))
+			case parser.Emphasis:
+				cs := st
+				cs.italic = true
+				if !walk(k+1, n.Next, cs) {
+					return false
+				}
+			case parser.Strong:
+				cs := st
+				cs.weight = strongWeight
+				if cs.color.A == 0 && !cs.inLink && th.Strong != th.Text && th.Strong.A != 0 {
+					cs.color = th.Strong
+				}
+				if !walk(k+1, n.Next, cs) {
+					return false
+				}
+			case parser.Strikethrough:
+				cs := st
+				cs.strike = true
+				if !walk(k+1, n.Next, cs) {
+					return false
+				}
+			case parser.Link:
+				cs := st
+				cs.inLink = true
+				if th.Link.A != 0 {
+					cs.color = th.Link
+				}
+				if th.LinkWeight > cs.weight {
+					cs.weight = th.LinkWeight
+				}
+				if !walk(k+1, n.Next, cs) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if !walk(0, len(inlines), singleLineInlineStyle{weight: baseWeight}) || len(spans) == 0 {
+		return ui.Element{}, false
+	}
+
+	el := ui.RichText(c, spans...).FontSize(baseSize).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+	if th.Font != "" {
+		el.Font(th.Font)
+	}
+	if baseWeight > 0 {
+		el.FontWeight(baseWeight)
+	}
+	if baseColor.A != 0 {
+		el.TextColor(baseColor)
+	}
+	return el, true
+}
+
+func singleLineSpan(text string, th *markdown.Theme, baseSize, codeSize float32, st singleLineInlineStyle) ui.Span {
+	sp := ui.Span{
+		Text:          text,
+		Weight:        st.weight,
+		Italic:        st.italic,
+		Strikethrough: st.strike,
+		Color:         st.color,
+	}
+	if st.code {
+		sp.Font = th.CodeFont
+		sp.Size = codeSize
+		sp.Background = th.CodeBackground
+		sp.Radius = max(3, codeSize/4)
+		if !st.inLink && th.Code.A != 0 {
+			sp.Color = th.Code
+		}
+	} else if baseSize > 0 {
+		sp.Size = baseSize
+	}
+	return sp
 }
 
 // cloneMarkdownOptions copies the exported surface of opts. A plain struct

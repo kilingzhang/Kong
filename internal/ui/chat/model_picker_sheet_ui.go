@@ -387,6 +387,7 @@ func (a *Controller) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffort
 				rowsScroll.Children(func() {
 					ui.Column(c).FillWidth().Gap(3).Padding(6, 0, 8, 0).Children(func() { a.renderModelPickerRows(c, fc, sheetScrollSt.Y, viewH) })
 				})
+				a.renderModelPickerRefreshFooter(c, fc, "landscape")
 			})
 		})
 		return
@@ -400,7 +401,7 @@ func (a *Controller) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffort
 		}
 		a.renderModelPickerSearchBar(c, fc)
 	})
-	rowsScroll := ui.Scroll(c.Key("model-effort-sheet-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).TrackScroll(sheetScrollSt).ScrollbarAxes(false, true).Clip()
+	rowsScroll := ui.Scroll(c.Key("model-effort-sheet-scroll-"+keyID)).FillWidth().Grow(1).MinHeight(0).TrackScroll(sheetScrollSt).ScrollbarAxes(false, true).Clip()
 	viewH := rowsScroll.LayoutBounds().H
 	if viewH <= 0 {
 		viewH = 380
@@ -408,6 +409,7 @@ func (a *Controller) renderModelEffortMobileSheet(c *ui.Context, fc *modelEffort
 	rowsScroll.Children(func() {
 		ui.Column(c).FillWidth().Gap(4).Padding(6, 0, 14, 0).Children(func() { a.renderModelPickerRows(c, fc, sheetScrollSt.Y, viewH) })
 	})
+	a.renderModelPickerRefreshFooter(c, fc, "sheet")
 }
 
 func (a *Controller) populateModelEffortPopoverCached(c *ui.Context, fc *modelEffortFrameCtx) {

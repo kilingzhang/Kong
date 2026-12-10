@@ -298,7 +298,6 @@ func (ctrl *Controller) RenderComposerControls(c *ui.Context, args ControlsArgs)
 			kit.AgentBranchIcon.StandardView(c, iconColor).Shrink(0)
 			if !iconOnlyBranch {
 				ui.Text(c, modeLabel).FontSize(12).TextColor(textColor).SingleLine().Ellipsis("…").MaxWidth(180).MinWidth(0)
-				kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 			}
 		})
 		modeBtn.OnClick(func() {
@@ -327,7 +326,6 @@ func (ctrl *Controller) RenderComposerControls(c *ui.Context, args ControlsArgs)
 			}
 			baseBtn.Children(func() {
 				ui.Text(c, baseLabel).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(160).MinWidth(0)
-				kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 			})
 			baseBtn.OnClick(func() {
 				ps.BaseMenuOpen = !ps.BaseMenuOpen

@@ -59,7 +59,6 @@ func (ctrl *Controller) RenderComposerReposControl(c *ui.Context, vc PopoverCtrl
 		}
 		reposBtn.Children(func() {
 			ui.Text(c, chipLabel).FontSize(12).TextColor(p.Text).SingleLine()
-			kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 		})
 		reposBtn.OnClick(func() {
 			ps.ReposMenuOpen = !ps.ReposMenuOpen

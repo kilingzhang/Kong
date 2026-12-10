@@ -77,3 +77,40 @@ func TestSchedulerEventCardRendersMarkdownTitle(t *testing.T) {
 		})
 	}
 }
+
+func TestSchedulerEventProviderSwitchTruncatesLongTransitionPill(t *testing.T) {
+	const longModel = "google-ai-ultra/gemini-4-hydra-very-long-model-name"
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		opts := &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())}
+		ctrl := NewController(nil)
+		ui.Column(c).Width(362).Padding(0, 14).Children(func() {
+			ctrl.RenderSchedulerEventCard(c, SchedulerEventCardArgs{
+				T: c.Theme(), P: p, Tones: kit.AgentChatTones(0, c.Theme(), p),
+				Tx:            locales.In("en"),
+				BlockID:       "blk-sched-switch",
+				ProseMdOpts:   opts,
+				PreviewMdOpts: opts,
+				Item: &Item{
+					ID:   "evt-switch",
+					Kind: "scheduler_event",
+					SchedulerEvent: &agentproto.SchedulerEventMeta{
+						EventKind: agentproto.EventKindProviderSwitch,
+						Title:     "Switched from Antigravity to Pi",
+						ToPhase:   agentproto.EnginePi,
+						ToSlot:    longModel,
+					},
+				},
+			})
+		})
+	}, 390, 120)
+	tester.Frame()
+
+	pill, ok := tester.Find(longModel)
+	if !ok {
+		t.Fatalf("missing transition label; texts=%v", tester.Texts())
+	}
+	if pill.X+pill.W > 362-14-10+1 {
+		t.Fatalf("transition label overflowed card right padding: pill=%+v", pill)
+	}
+}

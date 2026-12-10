@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/audio"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 )
 
@@ -180,6 +181,16 @@ func (c *Controller) CacheRemoteAudioPath(key, localPath string) {
 	c.RemoteCache.mu.Unlock()
 }
 
+func (c *Controller) isLocalAudioSource(sid, source string) bool {
+	if c == nil || c.host == nil {
+		return false
+	}
+	if !c.host.UsesGatewayFS(sid) || c.host.CanOpenInLocalHostShell(sid) {
+		return true
+	}
+	return pathfmt.IsClientLocalAttachmentPath(c.host.StateDir(), source) && kit.FileExistsOnDisk(source)
+}
+
 // ResolvedAudioSource returns a cached local path when a remote audio clip has been fetched.
 func (c *Controller) ResolvedAudioSource(serverID, pathOrURI string) string {
 	source := strings.TrimSpace(pathOrURI)
@@ -190,7 +201,7 @@ func (c *Controller) ResolvedAudioSource(serverID, pathOrURI string) string {
 		return source
 	}
 	sid := kit.NormalizeServerID(serverID)
-	if !c.host.UsesGatewayFS(sid) || c.host.CanOpenInLocalHostShell(sid) {
+	if c.isLocalAudioSource(sid, source) {
 		return source
 	}
 	key := kit.QualifyServerEntityID(sid, source)
@@ -210,7 +221,7 @@ func (c *Controller) RemoteAudioLoading(serverID, pathOrURI string) bool {
 		return false
 	}
 	sid := kit.NormalizeServerID(serverID)
-	if !c.host.UsesGatewayFS(sid) || c.host.CanOpenInLocalHostShell(sid) {
+	if c.isLocalAudioSource(sid, source) {
 		return false
 	}
 	key := kit.QualifyServerEntityID(sid, source)
@@ -234,7 +245,7 @@ func (c *Controller) ToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 		return
 	}
 	sid := kit.NormalizeServerID(serverID)
-	if !c.host.UsesGatewayFS(sid) || c.host.CanOpenInLocalHostShell(sid) {
+	if c.isLocalAudioSource(sid, source) {
 		c.ToggleAudioPlayback(source)
 		return
 	}

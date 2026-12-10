@@ -96,3 +96,33 @@ func TestRenderAgentMarkdownElementTwoLinesInNarrowColumn(t *testing.T) {
 		t.Fatalf("two-line Markdown has no visible bounds in a narrow column; texts=%v", tester.Texts())
 	}
 }
+
+func TestRenderAgentMarkdownElementOneLineInColumnDoesNotOverflow(t *testing.T) {
+	const longTitle = "0-IMG_6670.png 第二行水平没对齐 发现了吗 extra words to overflow"
+	var elBounds ui.Rect
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Width(280).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				el := RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+					Source:       "# " + longTitle,
+					Opts:         &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
+					Tone:         ui.Hex("#111111"),
+					ToneOverride: true,
+					MaxLines:     1,
+				})
+				elBounds = el.LayoutBounds()
+			})
+			ui.Text(c, "1m").FontSize(12).Shrink(0)
+		})
+	}, 300, 60)
+	tester.Frame()
+	tester.Frame()
+
+	dur, ok := tester.Find("1m")
+	if !ok {
+		t.Fatalf("missing trailing duration label; texts=%v", tester.Texts())
+	}
+	if elBounds.W <= 0 || elBounds.X+elBounds.W > dur.X+0.5 {
+		t.Fatalf("one-line Markdown in Column overflowed into trailing text: el=%+v dur=%+v", elBounds, dur)
+	}
+}

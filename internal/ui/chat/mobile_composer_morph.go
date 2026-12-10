@@ -458,6 +458,7 @@ func (a *Controller) renderMobileFloatingStatusCluster(c *ui.Context, timelineWr
 		glideAnim := a.Host.AgentScrollGlideAnim()
 		kit.BindTouchClickEnabled(c, jp, showJump, func() {
 			a.Host.TouchHapticLight(c)
+			pv.ScrollAnchor.PinnedTopFollow = false
 			pv.Creating.PinnedBottom = true
 			pv.ScrollAnchor.HoldScrollFrames = 0
 			if disableMotion {

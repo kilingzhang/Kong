@@ -134,7 +134,6 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 		if orchActive {
 			kit.AgentPlanRunIcon.StandardView(c, p.Accent).Shrink(0)
 			ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
-			kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 			return
 		}
 		iconCol := tones.Secondary
@@ -162,7 +161,6 @@ func (a *Controller) renderComposerModelEffortControl(c *ui.Context, args compos
 				renderEffort()
 			}
 		}
-		kit.ChevronUpDown.StandardView(c, tones.Tertiary).Shrink(0)
 	})
 	meBtn.OnClick(func() {
 		a.Host.TouchHapticSelection(c)
