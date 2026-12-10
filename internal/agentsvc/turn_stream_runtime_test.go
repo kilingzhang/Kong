@@ -283,3 +283,46 @@ func TestCommandOutputDeltaRequiresStartedItem(t *testing.T) {
 		t.Fatalf("expected real-cmd output appended cleanly, got %+v", li)
 	}
 }
+
+func TestDeliverSessionEventTruncatesItemFields(t *testing.T) {
+	var s Service
+	var captured []agentproto.SessionEvent
+	s.callbacks.onSessionEvent = func(ev agentproto.SessionEvent) {
+		captured = append(captured, ev)
+	}
+
+	rawOutput := "HEAD_" + strings.Repeat("x", maxItemOutputBytes+2048) + "_TAIL"
+	rawThought := strings.Repeat("思", maxHydrateItemTextBytes/2+256)
+	origItem := &agentproto.TurnItem{
+		ID:          "cmd-1",
+		Kind:        "command",
+		Output:      rawOutput,
+		ThoughtText: rawThought,
+	}
+
+	s.deliverSessionEvent(agentproto.SessionEvent{
+		Type:      "item_completed",
+		SessionID: "trunc-sess",
+		TurnID:    "turn-1",
+		ItemID:    "cmd-1",
+		Item:      origItem,
+	})
+
+	if len(captured) != 1 || captured[0].Item == nil {
+		t.Fatalf("expected 1 delivered event with item, got %+v", captured)
+	}
+	got := captured[0].Item
+	if len(got.Output) > maxItemOutputBytes || !utf8.ValidString(got.Output) {
+		t.Fatalf("output bytes = %d (valid UTF-8=%v), want <= %d", len(got.Output), utf8.ValidString(got.Output), maxItemOutputBytes)
+	}
+	if !strings.HasPrefix(got.Output, "HEAD_") || !strings.HasSuffix(got.Output, "_TAIL") {
+		t.Fatalf("expected head+tail truncation to preserve prefix/suffix, got %q...%q", got.Output[:16], got.Output[len(got.Output)-16:])
+	}
+	wantThought := truncateUTF8Bytes(rawThought, maxHydrateItemTextBytes)
+	if got.ThoughtText != wantThought || !utf8.ValidString(got.ThoughtText) {
+		t.Fatalf("thoughtText bytes = %d (valid UTF-8=%v), want exact truncated %d-byte text", len(got.ThoughtText), utf8.ValidString(got.ThoughtText), len(wantThought))
+	}
+	if origItem.Output != rawOutput || origItem.ThoughtText != rawThought {
+		t.Fatal("deliverSessionEvent mutated caller TurnItem in place")
+	}
+}

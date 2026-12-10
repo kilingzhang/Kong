@@ -66,7 +66,7 @@ func (d *Driver) applyPiBinaryStatus(ctx context.Context, st *agentproto.PiStatu
 		} else {
 			st.Installed = bin.Installed
 			st.Version = strings.TrimSpace(bin.InstalledVersion)
-			st.BinaryPath = strings.TrimSpace(firstNonEmpty(bin.ExecutablePath, bin.RealExecutablePath))
+			st.BinaryPath = agentsvc.FirstNonEmptyTrimmed(bin.ExecutablePath, bin.RealExecutablePath)
 			st.Error = strings.TrimSpace(bin.ErrorDetail)
 			binAuth = strings.TrimSpace(bin.AuthStatus)
 		}
@@ -212,7 +212,7 @@ func readPiModels(path string, st *agentproto.PiStatus) {
 		if displayName == "" {
 			displayName = strings.TrimSpace(name)
 		}
-		baseURL := strings.TrimSpace(firstNonEmpty(provider.BaseURL, provider.BaseURLAlt))
+		baseURL := agentsvc.FirstNonEmptyTrimmed(provider.BaseURL, provider.BaseURLAlt)
 		st.ModelProviders = append(st.ModelProviders, agentproto.PiModelProvider{
 			Name:       displayName,
 			API:        strings.TrimSpace(provider.API),
@@ -292,13 +292,4 @@ func safePiAuthType(raw string) string {
 		}
 	}
 	return typ
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }

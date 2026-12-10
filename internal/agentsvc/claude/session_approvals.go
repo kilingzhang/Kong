@@ -175,7 +175,7 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 	}
 
 	kind, commandStr := classifyApprovalTool(toolName, updatedInput)
-	reason := firstNonEmptyString(safetyReason, strings.TrimSpace(payload.Title), strings.TrimSpace(payload.Description))
+	reason := agentsvc.FirstNonEmptyString(safetyReason, strings.TrimSpace(payload.Title), strings.TrimSpace(payload.Description))
 	dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
 		RequestID:               payload.ToolUseID,
 		TurnID:                  turnID,
@@ -223,7 +223,7 @@ func (s *Session) handleExitPlanModeApproval(turnID string, payload protocol.Can
 	s.mcp.activePermissionMode = "plan"
 	s.mu.Unlock()
 	if planMD := protocol.ParseExitPlanMode(payload.Input); planMD != "" {
-		itemID := firstNonEmptyString(strings.TrimSpace(payload.ToolUseID), turnID+"-plan")
+		itemID := agentsvc.FirstNonEmptyString(strings.TrimSpace(payload.ToolUseID), turnID+"-plan")
 		s.emitEvent(agentproto.SessionEvent{
 			Type:      "item_completed",
 			SessionID: s.sessionID,

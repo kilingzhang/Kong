@@ -66,19 +66,6 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 
 	case "token_usage_updated":
 		ev = s.applyDriverTokenUsageUpdate(sessionID, ev)
-		if ev.TokenUsage != nil {
-			tok := ev.TokenUsage.LastTurnTotalTokens
-			if tok <= 0 {
-				tok = ev.TokenUsage.TotalTokens
-			}
-			if tok > 0 {
-				s.observeStep(context.Background(), sessionID, StepEvent{
-					TurnID:      firstNonEmptyString(ev.TurnID, s.activeTurn(sessionID)),
-					Kind:        StepKindTokenUsage,
-					TotalTokens: tok,
-				})
-			}
-		}
 		s.emitEvent(ev)
 		return
 

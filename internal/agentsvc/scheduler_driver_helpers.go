@@ -108,8 +108,8 @@ func (s *Service) acquireManagedProviderSession(
 		if caps.SupportsDeveloperInstructions {
 			devInstr, _ := s.composeCodexDeveloperInstructions(sess, in.proj, in.plan, effProfile)
 			cfg.DeveloperInstructions = devInstr
-		} else if effProfile.AppendPrompt != "" {
-			cfg.DeveloperInstructions = effProfile.AppendPrompt
+		} else {
+			cfg.DeveloperInstructions = s.ComposeSessionDeveloperInstructions(sess, in.proj, effProfile.AppendPrompt)
 		}
 		ps, openErr := drv.OpenSession(s.serviceRunCtx(), cfg)
 		if openErr != nil {

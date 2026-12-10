@@ -5,6 +5,7 @@ package antigravity
 import (
 	"encoding/json"
 	"fmt"
+	"kong/internal/agentsvc"
 	"math"
 	"os"
 	"path/filepath"
@@ -453,7 +454,7 @@ func resolveDetachedSwarmRolePrompt(isSwarm bool, launchArgs, launchContent, des
 		}
 	}
 	if role == "" {
-		role = firstNonEmptyTrimmed(descLabel, descRole)
+		role = agentsvc.FirstNonEmptyTrimmed(descLabel, descRole)
 	}
 	if prompt == "" {
 		prompt = launchContent
@@ -523,15 +524,6 @@ func InspectAntigravityDetachedSwarmLaunches(dbPath string, toolCallIDs []string
 		}
 	}
 	return out, nil
-}
-
-func firstNonEmptyTrimmed(vals ...string) string {
-	for _, v := range vals {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
 }
 
 func compareNaturalStrings(a, b string) int {

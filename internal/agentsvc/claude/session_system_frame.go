@@ -111,7 +111,7 @@ func (s *Session) handleSystemInitFrame(sysInit protocol.SystemInitFrame) {
 	}
 	turnID := s.turn.activeTurnID
 	instID := s.providerInstanceID
-	scopeKey := firstNonEmptyString(s.nativeThreadID, s.sessionID)
+	scopeKey := agentsvc.FirstNonEmptyString(s.nativeThreadID, s.sessionID)
 	s.mu.Unlock()
 	if s.driver != nil {
 		for _, name := range connectedMCP {
@@ -333,13 +333,12 @@ func (s *Session) handleCompactBoundaryFrame(turnID, nativeID string, cb *protoc
 		Item:      item,
 	})
 	if cb != nil && cb.PostTokens > 0 {
-		s.emitEvent(agentproto.SessionEvent{
-			Type:      "token_usage_updated",
+		agentsvc.EmitTokenUsage(s.emitEvent, s.emitStep, agentsvc.TokenUsageEmitInput{
 			SessionID: s.sessionID,
-			ThreadID:  nativeID,
+			NativeID:  nativeID,
 			TurnID:    turnID,
 			Status:    agentsvc.TokenUsageStatusStepSync,
-			TokenUsage: &agentproto.TokenUsageSnapshot{
+			Usage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:           cum.TotalTokens,
 				InputTokens:           cum.InputTokens,
 				CachedInputTokens:     cum.CachedInputTokens,
@@ -422,7 +421,7 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 	isMonitorTask := taskType == "monitor" || strings.Contains(taskType, "monitor") || isMonitorCall
 	s.noteSubagentOwnedTaskLocked(taskID, ts.ParentTaskID, ts.OwnedBySubagent)
 	isSleepTimerTask := ts.IsBackgrounded && (taskType == "local_bash" || taskType == "command" || taskType == "bash") &&
-		protocol.IsSleepTimerCommand(firstNonEmptyString(ts.Command, toolCmd, ts.Description))
+		protocol.IsSleepTimerCommand(agentsvc.FirstNonEmptyString(ts.Command, toolCmd, ts.Description))
 	isWakeupTask := taskType == "schedule_wakeup" || strings.Contains(taskType, "wakeup") || isSleepTimerTask
 	if ts.IsBackgrounded || isMonitorTask || isWakeupTask {
 		if s.tasks.activeBgTasks == nil {
@@ -466,7 +465,7 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 			s.tasks.toolUseToTaskID[effToolUseID] = taskID
 		}
 		subOutFile = strings.TrimSpace(ts.OutputFile)
-		sessNativeForSub = firstNonEmptyString(strings.TrimSpace(ts.SessionID), s.nativeThreadID, nativeID)
+		sessNativeForSub = agentsvc.FirstNonEmptyString(strings.TrimSpace(ts.SessionID), s.nativeThreadID, nativeID)
 		procCfgDir = settings.ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), s.procState.procEnv)
 	} else {
 		if s.tasks.ignoredTaskIds == nil {
@@ -517,7 +516,7 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 func (s *Session) startForegroundBashTaskTail(target claudeBashTailTarget, taskID, rawSessionID string) {
 	s.mu.Lock()
 	procEnv := s.procState.procEnv
-	sessNative := firstNonEmptyString(rawSessionID, s.nativeThreadID)
+	sessNative := agentsvc.FirstNonEmptyString(rawSessionID, s.nativeThreadID)
 	if s.tasks.taskTails == nil {
 		s.tasks.taskTails = make(map[string]*activeTaskTail)
 	}
@@ -704,7 +703,7 @@ func (s *Session) handleAPIRetryFrame(turnID, nativeID string, ar protocol.APIRe
 		s.stopRetryBudgetTimerLocked()
 		expectedTurn := s.turn.activeTurnID
 		gen := s.turn.retryBudgetGen
-		capturedErr := firstNonEmptyString(msg, "Claude API retry budget (10m) exhausted.")
+		capturedErr := agentsvc.FirstNonEmptyString(msg, "Claude API retry budget (10m) exhausted.")
 		s.turn.retryBudgetTimer = time.AfterFunc(protocol.DefaultRetryBudgetTimeout, func() {
 			s.mu.Lock()
 			if s.turn.activeTurnID != expectedTurn || s.turn.retryBudgetGen != gen {

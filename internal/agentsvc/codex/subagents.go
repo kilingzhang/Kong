@@ -66,7 +66,7 @@ func (d *Driver) handleParentSubagentWireItem(sess agentproto.Session, threadID,
 		if it == nil {
 			return true
 		}
-		senderTID := firstNonEmpty(strings.TrimSpace(it.SenderThreadId), threadID)
+		senderTID := agentsvc.FirstNonEmptyTrimmed(strings.TrimSpace(it.SenderThreadId), threadID)
 		childIDs := collectCollabChildIDs(it, senderTID, sessTID)
 		if len(childIDs) == 0 {
 			return true
@@ -211,7 +211,7 @@ func (d *Driver) ReadSubagentThreadHeader(ctx context.Context, childThreadID str
 			return agentsvc.SubagentThreadHeader{}, false
 		}
 		th = resumeResp.Thread
-		explicitModel = firstNonEmpty(strings.TrimSpace(resumeResp.Model), strings.TrimSpace(derefStr(th.Model)))
+		explicitModel = agentsvc.FirstNonEmptyTrimmed(strings.TrimSpace(resumeResp.Model), strings.TrimSpace(derefStr(th.Model)))
 		if resumeResp.ReasoningEffort != nil {
 			explicitEffort = string(*resumeResp.ReasoningEffort)
 		} else if th.ReasoningEffort != nil {
@@ -301,14 +301,14 @@ func extractSubagentMetaFromThread(th protocol.Thread) (agentPath, role, nicknam
 		switch sp := sub.(type) {
 		case *protocol.SubAgentSourceThreadSpawn:
 			if sp != nil {
-				agentPath = firstNonEmpty(agentPath, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentPath)))
-				role = firstNonEmpty(role, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentRole)))
-				nickname = firstNonEmpty(nickname, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentNickname)))
+				agentPath = agentsvc.FirstNonEmptyTrimmed(agentPath, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentPath)))
+				role = agentsvc.FirstNonEmptyTrimmed(role, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentRole)))
+				nickname = agentsvc.FirstNonEmptyTrimmed(nickname, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentNickname)))
 			}
 		case protocol.SubAgentSourceThreadSpawn:
-			agentPath = firstNonEmpty(agentPath, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentPath)))
-			role = firstNonEmpty(role, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentRole)))
-			nickname = firstNonEmpty(nickname, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentNickname)))
+			agentPath = agentsvc.FirstNonEmptyTrimmed(agentPath, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentPath)))
+			role = agentsvc.FirstNonEmptyTrimmed(role, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentRole)))
+			nickname = agentsvc.FirstNonEmptyTrimmed(nickname, strings.TrimSpace(derefStr(sp.ThreadSpawn.AgentNickname)))
 		}
 	}
 	switch src := th.Source.Value.(type) {

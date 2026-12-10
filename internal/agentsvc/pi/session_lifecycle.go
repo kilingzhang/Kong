@@ -8,7 +8,6 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"strings"
 	"time"
 )
 
@@ -68,30 +67,23 @@ func (s *Session) Compact(ctx context.Context) error {
 			nativeID := s.nativeThreadID
 			turnID := s.activeTurnID
 			s.mu.Unlock()
-			var ctxWin *int64
-			if stats.ContextUsage.ContextWindow > 0 {
-				w := stats.ContextUsage.ContextWindow
-				ctxWin = &w
-			} else if s.driver != nil {
-				if w := s.driver.lookupContextWindow(curModel); w > 0 {
-					w2 := w
-					ctxWin = &w2
-				}
+			var driverWin int64
+			if s.driver != nil {
+				driverWin = s.driver.lookupContextWindow(curModel)
 			}
-			s.emitEvent(agentproto.SessionEvent{
-				Type:      "token_usage_updated",
+			agentsvc.EmitTokenUsage(s.emitEvent, s.emitStep, agentsvc.TokenUsageEmitInput{
 				SessionID: s.sessionID,
-				ThreadID:  nativeID,
+				NativeID:  nativeID,
 				TurnID:    turnID,
 				Status:    agentsvc.TokenUsageStatusStepSync,
-				TokenUsage: &agentproto.TokenUsageSnapshot{
+				Usage: &agentproto.TokenUsageSnapshot{
 					TotalTokens:           cum.TotalTokens,
 					InputTokens:           cum.InputTokens,
 					CachedInputTokens:     cum.CachedInputTokens,
 					OutputTokens:          cum.OutputTokens,
 					ReasoningOutputTokens: cum.ReasoningOutputTokens,
 					LastTurnTotalTokens:   *stats.ContextUsage.Tokens,
-					ModelContextWindow:    ctxWin,
+					ModelContextWindow:    agentsvc.ResolveContextWindowPtr(stats.ContextUsage.ContextWindow, driverWin),
 				},
 			})
 		}
@@ -99,80 +91,80 @@ func (s *Session) Compact(ctx context.Context) error {
 	return nil
 }
 
+func (s *Session) newIdleReaper() *agentsvc.IdleServiceReaper {
+	var timeout time.Duration
+	if s.driver != nil {
+		timeout = s.driver.idleTimeout
+	}
+	var probeFn func(int) agentsvc.ServiceProbeState
+	if s.driver != nil {
+		probeFn = s.driver.serviceProbe
+	}
+	return agentsvc.NewIdleServiceReaper(agentsvc.IdleServiceReaperConfig{
+		IdleTimeout:           timeout,
+		CanArm:                s.canArmIdle,
+		HasProcessBoundWork:   func() bool { return s.RunningBackgroundTaskCount() > 0 },
+		DelegatedTaskWillWake: s.delegatedTaskWillWake,
+		PID:                   s.liveClientPID,
+		ServiceProbe:          probeFn,
+		OnServicePinned:       s.setServicePinned,
+		OnIdleClose:           s.closeIfStillIdle,
+	})
+}
+
+func (s *Session) idleReaper() *agentsvc.IdleServiceReaper {
+	if s.idle == nil {
+		s.idle = s.newIdleReaper()
+	}
+	return s.idle
+}
+
+func (s *Session) canArmIdleLocked() bool {
+	return s.alive && s.activeTurnID == "" && s.client != nil && s.driver != nil
+}
+
+func (s *Session) canArmIdle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.canArmIdleLocked()
+}
+
+func (s *Session) liveClientPID() int {
+	s.mu.Lock()
+	client := s.client
+	s.mu.Unlock()
+	if client == nil {
+		return 0
+	}
+	return client.PID()
+}
+
+func (s *Session) closeIfStillIdle() {
+	s.mu.Lock()
+	if !s.canArmIdleLocked() || len(s.outlivingTools) > 0 {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	_ = s.Close()
+}
+
 func (s *Session) stopIdleTimerLocked() {
-	if s.idleTimer != nil {
-		s.idleTimer.Stop()
-		s.idleTimer = nil
+	if s.idle != nil {
+		s.idle.Stop()
 	}
 }
 
 func (s *Session) armIdleTimer() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.stopIdleTimerLocked()
-	if !s.alive || s.activeTurnID != "" || s.client == nil || s.driver == nil || s.driver.idleTimeout <= 0 {
-		return
-	}
-	s.idleTimer = time.AfterFunc(s.driver.idleTimeout, s.onIdleTimeout)
-}
-
-func (s *Session) armIdleTimerAfter(delay time.Duration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.stopIdleTimerLocked()
-	if !s.alive || s.activeTurnID != "" || s.client == nil || s.driver == nil {
-		return
-	}
-	if delay <= 0 {
-		delay = s.driver.idleTimeout
-	}
-	s.idleTimer = time.AfterFunc(delay, s.onIdleTimeout)
-}
-
-func (s *Session) onIdleTimeout() {
-	s.mu.Lock()
-	if !s.alive || s.activeTurnID != "" || s.client == nil {
-		s.idleTimer = nil
-		s.mu.Unlock()
-		return
-	}
-	if len(s.outlivingTools) > 0 || len(s.inFlightTools) > 0 {
-		s.mu.Unlock()
-		s.armIdleTimer()
-		return
-	}
-	guard := s.delegatedTaskWillWake
-	client := s.client
+	reaper := s.idleReaper()
+	canArm := s.canArmIdleLocked()
 	s.mu.Unlock()
-
-	// Match T3 Code ProviderSessionManager's delegatedTaskWillWake guard.
-	if guard != nil && guard() {
-		s.armIdleTimer()
+	if !canArm {
+		reaper.Stop()
 		return
 	}
-	if client != nil && client.PID() > 0 {
-		switch s.unmanagedServiceState(client.PID()) {
-		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
-			s.setServicePinned(true)
-			s.armIdleTimerAfter(30 * time.Second)
-			return
-		default:
-			s.setServicePinned(false)
-		}
-	}
-	_ = s.Close()
-}
-
-func (s *Session) unmanagedServiceState(rootPID int) agentsvc.ServiceProbeState {
-	if rootPID <= 1 {
-		return agentsvc.ServiceProbeNone
-	}
-	if s != nil && s.driver != nil && s.driver.serviceProbe != nil {
-		return s.driver.serviceProbe(rootPID)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return agentsvc.ProbeProviderService(ctx, rootPID)
+	reaper.Arm()
 }
 
 // OwnsProviderService reports whether the live Pi process still owns a user
@@ -182,19 +174,9 @@ func (s *Session) OwnsProviderService() bool {
 		return false
 	}
 	s.mu.Lock()
-	client := s.client
+	reaper := s.idleReaper()
 	s.mu.Unlock()
-	if client == nil || client.PID() <= 1 {
-		return false
-	}
-	switch s.unmanagedServiceState(client.PID()) {
-	case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
-		s.setServicePinned(true)
-		return true
-	default:
-		s.setServicePinned(false)
-		return false
-	}
+	return reaper.OwnsService()
 }
 
 func (s *Session) setServicePinned(pinned bool) {
@@ -210,16 +192,9 @@ func (s *Session) setServicePinned(pinned bool) {
 	s.servicePinned = pinned
 	sessionID := s.sessionID
 	s.mu.Unlock()
-	if s.driver == nil || s.driver.svc == nil || strings.TrimSpace(sessionID) == "" {
-		return
+	if s.driver != nil {
+		agentsvc.SetSessionServicePinned(s.driver.svc, sessionID, pinned)
 	}
-	_, _, _ = s.driver.svc.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
-		if st.PinnedByService == pinned {
-			return false
-		}
-		st.PinnedByService = pinned
-		return true
-	})
 }
 
 // ForkSession returns ErrUnsupportedCapability so Kong falls back to portable history handoff.

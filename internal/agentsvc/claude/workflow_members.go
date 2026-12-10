@@ -7,6 +7,7 @@ import (
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"strings"
 	"time"
 )
@@ -224,8 +225,8 @@ func (s *Session) upsertWorkflowMemberChildSession(
 		return member.ChildSessionID
 	}
 	subID := fmt.Sprintf("claude-wf-member:%s:%d", coordSessionID, member.Index)
-	prompt := firstNonEmptyString(member.Prompt, member.Label)
-	model := firstNonEmptyString(member.Model, coordModel)
+	prompt := agentsvc.FirstNonEmptyString(member.Prompt, member.Label)
+	model := agentsvc.FirstNonEmptyString(member.Model, coordModel)
 	childSess, _, _, err := s.driver.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: coordSessionID,
 		ParentThreadID:  coordNativeID,
@@ -303,7 +304,7 @@ func (s *Session) projectOneClaudeWorkflowMember(
 		ms.childSessionID = childID
 	}
 
-	prompt := firstNonEmptyString(member.Prompt, member.Label)
+	prompt := agentsvc.FirstNonEmptyString(member.Prompt, member.Label)
 	var liveItems []agentproto.TurnItem
 	if openIt, openChanged := ms.projector.ensureOpeningItem(fmt.Sprintf("wf-member-%d-prompt-%d", member.Index, attempt), prompt, "", member.StartedAtMs); openChanged {
 		liveItems = append(liveItems, openIt)
@@ -367,7 +368,7 @@ func (s *Session) projectOneClaudeWorkflowMember(
 	ms.agentID = member.AgentID
 	ms.label = member.Label
 	ms.prompt = prompt
-	ms.model = firstNonEmptyString(member.Model, ctx.coordModel)
+	ms.model = agentsvc.FirstNonEmptyString(member.Model, ctx.coordModel)
 	ms.result = member.Result
 	if memberSettled && ms.transcriptRead && drained && ms.projector.textShown && ctx.coordSettled {
 		ms.finalTranscriptRead = true
@@ -427,9 +428,9 @@ func (s *Session) projectClaudeWorkflowMembers(taskID string) {
 	ctx := workflowMemberProjectContext{
 		tid:               tid,
 		coordSessionID:    sub.childSessionID,
-		coordNativeID:     firstNonEmptyString(sub.nativeSessionID, s.nativeThreadID),
-		coordModel:        firstNonEmptyString(sub.model, s.model),
-		coordStatus:       firstNonEmptyString(sub.status, agentproto.SubagentStatusRunning),
+		coordNativeID:     agentsvc.FirstNonEmptyString(sub.nativeSessionID, s.nativeThreadID),
+		coordModel:        agentsvc.FirstNonEmptyString(sub.model, s.model),
+		coordStatus:       agentsvc.FirstNonEmptyString(sub.status, agentproto.SubagentStatusRunning),
 		stopRequestedAtMs: sub.stopRequestedAtMs,
 	}
 	ctx.coordSettled = agentproto.IsSubagentSettledStatus(ctx.coordStatus)

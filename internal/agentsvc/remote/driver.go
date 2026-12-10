@@ -746,12 +746,14 @@ func (s *Session) handleRemoteEvent(ev agentproto.SessionEvent) {
 
 	case "token_usage_updated":
 		if ev.TokenUsage != nil && s.onStep != nil {
-			s.onStep(agentsvc.StepEvent{
-				TurnID:      ev.TurnID,
-				Kind:        agentsvc.StepKindTokenUsage,
-				TokensDelta: ev.TokenUsage.LastTurnTotalTokens,
-				TotalTokens: ev.TokenUsage.TotalTokens,
-			})
+			if step, ok := agentsvc.BuildTokenUsageStepEvent(agentsvc.TokenUsageEmitInput{
+				TurnID:    ev.TurnID,
+				Status:    ev.Status,
+				Usage:     ev.TokenUsage,
+				TurnTotal: ev.TokenUsage.LastTurnTotalTokens,
+			}); ok {
+				s.onStep(step)
+			}
 		}
 
 	case "request_opened":

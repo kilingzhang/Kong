@@ -3,11 +3,12 @@
 package pi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"slices"
 	"strings"
 	"time"
 )
@@ -31,6 +32,10 @@ func (s *Session) finishActiveTurn(status, errText string) {
 	s.activeTurnDone = nil
 	s.activeAborted = false
 	s.activeTurnErr = ""
+	s.pendingEndTurnID = ""
+	s.pendingEndStatus = ""
+	s.pendingEndErr = ""
+	s.pendingEndGen++
 	var terminal []terminalPiTool
 	if status == "completed" && alive && len(s.inFlightTools) > 0 {
 		if s.outlivingTools == nil {
@@ -55,7 +60,11 @@ func (s *Session) finishActiveTurn(status, errText string) {
 
 	s.emitTerminalPiTools(nativeID, turnID, terminal, status, errText, alive)
 
-	s.flushOpenStreamItem(nativeID, turnID)
+	streamStatus := "completed"
+	if status != "completed" {
+		streamStatus = "interrupted"
+	}
+	s.flushOpenStreamItemWithStatus(nativeID, turnID, streamStatus)
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_completed",
 		SessionID: s.sessionID,
@@ -89,6 +98,12 @@ func (s *Session) failOutlivingTools(status, errText string) {
 }
 
 func (s *Session) emitTerminalPiTools(nativeID, turnID string, terminal []terminalPiTool, status, errText string, alive bool) {
+	slices.SortFunc(terminal, func(a, b terminalPiTool) int {
+		if c := cmp.Compare(a.meta.StartedAtMs, b.meta.StartedAtMs); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.id, b.id)
+	})
 	nowMs := time.Now().UnixMilli()
 	for _, entry := range terminal {
 		id, meta := entry.id, entry.meta
@@ -140,7 +155,7 @@ func (s *Session) emitTerminalPiTools(nativeID, turnID string, terminal []termin
 			Command:     meta.Command,
 			Cwd:         meta.Cwd,
 			ExitCode:    exitCode,
-			StderrTail:  output,
+			StderrTail:  agentsvc.CapUTF8BytesTail(output, agentsvc.MaxHandoffCommandTailBytes),
 			StartedAtMs: meta.StartedAtMs,
 			DurationMs:  durationMs,
 		})
@@ -152,107 +167,33 @@ func (s *Session) streamTextChunk(nativeID, turnID, itemKind, deltaType, text st
 		return
 	}
 	s.mu.Lock()
-	if s.openStreamKind != "" && s.openStreamKind != itemKind {
-		prevKind := s.openStreamKind
-		prevID := s.openStreamID
-		prevText := s.openStreamText.String()
-		prevStart := s.openStreamStart
-		s.openStreamKind = ""
-		s.openStreamID = ""
-		s.openStreamText.Reset()
-		s.openStreamStart = 0
-		s.mu.Unlock()
-
-		nowMs := time.Now().UnixMilli()
-		s.emitEvent(agentproto.SessionEvent{
-			Type:      "item_completed",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			ItemID:    prevID,
-			Item: &agentproto.TurnItem{
-				ID:            prevID,
-				Kind:          prevKind,
-				Text:          prevText,
-				Status:        "completed",
-				StartedAtMs:   prevStart,
-				CompletedAtMs: nowMs,
-				DurationMs:    max(int64(0), nowMs-prevStart),
-			},
-		})
-		s.mu.Lock()
-	}
-	startedNew := false
-	if s.openStreamKind == "" {
-		s.openStreamKind = itemKind
-		s.openStreamID = fmt.Sprintf("pi-%s-%d", itemKind, s.itemSeq.Add(1))
-		s.openStreamStart = time.Now().UnixMilli()
-		s.openStreamText.Reset()
-		startedNew = true
-	}
-	itemID := s.openStreamID
-	startMs := s.openStreamStart
-	s.openStreamText.WriteString(text)
+	preClose, _, started, curID := s.stream.BeginOrAppend(&s.itemSeq, s.sessionID, nativeID, turnID, itemKind, text)
 	s.mu.Unlock()
 
-	if startedNew {
-		s.emitEvent(agentproto.SessionEvent{
-			Type:      "item_started",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			ItemID:    itemID,
-			Item: &agentproto.TurnItem{
-				ID:          itemID,
-				Kind:        itemKind,
-				Status:      "inProgress",
-				StartedAtMs: startMs,
-			},
-		})
-	}
-	s.emitEvent(agentproto.SessionEvent{
-		Type:      deltaType,
+	agentsvc.EmitTextChunkEvents(s.emitEvent, agentsvc.TextChunkEventInput{
 		SessionID: s.sessionID,
-		ThreadID:  nativeID,
+		NativeID:  nativeID,
 		TurnID:    turnID,
-		ItemID:    itemID,
+		ItemKind:  itemKind,
+		DeltaType: deltaType,
 		Delta:     text,
+		CurID:     curID,
+		PreClose:  preClose,
+		Started:   started,
 	})
 }
 
 func (s *Session) flushOpenStreamItem(nativeID, turnID string) {
-	s.mu.Lock()
-	if s.openStreamKind == "" {
-		s.mu.Unlock()
-		return
-	}
-	kind := s.openStreamKind
-	itemID := s.openStreamID
-	text := s.openStreamText.String()
-	startMs := s.openStreamStart
-	s.openStreamKind = ""
-	s.openStreamID = ""
-	s.openStreamText.Reset()
-	s.openStreamStart = 0
-	s.mu.Unlock()
+	s.flushOpenStreamItemWithStatus(nativeID, turnID, "completed")
+}
 
-	nowMs := time.Now().UnixMilli()
-	s.emitEvent(agentproto.SessionEvent{
-		Type:      "item_completed",
-		SessionID: s.sessionID,
-		ThreadID:  nativeID,
-		TurnID:    turnID,
-		ItemID:    itemID,
-		Item: &agentproto.TurnItem{
-			ID:            itemID,
-			Kind:          kind,
-			Text:          text,
-			Status:        "completed",
-			StartedAtMs:   startMs,
-			CompletedAtMs: nowMs,
-			DurationMs:    max(int64(0), nowMs-startMs),
-		},
-	})
+func (s *Session) flushOpenStreamItemWithStatus(nativeID, turnID, finalStatus string) {
+	s.mu.Lock()
+	ev, _, ok := s.stream.Close(s.sessionID, nativeID, turnID, finalStatus)
+	s.mu.Unlock()
+	if ok {
+		s.emitEvent(ev)
+	}
 }
 
 func piToolClassification(toolName string) (itemKind string, stepKind agentsvc.StepKind) {
@@ -347,12 +288,35 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 	}
 
 	switch head.Type {
+	case "agent_start":
+		s.mu.Lock()
+		s.clearPendingEndLocked(false)
+		s.mu.Unlock()
+
 	case "turn_start":
 		s.mu.Lock()
 		s.turnStepUsageRecorded = false
+		s.clearPendingEndLocked(false)
 		s.mu.Unlock()
 
+	case "auto_retry_start":
+		s.mu.Lock()
+		s.clearPendingEndLocked(true)
+		s.mu.Unlock()
+
+	case "auto_retry_end":
+		s.handlePiAutoRetryEnd(raw, turnID, aborted)
+
+	case "compaction_start":
+		s.mu.Lock()
+		s.clearPendingEndLocked(false)
+		s.mu.Unlock()
+
+	case "compaction_end":
+		s.handlePiCompactionEnd(raw, turnID, aborted)
+
 	case "message_end":
+		s.recordPiMessageErrorState(raw)
 		s.recordPiMessageUsage(raw, nativeID, turnID)
 
 	case "turn_end":
@@ -367,9 +331,9 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 	case "message_update":
 		var ev struct {
 			AssistantMessageEvent *struct {
-				Type  string `json:"type"`
-				Delta string `json:"delta"`
-				Error string `json:"error"`
+				Type  string          `json:"type"`
+				Delta string          `json:"delta"`
+				Error json.RawMessage `json:"error"`
 			} `json:"assistantMessageEvent"`
 		}
 		if json.Unmarshal(raw, &ev) != nil || ev.AssistantMessageEvent == nil {
@@ -381,7 +345,7 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 		case "text_delta":
 			s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", ev.AssistantMessageEvent.Delta)
 		case "error":
-			if msg := strings.TrimSpace(ev.AssistantMessageEvent.Error); msg != "" {
+			if msg := extractPiErrorMessage(ev.AssistantMessageEvent.Error); msg != "" {
 				s.mu.Lock()
 				s.activeTurnErr = msg
 				s.mu.Unlock()
@@ -404,7 +368,7 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 			return
 		}
 		s.emitEvent(agentproto.SessionEvent{
-			Type:      "command_delta",
+			Type:      "command_output_delta",
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
 			TurnID:    turnID,
@@ -416,24 +380,10 @@ func (s *Session) handleRPCEvent(raw json.RawMessage) {
 		s.handlePiToolExecutionEnd(raw, nativeID, turnID)
 
 	case "agent_end":
-		var ev struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(raw, &ev)
-		s.mu.Lock()
-		turnErr := strings.TrimSpace(s.activeTurnErr)
-		s.mu.Unlock()
-		if turnErr == "" {
-			turnErr = strings.TrimSpace(ev.Error)
-		}
-		status := "completed"
-		if aborted {
-			status = "interrupted"
-			turnErr = ""
-		} else if turnErr != "" {
-			status = "failed"
-		}
-		s.finishActiveTurn(status, turnErr)
+		s.handlePiAgentEnd(raw, turnID, aborted)
+
+	case "agent_settled":
+		s.handlePiAgentSettled(raw, aborted)
 	}
 }
 
@@ -745,14 +695,14 @@ func (s *Session) recordPiMessageUsage(raw json.RawMessage, nativeID, turnID str
 		return
 	}
 	u := ev.Message.Usage
-	inTok := max(u.Input, 0) + max(u.CacheRead, 0) + max(u.CacheWrite, 0)
-	cachedTok := max(u.CacheRead, 0)
-	outTok := max(u.Output, 0)
-	reasonTok := min(max(u.Reasoning, 0), outTok)
-	total := u.TotalTokens
-	if total <= 0 {
-		total = inTok + outTok
-	}
+	inTok, cachedTok, outTok, reasonTok, total := agentsvc.NormalizePromptUsage(agentsvc.RawPromptUsage{
+		InputTokens:       u.Input,
+		OutputTokens:      u.Output,
+		CachedReadTokens:  u.CacheRead,
+		CachedWriteTokens: u.CacheWrite,
+		ThoughtTokens:     u.Reasoning,
+		TotalTokens:       u.TotalTokens,
+	})
 	if total <= 0 {
 		return
 	}
@@ -768,12 +718,9 @@ func (s *Session) recordPiMessageUsage(raw json.RawMessage, nativeID, turnID str
 	curModel := s.model
 	s.mu.Unlock()
 
-	var ctxWin *int64
+	var rawCtxWin int64
 	if s.driver != nil {
-		if w := s.driver.lookupContextWindow(curModel); w > 0 {
-			cw := w
-			ctxWin = &cw
-		}
+		rawCtxWin = s.driver.lookupContextWindow(curModel)
 	}
 	snap := &agentproto.TokenUsageSnapshot{
 		TotalTokens:               cum.TotalTokens,
@@ -786,19 +733,13 @@ func (s *Session) recordPiMessageUsage(raw json.RawMessage, nativeID, turnID str
 		LastCachedInputTokens:     cachedTok,
 		LastOutputTokens:          outTok,
 		LastReasoningOutputTokens: reasonTok,
-		ModelContextWindow:        ctxWin,
+		ModelContextWindow:        agentsvc.ResolveContextWindowPtr(rawCtxWin),
 	}
-	s.emitEvent(agentproto.SessionEvent{
-		Type:       "token_usage_updated",
-		SessionID:  s.sessionID,
-		ThreadID:   nativeID,
-		TurnID:     turnID,
-		TokenUsage: snap,
-	})
-	s.emitStep(agentsvc.StepEvent{
+	agentsvc.EmitTokenUsage(s.emitEvent, s.emitStep, agentsvc.TokenUsageEmitInput{
+		SessionID:   s.sessionID,
+		NativeID:    nativeID,
 		TurnID:      turnID,
-		Kind:        agentsvc.StepKindTokenUsage,
+		Usage:       snap,
 		TokensDelta: total,
-		TotalTokens: cum.TotalTokens,
 	})
 }

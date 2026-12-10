@@ -45,7 +45,7 @@ func (d *Driver) ensureAntigravitySession(ctx context.Context, p antigravitySess
 		}
 	}
 	mcpServers := d.resolveAntigravitySessionMCPServers(ctx, p.client, p.sess, p.proj, p.mcpEndpoint, p.mcpToken)
-	meta := buildAntigravitySessionMeta(p.client.initRes, p.client.runtimeVersion, d.svc.CreationInstructions(p.sess, p.proj))
+	meta := buildAntigravitySessionMeta(p.client.initRes, p.client.runtimeVersion, d.svc.SessionBaseInstructions(p.sess, p.proj))
 
 	opened, err := d.openOrResumeAntigravityThread(ctx, p, meta, additionalDirs, mcpServers)
 	if err != nil {
@@ -136,7 +136,7 @@ func (d *Driver) openOrResumeAntigravityThread(ctx context.Context, p antigravit
 				}
 				targetClient = reborn
 				freshMCP = d.resolveAntigravitySessionMCPServers(ctx, targetClient, p.sess, p.proj, p.mcpEndpoint, p.mcpToken)
-				freshMeta = buildAntigravitySessionMeta(targetClient.initRes, targetClient.runtimeVersion, d.svc.CreationInstructions(p.sess, p.proj))
+				freshMeta = buildAntigravitySessionMeta(targetClient.initRes, targetClient.runtimeVersion, d.svc.SessionBaseInstructions(p.sess, p.proj))
 			}
 			// If external/stale thread cannot be resumed, start a fresh native thread and carry local history digest.
 			freshRes, fErr := targetClient.SessionNew(ctx, p.proj.RootPath, additionalDirs, freshMCP, freshMeta)

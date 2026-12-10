@@ -5,6 +5,7 @@ package claude
 import (
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"sort"
 	"strings"
 )
@@ -65,21 +66,12 @@ type claudeSubagentRecord struct {
 	projector          *claudeTranscriptProjector
 }
 
-func firstNonEmptyString(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func formatClaudeWorkflowTitle(workflowName, rawTitle, role string, wf *agentproto.SubagentWorkflowMeta) string {
 	wfMetaName := ""
 	if wf != nil {
 		wfMetaName = wf.Name
 	}
-	base := strings.TrimSpace(firstNonEmptyString(workflowName, wfMetaName, rawTitle, role))
+	base := strings.TrimSpace(agentsvc.FirstNonEmptyString(workflowName, wfMetaName, rawTitle, role))
 	if base == "" {
 		return "Workflow"
 	}
@@ -93,8 +85,8 @@ func cloneClaudeSubagentSnapshot(sub *claudeSubagentRecord, overrideStatus strin
 	if sub == nil {
 		return "", "", nil
 	}
-	status := firstNonEmptyString(overrideStatus, sub.status, agentproto.SubagentStatusRunning)
-	summaryText := firstNonEmptyString(sub.result, sub.progress)
+	status := agentsvc.FirstNonEmptyString(overrideStatus, sub.status, agentproto.SubagentStatusRunning)
+	summaryText := agentsvc.FirstNonEmptyString(sub.result, sub.progress)
 	title := strings.TrimSpace(sub.title)
 	if sub.taskType == "local_workflow" {
 		title = formatClaudeWorkflowTitle(sub.workflowName, title, sub.role, sub.workflow)
@@ -144,7 +136,7 @@ func (s *Session) emitClaudeSubagentSnapshot(turnID, nativeID string, item *agen
 	s.emitEvent(agentproto.SessionEvent{
 		Type:       "subagent_updated",
 		SessionID:  s.sessionID,
-		ThreadID:   firstNonEmptyString(nativeID, s.NativeThreadID()),
+		ThreadID:   agentsvc.FirstNonEmptyString(nativeID, s.NativeThreadID()),
 		TurnID:     turnID,
 		ItemID:     item.ID,
 		Status:     item.Status,
@@ -160,7 +152,7 @@ func (s *Session) upsertClaudeSubagentChildSession(taskID, launchTurnID, nativeI
 	}
 	childSess, _, _, err := s.driver.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: s.sessionID,
-		ParentThreadID:  firstNonEmptyString(nativeID, s.NativeThreadID()),
+		ParentThreadID:  agentsvc.FirstNonEmptyString(nativeID, s.NativeThreadID()),
 		ParentTurnID:    launchTurnID,
 		SubagentID:      meta.SubagentID,
 		TaskType:        meta.TaskType,
@@ -218,16 +210,16 @@ func (s *Session) resolveClaudeSubagentTurnLocked(taskID, toolUseID, fallbackTur
 	}
 	if tid != "" {
 		if sub := s.tasks.subagents[tid]; sub != nil {
-			return sub, firstNonEmptyString(sub.launchTurnID, fallbackTurnID)
+			return sub, agentsvc.FirstNonEmptyString(sub.launchTurnID, fallbackTurnID)
 		}
 	}
 	if tuID := strings.TrimSpace(toolUseID); tuID != "" {
 		if sub := s.tasks.recentForkParents[tuID]; sub != nil {
-			return sub, firstNonEmptyString(sub.launchTurnID, fallbackTurnID)
+			return sub, agentsvc.FirstNonEmptyString(sub.launchTurnID, fallbackTurnID)
 		}
 		for _, sub := range s.tasks.subagents {
 			if sub != nil && sub.toolUseID == tuID {
-				return sub, firstNonEmptyString(sub.launchTurnID, fallbackTurnID)
+				return sub, agentsvc.FirstNonEmptyString(sub.launchTurnID, fallbackTurnID)
 			}
 		}
 	}

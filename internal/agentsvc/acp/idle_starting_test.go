@@ -45,8 +45,9 @@ func TestACPIdleTimerIgnoresTurnStarting(t *testing.T) {
 
 	sess.mu.Lock()
 	sess.startingTurn = false
+	reaper := sess.idleReaper()
 	sess.mu.Unlock()
-	sess.armIdleTimerAfter(30 * time.Millisecond)
+	reaper.ArmAfter(30 * time.Millisecond)
 
 	deadline := time.Now().Add(2 * time.Second)
 	for sess.Alive() && time.Now().Before(deadline) {

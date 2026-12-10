@@ -510,11 +510,11 @@ func formatFunctionCallOutputBody(body protocol.FunctionCallOutputBody) string {
 			}
 		case *protocol.InputImageFunctionCallOutputContentItem:
 			if item != nil {
-				parts = append(parts, firstNonEmpty(derefStr(item.ImageURL), derefStr(item.FileID), "[image]"))
+				parts = append(parts, agentsvc.FirstNonEmptyTrimmed(derefStr(item.ImageURL), derefStr(item.FileID), "[image]"))
 			}
 		case *protocol.InputAudioFunctionCallOutputContentItem:
 			if item != nil {
-				parts = append(parts, firstNonEmpty(derefStr(item.AudioURL), derefStr(item.FileID), "[audio]"))
+				parts = append(parts, agentsvc.FirstNonEmptyTrimmed(derefStr(item.AudioURL), derefStr(item.FileID), "[audio]"))
 			}
 		case *protocol.EncryptedContentFunctionCallOutputContentItem:
 			if item != nil && item.EncryptedContent != "" {

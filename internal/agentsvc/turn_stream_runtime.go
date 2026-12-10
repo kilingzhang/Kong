@@ -775,9 +775,17 @@ func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 	if len(ev.Delta) > maxHydrateItemTextBytes {
 		ev.Delta = truncateUTF8Bytes(ev.Delta, maxHydrateItemTextBytes)
 	}
-	if ev.Item != nil && len(ev.Item.Text) > maxHydrateItemTextBytes {
+	if ev.Item != nil && (len(ev.Item.Text) > maxHydrateItemTextBytes || len(ev.Item.ThoughtText) > maxHydrateItemTextBytes || len(ev.Item.Output) > maxItemOutputBytes) {
 		itemCopy := cloneTurnItem(*ev.Item)
-		itemCopy.Text = truncateUTF8Bytes(itemCopy.Text, maxHydrateItemTextBytes)
+		if len(itemCopy.Text) > maxHydrateItemTextBytes {
+			itemCopy.Text = truncateUTF8Bytes(itemCopy.Text, maxHydrateItemTextBytes)
+		}
+		if len(itemCopy.ThoughtText) > maxHydrateItemTextBytes {
+			itemCopy.ThoughtText = truncateUTF8Bytes(itemCopy.ThoughtText, maxHydrateItemTextBytes)
+		}
+		if len(itemCopy.Output) > maxItemOutputBytes {
+			itemCopy.Output = truncateHeadTailUTF8Bytes(itemCopy.Output, maxItemOutputBytes)
+		}
 		ev.Item = &itemCopy
 	}
 

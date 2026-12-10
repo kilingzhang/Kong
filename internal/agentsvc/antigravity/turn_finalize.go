@@ -236,16 +236,15 @@ func (d *Driver) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes 
 	var detached []*agyDetachedToolRef
 	var settledToolIDs []string
 
-	if closedEv, ok := d.closeOpenAntigravityStreamItemLocked(ts); ok {
-		eventsToEmit = append(eventsToEmit, closedEv)
-	}
-
 	cancelled := promptRes.StopReason == "cancelled" || errors.Is(promptErr, context.Canceled)
 	terminalToolStatus := "completed"
 	if cancelled {
 		terminalToolStatus = "interrupted"
 	} else if promptErr != nil {
 		terminalToolStatus = "failed"
+	}
+	if closedEv, ok := d.closeOpenAntigravityStreamItemWithStatusLocked(ts, terminalToolStatus); ok {
+		eventsToEmit = append(eventsToEmit, closedEv)
 	}
 
 	// Detect background tools (shell commands / subagents still running after a later model step)
@@ -455,8 +454,15 @@ func (d *Driver) finalizeSettledTurnItemLocked(ts *agyActiveTurnState, it *agent
 }
 
 func (d *Driver) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (agentproto.SessionEvent, bool) {
+	return d.closeOpenAntigravityStreamItemWithStatusLocked(ts, "completed")
+}
+
+func (d *Driver) closeOpenAntigravityStreamItemWithStatusLocked(ts *agyActiveTurnState, finalStatus string) (agentproto.SessionEvent, bool) {
 	if ts.curStreamKind == "" || ts.curStreamID == "" {
 		return agentproto.SessionEvent{}, false
+	}
+	if strings.TrimSpace(finalStatus) == "" {
+		finalStatus = "completed"
 	}
 	id := ts.curStreamID
 	ts.curStreamKind = ""
@@ -469,7 +475,7 @@ func (d *Driver) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (a
 			if it.Kind == "assistant" {
 				it.Text = stripAntigravityControlComments(it.Text)
 			}
-			it.Status = "completed"
+			it.Status = finalStatus
 			if it.CompletedAtMs <= 0 {
 				it.CompletedAtMs = nowMs
 			}

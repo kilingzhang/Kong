@@ -281,16 +281,17 @@ func (s *Session) handleSDKEvent(raw fakeagent.Event) {
 		})
 	case fakeagent.TokenUsageEvent:
 		cw := ev.ContextWindow
-		s.emit(agentproto.SessionEvent{
-			Type: "token_usage_updated", TurnID: ev.TurnID,
-			TokenUsage: &agentproto.TokenUsageSnapshot{
+		agentsvc.EmitTokenUsage(s.emit, s.onStep, agentsvc.TokenUsageEmitInput{
+			TurnID: ev.TurnID,
+			Usage: &agentproto.TokenUsageSnapshot{
 				TotalTokens:        ev.InputTokens + ev.OutputTokens,
 				InputTokens:        ev.InputTokens,
 				OutputTokens:       ev.OutputTokens,
 				CachedInputTokens:  ev.CachedInputTokens,
-				ModelContextWindow: &cw,
+				ModelContextWindow: agentsvc.ResolveContextWindowPtr(cw),
 				UsageStatus:        "complete",
 			},
+			TurnTotal: ev.InputTokens + ev.OutputTokens,
 		})
 	case fakeagent.PromptSuggestionEvent:
 		s.emit(agentproto.SessionEvent{Type: "prompt_suggestion", TurnID: ev.TurnID, Text: ev.Text})

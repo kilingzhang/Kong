@@ -112,7 +112,7 @@ func (s *Session) ensureAutonomousTurn() (turnID, nativeID string) {
 	}
 	drainDetachedTaskTails(tails)
 	if proc != nil && proc.PID() > 0 {
-		sharedDescendantTracker.MarkWorking(proc.PID())
+		s.driver.descendantTracker().MarkWorking(proc.PID())
 	}
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "turn_started",

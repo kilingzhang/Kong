@@ -355,8 +355,8 @@ func (s *Service) RecordTurnSpeedTier(sessionID, turnID, tier string) {
 }
 
 // RecordCodexTokenUsage stores updated token counters and emits token_usage_updated events.
-func (s *Service) RecordCodexTokenUsage(threadID string, snap agentproto.TokenUsageSnapshot) {
-	s.recordTokenUsageSnapshot(threadID, snap)
+func (s *Service) RecordCodexTokenUsage(threadID, turnID string, snap agentproto.TokenUsageSnapshot) {
+	s.recordTokenUsageSnapshot(threadID, turnID, snap)
 }
 
 // HydrateTokenUsageFromRollout backfills token usage from thread rollout files if memory is empty.

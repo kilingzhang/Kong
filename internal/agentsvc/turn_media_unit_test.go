@@ -80,7 +80,7 @@ func TestTurnMediaHelpersUnit(t *testing.T) {
 		t.Fatalf("expected zero-last rollout snapshot to keep counters and TPS=0, got %+v", zeroSnap)
 	}
 
-	mdNorm, mdAdd, mdDel := normalizeFileChangeDiff("add", "- first item\n- second item\n", false)
+	mdNorm, mdAdd, mdDel, _ := NormalizeFileChangeDiffForPathWithLimit("", "add", "- first item\n- second item\n", false, maxItemOutputBytes)
 	if mdAdd != 2 || mdDel != 0 || mdNorm != "@@ -0,0 +1,2 @@\n+- first item\n+- second item" {
 		t.Fatalf("markdown list add = (+%d -%d) %q", mdAdd, mdDel, mdNorm)
 	}

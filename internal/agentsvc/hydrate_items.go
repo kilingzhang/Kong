@@ -115,11 +115,6 @@ func countDiffLines(diff string) (add, del int) {
 	return add, del
 }
 
-func normalizeFileChangeDiff(kind, raw string, rawIsPlainContent bool) (normalized string, add, del int) {
-	normalized, add, del, _ = normalizeFileChangeDiffWithLimit(kind, raw, rawIsPlainContent, maxItemOutputBytes)
-	return normalized, add, del
-}
-
 func NormalizeFileChangeDiffForPathWithLimit(path, kind, raw string, rawIsPlainContent bool, diffCap int) (normalized string, add, del int, truncated bool) {
 	if raw == "" {
 		return "", 0, 0, false

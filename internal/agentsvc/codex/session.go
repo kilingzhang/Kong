@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
 	"slices"
@@ -168,9 +167,9 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		effMode = agentproto.NormalizeRuntimeMode(req.RuntimeMode)
 		s.runtimeMode = effMode
 	}
-	effModel := firstNonEmpty(req.Model, s.model)
-	effEffort := firstNonEmpty(req.Effort, s.effort)
-	effTier := firstNonEmpty(req.ServiceTier, s.serviceTier)
+	effModel := agentsvc.FirstNonEmptyTrimmed(req.Model, s.model)
+	effEffort := agentsvc.FirstNonEmptyTrimmed(req.Effort, s.effort)
+	effTier := agentsvc.FirstNonEmptyTrimmed(req.ServiceTier, s.serviceTier)
 	if effModel != "" {
 		s.model = effModel
 	}
@@ -238,7 +237,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	var baseline map[int]bool
 	if effRootPID > 1 && s.driver.psFn != nil {
 		if table, psErr := s.driver.psFn(ctx); psErr == nil {
-			baseline = DescendantPIDSet(table, effRootPID)
+			baseline = agentsvc.DescendantPIDSet(table, effRootPID)
 		}
 	}
 
@@ -313,7 +312,7 @@ func (s *Session) prepareHostThread(rpcCtx context.Context, opts prepareHostThre
 	if !ok {
 		return "", "", "", agentsvc.ErrSessionNotFound
 	}
-	proj.RootPath = firstNonEmpty(s.cwd, s.driver.svc.ResolveSessionCwd(sess, proj))
+	proj.RootPath = agentsvc.FirstNonEmptyTrimmed(s.cwd, s.driver.svc.ResolveSessionCwd(sess, proj))
 	plan := agentsvc.TurnPlan{
 		ProfileOverride:     opts.req.ProfileOverride,
 		RuntimeModeOverride: opts.req.RuntimeModeOverride,
@@ -412,7 +411,7 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		}
 	}
 
-	rawPrompt := firstNonEmpty(req.RawPrompt, req.Prompt)
+	rawPrompt := agentsvc.FirstNonEmptyTrimmed(req.RawPrompt, req.Prompt)
 	isInternalSteer := strings.HasPrefix(strings.TrimSpace(rawPrompt), "<kong_scheduler_context>") &&
 		len(req.Media) == 0 && len(req.Attachments) == 0 && len(req.Skills) == 0 && len(req.Mentions) == 0
 
@@ -470,7 +469,7 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		if isInternalSteer {
 			label = "turn/steer (internal)"
 		}
-		s.driver.svc.RecordCodexWireRPC(sid, threadID, "turn/steer", firstNonEmpty(req.Model, s.CurrentModel()), firstNonEmpty(req.Effort, s.CurrentEffort()), label, wirePrompt)
+		s.driver.svc.RecordCodexWireRPC(sid, threadID, "turn/steer", agentsvc.FirstNonEmptyTrimmed(req.Model, s.CurrentModel()), agentsvc.FirstNonEmptyTrimmed(req.Effort, s.CurrentEffort()), label, wirePrompt)
 	}
 
 	resp, err := proc.Client.Turn.Steer(rpcCtx, protocol.TurnSteerParams{
@@ -491,7 +490,7 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		}
 		return "", false, err
 	}
-	turnID := firstNonEmpty(resp.TurnID, expectedTurnID)
+	turnID := agentsvc.FirstNonEmptyTrimmed(resp.TurnID, expectedTurnID)
 	if !isInternalSteer && turnID != expectedTurnID {
 		s.driver.turnTrack.updateSteerTurn(threadID, expectedTurnID, turnID, clientMsgID)
 	}
@@ -558,7 +557,7 @@ func (s *Session) InterruptTurn(ctx context.Context, turnID string) error {
 		cancel()
 	}
 	if rootPID > 1 && s.driver.psFn != nil && s.driver.killFn != nil {
-		_, _ = ReapNewDescendants(ctx, rootPID, baseline, s.driver.psFn, s.driver.killFn)
+		_, _ = agentsvc.ReapNewDescendants(ctx, rootPID, baseline, s.driver.psFn, s.driver.killFn)
 	}
 	return interruptErr
 }
@@ -582,8 +581,8 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	if err := s.driver.ensureClientReady(ctx, proc); err != nil {
 		return "", err
 	}
-	srcThreadID := firstNonEmpty(strings.TrimSpace(opts.SourceNativeThreadID), s.NativeThreadID())
-	mode := firstNonEmpty(strings.TrimSpace(opts.RuntimeMode), s.runtimeMode)
+	srcThreadID := agentsvc.FirstNonEmptyTrimmed(strings.TrimSpace(opts.SourceNativeThreadID), s.NativeThreadID())
+	mode := agentsvc.FirstNonEmptyTrimmed(strings.TrimSpace(opts.RuntimeMode), s.runtimeMode)
 	sandboxMode, _, approvalPolicy := ProtocolPoliciesForRuntimeMode(mode)
 	params := protocol.ThreadForkParams{
 		ThreadID:              srcThreadID,
@@ -597,7 +596,7 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	if strings.TrimSpace(opts.Model) != "" {
 		params.Model = protocol.Ptr(strings.TrimSpace(opts.Model))
 	}
-	if cfgJSON := ResumeEffortConfigJSON(s.driver.effectiveCodexEffort(opts.Model, opts.Effort)); len(cfgJSON) > 0 {
+	if cfgJSON := agentsvc.CodexResumeEffortConfig(s.driver.effectiveCodexEffort(opts.Model, opts.Effort)); len(cfgJSON) > 0 {
 		params.Config = cfgJSON
 	}
 	resp, err := withAppServerDeadline(s.driver, ctx, proc, "thread/fork", func(rpcCtx context.Context) (protocol.ThreadForkResponse, error) {
@@ -661,19 +660,6 @@ func ApprovalsReviewerForRuntimeMode(mode string) protocol.ApprovalsReviewer {
 	return protocol.ApprovalsReviewerUser
 }
 
-// ResumeEffortConfigJSON builds the Config override passed on ThreadResumeParams / ThreadStartParams.
-func ResumeEffortConfigJSON(effort string) json.RawMessage {
-	clean := strings.TrimSpace(effort)
-	if clean == "" {
-		return nil
-	}
-	raw, err := json.Marshal(map[string]any{"model_reasoning_effort": clean})
-	if err != nil {
-		return nil
-	}
-	return raw
-}
-
 func hasActiveSchedulerReusingDevInstr(sess agentproto.Session) bool {
 	if sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled {
 		return true
@@ -730,22 +716,14 @@ func buildTurnPrompt(req agentsvc.ProviderTurnRequest) string {
 		}
 	}
 	for _, extra := range req.UserTurnContext {
-		trimmed := strings.TrimSpace(extra)
-		if trimmed == "" {
-			continue
+		if wrapped := agentsvc.WrapSchedulerContext(extra); wrapped != "" {
+			parts = append(parts, wrapped)
 		}
-		if !strings.Contains(trimmed, "<kong_scheduler_context>") {
-			trimmed = "<kong_scheduler_context>\n" + trimmed + "\n</kong_scheduler_context>"
-		}
-		parts = append(parts, trimmed)
 	}
-	if extra := strings.TrimSpace(req.ExtraContext); extra != "" {
-		if !strings.Contains(extra, "<kong_scheduler_context>") {
-			extra = "<kong_scheduler_context>\n" + extra + "\n</kong_scheduler_context>"
-		}
-		parts = append(parts, extra)
+	if wrapped := agentsvc.WrapSchedulerContext(req.ExtraContext); wrapped != "" {
+		parts = append(parts, wrapped)
 	}
-	prompt := firstNonEmpty(req.Prompt, req.RawPrompt)
+	prompt := agentsvc.FirstNonEmptyTrimmed(req.Prompt, req.RawPrompt)
 	parts = append(parts, prompt)
 	return strings.Join(parts, "\n\n")
 }

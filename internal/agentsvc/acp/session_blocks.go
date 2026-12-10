@@ -28,11 +28,7 @@ func (s *Session) recordPromptUsage(nativeID, turnID string, u *protocol.PromptU
 	s.cumUsage.TotalTokens += turnTotal
 	cum := s.cumUsage
 	lastUsed := s.lastUsedTokens
-	var ctxWin *int64
-	if s.lastContextWindow > 0 {
-		w := s.lastContextWindow
-		ctxWin = &w
-	}
+	lastCtxWin := s.lastContextWindow
 	s.mu.Unlock()
 
 	snap := &agentproto.TokenUsageSnapshot{
@@ -41,7 +37,7 @@ func (s *Session) recordPromptUsage(nativeID, turnID string, u *protocol.PromptU
 		CachedInputTokens:     cum.CachedInputTokens,
 		OutputTokens:          cum.OutputTokens,
 		ReasoningOutputTokens: cum.ReasoningOutputTokens,
-		ModelContextWindow:    ctxWin,
+		ModelContextWindow:    agentsvc.ResolveContextWindowPtr(lastCtxWin),
 	}
 	tol := max(int64(128), lastUsed/20)
 	if lastUsed <= 0 || turnTotal <= lastUsed+tol {
@@ -53,18 +49,12 @@ func (s *Session) recordPromptUsage(nativeID, turnID string, u *protocol.PromptU
 	} else {
 		snap.LastTurnTotalTokens = lastUsed
 	}
-	s.emitEvent(agentproto.SessionEvent{
-		Type:       "token_usage_updated",
-		SessionID:  s.sessionID,
-		ThreadID:   nativeID,
-		TurnID:     turnID,
-		TokenUsage: snap,
-	})
-	s.emitStep(agentsvc.StepEvent{
-		TurnID:      turnID,
-		Kind:        agentsvc.StepKindTokenUsage,
-		TokensDelta: turnTotal,
-		TotalTokens: cum.TotalTokens,
+	agentsvc.EmitTokenUsage(s.emitEvent, s.emitStep, agentsvc.TokenUsageEmitInput{
+		SessionID: s.sessionID,
+		NativeID:  nativeID,
+		TurnID:    turnID,
+		Usage:     snap,
+		TurnTotal: turnTotal,
 	})
 }
 

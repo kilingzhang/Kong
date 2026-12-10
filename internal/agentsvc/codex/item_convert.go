@@ -500,7 +500,7 @@ func convertExtraThreadItem(raw protocol.ThreadItem) (agentproto.TurnItem, bool)
 		return agentproto.TurnItem{
 			ID:            it.ID,
 			Kind:          "image_gen",
-			Query:         firstNonEmpty(strings.TrimSpace(derefStr(it.SavedPath)), strings.TrimSpace(derefStr(it.FileID))),
+			Query:         agentsvc.FirstNonEmptyTrimmed(strings.TrimSpace(derefStr(it.SavedPath)), strings.TrimSpace(derefStr(it.FileID))),
 			Text:          derefStr(it.RevisedPrompt),
 			Output:        agentsvc.TruncateHeadTailUTF8Bytes(formatImageGenOutput(it), maxItemOutputBytes),
 			Media:         media,

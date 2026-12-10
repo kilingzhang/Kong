@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func (s *Service) recordTokenUsageSnapshot(threadID string, snap agentproto.TokenUsageSnapshot) {
+func (s *Service) recordTokenUsageSnapshot(threadID, turnID string, snap agentproto.TokenUsageSnapshot) {
 	sess, _, ok := s.store.FindSessionByThreadID(threadID)
 	if !ok {
 		return
@@ -33,6 +33,10 @@ func (s *Service) recordTokenUsageSnapshot(threadID string, snap agentproto.Toke
 	s.tokens.tokenMu.Lock()
 	prev, hasPrev = s.tokens.tokenUsageBySession[sess.ID]
 	nextUsed := s.notePreCompactionFromUsageLocked(sess.ID, hasPrev, prev, snap)
+	if snap.ModelContextWindow == nil && hasPrev && prev.ModelContextWindow != nil && *prev.ModelContextWindow > 0 {
+		w := *prev.ModelContextWindow
+		snap.ModelContextWindow = &w
+	}
 	if !duplicate && stepDur >= minSpeedStepDuration && snap.LastOutputTokens > 0 {
 		if rate, speedModel, measured := s.recordSessionOutputSpeedLocked(sess.ID, model, snap.LastOutputTokens, stepDur, false); measured {
 			snap.TokensPerSecond = rate
@@ -51,23 +55,17 @@ func (s *Service) recordTokenUsageSnapshot(threadID string, snap agentproto.Toke
 	s.fillPendingCompactionToTokens(sess.ID, nextUsed)
 
 	evSnap := cloneTokenUsage(&snap)
-	s.emitEvent(agentproto.SessionEvent{
-		Type:       "token_usage_updated",
-		SessionID:  sess.ID,
-		ThreadID:   threadID,
-		TokenUsage: evSnap,
+	stepTurnID := firstNonEmptyString(strings.TrimSpace(turnID), s.activeTurn(sess.ID))
+	EmitTokenUsage(s.emitEvent, func(st StepEvent) {
+		st.TurnID = stepTurnID
+		s.observeStep(context.Background(), sess.ID, st)
+	}, TokenUsageEmitInput{
+		SessionID: sess.ID,
+		NativeID:  threadID,
+		TurnID:    strings.TrimSpace(turnID),
+		Usage:     evSnap,
+		TurnTotal: snap.LastTurnTotalTokens,
 	})
-	tok := snap.LastTurnTotalTokens
-	if tok <= 0 {
-		tok = snap.TotalTokens
-	}
-	if tok > 0 {
-		s.observeStep(context.Background(), sess.ID, StepEvent{
-			TurnID:      s.activeTurn(sess.ID),
-			Kind:        StepKindTokenUsage,
-			TotalTokens: tok,
-		})
-	}
 }
 
 const (

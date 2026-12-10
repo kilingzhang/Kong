@@ -64,7 +64,7 @@ func NormalizePromptUsage(u RawPromptUsage) (inTok, cachedTok, outTok, reasonTok
 	return inTok, cachedTok, outTok, reasonTok, totalTok
 }
 
-// TextStreamState tracks the active streamed text/thought item in ACP and Claude drivers.
+// TextStreamState tracks the active streamed text/thought item in ACP, Claude, and Pi drivers.
 type TextStreamState struct {
 	Kind        string
 	ID          string
@@ -189,4 +189,84 @@ func EmitTextChunkEvents(emit func(agentproto.SessionEvent), in TextChunkEventIn
 		Status:    in.ItemKind,
 		Delta:     in.Delta,
 	})
+}
+
+// ResolveContextWindowPtr returns a copy pointer to the first candidate > 0, or nil.
+func ResolveContextWindowPtr(candidates ...int64) *int64 {
+	for _, c := range candidates {
+		if c > 0 {
+			v := c
+			return &v
+		}
+	}
+	return nil
+}
+
+// DefaultModelContextWindow resolves the static model context window fallback for engine/model.
+func DefaultModelContextWindow(engine, model, contextWindow string) int64 {
+	switch agentproto.NormalizeEngine(engine) {
+	case agentproto.EngineClaude:
+		return int64(agentproto.ResolveClaudeEffectiveContextTokens(model, contextWindow))
+	case agentproto.EngineAntigravity:
+		return defaultAntigravityContextWindow(model)
+	default:
+		return 0
+	}
+}
+
+// TokenUsageEmitInput describes a normalized token usage update and optional turn-accounting step.
+type TokenUsageEmitInput struct {
+	SessionID   string
+	NativeID    string
+	TurnID      string
+	Status      string
+	DurationMs  int64
+	Usage       *agentproto.TokenUsageSnapshot
+	TokensDelta int64
+	TurnTotal   int64
+	SkipStep    bool
+}
+
+// BuildTokenUsageStepEvent builds one StepKindTokenUsage event when in carries billable usage.
+func BuildTokenUsageStepEvent(in TokenUsageEmitInput) (StepEvent, bool) {
+	if in.SkipStep || in.Usage == nil ||
+		in.Status == TokenUsageStatusStepStart ||
+		in.Status == TokenUsageStatusStepSync {
+		return StepEvent{}, false
+	}
+	delta := max(in.TokensDelta, 0)
+	turnTotal := max(in.TurnTotal, 0)
+	if delta == 0 && turnTotal == 0 {
+		turnTotal = max(in.Usage.LastTurnTotalTokens, 0)
+		if turnTotal == 0 && in.Status == "" {
+			turnTotal = max(in.Usage.TotalTokens, 0)
+		}
+	}
+	if delta <= 0 && turnTotal <= 0 {
+		return StepEvent{}, false
+	}
+	return StepEvent{
+		TurnID:      in.TurnID,
+		Kind:        StepKindTokenUsage,
+		TokensDelta: delta,
+		TotalTokens: turnTotal,
+	}, true
+}
+
+// EmitTokenUsage emits token_usage_updated followed by a normalized StepKindTokenUsage step.
+func EmitTokenUsage(emitEvent func(agentproto.SessionEvent), emitStep func(StepEvent), in TokenUsageEmitInput) {
+	if emitEvent != nil && in.Usage != nil {
+		emitEvent(agentproto.SessionEvent{
+			Type:       "token_usage_updated",
+			SessionID:  in.SessionID,
+			ThreadID:   in.NativeID,
+			TurnID:     in.TurnID,
+			Status:     in.Status,
+			DurationMs: in.DurationMs,
+			TokenUsage: in.Usage,
+		})
+	}
+	if step, ok := BuildTokenUsageStepEvent(in); ok && emitStep != nil {
+		emitStep(step)
+	}
 }

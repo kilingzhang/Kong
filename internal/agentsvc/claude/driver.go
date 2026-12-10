@@ -5,7 +5,7 @@ package claude
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"kong/internal/agentproto"
 	"maps"
 	"strings"
@@ -373,9 +373,17 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	d.mu.RLock()
 	if d.closed {
 		d.mu.RUnlock()
-		return nil, errors.New("claude driver closed")
+		return nil, fmt.Errorf("claude driver closed: %w", agentsvc.ErrDriverClosed)
 	}
 	d.mu.RUnlock()
+
+	if d.svc != nil && strings.TrimSpace(cfg.SessionID) != "" {
+		if sess, proj, ok := d.svc.FindSessionByID(cfg.SessionID); ok {
+			if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return nil, err
+			}
+		}
+	}
 
 	instID := strings.TrimSpace(cfg.ProviderInstanceID)
 	if instID == "" {
@@ -400,6 +408,13 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		alwaysThinkingCopy = &v
 	}
 
+	devInstr := strings.TrimSpace(cfg.DeveloperInstructions)
+	if d.svc != nil && strings.TrimSpace(cfg.SessionID) != "" {
+		if sess, proj, ok := d.svc.FindSessionByID(cfg.SessionID); ok {
+			devInstr = d.svc.ComposeSessionDeveloperInstructions(sess, proj, devInstr)
+		}
+	}
+
 	s := &Session{
 		driver:                d,
 		sessionID:             strings.TrimSpace(cfg.SessionID),
@@ -415,7 +430,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		contextWindow:         strings.TrimSpace(cfg.Profile.ContextWindow),
 		alwaysThinking:        alwaysThinkingCopy,
 		ultracode:             cfg.Profile.Ultracode || strings.EqualFold(strings.TrimSpace(cfg.Profile.ServiceTier), "ultracode"),
-		developerInstr:        strings.TrimSpace(cfg.DeveloperInstructions),
+		developerInstr:        devInstr,
 		delegatedTaskWillWake: cfg.DelegatedTaskWillWake,
 		extraEnv:              maps.Clone(cfg.ExtraEnv),
 		ephemeral:             cfg.Ephemeral,
@@ -429,6 +444,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 			mcpBearerToken: strings.TrimSpace(cfg.MCPBearerToken),
 		},
 	}
+	s.procState.idle = s.newIdleReaper()
 
 	if err := s.startProcess(ctx, resumeID, s.resumeAtTurnID, forkMode); err != nil {
 		return nil, err
@@ -691,6 +707,13 @@ func (d *Driver) runtimePluginDirs(cwd string) []string {
 }
 
 // Close terminates all active Claude sessions and their process groups.
+func (d *Driver) descendantTracker() *agentsvc.DescendantTracker {
+	if d == nil || d.rt == nil {
+		return nil
+	}
+	return d.rt.descendants
+}
+
 func (d *Driver) Close() error {
 	d.closeClaudeRuntime()
 	d.mu.Lock()

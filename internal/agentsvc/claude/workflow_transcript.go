@@ -9,6 +9,7 @@ import (
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"strings"
 	"time"
 )
@@ -105,7 +106,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 		var txt string
 		if entry.Type == "assistant" && json.Unmarshal(trimmed, &txt) == nil && strings.TrimSpace(txt) != "" {
 			p.seq++
-			id := firstNonEmptyString(strings.TrimSpace(entry.UUID), fmt.Sprintf("sub-asst-%d", p.seq))
+			id := agentsvc.FirstNonEmptyString(strings.TrimSpace(entry.UUID), fmt.Sprintf("sub-asst-%d", p.seq))
 			it := agentproto.TurnItem{
 				ID:            id,
 				Kind:          "assistant",
@@ -138,7 +139,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 				continue
 			}
 			p.seq++
-			id := firstNonEmptyString(strings.TrimSpace(blk.ID), fmt.Sprintf("%s-think-%d", firstNonEmptyString(strings.TrimSpace(entry.UUID), "sub"), p.seq))
+			id := agentsvc.FirstNonEmptyString(strings.TrimSpace(blk.ID), fmt.Sprintf("%s-think-%d", agentsvc.FirstNonEmptyString(strings.TrimSpace(entry.UUID), "sub"), p.seq))
 			it := agentproto.TurnItem{
 				ID:            id,
 				Kind:          "thought",
@@ -160,7 +161,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 				continue
 			}
 			p.seq++
-			id := firstNonEmptyString(strings.TrimSpace(blk.ID), fmt.Sprintf("%s-text-%d", firstNonEmptyString(strings.TrimSpace(entry.UUID), "sub"), p.seq))
+			id := agentsvc.FirstNonEmptyString(strings.TrimSpace(blk.ID), fmt.Sprintf("%s-text-%d", agentsvc.FirstNonEmptyString(strings.TrimSpace(entry.UUID), "sub"), p.seq))
 			it := agentproto.TurnItem{
 				ID:            id,
 				Kind:          "assistant",
@@ -173,7 +174,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 			p.textShown = true
 			changed = append(changed, it)
 		case protocol.IsToolResultBlockType(blk.Type):
-			toolID := firstNonEmptyString(strings.TrimSpace(blk.ToolUseID), strings.TrimSpace(blk.ID))
+			toolID := agentsvc.FirstNonEmptyString(strings.TrimSpace(blk.ToolUseID), strings.TrimSpace(blk.ID))
 			if toolID == "" {
 				continue
 			}
@@ -192,7 +193,7 @@ func (p *claudeTranscriptProjector) applyEntry(entry settings.TranscriptEntry, s
 
 func (p *claudeTranscriptProjector) buildToolStartItem(blk protocol.ContentBlock, tsMs int64) agentproto.TurnItem {
 	p.seq++
-	toolID := firstNonEmptyString(strings.TrimSpace(blk.ID), fmt.Sprintf("sub-tool-%d", p.seq))
+	toolID := agentsvc.FirstNonEmptyString(strings.TrimSpace(blk.ID), fmt.Sprintf("sub-tool-%d", p.seq))
 	kind := "mcp_tool"
 	cmdStr := ""
 	queryStr := ""
@@ -219,7 +220,7 @@ func (p *claudeTranscriptProjector) buildToolStartItem(blk protocol.ContentBlock
 			URL   string `json:"url"`
 		}
 		if json.Unmarshal(blk.Input, &inObj) == nil {
-			queryStr = firstNonEmptyString(strings.TrimSpace(inObj.Query), strings.TrimSpace(inObj.URL))
+			queryStr = agentsvc.FirstNonEmptyString(strings.TrimSpace(inObj.Query), strings.TrimSpace(inObj.URL))
 		}
 	}
 	return agentproto.TurnItem{

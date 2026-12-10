@@ -123,7 +123,7 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 	}
 	cwd := sess.WorktreePath
 	if _, proj, found := d.svc.FindSessionByID(sess.ID); found {
-		cwd = firstNonEmpty(d.svc.ResolveSessionCwd(sess, proj), cwd)
+		cwd = agentsvc.FirstNonEmptyTrimmed(d.svc.ResolveSessionCwd(sess, proj), cwd)
 	}
 	req := agentproto.PendingRequest{
 		Kind:              agentproto.PendingRequestMcpElicitation,

@@ -12,6 +12,7 @@ import (
 
 	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 )
 
 // Claude restores unexpired session cron jobs on --resume. Current CLI builds
@@ -75,7 +76,7 @@ func (s *Session) handleClaudeCronCreate(rawInput, rawResult, rawContent json.Ra
 	_ = json.Unmarshal(rawInput, &in)
 	var res claudeCronCreateResult
 	_ = json.Unmarshal(rawResult, &res)
-	text := firstNonEmptyString(strings.TrimSpace(protocol.ExtractToolContentText(rawContent)), cronResultText(rawResult))
+	text := agentsvc.FirstNonEmptyString(strings.TrimSpace(protocol.ExtractToolContentText(rawContent)), cronResultText(rawResult))
 	if parsed, ok := parseClaudeCronCreateText(text); ok {
 		if res.ID == "" {
 			res.ID = parsed.ID
@@ -493,7 +494,7 @@ func cronResultText(raw json.RawMessage) string {
 			return s
 		}
 	}
-	return firstNonEmptyString(strings.TrimSpace(protocol.ExtractToolContentText(raw)), trimmed)
+	return agentsvc.FirstNonEmptyString(strings.TrimSpace(protocol.ExtractToolContentText(raw)), trimmed)
 }
 
 func firstCronJobIDFromText(text string) string {

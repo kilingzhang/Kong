@@ -12,13 +12,75 @@ import (
 	"kong/internal/workshopslot"
 )
 
+func containsInstructionBlock(haystack, needle string) bool {
+	if needle == "" {
+		return true
+	}
+	if haystack == needle {
+		return true
+	}
+	return strings.HasPrefix(haystack, needle+"\n\n") ||
+		strings.HasSuffix(haystack, "\n\n"+needle) ||
+		strings.Contains(haystack, "\n\n"+needle+"\n\n")
+}
+
+// PrependUniqueInstructionBlocks joins non-empty trimmed prefixBlocks ahead of existing
+// using "\n\n", omitting any prefix block already present as a standalone section.
+func PrependUniqueInstructionBlocks(existing string, prefixBlocks ...string) string {
+	var parts []string
+	var combined strings.Builder
+	trimmedExisting := strings.TrimSpace(existing)
+	add := func(block string) {
+		clean := strings.TrimSpace(block)
+		if clean == "" {
+			return
+		}
+		if containsInstructionBlock(combined.String(), clean) || containsInstructionBlock(trimmedExisting, clean) {
+			return
+		}
+		if combined.Len() > 0 {
+			combined.WriteString("\n\n")
+		}
+		combined.WriteString(clean)
+		parts = append(parts, clean)
+	}
+	for _, blk := range prefixBlocks {
+		add(blk)
+	}
+	if trimmedExisting != "" {
+		parts = append(parts, trimmedExisting)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// SessionBaseInstructions returns persistent session environment instructions
+// (CreationInstructions followed by AttachedWorkspaceInstructions). Safe when s is nil.
+func (s *Service) SessionBaseInstructions(sess agentproto.Session, proj agentproto.Project) string {
+	var base string
+	if s != nil {
+		base = s.CreationInstructions(sess, proj)
+	}
+	att := AttachedWorkspaceInstructions(sess, proj)
+	return PrependUniqueInstructionBlocks(att, base)
+}
+
+// ComposeSessionDeveloperInstructions prepends SessionBaseInstructions ahead of any
+// extra developer instructions, deduplicating already-present blocks.
+func (s *Service) ComposeSessionDeveloperInstructions(sess agentproto.Session, proj agentproto.Project, extra ...string) string {
+	var extraParts []string
+	for _, blk := range extra {
+		if t := strings.TrimSpace(blk); t != "" {
+			extraParts = append(extraParts, t)
+		}
+	}
+	tail := PrependUniqueInstructionBlocks("", extraParts...)
+	return PrependUniqueInstructionBlocks(tail, s.SessionBaseInstructions(sess, proj))
+}
+
 func (s *Service) composeCodexDeveloperInstructions(sess agentproto.Session, proj agentproto.Project, plan TurnPlan, effProfile agentproto.ExecutionProfile) (string, bool) {
 	var parts []string
-	if base := strings.TrimSpace(s.CreationInstructions(sess, proj)); base != "" {
+	if base := s.SessionBaseInstructions(sess, proj); base != "" {
 		parts = append(parts, base)
-	}
-	if attNote := strings.TrimSpace(AttachedWorkspaceInstructions(sess, proj)); attNote != "" {
-		parts = append(parts, attNote)
 	}
 	hasScheduled := false
 	var ctxBlocks []string

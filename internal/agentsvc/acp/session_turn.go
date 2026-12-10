@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"kong/internal/agentproto"
 	"sort"
 	"strings"
@@ -18,13 +19,13 @@ import (
 
 // StartTurn sends an ACP `session/prompt` request and streams updates via OnEvent/OnStep.
 func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
-	var creationInstructions string
+	var baseInstructions string
 	if s.driver.svc != nil {
 		if sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
 			if err := s.driver.svc.CheckCreationPolicy(sess, proj); err != nil {
 				return "", err
 			}
-			creationInstructions = s.driver.svc.CreationInstructions(sess, proj)
+			baseInstructions = s.driver.svc.SessionBaseInstructions(sess, proj)
 		}
 	}
 	if ctx == nil {
@@ -37,11 +38,11 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	if s.activeTurnID != "" {
 		s.mu.Unlock()
-		return "", errors.New("acp session already has an active turn")
+		return "", fmt.Errorf("acp session already has an active turn: %w", agentsvc.ErrTurnInProgress)
 	}
 	if s.startingTurn {
 		s.mu.Unlock()
-		return "", errors.New("acp session already has an active turn")
+		return "", fmt.Errorf("acp session already has an active turn: %w", agentsvc.ErrTurnInProgress)
 	}
 	s.startingTurn = true
 	s.stopIdleTimerLocked()
@@ -87,7 +88,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	if s.activeTurnID != "" {
 		s.mu.Unlock()
-		return "", errors.New("acp session already has an active turn")
+		return "", fmt.Errorf("acp session already has an active turn: %w", agentsvc.ErrTurnInProgress)
 	}
 	turnID := strings.TrimSpace(req.TurnIDHint)
 	if turnID == "" {
@@ -112,9 +113,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if devInstr == "" {
 		devInstr = s.defaultDeveloperInstr
 	}
-	if creationInstructions != "" {
-		devInstr = strings.TrimSpace(creationInstructions + "\n\n" + devInstr)
-	}
+	devInstr = agentsvc.PrependUniqueInstructionBlocks(devInstr, baseInstructions)
 	includeDevInstr := ""
 	if devInstr != "" && !strings.HasPrefix(strings.TrimLeft(req.Prompt, " \t\r\n"), "/") && devInstr != s.deliveredDeveloperInstr {
 		includeDevInstr = devInstr

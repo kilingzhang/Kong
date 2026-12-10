@@ -3,7 +3,6 @@
 package antigravity
 
 import (
-	"context"
 	"kong/internal/agentproto"
 	"strings"
 	"sync"
@@ -19,7 +18,9 @@ func newAntigravityState(opts Options) antigravityState {
 		bin: antigravityBinaryState{
 			releaseFeedURL:       strings.TrimSpace(opts.ReleaseFeedURL),
 			onBinaryStateChanged: opts.OnBinaryStateChanged,
-			phase:                agentproto.BinaryPhaseIdle,
+			op:                   agentsvc.BinaryOpTracker{Phase: agentproto.BinaryPhaseIdle},
+			dedup:                &binmgr.BroadcastDedup{},
+			auto:                 &binmgr.AutoCheckScheduler{},
 			leases:               make(map[string]int),
 			probes:               binmgr.NewProbeCache(antigravityMaxPersistedProbes),
 		},
@@ -53,17 +54,9 @@ type antigravityBinaryState struct {
 	cachedLatest         string
 	cachedAsset          *agentproto.AntigravityReleaseAsset
 	lastCheckedAt        int64
-	phase                string
-	operationID          string
-	targetVersion        string
-	downloaded           int64
-	totalBytes           int64
-	progressLine         string
-	errorKind            string
-	errorDetail          string
-	lastBroadcast        string
-	opCancel             context.CancelFunc
-	autoTimer            *time.Timer
+	op                   agentsvc.BinaryOpTracker
+	dedup                *binmgr.BroadcastDedup
+	auto                 *binmgr.AutoCheckScheduler
 	leases               map[string]int
 	probes               *binmgr.ProbeCache
 	probeCount           atomic.Int64

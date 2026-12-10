@@ -188,7 +188,7 @@ func extractFoldedSubagentTurns(parentTID string, rawTurns []protocol.Turn, turn
 				if r == nil {
 					continue
 				}
-				senderTID := firstNonEmpty(strings.TrimSpace(r.SenderThreadId), parentTID)
+				senderTID := agentsvc.FirstNonEmptyTrimmed(strings.TrimSpace(r.SenderThreadId), parentTID)
 				childIDs := collectCollabChildIDs(r, senderTID, parentTID)
 				if len(childIDs) == 0 {
 					continue

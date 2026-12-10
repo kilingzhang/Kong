@@ -179,11 +179,7 @@ func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, lastT
 	if used > 0 {
 		s.lastUsedTokens = used
 	}
-	var ctxWin *int64
-	if s.lastContextWindow > 0 {
-		w := s.lastContextWindow
-		ctxWin = &w
-	}
+	lastCtxWin := s.lastContextWindow
 	var cum agentproto.TokenUsageSnapshot
 	evTurnID := turnID
 	if turnID != "" {
@@ -220,7 +216,7 @@ func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, lastT
 		OutputTokens:          cum.OutputTokens,
 		ReasoningOutputTokens: cum.ReasoningOutputTokens,
 		LastTurnTotalTokens:   used,
-		ModelContextWindow:    ctxWin,
+		ModelContextWindow:    agentsvc.ResolveContextWindowPtr(lastCtxWin),
 	}
 	if hasBreakdown {
 		snap.LastInputTokens = inTok
@@ -228,21 +224,14 @@ func (s *Session) handleSessionUsageUpdate(u protocol.UsageUpdate, turnID, lastT
 		snap.LastOutputTokens = outTok
 		snap.LastReasoningOutputTokens = reasonTok
 	}
-	s.emitEvent(agentproto.SessionEvent{
-		Type:       "token_usage_updated",
-		SessionID:  s.sessionID,
-		ThreadID:   nativeID,
-		TurnID:     evTurnID,
-		TokenUsage: snap,
+	agentsvc.EmitTokenUsage(s.emitEvent, s.emitStep, agentsvc.TokenUsageEmitInput{
+		SessionID: s.sessionID,
+		NativeID:  nativeID,
+		TurnID:    evTurnID,
+		Usage:     snap,
+		TurnTotal: used,
+		SkipStep:  turnID == "" || used <= 0,
 	})
-	if turnID != "" && used > 0 {
-		s.emitStep(agentsvc.StepEvent{
-			TurnID:      turnID,
-			Kind:        agentsvc.StepKindTokenUsage,
-			TokensDelta: used,
-			TotalTokens: cum.TotalTokens,
-		})
-	}
 }
 
 func (s *Session) handleSessionPlanUpdate(upd protocol.PlanUpdate, turnID, nativeID string) {

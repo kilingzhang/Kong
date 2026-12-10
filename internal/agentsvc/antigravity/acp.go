@@ -407,7 +407,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 		stderrMsg := strings.TrimSpace(c.stderrTail.Tail())
 		_ = c.Close()
 		if stderrMsg != "" {
-			return nil, fmt.Errorf("antigravity ACP initialize failed: %w (%s)", err, firstLineText(stderrMsg))
+			return nil, fmt.Errorf("antigravity ACP initialize failed: %w (%s)", err, agentsvc.FormatStderrExcerpt(stderrMsg, 240))
 		}
 		return nil, fmt.Errorf("antigravity ACP initialize failed: %w", err)
 	}
@@ -473,7 +473,6 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 
 func spawnAntigravityStdioProcess(spec agentproto.AntigravitySpawnSpec) (agentproto.AntigravityStdioPipes, error) {
 	cmd := exec.Command(spec.ExecutablePath, spec.Args...)
-	agentsvc.HideExecCmdWindow(cmd)
 	agentsvc.SetProcessGroup(cmd)
 	if spec.Dir != "" {
 		cmd.Dir = spec.Dir
@@ -654,17 +653,18 @@ exit 0
 		}
 	}
 
-	curPath := ""
+	hasPath := false
 	for _, kv := range spec.Env {
-		if strings.HasPrefix(kv, "PATH=") {
-			curPath = strings.TrimPrefix(kv, "PATH=")
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") && strings.TrimSpace(v) != "" {
+			hasPath = true
 			break
 		}
 	}
-	if curPath == "" {
-		curPath = "/usr/bin:/bin"
+	if hasPath {
+		spec.Env = agentsvc.PrependPathToEnv(spec.Env, shimDir)
+	} else {
+		spec.Env = agentsvc.PrependPathToEnv(spec.Env, shimDir, "/usr/bin", "/bin")
 	}
-	spec.Env = agentsvc.ReplaceOrSetEnv(spec.Env, "PATH", shimDir+string(os.PathListSeparator)+curPath)
 	return captureFile, nil
 }
 

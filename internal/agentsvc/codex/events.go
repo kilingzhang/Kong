@@ -217,9 +217,9 @@ func (d *Driver) onThreadStarted(n protocol.ThreadStartedNotification) {
 	if n.Thread.ReasoningEffort != nil {
 		effort = string(*n.Thread.ReasoningEffort)
 	}
-	title := firstNonEmpty(
+	title := agentsvc.FirstNonEmptyTrimmed(
 		strings.TrimSpace(derefStr(n.Thread.Name)),
-		agentproto.FormatSubagentDisplayTitle(agentPath, firstNonEmpty(role, nickname), "", n.Thread.ID),
+		agentproto.FormatSubagentDisplayTitle(agentPath, agentsvc.FirstNonEmptyTrimmed(role, nickname), "", n.Thread.ID),
 	)
 	_, _, _, _ = d.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parentSess.ID,
@@ -228,7 +228,7 @@ func (d *Driver) onThreadStarted(n protocol.ThreadStartedNotification) {
 		ThreadID:        n.Thread.ID,
 		SubagentID:      "codex:" + n.Thread.ID,
 		AgentPath:       agentPath,
-		Role:            firstNonEmpty(role, nickname),
+		Role:            agentsvc.FirstNonEmptyTrimmed(role, nickname),
 		Title:           title,
 		Origin:          agentproto.SubagentOriginProviderNative,
 		Status:          agentproto.SubagentStatusSpawning,
@@ -448,13 +448,16 @@ func (d *Driver) onThreadTokenUsageUpdated(n protocol.ThreadTokenUsageUpdatedNot
 		snap.ModelContextWindow = &v
 	}
 	if d.svc != nil {
-		d.svc.RecordCodexTokenUsage(n.ThreadID, *snap)
+		d.svc.RecordCodexTokenUsage(n.ThreadID, n.TurnID, *snap)
 		return
 	}
 	if openSess, isSub := d.resolveSessionByThreadID(n.ThreadID); openSess != nil && !isSub {
 		openSess.setTurnRuntimeMeta(snap, "")
-		openSess.emitSessionEvent(agentproto.SessionEvent{
-			Type: "token_usage_updated", ThreadID: n.ThreadID, TurnID: n.TurnID, TokenUsage: snap,
+		agentsvc.EmitTokenUsage(openSess.emitSessionEvent, openSess.emitSessionStep, agentsvc.TokenUsageEmitInput{
+			NativeID:  n.ThreadID,
+			TurnID:    n.TurnID,
+			Usage:     snap,
+			TurnTotal: snap.LastTurnTotalTokens,
 		})
 	}
 }
@@ -485,7 +488,7 @@ func onPlanUpdated(d *Driver) func(protocol.TurnPlanUpdatedNotification) {
 			return
 		}
 		planText := strings.Join(lines, "\n")
-		planID := firstNonEmpty(n.TurnID+"-plan", "codex-plan")
+		planID := agentsvc.FirstNonEmptyTrimmed(n.TurnID+"-plan", "codex-plan")
 		allDone := len(n.Plan) > 0
 		for _, st := range n.Plan {
 			if st.Status != protocol.TurnPlanStepStatusCompleted {
@@ -787,34 +790,41 @@ func (d *Driver) onStandaloneItemCompleted(n protocol.ItemCompletedNotification)
 	})
 }
 
-func (d *Driver) emitStepForSession(sessionID, threadID, turnID string, ti agentproto.TurnItem) {
-	openSess := d.resolveSessionByIDOrThread(sessionID, threadID)
-	var step *agentsvc.StepEvent
+func turnItemToStepEvent(turnID string, ti agentproto.TurnItem) (agentsvc.StepEvent, bool) {
 	switch ti.Kind {
 	case "command":
-		step = &agentsvc.StepEvent{
+		return agentsvc.StepEvent{
 			TurnID: turnID, ItemID: ti.ID, Kind: agentsvc.StepKindCommand,
 			Command: ti.Command, Cwd: ti.Cwd, ExitCode: ti.ExitCode,
-			Output: ti.Output, StderrTail: ti.Output, DurationMs: ti.DurationMs,
-		}
+			Output:     ti.Output,
+			StderrTail: agentsvc.CapUTF8BytesTail(ti.Output, agentsvc.MaxHandoffCommandTailBytes),
+			DurationMs: ti.DurationMs,
+		}, true
 	case "file_change":
-		step = &agentsvc.StepEvent{
+		return agentsvc.StepEvent{
 			TurnID: turnID, ItemID: ti.ID, Kind: agentsvc.StepKindFileChange, Changes: slices.Clone(ti.Changes),
-		}
+		}, true
 	case "mcp_tool":
-		step = &agentsvc.StepEvent{
+		return agentsvc.StepEvent{
 			TurnID: turnID, ItemID: ti.ID, Kind: agentsvc.StepKindToolCall, ToolName: ti.ToolName, Output: ti.Output,
-		}
+		}, true
+	default:
+		return agentsvc.StepEvent{}, false
 	}
-	if step == nil {
+}
+
+func (d *Driver) emitStepForSession(sessionID, threadID, turnID string, ti agentproto.TurnItem) {
+	openSess := d.resolveSessionByIDOrThread(sessionID, threadID)
+	step, ok := turnItemToStepEvent(turnID, ti)
+	if !ok {
 		return
 	}
 	if openSess != nil && openSess.onStep != nil {
-		openSess.emitSessionStep(*step)
+		openSess.emitSessionStep(step)
 		return
 	}
 	if d.svc != nil {
-		d.svc.ObserveDriverStep(sessionID, *step)
+		d.svc.ObserveDriverStep(sessionID, step)
 	}
 }
 
@@ -822,21 +832,8 @@ func emitStandaloneStep(sess *Session, turnID string, ti agentproto.TurnItem) {
 	if sess == nil {
 		return
 	}
-	switch ti.Kind {
-	case "command":
-		sess.emitSessionStep(agentsvc.StepEvent{
-			TurnID: turnID, ItemID: ti.ID, Kind: agentsvc.StepKindCommand,
-			Command: ti.Command, Cwd: ti.Cwd, ExitCode: ti.ExitCode,
-			Output: ti.Output, StderrTail: ti.Output, DurationMs: ti.DurationMs,
-		})
-	case "file_change":
-		sess.emitSessionStep(agentsvc.StepEvent{
-			TurnID: turnID, ItemID: ti.ID, Kind: agentsvc.StepKindFileChange, Changes: slices.Clone(ti.Changes),
-		})
-	case "mcp_tool":
-		sess.emitSessionStep(agentsvc.StepEvent{
-			TurnID: turnID, ItemID: ti.ID, Kind: agentsvc.StepKindToolCall, ToolName: ti.ToolName, Output: ti.Output,
-		})
+	if step, ok := turnItemToStepEvent(turnID, ti); ok {
+		sess.emitSessionStep(step)
 	}
 }
 

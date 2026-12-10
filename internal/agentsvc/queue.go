@@ -235,7 +235,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 			turnOpts.TitleSeed = opts.Prompt
 		}
 		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, sentPrompt, turnOpts)
-		if err != nil && !errors.Is(err, agentproto.ErrResourcePaused) {
+		if err != nil && !errors.Is(err, agentproto.ErrResourcePaused) && !IsTurnInProgressError(err) {
 			return agentproto.EnqueueTurnResult{}, err
 		}
 		if err == nil {
@@ -245,6 +245,9 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 				Dispatched:  true,
 				TurnID:      turnID,
 			}, nil
+		}
+		if latest, _, found := s.store.FindSession(sessionID); found {
+			sess = latest
 		}
 		s.queue.queueMu.Lock()
 	}

@@ -657,7 +657,7 @@ func (c *agyACPClient) failAllPending(err error) {
 			stderrMsg = strings.TrimSpace(c.stderrTail.Tail())
 		}
 		if stderrMsg != "" {
-			err = fmt.Errorf("antigravity ACP exited: %s", firstLineText(stderrMsg))
+			err = fmt.Errorf("antigravity ACP exited: %s", agentsvc.FormatStderrExcerpt(stderrMsg, 240))
 		} else {
 			err = errors.New("antigravity ACP connection closed")
 		}
@@ -716,18 +716,6 @@ func (c *agyACPClient) Close() error {
 	case <-time.After(2 * time.Second):
 	}
 	return nil
-}
-
-func firstLineText(s string) string {
-	for _, ln := range strings.Split(s, "\n") {
-		if trimmed := strings.TrimSpace(ln); trimmed != "" {
-			if len(trimmed) > 240 {
-				return trimmed[:240] + "…"
-			}
-			return trimmed
-		}
-	}
-	return ""
 }
 
 func performAntigravityLoopbackCallback(ctx context.Context, validatedURL string) error {

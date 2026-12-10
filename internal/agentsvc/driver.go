@@ -63,6 +63,7 @@ func IsTurnInProgressError(err error) bool {
 		"turn is already in progress",
 		"session turn already active",
 		"turn already in progress",
+		"agent is already processing",
 	} {
 		if strings.Contains(msg, needle) {
 			return true

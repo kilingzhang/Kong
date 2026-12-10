@@ -108,11 +108,11 @@ func (d *Driver) handleCommandApproval(ctx context.Context, params protocol.Comm
 		PushHooks:      pushHooks,
 	}); aErr == nil && dec.Action != agentsvc.ApprovalPassThrough {
 		if dec.Action == agentsvc.ApprovalDeny {
-			d.svc.RecordItemApproval(firstNonEmpty(subagentSessionID(subagent), sess.ID), params.ItemID, "declined", dec.HandledBy)
+			d.svc.RecordItemApproval(agentsvc.FirstNonEmptyTrimmed(subagentSessionID(subagent), sess.ID), params.ItemID, "declined", dec.HandledBy)
 			return declined, nil
 		}
 		if dec.Action == agentsvc.ApprovalAllow {
-			d.svc.RecordItemApproval(firstNonEmpty(subagentSessionID(subagent), sess.ID), params.ItemID, "accepted", dec.HandledBy)
+			d.svc.RecordItemApproval(agentsvc.FirstNonEmptyTrimmed(subagentSessionID(subagent), sess.ID), params.ItemID, "accepted", dec.HandledBy)
 			return protocol.CommandExecutionRequestApprovalResponse{
 				Decision: protocol.CommandExecutionApprovalDecisionWrapper{Value: protocol.CommandExecutionApprovalDecisionAccept},
 			}, nil
@@ -210,11 +210,11 @@ func (d *Driver) handleFileChangeApproval(ctx context.Context, params protocol.F
 		DecisionReason: reason,
 	}); aErr == nil && dec.Action != agentsvc.ApprovalPassThrough {
 		if dec.Action == agentsvc.ApprovalDeny {
-			d.svc.RecordItemApproval(firstNonEmpty(subagentSessionID(subagent), sess.ID), params.ItemID, "declined", dec.HandledBy)
+			d.svc.RecordItemApproval(agentsvc.FirstNonEmptyTrimmed(subagentSessionID(subagent), sess.ID), params.ItemID, "declined", dec.HandledBy)
 			return declined, nil
 		}
 		if dec.Action == agentsvc.ApprovalAllow {
-			d.svc.RecordItemApproval(firstNonEmpty(subagentSessionID(subagent), sess.ID), params.ItemID, "accepted", dec.HandledBy)
+			d.svc.RecordItemApproval(agentsvc.FirstNonEmptyTrimmed(subagentSessionID(subagent), sess.ID), params.ItemID, "accepted", dec.HandledBy)
 			return protocol.FileChangeRequestApprovalResponse{Decision: protocol.FileChangeApprovalDecisionAccept}, nil
 		}
 	}

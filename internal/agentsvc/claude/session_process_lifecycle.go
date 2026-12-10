@@ -13,39 +13,123 @@ import (
 	"time"
 )
 
+func (s *Session) newIdleReaper() *agentsvc.IdleServiceReaper {
+	var timeout time.Duration
+	if s.driver != nil {
+		timeout = s.driver.idleTimeout
+	}
+	var probeFn func(int) agentsvc.ServiceProbeState
+	if s.driver != nil {
+		probeFn = s.driver.serviceProbe
+	}
+	return agentsvc.NewIdleServiceReaper(agentsvc.IdleServiceReaperConfig{
+		IdleTimeout:           timeout,
+		MaxPinDuration:        protocol.DefaultMaxIdlePinDuration,
+		CanArm:                s.canArmIdle,
+		HasProcessBoundWork:   s.hasProcessBoundWork,
+		DelegatedTaskWillWake: s.delegatedTaskWillWake,
+		PID:                   s.liveProcPID,
+		ServiceProbe:          probeFn,
+		OnServicePinned:       s.setServicePinned,
+		OnIdleClose:           s.closeIdleIfUnpinned,
+	})
+}
+
+func (s *Session) idleReaper() *agentsvc.IdleServiceReaper {
+	if s.procState.idle == nil {
+		s.procState.idle = s.newIdleReaper()
+	}
+	return s.procState.idle
+}
+
+func (s *Session) canArmIdleLocked() bool {
+	return !s.closed && s.turn.activeTurnID == "" && !s.turn.starting && s.proc != nil
+}
+
+func (s *Session) canArmIdle() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.canArmIdleLocked()
+}
+
+func (s *Session) hasProcessBoundWorkLocked() bool {
+	return s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.heldWakeNotifications) > 0 ||
+		s.hasPendingWakeupLocked(time.Now()) || s.hasActiveClaudeCronLocked()
+}
+
+func (s *Session) hasProcessBoundWork() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasProcessBoundWorkLocked()
+}
+
+func (s *Session) liveProcPID() int {
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	if proc == nil {
+		return 0
+	}
+	return proc.PID()
+}
+
+func (s *Session) closeIdleIfUnpinned() {
+	s.mu.Lock()
+	if !s.canArmIdleLocked() {
+		s.mu.Unlock()
+		return
+	}
+	if s.hasProcessBoundWorkLocked() {
+		reaper := s.idleReaper()
+		s.mu.Unlock()
+		reaper.Arm()
+		return
+	}
+	proc := s.proc
+	nativeID := s.nativeThreadID
+	hadBgTasks := s.runningBackgroundTaskCountLocked() > 0 || s.clearPendingWakeupLocked()
+	tails := s.clearBackgroundTasksLocked()
+	s.proc = nil
+	s.procState.idleExited = true
+	if s.procState.idle != nil {
+		s.procState.idle.Stop()
+		s.procState.idle.ResetPinStart()
+	}
+	s.mu.Unlock()
+
+	s.setServicePinned(false)
+	drainDetachedTaskTails(tails)
+	s.finalizeRunningSubagentsOnExit(nativeID, true)
+	if hadBgTasks {
+		s.emitEvent(agentproto.SessionEvent{
+			Type:                "background_tasks_changed",
+			SessionID:           s.sessionID,
+			ThreadID:            nativeID,
+			BackgroundTaskCount: 0,
+		})
+	}
+	_ = proc.Close()
+}
+
 func (s *Session) stopIdleTimerLocked() {
-	if s.procState.idleTimer != nil {
-		s.procState.idleTimer.Stop()
-		s.procState.idleTimer = nil
+	if s.procState.idle != nil {
+		s.procState.idle.Stop()
 	}
 }
 
 func (s *Session) armIdleTimer() {
 	s.mu.Lock()
-	s.stopIdleTimerLocked()
-	if s.closed || s.turn.activeTurnID != "" || s.turn.starting || s.proc == nil {
-		s.mu.Unlock()
-		return
-	}
-	if s.runningBackgroundTaskCountLocked() > 0 {
+	reaper := s.idleReaper()
+	canArm := s.canArmIdleLocked()
+	if canArm && s.runningBackgroundTaskCountLocked() > 0 {
 		s.rearmBgWatchdogLocked(time.Now())
 	}
-	timeout := s.driver.idleTimeout
-	s.procState.idleTimer = time.AfterFunc(timeout, s.onIdleTimeout)
 	s.mu.Unlock()
-}
-
-func (s *Session) armIdleTimerAfter(delay time.Duration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.stopIdleTimerLocked()
-	if s.closed || s.turn.activeTurnID != "" || s.turn.starting || s.proc == nil {
+	if !canArm {
+		reaper.Stop()
 		return
 	}
-	if delay <= 0 {
-		delay = s.driver.idleTimeout
-	}
-	s.procState.idleTimer = time.AfterFunc(delay, s.onIdleTimeout)
+	reaper.Arm()
 }
 
 func (s *Session) recycleForExtensionChangeNow() {
@@ -92,104 +176,19 @@ func (s *Session) restartProcessNow(force bool) (restarted, deferred bool) {
 	s.stopIdleTimerLocked()
 	s.proc = nil
 	s.procState.idleExited = true
-	s.procState.idlePinStartedAt = time.Time{}
+	s.idleReaper().ResetPinStart()
 	s.procState.recycleForExtensionChange = false
 	s.mu.Unlock()
 	_ = proc.Close()
 	return true, false
 }
 
-func (s *Session) onIdleTimeout() {
-	s.mu.Lock()
-	if s.closed || s.turn.activeTurnID != "" || s.turn.starting || s.proc == nil {
-		s.procState.idleTimer = nil
-		s.mu.Unlock()
-		return
-	}
-	hasProcessBoundBg := s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.heldWakeNotifications) > 0 ||
-		s.hasPendingWakeupLocked(time.Now()) || s.hasActiveClaudeCronLocked()
-	guard := s.delegatedTaskWillWake
-	pinStart := s.procState.idlePinStartedAt
-	proc := s.proc
-	s.mu.Unlock()
-
-	if hasProcessBoundBg {
-		// Process-bound native Claude background tasks / held wakes stay alive while the CLI lives (#49438, #43854).
-		s.armIdleTimer()
-		return
-	}
-	if guard != nil && guard() {
-		now := time.Now()
-		s.mu.Lock()
-		if s.procState.idlePinStartedAt.IsZero() {
-			s.procState.idlePinStartedAt = now
-			pinStart = now
-		}
-		s.mu.Unlock()
-		if now.Sub(pinStart) < protocol.DefaultMaxIdlePinDuration {
-			s.armIdleTimer()
-			return
-		}
-	}
-
-	if proc != nil && proc.PID() > 0 {
-		switch s.unmanagedServiceState(proc.PID()) {
-		case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
-			s.setServicePinned(true)
-			s.armIdleTimerAfter(30 * time.Second)
-			return
-		default:
-			s.setServicePinned(false)
-		}
-	}
-
-	s.mu.Lock()
-	if s.closed || s.turn.activeTurnID != "" || s.turn.starting || s.proc == nil {
-		s.mu.Unlock()
-		return
-	}
-	if s.runningBackgroundTaskCountLocked() > 0 || len(s.tasks.heldWakeNotifications) > 0 ||
-		s.hasPendingWakeupLocked(time.Now()) || s.hasActiveClaudeCronLocked() {
-		s.mu.Unlock()
-		s.armIdleTimer()
-		return
-	}
-	proc = s.proc
-	nativeID := s.nativeThreadID
-	hadBgTasks := s.runningBackgroundTaskCountLocked() > 0 || s.clearPendingWakeupLocked()
-	tails := s.clearBackgroundTasksLocked()
-	s.proc = nil
-	s.procState.idleExited = true
-	s.procState.idleTimer = nil
-	s.procState.idlePinStartedAt = time.Time{}
-	s.mu.Unlock()
-
-	s.setServicePinned(false)
-	drainDetachedTaskTails(tails)
-	s.finalizeRunningSubagentsOnExit(nativeID, true)
-	if hadBgTasks {
-		s.emitEvent(agentproto.SessionEvent{
-			Type:                "background_tasks_changed",
-			SessionID:           s.sessionID,
-			ThreadID:            nativeID,
-			BackgroundTaskCount: 0,
-		})
-	}
-	_ = proc.Close()
-}
-
 func (s *Session) unmanagedServiceState(rootPID int) agentsvc.ServiceProbeState {
-	if rootPID <= 1 {
-		return agentsvc.ServiceProbeNone
+	var probeFn func(int) agentsvc.ServiceProbeState
+	if s != nil && s.driver != nil {
+		probeFn = s.driver.serviceProbe
 	}
-	if s != nil && s.driver != nil && s.driver.serviceProbe != nil {
-		return s.driver.serviceProbe(rootPID)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	// Claude starts user-configured MCP servers as direct children; a listening
-	// MCP server is still a user-visible service, so include direct children.
-	return agentsvc.ProbeProviderService(ctx, rootPID)
+	return agentsvc.ProbeProviderServiceWithTimeout(rootPID, probeFn)
 }
 
 // OwnsProviderService reports whether the live Claude process still owns a
@@ -199,19 +198,9 @@ func (s *Session) OwnsProviderService() bool {
 		return false
 	}
 	s.mu.Lock()
-	proc := s.proc
+	reaper := s.idleReaper()
 	s.mu.Unlock()
-	if proc == nil || proc.PID() <= 1 {
-		return false
-	}
-	switch s.unmanagedServiceState(proc.PID()) {
-	case agentsvc.ServiceProbeFound, agentsvc.ServiceProbeUnknown:
-		s.setServicePinned(true)
-		return true
-	default:
-		s.setServicePinned(false)
-		return false
-	}
+	return reaper.OwnsService()
 }
 
 // closeProcessUnlessService terminates a provider process only when a completed
@@ -245,16 +234,9 @@ func (s *Session) setServicePinned(pinned bool) {
 	s.procState.servicePinned = pinned
 	sID := s.sessionID
 	s.mu.Unlock()
-	if s.driver == nil || s.driver.svc == nil || strings.TrimSpace(sID) == "" {
-		return
+	if s.driver != nil {
+		agentsvc.SetSessionServicePinned(s.driver.svc, sID, pinned)
 	}
-	_, _, _ = s.driver.svc.UpdateSessionAny(sID, false, func(st *agentproto.Session) bool {
-		if st.PinnedByService == pinned {
-			return false
-		}
-		st.PinnedByService = pinned
-		return true
-	})
 }
 
 func (s *Session) spawnProcessPipes(ctx context.Context, spec transport.LaunchSpec) (transport.ProcessPipes, error) {
@@ -268,7 +250,7 @@ func (s *Session) spawnProcessPipes(ctx context.Context, spec transport.LaunchSp
 func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	s.setServicePinned(false)
 	if proc != nil && proc.PID() > 0 {
-		go sharedDescendantTracker.CleanupOnExit(proc.PID())
+		go s.driver.descendantTracker().CleanupOnExit(proc.PID())
 	}
 
 	s.mu.Lock()

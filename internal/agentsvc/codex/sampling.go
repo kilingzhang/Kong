@@ -46,7 +46,7 @@ func (d *Driver) SampleThreadText(ctx context.Context, req agentsvc.ThreadSample
 		ThreadID:       strings.TrimSpace(req.ThreadID),
 		ExpectedTurnID: strings.TrimSpace(req.ExpectedTurnID),
 		Prompt:         req.Prompt,
-		Effort:         firstNonEmpty(req.Effort, "low"),
+		Effort:         agentsvc.FirstNonEmptyTrimmed(req.Effort, "low"),
 	})
 	if err != nil {
 		return agentsvc.ThreadSampleResult{}, err

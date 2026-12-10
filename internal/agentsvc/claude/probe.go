@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kilingzhang/claude-sdk-go/settings"
 )
 
 const (
@@ -151,7 +153,7 @@ func BuildClaudeProbeEnvWithConfigured(baseEnv []string, configuredEnv map[strin
 		effCfgDir = filepath.Join(home, ".claude")
 	}
 	entrypoint := "kong"
-	if sEnv := readClaudeSettingsEnvFiles(claudeSettingsFiles(effCfgDir, cwd)); len(sEnv) > 0 {
+	if sEnv := settings.ReadAllSettingsEnv(effCfgDir, cwd); len(sEnv) > 0 {
 		if ep := strings.TrimSpace(sEnv["CLAUDE_CODE_ENTRYPOINT"]); ep != "" {
 			entrypoint = ep
 		}
@@ -177,11 +179,7 @@ func BuildClaudeProbeEnvWithConfigured(baseEnv []string, configuredEnv map[strin
 		if ck == "" || strings.EqualFold(ck, "HOME") {
 			continue
 		}
-		if (strings.HasPrefix(v, "~/") || strings.HasPrefix(v, `~\`)) && home != "" {
-			v = filepath.Join(home, v[2:])
-		} else if v == "~" && home != "" {
-			v = home
-		}
+		v = agentsvc.ExpandUserPathWithHome(v, home)
 		setEnv(ck, v)
 	}
 
@@ -381,7 +379,7 @@ func startClaudeProbeProcess(
 		"--settings", `{"disableAllHooks":true}`,
 		"--mcp-config", `{"mcpServers":{}}`,
 	}
-	if !claudeHasManagedMCPConfig() {
+	if !settings.HasManagedMCPConfig() {
 		args = append(args, "--strict-mcp-config")
 	}
 	for _, pdir := range pluginDirs {
@@ -416,7 +414,7 @@ func startClaudeProbeProcess(
 		return nil, err
 	}
 
-	settingsEnv := readClaudeSettingsEnvFiles(claudeSettingsFiles(configDir, ""))
+	settingsEnv := settings.ReadSettingsEnv(configDir, "")
 	effectiveBaseURL := strings.TrimSpace(configuredEnv["ANTHROPIC_BASE_URL"])
 	if effectiveBaseURL == "" {
 		effectiveBaseURL = strings.TrimSpace(settingsEnv["ANTHROPIC_BASE_URL"])
@@ -543,7 +541,7 @@ func collectClaudeProbeResponses(probeCtx context.Context, stdin io.Writer, stdo
 func populateClaudeProbeFooterMetadata(out *agentproto.ClaudeCapabilitiesProbe, configDir, effCwd, effectiveBaseURL string) {
 	out.WorkspaceID = readClaudeOrgIDFromConfig(configDir)
 	out.ProbeCwd = effCwd
-	out.SettingsFingerprint = claudeModelSettingsFingerprint(configDir, effCwd)
+	out.SettingsFingerprint = settings.ModelSettingsFingerprint(configDir, effCwd)
 	if effectiveBaseURL != "" {
 		out.CustomEndpoint = customClaudeEndpointOrigin(effectiveBaseURL)
 	}

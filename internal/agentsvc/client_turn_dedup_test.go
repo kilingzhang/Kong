@@ -237,6 +237,18 @@ func TestActiveTurnErrorPreservesLiveTurn(t *testing.T) {
 	if got := svc.activeTurn(liveSess.ID); got != liveTurn {
 		t.Fatalf("active turn after queueing retry = %q, want %q", got, liveTurn)
 	}
+
+	enqueuedDirect, err := svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{
+		SessionID:       liveSess.ID,
+		Prompt:          "Direct EnqueueTurn when provider busy",
+		SkipTranslation: true,
+	})
+	if err != nil {
+		t.Fatalf("EnqueueTurn after active-turn error: %v", err)
+	}
+	if enqueuedDirect.Queued == nil || enqueuedDirect.TurnID != "" {
+		t.Fatalf("EnqueueTurn after active-turn error = %+v, want queued", enqueuedDirect)
+	}
 }
 
 func TestIsTurnInProgressError(t *testing.T) {
@@ -250,6 +262,7 @@ func TestIsTurnInProgressError(t *testing.T) {
 		{name: "claude active turn", err: errors.New("claude session already has an active turn"), want: true},
 		{name: "session turn active", err: errors.New("session turn already active"), want: true},
 		{name: "turn in progress", err: errors.New("turn is already in progress"), want: true},
+		{name: "pi already processing", err: errors.New("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message."), want: true},
 		{name: "unrelated", err: errors.New("provider process exited"), want: false},
 		{name: "nil", err: nil, want: false},
 	} {

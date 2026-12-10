@@ -122,11 +122,11 @@ func TestClaudeIdleTimeoutCapsNativeBgPin(t *testing.T) {
 		},
 	}
 	s.tasks.activeBgTasks = map[string]string{"bg-stuck": "stuck job"}
-	s.procState.idlePinStartedAt = time.Now().Add(-(protocol.DefaultMaxIdlePinDuration + time.Minute))
+	s.idleReaper().SetPinStartedAt(time.Now().Add(-(protocol.DefaultMaxIdlePinDuration + time.Minute)))
 
-	// With proc nil, onIdleTimeout is a no-op; verify clearing logic directly via forceClearStaleBgTask
+	// With proc nil, IdleServiceReaper closes as a no-op; verify clearing logic directly via forceClearStaleBgTask
 	// and verify idlePinStartedAt cap condition matches DefaultMaxIdlePinDuration.
-	if time.Since(s.procState.idlePinStartedAt) < protocol.DefaultMaxIdlePinDuration {
+	if time.Since(s.idleReaper().PinStartedAt()) < protocol.DefaultMaxIdlePinDuration {
 		t.Fatal("expected idle pin age to exceed DefaultMaxIdlePinDuration")
 	}
 	s.forceClearStaleBgTask("bg-stuck", "native-claude-idle-1")

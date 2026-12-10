@@ -199,7 +199,7 @@ func (d *Driver) prepareAntigravityContextualPrompt(
 
 		creationFallbackText := ""
 		if !antigravityAppendsSystemPrompt(client.initRes, client.runtimeVersion) {
-			creationFallbackText = strings.TrimSpace(d.svc.CreationInstructions(sess, proj))
+			creationFallbackText = strings.TrimSpace(d.svc.SessionBaseInstructions(sess, proj))
 		}
 		// Match T3 Code t3AcpPromptWithInstructions: per-profile AppendPrompt is delivered via the
 		// simulated user wrapper (<kong_instructions> + <user_request>), NEVER via ACP systemPrompt.append.

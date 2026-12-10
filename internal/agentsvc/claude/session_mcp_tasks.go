@@ -267,7 +267,7 @@ func (s *Session) stopAllBackgroundTasks(ctx context.Context) error {
 		s.stopIdleTimerLocked()
 		s.proc = nil
 		s.procState.idleExited = true
-		s.procState.idlePinStartedAt = time.Time{}
+		s.idleReaper().ResetPinStart()
 		tails := s.clearBackgroundTasksLocked()
 		s.mu.Unlock()
 		_ = proc.Close()

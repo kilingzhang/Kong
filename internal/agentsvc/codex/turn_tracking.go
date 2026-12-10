@@ -267,7 +267,7 @@ func (t *codexTurnTracker) onLiveItemStarted(threadID, turnID string, ti agentpr
 	defer t.mu.Unlock()
 	st := t.ensureTurnLocked(threadID, turnID)
 	switch ti.Kind {
-	case "assistant", "thought", "plan", "command":
+	case "assistant", "thought", "plan", "command", "file_change", "mcp_tool", "web_search", "collab", "subagent", "image_gen", "sleep":
 		if st.openLiveItems == nil {
 			st.openLiveItems = make(map[string]agentproto.TurnItem)
 		}
@@ -607,4 +607,58 @@ func (t *codexTurnTracker) updateStartingMcpServer(threadID, server string, star
 	}
 	slices.Sort(names)
 	return names, changed
+}
+
+type codexDrainedTurnItems struct {
+	turnID string
+	items  []agentproto.TurnItem
+}
+
+func sortTurnItemsDeterministic(items []agentproto.TurnItem) {
+	slices.SortFunc(items, func(a, b agentproto.TurnItem) int {
+		if a.StartedAtMs != b.StartedAtMs {
+			if a.StartedAtMs < b.StartedAtMs {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+}
+
+func (t *codexTurnTracker) drainOnDaemonExit() (map[string][]codexDrainedTurnItems, map[string][]agentproto.TurnItem) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	openByThread := make(map[string][]codexDrainedTurnItems)
+	for key, st := range t.turns {
+		if st == nil || len(st.openLiveItems) == 0 {
+			continue
+		}
+		tid, turnID, _ := strings.Cut(key, "\x00")
+		items := make([]agentproto.TurnItem, 0, len(st.openLiveItems))
+		for _, it := range st.openLiveItems {
+			items = append(items, it)
+		}
+		sortTurnItemsDeterministic(items)
+		openByThread[tid] = append(openByThread[tid], codexDrainedTurnItems{
+			turnID: turnID,
+			items:  items,
+		})
+	}
+	unknownCmdsByThread := make(map[string][]agentproto.TurnItem)
+	for tid, byID := range t.unknownCommands {
+		if len(byID) == 0 {
+			continue
+		}
+		cmds := make([]agentproto.TurnItem, 0, len(byID))
+		for _, cmd := range byID {
+			cmds = append(cmds, cmd)
+		}
+		sortTurnItemsDeterministic(cmds)
+		unknownCmdsByThread[tid] = cmds
+	}
+	t.turns = nil
+	t.unknownCommands = nil
+	t.startingMcpServers = nil
+	return openByThread, unknownCmdsByThread
 }

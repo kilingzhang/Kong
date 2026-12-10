@@ -208,11 +208,11 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 		ctx = context.Background()
 	}
 	s.mu.Lock()
-	srcID := firstNonEmptyString(strings.TrimSpace(opts.SourceNativeThreadID), s.nativeThreadID)
-	cwd := firstNonEmptyString(strings.TrimSpace(opts.Cwd), s.cwd)
-	model := firstNonEmptyString(strings.TrimSpace(opts.Model), s.model)
-	effort := firstNonEmptyString(strings.TrimSpace(opts.Effort), s.effort)
-	mode := firstNonEmptyString(strings.TrimSpace(opts.RuntimeMode), s.runtimeMode)
+	srcID := agentsvc.FirstNonEmptyString(strings.TrimSpace(opts.SourceNativeThreadID), s.nativeThreadID)
+	cwd := agentsvc.FirstNonEmptyString(strings.TrimSpace(opts.Cwd), s.cwd)
+	model := agentsvc.FirstNonEmptyString(strings.TrimSpace(opts.Model), s.model)
+	effort := agentsvc.FirstNonEmptyString(strings.TrimSpace(opts.Effort), s.effort)
+	mode := agentsvc.FirstNonEmptyString(strings.TrimSpace(opts.RuntimeMode), s.runtimeMode)
 	s.mu.Unlock()
 
 	if srcID == "" {
@@ -482,7 +482,7 @@ func (s *Session) handleClaudePromptSuggestion(ev protocol.PromptSuggestionEvent
 		return
 	}
 	s.mu.Lock()
-	turnID := firstNonEmptyString(s.turn.activeTurnID, s.turn.lastTurnID)
+	turnID := agentsvc.FirstNonEmptyString(s.turn.activeTurnID, s.turn.lastTurnID)
 	nativeID := s.nativeThreadID
 	s.mu.Unlock()
 	s.emitEvent(agentproto.SessionEvent{
@@ -514,13 +514,12 @@ func (s *Session) handleConversationReset() {
 	cum := s.usage.cumUsage
 	ctxWin := s.resolveContextWindowLocked(nil)
 	s.mu.Unlock()
-	s.emitEvent(agentproto.SessionEvent{
-		Type:      "token_usage_updated",
+	agentsvc.EmitTokenUsage(s.emitEvent, s.emitStep, agentsvc.TokenUsageEmitInput{
 		SessionID: s.sessionID,
-		ThreadID:  nativeID,
+		NativeID:  nativeID,
 		TurnID:    turnID,
 		Status:    agentsvc.TokenUsageStatusStepSync,
-		TokenUsage: &agentproto.TokenUsageSnapshot{
+		Usage: &agentproto.TokenUsageSnapshot{
 			TotalTokens:           cum.TotalTokens,
 			InputTokens:           cum.InputTokens,
 			CachedInputTokens:     cum.CachedInputTokens,

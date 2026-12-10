@@ -12,6 +12,8 @@ import (
 	"image/png"
 	"io"
 	"kong/internal/agentproto"
+	"mime"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -391,6 +393,112 @@ func (s *Service) prepareSessionMediaForSend(sessionID string, media []agentprot
 
 func FirstNonEmptyString(vals ...string) string {
 	return firstNonEmptyString(vals...)
+}
+
+// FirstNonEmptyTrimmed returns the trimmed text of the first non-blank string in vals.
+func FirstNonEmptyTrimmed(vals ...string) string {
+	for _, v := range vals {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+// ReadBoundedFile reads path up to maxBytes; if the file exceeds maxBytes it returns tooLarge=true without reading more.
+func ReadBoundedFile(path string, maxBytes int64) (data []byte, tooLarge bool, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	if maxBytes <= 0 {
+		raw, err := io.ReadAll(f)
+		return raw, false, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(raw)) > maxBytes {
+		return nil, true, nil
+	}
+	return raw, false, nil
+}
+
+func normalizeMediaMime(raw string) string {
+	mt := strings.ToLower(strings.TrimSpace(raw))
+	if semi := strings.IndexByte(mt, ';'); semi >= 0 {
+		mt = strings.TrimSpace(mt[:semi])
+	}
+	if mt == "image/jpg" {
+		return "image/jpeg"
+	}
+	return mt
+}
+
+// InferMediaMime determines a normalized media MIME type from explicit hint, file extension, or leading bytes.
+func InferMediaMime(data []byte, explicit, path string) string {
+	if mt := normalizeMediaMime(explicit); mt != "" && mt != "application/octet-stream" {
+		return mt
+	}
+	if mt := normalizeMediaMime(mediaMimeByExt(filepath.Ext(path))); mt != "" {
+		return mt
+	}
+	if len(data) > 0 {
+		mt := normalizeMediaMime(http.DetectContentType(data))
+		if mt != "" && mt != "application/octet-stream" && !strings.HasPrefix(mt, "text/plain") {
+			return mt
+		}
+	}
+	return ""
+}
+
+func mediaMimeByExt(ext string) string {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".heic":
+		return "image/heic"
+	case ".heif":
+		return "image/heif"
+	case ".bmp":
+		return "image/bmp"
+	case ".tif", ".tiff":
+		return "image/tiff"
+	case ".svg":
+		return "image/svg+xml"
+	case ".avif":
+		return "image/avif"
+	case ".ico":
+		return "image/x-icon"
+	case ".pdf":
+		return "application/pdf"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".wav":
+		return "audio/wav"
+	case ".ogg":
+		return "audio/ogg"
+	case ".m4a":
+		return "audio/mp4"
+	case ".flac":
+		return "audio/flac"
+	case ".aac":
+		return "audio/aac"
+	case ".webm":
+		return "video/webm"
+	case "":
+		return ""
+	default:
+		return mime.TypeByExtension(ext)
+	}
 }
 
 func firstNonEmptyString(vals ...string) string {

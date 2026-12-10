@@ -833,3 +833,12 @@ func (s *Service) SchedulerContext() context.Context {
 	}
 	return s.sched.schedCtx
 }
+
+// WrapSchedulerContext wraps non-empty extra instructions in <kong_scheduler_context> tags unless already wrapped.
+func WrapSchedulerContext(extra string) string {
+	t := strings.TrimSpace(extra)
+	if t == "" || strings.Contains(t, schedulerContextOpenTag) {
+		return t
+	}
+	return schedulerContextOpenTag + "\n" + t + "\n" + schedulerContextCloseTag
+}

@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-func trimSpace(s string) string { return strings.TrimSpace(s) }
-
 func (d *Driver) sampleThreadHandoff(
 	ctx context.Context,
 	sess agentproto.Session,

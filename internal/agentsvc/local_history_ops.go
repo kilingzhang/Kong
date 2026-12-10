@@ -275,6 +275,11 @@ func (s *Service) resolveSessionModelContextWindow(sessionID string) int {
 	if u := s.tokenUsageForSession(sessionID); u != nil && u.ModelContextWindow != nil && *u.ModelContextWindow > 0 {
 		return int(*u.ModelContextWindow)
 	}
+	if s != nil && s.store != nil {
+		if sess, _, ok := s.store.FindSession(sessionID); ok {
+			return int(DefaultModelContextWindow(sess.ActiveEngine(), sess.UserSelection.Model, sess.UserSelection.ContextWindow))
+		}
+	}
 	return 0
 }
 

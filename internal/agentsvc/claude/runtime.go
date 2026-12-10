@@ -156,6 +156,7 @@ func (d *Driver) closeClaudeRuntime() {
 			t.Stop()
 		}
 	}
+	d.descendantTracker().Stop()
 }
 
 func (d *Driver) cancelClaudeStatusRefreshesLocked() {

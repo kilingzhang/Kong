@@ -453,9 +453,15 @@ func (d *Driver) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.Ra
 		ts.items[idx] = merged
 	}
 	if diffText != "" && settled && merged.Status == "completed" {
-		ts.cumulativeDif = append(ts.cumulativeDif, diffText)
+		var withDiff []agentproto.FileChangeMeta
+		for _, ch := range merged.Changes {
+			if strings.TrimSpace(ch.Diff) != "" {
+				withDiff = append(withDiff, ch)
+			}
+		}
+		ts.cumulativeDiff.Record(withDiff)
 	}
-	cumDiffAll := strings.Join(ts.cumulativeDif, "\n")
+	cumDiffAll := ts.cumulativeDiff.Render()
 	ts.mu.Unlock()
 
 	if alreadyRepaired && prev.Status == "completed" && merged.Status == "completed" {
@@ -768,6 +774,10 @@ func (d *Driver) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, c
 	if settled {
 		switch cp.Kind {
 		case "command":
+			stderrTail := ""
+			if cp.Status == "failed" || (cp.ExitCode != nil && *cp.ExitCode != 0) {
+				stderrTail = agentsvc.CapUTF8BytesTail(cp.Output, agentsvc.MaxHandoffCommandTailBytes)
+			}
 			d.svc.ObserveStep(context.Background(), ts.sessionID, agentsvc.StepEvent{
 				TurnID:     ts.turnID,
 				ItemID:     cp.ID,
@@ -776,6 +786,7 @@ func (d *Driver) emitAntigravityToolUpdateEvents(ts *agyActiveTurnState, prev, c
 				Cwd:        cp.Cwd,
 				ExitCode:   cp.ExitCode,
 				Output:     cp.Output,
+				StderrTail: stderrTail,
 				DurationMs: cp.DurationMs,
 			})
 		case "file_change":

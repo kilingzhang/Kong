@@ -7,14 +7,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -36,6 +34,8 @@ type Options struct {
 	RuntimePath func(ctx context.Context) string
 	// TransportFactory overrides subprocess spawning in unit tests.
 	TransportFactory TransportFactory
+	// StdioFactory overrides child stdio spawning using the shared agentsvc signature.
+	StdioFactory agentsvc.StdioPipeFactory
 	// ModelCatalogProvider optionally overrides model listing.
 	ModelCatalogProvider func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
 	// SkillCatalogProvider optionally supplies discovered skills.
@@ -48,15 +48,16 @@ const defaultPiIdleTimeout = 30 * time.Minute
 
 // Driver implements agentsvc.ProviderDriver for Pi Coding Agent via native `pi --mode rpc` JSONL.
 type Driver struct {
-	svc          *agentsvc.Service
-	exePath      string
-	resolveExe   func(ctx context.Context) string
-	runtimePath  func(ctx context.Context) string
-	factory      TransportFactory
-	modelCatalog func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
-	skillCatalog func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
-	idleTimeout  time.Duration
-	serviceProbe func(rootPID int) agentsvc.ServiceProbeState
+	svc                 *agentsvc.Service
+	exePath             string
+	resolveExe          func(ctx context.Context) string
+	runtimePath         func(ctx context.Context) string
+	factory             TransportFactory
+	modelCatalog        func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
+	skillCatalog        func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
+	idleTimeout         time.Duration
+	settleCheckInterval time.Duration
+	serviceProbe        func(rootPID int) agentsvc.ServiceProbeState
 
 	mu                   sync.RWMutex
 	closed               bool
@@ -73,12 +74,19 @@ func NewDriver(opts Options) *Driver {
 	if idleTimeout <= 0 {
 		idleTimeout = defaultPiIdleTimeout
 	}
+	factory := opts.TransportFactory
+	if factory == nil && opts.StdioFactory != nil {
+		stdioFactory := opts.StdioFactory
+		factory = func(ctx context.Context, spec SpawnSpec) (StdioPipes, error) {
+			return stdioFactory(ctx, spec.ExecutablePath, spec.Args, spec.Dir, spec.Env)
+		}
+	}
 	return &Driver{
 		svc:                  opts.Service,
 		exePath:              strings.TrimSpace(opts.ExecutablePath),
 		resolveExe:           opts.ResolveExecutablePath,
 		runtimePath:          opts.RuntimePath,
-		factory:              opts.TransportFactory,
+		factory:              factory,
 		modelCatalog:         opts.ModelCatalogProvider,
 		skillCatalog:         opts.SkillCatalogProvider,
 		idleTimeout:          idleTimeout,
@@ -120,24 +128,10 @@ func (d *Driver) spawnEnv(ctx context.Context, extra map[string]string) []string
 	}
 	for k, v := range extra {
 		if strings.TrimSpace(k) != "" {
-			env = setProcessEnv(env, k, v)
+			env = agentsvc.ReplaceOrSetEnv(env, k, v)
 		}
 	}
 	return env
-}
-
-func setProcessEnv(env []string, key, value string) []string {
-	for i, kv := range env {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok {
-			continue
-		}
-		if k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
-			env[i] = key + "=" + value
-			return env
-		}
-	}
-	return append(env, key+"="+value)
 }
 
 type piStateData struct {
@@ -145,6 +139,7 @@ type piStateData struct {
 	SessionID     string `json:"sessionId"`
 	ThinkingLevel string `json:"thinkingLevel"`
 	IsStreaming   bool   `json:"isStreaming"`
+	IsCompacting  bool   `json:"isCompacting"`
 	Model         *struct {
 		Provider string `json:"provider"`
 		ID       string `json:"id"`
@@ -230,6 +225,7 @@ func parsePiModelsData(raw json.RawMessage) ([]agentproto.ModelOption, map[strin
 			SupportedEfforts:       efforts,
 			DefaultReasoningEffort: defEffort,
 			InputModalities:        modalities,
+			FixedContextTokens:     int64(e.ContextWindow),
 		})
 	}
 	return out, provMap, idMap, ctxWinMap
@@ -301,9 +297,19 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	d.mu.RLock()
 	if d.closed {
 		d.mu.RUnlock()
-		return nil, errors.New("pi driver closed")
+		return nil, fmt.Errorf("pi driver closed: %w", agentsvc.ErrDriverClosed)
 	}
 	d.mu.RUnlock()
+
+	devInstr := strings.TrimSpace(cfg.DeveloperInstructions)
+	if d.svc != nil && strings.TrimSpace(cfg.SessionID) != "" {
+		if sess, proj, ok := d.svc.FindSessionByID(cfg.SessionID); ok {
+			if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return nil, err
+			}
+			devInstr = d.svc.ComposeSessionDeveloperInstructions(sess, proj, devInstr)
+		}
+	}
 
 	args := []string{"--mode", "rpc"}
 	if cfg.Ephemeral {
@@ -332,13 +338,14 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		runtimeMode:           agentproto.NormalizeRuntimeMode(cfg.RuntimeMode),
 		model:                 strings.TrimSpace(cfg.Profile.Model),
 		effort:                strings.TrimSpace(cfg.Profile.Effort),
-		defaultDevInstr:       strings.TrimSpace(cfg.DeveloperInstructions),
+		defaultDevInstr:       devInstr,
 		delegatedTaskWillWake: cfg.DelegatedTaskWillWake,
 		onEvent:               cfg.OnEvent,
 		onStep:                cfg.OnStep,
 		onApproval:            cfg.OnApproval,
 		alive:                 true,
 	}
+	s.idle = s.newIdleReaper()
 
 	client, err := startRPCClient(ctx, rpcClientOptions{
 		Spec:           spec,
@@ -435,7 +442,7 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 	closed := d.closed
 	d.mu.RUnlock()
 	if closed {
-		return nil, errors.New("pi driver closed")
+		return nil, fmt.Errorf("pi driver closed: %w", agentsvc.ErrDriverClosed)
 	}
 
 	if ctx == nil {
@@ -522,11 +529,13 @@ type Session struct {
 	onStep                func(agentsvc.StepEvent)
 	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 
-	itemSeq atomic.Int64
+	emitMu              sync.Mutex
+	awaitingPromptAck   bool
+	bufferedStartEvents []agentproto.SessionEvent
 
 	mu                    sync.Mutex
 	alive                 bool
-	idleTimer             *time.Timer
+	idle                  *agentsvc.IdleServiceReaper
 	servicePinned         bool
 	nativeThreadID        string
 	model                 string
@@ -535,10 +544,12 @@ type Session struct {
 	activeTurnDone        chan struct{}
 	activeAborted         bool
 	activeTurnErr         string
-	openStreamKind        string
-	openStreamID          string
-	openStreamText        strings.Builder
-	openStreamStart       int64
+	pendingEndTurnID      string
+	pendingEndStatus      string
+	pendingEndErr         string
+	pendingEndGen         uint64
+	itemSeq               int64
+	stream                agentsvc.TextStreamState
 	inFlightTools         map[string]inFlightPiTool
 	outlivingTools        map[string]inFlightPiTool
 	cumUsage              agentproto.TokenUsageSnapshot
@@ -580,9 +591,46 @@ func (s *Session) Alive() bool {
 }
 
 func (s *Session) emitEvent(ev agentproto.SessionEvent) {
-	if s.onEvent != nil {
+	if s.onEvent == nil {
+		return
+	}
+	s.emitMu.Lock()
+	if s.awaitingPromptAck {
+		s.bufferedStartEvents = append(s.bufferedStartEvents, ev)
+		s.emitMu.Unlock()
+		return
+	}
+	s.emitMu.Unlock()
+	s.onEvent(ev)
+}
+
+func (s *Session) beginPromptStartBuffering() {
+	s.emitMu.Lock()
+	s.awaitingPromptAck = true
+	s.bufferedStartEvents = nil
+	s.emitMu.Unlock()
+}
+
+func (s *Session) confirmPromptStartAndFlush(startEv agentproto.SessionEvent) {
+	s.emitMu.Lock()
+	s.awaitingPromptAck = false
+	buffered := s.bufferedStartEvents
+	s.bufferedStartEvents = nil
+	s.emitMu.Unlock()
+	if s.onEvent == nil {
+		return
+	}
+	s.onEvent(startEv)
+	for _, ev := range buffered {
 		s.onEvent(ev)
 	}
+}
+
+func (s *Session) discardPromptStartBuffering() {
+	s.emitMu.Lock()
+	s.awaitingPromptAck = false
+	s.bufferedStartEvents = nil
+	s.emitMu.Unlock()
 }
 
 func (s *Session) emitStep(ev agentsvc.StepEvent) {
@@ -664,24 +712,22 @@ func (s *Session) AttachMCP(_ context.Context, _, _ string) error {
 
 func (s *Session) composePromptMessage(req agentsvc.ProviderTurnRequest) string {
 	var parts []string
-	if instr := strings.TrimSpace(req.DeveloperInstr); instr != "" {
-		parts = append(parts, instr)
-	} else if s.defaultDevInstr != "" {
-		parts = append(parts, s.defaultDevInstr)
+	devInstr := agentsvc.FirstNonEmptyTrimmed(req.DeveloperInstr, s.defaultDevInstr)
+	if s.driver != nil && s.driver.svc != nil && strings.TrimSpace(s.sessionID) != "" {
+		if sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
+			devInstr = s.driver.svc.ComposeSessionDeveloperInstructions(sess, proj, devInstr)
+		}
+	}
+	if devInstr != "" {
+		parts = append(parts, devInstr)
 	}
 	if req.Handoff != nil {
-		if h := strings.TrimSpace(req.Handoff.Instruction); h != "" {
+		if h := strings.TrimSpace(agentsvc.FormatHandoffContext(*req.Handoff)); h != "" {
 			parts = append(parts, h)
-		}
-		if d := strings.TrimSpace(req.Handoff.UnifiedDiff); d != "" {
-			parts = append(parts, "Recent workspace diff:\n```diff\n"+d+"\n```")
 		}
 	}
 	for _, extra := range req.AppendContext {
-		if t := strings.TrimSpace(extra); t != "" {
-			if !strings.Contains(t, "<kong_scheduler_context>") {
-				t = "<kong_scheduler_context>\n" + t + "\n</kong_scheduler_context>"
-			}
+		if t := agentsvc.WrapSchedulerContext(extra); t != "" {
 			parts = append(parts, t)
 		}
 	}
@@ -691,31 +737,7 @@ func (s *Session) composePromptMessage(req agentsvc.ProviderTurnRequest) string 
 	return strings.Join(parts, "\n\n")
 }
 
-func inferPiImageMimeType(path, explicit string) string {
-	if trimmed := strings.ToLower(strings.TrimSpace(explicit)); strings.HasPrefix(trimmed, "image/") {
-		return trimmed
-	}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".gif":
-		return "image/gif"
-	case ".webp":
-		return "image/webp"
-	case ".heic":
-		return "image/heic"
-	case ".heif":
-		return "image/heif"
-	case ".bmp":
-		return "image/bmp"
-	case ".tif", ".tiff":
-		return "image/tiff"
-	default:
-		return ""
-	}
-}
+const maxPiInlineImageBytes = 10 << 20
 
 func encodePiPromptImages(req agentsvc.ProviderTurnRequest) []map[string]any {
 	var images []map[string]any
@@ -729,15 +751,15 @@ func encodePiPromptImages(req agentsvc.ProviderTurnRequest) []map[string]any {
 		if seen[cleaned] {
 			return
 		}
-		raw, err := os.ReadFile(cleaned)
-		if err != nil || len(raw) == 0 {
+		raw, tooLarge, err := agentsvc.ReadBoundedFile(cleaned, maxPiInlineImageBytes)
+		if err != nil || tooLarge || len(raw) == 0 {
+			return
+		}
+		effMime := agentsvc.InferMediaMime(raw, mimeType, cleaned)
+		if !strings.HasPrefix(effMime, "image/") {
 			return
 		}
 		seen[cleaned] = true
-		effMime := inferPiImageMimeType(cleaned, mimeType)
-		if effMime == "" {
-			effMime = "image/png"
-		}
 		images = append(images, map[string]any{
 			"type":     "image",
 			"data":     base64.StdEncoding.EncodeToString(raw),
@@ -745,17 +767,16 @@ func encodePiPromptImages(req agentsvc.ProviderTurnRequest) []map[string]any {
 		})
 	}
 	for _, m := range req.Media {
-		lowerMime := strings.ToLower(strings.TrimSpace(m.MimeType))
+		inferred := agentsvc.InferMediaMime(nil, m.MimeType, m.Path)
 		isImg := m.Kind == agentproto.MediaKindLocalImage ||
 			strings.EqualFold(m.Kind, agentproto.MediaKindImage) ||
-			strings.HasPrefix(lowerMime, "image/") ||
-			inferPiImageMimeType(m.Path, "") != ""
+			strings.HasPrefix(inferred, "image/")
 		if isImg {
 			addFile(m.Path, m.MimeType)
 		}
 	}
 	for _, att := range req.Attachments {
-		if inferPiImageMimeType(att, "") != "" {
+		if strings.HasPrefix(agentsvc.InferMediaMime(nil, "", att), "image/") {
 			addFile(att, "")
 		}
 	}
@@ -764,6 +785,13 @@ func encodePiPromptImages(req agentsvc.ProviderTurnRequest) []map[string]any {
 
 // StartTurn sends a `prompt` RPC command and streams Pi events chronologically until `agent_end`.
 func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	if s.driver != nil && s.driver.svc != nil && strings.TrimSpace(s.sessionID) != "" {
+		if sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
+			if err := s.driver.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return "", err
+			}
+		}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -779,7 +807,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	if s.activeTurnID != "" {
 		s.mu.Unlock()
-		return "", errors.New("pi session already has an active turn")
+		return "", fmt.Errorf("pi session already has an active turn: %w", agentsvc.ErrTurnInProgress)
 	}
 	client := s.client
 	nativeID := s.nativeThreadID
@@ -789,7 +817,12 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	s.activeTurnDone = doneCh
 	s.activeAborted = false
 	s.activeTurnErr = ""
+	s.pendingEndTurnID = ""
+	s.pendingEndStatus = ""
+	s.pendingEndErr = ""
+	s.pendingEndGen++
 	s.turnStepUsageRecorded = false
+	s.stream.Reset()
 	s.mu.Unlock()
 
 	if m := strings.TrimSpace(req.Model); m != "" && m != s.CurrentModel() {
@@ -799,14 +832,6 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		_ = s.SwitchModelInSession(ctx, "", e, "")
 	}
 
-	s.emitEvent(agentproto.SessionEvent{
-		Type:      "turn_started",
-		SessionID: s.sessionID,
-		ThreadID:  nativeID,
-		TurnID:    turnID,
-		Status:    "running",
-	})
-
 	fields := map[string]any{
 		"message": s.composePromptMessage(req),
 	}
@@ -814,12 +839,43 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		fields["images"] = imgs
 	}
 
+	startEv := agentproto.SessionEvent{
+		Type:      "turn_started",
+		SessionID: s.sessionID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		Status:    "running",
+	}
+	s.beginPromptStartBuffering()
+
 	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
 	defer cancel()
 	if _, err := client.Call(rpcCtx, "prompt", fields); err != nil {
+		if agentsvc.IsTurnInProgressError(err) {
+			s.discardPromptStartBuffering()
+			s.mu.Lock()
+			if s.activeTurnID == turnID {
+				s.activeTurnID = ""
+				s.activeTurnDone = nil
+				s.activeAborted = false
+				s.activeTurnErr = ""
+				s.pendingEndTurnID = ""
+				s.pendingEndStatus = ""
+				s.pendingEndErr = ""
+				s.pendingEndGen++
+			}
+			s.mu.Unlock()
+			if doneCh != nil {
+				close(doneCh)
+			}
+			s.armIdleTimer()
+			return "", err
+		}
+		s.confirmPromptStartAndFlush(startEv)
 		s.finishActiveTurn("failed", err.Error())
 		return "", err
 	}
+	s.confirmPromptStartAndFlush(startEv)
 	return turnID, nil
 }
 

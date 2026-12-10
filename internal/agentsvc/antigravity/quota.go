@@ -683,7 +683,7 @@ func runAntigravityCLIUsageCommand(ctx context.Context, exePath string, baseEnv 
 	defer cancel()
 
 	cmd := exec.CommandContext(pCtx, exePath, "-p", "/usage", "--output-format", "json", "--print-timeout", "20s", "--log-file", nullPath)
-	agentsvc.HideExecCmdWindow(cmd)
+	agentsvc.HideCmdWindow(cmd)
 	cmd.Stdin = nil
 	if slotHome != "" {
 		cmd.Dir = slotHome

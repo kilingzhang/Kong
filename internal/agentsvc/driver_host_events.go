@@ -77,6 +77,7 @@ func (s *Service) OnCodexDaemonExited(errMsg, stderrTail string, cleanExit bool)
 			s.batcher.FlushTurn(sess.ID, turnID)
 		}
 		s.settleAbortedCompactionItems(sess.ID, threadID, turnID, "failed")
+		s.settleOpenLiveItemsForSession(sess.ID, threadID, turnID, "failed")
 		_ = s.clearActiveTurn(sess.ID)
 		s.emitEvent(agentproto.SessionEvent{
 			Type:      "error",

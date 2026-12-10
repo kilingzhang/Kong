@@ -41,3 +41,38 @@ func TestEncodePiPromptImagesHandlesLocalImageAndInfersMime(t *testing.T) {
 		t.Fatalf("unexpected png image payload: %+v", imgs[1])
 	}
 }
+
+func TestEncodePiPromptImagesBoundsAndSniff(t *testing.T) {
+	dir := t.TempDir()
+
+	oversized := filepath.Join(dir, "too-big.png")
+	f, err := os.Create(oversized)
+	if err != nil {
+		t.Fatalf("create oversized file: %v", err)
+	}
+	if err := f.Truncate(maxPiInlineImageBytes + 1); err != nil {
+		_ = f.Close()
+		t.Fatalf("truncate oversized file: %v", err)
+	}
+	_ = f.Close()
+
+	// Valid PNG magic header without any file extension; MIME must be sniffed from content.
+	pngPayload := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, make([]byte, 32)...)
+	noExtPath := filepath.Join(dir, "clipboard-shot")
+	if err := os.WriteFile(noExtPath, pngPayload, 0o600); err != nil {
+		t.Fatalf("write extensionless png: %v", err)
+	}
+
+	imgs := encodePiPromptImages(agentsvc.ProviderTurnRequest{
+		Media: []agentproto.MediaInput{
+			{Kind: agentproto.MediaKindLocalImage, Path: oversized},
+			{Kind: agentproto.MediaKindLocalImage, Path: noExtPath},
+		},
+	})
+	if len(imgs) != 1 {
+		t.Fatalf("encoded %d images (oversized should be skipped), got %+v", len(imgs), imgs)
+	}
+	if imgs[0]["mimeType"] != "image/png" || imgs[0]["data"] != base64.StdEncoding.EncodeToString(pngPayload) {
+		t.Fatalf("unexpected sniffed image payload: %+v", imgs[0])
+	}
+}

@@ -512,7 +512,7 @@ func (s *Session) recordStartedProcess(info claudeProcessStartInfo) {
 		prevLedger = s.driver.cloneModelLedger(s.NativeThreadID())
 	}
 	if info.proc != nil && info.proc.PID() > 0 && info.cliMarker != "" {
-		sharedDescendantTracker.RegisterMarker(info.proc.PID(), info.cliMarker, spawnedAt.Unix())
+		s.driver.descendantTracker().RegisterMarker(info.proc.PID(), info.cliMarker, spawnedAt.UnixMicro())
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -527,7 +527,7 @@ func (s *Session) recordStartedProcess(info claudeProcessStartInfo) {
 	s.procState.startedClaudeVersion = ""
 	s.mcp.openedNativeThread = info.preOpened
 	s.procState.idleExited = false
-	s.procState.idlePinStartedAt = time.Time{}
+	s.idleReaper().ResetPinStart()
 	if info.reqPerm != "" {
 		s.mcp.requestedPermissionMode = info.reqPerm
 	} else {
@@ -622,11 +622,11 @@ func (s *Session) captureInitMetadata(proc *claudeSDK.Session, forceSessionID bo
 	if len(init.Models) > 0 {
 		models := make([]agentproto.ModelOption, 0, len(init.Models))
 		for _, m := range init.Models {
-			id := firstNonEmptyString(strings.TrimSpace(m.Value), strings.TrimSpace(m.ID))
+			id := agentsvc.FirstNonEmptyString(strings.TrimSpace(m.Value), strings.TrimSpace(m.ID))
 			if id == "" {
 				continue
 			}
-			name := firstNonEmptyString(strings.TrimSpace(m.DisplayName), strings.TrimSpace(m.Name), id)
+			name := agentsvc.FirstNonEmptyString(strings.TrimSpace(m.DisplayName), strings.TrimSpace(m.Name), id)
 			models = append(models, agentproto.ModelOption{
 				ID:          id,
 				Model:       id,

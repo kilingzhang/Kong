@@ -305,16 +305,19 @@ func (d *Driver) applyAntigravityUsageUpdate(ts *agyActiveTurnState, reportedUse
 	ts.mu.Unlock()
 
 	dbMatchesReported := dbOK && stepCount > 0 && (reportedUsed <= 0 || absInt64(latest.LastTurnTotalTokens-reportedUsed) <= max(int64(64), reportedUsed/100))
+	sessModel := latest.SpeedModel
+	if sess, _, okSess := d.svc.Store().FindSessionAny(ts.sessionID); okSess {
+		sessModel = agentsvc.FirstNonEmptyString(sess.UserSelection.Model, sessModel)
+	}
 
+	var stepDelta, prevTotal int64
 	next, updated := d.svc.UpdateSessionTokenUsage(ts.sessionID, func(prev agentproto.TokenUsageSnapshot, hasPrev bool, retainSpeed func(string) (float64, string)) (agentproto.TokenUsageSnapshot, bool) {
-		var ctxWin *int64
-		if reportedSize > 0 {
-			sz := reportedSize
-			ctxWin = &sz
-		} else if hasPrev && prev.ModelContextWindow != nil {
-			sz := *prev.ModelContextWindow
-			ctxWin = &sz
+		var prevWin int64
+		if hasPrev && prev.ModelContextWindow != nil {
+			prevWin = *prev.ModelContextWindow
 		}
+		ctxWin := agentsvc.ResolveContextWindowPtr(reportedSize, prevWin, agentsvc.DefaultAntigravityContextWindow(sessModel))
+		prevTotal = prev.TotalTokens
 
 		var cand agentproto.TokenUsageSnapshot
 		if (dbHasNewStep || dbMatchesReported) && !(latestWasCompaction && reportedUsed > 0 && !dbMatchesReported) {
@@ -365,6 +368,7 @@ func (d *Driver) applyAntigravityUsageUpdate(ts *agyActiveTurnState, reportedUse
 				cand.SpeedModel = latest.SpeedModel
 			}
 		}
+		stepDelta = max(int64(0), cand.TotalTokens-prev.TotalTokens)
 		return cand, true
 	})
 	if !updated {
@@ -372,18 +376,39 @@ func (d *Driver) applyAntigravityUsageUpdate(ts *agyActiveTurnState, reportedUse
 	}
 
 	snapCopy := agentsvc.CloneTokenUsage(&next)
-	d.svc.EmitSessionEvent(agentproto.SessionEvent{
-		Type:       "token_usage_updated",
-		SessionID:  ts.sessionID,
-		ThreadID:   ts.threadID,
-		TurnID:     ts.turnID,
-		TokenUsage: snapCopy,
+	agentsvc.EmitTokenUsage(d.svc.EmitSessionEvent, func(st agentsvc.StepEvent) {
+		d.svc.ObserveStep(context.Background(), ts.sessionID, st)
+	}, agentsvc.TokenUsageEmitInput{
+		SessionID:   ts.sessionID,
+		NativeID:    ts.threadID,
+		TurnID:      ts.turnID,
+		Usage:       snapCopy,
+		TokensDelta: stepDelta,
+		TurnTotal:   next.LastTurnTotalTokens,
+		SkipStep:    stepDelta <= 0 && prevTotal > 0,
 	})
 }
 
 func (d *Driver) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, promptUsage *agyPromptUsage) {
 	if ts == nil {
 		return
+	}
+	sessModel := ""
+	if sess, _, okSess := d.svc.Store().FindSessionAny(ts.sessionID); okSess {
+		sessModel = sess.UserSelection.Model
+	}
+	emitUsage := func(snap *agentproto.TokenUsageSnapshot, delta, turnTotal int64, skipStep bool) {
+		agentsvc.EmitTokenUsage(d.svc.EmitSessionEvent, func(st agentsvc.StepEvent) {
+			d.svc.ObserveStep(context.Background(), ts.sessionID, st)
+		}, agentsvc.TokenUsageEmitInput{
+			SessionID:   ts.sessionID,
+			NativeID:    ts.threadID,
+			TurnID:      ts.turnID,
+			Usage:       snap,
+			TokensDelta: delta,
+			TurnTotal:   turnTotal,
+			SkipStep:    skipStep,
+		})
 	}
 	latest, cumulative, stepCount, lastStepIdx, hasStepIdx, _, dbOK := readAntigravityDBTokenUsage(ts.dbPath)
 	if dbOK && stepCount > 0 {
@@ -397,12 +422,14 @@ func (d *Driver) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, prom
 		ts.mu.Unlock()
 
 		unchanged := false
+		var stepDelta, prevTotal int64
 		next, ok := d.svc.UpdateSessionTokenUsage(ts.sessionID, func(prev agentproto.TokenUsageSnapshot, hasPrev bool, retainSpeed func(string) (float64, string)) (agentproto.TokenUsageSnapshot, bool) {
-			var ctxWin *int64
+			var prevWin int64
 			if hasPrev && prev.ModelContextWindow != nil {
-				sz := *prev.ModelContextWindow
-				ctxWin = &sz
+				prevWin = *prev.ModelContextWindow
 			}
+			ctxWin := agentsvc.ResolveContextWindowPtr(prevWin, agentsvc.DefaultAntigravityContextWindow(agentsvc.FirstNonEmptyString(sessModel, latest.SpeedModel)))
+			prevTotal = prev.TotalTokens
 			cand := agentproto.TokenUsageSnapshot{
 				TotalTokens:               cumulative.TotalTokens,
 				InputTokens:               cumulative.InputTokens,
@@ -422,17 +449,12 @@ func (d *Driver) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, prom
 				cand.TokensPerSecond, cand.SpeedModel = retainSpeed(latest.SpeedModel)
 			}
 			unchanged = hasPrev && tokenUsageSnapshotsEqual(prev, cand)
+			stepDelta = max(int64(0), cand.TotalTokens-prev.TotalTokens)
 			return cand, true
 		})
 
 		if ok && !unchanged {
-			d.svc.EmitSessionEvent(agentproto.SessionEvent{
-				Type:       "token_usage_updated",
-				SessionID:  ts.sessionID,
-				ThreadID:   ts.threadID,
-				TurnID:     ts.turnID,
-				TokenUsage: agentsvc.CloneTokenUsage(&next),
-			})
+			emitUsage(agentsvc.CloneTokenUsage(&next), stepDelta, next.LastTurnTotalTokens, stepDelta <= 0 && prevTotal > 0)
 		}
 		return
 	}
@@ -445,7 +467,7 @@ func (d *Driver) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, prom
 		return
 	}
 
-	nextSnap, ok := d.svc.UpdateSessionTokenUsage(ts.sessionID, func(prev agentproto.TokenUsageSnapshot, _ bool, _ func(string) (float64, string)) (agentproto.TokenUsageSnapshot, bool) {
+	nextSnap, ok := d.svc.UpdateSessionTokenUsage(ts.sessionID, func(prev agentproto.TokenUsageSnapshot, hasPrev bool, _ func(string) (float64, string)) (agentproto.TokenUsageSnapshot, bool) {
 		cand := prev
 		if prev.InputTokens == 0 && prev.OutputTokens == 0 && prev.CachedInputTokens == 0 {
 			cand.TotalTokens = turnTotal
@@ -473,19 +495,18 @@ func (d *Driver) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, prom
 				cand.SpeedModel = agentsvc.NormalizeSpeedModel(NormalizeAntigravityCatalogModelSlug(execModel))
 			}
 		}
+		var prevWin int64
+		if hasPrev && prev.ModelContextWindow != nil {
+			prevWin = *prev.ModelContextWindow
+		}
+		cand.ModelContextWindow = agentsvc.ResolveContextWindowPtr(prevWin, agentsvc.DefaultAntigravityContextWindow(agentsvc.FirstNonEmptyString(sessModel, cand.SpeedModel)))
 		return cand, true
 	})
 	if !ok {
 		return
 	}
 
-	d.svc.EmitSessionEvent(agentproto.SessionEvent{
-		Type:       "token_usage_updated",
-		SessionID:  ts.sessionID,
-		ThreadID:   ts.threadID,
-		TurnID:     ts.turnID,
-		TokenUsage: agentsvc.CloneTokenUsage(&nextSnap),
-	})
+	emitUsage(agentsvc.CloneTokenUsage(&nextSnap), 0, turnTotal, false)
 }
 
 func tokenUsageSnapshotsEqual(a, b agentproto.TokenUsageSnapshot) bool {

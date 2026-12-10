@@ -36,7 +36,7 @@ func TestCompactionTokensLiveBeforeCompleted(t *testing.T) {
 
 	// 1. Active turn updates context usage to 449,500 tokens.
 	win := int64(258400)
-	svc.RecordCodexTokenUsage("thr-compact-1", agentproto.TokenUsageSnapshot{
+	svc.RecordCodexTokenUsage("thr-compact-1", "", agentproto.TokenUsageSnapshot{
 		TotalTokens:         1200000,
 		InputTokens:         1150000,
 		OutputTokens:        50000,
@@ -58,7 +58,7 @@ func TestCompactionTokensLiveBeforeCompleted(t *testing.T) {
 	}
 
 	// 3. Codex emits post-compaction token_usage_updated right BEFORE item/completed.
-	svc.RecordCodexTokenUsage("thr-compact-1", agentproto.TokenUsageSnapshot{
+	svc.RecordCodexTokenUsage("thr-compact-1", "", agentproto.TokenUsageSnapshot{
 		TotalTokens:         1245499,
 		InputTokens:         1150000,
 		OutputTokens:        50000,
@@ -117,7 +117,7 @@ func TestCompactionTokensWithoutItemStartedAndLateTokenUsage(t *testing.T) {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 
-	svc.RecordCodexTokenUsage("thr-compact-2", agentproto.TokenUsageSnapshot{
+	svc.RecordCodexTokenUsage("thr-compact-2", "", agentproto.TokenUsageSnapshot{
 		LastTurnTotalTokens: 242100,
 		LastInputTokens:     241000,
 		LastOutputTokens:    1100,
@@ -139,7 +139,7 @@ func TestCompactionTokensWithoutItemStartedAndLateTokenUsage(t *testing.T) {
 	}
 
 	// Now post-compaction token_usage_updated arrives and backfills pending item meta.
-	svc.RecordCodexTokenUsage("thr-compact-2", agentproto.TokenUsageSnapshot{
+	svc.RecordCodexTokenUsage("thr-compact-2", "", agentproto.TokenUsageSnapshot{
 		LastTurnTotalTokens: 42700,
 	})
 
@@ -235,7 +235,7 @@ func TestCompactionAbortedTurnSettlesFailedAndInterruptedItems(t *testing.T) {
 		t.Fatalf("CompactSession: %v", err)
 	}
 
-	svc.RecordCodexTokenUsage("thr-m2", agentproto.TokenUsageSnapshot{
+	svc.RecordCodexTokenUsage("thr-m2", "", agentproto.TokenUsageSnapshot{
 		LastTurnTotalTokens: 312000,
 		LastInputTokens:     311000,
 		LastOutputTokens:    1000,

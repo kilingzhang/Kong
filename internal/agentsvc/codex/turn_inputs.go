@@ -5,6 +5,7 @@ package codex
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"path/filepath"
 	"strings"
 
@@ -85,13 +86,13 @@ func appendProtocolMediaInputs(inputs []protocol.UserInput, m agentproto.MediaIn
 		}
 	case strings.ToLower(agentproto.MediaKindFile), strings.ToLower(agentproto.MediaKindLocalVideo), strings.ToLower(agentproto.MediaKindVideo):
 		if clean := strings.TrimSpace(m.Path); clean != "" {
-			name := firstNonEmpty(strings.TrimSpace(m.Name), filepath.Base(clean))
+			name := agentsvc.FirstNonEmptyTrimmed(strings.TrimSpace(m.Name), filepath.Base(clean))
 			if name == "." || name == "/" {
 				name = clean
 			}
 			inputs = append(inputs, &protocol.MentionUserInput{Name: name, Path: clean})
 		} else if u := strings.TrimSpace(m.URL); u != "" {
-			name := firstNonEmpty(strings.TrimSpace(m.Name), u)
+			name := agentsvc.FirstNonEmptyTrimmed(strings.TrimSpace(m.Name), u)
 			kindTag := "file"
 			if strings.EqualFold(strings.TrimSpace(m.Kind), agentproto.MediaKindVideo) {
 				kindTag = "video"
@@ -131,13 +132,4 @@ func normalizeCodexEffort(raw string) *protocol.ReasoningEffort {
 	default:
 		return nil
 	}
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
 }

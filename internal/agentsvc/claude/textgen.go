@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
-	"mime"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"github.com/kilingzhang/claude-sdk-go/settings"
 	"kong/internal/agentsvc"
 	"kong/internal/transport/netproxy"
@@ -72,23 +72,17 @@ func buildClaudeTextGenImageBlocks(paths []string) []map[string]any {
 		if p == "" {
 			continue
 		}
-		mt := strings.ToLower(strings.TrimSpace(mime.TypeByExtension(filepath.Ext(p))))
-		if idx := strings.IndexByte(mt, ';'); idx >= 0 {
-			mt = strings.TrimSpace(mt[:idx])
+		data, tooLarge, err := agentsvc.ReadBoundedFile(p, maxTotal)
+		if err != nil || tooLarge || len(data) == 0 {
+			continue
 		}
-		if mt == "image/jpg" {
-			mt = "image/jpeg"
-		}
+		mt := protocol.ResolveImageMime(data, "", p)
 		switch mt {
 		case "image/png", "image/jpeg", "image/gif", "image/webp":
 		default:
 			continue
 		}
-		data, err := os.ReadFile(p)
-		if err != nil || len(data) == 0 {
-			continue
-		}
-		b64Size := int64(4*((len(data)+2)/3) + 128)
+		b64Size := protocol.Base64EncodedBlockBytes(int64(len(data)))
 		if totalBase64+b64Size > maxTotal {
 			continue
 		}
@@ -343,6 +337,12 @@ func executeClaudeTextGenAttempt(chainCtx context.Context, spec claudeTextGenRun
 	spawnCmd, spawnArgs, usedTrampoline := BuildEnvChdirTrampoline(spec.binPath, args, spec.effCwd)
 	cmd := exec.CommandContext(chainCtx, spawnCmd, spawnArgs...)
 	agentsvc.SetProcessGroup(cmd)
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return agentsvc.KillProcessGroup(cmd.Process.Pid, 150*time.Millisecond)
+	}
 	if !usedTrampoline && spec.effCwd != "" {
 		cmd.Dir = spec.effCwd
 	}
@@ -364,11 +364,12 @@ func executeClaudeTextGenAttempt(chainCtx context.Context, spec claudeTextGenRun
 		cmd.Stdin = strings.NewReader(spec.prompt)
 	}
 
-	var stdoutBuf, stderrBuf bytes.Buffer
+	var stdoutBuf bytes.Buffer
+	stderrTail := agentsvc.NewStderrTail(8192)
 	cmd.Stdout = &stdoutBuf
-	cmd.Stderr = &stderrBuf
+	cmd.Stderr = stderrTail
 	err := cmd.Run()
-	return stdoutBuf.Bytes(), stderrBuf.Bytes(), err
+	return stdoutBuf.Bytes(), []byte(stderrTail.Tail()), err
 }
 
 func (d *Driver) runTextGenWithRetry(chainCtx context.Context, spec claudeTextGenRunSpec, baseEnv []string) ([]byte, []byte, error) {
@@ -528,7 +529,7 @@ func parseClaudeTextGenOutput(kind string, stdout []byte) (agentproto.ProviderTe
 		if out.BranchName == "" {
 			out.BranchName = strings.Trim(strings.TrimSpace(out.Text), "`\"' \n\r\t")
 		}
-		out.BranchName = sanitizeGeneratedBranchName(out.BranchName)
+		out.BranchName = agentsvc.SanitizeBranchName(out.BranchName)
 		out.Text = out.BranchName
 	case agentproto.ClaudeTextGenKindCommit:
 		if out.Subject == "" {
@@ -571,10 +572,4 @@ func sanitizeCommitSubject(s string) string {
 		return "Update project files"
 	}
 	return agentsvc.TruncateUTF8Runes(s, 72)
-}
-
-func sanitizeGeneratedBranchName(s string) string {
-	s = strings.Trim(strings.TrimSpace(s), "`\"' \n\r\t/")
-	s = strings.ReplaceAll(s, " ", "-")
-	return s
 }

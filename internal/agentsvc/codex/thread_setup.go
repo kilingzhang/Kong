@@ -212,9 +212,9 @@ func (d *Driver) tryForkSideChatThread(
 	}
 	d.svc.RecordToolConfig(sess.ID, resp.Thread.ID, toolSig)
 	d.recordDevInstr(sess.ID, resp.Thread.ID, devInstr)
-	d.svc.RecordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/fork", firstNonEmpty(resp.Model, model), effort, "thread/fork (developerInstructions)", devInstr)
+	d.svc.RecordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/fork", agentsvc.FirstNonEmptyTrimmed(resp.Model, model), effort, "thread/fork (developerInstructions)", devInstr)
 	if _, _, updateErr := d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-		st.BindProviderThread(agentproto.DriverCodex, firstNonEmpty(st.UserSelection.ProviderInstanceID, "codex:default"), st.UserSelection.ServerID, resp.Thread.ID, 0)
+		st.BindProviderThread(agentproto.DriverCodex, agentsvc.FirstNonEmptyTrimmed(st.UserSelection.ProviderInstanceID, "codex:default"), st.UserSelection.ServerID, resp.Thread.ID, 0)
 		sc := st.EnsureSideChatState()
 		sc.ForkPending = false
 		sc.ForkedFromParent = true
@@ -297,7 +297,7 @@ func (d *Driver) startFreshThread(ctx context.Context, p codexThreadEnsureParams
 		}
 		d.svc.RecordToolConfig(sess.ID, resp.Thread.ID, toolSig)
 		d.recordDevInstr(sess.ID, resp.Thread.ID, devInstr)
-		d.svc.RecordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/start", firstNonEmpty(resp.Model, model), effort, "thread/start (developerInstructions)", devInstr)
+		d.svc.RecordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/start", agentsvc.FirstNonEmptyTrimmed(resp.Model, model), effort, "thread/start (developerInstructions)", devInstr)
 		if p.mcpEndpoint != "" && p.mcpToken != "" {
 			d.svc.RecordSharedMCPAttachment(sess.ID, resp.Thread.ID, p.mcpEndpoint, p.mcpToken, p.toolsSig)
 		}
@@ -440,7 +440,7 @@ func (d *Driver) resumeOrReloadThread(ctx context.Context, curThreadID string, p
 		if resumeRPCBody == "" && resumeDevInstr != nil {
 			resumeRPCBody = "(developerInstructions cleared)"
 		}
-		d.svc.RecordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/resume", firstNonEmpty(resp.Model, model), effort, "thread/resume (developerInstructions)", resumeRPCBody)
+		d.svc.RecordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/resume", agentsvc.FirstNonEmptyTrimmed(resp.Model, model), effort, "thread/resume (developerInstructions)", resumeRPCBody)
 		if p.mcpEndpoint != "" && p.mcpToken != "" {
 			d.svc.RecordSharedMCPAttachment(sess.ID, resp.Thread.ID, p.mcpEndpoint, p.mcpToken, p.toolsSig)
 		} else {

@@ -291,3 +291,92 @@ func DiagHydrateFields(sess agentproto.Session, res agentproto.HydrateResult, hi
 	}
 	return fields
 }
+
+type settledLiveItemEntry struct {
+	turnID string
+	item   agentproto.TurnItem
+}
+
+func isOpenLiveItemStatus(status string) bool {
+	return status == "" || status == "running" || status == "inProgress" || status == "pending"
+}
+
+// settleOpenLiveItemsForSession emits terminal events for every non-terminal live
+// stream item in sessionID's active turn before crash turn_completed fires.
+func (s *Service) settleOpenLiveItemsForSession(sessionID, threadID, turnID, termStatus string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	if termStatus == "" {
+		termStatus = "failed"
+	}
+	nowMs := time.Now().UnixMilli()
+
+	s.streams.streamMu.Lock()
+	st := s.streams.streamBySession[sessionID]
+	var settled []settledLiveItemEntry
+	if st != nil {
+		for _, k := range st.liveOrder {
+			li := st.liveItems[k]
+			if li == nil {
+				continue
+			}
+			if turnID != "" && li.turnID != "" && li.turnID != turnID {
+				continue
+			}
+			if li.item.Kind == "user" || li.item.Kind == "compaction" || !isOpenLiveItemStatus(li.item.Status) {
+				continue
+			}
+			li.item.Status = termStatus
+			if li.item.CompletedAtMs <= 0 {
+				li.item.CompletedAtMs = nowMs
+			}
+			for j := range li.item.Subagents {
+				if isOpenLiveItemStatus(li.item.Subagents[j].Status) {
+					li.item.Subagents[j].Status = termStatus
+					if li.item.Subagents[j].CompletedAtMs <= 0 {
+						li.item.Subagents[j].CompletedAtMs = nowMs
+					}
+				}
+			}
+			if s.streams.cmdOutput != nil {
+				s.streams.cmdOutput.ClearItem(sessionID, li.item.ID)
+			}
+			evTurn := li.turnID
+			if evTurn == "" {
+				evTurn = turnID
+			}
+			settled = append(settled, settledLiveItemEntry{
+				turnID: evTurn,
+				item:   cloneTurnItem(li.item),
+			})
+		}
+	}
+	s.streams.streamMu.Unlock()
+
+	for i := range settled {
+		it := settled[i].item
+		evTurn := settled[i].turnID
+		durMs := s.takeThoughtDurationMs(sessionID, evTurn, it.ID)
+		if durMs <= 0 && it.StartedAtMs > 0 && it.CompletedAtMs > it.StartedAtMs {
+			durMs = it.CompletedAtMs - it.StartedAtMs
+		}
+		if it.DurationMs <= 0 && durMs > 0 {
+			it.DurationMs = durMs
+		}
+		evType := "item_completed"
+		if it.Kind == "subagent" {
+			evType = "subagent_updated"
+		}
+		s.emitEvent(agentproto.SessionEvent{
+			Type:       evType,
+			SessionID:  sessionID,
+			ThreadID:   threadID,
+			TurnID:     evTurn,
+			ItemID:     it.ID,
+			Status:     termStatus,
+			DurationMs: durMs,
+			Item:       &it,
+		})
+	}
+}

@@ -147,79 +147,14 @@ func (d *Driver) handleAntigravityOutOfBandSessionUpdate(notif agySessionNotific
 }
 
 func (d *Driver) handleAntigravityThoughtChunk(ts *agyActiveTurnState, rawUpdate json.RawMessage) {
-	notif := agySessionNotification{Update: rawUpdate}
-	var chunk struct {
-		Content struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if json.Unmarshal(notif.Update, &chunk) != nil || chunk.Content.Text == "" {
-		return
-	}
-	delta := chunk.Content.Text
-	ts.mu.Lock()
-	var preClose *agentproto.SessionEvent
-	var started *agentproto.TurnItem
-	if ts.curStreamKind != "thought" {
-		if ev, ok := d.closeOpenAntigravityStreamItemLocked(ts); ok {
-			preClose = &ev
-		}
-		ts.itemSeq++
-		itemID := fmt.Sprintf("%s-thought-%d", ts.turnID, ts.itemSeq)
-		d.svc.MarkThoughtStarted(ts.sessionID, ts.turnID, itemID)
-		ti := agentproto.TurnItem{
-			ID:          itemID,
-			Kind:        "thought",
-			ThoughtText: delta,
-			Status:      "running",
-			StartedAtMs: time.Now().UnixMilli(),
-		}
-		ts.items = append(ts.items, ti)
-		ts.curStreamKind = "thought"
-		ts.curStreamID = itemID
-		cp := agentsvc.CloneTurnItem(ti)
-		started = &cp
-	} else {
-		for i := len(ts.items) - 1; i >= 0; i-- {
-			if ts.items[i].ID == ts.curStreamID {
-				ts.items[i].ThoughtText = agentsvc.TruncateUTF8Bytes(ts.items[i].ThoughtText+delta, agentsvc.MaxHydrateItemTextBytes())
-				break
-			}
-		}
-	}
-	curID := ts.curStreamID
-	ts.mu.Unlock()
-
-	if preClose != nil {
-		d.svc.FlushItem(ts.sessionID, ts.turnID, preClose.ItemID)
-		d.svc.EmitSessionEvent(*preClose)
-	}
-	if started != nil {
-		startCopy := agentsvc.CloneTurnItem(*started)
-		startCopy.ThoughtText = ""
-		d.svc.EmitSessionEvent(agentproto.SessionEvent{
-			Type:      "item_started",
-			SessionID: ts.sessionID,
-			ThreadID:  ts.threadID,
-			TurnID:    ts.turnID,
-			ItemID:    curID,
-			Status:    "thought",
-			Item:      &startCopy,
-		})
-	}
-	d.svc.BatcherAdd(agentproto.SessionEvent{
-		Type:      "reasoning_text_delta",
-		SessionID: ts.sessionID,
-		ThreadID:  ts.threadID,
-		TurnID:    ts.turnID,
-		ItemID:    curID,
-		Delta:     delta,
-	})
-
+	d.handleAntigravityStreamChunk(ts, rawUpdate, "thought", "thought", "reasoning_text_delta", "")
 }
 
 func (d *Driver) handleAntigravityMessageChunk(ts *agyActiveTurnState, rawUpdate json.RawMessage) {
+	d.handleAntigravityStreamChunk(ts, rawUpdate, "assistant", "msg", "agent_delta", "assistant")
+}
+
+func (d *Driver) handleAntigravityStreamChunk(ts *agyActiveTurnState, rawUpdate json.RawMessage, itemKind, idSuffix, deltaType, deltaStatus string) {
 	notif := agySessionNotification{Update: rawUpdate}
 	var chunk struct {
 		Content struct {
@@ -234,29 +169,37 @@ func (d *Driver) handleAntigravityMessageChunk(ts *agyActiveTurnState, rawUpdate
 	ts.mu.Lock()
 	var preClose *agentproto.SessionEvent
 	var started *agentproto.TurnItem
-	if ts.curStreamKind != "assistant" {
+	if ts.curStreamKind != itemKind {
 		if ev, ok := d.closeOpenAntigravityStreamItemLocked(ts); ok {
 			preClose = &ev
 		}
 		ts.itemSeq++
-		itemID := fmt.Sprintf("%s-msg-%d", ts.turnID, ts.itemSeq)
+		itemID := fmt.Sprintf("%s-%s-%d", ts.turnID, idSuffix, ts.itemSeq)
 		d.svc.MarkThoughtStarted(ts.sessionID, ts.turnID, itemID)
 		ti := agentproto.TurnItem{
 			ID:          itemID,
-			Kind:        "assistant",
-			Text:        delta,
+			Kind:        itemKind,
 			Status:      "running",
 			StartedAtMs: time.Now().UnixMilli(),
 		}
+		if itemKind == "thought" {
+			ti.ThoughtText = delta
+		} else {
+			ti.Text = delta
+		}
 		ts.items = append(ts.items, ti)
-		ts.curStreamKind = "assistant"
+		ts.curStreamKind = itemKind
 		ts.curStreamID = itemID
 		cp := agentsvc.CloneTurnItem(ti)
 		started = &cp
 	} else {
 		for i := len(ts.items) - 1; i >= 0; i-- {
 			if ts.items[i].ID == ts.curStreamID {
-				ts.items[i].Text = agentsvc.TruncateUTF8Bytes(ts.items[i].Text+delta, agentsvc.MaxHydrateItemTextBytes())
+				if itemKind == "thought" {
+					ts.items[i].ThoughtText = agentsvc.TruncateUTF8Bytes(ts.items[i].ThoughtText+delta, agentsvc.MaxHydrateItemTextBytes())
+				} else {
+					ts.items[i].Text = agentsvc.TruncateUTF8Bytes(ts.items[i].Text+delta, agentsvc.MaxHydrateItemTextBytes())
+				}
 				break
 			}
 		}
@@ -270,25 +213,28 @@ func (d *Driver) handleAntigravityMessageChunk(ts *agyActiveTurnState, rawUpdate
 	}
 	if started != nil {
 		startCopy := agentsvc.CloneTurnItem(*started)
-		startCopy.Text = ""
+		if itemKind == "thought" {
+			startCopy.ThoughtText = ""
+		} else {
+			startCopy.Text = ""
+		}
 		d.svc.EmitSessionEvent(agentproto.SessionEvent{
 			Type:      "item_started",
 			SessionID: ts.sessionID,
 			ThreadID:  ts.threadID,
 			TurnID:    ts.turnID,
 			ItemID:    curID,
-			Status:    "assistant",
+			Status:    itemKind,
 			Item:      &startCopy,
 		})
 	}
 	d.svc.BatcherAdd(agentproto.SessionEvent{
-		Type:      "agent_delta",
+		Type:      deltaType,
 		SessionID: ts.sessionID,
 		ThreadID:  ts.threadID,
 		TurnID:    ts.turnID,
 		ItemID:    curID,
-		Status:    "assistant",
+		Status:    deltaStatus,
 		Delta:     delta,
 	})
-
 }

@@ -105,7 +105,7 @@ func (s *Session) handleAssistantFrame(frame protocol.AssistantEvent) {
 			s.handleClaudeAssistantToolUseBlock(prep.nativeID, prep.turnID, prep.writesUpdatesAsThinking, blk)
 		default:
 			if protocol.IsToolResultBlockType(blk.Type) {
-				id := firstNonEmptyString(strings.TrimSpace(blk.ToolUseID), strings.TrimSpace(blk.ID))
+				id := agentsvc.FirstNonEmptyString(strings.TrimSpace(blk.ToolUseID), strings.TrimSpace(blk.ID))
 				isErr := blk.IsError || protocol.IsToolResultContentError(blk.Content)
 				s.emitToolResult(prep.nativeID, prep.turnID, id, blk.Content, isErr, frame.ToolUseResult, frame.ToolResultMeta)
 			}
@@ -227,7 +227,7 @@ func (s *Session) prepareClaudeAssistantFrame(frame protocol.AssistantEvent) (cl
 		s.stream.lastThinkingText = ""
 		s.stream.lastThinkingPromoted = false
 	}
-	effModel := firstNonEmptyString(frame.Message.Model, s.model)
+	effModel := agentsvc.FirstNonEmptyString(frame.Message.Model, s.model)
 	prep := claudeAssistantFrameState{
 		turnID:                  turnID,
 		nativeID:                nativeID,
@@ -409,7 +409,7 @@ func (s *Session) classifyToolUseBlock(nativeID, turnID string, blk protocol.Con
 			URL   string `json:"url"`
 		}
 		if json.Unmarshal(blk.Input, &inObj) == nil {
-			queryStr = firstNonEmptyString(strings.TrimSpace(inObj.Query), strings.TrimSpace(inObj.URL))
+			queryStr = agentsvc.FirstNonEmptyString(strings.TrimSpace(inObj.Query), strings.TrimSpace(inObj.URL))
 		}
 	case "todowrite":
 		if md := protocol.ExtractTodosMarkdown(blk.Input); md != "" {
@@ -458,7 +458,7 @@ func (s *Session) handleUserFrame(frame protocol.UserEvent) {
 			turnID := s.turn.activeTurnID
 			nativeID := s.nativeThreadID
 			s.stream.itemSeq++
-			notifID := fmt.Sprintf("%s-stop-hook-%d", firstNonEmptyString(turnID, "claude"), s.stream.itemSeq)
+			notifID := fmt.Sprintf("%s-stop-hook-%d", agentsvc.FirstNonEmptyString(turnID, "claude"), s.stream.itemSeq)
 			if u := strings.TrimSpace(frame.MetaData.UUID); u != "" {
 				notifID = u
 			}
@@ -628,7 +628,7 @@ func (s *Session) emitTaskChecklistUpdate(nativeID, turnID, lowerTool string, ra
 	if md == "" {
 		return
 	}
-	planID := firstNonEmptyString(strings.TrimSpace(turnID), "claude") + "-task-list"
+	planID := agentsvc.FirstNonEmptyString(strings.TrimSpace(turnID), "claude") + "-task-list"
 	s.emitEvent(agentproto.SessionEvent{
 		Type:      "item_completed",
 		SessionID: s.sessionID,

@@ -4,21 +4,14 @@ package claude
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
-	"kong/internal/pathfmt"
 	"math"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -688,169 +681,4 @@ func FormatClaudeVersionUpgradeMessageForChannel(version, installSource, channel
 		return "Claude Code v" + lowest + "+ is required for " + strings.Join(names, ", ") + " (your current channel's latest is v" + channelLatest + ")."
 	}
 	return "Update Claude Code CLI to v" + lowest + "+ to unlock " + strings.Join(names, ", ") + "."
-}
-
-func claudeManagedDirectories() []string {
-	switch runtime.GOOS {
-	case "darwin":
-		return []string{"/Library/Application Support/ClaudeCode"}
-	case "windows":
-		pd := os.Getenv("PROGRAMDATA")
-		if pd == "" {
-			pd = `C:\ProgramData`
-		}
-		pf := os.Getenv("PROGRAMFILES")
-		if pf == "" {
-			pf = `C:\Program Files`
-		}
-		first := filepath.Join(pd, "ClaudeCode")
-		second := filepath.Join(pf, "ClaudeCode")
-		if strings.EqualFold(second, first) {
-			return []string{first}
-		}
-		return []string{first, second}
-	default:
-		return []string{"/etc/claude-code"}
-	}
-}
-
-func claudeHasManagedMCPConfig() bool {
-	for _, dir := range claudeManagedDirectories() {
-		p := filepath.Join(dir, "managed-mcp.json")
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return true
-		}
-	}
-	return false
-}
-
-func claudeSettingsFiles(configDir, cwd string) []string {
-	var paths []string
-	seen := make(map[string]bool)
-	addPath := func(p string) {
-		clean := filepath.Clean(p)
-		if clean == "" || seen[clean] {
-			return
-		}
-		seen[clean] = true
-		paths = append(paths, clean)
-	}
-	if dir := strings.TrimSpace(configDir); dir != "" {
-		addPath(filepath.Join(dir, "settings.json"))
-		addPath(filepath.Join(dir, "remote-settings.json"))
-	}
-	if c := strings.TrimSpace(cwd); c != "" {
-		addPath(filepath.Join(c, ".claude", "settings.json"))
-		addPath(filepath.Join(c, ".claude", "settings.local.json"))
-		if mainRoot := pathfmt.MainCheckoutRoot(c); mainRoot != "" && filepath.Clean(mainRoot) != filepath.Clean(c) {
-			addPath(filepath.Join(mainRoot, ".claude", "settings.local.json"))
-		}
-	}
-	for _, managedDir := range claudeManagedDirectories() {
-		addPath(filepath.Join(managedDir, "managed-settings.json"))
-		if dropIns, err := os.ReadDir(filepath.Join(managedDir, "managed-settings.d")); err == nil {
-			var names []string
-			for _, e := range dropIns {
-				n := e.Name()
-				if !e.IsDir() && strings.HasSuffix(n, ".json") && !strings.HasPrefix(n, ".") {
-					names = append(names, n)
-				}
-			}
-			sort.Strings(names)
-			for _, n := range names {
-				addPath(filepath.Join(managedDir, "managed-settings.d", n))
-			}
-		}
-	}
-	return paths
-}
-
-func stringifySettingsScalar(v any) (string, bool) {
-	switch tv := v.(type) {
-	case string:
-		return tv, true
-	case bool:
-		return strconv.FormatBool(tv), true
-	case float64:
-		return strconv.FormatFloat(tv, 'f', -1, 64), true
-	case int:
-		return strconv.Itoa(tv), true
-	case int64:
-		return strconv.FormatInt(tv, 10), true
-	case json.Number:
-		return tv.String(), true
-	default:
-		return "", false
-	}
-}
-
-func readClaudeSettingsEnvFiles(paths []string) map[string]string {
-	out := make(map[string]string)
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var doc struct {
-			Env map[string]any `json:"env"`
-		}
-		if pathfmt.UnmarshalLenientJSON(raw, &doc) != nil {
-			continue
-		}
-		for k, rawVal := range doc.Env {
-			ck := strings.TrimSpace(k)
-			if ck == "" {
-				continue
-			}
-			if s, ok := stringifySettingsScalar(rawVal); ok {
-				out[ck] = s
-			}
-		}
-	}
-	return out
-}
-
-func claudeModelSettingsFingerprint(configDir, cwd string) string {
-	type snapshot struct {
-		AvailableModels any               `json:"availableModels,omitempty"`
-		ModelOverrides  any               `json:"modelOverrides,omitempty"`
-		Env             map[string]string `json:"env,omitempty"`
-	}
-	snap := snapshot{Env: make(map[string]string)}
-	for _, p := range claudeSettingsFiles(configDir, cwd) {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var doc map[string]any
-		if pathfmt.UnmarshalLenientJSON(raw, &doc) != nil || doc == nil {
-			continue
-		}
-		if v, ok := doc["availableModels"]; ok {
-			snap.AvailableModels = v
-		}
-		if v, ok := doc["modelOverrides"]; ok {
-			snap.ModelOverrides = v
-		}
-		if envObj, ok := doc["env"].(map[string]any); ok {
-			for k, rv := range envObj {
-				ku := strings.ToUpper(strings.TrimSpace(k))
-				if strings.HasPrefix(ku, "ANTHROPIC_") ||
-					strings.HasPrefix(ku, "CLAUDE_CODE_USE_") ||
-					strings.HasPrefix(ku, "AWS_") ||
-					strings.HasPrefix(ku, "CLOUD_ML_") ||
-					strings.HasPrefix(ku, "VERTEX_") {
-					if s, okS := stringifySettingsScalar(rv); okS {
-						snap.Env[ku] = s
-					}
-				}
-			}
-		}
-	}
-	raw, err := json.Marshal(snap)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
 }

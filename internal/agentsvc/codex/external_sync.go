@@ -64,7 +64,7 @@ func (d *Driver) ListExternalThreads(ctx context.Context, projectID string, incl
 				name := strings.TrimSpace(derefStr(th.Name))
 				cand := agentproto.ExternalThreadCandidate{
 					ThreadID:        tid,
-					Title:           firstNonEmpty(name, th.Preview),
+					Title:           agentsvc.FirstNonEmptyTrimmed(name, th.Preview),
 					Preview:         strings.TrimSpace(th.Preview),
 					Model:           strings.TrimSpace(derefStr(th.Model)),
 					CreatedAtMs:     agentsvc.UnixSecOrMsToMs(th.CreatedAt),
@@ -158,7 +158,7 @@ func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, incl
 				name := strings.TrimSpace(derefStr(th.Name))
 				rec := agentproto.ThreadImportRecord{
 					ThreadID:    th.ID,
-					Title:       firstNonEmpty(name, th.Preview),
+					Title:       agentsvc.FirstNonEmptyTrimmed(name, th.Preview),
 					TitleAuto:   name == "",
 					Model:       derefStr(th.Model),
 					CreatedAtMs: agentsvc.UnixSecOrMsToMs(th.CreatedAt),
@@ -216,7 +216,7 @@ func (d *Driver) importExternalSubagentThread(th protocol.Thread, archived, filt
 	}
 	agentPath, role, nickname := extractSubagentMetaFromThread(th)
 	name := strings.TrimSpace(derefStr(th.Name))
-	title := firstNonEmpty(name, agentproto.FormatSubagentDisplayTitle(agentPath, firstNonEmpty(role, nickname), th.Preview, th.ID))
+	title := agentsvc.FirstNonEmptyTrimmed(name, agentproto.FormatSubagentDisplayTitle(agentPath, agentsvc.FirstNonEmptyTrimmed(role, nickname), th.Preview, th.ID))
 	status := subagentStatusFromThreadStatus(th.Status.Value)
 	opts := agentproto.UpsertSubagentSessionOptions{
 		ParentSessionID: parentSess.ID,
@@ -224,7 +224,7 @@ func (d *Driver) importExternalSubagentThread(th protocol.Thread, archived, filt
 		ThreadID:        th.ID,
 		SubagentID:      "codex:" + th.ID,
 		AgentPath:       agentPath,
-		Role:            firstNonEmpty(role, nickname),
+		Role:            agentsvc.FirstNonEmptyTrimmed(role, nickname),
 		Title:           title,
 		Origin:          agentproto.SubagentOriginProviderNative,
 		Status:          status,

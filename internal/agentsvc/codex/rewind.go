@@ -38,7 +38,7 @@ func (d *Driver) ForkSession(
 		effEffort = sess.UserSelection.Effort
 	}
 	effEffort = d.effectiveCodexEffort(effModel, effEffort)
-	effRuntime := agentproto.NormalizeRuntimeMode(firstNonEmpty(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := agentproto.NormalizeRuntimeMode(agentsvc.FirstNonEmptyTrimmed(opts.RuntimeMode, sess.RuntimeMode))
 	sandboxMode, _, approval := protocolSandboxConfig(effRuntime)
 
 	newThreadID := ""
@@ -95,7 +95,7 @@ func (d *Driver) ForkSession(
 	title := strings.TrimSpace(opts.Title)
 	titleAuto := title == ""
 	if titleAuto {
-		base := firstNonEmpty(upstreamTitle, strings.TrimSpace(sess.Title))
+		base := agentsvc.FirstNonEmptyTrimmed(upstreamTitle, strings.TrimSpace(sess.Title))
 		title = agentsvc.ForkPlaceholderTitle(base)
 	}
 	forked, snap, err := d.svc.CreateForkedSession(sess, newThreadID, title, effModel, effEffort, effRuntime, titleAuto)
@@ -136,7 +136,7 @@ func (d *Driver) CompactSession(ctx context.Context, sess agentproto.Session, pr
 	}
 	if sess.ActiveNativeThreadID() == "" && threadID != "" {
 		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-			st.BindProviderThread(agentproto.DriverCodex, firstNonEmpty(sess.UserSelection.ProviderInstanceID, "codex:default"), sess.UserSelection.ServerID, threadID, 0)
+			st.BindProviderThread(agentproto.DriverCodex, agentsvc.FirstNonEmptyTrimmed(sess.UserSelection.ProviderInstanceID, "codex:default"), sess.UserSelection.ServerID, threadID, 0)
 			return true
 		})
 	}

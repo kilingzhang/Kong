@@ -272,6 +272,13 @@ func (s *Session) AttachMCP(ctx context.Context, endpointURL, bearerToken string
 
 // StartTurn writes a user prompt frame to the warm persistent Claude CLI process and streams events asynchronously.
 func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	if s.driver != nil && s.driver.svc != nil && strings.TrimSpace(s.sessionID) != "" {
+		if sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
+			if err := s.driver.svc.CheckCreationPolicy(sess, proj); err != nil {
+				return "", err
+			}
+		}
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -282,7 +289,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	if s.turn.activeTurnID != "" || s.turn.starting {
 		s.mu.Unlock()
-		return "", errors.New("claude session already has an active turn")
+		return "", fmt.Errorf("claude session already has an active turn: %w", agentsvc.ErrTurnInProgress)
 	}
 	s.turn.starting = true
 	s.stopIdleTimerLocked()
@@ -346,7 +353,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	s.maybeAnnounceAutoFallback(turnID)
 
 	if proc.PID() > 0 {
-		sharedDescendantTracker.MarkWorking(proc.PID())
+		s.driver.descendantTracker().MarkWorking(proc.PID())
 	}
 
 	skillTargets := s.resolveSkillTargets(ctx)
@@ -356,7 +363,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			budget.Refund(promptUUID)
 		}
 		if proc.PID() > 0 {
-			sharedDescendantTracker.MarkSettled(proc.PID())
+			s.driver.descendantTracker().MarkSettled(proc.PID())
 		}
 		s.mu.Lock()
 		done := s.turn.activeTurnDone
@@ -457,7 +464,7 @@ func (s *Session) recycleStaleClaudeProcBeforeTurn(allowedTools, disallowedTools
 			staleProc = s.proc
 			s.proc = nil
 			s.procState.idleExited = true
-			s.procState.idlePinStartedAt = time.Time{}
+			s.idleReaper().ResetPinStart()
 		}
 		s.mu.Unlock()
 		if staleProc != nil {
@@ -671,8 +678,8 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		_ = s.SwitchSelectionInSession(ctx, wantModel, wantEffort, wantTier, wantCW, req.AlwaysThinking, wantUC)
 	}
 
-	effModel := firstNonEmptyString(wantModel, curModel)
-	effEffort := firstNonEmptyString(wantEffort, curEffort)
+	effModel := agentsvc.FirstNonEmptyString(wantModel, curModel)
+	effEffort := agentsvc.FirstNonEmptyString(wantEffort, curEffort)
 	injectClaudePromptEffort(&req.Prompt, effModel, effEffort)
 
 	steerUUID := protocol.GenerateUUIDv4()

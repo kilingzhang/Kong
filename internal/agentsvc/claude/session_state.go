@@ -12,8 +12,7 @@ import (
 
 type claudeProcLifecycle struct {
 	idleExited                bool
-	idleTimer                 *time.Timer
-	idlePinStartedAt          time.Time
+	idle                      *agentsvc.IdleServiceReaper
 	procEnv                   []string
 	cliMarker                 string
 	cliSpawnedAt              time.Time

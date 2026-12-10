@@ -125,7 +125,7 @@ func (s *Session) effectiveStreamModelLocked() string {
 	if s.usage.curMsgUsage != nil {
 		m = s.usage.curMsgUsage.Model
 	}
-	return firstNonEmptyString(strings.TrimSpace(m), s.model)
+	return agentsvc.FirstNonEmptyString(strings.TrimSpace(m), s.model)
 }
 
 func (s *Session) handleStreamContentBlockStop(nativeID, turnID string, idx int) {
@@ -424,14 +424,14 @@ func (s *Session) recordClaudeStepUsage(nativeID, turnID string, u claudeStreamM
 		ModelContextWindow:        ctxWin,
 		PromptCacheTTLMs:          cacheTTL,
 	}
-	s.emitEvent(agentproto.SessionEvent{
-		Type:       "token_usage_updated",
+	agentsvc.EmitTokenUsage(s.emitEvent, s.emitStep, agentsvc.TokenUsageEmitInput{
 		SessionID:  s.sessionID,
-		ThreadID:   nativeID,
+		NativeID:   nativeID,
 		TurnID:     turnID,
 		Status:     stepStatus,
 		DurationMs: stepDurationMs,
-		TokenUsage: emitSnap,
+		Usage:      emitSnap,
+		TurnTotal:  stepCum.TotalTokens + cumStepIn + cumStepOut,
 	})
 }
 

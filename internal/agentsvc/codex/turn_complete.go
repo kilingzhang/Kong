@@ -326,3 +326,149 @@ func (d *Driver) settleOpenCommandsOnTurnEnd(sessionID, threadID, turnID string,
 	}
 	return cancelled
 }
+
+func settleExitedCodexItem(it agentproto.TurnItem, nowMs int64) agentproto.TurnItem {
+	cp := it
+	if cp.Status == "" || cp.Status == "running" || cp.Status == "inProgress" || cp.Status == "pending" {
+		cp.Status = "failed"
+	}
+	if cp.CompletedAtMs <= 0 {
+		cp.CompletedAtMs = nowMs
+	}
+	if cp.DurationMs <= 0 && cp.StartedAtMs > 0 && cp.CompletedAtMs > cp.StartedAtMs {
+		cp.DurationMs = cp.CompletedAtMs - cp.StartedAtMs
+	}
+	for i := range cp.Subagents {
+		st := cp.Subagents[i].Status
+		if st == "" || st == "running" || st == "inProgress" || st == "pending" {
+			cp.Subagents[i].Status = "failed"
+			if cp.Subagents[i].CompletedAtMs <= 0 {
+				cp.Subagents[i].CompletedAtMs = nowMs
+			}
+		}
+	}
+	return cp
+}
+
+func (d *Driver) onDaemonProcessExited(errMsg, stderrTail string, cleanExit bool) {
+	if d == nil {
+		return
+	}
+	openByThread, unknownCmdsByThread := d.turnTrack.drainOnDaemonExit()
+
+	type exitedStandaloneSession struct {
+		sess     *Session
+		threadID string
+		turnID   string
+	}
+	var standaloneActive []exitedStandaloneSession
+
+	d.mu.Lock()
+	seen := make(map[*Session]bool, len(d.sessionsByID)+len(d.sessionsByThread))
+	var sessions []*Session
+	for _, s := range d.sessionsByID {
+		if s != nil && !seen[s] {
+			seen[s] = true
+			sessions = append(sessions, s)
+		}
+	}
+	for _, s := range d.sessionsByThread {
+		if s != nil && !seen[s] {
+			seen[s] = true
+			sessions = append(sessions, s)
+		}
+	}
+	d.mu.Unlock()
+
+	for _, s := range sessions {
+		s.mu.Lock()
+		prevTurnID := s.activeTurnID
+		threadID := s.nativeThreadID
+		s.activeTurnID = ""
+		s.liveItems = nil
+		s.baselineDescendant = nil
+		s.rootPID = 0
+		s.mu.Unlock()
+		if d.svc == nil && prevTurnID != "" {
+			standaloneActive = append(standaloneActive, exitedStandaloneSession{
+				sess:     s,
+				threadID: threadID,
+				turnID:   prevTurnID,
+			})
+		}
+	}
+
+	nowMs := time.Now().UnixMilli()
+	if d.svc != nil {
+		for threadID, cmds := range unknownCmdsByThread {
+			if sess, _, ok := d.svc.FindSessionByThreadID(threadID); ok {
+				for _, cmd := range cmds {
+					cp := settleExitedCodexItem(cmd, nowMs)
+					d.svc.EmitSessionEvent(agentproto.SessionEvent{
+						Type:       "item_completed",
+						SessionID:  sess.ID,
+						ThreadID:   threadID,
+						ItemID:     cp.ID,
+						Status:     cp.Status,
+						DurationMs: cp.DurationMs,
+						Item:       &cp,
+					})
+				}
+			}
+		}
+		d.svc.OnCodexDaemonExited(errMsg, stderrTail, cleanExit)
+		return
+	}
+
+	if strings.TrimSpace(errMsg) == "" {
+		errMsg = "codex app-server exited"
+	}
+	if excerpt := agentsvc.FormatStderrExcerpt(stderrTail, 240); excerpt != "" && !strings.Contains(errMsg, excerpt) {
+		errMsg = errMsg + " (" + excerpt + ")"
+	}
+	for _, entry := range standaloneActive {
+		for _, turnGroup := range openByThread[entry.threadID] {
+			for _, it := range turnGroup.items {
+				cp := settleExitedCodexItem(it, nowMs)
+				evType := "item_completed"
+				if cp.Kind == "subagent" {
+					evType = "subagent_updated"
+				}
+				entry.sess.emitSessionEvent(agentproto.SessionEvent{
+					Type:       evType,
+					ThreadID:   entry.threadID,
+					TurnID:     turnGroup.turnID,
+					ItemID:     cp.ID,
+					Status:     cp.Status,
+					DurationMs: cp.DurationMs,
+					Item:       &cp,
+				})
+			}
+		}
+		for _, cmd := range unknownCmdsByThread[entry.threadID] {
+			cp := settleExitedCodexItem(cmd, nowMs)
+			entry.sess.emitSessionEvent(agentproto.SessionEvent{
+				Type:       "item_completed",
+				ThreadID:   entry.threadID,
+				TurnID:     entry.turnID,
+				ItemID:     cp.ID,
+				Status:     cp.Status,
+				DurationMs: cp.DurationMs,
+				Item:       &cp,
+			})
+		}
+		entry.sess.emitSessionEvent(agentproto.SessionEvent{
+			Type:     "error",
+			ThreadID: entry.threadID,
+			TurnID:   entry.turnID,
+			Error:    errMsg,
+		})
+		entry.sess.emitSessionEvent(agentproto.SessionEvent{
+			Type:     "turn_completed",
+			ThreadID: entry.threadID,
+			TurnID:   entry.turnID,
+			Status:   "failed",
+			Error:    errMsg,
+		})
+	}
+}

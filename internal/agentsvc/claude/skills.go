@@ -415,14 +415,10 @@ func readClaudeSkillSettings(configDir, cwd string) claudeSkillSettings {
 
 func parseClaudeSkillLaunchDirs(launchArgs, cwd string) (addDirs []string, pluginDirs []string) {
 	tokens := splitSimpleShellArgs(strings.TrimSpace(launchArgs))
-	home, _ := os.UserHomeDir()
 	resolveAddDir := func(v string) {
-		p := strings.TrimSpace(v)
+		p := agentsvc.ExpandUserPath(v)
 		if p == "" {
 			return
-		}
-		if (strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)) && home != "" {
-			p = filepath.Join(home, p[2:])
 		}
 		if !filepath.IsAbs(p) && cwd != "" {
 			p = filepath.Join(cwd, p)
@@ -500,19 +496,10 @@ func parseClaudeEnvPluginDirs(settingsEnv, instanceEnv map[string]string) []stri
 	if raw == "" {
 		return nil
 	}
-	home, _ := os.UserHomeDir()
 	var out []string
 	for _, part := range filepath.SplitList(raw) {
-		p := strings.TrimSpace(part)
-		if p == "" {
-			continue
-		}
-		if (strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`)) && home != "" {
-			p = filepath.Join(home, p[2:])
-		} else if p == "~" && home != "" {
-			p = home
-		}
-		if !filepath.IsAbs(p) {
+		p := agentsvc.ExpandUserPath(part)
+		if p == "" || !filepath.IsAbs(p) {
 			continue
 		}
 		out = append(out, filepath.Clean(p))

@@ -131,7 +131,7 @@ func (s *Session) finalizeResultFrame(res *protocol.ResultFrame, releasingHeld b
 	heldForkNotifs := s.releaseHeldForkedSkillNotificationsLocked()
 	snap := s.snapshotAndResetTurnResultStateLocked(reportedWindows)
 	if snap.proc != nil && snap.proc.PID() > 0 {
-		sharedDescendantTracker.MarkSettled(snap.proc.PID())
+		s.driver.descendantTracker().MarkSettled(snap.proc.PID())
 	}
 	stopForkedSkillPollers(pollers)
 	drainDetachedTaskTails(snap.tails)
@@ -263,10 +263,9 @@ func buildClaudePromptTextWithOffset(req agentsvc.ProviderTurnRequest) (string, 
 			ctxBlocks = append(ctxBlocks, trimmed)
 		}
 	}
-	if len(ctxBlocks) > 0 {
-		buf.WriteString("<kong_scheduler_context>\n")
-		buf.WriteString(strings.Join(ctxBlocks, "\n\n"))
-		buf.WriteString("\n</kong_scheduler_context>\n\n")
+	if wrapped := agentsvc.WrapSchedulerContext(strings.Join(ctxBlocks, "\n\n")); wrapped != "" {
+		buf.WriteString(wrapped)
+		buf.WriteString("\n\n")
 	}
 	mentionsFrom := buf.Len()
 	buf.WriteString(req.Prompt)
@@ -510,19 +509,13 @@ func (s *Session) commitAndEmitResultTokenUsage(p claudeResultUsageCommit) {
 	s.mu.Lock()
 	s.usage.lastTurnUsage = snap
 	s.mu.Unlock()
-	s.emitEvent(agentproto.SessionEvent{
-		Type:       "token_usage_updated",
+	agentsvc.EmitTokenUsage(s.emitEvent, s.emitStep, agentsvc.TokenUsageEmitInput{
 		SessionID:  s.sessionID,
-		ThreadID:   p.nativeID,
+		NativeID:   p.nativeID,
 		TurnID:     p.turnID,
 		Status:     evStatus,
 		DurationMs: evDurationMs,
-		TokenUsage: snap,
-	})
-	s.emitStep(agentsvc.StepEvent{
-		TurnID:      p.turnID,
-		Kind:        agentsvc.StepKindTokenUsage,
-		TokensDelta: p.turnTotal,
-		TotalTokens: cum.TotalTokens,
+		Usage:      snap,
+		TurnTotal:  p.turnTotal,
 	})
 }

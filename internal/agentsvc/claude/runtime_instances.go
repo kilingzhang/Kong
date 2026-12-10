@@ -21,9 +21,7 @@ import (
 func resolveClaudeConfigDir(configDir string) string {
 	home, _ := os.UserHomeDir()
 	if cfgDir := strings.TrimSpace(configDir); cfgDir != "" {
-		if strings.HasPrefix(cfgDir, "~/") && home != "" {
-			cfgDir = filepath.Join(home, cfgDir[2:])
-		}
+		cfgDir = agentsvc.ExpandUserPath(cfgDir)
 		return pathfmt.CanonicalHomePath(cfgDir)
 	}
 	if envDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); envDir != "" {

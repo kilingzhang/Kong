@@ -4,6 +4,7 @@ package claude
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"sync"
 	"time"
 )
@@ -29,11 +30,13 @@ type claudeRuntimeState struct {
 	onStatusChanged   func(agentproto.ClaudeStatus)
 	probeFunc         agentproto.ClaudeProbeFunc
 	idleCompactTimers map[string]*time.Timer
+	descendants       *agentsvc.DescendantTracker
 }
 
 func newClaudeRuntimeState(opts Options) *claudeRuntimeState {
 	return &claudeRuntimeState{
 		onStatusChanged: opts.OnStatusChanged,
 		probeFunc:       opts.ProbeFunc,
+		descendants:     agentsvc.NewDescendantTracker(),
 	}
 }

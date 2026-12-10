@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"slices"
@@ -274,9 +275,25 @@ func TestPiRPCLifecycleChronologicalStreamingAndModels(t *testing.T) {
 	// Verify exact chronological item order: thought -> command -> thought -> assistant!
 	evMu.Lock()
 	var itemOrder []string
+	completedThoughts := 0
+	completedAssistants := 0
 	for _, ev := range events {
 		if ev.Type == "item_started" && ev.Item != nil {
 			itemOrder = append(itemOrder, ev.Item.Kind)
+		}
+		if ev.Type == "item_completed" && ev.Item != nil {
+			switch ev.Item.Kind {
+			case "thought":
+				completedThoughts++
+				if strings.TrimSpace(ev.Item.ThoughtText) == "" || ev.Item.Text != "" {
+					t.Fatalf("completed thought item must populate ThoughtText and leave Text empty: %+v", ev.Item)
+				}
+			case "assistant":
+				completedAssistants++
+				if strings.TrimSpace(ev.Item.Text) == "" || ev.Item.ThoughtText != "" {
+					t.Fatalf("completed assistant item must populate Text and leave ThoughtText empty: %+v", ev.Item)
+				}
+			}
 		}
 	}
 	stepCount := len(steps)
@@ -285,6 +302,9 @@ func TestPiRPCLifecycleChronologicalStreamingAndModels(t *testing.T) {
 	wantOrder := []string{"thought", "command", "thought", "assistant"}
 	if !slices.Equal(itemOrder, wantOrder) {
 		t.Fatalf("chronological item order = %v, want %v", itemOrder, wantOrder)
+	}
+	if completedThoughts != 2 || completedAssistants != 1 {
+		t.Fatalf("completed items = (%d thoughts, %d assistants), want (2, 1)", completedThoughts, completedAssistants)
 	}
 	if stepCount != 1 {
 		t.Fatalf("steps observed = %d, want 1", stepCount)
@@ -653,5 +673,683 @@ func TestPiLookupProviderForModelHandlesNestedIDs(t *testing.T) {
 		if provider != tc.provider || modelID != tc.modelID {
 			t.Fatalf("lookupProviderForModel(%q) = %q/%q, want %q/%q", tc.input, provider, modelID, tc.provider, tc.modelID)
 		}
+	}
+}
+
+func TestPiAutoRetryKeepsTurnActiveUntilSettled(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		sendFn   func(any)
+		steered  bool
+		steerCh  = make(chan struct{})
+		events   []agentproto.SessionEvent
+		turnDone = make(chan agentproto.SessionEvent, 2)
+	)
+
+	factory := func(context.Context, SpawnSpec) (StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+		var writeMu sync.Mutex
+		send := func(v any) {
+			raw, _ := json.Marshal(v)
+			raw = append(raw, '\n')
+			writeMu.Lock()
+			_, _ = serverOut.Write(raw)
+			writeMu.Unlock()
+		}
+		mu.Lock()
+		sendFn = send
+		mu.Unlock()
+
+		go func() {
+			defer func() {
+				_ = serverIn.Close()
+				_ = clientOut.Close()
+			}()
+			sc := bufio.NewScanner(serverIn)
+			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+			for sc.Scan() {
+				var cmd map[string]any
+				if json.Unmarshal(sc.Bytes(), &cmd) != nil {
+					continue
+				}
+				id, _ := cmd["id"].(string)
+				typ, _ := cmd["type"].(string)
+				switch typ {
+				case "get_available_models":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{"models": []map[string]any{}},
+					})
+				case "get_state":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{
+							"sessionFile": "/tmp/pi-retry.jsonl",
+							"isStreaming": true,
+							"model":       map[string]any{"provider": "google-ai-ultra", "id": "gemini-4-hydrogen"},
+						},
+					})
+				case "prompt":
+					send(map[string]any{"id": id, "type": "response", "command": typ, "success": true})
+					if sb, _ := cmd["streamingBehavior"].(string); sb == "steer" {
+						mu.Lock()
+						steered = true
+						mu.Unlock()
+						close(steerCh)
+						continue
+					}
+					go func() {
+						// Initial attempt hits 503 (assistantMessageEvent.error is an object in Pi).
+						send(map[string]any{
+							"type": "message_update",
+							"assistantMessageEvent": map[string]any{
+								"type": "error",
+								"error": map[string]any{
+									"role":         "assistant",
+									"stopReason":   "error",
+									"errorMessage": "503 gemini-4-hydrogen is currently experiencing high demand",
+								},
+							},
+						})
+						send(map[string]any{
+							"type": "message_end",
+							"message": map[string]any{
+								"role":         "assistant",
+								"stopReason":   "error",
+								"errorMessage": "503 gemini-4-hydrogen is currently experiencing high demand",
+							},
+						})
+						send(map[string]any{
+							"type":      "agent_end",
+							"willRetry": true,
+							"messages": []map[string]any{{
+								"role":         "assistant",
+								"stopReason":   "error",
+								"errorMessage": "503 gemini-4-hydrogen is currently experiencing high demand",
+							}},
+						})
+						send(map[string]any{
+							"type":         "auto_retry_start",
+							"attempt":      1,
+							"maxAttempts":  3,
+							"delayMs":      100,
+							"errorMessage": "503 gemini-4-hydrogen is currently experiencing high demand",
+						})
+						// Wait for caller to verify activeTurn + SteerTurn works during retry!
+						<-steerCh
+						send(map[string]any{
+							"type":    "auto_retry_end",
+							"success": true,
+							"attempt": 1,
+						})
+						send(map[string]any{"type": "agent_start"})
+						send(map[string]any{
+							"type": "message_update",
+							"assistantMessageEvent": map[string]any{
+								"type":  "text_delta",
+								"delta": "Recovered after retry.",
+							},
+						})
+						send(map[string]any{
+							"type": "message_end",
+							"message": map[string]any{
+								"role":       "assistant",
+								"stopReason": "stop",
+							},
+						})
+						send(map[string]any{
+							"type":      "agent_end",
+							"willRetry": false,
+						})
+						// Simulate post-agent_end compaction before final agent_settled.
+						send(map[string]any{"type": "compaction_start", "reason": "overflow"})
+						send(map[string]any{"type": "compaction_end", "reason": "overflow", "willRetry": true})
+						send(map[string]any{"type": "agent_start"})
+						send(map[string]any{"type": "agent_end", "willRetry": false})
+						send(map[string]any{"type": "agent_settled", "aborted": false})
+					}()
+				}
+			}
+		}()
+
+		return StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	drv.settleCheckInterval = 20 * time.Millisecond
+	defer drv.Close()
+
+	ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-pi-retry",
+		Cwd:       t.TempDir(),
+		OnEvent: func(ev agentproto.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+			if ev.Type == "turn_completed" {
+				turnDone <- ev
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sessClose(ps)
+
+	turnID, err := ps.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID: "sess-pi-retry",
+		Prompt:    "Keep working",
+	})
+	if err != nil || turnID == "" {
+		t.Fatalf("StartTurn = (%q, %v)", turnID, err)
+	}
+
+	// Give RPC events time to emit agent_end(willRetry:true) + auto_retry_start.
+	time.Sleep(60 * time.Millisecond)
+
+	mu.Lock()
+	completedEarly := false
+	for _, ev := range events {
+		if ev.Type == "turn_completed" {
+			completedEarly = true
+		}
+	}
+	mu.Unlock()
+	if completedEarly {
+		t.Fatal("turn_completed fired prematurely during auto_retry")
+	}
+
+	// Steer during auto_retry must still work with streamingBehavior=steer.
+	steeredTurn, wasSteered, err := ps.SteerTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID: "sess-pi-retry",
+		Prompt:    "Steer while retrying",
+	})
+	if err != nil || !wasSteered || steeredTurn != turnID {
+		t.Fatalf("SteerTurn during retry = (%q, %v, %v), want (%q, true, nil)", steeredTurn, wasSteered, err, turnID)
+	}
+
+	select {
+	case doneEv := <-turnDone:
+		if doneEv.Status != "completed" || doneEv.Error != "" {
+			t.Fatalf("turn_completed = (%q, %q), want (completed, empty)", doneEv.Status, doneEv.Error)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for agent_settled turn_completed")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !steered || sendFn == nil {
+		t.Fatal("expected steer RPC to reach fake Pi server")
+	}
+	var gotDelta string
+	for _, ev := range events {
+		if ev.Type == "agent_delta" {
+			gotDelta += ev.Delta
+		}
+	}
+	if gotDelta != "Recovered after retry." {
+		t.Fatalf("agent_delta after retry = %q, want %q", gotDelta, "Recovered after retry.")
+	}
+}
+
+func TestPiAutoRetryExhaustedAndPromptAlreadyProcessingError(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		events   []agentproto.SessionEvent
+		turnDone = make(chan agentproto.SessionEvent, 2)
+		busyMode bool
+	)
+
+	factory := func(context.Context, SpawnSpec) (StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+		var writeMu sync.Mutex
+		send := func(v any) {
+			raw, _ := json.Marshal(v)
+			raw = append(raw, '\n')
+			writeMu.Lock()
+			_, _ = serverOut.Write(raw)
+			writeMu.Unlock()
+		}
+		go func() {
+			defer func() {
+				_ = serverIn.Close()
+				_ = clientOut.Close()
+			}()
+			sc := bufio.NewScanner(serverIn)
+			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+			for sc.Scan() {
+				var cmd map[string]any
+				if json.Unmarshal(sc.Bytes(), &cmd) != nil {
+					continue
+				}
+				id, _ := cmd["id"].(string)
+				typ, _ := cmd["type"].(string)
+				switch typ {
+				case "get_available_models":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{"models": []map[string]any{}},
+					})
+				case "get_state":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{"sessionFile": "/tmp/pi-err.jsonl"},
+					})
+				case "prompt":
+					mu.Lock()
+					isBusy := busyMode
+					mu.Unlock()
+					if isBusy {
+						send(map[string]any{
+							"id":      id,
+							"type":    "response",
+							"command": "prompt",
+							"success": false,
+							"error":   "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.",
+						})
+						continue
+					}
+					send(map[string]any{"id": id, "type": "response", "command": "prompt", "success": true})
+					send(map[string]any{"type": "agent_end", "willRetry": true})
+					send(map[string]any{"type": "auto_retry_start", "attempt": 1, "maxAttempts": 3, "delayMs": 50, "errorMessage": "503"})
+					send(map[string]any{"type": "auto_retry_end", "success": false, "attempt": 3, "finalError": "503 retries exhausted"})
+					send(map[string]any{"type": "agent_settled", "aborted": false})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	defer drv.Close()
+
+	ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-pi-err",
+		Cwd:       t.TempDir(),
+		OnEvent: func(ev agentproto.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+			if ev.Type == "turn_completed" {
+				turnDone <- ev
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sessClose(ps)
+
+	if _, err := ps.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{SessionID: "sess-pi-err", Prompt: "Try"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case doneEv := <-turnDone:
+		if doneEv.Status != "failed" || doneEv.Error != "503 retries exhausted" {
+			t.Fatalf("turn_completed = (%q, %q), want (failed, 503 retries exhausted)", doneEv.Status, doneEv.Error)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for failed turn_completed")
+	}
+
+	mu.Lock()
+	events = nil
+	busyMode = true
+	mu.Unlock()
+
+	_, err = ps.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{SessionID: "sess-pi-err", Prompt: "Too early"})
+	if !agentsvc.IsTurnInProgressError(err) {
+		t.Fatalf("StartTurn err = %v, want IsTurnInProgressError", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 0 {
+		t.Fatalf("expected no turn_started/turn_completed on rejected prompt, got %+v", events)
+	}
+}
+
+func TestPiGetStateFallbackSettlesWithoutAgentSettled(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		isStreaming = true
+		turnDone    = make(chan agentproto.SessionEvent, 1)
+	)
+
+	factory := func(context.Context, SpawnSpec) (StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+		var writeMu sync.Mutex
+		send := func(v any) {
+			raw, _ := json.Marshal(v)
+			raw = append(raw, '\n')
+			writeMu.Lock()
+			_, _ = serverOut.Write(raw)
+			writeMu.Unlock()
+		}
+		go func() {
+			defer func() {
+				_ = serverIn.Close()
+				_ = clientOut.Close()
+			}()
+			sc := bufio.NewScanner(serverIn)
+			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+			for sc.Scan() {
+				var cmd map[string]any
+				if json.Unmarshal(sc.Bytes(), &cmd) != nil {
+					continue
+				}
+				id, _ := cmd["id"].(string)
+				typ, _ := cmd["type"].(string)
+				switch typ {
+				case "get_available_models":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{"models": []map[string]any{}},
+					})
+				case "get_state":
+					mu.Lock()
+					streaming := isStreaming
+					mu.Unlock()
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{"sessionFile": "/tmp/pi-legacy.jsonl", "isStreaming": streaming},
+					})
+				case "prompt":
+					send(map[string]any{"id": id, "type": "response", "command": "prompt", "success": true})
+					send(map[string]any{"type": "agent_end", "willRetry": false})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	drv.settleCheckInterval = 15 * time.Millisecond
+	defer drv.Close()
+
+	ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-pi-fallback",
+		Cwd:       t.TempDir(),
+		OnEvent: func(ev agentproto.SessionEvent) {
+			if ev.Type == "turn_completed" {
+				turnDone <- ev
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sessClose(ps)
+
+	if _, err := ps.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{SessionID: "sess-pi-fallback", Prompt: "Go"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+
+	// While get_state reports isStreaming=true, turn must not finish.
+	select {
+	case ev := <-turnDone:
+		t.Fatalf("settled prematurely while isStreaming=true: %+v", ev)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	mu.Lock()
+	isStreaming = false
+	mu.Unlock()
+
+	select {
+	case ev := <-turnDone:
+		if ev.Status != "completed" {
+			t.Fatalf("status = %q, want completed", ev.Status)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for get_state fallback settle")
+	}
+}
+
+func sessClose(ps agentsvc.ProviderSession) {
+	if ps != nil {
+		_ = ps.Close()
+	}
+}
+
+func TestPiToolExecutionUpdateEmitsCommandOutputDelta(t *testing.T) {
+	var events []agentproto.SessionEvent
+	s := &Session{
+		sessionID:      "sess-pi-cmd-delta",
+		nativeThreadID: "pi-thread-delta",
+		activeTurnID:   "turn-1",
+		onEvent: func(ev agentproto.SessionEvent) {
+			events = append(events, ev)
+		},
+	}
+
+	s.handleRPCEvent(json.RawMessage(`{"type":"tool_execution_update","toolCallId":"call-42","partialResult":{"output":"chunk-1\n"}}`))
+	if len(events) != 1 {
+		t.Fatalf("expected 1 event, got %d (%+v)", len(events), events)
+	}
+	ev := events[0]
+	if ev.Type != "command_output_delta" || ev.ItemID != "call-42" || ev.Delta != "chunk-1\n" {
+		t.Fatalf("unexpected delta event: %+v", ev)
+	}
+}
+
+func TestPiRecordMessageUsageNormalizesViaSharedHelper(t *testing.T) {
+	var events []agentproto.SessionEvent
+	s := &Session{
+		sessionID: "sess-pi-usage-norm",
+		onEvent: func(ev agentproto.SessionEvent) {
+			events = append(events, ev)
+		},
+	}
+
+	s.recordPiMessageUsage(json.RawMessage(`{
+		"message": {
+			"role": "assistant",
+			"usage": {
+				"input": 1000,
+				"output": 300,
+				"cacheRead": 200,
+				"cacheWrite": 50,
+				"reasoning": 120,
+				"totalTokens": 1550
+			}
+		}
+	}`), "pi-thread-usage", "turn-usage")
+
+	if len(events) != 1 || events[0].TokenUsage == nil {
+		t.Fatalf("expected 1 token_usage_updated event, got %+v", events)
+	}
+	got := events[0].TokenUsage
+	if got.InputTokens != 1250 || got.CachedInputTokens != 200 || got.OutputTokens != 300 || got.ReasoningOutputTokens != 120 || got.TotalTokens != 1550 {
+		t.Fatalf("unexpected normalized usage: %+v", *got)
+	}
+}
+
+func TestPiComposePromptMessageFormatsHandoffAndSchedulerContext(t *testing.T) {
+	s := &Session{defaultDevInstr: "base dev instr"}
+	got := s.composePromptMessage(agentsvc.ProviderTurnRequest{
+		Handoff: &agentproto.HandoffBundle{
+			Kind:         "user_switch",
+			Instruction:  "resume review",
+			TouchedFiles: []string{"driver.go"},
+		},
+		AppendContext: []string{"periodic cron note"},
+		Prompt:        "check status",
+	})
+
+	for _, want := range []string{
+		"base dev instr",
+		"<kong_handoff_bundle>",
+		"kind: user_switch",
+		"instruction: resume review",
+		"touched_files: driver.go",
+		"</kong_handoff_bundle>",
+		"<kong_scheduler_context>\nperiodic cron note\n</kong_scheduler_context>",
+		"check status",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("composed prompt missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestPiUnexpectedDisconnectIncludesStderrExcerpt(t *testing.T) {
+	turnDone := make(chan agentproto.SessionEvent, 1)
+	factory := func(context.Context, string, []string, string, []string) (agentsvc.StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+		stderrIn, stderrOut := io.Pipe()
+		var writeMu sync.Mutex
+		send := func(v any) {
+			raw, _ := json.Marshal(v)
+			raw = append(raw, '\n')
+			writeMu.Lock()
+			_, _ = serverOut.Write(raw)
+			writeMu.Unlock()
+		}
+		go func() {
+			defer func() {
+				_ = serverIn.Close()
+				_ = clientOut.Close()
+			}()
+			sc := bufio.NewScanner(serverIn)
+			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+			for sc.Scan() {
+				var cmd map[string]any
+				if json.Unmarshal(sc.Bytes(), &cmd) != nil {
+					continue
+				}
+				id, _ := cmd["id"].(string)
+				typ, _ := cmd["type"].(string)
+				switch typ {
+				case "get_available_models":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{"models": []map[string]any{}},
+					})
+				case "get_commands":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{"commands": []map[string]any{}},
+					})
+				case "get_state":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{"sessionFile": "/tmp/pi-disc.jsonl", "isStreaming": false},
+					})
+				case "prompt":
+					send(map[string]any{"id": id, "type": "response", "command": typ, "success": true})
+					// Two synchronous io.Pipe writes ensure the first line has been stored in stderrTail before EOF.
+					_, _ = stderrOut.Write([]byte("fatal: auth token missing\n"))
+					_, _ = stderrOut.Write([]byte("aborting\n"))
+					_ = stderrOut.Close()
+					_ = serverOut.Close()
+					return
+				}
+			}
+		}()
+		return agentsvc.StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: stderrIn,
+			Wait:   func() error { return errors.New("exit status 1") },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); _ = stderrOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{StdioFactory: factory})
+	defer drv.Close()
+
+	ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-pi-stderr-disc",
+		Cwd:       t.TempDir(),
+		OnEvent: func(ev agentproto.SessionEvent) {
+			if ev.Type == "turn_completed" {
+				turnDone <- ev
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sessClose(ps)
+
+	if _, err := ps.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{SessionID: "sess-pi-stderr-disc", Prompt: "Go"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+
+	select {
+	case ev := <-turnDone:
+		if ev.Status != "failed" {
+			t.Fatalf("status = %q, want failed", ev.Status)
+		}
+		if !strings.Contains(ev.Error, "fatal: auth token missing") {
+			t.Fatalf("expected stderr excerpt in Error, got %q", ev.Error)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for turn_completed after disconnect")
+	}
+}
+
+func TestPiComposePromptIncludesAttachedAndCreationBaseInstructionsOnce(t *testing.T) {
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir:            t.TempDir(),
+		CreationModeEnabled: func() bool { return true },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	proj, _, err := svc.AddProject("pi-inst", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Attached",
+		Engine:    agentproto.EnginePi,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updatedSess, _, err := svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+		st.AttachedWorkspace = &agentproto.AttachedWorkspaceState{
+			Attachment: &kongproto.WorkspaceAttachment{HostOS: "darwin"},
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drv := NewDriver(Options{Service: svc})
+	s := &Session{driver: drv, sessionID: sess.ID, defaultDevInstr: svc.ComposeSessionDeveloperInstructions(updatedSess, proj, "profile rule")}
+	msg := s.composePromptMessage(agentsvc.ProviderTurnRequest{
+		DeveloperInstr: "turn override rule",
+		Prompt:         "hello",
+	})
+	if strings.Count(msg, "workspace_exec") != 1 || !strings.Contains(msg, "turn override rule") {
+		t.Fatalf("expected single attached workspace block with turn rule, got:\n%s", msg)
 	}
 }
