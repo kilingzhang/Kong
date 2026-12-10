@@ -147,6 +147,10 @@ func ProjectSessionForWire(sess Session) Session {
 		v := *sess.SettledAt
 		out.SettledAt = &v
 	}
+	if sess.LastReadAt != nil {
+		v := *sess.LastReadAt
+		out.LastReadAt = &v
+	}
 	if sess.ArchivedAt != nil {
 		v := *sess.ArchivedAt
 		out.ArchivedAt = &v

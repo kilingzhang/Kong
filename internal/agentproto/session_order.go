@@ -85,6 +85,10 @@ func CloneSession(s Session) Session {
 		v := *s.LastSettledAt
 		s.LastSettledAt = &v
 	}
+	if s.LastReadAt != nil {
+		v := *s.LastReadAt
+		s.LastReadAt = &v
+	}
 	if s.ArchivedAt != nil {
 		v := *s.ArchivedAt
 		s.ArchivedAt = &v

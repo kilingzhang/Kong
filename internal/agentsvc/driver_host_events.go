@@ -559,13 +559,20 @@ func (s *Service) HandleUpstreamThreadReadStateChanged(threadID, unreadKey strin
 		prevUnread := st.HasUnread
 		prevLast := st.LastUnreadKey
 		prevAcked := st.AckedUnreadKey
+		nowMs := time.Now().UnixMilli()
 		if unreadKey == "" {
+			if prevUnread {
+				st.LastReadAt = &nowMs
+			}
 			st.HasUnread = false
 			st.LastUnreadKey = ""
 			st.AckedUnreadKey = ""
 		} else {
 			st.LastUnreadKey = unreadKey
 			if st.Status == "running" || st.Status == "interrupted" || s.hasBackgroundWorkForSession(sess.ID, time.Now()) || unreadKey == st.AckedUnreadKey {
+				if prevUnread {
+					st.LastReadAt = &nowMs
+				}
 				st.HasUnread = false
 			} else {
 				st.HasUnread = true

@@ -3,10 +3,12 @@ package agentproto
 import (
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 	pinned := int64(1700000123)
+	readAt := int64(1700000456)
 	sess := Session{
 		ID:        "s1",
 		ProjectID: "p1",
@@ -15,6 +17,7 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 			HasUnread:      true,
 			LastUnreadKey:  "turn:1",
 			AckedUnreadKey: "turn:0",
+			LastReadAt:     &readAt,
 		},
 		SessionBackgroundState: SessionBackgroundState{
 			BackgroundTaskCount:          2,
@@ -43,7 +46,7 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 		t.Fatalf("unmarshal Session map: %v", err)
 	}
 	for _, key := range []string{
-		"has_unread", "last_unread_key", "acked_unread_key",
+		"has_unread", "last_unread_key", "acked_unread_key", "last_read_at",
 		"background_task_count", "background_task_stalled_since_ms", "background_task_item_id", "background_task_item_ids", "turn_stall", "background_wakeup_pending",
 		"pinned_at", "pin_order_key",
 		"last_error", "last_error_action_url",
@@ -57,6 +60,7 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 		t.Fatalf("unmarshal Session: %v", err)
 	}
 	if !roundSess.HasUnread || roundSess.LastUnreadKey != "turn:1" || roundSess.AckedUnreadKey != "turn:0" ||
+		roundSess.LastReadAt == nil || *roundSess.LastReadAt != readAt ||
 		roundSess.BackgroundTaskCount != 2 || !roundSess.BackgroundWakeupPending ||
 		roundSess.BackgroundTaskItemID != "toolu_a" ||
 		len(roundSess.BackgroundTaskItemIDs) != 2 || roundSess.BackgroundTaskItemIDs[0] != "toolu_a" || roundSess.BackgroundTaskItemIDs[1] != "toolu_b" ||
@@ -117,5 +121,52 @@ func TestEmbeddedStructWireJSONFlatCompatibility(t *testing.T) {
 		roundEv.Overlay == nil || roundEv.Overlay.PluginID != "plugin-1" ||
 		roundEv.SwarmDelta == nil || roundEv.SwarmDelta.SwarmID != "sw-1" {
 		t.Fatalf("SessionEvent round-trip mismatch: %+v", roundEv)
+	}
+}
+
+func TestClearUnreadRecordsReadTimeAndClonesIt(t *testing.T) {
+	const readAt = int64(1760000000123)
+	sess := Session{
+		ID:        "s1",
+		ProjectID: "p1",
+		SessionUnreadState: SessionUnreadState{
+			HasUnread:      true,
+			LastUnreadKey:  "turn:1",
+			AckedUnreadKey: "turn:0",
+		},
+	}
+
+	if !sess.ClearUnreadAt(readAt) {
+		t.Fatal("expected ClearUnreadAt to report a change")
+	}
+	if sess.LastReadAt == nil || *sess.LastReadAt != readAt {
+		t.Fatalf("LastReadAt = %v, want %d", sess.LastReadAt, readAt)
+	}
+	if sess.HasUnread || sess.AckedUnreadKey != "turn:1" {
+		t.Fatalf("unread state not cleared: %+v", sess.SessionUnreadState)
+	}
+	if sess.ClearUnreadAt(readAt + 1) {
+		t.Fatal("expected a second ClearUnreadAt to be a no-op")
+	}
+	if *sess.LastReadAt != readAt {
+		t.Fatalf("no-op ClearUnreadAt changed LastReadAt to %d", *sess.LastReadAt)
+	}
+
+	clone := CloneSession(sess)
+	if clone.LastReadAt == nil || clone.LastReadAt == sess.LastReadAt {
+		t.Fatal("expected CloneSession to deep-copy LastReadAt")
+	}
+	*clone.LastReadAt = readAt + 2
+	if *sess.LastReadAt != readAt {
+		t.Fatalf("mutating the clone changed the source LastReadAt to %d", *sess.LastReadAt)
+	}
+
+	wallSess := Session{SessionUnreadState: SessionUnreadState{HasUnread: true}}
+	before := time.Now().UnixMilli()
+	if !wallSess.ClearUnread() {
+		t.Fatal("expected ClearUnread to report a change")
+	}
+	if wallSess.LastReadAt == nil || *wallSess.LastReadAt < before {
+		t.Fatalf("ClearUnread recorded LastReadAt = %v, want >= %d", wallSess.LastReadAt, before)
 	}
 }

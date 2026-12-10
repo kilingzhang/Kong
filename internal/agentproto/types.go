@@ -182,22 +182,22 @@ func RuntimeModeToCodexPolicies(mode string) (sandboxMode, approvalPolicy string
 // ExecutionProfile binds a logical slot to a concrete provider account, host, model, effort,
 // service tier, skills, and quota failover list. RuntimeMode always inherits from the parent session.
 type ExecutionProfile struct {
-	DeviceRequirements *kongproto.DeviceRequirements `json:"device_requirements,omitempty"`
-	ID                 string                        `json:"id"`                     // "inherit" | "planner" | "executor" | "verifier" | "researcher" | custom ID
-	ProviderInstanceID string                        `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
-	Driver             string                        `json:"driver"`                 // "codex" | "claude" | "acp" | "remote"
-	ServerID           string                        `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
-	Model              string                        `json:"model"`                  // e.g. "claude-opus-5-5" | "gpt-5.3-codex-spark"
-	Effort             string                        `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultrathink"
-	ServiceTier        string                        `json:"service_tier,omitempty"` // "standard" | "fast"
-	ContextWindow      string                        `json:"context_window,omitempty"`
+	DeviceRequirements  *kongproto.DeviceRequirements `json:"device_requirements,omitempty"`
+	ID                  string                        `json:"id"`                     // "inherit" | "planner" | "executor" | "verifier" | "researcher" | custom ID
+	ProviderInstanceID  string                        `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
+	Driver              string                        `json:"driver"`                 // "codex" | "claude" | "acp" | "remote"
+	ServerID            string                        `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
+	Model               string                        `json:"model"`                  // e.g. "claude-opus-5-5" | "gpt-5.3-codex-spark"
+	Effort              string                        `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultrathink"
+	ServiceTier         string                        `json:"service_tier,omitempty"` // "standard" | "fast"
+	ContextWindow       string                        `json:"context_window,omitempty"`
 	AlwaysThinking      *bool                         `json:"always_thinking,omitempty"`
 	Ultracode           bool                          `json:"ultracode,omitempty"`
 	DefaultSkills       []string                      `json:"default_skills,omitempty"`
 	AppendPrompt        string                        `json:"append_prompt,omitempty"`
-	PreferHeteroAuthor  bool                          `json:"prefer_hetero_author,omitempty"` // verifier prefers a different vendor than the author under review
-	FailoverChain       []string                      `json:"failover_chain,omitempty"`       // fallback profile IDs on 429 limits or transient outages
-	AIProxy             *kongproto.AIProxyConfig      `json:"ai_proxy,omitempty"`             // Tier 1 remote model inference bridge
+	PreferHeteroAuthor  bool                          `json:"prefer_hetero_author,omitempty"`  // verifier prefers a different vendor than the author under review
+	FailoverChain       []string                      `json:"failover_chain,omitempty"`        // fallback profile IDs on 429 limits or transient outages
+	AIProxy             *kongproto.AIProxyConfig      `json:"ai_proxy,omitempty"`              // Tier 1 remote model inference bridge
 	WorkspaceAttachMode string                        `json:"workspace_attach_mode,omitempty"` // "" | "attach" | "remote_native"
 }
 
@@ -512,11 +512,12 @@ func (p Project) IsCreation() bool {
 	return p.Meta != nil && p.Meta[ProjectMetaSystemKey] == SessionRoleCreation
 }
 
-// SessionUnreadState tracks unread indicators and acknowledgement keys for a Session.
+// SessionUnreadState tracks unread indicators, acknowledgement keys, and the last read time.
 type SessionUnreadState struct {
 	HasUnread      bool   `json:"has_unread,omitempty"`
 	LastUnreadKey  string `json:"last_unread_key,omitempty"`
 	AckedUnreadKey string `json:"acked_unread_key,omitempty"`
+	LastReadAt     *int64 `json:"last_read_at,omitempty"`
 }
 
 // SessionBackgroundState tracks finite background tasks, stall warnings, and pending wakeup handoffs.
@@ -641,20 +642,6 @@ func CloneSessionStallState(st *SessionStallState) *SessionStallState {
 	}
 	cp := *st
 	return &cp
-}
-
-// ClearUnread clears unread state and acknowledges LastUnreadKey.
-func (s *Session) ClearUnread() bool {
-	nextAcked := s.AckedUnreadKey
-	if s.LastUnreadKey != "" {
-		nextAcked = s.LastUnreadKey
-	}
-	if !s.HasUnread && nextAcked == s.AckedUnreadKey {
-		return false
-	}
-	s.HasUnread = false
-	s.AckedUnreadKey = nextAcked
-	return true
 }
 
 // ActiveThread returns the currently active ProviderThreadBinding if bound.
