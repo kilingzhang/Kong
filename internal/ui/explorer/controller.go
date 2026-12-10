@@ -70,6 +70,14 @@ func (ex *Controller) OpenExplorerInWorkspaceForServer(sourceBlockID, rootOverri
 	ex.openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serverID)
 }
 
+func (ex *Controller) OpenSystemPath(targetPath string, isDir bool) {
+	ex.openSystemPath(targetPath, isDir)
+}
+
+func (ex *Controller) RetryDisconnectedExplorers(serverID string) {
+	ex.retryDisconnectedExplorers(serverID)
+}
+
 func (ex *Controller) SyncExplorersAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
 	ex.syncExplorersAfterFileChange(sessionID, changes, completed)
 }

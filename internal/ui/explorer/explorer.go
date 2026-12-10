@@ -167,6 +167,8 @@ type explorerPane struct {
 	split             explorerSplitState
 	menus             explorerMenusState
 	pendingRevealPath string
+	openTabOnNarrow   string
+	ensureSplitFrames int
 	lastPreviewSelIdx int
 
 	cachedRows []explorerRow
@@ -232,6 +234,8 @@ func (ep *explorerPane) reset(root string) {
 	ep.selected = -1
 	ep.lastPreviewSelIdx = -1
 	ep.pendingRevealPath = ""
+	ep.openTabOnNarrow = ""
+	ep.ensureSplitFrames = 0
 	ep.list = ui.ListState{}
 	ep.searchList = ui.ListState{}
 	if ep.search.timer != nil {
@@ -939,6 +943,7 @@ func (ex *Controller) openExplorerInWorkspaceForServer(sourceBlockID, rootOverri
 	if ep.root != root || ep.serverID != sid {
 		ep.serverID = sid
 		ep.reset(root)
+		ex.destroyFilePreviewPane(inlinePreviewBlockID(blockID))
 	}
 	if root != "" {
 		ep.ensureDir(ex, root, true)

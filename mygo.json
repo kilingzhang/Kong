@@ -25,6 +25,111 @@
       "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
       "NSBonjourServices": [
         "_kong._tcp"
+      ],
+      "CFBundleDocumentTypes": [
+        {
+          "CFBundleTypeName": "Folder",
+          "CFBundleTypeRole": "Viewer",
+          "LSHandlerRank": "Alternate",
+          "LSItemContentTypes": [
+            "public.folder"
+          ]
+        },
+        {
+          "CFBundleTypeName": "Source Code and Text Document",
+          "CFBundleTypeRole": "Editor",
+          "LSHandlerRank": "Alternate",
+          "LSItemContentTypes": [
+            "public.text",
+            "public.plain-text",
+            "public.utf8-plain-text",
+            "public.source-code",
+            "net.daringfireball.markdown",
+            "public.json",
+            "public.yaml",
+            "public.xml",
+            "public.shell-script",
+            "public.script"
+          ],
+          "CFBundleTypeExtensions": [
+            "md",
+            "markdown",
+            "txt",
+            "log",
+            "csv",
+            "tsv",
+            "json",
+            "jsonl",
+            "json5",
+            "yaml",
+            "yml",
+            "toml",
+            "ini",
+            "conf",
+            "cfg",
+            "env",
+            "xml",
+            "html",
+            "htm",
+            "css",
+            "scss",
+            "svg",
+            "go",
+            "mod",
+            "sum",
+            "rs",
+            "ts",
+            "tsx",
+            "js",
+            "jsx",
+            "mjs",
+            "cjs",
+            "py",
+            "rb",
+            "swift",
+            "c",
+            "cc",
+            "cpp",
+            "h",
+            "hpp",
+            "java",
+            "kt",
+            "cs",
+            "php",
+            "lua",
+            "zig",
+            "sql",
+            "sh",
+            "bash",
+            "zsh",
+            "fish",
+            "ps1",
+            "ipynb",
+            "patch",
+            "diff"
+          ]
+        },
+        {
+          "CFBundleTypeName": "Media and Document",
+          "CFBundleTypeRole": "Viewer",
+          "LSHandlerRank": "Alternate",
+          "LSItemContentTypes": [
+            "public.image",
+            "com.adobe.pdf",
+            "public.audiovisual-content"
+          ]
+        },
+        {
+          "CFBundleTypeName": "All Files",
+          "CFBundleTypeRole": "Viewer",
+          "LSHandlerRank": "Alternate",
+          "LSItemContentTypes": [
+            "public.data"
+          ],
+          "CFBundleTypeExtensions": [
+            "*"
+          ]
+        }
       ]
     }
   },

@@ -37,6 +37,8 @@ type fakeHost struct {
 	previewCaller     previewfs.CallFunc
 	gitInfo           kongrpc.FSGitInfoOutput
 	openedRightPanel  []kit.FilePreviewTarget
+	splitWidenedRP    []string
+	recentDocs        []string
 	motionEnabled     bool
 	uiFont            string
 	monoFont          string
@@ -264,14 +266,32 @@ func (f *fakeHost) EnsureRightPanel(string) (string, string, bool) {
 }
 func (f *fakeHost) OpenRightPanelExplorer(_ string, rootOverride, serverID string) (string, bool) {
 	id := "exp-1"
+	prev := f.blocks[id]
+	cleanRoot := filepath.Clean(rootOverride)
+	selected := prev.ExplorerSelectedPath
+	expanded := prev.ExplorerExpanded
+	if expanded == nil || prev.ExplorerRoot != cleanRoot {
+		expanded = make(map[string]bool)
+		selected = ""
+	}
 	f.blocks[id] = BlockRef{
-		ID:               id,
-		Kind:             "explorer",
-		ServerID:         kit.NormalizeServerID(serverID),
-		ExplorerRoot:     rootOverride,
-		ExplorerExpanded: make(map[string]bool),
+		ID:                   id,
+		Kind:                 "explorer",
+		ServerID:             kit.NormalizeServerID(serverID),
+		ExplorerRoot:         cleanRoot,
+		ExplorerExpanded:     expanded,
+		ExplorerSelectedPath: selected,
 	}
 	return id, true
+}
+func (f *fakeHost) EnsureRightPanelSplitViewerWidth(rpID string) {
+	f.splitWidenedRP = append(f.splitWidenedRP, rpID)
+}
+func (f *fakeHost) EnsureRightPanelSplitViewerWidthForPane(explorerBlockID string) {
+	f.splitWidenedRP = append(f.splitWidenedRP, explorerBlockID)
+}
+func (f *fakeHost) AddRecentDocument(path string) {
+	f.recentDocs = append(f.recentDocs, path)
 }
 func (f *fakeHost) SetExplorerServerID(id, sid string) {
 	b := f.blocks[id]

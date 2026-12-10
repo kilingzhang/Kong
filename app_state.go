@@ -149,32 +149,33 @@ type appFeatureSubsystems struct {
 	shortcuts *shortcutsui.Controller
 	browser   *browserui.Controller
 	// webRoutes caches whether web views can load through another computer.
-	webRoutes      *bool
-	simDevices     *simdevices.Controller
-	translation    *translationui.Controller
-	voice          *voiceui.Controller
-	devices        *devicesui.Controller
-	wireInspector  *wireinspector.Controller
-	approvals      *approvalsui.Controller
-	orchestrator   *orchestratorui.Controller
-	toolCards      *toolcards.Controller
-	worktree       *worktreeui.Controller
-	companion      *companionui.Controller
-	threadDetails  *threaddetails.Controller
-	gitPanel       *gitpanel.Controller
-	markdown       *markdownui.Controller
-	media          *mediaui.Controller
-	remoteDesktop  *remotedesktop.Controller
-	screenApps     screenAppsState
-	cloudMesh      *cloudmesh.Controller
-	mobile         *mobileclient.Controller
-	outbox         *outboxui.Controller
-	qrScanner      mobileQRScannerState
-	pendingOpenURL string
-	shell          *shellui.Controller
-	sidebar        *sidebarui.Controller
-	gwMgr          *gateway.Manager
-	launchOpts     LaunchOptions
+	webRoutes        *bool
+	simDevices       *simdevices.Controller
+	translation      *translationui.Controller
+	voice            *voiceui.Controller
+	devices          *devicesui.Controller
+	wireInspector    *wireinspector.Controller
+	approvals        *approvalsui.Controller
+	orchestrator     *orchestratorui.Controller
+	toolCards        *toolcards.Controller
+	worktree         *worktreeui.Controller
+	companion        *companionui.Controller
+	threadDetails    *threaddetails.Controller
+	gitPanel         *gitpanel.Controller
+	markdown         *markdownui.Controller
+	media            *mediaui.Controller
+	remoteDesktop    *remotedesktop.Controller
+	screenApps       screenAppsState
+	cloudMesh        *cloudmesh.Controller
+	mobile           *mobileclient.Controller
+	outbox           *outboxui.Controller
+	qrScanner        mobileQRScannerState
+	pendingOpenURL   string
+	pendingOpenFiles []string
+	shell            *shellui.Controller
+	sidebar          *sidebarui.Controller
+	gwMgr            *gateway.Manager
+	launchOpts       LaunchOptions
 }
 
 type agentTones = kit.AgentTones

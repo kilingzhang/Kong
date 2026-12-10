@@ -17,10 +17,12 @@ import (
 	"kong/internal/workshopslot"
 	"log"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -533,6 +535,16 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			a.handleOpenURL(rawURL)
 		})
 	})
+	mygo.App.OnOpenFile(func(path string) {
+		mygo.RunOnMain(func() {
+			a.handleOpenFile(path)
+		})
+	})
+	if !opts.Canary {
+		for _, p := range parseOpenPathArgs(args) {
+			a.handleOpenFile(p)
+		}
+	}
 	mygo.App.WhenReady(func() {
 		a.winLifecycle.runtimeReady = true
 		if a.winLifecycle.singleInstance != nil {
@@ -559,7 +571,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 				a.mobileRuntime().StartLiveActivityRuntime()
 			}
 		}
-		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.shell().Onboarding.Open || a.shell().Screensaver.Open {
+		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.shell().Onboarding.Open || a.shell().Screensaver.Open || len(a.subsystems.pendingOpenFiles) > 0 {
 			a.wsCtrl().OpenMainWindow()
 		} else {
 			a.backgrounded = a.shell().AppIcon.Tray != nil
@@ -571,6 +583,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			})
 			return
 		}
+		a.drainPendingOpenFiles()
 		if opts.RestoreSnapshotPath != "" {
 			a.restoreCreationUISnapshot(opts.RestoreSnapshotPath)
 		}
@@ -598,6 +611,104 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 
 func main() {
 	os.Exit(runMain(os.Args, LaunchOptions{}))
+}
+
+func parseOpenPathArgs(args []string) []string {
+	if len(args) <= 1 {
+		return nil
+	}
+	var out []string
+	afterDashDash := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if arg == "" {
+			continue
+		}
+		if !afterDashDash {
+			if arg == "--" {
+				afterDashDash = true
+				continue
+			}
+			if strings.HasPrefix(arg, "-psn_") {
+				continue
+			}
+			key, _, hasEq := strings.Cut(arg, "=")
+			switch key {
+			case "--slot", "--canary-user-data", "--canary-out", "--restore-snapshot", "--boot-fallback-reason", "--upgraded-from-slot":
+				if !hasEq && i+1 < len(args) {
+					i++
+				}
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				continue
+			}
+		}
+		if clean, ok := resolveExistingOpenPath(arg); ok {
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+func resolveExistingOpenPath(raw string) (string, bool) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "", false
+	}
+	if u, err := url.Parse(p); err == nil && strings.EqualFold(u.Scheme, "file") {
+		p = filepath.FromSlash(u.Path)
+	}
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
+	if _, err := os.Stat(p); err != nil {
+		return "", false
+	}
+	return p, true
+}
+
+func (a *app) handleOpenFile(rawPath string) {
+	if a == nil {
+		return
+	}
+	clean, ok := resolveExistingOpenPath(rawPath)
+	if !ok {
+		return
+	}
+	if !a.winLifecycle.runtimeReady || (a.wsCtrl().IsDesktopPlatform() && !a.gwMgr().HasControlBackendFor(localServerID)) {
+		if !slices.Contains(a.subsystems.pendingOpenFiles, clean) {
+			a.subsystems.pendingOpenFiles = append(a.subsystems.pendingOpenFiles, clean)
+		}
+		if a.winLifecycle.runtimeReady {
+			a.wsCtrl().OpenMainWindow()
+		}
+		return
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		return
+	}
+	if a.shell().Screensaver.Open {
+		a.shell().Screensaver.Open = false
+	}
+	a.wsCtrl().OpenMainWindow()
+	a.explorer().OpenSystemPath(clean, info.IsDir())
+}
+
+func (a *app) drainPendingOpenFiles() {
+	if a == nil || len(a.subsystems.pendingOpenFiles) == 0 {
+		return
+	}
+	if !a.winLifecycle.runtimeReady || (a.wsCtrl().IsDesktopPlatform() && !a.gwMgr().HasControlBackendFor(localServerID)) {
+		return
+	}
+	pending := a.subsystems.pendingOpenFiles
+	a.subsystems.pendingOpenFiles = nil
+	for _, p := range pending {
+		a.handleOpenFile(p)
+	}
 }
 
 // loadPreferences initializes pure in-memory preference defaults without reading

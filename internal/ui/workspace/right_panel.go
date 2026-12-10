@@ -1,9 +1,9 @@
 package workspace
 
 import (
+	"kong/internal/ui/kit"
 	"slices"
 	"strings"
-	"kong/internal/ui/kit"
 )
 
 func NewRightPanelPane() *RightPanelPane {
@@ -24,7 +24,6 @@ func (w *Controller) EnsureRightPanelPane(blockID string) *RightPanelPane {
 	}
 	return rp
 }
-
 
 func (w *Controller) DestroyRightPanelSurfaceResources(rpBlockID string, s *RightPanelSurface) {
 	if w == nil || s == nil {
@@ -720,4 +719,68 @@ func (w *Controller) EnsureWorkspaceRightPanelOpen(blockID string) string {
 	w.host.RecordWorkspaceNav()
 	w.host.InvalidateAllWindows()
 	return newID
+}
+
+// EnsureRightPanelSplitViewerWidth widens rpID's horizontal split share so
+// the Explorer opens directly in split-pane file viewer mode (>= 600pt when space allows).
+func (w *Controller) EnsureRightPanelSplitViewerWidth(rpID string) {
+	if w == nil || rpID == "" {
+		return
+	}
+	wl := w.EnsureLayout()
+	win := wl.WindowContainingBlock(rpID)
+	if win == nil {
+		return
+	}
+	if win.ZoomedBlockID != "" && win.ZoomedBlockID != rpID {
+		win.ZoomedBlockID = ""
+	}
+	wantRP := float32(62)
+	fullW := w.host.Viewport().WindowW
+	if fullW <= 0 {
+		if mw := w.host.Window(); mw != nil && !mw.IsDestroyed() {
+			if px, _ := mw.Size(); px > 0 {
+				fullW = float32(px)
+			}
+		}
+	}
+	if fullW > 0 {
+		availW := fullW
+		if !w.host.Collapsed() && !w.NavA.CompactWorkspace {
+			availW -= w.EffectiveSidebarWidth(max(0, fullW))
+		}
+		// If keeping the sidebar open leaves too little width for split mode at <=75%,
+		// collapse the sidebar so both chat and the split-pane viewer fit cleanly.
+		if availW < 820 && !w.host.Collapsed() && !w.NavA.CompactWorkspace && fullW >= 780 {
+			w.host.SetCollapsed(true)
+			availW = fullW
+		}
+		if availW > 0 {
+			if minForSplit := (624 / availW) * 100; minForSplit > wantRP {
+				wantRP = minForSplit
+			}
+		}
+	}
+	if wantRP > 80 {
+		wantRP = 80
+	}
+	for _, layer := range win.Layers {
+		if layer == nil || layer.Layout == nil {
+			continue
+		}
+		parent := kit.FindSplitParent(layer.Layout, rpID)
+		if parent == nil || parent.Direction != "horizontal" {
+			continue
+		}
+		if kit.SplitNodeContainsBlock(parent.First, rpID) {
+			if parent.Percent < wantRP {
+				parent.Percent = wantRP
+			}
+		} else if kit.SplitNodeContainsBlock(parent.Second, rpID) {
+			if maxFirst := 100 - wantRP; parent.Percent > maxFirst {
+				parent.Percent = maxFirst
+			}
+		}
+		break
+	}
 }

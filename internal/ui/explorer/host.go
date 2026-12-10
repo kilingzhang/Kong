@@ -145,6 +145,9 @@ type WorkspacePort interface {
 	// OpenRightPanelExplorer shows the Files tab, rooted at rootOverride or at
 	// the source's project, and returns the tab's block.
 	OpenRightPanelExplorer(sourceBlockID, rootOverride, serverID string) (blockID string, ok bool)
+	EnsureRightPanelSplitViewerWidth(rpID string)
+	EnsureRightPanelSplitViewerWidthForPane(explorerBlockID string)
+	AddRecentDocument(path string)
 	SetExplorerServerID(blockID, serverID string)
 	SetExplorerExpanded(blockID string, expanded map[string]bool)
 	ToggleExplorerExpanded(blockID, path string) bool

@@ -506,6 +506,10 @@ func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsW
 }
 
 func (a *app) handleOpenURL(rawURL string) {
+	if p, ok := resolveExistingOpenPath(rawURL); ok && strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawURL)), "file:") {
+		a.handleOpenFile(p)
+		return
+	}
 	if a.mobileRuntime().HandleSessionDeepLink(rawURL) {
 		return
 	}

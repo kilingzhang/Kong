@@ -45,6 +45,7 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	if root != ep.root || ep.serverID != sid {
 		ep.serverID = sid
 		ep.reset(root)
+		ex.destroyFilePreviewPane(inlinePreviewBlockID(blk.ID))
 		blk.ExplorerExpanded = make(map[string]bool)
 		ex.host.SetExplorerExpanded(blk.ID, blk.ExplorerExpanded)
 	}
@@ -95,6 +96,24 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		paneW = ep.split.treeWidth
 	}
 	splitMode := !touch && paneW >= explorerSplitMinPaneW && !ep.split.previewDisabled
+	if ep.ensureSplitFrames > 0 {
+		ep.ensureSplitFrames--
+		if !touch && !splitMode && !ep.split.previewDisabled {
+			ex.host.EnsureRightPanelSplitViewerWidthForPane(blk.ID)
+			ex.host.InvalidateAllWindows()
+		} else if splitMode {
+			ep.ensureSplitFrames = 0
+			ep.openTabOnNarrow = ""
+		}
+	} else if ep.openTabOnNarrow != "" {
+		if splitMode {
+			ep.openTabOnNarrow = ""
+		} else {
+			narrowPath := ep.openTabOnNarrow
+			ep.openTabOnNarrow = ""
+			ex.openExplorerFile(c, blk, ep, root, narrowPath, false, true)
+		}
+	}
 	rows := ex.explorerRows(blk, ep)
 	if ep.pendingRevealPath != "" {
 		if idx := explorerFindRowIndex(rows, ep.pendingRevealPath); idx >= 0 {

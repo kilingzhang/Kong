@@ -565,6 +565,8 @@ func (h *gatewayHost) ResetUsageForGatewaySwitch()       { h.a.usage.ResetForGat
 func (h *gatewayHost) OnGatewayConnectedFlush() {
 	h.a.chatCtrl().FlushComposerDraftsAsync()
 	h.a.outbox().DrainForAllConnected()
+	h.a.drainPendingOpenFiles()
+	h.a.explorer().RetryDisconnectedExplorers(localServerID)
 }
 func (h *gatewayHost) OnRemoteServerOnlineFlush(serverID string) {
 	h.a.chatCtrl().FlushPendingComposerDraftsForServer(serverID)

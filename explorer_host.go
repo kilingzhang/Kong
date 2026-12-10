@@ -242,11 +242,17 @@ func (h *explorerHost) OpenRightPanelExplorer(sourceBlockID, rootOverride, serve
 		return "", false
 	}
 	if root := strings.TrimSpace(rootOverride); root != "" {
+		cleanRoot := filepath.Clean(root)
 		blk.ServerID = normalizeServerID(serverID)
 		blk.ProjectID = ""
 		blk.SessionID = ""
-		blk.ExplorerRoot = filepath.Clean(root)
-		blk.ExplorerExpanded = make(map[string]bool)
+		if blk.ExplorerRoot != cleanRoot {
+			blk.ExplorerRoot = cleanRoot
+			blk.ExplorerSelectedPath = ""
+			blk.ExplorerExpanded = make(map[string]bool)
+		} else if blk.ExplorerExpanded == nil {
+			blk.ExplorerExpanded = make(map[string]bool)
+		}
 		return blk.ID, true
 	}
 	// Otherwise the tab shows the thread's own folder (its worktree when it has
@@ -267,6 +273,23 @@ func (h *explorerHost) OpenRightPanelExplorer(sourceBlockID, rootOverride, serve
 		blk.ProjectID = proj.ID
 	}
 	return blk.ID, true
+}
+
+func (h *explorerHost) EnsureRightPanelSplitViewerWidth(rpID string) {
+	h.a.wsCtrl().EnsureRightPanelSplitViewerWidth(rpID)
+}
+
+func (h *explorerHost) EnsureRightPanelSplitViewerWidthForPane(explorerBlockID string) {
+	ws := h.a.wsCtrl()
+	if rpID := ws.RightPanelOwningSubBlock(explorerBlockID); rpID != "" {
+		ws.EnsureRightPanelSplitViewerWidth(rpID)
+	}
+}
+
+func (h *explorerHost) AddRecentDocument(path string) {
+	if h.RuntimeReady() && strings.TrimSpace(path) != "" {
+		_ = mygo.App.AddRecentDocument(path)
+	}
 }
 
 func (h *explorerHost) SetExplorerServerID(blockID, serverID string) {
@@ -648,7 +671,9 @@ func (h *companionHost) FindSession(sessionID string) (agentproto.Session, bool)
 func (h *companionHost) FindSessionAny(sessionID string) (agentproto.Session, bool) {
 	return h.a.chatCtrl().AgentFindSessionAny(sessionID)
 }
-func (h *companionHost) AllSessions() []agentproto.Session { return h.a.chatCtrl().State.Index.Sessions }
+func (h *companionHost) AllSessions() []agentproto.Session {
+	return h.a.chatCtrl().State.Index.Sessions
+}
 func (h *companionHost) SessionViewSnapshot(sessionID string) companionui.SessionStatusSnapshot {
 	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil {
