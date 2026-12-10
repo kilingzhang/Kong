@@ -706,6 +706,8 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 			s.handleFSDownloadBinary(w, r)
 		case "/api/fs/image":
 			s.handleFSImagePreview(w, r)
+		case kongproto.WSFSChangesPath:
+			s.handleWSFSChangesHTTP(w, r)
 		default:
 			if strings.HasPrefix(r.URL.Path, kongproto.RPCPathPrefix) {
 				s.handleRPC(w, r)

@@ -162,6 +162,9 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 			ResolveExecutablePath: func(ctx context.Context) string {
 				return svc.ResolveExternalCLIBinaryPath(ctx, agentproto.EnginePi)
 			},
+			RuntimePath: func(ctx context.Context) string {
+				return svc.MergedRuntimePath(ctx)
+			},
 		}),
 		remote.NewDriver(remote.Options{
 			Dial: opts.RemoteDialer,

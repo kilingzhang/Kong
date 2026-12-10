@@ -85,21 +85,24 @@ func (s *Server) registerSessionCapabilityHandlers() {
 		return res, mapSessionCapErr(ctrlmcp.ToolSessionDelete, err)
 	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolRemoteExec, s.handleRemoteExecCapability)
+	s.registerAttachedWorkspaceControlHandlers(gw)
 }
 
 type sessionTargetInfo struct {
-	ServerID             string                    `json:"server_id"`
-	Label                string                    `json:"label"`
-	Local                bool                      `json:"local"`
-	Online               bool                      `json:"online"`
-	OS                   string                    `json:"os,omitempty"`
-	Arch                 string                    `json:"arch,omitempty"`
-	Hardware             *kongproto.DeviceHardware `json:"hardware,omitempty"`
-	Labels               []string                  `json:"labels,omitempty"`
-	ActiveTurns          int                       `json:"active_turns"`
-	AvailableMemoryBytes uint64                    `json:"available_memory_bytes,omitempty"`
-	FreeDiskBytes        uint64                    `json:"free_disk_bytes,omitempty"`
-	ProjectAccessible    *bool                     `json:"project_accessible,omitempty"`
+	ServerID                  string                    `json:"server_id"`
+	Label                     string                    `json:"label"`
+	Local                     bool                      `json:"local"`
+	Online                    bool                      `json:"online"`
+	OS                        string                    `json:"os,omitempty"`
+	Arch                      string                    `json:"arch,omitempty"`
+	Hardware                  *kongproto.DeviceHardware `json:"hardware,omitempty"`
+	Labels                    []string                  `json:"labels,omitempty"`
+	ActiveTurns               int                       `json:"active_turns"`
+	AvailableMemoryBytes      uint64                    `json:"available_memory_bytes,omitempty"`
+	FreeDiskBytes             uint64                    `json:"free_disk_bytes,omitempty"`
+	ProjectAccessible         *bool                     `json:"project_accessible,omitempty"`
+	SupportsAttachedWorkspace bool                      `json:"supports_attached_workspace"`
+	AttachedWorkspaceStatus   string                    `json:"attached_workspace_status,omitempty"`
 }
 
 func (s *Server) handleSessionTargetsCapability(projectRoot string) (json.RawMessage, error) {
@@ -135,9 +138,11 @@ func (s *Server) handleSessionTargetsCapability(projectRoot string) (json.RawMes
 		Hardware:             localCard.Hardware,
 		Labels:               localCard.Labels,
 		ActiveTurns:          resources.ActiveTurns,
-		AvailableMemoryBytes: resources.AvailableMemoryBytes,
-		FreeDiskBytes:        resources.FreeDiskBytes,
-		ProjectAccessible:    accessible,
+		AvailableMemoryBytes:      resources.AvailableMemoryBytes,
+		FreeDiskBytes:             resources.FreeDiskBytes,
+		ProjectAccessible:         accessible,
+		SupportsAttachedWorkspace: localCard.Capabilities.SupportsAttachedWorkspace,
+		AttachedWorkspaceStatus:   localCard.Capabilities.AttachedWorkspaceStatus,
 	}}
 
 	if s.transports.peerHub != nil {
@@ -160,9 +165,13 @@ func (s *Server) handleSessionTargetsCapability(projectRoot string) (json.RawMes
 				info.Arch = peer.NodeCard.Capabilities.Arch
 				info.Hardware = peer.NodeCard.Hardware
 				info.Labels = peer.NodeCard.Labels
+				info.SupportsAttachedWorkspace = peer.NodeCard.Capabilities.SupportsAttachedWorkspace
+				info.AttachedWorkspaceStatus = peer.NodeCard.Capabilities.AttachedWorkspaceStatus
 			} else if peer.Capabilities != nil {
 				info.OS = peer.Capabilities.OS
 				info.Arch = peer.Capabilities.Arch
+				info.SupportsAttachedWorkspace = peer.Capabilities.SupportsAttachedWorkspace
+				info.AttachedWorkspaceStatus = peer.Capabilities.AttachedWorkspaceStatus
 			}
 			targets = append(targets, info)
 		}

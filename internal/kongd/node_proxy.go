@@ -264,6 +264,8 @@ func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request)
 			s.handleFSDownloadBinary(w, localReq)
 		case strings.HasPrefix(innerPath, "/api/fs/image"):
 			s.handleFSImagePreview(w, localReq)
+		case innerPath == kongproto.WSFSChangesPath:
+			s.handleWSFSChangesHTTP(w, localReq)
 		case innerPath == "/api/host/stream":
 			s.handleHostStream(w, localReq)
 		default:
@@ -335,7 +337,8 @@ func isAllowedMeshProxyPath(p string) bool {
 		p == "/api/data" ||
 		strings.HasPrefix(p, "/api/fs/upload") ||
 		strings.HasPrefix(p, "/api/fs/download") ||
-		strings.HasPrefix(p, "/api/fs/image")
+		strings.HasPrefix(p, "/api/fs/image") ||
+		p == kongproto.WSFSChangesPath
 }
 
 // forwardRawWebSocket hijacks an incoming HTTP WebSocket upgrade request and

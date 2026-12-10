@@ -172,6 +172,7 @@ func (s *Server) buildServerHTTPHandler() http.Handler {
 	mux.HandleFunc("/api/fs/upload", s.handleFSUploadBinary)
 	mux.HandleFunc("/api/fs/download", s.handleFSDownloadBinary)
 	mux.HandleFunc("/api/fs/image", s.handleFSImagePreview)
+	mux.HandleFunc(kongproto.WSFSChangesPath, s.handleWSFSChangesHTTP)
 	mux.HandleFunc("/api/hooks/", s.handleScheduledTaskWebhook)
 	mux.HandleFunc("/api/device-hub/", s.handleDeviceHubHTTP)
 	mux.HandleFunc("/api/node/loopback/", s.handleNodeLoopbackHTTP)

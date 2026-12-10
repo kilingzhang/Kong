@@ -106,6 +106,11 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.Method == "ai.proxy.stream" {
+		s.handleAIProxyStreamRPC(ctx, w, effectivePrincipalForRequest(p, req.Forwarded), req.Payload)
+		return
+	}
+
 	shutdownAfterResponse := false
 	ctx = context.WithValue(ctx, shutdownAfterResponseKey{}, &shutdownAfterResponse)
 	run := func() (int, []byte, bool) {

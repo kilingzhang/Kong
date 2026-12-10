@@ -5,6 +5,7 @@ package kongd
 import (
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
+	"kong/internal/wsfsmount"
 	"net"
 	"os"
 	"runtime"
@@ -30,6 +31,7 @@ func (s *Server) nodeCapabilities() *kongproto.NodeCapabilities {
 	}
 	isDarwin := runtime.GOOS == "darwin"
 	isUnixHost := isDarwin || runtime.GOOS == "linux"
+	attachOK, attachStatus := wsfsmount.NewMounter(s.cfg.StateDir).CheckAvailable()
 	return &kongproto.NodeCapabilities{
 		OS:                         runtime.GOOS,
 		Arch:                       runtime.GOARCH,
@@ -43,6 +45,8 @@ func (s *Server) nodeCapabilities() *kongproto.NodeCapabilities {
 		SupportsResourceProtection: s.protection != nil || isUnixHost,
 		SupportsKongCLI:            isUnixHost,
 		SupportsCreationMode:       isDarwin,
+		SupportsAttachedWorkspace:  attachOK,
+		AttachedWorkspaceStatus:    attachStatus,
 		Features:                   features,
 	}
 }

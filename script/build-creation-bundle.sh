@@ -674,6 +674,25 @@ for helper in "$OUT_ABS"/Contents/Helpers/*; do
   [ -L "$helper" ] && continue
   codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
 done
+if [ -d "$REPO_ROOT/darwin/KongFSKitExtension" ] && command -v swiftc >/dev/null 2>&1; then
+  FSKIT_APPEX="$OUT_ABS/Contents/Extensions/KongFSKitExtension.appex"
+  FSKIT_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+  if [ -n "$FSKIT_SDK" ] && [ -n "${KONG_FSKIT_PROVISION_PROFILE:-}" ] && [ -f "${KONG_FSKIT_PROVISION_PROFILE:-}" ]; then
+    echo "==> Building & signing KongFSKitExtension.appex"
+    mkdir -p "$FSKIT_APPEX/Contents/MacOS"
+    cp "$REPO_ROOT/darwin/KongFSKitExtension/Info.plist" "$FSKIT_APPEX/Contents/Info.plist"
+    cp "$KONG_FSKIT_PROVISION_PROFILE" "$FSKIT_APPEX/Contents/embedded.provisionprofile"
+    swiftc -O -sdk "$FSKIT_SDK" -target arm64-apple-macosx26.0 \
+      -framework FSKit -framework ExtensionFoundation \
+      "$REPO_ROOT"/darwin/KongFSKitExtension/Sources/KongFSKitExtension/*.swift \
+      -o "$FSKIT_APPEX/Contents/MacOS/KongFSKitExtension"
+    codesign_with_retry --force --options runtime --timestamp \
+      --entitlements "$REPO_ROOT/darwin/KongFSKitExtension/KongFSKitExtension.entitlements" \
+      --sign "$SIGN_ID" "$FSKIT_APPEX"
+  else
+    echo "notice: KONG_FSKIT_PROVISION_PROFILE unset; skipping signed KongFSKitExtension.appex embed (source verified separately)"
+  fi
+fi
 codesign_with_retry --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_ABS/Contents/MacOS/Kong"
 codesign_with_retry --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_ABS"
 

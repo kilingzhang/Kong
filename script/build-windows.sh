@@ -215,6 +215,12 @@ for arch in ${ARCHES//,/ }; do
   else
     echo "notice: prebuilt signed KongVirtualDisplay driver artifacts missing under drivers/windows/kong-virtual-display/dist/${arch}; skipping virtual display driver copy for windows/${arch}"
   fi
+  winfsp_dist="$REPO_ROOT/drivers/windows/winfsp/${arch}"
+  winfsp_stage="$helper_dir/drivers/winfsp"
+  if [ -d "$winfsp_dist" ]; then
+    mkdir -p "$winfsp_stage"
+    cp -R "$winfsp_dist"/. "$winfsp_stage"/
+  fi
 done
 
 if [ "$SKIP_INSTALLER" -eq 0 ] && [ "$HAS_ANY_VDD_DRIVER" -eq 1 ]; then

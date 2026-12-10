@@ -53,6 +53,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 			return s.dispatchAgentConfigProjectMethod(ctx, principal, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchAgentProjectExtraMethod(method, payload)
+		},
+		func() (json.RawMessage, *kongproto.APIError) {
 			return s.dispatchAgentSessionMetaMethod(ctx, caller, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
@@ -245,6 +248,30 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 			"index":   snap,
 		})
 
+	default:
+		return nil, errAgentMethodUnhandled
+	}
+}
+
+func (s *Server) dispatchAgentProjectExtraMethod(method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	switch method {
+	case "agent.project.extra_roots.set":
+		var in struct {
+			ProjectID  string                `json:"project_id"`
+			ExtraRoots []kongproto.ExtraRoot `json:"extra_roots"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id is required")
+		}
+		proj, snap, err := s.agent.SetProjectExtraRoots(in.ProjectID, in.ExtraRoots)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"project": proj,
+			"index":   snap,
+		})
+
 	case "agent.project.approval_rule.remove":
 		var in struct {
 			ProjectID      string `json:"project_id"`
@@ -294,49 +321,61 @@ type agentSessionInitialTurnPayload struct {
 }
 
 type agentSessionCreatePayload struct {
-	DeviceRequirements *kongproto.DeviceRequirements   `json:"device_requirements"`
-	ProjectID          string                          `json:"project_id"`
-	Title              string                          `json:"title"`
-	AutoTitle          bool                            `json:"auto_title"`
-	Model              string                          `json:"model"`
-	ReasoningEffort    string                          `json:"reasoning_effort"`
-	ServiceTier        string                          `json:"service_tier"`
-	ContextWindow      string                          `json:"context_window"`
-	AlwaysThinking     *bool                           `json:"always_thinking"`
-	Ultracode          bool                            `json:"ultracode"`
-	RuntimeMode        string                          `json:"runtime_mode"`
-	Engine             string                          `json:"engine"`
-	UserSelection      *agentproto.ExecutionProfile    `json:"user_selection"`
-	Lineage            *agentproto.SessionLineage      `json:"lineage"`
-	Role               string                          `json:"role"`
-	WorktreeLeaseID    string                          `json:"worktree_lease_id"`
-	WorkspaceStrategy  *agentproto.WorkspaceStrategy   `json:"workspace_strategy"`
-	Attach             bool                            `json:"attach"`
-	InitialTurn        *agentSessionInitialTurnPayload `json:"initial_turn"`
+	DeviceRequirements  *kongproto.DeviceRequirements   `json:"device_requirements"`
+	ProjectID           string                          `json:"project_id"`
+	Title               string                          `json:"title"`
+	AutoTitle           bool                            `json:"auto_title"`
+	Model               string                          `json:"model"`
+	ReasoningEffort     string                          `json:"reasoning_effort"`
+	ServiceTier         string                          `json:"service_tier"`
+	ContextWindow       string                          `json:"context_window"`
+	AlwaysThinking      *bool                           `json:"always_thinking"`
+	Ultracode           bool                            `json:"ultracode"`
+	RuntimeMode         string                          `json:"runtime_mode"`
+	Engine              string                          `json:"engine"`
+	UserSelection       *agentproto.ExecutionProfile    `json:"user_selection"`
+	Lineage             *agentproto.SessionLineage      `json:"lineage"`
+	Role                string                          `json:"role"`
+	WorktreeLeaseID     string                          `json:"worktree_lease_id"`
+	WorkspaceStrategy   *agentproto.WorkspaceStrategy   `json:"workspace_strategy"`
+	AttachedWorkspace   *kongproto.WorkspaceAttachment  `json:"attached_workspace"`
+	Ephemeral           bool                            `json:"ephemeral"`
+	WorkspaceAttachMode string                          `json:"workspace_attach_mode"`
+	Attach              bool                            `json:"attach"`
+	InitialTurn         *agentSessionInitialTurnPayload `json:"initial_turn"`
 }
 
 func (s *Server) handleAgentSessionCreate(ctx context.Context, caller *clientState, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	var in agentSessionCreatePayload
-	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
+	if err := json.Unmarshal(payload, &in); err != nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	}
+	if in.AttachedWorkspace == nil && strings.TrimSpace(in.ProjectID) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id is required")
 	}
+	if in.AttachedWorkspace != nil && (strings.TrimSpace(in.AttachedWorkspace.AttachmentID) == "" || strings.TrimSpace(in.AttachedWorkspace.CapabilityToken) == "" || strings.TrimSpace(in.AttachedWorkspace.HostDeviceKey) == "") {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "attached_workspace requires attachment_id, capability_token, and host_device_key")
+	}
 	createOpts := agentproto.CreateSessionOptions{
-		DeviceRequirements: in.DeviceRequirements,
-		ProjectID:          in.ProjectID,
-		Title:              in.Title,
-		TitleAuto:          in.AutoTitle,
-		Model:              in.Model,
-		ReasoningEffort:    in.ReasoningEffort,
-		ServiceTier:        in.ServiceTier,
-		ContextWindow:      in.ContextWindow,
-		AlwaysThinking:     in.AlwaysThinking,
-		Ultracode:          in.Ultracode,
-		RuntimeMode:        strings.TrimSpace(in.RuntimeMode),
-		Engine:             in.Engine,
-		UserSelection:      in.UserSelection,
-		Lineage:            in.Lineage,
-		Role:               in.Role,
-		WorktreeLeaseID:    in.WorktreeLeaseID,
+		DeviceRequirements:  in.DeviceRequirements,
+		ProjectID:           in.ProjectID,
+		Title:               in.Title,
+		TitleAuto:           in.AutoTitle,
+		Model:               in.Model,
+		ReasoningEffort:     in.ReasoningEffort,
+		ServiceTier:         in.ServiceTier,
+		ContextWindow:       in.ContextWindow,
+		AlwaysThinking:      in.AlwaysThinking,
+		Ultracode:           in.Ultracode,
+		RuntimeMode:         strings.TrimSpace(in.RuntimeMode),
+		Engine:              in.Engine,
+		UserSelection:       in.UserSelection,
+		Lineage:             in.Lineage,
+		Role:                in.Role,
+		WorktreeLeaseID:     in.WorktreeLeaseID,
+		AttachedWorkspace:   in.AttachedWorkspace,
+		Ephemeral:           in.Ephemeral || in.AttachedWorkspace != nil,
+		WorkspaceAttachMode: strings.TrimSpace(in.WorkspaceAttachMode),
 	}
 	if in.WorkspaceStrategy != nil && strings.TrimSpace(in.WorkspaceStrategy.Type) != "" {
 		launchOpts := agentproto.LaunchSessionWithWorkspaceOptions{
@@ -403,6 +442,9 @@ func (s *Server) handleAgentSessionDirectCreate(ctx context.Context, caller *cli
 	sess, snap, err := s.agent.CreateSessionWithContext(ctx, createOpts)
 	if err != nil {
 		return nil, mapAgentError(err)
+	}
+	if sess.IsEphemeral() && sess.AttachedWorkspace != nil && sess.AttachedWorkspace.Attachment != nil && s.transports.wsfsMounts != nil {
+		s.transports.wsfsMounts.bindSession(sess.ID, sess.AttachedWorkspace.Attachment.AttachmentID)
 	}
 	attached := false
 	var lastSeq uint64

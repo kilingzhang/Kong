@@ -14,6 +14,7 @@ import (
 	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
 	"kong/internal/usagesvc"
+	"kong/internal/wsfsmount"
 	"log"
 	"os"
 	"runtime"
@@ -57,6 +58,10 @@ func (s *Server) buildAgentServiceOptions(
 			if s.terms != nil {
 				s.terms.CloseByAgentSession(sessionID)
 			}
+			if s.transports.aiProxy != nil {
+				s.transports.aiProxy.UnregisterSession(sessionID)
+			}
+			s.ReleaseWorkspaceAttachmentBySession(sessionID)
 		},
 		OnSessionEvent: func(ev agentproto.SessionEvent) {
 			if s.overlays != nil && ev.Item != nil && ev.Item.Kind == "user" {
@@ -274,6 +279,30 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	}))
 	_ = s.RegisterModule(newFuncServerModule("translation", func(srv *Server) error { srv.registerTranslationMethods(); return nil }, nil))
 	_ = s.RegisterModule(newFuncServerModule("ai_providers", func(srv *Server) error { srv.registerAIProviderMethods(); return nil }, nil))
+	if s.transports.aiProxy == nil {
+		s.transports.aiProxy = newAIProxyModule(s)
+	}
+	_ = s.RegisterModule(s.transports.aiProxy)
+	if s.transports.wsfs == nil {
+		s.transports.wsfs = newWSFSModule(s)
+	}
+	_ = s.RegisterModule(s.transports.wsfs)
+	if s.transports.wsfsMounts == nil {
+		s.transports.wsfsMounts = newRunnerMountManager(s, nil)
+	}
+	if s.agent != nil {
+		s.agent.SetSessionExtraEnvProvider(s.resolveAIProxySessionExtraEnv)
+		s.agent.SetAttachedWorkspaceHooks(s.buildAttachedWorkspaceHooks())
+	}
+	_ = s.RegisterModule(newFuncServerModule("wsfs_runner_mounts", func(srv *Server) error {
+		wsfsmount.CleanOrphanMounts(srv.cfg.StateDir)
+		return nil
+	}, func() error {
+		if s.transports.wsfsMounts != nil {
+			s.transports.wsfsMounts.closeAll()
+		}
+		return nil
+	}))
 	s.transports.loopbackTickets = newLoopbackTicketStore()
 	_ = s.RegisterModule(newFuncServerModule("workspace_ports", func(srv *Server) error { srv.registerWorkspacePortMethods(); return nil }, nil))
 	_ = s.RegisterModule(newFuncServerModule("browse", func(srv *Server) error { srv.registerBrowseMethods(); return nil }, nil))

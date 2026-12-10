@@ -545,7 +545,9 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 	for k, v := range reply.Header {
 		w.Header()[k] = v
 	}
-	w.Header().Set("Content-Type", "application/json")
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
 	if req.Method == "agent.session.create" && caller != nil && reply.Status == http.StatusOK {
 		raw, rErr := io.ReadAll(io.LimitReader(reply.Body, kongproto.MaxRequestBytes))
 		if rErr != nil {

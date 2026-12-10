@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Kong Remote Workspace FS</string>
+	<key>CFBundleExecutable</key>
+	<string>KongFSKitExtension</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.kilingzhang.kong.fskit</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>KongFSKitExtension</string>
+	<key>CFBundlePackageType</key>
+	<string>XPC!</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>EXAppExtensionAttributes</key>
+	<dict>
+		<key>EXExtensionPointIdentifier</key>
+		<string>com.apple.fskit.fsmodule</string>
+		<key>FSActivateOptionSyntax</key>
+		<dict>
+			<key>FSOptName</key>
+			<string>nobrowse</string>
+		</dict>
+		<key>FSIsNetworkFileSystem</key>
+		<true/>
+		<key>FSName</key>
+		<string>Kong Remote Workspace</string>
+		<key>FSShortName</key>
+		<string>kongws</string>
+		<key>FSSupportedSchemes</key>
+		<array>
+			<string>kongws</string>
+		</array>
+		<key>FSSupportsGenericURLs</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

@@ -13,6 +13,7 @@ import (
 	"kong/internal/agentsvc/sched/orchestrator"
 	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/kongproto"
+	"kong/internal/wsfsmount"
 	"strings"
 )
 
@@ -607,6 +608,9 @@ func mapAgentError(err error) *kongproto.APIError {
 		return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 	case agentsvc.IsTurnInProgressError(err):
 		return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
+	case errors.Is(err, wsfsmount.ErrMountUnavailable),
+		strings.Contains(err.Error(), kongproto.ErrCodeMountUnavailable):
+		return kongproto.NewAPIError(kongproto.ErrCodeMountUnavailable, 409, err.Error())
 	case errors.Is(err, agentsvc.ErrCreationModeDisabled),
 		errors.Is(err, ctrlmcp.ErrCapabilityDenied),
 		errors.Is(err, goal.ErrCapabilityDenied),

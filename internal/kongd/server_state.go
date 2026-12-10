@@ -23,6 +23,9 @@ type networkTransportRuntime struct {
 	loopbackHTTP    *http.Transport
 	deviceHubHTTP   *http.Transport
 	datagramPorts   *datagramPorts
+	aiProxy         *aiProxyModule
+	wsfs            *wsfsModule
+	wsfsMounts      *runnerMountManager
 }
 
 type meshOptOutState struct {
