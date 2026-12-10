@@ -177,6 +177,7 @@ func (f *FileChangeThreadItem) MarshalJSON() ([]byte, error) {
 
 // McpToolCallThreadItem represents an MCP tool call in a thread.
 type McpToolCallThreadItem struct {
+	EnvironmentID     *string                `json:"environmentId,omitempty"`
 	StartedAtMs       *int64                 `json:"startedAtMs,omitempty"`
 	CompletedAtMs     *int64                 `json:"completedAtMs,omitempty"`
 	ID                string                 `json:"id"`
@@ -555,9 +556,24 @@ func decodeUserMessageThreadItem(data []byte) (ThreadItem, error) {
 
 func decodeAgentMessageThreadItem(data []byte) (ThreadItem, error) {
 	agentMessage := &AgentMessageThreadItem{}
-	item, err := decodeThreadItemInto(data, agentMessage, "id", "text")
-	if err != nil {
+	if err := validateRequiredTaggedObjectFields(data, "id", "text"); err != nil {
 		return nil, err
+	}
+	view := agentDisplayView{source: data, data: data, legacy: true}
+	if hasCurrentAgentDisplay(data) {
+		view = makeAgentDisplayView(data)
+	}
+	// A presentation instruction this client cannot read restricts the answer
+	// instead of rejecting the item. The app-server keeps the answer text on the
+	// wire and reports its own unreadable stored instruction the same way. A
+	// rejected item would leave both item/completed and turn/completed
+	// undelivered, so the turn would stay running with the streamed text shown.
+	unreadableModeration := false
+	if err := decodeAgentMessageRecord(view.data, agentMessage); err != nil {
+		if !isModerationDecodeError(err) {
+			return nil, err
+		}
+		unreadableModeration = true
 	}
 	// Keep the public citation representation method-free. Validate each
 	// recognized occurrence at the owning union, preserving standard decoding
@@ -576,10 +592,15 @@ func decodeAgentMessageThreadItem(data []byte) (ThreadItem, error) {
 	if err := validateItemEnumField(data, "delivery", validAgentMessageDeliveries, true); err != nil {
 		return nil, err
 	}
-	if err := validateNestedRecord(data, "moderation", recordRule{required: []string{"moderated"}, children: map[string]recordRule{"display": {required: []string{"action"}}}}); err != nil {
-		return nil, err
+	if !unreadableModeration {
+		if err := validateAgentDisplayAdmission(view, agentMessage); err != nil {
+			unreadableModeration = true
+		}
 	}
-	return item, nil
+	if unreadableModeration {
+		agentMessage.Moderation = restrictedModeration()
+	}
+	return agentMessage, nil
 }
 
 func decodePlanThreadItem(data []byte) (ThreadItem, error) {

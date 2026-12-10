@@ -20,7 +20,8 @@ import (
 type PeerOptions struct {
 	// AllowSkipAuxiliaryOutbound permits higher-level drivers (such as Kong's thin
 	// adapter) to omit recorder-only config/read and thread/name/set calls, synthesize
-	// child thread/read metadata lookups, and remap JSON-RPC request IDs.
+	// child thread/read metadata lookups, answer account/read and model/list rereads
+	// made after account/updated, and remap JSON-RPC request IDs.
 	AllowSkipAuxiliaryOutbound bool
 
 	// AllowSkipTerminateBackground automatically bypasses thread/backgroundTerminals/terminate
@@ -73,6 +74,7 @@ type Peer struct {
 	threadsByID           map[string]json.RawMessage
 	threadStates          map[string]*recordedThreadState
 	seenThreadIDs         map[string]bool
+	lastAccountUpdated    json.RawMessage
 	handlerErrors         []error
 	protocolErrors        []error
 }
@@ -267,6 +269,14 @@ func (p *Peer) handleOutboundLine(raw []byte) error {
 			return p.synthesizeThreadReadLocked(obj["params"], outIDRaw)
 		}
 	}
+	if p.opts.AllowSkipAuxiliaryOutbound && hasOutID && !p.expectsMethodAtCursorLocked(outMethod) {
+		switch outMethod {
+		case "account/read":
+			return p.synthesizeAccountReadLocked(outIDRaw)
+		case "model/list":
+			return p.synthesizeModelListLocked(outIDRaw)
+		}
+	}
 
 	if err := p.emitReadyInboundLocked(); err != nil {
 		return err
@@ -335,13 +345,86 @@ func (p *Peer) nextExpectedMethodLocked() string {
 
 func (p *Peer) isSkippableMethod(method string) bool {
 	switch method {
-	case "config/read", "thread/name/set":
+	case "config/read", "thread/name/set", "account/read", "model/list":
 		return true
 	case "thread/backgroundTerminals/terminate":
 		return p.opts.AllowSkipTerminateBackground
 	default:
 		return false
 	}
+}
+
+// expectsMethodAtCursorLocked reports whether the recorded step at the cursor is
+// an outbound request for method, which must be matched against the transcript.
+func (p *Peer) expectsMethodAtCursorLocked(method string) bool {
+	if method == "" || p.cursor >= len(p.seg.Steps) {
+		return false
+	}
+	st := p.seg.Steps[p.cursor]
+	return st.Type == StepExpectOutbound && st.FrameMethod() == method
+}
+
+// synthesizeAccountReadLocked answers a reread that the recorded client never
+// sent. The app-server emits account/updated and expects clients to reread the
+// account, so the newest notification is the peer's account snapshot.
+func (p *Peer) synthesizeAccountReadLocked(reqID json.RawMessage) error {
+	if len(p.lastAccountUpdated) == 0 {
+		return errors.New("cannot synthesize account/read before account/updated")
+	}
+	var update struct {
+		AuthMode *string `json:"authMode"`
+		PlanType *string `json:"planType"`
+	}
+	if err := json.Unmarshal(p.lastAccountUpdated, &update); err != nil {
+		return fmt.Errorf("decode account/updated params: %w", err)
+	}
+
+	var result any
+	switch {
+	case update.AuthMode == nil:
+		result = map[string]any{"account": nil, "requiresOpenaiAuth": true}
+	case *update.AuthMode == "chatgpt":
+		planType := protocol.PlanTypeUnknown
+		if update.PlanType != nil && *update.PlanType != "" {
+			planType = protocol.PlanType(*update.PlanType)
+		}
+		result = map[string]any{
+			"account": map[string]any{
+				"type":     "chatgpt",
+				"email":    nil,
+				"planType": planType,
+			},
+			"requiresOpenaiAuth": true,
+		}
+	case *update.AuthMode == "apikey":
+		result = map[string]any{
+			"account":            map[string]any{"type": "apiKey"},
+			"requiresOpenaiAuth": false,
+		}
+	default:
+		return fmt.Errorf("cannot synthesize account/read for authMode %q", *update.AuthMode)
+	}
+	return p.writeSynthesizedResultLocked(reqID, result)
+}
+
+// synthesizeModelListLocked answers a model/list reread with an empty catalog,
+// because the recorded transcripts never contain a model list to replay.
+func (p *Peer) synthesizeModelListLocked(reqID json.RawMessage) error {
+	return p.writeSynthesizedResultLocked(reqID, map[string]any{"data": []any{}})
+}
+
+func (p *Peer) writeSynthesizedResultLocked(reqID json.RawMessage, result any) error {
+	frame, err := json.Marshal(map[string]any{"id": reqID, "result": result})
+	if err != nil {
+		return err
+	}
+	if _, err := p.s2cW.Write(append(frame, '\n')); err != nil {
+		if errors.Is(err, io.ErrClosedPipe) {
+			return nil
+		}
+		return fmt.Errorf("write synthesized result: %w", err)
+	}
+	return nil
 }
 
 func (p *Peer) emitReadyInboundLocked() error {
@@ -408,6 +491,7 @@ func (p *Peer) emitSingleInboundLocked(st StepEntry) error {
 
 	frameBytes = NormalizeLegacyInboundFrame(frameBytes)
 	p.captureThreadSnapshots(frameBytes)
+	p.captureAccountUpdate(frameBytes)
 
 	if _, err := p.s2cW.Write(append(frameBytes, '\n')); err != nil {
 		if errors.Is(err, io.ErrClosedPipe) {
@@ -416,6 +500,23 @@ func (p *Peer) emitSingleInboundLocked(st StepEntry) error {
 		return fmt.Errorf("write inbound frame %s: %w", st.Label, err)
 	}
 	return nil
+}
+
+// captureAccountUpdate keeps the newest account/updated payload as the peer's
+// account snapshot. It reads the normalized frame, which is what the client saw.
+func (p *Peer) captureAccountUpdate(raw []byte) {
+	var env struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(raw, &env) != nil || env.Method != protocol.NotifyAccountUpdated {
+		return
+	}
+	if len(env.Params) == 0 || string(env.Params) == "null" {
+		p.lastAccountUpdated = json.RawMessage("{}")
+		return
+	}
+	p.lastAccountUpdated = append(json.RawMessage(nil), env.Params...)
 }
 
 func (p *Peer) ensureThreadStateLocked(tid string) *recordedThreadState {

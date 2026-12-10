@@ -176,6 +176,7 @@ func TestDecodeFrameAllTypesAndSubtypes(t *testing.T) {
 		`{"type":"control_response","response":{"request_id":"req-2","subtype":"success","response":{}}}`,
 		`{"type":"command_lifecycle","command_uuid":"cmd-1","state":"started","session_id":"s1"}`,
 		`{"type":"conversation_reset","session_id":"s1"}`,
+		`{"type":"keep_alive","session_id":"s1"}`,
 		`{"type":"system","subtype":"init","session_id":"s1","model":"claude-sonnet-4-6"}`,
 		`{"type":"system","subtype":"status","status":"requesting","permissionMode":"default"}`,
 		`{"type":"system","subtype":"session_title_changed","title":"Renamed"}`,
@@ -213,6 +214,87 @@ func TestDecodeFrameAllTypesAndSubtypes(t *testing.T) {
 				t.Fatalf("unexpected ResultEvent frame: %+v", res.Frame)
 			}
 		}
+	}
+
+	// Claude Code 2.1.333+ heartbeats while a long wait is in progress; a start-up
+	// mark is the only field the line may carry.
+	for _, line := range []string{
+		`{"type":"keep_alive","session_id":"s1"}`,
+		`{"type":"keep_alive","startup_mark":"query_started"}`,
+	} {
+		ev, err := DecodeFrame([]byte(line))
+		if err != nil {
+			t.Fatalf("DecodeFrame(%s): %v", line, err)
+		}
+		keepAlive, ok := ev.(KeepAliveEvent)
+		if !ok || keepAlive.EventType() != "keep_alive" {
+			t.Fatalf("DecodeFrame(%s) = %T, want KeepAliveEvent", line, ev)
+		}
+	}
+}
+
+// Claude Code 2.1.339+ tags a subagent-owned background task and its notice, and an ask
+// for a call that auto mode could not safety-check allows that one call only.
+func TestDecodeTaskOwnershipAndAutoModeUncheckedAsk(t *testing.T) {
+	started, err := DecodeFrame([]byte(`{"type":"system","subtype":"task_started","task_id":"bg-1","tool_use_id":"toolu_bg","task_type":"local_bash","description":"git log -5","is_backgrounded":true,"parent_task_id":"agent-1","owned_by_subagent":true}`))
+	if err != nil {
+		t.Fatalf("DecodeFrame(task_started): %v", err)
+	}
+	startedEvent, ok := started.(TaskStartedEvent)
+	if !ok || startedEvent.Frame.ParentTaskID != "agent-1" || !startedEvent.Frame.OwnedBySubagent || !startedEvent.Frame.IsBackgrounded {
+		t.Fatalf("unexpected task_started event: %+v", startedEvent.Frame)
+	}
+
+	owned, err := DecodeFrame([]byte(`{"type":"system","subtype":"task_notification","task_id":"bg-1","tool_use_id":"toolu_bg","status":"completed","owned_by_subagent":true}`))
+	if err != nil {
+		t.Fatalf("DecodeFrame(task_notification): %v", err)
+	}
+	ownedEvent, ok := owned.(TaskNotificationEvent)
+	if !ok || !ownedEvent.Frame.OwnedBySubagent {
+		t.Fatalf("expected an owned task_notification event, got %+v", owned)
+	}
+
+	root, err := DecodeFrame([]byte(`{"type":"system","subtype":"task_notification","task_id":"bg-2","status":"completed"}`))
+	if err != nil {
+		t.Fatalf("DecodeFrame(root task_notification): %v", err)
+	}
+	rootEvent, ok := root.(TaskNotificationEvent)
+	if !ok || rootEvent.Frame.OwnedBySubagent {
+		t.Fatalf("a main-thread notice must not decode as subagent-owned, got %+v", rootEvent.Frame)
+	}
+
+	var ask CanUseToolRequest
+	rawAsk := `{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"toolu_1","input":{"command":"ls"},"auto_mode_unchecked":true}`
+	if err := json.Unmarshal([]byte(rawAsk), &ask); err != nil {
+		t.Fatalf("unmarshal can_use_tool: %v", err)
+	}
+	if !ask.AutoModeUnchecked || !ask.AllowCoversSingleCall() {
+		t.Fatalf("an unchecked ask must allow this call only, got %+v", ask)
+	}
+	if (CanUseToolRequest{ToolName: "Bash"}).AllowCoversSingleCall() {
+		t.Fatal("an ordinary ask must keep its session-scope choices")
+	}
+}
+
+func TestPermissionDecisionSingleCallDropsSessionScope(t *testing.T) {
+	answers := map[string][]string{"feedback": {"not this time"}}
+	for _, action := range []string{"acceptforsession", "accept_for_session", "allow_session", "ACCEPTFORSESSION", "accept", "deny"} {
+		dec := PermissionDecision{Action: action, GrantScope: "session", Answers: answers}.SingleCall()
+		want := "accept"
+		if action == "deny" {
+			want = "deny"
+		}
+		if dec.Action != want {
+			t.Fatalf("SingleCall(%q) = %q", action, dec.Action)
+		}
+		if dec.GrantScope != "" {
+			t.Fatalf("SingleCall(%q) must drop the grant scope, got %q", action, dec.GrantScope)
+		}
+	}
+	resp := BuildPermissionResponse("Bash", "toolu_1", nil, []map[string]any{{"type": "addRules"}},
+		PermissionDecision{Action: "deny", GrantScope: "session", Answers: answers}.SingleCall())
+	if resp["behavior"] != "deny" || resp["message"] != "The user declined this tool call and said:\nnot this time" {
+		t.Fatalf("a narrowed deny must keep its feedback, got %+v", resp)
 	}
 }
 

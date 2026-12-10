@@ -78,19 +78,25 @@ type SystemInitFrame struct {
 
 // TaskStartedFrame decodes `system` (`subtype: "task_started"`) subagent/background task frames.
 type TaskStartedFrame struct {
-	TaskID         string `json:"task_id"`
-	ToolUseID      string `json:"tool_use_id"`
-	SessionID      string `json:"session_id"`
-	TaskType       string `json:"task_type"`
-	Description    string `json:"description"`
-	Command        string `json:"command,omitempty"`
-	Prompt         string `json:"prompt"`
-	SubagentType   string `json:"subagent_type"`
-	WorkflowName   string `json:"workflow_name,omitempty"`
-	RunID          string `json:"run_id,omitempty"`
-	SpawnDepth     *int   `json:"spawn_depth,omitempty"`
-	IsBackgrounded bool   `json:"is_backgrounded"`
-	OutputFile     string `json:"output_file"`
+	TaskID       string `json:"task_id"`
+	ToolUseID    string `json:"tool_use_id"`
+	SessionID    string `json:"session_id"`
+	TaskType     string `json:"task_type"`
+	Description  string `json:"description"`
+	Command      string `json:"command,omitempty"`
+	Prompt       string `json:"prompt"`
+	SubagentType string `json:"subagent_type"`
+	WorkflowName string `json:"workflow_name,omitempty"`
+	RunID        string `json:"run_id,omitempty"`
+	SpawnDepth   *int   `json:"spawn_depth,omitempty"`
+	// ParentTaskID names the subagent task that launched this task. It is empty when the
+	// main thread launched the task or the launcher is no longer tracked.
+	ParentTaskID string `json:"parent_task_id,omitempty"`
+	// OwnedBySubagent marks a background task that belongs to a subagent. Claude Code
+	// delivers that task's `task_notification` to the subagent, not to the main thread.
+	OwnedBySubagent bool   `json:"owned_by_subagent,omitempty"`
+	IsBackgrounded  bool   `json:"is_backgrounded"`
+	OutputFile      string `json:"output_file"`
 }
 
 // UsageIteration represents a single entry inside `usage.iterations`.

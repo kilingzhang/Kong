@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -331,9 +333,13 @@ func normalizeLegacyThreadsInValue(v any) {
 type RedactOptions struct {
 	WorkspaceDir string
 	HomeDir      string
-	Hostname     string
-	Username     string
-	Scenario     string
+	// IsolatedHomeDir is an empty home directory the recorded process was
+	// given in place of HomeDir. It reads as a home directory as well.
+	IsolatedHomeDir string
+	CodexHomeDir    string
+	Hostname        string
+	Username        string
+	Scenario        string
 }
 
 // RedactTranscript returns a deep copy of tr with local filesystem paths, user/host
@@ -342,43 +348,13 @@ func RedactTranscript(tr *Transcript, opts RedactOptions) *Transcript {
 	if tr == nil {
 		return nil
 	}
-	canonicalWorkspace := "/tmp/codex-replay-" + sanitizeRedactionName(opts.Scenario)
-	if strings.TrimSpace(opts.Scenario) == "" {
-		canonicalWorkspace = "<workspace>"
-	}
-	type pair struct {
-		old string
-		new string
-	}
-	var pairs []pair
-	addPathPair := func(p, repl string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return
-		}
-		pairs = append(pairs, pair{old: p, new: repl})
-		if real, err := filepath.EvalSymlinks(p); err == nil && real != "" && real != p {
-			pairs = append(pairs, pair{old: real, new: repl})
-		}
-	}
-	addPathPair(opts.WorkspaceDir, canonicalWorkspace)
-	addPathPair(opts.HomeDir, "/home/replay-user")
-	if h := strings.TrimSpace(opts.Hostname); h != "" {
-		pairs = append(pairs, pair{old: h, new: "replay-host"})
-	}
-	if u := strings.TrimSpace(opts.Username); u != "" && u != "replay-user" && len(u) >= 3 {
-		pairs = append(pairs, pair{old: "/Users/" + u, new: "/home/replay-user"})
-		pairs = append(pairs, pair{old: "/home/" + u, new: "/home/replay-user"})
-	}
+	pairs := redactionPairs(opts, filepath.EvalSymlinks)
 
 	redactRaw := func(raw json.RawMessage) json.RawMessage {
 		if len(raw) == 0 {
 			return nil
 		}
-		s := string(raw)
-		for _, p := range pairs {
-			s = strings.ReplaceAll(s, p.old, p.new)
-		}
+		s := replaceWithPairs(string(raw), pairs)
 		dec := json.NewDecoder(strings.NewReader(s))
 		dec.UseNumber()
 		var v any
@@ -386,6 +362,9 @@ func RedactTranscript(tr *Transcript, opts RedactOptions) *Transcript {
 			return json.RawMessage(s)
 		}
 		scrubJSONKeys(v)
+		scrubProviderConfig(v)
+		v = rewriteDecodedIdentifiers(v, pairs)
+		v = scrubProviderText(v)
 		b, err := json.Marshal(v)
 		if err != nil {
 			return json.RawMessage(s)
@@ -406,6 +385,207 @@ func RedactTranscript(tr *Transcript, opts RedactOptions) *Transcript {
 		out.Steps[i] = cp
 	}
 	return out
+}
+
+// redactionPair is one replacement. A pair with a bounded pattern rewrites old
+// only as a whole word, so a short host name such as "dev" cannot rewrite
+// unrelated text such as "device". A decodedOnly pair skips the serialized
+// frame and runs on the decoded string values instead.
+type redactionPair struct {
+	old         string
+	new         string
+	bounded     *regexp.Regexp
+	decodedOnly bool
+	skipExact   string
+}
+
+// redactionPairs lists the replacements for a transcript, longest path first.
+// On macOS the temporary directories are symlinks into /private, so a shorter
+// spelling would otherwise match inside the resolved one and leave its prefix
+// behind. resolve returns the path with symlinks removed.
+func redactionPairs(opts RedactOptions, resolve func(string) (string, error)) []redactionPair {
+	canonicalWorkspace := "/tmp/codex-replay-" + sanitizeRedactionName(opts.Scenario)
+	if strings.TrimSpace(opts.Scenario) == "" {
+		canonicalWorkspace = "<workspace>"
+	}
+	var pairs []redactionPair
+	addPathPair := func(p, repl string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		pairs = append(pairs, redactionPair{old: p, new: repl})
+		if real, err := resolve(p); err == nil && real != "" && real != p {
+			pairs = append(pairs, redactionPair{old: real, new: repl})
+		}
+	}
+	addPathPair(opts.WorkspaceDir, canonicalWorkspace)
+	for _, homeDir := range []string{opts.HomeDir, opts.IsolatedHomeDir} {
+		addPathPair(homeDir, "/home/replay-user")
+	}
+	addPathPair(opts.CodexHomeDir, "/home/replay-user/.codex")
+	if h := strings.TrimSpace(opts.Hostname); h != "" {
+		pairs = append(pairs, redactionPair{
+			new:     "replay-host",
+			bounded: regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(h) + `($|[^A-Za-z0-9_-])`),
+		})
+	}
+	if u := strings.TrimSpace(opts.Username); u != "" && u != "replay-user" && len(u) >= 3 {
+		pairs = append(pairs, redactionPair{old: "/Users/" + u, new: "/home/replay-user"})
+		pairs = append(pairs, redactionPair{old: "/home/" + u, new: "/home/replay-user"})
+		// Command output such as ls -l prints the account without its path.
+		pairs = append(pairs, redactionPair{
+			new:         "replay-user",
+			bounded:     userNamePattern(u),
+			decodedOnly: true,
+			skipExact:   u,
+		})
+	}
+	slices.SortStableFunc(pairs, func(a, b redactionPair) int { return len(b.old) - len(a.old) })
+	return pairs
+}
+
+func replaceWithPairs(text string, pairs []redactionPair) string {
+	for _, p := range pairs {
+		if p.decodedOnly {
+			continue
+		}
+		if p.bounded != nil {
+			text = p.bounded.ReplaceAllString(text, "${1}"+p.new+"${2}")
+			continue
+		}
+		text = strings.ReplaceAll(text, p.old, p.new)
+	}
+	return text
+}
+
+// userNamePattern matches an account name as a whole word. A path component
+// is not an account name, so an account named dev leaves /dev/null alone.
+func userNamePattern(username string) *regexp.Regexp {
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_./-])` + regexp.QuoteMeta(username) + `($|[^A-Za-z0-9_./-])`)
+}
+
+// rewriteDecodedIdentifiers applies the whole-word pairs to the decoded frame.
+// Serialized text escapes a newline as two characters, so a name that starts
+// a line of command output has no word boundary in the serialized frame. A
+// value that is exactly the user name is left alone: it is indistinguishable
+// from a protocol token such as a role, and rewriting it would break decoding.
+func rewriteDecodedIdentifiers(v any, pairs []redactionPair) any {
+	switch node := v.(type) {
+	case map[string]any:
+		for key, child := range node {
+			node[key] = rewriteDecodedIdentifiers(child, pairs)
+		}
+	case []any:
+		for i, child := range node {
+			node[i] = rewriteDecodedIdentifiers(child, pairs)
+		}
+	case string:
+		for _, p := range pairs {
+			if p.bounded == nil {
+				continue
+			}
+			if p.skipExact != "" && strings.TrimSpace(node) == p.skipExact {
+				continue
+			}
+			node = p.bounded.ReplaceAllString(node, "${1}"+p.new+"${2}")
+		}
+		return node
+	}
+	return v
+}
+
+// ExposesUserName reports whether the JSON document carries username as a
+// whole word in one of its string values. It applies the rule the redaction
+// applies, so a value the redaction leaves alone is not reported here either.
+func ExposesUserName(doc []byte, username string) bool {
+	if len(doc) == 0 || strings.TrimSpace(username) == "" {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(doc))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return false
+	}
+	pattern := userNamePattern(username)
+	var exposes func(any) bool
+	exposes = func(node any) bool {
+		switch typed := node.(type) {
+		case map[string]any:
+			for _, child := range typed {
+				if exposes(child) {
+					return true
+				}
+			}
+		case []any:
+			for _, child := range typed {
+				if exposes(child) {
+					return true
+				}
+			}
+		case string:
+			return strings.TrimSpace(typed) != username && pattern.MatchString(typed)
+		}
+		return false
+	}
+	return exposes(v)
+}
+
+// scrubProviderConfig removes the model provider connection details from
+// config/read results: endpoints, credentials, and the local model catalog
+// path. Clients read other keys of the config, never how the recording
+// machine reached its provider.
+func scrubProviderConfig(v any) {
+	root, ok := v.(map[string]any)
+	if !ok {
+		return
+	}
+	result, ok := root["result"].(map[string]any)
+	if !ok {
+		return
+	}
+	config, hasConfig := result["config"].(map[string]any)
+	origins, hasOrigins := result["origins"].(map[string]any)
+	if !hasConfig || !hasOrigins {
+		return
+	}
+	delete(config, "model_providers")
+	delete(config, "model_catalog_json")
+	for key := range origins {
+		if strings.HasPrefix(key, "model_providers.") || key == "model_catalog_json" {
+			delete(origins, key)
+		}
+	}
+}
+
+// providerSettingPattern matches a provider connection setting together with
+// its value, as a configuration file writes it in TOML or in JSON. A model
+// that prints the configuration file produces the same settings as text.
+var providerSettingPattern = regexp.MustCompile(`(?i)(\b(?:base_url|experimental_bearer_token|bearer_token|api_key|http_headers|env_http_headers|query_params)\b["']?\s*(?:=|:)\s*)(?:"[^"\n]*"|'[^'\n]*'|\{[^}\n]*\})`)
+
+const redactedSetting = `"<redacted>"`
+
+// scrubProviderText removes the value of every provider connection setting
+// from the strings of a decoded frame. scrubProviderConfig covers the
+// config/read reply only; the same settings reach a recording as command
+// output when the model prints the configuration file.
+func scrubProviderText(v any) any {
+	switch node := v.(type) {
+	case map[string]any:
+		for key, child := range node {
+			node[key] = scrubProviderText(child)
+		}
+	case []any:
+		for i, child := range node {
+			node[i] = scrubProviderText(child)
+		}
+	case string:
+		if providerSettingPattern.MatchString(node) {
+			return providerSettingPattern.ReplaceAllString(node, "${1}"+redactedSetting)
+		}
+	}
+	return v
 }
 
 func scrubJSONKeys(v any) {

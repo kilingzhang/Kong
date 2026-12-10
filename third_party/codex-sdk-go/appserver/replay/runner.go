@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
@@ -37,6 +40,7 @@ type SegmentSummary struct {
 // ReplayTranscript executes every step of tr sequentially against an offline replay Peer
 // and validates that codex-sdk-go decodes all outbound responses, notifications, and
 // server-to-client approval/userInput requests with zero handler or protocol errors.
+// A recorded notification that the transport never hands to the client fails the replay.
 func ReplayTranscript(ctx context.Context, tr *Transcript) (*ReplaySummary, error) {
 	if tr == nil {
 		return nil, fmt.Errorf("transcript must not be nil")
@@ -73,6 +77,8 @@ func replaySegment(ctx context.Context, seg Segment, summary *ReplaySummary) (Se
 	client := peer.Client()
 	tracker := newSegmentNotificationTracker(summary)
 	unsubs := tracker.attach(client)
+	delivery := newNotificationDelivery(seg)
+	unsubs = append(unsubs, delivery.attach(client)...)
 	defer func() {
 		for _, u := range unsubs {
 			u()
@@ -246,10 +252,83 @@ func replaySegment(ctx context.Context, seg Segment, summary *ReplaySummary) (Se
 		return segSum, err
 	}
 	<-client.Done()
+	if err := delivery.awaitDelivered(ctx); err != nil {
+		return segSum, err
+	}
 	if errs := peer.HandlerErrors(); len(errs) > 0 {
 		return segSum, errs[0]
 	}
 	return segSum, nil
+}
+
+// notificationDelivery counts the recorded notification frames the transport
+// hands to the client. A notification has no id, so the transport drops an
+// invalid one, such as a frame with the wrong jsonrpc version, without an
+// error to report; comparing the counts turns that silent loss into a
+// replay failure.
+type notificationDelivery struct {
+	mu        sync.Mutex
+	expected  map[string]int
+	delivered map[string]int
+}
+
+func newNotificationDelivery(seg Segment) *notificationDelivery {
+	expected := make(map[string]int)
+	for _, st := range seg.Steps {
+		if st.Type != StepEmitInbound || st.FrameMethod() == "" {
+			continue
+		}
+		if _, _, hasID := st.FrameIDKey(); hasID {
+			continue
+		}
+		expected[st.FrameMethod()]++
+	}
+	return &notificationDelivery{
+		expected:  expected,
+		delivered: make(map[string]int, len(expected)),
+	}
+}
+
+func (d *notificationDelivery) attach(client *protocol.Client) []func() {
+	unsubs := make([]func(), 0, len(d.expected))
+	for method := range d.expected {
+		unsubs = append(unsubs, client.AddNotificationListener(method, func(context.Context, protocol.Notification) {
+			d.mu.Lock()
+			d.delivered[method]++
+			d.mu.Unlock()
+		}))
+	}
+	return unsubs
+}
+
+// missing returns the recorded notifications the client has not received.
+func (d *notificationDelivery) missing() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var missing []string
+	for method, want := range d.expected {
+		if got := d.delivered[method]; got < want {
+			missing = append(missing, fmt.Sprintf("%s (%d of %d)", method, got, want))
+		}
+	}
+	slices.Sort(missing)
+	return missing
+}
+
+// awaitDelivered waits briefly for the client's notification queue to drain,
+// then fails if any recorded notification was never delivered.
+func (d *notificationDelivery) awaitDelivered(ctx context.Context) error {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		missing := d.missing()
+		if len(missing) == 0 {
+			return nil
+		}
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return fmt.Errorf("recorded notifications never reached the client: %s", strings.Join(missing, ", "))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func awaitExpectedSegmentActivityBeforeNextStep(ctx context.Context, steps []StepEntry, fromIdx int, tracker *segmentNotificationTracker) error {

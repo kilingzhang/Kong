@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -380,7 +381,7 @@ func ResolveSettingsAutoCompactWindow(configDir, cwd, model string, env []string
 					disabled = true
 				}
 				if ku == "CLAUDE_CODE_AUTO_COMPACT_WINDOW" {
-					if n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil && n > 0 {
+					if n, ok := parseClaudeEnvTokenCount(s); ok {
 						windowVal = n
 					}
 				}
@@ -410,7 +411,7 @@ func ResolveSettingsAutoCompactWindow(configDir, cwd, model string, env []string
 			disabled = true
 		}
 		if ku == "CLAUDE_CODE_AUTO_COMPACT_WINDOW" {
-			if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n > 0 {
+			if n, ok := parseClaudeEnvTokenCount(v); ok {
 				windowVal = n
 			}
 		}
@@ -419,6 +420,30 @@ func ResolveSettingsAutoCompactWindow(configDir, cwd, model string, env []string
 		return -1
 	}
 	return windowVal
+}
+
+// parseClaudeEnvTokenCount reads a token-count environment value the way Claude Code does:
+// trimmed, with an optional `k` (1,000) or `m` (1,000,000) suffix, as in "400k" or "1M".
+// The suffix applies to environment values only, not to the autoCompactWindow settings keys.
+func parseClaudeEnvTokenCount(raw string) (int64, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, false
+	}
+	multiplier := int64(1)
+	switch strings.ToLower(trimmed[len(trimmed)-1:]) {
+	case "k":
+		multiplier = 1000
+		trimmed = trimmed[:len(trimmed)-1]
+	case "m":
+		multiplier = 1_000_000
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(trimmed), 10, 64)
+	if err != nil || n <= 0 || n > math.MaxInt64/multiplier {
+		return 0, false
+	}
+	return n * multiplier, true
 }
 
 func parsePositiveInt64(v any) (int64, bool) {

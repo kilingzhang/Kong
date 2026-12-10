@@ -42,6 +42,8 @@ type LaunchParams struct {
 	ResumeSessionAt       string
 	ForkSession           bool
 	DeveloperInstructions string
+	NoSessionPersistence  bool
+	SettingSources        string
 }
 
 // RuntimeModeToPermissionMode maps a canonical runtime mode to Claude CLI
@@ -216,6 +218,12 @@ func BuildLaunchSpec(p LaunchParams) transport.LaunchSpec {
 	}
 	if len(p.DisallowedTools) > 0 {
 		args = append(args, "--disallowedTools", strings.Join(p.DisallowedTools, ","))
+	}
+	if p.NoSessionPersistence {
+		args = append(args, "--no-session-persistence")
+	}
+	if ss := strings.TrimSpace(p.SettingSources); ss != "" {
+		args = append(args, "--setting-sources", ss)
 	}
 	for _, dir := range p.AdditionalDirs {
 		if d := strings.TrimSpace(dir); d != "" {

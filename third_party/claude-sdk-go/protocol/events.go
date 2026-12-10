@@ -78,6 +78,17 @@ func (e ConversationResetEvent) EventType() string { return "conversation_reset"
 func (e ConversationResetEvent) Meta() FrameMeta   { return e.MetaData }
 func (ConversationResetEvent) isClaudeEvent()      {}
 
+// KeepAliveEvent carries a `keep_alive` liveness heartbeat. Claude Code emits it
+// periodically, for example while a long-running control request is in progress.
+// It has no payload and is never conversation content.
+type KeepAliveEvent struct {
+	MetaData FrameMeta
+}
+
+func (e KeepAliveEvent) EventType() string { return "keep_alive" }
+func (e KeepAliveEvent) Meta() FrameMeta   { return e.MetaData }
+func (KeepAliveEvent) isClaudeEvent()      {}
+
 // SystemInitEvent carries `system` (`subtype: "init"`) session initialization metadata.
 type SystemInitEvent struct {
 	MetaData FrameMeta
@@ -135,12 +146,15 @@ func (SystemTitleChangedEvent) isClaudeEvent()      {}
 
 // BackgroundTaskInfo describes one active CLI background task inside `system` (`subtype: "background_tasks_changed"`).
 type BackgroundTaskInfo struct {
-	TaskID      string `json:"task_id"`
-	ID          string `json:"id"`
-	TaskType    string `json:"task_type"`
-	Type        string `json:"type"`
-	Description string `json:"description"`
-	Command     string `json:"command"`
+	TaskID   string `json:"task_id"`
+	ID       string `json:"id"`
+	TaskType string `json:"task_type"`
+	Type     string `json:"type"`
+	// ParentTaskID names the subagent task that launched this entry. It is absent when
+	// the main thread launched the task or the launcher is no longer tracked.
+	ParentTaskID string `json:"parent_task_id,omitempty"`
+	Description  string `json:"description"`
+	Command      string `json:"command"`
 }
 
 // EffectiveID returns the normalized task identifier.
@@ -289,12 +303,15 @@ func (TaskProgressEvent) isClaudeEvent()      {}
 
 // TaskNotificationFrame decodes `system` (`subtype: "task_notification"`) frames.
 type TaskNotificationFrame struct {
-	TaskID     string     `json:"task_id"`
-	ToolUseID  string     `json:"tool_use_id"`
-	Status     string     `json:"status"`
-	Summary    string     `json:"summary"`
-	OutputFile string     `json:"output_file"`
-	Usage      *TaskUsage `json:"usage,omitempty"`
+	TaskID    string `json:"task_id"`
+	ToolUseID string `json:"tool_use_id"`
+	Status    string `json:"status"`
+	Summary   string `json:"summary"`
+	// OwnedBySubagent marks a notice that Claude Code delivered to the subagent that
+	// launched the task, so the main thread does not replay it and must not wake for it.
+	OwnedBySubagent bool       `json:"owned_by_subagent,omitempty"`
+	OutputFile      string     `json:"output_file"`
+	Usage           *TaskUsage `json:"usage,omitempty"`
 }
 
 // TaskNotificationEvent carries `system` (`subtype: "task_notification"`).
@@ -733,6 +750,9 @@ func DecodeFrame(line []byte) (Event, error) {
 
 	case "conversation_reset":
 		return ConversationResetEvent{MetaData: meta}, nil
+
+	case "keep_alive":
+		return KeepAliveEvent{MetaData: meta}, nil
 
 	case "system":
 		return decodeSystemFrame(meta, trimmed)

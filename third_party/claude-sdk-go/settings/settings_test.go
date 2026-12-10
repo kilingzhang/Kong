@@ -110,6 +110,55 @@ func TestBuildLaunchSpecSettingsAndModelRouting(t *testing.T) {
 	}
 }
 
+// Claude Code reads token-count env values such as "400k" or "1M" (T3 Code #51299). The
+// suffix applies to CLAUDE_CODE_AUTO_COMPACT_WINDOW only, not to the autoCompactWindow key.
+func TestResolveSettingsAutoCompactWindowReadsKMEnvSuffix(t *testing.T) {
+	type testCase struct {
+		name         string
+		userSettings string
+		env          []string
+		launch       map[string]any
+		want         int64
+	}
+	plainWindow := `{"autoCompactWindow":300000}`
+	for _, tc := range []testCase{
+		{name: "process env k suffix", env: []string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW=400k"}, want: 400_000},
+		{name: "process env upper-case m suffix with padding", env: []string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW= 1M "}, want: 1_000_000},
+		{
+			name:         "settings-file env k suffix",
+			userSettings: `{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"400k"}}`,
+			want:         400_000,
+		},
+		{
+			name:   "launch settings env k suffix",
+			launch: map[string]any{"env": map[string]any{"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400k"}},
+			want:   400_000,
+		},
+		{name: "plain integer", env: []string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000"}, want: 300_000},
+		{name: "invalid env value keeps the settings-file window", userSettings: plainWindow, env: []string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW=abc"}, want: 300_000},
+		{name: "autoCompactWindow key takes no suffix", userSettings: `{"autoCompactWindow":"400k"}`, want: 0},
+		{name: "zero is ignored", env: []string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW=0k"}, want: 0},
+		{name: "overflow is ignored", env: []string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW=9223372036854775807k"}, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configDir := t.TempDir()
+			cwd := t.TempDir()
+			if tc.userSettings != "" {
+				if err := os.WriteFile(filepath.Join(configDir, "settings.json"), []byte(tc.userSettings), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var launch []map[string]any
+			if tc.launch != nil {
+				launch = append(launch, tc.launch)
+			}
+			if got := ResolveSettingsAutoCompactWindow(configDir, cwd, "", tc.env, launch...); got != tc.want {
+				t.Fatalf("window = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveBypassAvailabilityAndWorktreeSettings(t *testing.T) {
 	tmp := t.TempDir()
 	mainRepo := filepath.Join(tmp, "main")

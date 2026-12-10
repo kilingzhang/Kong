@@ -31,6 +31,16 @@ type CanUseToolRequest struct {
 	Title                   string           `json:"title,omitempty"`
 	Description             string           `json:"description,omitempty"`
 	SuppressAlwaysAllowRule bool             `json:"suppress_always_allow_rule,omitempty"`
+	// AutoModeUnchecked marks an ask for a call that auto mode could not safety-check
+	// (SDK 0.3.341+, Claude Code 2.1.339+). It was not judged unsafe, and an allow
+	// covers this one call only.
+	AutoModeUnchecked bool `json:"auto_mode_unchecked,omitempty"`
+}
+
+// AllowCoversSingleCall reports whether an allow must stay scoped to this one call, so
+// the host must not offer or send a standing permission rule with it.
+func (p CanUseToolRequest) AllowCoversSingleCall() bool {
+	return p.SuppressAlwaysAllowRule || p.AutoModeUnchecked
 }
 
 // EffectiveDecisionReason returns the sanitized decision_reason / decisionReason string.
@@ -55,6 +65,17 @@ type PermissionDecision struct {
 	Action     string
 	GrantScope string
 	Answers    map[string][]string
+}
+
+// SingleCall narrows an allow to this one call: a session-scoped action or grant becomes a
+// plain accept, so the response cannot carry a standing permission rule.
+func (d PermissionDecision) SingleCall() PermissionDecision {
+	action := strings.ToLower(strings.TrimSpace(d.Action))
+	switch action {
+	case "acceptforsession", "accept_for_session", "allow_session":
+		action = "accept"
+	}
+	return PermissionDecision{Action: action, Answers: d.Answers}
 }
 
 // IsDangerousRemovalDecisionReason checks if the CLI flagged a dangerous rm/rmdir command.

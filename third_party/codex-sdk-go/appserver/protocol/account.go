@@ -372,12 +372,25 @@ const (
 	RateLimitReachedTypeWorkspaceMemberUsageLimitReached RateLimitReachedType = "workspace_member_usage_limit_reached"
 )
 
+// SpendControlUnit names the unit of a spend-control amount. The server
+// defines "credit" and "usd"; any other value is kept as sent so a newer
+// server never makes the whole usage read fail.
+type SpendControlUnit string
+
+const (
+	SpendControlUnitCredit SpendControlUnit = "credit"
+	SpendControlUnitUsd    SpendControlUnit = "usd"
+)
+
 // SpendControlLimitSnapshot describes an individual spend-control limit.
+// Limit and Used are exact decimal strings; Limit is "unlimited" for an
+// uncapped account, whose RemainingPercent stays 100 for compatibility.
 type SpendControlLimitSnapshot struct {
-	Limit            string `json:"limit"`
-	RemainingPercent int32  `json:"remainingPercent"`
-	ResetsAt         int64  `json:"resetsAt"`
-	Used             string `json:"used"`
+	Unit             SpendControlUnit `json:"unit,omitempty"`
+	Limit            string           `json:"limit"`
+	RemainingPercent int32            `json:"remainingPercent"`
+	ResetsAt         int64            `json:"resetsAt"`
+	Used             string           `json:"used"`
 }
 
 func (s *SpendControlLimitSnapshot) UnmarshalJSON(data []byte) error {
@@ -388,6 +401,11 @@ func (s *SpendControlLimitSnapshot) UnmarshalJSON(data []byte) error {
 	var decoded wire
 	if err := jsondecode.Unmarshal(data, &decoded); err != nil {
 		return err
+	}
+	// The server defaults a missing unit to credits, so an older server that
+	// omits the field reports a credit limit.
+	if decoded.Unit == "" {
+		decoded.Unit = SpendControlUnitCredit
 	}
 	*s = SpendControlLimitSnapshot(decoded)
 	return nil
@@ -731,9 +749,10 @@ func (p ChatgptAuthTokensLoginAccountParams) Format(f fmt.State, verb rune) {
 
 // AmazonBedrockLoginAccountParams represents managed Amazon Bedrock login parameters.
 type AmazonBedrockLoginAccountParams struct {
-	Type   string `json:"type"`
-	ApiKey string `json:"apiKey"`
-	Region string `json:"region"`
+	ProviderID *BedrockProviderID `json:"providerId,omitempty"`
+	Type       string             `json:"type"`
+	ApiKey     string             `json:"apiKey"`
+	Region     string             `json:"region"`
 }
 
 func (*AmazonBedrockLoginAccountParams) isLoginAccountParams() {}
@@ -741,10 +760,11 @@ func (*AmazonBedrockLoginAccountParams) isLoginAccountParams() {}
 // MarshalJSON redacts the API key from logs and debug serializers.
 func (p AmazonBedrockLoginAccountParams) MarshalJSON() ([]byte, error) {
 	return jsonencode.Marshal(struct {
-		Type   string `json:"type"`
-		ApiKey string `json:"apiKey"`
-		Region string `json:"region"`
-	}{Type: loginTypeAmazonBedrock, ApiKey: "[REDACTED]", Region: p.Region})
+		Type       string             `json:"type"`
+		ApiKey     string             `json:"apiKey"`
+		Region     string             `json:"region"`
+		ProviderID *BedrockProviderID `json:"providerId,omitempty"`
+	}{Type: loginTypeAmazonBedrock, ApiKey: "[REDACTED]", Region: p.Region, ProviderID: p.ProviderID})
 }
 
 func (p *AmazonBedrockLoginAccountParams) marshalWire() ([]byte, error) {
@@ -758,7 +778,7 @@ func (p *AmazonBedrockLoginAccountParams) marshalWire() ([]byte, error) {
 		return nil, err
 	}
 	type wire AmazonBedrockLoginAccountParams
-	return jsonencode.Marshal(wire{Type: loginTypeAmazonBedrock, ApiKey: p.ApiKey, Region: p.Region})
+	return jsonencode.Marshal(wire{Type: loginTypeAmazonBedrock, ApiKey: p.ApiKey, Region: p.Region, ProviderID: p.ProviderID})
 }
 
 func (p AmazonBedrockLoginAccountParams) String() string {
