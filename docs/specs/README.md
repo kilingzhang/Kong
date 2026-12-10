@@ -17,3 +17,4 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 ## Proposals
 
 - [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls
+- [remote-attached-workspaces.md](remote-attached-workspaces.md): keep project code on the host machine while running agents on paired devices over an in-memory virtual mount and host-side execution
