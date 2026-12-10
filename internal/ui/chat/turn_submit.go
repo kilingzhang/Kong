@@ -88,9 +88,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 	sv.ContentSeq++
 
 	if pv := a.State.Panes[blockID]; pv != nil {
-		pv.Creating.PinnedBottom = true
-		pv.ScrollAnchor.HoldScrollFrames = 0
-		pv.Scroll.Y = math.MaxFloat32
+		a.armChatPanePinTop(blockID, sessionID, optID)
 		if !req.PreserveDraft {
 			pv.Attachments = nil
 			pv.Media = nil
@@ -119,7 +117,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
 		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(sid, atts, cleanMedia))
-		wireAtts, wireMedia, stageErr := a.gwMgr.StageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
+		wirePrompt, wireAtts, wireMedia, stageErr := a.gwMgr.StageRemoteTurnAttachments(stageCtx, sid, providerPrompt, atts, cleanMedia)
 		stageCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
@@ -132,7 +130,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 			}
 			startReq := agentchat.StartTurnRequest{
 				SessionID:       req.SessionID,
-				Prompt:          providerPrompt,
+				Prompt:          wirePrompt,
 				ClientMessageID: req.ClientMessageID,
 				Engine:          req.Engine,
 				Model:           req.Model,
@@ -199,12 +197,13 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 			sv.ClearTurnError()
 			sv.Status = "idle"
 			a.SetAgentSessionStatus(sessionID, "idle", "")
-			a.Host.Outbox().Enqueue(outboxui.EnqueueRequest{
+			entry := a.Host.Outbox().Enqueue(outboxui.EnqueueRequest{
 				SessionID: sessionID, BlockID: blockID, Prompt: prompt, ClientMessageID: req.ClientMessageID, Engine: req.Engine,
 				Model: req.Model, Effort: req.Effort, SandboxMode: req.SandboxMode, ServiceTier: req.ServiceTier,
 				Attachments: o.atts, Media: o.cleanMedia, Skills: o.cleanSkills, Mentions: o.cleanMentions,
 				SkipTranslation: req.SkipTranslation,
 			})
+			a.armChatPanePinTop(blockID, sessionID, "outbox-"+entry.ID)
 			return
 		}
 		if removeUnacceptedOptimisticAgentItem(sv, o.optID) && !req.PreserveDraft {
@@ -369,9 +368,7 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		pv.Creating.CreatingSandbox = req.SandboxMode
 		pv.Creating.CreatingOptItem = prebuiltOpt
 		pv.Creating.CreatingSessionView = creatingSV
-		pv.Creating.PinnedBottom = true
-		pv.ScrollAnchor.HoldScrollFrames = 0
-		pv.Scroll.Y = math.MaxFloat32
+		a.armChatPanePinTop(blockID, "", agentchat.ItemKey(prebuiltOpt))
 		a.Host.InvalidateAllWindows()
 	}
 	clearCreatingPane := func() *AgentRenderItem {
@@ -418,12 +415,13 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 
 func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	req := plan.req
+	wirePrompt := plan.providerPrompt
 	var wireAtts []string
 	var wireMedia []agentproto.MediaInput
 	var stageErr error
 	if plan.atomicInitialTurn {
 		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(plan.sid, plan.atts, plan.cleanMedia))
-		wireAtts, wireMedia, stageErr = a.gwMgr.StageRemoteTurnAttachments(stageCtx, plan.sid, plan.atts, plan.cleanMedia)
+		wirePrompt, wireAtts, wireMedia, stageErr = a.gwMgr.StageRemoteTurnAttachments(stageCtx, plan.sid, plan.providerPrompt, plan.atts, plan.cleanMedia)
 		stageCancel()
 	}
 	ctx := context.Background()
@@ -468,7 +466,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		applyCreateTurnSelectionFields(params, req, plan.ctxWindow, plan.AlwaysThinking, plan.Ultracode)
 		if plan.atomicInitialTurn {
 			initialTurn := map[string]any{
-				"prompt":           plan.providerPrompt,
+				"prompt":           wirePrompt,
 				"model":            req.Model,
 				"reasoning_effort": req.Effort,
 			}
@@ -649,9 +647,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 		pv.SelectedSkills = nil
 		pv.Mentions = nil
 		pv.ResetComposerTransientState()
-		pv.Creating.PinnedBottom = true
-		pv.ScrollAnchor.HoldScrollFrames = 0
-		pv.Scroll.Y = math.MaxFloat32
+		a.armChatPanePinTop(blockID, sessionID, optID)
 		if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
 			a.ClearPersistedComposerDraftForPane(blk, pv)
 		} else {
@@ -686,7 +682,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
 		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(sid, atts, cleanMedia))
-		wireAtts, wireMedia, stageErr := a.gwMgr.StageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
+		wirePrompt, wireAtts, wireMedia, stageErr := a.gwMgr.StageRemoteTurnAttachments(stageCtx, sid, opts.Prompt, atts, cleanMedia)
 		stageCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
@@ -694,6 +690,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 		err := stageErr
 		if err == nil {
 			wireOpts := opts
+			wireOpts.Prompt = wirePrompt
 			wireOpts.Attachments = wireAtts
 			wireOpts.Media = wireMedia
 			var sentGen uint64

@@ -34,6 +34,12 @@ type paneScrollAnchorState struct {
 	LastRenderedScrollY      float32
 	ScrollMoving             bool
 	StreamRevealFrames       uint8
+	PinnedTopSessionID       string
+	PinnedTopStageKey        string
+	PinnedTopFollow          bool
+	PinnedTopJustArmed       bool
+	PinnedTopOutboxSpacerH   float32
+	PinnedTopMsgHandle       ui.Handle
 }
 
 type paneCreatingSessionState struct {

@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	chat "kong/internal/ui/chat"
@@ -1101,7 +1102,10 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 		t.Fatal(err)
 	}
 	normMedia, normAtts := chat.AgentNormalizeMediaAndAttachments(nil, []string{localImg})
-	stagedAtts, stagedMedia, err := a.gwMgr().StageRemoteTurnAttachments(ctx, "gpu-box", normAtts, normMedia)
+	rawPrompt := citation.ExpandForProvider("check " + citation.Serialize(citation.Citation{
+		Version: citation.Version, Path: localImg, MediaKind: agentproto.MediaKindLocalImage, Name: "chart.png",
+	}))
+	stagedPrompt, stagedAtts, stagedMedia, err := a.gwMgr().StageRemoteTurnAttachments(ctx, "gpu-box", rawPrompt, normAtts, normMedia)
 	if err != nil {
 		t.Fatalf("stageRemoteTurnAttachments: %v", err)
 	}
@@ -1110,6 +1114,9 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	}
 	if stagedAtts[0] != stagedMedia[0].Path {
 		t.Fatalf("expected single deduplicated remote upload path, got att=%q vs media=%q", stagedAtts[0], stagedMedia[0].Path)
+	}
+	if strings.Contains(stagedPrompt, localImg) || !strings.Contains(stagedPrompt, stagedAtts[0]) {
+		t.Fatalf("expected prompt citation path rewritten to %q without %q, got %q", stagedAtts[0], localImg, stagedPrompt)
 	}
 
 	// 3. Remove the local copy and verify codexLoadImageThumbForServer loads a remote-only image via FSRead.

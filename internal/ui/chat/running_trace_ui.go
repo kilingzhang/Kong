@@ -277,7 +277,7 @@ func (a *Controller) renderAgentFocusedLiveThought(
 		gs.Scroll = &ui.ScrollState{}
 	}
 	follow := lt.running
-	settleSnap := !follow && gs.followPhase == 1
+	settleSnap := !follow && (gs.followPhase == 0 || gs.followPhase == 1)
 	if follow {
 		if gs.followPhase != 1 {
 			gs.followPhase = 1
@@ -295,6 +295,9 @@ func (a *Controller) renderAgentFocusedLiveThought(
 			gs.Scroll.Y = gs.Scroll.MaxY
 		}
 	} else {
+		if gs.followPhase == 0 {
+			gs.PinnedBottom = true
+		}
 		gs.followPhase = 2
 		if settleSnap && gs.PinnedBottom && !gs.Scroll.Scrolling() {
 			gs.Scroll.Y = gs.Scroll.MaxY
@@ -377,35 +380,38 @@ func (a *Controller) renderAgentFocusedLiveThought(
 					}
 				})
 			})
-			fadeA := float32(0.70)
-			if tc.P.Canvas.A == 255 {
-				fadeA = 0.92
-			}
-			if gs.Scroll.Y > 1 {
-				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(10).
-					IgnoreInput(true).AccessHidden(true).
-					Draw(func(pt *ui.Painter, r ui.Rect) {
-						pt.FillGradient(r, ui.LinearGradient{
-							Angle: 180,
-							Stops: []ui.GradientStop{
-								{Color: tc.P.Canvas.Alpha(fadeA), At: 0},
-								{Color: tc.P.Canvas.Alpha(0), At: 1},
-							},
-						}, 0)
-					})
-			}
-			if gs.Scroll.MaxY-gs.Scroll.Y > 1 {
-				ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(10).
-					IgnoreInput(true).AccessHidden(true).
-					Draw(func(pt *ui.Painter, r ui.Rect) {
-						pt.FillGradient(r, ui.LinearGradient{
-							Angle: 180,
-							Stops: []ui.GradientStop{
-								{Color: tc.P.Canvas.Alpha(0), At: 0},
-								{Color: tc.P.Canvas.Alpha(fadeA), At: 1},
-							},
-						}, 0)
-					})
+			showEdgeFade := a.Host == nil || !(a.Host.Material() == 0 && a.Host.IsDesktopPlatform())
+			if showEdgeFade {
+				fadeA := float32(0.70)
+				if tc.P.Canvas.A == 255 {
+					fadeA = 0.92
+				}
+				if gs.Scroll.Y > 1 {
+					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(10).
+						IgnoreInput(true).AccessHidden(true).
+						Draw(func(pt *ui.Painter, r ui.Rect) {
+							pt.FillGradient(r, ui.LinearGradient{
+								Angle: 180,
+								Stops: []ui.GradientStop{
+									{Color: tc.P.Canvas.Alpha(fadeA), At: 0},
+									{Color: tc.P.Canvas.Alpha(0), At: 1},
+								},
+							}, 0)
+						})
+				}
+				if gs.Scroll.MaxY-gs.Scroll.Y > 1 {
+					ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(10).
+						IgnoreInput(true).AccessHidden(true).
+						Draw(func(pt *ui.Painter, r ui.Rect) {
+							pt.FillGradient(r, ui.LinearGradient{
+								Angle: 180,
+								Stops: []ui.GradientStop{
+									{Color: tc.P.Canvas.Alpha(0), At: 0},
+									{Color: tc.P.Canvas.Alpha(fadeA), At: 1},
+								},
+							}, 0)
+						})
+				}
 			}
 		})
 	})
@@ -780,9 +786,6 @@ func (a *Controller) renderAgentFocusedRunningTrace(c *ui.Context, args agentMin
 	}
 
 	showLiveThought := len(args.liveThought.items) > 0 &&
-		d.activeTool == nil &&
-		d.workStats.activeCompaction == nil &&
-		(args.liveThought.running || args.liveThought.atTail) &&
 		(agentThoughtGroupBody(args.liveThought.items) != "" || agentAnyItemDetailTruncated(args.liveThought.items) != nil)
 	previewedThoughtItemKeys := make(map[string]bool)
 	if showLiveThought {

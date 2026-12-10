@@ -361,11 +361,12 @@ func (a *Controller) agentSubmitOrSteerModeDispatch(blockID, prompt string, stee
 					pv.SelectedSkills = nil
 					pv.Mentions = nil
 					pv.ResetComposerTransientState()
-					a.Host.Outbox().Enqueue(outboxui.EnqueueRequest{
+					entry := a.Host.Outbox().Enqueue(outboxui.EnqueueRequest{
 						SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt, ClientMessageID: agentproto.NewClientMessageID(), Engine: effEngine,
 						Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
 						Attachments: atts, Media: media, Skills: skills, Mentions: mentions, SkipTranslation: skipTranslation,
 					})
+					a.armChatPanePinTop(blockID, blk.SessionID, "outbox-"+entry.ID)
 					return
 				}
 			}
@@ -523,11 +524,12 @@ func (a *Controller) AgentSubmitPrompt(blockID, prompt string, skipTranslation b
 		if a.Host.Outbox().Enabled() {
 			sessSID, _ := kit.SplitServerEntityID(blk.SessionID)
 			if a.Host.Outbox().IsServerOffline(sessSID) {
-				a.Host.Outbox().Enqueue(outboxui.EnqueueRequest{
+				entry := a.Host.Outbox().Enqueue(outboxui.EnqueueRequest{
 					SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt, ClientMessageID: agentproto.NewClientMessageID(), Engine: effEngine,
 					Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
 					Attachments: atts, Media: media, Skills: skills, Mentions: mentions, SkipTranslation: skipTranslation,
 				})
+				a.armChatPanePinTop(blockID, blk.SessionID, "outbox-"+entry.ID)
 				return
 			}
 		}

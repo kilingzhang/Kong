@@ -207,41 +207,61 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	}
 	saveSnapshot(t, tt, "live-think-a3-1-initial")
 
-	// After thought #1 settles and tools run, stale thought #1 is hidden from focus area
-	// and failed exit-code badge stays hidden inside history rather than polluting main focus row.
+	// After thought #1 settles and a tool runs, the latest unsuperseded thought stays visible
+	// below the main focus row both while tools execute and during inter-tool LLM waits,
+	// while failed exit-code badges stay hidden inside history.
 	exitOne := int32(1)
 	sv.Items[1].Completed = true
 	sv.Items[1].Status = "completed"
 	sv.Items[1].DurationMs = 2_000
-	sv.Items = append(sv.Items,
-		&chat.AgentRenderItem{
-			ID: "cmd-1", TurnID: "t-live", Kind: "command", Completed: true, Status: "completed", DurationMs: 400,
-			Command: "cat internal/ui/chat/turn_trace_ui.go",
-			Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "internal/ui/chat/turn_trace_ui.go"}},
-		},
-		&chat.AgentRenderItem{
-			ID: "cmd-2", TurnID: "t-live", Kind: "command", Completed: true, Status: "failed", DurationMs: 850,
-			Command: "go test ./internal/ui/chat -run NonExistent", ExitCode: &exitOne,
-		},
-	)
+	cmd1 := &chat.AgentRenderItem{
+		ID: "cmd-1", TurnID: "t-live", Kind: "command", Completed: false, Status: "running",
+		Command: "cat internal/ui/chat/turn_trace_ui.go",
+		Actions: []agentproto.CommandActionMeta{{Kind: "read", Path: "internal/ui/chat/turn_trace_ui.go"}},
+	}
+	sv.Items = append(sv.Items, cmd1)
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt.Frame()
 
-	if tt.HasText(thought1Rendered) {
-		t.Fatalf("stale completed thought #1 followed by tools must stay folded in history; texts=%v", tt.Texts())
+	toolRunLabel := chat.AgentToolStepLabel(a.msg(), h.repoDir, cmd1)
+	toolRunBtn, okToolRun := findAccessContaining(tt, toolRunLabel)
+	th1WhileTool, okTh1WhileTool := tt.Find(thought1Rendered)
+	if !okToolRun || !okTh1WhileTool || toolRunBtn.Bounds.Y >= th1WhileTool.Y {
+		t.Fatalf("expected latest thought #1 to stay visible below active tool row %q: okTool=%v okThought=%v toolY=%.1f thoughtY=%.1f texts=%v",
+			toolRunLabel, okToolRun, okTh1WhileTool, toolRunBtn.Bounds.Y, th1WhileTool.Y, tt.Texts())
+	}
+
+	cmd1.Completed = true
+	cmd1.Status = "completed"
+	cmd1.DurationMs = 400
+	sv.Items = append(sv.Items, &chat.AgentRenderItem{
+		ID: "cmd-2", TurnID: "t-live", Kind: "command", Completed: true, Status: "failed", DurationMs: 850,
+		Command: "go test ./internal/ui/chat -run NonExistent", ExitCode: &exitOne,
+	})
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+	tt.Frame()
+
+	th1AfterTools, okTh1AfterTools := tt.Find(thought1Rendered)
+	if !okTh1AfterTools {
+		t.Fatalf("latest unsuperseded thought #1 must remain visible during inter-tool wait; texts=%v", tt.Texts())
 	}
 	failBadge := a.msg().AgentToolExitCode("1")
 	if tt.HasText(failBadge) {
 		t.Fatalf("collapsed main focus row must not pin noisy %q badge; texts=%v", failBadge, tt.Texts())
 	}
 	stepsChip := a.msg().AgentTraceExecutedSteps(2)
-	if !tt.HasText(stepsChip) || !tt.HasText(a.msg().AgentWorkingLive()) {
+	waitBtn, okWaitBtn := findAccessContaining(tt, stepsChip)
+	if !okWaitBtn || !tt.HasText(a.msg().AgentWorkingLive()) {
 		t.Fatalf("expected main focus row with %q and %q; texts=%v", a.msg().AgentWorkingLive(), stepsChip, tt.Texts())
+	}
+	if waitBtn.Bounds.Y >= th1AfterTools.Y {
+		t.Fatalf("main focus row must sit ABOVE thought #1 during inter-tool wait: focusY=%.1f thoughtY=%.1f", waitBtn.Bounds.Y, th1AfterTools.Y)
 	}
 	saveSnapshot(t, tt, "live-think-a3-2-after-tools-fail")
 
-	// When a long thought #2 arrives, main focus row says "正在思考 · 已执行 2 步" above a ~3-line scroll preview.
+	// When a long thought #2 arrives, main focus row says "正在思考 · 已执行 2 步" above a ~6-line scroll preview.
 	var th2Lines []string
 	for i := 1; i <= 22; i++ {
 		th2Lines = append(th2Lines, fmt.Sprintf("- 思考第 %02d 行：核对折叠开关、滚动锚点与状态迁移边界。", i))
@@ -270,12 +290,13 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	if line22Rect.Y < status2Btn.Bounds.Y+status2Btn.Bounds.H-1 {
 		t.Fatalf("expected live thought #2 below main focus row: line22Y=%.1f statusBottom=%.1f", line22Rect.Y, status2Btn.Bounds.Y+status2Btn.Bounds.H)
 	}
-	if (line22Rect.Y+line22Rect.H)-(status2Btn.Bounds.Y+status2Btn.Bounds.H) > 85 {
-		t.Fatalf("expected compact ~3-line (64pt) preview below main focus row, got bottom delta=%.1f", (line22Rect.Y+line22Rect.H)-(status2Btn.Bounds.Y+status2Btn.Bounds.H))
+	bottomDelta := (line22Rect.Y + line22Rect.H) - (status2Btn.Bounds.Y + status2Btn.Bounds.H)
+	if bottomDelta < 95 || bottomDelta > 135 {
+		t.Fatalf("expected compact ~6-line (112pt) preview below main focus row, got bottom delta=%.1f", bottomDelta)
 	}
 	gs2 := sv.TimelineGroupState("t-live:think:th-2")
 	if gs2.Scroll == nil || gs2.Scroll.MaxY <= 0 {
-		t.Fatalf("expected long thought #2 body to be scrollable inside 64pt cap, scroll=%+v", gs2.Scroll)
+		t.Fatalf("expected long thought #2 body to be scrollable inside 112pt cap, scroll=%+v", gs2.Scroll)
 	}
 	if !gs2.PinnedBottom || gs2.Scroll.Y < gs2.Scroll.MaxY-1 {
 		t.Fatalf("expected long live thought #2 to auto-follow bottom, pinned=%v y=%.1f maxY=%.1f", gs2.PinnedBottom, gs2.Scroll.Y, gs2.Scroll.MaxY)

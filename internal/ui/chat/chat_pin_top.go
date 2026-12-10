@@ -1,0 +1,148 @@
+package chat
+
+import (
+	"math"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/client/agentchat"
+)
+
+func clearChatPanePinTop(pv *PaneView) {
+	if pv == nil {
+		return
+	}
+	pv.ScrollAnchor.PinnedTopSessionID = ""
+	pv.ScrollAnchor.PinnedTopStageKey = ""
+	pv.ScrollAnchor.PinnedTopFollow = false
+	pv.ScrollAnchor.PinnedTopJustArmed = false
+	pv.ScrollAnchor.PinnedTopOutboxSpacerH = 0
+	pv.ScrollAnchor.PinnedTopMsgHandle = ui.Handle{}
+}
+
+func (a *Controller) armChatPanePinTop(blockID, sessionID, itemKey string) {
+	if a == nil || blockID == "" || itemKey == "" {
+		return
+	}
+	pv := a.State.Panes[blockID]
+	if pv == nil {
+		return
+	}
+	pv.ScrollAnchor.PinnedTopSessionID = sessionID
+	pv.ScrollAnchor.PinnedTopStageKey = itemKey
+	pv.ScrollAnchor.PinnedTopFollow = true
+	pv.ScrollAnchor.PinnedTopJustArmed = true
+	pv.ScrollAnchor.PinnedTopOutboxSpacerH = 0
+	pv.ScrollAnchor.PinnedTopMsgHandle = ui.Handle{}
+	pv.ScrollAnchor.HoldScrollFrames = 0
+	pv.Creating.PinnedBottom = false
+	pv.Scroll.Y = math.MaxFloat32
+}
+
+func (a *Controller) armSessionPinTop(sessionID, itemKey string) {
+	if a == nil || a.Host == nil || sessionID == "" || itemKey == "" {
+		return
+	}
+	layout := a.Host.EnsureLayout()
+	if layout == nil {
+		return
+	}
+	for _, blk := range layout.Blocks {
+		if blk != nil && blk.SessionID == sessionID {
+			a.armChatPanePinTop(blk.ID, sessionID, itemKey)
+		}
+	}
+}
+
+type latestTurnPinStageOpts struct {
+	pv                           *PaneView
+	turn                         []AgentTurnSegment
+	turnIdx                      int
+	turnCount                    int
+	isLatestTurn                 bool
+	latestTurnActive             bool
+	latestTurnHasCompletedAnswer bool
+	bottomPad                    float32
+}
+
+func resolveLatestTurnPinStage(o latestTurnPinStageOpts) (pinStageFrom int, stageH float32) {
+	pinStageFrom = -1
+	if !o.isLatestTurn || o.pv == nil {
+		return pinStageFrom, 0
+	}
+	vh := o.pv.MdLayout.ChatViewportBounds.H
+	if vh <= 0 {
+		vh = o.pv.ScrollAnchor.LastViewportH
+	}
+	if o.pv.ScrollAnchor.PinnedTopStageKey != "" {
+		for idx, seg := range o.turn {
+			if seg.UserItem != nil && seg.UserItem.Source != "workflow_script" && !IsInternalSchedulerHandoffPrompt(seg.UserItem.Text) {
+				if agentchat.ItemKey(seg.UserItem) == o.pv.ScrollAnchor.PinnedTopStageKey {
+					pinStageFrom = idx
+					break
+				}
+			}
+		}
+	} else if o.latestTurnActive && !o.latestTurnHasCompletedAnswer && o.turnCount >= 2 {
+		pinStageFrom = 0
+	}
+	if pinStageFrom < 0 {
+		return pinStageFrom, 0
+	}
+	topInset := float32(18)
+	if o.turnIdx > 0 || pinStageFrom > 0 {
+		topInset = 8
+	}
+	stageH = max(float32(0), vh-topInset-o.bottomPad)
+	return pinStageFrom, stageH
+}
+
+func (a *Controller) applyChatPanePinTopAnchor(c *ui.Context, pv *PaneView, rc *chatPaneRenderCtx, r ui.Rect) {
+	if pv == nil || pv.ScrollAnchor.PinnedTopStageKey == "" {
+		return
+	}
+	chatColRect := pv.MdLayout.ChatColHandle.Bounds(c)
+	pinMsgRect := pv.ScrollAnchor.PinnedTopMsgHandle.Bounds(c)
+	if chatColRect.H <= 0 || pinMsgRect.H <= 0 {
+		return
+	}
+	if strings.HasPrefix(pv.ScrollAnchor.PinnedTopStageKey, "outbox-") && r.H > 0 {
+		msgOffsetInCol := max(float32(0), pinMsgRect.Y-chatColRect.Y)
+		topInset := float32(18)
+		if msgOffsetInCol > 0.5 {
+			topInset = 8
+		}
+		tailContentH := max(float32(0), (chatColRect.H-rc.pinOutboxSpacerUsed)-msgOffsetInCol)
+		targetSpacer := max(float32(0), (r.H-topInset-rc.bottomPad)-tailContentH)
+		if math.Abs(float64(targetSpacer-pv.ScrollAnchor.PinnedTopOutboxSpacerH)) > 0.5 {
+			pv.ScrollAnchor.PinnedTopOutboxSpacerH = targetSpacer
+			c.Invalidate()
+		}
+	} else if pv.ScrollAnchor.PinnedTopOutboxSpacerH != 0 {
+		pv.ScrollAnchor.PinnedTopOutboxSpacerH = 0
+	}
+	if !pv.ScrollAnchor.PinnedTopFollow {
+		return
+	}
+	justArmed := pv.ScrollAnchor.PinnedTopJustArmed
+	pv.ScrollAnchor.PinnedTopJustArmed = false
+	if !justArmed && (pv.Scroll.Active() || rc.flags.holdingDisclosure) {
+		pv.ScrollAnchor.PinnedTopFollow = false
+		return
+	}
+	if pv.MdLayout.ResizeFreeze.frozen || pv.MdLayout.HasChatSelection {
+		return
+	}
+	msgOffsetInCol := max(float32(0), pinMsgRect.Y-chatColRect.Y)
+	topInset := float32(18)
+	if msgOffsetInCol > 0.5 {
+		topInset = 8
+	}
+	targetY := max(float32(0), min(pv.Scroll.MaxY, msgOffsetInCol+(18-topInset)))
+	if math.Abs(float64(pv.Scroll.Y-targetY)) > 0.5 {
+		pv.Scroll.Y = targetY
+		pv.ScrollAnchor.LastMaxY = pv.Scroll.MaxY
+		c.Invalidate()
+	}
+	pv.ScrollAnchor.LastRenderedScrollY = pv.Scroll.Y
+}

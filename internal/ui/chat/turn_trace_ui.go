@@ -17,7 +17,7 @@ import (
 
 const (
 	agentLiveThoughtMaxHeight        float32 = 180
-	agentLiveThoughtCompactMaxHeight float32 = 58
+	agentLiveThoughtCompactMaxHeight float32 = 112
 	agentThoughtExpandedMaxHeight    float32 = 320
 )
 
@@ -27,7 +27,6 @@ type agentLiveThoughtSpan struct {
 	items      []*AgentRenderItem
 	durationMs int64
 	running    bool
-	atTail     bool
 }
 
 func agentThoughtHasRenderableContent(it *AgentRenderItem) bool {
@@ -122,7 +121,6 @@ func latestLiveThoughtSpan(items []*AgentRenderItem) agentLiveThoughtSpan {
 		items:      span,
 		durationMs: durationMs,
 		running:    anyRunning && !hasLaterItem,
-		atTail:     !hasLaterItem,
 	}
 }
 
@@ -757,6 +755,7 @@ func (a *Controller) renderSettledEmptyReplyFallbackNote(
 		Source: src, Style: AgentMarkdownChatStyle,
 	})
 	NoteChatStreamReveal(tc.Pv, md)
+	a.registerAgentCitationRoot(c, tc.P, tc.Pv, trailing.ID, md, md)
 }
 
 // RenderAgentTurnTrace shows live steps in the selected timeline mode, then

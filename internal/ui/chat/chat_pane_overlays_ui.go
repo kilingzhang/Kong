@@ -81,6 +81,7 @@ func (a *Controller) renderDesktopChatFloatingPills(
 		glideAnim := a.Host.AgentScrollGlideAnim()
 		jp.OnClick(func() {
 			a.Host.TouchHapticLight(c)
+			pv.ScrollAnchor.PinnedTopFollow = false
 			pv.Creating.PinnedBottom = true
 			pv.ScrollAnchor.HoldScrollFrames = 0
 			if disableMotion {

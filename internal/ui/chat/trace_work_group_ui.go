@@ -258,72 +258,82 @@ func (a *Controller) renderAgentWorkItemsChronological(
 	}
 }
 
+func (a *Controller) renderAgentTimelineTextGroup(c *ui.Context, tc AgentTimelineTraceCtx, g AgentTimelineGroup, mdOpts *markdown.Options) {
+	t, p, tones, tx := tc.T, tc.P, tc.Tones, tc.Tx
+	pv, blockID, sv, projectRoot := tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot
+	var first *AgentRenderItem
+	body := ""
+	if len(g.Items) > 0 && g.Items[0] != nil {
+		first = g.Items[0]
+		body = strings.TrimSpace(a.Host.Translation().AssistantDisplayTextForRender(a.TranslationSnapshotForBlock(blockID, first)))
+	}
+	if body == "" && (first == nil || !first.DetailMeta.DetailTruncated) {
+		return
+	}
+	sessID := ""
+	engine := ""
+	if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
+		sessID = blk.SessionID
+		engine = a.effectivePaneEngine(blk, pv)
+	}
+	commCol := ui.Column(c.Key("timeline-text-"+g.Key)).FillWidth().MinWidth(0).Padding(3, 6, 3, 2).Gap(4)
+	commHovered := commCol.Hovered() || kit.UsesTouchControls(c)
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	commCol.Children(func() {
+		if body != "" {
+			snap := a.TranslationSnapshotForBlock(blockID, first)
+			var mdEl ui.Element
+			if _, _, isBilingual := a.Host.Translation().BilingualOverlayText(snap); isBilingual {
+				var paneTr *translationui.PaneState
+				if pv != nil {
+					paneTr = &pv.TransUI
+				}
+				mdEl = a.Host.Translation().RenderBilingualMarkdown(c, translationui.BilingualOpts{
+					T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
+					CardBg: tones.CardBg, CardBorder: tones.CardBorder, BlockID: blockID,
+					Pane: paneTr, KeyPrefix: "comm-bi-" + g.Key, Item: snap,
+					RenderText: body, MdOpts: mdOpts, Trace: true,
+				})
+			} else {
+				mdEl = a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+					T: t, Pv: pv, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx,
+					Source: body, Style: AgentMarkdownChatStyle, MarkdownOpts: mdOpts,
+				})
+			}
+			if first != nil {
+				a.registerAgentCitationRoot(c, p, pv, first.ID, mdEl, commCol)
+			}
+		}
+		if first != nil && first.DetailMeta.DetailTruncated {
+			a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Sv: sv, Item: first, Key: "commentary-pull-" + g.Key})
+		}
+		if first != nil {
+			snap := a.TranslationSnapshotForBlock(blockID, first)
+			var paneTr *translationui.PaneState
+			if pv != nil {
+				paneTr = &pv.TransUI
+			}
+			a.Host.Translation().RenderAssistantOverlay(c, translationui.AssistantOverlayOpts{
+				T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
+				CardBg: tones.CardBg, CardBorder: tones.CardBorder, Tx: tx,
+				Pane: paneTr, SessionID: sessID, EffEngine: engine, Item: snap, DisableMotion: disableMotion,
+			})
+			if commHovered {
+				a.Host.Translation().RenderHoverActionButton(c, translationui.HoverBtnOpts{
+					P: p, Secondary: tones.Secondary, Tx: tx, SessionID: sessID, Engine: engine, Item: snap, DisableMotion: disableMotion,
+				})
+			}
+		}
+	})
+}
+
 func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTraceCtx, g AgentTimelineGroup, forceOpen, flattenTools bool, glintProg float32) {
 	t, p, tones, tx := tc.T, tc.P, tc.Tones, tc.Tx
 	pv, blockID, sv, projectRoot, traceKey := tc.Pv, tc.BlockID, tc.Sv, tc.ProjectRoot, tc.TraceKey
 	mdOpts := a.AgentTraceMarkdownOptions(c, AgentMarkdownOptsArgs{T: t, P: p, Tones: tones, Pv: pv, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx})
 	switch g.Kind {
 	case AgentTimelineText:
-		var first *AgentRenderItem
-		body := ""
-		if len(g.Items) > 0 && g.Items[0] != nil {
-			first = g.Items[0]
-			body = strings.TrimSpace(a.Host.Translation().AssistantDisplayTextForRender(a.TranslationSnapshotForBlock(blockID, first)))
-		}
-		if body == "" && (first == nil || !first.DetailMeta.DetailTruncated) {
-			return
-		}
-		sessID := ""
-		engine := ""
-		if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
-			sessID = blk.SessionID
-			engine = a.effectivePaneEngine(blk, pv)
-		}
-		commCol := ui.Column(c.Key("timeline-text-"+g.Key)).FillWidth().MinWidth(0).Padding(3, 6, 3, 2).Gap(4)
-		commHovered := commCol.Hovered() || kit.UsesTouchControls(c)
-		disableMotion := a.Host.AgentMotionDisabled(c)
-		commCol.Children(func() {
-			if body != "" {
-				snap := a.TranslationSnapshotForBlock(blockID, first)
-				if _, _, isBilingual := a.Host.Translation().BilingualOverlayText(snap); isBilingual {
-					var paneTr *translationui.PaneState
-					if pv != nil {
-						paneTr = &pv.TransUI
-					}
-					a.Host.Translation().RenderBilingualMarkdown(c, translationui.BilingualOpts{
-						T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
-						CardBg: tones.CardBg, CardBorder: tones.CardBorder, BlockID: blockID,
-						Pane: paneTr, KeyPrefix: "comm-bi-" + g.Key, Item: snap,
-						RenderText: body, MdOpts: mdOpts, Trace: true,
-					})
-				} else {
-					a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
-						T: t, Pv: pv, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx,
-						Source: body, Style: AgentMarkdownChatStyle, MarkdownOpts: mdOpts,
-					})
-				}
-			}
-			if first != nil && first.DetailMeta.DetailTruncated {
-				a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Sv: sv, Item: first, Key: "commentary-pull-" + g.Key})
-			}
-			if first != nil {
-				snap := a.TranslationSnapshotForBlock(blockID, first)
-				var paneTr *translationui.PaneState
-				if pv != nil {
-					paneTr = &pv.TransUI
-				}
-				a.Host.Translation().RenderAssistantOverlay(c, translationui.AssistantOverlayOpts{
-					T: t, P: p, Secondary: tones.Secondary, Tertiary: tones.Tertiary,
-					CardBg: tones.CardBg, CardBorder: tones.CardBorder, Tx: tx,
-					Pane: paneTr, SessionID: sessID, EffEngine: engine, Item: snap, DisableMotion: disableMotion,
-				})
-				if commHovered {
-					a.Host.Translation().RenderHoverActionButton(c, translationui.HoverBtnOpts{
-						P: p, Secondary: tones.Secondary, Tx: tx, SessionID: sessID, Engine: engine, Item: snap, DisableMotion: disableMotion,
-					})
-				}
-			}
-		})
+		a.renderAgentTimelineTextGroup(c, tc, g, mdOpts)
 		return
 	case AgentTimelineThinking:
 		mode := agentThoughtOpenDefault

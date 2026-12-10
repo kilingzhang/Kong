@@ -59,6 +59,9 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		proj, _ := a.AgentFindProject(sess.ProjectID)
 		hasMobileOutbox := len(a.Host.Outbox().EntriesForSession(sess.ID)) > 0
 		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.Items) == 0 && len(sv.Sched.QueuedTurns) == 0 && len(sv.Sched.PendingSystemEvents) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !sv.Truncated && sess.Status != "running" && a.Host.WorktreeUI().SetupSnapshot(sess.ID) == nil {
+			if pv.ScrollAnchor.PinnedTopSessionID != "" && pv.ScrollAnchor.PinnedTopSessionID != sess.ID {
+				clearChatPanePinTop(pv)
+			}
 			pv.ScrollAnchor.LastSessionID = sess.ID
 			pv.ScrollAnchor.LastContentSeq = sv.ContentSeq
 			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, M: m, Tx: tx, Blk: blk, Pv: pv, Proj: proj, Sess: sess, hasSession: true, PaneW: paneW})

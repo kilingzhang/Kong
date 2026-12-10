@@ -1,12 +1,12 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"context"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
 	"kong/internal/cosmos"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -706,9 +706,19 @@ func (a *Controller) ApplyBoundAtomicTurnStart(sv *SessionView, pv *PaneView, re
 			}
 		}
 		if pv != nil {
-			pv.Creating.PinnedBottom = true
-			pv.ScrollAnchor.HoldScrollFrames = 0
-			pv.Scroll.Y = math.MaxFloat32
+			pinKey := ""
+			for _, it := range sv.Items {
+				if it != nil && it.Kind == "user" && (it.TurnID == startedTurnID || startedTurnID == "") {
+					pinKey = agentchat.ItemKey(it)
+				}
+			}
+			if pinKey != "" && req.BlockID != "" {
+				a.armChatPanePinTop(req.BlockID, sessID, pinKey)
+			} else {
+				pv.Creating.PinnedBottom = true
+				pv.ScrollAnchor.HoldScrollFrames = 0
+				pv.Scroll.Y = math.MaxFloat32
+			}
 		}
 	} else {
 		a.finishAgentGoalCommand(sessID, req.Prompt, sv)

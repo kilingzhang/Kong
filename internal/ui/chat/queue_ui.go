@@ -166,6 +166,9 @@ func (a *Controller) applyAgentQueueSessionEvent(sv *SessionView, ev agentproto.
 			}
 		}
 		sv.ContentSeq++
+		if !isSysEvent && optID != "" {
+			a.armSessionPinTop(ev.SessionID, optID)
+		}
 		return true
 
 	case "queued_turn_failed":
@@ -322,7 +325,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 	gen := a.gwMgr.ServerGenFor(sid)
 	a.gwMgr.RunAgentRPC(func() {
 		stageCtx, stageCancel := context.WithTimeout(context.Background(), a.gwMgr.RemoteAttachmentStageTimeout(sid, atts, cleanMedia))
-		wireAtts, wireMedia, stageErr := a.gwMgr.StageRemoteTurnAttachments(stageCtx, sid, atts, cleanMedia)
+		wirePrompt, wireAtts, wireMedia, stageErr := a.gwMgr.StageRemoteTurnAttachments(stageCtx, sid, opts.Prompt, atts, cleanMedia)
 		stageCancel()
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
@@ -330,6 +333,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 		err := stageErr
 		if err == nil {
 			wireOpts := opts
+			wireOpts.Prompt = wirePrompt
 			wireOpts.Attachments = wireAtts
 			wireOpts.Media = wireMedia
 			var sentGen uint64
@@ -387,6 +391,7 @@ func (a *Controller) agentInsertDispatchedQueueOptimisticItem(sv *SessionView, s
 	sv.Items = append(sv.Items, optItem)
 	sv.IndexRenderItem(optItem)
 	sv.ContentSeq++
+	a.armSessionPinTop(sessionID, optID)
 }
 
 func (a *Controller) agentMoveQueuedTurn(sessionID, queueID, targetID string, before bool) {
@@ -626,9 +631,13 @@ func (a *Controller) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 	sv.ContentSeq++
 
 	if pv := a.State.Panes[blockID]; pv != nil {
-		pv.Creating.PinnedBottom = true
-		pv.ScrollAnchor.HoldScrollFrames = 0
-		pv.Scroll.Y = math.MaxFloat32
+		if optID != "" {
+			a.armChatPanePinTop(blockID, sessionID, optID)
+		} else {
+			pv.Creating.PinnedBottom = true
+			pv.ScrollAnchor.HoldScrollFrames = 0
+			pv.Scroll.Y = math.MaxFloat32
+		}
 	}
 	a.Host.InvalidateAllWindows()
 

@@ -1,12 +1,12 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
-	"kong/internal/client/gateway"
 	"encoding/json"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	"kong/internal/client/gateway"
+	"kong/internal/ui/kit"
 	"math"
 	"slices"
 	"strings"
@@ -510,6 +510,7 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 		pv.ResetComposerTransientState()
 		a.Host.ResetTDTransientState(blk.ID)
 		pv.ClearDraftAll()
+		clearChatPanePinTop(pv)
 		pv.Creating.PinnedBottom = true
 		pv.ScrollAnchor.HoldScrollFrames = 0
 		pv.ScrollAnchor.DisclosureAnimating = false
@@ -542,9 +543,11 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 			a.restorePersistedSessionDraftToView(sessionID, sv)
 		}
 		if sv.SavedPane.HasSavedPaneState {
+			clearChatPanePinTop(pv)
 			restoreAgentPaneDraftFromSession(pv, sv)
 		} else {
 			pv.ClearDraftAll()
+			clearChatPanePinTop(pv)
 			pv.Creating.PinnedBottom = true
 			pv.Scroll.Y = math.MaxFloat32
 		}
