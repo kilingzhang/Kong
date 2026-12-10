@@ -999,7 +999,6 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	a.prefs.Developer.MinimalStream = true
 	a.motion = int(kit.MotionOff)
 	a.prefs.Interface.Motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
@@ -1038,6 +1037,20 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 				Status:     agentproto.SubagentStatusInterrupted,
 			},
 		},
+		agentproto.Session{
+			ID:        "sess-sub-s3",
+			ProjectID: proj.ID,
+			Title:     "Explore",
+			Status:    "running",
+			Lineage:   agentproto.SessionLineage{ParentSessionID: sess.ID, Kind: "subagent"},
+			ProviderSubagent: &agentproto.ProviderSubagentMeta{
+				SubagentID: "claude:th-s3",
+				AgentPath:  "/root/explore",
+				Role:       "Explore",
+				Prompt:     "Inspect trace disclosure gutter alignment",
+				Status:     agentproto.SubagentStatusRunning,
+			},
+		},
 	)
 	a.chatCtrl().ApplyAgentIndex(snap)
 
@@ -1048,6 +1061,8 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-1"
 	sv.Items = []*chat.AgentRenderItem{
 		{ID: "u-1", TurnID: "turn-1", Kind: "user", Text: "Run workers", StartedAtMs: now - 12000},
 		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Command: "echo step1", Status: "completed", Completed: true, StartedAtMs: now - 11000, CompletedAtMs: now - 10000},
@@ -1068,6 +1083,14 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 				Message: "Stopped cleanly.", StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
 			}},
 		},
+		{
+			ID: "subagent:s3", TurnID: "turn-1", Kind: "subagent", Status: agentproto.SubagentStatusRunning, Completed: false, StartedAtMs: now - 4000,
+			Subagents: []agentproto.SubagentStateMeta{{
+				SessionID: "sess-sub-s3", SubagentID: "claude:th-s3", ThreadID: "th-s3", AgentPath: "/root/explore",
+				Role: "Explore", Title: "Explore", Status: agentproto.SubagentStatusRunning,
+				Message: "Inspect trace disclosure gutter alignment", StartedAtMs: now - 4000,
+			}},
+		},
 	}
 	for _, it := range sv.Items {
 		sv.IndexRenderItem(it)
@@ -1076,46 +1099,27 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	s1Loc, ok1 := tt.Find("Keepalive25 · Failed")
-	if !ok1 {
-		t.Fatalf("expected Keepalive25 subagent card button, texts=%v", tt.Texts())
+	// Default focused A3 mode hides settled subagents inside unified history and surfaces active subagent with prompt-derived title below the focus row.
+	if tt.HasText("Keepalive25") || tt.HasText("Keepalive25b") {
+		t.Fatalf("expected settled subagents folded inside focused running history, texts=%v", tt.Texts())
 	}
-	var s2Loc ui.Rect
-	var ok2 bool
-	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, "Keepalive25b · ") {
-			s2Loc = info.Bounds
-			ok2 = true
-			break
-		}
+	ephBtn, okEph := tt.AccessByRole(ui.RoleButton, "Running probe_live --check · 5 steps")
+	if !okEph {
+		t.Fatalf("expected single focused main row with step count, access=%+v", tt.AccessAll())
 	}
-	if !ok2 {
-		t.Fatalf("expected Keepalive25b subagent card button, texts=%v", tt.Texts())
+	activeSubBtn, okActiveSub := findAccessContaining(tt, "Inspect trace disclosure gutter alignment")
+	if !okActiveSub || !tt.HasText("Explore") {
+		t.Fatalf("expected active subagent to show concrete prompt title + role badge, ok=%v texts=%v access=%+v", okActiveSub, tt.Texts(), tt.AccessAll())
 	}
-	if s1Loc.H < 26 || s2Loc.H < 26 {
-		t.Fatalf("expected standalone subagent card min height >= 26pt, got s1.H=%.1f s2.H=%.1f", s1Loc.H, s2Loc.H)
+	if activeSubBtn.Bounds.H < 26 {
+		t.Fatalf("expected standalone subagent row min height >= 26pt, got %.1f", activeSubBtn.Bounds.H)
 	}
-	if gap := s2Loc.Y - (s1Loc.Y + s1Loc.H); gap < 5 {
-		t.Fatalf("expected >= 5pt vertical gap between consecutive standalone subagent cards, got %.1f (s1=%+v s2=%+v)", gap, s1Loc, s2Loc)
+	if gap := activeSubBtn.Bounds.Y - (ephBtn.Bounds.Y + ephBtn.Bounds.H); gap < 4 {
+		t.Fatalf("expected vertical gap between focus row and active subagent, got %.1f", gap)
 	}
 
-	var ephBounds ui.Rect
-	foundEph := false
-	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Bounds.Y < s1Loc.Y && info.Bounds.Y > 110 && info.Bounds.X == s1Loc.X {
-			ephBounds = info.Bounds
-			foundEph = true
-		}
-	}
-	if !foundEph {
-		t.Fatalf("expected running ephemeral trace header button above Keepalive25, access=%+v", tt.AccessAll())
-	}
-	if gap := s1Loc.Y - (ephBounds.Y + ephBounds.H); gap < 5 {
-		t.Fatalf("expected >= 5pt vertical gap between ephemeral trace row and subagent card, got %.1f (eph=%+v s1=%+v)", gap, ephBounds, s1Loc)
-	}
-
-	// Verify chronological mode running trace also separates every tool step and subagent card.
-	a.prefs.Developer.MinimalStream = false
+	// Detailed expanded mode renders every chronological step and subagent card with >= 5pt gaps.
+	a.prefs.Developer.ExpandDetailedSteps = true
 	sv.ContentSeq++
 	tt.Frame()
 	cmd1Btn, okB1 := tt.Find("Ran echo step1")
@@ -1131,52 +1135,58 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 		t.Fatalf("expected >= 5pt gap between Keepalive25 and cmd2, got %.1f", gap)
 	}
 
-	// Settle turn in MinimalStream mode with a final answer and verify worked-for summary spacing and expanded body step spacing.
-	a.prefs.Developer.MinimalStream = true
+	// Settle turn in default focused mode with a final answer -> Keepalive25/25b and s3 fold cleanly into "Worked for ..., 3 subagents".
+	a.prefs.Developer.ExpandDetailedSteps = false
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
 	sv.Items[3].Status = "completed"
 	sv.Items[3].Completed = true
-	sv.Items[3].CompletedAtMs = now - 4000
+	sv.Items[3].CompletedAtMs = now - 3500
+	sv.Items[5].Status = agentproto.SubagentStatusCompleted
+	sv.Items[5].Completed = true
+	sv.Items[5].CompletedAtMs = now - 3000
+	sv.Items[5].DurationMs = 1000
+	sv.Items[5].Subagents[0].Status = agentproto.SubagentStatusCompleted
+	sv.Items[5].Subagents[0].CompletedAtMs = now - 3000
+	_, snap2, _, _ := h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
+		ParentSessionID: sess.ID, ThreadID: "th-s3", Title: "Explore", Status: agentproto.SubagentStatusCompleted,
+		Role: "Explore", Prompt: "Inspect trace disclosure gutter alignment",
+		StartedAtMs: now - 4000, CompletedAtMs: now - 3000,
+	})
+	a.chatCtrl().ApplyAgentIndex(snap2)
 	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "a-1", TurnID: "turn-1", Kind: "assistant", Phase: "final_answer",
-		Text: "Done auditing workers.", Completed: true, StartedAtMs: now - 3000, CompletedAtMs: now - 2000,
+		Text: "Done auditing workers.", Completed: true, DurationMs: 9000, StartedAtMs: now - 2500, CompletedAtMs: now - 2000,
 	})
-	sv.IndexRenderItem(sv.Items[len(sv.Items)-1])
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
+	}
 	sv.ContentSeq++
 	tt.Frame()
 	tt.Frame()
 
-	s1Settled, ok1 := tt.Find("Keepalive25 · Failed")
-	if !ok1 {
-		t.Fatalf("expected Keepalive25 subagent card in settled turn, texts=%v", tt.Texts())
+	if tt.HasText("Keepalive25") || tt.HasText("Inspect trace disclosure gutter alignment") {
+		t.Fatalf("settled turn in focused mode must fold completed subagents inside Worked for, texts=%v", tt.Texts())
 	}
-	var workedBtn ui.Rect
-	foundWorked := false
-	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Bounds.Y < s1Settled.Y && info.Bounds.Y > 110 && info.Bounds.X == s1Settled.X {
-			workedBtn = info.Bounds
-			foundWorked = true
-		}
-	}
-	if !foundWorked {
-		t.Fatalf("expected settled worked-for disclosure button, access=%+v", tt.AccessAll())
-	}
-	if gap := s1Settled.Y - (workedBtn.Y + workedBtn.H); gap < 5 {
-		t.Fatalf("expected >= 5pt vertical gap between settled worked-for header and subagent card, got %.1f (worked=%+v s1=%+v)", gap, workedBtn, s1Settled)
+	workedBtn, okWorked := findAccessContaining(tt, "3 subagents")
+	if !okWorked {
+		t.Fatalf("expected settled Worked for label with 3 subagents, access=%+v texts=%v", tt.AccessAll(), tt.Texts())
 	}
 
-	tt.ClickAt(workedBtn.X+workedBtn.W/2, workedBtn.Y+workedBtn.H/2)
+	tt.ClickAt(workedBtn.Bounds.X+workedBtn.Bounds.W/2, workedBtn.Bounds.Y+workedBtn.Bounds.H/2)
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 
 	cmd1Loc, okC1 := tt.Find("Ran echo step1")
+	s1Exp, okS1Exp := findAccessContaining(tt, "Keepalive25")
 	cmd2Loc, okC2 := tt.Find("Ran probe_live --check")
-	if !okC1 || !okC2 {
-		t.Fatalf("expected expanded worked-for steps visible, ok1=%v ok2=%v texts=%v", okC1, okC2, tt.Texts())
+	if !okC1 || !okS1Exp || !okC2 {
+		t.Fatalf("expected expanded worked-for steps and subagents visible, ok1=%v s1=%v ok2=%v texts=%v", okC1, okS1Exp, okC2, tt.Texts())
 	}
-	if headerGap := cmd1Loc.Y - (workedBtn.Y + workedBtn.H); headerGap < 0 || headerGap > 10 {
-		t.Fatalf("expected tight coupling between worked-for header and expanded body (0..10pt), got %.1f", headerGap)
+	if !(cmd1Loc.Y < s1Exp.Bounds.Y && s1Exp.Bounds.Y < cmd2Loc.Y) {
+		t.Fatalf("expected chronological subagent interleaved inside expanded Worked for, cmd1=%.1f s1=%.1f cmd2=%.1f", cmd1Loc.Y, s1Exp.Bounds.Y, cmd2Loc.Y)
 	}
-	if stepGap := cmd2Loc.Y - (cmd1Loc.Y + cmd1Loc.H); stepGap < 2 {
-		t.Fatalf("expected >= 2pt gap between expanded timeline steps, got %.1f", stepGap)
+	if headerGap := cmd1Loc.Y - (workedBtn.Bounds.Y + workedBtn.Bounds.H); headerGap < 0 || headerGap > 12 {
+		t.Fatalf("expected tight coupling between worked-for header and expanded body (0..12pt), got %.1f", headerGap)
 	}
 }

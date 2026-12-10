@@ -239,7 +239,7 @@ func TestLegacyDeviceSettingsAdoptOnceFromServerSnapshot(t *testing.T) {
 		"shortcuts": {"recorded": {"client.sidebar.toggle": "cmd+shift+k"}},
 		"updates": {"channel": "beta"},
 		"terminal": {"scrollback_mb": 64},
-		"developer": {"minimal_stream": true},
+		"developer": {"metal_hud": true},
 		"remote_desktop": {"max_fps": 120},
 		"composer": {"last_project_id": "proj-legacy"}
 	}`)
@@ -257,7 +257,7 @@ func TestLegacyDeviceSettingsAdoptOnceFromServerSnapshot(t *testing.T) {
 	if a.prefs.Interface.SidebarWidth != 311 || a.sidebarWidth != 311 || a.prefs.Notifications.Position != 2 ||
 		a.prefs.Shortcuts.Recorded["client.sidebar.toggle"] != "cmd+shift+k" ||
 		a.prefs.Updates.Channel != "beta" || a.prefs.Terminal.ScrollbackMB != 64 ||
-		!a.prefs.Developer.MinimalStream || a.prefs.RemoteDesktop.MaxFPS != 120 ||
+		!a.prefs.Developer.MetalHUD || a.prefs.RemoteDesktop.MaxFPS != 120 ||
 		a.prefs.Composer.LastProjectID != "proj-legacy" {
 		t.Fatalf("legacy device settings not adopted: iface=%+v notifications=%+v shortcuts=%+v updates=%+v terminal=%+v developer=%+v rd=%+v composer=%+v",
 			a.prefs.Interface, a.prefs.Notifications, a.prefs.Shortcuts, a.prefs.Updates,

@@ -378,7 +378,6 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 	_ = h
 	tt.SetSize(1080, 720)
 	a.motion = int(kit.MotionOff)
-	a.prefs.Developer.MinimalStream = true
 	a.setLanguage("zh-Hans")
 
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
@@ -416,7 +415,7 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 	}
 	reminderR, ok := tt.Find(a.msg().SchedOrcEventUserFollowUpTitle())
 	if !ok {
-		t.Fatalf("expected inline steer reminder card rendered in MinimalStream live mode")
+		t.Fatalf("expected inline steer reminder card rendered in default focused timeline mode")
 	}
 	afterR, ok := tt.Find("收尾当前测试后交回规划者。")
 	if !ok {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/citation"
 	"kong/internal/ui/kit"
@@ -178,6 +180,13 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	if strings.TrimSpace(citation.RestoreInPrompt(wire)) != strings.TrimSpace(draft) {
 		t.Fatalf("sent text does not restore to the draft:\n%q\n%q", citation.RestoreInPrompt(wire), draft)
 	}
+	// Finish the first turn so the picture submit starts a new turn instead of
+	// steering the running one.
+	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+		"threadId": "thr-file-context",
+		"turn":     map[string]any{"id": "turn-1", "status": "completed", "items": []any{}},
+	})
+	h.pump(a, tt)
 	if pv.Draft != "" {
 		t.Fatalf("composer kept %q", pv.Draft)
 	}
@@ -227,11 +236,25 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	}
 	a.explorer().OpenFilePreviewFromBlock(chatID, root, kit.FilePreviewTarget{Path: picture})
 	settle()
-	draftBefore := pv.Draft
 	click(t, tt, a.msg().FilePreviewAddFileToChat())
 	settle()
-	if !slices.Equal(pv.Attachments, []string{picture}) || pv.Draft != draftBefore {
-		t.Fatalf("picture: attachments %v, draft %q", pv.Attachments, pv.Draft)
+	if len(pv.Attachments) != 0 || len(pv.Media) != 0 {
+		t.Fatalf("picture kept legacy top attachments=%v media=%+v", pv.Attachments, pv.Media)
+	}
+	got = attached()
+	if len(got) != 2 || got[1].Path != picture || got[1].MediaKind != agentproto.MediaKindLocalImage {
+		t.Fatalf("picture inline citations = %+v, draft %q", got, pv.Draft)
 	}
 	saveCitationSnapshot(t, tt, "file-picture")
+
+	a.chatCtrl().AgentSubmitOrSteer(chatID, pv.Draft)
+	settle()
+	if len(turns) != 2 {
+		t.Fatalf("sent %d turns, want 2", len(turns))
+	}
+	if !slices.ContainsFunc(turns[1].Input, func(in mockTurnInput) bool {
+		return in.Type == "localImage" && in.Path == picture
+	}) {
+		t.Fatalf("sent turn missing structured localImage input for %q: %+v", picture, turns[1].Input)
+	}
 }

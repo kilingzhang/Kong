@@ -1181,9 +1181,8 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 		t.Fatalf("expected pinnedBottom to stay true when thread fits in viewport (MaxY=%.1f)", pv.Scroll.MaxY)
 	}
 
-	// In minimal mode the live row stays in place between tools; only its
-	// expanded view needs a separate Working indicator.
-	a.prefs.Developer.MinimalStream = true
+	// In default focused mode the live row says "Working · 2 steps" between
+	// tools without a separate trailing Working row; expanding reveals history above.
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-2"
 	sv.Items = append(sv.Items,
@@ -1195,8 +1194,17 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if tt.HasText("Working") {
-		t.Fatalf("collapsed completed tool group between steps must not bounce a trailing Working row; texts=%v", tt.Texts())
+	workingCount := 0
+	for _, s := range tt.Texts() {
+		if s == "Working" {
+			workingCount++
+		}
+	}
+	if workingCount != 1 {
+		t.Fatalf("expected single Working main focus row between completed tools, got %d; texts=%v", workingCount, tt.Texts())
+	}
+	if hasAccessContaining(tt, "Ran pwd") {
+		t.Fatalf("expected completed tools folded in default focused mode; texts=%v", tt.Texts())
 	}
 	// Latest turn on 2+ turn conversation creates viewport stage height for natural downward growth.
 	if pv.Scroll.MaxY <= 1 {
@@ -1206,13 +1214,22 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 		t.Fatalf("expected Turn 2 auto-followed to bottom stage, pinned=%v y=%.1f maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
-	// Expand Turn 2's completed tool group while still running: trailing Working now appears.
-	click(t, tt, "Ran 2 commands · 2 steps")
+	// Expand Turn 2's history above the single Working row: still only one Working row, with Ran pwd above it.
+	click(t, tt, "Working · 2 steps")
 	tt.Advance(20 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("Working") {
-		t.Fatalf("expanded completed tool group during running turn should show trailing Working; texts=%v", tt.Texts())
+	if !hasAccessContaining(tt, "Ran pwd") || !hasAccessContaining(tt, "Ran ls") {
+		t.Fatalf("expanding focused history did not reveal Ran pwd/Ran ls; texts=%v", tt.Texts())
+	}
+	workingCount = 0
+	for _, s := range tt.Texts() {
+		if s == "Working" {
+			workingCount++
+		}
+	}
+	if workingCount != 1 {
+		t.Fatalf("expanding history must keep the single bottom Working row, got %d; texts=%v", workingCount, tt.Texts())
 	}
 }
 
@@ -1369,14 +1386,13 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 		t.Fatalf("expected single answered card, found %d", count)
 	}
 
-	// 2. MinimalStream mode: live running turn keeps answered card inline above live working tool.
-	a.prefs.Developer.MinimalStream = true
+	// 2. Default focused mode: live running turn keeps answered card inline above live working tool.
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.ActiveTurnID = "turn-min-live"
 	sv.Status = "running"
 	sv.Disclosures.AnsweredUserInputs = nil
 	sv.Items = []*chat.AgentRenderItem{
-		{ID: "u-min", TurnID: "turn-min-live", Kind: "user", Completed: true, Status: "completed", Text: "Run minimal flow"},
+		{ID: "u-min", TurnID: "turn-min-live", Kind: "user", Completed: true, Status: "completed", Text: "Run focused flow"},
 		{ID: "th-min", TurnID: "turn-min-live", Kind: "thought", Completed: true, Status: "completed", ThoughtText: "Thinking before question."},
 		{
 			ID:        agentproto.AnsweredInputTurnItemID("req-min-1"),
@@ -1387,7 +1403,7 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 			AnsweredInput: &agentproto.AnsweredInputRecord{
 				ID:        "req-min-1",
 				TurnID:    "turn-min-live",
-				Questions: []agentproto.PendingQuestion{{ID: "q1", Question: "Minimal mode choice?"}},
+				Questions: []agentproto.PendingQuestion{{ID: "q1", Question: "Focused mode choice?"}},
 				Answers:   map[string][]string{"q1": {"Full preset"}},
 			},
 		},
@@ -1400,29 +1416,29 @@ func TestAnsweredUserInputTimelineChronologicalPlacement(t *testing.T) {
 	liveCard, okCard := tt.Find("Full preset")
 	liveCmd, okLive := tt.Find(tx.AgentToolRunningCommand("go test ./..."))
 	if !okCard || !okLive {
-		t.Fatalf("expected answered card and live command in MinimalStream mode (card=%v live=%v), texts=%v", okCard, okLive, tt.Texts())
+		t.Fatalf("expected answered card and live command in focused mode (card=%v live=%v), texts=%v", okCard, okLive, tt.Texts())
 	}
 	if !(liveCard.Y < liveCmd.Y) {
-		t.Fatalf("expected answered card above live running tool in MinimalStream mode, got cardY=%.1f liveY=%.1f", liveCard.Y, liveCmd.Y)
+		t.Fatalf("expected answered card above live running tool in focused mode, got cardY=%.1f liveY=%.1f", liveCard.Y, liveCmd.Y)
 	}
 
-	// Settle MinimalStream turn with final answer -> card stays above final answer.
+	// Settle focused turn with final answer -> card stays above final answer.
 	sv.ActiveTurnID = ""
 	sv.Status = "idle"
 	sv.Items[3].Completed = true
 	sv.Items[3].Status = "completed"
 	sv.Items = append(sv.Items, &chat.AgentRenderItem{
 		ID: "ans-min", TurnID: "turn-min-live", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
-		Text: "Minimal turn settled.",
+		Text: "Focused turn settled.",
 	})
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt.Frame()
 
 	settledCard, okCard := tt.Find("Full preset")
-	settledAns, okAns := tt.Find("Minimal turn settled.")
+	settledAns, okAns := tt.Find("Focused turn settled.")
 	if !okCard || !okAns || !(settledCard.Y < settledAns.Y) {
-		t.Fatalf("expected settled MinimalStream card above final answer, card=%v(%.1f) ans=%v(%.1f)", okCard, settledCard.Y, okAns, settledAns.Y)
+		t.Fatalf("expected settled focused card above final answer, card=%v(%.1f) ans=%v(%.1f)", okCard, settledCard.Y, okAns, settledAns.Y)
 	}
 }
 

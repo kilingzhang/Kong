@@ -15,7 +15,7 @@ import (
 	settingsui "kong/internal/ui/settings"
 )
 
-func TestMinimalStreamSwitchChangesCurrentTimeline(t *testing.T) {
+func TestExpandDetailedStepsSwitchChangesCurrentTimeline(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
@@ -56,9 +56,9 @@ func TestMinimalStreamSwitchChangesCurrentTimeline(t *testing.T) {
 	settings := testpreview.NewTester(t, a.settingsView, 900, 700)
 	toggle := func() {
 		t.Helper()
-		sw, ok := settings.AccessByRole(ui.RoleSwitch, a.msg().ExperimentalMinimalStreamTitle())
+		sw, ok := settings.AccessByRole(ui.RoleSwitch, a.msg().ExperimentalExpandDetailedStepsTitle())
 		if !ok {
-			t.Fatal("missing minimal timeline switch in session settings")
+			t.Fatal("missing expand detailed steps switch in session settings")
 		}
 		settings.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
 		settings.Frame()
@@ -76,24 +76,27 @@ func TestMinimalStreamSwitchChangesCurrentTimeline(t *testing.T) {
 			prevY = r.Y
 		}
 	}
-	checkFull()
-	saveSnapshot(t, tt, "timeline-standard")
-	click(t, tt, "Ran go vet .") // Inspecting a step must not open the minimal timeline by default.
-	toggle()
-	if !a.prefs.Developer.MinimalStream {
-		t.Fatal("click did not enable the minimal timeline")
+
+	// Default is now focused A3 mode.
+	if a.prefs.Developer.ExpandDetailedSteps {
+		t.Fatal("expected ExpandDetailedSteps off by default")
 	}
 	if tt.HasText(earlier) || !tt.HasText(latest) || hasAccessContaining(tt, "Ran go build .") || hasAccessContaining(tt, "Ran go vet .") {
-		t.Fatalf("minimal timeline must fold past notes and completed steps, not the latest note; texts=%v", tt.Texts())
+		t.Fatalf("focused timeline must fold past notes and completed steps, not the latest note; texts=%v", tt.Texts())
 	}
 	live := "Running go test . · 3 steps"
-	if _, ok := tt.Find("· 3 steps"); !ok {
-		t.Fatalf("minimal timeline must show the current action and visible total; texts=%v", tt.Texts())
+	if _, ok := tt.Find("3 steps"); !ok {
+		t.Fatalf("focused timeline must show the current action and total step chip; texts=%v", tt.Texts())
 	}
-	saveSnapshot(t, tt, "timeline-minimal")
+	saveSnapshot(t, tt, "timeline-a3-focused")
 	click(t, tt, live)
 	if !hasAccessContaining(tt, "Ran go build .") || !hasAccessContaining(tt, "Ran go vet .") {
 		t.Fatal("expanding the live row did not restore the completed steps")
+	}
+	buildR, _ := tt.Find("Ran go build .")
+	liveBtn, _ := tt.AccessByRole(ui.RoleButton, live)
+	if buildR.Y >= liveBtn.Bounds.Y {
+		t.Fatalf("expanded history in A3 must open above main focus row: buildY=%.1f liveY=%.1f", buildR.Y, liveBtn.Bounds.Y)
 	}
 	click(t, tt, live)
 	updates, ok := findAccessContaining(tt, "· 1 update")
@@ -103,6 +106,19 @@ func TestMinimalStreamSwitchChangesCurrentTimeline(t *testing.T) {
 	click(t, tt, updates.Name)
 	if !tt.HasText(earlier) {
 		t.Fatal("expanding the updates did not restore the earlier note")
+	}
+
+	// Turn ON "Always expand detailed steps" -> immediate chronological view.
+	toggle()
+	if !a.prefs.Developer.ExpandDetailedSteps {
+		t.Fatal("click did not enable Always expand detailed steps")
+	}
+	checkFull()
+	saveSnapshot(t, tt, "timeline-expanded-steps")
+	click(t, tt, "Ran go vet .")
+	toggle()
+	if hasAccessContaining(tt, "Ran go build .") {
+		t.Fatal("switching back off did not restore focused timeline")
 	}
 	toggle()
 	checkFull()
@@ -135,7 +151,6 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "zh-Hans"
-	a.prefs.Developer.MinimalStream = true
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("LiveThinking", h.repoDir)
@@ -156,40 +171,44 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
 	sv.Hydration.Hydrated = true
 	sv.Status, sv.ActiveTurnID = "running", "t-live"
-	const thought1Text = "先检查 running_trace_ui.go 与 turn_trace_ui.go 的分组渲染逻辑。"
+	const thought1Text = "先检查 `running_trace_ui.go` 与 `turn_trace_ui.go` 的分组渲染逻辑。"
+	const thought1Rendered = "先检查 running_trace_ui.go 与 turn_trace_ui.go 的分组渲染逻辑。"
 	sv.Items = []*chat.AgentRenderItem{
-		{ID: "u-1", TurnID: "t-live", Kind: "user", Completed: true, Status: "completed", Text: "排查最小流式模式下思考过程不显示的问题"},
+		{ID: "u-1", TurnID: "t-live", Kind: "user", Completed: true, Status: "completed", Text: "排查默认聚焦模式下思考过程与工具步骤顺序"},
 		{ID: "th-1", TurnID: "t-live", Kind: "thought", Completed: false, Status: "running", ThoughtSummary: thought1Text, StartedAtMs: tt.Now().UnixMilli() - 2000},
 	}
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt.Frame()
 
-	th1Init, okTh1Init := tt.Find(thought1Text)
+	th1Init, okTh1Init := tt.Find(thought1Rendered)
 	if !okTh1Init {
-		t.Fatalf("minimal mode must auto-display initial live thinking body; texts=%v", tt.Texts())
+		t.Fatalf("focused mode must auto-display initial live thinking body; texts=%v", tt.Texts())
 	}
-	statusInitLabel := a.msg().AgentThinkingFor("2s")
+	statusInitLabel := a.msg().AgentThinkingNow()
 	statusInit, okStatusInit := tt.Find(statusInitLabel)
 	if !okStatusInit {
-		t.Fatalf("missing bottom status row %q; texts=%v", statusInitLabel, tt.Texts())
+		t.Fatalf("missing main focus row %q; texts=%v", statusInitLabel, tt.Texts())
 	}
-	if th1Init.Y >= statusInit.Y {
-		t.Fatalf("initial live thought must appear above bottom status row: thoughtY=%.1f statusY=%.1f", th1Init.Y, statusInit.Y)
+	if !tt.HasText("2s") {
+		t.Fatalf("expected 2s tabular timer on main focus row; texts=%v", tt.Texts())
+	}
+	if statusInit.Y >= th1Init.Y {
+		t.Fatalf("main focus row must sit ABOVE live thinking preview in A3: statusY=%.1f thoughtY=%.1f", statusInit.Y, th1Init.Y)
 	}
 	thoughtHeaderBtns := 0
 	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && (strings.HasPrefix(info.Name, "思考") || strings.HasPrefix(info.Name, "已思考") || strings.HasPrefix(info.Name, "Thinking") || strings.HasPrefix(info.Name, "Thought")) {
+		if info.Role == ui.RoleButton && (strings.HasPrefix(info.Name, statusInitLabel) || strings.HasPrefix(info.Name, "Thinking")) {
 			thoughtHeaderBtns++
 		}
 	}
 	if thoughtHeaderBtns != 1 {
-		t.Fatalf("expected single bottom thinking status row with zero duplicate header, got %d buttons; texts=%v", thoughtHeaderBtns, tt.Texts())
+		t.Fatalf("expected single main focus button, got %d; access=%+v", thoughtHeaderBtns, tt.AccessAll())
 	}
-	saveSnapshot(t, tt, "live-think-minimal-1-initial")
+	saveSnapshot(t, tt, "live-think-a3-1-initial")
 
-	// After thought #1 completes and multiple tools (including an exit code 1 command) run or settle mid-turn,
-	// thought #1 remains visible directly above the bottom status row + exit code badge.
+	// After thought #1 settles and tools run, stale thought #1 is hidden from focus area
+	// and failed exit-code badge stays hidden inside history rather than polluting main focus row.
 	exitOne := int32(1)
 	sv.Items[1].Completed = true
 	sv.Items[1].Status = "completed"
@@ -209,21 +228,20 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 
-	th1AfterTools, okTh1After := tt.Find(thought1Text)
-	if !okTh1After {
-		t.Fatalf("thought #1 must stay visible above minimal tool summary while turn is still running; texts=%v", tt.Texts())
+	if tt.HasText(thought1Rendered) {
+		t.Fatalf("stale completed thought #1 followed by tools must stay folded in history; texts=%v", tt.Texts())
 	}
 	failBadge := a.msg().AgentToolExitCode("1")
-	failRect, okFail := tt.Find(failBadge)
-	if !okFail {
-		t.Fatalf("expected failure badge %q on bottom status row alongside live thought; texts=%v", failBadge, tt.Texts())
+	if tt.HasText(failBadge) {
+		t.Fatalf("collapsed main focus row must not pin noisy %q badge; texts=%v", failBadge, tt.Texts())
 	}
-	if th1AfterTools.Y >= failRect.Y {
-		t.Fatalf("live thought #1 must sit above bottom tool status row: thoughtY=%.1f statusY=%.1f", th1AfterTools.Y, failRect.Y)
+	stepsChip := a.msg().AgentTraceExecutedSteps(2)
+	if !tt.HasText(stepsChip) || !tt.HasText(a.msg().AgentWorkingLive()) {
+		t.Fatalf("expected main focus row with %q and %q; texts=%v", a.msg().AgentWorkingLive(), stepsChip, tt.Texts())
 	}
-	saveSnapshot(t, tt, "live-think-minimal-2-after-tools-fail")
+	saveSnapshot(t, tt, "live-think-a3-2-after-tools-fail")
 
-	// When a long thought #2 arrives, thought #1 folds automatically and thought #2 auto-scrolls inside compact 180pt viewport.
+	// When a long thought #2 arrives, main focus row says "正在思考 · 已执行 2 步" above a ~3-line scroll preview.
 	var th2Lines []string
 	for i := 1; i <= 22; i++ {
 		th2Lines = append(th2Lines, fmt.Sprintf("- 思考第 %02d 行：核对折叠开关、滚动锚点与状态迁移边界。", i))
@@ -238,38 +256,31 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if tt.HasText(thought1Text) {
-		t.Fatalf("thought #1 must fold once thought #2 arrives; texts=%v", tt.Texts())
-	}
 	if !tt.HasText("思考第 22 行：核对折叠开关、滚动锚点与状态迁移边界。") {
 		t.Fatalf("thought #2 body should be visible; texts=%v", tt.Texts())
 	}
-	stepsSuffix := a.msg().AgentTraceSteps(2)
-	status2Btn, okStatus2Btn := findAccessContaining(tt, stepsSuffix)
-	if !okStatus2Btn || !tt.HasText(failBadge) || !tt.HasText(a.msg().AgentThinkingBare()) {
-		t.Fatalf("expected bottom thinking status row to preserve %q and %q; texts=%v", failBadge, stepsSuffix, tt.Texts())
+	status2Btn, okStatus2Btn := findAccessContaining(tt, stepsChip)
+	if !okStatus2Btn || !tt.HasText(statusInitLabel) {
+		t.Fatalf("expected main focus button with %q and %q; texts=%v", statusInitLabel, stepsChip, tt.Texts())
 	}
 	line22Rect, okLine22 := tt.Find("思考第 22 行：核对折叠开关、滚动锚点与状态迁移边界。")
 	if !okLine22 {
 		t.Fatalf("missing line 22 in live thinking body; texts=%v", tt.Texts())
 	}
+	if line22Rect.Y < status2Btn.Bounds.Y+status2Btn.Bounds.H-1 {
+		t.Fatalf("expected live thought #2 below main focus row: line22Y=%.1f statusBottom=%.1f", line22Rect.Y, status2Btn.Bounds.Y+status2Btn.Bounds.H)
+	}
+	if (line22Rect.Y+line22Rect.H)-(status2Btn.Bounds.Y+status2Btn.Bounds.H) > 85 {
+		t.Fatalf("expected compact ~3-line (64pt) preview below main focus row, got bottom delta=%.1f", (line22Rect.Y+line22Rect.H)-(status2Btn.Bounds.Y+status2Btn.Bounds.H))
+	}
 	gs2 := sv.TimelineGroupState("t-live:think:th-2")
 	if gs2.Scroll == nil || gs2.Scroll.MaxY <= 0 {
-		t.Fatalf("expected long thought #2 body to be scrollable inside 180pt cap, scroll=%+v", gs2.Scroll)
+		t.Fatalf("expected long thought #2 body to be scrollable inside 64pt cap, scroll=%+v", gs2.Scroll)
 	}
 	if !gs2.PinnedBottom || gs2.Scroll.Y < gs2.Scroll.MaxY-1 {
 		t.Fatalf("expected long live thought #2 to auto-follow bottom, pinned=%v y=%.1f maxY=%.1f", gs2.PinnedBottom, gs2.Scroll.Y, gs2.Scroll.MaxY)
 	}
-	if line22Rect.Y+line22Rect.H > status2Btn.Bounds.Y+1 {
-		t.Fatalf("expected compact live thought #2 viewport above bottom status row: line22Bottom=%.1f statusY=%.1f", line22Rect.Y+line22Rect.H, status2Btn.Bounds.Y)
-	}
-	if uRect, okU := tt.Find("排查最小流式模式下思考过程不显示的问题"); okU {
-		gapH := status2Btn.Bounds.Y - (uRect.Y + uRect.H)
-		if gapH < 180 || gapH > 270 {
-			t.Fatalf("expected compact <=180pt preview height between user prompt and bottom status row, got gap=%.1f", gapH)
-		}
-	}
-	saveSnapshot(t, tt, "live-think-minimal-3-rollover-scroll")
+	saveSnapshot(t, tt, "live-think-a3-3-rollover-scroll")
 
 	// Wheel scrolling away from bottom unpins without fighting subsequent streaming deltas; wheel back re-pins.
 	cx := line22Rect.X + 80
@@ -295,29 +306,33 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 		t.Fatalf("wheeling back to bottom should re-pin live thought: pinned=%v y=%.1f maxY=%.1f", gs2.PinnedBottom, gs2.Scroll.Y, gs2.Scroll.MaxY)
 	}
 
-	// Expanding the bottom status row reveals history downward without moving the status row upward,
-	// and keeps historical thoughts collapsed unless clicked individually.
+	// Expanding the main focus row reveals history (with historical cmd-2 exit code badge) ABOVE the main focus row,
+	// without moving the main focus row upward, and keeps historical thought #1 collapsed unless clicked individually.
 	beforeExpandY := status2Btn.Bounds.Y
 	click(t, tt, status2Btn.Name)
 	tt.Frame()
 	tt.Frame()
-	afterStatus2Btn, okAfterStatus2 := findAccessContaining(tt, stepsSuffix)
+	afterStatus2Btn, okAfterStatus2 := findAccessContaining(tt, stepsChip)
 	if !okAfterStatus2 {
-		t.Fatalf("missing bottom status row after expanding; texts=%v", tt.Texts())
+		t.Fatalf("missing main focus row after expanding; texts=%v", tt.Texts())
 	}
 	if afterStatus2Btn.Bounds.Y < beforeExpandY-0.5 {
-		t.Fatalf("bottom status row jumped upward from %.1f to %.1f on expand", beforeExpandY, afterStatus2Btn.Bounds.Y)
+		t.Fatalf("main focus row jumped upward from %.1f to %.1f on expand", beforeExpandY, afterStatus2Btn.Bounds.Y)
 	}
-	if !hasAccessContaining(tt, "go test ./internal/ui/chat -run NonExistent") {
-		t.Fatalf("expanding bottom status row did not reveal tool steps; texts=%v", tt.Texts())
+	cmd2Access, okCmd2 := findAccessContaining(tt, "go test ./internal/ui/chat -run NonExistent")
+	if !okCmd2 || !tt.HasText(failBadge) {
+		t.Fatalf("expanding history did not reveal tool steps and inline exit code badge; texts=%v", tt.Texts())
 	}
-	if tt.HasText(thought1Text) {
+	if cmd2Access.Bounds.Y >= afterStatus2Btn.Bounds.Y {
+		t.Fatalf("expected expanded history cmd-2 above main focus row: cmd2Y=%.1f focusY=%.1f", cmd2Access.Bounds.Y, afterStatus2Btn.Bounds.Y)
+	}
+	if tt.HasText(thought1Rendered) {
 		t.Fatalf("historical thought #1 inside expanded history should stay collapsed by default; texts=%v", tt.Texts())
 	}
 	click(t, tt, afterStatus2Btn.Name)
 	tt.Frame()
 
-	// Commentary supersedes thought #2; a later thought #3 renders below commentary and above the bottom status row.
+	// Commentary supersedes thought #2; later thought #3 renders below main focus row.
 	sv.Items[len(sv.Items)-1].Completed = true
 	sv.Items[len(sv.Items)-1].Status = "completed"
 	sv.Items[len(sv.Items)-1].DurationMs = 3_000
@@ -348,9 +363,9 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 		t.Fatalf("thought #3 after commentary should auto-open; texts=%v", tt.Texts())
 	}
 	commBounds, _ := tt.Find("已完成核心路径排查，正在准备修改补丁。")
-	status3Btn, okStatus3 := findAccessContaining(tt, stepsSuffix)
-	if !okStatus3 || th3Bounds.Y <= commBounds.Y || th3Bounds.Y >= status3Btn.Bounds.Y {
-		t.Fatalf("thought #3 should sit below commentary (%.1f) and above bottom status row (%.1f), got %.1f", commBounds.Y, status3Btn.Bounds.Y, th3Bounds.Y)
+	status3Btn, okStatus3 := findAccessContaining(tt, stepsChip)
+	if !okStatus3 || th3Bounds.Y <= status3Btn.Bounds.Y || status3Btn.Bounds.Y <= commBounds.Y {
+		t.Fatalf("expected commentary (%.1f) < main focus row (%.1f) < thought #3 (%.1f)", commBounds.Y, status3Btn.Bounds.Y, th3Bounds.Y)
 	}
 
 	// Settling with final_answer collapses thoughts into Worked for summary.
@@ -365,24 +380,24 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	sv.RebuildItemIndexes()
 	sv.ContentSeq++
 	tt.Frame()
-	if tt.HasText(thought1Text) || tt.HasText(thought3Text) || tt.HasText("思考第 22 行：核对折叠开关、滚动锚点与状态迁移边界。") {
+	if tt.HasText(thought1Rendered) || tt.HasText(thought3Text) || tt.HasText("思考第 22 行：核对折叠开关、滚动锚点与状态迁移边界。") {
 		t.Fatalf("settled turn must collapse auto-opened thoughts; texts=%v", tt.Texts())
 	}
 	if !tt.HasText("已修复运行态最新思考展示。") {
 		t.Fatalf("missing settled final answer; texts=%v", tt.Texts())
 	}
 
-	// Standard timeline (MinimalStream=false, en) also opens only the latest unsuperseded thought
+	// Expanded Detailed Steps (ExpandDetailedSteps=true, en) opens the latest unsuperseded thought
 	// in an 180pt compact preview while running, and expands up to 320pt when manually clicked.
 	a.setLanguage("en")
-	a.prefs.Developer.MinimalStream = false
+	a.prefs.Developer.ExpandDetailedSteps = true
 	var stdTh1Lines []string
 	for i := 1; i <= 26; i++ {
 		stdTh1Lines = append(stdTh1Lines, fmt.Sprintf("- Standard phase one line %02d for compact preview verification.", i))
 	}
 	sv.Status, sv.ActiveTurnID = "running", "t-std"
 	sv.Items = []*chat.AgentRenderItem{
-		{ID: "su-1", TurnID: "t-std", Kind: "user", Completed: true, Status: "completed", Text: "Verify standard mode"},
+		{ID: "su-1", TurnID: "t-std", Kind: "user", Completed: true, Status: "completed", Text: "Verify detailed steps mode"},
 		{ID: "sth-1", TurnID: "t-std", Kind: "thought", Completed: true, Status: "completed", DurationMs: 2_000, ThoughtText: strings.Join(stdTh1Lines, "\n")},
 		{ID: "scmd-1", TurnID: "t-std", Kind: "command", Completed: false, Status: "running", Command: "go vet ."},
 	}
@@ -391,24 +406,24 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("Standard phase one line 01 for compact preview verification.") {
-		t.Fatalf("standard mode must keep latest unsuperseded thought open while tools run; texts=%v", tt.Texts())
+		t.Fatalf("detailed mode must keep latest unsuperseded thought open while tools run; texts=%v", tt.Texts())
 	}
 	gsStd1 := sv.TimelineGroupState("t-std:think:sth-1")
 	if gsStd1.Scroll == nil || gsStd1.Scroll.MaxY <= 0 {
-		t.Fatalf("expected standard auto-opened thought scroll state, scroll=%+v", gsStd1.Scroll)
+		t.Fatalf("expected detailed auto-opened thought scroll state, scroll=%+v", gsStd1.Scroll)
 	}
 	compactMaxY := gsStd1.Scroll.MaxY
 	click(t, tt, "Thought for 2s")
 	tt.Frame()
 	if tt.HasText("Standard phase one line 01 for compact preview verification.") {
-		t.Fatalf("manual click on auto-opened standard thought should collapse it; texts=%v", tt.Texts())
+		t.Fatalf("manual click on auto-opened detailed thought should collapse it; texts=%v", tt.Texts())
 	}
 	click(t, tt, "Thought for 2s")
 	tt.Frame()
 	tt.Frame()
 	fullMaxY := gsStd1.Scroll.MaxY
 	if compactMaxY-fullMaxY < 120 {
-		t.Fatalf("expected manually expanded standard thought to expand from 180pt to 320pt: compactMaxY=%.1f fullMaxY=%.1f", compactMaxY, fullMaxY)
+		t.Fatalf("expected manually expanded detailed thought to expand from 180pt to 320pt: compactMaxY=%.1f fullMaxY=%.1f", compactMaxY, fullMaxY)
 	}
 	click(t, tt, "Thought for 2s")
 	tt.Frame()
@@ -422,13 +437,13 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 	if tt.HasText("Standard phase one line 01 for compact preview verification.") || !tt.HasText("Standard phase two reasoning.") {
-		t.Fatalf("standard mode must fold thought #1 and open thought #2; texts=%v", tt.Texts())
+		t.Fatalf("detailed mode must fold thought #1 and open thought #2; texts=%v", tt.Texts())
 	}
 	sv.Items[3].Completed = true
 	sv.Items[3].Status = "completed"
 	sv.Items[3].DurationMs = 1_000
 	sv.Items = append(sv.Items, &chat.AgentRenderItem{
-		ID: "sans-1", TurnID: "t-std", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Standard turn finished.",
+		ID: "sans-1", TurnID: "t-std", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Detailed turn finished.",
 	})
 	sv.Status, sv.ActiveTurnID = "idle", ""
 	sv.RebuildItemIndexes()
@@ -436,7 +451,7 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("Standard phase one line 01 for compact preview verification.") || tt.HasText("Standard phase two reasoning.") {
-		t.Fatalf("settled standard turn must collapse auto-opened thoughts; texts=%v", tt.Texts())
+		t.Fatalf("settled detailed turn must collapse auto-opened thoughts; texts=%v", tt.Texts())
 	}
 	if tt.FramePending() {
 		t.Fatal("expected zero pending frames at rest")
@@ -450,7 +465,6 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.Scheme = 1
 	a.material = 1
-	a.prefs.Developer.MinimalStream = true
 	a.motion = int(kit.MotionOff)
 	a.setTestAgentService(h.svc)
 
@@ -487,6 +501,15 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, snap, _, err = h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
+		ParentSessionID: sess.ID, ParentThreadID: "th-parent", ThreadID: "th-auth",
+		Title: "Explore", Role: "Explore", Status: agentproto.SubagentStatusRunning,
+		Prompt: "Audit token refresh race across multi-device sync",
+		StartedAtMs: now - 38_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 
 	tt := newTester(t, a)
@@ -513,13 +536,13 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 		{ID: "c2", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 137_000, Command: "swift test --filter ProfileSync"},
 		mkCompact("cmp-2", 240_000, 30_100, 14_000),
 		{ID: "c3", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 2_299_000, Command: "xcodebuild -scheme KeelKit"},
-		{ID: "sub-compile", TurnID: "turn-long", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted,
+		{ID: "sub-compile", TurnID: "turn-long", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusCompleted, DurationMs: 100_000,
 			Subagents: []agentproto.SubagentStateMeta{{SubagentID: "codex:th-compile", ThreadID: "th-compile", Title: "Engine Compile", Status: agentproto.SubagentStatusCompleted}}},
 		mkCompact("cmp-3", 237_000, 30_000, 45_000),
 		{ID: "c4", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 580_000, Command: "swift test --filter PolicyMerge"},
-		{ID: "sub-f1", TurnID: "turn-long", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusFailed,
+		{ID: "sub-f1", TurnID: "turn-long", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusFailed, DurationMs: 50_000,
 			Subagents: []agentproto.SubagentStateMeta{{SubagentID: "codex:th-f1", ThreadID: "th-f1", Title: "Sync Probe 1", Status: agentproto.SubagentStatusFailed}}},
-		{ID: "sub-f2", TurnID: "turn-long", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusFailed,
+		{ID: "sub-f2", TurnID: "turn-long", Kind: "subagent", Completed: true, Status: agentproto.SubagentStatusFailed, DurationMs: 60_000,
 			Subagents: []agentproto.SubagentStateMeta{{SubagentID: "codex:th-f2", ThreadID: "th-f2", Title: "Sync Probe 2", Status: agentproto.SubagentStatusFailed}}},
 		mkCompact("cmp-4", 240_000, 29_000, 23_000),
 		{ID: "c5", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn SyncIncoming Sources"},
@@ -531,8 +554,13 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 		{ID: "c11", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn removeExtension Sources"},
 		{ID: "c12", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "grep -rn updateExtension Sources"},
 		{ID: "c13", TurnID: "turn-long", Kind: "command", Completed: true, Status: "completed", DurationMs: 1_000, Command: "swift test --filter Convergence"},
+		{ID: "sub-auth", TurnID: "turn-long", Kind: "subagent", Completed: false, Status: agentproto.SubagentStatusRunning, StartedAtMs: now - 38_000,
+			Subagents: []agentproto.SubagentStateMeta{{
+				SubagentID: "codex:th-auth", ThreadID: "th-auth", Title: "Explore", Role: "Explore",
+				Message: "Audit token refresh race across multi-device sync", Status: agentproto.SubagentStatusRunning, StartedAtMs: now - 38_000,
+			}}},
 		{ID: "th-live", TurnID: "turn-long", Kind: "thought", Completed: false, Status: "running",
-			ThoughtText: "Let me finish reading adoptStableDeviceID, SyncIncoming, and the ExtensionPolicy tests to verify conflict resolution."},
+			ThoughtText: "Let me finish reading `adoptStableDeviceID`, `SyncIncoming`, and the `ExtensionPolicy` tests to verify conflict resolution and device deduplication across reconnect cycles."},
 	}
 	for _, it := range sv.Items {
 		sv.IndexRenderItem(it)
@@ -541,69 +569,86 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	subSingleBtn, okSingle := tt.AccessByRole(ui.RoleButton, "Engine Compile · Completed")
-	subGroupBtn, okGroup := tt.AccessByRole(ui.RoleButton, "2 subagents · 2 failed")
-	if !okSingle || !okGroup {
-		t.Fatalf("expected single and group subagent buttons, single=%v group=%v access=%+v", okSingle, okGroup, tt.AccessAll())
+	// Default focused A3 running mode:
+	// - Single main focus row ("Thinking" + "17 steps"), NO settled subagents outside, NO top-level compaction dividers.
+	// - Live thought preview directly below main focus row.
+	// - Only active subagent ("Audit token refresh race...") below live thought, with no unhovered Stop pill.
+	mainFocusBtn, okFocus := tt.AccessByRole(ui.RoleButton, "Thinking · 17 steps")
+	if !okFocus {
+		t.Fatalf("expected single unified A3 main focus row 'Thinking · 17 steps', access=%+v texts=%v", tt.AccessAll(), tt.Texts())
 	}
-	phase1Btn, okPhase1 := tt.AccessByRole(ui.RoleButton, "Ran 3 commands · 3 steps · 2 compactions")
-	phase2Btn, okPhase2 := tt.AccessByRole(ui.RoleButton, "Ran 1 command · 1 compaction")
-	phase3Btn, okPhase3 := findAccessContaining(tt, "· 9 steps")
-	if !okPhase1 || !okPhase2 || !okPhase3 {
-		t.Fatalf("expected one work row per phase around subagent groups, phase1=%v phase2=%v phase3=%v texts=%v", okPhase1, okPhase2, okPhase3, tt.Texts())
+	if tt.HasText("Engine Compile") || tt.HasText("Sync Probe 1") || tt.HasText("Compacted context") {
+		t.Fatalf("settled subagents and compaction dividers must be folded in A3 running view, texts=%v", tt.Texts())
 	}
-	for _, txt := range tt.Texts() {
-		if strings.HasPrefix(txt, "Compacted context") {
-			t.Fatalf("did not expect top-level Compacted context divider during collapsed running turn, texts=%v", tt.Texts())
-		}
+	activeSubBtn, okActiveSub := findAccessContaining(tt, "Audit token refresh race across multi-device sync")
+	if !okActiveSub || !tt.HasText("Explore") {
+		t.Fatalf("expected active subagent with concrete prompt title and Explore tag, ok=%v texts=%v", okActiveSub, tt.Texts())
 	}
-	// Subagent groups must stay at their chronological position: work phase,
-	// Engine Compile, next work phase, parallel probes, final work phase.
-	if !(phase1Btn.Bounds.Y < subSingleBtn.Bounds.Y &&
-		subSingleBtn.Bounds.Y < phase2Btn.Bounds.Y &&
-		phase2Btn.Bounds.Y < subGroupBtn.Bounds.Y &&
-		subGroupBtn.Bounds.Y < phase3Btn.Bounds.Y) {
-		t.Fatalf("expected subagents interleaved between work phases, phase1=%.1f single=%.1f phase2=%.1f group=%.1f phase3=%.1f",
-			phase1Btn.Bounds.Y, subSingleBtn.Bounds.Y, phase2Btn.Bounds.Y, subGroupBtn.Bounds.Y, phase3Btn.Bounds.Y)
+	thLiveR, okThLive := tt.Find("Let me finish reading adoptStableDeviceID, SyncIncoming, and the ExtensionPolicy tests to verify conflict resolution and device deduplication across reconnect cycles.")
+	if !okThLive {
+		t.Fatalf("expected live thought preview visible in A3, texts=%v", tt.Texts())
 	}
-	saveSnapshot(t, tt, "timeline-multi-compaction-running-light")
+	if !(mainFocusBtn.Bounds.Y < thLiveR.Y && thLiveR.Y < activeSubBtn.Bounds.Y) {
+		t.Fatalf("expected strict A3 order mainFocus(%.1f) < liveThought(%.1f) < activeSubagent(%.1f)", mainFocusBtn.Bounds.Y, thLiveR.Y, activeSubBtn.Bounds.Y)
+	}
+	if tt.HasText(a.msg().AgentStopTaskAction()) {
+		t.Fatalf("expected desktop Stop button hidden until hovered in A3, texts=%v", tt.Texts())
+	}
+	saveSnapshot(t, tt, "timeline-a3-running-light")
 
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
 	tt.Frame()
-	saveSnapshot(t, tt, "timeline-multi-compaction-running-dark")
+	saveSnapshot(t, tt, "timeline-a3-running-dark")
 
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
 	tt.Frame()
 
-	// Expand the first running work phase -> its compaction rows appear inside
-	// the chronological rail, before the subagent that followed them.
-	ephBtn, okEph := tt.AccessByRole(ui.RoleButton, "Ran 3 commands · 3 steps · 2 compactions")
-	if !okEph {
-		t.Fatalf("expected first running work phase button, access=%+v", tt.AccessAll())
-	}
-	tt.ClickAt(ephBtn.Bounds.X+16, ephBtn.Bounds.Y+ephBtn.Bounds.H/2)
+	// Expand "Thinking · 17 steps" -> chronological inline compactions and settled subagents appear ABOVE main focus row.
+	click(t, tt, "Thinking · 17 steps")
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("Compacted context · 239K → 30.1K · 51s") || !tt.HasText("Compacted context · 240K → 30.1K · 14s") {
-		t.Fatalf("expected inline compaction rows inside expanded running rail, texts=%v", tt.Texts())
+	if !tt.HasText("Compacted context") || !tt.HasText("239K → 30.1K · 51s") || !tt.HasText("240K → 30.1K · 14s") {
+		t.Fatalf("expected 2-column inline compaction rows inside expanded A3 history, texts=%v", tt.Texts())
 	}
-	subAfterExpand, okSubAfterExpand := tt.AccessByRole(ui.RoleButton, "Engine Compile · Completed")
-	cmp12, okCmp12 := findAccessContaining(tt, "Compacted context · 240K → 30.1K · 14s")
-	if !okSubAfterExpand || !okCmp12 || cmp12.Bounds.Y+1 > subAfterExpand.Bounds.Y {
-		t.Fatalf("expected first phase compactions before Engine Compile, cmp=%v sub=%v", okCmp12, okSubAfterExpand)
+	expCompile, okExpCompile := tt.AccessByRole(ui.RoleButton, "Engine Compile · Completed")
+	cmp12, okCmp12 := tt.Find("240K → 30.1K · 14s")
+	afterExpandMain, _ := tt.AccessByRole(ui.RoleButton, "Thinking · 17 steps")
+	if !okExpCompile || !okCmp12 || !(cmp12.Y < expCompile.Bounds.Y && expCompile.Bounds.Y < afterExpandMain.Bounds.Y) {
+		t.Fatalf("expected chronological compactions & settled subagents ABOVE main focus row, cmp12=%.1f compile=%.1f main=%.1f", cmp12.Y, expCompile.Bounds.Y, afterExpandMain.Bounds.Y)
 	}
-	saveSnapshot(t, tt, "timeline-multi-compaction-running-expanded")
+	saveSnapshot(t, tt, "timeline-a3-running-expanded-light")
 
-	// Collapse back before settling.
-	ephBtn, okEph = tt.AccessByRole(ui.RoleButton, "Ran 3 commands · 3 steps · 2 compactions")
-	if okEph {
-		tt.ClickAt(ephBtn.Bounds.X+16, ephBtn.Bounds.Y+ephBtn.Bounds.H/2)
-		tt.Frame()
-	}
+	a.prefs.Interface.Scheme = 2
+	tt.SetDark(true)
+	tt.Frame()
+	saveSnapshot(t, tt, "timeline-a3-running-expanded-dark")
 
-	// Settle the turn with a final answer -> single Worked for row with · 4 compactions.
+	a.prefs.Interface.Scheme = 1
+	tt.SetDark(false)
+	tt.Frame()
+
+	// Scroll down so main focus row comes into view, then collapse back before settling.
+	tt.Wheel(600, 400, 0, 900)
+	tt.Frame()
+	click(t, tt, "Thinking · 17 steps")
+	tt.Frame()
+
+	// Complete the active subagent and live thought, and settle with final answer ->
+	// single "Worked for ..., 4 subagents" + "· 4 compactions" row with all settled subagents inside.
+	sv.Items[len(sv.Items)-2].Completed = true
+	sv.Items[len(sv.Items)-2].Status = agentproto.SubagentStatusCompleted
+	sv.Items[len(sv.Items)-2].DurationMs = 38_000
+	sv.Items[len(sv.Items)-2].Subagents[0].Status = agentproto.SubagentStatusCompleted
+	sv.Items[len(sv.Items)-2].Subagents[0].CompletedAtMs = now
+	_, snap, _, _ = h.svc.UpsertSubagentSession(agentproto.UpsertSubagentSessionOptions{
+		ParentSessionID: sess.ID, ParentThreadID: "th-parent", ThreadID: "th-auth",
+		Title: "Explore", Role: "Explore", Status: agentproto.SubagentStatusCompleted,
+		Prompt: "Audit token refresh race across multi-device sync",
+		StartedAtMs: now - 38_000, CompletedAtMs: now,
+	})
+	a.chatCtrl().ApplyAgentIndex(snap)
 	sv.Items[len(sv.Items)-1].Completed = true
 	sv.Items[len(sv.Items)-1].Status = "completed"
 	sv.Items[len(sv.Items)-1].DurationMs = 12_000
@@ -617,53 +662,55 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	workedCount := 0
+	workedBtns := 0
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, "Worked for ") {
+			workedBtns++
+		}
+	}
 	for _, txt := range tt.Texts() {
-		if strings.HasPrefix(txt, "Worked for ") {
-			workedCount++
-		}
-		if strings.HasPrefix(txt, "Compacted context") {
-			t.Fatalf("did not expect top-level Compacted context divider in settled collapsed turn, texts=%v", tt.Texts())
+		if strings.HasPrefix(txt, "Compacted context") || txt == "Engine Compile" {
+			t.Fatalf("did not expect compaction divider or settled subagent %q outside collapsed Worked for, texts=%v", txt, tt.Texts())
 		}
 	}
-	if workedCount != 1 || !tt.HasText("· 4 compactions") {
-		t.Fatalf("expected 1 unified Worked for row with · 4 compactions, workedCount=%d texts=%v", workedCount, tt.Texts())
+	if workedBtns != 1 || !tt.HasText("· 4 compactions") {
+		t.Fatalf("expected 1 unified Worked for button with · 4 compactions, workedBtns=%d access=%+v texts=%v", workedBtns, tt.AccessAll(), tt.Texts())
 	}
-	saveSnapshot(t, tt, "timeline-multi-compaction-settled-light")
+	workedSubBtn, okWorkedSub := findAccessContaining(tt, "4 subagents")
+	if !okWorkedSub {
+		t.Fatalf("expected Worked for row to include '4 subagents', texts=%v access=%+v", tt.Texts(), tt.AccessAll())
+	}
+	saveSnapshot(t, tt, "timeline-a3-settled-light")
 
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
 	tt.Frame()
-	saveSnapshot(t, tt, "timeline-multi-compaction-settled-dark")
+	saveSnapshot(t, tt, "timeline-a3-settled-dark")
 
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
 	tt.Frame()
 
-	// Expand Worked for -> reveals inline compactions inside rail.
-	workedBtn, okWorked := findAccessContaining(tt, "· 4 compactions")
-	if !okWorked {
-		t.Fatalf("expected settled Worked for button with compaction suffix, access=%+v", tt.AccessAll())
-	}
-	tt.ClickAt(workedBtn.Bounds.X+16, workedBtn.Bounds.Y+workedBtn.Bounds.H/2)
+	// Expand Worked for -> reveals inline compactions and all 4 subagents interleaved chronologically inside rail.
+	tt.ClickAt(workedSubBtn.Bounds.X+16, workedSubBtn.Bounds.Y+workedSubBtn.Bounds.H/2)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("Compacted context · 239K → 30.1K · 51s") {
+	if !tt.HasText("Compacted context") || !tt.HasText("239K → 30.1K · 51s") {
 		t.Fatalf("expected inline compaction row inside expanded Worked for rail, texts=%v", tt.Texts())
 	}
 	settledSub, okSettledSub := tt.AccessByRole(ui.RoleButton, "Engine Compile · Completed")
-	settledGroup, okSettledGroup := tt.AccessByRole(ui.RoleButton, "2 subagents · 2 failed")
-	beforeSub, okBeforeSub := findAccessContaining(tt, "Compacted context · 240K → 30.1K · 14s")
-	afterSub, okAfterSub := findAccessContaining(tt, "Compacted context · 237K → 30K · 45s")
-	afterGroup, okAfterGroup := findAccessContaining(tt, "Compacted context · 240K → 29K · 23s")
-	if !okSettledSub || !okSettledGroup || !okBeforeSub || !okAfterSub || !okAfterGroup {
-		t.Fatalf("expected settled subagent groups between compaction rows, sub=%v group=%v before=%v afterSub=%v afterGroup=%v",
-			okSettledSub, okSettledGroup, okBeforeSub, okAfterSub, okAfterGroup)
+	settledF1, okSettledF1 := findAccessContaining(tt, "Sync Probe 1")
+	beforeSub, okBeforeSub := tt.Find("240K → 30.1K · 14s")
+	afterSub, okAfterSub := tt.Find("237K → 30K · 45s")
+	afterGroup, okAfterGroup := tt.Find("240K → 29K · 23s")
+	if !okSettledSub || !okSettledF1 || !okBeforeSub || !okAfterSub || !okAfterGroup {
+		t.Fatalf("expected settled subagents between compaction rows, sub=%v f1=%v before=%v afterSub=%v afterGroup=%v",
+			okSettledSub, okSettledF1, okBeforeSub, okAfterSub, okAfterGroup)
 	}
-	if !(beforeSub.Bounds.Y < settledSub.Bounds.Y && settledSub.Bounds.Y < afterSub.Bounds.Y &&
-		afterSub.Bounds.Y < settledGroup.Bounds.Y && settledGroup.Bounds.Y < afterGroup.Bounds.Y) {
-		t.Fatalf("expected settled subagents interleaved chronologically, before=%.1f single=%.1f afterSub=%.1f group=%.1f afterGroup=%.1f",
-			beforeSub.Bounds.Y, settledSub.Bounds.Y, afterSub.Bounds.Y, settledGroup.Bounds.Y, afterGroup.Bounds.Y)
+	if !(beforeSub.Y < settledSub.Bounds.Y && settledSub.Bounds.Y < afterSub.Y &&
+		afterSub.Y < settledF1.Bounds.Y && settledF1.Bounds.Y < afterGroup.Y) {
+		t.Fatalf("expected settled subagents interleaved chronologically, before=%.1f single=%.1f afterSub=%.1f f1=%.1f afterGroup=%.1f",
+			beforeSub.Y, settledSub.Bounds.Y, afterSub.Y, settledF1.Bounds.Y, afterGroup.Y)
 	}
 
 	// Standalone manual /compact turn still shows centered divider.

@@ -1,12 +1,12 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"fmt"
 	"image/png"
 	"kong/internal/agentproto"
+	chat "kong/internal/ui/chat"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,11 +79,21 @@ func (m *testMockTransport) emitNotify(ctx context.Context, method string, param
 }
 
 type agentTestHarness struct {
-	svc     *agentsvc.Service
-	tr      *testMockTransport
-	idxCh   chan agentproto.IndexSnapshot
-	evtCh   chan agentproto.SessionEvent
-	repoDir string
+	svc           *agentsvc.Service
+	tr            *testMockTransport
+	idxCh         chan agentproto.IndexSnapshot
+	evtCh         chan agentproto.SessionEvent
+	repoDir       string
+	diagMu        sync.Mutex
+	handlerErrors []string
+}
+
+// handlerErrorsSnapshot returns the SDK notification handlers that reported a
+// decode failure, as "method: error".
+func (h *agentTestHarness) handlerErrorsSnapshot() []string {
+	h.diagMu.Lock()
+	defer h.diagMu.Unlock()
+	return append([]string(nil), h.handlerErrors...)
 }
 
 func newAgentTestHarness(t *testing.T, onSend func(tr *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error)) *agentTestHarness {
@@ -94,6 +104,7 @@ func newAgentTestHarness(t *testing.T, onSend func(tr *testMockTransport, req ag
 		t.Fatal(err)
 	}
 	tr := &testMockTransport{}
+	harness := &agentTestHarness{}
 	tr.onSend = func(ctx context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
 		switch req.Method {
 		case "account/read":
@@ -137,6 +148,14 @@ func newAgentTestHarness(t *testing.T, onSend func(tr *testMockTransport, req ag
 	evtCh := make(chan agentproto.SessionEvent, 128)
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
+		Diag: func(category, event string, fields map[string]any) {
+			if category != "agent" || event != "sdk.handler_error" {
+				return
+			}
+			harness.diagMu.Lock()
+			harness.handlerErrors = append(harness.handlerErrors, fmt.Sprint(fields["method"], ": ", fields["error"]))
+			harness.diagMu.Unlock()
+		},
 		CodexTransportFactory: func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
 			return tr, "/usr/local/bin/codex", nil
 		},
@@ -156,13 +175,12 @@ func newAgentTestHarness(t *testing.T, onSend func(tr *testMockTransport, req ag
 	if err := drv.EnsureProcessReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return &agentTestHarness{
-		svc:     svc,
-		tr:      tr,
-		idxCh:   idxCh,
-		evtCh:   evtCh,
-		repoDir: repoDir,
-	}
+	harness.svc = svc
+	harness.tr = tr
+	harness.idxCh = idxCh
+	harness.evtCh = evtCh
+	harness.repoDir = repoDir
+	return harness
 }
 
 func (h *agentTestHarness) pump(a *app, tt *testpreview.Tester) []agentproto.SessionEvent {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 )
 
@@ -128,6 +129,175 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	if math.Abs(float64(star.Bounds.Y-beforeY)) > 0.5 {
 		t.Fatalf("star jumped after the click: y %v -> %v", beforeY, star.Bounds.Y)
 	}
+}
+
+func TestAgentModelPickerNoMatchesCentered(t *testing.T) {
+	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.ModelListOpen = true
+	pv.PickerUI.ModelPickerScope = agentproto.EngineCodex
+	pv.PickerUI.ModelPickerQuery = "definitely-no-such-model"
+	tt.Frame()
+	tt.Frame()
+
+	msg := a.msg().AgentModelNoMatches()
+	empty, ok := tt.AccessByRole(ui.RoleText, msg)
+	if !ok {
+		t.Fatalf("missing no-matches message %q, texts=%v", msg, tt.Texts())
+	}
+	textCenterX := empty.Bounds.X + empty.Bounds.W/2
+	textCenterY := empty.Bounds.Y + empty.Bounds.H/2
+
+	var scroll ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role != ui.RoleScroll {
+			continue
+		}
+		b := info.Bounds
+		if textCenterX < b.X || textCenterX > b.X+b.W || textCenterY < b.Y || textCenterY > b.Y+b.H {
+			continue
+		}
+		if scroll.Role != ui.RoleScroll || b.W*b.H < scroll.Bounds.W*scroll.Bounds.H {
+			scroll = info
+		}
+	}
+	if scroll.Role != ui.RoleScroll {
+		t.Fatalf("missing model list scroll area containing %q at %+v", msg, empty.Bounds)
+	}
+	scrollCenterX := scroll.Bounds.X + scroll.Bounds.W/2
+	scrollCenterY := scroll.Bounds.Y + scroll.Bounds.H/2
+	if math.Abs(float64(textCenterX-scrollCenterX)) > 1.5 || math.Abs(float64(textCenterY-scrollCenterY)) > 1.5 {
+		t.Fatalf("no-matches state is not centered: text center (%.1f, %.1f), list center (%.1f, %.1f)",
+			textCenterX, textCenterY, scrollCenterX, scrollCenterY)
+	}
+	saveSchedulingRenderSnapshot(t, tt, "model-picker-no-matches-centered")
+}
+
+type pickerEmptyAccessTester interface {
+	AccessByRole(role ui.Role, name string) (ui.AccessInfo, bool)
+	AccessAll() []ui.AccessInfo
+}
+
+type pickerEmptyTarget struct {
+	role  ui.Role
+	label string
+}
+
+func TestAgentModelPickerActionEmptyStatesCentered(t *testing.T) {
+	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	pv.PickerUI.ModelPickerOpen = true
+	pv.PickerUI.ModelListOpen = true
+	pv.PickerUI.ModelPickerQuery = ""
+
+	t.Run("favorites", func(t *testing.T) {
+		pv.PickerUI.ModelPickerScope = chat.ComposerScopeFavorites
+		tt.Frame()
+		tt.Frame()
+		assertModelPickerEmptyCentered(t, tt,
+			pickerEmptyTarget{ui.RoleText, a.msg().AgentModelFavoritesEmpty()},
+			pickerEmptyTarget{ui.RoleText, a.msg().ComposerPickerFavSubtitle()},
+			pickerEmptyTarget{ui.RoleButton, a.msg().ComposerPickerBrowseCurrentFmt("Codex")},
+		)
+	})
+
+	t.Run("claude login", func(t *testing.T) {
+		a.settingsCtrl().ApplyClaudeStatus(localServerID, agentproto.ClaudeStatus{
+			Installed:  true,
+			Probed:     true,
+			AuthStatus: agentproto.ClaudeAuthStatusUnauthenticated,
+		})
+		pv.PickerUI.ModelPickerScope = agentproto.EngineClaude
+		tt.Frame()
+		tt.Frame()
+		assertModelPickerEmptyCentered(t, tt,
+			pickerEmptyTarget{ui.RoleText, a.msg().ClaudeStatusAuthRequired()},
+			pickerEmptyTarget{ui.RoleButton, a.msg().ClaudeBannerSignInAction()},
+			pickerEmptyTarget{ui.RoleButton, a.msg().AgyBannerSettingsAction()},
+		)
+	})
+
+	t.Run("antigravity login", func(t *testing.T) {
+		a.chatCtrl().ApplyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
+			Installed: true,
+			Account:   agentproto.AccountStatus{SignedIn: false},
+		})
+		pv.PickerUI.ModelPickerScope = agentproto.EngineAntigravity
+		tt.Frame()
+		tt.Frame()
+		assertModelPickerEmptyCentered(t, tt,
+			pickerEmptyTarget{ui.RoleText, a.msg().AgyStatusAuthRequired()},
+			pickerEmptyTarget{ui.RoleButton, a.msg().AgyBannerSignInAction()},
+			pickerEmptyTarget{ui.RoleButton, a.msg().AgyBannerSettingsAction()},
+		)
+	})
+}
+
+func assertModelPickerEmptyCentered(t *testing.T, tt pickerEmptyAccessTester, targets ...pickerEmptyTarget) {
+	t.Helper()
+	if len(targets) == 0 {
+		t.Fatal("missing empty-state targets")
+	}
+	first, ok := tt.AccessByRole(targets[0].role, targets[0].label)
+	if !ok {
+		t.Fatalf("missing empty-state element %q", targets[0].label)
+	}
+	firstCenterX := first.Bounds.X + first.Bounds.W/2
+	firstCenterY := first.Bounds.Y + first.Bounds.H/2
+
+	var scroll ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role != ui.RoleScroll {
+			continue
+		}
+		b := info.Bounds
+		if b.W <= 0 || b.H <= 0 {
+			continue
+		}
+		if firstCenterX < b.X || firstCenterX > b.X+b.W || firstCenterY < b.Y || firstCenterY > b.Y+b.H {
+			continue
+		}
+		if scroll.Role != ui.RoleScroll || b.W*b.H < scroll.Bounds.W*scroll.Bounds.H {
+			scroll = info
+		}
+	}
+	if scroll.Role != ui.RoleScroll {
+		t.Fatalf("missing model list scroll area containing %q", targets[0].label)
+	}
+
+	minX, minY := float32(math.MaxFloat32), float32(math.MaxFloat32)
+	maxX, maxY := float32(-math.MaxFloat32), float32(-math.MaxFloat32)
+	for _, target := range targets {
+		found := false
+		for _, info := range tt.AccessAll() {
+			if info.Role != target.role || info.Name != target.label || !rectInside(info.Bounds, scroll.Bounds) {
+				continue
+			}
+			minX = min(minX, info.Bounds.X)
+			minY = min(minY, info.Bounds.Y)
+			maxX = max(maxX, info.Bounds.X+info.Bounds.W)
+			maxY = max(maxY, info.Bounds.Y+info.Bounds.H)
+			found = true
+			break
+		}
+		if !found {
+			t.Fatalf("missing empty-state element %q inside model list", target.label)
+		}
+	}
+	groupCenterX := (minX + maxX) / 2
+	groupCenterY := (minY + maxY) / 2
+	scrollCenterX := scroll.Bounds.X + scroll.Bounds.W/2
+	scrollCenterY := scroll.Bounds.Y + scroll.Bounds.H/2
+	if math.Abs(float64(groupCenterX-scrollCenterX)) > 1.5 || math.Abs(float64(groupCenterY-scrollCenterY)) > 1.5 {
+		t.Fatalf("empty state is not centered: group center (%.1f, %.1f), list center (%.1f, %.1f)",
+			groupCenterX, groupCenterY, scrollCenterX, scrollCenterY)
+	}
+}
+
+func rectInside(inner, outer ui.Rect) bool {
+	return inner.X >= outer.X && inner.Y >= outer.Y &&
+		inner.X+inner.W <= outer.X+outer.W && inner.Y+inner.H <= outer.Y+outer.H
 }
 
 func starButtonAtY(all []ui.AccessInfo, label string, y float32) (ui.AccessInfo, bool) {

@@ -100,7 +100,7 @@ func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 	}
 }
 
-func TestAgentComposerShiftEnterSendStopAndEscInterrupt(t *testing.T) {
+func TestAgentComposerShiftEnterSendAndConfirmedStop(t *testing.T) {
 	var (
 		mu             sync.Mutex
 		turnStarts     int
@@ -173,15 +173,36 @@ func TestAgentComposerShiftEnterSendStopAndEscInterrupt(t *testing.T) {
 	rIn, _ = tt.Find(a.msg().AgentComposerPlaceholder())
 	tt.ClickAt(rIn.X+20, rIn.Y+rIn.H/2)
 	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	mu.Lock()
+	escInterrupts := interruptCalls
+	mu.Unlock()
+	if escInterrupts != 0 {
+		t.Fatalf("Escape must not interrupt a running turn, got %d", escInterrupts)
+	}
+	if a.chatCtrl().State.MediaModals.StopConfirm.Open {
+		t.Fatal("Escape opened the Stop confirmation")
+	}
+	if !tt.HasText("Stop") {
+		t.Fatalf("expected Stop button to remain after Escape, texts=%v", tt.Texts())
+	}
+
+	tx := a.msg()
+	click(t, tt, tx.AgentStop())
+	tt.Frame()
+	if !tt.HasText(tx.AgentStopConfirmTitle()) {
+		t.Fatalf("missing Stop confirmation after clicking Stop, texts=%v", tt.Texts())
+	}
+	click(t, tt, tx.AgentStopConfirmAction())
 	harness.waitForEvent(t, a, tt, "turn_completed")
 
 	mu.Lock()
 	if interruptCalls != 1 {
-		t.Fatalf("Escape did not invoke turn/interrupt, got %d", interruptCalls)
+		t.Fatalf("confirmed Stop did not invoke turn/interrupt once, got %d", interruptCalls)
 	}
 	mu.Unlock()
 	if !tt.HasText("Interrupted") {
-		t.Fatal("expected Interrupted badge after Escape interrupt")
+		t.Fatal("expected Interrupted badge after confirmed Stop")
 	}
 	_, hasSendBtn := tt.AccessByRole(ui.RoleButton, "Send")
 	if !tt.HasText("Continue") || hasSendBtn {
@@ -729,8 +750,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{})
 	tt.Frame()
 
-	// The live work disclosure belongs to the minimal timeline.
-	a.prefs.Developer.MinimalStream = true
+	// Live history disclosure belongs to the default focused timeline.
 	sv.ActiveTurnID = "td-live"
 	sv.Items = append(sv.Items,
 		&chat.AgentRenderItem{ID: "lr1", TurnID: "td-live", Kind: "thought", Completed: false, Status: "running", ThoughtSummary: "Inspecting live stream downward anchor"},
@@ -744,7 +764,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	liveBtnName := "Running go vet . · 3 steps"
 	liveBtn, ok := tt.AccessByRole(ui.RoleButton, liveBtnName)
 	if !ok {
-		t.Fatalf("missing active live trace button %q, texts=%v", liveBtnName, tt.Texts())
+		t.Fatalf("missing active live trace button %q, access=%+v texts=%v", liveBtnName, tt.AccessAll(), tt.Texts())
 	}
 	liveBeforeY := liveBtn.Bounds.Y
 	click(t, tt, liveBtnName)
