@@ -42238,11 +42238,11 @@ func (msgs Messages) SidebarRowsComfortable() string {
 	return Catalog.Format(msgs.locale, "sidebarRowsComfortable", nil)
 }
 
-// SidebarHideIdleEnable says "Only show active & attention"
+// SidebarHideIdleEnable says "Only show active, attention & recently read"
 // in the language the app shows.
 func SidebarHideIdleEnable() string { return In(i18n.Locale()).SidebarHideIdleEnable() }
 
-// SidebarHideIdleEnable says "Only show active & attention"
+// SidebarHideIdleEnable says "Only show active, attention & recently read"
 // in the language of msgs.
 func (msgs Messages) SidebarHideIdleEnable() string {
 	return Catalog.Format(msgs.locale, "sidebarHideIdleEnable", nil)
@@ -42258,11 +42258,11 @@ func (msgs Messages) SidebarHideIdleDisable() string {
 	return Catalog.Format(msgs.locale, "sidebarHideIdleDisable", nil)
 }
 
-// SidebarHideIdleEmpty says "No running or attention sessions"
+// SidebarHideIdleEmpty says "No active, attention, or recently read sessions"
 // in the language the app shows.
 func SidebarHideIdleEmpty() string { return In(i18n.Locale()).SidebarHideIdleEmpty() }
 
-// SidebarHideIdleEmpty says "No running or attention sessions"
+// SidebarHideIdleEmpty says "No active, attention, or recently read sessions"
 // in the language of msgs.
 func (msgs Messages) SidebarHideIdleEmpty() string {
 	return Catalog.Format(msgs.locale, "sidebarHideIdleEmpty", nil)

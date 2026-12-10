@@ -7971,9 +7971,9 @@
   "sidebarGroupByStatus": "Group by status",
   "sidebarRowsCompact": "Compact session list",
   "sidebarRowsComfortable": "Expanded session list",
-  "sidebarHideIdleEnable": "Only show active & attention",
+  "sidebarHideIdleEnable": "Only show active, attention & recently read",
   "sidebarHideIdleDisable": "Show idle sessions",
-  "sidebarHideIdleEmpty": "No running or attention sessions",
+  "sidebarHideIdleEmpty": "No active, attention, or recently read sessions",
   "sidebarSettleRead": "Settle read",
   "sidebarSettleReadTooltip": "{count, plural, one {Settle # read session} other {Settle # read sessions}}",
   "@sidebarSettleReadTooltip": {

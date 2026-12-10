@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -39,6 +40,8 @@ const (
 	sidebarAttentionUnread
 	sidebarAttentionNone = 99
 )
+
+const sidebarRecentlyReadWindow = 30 * time.Minute
 
 func (s *Controller) sessionStalled(sess agentproto.Session) bool {
 	return (sess.BackgroundTaskCount > 0 && sess.BackgroundTaskStalledSinceMs > 0) ||
@@ -121,8 +124,35 @@ func (s *Controller) sessionNeedsAttention(sess agentproto.Session) bool {
 	return ok
 }
 
-func (s *Controller) sessionIsFocused(sess agentproto.Session) bool {
-	return kit.SessionHasActiveWork(sess) || s.sessionNeedsAttention(sess)
+func (s *Controller) sessionRecentlyReadAt(sess agentproto.Session, now time.Time) bool {
+	if sess.LastReadAt == nil {
+		return false
+	}
+	if now.UnixMilli()-*sess.LastReadAt >= sidebarRecentlyReadWindow.Milliseconds() {
+		return false
+	}
+	if sess.HasUnread || sess.SettledAt != nil || kit.SessionHasActiveWork(sess) || s.sessionNeedsAttention(sess) {
+		return false
+	}
+	return true
+}
+
+func (s *Controller) sessionIsFocusedAt(sess agentproto.Session, now time.Time) bool {
+	return kit.SessionHasActiveWork(sess) || s.sessionNeedsAttention(sess) || s.sessionRecentlyReadAt(sess, now)
+}
+
+func familyLastReadAtMs(fam SessionFamily) int64 {
+	var ts int64
+	consider := func(sess agentproto.Session) {
+		if sess.LastReadAt != nil && *sess.LastReadAt > ts {
+			ts = *sess.LastReadAt
+		}
+	}
+	consider(fam.Parent)
+	for i := range fam.Children {
+		consider(fam.Children[i])
+	}
+	return ts
 }
 
 func (s *Controller) filterFamiliesBySession(pred func(agentproto.Session) bool, buckets ...[]SessionFamily) []SessionFamily {
@@ -208,17 +238,37 @@ func (s *Controller) desktopAttentionFamilies(working, pinned, recents, schedule
 	return s.sortAttentionFamilies(cands)
 }
 
-func (s *Controller) desktopFocusedBuckets(working, pinned, recents, scheduled []SessionFamily) (attention, running []SessionFamily) {
-	focused := s.filterFamiliesBySession(s.sessionIsFocused, pinned, working, recents, scheduled)
-	var attnCands []SessionFamily
+func (s *Controller) desktopFocusedBuckets(now time.Time, working, pinned, recents, scheduled, older []SessionFamily) (attention, recentlyRead, running []SessionFamily) {
+	focused := s.filterFamiliesBySession(func(sess agentproto.Session) bool {
+		return s.sessionIsFocusedAt(sess, now)
+	}, pinned, working, recents, scheduled, older)
+	var attnCands, recentCands []SessionFamily
 	for _, fam := range focused {
 		if _, ok := s.familyAttentionRank(fam); ok {
 			attnCands = append(attnCands, fam)
 			continue
 		}
+		if !s.familyBucketMetrics(fam).hasActiveWork {
+			recentCands = append(recentCands, fam)
+			continue
+		}
 		running = append(running, fam)
 	}
 	attention = s.sortAttentionFamilies(attnCands)
+	slices.SortStableFunc(recentCands, func(a, b SessionFamily) int {
+		ra, rb := familyLastReadAtMs(a), familyLastReadAtMs(b)
+		if ra != rb {
+			return compareInt64Desc(ra, rb)
+		}
+		ma, mb := s.familyBucketMetrics(a), s.familyBucketMetrics(b)
+		if cmp := compareInt64Desc(ma.maxActMs, mb.maxActMs); cmp != 0 {
+			return cmp
+		}
+		if cmp := compareInt64Desc(a.Parent.CreatedAt, b.Parent.CreatedAt); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.Parent.ID, b.Parent.ID)
+	})
 	slices.SortStableFunc(running, func(a, b SessionFamily) int {
 		ma, mb := s.familyBucketMetrics(a), s.familyBucketMetrics(b)
 		if cmp := compareInt64Desc(ma.maxActMs, mb.maxActMs); cmp != 0 {
@@ -229,7 +279,7 @@ func (s *Controller) desktopFocusedBuckets(working, pinned, recents, scheduled [
 		}
 		return strings.Compare(a.Parent.ID, b.Parent.ID)
 	})
-	return attention, running
+	return attention, recentCands, running
 }
 
 func (s *Controller) desktopRunningFamilies(working, pinned, recents, scheduled []SessionFamily) []SessionFamily {

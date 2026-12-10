@@ -139,8 +139,8 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 	}
 
 	if s.isHideIdle() {
-		attention, running := s.desktopFocusedBuckets(args.working, args.pinned, args.recents, args.scheduled)
-		if len(attention) == 0 && len(running) == 0 {
+		attention, recentlyRead, running := s.desktopFocusedBuckets(c.Now(), args.working, args.pinned, args.recents, args.scheduled, args.older)
+		if len(attention) == 0 && len(recentlyRead) == 0 && len(running) == 0 {
 			s.renderDesktopFilterEmptyState(c, baseSec)
 			return
 		}
@@ -152,6 +152,12 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 			sec.families, sec.sectionY = attention, curY
 			s.renderAgentAttentionShelf(c, sec)
 			curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, attention, shelfGap, activeSessionID) + listGap
+		}
+		if len(recentlyRead) > 0 {
+			sec := baseSec
+			sec.families, sec.sectionY = recentlyRead, curY
+			s.renderAgentRecentsShelf(c, sec)
+			curY += hdrH + shelfGap + s.sectionFamiliesHeight(c, m, false, recentlyRead, shelfGap, activeSessionID) + listGap
 		}
 		if len(running) > 0 {
 			sec := baseSec
@@ -420,6 +426,10 @@ func (s *Controller) BucketsSignature() uint64 {
 			if sess.TopPending.CanQuickApprove {
 				flags |= 256
 			}
+		}
+		if sess.LastReadAt != nil {
+			flags |= 1024
+			mix(uint64(*sess.LastReadAt))
 		}
 		if sess.Triage != nil {
 			if sess.Triage.PlanReady {

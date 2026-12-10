@@ -4,8 +4,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 )
 
@@ -27,7 +29,7 @@ func (s *Controller) projectGroupMatchesFilter(fam SessionFamily) bool {
 	return true
 }
 
-func (s *Controller) buildDesktopProjectGroups(args sidebarSessionListsArgs) []projectSidebarGroup {
+func (s *Controller) buildDesktopProjectGroups(now time.Time, args sidebarSessionListsArgs) []projectSidebarGroup {
 	tx := args.baseSec.tx
 	byProj := make(map[string]*projectSidebarGroup)
 	addFamily := func(fam SessionFamily) {
@@ -71,7 +73,9 @@ func (s *Controller) buildDesktopProjectGroups(args sidebarSessionListsArgs) []p
 		if s.shelves.Triage.Filter == DesktopFilterAttention {
 			focused = s.desktopAttentionFamilies(args.working, args.pinned, args.recents, args.scheduled)
 		} else {
-			focused = s.filterFamiliesBySession(s.sessionIsFocused, args.pinned, args.working, args.recents, args.scheduled)
+			focused = s.filterFamiliesBySession(func(sess agentproto.Session) bool {
+				return s.sessionIsFocusedAt(sess, now)
+			}, args.pinned, args.working, args.recents, args.scheduled, args.older)
 		}
 		for _, fam := range focused {
 			addFamily(fam)
@@ -182,7 +186,7 @@ func (s *Controller) toggleProjectGroup(projID string) {
 
 func (s *Controller) renderDesktopProjectGroupedLists(c *ui.Context, args sidebarSessionListsArgs) {
 	baseSec := args.baseSec
-	groups := s.buildDesktopProjectGroups(args)
+	groups := s.buildDesktopProjectGroups(c.Now(), args)
 	if len(groups) == 0 {
 		if s.shelves.Triage.Filter != DesktopFilterAll || s.isHideIdle() {
 			s.renderDesktopFilterEmptyState(c, baseSec)

@@ -399,6 +399,7 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 	h1 := now.Add(-65 * time.Minute).UnixMilli()
 	h3 := now.Add(-3 * time.Hour).UnixMilli()
 	h8 := now.Add(-8 * time.Hour).UnixMilli()
+	read10 := now.Add(-10 * time.Minute).UnixMilli()
 	d1 := now.Add(-24 * time.Hour).UnixMilli()
 	d2 := now.Add(-48 * time.Hour).UnixMilli()
 	d3 := now.Add(-72 * time.Hour).UnixMilli()
@@ -428,7 +429,7 @@ func TestSidebarHighScaleTriageSnapshots(t *testing.T) {
 		{ID: "@dev-remote/pin-mmo", ProjectID: "@dev-remote/proj-game", Title: "Single-player MMO design", UserSelection: eng("antigravity"), Status: "idle", PinnedAt: &d1, PinOrderKey: "6", UpdatedAt: d1},
 
 		// Recents (idle read)
-		{ID: "rec-rollback", ProjectID: "proj-kong", Title: "回滚首句后切换 agent 新建会话", Branch: "main", UserSelection: eng("codex"), Status: "idle", UpdatedAt: h1},
+		{ID: "rec-rollback", ProjectID: "proj-kong", Title: "回滚首句后切换 agent 新建会话", Branch: "main", UserSelection: eng("codex"), Status: "idle", LastReadAt: &read10, UpdatedAt: h1},
 		{ID: "rec-appeal", ProjectID: "proj-lab-local", Title: "示例账户设置迁移与确认推进", UserSelection: eng("codex"), Status: "idle", UpdatedAt: h3},
 		{ID: "@game/rec-sdk", ProjectID: "@game/proj-sdk", Title: "依赖库升级的兼容性与发布检查", UserSelection: eng("antigravity"), Status: "idle", UpdatedAt: h8},
 		{ID: "@game/rec-mono", ProjectID: "@game/proj-mono", Title: "核对仓库上下文是否仅含 Go", UserSelection: eng("codex"), Status: "idle", UpdatedAt: h8 - 3_600_000},
@@ -1177,6 +1178,7 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	t3 := now.Add(-3 * time.Minute).UnixMilli()
 	t4 := now.Add(-4 * time.Minute).UnixMilli()
 	pinTs := now.Add(-10 * time.Minute).UnixMilli()
+	recentReadTs := now.Add(-10 * time.Minute).UnixMilli()
 	olderTs := now.Add(-48 * time.Hour).UnixMilli()
 	settledTs := now.Add(-5 * time.Minute).UnixMilli()
 
@@ -1202,10 +1204,10 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 				{ID: "sess-pin-run", ProjectID: "proj-kong", Title: "Pinned Running Task", Status: "running", TurnStartedAt: &t2, PinnedAt: &pinTs, PinOrderKey: "1", UpdatedAt: t2},
 				{ID: "sess-sched-run", ProjectID: "proj-kong", Title: "Scheduled Running Task", Status: "running", TurnStartedAt: &t3, ScheduledTaskID: "sched-run", UpdatedAt: t3},
 
-				// Idle / Older / Settled sessions in Kong (all hidden when HideIdle is ON)
+				// Idle / Older / Settled sessions in Kong. Recently read stays visible; the rest hide when HideIdle is ON.
 				{ID: "sess-pin-idle", ProjectID: "proj-kong", Title: "Pinned Idle Focus", Status: "idle", PinnedAt: &pinTs, PinOrderKey: "2", UpdatedAt: t2},
 				{ID: "sess-sched-idle", ProjectID: "proj-kong", Title: "Scheduled Idle Task", Status: "idle", ScheduledTaskID: "sched-idle", UpdatedAt: t3},
-				{ID: "sess-recent-idle", ProjectID: "proj-kong", Title: "Idle Read Recent", Status: "idle", UpdatedAt: t2},
+				{ID: "sess-recent-idle", ProjectID: "proj-kong", Title: "Idle Read Recent", Status: "idle", LastReadAt: &recentReadTs, UpdatedAt: t2},
 				{ID: "sess-older-idle", ProjectID: "proj-kong", Title: "Older Idle Task", Status: "idle", UpdatedAt: olderTs},
 				{ID: "sess-settled", ProjectID: "proj-kong", Title: "Settled Idle Task", Status: "idle", SettledAt: &settledTs, UpdatedAt: settledTs},
 
@@ -1266,18 +1268,19 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 		t.Fatalf("expected sidebar header add-project button removed; texts=%v", tt.Texts())
 	}
 
-	// 2. Turn HideIdle ON in Status mode: verifies attention + expanded working sessions shown, idle/older/settled hidden,
-	// idle parents dropped with active children promoted, and active parent drops idle siblings.
+	// 2. Turn HideIdle ON in Status mode: verifies attention, recently read, and expanded working sessions shown;
+	// older/settled sessions hidden; idle parents dropped with active children promoted; active parent drops idle siblings.
 	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarHideIdleEnable())
 	if !ctrl.shelves.Triage.HideIdle {
 		t.Fatal("expected HideIdle enabled after header toggle click")
 	}
 
 	bAttnHdr, okAttnHdr := tt.AccessByRole(ui.RoleButton, "Pending Question Task")
+	recHdrRect, okRecHdr := tt.Find(tx.SidebarRecentsShelf())
 	bWorkHdr := tt.HasText(tx.SidebarWorkingShelf())
-	if !okAttnHdr || !bWorkHdr {
-		t.Fatalf("expected attention rows and expanded Working shelf in HideIdle status mode; okAttn=%v hasWork=%v texts=%v",
-			okAttnHdr, bWorkHdr, tt.Texts())
+	if !okAttnHdr || !okRecHdr || !bWorkHdr {
+		t.Fatalf("expected attention rows, Recents shelf, and expanded Working shelf in HideIdle status mode; okAttn=%v okRec=%v hasWork=%v texts=%v",
+			okAttnHdr, okRecHdr, bWorkHdr, tt.Texts())
 	}
 	for _, want := range []string{
 		"Pending Question Task",
@@ -1285,6 +1288,7 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 		"Unread Failed Task",
 		"Unread Completed Task",
 		"Unread Legacy FYI Note",
+		"Idle Read Recent",
 		"Promoted Error Child",
 		"Steady Running Turn",
 		"Pinned Running Task",
@@ -1301,7 +1305,6 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	for _, forbidden := range []string{
 		"Pinned Idle Focus",
 		"Scheduled Idle Task",
-		"Idle Read Recent",
 		"Older Idle Task",
 		"Settled Idle Task",
 		"Idle Parent Folder",
@@ -1311,7 +1314,6 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 		"Idle Repo Older",
 		"Idle Repo Settled",
 		tx.SidebarPinnedShelf(),
-		tx.SidebarRecentsShelf(),
 		tx.SidebarScheduledShelf(),
 		tx.SidebarOlderShelf(),
 		tx.SidebarSettledShelf(),
@@ -1334,9 +1336,14 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 		t.Fatalf("expected Attention (incl. ActiveFamily) above Working; attn=%.1f fam=%.1f run=%.1f",
 			bAttnHdr.Bounds.Y, bActiveFam.Bounds.Y, bSteadyRun.Bounds.Y)
 	}
+	bRecentRead, okRecentRead := tt.AccessByRole(ui.RoleButton, "Idle Read Recent")
+	if !okRecentRead || recHdrRect.Y >= bRecentRead.Bounds.Y || bRecentRead.Bounds.Y >= bSteadyRun.Bounds.Y {
+		t.Fatalf("expected recently read row between Recents and Working rows; ok=%v recHdr=%.1f row=%.1f run=%.1f",
+			okRecentRead, recHdrRect.Y, bRecentRead.Bounds.Y, bSteadyRun.Bounds.Y)
+	}
 
-	// 3. Switch to Project-group mode with HideIdle ON: only active projects remain, all-idle & Older/Settled hidden,
-	// promoted child moves to its own project, and Kong reports filtered count 7.
+	// 3. Switch to Project-group mode with HideIdle ON: active and recently read projects remain, all-idle & Older/Settled
+	// hidden, promoted child moves to its own project, and Kong reports the filtered count.
 	clickRoleAtCenter(t, tt, ui.RoleButton, tx.SidebarGroupByProject())
 	for _, wantProj := range []string{"Kong", "p1-remote", "ActiveFamily"} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, wantProj); !ok {
@@ -1348,13 +1355,16 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 			t.Fatalf("project HideIdle: expected %q hidden; texts=%v", hiddenProj, tt.Texts())
 		}
 	}
-	if !tt.HasText("8") {
-		t.Fatalf("project HideIdle: expected Kong header count 8 (not unfiltered count); texts=%v", tt.Texts())
+	if !tt.HasText("9") {
+		t.Fatalf("project HideIdle: expected Kong header count 9 (not unfiltered count); texts=%v", tt.Texts())
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Promoted Running Child"); !ok {
 		t.Fatalf("project HideIdle: expected promoted child under p1-remote; texts=%v", tt.Texts())
 	}
-	for _, forbidden := range []string{"Idle Parent Folder", "Idle Read Recent", "Active Family Idle Child", "Idle Repo Recent"} {
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Idle Read Recent"); !ok {
+		t.Fatalf("project HideIdle: expected recently read session to remain visible; texts=%v", tt.Texts())
+	}
+	for _, forbidden := range []string{"Idle Parent Folder", "Active Family Idle Child", "Idle Repo Recent"} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, forbidden); ok {
 			t.Fatalf("project HideIdle: expected idle row %q hidden; texts=%v", forbidden, tt.Texts())
 		}
@@ -1448,6 +1458,7 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 		host.sessions[i].TurnStartedAt = nil
 		host.sessions[i].PendingCount = 0
 		host.sessions[i].HasUnread = false
+		host.sessions[i].LastReadAt = nil
 		host.sessions[i].BackgroundTaskCount = 0
 		host.sessions[i].BackgroundTaskStalledSinceMs = 0
 		host.sessions[i].BackgroundWakeupPending = false
@@ -1464,6 +1475,71 @@ func TestSidebarHideIdleToggleAcrossStatusProjectAndFamilies(t *testing.T) {
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Idle Read Recent"); !ok {
 		t.Fatalf("expected Show All CTA to restore idle sessions; texts=%v", tt.Texts())
+	}
+}
+
+func TestSidebarFocusedBucketsIncludeReadWithinThirtyMinutes(t *testing.T) {
+	now := time.Now()
+	read29 := now.Add(-29 * time.Minute).UnixMilli()
+	read31 := now.Add(-31 * time.Minute).UnixMilli()
+	proj := agentproto.Project{ID: "proj-1", Name: "Kong"}
+	host := &testHost{
+		motion:   int(kit.MotionOff),
+		projects: []agentproto.Project{proj},
+		sessions: []agentproto.Session{
+			{ID: "read-29", ProjectID: proj.ID, Title: "Read 29m", Status: "idle", LastReadAt: &read29, UpdatedAt: read29},
+			{ID: "read-31", ProjectID: proj.ID, Title: "Read 31m", Status: "idle", LastReadAt: &read31, UpdatedAt: read31},
+			{ID: "read-running", ProjectID: proj.ID, Title: "Read Running", Status: "running", LastReadAt: &read29, UpdatedAt: read29},
+		},
+	}
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}},
+		&ShelfState{}, &PaletteState{}, new(string))
+	recents := []SessionFamily{
+		{Parent: host.sessions[0]},
+		{Parent: host.sessions[1]},
+		{Parent: host.sessions[2]},
+	}
+
+	attention, recentlyRead, running := ctrl.desktopFocusedBuckets(now, nil, nil, recents, nil, nil)
+	if len(attention) != 0 {
+		t.Fatalf("expected no attention families, got %d", len(attention))
+	}
+	if len(recentlyRead) != 1 || recentlyRead[0].Parent.ID != "read-29" {
+		t.Fatalf("expected only the 29m read session in Recents, got %+v", recentlyRead)
+	}
+	if len(running) != 1 || running[0].Parent.ID != "read-running" {
+		t.Fatalf("expected the running session in Working, got %+v", running)
+	}
+}
+
+func TestSidebarFocusedBucketsIncludeRecentlyReadFromOlderBucket(t *testing.T) {
+	now := time.Now()
+	readAt := now.Add(-5 * time.Minute).UnixMilli()
+	oldActivity := now.Add(-48 * time.Hour).UnixMilli()
+	host := &testHost{
+		motion:   int(kit.MotionOff),
+		projects: []agentproto.Project{{ID: "proj-1", Name: "Kong"}},
+		sessions: []agentproto.Session{
+			{ID: "older-read", ProjectID: "proj-1", Title: "Read From Older", Status: "idle", LastReadAt: &readAt, UpdatedAt: oldActivity},
+			{ID: "older-no-read", ProjectID: "proj-1", Title: "No Read From Older", Status: "idle", UpdatedAt: oldActivity},
+		},
+	}
+	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}},
+		&ShelfState{}, &PaletteState{}, new(string))
+	older := []SessionFamily{
+		{Parent: host.sessions[0]},
+		{Parent: host.sessions[1]},
+	}
+
+	attention, recentlyRead, running := ctrl.desktopFocusedBuckets(now, nil, nil, nil, nil, older)
+	if len(attention) != 0 {
+		t.Fatalf("expected no attention families, got %+v", attention)
+	}
+	if len(recentlyRead) != 1 || recentlyRead[0].Parent.ID != "older-read" {
+		t.Fatalf("expected only the recently read older session in Recents, got %+v", recentlyRead)
+	}
+	if len(running) != 0 {
+		t.Fatalf("expected no running families, got %+v", running)
 	}
 }
 
@@ -1555,4 +1631,3 @@ func TestStructuredAttentionPriorityAndPlanReadyAndAwaitingInputUI(t *testing.T)
 		t.Fatalf("expected plan-ready Decision Deck card to show %q; texts=%v", tx.SidebarStatusPlanReady(), tt.Texts())
 	}
 }
-
