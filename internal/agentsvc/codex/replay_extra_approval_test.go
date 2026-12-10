@@ -71,11 +71,18 @@ func withApprovalFirst(t *testing.T, tr *replay.Transcript) *replay.Transcript {
 
 	const commandApproval = "item/commandExecution/requestApproval"
 	command := inboundIndex(tr, commandApproval)
-	if command < 1 || command+2 >= len(tr.Steps) ||
-		tr.Steps[command-1].FrameMethod() != protocol.NotifyItemStarted ||
+	if command < 0 {
+		t.Fatalf("the transcript has no command approval")
+	}
+	commandItem := itemOf(t, tr.Steps[command].FrameParams()).id
+	started := command
+	for started >= 0 && !isItemFrame(t, tr.Steps[started], protocol.NotifyItemStarted, commandItem) {
+		started--
+	}
+	if started < 0 || command+2 >= len(tr.Steps) ||
 		!tr.Steps[command+1].IsClientResponse() ||
 		tr.Steps[command+2].FrameMethod() != protocol.NotifyServerRequestResolved {
-		t.Fatalf("the command approval is not recorded as a request, its answer, and its resolution")
+		t.Fatalf("the command approval is not recorded as an item, a request, its answer, and its resolution")
 	}
 	to := approvalTarget(t, tr.Steps[command].FrameParams())
 	if !from.complete() || !to.complete() {
@@ -96,12 +103,16 @@ func withApprovalFirst(t *testing.T, tr *replay.Transcript) *replay.Transcript {
 	}
 
 	out := &replay.Transcript{Start: tr.Start}
-	out.Steps = append(out.Steps, tr.Steps[:command-1]...)
+	out.Steps = append(out.Steps, tr.Steps[:started]...)
 	for _, st := range block {
-		st.Frame = setRequestID(t, moveFrame(st.Frame, from, to), firstID)
+		st.Frame = moveFrame(st.Frame, from, to)
+		// Only the request, its answer, and its resolution carry the id.
+		if _, _, hasID := st.FrameIDKey(); hasID || st.FrameMethod() == protocol.NotifyServerRequestResolved {
+			st.Frame = setRequestID(t, st.Frame, firstID)
+		}
 		out.Steps = append(out.Steps, st)
 	}
-	out.Steps = append(out.Steps, tr.Steps[command-1])
+	out.Steps = append(out.Steps, tr.Steps[started:command]...)
 	for _, st := range tr.Steps[command : command+3] {
 		st.Frame = setRequestID(t, st.Frame, secondID)
 		out.Steps = append(out.Steps, st)
@@ -125,15 +136,12 @@ func fileChangeBlock(t *testing.T) ([]replay.StepEntry, threadRef) {
 	from := approvalTarget(t, tr.Steps[request].FrameParams())
 	item := itemOf(t, tr.Steps[request].FrameParams())
 
-	isItemFrame := func(st replay.StepEntry, method string) bool {
-		return st.FrameMethod() == method && itemOf(t, st.FrameParams()).id == item.id
-	}
 	start := request
-	for start >= 0 && !isItemFrame(tr.Steps[start], protocol.NotifyItemStarted) {
+	for start >= 0 && !isItemFrame(t, tr.Steps[start], protocol.NotifyItemStarted, item.id) {
 		start--
 	}
 	end := request
-	for end < len(tr.Steps) && !isItemFrame(tr.Steps[end], protocol.NotifyItemCompleted) {
+	for end < len(tr.Steps) && !isItemFrame(t, tr.Steps[end], protocol.NotifyItemCompleted, item.id) {
 		end++
 	}
 	if start < 0 || end >= len(tr.Steps) {
@@ -183,6 +191,12 @@ func itemOf(t *testing.T, params json.RawMessage) recordedItem {
 		t.Fatalf("the frame names no item: %s", params)
 	}
 	return item
+}
+
+// isItemFrame reports whether a frame with method carries the item itemID.
+func isItemFrame(t *testing.T, st replay.StepEntry, method, itemID string) bool {
+	t.Helper()
+	return st.FrameMethod() == method && itemOf(t, st.FrameParams()).id == itemID
 }
 
 // approvalTarget reads the thread, the turn, and the workspace an approval
