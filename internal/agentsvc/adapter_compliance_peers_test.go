@@ -784,3 +784,165 @@ func extractACPPromptText(params map[string]any) string {
 	}
 	return strings.TrimSpace(strings.Join(parts, "\n"))
 }
+
+func compliancePiPipeFactory() agentsvc.StdioPipeFactory {
+	return func(_ context.Context, _ string, _ []string, _ string, _ []string) (agentsvc.StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+		go serveCompliancePi(serverIn, serverOut)
+		return agentsvc.StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill: func() error {
+				_ = clientOut.Close()
+				_ = serverOut.Close()
+				return nil
+			},
+		}, nil
+	}
+}
+
+func serveCompliancePi(in io.ReadCloser, out io.WriteCloser) {
+	defer func() {
+		_ = in.Close()
+		_ = out.Close()
+	}()
+	var (
+		writeMu sync.Mutex
+		ctrlMu  sync.Mutex
+		abortCh chan struct{}
+		steerCh chan string
+	)
+	send := func(v any) {
+		raw, _ := json.Marshal(v)
+		raw = append(raw, '\n')
+		writeMu.Lock()
+		_, _ = out.Write(raw)
+		writeMu.Unlock()
+	}
+
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+	for sc.Scan() {
+		var cmd map[string]any
+		if json.Unmarshal(sc.Bytes(), &cmd) != nil {
+			continue
+		}
+		id, _ := cmd["id"].(string)
+		typ, _ := cmd["type"].(string)
+		switch typ {
+		case "get_available_models":
+			send(map[string]any{
+				"id": id, "type": "response", "command": typ, "success": true,
+				"data": map[string]any{"models": []map[string]any{
+					{"id": "pi-default", "provider": "anthropic", "name": "Pi Default", "contextWindow": 200000},
+				}},
+			})
+		case "get_commands":
+			send(map[string]any{
+				"id": id, "type": "response", "command": typ, "success": true,
+				"data": map[string]any{"commands": []map[string]any{}},
+			})
+		case "get_state":
+			send(map[string]any{
+				"id": id, "type": "response", "command": typ, "success": true,
+				"data": map[string]any{"sessionFile": "/tmp/pi-compliance.jsonl", "isStreaming": false},
+			})
+		case "abort":
+			ctrlMu.Lock()
+			ch := abortCh
+			abortCh = nil
+			ctrlMu.Unlock()
+			send(map[string]any{"id": id, "type": "response", "command": typ, "success": true})
+			if ch != nil {
+				close(ch)
+			}
+		case "prompt":
+			behavior, _ := cmd["streamingBehavior"].(string)
+			msg, _ := cmd["message"].(string)
+			send(map[string]any{"id": id, "type": "response", "command": typ, "success": true})
+			if behavior == "steer" {
+				ctrlMu.Lock()
+				sCh := steerCh
+				ctrlMu.Unlock()
+				if sCh != nil {
+					sCh <- strings.TrimSpace(msg)
+				}
+				continue
+			}
+			aCh := make(chan struct{})
+			sCh := make(chan string, 1)
+			ctrlMu.Lock()
+			abortCh = aCh
+			steerCh = sCh
+			ctrlMu.Unlock()
+			go runPiCompliancePrompt(send, strings.TrimSpace(msg), aCh, sCh)
+		}
+	}
+}
+
+func runPiCompliancePrompt(send func(any), prompt string, abortCh <-chan struct{}, steerCh <-chan string) {
+	sendMsgUpdate := func(kind, delta string) {
+		send(map[string]any{
+			"type": "message_update",
+			"assistantMessageEvent": map[string]any{
+				"type":  kind,
+				"delta": delta,
+			},
+		})
+	}
+	sendDone := func(stopReason, errMsg string, aborted bool) {
+		msg := map[string]any{"role": "assistant", "stopReason": stopReason}
+		if errMsg != "" {
+			msg["errorMessage"] = errMsg
+		}
+		send(map[string]any{"type": "message_end", "message": msg})
+		endEv := map[string]any{"type": "agent_end", "willRetry": false}
+		if errMsg != "" {
+			endEv["error"] = errMsg
+		}
+		send(endEv)
+		send(map[string]any{"type": "agent_settled", "aborted": aborted})
+	}
+
+	switch prompt {
+	case "compliance:interleave":
+		send(map[string]any{"type": "agent_start"})
+		sendMsgUpdate("thinking_delta", "Checking workspace...")
+		send(map[string]any{
+			"type": "tool_execution_start", "toolCallId": "pi-cmd-1",
+			"toolName": "bash", "args": map[string]any{"command": "ls -la"},
+		})
+		send(map[string]any{
+			"type": "tool_execution_update", "toolCallId": "pi-cmd-1",
+			"partialResult": map[string]any{"output": "README.md\n"},
+		})
+		send(map[string]any{
+			"type": "tool_execution_end", "toolCallId": "pi-cmd-1",
+			"toolName": "bash", "isError": false,
+			"result": map[string]any{"output": "README.md\n"},
+		})
+		sendMsgUpdate("thinking_delta", "Preparing response...")
+		sendMsgUpdate("text_delta", "Found README.md.")
+		sendDone("stop", "", false)
+
+	case "compliance:interrupt":
+		send(map[string]any{"type": "agent_start"})
+		sendMsgUpdate("thinking_delta", "Long step...")
+		<-abortCh
+		sendDone("aborted", "", true)
+
+	case "compliance:steer":
+		send(map[string]any{"type": "agent_start"})
+		sendMsgUpdate("thinking_delta", "Starting...")
+		steered := <-steerCh
+		sendMsgUpdate("text_delta", "Steered: "+steered)
+		sendDone("stop", "", false)
+
+	case "compliance:error":
+		send(map[string]any{"type": "agent_start"})
+		sendDone("error", "synthetic upstream failure", false)
+	}
+}

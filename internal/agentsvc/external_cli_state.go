@@ -6,7 +6,6 @@ import (
 	"kong/internal/agentproto"
 	"strings"
 	"sync"
-	"time"
 
 	"kong/internal/binmgr"
 )
@@ -18,7 +17,8 @@ func newExtCLIRuntimeState(opts Options) extCLIRuntimeState {
 		installCmds:       opts.ExternalInstallCommands,
 		onStateChanged:    opts.OnExternalCLIBinaryStateChanged,
 		runtimes:          make(map[string]*extCLIRuntimeEntry),
-		lastBroadcast:     make(map[string]string),
+		dedup:             &binmgr.BroadcastDedup{},
+		auto:              &binmgr.AutoCheckScheduler{},
 		probes:            binmgr.NewProbeCache(externalCLIMaxPersistedKeys),
 	}
 }
@@ -39,11 +39,11 @@ type extCLIRuntimeState struct {
 	onStateChanged    func(agentproto.ProviderBinaryState)
 	mu                sync.Mutex
 	runtimes          map[string]*extCLIRuntimeEntry
-	updatePolicy      string
-	checkIntervalHrs  float64
-	autoTimer         *time.Timer
-	lastBroadcast     map[string]string
-	probes            *binmgr.ProbeCache
+	updatePolicy     string
+	checkIntervalHrs float64
+	auto             *binmgr.AutoCheckScheduler
+	dedup            *binmgr.BroadcastDedup
+	probes           *binmgr.ProbeCache
 	modelsMu          sync.Mutex
 	modelsCache       map[string]cachedExtEngineModels
 	modelsDiskLoaded  bool

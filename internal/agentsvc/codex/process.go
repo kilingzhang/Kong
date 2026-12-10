@@ -339,7 +339,7 @@ func (d *Driver) startMockFactoryProcess(
 			})
 		}
 	})
-	fallbackVer := firstNonEmpty(configuredVer, mockBinOrVer)
+	fallbackVer := agentsvc.FirstNonEmptyTrimmed(configuredVer, mockBinOrVer)
 	profile := agentsvc.BuildProtocolProfile(agentproto.ParseCodexServerVersion("", fallbackVer))
 	return proc, mockBinOrVer, profile, nil
 }
@@ -350,10 +350,7 @@ func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, stri
 		return nil, "", 0, "", agentproto.CodexProtocolProfile{}, nil, err
 	}
 	cliMarker := agentsvc.NewEntityID("cli")
-	cliEnvEntry := "KONG_CODEX_CLI=" + cliMarker
-	procEnv := make([]string, len(env), len(env)+1)
-	copy(procEnv, env)
-	procEnv = append(procEnv, cliEnvEntry)
+	procEnv := agentsvc.ReplaceOrSetEnv(env, "KONG_CODEX_CLI", cliMarker)
 	probed := d.svc.ProbeProviderBinaryVersion(ctx, binPath, procEnv)
 	probedVer := agentproto.ParseCodexServerVersion("", probed.Raw)
 	var extraArgs []string
@@ -396,7 +393,7 @@ func (d *Driver) spawnRealProcess(ctx context.Context) (*appserver.Process, stri
 		"server_ver":  ver.Raw,
 		"paginated":   profile.UsePaginatedHydration,
 	})
-	return proc, binPath, proc.PID(), cliEnvEntry, profile, stderr, nil
+	return proc, binPath, proc.PID(), "KONG_CODEX_CLI=" + cliMarker, profile, stderr, nil
 }
 
 func (d *Driver) watchProcess(proc *appserver.Process) {
@@ -433,18 +430,18 @@ func (d *Driver) watchProcess(proc *appserver.Process) {
 	if rootPID <= 0 && proc != nil {
 		rootPID = proc.PID()
 	}
-	ReapCodexDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
+	agentsvc.ReapDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
 	if proc != nil {
 		_ = proc.Close()
 	}
-	if !wasCurrent || d.svc == nil {
+	if !wasCurrent {
 		return
 	}
 	tail := ""
 	if stderrTail != nil {
 		tail = stderrTail.Tail()
 	}
-	d.svc.OnCodexDaemonExited(agentsvc.FormatDaemonExitError(waitErr), tail, waitErr == nil)
+	d.onDaemonProcessExited(agentsvc.FormatDaemonExitError(waitErr), tail, waitErr == nil)
 }
 
 // RunningProcessInfo reports live daemon state for binary upgrade coordination.
@@ -546,7 +543,7 @@ func (d *Driver) recycleProcess(onlyIfInside string, force bool) (recycled bool,
 		d.svc.InvalidateSkillsCache()
 	}
 	_ = proc.Close()
-	ReapCodexDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
+	agentsvc.ReapDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
 	return true, false
 }
 
@@ -770,14 +767,12 @@ func (d *Driver) retireWedgedProcess(proc *appserver.Process, opName string) {
 		rootPID = proc.PID()
 	}
 	_ = proc.Close()
-	ReapCodexDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
-	if d.svc != nil {
-		tail := ""
-		if stderrTail != nil {
-			tail = stderrTail.Tail()
-		}
-		d.svc.OnCodexDaemonExited(fmt.Sprintf("codex app-server timed out during %s", opName), tail, false)
+	agentsvc.ReapDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
+	tail := ""
+	if stderrTail != nil {
+		tail = stderrTail.Tail()
 	}
+	d.onDaemonProcessExited(fmt.Sprintf("codex app-server timed out during %s", opName), tail, false)
 }
 
 func (d *Driver) readStdioMcpServerNames(ctx context.Context, proc *appserver.Process, cwd string) ([]string, bool) {

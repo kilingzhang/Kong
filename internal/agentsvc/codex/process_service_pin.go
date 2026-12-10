@@ -3,14 +3,11 @@
 package codex
 
 import (
-	"context"
 	"time"
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 )
-
-const defaultCodexServicePinRecheckInterval = 30 * time.Second
 
 // codexServiceState reports whether the shared app-server process tree still
 // owns a user listener. Codex starts configured MCP servers directly, so those
@@ -28,12 +25,7 @@ func (d *Driver) codexServiceState() agentsvc.ServiceProbeState {
 	if proc == nil || closed || rootPID <= 1 {
 		return agentsvc.ServiceProbeNone
 	}
-	if probe != nil {
-		return probe(rootPID)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return agentsvc.ProbeProviderService(ctx, rootPID)
+	return agentsvc.ProbeProviderServiceWithTimeout(rootPID, probe)
 }
 
 // setCodexServicePinned projects the shared app-server service pin onto every
@@ -58,13 +50,7 @@ func (d *Driver) setCodexServicePinned(pinned bool) {
 		if sess.ArchivedAt != nil || agentproto.NormalizeEngine(sess.UserSelection.Driver) != agentproto.EngineCodex {
 			continue
 		}
-		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-			if st.PinnedByService == pinned {
-				return false
-			}
-			st.PinnedByService = pinned
-			return true
-		})
+		agentsvc.SetSessionServicePinned(d.svc, sess.ID, pinned)
 	}
 }
 
@@ -74,7 +60,7 @@ func (d *Driver) scheduleCodexServicePinRecheckLocked() {
 	}
 	interval := d.servicePinRecheckInterval
 	if interval <= 0 {
-		interval = defaultCodexServicePinRecheckInterval
+		interval = agentsvc.DefaultServicePinRecheckInterval
 	}
 	d.servicePinRecheck = time.AfterFunc(interval, d.recheckCodexServicePin)
 }

@@ -314,22 +314,19 @@ func (d *Driver) shouldScheduleAntigravityAutoCheckLocked() bool {
 }
 
 func (d *Driver) rescheduleAntigravityAutoCheckLocked(mode agentsvc.BinaryAutoScheduleMode) {
-	if d.agy.bin.autoTimer != nil {
-		d.agy.bin.autoTimer.Stop()
-		d.agy.bin.autoTimer = nil
-	}
 	if d.svc.Closed() || !d.shouldScheduleAntigravityAutoCheckLocked() {
+		d.agy.bin.auto.Stop()
 		return
 	}
 	interval := d.svc.EffectiveBinaryCheckInterval(d.agy.bin.cfg)
 	delay := agentsvc.ComputeBinaryAutoDelay(mode, d.agy.bin.lastCheckedAt, interval, 10*time.Second, d.svc.BinaryAutoCheckStartupDelay())
-	d.agy.bin.autoTimer = time.AfterFunc(delay, d.runScheduledAntigravityAutoCheck)
+	d.agy.bin.auto.Reschedule(delay, d.runScheduledAntigravityAutoCheck)
 }
 
 func (d *Driver) runScheduledAntigravityAutoCheck() {
 	d.agy.bin.mu.Lock()
 	if d.svc.Closed() || !d.shouldScheduleAntigravityAutoCheckLocked() {
-		d.agy.bin.autoTimer = nil
+		d.agy.bin.auto.Stop()
 		d.agy.bin.mu.Unlock()
 		return
 	}
@@ -355,7 +352,7 @@ func (d *Driver) autoCheckBinary(ctx context.Context, force bool) (agentproto.Pr
 	d.agy.bin.mu.Lock()
 	cfg := d.agy.bin.cfg
 	lastChecked := d.agy.bin.lastCheckedAt
-	active := d.isAgyPhaseActiveLocked()
+	active := d.agy.bin.op.IsActive()
 	leases := d.activeAgyLeaseCountLocked()
 	interval := d.svc.EffectiveBinaryCheckInterval(cfg)
 	d.agy.bin.mu.Unlock()
@@ -386,15 +383,10 @@ func (d *Driver) autoCheckBinary(ctx context.Context, force bool) (agentproto.Pr
 
 func (d *Driver) closeAntigravityBinaryManager() {
 	d.agy.bin.mu.Lock()
-	timer := d.agy.bin.autoTimer
-	d.agy.bin.autoTimer = nil
-	cancel := d.agy.bin.opCancel
-	d.agy.bin.opCancel = nil
+	d.agy.bin.auto.Stop()
+	cancel := d.agy.bin.op.TakeCancel()
 	d.agy.bin.mu.Unlock()
 
-	if timer != nil {
-		timer.Stop()
-	}
 	if cancel != nil {
 		cancel()
 	}
@@ -409,15 +401,6 @@ func (d *Driver) saveAntigravityBinaryConfigLocked() error {
 		ProbeCache:          d.agy.bin.probes.Export(),
 	}
 	return d.svc.WriteConfigJSON(antigravityBinaryConfigKey, doc)
-}
-
-func (d *Driver) isAgyPhaseActiveLocked() bool {
-	switch d.agy.bin.phase {
-	case agentproto.BinaryPhaseChecking, agentproto.BinaryPhaseDownloading, agentproto.BinaryPhaseExtracting, agentproto.BinaryPhaseVerifying, agentproto.BinaryPhaseUpdating, agentproto.BinaryPhaseRemoving:
-		return true
-	default:
-		return false
-	}
 }
 
 func (d *Driver) activeAgyLeaseCountLocked() int {
@@ -516,10 +499,8 @@ func (d *Driver) configureBinary(ctx context.Context, cfg agentproto.ProviderBin
 		d.agy.bin.cachedAsset = nil
 		d.agy.bin.lastCheckedAt = 0
 	}
-	if modeOrPathChanged && d.agy.bin.phase == agentproto.BinaryPhaseFailed {
-		d.agy.bin.phase = agentproto.BinaryPhaseIdle
-		d.agy.bin.errorKind = ""
-		d.agy.bin.errorDetail = ""
+	if modeOrPathChanged {
+		d.agy.bin.op.ResetFailedToIdle()
 	}
 	err := d.saveAntigravityBinaryConfigLocked()
 	if err == nil && scheduleChanged {
@@ -545,15 +526,12 @@ func (d *Driver) checkBinaryUpdates(ctx context.Context) (agentproto.ProviderBin
 	}
 
 	d.agy.bin.mu.Lock()
-	if d.isAgyPhaseActiveLocked() {
+	if d.agy.bin.op.IsActive() {
 		d.agy.bin.mu.Unlock()
 		return d.buildAntigravityBinaryState(ctx), agentsvc.NewBinaryOpError("already_running", "Another Antigravity binary operation is already in progress.", nil)
 	}
 	cfg := d.agy.bin.cfg
-	d.agy.bin.phase = agentproto.BinaryPhaseChecking
-	d.agy.bin.errorKind = ""
-	d.agy.bin.errorDetail = ""
-	d.agy.bin.progressLine = ""
+	d.agy.bin.op.BeginSync(agentproto.BinaryPhaseChecking, "")
 	d.agy.bin.mu.Unlock()
 
 	d.broadcastCurrentAntigravityBinaryState(ctx)
@@ -594,22 +572,17 @@ func (d *Driver) checkBinaryUpdates(ctx context.Context) (agentproto.ProviderBin
 	if err != nil {
 		var opErr *agentsvc.BinaryOpError
 		if errors.As(err, &opErr) {
-			d.agy.bin.errorKind = opErr.Kind
-			d.agy.bin.errorDetail = opErr.Detail
+			d.agy.bin.op.Fail(opErr.Kind, opErr.Detail)
 		} else {
-			d.agy.bin.errorKind = "check_failed"
-			d.agy.bin.errorDetail = err.Error()
+			d.agy.bin.op.Fail("check_failed", err.Error())
 		}
-		d.agy.bin.phase = agentproto.BinaryPhaseFailed
 	} else {
 		d.agy.bin.cachedLatest = latestVer
 		if asset != nil {
 			d.agy.bin.cachedAsset = asset
 		}
 		d.agy.bin.lastCheckedAt = time.Now().UnixMilli()
-		d.agy.bin.phase = agentproto.BinaryPhaseIdle
-		d.agy.bin.errorKind = ""
-		d.agy.bin.errorDetail = ""
+		d.agy.bin.op.CompleteCheck()
 		_ = d.saveAntigravityBinaryConfigLocked()
 	}
 	d.agy.bin.mu.Unlock()
@@ -638,7 +611,7 @@ func (d *Driver) startBinaryInstall(ctx context.Context, opts agentproto.Provide
 	}
 
 	d.agy.bin.mu.Lock()
-	if d.isAgyPhaseActiveLocked() {
+	if d.agy.bin.op.IsActive() {
 		st := d.buildAntigravityBinaryStateLocked(ctx)
 		d.agy.bin.mu.Unlock()
 		return st, nil
@@ -650,13 +623,7 @@ func (d *Driver) startBinaryInstall(ctx context.Context, opts agentproto.Provide
 	// Single-copy invariant: if `agy` is already installed on PATH, adopt it directly instead of downloading a duplicate.
 	if !opts.Reinstall && strings.TrimSpace(opts.Version) == "" && cfg.Mode != agentproto.BinaryModeCustom && localCand.Valid {
 		d.reconcileAntigravitySingleCopyLocked(localCand)
-		d.agy.bin.phase = agentproto.BinaryPhaseSucceeded
-		d.agy.bin.operationID = ""
-		d.agy.bin.downloaded = 0
-		d.agy.bin.totalBytes = 0
-		d.agy.bin.progressLine = ""
-		d.agy.bin.errorKind = ""
-		d.agy.bin.errorDetail = ""
+		d.agy.bin.op.MarkAdoptedSucceeded()
 		st := d.buildAntigravityBinaryStateLocked(ctx)
 		d.agy.bin.mu.Unlock()
 		d.maybeBroadcastAntigravityBinaryState(st)
@@ -673,29 +640,21 @@ func (d *Driver) launchAntigravityDownloadLocked(
 	inPlaceRealPath string,
 	inPlaceExecPath string,
 ) (agentproto.ProviderBinaryState, error) {
-	opID := agentsvc.NewBinaryOpID()
 	opCtx, opCancel := context.WithCancel(context.Background())
 	var preAsset *agentproto.AntigravityReleaseAsset
-	if d.agy.bin.phase != agentproto.BinaryPhaseFailed && d.agy.bin.phase != agentproto.BinaryPhaseCancelled &&
+	if d.agy.bin.op.Phase != agentproto.BinaryPhaseFailed && d.agy.bin.op.Phase != agentproto.BinaryPhaseCancelled &&
 		d.agy.bin.cachedAsset != nil && (opts.Version == "" || opts.Version == d.agy.bin.cachedAsset.Version) {
 		cp := *d.agy.bin.cachedAsset
 		preAsset = &cp
 	}
 
-	d.agy.bin.opCancel = opCancel
-	d.agy.bin.operationID = opID
-	d.agy.bin.phase = agentproto.BinaryPhaseDownloading
-	d.agy.bin.downloaded = 0
-	d.agy.bin.progressLine = ""
-	d.agy.bin.errorKind = ""
-	d.agy.bin.errorDetail = ""
+	targetVer := strings.TrimSpace(opts.Version)
+	var totalBytes int64
 	if preAsset != nil {
-		d.agy.bin.targetVersion = preAsset.Version
-		d.agy.bin.totalBytes = preAsset.ArchiveBytes
-	} else {
-		d.agy.bin.targetVersion = strings.TrimSpace(opts.Version)
-		d.agy.bin.totalBytes = 0
+		targetVer = preAsset.Version
+		totalBytes = preAsset.ArchiveBytes
 	}
+	opID := d.agy.bin.op.Begin(agentproto.BinaryPhaseDownloading, targetVer, "", totalBytes, opCancel)
 	st := d.buildAntigravityBinaryStateLocked(ctx)
 	d.agy.bin.mu.Unlock()
 
@@ -718,7 +677,7 @@ func (d *Driver) startBinaryUpdate(ctx context.Context) (agentproto.ProviderBina
 	managedRoot := antigravityManagedRootDir(d.svc.StateDir())
 
 	d.agy.bin.mu.Lock()
-	if d.isAgyPhaseActiveLocked() {
+	if d.agy.bin.op.IsActive() {
 		st := d.buildAntigravityBinaryStateLocked(ctx)
 		d.agy.bin.mu.Unlock()
 		return st, nil
@@ -734,10 +693,11 @@ func (d *Driver) startBinaryUpdate(ctx context.Context) (agentproto.ProviderBina
 		d.agy.bin.cachedAsset = nil
 	}
 
-	// 1. Adopted package-manager upgrade path (Homebrew, npm, pnpm, bun, yarn, volta, mise).
+	// 1. Adopted package-manager upgrade path (Homebrew, npm, pnpm, bun, yarn, volta, mise, vite-plus).
 	if active.Valid && active.Source != agentproto.BinarySourceManaged && active.Source != agentproto.BinarySourceSystem && active.Source != agentproto.BinarySourceCustom &&
 		active.UpdateBin != "" && len(active.UpdateArgs) > 0 {
-		return d.startAntigravityCommandUpdateLocked(ctx, active.UpdateBin, active.UpdateArgs, active.UpdateCommand, baseEnv)
+		updateArgs, updateCmd := agentsvc.PinPnpmLatestVersion(active.Source, d.agy.bin.cachedLatest, active.UpdateArgs, active.UpdateCommand)
+		return d.startAntigravityCommandUpdateLocked(ctx, active.UpdateBin, updateArgs, updateCmd, baseEnv)
 	}
 
 	// 2. Adopted standalone PATH binary (e.g. ~/.local/bin/agy): update that single file in place.
@@ -776,17 +736,8 @@ func (d *Driver) startAntigravityCommandUpdateLocked(
 	desc string,
 	env []string,
 ) (agentproto.ProviderBinaryState, error) {
-	opID := agentsvc.NewBinaryOpID()
 	opCtx, opCancel := context.WithTimeout(context.Background(), agentsvc.BinaryUpdateCmdTimeout())
-	d.agy.bin.opCancel = opCancel
-	d.agy.bin.operationID = opID
-	d.agy.bin.phase = agentproto.BinaryPhaseUpdating
-	d.agy.bin.downloaded = 0
-	d.agy.bin.totalBytes = 0
-	d.agy.bin.targetVersion = d.agy.bin.cachedLatest
-	d.agy.bin.progressLine = desc
-	d.agy.bin.errorKind = ""
-	d.agy.bin.errorDetail = ""
+	opID := d.agy.bin.op.Begin(agentproto.BinaryPhaseUpdating, d.agy.bin.cachedLatest, desc, 0, opCancel)
 	st := d.buildAntigravityBinaryStateLocked(ctx)
 	d.agy.bin.mu.Unlock()
 
@@ -802,33 +753,17 @@ func (d *Driver) cancelBinaryInstall(ctx context.Context, operationID string) (a
 	}
 
 	d.agy.bin.mu.Lock()
-	if !d.isAgyPhaseActiveLocked() {
-		curID := d.agy.bin.operationID
-		st := d.buildAntigravityBinaryStateLocked(ctx)
-		d.agy.bin.mu.Unlock()
-		if strings.TrimSpace(operationID) != "" && curID != operationID {
-			return st, agentsvc.NewBinaryOpError("cancel_stale", "This installation is no longer active.", nil)
-		}
-		return st, nil
-	}
-	if strings.TrimSpace(operationID) != "" && d.agy.bin.operationID != operationID {
-		st := d.buildAntigravityBinaryStateLocked(ctx)
-		d.agy.bin.mu.Unlock()
-		return st, agentsvc.NewBinaryOpError("cancel_stale", "This installation is no longer current.", nil)
-	}
-	cancel := d.agy.bin.opCancel
-	d.agy.bin.opCancel = nil
-	d.agy.bin.phase = agentproto.BinaryPhaseCancelled
-	d.agy.bin.errorKind = "cancelled"
-	d.agy.bin.errorDetail = "Installation cancelled. The previous runtime is unchanged."
-	d.agy.bin.progressLine = ""
+	cancel, err := d.agy.bin.op.Cancel(operationID, "Installation cancelled. The previous runtime is unchanged.")
 	st := d.buildAntigravityBinaryStateLocked(ctx)
 	d.agy.bin.mu.Unlock()
 
+	if err != nil {
+		return st, err
+	}
 	if cancel != nil {
 		cancel()
+		d.maybeBroadcastAntigravityBinaryState(st)
 	}
-	d.maybeBroadcastAntigravityBinaryState(st)
 	return st, nil
 }
 
@@ -844,7 +779,7 @@ func (d *Driver) uninstallManagedBinary(ctx context.Context) (agentproto.Provide
 	}
 
 	d.agy.bin.mu.Lock()
-	if d.isAgyPhaseActiveLocked() {
+	if d.agy.bin.op.IsActive() {
 		d.agy.bin.mu.Unlock()
 		return d.buildAntigravityBinaryState(ctx), agentsvc.NewBinaryOpError("remove_busy", "Finish or cancel the active Antigravity installation before uninstalling.", nil)
 	}
@@ -857,19 +792,14 @@ func (d *Driver) uninstallManagedBinary(ctx context.Context) (agentproto.Provide
 		return d.buildAntigravityBinaryState(ctx), agentsvc.NewBinaryOpError("custom_path_in_managed", "Clear custom_binary_path pointing inside managed Antigravity before uninstalling.", nil)
 	}
 
-	d.agy.bin.phase = agentproto.BinaryPhaseRemoving
-	d.agy.bin.errorKind = ""
-	d.agy.bin.errorDetail = ""
-	d.agy.bin.progressLine = ""
+	d.agy.bin.op.BeginSync(agentproto.BinaryPhaseRemoving, "")
 	d.agy.bin.mu.Unlock()
 
 	d.broadcastCurrentAntigravityBinaryState(ctx)
 
 	if err := os.RemoveAll(managedRoot); err != nil {
 		d.agy.bin.mu.Lock()
-		d.agy.bin.phase = agentproto.BinaryPhaseFailed
-		d.agy.bin.errorKind = "remove_failed"
-		d.agy.bin.errorDetail = fmt.Sprintf("Could not remove managed Antigravity directory: %v", err)
+		d.agy.bin.op.Fail("remove_failed", fmt.Sprintf("Could not remove managed Antigravity directory: %v", err))
 		st := d.buildAntigravityBinaryStateLocked(ctx)
 		d.agy.bin.mu.Unlock()
 		d.maybeBroadcastAntigravityBinaryState(st)
@@ -882,14 +812,7 @@ func (d *Driver) uninstallManagedBinary(ctx context.Context) (agentproto.Provide
 	if d.agy.bin.cfg.Mode == agentproto.BinaryModeManaged {
 		d.agy.bin.cfg.Mode = agentproto.BinaryModeAuto
 	}
-	d.agy.bin.phase = agentproto.BinaryPhaseIdle
-	d.agy.bin.operationID = ""
-	d.agy.bin.targetVersion = ""
-	d.agy.bin.downloaded = 0
-	d.agy.bin.totalBytes = 0
-	d.agy.bin.progressLine = ""
-	d.agy.bin.errorKind = ""
-	d.agy.bin.errorDetail = ""
+	d.agy.bin.op.ResetIdle()
 	_ = d.saveAntigravityBinaryConfigLocked()
 	st := d.buildAntigravityBinaryStateLocked(ctx)
 	d.agy.bin.mu.Unlock()

@@ -83,7 +83,7 @@ func TestTurnStartSendsApprovalsReviewerPerRuntimeMode(t *testing.T) {
 				ProcessProvider: func(context.Context) (*appserver.Process, int, error) {
 					return proc, 5000, nil
 				},
-				ProcessTableFunc: func(context.Context) ([]ProcessEntry, error) { return nil, nil },
+				ProcessTableFunc: func(context.Context) ([]agentsvc.ProcessEntry, error) { return nil, nil },
 				KillFunc:         func(int, syscall.Signal) error { return nil },
 			})
 

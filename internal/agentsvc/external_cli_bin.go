@@ -4,7 +4,6 @@ package agentsvc
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/binmgr"
@@ -30,13 +29,7 @@ type extCLIRuntimeEntry struct {
 	Config        agentproto.ProviderBinaryConfig
 	CachedLatest  string
 	LastCheckedAt int64
-	Phase         string
-	OperationID   string
-	TargetVersion string
-	ProgressLine  string
-	ErrorKind     string
-	ErrorDetail   string
-	OpCancel      context.CancelFunc
+	Op            BinaryOpTracker
 }
 
 type persistedExtCLIRuntime struct {
@@ -128,7 +121,7 @@ func (s *Service) initExternalCLIManager() {
 	for _, drv := range agentproto.ExternalCLIDrivers {
 		s.extCLI.runtimes[drv] = &extCLIRuntimeEntry{
 			Config: normalizeProviderBinaryConfig(agentproto.ProviderBinaryConfig{Mode: agentproto.BinaryModeAuto}),
-			Phase:  agentproto.BinaryPhaseIdle,
+			Op:     BinaryOpTracker{Phase: agentproto.BinaryPhaseIdle},
 		}
 	}
 
@@ -153,7 +146,7 @@ func (s *Service) initExternalCLIManager() {
 					Config:        cfg,
 					CachedLatest:  strings.TrimSpace(saved.CachedLatestVersion),
 					LastCheckedAt: saved.LastCheckedAt,
-					Phase:         agentproto.BinaryPhaseIdle,
+					Op:            BinaryOpTracker{Phase: agentproto.BinaryPhaseIdle},
 				}
 			}
 		}
@@ -170,20 +163,15 @@ func (s *Service) initExternalCLIManager() {
 
 func (s *Service) closeExternalCLIManager() {
 	s.extCLI.mu.Lock()
-	timer := s.extCLI.autoTimer
-	s.extCLI.autoTimer = nil
+	s.extCLI.auto.Stop()
 	var cancels []context.CancelFunc
 	for _, rt := range s.extCLI.runtimes {
-		if rt.OpCancel != nil {
-			cancels = append(cancels, rt.OpCancel)
-			rt.OpCancel = nil
+		if fn := rt.Op.TakeCancel(); fn != nil {
+			cancels = append(cancels, fn)
 		}
 	}
 	s.extCLI.mu.Unlock()
 
-	if timer != nil {
-		timer.Stop()
-	}
 	for _, fn := range cancels {
 		fn()
 	}
@@ -257,11 +245,8 @@ func (s *Service) earliestExternalCLILastCheckedLocked() int64 {
 }
 
 func (s *Service) rescheduleExternalCLIAutoCheckLocked(mode binaryAutoScheduleMode) {
-	if s.extCLI.autoTimer != nil {
-		s.extCLI.autoTimer.Stop()
-		s.extCLI.autoTimer = nil
-	}
 	if s.closed.Load() || !s.shouldScheduleExternalCLIAutoCheckLocked() {
+		s.extCLI.auto.Stop()
 		return
 	}
 	sharedCfg := agentproto.ProviderBinaryConfig{
@@ -270,13 +255,13 @@ func (s *Service) rescheduleExternalCLIAutoCheckLocked(mode binaryAutoScheduleMo
 	}
 	interval := s.effectiveBinaryCheckInterval(sharedCfg)
 	delay := computeBinaryAutoDelay(mode, s.earliestExternalCLILastCheckedLocked(), interval, 12*time.Second, s.envProbes.binaryAutoCheckStartupDelay)
-	s.extCLI.autoTimer = time.AfterFunc(delay, s.runScheduledExternalCLIAutoCheck)
+	s.extCLI.auto.Reschedule(delay, s.runScheduledExternalCLIAutoCheck)
 }
 
 func (s *Service) runScheduledExternalCLIAutoCheck() {
 	s.extCLI.mu.Lock()
 	if s.closed.Load() || !s.shouldScheduleExternalCLIAutoCheckLocked() {
-		s.extCLI.autoTimer = nil
+		s.extCLI.auto.Stop()
 		s.extCLI.mu.Unlock()
 		return
 	}
@@ -392,10 +377,8 @@ func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string,
 		other.Config.CheckIntervalHours = nextCfg.CheckIntervalHours
 		other.Config.AutoUpdateEngines = nextCfg.AutoUpdateEngines
 	}
-	if binChanged && rt.Phase == agentproto.BinaryPhaseFailed {
-		rt.Phase = agentproto.BinaryPhaseIdle
-		rt.ErrorKind = ""
-		rt.ErrorDetail = ""
+	if binChanged {
+		rt.Op.ResetFailedToIdle()
 	}
 	if err := s.saveExternalCLIConfigLocked(); err != nil {
 		baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
@@ -476,15 +459,12 @@ func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver stri
 	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
 	s.extCLI.mu.Lock()
 	rt := s.extCLI.runtimes[drv]
-	if isBinaryPhaseActive(rt.Phase) {
+	if rt.Op.IsActive() {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 		s.extCLI.mu.Unlock()
 		return st, newBinaryOpError("already_running", "Another CLI operation is already in progress.", nil)
 	}
-	rt.Phase = agentproto.BinaryPhaseChecking
-	rt.ErrorKind = ""
-	rt.ErrorDetail = ""
-	rt.ProgressLine = ""
+	rt.Op.BeginSync(agentproto.BinaryPhaseChecking, "")
 	checkingSt := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 	cfg := rt.Config
 	s.extCLI.mu.Unlock()
@@ -496,13 +476,9 @@ func (s *Service) CheckExternalCLIBinaryUpdates(ctx context.Context, driver stri
 
 	s.extCLI.mu.Lock()
 	if checkErr != nil {
-		rt.Phase = agentproto.BinaryPhaseFailed
-		rt.ErrorKind = "check_failed"
-		rt.ErrorDetail = checkErr.Error()
+		rt.Op.Fail("check_failed", checkErr.Error())
 	} else {
-		rt.Phase = agentproto.BinaryPhaseIdle
-		rt.ErrorKind = ""
-		rt.ErrorDetail = ""
+		rt.Op.CompleteCheck()
 		if latest != "" {
 			rt.CachedLatest = latest
 		}
@@ -532,31 +508,22 @@ func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver stri
 
 	s.extCLI.mu.Lock()
 	rt := s.extCLI.runtimes[drv]
-	if isBinaryPhaseActive(rt.Phase) {
+	if rt.Op.IsActive() {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 		s.extCLI.mu.Unlock()
 		return st, nil
 	}
 	binPath, args, desc, runEnv, ok := s.resolveExternalCLIInstallCommand(drv, baseEnv, mergedPath)
 	if !ok {
-		rt.Phase = agentproto.BinaryPhaseFailed
-		rt.ErrorKind = "install_unavailable"
-		rt.ErrorDetail = desc
+		rt.Op.Fail("install_unavailable", desc)
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 		s.extCLI.mu.Unlock()
 		s.maybeBroadcastExternalCLIState(st)
 		return st, newBinaryOpError("install_unavailable", desc, nil)
 	}
 
-	opID := newBinaryOpID()
 	opCtx, opCancel := context.WithTimeout(context.Background(), externalCLIUpdateTimeout)
-	rt.OpCancel = opCancel
-	rt.OperationID = opID
-	rt.Phase = agentproto.BinaryPhaseUpdating
-	rt.TargetVersion = rt.CachedLatest
-	rt.ProgressLine = desc
-	rt.ErrorKind = ""
-	rt.ErrorDetail = ""
+	opID := rt.Op.Begin(agentproto.BinaryPhaseUpdating, rt.CachedLatest, desc, 0, opCancel)
 	st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 	s.extCLI.mu.Unlock()
 
@@ -580,7 +547,7 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 
 	s.extCLI.mu.Lock()
 	rt := s.extCLI.runtimes[drv]
-	if isBinaryPhaseActive(rt.Phase) {
+	if rt.Op.IsActive() {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 		s.extCLI.mu.Unlock()
 		return st, nil
@@ -596,15 +563,10 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 		return st, newBinaryOpError("custom_not_updatable", "This installation cannot be updated automatically.", nil)
 	}
 
-	opID := newBinaryOpID()
+	// Work around pnpm 11 `minimumReleaseAge` silently no-oping `@latest` by pinning the exact version when known.
+	updateArgs, updateCmd := PinPnpmLatestVersion(cand.Source, rt.CachedLatest, cand.UpdateArgs, cand.UpdateCommand)
 	opCtx, opCancel := context.WithTimeout(context.Background(), externalCLIUpdateTimeout)
-	rt.OpCancel = opCancel
-	rt.OperationID = opID
-	rt.Phase = agentproto.BinaryPhaseUpdating
-	rt.TargetVersion = rt.CachedLatest
-	rt.ProgressLine = cand.UpdateCommand
-	rt.ErrorKind = ""
-	rt.ErrorDetail = ""
+	opID := rt.Op.Begin(agentproto.BinaryPhaseUpdating, rt.CachedLatest, updateCmd, 0, opCancel)
 	st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 	s.extCLI.mu.Unlock()
 
@@ -612,17 +574,6 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 	runEnv := baseEnv
 	if len(cand.UpdateEnv) > 0 {
 		runEnv = cand.UpdateEnv
-	}
-	updateArgs := append([]string(nil), cand.UpdateArgs...)
-	updateCmd := cand.UpdateCommand
-	// Work around pnpm 11 `minimumReleaseAge` silently no-oping `@latest` by pinning the exact version when known.
-	if cand.Source == agentproto.BinarySourcePnpm && rt.CachedLatest != "" && len(updateArgs) > 0 {
-		last := updateArgs[len(updateArgs)-1]
-		if strings.HasSuffix(last, "@latest") {
-			pinned := strings.TrimSuffix(last, "@latest") + "@" + rt.CachedLatest
-			updateArgs[len(updateArgs)-1] = pinned
-			updateCmd = strings.Replace(updateCmd, last, pinned, 1)
-		}
 	}
 	go s.runExternalCLIWorker(opCtx, externalCLIWorkerSpec{
 		drv: drv, opID: opID, binPath: cand.UpdateBin, args: updateArgs, desc: updateCmd, env: runEnv,
@@ -643,33 +594,17 @@ func (s *Service) CancelExternalCLIBinaryOp(ctx context.Context, driver, operati
 
 	s.extCLI.mu.Lock()
 	rt := s.extCLI.runtimes[drv]
-	if !isBinaryPhaseActive(rt.Phase) {
-		curID := rt.OperationID
-		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
-		s.extCLI.mu.Unlock()
-		if strings.TrimSpace(operationID) != "" && curID != operationID {
-			return st, newBinaryOpError("cancel_stale", "This operation is no longer active.", nil)
-		}
-		return st, nil
-	}
-	if strings.TrimSpace(operationID) != "" && rt.OperationID != operationID {
-		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
-		s.extCLI.mu.Unlock()
-		return st, newBinaryOpError("cancel_stale", "This operation is no longer current.", nil)
-	}
-	cancel := rt.OpCancel
-	rt.OpCancel = nil
-	rt.Phase = agentproto.BinaryPhaseCancelled
-	rt.ProgressLine = ""
-	rt.ErrorKind = "cancelled"
-	rt.ErrorDetail = ""
+	cancel, err := rt.Op.Cancel(operationID, "")
 	st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 	s.extCLI.mu.Unlock()
 
+	if err != nil {
+		return st, err
+	}
 	if cancel != nil {
 		cancel()
+		s.maybeBroadcastExternalCLIState(st)
 	}
-	s.maybeBroadcastExternalCLIState(st)
 	return st, nil
 }
 
@@ -685,15 +620,7 @@ type externalCLIWorkerSpec struct {
 
 func (s *Service) runExternalCLIWorker(opCtx context.Context, spec externalCLIWorkerSpec) {
 	drv, opID, binPath, args, desc, env, requireInstalledAfter := spec.drv, spec.opID, spec.binPath, spec.args, spec.desc, spec.env, spec.requireInstalledAfter
-	defer func() {
-		s.extCLI.mu.Lock()
-		if rt := s.extCLI.runtimes[drv]; rt != nil && rt.OperationID == opID {
-			rt.OpCancel = nil
-		}
-		s.extCLI.mu.Unlock()
-	}()
-
-	if err := runStreamingCLICommand(streamingCLICommandOpts{
+	RunPackageUpdateOp(PackageUpdateRunSpec{
 		Ctx:             opCtx,
 		BinPath:         binPath,
 		Args:            args,
@@ -701,58 +628,56 @@ func (s *Service) runExternalCLIWorker(opCtx context.Context, spec externalCLIWo
 		CloseStdin:      true,
 		SplitCR:         true,
 		PreferErrorLine: true,
-		Throttle:        agentProgressThrottle,
+		OnClearCancel: func() {
+			s.extCLI.mu.Lock()
+			if rt := s.extCLI.runtimes[drv]; rt != nil {
+				rt.Op.ClearCancelIfCurrent(opID)
+			}
+			s.extCLI.mu.Unlock()
+		},
 		OnProgress: func(line string) {
 			s.setExternalCLIPhase(drv, opID, agentproto.BinaryPhaseUpdating, line)
 		},
-	}); err != nil {
-		s.finishExternalCLIWorkerErr(opCtx, drv, opID, desc, err)
-		return
-	}
+		OnError: func(err error) {
+			s.finishExternalCLIWorkerErr(opCtx, drv, opID, desc, err)
+		},
+		OnSuccess: func() {
+			s.invalidateAllExtCLIProbeCache()
+			bgCtx := context.Background()
+			baseEnv, mergedPath := s.buildBaseEnvironment(bgCtx)
 
-	s.invalidateAllExtCLIProbeCache()
-	bgCtx := context.Background()
-	baseEnv, mergedPath := s.buildBaseEnvironment(bgCtx)
+			s.extCLI.mu.Lock()
+			rt := s.extCLI.runtimes[drv]
+			if rt == nil || rt.Op.OperationID != opID || rt.Op.Phase == agentproto.BinaryPhaseCancelled {
+				s.extCLI.mu.Unlock()
+				return
+			}
+			cand := s.resolveExternalCLICandidate(bgCtx, drv, rt.Config, baseEnv, mergedPath)
+			if requireInstalledAfter && !cand.Valid {
+				rt.Op.Fail("verify_failed", fmt.Sprintf("%s finished, but the CLI executable was not found on PATH.", desc))
+				st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
+				s.extCLI.mu.Unlock()
+				s.maybeBroadcastExternalCLIState(st)
+				return
+			}
+			if cand.Valid && rt.Op.TargetVersion != "" && cand.VersionRaw != "" && compareSemverStrings(cand.VersionRaw, rt.Op.TargetVersion) < 0 {
+				rt.Op.Fail("verify_failed", fmt.Sprintf("%s finished, but the installed version is still %s (expected %s). The package registry may not have the target version yet.", desc, cand.VersionRaw, rt.Op.TargetVersion))
+				st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
+				s.extCLI.mu.Unlock()
+				s.maybeBroadcastExternalCLIState(st)
+				return
+			}
+			rt.Op.FinishSuccess(opID, 0)
+			if cand.VersionRaw != "" && (rt.CachedLatest == "" || compareSemverStrings(cand.VersionRaw, rt.CachedLatest) >= 0) {
+				rt.CachedLatest = cand.VersionRaw
+			}
+			_ = s.saveExternalCLIConfigLocked()
+			st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
+			s.extCLI.mu.Unlock()
 
-	s.extCLI.mu.Lock()
-	rt := s.extCLI.runtimes[drv]
-	if rt == nil || rt.OperationID != opID || rt.Phase == agentproto.BinaryPhaseCancelled {
-		s.extCLI.mu.Unlock()
-		return
-	}
-	cand := s.resolveExternalCLICandidate(bgCtx, drv, rt.Config, baseEnv, mergedPath)
-	if requireInstalledAfter && !cand.Valid {
-		rt.Phase = agentproto.BinaryPhaseFailed
-		rt.ProgressLine = ""
-		rt.ErrorKind = "verify_failed"
-		rt.ErrorDetail = fmt.Sprintf("%s finished, but the CLI executable was not found on PATH.", desc)
-		st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
-		s.extCLI.mu.Unlock()
-		s.maybeBroadcastExternalCLIState(st)
-		return
-	}
-	if cand.Valid && rt.TargetVersion != "" && cand.VersionRaw != "" && compareSemverStrings(cand.VersionRaw, rt.TargetVersion) < 0 {
-		rt.Phase = agentproto.BinaryPhaseFailed
-		rt.ProgressLine = ""
-		rt.ErrorKind = "verify_failed"
-		rt.ErrorDetail = fmt.Sprintf("%s finished, but the installed version is still %s (expected %s). The package registry may not have the target version yet.", desc, cand.VersionRaw, rt.TargetVersion)
-		st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
-		s.extCLI.mu.Unlock()
-		s.maybeBroadcastExternalCLIState(st)
-		return
-	}
-	rt.Phase = agentproto.BinaryPhaseSucceeded
-	rt.ProgressLine = ""
-	rt.ErrorKind = ""
-	rt.ErrorDetail = ""
-	if cand.VersionRaw != "" && (rt.CachedLatest == "" || compareSemverStrings(cand.VersionRaw, rt.CachedLatest) >= 0) {
-		rt.CachedLatest = cand.VersionRaw
-	}
-	_ = s.saveExternalCLIConfigLocked()
-	st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
-	s.extCLI.mu.Unlock()
-
-	s.maybeBroadcastExternalCLIState(st)
+			s.maybeBroadcastExternalCLIState(st)
+		},
+	})
 }
 
 func (s *Service) setExternalCLIPhase(drv, opID, phase, progressLine string) {
@@ -760,12 +685,10 @@ func (s *Service) setExternalCLIPhase(drv, opID, phase, progressLine string) {
 	baseEnv, mergedPath := s.buildBaseEnvironment(bgCtx)
 	s.extCLI.mu.Lock()
 	rt := s.extCLI.runtimes[drv]
-	if rt == nil || rt.OperationID != opID || rt.Phase == agentproto.BinaryPhaseCancelled {
+	if rt == nil || !rt.Op.UpdatePhase(opID, phase, progressLine) {
 		s.extCLI.mu.Unlock()
 		return
 	}
-	rt.Phase = phase
-	rt.ProgressLine = progressLine
 	st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
 	s.extCLI.mu.Unlock()
 	s.maybeBroadcastExternalCLIState(st)
@@ -778,24 +701,16 @@ func (s *Service) finishExternalCLIWorkerErr(opCtx context.Context, drv, opID, d
 
 	s.extCLI.mu.Lock()
 	rt := s.extCLI.runtimes[drv]
-	if rt == nil || rt.OperationID != opID || rt.Phase == agentproto.BinaryPhaseCancelled {
+	if rt == nil || !rt.Op.FinishErr(opID, BinaryOpErrSpec{
+		CtxErr:        ctxErr,
+		Err:           err,
+		TimeoutDetail: fmt.Sprintf("%s timed out after 30 minutes.", desc),
+		CancelDetail:  "",
+		ErrKind:       "update_command_failed",
+		ErrDetail:     fmt.Sprintf("%s failed: %v", desc, err),
+	}) {
 		s.extCLI.mu.Unlock()
 		return
-	}
-	if errors.Is(ctxErr, context.Canceled) || errors.Is(err, context.Canceled) {
-		rt.Phase = agentproto.BinaryPhaseCancelled
-		rt.ProgressLine = ""
-		rt.ErrorKind = "cancelled"
-		rt.ErrorDetail = ""
-	} else {
-		rt.Phase = agentproto.BinaryPhaseFailed
-		rt.ProgressLine = ""
-		rt.ErrorKind = "update_command_failed"
-		if errors.Is(ctxErr, context.DeadlineExceeded) {
-			rt.ErrorDetail = fmt.Sprintf("%s timed out after 30 minutes.", desc)
-		} else {
-			rt.ErrorDetail = fmt.Sprintf("%s failed: %v", desc, err)
-		}
 	}
 	st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
 	s.extCLI.mu.Unlock()

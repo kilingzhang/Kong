@@ -179,11 +179,6 @@ func extractNodeModulePackageName(rest string) string {
 	return parts[0]
 }
 
-// ExtractNodeModulePackageName extracts an npm package identifier from a node_modules subpath.
-func ExtractNodeModulePackageName(rest string) string {
-	return extractNodeModulePackageName(rest)
-}
-
 func nodeModulePackageNameFromPath(realPath string) string {
 	slash := filepath.ToSlash(realPath)
 	idx := strings.LastIndex(strings.ToLower(slash), "/lib/node_modules/")
@@ -193,83 +188,103 @@ func nodeModulePackageNameFromPath(realPath string) string {
 	return extractNodeModulePackageName(slash[idx+len("/lib/node_modules/"):])
 }
 
+type removalCandidateMeta struct {
+	driver         string
+	source         string
+	executablePath string
+	realPath       string
+	updateBin      string
+	homebrewBin    string
+	miseBin        string
+	miseTool       string
+	npmPackage     string
+}
+
+func removalPlanForCandidate(meta removalCandidateMeta, env []string, mergedPath string) binaryRemovalPlan {
+	switch meta.source {
+	case agentproto.BinarySourceHomebrew:
+		prefix, kind, name, ok := homebrewPackageFromPath(meta.realPath)
+		if !ok {
+			return binaryRemovalPlan{}
+		}
+		brewBin := meta.homebrewBin
+		if brewBin == "" {
+			brewBin = meta.updateBin
+		}
+		return homebrewRemovalPlan(brewBin, prefix, kind, name, env, mergedPath)
+	case agentproto.BinarySourceNpm, agentproto.BinarySourcePnpm, agentproto.BinarySourceBun, agentproto.BinarySourceYarn:
+		pkg := meta.npmPackage
+		if pkg == "" {
+			pkg = nodeModulePackageNameFromPath(meta.realPath)
+		}
+		if meta.driver == agentproto.EngineCodex {
+			pkg = "@openai/codex"
+		}
+		switch meta.source {
+		case agentproto.BinarySourceNpm:
+			return npmRemovalPlan(meta.updateBin, pkg, meta.realPath, env, mergedPath)
+		case agentproto.BinarySourceYarn:
+			return commandRemovalPlan(meta.updateBin, []string{"global", "remove", pkg}, env)
+		default:
+			return commandRemovalPlan(meta.updateBin, []string{"remove", "-g", pkg}, env)
+		}
+	case agentproto.BinarySourceVolta:
+		tool := meta.miseTool
+		if tool == "" {
+			tool = binaryToolName(meta.executablePath)
+		}
+		return commandRemovalPlan(meta.updateBin, []string{"uninstall", tool}, env)
+	case agentproto.BinarySourceMise:
+		miseBin := meta.miseBin
+		if miseBin == "" {
+			miseBin = meta.updateBin
+		}
+		tool := meta.miseTool
+		if tool == "" {
+			tool = binaryToolName(meta.executablePath)
+		}
+		return commandRemovalPlan(miseBin, []string{"uninstall", tool}, env)
+	case agentproto.BinarySourceNative:
+		if agentproto.IsExternalCLIDriver(meta.driver) {
+			return nativeExternalRemovalPlan(meta.driver, meta.executablePath, meta.realPath)
+		}
+		return userLocalRemovalPlan(meta.executablePath, meta.realPath)
+	case agentproto.BinarySourceSystem:
+		return userLocalRemovalPlan(meta.executablePath, meta.realPath)
+	default:
+		return binaryRemovalPlan{}
+	}
+}
+
 func removalPlanForExternalCLI(drv string, cand extResolvedCandidate, env []string, mergedPath string) binaryRemovalPlan {
 	if !cand.Valid {
 		return binaryRemovalPlan{}
 	}
 	spec, _ := externalCLISpecFor(drv)
-	switch cand.Source {
-	case agentproto.BinarySourceHomebrew:
-		prefix, kind, name, ok := homebrewPackageFromPath(cand.RealPath)
-		if !ok {
-			return binaryRemovalPlan{}
-		}
-		return homebrewRemovalPlan(cand.HomebrewBin, prefix, kind, name, env, mergedPath)
-	case agentproto.BinarySourceNpm:
-		return npmRemovalPlan(cand.UpdateBin, cand.NPMPackage, cand.RealPath, env, mergedPath)
-	case agentproto.BinarySourcePnpm:
-		return commandRemovalPlan(cand.UpdateBin, []string{"remove", "-g", cand.NPMPackage}, env)
-	case agentproto.BinarySourceBun:
-		return commandRemovalPlan(cand.UpdateBin, []string{"remove", "-g", cand.NPMPackage}, env)
-	case agentproto.BinarySourceYarn:
-		return commandRemovalPlan(cand.UpdateBin, []string{"global", "remove", cand.NPMPackage}, env)
-	case agentproto.BinarySourceVolta:
-		return commandRemovalPlan(cand.UpdateBin, []string{"uninstall", spec.MiseTool}, env)
-	case agentproto.BinarySourceMise:
-		return commandRemovalPlan(cand.MiseBin, []string{"uninstall", spec.MiseTool}, env)
-	case agentproto.BinarySourceNative:
-		return nativeExternalRemovalPlan(drv, cand.ExecutablePath, cand.RealPath)
-	case agentproto.BinarySourceSystem:
-		return userLocalRemovalPlan(cand.ExecutablePath, cand.RealPath)
-	default:
-		return binaryRemovalPlan{}
-	}
+	return removalPlanForCandidate(removalCandidateMeta{
+		driver:         drv,
+		source:         cand.Source,
+		executablePath: cand.ExecutablePath,
+		realPath:       cand.RealPath,
+		updateBin:      cand.UpdateBin,
+		homebrewBin:    cand.HomebrewBin,
+		miseBin:        cand.MiseBin,
+		miseTool:       spec.MiseTool,
+		npmPackage:     cand.NPMPackage,
+	}, env, mergedPath)
 }
 
 func removalPlanForResolvedCandidate(driver string, cand resolvedCandidate, env []string, mergedPath string) binaryRemovalPlan {
 	if !cand.Valid {
 		return binaryRemovalPlan{}
 	}
-	switch cand.Source {
-	case agentproto.BinarySourceHomebrew:
-		prefix, kind, name, ok := homebrewPackageFromPath(cand.RealPath)
-		if !ok {
-			return binaryRemovalPlan{}
-		}
-		return homebrewRemovalPlan(cand.UpdateBin, prefix, kind, name, env, mergedPath)
-	case agentproto.BinarySourceNpm:
-		pkg := nodeModulePackageNameFromPath(cand.RealPath)
-		if driver == agentproto.EngineCodex {
-			pkg = "@openai/codex"
-		}
-		return npmRemovalPlan(cand.UpdateBin, pkg, cand.RealPath, env, mergedPath)
-	case agentproto.BinarySourcePnpm:
-		pkg := nodeModulePackageNameFromPath(cand.RealPath)
-		if driver == agentproto.EngineCodex {
-			pkg = "@openai/codex"
-		}
-		return commandRemovalPlan(cand.UpdateBin, []string{"remove", "-g", pkg}, env)
-	case agentproto.BinarySourceBun:
-		pkg := nodeModulePackageNameFromPath(cand.RealPath)
-		if driver == agentproto.EngineCodex {
-			pkg = "@openai/codex"
-		}
-		return commandRemovalPlan(cand.UpdateBin, []string{"remove", "-g", pkg}, env)
-	case agentproto.BinarySourceYarn:
-		pkg := nodeModulePackageNameFromPath(cand.RealPath)
-		if driver == agentproto.EngineCodex {
-			pkg = "@openai/codex"
-		}
-		return commandRemovalPlan(cand.UpdateBin, []string{"global", "remove", pkg}, env)
-	case agentproto.BinarySourceVolta:
-		return commandRemovalPlan(cand.UpdateBin, []string{"uninstall", binaryToolName(cand.ExecutablePath)}, env)
-	case agentproto.BinarySourceMise:
-		return commandRemovalPlan(cand.UpdateBin, []string{"uninstall", binaryToolName(cand.ExecutablePath)}, env)
-	case agentproto.BinarySourceNative, agentproto.BinarySourceSystem:
-		return userLocalRemovalPlan(cand.ExecutablePath, cand.RealPath)
-	default:
-		return binaryRemovalPlan{}
-	}
+	return removalPlanForCandidate(removalCandidateMeta{
+		driver:         driver,
+		source:         cand.Source,
+		executablePath: cand.ExecutablePath,
+		realPath:       cand.RealPath,
+		updateBin:      cand.UpdateBin,
+	}, env, mergedPath)
 }
 
 func homebrewPackageFromPath(realPath string) (prefix, kind, name string, ok bool) {
@@ -443,32 +458,25 @@ func (s *Service) UninstallCLIRuntime(ctx context.Context, driver string) (agent
 				s.codex.bin.mu.Unlock()
 				return busy, newBinaryOpError("remove_busy", "Finish or cancel the active Codex operation before uninstalling.", nil)
 			}
-			s.codex.bin.phase = agentproto.BinaryPhaseRemoving
-			s.codex.bin.errorKind = ""
-			s.codex.bin.errorDetail = ""
-			s.codex.bin.progressLine = st.RemoveCommand
+			s.codex.bin.op.BeginSync(agentproto.BinaryPhaseRemoving, st.RemoveCommand)
 			s.codex.bin.mu.Unlock()
 			s.broadcastCurrentBinaryState(ctx)
-			return s.executeResolvedRemoval(ctx, st,
-				func() { s.invalidateAllProbeCache() },
-				func() agentproto.ProviderBinaryState { return s.ManagedProviderBinaryStatus(ctx) },
-				func() {
+			return s.ExecuteResolvedRemoval(ctx, ResolvedRemovalSpec{
+				State:      st,
+				Invalidate: func() { s.invalidateAllProbeCache() },
+				Reload:     func() agentproto.ProviderBinaryState { return s.ManagedProviderBinaryStatus(ctx) },
+				MarkDone: func() {
 					s.codex.bin.mu.Lock()
-					s.codex.bin.phase = agentproto.BinaryPhaseIdle
-					s.codex.bin.progressLine = ""
-					s.codex.bin.errorKind = ""
-					s.codex.bin.errorDetail = ""
+					s.codex.bin.op.ResetIdle()
 					s.codex.bin.mu.Unlock()
 				},
-				func(detail string) {
+				MarkFailed: func(detail string) {
 					s.codex.bin.mu.Lock()
-					s.codex.bin.phase = agentproto.BinaryPhaseFailed
-					s.codex.bin.errorKind = "remove_failed"
-					s.codex.bin.errorDetail = detail
+					s.codex.bin.op.Fail("remove_failed", detail)
 					s.codex.bin.mu.Unlock()
 				},
-				s.maybeBroadcastBinaryState,
-			)
+				Broadcast: s.maybeBroadcastBinaryState,
+			})
 		}
 		if st.CanRemoveManaged {
 			return s.UninstallManagedProviderBinary(ctx)
@@ -509,7 +517,7 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 		s.extCLI.mu.Unlock()
 		return agentproto.ProviderBinaryState{}, newBinaryOpError("unknown_driver", "Unsupported CLI runtime driver: "+driver, nil)
 	}
-	if isBinaryPhaseActive(rt.Phase) {
+	if rt.Op.IsActive() {
 		st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 		s.extCLI.mu.Unlock()
 		return st, newBinaryOpError("remove_busy", "Finish or cancel the active CLI operation before uninstalling.", nil)
@@ -538,23 +546,15 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 		return st, newBinaryOpError("remove_unavailable", "This installation cannot be removed automatically.", nil)
 	}
 
-	opID := newBinaryOpID()
-	rt.OperationID = opID
-	rt.Phase = agentproto.BinaryPhaseRemoving
-	rt.ProgressLine = plan.Command
-	rt.ErrorKind = ""
-	rt.ErrorDetail = ""
+	opID := rt.Op.Begin(agentproto.BinaryPhaseRemoving, rt.Op.TargetVersion, plan.Command, 0, nil)
 	st := s.buildExternalCLIStateLocked(ctx, drv, baseEnv, mergedPath)
 	s.extCLI.mu.Unlock()
 
 	s.maybeBroadcastExternalCLIState(st)
 	if err := executeBinaryRemovalPlan(ctx, plan, baseEnv); err != nil {
 		s.extCLI.mu.Lock()
-		if current := s.extCLI.runtimes[drv]; current != nil && current.OperationID == opID {
-			current.Phase = agentproto.BinaryPhaseFailed
-			current.ProgressLine = ""
-			current.ErrorKind = "remove_failed"
-			current.ErrorDetail = err.Error()
+		if current := s.extCLI.runtimes[drv]; current != nil && current.Op.OperationID == opID {
+			current.Op.Fail("remove_failed", err.Error())
 		}
 		failed := s.buildExternalCLIStateLocked(context.Background(), drv, baseEnv, mergedPath)
 		s.extCLI.mu.Unlock()
@@ -565,20 +565,13 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 	s.invalidateAllExtCLIProbeCache()
 	bgCtx := context.Background()
 	s.extCLI.mu.Lock()
-	if current := s.extCLI.runtimes[drv]; current != nil && current.OperationID == opID {
-		current.Phase = agentproto.BinaryPhaseIdle
-		current.OperationID = ""
-		current.TargetVersion = ""
-		current.ProgressLine = ""
-		current.ErrorKind = ""
-		current.ErrorDetail = ""
+	if current := s.extCLI.runtimes[drv]; current != nil && current.Op.OperationID == opID {
+		current.Op.ResetIdle()
 	}
 	final := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
 	if final.Installed {
 		if current := s.extCLI.runtimes[drv]; current != nil {
-			current.Phase = agentproto.BinaryPhaseFailed
-			current.ErrorKind = "remove_failed"
-			current.ErrorDetail = fmt.Sprintf("Removed the selected installation, but another %s is still available at %s.", final.Driver, final.ExecutablePath)
+			current.Op.Fail("remove_failed", fmt.Sprintf("Removed the selected installation, but another %s is still available at %s.", final.Driver, final.ExecutablePath))
 		}
 		final = s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
 	}
@@ -590,47 +583,50 @@ func (s *Service) UninstallExternalCLIBinary(ctx context.Context, driver string)
 	return final, nil
 }
 
-func (s *Service) executeResolvedRemoval(
-	ctx context.Context,
-	st agentproto.ProviderBinaryState,
-	invalidate func(),
-	reload func() agentproto.ProviderBinaryState,
-	markDone func(),
-	markFailed func(string),
-	broadcast func(agentproto.ProviderBinaryState),
-) (agentproto.ProviderBinaryState, error) {
+// ResolvedRemovalSpec describes how ExecuteResolvedRemoval executes a planned uninstall and updates UI state.
+type ResolvedRemovalSpec struct {
+	State      agentproto.ProviderBinaryState
+	Invalidate func()
+	Reload     func() agentproto.ProviderBinaryState
+	MarkDone   func()
+	MarkFailed func(string)
+	Broadcast  func(agentproto.ProviderBinaryState)
+}
+
+// ExecuteResolvedRemoval runs the uninstall plan attached to spec.State and transitions binary state accordingly.
+func (s *Service) ExecuteResolvedRemoval(ctx context.Context, spec ResolvedRemovalSpec) (agentproto.ProviderBinaryState, error) {
 	plan := binaryRemovalPlan{
-		Bin:   st.RemoveBin,
-		Args:  st.RemoveArgs,
-		Env:   st.RemoveEnv,
-		Paths: st.RemovePaths,
+		Bin:   spec.State.RemoveBin,
+		Args:  spec.State.RemoveArgs,
+		Env:   spec.State.RemoveEnv,
+		Paths: spec.State.RemovePaths,
 	}
 	if !plan.valid() {
 		detail := "This installation cannot be removed automatically."
-		markFailed(detail)
-		failed := reload()
-		broadcast(failed)
+		spec.MarkFailed(detail)
+		failed := spec.Reload()
+		spec.Broadcast(failed)
 		return failed, newBinaryOpError("remove_unavailable", detail, nil)
 	}
 	baseEnv, _ := s.buildBaseEnvironment(ctx)
 	if err := executeBinaryRemovalPlan(ctx, plan, baseEnv); err != nil {
-		markFailed(err.Error())
-		failed := reload()
-		broadcast(failed)
+		spec.MarkFailed(err.Error())
+		failed := spec.Reload()
+		spec.Broadcast(failed)
 		return failed, newBinaryOpError("remove_failed", err.Error(), err)
 	}
-	if invalidate != nil {
-		invalidate()
+	if spec.Invalidate != nil {
+		spec.Invalidate()
 	}
-	markDone()
-	final := reload()
+	spec.MarkDone()
+	final := spec.Reload()
 	if final.Installed {
 		detail := fmt.Sprintf("Removed the selected installation, but another %s copy is still available at %s.", final.Driver, final.ExecutablePath)
-		markFailed(detail)
-		final = reload()
-		broadcast(final)
+		spec.MarkFailed(detail)
+		final = spec.Reload()
+		spec.Broadcast(final)
 		return final, newBinaryOpError("remove_failed", detail, nil)
 	}
-	broadcast(final)
+	spec.Broadcast(final)
 	return final, nil
 }

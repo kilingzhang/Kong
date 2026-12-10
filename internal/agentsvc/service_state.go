@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"kong/internal/binmgr"
 	"kong/internal/kongproto"
 	"sync"
 	"sync/atomic"
@@ -218,6 +219,8 @@ func newCodexHostState(opts Options, configuredVer string) codexHostState {
 		bin: codexBinaryState{
 			releaseFeedURL: opts.ReleaseFeedURL,
 			onStateChanged: opts.OnBinaryStateChanged,
+			dedup:          &binmgr.BroadcastDedup{},
+			auto:           &binmgr.AutoCheckScheduler{},
 			probeCache:     make(map[string]cachedBinaryProbe),
 		},
 		catalog: codexCatalogState{
@@ -240,17 +243,9 @@ type codexBinaryState struct {
 	cachedLatest   string
 	cachedAsset    *agentproto.ProviderReleaseAsset
 	lastCheckedAt  int64
-	phase          string
-	operationID    string
-	targetVersion  string
-	downloaded     int64
-	totalBytes     int64
-	progressLine   string
-	errorKind      string
-	errorDetail    string
-	lastBroadcast  string
-	opCancel       context.CancelFunc
-	autoTimer      *time.Timer
+	op             BinaryOpTracker
+	dedup          *binmgr.BroadcastDedup
+	auto           *binmgr.AutoCheckScheduler
 	probeMu        sync.Mutex
 	probeCache     map[string]cachedBinaryProbe
 }

@@ -407,78 +407,17 @@ func classifyBinaryCompatibility(sv agentproto.Semver) (compat, mode string) {
 }
 
 func detectBinaryOwnership(resolvedPath, realPath string, env []string, mergedPath string) (source, updateCmd, updateBin string, updateArgs []string) {
-	normResolved := filepath.ToSlash(strings.ToLower(resolvedPath))
-	normReal := filepath.ToSlash(strings.ToLower(realPath))
-
-	// 1. mise (excluding npm global installs under mise's Node toolchain)
-	isMiseShim := strings.TrimSuffix(filepath.Base(normReal), ".exe") == "mise"
-	customMiseMatch := false
-	for _, envKey := range []string{"MISE_DATA_DIR", "MISE_INSTALLS_DIR"} {
-		if root := strings.TrimSpace(os.Getenv(envKey)); root != "" {
-			normRoot := strings.ToLower(strings.TrimRight(filepath.ToSlash(filepath.Clean(root)), "/")) + "/"
-			if strings.HasPrefix(normReal, normRoot) || strings.HasPrefix(normResolved, normRoot) {
-				customMiseMatch = true
-				break
-			}
-		}
-	}
-	if isMiseShim || (customMiseMatch && !strings.Contains(normReal, "/mise/installs/node/")) ||
-		(strings.Contains(normReal, "/mise/installs/") && !strings.Contains(normReal, "/mise/installs/node/")) ||
-		strings.Contains(normResolved, "/mise/shims/") ||
-		strings.Contains(normResolved, "/mise/command-wrappers/") {
-		miseBin := findCommandNearOrPath("", "mise", mergedPath)
-		args := []string{"upgrade", "codex"}
-		return agentproto.BinarySourceMise, "mise upgrade codex", miseBin, args
-	}
-
-	// 2. Vite+ global
-	if strings.Contains(normResolved, "/.vite-plus/bin/") || strings.Contains(normResolved, "/.local/share/vite-plus/bin/") {
-		vpBin := findCommandNearOrPath("", "vp", mergedPath)
-		args := []string{"i", "-g", "@openai/codex"}
-		return agentproto.BinarySourceVitePlus, "vp i -g @openai/codex", vpBin, args
-	}
-
-	// 3. bun global
-	if strings.Contains(normResolved, "/.bun/bin/") || strings.Contains(normReal, "/.bun/bin/") {
-		bunBin := findCommandNearOrPath("", "bun", mergedPath)
-		args := []string{"i", "-g", "@openai/codex@latest"}
-		return agentproto.BinarySourceBun, "bun i -g @openai/codex@latest", bunBin, args
-	}
-
-	// 4. pnpm global
-	if strings.Contains(normResolved, "/pnpm/") || strings.Contains(normReal, "/pnpm/") {
-		pnpmBin := findCommandNearOrPath("", "pnpm", mergedPath)
-		args := []string{"add", "-g", "@openai/codex@latest"}
-		return agentproto.BinarySourcePnpm, "pnpm add -g @openai/codex@latest", pnpmBin, args
-	}
-
-	// 5. yarn global
-	if strings.Contains(normReal, "/yarn/") && strings.Contains(normReal, "/global/node_modules/") {
-		yarnBin := findCommandNearOrPath("", "yarn", mergedPath)
-		args := []string{"global", "add", "@openai/codex@latest"}
-		return agentproto.BinarySourceYarn, "yarn global add @openai/codex@latest", yarnBin, args
-	}
-
-	// 6. Volta shim
-	if strings.TrimSuffix(filepath.Base(normReal), ".exe") == "volta-shim" {
-		voltaBin := findCommandNearOrPath("", "volta", mergedPath)
-		args := []string{"install", "@openai/codex@latest"}
-		return agentproto.BinarySourceVolta, "volta install @openai/codex@latest", voltaBin, args
-	}
-
-	// 7. npm global package (`<prefix>/lib/node_modules/@openai/codex/...` or `<prefix>/node_modules/@openai/codex/...`)
-	if prefix := detectExactNPMGlobalPrefix(realPath, "@openai/codex"); prefix != "" {
-		npmBin := findCommandNearOrPath(filepath.Join(prefix, "bin", "npm"), "npm", mergedPath)
-		args := []string{"install", "-g", "--prefix", prefix, "@openai/codex@latest"}
-		return agentproto.BinarySourceNpm, "npm install -g @openai/codex@latest", npmBin, args
-	}
-
-	// 8. Homebrew keg or cask (`<prefix>/(Cellar|Caskroom)/<name>/<version>/...`)
-	if hb, ok := detectHomebrewOwnership(realPath, mergedPath); ok {
-		return agentproto.BinarySourceHomebrew, hb.UpdateCommand, hb.BrewBin, hb.UpdateArgs
-	}
-
 	_ = env
+	if res := DetectPackageManagerOwnership(PackageOwnershipSpec{
+		ResolvedPath:       resolvedPath,
+		RealPath:           realPath,
+		MergedPath:         mergedPath,
+		MiseTool:           "codex",
+		MiseUpgradeAllowed: true,
+		NPMPackage:         "@openai/codex",
+	}); res.Matched {
+		return res.Source, res.UpdateCommand, res.UpdateBin, res.UpdateArgs
+	}
 	return agentproto.BinarySourceSystem, "", "", nil
 }
 
@@ -540,25 +479,10 @@ func (s *Service) broadcastCurrentBinaryState(ctx context.Context) {
 }
 
 func (s *Service) maybeBroadcastBinaryState(st agentproto.ProviderBinaryState) {
-	if s.codex.bin.onStateChanged == nil {
+	if s.codex.bin.onStateChanged == nil || !s.codex.bin.dedup.ShouldEmit("codex", st) {
 		return
 	}
-	raw, err := json.Marshal(st)
-	if err != nil {
-		return
-	}
-	encoded := string(raw)
-
-	s.codex.bin.mu.Lock()
-	unchanged := encoded == s.codex.bin.lastBroadcast
-	if !unchanged {
-		s.codex.bin.lastBroadcast = encoded
-	}
-	s.codex.bin.mu.Unlock()
-
-	if !unchanged {
-		s.codex.bin.onStateChanged(st)
-	}
+	s.codex.bin.onStateChanged(st)
 }
 
 func (s *Service) buildBinaryState(ctx context.Context) agentproto.ProviderBinaryState {
@@ -601,10 +525,7 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) agentproto.Provide
 		updateAvail = compareSemverStrings(active.VersionRaw, latestVer) < 0
 	}
 
-	phase := s.codex.bin.phase
-	if phase == "" {
-		phase = agentproto.BinaryPhaseIdle
-	}
+	phase := s.codex.bin.op.EffectivePhase()
 
 	target := agentHostTarget()
 	canInstallManaged := managedRoot != "" && (target != "" || s.effectiveReleaseFeedURL() != "")
@@ -615,14 +536,14 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) agentproto.Provide
 		canUpdate = updateAvail
 	}
 
-	errKind := s.codex.bin.errorKind
-	errDetail := s.codex.bin.errorDetail
+	errKind := s.codex.bin.op.ErrorKind
+	errDetail := s.codex.bin.op.ErrorDetail
 	if !active.Valid && active.ErrorKind != "" && errKind == "" && !s.isBinaryPhaseActiveLocked() {
 		errKind = active.ErrorKind
 		errDetail = active.ErrorDetail
 	}
 
-	totalBytes := s.codex.bin.totalBytes
+	totalBytes := s.codex.bin.op.TotalBytes
 	if totalBytes == 0 && s.codex.bin.cachedAsset != nil {
 		totalBytes = s.codex.bin.cachedAsset.ArchiveBytes
 	} else if totalBytes == 0 && target != "" && s.effectiveReleaseFeedURL() == "" {
@@ -671,11 +592,11 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) agentproto.Provide
 		DaemonBinaryPath:      daemonBin,
 		RestartRequired:       restartReq,
 		Phase:                 phase,
-		OperationID:           s.codex.bin.operationID,
-		TargetVersion:         s.codex.bin.targetVersion,
-		DownloadedBytes:       s.codex.bin.downloaded,
+		OperationID:           s.codex.bin.op.OperationID,
+		TargetVersion:         s.codex.bin.op.TargetVersion,
+		DownloadedBytes:       s.codex.bin.op.Downloaded,
 		TotalBytes:            totalBytes,
-		ProgressLine:          s.codex.bin.progressLine,
+		ProgressLine:          s.codex.bin.op.ProgressLine,
 		ErrorKind:             errKind,
 		ErrorDetail:           errDetail,
 		LastCheckedAt:         s.codex.bin.lastCheckedAt,
@@ -833,15 +754,26 @@ func isPathInsideDir(candidate, dir string) bool {
 }
 
 func expandUserPath(raw string) string {
+	return expandUserPathWithHome(raw, "")
+}
+
+func expandUserPathWithHome(raw, home string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "~" {
-		if home, err := os.UserHomeDir(); err == nil {
+	resolveHome := func() string {
+		if home != "" {
 			return home
+		}
+		h, _ := os.UserHomeDir()
+		return h
+	}
+	if trimmed == "~" {
+		if h := resolveHome(); h != "" {
+			return h
 		}
 	}
 	if strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, "~\\") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, trimmed[2:])
+		if h := resolveHome(); h != "" {
+			return filepath.Join(h, trimmed[2:])
 		}
 	}
 	return trimmed

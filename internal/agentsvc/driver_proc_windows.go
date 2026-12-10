@@ -13,16 +13,42 @@ import (
 )
 
 const (
-	winCreateNewProcessGroup = 0x00000200
-	winCreateNoWindow        = 0x08000000
+	descendantTrackerSupported = false
+	winCreateNewProcessGroup   = 0x00000200
+	winCreateNoWindow          = 0x08000000
 )
+
+// DefaultKillProcess terminates pid on Windows via TerminateProcess.
+func DefaultKillProcess(pid int, _ syscall.Signal) error {
+	if pid <= 0 {
+		return nil
+	}
+	h, err := syscall.OpenProcess(syscall.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return err
+	}
+	defer syscall.CloseHandle(h)
+	return syscall.TerminateProcess(h, 1)
+}
+
+func killProcessGroupWithFn(pid int, _ syscall.Signal, _ func(int, syscall.Signal) error) {
+	if pid > 1 {
+		_ = KillProcessGroup(pid, 0)
+	}
+}
+
+func killEscapedDescendant(int, int, int) {}
 
 // SetProcessGroup places a child process in a hidden new Windows process group.
 func SetProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: winCreateNewProcessGroup | winCreateNoWindow,
+	if cmd == nil {
+		return
 	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags |= winCreateNewProcessGroup | winCreateNoWindow
 }
 
 // KillProcessGroup terminates the Windows process tree rooted at pid.

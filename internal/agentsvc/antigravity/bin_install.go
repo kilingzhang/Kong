@@ -42,9 +42,7 @@ func (d *Driver) runAntigravityInstallWorker(
 ) {
 	defer func() {
 		d.agy.bin.mu.Lock()
-		if d.agy.bin.operationID == opID {
-			d.agy.bin.opCancel = nil
-		}
+		d.agy.bin.op.ClearCancelIfCurrent(opID)
 		d.agy.bin.mu.Unlock()
 	}()
 
@@ -116,27 +114,24 @@ func (d *Driver) runAntigravityInstallWorker(
 
 func (d *Driver) failAntigravityInstallWorker(opCtx context.Context, opID string, err error) {
 	ctxErr := opCtx.Err()
+	errKind := "install_failed"
+	errDetail := err.Error()
+	var opErr *agentsvc.BinaryOpError
+	if errors.As(err, &opErr) {
+		errKind = opErr.Kind
+		errDetail = opErr.Detail
+	}
 	d.agy.bin.mu.Lock()
-	if d.agy.bin.operationID != opID {
+	if !d.agy.bin.op.FinishErr(opID, agentsvc.BinaryOpErrSpec{
+		CtxErr:       ctxErr,
+		Err:          err,
+		CancelDetail: "Installation cancelled. The previous runtime is unchanged.",
+		ErrKind:      errKind,
+		ErrDetail:    errDetail,
+	}) {
 		d.agy.bin.mu.Unlock()
 		return
 	}
-	if ctxErr != nil || errors.Is(err, context.Canceled) {
-		d.agy.bin.phase = agentproto.BinaryPhaseCancelled
-		d.agy.bin.errorKind = "cancelled"
-		d.agy.bin.errorDetail = "Installation cancelled. The previous runtime is unchanged."
-	} else {
-		d.agy.bin.phase = agentproto.BinaryPhaseFailed
-		var opErr *agentsvc.BinaryOpError
-		if errors.As(err, &opErr) {
-			d.agy.bin.errorKind = opErr.Kind
-			d.agy.bin.errorDetail = opErr.Detail
-		} else {
-			d.agy.bin.errorKind = "install_failed"
-			d.agy.bin.errorDetail = err.Error()
-		}
-	}
-	d.agy.bin.progressLine = ""
 	st := d.buildAntigravityBinaryStateLocked(context.Background())
 	d.agy.bin.mu.Unlock()
 	d.maybeBroadcastAntigravityBinaryState(st)
@@ -156,9 +151,9 @@ func (d *Driver) prepareAntigravityInstallAsset(opCtx context.Context, opID stri
 	}
 
 	d.agy.bin.mu.Lock()
-	if d.agy.bin.operationID == opID {
-		d.agy.bin.targetVersion = asset.Version
-		d.agy.bin.totalBytes = asset.ArchiveBytes
+	if d.agy.bin.op.OperationID == opID {
+		d.agy.bin.op.TargetVersion = asset.Version
+		d.agy.bin.op.TotalBytes = asset.ArchiveBytes
 		d.agy.bin.cachedLatest = asset.Version
 		cp := *asset
 		d.agy.bin.cachedAsset = &cp
@@ -264,27 +259,8 @@ func (d *Driver) promoteManagedAntigravityRelease(opID string, asset *agentproto
 	}
 
 	destDir := filepath.Join(managedRoot, asset.Version)
-	var backupDir string
-	if _, statErr := os.Stat(destDir); statErr == nil {
-		tmpBackup, bErr := os.MkdirTemp(managedRoot, ".backup-*")
-		if bErr != nil {
-			return bErr
-		}
-		_ = os.RemoveAll(tmpBackup)
-		if rErr := os.Rename(destDir, tmpBackup); rErr != nil {
-			return agentsvc.NewBinaryOpError("install_failed", fmt.Sprintf("Replace existing version %s: %v", asset.Version, rErr), rErr)
-		}
-		backupDir = tmpBackup
-	}
-
-	if err := os.Rename(runtimeDir, destDir); err != nil {
-		if backupDir != "" {
-			_ = os.Rename(backupDir, destDir)
-		}
+	if err := binmgr.AtomicReplaceDir(managedRoot, runtimeDir, destDir); err != nil {
 		return agentsvc.NewBinaryOpError("install_failed", fmt.Sprintf("Promote version %s: %v", asset.Version, err), err)
-	}
-	if backupDir != "" {
-		_ = os.RemoveAll(backupDir)
 	}
 
 	if err := agentsvc.AtomicWriteActiveVersion(managedRoot, asset.Version); err != nil {
@@ -388,7 +364,7 @@ func (d *Driver) finishAntigravityInstallSuccess(opID string, asset *agentproto.
 	}
 
 	d.agy.bin.mu.Lock()
-	if d.agy.bin.operationID != opID || d.agy.bin.phase == agentproto.BinaryPhaseCancelled {
+	if !d.agy.bin.op.FinishSuccess(opID, asset.ArchiveBytes) {
 		d.agy.bin.mu.Unlock()
 		return
 	}
@@ -397,14 +373,6 @@ func (d *Driver) finishAntigravityInstallSuccess(opID string, asset *agentproto.
 	d.agy.bin.cachedAsset = &cp
 	if d.agy.bin.lastCheckedAt == 0 {
 		d.agy.bin.lastCheckedAt = time.Now().UnixMilli()
-	}
-	d.agy.bin.phase = agentproto.BinaryPhaseSucceeded
-	d.agy.bin.progressLine = ""
-	d.agy.bin.errorKind = ""
-	d.agy.bin.errorDetail = ""
-	if asset.ArchiveBytes > 0 {
-		d.agy.bin.downloaded = asset.ArchiveBytes
-		d.agy.bin.totalBytes = asset.ArchiveBytes
 	}
 	_ = d.saveAntigravityBinaryConfigLocked()
 	st := d.buildAntigravityBinaryStateLocked(context.Background())
@@ -421,62 +389,51 @@ func (d *Driver) runAntigravityPackageUpdateWorker(
 	desc string,
 	env []string,
 ) {
-	defer func() {
-		d.agy.bin.mu.Lock()
-		if d.agy.bin.operationID == opID {
-			d.agy.bin.opCancel = nil
-		}
-		d.agy.bin.mu.Unlock()
-	}()
-
-	if err := agentsvc.RunStreamingCLICommand(agentsvc.StreamingCLICommandOpts{
-		Ctx:      opCtx,
-		BinPath:  binPath,
-		Args:     args,
-		Env:      env,
-		Throttle: agentsvc.BinaryProgressThrottle(),
+	agentsvc.RunPackageUpdateOp(agentsvc.PackageUpdateRunSpec{
+		Ctx:     opCtx,
+		BinPath: binPath,
+		Args:    args,
+		Env:     env,
+		OnClearCancel: func() {
+			d.agy.bin.mu.Lock()
+			d.agy.bin.op.ClearCancelIfCurrent(opID)
+			d.agy.bin.mu.Unlock()
+		},
 		OnProgress: func(line string) {
 			d.setAntigravityBinaryPhase(opID, agentproto.BinaryPhaseUpdating, line)
 		},
-	}); err != nil {
-		d.finishAntigravityPackageUpdateErr(opCtx, opID, desc, err)
-		return
-	}
+		OnError: func(err error) {
+			d.finishAntigravityPackageUpdateErr(opCtx, opID, desc, err)
+		},
+		OnSuccess: func() {
+			d.invalidateAllAgyProbeCache()
 
-	d.invalidateAllAgyProbeCache()
-
-	d.agy.bin.mu.Lock()
-	if d.agy.bin.operationID == opID {
-		d.agy.bin.phase = agentproto.BinaryPhaseSucceeded
-		d.agy.bin.progressLine = ""
-		d.agy.bin.errorKind = ""
-		d.agy.bin.errorDetail = ""
-		st := d.buildAntigravityBinaryStateLocked(context.Background())
-		_ = d.saveAntigravityBinaryConfigLocked()
-		d.agy.bin.mu.Unlock()
-		d.maybeBroadcastAntigravityBinaryState(st)
-		return
-	}
-	d.agy.bin.mu.Unlock()
+			d.agy.bin.mu.Lock()
+			if d.agy.bin.op.FinishSuccess(opID, 0) {
+				st := d.buildAntigravityBinaryStateLocked(context.Background())
+				_ = d.saveAntigravityBinaryConfigLocked()
+				d.agy.bin.mu.Unlock()
+				d.maybeBroadcastAntigravityBinaryState(st)
+				return
+			}
+			d.agy.bin.mu.Unlock()
+		},
+	})
 }
 
 func (d *Driver) finishAntigravityPackageUpdateErr(opCtx context.Context, opID, desc string, err error) {
 	ctxErr := opCtx.Err()
 	d.agy.bin.mu.Lock()
-	if d.agy.bin.operationID != opID || d.agy.bin.phase == agentproto.BinaryPhaseCancelled {
+	if !d.agy.bin.op.FinishErr(opID, agentsvc.BinaryOpErrSpec{
+		CtxErr:       ctxErr,
+		Err:          err,
+		CancelDetail: "Update cancelled.",
+		ErrKind:      "update_command_failed",
+		ErrDetail:    fmt.Sprintf("Failed running %q: %v", desc, err),
+	}) {
 		d.agy.bin.mu.Unlock()
 		return
 	}
-	if ctxErr != nil || errors.Is(err, context.Canceled) {
-		d.agy.bin.phase = agentproto.BinaryPhaseCancelled
-		d.agy.bin.errorKind = "cancelled"
-		d.agy.bin.errorDetail = "Update cancelled."
-	} else {
-		d.agy.bin.phase = agentproto.BinaryPhaseFailed
-		d.agy.bin.errorKind = "update_command_failed"
-		d.agy.bin.errorDetail = fmt.Sprintf("Failed running %q: %v", desc, err)
-	}
-	d.agy.bin.progressLine = ""
 	st := d.buildAntigravityBinaryStateLocked(context.Background())
 	d.agy.bin.mu.Unlock()
 	d.maybeBroadcastAntigravityBinaryState(st)
@@ -484,13 +441,9 @@ func (d *Driver) finishAntigravityPackageUpdateErr(opCtx context.Context, opID, 
 
 func (d *Driver) setAntigravityBinaryPhase(opID, phase, progressLine string) {
 	d.agy.bin.mu.Lock()
-	if d.agy.bin.operationID != opID || d.agy.bin.phase == agentproto.BinaryPhaseCancelled {
+	if !d.agy.bin.op.UpdatePhase(opID, phase, progressLine) {
 		d.agy.bin.mu.Unlock()
 		return
-	}
-	d.agy.bin.phase = phase
-	if progressLine != "" {
-		d.agy.bin.progressLine = progressLine
 	}
 	st := d.buildAntigravityBinaryStateLocked(context.Background())
 	d.agy.bin.mu.Unlock()
@@ -498,7 +451,7 @@ func (d *Driver) setAntigravityBinaryPhase(opID, phase, progressLine string) {
 }
 
 func (d *Driver) downloadAndVerifyAntigravityAsset(ctx context.Context, opID string, asset *agentproto.AntigravityReleaseAsset, archivePath string) error {
-	err := binmgr.DownloadAndVerify(ctx, binmgr.DownloadSpec{
+	return binmgr.DownloadAndVerify(ctx, binmgr.DownloadSpec{
 		Label:            "Antigravity CLI",
 		URL:              asset.URL,
 		UserAgent:        "kong/" + d.svc.ServiceVersion(),
@@ -512,18 +465,12 @@ func (d *Driver) downloadAndVerifyAntigravityAsset(ctx context.Context, opID str
 		ProgressThrottle: agentsvc.BinaryProgressThrottle(),
 		OnTotalResolved: func(totalBytes int64) {
 			d.agy.bin.mu.Lock()
-			if d.agy.bin.operationID == opID {
-				d.agy.bin.totalBytes = totalBytes
-			}
+			d.agy.bin.op.UpdateTotalBytes(opID, totalBytes)
 			d.agy.bin.mu.Unlock()
 		},
 		OnProgress: func(downloaded, totalBytes int64) {
 			d.agy.bin.mu.Lock()
-			if d.agy.bin.operationID == opID && d.isAgyPhaseActiveLocked() {
-				d.agy.bin.downloaded = downloaded
-				if totalBytes > 0 {
-					d.agy.bin.totalBytes = totalBytes
-				}
+			if d.agy.bin.op.UpdateDownloadProgress(opID, downloaded, totalBytes) {
 				st := d.buildAntigravityBinaryStateLocked(context.Background())
 				d.agy.bin.mu.Unlock()
 				d.maybeBroadcastAntigravityBinaryState(st)
@@ -532,11 +479,6 @@ func (d *Driver) downloadAndVerifyAntigravityAsset(ctx context.Context, opID str
 			}
 		},
 	})
-	var bErr *binmgr.OpError
-	if errors.As(err, &bErr) {
-		return agentsvc.NewBinaryOpError(bErr.Kind, bErr.Detail, bErr.Cause)
-	}
-	return err
 }
 
 func extractAntigravityArchive(ctx context.Context, archivePath, destDir, format, expectedExeName string) (string, int64, error) {
@@ -756,7 +698,7 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 	}
 
 	cmd := exec.CommandContext(ctx, exePath, args...)
-	agentsvc.HideExecCmdWindow(cmd)
+	agentsvc.SetProcessGroup(cmd)
 	cmd.Dir = verifyDir
 	cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, harnessPath)
 	// A runtime child can inherit stderr and keep its copy goroutine alive.
@@ -783,7 +725,7 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 		}
 		waited = true
 		if kill && cmd.Process != nil {
-			_ = cmd.Process.Kill()
+			_ = agentsvc.KillProcessGroup(cmd.Process.Pid, 0)
 		}
 		_ = cmd.Wait()
 	}

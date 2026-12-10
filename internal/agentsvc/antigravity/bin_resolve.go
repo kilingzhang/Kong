@@ -347,7 +347,7 @@ func pickAntigravityActiveCandidate(cfg agentproto.ProviderBinaryConfig, managed
 }
 
 func (d *Driver) reconcileAntigravitySingleCopyLocked(localCand agentsvc.ResolvedCandidate) {
-	if !localCand.Valid || d.agy.bin.cfg.Mode == agentproto.BinaryModeCustom || d.isAgyPhaseActiveLocked() || d.activeAgyLeaseCountLocked() > 0 {
+	if !localCand.Valid || d.agy.bin.cfg.Mode == agentproto.BinaryModeCustom || d.agy.bin.op.IsActive() || d.activeAgyLeaseCountLocked() > 0 {
 		return
 	}
 	managedRoot := antigravityManagedRootDir(d.svc.StateDir())
@@ -418,7 +418,7 @@ func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, cli
 
 		pCtx, cancel := context.WithTimeout(ctx, antigravityVersionProbeTimeout)
 		cmd := exec.CommandContext(pCtx, execPath, "--version")
-		agentsvc.HideExecCmdWindow(cmd)
+		agentsvc.HideCmdWindow(cmd)
 		cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, "")
 		var out bytes.Buffer
 		cmd.Stdout = &out
@@ -456,58 +456,20 @@ func (d *Driver) invalidateAllAgyProbeCache() {
 }
 
 func detectAntigravityBinaryOwnership(resolvedPath, realPath, mergedPath string) (source, updateCmd, updateBin string, updateArgs []string) {
-	normResolved := filepath.ToSlash(strings.ToLower(resolvedPath))
-	normReal := filepath.ToSlash(strings.ToLower(realPath))
-	slashReal := filepath.ToSlash(realPath)
-
-	// 1. Homebrew keg or cask (`<prefix>/(Cellar|Caskroom)/<name>/<version>/...`).
-	if hb, ok := agentsvc.DetectHomebrewOwnership(realPath, mergedPath); ok {
-		return agentproto.BinarySourceHomebrew, hb.UpdateCommand, hb.BrewBin, hb.UpdateArgs
+	tool := filepath.Base(resolvedPath)
+	if tool == "" || tool == "." || tool == "/" {
+		tool = "agy"
 	}
-
-	// 2. mise shim or install directory.
-	if strings.Contains(normResolved, "/mise/") || strings.Contains(normReal, "/mise/") {
-		miseBin := agentsvc.FindCommandNearOrPath("", "mise", mergedPath)
-		tool := filepath.Base(resolvedPath)
-		if tool == "" {
-			tool = "agy"
-		}
-		args := []string{"upgrade", tool}
-		return agentproto.BinarySourceMise, "mise upgrade " + tool, miseBin, args
+	if res := agentsvc.DetectPackageManagerOwnership(agentsvc.PackageOwnershipSpec{
+		ResolvedPath:       resolvedPath,
+		RealPath:           realPath,
+		MergedPath:         mergedPath,
+		MiseTool:           tool,
+		MiseUpgradeAllowed: true,
+		HomebrewFirst:      true,
+	}); res.Matched {
+		return res.Source, res.UpdateCommand, res.UpdateBin, res.UpdateArgs
 	}
-
-	// 3. Volta shim.
-	if strings.TrimSuffix(filepath.Base(normReal), ".exe") == "volta-shim" {
-		voltaBin := agentsvc.FindCommandNearOrPath("", "volta", mergedPath)
-		pkg := filepath.Base(resolvedPath)
-		args := []string{"install", pkg + "@latest"}
-		return agentproto.BinarySourceVolta, "volta install " + pkg + "@latest", voltaBin, args
-	}
-
-	// 4. npm / pnpm / bun / yarn global installs (if packaged via JS toolchains).
-	if idx := strings.LastIndex(normReal, "/lib/node_modules/"); idx >= 0 {
-		prefix := "/"
-		if idx > 0 {
-			prefix = slashReal[:idx]
-		}
-		rest := slashReal[idx+len("/lib/node_modules/"):]
-		pkg := agentsvc.ExtractNodeModulePackageName(rest)
-		if pkg != "" {
-			npmBin := agentsvc.FindCommandNearOrPath(filepath.Join(prefix, "bin", "npm"), "npm", mergedPath)
-			args := []string{"install", "-g", "--prefix", prefix, pkg + "@latest"}
-			return agentproto.BinarySourceNpm, "npm install -g " + pkg + "@latest", npmBin, args
-		}
-	}
-	if strings.Contains(normResolved, "/pnpm/") || strings.Contains(normReal, "/pnpm/") {
-		return agentproto.BinarySourcePnpm, "", "", nil
-	}
-	if strings.Contains(normResolved, "/.bun/bin/") || strings.Contains(normReal, "/.bun/bin/") {
-		return agentproto.BinarySourceBun, "", "", nil
-	}
-	if strings.Contains(normReal, "/yarn/") && strings.Contains(normReal, "/global/node_modules/") {
-		return agentproto.BinarySourceYarn, "", "", nil
-	}
-
 	return agentproto.BinarySourceSystem, "", "", nil
 }
 
@@ -517,27 +479,15 @@ func (d *Driver) broadcastCurrentAntigravityBinaryState(ctx context.Context) {
 }
 
 func (d *Driver) maybeBroadcastAntigravityBinaryState(st agentproto.ProviderBinaryState) {
-	raw, err := json.Marshal(st)
-	if err != nil {
+	if !d.agy.bin.dedup.ShouldEmit("antigravity", st) {
 		return
 	}
-	encoded := string(raw)
-
-	d.agy.bin.mu.Lock()
-	unchanged := encoded == d.agy.bin.lastBroadcast
-	if !unchanged {
-		d.agy.bin.lastBroadcast = encoded
+	if d.agy.bin.onBinaryStateChanged != nil {
+		d.agy.bin.onBinaryStateChanged(st)
+	} else if d.svc != nil {
+		d.svc.NotifyProviderBinaryStateChanged(st)
 	}
-	d.agy.bin.mu.Unlock()
-
-	if !unchanged {
-		if d.agy.bin.onBinaryStateChanged != nil {
-			d.agy.bin.onBinaryStateChanged(st)
-		} else if d.svc != nil {
-			d.svc.NotifyProviderBinaryStateChanged(st)
-		}
-		d.maybeBroadcastAntigravityStatus(context.Background())
-	}
+	d.maybeBroadcastAntigravityStatus(context.Background())
 }
 
 func (d *Driver) buildAntigravityBinaryState(ctx context.Context) agentproto.ProviderBinaryState {
@@ -576,10 +526,7 @@ func (d *Driver) buildAntigravityBinaryStateLocked(ctx context.Context) agentpro
 		updateAvail = agentsvc.CompareSemverStrings(active.VersionRaw, latestVer) < 0
 	}
 
-	phase := d.agy.bin.phase
-	if phase == "" {
-		phase = agentproto.BinaryPhaseIdle
-	}
+	phase := d.agy.bin.op.EffectivePhase()
 
 	_, _, _, supported := antigravityHostTarget()
 	platformSupported := managedRoot != "" && (supported || d.effectiveAntigravityReleaseFeedURL() != "")
@@ -598,17 +545,17 @@ func (d *Driver) buildAntigravityBinaryStateLocked(ctx context.Context) agentpro
 		}
 	}
 
-	errKind := d.agy.bin.errorKind
-	errDetail := d.agy.bin.errorDetail
-	if !active.Valid && active.ErrorKind != "" && errKind == "" && !d.isAgyPhaseActiveLocked() {
+	errKind := d.agy.bin.op.ErrorKind
+	errDetail := d.agy.bin.op.ErrorDetail
+	if !active.Valid && active.ErrorKind != "" && errKind == "" && !d.agy.bin.op.IsActive() {
 		errKind = active.ErrorKind
 		errDetail = active.ErrorDetail
-	} else if active.Valid && active.Compatibility == "legacy" && errKind == "" && !d.isAgyPhaseActiveLocked() {
+	} else if active.Valid && active.Compatibility == "legacy" && errKind == "" && !d.agy.bin.op.IsActive() {
 		errKind = "incompatible_version"
 		errDetail = antigravityIncompatibleVersionError(active.VersionRaw).Error()
 	}
 
-	totalBytes := d.agy.bin.totalBytes
+	totalBytes := d.agy.bin.op.TotalBytes
 	if totalBytes == 0 && d.agy.bin.cachedAsset != nil {
 		totalBytes = d.agy.bin.cachedAsset.ArchiveBytes
 	}
@@ -645,11 +592,11 @@ func (d *Driver) buildAntigravityBinaryStateLocked(ctx context.Context) agentpro
 		RemovePaths:           removePlan.Paths,
 		ActiveSessionCount:    d.activeAgyLeaseCountLocked(),
 		Phase:                 phase,
-		OperationID:           d.agy.bin.operationID,
-		TargetVersion:         d.agy.bin.targetVersion,
-		DownloadedBytes:       d.agy.bin.downloaded,
+		OperationID:           d.agy.bin.op.OperationID,
+		TargetVersion:         d.agy.bin.op.TargetVersion,
+		DownloadedBytes:       d.agy.bin.op.Downloaded,
 		TotalBytes:            totalBytes,
-		ProgressLine:          d.agy.bin.progressLine,
+		ProgressLine:          d.agy.bin.op.ProgressLine,
 		ErrorKind:             errKind,
 		ErrorDetail:           errDetail,
 		LastCheckedAt:         d.agy.bin.lastCheckedAt,

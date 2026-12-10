@@ -7,16 +7,13 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/binmgr"
 	"net/http"
-	"os/exec"
 	"time"
 )
 
 type (
-	BinaryRemovalPlan       = binaryRemovalPlan
-	ResolvedCandidate       = resolvedCandidate
-	StreamingCLICommandOpts = streamingCLICommandOpts
-	HomebrewOwnership       = homebrewOwnership
-	BinaryAutoScheduleMode  = binmgr.ScheduleMode
+	BinaryRemovalPlan      = binaryRemovalPlan
+	ResolvedCandidate      = resolvedCandidate
+	BinaryAutoScheduleMode = binmgr.ScheduleMode
 )
 
 const (
@@ -28,8 +25,6 @@ const (
 func NewBinaryOpError(kind, detail string, cause error) *BinaryOpError {
 	return newBinaryOpError(kind, detail, cause)
 }
-
-func NewBinaryOpID() string { return newBinaryOpID() }
 
 func IsBinaryPhaseActive(phase string) bool { return isBinaryPhaseActive(phase) }
 
@@ -57,22 +52,16 @@ func AtomicWriteActiveVersion(managedRoot, version string) error {
 
 func AvailableDiskBytes(dir string) (uint64, bool) { return availableDiskBytes(dir) }
 
-func RunStreamingCLICommand(opts StreamingCLICommandOpts) error { return runStreamingCLICommand(opts) }
-
-func DetectHomebrewOwnership(realPath, mergedPath string) (HomebrewOwnership, bool) {
-	return detectHomebrewOwnership(realPath, mergedPath)
-}
-
 func RemovalPlanForResolvedCandidate(driver string, cand ResolvedCandidate, env []string, mergedPath string) BinaryRemovalPlan {
 	return removalPlanForResolvedCandidate(driver, cand, env, mergedPath)
 }
 
-func FindCommandNearOrPath(preferred, name, mergedPath string) string {
-	return findCommandNearOrPath(preferred, name, mergedPath)
-}
-
 func ReplaceOrSetEnv(env []string, key, value string) []string {
 	return replaceOrSetEnv(env, key, value)
+}
+
+func PrependPathToEnv(baseEnv []string, dirs ...string) []string {
+	return prependPathToEnv(baseEnv, dirs...)
 }
 
 func SplitPathList(pathVal string) []string { return splitPathList(pathVal) }
@@ -82,6 +71,8 @@ func IsExecutableRegularFile(path string) bool { return isExecutableRegularFile(
 func IsPathInsideDir(candidate, dir string) bool { return isPathInsideDir(candidate, dir) }
 
 func ExpandUserPath(raw string) string { return expandUserPath(raw) }
+
+func ExpandUserPathWithHome(raw, home string) string { return expandUserPathWithHome(raw, home) }
 
 func SanitizeTarRelPath(raw string) (string, bool) { return sanitizeTarRelPath(raw) }
 
@@ -103,18 +94,6 @@ func (s *Service) QueryHomebrewLatestVersion(ctx context.Context, brewBin, pkgNa
 	return s.queryHomebrewLatestVersion(ctx, brewBin, pkgName, cask, env)
 }
 
-func (s *Service) ExecuteResolvedRemoval(
-	ctx context.Context,
-	st agentproto.ProviderBinaryState,
-	invalidate func(),
-	reload func() agentproto.ProviderBinaryState,
-	markDone func(),
-	markFailed func(string),
-	broadcast func(agentproto.ProviderBinaryState),
-) (agentproto.ProviderBinaryState, error) {
-	return s.executeResolvedRemoval(ctx, st, invalidate, reload, markDone, markFailed, broadcast)
-}
-
 func (s *Service) HTTPClientOrDefault() *http.Client { return s.httpClientOrDefault() }
 
 func (s *Service) DeleteConfigKey(key string) { s.deleteConfigKey(key) }
@@ -132,5 +111,3 @@ func (s *Service) ConfiguredHomeDir() string {
 	}
 	return s.kongCLI.homeDir
 }
-
-func HideExecCmdWindow(cmd *exec.Cmd) { hideCmdWindow(cmd) }

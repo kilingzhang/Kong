@@ -59,7 +59,7 @@ type Options struct {
 	Service          *agentsvc.Service
 	ResourceEvent    func(resourcediag.Event)
 	ProcessProvider  func(ctx context.Context) (*appserver.Process, int, error)
-	ProcessTableFunc func(ctx context.Context) ([]ProcessEntry, error)
+	ProcessTableFunc func(ctx context.Context) ([]agentsvc.ProcessEntry, error)
 	KillFunc         func(pid int, sig syscall.Signal) error
 }
 
@@ -77,7 +77,7 @@ type driverCatalogState struct {
 // notification handlers can record applied changes independent of Driver.mu.
 type turnDiffTracker struct {
 	mu       sync.Mutex
-	byThread map[string]*turnDiffState
+	byThread map[string]*agentsvc.TurnDiffAccumulator
 }
 
 // Driver implements agentsvc.ProviderDriver and all optional Codex capabilities over a shared app-server.
@@ -85,7 +85,7 @@ type Driver struct {
 	svc           *agentsvc.Service
 	resourceEvent func(resourcediag.Event)
 	procFn        func(ctx context.Context) (*appserver.Process, int, error)
-	psFn          func(ctx context.Context) ([]ProcessEntry, error)
+	psFn          func(ctx context.Context) ([]agentsvc.ProcessEntry, error)
 	killFn        func(pid int, sig syscall.Signal) error
 	serviceProbe  func(rootPID int) agentsvc.ServiceProbeState
 
@@ -124,7 +124,7 @@ func NewDriver(opts Options) *Driver {
 		sessionsByThread:    make(map[string]*Session),
 		sessionsByID:        make(map[string]*Session),
 		parentByChildThread: make(map[string]string),
-		turnDiffs:           turnDiffTracker{byThread: make(map[string]*turnDiffState)},
+		turnDiffs:           turnDiffTracker{byThread: make(map[string]*agentsvc.TurnDiffAccumulator)},
 		dynamicTools:        make(map[string]DynamicToolHandler),
 		authState:           agentproto.CodexAuthState{Phase: agentproto.CodexAuthPhaseIdle},
 		procState: driverProcState{
@@ -134,10 +134,10 @@ func NewDriver(opts Options) *Driver {
 		},
 	}
 	if d.psFn == nil {
-		d.psFn = SampleProcessTable
+		d.psFn = agentsvc.SampleProcessTable
 	}
 	if d.killFn == nil {
-		d.killFn = defaultKillProcess
+		d.killFn = agentsvc.DefaultKillProcess
 	}
 	return d
 }
@@ -302,7 +302,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 			}
 		}
 	}
-	instID := firstNonEmpty(strings.TrimSpace(cfg.ProviderInstanceID), "codex:default")
+	instID := agentsvc.FirstNonEmptyTrimmed(strings.TrimSpace(cfg.ProviderInstanceID), "codex:default")
 	mode := agentproto.NormalizeRuntimeMode(cfg.RuntimeMode)
 	if d.svc != nil {
 		d.mu.RLock()
@@ -435,6 +435,6 @@ func (d *Driver) Close() error {
 	if proc != nil {
 		closeErr = proc.Close()
 	}
-	ReapCodexDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
+	agentsvc.ReapDaemonTree(context.Background(), rootPID, cliMarker, psFn, killFn)
 	return closeErr
 }

@@ -87,10 +87,10 @@ func TestCodexDriverResumeOverridesHotSwitchAndDescendantCleanup(t *testing.T) {
 
 	var (
 		psMu    sync.Mutex
-		psTable []ProcessEntry
+		psTable []agentsvc.ProcessEntry
 		killed  []int
 	)
-	psTable = []ProcessEntry{
+	psTable = []agentsvc.ProcessEntry{
 		{PID: 72844, PPID: 1, Comm: "/Applications/Kong.app/Contents/MacOS/Kong"},
 		{PID: 5000, PPID: 1, Comm: "codex app-server"},
 		{PID: 5001, PPID: 5000, Comm: "codex-helper-preexisting"},
@@ -100,7 +100,7 @@ func TestCodexDriverResumeOverridesHotSwitchAndDescendantCleanup(t *testing.T) {
 		ProcessProvider: func(context.Context) (*appserver.Process, int, error) {
 			return proc, 5000, nil
 		},
-		ProcessTableFunc: func(context.Context) ([]ProcessEntry, error) {
+		ProcessTableFunc: func(context.Context) ([]agentsvc.ProcessEntry, error) {
 			psMu.Lock()
 			defer psMu.Unlock()
 			return slices.Clone(psTable), nil
@@ -166,8 +166,8 @@ func TestCodexDriverResumeOverridesHotSwitchAndDescendantCleanup(t *testing.T) {
 	// Simulate child test runner spawned under codex app-server PID 5000 during the turn.
 	psMu.Lock()
 	psTable = append(psTable,
-		ProcessEntry{PID: 5050, PPID: 5000, Comm: "zsh -c go test ./..."},
-		ProcessEntry{PID: 5051, PPID: 5050, Comm: "/tmp/go-build/agentsvc.test"},
+		agentsvc.ProcessEntry{PID: 5050, PPID: 5000, Comm: "zsh -c go test ./..."},
+		agentsvc.ProcessEntry{PID: 5051, PPID: 5050, Comm: "/tmp/go-build/agentsvc.test"},
 	)
 	psMu.Unlock()
 

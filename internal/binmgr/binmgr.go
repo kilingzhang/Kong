@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -399,4 +400,67 @@ func AtomicReplaceDir(parentRoot, stagedDir, destDir string) error {
 		_ = os.RemoveAll(backupDir)
 	}
 	return nil
+}
+
+// AutoCheckScheduler manages a debounced or interval background timer for periodic update checks.
+type AutoCheckScheduler struct {
+	mu    sync.Mutex
+	timer *time.Timer
+}
+
+// Reschedule replaces any active timer with a new one firing after delay, or stops when delay <= 0 or fn == nil.
+func (s *AutoCheckScheduler) Reschedule(delay time.Duration, fn func()) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	if delay > 0 && fn != nil {
+		s.timer = time.AfterFunc(delay, fn)
+	}
+	s.mu.Unlock()
+}
+
+// Stop cancels any pending timer and clears scheduler state.
+func (s *AutoCheckScheduler) Stop() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+	s.mu.Unlock()
+}
+
+// BroadcastDedup suppresses consecutive identical JSON state broadcasts per key.
+type BroadcastDedup struct {
+	mu   sync.Mutex
+	last map[string]string
+}
+
+// ShouldEmit marshals payload as JSON and reports true if the encoded value changed for key.
+func (d *BroadcastDedup) ShouldEmit(key string, payload any) bool {
+	if d == nil {
+		return true
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return false
+	}
+	encoded := string(raw)
+	d.mu.Lock()
+	if d.last == nil {
+		d.last = make(map[string]string)
+	}
+	unchanged := d.last[key] == encoded
+	if !unchanged {
+		d.last[key] = encoded
+	}
+	d.mu.Unlock()
+	return !unchanged
 }

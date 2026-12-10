@@ -161,31 +161,13 @@ func (s *Service) populateExternalCLIOwnership(
 
 func classifyExternalCLIMiseNixOrWindows(cand *extResolvedCandidate, in extCLIOwnershipCtx) bool {
 	// 1. mise ownership (including custom MISE_DATA_DIR / MISE_INSTALLS_DIR roots)
-	isMiseShim := strings.TrimSuffix(filepath.Base(in.normReal), ".exe") == "mise"
-	customMiseMatch := false
-	for _, envKey := range []string{"MISE_DATA_DIR", "MISE_INSTALLS_DIR"} {
-		if root := strings.TrimSpace(os.Getenv(envKey)); root != "" {
-			normRoot := strings.ToLower(strings.TrimRight(filepath.ToSlash(filepath.Clean(root)), "/")) + "/"
-			if strings.HasPrefix(in.normReal, normRoot) || strings.HasPrefix(in.normResolved, normRoot) {
-				customMiseMatch = true
-				break
-			}
-		}
-	}
-	looksMise := isMiseShim || customMiseMatch ||
-		(strings.Contains(in.normReal, "/mise/installs/") && !strings.Contains(in.normReal, "/mise/installs/node/")) ||
-		strings.Contains(in.normResolved, "/mise/shims/") ||
-		strings.Contains(in.normResolved, "/mise/command-wrappers/")
-	if looksMise {
-		cand.Source = agentproto.BinarySourceMise
-		if in.miseUpgradeAllowed && in.spec.MiseTool != "" {
-			miseBin := findCommandNearOrPath("", "mise", in.mergedPath)
-			cand.MiseBin = miseBin
-			cand.MiseTool = in.spec.MiseTool
-			cand.UpdateBin = miseBin
-			cand.UpdateArgs = []string{"upgrade", in.spec.MiseTool}
-			cand.UpdateCommand = "mise upgrade " + in.spec.MiseTool
-		}
+	if m, ok := detectMiseOwnership(in.absPath, in.realPath, in.mergedPath, in.spec.MiseTool, in.miseUpgradeAllowed); ok {
+		cand.Source = m.Source
+		cand.MiseBin = m.MiseBin
+		cand.MiseTool = m.MiseTool
+		cand.UpdateBin = m.UpdateBin
+		cand.UpdateArgs = m.UpdateArgs
+		cand.UpdateCommand = m.UpdateCommand
 		return true
 	}
 
@@ -306,75 +288,22 @@ func classifyExternalCLINativeOrGrok(cand *extResolvedCandidate, in extCLIOwners
 }
 
 func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOwnershipCtx) bool {
-	// 5. Vite+ global
-	if strings.Contains(in.normResolved, "/.vite-plus/bin/") || strings.Contains(in.normResolved, "/.local/share/vite-plus/bin/") {
-		vpBin := findCommandNearOrPath("", "vp", in.mergedPath)
-		cand.Source = agentproto.BinarySourceVitePlus
-		cand.UpdateBin = vpBin
-		cand.UpdateArgs = []string{"i", "-g", in.npmPkg}
-		cand.UpdateCommand = "vp i -g " + in.npmPkg
-		return true
-	}
-
-	// 6. Bun global
-	if strings.Contains(in.normResolved, "/.bun/bin/") || strings.Contains(in.normReal, "/.bun/bin/") {
-		bunBin := findCommandNearOrPath("", "bun", in.mergedPath)
-		cand.Source = agentproto.BinarySourceBun
-		cand.UpdateBin = bunBin
-		cand.UpdateArgs = []string{"i", "-g", in.npmPkg + "@latest"}
-		cand.UpdateCommand = "bun i -g " + in.npmPkg + "@latest"
-		return true
-	}
-
-	// 7. pnpm global
-	if strings.Contains(in.normResolved, "/pnpm/") || strings.Contains(in.normReal, "/pnpm/") {
-		pnpmBin := findCommandNearOrPath("", "pnpm", in.mergedPath)
-		cand.Source = agentproto.BinarySourcePnpm
-		cand.UpdateBin = pnpmBin
-		cand.UpdateArgs = []string{"add", "-g", in.npmPkg + "@latest"}
-		cand.UpdateCommand = "pnpm add -g " + in.npmPkg + "@latest"
-		return true
-	}
-
-	// 8. Yarn global
-	if strings.Contains(in.normReal, "/yarn/") && strings.Contains(in.normReal, "/global/node_modules/") {
-		yarnBin := findCommandNearOrPath("", "yarn", in.mergedPath)
-		cand.Source = agentproto.BinarySourceYarn
-		cand.UpdateBin = yarnBin
-		cand.UpdateArgs = []string{"global", "add", in.npmPkg + "@latest"}
-		cand.UpdateCommand = "yarn global add " + in.npmPkg + "@latest"
-		return true
-	}
-
-	// 9. Volta shim
-	if strings.TrimSuffix(filepath.Base(in.normReal), ".exe") == "volta-shim" {
-		voltaBin := findCommandNearOrPath("", "volta", in.mergedPath)
-		cand.Source = agentproto.BinarySourceVolta
-		cand.UpdateBin = voltaBin
-		cand.UpdateArgs = []string{"install", in.npmPkg + "@latest"}
-		cand.UpdateCommand = "volta install " + in.npmPkg + "@latest"
-		return true
-	}
-
-	// 10. npm global (`<prefix>/lib/node_modules/<pkg>/...`)
-	if in.npmPrefix != "" {
-		npmBin := findCommandNearOrPath(filepath.Join(in.npmPrefix, "bin", "npm"), "npm", in.mergedPath)
-		cand.Source = agentproto.BinarySourceNpm
-		cand.UpdateBin = npmBin
-		cand.UpdateArgs = []string{"install", "-g", "--prefix", in.npmPrefix, "--allow-scripts=" + in.npmPkg, "--registry=" + in.npmRegistry, in.npmPkg + "@latest"}
-		cand.UpdateCommand = "npm install -g --registry=" + in.npmRegistry + " " + in.npmPkg + "@latest"
-		return true
-	}
-
-	// 11. Homebrew formula or cask
-	if hb, ok := detectHomebrewOwnership(in.realPath, in.mergedPath); ok {
-		cand.Source = agentproto.BinarySourceHomebrew
-		cand.HomebrewBin = hb.BrewBin
-		cand.HomebrewName = hb.PackageName
-		cand.HomebrewKind = hb.Kind
-		cand.UpdateArgs = hb.UpdateArgs
-		cand.UpdateBin = hb.BrewBin
-		cand.UpdateCommand = hb.UpdateCommand
+	if res := DetectPackageManagerOwnership(PackageOwnershipSpec{
+		ResolvedPath:    in.absPath,
+		RealPath:        in.realPath,
+		MergedPath:      in.mergedPath,
+		NPMPackage:      in.npmPkg,
+		NPMRegistryURL:  in.npmRegistry,
+		NPMAllowScripts: true,
+		SkipMise:        true,
+	}); res.Matched {
+		cand.Source = res.Source
+		cand.UpdateBin = res.UpdateBin
+		cand.UpdateArgs = res.UpdateArgs
+		cand.UpdateCommand = res.UpdateCommand
+		cand.HomebrewKind = res.HomebrewKind
+		cand.HomebrewName = res.HomebrewName
+		cand.HomebrewBin = res.HomebrewBin
 		return true
 	}
 
@@ -821,13 +750,10 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 	}
 	canUpdate := cand.Valid && updateAvail && cand.UpdateBin != "" && len(cand.UpdateArgs) > 0
 
-	phase := rt.Phase
-	if phase == "" {
-		phase = agentproto.BinaryPhaseIdle
-	}
+	phase := rt.Op.EffectivePhase()
 
-	errKind := rt.ErrorKind
-	errDetail := rt.ErrorDetail
+	errKind := rt.Op.ErrorKind
+	errDetail := rt.Op.ErrorDetail
 	if !cand.Valid && cand.ErrorKind != "" && errKind == "" && !isBinaryPhaseActive(phase) {
 		errKind = cand.ErrorKind
 		errDetail = cand.ErrorDetail
@@ -866,9 +792,9 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 		RemovePaths:        removePlan.Paths,
 		ActiveSessionCount: s.activeTurnCountForEngine(drv),
 		Phase:              phase,
-		OperationID:        rt.OperationID,
-		TargetVersion:      rt.TargetVersion,
-		ProgressLine:       rt.ProgressLine,
+		OperationID:        rt.Op.OperationID,
+		TargetVersion:      rt.Op.TargetVersion,
+		ProgressLine:       rt.Op.ProgressLine,
 		ErrorKind:          errKind,
 		ErrorDetail:        errDetail,
 		LastCheckedAt:      rt.LastCheckedAt,
@@ -879,19 +805,14 @@ func (s *Service) maybeBroadcastExternalCLIState(st agentproto.ProviderBinarySta
 	if s.extCLI.onStateChanged == nil || st.Driver == "" {
 		return
 	}
-	raw, err := json.Marshal(st)
-	if err != nil {
+	if !s.extCLI.dedup.ShouldEmit(st.Driver, st) {
 		return
 	}
-	encoded := string(raw)
 	s.extCLI.mu.Lock()
-	if s.extCLI.lastBroadcast[st.Driver] == encoded {
-		s.extCLI.mu.Unlock()
-		return
-	}
-	s.extCLI.lastBroadcast[st.Driver] = encoded
 	cb := s.extCLI.onStateChanged
 	s.extCLI.mu.Unlock()
-	cb(st)
+	if cb != nil {
+		cb(st)
+	}
 	s.NotifyExternalCLIBinaryStateChanged(st)
 }

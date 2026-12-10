@@ -32,35 +32,30 @@ func (s *Service) runManagedInstallWorker(
 ) {
 	defer func() {
 		s.codex.bin.mu.Lock()
-		if s.codex.bin.operationID == opID {
-			s.codex.bin.opCancel = nil
-		}
+		s.codex.bin.op.ClearCancelIfCurrent(opID)
 		s.codex.bin.mu.Unlock()
 	}()
 
 	failOrCancel := func(err error) {
 		ctxErr := opCtx.Err()
+		errKind := "install_failed"
+		errDetail := err.Error()
+		var opErr *BinaryOpError
+		if errors.As(err, &opErr) {
+			errKind = opErr.Kind
+			errDetail = opErr.Detail
+		}
 		s.codex.bin.mu.Lock()
-		if s.codex.bin.operationID != opID {
+		if !s.codex.bin.op.FinishErr(opID, BinaryOpErrSpec{
+			CtxErr:       ctxErr,
+			Err:          err,
+			CancelDetail: "Installation cancelled. The previous runtime is unchanged.",
+			ErrKind:      errKind,
+			ErrDetail:    errDetail,
+		}) {
 			s.codex.bin.mu.Unlock()
 			return
 		}
-		if ctxErr != nil || errors.Is(err, context.Canceled) {
-			s.codex.bin.phase = agentproto.BinaryPhaseCancelled
-			s.codex.bin.errorKind = "cancelled"
-			s.codex.bin.errorDetail = "Installation cancelled. The previous runtime is unchanged."
-		} else {
-			s.codex.bin.phase = agentproto.BinaryPhaseFailed
-			var opErr *BinaryOpError
-			if errors.As(err, &opErr) {
-				s.codex.bin.errorKind = opErr.Kind
-				s.codex.bin.errorDetail = opErr.Detail
-			} else {
-				s.codex.bin.errorKind = "install_failed"
-				s.codex.bin.errorDetail = err.Error()
-			}
-		}
-		s.codex.bin.progressLine = ""
 		st := s.buildBinaryStateLocked(context.Background())
 		s.codex.bin.mu.Unlock()
 		s.maybeBroadcastBinaryState(st)
@@ -86,9 +81,9 @@ func (s *Service) runManagedInstallWorker(
 	}
 
 	s.codex.bin.mu.Lock()
-	if s.codex.bin.operationID == opID {
-		s.codex.bin.targetVersion = asset.Version
-		s.codex.bin.totalBytes = asset.ArchiveBytes
+	if s.codex.bin.op.OperationID == opID {
+		s.codex.bin.op.TargetVersion = asset.Version
+		s.codex.bin.op.TotalBytes = asset.ArchiveBytes
 		s.codex.bin.cachedLatest = asset.Version
 		cp := *asset
 		s.codex.bin.cachedAsset = &cp
@@ -187,7 +182,7 @@ func (s *Service) finishManagedInstallSuccess(opID string, asset *agentproto.Pro
 
 	s.codex.bin.mu.Lock()
 	mode := s.codex.bin.cfg.Mode
-	if s.codex.bin.operationID == opID {
+	if s.codex.bin.op.OperationID == opID {
 		s.codex.bin.cachedLatest = asset.Version
 		cp := *asset
 		s.codex.bin.cachedAsset = &cp
@@ -204,17 +199,9 @@ func (s *Service) finishManagedInstallSuccess(opID string, asset *agentproto.Pro
 	}
 
 	s.codex.bin.mu.Lock()
-	if s.codex.bin.operationID != opID {
+	if !s.codex.bin.op.FinishSuccess(opID, asset.ArchiveBytes) {
 		s.codex.bin.mu.Unlock()
 		return
-	}
-	s.codex.bin.phase = agentproto.BinaryPhaseSucceeded
-	s.codex.bin.progressLine = ""
-	s.codex.bin.errorKind = ""
-	s.codex.bin.errorDetail = ""
-	if asset.ArchiveBytes > 0 {
-		s.codex.bin.downloaded = asset.ArchiveBytes
-		s.codex.bin.totalBytes = asset.ArchiveBytes
 	}
 	st := s.buildBinaryStateLocked(context.Background())
 	s.codex.bin.mu.Unlock()
@@ -231,63 +218,52 @@ func (s *Service) runPackageUpdateWorker(
 	desc string,
 	env []string,
 ) {
-	defer func() {
-		s.codex.bin.mu.Lock()
-		if s.codex.bin.operationID == opID {
-			s.codex.bin.opCancel = nil
-		}
-		s.codex.bin.mu.Unlock()
-	}()
-
-	if err := runStreamingCLICommand(streamingCLICommandOpts{
-		Ctx:      opCtx,
-		BinPath:  binPath,
-		Args:     args,
-		Env:      env,
-		Throttle: agentProgressThrottle,
+	RunPackageUpdateOp(PackageUpdateRunSpec{
+		Ctx:     opCtx,
+		BinPath: binPath,
+		Args:    args,
+		Env:     env,
+		OnClearCancel: func() {
+			s.codex.bin.mu.Lock()
+			s.codex.bin.op.ClearCancelIfCurrent(opID)
+			s.codex.bin.mu.Unlock()
+		},
 		OnProgress: func(line string) {
 			s.setBinaryPhase(opID, agentproto.BinaryPhaseUpdating, line)
 		},
-	}); err != nil {
-		s.finishPackageUpdateErr(opCtx, opID, desc, err)
-		return
-	}
+		OnError: func(err error) {
+			s.finishPackageUpdateErr(opCtx, opID, desc, err)
+		},
+		OnSuccess: func() {
+			// Clear cached probes so the upgraded binary version is re-read cleanly.
+			s.invalidateAllProbeCache()
+			_, _, _ = s.resolveAndSyncDaemonWithForce(context.Background(), true)
 
-	// Clear cached probes so the upgraded binary version is re-read cleanly.
-	s.invalidateAllProbeCache()
-	_, _, _ = s.resolveAndSyncDaemonWithForce(context.Background(), true)
-
-	s.codex.bin.mu.Lock()
-	if s.codex.bin.operationID == opID {
-		s.codex.bin.phase = agentproto.BinaryPhaseSucceeded
-		s.codex.bin.progressLine = ""
-		s.codex.bin.errorKind = ""
-		s.codex.bin.errorDetail = ""
-		st := s.buildBinaryStateLocked(context.Background())
-		s.codex.bin.mu.Unlock()
-		s.maybeBroadcastBinaryState(st)
-		return
-	}
-	s.codex.bin.mu.Unlock()
+			s.codex.bin.mu.Lock()
+			if s.codex.bin.op.FinishSuccess(opID, 0) {
+				st := s.buildBinaryStateLocked(context.Background())
+				s.codex.bin.mu.Unlock()
+				s.maybeBroadcastBinaryState(st)
+				return
+			}
+			s.codex.bin.mu.Unlock()
+		},
+	})
 }
 
 func (s *Service) finishPackageUpdateErr(opCtx context.Context, opID, desc string, err error) {
 	ctxErr := opCtx.Err()
 	s.codex.bin.mu.Lock()
-	if s.codex.bin.operationID != opID {
+	if !s.codex.bin.op.FinishErr(opID, BinaryOpErrSpec{
+		CtxErr:       ctxErr,
+		Err:          err,
+		CancelDetail: "Update cancelled.",
+		ErrKind:      "update_command_failed",
+		ErrDetail:    fmt.Sprintf("Failed running %q: %v", desc, err),
+	}) {
 		s.codex.bin.mu.Unlock()
 		return
 	}
-	if ctxErr != nil || errors.Is(err, context.Canceled) {
-		s.codex.bin.phase = agentproto.BinaryPhaseCancelled
-		s.codex.bin.errorKind = "cancelled"
-		s.codex.bin.errorDetail = "Update cancelled."
-	} else {
-		s.codex.bin.phase = agentproto.BinaryPhaseFailed
-		s.codex.bin.errorKind = "update_command_failed"
-		s.codex.bin.errorDetail = fmt.Sprintf("Failed running %q: %v", desc, err)
-	}
-	s.codex.bin.progressLine = ""
 	st := s.buildBinaryStateLocked(context.Background())
 	s.codex.bin.mu.Unlock()
 	s.maybeBroadcastBinaryState(st)
@@ -308,13 +284,9 @@ func cleanTerminalProgressLine(raw string) string {
 
 func (s *Service) setBinaryPhase(opID, phase, progressLine string) {
 	s.codex.bin.mu.Lock()
-	if s.codex.bin.operationID != opID {
+	if !s.codex.bin.op.UpdatePhase(opID, phase, progressLine) {
 		s.codex.bin.mu.Unlock()
 		return
-	}
-	s.codex.bin.phase = phase
-	if progressLine != "" {
-		s.codex.bin.progressLine = progressLine
 	}
 	st := s.buildBinaryStateLocked(context.Background())
 	s.codex.bin.mu.Unlock()
@@ -322,7 +294,7 @@ func (s *Service) setBinaryPhase(opID, phase, progressLine string) {
 }
 
 func (s *Service) downloadAndVerifyAsset(ctx context.Context, opID string, asset *agentproto.ProviderReleaseAsset, archivePath string) error {
-	err := binmgr.DownloadAndVerify(ctx, binmgr.DownloadSpec{
+	return binmgr.DownloadAndVerify(ctx, binmgr.DownloadSpec{
 		Label:            "Codex",
 		URL:              asset.URL,
 		UserAgent:        "kong/" + s.version,
@@ -333,18 +305,12 @@ func (s *Service) downloadAndVerifyAsset(ctx context.Context, opID string, asset
 		ProgressThrottle: agentProgressThrottle,
 		OnTotalResolved: func(totalBytes int64) {
 			s.codex.bin.mu.Lock()
-			if s.codex.bin.operationID == opID {
-				s.codex.bin.totalBytes = totalBytes
-			}
+			s.codex.bin.op.UpdateTotalBytes(opID, totalBytes)
 			s.codex.bin.mu.Unlock()
 		},
 		OnProgress: func(downloaded, totalBytes int64) {
 			s.codex.bin.mu.Lock()
-			if s.codex.bin.operationID == opID {
-				s.codex.bin.downloaded = downloaded
-				if totalBytes > 0 {
-					s.codex.bin.totalBytes = totalBytes
-				}
+			if s.codex.bin.op.UpdateDownloadProgress(opID, downloaded, totalBytes) {
 				st := s.buildBinaryStateLocked(context.Background())
 				s.codex.bin.mu.Unlock()
 				s.maybeBroadcastBinaryState(st)
@@ -353,11 +319,6 @@ func (s *Service) downloadAndVerifyAsset(ctx context.Context, opID string, asset
 			}
 		},
 	})
-	var bErr *binmgr.OpError
-	if errors.As(err, &bErr) {
-		return newBinaryOpError(bErr.Kind, bErr.Detail, bErr.Cause)
-	}
-	return err
 }
 
 func extractCodexArchive(ctx context.Context, archivePath, destDir string) error {

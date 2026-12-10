@@ -6,6 +6,7 @@ import (
 	"context"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"strings"
 )
 
 func (d *Driver) uninstallBinary(ctx context.Context) (agentproto.ProviderBinaryState, error) {
@@ -18,37 +19,30 @@ func (d *Driver) uninstallBinary(ctx context.Context) (agentproto.ProviderBinary
 			return st, agentsvc.NewBinaryOpError("active_sessions", "Stop active Antigravity sessions before uninstalling.", nil)
 		}
 		d.agy.bin.mu.Lock()
-		if d.isAgyPhaseActiveLocked() {
+		if d.agy.bin.op.IsActive() {
 			busy := d.buildAntigravityBinaryStateLocked(ctx)
 			d.agy.bin.mu.Unlock()
 			return busy, agentsvc.NewBinaryOpError("remove_busy", "Finish or cancel the active Antigravity operation before uninstalling.", nil)
 		}
-		d.agy.bin.phase = agentproto.BinaryPhaseRemoving
-		d.agy.bin.errorKind = ""
-		d.agy.bin.errorDetail = ""
-		d.agy.bin.progressLine = st.RemoveCommand
+		d.agy.bin.op.BeginSync(agentproto.BinaryPhaseRemoving, st.RemoveCommand)
 		d.agy.bin.mu.Unlock()
 		d.broadcastCurrentAntigravityBinaryState(ctx)
-		return d.svc.ExecuteResolvedRemoval(ctx, st,
-			func() { d.invalidateAllAgyProbeCache() },
-			func() agentproto.ProviderBinaryState { return d.binaryStatus(ctx) },
-			func() {
+		return d.svc.ExecuteResolvedRemoval(ctx, agentsvc.ResolvedRemovalSpec{
+			State:      st,
+			Invalidate: func() { d.invalidateAllAgyProbeCache() },
+			Reload:     func() agentproto.ProviderBinaryState { return d.binaryStatus(ctx) },
+			MarkDone: func() {
 				d.agy.bin.mu.Lock()
-				d.agy.bin.phase = agentproto.BinaryPhaseIdle
-				d.agy.bin.progressLine = ""
-				d.agy.bin.errorKind = ""
-				d.agy.bin.errorDetail = ""
+				d.agy.bin.op.ResetIdle()
 				d.agy.bin.mu.Unlock()
 			},
-			func(detail string) {
+			MarkFailed: func(detail string) {
 				d.agy.bin.mu.Lock()
-				d.agy.bin.phase = agentproto.BinaryPhaseFailed
-				d.agy.bin.errorKind = "remove_failed"
-				d.agy.bin.errorDetail = detail
+				d.agy.bin.op.Fail("remove_failed", detail)
 				d.agy.bin.mu.Unlock()
 			},
-			d.maybeBroadcastAntigravityBinaryState,
-		)
+			Broadcast: d.maybeBroadcastAntigravityBinaryState,
+		})
 	}
 	if st.CanRemoveManaged {
 		return d.uninstallManagedBinary(ctx)
@@ -80,7 +74,7 @@ func allAntigravityThreadIDs(sess agentproto.Session) []string {
 	var out []string
 	seen := make(map[string]bool)
 	add := func(tid string) {
-		tid = trimSpace(tid)
+		tid = strings.TrimSpace(tid)
 		if tid != "" && !seen[tid] {
 			seen[tid] = true
 			out = append(out, tid)

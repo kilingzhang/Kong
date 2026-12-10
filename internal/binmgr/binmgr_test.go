@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -85,5 +86,69 @@ func TestDownloadAndVerifyProbeCacheAndAtomicReplace(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dest, "new.txt")); err != nil {
 		t.Fatalf("expected new.txt in replaced dest: %v", err)
+	}
+}
+
+func TestAutoCheckSchedulerRescheduleAndStop(t *testing.T) {
+	var nilSched *AutoCheckScheduler
+	nilSched.Stop()
+	nilSched.Reschedule(10*time.Millisecond, func() {})
+
+	var sched AutoCheckScheduler
+	var firstFired atomic.Int32
+	var secondFired atomic.Int32
+
+	sched.Reschedule(80*time.Millisecond, func() {
+		firstFired.Add(1)
+	})
+	sched.Reschedule(15*time.Millisecond, func() {
+		secondFired.Add(1)
+	})
+
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for secondFired.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if secondFired.Load() != 1 {
+		t.Fatalf("second callback count = %d, want 1", secondFired.Load())
+	}
+	time.Sleep(90 * time.Millisecond)
+	if firstFired.Load() != 0 {
+		t.Fatalf("superseded first callback fired %d times, want 0", firstFired.Load())
+	}
+
+	var stoppedFired atomic.Int32
+	sched.Reschedule(20*time.Millisecond, func() {
+		stoppedFired.Add(1)
+	})
+	sched.Stop()
+	sched.Stop()
+	time.Sleep(50 * time.Millisecond)
+	if stoppedFired.Load() != 0 {
+		t.Fatalf("stopped timer fired %d times, want 0", stoppedFired.Load())
+	}
+}
+
+func TestBroadcastDedup(t *testing.T) {
+	var nilDedup *BroadcastDedup
+	if !nilDedup.ShouldEmit("codex", map[string]int{"v": 1}) {
+		t.Fatal("nil dedup should allow emit")
+	}
+
+	var dedup BroadcastDedup
+	if !dedup.ShouldEmit("codex", map[string]int{"v": 1}) {
+		t.Fatal("first emit for key should return true")
+	}
+	if dedup.ShouldEmit("codex", map[string]int{"v": 1}) {
+		t.Fatal("identical payload for same key should be deduplicated")
+	}
+	if !dedup.ShouldEmit("claude", map[string]int{"v": 1}) {
+		t.Fatal("identical payload for different key should emit")
+	}
+	if !dedup.ShouldEmit("codex", map[string]int{"v": 2}) {
+		t.Fatal("changed payload for key should emit")
+	}
+	if dedup.ShouldEmit("codex", make(chan int)) {
+		t.Fatal("unmarshalable payload should return false")
 	}
 }

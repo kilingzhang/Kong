@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"kong/internal/agentproto"
 	"os"
 	"os/exec"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/resourcediag"
 	"kong/internal/transport/netproxy"
@@ -37,7 +37,7 @@ type SpawnSpec struct {
 }
 
 // StdioPipes abstracts a Pi child process or an in-memory test transport.
-type StdioPipes = agentproto.AntigravityStdioPipes
+type StdioPipes = agentsvc.StdioPipes
 
 // TransportFactory overrides subprocess spawning for deterministic tests.
 type TransportFactory func(ctx context.Context, spec SpawnSpec) (StdioPipes, error)
@@ -65,6 +65,7 @@ type rpcClient struct {
 	waitOnDisconnect bool
 	onEvent          func(raw json.RawMessage)
 	onDisconnected   func(err error)
+	stderrTail       *agentsvc.StderrTail
 	writeMu          sync.Mutex
 	nextID           atomic.Int64
 	pendMu           sync.Mutex
@@ -89,13 +90,13 @@ func spawnProcessPipes(spec SpawnSpec) (StdioPipes, error) {
 	if strings.TrimSpace(spec.Dir) != "" {
 		cmd.Dir = spec.Dir
 	}
-	baseEnv := netproxy.ApplySubprocessEnv(os.Environ())
-	if len(spec.Env) > 0 {
-		cmd.Env = append(baseEnv, spec.Env...)
-	} else {
-		cmd.Env = baseEnv
+	cmd.Env = netproxy.ApplySubprocessEnv(os.Environ())
+	for _, kv := range spec.Env {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.TrimSpace(k) != "" {
+			cmd.Env = agentsvc.ReplaceOrSetEnv(cmd.Env, k, v)
+		}
 	}
-	setProcessGroup(cmd)
+	agentsvc.SetProcessGroup(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -128,7 +129,10 @@ func spawnProcessPipes(spec SpawnSpec) (StdioPipes, error) {
 		return waitErr
 	}
 	killFn := func() error {
-		return killProcessGroup(cmd)
+		if cmd.Process == nil {
+			return nil
+		}
+		return agentsvc.KillProcessGroup(cmd.Process.Pid, 150*time.Millisecond)
 	}
 
 	return StdioPipes{
@@ -159,6 +163,7 @@ func startRPCClient(ctx context.Context, opts rpcClientOptions) (*rpcClient, err
 		waitOnDisconnect: opts.ResourceEvent != nil && pipes.PID > 0 && pipes.Wait != nil,
 		onEvent:          opts.OnEvent,
 		onDisconnected:   opts.OnDisconnected,
+		stderrTail:       agentsvc.NewStderrTail(8192),
 		pending:          make(map[string]chan rpcResponse),
 		eventCh:          make(chan json.RawMessage, 256),
 		eventDone:        make(chan struct{}),
@@ -169,7 +174,7 @@ func startRPCClient(ctx context.Context, opts rpcClientOptions) (*rpcClient, err
 
 	if pipes.Stderr != nil {
 		go func() {
-			_, _ = io.Copy(io.Discard, pipes.Stderr)
+			_, _ = io.Copy(c.stderrTail, pipes.Stderr)
 		}()
 	}
 	go c.dispatchLoop()
@@ -186,6 +191,13 @@ func (c *rpcClient) dispatchLoop() {
 	}
 }
 
+func (c *rpcClient) stderrExcerpt() string {
+	if c == nil || c.stderrTail == nil {
+		return ""
+	}
+	return agentsvc.FormatStderrExcerpt(c.stderrTail.Tail(), 240)
+}
+
 func (c *rpcClient) readLoop() {
 	var readErr error
 	defer func() {
@@ -194,7 +206,15 @@ func (c *rpcClient) readLoop() {
 		c.failAllPending(readErr)
 		close(c.lifecycle.doneCh)
 		if c.onDisconnected != nil {
-			c.onDisconnected(readErr)
+			discErr := readErr
+			if excerpt := c.stderrExcerpt(); excerpt != "" {
+				if discErr != nil {
+					discErr = fmt.Errorf("%w (%s)", discErr, excerpt)
+				} else {
+					discErr = errors.New(excerpt)
+				}
+			}
+			c.onDisconnected(discErr)
 		}
 		if c.waitOnDisconnect {
 			go c.pipes.Wait()
@@ -315,6 +335,9 @@ func (c *rpcClient) Call(ctx context.Context, cmdType string, fields map[string]
 		c.pendMu.Unlock()
 		return rpcResponse{}, ctx.Err()
 	case <-c.lifecycle.doneCh:
+		if excerpt := c.stderrExcerpt(); excerpt != "" {
+			return rpcResponse{}, fmt.Errorf("pi rpc closed while awaiting response (%s)", excerpt)
+		}
 		return rpcResponse{}, errors.New("pi rpc closed while awaiting response")
 	}
 }

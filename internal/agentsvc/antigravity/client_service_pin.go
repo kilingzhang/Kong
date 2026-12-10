@@ -3,7 +3,6 @@
 package antigravity
 
 import (
-	"context"
 	"strings"
 	"time"
 
@@ -11,7 +10,7 @@ import (
 	"kong/internal/agentsvc"
 )
 
-const defaultAntigravityServicePinRecheckInterval = 30 * time.Second
+const defaultAntigravityServicePinRecheckInterval = agentsvc.DefaultServicePinRecheckInterval
 
 // antigravityClientServiceState reports whether the shared agy process tree
 // still contains a user-started listener. The client may serve several
@@ -24,15 +23,7 @@ func (d *Driver) antigravityClientServiceState(client *agyACPClient) agentsvc.Se
 	d.agy.rt.mu.Lock()
 	probe := d.agy.rt.serviceProbe
 	d.agy.rt.mu.Unlock()
-	if probe != nil {
-		return probe(client.pipes.PID)
-	}
-	if client.pipes.PID <= 1 {
-		return agentsvc.ServiceProbeNone
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return agentsvc.ProbeProviderService(ctx, client.pipes.PID)
+	return agentsvc.ProbeProviderServiceWithTimeout(client.pipes.PID, probe)
 }
 
 // antigravityClientHasDetachedService reports whether the shared client may
@@ -76,13 +67,7 @@ func (d *Driver) setAntigravityThreadIDsPinned(threadIDs []string, pinned bool) 
 			continue
 		}
 		seen[sess.ID] = struct{}{}
-		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-			if st.PinnedByService == pinned {
-				return false
-			}
-			st.PinnedByService = pinned
-			return true
-		})
+		agentsvc.SetSessionServicePinned(d.svc, sess.ID, pinned)
 	}
 }
 
@@ -163,12 +148,6 @@ func (d *Driver) clearAllAntigravityServicePins() {
 		if sess.ArchivedAt != nil || agentproto.NormalizeEngine(sess.UserSelection.Driver) != agentproto.EngineAntigravity || !sess.PinnedByService {
 			continue
 		}
-		_, _, _ = d.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-			if !st.PinnedByService {
-				return false
-			}
-			st.PinnedByService = false
-			return true
-		})
+		agentsvc.SetSessionServicePinned(d.svc, sess.ID, false)
 	}
 }

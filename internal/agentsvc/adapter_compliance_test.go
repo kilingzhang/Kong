@@ -18,6 +18,7 @@ import (
 	"kong/internal/agentsvc/claude"
 	"kong/internal/agentsvc/codex"
 	"kong/internal/agentsvc/fake"
+	"kong/internal/agentsvc/pi"
 )
 
 type complianceMockTransport struct {
@@ -172,6 +173,16 @@ func TestAdapterCompliance(t *testing.T) {
 			instanceID:        "acp:antigravity",
 			canOpenOffline:    true,
 			wantModelSwitch:   true,
+		},
+		{
+			name:              agentproto.DriverPi,
+			wantSessionDriver: agentproto.DriverPi,
+			drv: pi.NewDriver(pi.Options{Service: svc, ExecutablePath: filepath.Join(tmp, "missing-pi"), ModelCatalogProvider: func(_ context.Context, _ string) ([]agentproto.ModelOption, error) {
+				return []agentproto.ModelOption{{ID: "pi-default", Model: "pi-default"}}, nil
+			}}),
+			instanceID:      "pi:default",
+			wantModels:      true,
+			wantModelSwitch: true,
 		},
 	}
 
@@ -403,6 +414,28 @@ func openComplianceDriverFixtures(t *testing.T, workDir string) []complianceDriv
 				return ps, sessID, func() { _ = ps.Close(); _ = drv.Close() }
 			},
 		},
+		{
+			name: agentproto.DriverPi,
+			openScenarioSess: func(t *testing.T, rec *complianceEventRecorder) (agentsvc.ProviderSession, string, func()) {
+				drv := pi.NewDriver(pi.Options{
+					ExecutablePath: "/usr/local/bin/pi",
+					StdioFactory:   compliancePiPipeFactory(),
+				})
+				sessID := "sess-comp-pi"
+				ps, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+					SessionID:          sessID,
+					ProviderInstanceID: "pi:default",
+					Cwd:                workDir,
+					RuntimeMode:        agentproto.RuntimeModeWorkspaceWrite,
+					OnEvent:            rec.onEvent,
+					OnStep:             rec.onStep,
+				})
+				if err != nil {
+					t.Fatalf("pi OpenSession: %v", err)
+				}
+				return ps, sessID, func() { _ = ps.Close(); _ = drv.Close() }
+			},
+		},
 	}
 }
 
@@ -470,6 +503,14 @@ func TestAdapterComplianceStreamingSemantics(t *testing.T) {
 								firstThought = i
 							} else if cmdDoneIdx != -1 && secondThought == -1 {
 								secondThought = i
+							}
+							if ev.Type == "item_completed" {
+								if strings.TrimSpace(ev.Item.Text) != "" {
+									t.Fatalf("completed thought item for %s must not populate Text (use ThoughtText/ThoughtSummary): %+v", fx.name, ev.Item)
+								}
+								if strings.TrimSpace(ev.Item.ThoughtText) == "" && strings.TrimSpace(ev.Item.ThoughtSummary) == "" {
+									t.Fatalf("completed thought item for %s must populate ThoughtText or ThoughtSummary: %+v", fx.name, ev.Item)
+								}
 							}
 						case "command":
 							if ev.Type == "item_started" && cmdStartIdx == -1 {
