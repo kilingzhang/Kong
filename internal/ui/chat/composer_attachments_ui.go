@@ -6,6 +6,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -144,7 +145,11 @@ func (a *Controller) AgentMessageLocation(blockID, projectRoot string) UserMessa
 
 func (a *Controller) AgentOpenMediaSource(location UserMessageLocation, m agentproto.MediaInput) {
 	if m.Path != "" {
-		a.Host.OpenFilePreviewFromBlock(location.BlockID, location.ProjectRoot, kit.FilePreviewTarget{Path: m.Path, ServerID: location.ServerID})
+		serverID := location.ServerID
+		if a != nil && a.Host != nil && pathfmt.IsClientLocalAttachmentPath(a.AgentStateDir(), m.Path) {
+			serverID = gateway.LocalServerID
+		}
+		a.Host.OpenFilePreviewFromBlock(location.BlockID, location.ProjectRoot, kit.FilePreviewTarget{Path: m.Path, ServerID: serverID})
 		return
 	}
 	if AgentMediaIsHTTPURL(m.URL) {

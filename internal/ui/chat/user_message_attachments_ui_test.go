@@ -680,3 +680,35 @@ func TestAgentUserMessageInlineSkillFallbackWhenCatalogColdOrAgentsPrefixed(t *t
 		t.Fatalf("expected trigger inside citation path suppressed, got %+v", trig)
 	}
 }
+
+func TestAgentOpenMediaSourceUsesLocalServerForClientLocalFile(t *testing.T) {
+	fake := newFakeChatHost()
+	ctrl, _ := newTestChatController(fake)
+	host := &userBubbleTestHost{
+		backgroundRunningTestHost: &backgroundRunningTestHost{fakeChatHost: fake},
+		trans:                     &translationui.Controller{},
+		md:                        markdownui.New(&userBubbleMDHost{}),
+	}
+	ctrl.Host = host
+
+	stateDir := t.TempDir()
+	ctrl.State.StateDir = stateDir
+	localVoice := filepath.Join(stateDir, "voice", "clip.wav")
+	remoteFile := "/Users/dev/Kong/testdata/demo.mp4"
+
+	ctrl.AgentOpenMediaSource(UserMessageLocation{BlockID: "blk-1", ServerID: "dev"}, agentproto.MediaInput{
+		Kind: agentproto.MediaKindLocalAudio,
+		Path: localVoice,
+	})
+	if host.openedCnt != 1 || host.openedFile.ServerID != gateway.LocalServerID || host.openedFile.Path != localVoice {
+		t.Fatalf("client-local file opened on %q (%q), want %q", host.openedFile.ServerID, host.openedFile.Path, gateway.LocalServerID)
+	}
+
+	ctrl.AgentOpenMediaSource(UserMessageLocation{BlockID: "blk-1", ServerID: "dev"}, agentproto.MediaInput{
+		Kind: agentproto.MediaKindLocalVideo,
+		Path: remoteFile,
+	})
+	if host.openedCnt != 2 || host.openedFile.ServerID != "dev" || host.openedFile.Path != remoteFile {
+		t.Fatalf("remote file opened on %q (%q), want dev", host.openedFile.ServerID, host.openedFile.Path)
+	}
+}

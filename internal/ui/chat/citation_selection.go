@@ -1,8 +1,8 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	citpkg "kong/internal/citation"
+	"kong/internal/client/gateway"
 	"sort"
 	"strings"
 	"unicode"
@@ -155,7 +155,7 @@ func builtInCiteSelectionAction(a *Controller, tx locales.Messages, blk *kit.UIB
 			Disabled: tooLong,
 			Order:    10,
 			OnInvoke: func(c *ui.Context, _ *kit.UIBlock, _ *PaneView, selCtx ChatSelectionContext) {
-				a.AddFileToChat(c, targetChat, selCtx.Source, selCtx.Text)
+				a.AddFileToChatAndComment(c, targetChat, selCtx.Source, selCtx.Text, selCtx.Bounds)
 				if selCtx.Clear != nil {
 					selCtx.Clear()
 				}

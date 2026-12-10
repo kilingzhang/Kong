@@ -146,3 +146,30 @@ func TestShortenHomeInText(t *testing.T) {
 		})
 	}
 }
+
+func TestIsClientLocalAttachmentPath(t *testing.T) {
+	stateDir := filepath.Join(filepath.VolumeName(os.TempDir()), string(filepath.Separator), "mock", "kong-state")
+	voiceFile := filepath.Join(stateDir, "voice", "note.wav")
+	tmpFile := filepath.Join(os.TempDir(), "kong-pasted-shot.png")
+
+	cases := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"empty", "", false},
+		{"whitespace", "   ", false},
+		{"ios container", "/private/var/mobile/Containers/Data/Application/123/tmp/shot.png", true},
+		{"state dir child", voiceFile, true},
+		{"temp dir child", tmpFile, true},
+		{"remote repo file", "/Users/dev/Kong/README.md", false},
+		{"state dir sibling prefix", stateDir + "-other/file.txt", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsClientLocalAttachmentPath(stateDir, tc.path); got != tc.want {
+				t.Fatalf("IsClientLocalAttachmentPath(%q, %q) = %v, want %v", stateDir, tc.path, got, tc.want)
+			}
+		})
+	}
+}

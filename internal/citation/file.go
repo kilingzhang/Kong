@@ -70,6 +70,9 @@ func (c Citation) fileValid() bool {
 	if RuneLen(c.Text) > MaxTextLength {
 		return false
 	}
+	if c.Comment != nil && RuneLen(*c.Comment) > MaxCommentLength {
+		return false
+	}
 	if c.StartLine == 0 {
 		return c.EndLine == 0
 	}
@@ -118,6 +121,9 @@ func fileHref(c Citation) string {
 	if c.Text != "" {
 		q.Set("text", c.Text)
 	}
+	if c.Comment != nil {
+		q.Set("comment", *c.Comment)
+	}
 	if c.Diff {
 		q.Set("diff", "1")
 	}
@@ -159,6 +165,9 @@ func parseFileHref(values url.Values) (Citation, bool) {
 			c.Path = value
 		case "text":
 			c.Text = value
+		case "comment":
+			comment := value
+			c.Comment = &comment
 		case "env":
 			c.EnvironmentID = value
 		case "diff":
@@ -215,22 +224,89 @@ func (c Citation) MarshalJSON() ([]byte, error) {
 		return json.Marshal(quote(c))
 	}
 	return json.Marshal(struct {
-		Version       int    `json:"version"`
-		Path          string `json:"path,omitempty"`
-		StartLine     int    `json:"startLine,omitempty"`
-		EndLine       int    `json:"endLine,omitempty"`
-		Text          string `json:"text,omitempty"`
-		Diff          bool   `json:"fromDiff,omitempty"`
-		EnvironmentID string `json:"environmentId,omitempty"`
-		MediaKind     string `json:"mediaKind,omitempty"`
-		MediaURL      string `json:"mediaUrl,omitempty"`
-		FileID        string `json:"fileId,omitempty"`
-		Name          string `json:"name,omitempty"`
-		Detail        string `json:"detail,omitempty"`
-		DurationMs    int64  `json:"durationMs,omitempty"`
-		MimeType      string `json:"mimeType,omitempty"`
+		Version       int     `json:"version"`
+		Path          string  `json:"path,omitempty"`
+		StartLine     int     `json:"startLine,omitempty"`
+		EndLine       int     `json:"endLine,omitempty"`
+		Text          string  `json:"text,omitempty"`
+		Comment       *string `json:"comment,omitempty"`
+		Diff          bool    `json:"fromDiff,omitempty"`
+		EnvironmentID string  `json:"environmentId,omitempty"`
+		MediaKind     string  `json:"mediaKind,omitempty"`
+		MediaURL      string  `json:"mediaUrl,omitempty"`
+		FileID        string  `json:"fileId,omitempty"`
+		Name          string  `json:"name,omitempty"`
+		Detail        string  `json:"detail,omitempty"`
+		DurationMs    int64   `json:"durationMs,omitempty"`
+		MimeType      string  `json:"mimeType,omitempty"`
 	}{
-		c.Version, c.Path, c.StartLine, c.EndLine, c.Text, c.Diff, c.EnvironmentID,
+		c.Version, c.Path, c.StartLine, c.EndLine, c.Text, c.Comment, c.Diff, c.EnvironmentID,
 		c.MediaKind, c.MediaURL, c.FileID, c.Name, c.Detail, c.DurationMs, c.MimeType,
 	})
+}
+
+// RewriteFilePaths replaces any file/media citation path matching an entry in
+// uploaded (mapping local path -> uploaded remote path), preserving both expanded
+// <assistant_citations> wire prompts and raw inline citation links.
+func RewriteFilePaths(prompt string, uploaded map[string]string) string {
+	if prompt == "" || len(uploaded) == 0 {
+		return prompt
+	}
+	resolve := func(rawPath string) (string, bool) {
+		clean := strings.TrimSpace(rawPath)
+		if clean == "" {
+			return "", false
+		}
+		if next, ok := uploaded[clean]; ok && strings.TrimSpace(next) != "" {
+			return next, true
+		}
+		cleaned := filepath.Clean(clean)
+		if next, ok := uploaded[cleaned]; ok && strings.TrimSpace(next) != "" {
+			return next, true
+		}
+		return "", false
+	}
+	if body, entries, ok := SplitProviderBlock(prompt); ok {
+		changed := false
+		for i := range entries {
+			if !entries[i].Citation.IsFile() {
+				continue
+			}
+			if next, ok := resolve(entries[i].Citation.Path); ok {
+				entries[i].Citation.Path = next
+				changed = true
+			}
+		}
+		if !changed {
+			return prompt
+		}
+		return FormatProviderBlock(body, entries)
+	}
+	matches := Collect(prompt)
+	if len(matches) == 0 {
+		return prompt
+	}
+	var out strings.Builder
+	cursor := 0
+	changed := false
+	for _, m := range matches {
+		out.WriteString(prompt[cursor:m.Start])
+		cit := m.Citation
+		if cit.IsFile() {
+			if next, ok := resolve(cit.Path); ok {
+				cit.Path = next
+				changed = true
+				out.WriteString(Serialize(cit))
+				cursor = m.End
+				continue
+			}
+		}
+		out.WriteString(prompt[m.Start:m.End])
+		cursor = m.End
+	}
+	if !changed {
+		return prompt
+	}
+	out.WriteString(prompt[cursor:])
+	return out.String()
 }

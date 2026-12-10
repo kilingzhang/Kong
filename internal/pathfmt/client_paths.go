@@ -87,3 +87,26 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	return os.Rename(tmpName, path)
 }
+
+// IsClientLocalAttachmentPath reports whether pth resides under client-private
+// mobile, temporary, or Kong state directories rather than a remote workspace tree.
+func IsClientLocalAttachmentPath(stateDir, pth string) bool {
+	clean := filepath.Clean(strings.TrimSpace(pth))
+	if clean == "" {
+		return false
+	}
+	if strings.HasPrefix(clean, "/private/var/mobile/") {
+		return true
+	}
+	sep := string(filepath.Separator)
+	for _, root := range []string{os.TempDir(), stateDir} {
+		base := filepath.Clean(strings.TrimSpace(root))
+		if base == "" || base == "/" || base == "." {
+			continue
+		}
+		if clean == base || strings.HasPrefix(clean, strings.TrimRight(base, sep)+sep) {
+			return true
+		}
+	}
+	return false
+}

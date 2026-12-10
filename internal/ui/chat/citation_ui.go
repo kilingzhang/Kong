@@ -86,6 +86,51 @@ func AssistantCitationByteRangeToRune(text string, start, end int) (int, int) {
 	return len([]rune(text[:start])), len([]rune(text[:end]))
 }
 
+// registerAgentCitationRoot maps a rendered assistant text element back to the
+// item that authored it. Final answers, bilingual replies and live progress
+// notes all use this so selecting any visible reply text produces a citation
+// card instead of a plain Markdown blockquote.
+func (a *Controller) registerAgentCitationRoot(
+	c *ui.Context,
+	p kit.Palette,
+	pv *PaneView,
+	itemID string,
+	mdEl ui.Element,
+	boundsEl ui.Element,
+) {
+	if pv == nil || itemID == "" || !mdEl.Valid() {
+		return
+	}
+	root := mdEl.ID()
+	if pv.Citations.CitationMessageIDs == nil {
+		pv.Citations.CitationMessageIDs = make(map[uint64]string)
+	}
+	pv.Citations.CitationMessageIDs[root] = itemID
+	if pv.Citations.CitationMessageElementIDs == nil {
+		pv.Citations.CitationMessageElementIDs = make(map[string][]uint64)
+	}
+	ids := pv.Citations.CitationMessageElementIDs[itemID]
+	registered := false
+	for _, id := range ids {
+		if id == root {
+			registered = true
+			break
+		}
+	}
+	if !registered {
+		pv.Citations.CitationMessageElementIDs[itemID] = append(ids, root)
+	}
+	if pv.MdLayout.itemBounds == nil {
+		pv.MdLayout.itemBounds = make(map[string]ui.Rect)
+	}
+	if boundsEl.Valid() {
+		if bounds := boundsEl.Bounds(); bounds.H > 0 {
+			pv.MdLayout.itemBounds[itemID] = bounds
+		}
+	}
+	a.RenderAgentCitationHighlight(c, p, pv, itemID, root, boundsEl)
+}
+
 func AssistantCitationCardSpans(cit citpkg.Citation, p kit.Palette, tones kit.AgentTones) []ui.Span {
 	quote := assistantCitationFlatText(cit.Text)
 	if cit.Prefix == "" && cit.Suffix == "" {
@@ -597,6 +642,7 @@ func (a *Controller) agentScrollToCitation(c *ui.Context, pv *PaneView, rect ui.
 	pv.Citations.CitationHighlight = matchedCit
 	pv.Citations.CitationHighlightAlt = fallbackAlt
 	pv.Citations.citationHighlightUntil = c.Now().Add(citationHighlightTime)
+	pv.ScrollAnchor.PinnedTopFollow = false
 	pv.Creating.PinnedBottom = false
 }
 
@@ -783,13 +829,20 @@ func (a *Controller) renderAgentCitationCommentBody(
 		title = tx.AgentCitationEditComment()
 	}
 	quotePreview := strings.TrimSpace(assistantCitationFlatText(state.Citation.Text))
+	if quotePreview == "" && state.Citation.IsFile() {
+		quotePreview = fileCitationTooltip(state.Citation)
+	}
 	touch := kit.UsesTouchControls(c) || isSheet
 	iconSz, titleSize := float32(13), float32(12.5)
 	if isDialog || touch {
 		iconSz, titleSize = 14, 15
 	}
 	ui.Row(c.Key("citation-comment-hdr-" + blk.ID)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Image(c, kit.CitationQuoteSVG).Size(iconSz, iconSz).Shrink(0).TextColor(p.Accent)
+		if state.Citation.IsFile() {
+			fileCitationIcon(state.Citation).View(c, iconSz, p.Accent).Shrink(0)
+		} else {
+			ui.Image(c, kit.CitationQuoteSVG).Size(iconSz, iconSz).Shrink(0).TextColor(p.Accent)
+		}
 		ui.Text(c, title).FontSize(titleSize).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 	})
 	if isDialog && quotePreview != "" {

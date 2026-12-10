@@ -11,6 +11,7 @@ import (
 	citpkg "kong/internal/citation"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 // FileChatTarget returns the chat that files picked in block blockID attach to,
@@ -28,11 +29,16 @@ func (a *Controller) FileChatTarget(blockID string) *kit.UIBlock {
 	return a.resolveSelectionTargetChat(layout.Blocks[blockID], owner)
 }
 
-// AddFileToChat attaches the file, folder or excerpt described by src and text
-// to target's composer. Empty text with no line range attaches the whole file.
-func (a *Controller) AddFileToChat(c *ui.Context, target *kit.UIBlock, src kit.TextSelectionSource, text string) {
+type fileChatAddition struct {
+	citation   citpkg.Citation
+	attachPath string
+}
+
+// prepareFileChatAddition validates a file selection and returns either a
+// citation to insert or a whole-file attachment path.
+func (a *Controller) prepareFileChatAddition(target *kit.UIBlock, src kit.TextSelectionSource, text string) (fileChatAddition, bool) {
 	if a == nil || target == nil || src.FilePath == "" {
-		return
+		return fileChatAddition{}, false
 	}
 	chatServer, root, _, _ := a.Host.AgentBlockEffectiveServerAndRoot(target)
 	path := src.FilePath
@@ -52,7 +58,7 @@ func (a *Controller) AddFileToChat(c *ui.Context, target *kit.UIBlock, src kit.T
 		// A numbered range the agent can read itself stands in for its text.
 		if src.StartLine == 0 || !sameMachine {
 			a.Host.QueueToast("warning", a.Host.Msg().AgentCitationTooLong(), "")
-			return
+			return fileChatAddition{}, false
 		}
 		text = ""
 	}
@@ -63,14 +69,12 @@ func (a *Controller) AddFileToChat(c *ui.Context, target *kit.UIBlock, src kit.T
 		// elsewhere, in which case they have to be uploaded.
 		media := agentClassifyLocalMedia(path).Kind != agentproto.MediaKindFile
 		if onThisMac && (media || !sameMachine) {
-			a.AgentAttachFiles(target.ID, path)
-			a.revealComposerAddition(c, target)
-			return
+			return fileChatAddition{attachPath: path}, true
 		}
 	}
 	if !sameMachine && text == "" {
 		a.Host.QueueToast("warning", a.Host.Msg().AgentAddToChatOtherMachine(), "")
-		return
+		return fileChatAddition{}, false
 	}
 
 	cit := citpkg.Citation{
@@ -85,9 +89,68 @@ func (a *Controller) AddFileToChat(c *ui.Context, target *kit.UIBlock, src kit.T
 		cit.EnvironmentID = fileServer
 	}
 	if !cit.Valid() {
+		return fileChatAddition{}, false
+	}
+	return fileChatAddition{citation: cit}, true
+}
+
+// AddFileToChat attaches the file, folder or excerpt described by src and text
+// to target's composer. Empty text with no line range attaches the whole file.
+func (a *Controller) AddFileToChat(c *ui.Context, target *kit.UIBlock, src kit.TextSelectionSource, text string) {
+	add, ok := a.prepareFileChatAddition(target, src, text)
+	if !ok {
 		return
 	}
-	a.insertIntoComposer(c, target, citpkg.Serialize(cit)+" ", " ")
+	if add.attachPath != "" {
+		a.AgentAttachFiles(target.ID, add.attachPath)
+		a.revealComposerAddition(c, target)
+		return
+	}
+	a.insertIntoComposer(c, target, citpkg.Serialize(add.citation)+" ", " ")
+}
+
+// AddFileToChatAndComment inserts a file citation and opens its comment
+// editor. Cancelling keeps the citation in the composer.
+func (a *Controller) AddFileToChatAndComment(
+	c *ui.Context, target *kit.UIBlock, src kit.TextSelectionSource, text string, anchor ui.Rect,
+) {
+	add, ok := a.prepareFileChatAddition(target, src, text)
+	if !ok {
+		return
+	}
+	if add.attachPath != "" {
+		a.AgentAttachFiles(target.ID, add.attachPath)
+		a.revealComposerAddition(c, target)
+		// The attachment is a media citation, so the comment lives on that
+		// citation like any other file reference.
+		pv := a.State.EnsurePaneView(target.ID)
+		key, hasKey := AgentMediaDedupKey(agentClassifyLocalMedia(add.attachPath))
+		for _, match := range citpkg.Collect(pv.Draft) {
+			media, isMedia := AgentCitationToMedia(match.Citation)
+			if !isMedia {
+				continue
+			}
+			mediaKey, ok := AgentMediaDedupKey(media)
+			if !hasKey || !ok || mediaKey != key {
+				continue
+			}
+			start, _ := AssistantCitationByteRangeToRune(pv.Draft, match.Start, match.End)
+			pv.openAgentCitationComment(match.Citation, start, anchor)
+			a.Host.InvalidateAllWindows()
+			c.Invalidate()
+			return
+		}
+		return
+	}
+	ins := a.insertIntoComposer(c, target, citpkg.Serialize(add.citation)+" ", " ")
+	citationStart := ins.Start
+	if strings.HasPrefix(ins.Text, " ") {
+		citationStart++
+	}
+	pv := a.State.EnsurePaneView(target.ID)
+	pv.openAgentCitationComment(add.citation, citationStart, anchor)
+	a.Host.InvalidateAllWindows()
+	c.Invalidate()
 }
 
 // remoteAbsPath accepts the absolute forms of every machine a chat can run on.
@@ -99,7 +162,12 @@ func remoteAbsPath(path string) bool {
 // insertIntoComposer places text at target's caret, set off by sep (a space or
 // a line break) from what is before it. A composer that was never focused or is
 // off screen appends.
-func (a *Controller) insertIntoComposer(c *ui.Context, target *kit.UIBlock, text, sep string) {
+type composerInsertion struct {
+	Start int
+	Text  string
+}
+
+func (a *Controller) insertIntoComposer(c *ui.Context, target *kit.UIBlock, text, sep string) composerInsertion {
 	pv := a.State.EnsurePaneView(target.ID)
 	el := c.Resolve(pv.CompFocus.ComposerHandle)
 	runes := []rune(pv.Draft)
@@ -119,6 +187,7 @@ func (a *Controller) insertIntoComposer(c *ui.Context, target *kit.UIBlock, text
 		pv.Draft = string(runes[:start]) + text + string(runes[end:])
 	}
 	a.revealComposerAddition(c, target)
+	return composerInsertion{Start: start, Text: text}
 }
 
 // revealComposerAddition focuses the composer that just gained content, or says
@@ -147,6 +216,27 @@ func fileCitationTooltip(cit citpkg.Citation) string {
 		}
 	}
 	return pathfmt.ShortenHome(loc)
+}
+
+// agentCitationDisplayLabel names a citation chip. File chips append a short
+// comment preview so an added note stays visible after the editor closes.
+func agentCitationDisplayLabel(tx locales.Messages, cit citpkg.Citation) string {
+	label := citpkg.Label(cit)
+	if m, ok := AgentCitationToMedia(cit); ok {
+		label = AgentMediaDisplayName(tx, m)
+	}
+	if !cit.IsFile() {
+		return label
+	}
+	comment := strings.Join(strings.Fields(citpkg.Comment(cit)), " ")
+	if comment == "" {
+		return label
+	}
+	preview := []rune(comment)
+	if len(preview) > 28 {
+		preview = append(preview[:28], '…')
+	}
+	return label + " · " + string(preview)
 }
 
 func fileCitationIcon(cit citpkg.Citation) kit.IconRef {
@@ -185,16 +275,15 @@ func (a *Controller) openFileCitation(blockID string, cit citpkg.Citation) {
 // renderAgentFileContextChip is an attached file inside a sent message.
 func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitationCardArgs) ui.Element {
 	p, cit := args.P, args.cit
-	label := citpkg.Label(cit)
+	label := agentCitationDisplayLabel(args.Tx, cit)
 	tooltip := fileCitationTooltip(cit)
 	var mediaItem agentproto.MediaInput
 	isMedia := false
 	if m, ok := AgentCitationToMedia(cit); ok {
 		mediaItem = m
 		isMedia = true
-		label = AgentMediaDisplayName(args.Tx, m)
 		if agentMediaHasRichPreview(m) {
-			tooltip = args.Tx.AgentPreviewFileTooltip(label)
+			tooltip = args.Tx.AgentPreviewFileTooltip(AgentMediaDisplayName(args.Tx, m))
 		}
 	}
 	chip := ui.ButtonBase(c.Key("file-context-"+args.Key)).

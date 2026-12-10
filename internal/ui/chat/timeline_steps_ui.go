@@ -196,15 +196,7 @@ func (a *Controller) renderAgentAssistantItem(c *ui.Context, args agentAssistant
 			BlockID: blockID, ProjectRoot: projectRoot, Item: item, mdOpts: mdOpts,
 		})
 		if pv != nil && len(pv.Citations.CitationMessageElementIDs[item.ID]) == 0 {
-			if pv.Citations.CitationMessageIDs == nil {
-				pv.Citations.CitationMessageIDs = make(map[uint64]string)
-			}
-			pv.Citations.CitationMessageIDs[mdEl.ID()] = item.ID
-			if pv.Citations.CitationMessageElementIDs == nil {
-				pv.Citations.CitationMessageElementIDs = make(map[string][]uint64)
-			}
-			pv.Citations.CitationMessageElementIDs[item.ID] = append(pv.Citations.CitationMessageElementIDs[item.ID][:0], mdEl.ID())
-			a.RenderAgentCitationHighlight(c, p, pv, item.ID, mdEl.ID(), msgCol)
+			a.registerAgentCitationRoot(c, p, pv, item.ID, mdEl, msgCol)
 		}
 		revealed := true
 		if streaming {

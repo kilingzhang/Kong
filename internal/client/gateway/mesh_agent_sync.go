@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/pathfmt"
 	"net/url"
@@ -439,11 +440,12 @@ func (g *Manager) RemoteAttachmentStageTimeout(serverID string, atts []string, m
 	return timeout
 }
 
-// stageRemoteTurnAttachments uploads client-picked local files to the target
-// mesh node before starting or steering a remote turn.
-func (g *Manager) StageRemoteTurnAttachments(ctx context.Context, serverID string, atts []string, media []agentproto.MediaInput) ([]string, []agentproto.MediaInput, error) {
+// StageRemoteTurnAttachments uploads client-picked local files to the target
+// mesh node before starting or steering a remote turn, rewriting both structured
+// media/attachment paths and inline citation paths to their uploaded destinations.
+func (g *Manager) StageRemoteTurnAttachments(ctx context.Context, serverID, prompt string, atts []string, media []agentproto.MediaInput) (string, []string, []agentproto.MediaInput, error) {
 	if g.IsLocalMachineNode(serverID) || (len(atts) == 0 && len(media) == 0) {
-		return atts, media, nil
+		return prompt, atts, media, nil
 	}
 	client := g.ActiveKongdClient()
 	targetNode := g.TargetNodeID(serverID)
@@ -452,7 +454,7 @@ func (g *Manager) StageRemoteTurnAttachments(ctx context.Context, serverID strin
 		targetNode = ""
 	}
 	if client == nil {
-		return atts, media, nil
+		return prompt, atts, media, nil
 	}
 	uploaded := make(map[string]string, len(atts)+len(media))
 	uploadOnce := func(localPath, name, mimeType string) (string, bool, error) {
@@ -475,6 +477,9 @@ func (g *Manager) StageRemoteTurnAttachments(ctx context.Context, serverID strin
 			return "", false, uErr
 		}
 		uploaded[clean] = remotePath
+		if cleaned := filepath.Clean(clean); cleaned != clean {
+			uploaded[cleaned] = remotePath
+		}
 		return remotePath, true, nil
 	}
 
@@ -493,7 +498,7 @@ func (g *Manager) StageRemoteTurnAttachments(ctx context.Context, serverID strin
 			if localPath != "" && (m.URL == "" || fromFileURL) {
 				remotePath, ok, uErr := uploadOnce(localPath, m.Name, m.MimeType)
 				if uErr != nil {
-					return nil, nil, uErr
+					return "", nil, nil, uErr
 				}
 				if ok {
 					m.Path = remotePath
@@ -512,7 +517,7 @@ func (g *Manager) StageRemoteTurnAttachments(ctx context.Context, serverID strin
 		for i, p := range atts {
 			remotePath, ok, uErr := uploadOnce(p, filepath.Base(p), "")
 			if uErr != nil {
-				return nil, nil, uErr
+				return "", nil, nil, uErr
 			}
 			if ok {
 				outAtts[i] = remotePath
@@ -521,7 +526,7 @@ func (g *Manager) StageRemoteTurnAttachments(ctx context.Context, serverID strin
 			}
 		}
 	}
-	return outAtts, outMedia, nil
+	return citation.RewriteFilePaths(prompt, uploaded), outAtts, outMedia, nil
 }
 
 func (g *Manager) OnRemoteProjectAddedForBlock(serverID string, qualifiedRaw json.RawMessage, bindBlockID string) {

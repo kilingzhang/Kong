@@ -61,6 +61,38 @@ func TestFileCitationBesideQuoteNumbersSeparately(t *testing.T) {
 	}
 }
 
+func TestFileCitationCommentRoundTrip(t *testing.T) {
+	cit := WithComment(Citation{
+		Version: Version, Path: "/repo/main.go", StartLine: 3, EndLine: 5, Text: "if a < b {",
+	}, "  Move this into a helper.  ")
+	if Comment(cit) != "Move this into a helper." {
+		t.Fatalf("comment not trimmed: %q", Comment(cit))
+	}
+	draft := "Please " + Serialize(cit) + " now"
+	matches := Collect(draft)
+	if len(matches) != 1 {
+		t.Fatalf("collect = %+v", matches)
+	}
+	if got := Comment(matches[0].Citation); got != "Move this into a helper." {
+		t.Fatalf("collected comment = %q", got)
+	}
+	expanded := ExpandForProvider(draft)
+	if !strings.Contains(expanded, `"comment": "Move this into a helper."`) {
+		t.Fatalf("provider block lacks comment:\n%s", expanded)
+	}
+	if got := RestoreInPrompt(expanded); got != draft {
+		t.Fatalf("restore = %q, want %q", got, draft)
+	}
+	if plain := ToPlainText(draft); !strings.Contains(plain, "Comment: Move this into a helper.") {
+		t.Fatalf("plain text lacks comment: %q", plain)
+	}
+	long := cit
+	long.Comment = assistantCitationTestPtr(strings.Repeat("x", MaxCommentLength+1))
+	if long.Valid() {
+		t.Fatal("file citation accepted an oversized comment")
+	}
+}
+
 func TestFileCitationRejectsBadLinks(t *testing.T) {
 	for _, href := range []string{
 		HrefPrefix + "file?text=x",
@@ -142,5 +174,50 @@ func TestMediaCitationRoundTripAndExpansion(t *testing.T) {
 		if m.Citation != items[i] {
 			t.Fatalf("match %d = %+v, want %+v", i, m.Citation, items[i])
 		}
+	}
+}
+
+func TestRewriteFilePaths(t *testing.T) {
+	localImg := "/private/var/mobile/tmp/shot.png"
+	remoteImg := "/Users/dev/.kong/uploads/shot.png"
+	localVid := "/var/folders/tmp/demo.mp4"
+	remoteVid := "/Users/dev/.kong/uploads/demo.mp4"
+	keptFile := "/Users/dev/Kong/README.md"
+
+	draft := "Look at " + Serialize(Citation{
+		Version: Version, Path: localImg, MediaKind: "localImage", Name: "shot.png",
+	}) + " and " + Serialize(Citation{
+		Version: Version, Path: localVid, MediaKind: "localVideo", Name: "demo.mp4",
+	}) + " beside " + Serialize(Citation{
+		Version: Version, Path: keptFile, MediaKind: "file", Name: "README.md",
+	})
+
+	uploaded := map[string]string{
+		localImg: remoteImg,
+		localVid: remoteVid,
+	}
+
+	// Rewriting unexpanded draft rewrites inline file citation links cleanly.
+	rewrittenDraft := RewriteFilePaths(draft, uploaded)
+	matches := Collect(rewrittenDraft)
+	if len(matches) != 3 {
+		t.Fatalf("expected 3 inline matches, got %d", len(matches))
+	}
+	if matches[0].Citation.Path != remoteImg || matches[1].Citation.Path != remoteVid || matches[2].Citation.Path != keptFile {
+		t.Fatalf("unexpected rewritten inline paths: %+v", []string{matches[0].Citation.Path, matches[1].Citation.Path, matches[2].Citation.Path})
+	}
+
+	// Rewriting expanded provider prompt preserves markers/tags while swapping local paths for uploaded remote paths.
+	expanded := ExpandForProvider(draft)
+	rewrittenExpanded := RewriteFilePaths(expanded, uploaded)
+	if strings.Contains(rewrittenExpanded, localImg) || strings.Contains(rewrittenExpanded, localVid) {
+		t.Fatalf("expanded prompt still leaks client local path:\n%s", rewrittenExpanded)
+	}
+	if !strings.Contains(rewrittenExpanded, remoteImg) || !strings.Contains(rewrittenExpanded, remoteVid) {
+		t.Fatalf("expanded prompt missing rewritten remote paths:\n%s", rewrittenExpanded)
+	}
+	_, entries, ok := SplitProviderBlock(rewrittenExpanded)
+	if !ok || len(entries) != 3 || entries[0].Citation.Path != remoteImg || entries[1].Citation.Path != remoteVid || entries[2].Citation.Path != keptFile {
+		t.Fatalf("unexpected SplitProviderBlock entries after rewrite: ok=%v entries=%+v", ok, entries)
 	}
 }

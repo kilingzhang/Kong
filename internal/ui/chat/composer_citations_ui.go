@@ -2,11 +2,10 @@ package chat
 
 import (
 	"github.com/egoist/mygo/ui"
-	"kong/internal/citation"
-	"kong/internal/ui/kit"
+	"kong/internal/agentproto"
 	"math"
 	"slices"
-	"strconv"
+	"strings"
 	"unicode"
 )
 
@@ -106,10 +105,27 @@ func composerCitationWordGap(runes []rune) bool {
 	return true
 }
 
+func composerImageCitationEditable(m agentproto.MediaInput) bool {
+	if m.Kind != agentproto.MediaKindLocalImage && m.Kind != agentproto.MediaKindImage {
+		return false
+	}
+	if strings.TrimSpace(m.Path) != "" {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:image/")
+}
+
+func composerAudioCitationPlayable(m agentproto.MediaInput) bool {
+	if m.Kind != agentproto.MediaKindLocalAudio && m.Kind != agentproto.MediaKindAudio {
+		return false
+	}
+	return strings.TrimSpace(AgentMediaItemSource(m)) != ""
+}
+
 func (a *Controller) renderAgentComposerCitations(
 	c *ui.Context, body, in ui.Element, args AgentComposerDeckArgs,
 ) []agentComposerCitation {
-	t, p, tx, blk, pv := args.T, args.P, args.Tx, args.Blk, args.Pv
+	t, tx, pv := args.T, args.Tx, args.Pv
 	matches := CollectAgentPromptReferences(pv.Draft)
 	if len(matches) == 0 {
 		pv.Citations.ComposerCitationRects = pv.Citations.ComposerCitationRects[:0]
@@ -119,6 +135,10 @@ func (a *Controller) renderAgentComposerCitations(
 	const gap float32 = 3
 	fontSize := a.Host.ContentFontSize()
 	iconSize := min(float32(14), fontSize)
+	editBtnW := iconSize + gap
+	if a.Host.UseTouchUI(c) {
+		editBtnW = max(editBtnW, 22)
+	}
 	maxWidth := float32(260)
 	if width := in.Bounds().W; width > 0 {
 		maxWidth = min(maxWidth, width)
@@ -131,11 +151,14 @@ func (a *Controller) renderAgentComposerCitations(
 		start, end := AssistantCitationByteRangeToRune(pv.Draft, match.Start, match.End)
 		label := a.agentPromptReferenceLabel(tx, match)
 		text := label
-		chromeWidth := iconSize + gap
+		chromeWidth := iconSize + editBtnW + 2*gap
 		if match.Session != nil {
 			text = "· " + match.Session.displayTitle(tx)
-		} else if !match.Citation.IsFile() {
-			chromeWidth = 2*iconSize + 3*gap
+			chromeWidth = iconSize + gap
+		} else if match.Citation.IsFile() {
+			if m, isMedia := AgentCitationToMedia(match.Citation); isMedia && (composerImageCitationEditable(m) || (a.Host.Voice() != nil && composerAudioCitationPlayable(m))) {
+				chromeWidth = iconSize + 2*editBtnW + 3*gap
+			}
 		}
 		labelWidth, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: 500})
 		width := min(maxWidth, chromeWidth+float32(math.Ceil(float64(labelWidth))))
@@ -155,82 +178,15 @@ func (a *Controller) renderAgentComposerCitations(
 
 	// ButtonBase supplies keyboard focus and accessibility for both actions.
 	// It takes its position from the previous layout and stays out of text flow.
-	ink := p.AccentOnContainer
-	bounds := body.LayoutBounds()
-	inputBounds := in.LayoutBounds()
-	for i, match := range matches {
-		if i >= len(pv.Citations.ComposerCitationRects) {
-			break
-		}
-		rect := pv.Citations.ComposerCitationRects[i]
-		chip := chips[i]
-		if rect.W < chip.chromeWidth || rect.H <= 0 {
-			continue
-		}
-		label := chip.Label
-		key := blk.ID + "-" + strconv.Itoa(i)
-		ui.Row(c.Key("composer-inline-citation-"+key)).
-			Absolute().Left(inputBounds.X-bounds.X+rect.X).Top(inputBounds.Y-bounds.Y+rect.Y).Size(rect.W, rect.H).
-			AlignItems(ui.Center).Gap(gap).ZIndex(1).Children(func() {
-			link := ui.ButtonBase(c.Key("composer-citation-open-" + key)).
-				FillHeight().MinWidth(0).Grow(1).Gap(gap).AlignItems(ui.Center).Radius(3).
-				Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(label)
-			link.Children(func() {
-				switch {
-				case match.Session != nil:
-					kit.EngineBrandIcon(match.Session.AgentType).DrawView(c, iconSize, ink, 0, false).Shrink(0)
-				case match.Citation.IsFile():
-					fileCitationIcon(match.Citation).View(c, iconSize, ink).Shrink(0)
-				default:
-					ui.Image(c, kit.CitationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
-				}
-				text := ui.Text(c, chip.Text).FontSize(fontSize).FontWeight(500).TextColor(ink).
-					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-				if link.Hovered() || link.FocusVisible() {
-					text.Underline().UnderlineOffset(2)
-				}
-			})
-			if match.Session != nil {
-				a.configureAgentSessionReferenceLink(link, match.Session, label)
-				return
-			}
-			if match.Citation.IsFile() {
-				if m, isMedia := AgentCitationToMedia(match.Citation); isMedia {
-					tip := fileCitationTooltip(match.Citation)
-					if agentMediaHasRichPreview(m) {
-						tip = tx.AgentPreviewFileTooltip(label)
-					}
-					link.Tooltip(tip).OnClick(func() {
-						a.Host.PreviewComposerMedia(blk.ID, args.ProjectRoot, -1, m, label)
-					})
-					return
-				}
-				link.Tooltip(fileCitationTooltip(match.Citation)).OnClick(func() { a.openFileCitation(blk.ID, match.Citation) })
-				return
-			}
-			link.Tooltip(label).OnClick(func() { a.agentRevealCitation(c, blk, pv, match.Citation, nil) })
-
-			editLabel := tx.AgentCitationAddComment()
-			if citation.Comment(match.Citation) != "" {
-				editLabel = tx.AgentCitationEditComment()
-			}
-			edit := ui.ButtonBase(c.Key("composer-citation-comment-" + key)).
-				Width(iconSize + gap).FillHeight().Shrink(0).Center().Radius(3).
-				Cursor(ui.CursorPointer).Label(editLabel).Tooltip(editLabel)
-			if edit.Hovered() || edit.FocusVisible() {
-				edit.Background(p.Accent.Alpha(0.12))
-			}
-			edit.Children(func() {
-				ui.Image(c, kit.CitationEditSVG).Size(iconSize-1, iconSize-1).TextColor(ink)
-			})
-			anchor := rect
-			anchor.X, anchor.Y = in.LocalToWindow(rect.X, rect.Y)
-			edit.OnClick(func() {
-				pv.openAgentCitationComment(match.Citation, chip.Start, anchor)
-				c.Invalidate()
-			})
-		})
-	}
+	a.renderAgentComposerCitationButtons(c, body, in, agentComposerCitationButtonsArgs{
+		Args:     args,
+		Matches:  matches,
+		Chips:    chips,
+		IconSize: iconSize,
+		EditBtnW: editBtnW,
+		Gap:      gap,
+		FontSize: fontSize,
+	})
 
 	in.Draw(func(_ *ui.Painter, inputBox ui.Rect) {
 		changed := len(pv.Citations.ComposerCitationRects) != len(chips)

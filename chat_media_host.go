@@ -18,6 +18,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 	markdownui "kong/internal/ui/chat/markdown"
 	mediaui "kong/internal/ui/chat/media"
 	voiceui "kong/internal/ui/chat/voice"
@@ -131,6 +132,10 @@ func (h *mediaHost) OpenFilePreviewInSplit(blockID, baseDir, path string) {
 	h.a.explorer().OpenFilePreviewFromBlock(blockID, baseDir, kit.FilePreviewTarget{Path: path})
 }
 
+func (a *app) isClientLocalAttachmentPath(pth string) bool {
+	return pathfmt.IsClientLocalAttachmentPath(a.chatCtrl().AgentStateDir(), pth)
+}
+
 func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInput) ([]byte, string, error) {
 	src := chat.AgentMediaItemSource(m)
 	if src == "" {
@@ -144,6 +149,11 @@ func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInpu
 		return data, ext, nil
 	}
 	if m.Path != "" {
+		if a.isClientLocalAttachmentPath(m.Path) {
+			if data, err := os.ReadFile(m.Path); err == nil && len(data) > 0 {
+				return data, filepath.Ext(m.Path), nil
+			}
+		}
 		sid := normalizeServerID(serverID)
 		if a.gwMgr().UsesGatewayFS(sid) && a.gwMgr().HasControlBackendFor(sid) {
 			ctx := context.Background()
@@ -332,10 +342,55 @@ func (a *app) agentPreviewMedia(blockID, projectRoot string, m agentproto.MediaI
 	a.agentPreviewMediaAt(a.chatCtrl().AgentMessageLocation(blockID, projectRoot), m, label)
 }
 
+func (a *app) loadImagePreviewThumbSync(serverID string, m agentproto.MediaInput) *chat.AgentThumbEntry {
+	src := chat.AgentMediaItemSource(m)
+	if thumb := a.toolCards().LoadImageThumbForServer(serverID, src); thumb != nil && thumb.OK && thumb.Src != nil {
+		return thumb
+	}
+	// Inline composer/message image cards don't pre-warm a thumbnail tray on every frame,
+	// and mobile/remote clients can attach client-local files (such as iOS photo-picker paths).
+	data, ext, err := a.readImageEditorSourceBytes(serverID, m)
+	if err != nil || len(data) == 0 || int64(len(data)) > kit.FilePreviewMaxImageSize {
+		return nil
+	}
+	decoded, err := decodeMarkdownImageBytes(ext, data)
+	if err != nil || decoded == nil {
+		return nil
+	}
+	iw, ih := ui.ImageSize(decoded)
+	w, h := int(iw+0.5), int(ih+0.5)
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	now := time.Now()
+	entry := &chat.AgentThumbEntry{
+		Loaded:      true,
+		OK:          true,
+		Src:         decoded,
+		W:           w,
+		H:           h,
+		Size:        int64(len(data)),
+		ContentHash: sha256.Sum256(data),
+		HasHash:     true,
+		GIFData:     kit.ImagePreviewGIFData(data),
+		CheckedAt:   now,
+		LastUsedAt:  now,
+	}
+	if src != "" {
+		keys := []string{src}
+		sid := normalizeServerID(serverID)
+		if a.gwMgr().UsesGatewayFS(sid) {
+			keys = append(keys, qualifyServerEntityID(sid, src))
+		}
+		a.toolCards().SeedThumb(keys, entry)
+	}
+	return entry
+}
+
 func (a *app) agentPreviewMediaAt(location chat.UserMessageLocation, m agentproto.MediaInput, label string) {
 	switch m.Kind {
 	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
-		if thumb := a.toolCards().LoadImageThumbForServer(location.ServerID, chat.AgentMediaItemSource(m)); thumb != nil && thumb.OK && thumb.Src != nil {
+		if thumb := a.loadImagePreviewThumbSync(location.ServerID, m); thumb != nil && thumb.OK && thumb.Src != nil {
 			a.openImagePreviewFromThumb(label, thumb, nil)
 			return
 		}
@@ -346,6 +401,17 @@ func (a *app) agentPreviewMediaAt(location chat.UserMessageLocation, m agentprot
 				return
 			}
 		}
+	case agentproto.MediaKindLocalVideo, agentproto.MediaKindVideo:
+		sid := normalizeServerID(location.ServerID)
+		if m.Path != "" && (!a.gwMgr().UsesGatewayFS(sid) || a.isClientLocalAttachmentPath(m.Path)) && kit.FileExistsOnDisk(m.Path) {
+			a.media().OpenVideoPreview(mediaui.VideoPreviewOpenOpts{
+				Title:   label,
+				Path:    m.Path,
+				BlockID: location.BlockID,
+				BaseDir: location.ProjectRoot,
+			})
+			return
+		}
 	}
 	a.chatCtrl().AgentOpenMediaSource(location, m)
 }
@@ -354,7 +420,7 @@ func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx in
 	location := a.chatCtrl().AgentMessageLocation(blockID, projectRoot)
 	switch m.Kind {
 	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
-		if thumb := a.toolCards().LoadImageThumbForServer(location.ServerID, chat.AgentMediaItemSource(m)); thumb != nil && thumb.OK && thumb.Src != nil {
+		if thumb := a.loadImagePreviewThumbSync(location.ServerID, m); thumb != nil && thumb.OK && thumb.Src != nil {
 			target := &mediaui.EditTarget{
 				BlockID:  blockID,
 				MediaIdx: mediaIdx,
