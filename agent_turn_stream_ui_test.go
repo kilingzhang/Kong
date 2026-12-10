@@ -1173,7 +1173,7 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	}
 
 	// Clicking Worked for on a short thread (MaxY <= 1) must not strand pinnedBottom=false.
-	click(t, tt, "· 2 steps")
+	click(t, tt, "Worked for 3s · 2 steps")
 	tt.Advance(20 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()

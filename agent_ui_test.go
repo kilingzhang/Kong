@@ -590,7 +590,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		t.Fatalf("expected pinned overflowing timeline: pinned=%v y=%.1f maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
-	traceBtn, ok := tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
+	traceBtn, ok := tt.AccessByRole(ui.RoleButton, "Worked for 3s · Edited 1 file · 3 steps")
 	if !ok {
 		t.Fatal("missing Edited 1 file · 3 steps button")
 	}
@@ -616,8 +616,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		}
 	}
 
-	click(t, tt, "Edited 1 file · 3 steps")
-	assertHeaderLockedFrames("snappy-trace-expand", "Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
+	assertHeaderLockedFrames("snappy-trace-expand", "Worked for 3s · Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
 	// The disclosure hold keeps the clicked header stationary for about half a
 	// second; the jump-to-latest pill fades in once that settle window ends.
 	for range 90 {
@@ -631,14 +631,14 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		t.Fatalf("expected downward trace expand to grow MaxY without chasing bottom: pinned=%v maxY=%.1f->%.1f", pv.Creating.PinnedBottom, maxYBefore, pv.Scroll.MaxY)
 	}
 
-	click(t, tt, "Edited 1 file · 3 steps")
-	assertHeaderLockedFrames("snappy-trace-collapse", "Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
+	assertHeaderLockedFrames("snappy-trace-collapse", "Worked for 3s · Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
 	if !pv.Creating.PinnedBottom {
 		t.Fatalf("expected collapse back to original scroll position to re-engage pinnedBottom: dist=%.1f", pv.Scroll.MaxY-pv.Scroll.Y)
 	}
 
-	click(t, tt, "Edited 1 file · 3 steps")
-	assertHeaderLockedFrames("reopen-trace-for-step", "Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
+	assertHeaderLockedFrames("reopen-trace-for-step", "Worked for 3s · Edited 1 file · 3 steps", hdrBefore, scrollBefore, 16)
 	for range 90 {
 		if hasJumpLatest(tt, a) {
 			break
@@ -694,7 +694,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	click(t, tt, "Edited main.go")
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	click(t, tt, "Edited 1 file · 3 steps")
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	if hasJumpLatest(tt, a) {
@@ -703,21 +703,21 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		tt.Frame()
 	}
 
-	traceBtn, _ = tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
+	traceBtn, _ = tt.AccessByRole(ui.RoleButton, "Worked for 3s · Edited 1 file · 3 steps")
 	hdrBefore = traceBtn.Bounds.Y
 	scrollBefore = pv.Scroll.Y
 
 	a.motion = int(kit.MotionNatural)
-	click(t, tt, "Edited 1 file · 3 steps")
-	assertHeaderLockedFrames("natural-trace-expand", "Edited 1 file · 3 steps", hdrBefore, scrollBefore, 25)
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
+	assertHeaderLockedFrames("natural-trace-expand", "Worked for 3s · Edited 1 file · 3 steps", hdrBefore, scrollBefore, 25)
 
-	click(t, tt, "Edited 1 file · 3 steps")
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
 
 	a.motion = int(kit.MotionOff)
-	click(t, tt, "Edited 1 file · 3 steps")
-	hdrImmediate, _ := tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
+	hdrImmediate, _ := tt.AccessByRole(ui.RoleButton, "Worked for 3s · Edited 1 file · 3 steps")
 	if math.Abs(float64(hdrImmediate.Bounds.Y-hdrBefore)) > 0.5 || pv.Scroll.MaxY <= maxYBefore+60 || pv.Creating.PinnedBottom {
 		t.Fatalf("MotionOff immediate expand failed: hdrY=%.1f want %.1f pinned=%v maxY=%.1f->%.1f", hdrImmediate.Bounds.Y, hdrBefore, pv.Creating.PinnedBottom, maxYBefore, pv.Scroll.MaxY)
 	}
@@ -726,7 +726,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	if !hasJumpLatest(tt, a) {
 		t.Fatalf("expected MotionOff idle refresh to reveal ↓ Jump to latest pill")
 	}
-	click(t, tt, "Edited 1 file · 3 steps")
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
 	tt.Advance(4 * time.Millisecond)
 	tt.Frame()
 	if hasJumpLatest(tt, a) || !pv.Creating.PinnedBottom {
@@ -735,8 +735,8 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 
 	a.motion = int(kit.MotionSnappy)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	click(t, tt, "Edited 1 file · 3 steps")
-	hdrReduce, _ := tt.AccessByRole(ui.RoleButton, "Edited 1 file · 3 steps")
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
+	hdrReduce, _ := tt.AccessByRole(ui.RoleButton, "Worked for 3s · Edited 1 file · 3 steps")
 	if math.Abs(float64(hdrReduce.Bounds.Y-hdrBefore)) > 0.5 || pv.Creating.PinnedBottom {
 		t.Fatalf("ReduceMotion expand failed: hdrY=%.1f want %.1f pinned=%v", hdrReduce.Bounds.Y, hdrBefore, pv.Creating.PinnedBottom)
 	}
@@ -745,7 +745,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	if !hasJumpLatest(tt, a) {
 		t.Fatal("expected ReduceMotion idle refresh to reveal ↓ Jump to latest pill")
 	}
-	click(t, tt, "Edited 1 file · 3 steps")
+	click(t, tt, "Worked for 3s · Edited 1 file · 3 steps")
 	tt.Advance(4 * time.Millisecond)
 	tt.SetPreferences(ui.Preferences{})
 	tt.Frame()
