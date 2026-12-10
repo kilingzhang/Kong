@@ -91,7 +91,7 @@ var categoryTitles = map[string]string{
 // Advanced, diagnostics lives under Logs, and experiments live under Labs.
 func CategoryForKey(key string) string {
 	switch {
-	case key == "developer.promptSuggestions", key == "developer.minimalStream", key == "developer.layoutGuides", key == "developer.metalHUD", key == "developer.metalHUDLayout":
+	case key == "developer.promptSuggestions", key == "developer.expandDetailedSteps", key == "developer.layoutGuides", key == "developer.metalHUD", key == "developer.metalHUDLayout":
 		return "labs"
 	case strings.HasPrefix(key, "developer."):
 		return "logs"

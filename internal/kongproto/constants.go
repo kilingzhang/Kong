@@ -39,6 +39,7 @@ const (
 	ErrCodeInternal          = "internal"
 	ErrCodeTranslationFailed = "translation_failed"
 	ErrCodeNoMatchingDevice  = "no_matching_device"
+	ErrCodeMountUnavailable  = "mount_unavailable"
 )
 
 // PrincipalTier classifies post-admission business permissions into strictly two tiers.

@@ -59,9 +59,9 @@ type DeviceTerminalPreferences struct {
 }
 
 type DeviceDeveloperPreferences struct {
-	FakeAgentSandbox bool   `json:"fakeAgentSandbox"`
-	MinimalStream    bool   `json:"minimalStream"`
-	LayoutGuides     bool   `json:"layoutGuides"`
+	FakeAgentSandbox    bool   `json:"fakeAgentSandbox"`
+	ExpandDetailedSteps bool   `json:"expandDetailedSteps"`
+	LayoutGuides        bool   `json:"layoutGuides"`
 	MetalHUD         bool   `json:"metalHUD"`
 	MetalHUDLayout   string `json:"metalHUDLayout"`
 }
@@ -122,11 +122,11 @@ func DevicePreferencesFrom(p Preferences) DevicePreferences {
 			ScrollbackMB: p.Terminal.ScrollbackMB,
 		},
 		Developer: DeviceDeveloperPreferences{
-			FakeAgentSandbox: p.Developer.FakeAgentSandbox,
-			MinimalStream:    p.Developer.MinimalStream,
-			LayoutGuides:     p.Developer.LayoutGuides,
-			MetalHUD:         p.Developer.MetalHUD,
-			MetalHUDLayout:   p.Developer.MetalHUDLayout,
+			FakeAgentSandbox:    p.Developer.FakeAgentSandbox,
+			ExpandDetailedSteps: p.Developer.ExpandDetailedSteps,
+			LayoutGuides:        p.Developer.LayoutGuides,
+			MetalHUD:            p.Developer.MetalHUD,
+			MetalHUDLayout:      p.Developer.MetalHUDLayout,
 		},
 		RemoteDesktop: RemoteDesktopPreferences{
 			QuickInputs:           qis,
@@ -175,7 +175,7 @@ func ApplyDevicePreferences(dst *Preferences, d DevicePreferences) {
 	dst.Terminal.RightClick = d.Terminal.RightClick
 	dst.Terminal.ScrollbackMB = d.Terminal.ScrollbackMB
 	dst.Developer.FakeAgentSandbox = d.Developer.FakeAgentSandbox
-	dst.Developer.MinimalStream = d.Developer.MinimalStream
+	dst.Developer.ExpandDetailedSteps = d.Developer.ExpandDetailedSteps
 	dst.Developer.LayoutGuides = d.Developer.LayoutGuides
 	dst.Developer.MetalHUD = d.Developer.MetalHUD
 	dst.Developer.MetalHUDLayout = d.Developer.MetalHUDLayout
@@ -332,7 +332,6 @@ type legacyMeshTerminal struct {
 
 type legacyMeshDeveloper struct {
 	FakeAgentSandbox bool   `json:"fake_agent_sandbox,omitempty"`
-	MinimalStream    bool   `json:"minimal_stream,omitempty"`
 	LayoutGuides     bool   `json:"layout_guides,omitempty"`
 	MetalHUD         bool   `json:"metal_hud,omitempty"`
 	MetalHUDLayout   string `json:"metal_hud_layout,omitempty"`
@@ -456,7 +455,6 @@ func ApplyLegacyDeviceMeshProfile(dst *Preferences, raw json.RawMessage) bool {
 	if legacy.Developer != nil {
 		d.Developer = DeviceDeveloperPreferences{
 			FakeAgentSandbox: legacy.Developer.FakeAgentSandbox,
-			MinimalStream:    legacy.Developer.MinimalStream,
 			LayoutGuides:     legacy.Developer.LayoutGuides,
 			MetalHUD:         legacy.Developer.MetalHUD,
 			MetalHUDLayout:   legacy.Developer.MetalHUDLayout,

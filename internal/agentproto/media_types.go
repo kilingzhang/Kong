@@ -26,6 +26,16 @@ func IsAudioAttachmentExt(path string) bool {
 	}
 }
 
+// IsVideoAttachmentExt reports whether path carries a video extension sent as localVideo.
+func IsVideoAttachmentExt(path string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
+	case ".mp4", ".m4v", ".mov", ".mkv", ".avi", ".mpg", ".3gp", ".ogv", ".m2ts":
+		return true
+	default:
+		return false
+	}
+}
+
 // NormalizeImageDetail maps raw image detail strings to canonical ImageDetail constants, or "" if invalid.
 func NormalizeImageDetail(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {

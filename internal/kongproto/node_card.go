@@ -133,6 +133,8 @@ type NodeCapabilities struct {
 	SupportsResourceProtection bool     `json:"supports_resource_protection"`
 	SupportsKongCLI            bool     `json:"supports_kong_cli"`
 	SupportsCreationMode       bool     `json:"supports_creation_mode"`
+	SupportsAttachedWorkspace  bool     `json:"supports_attached_workspace,omitempty"`
+	AttachedWorkspaceStatus    string   `json:"attached_workspace_status,omitempty"`
 	Features                   []string `json:"features,omitempty"`
 }
 

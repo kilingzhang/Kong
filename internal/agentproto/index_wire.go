@@ -145,10 +145,10 @@ func ProjectSessionForWire(sess Session) Session {
 			// Result preview avoids bloating IndexSnapshot across hundreds of
 			// historical subagents.
 			sm.Prompt = ""
-			sm.Result = CleanSubagentResultPreview(sm.Result, wireSettledSubagentResultMaxRunes)
+			sm.Result = PreviewMarkdownSourceWithBudget(sm.Result, wireSettledSubagentResultMaxRunes)
 		} else {
-			sm.Prompt = CleanSubagentResultPreview(sm.Prompt, wireSubagentPromptMaxRunes)
-			sm.Result = CleanSubagentResultPreview(sm.Result, wireSubagentResultMaxRunes)
+			sm.Prompt = PreviewMarkdownSourceWithBudget(sm.Prompt, wireSubagentPromptMaxRunes)
+			sm.Result = PreviewMarkdownSourceWithBudget(sm.Result, wireSubagentResultMaxRunes)
 		}
 		if sm.Workflow != nil {
 			sm.Workflow = sm.Workflow.ProjectForWire(settled)

@@ -1,0 +1,373 @@
+//go:build !ios && !android
+
+package wsfs
+
+import (
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+
+	"kong/internal/kongproto"
+)
+
+const (
+	selfEchoWindow      = 2 * time.Second
+	maxWatchSubDirs     = 4096
+	watchBatchWindow    = 15 * time.Millisecond
+	maxSelfEchoTracked  = 512
+	watchSubscriberCap  = 128
+	pingHeartbeatPeriod = 30 * time.Second
+)
+
+type selfEchoEntry struct {
+	originAttachmentID string
+	originWriteSeq     uint64
+	expiresAt          time.Time
+}
+
+type leaseWatcher struct {
+	attachmentID string
+	rootPath     string
+	watcher      *fsnotify.Watcher
+	gen          atomic.Uint64
+
+	mu            sync.Mutex
+	closed        bool
+	watchedDirs   map[string]struct{}
+	subs          map[uint64]chan kongproto.WSFSChangeEvent
+	nextSubID     uint64
+	selfEchoByRel map[string]selfEchoEntry
+
+	pendingMu     sync.Mutex
+	pendingPaths  map[string]struct{}
+	pendingOrigin string
+	pendingSeq    uint64
+	flushTimer    *time.Timer
+	captureActive bool
+	capturePaths  map[string]struct{}
+
+	doneCh chan struct{}
+}
+
+func newLeaseWatcher(attachmentID, rootPath string, initialDirs []string) (*leaseWatcher, error) {
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		return nil, err
+	}
+	lw := &leaseWatcher{
+		attachmentID:  attachmentID,
+		rootPath:      rootPath,
+		watcher:       w,
+		watchedDirs:   make(map[string]struct{}),
+		subs:          make(map[uint64]chan kongproto.WSFSChangeEvent),
+		selfEchoByRel: make(map[string]selfEchoEntry),
+		pendingPaths:  make(map[string]struct{}),
+		doneCh:        make(chan struct{}),
+	}
+	lw.gen.Store(1)
+	_ = lw.addDirTree(rootPath)
+	for _, extraDir := range initialDirs {
+		if strings.TrimSpace(extraDir) != "" {
+			_ = lw.addDirTree(extraDir)
+		}
+	}
+	go lw.run()
+	return lw, nil
+}
+
+func (lw *leaseWatcher) currentGen() uint64 {
+	return lw.gen.Load()
+}
+
+func (lw *leaseWatcher) bumpGen() uint64 {
+	return lw.gen.Add(1)
+}
+
+func (lw *leaseWatcher) addDirTree(base string) error {
+	clean := filepath.Clean(base)
+	return filepath.WalkDir(clean, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if name == ".git" || name == "node_modules" || name == ".build" || name == "target" {
+			return fs.SkipDir
+		}
+		lw.mu.Lock()
+		closed := lw.closed
+		count := len(lw.watchedDirs)
+		_, already := lw.watchedDirs[p]
+		if !closed && !already && count < maxWatchSubDirs {
+			lw.watchedDirs[p] = struct{}{}
+			lw.mu.Unlock()
+			_ = lw.watcher.Add(p)
+			return nil
+		}
+		lw.mu.Unlock()
+		if count >= maxWatchSubDirs {
+			return fs.SkipAll
+		}
+		return nil
+	})
+}
+
+func (lw *leaseWatcher) recordSelfWrite(relPath string, writeSeq uint64) {
+	norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "./")
+	if norm == "" {
+		return
+	}
+	now := time.Now()
+	lw.mu.Lock()
+	if len(lw.selfEchoByRel) > maxSelfEchoTracked {
+		for k, v := range lw.selfEchoByRel {
+			if now.After(v.expiresAt) {
+				delete(lw.selfEchoByRel, k)
+			}
+		}
+	}
+	lw.selfEchoByRel[norm] = selfEchoEntry{
+		originAttachmentID: lw.attachmentID,
+		originWriteSeq:     writeSeq,
+		expiresAt:          now.Add(selfEchoWindow),
+	}
+	if lw.captureActive && lw.capturePaths != nil {
+		lw.capturePaths[norm] = struct{}{}
+	}
+	lw.mu.Unlock()
+}
+
+func (lw *leaseWatcher) startCapture() {
+	lw.mu.Lock()
+	lw.captureActive = true
+	lw.capturePaths = make(map[string]struct{})
+	lw.mu.Unlock()
+}
+
+func (lw *leaseWatcher) stopCapture() []string {
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	lw.captureActive = false
+	if len(lw.capturePaths) == 0 {
+		lw.capturePaths = nil
+		return nil
+	}
+	out := make([]string, 0, len(lw.capturePaths))
+	for p := range lw.capturePaths {
+		out = append(out, p)
+	}
+	lw.capturePaths = nil
+	slices.Sort(out)
+	return out
+}
+
+func (lw *leaseWatcher) subscribe() (<-chan kongproto.WSFSChangeEvent, func()) {
+	ch := make(chan kongproto.WSFSChangeEvent, watchSubscriberCap)
+	lw.mu.Lock()
+	if lw.closed {
+		lw.mu.Unlock()
+		close(ch)
+		return ch, func() {}
+	}
+	lw.nextSubID++
+	id := lw.nextSubID
+	lw.subs[id] = ch
+	lw.mu.Unlock()
+
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			lw.mu.Lock()
+			if sub, ok := lw.subs[id]; ok {
+				delete(lw.subs, id)
+				close(sub)
+			}
+			lw.mu.Unlock()
+		})
+	}
+}
+
+func (lw *leaseWatcher) broadcast(ev kongproto.WSFSChangeEvent) {
+	lw.mu.Lock()
+	if lw.closed {
+		lw.mu.Unlock()
+		return
+	}
+	for _, ch := range lw.subs {
+		select {
+		case ch <- ev:
+		default:
+			// Slow subscriber drops queued delta and receives a reset marker.
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- kongproto.WSFSChangeEvent{
+				Type:         "changes",
+				AttachmentID: lw.attachmentID,
+				WorkspaceGen: lw.currentGen(),
+				Reset:        true,
+			}:
+			default:
+			}
+		}
+	}
+	lw.mu.Unlock()
+}
+
+func (lw *leaseWatcher) run() {
+	defer close(lw.doneCh)
+	pingTicker := time.NewTicker(pingHeartbeatPeriod)
+	defer pingTicker.Stop()
+
+	for {
+		select {
+		case ev, ok := <-lw.watcher.Events:
+			if !ok {
+				return
+			}
+			lw.handleFSEvent(ev)
+		case _, ok := <-lw.watcher.Errors:
+			if !ok {
+				return
+			}
+		case <-pingTicker.C:
+			lw.broadcast(kongproto.WSFSChangeEvent{
+				Type:         "ping",
+				AttachmentID: lw.attachmentID,
+				WorkspaceGen: lw.currentGen(),
+			})
+		}
+	}
+}
+
+func (lw *leaseWatcher) handleFSEvent(ev fsnotify.Event) {
+	rel, err := filepath.Rel(lw.rootPath, ev.Name)
+	if err != nil {
+		return
+	}
+	relSlash := filepath.ToSlash(rel)
+	if strings.HasPrefix(relSlash, "..") || relSlash == ".git" || strings.HasPrefix(relSlash, ".git/") {
+		return
+	}
+	if ev.Op&fsnotify.Create != 0 {
+		_ = lw.addDirTree(ev.Name)
+	}
+	now := time.Now()
+	var originID string
+	var originSeq uint64
+
+	lw.mu.Lock()
+	if lw.captureActive && lw.capturePaths != nil {
+		lw.capturePaths[relSlash] = struct{}{}
+	}
+	if se, ok := lw.selfEchoByRel[relSlash]; ok {
+		if now.Before(se.expiresAt) {
+			originID = se.originAttachmentID
+			originSeq = se.originWriteSeq
+		} else {
+			delete(lw.selfEchoByRel, relSlash)
+		}
+	}
+	lw.mu.Unlock()
+
+	lw.pendingMu.Lock()
+	lw.pendingPaths[relSlash] = struct{}{}
+	if originID != "" {
+		lw.pendingOrigin = originID
+		if originSeq > lw.pendingSeq {
+			lw.pendingSeq = originSeq
+		}
+	}
+	if lw.flushTimer == nil {
+		lw.flushTimer = time.AfterFunc(watchBatchWindow, lw.flushPending)
+	}
+	lw.pendingMu.Unlock()
+}
+
+func (lw *leaseWatcher) flushPending() {
+	lw.pendingMu.Lock()
+	paths := make([]string, 0, len(lw.pendingPaths))
+	for p := range lw.pendingPaths {
+		paths = append(paths, p)
+	}
+	clear(lw.pendingPaths)
+	originID := lw.pendingOrigin
+	originSeq := lw.pendingSeq
+	lw.pendingOrigin = ""
+	lw.pendingSeq = 0
+	lw.flushTimer = nil
+	lw.pendingMu.Unlock()
+
+	if len(paths) == 0 {
+		return
+	}
+	slices.Sort(paths)
+	gen := lw.bumpGen()
+	lw.broadcast(kongproto.WSFSChangeEvent{
+		Type:               "changes",
+		AttachmentID:       lw.attachmentID,
+		WorkspaceGen:       gen,
+		ChangedPaths:       paths,
+		OriginAttachmentID: originID,
+		OriginWriteSeq:     originSeq,
+	})
+}
+
+// notifyMutation bumps WorkspaceGen synchronously on RPC writes and ensures
+// subscribers receive invalidation even on platforms where fsnotify coalesces.
+func (lw *leaseWatcher) notifyMutation(relPath string, writeSeq uint64) uint64 {
+	gen := lw.bumpGen()
+	norm := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "./")
+	if norm == "" {
+		norm = "."
+	}
+	lw.recordSelfWrite(norm, writeSeq)
+	lw.broadcast(kongproto.WSFSChangeEvent{
+		Type:               "changes",
+		AttachmentID:       lw.attachmentID,
+		WorkspaceGen:       gen,
+		ChangedPaths:       []string{norm},
+		OriginAttachmentID: lw.attachmentID,
+		OriginWriteSeq:     writeSeq,
+	})
+	return gen
+}
+
+func (lw *leaseWatcher) close(revoked bool) {
+	lw.pendingMu.Lock()
+	if lw.flushTimer != nil {
+		lw.flushTimer.Stop()
+		lw.flushTimer = nil
+	}
+	lw.pendingMu.Unlock()
+
+	if revoked {
+		lw.broadcast(kongproto.WSFSChangeEvent{
+			Type:         "revoked",
+			AttachmentID: lw.attachmentID,
+			WorkspaceGen: lw.currentGen(),
+		})
+	}
+
+	lw.mu.Lock()
+	if lw.closed {
+		lw.mu.Unlock()
+		return
+	}
+	lw.closed = true
+	for id, ch := range lw.subs {
+		delete(lw.subs, id)
+		close(ch)
+	}
+	lw.mu.Unlock()
+
+	_ = lw.watcher.Close()
+	<-lw.doneCh
+}

@@ -27,6 +27,61 @@ type FSMkdirInput struct {
 	Path string `json:"path"`
 }
 
+type FSSearchInput struct {
+	Path          string `json:"path"`
+	Query         string `json:"query"`
+	IncludeHidden bool   `json:"include_hidden,omitempty"`
+	MaxResults    int    `json:"max_results,omitempty"`
+}
+
+type FSSearchEntry struct {
+	Name    string `json:"name"`
+	RelPath string `json:"rel_path"`
+	Path    string `json:"path"`
+	IsDir   bool   `json:"is_dir"`
+	Size    int64  `json:"size"`
+	ModTime string `json:"mod_time,omitempty"`
+}
+
+type FSSearchOutput struct {
+	Root      string          `json:"root"`
+	Entries   []FSSearchEntry `json:"entries"`
+	Truncated bool            `json:"truncated,omitempty"`
+}
+
+type FSWriteInput struct {
+	Path       string `json:"path"`
+	Content    string `json:"content"`
+	Encoding   string `json:"encoding,omitempty"` // "utf8" (default) or "base64"
+	CreateOnly bool   `json:"create_only,omitempty"`
+}
+
+type FSWriteOutput struct {
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	ModTime string `json:"mod_time,omitempty"`
+}
+
+type FSRenameInput struct {
+	OldPath string `json:"old_path"`
+	NewPath string `json:"new_path"`
+}
+
+type FSRenameOutput struct {
+	OldPath string `json:"old_path"`
+	NewPath string `json:"new_path"`
+}
+
+type FSDeleteInput struct {
+	Path      string `json:"path"`
+	Recursive bool   `json:"recursive,omitempty"`
+}
+
+type FSDeleteOutput struct {
+	Path    string `json:"path"`
+	Deleted bool   `json:"deleted"`
+}
+
 type FSStatInput struct {
 	Path string `json:"path"`
 }

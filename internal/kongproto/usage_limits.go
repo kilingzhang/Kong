@@ -70,6 +70,7 @@ type PoolSegment struct {
 	SourceEndpoint      string
 	HubAccountID        string
 	Redeemable          bool
+	Spend               *SpendCap
 }
 
 // PoolWindow pools matching quota windows across all deduplicated accounts for a provider.
@@ -83,6 +84,7 @@ type PoolWindow struct {
 	NextRefillPct    int
 	Pace             PaceInfo
 	Segments         []PoolSegment
+	Spend            *SpendCap
 }
 
 // LimitPool groups deduplicated accounts, windows, and external usage links for one provider.

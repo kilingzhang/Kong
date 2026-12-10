@@ -20,12 +20,25 @@ const (
 	filePreviewLen = 28
 )
 
-// IsFile reports whether c attaches a file rather than quoting a reply.
-func (c Citation) IsFile() bool { return c.Path != "" }
+// IsFile reports whether c attaches a file or media item rather than quoting a reply.
+func (c Citation) IsFile() bool {
+	return c.Path != "" || c.MediaKind != "" || c.MediaURL != "" || c.FileID != ""
+}
+
+// IsMedia reports whether c carries structured multimodal attachment metadata.
+func (c Citation) IsMedia() bool {
+	return strings.TrimSpace(c.MediaKind) != ""
+}
 
 // Location is the cited path with its line range, as in "src/a.go:3-9".
 func (c Citation) Location() string {
-	return c.Path + c.lineSuffix()
+	if c.Path != "" {
+		return c.Path + c.lineSuffix()
+	}
+	if c.MediaURL != "" {
+		return c.MediaURL
+	}
+	return c.Name
 }
 
 func (c Citation) lineSuffix() string {
@@ -40,7 +53,15 @@ func (c Citation) lineSuffix() string {
 }
 
 func (c Citation) fileValid() bool {
-	if c.Version != Version || strings.TrimSpace(c.Path) == "" || RuneLen(c.Path) > MaxIDLength {
+	hasTarget := strings.TrimSpace(c.Path) != "" ||
+		(strings.TrimSpace(c.MediaKind) != "" && (strings.TrimSpace(c.MediaURL) != "" || strings.TrimSpace(c.FileID) != ""))
+	if c.Version != Version || !hasTarget || RuneLen(c.Path) > MaxIDLength {
+		return false
+	}
+	if RuneLen(c.MediaURL) > MaxIDLength || RuneLen(c.FileID) > MaxIDLength || RuneLen(c.Name) > MaxIDLength {
+		return false
+	}
+	if c.DurationMs < 0 {
 		return false
 	}
 	if c.EnvironmentID != "" && !idValid(c.EnvironmentID) {
@@ -58,9 +79,18 @@ func (c Citation) fileValid() bool {
 // fileLabel names the file, then the lines or, for an excerpt without line
 // numbers, how it begins.
 func fileLabel(c Citation) string {
-	name := filepath.Base(c.Path)
-	if strings.HasSuffix(c.Path, "/") {
-		name += "/"
+	name := strings.TrimSpace(c.Name)
+	if name == "" {
+		if c.Path != "" {
+			name = filepath.Base(c.Path)
+			if strings.HasSuffix(c.Path, "/") {
+				name += "/"
+			}
+		} else if c.MediaURL != "" {
+			name = c.MediaURL
+		} else {
+			name = c.FileID
+		}
 	}
 	if c.StartLine > 0 {
 		return name + c.lineSuffix()
@@ -77,7 +107,10 @@ func fileLabel(c Citation) string {
 }
 
 func fileHref(c Citation) string {
-	q := url.Values{"path": {c.Path}}
+	q := url.Values{}
+	if c.Path != "" {
+		q.Set("path", c.Path)
+	}
 	if c.StartLine > 0 {
 		q.Set("line", strconv.Itoa(c.StartLine))
 		q.Set("end_line", strconv.Itoa(c.EndLine))
@@ -90,6 +123,27 @@ func fileHref(c Citation) string {
 	}
 	if c.EnvironmentID != "" {
 		q.Set("env", c.EnvironmentID)
+	}
+	if c.MediaKind != "" {
+		q.Set("mk", c.MediaKind)
+	}
+	if c.MediaURL != "" {
+		q.Set("url", c.MediaURL)
+	}
+	if c.FileID != "" {
+		q.Set("fid", c.FileID)
+	}
+	if c.Name != "" {
+		q.Set("name", c.Name)
+	}
+	if c.Detail != "" {
+		q.Set("detail", c.Detail)
+	}
+	if c.DurationMs > 0 {
+		q.Set("dur", strconv.FormatInt(c.DurationMs, 10))
+	}
+	if c.MimeType != "" {
+		q.Set("mime", c.MimeType)
 	}
 	return HrefPrefix + fileHrefPath + "?" + q.Encode()
 }
@@ -109,6 +163,27 @@ func parseFileHref(values url.Values) (Citation, bool) {
 			c.EnvironmentID = value
 		case "diff":
 			c.Diff = value == "1"
+		case "mk":
+			c.MediaKind = value
+		case "url":
+			c.MediaURL = value
+		case "fid":
+			c.FileID = value
+		case "name":
+			c.Name = value
+		case "detail":
+			c.Detail = value
+		case "mime":
+			c.MimeType = value
+		case "dur":
+			if !digitRE.MatchString(value) {
+				return Citation{}, false
+			}
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || n < 0 {
+				return Citation{}, false
+			}
+			c.DurationMs = n
 		case "line", "end_line":
 			if !digitRE.MatchString(value) {
 				return Citation{}, false
@@ -141,11 +216,21 @@ func (c Citation) MarshalJSON() ([]byte, error) {
 	}
 	return json.Marshal(struct {
 		Version       int    `json:"version"`
-		Path          string `json:"path"`
+		Path          string `json:"path,omitempty"`
 		StartLine     int    `json:"startLine,omitempty"`
 		EndLine       int    `json:"endLine,omitempty"`
 		Text          string `json:"text,omitempty"`
 		Diff          bool   `json:"fromDiff,omitempty"`
 		EnvironmentID string `json:"environmentId,omitempty"`
-	}{c.Version, c.Path, c.StartLine, c.EndLine, c.Text, c.Diff, c.EnvironmentID})
+		MediaKind     string `json:"mediaKind,omitempty"`
+		MediaURL      string `json:"mediaUrl,omitempty"`
+		FileID        string `json:"fileId,omitempty"`
+		Name          string `json:"name,omitempty"`
+		Detail        string `json:"detail,omitempty"`
+		DurationMs    int64  `json:"durationMs,omitempty"`
+		MimeType      string `json:"mimeType,omitempty"`
+	}{
+		c.Version, c.Path, c.StartLine, c.EndLine, c.Text, c.Diff, c.EnvironmentID,
+		c.MediaKind, c.MediaURL, c.FileID, c.Name, c.Detail, c.DurationMs, c.MimeType,
+	})
 }

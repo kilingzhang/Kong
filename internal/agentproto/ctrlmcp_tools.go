@@ -9,6 +9,9 @@ const (
 	CtrlMCPToolSessionStart    = "session_start"
 	CtrlMCPToolSwarmWait       = "swarm_wait"
 	CtrlMCPToolWorktreeHandoff = "worktree_handoff"
+	CtrlMCPToolWorkspaceExec   = "workspace_exec"
+	CtrlMCPToolWorkspaceSearch = "workspace_search"
+	CtrlMCPToolWorkspaceGit    = "workspace_git"
 )
 
 // CtrlMCPDirectToolNames returns the sorted slice of long-blocking / delegation tools

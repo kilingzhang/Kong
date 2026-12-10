@@ -116,7 +116,7 @@ func TestLegacyDevicePreferencesAdoptOnce(t *testing.T) {
 		"shortcuts": {"recorded": {"open-settings": "cmd+,"}},
 		"updates": {"automation": "manual", "channel": "beta", "interval_hours": 8},
 		"terminal": {"exit_behavior": "close-clean", "scrollback_mb": 64},
-		"developer": {"minimal_stream": true, "metal_hud": true},
+		"developer": {"metal_hud": true},
 		"remote_desktop": {"max_fps": 120, "quick_inputs": [{"id": "qi-1", "text": "hi"}]},
 		"composer": {"last_project_id": "proj-legacy"}
 	}`)
@@ -139,7 +139,7 @@ func TestLegacyDevicePreferencesAdoptOnce(t *testing.T) {
 	if p.Terminal.ExitBehavior != "close-clean" || p.Terminal.ScrollbackMB != 64 {
 		t.Fatalf("legacy terminal not adopted: %+v", p.Terminal)
 	}
-	if !p.Developer.MinimalStream || !p.Developer.MetalHUD {
+	if !p.Developer.MetalHUD {
 		t.Fatalf("legacy developer options not adopted: %+v", p.Developer)
 	}
 	if p.RemoteDesktop.MaxFPS != 120 || len(p.RemoteDesktop.QuickInputs) != 1 {

@@ -12,7 +12,33 @@ const (
 	TurnItemKindAnsweredInput     = "answered_input"
 	TurnItemSourceSubagentWake    = "subagent_wake"
 	TurnItemSourceWorktreeHandoff = "worktree_handoff"
+	// TurnItemSourceAnswerHidden identifies an answer that provider safety moderation hid.
+	TurnItemSourceAnswerHidden = "answer_hidden"
+	// TurnItemSourceAnswerBlocked identifies an answer that provider safety moderation blocked.
+	TurnItemSourceAnswerBlocked = "answer_blocked"
+	// TurnItemSourceAnswerWellbeing identifies an answer that provider safety moderation hid
+	// and replaced with a wellbeing helpline note. The provider sends no note text, so the
+	// client writes it.
+	TurnItemSourceAnswerWellbeing = "answer_wellbeing"
+	// TurnItemSourceWellbeingPrompt marks a presented answer that carries a wellbeing
+	// helpline note about the user's prompt.
+	TurnItemSourceWellbeingPrompt = "wellbeing_prompt"
+	// TurnItemSourceWellbeingAnswer marks a presented answer that carries a wellbeing
+	// helpline note about the answer itself.
+	TurnItemSourceWellbeingAnswer = "wellbeing_answer"
 )
+
+// IsRestrictedAnswer reports a notification item that replaces an answer the provider's
+// safety moderation hid or blocked. The provider still sends the raw answer text and leaves
+// it to clients not to present it, so a restricted item never carries that text. An answer
+// replaced by a wellbeing helpline note is restricted as well.
+func IsRestrictedAnswer(ti TurnItem) bool {
+	if ti.Kind != TurnItemKindNotification {
+		return false
+	}
+	return ti.Source == TurnItemSourceAnswerHidden || ti.Source == TurnItemSourceAnswerBlocked ||
+		ti.Source == TurnItemSourceAnswerWellbeing
+}
 
 // AnsweredInputTurnItemID returns the canonical TurnItem.ID for an answered PendingRequestUserInput card.
 func AnsweredInputTurnItemID(requestID string) string {

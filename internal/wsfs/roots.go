@@ -1,0 +1,602 @@
+//go:build !ios && !android
+
+package wsfs
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"kong/internal/agentproto"
+	"kong/internal/kongproto"
+)
+
+var (
+	ErrLeaseNotFound   = errors.New("workspace attachment lease not found")
+	ErrUnauthorized    = errors.New("workspace capability token rejected")
+	ErrLeaseExpired    = errors.New("workspace attachment lease expired")
+	ErrReadOnly        = os.ErrPermission
+	ErrInvalidPath     = errors.New("invalid workspace path")
+	ErrSymlinkEscape   = errors.New("path escapes authorized root")
+	ErrVirtualGitWrite = os.ErrPermission
+)
+
+// CreateLeaseOptions configures creating one WorkspaceAttachment lease on Host A.
+type CreateLeaseOptions struct {
+	AttachmentID  string
+	HostDeviceKey string
+	SessionID     string
+	WorktreeID    string
+	RepoName      string
+	RootPath      string
+	RuntimeMode   string
+	ExtraRoots    []kongproto.ExtraRoot
+	TTL           time.Duration
+}
+
+type mountedExtraRoot struct {
+	cfg  kongproto.ExtraRoot
+	root *os.Root
+}
+
+// Lease represents an active Workspace Host authorization bound to a session.
+type Lease struct {
+	Attachment    kongproto.WorkspaceAttachment
+	RootPath      string
+	workspaceRoot *os.Root
+	extraRoots    map[string]mountedExtraRoot
+	wildcardRoot  *kongproto.ExtraRoot
+	watcher       *leaseWatcher
+	releaseSleep  func()
+
+	mu          sync.Mutex
+	writeSeq    uint64
+	writeWaitCh chan struct{}
+	idempKeys   map[string]kongproto.WSFSWriteOutput
+	idempOrder  []string
+	expiresAt   time.Time
+	released    bool
+}
+
+// LeaseStore owns all active WorkspaceAttachment leases on the Workspace Host.
+type LeaseStore struct {
+	mu          sync.RWMutex
+	byID        map[string]*Lease
+	bySession   map[string]string
+	ttl         time.Duration
+	disableLock bool
+}
+
+// NewLeaseStore initializes a Workspace Host file-service lease store.
+func NewLeaseStore() *LeaseStore {
+	return &LeaseStore{
+		byID:      make(map[string]*Lease),
+		bySession: make(map[string]string),
+		ttl:       time.Duration(kongproto.WSFSDefaultLeaseTTLMs) * time.Millisecond,
+	}
+}
+
+// SetDisableSleepLock disables OS sleep assertion acquisition (intended for unit tests).
+func (s *LeaseStore) SetDisableSleepLock(disable bool) {
+	s.mu.Lock()
+	s.disableLock = disable
+	s.mu.Unlock()
+}
+
+// CreateLease authorizes RootPath + validated ExtraRoots for a single session.
+func (s *LeaseStore) CreateLease(opts CreateLeaseOptions) (*Lease, error) {
+	rootPath := filepath.Clean(strings.TrimSpace(opts.RootPath))
+	if rootPath == "" {
+		return nil, fmt.Errorf("workspace root path is required")
+	}
+	info, err := os.Stat(rootPath)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("workspace root %q is unavailable: %w", rootPath, err)
+	}
+	if abs, err := filepath.Abs(rootPath); err == nil {
+		rootPath = abs
+	}
+	if realRoot, err := filepath.EvalSymlinks(rootPath); err == nil {
+		rootPath = realRoot
+	}
+
+	wsRoot, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil, fmt.Errorf("open workspace root %q: %w", rootPath, err)
+	}
+
+	attID := strings.TrimSpace(opts.AttachmentID)
+	if attID == "" {
+		var idRaw [8]byte
+		_, _ = rand.Read(idRaw[:])
+		attID = "att-" + hex.EncodeToString(idRaw[:])
+	}
+	var tokRaw [32]byte
+	if _, err := rand.Read(tokRaw[:]); err != nil {
+		_ = wsRoot.Close()
+		return nil, err
+	}
+	capTok := hex.EncodeToString(tokRaw[:])
+
+	extraMap := make(map[string]mountedExtraRoot)
+	var watchDirs []string
+	var wireExtras []kongproto.ExtraRoot
+	var wildcard *kongproto.ExtraRoot
+	cleanupExtras := func() {
+		_ = wsRoot.Close()
+		for _, er := range extraMap {
+			if er.root != nil {
+				_ = er.root.Close()
+			}
+		}
+	}
+
+	for _, er := range opts.ExtraRoots {
+		scope := strings.TrimSpace(er.Scope)
+		if scope == "" {
+			scope = kongproto.ExtraRootScopeDir
+		}
+		if scope == kongproto.ExtraRootScopeAll {
+			cp := kongproto.ExtraRoot{
+				Alias:    "*",
+				Scope:    kongproto.ExtraRootScopeAll,
+				ReadOnly: er.ReadOnly,
+			}
+			wildcard = &cp
+			wireExtras = append(wireExtras, cp.WireCopy())
+			continue
+		}
+		alias := strings.TrimSpace(er.Alias)
+		hostDir := filepath.Clean(strings.TrimSpace(er.HostPath))
+		if alias == "" || hostDir == "" {
+			continue
+		}
+		if realDir, err := filepath.EvalSymlinks(hostDir); err == nil {
+			hostDir = realDir
+		}
+		r, err := os.OpenRoot(hostDir)
+		if err != nil {
+			cleanupExtras()
+			return nil, fmt.Errorf("open extra_root %q (%s): %w", alias, hostDir, err)
+		}
+		cp := kongproto.ExtraRoot{
+			Alias:    alias,
+			Scope:    kongproto.ExtraRootScopeDir,
+			ReadOnly: er.ReadOnly,
+			HostPath: hostDir,
+		}
+		extraMap[alias] = mountedExtraRoot{cfg: cp, root: r}
+		watchDirs = append(watchDirs, hostDir)
+		wireExtras = append(wireExtras, cp.WireCopy())
+	}
+
+	watcher, err := newLeaseWatcher(attID, rootPath, watchDirs)
+	if err != nil {
+		cleanupExtras()
+		return nil, fmt.Errorf("start fs watcher: %w", err)
+	}
+
+	ttl := opts.TTL
+	if ttl <= 0 {
+		s.mu.RLock()
+		ttl = s.ttl
+		s.mu.RUnlock()
+	}
+	expiresAt := time.Now().Add(ttl)
+
+	repoName := strings.TrimSpace(opts.RepoName)
+	if repoName == "" {
+		repoName = filepath.Base(rootPath)
+	}
+	mode := agentproto.NormalizeRuntimeMode(opts.RuntimeMode)
+	hostShell := detectHostShell()
+
+	s.mu.RLock()
+	disableLock := s.disableLock
+	s.mu.RUnlock()
+
+	var relSleep func()
+	if !disableLock {
+		relSleep = acquireHostSleepLock("Kong remote agent session " + opts.SessionID)
+	}
+
+	lease := &Lease{
+		Attachment: kongproto.WorkspaceAttachment{
+			AttachmentID:    attID,
+			HostDeviceKey:   strings.TrimSpace(opts.HostDeviceKey),
+			HostOS:          runtime.GOOS,
+			HostArch:        runtime.GOARCH,
+			HostShell:       hostShell,
+			SessionID:       strings.TrimSpace(opts.SessionID),
+			WorktreeID:      strings.TrimSpace(opts.WorktreeID),
+			RepoName:        repoName,
+			RuntimeMode:     mode,
+			ExtraRoots:      wireExtras,
+			CapabilityToken: capTok,
+			InitialGen:      watcher.currentGen(),
+			ExpiresAtUnixMs: expiresAt.UnixMilli(),
+		},
+		RootPath:      rootPath,
+		workspaceRoot: wsRoot,
+		extraRoots:    extraMap,
+		wildcardRoot:  wildcard,
+		watcher:       watcher,
+		releaseSleep:  relSleep,
+		idempKeys:     make(map[string]kongproto.WSFSWriteOutput),
+		expiresAt:     expiresAt,
+	}
+
+	var replaced *Lease
+	s.mu.Lock()
+	if sid := strings.TrimSpace(opts.SessionID); sid != "" {
+		if oldID, exists := s.bySession[sid]; exists {
+			replaced = s.byID[oldID]
+			delete(s.byID, oldID)
+		}
+		s.bySession[sid] = attID
+	}
+	s.byID[attID] = lease
+	s.mu.Unlock()
+
+	if replaced != nil {
+		replaced.close()
+	}
+	return lease, nil
+}
+
+func detectHostShell() string {
+	if runtime.GOOS == "windows" {
+		if sh := strings.TrimSpace(os.Getenv("COMSPEC")); sh != "" {
+			return sh
+		}
+		return "powershell.exe"
+	}
+	if sh := strings.TrimSpace(os.Getenv("SHELL")); sh != "" {
+		return sh
+	}
+	return "/bin/zsh"
+}
+
+// Authorize validates attachmentID and bearer capability token in constant time.
+func (s *LeaseStore) Authorize(attachmentID, token string) (*Lease, error) {
+	id := strings.TrimSpace(attachmentID)
+	tok := strings.TrimSpace(token)
+	s.mu.RLock()
+	lease, ok := s.byID[id]
+	s.mu.RUnlock()
+	if !ok || lease == nil {
+		return nil, ErrLeaseNotFound
+	}
+	if subtle.ConstantTimeCompare([]byte(lease.Attachment.CapabilityToken), []byte(tok)) != 1 {
+		return nil, ErrUnauthorized
+	}
+	lease.mu.Lock()
+	released := lease.released
+	expired := time.Now().After(lease.expiresAt)
+	lease.mu.Unlock()
+	if released || expired {
+		return nil, ErrLeaseExpired
+	}
+	return lease, nil
+}
+
+// LookupBySession returns the active lease for sessionID, if any.
+func (s *LeaseStore) LookupBySession(sessionID string) (*Lease, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return nil, false
+	}
+	s.mu.RLock()
+	id := s.bySession[sid]
+	lease := s.byID[id]
+	s.mu.RUnlock()
+	if lease == nil {
+		return nil, false
+	}
+	return lease, true
+}
+
+// Renew extends lease expiration and returns updated expiry + generation.
+func (s *LeaseStore) Renew(attachmentID, token string) (int64, uint64, error) {
+	lease, err := s.Authorize(attachmentID, token)
+	if err != nil {
+		return 0, 0, err
+	}
+	s.mu.RLock()
+	ttl := s.ttl
+	s.mu.RUnlock()
+	nextExp := time.Now().Add(ttl)
+
+	lease.mu.Lock()
+	lease.expiresAt = nextExp
+	lease.Attachment.ExpiresAtUnixMs = nextExp.UnixMilli()
+	lease.mu.Unlock()
+	return nextExp.UnixMilli(), lease.watcher.currentGen(), nil
+}
+
+// Release revokes and closes one lease by ID.
+func (s *LeaseStore) Release(attachmentID string) bool {
+	id := strings.TrimSpace(attachmentID)
+	s.mu.Lock()
+	lease, ok := s.byID[id]
+	if ok {
+		delete(s.byID, id)
+		if lease != nil && lease.Attachment.SessionID != "" {
+			if cur := s.bySession[lease.Attachment.SessionID]; cur == id {
+				delete(s.bySession, lease.Attachment.SessionID)
+			}
+		}
+	}
+	s.mu.Unlock()
+	if lease != nil {
+		lease.close()
+		return true
+	}
+	return false
+}
+
+// ReleaseBySession revokes any lease bound to sessionID.
+func (s *LeaseStore) ReleaseBySession(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false
+	}
+	s.mu.RLock()
+	id := s.bySession[sid]
+	s.mu.RUnlock()
+	if id == "" {
+		return false
+	}
+	return s.Release(id)
+}
+
+// CloseAll tears down all active leases cleanly on server shutdown.
+func (s *LeaseStore) CloseAll() {
+	s.mu.Lock()
+	leases := make([]*Lease, 0, len(s.byID))
+	for id, l := range s.byID {
+		delete(s.byID, id)
+		if l != nil {
+			leases = append(leases, l)
+		}
+	}
+	clear(s.bySession)
+	s.mu.Unlock()
+	for _, l := range leases {
+		l.close()
+	}
+}
+
+func (l *Lease) close() {
+	l.mu.Lock()
+	if l.released {
+		l.mu.Unlock()
+		return
+	}
+	l.released = true
+	if l.writeWaitCh != nil {
+		close(l.writeWaitCh)
+		l.writeWaitCh = nil
+	}
+	l.mu.Unlock()
+
+	if l.watcher != nil {
+		l.watcher.close(true)
+	}
+	if l.releaseSleep != nil {
+		l.releaseSleep()
+	}
+	if l.workspaceRoot != nil {
+		_ = l.workspaceRoot.Close()
+	}
+	for _, er := range l.extraRoots {
+		if er.root != nil {
+			_ = er.root.Close()
+		}
+	}
+}
+
+type resolvedTarget struct {
+	root          *os.Root // non-nil when backed by os.Root
+	rel           string   // clean slash-relative path inside os.Root (or "." for root)
+	absHostPath   string   // set for wildcard "*" or virtual git resolution
+	readOnly      bool
+	isWildcard    bool
+	virtualGitSub string // "", ".", "HEAD", "config", "hidden"
+	rootAlias     string
+}
+
+func normalizeRelativeWSPath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, `\`, "/"))
+	trimmed = strings.TrimLeft(trimmed, "/")
+	if trimmed == "" || trimmed == "." {
+		return ".", nil
+	}
+	cleaned := path.Clean("/" + trimmed)
+	rel := strings.TrimPrefix(cleaned, "/")
+	if rel == "" {
+		rel = "."
+	}
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", ErrSymlinkEscape
+	}
+	return rel, nil
+}
+
+func (l *Lease) resolveTarget(rootAlias, rawPath string, write bool) (resolvedTarget, error) {
+	sessionRO := l.Attachment.RuntimeMode == agentproto.RuntimeModeReadOnly
+	alias := strings.TrimSpace(rootAlias)
+	rel, err := normalizeRelativeWSPath(rawPath)
+	if err != nil {
+		return resolvedTarget{}, err
+	}
+
+	if alias == kongproto.ExtraRootScopeAll {
+		if l.wildcardRoot == nil {
+			return resolvedTarget{}, fmt.Errorf("%w: wildcard extra_root '*' is not authorized on this lease", os.ErrPermission)
+		}
+		ro := sessionRO || l.wildcardRoot.ReadOnly
+		if write && ro {
+			return resolvedTarget{}, ErrReadOnly
+		}
+		absPath, err := resolveWildcardHostPath(rel)
+		if err != nil {
+			return resolvedTarget{}, err
+		}
+		return resolvedTarget{
+			rel:         rel,
+			absHostPath: absPath,
+			readOnly:    ro,
+			isWildcard:  true,
+			rootAlias:   alias,
+		}, nil
+	}
+
+	if alias != "" {
+		lookupAlias := strings.TrimPrefix(alias, "extra:")
+		er, ok := l.extraRoots[lookupAlias]
+		if !ok {
+			er, ok = l.extraRoots[alias]
+		}
+		if !ok {
+			return resolvedTarget{}, os.ErrNotExist
+		}
+		ro := sessionRO || er.cfg.ReadOnly
+		if write && ro {
+			return resolvedTarget{}, ErrReadOnly
+		}
+		return resolvedTarget{
+			root:        er.root,
+			rel:         rel,
+			absHostPath: filepath.Join(er.cfg.HostPath, filepath.FromSlash(rel)),
+			readOnly:    ro,
+			rootAlias:   lookupAlias,
+		}, nil
+	}
+
+	// Main workspace root.
+	if write && sessionRO {
+		return resolvedTarget{}, ErrReadOnly
+	}
+	if rel == ".git" || strings.HasPrefix(rel, ".git/") {
+		sub := strings.TrimPrefix(rel, ".git")
+		sub = strings.TrimPrefix(sub, "/")
+		if sub == "" {
+			sub = "."
+		}
+		if write {
+			return resolvedTarget{}, ErrVirtualGitWrite
+		}
+		if sub != "." && sub != "HEAD" && sub != "config" {
+			return resolvedTarget{virtualGitSub: "hidden", readOnly: true}, nil
+		}
+		return resolvedTarget{
+			root:          l.workspaceRoot,
+			rel:           rel,
+			absHostPath:   filepath.Join(l.RootPath, ".git"),
+			readOnly:      true,
+			virtualGitSub: sub,
+		}, nil
+	}
+	return resolvedTarget{
+		root:        l.workspaceRoot,
+		rel:         rel,
+		absHostPath: filepath.Join(l.RootPath, filepath.FromSlash(rel)),
+		readOnly:    sessionRO,
+	}, nil
+}
+
+func resolveWildcardHostPath(rel string) (string, error) {
+	if rel == "" || rel == "." {
+		if runtime.GOOS == "windows" {
+			return "", nil
+		}
+		return "/", nil
+	}
+	if runtime.GOOS == "windows" {
+		parts := strings.SplitN(rel, "/", 2)
+		drive := parts[0]
+		if len(drive) == 1 && ((drive[0] >= 'A' && drive[0] <= 'Z') || (drive[0] >= 'a' && drive[0] <= 'z')) {
+			rest := ""
+			if len(parts) == 2 {
+				rest = filepath.FromSlash(parts[1])
+			}
+			return strings.ToUpper(drive) + `:\` + rest, nil
+		}
+		return `C:\` + filepath.FromSlash(rel), nil
+	}
+	return filepath.Clean("/" + filepath.FromSlash(rel)), nil
+}
+
+// resolveActualGitDir finds the real git directory on Host A, supporting both
+// normal `.git` directories and worktree `.git` pointer files (`gitdir: ...`).
+func (l *Lease) resolveActualGitDir() (string, bool) {
+	dotGit := filepath.Join(l.RootPath, ".git")
+	info, err := os.Stat(dotGit)
+	if err != nil {
+		return "", false
+	}
+	if info.IsDir() {
+		return dotGit, true
+	}
+	raw, err := os.ReadFile(dotGit)
+	if err != nil {
+		return "", false
+	}
+	line := strings.TrimSpace(string(raw))
+	const prefix = "gitdir:"
+	if !strings.HasPrefix(strings.ToLower(line), prefix) {
+		return "", false
+	}
+	target := strings.TrimSpace(line[len(prefix):])
+	if target == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(l.RootPath, target)
+	}
+	return filepath.Clean(target), true
+}
+
+func sanitizeGitConfig(raw []byte) []byte {
+	lines := strings.Split(string(raw), "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(strings.ToLower(trimmed), "url =") || strings.HasPrefix(strings.ToLower(trimmed), "url=") {
+			k, v, ok := strings.Cut(line, "=")
+			if ok {
+				val := strings.TrimSpace(v)
+				if u, err := url.Parse(val); err == nil && u.User != nil {
+					u.User = nil
+					line = k + "= " + u.String()
+				}
+			}
+		}
+		out = append(out, line)
+	}
+	return []byte(strings.Join(out, "\n"))
+}
+
+// ResolveHostPath maps a Runner workspace-relative or alias path back to a validated Host path
+// (used by workspace.exec / workspace.search / workspace.git).
+func (l *Lease) ResolveHostPath(rootAlias, rawPath string) (string, error) {
+	t, err := l.resolveTarget(rootAlias, rawPath, false)
+	if err != nil {
+		return "", err
+	}
+	if t.virtualGitSub == "hidden" {
+		return "", os.ErrNotExist
+	}
+	return t.absHostPath, nil
+}

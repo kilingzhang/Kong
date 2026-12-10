@@ -190,9 +190,12 @@ type CreateSessionOptions struct {
 	UserSelection      *ExecutionProfile
 	Lineage            *SessionLineage
 	Role               string
-	WorktreeLeaseID    string
-	WorktreePath       string
-	ScheduledTaskID    string
+	WorktreeLeaseID     string
+	WorktreePath        string
+	AttachedWorkspace   *kongproto.WorkspaceAttachment
+	Ephemeral           bool
+	WorkspaceAttachMode string
+	ScheduledTaskID     string
 }
 
 // ErrRequestNotFound indicates a referenced pending interactive request no longer exists.

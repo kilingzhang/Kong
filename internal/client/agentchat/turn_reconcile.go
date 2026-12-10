@@ -356,8 +356,55 @@ func FindExistingReconcileTurnItem(sv *SessionCore, turnID string, ti agentproto
 	return -1, nil
 }
 
+// IsRestrictedAnswerItem reports an item that replaces an answer the provider's safety
+// moderation hid or blocked. The provider leaves the raw answer on the wire, so such an
+// item must never hold the text that streamed before the restriction arrived.
+func IsRestrictedAnswerItem(ri *RenderItem) bool {
+	if ri == nil {
+		return false
+	}
+	return agentproto.IsRestrictedAnswer(agentproto.TurnItem{Kind: ri.Kind, Source: ri.Source})
+}
+
+// RestrictAnswerItem turns existing into the notification that incoming describes and drops
+// every trace of the answer it streamed or rendered before the provider restricted it.
+func RestrictAnswerItem(existing *RenderItem, incoming agentproto.TurnItem) {
+	if existing == nil {
+		return
+	}
+	existing.Kind = agentproto.TurnItemKindNotification
+	existing.Source = incoming.Source
+	existing.Phase = ""
+	existing.Text = ""
+	existing.ThoughtSummary = ""
+	existing.ThoughtText = ""
+	existing.Output = ""
+	existing.Query = ""
+	existing.Citations = nil
+	existing.Status = agentproto.SubagentStatusCompleted
+	existing.Completed = true
+	existing.Background = false
+	existing.DetailMeta.DetailTruncated = false
+	existing.DetailMeta.HasDetail = false
+	existing.DetailMeta.DetailLoading = false
+	existing.DetailMeta.DetailError = false
+	if incoming.StartedAtMs > 0 {
+		existing.StartedAtMs = incoming.StartedAtMs
+	}
+	if incoming.CompletedAtMs > 0 {
+		existing.CompletedAtMs = incoming.CompletedAtMs
+	}
+	if incoming.DurationMs > 0 {
+		existing.DurationMs = incoming.DurationMs
+	}
+}
+
 // MergeCompletedTurnItem merges authoritative fields from ti into existing in place.
 func MergeCompletedTurnItem(sv *SessionCore, ev agentproto.SessionEvent, ti agentproto.TurnItem, existing *RenderItem) {
+	if agentproto.IsRestrictedAnswer(ti) {
+		mergeRestrictedAnswerItem(sv, ev, ti, existing)
+		return
+	}
 	if existing.TurnID == "" {
 		existing.TurnID = ev.TurnID
 		sv.IndexRenderItem(existing)
@@ -423,6 +470,23 @@ func MergeCompletedTurnItem(sv *SessionCore, ev agentproto.SessionEvent, ti agen
 	mergeCompletedTurnAttachments(existing, ti)
 	ApplyPendingItemApproval(sv, existing)
 	sv.UpdatePendingBackgroundCommand(existing)
+}
+
+// mergeRestrictedAnswerItem turns existing into the notification a restricted answer
+// completes as. It merges identity only: the generic merge would copy the raw answer text
+// that the provider still sends on the wire.
+func mergeRestrictedAnswerItem(sv *SessionCore, ev agentproto.SessionEvent, ti agentproto.TurnItem, existing *RenderItem) {
+	RestrictAnswerItem(existing, ti)
+	if existing.TurnID == "" {
+		existing.TurnID = ev.TurnID
+		sv.IndexRenderItem(existing)
+	}
+	if existing.ProcessID == "" && ti.ProcessID != "" {
+		existing.ProcessID = ti.ProcessID
+	}
+	if len(sv.Diag.StaleTools) > 0 {
+		delete(sv.Diag.StaleTools, existing.ID)
+	}
 }
 
 func mergeCompletedTurnToolMeta(existing *RenderItem, ti agentproto.TurnItem) {
@@ -638,6 +702,9 @@ func insertCompletedTurnItem(sv *SessionCore, rc *reconcileTurnCtx, i int) {
 			ScheduledTaskTitle:  ti.ScheduledTaskTitle,
 			FreshContext:        ti.FreshContext,
 		},
+	}
+	if agentproto.IsRestrictedAnswer(ti) {
+		RestrictAnswerItem(ri, ti)
 	}
 	if ri.Kind == "compaction" && ri.Completed && rc.opts.OnCompactionCompleted != nil {
 		rc.opts.OnCompactionCompleted(sv, ri)

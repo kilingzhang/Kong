@@ -331,6 +331,7 @@ type LimitWindow struct {
 	UsedPercent        float64         `json:"usedPercent"`
 	WindowDurationMins int64           `json:"windowDurationMins,omitempty"`
 	ResetsAt           string          `json:"resetsAt,omitempty"`
+	Spend              *SpendCap       `json:"spend,omitempty"`
 }
 
 // ResetCreditOption describes one redeemable grant choice (e.g. Claude cedar_ember grants).

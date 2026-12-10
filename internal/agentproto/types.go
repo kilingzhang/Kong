@@ -191,12 +191,14 @@ type ExecutionProfile struct {
 	Effort             string                        `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultrathink"
 	ServiceTier        string                        `json:"service_tier,omitempty"` // "standard" | "fast"
 	ContextWindow      string                        `json:"context_window,omitempty"`
-	AlwaysThinking     *bool                         `json:"always_thinking,omitempty"`
-	Ultracode          bool                          `json:"ultracode,omitempty"`
-	DefaultSkills      []string                      `json:"default_skills,omitempty"`
-	AppendPrompt       string                        `json:"append_prompt,omitempty"`
-	PreferHeteroAuthor bool                          `json:"prefer_hetero_author,omitempty"` // verifier prefers a different vendor than the author under review
-	FailoverChain      []string                      `json:"failover_chain,omitempty"`       // fallback profile IDs on 429 limits or transient outages
+	AlwaysThinking      *bool                         `json:"always_thinking,omitempty"`
+	Ultracode           bool                          `json:"ultracode,omitempty"`
+	DefaultSkills       []string                      `json:"default_skills,omitempty"`
+	AppendPrompt        string                        `json:"append_prompt,omitempty"`
+	PreferHeteroAuthor  bool                          `json:"prefer_hetero_author,omitempty"` // verifier prefers a different vendor than the author under review
+	FailoverChain       []string                      `json:"failover_chain,omitempty"`       // fallback profile IDs on 429 limits or transient outages
+	AIProxy             *kongproto.AIProxyConfig      `json:"ai_proxy,omitempty"`             // Tier 1 remote model inference bridge
+	WorkspaceAttachMode string                        `json:"workspace_attach_mode,omitempty"` // "" | "attach" | "remote_native"
 }
 
 // Clone returns a deep copy of ExecutionProfile.
@@ -207,6 +209,10 @@ func (p ExecutionProfile) Clone() ExecutionProfile {
 	if p.AlwaysThinking != nil {
 		v := *p.AlwaysThinking
 		p.AlwaysThinking = &v
+	}
+	if p.AIProxy != nil {
+		cp := *p.AIProxy
+		p.AIProxy = &cp
 	}
 	return p
 }
@@ -497,6 +503,7 @@ type Project struct {
 	Scripts               []ProjectScript       `json:"scripts,omitempty"`
 	ApprovalRules         []ProjectApprovalRule `json:"approval_rules,omitempty"`
 	TrackedRepos          []string              `json:"tracked_repos,omitempty"`
+	ExtraRoots            []kongproto.ExtraRoot `json:"extra_roots,omitempty"`
 	WorktreeLayoutCommand string                `json:"worktree_layout_command,omitempty"`
 }
 
@@ -560,6 +567,7 @@ type Session struct {
 	RuntimeMode           string                   `json:"runtime_mode"` // NormalizeRuntimeMode("") == "full-access"; child sessions inherit it
 	WorktreeLeaseID       string                   `json:"worktree_lease_id,omitempty"`
 	WorktreePath          string                   `json:"worktree_path,omitempty"`
+	AttachedWorkspace     *AttachedWorkspaceState  `json:"attached_workspace,omitempty"`
 	TaskFolderRoot        string                   `json:"task_folder_root,omitempty"`
 	ScheduledTaskID       string                   `json:"scheduled_task_id,omitempty"`
 	ProviderThreads       []ProviderThreadBinding  `json:"provider_threads"`

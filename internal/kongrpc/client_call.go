@@ -113,7 +113,7 @@ type ForwardedReply struct {
 // compressed reply stays compressed: the forwarder passes its bytes through.
 func forwardedHeader(h http.Header) http.Header {
 	out := http.Header{}
-	for _, k := range []string{kongproto.HeaderHandlerMs, "Content-Encoding"} {
+	for _, k := range []string{kongproto.HeaderHandlerMs, "Content-Encoding", "Content-Type"} {
 		if v := h.Get(k); v != "" {
 			out.Set(k, v)
 		}

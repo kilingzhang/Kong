@@ -378,6 +378,7 @@ func collectProviderWindowSegments(driver ProviderKind, accs []HostLimitAccount,
 				SourceEndpoint:      acc.SourceEndpoint,
 				HubAccountID:        acc.HubAccountID,
 				Redeemable:          acc.Redeemable,
+				Spend:               w.Spend,
 			})
 		}
 	}
@@ -466,5 +467,6 @@ func aggregateLimitPoolWindow(wo limitWinKeyEntry, segs []PoolSegment) PoolWindo
 		NextRefillPct:    nextRefillPct,
 		Pace:             poolPace,
 		Segments:         segs,
+		Spend:            poolSpendCap(segs),
 	}
 }

@@ -74,3 +74,73 @@ func TestFileCitationRejectsBadLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaCitationRoundTripAndExpansion(t *testing.T) {
+	items := []Citation{
+		{
+			Version:   Version,
+			Path:      "/tmp/shot.png",
+			MediaKind: "localImage",
+			Name:      "shot.png",
+			Detail:    "auto",
+			MimeType:  "image/png",
+		},
+		{
+			Version:   Version,
+			Path:      "/tmp/demo.mp4",
+			MediaKind: "localVideo",
+			Name:      "demo.mp4",
+			MimeType:  "video/mp4",
+		},
+		{
+			Version:    Version,
+			Path:       "/tmp/voice-1.m4a",
+			MediaKind:  "localAudio",
+			Name:       "voice-1.m4a",
+			DurationMs: 12000,
+			MimeType:   "audio/mp4",
+		},
+		{
+			Version:   Version,
+			Path:      "/tmp/trace.log",
+			MediaKind: "file",
+			Name:      "trace.log",
+		},
+		{
+			Version:   Version,
+			MediaURL:  "https://example.com/clip.mp4",
+			MediaKind: "video",
+			Name:      "clip.mp4",
+		},
+	}
+
+	var parts []string
+	for _, want := range items {
+		if !want.Valid() || !want.IsFile() || !want.IsMedia() {
+			t.Fatalf("expected valid media citation, got %+v", want)
+		}
+		if Label(want) == "" {
+			t.Fatalf("empty label for %+v", want)
+		}
+		parts = append(parts, Serialize(want))
+	}
+
+	draft := "Compare " + parts[0] + " and " + parts[1] + " with " + parts[2] + " / " + parts[3] + " / " + parts[4]
+	expanded := ExpandForProvider(draft)
+	if strings.Contains(expanded, "[citation:") {
+		t.Fatalf("expected expanded prompt without raw citations, got %q", expanded)
+	}
+	restored := RestoreInPrompt(expanded)
+	if restored != draft {
+		t.Fatalf("RestoreInPrompt mismatch:\n got: %q\nwant: %q", restored, draft)
+	}
+	matches := Collect(restored)
+	if len(matches) != len(items) {
+		t.Fatalf("Collect got %d matches, want %d", len(matches), len(items))
+	}
+	for i, m := range matches {
+		if m.Citation != items[i] {
+			t.Fatalf("match %d = %+v, want %+v", i, m.Citation, items[i])
+		}
+	}
+}

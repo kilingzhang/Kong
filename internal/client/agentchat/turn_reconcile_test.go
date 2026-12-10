@@ -58,6 +58,67 @@ func TestReconcileTurnCompletedItemsMergesOptimisticAndInsertsMissingInOrder(t *
 	}
 }
 
+func TestReconcileTurnCompletedItemsKeepsRestrictedAnswerTextless(t *testing.T) {
+	restricted := agentproto.TurnItem{
+		ID: "ans-1", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceAnswerHidden,
+		Status: "completed", StartedAtMs: 1000, CompletedAtMs: 2500, DurationMs: 1500,
+		Text: "raw answer must never reach the client model",
+	}
+	for _, tc := range []struct {
+		name  string
+		items []*RenderItem
+	}{
+		{
+			name: "merges over the streamed answer",
+			items: []*RenderItem{
+				{ID: "u-1", TurnID: "t1", Kind: "user", Text: "restricted prompt", Status: "completed", Completed: true},
+				{
+					ID: "ans-1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Status: "running",
+					Text:        "streamed answer that moderation later hid",
+					Citations:   &agentproto.MemoryCitationMeta{Entries: []agentproto.MemoryCitationEntryMeta{{Path: "secret.txt", LineStart: 3}}},
+					StartedAtMs: 1000,
+				},
+			},
+		},
+		{
+			name:  "inserts when the streamed answer was never seen",
+			items: []*RenderItem{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sv := &SessionCore{Items: tc.items}
+			for _, it := range sv.Items {
+				sv.IndexRenderItem(it)
+			}
+
+			ReconcileTurnCompletedItems(sv, agentproto.SessionEvent{
+				Type: "turn_completed", TurnID: "t1", Status: "completed",
+				TurnItems: []agentproto.TurnItem{
+					{ID: "u-1", Kind: "user", Text: "restricted prompt", Status: "completed"},
+					restricted,
+				},
+			}, ReconcileTurnOpts{})
+
+			ri := sv.LookupRenderItem("t1", "ans-1")
+			if ri == nil {
+				t.Fatal("restricted answer item missing")
+			}
+			if ri.Kind != agentproto.TurnItemKindNotification || ri.Source != agentproto.TurnItemSourceAnswerHidden {
+				t.Fatalf("kind/source = %q/%q, want notification/answer_hidden", ri.Kind, ri.Source)
+			}
+			if ri.Text != "" || ri.Phase != "" || ri.ThoughtSummary != "" || ri.Citations != nil {
+				t.Fatalf("restricted answer still carries content: %+v", ri)
+			}
+			if !ri.Completed || ri.Status != "completed" {
+				t.Fatalf("restricted answer not settled: completed=%v status=%q", ri.Completed, ri.Status)
+			}
+			if ri.StartedAtMs != 1000 || ri.CompletedAtMs != 2500 || ri.DurationMs != 1500 {
+				t.Fatalf("timing not kept: %+v", ri)
+			}
+		})
+	}
+}
+
 func TestSettleOvertakenThoughtsAndBackgroundTools(t *testing.T) {
 	now := time.UnixMilli(5000)
 	sv := &SessionCore{

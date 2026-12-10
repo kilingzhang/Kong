@@ -47,6 +47,14 @@ type Citation struct {
 	StartLine int    `json:"startLine,omitempty"`
 	EndLine   int    `json:"endLine,omitempty"`
 	Diff      bool   `json:"fromDiff,omitempty"`
+
+	MediaKind  string `json:"mediaKind,omitempty"`
+	MediaURL   string `json:"mediaUrl,omitempty"`
+	FileID     string `json:"fileId,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+	DurationMs int64  `json:"durationMs,omitempty"`
+	MimeType   string `json:"mimeType,omitempty"`
 }
 
 type Match struct {

@@ -19,11 +19,18 @@ const previewMarkdownWireMaxBytes = 4*PreviewMarkdownBudget + 8
 // whole lines when the last line ends near the budget, so it does not split a
 // list item or a heading from its text, and ends with an ellipsis.
 func PreviewMarkdownSource(raw string) string {
+	return PreviewMarkdownSourceWithBudget(raw, PreviewMarkdownBudget)
+}
+
+// PreviewMarkdownSourceWithBudget bounds Markdown source while preserving its
+// inline syntax. It is used where a preview still goes through the transcript
+// renderer, so stripping emphasis or code markers would lose the formatting.
+func PreviewMarkdownSourceWithBudget(raw string, maxRunes int) string {
 	text := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n"))
-	if utf8.RuneCountInString(text) <= PreviewMarkdownBudget {
+	if maxRunes <= 0 || utf8.RuneCountInString(text) <= maxRunes {
 		return text
 	}
-	cut := cutAtRuneCount(text, PreviewMarkdownBudget)
+	cut := cutAtRuneCount(text, maxRunes)
 	if nl := strings.LastIndexByte(text[:cut], '\n'); nl > cut*3/4 {
 		cut = nl
 	}

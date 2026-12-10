@@ -334,7 +334,7 @@ type DeveloperPreferences struct {
 	Enabled              bool   `json:"enabled"`
 	FakeAgentSandbox     bool   `json:"fakeAgentSandbox,omitempty"`
 	PromptSuggestions    bool   `json:"promptSuggestions,omitempty"`
-	MinimalStream        bool   `json:"minimalStream,omitempty"`
+	ExpandDetailedSteps  bool   `json:"expandDetailedSteps,omitempty"`
 	LayoutGuides         bool   `json:"layoutGuides,omitempty"`
 	MetalHUD             bool   `json:"metalHUD,omitempty"`
 	MetalHUDLayout       string `json:"metalHUDLayout,omitempty"`

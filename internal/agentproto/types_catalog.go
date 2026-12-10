@@ -567,6 +567,8 @@ const (
 	MediaKindImage      = "image"
 	MediaKindLocalAudio = "localAudio"
 	MediaKindAudio      = "audio"
+	MediaKindLocalVideo = "localVideo"
+	MediaKindVideo      = "video"
 	MediaKindFile       = "file"
 
 	ImageDetailAuto     = "auto"
