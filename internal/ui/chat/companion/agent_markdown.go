@@ -15,9 +15,15 @@ func (ctrl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpt
 }
 
 func (ctrl *Controller) renderAgentLine(c *ui.Context, blockID, source string, tone ui.Color) (ui.Element, bool) {
-	return ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+	el, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
 		BlockID: blockID, Source: source, Tone: tone, Preview: true, MaxLines: 1,
 	})
+	if !ok {
+		return el, false
+	}
+	// A one-line label sits inside a row or button that owns the interaction;
+	// the Markdown view must not take the pointer from it.
+	return el.IgnoreInput(true), true
 }
 
 func cleanAgentLabel(source string) string {

@@ -668,7 +668,95 @@ func (a *Controller) renderWorkedForDisclosure(
 		for _, rg := range standaloneRichGroups {
 			a.RenderAgentTimelineGroup(c, tc, rg, false, false, 0)
 		}
+		if tc.SettledWithoutReply && len(agentCollapsedDeliverableItems(sv, seg)) == 0 {
+			if !workedExpanded && bodyProg <= 0.005 {
+				a.renderSettledEmptyReplyFallbackNote(c, tc, seg, standaloneRichGroups)
+			}
+			a.renderSettledNoReplyHint(c, tc)
+		}
 	})
+}
+
+func (a *Controller) renderSettledNoReplyHint(c *ui.Context, tc AgentTimelineTraceCtx) {
+	hint := strings.TrimSpace(tc.Tx.AgentNoFinalReplyHint())
+	if hint == "" {
+		return
+	}
+	ui.Text(c, hint).
+		FontSize(a.Host.ScaledDocFont(12.5)).
+		TextColor(kit.AgentTraceMetaColor(tc.T.Dark, tc.P, false))
+}
+
+func (a *Controller) renderSettledEmptyReplyFallbackNote(
+	c *ui.Context,
+	tc AgentTimelineTraceCtx,
+	seg AgentTurnSegment,
+	standaloneRichGroups []AgentTimelineGroup,
+) {
+	shown := make(map[string]bool, len(standaloneRichGroups))
+	for _, rg := range standaloneRichGroups {
+		for _, it := range rg.Items {
+			if it != nil {
+				shown[agentchat.ItemKey(it)] = true
+			}
+		}
+	}
+	var trailing *AgentRenderItem
+	for i := len(seg.TraceItems) - 1; i >= 0; i-- {
+		it := seg.TraceItems[i]
+		if it == nil || shown[agentchat.ItemKey(it)] {
+			continue
+		}
+		switch it.Kind {
+		case "thought":
+			if strings.TrimSpace(it.ThoughtSummary) != "" || strings.TrimSpace(it.ThoughtText) != "" || it.DetailMeta.DetailTruncated {
+				trailing = it
+			}
+		case "commentary", "assistant":
+			if strings.TrimSpace(it.Text) != "" || it.DetailMeta.DetailTruncated {
+				trailing = it
+			}
+		}
+		if trailing != nil {
+			break
+		}
+	}
+	if trailing == nil {
+		return
+	}
+	if trailing.DetailMeta.DetailTruncated && !trailing.DetailMeta.DetailLoading && !trailing.DetailMeta.DetailError {
+		if sessID := a.agentBlockSessionID(tc.BlockID); sessID != "" {
+			a.agentPullItemDetailDeferred(sessID, trailing.TurnID, trailing.ID)
+		}
+	}
+	if trailing.Kind == "thought" {
+		body := agentThoughtGroupBody([]*AgentRenderItem{trailing})
+		if body == "" {
+			return
+		}
+		mdOpts := a.AgentTraceMarkdownOptions(c, AgentMarkdownOptsArgs{
+			T: tc.T, P: tc.P, Tones: tc.Tones, Pv: tc.Pv, BlockID: tc.BlockID, ProjectRoot: tc.ProjectRoot, Tx: tc.Tx,
+		})
+		box := ui.Column(c.Key("settled-fallback-thought-"+tc.TraceKey)).FillWidth().MinWidth(0).Padding(2, 0, 2, 12)
+		box.Draw(func(pt *ui.Painter, r ui.Rect) {
+			if r.H > 6 {
+				pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 3, W: 1.5, H: r.H - 6}, tc.Tones.Rail.Alpha(0.55), 1)
+			}
+		})
+		box.Children(func() {
+			a.renderAgentQuietThoughtMarkdown(c, tc, mdOpts, body, false)
+		})
+		return
+	}
+	src := strings.TrimSpace(trailing.Text)
+	if src == "" {
+		return
+	}
+	md := a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+		T: tc.T, Pv: tc.Pv, BlockID: tc.BlockID, ProjectRoot: tc.ProjectRoot, Tx: tc.Tx,
+		Source: src, Style: AgentMarkdownChatStyle,
+	})
+	NoteChatStreamReveal(tc.Pv, md)
 }
 
 // RenderAgentTurnTrace shows live steps in the selected timeline mode, then
@@ -695,8 +783,14 @@ func (a *Controller) RenderAgentTurnTrace(c *ui.Context, tc AgentTimelineTraceCt
 		if groups[0].DurationMs <= 0 {
 			groups[0].DurationMs = sum.TraceDurMs
 		}
+		if tc.SettledWithoutReply && len(groups[0].Items) > 0 && groups[0].Items[0] != nil {
+			tc.AutoOpenThoughtKey = agentchat.ItemKey(groups[0].Items[0])
+		}
 		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
 			a.renderAgentTimelineGroups(c, tc, groups, forceGroupsOpen, false, glintProg)
+			if tc.SettledWithoutReply {
+				a.renderSettledNoReplyHint(c, tc)
+			}
 		})
 		return
 	}
@@ -727,6 +821,9 @@ func (a *Controller) RenderAgentTurnTrace(c *ui.Context, tc AgentTimelineTraceCt
 	if (len(groups) == 1 && groups[0].Kind == AgentTimelineTools && len(groups[0].Items) == 1 && !workedExpanded) || onlySubagents {
 		ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0).Children(func() {
 			a.renderAgentTimelineGroups(c, tc, groups, false, false, glintProg)
+			if tc.SettledWithoutReply && len(agentCollapsedDeliverableItems(sv, seg)) == 0 {
+				a.renderSettledNoReplyHint(c, tc)
+			}
 		})
 		return
 	}
@@ -737,6 +834,21 @@ func (a *Controller) RenderAgentTurnTrace(c *ui.Context, tc AgentTimelineTraceCt
 			sv.Disclosures.WorkedFor = make(map[string]bool)
 		}
 		sv.Disclosures.WorkedFor[traceKey] = true
+	}
+	if tc.SettledWithoutReply {
+		for i := len(seg.TraceItems) - 1; i >= 0; i-- {
+			it := seg.TraceItems[i]
+			if it == nil {
+				continue
+			}
+			if it.Kind == "thought" && agentThoughtHasRenderableContent(it) {
+				tc.AutoOpenThoughtKey = agentchat.ItemKey(it)
+				break
+			}
+			if it.Kind == "commentary" || it.Kind == "assistant" {
+				break
+			}
+		}
 	}
 	a.renderWorkedForDisclosure(c, tc, seg, sum, groups, workedExpanded || revealOpen, glintProg)
 }

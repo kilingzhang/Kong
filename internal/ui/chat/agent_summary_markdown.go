@@ -71,7 +71,7 @@ func (a *Controller) RenderAgentMarkdown(c *ui.Context, args AgentMarkdownRender
 			opts = a.AgentMarkdownOptions(c, t, pv, args.BlockID, projectRoot, args.Tx, style)
 		}
 	}
-	return toolcards.RenderAgentMarkdownElement(c, toolcards.AgentMarkdownElementOpts{
+	el := toolcards.RenderAgentMarkdownElement(c, toolcards.AgentMarkdownElementOpts{
 		Source:       src,
 		Opts:         opts,
 		Tone:         args.Tone,
@@ -79,6 +79,12 @@ func (a *Controller) RenderAgentMarkdown(c *ui.Context, args AgentMarkdownRender
 		MaxLines:     args.MaxLines,
 		Streaming:    args.Streaming,
 	})
+	if args.MaxLines == 1 {
+		// A one-line preview labels a row, pill, or button that owns the
+		// interaction; the text must not take the pointer from it.
+		el = el.IgnoreInput(true)
+	}
+	return el
 }
 
 // renderAgentSummaryMarkdown renders agent-generated summary text with the

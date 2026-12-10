@@ -60,6 +60,7 @@ type chatTurnSegState struct {
 	effectiveActiveTurnID    string
 	terminalAnswerKey        string
 	rawTerminalAnswerKey     string
+	latestTurnActive         bool
 	turnHovered              bool
 	isLatestTurn             bool
 	segIdx                   *int
@@ -571,6 +572,24 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 				Source: src, Style: AgentMarkdownUserStyle, Tone: tone,
 			})
 		},
+		RenderBody: func(bc *ui.Context, body ui.Element, item outboxui.Entry) bool {
+			root := a.agentBlockProjectRoot(blk.ID, sess.ID)
+			a.renderAgentUserMessageBody(bc, body, agentUserMsgBodyArgs{
+				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
+				location: a.AgentMessageLocation(blk.ID, root),
+				Item: &AgentRenderItem{
+					ID:          item.ID,
+					UIKey:       "outbox-" + item.ID,
+					Kind:        "user",
+					Text:        item.Prompt,
+					Attachments: item.Attachments,
+					Media:       item.Media,
+					Skills:      item.Skills,
+					Mentions:    item.Mentions,
+				},
+			})
+			return true
+		},
 	})
 	a.renderAgentSessionNoticesBar(c, p, tones, surf, tx, sv, sess)
 	a.Host.Companion().RenderSideChatWaitingBanner(c, p, tx, blk.ID, sess)
@@ -735,6 +754,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 						effectiveActiveTurnID:    effectiveActiveTurnID,
 						terminalAnswerKey:        terminalAnswerKey,
 						rawTerminalAnswerKey:     rawTerminalAnswerKey,
+						latestTurnActive:         latestTurnActive,
 						turnHovered:              turnHovered,
 						isLatestTurn:             isLatestTurn,
 						segIdx:                   &segIdx,
@@ -764,7 +784,19 @@ func (a *Controller) renderChatPaneTurnSegments(
 	seenTraceKeys, seenAnswered := st.seenTraceKeys, st.seenAnswered
 	lastAssistantInterrupted := *st.lastAssistantInterrupted
 	seenAnswerInTurn := false
-	for _, seg := range turn {
+	turnHasReplyItem := false
+	lastTracePos := -1
+	for pos, s := range turn {
+		if s.AnswerItem != nil || (s.NotificationItem != nil && agentchat.IsRestrictedAnswerItem(s.NotificationItem)) {
+			turnHasReplyItem = true
+		}
+		if s.UserItem == nil && s.CompactionItem == nil && s.NotificationItem == nil && !s.IsPostAnswerTail {
+			lastTracePos = pos
+		}
+	}
+	turnSettledWithoutReply := !st.latestTurnActive && !turnHasReplyItem &&
+		!(st.isLatestTurn && (sv.Interrupted || sv.TurnError != "" || sv.Status == "interrupted" || sv.Status == "error" || sv.Status == "running"))
+	for pos, seg := range turn {
 		curIdx := segIdx
 		segIdx++
 		if seg.UserItem != nil {
@@ -846,6 +878,7 @@ func (a *Controller) renderChatPaneTurnSegments(
 				a.RenderAgentTurnTrace(c, AgentTimelineTraceCtx{
 					T: t, P: p, Tones: tones, Tx: tx, Pv: pv, BlockID: blk.ID,
 					Sv: sv, ProjectRoot: proj.RootPath, TraceKey: traceKey,
+					SettledWithoutReply: turnSettledWithoutReply && pos == lastTracePos,
 				}, sess.ID, seg, traceInfo)
 			}
 			if answerReady {

@@ -729,3 +729,105 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 		t.Fatalf("expected standalone manual /compact divider to remain visible, texts=%v", tt.Texts())
 	}
 }
+
+func TestSettledTurnWithoutReplySurfacesTrailingThoughtAndHint(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("EmptyReplyFallback", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Check empty reply fallback", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	tt := newTester(t, a)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Hydration.Hydrated = true
+	sv.Status, sv.ActiveTurnID = "idle", ""
+	const trailingThought = "确认理解，我先逐项复述，确保全部改完再回复。"
+	sv.Items = []*chat.AgentRenderItem{
+		{ID: "u-1", TurnID: "t-empty", Kind: "user", Completed: true, Status: "completed", Text: "全局都扫描下"},
+		{ID: "c-1", TurnID: "t-empty", Kind: "commentary", Completed: true, Status: "completed", Text: "我先做全局审计。"},
+		{ID: "cmd-1", TurnID: "t-empty", Kind: "command", Completed: true, Status: "completed", Command: "rg -n RenderAgentMarkdown .", DurationMs: 5000},
+		{
+			ID: "cmp-1", TurnID: "t-empty", Kind: "compaction", Completed: true, Status: "completed", DurationMs: 12000,
+			DetailMeta: chat.AgentRenderDetailMeta{CompactedFromTokens: 180_000, CompactedToTokens: 32_000},
+		},
+		{ID: "th-last", TurnID: "t-empty", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: trailingThought, DurationMs: 2000},
+	}
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	workedBtn, okWorked := findAccessContaining(tt, "Worked for ")
+	if !okWorked {
+		t.Fatalf("expected Worked for disclosure row, texts=%v access=%+v", tt.Texts(), tt.AccessAll())
+	}
+	if hasAccessContaining(tt, "Ran rg -n RenderAgentMarkdown .") {
+		t.Fatalf("expected command step to stay collapsed inside Worked for, texts=%v", tt.Texts())
+	}
+	if !tt.HasText(trailingThought) {
+		t.Fatalf("expected settled empty-reply turn to surface trailing thought below Worked for; texts=%v", tt.Texts())
+	}
+	noReplyHint := a.msg().AgentNoFinalReplyHint()
+	if !tt.HasText(noReplyHint) {
+		t.Fatalf("expected %q hint below settled empty-reply turn; texts=%v", noReplyHint, tt.Texts())
+	}
+	saveSnapshot(t, tt, "settled-no-reply-collapsed")
+
+	// Expanding Worked for keeps the hint without duplicating the trailing thought.
+	tt.ClickAt(workedBtn.Bounds.X+16, workedBtn.Bounds.Y+workedBtn.Bounds.H/2)
+	tt.Frame()
+	tt.Frame()
+	saveSnapshot(t, tt, "settled-no-reply-expanded")
+	if !hasAccessContaining(tt, "Ran rg -n RenderAgentMarkdown .") {
+		t.Fatalf("expected command step inside expanded Worked for, texts=%v", tt.Texts())
+	}
+	if !tt.HasText(noReplyHint) {
+		t.Fatalf("expected %q hint to remain visible when Worked for is expanded; texts=%v", noReplyHint, tt.Texts())
+	}
+	thoughtOccurrences := 0
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "确认理解，我先逐项复述") {
+			thoughtOccurrences++
+		}
+	}
+	if thoughtOccurrences != 1 {
+		t.Fatalf("expected trailing thought to render once when Worked for is expanded, got %d; texts=%v", thoughtOccurrences, tt.Texts())
+	}
+
+	// Turns with a real assistant reply, standalone /compact, or user_shell must NOT emit extra no-reply hints.
+	sv.Items = append(sv.Items,
+		&chat.AgentRenderItem{ID: "u-2", TurnID: "t-ok", Kind: "user", Completed: true, Status: "completed", Text: "Run build"},
+		&chat.AgentRenderItem{ID: "cmd-2", TurnID: "t-ok", Kind: "command", Completed: true, Status: "completed", Command: "go build .", DurationMs: 2000},
+		&chat.AgentRenderItem{ID: "a-2", TurnID: "t-ok", Kind: "assistant", Completed: true, Status: "completed", Text: "Build succeeded."},
+		&chat.AgentRenderItem{ID: "u-3", TurnID: "t-cmp", Kind: "user", Completed: true, Status: "completed", Text: "/compact"},
+		&chat.AgentRenderItem{ID: "cmp-3", TurnID: "t-cmp", Kind: "compaction", Completed: true, Status: "completed", DurationMs: 8000},
+		&chat.AgentRenderItem{ID: "u-4", TurnID: "t-sh", Kind: "user", Completed: true, Status: "completed", Text: "!git status"},
+		&chat.AgentRenderItem{ID: "cmd-4", TurnID: "t-sh", Kind: "command", Source: "user_shell", Completed: true, Status: "completed", Command: "git status"},
+	)
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	hintCount := 0
+	for _, txt := range tt.Texts() {
+		if txt == noReplyHint {
+			hintCount++
+		}
+	}
+	if hintCount != 1 {
+		t.Fatalf("expected exactly 1 %q hint (only on t-empty), got %d; texts=%v", noReplyHint, hintCount, tt.Texts())
+	}
+}

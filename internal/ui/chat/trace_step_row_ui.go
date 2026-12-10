@@ -324,6 +324,51 @@ func renderAgentTraceToolStepStatusBadges(c *ui.Context, p kit.Palette, tx local
 	}
 }
 
+// renderAgentTraceApprovalBadges shows a settled approval on a trace row, so
+// the outcome stays readable while the tool card itself is collapsed.
+func renderAgentTraceApprovalBadges(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, item *AgentRenderItem) {
+	if item == nil {
+		return
+	}
+	outcome := strings.TrimSpace(item.ApprovalOutcome)
+	if outcome == "" {
+		return
+	}
+	var (
+		label       string
+		bg, border  ui.Color
+		fg          ui.Color
+	)
+	switch outcome {
+	case "accepted":
+		label, bg, border, fg = tx.AgentReqOutcomeAccepted(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer
+	case "acceptedForSession":
+		label, bg, border, fg = tx.AgentReqOutcomeAcceptedSession(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer
+	case "acceptedWithRule":
+		label, bg, border, fg = tx.AgentReqOutcomeAcceptedRule(), p.SuccessContainer, p.Success.Alpha(0.28), p.SuccessOnContainer
+	case "declined":
+		label, bg, border, fg = tx.AgentReqOutcomeDeclined(), p.WarningContainer, p.Warning.Alpha(0.30), p.WarningOnContainer
+	case "cancelled":
+		label, bg, border, fg = tx.AgentReqOutcomeCancelled(), tones.CardBg, tones.CardBorder, tones.Secondary
+	case "answered":
+		label, bg, border, fg = tx.AgentReqOutcomeAnswered(), p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer
+	default:
+		return
+	}
+	badge := func(text string, b, brd, f ui.Color) {
+		ui.Box(c).Padding(1, 5).Radius(4).Background(b).Border(0.5, brd).Shrink(0).Children(func() {
+			ui.Text(c, text).FontSize(10).TextColor(f).SingleLine()
+		})
+	}
+	badge(label, bg, border, fg)
+	switch item.HandlerAttribution {
+	case "user":
+		badge(tx.AgentReqAttrByUser(), tones.CardBg, tones.CardBorder, tones.Secondary)
+	case "dispatcher":
+		badge(tx.AgentReqAttrByDispatcher(), p.InfoContainer, p.Info.Alpha(0.26), p.InfoOnContainer)
+	}
+}
+
 func (a *Controller) renderAgentTraceToolStepHeader(c *ui.Context, args AgentTraceToolStepArgs, step agentTraceStepView) {
 	t, p, tones, tx, pv, blockID, sv, projectRoot, item :=
 		args.T, args.P, args.Tones, args.Tx, args.Pv, args.BlockID, args.Sv, args.ProjectRoot, args.Item
@@ -402,6 +447,7 @@ func (a *Controller) renderAgentTraceToolStepHeader(c *ui.Context, args AgentTra
 				}
 				a.renderStepInlineMetaSummary(c, t, p, tones, tx, projectRoot, item)
 				renderAgentTraceToolStepStatusBadges(c, p, tx, item)
+				renderAgentTraceApprovalBadges(c, p, tones, tx, item)
 				if hasDetail {
 					chevColor := metaColor
 					if failed {

@@ -38,6 +38,7 @@ type AgentTimelineTraceCtx struct {
 	AutoOpenThoughtKey  string
 	previewedThoughtKey string
 	CompactSubagents    bool
+	SettledWithoutReply bool
 }
 
 type agentThoughtOpenMode uint8
@@ -552,6 +553,9 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 					ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
 						ui.Text(c, failBadge).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
 					})
+				}
+				if !expanded && !showingLiveThought && st.activeTool != nil {
+					renderAgentTraceApprovalBadges(c, p, tc.Tones, tx, st.activeTool)
 				}
 				kit.RenderAgentTraceChevron(c, rowProg*90, metaCol)
 			})
