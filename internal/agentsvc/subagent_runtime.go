@@ -416,6 +416,7 @@ func buildSubagentMetaAndItem(sess agentproto.Session, entry *liveSubagentEntry,
 		msg = cleanSubagentPromptText(entry.item.Subagents[0].Message)
 	}
 	resultPreview := agentproto.CleanSubagentResultPreview(sm.Result, subagentPreviewMaxRunes)
+	resultSource := agentproto.PreviewMarkdownSourceWithBudget(sm.Result, subagentPreviewMaxRunes)
 	text := resultPreview
 	if text == "" {
 		text = strings.TrimSpace(progress)
@@ -438,7 +439,7 @@ func buildSubagentMetaAndItem(sess agentproto.Session, entry *liveSubagentEntry,
 		ReasoningEffort:        sess.UserSelection.Effort,
 		Status:                 status,
 		Message:                msg,
-		Result:                 resultPreview,
+		Result:                 resultSource,
 		Progress:               progress,
 		StartedAtMs:            startedMs,
 		CompletedAtMs:          completedMs,
@@ -536,7 +537,7 @@ func (s *Service) syncSubagentAndEmit(p subagentSyncParams) {
 		Model:           p.model,
 		ReasoningEffort: p.effort,
 		Prompt:          cleanSubagentPromptText(p.prompt),
-		Result:          agentproto.CleanSubagentResultPreview(p.result, subagentResultMaxChars),
+		Result:          agentproto.PreviewMarkdownSourceWithBudget(p.result, subagentResultMaxChars),
 		StartedAtMs:     p.startedAtMs,
 		CompletedAtMs:   p.completedAtMs,
 	}

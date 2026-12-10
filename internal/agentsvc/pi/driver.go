@@ -11,6 +11,7 @@ import (
 	"kong/internal/agentsvc"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,9 @@ type Options struct {
 	ExecutablePath string
 	// ResolveExecutablePath dynamically resolves the user's configured/detected `pi` binary.
 	ResolveExecutablePath func(ctx context.Context) string
+	// RuntimePath dynamically resolves the merged shell PATH used to spawn `pi`.
+	// Pi is a Node script, so its shebang needs the Node installation directory on PATH.
+	RuntimePath func(ctx context.Context) string
 	// TransportFactory overrides subprocess spawning in unit tests.
 	TransportFactory TransportFactory
 	// ModelCatalogProvider optionally overrides model listing.
@@ -47,6 +51,7 @@ type Driver struct {
 	svc          *agentsvc.Service
 	exePath      string
 	resolveExe   func(ctx context.Context) string
+	runtimePath  func(ctx context.Context) string
 	factory      TransportFactory
 	modelCatalog func(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error)
 	skillCatalog func(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error)
@@ -58,6 +63,7 @@ type Driver struct {
 	sessions             map[*Session]struct{}
 	discoveredModel      []agentproto.ModelOption
 	modelProviderBy      map[string]string // modelId -> provider
+	modelIDBySlug        map[string]string // slug -> modelId
 	modelContextWindowBy map[string]int64  // modelId / provider/modelId -> contextWindow
 }
 
@@ -71,12 +77,14 @@ func NewDriver(opts Options) *Driver {
 		svc:                  opts.Service,
 		exePath:              strings.TrimSpace(opts.ExecutablePath),
 		resolveExe:           opts.ResolveExecutablePath,
+		runtimePath:          opts.RuntimePath,
 		factory:              opts.TransportFactory,
 		modelCatalog:         opts.ModelCatalogProvider,
 		skillCatalog:         opts.SkillCatalogProvider,
 		idleTimeout:          idleTimeout,
 		sessions:             make(map[*Session]struct{}),
 		modelProviderBy:      make(map[string]string),
+		modelIDBySlug:        make(map[string]string),
 		modelContextWindowBy: make(map[string]int64),
 	}
 }
@@ -96,6 +104,40 @@ func (d *Driver) resolveExecutable(ctx context.Context) string {
 		}
 	}
 	return "pi"
+}
+
+func (d *Driver) spawnEnv(ctx context.Context, extra map[string]string) []string {
+	var env []string
+	mergedPath := ""
+	if d.runtimePath != nil {
+		mergedPath = strings.TrimSpace(d.runtimePath(ctx))
+	}
+	if mergedPath == "" && d.svc != nil {
+		mergedPath = strings.TrimSpace(d.svc.MergedRuntimePath(ctx))
+	}
+	if mergedPath != "" {
+		env = append(env, "PATH="+mergedPath)
+	}
+	for k, v := range extra {
+		if strings.TrimSpace(k) != "" {
+			env = setProcessEnv(env, k, v)
+		}
+	}
+	return env
+}
+
+func setProcessEnv(env []string, key, value string) []string {
+	for i, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
+			env[i] = key + "=" + value
+			return env
+		}
+	}
+	return append(env, key+"="+value)
 }
 
 type piStateData struct {
@@ -120,9 +162,9 @@ type piModelEntry struct {
 	ContextWindow int      `json:"contextWindow"`
 }
 
-func parsePiModelsData(raw json.RawMessage) ([]agentproto.ModelOption, map[string]string, map[string]int64) {
+func parsePiModelsData(raw json.RawMessage) ([]agentproto.ModelOption, map[string]string, map[string]string, map[string]int64) {
 	if len(raw) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	var wrapped struct {
 		Models []piModelEntry `json:"models"`
@@ -134,10 +176,11 @@ func parsePiModelsData(raw json.RawMessage) ([]agentproto.ModelOption, map[strin
 		_ = json.Unmarshal(raw, &entries)
 	}
 	if len(entries) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	out := make([]agentproto.ModelOption, 0, len(entries))
 	provMap := make(map[string]string, len(entries))
+	idMap := make(map[string]string, len(entries))
 	ctxWinMap := make(map[string]int64, len(entries))
 	seen := make(map[string]bool, len(entries))
 	for _, e := range entries {
@@ -158,6 +201,8 @@ func parsePiModelsData(raw json.RawMessage) ([]agentproto.ModelOption, map[strin
 			provMap[id] = prov
 			provMap[slug] = prov
 		}
+		idMap[id] = id
+		idMap[slug] = id
 		if e.ContextWindow > 0 {
 			ctxWinMap[id] = int64(e.ContextWindow)
 			ctxWinMap[slug] = int64(e.ContextWindow)
@@ -187,10 +232,10 @@ func parsePiModelsData(raw json.RawMessage) ([]agentproto.ModelOption, map[strin
 			InputModalities:        modalities,
 		})
 	}
-	return out, provMap, ctxWinMap
+	return out, provMap, idMap, ctxWinMap
 }
 
-func (d *Driver) cacheModels(models []agentproto.ModelOption, provMap map[string]string, ctxWinMap map[string]int64) {
+func (d *Driver) cacheModels(models []agentproto.ModelOption, provMap, idMap map[string]string, ctxWinMap map[string]int64) {
 	if len(models) == 0 {
 		return
 	}
@@ -200,6 +245,9 @@ func (d *Driver) cacheModels(models []agentproto.ModelOption, provMap map[string
 	d.discoveredModel = cp
 	for k, v := range provMap {
 		d.modelProviderBy[k] = v
+	}
+	for k, v := range idMap {
+		d.modelIDBySlug[k] = v
 	}
 	for k, v := range ctxWinMap {
 		d.modelContextWindowBy[k] = v
@@ -228,13 +276,20 @@ func (d *Driver) lookupProviderForModel(rawModel string) (provider, modelID stri
 	if m == "" {
 		return "", ""
 	}
+	d.mu.RLock()
+	p := d.modelProviderBy[m]
+	id := d.modelIDBySlug[m]
+	d.mu.RUnlock()
+	if p != "" {
+		if id == "" {
+			id = m
+		}
+		return p, id
+	}
 	if p, rest, ok := strings.Cut(m, "/"); ok && strings.TrimSpace(p) != "" && strings.TrimSpace(rest) != "" {
 		return strings.TrimSpace(p), strings.TrimSpace(rest)
 	}
-	d.mu.RLock()
-	p := d.modelProviderBy[m]
-	d.mu.RUnlock()
-	return p, m
+	return "", m
 }
 
 // OpenSession launches a `pi --mode rpc` subprocess, queries initial state and models,
@@ -251,6 +306,9 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	d.mu.RUnlock()
 
 	args := []string{"--mode", "rpc"}
+	if cfg.Ephemeral {
+		args = append(args, "--no-session")
+	}
 	if resume := strings.TrimSpace(cfg.ResumeNativeThreadID); resume != "" {
 		args = append(args, "--session", resume)
 	}
@@ -258,6 +316,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		ExecutablePath: d.resolveExecutable(ctx),
 		Args:           args,
 		Dir:            strings.TrimSpace(cfg.Cwd),
+		Env:            d.spawnEnv(ctx, cfg.ExtraEnv),
 	}
 	instID := strings.TrimSpace(cfg.ProviderInstanceID)
 	if instID == "" {
@@ -299,8 +358,8 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 
 	// 1. Fetch available models so model switches can resolve provider/modelId cleanly.
 	if mResp, mErr := client.Call(rpcCtx, "get_available_models", nil); mErr == nil {
-		models, provMap, ctxWinMap := parsePiModelsData(mResp.Data)
-		d.cacheModels(models, provMap, ctxWinMap)
+		models, provMap, idMap, ctxWinMap := parsePiModelsData(mResp.Data)
+		d.cacheModels(models, provMap, idMap, ctxWinMap)
 	}
 
 	// 2. Fetch current session state (sessionFile, active model, thinkingLevel).
@@ -389,6 +448,7 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 		Spec: SpawnSpec{
 			ExecutablePath: d.resolveExecutable(probeCtx),
 			Args:           []string{"--mode", "rpc", "--no-session"},
+			Env:            d.spawnEnv(probeCtx, nil),
 		},
 		Factory: d.factory,
 	})
@@ -401,11 +461,11 @@ func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]a
 	if err != nil {
 		return nil, agentsvc.ErrUnsupportedCapability
 	}
-	models, provMap, ctxWinMap := parsePiModelsData(resp.Data)
+	models, provMap, idMap, ctxWinMap := parsePiModelsData(resp.Data)
 	if len(models) == 0 {
 		return nil, agentsvc.ErrUnsupportedCapability
 	}
-	d.cacheModels(models, provMap, ctxWinMap)
+	d.cacheModels(models, provMap, idMap, ctxWinMap)
 	return models, nil
 }
 

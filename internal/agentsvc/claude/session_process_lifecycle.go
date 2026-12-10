@@ -311,6 +311,7 @@ func (s *Session) handleProcessExit(proc *claudeSDK.Session, exitErr error) {
 	s.tasks.foregroundTasks = nil
 	s.tasks.ignoredTaskIds = nil
 	s.tasks.activeBgTasks = nil
+	s.tasks.subagentOwnedTasks = nil
 	s.tasks.heldWakeNotifications = nil
 	s.tasks.bgTaskStartedAt = nil
 	s.tasks.bgTaskLastActivityAt = nil

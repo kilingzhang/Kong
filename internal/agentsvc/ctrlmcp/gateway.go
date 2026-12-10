@@ -79,13 +79,14 @@ func (s *notificationSub) close() {
 // (Bearer SHA-256 token auth + SSE notifications/tools/list_changed) and an in-process fast path
 // (VisibleTools / CallTool) for Codex RegisterDynamicTool.
 type Gateway struct {
-	tokens           *TokenRegistry
-	sessionLookup    func(sessionID string) (*agentproto.Session, bool)
-	swarmAuth        SwarmAuthLookup
-	withAuthLock     func(sessionID string, fn func() error) error
-	onToolsChanged   func(sessionID string)
-	worktreeEligible func(sess *agentproto.Session) bool
-	deviceEligible   func(sess *agentproto.Session) bool
+	tokens            *TokenRegistry
+	sessionLookup     func(sessionID string) (*agentproto.Session, bool)
+	swarmAuth         SwarmAuthLookup
+	withAuthLock      func(sessionID string, fn func() error) error
+	onToolsChanged    func(sessionID string)
+	worktreeEligible  func(sess *agentproto.Session) bool
+	deviceEligible    func(sess *agentproto.Session) bool
+	attachedForwarder func(ctx context.Context, caller CallerIdentity, name string, args json.RawMessage) (json.RawMessage, error)
 
 	mu          sync.RWMutex
 	tools       map[string]*registeredTool
@@ -315,9 +316,19 @@ func (g *Gateway) SetDeviceEligible(fn func(sess *agentproto.Session) bool) {
 		sids = append(sids, sid)
 	}
 	g.mu.Unlock()
-	for _, sid := range sids {
-		g.NotifyToolsChanged(sid)
+	if fn != nil {
+		for _, sid := range sids {
+			g.NotifyToolsChanged(sid)
+		}
 	}
+}
+
+// SetAttachedCapabilityForwarder installs a hook that routes service_* and device_*
+// calls from remote attached workspace sessions back to Workspace Host A.
+func (g *Gateway) SetAttachedCapabilityForwarder(fn func(ctx context.Context, caller CallerIdentity, name string, args json.RawMessage) (json.RawMessage, error)) {
+	g.mu.Lock()
+	g.attachedForwarder = fn
+	g.mu.Unlock()
 }
 
 func isDeviceToolName(name string) bool {
@@ -783,6 +794,17 @@ func (g *Gateway) executeToolCall(
 		}
 		if err := checkTargetAccess(effectiveCheck, name, effectiveRisk, caller, liveSess, args, swarmAuth); err != nil {
 			return err
+		}
+
+		if liveSess != nil && liveSess.HasAttachedWorkspace() && (strings.HasPrefix(name, "service_") || strings.HasPrefix(name, "device_")) {
+			g.mu.RLock()
+			fwd := g.attachedForwarder
+			g.mu.RUnlock()
+			if fwd != nil {
+				handler = func(c context.Context, ci CallerIdentity, raw json.RawMessage) (json.RawMessage, error) {
+					return fwd(c, ci, name, raw)
+				}
+			}
 		}
 
 		if handler == nil {

@@ -611,6 +611,7 @@ func extractInlineTranscriptAttachments(text string) (string, []agentproto.Media
 		}{
 			{"[Image:", agentproto.MediaKindLocalImage},
 			{"[Audio:", agentproto.MediaKindLocalAudio},
+			{"[Video:", agentproto.MediaKindLocalVideo},
 			{"[File:", agentproto.MediaKindFile},
 		} {
 			if strings.HasPrefix(trimmed, spec.prefix) && strings.HasSuffix(trimmed, "]") {
@@ -742,11 +743,13 @@ func parseAttachedFileRef(line string) (agentproto.MediaInput, bool) {
 }
 
 func attachmentMediaKind(path string) string {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".tif", ".tiff", ".bmp":
+	switch {
+	case agentproto.IsImageAttachmentExt(path) || strings.EqualFold(filepath.Ext(path), ".heic") || strings.EqualFold(filepath.Ext(path), ".heif"):
 		return agentproto.MediaKindLocalImage
-	case ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".webm", ".opus":
+	case agentproto.IsAudioAttachmentExt(path):
 		return agentproto.MediaKindLocalAudio
+	case agentproto.IsVideoAttachmentExt(path):
+		return agentproto.MediaKindLocalVideo
 	default:
 		return agentproto.MediaKindFile
 	}

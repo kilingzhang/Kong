@@ -205,8 +205,10 @@ type ManageArgs struct {
 	N         int                   `json:"n,omitempty"`
 	Tasks     []string              `json:"tasks,omitempty"`
 	Channels  []string              `json:"channels,omitempty"`
-	Title     string                `json:"title,omitempty"`
-	Plan      *agentproto.SwarmPlan `json:"plan,omitempty"`
+	Title           string                `json:"title,omitempty"`
+	ServerID        string                `json:"server_id,omitempty"`
+	WorkspaceAttach string                `json:"workspace_attach,omitempty"`
+	Plan            *agentproto.SwarmPlan `json:"plan,omitempty"`
 }
 
 // ManageResult is the JSON payload returned by swarm_manage.

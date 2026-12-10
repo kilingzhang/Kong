@@ -128,6 +128,7 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 				}
 				s.sched.schedMu.Unlock()
 			}
+			s.dropRestrictedAnswerText(sessionID, *ev.Item)
 			if ev.Item.Kind == "compaction" && strings.EqualFold(strings.TrimSpace(ev.Item.Status), "completed") {
 				s.observeStep(context.Background(), sessionID, StepEvent{
 					TurnID: firstNonEmptyString(ev.TurnID, s.activeTurn(sessionID)),
@@ -184,6 +185,19 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 
 	default:
 		s.emitEvent(ev)
+	}
+}
+
+// dropRestrictedAnswerText removes the text an answer streamed before the provider's safety
+// moderation restricted it, so turn outcomes, digests, hooks and wakes never receive that text.
+func (s *Service) dropRestrictedAnswerText(sessionID string, item agentproto.TurnItem) {
+	if !agentproto.IsRestrictedAnswer(item) {
+		return
+	}
+	s.sched.schedMu.Lock()
+	defer s.sched.schedMu.Unlock()
+	if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
+		tr.dropAssistantItemText(item.ID)
 	}
 }
 

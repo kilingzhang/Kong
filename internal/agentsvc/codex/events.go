@@ -167,6 +167,7 @@ func (d *Driver) attachClientListeners(client *protocol.Client, acceptLegacy boo
 			client.OnAccountLoginCompleted(d.onAccountLoginCompleted)
 			return func() { client.OnAccountLoginCompleted(nil) }
 		}(),
+		client.AddAccountUpdatedListener(d.onAccountUpdated),
 		client.AddSkillsChangedListener(func(protocol.SkillsChangedNotification) {
 			if d.svc != nil {
 				d.svc.InvalidateSkillsCache()

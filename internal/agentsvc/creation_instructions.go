@@ -17,6 +17,9 @@ func (s *Service) composeCodexDeveloperInstructions(sess agentproto.Session, pro
 	if base := strings.TrimSpace(s.CreationInstructions(sess, proj)); base != "" {
 		parts = append(parts, base)
 	}
+	if attNote := strings.TrimSpace(AttachedWorkspaceInstructions(sess, proj)); attNote != "" {
+		parts = append(parts, attNote)
+	}
 	hasScheduled := false
 	var ctxBlocks []string
 	for _, blk := range plan.AppendContext {

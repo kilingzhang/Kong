@@ -465,6 +465,10 @@ func (st *sessionStreamState) noteLiveEventWithOutputLocked(ev agentproto.Sessio
 		st.noteLiveItemStartedLocked(ev, turnID)
 	case "agent_delta":
 		if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
+			// A restricted answer stays text-less even if a late delta follows its completion.
+			if agentproto.IsRestrictedAnswer(li.item) {
+				break
+			}
 			if ev.Phase != "" {
 				li.item.Phase = ev.Phase
 			}
@@ -587,6 +591,10 @@ func (st *sessionStreamState) noteLiveItemStartedLocked(ev agentproto.SessionEve
 			next.StartedAtMs = time.Now().UnixMilli()
 		}
 	}
+	if agentproto.IsRestrictedAnswer(next) {
+		li.replaceItem(next)
+		return
+	}
 	if next.Text == "" {
 		next.Text = prev.Text
 	}
@@ -627,6 +635,11 @@ func (st *sessionStreamState) noteLiveItemCompletedLocked(ev agentproto.SessionE
 		} else if next.StartedAtMs > 0 && next.CompletedAtMs > next.StartedAtMs {
 			next.DurationMs = next.CompletedAtMs - next.StartedAtMs
 		}
+	}
+	// A restricted answer must not inherit the text streamed before moderation restricted it.
+	if agentproto.IsRestrictedAnswer(next) {
+		li.replaceItem(next)
+		return
 	}
 	if next.Status != "failed" {
 		if len(prev.Text) > len(next.Text) && (next.Text == "" || strings.HasSuffix(next.Text, "\n…")) {

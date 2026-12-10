@@ -731,6 +731,16 @@ func (s *Service) runExternalCLIWorker(opCtx context.Context, spec externalCLIWo
 		s.maybeBroadcastExternalCLIState(st)
 		return
 	}
+	if cand.Valid && rt.TargetVersion != "" && cand.VersionRaw != "" && compareSemverStrings(cand.VersionRaw, rt.TargetVersion) < 0 {
+		rt.Phase = agentproto.BinaryPhaseFailed
+		rt.ProgressLine = ""
+		rt.ErrorKind = "verify_failed"
+		rt.ErrorDetail = fmt.Sprintf("%s finished, but the installed version is still %s (expected %s). The package registry may not have the target version yet.", desc, cand.VersionRaw, rt.TargetVersion)
+		st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
+		s.extCLI.mu.Unlock()
+		s.maybeBroadcastExternalCLIState(st)
+		return
+	}
 	rt.Phase = agentproto.BinaryPhaseSucceeded
 	rt.ProgressLine = ""
 	rt.ErrorKind = ""

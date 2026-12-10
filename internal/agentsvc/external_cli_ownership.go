@@ -105,6 +105,7 @@ type extCLIOwnershipCtx struct {
 	normReal           string
 	npmPkg             string
 	npmPrefix          string
+	npmRegistry        string
 	baseEnv            []string
 	mergedPath         string
 	miseUpgradeAllowed bool
@@ -142,6 +143,7 @@ func (s *Service) populateExternalCLIOwnership(
 		normReal:           filepath.ToSlash(strings.ToLower(realPath)),
 		npmPkg:             npmPkg,
 		npmPrefix:          detectExactNPMGlobalPrefix(realPath, npmPkg),
+		npmRegistry:        s.effectiveNPMRegistryURL(),
 		baseEnv:            baseEnv,
 		mergedPath:         mergedPath,
 		miseUpgradeAllowed: miseUpgradeAllowed,
@@ -359,8 +361,8 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 		npmBin := findCommandNearOrPath(filepath.Join(in.npmPrefix, "bin", "npm"), "npm", in.mergedPath)
 		cand.Source = agentproto.BinarySourceNpm
 		cand.UpdateBin = npmBin
-		cand.UpdateArgs = []string{"install", "-g", "--prefix", in.npmPrefix, "--allow-scripts=" + in.npmPkg, in.npmPkg + "@latest"}
-		cand.UpdateCommand = "npm install -g " + in.npmPkg + "@latest"
+		cand.UpdateArgs = []string{"install", "-g", "--prefix", in.npmPrefix, "--allow-scripts=" + in.npmPkg, "--registry=" + in.npmRegistry, in.npmPkg + "@latest"}
+		cand.UpdateCommand = "npm install -g --registry=" + in.npmRegistry + " " + in.npmPkg + "@latest"
 		return true
 	}
 
@@ -467,6 +469,7 @@ func (s *Service) resolveExternalCLIInstallCommand(drv string, baseEnv []string,
 	npmBin, npmErr := findBinaryInPath(mergedPath, "npm")
 	bunBin, bunErr := findBinaryInPath(mergedPath, "bun")
 	pnpmBin, pnpmErr := findBinaryInPath(mergedPath, "pnpm")
+	npmRegistry := s.effectiveNPMRegistryURL()
 	pkgInstall := func(pkg string, allowScripts bool) (string, []string, string, []string, bool) {
 		if npmErr == nil {
 			if runtime.GOOS == "windows" {
@@ -476,12 +479,12 @@ func (s *Service) resolveExternalCLIInstallCommand(drv string, baseEnv []string,
 					_ = os.MkdirAll(filepath.Join(appData, "npm"), 0o755)
 				}
 			}
-			a := []string{"install", "-g"}
+			a := []string{"install", "-g", "--registry=" + npmRegistry}
 			if allowScripts {
 				a = append(a, "--allow-scripts="+pkg)
 			}
 			a = append(a, pkg+"@latest")
-			return npmBin, a, "npm install -g " + pkg + "@latest", baseEnv, true
+			return npmBin, a, "npm install -g --registry=" + npmRegistry + " " + pkg + "@latest", baseEnv, true
 		}
 		if bunErr == nil {
 			return bunBin, []string{"i", "-g", pkg + "@latest"}, "bun i -g " + pkg + "@latest", baseEnv, true

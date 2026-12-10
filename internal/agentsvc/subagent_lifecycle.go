@@ -175,7 +175,7 @@ func (s *Service) handleChildTurnCompleted(sess agentproto.Session, turnStatus s
 		subStatus = agentproto.SubagentStatusFailed
 	}
 	rawResult := extractFinalSubagentReply(completedItems, errMsg)
-	storedResult := agentproto.CleanSubagentResultPreview(rawResult, subagentResultMaxChars)
+	storedResult := agentproto.PreviewMarkdownSourceWithBudget(rawResult, subagentResultMaxChars)
 	nowMs := time.Now().UnixMilli()
 	sm := subMetaVal(sess)
 
@@ -453,7 +453,7 @@ func (s *Service) maybeWakeIdleParentForSubagent(childSess agentproto.Session, o
 	}
 	wakeMeta.Title = title
 	wakeMeta.Status = firstNonEmptyString(outcome, wakeMeta.Status, agentproto.SubagentStatusCompleted)
-	if resPreview := agentproto.CleanSubagentResultPreview(rawBody, subagentPreviewMaxRunes); resPreview != "" {
+	if resPreview := agentproto.PreviewMarkdownSourceWithBudget(rawBody, subagentPreviewMaxRunes); resPreview != "" {
 		wakeMeta.Result = resPreview
 	}
 
@@ -786,7 +786,7 @@ func (s *Service) applyFoldedSubagentsToTurn(parentSess agentproto.Session, turn
 				Model:           f.model,
 				ReasoningEffort: f.effort,
 				Prompt:          cleanPrompt,
-				Result:          agentproto.CleanSubagentResultPreview(f.result, subagentResultMaxChars),
+				Result:          agentproto.PreviewMarkdownSourceWithBudget(f.result, subagentResultMaxChars),
 				StartedAtMs:     f.start,
 				CompletedAtMs:   f.end,
 			})

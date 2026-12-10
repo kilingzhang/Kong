@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -583,10 +584,24 @@ type claudeInitProbeModel struct {
 	SupportsFastMode      *bool    `json:"supportsFastMode"`
 }
 
+// claudeProbeString accepts a JSON string and ignores any other JSON value. Older CLIs send a
+// plugin's unquoted YAML `argument-hint: [a|b]` as an array, and one such field must not make
+// the whole initialize response fail to decode (T3 Code #50299).
+type claudeProbeString string
+
+func (s *claudeProbeString) UnmarshalJSON(raw []byte) error {
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		text = ""
+	}
+	*s = claudeProbeString(text)
+	return nil
+}
+
 type claudeInitProbeCommand struct {
-	Name         string `json:"name"`
-	Description  string `json:"description"`
-	ArgumentHint string `json:"argumentHint"`
+	Name         claudeProbeString `json:"name"`
+	Description  claudeProbeString `json:"description"`
+	ArgumentHint claudeProbeString `json:"argumentHint"`
 }
 
 func parseClaudeInitProbeResponse(raw json.RawMessage, out *agentproto.ClaudeCapabilitiesProbe) {
@@ -655,6 +670,12 @@ func parseClaudeInitModels(models []claudeInitProbeModel, out *agentproto.Claude
 				}
 			}
 		}
+		// Claude Code 2.1.337+ lists a model that ANTHROPIC_DEFAULT_*_MODEL names only as the
+		// family rows, so those rows become that one model's row (T3 Code #51120).
+		if routed := claudeRoutedFamilyModel(slug, m.ResolvedModel); routed != "" {
+			slug = routed
+			m.DisplayName = routed
+		}
 		key := strings.ToLower(slug)
 		if seenModels[key] {
 			continue
@@ -674,6 +695,32 @@ func parseClaudeInitModels(models []claudeInitProbeModel, out *agentproto.Claude
 			out.Models[0].IsDefault = true
 		}
 	}
+}
+
+// claudeFamilyAliases are the values Claude Code reports for the models that the
+// ANTHROPIC_DEFAULT_*_MODEL variables name (T3 Code CLAUDE_CODE_FAMILY_ALIASES).
+var claudeFamilyAliases = []string{"opus", "sonnet", "haiku", "fable"}
+
+// claudeRoutedFamilyModel reports the model that ANTHROPIC_DEFAULT_*_MODEL points a family
+// alias at, when Claude Code lists that model only as the family rows. It returns an empty
+// string when the value is not a family alias, resolves to nothing, or resolves to a bundled
+// catalog model (including a dated snapshot or a cloud-backend id), which keeps its own family
+// row.
+func claudeRoutedFamilyModel(slug, resolvedModel string) string {
+	value := strings.ToLower(stripClaudeContextWindowSuffix(slug))
+	resolved := stripClaudeContextWindowSuffix(resolvedModel)
+	if resolved == "" || !slices.Contains(claudeFamilyAliases, value) {
+		return ""
+	}
+	catalog := agentproto.BuiltInClaudeModels()
+	lowered := strings.ToLower(resolved)
+	if _, ok := agentproto.ResolveClaudeCatalogModel(catalog, lowered); ok {
+		return ""
+	}
+	if _, ok := agentproto.ResolveClaudeCatalogModel(catalog, stripClaudeBackendDecoration(lowered)); ok {
+		return ""
+	}
+	return resolved
 }
 
 func buildClaudeInitModelOption(m claudeInitProbeModel, slug, defaultResolved string) agentproto.ModelOption {
@@ -784,13 +831,13 @@ func mergeClaudeInitSlashCommands(commands []claudeInitProbeCommand, out *agentp
 	out.SlashCommands = []string{"compact"}
 	out.SlashCommandDetails = []agentproto.ClaudeSlashCommand{{Name: "compact", Description: "Summarize conversation history to free context"}}
 	for _, cmd := range commands {
-		name := strings.TrimLeft(strings.TrimSpace(cmd.Name), "/")
+		name := strings.TrimLeft(strings.TrimSpace(string(cmd.Name)), "/")
 		if name == "" {
 			continue
 		}
 		low := strings.ToLower(name)
-		desc := strings.TrimSpace(cmd.Description)
-		hint := strings.TrimSpace(cmd.ArgumentHint)
+		desc := strings.TrimSpace(string(cmd.Description))
+		hint := strings.TrimSpace(string(cmd.ArgumentHint))
 		if idx, exists := cmdIndex[low]; exists {
 			if desc != "" {
 				out.SlashCommandDetails[idx].Description = desc

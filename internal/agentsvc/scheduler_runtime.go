@@ -75,6 +75,7 @@ type activeTurnTracking struct {
 	isSubagentWake       bool
 	resourceDiagnosticID string
 	assistantText        strings.Builder
+	assistantSpans       []assistantTextSpan
 	lastDeltaItemID      string
 	tokensUsed           int64
 	startedAt            time.Time
@@ -86,14 +87,65 @@ type activeTurnTracking struct {
 	isTransientFault     bool
 }
 
+// assistantTextSpan marks where one answer item's streamed text begins inside assistantText.
+// A span starts at the blank line that separates it from the previous item, if any.
+type assistantTextSpan struct {
+	itemID string
+	start  int
+}
+
 // appendAssistantDelta records streamed assistant text. Items are separated by
 // a blank line so the turn's text keeps the line structure of each item.
 func (tr *activeTurnTracking) appendAssistantDelta(itemID, delta string) {
-	if tr.assistantText.Len() > 0 && itemID != "" && itemID != tr.lastDeltaItemID {
+	startsItem := itemID != "" && itemID != tr.lastDeltaItemID
+	if startsItem {
+		tr.assistantSpans = append(tr.assistantSpans, assistantTextSpan{itemID: itemID, start: tr.assistantText.Len()})
+	}
+	if tr.assistantText.Len() > 0 && startsItem {
 		tr.assistantText.WriteString("\n\n")
 	}
 	tr.assistantText.WriteString(delta)
 	tr.lastDeltaItemID = itemID
+}
+
+// dropAssistantItemText removes the text that one answer item streamed before the provider
+// reported the answer as restricted, so no downstream consumer receives that text.
+func (tr *activeTurnTracking) dropAssistantItemText(itemID string) {
+	if itemID == "" {
+		return
+	}
+	dropAt := -1
+	for idx, span := range tr.assistantSpans {
+		if span.itemID == itemID {
+			dropAt = idx
+			break
+		}
+	}
+	if dropAt < 0 {
+		return
+	}
+	start := tr.assistantSpans[dropAt].start
+	end := tr.assistantText.Len()
+	if dropAt+1 < len(tr.assistantSpans) {
+		end = tr.assistantSpans[dropAt+1].start
+	}
+	kept := tr.assistantText.String()
+	kept = kept[:start] + kept[end:]
+	removed := end - start
+	if start == 0 && strings.HasPrefix(kept, "\n\n") {
+		kept = kept[2:]
+		removed += 2
+	}
+	tr.assistantText.Reset()
+	tr.assistantText.WriteString(kept)
+	for idx := dropAt + 1; idx < len(tr.assistantSpans); idx++ {
+		if idx == dropAt+1 {
+			tr.assistantSpans[idx].start = start
+			continue
+		}
+		tr.assistantSpans[idx].start -= removed
+	}
+	tr.assistantSpans = slices.Delete(tr.assistantSpans, dropAt, dropAt+1)
 }
 
 // RegisterSlashCommandHandler installs an all-engine slash command router (/goal, /orchestrator, /orc, /swarm).

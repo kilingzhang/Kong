@@ -623,3 +623,35 @@ func TestPiUsageDedupReasoningAndCompactStats(t *testing.T) {
 		t.Fatalf("unexpected post-compact stats snapshot = %+v", comp)
 	}
 }
+
+func TestPiLookupProviderForModelHandlesNestedIDs(t *testing.T) {
+	d := NewDriver(Options{})
+	models, provMap, idMap, ctxWinMap := parsePiModelsData(json.RawMessage(`{
+		"models": [
+			{"provider": "magpie", "id": "auto/deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash"},
+			{"provider": "anthropic", "id": "claude-sonnet-4-5", "name": "Claude Sonnet 4.5"}
+		]
+	}`))
+	if len(models) != 2 {
+		t.Fatalf("models = %d, want 2", len(models))
+	}
+	d.cacheModels(models, provMap, idMap, ctxWinMap)
+
+	cases := []struct {
+		input    string
+		provider string
+		modelID  string
+	}{
+		{"auto/deepseek-v4.1-flash", "magpie", "auto/deepseek-v4.1-flash"},
+		{"magpie/auto/deepseek-v4.1-flash", "magpie", "auto/deepseek-v4.1-flash"},
+		{"anthropic/claude-sonnet-4-5", "anthropic", "claude-sonnet-4-5"},
+		{"claude-sonnet-4-5", "anthropic", "claude-sonnet-4-5"},
+		{"openai/gpt-5.4", "openai", "gpt-5.4"},
+	}
+	for _, tc := range cases {
+		provider, modelID := d.lookupProviderForModel(tc.input)
+		if provider != tc.provider || modelID != tc.modelID {
+			t.Fatalf("lookupProviderForModel(%q) = %q/%q, want %q/%q", tc.input, provider, modelID, tc.provider, tc.modelID)
+		}
+	}
+}

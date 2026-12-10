@@ -361,7 +361,11 @@ func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string
 			}
 		}
 	}
+	s.cleanupAttachedWorkspaceSession(sessionID)
 	s.DeleteScheduledTasksForSession(sessionID)
+	if s.callbacks.onSessionArchived != nil {
+		s.callbacks.onSessionArchived(sessionID)
+	}
 	s.rescheduleAutoArchive()
 	s.notifyIndexChanged(snap)
 	return s.withPendingCounts(snap), nil

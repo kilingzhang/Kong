@@ -5,10 +5,13 @@ package remote
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"mime"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -133,6 +136,61 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	cwd := strings.TrimSpace(cfg.Cwd)
 	engine := agentproto.EngineForProfile(cfg.Profile)
 
+	createFreshRemote := func() (string, error) {
+		var createResp struct {
+			Session agentproto.Session `json:"session"`
+		}
+		if cfg.AttachedWorkspace != nil {
+			if err := client.Call(ctx, "agent.session.create", map[string]any{
+				"attached_workspace": cfg.AttachedWorkspace,
+				"ephemeral":          true,
+				"model":              model,
+				"reasoning_effort":   effort,
+				"runtime_mode":       mode,
+				"engine":             engine,
+				"attach":             true,
+			}, &createResp); err != nil {
+				return "", fmt.Errorf("remote attached agent.session.create (%s): %w", serverID, err)
+			}
+			sid := strings.TrimSpace(createResp.Session.ID)
+			if sid == "" {
+				return "", fmt.Errorf("remote attached agent.session.create (%s) returned empty session id", serverID)
+			}
+			return sid, nil
+		}
+		if cwd == "" {
+			return "", errors.New("remote OpenSession requires cwd for new remote session")
+		}
+		var projResp struct {
+			Project agentproto.Project `json:"project"`
+		}
+		if err := client.Call(ctx, "agent.project.add", map[string]any{
+			"name":      filepath.Base(cwd),
+			"root_path": cwd,
+		}, &projResp); err != nil {
+			return "", fmt.Errorf("remote agent.project.add (%s): %w", serverID, err)
+		}
+		if strings.TrimSpace(projResp.Project.ID) == "" {
+			return "", fmt.Errorf("remote agent.project.add (%s) returned empty project id", serverID)
+		}
+
+		if err := client.Call(ctx, "agent.session.create", map[string]any{
+			"project_id":       projResp.Project.ID,
+			"model":            model,
+			"reasoning_effort": effort,
+			"runtime_mode":     mode,
+			"engine":           engine,
+			"attach":           true,
+		}, &createResp); err != nil {
+			return "", fmt.Errorf("remote agent.session.create (%s): %w", serverID, err)
+		}
+		sid := strings.TrimSpace(createResp.Session.ID)
+		if sid == "" {
+			return "", fmt.Errorf("remote agent.session.create (%s) returned empty session id", serverID)
+		}
+		return sid, nil
+	}
+
 	var remoteSessionID string
 	var initialDiff string
 
@@ -171,44 +229,25 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 			"session_id": remoteSessionID,
 			"hydrate":    false,
 		}, &attachResp); err != nil {
-			return nil, fmt.Errorf("remote agent.session.attach (%s): %w", serverID, err)
+			if cfg.AttachedWorkspace != nil && strings.Contains(strings.ToLower(err.Error()), "not found") {
+				rebuiltID, cErr := createFreshRemote()
+				if cErr != nil {
+					return nil, cErr
+				}
+				remoteSessionID = rebuiltID
+			} else {
+				return nil, fmt.Errorf("remote agent.session.attach (%s): %w", serverID, err)
+			}
+		} else {
+			initialDiff = attachResp.TurnDiff
 		}
-		initialDiff = attachResp.TurnDiff
 
 	default:
-		if cwd == "" {
-			return nil, errors.New("remote OpenSession requires cwd for new remote session")
+		createdID, cErr := createFreshRemote()
+		if cErr != nil {
+			return nil, cErr
 		}
-		var projResp struct {
-			Project agentproto.Project `json:"project"`
-		}
-		if err := client.Call(ctx, "agent.project.add", map[string]any{
-			"name":      filepath.Base(cwd),
-			"root_path": cwd,
-		}, &projResp); err != nil {
-			return nil, fmt.Errorf("remote agent.project.add (%s): %w", serverID, err)
-		}
-		if strings.TrimSpace(projResp.Project.ID) == "" {
-			return nil, fmt.Errorf("remote agent.project.add (%s) returned empty project id", serverID)
-		}
-
-		var createResp struct {
-			Session agentproto.Session `json:"session"`
-		}
-		if err := client.Call(ctx, "agent.session.create", map[string]any{
-			"project_id":       projResp.Project.ID,
-			"model":            model,
-			"reasoning_effort": effort,
-			"runtime_mode":     mode,
-			"engine":           engine,
-			"attach":           true,
-		}, &createResp); err != nil {
-			return nil, fmt.Errorf("remote agent.session.create (%s): %w", serverID, err)
-		}
-		remoteSessionID = strings.TrimSpace(createResp.Session.ID)
-		if remoteSessionID == "" {
-			return nil, fmt.Errorf("remote agent.session.create (%s) returned empty session id", serverID)
-		}
+		remoteSessionID = createdID
 	}
 
 	instID := strings.TrimSpace(cfg.ProviderInstanceID)
@@ -231,6 +270,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		serviceTier:        serviceTier,
 		mcpEndpointURL:     strings.TrimSpace(cfg.MCPEndpointURL),
 		mcpBearerToken:     strings.TrimSpace(cfg.MCPBearerToken),
+		attachedWorkspace:  cfg.AttachedWorkspace != nil,
 		latestTurnDiff:     initialDiff,
 		onEvent:            cfg.OnEvent,
 		onStep:             cfg.OnStep,
@@ -352,13 +392,14 @@ type Session struct {
 	onStep     func(agentsvc.StepEvent)
 	onApproval func(ctx context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error)
 
-	mu             sync.Mutex
-	model          string
-	effort         string
-	serviceTier    string
-	mcpEndpointURL string
-	mcpBearerToken string
-	latestTurnDiff string
+	mu                sync.Mutex
+	model             string
+	effort            string
+	serviceTier       string
+	mcpEndpointURL    string
+	mcpBearerToken    string
+	attachedWorkspace bool
+	latestTurnDiff    string
 	touchedFiles   map[string]bool
 	alive          bool
 	unsubscribe    func()
@@ -463,6 +504,10 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	var resp struct {
 		TurnID string `json:"turn_id"`
 	}
+	media := req.Media
+	if s.attachedWorkspace {
+		media = prepareAttachedMedia(req.Media)
+	}
 	err := s.client.Call(ctx, "agent.turn.start", map[string]any{
 		"session_id":        remoteID,
 		"prompt":            buildRemotePrompt(req),
@@ -472,7 +517,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		"runtime_mode":      effMode,
 		"service_tier":      effTier,
 		"attachments":       req.Attachments,
-		"media":             req.Media,
+		"media":             media,
 		"skills":            req.Skills,
 		"mentions":          req.Mentions,
 	}, &resp)
@@ -802,6 +847,32 @@ func buildRemotePrompt(req agentsvc.ProviderTurnRequest) string {
 	}
 	buf.WriteString(req.Prompt)
 	return buf.String()
+}
+
+func prepareAttachedMedia(media []agentproto.MediaInput) []agentproto.MediaInput {
+	if len(media) == 0 {
+		return nil
+	}
+	out := make([]agentproto.MediaInput, 0, len(media))
+	for _, m := range media {
+		if m.URL == "" && strings.TrimSpace(m.Path) != "" {
+			if info, err := os.Stat(m.Path); err == nil && info.Mode().IsRegular() && info.Size() <= 4<<20 {
+				if raw, rErr := os.ReadFile(m.Path); rErr == nil {
+					mt := strings.TrimSpace(m.MimeType)
+					if mt == "" {
+						mt = mime.TypeByExtension(filepath.Ext(m.Path))
+					}
+					if mt == "" {
+						mt = "application/octet-stream"
+					}
+					m.URL = "data:" + mt + ";base64," + base64.StdEncoding.EncodeToString(raw)
+					m.Path = ""
+				}
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 func extractServerIDFromInstance(providerInstanceID, fallback string) string {

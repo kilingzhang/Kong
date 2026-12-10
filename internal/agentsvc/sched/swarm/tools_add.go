@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"strings"
 	"time"
 
@@ -232,6 +233,10 @@ func (m *Module) resolveSwarmWorkerSpec(caller callerIdentity, args ManageArgs, 
 		spec.needsWorktree = false
 	case "share", "branch":
 		spec.needsWorktree = true
+	}
+	if sid := strings.TrimSpace(args.ServerID); sid != "" {
+		spec.resolvedProfile.ServerID = sid
+		spec.resolvedProfile.WorkspaceAttachMode = firstNonEmpty(strings.TrimSpace(args.WorkspaceAttach), kongproto.WorkspaceAttachModeAttach)
 	}
 	return spec, nil
 }

@@ -145,6 +145,24 @@ func TestMergedPathEnvFindsShellProbedBinary(t *testing.T) {
 	}
 }
 
+func TestMergedPathEnvIncludesNVersionManagerBin(t *testing.T) {
+	home := t.TempDir()
+	mergedPath, _ := buildMergedPathEnv(
+		context.Background(),
+		func(string) string { return "" },
+		func() []string { return []string{"PATH=/usr/bin"} },
+		func() (string, error) { return home, nil },
+		nil,
+	)
+	want := filepath.Join(home, ".n", "bin")
+	for _, dir := range splitPathList(mergedPath) {
+		if dir == want {
+			return
+		}
+	}
+	t.Fatalf("merged PATH = %q, want %q", mergedPath, want)
+}
+
 func TestUnwrapShellCommand(t *testing.T) {
 	cases := []struct {
 		in   string

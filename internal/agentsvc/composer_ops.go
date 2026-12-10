@@ -56,6 +56,26 @@ func isRemoteAudioHint(rawURL, mimeType string) bool {
 	return false
 }
 
+func isRemoteVideoHint(rawURL, mimeType string) bool {
+	lowerURL := strings.ToLower(strings.TrimSpace(rawURL))
+	if strings.HasPrefix(lowerURL, "data:video/") {
+		return true
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(mimeType)), "video/") {
+		return true
+	}
+	if lowerURL != "" {
+		if parsed, err := url.Parse(strings.TrimSpace(rawURL)); err == nil && parsed.Path != "" {
+			if agentproto.IsVideoAttachmentExt(parsed.Path) {
+				return true
+			}
+		} else if agentproto.IsVideoAttachmentExt(rawURL) {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeMediaKind(rawKind, path, rawURL, fileID, mimeType string) string {
 	switch strings.ToLower(strings.TrimSpace(rawKind)) {
 	case "localimage":
@@ -74,6 +94,14 @@ func normalizeMediaKind(rawKind, path, rawURL, fileID, mimeType string) string {
 		if rawURL != "" || fileID != "" {
 			return agentproto.MediaKindAudio
 		}
+	case "localvideo":
+		if path != "" {
+			return agentproto.MediaKindLocalVideo
+		}
+	case agentproto.MediaKindVideo:
+		if rawURL != "" || fileID != "" {
+			return agentproto.MediaKindVideo
+		}
 	case agentproto.MediaKindFile:
 		if path != "" {
 			return agentproto.MediaKindFile
@@ -83,6 +111,9 @@ func normalizeMediaKind(rawKind, path, rawURL, fileID, mimeType string) string {
 		if isRemoteAudioHint(rawURL, mimeType) {
 			return agentproto.MediaKindAudio
 		}
+		if isRemoteVideoHint(rawURL, mimeType) {
+			return agentproto.MediaKindVideo
+		}
 		return agentproto.MediaKindImage
 	}
 	if path != "" {
@@ -91,6 +122,8 @@ func normalizeMediaKind(rawKind, path, rawURL, fileID, mimeType string) string {
 			return agentproto.MediaKindLocalImage
 		case agentproto.IsAudioAttachmentExt(path):
 			return agentproto.MediaKindLocalAudio
+		case agentproto.IsVideoAttachmentExt(path):
+			return agentproto.MediaKindLocalVideo
 		default:
 			return agentproto.MediaKindFile
 		}
@@ -123,7 +156,7 @@ func normalizeSingleMediaInput(raw agentproto.MediaInput) (agentproto.MediaInput
 		DurationMs: durMs,
 		MimeType:   mimeType,
 	}
-	if kind == agentproto.MediaKindImage || kind == agentproto.MediaKindAudio {
+	if kind == agentproto.MediaKindImage || kind == agentproto.MediaKindAudio || kind == agentproto.MediaKindVideo {
 		out.URL = rawURL
 		out.FileID = fileID
 	} else {
@@ -133,7 +166,7 @@ func normalizeSingleMediaInput(raw agentproto.MediaInput) (agentproto.MediaInput
 }
 
 func mediaDedupKey(m agentproto.MediaInput) string {
-	if m.Kind == agentproto.MediaKindImage || m.Kind == agentproto.MediaKindAudio {
+	if m.Kind == agentproto.MediaKindImage || m.Kind == agentproto.MediaKindAudio || m.Kind == agentproto.MediaKindVideo {
 		return m.Kind + "\x00u:" + m.URL + "\x00f:" + m.FileID
 	}
 	return m.Kind + "\x00p:" + m.Path
@@ -146,7 +179,10 @@ func syncAttachmentsFromMedia(media []agentproto.MediaInput) []string {
 	seen := make(map[string]struct{}, len(media))
 	var out []string
 	for _, m := range media {
-		if m.Kind != agentproto.MediaKindLocalImage && m.Kind != agentproto.MediaKindLocalAudio && m.Kind != agentproto.MediaKindFile {
+		if m.Kind != agentproto.MediaKindLocalImage &&
+			m.Kind != agentproto.MediaKindLocalAudio &&
+			m.Kind != agentproto.MediaKindLocalVideo &&
+			m.Kind != agentproto.MediaKindFile {
 			continue
 		}
 		if m.Path == "" || isSchemeURI(m.Path) {

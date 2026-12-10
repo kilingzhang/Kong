@@ -288,6 +288,9 @@ func (s *Store) saveSessionLocked(idx int) error {
 }
 
 func (s *Store) writeSessionLocked(idx int, insert bool) error {
+	if s.sessions[idx].IsEphemeral() {
+		return nil
+	}
 	if s.closed || s.fullSavePending {
 		return s.saveLocked()
 	}
@@ -348,6 +351,9 @@ func (s *Store) saveLocked() error {
 
 	projRows := make([]kongdb.ProjectRow, 0, len(s.projects))
 	for i, p := range s.projects {
+		if IsEphemeralProjectID(p.ID) {
+			continue
+		}
 		raw, err := json.Marshal(p)
 		if err != nil {
 			return fmt.Errorf("encode project %s: %w", p.ID, err)
@@ -370,6 +376,9 @@ func (s *Store) saveLocked() error {
 	sessRows := make([]kongdb.SessionRow, 0, len(s.sessions))
 	for i := range s.sessions {
 		sess := &s.sessions[i]
+		if sess.IsEphemeral() {
+			continue
+		}
 		row, err := sessionRow(sess, i, bgSet[sess.ID], nowMs)
 		if err != nil {
 			return err
@@ -870,20 +879,21 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 
 	nowMs := s.now().UnixMilli()
 	sess := agentproto.Session{
-		ID:              newID("sess"),
-		ProjectID:       opts.ProjectID,
-		Title:           strings.TrimSpace(opts.Title),
-		TitleAuto:       opts.TitleAuto && strings.TrimSpace(opts.Title) != "",
-		Lineage:         lineage,
-		UserSelection:   sel,
-		RuntimeMode:     agentproto.NormalizeRuntimeMode(opts.RuntimeMode),
-		WorktreeLeaseID: strings.TrimSpace(opts.WorktreeLeaseID),
-		WorktreePath:    strings.TrimSpace(opts.WorktreePath),
-		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
-		ProviderThreads: []agentproto.ProviderThreadBinding{},
-		Status:          "idle",
-		CreatedAt:       nowMs,
-		UpdatedAt:       nowMs,
+		ID:                newID("sess"),
+		ProjectID:         opts.ProjectID,
+		Title:             strings.TrimSpace(opts.Title),
+		TitleAuto:         opts.TitleAuto && strings.TrimSpace(opts.Title) != "",
+		Lineage:           lineage,
+		UserSelection:     sel,
+		RuntimeMode:       agentproto.NormalizeRuntimeMode(opts.RuntimeMode),
+		WorktreeLeaseID:   strings.TrimSpace(opts.WorktreeLeaseID),
+		WorktreePath:      strings.TrimSpace(opts.WorktreePath),
+		ScheduledTaskID:   strings.TrimSpace(opts.ScheduledTaskID),
+		AttachedWorkspace: attachedStateFromCreateOpts(opts),
+		ProviderThreads:   []agentproto.ProviderThreadBinding{},
+		Status:            "idle",
+		CreatedAt:         nowMs,
+		UpdatedAt:         nowMs,
 	}
 	if err := s.appendSessionLocked(sess); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err

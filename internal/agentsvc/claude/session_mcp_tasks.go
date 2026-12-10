@@ -77,6 +77,21 @@ func (s *Session) runningBackgroundTaskCountLocked() int {
 	return len(s.tasks.activeBgTasks)
 }
 
+// noteSubagentOwnedTaskLocked records a background task that a subagent launched, as shown
+// by its `task_started` frame or by the parent named on its `background_tasks_changed` entry.
+// Claude Code delivers that task's notice to the subagent, so the task never wakes the main
+// thread (T3 Code #50390).
+func (s *Session) noteSubagentOwnedTaskLocked(taskID, parentTaskID string, owned bool) {
+	id := strings.TrimSpace(taskID)
+	if id == "" || (!owned && strings.TrimSpace(parentTaskID) == "") {
+		return
+	}
+	if s.tasks.subagentOwnedTasks == nil {
+		s.tasks.subagentOwnedTasks = make(map[string]bool)
+	}
+	s.tasks.subagentOwnedTasks[id] = true
+}
+
 // RunningBackgroundTaskCount reports how many genuinely backgrounded commands, subagents,
 // monitors, or scheduled wakeups are currently tracked on this Claude process.
 func (s *Session) RunningBackgroundTaskCount() int {
@@ -271,6 +286,7 @@ func (s *Session) stopAllBackgroundTasks(ctx context.Context) error {
 
 func (s *Session) clearBackgroundTasksLocked() []*activeTaskTail {
 	s.tasks.activeBgTasks = nil
+	s.tasks.subagentOwnedTasks = nil
 	s.tasks.bgTaskStartedAt = nil
 	s.tasks.bgTaskLastActivityAt = nil
 	s.tasks.bgTaskExtendedUntil = time.Time{}

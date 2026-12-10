@@ -98,25 +98,37 @@ type CodexResetCreditsData struct {
 	NextExpiresAt  *int64
 }
 
+// CodexRateLimitSpendData carries the monthly spend-control limit of a rate-limit snapshot.
+// Limit and Used are the exact decimal strings the server sent; Limit is
+// "unlimited" for an uncapped account.
+type CodexRateLimitSpendData struct {
+	Unit             kongproto.SpendUnit
+	Limit            string
+	Used             string
+	RemainingPercent float64
+	ResetsAt         int64
+	Unlimited        bool
+}
+
 // CodexRateLimitsData transports vendor-free Codex quota/account snapshot data to Service.
 type CodexRateLimitsData struct {
-	DriverID                   string
-	Probed                     bool
-	HasSnapshot                bool
-	CheckedAt                  time.Time
-	AuthMode                   string
-	AccountID                  string
-	Email                      string
-	WorkspaceName              string
-	PlanType                   string
-	Primary                    *CodexRateLimitWindowData
-	Secondary                  *CodexRateLimitWindowData
-	IndividualRemainingPercent *float64
-	IndividualResetsAt         *int64
-	Credits                    *CodexRateLimitCreditsData
-	ResetCredits               *CodexResetCreditsData
-	SubscriptionSharing        bool
-	Error                      string
+	DriverID            string
+	Probed              bool
+	HasSnapshot         bool
+	CheckedAt           time.Time
+	AuthMode            string
+	AccountID           string
+	Email               string
+	WorkspaceName       string
+	PlanType            string
+	Primary             *CodexRateLimitWindowData
+	Secondary           *CodexRateLimitWindowData
+	IndividualLimit     *CodexRateLimitSpendData
+	SpendControlReached *bool
+	Credits             *CodexRateLimitCreditsData
+	ResetCredits        *CodexResetCreditsData
+	SubscriptionSharing bool
+	Error               string
 }
 
 // DaemonStatusProvider exposes shared daemon process health, cached status, and protocol profile.

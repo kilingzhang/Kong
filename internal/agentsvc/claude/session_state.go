@@ -103,6 +103,7 @@ type claudeTaskTrackerState struct {
 	foregroundTasks              map[string]bool                  // taskID -> true (reconciled on turn end)
 	ignoredTaskIds               map[string]bool                  // non-subagent Claude taskIDs whose task_progress must not route into subagents
 	activeBgTasks                map[string]string                // taskID -> description (ONLY genuinely backgrounded commands/subagents/monitors/wakeups)
+	subagentOwnedTasks           map[string]bool                  // taskID -> true for background tasks a subagent launched; their notices never wake the main thread
 	heldWakeNotifications        map[string]bool                  // wake-eligible background taskIDs settled mid-reply that must keep idle pin across turn result
 	bgTaskStartedAt              map[string]time.Time
 	bgTaskLastActivityAt         map[string]time.Time

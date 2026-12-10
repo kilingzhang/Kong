@@ -349,14 +349,16 @@ func (s *Session) prepareHostThread(rpcCtx context.Context, opts prepareHostThre
 
 func (s *Session) buildTurnStartParams(rpcCtx context.Context, in turnStartParamsInput) (protocol.TurnStartParams, string, bool) {
 	_, sandboxPolicy, approvalPolicy := ProtocolPoliciesForRuntimeMode(in.effMode)
+	approvalsReviewer := ApprovalsReviewerForRuntimeMode(in.effMode)
 	summaryMode := protocol.ReasoningSummaryModeAuto
 	promptText := buildTurnPrompt(in.req)
 	params := protocol.TurnStartParams{
-		ThreadID:       in.threadID,
-		ApprovalPolicy: &approvalPolicy,
-		SandboxPolicy:  &sandboxPolicy,
-		Summary:        &protocol.ReasoningSummaryWrapper{Value: summaryMode},
-		Input:          buildTurnInputs(promptText, in.req.Media, in.req.Skills, in.req.Mentions),
+		ThreadID:          in.threadID,
+		ApprovalPolicy:    &approvalPolicy,
+		ApprovalsReviewer: &approvalsReviewer,
+		SandboxPolicy:     &sandboxPolicy,
+		Summary:           &protocol.ReasoningSummaryWrapper{Value: summaryMode},
+		Input:             buildTurnInputs(promptText, in.req.Media, in.req.Skills, in.req.Mentions),
 	}
 	if in.cwd != "" {
 		params.Cwd = protocol.Ptr(in.cwd)
@@ -645,6 +647,18 @@ func ProtocolPoliciesForRuntimeMode(mode string) (protocol.SandboxMode, protocol
 	default:
 		return protocol.SandboxModeDangerFullAccess, protocol.SandboxPolicyDangerFullAccess{}, approval
 	}
+}
+
+// ApprovalsReviewerForRuntimeMode names who reviews Codex approval requests for a
+// runtime mode. It mirrors T3's per-mode turn defaults: only the Auto mode routes
+// approvals to Codex's automatic reviewer, and every other mode keeps manual
+// review. Every turn sends it because the app-server default depends on the
+// account: Codex CLI 0.175.0 routes eligible OpenAI sessions to auto_review.
+func ApprovalsReviewerForRuntimeMode(mode string) protocol.ApprovalsReviewer {
+	if agentproto.NormalizeRuntimeMode(mode) == agentproto.RuntimeModeAuto {
+		return protocol.ApprovalsReviewerAutoReview
+	}
+	return protocol.ApprovalsReviewerUser
 }
 
 // ResumeEffortConfigJSON builds the Config override passed on ThreadResumeParams / ThreadStartParams.

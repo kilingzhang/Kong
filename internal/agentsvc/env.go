@@ -91,6 +91,7 @@ func buildMergedPathEnv(
 				filepath.Join(home, "bin"),
 				filepath.Join(home, ".opencode", "bin"),
 				filepath.Join(home, ".grok", "bin"),
+				filepath.Join(home, ".n", "bin"),
 				filepath.Join(home, ".npm-global", "bin"),
 				filepath.Join(home, ".bun", "bin"),
 				filepath.Join(home, ".volta", "bin"),

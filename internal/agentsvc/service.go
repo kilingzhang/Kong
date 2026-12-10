@@ -15,7 +15,6 @@ import (
 	"kong/internal/resourcediag"
 	"net/http"
 	"os"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -587,6 +586,9 @@ func (s *Service) CreateSessionWithOptions(opts agentproto.CreateSessionOptions)
 }
 
 func (s *Service) CreateSessionWithContext(ctx context.Context, opts agentproto.CreateSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	if opts.AttachedWorkspace != nil {
+		return s.createEphemeralAttachedSession(ctx, opts)
+	}
 	proj, _ := s.store.FindProject(opts.ProjectID)
 	lineage := agentproto.SessionLineage{Role: strings.TrimSpace(opts.Role)}
 	if opts.Lineage != nil && opts.Lineage.Role != "" {
@@ -751,6 +753,7 @@ func (s *Service) archiveSession(ctx context.Context, sessionID string, notify b
 	s.stallMonitor.untrack(sessionID)
 	s.clearSessionStreamState(sessionID)
 	s.cleanupSessionMediaDir(sessionID)
+	s.cleanupAttachedWorkspaceSession(sessionID)
 	s.envProbes.toolEnvMu.Lock()
 	delete(s.envProbes.toolConfigBySession, sessionID)
 	s.envProbes.toolEnvMu.Unlock()
@@ -834,103 +837,6 @@ func codexResumeEffortConfig(effort string) json.RawMessage {
 
 func buildCodexThreadConfig(effort, mcpEndpoint, mcpToken string) json.RawMessage {
 	return buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken, nil)
-}
-
-// buildCodexThreadConfigWithShellEnv adds the managed-tool environment for one
-// session. Codex applies shell_environment_policy.set per thread, so each
-// session's Kong server and project variables travel with its own thread
-// instead of the shared app-server process.
-func buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken string, shellEnv map[string]string) json.RawMessage {
-	cfg := make(map[string]any, 3)
-	if eff := strings.TrimSpace(effort); eff != "" {
-		cfg["model_reasoning_effort"] = eff
-	}
-	if ep := strings.TrimSpace(mcpEndpoint); ep != "" && strings.TrimSpace(mcpToken) != "" {
-		tok := strings.TrimSpace(mcpToken)
-		directTools := agentproto.CtrlMCPDirectToolNames()
-		cfg["mcp_servers"] = map[string]any{
-			"kong-ctrlmcp": map[string]any{
-				"url":              ep,
-				"tool_timeout_sec": 3900,
-				"disabled_tools":   directTools,
-				"http_headers": map[string]string{
-					"Authorization":               "Bearer " + tok,
-					"X-Kong-Exclude-Direct-Tools": "1",
-				},
-			},
-			"kong-ctrlmcp-direct": map[string]any{
-				"url":              ep,
-				"tool_timeout_sec": 3900,
-				"enabled_tools":    directTools,
-				"omit_tools_from":  []string{"code_mode", "deferred"},
-				"http_headers": map[string]string{
-					"Authorization":       "Bearer " + tok,
-					"X-Kong-Direct-Tools": "1",
-				},
-			},
-		}
-	}
-	if len(shellEnv) > 0 {
-		set := make(map[string]string, len(shellEnv))
-		for k, v := range shellEnv {
-			set[k] = v
-		}
-		cfg["shell_environment_policy"] = map[string]any{"set": set}
-	}
-	if len(cfg) == 0 {
-		return nil
-	}
-	b, err := json.Marshal(cfg)
-	if err != nil {
-		return nil
-	}
-	return b
-}
-
-// sessionToolConfig resolves the environment overrides for one session along
-// with a stable signature of the result, so a thread that is already loaded
-// gets resumed when its environment changed.
-func (s *Service) sessionToolEnvironment(sessionID string) map[string]string {
-	sid := strings.TrimSpace(sessionID)
-	out := make(map[string]string, 6)
-	if sid != "" {
-		out["KONG_SESSION_ID"] = sid
-		if session, proj, ok := s.store.FindSessionAny(sid); ok && strings.TrimSpace(proj.RootPath) != "" {
-			out["KONG_PROJECT_ID"] = proj.ID
-			out["KONG_PROJECT_ROOT"] = firstNonEmptyString(session.WorktreePath, proj.RootPath)
-		}
-	}
-	if s.stateDir != "" {
-		out["KONG_STATE_DIR"] = s.stateDir
-	}
-	if s.serverSocketPath != "" {
-		out["KONG_SERVER_SOCK"] = s.serverSocketPath
-	}
-	if s.serverEndpoint != "" {
-		out["KONG_SERVER"] = s.serverEndpoint
-	}
-	return out
-}
-
-func (s *Service) sessionToolConfig(sessionID string) (map[string]string, string) {
-	out := s.sessionToolEnvironment(sessionID)
-	s.addCodexResourceMarker(out, strings.TrimSpace(sessionID))
-	if len(out) == 0 {
-		return nil, ""
-	}
-	keys := make([]string, 0, len(out))
-	for k := range out {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var b strings.Builder
-	for _, k := range keys {
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(out[k])
-		b.WriteByte(0)
-	}
-	return out, b.String()
 }
 
 // recordToolConfig remembers which tool environment one thread was configured

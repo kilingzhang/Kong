@@ -148,6 +148,18 @@ func (d *Driver) onAccountLoginCompleted(n protocol.AccountLoginCompletedNotific
 	go d.refreshCodexAccountAsync()
 }
 
+// onAccountUpdated rereads account and model state after the app-server reports
+// a change. The notification is a snapshot trigger without account identity. The
+// app-server sends it once workspace routing is ready for a saved or new login
+// and after a logout or a workspace switch, and expects clients to reread
+// `account/read`. A read that ran before routing was ready can fail, so this
+// reread is what makes a stored sign-in visible on the connection that
+// initialized first. Login and logout also invalidate the app-server's model
+// catalog, so the reread refreshes the model list as well.
+func (d *Driver) onAccountUpdated(protocol.AccountUpdatedNotification) {
+	go d.refreshCodexAccountAsync()
+}
+
 func (d *Driver) refreshCodexAccountAsync() {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

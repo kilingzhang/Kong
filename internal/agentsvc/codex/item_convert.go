@@ -189,6 +189,9 @@ func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agentp
 			HasDetail:       strings.TrimSpace(rawSum) != "" || strings.TrimSpace(rawTxt) != "",
 		}, true
 	case *protocol.AgentMessageThreadItem:
+		if source, restricted := restrictedAnswerSource(it.Moderation); restricted {
+			return restrictedAnswerTurnItem(it, source), true
+		}
 		phase := ""
 		if it.Phase != nil {
 			phase = string(*it.Phase)
@@ -206,6 +209,7 @@ func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agentp
 			Kind:            kind,
 			Phase:           phase,
 			Delivery:        delivery,
+			Source:          presentedAnswerSource(it.Moderation),
 			Text:            agentsvc.TruncateUTF8Bytes(it.Text, textCap),
 			Citations:       convertMemoryCitation(it.MemoryCitation),
 			StartedAtMs:     derefInt64Ptr(it.StartedAtMs),
@@ -229,6 +233,20 @@ func convertCodexTextualThreadItem(raw protocol.ThreadItem, textCap int) (agentp
 		}, true
 	}
 	return agentproto.TurnItem{}, false
+}
+
+// restrictedAnswerTurnItem replaces a restricted answer with a notification that keeps only
+// its identity and timing, so neither live events nor history hydration carry the answer text.
+func restrictedAnswerTurnItem(it *protocol.AgentMessageThreadItem, source string) agentproto.TurnItem {
+	return agentproto.TurnItem{
+		ID:            it.ID,
+		Kind:          agentproto.TurnItemKindNotification,
+		Source:        source,
+		StartedAtMs:   derefInt64Ptr(it.StartedAtMs),
+		CompletedAtMs: derefInt64Ptr(it.CompletedAtMs),
+		DurationMs:    durationFromMsPtrs(it.StartedAtMs, it.CompletedAtMs),
+		Status:        "completed",
+	}
 }
 
 func convertCodexExecOrPatchThreadItem(raw protocol.ThreadItem, outputCap int) (agentproto.TurnItem, bool) {

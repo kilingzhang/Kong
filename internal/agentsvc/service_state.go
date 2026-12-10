@@ -60,6 +60,8 @@ type hookRegistryState struct {
 	touchedFilesBySess   map[string][]string
 	slashHandlers        []SlashCommandHandler
 	interjectionHandlers []UserInterjectionHandler
+	sessionExtraEnv      func(ctx context.Context, sess agentproto.Session, profile agentproto.ExecutionProfile) (map[string]string, error)
+	attachedHooks        AttachedWorkspaceHooks
 	warmHandoff          atomic.Bool
 }
 

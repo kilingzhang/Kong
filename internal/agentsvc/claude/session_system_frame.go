@@ -228,11 +228,26 @@ func (s *Session) handleBackgroundTasksChangedFrame(turnID, nativeID string, tas
 			continue
 		}
 		nextBg[id] = t.EffectiveDescription()
+		s.noteSubagentOwnedTaskLocked(id, t.ParentTaskID, false)
 		if t.IsMonitor() {
 			nextMonitors[id] = true
 		}
 		if t.IsWakeup() {
 			nextWakeups[id] = true
+		}
+	}
+	// A subagent-owned task that leaves the level had its notice delivered to that
+	// subagent, so only a main-thread task leaving the level is wake evidence.
+	endedRootTask := false
+	for tid := range s.tasks.activeBgTasks {
+		if _, stillRunning := nextBg[tid]; stillRunning || s.tasks.subagentOwnedTasks[tid] {
+			continue
+		}
+		endedRootTask = true
+	}
+	for tid := range s.tasks.subagentOwnedTasks {
+		if _, live := nextBg[tid]; !live {
+			delete(s.tasks.subagentOwnedTasks, tid)
 		}
 	}
 	s.tasks.activeBgTasks = nextBg
@@ -255,7 +270,7 @@ func (s *Session) handleBackgroundTasksChangedFrame(turnID, nativeID string, tas
 	nextBgCount := s.runningBackgroundTaskCountLocked()
 	if nextBgCount > 0 || len(closedWaiters) > 0 {
 		s.clearPendingWakeupLocked()
-	} else if prevBgCount > 0 && s.turn.activeTurnID == "" {
+	} else if prevBgCount > 0 && s.turn.activeTurnID == "" && endedRootTask {
 		s.armPendingWakeupLocked()
 	}
 	if s.turn.activeTurnID == "" {
@@ -405,6 +420,7 @@ func (s *Session) handleTaskStartedFrame(turnID, nativeID string, ts protocol.Ta
 		toolCmd = meta.Command
 	}
 	isMonitorTask := taskType == "monitor" || strings.Contains(taskType, "monitor") || isMonitorCall
+	s.noteSubagentOwnedTaskLocked(taskID, ts.ParentTaskID, ts.OwnedBySubagent)
 	isSleepTimerTask := ts.IsBackgrounded && (taskType == "local_bash" || taskType == "command" || taskType == "bash") &&
 		protocol.IsSleepTimerCommand(firstNonEmptyString(ts.Command, toolCmd, ts.Description))
 	isWakeupTask := taskType == "schedule_wakeup" || strings.Contains(taskType, "wakeup") || isSleepTimerTask
@@ -643,7 +659,12 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protoc
 	delete(s.tasks.stopTaskWaiters, tid)
 	nextBgCount := s.runningBackgroundTaskCountLocked()
 	wasStopped := waiter != nil || protocol.IsStoppedTaskNotificationStatus(tn.Status)
-	if nextBgCount == 0 && !wasStopped && wasActiveBg && s.turn.activeTurnID != "" {
+	// Claude Code delivers a subagent-owned task's notice to that subagent, so the main
+	// thread never replays it: the notice is not wake evidence (T3 Code #50390).
+	subagentOwned := tn.OwnedBySubagent || s.tasks.subagentOwnedTasks[tid]
+	delete(s.tasks.subagentOwnedTasks, tid)
+	rootWake := !subagentOwned
+	if rootWake && nextBgCount == 0 && !wasStopped && wasActiveBg && s.turn.activeTurnID != "" {
 		if s.tasks.heldWakeNotifications == nil {
 			s.tasks.heldWakeNotifications = make(map[string]bool)
 		}
@@ -651,7 +672,7 @@ func (s *Session) handleTaskNotificationFrame(turnID, nativeID string, tn protoc
 	}
 	if nextBgCount > 0 || wasStopped {
 		s.clearPendingWakeupLocked()
-	} else if prevBgCount > 0 && s.turn.activeTurnID == "" {
+	} else if rootWake && prevBgCount > 0 && s.turn.activeTurnID == "" {
 		s.armPendingWakeupLocked()
 	}
 	if s.turn.activeTurnID == "" {

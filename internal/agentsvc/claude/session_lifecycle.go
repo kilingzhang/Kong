@@ -27,6 +27,9 @@ type Session struct {
 	serverID              string
 	cwd                   string
 	runtimeMode           string
+	extraEnv              map[string]string
+	ephemeral             bool
+	attachedWorkspace     bool
 	developerInstr        string
 	delegatedTaskWillWake func() bool
 	resourceEvent         func(resourcediag.Event)
@@ -237,7 +240,7 @@ func (s *Session) resolveLaunchRuntime(ctx context.Context, resumeID string, sta
 	if strings.TrimSpace(resumeID) != "" {
 		defaultOverrides["MCP_CONNECTION_NONBLOCKING"] = "0"
 	}
-	env := s.driver.envForSession(s.providerInstanceID, s.cwd, defaultOverrides)
+	env := s.driver.envForSession(s.providerInstanceID, s.cwd, defaultOverrides, s.extraEnv)
 	if !envHasKey(env, "KONG_CLAUDE_CLI") {
 		env = append(env, cliMarker)
 	}
@@ -306,6 +309,16 @@ func (s *Session) bootProcessAttempt(
 	freshSID, resumeID, resumeAt string,
 	forkSession bool,
 ) (*claudeSDK.Session, string, error) {
+	disallowed := append([]string(nil), startCfg.disallowedTools...)
+	settingSources := ""
+	if s.attachedWorkspace {
+		settingSources = "user"
+		for _, tool := range []string{"Bash", "Grep", "Glob"} {
+			if !slices.Contains(disallowed, tool) {
+				disallowed = append(disallowed, tool)
+			}
+		}
+	}
 	spec := buildClaudeLaunchSpec(settings.LaunchParams{
 		ExecutablePath:        rt.exePath,
 		ConfigDir:             rt.cfgDir,
@@ -323,7 +336,9 @@ func (s *Session) bootProcessAttempt(
 		LaunchArgs:            rt.cfg.LaunchArgs,
 		CustomModels:          rt.cfg.CustomModels,
 		AllowedTools:          startCfg.allowedTools,
-		DisallowedTools:       startCfg.disallowedTools,
+		DisallowedTools:       disallowed,
+		NoSessionPersistence:  s.ephemeral,
+		SettingSources:        settingSources,
 		PluginDirs:            rt.pluginDirs,
 		RuntimeMode:           s.runtimeMode,
 		BypassAvailability:    rt.bypassAvail,

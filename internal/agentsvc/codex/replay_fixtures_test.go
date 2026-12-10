@@ -150,10 +150,16 @@ func TestCodexDriverReplayFixtures(t *testing.T) {
 
 func runStandaloneScenarioFixture(t *testing.T, scenario string) {
 	t.Helper()
+	runStandaloneTranscript(t, scenario, loadReplayTranscript(t, scenario))
+}
+
+// runStandaloneTranscript drives one recorded scenario through the driver on
+// its own and returns what the driver reported.
+func runStandaloneTranscript(t *testing.T, scenario string, tr *replay.Transcript) *recordedDriverRun {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	tr := loadReplayTranscript(t, scenario)
 	segments := tr.Segments()
 	if len(segments) == 0 {
 		t.Fatalf("no segments in %s", scenario)
@@ -367,6 +373,7 @@ func runStandaloneScenarioFixture(t *testing.T, scenario string) {
 
 	evs, sts, aps := rec.snapshot()
 	assertStandaloneScenarioInvariants(t, scenario, evs, sts, aps)
+	return rec
 }
 
 func assertStandaloneScenarioInvariants(
@@ -438,7 +445,16 @@ func assertStandaloneScenarioInvariants(
 			t.Fatalf("expected turn_plan_updated")
 		}
 	case "tool_call_read_only_on_request":
-		if len(aps) < 1 || aps[0].Kind != agentproto.PendingRequestCommandExecution || aps[0].Command == "" {
+		// What the recorded model tried before the command is not fixed, so
+		// the command approval is not always the first request of the turn.
+		foundApproval := false
+		for _, ap := range aps {
+			if ap.Kind == agentproto.PendingRequestCommandExecution && ap.Command != "" {
+				foundApproval = true
+				break
+			}
+		}
+		if !foundApproval {
 			t.Fatalf("expected command approval request, got %+v", aps)
 		}
 		foundCmd := false
@@ -508,123 +524,139 @@ func TestCodexThinDriverWithServiceUnifiedLifecycle(t *testing.T) {
 	scenarios := []string{"simple", "tool_call_read_only_on_request"}
 	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-
-			tr := loadReplayTranscript(t, scenario)
-			segments := tr.Segments()
-			peer, err := replay.NewSegmentPeer(segments[0], replay.PeerOptions{
-				AllowSkipAuxiliaryOutbound:   true,
-				AllowSkipTerminateBackground: true,
-				KeepAliveAfterSteps:          true,
-			})
-			if err != nil {
-				t.Fatalf("NewSegmentPeer(%s): %v", scenario, err)
-			}
-			defer func() { _ = peer.Close() }()
-
-			drv := NewDriver(Options{
-				ProcessProvider: func(context.Context) (*appserver.Process, int, error) {
-					return peer.Process(), 0, nil
-				},
-			})
-			defer func() { _ = drv.Close() }()
-
-			var (
-				reqCh  = make(chan agentproto.SessionEvent, 8)
-				doneCh = make(chan agentproto.SessionEvent, 8)
-			)
-			svc, err := agentsvc.New(agentsvc.Options{
-				StateDir:     t.TempDir(),
-				PurePATHOnly: true,
-				Drivers:      map[string]agentsvc.ProviderDriver{agentproto.DriverCodex: drv},
-				OnSessionEvent: func(ev agentproto.SessionEvent) {
-					switch ev.Type {
-					case "request_opened":
-						reqCh <- ev
-					case "turn_completed":
-						if !ev.WillContinue {
-							doneCh <- ev
-						}
-					}
-				},
-			})
-			if err != nil {
-				t.Fatalf("agentsvc.New: %v", err)
-			}
-			defer func() { _ = svc.Close() }()
-
-			projRoot := t.TempDir()
-			proj, _, err := svc.AddProject("replay-proj", projRoot)
-			if err != nil {
-				t.Fatalf("AddProject: %v", err)
-			}
-			runtimeMode := agentproto.RuntimeModeFullAccess
-			if scenario == "tool_call_read_only_on_request" {
-				runtimeMode = agentproto.RuntimeModeWorkspaceWrite
-			}
-			sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
-				ProjectID:   proj.ID,
-				Title:       "Unified " + scenario,
-				Model:       "gpt-6-luna",
-				RuntimeMode: runtimeMode,
-				Engine:      agentproto.EngineCodex,
-			})
-			if err != nil {
-				t.Fatalf("CreateSessionWithOptions: %v", err)
-			}
-
-			if _, _, err := svc.StartTurn(ctx, sess.ID, "run unified turn", "gpt-6-luna", ""); err != nil {
-				t.Fatalf("StartTurn: %v", err)
-			}
-
-			if scenario == "tool_call_read_only_on_request" {
-				select {
-				case reqEv := <-reqCh:
-					if err := svc.RespondRequest(ctx, sess.ID, reqEv.RequestID, agentproto.RequestDecision{Action: "accept"}); err != nil {
-						t.Fatalf("RespondRequest: %v", err)
-					}
-				case <-ctx.Done():
-					t.Fatalf("timed out waiting for request_opened: %v", ctx.Err())
-				}
-			}
-
-			select {
-			case <-doneCh:
-			case <-ctx.Done():
-				t.Fatalf("timed out waiting for unified turn_completed: %v", ctx.Err())
-			}
-
-			if err := peer.WaitDone(ctx); err != nil {
-				t.Fatalf("peer.WaitDone: %v", err)
-			}
-			assertPeerClean(t, peer)
-
-			hyd, err := svc.HydrateSession(ctx, sess.ID)
-			if err != nil {
-				t.Fatalf("HydrateSession: %v", err)
-			}
-			if hyd.Session.Status != "idle" {
-				t.Fatalf("expected idle session after unified turn, got %q", hyd.Session.Status)
-			}
-			if len(hyd.Turns) == 0 {
-				t.Fatalf("expected hydrated turns after unified turn")
-			}
-			var sawAssistant, sawCommand bool
-			for _, it := range hyd.Turns[0].Items {
-				if it.Kind == "assistant" && strings.TrimSpace(it.Text) != "" {
-					sawAssistant = true
-				}
-				if it.Kind == "command" {
-					sawCommand = true
-				}
-			}
-			if !sawAssistant {
-				t.Fatalf("expected assistant item in hydrated turn: %+v", hyd.Turns[0].Items)
-			}
-			if scenario == "tool_call_read_only_on_request" && !sawCommand {
-				t.Fatalf("expected command item in hydrated turn: %+v", hyd.Turns[0].Items)
-			}
+			runUnifiedLifecycle(t, scenario, loadReplayTranscript(t, scenario))
 		})
 	}
+}
+
+// runUnifiedLifecycle drives one recorded turn through the service the way
+// the app does. It answers every approval the turn asks for and returns how
+// many it answered.
+func runUnifiedLifecycle(t *testing.T, scenario string, tr *replay.Transcript) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	segments := tr.Segments()
+	peer, err := replay.NewSegmentPeer(segments[0], replay.PeerOptions{
+		AllowSkipAuxiliaryOutbound:   true,
+		AllowSkipTerminateBackground: true,
+		KeepAliveAfterSteps:          true,
+	})
+	if err != nil {
+		t.Fatalf("NewSegmentPeer(%s): %v", scenario, err)
+	}
+	defer func() { _ = peer.Close() }()
+
+	drv := NewDriver(Options{
+		ProcessProvider: func(context.Context) (*appserver.Process, int, error) {
+			return peer.Process(), 0, nil
+		},
+	})
+	defer func() { _ = drv.Close() }()
+
+	var (
+		reqCh  = make(chan agentproto.SessionEvent, 8)
+		doneCh = make(chan agentproto.SessionEvent, 8)
+	)
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir:     t.TempDir(),
+		PurePATHOnly: true,
+		Drivers:      map[string]agentsvc.ProviderDriver{agentproto.DriverCodex: drv},
+		OnSessionEvent: func(ev agentproto.SessionEvent) {
+			switch ev.Type {
+			case "request_opened":
+				reqCh <- ev
+			case "turn_completed":
+				if !ev.WillContinue {
+					doneCh <- ev
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("agentsvc.New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	projRoot := t.TempDir()
+	proj, _, err := svc.AddProject("replay-proj", projRoot)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	runtimeMode := agentproto.RuntimeModeFullAccess
+	if scenario == "tool_call_read_only_on_request" {
+		runtimeMode = agentproto.RuntimeModeWorkspaceWrite
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID:   proj.ID,
+		Title:       "Unified " + scenario,
+		Model:       "gpt-6-luna",
+		RuntimeMode: runtimeMode,
+		Engine:      agentproto.EngineCodex,
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+
+	if _, _, err := svc.StartTurn(ctx, sess.ID, "run unified turn", "gpt-6-luna", ""); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+
+	// What the recorded model tried before the command is not fixed,
+	// so the turn may ask for more than one approval. A nil channel
+	// never fires, which leaves only the turn to wait for.
+	var approvals <-chan agentproto.SessionEvent
+	if scenario == "tool_call_read_only_on_request" {
+		approvals = reqCh
+	}
+	answered := 0
+	for done := false; !done; {
+		select {
+		case reqEv := <-approvals:
+			if err := svc.RespondRequest(ctx, sess.ID, reqEv.RequestID, agentproto.RequestDecision{Action: "accept"}); err != nil {
+				t.Fatalf("RespondRequest: %v", err)
+			}
+			answered++
+		case <-doneCh:
+			done = true
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for unified turn_completed: %v", ctx.Err())
+		}
+	}
+	if scenario == "tool_call_read_only_on_request" && answered == 0 {
+		t.Fatalf("expected the turn to ask for an approval")
+	}
+
+	if err := peer.WaitDone(ctx); err != nil {
+		t.Fatalf("peer.WaitDone: %v", err)
+	}
+	assertPeerClean(t, peer)
+
+	hyd, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("HydrateSession: %v", err)
+	}
+	if hyd.Session.Status != "idle" {
+		t.Fatalf("expected idle session after unified turn, got %q", hyd.Session.Status)
+	}
+	if len(hyd.Turns) == 0 {
+		t.Fatalf("expected hydrated turns after unified turn")
+	}
+	var sawAssistant, sawCommand bool
+	for _, it := range hyd.Turns[0].Items {
+		if it.Kind == "assistant" && strings.TrimSpace(it.Text) != "" {
+			sawAssistant = true
+		}
+		if it.Kind == "command" {
+			sawCommand = true
+		}
+	}
+	if !sawAssistant {
+		t.Fatalf("expected assistant item in hydrated turn: %+v", hyd.Turns[0].Items)
+	}
+	if scenario == "tool_call_read_only_on_request" && !sawCommand {
+		t.Fatalf("expected command item in hydrated turn: %+v", hyd.Turns[0].Items)
+	}
+	return answered
 }

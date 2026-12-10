@@ -188,7 +188,7 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 		IsUserInput:             isAskUser,
 		BypassOverride:          activePerm == "bypassPermissions" || activePerm == "auto" || hasMatchedAsk,
 		DecisionReason:          reason,
-		SuppressAlwaysAllowRule: payload.SuppressAlwaysAllowRule,
+		SuppressAlwaysAllowRule: payload.AllowCoversSingleCall(),
 		PushHooks:               agentsvc.DetectGitPushRepoHooks(s.cwd, commandStr),
 	})
 	if err != nil {
@@ -198,11 +198,17 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 		applyAskUserAnswers(payload.Input, dec.Answers, updatedInput)
 	}
 	suggestions := payload.EffectiveSuggestions()
-	resp := protocol.BuildPermissionResponse(toolName, payload.ToolUseID, updatedInput, suggestions, protocol.PermissionDecision{
+	decision := protocol.PermissionDecision{
 		Action:     dec.Action,
 		GrantScope: dec.GrantScope,
 		Answers:    dec.Answers,
-	})
+	}
+	if payload.AutoModeUnchecked {
+		// Auto mode did not safety-check this call, so an allow covers this call only and
+		// must not carry a standing permission rule.
+		decision = decision.SingleCall()
+	}
+	resp := protocol.BuildPermissionResponse(toolName, payload.ToolUseID, updatedInput, suggestions, decision)
 	if activePerm != "bypassPermissions" {
 		if _, hasUpd := resp["updatedPermissions"]; hasUpd {
 			resp["updatedPermissions"] = protocol.ToSessionPermissionUpdatesFiltered(toolName, suggestions, true)

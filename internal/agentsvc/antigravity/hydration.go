@@ -240,11 +240,11 @@ func (d *Driver) summarizeAntigravitySubagentTranscript(conversationID string) s
 		for j := len(turns[i].Items) - 1; j >= 0; j-- {
 			it := turns[i].Items[j]
 			if it.Kind == "assistant" && strings.TrimSpace(it.Text) != "" {
-				return agentproto.CleanSubagentResultPreview(it.Text, 400)
+				return agentproto.PreviewMarkdownSourceWithBudget(it.Text, 400)
 			}
 		}
 		if strings.TrimSpace(turns[i].ErrorMessage) != "" {
-			return agentproto.CleanSubagentResultPreview(turns[i].ErrorMessage, 400)
+			return agentproto.PreviewMarkdownSourceWithBudget(turns[i].ErrorMessage, 400)
 		}
 	}
 	return ""

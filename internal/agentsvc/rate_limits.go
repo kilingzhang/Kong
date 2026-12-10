@@ -94,6 +94,14 @@ func labelForWindowKind(kind kongproto.LimitWindowKind) string {
 	}
 }
 
+// monthlySpendLabel names the monthly window for consumers that show no localized title.
+func monthlySpendLabel(unit kongproto.SpendUnit) string {
+	if unit == kongproto.SpendUnitUsd {
+		return "Monthly spend limit"
+	}
+	return "Monthly credit limit"
+}
+
 func limitsDataToWindows(data CodexRateLimitsData) []kongproto.LimitWindow {
 	if !data.HasSnapshot {
 		return nil
@@ -126,17 +134,20 @@ func limitsDataToWindows(data CodexRateLimitsData) []kongproto.LimitWindow {
 	addWindow("primary", data.Primary, primaryFallback)
 	addWindow("secondary", data.Secondary, agentWeekMins)
 
-	if data.IndividualRemainingPercent != nil {
-		resetsAt := ""
-		if data.IndividualResetsAt != nil {
-			resetsAt = isoFromEpochSeconds(*data.IndividualResetsAt)
-		}
+	if limit := data.IndividualLimit; limit != nil {
 		windows = append(windows, kongproto.LimitWindow{
 			ID:          "individual",
 			Kind:        kongproto.LimitWindowMonthly,
-			Label:       "Monthly credit limit",
-			UsedPercent: kongproto.ClampPercent(100.0 - *data.IndividualRemainingPercent),
-			ResetsAt:    resetsAt,
+			Label:       monthlySpendLabel(limit.Unit),
+			UsedPercent: kongproto.ClampPercent(100.0 - limit.RemainingPercent),
+			ResetsAt:    isoFromEpochSeconds(limit.ResetsAt),
+			Spend: &kongproto.SpendCap{
+				Unit:      limit.Unit,
+				Used:      limit.Used,
+				Limit:     limit.Limit,
+				Unlimited: limit.Unlimited,
+				Reached:   data.SpendControlReached,
+			},
 		})
 	}
 	return windows
@@ -322,8 +333,16 @@ func (s *Service) reportCodexRateLimits(data CodexRateLimitsData) {
 		next.HasSnapshot = true
 		next.Primary = data.Primary
 		next.Secondary = data.Secondary
-		next.IndividualRemainingPercent = data.IndividualRemainingPercent
-		next.IndividualResetsAt = data.IndividualResetsAt
+		// Rolling notifications omit the monthly limit and the cap verdict.
+		// Both stay as the last full read reported them.
+		if limit := data.IndividualLimit; limit != nil {
+			stored := *limit
+			next.IndividualLimit = &stored
+		}
+		if data.SpendControlReached != nil {
+			reached := *data.SpendControlReached
+			next.SpendControlReached = &reached
+		}
 		if data.Credits != nil {
 			next.Credits = data.Credits
 		}
@@ -419,7 +438,7 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) kongproto.Provi
 		}
 	}
 
-	if data.AuthMode != "" && data.AuthMode != "chatgpt" {
+	if data.AuthMode != "" && data.AuthMode != "chatgpt" && !data.HasSnapshot {
 		s.codex.limits.mu.Lock()
 		s.codex.limits.probed = true
 		s.codex.limits.data = CodexRateLimitsData{

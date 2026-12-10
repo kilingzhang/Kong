@@ -10,9 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 )
 
 func rateLimitsRetryDelay() time.Duration {
@@ -99,7 +101,6 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	var acctSummary agentproto.AccountStatus
 	var chatgptAcct *protocol.ChatgptAccount
 	if acctResp, aErr := proc.Client.Account.Get(rpcCtx, protocol.GetAccountParams{}); aErr != nil {
 		if isCodexAuthError(aErr) {
@@ -110,7 +111,7 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 			return out
 		}
 	} else {
-		acctSummary = summarizeAccount(acctResp)
+		acctSummary := summarizeAccount(acctResp)
 		out.AuthMode = acctSummary.AuthMode
 		if acctResp.Account != nil && acctResp.Account.Value != nil {
 			if cg, ok := acctResp.Account.Value.(*protocol.ChatgptAccount); ok && cg != nil {
@@ -125,35 +126,30 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 
 		if acctSummary.AuthMode != "" && acctSummary.AuthMode != "chatgpt" {
 			out.Probed = true
+			// A provider that publishes its own usage answers without a ChatGPT
+			// sign-in. Any other provider rejects the read, and the sign-in mode
+			// then stands alone.
+			if resp, err := d.readAccountRateLimits(rpcCtx, proc); err == nil && rateLimitsReadHasSpend(resp) {
+				applyRateLimitsRead(&out, resp)
+			}
 			return out
 		}
 		if !acctSummary.SignedIn {
-			// No ChatGPT account is signed in, so the quota endpoint cannot
-			// answer. Report the known state instead of probing it.
+			// A provider that publishes its own usage needs no ChatGPT sign-in.
+			if resp, err := d.readAccountRateLimits(rpcCtx, proc); err == nil && rateLimitsReadHasSpend(resp) {
+				applyRateLimitsRead(&out, resp)
+				out.Probed = true
+				return out
+			}
+			// No ChatGPT account is signed in and the provider publishes no
+			// usage, so the quota endpoint cannot answer. Report the known state
+			// instead of the upstream error.
 			out.Error = "codex authentication required: no ChatGPT account signed in"
 			return out
 		}
 	}
 
-	resp, rErr := proc.Client.Account.GetRateLimits(rpcCtx)
-	if rErr != nil && isTransientRateLimitsError(rErr) && rpcCtx.Err() == nil {
-		delay := rateLimitsRetryDelay()
-		if delay > 0 {
-			timer := time.NewTimer(delay)
-			select {
-			case <-timer.C:
-			case <-rpcCtx.Done():
-				timer.Stop()
-			}
-		}
-		if rpcCtx.Err() == nil {
-			if retryResp, retryErr := proc.Client.Account.GetRateLimits(rpcCtx); retryErr == nil {
-				resp, rErr = retryResp, nil
-			} else {
-				rErr = retryErr
-			}
-		}
-	}
+	resp, rErr := d.readAccountRateLimits(rpcCtx, proc)
 	if rErr != nil {
 		out.Error = rErr.Error()
 		if isCodexCredentialRevoked(rErr) {
@@ -161,7 +157,56 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 		}
 		return out
 	}
+	applyRateLimitsRead(&out, resp)
+	if chatgptAcct != nil {
+		out.AuthMode = "chatgpt"
+	}
+	out.Probed = true
+	return out
+}
 
+// readAccountRateLimits reads account/rateLimits/read and retries once after a
+// transient transport failure.
+func (d *Driver) readAccountRateLimits(ctx context.Context, proc *appserver.Process) (protocol.GetAccountRateLimitsResponse, error) {
+	resp, err := proc.Client.Account.GetRateLimits(ctx)
+	if err != nil && isTransientRateLimitsError(err) && ctx.Err() == nil {
+		delay := rateLimitsRetryDelay()
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+			}
+		}
+		if ctx.Err() == nil {
+			if retryResp, retryErr := proc.Client.Account.GetRateLimits(ctx); retryErr == nil {
+				return retryResp, nil
+			} else {
+				err = retryErr
+			}
+		}
+	}
+	return resp, err
+}
+
+// rateLimitsReadHasSpend reports whether a usage read carries the monthly spend
+// limit, which is the only part a provider publishes without a ChatGPT account.
+func rateLimitsReadHasSpend(resp protocol.GetAccountRateLimitsResponse) bool {
+	if resp.RateLimits.IndividualLimit != nil {
+		return true
+	}
+	for _, snapshot := range resp.RateLimitsByLimitId {
+		if snapshot != nil && snapshot.IndividualLimit != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// applyRateLimitsRead stores one usage read. The "codex" bucket is preferred
+// over the default snapshot, as it carries the plan-wide limits.
+func applyRateLimitsRead(out *agentsvc.CodexRateLimitsData, resp protocol.GetAccountRateLimitsResponse) {
 	chosen := resp.RateLimits
 	if agentSnap, ok := resp.RateLimitsByLimitId["codex"]; ok && agentSnap != nil {
 		if merged, ok := mergeAgentRateLimitSnapshots(&chosen, *agentSnap); ok && merged != nil {
@@ -170,18 +215,13 @@ func (d *Driver) ProbeAccountRateLimits(ctx context.Context, refresh bool) agent
 			chosen = *agentSnap
 		}
 	}
-	applyRateLimitSnapshot(&out, &chosen)
+	applyRateLimitSnapshot(out, &chosen)
 	if resp.AccountID != nil && strings.TrimSpace(*resp.AccountID) != "" {
 		out.AccountID = strings.TrimSpace(*resp.AccountID)
-	}
-	if chatgptAcct != nil {
-		out.AuthMode = "chatgpt"
 	}
 	if credits := parseCodexResetCredits(resp.RateLimitResetCredits); credits != nil {
 		out.ResetCredits = credits
 	}
-	out.Probed = true
-	return out
 }
 
 // handleAuthFailure marks the cached Codex account signed out and drops cached
@@ -356,11 +396,20 @@ func applyRateLimitSnapshot(out *agentsvc.CodexRateLimitsData, snap *protocol.Ra
 			out.Secondary.WindowDurationMins = *snap.Secondary.WindowDurationMins
 		}
 	}
+	if snap.SpendControlReached != nil {
+		reached := *snap.SpendControlReached
+		out.SpendControlReached = &reached
+	}
 	if snap.IndividualLimit != nil {
-		rem := float64(snap.IndividualLimit.RemainingPercent)
-		res := snap.IndividualLimit.ResetsAt
-		out.IndividualRemainingPercent = &rem
-		out.IndividualResetsAt = &res
+		limit := snap.IndividualLimit
+		out.IndividualLimit = &agentsvc.CodexRateLimitSpendData{
+			Unit:             kongproto.SpendUnit(limit.Unit),
+			Limit:            limit.Limit,
+			Used:             limit.Used,
+			RemainingPercent: float64(limit.RemainingPercent),
+			ResetsAt:         limit.ResetsAt,
+			Unlimited:        kongproto.IsUnlimitedSpendLimit(limit.Limit),
+		}
 	}
 	if snap.Credits != nil {
 		out.Credits = &agentsvc.CodexRateLimitCreditsData{

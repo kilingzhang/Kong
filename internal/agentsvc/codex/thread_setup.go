@@ -268,6 +268,9 @@ func (d *Driver) startFreshThread(ctx context.Context, p codexThreadEnsureParams
 		Sandbox:               &sandbox,
 		ThreadSource:          &threadSource,
 	}
+	if sess.IsEphemeral() {
+		params.Ephemeral = protocol.Ptr(true)
+	}
 	if model != "" {
 		params.Model = protocol.Ptr(model)
 	}
@@ -484,7 +487,7 @@ func (d *Driver) openStandaloneNativeThread(
 		if model != "" {
 			forkParams.Model = protocol.Ptr(model)
 		}
-		if cfgJSON := ResumeEffortConfigJSON(effort); len(cfgJSON) > 0 {
+		if cfgJSON := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, cfg.MCPEndpointURL, cfg.MCPBearerToken, cfg.ExtraEnv); len(cfgJSON) > 0 {
 			forkParams.Config = cfgJSON
 		}
 		resp, fErr := withAppServerDeadline(d, rpcCtx, proc, "thread/fork", func(ctx context.Context) (protocol.ThreadForkResponse, error) {
@@ -516,7 +519,7 @@ func (d *Driver) openStandaloneNativeThread(
 		if model != "" {
 			resumeParams.Model = protocol.Ptr(model)
 		}
-		if cfgJSON := ResumeEffortConfigJSON(effort); len(cfgJSON) > 0 {
+		if cfgJSON := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, cfg.MCPEndpointURL, cfg.MCPBearerToken, cfg.ExtraEnv); len(cfgJSON) > 0 {
 			resumeParams.Config = cfgJSON
 		}
 		resp, rErr := withAppServerDeadline(d, rpcCtx, proc, "thread/resume", func(ctx context.Context) (protocol.ThreadResumeResponse, error) {
@@ -540,13 +543,16 @@ func (d *Driver) openStandaloneNativeThread(
 			ApprovalPolicy:        &spec.approvalPolicy,
 			Sandbox:               &spec.sandboxMode,
 		}
+		if cfg.Ephemeral {
+			startParams.Ephemeral = protocol.Ptr(true)
+		}
 		if spec.cwd != "" {
 			startParams.Cwd = protocol.Ptr(spec.cwd)
 		}
 		if model != "" {
 			startParams.Model = protocol.Ptr(model)
 		}
-		if cfgJSON := ResumeEffortConfigJSON(effort); len(cfgJSON) > 0 {
+		if cfgJSON := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, cfg.MCPEndpointURL, cfg.MCPBearerToken, cfg.ExtraEnv); len(cfgJSON) > 0 {
 			startParams.Config = cfgJSON
 		}
 		resp, sErr := withAppServerDeadline(d, rpcCtx, proc, "thread/start", func(ctx context.Context) (protocol.ThreadStartResponse, error) {

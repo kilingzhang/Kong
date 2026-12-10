@@ -36,6 +36,9 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/workshopslot":          {"internal/kongproto": true},
 	"internal/translate":             {"internal/kongproto": true},
 	"internal/testrpc":               {"internal/kongproto": true},
+	"internal/wsfs":                  {"internal/kongproto": true, "internal/agentproto": true, "internal/pathfmt": true},
+	"internal/wsfsclient":            {"internal/kongproto": true, "internal/pathfmt": true},
+	"internal/wsfsmount":             {"internal/kongproto": true, "internal/wsfsclient": true, "internal/pathfmt": true},
 	"internal/daemonctl":             {"internal/kongproto": true, "internal/pathfmt": true, "internal/applecloud": true, "internal/fdlimit": true, "internal/resourcediag": true},
 	"internal/transport/remotertp":   {"internal/kongproto": true},
 	"internal/transport/portfwd":     {"internal/kongproto": true},
@@ -94,6 +97,9 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/testrpc":         true,
 	"internal/translate":       true,
 	"internal/workshopslot":    true,
+	"internal/wsfs":            true,
+	"internal/wsfsclient":      true,
+	"internal/wsfsmount":       true,
 }
 
 var domainPkgs = map[string]bool{

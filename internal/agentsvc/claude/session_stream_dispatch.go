@@ -225,7 +225,7 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	spec := buildClaudeLaunchSpec(settings.LaunchParams{
 		ExecutablePath:        s.driver.executablePath(),
 		Cwd:                   cwd,
-		Env:                   s.driver.envForSession(s.providerInstanceID, cwd, map[string]string{"MCP_CONNECTION_NONBLOCKING": "0"}),
+		Env:                   s.driver.envForSession(s.providerInstanceID, cwd, map[string]string{"MCP_CONNECTION_NONBLOCKING": "0"}, s.extraEnv),
 		Model:                 routedModel,
 		Effort:                effort,
 		CustomModels:          cfg.CustomModels,
@@ -295,6 +295,8 @@ func (s *Session) handleSDKEvent(ev protocol.Event) {
 	switch typed := ev.(type) {
 	case protocol.ConversationResetEvent:
 		s.handleConversationReset()
+	case protocol.KeepAliveEvent:
+		s.noteClaudeKeepAlive(typed)
 	case protocol.RateLimitEvent:
 		s.handleRateLimitEvent(typed)
 	case protocol.PromptSuggestionEvent:
@@ -322,6 +324,18 @@ func (s *Session) handleSDKEvent(ev protocol.Event) {
 		protocol.APIRetryEvent:
 		s.handleSystemEvent(typed)
 	}
+}
+
+// noteClaudeKeepAlive treats a liveness heartbeat as proof that Claude Code is still
+// working on the active request, so a long wait must not trip the unanswered timer.
+// A heartbeat from a nested stream says nothing about the top-level request.
+func (s *Session) noteClaudeKeepAlive(ev protocol.KeepAliveEvent) {
+	if strings.TrimSpace(ev.MetaData.ParentToolUseID) != "" {
+		return
+	}
+	s.mu.Lock()
+	s.stopUnansweredTimerLocked()
+	s.mu.Unlock()
 }
 
 func (s *Session) trackClaudeStreamMeta(meta protocol.FrameMeta) {

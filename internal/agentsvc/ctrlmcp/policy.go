@@ -227,9 +227,9 @@ var (
 
 	schemaOrcEnterPlanMode = json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","description":"Why execution is returning to planner review."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, completed work, modified files & functions, verification results, remaining blockers & next step) when the planner runs on a different agent runtime."}},"required":["reason"],"additionalProperties":false}`)
 
-	schemaSwarmManageCoordinator = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill","title","plan","mode","end"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"title":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
+	schemaSwarmManageCoordinator = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill","title","plan","mode","end"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"title":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"server_id":{"type":"string"},"workspace_attach":{"type":"string","enum":["attach","remote_native"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
 
-	schemaSwarmManageWorker = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
+	schemaSwarmManageWorker = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"server_id":{"type":"string"},"workspace_attach":{"type":"string","enum":["attach","remote_native"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
 
 	schemaSwarmPostMessage = json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"Message text to append to the shared Swarm board."},"kind":{"type":"string","enum":["message","brief","done","alert"]}},"required":["text"]}`)
 
@@ -429,7 +429,8 @@ func builtInCoreToolDecls() []ToolDecl {
 func allBuiltInToolDecls() []ToolDecl {
 	base := builtInCoreToolDecls()
 	base = append(base, builtInSessionToolDecls()...)
-	return append(base, builtInServiceToolDecls()...)
+	base = append(base, builtInServiceToolDecls()...)
+	return append(base, builtInWorkspaceToolDecls()...)
 }
 
 func builtInServiceToolDecls() []ToolDecl {

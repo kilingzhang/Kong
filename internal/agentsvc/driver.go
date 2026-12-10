@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"strings"
 
 	"kong/internal/resourcediag"
@@ -149,6 +150,9 @@ type ProviderSessionConfig struct {
 	MCPEndpointURL         string
 	MCPBearerToken         string
 	DynamicTools           []agentproto.ToolDescriptor
+	ExtraEnv               map[string]string
+	AttachedWorkspace      *kongproto.WorkspaceAttachment
+	Ephemeral              bool
 	DelegatedTaskWillWake  func() bool // guards 30m idle exit when child tasks will wake parent
 	ResourceEvent          func(resourcediag.Event)
 	OnEvent                func(agentproto.SessionEvent)

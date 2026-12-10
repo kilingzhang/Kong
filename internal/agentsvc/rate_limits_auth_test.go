@@ -113,20 +113,25 @@ func TestUsageLimitsDoesNotProbeRateLimitsAfterRevokedAuth(t *testing.T) {
 	}
 }
 
-func TestUsageLimitsSkipsRateLimitsWhenNoAccountSignedIn(t *testing.T) {
+// Without a ChatGPT account only a provider that publishes its own usage can
+// answer, so the read is attempted once and its refusal is not retried.
+func TestUsageLimitsReportsAuthRequiredWhenNoAccountSignedIn(t *testing.T) {
 	h := newRateLimitAuthHarness(t, func(_ context.Context, req agentsvc.MockJSONRPCRequest, _ *rateLimitAuthHarness) (agentsvc.MockJSONRPCResponse, error) {
 		if req.Method == "account/read" {
 			return mockRPCResult(req, map[string]any{"requiresOpenaiAuth": true})
 		}
-		return mockRPCResult(req, map[string]any{})
+		return mockRPCError(req, "codex account authentication required to read rate limits")
 	})
 
 	got := h.svc.UsageLimits(context.Background(), true)
-	if h.rateLimitsCalls.Load() != 0 {
-		t.Fatalf("account/rateLimits/read calls = %d, want 0", h.rateLimitsCalls.Load())
+	if h.rateLimitsCalls.Load() != 1 {
+		t.Fatalf("account/rateLimits/read calls = %d, want 1", h.rateLimitsCalls.Load())
 	}
 	if got.UnavailableReason != kongproto.UnavailableReasonAuthRequired {
 		t.Fatalf("UnavailableReason = %q, want authRequired", got.UnavailableReason)
+	}
+	if got.Message != "codex authentication required: no ChatGPT account signed in" {
+		t.Fatalf("Message = %q, want the known signed-out state", got.Message)
 	}
 }
 

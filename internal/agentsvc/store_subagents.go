@@ -43,6 +43,15 @@ func (s *Store) CreateSwarmChildSession(parent agentproto.Session, opts SpawnChi
 			Mode:       mode,
 		}
 	}
+	var attached *agentproto.AttachedWorkspaceState
+	normProf := agentproto.NormalizeExecutionProfile(opts.Profile)
+	if isRemoteTargetServerID(normProf.ServerID) && normProf.WorkspaceAttachMode != "remote_native" {
+		mode := normProf.WorkspaceAttachMode
+		if mode == "" {
+			mode = "attach"
+		}
+		attached = &agentproto.AttachedWorkspaceState{Mode: mode}
+	}
 	child := agentproto.Session{
 		ID:        newID("sess"),
 		ProjectID: parent.ProjectID,
@@ -55,14 +64,15 @@ func (s *Store) CreateSwarmChildSession(parent agentproto.Session, opts SpawnChi
 			SwarmID:         strings.TrimSpace(opts.SwarmID),
 			Role:            role,
 		},
-		UserSelection:   agentproto.NormalizeExecutionProfile(opts.Profile),
-		RuntimeMode:     agentproto.NormalizeRuntimeMode(parent.RuntimeMode),
-		WorktreeLeaseID: strings.TrimSpace(opts.WorktreeLeaseID),
-		ProviderThreads: []agentproto.ProviderThreadBinding{},
-		Schedulers:      sched,
-		Status:          "idle",
-		CreatedAt:       nowMs,
-		UpdatedAt:       nowMs,
+		UserSelection:     normProf,
+		RuntimeMode:       agentproto.NormalizeRuntimeMode(parent.RuntimeMode),
+		WorktreeLeaseID:   strings.TrimSpace(opts.WorktreeLeaseID),
+		AttachedWorkspace: attached,
+		ProviderThreads:   []agentproto.ProviderThreadBinding{},
+		Schedulers:        sched,
+		Status:            "idle",
+		CreatedAt:         nowMs,
+		UpdatedAt:         nowMs,
 	}
 	if err := s.appendSessionLocked(child); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
@@ -602,16 +612,19 @@ func (s *Store) DeleteSession(sessionID string) (agentproto.Session, agentproto.
 	s.sessions = slices.Delete(s.sessions, idx, idx+1)
 	s.revision++
 	var err error
-	if s.closed || s.fullSavePending {
-		err = s.saveLocked()
-	} else if s.db != nil {
-		err = s.db.DeleteAgentSession(deleted.ID, s.agentStoreMetaLocked(), s.now().UnixMilli())
+	if !deleted.IsEphemeral() {
+		if s.closed || s.fullSavePending {
+			err = s.saveLocked()
+		} else if s.db != nil {
+			err = s.db.DeleteAgentSession(deleted.ID, s.agentStoreMetaLocked(), s.now().UnixMilli())
+		}
 	}
 	if err != nil {
 		s.sessions = slices.Insert(s.sessions, idx, deleted)
 		s.revision--
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
+	s.pruneEphemeralProjectLocked(deleted.ProjectID)
 	return agentproto.CloneSession(deleted), s.snapshotLocked(), nil
 }
 

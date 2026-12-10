@@ -276,13 +276,13 @@ func (s *Service) resolveSubagentWakeMeta(sessionID, turnID, text string, starte
 	if !ok {
 		return agentproto.SubagentStateMeta{}, "", false
 	}
-	cleanPreview := agentproto.CleanSubagentResultPreview(parsedPreview, subagentPreviewMaxRunes)
+	previewSource := agentproto.PreviewMarkdownSourceWithBudget(parsedPreview, subagentPreviewMaxRunes)
 	if matchedMeta, found := s.matchLegacySubagentChild(sessionID, turnID, title, parsedPreview, startedAtMs); found {
 		if matchedMeta.Status == "" {
 			matchedMeta.Status = outcome
 		}
-		if matchedMeta.Result == "" && cleanPreview != "" {
-			matchedMeta.Result = cleanPreview
+		if matchedMeta.Result == "" && previewSource != "" {
+			matchedMeta.Result = previewSource
 		}
 		if matchedMeta.Title == "" {
 			matchedMeta.Title = title
@@ -292,7 +292,7 @@ func (s *Service) resolveSubagentWakeMeta(sessionID, turnID, text string, starte
 	return agentproto.SubagentStateMeta{
 		Title:  title,
 		Status: outcome,
-		Result: cleanPreview,
+		Result: previewSource,
 	}, parsedPreview, true
 }
 
@@ -307,12 +307,13 @@ func (s *Service) normalizeSubagentWakeTurnItem(sessionID, turnID string, ti *ag
 		return false
 	}
 	cleanText := agentproto.CleanSubagentResultPreview(preview, subagentPreviewMaxRunes)
+	resultSource := agentproto.PreviewMarkdownSourceWithBudget(preview, subagentPreviewMaxRunes)
 	status := firstNonEmptyString(meta.Status, agentproto.SubagentStatusCompleted)
 	if meta.Status == "" {
 		meta.Status = status
 	}
-	if meta.Result == "" && cleanText != "" {
-		meta.Result = cleanText
+	if meta.Result == "" && resultSource != "" {
+		meta.Result = resultSource
 	}
 	ti.Kind = agentproto.TurnItemKindNotification
 	ti.Source = agentproto.TurnItemSourceSubagentWake

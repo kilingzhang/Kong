@@ -25,7 +25,8 @@ func buildTurnInputs(
 	emittedMentionPaths := make(map[string]bool, len(media)+len(mentions))
 	for _, m := range media {
 		inputs = appendProtocolMediaInputs(inputs, m)
-		if strings.EqualFold(strings.TrimSpace(m.Kind), agentproto.MediaKindFile) {
+		kind := strings.ToLower(strings.TrimSpace(m.Kind))
+		if kind == strings.ToLower(agentproto.MediaKindFile) || kind == strings.ToLower(agentproto.MediaKindLocalVideo) {
 			if clean := strings.TrimSpace(m.Path); clean != "" {
 				emittedMentionPaths[clean] = true
 			}
@@ -82,7 +83,7 @@ func appendProtocolMediaInputs(inputs []protocol.UserInput, m agentproto.MediaIn
 		if urlPtr != nil || filePtr != nil {
 			inputs = append(inputs, &protocol.AudioUserInput{URL: urlPtr, FileID: filePtr})
 		}
-	case strings.ToLower(agentproto.MediaKindFile):
+	case strings.ToLower(agentproto.MediaKindFile), strings.ToLower(agentproto.MediaKindLocalVideo), strings.ToLower(agentproto.MediaKindVideo):
 		if clean := strings.TrimSpace(m.Path); clean != "" {
 			name := firstNonEmpty(strings.TrimSpace(m.Name), filepath.Base(clean))
 			if name == "." || name == "/" {
@@ -91,7 +92,11 @@ func appendProtocolMediaInputs(inputs []protocol.UserInput, m agentproto.MediaIn
 			inputs = append(inputs, &protocol.MentionUserInput{Name: name, Path: clean})
 		} else if u := strings.TrimSpace(m.URL); u != "" {
 			name := firstNonEmpty(strings.TrimSpace(m.Name), u)
-			inputs = append(inputs, &protocol.TextUserInput{Text: fmt.Sprintf("[file: %s (%s)]", name, u)})
+			kindTag := "file"
+			if strings.EqualFold(strings.TrimSpace(m.Kind), agentproto.MediaKindVideo) {
+				kindTag = "video"
+			}
+			inputs = append(inputs, &protocol.TextUserInput{Text: fmt.Sprintf("[%s: %s (%s)]", kindTag, name, u)})
 		}
 	}
 	return inputs

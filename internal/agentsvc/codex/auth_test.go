@@ -241,3 +241,69 @@ func TestCodexAuthCancelledPhaseClearsWhenAccountSignedIn(t *testing.T) {
 		t.Fatalf("cached phase after external sign-in = %q, want idle", got)
 	}
 }
+
+func TestCodexAccountUpdatedRereadsAccount(t *testing.T) {
+	state := &codexAuthTestState{}
+	svc, tr := newCodexAuthTestService(t, state)
+
+	if _, err := svc.ProviderStatus(context.Background(), agentproto.EngineCodex, agentproto.ProviderStatusOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if cached := svc.CachedStatus(context.Background()); cached.Account.SignedIn {
+		t.Fatalf("expected a signed-out account before the update: %+v", cached.Account)
+	}
+
+	// Routing discovery can finish after the connection initialized. The
+	// app-server then announces the ready account, which an earlier read missed.
+	state.mu.Lock()
+	state.accountReadCall = 0
+	state.signedIn = true
+	state.mu.Unlock()
+	tr.emitNotify(context.Background(), "account/updated", map[string]any{
+		"reason":   "workspaceRoutingReady",
+		"authMode": "chatgpt",
+		"planType": "prolite",
+	})
+	waitCodexAccountLabel(t, svc, true)
+	state.mu.Lock()
+	reads := state.accountReadCall
+	state.mu.Unlock()
+	if reads != 1 {
+		t.Fatalf("account reads after routing-ready update = %d, want 1", reads)
+	}
+
+	// A sign-out that happens elsewhere on the machine is reported with a null
+	// reason, and must replace the cached signed-in account.
+	state.mu.Lock()
+	state.signedIn = false
+	state.mu.Unlock()
+	tr.emitNotify(context.Background(), "account/updated", map[string]any{
+		"reason":   nil,
+		"authMode": "chatgpt",
+	})
+	waitCodexAccountLabel(t, svc, false)
+	state.mu.Lock()
+	reads = state.accountReadCall
+	state.mu.Unlock()
+	if reads != 2 {
+		t.Fatalf("account reads after sign-out update = %d, want 2", reads)
+	}
+}
+
+func waitCodexAccountLabel(t *testing.T, svc *agentsvc.Service, wantSignedIn bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		cached := svc.CachedStatus(context.Background())
+		if cached.Account.SignedIn == wantSignedIn {
+			if wantSignedIn && cached.Account.AccountLabel != "auth-test@example.com" {
+				t.Fatalf("account label = %q", cached.Account.AccountLabel)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("account update was not applied, want signed in %v: %+v", wantSignedIn, cached.Account)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

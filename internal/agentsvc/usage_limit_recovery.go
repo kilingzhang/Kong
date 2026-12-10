@@ -113,7 +113,7 @@ func resolveUsageLimitResetAtFromAccounts(
 	var earliest time.Time
 	for _, acc := range pool {
 		for _, w := range acc.Windows {
-			if w.UsedPercent < 99 && strings.TrimSpace(acc.UnavailableReason) == "" {
+			if !usageWindowExhausted(acc, w) {
 				continue
 			}
 			ts, err := time.Parse(time.RFC3339, strings.TrimSpace(w.ResetsAt))
@@ -129,6 +129,16 @@ func resolveUsageLimitResetAtFromAccounts(
 		return ""
 	}
 	return earliest.UTC().Format(time.RFC3339)
+}
+
+// usageWindowExhausted reports whether a quota window can explain a
+// usage-limit error. Rounded spend can read 0% before its cap is hit, so a
+// reported spend cap counts only when the server says it is reached.
+func usageWindowExhausted(acc kongproto.ProviderAccountLimits, w kongproto.LimitWindow) bool {
+	if reached, known := w.Spend.SpendCapReached(); known {
+		return reached
+	}
+	return w.UsedPercent >= 99 || strings.TrimSpace(acc.UnavailableReason) != ""
 }
 
 func usageLimitAccountMatchesInstance(acc kongproto.ProviderAccountLimits, driver kongproto.ProviderKind, instSlug string) bool {

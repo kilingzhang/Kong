@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -338,7 +339,7 @@ func (d *Driver) routeModelIDForSession(ctx context.Context, providerInstanceID,
 	return trimmed
 }
 
-func (d *Driver) envForSession(providerInstanceID, cwd string, defaultOverrides map[string]string) []string {
+func (d *Driver) envForSession(providerInstanceID, cwd string, defaultOverrides, extraOverrides map[string]string) []string {
 	cfgDir := d.configDirForInstance(providerInstanceID)
 	cfg := d.currentConfigForInstance(providerInstanceID)
 	if cfgDir == "" {
@@ -357,6 +358,7 @@ func (d *Driver) envForSession(providerInstanceID, cwd string, defaultOverrides 
 		Cwd:              cwd,
 		ConfiguredEnv:    mergedEnv,
 		DefaultOverrides: defaultOverrides,
+		ExtraOverrides:   extraOverrides,
 		BaseEnv:          d.baseEnv,
 	})
 }
@@ -415,6 +417,9 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		ultracode:             cfg.Profile.Ultracode || strings.EqualFold(strings.TrimSpace(cfg.Profile.ServiceTier), "ultracode"),
 		developerInstr:        strings.TrimSpace(cfg.DeveloperInstructions),
 		delegatedTaskWillWake: cfg.DelegatedTaskWillWake,
+		extraEnv:              maps.Clone(cfg.ExtraEnv),
+		ephemeral:             cfg.Ephemeral,
+		attachedWorkspace:     cfg.AttachedWorkspace != nil,
 		resourceEvent:         cfg.ResourceEvent,
 		onEvent:               cfg.OnEvent,
 		onStep:                cfg.OnStep,

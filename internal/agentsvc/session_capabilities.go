@@ -348,6 +348,7 @@ type sessionStartMCPInput struct {
 	SourceBranch       string                        `json:"source_branch"`
 	BranchName         string                        `json:"branch_name"`
 	ServerID           string                        `json:"server_id"`
+	WorkspaceAttach    string                        `json:"workspace_attach"`
 	DeviceRequirements *kongproto.DeviceRequirements `json:"device_requirements"`
 	WakeWhenDone       bool                          `json:"wake_when_done"`
 	Proposal           bool                          `json:"proposal"`
@@ -596,13 +597,14 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		}
 	} else {
 		createOpts := agentproto.CreateSessionOptions{
-			ProjectID:          projectID,
-			Title:              strings.TrimSpace(in.Title),
-			Engine:             engine,
-			Model:              model,
-			ReasoningEffort:    effort,
-			RuntimeMode:        runtimeMode,
-			DeviceRequirements: agentproto.CloneDeviceRequirements(in.DeviceRequirements),
+			ProjectID:           projectID,
+			Title:               strings.TrimSpace(in.Title),
+			Engine:              engine,
+			Model:               model,
+			ReasoningEffort:     effort,
+			RuntimeMode:         runtimeMode,
+			WorkspaceAttachMode: strings.TrimSpace(in.WorkspaceAttach),
+			DeviceRequirements:  agentproto.CloneDeviceRequirements(in.DeviceRequirements),
 		}
 		if spawnedByID != "" {
 			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID}

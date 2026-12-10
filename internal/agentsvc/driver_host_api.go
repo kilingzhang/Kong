@@ -179,6 +179,34 @@ func (s *Service) SessionToolEnvironment(sessionID string) map[string]string {
 	return s.sessionToolEnvironment(sessionID)
 }
 
+// SetSessionExtraEnvProvider installs an optional per-session environment provider
+// (used by kongd to inject Tier 1 AI proxy settings without circular imports).
+func (s *Service) SetSessionExtraEnvProvider(fn func(ctx context.Context, sess agentproto.Session, profile agentproto.ExecutionProfile) (map[string]string, error)) {
+	if s == nil {
+		return
+	}
+	s.hooks.hookMu.Lock()
+	s.hooks.sessionExtraEnv = fn
+	s.hooks.hookMu.Unlock()
+}
+
+func (s *Service) resolveSessionExtraEnv(ctx context.Context, sess agentproto.Session, profile agentproto.ExecutionProfile) map[string]string {
+	if s == nil {
+		return nil
+	}
+	s.hooks.hookMu.RLock()
+	fn := s.hooks.sessionExtraEnv
+	s.hooks.hookMu.RUnlock()
+	if fn == nil {
+		return nil
+	}
+	env, err := fn(ctx, sess, profile)
+	if err != nil || len(env) == 0 {
+		return nil
+	}
+	return env
+}
+
 // SessionToolConfig returns the effective tool environment map and stable signature for sessionID.
 func (s *Service) SessionToolConfig(sessionID string) (map[string]string, string) {
 	return s.sessionToolConfig(sessionID)

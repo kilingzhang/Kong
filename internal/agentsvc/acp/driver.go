@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -147,6 +148,18 @@ func (d *Driver) resolveBackendSpec(ctx context.Context, cfg agentsvc.ProviderSe
 	if !hasStaticExe && d.resolveExe != nil {
 		if resolved := strings.TrimSpace(d.resolveExe(ctx, backend)); resolved != "" {
 			base.ExecutablePath = resolved
+		}
+	}
+	if len(cfg.ExtraEnv) > 0 {
+		if len(base.Env) == 0 {
+			base.Env = os.Environ()
+		} else {
+			base.Env = slices.Clone(base.Env)
+		}
+		for k, v := range cfg.ExtraEnv {
+			if strings.TrimSpace(k) != "" {
+				base.Env = append(base.Env, k+"="+v)
+			}
 		}
 	}
 

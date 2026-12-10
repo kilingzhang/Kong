@@ -555,6 +555,71 @@ func TestMCPOAuthCallbackReconnectsAndBypassOverridePrompts(t *testing.T) {
 	}
 }
 
+// An ask for a call that auto mode could not safety-check allows that call only: the approval
+// offers no standing rule, and a session-scoped answer is narrowed to a single accept.
+func TestAutoModeUncheckedAskAllowsSingleCallOnly(t *testing.T) {
+	fp := newAlignmentFakeProc()
+	var seenSuppressAlways bool
+	drv := NewDriver(Options{
+		ExecutablePath: "/fake/claude",
+		ProcessFactory: fp.factory,
+	})
+	defer drv.Close()
+
+	ctx := context.Background()
+	ps, err := drv.OpenSession(ctx, agentsvc.ProviderSessionConfig{
+		SessionID:   "sess-auto-unchecked",
+		Cwd:         t.TempDir(),
+		RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
+			seenSuppressAlways = req.SuppressAlwaysAllowRule
+			return agentproto.RequestDecision{Action: "acceptforsession", GrantScope: "session"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession failed: %v", err)
+	}
+	cs := ps.(*Session)
+	cs.mu.Lock()
+	cs.mcp.activePermissionMode = "auto"
+	cs.mu.Unlock()
+	suggestions := []map[string]any{{
+		"type":     "addRules",
+		"rules":    []map[string]any{{"toolName": "Bash", "ruleContent": "ls"}},
+		"behavior": "allow",
+	}}
+
+	resp := cs.evaluateCanUseTool(ctx, "t1", protocol.CanUseToolRequest{
+		ToolName:          "Bash",
+		ToolUseID:         "toolu-unchecked",
+		Input:             json.RawMessage(`{"command":"ls"}`),
+		Suggestions:       suggestions,
+		AutoModeUnchecked: true,
+	})
+	if !seenSuppressAlways {
+		t.Fatal("expected an unchecked ask to suppress the always-allow choice")
+	}
+	if resp["behavior"] != "allow" || resp["decisionClassification"] != "user_temporary" {
+		t.Fatalf("expected a single-call allow, got %+v", resp)
+	}
+	if _, hasRules := resp["updatedPermissions"]; hasRules {
+		t.Fatalf("an unchecked allow must not carry permission updates, got %+v", resp["updatedPermissions"])
+	}
+
+	resp = cs.evaluateCanUseTool(ctx, "t1", protocol.CanUseToolRequest{
+		ToolName:    "Bash",
+		ToolUseID:   "toolu-plain",
+		Input:       json.RawMessage(`{"command":"ls"}`),
+		Suggestions: suggestions,
+	})
+	if seenSuppressAlways {
+		t.Fatal("an ordinary ask must keep the always-allow choice")
+	}
+	if resp["decisionClassification"] != "user_permanent" || resp["updatedPermissions"] == nil {
+		t.Fatalf("expected an ordinary ask to keep its session rule, got %+v", resp)
+	}
+}
+
 func TestRealWireSubtypesBgTaskGuardConversationResetAndDocExtraction(t *testing.T) {
 
 	if protocol.ControlSubtypeMCPServerStatus != "mcp_status" ||

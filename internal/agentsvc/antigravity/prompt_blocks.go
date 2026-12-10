@@ -191,8 +191,8 @@ func buildAntigravityPromptBlocks(in antigravityPromptBuildInput) ([]map[string]
 				"data":     base64.StdEncoding.EncodeToString(raw),
 			})
 
-		case mimeType == "video/mp4":
-			if qualifiedVideoRuntime && sz <= agyMaxVideoBytes && totalBytes+sz <= agyMaxTotalMediaBytes {
+		case m.Kind == agentproto.MediaKindLocalVideo || mimeType == "video/mp4" || strings.HasPrefix(mimeType, "video/"):
+			if mimeType == "video/mp4" && qualifiedVideoRuntime && sz <= agyMaxVideoBytes && totalBytes+sz <= agyMaxTotalMediaBytes {
 				totalBytes += sz
 				blocks = append(blocks, map[string]any{
 					"type":     "resource_link",
