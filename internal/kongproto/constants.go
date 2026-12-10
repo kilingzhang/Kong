@@ -85,7 +85,7 @@ const (
 	EnvDetachMode    = "KONG_DETACH_MODE"
 	EnvServerBin     = "KONG_SERVER_BIN"
 
-	Version           = "0.2.64-beta.2"
+	Version           = "0.2.65-beta.1"
 	ServerBundleID    = "app.kong.server"
 	ServerDevBundleID = "app.kong.server.dev"
 
