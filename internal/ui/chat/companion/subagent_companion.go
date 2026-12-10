@@ -128,7 +128,7 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 					if md, ok := ctrl.renderAgentLine(c, blk.ID, label, textCol); ok {
 						md.Grow(1).Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(textCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+						ui.Text(c, cleanAgentLabel(label)).FontSize(11).FontWeight(500).TextColor(textCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					}
 				})
 				btn.OnClick(func() {
@@ -210,7 +210,7 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 		if md, ok := ctrl.renderAgentLine(c, blockID, title, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
 		} else {
-			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
+			ui.Text(c, cleanAgentLabel(title)).FontSize(12).FontWeight(500).TextColor(p.Text).
 				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Tooltip(cleanAgentLabel(title))
 		}
 

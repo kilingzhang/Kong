@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -129,6 +131,69 @@ func TestPendingSystemEventsStrip(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+func TestPendingSystemEventsStripRendersMarkdownLabels(t *testing.T) {
+	const rawTitle = "**Ship** `v2`"
+	tx := locales.In("en")
+	events := []agentproto.PendingSystemEvent{{
+		ID:     "sysev-md",
+		Kind:   agentproto.TurnItemSourceSessionWake,
+		Status: agentproto.SubagentStatusCompleted,
+		Title:  rawTitle,
+		Detail: agentproto.SubagentStatusCompleted,
+	}}
+	renderLabel := func(c *ui.Context, src string, tone ui.Color) ui.Element {
+		return toolcards.RenderAgentMarkdownElement(c, toolcards.AgentMarkdownElementOpts{
+			Source:       src,
+			Opts:         &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
+			Tone:         tone,
+			ToneOverride: true,
+			MaxLines:     1,
+		})
+	}
+
+	for _, tc := range []struct {
+		name          string
+		compactMobile bool
+		collapse      bool
+	}{
+		{name: "collapsed mobile bar", compactMobile: true, collapse: true},
+		{name: "pending row", compactMobile: false, collapse: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tester := ui.NewTester(func(c *ui.Context) {
+				p := kit.Colors(c.Theme().Dark)
+				tones := kit.AgentChatTones(1, c.Theme(), p)
+				RenderPendingSystemEventsStrip(c, PendingSystemEventsStripOpts{
+					Theme:               c.Theme(),
+					Palette:             p,
+					Tones:               tones,
+					Surf:                kit.AgentSurfaces(1, c.Theme(), p),
+					Tx:                  tx,
+					KeyBase:             "markdown-labels",
+					Events:              events,
+					DisableMotion:       true,
+					CompactMobile:       tc.compactMobile,
+					CanCollapseMobile:   tc.collapse,
+					KeyboardOpen:        tc.collapse,
+					RenderLabelMarkdown: renderLabel,
+				})
+			}, 640, 240)
+			tester.Frame()
+
+			for _, raw := range []string{rawTitle, "**Ship**", "`v2`"} {
+				if tester.HasText(raw) {
+					t.Fatalf("raw Markdown %q still shows; texts=%v", raw, tester.Texts())
+				}
+			}
+			for _, rendered := range []string{"Ship", "v2"} {
+				if !tester.HasText(rendered) {
+					t.Fatalf("rendered Markdown %q is missing; texts=%v", rendered, tester.Texts())
+				}
+			}
+		})
 	}
 }
 

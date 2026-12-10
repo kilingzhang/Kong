@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 
+	"kong/internal/agentproto"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -28,6 +29,12 @@ type AgentMarkdownRenderOpts struct {
 	ToneOverride bool
 	MaxLines     int
 	Streaming    bool
+	// Title renders a single-line agent title with the caller's type scale.
+	// The title still goes through the transcript Markdown pipeline, but as a
+	// heading so plain text keeps its weight and inline syntax renders.
+	Title      bool
+	FontSize   float32
+	FontWeight int
 }
 
 // RenderAgentMarkdown renders agent-generated content through the shared
@@ -39,12 +46,16 @@ func (a *Controller) RenderAgentMarkdown(c *ui.Context, args AgentMarkdownRender
 	if src == "" {
 		return ui.Element{}
 	}
+	if args.Title {
+		return a.renderAgentTitleMarkdown(c, args)
+	}
 	t := args.T
 	if t == nil && c != nil {
 		t = c.Theme()
 	}
 	if t == nil {
-		return ui.Text(c, src).FontSize(11.5).TextColor(args.Tone).FillWidth().MinWidth(0)
+		return ui.Text(c, agentproto.CleanSubagentResultPreview(src, 0)).
+			FontSize(11.5).TextColor(args.Tone).FillWidth().MinWidth(0)
 	}
 	projectRoot := args.ProjectRoot
 	if projectRoot == "" && args.BlockID != "" {
@@ -87,6 +98,122 @@ func (a *Controller) RenderAgentMarkdown(c *ui.Context, args AgentMarkdownRender
 	return el
 }
 
+func (a *Controller) renderAgentTitleMarkdown(c *ui.Context, args AgentMarkdownRenderOpts) ui.Element {
+	src := normalizeAgentTitleMarkdownSource(args.Source)
+	if src == "" {
+		return ui.Element{}
+	}
+	fontSize := args.FontSize
+	if fontSize <= 0 {
+		fontSize = 13
+	}
+	fontWeight := args.FontWeight
+	if fontWeight <= 0 {
+		fontWeight = 600
+	}
+	maxLines := args.MaxLines
+	if maxLines <= 0 {
+		maxLines = 1
+	}
+	t := args.T
+	if t == nil && c != nil {
+		t = c.Theme()
+	}
+	if t == nil {
+		return ui.Text(c, agentproto.CleanSubagentResultPreview(src, 0)).
+			FontSize(fontSize).FontWeight(fontWeight).TextColor(args.Tone).
+			MaxLines(maxLines).Ellipsis("…").MinWidth(0)
+	}
+	projectRoot := args.ProjectRoot
+	if projectRoot == "" && args.BlockID != "" {
+		projectRoot = a.agentBlockProjectRoot(args.BlockID, "")
+	}
+	opts := args.MarkdownOpts
+	if opts == nil {
+		opts = a.AgentMarkdownOptions(c, t, nil, args.BlockID, projectRoot, args.Tx, agentMarkdownExcerptStyle)
+	}
+	opts = toolcards.CloneMarkdownOptions(opts)
+	if opts == nil || opts.Theme == nil {
+		return ui.Text(c, agentproto.CleanSubagentResultPreview(src, 0)).
+			FontSize(fontSize).FontWeight(fontWeight).TextColor(args.Tone).
+			MaxLines(maxLines).Ellipsis("…").MinWidth(0)
+	}
+	theme := *opts.Theme
+	theme.FontSize = fontSize
+	theme.LineHeight = max(1.22, theme.LineHeight)
+	theme.BlockSpacing = 0.01
+	theme.ItemSpacing = 0.01
+	h := &theme.Headings[0]
+	h.Size = 1
+	h.Weight = fontWeight
+	h.Color = args.Tone
+	h.Top = 0.01
+	h.Bottom = 0.01
+	h.Rule = false
+	opts.Theme = &theme
+	el := toolcards.RenderAgentMarkdownElement(c, toolcards.AgentMarkdownElementOpts{
+		Source:       "# " + src,
+		Opts:         opts,
+		Tone:         args.Tone,
+		ToneOverride: true,
+		MaxLines:     maxLines,
+		Streaming:    true,
+	})
+	if maxLines == 1 {
+		el = el.IgnoreInput(true)
+	}
+	return el
+}
+
+// normalizeAgentTitleMarkdownSource keeps a title on one line and removes
+// leading block markers that would otherwise appear literally inside the
+// heading used to preserve the title's weight. Inline emphasis, code, and
+// links stay intact for the Markdown renderer.
+func normalizeAgentTitleMarkdownSource(raw string) string {
+	title := AgentSessionTitleText(raw)
+	lines := strings.Split(strings.ReplaceAll(title, "\r\n", "\n"), "\n")
+	parts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = stripAgentTitleBlockPrefix(strings.TrimSpace(line))
+		if line != "" {
+			parts = append(parts, strings.Join(strings.Fields(line), " "))
+		}
+	}
+	return strings.TrimSpace(strings.Join(parts, " "))
+}
+
+func stripAgentTitleBlockPrefix(src string) string {
+	for {
+		before := src
+		if strings.HasPrefix(src, "> ") {
+			src = strings.TrimSpace(src[2:])
+		}
+		if strings.HasPrefix(src, "#") {
+			i := 0
+			for i < len(src) && src[i] == '#' {
+				i++
+			}
+			if i < len(src) && src[i] == ' ' {
+				src = strings.TrimSpace(src[i:])
+			}
+		}
+		if strings.HasPrefix(src, "- ") || strings.HasPrefix(src, "* ") || strings.HasPrefix(src, "+ ") {
+			src = strings.TrimSpace(src[2:])
+		}
+		i := 0
+		for i < len(src) && src[i] >= '0' && src[i] <= '9' {
+			i++
+		}
+		if i > 0 && i+1 < len(src) && (src[i] == '.' || src[i] == ')') && src[i+1] == ' ' {
+			src = strings.TrimSpace(src[i+2:])
+		}
+		if src == before {
+			break
+		}
+	}
+	return strings.TrimSpace(src)
+}
+
 // renderAgentSummaryMarkdown renders agent-generated summary text with the
 // same Markdown renderer and prose options as assistant replies in the main
 // transcript.
@@ -119,4 +246,25 @@ func (a *Controller) renderAgentSummaryPreviewMarkdown(
 		T: t, BlockID: blockID, ProjectRoot: projectRoot, Tx: tx,
 		Source: src, Style: agentMarkdownExcerptStyle, Tone: tone, MaxLines: 1,
 	})
+}
+
+// renderAgentLabelMarkdown renders agent-authored text as one bounded line for
+// pills, chips, and card headers. The element keeps its intrinsic width so
+// adjacent metadata stays in place; callers cap long labels with MaxWidth.
+func (a *Controller) renderAgentLabelMarkdown(
+	c *ui.Context,
+	blockID, projectRoot string,
+	tx locales.Messages,
+	src string,
+	tone ui.Color,
+) ui.Element {
+	return a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+		BlockID: blockID, ProjectRoot: projectRoot, Tx: tx,
+		Source: src, Style: AgentMarkdownPreviewStyle, Tone: tone,
+		ToneOverride: true, MaxLines: 1,
+	})
+}
+
+func cleanAgentLabel(source string) string {
+	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(strings.TrimSpace(source), 0))
 }

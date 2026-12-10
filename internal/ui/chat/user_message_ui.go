@@ -496,7 +496,8 @@ func (a *Controller) renderAgentScheduledPromptCard(c *ui.Context, args Schedule
 		Radius(14).Background(cardBg).Border(0.75, cardBorder)
 	card.Children(func() {
 		hdr := ui.ButtonBase(c.Key("sched-prompt-toggle-"+userKey)).
-			FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Label(title)
+			FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
+			Label(agentproto.CleanSubagentResultPreview(title, 0))
 		if hdr.Pressed() {
 			hdr.Background(p.Pressed)
 		} else if kit.TouchHover(c, hdr) {
@@ -505,7 +506,8 @@ func (a *Controller) renderAgentScheduledPromptCard(c *ui.Context, args Schedule
 		kit.ApplyHoverColorTransition(c, hdr)
 		hdr.Children(func() {
 			kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
-			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			a.renderAgentLabelMarkdown(c, blockID, projectRoot, tx, title, p.Text).
+				Grow(1).Shrink(1).MinWidth(0)
 			ui.Box(c).Padding(1, 6).Radius(99).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
 				ui.Text(c, tx.SchedTaskPromptBadge()).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
 			})

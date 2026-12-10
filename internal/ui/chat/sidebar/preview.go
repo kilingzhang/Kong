@@ -165,7 +165,7 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 	ui.Overlay(c, func() {
 		panel = ui.Column(c.Key("session-hover-card")).
 			Role(ui.RolePopup).
-			Label(title).
+			Label(cleanAgentLabel(title)).
 			MinWidth(HoverCardMinWidth).
 			MaxWidth(cardMaxWidth).
 			Padding(12).
@@ -192,8 +192,11 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 		}
 
 		panel.Children(func() {
-			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(sideTones.TitleActive).
-				MaxLines(2).Ellipsis("…").MinWidth(0)
+			s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
+				Theme: t, Session: sess, Source: title,
+				FontSize: 12.5, FontWeight: 500, MaxLines: 2, TextColor: sideTones.TitleActive,
+			}).
+				Shrink(1).MinWidth(0)
 			ui.Column(c).Gap(4).MinWidth(0).Children(func() {
 				if hasProj || checkout.Label != "" || checkout.IsWorktree {
 					ui.Row(c).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
@@ -434,7 +437,7 @@ func (s *Controller) renderSessionPreviewSnippet(c *ui.Context, t *ui.Theme, ses
 		s.h.RenderSessionPreviewMarkdown(c, t, sess, prev.SnippetMarkdown, o.maxLines, textColor)
 		return
 	}
-	ui.Text(c, prev.Snippet).FontSize(o.fontSize).LineHeight(o.lineHeight).
+	ui.Text(c, cleanAgentLabel(prev.Snippet)).FontSize(o.fontSize).LineHeight(o.lineHeight).
 		TextColor(textColor).MaxLines(o.maxLines).Ellipsis("…").MinWidth(0)
 }
 

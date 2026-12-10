@@ -651,46 +651,55 @@ func summarizePreviewPendingRequest(req agentproto.PendingRequest) (snippet, mar
 	return "", ""
 }
 
-func previewItemSnippet(it *AgentRenderItem) string {
+func previewItemSnippet(it *AgentRenderItem) (snippet, markdown string) {
 	if it == nil {
-		return ""
+		return "", ""
 	}
 	switch it.Kind {
 	case "command":
 		if cmd := collapsePreviewText(it.Command, 120); cmd != "" {
-			return "$ " + cmd
+			return "$ " + cmd, ""
 		}
 	case "mcp_tool":
 		lbl := it.ToolName
 		if it.ToolServer != "" && lbl != "" {
 			lbl = it.ToolServer + "/" + lbl
 		}
-		return collapsePreviewText(lbl, 120)
+		return collapsePreviewText(lbl, 120), ""
 	case "file_change":
 		if len(it.Changes) > 0 && it.Changes[0].Path != "" {
-			return filepath.Base(it.Changes[0].Path)
+			return filepath.Base(it.Changes[0].Path), ""
 		}
 	case "web_search":
-		return collapsePreviewText(it.Query, 120)
+		return collapsePreviewText(it.Query, 120), ""
 	case "subagent":
 		if len(it.Subagents) > 0 {
 			sa := it.Subagents[0]
-			if s := collapsePreviewText(kit.FirstNonEmptyString(sa.Progress, sa.Title, sa.Role), 120); s != "" {
-				return s
+			if raw := strings.TrimSpace(sa.Progress); raw != "" {
+				return collapsePreviewText(raw, 120), agentproto.PreviewMarkdownSource(raw)
+			}
+			if s := collapsePreviewText(kit.FirstNonEmptyString(sa.Title, sa.Role), 120); s != "" {
+				return s, ""
 			}
 		}
-		return collapsePreviewText(it.Text, 120)
+		if raw := strings.TrimSpace(it.Text); raw != "" {
+			return collapsePreviewText(raw, 120), agentproto.PreviewMarkdownSource(raw)
+		}
 	case "thought":
-		return collapsePreviewText(kit.FirstNonEmptyString(it.ThoughtSummary, it.ThoughtText), 130)
+		if raw := strings.TrimSpace(kit.FirstNonEmptyString(it.ThoughtSummary, it.ThoughtText)); raw != "" {
+			return collapsePreviewText(raw, 130), agentproto.PreviewMarkdownSource(raw)
+		}
 	case "commentary", "assistant":
-		return collapsePreviewText(it.Text, 140)
+		if raw := strings.TrimSpace(it.Text); raw != "" {
+			return collapsePreviewText(raw, 140), agentproto.PreviewMarkdownSource(raw)
+		}
 	}
-	return ""
+	return "", ""
 }
 
-func previewRunningStepSnippet(sv *SessionView) string {
+func previewRunningStepSnippet(sv *SessionView) (snippet, markdown string) {
 	if sv == nil || len(sv.Items) == 0 {
-		return ""
+		return "", ""
 	}
 	for pass := 0; pass < 2; pass++ {
 		for i := len(sv.Items) - 1; i >= 0; i-- {
@@ -701,12 +710,12 @@ func previewRunningStepSnippet(sv *SessionView) string {
 			if pass == 0 && it.Status != "running" {
 				continue
 			}
-			if snippet := previewItemSnippet(it); snippet != "" {
-				return snippet
+			if snippet, markdown := previewItemSnippet(it); snippet != "" {
+				return snippet, markdown
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // previewLatestReply returns the latest assistant reply, or the latest
@@ -734,8 +743,8 @@ func previewLatestReply(sv *SessionView) (snippet, markdown string) {
 // previewRunningSnippet describes what a running session is doing as the
 // transcript shows it, and otherwise falls back to the persisted digest.
 func previewRunningSnippet(sv *SessionView, summary, summaryMarkdown string) (string, string) {
-	if step := previewRunningStepSnippet(sv); step != "" {
-		return step, ""
+	if step, markdown := previewRunningStepSnippet(sv); step != "" {
+		return step, markdown
 	}
 	return summary, summaryMarkdown
 }

@@ -30,25 +30,25 @@ func (r testSessionDragRef) SidebarDragIdentity() (string, string) {
 
 type testHost struct {
 	Host
-	sessions     []agentproto.Session
-	projects     []agentproto.Project
-	offline      map[string]bool
-	pending      map[string]int
-	groups       map[string]string
-	unpinnedIDs  []string
-	unreadCalls  []struct {
+	sessions    []agentproto.Session
+	projects    []agentproto.Project
+	offline     map[string]bool
+	pending     map[string]int
+	groups      map[string]string
+	unpinnedIDs []string
+	unreadCalls []struct {
 		id     string
 		unread bool
 	}
-	unreadToggles []string
-	menuBuilders  map[string]func() []kit.ActionSheetItem
-	shelvesRef   *ShelfState
-	rdItems      []ResidentRemoteDesktopItem
-	focused      []string
-	pipped       []string
-	disced       []string
-	activeID     string
-	boundIDs     []string
+	unreadToggles     []string
+	menuBuilders      map[string]func() []kit.ActionSheetItem
+	shelvesRef        *ShelfState
+	rdItems           []ResidentRemoteDesktopItem
+	focused           []string
+	pipped            []string
+	disced            []string
+	activeID          string
+	boundIDs          []string
 	onBind            func(string)
 	previews          map[string]SessionPreview
 	selections        map[string]SessionSelectionDisplay
@@ -89,27 +89,27 @@ func (h *testHost) Tx(*ui.Context) locales.Messages {
 	}
 	return locales.In("zh-Hans")
 }
-func (h *testHost) IsDesktopPlatform() bool                { return true }
-func (h *testHost) UseTouchUI(*ui.Context) bool            { return false }
-func (h *testHost) UsesPhoneSessionRoot() bool { return false }
-func (h *testHost) PhoneWorkspace() bool       { return false }
-func (h *testHost) CreationModeEnabled() bool  { return false }
+func (h *testHost) IsDesktopPlatform() bool                           { return true }
+func (h *testHost) UseTouchUI(*ui.Context) bool                       { return false }
+func (h *testHost) UsesPhoneSessionRoot() bool                        { return false }
+func (h *testHost) PhoneWorkspace() bool                              { return false }
+func (h *testHost) CreationModeEnabled() bool                         { return false }
 func (h *testHost) TouchControlSize(_ *ui.Context, d float32) float32 { return d }
-func (h *testHost) TouchHapticSelection(*ui.Context)       {}
-func (h *testHost) Material() int                          { return h.material }
-func (h *testHost) Motion() int                            { return h.motion }
+func (h *testHost) TouchHapticSelection(*ui.Context)                  {}
+func (h *testHost) Material() int                                     { return h.material }
+func (h *testHost) Motion() int                                       { return h.motion }
 func (h *testHost) EffectiveSidebarWidth(winW float32) float32 {
 	return min(winW, kit.Metrics(false).SidebarWidth)
 }
 func (h *testHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaces(h.material, t, p)
 }
-func (h *testHost) IndexRevision() uint64                 { return 1 }
-func (h *testHost) IndexMutationSeq() uint64              { return 0 }
-func (h *testHost) GatewayStateRev() uint64               { return 0 }
-func (h *testHost) PendingRequestsRev() uint64            { return 0 }
-func (h *testHost) IndexSessions() []agentproto.Session   { return h.sessions }
-func (h *testHost) IndexProjects() []agentproto.Project   { return h.projects }
+func (h *testHost) IndexRevision() uint64                   { return 1 }
+func (h *testHost) IndexMutationSeq() uint64                { return 0 }
+func (h *testHost) GatewayStateRev() uint64                 { return 0 }
+func (h *testHost) PendingRequestsRev() uint64              { return 0 }
+func (h *testHost) IndexSessions() []agentproto.Session     { return h.sessions }
+func (h *testHost) IndexProjects() []agentproto.Project     { return h.projects }
 func (h *testHost) ConfirmedOfflineRemoteHostsHash() uint64 { return 0 }
 func (h *testHost) FindSession(id string) (agentproto.Session, bool) {
 	return findSessionByID(h.sessions, id)
@@ -172,11 +172,11 @@ func (h *testHost) ScopedFilterProjects() []agentproto.Project { return nil }
 func (h *testHost) IsSessionInScope(sess agentproto.Session) bool {
 	return !h.offline[kit.AgentSessionServerID(sess)]
 }
-func (h *testHost) SingleMachineFilterID() string                  { return "" }
+func (h *testHost) SingleMachineFilterID() string                               { return "" }
 func (h *testHost) CachedGitBranchForProject(agentproto.Project) (string, bool) { return "", false }
 func (h *testHost) ActiveGitBranchForProject(agentproto.Project) (string, bool) { return "", false }
-func (h *testHost) GitBranchCacheRev() uint64                                 { return 0 }
-func (h *testHost) SyncPending(*ui.Context, string) bool           { return false }
+func (h *testHost) GitBranchCacheRev() uint64                                   { return 0 }
+func (h *testHost) SyncPending(*ui.Context, string) bool                        { return false }
 func (h *testHost) EngineDisplayLabel(_ locales.Messages, e string) string {
 	if e == "" {
 		return "Codex"
@@ -203,9 +203,9 @@ func (h *testHost) SessionSelectionDisplay(_ locales.Messages, sess agentproto.S
 		Effort:     strings.TrimSpace(sess.UserSelection.Effort),
 	}
 }
-func (h *testHost) SessionTitleText(title string) string          { return strings.TrimSpace(title) }
+func (h *testHost) SessionTitleText(title string) string            { return strings.TrimSpace(title) }
 func (h *testHost) IsUntouchedEmptySession(agentproto.Session) bool { return false }
-func (h *testHost) SessionCopyID(sess agentproto.Session) string  { return sess.ID }
+func (h *testHost) SessionCopyID(sess agentproto.Session) string    { return sess.ID }
 func (h *testHost) BuildSessionReference(sess agentproto.Session, _ string) any {
 	sid, raw := kit.SplitServerEntityID(sess.ID)
 	return testSessionDragRef{rawID: raw, serverID: sid}
@@ -221,7 +221,7 @@ func (h *testHost) ServerLabel(id string) string {
 	}
 	return id
 }
-func (h *testHost) ActiveSidebarSessionID() string                { return h.activeID }
+func (h *testHost) ActiveSidebarSessionID() string { return h.activeID }
 func (h *testHost) PaletteCacheKey() (int, int, string, string, string) {
 	return 0, 0, "", "", h.activeID
 }
@@ -239,8 +239,8 @@ func (h *testHost) BindActivePaneToSession(id string) {
 		h.onBind(id)
 	}
 }
-func (h *testHost) SetCompactSidebarOpen(bool)                    {}
-func (h *testHost) EnterPhoneThreadView()                         {}
+func (h *testHost) SetCompactSidebarOpen(bool) {}
+func (h *testHost) EnterPhoneThreadView()      {}
 func (h *testHost) ShortcutDisplayFor(id string) string {
 	if h.shortcutDisplays != nil {
 		return h.shortcutDisplays[id]
@@ -251,15 +251,16 @@ func (h *testHost) ExecuteShortcut(id string) bool {
 	h.executedShortcuts = append(h.executedShortcuts, id)
 	return true
 }
-func (h *testHost) UsageOpen() bool                               { return false }
+func (h *testHost) UsageOpen() bool { return false }
 func (h *testHost) ConnectionsMonitorIndicator() ConnectionsIndicator {
 	return ConnectionsIndicator{}
 }
-func (h *testHost) OpenConnectionsMonitor()                       {}
-func (h *testHost) FeedbackState() (bool, bool)                   { return false, false }
-func (h *testHost) DrainCreationMain()                            {}
+func (h *testHost) OpenConnectionsMonitor()                                                         {}
+func (h *testHost) FeedbackState() (bool, bool)                                                     { return false, false }
+func (h *testHost) DrainCreationMain()                                                              {}
 func (h *testHost) RenderSidebarUpdateButton(*ui.Context, *ui.Theme, kit.Palette, locales.Messages) {}
-func (h *testHost) AttachAdaptiveContextMenu(*ui.Context, kit.Palette, ui.Element, string, string, []kit.ActionSheetItem) {}
+func (h *testHost) AttachAdaptiveContextMenu(*ui.Context, kit.Palette, ui.Element, string, string, []kit.ActionSheetItem) {
+}
 func (h *testHost) AttachAdaptiveContextMenuLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
 	if h.menuBuilders == nil {
 		h.menuBuilders = make(map[string]func() []kit.ActionSheetItem)
@@ -319,6 +320,41 @@ func (h *testHost) RenderSessionPreviewMarkdown(c *ui.Context, _ *ui.Theme, _ ag
 	opts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
 	return workbench.RenderMarkdown(c, src, opts, true).
 		FillWidth().MinWidth(0).MaxHeight(float32(maxLines) * fontSize * (lineHeight + 0.01)).Clip()
+}
+
+func (h *testHost) RenderSessionTitleMarkdown(c *ui.Context, opts SessionTitleMarkdownOpts) ui.Element {
+	src := opts.Source
+	fontSize := opts.FontSize
+	fontWeight := opts.FontWeight
+	maxLines := opts.MaxLines
+	textColor := opts.TextColor
+	if fontSize <= 0 {
+		fontSize = 13
+	}
+	if fontWeight <= 0 {
+		fontWeight = 600
+	}
+	if maxLines <= 0 {
+		maxLines = 1
+	}
+	const lineHeight = 1.25
+	mdOpts := &markdown.Options{Theme: &markdown.Theme{
+		FontSize: fontSize, LineHeight: lineHeight, Text: textColor, Strong: textColor, StrongWeight: fontWeight,
+	}}
+	mdOpts.Theme.BlockSpacing = 0.01
+	mdOpts.Theme.ItemSpacing = 0.01
+	mdOpts.Theme.Headings[0].Size = 1
+	mdOpts.Theme.Headings[0].Weight = fontWeight
+	mdOpts.Theme.Headings[0].Color = textColor
+	mdOpts.Theme.Headings[0].Top = 0.01
+	mdOpts.Theme.Headings[0].Bottom = 0.01
+	mdOpts.Reveal = &markdown.Reveal{Unit: markdown.AtOnce, Fade: -1}
+	el := workbench.RenderMarkdown(c, "# "+src, mdOpts, true).
+		FillWidth().MinWidth(0).MaxHeight(float32(maxLines) * fontSize * lineHeight).Clip()
+	if maxLines == 1 {
+		el = el.IgnoreInput(true)
+	}
+	return el
 }
 
 func (h *testHost) BatchSettleSessions(sessionIDs []string) {

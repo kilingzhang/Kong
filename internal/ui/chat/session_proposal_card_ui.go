@@ -72,13 +72,13 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 		ui.Column(c.Key(keyBase)).FillWidth().MinWidth(0).Shrink(0).Padding(10, 12).Gap(6).Radius(10).
 			Background(p.SurfaceRaised).Border(1, tones.CardBorder).Children(func() {
 			ui.Row(c.Key(keyBase + "-hdr")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
-					title := kit.FirstNonEmptyString(strings.TrimSpace(prop.Title), tx.SessionProposalBadge())
-					if opts.RenderMarkdown != nil {
-						opts.RenderMarkdown(c, title, p.Text, 1).Grow(1).MinWidth(0)
-					} else {
-						ui.Text(c.Key(keyBase+"-title"), agentproto.CleanSubagentResultPreview(title, 0)).
-							FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
-					}
+				title := kit.FirstNonEmptyString(strings.TrimSpace(prop.Title), tx.SessionProposalBadge())
+				if opts.RenderMarkdown != nil {
+					opts.RenderMarkdown(c, title, p.Text, 1).Grow(1).MinWidth(0)
+				} else {
+					ui.Text(c.Key(keyBase+"-title"), agentproto.CleanSubagentResultPreview(title, 0)).
+						FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0)
+				}
 				ui.Box(c.Key(keyBase+"-badge")).Padding(2, 7).Radius(999).Background(badgeBg).Shrink(0).Children(func() {
 					ui.Text(c.Key(keyBase+"-badge-txt"), badgeText).FontSize(11).FontWeight(500).TextColor(badgeColor).SingleLine()
 				})
@@ -87,20 +87,21 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 			if tldr := strings.TrimSpace(prop.TLDR); tldr != "" {
 				if opts.RenderMarkdown != nil {
 					ui.Box(c.Key(keyBase + "-tldr")).FillWidth().MinWidth(0).Children(func() {
-							opts.RenderMarkdown(c, tldr, tones.Secondary, 4)
+						opts.RenderMarkdown(c, tldr, tones.Secondary, 4)
 					})
 				} else {
-					ui.Text(c.Key(keyBase+"-tldr"), tldr).FontSize(12).TextColor(tones.Secondary)
+					ui.Text(c.Key(keyBase+"-tldr"), agentproto.CleanSubagentResultPreview(tldr, 0)).
+						FontSize(12).TextColor(tones.Secondary)
 				}
 			}
 			if status == agentproto.SessionProposalDismissed {
 				if reason := strings.TrimSpace(prop.DismissReason); reason != "" {
-						if opts.RenderMarkdown != nil {
-							opts.RenderMarkdown(c, reason, tones.Secondary, 2)
-						} else {
-							ui.Text(c.Key(keyBase+"-dismiss-reason"), agentproto.CleanSubagentResultPreview(reason, 0)).
-								FontSize(11).TextColor(tones.Secondary)
-						}
+					if opts.RenderMarkdown != nil {
+						opts.RenderMarkdown(c, reason, tones.Secondary, 2)
+					} else {
+						ui.Text(c.Key(keyBase+"-dismiss-reason"), agentproto.CleanSubagentResultPreview(reason, 0)).
+							FontSize(11).TextColor(tones.Secondary)
+					}
 				}
 			}
 

@@ -690,7 +690,8 @@ func (a *Controller) renderDesktopQueuedTurnRow(
 							}
 							ui.Row(c).Padding(1, 6).Radius(99).Gap(4).AlignItems(ui.Center).Background(p.Accent.Alpha(0.12)).Children(func() {
 								kit.TdAutomateIcon.StandardView(c, p.Accent).Shrink(0)
-								ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").MaxWidth(180)
+								a.renderAgentLabelMarkdown(c, blk.ID, projectRoot, tx, lbl, p.Accent).
+									Shrink(1).MaxWidth(180)
 							})
 						}
 						if item.FreshContext {

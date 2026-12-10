@@ -364,7 +364,7 @@ func (ctrl *Controller) RenderSideChatWaitingBanner(c *ui.Context, p kit.Palette
 				if md, ok := ctrl.renderAgentLine(c, blockID, title, tones.Secondary); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, title).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+					ui.Text(c, cleanAgentLabel(title)).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
 				}
 			})
 			link.OnClick(func() {

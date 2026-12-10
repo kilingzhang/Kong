@@ -36,6 +36,10 @@ type PendingSystemEventsStripOpts struct {
 	OnOpenSession     func(sessionID string)
 	OnHapticSelection func()
 	RenderMarkdown    func(c *ui.Context, src string, tone ui.Color) ui.Element
+	// RenderLabelMarkdown renders a notification label as bounded one-line
+	// Markdown. The label can combine localized prefixes with agent-authored
+	// subjects, so it must use the transcript renderer rather than raw text.
+	RenderLabelMarkdown func(c *ui.Context, src string, tone ui.Color) ui.Element
 }
 
 func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args AgentComposerDeckArgs) {
@@ -73,6 +77,13 @@ func (a *Controller) renderAgentPendingSystemEventsDeck(c *ui.Context, args Agen
 			return a.RenderAgentMarkdown(rc, AgentMarkdownRenderOpts{
 				BlockID: blk.ID, ProjectRoot: args.ProjectRoot, Tx: args.Tx,
 				Source: src, Style: AgentMarkdownChatStyle, Tone: tone,
+			})
+		},
+		RenderLabelMarkdown: func(rc *ui.Context, src string, tone ui.Color) ui.Element {
+			return a.RenderAgentMarkdown(rc, AgentMarkdownRenderOpts{
+				BlockID: blk.ID, ProjectRoot: args.ProjectRoot, Tx: args.Tx,
+				Source: src, Style: AgentMarkdownPreviewStyle, Tone: tone,
+				ToneOverride: true, MaxLines: 1,
 			})
 		},
 	})
@@ -200,8 +211,12 @@ func renderCollapsedMobileSystemEventsBar(
 				FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
 			if preview != "" {
 				ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-				ui.Text(c, preview).
-					FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if opts.RenderLabelMarkdown != nil {
+					opts.RenderLabelMarkdown(c, preview, tones.Secondary).Grow(1).Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, cleanAgentLabel(preview)).
+						FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				}
 			} else {
 				ui.Box(c).Grow(1)
 			}
@@ -244,13 +259,17 @@ func renderPendingSystemEventRow(
 		Radius(8).Padding(5, 8).Gap(5).
 		Background(tones.CardBg.Alpha(0.62)).Border(0.5, tones.CardBorder)
 	if tooltip != "" {
-		card.Tooltip(tooltip)
+		card.Tooltip(agentproto.CleanSubagentResultPreview(tooltip, 0))
 	}
 	card.Children(func() {
 		ui.Row(c.Key("sys-ev-hdr-" + rowKey)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(companionui.SubagentStatusTone(p, tones, status)).Shrink(0)
-			ui.Text(c, label).FontSize(12).TextColor(tones.Secondary).
-				SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+			if opts.RenderLabelMarkdown != nil {
+				opts.RenderLabelMarkdown(c, label, tones.Secondary).Grow(1).Shrink(1).MinWidth(0)
+			} else {
+				ui.Text(c, cleanAgentLabel(label)).FontSize(12).TextColor(tones.Secondary).
+					SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+			}
 			if badge != "" {
 				ui.Box(c).Padding(1, 6).Radius(99).Background(p.Hover).Shrink(0).Children(func() {
 					ui.Text(c, badge).FontSize(11).TextColor(tones.Tertiary).SingleLine()

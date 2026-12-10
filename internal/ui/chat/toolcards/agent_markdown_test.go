@@ -58,3 +58,41 @@ func TestRenderAgentMarkdownElementPreviewUsesOneLineSource(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderAgentMarkdownElementOneLineInShrinkRow(t *testing.T) {
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Width(288).Height(18).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
+				RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+					Source:   "# **Ship** `v2` Notes",
+					Opts:     &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
+					MaxLines: 1,
+				}).Shrink(1).MinWidth(0)
+			})
+		})
+	}, 288, 80)
+	tester.Frame()
+
+	v, ok := tester.Find("Ship v2 Notes")
+	if !ok || v.W <= 0 || v.H <= 0 {
+		t.Fatalf("one-line Markdown has no visible bounds in a shrink row; texts=%v", tester.Texts())
+	}
+}
+
+func TestRenderAgentMarkdownElementTwoLinesInNarrowColumn(t *testing.T) {
+	tester := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Width(132).Children(func() {
+			RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+				Source:   "# **Ship** `v2` with a longer title that wraps",
+				Opts:     &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
+				MaxLines: 2,
+			}).Shrink(1).MinWidth(0)
+		})
+	}, 160, 80)
+	tester.Frame()
+
+	v, ok := tester.Find("Ship v2 with a longer title that wraps")
+	if !ok || v.W <= 0 || v.H <= 0 {
+		t.Fatalf("two-line Markdown has no visible bounds in a narrow column; texts=%v", tester.Texts())
+	}
+}

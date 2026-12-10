@@ -361,10 +361,14 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 	if touch {
 		titleSize = 13.5
 	}
+	titleLabel := entry.Title
+	if entry.Kind == PaletteEntrySession {
+		titleLabel = cleanAgentLabel(titleLabel)
+	}
 	btn := ui.ButtonBase(c.Key("palette-item-"+entry.Key)).
 		Height(rowH).Radius(8).Padding(0, 12).Gap(9).
 		AlignItems(ui.Center).Justify(ui.Start).
-		Role(ui.RoleOption).Label(entry.Title).AccessSelected(highlighted)
+		Role(ui.RoleOption).Label(titleLabel).AccessSelected(highlighted)
 	if entry.tooltip != "" {
 		btn.Tooltip(entry.tooltip)
 	}
@@ -393,7 +397,7 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 		case PaletteEntrySession:
 			chipName := entry.projectName
 			if chipName == "" {
-				chipName = entry.Title
+				chipName = cleanAgentLabel(entry.Title)
 			}
 			kit.RenderProjectMonogram(c, kit.ProjectMonogramOpts{Dark: t.Dark, P: p, Name: chipName, Size: 20, Radius: 5, FontSize: 9.5, ErrState: entry.danger})
 		case PaletteEntryTerminal:
@@ -410,16 +414,28 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 			kit.AgentSquarePenIcon.StandardView(c, tones.Secondary).Shrink(0)
 		}
 
-		titleTxt := ui.Text(c, entry.Title).FontSize(titleSize).SingleLine().Ellipsis("…").MinWidth(0).TextColor(p.Text)
+		titleWeight := 400
+		if highlighted || entry.active {
+			titleWeight = 600
+		}
+		var titleTxt ui.Element
+		if entry.Kind == PaletteEntrySession && entry.sess != nil {
+			titleTxt = s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
+				Theme: t, Session: *entry.sess, Source: entry.Title,
+				FontSize: titleSize, FontWeight: titleWeight, MaxLines: 1, TextColor: p.Text,
+			})
+		} else {
+			titleTxt = ui.Text(c, entry.Title).FontSize(titleSize).SingleLine().Ellipsis("…").MinWidth(0).TextColor(p.Text)
+			if titleWeight != 400 {
+				titleTxt.FontWeight(titleWeight)
+			}
+		}
 		if entry.subtitle == "" {
 			titleTxt.Grow(1)
 		} else {
 			titleTxt.Shrink(1)
 			ui.Text(c, entry.subtitle).FontSize(11.5).TextColor(tones.Tertiary).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		}
-		if highlighted || entry.active {
-			titleTxt.FontWeight(600)
 		}
 
 		if entry.tag != "" {
@@ -454,7 +470,11 @@ func (s *Controller) renderQuickPaletteEntryRow(c *ui.Context, qc quickPaletteRe
 	if entry.sessionCopyID != "" {
 		copyID := entry.sessionCopyID
 		services := c.Services()
-		s.h.AttachAdaptiveContextMenuLazy(c, p, btn, "palette-entry-actions-"+entry.Key, entry.Title, func() []kit.ActionSheetItem {
+		menuTitle := entry.Title
+		if entry.Kind == PaletteEntrySession {
+			menuTitle = cleanAgentLabel(entry.Title)
+		}
+		s.h.AttachAdaptiveContextMenuLazy(c, p, btn, "palette-entry-actions-"+entry.Key, menuTitle, func() []kit.ActionSheetItem {
 			copyIc := kit.CopyIcon
 			return []kit.ActionSheetItem{{
 				Label: tx.AgentCopySessionID(),

@@ -52,6 +52,31 @@ func (a *Controller) AgentPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agent
 	})
 }
 
+// AgentSessionTitleMarkdownOpts describes one agent-authored session title.
+type AgentSessionTitleMarkdownOpts struct {
+	Theme      *ui.Theme
+	Session    agentproto.Session
+	Source     string
+	FontSize   float32
+	FontWeight int
+	MaxLines   int
+	TextColor  ui.Color
+}
+
+// AgentSessionTitleMarkdown renders an agent-authored session title through
+// the transcript Markdown pipeline while preserving the title's type scale.
+func (a *Controller) AgentSessionTitleMarkdown(c *ui.Context, opts AgentSessionTitleMarkdownOpts) ui.Element {
+	blockID := ""
+	if blk := a.findChatBlockForSession(opts.Session.ID); blk != nil {
+		blockID = blk.ID
+	}
+	return a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+		T: opts.Theme, BlockID: blockID, Tx: a.Host.Tx(c),
+		Source: opts.Source, Title: true, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
+		Tone: opts.TextColor, MaxLines: opts.MaxLines,
+	})
+}
+
 // previewBlockGapEm is the block gap of a preview: small enough to read as
 // none, positive because the Markdown theme takes zero as unset.
 const previewBlockGapEm = 0.01

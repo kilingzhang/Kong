@@ -309,7 +309,7 @@ func (a *Controller) renderAgentSessionGoalLine(c *ui.Context, args AgentCompose
 			} else {
 				previewLine := FirstSingleLine(presentation.objective)
 				objToggle := ui.ButtonBase(c.Key("session-goal-obj-toggle-"+sess.ID)).
-					FillWidth().MinWidth(0).Radius(6).Padding(2, 0).Label(previewLine)
+					FillWidth().MinWidth(0).Radius(6).Padding(2, 0).Label(cleanAgentLabel(previewLine))
 				if objToggle.Hovered() || objToggle.Pressed() {
 					objToggle.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.04, 0.028)))
 				}
@@ -619,7 +619,7 @@ func (a *Controller) finishAgentGoalCommand(sessionID, prompt string, sv *Sessio
 				if presentation.objective != "" {
 					summary += ": " + presentation.objective
 				}
-				a.Host.QueueToast("info", summary, "")
+				a.Host.QueueToast("info", cleanAgentLabel(summary), "")
 			}
 		case agentproto.GoalCommandClear:
 			if sv.Goal == nil {

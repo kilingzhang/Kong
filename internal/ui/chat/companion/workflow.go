@@ -281,7 +281,7 @@ func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 		if md, ok := ctrl.renderAgentLine(c, args.BlockID, ag.Label, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
-			ui.Text(c, ag.Label).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+			ui.Text(c, cleanAgentLabel(ag.Label)).FontSize(12.5).FontWeight(500).TextColor(p.Text).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 		if metrics != "" {
@@ -332,7 +332,7 @@ func (ctrl *Controller) renderWorkflowOpeningPhaseSection(
 				if md, ok := ctrl.renderAgentLine(c, args.BlockID, title, tones.Secondary); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).
+					ui.Text(c, cleanAgentLabel(title)).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				}
 				if len(members) > 0 {
@@ -391,7 +391,7 @@ func (ctrl *Controller) RenderWorkflowOpeningBlock(c *ui.Context, args WorkflowO
 			if md, ok := ctrl.renderAgentLine(c, args.BlockID, title, p.Text); ok {
 				md.Grow(1).Shrink(1).MinWidth(0)
 			} else {
-				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).
+				ui.Text(c, cleanAgentLabel(title)).FontSize(13).FontWeight(600).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			}
 			if len(aggParts) > 0 {
@@ -500,7 +500,7 @@ func (ctrl *Controller) renderTDWorkflowMemberRow(
 		if md, ok := ctrl.renderAgentLine(c, args.BlockID, ag.Label, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
-			ui.Text(c, ag.Label).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, cleanAgentLabel(ag.Label)).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 		if metrics != "" {
 			ui.Text(c, metrics).FontSize(10.5).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
@@ -566,7 +566,7 @@ func (ctrl *Controller) RenderTDWorkflowLineageRow(c *ui.Context, args WorkflowL
 				if md, ok := ctrl.renderAgentLine(c, blockID, subTitle, p.Text); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {
-					ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+					ui.Text(c, cleanAgentLabel(subTitle)).FontSize(12.5).FontWeight(500).TextColor(p.Text).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				}
 				if wfSummary != "" {
@@ -625,7 +625,7 @@ func (ctrl *Controller) RenderTDWorkflowLineageRow(c *ui.Context, args WorkflowL
 						if md, ok := ctrl.renderAgentLine(c, blockID, ph.Title, tones.Secondary); ok {
 							md.Grow(1).Shrink(1).MinWidth(0)
 						} else {
-							ui.Text(c, ph.Title).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).
+							ui.Text(c, cleanAgentLabel(ph.Title)).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary).
 								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						}
 						ui.Text(c, tx.AgentWorkflowProgressCount(phDone, len(members))).FontSize(10.5).

@@ -85,7 +85,7 @@ func (ctrl *Controller) renderApprovalReason(c *ui.Context, rc reqRenderCtx, key
 		md.FillWidth().MinWidth(0)
 		return
 	}
-	ui.Text(c, reason).FontSize(size).TextColor(rc.Tones.Secondary).FillWidth().MinWidth(0)
+	ui.Text(c, cleanAgentLabel(reason)).FontSize(size).TextColor(rc.Tones.Secondary).FillWidth().MinWidth(0)
 }
 
 func (rc reqRenderCtx) dark() bool {

@@ -645,7 +645,7 @@ func (h *voiceHost) VoiceThreadTitle(tx locales.Messages, blockID string) string
 	if blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
 		if sess, ok := h.a.chatCtrl().AgentFindSession(blk.SessionID); ok {
 			if title := strings.TrimSpace(sess.Title); title != "" {
-				return title
+				return strings.TrimSpace(agentproto.CleanSubagentResultPreview(title, 0))
 			}
 		}
 	}

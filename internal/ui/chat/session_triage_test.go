@@ -78,6 +78,26 @@ func TestAgentSessionPreviewInfoUsesDigestMarkdownWithoutTranscript(t *testing.T
 	}
 }
 
+func TestAgentSessionPreviewInfoRunningStepCarriesMarkdown(t *testing.T) {
+	host := newFakeChatHost()
+	ctrl, _ := newTestChatController(host)
+	ctrl.State.Index = agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: []agentproto.Session{{ID: "sess-running", ProjectID: "proj-1", Title: "Running", Status: "running"}},
+	}
+	sv := ctrl.State.EnsureSessionView("sess-running")
+	const thought = "**Inspecting** `sidebar.go`"
+	sv.Items = []*AgentRenderItem{{
+		ID: "thought-1", Kind: "thought", Status: "running",
+		ThoughtText: thought,
+	}}
+
+	prev := ctrl.AgentSessionPreviewInfo("sess-running")
+	if prev.StatusKind != "running" || prev.SnippetMarkdown != thought {
+		t.Fatalf("a visible running thought must carry its Markdown source, got %+v", prev)
+	}
+}
+
 func TestAgentSessionPreviewInfoStructuredPendingPlanAndLegacyTierIgnored(t *testing.T) {
 	host := newFakeChatHost()
 	ctrl, _ := newTestChatController(host)

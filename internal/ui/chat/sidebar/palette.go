@@ -409,6 +409,8 @@ func (s *Controller) collectQuickPaletteTerminals(pc paletteBuildCtx) []PaletteE
 				sessTitle := strings.TrimSpace(sess.Title)
 				if sessTitle == "" {
 					sessTitle = tx.AgentUntitledSession()
+				} else {
+					sessTitle = cleanAgentLabel(sessTitle)
 				}
 				if projName != "" {
 					projName += " / " + sessTitle
@@ -477,11 +479,13 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 			badge = kit.FormatRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
 		}
 		sessID := sess.ID
+		sessCopy := sess
 		copyID := s.h.SessionCopyID(sess)
 		sessions = append(sessions, PaletteEntry{
 			Key:           "sess-" + sess.ID,
 			Kind:          PaletteEntrySession,
 			Title:         title,
+			sess:          &sessCopy,
 			projectName:   kit.ProjectDisplayName(tx, proj),
 			sessionCopyID: copyID,
 			badge:         badge,

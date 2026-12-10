@@ -212,6 +212,7 @@ type PaletteEntry struct {
 	Key           string
 	Kind          PaletteEntryKind
 	Title         string
+	sess          *agentproto.Session
 	subtitle      string
 	projectName   string
 	sessionCopyID string

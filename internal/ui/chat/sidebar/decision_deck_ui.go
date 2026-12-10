@@ -188,11 +188,11 @@ func (s *Controller) renderDecisionDeckAllClear(c *ui.Context, dc decisionDeckRe
 		})
 		ui.Text(c, tx.DecisionDeckAllClear()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 		ui.Text(c, tx.DecisionDeckAllClearHint()).FontSize(12.5).TextColor(tones.Secondary)
-	decisionDeckActionBtn(c, p, deckActionBtnSpec{
-		key: "decision-deck-done", label: tx.DecisionDeckDone(),
-		fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
-		run: func() { s.CloseDecisionDeck() },
-	})
+		decisionDeckActionBtn(c, p, deckActionBtnSpec{
+			key: "decision-deck-done", label: tx.DecisionDeckDone(),
+			fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
+			run: func() { s.CloseDecisionDeck() },
+		})
 	})
 }
 
@@ -217,7 +217,11 @@ func (s *Controller) renderDecisionDeckCardBody(c *ui.Context, dc decisionDeckRe
 	inputFocused := false
 	ui.Column(c.Key("decision-deck-body-"+sess.ID)).FillWidth().Padding(16, 16, 18, 16).Gap(12).MinWidth(0).Children(func() {
 		ui.Column(c).Gap(5).MinWidth(0).Children(func() {
-			ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(dc.p.Text).MaxLines(2).Ellipsis("…").MinWidth(0)
+			s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
+				Theme: dc.t, Session: sess, Source: title,
+				FontSize: 15, FontWeight: 600, MaxLines: 2, TextColor: dc.p.Text,
+			}).
+				MinWidth(0)
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
 				if dc.hasProj {
 					ui.Text(c, projectName).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine()
@@ -315,7 +319,7 @@ func (s *Controller) renderDecisionDeckPendingSection(c *ui.Context, dc decision
 		if strings.TrimSpace(dd.SteerDraft) != "" {
 			denyLabel = tx.DecisionDeckDenySteer()
 		}
-		ui.Row(c.Key("deck-pending-actions-"+sess.ID)).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("deck-pending-actions-" + sess.ID)).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 			decisionDeckActionBtn(c, p, deckActionBtnSpec{
 				key: "deck-allow-" + sess.ID, label: tx.DecisionDeckAllow(),
 				fg: ui.RGBA(255, 255, 255, 1), bg: p.Accent,
@@ -446,7 +450,7 @@ func (s *Controller) renderDecisionDeckErrorSection(c *ui.Context, dc decisionDe
 
 	dd := &s.palette.DecisionDeck
 	alts := s.h.AlternateModelsForSession(sess)
-	ui.Row(c.Key("deck-loop-actions-"+sess.ID)).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("deck-loop-actions-" + sess.ID)).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		if prev.CanRetry {
 			decisionDeckActionBtn(c, p, deckActionBtnSpec{
 				key: "deck-retry-" + sess.ID, label: tx.DecisionDeckRetry(),
@@ -542,7 +546,7 @@ func (s *Controller) renderDecisionDeckReviewSection(c *ui.Context, dc decisionD
 		})
 	}
 
-	ui.Row(c.Key("deck-reply-bar-"+sess.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("deck-reply-bar-" + sess.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).Height(34).Padding(0, 10).Radius(8).
 			Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).AlignItems(ui.Center).Children(func() {
 			in := ui.TextInputBase(c.Key("deck-reply-input-"+sess.ID), &dd.ReplyDraft).
@@ -581,7 +585,7 @@ func (s *Controller) renderDecisionDeckReviewSection(c *ui.Context, dc decisionD
 		})
 	})
 
-	ui.Row(c.Key("deck-review-actions-"+sess.ID)).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("deck-review-actions-" + sess.ID)).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		if prev.CanSettle {
 			decisionDeckActionBtn(c, p, deckActionBtnSpec{
 				key: "deck-settle-" + sess.ID, label: tx.DecisionDeckSettle(),

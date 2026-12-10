@@ -118,7 +118,9 @@ func (ctrl *Controller) buildSchedCardRenderState(args SchedulerEventCardArgs) s
 			}
 		}
 	}
-	title, detail = ctrl.host.ResolveSchedulerEventCopy(tx, meta, title, detail)
+	if ctrl != nil && ctrl.host != nil {
+		title, detail = ctrl.host.ResolveSchedulerEventCopy(tx, meta, title, detail)
+	}
 	if title == "" {
 		title = SchedulerEventKindLabel(tx, eventKind)
 	}
@@ -234,7 +236,7 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 		card.Children(func() {
 			hdr := ui.ButtonBase(c.Key("sched-event-hdr-"+itemKey)).
 				FillWidth().MinWidth(0).Height(26).Padding(0, 10).
-				Label(title)
+				Label(agentproto.CleanSubagentResultPreview(title, 0))
 			if hasDetails {
 				if hdr.Pressed() {
 					hdr.Background(p.Text.Alpha(kit.MapBoolFloat(t.Dark, 0.08, 0.06)))
@@ -252,13 +254,12 @@ func (ctrl *Controller) renderSchedulerEventCardBody(c *ui.Context, args Schedul
 						ui.Box(c).Size(6, 6).Radius(3).Background(accentColor).Shrink(0)
 					}
 					if preview != "" && !expanded {
-						ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(titleColor).
-							SingleLine().Shrink(0)
+						titleEl := ctrl.renderSchedulerEventMarkdown(c, args, title, titleColor, 1)
+						titleEl.Shrink(0).MaxWidthPercent(45)
 						ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 						ctrl.renderSchedulerEventMarkdown(c, args, preview, tones.Secondary, 1)
 					} else {
-						ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(titleColor).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ctrl.renderSchedulerEventMarkdown(c, args, title, titleColor, 1)
 					}
 					if transition != "" {
 						ui.Box(c).Padding(1.5, 6.5).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(0).Children(func() {

@@ -35,7 +35,8 @@ func RenderAgentMarkdownElement(c *ui.Context, args AgentMarkdownElementOpts) ui
 	}
 	opts := args.Opts
 	if opts == nil || opts.Theme == nil {
-		return ui.Text(c, src).FontSize(11.5).TextColor(args.Tone).FillWidth().MinWidth(0)
+		return ui.Text(c, agentproto.CleanSubagentResultPreview(src, 0)).
+			FontSize(11.5).TextColor(args.Tone).FillWidth().MinWidth(0)
 	}
 	previewCut := false
 	if args.MaxLines == 1 {
@@ -62,7 +63,19 @@ func RenderAgentMarkdownElement(c *ui.Context, args AgentMarkdownElementOpts) ui
 		el = el.MaxHeight(float32(args.MaxLines) * lineH).Clip()
 	}
 	if args.MaxLines == 1 {
-		return el.Grow(1).MinWidth(0)
+		width := float32(0)
+		if c != nil {
+			width, _ = c.MeasureText(0, ui.Span{
+				Text:   agentproto.CleanSubagentResultPreview(src, 0),
+				Font:   opts.Theme.Font,
+				Size:   opts.Theme.FontSize,
+				Weight: opts.Theme.StrongWeight,
+			})
+		}
+		if width > 0 {
+			return el.Width(width + 2).Shrink(1).MinWidth(0)
+		}
+		return el.Shrink(1).MinWidth(0)
 	}
 	return el.FillWidth().MinWidth(0)
 }

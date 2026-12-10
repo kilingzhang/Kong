@@ -198,7 +198,7 @@ func (s *Controller) buildSidebarSessionRowElement(
 		rowHovered: rowHovered,
 		showAction: hoverExtras && !turnRunning,
 	}
-	s.h.AttachAdaptiveContextMenuLazy(c, p, row, "session-actions-"+keyPrefix+sess.ID, title, func() []kit.ActionSheetItem {
+	s.h.AttachAdaptiveContextMenuLazy(c, p, row, "session-actions-"+keyPrefix+sess.ID, cleanAgentLabel(title), func() []kit.ActionSheetItem {
 		return s.buildSidebarSessionMenuItems(c, rc)
 	})
 	dropHover := false
@@ -612,7 +612,7 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 	engineLabel := s.h.EngineDisplayLabel(tx, effEngine)
 	var btn, content ui.Element
 	sessionButton := func() ui.Element {
-		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
+		b := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(cleanAgentLabel(title)).AccessSelected(active).OnClick(openSession)
 		b.Description(engineLabel)
 		kit.ApplyTouchPressScale(c, b, 0.985, kit.MotionDisabled(s.h.Motion(), c))
 		return b
@@ -662,8 +662,11 @@ func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, 
 					Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 			}
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-				lbl := ui.Text(c, title).FontSize(titleFontSize).FontWeight(titleWeight).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(labelColor)
+				lbl := s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
+					Theme: t, Session: sess, Source: title,
+					FontSize: titleFontSize, FontWeight: titleWeight, MaxLines: 1, TextColor: labelColor,
+				}).
+					Shrink(1).MinWidth(0)
 				if sess.TitlePending {
 					lbl.Opacity(0.55)
 				}

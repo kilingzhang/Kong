@@ -66,7 +66,7 @@ func (ctrl *Controller) renderUserInputBody(c *ui.Context, rc reqRenderCtx) {
 							}); ok {
 								md.Grow(1).Shrink(1).MinWidth(0)
 							} else {
-								ui.Text(c, question).FontSize(13).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
+								ui.Text(c, cleanAgentLabel(question)).FontSize(13).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
 							}
 						}
 						if q.Optional {
@@ -185,7 +185,7 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 						}); ok {
 							md.FillWidth().MinWidth(0)
 						} else {
-							ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).FillWidth().MinWidth(0)
+							ui.Text(c, cleanAgentLabel(title)).FontSize(12.5).FontWeight(500).TextColor(p.Text).FillWidth().MinWidth(0)
 						}
 						if strings.TrimSpace(desc) != "" {
 							if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
@@ -194,7 +194,7 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 							}); ok {
 								md.FillWidth().MinWidth(0)
 							} else {
-								ui.Text(c, strings.TrimSpace(desc)).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+								ui.Text(c, cleanAgentLabel(desc)).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 							}
 						}
 					})

@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	"kong/internal/kongrpc"
 	markdownui "kong/internal/ui/chat/markdown"
@@ -21,13 +23,14 @@ type queueDeckMarkdownHost struct {
 	markdownui.Host
 }
 
-func (queueDeckMarkdownHost) NormalizeServerID(id string) string { return id }
+func (queueDeckMarkdownHost) NormalizeServerID(id string) string  { return id }
 func (queueDeckMarkdownHost) CanOpenInLocalHostShell(string) bool { return true }
 
 type queueDeckTestHost struct {
 	*backgroundRunningTestHost
 	trans *translationui.Controller
 	md    *markdownui.Controller
+	tasks *agentchat.ScheduledTasksController
 }
 
 func (h *queueDeckTestHost) ContentFontSize() float32                 { return 14 }
@@ -50,6 +53,32 @@ func (h *queueDeckTestHost) ServerConnected() bool { return false }
 func (h *queueDeckTestHost) NewMarkdownImageLoader(string, *kongrpc.Client, string, bool) func(string) (ui.ImageSource, error) {
 	return nil
 }
+func (h *queueDeckTestHost) ScheduledTasks() *agentchat.ScheduledTasksController { return h.tasks }
+
+type queueScheduledTasksHost struct{}
+
+func (queueScheduledTasksHost) NormalizeServerID(id string) string {
+	if id == "" {
+		return gateway.LocalServerID
+	}
+	return id
+}
+func (queueScheduledTasksHost) SplitServerEntityID(id string) (string, string) { return "", id }
+func (queueScheduledTasksHost) QualifyServerEntityID(_, rawID string) string   { return rawID }
+func (queueScheduledTasksHost) HasControlBackendFor(string) bool               { return false }
+func (queueScheduledTasksHost) ServerIDs() []string                            { return []string{gateway.LocalServerID} }
+func (queueScheduledTasksHost) RunAgentRPC(func())                             {}
+func (queueScheduledTasksHost) CallServerNode(context.Context, string, string, any, any) error {
+	return nil
+}
+func (queueScheduledTasksHost) PostUIUpdate(func())   {}
+func (queueScheduledTasksHost) InvalidateAllWindows() {}
+func (queueScheduledTasksHost) OpenScheduledTasksSettingsUI(string, *agentproto.ScheduledTask) {
+}
+func (queueScheduledTasksHost) IndexSnapshot() agentproto.IndexSnapshot {
+	return agentproto.IndexSnapshot{}
+}
+func (queueScheduledTasksHost) EnsureModelCatalogsAsync(string) {}
 
 func TestQueueDeckDesktopLightDarkVisualAndCollapse(t *testing.T) {
 	fake := newFakeChatHost()
@@ -157,6 +186,67 @@ func TestQueueDeckDesktopLightDarkVisualAndCollapse(t *testing.T) {
 		tt.Frame()
 		if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentQueueEditTooltip()); !ok {
 			t.Fatalf("%s: expected edit button visible after re-expand", themeName)
+		}
+	}
+}
+
+func TestQueueDeckScheduledTaskBadgeRendersMarkdown(t *testing.T) {
+	const rawTitle = "**Ship** `v2`"
+	fake := newFakeChatHost()
+	ctrl, _ := newTestChatController(fake)
+	tasks := agentchat.NewScheduledTasksController(queueScheduledTasksHost{})
+	tasks.ApplyList(gateway.LocalServerID, agentproto.ScheduledTaskListResult{
+		Tasks:    []agentproto.ScheduledTask{{ID: "task-md", Title: rawTitle}},
+		TimeZone: "UTC",
+	})
+	host := &queueDeckTestHost{
+		backgroundRunningTestHost: &backgroundRunningTestHost{fakeChatHost: fake},
+		trans:                     &translationui.Controller{},
+		md:                        markdownui.New(queueDeckMarkdownHost{}),
+		tasks:                     tasks,
+	}
+	ctrl.Host = host
+
+	tx := locales.In("en")
+	blk := &kit.UIBlock{ID: "blk-queue-md", SessionID: "sess-queue-md"}
+	pv := ctrl.State.EnsurePaneView(blk.ID)
+	sv := ctrl.State.EnsureSessionView(blk.SessionID)
+	sv.Status = "running"
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{
+		ID: "q-md", Prompt: "Run the scheduled task", ScheduledTaskID: "task-md",
+	}}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		tTheme := c.Theme()
+		p := kit.Colors(tTheme.Dark)
+		tones := kit.AgentChatTones(1, tTheme, p)
+		surf := kit.AgentSurfaces(1, tTheme, p)
+		ui.Column(c.Key("queue-deck-md-harness")).Fill().Padding(24).Justify(ui.End).Background(p.Canvas).Children(func() {
+			card := workbench.ComposerCard(c.Key("mock-composer-card"), workbench.ComposerStyle{
+				Radius: 18, Background: surf.PopoverBg, BorderWidth: 0.75, BorderColor: tones.CardBorder,
+			}, nil)
+			card.Children(func() {
+				ctrl.renderAgentQueuedTurnsDeck(c, AgentComposerDeckArgs{
+					T: tTheme, P: p, Tones: tones, Surf: surf, Tx: tx,
+					Blk: blk, Pv: pv, Sv: sv, Running: true, DisableMotion: true,
+				})
+				ui.Column(c.Key("mock-composer-body")).FillWidth().Padding(14).Children(func() {
+					ui.Text(c, tx.AgentComposerPlaceholder()).FontSize(14).TextColor(tones.Tertiary)
+				})
+			})
+		})
+	}, 760, 460)
+	tester.Frame()
+	tester.Frame()
+
+	for _, raw := range []string{rawTitle, "**Ship**", "`v2`"} {
+		if tester.HasText(raw) {
+			t.Fatalf("raw Markdown %q still shows; texts=%v", raw, tester.Texts())
+		}
+	}
+	for _, rendered := range []string{"Ship", "v2"} {
+		if !tester.HasText(rendered) {
+			t.Fatalf("rendered Markdown %q is missing; texts=%v", rendered, tester.Texts())
 		}
 	}
 }

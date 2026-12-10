@@ -130,6 +130,17 @@ type SessionPreview struct {
 	CanSettle          bool
 }
 
+// SessionTitleMarkdownOpts describes one agent-authored session title.
+type SessionTitleMarkdownOpts struct {
+	Theme      *ui.Theme
+	Session    agentproto.Session
+	Source     string
+	FontSize   float32
+	FontWeight int
+	MaxLines   int
+	TextColor  ui.Color
+}
+
 // Host supplies application services, stores, and cross-subsystem actions to the sidebar and palette package.
 type Host interface {
 	Tx(c *ui.Context) locales.Messages
@@ -167,6 +178,9 @@ type Host interface {
 	// latest reply as the chat transcript renders replies, in textColor and cut
 	// to maxLines of its text.
 	RenderSessionPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agentproto.Session, src string, maxLines int, textColor ui.Color) ui.Element
+	// RenderSessionTitleMarkdown renders a session title through the transcript
+	// Markdown pipeline at the title's own size and weight.
+	RenderSessionTitleMarkdown(c *ui.Context, opts SessionTitleMarkdownOpts) ui.Element
 	ConfirmedOfflineRemoteHostsHash() uint64
 	FindProject(id string) (agentproto.Project, bool)
 	FindSession(id string) (agentproto.Session, bool)

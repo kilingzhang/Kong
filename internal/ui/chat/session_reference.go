@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
+	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"regexp"
 	"slices"
@@ -291,7 +291,7 @@ func (ref AgentSessionReference) displayTitle(tx locales.Messages) string {
 	if title == "" {
 		return tx.AgentUntitledSession()
 	}
-	return title
+	return cleanAgentLabel(title)
 }
 
 func (a *Controller) configureAgentSessionReferenceLink(link ui.Element, ref *AgentSessionReference, label string) {

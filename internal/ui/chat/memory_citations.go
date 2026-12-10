@@ -1,9 +1,9 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
 	"path"
 	"path/filepath"
@@ -326,8 +326,9 @@ func (a *Controller) renderAgentMemorySession(c *ui.Context, args agentMemoryCit
 		if title == "" {
 			title = threadID
 		}
+		label := cleanAgentLabel(title)
 		row := ui.ButtonBase(c).FillWidth().MinWidth(0).
-			Label(title).Tooltip(title)
+			Label(label).Tooltip(label)
 		if sheet {
 			row.MinHeight(44).Padding(8, 12).Radius(12).Gap(8).AlignItems(ui.Center).
 				Background(p.SurfaceSubtle).Border(0.5, p.Border)
@@ -337,7 +338,15 @@ func (a *Controller) renderAgentMemorySession(c *ui.Context, args agentMemoryCit
 		styleAgentMemoryRow(row, p, surf)
 		kit.ApplyTouchPressScale(c, row, 0.98, a.Host.AgentMotionDisabled(c))
 		row.Children(func() {
-			ui.Text(c, title).FontSize(sessTitleSize).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
+			if strings.TrimSpace(session.Title) == "" {
+				ui.Text(c, title).FontSize(sessTitleSize).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
+			} else {
+				a.AgentSessionTitleMarkdown(c, AgentSessionTitleMarkdownOpts{
+					Session: session, Source: title,
+					FontSize: sessTitleSize, FontWeight: 500, MaxLines: 1, TextColor: p.Text,
+				}).
+					Grow(1).Shrink(1).MinWidth(0)
+			}
 			kit.RenderDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
 		})
 		row.OnClick(func() {

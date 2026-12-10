@@ -99,7 +99,8 @@ func (a *Controller) renderCompactMobileQueuedTurnRow(c *ui.Context, args agentQ
 									lbl = tx.SchedTaskPromptBadge()
 								}
 								ui.Box(c).Padding(1, 6).Radius(99).Background(p.Accent.Alpha(0.12)).Children(func() {
-									ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").MaxWidth(160)
+									a.renderAgentLabelMarkdown(c, blk.ID, args.ProjectRoot, tx, lbl, p.Accent).
+										Shrink(1).MaxWidth(160)
 								})
 							}
 							if item.FreshContext {

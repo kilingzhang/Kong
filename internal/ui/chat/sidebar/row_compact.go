@@ -13,7 +13,7 @@ func (s *Controller) compactRowButtonBase(
 	sess, proj := rc.sess, rc.proj
 	engineLabel := s.h.EngineDisplayLabel(rc.tx, s.effectiveSessionEngine(sess))
 	btn := ui.ButtonBase(c.Key(rc.keyPrefix + "btn-" + sess.ID)).
-		Label(rc.title).Description(engineLabel).
+		Label(cleanAgentLabel(rc.title)).Description(engineLabel).
 		AccessSelected(rc.flags.active).OnClick(openSession)
 	kit.ApplyTouchPressScale(c, btn, 0.985, kit.MotionDisabled(s.h.Motion(), c))
 	btn.Height(rc.sessRowH).Radius(rc.sessRadius)
@@ -65,8 +65,11 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 					Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 			}
 			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(max(12, m.FontSize-0.5)).FontWeight(titleWeight).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(labelColor)
+				s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
+					Theme: t, Session: sess, Source: title,
+					FontSize: max(12, m.FontSize-0.5), FontWeight: titleWeight, MaxLines: 1, TextColor: labelColor,
+				}).
+					Shrink(1).MinWidth(0)
 			})
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
 				if hasFork {
@@ -166,8 +169,11 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 				Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 		}
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-			lbl := ui.Text(c, title).FontSize(max(12, m.FontSize-0.5)).FontWeight(titleWeight).
-				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(labelColor)
+			lbl := s.h.RenderSessionTitleMarkdown(c, SessionTitleMarkdownOpts{
+				Theme: t, Session: sess, Source: title,
+				FontSize: max(12, m.FontSize-0.5), FontWeight: titleWeight, MaxLines: 1, TextColor: labelColor,
+			}).
+				Shrink(1).MinWidth(0)
 			if sess.TitlePending {
 				lbl.Opacity(0.55)
 			}

@@ -181,6 +181,13 @@ func (h *sidebarHost) SessionPreviewInfo(sessionID string) sidebarui.SessionPrev
 func (h *sidebarHost) RenderSessionPreviewMarkdown(c *ui.Context, t *ui.Theme, sess agentproto.Session, src string, maxLines int, textColor ui.Color) ui.Element {
 	return h.a.chatCtrl().AgentPreviewMarkdown(c, t, sess, src, maxLines, textColor)
 }
+func (h *sidebarHost) RenderSessionTitleMarkdown(c *ui.Context, opts sidebarui.SessionTitleMarkdownOpts) ui.Element {
+	return h.a.chatCtrl().AgentSessionTitleMarkdown(c, chat.AgentSessionTitleMarkdownOpts{
+		Theme: opts.Theme, Session: opts.Session, Source: opts.Source,
+		FontSize: opts.FontSize, FontWeight: opts.FontWeight,
+		MaxLines: opts.MaxLines, TextColor: opts.TextColor,
+	})
+}
 
 func (h *sidebarHost) HasRemoteHosts() bool          { return h.a.gwMgr().HasRemoteHosts() }
 func (h *sidebarHost) HasIngressGatewayTarget() bool { return h.a.gwMgr().HasIngressGatewayTarget() }

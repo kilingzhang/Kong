@@ -243,7 +243,7 @@ func (ctrl *Controller) renderSystemNotificationEntry(
 				if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
 					BlockID: args.BlockID, Source: bodyText, Tone: tones.Secondary, ToneOverride: true,
 				}); !ok {
-					ui.Text(c, bodyText).FontSize(docFont11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+					ui.Text(c, cleanAgentLabel(bodyText)).FontSize(docFont11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 				}
 			})
 		}
