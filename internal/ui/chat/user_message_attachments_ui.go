@@ -396,22 +396,27 @@ func (a *Controller) renderUserMessageMarkdown(c *ui.Context, mc userMessageBody
 func (a *Controller) renderUserMessageMarkdownSegment(c *ui.Context, mc userMessageBodyRenderCtx, text string, allowLeadingCommand bool) ui.Element {
 	opts := a.AgentMarkdownOptions(c, c.Theme(), mc.pv, mc.location.BlockID, mc.location.ProjectRoot, mc.Tx, agentMarkdownUserStyle)
 	var mentions []agentproto.MentionInput
+	var skills []agentproto.SkillInput
 	if mc.Item != nil {
 		mentions = mc.Item.Mentions
+		skills = mc.Item.Skills
 	}
 	leadingCmd := ""
 	if allowLeadingCommand {
-		leadingCmd = a.agentUserMessageLeadingCommand(mc.location.BlockID, mc.pv, text)
+		leadingCmd = a.agentUserMessageLeadingCommand(mc.location.BlockID, mc.pv, text, skills...)
 	}
 	if mc.pv != nil {
 		prevMentions := mc.pv.MdLayout.userChipMentions
+		prevSkills := mc.pv.MdLayout.userChipSkills
 		prevCmd := mc.pv.MdLayout.userChipCommand
 		prevFull := mc.pv.MdLayout.userChipFullText
 		mc.pv.MdLayout.userChipMentions = mentions
+		mc.pv.MdLayout.userChipSkills = skills
 		mc.pv.MdLayout.userChipCommand = leadingCmd
 		mc.pv.MdLayout.userChipFullText = strings.TrimLeft(text, " \t\r\n")
 		el := workbench.RenderMarkdown(c, text, opts, false)
 		mc.pv.MdLayout.userChipMentions = prevMentions
+		mc.pv.MdLayout.userChipSkills = prevSkills
 		mc.pv.MdLayout.userChipCommand = prevCmd
 		mc.pv.MdLayout.userChipFullText = prevFull
 		return el
@@ -424,6 +429,7 @@ func (a *Controller) renderUserMessageMarkdownSegment(c *ui.Context, mc userMess
 		Tones:          mc.Tones,
 		Dark:           c.Theme().Dark,
 		StaticMentions: mentions,
+		StaticSkills:   skills,
 		StaticText:     text,
 		NoCommand:      !allowLeadingCommand,
 	})
