@@ -107,6 +107,41 @@ func TestOutboxPersistenceEditAndRetryDrain(t *testing.T) {
 	_ = locales.In("en")
 }
 
+func TestOutboxRenderBodyAndAttachmentDeduplication(t *testing.T) {
+	dir := t.TempDir()
+	host := &fakeOutboxHost{stateDir: dir, offline: true}
+	ctrl := NewController(host)
+	_ = ctrl.Enqueue(EnqueueRequest{
+		SessionID:   "sess-1",
+		BlockID:     "b-1",
+		Prompt:      "Compare video and doc",
+		Media:       []agentproto.MediaInput{{Kind: agentproto.MediaKindLocalVideo, Path: "/tmp/demo.mp4", Name: "demo.mp4"}},
+		Attachments: []string{"/tmp/demo.mp4", "/tmp/extra.log"},
+	})
+
+	view := func(c *ui.Context) {
+		p := kit.Colors(false)
+		ctrl.RenderItems(c, c.Theme(), RenderOpts{
+			Palette: p, SecondaryColor: p.Text.Alpha(0.6), Tx: locales.In("en"), BlockID: "b-1", SessionID: "sess-1",
+		})
+	}
+	tt := ui.NewTesterWith(view, 520, 180, ui.TesterOptions{})
+	tt.Frame()
+
+	demoCount := 0
+	for _, txt := range tt.Texts() {
+		if txt == "demo.mp4" {
+			demoCount++
+		}
+	}
+	if demoCount != 1 {
+		t.Fatalf("expected deduplicated demo.mp4 chip once, got %d; texts=%v", demoCount, tt.Texts())
+	}
+	if !tt.HasText("extra.log") {
+		t.Fatalf("expected non-duplicate attachment extra.log, texts=%v", tt.Texts())
+	}
+}
+
 func TestOutboxGatewayHostIsolation(t *testing.T) {
 	dir := t.TempDir()
 	host := &fakeOutboxHost{stateDir: dir, activeGatewayID: "gw-a"}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/translate"
 	"kong/internal/ui/kit"
 )
@@ -35,8 +36,12 @@ func (ctrl *Controller) renderBubble(c *ui.Context, t *ui.Theme, opts RenderOpts
 	if t.Dark {
 		bubbleBg = p.SurfaceRaised.Mix(p.Accent, 0.14)
 	}
-	ui.Column(c.Key("outbox-bubble-"+item.ID)).MaxWidthPercent(86).Padding(10, 13).Radius(16).Gap(6).
-		Background(bubbleBg).Border(0.75, p.Border.Alpha(0.6)).Opacity(0.88).Children(func() {
+	bubble := ui.Column(c.Key("outbox-bubble-"+item.ID)).MaxWidthPercent(86).Padding(10, 13).Radius(16).Gap(6).
+		Background(bubbleBg).Border(0.75, p.Border.Alpha(0.6)).Opacity(0.88)
+	if opts.RenderBody != nil && opts.RenderBody(c, bubble, item) {
+		return
+	}
+	bubble.Children(func() {
 		if len(item.Media) > 0 || len(item.Attachments) > 0 {
 			ctrl.renderAttachmentChips(c, t, opts, item)
 		}
@@ -62,7 +67,11 @@ func (ctrl *Controller) renderAttachmentChips(c *ui.Context, t *ui.Theme, opts R
 		chipBg = p.SurfaceRaised.Alpha(0.72)
 	}
 	ui.Row(c.Key("outbox-atts-" + item.ID)).Wrap().Gap(4).AlignItems(ui.Center).Children(func() {
+		seenPaths := make(map[string]struct{}, len(item.Media))
 		for idx, m := range item.Media {
+			if clean := strings.TrimSpace(m.Path); clean != "" {
+				seenPaths[clean] = struct{}{}
+			}
 			label := strings.TrimSpace(m.Name)
 			if label == "" {
 				label = filepath.Base(strings.TrimSpace(m.Path))
@@ -71,8 +80,15 @@ func (ctrl *Controller) renderAttachmentChips(c *ui.Context, t *ui.Theme, opts R
 				label = "media"
 			}
 			icon := kit.FileImageIcon
-			if strings.HasPrefix(strings.ToLower(m.MimeType), "audio/") || ctrl.host.IsAudioPath(m.Path) {
+			switch {
+			case m.Kind == agentproto.MediaKindLocalAudio || m.Kind == agentproto.MediaKindAudio ||
+				strings.HasPrefix(strings.ToLower(m.MimeType), "audio/") || ctrl.host.IsAudioPath(m.Path):
 				icon = kit.AudioWaveIcon
+			case m.Kind == agentproto.MediaKindLocalVideo || m.Kind == agentproto.MediaKindVideo ||
+				strings.HasPrefix(strings.ToLower(m.MimeType), "video/") || agentproto.IsVideoAttachmentExt(m.Path):
+				icon = kit.FileVideoIcon
+			case m.Kind == agentproto.MediaKindFile:
+				icon = ctrl.host.FileIcon(m.Path)
 			}
 			ui.Row(c.Key(fmt.Sprintf("outbox-media-%s-%d", item.ID, idx))).
 				Padding(2, 7).Radius(999).Gap(4).AlignItems(ui.Center).
@@ -82,12 +98,16 @@ func (ctrl *Controller) renderAttachmentChips(c *ui.Context, t *ui.Theme, opts R
 			})
 		}
 		for idx, att := range item.Attachments {
-			label := filepath.Base(strings.TrimSpace(att))
-			if label == "" || label == "." {
-				label = strings.TrimSpace(att)
-			}
-			if label == "" {
+			clean := strings.TrimSpace(att)
+			if clean == "" {
 				continue
+			}
+			if _, covered := seenPaths[clean]; covered {
+				continue
+			}
+			label := filepath.Base(clean)
+			if label == "" || label == "." {
+				label = clean
 			}
 			ui.Row(c.Key(fmt.Sprintf("outbox-att-%s-%d", item.ID, idx))).
 				Padding(2, 7).Radius(999).Gap(4).AlignItems(ui.Center).

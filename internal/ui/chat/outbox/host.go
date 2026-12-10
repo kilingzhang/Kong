@@ -63,6 +63,9 @@ type RenderOpts struct {
 	// RenderMarkdown draws the queued prompt with the transcript's user-message
 	// Markdown style. When nil, the bubble falls back to plain text.
 	RenderMarkdown func(c *ui.Context, src string, tone ui.Color) ui.Element
+	// RenderBody draws the full user bubble body (inline chips, citation cards,
+	// and deduplicated media). When set and returning true, fallback chips are skipped.
+	RenderBody func(c *ui.Context, body ui.Element, item Entry) bool
 }
 
 // Host provides platform, draft-restore, dispatch, and styling hooks for outbox items.
