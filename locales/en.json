@@ -709,6 +709,7 @@
       }
     }
   },
+  "agentNoFinalReplyHint": "No final reply returned",
   "agentThinkingFor": "Thinking for {duration}",
   "@agentThinkingFor": {
     "placeholders": {
@@ -7860,6 +7861,28 @@
   "mobileNewTaskProject": "Project & Host",
   "mobileNewTaskWorktree": "Isolated Git Worktree",
   "mobileNewTaskWorktreeDesc": "Run on a clean branch without touching local working files",
+  "mobileNewTaskCurrentBranch": "Current branch",
+  "mobileNewTaskBaseBranchCurrentFmt": "Base branch (current: {branch})",
+  "@mobileNewTaskBaseBranchCurrentFmt": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "mobileNewTaskBranchPicker": "Choose branch",
+  "mobileNewTaskBranchClear": "Clear branch",
+  "mobileNewTaskBranchRemoteTag": "Remote",
+  "mobileNewTaskBranchUseCustomFmt": "Use \"{branch}\"",
+  "@mobileNewTaskBranchUseCustomFmt": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "mobileNewTaskBranchesLoading": "Loading branches…",
+  "mobileNewTaskBranchesRetry": "Retry",
   "mobileWorkspacePill": "Workspace",
   "mobileWorkspacePillCount": "Workspace · {count}",
   "@mobileWorkspacePillCount": {

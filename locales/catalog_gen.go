@@ -5156,6 +5156,16 @@ func (msgs Messages) AgentTraceCompactions(count int) string {
 	return Catalog.Format(msgs.locale, "agentTraceCompactions", map[string]any{"count": count})
 }
 
+// AgentNoFinalReplyHint says "No final reply returned"
+// in the language the app shows.
+func AgentNoFinalReplyHint() string { return In(i18n.Locale()).AgentNoFinalReplyHint() }
+
+// AgentNoFinalReplyHint says "No final reply returned"
+// in the language of msgs.
+func (msgs Messages) AgentNoFinalReplyHint() string {
+	return Catalog.Format(msgs.locale, "agentNoFinalReplyHint", nil)
+}
+
 // AgentThinkingFor says "Thinking for {duration}"
 // in the language the app shows.
 func AgentThinkingFor(duration string) string { return In(i18n.Locale()).AgentThinkingFor(duration) }
@@ -41670,6 +41680,90 @@ func MobileNewTaskWorktreeDesc() string { return In(i18n.Locale()).MobileNewTask
 // in the language of msgs.
 func (msgs Messages) MobileNewTaskWorktreeDesc() string {
 	return Catalog.Format(msgs.locale, "mobileNewTaskWorktreeDesc", nil)
+}
+
+// MobileNewTaskCurrentBranch says "Current branch"
+// in the language the app shows.
+func MobileNewTaskCurrentBranch() string { return In(i18n.Locale()).MobileNewTaskCurrentBranch() }
+
+// MobileNewTaskCurrentBranch says "Current branch"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskCurrentBranch() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskCurrentBranch", nil)
+}
+
+// MobileNewTaskBaseBranchCurrentFmt says "Base branch (current: {branch})"
+// in the language the app shows.
+func MobileNewTaskBaseBranchCurrentFmt(branch string) string {
+	return In(i18n.Locale()).MobileNewTaskBaseBranchCurrentFmt(branch)
+}
+
+// MobileNewTaskBaseBranchCurrentFmt says "Base branch (current: {branch})"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskBaseBranchCurrentFmt(branch string) string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskBaseBranchCurrentFmt", map[string]any{"branch": branch})
+}
+
+// MobileNewTaskBranchPicker says "Choose branch"
+// in the language the app shows.
+func MobileNewTaskBranchPicker() string { return In(i18n.Locale()).MobileNewTaskBranchPicker() }
+
+// MobileNewTaskBranchPicker says "Choose branch"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskBranchPicker() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskBranchPicker", nil)
+}
+
+// MobileNewTaskBranchClear says "Clear branch"
+// in the language the app shows.
+func MobileNewTaskBranchClear() string { return In(i18n.Locale()).MobileNewTaskBranchClear() }
+
+// MobileNewTaskBranchClear says "Clear branch"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskBranchClear() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskBranchClear", nil)
+}
+
+// MobileNewTaskBranchRemoteTag says "Remote"
+// in the language the app shows.
+func MobileNewTaskBranchRemoteTag() string { return In(i18n.Locale()).MobileNewTaskBranchRemoteTag() }
+
+// MobileNewTaskBranchRemoteTag says "Remote"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskBranchRemoteTag() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskBranchRemoteTag", nil)
+}
+
+// MobileNewTaskBranchUseCustomFmt says "Use \"{branch}\""
+// in the language the app shows.
+func MobileNewTaskBranchUseCustomFmt(branch string) string {
+	return In(i18n.Locale()).MobileNewTaskBranchUseCustomFmt(branch)
+}
+
+// MobileNewTaskBranchUseCustomFmt says "Use \"{branch}\""
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskBranchUseCustomFmt(branch string) string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskBranchUseCustomFmt", map[string]any{"branch": branch})
+}
+
+// MobileNewTaskBranchesLoading says "Loading branches…"
+// in the language the app shows.
+func MobileNewTaskBranchesLoading() string { return In(i18n.Locale()).MobileNewTaskBranchesLoading() }
+
+// MobileNewTaskBranchesLoading says "Loading branches…"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskBranchesLoading() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskBranchesLoading", nil)
+}
+
+// MobileNewTaskBranchesRetry says "Retry"
+// in the language the app shows.
+func MobileNewTaskBranchesRetry() string { return In(i18n.Locale()).MobileNewTaskBranchesRetry() }
+
+// MobileNewTaskBranchesRetry says "Retry"
+// in the language of msgs.
+func (msgs Messages) MobileNewTaskBranchesRetry() string {
+	return Catalog.Format(msgs.locale, "mobileNewTaskBranchesRetry", nil)
 }
 
 // MobileWorkspacePill says "Workspace"
