@@ -316,7 +316,7 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 
 	tr, agyOutcome, schedHandlesPostTurn := d.buildAntigravityPostTurnOutcome(ts, agyOutcomeBuildInput{
 		sess: sess, foundSess: foundSess, out: out, elapsedMs: elapsedMs, finalItems: finalItems,
-		superseded: superseded, resourcePaused: resourcePaused, hasBgWork: hasBgWork,
+		superseded: superseded, resourcePaused: resourcePaused, hasBgWork: hasBgWork, willDrainQueue: willDrainQueue,
 	})
 
 	holdRunning := false
@@ -443,6 +443,7 @@ type agyOutcomeBuildInput struct {
 	superseded     bool
 	resourcePaused bool
 	hasBgWork      bool
+	willDrainQueue bool
 }
 
 func (d *Driver) buildAntigravityPostTurnOutcome(ts *agyActiveTurnState, in agyOutcomeBuildInput) (*agentsvc.ActiveTurnTracking, agentsvc.TurnOutcome, bool) {
@@ -469,9 +470,10 @@ func (d *Driver) buildAntigravityPostTurnOutcome(ts *agyActiveTurnState, in agyO
 			}
 		}
 	}
+	agyOutcome.AssistantItemText = agentproto.FinalAssistantReply(in.finalItems)
 	agyOutcome.TurnItems = append([]agentproto.TurnItem(nil), in.finalItems...)
 	schedHandlesPostTurn := !in.resourcePaused && in.foundSess && !(in.hasBgWork && in.out.turnStatus == "completed") &&
-		d.svc.HookChain() != nil && (!agentsvc.AllSchedulersNil(&in.sess) || agyOutcome.IsRateLimited || agyOutcome.IsTransientFault)
+		d.svc.NeedsPostTurnSettlement(&in.sess, agyOutcome, in.willDrainQueue)
 	return tr, agyOutcome, schedHandlesPostTurn
 }
 

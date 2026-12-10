@@ -135,9 +135,10 @@ type TurnOutcome struct {
 	ControlPayload       json.RawMessage             `json:"control_payload,omitempty"`
 	SwarmHasPending      bool                        `json:"swarm_has_pending,omitempty"`
 	DelegatedWakePending bool                        `json:"delegated_wake_pending,omitempty"`
-	ErrorText            string                      `json:"error_text,omitempty"`
-	IsRateLimited     bool                        `json:"is_rate_limited,omitempty"`
-	IsTransientFault  bool                        `json:"is_transient_fault,omitempty"`
+	ErrorText                string                      `json:"error_text,omitempty"`
+	IsRateLimited            bool                        `json:"is_rate_limited,omitempty"`
+	IsTransientFault         bool                        `json:"is_transient_fault,omitempty"`
+	SkipMissingReplyContinue bool                        `json:"-"`
 }
 
 // SettledAction describes the winning continuation, failover, or rest action from OnTurnSettled.

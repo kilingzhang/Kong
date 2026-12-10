@@ -431,6 +431,7 @@ func (s *Service) clearTurnSlotState(sessionID string) {
 	delete(s.sched.turnEpochBySess, sessionID)
 	delete(s.sched.cycleStartedAtBySess, sessionID)
 	delete(s.sched.heldCompletionBySess, sessionID)
+	delete(s.sched.missingReplyContinuesBySess, sessionID)
 	delete(s.sched.deferredBgUnreadBySess, sessionID)
 	if h := s.sched.crossEngineSteerBySess[sessionID]; h != nil {
 		delete(s.sched.crossEngineSteerBySess, sessionID)
@@ -706,6 +707,8 @@ func (s *Service) resolveTurnStartedAt(sessionID string, isSchedulerTurn bool, n
 		if prev := s.sched.cycleStartedAtBySess[sessionID]; prev > 0 {
 			return prev
 		}
+	} else {
+		delete(s.sched.missingReplyContinuesBySess, sessionID)
 	}
 	s.sched.cycleStartedAtBySess[sessionID] = nowMs
 	return nowMs

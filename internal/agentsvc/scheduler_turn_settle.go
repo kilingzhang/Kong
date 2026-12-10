@@ -307,11 +307,6 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if tr != nil {
 		promptToRetry = tr.prompt
 	}
-	schedHandlesPostTurn := !resourcePaused && !hasBgWork &&
-		s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)
-	if !hasBgWork && !schedHandlesPostTurn {
-		s.clearTurnCycleStartedAt(sessionID)
-	}
 	errClass := ClassifyErrorClass(errMsg)
 	if errClass == "usage_limit" && strings.TrimSpace(ev.ResetAt) == "" {
 		resolveCtx, resolveCancel := context.WithTimeout(s.SchedulerContext(), usageLimitResolveTimeout)
@@ -329,6 +324,10 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	// observing Status=="idle" immediately see the turn in HydrateSession.
 	s.persistProviderTurnSnapshot(sessionID, sess, ev, tr)
 	outcome.TurnItems = s.completedTurnItems(sessionID, ev.TurnID, ev.TurnItems)
+	schedHandlesPostTurn := !resourcePaused && !hasBgWork && s.NeedsPostTurnSettlement(&sess, outcome, willDrainQueue)
+	if !hasBgWork && !schedHandlesPostTurn {
+		s.clearTurnCycleStartedAt(sessionID)
+	}
 	if hasBgWork && !willDrainQueue && status != "interrupted" && !sess.IsHiddenChild() {
 		s.setDeferredBackgroundUnread(sessionID, ev.TurnID)
 	} else {
@@ -411,6 +410,9 @@ func (s *Service) buildTurnOutcome(
 		if strings.TrimSpace(tr.activeProfile.Driver) != "" || strings.TrimSpace(tr.activeProfile.ID) != "" {
 			outcome.ActiveProfile = tr.activeProfile.Clone()
 		}
+		if strings.HasPrefix(strings.TrimSpace(agentproto.StripConversationContext(tr.prompt, sess)), "/") {
+			outcome.SkipMissingReplyContinue = true
+		}
 		outcome.AssistantText = tr.assistantText.String()
 		outcome.TokensUsed = tr.tokensUsed
 		outcome.ControlSignal = tr.controlSignal
@@ -478,6 +480,11 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 			return
 		}
 		willDrainQueue = updatedDrain
+	}
+	if !strings.EqualFold(strings.TrimSpace(outcome.Status), "completed") || turnHasUserVisibleReply(outcome) {
+		s.resetMissingReplyContinues(sessionID)
+	} else if s.tryRunMissingReplyContinue(ctx, sess, settledEpoch, outcome, willDrainQueue) {
+		return
 	}
 
 	restoreItems := s.takePendingContextRestoreItems(sessionID)

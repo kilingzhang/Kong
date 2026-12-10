@@ -84,8 +84,9 @@ type schedCoordinatorState struct {
 	turnEpochBySess        map[string]uint64
 	turnActiveBySess       map[string]bool
 	cycleStartedAtBySess   map[string]int64
-	heldCompletionBySess   map[string]heldTurnCompletion
-	deferredBgUnreadBySess map[string]string
+	heldCompletionBySess        map[string]heldTurnCompletion
+	missingReplyContinuesBySess map[string]int
+	deferredBgUnreadBySess      map[string]string
 	crossEngineSteerBySess map[string]*crossEngineSteerHandoff
 	schedCtx               context.Context
 	schedCancel            context.CancelFunc
