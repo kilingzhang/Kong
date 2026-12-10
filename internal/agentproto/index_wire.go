@@ -25,6 +25,22 @@ const (
 	SubagentPromptStoreMaxBytes = 4096
 )
 
+// previewWireRunes bounds a wire preview to maxRunes including the ellipsis
+// that marks a cut, so projected previews never exceed their stated budget.
+func previewWireRunes(raw string, maxRunes int) string {
+	text := strings.TrimSpace(raw)
+	if maxRunes <= 0 || text == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(text) <= maxRunes {
+		return text
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	return PreviewMarkdownSourceWithBudget(text, maxRunes-1)
+}
+
 // IndexDelta carries an incremental change between two wire-projected
 // IndexSnapshot revisions. Clients apply it onto their cached snapshot when
 // cur.Revision falls within [BaseRevision, max(BaseRevision, BaseMaxRevision)]
@@ -145,10 +161,10 @@ func ProjectSessionForWire(sess Session) Session {
 			// Result preview avoids bloating IndexSnapshot across hundreds of
 			// historical subagents.
 			sm.Prompt = ""
-			sm.Result = PreviewMarkdownSourceWithBudget(sm.Result, wireSettledSubagentResultMaxRunes)
+			sm.Result = previewWireRunes(sm.Result, wireSettledSubagentResultMaxRunes)
 		} else {
-			sm.Prompt = PreviewMarkdownSourceWithBudget(sm.Prompt, wireSubagentPromptMaxRunes)
-			sm.Result = PreviewMarkdownSourceWithBudget(sm.Result, wireSubagentResultMaxRunes)
+			sm.Prompt = previewWireRunes(sm.Prompt, wireSubagentPromptMaxRunes)
+			sm.Result = previewWireRunes(sm.Result, wireSubagentResultMaxRunes)
 		}
 		if sm.Workflow != nil {
 			sm.Workflow = sm.Workflow.ProjectForWire(settled)

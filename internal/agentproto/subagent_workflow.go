@@ -161,10 +161,10 @@ func (w *SubagentWorkflowMeta) ProjectForWire(settled bool) *SubagentWorkflowMet
 	for i := range cp.Agents {
 		if settled {
 			cp.Agents[i].Prompt = ""
-			cp.Agents[i].Result = PreviewMarkdownSourceWithBudget(cp.Agents[i].Result, wireSettledSubagentResultMaxRunes)
+			cp.Agents[i].Result = previewWireRunes(cp.Agents[i].Result, wireSettledSubagentResultMaxRunes)
 		} else {
-			cp.Agents[i].Prompt = PreviewMarkdownSourceWithBudget(cp.Agents[i].Prompt, wireSubagentPromptMaxRunes)
-			cp.Agents[i].Result = PreviewMarkdownSourceWithBudget(cp.Agents[i].Result, wireSubagentResultMaxRunes)
+			cp.Agents[i].Prompt = previewWireRunes(cp.Agents[i].Prompt, wireSubagentPromptMaxRunes)
+			cp.Agents[i].Result = previewWireRunes(cp.Agents[i].Result, wireSubagentResultMaxRunes)
 		}
 	}
 	return cp
