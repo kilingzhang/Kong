@@ -364,14 +364,16 @@ func (s *Controller) archiveSettingsGroupVirtual(c *ui.Context, args archiveSett
 
 func (s *Controller) archiveSettingsRow(c *ui.Context, p kit.Palette, tx locales.Messages, sess agentproto.Session) {
 	title := strings.TrimSpace(sess.Title)
+	agentTitle := title != ""
 	if title == "" {
 		title = tx.AgentUntitledSession()
 	}
+	titleLabel := cleanAgentLabel(title)
 	meta := s.archiveSettingsMeta(c, tx, sess)
 	row := ui.Row(c.Key("archive-settings-row-"+sess.ID)).FillWidth().MinHeight(52).
 		Padding(9, 0).Gap(10).AlignItems(ui.Center)
 	sessCopy := sess
-	s.host.AttachContextMenuLazy(c, p, row, "archive-row-actions-"+sess.ID, title, func() []ContextActionItem {
+	s.host.AttachContextMenuLazy(c, p, row, "archive-row-actions-"+sess.ID, titleLabel, func() []ContextActionItem {
 		openIc := kit.ForwardIcon
 		restoreIc := kit.AgentUnarchiveIcon
 		copyIc := kit.CopyIcon
@@ -393,7 +395,7 @@ func (s *Controller) archiveSettingsRow(c *ui.Context, p kit.Palette, tx locales
 	})
 	row.Children(func() {
 		checked := s.ArchiveFilter.Selected[sess.ID]
-		box := archiveSettingsCheckbox(c, "archive-settings-check-"+sess.ID, &checked, tx.ArchiveSelectThread(title), p)
+		box := archiveSettingsCheckbox(c, "archive-settings-check-"+sess.ID, &checked, tx.ArchiveSelectThread(titleLabel), p)
 		if box.Changed() {
 			if checked {
 				s.ArchiveFilter.Selected[sess.ID] = true
@@ -402,15 +404,27 @@ func (s *Controller) archiveSettingsRow(c *ui.Context, p kit.Palette, tx locales
 			}
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if agentTitle {
+				if md, ok := s.renderAgentMarkdown(c, AgentMarkdownOpts{
+					Source: title, Title: true, FontSize: 13, FontWeight: 400,
+					MaxLines: 1, Tone: p.Text, ToneOverride: true,
+				}); ok {
+					md.Shrink(1).MinWidth(0)
+				} else {
+					ui.Text(c, titleLabel).FontSize(13).TextColor(p.Text).SingleLine().
+						Ellipsis("…").Grow(1).MinWidth(0)
+				}
+			} else {
+				ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			}
 			ui.Text(c, meta).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			kit.SettingsIconButton(c, "archive-settings-open-"+sess.ID, p, tx.ArchiveOpenThread(title), kit.ForwardIcon).
+			kit.SettingsIconButton(c, "archive-settings-open-"+sess.ID, p, tx.ArchiveOpenThread(titleLabel), kit.ForwardIcon).
 				Tooltip(tx.ArchiveOpenAction()).OnClick(func() { s.archiveOpenThread(sess.ID) })
-			kit.SettingsIconButton(c, "archive-settings-unarchive-"+sess.ID, p, tx.ArchiveRestoreThread(title), kit.AgentUnarchiveIcon).
+			kit.SettingsIconButton(c, "archive-settings-unarchive-"+sess.ID, p, tx.ArchiveRestoreThread(titleLabel), kit.AgentUnarchiveIcon).
 				Tooltip(tx.AgentUnarchiveAction()).OnClick(func() { s.archiveRestoreIDs([]string{sess.ID}) })
-			archiveSettingsDangerIconButton(c, "archive-settings-delete-"+sess.ID, p, tx.ArchiveDeleteThread(title), kit.WSTrashIcon).
+			archiveSettingsDangerIconButton(c, "archive-settings-delete-"+sess.ID, p, tx.ArchiveDeleteThread(titleLabel), kit.WSTrashIcon).
 				Tooltip(tx.AgentDeleteSessionPermAction()).OnClick(func() { s.archiveRequestDelete([]string{sess.ID}) })
 		})
 	})
@@ -566,7 +580,7 @@ func (s *Controller) archiveRestoreConfirmation(c *ui.Context, p kit.Palette) {
 		for _, sess := range archived {
 			if sess.ID == parentID {
 				if trimmed := strings.TrimSpace(sess.Title); trimmed != "" {
-					title = trimmed
+					title = cleanAgentLabel(trimmed)
 				}
 				break
 			}
@@ -655,7 +669,7 @@ func (s *Controller) archiveDeleteConfirmation(c *ui.Context, p kit.Palette) {
 				if title == "" {
 					title = tx.AgentUntitledSession()
 				}
-				confirmTitle = tx.ArchiveDeleteConfirmTitleNamed(title)
+				confirmTitle = tx.ArchiveDeleteConfirmTitleNamed(cleanAgentLabel(title))
 			}
 		}
 		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))

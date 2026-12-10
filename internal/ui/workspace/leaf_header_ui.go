@@ -6,8 +6,8 @@ import (
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
-		"slices"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -34,29 +34,29 @@ type leafHeaderModeFlags struct {
 }
 
 type leafHeaderCtx struct {
-	t                *ui.Theme
-	p                kit.Palette
-	m                kit.UIMetrics
-	tx               locales.Messages
-	wl               *kit.WorkspaceLayout
-	win              *kit.WorkspaceWindow
-	layer            *kit.WindowLayer
-	blk              *kit.UIBlock
-	companionSess    agentproto.Session
-	creationHdr      any
+	t                  *ui.Theme
+	p                  kit.Palette
+	m                  kit.UIMetrics
+	tx                 locales.Messages
+	wl                 *kit.WorkspaceLayout
+	win                *kit.WorkspaceWindow
+	layer              *kit.WindowLayer
+	blk                *kit.UIBlock
+	companionSess      agentproto.Session
+	creationHdr        any
 	creationStatusPill bool
-	hdrIconColor     ui.Color
-	hdrTextColor     ui.Color
-	headerActionTone ui.Color
-	h                float32
-	shown            float32
-	availW           float32
-	leafW            float32
-	creationW        float32
-	hdrHeight        float32
-	geo              leafHeaderGeoFlags
-	vis              leafHeaderVisFlags
-	mode             leafHeaderModeFlags
+	hdrIconColor       ui.Color
+	hdrTextColor       ui.Color
+	headerActionTone   ui.Color
+	h                  float32
+	shown              float32
+	availW             float32
+	leafW              float32
+	creationW          float32
+	hdrHeight          float32
+	geo                leafHeaderGeoFlags
+	vis                leafHeaderVisFlags
+	mode               leafHeaderModeFlags
 }
 
 type paneOverflowAction struct {
@@ -379,13 +379,15 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				}
 			}
 			sessTitle := tx.AgentUntitledSession()
+			agentTitle := false
 			if blk.SessionID != "" {
 				if sess, ok := w.host.FindSession(blk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
 					sessTitle = strings.TrimSpace(sess.Title)
+					agentTitle = true
 				}
 			}
 			sessBtn := ui.ButtonBase(c.Key("hdr-sess-crumb-"+blk.ID)).Height(kit.WorkspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(4).
-				AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(sessTitle)
+				AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(cleanAgentLabel(sessTitle))
 			if sessBtn.Pressed() {
 				sessBtn.Background(p.Pressed)
 			} else if kit.TouchHover(c, sessBtn) {
@@ -393,7 +395,19 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 			}
 			kit.ApplyTouchPressScale(c, sessBtn, 0.96, kit.MotionDisabled(w.host.Motion(), c))
 			sessBtn.Children(func() {
-				ui.Text(c, sessTitle).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
+				if agentTitle {
+					if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: blk.ID, Source: sessTitle, Title: true,
+						FontSize: m.FontSize, FontWeight: 500, MaxLines: 1,
+						Tone: hdrTextColor, ToneOverride: true,
+					}); ok {
+						md.Shrink(1).MinWidth(0)
+					} else {
+						ui.Text(c, cleanAgentLabel(sessTitle)).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
+					}
+				} else {
+					ui.Text(c, sessTitle).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
+				}
 			})
 			sessBtn.OnClick(func() {
 				w.TouchHapticSelection(c)
@@ -414,4 +428,3 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 		}
 	})
 }
-

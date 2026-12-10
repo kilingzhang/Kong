@@ -77,32 +77,32 @@ type fakeMobileHost struct {
 	probeCalls        int
 }
 
-func (h *fakeMobileHost) IsDesktopPlatform() bool        { return false }
-func (h *fakeMobileHost) RuntimeReady() bool             { return false }
-func (h *fakeMobileHost) AllowQuit() bool                { return false }
-func (h *fakeMobileHost) ServerGen() uint64              { return 1 }
-func (h *fakeMobileHost) AgentStateDir() string          { return h.stateDir }
-func (h *fakeMobileHost) CurrentLocale() string          { return "en" }
-func (h *fakeMobileHost) Msg() locales.Messages          { return locales.In("en") }
+func (h *fakeMobileHost) IsDesktopPlatform() bool          { return false }
+func (h *fakeMobileHost) RuntimeReady() bool               { return false }
+func (h *fakeMobileHost) AllowQuit() bool                  { return false }
+func (h *fakeMobileHost) ServerGen() uint64                { return 1 }
+func (h *fakeMobileHost) AgentStateDir() string            { return h.stateDir }
+func (h *fakeMobileHost) CurrentLocale() string            { return "en" }
+func (h *fakeMobileHost) Msg() locales.Messages            { return locales.In("en") }
 func (h *fakeMobileHost) BackgroundKeepAliveEnabled() bool { return h.keepAliveEnabled }
 func (h *fakeMobileHost) RecordDiag(string, string, map[string]any) {
 }
-func (h *fakeMobileHost) RunUI(fn func())                             { fn() }
-func (h *fakeMobileHost) InvalidateAllWindows()                       {}
-func (h *fakeMobileHost) OnMobileCaptureEvent(string, time.Time)      {}
-func (h *fakeMobileHost) MarkVisibleActiveSessionRead()               {}
-func (h *fakeMobileHost) ActiveRemoteHostConnectionCount() int        { return h.activeConnections }
-func (h *fakeMobileHost) ActiveKongdClient() *kongrpc.Client          { return nil }
-func (h *fakeMobileHost) TriggerCloudMeshSync()                       {}
-func (h *fakeMobileHost) NotifyNetworkPathChanged()                   {}
-func (h *fakeMobileHost) ProbeMobileIngressIfOffline()                { h.probeCalls++ }
-func (h *fakeMobileHost) DrainMobileOutboxForAllConnected()           { h.drainCalls++ }
-func (h *fakeMobileHost) ConnectServerAsync()                         {}
-func (h *fakeMobileHost) IsLocalMachineNode(string) bool              { return false }
-func (h *fakeMobileHost) ServerLabel(serverID string) string          { return serverID }
-func (h *fakeMobileHost) LiveActivityMeshSnapshot() MeshSnapshot      { return h.mesh }
-func (h *fakeMobileHost) HasControlBackendFor(string) bool            { return true }
-func (h *fakeMobileHost) ServerClientFor(string) *kongrpc.Client      { return nil }
+func (h *fakeMobileHost) RunUI(fn func())                        { fn() }
+func (h *fakeMobileHost) InvalidateAllWindows()                  {}
+func (h *fakeMobileHost) OnMobileCaptureEvent(string, time.Time) {}
+func (h *fakeMobileHost) MarkVisibleActiveSessionRead()          {}
+func (h *fakeMobileHost) ActiveRemoteHostConnectionCount() int   { return h.activeConnections }
+func (h *fakeMobileHost) ActiveKongdClient() *kongrpc.Client     { return nil }
+func (h *fakeMobileHost) TriggerCloudMeshSync()                  {}
+func (h *fakeMobileHost) NotifyNetworkPathChanged()              {}
+func (h *fakeMobileHost) ProbeMobileIngressIfOffline()           { h.probeCalls++ }
+func (h *fakeMobileHost) DrainMobileOutboxForAllConnected()      { h.drainCalls++ }
+func (h *fakeMobileHost) ConnectServerAsync()                    {}
+func (h *fakeMobileHost) IsLocalMachineNode(string) bool         { return false }
+func (h *fakeMobileHost) ServerLabel(serverID string) string     { return serverID }
+func (h *fakeMobileHost) LiveActivityMeshSnapshot() MeshSnapshot { return h.mesh }
+func (h *fakeMobileHost) HasControlBackendFor(string) bool       { return true }
+func (h *fakeMobileHost) ServerClientFor(string) *kongrpc.Client { return nil }
 func (h *fakeMobileHost) CallServerNode(context.Context, string, string, any, any) error {
 	return nil
 }
@@ -157,7 +157,7 @@ func TestLiveActivityPriorityDirtyCheckAndDeepLink(t *testing.T) {
 		stateDir: t.TempDir(),
 		sessions: []SessionActivityInfo{
 			{ID: "sess-run", Title: "Run", Status: "running", UpdatedAtMs: 100},
-			{ID: "sess-app", Title: "Approve", Status: "running", PendingApprovals: 1, UpdatedAtMs: 50},
+			{ID: "sess-app", Title: "**Approve** `now`", Status: "running", PendingApprovals: 1, UpdatedAtMs: 50},
 		},
 		knownSessions: map[string]string{"sess-app": "sess-app"},
 	}
@@ -172,6 +172,12 @@ func TestLiveActivityPriorityDirtyCheckAndDeepLink(t *testing.T) {
 	}
 	if fakeLA.updates[0].Phase != "waiting_for_approval" || fakeLA.updates[0].SessionID != "sess-app" {
 		t.Fatalf("unexpected priority snapshot: %+v", fakeLA.updates[0])
+	}
+	if got, want := fakeLA.updates[0].Headline, "Approve now"; got != want {
+		t.Fatalf("headline = %q, want %q", got, want)
+	}
+	if len(fakeLA.updates[0].Rows) != 2 || fakeLA.updates[0].Rows[0].Title != "Approve now" {
+		t.Fatalf("rows = %#v, want cleaned title", fakeLA.updates[0].Rows)
 	}
 
 	if !ctrl.HandleSessionDeepLink("kong://session/sess-later") {

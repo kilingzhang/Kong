@@ -82,6 +82,8 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 			lbl := strings.TrimSpace(sess.Title)
 			if lbl == "" {
 				lbl = tx.AgentUntitledSession()
+			} else {
+				lbl = cleanAgentLabel(lbl)
 			}
 			sessOpts = append(sessOpts, kit.SelectOption{Value: rawSID, Label: lbl})
 		}

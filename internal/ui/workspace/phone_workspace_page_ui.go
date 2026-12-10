@@ -362,9 +362,13 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 			if title == "" {
 				title = tx.AgentSideChatFleeting()
 			}
+			titleSize := float32(13)
+			if touch {
+				titleSize = 14
+			}
 			row := ui.ButtonBase(c.Key(keyPrefix + blk.ID + "-" + sc.ID)).
 				FillWidth().Height(rowH).Radius(rowRadius).AlignItems(ui.Stretch).
-				Label(title)
+				Label(cleanAgentLabel(title))
 			row.Children(func() {
 				vis := ui.Row(c).Fill().Padding(0, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center)
 				if touch {
@@ -384,10 +388,18 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 							Background(p.Accent.Alpha(0.11)).Children(func() {
 							kit.AgentSideChatIcon.StandardView(c, p.Accent)
 						})
-						ui.Text(c, title).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					} else {
 						kit.AgentSideChatIcon.StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					}
+					if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: anchorID, Source: title, Title: true,
+						FontSize: titleSize, FontWeight: 500, MaxLines: 1,
+						Tone: p.Text, ToneOverride: true,
+					}); ok {
+						md.Grow(1).MinWidth(0)
+					} else {
+						ui.Text(c, cleanAgentLabel(title)).FontSize(titleSize).FontWeight(500).TextColor(p.Text).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					}
 					if sc.HasActiveWork() {
 						ui.Row(c).Height(20).Padding(0, 7).Radius(10).Gap(4).AlignItems(ui.Center).

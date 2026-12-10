@@ -222,7 +222,7 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 }
 
 func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRenderCtx) {
-	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
+	p := rc.p
 	blk, rp := rc.blk, rc.rp
 	contentPaneW := rc.contentPaneW
 	touch := rc.flags.touch
@@ -252,133 +252,14 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 				var dragMoveID, dragTargetID string
 				var dragMoveBefore bool
 				for i, s := range rp.Surfaces {
-					surfItem := s
-					idx := i
-					isActive := surfItem.ID == rp.ActiveSurfaceID
-					showTabClose := !narrowTouchTabs || isActive || len(rp.Surfaces) <= 1
-					tabTitle := w.resolveRightPanelTabTitle(rc, surfItem)
-					padRight := float32(6)
-					if !showTabClose {
-						padRight = 10
-					}
-					tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(tabH).Padding(0, padRight, 0, 10).Radius(8).Gap(5).
-						AlignItems(ui.Center).Shrink(0)
-					if rp.RevealSurfaceID == surfItem.ID {
-						tabRow.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
-						rp.RevealSurfaceID = ""
-					}
-					if !isActive && tabRow.Hovered() {
-						tabRow.Background(p.Hover)
-					}
-					kit.ApplyHoverColorTransition(c, tabRow)
-					tabRow.HandleInput(func(ev ui.InputEvent) bool {
-						if ev.Button != 2 {
-							return false
-						}
-						switch ev.Kind {
-						case ui.InputPointerDown:
-							return true
-						case ui.InputPointerUp:
-							if !ev.Canceled {
-								w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
-							}
-							return true
-						}
-						return false
+					drop := w.renderRightPanelTab(c, rightPanelTabRenderOpts{
+						rc: rc, surface: s, index: i,
+						tabH: tabH, tabSelH: tabSelH, tabCloseSz: tabCloseSz,
+						narrowTouchTabs: narrowTouchTabs, canReorder: canReorder,
 					})
-					if canReorder {
-						drag, dropped := ui.Drop[rightPanelTabDrag](tabRow)
-						if !dropped {
-							drag, _ = ui.DragOver[rightPanelTabDrag](tabRow)
-						}
-						if drag.rpID == blk.ID && drag.surfID != "" && drag.surfID != surfItem.ID {
-							from := slices.IndexFunc(rp.Surfaces, func(x *RightPanelSurface) bool { return x.ID == drag.surfID })
-							if from >= 0 {
-								before := from > idx
-								if dropped {
-									dragMoveID, dragTargetID, dragMoveBefore = drag.surfID, surfItem.ID, before
-								} else {
-									tabRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-										x := r.X
-										if !before {
-											x += r.W - 2
-										}
-										pt.Fill(ui.Rect{X: x, Y: r.Y + 4, W: 2, H: max(0, r.H-8)}, p.Accent, 1)
-									})
-								}
-							}
-						}
+					if drop.moveID != "" {
+						dragMoveID, dragTargetID, dragMoveBefore = drop.moveID, drop.targetID, drop.before
 					}
-					tabIcon := RightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
-					tabFg := tones.Secondary
-					if isActive {
-						tabFg = p.Text
-					}
-					disableTabMotion := kit.MotionDisabled(w.host.Motion(), c)
-					tabRow.Children(func() {
-						if isActive {
-							glide := ui.Box(c.Key("rp-tab-glide-" + surfItem.ID)).
-								Absolute().Fill().ZIndex(-1).Radius(8).Background(surf.RowSelected).IgnoreInput(true)
-							kit.ApplySharedSelectionMatch(c, glide, rpTabMatchKey{blockID: blk.ID})
-						}
-						selBtn := ui.ButtonBase(c.Key("rp-tab-sel-" + surfItem.ID)).Height(tabSelH).Gap(5).
-							AlignItems(ui.Center).Label(tabTitle).AccessSelected(isActive)
-						if canReorder {
-							selBtn.Drag(rightPanelTabDrag{rpID: blk.ID, surfID: surfItem.ID})
-							if selBtn.Dragging() {
-								tabRow.Opacity(0.42)
-							}
-						}
-						if selBtn.Pressed() && !isActive {
-							tabRow.Background(p.Pressed)
-						}
-						kit.ApplyTouchPressScale(c, tabRow, 0.96, disableTabMotion)
-						selBtn.Children(func() {
-							tabIcon.StandardView(c, tabFg).Shrink(0)
-							tabMaxW := float32(140)
-							if narrowTouchTabs {
-								if isActive {
-									tabMaxW = 156
-								} else {
-									tabMaxW = 104
-								}
-							}
-							ui.Text(c, tabTitle).FontSize(12.5).FontWeight(func() int {
-								if isActive {
-									return 600
-								}
-								return 500
-							}()).TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
-						})
-						selBtn.OnClick(func() {
-							w.TouchHapticSelection(c)
-							w.ActivateRightPanelSurface(blk.ID, rp, surfItem.ID)
-						})
-
-						if showTabClose {
-							closeBtn := ui.ButtonBase(c.Key("rp-tab-close-"+surfItem.ID)).Size(tabCloseSz, tabCloseSz).Radius(6).Center().Shrink(0).
-								Label(tx.RpTabClose() + " " + tabTitle).Tooltip(tx.RpTabClose())
-							if closeBtn.Pressed() {
-								closeBtn.Background(p.Pressed)
-							} else if kit.TouchHover(c, closeBtn) {
-								closeBtn.Background(p.Hover)
-							}
-							kit.ApplyTouchPressScale(c, closeBtn, 0.90, disableTabMotion)
-							showCloseGlyph := isActive || kit.TouchHover(c, tabRow) || kit.TouchHover(c, closeBtn) || touch
-							closeTone := tones.Tertiary
-							if !showCloseGlyph {
-								closeTone = closeTone.Alpha(0.35)
-							}
-							closeBtn.Children(func() {
-								kit.CloseIcon.StandardView(c, closeTone)
-							})
-							closeBtn.OnClick(func() {
-								w.TouchHapticLight(c)
-								w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
-							})
-						}
-					})
-					w.attachRightPanelTabContextMenu(c, tabRow, rc, surfItem, tabTitle, idx)
 				}
 				if dragMoveID != "" {
 					w.MoveRightPanelSurface(blk.ID, rp, dragMoveID, dragTargetID, dragMoveBefore)
@@ -394,6 +275,175 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 			}
 		})
 	}
+}
+
+type rightPanelTabRenderOpts struct {
+	rc              *rightPanelRenderCtx
+	surface         *RightPanelSurface
+	index           int
+	tabH            float32
+	tabSelH         float32
+	tabCloseSz      float32
+	narrowTouchTabs bool
+	canReorder      bool
+}
+
+type rightPanelTabDrop struct {
+	moveID   string
+	targetID string
+	before   bool
+}
+
+func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRenderOpts) rightPanelTabDrop {
+	rc, surfItem := opts.rc, opts.surface
+	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
+	blk, rp := rc.blk, rc.rp
+	touch := rc.flags.touch
+	idx := opts.index
+	isActive := surfItem.ID == rp.ActiveSurfaceID
+	showTabClose := !opts.narrowTouchTabs || isActive || len(rp.Surfaces) <= 1
+	tabTitle, tabAgentTitle := w.resolveRightPanelTabTitle(rc, surfItem)
+	tabTitleLabel := tabTitle
+	if tabAgentTitle {
+		tabTitleLabel = cleanAgentLabel(tabTitle)
+	}
+	tabWeight := 500
+	if isActive {
+		tabWeight = 600
+	}
+	padRight := float32(6)
+	if !showTabClose {
+		padRight = 10
+	}
+	tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(opts.tabH).Padding(0, padRight, 0, 10).Radius(8).Gap(5).
+		AlignItems(ui.Center).Shrink(0)
+	if rp.RevealSurfaceID == surfItem.ID {
+		tabRow.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
+		rp.RevealSurfaceID = ""
+	}
+	if !isActive && tabRow.Hovered() {
+		tabRow.Background(p.Hover)
+	}
+	kit.ApplyHoverColorTransition(c, tabRow)
+	tabRow.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Button != 2 {
+			return false
+		}
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			return true
+		case ui.InputPointerUp:
+			if !ev.Canceled {
+				w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
+			}
+			return true
+		}
+		return false
+	})
+	var drop rightPanelTabDrop
+	if opts.canReorder {
+		drag, dropped := ui.Drop[rightPanelTabDrag](tabRow)
+		if !dropped {
+			drag, _ = ui.DragOver[rightPanelTabDrag](tabRow)
+		}
+		if drag.rpID == blk.ID && drag.surfID != "" && drag.surfID != surfItem.ID {
+			from := slices.IndexFunc(rp.Surfaces, func(x *RightPanelSurface) bool { return x.ID == drag.surfID })
+			if from >= 0 {
+				before := from > idx
+				if dropped {
+					drop = rightPanelTabDrop{moveID: drag.surfID, targetID: surfItem.ID, before: before}
+				} else {
+					tabRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+						x := r.X
+						if !before {
+							x += r.W - 2
+						}
+						pt.Fill(ui.Rect{X: x, Y: r.Y + 4, W: 2, H: max(0, r.H-8)}, p.Accent, 1)
+					})
+				}
+			}
+		}
+	}
+	tabIcon := RightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
+	tabFg := tones.Secondary
+	if isActive {
+		tabFg = p.Text
+	}
+	disableTabMotion := kit.MotionDisabled(w.host.Motion(), c)
+	tabRow.Children(func() {
+		if isActive {
+			glide := ui.Box(c.Key("rp-tab-glide-" + surfItem.ID)).
+				Absolute().Fill().ZIndex(-1).Radius(8).Background(surf.RowSelected).IgnoreInput(true)
+			kit.ApplySharedSelectionMatch(c, glide, rpTabMatchKey{blockID: blk.ID})
+		}
+		selBtn := ui.ButtonBase(c.Key("rp-tab-sel-" + surfItem.ID)).Height(opts.tabSelH).Gap(5).
+			AlignItems(ui.Center).Label(tabTitleLabel).AccessSelected(isActive)
+		if opts.canReorder {
+			selBtn.Drag(rightPanelTabDrag{rpID: blk.ID, surfID: surfItem.ID})
+			if selBtn.Dragging() {
+				tabRow.Opacity(0.42)
+			}
+		}
+		if selBtn.Pressed() && !isActive {
+			tabRow.Background(p.Pressed)
+		}
+		kit.ApplyTouchPressScale(c, tabRow, 0.96, disableTabMotion)
+		selBtn.Children(func() {
+			tabIcon.StandardView(c, tabFg).Shrink(0)
+			tabMaxW := float32(140)
+			if opts.narrowTouchTabs {
+				if isActive {
+					tabMaxW = 156
+				} else {
+					tabMaxW = 104
+				}
+			}
+			if tabAgentTitle {
+				if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+					Source: tabTitle, Title: true, FontSize: 12.5,
+					FontWeight: tabWeight, MaxLines: 1,
+					Tone: tabFg, ToneOverride: true,
+				}); ok {
+					md.MaxWidth(tabMaxW)
+				} else {
+					ui.Text(c, tabTitleLabel).FontSize(12.5).FontWeight(tabWeight).
+						TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
+				}
+			} else {
+				ui.Text(c, tabTitle).FontSize(12.5).FontWeight(tabWeight).
+					TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
+			}
+		})
+		selBtn.OnClick(func() {
+			w.TouchHapticSelection(c)
+			w.ActivateRightPanelSurface(blk.ID, rp, surfItem.ID)
+		})
+
+		if showTabClose {
+			closeBtn := ui.ButtonBase(c.Key("rp-tab-close-"+surfItem.ID)).Size(opts.tabCloseSz, opts.tabCloseSz).Radius(6).Center().Shrink(0).
+				Label(tx.RpTabClose() + " " + tabTitleLabel).Tooltip(tx.RpTabClose())
+			if closeBtn.Pressed() {
+				closeBtn.Background(p.Pressed)
+			} else if kit.TouchHover(c, closeBtn) {
+				closeBtn.Background(p.Hover)
+			}
+			kit.ApplyTouchPressScale(c, closeBtn, 0.90, disableTabMotion)
+			showCloseGlyph := isActive || kit.TouchHover(c, tabRow) || kit.TouchHover(c, closeBtn) || touch
+			closeTone := tones.Tertiary
+			if !showCloseGlyph {
+				closeTone = closeTone.Alpha(0.35)
+			}
+			closeBtn.Children(func() {
+				kit.CloseIcon.StandardView(c, closeTone)
+			})
+			closeBtn.OnClick(func() {
+				w.TouchHapticLight(c)
+				w.CloseRightPanelSurface(blk.ID, rp, surfItem.ID)
+			})
+		}
+	})
+	w.attachRightPanelTabContextMenu(c, tabRow, rc, surfItem, tabTitleLabel, idx)
+	return drop
 }
 
 func bindRightPanelTabScrollInput(c *ui.Context, tabsScroll ui.Element, rp *RightPanelPane) {
@@ -420,13 +470,15 @@ func bindRightPanelTabScrollInput(c *ui.Context, tabsScroll ui.Element, rp *Righ
 	})
 }
 
-func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem *RightPanelSurface) string {
+func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem *RightPanelSurface) (string, bool) {
 	tx, wl, blk := rc.tx, rc.wl, rc.blk
 	tabTitle := surfItem.Title
+	agentTitle := false
 	if surfItem.Kind == RPKindSideChat && surfItem.SubBlockID != "" {
 		if subBlk := wl.Blocks[surfItem.SubBlockID]; subBlk != nil && subBlk.SessionID != "" {
 			if sess, ok := w.host.FindSession(subBlk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
 				tabTitle = strings.TrimSpace(sess.Title)
+				agentTitle = true
 			}
 		}
 	} else if surfItem.Kind == RPKindWire {
@@ -442,7 +494,7 @@ func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem
 			tabTitle = title
 		}
 	}
-	return tabTitle
+	return tabTitle, agentTitle
 }
 
 func (w *Controller) attachRightPanelTabContextMenu(

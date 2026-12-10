@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 )
 
@@ -94,6 +95,24 @@ func (ctrl *Controller) loadSwarmScreenshotImage(st *SwarmBoardUIState, path str
 	return ctrl.host.LoadScreenshotImage(path)
 }
 
+// renderSwarmCaptionMarkdown renders an agent-authored screenshot caption as
+// one bounded Markdown line so inline emphasis and code spans match the
+// transcript instead of exposing their source markers.
+func (ctrl *Controller) renderSwarmCaptionMarkdown(c *ui.Context, blockID, src string, tone ui.Color) ui.Element {
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return ui.Element{}
+	}
+	if ctrl.host == nil {
+		return ui.Text(c, agentproto.CleanSubagentResultPreview(src, 0)).
+			FontSize(11).TextColor(tone).SingleLine().Ellipsis("…")
+	}
+	return ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
+		BlockID: blockID, Source: src, Tone: tone,
+		ToneOverride: true, MaxLines: 1, Preview: true,
+	})
+}
+
 func (ctrl *Controller) renderSwarmScreenshotsPanel(c *ui.Context, args swarmBoardPanelArgs) {
 	t, p, tones, tx, blockID, st, shots := args.t, args.p, args.tones, args.tx, args.blockID, args.st, args.shots
 	if st.SliderPos < 0.05 || st.SliderPos > 0.95 {
@@ -117,8 +136,8 @@ func (ctrl *Controller) renderSwarmScreenshotsPanel(c *ui.Context, args swarmBoa
 					ui.Image(c, src).Fill().Fit(ui.Cover)
 				}
 			})
-			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-				ui.Text(c, shot.Caption).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+			ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Gap(8).AlignItems(ui.Center).Children(func() {
+				ctrl.renderSwarmCaptionMarkdown(c, blockID, shot.Caption, tones.Secondary).Grow(1).MinWidth(0)
 				ui.Text(c, fmt.Sprintf("#%d", shot.Seq)).FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
 			})
 			return
@@ -170,8 +189,16 @@ func (ctrl *Controller) renderSwarmScreenshotsPanel(c *ui.Context, args swarmBoa
 		})
 
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Gap(8).Children(func() {
-			ui.Text(c, tx.SwarmBoardSliderBefore()+": "+before.Caption).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			ui.Text(c, tx.SwarmBoardSliderAfter()+": "+after.Caption).FontSize(10.5).TextColor(p.Accent).SingleLine().Ellipsis("…")
+			ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tx.SwarmBoardSliderBefore()+":").
+					FontSize(10.5).TextColor(tones.Secondary).SingleLine().Shrink(0)
+				ctrl.renderSwarmCaptionMarkdown(c, blockID, before.Caption, tones.Secondary).Grow(1).MinWidth(0)
+			})
+			ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tx.SwarmBoardSliderAfter()+":").
+					FontSize(10.5).TextColor(p.Accent).SingleLine().Shrink(0)
+				ctrl.renderSwarmCaptionMarkdown(c, blockID, after.Caption, p.Accent).Grow(1).MinWidth(0)
+			})
 		})
 	})
 }
@@ -262,7 +289,8 @@ func (ctrl *Controller) renderSwarmMessageLog(c *ui.Context, args swarmBoardPane
 						bodyText, shotCaps := StripSwarmScreenshotLines(m.Text)
 						if bodyText != "" {
 							if ctrl.host == nil {
-								ui.Text(c, bodyText).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
+								ui.Text(c, agentproto.CleanSubagentResultPreview(bodyText, 0)).
+									FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
 							} else {
 								ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
 									BlockID: blockID, Source: bodyText, Tone: p.Text,
@@ -274,7 +302,12 @@ func (ctrl *Controller) renderSwarmMessageLog(c *ui.Context, args swarmBoardPane
 								for i, capText := range shotCaps {
 									ui.Box(c.Key(fmt.Sprintf("swarm-msg-shot-%d-%d", m.Seq, i))).
 										Padding(2, 7).Radius(5).Background(p.Accent.Alpha(0.12)).Border(1, p.Accent.Alpha(0.25)).Children(func() {
-										ui.Text(c, tx.SwarmBoardScreenshotsTitle()+": "+capText).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…")
+										ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+											ui.Text(c, tx.SwarmBoardScreenshotsTitle()+":").
+												FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine().Shrink(0)
+											ctrl.renderSwarmCaptionMarkdown(c, blockID, capText, p.Accent).
+												Shrink(1).MaxWidth(220)
+										})
 									})
 								}
 							})

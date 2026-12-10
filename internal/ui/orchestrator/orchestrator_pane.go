@@ -282,9 +282,15 @@ func (ctrl *Controller) renderHandoffLog(c *ui.Context, p kit.Palette, blkID str
 			Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(evTone).Shrink(0)
-				ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
-					BlockID: blkID, Source: evTitle, Tone: p.Text, ToneOverride: true, MaxLines: 1, Preview: true,
-				}).Grow(1).MinWidth(0)
+				if ctrl.host != nil {
+					ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: blkID, Source: evTitle, Tone: p.Text, ToneOverride: true,
+						MaxLines: 1, Title: true, FontSize: 11.5, FontWeight: 500,
+					}).Grow(1).MinWidth(0)
+				} else {
+					ui.Text(c, agentproto.CleanSubagentResultPreview(evTitle, 0)).
+						FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				}
 				if transition != "" {
 					ui.Box(c).Padding(1, 6).Radius(4).Background(evTone.Alpha(0.12)).Shrink(0).Children(func() {
 						ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(evTone).SingleLine()
@@ -297,7 +303,8 @@ func (ctrl *Controller) renderHandoffLog(c *ui.Context, p kit.Palette, blkID str
 			if evDetail != "" {
 				ui.Column(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 12).Children(func() {
 					if ctrl.host == nil {
-						ui.Text(c, evDetail).FontSize(11.5).TextColor(p.Muted)
+						ui.Text(c, agentproto.CleanSubagentResultPreview(evDetail, 0)).
+							FontSize(11.5).TextColor(p.Muted)
 					} else {
 						ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
 							BlockID: blkID, Source: evDetail, Tone: p.Muted,

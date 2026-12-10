@@ -65,6 +65,9 @@ type AgentMarkdownOpts struct {
 	ToneOverride bool
 	MaxLines     int
 	Preview      bool
+	Title        bool
+	FontSize     float32
+	FontWeight   int
 }
 
 // PaneUIState stores per-session scroll, dismiss, and tab selection for the Orchestrator pane.

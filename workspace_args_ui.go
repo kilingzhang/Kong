@@ -122,6 +122,7 @@ func (h *threadDetailsHost) RenderAgentMarkdown(c *ui.Context, opts threaddetail
 	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
 		BlockID: opts.BlockID, Source: opts.Source, Style: style,
 		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
+		Title: opts.Title, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
 	})
 }
 func (h *threadDetailsHost) CanOpenInLocalHostShell(sid string) bool {

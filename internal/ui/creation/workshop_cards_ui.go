@@ -164,14 +164,31 @@ func (u *Controller) renderFeaturesSection(c *ui.Context, vc creationWorkshopVie
 				ui.Row(c).FillWidth().Gap(10).Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
 					ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
 						ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, fp.Title).FontSize(13).FontWeight(600).TextColor(p.Text)
+							if md, ok := u.renderAgentMarkdown(c, AgentMarkdownOpts{
+								Source: fp.Title, Tone: p.Text, ToneOverride: true, MaxLines: 1,
+								Title: true, FontSize: 13, FontWeight: 600,
+							}); ok {
+								md.Shrink(1).MinWidth(0)
+							} else {
+								ui.Text(c, cleanAgentLabel(fp.Title)).FontSize(13).FontWeight(600).TextColor(p.Text)
+							}
 							creationFeatureBadge(c, p, tx, fp)
 						})
 						metaText := tx.CreationVersionFilesCount(fp.BaseVersion, len(fp.Files))
-						if fp.PromptSummary != "" {
-							metaText = metaText + " · " + fp.PromptSummary
-						}
-						ui.Text(c, metaText).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
+						ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, metaText).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+							if fp.PromptSummary != "" {
+								ui.Text(c, "·").FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(0)
+								if md, ok := u.renderAgentMarkdown(c, AgentMarkdownOpts{
+									Source: fp.PromptSummary, Tone: p.Muted, ToneOverride: true, MaxLines: 1, Preview: true,
+								}); ok {
+									md.Grow(1).Shrink(1).MinWidth(0)
+								} else {
+									ui.Text(c, cleanAgentLabel(fp.PromptSummary)).FontSize(11.5).TextColor(p.Muted).
+										SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+								}
+							}
+						})
 					})
 
 					ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -201,7 +218,7 @@ func (u *Controller) renderFeaturesSection(c *ui.Context, vc creationWorkshopVie
 							})
 
 						enabledVal := fp.Enabled
-						kit.SettingsSwitchKeyed(c.Key("creation-toggle-"+fp.ID), &enabledVal).Label(fp.Title).
+						kit.SettingsSwitchKeyed(c.Key("creation-toggle-"+fp.ID), &enabledVal).Label(cleanAgentLabel(fp.Title)).
 							Disabled(fp.Status == kongproto.FeatureStatusUpstreamed).
 							OnChange(func() {
 								u.ToggleFeature(fp.ID, enabledVal)
@@ -333,7 +350,15 @@ func (u *Controller) renderSavedVersionCard(c *ui.Context, vc creationWorkshopVi
 					Background(t.Text.Alpha(0.035)).Border(0.5, p.Border.Alpha(0.5)).MinWidth(0).Children(func() {
 					for _, item := range v.Items {
 						ui.Row(c.Key("timeline-ver-item-" + v.ID + "-" + item.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, "• "+item.Title).FontSize(11.5).TextColor(p.Text).SingleLine().Ellipsis("…")
+							ui.Text(c, "•").FontSize(11.5).TextColor(p.Text).SingleLine().Shrink(0)
+							if md, ok := u.renderAgentMarkdown(c, AgentMarkdownOpts{
+								Source: item.Title, Tone: p.Text, ToneOverride: true, MaxLines: 1, Preview: true,
+							}); ok {
+								md.Shrink(1).MinWidth(0)
+							} else {
+								ui.Text(c, cleanAgentLabel(item.Title)).FontSize(11.5).TextColor(p.Text).
+									SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+							}
 						})
 					}
 				})

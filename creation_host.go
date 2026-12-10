@@ -113,7 +113,7 @@ func (h *creationHost) SwitchToWorkspaceSession(sessionID, draft string) {
 func (h *creationHost) FirstCreationSessionTitle() string {
 	for _, sess := range h.a.chatCtrl().State.Index.Sessions {
 		if sess.IsCreation() {
-			return sess.Title
+			return strings.TrimSpace(agentproto.CleanSubagentResultPreview(sess.Title, 0))
 		}
 	}
 	return ""
@@ -234,6 +234,18 @@ func (h *creationHost) ScaledCardMonoFont(base float32) float32 {
 
 func (h *creationHost) RenderNoticeBanner(c *ui.Context, p kit.Palette, key, status, msg string) {
 	h.a.chatCtrl().RenderAgentNoticeBanner(c, p, key, status, msg)
+}
+
+func (h *creationHost) RenderAgentMarkdown(c *ui.Context, opts creationui.AgentMarkdownOpts) ui.Element {
+	style := chat.AgentMarkdownChatStyle
+	if opts.Preview {
+		style = chat.AgentMarkdownPreviewStyle
+	}
+	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
+		BlockID: opts.BlockID, Source: opts.Source, Style: style,
+		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
+		Title: opts.Title, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
+	})
 }
 
 func (h *creationHost) StyleTrayFieldSurface(c *ui.Context, el ui.Element, dark bool, p kit.Palette) {

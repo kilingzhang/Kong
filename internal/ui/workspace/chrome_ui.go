@@ -3,7 +3,7 @@ package workspace
 import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
-		"kong/internal/ui/kit"
+	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
 	"strings"
@@ -68,7 +68,7 @@ func (w *Controller) renderWorkspacePhoneNavTransition(
 		ZIndex(2).Translate(overX, 0).Background(spec.p.Canvas).
 		Shadow(-10, 0, 24, 0, ui.RGBA(0, 0, 0, shadowAlpha)).
 		IgnoreInput(overIgnore).Children(func() {
-		ui.Box(c.Key("phone-nav-over-cache-"+overBlk.ID)).Fill().Background(spec.p.Canvas).Clip().Cache().Children(func() {
+		ui.Box(c.Key("phone-nav-over-cache-" + overBlk.ID)).Fill().Background(spec.p.Canvas).Clip().Cache().Children(func() {
 			w.RenderLeafBlock(c, spec, overBlk)
 		})
 	})
@@ -654,7 +654,7 @@ func (w *Controller) BlockTitle(tx locales.Messages, blk *kit.UIBlock) string {
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := w.host.FindSession(blk.SessionID); ok {
 			if title := strings.TrimSpace(sess.Title); title != "" {
-				return title
+				return cleanAgentLabel(title)
 			}
 			if sess.IsSubagent() {
 				return w.host.FormatSubagentSessionTitle(sess)

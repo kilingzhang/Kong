@@ -372,9 +372,11 @@ func (s *Controller) historyImportCandidateRow(
 ) {
 	t := c.Theme()
 	title := strings.TrimSpace(cand.Title)
+	agentTitle := title != ""
 	if title == "" {
 		title = tx.AgentUntitledSession()
 	}
+	titleLabel := cleanAgentLabel(title)
 	meta := historyImportCandidateMeta(c, tx, cand)
 	checked := st.Selected[cand.ThreadID]
 	toggle := func() {
@@ -391,7 +393,7 @@ func (s *Controller) historyImportCandidateRow(
 
 	ui.Row(c.Key("history-import-row-"+cand.ThreadID)).FillWidth().MinHeight(52).
 		Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		box := archiveSettingsCheckbox(c, "history-import-check-"+cand.ThreadID, &checked, tx.HistoryImportSelectSession(title), p)
+		box := archiveSettingsCheckbox(c, "history-import-check-"+cand.ThreadID, &checked, tx.HistoryImportSelectSession(titleLabel), p)
 		if st.Pending {
 			box.Disabled(true).Opacity(0.5)
 		} else if box.Changed() {
@@ -402,7 +404,7 @@ func (s *Controller) historyImportCandidateRow(
 			}
 		}
 
-		body := ui.ButtonBase(c.Key("history-import-toggle-"+cand.ThreadID)).Label(title).
+		body := ui.ButtonBase(c.Key("history-import-toggle-"+cand.ThreadID)).Label(titleLabel).
 			Grow(1).MinWidth(0).Radius(6).Padding(2, 4)
 		if !st.Pending && kit.TouchHover(c, body) {
 			body.Background(t.Text.Alpha(.035))
@@ -414,7 +416,19 @@ func (s *Controller) historyImportCandidateRow(
 		}
 		body.Children(func() {
 			ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
-				ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
+				if agentTitle {
+					if md, ok := s.renderAgentMarkdown(c, AgentMarkdownOpts{
+						Source: title, Title: true, FontSize: 13, FontWeight: 400,
+						MaxLines: 1, Tone: p.Text, ToneOverride: true,
+					}); ok {
+						md.MinWidth(0)
+					} else {
+						ui.Text(c, titleLabel).FontSize(13).TextColor(p.Text).SingleLine().
+							Ellipsis("…").FillWidth().MinWidth(0)
+					}
+				} else {
+					ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
+				}
 				if meta != "" {
 					ui.Text(c, meta).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
 				}

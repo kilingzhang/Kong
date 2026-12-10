@@ -281,7 +281,7 @@ func (ctrl *Controller) RenderSwarmBoardBlock(c *ui.Context, args SwarmBoardBloc
 				if hasPlanGoal {
 					ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
 						BlockID: args.BlockID, Source: goalTitle, Tone: p.Text,
-						MaxLines: 1, Preview: true,
+						MaxLines: 1, Title: true, FontSize: 13, FontWeight: 600,
 					}).Grow(1).MinWidth(0)
 				} else {
 					ui.Text(c, goalTitle).FontSize(13).FontWeight(600).TextColor(p.Text).
@@ -347,9 +347,9 @@ func (ctrl *Controller) RenderSwarmBoardBlock(c *ui.Context, args SwarmBoardBloc
 				ui.Box(c).Padding(2, 8).Radius(10).Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.32)).Shrink(0).Children(func() {
 					ui.Text(c, tx.SwarmBoardNeedsYou()).FontSize(10.5).FontWeight(600).TextColor(p.WarningOnContainer).SingleLine()
 				})
-					ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
-						BlockID: args.BlockID, Source: reason, Tone: style.Text, ToneOverride: true, MaxLines: 3,
-					}).Grow(1).MinWidth(0)
+				ctrl.host.RenderAgentMarkdown(c, AgentMarkdownOpts{
+					BlockID: args.BlockID, Source: reason, Tone: style.Text, ToneOverride: true, MaxLines: 3,
+				}).Grow(1).MinWidth(0)
 			})
 		}
 		if len(vb.WaitingOnCoordinator) > 0 {

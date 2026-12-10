@@ -104,9 +104,11 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 		dotCol = p.Success
 	}
 	title := strings.TrimSpace(it.Title)
+	agentTitle := title != ""
 	if title == "" {
 		title = tx.AgentUntitledSession()
 	}
+	titleLabel := cleanAgentLabel(title)
 	openItem := func() {
 		ctl.CloseTrayPanel()
 		ctl.host.ExecuteTrayTriageAction(TrayTriageAction{SessionID: it.SessionID, Kind: "open"})
@@ -114,7 +116,7 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 	actionBtn := func(keySuffix, label string, fg, bg, border ui.Color, run func()) {
 		btn := ui.ButtonBase(c.Key("tray-triage-"+keySuffix+"-"+it.SessionID)).
 			Height(18).Padding(0, 6).Radius(4.5).Center().Shrink(0).
-			Background(bg).Label(label).Tooltip(title + " · " + label)
+			Background(bg).Label(label).Tooltip(titleLabel + " · " + label)
 		if border.A > 0 {
 			btn.Border(0.5, border)
 		}
@@ -141,11 +143,23 @@ func (ctl *Controller) renderTrayTriageItemRow(c *ui.Context, fc *trayPanelFrame
 				ui.Row(c).FillWidth().Height(15).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
 					titleBtn := ui.ButtonBase(c.Key("tray-triage-title-" + it.SessionID)).
 						Grow(1).MinWidth(0).Height(15).Gap(5).AlignItems(ui.Center).
-						Label(title).Tooltip(it.StatusLabel)
+						Label(titleLabel).Tooltip(it.StatusLabel)
 					titleBtn.Children(func() {
 						ui.Box(c).Size(6, 6).Radius(3).Background(dotCol).Shrink(0)
-						ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Text).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						if agentTitle {
+							if md, ok := ctl.renderAgentMarkdown(c, AgentMarkdownOpts{
+								Source: title, Title: true, FontSize: 11.5, FontWeight: 600,
+								MaxLines: 1, Tone: p.Text, ToneOverride: true,
+							}); ok {
+								md.Grow(1).MinWidth(0)
+							} else {
+								ui.Text(c, titleLabel).FontSize(11.5).FontWeight(600).TextColor(p.Text).
+									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							}
+						} else {
+							ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Text).
+								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						}
 					})
 					titleBtn.OnClick(openItem)
 					if it.DiffSummary != "" {
@@ -217,6 +231,11 @@ func (ctl *Controller) appendTrayTriageMenuItems(items []*mygo.MenuItem, m local
 	})
 	for i, item := range triageItems {
 		it := item
+		title := strings.TrimSpace(it.Title)
+		if title == "" {
+			title = m.AgentUntitledSession()
+		}
+		title = cleanAgentLabel(title)
 		var sub []*mygo.MenuItem
 		switch {
 		case it.StatusKind == "pending" && it.CanQuickApprove:
@@ -242,7 +261,7 @@ func (ctl *Controller) appendTrayTriageMenuItems(items []*mygo.MenuItem, m local
 		}})
 		items = append(items, &mygo.MenuItem{
 			ID:       "tray-tri-" + strconv.Itoa(i),
-			Label:    it.Title,
+			Label:    title,
 			Subtitle: it.StatusLabel,
 			Submenu:  sub,
 		})

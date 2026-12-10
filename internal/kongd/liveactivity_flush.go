@@ -497,7 +497,7 @@ func (p *liveActivityPusher) computeContentState(
 	rowCount := min(len(cands), liveActivityMaxRows)
 	rows := make([]relay.APNSLiveActivityRow, 0, rowCount)
 	for _, cand := range cands[:rowCount] {
-		title := strings.TrimSpace(cand.sess.Title)
+		title := strings.TrimSpace(agentproto.CleanSubagentResultPreview(cand.sess.Title, 0))
 		if title == "" {
 			title = str.untitled
 		}
@@ -620,7 +620,7 @@ func (p *liveActivityPusher) collectLiveActivityCandidates(snap agentproto.Index
 }
 
 func buildCompletedLiveActivityState(rec *liveActivityDeviceRecord, str liveActivityStrings, now time.Time) relay.APNSLiveActivityContentState {
-	headline := rec.lastHeadline
+	headline := strings.TrimSpace(agentproto.CleanSubagentResultPreview(rec.lastHeadline, 0))
 	if headline == "" {
 		headline = str.completed
 	}

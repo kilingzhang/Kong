@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 )
 
 // AgentMarkdownOpts selects shared agent-content Markdown rendering for
@@ -15,6 +16,9 @@ type AgentMarkdownOpts struct {
 	ToneOverride bool
 	MaxLines     int
 	Preview      bool
+	Title        bool
+	FontSize     float32
+	FontWeight   int
 }
 
 // agentMarkdownRenderer is optional so test and alternate hosts keep
@@ -32,4 +36,10 @@ func (s *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) 
 		return ui.Element{}, false
 	}
 	return renderer.RenderAgentMarkdown(c, opts), true
+}
+
+// cleanAgentLabel flattens agent-authored text for labels, tooltips, and
+// dialog chrome that cannot host rendered Markdown.
+func cleanAgentLabel(source string) string {
+	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(strings.TrimSpace(source), 0))
 }

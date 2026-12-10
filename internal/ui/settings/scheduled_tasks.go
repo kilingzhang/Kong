@@ -351,7 +351,7 @@ func (s *Controller) OpenScheduledTaskDeliveries(serverID string, task agentprot
 	st.DelivUI.DeliveriesOpen = true
 	st.DelivUI.DeliveriesServerID = kit.NormalizeServerID(serverID)
 	st.DelivUI.DeliveriesTaskID = task.ID
-	st.DelivUI.DeliveriesTaskTitle = task.Title
+	st.DelivUI.DeliveriesTaskTitle = cleanAgentLabel(task.Title)
 	st.DelivUI.DeliveriesErr = ""
 	st.DelivUI.DeliveriesActionErr = ""
 	st.DelivUI.Deliveries = nil
@@ -530,7 +530,7 @@ func (s *Controller) renderScheduledTaskRow(
 	renderEnableSwitch := func() {
 		enabledVal := task.Enabled
 		sw := kit.SettingsSwitchKeyed(c.Key("sched-task-enable-"+taskKey), &enabledVal).
-			Label(tx.SchedTaskEnableLabelFmt(task.Title)).Disabled(busy)
+			Label(tx.SchedTaskEnableLabelFmt(cleanAgentLabel(task.Title))).Disabled(busy)
 		sw.OnChange(func() {
 			next := enabledVal
 			st.BusyTaskKeys[taskKey] = true
@@ -565,7 +565,7 @@ func (s *Controller) renderScheduledTaskRow(
 					if err != nil {
 						s.host.SetScheduledTasksError(serverID, err.Error())
 					} else {
-						s.host.QueueToast("info", tx.SchedTaskRunNowStartedFmt(task.Title), "")
+						s.host.QueueToast("info", tx.SchedTaskRunNowStartedFmt(cleanAgentLabel(task.Title)), "")
 					}
 				})
 			})
@@ -576,7 +576,7 @@ func (s *Controller) renderScheduledTaskRow(
 		delBtn.OnClick(func() {
 			st.DeleteServerID = serverID
 			st.DeleteTaskID = task.ID
-			st.DeleteTitle = task.Title
+			st.DeleteTitle = cleanAgentLabel(task.Title)
 			st.DeleteOpen = true
 			s.host.InvalidateAllWindows()
 		})
@@ -584,7 +584,15 @@ func (s *Controller) renderScheduledTaskRow(
 
 	renderDetails := func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, task.Title).FontSize(13.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
+			if md, ok := s.renderAgentMarkdown(c, AgentMarkdownOpts{
+				Source: task.Title, Tone: p.Text, ToneOverride: true, MaxLines: 1,
+				Title: true, FontSize: 13.5, FontWeight: 600,
+			}); ok {
+				md.Shrink(1).MinWidth(0)
+			} else {
+				ui.Text(c, cleanAgentLabel(task.Title)).FontSize(13.5).FontWeight(600).TextColor(p.Text).
+					SingleLine().Ellipsis("…").Shrink(1)
+			}
 			if proj, ok := s.host.FindProject(kit.QualifyServerEntityID(serverID, task.ProjectID)); ok {
 				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Text.Alpha(.06)).Shrink(0).Children(func() {
 					ui.Text(c, s.host.ProjectDisplayName(tx, proj)).FontSize(10.5).TextColor(p.Muted).SingleLine()
@@ -631,14 +639,14 @@ func (s *Controller) renderScheduledTaskRow(
 			if task.SessionID != "" && agentproto.EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID) != agentproto.ScheduledThreadModeNewThread {
 				linkSessID = kit.QualifyServerEntityID(serverID, task.SessionID)
 				if sess, ok := s.host.FindSessionAny(linkSessID); ok && strings.TrimSpace(sess.Title) != "" {
-					linkLabel = sess.Title
+					linkLabel = cleanAgentLabel(sess.Title)
 				}
 			} else if lastSessID := strings.TrimSpace(task.LastRunSessionID); lastSessID != "" {
 				qualLastSessID := kit.QualifyServerEntityID(serverID, lastSessID)
 				if sess, ok := s.host.FindSessionAny(qualLastSessID); ok {
 					linkSessID = qualLastSessID
 					if strings.TrimSpace(sess.Title) != "" {
-						linkLabel = sess.Title
+						linkLabel = cleanAgentLabel(sess.Title)
 					}
 				}
 			}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	"kong/internal/liveactivity"
 	"kong/locales"
@@ -338,7 +339,7 @@ func (c *Controller) computeLiveActivitySnapshot(now time.Time) liveactivity.Sna
 	rowCount := min(len(cands), LiveActivityMaxRows)
 	rows := make([]liveactivity.ActivityRow, 0, rowCount)
 	for _, cand := range cands[:rowCount] {
-		rowTitle := strings.TrimSpace(cand.info.Title)
+		rowTitle := strings.TrimSpace(agentproto.CleanSubagentResultPreview(cand.info.Title, 0))
 		if rowTitle == "" {
 			rowTitle = tx.AgentUntitledSession()
 		}
@@ -397,11 +398,15 @@ func (c *Controller) completedOrIdleSnapshot(tx locales.Messages, now time.Time)
 	prevSnap := c.LiveActivity.lastSnap
 	c.LiveActivity.mu.Unlock()
 	if hadPrev && prevSnap.SessionID != "" && prevSnap.Phase != "failed" {
+		headline := strings.TrimSpace(agentproto.CleanSubagentResultPreview(prevSnap.Headline, 0))
+		if headline == "" {
+			headline = tx.MobileLiveActivityCompleted()
+		}
 		return liveactivity.Snapshot{
 			ActiveCount:    0,
 			AttentionCount: 0,
 			Phase:          "completed",
-			Headline:       prevSnap.Headline,
+			Headline:       headline,
 			Subtitle:       tx.MobileLiveActivityCompleted(),
 			SessionID:      prevSnap.SessionID,
 			DeepLink:       prevSnap.DeepLink,

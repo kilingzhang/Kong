@@ -12,12 +12,14 @@ import (
 )
 
 type phoneThreadNavMeta struct {
-	tiledLayer *kit.WindowLayer
-	menuLayer  *kit.WindowLayer
-	chatBlk    *kit.UIBlock
-	menuBlk    *kit.UIBlock
+	tiledLayer  *kit.WindowLayer
+	menuLayer   *kit.WindowLayer
+	chatBlk     *kit.UIBlock
+	menuBlk     *kit.UIBlock
 	tiledIDs    []string
 	sessTitle   string
+	sess        agentproto.Session
+	agentTitle  bool
 	subtitle    string
 	engine      string
 	engineLabel string
@@ -149,6 +151,8 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 	if meta.chatBlk != nil && meta.chatBlk.SessionID != "" {
 		sess, hasSess = w.host.FindSession(meta.chatBlk.SessionID)
 	}
+	meta.sess = sess
+	meta.agentTitle = hasSess && strings.TrimSpace(sess.Title) != ""
 	meta.sessTitle = w.resolvePhoneThreadNavTitle(tx, wl, win, meta.chatBlk, sess, hasSess)
 
 	sid, rootPath, _, _ := w.AgentBlockEffectiveServerAndRoot(meta.chatBlk)
@@ -335,9 +339,10 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 	if meta.menuBlk != nil {
 		blkKey = meta.menuBlk.ID
 	}
+	titleLabel := cleanAgentLabel(meta.sessTitle)
 	titleBtn := ui.ButtonBase(c.Key("phone-thread-nav-title-"+blkKey)).
 		Grow(1).Shrink(1).MinWidth(0).MinHeight(38).Padding(2, 6).Radius(10).
-		AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleButton).Label(meta.sessTitle)
+		AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleButton).Label(titleLabel)
 	if titleBtn.Pressed() {
 		titleBtn.Background(p.Pressed)
 	} else if kit.TouchHover(c, titleBtn) {
@@ -349,8 +354,25 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 		kit.ApplyTouchPressScaleTarget(c, titleBtn, vis, 0.96, disableMotion)
 		vis.Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, meta.sessTitle).FontSize(14.5).FontWeight(600).TextColor(p.Text).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				if meta.agentTitle {
+					blockID := ""
+					if meta.chatBlk != nil {
+						blockID = meta.chatBlk.ID
+					}
+					if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: blockID, Source: meta.sessTitle, Title: true,
+						FontSize: 14.5, FontWeight: 600, MaxLines: 1,
+						Tone: p.Text, ToneOverride: true,
+					}); ok {
+						md.Shrink(1).MinWidth(0)
+					} else {
+						ui.Text(c, titleLabel).FontSize(14.5).FontWeight(600).TextColor(p.Text).
+							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					}
+				} else {
+					ui.Text(c, meta.sessTitle).FontSize(14.5).FontWeight(600).TextColor(p.Text).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				}
 				if canOpenDetails {
 					kit.WSChevronDownIcon.DrawView(c, 10, p.Muted, 0, true).Shrink(0)
 				}
@@ -416,7 +438,7 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	// phoneNavMinTitleW so a narrow phone still shows a readable title.
 	const phoneNavMinTitleW float32 = 190
 	labelW, _ := c.MeasureText(0, ui.Span{Text: wsLabel, Size: 12.5, Weight: 600})
-	titleW, _ := c.MeasureText(0, ui.Span{Text: meta.sessTitle, Size: 14.5, Weight: 600})
+	titleW, _ := c.MeasureText(0, ui.Span{Text: cleanAgentLabel(meta.sessTitle), Size: 14.5, Weight: 600})
 	subW, _ := c.MeasureText(0, ui.Span{Text: meta.subtitle, Size: 11})
 	titleNeed := max(titleW+14, subW) + 12 // chevron + gap, button padding
 	sideW := w.TouchControlSize(c, 32) + w.TouchControlSize(c, 30) + 3*4

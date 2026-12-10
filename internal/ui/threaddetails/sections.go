@@ -344,7 +344,7 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 				ui.Text(c, tx.TdAutomationActiveGoal()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).
 					SingleLine().Shrink(0)
 				if objective != "" {
-					if md, ok := ctrl.renderAgentLine(c, blk.ID, objective, p.Text); ok {
+					if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, objective, p.Text, 12.5, 500, 1); ok {
 						md.Grow(1).Shrink(1).MinWidth(0)
 					} else {
 						ui.Text(c, objective).FontSize(12.5).FontWeight(500).TextColor(p.Text).
@@ -398,12 +398,10 @@ func (ctrl *Controller) renderClaudeCronRow(c *ui.Context, tc *cardRenderCtx, jo
 	row.Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Accent).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-				BlockID: blk.ID, Source: title, Tone: p.Text, MaxLines: 1, Preview: true,
-			}); ok {
+			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, title, p.Text, 12, 500, 1); ok {
 				md.FillWidth().MinWidth(0)
 			} else {
-				ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, cleanAgentLabel(title)).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 			}
 			ui.Text(c, strings.Join(subParts, " · ")).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
@@ -506,12 +504,10 @@ func (ctrl *Controller) renderScheduledTaskRow(
 	ui.Row(c.Key("td-auto-sched-"+blk.ID+"-"+task.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-				BlockID: blk.ID, Source: task.Title, Tone: p.Text, MaxLines: 1, Preview: true,
-			}); ok {
+			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, task.Title, p.Text, 12, 500, 1); ok {
 				md.FillWidth().MinWidth(0)
 			} else {
-				ui.Text(c, task.Title).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, cleanAgentLabel(task.Title)).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 			}
 			ui.Text(c, subLine).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
@@ -648,7 +644,7 @@ func (ctrl *Controller) renderLineageSection(
 			ctrl.styleRow(c, pBtn, p, surf, false, false)
 			pBtn.Children(func() {
 				kit.AgentBranchIcon.StandardView(c, tones.Secondary).Shrink(0)
-				if md, ok := ctrl.renderAgentLine(c, blk.ID, pTitle, p.Text); ok {
+				if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, pTitle, p.Text, 12.5, 500, 1); ok {
 					md.Grow(1).Shrink(1).MinWidth(0)
 				} else {
 					ui.Text(c, pTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -753,7 +749,7 @@ func (ctrl *Controller) renderSubagentListRow(c *ui.Context, tc *cardRenderCtx, 
 	ctrl.styleRow(c, subBtn, p, surf, false, false)
 	subBtn.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(ctrl.host.SubagentStatusTone(p, tones, subStatus)).Shrink(0)
-		if md, ok := ctrl.renderAgentLine(c, blk.ID, subTitle, p.Text); ok {
+		if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, subTitle, p.Text, 12.5, 500, 1); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
 			ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -812,7 +808,7 @@ func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx,
 					ctrl.styleRow(c, scBtn, p, surf, false, false)
 					scBtn.Children(func() {
 						kit.RpSideChatIcon.StandardView(c, tones.Secondary).Shrink(0)
-						if md, ok := ctrl.renderAgentLine(c, blk.ID, scTitle, p.Text); ok {
+						if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, scTitle, p.Text, 12.5, 500, 1); ok {
 							md.Grow(1).Shrink(1).MinWidth(0)
 						} else {
 							ui.Text(c, scTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)

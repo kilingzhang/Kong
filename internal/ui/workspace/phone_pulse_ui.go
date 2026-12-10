@@ -408,8 +408,15 @@ func (w *Controller) renderPhonePulseApprovalCard(
 			if item.RiskDanger {
 				titleCol = p.Danger
 			}
-			ui.Text(c, item.Title).FontSize(14.5).FontWeight(600).TextColor(titleCol).
-				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+				Source: item.Title, Title: true, FontSize: 14.5, FontWeight: 600,
+				MaxLines: 1, Tone: titleCol, ToneOverride: true,
+			}); ok {
+				md.Grow(1).MinWidth(0)
+			} else {
+				ui.Text(c, cleanAgentLabel(item.Title)).FontSize(14.5).FontWeight(600).TextColor(titleCol).
+					Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			}
 			if item.QueueLen > 1 {
 				ui.Box(c).Height(18).Padding(0, 6).Radius(9).Center().
 					Background(p.Warning.Alpha(0.16)).Children(func() {
@@ -494,7 +501,15 @@ func (w *Controller) renderPhonePulseApprovalMeta(c *ui.Context, t *ui.Theme, p 
 			})
 		}
 		if title := strings.TrimSpace(item.SessionTitle); title != "" {
-			ui.Text(c, title).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").MinWidth(0)
+			if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+				Source: title, Title: true, FontSize: 11.5, FontWeight: 400,
+				MaxLines: 1, Tone: p.Muted, ToneOverride: true,
+			}); ok {
+				md.MinWidth(0)
+			} else {
+				ui.Text(c, cleanAgentLabel(title)).FontSize(11.5).TextColor(p.Muted).
+					SingleLine().Ellipsis("…").MinWidth(0)
+			}
 		}
 	})
 }
@@ -613,7 +628,7 @@ func (w *Controller) renderPhonePulseRunningRow(
 		title = tx.AgentNewSession()
 	}
 	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
-	label := title
+	label := cleanAgentLabel(title)
 	if stalled {
 		label += " · " + tx.SidebarStalled()
 	}
@@ -651,8 +666,15 @@ func (w *Controller) renderPhonePulseRunningRow(
 				}
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, title).FontSize(max(14.5, m.FontSize+1)).FontWeight(600).
-					TextColor(p.Text).SingleLine().Ellipsis("…")
+				if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+					Source: title, Title: true, FontSize: max(14.5, m.FontSize+1),
+					FontWeight: 600, MaxLines: 1, Tone: p.Text, ToneOverride: true,
+				}); ok {
+					md.MinWidth(0)
+				} else {
+					ui.Text(c, cleanAgentLabel(title)).FontSize(max(14.5, m.FontSize+1)).FontWeight(600).
+						TextColor(p.Text).SingleLine().Ellipsis("…")
+				}
 				ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 					if stalled {
 						ui.Text(c, tx.SidebarStalled()).FontSize(11).FontWeight(600).
@@ -771,7 +793,7 @@ func (w *Controller) renderPhonePulseUnreadRow(
 		title = tx.AgentNewSession()
 	}
 	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
-	label := title
+	label := cleanAgentLabel(title)
 	if statusLabel != "" {
 		label += " · " + statusLabel
 	}
@@ -809,8 +831,15 @@ func (w *Controller) renderPhonePulseUnreadRow(
 				ui.Box(c).Size(8, 8).Radius(4).Background(statusColor)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Text(c, title).FontSize(max(14.5, m.FontSize+1)).FontWeight(600).
-					TextColor(p.Text).SingleLine().Ellipsis("…")
+				if md, ok := w.renderAgentMarkdown(c, AgentMarkdownOpts{
+					Source: title, Title: true, FontSize: max(14.5, m.FontSize+1),
+					FontWeight: 600, MaxLines: 1, Tone: p.Text, ToneOverride: true,
+				}); ok {
+					md.MinWidth(0)
+				} else {
+					ui.Text(c, cleanAgentLabel(title)).FontSize(max(14.5, m.FontSize+1)).FontWeight(600).
+						TextColor(p.Text).SingleLine().Ellipsis("…")
+				}
 				ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 					w.renderPhonePulseSessionMetaRow(c, phonePulseMetaRowArgs{
 						t: t, p: p, tx: tx,

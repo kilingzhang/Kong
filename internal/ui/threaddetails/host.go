@@ -21,6 +21,9 @@ type AgentMarkdownOpts struct {
 	ToneOverride bool
 	MaxLines     int
 	Preview      bool
+	Title        bool
+	FontSize     float32
+	FontWeight   int
 }
 
 type agentMarkdownRenderer interface {
@@ -38,9 +41,16 @@ func (ctrl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpt
 	return renderer.RenderAgentMarkdown(c, opts), true
 }
 
-func (ctrl *Controller) renderAgentLine(c *ui.Context, blockID, source string, tone ui.Color) (ui.Element, bool) {
+func (ctrl *Controller) renderAgentTitleLine(
+	c *ui.Context,
+	blockID, source string,
+	tone ui.Color,
+	fontSize float32,
+	fontWeight, maxLines int,
+) (ui.Element, bool) {
 	return ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-		BlockID: blockID, Source: source, Tone: tone, ToneOverride: true, MaxLines: 1, Preview: true,
+		BlockID: blockID, Source: source, Tone: tone, ToneOverride: true,
+		MaxLines: maxLines, Title: true, FontSize: fontSize, FontWeight: fontWeight,
 	})
 }
 

@@ -4,9 +4,42 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/locales"
 )
+
+type swarmCaptionMarkdownHost struct {
+	Host
+	calls []AgentMarkdownOpts
+}
+
+func (h *swarmCaptionMarkdownHost) RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element {
+	h.calls = append(h.calls, opts)
+	return ui.Text(c, "MD:"+opts.Source)
+}
+
+func TestSwarmCaptionUsesOneLineMarkdown(t *testing.T) {
+	host := &swarmCaptionMarkdownHost{}
+	ctrl := New(host)
+	const source = "**After** `layout`"
+	tester := ui.NewTester(func(c *ui.Context) {
+		ctrl.renderSwarmCaptionMarkdown(c, "blk-caption", source, ui.RGB(10, 20, 30)).FillWidth()
+	}, 420, 80)
+	tester.Frame()
+
+	if len(host.calls) == 0 {
+		t.Fatal("caption did not call the shared Markdown host")
+	}
+	call := host.calls[len(host.calls)-1]
+	if call.BlockID != "blk-caption" || call.Source != source || call.MaxLines != 1 ||
+		!call.Preview || !call.ToneOverride {
+		t.Fatalf("caption must request one-line Markdown preview: %+v", call)
+	}
+	if !tester.HasText("MD:" + source) {
+		t.Fatalf("caption did not render through the shared Markdown host; texts=%v", tester.Texts())
+	}
+}
 
 func TestParseOrchestratorAndSwarmCommands(t *testing.T) {
 	act, pl, ex, ok := ParseOrchestratorCommand("/orc on verifier executor")

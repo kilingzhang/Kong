@@ -244,6 +244,8 @@ func (s *Controller) resourceProtectionScopeOptions(tx locales.Messages, host st
 			title := strings.TrimSpace(session.Title)
 			if title == "" {
 				title = tx.AgentUntitledSession()
+			} else {
+				title = cleanAgentLabel(title)
 			}
 			seen[id] = true
 			options = append(options, kit.SelectOption{Value: id, Label: title})

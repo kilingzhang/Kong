@@ -113,6 +113,7 @@ func (h *settingsHost) RenderAgentMarkdown(c *ui.Context, opts settingsui.AgentM
 	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
 		BlockID: opts.BlockID, Source: opts.Source, Style: style,
 		Tone: opts.Tone, ToneOverride: opts.ToneOverride, MaxLines: opts.MaxLines,
+		Title: opts.Title, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
 	})
 }
 
