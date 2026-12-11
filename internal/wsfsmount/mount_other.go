@@ -24,6 +24,6 @@ func (unsupportedMounter) Mount(_ context.Context, _ *wsfsclient.Client, _ strin
 	return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusUnsupportedOS, "remote workspace mounting is not supported on this OS")
 }
 
-func OpenFileSystemExtensionsSettings() error { return errors.ErrUnsupported }
+func OpenMountSetup() error { return errors.ErrUnsupported }
 
 func CleanOrphanMounts(_ string) {}

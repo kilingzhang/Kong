@@ -82,6 +82,14 @@ const (
 	EnvServer        = "KONG_SERVER"
 	EnvReadyPath     = "KONG_SERVER_READY_PATH"
 	EnvServerAppPath = "KONG_SERVER_APP_PATH"
+	// EnvFSKitAppexPath names the KongFSKitExtension.appex inside the owner
+	// Kong.app. The staged Kong Server helper runs from the state directory, so
+	// it cannot find the extension by walking up from its own executable.
+	EnvFSKitAppexPath = "KONG_FSKIT_APPEX_PATH"
+	// EnvWinFspMSIPath names the WinFsp installer Kong ships in <install
+	// dir>\drivers\winfsp for the same reason: the staged helper does not run
+	// from the install directory.
+	EnvWinFspMSIPath = "KONG_WINFSP_MSI_PATH"
 	EnvDetachMode    = "KONG_DETACH_MODE"
 	EnvServerBin     = "KONG_SERVER_BIN"
 

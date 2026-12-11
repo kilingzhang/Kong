@@ -85,3 +85,10 @@ xcuserdata/
 !resources/preview-demos/trail.jsonl
 !resources/preview-demos/*.mp4
 !resources/preview-demos/*.mp3
+
+# WinFsp installer for Windows remote workspace mounting (fetched by script/fetch-winfsp.sh)
+/drivers/windows/winfsp/
+
+# Staged Windows helper binaries and drivers, assembled by script/build-windows.sh
+/resources/windows-amd64/
+/resources/windows-arm64/

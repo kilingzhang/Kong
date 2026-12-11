@@ -19,6 +19,10 @@ import (
 // or Windows WinFsp not installed). Never silently fall back to non-mount modes.
 var ErrMountUnavailable = errors.New(kongproto.ErrCodeMountUnavailable)
 
+// ErrMountSetupCanceled is returned by OpenMountSetup when the user declines
+// the system prompt that starts the setup, such as the UAC prompt for WinFsp.
+var ErrMountSetupCanceled = errors.New("mount setup canceled")
+
 var unsafeNameRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
 // MountHandle represents one active mounted workspace on the Agent Runner.

@@ -306,21 +306,35 @@ func (s *LeaseStore) LookupBySession(sessionID string) (*Lease, bool) {
 	return lease, true
 }
 
-// Renew extends lease expiration and returns updated expiry + generation.
+// Renew extends the lease's expiration and returns the new expiration with
+// the workspace generation.
+//
+// A lease that ran out is renewed as well. A device that slept past the
+// expiration comes back with the same token, and its lease stays with its
+// session until the session releases or replaces it. A lease that was
+// released, or another token, is refused.
 func (s *LeaseStore) Renew(attachmentID, token string) (int64, uint64, error) {
-	lease, err := s.Authorize(attachmentID, token)
-	if err != nil {
-		return 0, 0, err
-	}
+	id := strings.TrimSpace(attachmentID)
 	s.mu.RLock()
+	lease := s.byID[id]
 	ttl := s.ttl
 	s.mu.RUnlock()
-	nextExp := time.Now().Add(ttl)
+	if lease == nil {
+		return 0, 0, ErrLeaseNotFound
+	}
+	if subtle.ConstantTimeCompare([]byte(lease.Attachment.CapabilityToken), []byte(strings.TrimSpace(token))) != 1 {
+		return 0, 0, ErrUnauthorized
+	}
 
 	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	if lease.released {
+		return 0, 0, ErrLeaseExpired
+	}
+	nextExp := time.Now().Add(ttl)
+
 	lease.expiresAt = nextExp
 	lease.Attachment.ExpiresAtUnixMs = nextExp.UnixMilli()
-	lease.mu.Unlock()
 	return nextExp.UnixMilli(), lease.watcher.currentGen(), nil
 }
 
@@ -488,8 +502,9 @@ func (l *Lease) resolveTarget(rootAlias, rawPath string, write bool) (resolvedTa
 	if write && sessionRO {
 		return resolvedTarget{}, ErrReadOnly
 	}
-	if rel == ".git" || strings.HasPrefix(rel, ".git/") {
-		sub := strings.TrimPrefix(rel, ".git")
+	gitRel, isGit := gitRelativePath(l, rel)
+	if isGit {
+		sub := strings.TrimPrefix(gitRel, ".git")
 		sub = strings.TrimPrefix(sub, "/")
 		if sub == "" {
 			sub = "."
@@ -502,7 +517,7 @@ func (l *Lease) resolveTarget(rootAlias, rawPath string, write bool) (resolvedTa
 		}
 		return resolvedTarget{
 			root:          l.workspaceRoot,
-			rel:           rel,
+			rel:           gitRel,
 			absHostPath:   filepath.Join(l.RootPath, ".git"),
 			readOnly:      true,
 			virtualGitSub: sub,
@@ -510,10 +525,47 @@ func (l *Lease) resolveTarget(rootAlias, rawPath string, write bool) (resolvedTa
 	}
 	return resolvedTarget{
 		root:        l.workspaceRoot,
-		rel:         rel,
-		absHostPath: filepath.Join(l.RootPath, filepath.FromSlash(rel)),
+		rel:         gitRel,
+		absHostPath: filepath.Join(l.RootPath, filepath.FromSlash(gitRel)),
 		readOnly:    sessionRO,
 	}, nil
+}
+
+// gitRelativePath returns rel with its first segment spelled ".git" when
+// the host opens the .git directory for it, and reports whether it does.
+// A host whose file system ignores case opens .git for ".GIT", so that
+// spelling has to reach the same read-only view; on a host that tells the
+// names apart, ".GIT" is another directory or nothing at all.
+func gitRelativePath(l *Lease, rel string) (string, bool) {
+	first, rest, hasRest := strings.Cut(rel, "/")
+	if first == ".git" {
+		return rel, true
+	}
+	if !strings.EqualFold(first, ".git") {
+		return rel, false
+	}
+	// The name exists without being listed under that spelling when the
+	// file system matched it to a differently cased entry.
+	if _, err := l.workspaceRoot.Lstat(first); err != nil {
+		return rel, false
+	}
+	dir, err := l.workspaceRoot.Open(".")
+	if err == nil {
+		entries, readErr := dir.ReadDir(-1)
+		_ = dir.Close()
+		if readErr != nil {
+			return rel, false
+		}
+		for _, entry := range entries {
+			if entry.Name() == first {
+				return rel, false
+			}
+		}
+	}
+	if !hasRest {
+		return ".git", true
+	}
+	return ".git/" + rest, true
 }
 
 func resolveWildcardHostPath(rel string) (string, error) {

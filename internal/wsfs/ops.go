@@ -22,6 +22,7 @@ const (
 	maxBulkReadChunkBytes = 1 << 20
 	maxWritePayloadBytes  = 8 << 20
 	maxIdempotentKeyCache = 256
+	maxSymlinkTargetBytes = 4096
 )
 
 func toWSFSKind(mode fs.FileMode) string {
@@ -43,15 +44,16 @@ func fileInfoToStat(name string, info fs.FileInfo, readOnly bool, symlinkTarget 
 	}
 	modMs := info.ModTime().UnixMilli()
 	return kongproto.WSFSStat{
-		Name:          name,
-		Kind:          kind,
-		Size:          size,
-		Mode:          uint32(info.Mode().Perm()),
-		ModTimeUnixMs: modMs,
-		Version:       strconv.FormatInt(info.ModTime().UnixNano(), 36) + ":" + strconv.FormatInt(size, 36),
-		SymlinkTarget: symlinkTarget,
-		ReadOnly:      readOnly,
-		OnDemandOnly:  kind == kongproto.WSFSKindFile && size > kongproto.WSFSDefaultCacheBypassBytes,
+		Name:             name,
+		Kind:             kind,
+		Size:             size,
+		Mode:             uint32(info.Mode().Perm()),
+		ModTimeUnixMs:    modMs,
+		AccessTimeUnixMs: accessTimeUnixMs(info),
+		Version:          strconv.FormatInt(info.ModTime().UnixNano(), 36) + ":" + strconv.FormatInt(size, 36),
+		SymlinkTarget:    symlinkTarget,
+		ReadOnly:         readOnly,
+		OnDemandOnly:     kind == kongproto.WSFSKindFile && size > kongproto.WSFSDefaultCacheBypassBytes,
 	}
 }
 
@@ -333,7 +335,7 @@ func (s *LeaseStore) Write(in kongproto.WSFSWriteInput) (kongproto.WSFSWriteOutp
 	if in.Exclusive {
 		flags |= os.O_CREATE | os.O_EXCL
 	}
-	if in.Truncate && in.Offset == 0 && in.TruncateSize == nil {
+	if in.Truncate && in.TruncateSize == nil && in.Offset == 0 {
 		flags |= os.O_TRUNC
 	}
 
@@ -367,6 +369,10 @@ func (s *LeaseStore) Write(in kongproto.WSFSWriteInput) (kongproto.WSFSWriteOutp
 	var wErr error
 	if in.TruncateSize != nil && *in.TruncateSize >= 0 {
 		wErr = f.Truncate(*in.TruncateSize)
+	} else if in.Truncate && in.Offset != 0 {
+		// The file was opened truncated and its first write starts away
+		// from the beginning, so cutting cannot ride on the open.
+		wErr = f.Truncate(0)
 	}
 	if wErr == nil && len(in.Data) > 0 {
 		written, wErr = f.WriteAt(in.Data, in.Offset)
@@ -376,7 +382,11 @@ func (s *LeaseStore) Write(in kongproto.WSFSWriteInput) (kongproto.WSFSWriteOutp
 	}
 	info, statErr := f.Stat()
 	if wErr == nil {
-		_ = f.Sync()
+		// A mount leaves the flush to wsfs.sync: flushing on every small
+		// write costs a disk round trip each, as a local disk does not.
+		if !in.DeferSync {
+			_ = f.Sync()
+		}
 	}
 	_ = f.Close()
 	if wErr != nil {
@@ -522,6 +532,180 @@ func (s *LeaseStore) Remove(in kongproto.WSFSRemoveInput) (kongproto.WSFSRemoveO
 		WriteSeq:     seq,
 		WorkspaceGen: gen,
 	}, nil
+}
+
+// Symlink implements `wsfs.symlink`. The link text is stored as the runner
+// sent it; resolving it later still goes through the lease's rooted access,
+// so a link cannot expose anything outside the authorized roots.
+func (s *LeaseStore) Symlink(in kongproto.WSFSSymlinkInput) (kongproto.WSFSSymlinkOutput, error) {
+	lease, err := s.Authorize(in.AttachmentID, in.CapabilityToken)
+	if err != nil {
+		return kongproto.WSFSSymlinkOutput{}, err
+	}
+	if in.Target == "" || len(in.Target) > maxSymlinkTargetBytes || strings.ContainsRune(in.Target, 0) {
+		return kongproto.WSFSSymlinkOutput{}, ErrInvalidPath
+	}
+	t, err := lease.resolveTarget(in.RootAlias, in.Path, true)
+	if err != nil {
+		return kongproto.WSFSSymlinkOutput{}, err
+	}
+	if t.isWildcard {
+		err = os.Symlink(in.Target, t.absHostPath)
+	} else {
+		err = t.root.Symlink(in.Target, t.rel)
+	}
+	if err != nil {
+		return kongproto.WSFSSymlinkOutput{}, err
+	}
+	info, err := lstatTarget(t)
+	if err != nil {
+		return kongproto.WSFSSymlinkOutput{}, err
+	}
+	seq, gen := lease.bumpWrite(t.rel)
+	return kongproto.WSFSSymlinkOutput{
+		WriteSeq:     seq,
+		WorkspaceGen: gen,
+		Stat:         fileInfoToStat(targetDisplayName(lease, t), info, t.readOnly, in.Target),
+	}, nil
+}
+
+// SetAttr implements `wsfs.setattr`, changing only the properties the runner
+// sent. The modification time is applied last because the other two updates
+// set it to the current time.
+func (s *LeaseStore) SetAttr(in kongproto.WSFSSetAttrInput) (kongproto.WSFSSetAttrOutput, error) {
+	lease, err := s.Authorize(in.AttachmentID, in.CapabilityToken)
+	if err != nil {
+		return kongproto.WSFSSetAttrOutput{}, err
+	}
+	if in.Mode == nil && in.AccessTimeUnixMs == nil && in.ModTimeUnixMs == nil {
+		return kongproto.WSFSSetAttrOutput{}, ErrInvalidPath
+	}
+	t, err := lease.resolveTarget(in.RootAlias, in.Path, true)
+	if err != nil {
+		return kongproto.WSFSSetAttrOutput{}, err
+	}
+	info, err := lstatTarget(t)
+	if err != nil {
+		return kongproto.WSFSSetAttrOutput{}, err
+	}
+	// Permission bits and times of a link belong to its target on the host,
+	// where every system call here follows links. Changing them would reach
+	// outside what the lease authorized, so they are left alone and reported
+	// as they are.
+	if info.Mode()&fs.ModeSymlink == 0 {
+		if in.Mode != nil {
+			perm := fs.FileMode(*in.Mode).Perm()
+			if t.isWildcard {
+				err = os.Chmod(t.absHostPath, perm)
+			} else {
+				err = t.root.Chmod(t.rel, perm)
+			}
+			if err != nil {
+				return kongproto.WSFSSetAttrOutput{}, err
+			}
+		}
+		if in.AccessTimeUnixMs != nil || in.ModTimeUnixMs != nil {
+			// A time the request leaves out keeps its current value.
+			atime, mtime := accessTime(info), info.ModTime()
+			if in.AccessTimeUnixMs != nil {
+				atime = time.UnixMilli(*in.AccessTimeUnixMs)
+			}
+			if in.ModTimeUnixMs != nil {
+				mtime = time.UnixMilli(*in.ModTimeUnixMs)
+			}
+			if t.isWildcard {
+				err = os.Chtimes(t.absHostPath, atime, mtime)
+			} else {
+				err = t.root.Chtimes(t.rel, atime, mtime)
+			}
+			if err != nil {
+				return kongproto.WSFSSetAttrOutput{}, err
+			}
+			info, err = lstatTarget(t)
+			if err != nil {
+				return kongproto.WSFSSetAttrOutput{}, err
+			}
+		}
+	}
+	symTarget := ""
+	if info.Mode()&fs.ModeSymlink != 0 {
+		if t.isWildcard {
+			symTarget, _ = os.Readlink(t.absHostPath)
+		} else {
+			symTarget, _ = t.root.Readlink(t.rel)
+		}
+	}
+	seq, gen := lease.bumpWrite(t.rel)
+	return kongproto.WSFSSetAttrOutput{
+		WriteSeq:     seq,
+		WorkspaceGen: gen,
+		Stat:         fileInfoToStat(targetDisplayName(lease, t), info, t.readOnly, symTarget),
+	}, nil
+}
+
+// accessTime is when the file of info was last read. It is the modification
+// time on a system that reports no access time, so that a request changing
+// only one of the two keeps the other as it is.
+func accessTime(info fs.FileInfo) time.Time {
+	if ms := accessTimeUnixMs(info); ms != 0 {
+		return time.UnixMilli(ms)
+	}
+	return info.ModTime()
+}
+
+func lstatTarget(t resolvedTarget) (fs.FileInfo, error) {
+	if t.isWildcard {
+		return os.Lstat(t.absHostPath)
+	}
+	return t.root.Lstat(t.rel)
+}
+
+// Sync implements `wsfs.sync`, flushing to disk the data written to a file.
+// It answers the flush request of a mounted file; writes made with
+// DeferSync wait for it.
+func (s *LeaseStore) Sync(in kongproto.WSFSSyncInput) (kongproto.WSFSSyncOutput, error) {
+	lease, err := s.Authorize(in.AttachmentID, in.CapabilityToken)
+	if err != nil {
+		return kongproto.WSFSSyncOutput{}, err
+	}
+	t, err := lease.resolveTarget(in.RootAlias, in.Path, false)
+	if err != nil {
+		return kongproto.WSFSSyncOutput{}, err
+	}
+	if t.virtualGitSub != "" {
+		return kongproto.WSFSSyncOutput{WorkspaceGen: lease.watcher.currentGen()}, nil
+	}
+	var f *os.File
+	if t.isWildcard {
+		f, err = os.OpenFile(t.absHostPath, os.O_RDWR, 0)
+	} else {
+		f, err = t.root.OpenFile(t.rel, os.O_RDWR, 0)
+	}
+	if err != nil {
+		// A file that cannot be opened for writing was never written
+		// through this lease, so it has nothing to flush.
+		return kongproto.WSFSSyncOutput{WorkspaceGen: lease.watcher.currentGen()}, nil
+	}
+	defer f.Close()
+	info, statErr := f.Stat()
+	if statErr != nil {
+		return kongproto.WSFSSyncOutput{}, statErr
+	}
+	if !info.IsDir() {
+		if err := f.Sync(); err != nil {
+			return kongproto.WSFSSyncOutput{}, err
+		}
+	}
+	return kongproto.WSFSSyncOutput{WorkspaceGen: lease.watcher.currentGen()}, nil
+}
+
+// targetDisplayName is the name a stat result carries for a resolved target;
+// the workspace root is reported under the repository name.
+func targetDisplayName(lease *Lease, t resolvedTarget) string {
+	if t.rel == "." {
+		return lease.Attachment.RepoName
+	}
+	return filepath.Base(t.rel)
 }
 
 // WaitWriteSeq blocks until the lease's committed write_seq >= minSeq or ctx finishes.

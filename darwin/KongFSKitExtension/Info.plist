@@ -9,7 +9,7 @@
 	<key>CFBundleExecutable</key>
 	<string>KongFSKitExtension</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.kilingzhang.kong.fskit</string>
+	<string>app.kong.fskit</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -18,29 +18,53 @@
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>
 	<string>1.0</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>KongRefreshProtocol</key>
+	<integer>1</integer>
 	<key>EXAppExtensionAttributes</key>
 	<dict>
 		<key>EXExtensionPointIdentifier</key>
 		<string>com.apple.fskit.fsmodule</string>
 		<key>FSActivateOptionSyntax</key>
 		<dict>
-			<key>FSOptName</key>
-			<string>nobrowse</string>
+			<key>shortOptions</key>
+			<string>o:</string>
 		</dict>
-		<key>FSIsNetworkFileSystem</key>
-		<true/>
-		<key>FSName</key>
-		<string>Kong Remote Workspace</string>
+		<key>FSCheckOptionSyntax</key>
+		<dict>
+			<key>shortOptions</key>
+			<string>nqy</string>
+		</dict>
+		<key>FSFormatOptionSyntax</key>
+		<dict>
+			<key>shortOptions</key>
+			<string>v</string>
+		</dict>
+		<key>FSMediaTypes</key>
+		<dict/>
+		<key>FSPersonalities</key>
+		<dict/>
+		<key>FSRequiresSecurityScopedPathURLResources</key>
+		<false/>
 		<key>FSShortName</key>
 		<string>kongws</string>
+		<key>FSSupportsBlockResources</key>
+		<false/>
 		<key>FSSupportedSchemes</key>
 		<array>
 			<string>kongws</string>
 		</array>
-		<key>FSSupportsGenericURLs</key>
+		<key>FSSupportsGenericURLResources</key>
 		<true/>
+		<key>FSSupportsPathURLs</key>
+		<false/>
 	</dict>
 </dict>
 </plist>

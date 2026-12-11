@@ -215,17 +215,40 @@ for arch in ${ARCHES//,/ }; do
   else
     echo "notice: prebuilt signed KongVirtualDisplay driver artifacts missing under drivers/windows/kong-virtual-display/dist/${arch}; skipping virtual display driver copy for windows/${arch}"
   fi
-  winfsp_dist="$REPO_ROOT/drivers/windows/winfsp/${arch}"
-  winfsp_stage="$helper_dir/drivers/winfsp"
-  if [ -d "$winfsp_dist" ]; then
+done
+
+# Bundle the official WinFsp installer: remote workspace mounting needs the
+# WinFsp kernel driver, which only its own installer registers. The installer
+# (or the app, on first use) runs it through a UAC prompt. KONG_WINFSP_REQUIRED=1
+# makes a missing installer fatal, as release builds should.
+WINFSP_MSI="$REPO_ROOT/drivers/windows/winfsp/winfsp.msi"
+if [ ! -s "$WINFSP_MSI" ] && [ "${KONG_SKIP_WINFSP_FETCH:-0}" != "1" ]; then
+  if ! "$SCRIPT_DIR/fetch-winfsp.sh"; then
+    echo "warning: could not fetch the WinFsp installer" >&2
+  fi
+fi
+HAS_ANY_WINFSP=0
+for arch in ${ARCHES//,/ }; do
+  winfsp_stage="$REPO_ROOT/resources/windows-${arch}/drivers/winfsp"
+  rm -rf "$winfsp_stage"
+  if [ -s "$WINFSP_MSI" ]; then
+    echo "==> Packaging WinFsp installer for windows/${arch}"
     mkdir -p "$winfsp_stage"
-    cp -R "$winfsp_dist"/. "$winfsp_stage"/
+    cp -L "$WINFSP_MSI" "$winfsp_stage/winfsp.msi"
+    HAS_ANY_WINFSP=1
+  elif [ "${KONG_WINFSP_REQUIRED:-0}" = "1" ]; then
+    echo "error: drivers/windows/winfsp/winfsp.msi is missing; Windows releases must bundle WinFsp (run script/fetch-winfsp.sh)" >&2
+    exit 1
+  else
+    echo "notice: WinFsp installer missing; windows/${arch} users must install WinFsp themselves to mount remote workspaces"
   fi
 done
 
-if [ "$SKIP_INSTALLER" -eq 0 ] && [ "$HAS_ANY_VDD_DRIVER" -eq 1 ]; then
-  # Wrap whichever makensis will execute (Docker shim or host makensis) so generated
-  # installers register/remove KongVirtualDisplay.inf via pnputil when driver files are staged.
+if [ "$SKIP_INSTALLER" -eq 0 ] && { [ "$HAS_ANY_VDD_DRIVER" -eq 1 ] || [ "$HAS_ANY_WINFSP" -eq 1 ]; }; then
+  # Wrap whichever makensis will execute (Docker shim or host makensis) so the
+  # generated installer registers the staged drivers: the display driver via
+  # pnputil, WinFsp through its MSI. The patch itself lives in
+  # script/patch-nsis-drivers.py, which has its own tests.
   underlying_makensis=""
   if command -v makensis >/dev/null 2>&1; then
     underlying_makensis="$(command -v makensis)"
@@ -235,63 +258,27 @@ if [ "$SKIP_INSTALLER" -eq 0 ] && [ "$HAS_ANY_VDD_DRIVER" -eq 1 ]; then
     underlying_makensis="${ProgramFiles} (x86)/NSIS/makensis.exe"
   fi
   if [ -n "$underlying_makensis" ]; then
-    VDD_SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kong-vdd-nsis-shim.XXXXXX")"
+    patch_flags=()
+    [ "$HAS_ANY_VDD_DRIVER" -eq 1 ] && patch_flags+=(--vdd)
+    [ "$HAS_ANY_WINFSP" -eq 1 ] && patch_flags+=(--winfsp)
+    DRIVER_SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kong-driver-nsis-shim.XXXXXX")"
     {
       echo '#!/usr/bin/env bash'
       echo 'set -euo pipefail'
       printf 'REAL_MAKENSIS=%q\n' "$underlying_makensis"
+      printf 'PATCH_SCRIPT=%q\n' "$SCRIPT_DIR/patch-nsis-drivers.py"
+      printf 'PATCH_FLAGS=(%s)\n' "${patch_flags[*]}"
       cat <<'WRAP'
 for arg in "$@"; do
   if [ "${arg##*.}" = "nsi" ] && [ -f "$arg" ]; then
-    python3 - "$arg" <<'PY'
-import sys
-
-nsi_path = sys.argv[1]
-with open(nsi_path, "r", encoding="utf-8-sig") as f:
-    src = f.read()
-
-if ("KongVirtualDisplay" in src or "drivers\\kong-virtual-display" in src or "/drivers" in src or "\\drivers" in src) and "pnputil.exe" not in src:
-    install_hook = """  ; Install Kong Virtual Display UMDF2 IddCx driver when staged
-  IfFileExists "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" 0 vdd_install_done
-    StrCpy $R0 "$SYSDIR\\pnputil.exe"
-    IfFileExists "$WINDIR\\Sysnative\\pnputil.exe" 0 vdd_install_pnp_ready
-      StrCpy $R0 "$WINDIR\\Sysnative\\pnputil.exe"
-    vdd_install_pnp_ready:
-    ClearErrors
-    ExecWait '"$R0" /add-driver "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" /install' $0
-    IntCmp $0 0 vdd_install_done
-    IntCmp $0 3010 vdd_install_done
-    IfSilent vdd_install_done
-    ExecShell "runas" '"$R0"' '/add-driver "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" /install' SW_HIDE
-  vdd_install_done:
-"""
-    uninstall_hook = """  ; Uninstall Kong Virtual Display UMDF2 driver package if present
-  IfFileExists "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" 0 vdd_uninst_done
-    StrCpy $R0 "$SYSDIR\\pnputil.exe"
-    IfFileExists "$WINDIR\\Sysnative\\pnputil.exe" 0 vdd_uninst_pnp_ready
-      StrCpy $R0 "$WINDIR\\Sysnative\\pnputil.exe"
-    vdd_uninst_pnp_ready:
-    ClearErrors
-    ExecWait '"$R0" /delete-driver "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" /uninstall /force' $0
-    IntCmp $0 0 vdd_uninst_done
-    IfSilent vdd_uninst_done
-    ExecShell "runas" '"$R0"' '/delete-driver "$INSTDIR\\drivers\\kong-virtual-display\\KongVirtualDisplay.inf" /uninstall /force' SW_HIDE
-  vdd_uninst_done:
-"""
-    if "SectionEnd" in src:
-        src = src.replace("SectionEnd", install_hook + "SectionEnd", 1)
-    if 'RMDir /r "$INSTDIR"' in src:
-        src = src.replace('RMDir /r "$INSTDIR"', uninstall_hook + '  RMDir /r "$INSTDIR"', 1)
-    with open(nsi_path, "w", encoding="utf-8-sig") as f:
-        f.write(src)
-PY
+    python3 "$PATCH_SCRIPT" "$arg" ${PATCH_FLAGS[@]+"${PATCH_FLAGS[@]}"}
   fi
 done
 exec "$REAL_MAKENSIS" "$@"
 WRAP
-    } >"$VDD_SHIM_DIR/makensis"
-    chmod +x "$VDD_SHIM_DIR/makensis"
-    export PATH="$VDD_SHIM_DIR:$PATH"
+    } >"$DRIVER_SHIM_DIR/makensis"
+    chmod +x "$DRIVER_SHIM_DIR/makensis"
+    export PATH="$DRIVER_SHIM_DIR:$PATH"
   fi
 fi
 

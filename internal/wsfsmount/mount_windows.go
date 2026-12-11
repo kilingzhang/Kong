@@ -5,20 +5,16 @@ package wsfsmount
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 	"unicode/utf16"
 	"unsafe"
-
-	"golang.org/x/sys/windows/registry"
 
 	"kong/internal/kongproto"
 	"kong/internal/wsfsclient"
@@ -30,34 +26,33 @@ const (
 	statusObjectNameNotFound  uintptr = 0xC0000034
 	statusObjectNameCollision uintptr = 0xC0000035
 	statusObjectPathNotFound  uintptr = 0xC000003A
-	statusEndOfFile           uintptr = 0xC0000011
 	statusDeviceNotReady      uintptr = 0xC00000A3
 	statusDirectoryNotEmpty   uintptr = 0xC0000101
 	statusNotADirectory       uintptr = 0xC0000103
 	statusFileIsADirectory    uintptr = 0xC00000BA
 	statusInvalidParameter    uintptr = 0xC000000D
+	statusUnsuccessful        uintptr = 0xC0000001
 	statusDiskFull            uintptr = 0xC000007F
 	statusNotSupported        uintptr = 0xC00000BB
+	statusDeletePending       uintptr = 0xC0000056
+	statusEndOfFile           uintptr = 0xC000000FF
 
 	fileAttrReadOnly          uint32 = 0x00000001
 	fileAttrHidden            uint32 = 0x00000002
 	fileAttrDirectory         uint32 = 0x00000010
 	fileAttrArchive           uint32 = 0x00000020
+	fileAttrNormal            uint32 = 0x00000080
 	fileAttrNotContentIndexed uint32 = 0x00002000
+	fileAttrInvalid           uint32 = 0xFFFFFFFF
 
 	winFileDirectoryFile uint32 = 0x00000001
 	winCleanupDeleteFlag uint32 = 0x00000001
 
 	winfspVolumeParamsSize = 504
-	// Byte offsets of the fields Kong sets in FSP_FSCTL_VOLUME_PARAMS.
-	// Version, the three sizes and VolumeCreationTime come first, then
-	// VolumeSerialNumber, TransactTimeout, IrpTimeout and IrpCapacity,
-	// which stay at their defaults of 0.
-	winfspVolumeFileInfoTimeoutOff = 32
-	winfspVolumeFlagsOff           = 36
-	winfspVolumeFileSystemNameOff  = 424
-	// FSP_FILE_SYSTEM_INTERFACE has 33 callbacks followed by Reserved[31].
-	winfspInterfacePtrs = 33 + 31
+	// The interface has 32 named callbacks and Reserved[31]. One spare word
+	// follows, so a newer WinFsp that reads one more slot finds a zero and
+	// not the bytes after the array.
+	winfspInterfacePtrs = 32 + 31 + 1
 )
 
 var (
@@ -72,37 +67,10 @@ var (
 	winfspLoadedErr error
 )
 
-// winfspDLLName is the WinFsp runtime DLL for this processor.
-func winfspDLLName() string {
-	if runtime.GOARCH == "arm64" {
-		return "winfsp-a64.dll"
-	}
-	return "winfsp-x64.dll"
-}
-
-// winfspInstallDirs returns the directories the WinFsp installer recorded.
-// The installer is a 32-bit package, so the 32-bit registry view is checked
-// first, which is the one WinFsp's own loader reads.
-func winfspInstallDirs() []string {
-	var dirs []string
-	for _, view := range []uint32{registry.WOW64_32KEY, registry.WOW64_64KEY} {
-		key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\WinFsp`, registry.QUERY_VALUE|view)
-		if err != nil {
-			continue
-		}
-		dir, _, err := key.GetStringValue("InstallDir")
-		_ = key.Close()
-		if dir = strings.TrimSpace(dir); err == nil && dir != "" {
-			dirs = append(dirs, dir)
-		}
-	}
-	return dirs
-}
-
-// winfspDLLCandidates lists the installed copies of the WinFsp runtime. The
-// DLL only works together with the kernel driver that its installer
-// registers, so every candidate is an absolute path. A file with the same
-// name found through the DLL search path would load without that driver.
+// winfspDLLCandidates lists where the WinFsp runtime DLL can live. The DLL
+// only works together with the WinFsp kernel driver, which only the WinFsp
+// installer registers, so Kong looks at the installed copy and never ships the
+// DLL on its own.
 func winfspDLLCandidates() []string {
 	dllName := winfspDLLName()
 	var out []string
@@ -115,6 +83,13 @@ func winfspDLLCandidates() []string {
 		}
 	}
 	return out
+}
+
+func winfspDLLName() string {
+	if runtime.GOARCH == "arm64" {
+		return "winfsp-a64.dll"
+	}
+	return "winfsp-x64.dll"
 }
 
 func loadWinFsp() error {
@@ -147,7 +122,7 @@ func loadWinFsp() error {
 		winfspLoadedErr = nil
 		return nil
 	}
-	winfspLoadedErr = fmt.Errorf("WinFsp runtime %s is not installed", winfspDLLName())
+	winfspLoadedErr = fmt.Errorf("winfsp runtime %s is not installed", winfspDLLName())
 	return winfspLoadedErr
 }
 
@@ -166,759 +141,805 @@ func (m *windowsWinFspMounter) CheckAvailable() (bool, string) {
 	return true, kongproto.AttachedWorkspaceStatusReady
 }
 
-// isVirtualGitPath matches the .git directory of the workspace, which the
-// workspace host presents as a few read-only entries. Its neighbors such as
-// .github and .gitignore are ordinary paths.
-func isVirtualGitPath(rel string) bool {
-	return rel == ".git" || strings.HasPrefix(rel, ".git/")
-}
-
-// winFileCtx is one open file, shared by every handle on it. Writes wait in
-// wb and go to the workspace host in batches, so the file also remembers
-// where they end: Windows is told that size, because one it does not know
-// about is cut off when it flushes its own cache.
 type winFileCtx struct {
+	mu       sync.Mutex
 	rel      string
 	isDir    bool
 	readOnly bool
-	wb       *wsfsclient.WriteBuffer
-
-	// id is the file context WinFsp is told, and refs counts the handles
-	// whose Open answered this file and are not closed yet. Both are
-	// guarded by the file system's ctxMu.
-	id   uintptr
-	refs int
-
-	mu         sync.Mutex
-	pendingEnd int64
+	// deleted is set when the file was removed while this handle stayed
+	// open. Its later writes go to a file that no longer has a name, so
+	// they are accepted and dropped instead of creating the path again.
+	deleted    bool
+	dirListing []kongproto.WSFSDirEntry
+	wb         *wsfsclient.WriteBuffer
 }
 
-func newWinFileCtx(client *wsfsclient.Client, rel string, isDir, readOnly bool) *winFileCtx {
-	return &winFileCtx{
-		rel:      rel,
-		isDir:    isDir,
-		readOnly: readOnly,
-		wb:       client.NewWriteBuffer(rel, false, false, false, nil),
-	}
-}
-
-// stage keeps one write in the file and records where it ends.
-func (fc *winFileCtx) stage(ctx context.Context, client *wsfsclient.Client, offset int64, data []byte) error {
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-	if err := client.StageWrite(ctx, fc.wb, offset, data); err != nil {
-		return err
-	}
-	fc.pendingEnd = max(fc.pendingEnd, offset+int64(len(data)))
-	return nil
-}
-
-// flush sends the writes waiting in the file.
-func (fc *winFileCtx) flush(ctx context.Context, client *wsfsclient.Client) error {
-	fc.mu.Lock()
-	defer fc.mu.Unlock()
-	if err := client.FlushWriteBuffer(ctx, fc.wb); err != nil {
-		return err
-	}
-	fc.pendingEnd = 0
-	return nil
-}
-
-// path returns the file's name on the workspace host. It changes when the
-// file is renamed, so it is read under the same lock.
+// path is the workspace path of an open file. It changes when the file is
+// renamed while open.
 func (fc *winFileCtx) path() string {
 	fc.mu.Lock()
 	defer fc.mu.Unlock()
 	return fc.rel
 }
 
-// stat returns the file's metadata with a size that covers the writes still
-// waiting in the file.
-func (fc *winFileCtx) stat(ctx context.Context, client *wsfsclient.Client) (kongproto.WSFSStat, error) {
+// markDeleted records that the file was removed while the handle stayed
+// open.
+func (fc *winFileCtx) markDeleted() {
 	fc.mu.Lock()
-	st, err := client.Stat(ctx, fc.rel)
-	end := fc.pendingEnd
+	fc.deleted = true
+	// Nothing can be sent for this file any more, so the writes still
+	// waiting in the handle are dropped with it.
+	fc.wb = nil
 	fc.mu.Unlock()
-	if err == nil && end > st.Size {
-		st.Size = end
-	}
-	return st, err
 }
 
-var (
-	winInstancesMu sync.RWMutex
-	//archlint:allow ARCH-GLOBAL-MAP WinFsp C callbacks pass only fsPtr; entries are removed on Unmount
-	winInstances = make(map[uintptr]*winFspFS)
-)
-
-type winFspFS struct {
-	client       *wsfsclient.Client
-	att          kongproto.WorkspaceAttachment
-	repoName     string
-	mountRoot    string
-	fsPtr        uintptr
-	ifacePtrs    [winfspInterfacePtrs]uintptr
-	volumeParams [winfspVolumeParamsSize]byte
-
-	// WinFsp asks for the context of a file node, not of a handle: for as
-	// long as a name is open, every Open of it has to answer the context of
-	// the first one, and the driver keeps that one however later Opens
-	// answer. ctxs holds each context by its number and byPath the context
-	// a name has now.
-	ctxMu     sync.Mutex
-	nextCtxID uintptr
-	ctxs      map[uintptr]*winFileCtx
-	byPath    map[string]*winFileCtx
-
-	// dirs keeps the last listing of each directory Windows asked for.
-	// dirMu guards the map and the usedAt field of its listings.
-	dirMu      sync.Mutex
-	dirs       map[string]*dirListing
-	dirEntries int
+func (fc *winFileCtx) isDeleted() bool {
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	return fc.deleted
 }
 
-func newWinFspFS(client *wsfsclient.Client, repoName, mountRoot string) *winFspFS {
-	fs := &winFspFS{
-		client:    client,
-		att:       client.Attachment(),
-		repoName:  repoName,
-		mountRoot: mountRoot,
-		nextCtxID: 1,
-		ctxs:      make(map[uintptr]*winFileCtx),
-		byPath:    make(map[string]*winFileCtx),
-		dirs:      make(map[string]*dirListing),
-	}
-	fs.initVolumeParams()
-	fs.initInterfaceCallbacks()
-	return fs
+// buffer is the handle's write buffer. It is nil once the file is deleted.
+func (fc *winFileCtx) buffer() *wsfsclient.WriteBuffer {
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	return fc.wb
 }
 
-func (w *winFspFS) initVolumeParams() {
-	b := &w.volumeParams
-	binary.LittleEndian.PutUint16(b[0:2], winfspVolumeParamsSize)
-	binary.LittleEndian.PutUint16(b[2:4], 4096) // SectorSize
-	binary.LittleEndian.PutUint16(b[4:6], 1)    // SectorsPerAllocationUnit
-	binary.LittleEndian.PutUint16(b[6:8], 255)  // MaxComponentLength
-	binary.LittleEndian.PutUint32(b[winfspVolumeFileInfoTimeoutOff:winfspVolumeFileInfoTimeoutOff+4], 1000)
-	// Flags bitfield, one bit per field of FSP_FSCTL_VOLUME_PARAMS:
-	// CasePreservedNames is bit 1, UnicodeOnDisk is bit 2 and
-	// FlushAndPurgeOnCleanup is bit 14. Without the last one Windows keeps
-	// the contents of a closed file in its cache and serves them again on
-	// the next open, hiding an edit made on the workspace host.
-	flags := uint32(1<<1 | 1<<2 | 1<<14)
-	binary.LittleEndian.PutUint32(b[winfspVolumeFlagsOff:winfspVolumeFlagsOff+4], flags)
-	// Prefix stays empty for a directory mount. FileSystemName is 16 WCHARs.
-	fsName := utf16.Encode([]rune("KongWSFS"))
-	for i := 0; i < len(fsName) && i < 15; i++ {
-		binary.LittleEndian.PutUint16(b[winfspVolumeFileSystemNameOff+i*2:winfspVolumeFileSystemNameOff+i*2+2], fsName[i])
-	}
-}
-
-func (m *windowsWinFspMounter) Mount(_ context.Context, client *wsfsclient.Client, repoName string) (*MountHandle, error) {
-	if client == nil {
-		return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusWinFspMissing, "wsfs client is nil")
-	}
-	if ok, st := m.CheckAvailable(); !ok {
-		return nil, wrapUnavailable(st, "WinFsp runtime DLL not installed")
-	}
-
-	att := client.Attachment()
-	baseDir := strings.TrimSpace(m.stateDir)
-	if baseDir == "" {
-		if localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localApp != "" {
-			baseDir = filepath.Join(localApp, "Kong")
-		}
-	}
-	parentDir, targetPath := mountTargetPath(baseDir, att.AttachmentID, repoName)
-	if err := os.MkdirAll(parentDir, 0o700); err != nil {
-		return nil, err
-	}
-	_ = os.RemoveAll(targetPath)
-
-	wfs := newWinFspFS(client, repoName, targetPath)
-	devPathPtr, _ := syscall.UTF16PtrFromString("WinFsp.Disk")
-	var fsPtr uintptr
-
-	r0, _, _ := procFspCreate.Call(
-		uintptr(unsafe.Pointer(devPathPtr)),
-		uintptr(unsafe.Pointer(&wfs.volumeParams[0])),
-		uintptr(unsafe.Pointer(&wfs.ifacePtrs[0])),
-		uintptr(unsafe.Pointer(&fsPtr)),
-	)
-	if r0 != statusSuccess || fsPtr == 0 {
-		_ = os.RemoveAll(parentDir)
-		return nil, wrapUnavailable(kongproto.AttachedWorkspaceStatusWinFspMissing, fmt.Sprintf("FspFileSystemCreate failed: 0x%X", r0))
-	}
-	wfs.fsPtr = fsPtr
-	winInstancesMu.Lock()
-	winInstances[fsPtr] = wfs
-	winInstancesMu.Unlock()
-
-	mpPtr, _ := syscall.UTF16PtrFromString(targetPath)
-	if r1, _, _ := procFspSetMount.Call(fsPtr, uintptr(unsafe.Pointer(mpPtr))); r1 != statusSuccess {
-		winInstancesMu.Lock()
-		delete(winInstances, fsPtr)
-		winInstancesMu.Unlock()
-		_, _, _ = procFspDelete.Call(fsPtr)
-		_ = os.RemoveAll(parentDir)
-		return nil, fmt.Errorf("FspFileSystemSetMountPoint(%s) failed: 0x%X", targetPath, r1)
-	}
-	if r2, _, _ := procFspStart.Call(fsPtr, 0); r2 != statusSuccess {
-		winInstancesMu.Lock()
-		delete(winInstances, fsPtr)
-		winInstancesMu.Unlock()
-		_, _, _ = procFspDelete.Call(fsPtr)
-		_ = os.RemoveAll(parentDir)
-		return nil, fmt.Errorf("FspFileSystemStartDispatcher failed: 0x%X", r2)
-	}
-
-	return &MountHandle{
-		AttachmentID: att.AttachmentID,
-		MountRoot:    targetPath,
-		Client:       client,
-		unmountFn: func(_ bool) error {
-			_, _, _ = procFspStop.Call(fsPtr)
-			winInstancesMu.Lock()
-			delete(winInstances, fsPtr)
-			winInstancesMu.Unlock()
-			_, _, _ = procFspDelete.Call(fsPtr)
-			_ = os.RemoveAll(parentDir)
-			return nil
-		},
-	}, nil
-}
-
-func lookupWinFS(fsPtr uintptr) *winFspFS {
-	winInstancesMu.RLock()
-	fs := winInstances[fsPtr]
-	winInstancesMu.RUnlock()
-	return fs
-}
-
-// pathKey is the name a file is filed under. Windows matches names without
-// regard to case and treats two spellings of a name as the same file.
-func pathKey(rel string) string {
-	return strings.ToLower(rel)
-}
-
-// dirRefreshInterval is how long a directory listing answers Windows before
-// the workspace host is asked for the directory again.
-const dirRefreshInterval = time.Second
-
-// maxDirListings and maxDirEntries bound the listings kept at once.
-const (
-	maxDirListings = 1024
-	maxDirEntries  = 200_000
-)
-
-// dirListing is what a directory held when the workspace host last listed
-// it, with the changes made through this mount added since. Windows asks for
-// a whole directory again after each change in it, and listing it costs the
-// host one stat per entry. Amending the listing keeps making n files in one
-// directory from asking for that directory n times.
-type dirListing struct {
-	mu      sync.Mutex
-	usedAt  time.Time
-	entries []kongproto.WSFSDirEntry
-	// listedAt is when the workspace host last listed the directory.
-	listedAt time.Time
-	// resized holds the names written since their size and time were last
-	// asked for.
-	resized map[string]bool
-}
-
-// parentAndName splits a path into its directory and its last name.
-func parentAndName(rel string) (dir, name string) {
-	if i := strings.LastIndexByte(rel, '/'); i >= 0 {
-		return rel[:i], rel[i+1:]
-	}
-	return ".", rel
-}
-
-func searchDirEntry(entries []kongproto.WSFSDirEntry, name string) (int, bool) {
-	return slices.BinarySearchFunc(entries, name, func(e kongproto.WSFSDirEntry, n string) int {
-		return strings.Compare(e.Name, n)
-	})
-}
-
-// set puts an entry in the listing. The host lists names in strings.Compare
-// order, and so does this.
-func (l *dirListing) set(ent kongproto.WSFSDirEntry) {
-	i, found := searchDirEntry(l.entries, ent.Name)
-	if found {
-		l.entries[i] = ent
-		return
-	}
-	l.entries = slices.Insert(l.entries, i, ent)
-}
-
-func (l *dirListing) delete(name string) {
-	i, found := searchDirEntry(l.entries, name)
-	if found {
-		l.entries = slices.Delete(l.entries, i, i+1)
-	}
-}
-
-// listing returns the listing of dir. Past maxDirListings the one unused
-// the longest is dropped; one that is being read right now is left alone.
-func (w *winFspFS) listing(dir string) *dirListing {
-	key := pathKey(dir)
-	w.dirMu.Lock()
-	defer w.dirMu.Unlock()
-	l := w.dirs[key]
-	if l == nil {
-		if len(w.dirs) >= maxDirListings {
-			w.trimDirListings()
-		}
-		l = &dirListing{}
-		w.dirs[key] = l
-	}
-	l.usedAt = time.Now()
-	return l
-}
-
-// created enters in its directory a name the mount just made.
-func (w *winFspFS) created(rel string, st kongproto.WSFSStat) {
-	dir, name := parentAndName(rel)
-	l := w.listing(dir)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.set(kongproto.WSFSDirEntry{Name: name, Stat: st})
-}
-
-// forgetDirs takes a directory and the ones below it out of the listings,
-// after the mount removed or renamed them.
-func (w *winFspFS) forgetDirs(rel string) {
-	prefix := pathKey(rel) + "/"
-	w.dirMu.Lock()
-	for k := range w.dirs {
-		if k == pathKey(rel) || strings.HasPrefix(k, prefix) {
-			delete(w.dirs, k)
-		}
-	}
-	w.dirMu.Unlock()
-}
-
-// movedDir lets the listings of a directory and of the ones below it follow
-// their names, after the mount renamed the directory.
-func (w *winFspFS) movedDir(oldRel, newRel string) {
-	oldKey := pathKey(oldRel)
-	prefix := oldKey + "/"
-	newKey := pathKey(newRel)
-	w.dirMu.Lock()
-	for k, l := range w.dirs {
-		if k != oldKey && !strings.HasPrefix(k, prefix) {
-			continue
-		}
-		delete(w.dirs, k)
-		w.dirs[newKey+strings.TrimPrefix(k, oldKey)] = l
-	}
-	w.dirMu.Unlock()
-}
-
-// deleted takes out of its directory a name the mount just removed.
-func (w *winFspFS) deleted(rel string) {
-	dir, name := parentAndName(rel)
-	l := w.listing(dir)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.delete(name)
-}
-
-// written notes that a file changed, so that its size and time are asked
-// for again before its directory is next listed.
-func (w *winFspFS) written(rel string) {
-	dir, name := parentAndName(rel)
-	l := w.listing(dir)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.listedAt.IsZero() {
-		// The first listing of the directory is still to come.
-		return
-	}
-	if l.resized == nil {
-		l.resized = make(map[string]bool)
-	}
-	l.resized[name] = true
-}
-
-// withDir hands fn the listing of dir under its lock. The workspace host is
-// asked only when its last answer is older than dirRefreshInterval; until
-// then the listing carries the changes made through this mount.
-func (w *winFspFS) withDir(ctx context.Context, dir string, fn func(entries []kongproto.WSFSDirEntry)) error {
-	l := w.listing(dir)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.listedAt.IsZero() || time.Since(l.listedAt) >= dirRefreshInterval {
-		entries, err := w.client.ReaddirPlus(ctx, dir)
-		if err != nil {
-			return err
-		}
-		w.dirEntriesResized(len(l.entries), len(entries))
-		l.entries = entries
-		l.listedAt = time.Now()
-	}
-	for name := range l.resized {
-		delete(l.resized, name)
-		i, found := searchDirEntry(l.entries, name)
-		if !found {
-			continue
-		}
-		child := name
-		if dir != "." {
-			child = dir + "/" + name
-		}
-		if st, err := w.client.Stat(ctx, child); err == nil {
-			l.entries[i].Stat = st
-		}
-	}
-	fn(l.entries)
-	return nil
-}
-
-// readDir lists dir in a slice of its own.
-func (w *winFspFS) readDir(ctx context.Context, dir string) ([]kongproto.WSFSDirEntry, error) {
-	var out []kongproto.WSFSDirEntry
-	err := w.withDir(ctx, dir, func(entries []kongproto.WSFSDirEntry) {
-		out = slices.Clone(entries)
-	})
-	return out, err
-}
-
-// dirEntriesResized counts the entries of a listing that was replaced, and
-// drops listings when the bounds are exceeded.
-func (w *winFspFS) dirEntriesResized(from, to int) {
-	w.dirMu.Lock()
-	w.dirEntries += to - from
-	w.trimDirListings()
-	w.dirMu.Unlock()
-}
-
-// trimDirListings drops the listings unused the longest until at most
-// maxDirListings listings with maxDirEntries entries are left. A listing
-// that is being used right now is left alone.
-func (w *winFspFS) trimDirListings() {
-	type candidate struct {
-		key  string
-		used time.Time
-		size int
-	}
-	var candidates []candidate
-	for k, l := range w.dirs {
-		if !l.mu.TryLock() {
-			continue
-		}
-		size := len(l.entries)
-		l.mu.Unlock()
-		candidates = append(candidates, candidate{key: k, used: l.usedAt, size: size})
-	}
-	slices.SortFunc(candidates, func(a, b candidate) int { return a.used.Compare(b.used) })
-	for _, c := range candidates {
-		if w.dirEntries <= maxDirEntries && len(w.dirs) <= maxDirListings {
-			break
-		}
-		delete(w.dirs, c.key)
-		w.dirEntries -= c.size
-	}
-}
-
-// resolveCase spells a path the way the workspace host does. Windows matches
-// names without regard to case, and WinFsp hands over the directories of a
-// new name in upper case, while the host may tell two spellings of a name
-// apart. Each part of the path is looked up in the listing of the directory
-// above it; from the first part that has no match on, the spelling WinFsp
-// sent is kept, which is what a new name is made with.
-func (w *winFspFS) resolveCase(ctx context.Context, rel string) string {
-	if rel == "." || rel == "" {
-		return rel
-	}
-	parts := strings.Split(rel, "/")
-	dir := "."
-	for i, part := range parts {
-		found := ""
-		err := w.withDir(ctx, dir, func(entries []kongproto.WSFSDirEntry) {
-			for _, ent := range entries {
-				if strings.EqualFold(ent.Name, part) {
-					found = ent.Name
-					break
-				}
-			}
-		})
-		if err != nil {
-			break
-		}
-		if found == "" {
-			break
-		}
-		parts[i] = found
-		if dir == "." {
-			dir = found
-		} else {
-			dir += "/" + found
-		}
-	}
-	return strings.Join(parts, "/")
-}
-
-// openFile returns the open file of rel, or nil when the name has none.
-func (w *winFspFS) openFile(rel string) *winFileCtx {
-	w.ctxMu.Lock()
-	fc := w.byPath[pathKey(rel)]
-	w.ctxMu.Unlock()
-	return fc
-}
-
-// flushOpenWrites sends the writes waiting in the file of rel.
-func (w *winFspFS) flushOpenWrites(rel string) error {
-	fc := w.openFile(rel)
-	if fc == nil {
-		return nil
-	}
-	return fc.flush(context.Background(), w.client)
-}
-
-// flushAllOpenWrites sends the writes waiting in every open file.
-func (w *winFspFS) flushAllOpenWrites() error {
-	w.ctxMu.Lock()
-	files := make([]*winFileCtx, 0, len(w.ctxs))
-	for _, fc := range w.ctxs {
-		files = append(files, fc)
-	}
-	w.ctxMu.Unlock()
-	for _, fc := range files {
-		if err := fc.flush(context.Background(), w.client); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// fillFileInfo writes the handle's file information to the FSP_FSCTL_FILE_INFO
-// WinFsp asked for. A failed lookup leaves the structure alone.
-func (w *winFspFS) fillFileInfo(ctx context.Context, fc *winFileCtx, fileInfoPtr unsafe.Pointer) {
-	if fileInfoPtr == nil {
-		return
-	}
-	st, err := fc.stat(ctx, w.client)
-	if err != nil {
-		return
-	}
-	fillWinFileInfo(unsafe.Slice((*byte)(fileInfoPtr), 72), st, fc.path() == wsfsclient.VirtualNoIndexFile)
-}
-
-func winUTF16ToRel(ptr unsafe.Pointer) string {
-	if ptr == nil {
-		return "."
-	}
-	u16 := unsafe.Slice((*uint16)(ptr), 4096)
-	n := 0
-	for n < len(u16) && u16[n] != 0 {
-		n++
-	}
-	s := syscall.UTF16ToString(u16[:n])
-	s = strings.Trim(strings.ReplaceAll(s, `\`, "/"), "/")
-	if s == "" {
-		return "."
-	}
-	return s
-}
-
-func unixMsToWinFileTime(ms int64) uint64 {
-	if ms <= 0 {
-		ms = time.Now().UnixMilli()
-	}
-	// Windows FILETIME epoch starts 1601-01-01 (11644473600 seconds before 1970-01-01) in 100ns ticks.
-	return uint64(ms+11644473600000) * 10000
-}
-
-func winFileAttributes(st kongproto.WSFSStat) uint32 {
-	attrs := fileAttrArchive | fileAttrNotContentIndexed
-	if st.Kind == kongproto.WSFSKindDir {
-		attrs = fileAttrDirectory | fileAttrNotContentIndexed
-	}
-	if st.ReadOnly {
-		attrs |= fileAttrReadOnly
-	}
-	return attrs
-}
-
-func fillWinFileInfo(buf []byte, st kongproto.WSFSStat, isNoIndex bool) {
-	if len(buf) < 72 {
-		return
-	}
-	attrs := winFileAttributes(st)
-	if isNoIndex {
-		attrs |= fileAttrHidden
-	}
-	sz := uint64(max(st.Size, 0))
-	alloc := (sz + 4095) &^ 4095
-	ft := unixMsToWinFileTime(st.ModTimeUnixMs)
-	binary.LittleEndian.PutUint32(buf[0:4], attrs)
-	binary.LittleEndian.PutUint32(buf[4:8], 0)
-	binary.LittleEndian.PutUint64(buf[8:16], alloc)
-	binary.LittleEndian.PutUint64(buf[16:24], sz)
-	binary.LittleEndian.PutUint64(buf[24:32], ft)
-	binary.LittleEndian.PutUint64(buf[32:40], ft)
-	binary.LittleEndian.PutUint64(buf[40:48], ft)
-	binary.LittleEndian.PutUint64(buf[48:56], ft)
-	binary.LittleEndian.PutUint64(buf[56:64], 0)
-	binary.LittleEndian.PutUint32(buf[64:68], 0)
-	binary.LittleEndian.PutUint32(buf[68:72], 0)
-}
-
-func mapErrToNTStatus(err error) uintptr {
-	if err == nil {
-		return statusSuccess
-	}
-	// The workspace host reports a reason as text, with an error code when
-	// the call went over the network. The text is read from the sentence
-	// after the last ": ", so that a path such as "docs/missing.md" cannot
-	// decide. A reason that is not known becomes "device not ready", which
-	// tells Windows that the volume cannot answer right now.
-	var apiErr *kongproto.APIError
-	if errors.As(err, &apiErr) && apiErr != nil {
-		switch strings.TrimSpace(apiErr.Code) {
-		case kongproto.ErrCodeNotFound:
-			return statusObjectNameNotFound
-		case kongproto.ErrCodeConflict:
-			return statusObjectNameCollision
-		case kongproto.ErrCodeRefused:
-			return statusAccessDenied
-		case kongproto.ErrCodeMethodNotFound, kongproto.ErrCodeUnsupportedByPeer:
-			return statusNotSupported
-		}
-		if kongproto.IsTransportErrorCode(apiErr.Code) {
-			return statusDeviceNotReady
-		}
-	}
-	reason := strings.ToLower(err.Error())
-	if idx := strings.LastIndex(reason, ": "); idx >= 0 {
-		reason = reason[idx+2:]
-	}
-	has := func(phrases ...string) bool {
-		for _, phrase := range phrases {
-			if strings.Contains(reason, phrase) {
-				return true
-			}
-		}
-		return false
-	}
-	// On Windows "directory not empty" also satisfies os.ErrExist, so it is
-	// matched before the reason for a name that is already taken.
-	switch {
-	case has("directory not empty", "directory is not empty"):
-		return statusDirectoryNotEmpty
-	case has("is a directory"):
-		return statusFileIsADirectory
-	case has("not a directory", "directory name is invalid"):
-		return statusNotADirectory
-	case has("no such file", "file does not exist", "not_found", "not found",
-		"cannot find the path", "cannot find the file", "the system cannot find"):
-		return statusObjectNameNotFound
-	case has("file exists", "already exists", "conflict"):
-		return statusObjectNameCollision
-	case has("permission denied", "operation not permitted", "access is denied",
-		"privilege is not held", "read-only", "refused"):
-		return statusAccessDenied
-	case has("no space left", "not enough space", "insufficient disk space",
-		"disk full", "there is not enough room"):
-		return statusDiskFull
-	case has("is offline", "link_lost", "timed out", "timeout", "deadline exceeded",
-		"connection refused", "network is unreachable", "broken pipe",
-		"workspace host link unavailable", "workspace host"):
-		return statusDeviceNotReady
-	case has("invalid argument", "invalid workspace path", "escapes authorized root"):
-		return statusInvalidParameter
-	case errors.Is(err, os.ErrNotExist):
-		return statusObjectNameNotFound
-	case errors.Is(err, os.ErrExist):
-		return statusObjectNameCollision
-	case errors.Is(err, os.ErrPermission):
-		return statusAccessDenied
-	case errors.Is(err, context.DeadlineExceeded):
-		return statusDeviceNotReady
-	default:
-		return statusDeviceNotReady
-	}
-}
-
-// addCtx files a new context for its file and counts the Open that asked
-// for it. A context left under the same name loses the name: the driver
-// asked for a new file with it.
-func (w *winFspFS) addCtx(fc *winFileCtx) *winFileCtx {
-	w.ctxMu.Lock()
-	fc.id = w.nextCtxID
-	w.nextCtxID++
-	fc.refs = 1
-	w.ctxs[fc.id] = fc
-	w.byPath[pathKey(fc.rel)] = fc
-	w.ctxMu.Unlock()
-	return fc
-}
-
-// openCtx answers the context of rel for one more handle: the one the file
-// already has while it is open, else a new one.
-func (w *winFspFS) openCtx(rel string, isDir, readOnly bool) *winFileCtx {
-	w.ctxMu.Lock()
-	fc := w.byPath[pathKey(rel)]
-	if fc == nil {
-		fc = newWinFileCtx(w.client, rel, isDir, readOnly)
-		fc.id = w.nextCtxID
-		w.nextCtxID++
-		fc.refs = 0
-		w.ctxs[fc.id] = fc
-		w.byPath[pathKey(rel)] = fc
-	}
-	fc.refs++
-	w.ctxMu.Unlock()
-	return fc
-}
-
-func (w *winFspFS) getCtx(id uintptr) *winFileCtx {
-	w.ctxMu.Lock()
-	fc := w.ctxs[id]
-	w.ctxMu.Unlock()
-	return fc
-}
-
-// closeCtx takes back one handle of a context, and with the last one the
-// context and the file's claim on its name.
-func (w *winFspFS) closeCtx(id uintptr) *winFileCtx {
-	w.ctxMu.Lock()
-	fc := w.ctxs[id]
-	if fc != nil {
-		fc.refs--
-		if fc.refs <= 0 {
-			delete(w.ctxs, id)
-			if w.byPath[pathKey(fc.rel)] == fc {
-				delete(w.byPath, pathKey(fc.rel))
-			}
-		}
-	}
-	w.ctxMu.Unlock()
-	return fc
-}
-
-// moveCtx lets a context follow its file to a new name. The context of a
-// file that was replaced by the rename loses its name here; its handles
-// still find it by number until they close.
-func (w *winFspFS) moveCtx(fc *winFileCtx, newRel string) {
-	w.ctxMu.Lock()
-	defer w.ctxMu.Unlock()
-	if w.byPath[pathKey(fc.rel)] == fc {
-		delete(w.byPath, pathKey(fc.rel))
-	}
+// moveTo makes the handle follow its file to newRel after a rename. Writes
+// waiting for the old name must have been sent before.
+func (fc *winFileCtx) moveTo(newRel string, wb *wsfsclient.WriteBuffer) {
 	fc.mu.Lock()
 	fc.rel = newRel
-	// The buffer that waits for writes belongs to the old name.
-	fc.wb = w.client.NewWriteBuffer(newRel, false, false, false, nil)
+	fc.wb = wb
 	fc.mu.Unlock()
-	w.byPath[pathKey(newRel)] = fc
 }
 
-// OpenFileSystemExtensionsSettings is macOS-only.
-func OpenFileSystemExtensionsSettings() error {
-	return errors.ErrUnsupported
+func (fc *winFileCtx) isReadOnly() bool {
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	return fc.readOnly
+}
+
+func (fc *winFileCtx) setReadOnly(readOnly bool) {
+	fc.mu.Lock()
+	fc.readOnly = readOnly
+	fc.mu.Unlock()
+}
+
+// pendingExtent is the end of the writes waiting in this handle.
+func (fc *winFileCtx) pendingExtent() int64 {
+	wb := fc.buffer()
+	if wb == nil {
+		return 0
+	}
+	return wb.PendingExtent()
+}
+
+func (fc *winFileCtx) listing() []kongproto.WSFSDirEntry {
+	fc.mu.Lock()
+	defer fc.mu.Unlock()
+	return fc.dirListing
+}
+
+func (fc *winFileCtx) setListing(entries []kongproto.WSFSDirEntry) {
+	fc.mu.Lock()
+	fc.dirListing = entries
+	fc.mu.Unlock()
+}
+
+// Three entry points take more words than a Go function should take as
+// parameters, so each is made once, here, and shared by every mount. WinFsp
+// passes a fixed list of words in a fixed order, so a list can be neither
+// shortened nor bundled, and the count has to match exactly: a wrong one
+// moves every word after the fourth onto the wrong stack slot. Each entry
+// point only hands the words to its handler.
+var (
+	winCreateEntry = syscall.NewCallback(func(fsPtr uintptr, fileNamePtr unsafe.Pointer, createOpts, _ uintptr, fileAttrs uintptr, _, _ unsafe.Pointer, pCtxPtr, fileInfoPtr unsafe.Pointer) uintptr {
+		return handleWinCreate(winCreateArgs{
+			fsPtr:       fsPtr,
+			fileNamePtr: fileNamePtr,
+			createOpts:  createOpts,
+			fileAttrs:   fileAttrs,
+			pCtxPtr:     pCtxPtr,
+			fileInfoPtr: fileInfoPtr,
+		})
+	})
+	winWriteEntry = syscall.NewCallback(func(fsPtr, ctxID uintptr, bufPtr unsafe.Pointer, offset, length, writeToEnd, constrainedIO uintptr, pBytesPtr, fileInfoPtr unsafe.Pointer) uintptr {
+		// These two are BOOLEAN on the C ABI: one byte inside an eight-byte
+		// slot whose rest is not defined.
+		return handleWinWrite(winWriteArgs{
+			fsPtr:         fsPtr,
+			ctxID:         ctxID,
+			bufPtr:        bufPtr,
+			offset:        int64(offset),
+			length:        int(uint32(length)),
+			writeToEnd:    byte(writeToEnd) != 0,
+			constrainedIO: byte(constrainedIO) != 0,
+			pBytesPtr:     pBytesPtr,
+			fileInfoPtr:   fileInfoPtr,
+		})
+	})
+	winSetBasicInfoEntry = syscall.NewCallback(func(fsPtr, ctxID, fileAttrs uintptr, _, lastAccessTime, lastWriteTime, _ uintptr, fileInfoPtr unsafe.Pointer) uintptr {
+		return handleWinSetBasicInfo(winSetBasicInfoArgs{
+			fsPtr:          fsPtr,
+			ctxID:          ctxID,
+			fileAttrs:      fileAttrs,
+			lastAccessTime: lastAccessTime,
+			lastWriteTime:  lastWriteTime,
+			fileInfoPtr:    fileInfoPtr,
+		})
+	})
+)
+
+func winGetVolumeInfoCB(fsPtr uintptr, volInfoPtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil || volInfoPtr == nil {
+		return statusDeviceNotReady
+	}
+	b := unsafe.Slice((*byte)(volInfoPtr), 88)
+	binary.LittleEndian.PutUint64(b[0:8], 64<<30) // 64 GiB virtual capacity
+	binary.LittleEndian.PutUint64(b[8:16], 32<<30)
+	label := utf16.Encode([]rune(w.repoName))
+	if len(label) > 31 {
+		label = label[:31]
+	}
+	binary.LittleEndian.PutUint16(b[16:18], uint16(len(label)*2))
+	for i, ch := range label {
+		binary.LittleEndian.PutUint16(b[18+i*2:20+i*2], ch)
+	}
+	return statusSuccess
+}
+
+func winGetSecurityByNameCB(fsPtr uintptr, fileNamePtr, pAttrsPtr, _ unsafe.Pointer, pSecSizePtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	rel := winUTF16ToRel(fileNamePtr)
+	st, err := w.client.Stat(context.Background(), rel)
+	if err != nil {
+		return w.mapLookupErr(context.Background(), rel, err)
+	}
+	if pAttrsPtr != nil {
+		attrs := fileAttrArchive | fileAttrNotContentIndexed
+		if st.Kind == kongproto.WSFSKindDir {
+			attrs = fileAttrDirectory | fileAttrNotContentIndexed
+		}
+		if st.ReadOnly {
+			attrs |= fileAttrReadOnly
+		}
+		*(*uint32)(pAttrsPtr) = attrs
+	}
+	if pSecSizePtr != nil {
+		*(*uintptr)(pSecSizePtr) = 0
+	}
+	return statusSuccess
+}
+
+type winCreateArgs struct {
+	fsPtr       uintptr
+	fileNamePtr unsafe.Pointer
+	createOpts  uintptr
+	fileAttrs   uintptr
+	pCtxPtr     unsafe.Pointer
+	fileInfoPtr unsafe.Pointer
+}
+
+// handleWinCreate answers Create, which WinFsp calls with nine words: file
+// system, name, create options, granted access, file attributes, security
+// descriptor, allocation size, file context and file information. The
+// granted access, the security descriptor and the allocation size are not
+// used: the workspace host keeps no access list and has no allocation size.
+func handleWinCreate(req winCreateArgs) uintptr {
+	w := lookupWinFS(req.fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	rel := winUTF16ToRel(req.fileNamePtr)
+	isDir := uint32(req.createOpts)&winFileDirectoryFile != 0 || uint32(req.fileAttrs)&fileAttrDirectory != 0
+	ctx := context.Background()
+	if isDir {
+		if err := w.client.Mkdir(ctx, rel, 0o755, false); err != nil {
+			return w.mapLookupErr(ctx, rel, err)
+		}
+	} else {
+		wb := w.client.NewWriteBuffer(rel, true, true, true, nil)
+		if err := w.client.FlushWriteBuffer(ctx, wb); err != nil {
+			return w.mapLookupErr(ctx, rel, err)
+		}
+	}
+	st, err := w.client.Stat(ctx, rel)
+	if err != nil {
+		return mapErrToNTStatus(err)
+	}
+	fc := &winFileCtx{
+		rel:      rel,
+		isDir:    isDir,
+		readOnly: st.ReadOnly,
+		wb:       w.client.NewWriteBuffer(rel, false, false, false, nil),
+	}
+	*(*uintptr)(req.pCtxPtr) = w.putCtx(fc)
+	if req.fileInfoPtr != nil {
+		fillWinFileInfo(unsafe.Slice((*byte)(req.fileInfoPtr), 72), rel, st)
+	}
+	return statusSuccess
+}
+
+func winOpenCB(fsPtr uintptr, fileNamePtr unsafe.Pointer, createOpts, _ uintptr, pCtxPtr, fileInfoPtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	rel := winUTF16ToRel(fileNamePtr)
+	st, err := w.client.Stat(context.Background(), rel)
+	if err != nil {
+		return w.mapLookupErr(context.Background(), rel, err)
+	}
+	isDir := st.Kind == kongproto.WSFSKindDir
+	if uint32(createOpts)&winFileDirectoryFile != 0 && !isDir {
+		return statusNotADirectory
+	}
+	fc := &winFileCtx{
+		rel:      rel,
+		isDir:    isDir,
+		readOnly: st.ReadOnly,
+		wb:       w.client.NewWriteBuffer(rel, false, false, false, nil),
+	}
+	*(*uintptr)(pCtxPtr) = w.putCtx(fc)
+	if fileInfoPtr != nil {
+		fillWinFileInfo(unsafe.Slice((*byte)(fileInfoPtr), 72), rel, st)
+	}
+	return statusSuccess
+}
+
+// winOverwriteCB answers Overwrite. The last two parameters are the
+// allocation size and the file information to fill.
+func winOverwriteCB(fsPtr, ctxID, _ uintptr, replaceFileAttributes, _ uintptr, fileInfoPtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	fc := w.getCtx(ctxID)
+	if fc == nil {
+		return statusInvalidParameter
+	}
+	_ = replaceFileAttributes
+	ctx := context.Background()
+	if fc.isDir {
+		return statusFileIsADirectory
+	}
+	if fc.isDeleted() {
+		return statusDeletePending
+	}
+	if fc.isReadOnly() {
+		return statusAccessDenied
+	}
+	// The overwrite replaces the whole file, so writes still waiting in
+	// this handle are dropped instead of being sent and cut off.
+	fc.moveTo(fc.path(), w.client.NewWriteBuffer(fc.path(), false, false, false, nil))
+	if err := w.client.Truncate(ctx, fc.path(), 0); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	w.fillFileInfo(ctx, fc, fileInfoPtr)
+	return statusSuccess
+}
+
+func winCleanupCB(fsPtr, ctxID uintptr, _ unsafe.Pointer, flags uintptr) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return 0
+	}
+	fc := w.getCtx(ctxID)
+	if fc == nil {
+		return 0
+	}
+	ctx := context.Background()
+	if fc.isDeleted() {
+		return statusSuccess
+	}
+	rel := fc.path()
+	// This is the last point at which the writes of a closing program are
+	// sent. Windows has no way to report a failure from here, so the
+	// program is not told.
+	_ = w.client.FlushWriteBuffer(ctx, fc.buffer())
+	if uint32(flags)&winCleanupDeleteFlag == 0 || rel == "." {
+		return statusSuccess
+	}
+	if isVirtualGitPath(rel) {
+		return statusAccessDenied
+	}
+	if err := w.client.Remove(ctx, rel, false); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	// Handles that stay open on the removed file must not bring it back.
+	for _, open := range w.openFiles(rel) {
+		open.markDeleted()
+	}
+	return statusSuccess
+}
+
+func winCloseCB(fsPtr, ctxID uintptr) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return 0
+	}
+	if fc := w.delCtx(ctxID); fc != nil {
+		// One more try for writes that could not be sent at cleanup. A
+		// deleted file has nothing left to send.
+		_ = w.client.FlushWriteBuffer(context.Background(), fc.buffer())
+	}
+	return 0
+}
+
+func handleWinRead(fsPtr, ctxID uintptr, bufPtr unsafe.Pointer, offset int64, length int, pBytesPtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	fc := w.getCtx(ctxID)
+	if fc == nil {
+		return statusInvalidParameter
+	}
+	if pBytesPtr != nil {
+		*(*uint32)(pBytesPtr) = 0
+	}
+	if fc.isDir {
+		return statusInvalidParameter
+	}
+	if fc.isDeleted() {
+		return statusDeletePending
+	}
+	// Writes made through the mount go to the workspace host in batches,
+	// which are not there yet. They are sent before anything is read
+	// back, or the program would read what was there before its write.
+	if err := w.flushOpenWrites(fc.path()); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	if length <= 0 {
+		return statusSuccess
+	}
+	if offset < 0 {
+		return statusInvalidParameter
+	}
+	if st, err := w.fileStat(context.Background(), fc); err == nil && offset >= st.Size {
+		// The driver expects this answer for a read past the end of the
+		// file, as a local disk reports it.
+		return statusEndOfFile
+	}
+	data, _, err := w.client.ReadAt(context.Background(), fc.path(), offset, length)
+	if err != nil {
+		return mapErrToNTStatus(err)
+	}
+	dst := unsafe.Slice((*byte)(bufPtr), length)
+	n := copy(dst, data)
+	if pBytesPtr != nil {
+		*(*uint32)(pBytesPtr) = uint32(n)
+	}
+	return statusSuccess
+}
+
+// winWriteArgs carries the WinFsp write callback's ABI arguments so the
+// handler stays readable and the C callback stays a thin closure.
+type winWriteArgs struct {
+	fsPtr         uintptr
+	ctxID         uintptr
+	bufPtr        unsafe.Pointer
+	offset        int64
+	length        int
+	writeToEnd    bool
+	constrainedIO bool
+	pBytesPtr     unsafe.Pointer
+	fileInfoPtr   unsafe.Pointer
+}
+
+func handleWinWrite(args winWriteArgs) uintptr {
+	w := lookupWinFS(args.fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	fc := w.getCtx(args.ctxID)
+	if fc == nil {
+		return statusInvalidParameter
+	}
+	if args.pBytesPtr != nil {
+		*(*uint32)(args.pBytesPtr) = 0
+	}
+	if fc.isDir {
+		return statusAccessDenied
+	}
+	if fc.isDeleted() {
+		// The name is gone and nothing can be stored for it. The data is
+		// reported as written, so a program is not stopped by a file it
+		// removed itself.
+		if args.pBytesPtr != nil {
+			*(*uint32)(args.pBytesPtr) = uint32(args.length)
+		}
+		return statusSuccess
+	}
+	rel := fc.path()
+	if fc.isReadOnly() || isVirtualGitPath(rel) {
+		return statusAccessDenied
+	}
+	if args.length == 0 {
+		return statusSuccess
+	}
+	offset := args.offset
+	length := args.length
+	if args.writeToEnd || args.constrainedIO {
+		st, err := w.fileStat(context.Background(), fc)
+		if err != nil {
+			return mapErrToNTStatus(err)
+		}
+		if args.writeToEnd {
+			offset = st.Size
+		}
+		if args.constrainedIO {
+			// A constrained write must leave the file size as it is.
+			if offset >= st.Size {
+				return statusSuccess
+			}
+			length = min(length, int(st.Size-offset))
+		}
+	}
+	src := unsafe.Slice((*byte)(args.bufPtr), length)
+	if err := w.client.StageWrite(context.Background(), fc.buffer(), offset, src); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	if args.pBytesPtr != nil {
+		*(*uint32)(args.pBytesPtr) = uint32(length)
+	}
+	w.fillFileInfo(context.Background(), fc, args.fileInfoPtr)
+	return statusSuccess
+}
+
+func winFlushCB(fsPtr, ctxID uintptr, fileInfoPtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	// WinFsp passes no file context when the whole volume is flushed.
+	if ctxID == 0 {
+		return w.flushAllOpenWrites()
+	}
+	fc := w.getCtx(ctxID)
+	if fc == nil {
+		return statusInvalidParameter
+	}
+	if fc.isDeleted() {
+		return statusSuccess
+	}
+	ctx := context.Background()
+	if err := w.client.FlushWriteBuffer(ctx, fc.buffer()); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	if !fc.isDir {
+		// Writes wait in the workspace host's own cache, as on a local
+		// disk. A flush is what makes them reach the disk there.
+		if err := w.client.Sync(ctx, fc.path()); err != nil {
+			return mapErrToNTStatus(err)
+		}
+	}
+	w.fillFileInfo(ctx, fc, fileInfoPtr)
+	return statusSuccess
+}
+
+func winGetFileInfoCB(fsPtr, ctxID uintptr, fileInfoPtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	fc := w.getCtx(ctxID)
+	if fc == nil {
+		return statusInvalidParameter
+	}
+	ctx := context.Background()
+	if _, err := w.fileStat(ctx, fc); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	w.fillFileInfo(ctx, fc, fileInfoPtr)
+	return statusSuccess
+}
+
+// winFileTimeToUnixMs converts a Windows file time to Unix milliseconds.
+// ok is false for the value Windows sends to leave a time as it is.
+func winFileTimeToUnixMs(fileTime uint64) (ms int64, ok bool) {
+	if fileTime == 0 {
+		return 0, false
+	}
+	if fileTime > 1<<62 {
+		// Windows also sends -1 to ask for the current time.
+		return time.Now().UnixMilli(), true
+	}
+	return int64(fileTime/10000) - 11644473600000, true
+}
+
+// winSetBasicInfoArgs carries the words of SetBasicInfo that Kong answers
+// to. The creation time and the change time are left out, because the
+// workspace host keeps no such times.
+type winSetBasicInfoArgs struct {
+	fsPtr          uintptr
+	ctxID          uintptr
+	fileAttrs      uintptr
+	lastAccessTime uintptr
+	lastWriteTime  uintptr
+	fileInfoPtr    unsafe.Pointer
+}
+
+// handleWinSetBasicInfo applies the read-only attribute and the times a
+// program sets. The creation time and the hidden or system attributes have
+// no place on the workspace host, which keeps Unix permission bits and two
+// times.
+func handleWinSetBasicInfo(args winSetBasicInfoArgs) uintptr {
+	w := lookupWinFS(args.fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	fc := w.getCtx(args.ctxID)
+	if fc == nil {
+		return statusInvalidParameter
+	}
+	if fc.isDeleted() {
+		return statusDeletePending
+	}
+	rel := fc.path()
+	if isVirtualGitPath(rel) {
+		return statusAccessDenied
+	}
+	ctx := context.Background()
+	var req wsfsclient.SetAttrRequest
+	if uint32(args.fileAttrs) != fileAttrInvalid {
+		st, err := w.client.Stat(ctx, rel)
+		if err != nil {
+			return mapErrToNTStatus(err)
+		}
+		// Of the attributes, only the read-only bit can be kept.
+		mode := st.Mode
+		if uint32(args.fileAttrs)&fileAttrReadOnly != 0 {
+			mode &^= 0o222
+		} else {
+			mode |= 0o200
+		}
+		req.Mode = &mode
+	}
+	if ms, ok := winFileTimeToUnixMs(uint64(args.lastAccessTime)); ok {
+		req.AccessTimeUnixMs = &ms
+	}
+	if ms, ok := winFileTimeToUnixMs(uint64(args.lastWriteTime)); ok {
+		req.ModTimeUnixMs = &ms
+	}
+	st, err := w.client.SetAttr(ctx, rel, req)
+	if err != nil {
+		return mapErrToNTStatus(err)
+	}
+	fc.setReadOnly(st.ReadOnly)
+	if args.fileInfoPtr != nil {
+		fillWinFileInfo(unsafe.Slice((*byte)(args.fileInfoPtr), 72), rel, st)
+	}
+	return statusSuccess
+}
+
+func winSetFileSizeCB(fsPtr, ctxID, newSize, setAlloc uintptr, fileInfoPtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	fc := w.getCtx(ctxID)
+	if fc == nil {
+		return statusInvalidParameter
+	}
+	if fc.isDeleted() {
+		return statusSuccess
+	}
+	ctx := context.Background()
+	// The writes waiting in this handle were made before this change and
+	// are subject to it. Sent afterwards, they would bring back what the
+	// new size cuts off.
+	if err := w.client.FlushWriteBuffer(ctx, fc.buffer()); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	st, err := w.client.Stat(ctx, fc.path())
+	if err != nil {
+		return mapErrToNTStatus(err)
+	}
+	// The workspace host has no allocation size. Raising it changes
+	// nothing there; one that drops below the file end cuts the file, as
+	// it does on NTFS.
+	setAllocationSize := byte(setAlloc) != 0
+	if fc.isDir || (setAllocationSize && int64(newSize) >= st.Size) {
+		w.fillFileInfo(ctx, fc, fileInfoPtr)
+		return statusSuccess
+	}
+	if err := w.client.Truncate(ctx, fc.path(), int64(newSize)); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	w.fillFileInfo(ctx, fc, fileInfoPtr)
+	return statusSuccess
+}
+
+func winCanDeleteCB(fsPtr, ctxID uintptr, fileNamePtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	rel := winUTF16ToRel(fileNamePtr)
+	if rel == "." || isVirtualGitPath(rel) {
+		return statusAccessDenied
+	}
+	fc := w.getCtx(ctxID)
+	if fc == nil {
+		return statusInvalidParameter
+	}
+	if fc.isReadOnly() {
+		return statusAccessDenied
+	}
+	if fc.isDir {
+		// The cached listing can be a few seconds old. A directory that
+		// just received a file must not pass as empty, so it is read again.
+		w.client.InvalidatePaths([]string{rel})
+		entries, err := w.client.ReaddirPlus(context.Background(), rel)
+		if err != nil {
+			return mapErrToNTStatus(err)
+		}
+		if len(entries) > 0 {
+			return statusDirectoryNotEmpty
+		}
+	}
+	return statusSuccess
+}
+
+// winRenameCB moves a file or directory to a new name. Handles open on the
+// old name follow the file, and handles open on a replaced name lose their
+// file, as they do on a local disk.
+func winRenameCB(fsPtr, ctxID uintptr, fileNamePtr, newFileNamePtr unsafe.Pointer, replaceIfExists uintptr) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	oldRel := winUTF16ToRel(fileNamePtr)
+	newRel := winUTF16ToRel(newFileNamePtr)
+	if oldRel == "." || newRel == "." || isVirtualGitPath(oldRel) || isVirtualGitPath(newRel) {
+		return statusAccessDenied
+	}
+	if oldRel == newRel {
+		return statusSuccess
+	}
+	replace := byte(replaceIfExists) != 0
+	ctx := context.Background()
+	var replaced []*winFileCtx
+	if replace {
+		replaced = w.openFiles(newRel)
+	}
+	// The writes waiting in handles of the old name belong to the file
+	// being moved and go out under its old name.
+	if err := w.flushOpenWrites(oldRel); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	if err := w.client.Rename(ctx, oldRel, newRel, replace); err != nil {
+		return mapErrToNTStatus(err)
+	}
+	for _, open := range w.openFiles(oldRel) {
+		open.moveTo(newRel, w.client.NewWriteBuffer(newRel, false, false, false, nil))
+	}
+	for _, open := range replaced {
+		open.markDeleted()
+	}
+	return statusSuccess
+}
+
+func winReadDirectoryCB(fsPtr, ctxID uintptr, _, markerPtr, bufPtr unsafe.Pointer, length uintptr, pBytesPtr unsafe.Pointer) uintptr {
+	w := lookupWinFS(fsPtr)
+	if w == nil {
+		return statusDeviceNotReady
+	}
+	fc := w.getCtx(ctxID)
+	if fc == nil {
+		return statusInvalidParameter
+	}
+	if pBytesPtr != nil {
+		*(*uint32)(pBytesPtr) = 0
+	}
+	marker := ""
+	marker = winUTF16ToString(markerPtr)
+	// Windows asks for a directory in several calls when its buffer runs
+	// out, each resuming after the last name it received. Every call of
+	// one enumeration answers from the same listing: one read again in
+	// between could skip or repeat a name.
+	entries := fc.listing()
+	if marker == "" || entries == nil {
+		fresh, err := w.winDirectoryListing(fc)
+		if err != nil {
+			return mapErrToNTStatus(err)
+		}
+		entries = fresh
+		fc.setListing(fresh)
+	}
+	pastMarker := marker == ""
+	full := false
+	for _, ent := range entries {
+		if !pastMarker {
+			if ent.Name == marker {
+				pastMarker = true
+			}
+			continue
+		}
+		raw := winDirInfoBytes(fc.path(), ent)
+		added, _, _ := procFspAddDir.Call(uintptr(unsafe.Pointer(&raw[0])), uintptr(bufPtr), uintptr(uint32(length)), uintptr(pBytesPtr))
+		if byte(added) == 0 {
+			// The function answers with a C BOOLEAN: only the low byte of
+			// the register is its answer, and the rest is not defined.
+			// The buffer is full. Windows asks again with the last name.
+			full = true
+			break
+		}
+	}
+	if !full {
+		// The end marker lets the driver answer the next call at once.
+		_, _, _ = procFspAddDir.Call(0, uintptr(bufPtr), uintptr(uint32(length)), uintptr(pBytesPtr))
+	}
+	return statusSuccess
+}
+
+// winDirInfoBytes packs one directory entry the way WinFsp passes it to the
+// driver: a 104-byte header with the file information at offset 8, followed
+// by the name. dirRel is the directory the entry belongs to.
+func winDirInfoBytes(dirRel string, ent kongproto.WSFSDirEntry) []byte {
+	nameU16 := utf16.Encode([]rune(ent.Name))
+	raw := make([]byte, 104+len(nameU16)*2)
+	binary.LittleEndian.PutUint16(raw[0:2], uint16(len(raw)))
+	fillWinFileInfo(raw[8:80], winEntryPath(dirRel, ent.Name), ent.Stat)
+	for i, ch := range nameU16 {
+		binary.LittleEndian.PutUint16(raw[104+i*2:106+i*2], ch)
+	}
+	return raw
+}
+
+// winEntryPath is the workspace path of name inside dirRel. The "." and ".."
+// entries name the directory and the one above it.
+func winEntryPath(dirRel, name string) string {
+	switch name {
+	case ".":
+		return dirRel
+	case "..":
+		if cut := strings.LastIndex(dirRel, "/"); cut > 0 {
+			return dirRel[:cut]
+		}
+		return "."
+	}
+	if dirRel == "." {
+		return name
+	}
+	return dirRel + "/" + name
+}
+
+// winDirectoryListing lists a directory for ReadDirectory. A directory below
+// the mount root starts with its own dot entry and its parent's, which
+// Windows programs expect from every directory but a volume root.
+func (w *winFspFS) winDirectoryListing(fc *winFileCtx) ([]kongproto.WSFSDirEntry, error) {
+	ctx := context.Background()
+	rel := fc.path()
+	entries, err := w.client.ReaddirPlus(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
+	if rel == "." {
+		return entries, nil
+	}
+	self, err := w.client.Stat(ctx, rel)
+	if err != nil {
+		return nil, err
+	}
+	parentRel := "."
+	if cut := strings.LastIndex(rel, "/"); cut > 0 {
+		parentRel = rel[:cut]
+	}
+	parent, err := w.client.Stat(ctx, parentRel)
+	if err != nil {
+		return nil, err
+	}
+	self.Name, self.Kind = ".", kongproto.WSFSKindDir
+	parent.Name, parent.Kind = "..", kongproto.WSFSKindDir
+	return append([]kongproto.WSFSDirEntry{{Name: ".", Stat: self}, {Name: "..", Stat: parent}}, entries...), nil
 }
 
 // CleanOrphanMounts removes stale mount directories under <stateDir>/ws on startup.

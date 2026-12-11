@@ -96,6 +96,30 @@ func (s *Server) registerWSFSMethods() {
 	s.registerWSFSWriteAndLeaseMethods()
 }
 
+// wsfsMethod is the part every wsfs method shares: only an authenticated
+// owner or a paired device may call it, and the store's error becomes the
+// error the caller sees.
+func wsfsMethod[In any, Out any](s *Server, call func(store *wsfs.LeaseStore, in In) (Out, error)) MethodHandler {
+	return func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+		if !canManageDevice(p) {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
+		}
+		store, apiErr := s.wsfsStore()
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		var in In
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+		}
+		out, err := call(store, in)
+		if err != nil {
+			return nil, mapWSFSError(err)
+		}
+		return out, nil
+	}
+}
+
 func (s *Server) registerWSFSReadMethods() {
 	s.RegisterMethod("wsfs.stat", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
@@ -252,6 +276,18 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 		return out, nil
 	})
 
+	s.RegisterMethod("wsfs.symlink", wsfsMethod(s, func(store *wsfs.LeaseStore, in kongproto.WSFSSymlinkInput) (kongproto.WSFSSymlinkOutput, error) {
+		return store.Symlink(in)
+	}))
+
+	s.RegisterMethod("wsfs.setattr", wsfsMethod(s, func(store *wsfs.LeaseStore, in kongproto.WSFSSetAttrInput) (kongproto.WSFSSetAttrOutput, error) {
+		return store.SetAttr(in)
+	}))
+
+	s.RegisterMethod("wsfs.sync", wsfsMethod(s, func(store *wsfs.LeaseStore, in kongproto.WSFSSyncInput) (kongproto.WSFSSyncOutput, error) {
+		return store.Sync(in)
+	}))
+
 	s.RegisterMethod("wsfs.lease.renew", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !canManageDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
@@ -297,9 +333,18 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs.open_settings requires an authenticated owner or paired device")
 		}
 		opened := false
+		openErr := ""
 		if s.cfg.StateDir == "" || !s.hasCustomWSFSMounter() {
-			if err := wsfsmount.OpenFileSystemExtensionsSettings(); err == nil {
+			// The reason is passed on: a click that opens nothing must tell
+			// the user why, instead of leaving a button that does nothing.
+			switch err := wsfsmount.OpenMountSetup(); {
+			case err == nil:
 				opened = true
+			case errors.Is(err, wsfsmount.ErrMountSetupCanceled):
+				// The user turned the system prompt down, which is a choice
+				// and not a failure to report.
+			default:
+				openErr = err.Error()
 			}
 		}
 		var ok bool
@@ -311,6 +356,7 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 		}
 		return kongproto.WSFSOpenSettingsOutput{
 			Opened:                    opened,
+			OpenError:                 openErr,
 			SupportsAttachedWorkspace: ok,
 			AttachedWorkspaceStatus:   status,
 		}, nil

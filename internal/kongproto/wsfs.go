@@ -83,10 +83,12 @@ type WSFSStat struct {
 	Size          int64  `json:"size"`
 	Mode          uint32 `json:"mode"`
 	ModTimeUnixMs int64  `json:"mod_time_unix_ms"`
-	Version       string `json:"version,omitempty"`
-	SymlinkTarget string `json:"symlink_target,omitempty"`
-	ReadOnly      bool   `json:"read_only,omitempty"`
-	OnDemandOnly  bool   `json:"on_demand_only,omitempty"`
+	// AccessTimeUnixMs is 0 when the host system reports no access time.
+	AccessTimeUnixMs int64  `json:"access_time_unix_ms,omitempty"`
+	Version          string `json:"version,omitempty"`
+	SymlinkTarget    string `json:"symlink_target,omitempty"`
+	ReadOnly         bool   `json:"read_only,omitempty"`
+	OnDemandOnly     bool   `json:"on_demand_only,omitempty"`
 }
 
 // WSFSDirEntry is one entry in a `wsfs.readdir_plus` response.
@@ -154,6 +156,11 @@ type WSFSWriteInput struct {
 	Create         bool    `json:"create,omitempty"`
 	Exclusive      bool    `json:"exclusive,omitempty"`
 	IdempotencyKey string  `json:"idempotency_key,omitempty"`
+	// DeferSync leaves the written data in the host's page cache instead
+	// of flushing it to disk in this call. An operating system mount sets
+	// it for every write and asks for a flush with wsfs.sync when the
+	// program it serves asks for one.
+	DeferSync bool `json:"defer_sync,omitempty"`
 }
 
 type WSFSWriteOutput struct {
@@ -199,6 +206,50 @@ type WSFSRemoveInput struct {
 
 type WSFSRemoveOutput struct {
 	WriteSeq     uint64 `json:"write_seq"`
+	WorkspaceGen uint64 `json:"workspace_gen"`
+}
+
+// WSFSSymlinkInput creates Path as a symbolic link whose text is Target. The
+// target is stored as given; every later access through the lease still
+// resolves it inside the authorized root.
+type WSFSSymlinkInput struct {
+	WSFSAuth
+	RootAlias string `json:"root_alias,omitempty"`
+	Path      string `json:"path"`
+	Target    string `json:"target"`
+}
+
+type WSFSSymlinkOutput struct {
+	WriteSeq     uint64   `json:"write_seq"`
+	WorkspaceGen uint64   `json:"workspace_gen"`
+	Stat         WSFSStat `json:"stat"`
+}
+
+// WSFSSetAttrInput changes the permission bits and the access and
+// modification times of Path. A nil field leaves that property unchanged.
+type WSFSSetAttrInput struct {
+	WSFSAuth
+	RootAlias        string  `json:"root_alias,omitempty"`
+	Path             string  `json:"path"`
+	Mode             *uint32 `json:"mode,omitempty"`
+	AccessTimeUnixMs *int64  `json:"access_time_unix_ms,omitempty"`
+	ModTimeUnixMs    *int64  `json:"mod_time_unix_ms,omitempty"`
+}
+
+type WSFSSetAttrOutput struct {
+	WriteSeq     uint64   `json:"write_seq"`
+	WorkspaceGen uint64   `json:"workspace_gen"`
+	Stat         WSFSStat `json:"stat"`
+}
+
+// WSFSSyncInput asks the host to flush the data written to Path to disk.
+type WSFSSyncInput struct {
+	WSFSAuth
+	RootAlias string `json:"root_alias,omitempty"`
+	Path      string `json:"path"`
+}
+
+type WSFSSyncOutput struct {
 	WorkspaceGen uint64 `json:"workspace_gen"`
 }
 
@@ -340,7 +391,9 @@ type AIProxyStreamInput struct {
 // WSFSOpenSettingsOutput reports the result of opening System Settings for
 // remote workspace mounting (FSKit extension on macOS) and its current status.
 type WSFSOpenSettingsOutput struct {
-	Opened                    bool   `json:"opened"`
+	Opened bool `json:"opened"`
+	// OpenError is why nothing opened. It is empty when Opened is true.
+	OpenError                 string `json:"open_error,omitempty"`
 	SupportsAttachedWorkspace bool   `json:"supports_attached_workspace"`
 	AttachedWorkspaceStatus   string `json:"attached_workspace_status"`
 }

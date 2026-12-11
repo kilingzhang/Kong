@@ -28,6 +28,6 @@ func (unsupportedWindowsMounter) Mount(context.Context, *wsfsclient.Client, stri
 
 func CleanOrphanMounts(string) {}
 
-func OpenFileSystemExtensionsSettings() error {
+func OpenMountSetup() error {
 	return errors.New("virtual workspace mounts are not supported on 32-bit Windows")
 }

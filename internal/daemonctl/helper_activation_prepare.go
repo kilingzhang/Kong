@@ -194,6 +194,9 @@ func helperServerJob(cfg Config, label, logPath string, keepAlive bool) LaunchdJ
 	for name, value := range nativeServerEnv(exe) {
 		env[name] = value
 	}
+	for name, value := range ownerMountComponentEnv(cfg.Executable) {
+		env[name] = value
+	}
 	return LaunchdJob{
 		Label:                       label,
 		ProgramArguments:            args,

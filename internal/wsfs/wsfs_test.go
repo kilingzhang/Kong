@@ -3,6 +3,7 @@
 package wsfs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -238,5 +239,170 @@ func TestWSFSLeaseOpsPermissionsAndVirtualGit(t *testing.T) {
 	relOut := strings.TrimLeft(filepath.ToSlash(filepath.Join(outsideDir, "id_rsa")), "/")
 	if runtimeOut, err := store.Read(kongproto.WSFSReadInput{WSFSAuth: wAuth, RootAlias: "*", Path: relOut}, false); err != nil || string(runtimeOut.Data) != "PRIVATE" {
 		t.Fatalf("wildcard '*' read failed (%q): %+v err=%v", relOut, runtimeOut, err)
+	}
+}
+
+// A file opened with truncation and first written away from the beginning
+// has nothing left of its previous content.
+func TestWSFSWriteTruncatesBeforeAnOffsetWrite(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	path := filepath.Join(repo, "log.txt")
+	if err := os.WriteFile(path, []byte("old-content-longer-than-the-write"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := NewLeaseStore()
+	store.SetDisableSleepLock(true)
+	t.Cleanup(store.CloseAll)
+	lease, err := store.CreateLease(CreateLeaseOptions{
+		HostDeviceKey: "host-a",
+		SessionID:     "sess-truncate-offset",
+		RepoName:      "repo",
+		RootPath:      repo,
+		RuntimeMode:   agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatalf("CreateLease: %v", err)
+	}
+	auth := kongproto.WSFSAuth{
+		AttachmentID:    lease.Attachment.AttachmentID,
+		CapabilityToken: lease.Attachment.CapabilityToken,
+	}
+	if _, err := store.Write(kongproto.WSFSWriteInput{
+		WSFSAuth: auth,
+		Path:     "log.txt",
+		Offset:   4,
+		Data:     []byte("new"),
+		Truncate: true,
+	}); err != nil {
+		t.Fatalf("Write at offset 4 with truncate: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]byte{0, 0, 0, 0}, []byte("new")...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("file is %q after the write, want %q", got, want)
+	}
+}
+
+// The read-only view of .git also covers its name in another case where the
+// host would open .git for it, and leaves another directory alone.
+func TestRenewRevivesLapsedLeaseUntilItIsReleased(t *testing.T) {
+	t.Parallel()
+
+	store := NewLeaseStore()
+	store.SetDisableSleepLock(true)
+	t.Cleanup(store.CloseAll)
+
+	lease, err := store.CreateLease(CreateLeaseOptions{
+		HostDeviceKey: "host-a",
+		SessionID:     "sess-1",
+		RepoName:      "repo",
+		RootPath:      t.TempDir(),
+		// A device that sleeps past this comes back to a lapsed lease.
+		TTL: 40 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("CreateLease: %v", err)
+	}
+	att := lease.Attachment
+	time.Sleep(80 * time.Millisecond)
+	if _, err := store.Authorize(att.AttachmentID, att.CapabilityToken); !errors.Is(err, ErrLeaseExpired) {
+		t.Fatalf("Authorize after the lease ran out = %v, want ErrLeaseExpired", err)
+	}
+
+	// Another token is refused, also for a lease that ran out.
+	if _, _, err := store.Renew(att.AttachmentID, "not-the-token"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("Renew with another token = %v, want ErrUnauthorized", err)
+	}
+	if _, _, err := store.Renew("no-such-lease", att.CapabilityToken); !errors.Is(err, ErrLeaseNotFound) {
+		t.Fatalf("Renew an unknown lease = %v, want ErrLeaseNotFound", err)
+	}
+	expMs, _, err := store.Renew(att.AttachmentID, att.CapabilityToken)
+	if err != nil {
+		t.Fatalf("Renew a lapsed lease: %v", err)
+	}
+	if time.Until(time.UnixMilli(expMs)) <= 0 {
+		t.Fatal("Renew returned an expiration in the past")
+	}
+	if _, err := store.Authorize(att.AttachmentID, att.CapabilityToken); err != nil {
+		t.Fatalf("Authorize after Renew: %v", err)
+	}
+
+	// A lease the session let go of stays gone.
+	if !store.Release(att.AttachmentID) {
+		t.Fatal("Release")
+	}
+	if _, _, err := store.Renew(att.AttachmentID, att.CapabilityToken); !errors.Is(err, ErrLeaseNotFound) {
+		t.Fatalf("Renew a released lease = %v, want ErrLeaseNotFound", err)
+	}
+}
+
+func TestWSFSGitPathInAnotherCase(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\n\turl = https://alice:s3cr3t@example.com/repo.git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(tmp, "CaseProbe")
+	if err := os.WriteFile(probe, []byte("p"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, probeErr := os.Stat(filepath.Join(tmp, "caseprobe"))
+	ignoresCase := probeErr == nil
+
+	store := NewLeaseStore()
+	store.SetDisableSleepLock(true)
+	t.Cleanup(store.CloseAll)
+	lease, err := store.CreateLease(CreateLeaseOptions{
+		HostDeviceKey: "host-a",
+		SessionID:     "sess-git-case",
+		RepoName:      "repo",
+		RootPath:      repo,
+		RuntimeMode:   agentproto.RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatalf("CreateLease: %v", err)
+	}
+	auth := kongproto.WSFSAuth{
+		AttachmentID:    lease.Attachment.AttachmentID,
+		CapabilityToken: lease.Attachment.CapabilityToken,
+	}
+	if ignoresCase {
+		out, err := store.Read(kongproto.WSFSReadInput{WSFSAuth: auth, Path: ".GIT/config"}, false)
+		if err != nil {
+			t.Fatalf("Read(.GIT/config): %v", err)
+		}
+		if strings.Contains(string(out.Data), "alice:") {
+			t.Fatalf(".GIT/config reached the unsanitized file: %q", out.Data)
+		}
+		if _, err := store.Write(kongproto.WSFSWriteInput{WSFSAuth: auth, Path: ".Git/config", Data: []byte("x"), Truncate: true}); !errors.Is(err, ErrVirtualGitWrite) {
+			t.Fatalf("writing .Git/config: err=%v, want ErrVirtualGitWrite", err)
+		}
+		if _, err := store.Read(kongproto.WSFSReadInput{WSFSAuth: auth, Path: ".GIT/packed-refs"}, false); !os.IsNotExist(err) {
+			t.Fatalf("Read(.GIT/packed-refs): err=%v, want not found", err)
+		}
+		return
+	}
+	if _, err := store.Read(kongproto.WSFSReadInput{WSFSAuth: auth, Path: ".GIT/config"}, false); !os.IsNotExist(err) {
+		t.Fatalf("the host has no .GIT directory, so reading it: err=%v, want not found", err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".GIT"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".GIT", "config"), []byte("another directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := store.Read(kongproto.WSFSReadInput{WSFSAuth: auth, Path: ".GIT/config"}, false)
+	if err != nil || string(out.Data) != "another directory" {
+		t.Fatalf("Read(.GIT/config) of a separate directory: %q err=%v", out.Data, err)
 	}
 }

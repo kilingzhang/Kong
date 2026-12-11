@@ -82,6 +82,67 @@ func (c Config) associatedBundleIdentifiers() []string {
 	return nil
 }
 
+const (
+	fskitExtensionBundleName = "KongFSKitExtension.appex"
+	winfspMSIFileName        = "winfsp.msi"
+)
+
+// ownerMountComponentEnv names the per-OS component the remote workspace mount
+// needs and the launcher can find: the file system extension in the Kong.app on
+// macOS and the WinFsp installer next to KongServer.exe on Windows.
+func ownerMountComponentEnv(exePath string) map[string]string {
+	env := ownerFSKitAppexEnv(exePath)
+	for name, value := range ownerWinFspMSIEnv(exePath) {
+		if env == nil {
+			env = make(map[string]string, 1)
+		}
+		env[name] = value
+	}
+	return env
+}
+
+// ownerWinFspMSIEnv names the WinFsp installer in the install directory that
+// holds exePath. The staged helper runs from the state directory and could not
+// find it by looking beside itself. Builds without the installer return nothing.
+func ownerWinFspMSIEnv(exePath string) map[string]string {
+	exePath = strings.TrimSpace(exePath)
+	if exePath == "" {
+		return nil
+	}
+	msi := filepath.Join(filepath.Dir(exePath), "drivers", "winfsp", winfspMSIFileName)
+	if info, err := os.Stat(msi); err == nil && !info.IsDir() {
+		return map[string]string{kongproto.EnvWinFspMSIPath: msi}
+	}
+	return nil
+}
+
+// ownerFSKitAppexEnv names the file system extension shipped in the Kong.app
+// that owns exePath. The server helper runs from a staged copy under the state
+// directory, where walking up from its own executable never reaches the host
+// app, so the launcher hands the extension path over in the environment.
+// Builds without the extension return no variables.
+func ownerFSKitAppexEnv(exePath string) map[string]string {
+	exePath = strings.TrimSpace(exePath)
+	if exePath == "" {
+		return nil
+	}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = resolved
+	}
+	for dir := filepath.Dir(exePath); ; dir = filepath.Dir(dir) {
+		if isAppBundle(dir) {
+			appex := filepath.Join(dir, "Contents", "Extensions", fskitExtensionBundleName)
+			if info, err := os.Stat(appex); err == nil && info.IsDir() {
+				return map[string]string{kongproto.EnvFSKitAppexPath: appex}
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+	}
+}
+
 func isAppBundle(path string) bool {
 	if !strings.HasSuffix(path, ".app") {
 		return false

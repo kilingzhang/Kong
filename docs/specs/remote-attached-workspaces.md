@@ -1,407 +1,515 @@
-# 远程附着工作区（代码留本机，跨设备调用 Agent）
+# Remote Attached Workspaces (code stays on its machine, agents run on other devices)
 
-- **Status**: Proposed（架构与三端挂载方案已确认，按第 10 节分阶段实施）
-- **Domain**: 项目源码与资料只留在代码本机，按需借用已配对远程设备上的模型算力或 Agent 进程协同开发
+- **Status**: In progress. The architecture and the three mount shells are confirmed. Sections 1 to 5 and 7 to 10 give the agreed design, section 6 the mount layer as implemented, and section 11 what was measured on real systems and what is still unverified.
+- **Domain**: Project sources and material stay on the machine that holds them, while model capacity or agent processes on a paired device join the work on demand
 - **Related Specs**: [scheduling-and-sessions.md](scheduling-and-sessions.md), [worktrees.md](worktrees.md), [mesh-network.md](mesh-network.md)
 
-## 1. 背景与设计约束
+## 1. Background and constraints
 
-用户希望在日常开发中把项目源码、Git 历史、文档、环境变量、构建工具链和会话记录全部保留在自己的电脑（**代码本机**）上，同时可以随时选择其他已配对设备（**外援设备**）上的 Agent 加入当前项目干活，无需把代码同步到外援设备，也不在外援设备硬盘留下项目资料。
+The user wants to keep the sources, Git history, documents, environment variables, build tool chain and session history of a project on their own computer (the **workspace host**), and at any time bring in agents running on another paired device (an **agent runner**) without syncing code to it and without leaving project material on its disk.
 
-本方案锁定以下四条前置约束：
+Four constraints follow:
 
-1. **只维护唯一一套挂载架构**：不维护旧版 macOS 兼容路径，也不维护「无挂载环境 → MCP Tool Proxy」降级模式。如果目标设备未启用虚拟挂载能力，直接返回明确错误提示，拒绝承接附着工作区会话。
-2. **三端各自只保留唯一原生挂载方案（保持 `CGO_ENABLED=0` 交叉编译链不断）**：
-   - **macOS（26.0+）**：苹果官方 **FSKit**（打包为 `Kong.app` 的 App Extension，需安装 `Kong.app` 并嵌入含 FSKit 权限的 Provisioning Profile）。
-   - **Linux**：内核自带 **FUSE3**（纯 Go `github.com/hanwen/go-fuse/v2`）。
-   - **Windows**：**WinFsp**（纯 Go `syscall.NewLazyDLL` 动态调用 `winfsp-*.dll` 原生 C ABI，不引入 CGO，随 Kong Windows NSIS 安装包集成）。
-3. **外援设备零源码落盘**：虚拟文件系统仅在内存中缓存元数据与文件内容；会话结束或断链后立即卸载，并按各引擎真实进程模型关闭会话持久化或精准清理单会话产物，不留下源码与含代码片段的 CLI transcript。
-4. **重计算全部回代码本机**：全仓搜索、编译、测试、Git 操作和 Dev Server 全部回到代码本机原生执行；外援设备无需安装项目 SDK、依赖库或环境变量。
+1. **One mount architecture.** There is no compatibility path for older macOS versions and no "no mount available, fall back to an MCP tool proxy" mode. When the target device has no working virtual mount, the request fails with a clear reason and no attached-workspace session starts.
+2. **One native mount per platform, with `CGO_ENABLED=0` cross builds kept**:
+   - **macOS (26.0+)**: Apple's **FSKit**, shipped as an App Extension inside `Kong.app`. `Kong.app` has to be installed and has to carry a provisioning profile that includes the FSKit entitlement.
+   - **Linux**: the kernel's **FUSE3** (pure Go `github.com/hanwen/go-fuse/v2`).
+   - **Windows**: **WinFsp** (pure Go `syscall.NewLazyDLL` calls into the native C ABI of `winfsp-*.dll`; no CGO; the WinFsp installer ships with the Kong Windows package).
+3. **No project data written on the agent runner.** The virtual file system caches metadata and file content in memory only. The mount goes away as soon as the session ends or the link drops, and session persistence is turned off or the one session's files are removed, following each engine's real process model, so no source and no CLI transcript with code in it is left behind.
+4. **Heavy work goes back to the workspace host.** Repository-wide search, compilation, tests, Git and dev servers run natively on the workspace host. The agent runner needs no project SDK, libraries or environment variables.
 
-## 2. 角色定义与三层执行模型
+## 2. Roles and the three execution tiers
 
-### 2.1 角色定义
+### 2.1 Roles
 
-- **代码本机（Workspace Host）**：存放项目源码、Git 仓库、APFS/Git worktree、会话历史、审批队列与构建工具链的电脑。所有项目资料只存在这台电脑的硬盘上。
-- **外援设备（Agent Runner）**：提供模型算力或独立 Agent 进程（如另一台 Mac / Linux / Windows 上登录的 Claude Code、Codex、Antigravity、Cursor 等）的已配对电脑。硬盘上不存项目源码。
+- **Workspace host**: the computer that holds the project sources, the Git repository, APFS/Git worktrees, session history, the approval queue and the build tool chain. All project material lives on its disk only.
+- **Agent runner**: a paired computer that provides model capacity or a separate agent process (Claude Code, Codex, Antigravity, Cursor and similar, signed in on another Mac, Linux or Windows machine). It stores no project sources.
 
-### 2.2 按真实需求分层
+### 2.2 Three tiers by real need
 
-不是所有“借用另一台设备”的需求都需要跨机跑 Agent，方案按实际诉求分成三层：
+Not every "borrow another device" need requires running an agent there. The design has three tiers:
 
-| 层级 | 真实场景 | 执行位置 | 适用引擎 | 说明 |
+| Tier | Real need | Where it runs | Engines | Notes |
 | --- | --- | --- | --- | --- |
-| **Tier 1：远端模型桥接** | 外援设备有本地 GPU（Ollama / MLX / vLLM）或 API / 网络出口 | **Agent 留在代码本机跑**，仅把模型 HTTP 请求经 Kong Mesh 转发到外援设备 | Claude、Codex、Pi、OpenCode 等支持自定义 BaseURL 的引擎 | 零文件系统开销，100% 本地磁盘与构建 |
-| **Tier 2：远程附着工作区（本文核心）** | 借用外援设备上已登录的闭源 Agent 订阅，或多台设备组建 Swarm 加入本机项目 | **文件面走外援设备纯内存 VFS 挂载；搜索 / 编译 / 测试 / Git 回代码本机原生执行** | **全部引擎**（Claude / Codex / Antigravity / ACP / Pi） | 局域网接近本地速度；WAN 下重复读命中内存缓存，重操作全在代码本机跑 |
-| **Tier 3：远端自有代码与构建环境** | 外援设备是专用构建机（如独立 `ios-build` Mac）且本身已有代码仓库 | **整场会话直接在外援设备运行** | 全部引擎 | 复用现有 [remote/driver.go](../../internal/agentsvc/remote/driver.go)，不做改动 |
+| **Tier 1: remote model bridge** | The agent runner has a local GPU (Ollama / MLX / vLLM) or an API / network exit | **The agent stays on the workspace host**; only the model HTTP request is forwarded over Kong Mesh | Claude, Codex, Pi, OpenCode and other engines that accept a custom base URL | No file system cost; disk and builds stay local |
+| **Tier 2: remote attached workspace (this document)** | Borrow the subscription of a closed-source agent that is signed in on the agent runner, or form a swarm from several devices | **File access through the runner's in-memory VFS mount; search / build / test / Git run natively on the workspace host** | **All engines** (Claude / Codex / Antigravity / ACP / Pi) | Near local speed on a LAN; over a WAN repeated reads hit the memory cache and heavy work runs on the workspace host |
+| **Tier 3: remote code and build environment of its own** | The agent runner is a dedicated build machine (a separate `ios-build` Mac for example) that already has the repository | **The whole session runs on the agent runner** | All engines | Reuses [remote/driver.go](../../internal/agentsvc/remote/driver.go) unchanged |
 
-## 3. 总体架构与代码归属
+## 3. Architecture and code ownership
 
-### 3.1 总体数据流
+### 3.1 Data flow
 
 ```mermaid
 flowchart LR
-  subgraph Host["代码本机 (kongd)"]
+  subgraph Host["Workspace host (kongd)"]
     direction TB
     Session["Session / History / Approval / Swarm"]
     WT["Worktree Manager (APFS / Git)"]
-    WSFS["wsfs 文件服务 + fsnotify 变更流"]
-    Exec["本机执行面 (workspace_exec / search / git)"]
+    WSFS["wsfs file service + fsnotify change stream"]
+    Exec["Host execution (workspace_exec / search / git)"]
     WT --> WSFS
     WT --> Exec
   end
 
-  subgraph Runner["外援设备 (kongd)"]
+  subgraph Runner["Agent runner (kongd)"]
     direction TB
-    Ephem["Ephemeral Session (无持久化 / 单会话精准清理)"]
-    Agent["Agent 进程 (Claude / Codex / AGY / ACP / Pi)"]
-    VFSCore["统一 Go VFS 核心 (纯内存缓存 + Flush 写穿屏障)"]
-    Mount["OS 薄挂载壳 (macOS FSKit / Linux FUSE3 / Windows WinFsp)"]
-    MCP["ctrlmcp 薄代理 (workspace_* / service_* / device_*)"]
+    Ephem["Ephemeral Session (no persistence / one-session cleanup)"]
+    Agent["Agent process (Claude / Codex / AGY / ACP / Pi)"]
+    VFSCore["Shared Go VFS core (in-memory cache + flush write-through barrier)"]
+    Mount["Thin OS mount shell (macOS FSKit / Linux FUSE3 / Windows WinFsp)"]
+    MCP["Thin ctrlmcp proxy (workspace_* / service_* / device_*)"]
     Ephem --> Agent
-    Agent -- "POSIX 文件读写" --> Mount
+    Agent -- "POSIX file reads and writes" --> Mount
     Mount --> VFSCore
     Agent -- "MCP / DynamicTool" --> MCP
   end
 
-  Session <-- "同一双向 Mesh Link (remote.Driver 控制与事件流)" --> Ephem
-  WSFS <-- "同一双向 Mesh Link (wsfs.* RPC + wsfs.changes)" --> VFSCore
-  Exec <-- "同一双向 Mesh Link (workspace.* / capability 转发)" --> MCP
+  Session <-- "Same two-way Mesh Link (remote.Driver control and event stream)" --> Ephem
+  WSFS <-- "Same two-way Mesh Link (wsfs.* RPC + wsfs.changes)" --> VFSCore
+  Exec <-- "Same two-way Mesh Link (workspace.* / capability forwarding)" --> MCP
 ```
 
-### 3.2 代码归属（90% 跨平台共用纯 Go 核心 + 3 个薄 OS 挂载壳）
+### 3.2 Code ownership (a shared pure Go core plus three thin OS mount shells)
 
-- **新增模块**：
-  - `internal/wsfs`：代码本机侧工作区租约管理、路径越界隔离、`wsfs.*` 文件处理、`.git` 虚拟化视图、`fsnotify` 变更监听与流推送。
-  - `internal/wsfsclient`：外援设备侧统一纯 Go VFS 核心（纯内存 inode/数据 LRU 缓存、打开句柄级写缓冲与 `Flush` 写穿 `write_seq` 屏障、主动失效、防扫描风暴规则、挂载生命周期与崩溃清理；全平台 `CGO_ENABLED=0`）。
-  - `internal/wsfsmount`：三端薄挂载适配层（不破坏现有 [build-windows.sh](../../script/build-windows.sh) 与 [build-server-tarballs.sh](../../script/build-server-tarballs.sh) 的 `CGO_ENABLED=0` 交叉编译链）：
-    - `mount_linux.go`（`//go:build linux`）：基于纯 Go `github.com/hanwen/go-fuse/v2` 对接 Linux `/dev/fuse`（FUSE3，零 CGO）。
-    - `mount_windows.go`（`//go:build windows`）：通过纯 Go `syscall.NewLazyDLL` / `golang.org/x/sys/windows` 直接动态调用 `winfsp-x64.dll` / `winfsp-a64.dll` 原生 C ABI（不使用依赖 CGO 的 `cgofuse`），将回调映射至 `internal/wsfsclient.Core`。
-    - `mount_darwin.go`（`//go:build darwin`）：管理本地 Unix Domain Socket 服务端并触发 FSKit 卷挂载/卸载。
-    - `darwin/KongFSKitExtension/`：macOS Swift App Extension（macOS 26.0+ `FSUnaryFileSystem` + `FSGenericURLResource`），将内核文件系统请求转发给本地 Unix Socket。
-- **复用与扩展现有模块**：
-  - 协议注册表：[methods_table.go](../../internal/kongproto/methods_table.go)（声明新增的 `wsfs.*`、`workspace.*`、`ai.proxy.*` 方法及 Lane / 预算）。
-  - 代码本机控制与执行：[remote_exec.go](../../internal/kongd/remote_exec.go)、[fs_methods.go](../../internal/kongd/fs_methods.go)、[worktree_methods.go](../../internal/kongd/worktree_methods.go)、[agent_methods.go](../../internal/kongd/agent_methods.go)、[ai_providers.go](../../internal/kongd/ai_providers.go)、[workspace_ports.go](../../internal/kongd/workspace_ports.go)、[node_proxy.go](../../internal/kongd/node_proxy.go)。
-  - 会话、调度与能力层：[remote/driver.go](../../internal/agentsvc/remote/driver.go)、[ctrlmcp/policy.go](../../internal/agentsvc/ctrlmcp/policy.go)、[cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go)、[worktree/manager.go](../../internal/agentsvc/worktree/manager.go)、[swarm/tools_add.go](../../internal/agentsvc/sched/swarm/tools_add.go)。
-  - 打包脚本：[build-creation-bundle.sh](../../script/build-creation-bundle.sh)（打包签名 `KongFSKitExtension`）、[build-windows.sh](../../script/build-windows.sh)（Windows NSIS 安装包集成 WinFsp）。
+- **New modules**:
+  - `internal/wsfs`: lease management on the workspace host, path confinement, the `wsfs.*` file operations, the read-only `.git` view, the `fsnotify` watcher and the change stream.
+  - `internal/wsfsclient`: the shared pure Go VFS core on the agent runner (in-memory inode and data LRU caches, a write buffer per open handle with a `Flush` write-through `write_seq` barrier, invalidation, scan-storm rules, mount life cycle and crash cleanup; `CGO_ENABLED=0` everywhere).
+  - `internal/wsfsmount`: the three thin mount shells (they leave the `CGO_ENABLED=0` cross builds of [build-windows.sh](../../script/build-windows.sh) and [build-server-tarballs.sh](../../script/build-server-tarballs.sh) intact):
+    - `mount_linux.go` (`//go:build linux`): pure Go `github.com/hanwen/go-fuse/v2` against Linux `/dev/fuse` (FUSE3, no CGO).
+    - `mount_windows.go` (`//go:build windows`): pure Go `syscall.NewLazyDLL` / `golang.org/x/sys/windows` calls into the native C ABI of `winfsp-x64.dll` / `winfsp-a64.dll` (not `cgofuse`, which needs CGO), with the callbacks mapped onto `internal/wsfsclient.Core`.
+    - `mount_darwin.go` (`//go:build darwin`): runs the loopback TCP bridge and starts and stops the FSKit mount.
+    - `darwin/KongFSKitExtension/`: the macOS Swift App Extension (macOS 26.0+ `FSUnaryFileSystem` + `FSGenericURLResource`), which hands the kernel's file system requests to that bridge.
+- **Existing modules reused and extended**:
+  - Protocol registry: [methods_table.go](../../internal/kongproto/methods_table.go) (declares the `wsfs.*`, `workspace.*` and `ai.proxy.*` methods with their lane and budget).
+  - Host control and execution: [remote_exec.go](../../internal/kongd/remote_exec.go), [fs_methods.go](../../internal/kongd/fs_methods.go), [worktree_methods.go](../../internal/kongd/worktree_methods.go), [agent_methods.go](../../internal/kongd/agent_methods.go), [ai_providers.go](../../internal/kongd/ai_providers.go), [workspace_ports.go](../../internal/kongd/workspace_ports.go), [node_proxy.go](../../internal/kongd/node_proxy.go).
+  - Session, scheduling and capability layer: [remote/driver.go](../../internal/agentsvc/remote/driver.go), [ctrlmcp/policy.go](../../internal/agentsvc/ctrlmcp/policy.go), [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go), [worktree/manager.go](../../internal/agentsvc/worktree/manager.go), [swarm/tools_add.go](../../internal/agentsvc/sched/swarm/tools_add.go).
+  - Packaging scripts: [build-creation-bundle.sh](../../script/build-creation-bundle.sh) (builds, signs and embeds `KongFSKitExtension`), [build-windows.sh](../../script/build-windows.sh) (puts WinFsp into the Windows package).
 
-## 4. 协议与 RPC 设计
+## 4. Protocol and RPC design
 
-所有新增 RPC 均遵循 [mesh-network.md](mesh-network.md) 第 4 节规则：在 [methods_table.go](../../internal/kongproto/methods_table.go) 中统一声明 Lane、预算与幂等属性；未声明的方法一律拒绝。
+Every new RPC follows section 4 of [mesh-network.md](mesh-network.md): it is declared with its lane, budget and idempotency in [methods_table.go](../../internal/kongproto/methods_table.go), and a method that is not declared is refused.
 
-### 4.1 工作区附着租约（`WorkspaceAttachment`）
+### 4.1 Workspace attachment lease (`WorkspaceAttachment`)
 
-当代码本机决定把某个会话（或 Swarm 成员）交给外援设备执行时，先在本机创建一条租约记录并随 `agent.session.create` 下发：
+When the workspace host hands a session (or a swarm member) to an agent runner, it creates a lease record and sends it with `agent.session.create`:
 
 ```go
 type ExtraRoot struct {
-	Alias    string `json:"alias"`     // 如 "ue-engine"；当 Scope=="*" 时固定为 "*"
-	Scope    string `json:"scope"`     // "dir"（具名目录）| "*"（全部本机文件系统，需用户显式开启）
-	ReadOnly bool   `json:"read_only"` // 默认 true；仅当显式允许且会话为 full-access 时可写
-	// HostPath 仅保存在代码本机服务端租约表中，不下发到不可信上下文；用于路径映射提示时按需提供展示路径
+	Alias    string `json:"alias"`     // such as "ue-engine"; fixed to "*" when Scope is "*"
+	Scope    string `json:"scope"`     // "dir" (a named directory) | "*" (the whole host file system, only when the user turns it on)
+	ReadOnly bool   `json:"read_only"` // true by default; writable only when explicitly allowed and the session is full-access
+	// HostPath stays in the host's lease table and is never sent to an untrusted
+	// context; the host gives a display path when a path mapping needs one.
 }
 
 type WorkspaceAttachment struct {
-	AttachmentID    string      `json:"attachment_id"`          // 唯一租约 ID
-	HostDeviceKey   string      `json:"host_device_key"`        // 代码本机 Ed25519 设备公钥标识
-	HostOS          string      `json:"host_os"`                // darwin | linux | windows（供跨系统 Shell 与路径映射）
+	AttachmentID    string      `json:"attachment_id"`          // unique lease ID
+	HostDeviceKey   string      `json:"host_device_key"`        // Ed25519 device key of the workspace host
+	HostOS          string      `json:"host_os"`                // darwin | linux | windows (for cross-system shells and path mapping)
 	HostArch        string      `json:"host_arch"`              // arm64 | amd64
 	HostShell       string      `json:"host_shell"`             // zsh | bash | pwsh | cmd
-	SessionID       string      `json:"session_id"`             // 代码本机持有的会话 ID
-	WorktreeID      string      `json:"worktree_id,omitempty"`  // 若启用 worktree 隔离，绑定其 lease ID
-	RepoName        string      `json:"repo_name"`              // 用于构造外援设备挂载目录名
+	SessionID       string      `json:"session_id"`             // session ID held by the workspace host
+	WorktreeID      string      `json:"worktree_id,omitempty"`  // the lease ID of the worktree, when one is used
+	RepoName        string      `json:"repo_name"`              // names the mount directory on the agent runner
 	RuntimeMode     string      `json:"runtime_mode"`           // read-only | workspace-write | full-access
-	ExtraRoots      []ExtraRoot `json:"extra_roots,omitempty"`  // 可选：显式授权的外部目录或 "*" 全部目录
-	CapabilityToken string      `json:"capability_token"`       // 仅对该租约有效的随机令牌
-	InitialGen      uint64      `json:"initial_gen"`            // 初始 workspace_gen
+	ExtraRoots      []ExtraRoot `json:"extra_roots,omitempty"`  // optional: authorized outside directories, or "*" for all of them
+	CapabilityToken string      `json:"capability_token"`       // random token valid for this lease only
+	InitialGen      uint64      `json:"initial_gen"`            // initial workspace_gen
 	ExpiresAtUnixMs int64       `json:"expires_at_unix_ms"`
 }
 ```
 
-租约与外部目录规则：
-- **默认最小范围**：当 `extra_roots` 为空时，每个租约在代码本机严格绑定到单一项目目录（或指定 worktree 根），不可跨目录访问。
-- **具名外部目录（如 UE 引擎、共享 SDK、同级库）**：用户可在项目设置里显式添加只读外部根目录（如 `ue-engine -> UE_5.5`）；检测到 `.uproject` 等关联外部引擎的项目文件时，UI 可自动提示“检测到本机 UE 引擎目录，是否允许外援 Agent 只读查阅？”，由用户点一次确认写入项目配置。
-- **通配 `*`（全部本机目录）**：用户可在项目设置或会话授权中显式配置 `*`，表示允许外援 Agent 访问代码本机全部路径（适合全权信任的个人设备，省去逐个列举外部依赖目录）。`*` 永远不会默认开启；默认以只读挂载，仅当同时设置 `read_only: false` 且会话为 `full-access` 时允许写入项目外路径。代码本机为 Windows 时，`*` 下按盘符投影为 `/.kong-ext/host/C/...`、`/.kong-ext/host/D/...`。
-- **外部目录的挂载与缓存策略**：具名外部目录与 `*` 挂载在独立子路径（如 `<mount_root>/.kong-ext/<alias>/` 或 `<mount_root>/.kong-ext/host/`），全部采用**按需单文件读取、禁止目录预热、不开全盘 `fsnotify` 监听**，因此即使关联 50 GB 的 UE 引擎目录或开启 `*`，也不会产生扫描风暴或磁盘占用。
-- **代码本机防休眠**：只要代码本机存在活跃租约且关联会话有运行中的 turn，代码本机自动持有一把防空闲休眠锁（macOS 复用 `IOPMAssertion`，Windows 使用 `SetThreadExecutionState`，Linux 使用 `systemd-inhibit`），所有关联 turn 结算后立即释放。
-- 租约通过外援设备的活跃会话心跳自动续期（默认租期 5 分钟，每 60 秒续期）；会话关闭、用户取消或超过租期未续期时，代码本机立即吊销租约并停止 `fsnotify` 监听。
-- **复用同一双向 Mesh `Link`**：会话创建方向为「代码本机 → 外援设备」，挂载运行后的 `wsfs.*`、`wsfs.changes` 订阅与 `workspace.*` 调用方向为「外援设备 → 代码本机」。外援设备必须直接通过 `HostDeviceKey` 复用当前已建立的双向 Mesh `Link`（[mesh-network.md](mesh-network.md#L68)），不另起独立反拨连接，确保单向网络 ACL 或 SSH 通道下反向调用同样可达。
-- 所有 `wsfs.*` 和 `workspace.*` 请求都必须校验：`Principal` 是已配对设备且匹配租约归属设备、`capability_token` 有效、租约未过期。
+Lease and outside-directory rules:
+- **Smallest scope by default**: with `extra_roots` empty, a lease is bound to one project directory (or the given worktree root) and cannot reach outside it.
+- **Named outside directories (an UE engine, a shared SDK, a sibling library)**: the user adds read-only outside roots in the project settings (such as `ue-engine -> UE_5.5`). When a project file that refers to an outside engine (`.uproject` and similar) is found, the UI can offer to let the agent read it, and one confirmation writes it to the project configuration.
+- **Wildcard `*` (every host directory)**: the user can set `*` in the project settings or the session approval. It lets the agent reach every path on the workspace host, which saves listing each outside dependency one by one on a device the user fully trusts. `*` is never on by default. It mounts read-only, and is writable only when `read_only: false` is also set and the session is `full-access`. On a Windows workspace host, `*` projects each drive as `/.kong-ext/host/C/...`, `/.kong-ext/host/D/...`.
+- **Mounting and caching of outside directories**: named outside directories and `*` mount under their own subpath (`<mount_root>/.kong-ext/<alias>/` or `<mount_root>/.kong-ext/host/`). They read single files on demand and never warm a directory or watch the whole disk with `fsnotify`, so a 50 GB engine directory or `*` causes no scan storm and uses no disk.
+- **Keeping the workspace host awake**: while the workspace host has an active lease whose session runs a turn, it holds an idle-sleep assertion (macOS `IOPMAssertion`, Windows `SetThreadExecutionState`, Linux `systemd-inhibit`) and releases it when the last related turn settles.
+- **Lease life**: a lease lasts 5 minutes. The agent runner renews it every 90 seconds while its session is alive, and keeps asking while the workspace host is away. A lease that ran out is renewed for the same token holder: a device that slept past the end comes back with its lease. A lease that the session released, and another token, are refused. When the workspace host restarts it loses every lease, and the runner unmounts. The host revokes a lease when its session closes, the user cancels it or it is not renewed, and then stops its `fsnotify` watcher.
+- **One two-way Mesh `Link` reused**: the session is created in the direction "workspace host to agent runner", and once the mount runs, `wsfs.*`, the `wsfs.changes` subscription and `workspace.*` calls go the other way. The agent runner must reuse the existing two-way Mesh `Link` through `HostDeviceKey` ([mesh-network.md](mesh-network.md#L68)) and must not open a separate connection back, so that reverse calls also work behind a one-way network ACL or an SSH tunnel.
+- Every `wsfs.*` and `workspace.*` request checks that the `Principal` is a paired device that matches the lease's device, that `capability_token` is valid and that the lease has not been revoked.
 
-### 4.2 文件面 RPC（`wsfs.*`）与变更订阅
+### 4.2 File RPCs (`wsfs.*`) and the change subscription
 
-| 方法 / 主题 | Lane | 预算 | Idempotent | Ordered | 作用与关键参数 |
+| Method / topic | Lane | Budget | Idempotent | Ordered | Purpose and key parameters |
 | --- | --- | --- | --- | --- | --- |
-| `wsfs.stat` | `LaneNormal` | 15 s | `true` | `false` | 按 `(root_alias, path)` 返回单路径 `stat`（类型、大小、mode、mtime、etag/version、symlink 目标）；`root_alias` 为空时指项目根 |
-| `wsfs.readdir_plus` | `LaneNormal` | 15 s | `true` | `false` | 一次返回目录下批量条目的名称 + 完整 `stat`（支持分页游标），消除 `ls`/遍历的 N 次 RTT |
-| `wsfs.read` | `LaneNormal` | 15 s | `true` | `false` | 按 `(root_alias, path, offset, length)` 分块读取小/中等源码文件（≤ 4 MiB 文件，单次上限 256 KiB） |
-| `wsfs.read_bulk` | `LaneBulk` | 流式无总时限（遵守无进展超时） | `true` | `false` | 读取 > 4 MiB 的大文件/二进制资产（如 UE `.uasset`/`.pak`、大日志），绕过内存缓存直通流式读取，不挤占小源码并发 |
-| `wsfs.write` | `LaneNormal` | 15 s | `false` | `true` | 按 `(root_alias, path, offset, data, truncate, mode, idempotency_key)` 写回代码本机，返回最新单调递增的 `write_seq` 与 `stat`；**更新已有文件时默认保留原 POSIX 权限位**，防止 Windows 外援覆盖 macOS/Linux 可执行脚本的 `0755` 权限 |
-| `wsfs.mkdir` | `LaneNormal` | 15 s | `false` | `true` | 创建目录，返回 `write_seq` 与 `stat` |
-| `wsfs.rename` | `LaneNormal` | 15 s | `false` | `true` | 原子重命名（支持 POSIX `replace: true` 覆盖已有目标，支撑“写临时文件 + rename”原子保存），返回 `write_seq` |
-| `wsfs.remove` | `LaneNormal` | 15 s | `false` | `true` | 删除文件或空目录，返回 `write_seq` |
-| `wsfs.lease.renew` | `LaneBackground` | 60 s | `true` | `false` | 续期活跃租约 |
-| `wsfs.lease.release` | `LaneNormal` | 15 s | `true` | `false` | 显式释放租约并关闭代码本机侧监听 |
-| 订阅主题 `wsfs.changes` | Log Topic | — | — | — | 按 `(attachment_id, after_gen)` 推送 `{workspace_gen, changed_paths[], origin_attachment_id, origin_write_seq, reset}`；附带来源标识用于抑制写入自回声 |
+| `wsfs.stat` | `LaneNormal` | 15 s | `true` | `false` | Returns the `stat` of one path by `(root_alias, path)`: kind, size, mode, mtime, etag/version, symlink target. An empty `root_alias` is the project root |
+| `wsfs.readdir_plus` | `LaneNormal` | 15 s | `true` | `false` | Returns the names and full `stat` of many entries of a directory in one answer (paged by cursor), which removes the N round trips of `ls` and traversal |
+| `wsfs.read` | `LaneNormal` | 15 s | `true` | `false` | Reads a chunk of a small or medium source file by `(root_alias, path, offset, length)` (files up to 4 MiB, at most 256 KiB per call) |
+| `wsfs.read_bulk` | `LaneBulk` | streamed, no total limit (the no-progress timeout applies) | `true` | `false` | Reads large files and binary assets over 4 MiB (UE `.uasset` / `.pak`, big logs) as a stream that bypasses the memory cache, so they do not crowd out small source files |
+| `wsfs.write` | `LaneNormal` | 15 s | `false` | `true` | Writes back to the workspace host by `(root_alias, path, offset, data, truncate, mode, idempotency_key)` and returns the next `write_seq` with the `stat`. **Updating an existing file keeps its POSIX permission bits by default**, so a Windows runner cannot clear `0755` from a script of a macOS or Linux host. A file opened with truncation whose first write does not start at the beginning is cut before that write. Syncing to disk is left to `wsfs.sync` when the caller asks for that, because a sync on every small write costs a disk round trip each |
+| `wsfs.mkdir` | `LaneNormal` | 15 s | `false` | `true` | Creates a directory and returns `write_seq` with the `stat` |
+| `wsfs.rename` | `LaneNormal` | 15 s | `false` | `true` | Atomic rename (POSIX `replace: true` over an existing target, which supports the "write a temporary file, then rename" save) and returns `write_seq` |
+| `wsfs.remove` | `LaneNormal` | 15 s | `false` | `true` | Removes a file or an empty directory and returns `write_seq` |
+| `wsfs.symlink` | `LaneNormal` | 15 s | `false` | `true` | Creates a symbolic link. The link text is stored as the runner sent it; following it later still goes through the lease's rooted access, so a link cannot expose anything outside the authorized roots |
+| `wsfs.setattr` | `LaneNormal` | 15 s | `false` | `true` | Changes the permission bits, the access time or the modification time of a file or directory, and only the properties that were sent. The modification time is applied last, because the other two set it to the current time |
+| `wsfs.sync` | `LaneNormal` | 15 s | `true` | `true` | Flushes what was written to a file to the disk of the workspace host |
+| `wsfs.lease.renew` | `LaneBackground` | 60 s | `true` | `false` | Renews the lease |
+| `wsfs.lease.release` | `LaneNormal` | 15 s | `true` | `false` | Releases the lease and stops the watcher on the workspace host |
+| `wsfs.open_settings` | `LaneNormal` | 150 s | `false` | `false` | Opens what lets an agent runner mount workspaces and returns the current readiness. On macOS it makes the system know `KongFSKitExtension` and opens the File System Extensions sheet. On Windows it starts the WinFsp installer, which waits at a UAC prompt for the user, so the budget is longer than that prompt |
+| Topic `wsfs.changes` | Log Topic | — | — | — | Sends `{workspace_gen, changed_paths[], origin_attachment_id, origin_write_seq, reset}` by `(attachment_id, after_gen)`. The origin marks the runner's own writes, so they are not echoed back to it |
 
-> **为什么拆出 `wsfs.read`（`LaneNormal`）与 `wsfs.read_bulk`（`LaneBulk`）？**  
-> 按 [mesh-network.md](mesh-network.md#L119-L124)，`LaneBulk` 每条链路并发上限为 4，`LaneNormal` 并发上限为 32。将 ≤ 4 MiB 源码文件放在 `LaneNormal`，把 > 4 MiB 的大二进制文件切到 `LaneBulk` 并绕过内存缓存，既保证日常并发读源码低延迟，又防止打开大型二进制资产时冲爆内存缓存或阻塞小文件读取。
+The change stream carries three event types. Every stream opens with a `ping` that holds the host's current `workspace_gen`. A `changes` event lists what changed since. A `revoked` event tells the runner that the host no longer has its lease.
 
-### 4.3 执行面 RPC（`workspace.*`）与 `ctrlmcp` 工具
+> **Why `wsfs.read` (`LaneNormal`) and `wsfs.read_bulk` (`LaneBulk`) are separate**
+> By [mesh-network.md](mesh-network.md#L119-L124), `LaneBulk` allows 4 concurrent requests per link and `LaneNormal` 32. Source files up to 4 MiB go through `LaneNormal`; binary files over 4 MiB go through `LaneBulk` and bypass the memory cache. Repeated concurrent reads of source files stay fast, and opening a large binary asset neither flushes the hot source cache nor blocks small reads.
 
-外援设备在打开附着工作区会话时，自动往该会话的 `ctrlmcp` 注入以下 3 个工作区工具（普通本地会话不可见），底层分别调用代码本机的 3 个 RPC：
+### 4.3 Execution RPCs (`workspace.*`) and the `ctrlmcp` tools
 
-| MCP 工具名 | 代码本机 RPC | Lane | 作用与复用模块 |
+When an agent runner opens an attached-workspace session, it adds these three workspace tools to that session's `ctrlmcp` (a plain local session does not see them). Each calls one RPC on the workspace host:
+
+| MCP tool | Workspace host RPC | Lane | Purpose and reused modules |
 | --- | --- | --- | --- |
-| `workspace_exec` | `workspace.exec` | `LaneInteractive`（启动）+ 订阅流输出 | 复用 [remote_exec.go](../../internal/kongd/remote_exec.go)、`termsvc` PTY 与 `internal/agentsvc/services`。默认 `cwd` 设为租约绑定的 worktree，**天然运行在代码本机环境中，不限制调用项目目录外已安装的软件与工具链（如 UE UBT/UAT、Xcode、SDK）**；自动把参数和编译输出中的项目路径及已授权 `extra_roots` / `*` 路径与外援挂载路径双向映射；支持短命令同步返回与长命令流式输出。 |
-| `workspace_search` | `workspace.search` | `LaneNormal`（预算 30 s） | 在代码本机直接执行 `rg`（内容正则）或 `fd`（文件名/glob），默认搜索项目根，也支持传 `root_alias`（或开启 `*` 后传本机路径）搜索 UE 引擎源码等外部目录；自动遵守 `.gitignore` 与跳过 `.git`；1 次 RTT 返回结构化匹配结果，路径统一映射回外援挂载路径。 |
-| `workspace_git` | `workspace.git` | `LaneNormal`（预算 30 s） | 复用 [fs_methods.go](../../internal/kongd/fs_methods.go) 的 `fs.git_*` 与 worktree 能力，提供 `status` / `diff` / `log` / `branch` / `stage` / `commit` 等结构化操作，绝不让外援设备经虚拟盘扫描 `.git/objects`。 |
+| `workspace_exec` | `workspace.exec` | `LaneInteractive` (start) + a subscription for the output | Reuses [remote_exec.go](../../internal/kongd/remote_exec.go), the `termsvc` PTY and `internal/agentsvc/services`. The default `cwd` is the worktree of the lease. **The command runs natively in the environment of the workspace host and may use software and tool chains outside the project directory** (UE UBT/UAT, Xcode, SDKs). Project paths in the arguments and in the compiler output, and paths of authorized `extra_roots` or `*`, are mapped both ways between host and runner mount. Short commands return at once and long ones stream their output. |
+| `workspace_search` | `workspace.search` | `LaneNormal` (budget 30 s) | Runs `rg` (content regex) or `fd` (file name / glob) on the workspace host. It searches the project root by default and takes a `root_alias` (or a host path once `*` is on) to search outside directories such as engine sources. It follows `.gitignore`, skips `.git`, and returns structured matches in one round trip with paths mapped back to the runner's mount. |
+| `workspace_git` | `workspace.git` | `LaneNormal` (budget 30 s) | Reuses the `fs.git_*` operations and the worktree support of [fs_methods.go](../../internal/kongd/fs_methods.go) for `status` / `diff` / `log` / `branch` / `stage` / `commit` and similar structured operations. The agent runner never scans `.git/objects` through the virtual disk. |
 
-同时，附着工作区会话中以下三类能力必须明确路由到**代码本机**，避免落到外援设备：
-- **后台服务（`service_start` / `service_stop` / `service_list` / `service_logs`）**：外援设备的 `ctrlmcp` 不在外援本地创建服务记录，而是携带代码本机 `SessionID` 与 `CapabilityToken` 直接经同一条 Mesh `Link` 转发回代码本机启动并托管（遵守 [scheduling-and-sessions.md](scheduling-and-sessions.md#L42-L52) 的独立存活与重启领养规则），确保 Dev Server / 测试服务在代码本机运行并可直接本机预览。
-- **预览端口与设备截屏（`workspace.ports.*`、`workspace.loopback_ticket`、`portfwd.*`、`device_*`）**：同样经外援 `ctrlmcp` 薄转发回代码本机；在附着工作区会话中，`device_*` 未显式指定目标设备时默认指向**代码本机**，便于 Agent 直接查看本机运行中的网页或 UE 窗口。
-- **聊天图片与文档附件（`pasted-images/`）**：用户在代码本机粘贴的截图不在项目代码目录内，须通过 `remote.Driver` 的 turn 输入通道随请求传入外援设备的内存或 ephemeral 临时目录（会话结束即删），不依赖项目 VFS 路径。
-- **审批归属**：`workspace_exec` 与写类敏感操作统一由**代码本机**按本机项目审批规则和 `runtime_mode` 判定，需要确认时通过 `PendingRequest` 推给用户审批，不能由外援设备本地策略越权放行。
+In an attached-workspace session these three kinds of capability are routed to the **workspace host**, so that they cannot land on the agent runner:
+- **Background services (`service_start` / `service_stop` / `service_list` / `service_logs`)**: the runner's `ctrlmcp` creates no local service record. It forwards the call with the `SessionID` and `CapabilityToken` of the workspace host over the same Mesh `Link`, so the dev server or test service runs on the workspace host and can be previewed there (following the independent lifetime and restart adoption rules of [scheduling-and-sessions.md](scheduling-and-sessions.md#L42-L52)).
+- **Preview ports and device screenshots (`workspace.ports.*`, `workspace.loopback_ticket`, `portfwd.*`, `device_*`)**: also forwarded by the runner's `ctrlmcp`. In an attached-workspace session a `device_*` call without a target device means the **workspace host**, so the agent can look at the web page or UE window that runs there.
+- **Chat images and document attachments (`pasted-images/`)**: a screenshot pasted on the workspace host is outside the project directory. It travels with the turn's input through the `remote.Driver` into the memory or ephemeral temporary directory of the agent runner (deleted when the session ends), not through the project VFS.
+- **Approval ownership**: `workspace_exec` and sensitive writes are judged by the **workspace host** from its own project approval rules and `runtime_mode`. A confirmation goes to the user as a `PendingRequest`. The runner's local policy cannot approve on its behalf.
 
-### 4.4 Tier 1 远端模型桥接 RPC
+### 4.4 Tier 1 remote model bridge RPC
 
-- 在代码本机提供本地 loopback HTTP 代理监听（仅绑 `127.0.0.1`，按会话签发短期 Bearer Token）。
-- 新增 `ai.proxy.stream`（`LaneInteractive` 启动 + 流式响应），允许代码本机把兼容 Anthropic / OpenAI 协议的推理请求经 Kong Mesh 转发到已配对外援设备的 `aiProviders` 或其本地推理服务（Ollama / MLX / vLLM），实现“Agent 留在本机跑，只借远端 GPU 或模型网关”。
+- The workspace host runs a loopback HTTP proxy (bound to `127.0.0.1` only, with a short-lived bearer token per session).
+- `ai.proxy.stream` (`LaneInteractive` start + a streamed response) lets the workspace host forward an Anthropic- or OpenAI-compatible inference request over Kong Mesh to the `aiProviders` of a paired agent runner or to its local inference service (Ollama / MLX / vLLM): the agent stays local and only the remote GPU or model gateway is borrowed.
 
-## 5. 统一 Go VFS 核心与一致性设计（`internal/wsfsclient`）
+## 5. Shared Go VFS core and consistency (`internal/wsfsclient`)
 
-### 5.1 纯内存缓存与主动失效
+### 5.1 In-memory cache and invalidation
 
-- **缓存结构**：每个挂载实例维护独立的纯内存缓存：
-  - 元数据表（path/inode → `stat` 与目录子项列表，TTL 无限直至收到失效事件或租约重置）；
-  - 文件内容 LRU 块缓存（按 64 KiB 分页，单会话默认上限 256 MiB，超出即淘汰最久未读页，**绝不落盘**）；
-  - **大文件绕过阈值（4 MiB）**：超过 4 MiB 的大文件不进入内存 LRU 缓存，改走 `wsfs.read_bulk` 流式分块直读，防止打开大型二进制资产或日志时把热源码缓存全部冲空。
-- **读路径性能**：
-  - 目录浏览通过 `wsfs.readdir_plus` 一次拉回全部子项元数据，预填充目录与子项 `stat` 缓存；
-  - 重复读已缓存的源码、规则文件和 `stat` 直接命中内存（<0.1 ms，零网络往返）。
-- **主动失效与写入自回声抑制**：
-  - 代码本机对绑定项目目录开启 `fsnotify` 递归监听（排除 `.git/objects` 和忽略构建产物目录的高频噪音），变更后递增 `workspace_gen` 并通过 `wsfs.changes` 推送变更路径集合；
-  - 推送事件携带 `origin_attachment_id` 与 `origin_write_seq`：外援设备若确认变更来自自己刚完成的写穿操作，直接忽略该自回声，避免刚写入内存的缓存下一毫秒被误清空；仅对外部修改立即清除内存与内核缓存（Linux FUSE `NotifyEntry`/`NotifyContent`、macOS FSKit / Windows WinFsp 对应失效回调）。
+- **Cache layout**: each mount keeps its own cache in memory:
+  - Metadata table (path to `stat` and to the listing of a directory). Entries have a time to live: 3 seconds in an OS mount, 30 seconds by default, 1.5 seconds for a "not found" answer. The table is bounded by count (50,000 stats, 2,000 directory entries), so a walk through a large tree does not keep every path it met.
+  - Page cache for file content (64 KiB pages, 256 MiB per session by default; the least recently read page goes first; **never written to disk**).
+  - **Large-file threshold (4 MiB)**: a file over 4 MiB stays out of the page cache and is read in chunks through `wsfs.read_bulk`, so opening a large binary asset or log does not flush the hot source cache.
+- **Read path**:
+  - A directory listing pulls the metadata of all entries at once with `wsfs.readdir_plus` and fills the directory and child `stat` caches;
+  - A repeated read of a cached source file, rule file or `stat` is answered from memory with no network round trip.
+- **Invalidation and self-echo suppression**:
+  - The workspace host watches the bound project directory recursively with `fsnotify` (leaving out `.git/objects` and the noisy build output directories). A change raises `workspace_gen`, and `wsfs.changes` sends the changed paths.
+  - An event carries `origin_attachment_id` and `origin_write_seq`. A runner drops the batches that carry its own origin, because its own write already updated its cache. One batch can mix a write made through this lease with a change another program made in the same window, so the host sends the two groups apart.
+  - A change from outside clears the memory cache and is passed on to the OS mount (Linux FUSE `NotifyEntry` / `NotifyContent`, the FSKit refresh of section 6.2, the WinFsp invalidation).
+  - A file in a directory that is not watched (`node_modules`, `.build`, `target`, `.git` and similar) is found changed on its next lookup: `Stat` compares the expired cached answer with the host's new one (kind, size, mtime) and reports the path when they differ.
 
-### 5.2 读写因果一致性屏障（消灭分布式脏读）
+### 5.2 Read-write causal barrier (no stale reads across devices)
 
-跨设备执行最常见的问题是：Agent 刚写完代码立刻调 `workspace_exec` 跑单测，或者 `workspace_exec` 刚跑完 `go generate` 后 Agent 立刻去读生成文件，如果只靠异步监听就会读到旧版本。本方案通过**写穿 + 序列号屏障**彻底解决：
+The most common problem of running on two devices: the agent writes code and at once calls `workspace_exec` to run the tests, or `workspace_exec` ran `go generate` and the agent reads the generated file. With only an asynchronous watcher, the agent reads the old version. The write-through with a sequence number closes that gap:
 
 ```mermaid
 sequenceDiagram
-  participant Agent as 外援设备 Agent
-  participant VFS as 外援设备 VFS 核心
-  participant MCP as 外援设备 ctrlmcp
-  participant Host as 代码本机 kongd
+  participant Agent as Agent runner agent
+  participant VFS as Agent runner VFS core
+  participant MCP as Agent runner ctrlmcp
+  participant Host as Workspace host kongd
 
-  Agent->>VFS: write(chunk 1..k) -> 句柄内存写缓冲合并
-  Agent->>VFS: close() 触发同步 Flush() / fsync()
+  Agent->>VFS: write(chunk 1..k) -> merged in the handle's write buffer
+  Agent->>VFS: close() triggers a synchronous Flush() / fsync()
   VFS->>Host: wsfs.write(path, coalesced_data, idempotency_key)
   Host-->>VFS: ok (write_seq = 42, stat)
-  VFS-->>Agent: Flush() / close() 返回成功
+  VFS-->>Agent: Flush() / close() returns success
 
   Agent->>MCP: workspace_exec("go generate ./... && go test ./...")
-  MCP->>VFS: 读取当前 latest_write_seq (= 42)
+  MCP->>VFS: read current latest_write_seq (= 42)
   MCP->>Host: workspace.exec(cmd, min_write_seq = 42)
-  Note over Host: 确认 <= 42 的写全部落盘后再启动子进程
+  Note over Host: starts the child process once every write <= 42 is on disk
   Host-->>MCP: exit_code=0, output, workspace_gen=108, changed_paths=["gen_zz.go"]
-  MCP->>VFS: 同步失效 changed_paths=["gen_zz.go"] 并推进 gen=108
-  MCP-->>Agent: 返回命令输出
+  MCP->>VFS: invalidate changed_paths=["gen_zz.go"] and advance gen=108
+  MCP-->>Agent: return the output of the command
 
   Agent->>VFS: read("gen_zz.go")
-  Note over VFS: 缓存已失效，必然从代码本机拉取最新版本
+  Note over VFS: the cache was invalidated, so the latest version comes from the workspace host
   VFS->>Host: wsfs.read("gen_zz.go")
-  Host-->>VFS: 最新生成内容
-  VFS-->>Agent: 返回最新内容
+  Host-->>VFS: the generated content
+  VFS-->>Agent: return the latest content
 ```
 
-规则总结：
-1. **句柄级写缓冲 + `Flush`/`Fsync` 同步写穿（严禁延迟到异步 `Release`）**：内核写文件时常拆成多次 `write(offset, buf)` 分块调用。`wsfsclient` 按打开文件句柄在内存中合并连续写入，避免每次 `write` 都产生串行网络 RTT；在**同步阻塞用户态 `close()` 返回的 `Flush` 钩子（以及 `Fsync` / WinFsp `Cleanup`/`Flush` / FSKit `synchronize`）**中一次性向代码本机提交 `wsfs.write` 并拿到递增的 `write_seq` 后再返回。**严禁**把写穿推迟到 FUSE 的异步 `Release` 回调（此时 `close()` 已返回，会破坏因果屏障）。
-2. **执行前屏障**：每次调用 `workspace_exec` / `workspace_search` / `workspace_git` 都携带外援设备当前的 `latest_write_seq`，代码本机确保不晚于该序号的写全部落盘后再起进程。
-3. **执行后同步失效**：上述三个 RPC 返回时，顺带附带执行期间捕获的 `changed_paths` 与最新 `workspace_gen`；外援设备 **先失效内存与内核缓存，再把工具结果交还给模型**。
+The rules:
+1. **A write buffer per handle, written through in `Flush` / `Fsync` (never deferred to the asynchronous `Release`)**. The kernel splits a file write into many `write(offset, buf)` calls. `wsfsclient` merges the writes of an open handle in memory, so that no `write` costs a serialized network round trip. The write-through happens in the hook that blocks the user's `close()` (`Flush`, and `Fsync` / the WinFsp `Cleanup` / `Flush` / FSKit `synchronize`): one `wsfs.write` that returns an increasing `write_seq` before the call returns. **The write-through must never move to FUSE's asynchronous `Release` callback**, which runs after `close()` returned and would break the barrier.
+2. **Barrier before execution**: every `workspace_exec` / `workspace_search` / `workspace_git` call carries the runner's current `latest_write_seq`. The workspace host starts the process only once every write up to that number is on disk.
+3. **Invalidation after execution**: the three RPCs return the `changed_paths` seen while they ran and the latest `workspace_gen`. The runner **invalidates its memory cache and the OS mount before it hands the tool result to the model**.
 
-### 5.3 `.git` 虚拟化与防扫描风暴
+### 5.3 `.git` view and scan-storm protection
 
-- **Worktree `.git` 问题**：代码本机创建的 Git worktree 中，根目录 `.git` 是一个文本文件，内容写着代码本机的绝对路径（如 `gitdir: /Users/dev/Kong/.git/worktrees/wt-1`）。外援设备无法解析这个路径。
-- **处理方式**：
-  - `wsfs` 在服务端把根目录 `.git` 虚拟投影为一个**只读的轻量目录**：仅提供虚拟生成的 `.git/HEAD`（反映当前分支名或 detached HEAD commit）和 `.git/config` 最小安全子集（不含凭据和宿主机绝对路径）；隐藏 `.git/objects`、`.git/pack`、`.git/logs` 等目录，防止远端工具误扫对象库。
-  - `.gitignore` 正常可读，使 Agent 和辅助工具仍能识别忽略规则。
-  - 所有真实 Git 读写与 diff 操作通过 `workspace_git` 或 `workspace_exec` 在代码本机执行。
-- **防扫描风暴与误跑本地重命令保护**：
-  - 默认把高频超大目录（`node_modules`、`target`、`build`、`.venv`、`.next`、`DerivedData`、`.gradle`、`Intermediate`、`Saved`）标为“按需单文件访问”：允许按已知路径打开单个文件（如读取某个包的类型定义），禁止目录预热，并对 `readdir_plus` 强制分页上限（单页最多 512 项）。
-  - 针对无法彻底关闭内置 Shell 的引擎（Codex / Antigravity / Cursor），外援 VFS 对单挂载点实施短窗口异常遍历/批量写入检测（例如 2 秒内连续触发数千次目录扫描或大量构建产物写入）：触发后对非交互遍历限流保护 Mesh 链路，并记录事件向会话注入纠偏提示，引导改用 `workspace_search` / `workspace_exec`。
+- **The `.git` of a worktree**: in a Git worktree created on the workspace host, `.git` at the root is a text file with the absolute path of the host (such as `gitdir: /Users/someone/Kong/.git/worktrees/wt-1`). An agent runner cannot resolve that path.
+- **How it is handled**:
+  - `wsfs` projects the root `.git` on the host as a **small read-only directory**: a generated `.git/HEAD` (the current branch name or the detached HEAD commit) and a minimal safe `.git/config` (no credentials, no absolute paths of the host). `.git/objects`, `.git/pack`, `.git/logs` and similar stay hidden, so a tool on the runner cannot walk the object database.
+  - A host whose file system ignores case opens `.git` for `.GIT`. That spelling reaches the same read-only view when the host would resolve it to `.git`; on a host that tells the names apart, `.GIT` is another directory or nothing at all.
+  - `.gitignore` stays readable, so the agent and helper tools still know the ignore rules.
+  - Every real Git read and write and every diff runs on the workspace host through `workspace_git` or `workspace_exec`.
+- **Scan storms and heavy local commands**:
+  - Large and busy directories (`node_modules`, `target`, `build`, `.venv`, `.next`, `DerivedData`, `.gradle`, `Intermediate`, `Saved`) are "single file on demand" by default: a known path can be opened (to read the type definitions of one package for example), a directory is never warmed, and `readdir_plus` is paged (at most 512 entries per page).
+  - For engines whose built-in shell cannot be switched off (Codex / Antigravity / Cursor), the runner's VFS watches each mount for unusual traversal or bulk writes in a short window (thousands of directory scans or many build outputs within 2 seconds, for example). When that happens it rate-limits non-interactive traversal to protect the Mesh link, and adds a note to the session that points at `workspace_search` / `workspace_exec`.
 
-### 5.4 安全边界
+### 5.4 Security boundary
 
-- **根目录隔离与显式放权**：
-  - 项目根与每个具名 `extra_roots` 均各自通过独立受限根目录句柄（Go 1.24+ `os.Root`）访问，拦截 `..` 穿越与指向授权目录外的符号链接读写；
-  - 仅当用户显式配置了 `extra_roots` 通配符 `*` 时，才允许 `wsfs` 与 `workspace_search` 访问代码本机上的任意路径；未配置 `*` 时所有目录外路径一律拒绝。
-- **读写权限硬执行**：
-  - 当租约 `runtime_mode == "read-only"` 时，代码本机直接拒绝所有 `wsfs.write`/`mkdir`/`rename`/`remove` 以及写类 `workspace_exec`；
-  - 具名 `extra_roots` 与 `*` 默认强制只读；仅在同时显式关闭 `read_only` 且会话为 `full-access` 时才允许写入项目外路径。
-- **审计与授权**：沿用现有设备配对鉴权（`authorizeLinkRequest`）与 `remote.exec` 审计日志，每条 `workspace.exec` 及外部根访问审计记录关联 `attachment_id`、`session_id` 和调用设备公钥。
+- **Root confinement and explicit grants**:
+  - The project root and every named `extra_roots` directory are reached through their own confined root handle (Go 1.24+ `os.Root`), which stops `..` and symbolic links that lead outside the authorized directory;
+  - Only when the user set the `extra_roots` wildcard `*` may `wsfs` and `workspace_search` reach any path on the workspace host. Without `*`, every path outside is refused.
+- **Read and write permission is enforced**:
+  - With `runtime_mode == "read-only"` the workspace host refuses every `wsfs.write` / `mkdir` / `rename` / `remove` / `symlink` / `setattr` and every `workspace_exec` that writes;
+  - Named `extra_roots` and `*` are read-only unless `read_only` is explicitly off and the session is `full-access`.
+  - The permission bits and times of a symbolic link belong to its target on the host. `wsfs.setattr` leaves them alone on a link and reports them as they are, because changing them would reach outside what the lease authorized.
+- **Audit and authorization**: the existing device pairing check (`authorizeLinkRequest`) and the `remote.exec` audit log are reused. Every `workspace.exec` and every access to an outside root is logged with its `attachment_id`, `session_id` and the calling device key.
 
-### 5.5 跨操作系统语义、防内核假死与长路径处理
+### 5.5 Cross-system semantics, no kernel hangs, long paths
 
-1. **跨操作系统双向兼容（如 Windows 代码本机 ↔ macOS/Linux 外援设备）**：
-   - **Shell 环境感知**：`WorkspaceAttachment` 携带 `host_os`、`host_arch`、`host_shell`，注入外援会话的持久化系统指令与 `workspace_exec` 描述，避免 macOS 外援 Agent 往 Windows 代码本机发送 `export` / `bash` 专属语法。
-   - **路径双向规范化**：`workspace_exec` 与 `workspace_search` 的路径映射统一处理 `\` ↔ `/`、Windows 盘符（`D:\...` ↔ `/.kong-ext/host/D/...`）以及编译报错行号格式（`file.cpp(42)` 与 `file.cpp:42`）。
-   - **权限位保护**：跨系统编辑已有文件时，`wsfs.write` 默认保留代码本机原 POSIX mode，防止 Windows 侧保存时清掉脚本执行位。
-   - **原子保存与 Windows 句柄语义**：`wsfs.rename` 支持 POSIX 原子覆盖；WinFsp 适配层正确支持打开状态下标记 `delete-on-close`（`SetFileDisposition`），且 Windows 宿主机文件操作统一使用长路径前缀（`\\?\`）避开 260 字符上限。
-2. **断网/重启时的 VFS 防内核假死**：
-   - 所有 `wsfs.*` 调用受明确 deadline 约束（默认 10–15 s）；当 Mesh 链路状态进入 `Down`（非 `Restarting`）时不等超时立即失败，向 OS 内核返回 `EIO` / `ETIMEDOUT`，绝不无限阻塞内核文件系统线程导致进程进入不可中断状态。
-   - 链路处于 `Restarting` 时最多等待短宽限期（15 s），超时同样立刻返回错误。
-   - 卸载挂载点时按固定顺序执行：先终止 ephemeral Agent 进程组 → 正常卸载；若被外部进程占用超时，执行平台强制卸载（Linux lazy unmount、macOS force unmount、WinFsp 强制关闭卷句柄），确保绝不拖死外援设备。
+1. **Both directions across systems (a Windows workspace host with a macOS or Linux agent runner, for example)**:
+   - **Shell awareness**: `WorkspaceAttachment` carries `host_os`, `host_arch` and `host_shell`. They go into the runner session's persistent system instructions and the `workspace_exec` description, so that a macOS agent does not send `export` or `bash`-only syntax to a Windows workspace host.
+   - **Paths normalized both ways**: the path mapping of `workspace_exec` and `workspace_search` handles `\` against `/`, Windows drive letters (`D:\...` against `/.kong-ext/host/D/...`) and the line format of compiler errors (`file.cpp(42)` against `file.cpp:42`).
+   - **Permission bits kept**: `wsfs.write` keeps the POSIX mode of the host file when a file is edited across systems, so a save from Windows cannot clear the execute bit of a script.
+   - **Atomic save and Windows handle semantics**: `wsfs.rename` replaces atomically as POSIX does; the WinFsp shell supports marking an open file for deletion (`SetFileDisposition`); file operations on a Windows host use the long path prefix (`\\?\`) to stay clear of the 260-character limit.
+2. **No kernel hang when the network drops or a machine restarts**:
+   - Every `wsfs.*` call has a deadline (10 to 15 seconds by default). When the Mesh link is `Down` (not `Restarting`) a call fails at once with `EIO` / `ETIMEDOUT` instead of waiting for the deadline, so no kernel file system thread blocks forever and no process ends in an uninterruptible state.
+   - While the link is `Restarting`, a call waits for a short grace period (15 seconds) and then fails the same way.
+   - **Coming back by itself**: a request that meets a lease which ran out renews the lease once and is sent again, and a failed request never marks the client down. The renew loop asks again every 3 seconds while the workspace host is away. The change stream reopens by itself (after half a second; after three quarters of a second when opening it fails).
+   - **A gap in the stream clears the cache**: every new stream opens with a `ping` that carries the host's current generation. A generation above the last one this client saw on a stream means the stream was down while the workspace changed, and the changes of that gap were not delivered: nothing cached can be trusted, so the cache is cleared and the mount is told that everything may have changed. The generation reported by a read or a renewal does not count for this, because it says the host moved on, not that this client saw each change.
+   - **A host that lost the lease ends the mount**: when the workspace host answers that it has no lease for this token (it restarted, or the session let go of the workspace), the client is revoked, the mount is removed and later calls fail at once with `ErrLinkDown`.
+   - **Errors keep their meaning across systems**: the workspace host runs another operating system than the runner and its error arrives as text. `wsfsclient.ClassifyError` sorts an error into a kind (`not found`, `exists`, `permission`, `not empty`, `is a directory`, `link down`, `busy`, `too large`, `no space`, `unsupported`, ...), and each mount shell turns the kind into its own errno or NTSTATUS. Whether a lease ran out is decided by the reason at the end of the message only, so that a path such as `notes/lease expired.md` does not make a missing file look like a lapsed lease.
+   - **Unmount order**: the ephemeral agent process group is stopped first, then the mount is unmounted. When an outside process holds the mount point past a timeout, the platform's forced unmount runs (lazy unmount on Linux, force unmount on macOS, closing the volume handles on WinFsp), so an agent runner is never left hanging.
 
-## 6. 三端挂载适配层设计（`internal/wsfsmount`）
+## 6. Mount shells (`internal/wsfsmount`)
 
-### 6.1 统一抽象与失败语义
-
-三端实现同一个极简 Go 接口：
+### 6.1 Shared interface and failure meanings
 
 ```go
-type MountHandle interface {
-	MountPoint() string
-	InvalidatePath(relPath string)
-	InvalidateAll()
-	Unmount(ctx context.Context) error
+type MountHandle struct {
+	AttachmentID string
+	MountRoot    string
+	Client       *wsfsclient.Client
+	// unmountFn removes the mount of the operating system
 }
 
+// Unmount removes the OS mount and closes the client with its caches.
+func (h *MountHandle) Unmount(force bool) error
+
 type Mounter interface {
-	CheckAvailable() error
-	Mount(ctx context.Context, core *wsfsclient.Core, mountPoint string) (MountHandle, error)
+	CheckAvailable() (ready bool, status string)
+	Mount(ctx context.Context, client *wsfsclient.Client, repoName string) (*MountHandle, error)
 }
 ```
 
-- **严格单一模式**：外援设备在对外宣告自身支持附着工作区前（以及收到创建请求时）必须调用 `CheckAvailable()`。
-- 若环境未就绪（例如 Linux 容器没有 `/dev/fuse`、macOS 尚未启用 FSKit 扩展、Windows 未安装 WinFsp 驱动），直接返回结构化错误码（`mount_unavailable` + 平台具体原因与启用指引），**不做任何降级模式**。
+- **One mode only**: an agent runner calls `CheckAvailable()` before it advertises that it supports attached workspaces, whenever a device list is refreshed, and again in `Mount`.
+- `CheckAvailable()` answers a status code. Each code means one thing to the user, and the settings page and the device picker offer only the action that helps for it:
 
-### 6.2 macOS（26.0+）：FSKit
-
-- **SDK 版本门槛与挂载方式**：
-  - `FSGenericURLResource` 在 Apple FSKit V2（**macOS 26.0**）引入（macOS 15.4 V1 仅支持块设备 `FSBlockDeviceResource`，不支持抽象 URL 挂载），因此 macOS 端最低要求 **macOS 26.0**，且外援设备必须安装 `Kong.app`（纯命令行 server tarball 无法向系统注册 App Extension）。
-  - 在 **macOS 27.0+（FSKit V3）** 上优先使用 `FSClient.shared.mountSingleVolume`（系统托管挂载于 `/Volumes/` 下）与 `FSVolumeDataCacheHandler`（`FSKernelCacheCoherencyActionInvalidate` 主动失效内核缓存）；在 **macOS 26.x** 上通过 `/sbin/mount -F` 挂载自定义 `kongws://` URL 资源。
-- **架构**：在 `Kong.app` 内新增 Swift App Extension `KongFSKitExtension`，继承 `FSUnaryFileSystem`，在 `Info.plist` 中声明 `FSSupportedSchemes: ["kongws"]`。
-- **进程桥接**：外援设备 `kongd` 在用户私有目录（App Group 目录）下按挂载实例创建 Unix Domain Socket；`KongFSKitExtension` 仅做薄协议转发，把 `lookupItem` / `enumerateDirectory` / `read` / `write` / `synchronize` / `createItem` / `removeItem` / `renameItem` 等回调映射为二进制帧发给 `kongd` 的 `internal/wsfsclient`。
-- **防 Spotlight 与 Finder 干扰**：
-  - 挂载时携带 `MNT_DONTBROWSE`（`nobrowse`），不在 Finder 侧边栏与桌面弹出卷图标；
-  - `wsfsclient` 在虚拟根目录中始终虚拟暴露只读空文件 `.metadata_never_index`，阻止 Spotlight 索引整个远端仓库。
-- **受限 Entitlement 与构建签名**：`com.apple.developer.fskit.fsmodule`（及 27.0+ 的 `com.apple.developer.fskit.mount`）属于 Apple 受限 Entitlement，`fskitd` 拒绝加载本地 ad-hoc 签名扩展。[build-creation-bundle.sh](../../script/build-creation-bundle.sh) 必须在 `.appex/Contents/embedded.provisionprofile` 中嵌入开启了 FSKit Capability 的 Developer ID Provisioning Profile，随 `Kong.app` 一起签名、公证和安装。
-- **首次启用引导**：macOS 不会静默启用第三方 FSKit 扩展，用户安装后需在「系统设置 → 通用 → 登录项与扩展 → 文件系统扩展」中开启一次。当 `CheckAvailable()`（通过 `FSClient.shared.installedExtensions` 检查 `isEnabled`）检测到扩展未启用时，UI 显示明确引导卡片并提供一键打开系统设置面板入口（27.0+ 直接调用 `FSClient.shared.openFileSystemExtensionsSettings()`）。
-
-### 6.3 Linux：FUSE3
-
-- **架构**：使用纯 Go `github.com/hanwen/go-fuse/v2` 直接对接内核 `/dev/fuse`（纯用户态、免 root、保持 `CGO_ENABLED=0`）。
-- **挂载路径**：`$XDG_RUNTIME_DIR/kong/ws/<attachment_id>/<repo_name>`（若未设置 `XDG_RUNTIME_DIR` 则回退至 `$HOME/.cache/kong/ws/...`，仅存放空挂载点目录，不落盘文件内容）。
-- **性能选项**：启用 `readdirplus`、`DirectMount`（FUSE3），属性与目录项内核缓存超时设较长值，由 `fsnotify` 推送触发 `NotifyEntry` / `NotifyContent` 主动失效，大幅降低重复 `stat` 延迟。
-
-### 6.4 Windows：WinFsp
-
-- **架构**：通过纯 Go `syscall.NewLazyDLL` 与 `golang.org/x/sys/windows` 直接动态调用 `winfsp-x64.dll` / `winfsp-a64.dll` 原生 C ABI（`FspFileSystemCreate` / `FspFileSystemSetMountPoint` / `FspFileSystemStartDispatcher`），将回调直接转发给共用的 `internal/wsfsclient.Core`。**不引入依赖 CGO 的 `cgofuse`**，确保 [build-windows.sh](../../script/build-windows.sh) 与 [build-server-tarballs.sh](../../script/build-server-tarballs.sh) 保持 `CGO_ENABLED=0` 跨平台交叉编译。
-- **挂载路径**：挂载到用户本地空 NTFS 目录（`%LOCALAPPDATA%\Kong\ws\<attachment_id>\<repo_name>`），**不分配盘符**，避免占用盘符字母和污染资源管理器。
-- **Callback frames**: WinFsp passes each argument of a callback in one machine word. Every callback declares the parameter count of `FSP_FILE_SYSTEM_INTERFACE` in `winfsp.h` and reads 32-bit and 8-bit arguments through a mask; [mount_windows_abi_test.go](../../internal/wsfsmount/mount_windows_abi_test.go) checks the counts. 32-bit Windows reports the mount as unsupported instead of running the callbacks with a wrong frame.
-- **Names in the spelling of the host**: Windows matches names without regard to case, and WinFsp hands the mount names it put together itself in upper case, such as the old name of a rename and the directories of a new name. The workspace host may tell two spellings of a name apart, as Linux does. Before a name is used, each part of it is looked up in the listing of the directory above and spelled the way the host spells it. From the first part that has no match on, the name stays as it came, which is what a new name is made with.
-- **Open files**: WinFsp asks for the context of a file node, not of a handle. While a name is open, every later Open of it is answered the context the name already has, until the last handle closes.
-- **Directory listings**: after each change in a directory Windows asks for the whole directory again, and listing it costs the host one stat per entry. The mount keeps the listing of a directory for one second and enters the changes made through the mount into it, so making n files in one directory no longer asks for that directory n times.
-- **驱动安装与权限**：
-  - 随 Kong Windows NSIS 安装包（[build-windows.sh](../../script/build-windows.sh)）安装一次经微软签名的 WinFsp 驱动（Kong 已有 Windows 驱动打包经验，见 [build-win-vdd.ps1](../../script/build-win-vdd.ps1)）；
-  - 安装完成后，日常启动 `KongServer.exe` 挂载与卸载工作区均以普通用户权限运行，无需管理员权限。
-  - **发布许可要求**：WinFsp 为 GPLv3（附开源例外）与商业授权双许可；Kong 若以闭源商业形式随安装包分发 WinFsp，发布前需具备对应 WinFsp 商业授权。
-- **防索引**：挂载卷关闭系统索引属性并设置隐藏目录属性，减少 Windows Search 与 Defender 对虚拟挂载点的无意义全盘扫描。
-
-## 7. 多引擎适配与项目配置边界
-
-### 7.1 引擎适配矩阵
-
-| 引擎 | 文件读写、规则与 Diff | 搜索 / 构建 / 测试 / Git | 额外启动约束 |
-| --- | --- | --- | --- |
-| **Claude Code** | 原生 `Read`/`Edit`/`Write` 走 VFS；`CLAUDE.md`、rules、原生 diff 全保留 | 启动时传 `--disallowedTools Bash,Grep,Glob`，并由 `ctrlmcp` 注入 `workspace_exec` / `workspace_search` / `workspace_git` | 传 `--setting-sources user`，避免在外援设备误执行仓库内的 project hooks 或 `.mcp.json` |
-| **Pi**（[pi/driver.go](../../internal/agentsvc/pi/driver.go)） | 原生走 VFS | Pi 扩展层直接接管 `bash` / `grep` / `find` 路由至代码本机 `workspace_*` | 无需额外提示词约束，完全透明 |
-| **Codex**（[codex/dynamic_tools.go](../../internal/agentsvc/codex/dynamic_tools.go)） | 原生读文件与 `apply_patch` 走 VFS；`AGENTS.md` 自动生效 | 通过 `RegisterDynamicTool` 注入 `workspace_exec` / `workspace_search` / `workspace_git`，配合 `DeveloperInstructions` 引导所有搜索、编译、测试和 Git 命令调用 `workspace_*` | 因 VFS 是真实目录，即便模型偶发调用内置命令读取小文件也不会报错或读到空目录 |
-| **Antigravity / 通用 ACP**（Cursor / Kimi / Grok / OpenCode） | 原生读写、规则、子代理与 diff 全走 VFS | 通过 `ctrlmcp` 注入 `workspace_exec` / `workspace_search` / `workspace_git`，并注入系统指令引导重操作回代码本机 | 禁用外援设备加载仓库内本地可执行 MCP |
-
-> **上下文压缩后保持路由指令**：附着工作区的系统指令（代码本机 `host_os`/`host_shell`、`workspace_*` 与 `service_*` 路由规则、可用 `extra_roots` 列表）作为持久化 system/developer 指令模板在每轮/压缩恢复时自动保留，不随对话历史压缩丢失。
-
-### 7.2 仓库配置边界：纯文本规则 vs 可执行配置
-
-- **纯文本规则与文档**：`AGENTS.md`、`CLAUDE.md`、`.claude/skills/`、项目文档直接经 VFS 读取，在所有引擎下原生生效。
-- **可执行配置**：仓库里的 `.mcp.json`、git hooks、Claude repo hooks、项目脚本**严禁在外援设备本地启动**（缺少依赖且存在环境错配风险）。需要提供给远端会话的项目级 MCP 工具，统一在代码本机启动并经 `ctrlmcp` 桥接。
-
-## 8. 统一调用入口、会话归属、多机 Swarm 与零残留清理
-
-### 8.1 统一调用入口（UI / Session 内 MCP / CLI / Swarm / 定时任务）
-
-远程附着工作区不是单纯的 UI 交互，而是统一放在 `agentsvc.Service` 的会话创建与设备放置层。借助 Kong 统一的 `ctrlmcp.Gateway`（见 [scheduling-and-sessions.md](scheduling-and-sessions.md#L31-L34)），以下入口共用同一套判定与执行路径：
-
-| 入口 | 调用方式 | 说明 |
+| Status | Meaning | What Kong offers |
 | --- | --- | --- |
-| **UI（桌面 / 手机）** | 在本地项目下新建会话（或已有会话切换设备/引擎）时选择其他已配对设备的 Agent | 本机签发租约，外援设备挂载虚拟盘执行；Timeline 与 Diff 留在本机 |
-| **Session 内 Agent 调度（MCP）** | 复用现有 `session_targets` 与 `session_start`（[session_capabilities.go](../../internal/agentsvc/session_capabilities.go#L337-L361)），扩展 `workspace_attach` 参数 | 主会话 Agent 可先查 `session_targets` 发现支持挂载的外援设备与可用引擎，再调 `session_start`（配合 `server_id`/`device_requirements`、`use_worktree`、`wake_when_done`）派单给外援 Agent，完成后自动唤醒主会话 |
-| **CLI（终端 / 脚本 / Session 内命令）** | 自动暴露为 `kong session targets` 与 `kong session start`（支持 `--server-id`、`--attach-workspace`、`--use-worktree`、`--wake-when-done`） | 无需打开 UI，在命令行、自动化脚本或会话内部 shell 中即可调度外援 Agent 加入当前本机项目 |
-| **Swarm 与定时任务** | `swarm_manage`（[tools_add.go](../../internal/agentsvc/sched/swarm/tools_add.go#L34)）与 `schedule_save` 指定目标设备或 `device_requirements` | 同一场本机项目的 Swarm 可同时调度本机与多台外援设备并发干活；定时任务可按设备条件自动调度到外援设备 |
+| `ready` | The mount works | Nothing is needed |
+| `fskit_disabled` | macOS: the extension is in the bundle and the system knows it, and the user has not turned on its switch | Opens the File System Extensions sheet |
+| `fskit_missing` | macOS: this Kong build has no `KongFSKitExtension` | Nothing in the app; update Kong |
+| `winfsp_missing` | Windows: WinFsp is not installed | Runs the installer that ships with Kong |
+| `fuse_unavailable` | Linux: `/dev/fuse` cannot be opened | Nothing in the app; install FUSE3 |
+| `unsupported_os` | macOS older than 26, or a 32-bit Windows build | Nothing |
 
-统一判定规则与工作区策略：
-- **能力发现**：外援设备在设备能力与 `session_targets` 中回报 `supports_attached_workspace: bool`（由本机 `Mounter.CheckAvailable()` 实时判定）及可用引擎列表。
-- **附着模式判定**：当 `project_id` 归属**代码本机**而目标 `server_id` 指向**另一台已配对设备**时，通过 `workspace_attach` 控制：
-  - `attach`（本机项目派单到远端设备时的默认值）：签发 `WorkspaceAttachment`，走 Tier 2 纯内存虚拟挂载 + 代码本机执行；
-  - `remote_native`（仅显式指定时）：走 Tier 3（[remote/driver.go](../../internal/agentsvc/remote/driver.go) 现有行为），直接使用外援设备本地已有仓库。
-- **直连项目根 vs Worktree（照顾大型工程）**：单外援会话支持**直接附着项目根（`direct` 模式）**，不强制建 worktree——这对 50 GB 级别 UE 工程（Windows NTFS 无 APFS `clonefile`，且含大量未入 Git 的 `Content`/`Intermediate`）至关重要；当同项目并发多个外援会话、Swarm 多 worker 并行或用户显式勾选 `use_worktree` 时，才在代码本机分配独立 worktree。
+- **No fallback**: `Mount` returns `ErrMountUnavailable` with the status and a detail that says what to do, for example "KongFSKitExtension is off. Turn on \"Kong Remote Workspace FS\" in System Settings -> General -> Login Items & Extensions -> File System Extensions".
+- `OpenMountSetup` returns `ErrMountSetupCanceled` when the user declines the system prompt that starts the setup, such as the UAC prompt of the WinFsp installer. The interface then stops waiting and does not report an error.
+- The mount directory is `<stateDir>/ws/<attachment_id>/<repo_name>`. Both name segments are reduced to letters, digits, dot, underscore and dash.
 
-### 8.2 会话归属与 `remote.Driver` 扩展
+### 6.2 macOS (26.0+): FSKit
 
-- **代码本机持有完整会话事实**：`Project`、`Session`、Worktree 租约、`engine_session_state` 历史记录、审批队列、Swarm 留言板全部留在代码本机。
-- **扩展 [remote/driver.go](../../internal/agentsvc/remote/driver.go)**：
-  - **跳过远端 `agent.project.add`**：现有 `remote.Driver.OpenSession` 新建会话时默认先调用远端的 `agent.project.add(root_path: cwd)`。当 `cfg.AttachedWorkspace != nil` 时，必须**跳过 `agent.project.add`**（代码本机的 `cwd` 在外援设备上不存在，且不能污染外援设备 `kong.db` 项目列表），直接调用 `agent.session.create(attached_workspace, ephemeral: true)`（支持无 `project_id` 的临时附着会话创建）。
-  - 外援设备收到带 `attached_workspace` 的请求后：先通过 `Mounter.Mount` 挂出虚拟目录 → 配置 `ctrlmcp` 注入 `workspace_*` 并将 `service_*` / `device_*` 路由指向代码本机 → 以该挂载路径为 `cwd` 拉起目标引擎会话 → 通过现有 `SessionEvent` / `PendingRequest` 流回传进度与审批。
-  - **外援重启后的恢复回退**：由于外援设备上的 ephemeral 会话不持久化，若 `ResumeNativeThreadID` 对应的远端会话已不存在（如外援设备重启过），代码本机不报 `session_not_found` 失败，而是自动签发新 `WorkspaceAttachment` 并通过 [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go) 的 `BuildPortableHistoryHandoff` 在外援设备无缝重建新挂载会话。
-  - `TurnDiff`：当会话处于附着工作区模式时，代码本机直接基于本地项目/worktree 计算 diff，不在外援设备跨网执行 `git diff`。
+- **SDK floor and mount method**:
+  - `FSGenericURLResource` arrived with FSKit V2 in **macOS 26.0** (V1 of macOS 15.4 only supports the block device resource `FSBlockDeviceResource`, not a URL mount), so macOS needs **26.0 or later**, and the agent runner must have `Kong.app` installed (a plain server tarball cannot register an App Extension with the system).
+  - The mount goes through `/sbin/mount -F` and a `kongws://` URL resource on both releases. On **macOS 27.0+ (FSKit V3)** the volume also adopts `FSVolume.DataCacheHandler` and answers every open with `.noCache`, so the kernel sends each read to the extension instead of keeping what it read. On **macOS 26.x**, which has no such handler, the marker refresh below keeps the kernel's copy current. The 27 path was built with the macOS 27.3 SDK and did not run on a macOS 27 system: section 11 lists what ran on which system.
+- **Architecture**: `Kong.app` contains the Swift App Extension `KongFSKitExtension`, a subclass of `FSUnaryFileSystem` that declares `FSSupportedSchemes: ["kongws"]`.
+- **Bridge**: the agent runner's `kongd` starts an NDJSON RPC service on a temporary port of `127.0.0.1` behind a random token. `KongFSKitExtension` connects to `kongws://127.0.0.1:<port>/?token=<token>` and only forwards: `lookupItem` / `enumerateDirectory` / `read` / `write` / `synchronize` / `createItem` / `removeItem` / `renameItem` and similar callbacks become RPC requests to the `internal/wsfsclient` core of `kongd`. The extension runs sandboxed with `com.apple.security.network.client` only and uses no App Group. The token travels in the URL, which the mount table shows to the other local users of the same Mac.
+- **Left alone by Spotlight and Finder**:
+  - The mount uses `MNT_DONTBROWSE` (`nobrowse`), so no volume icon appears in the Finder sidebar or on the desktop;
+  - `wsfsclient` always shows a read-only empty `.metadata_never_index` in the virtual root, which keeps Spotlight from indexing the whole remote repository.
+- **Entitlement and signing**: the Developer ID provisioning profile of `app.kong.fskit` must include `com.apple.developer.fskit.fsmodule`; `fskitd` refuses to load an ad-hoc signed extension without an embedded profile. [build-creation-bundle.sh](../../script/build-creation-bundle.sh) looks for the `MAC_APP_DIRECT` profile of `app.kong.fskit`, builds the `.appex`, embeds `embedded.provisionprofile` and signs it. A `--release` build without the profile fails instead of silently producing a package without the extension.
+- **Registering the extension**: the system learns about an app extension when its app is registered. `Kong.app` updates in place, which can leave the new copy unknown to `pluginkit`: the extension is then missing from System Settings and there is nothing to turn on. `moduleState()` registers it with `pluginkit -a` when it is not listed, and `wsfs.open_settings` does the same before it opens the sheet. An in-place update keeps the registration and the on state.
+- **First enable**: macOS does not turn on a third-party FSKit extension by itself. Once after installing, the user turns it on in System Settings -> General -> Login Items & Extensions -> File System Extensions (in Simplified Chinese: 系统设置 -> 通用 -> 登录项与扩展 -> 文件系统扩展). The switch carries the display name of the extension, "Kong Remote Workspace FS", and it is listed first in that sheet.
+  - `OpenMountSetup` opens the sheet directly with `x-apple.systempreferences:com.apple.ExtensionsPreferences?extensionPointIdentifier=com.apple.fskit.fsmodule`. The query is not documented. When it does not open, it falls back to the Login Items & Extensions pane.
+  - `CheckAvailable()` establishes the state in the order of what changes least often to what the user decides last: the macOS release, whether the bundle holds `Kong.app/Contents/Extensions/KongFSKitExtension.appex`, whether the system knows it, and whether the user turned it on. A missing extension shows "not included" (`fskit_missing`); one that is known and switched off shows "needs turning on" (`fskit_disabled`). The two are never mixed. The bundle identifier used to ask `pluginkit` is read from the `Info.plist` of the `.appex` that was found, not written into the code.
+  - The user's choice is read from the record that `fskitd` keeps, `~/Library/Group Containers/group.com.apple.fskit.settings/enabledModules.plist`: an array of the bundle identifiers the user turned on. With `app.kong.fskit` in it the status is `ready`; without it the status is `fskit_disabled`. Both were measured on a real system (section 11).
+  - When the system says nothing either way, the state is unknown and the mount itself answers. A state that could not be established is reported as off, because the user still has to turn the module on before anything else helps.
+  - Known limit: `fskitd` also keeps the list in memory. A record removed by editing the file behind its back leaves the system loading the module while Kong reports off. System Settings updates both, so this does not happen to a user.
+- **The server finds the extension**: the Kong Server helper runs from a version copy under the state directory and cannot reach `Kong.app` by walking up from its own executable. The launcher (`daemonctl`) therefore writes `KONG_FSKIT_APPEX_PATH` into the environment, pointing at the extension inside the host `Kong.app`. `wsfsmount` looks in this order: that variable, upward from the directory of the executable, `~/Applications/Kong.app`, `/Applications/Kong.app`. The status check of the server and `wsfs.open_settings` both use this path.
+- **The kernel cache of macOS 26 and the marker refresh**: on macOS 26 the kernel keeps the data it cached for a file and never asks the module again after the workspace host changed the file. `stat` shows the new size while a read returns the old bytes, or a prefix of the new content followed by zeros, and it stays that way after 12 to 77 seconds. Only a change of the modification time, or a size change made through the mount, makes the kernel drop its cache. Setting the times that the host already has does nothing. macOS 26 has no call for dropping the cache of one file.
+  - `kongd` therefore makes two system calls on the mount for a file that the host reported changed. Nothing reaches the host:
+    1. `os.Chtimes(path, atime, mtime)` with the marker modification time (`2_147_483_000` seconds and `123_456_000` nanoseconds) and an access time that carries the size (milliseconds past `2_100_000_000` seconds). The extension takes the times, stores the announced size on the item and replies with the real attributes.
+    2. `os.Truncate(path, size)`. When the size equals the announced one, the extension consumes the request and does not forward it. Its reply carries the marker time, and the kernel drops its data and takes the size. A size that differs from the announcement belongs to a program and is forwarded normally.
+  - The order matters: time first, then size. `KongFSFileSystem.swift` knows the same markers.
+  - The refresh runs only when the workspace is really mounted, the macOS major release is 26 (27 and later have their own way; an unknown release gets none), and the installed `.appex` declares `KongRefreshProtocol` 1 or later in its `Info.plist`. That protects a new `kongd` with an old extension, which would pass the far-future time on to the host.
+  - It runs for every change the host reports, through the invalidation callback of the client. A report without paths means changes were missed; it then refreshes the files the mount handed out lately (at most 4096; then the list starts over). Reports are queued and merged, and one worker handles them. A file that is gone or is not a regular file is skipped, because directories are listed by the kernel on each lookup. Unmounting waits at most 5 seconds for it.
+  - A short read is filled with zeros up to its end. Before, the kernel showed whatever was in the buffer after the end of a file that was cut short.
+  - Measured with the final build on macOS 26.5.2: a file that grew, a file that grew without being looked at since, a file rewritten with the same length and a file that was cut short all read fresh through a new open, and the modification time on the host did not change.
+  - Limits that stay: a program that holds a descriptor open across the change reads the old content until it reopens the file (the close-to-open behavior of NFS). A directory that is not watched is covered by the 3-second cache time to live and the `Stat` comparison of section 5.1. A program's own truncate that arrives between the two calls on the same file is applied normally. A host change that lands between the `stat` of `kongd` and the refresh leaves the kernel on a stale size until the next report.
+- **Writes to an item that lost its path**: data written through a descriptor of a file that was removed or replaced belongs to that file, as on a local file system, where the kernel writes it into the inode that lost its name. This file system reaches files by path, so such a write is counted and dropped. It never creates the path again.
+- **Diagnostic logging**: the extension logs every operation and path only in a build made with `-D KONGFS_TRACE`. Releases do not log the paths of a workspace.
 
-### 8.3 多机 Swarm 协作
+### 6.3 Linux: FUSE3
 
-- 扩展 [swarm/tools_add.go](../../internal/agentsvc/sched/swarm/tools_add.go) 与调度器配置，允许为 Swarm 成员指定 `device`（外援设备）与 `workspace: "share"`。
-- 代码本机为每个外援 worker 分配独立的本地 APFS/Git worktree 与独立 `WorkspaceAttachment`；各外援设备上的 Agent 互不干扰地并行修改各自挂载的 worktree，完成后在代码本机直接 review diff 并合并。
+- **Architecture**: pure Go `github.com/hanwen/go-fuse/v2` against the kernel's `/dev/fuse` (user space only, no root, `CGO_ENABLED=0` kept).
+- **Mount path**: `$XDG_RUNTIME_DIR/kong/ws/<attachment_id>/<repo_name>` (with `$HOME/.cache/kong/ws/...` as the fallback when `XDG_RUNTIME_DIR` is not set). It holds only the empty mount point; no file content is written.
+- **Kernel cache**: entries, attributes and negative entries time out after 500 milliseconds, so what the host changed reaches a program within half a second even without a report. `DirectMount` (FUSE3) is on, writes go in units of at most 128 KiB, extended attributes are off, and other users of the machine cannot reach the mount.
+- **Handles**: what a program does to a file it keeps open behaves as on a local disk. What was written is cut by a truncation through the same handle, and closing the handle does not bring it back. Another handle of the same file reads what this one wrote before either is closed, and reports the length. A file renamed while open takes its handle along: what is written after the move is in the moved file, and the old name stays gone. A file removed while open stays removed when more is written to it. Another file renamed onto one that is open keeps its own content, and the handle of the old one does not change it.
+- **Availability**: `/dev/fuse` has to be openable by the user of `kongd`. A rootless container that is not given the device reports `fuse_unavailable`.
 
-### 8.4 断线与切换恢复
+### 6.4 Windows: WinFsp
 
-- **短暂波动或服务重启（<15～30 s）**：复用 [mesh-network.md](mesh-network.md) 的 `Restarting` 宽限期、路径自动切换与幂等键机制，VFS 租约与会话自动续流。
-- **外援设备长时间掉线或崩溃**：代码本机终止当前未完成 turn、吊销租约；用户可在同一会话里直接切换回代码本机或其他在线设备继续干活，复用 [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go) 的 `BuildPortableHistoryHandoff` 无缝交接上下文。
+- **Architecture**: pure Go `syscall.NewLazyDLL` and `golang.org/x/sys/windows` call the native C ABI of `winfsp-x64.dll` / `winfsp-a64.dll` directly (`FspFileSystemCreate` / `FspFileSystemSetMountPoint` / `FspFileSystemStartDispatcher`), and the callbacks go straight to the shared `internal/wsfsclient.Core`. **`cgofuse` is not used**, because it needs CGO, so [build-windows.sh](../../script/build-windows.sh) and [build-server-tarballs.sh](../../script/build-server-tarballs.sh) keep their `CGO_ENABLED=0` cross builds. Kong ships Windows builds for amd64 and arm64 only; the callbacks are word-size specific, so a 32-bit build reports `unsupported_os`.
+- **Arguments of a callback**: WinFsp passes each argument of a callback in one machine word. A 32-bit or 8-bit argument (`ULONG` lengths, `UINT32` attributes and options, `BOOLEAN` flags) arrives in a word whose upper part is not defined, so each of them is read through a mask (`uint32(...)`, `byte(...)`) and never as a whole word. An unmasked read of the write length once turned a 23-byte write into an allocation of 2,121,713,844,247 bytes, which used up the whole commit charge of the machine and stopped it. A callback also declares every argument, the ones it does not use included, because leaving one out moves each later argument onto the wrong word.
+- **Names in the spelling of the host**: Windows matches names without regard to case, and WinFsp hands the mount names it put together itself in upper case, such as the old name of a rename and the directories of a new name. The workspace host may tell two spellings of a name apart, as Linux does, so before a name is used, each part of it has to be looked up in the listing of the directory above and spelled the way the host spells it. From the first part that has no match on, the name stays as it came, which is what a new name is made with. Without this step a rename and a delete of such a name fail on the host. A rename that only changes the case of a name keeps the case that was asked for.
+- **Listing cost**: after each change in a directory Windows asks for the whole directory again, and listing it costs the workspace host one stat per entry. The mount keeps the listing of a directory for about a second and enters the changes made through the mount into it, so making n files in one directory no longer asks for that directory n times. On the machine this was measured on, 150 small files went from 3.3 s to 0.5 s.
+- **Mount path**: a directory of the user (`%LOCALAPPDATA%\Kong\ws\<attachment_id>\<repo_name>`). **No drive letter** is used, so no letter is taken and Explorer is not cluttered. WinFsp creates the mount point itself and refuses a directory that is already there with a name collision, so a leftover of an earlier run is removed first, and the parent directory is removed when the mount ends.
+- **Volume settings**: a 4096-byte sector, a label of at most 31 characters, 64 GiB of virtual capacity, and a one-second timeout for the file information Windows caches. Flush-and-purge on cleanup is on: without it Windows keeps the content of a closed file in its cache and serves it again on the next open, hiding an edit made on the workspace host.
+- **File identity**: the number Windows shows as a file's identity, which programs compare to tell whether two names or handles are the same file, is derived from the path without regard to case, because Windows looks names up that way. A file gets another number when it is renamed.
+- **Directory listings**: a listing with a search pattern (`*.txt`, `b.*`, `?.txt`) names only the entries that match it. A directory other than the root starts with its own dot entry and its parent's; the root of the volume has none. A listing that Windows asks for in several calls is answered from one snapshot of the directory, so no name is skipped or repeated.
+- **Read-only and deletion**: the read-only attribute set through the mount is kept by the host and stops a write through the mount. A file removed while its handle stayed open (opened the way Node, Rust and similar programs open files, sharing their deletion) stays removed: later writes to that handle are accepted and dropped instead of creating the path again.
+- **Driver installation and rights**:
+  - The WinFsp DLL only works together with the kernel driver, and only the official MSI registers that driver, so Kong does not ship the DLL on its own. It ships the official installer: [fetch-winfsp.sh](../../script/fetch-winfsp.sh) downloads a fixed version (currently v2.2, `winfsp-2.2.26323.msi`) and checks its SHA-256; a mismatch fails. [build-windows.sh](../../script/build-windows.sh) puts it into `resources/windows-<arch>/drivers/winfsp/winfsp.msi`. With `KONG_WINFSP_REQUIRED=1` a missing installer fails the build (release builds use this); otherwise there is only a notice.
+  - The NSIS package runs without administrator rights (`RequestExecutionLevel user`), so the install step asks for elevation itself: when `winfsp-x64.dll` / `winfsp-a64.dll` is not on the machine, it runs `msiexec /i ... /passive /norestart` through `ExecShell "runas"`, which shows a UAC prompt. It names `msiexec.exe` by its full path in the system directory, because that process runs with administrator rights. A silent install shows no prompt and installs nothing. Uninstalling Kong does **not** remove WinFsp, because other programs may use it. [patch-nsis-drivers.py](../../script/patch-nsis-drivers.py) writes the step into the `.nsi` that mygo generates, sharing one entry point with the virtual display driver, and [test_patch_nsis_drivers.py](../../script/test_patch_nsis_drivers.py) covers it, including a real `makensis` compile.
+  - At run time the DLL is looked up through `InstallDir` of the registry key `HKLM\SOFTWARE\WinFsp` (the 32-bit view first) and then in `Program Files`, and only an absolute path is loaded. Without it the status is `winfsp_missing`, and the settings page and the device card of a new session offer "Install WinFsp": it runs the MSI that ships with Kong and waits for the status to become ready. A refused UAC prompt is not an error and ends the waiting. The launcher writes the path of that MSI into `KONG_WINFSP_MSI_PATH`, for the same reason as on macOS. A build without the MSI opens the official WinFsp releases page.
+  - Starting the installer returns only once the user has answered the UAC prompt, which stays open for as long as the user leaves it. On another device that wait goes through `wsfs.open_settings`, whose budget is 150 seconds for this reason. While the device has not answered, its button is disabled and the card says that the system confirmation on that device is being waited for, so a second tap cannot raise a second prompt there.
+  - After the installation, mounting and unmounting run with the rights of the ordinary user. No administrator rights are needed.
+  - **Release license**: WinFsp is dual licensed, GPLv3 (with an open source exception) and a commercial license. Shipping the MSI inside a closed-source Kong release needs the commercial license first.
+- **Indexing**: the mounted volume turns the "not content indexed" attribute on and keeps its directory hidden, so Windows Search and Defender do not scan the mount point for nothing.
 
-### 8.5 外援设备“零项目残留”清理机制
+### 6.5 What the real-mount tests check on every system
 
-1. **内存级缓存**：VFS 缓存全部驻留进程内存，会话关闭或租约释放即卸载挂载点并释放内存。
-2. **会话不入库**：`ephemeral: true` 的远端附着会话不写入外援设备本地的 `kong.db` 项目列表与会话历史。
-3. **按引擎真实进程模型消除 CLI Transcript 残留（不破坏登录态与共享进程池）**：
-   - **Claude Code**（[claude/probe.go](../../internal/agentsvc/claude/probe.go)）：**保持原 `CLAUDE_CONFIG_DIR` 不变**（在 macOS 上覆盖 `CLAUDE_CONFIG_DIR` 会导致 Keychain 服务名哈希变化而丢失登录态），直接启用原生 `--no-session-persistence` 阻止 transcript 落盘。
-   - **Codex**（[codex/driver.go](../../internal/agentsvc/codex/driver.go)）：多会话共享常驻 `codex app-server` 进程，在 `thread/start` 中传原生 `ephemeral: true`（`ThreadStartParams.Ephemeral`），使该线程不持久化 rollout JSONL。
-   - **Antigravity**（[antigravity/client_service_pin.go](../../internal/agentsvc/antigravity/client_service_pin.go)）：多会话共享 `agy` 进程池，在外援本地记录 ephemeral 会话映射的 `<conversation-id>`，会话关闭时精准删除 `appDataDir/brain/<conversation-id>/` 目录。
-   - **通用 ACP / Pi**：优先传对应 CLI 的无持久化参数；无该参数的外部 CLI 则在会话结束时按会话 ID 清理其对应单会话缓存文件，不改动全局认证凭据路径。
-4. **崩溃后自清理**：外援设备 `kongd` 每次启动时自动扫描 `<ws-mount-root>`、临时附件目录与记录的 ephemeral `<conversation-id>` 清理表，强制卸载并删除上次异常退出残留的孤儿挂载点与单会话产物。
+`internal/wsfsmount` has tests that mount a real workspace through the real mount of each system, with a workspace host in the same process. They are skipped unless a variable names the system, so they do not run in a plain `go test`:
 
-## 9. 硬不变量与非目标
+- `KONG_REAL_FSKIT_MOUNT=1` runs `TestRealFSKitMount` and `TestRealFSKitReportedChanges` (macOS with `Kong.app` installed and the switch on). `TestRealFSKitOpenSetup` also needs `KONG_REAL_FSKIT_OPEN_SETUP=1`, because it takes the extension out of `pluginkit` and opens System Settings the way the button of the app does.
+- `KONG_REAL_FUSE_MOUNT=1` runs `TestRealFUSEMount`, `TestRealFUSEReportedChanges` and `TestRealFUSETools` (Linux with `/dev/fuse`).
+- `KONG_REAL_WINFSP_MOUNT=1` runs `TestRealWinFspMount` and `TestRealWinFspReportedChanges`. Both hold the test process to 4 GiB of committed memory through a job object and refuse to run without that limit, so a wrong length in a callback fails the test process and not the machine. `TestRealWinFspSetup` also needs `KONG_REAL_WINFSP_SETUP=1`, because it runs the WinFsp installer.
+- `KONG_REAL_MOUNT_HOLD=1` runs `TestRealMountHold`, which mounts a workspace and keeps it until a file named `stop` appears on the host, so that what the mount serves can be measured by hand.
 
-### 9.1 硬不变量
+The shared cases read, list, write, create directories, rename, remove and unmount against the host tree. They also cover: the exclusive creation of a name that exists fails as "file exists"; a symbolic link keeps its text and is followed when read; permission bits and times set through the mount reach the host; a program that reads a directory in small buffers (as `find` and `ls` do) gets the dot entries; and each write that was buffered is on the host after the handle closes. The reported-change cases change the host after the mount is up, without a test-side workaround: a file is created, rewritten with the same length, grown, cut short, and replaced by a rename. Each has to show through the mount, read through a new open. On POSIX systems the cases of section 6.3 run as well, on Windows those of section 6.4.
 
-- **唯一挂载架构**：全平台只维护 FSKit / FUSE3 / WinFsp 一套虚拟挂载路径；不引入 MCP-only 降级模式或旧版 macOS SMB 兼容路径。
-- **授权根目录硬隔离**：未配置 `*` 时，`wsfs` 与 `workspace_search` 所有文件访问必须严格落在项目根或显式授权的 `extra_roots` 各自 `os.Root` 句柄内，拒绝越界与符号链接逃逸；通配 `*` 仅能由用户显式开启，绝不默认生效。
-- **零源码落盘**：外援设备硬盘不持久化任何项目源码、对象库或附着会话的 CLI transcript。
-- **因果一致性**：所有 `workspace_exec` / `workspace_search` / `workspace_git` 必须等待 `<= min_write_seq` 全部落盘后才执行；外援设备必须先按返回 `changed_paths` 失效本地 VFS 缓存，再把工具输出交给模型。
-- **VFS 永不无限阻塞**：网络超时或 Mesh 链路 `Down` 时，VFS 必须在 deadline 内向内核返回 `EIO`/`ETIMEDOUT`；卸载超时时必须支持强制卸载，不拖死外援设备。
-- **代码本机持有审批与后台服务**：命令审批、`service_*` 后台服务和默认 `device_*` 目标归属代码本机；大文件（> 4 MiB）绕过 VFS 内存缓存走 `LaneBulk`。
-- **统一注册表、能力层与入口**：新增 RPC 全部声明在 [methods_table.go](../../internal/kongproto/methods_table.go)；工作区工具全部声明在 `ctrlmcp.Gateway`；UI、Session 内 MCP、CLI、Swarm、定时任务统一走 `agentsvc.Service` 附着判定；本地 worktree 生命周期继续遵守 [worktrees.md](worktrees.md) 的单一 busy 规则与脏修改保护。
+## 7. Engine adapters and the boundary of project configuration
 
-### 9.2 非目标（Non-Goals）
+### 7.1 Engine matrix
 
-- 不自研类似 LayerFS 的内容寻址仓库或 CoW 分支文件系统（直接使用代码本机 Git / APFS worktree）。
-- 不兼容旧版 macOS（低于 macOS 26.0，缺少 `FSGenericURLResource`），也不支持无挂载能力的受限容器降级模式。
-- 不在外援设备本地运行代码仓库里的 hooks、构建脚本或 `.mcp.json` 本地进程。
-- 不将手机端（iOS / Android）作为外援 Agent 执行节点（手机端仍只作为控制与审批客户端）。
-
-## 10. 分阶段实施与验证计划
-
-| 阶段 | 范围 | 核心产出 | 验证方式 |
+| Engine | File reads and writes, rules and diff | Search / build / test / Git | Extra start constraints |
 | --- | --- | --- | --- |
-| **Phase 1：Tier 1 远端模型桥接** | 本地 Agent 借用已配对设备的 AI Provider / 本地模型端口 | `ai.proxy.stream` + 本机 loopback HTTP 代理 + 模型选择器显示远端设备模型 | `./script/test.sh ./internal/kongd ./internal/aiprovider`；本地 mock 推理端点经双节点内存 Mesh 端到端流式转发测试 |
-| **Phase 2：代码本机 `wsfs` + `workspace_*` + `remote.Driver` 附着协议** | `internal/wsfs` 服务端（租约、`os.Root` 隔离、`extra_roots` 与 `*` 授权、文件原语与 `read_bulk`、权限位保留、`fsnotify` 变更流与自回声标识、`.git` 虚拟化、本机防休眠锁）、`workspace_exec/search/git`（含跨 OS 路径映射与本机审批）、`service_*`/`device_*`/附件经双向 Mesh `Link` 转发、`remote.Driver` 免 `project.add` 附着创建与重启 handoff 重建、各引擎原生 ephemeral 无残留接入 | `methods_table.go` 声明、`internal/wsfs`、`ctrlmcp` 工作区与调度能力、`remote.Driver` 与各引擎 ephemeral 扩展 | 单元测试覆盖符号链接逃逸拒绝、`extra_roots` 与 `*` 权限边界、`read-only` 写拒绝、跨 OS 路径/权限位保留、`write_seq` 因果屏障、自回声过滤、Claude/Codex/AGY 无残留策略、CLI `kong session start --attach-workspace`；遵循不启真实外部 CLI 的规则使用 fake/replay 测试 |
-| **Phase 3：统一 Go VFS 核心 + Linux FUSE3 & Windows WinFsp** | `internal/wsfsclient`（纯内存 LRU、>4 MiB 大文件绕过缓存、句柄级写缓冲与 `Flush`/`Fsync` 同步写穿、主动失效、防扫描风暴与异常限流、断链防假死与强制卸载）+ `mount_linux.go`（纯 Go `go-fuse/v2`）+ `mount_windows.go`（纯 Go `NewLazyDLL` 调 `winfsp-*.dll`，保持 `CGO_ENABLED=0`）+ Windows NSIS 安装包集成 WinFsp | 可在 Linux 与 Windows 挂载远端工作区并跑通 `workspace_*` 因果一致性，不破坏 macOS 交叉编译链 | `./script/check-build-matrix.sh` 交叉编译通过 + Linux 真实 `/dev/fuse` 集成测试 + Windows 真机/VM WinFsp 空目录挂载、无盘符污染、`Flush` 写穿、断网防卡死与 `go test` 因果一致性验收 |
-| **Phase 4：macOS FSKit 挂载扩展（macOS 26.0+）** | `KongFSKitExtension`（`FSUnaryFileSystem` + `FSGenericURLResource`，27.0+ 启用 `FSClient.mountSingleVolume` 与 `FSVolumeDataCacheHandler`）+ Unix Socket 桥接 + `MNT_DONTBROWSE` / `.metadata_never_index` + Developer ID FSKit Provisioning Profile 嵌入 [build-creation-bundle.sh](../../script/build-creation-bundle.sh) + 首次启用系统设置引导 | macOS 26.0+ 零 kext 原生签名挂载 | 通过 `cua-pool` macOS 26+ 隔离 VM 验收签名扩展加载、挂载、无 Spotlight 扫描、断网防卡死、卸载与断线清理；验证 Claude / Codex / Antigravity / Pi 端到端行为 |
-| **Phase 5：产品入口与多机 Swarm** | 桌面/移动端会话创建器支持为本地项目选择“其他设备上的 Agent（附着当前项目）”；项目设置支持配置 `extra_roots` 与 `*`（检测 `.uproject` 等外部引擎自动提示用户一键确认）；Swarm 与定时任务跨设备调度（支持 `direct` 与 `worktree` 策略）；双语文案同步（`locales/en.json`、`locales/zh-Hans.json`） | UI 入口、外部目录配置与检测提示、FSKit 启用引导卡片、Swarm 跨机调度、双语文案与 `mygo i18n check` | `go tool mygo vet .`、diff 范围 `ui.Tester` 无头测试 + `cua-pool` 交互验收 |
+| **Claude Code** | Native `Read` / `Edit` / `Write` go through the VFS; `CLAUDE.md`, rules and the native diff are kept | Started with `--disallowedTools Bash,Grep,Glob`, and `ctrlmcp` adds `workspace_exec` / `workspace_search` / `workspace_git` | `--setting-sources user`, so the project hooks and `.mcp.json` of the repository do not run on the agent runner |
+| **Pi** ([pi/driver.go](../../internal/agentsvc/pi/driver.go)) | Native, through the VFS | The Pi extension layer routes `bash` / `grep` / `find` to `workspace_*` on the workspace host | No extra prompt; fully transparent |
+| **Codex** ([codex/dynamic_tools.go](../../internal/agentsvc/codex/dynamic_tools.go)) | Native file reads and `apply_patch` go through the VFS; `AGENTS.md` applies by itself | `RegisterDynamicTool` adds `workspace_exec` / `workspace_search` / `workspace_git`, and `DeveloperInstructions` point every search, build, test and Git command at `workspace_*` | The VFS is a real directory, so a built-in command that reads a small file now and then neither fails nor reads an empty directory |
+| **Antigravity / generic ACP** (Cursor / Kimi / Grok / OpenCode) | Native reads and writes, rules, sub-agents and diff all go through the VFS | `ctrlmcp` adds `workspace_exec` / `workspace_search` / `workspace_git`, and system instructions send heavy work back to the workspace host | The agent runner does not load local executable MCP servers of the repository |
+
+> **Routing instructions survive context compaction**: the system instructions of an attached workspace (the `host_os` / `host_shell` of the workspace host, the routing rules for `workspace_*` and `service_*`, and the list of available `extra_roots`) are a persistent instruction template that is sent again on every turn and after compaction, so they are not lost with the conversation history.
+
+### 7.2 Repository configuration: plain-text rules against executable configuration
+
+- **Plain-text rules and documents**: `AGENTS.md`, `CLAUDE.md`, `.claude/skills/` and the project documents are read through the VFS and apply natively in every engine.
+- **Executable configuration**: a `.mcp.json`, git hooks, Claude repository hooks and project scripts of the repository **never start on the agent runner** (dependencies are missing and the environment does not match). Project-level MCP tools that the remote session needs start on the workspace host and are bridged through `ctrlmcp`.
+
+## 8. Entry points, session ownership, swarms and cleanup without leftovers
+
+### 8.1 One entry point (UI / MCP inside a session / CLI / swarm / scheduled task)
+
+A remote attached workspace is not only a UI interaction. It lives in the session creation and device placement layer of `agentsvc.Service`. Through Kong's shared `ctrlmcp.Gateway` (see [scheduling-and-sessions.md](scheduling-and-sessions.md#L31-L34)) these entry points share one decision and one execution path:
+
+| Entry point | How it is called | Notes |
+| --- | --- | --- |
+| **UI (desktop / phone)** | When a session is created under a local project (or the device or engine of an existing session is changed), the agent of another paired device is selected | The local machine issues the lease and the agent runner mounts the virtual disk; the timeline and the diff stay local |
+| **Agent scheduling inside a session (MCP)** | Reuses `session_targets` and `session_start` ([session_capabilities.go](../../internal/agentsvc/session_capabilities.go#L337-L361)) with a `workspace_attach` parameter | The main session's agent finds the agent runners that support mounting and their engines through `session_targets`, then calls `session_start` (with `server_id` / `device_requirements`, `use_worktree`, `wake_when_done`) to hand work to a remote agent, and the main session is woken when it is done |
+| **CLI (terminal / script / command inside a session)** | Exposed as `kong session targets` and `kong session start` (with `--server-id`, `--attach-workspace`, `--use-worktree`, `--wake-when-done`) | No UI needed: the command line, an automation script or the shell inside a session can bring a remote agent into the local project |
+| **Swarm and scheduled tasks** | `swarm_manage` ([tools_add.go](../../internal/agentsvc/sched/swarm/tools_add.go#L34)) and `schedule_save` name a target device or `device_requirements` | A swarm of one local project can schedule the local machine and several agent runners at once; a scheduled task picks an agent runner by device conditions |
+
+Shared decision rules and workspace policy:
+- **Capability discovery**: an agent runner reports `supports_attached_workspace: bool` (decided live by its `Mounter.CheckAvailable()`) and the list of its engines in its device capabilities and in `session_targets`.
+- **Attach mode**: when the `project_id` belongs to the **workspace host** and the target `server_id` is **another paired device**, `workspace_attach` decides:
+  - `attach` (the default when work of a local project is handed to a remote device): issues a `WorkspaceAttachment` and takes Tier 2, the in-memory virtual mount with execution on the workspace host;
+  - `remote_native` (only when named explicitly): takes Tier 3 (the existing behavior of [remote/driver.go](../../internal/agentsvc/remote/driver.go)) and uses the repository that is already on the agent runner.
+- **Project root against worktree (for large projects)**: one remote session can **attach the project root directly (`direct` mode)** and needs no worktree. That matters for a UE project of 50 GB (Windows NTFS has no APFS `clonefile`, and much of `Content` / `Intermediate` is not in Git). A separate worktree is created on the workspace host only when several remote sessions work on one project at the same time, when several swarm workers work in parallel, or when the user selects `use_worktree`.
+
+### 8.2 Session ownership and the `remote.Driver` extension
+
+- **The workspace host holds the whole truth of the session**: `Project`, `Session`, the worktree lease, the `engine_session_state` history, the approval queue and the swarm message board all stay on the workspace host.
+- **Extending [remote/driver.go](../../internal/agentsvc/remote/driver.go)**:
+  - **Skip the remote `agent.project.add`**: `remote.Driver.OpenSession` first calls `agent.project.add(root_path: cwd)` on the remote side by default. With `cfg.AttachedWorkspace != nil` that call is **skipped** (the `cwd` of the workspace host does not exist on the agent runner, and the project list of its `kong.db` must not be polluted), and `agent.session.create(attached_workspace, ephemeral: true)` is called directly.
+  - An agent runner that receives `attached_workspace` mounts the virtual directory through `Mounter.Mount`, configures `ctrlmcp` to add `workspace_*` and to route `service_*` / `device_*` to the workspace host, starts the engine session with the mount path as `cwd`, and sends progress and approvals back through the existing `SessionEvent` / `PendingRequest` streams.
+  - **Recovery after a restart of the agent runner**: an ephemeral session there is not persisted. When the remote session behind `ResumeNativeThreadID` no longer exists (the agent runner restarted, for example), the workspace host does not fail with `session_not_found`. It issues a new `WorkspaceAttachment` and rebuilds a new mounted session on the agent runner with `BuildPortableHistoryHandoff` of [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go).
+  - `TurnDiff`: in attached-workspace mode the workspace host computes the diff from its local project or worktree, and no `git diff` runs across the network on the agent runner.
+
+### 8.3 Swarms across machines
+
+- [swarm/tools_add.go](../../internal/agentsvc/sched/swarm/tools_add.go) and the scheduler configuration take a `device` (an agent runner) and `workspace: "share"` for a swarm member.
+- The workspace host gives every remote worker its own local APFS / Git worktree and its own `WorkspaceAttachment`. The agents on the agent runners change their own mounted worktree without getting in each other's way, and the diff is reviewed and merged on the workspace host.
+
+### 8.4 Disconnects and switching devices
+
+- **A short drop or a service restart (under 15 to 30 seconds)**: the `Restarting` grace period, the automatic path switch and the idempotency keys of [mesh-network.md](mesh-network.md) are reused; the VFS lease and the session continue by themselves (section 5.5).
+- **An agent runner that is away for long or crashes**: the workspace host ends the unfinished turn and revokes the lease. In the same session the user can switch back to the workspace host or to another device that is online, and `BuildPortableHistoryHandoff` of [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go) hands the context over.
+
+### 8.5 Cleanup without project leftovers on the agent runner
+
+1. **Memory**: the VFS cache lives in the memory of the process. When the session closes or the lease is released, the mount is removed and the memory is freed.
+2. **No session in the database**: a remote attached session with `ephemeral: true` is not written to the project list and the session history of the agent runner's `kong.db`.
+3. **No CLI transcript left, following each engine's real process model (login state and shared process pools kept)**:
+   - **Claude Code** ([claude/probe.go](../../internal/agentsvc/claude/probe.go)): **`CLAUDE_CONFIG_DIR` stays as it is** (changing it on macOS changes the hash of the Keychain service name and loses the login state); the native `--no-session-persistence` keeps the transcript off the disk.
+   - **Codex** ([codex/driver.go](../../internal/agentsvc/codex/driver.go)): several sessions share one `codex app-server` process; `thread/start` gets the native `ephemeral: true` (`ThreadStartParams.Ephemeral`), so the thread writes no rollout JSONL.
+   - **Antigravity** ([antigravity/client_service_pin.go](../../internal/agentsvc/antigravity/client_service_pin.go)): several sessions share the `agy` process pool; the runner records the `<conversation-id>` of an ephemeral session and removes `appDataDir/brain/<conversation-id>/` when the session closes.
+   - **Generic ACP / Pi**: the no-persistence option of the CLI is used where there is one. An external CLI without such an option has the cache files of that one session removed by session ID when the session ends; the shared credential paths are not touched.
+4. **Cleanup after a crash**: at every start the agent runner's `kongd` scans `<ws-mount-root>`, its temporary attachment directories and its table of ephemeral `<conversation-id>` entries, and force-unmounts and deletes orphaned mount points and one-session files that an earlier abnormal exit left.
+
+## 9. Hard invariants and non-goals
+
+### 9.1 Hard invariants
+
+- **One mount architecture**: every platform keeps one virtual mount path, FSKit / FUSE3 / WinFsp. There is no MCP-only fallback and no SMB compatibility path for older macOS versions.
+- **Hard confinement to authorized roots**: without `*`, every file access of `wsfs` and `workspace_search` stays inside the `os.Root` handle of the project root or of one explicitly authorized `extra_roots` directory. Paths outside and symbolic links that escape are refused. The wildcard `*` is turned on by the user only, never by default.
+- **No project data on disk**: the disk of an agent runner persists no project source, no object database and no CLI transcript of an attached session.
+- **Causal consistency**: every `workspace_exec` / `workspace_search` / `workspace_git` waits until every write `<= min_write_seq` is on disk. The agent runner invalidates its local VFS cache by the `changed_paths` of the answer before the tool output reaches the model.
+- **The VFS never blocks forever**: on a network timeout or a `Down` Mesh link the VFS answers the kernel with `EIO` / `ETIMEDOUT` within its deadline. An unmount that times out is forced, so an agent runner is never left hanging.
+- **The workspace host holds approvals and background services**: command approval, `service_*` background services and the default target of `device_*` belong to the workspace host. Large files (over 4 MiB) bypass the VFS memory cache and take `LaneBulk`.
+- **One registry, one capability layer, one entry point**: new RPCs are declared in [methods_table.go](../../internal/kongproto/methods_table.go); workspace tools are declared in `ctrlmcp.Gateway`; UI, MCP inside a session, CLI, swarms and scheduled tasks all go through the attached-workspace decision of `agentsvc.Service`. The life cycle of a local worktree keeps following the single busy rule and the protection of unsaved changes of [worktrees.md](worktrees.md).
+
+### 9.2 Non-goals
+
+- No content-addressed repository or copy-on-write branch file system of its own (like LayerFS): the Git / APFS worktrees of the workspace host are used directly.
+- No support for macOS older than 26.0 (no `FSGenericURLResource`), and no fallback mode for a confined container that cannot mount.
+- No hooks, build scripts or local `.mcp.json` processes of the repository run on the agent runner.
+- A phone (iOS / Android) is not an agent runner node; it stays a client for control and approval.
+
+## 10. Phases and verification plan
+
+| Phase | Scope | Main output | How it is verified |
+| --- | --- | --- | --- |
+| **Phase 1: Tier 1 remote model bridge** | A local agent borrows the AI provider or a local model port of a paired device | `ai.proxy.stream` + the loopback HTTP proxy + remote models in the model picker | `./script/test.sh ./internal/kongd ./internal/aiprovider`; an end-to-end streaming test from a local mock inference endpoint through a two-node in-memory Mesh |
+| **Phase 2: `wsfs`, `workspace_*` and the attach protocol of `remote.Driver` on the workspace host** | The `internal/wsfs` server (leases, `os.Root` confinement, `extra_roots` and `*` authorization, file operations and `read_bulk`, permission bits kept, the `fsnotify` change stream with origin marks, the `.git` view, the sleep lock), `workspace_exec` / `search` / `git` (with cross-OS path mapping and local approval), forwarding of `service_*` / `device_*` / attachments over the two-way Mesh `Link`, session creation without `project.add` and handoff rebuild after a restart in `remote.Driver`, and ephemeral integration without leftovers in each engine | The declarations in `methods_table.go`, `internal/wsfs`, the workspace and scheduling capabilities of `ctrlmcp`, `remote.Driver` and the ephemeral support of each engine | Unit tests for refusing a symbolic link escape, the boundary of `extra_roots` and `*`, refusing writes in `read-only`, cross-OS paths and permission bits, the `write_seq` barrier, self-echo filtering, the no-leftover policy of Claude / Codex / AGY, and the CLI `kong session start --attach-workspace`; fake and replay tests, following the rule not to start real external CLIs |
+| **Phase 3: Shared Go VFS core, Linux FUSE3 and Windows WinFsp** | `internal/wsfsclient` (in-memory LRU, bypass for files over 4 MiB, a write buffer per handle with synchronous write-through in `Flush` / `Fsync`, invalidation, scan-storm protection, no hang on a dropped link, forced unmount) + `mount_linux.go` (pure Go `go-fuse/v2`) + `mount_windows.go` (pure Go `NewLazyDLL` into `winfsp-*.dll`, `CGO_ENABLED=0` kept) + WinFsp in the Windows package | Remote workspaces mount on Linux and Windows and `workspace_*` keeps its causal consistency, without breaking the macOS cross builds | `./script/check-build-matrix.sh` passes + a real `/dev/fuse` integration test on Linux + a mount of an empty directory with WinFsp on a Windows machine or VM, no drive letter clutter, `Flush` write-through, no hang when the network drops, and `go test` for causal consistency |
+| **Phase 4: the macOS FSKit extension (macOS 26.0+)** | `KongFSKitExtension` (`FSUnaryFileSystem` + `FSGenericURLResource`; `FSVolume.DataCacheHandler` from 27.0 on) + the loopback TCP bridge + the marker refresh of section 6.2 on macOS 26 + `MNT_DONTBROWSE` / `.metadata_never_index` + the embedded Developer ID FSKit provisioning profile in [build-creation-bundle.sh](../../script/build-creation-bundle.sh) + the first-enable path through System Settings | A native signed mount on macOS 26.0 and later, with no kext | Acceptance on an isolated macOS 26+ VM through `cua-pool`: the signed extension loads, mounting works, Spotlight does not scan, a dropped network does not hang, unmount and cleanup after a disconnect work; the end-to-end behavior of Claude / Codex / Antigravity / Pi |
+| **Phase 5: Product entry points and swarms across machines** | The session creator of the desktop and mobile apps selects "an agent on another device (attaching the current project)" for a local project; the project settings configure `extra_roots` and `*` (an outside engine found through `.uproject` and similar files is offered for a one-tap confirmation); swarms and scheduled tasks schedule across devices (with `direct` and `worktree`); the copy of both languages stays in sync (`locales/en.json`, `locales/zh-Hans.json`) | UI entry points, configuration and detection of outside directories, the guidance for turning on FSKit, cross-machine swarm scheduling, the copy and `mygo i18n check` | `go tool mygo vet .`, headless `ui.Tester` tests on the diff, and interactive acceptance through `cua-pool` |
+
+## 11. What was measured, and what is still open
+
+Everything in this section was run in December 2026 on the working tree. None of it is in a release, and none of it is committed.
+
+### 11.1 Real mounts
+
+Each row mounted a real workspace through the real mount of that system, with the workspace host in the same test process (section 6.5). All three rows were run again after the last change to the Go code.
+
+| System | Tests | Result |
+| --- | --- | --- |
+| macOS 26.5.2, arm64, isolated VM, with the final build of `KongFSKitExtension` and its switch on in System Settings | `TestRealFSKitMount`, `TestRealFSKitReportedChanges` | Pass. The round trip took 8.3 seconds with an unmount of 19 ms. The five reported changes showed after 1, 102, 105, 107 and 106 ms. |
+| Windows, machine `build-pc` with WinFsp installed | `TestRealWinFspMount`, `TestRealWinFspReportedChanges` | Pass, with the 4 GiB memory limit of section 6.5 in place. The round trip took 4.2 seconds with an unmount of 1.2 ms. The five reported changes showed after 1 to 102 ms. |
+| Linux, arm64 container given `/dev/fuse`, ordinary user | `TestRealFUSEMount`, `TestRealFUSEReportedChanges`, `TestRealFUSETools` | Pass. The round trip took 3.0 seconds. The reported changes showed within 0 to 103 ms. Everyday tools (`find`, `grep`, `tar`, `cp`, `diff`, `dd`) worked through the mount in a test of 4.0 seconds. |
+
+The limit of section 6.5 was measured on `build-pc` with a limit of 256 MiB: an allocation of 512 MiB failed after 75 ms, and the allocation of 2,121,713,844,247 bytes that once stopped the machine failed after 1.1 s. The commit charge of the system was 20.4 GB before and after both.
+
+### 11.2 Status and settings on macOS 26.5.2
+
+- `OpenMountSetup` makes the system know an extension that `pluginkit` did not list, and opens the File System Extensions sheet directly. The sheet lists "Kong Remote Workspace FS" first, with its switch. Screenshots of the system show the sheet before and after the switch was turned on.
+- The Chinese names of the panes were read from the string tables of the system: 登录项与扩展 for Login Items & Extensions, 文件系统扩展 for File System Extensions.
+- Turning the switch on makes the system add `app.kong.fskit` to the record of section 6.2, `enabledModules.plist`. The status reads that record: with the name in it the status was `ready` and a mount worked, and with the record removed the status was `fskit_disabled`.
+- The record alone does not turn the module on. Written by hand, without the switch, it made the status `ready` while `mount` still failed with `Unable to invoke task`. Turning the switch on in System Settings ended that failure, so the mount tests turn it on too.
+
+### 11.3 Not verified
+
+- **The WinFsp installer step on Windows.** `build-windows.sh` ran from end to end, and its installer holds `drivers/winfsp/winfsp.msi` with the pinned SHA-256. The script compiled into that installer was read back: the step comes last in the install section, after the files are in place, and starts `$SYSDIR\msiexec.exe` through `runas` unless WinFsp is in `$PROGRAMFILES32\WinFsp`. On `build-pc` Kong found the installed WinFsp in `C:\Program Files (x86)\WinFsp`, whose `InstallDir` is in the 32-bit registry view, and a start that fails is reported as failed. The step itself did not run on a Windows desktop: the UAC prompt, the MSI installing and the machine being ready afterwards are untested, and neither `TestRealWinFspSetup` nor an install of the built installer ran.
+- **macOS 27.** No macOS 27 machine ran a mount; every VM is macOS 26.5.2. On the development Mac, which runs 27.3, only read-only checks ran: `/sbin/mount` still carries the FSKit code path, and `pluginkit` lists `app.kong.fskit` as elected, so the status there is `ready`. The path of section 6.2 for 27 (`FSVolume.DataCacheHandler`, no marker refresh) never ran.
+- **An engine working inside a mount.** The tests use plain file operations and everyday tools. A whole session in which Claude, Codex, Antigravity or Pi works inside a mounted workspace was not run in this round.
+- **A Mac that runs only the server.** A plain server tarball cannot register the extension with the system; that path was not exercised.
+
+### 11.4 Known limits that stay
+
+- A program that holds a file open across a change on the host reads the old content until it reopens the file (close-to-open).
+- A directory that is not watched shows a change after the 3-second cache time to live, on its next lookup.
+- `PutStat` after a write can overwrite a stat that was invalidated at the same moment.
+- A self-origin change event that lists several paths is dropped as a whole, which also drops the paths in it that another program changed in the same window.
+- `InvalidatePaths` drops the pages of a reported directory but not the stats and listings below it.
+- The marker refresh of macOS 26 has the two timing limits named in section 6.2.
+- The token of the FSKit bridge travels in the `kongws://` URL, which the mount table shows to the other local users of the same Mac.
+- The Windows installer finds an installed WinFsp only in `$PROGRAMFILES32\WinFsp`. One installed elsewhere makes every Kong install start the MSI again, with a UAC prompt.

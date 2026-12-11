@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"testing"
@@ -23,13 +24,29 @@ type mockWSFSTransport struct {
 	gen      uint64
 	streamCh chan string
 	failAll  bool
+	// offline fails every request the way the runner reports a host that
+	// has no link at the moment.
+	offline bool
+	// lapsed fails the data requests with an expired lease until the next
+	// renewal, as the host does for a device that slept past it.
+	lapsed bool
+	// gone makes a renewal answer that the host has no such lease.
+	gone bool
+	// failWriteCall is the 1-based number of the wsfs.write request that
+	// fails; 0 is none.
+	failWriteCall int
+	writeCalls    int
+	renewCalls    int
+	// streamEnd ends the open changes streams when closed.
+	streamEnd chan struct{}
 }
 
 func newMockWSFSTransport() *mockWSFSTransport {
 	return &mockWSFSTransport{
-		files:    make(map[string][]byte),
-		gen:      1,
-		streamCh: make(chan string, 16),
+		files:     make(map[string][]byte),
+		gen:       1,
+		streamCh:  make(chan string, 16),
+		streamEnd: make(chan struct{}),
 	}
 }
 
@@ -39,6 +56,18 @@ func (m *mockWSFSTransport) Call(_ context.Context, method string, in any, out a
 	m.calls = append(m.calls, method)
 	if m.failAll {
 		return errors.New("link_lost: peer offline")
+	}
+	if m.offline {
+		return errors.New(`workspace host "host-a" is offline`)
+	}
+	if method == "wsfs.lease.renew" {
+		m.renewCalls++
+		if m.gone {
+			return kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "workspace attachment lease not found")
+		}
+		m.lapsed = false
+	} else if m.lapsed {
+		return kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "workspace attachment lease expired")
 	}
 
 	rawIn, _ := json.Marshal(in)
@@ -90,11 +119,27 @@ func (m *mockWSFSTransport) Call(_ context.Context, method string, in any, out a
 	case "wsfs.write":
 		var req kongproto.WSFSWriteInput
 		_ = json.Unmarshal(rawIn, &req)
+		m.writeCalls++
+		if m.failWriteCall == m.writeCalls {
+			return errors.New("temporary transport failure")
+		}
 		m.writeSeq++
 		m.gen++
 		buf := append([]byte(nil), m.files[req.Path]...)
-		if req.Truncate && req.Offset == 0 {
+		// The host empties the file before the write whenever Truncate is
+		// set, whichever offset the write goes to.
+		if req.Truncate {
 			buf = nil
+		}
+		if req.TruncateSize != nil {
+			size := int(*req.TruncateSize)
+			if size <= len(buf) {
+				buf = buf[:size]
+			} else {
+				grown := make([]byte, size)
+				copy(grown, buf)
+				buf = grown
+			}
 		}
 		needLen := int(req.Offset) + len(req.Data)
 		if needLen > len(buf) {
@@ -128,12 +173,21 @@ func (m *mockWSFSTransport) Call(_ context.Context, method string, in any, out a
 }
 
 func (m *mockWSFSTransport) OpenChangesStream(ctx context.Context, _, _ string) (io.ReadCloser, error) {
+	m.mu.Lock()
+	gen := m.gen
+	m.mu.Unlock()
 	pr, pw := io.Pipe()
 	go func() {
 		defer pw.Close()
+		// Like the host, a stream opens with the generation it is at now.
+		if _, err := io.WriteString(pw, fmt.Sprintf(`{"type":"ping","workspace_gen":%d}`+"\n", gen)); err != nil {
+			return
+		}
 		for {
 			select {
 			case <-ctx.Done():
+				return
+			case <-m.streamEnd:
 				return
 			case line, ok := <-m.streamCh:
 				if !ok {
@@ -146,6 +200,69 @@ func (m *mockWSFSTransport) OpenChangesStream(ctx context.Context, _, _ string) 
 		}
 	}()
 	return pr, nil
+}
+
+// TestWSFSClientReportsChangeFoundAfterCopyRanOut covers a host change that
+// no report announced, because the file is not watched. The next time the
+// client has to ask the host again and the answer differs, the mount is
+// told, as it is for a reported change.
+func TestWSFSClientReportsChangeFoundAfterCopyRanOut(t *testing.T) {
+	tr := newMockWSFSTransport()
+	tr.files["main.go"] = []byte("v1\n")
+	var mu sync.Mutex
+	var invalidated []string
+	cli := New(Options{
+		Attachment: kongproto.WorkspaceAttachment{AttachmentID: "att-1", CapabilityToken: "tok-1", RepoName: "repo"},
+		Transport:  tr,
+		OnInvalidate: func(paths []string) {
+			mu.Lock()
+			invalidated = append(invalidated, paths...)
+			mu.Unlock()
+		},
+	})
+	defer cli.Close(true)
+	// The stream opens with a ping, which may clear the cache. Wait for it
+	// so that it cannot land between the reads below.
+	deadline := time.Now().Add(5 * time.Second)
+	for cli.streamGen.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if cli.streamGen.Load() == 0 {
+		t.Fatal("the changes stream did not open with a ping")
+	}
+	cli.cache.SetTTLs(30*time.Millisecond, 0)
+	ctx := context.Background()
+	if _, err := cli.Stat(ctx, "main.go"); err != nil {
+		t.Fatal(err)
+	}
+	tr.mu.Lock()
+	tr.files["main.go"] = []byte("v2, longer\n")
+	tr.mu.Unlock()
+	// The copy is still good, so nothing is asked and nothing is reported.
+	if _, err := cli.Stat(ctx, "main.go"); err != nil {
+		t.Fatal(err)
+	}
+	if len(invalidated) != 0 {
+		t.Fatalf("a change the client has not seen yet was reported: %v", invalidated)
+	}
+	// Once the copy ran out, the host's answer differs and the path is reported.
+	time.Sleep(60 * time.Millisecond)
+	if st, err := cli.Stat(ctx, "main.go"); err != nil || st.Size != 11 {
+		t.Fatalf("Stat after the copy ran out = %+v, %v", st, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(invalidated) != 1 || invalidated[0] != "main.go" {
+		t.Fatalf("reported %v, want main.go once", invalidated)
+	}
+	// An answer that matches the copy is not a change.
+	time.Sleep(60 * time.Millisecond)
+	if _, err := cli.Stat(ctx, "main.go"); err != nil {
+		t.Fatal(err)
+	}
+	if len(invalidated) != 1 {
+		t.Fatalf("an unchanged file was reported again: %v", invalidated)
+	}
 }
 
 func TestWSFSClientCacheCoalescingBypassAndSelfEcho(t *testing.T) {
@@ -182,6 +299,16 @@ func TestWSFSClientCacheCoalescingBypassAndSelfEcho(t *testing.T) {
 	defer cli.Close(true)
 
 	ctx := context.Background()
+
+	// The stream opens with a ping, which may clear the cache. Wait for it
+	// so that it cannot land between the two reads below.
+	deadline := time.Now().Add(5 * time.Second)
+	for cli.streamGen.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if cli.streamGen.Load() == 0 {
+		t.Fatal("the changes stream did not open with a ping")
+	}
 
 	// 1. Repeated read hits in-memory page cache (only one wsfs.read RPC).
 	b1, eof, err := cli.ReadAt(ctx, "main.go", 0, 1024)

@@ -310,14 +310,49 @@ func (lw *leaseWatcher) flushPending() {
 	}
 	slices.Sort(paths)
 	gen := lw.bumpGen()
-	lw.broadcast(kongproto.WSFSChangeEvent{
-		Type:               "changes",
-		AttachmentID:       lw.attachmentID,
-		WorkspaceGen:       gen,
-		ChangedPaths:       paths,
-		OriginAttachmentID: originID,
-		OriginWriteSeq:     originSeq,
-	})
+	if originID == "" {
+		lw.broadcast(kongproto.WSFSChangeEvent{
+			Type:         "changes",
+			AttachmentID: lw.attachmentID,
+			WorkspaceGen: gen,
+			ChangedPaths: paths,
+		})
+		return
+	}
+
+	// One batch can mix a write made through this lease with a change another
+	// program made on the host in the same window. The writer drops every
+	// batch that carries its own origin, so the two groups are sent apart.
+	now := time.Now()
+	selfPaths := make([]string, 0, len(paths))
+	otherPaths := make([]string, 0, len(paths))
+	lw.mu.Lock()
+	for _, p := range paths {
+		if se, ok := lw.selfEchoByRel[p]; ok && now.Before(se.expiresAt) {
+			selfPaths = append(selfPaths, p)
+		} else {
+			otherPaths = append(otherPaths, p)
+		}
+	}
+	lw.mu.Unlock()
+	if len(otherPaths) > 0 {
+		lw.broadcast(kongproto.WSFSChangeEvent{
+			Type:         "changes",
+			AttachmentID: lw.attachmentID,
+			WorkspaceGen: gen,
+			ChangedPaths: otherPaths,
+		})
+	}
+	if len(selfPaths) > 0 {
+		lw.broadcast(kongproto.WSFSChangeEvent{
+			Type:               "changes",
+			AttachmentID:       lw.attachmentID,
+			WorkspaceGen:       gen,
+			ChangedPaths:       selfPaths,
+			OriginAttachmentID: originID,
+			OriginWriteSeq:     originSeq,
+		})
+	}
 }
 
 // notifyMutation bumps WorkspaceGen synchronously on RPC writes and ensures
