@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"os"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 
 // ForkPlaceholderTitle formats a provisional title for a newly forked session.
 func ForkPlaceholderTitle(base string) string {
-	base = strings.TrimSpace(base)
+	base = strings.TrimSpace(citation.PromptDisplayText(base))
 	switch {
 	case base == "":
 		return "Fork"
@@ -386,7 +387,11 @@ func (s *Service) SetSessionSelection(sessionID, engine, model, effort, serviceT
 }
 
 // SetSessionSelectionFull persists extended execution selection fields (including Claude
-// context window, always-thinking, ultracode, and provider instance ID) on a session.
+// context window, always-thinking, ultracode, provider instance ID, and runtime mode) on a session.
+// A cross-engine pick on a started session is staged as PendingSelection so the live
+// provider session is not switched underneath the user; the next turn applies and
+// clears it, including backend continuations. A scheduled run with its own profile
+// leaves the pending selection in place.
 func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.SessionSelectionUpdate) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
@@ -405,17 +410,38 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 			wantEngine = agentproto.NormalizeEngine(upd.Engine)
 		}
 		sameEngine = wantEngine == curEngine
+		target := &st.UserSelection
+		changedAny := false
 		if wantEngine != curEngine {
-			if st.HasActiveWork() || st.MessageCount > 0 || len(st.ProviderThreads) > 0 {
-				rejectErr = errors.New("cross-engine switch on a started session applies on the next sent message")
-				return false
-			}
 			drv, inst := agentproto.DriverAndInstanceForEngine(wantEngine)
-			st.UserSelection.Driver = drv
-			st.UserSelection.ProviderInstanceID = inst
-			st.UserSelection.ContextWindow = ""
-			st.UserSelection.AlwaysThinking = nil
-			st.UserSelection.Ultracode = false
+			if st.HasActiveWork() || st.MessageCount > 0 || len(st.ProviderThreads) > 0 {
+				desired := st.UserSelection.Clone()
+				desired.Driver = drv
+				desired.ProviderInstanceID = inst
+				desired.Model = ""
+				desired.Effort = ""
+				desired.ServiceTier = ""
+				desired.ContextWindow = ""
+				desired.AlwaysThinking = nil
+				desired.Ultracode = false
+				st.PendingSelection = &desired
+				target = st.PendingSelection
+			} else {
+				st.UserSelection.Driver = drv
+				st.UserSelection.ProviderInstanceID = inst
+				st.UserSelection.ContextWindow = ""
+				st.UserSelection.AlwaysThinking = nil
+				st.UserSelection.Ultracode = false
+				st.PendingSelection = nil
+			}
+			changedAny = true
+		} else if st.PendingSelection != nil {
+			if strings.TrimSpace(upd.Engine) != "" {
+				st.PendingSelection = nil
+				changedAny = true
+			} else {
+				target = st.PendingSelection
+			}
 		}
 		nextInst := strings.TrimSpace(upd.ProviderInstanceID)
 		nextModel := strings.TrimSpace(upd.Model)
@@ -432,35 +458,41 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 			}
 			return *a == *b
 		}
-		changedAny := wantEngine != curEngine
-		if nextInst != "" && st.UserSelection.ProviderInstanceID != nextInst {
-			st.UserSelection.ProviderInstanceID = nextInst
+		if nextInst != "" && target.ProviderInstanceID != nextInst {
+			target.ProviderInstanceID = nextInst
 			changedAny = true
 		}
-		if st.UserSelection.Model != nextModel {
-			st.UserSelection.Model = nextModel
+		if target.Model != nextModel {
+			target.Model = nextModel
 			changedAny = true
 		}
-		if st.UserSelection.Effort != nextEffort {
-			st.UserSelection.Effort = nextEffort
+		if target.Effort != nextEffort {
+			target.Effort = nextEffort
 			changedAny = true
 		}
-		if (nextTier != "" || wantEngine != curEngine) && st.UserSelection.ServiceTier != nextTier {
-			st.UserSelection.ServiceTier = nextTier
+		if (nextTier != "" || wantEngine != curEngine) && target.ServiceTier != nextTier {
+			target.ServiceTier = nextTier
 			changedAny = true
 		}
-		if nextCtxWin != "" && st.UserSelection.ContextWindow != nextCtxWin {
-			st.UserSelection.ContextWindow = nextCtxWin
+		if nextCtxWin != "" && target.ContextWindow != nextCtxWin {
+			target.ContextWindow = nextCtxWin
 			changedAny = true
 		}
-		if upd.AlwaysThinking != nil && !sameBoolPtr(st.UserSelection.AlwaysThinking, upd.AlwaysThinking) {
+		if upd.AlwaysThinking != nil && !sameBoolPtr(target.AlwaysThinking, upd.AlwaysThinking) {
 			v := *upd.AlwaysThinking
-			st.UserSelection.AlwaysThinking = &v
+			target.AlwaysThinking = &v
 			changedAny = true
 		}
-		if upd.Ultracode != nil && st.UserSelection.Ultracode != *upd.Ultracode {
-			st.UserSelection.Ultracode = *upd.Ultracode
+		if upd.Ultracode != nil && target.Ultracode != *upd.Ultracode {
+			target.Ultracode = *upd.Ultracode
 			changedAny = true
+		}
+		if nextRuntime := strings.TrimSpace(upd.RuntimeMode); nextRuntime != "" {
+			nextRuntime = agentproto.NormalizeRuntimeMode(nextRuntime)
+			if st.RuntimeMode != nextRuntime {
+				st.RuntimeMode = nextRuntime
+				changedAny = true
+			}
 		}
 		return changedAny
 	})
@@ -471,10 +503,15 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if changed {
-		if sameEngine {
+		if sess.PendingSelection != nil {
+			s.retargetQueuedTurnSelection(sessionID, *sess.PendingSelection, sess.RuntimeMode)
+		} else {
+			s.retargetQueuedTurnSelection(sessionID, sess.UserSelection, sess.RuntimeMode)
+		}
+		if sameEngine && agentproto.EngineForProfile(sess.EffectiveUserSelection()) == sess.EffectiveEngine() {
 			if livePS := s.activeProviderSession(sessionID); livePS != nil && livePS.Alive() {
 				if q, ok := livePS.(pendingSelectionQueueSession); ok && s.isSessionBusyForQueue(sessionID, sess) {
-					q.QueuePendingSelection(sess.UserSelection)
+					q.QueuePendingSelection(sess.EffectiveUserSelection())
 				}
 			}
 		}

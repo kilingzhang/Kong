@@ -264,10 +264,11 @@ func (w *usageLimitRecoveryWorker) arm(sessionID, errMsg, resetAt string) {
 	})
 	w.mu.Unlock()
 
+	effective := sess.EffectiveUserSelection()
 	rec := &agentproto.UsageLimitRecoveryState{
-		Engine:             sess.EffectiveEngine(),
-		ProviderInstanceID: strings.TrimSpace(sess.UserSelection.ProviderInstanceID),
-		Model:              strings.TrimSpace(sess.UserSelection.Model),
+		Engine:             agentproto.EngineForProfile(effective),
+		ProviderInstanceID: strings.TrimSpace(effective.ProviderInstanceID),
+		Model:              strings.TrimSpace(effective.Model),
 		ResetAt:            resetTS.UTC().Format(time.RFC3339),
 		Attempt:            nextAttempt,
 		ArmedAtMs:          now.UnixMilli(),
@@ -330,6 +331,10 @@ func (w *usageLimitRecoveryWorker) rearmFromStore() {
 		_, _, _ = w.svc.store.UpdateSession(sessID, func(st *agentproto.Session) {
 			if st.UsageLimitRecovery != nil {
 				st.UsageLimitRecovery.Generation = gen
+				effective := st.EffectiveUserSelection()
+				st.UsageLimitRecovery.Engine = agentproto.EngineForProfile(effective)
+				st.UsageLimitRecovery.ProviderInstanceID = strings.TrimSpace(effective.ProviderInstanceID)
+				st.UsageLimitRecovery.Model = strings.TrimSpace(effective.Model)
 			}
 		})
 	}
@@ -397,7 +402,6 @@ func (w *usageLimitRecoveryWorker) onTimer(sessionID string, gen uint64) {
 		return
 	}
 	opts := agentproto.TurnOptions{
-		RuntimeMode:     sess.RuntimeMode,
 		IsSchedulerTurn: true,
 	}
 	_, _, _ = w.svc.executeScheduledOrDirectTurn(ctx, sessionID, "Continue", opts)

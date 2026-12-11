@@ -521,7 +521,8 @@ func (s *Service) HandleUpstreamThreadStatusChanged(threadID, nextStatus string)
 
 // HandleUpstreamThreadNameUpdated syncs an upstream thread title rename onto a subagent or parent session.
 func (s *Service) HandleUpstreamThreadNameUpdated(threadID, newTitle string) {
-	if s == nil || s.store == nil || strings.TrimSpace(newTitle) == "" {
+	newTitle = UpstreamSessionTitle(newTitle)
+	if s == nil || s.store == nil || newTitle == "" {
 		return
 	}
 	sess, _, ok := s.store.FindSessionByThreadID(threadID)

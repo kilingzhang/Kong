@@ -323,7 +323,7 @@ func TestNormalizeNodeConfigAIAndTranslationProvider(t *testing.T) {
 		Providers: []kongproto.AIProviderConfig{
 			{ID: "   ", Name: "EmptyID"},
 			{ID: " p1 ", Name: "  ", Protocol: "unknown", Enabled: false, BaseURL: " http://127.0.0.1:3425/v1/ ", DefaultModel: " m1 "},
-			{ID: "p2", Name: " Second ", Protocol: "", Enabled: true, BaseURL: "https://api.example/v1///", DefaultModel: " gpt-4o "},
+			{ID: "p2", Name: " Second ", Protocol: "", Enabled: true, BaseURL: "https://api.example/v1///", DefaultModel: " gpt-4o ", BackgroundModel: " flash "},
 			{ID: "p2", Name: "Duplicate", Enabled: false, BaseURL: "https://dup.example/v1"},
 		},
 		SystemOne: kongproto.SystemOneConfig{
@@ -347,7 +347,8 @@ func TestNormalizeNodeConfigAIAndTranslationProvider(t *testing.T) {
 		t.Fatalf("unexpected normalized p1: %+v", nc.AI.Providers[0])
 	}
 	if nc.AI.Providers[1].ID != "p2" || nc.AI.Providers[1].Name != "Second" ||
-		nc.AI.Providers[1].BaseURL != "https://api.example/v1" || nc.AI.Providers[1].DefaultModel != "gpt-4o" {
+		nc.AI.Providers[1].BaseURL != "https://api.example/v1" || nc.AI.Providers[1].DefaultModel != "gpt-4o" ||
+		nc.AI.Providers[1].BackgroundModel != "flash" {
 		t.Fatalf("unexpected normalized p2: %+v", nc.AI.Providers[1])
 	}
 	if nc.AI.DefaultProviderID != "p2" {

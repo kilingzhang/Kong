@@ -334,13 +334,73 @@ func TestSetSessionSelectionPersistenceAndGuards(t *testing.T) {
 		t.Fatalf("expected same-engine selection persisted, got %+v", updated.UserSelection)
 	}
 
-	// 3. Started session: cross-engine SetSessionSelection is rejected (must apply on next sent turn).
-	if _, _, err := svc.SetSessionSelection(sess.ID, agentproto.EngineCodex, "gpt-5.4", "high", ""); err == nil {
-		t.Fatal("expected error for cross-engine SetSessionSelection on started session")
+	// 3. Started session: cross-engine SetSessionSelection is staged as pending
+	// until the next non-scheduler turn; the live session stays untouched.
+	updated, _, err = svc.SetSessionSelection(sess.ID, agentproto.EngineCodex, "gpt-5.4", "high", "")
+	if err != nil {
+		t.Fatalf("SetSessionSelection cross-engine on started session: %v", err)
+	}
+	if updated.EffectiveEngine() != agentproto.EngineClaude || updated.UserSelection.Model != "claude-sonnet-4-6" {
+		t.Fatalf("started session must remain untouched after staged cross-engine set, got %+v", updated.UserSelection)
+	}
+	if updated.PendingSelection == nil || updated.PendingSelection.Driver != agentproto.DriverCodex ||
+		updated.PendingSelection.Model != "gpt-5.4" || updated.PendingSelection.Effort != "high" {
+		t.Fatalf("expected staged cross-engine selection, got %+v", updated.PendingSelection)
 	}
 	cur, _, ok := svc.FindSession(sess.ID)
-	if !ok || cur.EffectiveEngine() != agentproto.EngineClaude || cur.UserSelection.Model != "claude-sonnet-4-6" {
-		t.Fatalf("started session must remain untouched after rejected cross-engine set, got %+v", cur.UserSelection)
+	if !ok || cur.EffectiveEngine() != agentproto.EngineClaude || cur.UserSelection.Model != "claude-sonnet-4-6" || cur.PendingSelection == nil {
+		t.Fatalf("started session must keep live selection and staged pending selection, got %+v", cur.UserSelection)
+	}
+	proj, ok = svc.FindProject(proj.ID)
+	if !ok {
+		t.Fatalf("FindProject %s not found", proj.ID)
+	}
+	setup, err := svc.prepareTurnPlanAndProfile(context.Background(), cur, proj, agentproto.TurnOptions{})
+	if err != nil {
+		t.Fatalf("prepareTurnPlanAndProfile: %v", err)
+	}
+	if setup.effProfile.Driver != agentproto.DriverCodex || setup.effProfile.Model != "gpt-5.4" || setup.effProfile.Effort != "high" {
+		t.Fatalf("expected pending selection on next turn, got %+v", setup.effProfile)
+	}
+	setupOverride, err := svc.prepareTurnPlanAndProfile(context.Background(), cur, proj, agentproto.TurnOptions{
+		Engine: agentproto.EngineClaude, Model: "claude-haiku-4-5",
+	})
+	if err != nil {
+		t.Fatalf("prepareTurnPlanAndProfile override: %v", err)
+	}
+	if setupOverride.effProfile.Driver != agentproto.DriverClaude || setupOverride.effProfile.Model != "claude-haiku-4-5" {
+		t.Fatalf("expected explicit turn options to override pending selection, got %+v", setupOverride.effProfile)
+	}
+
+	// 4. A non-engine selection update edits the staged pick instead of cancelling it.
+	updated, _, err = svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
+		Model: "gpt-5.5", Effort: "low", RuntimeMode: agentproto.RuntimeModeReadOnly,
+	})
+	if err != nil {
+		t.Fatalf("SetSessionSelectionFull without engine: %v", err)
+	}
+	if updated.PendingSelection == nil || updated.PendingSelection.Model != "gpt-5.5" || updated.PendingSelection.Effort != "low" {
+		t.Fatalf("expected non-engine update to retarget pending selection, got %+v", updated.PendingSelection)
+	}
+	if updated.UserSelection.Model != "claude-sonnet-4-6" {
+		t.Fatalf("expected live selection to stay untouched, got %+v", updated.UserSelection)
+	}
+	if updated.RuntimeMode != agentproto.RuntimeModeReadOnly {
+		t.Fatalf("expected runtime mode persisted, got %q", updated.RuntimeMode)
+	}
+
+	// 5. An explicit pick of the live engine cancels the staged cross-engine selection.
+	updated, _, err = svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
+		Engine: agentproto.EngineClaude, Model: "claude-haiku-4-5",
+	})
+	if err != nil {
+		t.Fatalf("SetSessionSelectionFull explicit engine: %v", err)
+	}
+	if updated.PendingSelection != nil {
+		t.Fatalf("expected explicit live-engine pick to cancel pending selection, got %+v", updated.PendingSelection)
+	}
+	if updated.UserSelection.Model != "claude-haiku-4-5" {
+		t.Fatalf("expected explicit pick persisted on live selection, got %+v", updated.UserSelection)
 	}
 }
 
@@ -428,6 +488,7 @@ type crossEngineSteerMockDriver struct {
 	onStartEmitPart string
 	onOpenHook      func()
 	onStartHook     func()
+	steerHook       func(context.Context, ProviderTurnRequest) (string, bool, error)
 	autoComplete    bool
 }
 
@@ -545,7 +606,13 @@ func (s *crossEngineSteerMockSession) StartTurn(_ context.Context, req ProviderT
 	}
 	return turnID, nil
 }
-func (s *crossEngineSteerMockSession) SteerTurn(context.Context, ProviderTurnRequest) (string, bool, error) {
+func (s *crossEngineSteerMockSession) SteerTurn(ctx context.Context, req ProviderTurnRequest) (string, bool, error) {
+	s.drv.mu.Lock()
+	hook := s.drv.steerHook
+	s.drv.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, req)
+	}
 	return "", false, errors.New("unexpected same-engine SteerTurn on old engine")
 }
 func (s *crossEngineSteerMockSession) InterruptTurn(_ context.Context, _ string) error {
@@ -1108,6 +1175,21 @@ func TestMultiEngineCoordinatedRevertAndRollback(t *testing.T) {
 	}
 	if evs := svc.loadPersistedSchedulerEvents(sess.ID); len(evs) != 0 {
 		t.Fatalf("expected persisted provider_switch events after revert boundary pruned, got %+v", evs)
+	}
+	if revRes.Session.EffectiveUserSelectionEngine() != agentproto.EngineOpenCode {
+		t.Fatalf("revert dropped the user's latest OpenCode selection: user=%+v pending=%+v",
+			revRes.Session.UserSelection, revRes.Session.PendingSelection)
+	}
+	foundProj, ok := svc.FindProject(proj.ID)
+	if !ok {
+		t.Fatalf("FindProject %s not found", sess.ProjectID)
+	}
+	setup, err := svc.prepareTurnPlanAndProfile(context.Background(), revRes.Session, foundProj, agentproto.TurnOptions{})
+	if err != nil {
+		t.Fatalf("prepareTurnPlanAndProfile after revert: %v", err)
+	}
+	if setup.effProfile.Driver != agentproto.DriverACP || setup.effProfile.ProviderInstanceID != "acp:opencode" {
+		t.Fatalf("post-revert continuation did not use the latest selection: %+v", setup.effProfile)
 	}
 }
 

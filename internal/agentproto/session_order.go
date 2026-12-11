@@ -51,6 +51,10 @@ func CloneGoal(g *GoalState) *GoalState {
 
 func CloneSession(s Session) Session {
 	s.UserSelection = s.UserSelection.Clone()
+	if s.PendingSelection != nil {
+		cp := s.PendingSelection.Clone()
+		s.PendingSelection = &cp
+	}
 	s.SideChat = s.SideChat.Clone()
 	s.ProviderSubagent = s.ProviderSubagent.Clone()
 	s.ProviderThreads = slices.Clone(s.ProviderThreads)

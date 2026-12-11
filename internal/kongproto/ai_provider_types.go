@@ -34,6 +34,9 @@ type AIProviderConfig struct {
 	HasAPIKey       bool   `json:"has_api_key,omitempty"`
 	APIKey          string `json:"api_key,omitempty"`
 	ClearAPIKey     bool   `json:"clear_api_key,omitempty"`
+	// BackgroundModel names the model for small background tasks such as
+	// session titles and prompt suggestions. Empty falls back to DefaultModel.
+	BackgroundModel string `json:"background_model,omitempty"`
 }
 
 // SystemOneConfig configures this node's optional SystemOne Noul endpoint.

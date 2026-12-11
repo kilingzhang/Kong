@@ -24,8 +24,9 @@ func (s *Service) SteerTurn(ctx context.Context, opts agentproto.StartTurnOption
 }
 
 // SteerTurnDetailed injects a steering message into an active turn (steered == true),
-// interrupts and hands off to opts.Engine when steering across engines (steered == false),
-// or falls back to starting a new turn when idle (steered == false).
+// applies a selection change through the live provider when it supports that,
+// restarts the turn on the new selection when it does not, or falls back to
+// starting a new turn when idle (steered == false).
 func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
 	if err := s.checkSessionCreationPolicy(opts.SessionID); err != nil {
 		return agentproto.Session{}, "", false, err
@@ -45,8 +46,16 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 	if sess.ResourcePaused() {
 		return sess, "", false, agentproto.ErrResourcePaused
 	}
-	if targetEngine := strings.TrimSpace(opts.Engine); targetEngine != "" && agentproto.NormalizeEngine(targetEngine) != sess.EffectiveEngine() {
-		return s.steerCrossEngineTurn(ctx, sess, opts)
+	target := steerTargetSelection(sess, opts)
+	live := s.liveProviderSelection(sess)
+	liveEngine := sess.EffectiveEngine()
+	if live.available {
+		liveEngine = live.engine
+	}
+	engineSwitch := agentproto.EngineForProfile(target) != liveEngine
+	selectionSwitch := live.available && selectionSwitchRequired(target, live.profile)
+	if engineSwitch || (selectionSwitch && !canSteerSelectionSwitch(target, live.profile, live)) {
+		return s.restartTurnForSelectionSwitch(ctx, sess, opts)
 	}
 	if sess.Status == "running" {
 		if _, proj, okProj := s.store.FindSession(opts.SessionID); okProj {
@@ -55,7 +64,15 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 			cleanSkills = normalizeSkillInputs(opts.Skills)
 		}
 	}
-	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, opts); handled {
+	steerOpts := opts
+	steerOpts.Engine = agentproto.EngineForProfile(target)
+	steerOpts.Model = target.Model
+	steerOpts.ReasoningEffort = target.Effort
+	steerOpts.ServiceTier = target.ServiceTier
+	steerOpts.ContextWindow = target.ContextWindow
+	steerOpts.AlwaysThinking = cloneOptionalBool(target.AlwaysThinking)
+	steerOpts.Ultracode = target.Ultracode
+	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, steerOpts); handled {
 		if psErr != nil {
 			return agentproto.Session{}, "", false, psErr
 		}
@@ -64,16 +81,25 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 		}
 		return psSess, psTurnID, psSteered, nil
 	}
-	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.ToTurnOptions())
+	startOpts := opts
+	if latest, _, found := s.store.FindSession(opts.SessionID); found {
+		startOpts = startTurnOptionsWithSelection(opts, steerTargetSelection(latest, opts))
+	} else {
+		startOpts = startTurnOptionsWithSelection(opts, target)
+	}
+	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, startOpts.SessionID, startOpts.Prompt, startOpts.ToTurnOptions())
 	return startedSess, startedTurn, false, err
 }
 
-func (s *Service) steerCrossEngineTurn(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
+// restartTurnForSelectionSwitch stops the old turn and starts a fresh one with
+// the newest selection. It is used when the live provider cannot switch the
+// selection through steer, including cross-engine switches.
+func (s *Service) restartTurnForSelectionSwitch(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
-		return agentproto.Session{}, "", false, errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
+		return agentproto.Session{}, "", false, errors.New("The running agent still has background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 	}
 
 	handoff, ok := s.beginCrossEngineSteerHandoff(sess.ID)
@@ -116,7 +142,13 @@ func (s *Service) steerCrossEngineTurn(ctx context.Context, sess agentproto.Sess
 	// dips to 0 and idle server-restart monitors cannot interrupt the switch.
 	s.markCrossEngineSteerLaunching(sess.ID, handoff)
 
-	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.ToTurnOptions())
+	startOpts := opts
+	if refreshed, _, found := s.store.FindSession(opts.SessionID); found {
+		startOpts = startTurnOptionsWithSelection(opts, steerTargetSelection(refreshed, opts))
+	} else {
+		startOpts = startTurnOptionsWithSelection(opts, steerTargetSelection(latest, opts))
+	}
+	startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, startOpts.SessionID, startOpts.Prompt, startOpts.ToTurnOptions())
 	if err != nil {
 		return agentproto.Session{}, "", false, err
 	}

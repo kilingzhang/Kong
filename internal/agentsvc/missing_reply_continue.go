@@ -104,7 +104,6 @@ func (s *Service) tryRunMissingReplyContinue(
 		"max":        maxMissingReplyAutoContinues,
 	})
 	nextOpts := agentproto.TurnOptions{
-		RuntimeMode:     sess.RuntimeMode,
 		IsSchedulerTurn: true,
 	}
 	if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sess.ID, missingReplyContinuePrompt, nextOpts, nextEpoch); startErr != nil {

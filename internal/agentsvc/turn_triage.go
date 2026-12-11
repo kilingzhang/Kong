@@ -7,6 +7,7 @@ import (
 	"flag"
 	"kong/internal/agentproto"
 	"kong/internal/aiprovider"
+	"kong/internal/genui"
 	"kong/internal/kongproto"
 	"os"
 	"strings"
@@ -479,14 +480,15 @@ func isVerificationCommand(lowCmd string) bool {
 // settled with: the final reply item when the turn had one, which is the item
 // a transcript preview shows, and otherwise every assistant text of the turn.
 func summarizeReplyMarkdown(outcome TurnOutcome) string {
-	if outcome.AssistantItemText != "" {
-		return agentproto.PreviewMarkdownSource(outcome.AssistantItemText)
+	text := outcome.AssistantItemText
+	if text == "" {
+		text = outcome.AssistantText
 	}
-	return agentproto.PreviewMarkdownSource(outcome.AssistantText)
+	return agentproto.PreviewMarkdownSource(genui.StripReferences(text))
 }
 
 func summarizeAssistantForTriage(raw string, maxRunes int) string {
-	trimmed := strings.TrimSpace(raw)
+	trimmed := strings.TrimSpace(genui.StripReferences(raw))
 	if trimmed == "" {
 		return ""
 	}

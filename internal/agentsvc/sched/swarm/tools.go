@@ -267,14 +267,14 @@ func (m *Module) resolveAuthorForVerifier(caller callerIdentity, explicitAuthor 
 	if name := strings.TrimSpace(explicitAuthor); name != "" {
 		if rec, found, err := m.board.FindMember(caller.swarmID, name); err == nil && found {
 			prof := rec.Profile.Clone()
-			if sess, _, ok := m.host.FindSession(rec.SessionID); ok && hasProfileIdentity(sess.UserSelection) {
-				prof = sess.UserSelection.Clone()
+			if sess, _, ok := m.host.FindSession(rec.SessionID); ok && hasProfileIdentity(sess.EffectiveUserSelection()) {
+				prof = sess.EffectiveUserSelection()
 			}
 			return &prof, rec.SessionID
 		}
 	}
 	if !caller.isCoordinator {
-		prof := caller.session.UserSelection.Clone()
+		prof := caller.session.EffectiveUserSelection()
 		return &prof, caller.session.ID
 	}
 	// Coordinator did not name an author: pick the most recently updated non-killed edit worker.
@@ -295,13 +295,13 @@ func (m *Module) resolveAuthorForVerifier(caller callerIdentity, explicitAuthor 
 		}
 		if best != nil {
 			prof := best.Profile.Clone()
-			if sess, _, ok := m.host.FindSession(best.SessionID); ok && hasProfileIdentity(sess.UserSelection) {
-				prof = sess.UserSelection.Clone()
+			if sess, _, ok := m.host.FindSession(best.SessionID); ok && hasProfileIdentity(sess.EffectiveUserSelection()) {
+				prof = sess.EffectiveUserSelection()
 			}
 			return &prof, best.SessionID
 		}
 	}
-	prof := caller.session.UserSelection.Clone()
+	prof := caller.session.EffectiveUserSelection()
 	return &prof, caller.session.ID
 }
 
@@ -409,7 +409,7 @@ func (m *Module) handleModelSwitch(ctx context.Context, caller callerIdentity, a
 		return ManageResult{}, agentsvc.ErrSessionNotFound
 	}
 
-	nextProf := targetSess.UserSelection.Clone()
+	nextProf := targetSess.EffectiveUserSelection()
 	if slotOrID := strings.TrimSpace(args.Profile); slotOrID != "" {
 		resolved, err := m.host.ResolveProfile(slotOrID, targetSess, nil)
 		if err != nil {
@@ -427,6 +427,7 @@ func (m *Module) handleModelSwitch(ctx context.Context, caller callerIdentity, a
 
 	if _, err := m.host.UpdateSession(target.SessionID, func(s *agentproto.Session) {
 		s.UserSelection = nextProf.Clone()
+		s.PendingSelection = nil
 	}); err != nil {
 		return ManageResult{}, err
 	}

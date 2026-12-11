@@ -20,6 +20,9 @@ const (
 	// and replaced with a wellbeing helpline note. The provider sends no note text, so the
 	// client writes it.
 	TurnItemSourceAnswerWellbeing = "answer_wellbeing"
+	// TurnItemSourceProviderRetry marks a transient provider retry notice. Retry state is
+	// shown once in the connection banner instead of as timeline history.
+	TurnItemSourceProviderRetry = "provider_retry"
 	// TurnItemSourceWellbeingPrompt marks a presented answer that carries a wellbeing
 	// helpline note about the user's prompt.
 	TurnItemSourceWellbeingPrompt = "wellbeing_prompt"
@@ -38,6 +41,11 @@ func IsRestrictedAnswer(ti TurnItem) bool {
 	}
 	return ti.Source == TurnItemSourceAnswerHidden || ti.Source == TurnItemSourceAnswerBlocked ||
 		ti.Source == TurnItemSourceAnswerWellbeing
+}
+
+// IsProviderRetryNotice reports a transient retry row that must not appear in the timeline.
+func IsProviderRetryNotice(ti TurnItem) bool {
+	return ti.Kind == TurnItemKindNotification && ti.Source == TurnItemSourceProviderRetry
 }
 
 // AnsweredInputTurnItemID returns the canonical TurnItem.ID for an answered PendingRequestUserInput card.

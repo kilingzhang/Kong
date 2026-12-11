@@ -334,11 +334,11 @@ func (t *codexTurnTracker) recordRetryError(threadID, turnID, message string) (a
 	}
 	st.retrySeq++
 	item := agentproto.TurnItem{
-		ID:          fmt.Sprintf("%s-retry-%d", turn, st.retrySeq),
-		Kind:        agentproto.TurnItemKindNotification,
-		Source:      "provider_retry",
-		Text:        msg,
-		Status:      "failed",
+		ID:            fmt.Sprintf("%s-retry-%d", turn, st.retrySeq),
+		Kind:          agentproto.TurnItemKindNotification,
+		Source:        agentproto.TurnItemSourceProviderRetry,
+		Text:          msg,
+		Status:        "failed",
 		CompletedAtMs: time.Now().UnixMilli(),
 	}
 	st.retryItems = append(st.retryItems, item)

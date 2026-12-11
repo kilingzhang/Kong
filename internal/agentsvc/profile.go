@@ -199,12 +199,12 @@ func (r *ProfileRegistry) Delete(id string) error {
 	return nil
 }
 
-// Resolve resolves slotOrID against parent.UserSelection and optional author profile for PreferHeteroAuthor.
-// An empty slotOrID or "inherit" copies parent.UserSelection while keeping parent RuntimeMode untouched.
+// Resolve resolves slotOrID against the parent's newest user selection and optional author profile for PreferHeteroAuthor.
+// An empty slotOrID or "inherit" copies parent.EffectiveUserSelection while keeping parent RuntimeMode untouched.
 func (r *ProfileRegistry) Resolve(slotOrID string, parent agentproto.Session, author *agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
 	slot := strings.TrimSpace(slotOrID)
 	if slot == "" || strings.EqualFold(slot, agentproto.ProfileSlotInherit) {
-		inherited := agentproto.NormalizeExecutionProfile(parent.UserSelection)
+		inherited := parent.EffectiveUserSelection()
 		inherited.ID = agentproto.ProfileSlotInherit
 		return inherited, nil
 	}

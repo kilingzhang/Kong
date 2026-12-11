@@ -116,7 +116,6 @@ func (s *Service) handleSynchronousStartError(
 					s.EmitSchedulerEvent(sessionID, *action.TimelineEvent)
 				}
 				nextOpts := agentproto.TurnOptions{
-					RuntimeMode:     latest.RuntimeMode,
 					ProfileOverride: action.ProfileOverride,
 					Handoff:         action.Handoff,
 					AppendContext:   action.AppendContext,

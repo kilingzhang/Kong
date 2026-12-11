@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"strings"
 	"sync"
 )
@@ -199,8 +200,11 @@ func (s *Service) CreateSessionProposal(callerSessionID string, meta agentproto.
 	}
 	if meta.Title == "" {
 		firstLine := strings.TrimSpace(strings.Split(meta.Prompt, "\n")[0])
-		if len(firstLine) > 60 {
-			firstLine = firstLine[:60]
+		// The derived title is display text: it names a referenced session
+		// instead of showing its wire payload.
+		firstLine = citation.PromptDisplayText(firstLine)
+		if titleRunes := []rune(firstLine); len(titleRunes) > 60 {
+			firstLine = string(titleRunes[:60])
 		}
 		meta.Title = firstLine
 	}

@@ -170,7 +170,7 @@ func (d *Driver) syncExternalThreadsSelected(ctx context.Context, projectID stri
 		if filtered && !filterSet[strings.TrimSpace(sum.ConversationID)] {
 			continue
 		}
-		title := agentsvc.FirstNonEmptyString(sum.Title, agentsvc.DeriveSessionTitle(agentproto.UnwrapAntigravityTranscriptUserText(sum.Preview)), "Antigravity Session")
+		title := agentsvc.FirstNonEmptyString(agentsvc.UpstreamSessionTitle(sum.Title), agentsvc.DeriveSessionTitle(agentproto.UnwrapAntigravityTranscriptUserText(sum.Preview)), "Antigravity Session")
 		rec := agentproto.ThreadImportRecord{
 			ThreadID:    sum.ConversationID,
 			Title:       title,

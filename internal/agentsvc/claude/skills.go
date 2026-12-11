@@ -175,9 +175,9 @@ func scanClaudeSkillRoot(r claudeSkillRootSpec, addSkill func(filePath, defaultN
 			continue
 		}
 		full := filepath.Join(r.dir, entryName)
-		if entry.IsDir() {
+		if info, statErr := os.Stat(full); statErr == nil && info.IsDir() {
 			skillFile := filepath.Join(full, "SKILL.md")
-			if info, stErr := os.Stat(skillFile); stErr == nil && !info.IsDir() {
+			if skillInfo, stErr := os.Stat(skillFile); stErr == nil && !skillInfo.IsDir() {
 				addSkill(skillFile, entryName, r, false)
 			}
 			continue

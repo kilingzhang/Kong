@@ -204,7 +204,7 @@ func (s *Service) promoteOutOfTurnDriverTurnStart(sessionID, turnID string) {
 	s.markTurnSlotActive(sessionID)
 	s.startOutOfTurnRuntime(sessionID, turnID)
 	s.clearHeldTurnCompletion(sessionID)
-	s.beginTurnTracking(sessionID, "", sess.UserSelection.Clone(), true)
+	s.beginTurnTracking(sessionID, "", sess.EffectiveUserSelection(), true)
 	s.setTurnTrackingID(sessionID, turnID)
 	s.setTurnTrackingUserInput(sessionID, nil, nil, nil, nil, turnStartedAt)
 	if _, snap, uErr := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
@@ -297,7 +297,8 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	errClass := ClassifyErrorClass(errMsg)
 	if errClass == "usage_limit" && strings.TrimSpace(ev.ResetAt) == "" {
 		resolveCtx, resolveCancel := context.WithTimeout(s.SchedulerContext(), usageLimitResolveTimeout)
-		ev.ResetAt = s.ResolveUsageLimitResetAt(resolveCtx, sess.EffectiveEngine(), sess.UserSelection.ProviderInstanceID, sess.UserSelection.Model)
+		effective := sess.EffectiveUserSelection()
+		ev.ResetAt = s.ResolveUsageLimitResetAt(resolveCtx, agentproto.EngineForProfile(effective), effective.ProviderInstanceID, effective.Model)
 		resolveCancel()
 	}
 	ev.ErrorClass = errClass
@@ -389,7 +390,7 @@ func (s *Service) buildTurnOutcome(
 		TouchedFiles:         files,
 		RecentCommands:       cmds,
 		DurationMs:           durMs,
-		ActiveProfile:        sess.UserSelection.Clone(),
+		ActiveProfile:        sess.EffectiveUserSelection(),
 		DelegatedWakePending: s.sessionHasDelegatedWake(sessionID),
 		ErrorText:            errMsg,
 	}
@@ -490,7 +491,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 			s.sched.triage.updateTurnTriageOnSettled(sess, settledEpoch, outcome)
 		}
 		if !sess.IsSubagent() && completedOK && outcome.TurnID != "" {
-			titleStarted := s.maybeGenerateSessionTitle(sess, threadID, outcome.TurnID)
+			nativeTitleSample := s.maybeGenerateSessionTitle(sess, threadID, outcome.TurnID, outcome, willDrainQueue)
 			if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
 				s.invalidatePromptSuggestion(sessionID)
 				if len(restoreItems) > 0 {
@@ -505,10 +506,9 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 				go s.restoreCompactedDeveloperContext(sessionID, threadID, restoreItems)
 			}
 			if !willDrainQueue {
-				s.emitPendingDriverPromptSuggestion(sessionID, outcome.TurnID, threadID)
-				if !titleStarted {
-					s.maybeSamplePromptSuggestion(sess, threadID, outcome.TurnID)
-				}
+				driverSuggested := s.emitPendingDriverPromptSuggestion(sessionID, outcome.TurnID, threadID) ||
+					s.driverPromptSuggestionForTurn(sessionID, outcome.TurnID)
+				s.maybeSamplePromptSuggestion(sess, threadID, outcome.TurnID, outcome, nativeTitleSample, driverSuggested)
 			}
 			return
 		}
@@ -613,7 +613,6 @@ func (s *Service) runSettledHookContinuation(
 			nextPrompt = "Continue executing the active task."
 		}
 		nextOpts := agentproto.TurnOptions{
-			RuntimeMode:     sess.RuntimeMode,
 			ProfileOverride: action.ProfileOverride,
 			Handoff:         action.Handoff,
 			AppendContext:   action.AppendContext,
@@ -694,21 +693,56 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	s.providers.providerMu.Lock()
 	managed := s.providers.providerSessions[sess.ID]
 	var (
-		ps          ProviderSession
-		model       string
-		effort      string
-		serviceTier string
+		ps             ProviderSession
+		driverName     string
+		providerInst   string
+		serverID       string
+		model          string
+		effort         string
+		serviceTier    string
+		contextWindow  string
+		alwaysThinking *bool
+		ultracode      bool
 	)
 	if managed != nil {
 		ps = managed.ps
+		driverName = managed.driverName
+		providerInst = managed.providerInstID
+		serverID = managed.serverID
 		model = managed.model
 		effort = managed.effort
 		serviceTier = managed.serviceTier
+		contextWindow = managed.contextWindow
+		alwaysThinking = cloneOptionalBool(managed.alwaysThinking)
+		ultracode = managed.ultracode
 	}
 	s.providers.providerMu.Unlock()
 	if ps == nil || !ps.Alive() {
 		return agentproto.Session{}, "", false, false, nil
 	}
+	if strings.TrimSpace(driverName) == "" {
+		driverName = sess.UserSelection.Driver
+	}
+	if strings.TrimSpace(providerInst) == "" {
+		providerInst = sess.UserSelection.ProviderInstanceID
+	}
+	if strings.TrimSpace(serverID) == "" {
+		serverID = sess.UserSelection.ServerID
+	}
+	liveProfile := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
+		Driver:             driverName,
+		ProviderInstanceID: providerInst,
+		ServerID:           serverID,
+		Model:              model,
+		Effort:             effort,
+		ServiceTier:        serviceTier,
+		ContextWindow:      contextWindow,
+		AlwaysThinking:     cloneOptionalBool(alwaysThinking),
+		Ultracode:          ultracode,
+	})
+	liveEngine := agentproto.EngineForProfile(liveProfile)
+	target := steerTargetSelection(sess, opts)
+	selectionChanged := selectionSwitchRequired(target, liveProfile)
 	expectedTurnID := s.activeTurn(sess.ID)
 	hostManaged := usesHostManagedTurnLifecycle(ps)
 	if !hostManaged && (sess.Status != "running" || expectedTurnID == "") {
@@ -726,19 +760,20 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		TurnIDHint:      expectedTurnID,
 		ClientMessageID: steerClientID,
 		Prompt:          orchestratorExecuteSteerDirective(sess, opts.Prompt),
-		RawPrompt:      opts.Prompt,
-		Model:          firstNonEmptyString(opts.Model, model),
-		Effort:         firstNonEmptyString(opts.ReasoningEffort, effort),
-		ServiceTier:    firstNonEmptyString(opts.ServiceTier, serviceTier),
-		ContextWindow:  firstNonEmptyString(opts.ContextWindow, sess.UserSelection.ContextWindow),
-		AlwaysThinking: firstNonNilBool(opts.AlwaysThinking, sess.UserSelection.AlwaysThinking),
-		Ultracode:      opts.Ultracode || sess.UserSelection.Ultracode,
-		RuntimeMode:    agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode)),
-		Attachments:    cleanAttachments,
-		Media:          cleanMedia,
-		Skills:         cleanSkills,
-		Mentions:       cleanMentions,
-		ExtraContext:   opts.ExtraContext,
+		RawPrompt:       opts.Prompt,
+		Model:           firstNonEmptyString(opts.Model, model),
+		Effort:          firstNonEmptyString(opts.ReasoningEffort, effort),
+		ServiceTier:     firstNonEmptyString(opts.ServiceTier, serviceTier),
+		ContextWindow:   firstNonEmptyString(opts.ContextWindow, contextWindow),
+		AlwaysThinking:  firstNonNilBool(opts.AlwaysThinking, alwaysThinking),
+		Ultracode:       opts.Ultracode || ultracode,
+		RuntimeMode:     agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode)),
+		Profile:         target,
+		Attachments:     cleanAttachments,
+		Media:           cleanMedia,
+		Skills:          cleanSkills,
+		Mentions:        cleanMentions,
+		ExtraContext:    opts.ExtraContext,
 	}
 	turnID, steered, err := ps.SteerTurn(ctx, req)
 	if err != nil {
@@ -750,6 +785,15 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	}
 	if turnID == "" {
 		turnID = expectedTurnID
+	}
+	if selectionChanged {
+		prior := sess.EffectiveUserSelection()
+		s.updateManagedSteerSelection(sess.ID, ps, target)
+		s.persistSteerSelection(sess.ID, prior, target, liveEngine)
+		if latest, _, ok := s.store.FindSession(sess.ID); ok {
+			s.retargetQueuedTurnSelection(sess.ID, latest.EffectiveUserSelection(), latest.RuntimeMode)
+			sess = latest
+		}
 	}
 	if hostManaged {
 		if latest, _, ok := s.store.FindSession(sess.ID); ok {

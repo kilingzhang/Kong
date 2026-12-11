@@ -213,6 +213,80 @@ func TestMergeBackRejectsRunningSideChat(t *testing.T) {
 	}
 }
 
+func TestCancelMergeBackClearsQueuedContext(t *testing.T) {
+	svc, _, parent := newSideChatTestService(t)
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(st *agentproto.Session) {
+		sc := st.EnsureSideChatState()
+		sc.MergeBackPending = true
+		sc.MergeBackDigest = "- User: hello\n- Assistant: hi"
+		sc.MergeBackSourceSessionID = side.ID
+		sc.MergedBackAt = &now
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.TestStore().UpdateSession(side.ID, func(st *agentproto.Session) {
+		st.EnsureSideChatState().MergedBackAt = &now
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	updated, _, err := svc.CancelMergeBackSideChat(context.Background(), side.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ID != parent.ID || updated.SideChat == nil || updated.SideChat.MergeBackPending ||
+		updated.SideChat.MergeBackDigest != "" || updated.SideChat.MergeBackSourceSessionID != "" ||
+		updated.SideChat.MergedBackAt != nil {
+		t.Fatalf("cancel did not clear the queued merge-back: %+v", updated.SideChat)
+	}
+	storedParent, _, ok := svc.TestStore().FindSessionAny(parent.ID)
+	if !ok || storedParent.SideChat == nil || storedParent.SideChat.MergeBackPending {
+		t.Fatalf("parent still has a queued merge-back: %+v", storedParent.SideChat)
+	}
+	storedSide, _, ok := svc.TestStore().FindSessionAny(side.ID)
+	if !ok || storedSide.SideChat == nil || storedSide.SideChat.MergedBackAt != nil {
+		t.Fatalf("side chat still has a merge-back marker: %+v", storedSide.SideChat)
+	}
+	if again, _, err := svc.CancelMergeBackSideChat(context.Background(), side.ID); err != nil ||
+		again.SideChat == nil || again.SideChat.MergeBackPending {
+		t.Fatalf("cancel should be idempotent: sess=%+v err=%v", again.SideChat, err)
+	}
+	if _, _, err := svc.CancelMergeBackSideChat(context.Background(), "missing"); !errors.Is(err, agentsvc.ErrSessionNotFound) {
+		t.Fatalf("cancel with a missing side chat returned %v", err)
+	}
+	if _, _, err := svc.CancelMergeBackSideChat(context.Background(), parent.ID); err == nil {
+		t.Fatal("cancel on a non-side-chat session should fail")
+	}
+}
+
+func TestCancelMergeBackIgnoresAnotherSource(t *testing.T) {
+	svc, _, parent := newSideChatTestService(t)
+	side, _, err := svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.TestStore().UpdateSession(parent.ID, func(st *agentproto.Session) {
+		sc := st.EnsureSideChatState()
+		sc.MergeBackPending = true
+		sc.MergeBackDigest = "- User: keep me"
+		sc.MergeBackSourceSessionID = "another-side"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updated, _, err := svc.CancelMergeBackSideChat(context.Background(), side.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.SideChat == nil || !updated.SideChat.MergeBackPending || updated.SideChat.MergeBackSourceSessionID != "another-side" {
+		t.Fatalf("cancel cleared a merge-back owned by another side chat: %+v", updated.SideChat)
+	}
+}
+
 func TestStripMergeBackPrefix(t *testing.T) {
 	prefix := agentsvc.TestMakeMergeBackPrefix("- User: hello")
 	text := prefix + "\n\nUser message:\nWhat changed?"

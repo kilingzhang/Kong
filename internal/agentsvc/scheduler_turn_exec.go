@@ -99,13 +99,16 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 		effProfile = agentproto.NormalizeExecutionProfile(*plan.ProfileOverride)
 	} else {
 		effProfile = sess.UserSelection.Clone()
-		prevEngine := sess.EffectiveEngine()
+		if sess.PendingSelection != nil {
+			effProfile = sess.PendingSelection.Clone()
+		}
+		prevEngine := agentproto.EngineForProfile(effProfile)
 		if strings.TrimSpace(opts.Engine) != "" {
 			nextEngine := agentproto.NormalizeEngine(opts.Engine)
 			drv, inst := agentproto.DriverAndInstanceForEngine(nextEngine)
-			effProfile.Driver = drv
-			effProfile.ProviderInstanceID = inst
 			if nextEngine != prevEngine {
+				effProfile.Driver = drv
+				effProfile.ProviderInstanceID = inst
 				// Cross-engine switch: never carry the previous engine's model, effort,
 				// or service tier slug into the target engine unless explicitly provided.
 				effProfile.Model = ""
@@ -114,6 +117,11 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 				effProfile.ContextWindow = ""
 				effProfile.AlwaysThinking = nil
 				effProfile.Ultracode = false
+			} else {
+				effProfile.Driver = drv
+				if strings.TrimSpace(effProfile.ProviderInstanceID) == "" {
+					effProfile.ProviderInstanceID = inst
+				}
 			}
 		}
 		if strings.TrimSpace(opts.Model) != "" {
@@ -756,6 +764,7 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 	// Recognize shared Codex and shared Antigravity ACP threads loaded in Service so Evaluate
 	// accurately reports reuse / switch_model_in_session on in-session phase switches.
 	if activeBinding, hasActive := sess.ActiveThread(); hasActive && activeBinding.NativeThreadID != "" {
+		effective := sess.EffectiveUserSelection()
 		tid := strings.TrimSpace(activeBinding.NativeThreadID)
 		drv := strings.ToLower(strings.TrimSpace(activeBinding.Driver))
 		switch drv {
@@ -769,9 +778,12 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 						ServerID:           activeBinding.ServerID,
 						NativeThreadID:     tid,
 						RuntimeMode:        agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
-						Model:              sess.UserSelection.Model,
-						Effort:             sess.UserSelection.Effort,
-						ServiceTier:        sess.UserSelection.ServiceTier,
+						Model:              effective.Model,
+						Effort:             effective.Effort,
+						ServiceTier:        effective.ServiceTier,
+						ContextWindow:      effective.ContextWindow,
+						AlwaysThinking:     cloneOptionalBool(effective.AlwaysThinking),
+						Ultracode:          effective.Ultracode,
 					}
 				}
 			}
@@ -790,8 +802,12 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 					ServerID:           activeBinding.ServerID,
 					NativeThreadID:     tid,
 					RuntimeMode:        agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
-					Model:              sess.UserSelection.Model,
-					Effort:             sess.UserSelection.Effort,
+					Model:              effective.Model,
+					Effort:             effective.Effort,
+					ServiceTier:        effective.ServiceTier,
+					ContextWindow:      effective.ContextWindow,
+					AlwaysThinking:     cloneOptionalBool(effective.AlwaysThinking),
+					Ultracode:          effective.Ultracode,
 				}
 			}
 		}

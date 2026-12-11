@@ -142,7 +142,7 @@ func (s *Service) webhookBaseURL() string {
 	if s.callbacks.webhookBaseURLFn != nil {
 		return strings.TrimRight(strings.TrimSpace(s.callbacks.webhookBaseURLFn()), "/")
 	}
-	ep := strings.TrimSpace(s.serverEndpoint)
+	ep := strings.TrimSpace(s.endpoints.endpoint)
 	if strings.HasPrefix(ep, "http://") || strings.HasPrefix(ep, "https://") {
 		return strings.TrimRight(ep, "/")
 	}

@@ -27,15 +27,15 @@ func (s *Service) hydrateMultiEngineSession(ctx context.Context, sess agentproto
 	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
 
 	res := agentproto.HydrateResult{
-		Session:         sess,
-		ActiveTurnID:    s.activeTurn(sess.ID),
-		PendingRequests: s.PendingRequests(sess.ID),
-		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
+		Session:             sess,
+		ActiveTurnID:        s.activeTurn(sess.ID),
+		PendingRequests:     s.PendingRequests(sess.ID),
+		AnsweredInputs:      s.answeredInputsForSession(sess.ID),
 		QueuedTurns:         s.QueuedTurns(sess.ID),
 		PendingSystemEvents: s.PendingSystemEvents(sess.ID),
 		TokenUsage:          s.tokenUsageForSession(sess.ID),
-		Goal:            agentproto.CloneGoal(sess.Schedulers.Goal),
-		LastSeq:         s.SessionLastSeq(sess.ID),
+		Goal:                agentproto.CloneGoal(sess.Schedulers.Goal),
+		LastSeq:             s.SessionLastSeq(sess.ID),
 	}
 
 	preSeq := res.LastSeq
@@ -752,7 +752,8 @@ func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess agentpr
 	if lastKeptEngine != "" && rw.keptTurnsByEngine[nextActiveEngine] == 0 {
 		nextActiveEngine = lastKeptEngine
 	}
-	activeEngineDropped := rw.dropEngineBindings[nextActiveEngine]
+	targetEngine := sess.EffectiveUserSelectionEngine()
+	activeEngineDropped := rw.dropEngineBindings[nextActiveEngine] || rw.dropEngineBindings[targetEngine]
 	var rewindDigest string
 	if activeEngineDropped && len(keptTurns) > 0 {
 		rewindDigest = BuildPortableHistoryHandoff(
@@ -805,12 +806,23 @@ func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess agentpr
 			}
 		}
 		if nextActiveEngine != "" && nextActiveEngine != st.EffectiveEngine() {
-			drv, inst := agentproto.DriverAndInstanceForEngine(nextActiveEngine)
-			st.UserSelection.Driver = drv
-			st.UserSelection.ProviderInstanceID = inst
-			st.UserSelection.Model = ""
-			st.UserSelection.Effort = ""
-			st.UserSelection.ServiceTier = ""
+			latest := st.EffectiveUserSelection()
+			latestEngine := agentproto.EngineForProfile(latest)
+			if latestEngine != nextActiveEngine {
+				desired := latest.Clone()
+				st.PendingSelection = &desired
+			}
+			if latestEngine != nextActiveEngine || st.PendingSelection != nil {
+				drv, inst := agentproto.DriverAndInstanceForEngine(nextActiveEngine)
+				st.UserSelection.Driver = drv
+				st.UserSelection.ProviderInstanceID = inst
+				st.UserSelection.Model = ""
+				st.UserSelection.Effort = ""
+				st.UserSelection.ServiceTier = ""
+				st.UserSelection.ContextWindow = ""
+				st.UserSelection.AlwaysThinking = nil
+				st.UserSelection.Ultracode = false
+			}
 		}
 		st.Status = "idle"
 		st.AwaitingInput = false

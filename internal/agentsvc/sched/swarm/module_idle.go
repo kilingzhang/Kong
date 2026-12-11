@@ -330,7 +330,7 @@ func (m *Module) memberRuntimeLookup(rec MemberRecord) MemberRuntimeState {
 			return MemberRuntimeState{}
 		}
 	}
-	prof := sess.UserSelection.Clone()
+	prof := sess.EffectiveUserSelection()
 	var lastRead int64
 	if sess.Schedulers.Swarm != nil {
 		lastRead = sess.Schedulers.Swarm.LastReadSeq

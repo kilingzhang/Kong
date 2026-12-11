@@ -431,7 +431,7 @@ func (hc *HookChainRunner) tryFaultRecovery(s *agentproto.Session, outcome TurnO
 	}
 	current := outcome.ActiveProfile
 	if strings.TrimSpace(current.ID) == "" && strings.TrimSpace(current.Driver) == "" {
-		current = s.UserSelection
+		current = s.EffectiveUserSelection()
 	}
 	currentID := strings.TrimSpace(current.ID)
 	sid := strings.TrimSpace(s.ID)

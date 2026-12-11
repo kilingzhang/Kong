@@ -247,6 +247,7 @@ type SessionSelectionUpdate struct {
 	Model              string
 	Effort             string
 	ServiceTier        string
+	RuntimeMode        string
 	ContextWindow      string
 	AlwaysThinking     *bool
 	Ultracode          *bool

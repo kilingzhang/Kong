@@ -427,6 +427,7 @@ func buildSubagentMetaAndItem(sess agentproto.Session, entry *liveSubagentEntry,
 	if progress == "" && entry != nil && len(entry.item.Subagents) > 0 {
 		progress = entry.item.Subagents[0].Progress
 	}
+	selection := sess.EffectiveUserSelection()
 	meta := agentproto.SubagentStateMeta{
 		SubagentID:             firstNonEmptyString(sm.SubagentID, "codex:"+threadID),
 		SessionID:              sess.ID,
@@ -435,8 +436,8 @@ func buildSubagentMetaAndItem(sess agentproto.Session, entry *liveSubagentEntry,
 		Role:                   sm.Role,
 		Title:                  title,
 		Origin:                 firstNonEmptyString(sm.Origin, agentproto.SubagentOriginProviderNative),
-		Model:                  sess.UserSelection.Model,
-		ReasoningEffort:        sess.UserSelection.Effort,
+		Model:                  selection.Model,
+		ReasoningEffort:        selection.Effort,
 		Status:                 status,
 		Message:                msg,
 		Result:                 resultSource,

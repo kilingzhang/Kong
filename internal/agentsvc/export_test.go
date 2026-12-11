@@ -134,7 +134,7 @@ func (s *Service) TestHandleDriverSessionEvent(sessionID string, ev agentproto.S
 	s.handleDriverSessionEvent(sessionID, ev)
 }
 func (s *Service) TestMaybeSamplePromptSuggestion(sess agentproto.Session, threadID, turnID string) {
-	s.maybeSamplePromptSuggestion(sess, threadID, turnID)
+	s.maybeSamplePromptSuggestion(sess, threadID, turnID, TurnOutcome{}, false, false)
 }
 func (s *Service) TestInjectStreamState(sessionID, turnID string, itemID string, it agentproto.TurnItem) {
 	s.streams.streamMu.Lock()

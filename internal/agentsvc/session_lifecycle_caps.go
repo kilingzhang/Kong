@@ -642,14 +642,15 @@ func (s *Service) ExportSessionTranscript(ctx context.Context, targetID, format 
 	usage := s.TokenUsageForSession(target.ID)
 
 	if fmtMode == "json" {
+		selection := target.EffectiveUserSelection()
 		return json.Marshal(map[string]any{
 			"session_id":    target.ID,
 			"project_id":    target.ProjectID,
 			"project_root":  proj.RootPath,
 			"title":         target.Title,
 			"status":        target.Status,
-			"engine":        target.EffectiveEngine(),
-			"model":         target.UserSelection.Model,
+			"engine":        agentproto.EngineForProfile(selection),
+			"model":         selection.Model,
 			"runtime_mode":  agentproto.NormalizeRuntimeMode(target.RuntimeMode),
 			"format":        "json",
 			"turn_count":    len(turns),
@@ -669,9 +670,10 @@ func (s *Service) ExportSessionTranscript(ctx context.Context, targetID, format 
 	if proj.RootPath != "" {
 		fmt.Fprintf(&b, "- Project: `%s`\n", proj.RootPath)
 	}
-	fmt.Fprintf(&b, "- Engine: `%s`", target.EffectiveEngine())
-	if target.UserSelection.Model != "" {
-		fmt.Fprintf(&b, " | Model: `%s`", target.UserSelection.Model)
+	selection := target.EffectiveUserSelection()
+	fmt.Fprintf(&b, "- Engine: `%s`", agentproto.EngineForProfile(selection))
+	if selection.Model != "" {
+		fmt.Fprintf(&b, " | Model: `%s`", selection.Model)
 	}
 	fmt.Fprintf(&b, " | Mode: `%s`\n", agentproto.NormalizeRuntimeMode(target.RuntimeMode))
 	if usage != nil && usage.TotalTokens > 0 {

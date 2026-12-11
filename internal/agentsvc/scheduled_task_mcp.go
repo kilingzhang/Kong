@@ -303,6 +303,7 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller age
 		cmdID = caller.ID + ":" + reqID
 	}
 
+	selection := caller.EffectiveUserSelection()
 	created, err := s.UpsertScheduledTask(ctx, agentproto.ScheduledTaskUpsertInput{
 		UseDefaultDevice:   in.UseDefaultDevice,
 		DeviceRequirements: in.DeviceRequirements,
@@ -315,10 +316,10 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller age
 		SessionID:          sessionID,
 		ThreadMode:         threadMode,
 		WorkspaceStrategy:  ws,
-		Engine:             caller.EffectiveEngine(),
-		Model:              caller.UserSelection.Model,
-		ReasoningEffort:    caller.UserSelection.Effort,
-		ServiceTier:        caller.UserSelection.ServiceTier,
+		Engine:             agentproto.EngineForProfile(selection),
+		Model:              selection.Model,
+		ReasoningEffort:    selection.Effort,
+		ServiceTier:        selection.ServiceTier,
 		RuntimeMode:        agentproto.NormalizeRuntimeMode(caller.RuntimeMode),
 		CreatedBy:          "agent",
 		CreationSource:     "mcp",

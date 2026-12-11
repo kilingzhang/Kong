@@ -7,6 +7,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"kong/internal/agentproto"
+	"kong/internal/genui"
 	"kong/internal/redact"
 	"slices"
 	"strconv"
@@ -293,7 +294,7 @@ func (s *Service) backfillTriageSummaryMarkdown(sessionID string, turns []agentp
 	if reply == "" {
 		return
 	}
-	summaryMarkdown := agentproto.PreviewMarkdownSource(reply)
+	summaryMarkdown := agentproto.PreviewMarkdownSource(genui.StripReferences(reply))
 	// The digest is derived data, so the session keeps its place in the index.
 	if _, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
 		if st.Triage == nil || st.Triage.SummaryMarkdown != "" || st.Triage.TurnID != sess.Triage.TurnID {
@@ -467,6 +468,9 @@ func (s *Service) Close() error {
 	}
 	if s.sessionServices != nil {
 		_ = s.sessionServices.Close(context.Background())
+	}
+	if s.sessionSearch.index != nil {
+		_ = s.sessionSearch.index.Close()
 	}
 	_ = s.store.Close()
 	if s.db != nil {

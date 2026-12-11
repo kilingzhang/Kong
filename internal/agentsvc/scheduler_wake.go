@@ -50,7 +50,6 @@ func (s *Service) wakeSessionDetailed(ctx context.Context, sessionID, prompt str
 	// and bind it to the Service lifecycle instead.
 	wakeCtx := s.serviceRunCtx()
 	opts := agentproto.TurnOptions{
-		RuntimeMode:     sess.RuntimeMode,
 		IsSchedulerTurn: true,
 		SkipTranslation: true,
 	}

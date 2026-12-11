@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/kongrpc"
 	"kong/internal/liveactivity"
 	"kong/locales"
@@ -339,7 +340,7 @@ func (c *Controller) computeLiveActivitySnapshot(now time.Time) liveactivity.Sna
 	rowCount := min(len(cands), LiveActivityMaxRows)
 	rows := make([]liveactivity.ActivityRow, 0, rowCount)
 	for _, cand := range cands[:rowCount] {
-		rowTitle := strings.TrimSpace(agentproto.CleanSubagentResultPreview(cand.info.Title, 0))
+		rowTitle := strings.TrimSpace(agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(cand.info.Title), 0))
 		if rowTitle == "" {
 			rowTitle = tx.AgentUntitledSession()
 		}

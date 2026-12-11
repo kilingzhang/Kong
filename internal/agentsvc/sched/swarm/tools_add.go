@@ -171,7 +171,7 @@ func (m *Module) resolveSwarmWorkerSpec(caller callerIdentity, args ManageArgs, 
 		// Strict mode: all workers inherit Coordinator's single profile without embedded Orchestrator or hot promotion.
 		prof, err := m.host.ResolveProfile(agentproto.ProfileSlotInherit, coordSess, nil)
 		if err != nil {
-			prof = coordSess.UserSelection.Clone()
+			prof = coordSess.EffectiveUserSelection()
 		}
 		spec.resolvedProfile = prof
 		spec.needsWorktree = archetype == ArchetypeScopedEdit || archetype == ArchetypeComplexModule

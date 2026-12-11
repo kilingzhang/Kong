@@ -254,14 +254,14 @@ func applyRolloutCompactionPostLocked(state *codexWireRolloutState, turn *codexW
 	if state.pendingCompactIdx >= 0 && state.pendingCompactIdx < len(state.entries) {
 		e := &state.entries[state.pendingCompactIdx]
 		e.CompactionPostTok = postTok
-		e.Preview = fmt.Sprintf("%d → %d tokens", e.CompactionPreTok, e.CompactionPostTok)
+		e.Preview = fmt.Sprintf("%s → %s tokens", formatWireTokensCompactShort(e.CompactionPreTok), formatWireTokensCompactShort(e.CompactionPostTok))
 		recomputeCompactionBucketTokens(e.CompactionSummary, postTok)
 		state.pendingCompactIdx = -1
 	}
 	if turn.pendingCompactIdx >= 0 && turn.pendingCompactIdx < len(turn.summary.Entries) {
 		e := &turn.summary.Entries[turn.pendingCompactIdx]
 		e.CompactionPostTok = postTok
-		e.Preview = fmt.Sprintf("%d → %d tokens", e.CompactionPreTok, e.CompactionPostTok)
+		e.Preview = fmt.Sprintf("%s → %s tokens", formatWireTokensCompactShort(e.CompactionPreTok), formatWireTokensCompactShort(e.CompactionPostTok))
 		recomputeCompactionBucketTokens(e.CompactionSummary, postTok)
 		turn.summary.CompactionPostTok = postTok
 		turn.pendingCompactIdx = -1

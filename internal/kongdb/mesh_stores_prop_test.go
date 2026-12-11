@@ -273,16 +273,21 @@ func TestProp_PeerNodeStoreMatchesModel(t *testing.T) {
 type pairedModel struct{ rows map[string]PairedDeviceRow }
 
 // upsert mirrors the trust rules of paired_devices: the id is trimmed, only the
-// shared iCloud kind may persist a plaintext token, only directly paired devices
-// carry a bound device key, authz_version is at least 1, created_at is fixed by
-// the first insert, and one token hash can never authenticate two rows. It
-// reports false when the write must be rejected.
+// shared iCloud kind may persist a plaintext token, a device-bound iCloud
+// credential carries a proof key instead, authz_version is at least 1,
+// created_at is fixed by the first insert, and one token hash can never
+// authenticate two rows. It reports false when the write must be rejected.
 func (m *pairedModel) upsert(in PairedDeviceRow, storedKind string) bool {
 	r := in
 	r.ID = strings.TrimSpace(r.ID)
+	r.DeviceID = strings.TrimSpace(r.DeviceID)
 	r.Kind = storedKind
 	if storedKind == "icloud" {
-		r.PairingDeviceKey = ""
+		if r.DeviceID != "" {
+			r.TokenPlaintext = ""
+		} else {
+			r.PairingDeviceKey = ""
+		}
 	} else {
 		r.TokenPlaintext = ""
 	}
@@ -333,6 +338,7 @@ func genPairedDraw() *rapid.Generator[pairedDraw] {
 			Label:            genEdgeText().Draw(t, "label"),
 			ScreenView:       rapid.Bool().Draw(t, "screen_view"),
 			DesktopControl:   rapid.Bool().Draw(t, "desktop_control"),
+			RemoteExec:       rapid.Bool().Draw(t, "remote_exec"),
 			AuthzVersion:     rapid.IntRange(-1, 4).Draw(t, "authz"),
 			CreatedAtMs:      genTieMs().Draw(t, "created"),
 			LastSeenAtMs:     rapid.Int64Range(0, 1<<41).Draw(t, "last_seen"),
@@ -401,8 +407,9 @@ func pairedDeviceActions(db *DB, model *pairedModel) map[string]func(*rapid.T) {
 // rejected write changes nothing (a failed replace keeps every earlier
 // pairing), and grants, device ids and keys round-trip byte for byte.
 // The raw-SQL checks pin the trust rules without going through the accessors:
-// no directly paired row stores a plaintext token, no iCloud row stores a
-// device key, and every token hash authenticates exactly one row.
+// no directly paired row and no device-bound iCloud row stores a plaintext
+// token, only device-bound iCloud rows carry a proof key, and every token hash
+// authenticates exactly one row.
 func TestProp_PairedDeviceStoreMatchesModel(t *testing.T) {
 	db := openPropDB(t)
 	rapid.Check(t, func(rt *rapid.T) {
@@ -419,8 +426,11 @@ func TestProp_PairedDeviceStoreMatchesModel(t *testing.T) {
 			if n := countRows(rt, db, `SELECT COUNT(*) FROM paired_devices WHERE kind != 'icloud' AND token_plaintext != ''`); n != 0 {
 				rt.Fatalf("%d directly paired rows persist a plaintext token", n)
 			}
-			if n := countRows(rt, db, `SELECT COUNT(*) FROM paired_devices WHERE kind = 'icloud' AND pairing_device_key != ''`); n != 0 {
-				rt.Fatalf("%d iCloud rows carry a pairing device key", n)
+			if n := countRows(rt, db, `SELECT COUNT(*) FROM paired_devices WHERE kind = 'icloud' AND pairing_device_key != '' AND trim(device_id) = ''`); n != 0 {
+				rt.Fatalf("%d shared iCloud rows carry a pairing device key", n)
+			}
+			if n := countRows(rt, db, `SELECT COUNT(*) FROM paired_devices WHERE kind = 'icloud' AND trim(device_id) != '' AND token_plaintext != ''`); n != 0 {
+				rt.Fatalf("%d device-bound iCloud rows persist a plaintext token", n)
 			}
 			if n := countRows(rt, db, `SELECT COUNT(*) FROM paired_devices WHERE kind NOT IN ('icloud', 'paired')`); n != 0 {
 				rt.Fatalf("%d rows have a kind outside {icloud, paired}", n)

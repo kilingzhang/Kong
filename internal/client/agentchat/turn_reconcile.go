@@ -721,6 +721,17 @@ func ReconcileTurnCompletedItems(sv *SessionCore, ev agentproto.SessionEvent, op
 	if sv == nil || ev.TurnID == "" || len(ev.TurnItems) == 0 {
 		return
 	}
+	filtered := make([]agentproto.TurnItem, 0, len(ev.TurnItems))
+	for _, it := range ev.TurnItems {
+		if agentproto.IsProviderRetryNotice(it) {
+			continue
+		}
+		filtered = append(filtered, it)
+	}
+	if len(filtered) == 0 {
+		return
+	}
+	ev.TurnItems = filtered
 	if sv.ItemByID == nil {
 		sv.ItemByID = make(map[string]*RenderItem, len(sv.Items)+len(ev.TurnItems))
 	}

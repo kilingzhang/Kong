@@ -228,6 +228,7 @@ func mergeClaudeSkillTargetsForTurn(skillTargets map[string]protocol.SkillTarget
 		if name == "" {
 			continue
 		}
+		name = normalizeClaudeSkillChipName(name)
 		pth := strings.TrimSpace(sk.Path)
 		if existing, exists := merged[name]; !exists {
 			merged[name] = protocol.SkillTarget{
@@ -250,6 +251,17 @@ func mergeClaudeSkillTargetsForTurn(skillTargets map[string]protocol.SkillTarget
 		chipNames = append(chipNames, name)
 	}
 	return merged, protocol.InjectUnmentionedChipSkills(baseText, mentionsFrom, chipNames, merged)
+}
+
+// normalizeClaudeSkillChipName maps the legacy synthetic agents-skills:
+// prefix back to the skill's real name. Claude exposes universal skills
+// through the projected plugin as agents:<name>, while native skills use the
+// bare name; agents-skills: was never a valid Claude command.
+func normalizeClaudeSkillChipName(name string) string {
+	if bare, ok := strings.CutPrefix(name, "agents-skills:"); ok && bare != "" {
+		return bare
+	}
+	return name
 }
 
 func assembleClaudeUserContent(baseText string, mentionsFrom int, reqSkills []agentproto.SkillInput, skillTargets map[string]protocol.SkillTarget, mediaBlocks []map[string]any, fileRefs []string) any {

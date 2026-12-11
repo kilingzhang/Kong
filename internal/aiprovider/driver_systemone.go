@@ -106,6 +106,16 @@ func (p *SystemOneProvider) EvaluateNoul(ctx context.Context, req NoulRequest) (
 	return resp, nil
 }
 
+// EvaluateNoulBestEffort evaluates a request without opening the shared circuit
+// breaker on failure. Search is latency-bounded and must not disable the
+// post-turn triage path for five minutes when a query times out.
+func (p *SystemOneProvider) EvaluateNoulBestEffort(ctx context.Context, req NoulRequest) (NoulResponse, error) {
+	if !p.CanEvaluate(p.currentTime()) {
+		return NoulResponse{}, ErrCircuitOpen
+	}
+	return p.doEvaluate(ctx, req)
+}
+
 func (p *SystemOneProvider) doEvaluate(ctx context.Context, req NoulRequest) (NoulResponse, error) {
 	model := strings.TrimSpace(req.Model)
 	if model == "" {

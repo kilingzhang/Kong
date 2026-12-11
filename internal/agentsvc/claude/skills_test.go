@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kilingzhang/claude-sdk-go/protocol"
 	"kong/internal/agentsvc"
 )
 
@@ -68,6 +69,42 @@ Check go.mod.
 	aud, ok := byName["audit"]
 	if !ok || aud.Scope != "project" {
 		t.Fatalf("expected project audit command in %+v", skills)
+	}
+}
+
+func TestDiscoverSkillsFollowsSymlinkedSkillDirectory(t *testing.T) {
+	cfgDir := t.TempDir()
+	cwd := t.TempDir()
+	sourceDir := t.TempDir()
+	sourceSkill := filepath.Join(sourceDir, "lang-refactor")
+	if err := os.MkdirAll(sourceSkill, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sourceSkill, "SKILL.md"), []byte("---\nname: lang-refactor\ndescription: Refactor behavior\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skillsDir := filepath.Join(cfgDir, "skills")
+	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sourceSkill, filepath.Join(skillsDir, "lang-refactor")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+
+	skills := DiscoverSkills(cfgDir, cwd)
+	byName := make(map[string]agentproto.SkillMeta, len(skills))
+	for _, sk := range skills {
+		byName[sk.Name] = sk
+	}
+	sk, ok := byName["lang-refactor"]
+	if !ok {
+		t.Fatalf("expected symlinked lang-refactor skill in %+v", skills)
+	}
+	if sk.Scope != "user" {
+		t.Fatalf("expected user scope, got %+v", sk)
+	}
+	if !strings.HasPrefix(sk.Path, filepath.Join(cfgDir, "skills")+string(filepath.Separator)) {
+		t.Fatalf("expected native config path, got %q", sk.Path)
 	}
 }
 
@@ -335,5 +372,19 @@ func TestDiscoverSkillsShadowsUniversalWhenMerged(t *testing.T) {
 	}
 	if _, ok := targets["repo-universal"]; !ok {
 		t.Fatalf("expected resolveSkillTargets to include repo-universal via Service catalog, got %+v", targets)
+	}
+	universal := targets["repo-universal"]
+	if universal.CommandName != protocol.AgentsPluginCommandPrefix+"repo-universal" {
+		t.Fatalf("expected repo-universal to dispatch through the agents plugin namespace, got %+v", universal)
+	}
+	if _, ok := targets[protocol.AgentsPluginCommandPrefix+"repo-universal"]; !ok {
+		t.Fatalf("expected resolveSkillTargets to include the agents:repo-universal command, got %+v", targets)
+	}
+	legacy, ok := targets["agents-skills:shared-skill"]
+	if !ok {
+		t.Fatalf("expected resolveSkillTargets to include the legacy agents-skills alias, got %+v", targets)
+	}
+	if legacy.CommandName != "shared-skill" {
+		t.Fatalf("expected legacy alias to resolve to the native bare command, got %+v", legacy)
 	}
 }

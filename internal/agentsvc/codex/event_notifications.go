@@ -99,7 +99,7 @@ func (d *Driver) attachThreadLifecycleListeners(client *protocol.Client) []func(
 			if n.ThreadName == nil || strings.TrimSpace(*n.ThreadName) == "" {
 				return
 			}
-			newTitle := strings.TrimSpace(*n.ThreadName)
+			newTitle := agentsvc.UpstreamSessionTitle(*n.ThreadName)
 			if d.svc != nil {
 				d.svc.HandleUpstreamThreadNameUpdated(n.ThreadID, newTitle)
 				return

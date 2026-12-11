@@ -15,23 +15,23 @@ import (
 )
 
 type sessionListEntry struct {
-	SessionID       string `json:"session_id"`
-	ProjectID       string `json:"project_id"`
-	Title           string `json:"title"`
-	Status          string `json:"status"`
-	Engine          string `json:"engine"`
-	Model           string `json:"model,omitempty"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	RuntimeMode     string `json:"runtime_mode"`
-	ServerID        string `json:"server_id,omitempty"`
+	SessionID          string `json:"session_id"`
+	ProjectID          string `json:"project_id"`
+	Title              string `json:"title"`
+	Status             string `json:"status"`
+	Engine             string `json:"engine"`
+	Model              string `json:"model,omitempty"`
+	ReasoningEffort    string `json:"reasoning_effort,omitempty"`
+	RuntimeMode        string `json:"runtime_mode"`
+	ServerID           string `json:"server_id,omitempty"`
 	LineageKind        string `json:"lineage_kind,omitempty"`
 	ParentSessionID    string `json:"parent_session_id,omitempty"`
 	ForkedFromID       string `json:"forked_from_id,omitempty"`
 	SpawnedBySessionID string `json:"spawned_by_session_id,omitempty"`
 	WorktreePath       string `json:"worktree_path,omitempty"`
-	Branch          string `json:"branch,omitempty"`
-	Archived        bool   `json:"archived"`
-	UpdatedAtMs     int64  `json:"updated_at_ms"`
+	Branch             string `json:"branch,omitempty"`
+	Archived           bool   `json:"archived"`
+	UpdatedAtMs        int64  `json:"updated_at_ms"`
 }
 
 func sessionRankFull(mode string) int {
@@ -139,24 +139,25 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 	}
 	out := make([]sessionListEntry, 0, len(filtered))
 	for _, sess := range filtered {
+		selection := sess.EffectiveUserSelection()
 		out = append(out, sessionListEntry{
-			SessionID:       sess.ID,
-			ProjectID:       sess.ProjectID,
-			Title:           sess.Title,
-			Status:          sess.Status,
-			Engine:          sess.EffectiveEngine(),
-			Model:           sess.UserSelection.Model,
-			ReasoningEffort: sess.UserSelection.Effort,
-			RuntimeMode:     agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
-			ServerID:        sess.UserSelection.ServerID,
+			SessionID:          sess.ID,
+			ProjectID:          sess.ProjectID,
+			Title:              sess.Title,
+			Status:             sess.Status,
+			Engine:             agentproto.EngineForProfile(selection),
+			Model:              selection.Model,
+			ReasoningEffort:    selection.Effort,
+			RuntimeMode:        agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
+			ServerID:           selection.ServerID,
 			LineageKind:        sess.Lineage.Kind,
 			ParentSessionID:    sess.Lineage.ParentSessionID,
 			ForkedFromID:       sess.Lineage.ForkedFromID,
 			SpawnedBySessionID: sess.Lineage.SpawnedBySessionID,
 			WorktreePath:       sess.WorktreePath,
-			Branch:          sess.Branch,
-			Archived:        sess.ArchivedAt != nil || sess.Status == "archived",
-			UpdatedAtMs:     sess.UpdatedAt,
+			Branch:             sess.Branch,
+			Archived:           sess.ArchivedAt != nil || sess.Status == "archived",
+			UpdatedAtMs:        sess.UpdatedAt,
 		})
 	}
 	return json.Marshal(map[string]any{
@@ -189,23 +190,24 @@ func (s *Service) HandleSessionReadMCP(ctx context.Context, callerSessionID stri
 		if !ok {
 			return nil, ErrSessionNotFound
 		}
+		selection := target.EffectiveUserSelection()
 		return json.Marshal(map[string]any{
-			"session_id":        target.ID,
-			"project_id":        target.ProjectID,
-			"project_root":      proj.RootPath,
-			"title":             target.Title,
-			"status":            target.Status,
-			"engine":            target.EffectiveEngine(),
-			"model":             target.UserSelection.Model,
-			"reasoning_effort":  target.UserSelection.Effort,
-			"service_tier":      target.UserSelection.ServiceTier,
-			"runtime_mode":      agentproto.NormalizeRuntimeMode(target.RuntimeMode),
-			"server_id":         target.UserSelection.ServerID,
-			"worktree_path":     target.WorktreePath,
-			"branch":            target.Branch,
-			"archived":          target.ArchivedAt != nil || target.Status == "archived",
-			"message_count":     target.MessageCount,
-			"token_usage":       s.TokenUsageForSession(target.ID),
+			"session_id":            target.ID,
+			"project_id":            target.ProjectID,
+			"project_root":          proj.RootPath,
+			"title":                 target.Title,
+			"status":                target.Status,
+			"engine":                agentproto.EngineForProfile(selection),
+			"model":                 selection.Model,
+			"reasoning_effort":      selection.Effort,
+			"service_tier":          selection.ServiceTier,
+			"runtime_mode":          agentproto.NormalizeRuntimeMode(target.RuntimeMode),
+			"server_id":             selection.ServerID,
+			"worktree_path":         target.WorktreePath,
+			"branch":                target.Branch,
+			"archived":              target.ArchivedAt != nil || target.Status == "archived",
+			"message_count":         target.MessageCount,
+			"token_usage":           s.TokenUsageForSession(target.ID),
 			"parent_session_id":     target.Lineage.ParentSessionID,
 			"forked_from_id":        target.Lineage.ForkedFromID,
 			"spawned_by_session_id": target.Lineage.SpawnedBySessionID,
@@ -525,12 +527,13 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 	effort := strings.TrimSpace(in.ReasoningEffort)
 	engine := ""
 	if caller != nil {
-		engine = caller.EffectiveEngine()
+		selection := caller.EffectiveUserSelection()
+		engine = agentproto.EngineForProfile(selection)
 		if model == "" {
-			model = caller.UserSelection.Model
+			model = selection.Model
 		}
 		if effort == "" {
-			effort = caller.UserSelection.Effort
+			effort = selection.Effort
 		}
 	}
 
@@ -817,6 +820,7 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 		}
 		if changed {
 			s.notifyIndexChanged(snap)
+			s.retargetQueuedTurnSelection(targetID, updated.EffectiveUserSelection(), updated.RuntimeMode)
 		}
 		target = updated
 	}
@@ -830,19 +834,20 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 	}
 	if in.Model != nil || in.ReasoningEffort != nil || in.ServiceTier != nil {
 		// Patch semantics: preserve existing values for omitted fields.
-		nextModel := target.UserSelection.Model
+		selection := target.EffectiveUserSelection()
+		nextModel := selection.Model
 		if in.Model != nil {
 			nextModel = strings.TrimSpace(*in.Model)
 		}
-		nextEffort := target.UserSelection.Effort
+		nextEffort := selection.Effort
 		if in.ReasoningEffort != nil {
 			nextEffort = strings.TrimSpace(*in.ReasoningEffort)
 		}
-		nextTier := target.UserSelection.ServiceTier
+		nextTier := selection.ServiceTier
 		if in.ServiceTier != nil {
 			nextTier = strings.TrimSpace(*in.ServiceTier)
 		}
-		updated, _, sErr := s.SetSessionSelection(targetID, target.EffectiveEngine(), nextModel, nextEffort, nextTier)
+		updated, _, sErr := s.SetSessionSelection(targetID, "", nextModel, nextEffort, nextTier)
 		if sErr != nil {
 			return nil, sErr
 		}
@@ -881,13 +886,15 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 		}
 	}
 
+	selection := target.EffectiveUserSelection()
 	return json.Marshal(map[string]any{
 		"session_id":       target.ID,
 		"title":            target.Title,
 		"archived":         target.ArchivedAt != nil || target.Status == "archived",
-		"model":            target.UserSelection.Model,
-		"reasoning_effort": target.UserSelection.Effort,
-		"service_tier":     target.UserSelection.ServiceTier,
+		"engine":           agentproto.EngineForProfile(selection),
+		"model":            selection.Model,
+		"reasoning_effort": selection.Effort,
+		"service_tier":     selection.ServiceTier,
 		"runtime_mode":     agentproto.NormalizeRuntimeMode(target.RuntimeMode),
 		"lineage_kind":     target.Lineage.Kind,
 		"context_cleared":  contextCleared,

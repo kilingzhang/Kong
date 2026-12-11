@@ -135,6 +135,10 @@ func ProjectSessionForWire(sess Session) Session {
 	if len(out.UserSelection.FailoverChain) == 0 {
 		out.UserSelection.FailoverChain = nil
 	}
+	if sess.PendingSelection != nil {
+		cp := sess.PendingSelection.Clone()
+		out.PendingSelection = &cp
+	}
 	if sess.PinnedAt != nil {
 		v := *sess.PinnedAt
 		out.PinnedAt = &v

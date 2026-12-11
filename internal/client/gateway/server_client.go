@@ -51,6 +51,12 @@ func (g *Manager) ServerConnectionLost() bool {
 	return g.srv.ConnLife.Lost && !g.srv.Connected && !g.srv.Ops.Stopping && !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit()
 }
 
+// ServerConnecting reports an in-progress local connection, including the
+// first connect before any stream has been established.
+func (g *Manager) ServerConnecting() bool {
+	return g.srv.Connecting && !g.srv.Connected && !g.srv.Ops.Stopping && !g.srv.ConnLife.StopRequested && !g.host.IsAllowQuit()
+}
+
 // Server errors render inside the card that owns the control that failed, so
 // the reason stays next to the action instead of after the whole page.
 const (

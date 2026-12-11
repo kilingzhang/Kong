@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"strconv"
 	"strings"
 	"time"
@@ -183,7 +184,7 @@ func FormatStatus(g *agentproto.GoalState, now time.Time) string {
 			parts = append(parts, fmt.Sprintf("Remaining: %s", formatShortDuration(rem)))
 		}
 	}
-	return fmt.Sprintf("Goal (%s): %s", strings.Join(parts, " | "), g.Objective)
+	return fmt.Sprintf("Goal (%s): %s", strings.Join(parts, " | "), citation.PromptDisplayText(g.Objective))
 }
 
 func formatShortDuration(d time.Duration) string {

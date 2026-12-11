@@ -141,6 +141,21 @@ func TestShouldTranslateInputAndReply(t *testing.T) {
 	if restoredInline, err := maskedInline.Restore(maskedInline.Text); err != nil || restoredInline != inlineQuoteAndSessionRef {
 		t.Fatalf("expected inline quote and session_reference restored verbatim, got %q err=%v", restoredInline, err)
 	}
+	readableQuote := "[这是之前回复里的引用](kong-citation://v1/local/sess-1/msg-1?text=%E4%B8%AD%E6%96%87&start=0&end=2&prefix=&suffix=) Fix this handler"
+	if ShouldTranslateInput(readableQuote) {
+		t.Fatal("Chinese inside a readable kong-citation label must not force translating an English prompt")
+	}
+	maskedReadable := MaskProtected(readableQuote)
+	if strings.Contains(maskedReadable.Text, "kong-citation://") || strings.Contains(maskedReadable.Text, "这是之前回复里的引用") {
+		t.Fatalf("expected readable citation link to be masked, got %q", maskedReadable.Text)
+	}
+	if restoredReadable, err := maskedReadable.Restore(maskedReadable.Text); err != nil || restoredReadable != readableQuote {
+		t.Fatalf("expected readable citation link restored verbatim, got %q err=%v", restoredReadable, err)
+	}
+	maskedStray := MaskProtected("Use [note and " + readableQuote)
+	if strings.Contains(maskedStray.Text, "kong-citation://") || !strings.Contains(maskedStray.Text, "[note and ") {
+		t.Fatalf("a stray bracket swallowed nearby prose while masking citations: %q", maskedStray.Text)
+	}
 	if !ShouldTranslateInput("帮我修复 main.go 里的空指针问题") {
 		t.Fatal("Chinese prompt must trigger translation")
 	}

@@ -372,6 +372,7 @@ func NormalizeNodeAIConfig(ai *kongproto.NodeAIConfig) {
 		}
 		p.BaseURL = strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 		p.DefaultModel = strings.TrimSpace(p.DefaultModel)
+		p.BackgroundModel = strings.TrimSpace(p.BackgroundModel)
 		if firstID == "" {
 			firstID = id
 		}

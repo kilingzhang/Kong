@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -243,7 +244,11 @@ func sanitizeWireContent(raw string) (string, int, bool) {
 	}
 	truncated := false
 	if len(cleaned) > wireTraceMaxContentBytes {
-		cleaned = cleaned[:wireTraceMaxContentBytes] + fmt.Sprintf("\n\n... [truncated for inspector display; full size %d bytes]", rawBytes)
+		cut := wireTraceMaxContentBytes
+		for cut > 0 && !utf8.RuneStart(cleaned[cut]) {
+			cut--
+		}
+		cleaned = cleaned[:cut] + fmt.Sprintf("\n\n... [truncated for inspector display; full size %d bytes]", rawBytes)
 		truncated = true
 	}
 	return cleaned, rawBytes, truncated

@@ -1,0 +1,302 @@
+package chat
+
+import (
+	"testing"
+
+	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
+	"kong/internal/client/prefs"
+	"kong/internal/ui/kit"
+)
+
+type turnSelectionTestHost struct {
+	*fakeChatHost
+}
+
+func (h *turnSelectionTestHost) BlockWorkspaceServerID(*kit.UIBlock) string {
+	return "srv-test"
+}
+
+func (h *turnSelectionTestHost) ProviderCapabilitiesForServer(string, string) agentproto.ProviderCapabilities {
+	return agentproto.ProviderCapabilities{SupportsFastMode: true}
+}
+
+func (h *turnSelectionTestHost) ModelSupportsFastForEngine(string, string, string) bool {
+	return true
+}
+
+func newTurnSelectionController(t *testing.T) (*Controller, *turnSelectionTestHost) {
+	t.Helper()
+	host := &turnSelectionTestHost{fakeChatHost: newFakeChatHost()}
+	p := prefs.Default()
+	rt := gateway.NewRuntime()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Prefs: &p,
+		Host:  fakeGatewayHost{},
+	})
+	return New(host, mgr, &rt, &p), host
+}
+
+func TestAgentResolveTurnSelectionFollowsLatestPanePick(t *testing.T) {
+	ctrl, host := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "gpt-a", Effort: "medium",
+		},
+	}}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	host.layout.Blocks["blk-1"] = blk
+	pv := &PaneView{}
+	pv.PickerUI.EngineOverride = agentproto.EngineClaude
+	pv.PickerUI.ModelOverride = "claude-b"
+	pv.PickerUI.EffortOverride = "high"
+	pv.PickerUI.SandboxOverride = "read-only"
+	pv.PickerUI.FastMode = true
+	pv.PickerUI.fastModeInited = true
+	if ctrl.State.Panes == nil {
+		ctrl.State.Panes = make(map[string]*PaneView)
+	}
+	ctrl.State.Panes["blk-1"] = pv
+
+	got := ctrl.AgentResolveTurnSelection("sess-1", "blk-1", "", "", "", "", "")
+	if got.Engine != agentproto.EngineClaude || got.Model != "claude-b" || got.Effort != "high" {
+		t.Fatalf("expected latest pane engine/model/effort, got %+v", got)
+	}
+	if got.SandboxMode != "read-only" {
+		t.Fatalf("expected pane sandbox override, got %q", got.SandboxMode)
+	}
+	if got.ServiceTier != "fast" {
+		t.Fatalf("expected fast service tier, got %q", got.ServiceTier)
+	}
+}
+
+func TestAgentResolveTurnSelectionUsesSavedPaneWithoutLivePane(t *testing.T) {
+	ctrl, _ := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "gpt-a", Effort: "medium",
+		},
+	}}
+	sv := NewAgentSessionView()
+	sv.SavedPane.HasSavedPaneState = true
+	sv.SavedPane.SavedEngineOverride = agentproto.EngineClaude
+	sv.SavedPane.SavedModelOverride = "claude-b"
+	sv.SavedPane.SavedEffortOverride = "high"
+	if ctrl.State.Sessions == nil {
+		ctrl.State.Sessions = make(map[string]*SessionView)
+	}
+	ctrl.State.Sessions["sess-1"] = sv
+
+	got := ctrl.AgentResolveTurnSelection("sess-1", "", "", "", "", "", "")
+	if got.Engine != agentproto.EngineClaude || got.Model != "claude-b" || got.Effort != "high" {
+		t.Fatalf("expected saved pane selection, got %+v", got)
+	}
+}
+
+func TestAgentResolveTurnSelectionUsesPendingSelectionWithoutPane(t *testing.T) {
+	ctrl, _ := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverClaude, ProviderInstanceID: "claude:default",
+			Model: "claude-a", Effort: "medium",
+		},
+		PendingSelection: &agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "gpt-b", Effort: "high",
+		},
+	}}
+
+	got := ctrl.AgentResolveTurnSelection("sess-1", "", "", "", "", "", "")
+	if got.Engine != agentproto.EngineCodex || got.Model != "gpt-b" || got.Effort != "high" {
+		t.Fatalf("expected pending cross-engine selection, got %+v", got)
+	}
+}
+
+func TestAgentResolveTurnSelectionPendingLosesToLivePane(t *testing.T) {
+	ctrl, host := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverClaude, ProviderInstanceID: "claude:default",
+			Model: "claude-a", Effort: "medium",
+		},
+		PendingSelection: &agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "gpt-b", Effort: "high",
+		},
+	}}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	host.layout.Blocks["blk-1"] = blk
+	pv := &PaneView{}
+	pv.PickerUI.EngineOverride = agentproto.EngineCodex
+	pv.PickerUI.ModelOverride = "gpt-c"
+	pv.PickerUI.EffortOverride = "low"
+	if ctrl.State.Panes == nil {
+		ctrl.State.Panes = make(map[string]*PaneView)
+	}
+	ctrl.State.Panes["blk-1"] = pv
+
+	got := ctrl.AgentResolveTurnSelection("sess-1", "blk-1", "", "", "", "", "")
+	if got.Engine != agentproto.EngineCodex || got.Model != "gpt-c" || got.Effort != "low" {
+		t.Fatalf("expected live pane selection to beat pending, got %+v", got)
+	}
+}
+
+func TestAgentResolveDeferredTurnSelectionUsesCapturedSelection(t *testing.T) {
+	ctrl, _ := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverClaude, ProviderInstanceID: "claude:default",
+			Model: "claude-old", Effort: "medium",
+		},
+	}}
+
+	got := ctrl.AgentResolveDeferredTurnSelection("sess-1", "", AgentDeferredSelection{
+		Engine: agentproto.EngineCodex, Model: "gpt-captured", Effort: "high",
+		SandboxMode: "read-only", ServiceTier: "fast",
+	})
+	if got.Engine != agentproto.EngineCodex || got.Model != "gpt-captured" || got.Effort != "high" {
+		t.Fatalf("expected captured selection to beat the older session selection, got %+v", got)
+	}
+	if got.SandboxMode != "read-only" || got.ServiceTier != "fast" {
+		t.Fatalf("expected captured sandbox and service tier, got %+v", got)
+	}
+}
+
+func TestAgentResolveDeferredTurnSelectionPaneWins(t *testing.T) {
+	ctrl, host := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverClaude, ProviderInstanceID: "claude:default",
+			Model: "claude-old", Effort: "medium",
+		},
+	}}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	host.layout.Blocks["blk-1"] = blk
+	pv := &PaneView{}
+	pv.PickerUI.EngineOverride = agentproto.EngineCodex
+	pv.PickerUI.ModelOverride = "gpt-pane"
+	pv.PickerUI.EffortOverride = "low"
+	if ctrl.State.Panes == nil {
+		ctrl.State.Panes = make(map[string]*PaneView)
+	}
+	ctrl.State.Panes["blk-1"] = pv
+
+	got := ctrl.AgentResolveDeferredTurnSelection("sess-1", "blk-1", AgentDeferredSelection{
+		Engine: agentproto.EngineClaude, Model: "claude-captured",
+	})
+	if got.Engine != agentproto.EngineCodex || got.Model != "gpt-pane" || got.Effort != "low" {
+		t.Fatalf("expected live pane selection to beat the captured selection, got %+v", got)
+	}
+}
+
+func TestAgentResolveDeferredTurnSelectionPendingWins(t *testing.T) {
+	ctrl, _ := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverClaude, ProviderInstanceID: "claude:default",
+			Model: "claude-old", Effort: "medium",
+		},
+		PendingSelection: &agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "gpt-pending", Effort: "high",
+		},
+	}}
+
+	got := ctrl.AgentResolveDeferredTurnSelection("sess-1", "", AgentDeferredSelection{
+		Engine: agentproto.EngineClaude, Model: "claude-captured",
+	})
+	if got.Engine != agentproto.EngineCodex || got.Model != "gpt-pending" || got.Effort != "high" {
+		t.Fatalf("expected pending selection to beat the captured selection, got %+v", got)
+	}
+}
+
+func TestAgentResolveTurnSelectionExplicitValuesWin(t *testing.T) {
+	ctrl, host := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "gpt-a", Effort: "medium",
+		},
+	}}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	host.layout.Blocks["blk-1"] = blk
+	pv := &PaneView{}
+	pv.PickerUI.EngineOverride = agentproto.EngineClaude
+	pv.PickerUI.ModelOverride = "claude-b"
+	if ctrl.State.Panes == nil {
+		ctrl.State.Panes = make(map[string]*PaneView)
+	}
+	ctrl.State.Panes["blk-1"] = pv
+
+	got := ctrl.AgentResolveTurnSelection("sess-1", "blk-1", agentproto.EngineClaude, "claude-c", "low", "read-only", "default")
+	if got.Engine != agentproto.EngineClaude || got.Model != "claude-c" || got.Effort != "low" || got.SandboxMode != "read-only" || got.ServiceTier != "default" {
+		t.Fatalf("expected explicit retry selection, got %+v", got)
+	}
+
+	got = ctrl.AgentResolveTurnSelection("sess-1", "blk-1", agentproto.EngineCodex, "", "", "", "")
+	if got.Engine != agentproto.EngineCodex || got.Model != "gpt-a" {
+		t.Fatalf("expected explicit engine to fall back to the session model, got %+v", got)
+	}
+}
+
+func TestAgentResolveTurnSelectionClearsForeignPaneModelOnExplicitEngine(t *testing.T) {
+	ctrl, host := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "gpt-a", Effort: "medium",
+		},
+	}}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	host.layout.Blocks["blk-1"] = blk
+	pv := &PaneView{}
+	pv.PickerUI.ModelOverride = "claude-b"
+	if ctrl.State.Panes == nil {
+		ctrl.State.Panes = make(map[string]*PaneView)
+	}
+	ctrl.State.Panes["blk-1"] = pv
+
+	got := ctrl.AgentResolveTurnSelection("sess-1", "blk-1", agentproto.EngineClaude, "", "", "", "")
+	if got.Engine != agentproto.EngineClaude || got.Model != "" {
+		t.Fatalf("expected foreign pane model to be dropped, got %+v", got)
+	}
+}

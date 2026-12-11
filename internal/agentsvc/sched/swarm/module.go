@@ -150,7 +150,7 @@ func (m *Module) StartCollaboration(ctx context.Context, coordSessionID string, 
 		m.mu.Unlock()
 	}
 
-	coordProfile := coordSess.UserSelection.Clone()
+	coordProfile := coordSess.EffectiveUserSelection()
 	if priorOrcOn {
 		plannerSlot := strings.TrimSpace(coordSess.Schedulers.Orchestrator.PlannerSlot)
 		if plannerSlot == "" {

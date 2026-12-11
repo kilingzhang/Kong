@@ -59,6 +59,32 @@ func ShortenHomeInText(s string) string {
 	return s
 }
 
+// TitleShowsCwd reports whether a terminal title already exposes the working
+// directory, so callers can skip a duplicate cwd chip. Shell prompt titles look
+// like "user@host:~/project", "user@host:/srv/app", or "user@host:~". A bare
+// directory name title does not count because it does not show the full path.
+func TitleShowsCwd(title, cwd string) bool {
+	title = strings.TrimSpace(title)
+	cwd = strings.TrimSpace(cwd)
+	if title == "" || cwd == "" {
+		return false
+	}
+	if idx := strings.LastIndex(title, ":"); idx >= 0 && idx < len(title)-1 {
+		title = title[idx+1:]
+	}
+	title = strings.TrimRight(title, `/\`)
+	if title == "" {
+		return false
+	}
+	if title == "~" {
+		return ShortenHome(cwd) == "~"
+	}
+	if !strings.ContainsAny(title, `/\`) {
+		return false
+	}
+	return filepath.Base(title) == filepath.Base(filepath.Clean(cwd))
+}
+
 func isHomePathBoundary(b byte) bool {
 	switch b {
 	case ' ', '\t', '\n', '\r', '"', '\'', '`', ',', '.', ':', ';', '!', '?',

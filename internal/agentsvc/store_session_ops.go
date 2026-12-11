@@ -946,7 +946,7 @@ func (s *Store) CreateSideChatSession(parent agentproto.Session, title, model, e
 	}
 
 	nowMs := s.now().UnixMilli()
-	sel := agentproto.NormalizeExecutionProfile(parent.UserSelection)
+	sel := parent.EffectiveUserSelection()
 	if strings.TrimSpace(model) != "" {
 		sel.Model = strings.TrimSpace(model)
 	}

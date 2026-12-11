@@ -36,13 +36,15 @@ type byteSpan struct {
 }
 
 var (
-	reURL                = regexp.MustCompile(`https?://[^\s<>"'\)\]]+`)
-	reAtMention          = regexp.MustCompile(`(?:^|[\s(\[（【])(@[A-Za-z0-9._/~:-]+(?:/[A-Za-z0-9._:~-]+)*)`)
-	reDollarRef          = regexp.MustCompile(`(?:^|[\s(\[（【])(\$[A-Za-z_][A-Za-z0-9_.-]*)`)
-	reAbsRelPath         = regexp.MustCompile(`(?:^|[\s(\[（【])((?:~/|\./|\.\./|/)[A-Za-z0-9._@%+-]+(?:/[A-Za-z0-9._@%+-]+)*(?::\d+(?:-\d+)?)?)`)
-	reRepoFilePath       = regexp.MustCompile(`(?:^|[\s(\[（【])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10}(?::\d+(?:-\d+)?)?)`)
-	reQuotedLit          = regexp.MustCompile(`"[^"\n]{1,200}"|「[^」\n]{1,200}」|『[^』\n]{1,200}』|“[^”\n]{1,200}”`)
-	reAssistantQuoteLink = regexp.MustCompile(`\[(?:Assistant quote|Attached file)\]\(kong-citation://[^\s)]+\)`)
+	reURL          = regexp.MustCompile(`https?://[^\s<>"'\)\]]+`)
+	reAtMention    = regexp.MustCompile(`(?:^|[\s(\[（【])(@[A-Za-z0-9._/~:-]+(?:/[A-Za-z0-9._:~-]+)*)`)
+	reDollarRef    = regexp.MustCompile(`(?:^|[\s(\[（【])(\$[A-Za-z_][A-Za-z0-9_.-]*)`)
+	reAbsRelPath   = regexp.MustCompile(`(?:^|[\s(\[（【])((?:~/|\./|\.\./|/)[A-Za-z0-9._@%+-]+(?:/[A-Za-z0-9._@%+-]+)*(?::\d+(?:-\d+)?)?)`)
+	reRepoFilePath = regexp.MustCompile(`(?:^|[\s(\[（【])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10}(?::\d+(?:-\d+)?)?)`)
+	reQuotedLit    = regexp.MustCompile(`"[^"\n]{1,200}"|「[^」\n]{1,200}」|『[^』\n]{1,200}』|“[^”\n]{1,200}”`)
+	// Citation links can carry a readable label (the quoted text, comment or
+	// file name) after display rendering, so accept any escaped Markdown label.
+	reAssistantQuoteLink = regexp.MustCompile(`\[(?:\\.|[^\[\]\\])*\]\(kong-citation://[^\s)]+\)`)
 	reAssistantQuoteRef  = regexp.MustCompile(`\[(?:assistant-quote|attached-file)-\d+\]`)
 	reCitationsBlock     = regexp.MustCompile(`(?s)<assistant_citations>.*?</assistant_citations>`)
 	reSessionRefBlock    = regexp.MustCompile(`(?s)<session_reference>.*?</session_reference>`)

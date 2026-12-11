@@ -12,15 +12,24 @@ import (
 
 const (
 	agentExperimentalConfigKey = "agent_experimental"
-	promptSampleTimeout        = 20 * time.Second
-	promptSampleCancelTimeout  = 2 * time.Second
+	// promptSampleTimeout bounds one suggestion sample on either source. Codex
+	// gives up on thread/sample after 30 seconds, so waiting longer only delays
+	// the gateway fallback, and a prediction that arrives later is of little use.
+	promptSampleTimeout       = 28 * time.Second
+	promptSampleCancelTimeout = 2 * time.Second
 
 	// PromptSuggestionPrompt instructs Codex to emit a concise next user prompt without tool calls.
 	PromptSuggestionPrompt = "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing."
 )
 
 type inFlightPromptSample struct {
-	turnID string
+	turnID    string
+	startedAt time.Time
+	// gateway marks a sample that runs on the configured AI provider instead
+	// of the engine's own thread sampler.
+	gateway bool
+	// reqID names the native thread sample. It is empty for a gateway sample,
+	// which leaves nothing for CancelThreadSample to cancel.
 	reqID  string
 	cancel context.CancelFunc
 }
@@ -163,6 +172,9 @@ func (s *Service) recordDriverPromptSuggestion(sessionID, turnID, text string) b
 		s.turnRT.runtimeMu.Unlock()
 		return false
 	}
+	// A suggestion the driver delivered wins over a sample still running for
+	// the same turn, so the composer does not switch texts when it lands.
+	superseded := s.invalidatePromptSuggestionLocked(sessionID, false)
 	ps := agentproto.PromptSuggestion{TurnID: tid, Text: clean}
 	if s.turnRT.promptSuggestions == nil {
 		s.turnRT.promptSuggestions = make(map[string]agentproto.PromptSuggestion)
@@ -178,19 +190,22 @@ func (s *Service) recordDriverPromptSuggestion(sessionID, turnID, text string) b
 		s.turnRT.pendingDriverSugg[sessionID] = ps
 	}
 	s.turnRT.runtimeMu.Unlock()
+	s.finishCancelPromptSample(superseded)
 	return emitNow
 }
 
-func (s *Service) emitPendingDriverPromptSuggestion(sessionID, turnID, threadID string) {
+// emitPendingDriverPromptSuggestion releases a suggestion the driver delivered
+// while its turn was still running. It reports whether one was shown.
+func (s *Service) emitPendingDriverPromptSuggestion(sessionID, turnID, threadID string) bool {
 	if s == nil || sessionID == "" {
-		return
+		return false
 	}
 	isFake := s.isFakeEngineSession(sessionID)
 	s.turnRT.runtimeMu.Lock()
 	if !s.turnRT.experimentalCfg.PromptSuggestions && !isFake {
 		delete(s.turnRT.pendingDriverSugg, sessionID)
 		s.turnRT.runtimeMu.Unlock()
-		return
+		return false
 	}
 	ps, ok := s.turnRT.pendingDriverSugg[sessionID]
 	if ok {
@@ -199,10 +214,10 @@ func (s *Service) emitPendingDriverPromptSuggestion(sessionID, turnID, threadID 
 	active := s.turnRT.activeTurnBySession[sessionID] != "" || s.turnRT.startingTurnBySession[sessionID] != nil
 	s.turnRT.runtimeMu.Unlock()
 	if !ok || active || ps.Text == "" || ps.TurnID == "" || (turnID != "" && ps.TurnID != turnID) {
-		return
+		return false
 	}
 	if s.hasHeldTurnCompletion(sessionID) || s.hasQueuedTurns(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
-		return
+		return false
 	}
 	if threadID == "" {
 		if sess, _, found := s.store.FindSession(sessionID); found {
@@ -216,6 +231,7 @@ func (s *Service) emitPendingDriverPromptSuggestion(sessionID, turnID, threadID 
 		TurnID:    ps.TurnID,
 		Text:      ps.Text,
 	})
+	return true
 }
 
 type cancelPromptSampleJob struct {
@@ -316,45 +332,83 @@ func (s *Service) cancelAllPromptSuggestions() {
 	s.finishCancelPromptSamples(jobs)
 }
 
-func (s *Service) maybeSamplePromptSuggestion(sess agentproto.Session, threadID, turnID string) {
-	if sess.ID == "" || threadID == "" || turnID == "" || sess.IsCreation() || sess.ArchivedAt != nil || sess.EffectiveEngine() != agentproto.EngineCodex {
+// suggestionPlan decides where a session's next prompt is predicted.
+type suggestionPlan struct {
+	gateway gatewayAuxSource
+	// gatewayOnly skips the engine's own sampler. An engine without one always
+	// predicts on the gateway, and Codex joins it when the provider names a
+	// dedicated background model.
+	gatewayOnly bool
+}
+
+func (p suggestionPlan) hasGateway() bool { return p.gateway.chat != nil }
+
+func (s *Service) suggestionPlan(sess agentproto.Session) suggestionPlan {
+	plan := suggestionPlan{gatewayOnly: sess.EffectiveEngine() != agentproto.EngineCodex}
+	plan.gateway, _ = s.gatewayAuxSource()
+	if plan.gateway.dedicated {
+		plan.gatewayOnly = true
+	}
+	return plan
+}
+
+// maybeSamplePromptSuggestion predicts the user's next message once a turn
+// settles. Codex samples its own thread, except while the title sample occupies
+// the thread or when the gateway is the dedicated source; every other engine
+// predicts on the gateway. A suggestion the driver already delivered for the
+// turn is kept as is.
+func (s *Service) maybeSamplePromptSuggestion(sess agentproto.Session, threadID, turnID string, outcome TurnOutcome, nativeTitleSample, driverSuggested bool) {
+	if sess.ID == "" || turnID == "" || sess.IsCreation() || sess.ArchivedAt != nil ||
+		sess.IsSubagent() || sess.EffectiveEngine() == agentproto.EngineFake || driverSuggested {
 		return
 	}
 	if s.hasHeldTurnCompletion(sess.ID) || s.hasQueuedTurns(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
 		return
 	}
-	sd, ok := s.codexSamplingDriver()
-	if !ok || !s.ProtocolProfile().SupportsPromptSuggestion {
+	plan := s.suggestionPlan(sess)
+	codexNative := sess.EffectiveEngine() == agentproto.EngineCodex && !plan.gatewayOnly
+	if !codexNative && !plan.hasGateway() {
 		return
 	}
+	if codexNative && !nativeTitleSample {
+		_, ok := s.codexSamplingDriver()
+		if threadID != "" && ok && s.ProtocolProfile().SupportsPromptSuggestion {
+			s.startCodexPromptSample(sess, threadID, turnID, outcome, plan)
+			return
+		}
+	}
+	if plan.hasGateway() {
+		s.startGatewayPromptSample(sess, turnID, s.backgroundConversation(sess, outcome), plan.gateway)
+	}
+}
 
+// driverPromptSuggestionForTurn reports whether the driver already delivered a
+// suggestion for turnID. Samples only start after a turn settles, so a stored
+// suggestion for the settling turn can only have come from the driver.
+func (s *Service) driverPromptSuggestionForTurn(sessionID, turnID string) bool {
 	s.turnRT.runtimeMu.Lock()
-	if !s.turnRT.experimentalCfg.PromptSuggestions ||
-		s.turnRT.activeTurnBySession[sess.ID] != "" ||
-		s.turnRT.startingTurnBySession[sess.ID] != nil {
-		s.turnRT.runtimeMu.Unlock()
+	defer s.turnRT.runtimeMu.Unlock()
+	ps := s.turnRT.promptSuggestions[sessionID]
+	return turnID != "" && ps.TurnID == turnID && ps.Text != ""
+}
+
+// startCodexPromptSample predicts the next message with Codex's thread sampler.
+// A sample that fails or answers for another turn is retried on the gateway.
+func (s *Service) startCodexPromptSample(sess agentproto.Session, threadID, turnID string, outcome TurnOutcome, plan suggestionPlan) {
+	sd, ok := s.codexSamplingDriver()
+	if !ok {
 		return
 	}
-	prevJob := s.invalidatePromptSuggestionLocked(sess.ID, true)
-	reqID := fmt.Sprintf("kong-sample-%d", s.turnRT.sampleSeq.Add(1))
-	sampleCtx, cancel := context.WithTimeout(context.Background(), promptSampleTimeout)
-	entry := &inFlightPromptSample{
-		turnID: turnID,
-		reqID:  reqID,
-		cancel: cancel,
+	entry, sampleCtx, began := s.beginPromptSample(sess.ID, turnID, false, promptSampleTimeout)
+	if !began {
+		return
 	}
-	if s.turnRT.inFlightSamples == nil {
-		s.turnRT.inFlightSamples = make(map[string]*inFlightPromptSample)
-	}
-	s.turnRT.inFlightSamples[sess.ID] = entry
-	s.turnRT.runtimeMu.Unlock()
-
-	s.finishCancelPromptSample(prevJob)
+	epoch := s.sessionTurnEpoch(sess.ID)
 
 	go func() {
-		defer cancel()
+		defer entry.cancel()
 		res, err := sd.SampleThreadText(sampleCtx, ThreadSampleRequest{
-			RequestID:      reqID,
+			RequestID:      entry.reqID,
 			SessionID:      sess.ID,
 			ThreadID:       threadID,
 			ExpectedTurnID: turnID,
@@ -362,55 +416,166 @@ func (s *Service) maybeSamplePromptSuggestion(sess agentproto.Session, threadID,
 			Effort:         "low",
 		})
 
-		var clean string
-		var mismatch bool
-		if err == nil {
-			if res.SourceTurnID != "" && res.SourceTurnID != turnID {
-				mismatch = true
-			}
-			if !mismatch {
-				clean = strings.TrimSpace(res.Text)
-			}
+		clean, cause := "", ""
+		if err != nil {
+			cause = err.Error()
+		} else if res.SourceTurnID != "" && res.SourceTurnID != turnID {
+			cause = "suggestion sample came from a different turn"
+		} else {
+			// Empty text is the model's own answer that it sees no clear next
+			// step, so it is kept instead of retried.
+			clean = strings.TrimSpace(res.Text)
 		}
-
-		stored := false
-		// Takes runtimeMu itself, so it has to run before the lock below.
-		repeats := s.RepeatsAttachmentPromptSuggestion(sess.ID, clean)
-		s.turnRT.runtimeMu.Lock()
-		if s.turnRT.inFlightSamples[sess.ID] == entry {
-			delete(s.turnRT.inFlightSamples, sess.ID)
-			if err == nil && !mismatch && clean != "" && !repeats &&
-				s.turnRT.experimentalCfg.PromptSuggestions &&
-				s.turnRT.activeTurnBySession[sess.ID] == "" &&
-				s.turnRT.startingTurnBySession[sess.ID] == nil {
-				if s.turnRT.promptSuggestions == nil {
-					s.turnRT.promptSuggestions = make(map[string]agentproto.PromptSuggestion)
-				}
-				s.turnRT.promptSuggestions[sess.ID] = agentproto.PromptSuggestion{
-					TurnID: turnID,
-					Text:   clean,
-				}
-				stored = true
+		if cause != "" {
+			s.releasePromptSample(sess.ID, entry, cause)
+			// A newer turn owns the session now and samples again once it
+			// settles. Retrying the old turn would cancel that sample.
+			if s.sessionTurnEpoch(sess.ID) == epoch && plan.hasGateway() {
+				s.startGatewayPromptSample(sess, turnID, s.backgroundConversation(sess, outcome), plan.gateway)
 			}
-		}
-		s.turnRT.runtimeMu.Unlock()
-
-		if !stored {
 			return
 		}
-		curSess, _, found := s.store.FindSession(sess.ID)
-		if !found || curSess.IsCreation() || curSess.ArchivedAt != nil {
-			s.invalidatePromptSuggestion(sess.ID)
-			return
-		}
-		s.emitEvent(agentproto.SessionEvent{
-			Type:      "prompt_suggestion",
-			SessionID: sess.ID,
-			ThreadID:  threadID,
-			TurnID:    turnID,
-			Text:      clean,
-		})
+		s.storePromptSample(sess.ID, threadID, turnID, clean, entry)
 	}()
+}
+
+// startGatewayPromptSample predicts the next message with a background
+// completion on the configured AI provider.
+func (s *Service) startGatewayPromptSample(sess agentproto.Session, turnID string, conv []auxMessage, gw gatewayAuxSource) {
+	if gw.chat == nil || len(conv) == 0 {
+		return
+	}
+	entry, sampleCtx, began := s.beginPromptSample(sess.ID, turnID, true, promptSampleTimeout)
+	if !began {
+		return
+	}
+
+	go func() {
+		defer entry.cancel()
+		text, err := gatewayPromptSuggestion(sampleCtx, conv, gw)
+		if err != nil {
+			s.releasePromptSample(sess.ID, entry, err.Error())
+			return
+		}
+		s.storePromptSample(sess.ID, "", turnID, text, entry)
+	}()
+}
+
+// beginPromptSample registers the session's running suggestion sample and
+// cancels the sample it replaces. It reports false when suggestions are off or
+// a turn is starting.
+func (s *Service) beginPromptSample(sessionID, turnID string, gateway bool, timeout time.Duration) (*inFlightPromptSample, context.Context, bool) {
+	s.turnRT.runtimeMu.Lock()
+	if !s.turnRT.experimentalCfg.PromptSuggestions ||
+		s.turnRT.activeTurnBySession[sessionID] != "" ||
+		s.turnRT.startingTurnBySession[sessionID] != nil {
+		s.turnRT.runtimeMu.Unlock()
+		return nil, nil, false
+	}
+	prevJob := s.invalidatePromptSuggestionLocked(sessionID, true)
+	sampleCtx, cancel := context.WithTimeout(context.Background(), timeout)
+	entry := &inFlightPromptSample{
+		turnID:    turnID,
+		startedAt: time.Now(),
+		gateway:   gateway,
+		cancel:    cancel,
+	}
+	if !gateway {
+		entry.reqID = fmt.Sprintf("kong-sample-%d", s.turnRT.sampleSeq.Add(1))
+	}
+	if s.turnRT.inFlightSamples == nil {
+		s.turnRT.inFlightSamples = make(map[string]*inFlightPromptSample)
+	}
+	s.turnRT.inFlightSamples[sessionID] = entry
+	s.turnRT.runtimeMu.Unlock()
+
+	s.finishCancelPromptSample(prevJob)
+	return entry, sampleCtx, true
+}
+
+// releasePromptSample drops a sample that produced nothing and records why.
+func (s *Service) releasePromptSample(sessionID string, entry *inFlightPromptSample, cause string) {
+	status := "superseded"
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.inFlightSamples[sessionID] == entry {
+		delete(s.turnRT.inFlightSamples, sessionID)
+		status = "failed"
+	}
+	s.turnRT.runtimeMu.Unlock()
+	if status != "superseded" {
+		s.diagPromptSample(sessionID, entry, status, truncateRunes(cause, 300))
+	}
+}
+
+// storePromptSample keeps a finished sample's text while the session is still
+// idle on the same turn, then announces it.
+func (s *Service) storePromptSample(sessionID, threadID, turnID, text string, entry *inFlightPromptSample) {
+	clean := strings.TrimSpace(text)
+	// Takes runtimeMu itself, so it has to run before the lock below.
+	repeats := s.RepeatsAttachmentPromptSuggestion(sessionID, clean)
+	status, stored := "superseded", false
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.inFlightSamples[sessionID] == entry {
+		delete(s.turnRT.inFlightSamples, sessionID)
+		status = "empty"
+		switch {
+		case clean == "":
+		case repeats,
+			!s.turnRT.experimentalCfg.PromptSuggestions,
+			s.turnRT.activeTurnBySession[sessionID] != "",
+			s.turnRT.startingTurnBySession[sessionID] != nil:
+			status = "skipped"
+		default:
+			if s.turnRT.promptSuggestions == nil {
+				s.turnRT.promptSuggestions = make(map[string]agentproto.PromptSuggestion)
+			}
+			s.turnRT.promptSuggestions[sessionID] = agentproto.PromptSuggestion{
+				TurnID: turnID,
+				Text:   clean,
+			}
+			status, stored = "stored", true
+		}
+	}
+	s.turnRT.runtimeMu.Unlock()
+	s.diagPromptSample(sessionID, entry, status, "")
+	if !stored {
+		return
+	}
+	curSess, _, found := s.store.FindSession(sessionID)
+	if !found || curSess.IsCreation() || curSess.ArchivedAt != nil {
+		s.invalidatePromptSuggestion(sessionID)
+		return
+	}
+	if threadID == "" {
+		threadID = curSess.ActiveNativeThreadID()
+	}
+	s.emitEvent(agentproto.SessionEvent{
+		Type:      "prompt_suggestion",
+		SessionID: sessionID,
+		ThreadID:  threadID,
+		TurnID:    turnID,
+		Text:      clean,
+	})
+}
+
+// diagPromptSample records one suggestion sample's outcome. It carries the
+// outcome and its latency, never the predicted text.
+func (s *Service) diagPromptSample(sessionID string, entry *inFlightPromptSample, status, errText string) {
+	source := auxSourceNative
+	if entry.gateway {
+		source = auxSourceGateway
+	}
+	latencyMs := int64(0)
+	if !entry.startedAt.IsZero() {
+		latencyMs = time.Since(entry.startedAt).Milliseconds()
+	}
+	s.diagEvent("agent", "session.suggestion_sample", map[string]any{
+		"session_id": sessionID,
+		"source":     string(source),
+		"status":     status,
+		"latency_ms": latencyMs,
+		"error":      errText,
+	})
 }
 
 func (s *Service) applyServerPredictionText(threadID, sourceTurnID, rawText string) {

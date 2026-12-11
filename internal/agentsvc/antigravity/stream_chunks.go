@@ -44,7 +44,7 @@ func (d *Driver) handleAntigravityOutOfBandSessionUpdate(notif agySessionNotific
 			Title *string `json:"title"`
 		}
 		if json.Unmarshal(notif.Update, &u) == nil && u.Title != nil {
-			cleanTitle := strings.TrimSpace(*u.Title)
+			cleanTitle := agentsvc.UpstreamSessionTitle(*u.Title)
 			if cleanTitle != "" {
 				if sess, _, ok := d.svc.Store().FindSessionByThreadID(notif.SessionID); ok {
 					if sess.Title == "" || sess.TitleAuto {

@@ -307,7 +307,6 @@ func (s *Service) ResumeRestartedSessions(ctx context.Context) int {
 			appendCtx = []string{note}
 		}
 		opts := agentproto.TurnOptions{
-			RuntimeMode:     sess.RuntimeMode,
 			AppendContext:   appendCtx,
 			IsSchedulerTurn: true,
 		}

@@ -147,6 +147,40 @@ func TestShortenHomeInText(t *testing.T) {
 	}
 }
 
+func TestTitleShowsCwd(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("home directory unavailable")
+	}
+	home = filepath.Clean(home)
+
+	cases := []struct {
+		name  string
+		title string
+		cwd   string
+		want  bool
+	}{
+		{"prompt title with remote home", "dev@dev:~/sample-corner-store", "/sample-corner-store", true},
+		{"prompt title with nested remote path", "dev@dev:~/work/sample-corner-store", "/home/dev/work/sample-corner-store", true},
+		{"absolute prompt title", "dev@dev:/srv/app", "/srv/app", true},
+		{"prompt title with trailing slash", "dev@dev:/srv/app/", "/srv/app", true},
+		{"home prompt title", "dev@dev:~", home, true},
+		{"home prompt title outside home", "dev@dev:~", "/opt/app", false},
+		{"command title", "npm run dev", "/home/dev/sample-corner-store", false},
+		{"bare directory title", "sample-corner-store", "/home/dev/sample-corner-store", false},
+		{"different directory", "dev@dev:~/other", "/home/dev/sample-corner-store", false},
+		{"empty title", "", "/home/dev", false},
+		{"empty cwd", "dev@dev:~/sample-corner-store", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TitleShowsCwd(tc.title, tc.cwd); got != tc.want {
+				t.Fatalf("TitleShowsCwd(%q, %q) = %v, want %v", tc.title, tc.cwd, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestIsClientLocalAttachmentPath(t *testing.T) {
 	stateDir := filepath.Join(filepath.VolumeName(os.TempDir()), string(filepath.Separator), "mock", "kong-state")
 	voiceFile := filepath.Join(stateDir, "voice", "note.wav")

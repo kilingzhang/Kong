@@ -33,22 +33,23 @@ const (
 //
 //archlint:allow ARCH-STATE flat JSON-RPC provider capability wire schema
 type ProviderCapabilities struct {
-	SupportsNonDestructiveSteer   bool `json:"supports_non_destructive_steer,omitempty"`
-	SupportsInSessionModelSwitch  bool `json:"supports_in_session_model_switch,omitempty"`
-	SupportsDynamicMCP            bool `json:"supports_dynamic_mcp,omitempty"`
-	SupportsNativeFork            bool `json:"supports_native_fork,omitempty"`
-	SupportsManualCompact         bool `json:"supports_manual_compact,omitempty"`
-	SupportsNativeReview          bool `json:"supports_native_review,omitempty"`
-	SupportsTurnRollback          bool `json:"supports_turn_rollback,omitempty"`
-	SupportsBackgroundTasks       bool `json:"supports_background_tasks,omitempty"`
-	SupportsStopTask              bool `json:"supports_stop_task,omitempty"`
-	SupportsExternalHistoryImport bool `json:"supports_external_history_import,omitempty"`
-	SupportsRuntimeModeLimits     bool `json:"supports_runtime_mode_limits,omitempty"`
-	SupportsMCPOAuth              bool `json:"supports_mcp_oauth,omitempty"`
-	SupportsFastMode              bool `json:"supports_fast_mode,omitempty"`
-	SupportsPromptUltrathink      bool `json:"supports_prompt_ultrathink,omitempty"`
-	SupportsDeveloperInstructions bool `json:"supports_developer_instructions,omitempty"`
-	PreserveBackgroundOnIdle      bool `json:"preserve_background_on_idle,omitempty"`
+	SupportsNonDestructiveSteer       bool `json:"supports_non_destructive_steer,omitempty"`
+	SupportsSelectionSwitchViaSteer   bool `json:"supports_selection_switch_via_steer,omitempty"`
+	SupportsInSessionModelSwitch      bool `json:"supports_in_session_model_switch,omitempty"`
+	SupportsDynamicMCP                bool `json:"supports_dynamic_mcp,omitempty"`
+	SupportsNativeFork                bool `json:"supports_native_fork,omitempty"`
+	SupportsManualCompact             bool `json:"supports_manual_compact,omitempty"`
+	SupportsNativeReview              bool `json:"supports_native_review,omitempty"`
+	SupportsTurnRollback              bool `json:"supports_turn_rollback,omitempty"`
+	SupportsBackgroundTasks           bool `json:"supports_background_tasks,omitempty"`
+	SupportsStopTask                  bool `json:"supports_stop_task,omitempty"`
+	SupportsExternalHistoryImport     bool `json:"supports_external_history_import,omitempty"`
+	SupportsRuntimeModeLimits         bool `json:"supports_runtime_mode_limits,omitempty"`
+	SupportsMCPOAuth                  bool `json:"supports_mcp_oauth,omitempty"`
+	SupportsFastMode                  bool `json:"supports_fast_mode,omitempty"`
+	SupportsPromptUltrathink          bool `json:"supports_prompt_ultrathink,omitempty"`
+	SupportsDeveloperInstructions     bool `json:"supports_developer_instructions,omitempty"`
+	PreserveBackgroundOnIdle          bool `json:"preserve_background_on_idle,omitempty"`
 }
 
 // ParseEngine maps a canonical engine slug or supported alias to its canonical runtime identifier.
@@ -93,8 +94,9 @@ func DefaultCapabilitiesForEngine(engine string) ProviderCapabilities {
 	switch NormalizeEngine(engine) {
 	case EngineClaude:
 		return ProviderCapabilities{
-			SupportsNonDestructiveSteer:   true,
-			SupportsInSessionModelSwitch:  true,
+			SupportsNonDestructiveSteer:     true,
+			SupportsSelectionSwitchViaSteer: true,
+			SupportsInSessionModelSwitch:    true,
 			SupportsDynamicMCP:            true,
 			SupportsManualCompact:         true,
 			SupportsBackgroundTasks:       true,
@@ -119,8 +121,9 @@ func DefaultCapabilitiesForEngine(engine string) ProviderCapabilities {
 		}
 	case EngineFake:
 		return ProviderCapabilities{
-			SupportsNonDestructiveSteer:  true,
-			SupportsInSessionModelSwitch: true,
+			SupportsNonDestructiveSteer:     true,
+			SupportsSelectionSwitchViaSteer: true,
+			SupportsInSessionModelSwitch:    true,
 			SupportsDynamicMCP:           true,
 			SupportsNativeFork:           true,
 			SupportsManualCompact:        true,

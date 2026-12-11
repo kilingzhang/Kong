@@ -95,11 +95,11 @@ func (s *Service) sessionToolEnvironment(sessionID string) map[string]string {
 	if s.stateDir != "" {
 		out["KONG_STATE_DIR"] = s.stateDir
 	}
-	if s.serverSocketPath != "" {
-		out["KONG_SERVER_SOCK"] = s.serverSocketPath
+	if s.endpoints.socketPath != "" {
+		out["KONG_SERVER_SOCK"] = s.endpoints.socketPath
 	}
-	if s.serverEndpoint != "" {
-		out["KONG_SERVER"] = s.serverEndpoint
+	if s.endpoints.endpoint != "" {
+		out["KONG_SERVER"] = s.endpoints.endpoint
 	}
 	return out
 }

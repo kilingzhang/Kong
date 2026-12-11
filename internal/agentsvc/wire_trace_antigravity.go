@@ -245,14 +245,41 @@ func (s *Service) resolveAntigravityContextWindow(sessionID string, state *codex
 }
 
 func formatWireTokensCompactShort(n int64) string {
-	switch {
-	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1_000_000.0)
-	case n >= 1_000:
-		return fmt.Sprintf("%.1fK", float64(n)/1_000.0)
-	default:
-		return fmt.Sprintf("%d", n)
+	neg := n < 0
+	if neg {
+		n = -n
 	}
+	format := func(pattern string, divisor float64, unit string) string {
+		s := fmt.Sprintf(pattern, float64(n)/divisor) + unit
+		if i := strings.LastIndexByte(s, '.'); i >= 0 && s[i+1] == '0' && len(s) == i+3 {
+			return s[:i] + s[i+2:]
+		}
+		return s
+	}
+	var s string
+	switch {
+	case n >= 1_000_000_000:
+		s = format("%.1f", 1_000_000_000.0, "B")
+	case n >= 100_000_000:
+		s = format("%.0f", 1_000_000.0, "M")
+	case n >= 1_000_000:
+		s = format("%.1f", 1_000_000.0, "M")
+	case n >= 100_000:
+		s = format("%.0f", 1_000.0, "K")
+	case n >= 1_000:
+		s = format("%.1f", 1_000.0, "K")
+	default:
+		s = fmt.Sprintf("%d", n)
+	}
+	if s == "1000K" {
+		s = "1M"
+	} else if s == "1000M" {
+		s = "1B"
+	}
+	if neg {
+		return "-" + s
+	}
+	return s
 }
 
 func (s *Service) loadAntigravityWireTrace(ctx context.Context, sess agentproto.Session, afterOffset int64, limit int) (agentproto.CodexWireTraceSnapshot, error) {

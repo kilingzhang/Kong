@@ -307,8 +307,10 @@ func (s *Service) persistAndDispatchDriverTurn(
 		if strings.TrimSpace(plan.RuntimeModeOverride) == "" {
 			st.RuntimeMode = effRuntime
 		}
-		if !isScheduledOverride {
+		if !isScheduledOverride &&
+			selectionCommitAllowed(st.EffectiveUserSelection(), in.sess.EffectiveUserSelection(), effProfile) {
 			st.UserSelection = effProfile.Clone()
+			st.PendingSelection = nil
 		}
 		if st.Title == "" && prep.autoTitle != "" {
 			st.Title = prep.autoTitle

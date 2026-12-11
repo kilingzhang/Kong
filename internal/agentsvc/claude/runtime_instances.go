@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/citation"
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	"maps"
@@ -325,10 +326,6 @@ func (d *Driver) RequeueClaudeUnreadSteer(sessionID string, req agentsvc.Provide
 		_, _ = d.svc.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 			SessionID:       sid,
 			Prompt:          prompt,
-			Model:           req.Model,
-			ReasoningEffort: req.Effort,
-			ServiceTier:     req.ServiceTier,
-			RuntimeMode:     req.RuntimeMode,
 			Attachments:     req.Attachments,
 			Media:           req.Media,
 			Skills:          req.Skills,
@@ -360,7 +357,9 @@ func (d *Driver) GenerateClaudeSessionTitle(ctx context.Context, sess agentproto
 				if remaining <= 0 {
 					break
 				}
-				txt := agentsvc.TruncateUTF8Runes(strings.TrimSpace(it.Text), min(1200, remaining))
+				// The title model needs what the user said, not the inline
+				// session references and citation links stored in the prompt.
+				txt := agentsvc.TruncateUTF8Runes(strings.TrimSpace(citation.PromptDisplayText(it.Text)), min(1200, remaining))
 				part := strings.ToUpper(it.Kind) + ": " + txt
 				snippetParts = append(snippetParts, part)
 				totalChars += len(part)
@@ -495,7 +494,7 @@ func (d *Driver) HandleClaudeResumeCompactionNever(providerInstanceID string) {
 // `session_title_changed` or a `/rename` local command finishes.
 func (d *Driver) HandleClaudeSessionTitleChanged(sessionID, title string) {
 	sid := strings.TrimSpace(sessionID)
-	clean := strings.TrimSpace(title)
+	clean := agentsvc.UpstreamSessionTitle(title)
 	if sid == "" || clean == "" {
 		return
 	}

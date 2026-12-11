@@ -675,7 +675,9 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		(wantCW != "" && wantCW != curCW) ||
 		atChanged ||
 		(wantUC != curUC) {
-		_ = s.SwitchSelectionInSession(ctx, wantModel, wantEffort, wantTier, wantCW, req.AlwaysThinking, wantUC)
+		if err := s.SwitchSelectionInSession(ctx, wantModel, wantEffort, wantTier, wantCW, req.AlwaysThinking, wantUC); err != nil {
+			return "", false, err
+		}
 	}
 
 	effModel := agentsvc.FirstNonEmptyString(wantModel, curModel)
@@ -758,10 +760,9 @@ func (s *Session) resolveSkillTargets(ctx context.Context) map[string]protocol.S
 		if name == "" {
 			continue
 		}
-		scope := strings.TrimSpace(sk.Scope)
 		cmdName := ""
-		if (scope == "repo-agents" || scope == "user-agents") && !strings.Contains(name, ":") {
-			cmdName = "agents-skills:" + name
+		if !strings.Contains(name, ":") {
+			cmdName = protocol.InferPluginCommandName(name, sk.Path)
 		}
 		target := protocol.SkillTarget{
 			Path:               strings.TrimSpace(sk.Path),
@@ -772,6 +773,19 @@ func (s *Session) resolveSkillTargets(ctx context.Context) map[string]protocol.S
 		if cmdName != "" {
 			if _, exists := out[cmdName]; !exists {
 				out[cmdName] = target
+			}
+		}
+		if !strings.Contains(name, ":") {
+			legacyName := "agents-skills:" + name
+			if _, exists := out[legacyName]; !exists {
+				legacy := target
+				if legacy.CommandName == "" {
+					legacy.CommandName = protocol.InferPluginCommandName(name, legacy.Path)
+				}
+				if legacy.CommandName == "" {
+					legacy.CommandName = name
+				}
+				out[legacyName] = legacy
 			}
 		}
 	}

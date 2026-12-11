@@ -53,8 +53,9 @@ func (s *Service) CreateSideChat(opts agentproto.CreateSideChatOptions) (agentpr
 	if _, err := os.Stat(proj.RootPath); err != nil {
 		return reject("project_stat", parent, fmt.Errorf("project directory unavailable: %w", err))
 	}
-	model := firstNonEmptyString(opts.Model, parent.UserSelection.Model)
-	effort := firstNonEmptyString(opts.ReasoningEffort, parent.UserSelection.Effort)
+	parentSelection := parent.EffectiveUserSelection()
+	model := firstNonEmptyString(opts.Model, parentSelection.Model)
+	effort := firstNonEmptyString(opts.ReasoningEffort, parentSelection.Effort)
 	runtimeMode := firstNonEmptyString(opts.RuntimeMode, parent.RuntimeMode)
 	sess, snap, err := s.store.CreateSideChatSession(parent, opts.Title, model, effort, runtimeMode)
 	if err != nil {
@@ -205,6 +206,52 @@ func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (agen
 	})
 	if err == nil {
 		snap = sideSnap
+	}
+	s.notifyIndexChanged(snap)
+	return updated, s.withPendingCounts(snap), nil
+}
+
+// CancelMergeBackSideChat clears a pending merge-back that side chat sessionID
+// queued on its parent. It is idempotent once the parent consumes the context.
+func (s *Service) CancelMergeBackSideChat(ctx context.Context, sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	side, _, ok := s.store.FindSession(sessionID)
+	if !ok {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
+	}
+	parentID := strings.TrimSpace(side.Lineage.ParentSessionID)
+	if !side.IsSideChat() || parentID == "" {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session is not a side chat")
+	}
+	parent, _, ok := s.store.FindSession(parentID)
+	if !ok {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
+	}
+	if parent.SideChat == nil || !parent.SideChat.MergeBackPending || parent.SideChat.MergeBackSourceSessionID != side.ID {
+		return parent, s.withPendingCounts(s.store.Snapshot()), nil
+	}
+	updated, snap, err := s.store.UpdateSession(parentID, func(st *agentproto.Session) {
+		if st.SideChat == nil || !st.SideChat.MergeBackPending || st.SideChat.MergeBackSourceSessionID != side.ID {
+			return
+		}
+		st.SideChat.MergeBackPending = false
+		st.SideChat.MergeBackDigest = ""
+		st.SideChat.MergeBackSourceSessionID = ""
+		st.SideChat.MergedBackAt = nil
+	})
+	if err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
+	if _, _, err := s.store.UpdateSession(side.ID, func(st *agentproto.Session) {
+		if st.SideChat != nil {
+			st.SideChat.MergedBackAt = nil
+		}
+	}); err != nil {
+		s.diagOperationFailure("sidechat.merge_back_cancel", "clear_side_marker", side, err)
+	}
+	if s.diag != nil {
+		s.diagEvent("agent", "sidechat.merge_back_canceled", map[string]any{
+			"session_id": side.ID, "parent_session_id": parentID,
+		})
 	}
 	s.notifyIndexChanged(snap)
 	return updated, s.withPendingCounts(snap), nil

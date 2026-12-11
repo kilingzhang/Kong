@@ -119,6 +119,40 @@ func TestReconcileTurnCompletedItemsKeepsRestrictedAnswerTextless(t *testing.T) 
 	}
 }
 
+func TestReconcileTurnCompletedItemsDropsProviderRetryNotices(t *testing.T) {
+	sv := &SessionCore{
+		Items: []*RenderItem{
+			{ID: "u-1", TurnID: "t1", Kind: "user", Text: "fix bug", Status: "completed", Completed: true},
+		},
+	}
+	for _, it := range sv.Items {
+		sv.IndexRenderItem(it)
+	}
+
+	ReconcileTurnCompletedItems(sv, agentproto.SessionEvent{
+		Type: "turn_completed", TurnID: "t1", Status: "completed",
+		TurnItems: []agentproto.TurnItem{
+			{ID: "u-1", Kind: "user", Text: "fix bug", Status: "completed"},
+			{
+				ID: "retry-1", Kind: agentproto.TurnItemKindNotification,
+				Source: agentproto.TurnItemSourceProviderRetry,
+				Text:   "Reconnecting... waiting for network", Status: "failed",
+			},
+			{ID: "ans-1", Kind: "assistant", Text: "done", Status: "completed"},
+		},
+	}, ReconcileTurnOpts{})
+
+	if got := sv.LookupRenderItem("t1", "retry-1"); got != nil {
+		t.Fatalf("provider retry leaked into the timeline: %+v", got)
+	}
+	if len(sv.Items) != 2 {
+		t.Fatalf("len(Items) = %d, want 2", len(sv.Items))
+	}
+	if got := sv.LookupRenderItem("t1", "ans-1"); got == nil || got.Kind != "assistant" {
+		t.Fatalf("assistant item missing after retry filtering: %+v", got)
+	}
+}
+
 func TestSettleOvertakenThoughtsAndBackgroundTools(t *testing.T) {
 	now := time.UnixMilli(5000)
 	sv := &SessionCore{

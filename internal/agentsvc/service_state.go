@@ -13,6 +13,11 @@ import (
 	"time"
 )
 
+type serviceEndpoints struct {
+	socketPath string
+	endpoint   string
+}
+
 type turnRuntimeState struct {
 	runtimeMu               sync.Mutex
 	activeTurnBySession     map[string]string
@@ -80,23 +85,23 @@ type pendingRequestStore struct {
 }
 
 type schedCoordinatorState struct {
-	schedMu                sync.Mutex
-	turnTrackBySess        map[string]*activeTurnTracking
-	turnEpochBySess        map[string]uint64
-	turnActiveBySess       map[string]bool
-	cycleStartedAtBySess   map[string]int64
+	schedMu                     sync.Mutex
+	turnTrackBySess             map[string]*activeTurnTracking
+	turnEpochBySess             map[string]uint64
+	turnActiveBySess            map[string]bool
+	cycleStartedAtBySess        map[string]int64
 	heldCompletionBySess        map[string]heldTurnCompletion
 	missingReplyContinuesBySess map[string]int
 	deferredBgUnreadBySess      map[string]string
-	crossEngineSteerBySess map[string]*crossEngineSteerHandoff
-	schedCtx               context.Context
-	schedCancel            context.CancelFunc
-	schedWG                sync.WaitGroup
-	schedEventsMu          sync.Mutex
-	schedEventsBySess      map[string][]persistedSchedulerEvent
-	proposals              *sessionProposalStore
-	triage                 *turnTriageService
-	usageLimitRecovery     *usageLimitRecoveryWorker
+	crossEngineSteerBySess      map[string]*crossEngineSteerHandoff
+	schedCtx                    context.Context
+	schedCancel                 context.CancelFunc
+	schedWG                     sync.WaitGroup
+	schedEventsMu               sync.Mutex
+	schedEventsBySess           map[string][]persistedSchedulerEvent
+	proposals                   *sessionProposalStore
+	triage                      *turnTriageService
+	usageLimitRecovery          *usageLimitRecoveryWorker
 }
 
 type tokenTelemetryState struct {

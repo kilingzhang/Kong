@@ -233,11 +233,12 @@ func (s *Service) setSubagentWaitingState(subagentSessionID string, waiting bool
 }
 
 func (s *Service) updateSubagentTitleAndEmit(sess agentproto.Session, newTitle string) {
-	if !sess.IsSubagent() || strings.TrimSpace(newTitle) == "" {
+	newTitle = UpstreamSessionTitle(newTitle)
+	if !sess.IsSubagent() || newTitle == "" {
 		return
 	}
 	if updated, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.Title = strings.TrimSpace(newTitle)
+		st.Title = newTitle
 		st.TitleAuto = false
 		st.TitlePending = false
 	}); err == nil {
@@ -515,7 +516,6 @@ func (s *Service) runSubagentIdleParentWake(wakeKey string, reservedTS int64, pa
 		wakeCtx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
 		metaCopy := cloneWakeSubagentMeta(meta)
 		_, _, err := s.StartTurnWithOptions(wakeCtx, parentID, prompt, agentproto.TurnOptions{
-			RuntimeMode:     latest.RuntimeMode,
 			IsSchedulerTurn: true,
 			SkipTranslation: true,
 			SubagentWake:    &metaCopy,

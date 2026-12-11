@@ -97,11 +97,11 @@ func (s *Service) withServerEnv(env []string) []string {
 	if s.stateDir != "" {
 		env = replaceOrSetEnv(env, "KONG_STATE_DIR", s.stateDir)
 	}
-	if s.serverSocketPath != "" {
-		env = replaceOrSetEnv(env, "KONG_SERVER_SOCK", s.serverSocketPath)
+	if s.endpoints.socketPath != "" {
+		env = replaceOrSetEnv(env, "KONG_SERVER_SOCK", s.endpoints.socketPath)
 	}
-	if s.serverEndpoint != "" {
-		env = replaceOrSetEnv(env, "KONG_SERVER", s.serverEndpoint)
+	if s.endpoints.endpoint != "" {
+		env = replaceOrSetEnv(env, "KONG_SERVER", s.endpoints.endpoint)
 	}
 	return env
 }

@@ -97,6 +97,84 @@ func (s *Service) replaceQueuedTurnsLocked(sessionID string, turns []agentproto.
 	return nil
 }
 
+// retargetQueuedTurnSelection keeps already-queued user turns on the user's
+// newest engine, model, effort, service-tier, and runtime-mode choice.
+// Scheduled tasks keep their own configured profile because they are not tied
+// to the live picker.
+func (s *Service) retargetQueuedTurnSelection(sessionID string, prof agentproto.ExecutionProfile, runtimeMode string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	prof = agentproto.NormalizeExecutionProfile(prof)
+	engine := agentproto.EngineForProfile(prof)
+	runtimeMode = agentproto.NormalizeRuntimeMode(runtimeMode)
+	s.queue.queueMu.Lock()
+	next := slices.Clone(s.queue.queuedBySession[sessionID])
+	sys := slices.Clone(s.queue.pendingSysEvents[sessionID])
+	turnsChanged := false
+	for i := range next {
+		if next[i].ScheduledTaskID != "" {
+			continue
+		}
+		if next[i].Engine != engine || next[i].Model != prof.Model ||
+			next[i].ReasoningEffort != prof.Effort || next[i].ServiceTier != prof.ServiceTier ||
+			next[i].RuntimeMode != runtimeMode {
+			next[i].Engine = engine
+			next[i].Model = prof.Model
+			next[i].ReasoningEffort = prof.Effort
+			next[i].ServiceTier = prof.ServiceTier
+			next[i].RuntimeMode = runtimeMode
+			turnsChanged = true
+		}
+		if meta, ok := s.queue.queuedMetaByID[next[i].ID]; ok {
+			if meta.Engine != engine || meta.Model != prof.Model ||
+				meta.ReasoningEffort != prof.Effort || meta.ServiceTier != prof.ServiceTier {
+				meta.Engine = engine
+				meta.Model = prof.Model
+				meta.ReasoningEffort = prof.Effort
+				meta.ServiceTier = prof.ServiceTier
+				s.queue.queuedMetaByID[next[i].ID] = meta
+				turnsChanged = true
+			}
+		}
+	}
+	sysChanged := false
+	for i := range sys {
+		if sys[i].Opts.ProfileOverride != nil || strings.TrimSpace(sys[i].Opts.RuntimeModeOverride) != "" {
+			continue
+		}
+		if sys[i].Opts.RuntimeMode != runtimeMode {
+			sys[i].Opts.RuntimeMode = runtimeMode
+			sysChanged = true
+		}
+	}
+	if !turnsChanged && !sysChanged {
+		s.queue.queueMu.Unlock()
+		return
+	}
+	if sysChanged {
+		s.queue.pendingSysEvents[sessionID] = sys
+	}
+	sess, _, _ := s.store.FindSession(sessionID)
+	if turnsChanged {
+		if err := s.replaceQueuedTurnsLocked(sessionID, next); err != nil {
+			s.queue.queueMu.Unlock()
+			return
+		}
+	}
+	s.queue.queueMu.Unlock()
+	if turnsChanged {
+		s.emitEvent(agentproto.SessionEvent{
+			Type:      "queue_updated",
+			SessionID: sessionID,
+			ThreadID:  sess.ActiveNativeThreadID(),
+		})
+	}
+	if sysChanged {
+		s.emitSystemEventsUpdated(sessionID, sess.ActiveNativeThreadID())
+	}
+}
+
 // ClearQueuedTurns discards any pending queued turns and system events for sessionID.
 func (s *Service) ClearQueuedTurns(sessionID string) {
 	s.clearSessionQueue(sessionID)

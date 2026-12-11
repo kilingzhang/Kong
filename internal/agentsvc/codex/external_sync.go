@@ -158,7 +158,7 @@ func (d *Driver) SyncExternalThreads(ctx context.Context, projectID string, incl
 				name := strings.TrimSpace(derefStr(th.Name))
 				rec := agentproto.ThreadImportRecord{
 					ThreadID:    th.ID,
-					Title:       agentsvc.FirstNonEmptyTrimmed(name, th.Preview),
+					Title:       agentsvc.UpstreamSessionTitle(agentsvc.FirstNonEmptyTrimmed(name, th.Preview)),
 					TitleAuto:   name == "",
 					Model:       derefStr(th.Model),
 					CreatedAtMs: agentsvc.UnixSecOrMsToMs(th.CreatedAt),

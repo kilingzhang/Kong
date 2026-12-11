@@ -150,8 +150,7 @@ type Service struct {
 	sessionServices    *services.Manager
 	bgSearch           bgSearchRecoveryState
 	closed             atomic.Bool
-	serverSocketPath   string
-	serverEndpoint     string
+	endpoints          serviceEndpoints
 	envProbes          serviceProbeState
 	codex              codexHostState
 	extCLI             extCLIRuntimeState
@@ -175,6 +174,7 @@ type Service struct {
 	drafts             *draftStore
 	schedTasks         *scheduledTaskManager
 	wt                 worktreeServiceState
+	sessionSearch      sessionSearchState
 }
 
 // New constructs a Service backed by persistent metadata in <opts.StateDir>/kong.db.
@@ -199,15 +199,17 @@ func New(opts Options) (*Service, error) {
 		resourceMarkers:    opts.ResourceMarkers,
 		resourceToolHelper: opts.ResourceToolHelper,
 		locale:             opts.Locale,
-		serverSocketPath:   strings.TrimSpace(opts.ServerSocketPath),
-		serverEndpoint:     strings.TrimSpace(opts.ServerEndpoint),
-		codex:              newCodexHostState(opts, configuredVer),
-		extCLI:             newExtCLIRuntimeState(opts),
-		kongCLI:            newKongCLIState(opts),
-		dismissedWarnings:  dismissedWarnings,
-		httpClient:         opts.HTTPClient,
-		aiProviders:        opts.AIProviders,
-		profiles:           NewProfileRegistry(store.Profiles()...),
+		endpoints: serviceEndpoints{
+			socketPath: strings.TrimSpace(opts.ServerSocketPath),
+			endpoint:   strings.TrimSpace(opts.ServerEndpoint),
+		},
+		codex:             newCodexHostState(opts, configuredVer),
+		extCLI:            newExtCLIRuntimeState(opts),
+		kongCLI:           newKongCLIState(opts),
+		dismissedWarnings: dismissedWarnings,
+		httpClient:        opts.HTTPClient,
+		aiProviders:       opts.AIProviders,
+		profiles:          NewProfileRegistry(store.Profiles()...),
 		callbacks: serviceEventCallbacks{
 			onIndexChanged:          opts.OnIndexChanged,
 			onSessionIndexChanged:   opts.OnSessionIndexChanged,
@@ -229,6 +231,7 @@ func New(opts Options) (*Service, error) {
 		},
 	}
 	svc.initRuntimeState(opts)
+	svc.initSessionSearch()
 	svc.startRuntime(opts, recoveredSessions)
 	if err := svc.startSessionServices(opts); err != nil {
 		return nil, err

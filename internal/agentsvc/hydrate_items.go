@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -408,11 +409,22 @@ func DeriveSessionTitle(prompt string) string {
 	return deriveSessionTitle(prompt)
 }
 
+// UpstreamSessionTitle converts a title produced outside Kong into
+// display-safe text. Providers name threads from the first prompt and import
+// foreign conversations by their stored name, and either can carry inline
+// session references or citation links. A stored title must never hold wire
+// payload, because plain-text surfaces render it without the composer.
+func UpstreamSessionTitle(title string) string {
+	return strings.TrimSpace(citation.PromptDisplayText(title))
+}
+
 func deriveSessionTitle(prompt string) string {
 	if ev, ok := agentproto.ParseSystemEventPrompt(prompt); ok {
-		return capSessionTitle(strings.TrimSpace(ev.Title))
+		return capSessionTitle(citation.PromptDisplayText(ev.Title))
 	}
-	firstLine := prompt
+	// A prompt can open with a serialized session reference or citation link;
+	// a title must name the referenced session, not show its wire payload.
+	firstLine := citation.PromptDisplayText(prompt)
 	if idx := strings.IndexAny(firstLine, "\r\n"); idx >= 0 {
 		firstLine = firstLine[:idx]
 	}

@@ -33,21 +33,22 @@ var (
 
 func toProtoCapabilities(c fakeagent.Capabilities) agentproto.ProviderCapabilities {
 	return agentproto.ProviderCapabilities{
-		SupportsNonDestructiveSteer:   c.SupportsNonDestructiveSteer,
-		SupportsInSessionModelSwitch:  c.SupportsInSessionModelSwitch,
-		SupportsDynamicMCP:            c.SupportsDynamicMCP,
-		SupportsNativeFork:            c.SupportsNativeFork,
-		SupportsManualCompact:         c.SupportsManualCompact,
-		SupportsNativeReview:          c.SupportsNativeReview,
-		SupportsTurnRollback:          c.SupportsTurnRollback,
-		SupportsBackgroundTasks:       c.SupportsBackgroundTasks,
-		SupportsStopTask:              c.SupportsStopTask,
-		SupportsExternalHistoryImport: c.SupportsExternalHistoryImport,
-		SupportsRuntimeModeLimits:     c.SupportsRuntimeModeLimits,
-		SupportsMCPOAuth:              c.SupportsMCPOAuth,
-		SupportsFastMode:              c.SupportsFastMode,
-		SupportsPromptUltrathink:      c.SupportsPromptUltrathink,
-		PreserveBackgroundOnIdle:      c.PreserveBackgroundOnIdle,
+		SupportsNonDestructiveSteer:     c.SupportsNonDestructiveSteer,
+		SupportsSelectionSwitchViaSteer: c.SupportsNonDestructiveSteer && c.SupportsInSessionModelSwitch,
+		SupportsInSessionModelSwitch:    c.SupportsInSessionModelSwitch,
+		SupportsDynamicMCP:              c.SupportsDynamicMCP,
+		SupportsNativeFork:              c.SupportsNativeFork,
+		SupportsManualCompact:           c.SupportsManualCompact,
+		SupportsNativeReview:            c.SupportsNativeReview,
+		SupportsTurnRollback:            c.SupportsTurnRollback,
+		SupportsBackgroundTasks:         c.SupportsBackgroundTasks,
+		SupportsStopTask:                c.SupportsStopTask,
+		SupportsExternalHistoryImport:   c.SupportsExternalHistoryImport,
+		SupportsRuntimeModeLimits:       c.SupportsRuntimeModeLimits,
+		SupportsMCPOAuth:                c.SupportsMCPOAuth,
+		SupportsFastMode:                c.SupportsFastMode,
+		SupportsPromptUltrathink:        c.SupportsPromptUltrathink,
+		PreserveBackgroundOnIdle:        c.PreserveBackgroundOnIdle,
 	}
 }
 

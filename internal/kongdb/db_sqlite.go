@@ -189,6 +189,23 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 			return fmt.Errorf("kongdb: record schema v3: %w", err)
 		}
 	}
+	if version < 4 {
+		// Command execution used to be derived from the credential kind. Keep
+		// it as an explicit per-device grant so every paired device has the
+		// same three switches and the owner's choice survives re-pairing.
+		if _, err := tx.Exec(`ALTER TABLE paired_devices ADD COLUMN remote_exec INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return fmt.Errorf("kongdb: apply schema v4: %w", err)
+		}
+		// Tailscale mesh credentials historically required `kong remote trust`
+		// before running commands. Preserve that state for existing devices;
+		// the owner can enable it from the same switch as any other device.
+		if _, err := tx.Exec(`UPDATE paired_devices SET remote_exec = 0 WHERE pairing_device_key LIKE 'ts-mesh:%'`); err != nil {
+			return fmt.Errorf("kongdb: apply schema v4 tailscale defaults: %w", err)
+		}
+		if _, err := tx.Exec(recordMigration, 4, now); err != nil {
+			return fmt.Errorf("kongdb: record schema v4: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("kongdb: commit schema: %w", err)
 	}

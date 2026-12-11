@@ -68,8 +68,8 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 			Path: "/tmp/repo/.agents/skills/outline/SKILL.md",
 		}},
 	}, nil)
-	if chipStr, ok := chipRaw.(string); !ok || chipStr != "/agents-skills:outline 画一个架构页" {
-		t.Fatalf("expected chip req.Skills to dispatch '/agents-skills:outline 画一个架构页', got %#v", chipRaw)
+	if chipStr, ok := chipRaw.(string); !ok || chipStr != "/agents:outline 画一个架构页" {
+		t.Fatalf("expected chip req.Skills to dispatch '/agents:outline 画一个架构页', got %#v", chipRaw)
 	}
 	loopChipRaw := buildClaudeUserContent(agentsvc.ProviderTurnRequest{
 		Prompt: "/loop 10m Refactor the project in Rust",
@@ -78,8 +78,42 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 			Path: "/tmp/repo/.agents/skills/lang-refactor/SKILL.md",
 		}},
 	}, nil)
-	if loopChipStr, ok := loopChipRaw.(string); !ok || loopChipStr != "/loop 10m /agents-skills:lang-refactor Refactor the project in Rust" {
+	if loopChipStr, ok := loopChipRaw.(string); !ok || loopChipStr != "/loop 10m /agents:lang-refactor Refactor the project in Rust" {
 		t.Fatalf("expected /loop to remain the leading command, got %#v", loopChipRaw)
+	}
+	nativePath := "/tmp/repo/.claude/skills/lang-refactor/SKILL.md"
+	nativeTargets := map[string]protocol.SkillTarget{
+		"lang-refactor": {Path: nativePath},
+	}
+	nativeChipRaw := buildClaudeUserContent(agentsvc.ProviderTurnRequest{
+		Prompt: "Refactor the project in Rust",
+		Skills: []agentproto.SkillInput{{
+			Name: "lang-refactor",
+			Path: nativePath,
+		}},
+	}, nativeTargets)
+	if nativeChipStr, ok := nativeChipRaw.(string); !ok || nativeChipStr != "/lang-refactor Refactor the project in Rust" {
+		t.Fatalf("expected native chip to dispatch the bare command, got %#v", nativeChipRaw)
+	}
+	legacyChipRaw := buildClaudeUserContent(agentsvc.ProviderTurnRequest{
+		Prompt: "Refactor the project in Rust",
+		Skills: []agentproto.SkillInput{{
+			Name: "agents-skills:lang-refactor",
+			Path: nativePath,
+		}},
+	}, nativeTargets)
+	if legacyChipStr, ok := legacyChipRaw.(string); !ok || legacyChipStr != "/lang-refactor Refactor the project in Rust" {
+		t.Fatalf("expected legacy agents-skills chip to normalize to the bare command, got %#v", legacyChipRaw)
+	}
+	legacyUniversalRaw := buildClaudeUserContent(agentsvc.ProviderTurnRequest{
+		Prompt: "画一个架构页",
+		Skills: []agentproto.SkillInput{{
+			Name: "agents-skills:outline",
+			Path: "/tmp/repo/.agents/skills/outline/SKILL.md",
+		}},
+	}, nil)
+	if legacyUniversalStr, ok := legacyUniversalRaw.(string); !ok || legacyUniversalStr != "/agents:outline 画一个架构页" {
+		t.Fatalf("expected legacy universal chip to normalize to the agents namespace, got %#v", legacyUniversalRaw)
 	}
 
 	req := agentsvc.ProviderTurnRequest{

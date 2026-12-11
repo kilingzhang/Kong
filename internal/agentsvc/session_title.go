@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +16,9 @@ import (
 
 const (
 	sessionTitleSampleTimeout = 45 * time.Second
-	sessionTitleMaxAttempts   = 3
+	// sessionTitleMaxAttempts caps the completed turns that may each start one
+	// title sample. A landed title resets the count.
+	sessionTitleMaxAttempts = 5
 	// sessionTitlePreviousMaxRunes caps how much of the previous title a
 	// regeneration prompt carries. A side chat or handoff can store the whole
 	// injected prompt as its title; pasting thousands of characters into the
@@ -66,12 +69,12 @@ func (s *Service) forkSourceTitle(sess agentproto.Session) string {
 		return ""
 	}
 	if source, _, ok := s.store.FindSessionAny(sess.Lineage.ForkedFromID); ok {
-		if title := strings.TrimSpace(source.Title); title != "" {
+		if title := strings.TrimSpace(citation.PromptDisplayText(source.Title)); title != "" {
 			return title
 		}
 	}
 	if sess.TitleAuto {
-		return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(sess.Title), " (Fork)"))
+		return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(citation.PromptDisplayText(sess.Title)), " (Fork)"))
 	}
 	return ""
 }
@@ -79,7 +82,7 @@ func (s *Service) forkSourceTitle(sess agentproto.Session) string {
 func (s *Service) sessionTitlePrompt(sess agentproto.Session, regenerate bool) string {
 	prompt := SessionTitlePrompt
 	if regenerate && !sess.TitleAuto {
-		prompt = sessionTitleRegenerationPrompt(sess.Title)
+		prompt = sessionTitleRegenerationPrompt(citation.PromptDisplayText(sess.Title))
 	}
 	if source := s.forkSourceTitle(sess); source != "" {
 		prompt = sessionTitleForkPrompt(prompt, source)
@@ -156,11 +159,82 @@ func (s *Service) emitTitleEvent(ev agentproto.TitleEvent) {
 	}
 }
 
+// auxSource names the generator that produced a background sample, such as a
+// session title or a prompt suggestion.
+type auxSource string
+
+const (
+	auxSourceNative  auxSource = "native"
+	auxSourceGateway auxSource = "gateway"
+)
+
+func (o titleSampleOrigin) String() string {
+	if o == titleSampleManual {
+		return "manual"
+	}
+	return "auto"
+}
+
+// titleGenerator names the generator that produces a session title first.
+type titleGenerator int
+
+const (
+	// titleGeneratorNone leaves the placeholder title in place.
+	titleGeneratorNone titleGenerator = iota
+	// titleGeneratorGateway asks the configured AI provider.
+	titleGeneratorGateway
+	// titleGeneratorNative uses the engine's own generator and asks the
+	// gateway only when that fails.
+	titleGeneratorNative
+	// titleGeneratorUpstream waits for the engine's service to name the
+	// session itself.
+	titleGeneratorUpstream
+)
+
+// titlePlan decides how a session title is generated.
+type titlePlan struct {
+	kind    titleGenerator
+	gateway gatewayAuxSource
+}
+
+func (p titlePlan) hasGateway() bool { return p.gateway.chat != nil }
+
+// autoTitlePlan applies the configured AI provider to sess. A provider with a
+// background model titles every engine. Otherwise Codex and Claude keep their
+// own generators with the gateway as a backup, Antigravity keeps its upstream
+// title, and the remaining engines use the gateway directly.
+func (s *Service) autoTitlePlan(sess agentproto.Session) titlePlan {
+	plan := titlePlan{kind: titleGeneratorNone}
+	switch sess.EffectiveEngine() {
+	case agentproto.EngineCodex, agentproto.EngineClaude:
+		plan.kind = titleGeneratorNative
+	case agentproto.EngineAntigravity:
+		plan.kind = titleGeneratorUpstream
+	}
+	gw, ok := s.gatewayAuxSource()
+	if !ok {
+		return plan
+	}
+	plan.gateway = gw
+	switch {
+	case gw.dedicated, plan.kind == titleGeneratorNone:
+		plan.kind = titleGeneratorGateway
+	case plan.kind == titleGeneratorUpstream && sess.MessageCount > 1:
+		// Antigravity's service names the session around its first turn.
+		// Leave that turn to the upstream title and step in only when none
+		// has arrived by the second.
+		plan.kind = titleGeneratorGateway
+	}
+	return plan
+}
+
 type inFlightTitleSample struct {
 	reqID     string
 	cancel    context.CancelFunc
 	done      chan struct{}
 	closeOnce sync.Once
+	source    auxSource
+	startedAt time.Time
 }
 
 func (e *inFlightTitleSample) finish() {
@@ -171,6 +245,40 @@ func (e *inFlightTitleSample) finish() {
 // asked for and reports its outcome through OnTitleEvent.
 func (s *Service) RegenerateSessionTitle(ctx context.Context, sessionID string) (agentproto.Session, agentproto.IndexSnapshot, error) {
 	return s.regenerateSessionTitle(ctx, sessionID, titleSampleManual)
+}
+
+// applySessionTitle stores a generated title. A regeneration the user asked
+// for is reported; an automatic first-turn title stays quiet.
+func (s *Service) applySessionTitle(sessionID, title string, origin titleSampleOrigin) (agentproto.Session, agentproto.IndexSnapshot, error) {
+	updated, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+		st.Title = title
+		st.TitleAuto = false
+		st.TitlePending = false
+	})
+	if err != nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+	}
+	s.notifyIndexChanged(snap)
+	if origin == titleSampleManual {
+		s.emitTitleEvent(agentproto.TitleEvent{Kind: agentproto.TitleEventSingle, SessionID: sessionID, Status: agentproto.TitleStatusUpdated})
+	}
+	return updated, snap, nil
+}
+
+// firstUserPromptTitleInTurns names a session after its first user message
+// when no title generator is available.
+func firstUserPromptTitleInTurns(sess agentproto.Session, turns []agentproto.HydrateTurn) string {
+	for _, t := range turns {
+		for _, it := range t.Items {
+			if it.Kind != "user" || strings.TrimSpace(it.Text) == "" {
+				continue
+			}
+			if title := deriveSessionTitle(agentproto.StripConversationContext(it.Text, sess)); title != "" {
+				return title
+			}
+		}
+	}
+	return ""
 }
 
 // regenerateSessionTitle starts one title sample. Its origin decides whether
@@ -184,95 +292,106 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 	if sess.IsCreation() {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("Creation Mode sessions keep their title")
 	}
-	if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
-		if tg, ok := drv.(SessionTitleGenerator); ok {
-			nextTitle, genErr := tg.GenerateSessionTitle(ctx, sess, origin == titleSampleManual)
-			if genErr != nil || nextTitle == "" {
-				if turns, _, handled := s.loadLocalPersistedTurns(sess); handled {
-					for _, t := range turns {
-						for _, it := range t.Items {
-							if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {
-								nextTitle = deriveSessionTitle(agentproto.StripConversationContext(it.Text, sess))
-								break
-							}
-						}
-						if nextTitle != "" {
-							break
-						}
-					}
-				}
-			}
-			if nextTitle != "" {
-				updated, snap, uErr := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-					st.Title = nextTitle
-					st.TitleAuto = false
-					st.TitlePending = false
-				})
-				if uErr == nil {
-					s.notifyIndexChanged(snap)
-					if origin == titleSampleManual {
-						s.emitTitleEvent(agentproto.TitleEvent{Kind: agentproto.TitleEventSingle, SessionID: sess.ID, Status: agentproto.TitleStatusUpdated})
-					}
-					return updated, snap, nil
-				}
-			}
-			return sess, s.Index(), nil
-		}
-	}
-	if turns, _, handled := s.loadLocalPersistedTurns(sess); handled {
-		for _, t := range turns {
-			for _, it := range t.Items {
-				if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {
-					nextTitle := deriveSessionTitle(agentproto.StripConversationContext(it.Text, sess))
-					if nextTitle != "" {
-						updated, snap, uErr := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-							st.Title = nextTitle
-							st.TitleAuto = false
-							st.TitlePending = false
-						})
-						if uErr == nil {
-							s.notifyIndexChanged(snap)
-							if origin == titleSampleManual {
-								s.emitTitleEvent(agentproto.TitleEvent{Kind: agentproto.TitleEventSingle, SessionID: sess.ID, Status: agentproto.TitleStatusUpdated})
-							}
-							return updated, snap, nil
-						}
-					}
-				}
-			}
-		}
-		return sess, s.Index(), nil
-	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session has no Codex thread to title yet")
-	}
-	if !s.ProtocolProfile().SupportsPromptSuggestion {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("this Codex version does not support title generation")
-	}
 	if s.sessionTitleSampleInFlight(sessionID) {
 		current, _, _ := s.store.FindSession(sessionID)
 		return current, s.Index(), nil
 	}
+	plan := s.autoTitlePlan(sess)
+	applyOrKeep := func(title string) (agentproto.Session, agentproto.IndexSnapshot, error) {
+		updated, snap, err := s.applySessionTitle(sess.ID, title, origin)
+		if err != nil {
+			return sess, s.Index(), nil
+		}
+		return updated, snap, nil
+	}
+	engine := sess.EffectiveEngine()
+	codexNative := plan.kind == titleGeneratorNative && engine == agentproto.EngineCodex
+	// startGateway asks the configured AI provider in the background. The
+	// conversation is read when the sample starts, so a native sample that
+	// succeeds never pays for the read.
+	startGateway := func() (agentproto.Session, agentproto.IndexSnapshot, bool) {
+		if !plan.hasGateway() {
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, false
+		}
+		return s.startGatewaySessionTitle(sess, s.manualTitleConversation(ctx, sess, proj), plan.gateway, origin)
+	}
+	// firstPromptTitle names a session after its first user message when no
+	// model is available to write a title. It reports whether the engine
+	// stores its turns locally.
+	firstPromptTitle := func() (string, bool) {
+		turns, _, handled := s.loadLocalPersistedTurns(sess)
+		if !handled {
+			return "", false
+		}
+		return firstUserPromptTitleInTurns(sess, turns), true
+	}
+
+	if plan.kind == titleGeneratorNative && engine == agentproto.EngineClaude {
+		// Claude's CLI names its own sessions.
+		if title, genErr := s.sampleClaudeSessionTitle(ctx, sess); genErr == nil && title != "" {
+			return applyOrKeep(title)
+		}
+		if updated, snap, started := startGateway(); started {
+			return updated, snap, nil
+		}
+		if title, handled := firstPromptTitle(); handled {
+			if title == "" {
+				return sess, s.Index(), nil
+			}
+			return applyOrKeep(title)
+		}
+		return sess, s.Index(), nil
+	}
+	if !codexNative {
+		// The user asked for a new title, so the gateway does not wait for an
+		// engine's own service to name the session.
+		if updated, snap, started := startGateway(); started {
+			return updated, snap, nil
+		}
+		if title, handled := firstPromptTitle(); handled {
+			if title == "" {
+				return sess, s.Index(), nil
+			}
+			return applyOrKeep(title)
+		}
+	}
+
+	threadID := sess.ActiveNativeThreadID()
 	sd, ok := s.codexSamplingDriver()
-	if !ok {
+	if threadID == "" || !ok || !s.ProtocolProfile().SupportsPromptSuggestion {
+		if updated, snap, started := startGateway(); started {
+			return updated, snap, nil
+		}
+		if threadID == "" {
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session has no Codex thread to title yet")
+		}
+		if !s.ProtocolProfile().SupportsPromptSuggestion {
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("this Codex version does not support title generation")
+		}
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("codex driver unavailable")
 	}
 	turnID, err := sd.LatestCompletedTurnID(ctx, sess, proj)
-	if err != nil {
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
-	}
-	if turnID == "" {
+	if err != nil || turnID == "" {
+		if updated, snap, started := startGateway(); started {
+			return updated, snap, nil
+		}
+		if err != nil {
+			return agentproto.Session{}, agentproto.IndexSnapshot{}, err
+		}
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session has no completed turn to title yet")
 	}
 	s.invalidatePromptSuggestion(sessionID)
 	updated, snap, started := s.startSessionTitleSample(
-		sess,
-		threadID,
-		turnID,
-		s.sessionTitlePrompt(sess, true),
-		sess.Title,
-		origin,
+		titleSampleRequest{
+			session:       sess,
+			threadID:      threadID,
+			turnID:        turnID,
+			plan:          plan,
+			prompt:        s.sessionTitlePrompt(sess, true),
+			previousTitle: sess.Title,
+			origin:        origin,
+			conversation:  func() []auxMessage { return s.manualTitleConversation(context.Background(), sess, proj) },
+		},
 	)
 	if !started {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, errors.New("session title generation could not start")
@@ -280,115 +399,119 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 	return updated, snap, nil
 }
 
-// maybeGenerateSessionTitle replaces a first-prompt placeholder title after the first
-// completed turn. It reports whether a sample was started (or is already running), so
-// the caller can skip the prompt suggestion sample for the same turn.
-func (s *Service) maybeGenerateSessionTitle(sess agentproto.Session, threadID, turnID string) bool {
+// maybeGenerateSessionTitle replaces a first-prompt placeholder title after a
+// completed turn. It reports whether the engine's own thread sampler is now
+// running for the session, so the caller can keep the prompt suggestion sample
+// off the same thread. queuedTurn says a queued turn starts next; the thread
+// sampler only admits an idle source thread, so that turn retries instead.
+func (s *Service) maybeGenerateSessionTitle(sess agentproto.Session, threadID, turnID string, outcome TurnOutcome, queuedTurn bool) bool {
 	if sess.ID == "" || turnID == "" ||
 		sess.IsCreation() || sess.ArchivedAt != nil || !sess.TitleAuto {
 		return false
 	}
-	if sess.EffectiveEngine() == agentproto.EngineClaude {
-		return s.maybeGenerateClaudeSessionTitle(sess)
+	if source, running := s.runningTitleSource(sess.ID); running {
+		return source == auxSourceNative && sess.EffectiveEngine() == agentproto.EngineCodex
 	}
-	if sess.EffectiveEngine() != agentproto.EngineCodex {
-		return false
-	}
-	if threadID == "" {
-		return false
-	}
-	if !s.ProtocolProfile().SupportsPromptSuggestion {
-		return false
-	}
-	if _, ok := s.codexSamplingDriver(); !ok {
-		return false
-	}
-
-	s.turnRT.runtimeMu.Lock()
-	if s.turnRT.titleSamples[sess.ID] != nil {
-		s.turnRT.runtimeMu.Unlock()
-		return true
-	}
-	if s.turnRT.titleAttempts[sess.ID] >= sessionTitleMaxAttempts {
-		s.turnRT.runtimeMu.Unlock()
-		return false
-	}
-	s.turnRT.titleAttempts[sess.ID]++
-	s.turnRT.runtimeMu.Unlock()
 
 	// The completion snapshot can be stale after a concurrent rename or archive.
 	current, _, found := s.store.FindSession(sess.ID)
 	if !found || current.ArchivedAt != nil || !current.TitleAuto {
 		return false
 	}
-	_, _, started := s.startSessionTitleSample(
-		current,
-		threadID,
-		turnID,
-		s.sessionTitlePrompt(current, false),
-		current.Title,
-		titleSampleAuto,
-	)
-	return started
+	plan := s.autoTitlePlan(current)
+	reserve := func() bool { return s.reserveSessionTitleAttempt(current.ID) }
+	switch {
+	case plan.kind == titleGeneratorGateway:
+		if reserve() {
+			s.startGatewaySessionTitle(current, s.backgroundConversation(current, outcome), plan.gateway, titleSampleAuto)
+		}
+	case plan.kind == titleGeneratorNative && current.EffectiveEngine() == agentproto.EngineClaude:
+		if reserve() {
+			s.maybeGenerateClaudeSessionTitle(current, outcome, plan)
+		}
+	case plan.kind == titleGeneratorNative && current.EffectiveEngine() == agentproto.EngineCodex:
+		if queuedTurn {
+			return false
+		}
+		_, canSample := s.codexSamplingDriver()
+		if threadID == "" || !canSample || !s.ProtocolProfile().SupportsPromptSuggestion {
+			if plan.hasGateway() && reserve() {
+				s.startGatewaySessionTitle(current, s.backgroundConversation(current, outcome), plan.gateway, titleSampleAuto)
+			}
+			return false
+		}
+		if !reserve() {
+			return false
+		}
+		_, _, started := s.startSessionTitleSample(
+			titleSampleRequest{
+				session:       current,
+				threadID:      threadID,
+				turnID:        turnID,
+				plan:          plan,
+				prompt:        s.sessionTitlePrompt(current, false),
+				previousTitle: current.Title,
+				origin:        titleSampleAuto,
+				conversation:  func() []auxMessage { return s.backgroundConversation(current, outcome) },
+			},
+		)
+		return started
+	}
+	return false
 }
 
-func (s *Service) maybeGenerateClaudeSessionTitle(sess agentproto.Session) bool {
-	s.turnRT.runtimeMu.Lock()
-	if s.turnRT.titleSamples[sess.ID] != nil {
-		s.turnRT.runtimeMu.Unlock()
-		return true
+// startGatewaySessionTitle titles sess with a background completion on the
+// configured AI provider.
+func (s *Service) startGatewaySessionTitle(sess agentproto.Session, conv []auxMessage, gw gatewayAuxSource, origin titleSampleOrigin) (agentproto.Session, agentproto.IndexSnapshot, bool) {
+	if gw.chat == nil {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, false
 	}
-	if s.turnRT.titleAttempts[sess.ID] >= sessionTitleMaxAttempts {
-		s.turnRT.runtimeMu.Unlock()
-		return false
+	sampleCtx, cancel := context.WithTimeout(context.Background(), gatewayAuxTimeout)
+	entry := &inFlightTitleSample{
+		reqID:     fmt.Sprintf("kong-title-gateway-%d", s.turnRT.titleSeq.Add(1)),
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		source:    auxSourceGateway,
+		startedAt: time.Now(),
 	}
-	s.turnRT.titleAttempts[sess.ID]++
-	s.turnRT.runtimeMu.Unlock()
+	updated, snap, began := s.beginSessionTitleSample(sess.ID, entry)
+	if !began {
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, false
+	}
 
-	current, _, found := s.store.FindSession(sess.ID)
-	if !found || current.ArchivedAt != nil || !current.TitleAuto {
-		return false
-	}
+	go func() {
+		defer entry.finish()
+		defer cancel()
+		title, genErr := gatewaySessionTitle(sampleCtx, s.sessionTitlePrompt(sess, origin == titleSampleManual), conv, gw)
+		s.finishSessionTitleSample(sess.ID, entry, title, sess.Title, origin, genErr, auxSourceGateway)
+	}()
+	return updated, snap, true
+}
 
-	reqID := fmt.Sprintf("kong-claude-title-%d", s.turnRT.titleSeq.Add(1))
+func (s *Service) maybeGenerateClaudeSessionTitle(current agentproto.Session, outcome TurnOutcome, plan titlePlan) {
 	sampleCtx, cancel := context.WithTimeout(context.Background(), sessionTitleSampleTimeout)
-	entry := &inFlightTitleSample{reqID: reqID, cancel: cancel, done: make(chan struct{})}
-
-	s.turnRT.runtimeMu.Lock()
-	if s.turnRT.titleSamples[sess.ID] != nil {
-		s.turnRT.runtimeMu.Unlock()
-		cancel()
-		return false
+	entry := &inFlightTitleSample{
+		reqID:     fmt.Sprintf("kong-claude-title-%d", s.turnRT.titleSeq.Add(1)),
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		source:    auxSourceNative,
+		startedAt: time.Now(),
 	}
-	s.turnRT.titleSamples[sess.ID] = entry
-	s.turnRT.runtimeMu.Unlock()
-
-	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.TitlePending = true
-	}); err == nil {
-		s.notifyIndexChanged(snap)
-	} else {
-		s.removeSessionTitleSample(sess.ID, entry)
-		cancel()
-		return false
+	if _, _, began := s.beginSessionTitleSample(current.ID, entry); !began {
+		return
 	}
 
 	prevTitle := current.Title
 	go func() {
 		defer entry.finish()
 		defer cancel()
-		var (
-			title  string
-			genErr error
-		)
-		if drv, ok := s.DriverForProfile(current.UserSelection); ok && drv != nil {
-			if tg, ok := drv.(SessionTitleGenerator); ok {
-				title, genErr = tg.GenerateSessionTitle(sampleCtx, current, false)
-			} else {
-				genErr = ErrUnsupportedCapability
+		title, genErr := s.sampleClaudeSessionTitle(sampleCtx, current)
+		source := auxSourceNative
+		if genErr != nil || title == "" {
+			if plan.hasGateway() {
+				source = auxSourceGateway
+				title, genErr = gatewaySessionTitle(context.Background(), s.sessionTitlePrompt(current, false), s.backgroundConversation(current, outcome), plan.gateway)
 			}
-		} else {
-			genErr = ErrUnsupportedCapability
 		}
 		if genErr != nil || title == "" {
 			hist := s.loadLocalHistory(LocalHistoryNamespaceClaude, current.ID)
@@ -407,39 +530,86 @@ func (s *Service) maybeGenerateClaudeSessionTitle(sess agentproto.Session) bool 
 				genErr = nil
 			}
 		}
-		s.finishSessionTitleSample(sess.ID, entry, title, prevTitle, titleSampleAuto, genErr)
+		s.finishSessionTitleSample(current.ID, entry, title, prevTitle, titleSampleAuto, genErr, source)
 	}()
-	return true
 }
 
-func (s *Service) startSessionTitleSample(sess agentproto.Session, threadID, turnID, prompt, previousTitle string, origin titleSampleOrigin) (agentproto.Session, agentproto.IndexSnapshot, bool) {
+// sampleClaudeSessionTitle runs the Claude CLI title generation.
+func (s *Service) sampleClaudeSessionTitle(ctx context.Context, sess agentproto.Session) (string, error) {
+	drv, ok := s.DriverForProfile(sess.UserSelection)
+	if !ok || drv == nil {
+		return "", ErrUnsupportedCapability
+	}
+	tg, ok := drv.(SessionTitleGenerator)
+	if !ok {
+		return "", ErrUnsupportedCapability
+	}
+	return tg.GenerateSessionTitle(ctx, sess, false)
+}
+
+// beginSessionTitleSample registers entry as the session's running title
+// sample and marks the title pending. It reports false when another sample
+// already runs or the session cannot be updated.
+func (s *Service) beginSessionTitleSample(sessionID string, entry *inFlightTitleSample) (agentproto.Session, agentproto.IndexSnapshot, bool) {
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.titleSamples[sessionID] != nil {
+		s.turnRT.runtimeMu.Unlock()
+		entry.cancel()
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, false
+	}
+	s.turnRT.titleSamples[sessionID] = entry
+	s.turnRT.runtimeMu.Unlock()
+
+	updated, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+		st.TitlePending = true
+	})
+	if err != nil {
+		s.removeSessionTitleSample(sessionID, entry)
+		entry.cancel()
+		return agentproto.Session{}, agentproto.IndexSnapshot{}, false
+	}
+	s.notifyIndexChanged(snap)
+	return updated, snap, true
+}
+
+// titleSampleRequest describes one title sample that runs on the Codex thread
+// sampler.
+type titleSampleRequest struct {
+	session       agentproto.Session
+	threadID      string
+	turnID        string
+	plan          titlePlan
+	prompt        string
+	previousTitle string
+	origin        titleSampleOrigin
+	// conversation supplies the messages a gateway fallback reads. It runs
+	// only when the native sample fails.
+	conversation func() []auxMessage
+}
+
+// startSessionTitleSample titles req.session with the Codex thread sampler and
+// asks the gateway for a title when that sample fails and the plan allows it.
+func (s *Service) startSessionTitleSample(req titleSampleRequest) (agentproto.Session, agentproto.IndexSnapshot, bool) {
 	sd, ok := s.codexSamplingDriver()
 	if !ok {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, false
 	}
 
+	sess := req.session
 	reqID := fmt.Sprintf("kong-title-%d", s.turnRT.titleSeq.Add(1))
 	sampleCtx, cancel := context.WithTimeout(context.Background(), sessionTitleSampleTimeout)
-	entry := &inFlightTitleSample{reqID: reqID, cancel: cancel, done: make(chan struct{})}
-
-	s.turnRT.runtimeMu.Lock()
-	if s.turnRT.titleSamples[sess.ID] != nil {
-		s.turnRT.runtimeMu.Unlock()
-		cancel()
+	entry := &inFlightTitleSample{
+		reqID:     reqID,
+		cancel:    cancel,
+		done:      make(chan struct{}),
+		source:    auxSourceNative,
+		startedAt: time.Now(),
+	}
+	updated, snap, began := s.beginSessionTitleSample(sess.ID, entry)
+	if !began {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, false
 	}
-	s.turnRT.titleSamples[sess.ID] = entry
-	s.turnRT.runtimeMu.Unlock()
-
-	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
-		st.TitlePending = true
-	})
-	if err != nil {
-		s.removeSessionTitleSample(sess.ID, entry)
-		cancel()
-		return agentproto.Session{}, agentproto.IndexSnapshot{}, false
-	}
-	s.notifyIndexChanged(snap)
+	epoch := s.sessionTurnEpoch(sess.ID)
 
 	go func() {
 		defer entry.finish()
@@ -447,14 +617,14 @@ func (s *Service) startSessionTitleSample(sess agentproto.Session, threadID, tur
 		res, genErr := sd.SampleThreadText(sampleCtx, ThreadSampleRequest{
 			RequestID:      reqID,
 			SessionID:      sess.ID,
-			ThreadID:       threadID,
-			ExpectedTurnID: turnID,
-			Prompt:         prompt,
+			ThreadID:       req.threadID,
+			ExpectedTurnID: req.turnID,
+			Prompt:         req.prompt,
 			Effort:         "low",
 		})
 		title := ""
 		if genErr == nil {
-			if res.SourceTurnID != "" && res.SourceTurnID != turnID {
+			if res.SourceTurnID != "" && res.SourceTurnID != req.turnID {
 				genErr = errors.New("title sample came from a different turn")
 			} else {
 				title = SanitizeGeneratedSessionTitle(res.Text)
@@ -463,28 +633,60 @@ func (s *Service) startSessionTitleSample(sess agentproto.Session, threadID, tur
 				genErr = errors.New("empty generated title")
 			}
 		}
-		s.finishSessionTitleSample(sess.ID, entry, title, previousTitle, origin, genErr)
+		source := auxSourceNative
+		if genErr != nil && req.plan.hasGateway() {
+			source = auxSourceGateway
+			title, genErr = gatewaySessionTitle(context.Background(), req.prompt, req.conversation(), req.plan.gateway)
+		}
+		if genErr != nil && req.origin == titleSampleAuto && s.sessionTurnEpoch(sess.ID) != epoch {
+			// A newer turn interrupted the sample. The turn that follows
+			// retries, so the attempt is not counted as a generator failure.
+			s.refundSessionTitleAttempt(sess.ID)
+		}
+		s.finishSessionTitleSample(sess.ID, entry, title, req.previousTitle, req.origin, genErr, source)
 	}()
 
 	return updated, snap, true
 }
 
-func (s *Service) finishSessionTitleSample(sessionID string, entry *inFlightTitleSample, title, previousTitle string, origin titleSampleOrigin, genErr error) {
+func (s *Service) finishSessionTitleSample(sessionID string, entry *inFlightTitleSample, title, previousTitle string, origin titleSampleOrigin, genErr error, source auxSource) {
+	s.turnRT.runtimeMu.Lock()
+	attempt := s.turnRT.titleAttempts[sessionID]
+	s.turnRT.runtimeMu.Unlock()
+	status, errText := "superseded", ""
+	// One record per sample keeps a failed title or a slow generator visible
+	// in the server log without exposing message text.
+	defer func() {
+		latencyMs := int64(0)
+		if !entry.startedAt.IsZero() {
+			latencyMs = time.Since(entry.startedAt).Milliseconds()
+		}
+		s.diagEvent("agent", "session.title_sample", map[string]any{
+			"session_id": sessionID,
+			"origin":     origin.String(),
+			"source":     string(source),
+			"status":     status,
+			"attempt":    attempt,
+			"latency_ms": latencyMs,
+			"error":      errText,
+		})
+	}()
 	if !s.removeSessionTitleSample(sessionID, entry) {
 		// A rename or a newer sample superseded this result.
 		return
 	}
 	// Only a regeneration the user asked for is reported back; the automatic
 	// first-turn title stays quiet.
-	report := func(status, errMsg string) {
+	report := func(next, nextErr string) {
+		status, errText = next, truncateRunes(nextErr, 300)
 		if origin != titleSampleManual {
 			return
 		}
 		s.emitTitleEvent(agentproto.TitleEvent{
 			Kind:      agentproto.TitleEventSingle,
-			Status:    status,
+			Status:    next,
 			SessionID: sessionID,
-			Error:     errMsg,
+			Error:     nextErr,
 		})
 	}
 	if genErr != nil || title == "" {
@@ -508,6 +710,7 @@ func (s *Service) finishSessionTitleSample(sessionID string, entry *inFlightTitl
 	}
 	if origin == titleSampleAuto {
 		if !current.TitleAuto || strings.TrimSpace(current.Title) != strings.TrimSpace(previousTitle) {
+			status = "dropped"
 			s.clearSessionTitlePending(sessionID)
 			return
 		}
@@ -544,6 +747,39 @@ func (s *Service) sessionTitleSampleInFlight(sessionID string) bool {
 	s.turnRT.runtimeMu.Lock()
 	defer s.turnRT.runtimeMu.Unlock()
 	return s.turnRT.titleSamples[sessionID] != nil
+}
+
+// reserveSessionTitleAttempt spends one of the session's title attempts and
+// reports whether any were left.
+func (s *Service) reserveSessionTitleAttempt(sessionID string) bool {
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	if s.turnRT.titleAttempts[sessionID] >= sessionTitleMaxAttempts {
+		return false
+	}
+	s.turnRT.titleAttempts[sessionID]++
+	return true
+}
+
+// refundSessionTitleAttempt returns an attempt spent on a sample that a newer
+// turn interrupted, so only the generator's own failures count.
+func (s *Service) refundSessionTitleAttempt(sessionID string) {
+	s.turnRT.runtimeMu.Lock()
+	if s.turnRT.titleAttempts[sessionID] > 0 {
+		s.turnRT.titleAttempts[sessionID]--
+	}
+	s.turnRT.runtimeMu.Unlock()
+}
+
+// runningTitleSource reports which generator runs the session's title sample.
+func (s *Service) runningTitleSource(sessionID string) (auxSource, bool) {
+	s.turnRT.runtimeMu.Lock()
+	defer s.turnRT.runtimeMu.Unlock()
+	entry := s.turnRT.titleSamples[sessionID]
+	if entry == nil {
+		return "", false
+	}
+	return entry.source, true
 }
 
 func (s *Service) removeSessionTitleSample(sessionID string, entry *inFlightTitleSample) bool {
@@ -643,7 +879,9 @@ func SanitizeGeneratedSessionTitle(raw string) string {
 		}
 	}
 	line = strings.TrimRight(line, ".。!！?？,，;；:：、")
-	line = strings.Join(strings.Fields(line), " ")
+	// The model can copy a serialized session reference or citation link out
+	// of the conversation. A title is display text, never wire payload.
+	line = strings.Join(strings.Fields(citation.PromptDisplayText(line)), " ")
 	switch strings.ToLower(line) {
 	case "", "title", "new thread", "new session", "untitled", "新会话", "未命名":
 		return ""

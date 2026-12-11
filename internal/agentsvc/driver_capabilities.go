@@ -866,6 +866,43 @@ func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in mana
 	if startErr != nil {
 		return agentproto.Session{}, "", startErr
 	}
+	if !in.isScheduledOverride {
+		targetEngine := agentproto.EngineForProfile(in.effProfile)
+		if _, snap, err := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
+			if !selectionCommitAllowed(st.EffectiveUserSelection(), in.sess.EffectiveUserSelection(), in.effProfile) {
+				return
+			}
+			resolved := in.effProfile.Clone()
+			mergeResolved := func(candidate agentproto.ExecutionProfile) {
+				if agentproto.EngineForProfile(candidate) != targetEngine {
+					return
+				}
+				if resolved.Model == "" {
+					resolved.Model = candidate.Model
+				}
+				if resolved.Effort == "" {
+					resolved.Effort = candidate.Effort
+				}
+				if resolved.ServiceTier == "" {
+					resolved.ServiceTier = candidate.ServiceTier
+				}
+				if resolved.ContextWindow == "" {
+					resolved.ContextWindow = candidate.ContextWindow
+				}
+				if resolved.AlwaysThinking == nil {
+					resolved.AlwaysThinking = cloneOptionalBool(candidate.AlwaysThinking)
+				}
+			}
+			mergeResolved(st.UserSelection)
+			if st.PendingSelection != nil {
+				mergeResolved(*st.PendingSelection)
+			}
+			st.UserSelection = agentproto.NormalizeExecutionProfile(resolved)
+			st.PendingSelection = nil
+		}); err == nil {
+			s.notifyIndexChanged(snap)
+		}
+	}
 	updatedSess := in.sess
 	if latest, _, found := s.store.FindSession(sessionID); found {
 		updatedSess = latest
