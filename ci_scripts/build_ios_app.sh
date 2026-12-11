@@ -102,7 +102,7 @@ bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$dest/Inf
 short_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$dest/Info.plist")"
 [[ "$bundle_id" == "app.kong" ]] || ci_die "unexpected bundle identifier: ${bundle_id}"
 [[ "$bundle_version" == "$build_number" ]] || ci_die "unexpected CFBundleVersion: ${bundle_version}"
-[[ "$short_version" == "$version" ]] || ci_die "unexpected CFBundleShortVersionString: ${short_version}"
+[[ "$short_version" == "$short_version_cfg" ]] || ci_die "unexpected CFBundleShortVersionString: ${short_version} (expected ${short_version_cfg})"
 
 codesign --verify --deep --strict "$dest"
 ci_log "Prepared ${dest} (${short_version} / ${bundle_version})"
