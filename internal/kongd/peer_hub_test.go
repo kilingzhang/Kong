@@ -475,7 +475,7 @@ func TestMeshProfileSyncsIrohRelaysAcrossPeersAndNodeConfig(t *testing.T) {
 		t.Fatalf("config.mesh.set on A: %v", err)
 	}
 
-	deadline := time.Now().Add(6 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		ncB := srvB.RedactedNodeConfig()
 		mpB := srvB.MeshProfileSnapshot()
@@ -541,7 +541,7 @@ func TestPeerHubPrunesSelfHostRecordsAndExposesEndpoints(t *testing.T) {
 	waitForMeshNodeOnline(t, ctx, cliA, "host:node-b")
 
 	// 3. Wait for PeerHub to recognize the self record by its key and prune it from hosts.json & MeshNodes.
-	deadline := time.Now().Add(6 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var list kongrpc.MeshNodesListOutput
 		if err := cliA.Call(ctx, "mesh.nodes.list", nil, &list); err == nil {
@@ -1132,7 +1132,7 @@ func TestConfigMeshSetSidebarSessionGroupsTimestampAndPeerMerge(t *testing.T) {
 	}
 
 	// Wait for Peer B to receive the groups.
-	deadline := time.Now().Add(6 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if maps.Equal(srvB.MeshProfileSnapshot().Interface.SidebarSessionGroups, setGroups.Interface.SidebarSessionGroups) {
 			break
@@ -1175,7 +1175,7 @@ func TestConfigMeshSetSidebarSessionGroupsTimestampAndPeerMerge(t *testing.T) {
 		t.Fatalf("expected cleared groups on A, got %+v", clearedRes.Interface.SidebarSessionGroups)
 	}
 
-	deadline = time.Now().Add(6 * time.Second)
+	deadline = time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		mpB := srvB.MeshProfileSnapshot()
 		if len(mpB.Interface.SidebarSessionGroups) == 0 && mpB.Interface.SidebarSessionGroupsUpdatedAtMs == clearedRes.Interface.SidebarSessionGroupsUpdatedAtMs {

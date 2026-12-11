@@ -239,7 +239,9 @@ func (s *Server) applyMeshNetworkRelays(netCfg kongproto.MeshNetworkConfig) {
 	s.settings = nextNet
 	s.mu.Unlock()
 
-	s.reconcileLinksAndAddresses()
+	// Restarting the link endpoint can take seconds; keep the config call
+	// responsive and let the current settings win if several changes race.
+	go s.reconcileLinksAndAddresses()
 	probe := s.probeStatus()
 	s.mu.Lock()
 	s.broadcastAllLocked("node_config_changed", nc)
@@ -405,10 +407,14 @@ func (s *Server) registerConfigMethods() {
 		s.mu.Lock()
 		s.broadcastAllLocked("mesh_profile_changed", next)
 		s.mu.Unlock()
-		s.applyMeshProfileSideEffects(next)
-		if s.docs.onMeshProfileUpdated != nil {
+		// Notify peers before applying network side effects: reconciling the
+		// mesh links can tear down the sessions that carry this update.
+		if s.transports.peerHub != nil {
+			s.transports.peerHub.BroadcastMeshProfileBeforeNetworkChange(next, 2*time.Second)
+		} else if s.docs.onMeshProfileUpdated != nil {
 			s.docs.onMeshProfileUpdated(next)
 		}
+		s.applyMeshProfileSideEffects(next)
 		return next, nil
 	})
 

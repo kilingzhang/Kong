@@ -731,20 +731,19 @@ func (h *peerHub) BroadcastMeshProfile(profile kongproto.MeshProfile) {
 	h.BroadcastMeshProfileExcept(profile, "", 0)
 }
 
-// BroadcastMeshProfileExcept pushes a MeshProfile update to all online direct
-// peers except excludeHostID while bounding propagation hops and continuing
-// propagation only when a peer reply merges new changes locally.
-func (h *peerHub) BroadcastMeshProfileExcept(profile kongproto.MeshProfile, excludeHostID string, hops int) {
-	if h == nil || h.server == nil || hops >= maxMeshProfileSyncHops {
-		return
+type meshProfileSyncTarget struct {
+	peerID string
+	cli    *kongrpc.Client
+}
+
+func (h *peerHub) meshProfileSyncTargets(excludeHostID string) []meshProfileSyncTarget {
+	if h == nil || h.server == nil {
+		return nil
 	}
 	excl := strings.TrimSpace(excludeHostID)
-	type syncTarget struct {
-		peerID string
-		cli    *kongrpc.Client
-	}
 	h.mu.RLock()
-	var targets []syncTarget
+	defer h.mu.RUnlock()
+	var targets []meshProfileSyncTarget
 	for _, p := range h.peers {
 		p.mu.RLock()
 		online := p.online && p.client != nil
@@ -766,25 +765,123 @@ func (h *peerHub) BroadcastMeshProfileExcept(profile kongproto.MeshProfile, excl
 		if peerID == "" {
 			peerID = recID
 		}
-		targets = append(targets, syncTarget{peerID: peerID, cli: cli})
+		targets = append(targets, meshProfileSyncTarget{peerID: peerID, cli: cli})
 	}
-	h.mu.RUnlock()
+	return targets
+}
 
+// BroadcastMeshProfileExcept pushes a MeshProfile update to all online direct
+// peers except excludeHostID while bounding propagation hops and continuing
+// propagation only when a peer reply merges new changes locally.
+func (h *peerHub) BroadcastMeshProfileExcept(profile kongproto.MeshProfile, excludeHostID string, hops int) {
+	h.broadcastMeshProfile(profile, excludeHostID, hops, 0)
+}
+
+// BroadcastMeshProfileBeforeNetworkChange sends the profile to online peers
+// and waits up to wait for them to receive it, so a following local transport
+// reset cannot drop the update before it leaves this device.
+func (h *peerHub) BroadcastMeshProfileBeforeNetworkChange(profile kongproto.MeshProfile, wait time.Duration) {
+	h.broadcastMeshProfile(profile, "", 0, wait)
+}
+func (h *peerHub) broadcastMeshProfile(profile kongproto.MeshProfile, excludeHostID string, hops int, wait time.Duration) {
+	if h == nil || h.server == nil || hops >= maxMeshProfileSyncHops {
+		return
+	}
+	if wait > 0 {
+		h.broadcastMeshProfileBeforeNetworkChange(profile, wait)
+		return
+	}
+	targets := h.meshProfileSyncTargets(excludeHostID)
 	for _, tgt := range targets {
-		go func(target syncTarget) {
-			ctx := context.Background()
-			var out kongrpc.MeshProfileSyncOutput
-			if err := target.cli.Call(ctx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
-				Profile:      profile,
-				Forwarded:    true,
-				SenderHostID: h.server.hostID,
-				Hops:         hops + 1,
-			}, &out); err == nil {
-				merged, changed, mErr := h.server.MergeIncomingMeshProfile(out.Profile)
-				if mErr == nil && changed && hops+1 < maxMeshProfileSyncHops {
-					h.BroadcastMeshProfileExcept(merged, target.peerID, hops+1)
+		go h.sendMeshProfile(context.Background(), tgt, profile, hops, 5*time.Second, 2)
+	}
+}
+
+// broadcastMeshProfileBeforeNetworkChange keeps trying until the profile has
+// reached every online peer or the wait expires. The peer session can be
+// replaced while the local transport is being reconfigured, so a target's
+// client may already be gone; each round re-reads the current sessions.
+// The wait bounds the whole call: sends still running at the deadline are
+// cancelled explicitly, because the RPC client ignores caller deadlines and
+// only a cancel interrupts an in-flight request.
+func (h *peerHub) broadcastMeshProfileBeforeNetworkChange(profile kongproto.MeshProfile, wait time.Duration) {
+	deadline := time.Now().Add(wait)
+	for {
+		targets := h.meshProfileSyncTargets("")
+		if len(targets) > 0 {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			errCh := make(chan error, len(targets))
+			for _, tgt := range targets {
+				go func(target meshProfileSyncTarget) {
+					errCh <- h.sendMeshProfile(ctx, target, profile, 0, remaining, 0)
+				}(tgt)
+			}
+			failed := false
+			pending := len(targets)
+			timer := time.NewTimer(remaining)
+		collect:
+			for pending > 0 {
+				select {
+				case err := <-errCh:
+					pending--
+					if err != nil {
+						failed = true
+					}
+				case <-timer.C:
+					break collect
 				}
 			}
-		}(tgt)
+			timer.Stop()
+			cancel()
+			if !failed && pending == 0 {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func (h *peerHub) sendMeshProfile(ctx context.Context, target meshProfileSyncTarget, profile kongproto.MeshProfile, hops int, timeout time.Duration, retries int) error {
+	for attempt := 0; ; attempt++ {
+		callCtx, cancel := context.WithCancel(ctx)
+		var timer *time.Timer
+		if timeout > 0 {
+			timer = time.AfterFunc(timeout, cancel)
+		}
+		var out kongrpc.MeshProfileSyncOutput
+		err := target.cli.Call(callCtx, "mesh.profile.sync", kongrpc.MeshProfileSyncInput{
+			Profile:      profile,
+			Forwarded:    true,
+			SenderHostID: h.server.hostID,
+			Hops:         hops + 1,
+		}, &out)
+		if timer != nil {
+			timer.Stop()
+		}
+		cancel()
+		if err == nil {
+			merged, changed, mErr := h.server.MergeIncomingMeshProfile(out.Profile)
+			if mErr == nil && changed && hops+1 < maxMeshProfileSyncHops {
+				h.BroadcastMeshProfileExcept(merged, target.peerID, hops+1)
+			}
+			return nil
+		}
+		// A profile update is pushed only once, so retry a transient link
+		// failure instead of silently dropping the update.
+		if attempt >= retries || ctx.Err() != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(attempt+1) * 150 * time.Millisecond):
+		}
 	}
 }
