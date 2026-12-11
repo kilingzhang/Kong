@@ -10,7 +10,8 @@
     "test:queue": "tear test queue.tear.ts --runs 200",
     "test:stream": "tear test stream.tear.ts --runs 200",
     "test:sysev": "tear test sysev.tear.ts --runs 200",
-    "test": "npm run test:batcher && npm run test:binop && npm run test:screen && npm run test:queue && npm run test:stream && npm run test:sysev"
+    "test:drafts": "tear test drafts.tear.ts --runs 200",
+    "test": "npm run test:batcher && npm run test:binop && npm run test:screen && npm run test:queue && npm run test:stream && npm run test:sysev && npm run test:drafts"
   },
   "devDependencies": {
     "@anomaly/tear": "^0.3.1"

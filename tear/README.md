@@ -13,10 +13,11 @@ failure to a minimal sequence and prints a `tpbt1_…` replay token.
 
 | Path | Purpose |
 |---|---|
-| `bridge/main.go` | Go bridge: `--target batcher`, `binop`, `screen`, `queue`, `stream`, `sysev` |
+| `bridge/main.go` | Go bridge: `--target batcher`, `binop`, `screen`, `queue`, `stream`, `sysev`, `drafts` |
 | `bridge/queue.go` | Hermetic `agentsvc.Service`, mock Claude driver, queue/dedup ops |
 | `bridge/stream.go` | Session event replay ring: emit, last seq, replay from a cursor |
 | `bridge/sysev.go` | System event channel, unified drain, failure/interleave hooks |
+| `bridge/drafts.go` | Composer draft store with an injectable clock and service restart |
 | `lib/bridge.ts` | Spawns the bridge and speaks its request/reply protocol |
 | `batcher.tear.ts` | `agentsvc.DeltaBatcher`: coalescing, flushes, chunking, close |
 | `binop.tear.ts` | `agentsvc.BinaryOpTracker`: install/update/check/remove lifecycle |
@@ -24,6 +25,7 @@ failure to a minimal sequence and prints a `tpbt1_…` replay token.
 | `queue.tear.ts` | Queue ordering, `client_message_id` replay, drain/steer record upgrade |
 | `stream.tear.ts` | Event replay: seq assignment, ring wraparound, eviction gaps |
 | `sysev.tear.ts` | System event priority, batch caps, failed-dispatch restore |
+| `drafts.tear.ts` | Composer draft store: stale/equal/empty puts, cap, restart |
 | `smoke.tear.ts` | Minimal in-process sanity test for the Tear setup |
 
 ## Run
@@ -38,14 +40,15 @@ npx tear test screen.tear.ts --runs 200
 npx tear test queue.tear.ts --runs 200
 npx tear test stream.tear.ts --runs 200
 npx tear test sysev.tear.ts --runs 200
+npx tear test drafts.tear.ts --runs 200
 ```
 
-`npm test` runs all six. `--seed N` reruns a search; a failure prints its own
+`npm test` runs all seven. `--seed N` reruns a search; a failure prints its own
 `--replay tpbt1_…` command. Known bugs found by a model are declared with
 `knownBug(...)`, so a normal run skips them and keeps exploring; add
 `--masks run` to fail on them and print a replay token. The binop and screen
-models use `knownBug` for findings 1-3; the queue, stream and sysev models have
-no masked bugs since findings 4-6 were fixed.
+models use `knownBug` for findings 1-3; the queue, stream, sysev and drafts
+models have no masked bugs since findings 4-7 were fixed.
 
 The queue target builds a real `agentsvc.Service` in `.bin/queue-state` with a
 mock Claude driver, so `DrainNextQueuedTurn` and `SteerQueuedTurn` start turns
@@ -68,13 +71,21 @@ user-turn queue as the competing channel, and failed starts: the mock driver
 can fail the next start and optionally send a new system or user message from
 inside that failing start, which pinned down the restore order (finding 6).
 
+The drafts target drives `PutDraft`, `GetDraft`, `ListDrafts` and `DeleteDraft`
+in `.bin/drafts-state` with an injectable clock. The model tracks the exact
+draft map and timestamps, so it covers stale-write rejection, identical-content
+no-ops, empty-draft deletion, `sess:`/`proj:` key derivation, the 256-entry cap,
+and persistence across a service close and reopen. A 260-draft burst fills the
+store so trim behavior can be probed from both the oldest and newest sides.
+
 ## Findings
 
-These were found by the models in this directory. Findings 1-3 are deliberately
-left unfixed (the Tear workflow reports before changing product code) and are
-declared with `knownBug` so the rest of the model keeps running. Findings 4-6
-were fixed on 2026-12-11; the queue and sysev models now assert the fixed
-behavior directly, and the Go tests named below keep them from regressing.
+These were found by the models in this directory. Findings 1-3 are
+deliberately left unfixed (the Tear workflow reports before changing product
+code) and are declared with `knownBug` so the rest of the model keeps running.
+Findings 4-7 were fixed on 2026-12-11; the queue, sysev and drafts models now
+assert the fixed behavior directly, and the Go tests named below keep them
+from regressing.
 
 1. **A deadline without a timeout string is reported as a cancellation.**
    `BinaryOpTracker.FinishErr` (`internal/agentsvc/bin_op_machine.go:121`)
@@ -168,6 +179,35 @@ behavior directly, and the Go tests named below keep them from regressing.
    (`internal/agentsvc/system_event_queue_test.go`) fail on the old restore
    order (`[normal, priority]`) and pass after the fix; the sysev model now
    asserts the order directly.
+
+7. **A draft put into a full store was evicted in the same call even though
+   the API reported it saved.** **Fixed 2026-12-11.** `PutDraft`
+   (`internal/agentsvc/drafts.go:262`) stores the incoming draft and then
+   called `trimLocked` (`drafts.go:126`), which sorts by `UpdatedAtMs`
+   descending and deletes every entry past `draftsMaxEntries` (256). A put
+   whose timestamp was older than the 256 stored drafts was inserted and
+   immediately deleted, yet the call returned that draft with `changed=true`
+   (`drafts.go:319`), `draft.put` replied `saved: true`
+   (`internal/kongd/draft_methods.go:94`), and `onDraftChanged` broadcast a
+   put event for a key `GetDraft` could not return. The desktop client checks
+   only the RPC error (`internal/ui/chat/composer_drafts_sync.go:144`), so it
+   dropped the mutation from its queue and the draft remained only in local
+   UI state. This is reachable when a device with a behind clock, or a
+   mutation replayed after being offline, flushes an old draft to a server
+   whose store other devices or sessions have filled. Minimal counterexample
+   (2 steps): burst 260 drafts with `updatedAtMs` 1..260 (the store keeps the
+   newest 256), then put `{key:"late", text:"late", updatedAtMs:1}`; the put
+   reported `changed=true` while an immediate `get late` reported
+   `found=false`. Found by `drafts.tear.ts` (replay token
+   `tpbt1_VFBCVAEB2oQN9tTHx08CAAgJAAABAAAAAAABCQAAAQAAAAAIhg12` with
+   `--masks run`). Because `saveLocked` (`drafts.go:307`) ran when trim
+   removed entries, the database kept only the survivors as well. The fix
+   passes the written key to `trimLocked`, which skips it and evicts the
+   oldest other entries instead, so a changed put stays readable while the
+   store still caps at 256. `TestPutDraftAtCapacityKeepsWrittenDraft`
+   (`internal/agentsvc/drafts_test.go`) fails on the old behavior at the
+   readability check and passes after; the drafts model now asserts
+   `put-readable` directly, and the old counterexample replay passes.
 
 The queue model also pins down two deliberate behaviors rather than bugs: a
 retry after its queued item was removed by the user re-enqueues the message once

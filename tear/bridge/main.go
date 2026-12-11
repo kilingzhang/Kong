@@ -10,6 +10,7 @@
 //	--target queue    agentsvc queue and client-turn dedup
 //	--target stream   agentsvc session event replay runtime
 //	--target sysev    agentsvc system event queue and unified drain
+//	--target drafts   agentsvc composer draft store
 package main
 
 import (
@@ -61,6 +62,8 @@ func main() {
 		handle = newStreamServer().handle
 	case "sysev":
 		handle = newSysevServer().handle
+	case "drafts":
+		handle = newDraftsServer().handle
 	default:
 		fmt.Fprintf(os.Stderr, "unknown target %q\n", *target)
 		os.Exit(2)
