@@ -11,7 +11,10 @@
     "test:stream": "tear test stream.tear.ts --runs 200",
     "test:sysev": "tear test sysev.tear.ts --runs 200",
     "test:drafts": "tear test drafts.tear.ts --runs 200",
-    "test": "npm run test:batcher && npm run test:binop && npm run test:screen && npm run test:queue && npm run test:stream && npm run test:sysev && npm run test:drafts"
+    "test:citation": "tear test citation.tear.ts --runs 100",
+    "test:sessionsearch": "tear test sessionsearch.tear.ts --runs 50",
+    "test:agentproto": "tear test agentproto.tear.ts --runs 50",
+    "test": "npm run test:batcher && npm run test:binop && npm run test:screen && npm run test:queue && npm run test:stream && npm run test:sysev && npm run test:drafts && npm run test:citation && npm run test:sessionsearch && npm run test:agentproto"
   },
   "devDependencies": {
     "@anomaly/tear": "^0.3.1"

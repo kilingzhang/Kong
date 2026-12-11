@@ -9,15 +9,22 @@ stdout. Each `*.tear.ts` file starts a fresh bridge process as a Tear local host
 draws seeded action sequences, and checks invariants at quiet. Tear shrinks any
 failure to a minimal sequence and prints a `tpbt1_…` replay token.
 
+[SCAN.md](SCAN.md) records how every module in the repository was covered
+(each model, review sweep, non-Go source tree, or embed-only tree) and
+indexes the findings from the full repository scan.
+
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `bridge/main.go` | Go bridge: `--target batcher`, `binop`, `screen`, `queue`, `stream`, `sysev`, `drafts` |
+| `bridge/main.go` | Go bridge: `--target batcher`, `binop`, `screen`, `queue`, `stream`, `sysev`, `drafts`, `citation`, `sessionsearch`, `agentproto` |
 | `bridge/queue.go` | Hermetic `agentsvc.Service`, mock Claude driver, queue/dedup ops |
 | `bridge/stream.go` | Session event replay ring: emit, last seq, replay from a cursor |
 | `bridge/sysev.go` | System event channel, unified drain, failure/interleave hooks |
 | `bridge/drafts.go` | Composer draft store with an injectable clock and service restart |
+| `bridge/citation.go` | Citation codec: serialize/collect, rewrite paths, selector ranges |
+| `bridge/sessionsearch.go` | Codex rollout ingest: incremental append vs single pass |
+| `bridge/agentproto.go` | System event envelope format/parse round trips |
 | `lib/bridge.ts` | Spawns the bridge and speaks its request/reply protocol |
 | `batcher.tear.ts` | `agentsvc.DeltaBatcher`: coalescing, flushes, chunking, close |
 | `binop.tear.ts` | `agentsvc.BinaryOpTracker`: install/update/check/remove lifecycle |
@@ -26,6 +33,9 @@ failure to a minimal sequence and prints a `tpbt1_…` replay token.
 | `stream.tear.ts` | Event replay: seq assignment, ring wraparound, eviction gaps |
 | `sysev.tear.ts` | System event priority, batch caps, failed-dispatch restore |
 | `drafts.tear.ts` | Composer draft store: stale/equal/empty puts, cap, restart |
+| `citation.tear.ts` | Quote and file citations: wire form, href, rewrite, readability |
+| `sessionsearch.tear.ts` | Rollout resume: an appended chunk must match a single pass |
+| `agentproto.tear.ts` | Envelope round trip, header sanitizing, close tags in bodies |
 | `smoke.tear.ts` | Minimal in-process sanity test for the Tear setup |
 
 ## Run
@@ -41,14 +51,18 @@ npx tear test queue.tear.ts --runs 200
 npx tear test stream.tear.ts --runs 200
 npx tear test sysev.tear.ts --runs 200
 npx tear test drafts.tear.ts --runs 200
+npx tear test citation.tear.ts --runs 100
+npx tear test sessionsearch.tear.ts --runs 50
+npx tear test agentproto.tear.ts --runs 50
 ```
 
-`npm test` runs all seven. `--seed N` reruns a search; a failure prints its own
+`npm test` runs all ten. `--seed N` reruns a search; a failure prints its own
 `--replay tpbt1_…` command. Known bugs found by a model are declared with
 `knownBug(...)`, so a normal run skips them and keeps exploring; add
-`--masks run` to fail on them and print a replay token. The binop and screen
-models use `knownBug` for findings 1-3; the queue, stream, sysev and drafts
-models have no masked bugs since findings 4-7 were fixed.
+`--masks run` to fail on them and print a replay token. The binop, screen,
+sessionsearch and agentproto models use `knownBug` for findings 1-3 and 8-9;
+the queue, stream, sysev, drafts and citation models have no masked bugs since
+findings 4-7 were fixed and the citation model found none.
 
 The queue target builds a real `agentsvc.Service` in `.bin/queue-state` with a
 mock Claude driver, so `DrainNextQueuedTurn` and `SteerQueuedTurn` start turns
@@ -78,6 +92,29 @@ no-ops, empty-draft deletion, `sess:`/`proj:` key derivation, the 256-entry cap,
 and persistence across a service close and reopen. A 260-draft burst fills the
 store so trim behavior can be probed from both the oldest and newest sides.
 
+The citation target drives `FormatHref`/`ParseHref`, `Serialize`/`Collect`,
+`Selector`/`FindRange`, `ExpandForProvider`/`SplitProviderBlock`/
+`RestoreInPrompt`, and `RewriteFilePaths` over quote citations and file
+citations (plain files, folders, diffs, images, unicode paths, and media-only
+citations). It compares the decoded wire form of every generated citation with
+what Go produced, and checks that any rewritten upload path still collects back
+to exactly one file citation. It also checks the display transformations:
+`PromptDisplayText` must never leak a wire href, session reference tag or
+provider block, keeps malformed references from showing their payload, and
+`ToPlainText`/`RenderAsText` replace every collected link with the quote or
+file location.
+
+The sessionsearch target writes a Codex rollout JSONL in a temp Codex home and
+ingests it twice: once as two appended chunks with a resume in between, and
+once in a single pass. Both runs must produce the same turns, outline and
+`Search` hits, which is the invariant a watcher relies on when it only reads
+the tail of a growing rollout file.
+
+The agentproto target formats and parses `<kong_system_event>` prompts,
+including hostile bodies (embedded close tags, blank headers, CRLF, oversized
+comments) and multi-block prompts, and checks that formatting sanitizes header
+values while a body round-trips unchanged.
+
 ## Findings
 
 These were found by the models in this directory. Findings 1-3 are
@@ -85,7 +122,9 @@ deliberately left unfixed (the Tear workflow reports before changing product
 code) and are declared with `knownBug` so the rest of the model keeps running.
 Findings 4-7 were fixed on 2026-12-11; the queue, sysev and drafts models now
 assert the fixed behavior directly, and the Go tests named below keep them
-from regressing.
+from regressing. Findings 8-9 were found by the later models and are also left
+unfixed; [SCAN.md](SCAN.md) indexes those and the findings from the rest of the
+repository scan.
 
 1. **A deadline without a timeout string is reported as a cancellation.**
    `BinaryOpTracker.FinishErr` (`internal/agentsvc/bin_op_machine.go:121`)
@@ -208,6 +247,41 @@ from regressing.
    (`internal/agentsvc/drafts_test.go`) fails on the old behavior at the
    readability check and passes after; the drafts model now asserts
    `put-readable` directly, and the old counterexample replay passes.
+
+8. **Resuming a growing Codex rollout drops the first user prompt of the
+   resumed turn.** `internal/sessionsearch/index.go:267` rebuilds the parser
+   state on every incremental pass as
+   `&rolloutParseState{currentTurnID: seg.CursorTurnID, turnSeq: make(map[string]int)}`,
+   so the per-turn sequence counter restarts at zero while `CursorTurnID`
+   still names the last turn it saw. The first new user message then gets the
+   same ID as the cursor turn (`parser.go:132-144`), and `MergeTurn`
+   (`internal/sessionsearch/outline.go:206-216`) finds that ID already has a
+   `User` and silently drops the new prompt. Minimal counterexample: a rollout
+   with `turn_context t1`, user `alpha`, assistant `reply`, then a second
+   append with user `beta`. Ingesting the two chunks with a resume yields
+   `[{t1 alpha reply}]` and `Search("beta")` finds nothing, while a single
+   pass yields `[{t1 alpha reply},{t1~2 beta ""}]` and finds the session. In
+   production this is a live tail of an active Codex session: the first prompt
+   typed after the index catches up is missing from search and outline until a
+   full rebuild. Found by `sessionsearch.tear.ts` (replay token
+   `tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAEAAgACAAABAwABAAMqr2g` with
+   `--masks run`).
+
+9. **A system event body containing a line-start close tag makes the envelope
+   unparseable, and can inject a second envelope.** `FormatSystemEventPrompt`
+   (`internal/agentproto/system_event_envelope.go:44-79`) writes `Body`
+   verbatim between the tags, while `parseSystemEventMultiStrict`
+   (`:133-158`) ends the block at the first `"\n</kong_system_event>"`. A
+   session message whose text carries `</kong_system_event>` on its own line
+   (the body is the raw prompt, `system_event_queue.go:354-367`) produces a
+   prompt the strict parser rejects, so the receiver's
+   `normalizeSystemEventTurnItem` (`system_event_normalize.go:15`) and
+   `SystemEventFromPrompt` fall through and the event renders as an ordinary
+   user message instead of a notification; in a batch the whole prompt fails
+   to parse. A body that continues with `\n<kong_system_event>` after the
+   close tag is additionally parsed as a second, attacker-shaped event and
+   shown as a separate notification card. Found by `agentproto.tear.ts`
+   (masked in 43 of 50 trials).
 
 The queue model also pins down two deliberate behaviors rather than bugs: a
 retry after its queued item was removed by the user re-enqueues the message once

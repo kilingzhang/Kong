@@ -11,6 +11,9 @@
 //	--target stream   agentsvc session event replay runtime
 //	--target sysev    agentsvc system event queue and unified drain
 //	--target drafts   agentsvc composer draft store
+//	--target citation citation codec and provider block round-trips
+//	--target sessionsearch Codex rollout outline indexing across appends
+//	--target agentproto system event prompt envelope round-trips
 package main
 
 import (
@@ -64,6 +67,12 @@ func main() {
 		handle = newSysevServer().handle
 	case "drafts":
 		handle = newDraftsServer().handle
+	case "citation":
+		handle = handleCitation
+	case "sessionsearch":
+		handle = handleSessionSearch
+	case "agentproto":
+		handle = handleAgentproto
 	default:
 		fmt.Fprintf(os.Stderr, "unknown target %q\n", *target)
 		os.Exit(2)
