@@ -35,9 +35,11 @@ func (p *pairingService) setDesktopPermissions(deviceID string, screenView, desk
 	}
 	targetHash := ""
 	var updated kongproto.PairedClientSummary
+	var previous pairedCredential
 	for h, c := range p.credentials {
 		if c.ID == deviceID || (c.DesktopDeviceID != "" && c.DesktopDeviceID == deviceID) {
 			targetHash = h
+			previous = c
 			c.HostScreenView = screenView
 			c.HostDesktopControl = desktopControl
 			if c.AuthzVersion == 0 {
@@ -53,9 +55,77 @@ func (p *pairingService) setDesktopPermissions(deviceID string, screenView, desk
 		return kongproto.PairedClientSummary{}, false, nil
 	}
 	if err := p.persistCredentialsLocked(nil); err != nil {
+		p.credentials[targetHash] = previous
 		return kongproto.PairedClientSummary{}, false, err
 	}
 	return updated, true, nil
+}
+
+// setRemoteExec updates one device's command-execution grant. Every paired
+// device uses the same stored flag; Tailscale credentials mirror it into the
+// legacy host trust list in the calling server.
+func (p *pairingService) setRemoteExec(deviceID string, allow bool) (kongproto.PairedClientSummary, bool, error) {
+	deviceID = strings.TrimSpace(deviceID)
+	if deviceID == "" {
+		return kongproto.PairedClientSummary{}, false, errors.New("client_id is required")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.loadErr != nil {
+		return kongproto.PairedClientSummary{}, false, p.loadErr
+	}
+	for hash, cred := range p.credentials {
+		if cred.ID != deviceID && (cred.DesktopDeviceID == "" || cred.DesktopDeviceID != deviceID) {
+			continue
+		}
+		previous := cred
+		cred.RemoteExec = allow
+		p.credentials[hash] = cred
+		if err := p.persistCredentialsLocked(nil); err != nil {
+			p.credentials[hash] = previous
+			return kongproto.PairedClientSummary{}, false, err
+		}
+		return summaryFromCredential(cred), true, nil
+	}
+	return kongproto.PairedClientSummary{}, false, nil
+}
+
+// setRemoteExecForPeerHost mirrors a legacy `kong remote trust` decision onto
+// the stored Tailscale credential so every surface reads the same grant.
+func (p *pairingService) setRemoteExecForPeerHost(peerHostID string, allow bool) error {
+	want := normalizeRemoteExecHost(peerHostID)
+	if want == "" {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.loadErr != nil {
+		return p.loadErr
+	}
+	changed := false
+	previous := make(map[string]pairedCredential)
+	for hash, cred := range p.credentials {
+		if cred.Kind != remoteExecTailscaleKind {
+			continue
+		}
+		if normalizeRemoteExecHost(strings.TrimPrefix(cred.PairingDeviceKey, remoteExecMeshKeyPrefix)) != want {
+			continue
+		}
+		previous[hash] = cred
+		cred.RemoteExec = allow
+		p.credentials[hash] = cred
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if err := p.persistCredentialsLocked(nil); err != nil {
+		for hash, cred := range previous {
+			p.credentials[hash] = cred
+		}
+		return err
+	}
+	return nil
 }
 
 func (p *pairingService) revoke(id string) (bool, error) {
@@ -221,6 +291,7 @@ func (s *Server) handlePairedClients(w http.ResponseWriter, r *http.Request) {
 			DesktopDeviceID    string `json:"desktop_device_id"`
 			HostScreenView     bool   `json:"host_screen_view"`
 			HostDesktopControl bool   `json:"host_desktop_control"`
+			RemoteExec         *bool  `json:"remote_exec"`
 		}
 		if !decodeManagement(w, r, &req) {
 			return
@@ -228,6 +299,20 @@ func (s *Server) handlePairedClients(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(req.ClientID)
 		if id == "" {
 			id = strings.TrimSpace(req.DesktopDeviceID)
+		}
+		if req.RemoteExec != nil {
+			summary, apiErr := s.setPairedClientRemoteExec(principalFromContext(r.Context()), id, *req.RemoteExec)
+			if apiErr != nil {
+				status := apiErr.Status
+				if status == 0 {
+					status = 400
+				}
+				writeJSON(w, status, map[string]string{"code": apiErr.Code, "error": apiErr.Message})
+				return
+			}
+			list, _ := s.listPairedClients()
+			writeJSON(w, 200, map[string]any{"client": summary, "clients": list})
+			return
 		}
 		summary, apiErr := s.setDesktopDevicePermissions(principalFromContext(r.Context()), id, req.HostScreenView, req.HostDesktopControl)
 		if apiErr != nil {
@@ -266,10 +351,47 @@ func (s *Server) handlePairedClients(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// setPairedClientRemoteExec is the single setter for command-execution
+// permission. Each paired device has its own switch; revoking the pairing
+// still removes the device entirely.
+func (s *Server) setPairedClientRemoteExec(p kongproto.Principal, id string, allow bool) (kongproto.PairedClientSummary, *kongproto.APIError) {
+	if !isPrincipalLocal(p) {
+		return kongproto.PairedClientSummary{}, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Change device permissions on the computer running Kong.")
+	}
+	if s.transports.pairing == nil {
+		return kongproto.PairedClientSummary{}, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Pairing service is unavailable.")
+	}
+	kind, peerHostID, ok := s.transports.pairing.remoteExecCredential(id)
+	if !ok {
+		return kongproto.PairedClientSummary{}, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "The paired device was not found.")
+	}
+	if kind == remoteExecTailscaleKind && peerHostID == "" {
+		return kongproto.PairedClientSummary{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "The tailnet device has no host identity.")
+	}
+	summary, found, err := s.transports.pairing.setRemoteExec(id, allow)
+	if err != nil {
+		return kongproto.PairedClientSummary{}, kongproto.NewAPIError(kongproto.ErrCodeRefused, 500, err.Error())
+	}
+	if !found {
+		return kongproto.PairedClientSummary{}, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "The paired device was not found.")
+	}
+	if kind == remoteExecTailscaleKind {
+		s.remoteExecState().setTrusted(peerHostID, allow)
+	}
+	summary.RemoteExec = s.remoteExecAllowedForCredential(summary.ID)
+	s.mu.Lock()
+	s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": summary})
+	s.mu.Unlock()
+	return summary, nil
+}
+
 func (s *Server) listPairedClients() ([]kongproto.PairedClientSummary, error) {
 	list, err := s.transports.pairing.list()
 	if err != nil {
 		return nil, err
+	}
+	for i := range list {
+		list[i].RemoteExec = s.remoteExecAllowedForCredential(list[i].ID)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -542,7 +664,7 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 		usedPIN = true
 	}
 	if baseP, ok := r.Context().Value(ctxKeyPrincipal{}).(kongproto.Principal); ok {
-		if baseP.Transport == "link" && baseP.Path != "lan" && baseP.Path != "tailnet" {
+		if baseP.Transport == "link" && !s.allows(baseP, capShortPairingPIN) {
 			// A short 6-digit PIN is redeemed only from the local network or the
 			// tailnet, never across the internet or through a relay (whether
 			// passed in "pin" or smuggled in "token").
@@ -553,6 +675,13 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	} else if usedPIN || len(secret) < 32 {
+		// Without a classified principal there is no way to prove the caller
+		// is on the local network, so a short PIN must fail closed.
+		writeJSON(w, 403, map[string]string{
+			"error": "6-digit PIN pairing requires a local network connection; use a full pairing token or iCloud Auto-Mesh across the internet.",
+		})
+		return
 	}
 	proofValue := r.Header.Get(kongproto.PairingDeviceHeader)
 	device := kongproto.ParsePairingDeviceHeader(proofValue)
@@ -561,6 +690,65 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token, summary, replaced, err := s.transports.pairing.exchangeSummary(secret, req.Label, device)
+	if err != nil {
+		writeJSON(w, 403, map[string]string{"error": err.Error()})
+		return
+	}
+	for _, id := range replaced {
+		s.deactivatePairedClient(id)
+	}
+	s.mu.Lock()
+	nodeCard := s.currentNodeCardLocked()
+	s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": summary})
+	s.mu.Unlock()
+	setPairedSessionCookie(w, r, token)
+	writeJSON(w, 200, kongproto.PairExchangeResult{
+		Card:        nodeCard,
+		AccessToken: token,
+		Token:       token,
+	})
+}
+
+func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request, p kongproto.Principal) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if s.transports.pairing == nil {
+		http.Error(w, "Pairing service is unavailable.", http.StatusInternalServerError)
+		return
+	}
+	if !s.allows(p, capAutoPairDesktop) {
+		http.Error(w, "Invalid device link.", http.StatusForbidden)
+		return
+	}
+	deviceKey := deviceLinkEndpointID(p)
+	proofValue := r.Header.Get(kongproto.PairingDeviceHeader)
+	device := kongproto.ParsePairingDeviceHeader(proofValue)
+	if proofValue != "" && device == nil {
+		http.Error(w, "Invalid pairing request.", http.StatusBadRequest)
+		return
+	}
+	proofKey := ""
+	if device != nil {
+		proofKey = device.VerifiedKey(kongproto.PairingProofExchange, strings.TrimSpace(s.hostID))
+		if proofKey == "" {
+			http.Error(w, "Invalid pairing request.", http.StatusBadRequest)
+			return
+		}
+	}
+	sharedICloud := false
+	if bearer, _ := extractBearerOrSessionCookie(r); bearer != "" {
+		if cred, ok := s.transports.pairing.markAuthenticated(bearer); ok && cred.isSharedICloud() {
+			sharedICloud = true
+		}
+	}
+	var req kongproto.PairExchangeInput
+	if !decodeManagement(w, r, &req) {
+		return
+	}
+	token, summary, replaced, err := s.transports.pairing.ensureAutoPeerToken(deviceKey, proofKey, req.Label, sharedICloud)
 	if err != nil {
 		writeJSON(w, 403, map[string]string{"error": err.Error()})
 		return
@@ -594,6 +782,14 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 				r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, baseP))
 			}
 			s.handlePairExchange(w, r)
+			return
+		}
+		// A device that reached this computer over a device link is already on
+		// the Kong network. Grant it a credential without a PIN, whatever path
+		// the link took (LAN, tailnet, relay or public direct).
+		if r.URL.Path == "/api/pair/auto" && r.Method == http.MethodPost {
+			baseP, _ := authFn(r)
+			s.handlePairAuto(w, r, baseP)
 			return
 		}
 

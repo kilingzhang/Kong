@@ -56,6 +56,24 @@ type HostsPairInput struct {
 	RegistryManaged bool                `json:"registry_managed,omitempty"`
 }
 
+// HostsAutoPairInput asks a computer to pair with a host over the device
+// link without a PIN. The host grants the credential when the request
+// arrives on that host's own device link.
+type HostsAutoPairInput struct {
+	HostID string              `json:"host_id,omitempty"`
+	Card   *NodeCard           `json:"card,omitempty"`
+	Label  string              `json:"label,omitempty"`
+	Device *PairingDeviceProof `json:"device,omitempty"`
+}
+
+// HostsAutoPairOutput returns the saved host record and the credential the
+// host issued. The token is separate from Host.Token because a paired caller
+// receives host records with secrets redacted.
+type HostsAutoPairOutput struct {
+	Host  HostRecord `json:"host"`
+	Token string     `json:"token,omitempty"`
+}
+
 // Pairing purposes. Paired devices share one unified identity and gain
 // screen view / desktop control only when enabled on the Mac host.
 const (
@@ -72,18 +90,23 @@ type PairedDeviceConnection struct {
 
 // PairedClientSummary describes a paired client credential stored on the server.
 type PairedClientSummary struct {
-	ID                 string                   `json:"id"`
-	Label              string                   `json:"label"`
-	Kind               string                   `json:"kind,omitempty"`
-	CreatedAt          time.Time                `json:"created_at"`
-	LastSeenAt         time.Time                `json:"last_seen_at,omitempty"`
-	Purpose            string                   `json:"purpose,omitempty"`
-	DesktopDeviceID    string                   `json:"desktop_device_id,omitempty"`
-	ICloudPeerID       string                   `json:"icloud_peer_id,omitempty"`
-	HostScreenView     bool                     `json:"host_screen_view"`
-	HostDesktopControl bool                     `json:"host_desktop_control"`
-	AuthzVersion       int                      `json:"authz_version,omitempty"`
-	ConnectedDevices   []PairedDeviceConnection `json:"connected_devices,omitempty"`
+	ID                 string    `json:"id"`
+	Label              string    `json:"label"`
+	Kind               string    `json:"kind,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	LastSeenAt         time.Time `json:"last_seen_at,omitempty"`
+	Purpose            string    `json:"purpose,omitempty"`
+	DesktopDeviceID    string    `json:"desktop_device_id,omitempty"`
+	ICloudPeerID       string    `json:"icloud_peer_id,omitempty"`
+	HostScreenView     bool      `json:"host_screen_view"`
+	HostDesktopControl bool      `json:"host_desktop_control"`
+	RemoteExec         bool      `json:"remote_exec"`
+	AuthzVersion       int       `json:"authz_version,omitempty"`
+	// AutoPaired reports a credential issued over the device link without a
+	// PIN. Its grants stay per-device; the flag only explains where it came
+	// from in the device list.
+	AutoPaired       bool                     `json:"auto_paired,omitempty"`
+	ConnectedDevices []PairedDeviceConnection `json:"connected_devices,omitempty"`
 }
 
 // IsGenericPairedClientLabel reports whether a label is a placeholder for a device name.

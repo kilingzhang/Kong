@@ -582,8 +582,8 @@ func TestPairedCredentialLabelProtectionAndRepair(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list reloaded: %v", err)
 	}
-	if len(list) != 2 {
-		t.Fatalf("expected 2 credentials after pruning legacy iCloud rows, got %d: %+v", len(list), list)
+	if len(list) != 4 {
+		t.Fatalf("expected shared, manual and two device-bound iCloud credentials, got %d: %+v", len(list), list)
 	}
 	if list[0].ID != "shared-1" || !list[0].IsSharedICloud() || list[0].Label != "iCloud Mesh" || list[0].LastSeenAt.UnixMilli() != 3000 {
 		t.Fatalf("expected repaired shared iCloud entry first, got %+v", list[0])
@@ -591,12 +591,17 @@ func TestPairedCredentialLabelProtectionAndRepair(t *testing.T) {
 	if list[1].ID != "manual-1" || list[1].Label != "Kong Mobile" || list[1].IsSharedICloud() {
 		t.Fatalf("expected manual credential second, got %+v", list[1])
 	}
+	for _, entry := range list[2:] {
+		if entry.ID != "legacy-1" && entry.ID != "legacy-2" {
+			t.Fatalf("unexpected trailing credential %+v", entry)
+		}
+	}
 	if reloaded.authenticate(sharedToken) != "shared-1" {
 		t.Fatalf("shared iCloud token stopped authenticating after repair")
 	}
 
 	rows, err := db.ListPairedDevices()
-	if err != nil || len(rows) != 2 {
+	if err != nil || len(rows) != 4 {
 		t.Fatalf("persisted rows after repair = %+v (err=%v)", rows, err)
 	}
 	var foundPlain bool
@@ -618,8 +623,8 @@ func TestPairedCredentialLabelProtectionAndRepair(t *testing.T) {
 	}
 
 	revokedIDs, err := reloaded.revokeAllICloud()
-	if err != nil || len(revokedIDs) != 1 || revokedIDs[0] != "shared-1" {
-		t.Fatalf("revokeAllICloud = (%v, %v), want [shared-1]", revokedIDs, err)
+	if err != nil || len(revokedIDs) != 3 || revokedIDs[0] != "legacy-1" || revokedIDs[1] != "legacy-2" || revokedIDs[2] != "shared-1" {
+		t.Fatalf("revokeAllICloud = (%v, %v), want [legacy-1 legacy-2 shared-1]", revokedIDs, err)
 	}
 	afterRevoke, _ := reloaded.list()
 	if len(afterRevoke) != 1 || afterRevoke[0].ID != "manual-1" {

@@ -18,8 +18,9 @@ import (
 )
 
 var (
-	ErrPairingRejected = errors.New("Kong server rejected the pairing request")
-	ErrInvalidPairing  = errors.New("Invalid pairing code")
+	ErrPairingRejected     = errors.New("Kong server rejected the pairing request")
+	ErrInvalidPairing      = errors.New("Invalid pairing code")
+	ErrAutoPairUnsupported = errors.New("the host does not support automatic pairing")
 )
 
 const (
@@ -157,13 +158,16 @@ func ValidPairingPIN(pin string) bool {
 	return true
 }
 
-// postPairExchange posts the exchange over the device's link.
-func postPairExchange(ctx context.Context, link meshconn.Link, body []byte, device *kongproto.PairingDeviceProof) (kongproto.PairExchangeResult, int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/pair/exchange", bytes.NewReader(body))
+// postPairRequest posts a pairing request over the device's link.
+func postPairRequest(ctx context.Context, link meshconn.Link, path string, body []byte, bearerToken string, device *kongproto.PairingDeviceProof) (kongproto.PairExchangeResult, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost"+path, bytes.NewReader(body))
 	if err != nil {
 		return kongproto.PairExchangeResult{}, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if tok := strings.TrimSpace(bearerToken); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
 	if device != nil {
 		proof := device.HeaderValue()
 		if proof == "" {
@@ -204,6 +208,10 @@ func postPairExchange(ctx context.Context, link meshconn.Link, body []byte, devi
 		return kongproto.PairExchangeResult{}, resp.StatusCode, ErrPairingRejected
 	}
 	return out, resp.StatusCode, nil
+}
+
+func postPairExchange(ctx context.Context, link meshconn.Link, body []byte, device *kongproto.PairingDeviceProof) (kongproto.PairExchangeResult, int, error) {
+	return postPairRequest(ctx, link, "/api/pair/exchange", body, "", device)
 }
 
 // exchangeWithDevice runs one pairing exchange with the device a card
@@ -289,6 +297,45 @@ func exchangePairingPIN(ctx context.Context, target kongproto.NodeCard, pin, cli
 		return kongproto.HostRecord{}, ErrPairingRejected
 	}
 	return exchangeWithDevice(ctx, target, kongproto.PairExchangeInput{PIN: pin, Label: strings.TrimSpace(clientLabel)}, device, links)
+}
+
+// AutoPairRemoteDesktop asks a host for a desktop credential over its own
+// device link. The host treats any valid Kong device link as network
+// membership and grants the credential without a PIN. bearerToken, when
+// present, is still sent as the caller's existing credential; device lets a
+// previously paired device identify itself so repeated requests replace its
+// own auto-pair credential.
+func AutoPairRemoteDesktop(ctx context.Context, target kongproto.NodeCard, clientLabel, bearerToken string, device *kongproto.PairingDeviceProof, links ...LinkResolver) (kongproto.HostRecord, error) {
+	resolve := ClientLinkResolver
+	if len(links) > 0 && links[0] != nil {
+		resolve = links[0]
+	}
+	dev, ok := meshconn.DeviceFromCard(target)
+	if !ok {
+		return kongproto.HostRecord{}, ErrInvalidPairing
+	}
+	body, err := json.Marshal(kongproto.PairExchangeInput{Label: strings.TrimSpace(clientLabel)})
+	if err != nil {
+		return kongproto.HostRecord{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, pairExchangeTimeout)
+	defer cancel()
+	link, release, err := resolve(ctx, dev)
+	if err != nil {
+		return kongproto.HostRecord{}, err
+	}
+	defer release()
+	res, status, err := postPairRequest(ctx, link, "/api/pair/auto", body, bearerToken, device)
+	if err != nil {
+		switch status {
+		case http.StatusNotFound, http.StatusMethodNotAllowed:
+			return kongproto.HostRecord{}, ErrAutoPairUnsupported
+		case http.StatusForbidden:
+			return kongproto.HostRecord{}, ErrPairingRejected
+		}
+		return kongproto.HostRecord{}, err
+	}
+	return buildPairedHostRecord(res, target), nil
 }
 
 // ExecuteHostsPairInput pairs a server with another device, reaching it on

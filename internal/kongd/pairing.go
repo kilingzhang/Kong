@@ -74,10 +74,13 @@ type pairedCredential struct {
 	DesktopDeviceID string `json:"desktop_device_id,omitempty"`
 	// ICloudPeerID binds a credential to a specific same-iCloud peer device.
 	ICloudPeerID string `json:"icloud_peer_id,omitempty"`
-	// HostScreenView and HostDesktopControl are off until the Mac user
-	// explicitly grants them for this device.
+	// HostScreenView, HostDesktopControl and RemoteExec are per-device grants.
+	// A device that joins the Kong network receives all three by default; the
+	// owner can turn any of them off without revoking the pairing.
 	HostScreenView     bool `json:"host_screen_view,omitempty"`
 	HostDesktopControl bool `json:"host_desktop_control,omitempty"`
+	// RemoteExec allows this device to run commands through remote.exec.
+	RemoteExec bool `json:"remote_exec,omitempty"`
 	// AuthzVersion increments on every permission change and invalidates
 	// outstanding host-stream tickets.
 	AuthzVersion int `json:"authz_version,omitempty"`
@@ -114,15 +117,6 @@ func newPairingService(dir string) *pairingService {
 		p.loadErr = lErr
 		return p
 	}
-	hasSharedICloud := false
-	for _, r := range rows {
-		if strings.EqualFold(strings.TrimSpace(r.Kind), "icloud") &&
-			strings.TrimSpace(r.DeviceID) == "" &&
-			strings.TrimSpace(r.TokenPlaintext) != "" {
-			hasSharedICloud = true
-			break
-		}
-	}
 	needsPersist := false
 	for _, r := range rows {
 		kind := "paired"
@@ -134,10 +128,6 @@ func newPairingService(dir string) *pairingService {
 			// credential after a restart: it has to be trusted before it may run
 			// commands, and re-bootstrapping the peer replaces it.
 			kind = remoteExecTailscaleKind
-		}
-		if hasSharedICloud && kind == "icloud" && strings.TrimSpace(r.DeviceID) != "" {
-			needsPersist = true
-			continue
 		}
 		var lastSeen time.Time
 		if r.LastSeenAtMs > 0 {
@@ -156,10 +146,12 @@ func newPairingService(dir string) *pairingService {
 			LastSeenAt:         lastSeen,
 			HostScreenView:     r.ScreenView,
 			HostDesktopControl: r.DesktopControl,
+			RemoteExec:         r.RemoteExec,
 			AuthzVersion:       max(1, r.AuthzVersion),
 		}
 		if kind == "icloud" {
 			cred.ICloudPeerID = r.DeviceID
+			cred.PairingDeviceKey = r.PairingDeviceKey
 		} else {
 			cred.DesktopDeviceID = r.DeviceID
 			cred.PairingDeviceKey = r.PairingDeviceKey
@@ -212,6 +204,7 @@ func (p *pairingService) persistCredentialsLocked(icloudPlaintext map[string]str
 			Label:            c.Label,
 			ScreenView:       c.HostScreenView,
 			DesktopControl:   c.HostDesktopControl,
+			RemoteExec:       c.RemoteExec,
 			AuthzVersion:     max(1, c.AuthzVersion),
 			CreatedAtMs:      c.CreatedAt.UnixMilli(),
 			LastSeenAtMs:     lastSeenMs,
@@ -323,19 +316,24 @@ func (p *pairingService) issueCredentialLocked(cred pairedCredential) (string, k
 		return "", kongproto.PairedClientSummary{}, nil, errors.New("Client label is too long.")
 	}
 	var previous map[string]pairedCredential
-	if (cred.Kind == "paired" || cred.Kind == "tailscale") && cred.PairingDeviceKey != "" {
+	if cred.PairingDeviceKey != "" {
 		previous = make(map[string]pairedCredential)
 		for hash, existing := range p.credentials {
-			if existing.Kind == cred.Kind && existing.PairingDeviceKey == cred.PairingDeviceKey {
+			sameDevice := existing.Kind == cred.Kind && existing.PairingDeviceKey == cred.PairingDeviceKey
+			sameICloudDevice := cred.Kind == "icloud" && cred.ICloudPeerID != "" &&
+				existing.Kind == "icloud" && existing.ICloudPeerID == cred.ICloudPeerID
+			if sameDevice || sameICloudDevice {
 				previous[hash] = existing
 			}
 		}
-		if cred.Kind == "tailscale" {
-			for _, existing := range previous {
-				cred.HostScreenView = existing.HostScreenView
-				cred.HostDesktopControl = existing.HostDesktopControl
-				break
-			}
+		// Re-pairing must not silently restore permissions the owner turned
+		// off. The replacement credential inherits every grant from the device
+		// it replaces.
+		for _, existing := range previous {
+			cred.HostScreenView = existing.HostScreenView
+			cred.HostDesktopControl = existing.HostDesktopControl
+			cred.RemoteExec = existing.RemoteExec
+			break
 		}
 	}
 	if len(p.credentials)-len(previous) >= 128 {
@@ -354,7 +352,7 @@ func (p *pairingService) issueCredentialLocked(cred pairedCredential) (string, k
 	hash := secretHash(token)
 	p.credentials[hash] = cred
 	var plainMap map[string]string
-	if cred.Kind == "icloud" {
+	if cred.Kind == "icloud" && cred.ICloudPeerID == "" {
 		plainMap = map[string]string{cred.ID: token}
 	}
 	if err := p.persistCredentialsLocked(plainMap); err != nil {
@@ -379,7 +377,9 @@ func summaryFromCredential(c pairedCredential) kongproto.PairedClientSummary {
 		ICloudPeerID:       c.ICloudPeerID,
 		HostScreenView:     c.HostScreenView,
 		HostDesktopControl: c.HostDesktopControl,
+		RemoteExec:         c.RemoteExec,
 		AuthzVersion:       c.AuthzVersion,
+		AutoPaired:         strings.HasPrefix(c.PairingDeviceKey, autoPairDeviceKeyPrefix),
 	}
 }
 
@@ -389,7 +389,10 @@ func (p *pairingService) mint(label string) (string, kongproto.PairedClientSumma
 	if p.loadErr != nil {
 		return "", kongproto.PairedClientSummary{}, p.loadErr
 	}
-	token, summary, _, err := p.issueCredentialLocked(pairedCredential{Label: label, Kind: "paired"})
+	token, summary, _, err := p.issueCredentialLocked(pairedCredential{
+		Label: label, Kind: "paired",
+		HostScreenView: true, HostDesktopControl: true, RemoteExec: true,
+	})
 	return token, summary, err
 }
 
@@ -419,15 +422,55 @@ func (p *pairingService) ensureTailscalePeerToken(peerHostID, label string) (str
 	return token, summary, err
 }
 
-func (p *pairingService) pruneLegacyICloudPeersLocked() bool {
-	pruned := false
-	for h, c := range p.credentials {
-		if strings.EqualFold(strings.TrimSpace(c.Kind), "icloud") && strings.TrimSpace(c.ICloudPeerID) != "" {
-			delete(p.credentials, h)
-			pruned = true
-		}
+const autoPairDeviceKeyPrefix = "auto:"
+
+// ensureAutoPeerToken grants a credential to a device that reached this
+// computer over its own device link. handlePairAuto validates that the request
+// arrived over a link whose p2p endpoint ID names the device; that link is the
+// membership check, and its path (LAN, tailnet, relay or public direct) does
+// not change trust.
+//
+// pairingDeviceKey is the proof key of the device that will use the token.
+// It is namespaced so an auto-pair credential never replaces a manual pairing
+// credential, while repeated auto-pair requests from the same device replace
+// their own earlier credential. sharedICloud marks a request that presented a
+// host's shared same-account credential: the replacement is bound to this
+// physical device so its three grants can be managed independently.
+func (p *pairingService) ensureAutoPeerToken(deviceKey, pairingDeviceKey, label string, sharedICloud bool) (string, kongproto.PairedClientSummary, []string, error) {
+	key := strings.ToLower(strings.TrimSpace(deviceKey))
+	if !kongproto.IsIrohEndpointID(key) {
+		return "", kongproto.PairedClientSummary{}, nil, errors.New("Invalid device link.")
 	}
-	return pruned
+	credentialKey := autoPairDeviceKeyPrefix + "iroh:" + key
+	if proofKey := strings.TrimSpace(pairingDeviceKey); proofKey != "" {
+		credentialKey = autoPairDeviceKeyPrefix + proofKey
+		key = proofKey
+	}
+	lbl := truncatePairedLabel(label)
+	if lbl == "" {
+		lbl = "Kong device"
+	}
+	kind := "paired"
+	icloudPeerID := ""
+	if sharedICloud {
+		kind = "icloud"
+		icloudPeerID = key
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.loadErr != nil {
+		return "", kongproto.PairedClientSummary{}, nil, p.loadErr
+	}
+	return p.issueCredentialLocked(pairedCredential{
+		Label:              lbl,
+		Kind:               kind,
+		Purpose:            kongproto.PairingPurposeGeneral,
+		PairingDeviceKey:   credentialKey,
+		ICloudPeerID:       icloudPeerID,
+		HostScreenView:     true,
+		HostDesktopControl: true,
+		RemoteExec:         true,
+	})
 }
 
 // ensureSharedICloudToken returns or mints the shared kind='icloud' credential for same-account CloudKit peers,
@@ -451,7 +494,7 @@ func (p *pairingService) ensureSharedICloudToken(label, existingID string) (stri
 			for _, r := range rows {
 				if r.ID == existingID && r.Kind == "icloud" && r.TokenPlaintext != "" {
 					if c, ok := p.credentials[r.TokenSHA256]; ok && c.ID == existingID {
-						dirty := p.pruneLegacyICloudPeersLocked()
+						dirty := false
 						if c.Label != "iCloud Mesh" {
 							c.Label = "iCloud Mesh"
 							dirty = true
@@ -468,11 +511,8 @@ func (p *pairingService) ensureSharedICloudToken(label, existingID string) (stri
 	}
 	token, summary, _, err := p.issueCredentialLocked(pairedCredential{
 		Label: label, Kind: "icloud", Purpose: kongproto.PairingPurposeGeneral,
-		HostScreenView: true, HostDesktopControl: true,
+		HostScreenView: true, HostDesktopControl: true, RemoteExec: true,
 	})
-	if err == nil && p.pruneLegacyICloudPeersLocked() {
-		_ = p.persistCredentialsLocked(map[string]string{summary.ID: token})
-	}
 	return token, summary, true, err
 }
 
@@ -540,6 +580,7 @@ func (p *pairingService) revokeAllICloud() ([]string, error) {
 		}
 		return nil, err
 	}
+	sort.Strings(ids)
 	return ids, nil
 }
 
@@ -570,7 +611,10 @@ func (p *pairingService) exchangeSummary(secret, label string, device *kongproto
 	if device != nil && key == "" {
 		return "", kongproto.PairedClientSummary{}, nil, errors.New("The pairing device proof is invalid.")
 	}
-	token, summary, replaced, err := p.issueCredentialLocked(pairedCredential{Label: label, Kind: "paired", PairingDeviceKey: key})
+	token, summary, replaced, err := p.issueCredentialLocked(pairedCredential{
+		Label: label, Kind: "paired", PairingDeviceKey: key,
+		HostScreenView: true, HostDesktopControl: true, RemoteExec: true,
+	})
 	if err != nil {
 		return "", kongproto.PairedClientSummary{}, nil, err
 	}

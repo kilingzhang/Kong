@@ -2,6 +2,11 @@ package kongproto
 
 import "time"
 
+// WSFSOpenSettingsBudget is how long wsfs.open_settings may take. On Windows
+// it starts the WinFsp installer, and the system prompt that allows that
+// waits for the user, who may have to walk to the device first.
+const WSFSOpenSettingsBudget = 150 * time.Second
+
 // methodTable declares every RPC method Kong serves. Admission, deadlines,
 // retry, sharing, ordering, help output, and the hello method list all read
 // from this table; the server refuses any method that is not listed here.
@@ -62,6 +67,7 @@ var methodTable = []MethodSpec{
 	{Name: "agent.session.rename", Lane: LaneNormal, Description: "Rename an active Codex session."},
 	{Name: "agent.session.revert", Lane: LaneNormal, Deadline: 30 * time.Second},
 	{Name: "agent.session.rollback", Lane: LaneNormal, Deadline: 30 * time.Second},
+	{Name: "agent.session.search", Lane: LaneNormal, Deadline: 4 * time.Second, Idempotent: true, Shared: true, Description: "Search active, settled, and archived sessions by literal outline matches with optional SystemOne semantic scoring."},
 	{Name: "agent.session.set_selection", Lane: LaneNormal},
 	{Name: "agent.session.settle", Lane: LaneNormal, Description: "Mark or clear a Codex session's settled state."},
 	{Name: "agent.session.start_proposal", Lane: LaneNormal, Ordered: true, Description: "Start a pending session proposal card and return the created session."},
@@ -72,6 +78,7 @@ var methodTable = []MethodSpec{
 	{Name: "agent.sidechat.close", Lane: LaneNormal},
 	{Name: "agent.sidechat.create", Lane: LaneNormal},
 	{Name: "agent.sidechat.merge_back", Lane: LaneNormal, Deadline: 30 * time.Second},
+	{Name: "agent.sidechat.merge_back.cancel", Lane: LaneNormal, Idempotent: true},
 	{Name: "agent.sidechat.promote", Lane: LaneNormal},
 	{Name: "agent.skills.list", Lane: LaneNormal, Idempotent: true, Shared: true},
 	{Name: "agent.swarm.board.delta", Lane: LaneNormal},
@@ -152,6 +159,7 @@ var methodTable = []MethodSpec{
 	{Name: "fs.upload_attachment", Lane: LaneBulk, Description: "Upload a local screenshot or attachment chunk into <StateDir>/uploads/ for remote Codex sessions."},
 	{Name: "fs.write", Lane: LaneNormal, Ordered: true, Description: "Write or create a UTF-8 or base64 file (<= 2 MiB) on this host."},
 	{Name: "help.all", Lane: LaneNormal, Idempotent: true, Description: "Return machine-readable API documentation for all built-in and Go methods."},
+	{Name: "hosts.auto_pair", Lane: LaneNormal, Deadline: 30 * time.Second, Ordered: true, Description: "Pair with a host over its device link without a PIN and save the remote host record."},
 	{Name: "hosts.discover", Lane: LaneNormal, Deadline: 30 * time.Second, Description: "Discover reachable Kong servers on the local network and same-account Tailscale tailnet."},
 	{Name: "hosts.list", Lane: LaneNormal, Idempotent: true, Shared: true, Description: "List configured remote Kong hosts from the overlay directory."},
 	{Name: "hosts.pair", Lane: LaneNormal, Deadline: 30 * time.Second, Ordered: true, Description: "Exchange a v2 pairing code or 6-digit LAN PIN and save the remote host record."},
@@ -175,6 +183,7 @@ var methodTable = []MethodSpec{
 	{Name: "management.pairing.list", Lane: LaneNormal, Idempotent: true},
 	{Name: "management.pairing.mint", Lane: LaneNormal},
 	{Name: "management.pairing.revoke", Lane: LaneNormal},
+	{Name: "management.pairing.update", Lane: LaneNormal},
 	{Name: "management.settings.update", Lane: LaneNormal},
 	{Name: "management.status", Lane: LaneNormal, Idempotent: true, Shared: true},
 	{Name: "mesh.device.labels.set", Lane: LaneNormal, Ordered: true, Description: "Update this device's scheduling labels."},
@@ -313,12 +322,15 @@ var methodTable = []MethodSpec{
 	{Name: "wsfs.lease.release", Lane: LaneNormal, Idempotent: true, Description: "Release an active remote attached workspace lease and stop its host watcher."},
 	{Name: "wsfs.lease.renew", Lane: LaneBackground, Idempotent: true, Description: "Renew an active remote attached workspace lease."},
 	{Name: "wsfs.mkdir", Lane: LaneNormal, Ordered: true, Description: "Create a directory in a leased Workspace Host root."},
-	{Name: "wsfs.open_settings", Lane: LaneNormal, Description: "Open OS File System Extensions settings on a macOS runner host and return current attached workspace readiness."},
+	{Name: "wsfs.open_settings", Lane: LaneNormal, Deadline: WSFSOpenSettingsBudget, Description: "Open what lets an agent runner mount workspaces (the File System Extensions sheet on macOS, the WinFsp installer on Windows) and return current attached workspace readiness."},
 	{Name: "wsfs.read", Lane: LaneNormal, Idempotent: true, Description: "Read a bounded chunk of a <= 4 MiB file from a leased Workspace Host root."},
 	{Name: "wsfs.read_bulk", Lane: LaneBulk, Idempotent: true, Description: "Stream-read a > 4 MiB file from a leased Workspace Host root bypassing memory cache."},
 	{Name: "wsfs.readdir_plus", Lane: LaneNormal, Idempotent: true, Description: "List directory entries with stat metadata in a single round-trip."},
 	{Name: "wsfs.remove", Lane: LaneNormal, Ordered: true, Description: "Remove a file or directory in a leased Workspace Host root."},
 	{Name: "wsfs.rename", Lane: LaneNormal, Ordered: true, Description: "Atomically rename a path in a leased Workspace Host root."},
+	{Name: "wsfs.setattr", Lane: LaneNormal, Ordered: true, Description: "Change permission bits and access or modification times in a leased Workspace Host root."},
 	{Name: "wsfs.stat", Lane: LaneNormal, Idempotent: true, Description: "Inspect file or directory metadata inside a leased Workspace Host root."},
+	{Name: "wsfs.symlink", Lane: LaneNormal, Ordered: true, Description: "Create a symbolic link inside a leased Workspace Host root."},
+	{Name: "wsfs.sync", Lane: LaneNormal, Ordered: true, Description: "Flush the data written to a file to disk inside a leased Workspace Host root."},
 	{Name: "wsfs.write", Lane: LaneNormal, Ordered: true, Description: "Write coalesced file modifications to a leased Workspace Host root and return write_seq."},
 }

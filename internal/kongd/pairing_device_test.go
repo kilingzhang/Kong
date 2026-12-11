@@ -100,8 +100,8 @@ func TestManualPairingReplacesSameDevice(t *testing.T) {
 		t.Fatal("previous token still authenticates")
 	}
 	newCred, ok := pairing.authenticateInfo(rec.Token)
-	if !ok || newCred.ID == old.ID || newCred.HostScreenView || newCred.HostDesktopControl {
-		t.Fatal("replacement must have its own credential and default permissions")
+	if !ok || newCred.ID == old.ID || !newCred.HostScreenView || !newCred.HostDesktopControl {
+		t.Fatal("replacement must have its own credential and inherit the device's enabled permissions")
 	}
 
 	sameName, err := owner.CreatePairing(ctx)

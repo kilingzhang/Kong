@@ -272,6 +272,12 @@ func (s *Server) onPairedClientRevoked(cred pairedCredential) {
 	if s == nil || strings.TrimSpace(cred.ID) == "" {
 		return
 	}
+	if cred.Kind == remoteExecTailscaleKind {
+		peer := normalizeRemoteExecHost(strings.TrimPrefix(cred.PairingDeviceKey, remoteExecMeshKeyPrefix))
+		if peer != "" {
+			s.remoteExecState().setTrusted(peer, false)
+		}
+	}
 	s.meshSync.meshSecretMu.Lock()
 	idRow, ok := s.loadNodeIdentityRow()
 	matched := ok && strings.TrimSpace(idRow.ICloudTokenID) == strings.TrimSpace(cred.ID)

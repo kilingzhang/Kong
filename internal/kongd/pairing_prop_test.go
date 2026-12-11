@@ -95,7 +95,7 @@ func (h *propPairingHarness) mint(t *rapid.T) {
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	h.live[token] = &propCredential{id: summary.ID, kind: "paired", authzVersion: 1}
+	h.live[token] = &propCredential{id: summary.ID, kind: "paired", screenView: true, desktopControl: true, authzVersion: 1}
 }
 
 func (h *propPairingHarness) createChallenge(t *rapid.T) {
@@ -186,9 +186,11 @@ func (h *propPairingHarness) exchange(t *rapid.T) {
 			t.Fatalf("exchange with the right secret failed: %v", err)
 		}
 		var wantReplaced []string
+		previousView, previousControl := false, false
 		for tok, c := range h.live {
 			if deviceKey != "" && c.kind == "paired" && c.deviceKey == deviceKey {
 				wantReplaced = append(wantReplaced, c.id)
+				previousView, previousControl = c.screenView, c.desktopControl
 				h.kill(tok)
 			}
 		}
@@ -197,7 +199,16 @@ func (h *propPairingHarness) exchange(t *rapid.T) {
 		if fmt.Sprint(replaced) != fmt.Sprint(wantReplaced) {
 			t.Fatalf("re-pairing device replaced %v, want %v", replaced, wantReplaced)
 		}
-		h.live[token] = &propCredential{id: summary.ID, kind: "paired", deviceKey: deviceKey, authzVersion: 1}
+		// A new paired device starts with every grant. Re-pairing the same
+		// device keeps the owner's current choices instead of restoring them.
+		screenView, desktopControl := true, true
+		if len(wantReplaced) > 0 {
+			screenView, desktopControl = previousView, previousControl
+		}
+		h.live[token] = &propCredential{
+			id: summary.ID, kind: "paired", deviceKey: deviceKey,
+			screenView: screenView, desktopControl: desktopControl, authzVersion: 1,
+		}
 		h.challenge.active = false // a challenge is single use
 	}
 	if err != nil && token != "" {
@@ -338,7 +349,11 @@ func (h *propPairingHarness) check(t *rapid.T) {
 		// Trust decision: an untrusted Tailscale mesh peer must be refused in
 		// every reachable state, a paired or iCloud device must be allowed.
 		kind, peerHostID, found := h.svc.remoteExecCredential(c.id)
-		refused := decideRemoteExecAccess(remoteExecCallerFacts{HasCredential: found, CredentialKind: kind}) != nil
+		facts := remoteExecCallerFacts{HasCredential: found, CredentialKind: kind}
+		if kind == "paired" || kind == "icloud" {
+			facts.RemoteExec = true
+		}
+		refused := decideRemoteExecAccess(facts) != nil
 		if refused != (c.kind == "tailscale") {
 			t.Fatalf("remote exec for untrusted %s credential %s: refused=%v (stored kind %q)", c.kind, c.id, refused, kind)
 		}

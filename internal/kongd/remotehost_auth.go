@@ -88,6 +88,15 @@ func (a *remoteHostAuthorizer) Subject(p kongproto.Principal, _ time.Time) remot
 
 // Authorize checks whether subj may perform action.
 func (a *remoteHostAuthorizer) Authorize(subj remoteHostSubject, action remoteHostAction) *kongproto.APIError {
+	if subj.kind == remoteHostSubjectPairedDevice {
+		if cred, ok := a.manager.deviceCredential(subj.pairedClientID); ok && cred.IsSharedICloud() {
+			// The shared same-account credential authenticates the account,
+			// not one physical device. Desktop grants live on a device-bound
+			// credential so two iCloud devices cannot overwrite each other's
+			// switches.
+			return kongproto.RemoteHostAPIError(kongproto.ErrCodeDesktopIdentityRequired, "This device needs its own desktop credential.")
+		}
+	}
 	if action == remoteHostActionStatus {
 		// Any admitted caller may read the passive host status summary.
 		return nil
@@ -103,10 +112,10 @@ func (a *remoteHostAuthorizer) Authorize(subj remoteHostSubject, action remoteHo
 		if !ok || cred.ID == "" {
 			return kongproto.RemoteHostAPIError(kongproto.ErrCodeDesktopIdentityRequired, "This device is not paired.")
 		}
-		if !cred.HostScreenView {
+		if !desktopCredentialAllows(cred, capDesktopView) {
 			return kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteDisabled, "Screen viewing is not allowed for this device.")
 		}
-		if action == remoteHostActionControl && !cred.HostDesktopControl {
+		if action == remoteHostActionControl && !desktopCredentialAllows(cred, capDesktopControl) {
 			return kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteDisabled, "Desktop control is not allowed for this device.")
 		}
 		return nil

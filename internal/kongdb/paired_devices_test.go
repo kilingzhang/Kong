@@ -40,7 +40,7 @@ func TestPairedDeviceKeyMigrationPreservesExistingPairings(t *testing.T) {
 		t.Fatalf("old pairing not preserved: %d rows, err = %v", len(rows), err)
 	}
 	row := rows[0]
-	if row.ID != "old-phone" || row.PairingDeviceKey != "" || !row.ScreenView || !row.DesktopControl {
+	if row.ID != "old-phone" || row.PairingDeviceKey != "" || !row.ScreenView || !row.DesktopControl || !row.RemoteExec {
 		t.Fatal("migration must keep the old credential and grants without guessing its device key")
 	}
 	row.PairingDeviceKey = "verified-device-key"

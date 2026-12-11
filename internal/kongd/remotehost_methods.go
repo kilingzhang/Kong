@@ -592,8 +592,11 @@ func (s *Server) setDesktopDevicePermissions(p kongproto.Principal, deviceID str
 		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteHostUnsupported, "Host desktop capabilities are not available on this server.")
 	}
 	subj := s.remoteHostSubjectOf(p)
-	if subj.kind != remoteHostSubjectLocalUI && !canManageDevice(p) {
-		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeLocalActionRequired, "Change device permissions from this Mac or an interconnected device.")
+	if subj.kind != remoteHostSubjectLocalUI && !isPrincipalLocal(p) {
+		// A device that lost a grant must never be able to restore it. View,
+		// control and command execution are the owner's decision on the host,
+		// so every surface writes them through the same local-only rule.
+		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeLocalActionRequired, "Change device permissions on the computer running Kong.")
 	}
 	cred, ok := s.remoteHost.deviceCredential(deviceID)
 	if !ok {

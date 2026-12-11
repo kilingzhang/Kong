@@ -605,21 +605,24 @@ func isPrincipalLocal(p kongproto.Principal) bool {
 }
 
 func isPrincipalExternal(p kongproto.Principal) bool {
-	switch p.Kind {
-	case kongproto.PrincipalKindExternal:
-		return p.PairedClientID != "" || p.Admission == kongproto.AdmissionTailscale
-	case "paired_bearer":
-		return p.PairedClientID != ""
-	case "tailscale_owner", "tailscale_identified":
+	switch accessSourceOf(p) {
+	case accessPaired, accessTailscale:
 		return true
 	default:
 		return false
 	}
 }
 
-// canManageDevice reports whether p is an authenticated PrincipalLocal or PrincipalExternal caller.
+// canManageDevice reports whether p is an authenticated local, paired or
+// Tailscale-identified caller. The trust source table lives in
+// access_policy.go so every caller uses the same classification.
 func canManageDevice(p kongproto.Principal) bool {
-	return isPrincipalLocal(p) || isPrincipalExternal(p)
+	switch accessSourceOf(p) {
+	case accessLocal, accessPaired, accessTailscale:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Server) networkForCallerLocked(p *kongproto.Principal) kongproto.NetworkStatus {
@@ -670,6 +673,7 @@ func (s *Server) dispatchManagement(ctx context.Context, caller *clientState, p 
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Management requires an active control session.")
 	}
 	localOnly := method == "management.pairing.mint" ||
+		method == "management.pairing.update" ||
 		method == "management.client.preferences" ||
 		method == "management.command.ack"
 	if localOnly {
@@ -701,6 +705,9 @@ func (s *Server) dispatchManagement(ctx context.Context, caller *clientState, p 
 	case "management.pairing.list":
 		handler = s.handlePairedClients
 		verb = "GET"
+	case "management.pairing.update":
+		handler = s.handlePairedClients
+		verb = http.MethodPatch
 	case "management.pairing.mint":
 		handler = s.handlePairedClients
 	case "management.pairing.revoke":

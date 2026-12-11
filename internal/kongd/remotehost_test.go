@@ -862,7 +862,7 @@ func TestRemoteHostDesktopCredentialLookupRequired(t *testing.T) {
 	}
 }
 
-func TestPairedDeviceDesktopPermissionsDefaultOffAndToggle(t *testing.T) {
+func TestPairedDeviceDesktopPermissionsDefaultOnAndToggle(t *testing.T) {
 	p := newPairingService(t.TempDir())
 	info, err := p.create(testPairingCard("Kong"))
 	if err != nil {
@@ -872,8 +872,8 @@ func TestPairedDeviceDesktopPermissionsDefaultOffAndToggle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exchange: %v", err)
 	}
-	if summary.ID == "" || summary.HostScreenView || summary.HostDesktopControl {
-		t.Fatalf("paired credentials start with both desktop permissions off: %+v", summary)
+	if summary.ID == "" || !summary.HostScreenView || !summary.HostDesktopControl {
+		t.Fatalf("paired credentials start with both desktop permissions on: %+v", summary)
 	}
 	if _, ok := p.authenticateInfo(tok); !ok {
 		t.Fatal("the stored credential must authenticate")
