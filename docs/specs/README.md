@@ -13,8 +13,9 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 - [mesh-network.md](mesh-network.md): device links, request lanes, and network evidence
 - [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md): remote desktop, Apple Screen Sharing, host permissions
 - [mobile-experience.md](mobile-experience.md): iPhone and iPad experience
+- [generative-ui.md](generative-ui.md): HTML cards an agent writes, shown inline in a sandboxed page
 
 ## Proposals
 
-- [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls
+- [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls, on the generative UI card host
 - [remote-attached-workspaces.md](remote-attached-workspaces.md): keep project code on the host machine while running agents on paired devices over an in-memory virtual mount and host-side execution
