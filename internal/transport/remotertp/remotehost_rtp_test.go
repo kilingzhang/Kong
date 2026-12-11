@@ -1233,7 +1233,13 @@ func TestRemoteHostRTPReceiverNetworkStatsNACKRecovery(t *testing.T) {
 		t.Fatal("timed out waiting for NACK-recovered frame")
 	}
 
+	// The frame can reach the caller just before the receiver records the
+	// recovered packet, so give the tracker a bounded moment to catch up.
 	stats := recv.NetworkStats()
+	for deadline := time.Now().Add(2 * time.Second); stats.NACKRecoveredPkts == 0 && time.Now().Before(deadline); {
+		time.Sleep(2 * time.Millisecond)
+		stats = recv.NetworkStats()
+	}
 	if stats.NACKRecoveredPkts == 0 || stats.RawLossPct <= 0 {
 		t.Fatalf("expected NACK recovery recorded in NetworkStats, got %+v", stats)
 	}
