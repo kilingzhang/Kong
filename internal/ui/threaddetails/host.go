@@ -3,6 +3,7 @@ package threaddetails
 import (
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
@@ -55,7 +56,7 @@ func (ctrl *Controller) renderAgentTitleLine(
 }
 
 func cleanAgentLabel(source string) string {
-	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(strings.TrimSpace(source), 0))
+	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(source), 0))
 }
 
 // Host provides workspace, session, preferences, RPC, and theme integration to Controller.
@@ -70,6 +71,7 @@ type Host interface {
 	SubagentsFor(sessionID string) []agentproto.Session
 	SideChatsFor(sessionID string) []agentproto.Session
 	SideChatDisabledReason(tx locales.Messages, blockID string) string
+	SideChatAttentionKind(sessionID string) string
 	CanShowThreadDetails(blockID string) bool
 	CanOpenInLocalHostShell(sid string) bool
 	HasRemoteHosts() bool

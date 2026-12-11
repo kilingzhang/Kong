@@ -12,6 +12,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
+	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/remotedesktop"
 	"kong/locales"
@@ -52,6 +53,77 @@ func (h *remoteDesktopHost) ClientLabelLookup() func(context.Context) string {
 
 func (h *remoteDesktopHost) FetchICloudPeerHosts(ctx context.Context) {
 	_ = h.a.cloudMesh().FetchPeerHosts(ctx)
+}
+
+// EnsureRemoteDesktopAutoPair gets a desktop credential from a host over the
+// device link. A phone first asks the computer it is connected to, which owns
+// a link and a credential for the host. A computer asks its own server. When
+// neither has a credential for the host, the phone dials the host itself.
+func (h *remoteDesktopHost) EnsureRemoteDesktopAutoPair(ctx context.Context, rec kongproto.HostRecord) (kongproto.HostRecord, bool) {
+	card := kongproto.NodeCardFromHostRecord(rec)
+	if card.DeviceKey() == "" {
+		return rec, false
+	}
+	label := strings.TrimSpace(h.ClientLabelLookup()(ctx))
+	var proof *kongproto.PairingDeviceProof
+	targetHostID := strings.TrimSpace(card.HostID)
+	if targetHostID == "" {
+		targetHostID = strings.TrimSpace(rec.HostID)
+	}
+	if targetHostID != "" {
+		proof, _ = gateway.PairingDeviceProof(kongproto.PairingProofExchange, targetHostID)
+	}
+	merge := func(saved kongproto.HostRecord, token string) (kongproto.HostRecord, bool) {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			return rec, false
+		}
+		out := rec
+		if saved.HostID != "" {
+			out.HostID = saved.HostID
+		}
+		if saved.Card != nil {
+			out.Card = saved.Card
+		}
+		if len(out.Endpoints) == 0 {
+			out.Endpoints = slices.Clone(saved.Endpoints)
+		}
+		if len(out.IrohRelayURLs) == 0 {
+			out.IrohRelayURLs = slices.Clone(saved.IrohRelayURLs)
+		}
+		if len(out.IrohDirectAddrs) == 0 {
+			out.IrohDirectAddrs = slices.Clone(saved.IrohDirectAddrs)
+		}
+		out.Token = token
+		h.PersistPairedHost(out)
+		return out, true
+	}
+	if gw := h.a.gateway(); gw != nil {
+		var out kongproto.HostsAutoPairOutput
+		err := gw.CallNode(ctx, "", "hosts.auto_pair", kongproto.HostsAutoPairInput{
+			HostID: rec.HostID,
+			Card:   rec.Card,
+			Label:  label,
+			Device: proof,
+		}, &out)
+		if err == nil {
+			token := strings.TrimSpace(out.Token)
+			if token == "" {
+				token = strings.TrimSpace(out.Host.Token)
+			}
+			if merged, ok := merge(out.Host, token); ok {
+				return merged, true
+			}
+		}
+		if h.a.wsCtrl().IsDesktopPlatform() {
+			return rec, false
+		}
+	}
+	paired, err := kongrpc.AutoPairRemoteDesktop(ctx, card, label, rec.Token, proof)
+	if err != nil {
+		return rec, false
+	}
+	return merge(paired, paired.Token)
 }
 
 func (h *remoteDesktopHost) IngressHostSnapshot() remotedesktop.IngressHostSnapshot {

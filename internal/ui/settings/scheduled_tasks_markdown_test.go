@@ -1,6 +1,9 @@
 package settings
 
 import (
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -101,5 +104,62 @@ func TestScheduledTaskRowRendersMarkdownTitleAndCleansChrome(t *testing.T) {
 	ctrl.OpenScheduledTaskDeliveries(kit.LocalServerID, task)
 	if ctrl.SchedTasks.DelivUI.DeliveriesTaskTitle != clean {
 		t.Fatalf("deliveries dialog title = %q, want %q", ctrl.SchedTasks.DelivUI.DeliveriesTaskTitle, clean)
+	}
+}
+
+func TestScheduledTaskRowPromptPreviewHidesSessionReferenceWireText(t *testing.T) {
+	const (
+		wire = `<session_reference>{"session_id":"s-1","thread_id":"t-1","agent_type":"codex","server_id":"local","title":"排查设备卡死"}</session_reference>`
+		want = "先看 排查设备卡死 的日志"
+	)
+	host := &scheduledTaskMarkdownHost{fakeHost: newFakeHost()}
+	ctrl := New(host)
+	ctrl.SchedTasks.BusyTaskKeys = make(map[string]bool)
+	task := agentproto.ScheduledTask{
+		ID:        "task-ref",
+		Title:     "Daily check",
+		Prompt:    "先看 " + wire + " 的日志",
+		Enabled:   true,
+		ProjectID: "proj-1",
+		Schedule: agentproto.ScheduledTaskSchedule{
+			Type:  agentproto.ScheduleTypeOnce,
+			RunAt: "2030-01-01T00:00:00Z",
+		},
+		LastRunStatus: agentproto.ScheduledRunStatusNever,
+	}
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		ctrl.renderScheduledTaskRow(c, p, ctrl.host.Tx(c), kit.LocalServerID, task, "UTC", time.Now())
+	}, 760, 420)
+	tester.Frame()
+
+	var preview string
+	for _, call := range host.calls {
+		if strings.Contains(call.Source, "session_reference") || strings.Contains(call.Source, "session_id") {
+			t.Fatalf("scheduled task preview leaked wire text: %q", call.Source)
+		}
+		if strings.Contains(call.Source, "排查设备卡死") {
+			preview = call.Source
+		}
+	}
+	if preview != want {
+		t.Fatalf("prompt preview = %q, want %q", preview, want)
+	}
+	if tester.HasText("session_reference") || tester.HasText("session_id") {
+		t.Fatal("rendered scheduled task row leaked reference wire text")
+	}
+	if !tester.HasText("排查设备卡死") {
+		t.Fatal("rendered scheduled task row does not show the referenced session title")
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "scheduled-task-session-reference.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tester.Image()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

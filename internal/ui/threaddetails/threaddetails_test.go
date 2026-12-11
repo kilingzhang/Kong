@@ -107,6 +107,7 @@ func TestClaudeCronRowTitle(t *testing.T) {
 		"/loop /agents-skills:review Check layout": "Check layout",
 		"/proactive 10m Check the deploy\nsecond":  "Check the deploy",
 		"Inspect the interaction design\nsecond":   "Inspect the interaction design",
+		`/loop 10m <session_reference>{"session_id":"s-1","thread_id":"t-1","agent_type":"codex","server_id":"local","title":"排查设备卡死"}</session_reference> Check the logs`: "排查设备卡死 Check the logs",
 	}
 	for input, want := range cases {
 		if got := claudeCronRowTitle(input); got != want {

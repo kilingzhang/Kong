@@ -122,13 +122,27 @@ func TestAgentsSettingsAIProvidersCRUDAndProbes(t *testing.T) {
 
 	// Save persists provider, strips plaintext API key, marks HasAPIKey, and auto-sets default.
 	s.AIProviders.Draft.DefaultModel = "custom-unlisted-model"
+	// The background model names a faster model for titles and suggestions.
+	s.AIProviders.Draft.BackgroundModel = "  deepseek-v3  "
+	tt.Frame()
+	if !tt.HasText(tx.AiProvidersBackgroundModelLabel()) || !tt.HasText(tx.AiProvidersBackgroundModelDesc()) {
+		t.Fatalf("expected the background model row in the provider editor: %v", tt.Texts())
+	}
 	tt.Frame()
 	clickControlByRole(t, tt, ui.RoleButton, tx.AiProvidersSaveAction())
 	nc := host.nodeConfigs[kit.LocalServerID]
 	if len(nc.AI.Providers) != 1 || nc.AI.DefaultProviderID != nc.AI.Providers[0].ID ||
 		!nc.AI.Providers[0].HasAPIKey || nc.AI.Providers[0].APIKey != "" ||
-		nc.AI.Providers[0].DefaultModel != "custom-unlisted-model" {
+		nc.AI.Providers[0].DefaultModel != "custom-unlisted-model" ||
+		nc.AI.Providers[0].BackgroundModel != "deepseek-v3" {
 		t.Fatalf("unexpected saved NodeConfig AI state: %+v", nc.AI)
+	}
+
+	// Reopening the editor reloads the saved background model.
+	s.startEditAIProvider(kit.LocalServerID, nc.AI.Providers[0])
+	tt.Frame()
+	if got := s.AIProviders.Draft.BackgroundModel; got != "deepseek-v3" {
+		t.Fatalf("reopened draft background model = %q, want %q", got, "deepseek-v3")
 	}
 
 	// Add second enabled provider and promote it to Default.
@@ -153,6 +167,15 @@ func TestAgentsSettingsAIProvidersCRUDAndProbes(t *testing.T) {
 	tt.Frame()
 	if len(host.nodeConfigs[kit.LocalServerID].AI.Providers) != 1 {
 		t.Fatalf("expected 1 provider after delete, got %+v", host.nodeConfigs[kit.LocalServerID].AI.Providers)
+	}
+
+	// Clearing the background model returns background work to the default model.
+	s.startEditAIProvider(kit.LocalServerID, host.nodeConfigs[kit.LocalServerID].AI.Providers[0])
+	s.AIProviders.Draft.BackgroundModel = ""
+	tt.Frame()
+	clickControlByRole(t, tt, ui.RoleButton, tx.AiProvidersSaveAction())
+	if got := host.nodeConfigs[kit.LocalServerID].AI.Providers[0].BackgroundModel; got != "" {
+		t.Fatalf("cleared background model = %q, want empty", got)
 	}
 }
 
@@ -271,7 +294,7 @@ func TestAIProvidersAndSystemOneVisualSnapshots(t *testing.T) {
 		return h
 	}
 
-	renderSnap := func(dark bool, setup func(*Controller, *fakeHost), filename string) {
+	renderSnap := func(dark bool, width int, setup func(*Controller, *fakeHost), filename string) {
 		h := makeHost()
 		s := New(h)
 		setup(s, h)
@@ -284,7 +307,7 @@ func TestAIProvidersAndSystemOneVisualSnapshots(t *testing.T) {
 					s.RenderBody(c, p, card)
 				})
 			})
-		}, 920, 680, ui.TesterOptions{
+		}, width, 680, ui.TesterOptions{
 			Preferences: ui.Preferences{ReduceMotion: true},
 		})
 		tt.SetDark(dark)
@@ -292,20 +315,35 @@ func TestAIProvidersAndSystemOneVisualSnapshots(t *testing.T) {
 		writeTesterPNG(t, dir, filename, tt)
 	}
 
-	renderSnap(false, func(s *Controller, _ *fakeHost) {
+	renderSnap(false, 920, func(s *Controller, _ *fakeHost) {
 		s.Navigate(CategoryIndex("agents"))
 	}, "agents-overview.png")
-	renderSnap(false, func(s *Controller, h *fakeHost) {
+	renderSnap(false, 920, func(s *Controller, h *fakeHost) {
 		s.Navigate(CategoryIndex("agents"))
 		s.NavigateSubpage("agent_ai_providers")
 		s.startEditAIProvider(kit.LocalServerID, h.nodeConfigs[kit.LocalServerID].AI.Providers[0])
 	}, "ai-providers-light.png")
-	renderSnap(true, func(s *Controller, h *fakeHost) {
+	renderSnap(true, 920, func(s *Controller, h *fakeHost) {
 		s.Navigate(CategoryIndex("agents"))
 		s.NavigateSubpage("agent_ai_providers")
 		s.startEditAIProvider(kit.LocalServerID, h.nodeConfigs[kit.LocalServerID].AI.Providers[0])
 	}, "ai-providers-dark.png")
-	renderSnap(false, func(s *Controller, _ *fakeHost) {
+	// A chosen background model with the fetched model list adds its picker.
+	openWithModels := func(s *Controller, h *fakeHost) {
+		s.Navigate(CategoryIndex("agents"))
+		s.NavigateSubpage("agent_ai_providers")
+		s.startEditAIProvider(kit.LocalServerID, h.nodeConfigs[kit.LocalServerID].AI.Providers[0])
+		s.AIProviders.Probe.Models = []string{"gpt-4o-mini", "auto/deepseek-v4.1-flash", "zcode/GLM-5.4"}
+	}
+	renderSnap(false, 920, func(s *Controller, h *fakeHost) {
+		openWithModels(s, h)
+		s.AIProviders.Draft.BackgroundModel = "auto/deepseek-v4.1-flash"
+	}, "ai-providers-background-model.png")
+	renderSnap(false, 640, func(s *Controller, h *fakeHost) {
+		openWithModels(s, h)
+		s.AIProviders.Draft.BackgroundModel = "auto/deepseek-v4.1-flash"
+	}, "ai-providers-narrow.png")
+	renderSnap(false, 920, func(s *Controller, _ *fakeHost) {
 		s.Navigate(CategoryIndex("agents"))
 		s.NavigateSubpage("agent_systemone")
 	}, "ai-systemone-light.png")

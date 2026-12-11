@@ -20,6 +20,7 @@ const (
 	SystemPermStateGranted       = "granted"
 	SystemPermStateNotDetermined = "not_determined"
 	SystemPermStateDenied        = "denied"
+	SystemPermStateMissing       = "missing"
 	SystemPermStateOnDemand      = "on_demand"
 	SystemPermStateUnsupported   = "unsupported"
 )
@@ -28,6 +29,7 @@ const (
 	SystemPermActionRequest      = "request"
 	SystemPermActionGuide        = "guide"
 	SystemPermActionOpenSettings = "open_settings"
+	SystemPermActionInstall      = "install"
 	SystemPermActionNone         = "none"
 )
 
@@ -177,12 +179,18 @@ func (s *Controller) renderPermissionActionButton(
 	if item.Action == "" || item.Action == SystemPermActionNone {
 		return
 	}
+	// A missing component cannot be enabled or requested; the one thing that
+	// helps is installing it, and only where Kong ships the installer.
+	if item.State == SystemPermStateMissing && item.Action != SystemPermActionInstall {
+		return
+	}
 	label := permissionActionLabel(tx, snap, item)
 	if label == "" {
 		return
 	}
 	key := "perm-act-" + target + "-" + item.ID
-	if item.Action == SystemPermActionRequest || item.Action == SystemPermActionGuide {
+	switch item.Action {
+	case SystemPermActionRequest, SystemPermActionGuide, SystemPermActionInstall:
 		kit.SettingsPrimaryButton(c, key, p, label).
 			Disabled(item.Busy).
 			OnClick(func() { s.host.TriggerSystemPermission(target, item.ID, item.Action) })
@@ -199,6 +207,8 @@ func permissionStatusBadge(p kit.Palette, tx locales.Messages, item SystemPermis
 		return tx.PermStatusGranted(), p.SuccessContainer, p.Success
 	case SystemPermStateNotDetermined:
 		return tx.PermStatusNotDetermined(), p.SurfaceSubtle, p.Muted
+	case SystemPermStateMissing:
+		return tx.PermStatusMissing(), p.WarningContainer, p.Warning
 	case SystemPermStateOnDemand:
 		return tx.PermStatusOnDemand(), p.InfoContainer, p.Info
 	default:
@@ -208,12 +218,19 @@ func permissionStatusBadge(p kit.Palette, tx locales.Messages, item SystemPermis
 
 func permissionActionLabel(tx locales.Messages, snap SystemPermissionsSnapshot, item SystemPermissionItem) string {
 	if snap.IsRemote && item.ID == "fskit" {
-		if dev := strings.TrimSpace(snap.TargetLabel); dev != "" {
+		dev := strings.TrimSpace(snap.TargetLabel)
+		switch {
+		case item.Action == SystemPermActionInstall && dev != "":
+			return tx.DevicePlacementInstallRemoteWinFspFmt(dev)
+		case dev != "":
 			return tx.DevicePlacementOpenRemoteFSKitFmt(dev)
+		default:
+			return tx.DevicePlacementOpenFSKitSettings()
 		}
-		return tx.DevicePlacementOpenFSKitSettings()
 	}
 	switch item.Action {
+	case SystemPermActionInstall:
+		return tx.PermActionInstallWinFsp()
 	case SystemPermActionRequest:
 		return tx.PermActionRequest()
 	case SystemPermActionGuide:
@@ -228,11 +245,24 @@ func permissionActionLabel(tx locales.Messages, snap SystemPermissionsSnapshot, 
 func permissionCopy(tx locales.Messages, item SystemPermissionItem) (string, string) {
 	switch item.ID {
 	case "fskit":
+		if item.State == SystemPermStateMissing {
+			if strings.EqualFold(item.OS, "windows") {
+				return tx.PermFSKitTitle(), tx.PermFSKitDescWinMissing()
+			}
+			if strings.EqualFold(item.OS, "linux") {
+				return tx.PermFSKitTitle(), tx.PermFSKitDescLinuxMissing()
+			}
+			return tx.PermFSKitTitle(), tx.PermFSKitDescMacMissing()
+		}
 		desc := tx.PermFSKitDescMac()
 		if strings.EqualFold(item.OS, "windows") || item.DetailCode == kongproto.AttachedWorkspaceStatusWinFspMissing {
 			desc = tx.PermFSKitDescWin()
 		} else if strings.EqualFold(item.OS, "linux") || item.DetailCode == kongproto.AttachedWorkspaceStatusFuseUnavailable {
 			desc = tx.PermFSKitDescLinux()
+		} else if item.State == SystemPermStateDenied {
+			// The button opens the sheet that holds the switch, so the text
+			// names the switch the user has to turn on there.
+			desc = tx.PermFSKitDescMacOff()
 		}
 		return tx.PermFSKitTitle(), desc
 	case "screen_recording":
@@ -253,5 +283,59 @@ func permissionCopy(tx locales.Messages, item SystemPermissionItem) (string, str
 		return tx.PermNotifTitle(), tx.PermNotifDesc()
 	default:
 		return item.ID, ""
+	}
+}
+
+// MountPermissionState maps the mount status a device reports to a permission
+// state: a missing component is "missing", a component that exists but is off
+// is "denied", and a working mount is "granted".
+func MountPermissionState(status string, ready bool) string {
+	if ready {
+		return SystemPermStateGranted
+	}
+	switch status {
+	case kongproto.AttachedWorkspaceStatusFSKitMissing,
+		kongproto.AttachedWorkspaceStatusWinFspMissing,
+		kongproto.AttachedWorkspaceStatusFuseUnavailable:
+		return SystemPermStateMissing
+	default:
+		return SystemPermStateDenied
+	}
+}
+
+// PermissionActionForState picks the button for a permission row from its state and
+// the detail code the device reported.
+func PermissionActionForState(id, state, detail string) string {
+	switch id {
+	case "local_network":
+		return SystemPermActionOpenSettings
+	case "fskit":
+		if state == SystemPermStateMissing {
+			// Only WinFsp can be installed from Kong, with the installer that
+			// ships in the Windows package. A build without the file system
+			// extension or a Linux box without FUSE needs a different Kong
+			// build or the system's package manager.
+			if detail == kongproto.AttachedWorkspaceStatusWinFspMissing {
+				return SystemPermActionInstall
+			}
+			return SystemPermActionNone
+		}
+		if state == SystemPermStateGranted {
+			return SystemPermActionOpenSettings
+		}
+		return SystemPermActionGuide
+	}
+	switch state {
+	case SystemPermStateNotDetermined:
+		return SystemPermActionRequest
+	case SystemPermStateDenied:
+		if id == "notifications" {
+			return SystemPermActionOpenSettings
+		}
+		return SystemPermActionGuide
+	case SystemPermStateGranted:
+		return SystemPermActionOpenSettings
+	default:
+		return SystemPermActionNone
 	}
 }

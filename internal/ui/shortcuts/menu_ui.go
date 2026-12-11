@@ -295,7 +295,7 @@ func (s *Controller) AttachMenu(menu *mygo.Menu) *mygo.Menu {
 	var visit func([]*mygo.MenuItem)
 	visit = func(items []*mygo.MenuItem) {
 		for _, item := range items {
-			if item.ID != "settings" && (item.ID == "screensaver" || item.ID == "usage" || item.ID == "check-updates" || item.ID == ClosePaneMenuItemID || item.Accelerator != "") {
+			if item.ID != "settings" && (item.ID == "screensaver" || item.ID == "usage" || item.ID == "check-updates" || item.ID == "session-overview" || item.ID == ClosePaneMenuItemID || item.Accelerator != "") {
 				s.nativeKeys = append(s.nativeKeys, nativeMenuKey{item, item.Accelerator})
 			}
 			visit(item.Submenu)
@@ -332,6 +332,10 @@ func (s *Controller) SyncMenu() {
 		}
 		if native.item.ID == "usage" {
 			native.item.SetAccelerator(s.MenuAccelerator("client.usage.open"))
+			continue
+		}
+		if native.item.ID == "session-overview" {
+			native.item.SetAccelerator(s.MenuAccelerator("session.overview"))
 			continue
 		}
 		if s.Recording != "" {

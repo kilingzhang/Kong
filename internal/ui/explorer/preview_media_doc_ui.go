@@ -409,8 +409,25 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 		return
 	}
 	player := fp.mediaView.videoPlayer
+	if player == nil && fp.mediaView.videoErr == "" {
+		fp.ensureVideoPlayer(ex)
+		player = fp.mediaView.videoPlayer
+		if player == nil && fp.hasPlatformVideoPlayer() {
+			if fp.renderPlatformVideoView(ex, c, t, p, tx, blockID) {
+				return
+			}
+		}
+	}
 	displayName := filepath.Base(fp.path)
 	if player == nil {
+		if fp.mediaView.videoErr == "" && ex.host.RuntimeReady() && fp.videoSourcePath() != "" {
+			c.After(filePreviewVideoPollDelay)
+			ui.Column(c.Key("fp-video-pending-" + blockID)).Fill().Center().Gap(8).Children(func() {
+				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, kit.MotionContextDisabled(c))
+				ui.Text(c, tx.FilePreviewVideoLoading()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+			})
+			return
+		}
 		ex.renderFilePreviewVideoUnavailable(c, args, displayName)
 		return
 	}
@@ -486,43 +503,26 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 
 func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	if fp.richView.docView == nil || fp.richView.docView.IsDestroyed() {
-		if fp.kind == fileKindPDF || fp.richView.docErr != "" {
-			desc := fmt.Sprintf("%s (%s)", filepath.Base(fp.path), kit.FormatByteSize(fp.fileSize))
-			if fp.richView.docErr != "" {
-				desc = fmt.Sprintf("%s (%s)\n\n%s", filepath.Base(fp.path), kit.FormatByteSize(fp.fileSize), pathfmt.ShortenHomeInText(fp.richView.docErr))
-			}
-			icon := kit.FileHTMLIcon
-			if fp.kind == fileKindPDF {
-				icon = kit.FilePDFIcon
-			}
-			var docActions func()
-			if ex.host.CanOpenInLocalHostShell(fp.serverID) {
-				docActions = func() {
-					ex.renderShellBtn(c, p, "fp-open-doc-"+blockID, kit.ExternalOpenIcon, tx.FilePreviewOpenExternal(), func() {
-						if ex.host.RuntimeReady() {
-							go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.mediaSourcePath())
-						}
-					})
-					ex.renderShellBtn(c, p, "fp-reveal-doc-"+blockID, kit.FolderIcon, tx.FilePreviewRevealInFinder(), func() {
-						if ex.host.RuntimeReady() {
-							go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
-						}
-					})
-				}
-			}
-			ex.renderEmptyCard(c, p, tx, icon, tx.FilePreviewRenderUnavailable(), desc, docActions)
-			return
+		if fp.richView.docErr == "" {
+			fp.ensureDocView(ex)
 		}
-		if fp.richView.docRoute != nil {
-			ui.Column(c.Key("fp-doc-route-" + blockID)).Fill().Center().Children(func() {
-				kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, kit.MotionContextDisabled(c))
-			})
-			return
+		if fp.richView.docView == nil || fp.richView.docView.IsDestroyed() {
+			switch {
+			case fp.richView.docErr == "" && (ex.host.RuntimeReady() || fp.richView.docRoute != nil):
+				ui.Column(c.Key("fp-doc-pending-" + blockID)).Fill().Center().Children(func() {
+					kit.RenderPixelOrbitSpinner(c, 18, t.Dark, p, kit.MotionContextDisabled(c))
+				})
+				return
+			case fp.kind == fileKindPDF || fp.richView.docErr != "":
+				ex.renderFilePreviewDocUnavailable(c, p, tx, blockID, fp)
+				return
+			default:
+				// No native web view in this environment: the HTML source is
+				// still useful, so fall back to the code view.
+				ex.renderFilePreviewCodeView(c, t, p, tx, c.Services(), blockID, fp)
+				return
+			}
 		}
-		// No native web view in this environment: the HTML source is
-		// still useful, so fall back to the code view.
-		ex.renderFilePreviewCodeView(c, t, p, tx, c.Services(), blockID, fp)
-		return
 	}
 
 	wrap := ui.Column(c.Key("fp-doc-wrap-" + blockID)).Fill().MinHeight(0).MinWidth(0).Padding(10).Gap(8)
@@ -539,4 +539,31 @@ func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit
 			Background: p.Canvas,
 		})
 	})
+}
+
+func (ex *Controller) renderFilePreviewDocUnavailable(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
+	desc := fmt.Sprintf("%s (%s)", filepath.Base(fp.path), kit.FormatByteSize(fp.fileSize))
+	if fp.richView.docErr != "" {
+		desc = fmt.Sprintf("%s (%s)\n\n%s", filepath.Base(fp.path), kit.FormatByteSize(fp.fileSize), pathfmt.ShortenHomeInText(fp.richView.docErr))
+	}
+	icon := kit.FileHTMLIcon
+	if fp.kind == fileKindPDF {
+		icon = kit.FilePDFIcon
+	}
+	var docActions func()
+	if ex.host.CanOpenInLocalHostShell(fp.serverID) {
+		docActions = func() {
+			ex.renderShellBtn(c, p, "fp-open-doc-"+blockID, kit.ExternalOpenIcon, tx.FilePreviewOpenExternal(), func() {
+				if ex.host.RuntimeReady() {
+					go func(pth string) { _ = mygo.Shell.OpenPath(pth) }(fp.mediaSourcePath())
+				}
+			})
+			ex.renderShellBtn(c, p, "fp-reveal-doc-"+blockID, kit.FolderIcon, tx.FilePreviewRevealInFinder(), func() {
+				if ex.host.RuntimeReady() {
+					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
+				}
+			})
+		}
+	}
+	ex.renderEmptyCard(c, p, tx, icon, tx.FilePreviewRenderUnavailable(), desc, docActions)
 }

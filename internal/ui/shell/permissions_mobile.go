@@ -11,6 +11,8 @@ func probeLocalWorkspaceMountPermission() PermissionEntry {
 	}
 }
 
+func isMountSetupCanceled(error) bool { return false }
+
 func openLocalFSKitSettingsFallback() error {
 	return errors.ErrUnsupported
 }

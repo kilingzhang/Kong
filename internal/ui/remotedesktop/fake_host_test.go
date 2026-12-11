@@ -53,6 +53,7 @@ type fakeHost struct {
 	openSettingsCat       string
 	persisted             []kongproto.HostRecord
 	savedPrefs            []kongproto.HostRecord
+	autoPair              func(kongproto.HostRecord) (kongproto.HostRecord, bool)
 	appleSecrets          map[string]string
 	hubUpdates            atomic.Int32
 	closeWindowAction     string
@@ -100,6 +101,12 @@ func (h *fakeHost) ClientLabelLookup() func(context.Context) string {
 	return func(context.Context) string { return label }
 }
 func (h *fakeHost) FetchICloudPeerHosts(context.Context)           {}
+func (h *fakeHost) EnsureRemoteDesktopAutoPair(_ context.Context, rec kongproto.HostRecord) (kongproto.HostRecord, bool) {
+	if h.autoPair != nil {
+		return h.autoPair(rec)
+	}
+	return rec, false
+}
 func (h *fakeHost) IngressHostSnapshot() IngressHostSnapshot       { return h.ingress }
 func (h *fakeHost) HostEnrichmentSnapshot() HostEnrichmentSnapshot { return h.enrichment }
 func (h *fakeHost) PersistPairedHost(rec kongproto.HostRecord) {

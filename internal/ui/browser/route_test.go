@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -283,5 +284,119 @@ func TestLocalhostRulesBlockAllButForwardedPorts(t *testing.T) {
 		if got := blocked(rawURL); got != want {
 			t.Errorf("%s: blocked=%v, want %v", rawURL, got, want)
 		}
+	}
+}
+
+func TestRemoteTabNamesItsComputerBeforeItNavigates(t *testing.T) {
+	c := New(newFakeHost())
+	page := &PageSurface{BrowserNodeID: "host:mac", computer: pageComputer{label: "Studio", remote: true}}
+	tx := locales.In("en")
+	tester := renderRoutePanel(c, page, false)
+	tester.Frame()
+	saveRender(t, tester, "remote-empty-light.png")
+	for _, want := range []string{tx.RpBrowserRemoteTitle("Studio"), tx.RpBrowserRemoteHint("Studio")} {
+		if !tester.HasText(want) {
+			t.Fatalf("missing %q; texts=%v", want, tester.Texts())
+		}
+	}
+	if tester.HasText(tx.RpBrowserEmptyTitle()) {
+		t.Fatalf("a remote tab still shows the local empty state; texts=%v", tester.Texts())
+	}
+	if _, ok := tester.Access(tx.RpBrowserRouteTooltip("Studio")); !ok {
+		t.Fatalf("the address bar does not name the computer; texts=%v", tester.Texts())
+	}
+	dark := renderRoutePanel(c, page, true)
+	dark.Frame()
+	saveRender(t, dark, "remote-empty-dark.png")
+	pills := ui.NewTesterWith(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		c.RenderPanel(uc, page, PanelOpts{
+			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
+			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
+			Tx: tx, SurfaceID: "rp-remote-touch", ServerID: "host:mac", PaneWidth: 402,
+			HostLabel: "Studio", DevServerPorts: []int{3000},
+		})
+	}, 402, 874, ui.TesterOptions{Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}, Dark: false})
+	pills.Frame()
+	saveRender(t, pills, "remote-empty-touch.png")
+}
+
+func TestNarrowRemoteBarKeepsTheComputerChip(t *testing.T) {
+	c := New(newFakeHost())
+	page := &PageSurface{BrowserNodeID: "host:mac", computer: pageComputer{label: "Studio", remote: true}}
+	tx := locales.In("en")
+	tester := ui.NewTesterWith(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		c.RenderPanel(uc, page, PanelOpts{
+			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
+			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
+			Tx: tx, SurfaceID: "rp-remote-narrow", ServerID: "host:mac", PaneWidth: 300,
+		})
+	}, 300, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester.Frame()
+	saveRender(t, tester, "remote-empty-narrow.png")
+	if _, ok := tester.Access(tx.RpBrowserRouteTooltip("Studio")); !ok {
+		t.Fatalf("the narrow bar lost the computer; texts=%v", tester.Texts())
+	}
+}
+
+func TestAnotherComputersLocalhostDoesNotOpenExternally(t *testing.T) {
+	c := New(newFakeHost())
+	tx := locales.In("en")
+	remote := &PageSurface{BrowserNodeID: "host:mac", computer: pageComputer{label: "Studio", remote: true}, BrowserURL: "http://localhost:3000/"}
+	if c.CanOpenExternal(remote) || remote.OpensElsewhere() {
+		t.Fatal("another computer's localhost must not open in a browser here")
+	}
+	public := &PageSurface{BrowserNodeID: "host:mac", computer: pageComputer{label: "Studio", remote: true}, BrowserURL: "https://example.com/"}
+	if !c.CanOpenExternal(public) {
+		t.Fatal("a public address must still open externally")
+	}
+	local := &PageSurface{BrowserNodeID: kit.LocalServerID, BrowserURL: "http://localhost:3000/"}
+	if !c.CanOpenExternal(local) {
+		t.Fatal("this computer's localhost must open externally")
+	}
+
+	page := &PageSurface{BrowserNodeID: "host:mac", computer: pageComputer{label: "Studio", remote: true},
+		BrowserURL: "http://localhost:3000/", BrowserDraft: "http://localhost:3000/"}
+	tester := renderRoutePanel(c, page, false)
+	tester.Frame()
+	saveRender(t, tester, "remote-external-disabled.png")
+	button, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserOpenExternal())
+	if !ok {
+		t.Fatalf("no external button; texts=%v", tester.Texts())
+	}
+	if !button.Disabled {
+		t.Fatal("the external button must be disabled")
+	}
+}
+
+func TestUnreachableComputerReadsAsPlainLanguage(t *testing.T) {
+	tx := locales.In("en")
+	page := &PageSurface{route: &RouteLease{label: "Studio"}}
+	page.routeFailure = &routeFailure{err: errors.New("dial tcp 10.0.0.5:6152: connect: connection refused")}
+	if got, want := page.errorText(tx), tx.RpBrowserRouteUnreachable("Studio"); got != want {
+		t.Fatalf("message = %q, want %q", got, want)
+	}
+	if got := page.errorDetail(); got != "dial tcp 10.0.0.5:6152: connect: connection refused" {
+		t.Fatalf("detail = %q", got)
+	}
+	page.routeFailure = &routeFailure{err: nodebridge.ErrPortInUse}
+	if got := page.errorDetail(); got != "" {
+		t.Fatalf("a message that already says it all still has detail %q", got)
+	}
+}
+
+func TestTabTitleNamesTheComputerWhileThePageHasNoTitle(t *testing.T) {
+	tx := locales.In("en")
+	remote := &PageSurface{computer: pageComputer{label: "Studio"}}
+	if got, want := remote.TabTitle(tx), tx.RpSurfaceBrowserRemote("Studio"); got != want {
+		t.Fatalf("tab title = %q, want %q", got, want)
+	}
+	named := &PageSurface{Title: "localhost:3000", computer: pageComputer{label: "Studio"}}
+	if got := named.TabTitle(tx); got != "localhost:3000" {
+		t.Fatalf("a page title must win: %q", got)
+	}
+	if got := (&PageSurface{}).TabTitle(tx); got != "" {
+		t.Fatalf("a local tab has no computer to name: %q", got)
 	}
 }

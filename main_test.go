@@ -429,6 +429,10 @@ func TestFullscreenChromeAndWindowedRestoration(t *testing.T) {
 			if !ok {
 				t.Fatal("missing windowed sidebar header New chat button")
 			}
+			windowedSearchIn, ok := tt.Find(a.msg().SidebarSearchLabel())
+			if !ok {
+				t.Fatal("missing windowed sidebar Search input")
+			}
 			click(t, tt, "Hide Sidebar")
 			windowedCollapsed, _ := tt.Find("Content Pane")
 			windowedCollapsedToggle, ok := tt.Find("Show Sidebar")
@@ -445,12 +449,12 @@ func TestFullscreenChromeAndWindowedRestoration(t *testing.T) {
 				t.Fatalf("fullscreen expanded toggle must retain trailing sidebar position and height: got %+v, want %+v", toggle, windowedExpandedToggle)
 			}
 			searchIn, ok := tt.Find(a.msg().SidebarSearchLabel())
-			if !ok || searchIn.Y < 66 {
-				t.Fatalf("fullscreen sidebar search must clear native traffic-light capsule (Y>=66): %+v", searchIn)
+			if !ok || searchIn != windowedSearchIn {
+				t.Fatalf("fullscreen sidebar search must keep the windowed offset: got %+v, want %+v", searchIn, windowedSearchIn)
 			}
 			newChatBtn, ok := tt.Find("New chat")
-			if !ok || newChatBtn.Y < 66 {
-				t.Fatalf("fullscreen sidebar header must clear native traffic-light capsule (Y>=66): %+v", newChatBtn)
+			if !ok || newChatBtn != windowedNewChat {
+				t.Fatalf("fullscreen sidebar header must keep the windowed offset: got %+v, want %+v", newChatBtn, windowedNewChat)
 			}
 			pane, ok := tt.Find("Content Pane")
 			if !ok || pane != windowedPane {

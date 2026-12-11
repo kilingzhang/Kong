@@ -3,6 +3,7 @@ package threaddetails
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -334,7 +335,7 @@ func (ctrl *Controller) renderAutomationsSection(c *ui.Context, tc *cardRenderCt
 			})
 		}
 		if goalState != nil {
-			objective := strings.TrimSpace(goalState.Objective)
+			objective := citation.PromptDisplayText(goalState.Objective)
 			goalRow := ui.Row(c.Key("td-auto-goal-"+blk.ID)).FillWidth().Height(30).Padding(0, 10).Gap(8).AlignItems(ui.Center)
 			if objective != "" {
 				goalRow.Tooltip(cleanAgentLabel(objective))
@@ -409,7 +410,7 @@ func (ctrl *Controller) renderClaudeCronRow(c *ui.Context, tc *cardRenderCtx, jo
 }
 
 func claudeCronRowTitle(prompt string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
+	line, _, _ := strings.Cut(citation.PromptDisplayText(prompt), "\n")
 	line = strings.TrimSpace(line)
 	for _, cmd := range []string{"/loop", "/proactive"} {
 		if len(line) < len(cmd) || !strings.EqualFold(line[:len(cmd)], cmd) {
@@ -504,10 +505,11 @@ func (ctrl *Controller) renderScheduledTaskRow(
 	ui.Row(c.Key("td-auto-sched-"+blk.ID+"-"+task.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, task.Title, p.Text, 12, 500, 1); ok {
+			taskTitle := citation.PromptDisplayText(task.Title)
+			if md, ok := ctrl.renderAgentTitleLine(c, blk.ID, taskTitle, p.Text, 12, 500, 1); ok {
 				md.FillWidth().MinWidth(0)
 			} else {
-				ui.Text(c, cleanAgentLabel(task.Title)).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, cleanAgentLabel(taskTitle)).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
 			}
 			ui.Text(c, subLine).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 		})
@@ -636,7 +638,7 @@ func (ctrl *Controller) renderLineageSection(
 			})
 		}
 		if hasParentSess {
-			pTitle := strings.TrimSpace(parentSess.Title)
+			pTitle := citation.PromptDisplayText(parentSess.Title)
 			if pTitle == "" {
 				pTitle = tx.TdParentSession()
 			}
@@ -741,7 +743,7 @@ func (ctrl *Controller) renderSubagentListRow(c *ui.Context, tc *cardRenderCtx, 
 		subRole = sub.ProviderSubagent.Role
 		subSt = sub.ProviderSubagent.Status
 	}
-	subTitle := agentproto.FormatSubagentDisplayTitle(subPath, subRole, sub.Title, sub.ActiveNativeThreadID())
+	subTitle := citation.PromptDisplayText(agentproto.FormatSubagentDisplayTitle(subPath, subRole, sub.Title, sub.ActiveNativeThreadID()))
 	subStatus := kit.FirstNonEmptyString(subSt, agentproto.SubagentStatusCompleted)
 	subBtn := ui.ButtonBase(c.Key("td-lineage-sub-" + blk.ID + "-" + sub.ID)).
 		FillWidth().Label(cleanAgentLabel(subTitle)).
@@ -766,6 +768,7 @@ func (ctrl *Controller) renderSubagentListRow(c *ui.Context, tc *cardRenderCtx, 
 func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx, sideChats []agentproto.Session, canCreateSideChat bool) {
 	p, tones, surf, tx := tc.p, tc.tones, tc.surf, tc.tx
 	blk, st, inSheet := tc.blk, tc.st, tc.inSheet
+	disableMotion := ctrl.host.MotionDisabled(c)
 	runningSideChats := 0
 	for _, sc := range sideChats {
 		if sc.HasActiveWork() {
@@ -800,7 +803,7 @@ func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx,
 			renderSideChatRows := func() {
 				for i := 0; i < shown; i++ {
 					scSess := sideChats[i]
-					scTitle := strings.TrimSpace(scSess.Title)
+					scTitle := citation.PromptDisplayText(scSess.Title)
 					if scTitle == "" {
 						scTitle = tx.AgentSideChatFleeting()
 					}
@@ -812,6 +815,14 @@ func (ctrl *Controller) renderSideChatsSection(c *ui.Context, tc *cardRenderCtx,
 							md.Grow(1).Shrink(1).MinWidth(0)
 						} else {
 							ui.Text(c, scTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						}
+						switch ctrl.host.SideChatAttentionKind(scSess.ID) {
+						case "approval":
+							kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.RGB(255, 255, 255), 0.30), false, disableMotion).Shrink(0)
+						case "input":
+							kit.RenderPixelStateDot(c, 6, p.Info, p.Info.Mix(ui.RGB(255, 255, 255), 0.30), false, disableMotion).Shrink(0)
+						case "running":
+							kit.RenderPixelStateDot(c, 6, p.Info, p.Info.Mix(ui.RGB(255, 255, 255), 0.30), true, disableMotion).Shrink(0)
 						}
 					})
 					scBtn.OnClick(func() {

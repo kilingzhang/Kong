@@ -142,6 +142,10 @@ func (h *wireInspectorHost) MonoFontFamily() string {
 	return h.a.monoFontFamily()
 }
 
+func (h *wireInspectorHost) MotionDisabled(c *ui.Context) bool {
+	return h.a.agentMotionDisabled(c)
+}
+
 func (h *wireInspectorHost) SessionEngine(sessionID string) (string, bool) {
 	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
 	if !ok {
@@ -556,16 +560,23 @@ func (h *outboxHost) RestoreDraftToBlock(blockID, prompt string, atts []string, 
 }
 func (h *outboxHost) DispatchEntry(entry outboxui.Entry, onResult func(error)) {
 	dispatchOutbox := func(sendPrompt string) {
+		sel := h.a.chatCtrl().AgentResolveDeferredTurnSelection(entry.SessionID, entry.BlockID, chat.AgentDeferredSelection{
+			Engine:      entry.Engine,
+			Model:       entry.Model,
+			Effort:      entry.Effort,
+			SandboxMode: entry.SandboxMode,
+			ServiceTier: entry.ServiceTier,
+		})
 		h.a.chatCtrl().SubmitAgentTurn(chat.AgentTurnSubmitRequest{
 			SessionID:       entry.SessionID,
 			BlockID:         entry.BlockID,
 			Prompt:          sendPrompt,
 			ClientMessageID: entry.ClientMessageID,
-			Engine:          entry.Engine,
-			Model:           entry.Model,
-			Effort:          entry.Effort,
-			SandboxMode:     entry.SandboxMode,
-			ServiceTier:     entry.ServiceTier,
+			Engine:          sel.Engine,
+			Model:           sel.Model,
+			Effort:          sel.Effort,
+			SandboxMode:     sel.SandboxMode,
+			ServiceTier:     sel.ServiceTier,
 			Attachments:     entry.Attachments,
 			Media:           entry.Media,
 			Skills:          entry.Skills,

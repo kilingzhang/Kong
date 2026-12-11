@@ -8,7 +8,6 @@ import (
 	"kong/locales"
 	"runtime"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -432,7 +431,7 @@ func (r *Controller) renderRDMobileQuickActionTiles(c *ui.Context, ch rdChromePa
 				r.remoteDesktopPullClipboardFromHost()
 			})
 		})
-		isWindowsHost := strings.EqualFold(st.status.Platform, "windows")
+		isWindowsHost := r.remoteDesktopHostPlatform(st) == "windows"
 		ui.Row(c).FillWidth().Gap(8).Children(func() {
 			if !isWindowsHost {
 				r.rdMobileActionTile(c, "rd-m-spotlight", ch, kit.RDCommandIcon, tx.RemoteDesktopCmdSpotlight(), !controlling, func() {
@@ -622,17 +621,21 @@ func (r *Controller) renderRDMobileFnKeyRow(c *ui.Context, ch rdChromePalette, g
 	})
 }
 
-func (r *Controller) renderRDMobileModifierKeys(c *ui.Context, ch rdChromePalette, st *remoteDesktopState, refocusKB func()) {
+func (r *Controller) renderRDMobileModifierKeys(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, refocusKB func()) {
+	minW := float32(34)
+	if r.remoteDesktopHostPlatform(st) == "windows" {
+		minW = 46
+	}
 	for _, m := range []struct{ id, key, symbol string }{
-		{"ctrl", "control", "⌃"},
-		{"alt", "alt", "⌥"},
-		{"shift", "shift", "⇧"},
-		{"cmd", "command", "⌘"},
+		{"ctrl", "control", r.remoteDesktopModifierSymbol(st, tx, "ctrl")},
+		{"alt", "alt", r.remoteDesktopModifierSymbol(st, tx, "alt")},
+		{"shift", "shift", r.remoteDesktopModifierSymbol(st, tx, "shift")},
+		{"cmd", "command", r.remoteDesktopModifierSymbol(st, tx, "cmd")},
 	} {
 		mod := m
 		active := st.softKB.modifiers[mod.id]
 		locked := st.softKB.modLocked[mod.id]
-		btn := ui.ButtonBase(c.Key("remote-desktop-mod-"+mod.id)).MinWidth(34).Height(34).Padding(0, 9).Radius(17).
+		btn := ui.ButtonBase(c.Key("remote-desktop-mod-"+mod.id)).MinWidth(minW).Height(34).Padding(0, 9).Radius(17).
 			Center().Shrink(0).KeepFocus().Label(mod.symbol).AccessSelected(active)
 		fg := ch.fgPrimary
 		if active {
@@ -755,7 +758,7 @@ func (r *Controller) remoteDesktopMobileShortcutBar(c *ui.Context, ch rdChromePa
 						r.remoteDesktopSendKeyTap("tab")
 						refocusKB()
 					})
-					r.renderRDMobileModifierKeys(c, ch, st, refocusKB)
+					r.renderRDMobileModifierKeys(c, ch, tx, st, refocusKB)
 				})
 
 				// Capsule 2: Arrow keys (◀ ▲ ▼ ▶).
@@ -779,17 +782,32 @@ func (r *Controller) remoteDesktopMobileShortcutBar(c *ui.Context, ch rdChromePa
 				// Capsule 3: Quick Mac shortcuts + Fn toggle.
 				ui.Row(c.Key("rd-kb-cap-quick")).Height(40).Padding(3, 5).Gap(2).Radius(20).
 					AlignItems(ui.Center).Background(glassBg).Border(0.5, glassBorder).Children(func() {
-					for _, sc := range []struct {
+					type quickShortcut struct {
 						id, lbl, key string
 						mods         []string
-					}{
+					}
+					quick := []quickShortcut{
 						{"cmd-space", "⌘Space", "space", []string{"cmd"}},
 						{"cmd-tab", "⌘Tab", "tab", []string{"cmd"}},
 						{"cmd-c", "⌘C", "c", []string{"cmd"}},
 						{"cmd-v", "⌘V", "v", []string{"cmd"}},
 						{"cmd-z", "⌘Z", "z", []string{"cmd"}},
 						{"cmd-w", "⌘W", "w", []string{"cmd"}},
-					} {
+					}
+					if r.remoteDesktopHostPlatform(st) == "windows" {
+						win := r.remoteDesktopModifierLabel(st, tx, "cmd")
+						ctrl := r.remoteDesktopModifierLabel(st, tx, "ctrl")
+						shift := r.remoteDesktopModifierLabel(st, tx, "shift")
+						quick = []quickShortcut{
+							{"win-l", win + "+L", "l", []string{"cmd"}},
+							{"ctrl-c", ctrl + "+C", "c", []string{"ctrl"}},
+							{"ctrl-v", ctrl + "+V", "v", []string{"ctrl"}},
+							{"ctrl-z", ctrl + "+Z", "z", []string{"ctrl"}},
+							{"ctrl-w", ctrl + "+W", "w", []string{"ctrl"}},
+							{"task-manager", ctrl + "+" + shift + "+Esc", "escape", []string{"ctrl", "shift"}},
+						}
+					}
+					for _, sc := range quick {
 						item := sc
 						renderCapBtn("rd-kb-"+item.id, item.lbl, 40, false, false, func() {
 							kit.PlayTouchHapticLight(c)

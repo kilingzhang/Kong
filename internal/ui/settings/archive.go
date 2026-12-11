@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -363,7 +364,7 @@ func (s *Controller) archiveSettingsGroupVirtual(c *ui.Context, args archiveSett
 }
 
 func (s *Controller) archiveSettingsRow(c *ui.Context, p kit.Palette, tx locales.Messages, sess agentproto.Session) {
-	title := strings.TrimSpace(sess.Title)
+	title := citation.PromptDisplayText(sess.Title)
 	agentTitle := title != ""
 	if title == "" {
 		title = tx.AgentUntitledSession()

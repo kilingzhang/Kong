@@ -113,7 +113,7 @@ func (h *creationHost) SwitchToWorkspaceSession(sessionID, draft string) {
 func (h *creationHost) FirstCreationSessionTitle() string {
 	for _, sess := range h.a.chatCtrl().State.Index.Sessions {
 		if sess.IsCreation() {
-			return strings.TrimSpace(agentproto.CleanSubagentResultPreview(sess.Title, 0))
+			return strings.TrimSpace(agentproto.CleanSubagentResultPreview(chat.AgentSessionTitleText(sess.Title), 0))
 		}
 	}
 	return ""
@@ -937,7 +937,7 @@ func (h *companionHost) BindCreatedDraftSideChat(blockID, sessionID, sessionTitl
 			if rp := h.a.wsCtrl().RightPanels[rpID]; rp != nil {
 				for _, s := range rp.Surfaces {
 					if s.SubBlockID == blockID && sessionTitle != "" {
-						s.Title = sessionTitle
+						s.Title = chat.AgentSessionTitleText(sessionTitle)
 						break
 					}
 				}

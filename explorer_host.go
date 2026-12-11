@@ -631,7 +631,9 @@ func (h *explorerHost) PanelSelection(blockID string) (kit.TextSelectionSource, 
 
 func (h *explorerHost) AddToChat(c *ui.Context, blockID string, source kit.TextSelectionSource, text string) {
 	chats := h.a.chatCtrl()
-	chats.AddFileToChat(c, chats.FileChatTarget(blockID), source, text)
+	// Adding a file reference and annotating it are one action: the comment
+	// editor opens on the citation that was just inserted.
+	chats.AddFileToChatAndComment(c, chats.FileChatTarget(blockID), source, text, ui.Rect{})
 }
 
 var _ explorer.Host = (*explorerHost)(nil)

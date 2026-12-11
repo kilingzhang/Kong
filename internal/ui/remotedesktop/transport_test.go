@@ -55,6 +55,57 @@ func TestRemoteDesktopEndpointsAreDeviceLinkThenSSH(t *testing.T) {
 	}
 }
 
+func TestRemoteDesktopCredentialRejectedOnlyForStaleIdentity(t *testing.T) {
+	for _, code := range []string{kongproto.ErrCodeDesktopIdentityRequired, kongproto.ErrCodeInvalidTicket} {
+		if !remoteDesktopCredentialRejected(&kongproto.APIError{Code: code}) {
+			t.Fatalf("code %q must trigger zero-pair replacement", code)
+		}
+	}
+	for _, code := range []string{kongproto.ErrCodeRemoteDisabled, kongproto.ErrCodePermissionRequired, kongproto.ErrCodePermissionDenied} {
+		if remoteDesktopCredentialRejected(&kongproto.APIError{Code: code}) {
+			t.Fatalf("code %q must not replace the credential", code)
+		}
+	}
+	for _, err := range []error{errors.New("unauthorized"), errors.New("401 Unauthorized"), errors.New("Pair this client before connecting.")} {
+		if !remoteDesktopCredentialRejected(err) {
+			t.Fatalf("%v must trigger zero-pair replacement", err)
+		}
+	}
+}
+
+func TestRemoteDesktopStaleTokenRepairRunsOnDesktopHost(t *testing.T) {
+	r, h := newTestController(t)
+	h.desktop = true
+	calls := 0
+	h.autoPair = func(rec kongproto.HostRecord) (kongproto.HostRecord, bool) {
+		calls++
+		rec.Token = "fresh-token"
+		return rec, true
+	}
+	stale := &kongproto.APIError{Code: kongproto.ErrCodeDesktopIdentityRequired}
+	rec := kongproto.HostRecord{HostID: "host-1", Token: "stale-" + "token"}
+
+	got, repaired := r.remoteDesktopRepairCredential(rec, true, false, stale)
+	if !repaired || got.Token != "fresh-token" {
+		t.Fatalf("desktop stale-token repair = (%+v, %v), want fresh credential", got, repaired)
+	}
+	if calls != 1 || len(h.persisted) != 1 || h.persisted[0].Token != "fresh-token" {
+		t.Fatalf("desktop repair calls=%d persisted=%+v, want one persisted token", calls, h.persisted)
+	}
+	if _, repaired := r.remoteDesktopRepairCredential(rec, true, true, stale); repaired {
+		t.Fatal("a second repair in one connection must not run")
+	}
+	if _, repaired := r.remoteDesktopRepairCredential(rec, false, false, stale); repaired {
+		t.Fatal("a connection without a saved token must not auto-repair")
+	}
+	if _, repaired := r.remoteDesktopRepairCredential(rec, true, false, &kongproto.APIError{Code: kongproto.ErrCodeRemoteDisabled}); repaired {
+		t.Fatal("a disabled host must not be mistaken for a stale token")
+	}
+	if calls != 1 {
+		t.Fatalf("repair calls = %d, want 1", calls)
+	}
+}
+
 func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
 	r, h := newTestController(t)
 	h.desktop = false

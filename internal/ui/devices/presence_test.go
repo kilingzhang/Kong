@@ -95,3 +95,36 @@ func TestRenderChatHostOfflineStripCompactStatesAndClicks(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderChatHostOfflineStripDefersConnectingToComposerBanner(t *testing.T) {
+	h := newFakeHost()
+	h.desktop = false
+	h.hasIngress = true
+	h.gatewayLabel = "dev"
+	h.localSnap = LocalServerSnapshot{Ops: LocalServerOpsFlags{Connecting: true}}
+	d := New(h)
+
+	opts := OfflineStripOpts{
+		Palette:       kit.Colors(false),
+		Tx:            locales.In("zh-Hans"),
+		CardBorder:    kit.Colors(false).Border,
+		TextSecondary: kit.Colors(false).Muted,
+		BlockID:       "b1",
+		ServerID:      localServerID,
+		SidePad:       14,
+		ColMaxW:       362,
+	}
+
+	var visible bool
+	tt := ui.NewTester(func(c *ui.Context) {
+		visible = d.RenderChatHostOfflineStrip(c, opts)
+	}, 390, 160)
+	tt.Frame()
+
+	if visible {
+		t.Fatal("connecting state must not render the host strip")
+	}
+	if tt.HasText("正在连接") {
+		t.Fatalf("host strip repeated the composer connecting state: %v", tt.Texts())
+	}
+}

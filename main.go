@@ -18,6 +18,7 @@ import (
 	creationui "kong/internal/ui/creation"
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
+	overviewui "kong/internal/ui/overview"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
 	shortcutsui "kong/internal/ui/shortcuts"
@@ -120,6 +121,8 @@ type app struct {
 	paneMaps            appWorkspacePaneMaps
 	creation            *creationui.Controller
 	usage               *usageui.Controller
+	overview            *overviewui.Controller
+	overviewFocusBlock  string
 }
 
 func newApp() *app {
@@ -513,8 +516,16 @@ func (a *app) bindMainShellNavigation(c *ui.Context, shell ui.Element) {
 		a.wsCtrl().NavB.CompactDrawerOpenOffset = ui.Point{}
 	}
 	if !a.shell().Screensaver.Open {
-		c.OnWindowShortcut(0, ui.KeyBack, func() { a.chatCtrl().NavigateHistory(-1) })
-		c.OnWindowShortcut(0, ui.KeyForward, func() { a.chatCtrl().NavigateHistory(1) })
+		c.OnWindowShortcut(0, ui.KeyBack, func() {
+			if !a.navigateFocusedBrowserHistory(-1) {
+				a.chatCtrl().NavigateHistory(-1)
+			}
+		})
+		c.OnWindowShortcut(0, ui.KeyForward, func() {
+			if !a.navigateFocusedBrowserHistory(1) {
+				a.chatCtrl().NavigateHistory(1)
+			}
+		})
 		if !a.shell().Onboarding.Open && !a.shell().Feedback.Open && !a.usage.IsBlockingOverlayOpen() && !a.settings.Window.InWindowOpen && !a.chatCtrl().State.PaletteNav.PaletteOpen {
 			c.OnWindowShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 				if win := a.wsCtrl().EnsureLayout().ActiveWindow(); win != nil {
@@ -678,7 +689,13 @@ func (a *app) view(c *ui.Context) {
 		a.shell().NotificationOverlay(c, p)
 		return
 	}
-	if !a.shell().Screensaver.Open {
+	overviewProg := a.overviewCtrl().VisibilityProgress(root, c, a.agentMotionDisabled(c))
+	if a.sessionOverviewOpen() && overviewProg >= 0.999 {
+		a.renderSessionOverview(c, t, p, m, vp.WindowW, vp.WindowH, bar)
+		a.renderMainGlobalOverlays(c, t, p, m, h)
+		return
+	}
+	if !a.shell().Screensaver.Open && !a.sessionOverviewOpen() {
 		a.shortcuts().Register(c)
 	}
 	a.renderMainSafeInsetBands(c, t, p, vp, vp.UsableW)
@@ -712,6 +729,7 @@ func (a *app) view(c *ui.Context) {
 	a.sidebarUI().RenderSettleReadConfirmOverlay(c, t, p, m)
 	a.chatCtrl().AgentRollbackOverlay(c, t, p)
 	a.chatCtrl().AgentStopConfirmOverlay(c, t, p)
+	a.chatCtrl().AgentSwitchConfirmOverlay(c, t, p)
 	a.companion().RenderSideChatDeleteOverlay(c, t, p)
 	a.worktreeUI().RenderOrphanDeleteModal(c, t, p, kit.AgentTones(a.agentChatTones(t, p)), a.agentSurfaces(t, p), a.tx(c))
 	a.media().RenderVideoPreviewOverlay(c, t, p)
@@ -721,7 +739,13 @@ func (a *app) view(c *ui.Context) {
 	if saverProg > 0.005 || a.shell().Screensaver.Open {
 		a.shell().ScreensaverTransitionLayer(c, a.shellOverlayFrame(t, p, m, h, bar), saverProg)
 	}
+	if overviewProg > 0.005 || a.sessionOverviewOpen() {
+		a.overviewCtrl().TransitionLayer(c, a.sessionOverviewArgs(c, t, p, m, vp.WindowW, vp.WindowH, bar), overviewProg)
+	}
 	a.renderMainGlobalOverlays(c, t, p, m, h)
+	if a.overviewCtrl().TakeFocusRestore() && a.overviewCtrl().FocusHeld {
+		a.focusComposerAfterSessionOverview(c)
+	}
 	phase := kit.RenderWorkspaceResizeOverlay(c)
 	if !phase.Active && a.wsCtrl().SplitResize.Active {
 		a.wsCtrl().SplitResize = workspace.WorkspaceResizeState{}
@@ -771,6 +795,9 @@ func (a *app) applicationMenu() *mygo.Menu {
 		}},
 		{ID: "send-feedback", Label: m.MenuSendFeedback(), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 			a.shell().OpenFeedbackDialog(false, false)
+		}},
+		{ID: "session-overview", Label: m.MenuSessionOverview(), Checked: a.sessionOverviewOpen(), Accelerator: a.shortcuts().MenuAccelerator("session.overview"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+			a.ToggleSessionOverview()
 		}},
 		{ID: "screensaver", Label: m.MenuScreensaver(), Checked: a.shell().Screensaver.Open, Accelerator: a.shortcuts().MenuAccelerator("client.screensaver"), Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 			a.shell().ToggleScreensaver()

@@ -141,6 +141,57 @@ func TestWillNavigatePolicy(t *testing.T) {
 	check("data_blocked", "data:text/html,x", true, true, 0)
 }
 
+func TestNavigateInvalidURLStopsLoadingAndCancelsRoute(t *testing.T) {
+	ctrl := New(newFakeHost())
+	page := &PageSurface{
+		BrowserURL:   "https://example.com/old",
+		BrowserDraft: "https://example.com/old",
+		Loading:      true,
+		routePending: true,
+	}
+	seq := page.routeSeq
+	ctrl.Navigate(page, "javascript:alert(1)")
+	if page.Loading || page.routePending {
+		t.Fatalf("expected an invalid navigation to stop loading and cancel the pending route, loading=%v pending=%v", page.Loading, page.routePending)
+	}
+	if page.routeSeq <= seq {
+		t.Fatal("expected the pending route sequence to be invalidated")
+	}
+	if page.BrowserErr == "" {
+		t.Fatal("expected an error for a non-http URL")
+	}
+}
+
+func TestCommitNavigatedURLKeepsAnEditedAddress(t *testing.T) {
+	page := &PageSurface{
+		BrowserURL:   "https://example.com/old",
+		BrowserDraft: "https://example.com/typed",
+		address:      pageAddress{focused: true},
+	}
+	page.commitNavigatedURL("https://example.com/new")
+	if page.BrowserURL != "https://example.com/new" {
+		t.Fatalf("expected the committed URL to advance, got %q", page.BrowserURL)
+	}
+	if page.BrowserDraft != "https://example.com/typed" {
+		t.Fatalf("expected the typed address to survive the navigation, got %q", page.BrowserDraft)
+	}
+
+	page.BrowserDraft = page.BrowserURL
+	page.commitNavigatedURL("https://example.com/newer")
+	if page.BrowserDraft != "https://example.com/newer" {
+		t.Fatalf("expected an unedited focused address to follow the navigation, got %q", page.BrowserDraft)
+	}
+
+	page = &PageSurface{
+		BrowserURL:   "https://example.com/old",
+		BrowserDraft: "https://example.com/typed",
+	}
+	page.commitNavigatedURL("https://example.com/new")
+	if page.BrowserDraft != "https://example.com/new" {
+		t.Fatalf("expected an unfocused address to follow the navigation, got %q", page.BrowserDraft)
+	}
+}
+
 func TestMobileBrowserStack(t *testing.T) {
 	fh := newFakeHost()
 	fh.desktop = false
@@ -262,5 +313,231 @@ func TestPanelBindsRemoteServerAndRendersTouchServerPills(t *testing.T) {
 				_ = f.Close()
 			}
 		}
+	}
+}
+
+func TestPanelLoadingShowsStopInsteadOfReload(t *testing.T) {
+	ctrl := New(newFakeHost())
+	page := &PageSurface{
+		BrowserURL:   "https://example.com",
+		BrowserDraft: "https://example.com",
+		Loading:      true,
+	}
+	tx := locales.In("en")
+	tester := ui.NewTester(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		ctrl.RenderPanel(uc, page, PanelOpts{
+			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
+			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
+			Tx: tx, SurfaceID: "rp-loading", ServerID: "node-a",
+		})
+	}, 402, 300)
+	tester.Frame()
+
+	if _, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserStop()); !ok {
+		t.Fatalf("expected Stop while loading, texts=%v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserReload()); ok {
+		t.Fatalf("Reload must not show while loading, texts=%v", tester.Texts())
+	}
+	if err := tester.Click(tx.RpBrowserStop()); err != nil {
+		t.Fatal(err)
+	}
+	if page.Loading {
+		t.Fatal("expected Stop to clear the loading state")
+	}
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserReload()); !ok {
+		t.Fatalf("expected Reload after loading stopped, texts=%v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserStop()); ok {
+		t.Fatalf("Stop must hide after loading stopped, texts=%v", tester.Texts())
+	}
+}
+
+func TestPanelFindBarShowsCountAndCloses(t *testing.T) {
+	ctrl := New(newFakeHost())
+	page := &PageSurface{
+		BrowserURL:       "https://example.com",
+		BrowserDraft:     "https://example.com",
+		FindOpen:         true,
+		FindPendingFocus: true,
+		FindQuery:        "needle",
+		FindMatches:      3,
+		FindActive:       2,
+	}
+	tx := locales.In("en")
+	tester := ui.NewTester(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		ctrl.RenderPanel(uc, page, PanelOpts{
+			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
+			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
+			Tx: tx, SurfaceID: "rp-find", ServerID: "node-a",
+		})
+	}, 402, 300)
+	tester.Frame()
+
+	if !tester.Focused(tx.RpBrowserFindPlaceholder()) {
+		t.Fatalf("expected the find field to take focus, texts=%v", tester.Texts())
+	}
+	if !tester.HasText("2 / 3") {
+		t.Fatalf("expected the match count 2 / 3, texts=%v", tester.Texts())
+	}
+	for _, label := range []string{
+		tx.ShortcutActionClientFindPrevious(),
+		tx.ShortcutActionClientFindNext(),
+		tx.RpBrowserFindClose(),
+		tx.RpBrowserFindMatchCase(),
+	} {
+		if _, ok := tester.AccessByRole(ui.RoleButton, label); !ok {
+			t.Fatalf("expected find control %q, texts=%v", label, tester.Texts())
+		}
+	}
+	if err := tester.Click(tx.RpBrowserFindClose()); err != nil {
+		t.Fatal(err)
+	}
+	if page.FindOpen || page.FindQuery != "" || page.FindPendingFocus {
+		t.Fatalf("expected close to clear the find bar, open=%v query=%q pending=%v",
+			page.FindOpen, page.FindQuery, page.FindPendingFocus)
+	}
+}
+
+func TestPanelAddressBarCollapsesGoIntoReload(t *testing.T) {
+	ctrl := New(newFakeHost())
+	page := &PageSurface{
+		BrowserURL:   "https://example.com",
+		BrowserDraft: "https://example.com",
+	}
+	tx := locales.In("en")
+	tester := ui.NewTester(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		ctrl.RenderPanel(uc, page, PanelOpts{
+			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
+			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
+			Tx: tx, SurfaceID: "rp-go-collapse", ServerID: "node-a",
+		})
+	}, 402, 300)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserGo()); ok {
+		t.Fatalf("expected Go to collapse into Reload when the address matches the page, texts=%v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserReload()); !ok {
+		t.Fatalf("expected Reload when the address matches the page, texts=%v", tester.Texts())
+	}
+	page.BrowserDraft = "https://example.com/next"
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserGo()); !ok {
+		t.Fatalf("expected Go when the address draft differs, texts=%v", tester.Texts())
+	}
+	if _, ok := tester.AccessByRole(ui.RoleButton, tx.RpBrowserReload()); ok {
+		t.Fatalf("expected Reload to yield to Go when the address draft differs, texts=%v", tester.Texts())
+	}
+}
+
+func TestPanelAddressFocusAndEscapeRestore(t *testing.T) {
+	ctrl := New(newFakeHost())
+	page := &PageSurface{
+		BrowserURL:   "https://example.com/page",
+		BrowserDraft: "https://example.com/typed",
+		Loading:      true,
+		address:      pageAddress{focusRequested: true},
+	}
+	tx := locales.In("en")
+	tester := ui.NewTester(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		ctrl.RenderPanel(uc, page, PanelOpts{
+			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
+			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
+			Tx: tx, SurfaceID: "rp-address", ServerID: "node-a",
+		})
+	}, 402, 300)
+	tester.Frame()
+
+	if !tester.Focused(tx.RpBrowserAddressTooltip()) {
+		t.Fatalf("expected the address bar to take focus, texts=%v", tester.Texts())
+	}
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if page.BrowserDraft != page.BrowserURL {
+		t.Fatalf("expected Escape to restore the committed URL, got %q", page.BrowserDraft)
+	}
+	if page.Loading {
+		t.Fatal("expected Escape to stop the page load")
+	}
+	if page.address.focusRequested {
+		t.Fatal("expected the pending address focus to be consumed")
+	}
+}
+
+func TestFindShortcutPolicyWithoutView(t *testing.T) {
+	ctrl := New(newFakeHost())
+	page := &PageSurface{}
+	if ctrl.HandleFindShortcut(page, "next") {
+		t.Fatal("Find Next must not report handled before the find bar opens")
+	}
+	if !ctrl.HandleFindShortcut(page, "open") || !page.FindOpen || !page.FindPendingFocus {
+		t.Fatalf("expected Find to open and request focus, open=%v pending=%v", page.FindOpen, page.FindPendingFocus)
+	}
+	page.FindQuery = "needle"
+	if !ctrl.HandleFindShortcut(page, "next") {
+		t.Fatal("expected Find Next to report handled with an open bar and a query")
+	}
+	if page.FindMatches != 0 {
+		t.Fatalf("expected no matches without a live view, got %d", page.FindMatches)
+	}
+	if !ctrl.HandleFindShortcut(page, "close") {
+		t.Fatal("expected the close command to report handled")
+	}
+	if page.FindOpen || page.FindQuery != "" {
+		t.Fatalf("expected close to clear find state, open=%v query=%q", page.FindOpen, page.FindQuery)
+	}
+}
+
+func TestPanelEmptyAddressSubmissionKeepsPage(t *testing.T) {
+	ctrl := New(newFakeHost())
+	page := &PageSurface{
+		BrowserURL:   "https://example.com/page",
+		BrowserDraft: "https://example.com/page",
+		address:      pageAddress{focusRequested: true},
+	}
+	tx := locales.In("en")
+	tester := ui.NewTester(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		ctrl.RenderPanel(uc, page, PanelOpts{
+			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
+			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
+			Tx: tx, SurfaceID: "rp-empty-submit", ServerID: "node-a",
+		})
+	}, 402, 300)
+	tester.Frame()
+	if !tester.Focused(tx.RpBrowserAddressTooltip()) {
+		t.Fatalf("expected the address bar focused, texts=%v", tester.Texts())
+	}
+	page.BrowserDraft = ""
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if page.BrowserURL != "https://example.com/page" {
+		t.Fatalf("expected an empty address submission to keep the page, got %q", page.BrowserURL)
+	}
+	if page.BrowserDraft != page.BrowserURL {
+		t.Fatalf("expected the empty address to restore the committed URL, got %q", page.BrowserDraft)
+	}
+}
+
+func TestPanelEmptyErrorOffersRetry(t *testing.T) {
+	ctrl := New(newFakeHost())
+	page := &PageSurface{BrowserURL: "https://example.com", BrowserDraft: "https://example.com", BrowserErr: "boom"}
+	tx := locales.In("en")
+	tester := ui.NewTester(func(uc *ui.Context) {
+		p := kit.Colors(uc.Theme().Dark)
+		ctrl.RenderPanel(uc, page, PanelOpts{
+			Theme: uc.Theme(), Palette: p, SecondaryTone: p.Muted, TertiaryTone: p.Muted,
+			PopoverBorder: p.Border, HeaderHairline: p.Border, SegmentTrackBg: p.SurfaceSubtle,
+			Tx: tx, SurfaceID: "rp-error", ServerID: "node-a",
+		})
+	}, 402, 300)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleButton, tx.UpdatesActionRetry()); !ok {
+		t.Fatalf("expected Retry in the empty error state, texts=%v", tester.Texts())
 	}
 }

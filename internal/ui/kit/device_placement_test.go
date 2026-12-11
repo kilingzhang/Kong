@@ -123,7 +123,7 @@ func TestDevicePlacementOmitsThisMachineFromRemoteTargets(t *testing.T) {
 		},
 	}
 	state := DevicePlacementState{TargetServerID: "hostid:local-machine"}
-	state.SelectHost("self")
+	state.SelectHost(LocalServerID)
 	tester := ui.NewTesterWith(func(c *ui.Context) {
 		ui.Column(c).Fill().Padding(12).Children(func() {
 			RenderDevicePlacement(c, "placement-local-filter", Colors(false), tx, &state, DevicePlacementOptions{
@@ -139,9 +139,6 @@ func TestDevicePlacementOmitsThisMachineFromRemoteTargets(t *testing.T) {
 	}
 	if err := tester.Click(tx.DevicePlacementTitle() + ": dev"); err != nil {
 		t.Fatalf("open placement menu: %v", err)
-	}
-	if err := tester.Click(tx.DevicePlacementThisDevice()); err != nil {
-		t.Fatalf("open remote device picker: %v", err)
 	}
 	if tester.HasText("Local Duplicate") {
 		t.Fatalf("local machine must not be offered as a remote target; texts=%v", tester.Texts())
@@ -316,9 +313,131 @@ func TestDevicePlacementHideLocalDeviceShowsRemoteHost(t *testing.T) {
 		t.Fatalf("did not expect local 'This device' fallback when remote host selected and HideLocalDevice is set; texts=%v", tester.Texts())
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
-		if f, err := os.Create(filepath.Join(dir, "placement-mobile-402.png")); err == nil {
+		save := func(name string) {
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				return
+			}
+			defer f.Close()
 			_ = png.Encode(f, tester.Image())
-			_ = f.Close()
 		}
+		save("placement-mobile-402.png")
+		// The sheet a phone shows for the same picker.
+		if err := tester.Click("Studio Mac"); err != nil {
+			t.Fatalf("open the picker sheet on the phone: %v", err)
+		}
+		tester.Frame()
+		save("placement-mobile-sheet-402.png")
+	}
+}
+
+func TestDevicePlacementInlineDeviceListAvoidsNestedPicker(t *testing.T) {
+	tx := locales.In("en")
+	cards := []kongproto.NodeCard{
+		{HostID: "host:local", Label: "MacBook", Capabilities: kongproto.NodeCapabilities{Hostname: "MacBook"}},
+		{HostID: "host:studio", Label: "Mac Studio", Capabilities: kongproto.NodeCapabilities{
+			Hostname: "Mac Studio", SupportsAttachedWorkspace: true, AttachedWorkspaceStatus: kongproto.AttachedWorkspaceStatusReady,
+		}},
+		{HostID: "host:mini", Label: "Mac mini", Capabilities: kongproto.NodeCapabilities{
+			Hostname: "Mac mini", AttachedWorkspaceStatus: kongproto.AttachedWorkspaceStatusFSKitDisabled,
+		}},
+	}
+	state := DevicePlacementState{}
+	state.SelectHost(LocalServerID)
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(12).Children(func() {
+			RenderDevicePlacement(c, "placement-inline", Colors(false), tx, &state, DevicePlacementOptions{
+				HostLabel:   "MacBook",
+				LocalHostID: "host:local",
+				Cards:       func() []kongproto.NodeCard { return cards },
+			})
+		})
+	}, 480, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+	if err := tester.Click(tx.DevicePlacementTitle() + ": MacBook"); err != nil {
+		t.Fatalf("open placement menu: %v", err)
+	}
+	for _, label := range []string{tx.DevicePlacementThisDevice(), "Mac Studio", "Mac mini"} {
+		if !tester.HasText(label) {
+			t.Fatalf("missing inline device row %q: %v", label, tester.Texts())
+		}
+	}
+	if tester.HasText("Mac mini (FSKit disabled)") {
+		t.Fatal("device names must not embed the FSKit status")
+	}
+	if _, ok := tester.AccessByRole(ui.RolePopUpButton, tx.DevicePlacementTitle()); ok {
+		t.Fatal("device selection must not use a nested popup picker")
+	}
+
+	studio, ok := tester.AccessByRole(ui.RoleButton, "Mac Studio")
+	if !ok {
+		t.Fatalf("missing Mac Studio row: %v", tester.Texts())
+	}
+	tester.ClickAt(studio.Bounds.X+studio.Bounds.W/2, studio.Bounds.Y+studio.Bounds.H/2)
+	if state.TargetServerID != "host:studio" || state.WorkspaceAttachMode != kongproto.WorkspaceAttachModeAttach {
+		t.Fatalf("remote row did not select an attached workspace: %+v", state)
+	}
+
+	local, ok := tester.AccessByRole(ui.RoleButton, tx.DevicePlacementThisDevice())
+	if !ok {
+		t.Fatalf("missing local row: %v", tester.Texts())
+	}
+	tester.ClickAt(local.Bounds.X+local.Bounds.W/2, local.Bounds.Y+local.Bounds.H/2)
+	if state.TargetServerID != "" || state.WorkspaceAttachMode != "" {
+		t.Fatalf("local row did not clear the remote target: %+v", state)
+	}
+}
+
+func TestDevicePlacementNoRemoteDevicesCopy(t *testing.T) {
+	tx := locales.In("en")
+	cards := []kongproto.NodeCard{
+		{HostID: "host:local", Label: "MacBook", Capabilities: kongproto.NodeCapabilities{Hostname: "MacBook"}},
+	}
+	state := DevicePlacementState{}
+	state.SelectHost(LocalServerID)
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(12).Children(func() {
+			RenderDevicePlacement(c, "placement-empty", Colors(false), tx, &state, DevicePlacementOptions{
+				LocalHostID:     "host:local",
+				HideLocalDevice: true,
+				Cards:           func() []kongproto.NodeCard { return cards },
+			})
+		})
+	}, 480, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	if err := tester.Click(tx.DevicePlacementTitle() + ": " + tx.DevicePlacementAutomatic()); err != nil {
+		t.Fatalf("open placement menu: %v", err)
+	}
+	if !tester.HasText(tx.DevicePlacementNoRemoteDevices()) {
+		t.Fatalf("expected the empty remote-device copy: %v", tester.Texts())
+	}
+}
+
+func TestDevicePlacementProjectHostDoesNotAskForFSKit(t *testing.T) {
+	tx := locales.In("en")
+	cards := []kongproto.NodeCard{
+		{HostID: "host:local", Label: "MacBook", Capabilities: kongproto.NodeCapabilities{Hostname: "MacBook"}},
+		{HostID: "host:studio", Label: "Mac Studio", Capabilities: kongproto.NodeCapabilities{
+			Hostname: "Mac Studio", AttachedWorkspaceStatus: kongproto.AttachedWorkspaceStatusFSKitMissing,
+		}},
+	}
+	state := DevicePlacementState{}
+	state.SelectHost("host:studio")
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(12).Children(func() {
+			RenderDevicePlacement(c, "placement-project-host", Colors(false), tx, &state, DevicePlacementOptions{
+				HostLabel:   "Mac Studio",
+				LocalHostID: "host:local",
+				Cards:       func() []kongproto.NodeCard { return cards },
+			})
+		})
+	}, 480, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	if err := tester.Click(tx.DevicePlacementTitle() + ": Mac Studio"); err != nil {
+		t.Fatalf("open placement menu: %v", err)
+	}
+	if !tester.HasText(tx.DevicePlacementProjectHostHint()) {
+		t.Fatalf("missing project-host hint: %v", tester.Texts())
+	}
+	if tester.HasText(tx.DevicePlacementStatusFSKitMissing()) {
+		t.Fatalf("project host must not be described as missing FSKit: %v", tester.Texts())
 	}
 }

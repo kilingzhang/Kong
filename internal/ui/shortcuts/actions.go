@@ -43,6 +43,8 @@ func DefaultKeyForOS(action Action, goos string) string {
 			return "f11"
 		case "client.screensaver":
 			return "ctrl+alt+s"
+		case "session.overview":
+			return "ctrl+alt+m"
 		}
 	}
 	return action.Default
@@ -359,7 +361,7 @@ func Supported(id string) bool {
 	switch id {
 	case "client.settings", "client.shortcuts.edit", "client.sidebar.toggle", "client.sidebar.filter.focus",
 		"client.navigation.back", "client.navigation.forward",
-		"session.new", "session.pin", "session.settle", "session.next_attention", "session.decision_deck", "session.switch", "client.palette.toggle",
+		"session.new", "session.pin", "session.settle", "session.next_attention", "session.decision_deck", "session.overview", "session.switch", "client.palette.toggle",
 		"client.window.close", "client.close", "client.window.fullscreen.toggle",
 		"client.version.copy", "client.debug.copy", "client.diagnostics",
 		"client.config.copy_path", "client.screensaver",

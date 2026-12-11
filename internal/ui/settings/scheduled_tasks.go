@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -585,12 +586,12 @@ func (s *Controller) renderScheduledTaskRow(
 	renderDetails := func() {
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			if md, ok := s.renderAgentMarkdown(c, AgentMarkdownOpts{
-				Source: task.Title, Tone: p.Text, ToneOverride: true, MaxLines: 1,
+				Source: citation.PromptDisplayText(task.Title), Tone: p.Text, ToneOverride: true, MaxLines: 1,
 				Title: true, FontSize: 13.5, FontWeight: 600,
 			}); ok {
 				md.Shrink(1).MinWidth(0)
 			} else {
-				ui.Text(c, cleanAgentLabel(task.Title)).FontSize(13.5).FontWeight(600).TextColor(p.Text).
+				ui.Text(c, cleanAgentLabel(citation.PromptDisplayText(task.Title))).FontSize(13.5).FontWeight(600).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Shrink(1)
 			}
 			if proj, ok := s.host.FindProject(kit.QualifyServerEntityID(serverID, task.ProjectID)); ok {
@@ -604,7 +605,7 @@ func (s *Controller) renderScheduledTaskRow(
 			}
 		})
 
-		s.renderScheduledTaskPromptPreview(c, p, task.Prompt)
+		s.renderScheduledTaskPromptPreview(c, p, citation.PromptDisplayText(task.Prompt))
 		if task.DeviceRequirements != nil {
 			deviceLabel := tx.DevicePlacementAutomatic()
 			if task.SessionID != "" {

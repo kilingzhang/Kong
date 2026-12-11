@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -10,6 +12,59 @@ import (
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 )
+
+// remotePermissionActions records, per device and permission row, why the
+// last action started from the System Permissions page did nothing, and
+// which are still running. The page reads it on the UI thread while an
+// action finishes on its own goroutine, hence the lock.
+type remotePermissionActions struct {
+	mu      sync.Mutex
+	failed  map[string]string
+	running map[string]bool
+}
+
+func remotePermissionKey(targetServerID, permID string) string {
+	return targetServerID + "\x00" + permID
+}
+
+// start marks the row's action as running and drops what it failed on before.
+func (s *remotePermissionActions) start(targetServerID, permID string) {
+	key := remotePermissionKey(targetServerID, permID)
+	s.mu.Lock()
+	if s.failed == nil {
+		s.failed = make(map[string]string)
+	}
+	if s.running == nil {
+		s.running = make(map[string]bool)
+	}
+	delete(s.failed, key)
+	s.running[key] = true
+	s.mu.Unlock()
+}
+
+// finish records why the action did nothing. An empty reason means it ran.
+func (s *remotePermissionActions) finish(targetServerID, permID, reason string) {
+	key := remotePermissionKey(targetServerID, permID)
+	s.mu.Lock()
+	delete(s.running, key)
+	if reason == "" {
+		delete(s.failed, key)
+	} else {
+		if s.failed == nil {
+			s.failed = make(map[string]string)
+		}
+		s.failed[key] = reason
+	}
+	s.mu.Unlock()
+}
+
+// outcome reports the row's last failure and whether an action is running.
+func (s *remotePermissionActions) outcome(targetServerID, permID string) (reason string, running bool) {
+	key := remotePermissionKey(targetServerID, permID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failed[key], s.running[key]
+}
 
 func (h *settingsHost) SystemPermissionsForTarget(targetServerID string) settingsui.SystemPermissionsSnapshot {
 	target := kit.NormalizeServerID(targetServerID)
@@ -43,17 +98,23 @@ func (h *settingsHost) localSystemPermissionsSnapshot() settingsui.SystemPermiss
 		if !ok || ent.State == settingsui.SystemPermStateUnsupported {
 			continue
 		}
+		action := settingsui.PermissionActionForState(spec.id, ent.State, ent.DetailCode)
+		if spec.id == "fskit" && ent.State == settingsui.SystemPermStateGranted && runtime.GOOS != "darwin" {
+			// Only macOS has a settings page for the mount component.
+			action = settingsui.SystemPermActionNone
+		}
 		item := settingsui.SystemPermissionItem{
 			ID:           spec.id,
 			Group:        spec.group,
 			DetailCode:   ent.DetailCode,
 			State:        ent.State,
-			Action:       permissionActionForState(spec.id, ent.State),
+			Action:       action,
 			NeedsRestart: spec.id == "screen_recording" && needsRestart,
 			Busy:         ent.Busy,
 			Err:          ent.Err,
 		}
-		if ent.State == settingsui.SystemPermStateDenied || ent.State == settingsui.SystemPermStateNotDetermined {
+		if ent.State == settingsui.SystemPermStateDenied || ent.State == settingsui.SystemPermStateNotDetermined ||
+			item.Action == settingsui.SystemPermActionInstall {
 			pending++
 		}
 		items = append(items, item)
@@ -92,20 +153,22 @@ func (h *settingsHost) remoteSystemPermissionsSnapshot(target string) settingsui
 	pending := 0
 
 	if card.Capabilities.AttachedWorkspaceStatus != kongproto.AttachedWorkspaceStatusUnsupportedOS {
-		st := settingsui.SystemPermStateDenied
-		act := settingsui.SystemPermActionGuide
-		if card.Capabilities.SupportsAttachedWorkspace {
-			st = settingsui.SystemPermStateGranted
-			act = settingsui.SystemPermActionOpenSettings
-		} else {
-			pending++
+		status := card.Capabilities.AttachedWorkspaceStatus
+		ready := card.Capabilities.SupportsAttachedWorkspace || status == kongproto.AttachedWorkspaceStatusReady
+		state := settingsui.MountPermissionState(status, ready)
+		st, act := state, settingsui.PermissionActionForState("fskit", state, status)
+		// Opening settings only makes sense on a Mac; WinFsp has no page to
+		// open once installed, and Linux needs the package manager.
+		if ready && !strings.EqualFold(card.Capabilities.OS, "darwin") {
+			act = settingsui.SystemPermActionNone
 		}
-		if !strings.EqualFold(card.Capabilities.OS, "darwin") {
-			if !card.Capabilities.SupportsAttachedWorkspace {
-				act = settingsui.SystemPermActionNone
-			} else {
-				act = settingsui.SystemPermActionNone
-			}
+		// Installing WinFsp is a Windows-only action; the same status code from
+		// another OS cannot be fixed from here.
+		if act == settingsui.SystemPermActionInstall && !strings.EqualFold(card.Capabilities.OS, "windows") {
+			act = settingsui.SystemPermActionNone
+		}
+		if st == settingsui.SystemPermStateDenied || act == settingsui.SystemPermActionInstall {
+			pending++
 		}
 		items = append(items, settingsui.SystemPermissionItem{
 			ID:         "fskit",
@@ -148,34 +211,17 @@ func (h *settingsHost) remoteSystemPermissionsSnapshot(target string) settingsui
 			Action: axAct,
 		})
 	}
+	for index := range items {
+		reason, running := h.remotePerms.outcome(target, items[index].ID)
+		items[index].Busy = running
+		// A row that is ready has nothing left to explain.
+		if items[index].State != settingsui.SystemPermStateGranted {
+			items[index].Err = reason
+		}
+	}
 	snap.Items = items
 	snap.PendingCount = pending
 	return snap
-}
-
-func permissionActionForState(id, state string) string {
-	switch id {
-	case "local_network":
-		return settingsui.SystemPermActionOpenSettings
-	case "fskit":
-		if state == settingsui.SystemPermStateGranted {
-			return settingsui.SystemPermActionOpenSettings
-		}
-		return settingsui.SystemPermActionGuide
-	}
-	switch state {
-	case settingsui.SystemPermStateNotDetermined:
-		return settingsui.SystemPermActionRequest
-	case settingsui.SystemPermStateDenied:
-		if id == "notifications" {
-			return settingsui.SystemPermActionOpenSettings
-		}
-		return settingsui.SystemPermActionGuide
-	case settingsui.SystemPermStateGranted:
-		return settingsui.SystemPermActionOpenSettings
-	default:
-		return settingsui.SystemPermActionNone
-	}
 }
 
 func (h *settingsHost) RefreshSystemPermissionsAsync(targetServerID string) {
@@ -196,23 +242,41 @@ func (h *settingsHost) TriggerSystemPermission(targetServerID, permID, action st
 		h.a.shell().TriggerLocalPermission(permID, action)
 		return
 	}
+	h.remotePerms.start(target, permID)
+	h.InvalidateSettingsWindow()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		switch permID {
-		case "fskit":
-			var out kongproto.WSFSOpenSettingsOutput
-			_ = h.a.gwMgr().CallServerNode(ctx, target, "wsfs.open_settings", nil, &out)
-		case "screen_recording", "accessibility":
-			method := "remotehost.guide"
-			if action == settingsui.SystemPermActionOpenSettings {
-				method = "remotehost.open_settings"
-			}
-			_ = h.a.gwMgr().CallServerNode(ctx, target, method, map[string]any{"permission": permID}, nil)
+		wait := 20 * time.Second
+		if permID == "fskit" {
+			// The device may be holding a system prompt for the user.
+			wait = kongproto.WSFSOpenSettingsBudget
 		}
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		reason := h.runRemotePermissionAction(ctx, target, permID, action)
 		h.a.gwMgr().RefreshServerStatus()
 		mygo.RunOnMain(func() {
+			h.remotePerms.finish(target, permID, reason)
 			h.InvalidateSettingsWindow()
 		})
 	}()
+}
+
+// runRemotePermissionAction runs one action on a device and reports why it
+// did nothing, in words for the user. An empty result means it ran.
+func (h *settingsHost) runRemotePermissionAction(ctx context.Context, target, permID, action string) string {
+	switch permID {
+	case "fskit":
+		var out kongproto.WSFSOpenSettingsOutput
+		err := h.a.gwMgr().CallServerNode(ctx, target, "wsfs.open_settings", nil, &out)
+		return kit.MountSetupResultText(h.a.msg(), h.a.gwMgr().ServerLabelOrEmpty(target), err, out)
+	case "screen_recording", "accessibility":
+		method := "remotehost.guide"
+		if action == settingsui.SystemPermActionOpenSettings {
+			method = "remotehost.open_settings"
+		}
+		if err := h.a.gwMgr().CallServerNode(ctx, target, method, map[string]any{"permission": permID}, nil); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
 }

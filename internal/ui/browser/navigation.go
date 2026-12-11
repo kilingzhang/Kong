@@ -20,10 +20,12 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 	s.BrowserDraft = norm
 	s.BrowserErr, s.routeFailure = "", nil
 	if norm == "" {
+		c.StopLoading(s)
 		return
 	}
 	u, err := url.Parse(norm)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		c.StopLoading(s)
 		s.BrowserErr = "Only http:// and https:// URLs are supported."
 		return
 	}
@@ -39,6 +41,7 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 			wv, wErr := window.NewWebView(mygo.WebViewOptions{BackgroundColor: c.pageBackground(), Page: mygo.PageOptions{Untrusted: true}})
 			if wErr != nil {
 				s.BrowserErr = wErr.Error()
+				s.Loading = false
 				return
 			}
 			s.BrowserView = wv
@@ -50,6 +53,7 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 			bridgedURL, bErr := c.ensureLoopbackBridge(s, targetNode, port, subpath, norm)
 			if bErr != nil {
 				s.BrowserErr = bErr.Error()
+				s.Loading = false
 				return
 			}
 			loadTargetURL = bridgedURL
@@ -58,8 +62,10 @@ func (c *Controller) Navigate(s *PageSurface, rawURL string) {
 		}
 		if lErr := s.BrowserView.Page().LoadURL(loadTargetURL); lErr != nil {
 			s.BrowserErr = lErr.Error()
+			s.Loading = false
 			return
 		}
+		s.Loading = true
 	}
 	if u.Host != "" {
 		s.Title = u.Host
@@ -86,6 +92,7 @@ func (c *Controller) Reload(s *PageSurface) {
 	}
 	if s.routeFailure == nil && s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
 		s.BrowserErr = ""
+		s.Loading = true
 		s.BrowserView.Page().ReloadIgnoringCache()
 		return
 	}
@@ -124,6 +131,16 @@ func (s *PageSurface) displayURLForPageURL(pageURL string) string {
 	u.Scheme = lu.Scheme
 	u.Host = lu.Host
 	return u.String()
+}
+
+// commitNavigatedURL records the page URL a navigation reached, keeping an
+// address the user is still typing instead of replacing it.
+func (s *PageSurface) commitNavigatedURL(displayURL string) {
+	prev := s.BrowserURL
+	s.BrowserURL = displayURL
+	if !s.address.focused || strings.TrimSpace(s.BrowserDraft) == "" || s.BrowserDraft == prev {
+		s.BrowserDraft = displayURL
+	}
 }
 
 func (c *Controller) forEachActiveBrowserPage(fn func(*PageSurface) bool) {
@@ -219,9 +236,12 @@ func (c *Controller) handleBrowserWillNavigate(s *PageSurface, e *mygo.NavigateE
 	if !isHTTP {
 		if !sameOrigin {
 			e.PreventDefault()
+			s.Loading = false
+			c.host.InvalidateAllWindows()
 		}
 		return
 	}
+	s.Loading = true
 	if s.route != nil {
 		// A localhost port not forwarded yet would be blocked: forward it first.
 		if port, ok := loopbackPort(target); ok && !s.route.Forwards(port) {
@@ -234,6 +254,7 @@ func (c *Controller) handleBrowserWillNavigate(s *PageSurface, e *mygo.NavigateE
 				}
 			})
 		}
+		c.host.InvalidateAllWindows()
 		return
 	}
 	port, subpath, ok := nodebridge.ParseLocalhostURL(target)
@@ -264,10 +285,12 @@ func (c *Controller) handleBrowserWillNavigate(s *PageSurface, e *mygo.NavigateE
 		if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
 			if lErr := s.BrowserView.Page().LoadURL(bridgedURL); lErr != nil {
 				s.BrowserErr = lErr.Error()
+				s.Loading = false
 			}
 		}
 		c.host.InvalidateAllWindows()
 	})
+	c.host.InvalidateAllWindows()
 }
 
 func (c *Controller) bindBrowserPageHandlers(s *PageSurface, wv *mygo.WebView) {
@@ -301,9 +324,9 @@ func (c *Controller) bindBrowserPageHandlers(s *PageSurface, wv *mygo.WebView) {
 			}
 			prevHost := initialBrowserTitle(s.BrowserURL)
 			displayURL := s.displayURLForPageURL(trimmed)
-			s.BrowserURL = displayURL
-			s.BrowserDraft = displayURL
+			s.commitNavigatedURL(displayURL)
 			s.BrowserErr, s.routeFailure = "", nil
+			s.FindMatches, s.FindActive = 0, 0
 			if u, err := url.Parse(displayURL); err == nil && u.Host != "" &&
 				(s.Title == "" || strings.EqualFold(s.Title, prevHost)) {
 				s.Title = u.Host
@@ -312,13 +335,28 @@ func (c *Controller) bindBrowserPageHandlers(s *PageSurface, wv *mygo.WebView) {
 		})
 	})
 	page.OnDidFinishLoad(func() {
-		if s.BrowserView == wv {
-			s.BrowserCrashRecoveries = 0
+		if s.BrowserView != wv {
+			return
+		}
+		current := strings.TrimSpace(wv.Page().URL())
+		if current == "" || current == "about:blank" {
+			return
+		}
+		if origin := browserPageOrigin(current); origin != "" &&
+			origin != browserPageOrigin(s.BrowserURL) && origin != s.BrowserBridgedOrigin {
+			return
+		}
+		s.BrowserCrashRecoveries = 0
+		s.Loading = false
+		if s.FindOpen && strings.TrimSpace(s.FindQuery) != "" {
+			c.find(s, mygo.FindOptions{FindNext: true, MatchCase: s.FindMatchCase})
+			c.host.InvalidateAllWindows()
 		}
 	})
 	page.OnDidFailLoad(func(err *mygo.LoadError) {
 		if s.BrowserView == wv && matchesLoadError(s, err) {
 			s.BrowserErr = kit.FirstNonEmptyString(strings.TrimSpace(err.Description), "Failed to load page.")
+			s.Loading = false
 			c.host.InvalidateAllWindows()
 		}
 	})
@@ -359,6 +397,7 @@ func (c *Controller) handleRenderProcessGone(s *PageSurface, wv *mygo.WebView, r
 		wv.Destroy()
 	}
 	s.BrowserView = nil
+	s.Loading = false
 	if s.BrowserCrashRecoveries < 2 && s.BrowserURL != "" {
 		s.BrowserCrashRecoveries++
 		c.Navigate(s, s.BrowserURL)

@@ -65,9 +65,14 @@ func (h *shortcutsHost) OpenShortcutsSettings() {
 	h.a.settings.NavigateSubpage("shortcuts")
 	h.a.openSettings()
 }
-func (h *shortcutsHost) ToggleSidebar()                 { h.a.wsCtrl().ToggleSidebar() }
-func (h *shortcutsHost) FocusSidebarSearch() bool       { return h.a.chatCtrl().FocusSidebarSearch() }
-func (h *shortcutsHost) NavigateHistory(delta int) bool { return h.a.chatCtrl().NavigateHistory(delta) }
+func (h *shortcutsHost) ToggleSidebar()           { h.a.wsCtrl().ToggleSidebar() }
+func (h *shortcutsHost) FocusSidebarSearch() bool { return h.a.chatCtrl().FocusSidebarSearch() }
+func (h *shortcutsHost) NavigateHistory(delta int) bool {
+	if h.a.navigateFocusedBrowserHistory(delta) {
+		return true
+	}
+	return h.a.chatCtrl().NavigateHistory(delta)
+}
 func (h *shortcutsHost) TriggerNewSession() { h.a.chatCtrl().TriggerShortcutNewSession() }
 func (h *shortcutsHost) ToggleActiveOrSelectedPin() bool {
 	return h.a.chatCtrl().ToggleActiveOrSelectedPin()
@@ -82,6 +87,7 @@ func (h *shortcutsHost) ToggleDecisionDeck() bool {
 	h.a.sidebarUI().ToggleDecisionDeck()
 	return true
 }
+func (h *shortcutsHost) ToggleSessionOverview()      { h.a.ToggleSessionOverview() }
 func (h *shortcutsHost) ToggleQuickPalette(cmd bool) { h.a.sidebarUI().ToggleQuickPalette(cmd) }
 func (h *shortcutsHost) ToggleScreensaver()          { h.a.shell().ToggleScreensaver() }
 func (h *shortcutsHost) ToggleLayoutGuides()         { h.a.shell().ToggleLayoutGuides() }
@@ -374,6 +380,11 @@ func (h *shortcutsHost) HandleFindShortcut(op string) bool {
 	blk := wl.Blocks[win.FocusedBlockID]
 	if blk == nil {
 		return false
+	}
+	if blk.Kind == blockKindRightPanel {
+		if page := h.a.wsCtrl().ActiveRightPanelBrowserPage(blk); page != nil {
+			return h.a.subsystems.browser.HandleFindShortcut(browserPage(page), op)
+		}
 	}
 	if sub := h.a.wsCtrl().ActiveRightPanelSubBlock(blk); sub != nil {
 		if sub.Kind == blockKindFilePreview || sub.Kind == blockKindExplorer || sub.Kind == blockKindTerminal {

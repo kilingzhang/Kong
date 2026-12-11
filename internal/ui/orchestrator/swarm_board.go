@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -269,7 +270,7 @@ func (ctrl *Controller) RenderSwarmBoardBlock(c *ui.Context, args SwarmBoardBloc
 		hasPlanGoal := false
 		if vb.Plan != nil {
 			if strings.TrimSpace(vb.Plan.Goal) != "" {
-				goalTitle = strings.TrimSpace(vb.Plan.Goal)
+				goalTitle = citation.PromptDisplayText(vb.Plan.Goal)
 				hasPlanGoal = true
 			}
 			if strings.EqualFold(vb.Plan.Mode, "strict") {

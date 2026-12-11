@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/citation"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -158,6 +159,8 @@ func (u *Controller) renderFeaturesSection(c *ui.Context, vc creationWorkshopVie
 			c.After(u.CopiedExportUntil.Sub(vc.now))
 		}
 		expanded := u.ExpandedDiffs[fp.ID]
+		featureTitle := citation.PromptDisplayText(fp.Title)
+		promptSummary := citation.PromptDisplayText(fp.PromptSummary)
 
 		kit.SettingsCard(c, card, func() {
 			ui.Column(c.Key("creation-fp-"+fp.ID)).FillWidth().Padding(10, 0).Gap(8).MinWidth(0).Children(func() {
@@ -165,26 +168,26 @@ func (u *Controller) renderFeaturesSection(c *ui.Context, vc creationWorkshopVie
 					ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
 						ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 							if md, ok := u.renderAgentMarkdown(c, AgentMarkdownOpts{
-								Source: fp.Title, Tone: p.Text, ToneOverride: true, MaxLines: 1,
+								Source: featureTitle, Tone: p.Text, ToneOverride: true, MaxLines: 1,
 								Title: true, FontSize: 13, FontWeight: 600,
 							}); ok {
 								md.Shrink(1).MinWidth(0)
 							} else {
-								ui.Text(c, cleanAgentLabel(fp.Title)).FontSize(13).FontWeight(600).TextColor(p.Text)
+								ui.Text(c, cleanAgentLabel(featureTitle)).FontSize(13).FontWeight(600).TextColor(p.Text)
 							}
 							creationFeatureBadge(c, p, tx, fp)
 						})
 						metaText := tx.CreationVersionFilesCount(fp.BaseVersion, len(fp.Files))
 						ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, metaText).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-							if fp.PromptSummary != "" {
+							if promptSummary != "" {
 								ui.Text(c, "·").FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(0)
 								if md, ok := u.renderAgentMarkdown(c, AgentMarkdownOpts{
-									Source: fp.PromptSummary, Tone: p.Muted, ToneOverride: true, MaxLines: 1, Preview: true,
+									Source: promptSummary, Tone: p.Muted, ToneOverride: true, MaxLines: 1, Preview: true,
 								}); ok {
 									md.Grow(1).Shrink(1).MinWidth(0)
 								} else {
-									ui.Text(c, cleanAgentLabel(fp.PromptSummary)).FontSize(11.5).TextColor(p.Muted).
+									ui.Text(c, cleanAgentLabel(promptSummary)).FontSize(11.5).TextColor(p.Muted).
 										SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 								}
 							}
@@ -352,11 +355,11 @@ func (u *Controller) renderSavedVersionCard(c *ui.Context, vc creationWorkshopVi
 						ui.Row(c.Key("timeline-ver-item-" + v.ID + "-" + item.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, "•").FontSize(11.5).TextColor(p.Text).SingleLine().Shrink(0)
 							if md, ok := u.renderAgentMarkdown(c, AgentMarkdownOpts{
-								Source: item.Title, Tone: p.Text, ToneOverride: true, MaxLines: 1, Preview: true,
+								Source: citation.PromptDisplayText(item.Title), Tone: p.Text, ToneOverride: true, MaxLines: 1, Preview: true,
 							}); ok {
 								md.Shrink(1).MinWidth(0)
 							} else {
-								ui.Text(c, cleanAgentLabel(item.Title)).FontSize(11.5).TextColor(p.Text).
+								ui.Text(c, cleanAgentLabel(citation.PromptDisplayText(item.Title))).FontSize(11.5).TextColor(p.Text).
 									SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 							}
 						})

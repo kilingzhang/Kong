@@ -50,6 +50,7 @@ type deviceNodePairView struct {
 	selfPairedID     string
 	onRevokePaired   func(devID string)
 	onSetDevicePerms func(devID string, view, ctrl bool)
+	onSetRemoteExec  func(devID string, allow bool)
 }
 
 type deviceNodeTailscaleView struct {
@@ -148,6 +149,7 @@ func (d *Controller) buildIngressDeviceNodeView(tx locales.Messages) deviceNodeV
 				})
 			},
 			onSetDevicePerms: d.RemoteHostSetDevicePermissions,
+			onSetRemoteExec:  d.RemoteHostSetRemoteExec,
 		},
 		tsView: deviceNodeTailscaleView{
 			tsSigningIn:    d.Tailscale.SigningIn,

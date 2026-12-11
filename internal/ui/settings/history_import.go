@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -371,7 +372,7 @@ func (s *Controller) historyImportCandidateRow(
 	cand agentproto.ExternalThreadCandidate,
 ) {
 	t := c.Theme()
-	title := strings.TrimSpace(cand.Title)
+	title := citation.PromptDisplayText(cand.Title)
 	agentTitle := title != ""
 	if title == "" {
 		title = tx.AgentUntitledSession()

@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 )
 
 // AgentMarkdownOpts selects shared agent-content Markdown rendering for shell
@@ -39,5 +40,5 @@ func (ctl *Controller) renderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts
 }
 
 func cleanAgentLabel(source string) string {
-	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(strings.TrimSpace(source), 0))
+	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(source), 0))
 }

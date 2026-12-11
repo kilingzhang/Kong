@@ -201,6 +201,12 @@ func (fp *filePreviewPane) videoSourcePath() string {
 func (fp *filePreviewPane) reloadDiskData(ex *Controller) {
 	fp.cancelPendingLoad()
 	fp.closeVideoPlayer(ex)
+	if fp.kind == fileKindAudio {
+		// The player still holds the old file; stop it before loading the new one.
+		if active, _, _, _, _ := ex.host.AudioPlaybackState(fp.mediaSourcePath()); active {
+			ex.host.StopAudioPlayback()
+		}
+	}
 	fp.loadGen++
 	gen := fp.loadGen
 	wantLine := fp.targetLine
@@ -351,7 +357,10 @@ func (ex *Controller) syncFilePreviewAfterFileChange(sessionID string, changes [
 				continue
 			}
 			if fp.hasDiff() && (fp.diffView.diffRaw != tgt.Diff || fp.diffView.diffKind != tgt.DiffKind || fp.diffView.diffMovePath != tgt.DiffMovePath) {
+				// Refreshing the diff must not pull a rendered preview back to it.
+				showingDiff := fp.diffView.diffViewMode
 				fp.applyTargetDiff(tgt, false)
+				fp.diffView.diffViewMode = showingDiff
 			}
 			if completed || fp.kind == fileKindNotFound || !fp.loading {
 				if fp.isDirty() {

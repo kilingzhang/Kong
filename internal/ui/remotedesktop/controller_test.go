@@ -25,12 +25,12 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 		{
 			name:   "connecting",
 			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopConnecting },
-			expect: []string{"Connecting to that Mac's desktop…"},
+			expect: []string{"Connecting to that computer's desktop…"},
 		},
 		{
 			name:   "unsupported",
 			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopUnsupported },
-			expect: []string{"This Mac does not provide desktop sharing."},
+			expect: []string{"This computer does not provide desktop sharing."},
 		},
 		{
 			name:   "needs encrypted route",
@@ -40,22 +40,22 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 		{
 			name:   "host permission missing",
 			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopPermissionNeeded },
-			expect: []string{"Permission needed on that Mac", "Screen Recording and Accessibility"},
+			expect: []string{"Permission needed on that computer", "record the screen and control input"},
 		},
 		{
 			name:   "host needs restart",
 			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopNeedsRestart },
-			expect: []string{"Permission needed on that Mac", "must restart"},
+			expect: []string{"Permission needed on that computer", "must restart"},
 		},
 		{
 			name:   "device not granted",
 			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopRemoteDisabled },
-			expect: []string{"Desktop sharing is off for this device", "Settings > Devices"},
+			expect: []string{"Desktop sharing is off for this device", "In Kong Settings on that computer"},
 		},
 		{
 			name:   "desktop pairing required",
 			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopNeedsPairing },
-			expect: []string{"Pair this device for desktop sharing", "Desktop PIN", "Pairing code", "Pair"},
+			expect: []string{"Desktop sharing access", "6-digit PIN", "Full pairing code", "Authorize"},
 		},
 		{
 			name: "display can take control",
@@ -84,7 +84,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 				st.target = kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}
 				st.detail = "control_lease_conflict"
 			},
-			expect: []string{"Another device is controlling that Mac."},
+			expect: []string{"Another device is controlling that computer."},
 		},
 		{
 			name: "holding control shows control pill and command menu",

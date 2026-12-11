@@ -13,6 +13,27 @@ import (
 	"kong/locales"
 )
 
+// pageComputer names the computer a page's session runs on.
+type pageComputer struct {
+	// label names the other computer the page's traffic leaves from, "" when
+	// it loads from this one.
+	label string
+	// remote records that the page's session runs on another computer.
+	remote bool
+	// resolved records that label was looked up.
+	resolved bool
+}
+
+// pageAddress tracks the address bar's focus across renders.
+type pageAddress struct {
+	handle ui.Handle
+	// focusRequested focuses and selects the address bar on the next render.
+	focusRequested bool
+	// focused records the address bar's focus at the last render, so a
+	// navigation commit does not overwrite an address the user is typing.
+	focused bool
+}
+
 // PageSurface holds the live state of one browser page.
 type PageSurface struct {
 	Title        string
@@ -23,12 +44,27 @@ type PageSurface struct {
 	// BrowserNodeID is the server whose localhost ports the page reaches.
 	BrowserNodeID        string
 	BrowserAnchorBlockID string
+	computer             pageComputer
 
 	BrowserBridgeNodeID         string
 	BrowserBridgePort           int
 	BrowserBridgedOrigin        string
 	BrowserBridgedLogicalOrigin string
 	BrowserCrashRecoveries      int
+	// Loading is true while the page's current navigation is loading.
+	Loading bool
+
+	// FindOpen shows the find bar, FindQuery is what it looks for, and
+	// FindMatches and FindActive count and point at the matches.
+	FindOpen         bool
+	FindQuery        string
+	FindMatches      int
+	FindActive       int
+	FindMatchCase    bool
+	FindPendingFocus bool
+	FindHandle       ui.Handle
+
+	address pageAddress
 
 	// route is set while the page loads through the computer its session runs on.
 	route *RouteLease
@@ -38,6 +74,54 @@ type PageSurface struct {
 	routePending bool
 	// routeFailure is why the last navigation could not go through it.
 	routeFailure *routeFailure
+}
+
+// SetComputer records the computer the page's session runs on: its display
+// label, "" for this computer, and whether it is remote.
+func (s *PageSurface) SetComputer(label string, remote bool) {
+	if s == nil {
+		return
+	}
+	s.computer = pageComputer{label: label, remote: remote, resolved: true}
+}
+
+// computerLabel names the computer the page loads through: its route's, or
+// the one it is bound to before it navigates.
+func (s *PageSurface) computerLabel() string {
+	if s == nil {
+		return ""
+	}
+	if s.route != nil {
+		if label := s.route.Label(); label != "" {
+			return label
+		}
+	}
+	return s.computer.label
+}
+
+// OpensElsewhere reports whether the page's address also works in a browser on
+// this computer.
+func (s *PageSurface) OpensElsewhere() bool {
+	if s == nil || s.BrowserURL == "" {
+		return false
+	}
+	_, local := loopbackPort(s.BrowserURL)
+	return !(local && (s.computer.remote || s.computerLabel() != ""))
+}
+
+// TabTitle is the title a tab shows: the page's, or the computer's name while
+// the page has none.
+func (s *PageSurface) TabTitle(tx locales.Messages) string {
+	if s == nil {
+		return ""
+	}
+	if title := strings.TrimSpace(s.Title); title != "" {
+		return title
+	}
+	if host := s.computer.label; host != "" {
+		return tx.RpSurfaceBrowserRemote(host)
+	}
+	return ""
 }
 
 // Host provides narrow shell, workspace, and loopback bridges to Controller.
@@ -84,6 +168,48 @@ type Controller struct {
 // New constructs a browser Controller backed by host.
 func New(host Host) *Controller {
 	return &Controller{host: host}
+}
+
+// ComputerLabel names the other computer that serverID's pages load through,
+// "" when they load from this one.
+func (c *Controller) ComputerLabel(serverID string) string {
+	if c == nil || c.host == nil {
+		return ""
+	}
+	_, label, ok := c.host.RemoteComputer(serverID)
+	if !ok {
+		return ""
+	}
+	return label
+}
+
+// RemoteServer reports whether serverID's sessions run on another computer.
+func (c *Controller) RemoteServer(serverID string) bool {
+	if c == nil || c.host == nil || serverID == "" || serverID == kit.LocalServerID {
+		return false
+	}
+	node := c.host.TargetNodeID(serverID)
+	return node != "" && node != kit.LocalServerID
+}
+
+// CanOpenExternal reports whether the page's address also works in a browser
+// on this computer: another computer's localhost does not.
+func (c *Controller) CanOpenExternal(page *PageSurface) bool {
+	if c == nil || page == nil {
+		return false
+	}
+	if !page.computer.remote && c.isRemote(page) {
+		page.computer.remote = true
+	}
+	return page.OpensElsewhere()
+}
+
+// isRemote reports whether page's session runs on another computer.
+func (c *Controller) isRemote(page *PageSurface) bool {
+	if page == nil {
+		return false
+	}
+	return c.RemoteServer(page.BrowserNodeID)
 }
 
 // NormalizeURL completes a URL typed into the address bar.
@@ -184,6 +310,7 @@ func (c *Controller) Open(anchorBlockID, serverID, rawURL string) bool {
 		Title:                initialBrowserTitle(norm),
 		BrowserNodeID:        sid,
 		BrowserAnchorBlockID: anchorBlockID,
+		computer:             pageComputer{label: c.ComputerLabel(sid), remote: c.RemoteServer(sid)},
 		BrowserURL:           norm,
 		BrowserDraft:         norm,
 	}

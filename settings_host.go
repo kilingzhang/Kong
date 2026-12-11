@@ -48,6 +48,10 @@ func (a *app) renderInWindowSettings(c *ui.Context, p kit.Palette) {
 type settingsHost struct {
 	a                  *app
 	modelEffortSliders map[string]*chat.AgentEffortSliderState
+
+	// remotePerms records what the actions started from the System
+	// Permissions page did on each remote device.
+	remotePerms remotePermissionActions
 }
 
 func (h *settingsHost) GWMgr() *gateway.Manager { return h.a.gwMgr() }

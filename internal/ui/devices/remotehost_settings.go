@@ -182,6 +182,29 @@ func (d *Controller) RemoteHostSetDevicePermissions(clientID string, view, contr
 	}()
 }
 
+// RemoteHostSetRemoteExec updates command-execution permission for a paired
+// device. Only the host itself may change this, so the control is shown on the
+// local ingress device rather than a remote device's settings.
+func (d *Controller) RemoteHostSetRemoteExec(clientID string, allow bool) {
+	if !d.host.HasControlBackendFor(localServerID) {
+		return
+	}
+	go func() {
+		ctx := context.Background()
+		err := d.host.CallServerNode(ctx, localServerID, "management.pairing.update", map[string]any{
+			"client_id":   clientID,
+			"remote_exec": allow,
+		}, nil)
+		d.host.RunHubUIUpdate(func() {
+			if err != nil {
+				d.host.QueueErrorToast(err)
+				return
+			}
+			d.host.RefreshIngressPairedClientsAsync()
+		})
+	}()
+}
+
 // RenderRemoteHostSettingsSection renders host screen-sharing permission and unlock settings.
 func (d *Controller) RenderRemoteHostSettingsSection(c *ui.Context, p kit.Palette, card ui.Color, firstArg ...bool) {
 	if !d.host.TargetSupportsRemoteDesktop(localServerID) {

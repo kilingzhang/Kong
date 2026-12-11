@@ -45,6 +45,9 @@ type fakeHost struct {
 	contentSize       float32
 	contentDelta      float32
 	proseLH           float32
+	audioSource       string
+	audioActive       bool
+	audioStops        int
 	callServerFn      func(ctx context.Context, serverID, method string, in, out any) error
 }
 
@@ -350,12 +353,16 @@ func (f *fakeHost) IsVideoLightboxPlayer(*ui.VideoPlayer) bool                  
 func (f *fakeHost) ReleaseBorrowedVideoPlayer(*ui.VideoPlayer)                       {}
 func (f *fakeHost) PauseInlineMarkdownVideo()                                        {}
 func (f *fakeHost) ProbeAudioMeta(string) AudioMeta                                  { return AudioMeta{} }
-func (f *fakeHost) AudioPlaybackState(string) (bool, bool, time.Duration, time.Duration, string) {
-	return false, false, 0, 0, ""
+func (f *fakeHost) AudioPlaybackState(source string) (bool, bool, time.Duration, time.Duration, string) {
+	active := f.audioActive && f.audioSource == source
+	return active, active, 0, 0, ""
 }
-func (f *fakeHost) ToggleAudioPlayback(string)                     {}
-func (f *fakeHost) SeekAudioPlayback(float64)                      {}
-func (f *fakeHost) StopAudioPlayback()                             {}
+func (f *fakeHost) ToggleAudioPlayback(string) {}
+func (f *fakeHost) SeekAudioPlayback(float64)  {}
+func (f *fakeHost) StopAudioPlayback() {
+	f.audioStops++
+	f.audioActive = false
+}
 func (f *fakeHost) ScheduleAudioPlaybackRefresh(*ui.Context, bool) {}
 func (f *fakeHost) NewMarkdownImageLoader(string, string, bool) func(string) (ui.ImageSource, error) {
 	return nil

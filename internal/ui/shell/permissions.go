@@ -285,30 +285,47 @@ func (ctl *Controller) triggerLocalNotificationPermission(action string) {
 // LocalFSKitPollInterval controls FSKit enable polling frequency during active guide.
 const localFSKitPollInterval = 1200 * time.Millisecond
 
+// mountSetupInProgress reports whether the mount component can still become
+// ready by itself: the extension waits for its switch, WinFsp for its installer.
+func mountSetupInProgress(code string) bool {
+	return code == kongproto.AttachedWorkspaceStatusFSKitDisabled ||
+		code == kongproto.AttachedWorkspaceStatusWinFspMissing
+}
+
 func (ctl *Controller) triggerLocalFSKitAction() {
 	ctl.setPermissionBusy("fskit", true, "")
 	go func() {
-		var openErr error
-		if svc, err := ctl.notificationService(); err == nil && svc != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			openErr = svc.OpenSystemSettingsPane(ctx, "extensions")
-			cancel()
-		}
-		if openErr != nil {
-			openErr = openLocalFSKitSettingsFallback()
+		openErr := openLocalFSKitSettingsFallback()
+		if openErr != nil && runtime.GOOS == "darwin" {
+			svc, err := ctl.notificationService()
+			if err != nil {
+				openErr = err
+			} else if svc == nil {
+				openErr = errors.New("system settings service unavailable")
+			} else {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				openErr = svc.OpenSystemSettingsPane(ctx, "extensions")
+				cancel()
+			}
 		}
 		errMsg := ""
-		if openErr != nil {
+		canceled := isMountSetupCanceled(openErr)
+		if openErr != nil && !canceled {
 			errMsg = openErr.Error()
 		}
-		// Poll passively so UI turns green immediately when the user flips the System Settings switch.
-		deadline := time.Now().Add(90 * time.Second)
-		for time.Now().Before(deadline) {
-			ent := probeLocalWorkspaceMountPermission()
-			if ent.State == "granted" || ent.DetailCode != kongproto.AttachedWorkspaceStatusFSKitDisabled {
-				break
+		// Poll passively so the row turns green as soon as the user flips the
+		// System Settings switch (macOS) or the WinFsp installer finishes
+		// (Windows). A refused UAC prompt or a missing installer ends it at
+		// once: nothing is going to change.
+		if openErr == nil && !canceled {
+			deadline := time.Now().Add(90 * time.Second)
+			for time.Now().Before(deadline) {
+				ent := probeLocalWorkspaceMountPermission()
+				if ent.State == "granted" || !mountSetupInProgress(ent.DetailCode) {
+					break
+				}
+				time.Sleep(localFSKitPollInterval)
 			}
-			time.Sleep(localFSKitPollInterval)
 		}
 		ctl.RefreshLocalPermissionsSync()
 		ctl.setPermissionBusy("fskit", false, errMsg)

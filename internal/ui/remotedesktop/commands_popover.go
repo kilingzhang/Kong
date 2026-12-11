@@ -19,10 +19,10 @@ func (r *Controller) renderDesktopCommandModifiersAndFnKeys(c *ui.Context, ch rd
 			st.softKB.modifiers = map[string]bool{}
 		}
 		for _, m := range []struct{ id, key, label string }{
-			{"cmd", "command", tx.RemoteDesktopKeyCmd()},
-			{"ctrl", "control", tx.RemoteDesktopKeyCtrl()},
-			{"alt", "alt", tx.RemoteDesktopKeyOpt()},
-			{"shift", "shift", tx.RemoteDesktopKeyShift()},
+			{"cmd", "command", r.remoteDesktopModifierLabel(st, tx, "cmd")},
+			{"ctrl", "control", r.remoteDesktopModifierLabel(st, tx, "ctrl")},
+			{"alt", "alt", r.remoteDesktopModifierLabel(st, tx, "alt")},
+			{"shift", "shift", r.remoteDesktopModifierLabel(st, tx, "shift")},
 		} {
 			mod := m
 			active := st.softKB.modifiers[mod.id]
@@ -217,7 +217,7 @@ func (r *Controller) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePale
 	controlling := st.leaseID != "" && st.target.Kind == "display"
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: "rd-cmd-sheet", Open: &st.menusA.cmdMenuOpen, Title: tx.RemoteDesktopCommands(), SheetBg: ch.popBg, BorderCol: ch.popBorder}, func(panel ui.Element, sheet bool) {
 		renderContent := func() {
-			isWindowsHost := strings.EqualFold(st.status.Platform, "windows")
+			isWindowsHost := r.remoteDesktopHostPlatform(st) == "windows"
 			ui.Text(c, tx.RemoteDesktopCommands()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
 			type cmdEntry struct {
 				id, label, badge, key string

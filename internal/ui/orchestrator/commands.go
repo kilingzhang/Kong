@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -484,8 +485,10 @@ func localizeGoalPausedEventDetail(tx locales.Messages, raw string) string {
 // ResolveSchedulerEventCopy maps structured scheduler events (EventKind + ReasonCode + counters)
 // to localized UI strings while stripping internal LLM prompts and boilerplate.
 func ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEventMeta, fallbackTitle, fallbackDetail string) (title, detail string) {
-	title = strings.TrimSpace(fallbackTitle)
-	detail = strings.TrimSpace(fallbackDetail)
+	// A stored event title or detail can quote a prompt, a goal objective, or
+	// a placeholder session title; each must read as display text.
+	title = strings.TrimSpace(citation.PromptDisplayText(fallbackTitle))
+	detail = strings.TrimSpace(citation.PromptDisplayText(fallbackDetail))
 	if meta == nil {
 		if isInternalPromptLeak(detail) {
 			detail = ""
@@ -493,10 +496,10 @@ func ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEv
 		return title, detail
 	}
 	if strings.TrimSpace(meta.Title) != "" {
-		title = strings.TrimSpace(meta.Title)
+		title = strings.TrimSpace(citation.PromptDisplayText(meta.Title))
 	}
 	if strings.TrimSpace(meta.Detail) != "" {
-		detail = strings.TrimSpace(meta.Detail)
+		detail = strings.TrimSpace(citation.PromptDisplayText(meta.Detail))
 	}
 	if meta.Module == "resource_protection" {
 		title = tx.ResourceLimitExceeded()

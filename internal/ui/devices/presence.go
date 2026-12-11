@@ -1,7 +1,6 @@
 package devices
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -48,10 +47,12 @@ func remoteOfflineStatusLabel(tx locales.Messages, now time.Time, pres PresenceV
 	return base
 }
 
-// RenderChatHostOfflineStrip renders the non-blocking offline/restarting strip above a chat timeline.
-func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStripOpts) {
+// RenderChatHostOfflineStrip renders the non-blocking offline/restarting strip
+// above a chat timeline. Connecting states render in the composer connection
+// banner instead so the same state never appears twice.
+func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStripOpts) bool {
 	if d == nil || opts.BlockID == "" {
-		return
+		return false
 	}
 	ownerSID := kit.NormalizeServerID(opts.ServerID)
 	var (
@@ -64,7 +65,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	if ownerSID == "" || ownerSID == localServerID {
 		snap := d.host.LocalServerSnapshot()
 		if d.host.IsDesktopPlatform() || !d.host.HasIngressGatewayTarget() || snap.Ops.Connected {
-			return
+			return false
 		}
 		isIngress = true
 		hostLabel = kit.DisplayHostLabel(d.host.ServerLabel(localServerID))
@@ -73,7 +74,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	} else {
 		conn, ok := d.host.RemoteConnSnapshot(ownerSID)
 		if !ok || conn.Connected || conn.Record.Disabled {
-			return
+			return false
 		}
 		hostLabel = kit.DisplayHostLabel(d.host.ServerLabel(ownerSID))
 		connecting = conn.Connecting
@@ -83,30 +84,26 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	if hostLabel == "" {
 		hostLabel = opts.Tx.DevicesPairedUnnamed()
 	}
+	if connecting && !authFailed && pres.State != kongproto.NodePresenceRestarting {
+		return false
+	}
 
 	tx, p := opts.Tx, opts.Palette
-	dotColor := remotePresenceMutedDotColor(p)
-	pulsing := false
+	glyphKind := "warning"
+	if authFailed {
+		glyphKind = "error"
+	}
 	var bannerText string
 	switch {
 	case authFailed:
-		dotColor = p.Danger
 		bannerText = tx.ChatHostOfflineBannerFmt(hostLabel)
-	case pres.State == kongproto.NodePresenceRestarting || connecting:
-		dotColor = p.Warning
-		pulsing = true
-		if pres.State == kongproto.NodePresenceRestarting {
-			bannerText = tx.ChatHostRestartingBannerFmt(hostLabel)
-		} else {
-			bannerText = fmt.Sprintf("%s · %s", hostLabel, tx.SidebarConnecting())
-		}
+	case pres.State == kongproto.NodePresenceRestarting:
+		bannerText = tx.ChatHostRestartingBannerFmt(hostLabel)
 	case pres.State == kongproto.NodePresenceStopped:
 		bannerText = tx.ChatHostStoppedBannerFmt(hostLabel)
 	case pres.State == kongproto.NodePresenceSleeping:
-		dotColor = p.Warning
 		bannerText = tx.ChatHostSleepingBannerFmt(hostLabel)
 	default:
-		dotColor = p.Warning
 		bannerText = tx.ChatHostOfflineBannerFmt(hostLabel)
 	}
 	if seen := formatPresenceLastSeen(tx, time.Now(), pres.LastSeenMs); seen != "" && pres.State != kongproto.NodePresenceRestarting && !connecting {
@@ -117,7 +114,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	if !isIngress {
 		hasAlt = false
 	}
-	canCheck := !connecting && pres.State != kongproto.NodePresenceRestarting
+	canCheck := pres.State != kongproto.NodePresenceRestarting
 	var switchLabel string
 	if hasAlt {
 		var cardLabel, cardHostname string
@@ -130,7 +127,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 
 	key := "chat-host-offline-strip-" + opts.BlockID
 	disableMotion := d.host.MotionDisabled(c)
-	noticeTone := kit.NoticeToneNeutral
+	noticeTone := kit.NoticeToneWarning
 	if authFailed {
 		noticeTone = kit.NoticeToneDanger
 	}
@@ -155,8 +152,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 				key:           key,
 				opts:          opts,
 				bannerText:    bannerText,
-				dotColor:      dotColor,
-				pulsing:       pulsing,
+				glyphKind:     glyphKind,
 				authFailed:    authFailed,
 				noticeTone:    noticeTone,
 				hasAlt:        hasAlt,
@@ -180,10 +176,11 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 			Radius:     rowH / 2,
 		})
 		box.Children(func() {
-			remoteStatusDot(c, remoteStatusDotOpts{
-				key: key + "-dot", p: p, color: dotColor, size: 7,
-				pulsing: pulsing, disableMotion: disableMotion,
-			})
+			glyphTone := kit.ResolvePillTone("warning", p)
+			if authFailed {
+				glyphTone = kit.ResolvePillTone("error", p)
+			}
+			kit.RenderPillStatusGlyph(c, key+"-glyph", glyphKind, glyphTone.IndicatorColor, c.Theme().Dark, p, disableMotion)
 			renderOfflineBannerText(c, p, bannerText, style.Text, authFailed, true)
 			if hasAlt {
 				kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
@@ -209,14 +206,14 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 			}
 		})
 	})
+	return true
 }
 
 type compactOfflineStripArgs struct {
 	key           string
 	opts          OfflineStripOpts
 	bannerText    string
-	dotColor      ui.Color
-	pulsing       bool
+	glyphKind     string
 	authFailed    bool
 	noticeTone    kit.NoticeTone
 	hasAlt        bool
@@ -231,6 +228,7 @@ type compactOfflineStripArgs struct {
 func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineStripArgs) {
 	p := a.opts.Palette
 	dark := c.Theme().Dark
+	glyphTone := kit.ResolvePillTone(a.glyphKind, p)
 	twoActions := a.hasAlt && a.canCheck
 	oneAction := (a.hasAlt != a.canCheck)
 	radius := float32(18)
@@ -269,10 +267,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 			MinHeight(38).Padding(5, padRight, 5, 8).Gap(3).AlignItems(ui.Center)
 		textCol := applySurface(box)
 		box.Children(func() {
-			remoteStatusDot(c, remoteStatusDotOpts{
-				key: a.key + "-dot", p: p, color: a.dotColor, size: 7,
-				pulsing: a.pulsing, disableMotion: a.disableMotion,
-			})
+			kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
 			renderOfflineBannerText(c, p, a.bannerText, textCol, a.authFailed, true)
 			if a.hasAlt {
 				renderCompactOfflineAction(c, p, compactOfflineActionOpts{
@@ -292,10 +287,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 	textCol := applySurface(box)
 	box.Children(func() {
 		ui.Row(c.Key(a.key+"-top")).FillWidth().Padding(0, 2, 0, 0).Gap(3).AlignItems(ui.Center).Children(func() {
-			remoteStatusDot(c, remoteStatusDotOpts{
-				key: a.key + "-dot", p: p, color: a.dotColor, size: 7,
-				pulsing: a.pulsing, disableMotion: a.disableMotion,
-			})
+			kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
 			renderOfflineBannerText(c, p, a.bannerText, textCol, a.authFailed, true)
 		})
 		ui.Row(c.Key(a.key + "-actions")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {

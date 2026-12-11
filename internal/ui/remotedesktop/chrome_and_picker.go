@@ -226,6 +226,9 @@ func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesk
 	if (st.apple == nil || st.apple.preferredMode == "") && rec.RemoteDesktopMode != "" {
 		pref = kongproto.NormalizeRemoteDesktopMode(rec.RemoteDesktopMode)
 	}
+	if pref == kongproto.RemoteDesktopModeAppleShare && !r.remoteDesktopSupportsAppleShare(st) {
+		pref = kongproto.RemoteDesktopModeKong
+	}
 	if (pref == kongproto.RemoteDesktopModeAppleShare || pref == kongproto.RemoteDesktopModeAuto) &&
 		strings.TrimSpace(rec.AppleShareAddr) == "" && st.apple != nil && st.apple.addr == st.apple.derivedAddr {
 		// Re-derive the Apple Share address from the latest record. A typed

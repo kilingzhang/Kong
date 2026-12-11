@@ -525,6 +525,17 @@ func (r *Controller) startRemoteDesktopAutoConnectWithEndpoint(st *remoteDesktop
 	}
 	as := st.ensureApple()
 	as.preferredMode = kongproto.RemoteDesktopModeAuto
+	if !remoteDesktopHostRecordSupportsAppleShare(rec) {
+		ep := strings.TrimSpace(preferredEndpoint)
+		if ep == "" {
+			ep = r.desktopEndpointFor(rec)
+		}
+		as.mode = kongproto.RemoteDesktopModeKong
+		r.recordRDDiag("rd_auto_select", map[string]any{"choice": "kong", "reason": "host_not_macos"})
+		r.host.InvalidateAllWindows()
+		go r.remoteDesktopConnectAsync(st.gen, ep, rec, r.host.StateDir(), r.host.ClientLabelLookup())
+		return
+	}
 	if !appleShareViaKong(rec) {
 		r.startAppleShareConnectWithOpts(st, true, kongproto.RemoteDesktopModeAuto, false)
 		return
@@ -837,6 +848,9 @@ func (r *Controller) switchRemoteDesktopMode(target kongproto.RemoteDesktopMode)
 		return
 	}
 	nextMode := kongproto.NormalizeRemoteDesktopMode(target)
+	if nextMode == kongproto.RemoteDesktopModeAppleShare && !r.remoteDesktopSupportsAppleShare(st) {
+		nextMode = kongproto.RemoteDesktopModeKong
+	}
 	curPref := st.applePreferredMode()
 	if curPref == nextMode && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopConnecting) {
 		return

@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -43,6 +44,7 @@ func TestDevicePlacementSelectsRemoteAttachedWorkspaceAndShowsFSKitHint(t *testi
 		ui.Column(c).Fill().Padding(12).Children(func() {
 			RenderDevicePlacement(c, "placement-remote", Colors(false), tx, &state, DevicePlacementOptions{
 				HostLabel:           "MacBook",
+				LocalHostID:         "host:local",
 				Cards:               func() []kongproto.NodeCard { return cards },
 				OnOpenFSKitSettings: func(serverID string) { openedFor = serverID },
 				OnRefreshDevices:    func() { refreshed = true },
@@ -53,18 +55,22 @@ func TestDevicePlacementSelectsRemoteAttachedWorkspaceAndShowsFSKitHint(t *testi
 	if err := tester.Click("MacBook"); err != nil {
 		t.Fatalf("open placement menu: %v", err)
 	}
-	if !tester.HasText(tx.DevicePlacementKeepHost()) {
-		t.Fatal("expected keep-host copy")
+	if !tester.HasText(tx.DevicePlacementChooseDevice()) {
+		t.Fatal("expected the inline device list")
+	}
+	if !tester.HasText("Mac Studio") {
+		t.Fatal("expected the remote device row")
 	}
 
-	// Select the remote Mac Studio target programmatically and re-render to verify guidance banner.
-	state.TargetServerID = "host:mac-studio"
-	state.WorkspaceAttachMode = kongproto.WorkspaceAttachModeAttach
-	tester.Frame()
-
-	if !tester.HasText(tx.DevicePlacementAttachRemote()) {
-		t.Fatal("expected attach-remote explanation text")
+	row, ok := tester.AccessByRole(ui.RoleButton, "Mac Studio")
+	if !ok {
+		t.Fatalf("missing remote device row: %v", tester.Texts())
 	}
+	tester.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	if state.TargetServerID != "host:mac-studio" || state.WorkspaceAttachMode != kongproto.WorkspaceAttachModeAttach {
+		t.Fatalf("remote selection not recorded: %+v", state)
+	}
+
 	if !tester.HasText(tx.DevicePlacementFSKitDisabled()) {
 		t.Fatal("expected FSKit disabled guidance when AttachedWorkspaceStatus == fskit_disabled")
 	}
@@ -125,6 +131,7 @@ func TestDevicePlacementSelectsRemoteAttachedWorkspaceAndShowsFSKitHint(t *testi
 					ui.Text(c, zhTx.AgentNewSession()).FontSize(20).FontWeight(600).TextColor(Colors(false).Text).Margin(0, 0, 12, 0)
 					RenderDevicePlacement(c, "preview-"+filename, Colors(false), zhTx, &st, DevicePlacementOptions{
 						HostLabel:           "MacBook Pro",
+						LocalHostID:         "host:local",
 						Cards:               func() []kongproto.NodeCard { return zhCards },
 						OnOpenFSKitSettings: func(string) {},
 						OnRefreshDevices:    func() {},
@@ -142,5 +149,51 @@ func TestDevicePlacementSelectsRemoteAttachedWorkspaceAndShowsFSKitHint(t *testi
 		}
 		renderPreview("pc-placement-remote-ready.png", "host:mac-studio")
 		renderPreview("pc-placement-remote-fskit-disabled.png", "host:mac-studio-2")
+	}
+}
+
+func TestDevicePlacementOffersWinFspInstallOnRemoteWindows(t *testing.T) {
+	tx := locales.In("en")
+	cards := []kongproto.NodeCard{
+		{HostID: "host:local", Label: "MacBook", Capabilities: kongproto.NodeCapabilities{OS: "darwin", Hostname: "MacBook"}},
+		{HostID: "host:win", Label: "Gaming PC", Capabilities: kongproto.NodeCapabilities{
+			OS: "windows", Hostname: "Gaming PC", AttachedWorkspaceStatus: kongproto.AttachedWorkspaceStatusWinFspMissing,
+		}},
+		{HostID: "host:linux", Label: "Build Box", Capabilities: kongproto.NodeCapabilities{
+			OS: "linux", Hostname: "Build Box", AttachedWorkspaceStatus: kongproto.AttachedWorkspaceStatusWinFspMissing,
+		}},
+	}
+	render := func(target string) (*ui.Tester, *string) {
+		opened := ""
+		state := DevicePlacementState{TargetServerID: target, WorkspaceAttachMode: kongproto.WorkspaceAttachModeAttach, Open: true}
+		state.SelectHost(LocalServerID)
+		tester := ui.NewTesterWith(func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(12).Children(func() {
+				RenderDevicePlacement(c, "placement-win", Colors(false), tx, &state, DevicePlacementOptions{
+					HostLabel:           "MacBook",
+					Cards:               func() []kongproto.NodeCard { return cards },
+					OnOpenFSKitSettings: func(serverID string) { opened = serverID },
+					OnRefreshDevices:    func() {},
+				})
+			})
+		}, 480, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		return tester, &opened
+	}
+
+	tester, opened := render("host:win")
+	if !tester.HasText(tx.DevicePlacementWinFspMissingDetail()) {
+		t.Fatalf("missing WinFsp explanation; texts=%v", tester.Texts())
+	}
+	if err := tester.Click(tx.DevicePlacementInstallRemoteWinFspFmt("Gaming PC")); err != nil {
+		t.Fatalf("install button missing: %v; texts=%v", err, tester.Texts())
+	}
+	if *opened != "host:win" {
+		t.Fatalf("install requested for %q, want host:win", *opened)
+	}
+
+	// The same status code from a non-Windows device cannot be fixed by an installer.
+	tester, _ = render("host:linux")
+	if slices.Contains(tester.Texts(), tx.DevicePlacementInstallRemoteWinFspFmt("Build Box")) {
+		t.Fatalf("only Windows devices can install WinFsp; texts=%v", tester.Texts())
 	}
 }

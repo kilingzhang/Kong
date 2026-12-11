@@ -1,6 +1,8 @@
 package kit
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 )
@@ -76,4 +78,50 @@ var (
 				`</svg>`,
 		)),
 	}
+	WindowsDeviceIcon = IconRef{
+		Symbol: "pc",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="1.6" y="2.2" width="8.8" height="6.5" rx="1.3"/>` +
+				`<path d="M6 11.1h2.2M7.1 8.7v2.4M12.1 5.6h1.4a1.2 1.2 0 0 1 1.2 1.2v5.3a1.2 1.2 0 0 1-1.2 1.2h-3"/>` +
+				`</svg>`,
+		)),
+	}
+	LinuxDeviceIcon = IconRef{
+		Symbol: "server.rack",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="2" y="2.4" width="12" height="5" rx="1.3"/>` +
+				`<rect x="2" y="8.6" width="12" height="5" rx="1.3"/>` +
+				`<path d="M4.4 4.9h.01M4.4 11.1h.01M7 4.9h4.6M7 11.1h4.6"/>` +
+				`</svg>`,
+		)),
+	}
+	PhoneDeviceIcon = IconRef{
+		Symbol: "iphone",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="4.2" y="1.6" width="7.6" height="12.8" rx="1.8"/>` +
+				`<path d="M6.9 3.1h2.2M7.3 12.6h1.4"/>` +
+				`</svg>`,
+		)),
+	}
 )
+
+// PlatformDeviceIcon returns the device glyph that matches a host platform, so
+// device rows read at a glance without repeating the operating system in text.
+func PlatformDeviceIcon(platform string) IconRef {
+	switch strings.ToLower(strings.TrimSpace(platform)) {
+	case "windows":
+		return WindowsDeviceIcon
+	case "linux":
+		return LinuxDeviceIcon
+	case "ios", "ipados":
+		return PhoneDeviceIcon
+	default:
+		return WSDeviceIcon
+	}
+}

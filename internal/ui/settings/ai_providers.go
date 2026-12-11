@@ -21,6 +21,7 @@ type AIProviderDraft struct {
 	Protocol        string
 	BaseURL         string
 	DefaultModel    string
+	BackgroundModel string
 	APIKey          string
 	Enabled         bool
 	AllowMeshBorrow bool
@@ -109,6 +110,7 @@ func (s *Controller) startEditAIProvider(target string, p kongproto.AIProviderCo
 		Protocol:        firstNonEmptySettings(p.Protocol, kongproto.AIProtocolOpenAICompatible),
 		BaseURL:         p.BaseURL,
 		DefaultModel:    p.DefaultModel,
+		BackgroundModel: p.BackgroundModel,
 		Enabled:         p.Enabled,
 		AllowMeshBorrow: p.AllowMeshBorrow,
 		HasAPIKey:       p.HasAPIKey,
@@ -188,6 +190,7 @@ func (s *Controller) saveAIProviderDraft(target string, tx locales.Messages) {
 	}
 	proto := firstNonEmptySettings(st.Draft.Protocol, kongproto.AIProtocolOpenAICompatible)
 	defModel := strings.TrimSpace(st.Draft.DefaultModel)
+	bgModel := strings.TrimSpace(st.Draft.BackgroundModel)
 	enabled := st.Draft.Enabled
 	allowBorrow := st.Draft.AllowMeshBorrow
 	rawKey := strings.TrimSpace(st.Draft.APIKey)
@@ -209,6 +212,7 @@ func (s *Controller) saveAIProviderDraft(target string, tx locales.Messages) {
 			Enabled:         enabled,
 			BaseURL:         baseURL,
 			DefaultModel:    defModel,
+			BackgroundModel: bgModel,
 			AllowMeshBorrow: allowBorrow,
 			HasAPIKey:       st.Draft.HasAPIKey && !clearKey,
 			APIKey:          rawKey,
@@ -247,6 +251,7 @@ func (s *Controller) saveAIProviderDraft(target string, tx locales.Messages) {
 			st.Draft.Protocol = p.Protocol
 			st.Draft.BaseURL = p.BaseURL
 			st.Draft.DefaultModel = p.DefaultModel
+			st.Draft.BackgroundModel = p.BackgroundModel
 			st.Draft.Enabled = p.Enabled
 			st.Draft.AllowMeshBorrow = p.AllowMeshBorrow
 			st.Draft.HasAPIKey = p.HasAPIKey
@@ -492,6 +497,8 @@ func (s *Controller) renderAIProviderEditorCard(c *ui.Context, p kit.Palette, tx
 		kit.SettingsRule(c, p)
 		s.renderAIProviderEditorModelRow(c, p, tx, target, online)
 		kit.SettingsRule(c, p)
+		s.renderAIProviderEditorBackgroundModelRow(c, p, tx)
+		kit.SettingsRule(c, p)
 		s.renderAIProviderEditorKeyRow(c, p, tx)
 		kit.SettingsRule(c, p)
 		kit.SettingsRow(c, p, tx.AiProvidersAllowMeshBorrowLabel(), "", func() {
@@ -534,6 +541,38 @@ func (s *Controller) renderAIProviderEditorModelRow(c *ui.Context, p kit.Palette
 		if st.Probe.ModelsErr != "" {
 			ui.Text(c, st.Probe.ModelsErr).FontSize(11.5).TextColor(p.Danger).Selectable()
 		}
+	})
+}
+
+// renderAIProviderEditorBackgroundModelRow edits the model small background
+// tasks use. It picks from the models fetched for the default model.
+func (s *Controller) renderAIProviderEditorBackgroundModelRow(c *ui.Context, p kit.Palette, tx locales.Messages) {
+	st := &s.AIProviders
+	ui.Column(c.Key("ai-prov-edit-bg-model-sec")).FillWidth().Padding(9, 0).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Text(c, tx.AiProvidersBackgroundModelLabel()).FontSize(13).TextColor(p.Text).Grow(1).MinWidth(140)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				kit.SettingsTextField(c, "ai-prov-edit-bg-model", &st.Draft.BackgroundModel, tx.AiProvidersBackgroundModelLabel(), tx.AiProvidersBackgroundModelPlaceholder(), 200)
+				if len(st.Probe.Models) > 0 {
+					opts := []kit.SelectOption{{Value: "", Label: tx.AiProvidersBackgroundModelPlaceholder()}}
+					inList := st.Draft.BackgroundModel == ""
+					for _, m := range st.Probe.Models {
+						opts = append(opts, kit.SelectOption{Value: m, Label: m})
+						if m == st.Draft.BackgroundModel {
+							inList = true
+						}
+					}
+					if !inList && st.Draft.BackgroundModel != "" {
+						opts = append(opts, kit.SelectOption{Value: st.Draft.BackgroundModel, Label: st.Draft.BackgroundModel})
+					}
+					selVal := st.Draft.BackgroundModel
+					kit.SettingsSelect(c.Key("ai-prov-edit-bg-model-sel"), &selVal, opts).
+						Label(tx.AiProvidersBackgroundModelLabel()).
+						OnChange(func() { st.Draft.BackgroundModel = selVal })
+				}
+			})
+		})
+		ui.Text(c, tx.AiProvidersBackgroundModelDesc()).FontSize(11.5).TextColor(p.Muted)
 	})
 }
 

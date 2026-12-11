@@ -15,6 +15,7 @@ import (
 type pairedDevicesTestHost struct{ *fakeHost }
 
 func (*pairedDevicesTestHost) TargetSupportsRemoteDesktop(string) bool { return true }
+func (*pairedDevicesTestHost) CanOpenInLocalHostShell(string) bool     { return true }
 
 func TestPairedDevicesShowsDeviceNames(t *testing.T) {
 	h := &pairedDevicesTestHost{newFakeHost()}
@@ -30,6 +31,8 @@ func TestPairedDevicesShowsDeviceNames(t *testing.T) {
 			},
 		},
 		{ID: "paired-phone", Label: "Kong Mobile"},
+		{ID: "tailnet-mac", Kind: "tailscale", Label: "Studio Mac", RemoteExec: true},
+		{ID: "auto-pc", Label: "Office PC", AutoPaired: true},
 		{ID: "paired-legacy-name", Kind: "paired", Label: "iCloud Mesh"},
 	}
 	d := New(h)
@@ -40,9 +43,22 @@ func TestPairedDevicesShowsDeviceNames(t *testing.T) {
 		})
 		d.RenderConfirmation(c, p)
 	}, 840, 420)
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		file, err := os.Create(filepath.Join(dir, "paired-devices.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(file, tester.Image()); err != nil {
+			_ = file.Close()
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	tx := h.Msg()
-	for _, title := range []string{"Travel iPad", "Work iPhone", tx.DevicesPairedSourceICloud(), tx.DevicesPairedUnnamedMobile(), tx.DevicesPairedUnnamed(), tx.RemoteHostAllowView(), tx.RemoteHostAllowControl()} {
+	for _, title := range []string{"Travel iPad", "Work iPhone", "Studio Mac", "Office PC", tx.DevicesPairedSourceICloud(), tx.DevicesPairedSourceAuto(), tx.DevicesPairedUnnamedMobile(), tx.DevicesPairedUnnamed(), tx.RemoteHostAllowView(), tx.RemoteHostAllowControl(), tx.DevicesPairedAllowExec()} {
 		if _, ok := tester.Find(title); !ok {
 			t.Fatalf("missing %q in device list: %v", title, tester.Texts())
 		}
@@ -52,8 +68,8 @@ func TestPairedDevicesShowsDeviceNames(t *testing.T) {
 			t.Fatalf("unexpected %q in device list: %v", title, tester.Texts())
 		}
 	}
-	if count := pairedDeviceCount(h.ingressClients); count != 4 {
-		t.Fatalf("device count = %d, want 4", count)
+	if count := pairedDeviceCount(h.ingressClients); count != 6 {
+		t.Fatalf("device count = %d, want 6", count)
 	}
 	if err := tester.Click(tx.ServerRevoke()); err != nil {
 		t.Fatal(err)

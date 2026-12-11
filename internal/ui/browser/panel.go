@@ -27,11 +27,12 @@ type PanelOpts struct {
 	HostLabel      string
 	MonoFont       string
 	DevServerPorts []int
+	PaneWidth      float32
 	OnSyncSurface  func(page *PageSurface)
 }
 
 func (c *Controller) openExternal(page *PageSurface, services ui.Services) {
-	if !c.host.RuntimeReady() || page == nil || page.BrowserURL == "" {
+	if !c.host.RuntimeReady() || page == nil || !c.CanOpenExternal(page) {
 		return
 	}
 	services.OpenURL(page.BrowserURL)
@@ -48,6 +49,15 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 	if page.BrowserAnchorBlockID == "" && opts.AnchorBlockID != "" {
 		page.BrowserAnchorBlockID = opts.AnchorBlockID
 	}
+	if page.computer.label == "" && !page.computer.resolved && page.BrowserNodeID != "" &&
+		page.BrowserNodeID != kit.LocalServerID && c.host.RuntimeReady() {
+		page.computer.resolved = true
+		page.computer.label = c.ComputerLabel(page.BrowserNodeID)
+	}
+	if page.Loading && !page.routePending && page.BrowserView != nil && !page.BrowserView.IsDestroyed() &&
+		!page.BrowserView.Page().IsLoading() {
+		page.Loading = false
+	}
 	p, tx := opts.Palette, opts.Tx
 	syncTitle := func() {
 		if opts.OnSyncSurface != nil {
@@ -55,11 +65,19 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 		}
 	}
 	submitAddress := func() {
+		if strings.TrimSpace(page.BrowserDraft) == "" {
+			page.BrowserDraft = page.BrowserURL
+			uc.Services().Invalidate()
+			return
+		}
 		if page.BrowserURL != "" && NormalizeURL(page.BrowserDraft) == page.BrowserURL {
 			c.Reload(page)
 		} else {
 			c.Navigate(page, page.BrowserDraft)
 			syncTitle()
+		}
+		if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
+			page.BrowserView.Focus()
 		}
 		uc.Services().Invalidate()
 	}
@@ -72,12 +90,77 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 	touch := c.host.UseTouchUI(uc)
 	phoneBar := touch && kit.IsPhoneWorkspace(uc)
 	disableMotion := kit.MotionContextDisabled(uc)
+	compactBar := opts.PaneWidth > 0 && opts.PaneWidth < 320
+	barPad := float32(10)
+	if compactBar {
+		barPad = 6
+	}
 	barH, btnSz, inputH, urlFont := float32(36), float32(26), float32(26), float32(12)
 	if touch {
 		barH, btnSz, inputH, urlFont = 44, 36, 34, 13.5
 	}
+	c.renderPanelToolbar(uc, page, opts, panelToolbar{
+		canBack: canBack, canForward: canForward,
+		touch: touch, phoneBar: phoneBar, disableMotion: disableMotion, compactBar: compactBar,
+		barPad: barPad, barH: barH, btnSz: btnSz, inputH: inputH, urlFont: urlFont,
+		submitAddress: submitAddress,
+	})
+	if opts.HeaderHairline.A > 0 {
+		ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(opts.HeaderHairline)
+	}
+
+	ui.Box(uc.Key("rp-browser-body-" + opts.SurfaceID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
+		if page.BrowserView != nil && !page.BrowserView.IsDestroyed() && page.BrowserURL != "" {
+			ui.Column(uc.Key("rp-browser-wv-" + opts.SurfaceID)).Fill().Padding(8).Gap(6).Children(func() {
+				if msg := page.errorText(tx); msg != "" {
+					tip := msg
+					if detail := page.errorDetail(); detail != "" {
+						tip = msg + "\n" + detail
+					}
+					ui.Row(uc.Key("rp-browser-error-" + opts.SurfaceID)).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(uc, msg).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Tooltip(tip).Selectable().Grow(1).MinWidth(0)
+						c.renderInlineRetry(uc, "rp-browser-retry-"+opts.SurfaceID, p, tx, page)
+					})
+				}
+				kit.RenderResizeSmoothWebView(uc, "rp-browser-wv-inner-"+opts.SurfaceID, page.BrowserView, kit.ResizeSmoothWebViewOpts{
+					Radius:     8,
+					Background: p.Canvas,
+				})
+			})
+		} else {
+			c.renderEmpty(uc, page, opts, syncTitle)
+		}
+		if page.FindOpen {
+			findW := float32(0)
+			if opts.PaneWidth > 0 {
+				findW = min(360, max(250, opts.PaneWidth-12))
+			}
+			c.renderFindBar(uc, "rp-browser-find-"+opts.SurfaceID, page, p, tx, touch, findW)
+		}
+		if page.Loading {
+			c.renderLoadingLine(uc, "rp-browser-loading-"+opts.SurfaceID, p, disableMotion)
+		}
+	})
+}
+
+// panelToolbar carries the values RenderPanel computes once for the address bar.
+type panelToolbar struct {
+	canBack, canForward bool
+	touch, phoneBar     bool
+	disableMotion       bool
+	compactBar          bool
+	barPad, barH        float32
+	btnSz, inputH       float32
+	urlFont             float32
+	submitAddress       func()
+}
+
+// renderPanelToolbar draws the back, forward, route, address, and page
+// controls at the top of a browser panel.
+func (c *Controller) renderPanelToolbar(uc *ui.Context, page *PageSurface, opts PanelOpts, bar panelToolbar) {
+	p, tx := opts.Palette, opts.Tx
 	renderNavBtn := func(key, label string, icon kit.IconRef, enabled bool, action func(*mygo.Page)) {
-		b := ui.ButtonBase(uc.Key(key)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
+		b := ui.ButtonBase(uc.Key(key)).Size(bar.btnSz, bar.btnSz).Radius(8).Center().Shrink(0).
 			Label(label).Tooltip(label).Disabled(!enabled)
 		tone := opts.SecondaryTone
 		if !enabled {
@@ -87,8 +170,8 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 		} else if kit.TouchHover(uc, b) {
 			b.Background(p.Hover)
 		}
-		if touch && enabled {
-			kit.ApplyTouchPressScale(uc, b, 0.92, disableMotion)
+		if bar.touch && enabled {
+			kit.ApplyTouchPressScale(uc, b, 0.92, bar.disableMotion)
 		}
 		b.Children(func() { icon.ActionView(uc, tone) })
 		b.OnClick(func() {
@@ -97,91 +180,126 @@ func (c *Controller) RenderPanel(uc *ui.Context, page *PageSurface, opts PanelOp
 			}
 		})
 	}
-	ui.Row(uc.Key("rp-browser-bar-"+opts.SurfaceID)).FillWidth().Height(barH).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
-		renderNavBtn("rp-browser-back-"+opts.SurfaceID, tx.NavBack(), kit.NavBackIcon, canBack, func(pg *mygo.Page) { pg.GoBack() })
-		if !phoneBar || canForward {
-			renderNavBtn("rp-browser-fwd-"+opts.SurfaceID, tx.NavForward(), kit.NavForwardIcon, canForward, func(pg *mygo.Page) { pg.GoForward() })
+	ui.Row(uc.Key("rp-browser-bar-"+opts.SurfaceID)).FillWidth().Height(bar.barH).Shrink(0).Padding(0, bar.barPad).Gap(6).AlignItems(ui.Center).Children(func() {
+		renderNavBtn("rp-browser-back-"+opts.SurfaceID, tx.NavBack(), kit.NavBackIcon, bar.canBack, func(pg *mygo.Page) { pg.GoBack() })
+		if !bar.compactBar && (!bar.phoneBar || bar.canForward) {
+			renderNavBtn("rp-browser-fwd-"+opts.SurfaceID, tx.NavForward(), kit.NavForwardIcon, bar.canForward, func(pg *mygo.Page) { pg.GoForward() })
 		}
 
-		renderRouteChip(uc, "rp-browser-route-"+opts.SurfaceID, page, p, opts.SecondaryTone, tx, touch)
+		if host := page.computerLabel(); host != "" {
+			renderRouteChip(uc, routeChipOpts{
+				key: "rp-browser-route-" + opts.SurfaceID, host: host, palette: p,
+				tone: opts.SecondaryTone, tx: tx, touch: bar.touch, compact: bar.compactBar,
+			})
+		}
 
 		inp := ui.TextInputBase(uc.Key("rp-browser-url-"+opts.SurfaceID), &page.BrowserDraft).
 			Placeholder(tx.RpBrowserURLPlaceholder()).PlaceholderColor(opts.TertiaryTone).
-			Grow(1).MinWidth(0).Height(inputH).Padding(0, 10).Radius(8).
-			FontSize(urlFont).TextColor(p.Text).Background(p.SurfaceSubtle).Border(0.5, opts.PopoverBorder)
-		inp.OnSubmit(submitAddress)
+			Grow(1).MinWidth(0).Height(bar.inputH).Padding(0, 10).Radius(8).
+			FontSize(bar.urlFont).TextColor(p.Text).Background(p.SurfaceSubtle).Border(0.5, opts.PopoverBorder).
+			Label(tx.RpBrowserAddressTooltip())
+		inp.Bind(&page.address.handle)
+		page.address.focused = inp.Focused()
+		inp.OnSubmit(bar.submitAddress)
+		inp.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEscape {
+				return false
+			}
+			if page.Loading {
+				c.StopLoading(page)
+			}
+			page.BrowserDraft = page.BrowserURL
+			if page.BrowserView != nil && !page.BrowserView.IsDestroyed() {
+				page.BrowserView.Focus()
+			}
+			uc.Services().Invalidate()
+			return true
+		})
+		if page.address.focusRequested {
+			page.address.focusRequested = false
+			page.address.handle.SelectAll(uc)
+		}
 
 		normDraft := NormalizeURL(page.BrowserDraft)
-		showGo := !phoneBar || page.BrowserURL == "" || inp.Focused() || (normDraft != "" && normDraft != page.BrowserURL)
+		showGo := page.BrowserURL == "" || (normDraft != "" && normDraft != page.BrowserURL)
 		if showGo {
-			goBtn := ui.ButtonBase(uc.Key("rp-browser-go-"+opts.SurfaceID)).Height(inputH).Padding(0, 12).Radius(8).Center().Shrink(0).
-				Label(tx.RpBrowserGo()).Background(p.AccentContainer)
-			if goBtn.Pressed() {
+			goEnabled := strings.TrimSpace(page.BrowserDraft) != ""
+			goBtn := ui.ButtonBase(uc.Key("rp-browser-go-"+opts.SurfaceID)).Height(bar.inputH).Padding(0, 12).Radius(8).Center().Shrink(0).
+				Label(tx.RpBrowserGo()).Disabled(!goEnabled)
+			if !goEnabled {
+				goBtn.Background(p.SurfaceSubtle)
+			} else if goBtn.Pressed() {
 				goBtn.Background(p.AccentContainer.Mix(p.Text, 0.08))
+			} else {
+				goBtn.Background(p.AccentContainer)
 			}
-			if touch {
-				kit.ApplyTouchPressScale(uc, goBtn, 0.95, disableMotion)
+			if bar.touch {
+				kit.ApplyTouchPressScale(uc, goBtn, 0.95, bar.disableMotion)
 			}
 			goBtn.Children(func() {
 				ui.Text(uc, tx.RpBrowserGo()).FontSize(12).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
 			})
-			goBtn.OnClick(submitAddress)
+			goBtn.OnClick(bar.submitAddress)
 		}
 
 		if page.BrowserURL != "" {
-			if !phoneBar || !showGo {
-				reloadBtn := ui.ButtonBase(uc.Key("rp-browser-reload-"+opts.SurfaceID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
-					Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload())
-				if reloadBtn.Pressed() {
-					reloadBtn.Background(p.Pressed)
-				} else if kit.TouchHover(uc, reloadBtn) {
-					reloadBtn.Background(p.Hover)
+			if !showGo {
+				if page.Loading {
+					stopBtn := ui.ButtonBase(uc.Key("rp-browser-stop-"+opts.SurfaceID)).Size(bar.btnSz, bar.btnSz).Radius(8).Center().Shrink(0).
+						Label(tx.RpBrowserStop()).Tooltip(tx.RpBrowserStop())
+					if stopBtn.Pressed() {
+						stopBtn.Background(p.Pressed)
+					} else if kit.TouchHover(uc, stopBtn) {
+						stopBtn.Background(p.Hover)
+					}
+					if bar.touch {
+						kit.ApplyTouchPressScale(uc, stopBtn, 0.92, bar.disableMotion)
+					}
+					stopBtn.Children(func() { kit.TdStopIcon.ActionView(uc, opts.SecondaryTone) })
+					stopBtn.OnClick(func() { c.StopLoading(page) })
+				} else {
+					reloadBtn := ui.ButtonBase(uc.Key("rp-browser-reload-"+opts.SurfaceID)).Size(bar.btnSz, bar.btnSz).Radius(8).Center().Shrink(0).
+						Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload())
+					if reloadBtn.Pressed() {
+						reloadBtn.Background(p.Pressed)
+					} else if kit.TouchHover(uc, reloadBtn) {
+						reloadBtn.Background(p.Hover)
+					}
+					if bar.touch {
+						kit.ApplyTouchPressScale(uc, reloadBtn, 0.92, bar.disableMotion)
+					}
+					reloadBtn.Children(func() { kit.RefreshIcon.ActionView(uc, opts.SecondaryTone) })
+					reloadBtn.OnClick(func() {
+						c.Reload(page)
+						uc.Services().Invalidate()
+					})
 				}
-				if touch {
-					kit.ApplyTouchPressScale(uc, reloadBtn, 0.92, disableMotion)
-				}
-				reloadBtn.Children(func() { kit.RefreshIcon.ActionView(uc, opts.SecondaryTone) })
-				reloadBtn.OnClick(func() {
-					c.Reload(page)
-					uc.Services().Invalidate()
-				})
 			}
 
-			extBtn := ui.ButtonBase(uc.Key("rp-browser-ext-"+opts.SurfaceID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
-				Label(tx.RpBrowserOpenExternal()).Tooltip(tx.RpBrowserOpenExternal())
+			canExternal := c.CanOpenExternal(page)
+			extTip := tx.RpBrowserOpenExternal()
+			extTone := opts.SecondaryTone
+			if !canExternal {
+				extTip = tx.RpBrowserOpenExternalRemote(page.computerLabel())
+				extTone = opts.TertiaryTone.Alpha(0.45)
+			}
+			extBtn := ui.ButtonBase(uc.Key("rp-browser-ext-"+opts.SurfaceID)).Size(bar.btnSz, bar.btnSz).Radius(8).Center().Shrink(0).
+				Label(tx.RpBrowserOpenExternal()).Tooltip(extTip).Disabled(!canExternal)
 			if extBtn.Pressed() {
 				extBtn.Background(p.Pressed)
 			} else if kit.TouchHover(uc, extBtn) {
 				extBtn.Background(p.Hover)
 			}
-			if touch {
-				kit.ApplyTouchPressScale(uc, extBtn, 0.92, disableMotion)
+			if bar.touch {
+				kit.ApplyTouchPressScale(uc, extBtn, 0.92, bar.disableMotion)
 			}
 			extBtn.Children(func() {
-				kit.ExternalOpenIcon.ActionView(uc, opts.SecondaryTone)
+				kit.ExternalOpenIcon.ActionView(uc, extTone)
 			})
 			services := uc.Services()
 			extBtn.OnClick(func() { c.openExternal(page, services) })
 		}
 	})
-	if opts.HeaderHairline.A > 0 {
-		ui.Box(uc).FillWidth().Height(0.5).Shrink(0).Background(opts.HeaderHairline)
-	}
-
-	if page.BrowserView != nil && !page.BrowserView.IsDestroyed() && page.BrowserURL != "" {
-		ui.Column(uc.Key("rp-browser-wv-" + opts.SurfaceID)).Grow(1).FillWidth().MinHeight(0).Padding(8).Gap(6).Children(func() {
-			if msg := page.errorText(tx); msg != "" {
-				ui.Text(uc, msg).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Tooltip(msg).Selectable()
-			}
-			kit.RenderResizeSmoothWebView(uc, "rp-browser-wv-inner-"+opts.SurfaceID, page.BrowserView, kit.ResizeSmoothWebViewOpts{
-				Radius:     8,
-				Background: p.Canvas,
-			})
-		})
-		return
-	}
-
-	c.renderEmpty(uc, page, opts, syncTitle)
 }
 
 func (c *Controller) renderEmpty(uc *ui.Context, page *PageSurface, opts PanelOpts, syncTitle func()) {
@@ -192,17 +310,33 @@ func (c *Controller) renderEmpty(uc *ui.Context, page *PageSurface, opts PanelOp
 			ui.Text(uc, tx.RpBrowserRouteConnecting(page.route.Label())).FontSize(12.5).TextColor(opts.SecondaryTone).TextAlign(ui.Center)
 			return
 		}
-		kit.RpBrowserIcon.StandardView(uc, opts.TertiaryTone)
+		if page.computer.label != "" {
+			kit.WSRemoteDesktopIcon.View(uc, 26, opts.TertiaryTone)
+		} else {
+			kit.RpBrowserIcon.StandardView(uc, opts.TertiaryTone)
+		}
 		if page.BrowserURL != "" {
 			ui.Text(uc, page.BrowserURL).Font(opts.MonoFont).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
 		} else {
-			ui.Text(uc, tx.RpBrowserEmptyTitle()).FontSize(12.5).TextColor(opts.SecondaryTone).TextAlign(ui.Center)
+			if host := page.computer.label; host != "" {
+				ui.Text(uc, tx.RpBrowserRemoteTitle(host)).FontSize(13).FontWeight(600).TextColor(p.Text).TextAlign(ui.Center)
+				ui.Text(uc, tx.RpBrowserRemoteHint(host)).FontSize(11.5).TextColor(opts.SecondaryTone).TextAlign(ui.Center).MaxWidth(340)
+			} else {
+				ui.Text(uc, tx.RpBrowserEmptyTitle()).FontSize(12.5).TextColor(opts.SecondaryTone).TextAlign(ui.Center)
+			}
+			if !c.host.UseTouchUI(uc) {
+				ui.Text(uc, tx.RpBrowserShortcutHint()).FontSize(11).TextColor(opts.TertiaryTone).TextAlign(ui.Center)
+			}
 		}
 		if msg := page.errorText(tx); msg != "" {
-			ui.Text(uc, msg).FontSize(11.5).TextColor(p.Danger).TextAlign(ui.Center).MaxWidth(360).Selectable()
-		}
-		if page.routeFailure != nil && page.route != nil {
-			c.renderRetry(uc, "rp-browser-retry-"+opts.SurfaceID, p, tx, page)
+			tip := msg
+			if detail := page.errorDetail(); detail != "" {
+				tip = msg + "\n" + detail
+			}
+			ui.Text(uc, msg).FontSize(11.5).TextColor(p.Danger).TextAlign(ui.Center).MaxWidth(360).Selectable().Tooltip(tip)
+			if page.BrowserURL != "" {
+				c.renderRetry(uc, "rp-browser-retry-"+opts.SurfaceID, p, tx, page)
+			}
 		}
 		if len(opts.DevServerPorts) > 0 {
 			touch := kit.UsesTouchControls(uc)
@@ -261,20 +395,43 @@ func (c *Controller) renderRetry(uc *ui.Context, key string, p kit.Palette, tx l
 }
 
 // renderRouteChip names, in the address bar, the computer a page's traffic
-// leaves from.
-func renderRouteChip(uc *ui.Context, key string, page *PageSurface, p kit.Palette, tone ui.Color, tx locales.Messages, touch bool) {
-	if page.route == nil || page.route.Label() == "" {
+// leaves from. A narrow bar shows only its icon.
+type routeChipOpts struct {
+	key     string
+	host    string
+	palette kit.Palette
+	tone    ui.Color
+	tx      locales.Messages
+	touch   bool
+	compact bool
+}
+
+func renderRouteChip(uc *ui.Context, o routeChipOpts) {
+	if o.host == "" {
 		return
 	}
+	key, host, p, tone, tx, touch, compact := o.key, o.host, o.palette, o.tone, o.tx, o.touch, o.compact
 	h, font := float32(22), float32(11)
 	if touch {
 		h, font = 28, 12
 	}
-	tip := tx.RpBrowserRouteTooltip(page.route.Label())
-	ui.Row(uc.Key(key)).Height(h).Padding(0, 7).Gap(4).Radius(h/2).AlignItems(ui.Center).Shrink(1).MinWidth(0).
-		MaxWidth(160).Background(p.SurfaceSubtle).Border(0.5, p.Border).Tooltip(tip).Label(tip).Children(func() {
+	tip := tx.RpBrowserRouteTooltip(host)
+	padX, gap := float32(7), float32(4)
+	if compact {
+		padX, gap = 5, 0
+	}
+	chip := ui.Row(uc.Key(key)).Height(h).Padding(0, padX).Gap(gap).Radius(h/2).AlignItems(ui.Center).
+		Background(p.SurfaceSubtle).Border(0.5, p.Border).Tooltip(tip).Label(tip)
+	if compact {
+		chip.Shrink(0)
+	} else {
+		chip.Shrink(1).MinWidth(0).MaxWidth(160)
+	}
+	chip.Children(func() {
 		kit.WSRemoteDesktopIcon.View(uc, 12, tone)
-		ui.Text(uc, page.route.Label()).FontSize(font).FontWeight(500).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+		if !compact {
+			ui.Text(uc, host).FontSize(font).FontWeight(500).TextColor(tone).SingleLine().Ellipsis("…").MinWidth(0)
+		}
 	})
 }
 

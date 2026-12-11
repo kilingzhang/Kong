@@ -422,6 +422,15 @@ func PhoneTopBarIconButton(c *ui.Context, opts PhoneTopBarIconButtonOpts) ui.Ele
 	return btn
 }
 
+// PhoneTopBarUtilityItem configures one icon action inside a phone home top-bar
+// utilities capsule, so a tab-specific control can share the same glass pill.
+type PhoneTopBarUtilityItem struct {
+	Key     string
+	Label   string
+	Icon    IconRef
+	OnClick func()
+}
+
 // PhoneHomeTopBarUtilitiesOpts configures the shared theme + settings utilities
 // pinned to the trailing edge of every phone home tab top bar.
 type PhoneHomeTopBarUtilitiesOpts struct {
@@ -431,6 +440,7 @@ type PhoneHomeTopBarUtilitiesOpts struct {
 	KeyPrefix      string
 	ButtonSize     float32
 	DisableMotion  bool
+	LeadingItems   []PhoneTopBarUtilityItem
 	OnToggleTheme  func()
 	OnOpenSettings func()
 }
@@ -480,6 +490,10 @@ func PhoneHomeTopBarUtilities(c *ui.Context, opts PhoneHomeTopBarUtilitiesOpts) 
 		}
 	}
 	capsule.Children(func() {
+		for _, lead := range opts.LeadingItems {
+			item := lead
+			renderItem(item.Key, item.Label, item.Icon, item.OnClick)
+		}
 		renderItem(opts.KeyPrefix+"-theme-toggle", opts.Tx.SidebarToggleAppearance(), themeIcon, opts.OnToggleTheme)
 		renderItem(opts.KeyPrefix+"-settings-btn", opts.Tx.SidebarOpenSettings(), SettingsIcon, opts.OnOpenSettings)
 	})

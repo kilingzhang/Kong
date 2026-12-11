@@ -138,10 +138,20 @@ func (a *app) blockWorkspaceServerID(blk *UIBlock) string {
 }
 
 func (a *app) blockWorkspaceServerIDByID(blockID string) string {
-	if blockID == "" || a.layout == nil {
+	if blockID == "" {
 		return localServerID
 	}
-	return a.blockWorkspaceServerID(a.layout.Blocks[blockID])
+	if a.layout != nil {
+		if blk := a.layout.Blocks[blockID]; blk != nil {
+			return a.blockWorkspaceServerID(blk)
+		}
+	}
+	if a.subsystems.chat != nil {
+		if blk := a.subsystems.chat.SessionOverviewPreviewBlock(blockID); blk != nil {
+			return a.blockWorkspaceServerID(blk)
+		}
+	}
+	return localServerID
 }
 
 type gatewayHost struct {

@@ -81,6 +81,8 @@ func pairedDeviceSubtitle(tx locales.Messages, device kongproto.PairedClientSumm
 		source = tx.DevicesPairedSourceICloud()
 	} else if strings.EqualFold(strings.TrimSpace(device.Kind), "tailscale") {
 		source = "Tailscale"
+	} else if device.AutoPaired {
+		source = tx.DevicesPairedSourceAuto()
 	}
 	switch {
 	case !device.LastSeenAt.IsZero():
@@ -141,24 +143,42 @@ func (d *Controller) nodePairedDevicesSubpage(c *ui.Context, p kit.Palette, card
 func (d *Controller) renderPairedDeviceControls(c *ui.Context, p kit.Palette, m deviceNodeView, credential kongproto.PairedClientSummary, onRevoke func()) {
 	tx := d.host.Tx(c)
 	key := m.serverID + "-" + credential.ID
+	// Grants belong to the computer that shares its desktop. A paired device
+	// must not be able to restore a grant the owner turned off, so the three
+	// switches appear only in the local UI on that computer.
+	localOwner := m.isIngress && m.isLocalUnix
+	showViewControl := localOwner && d.host.TargetSupportsRemoteDesktop(m.serverID)
+	showExec := localOwner && m.pairView.onSetRemoteExec != nil
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if d.host.TargetSupportsRemoteDesktop(m.serverID) {
+		if showViewControl || showExec {
 			view, control := credential.HostScreenView, credential.HostDesktopControl
 			ui.Column(c).Gap(4).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.RemoteHostAllowView()).FontSize(11.5).TextColor(p.Muted)
-					kit.SettingsSwitchKeyed(c.Key("node-paired-view-"+key), &view).
-						Disabled(m.disabled).OnChange(func() {
-						m.pairView.onSetDevicePerms(credential.ID, view, control && view)
+				if showViewControl {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tx.RemoteHostAllowView()).FontSize(11.5).TextColor(p.Muted)
+						kit.SettingsSwitchKeyed(c.Key("node-paired-view-"+key), &view).
+							Disabled(m.disabled).OnChange(func() {
+							m.pairView.onSetDevicePerms(credential.ID, view, control && view)
+						})
 					})
-				})
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.RemoteHostAllowControl()).FontSize(11.5).TextColor(p.Muted)
-					kit.SettingsSwitchKeyed(c.Key("node-paired-ctrl-"+key), &control).
-						Disabled(m.disabled).OnChange(func() {
-						m.pairView.onSetDevicePerms(credential.ID, view || control, control)
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tx.RemoteHostAllowControl()).FontSize(11.5).TextColor(p.Muted)
+						kit.SettingsSwitchKeyed(c.Key("node-paired-ctrl-"+key), &control).
+							Disabled(m.disabled).OnChange(func() {
+							m.pairView.onSetDevicePerms(credential.ID, view || control, control)
+						})
 					})
-				})
+				}
+				if showExec {
+					exec := credential.RemoteExec
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tx.DevicesPairedAllowExec()).FontSize(11.5).TextColor(p.Muted)
+						kit.SettingsSwitchKeyed(c.Key("node-paired-exec-"+key), &exec).
+							Disabled(m.disabled).OnChange(func() {
+							m.pairView.onSetRemoteExec(credential.ID, exec)
+						})
+					})
+				}
 			})
 		}
 		kit.SettingsDangerButton(c, "server-revoke-paired-"+key, p, tx.ServerRevoke()).

@@ -47,6 +47,7 @@ type Host interface {
 	SettleActiveOrSelectedSession() bool
 	JumpNextAttentionSession() bool
 	ToggleDecisionDeck() bool
+	ToggleSessionOverview()
 	ToggleQuickPalette(commandMode bool)
 	ToggleScreensaver()
 	ToggleLayoutGuides()

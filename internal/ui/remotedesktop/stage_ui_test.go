@@ -421,18 +421,21 @@ func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testi
 	if !r.remoteDesktopIsAppMode(st) {
 		t.Fatalf("expected phone viewport to default to App Mode, got viewMode=%q", st.appLib.viewMode)
 	}
-	if tt.Focused("桌面配对码") || tt.Focused("配对码") {
+	tx := h.Msg()
+	pinLabel := tx.RemoteDesktopPairingPIN()
+	codeLabel := tx.RemoteDesktopPairingCode()
+	if tt.Focused(pinLabel) || tt.Focused(codeLabel) {
 		t.Fatal("pairing modal auto-focused a TextInput on open, which triggers iOS keyboard bounce loops")
 	}
 
-	tt.Click("桌面配对码")
+	tt.Click(pinLabel)
 	tt.Frame()
-	if !tt.Focused("桌面配对码") {
+	if !tt.Focused(pinLabel) {
 		t.Fatal("expected tapping PIN input to focus it")
 	}
 	tt.ClickAt(20, 760)
 	tt.Frame()
-	if tt.Focused("桌面配对码") || tt.Focused("配对码") {
+	if tt.Focused(pinLabel) || tt.Focused(codeLabel) {
 		t.Fatal("tapping outside the pairing card bounced focus back into a TextInput")
 	}
 
@@ -442,6 +445,98 @@ func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testi
 	tt.Frame()
 	if r.IsOpen() {
 		t.Fatal("expected Close button in mobile App Mode pairing stage to dismiss Remote Desktop")
+	}
+}
+
+func TestRemoteDesktopWindowsPairingUsesComputerCopy(t *testing.T) {
+	r, h := newTestController(t)
+	h.lang = "zh-Hans"
+	h.desktop = false
+	h.phone = true
+	h.hosts = []kongproto.HostRecord{{
+		ID:     "rec-win",
+		HostID: "host-win",
+		Label:  "build-pc",
+		Card:   &kongproto.NodeCard{Platform: "windows"},
+	}}
+
+	st := r.remoteDesktopState()
+	st.open = true
+	st.gen = 1
+	st.recordID = "rec-win"
+	st.hostID = "host-win"
+	st.label = "build-pc"
+	st.phase = remoteDesktopNeedsPairing
+
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		h.ViewportSize(c)
+		r.remoteDesktopDialog(c, kit.Colors(false))
+	}, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+
+	tx := h.Msg()
+	if !tt.HasText(tx.RemoteDesktopPairingDetail()) {
+		t.Fatalf("expected generic pairing detail, got %v", tt.Texts())
+	}
+	if tt.HasText(tx.RemoteDesktopTryAppleShare()) {
+		t.Fatalf("did not expect Apple Screen Sharing action for a Windows host, got %v", tt.Texts())
+	}
+
+	ttMode := ui.NewTester(func(c *ui.Context) {
+		r.renderRDConnectionModeSwitch(c, remoteDesktopChrome(kit.Colors(false)), tx, st, false)
+	}, 420, 120)
+	ttMode.Frame()
+	if ttMode.HasText(tx.RemoteDesktopConnModeAppleShare()) {
+		t.Fatalf("did not expect Apple Screen Sharing mode for a Windows host, got %v", ttMode.Texts())
+	}
+	if !ttMode.HasText(tx.RemoteDesktopConnModeKong()) {
+		t.Fatalf("expected Kong Server mode for a Windows host, got %v", ttMode.Texts())
+	}
+}
+
+func TestRemoteDesktopModifierLabelsFollowHostOS(t *testing.T) {
+	r, h := newTestController(t)
+	h.desktop = true
+	h.lang = "en"
+	h.hosts = []kongproto.HostRecord{{
+		ID:     "rec-win",
+		HostID: "host-win",
+		Label:  "build-pc",
+		Card:   &kongproto.NodeCard{Platform: "windows"},
+	}}
+
+	st := r.remoteDesktopState()
+	st.recordID = "rec-win"
+	st.hostID = "host-win"
+	st.status.Platform = "windows"
+	st.softKB.modifiers = map[string]bool{}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		r.renderDesktopCommandModifiersAndFnKeys(c, remoteDesktopChrome(kit.Colors(false)), h.Msg(), st)
+	}, 460, 240)
+	tt.Frame()
+	for _, want := range []string{"Win", "Ctrl", "Alt", "Shift"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q modifier for a Windows host, got %v", want, tt.Texts())
+		}
+	}
+	for _, unwanted := range []string{"Cmd", "Opt"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("did not expect %q modifier for a Windows host, got %v", unwanted, tt.Texts())
+		}
+	}
+	if got := r.remoteDesktopModifierSymbol(st, h.Msg(), "cmd"); got != "Win" {
+		t.Fatalf("Windows touch cmd label = %q, want Win", got)
+	}
+
+	st.status.Platform = "darwin"
+	if got := r.remoteDesktopModifierSymbol(st, h.Msg(), "cmd"); got != "⌘" {
+		t.Fatalf("macOS touch cmd label = %q, want ⌘", got)
+	}
+	if got := r.remoteDesktopModifierLabel(st, h.Msg(), "alt"); got != "Opt" {
+		t.Fatalf("macOS alt label = %q, want Opt", got)
 	}
 }
 
@@ -762,4 +857,3 @@ func TestRemoteDesktopMobileEmbeddedStageAndHUDState(t *testing.T) {
 			st.appLib.viewMode, st.appLib.appModeHome, st.cursorClip.trackpadMode)
 	}
 }
-

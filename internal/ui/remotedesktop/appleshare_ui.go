@@ -9,6 +9,83 @@ import (
 	"kong/locales"
 )
 
+func remoteDesktopHostRecordPlatform(rec kongproto.HostRecord) string {
+	if rec.Card == nil {
+		return ""
+	}
+	if platform := kongproto.PlatformSlugForGOOS(rec.Card.Platform); platform != "" {
+		return platform
+	}
+	return kongproto.PlatformSlugForGOOS(rec.Card.Capabilities.OS)
+}
+
+func remoteDesktopHostRecordSupportsAppleShare(rec kongproto.HostRecord) bool {
+	platform := remoteDesktopHostRecordPlatform(rec)
+	return platform == "" || platform == "macos"
+}
+
+func (r *Controller) remoteDesktopHostPlatform(st *remoteDesktopState) string {
+	if st == nil {
+		return ""
+	}
+	if platform := kongproto.PlatformSlugForGOOS(st.status.Platform); platform != "" {
+		return platform
+	}
+	rec := r.remoteHostRecord(kit.FirstNonEmptyString(st.recordID, st.hostID))
+	return remoteDesktopHostRecordPlatform(rec)
+}
+
+func (r *Controller) remoteDesktopSupportsAppleShare(st *remoteDesktopState) bool {
+	platform := r.remoteDesktopHostPlatform(st)
+	return platform == "" || platform == "macos"
+}
+
+// remoteDesktopModifierLabel names the modifier as the host keyboard does:
+// Windows shows Win/Ctrl/Alt/Shift, macOS keeps its own key names.
+func (r *Controller) remoteDesktopModifierLabel(st *remoteDesktopState, tx locales.Messages, id string) string {
+	if r.remoteDesktopHostPlatform(st) == "windows" {
+		switch id {
+		case "cmd":
+			return "Win"
+		case "ctrl":
+			return "Ctrl"
+		case "alt":
+			return "Alt"
+		case "shift":
+			return "Shift"
+		}
+	}
+	switch id {
+	case "cmd":
+		return tx.RemoteDesktopKeyCmd()
+	case "ctrl":
+		return tx.RemoteDesktopKeyCtrl()
+	case "alt":
+		return tx.RemoteDesktopKeyOpt()
+	case "shift":
+		return tx.RemoteDesktopKeyShift()
+	}
+	return id
+}
+
+// remoteDesktopModifierSymbol is the compact touch-key label for a modifier.
+func (r *Controller) remoteDesktopModifierSymbol(st *remoteDesktopState, tx locales.Messages, id string) string {
+	if r.remoteDesktopHostPlatform(st) == "windows" {
+		return r.remoteDesktopModifierLabel(st, tx, id)
+	}
+	switch id {
+	case "cmd":
+		return "⌘"
+	case "ctrl":
+		return "⌃"
+	case "alt":
+		return "⌥"
+	case "shift":
+		return "⇧"
+	}
+	return r.remoteDesktopModifierLabel(st, tx, id)
+}
+
 func (r *Controller) renderRDAppleShareAuthStage(c *ui.Context, p kit.Palette, ch rdChromePalette, tx locales.Messages, closePanel func()) {
 	st := r.remoteDesktopState()
 	as := st.ensureApple()
@@ -120,18 +197,24 @@ func (r *Controller) renderRDAppleShareAuthStage(c *ui.Context, p kit.Palette, c
 
 func (r *Controller) renderRDConnectionModeSwitch(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState, mobile bool) {
 	pref := st.applePreferredMode()
+	if pref == kongproto.RemoteDesktopModeAppleShare && !r.remoteDesktopSupportsAppleShare(st) {
+		pref = kongproto.RemoteDesktopModeKong
+	}
 	ui.Column(c).FillWidth().Gap(5).Children(func() {
 		ui.Text(c, tx.RemoteDesktopConnModeLabel()).FontSize(11).FontWeight(500).TextColor(ch.fgMuted)
 		ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(9).Background(ch.pillBg).Children(func() {
-			items := []struct {
+			type modeItem struct {
 				key    string
 				label  string
 				mode   kongproto.RemoteDesktopMode
 				active bool
-			}{
+			}
+			items := []modeItem{
 				{"rd-cm-auto", tx.RemoteDesktopConnModeAuto(), kongproto.RemoteDesktopModeAuto, pref == kongproto.RemoteDesktopModeAuto},
 				{"rd-cm-kong", tx.RemoteDesktopConnModeKong(), kongproto.RemoteDesktopModeKong, pref == kongproto.RemoteDesktopModeKong},
-				{"rd-cm-apple", tx.RemoteDesktopConnModeAppleShare(), kongproto.RemoteDesktopModeAppleShare, pref == kongproto.RemoteDesktopModeAppleShare},
+			}
+			if r.remoteDesktopSupportsAppleShare(st) {
+				items = append(items, modeItem{"rd-cm-apple", tx.RemoteDesktopConnModeAppleShare(), kongproto.RemoteDesktopModeAppleShare, pref == kongproto.RemoteDesktopModeAppleShare})
 			}
 			for _, it := range items {
 				h := float32(26)
@@ -230,6 +313,9 @@ func (r *Controller) renderRDAppleShareInfoControls(c *ui.Context, ch rdChromePa
 
 func (r *Controller) renderRDNoticeModeSwitchButton(c *ui.Context, ch rdChromePalette, tx locales.Messages, st *remoteDesktopState) {
 	if st == nil {
+		return
+	}
+	if !st.isAppleShare() && !r.remoteDesktopSupportsAppleShare(st) {
 		return
 	}
 	if st.isAppleShare() {

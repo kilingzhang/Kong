@@ -93,6 +93,7 @@ type HostTransportPort interface {
 	HostConnSnapshot(hostID string) (HostConnInfo, bool)
 	ClientLabelLookup() func(context.Context) string
 	FetchICloudPeerHosts(ctx context.Context)
+	EnsureRemoteDesktopAutoPair(ctx context.Context, rec kongproto.HostRecord) (kongproto.HostRecord, bool)
 	IngressHostSnapshot() IngressHostSnapshot
 	HostEnrichmentSnapshot() HostEnrichmentSnapshot
 	PersistPairedHost(rec kongproto.HostRecord)

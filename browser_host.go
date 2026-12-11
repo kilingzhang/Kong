@@ -124,3 +124,30 @@ func (a *app) openInternalBrowserURL(anchorBlockID, serverID, rawURL string) boo
 	}
 	return a.subsystems.browser.Open(anchorBlockID, serverID, rawURL)
 }
+
+// navigateFocusedBrowserHistory moves the history of the browser tab in the
+// focused Right Panel, and reports whether a browser tab consumed the command.
+func (a *app) navigateFocusedBrowserHistory(delta int) bool {
+	if a == nil {
+		return false
+	}
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	if win == nil {
+		return false
+	}
+	blk := wl.Blocks[win.FocusedBlockID]
+	if blk == nil || blk.Kind != blockKindRightPanel {
+		return false
+	}
+	page := browserPage(a.wsCtrl().ActiveRightPanelBrowserPage(blk))
+	if page == nil {
+		return false
+	}
+	if delta < 0 {
+		a.subsystems.browser.GoBack(page)
+	} else {
+		a.subsystems.browser.GoForward(page)
+	}
+	return true
+}

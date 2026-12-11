@@ -28,7 +28,7 @@ func (f *routeFailure) text(tx locales.Messages, host string) string {
 	case errors.Is(f.err, kongrpc.ErrBrowseUnsupported):
 		return tx.RpBrowserRouteOutdated(host)
 	}
-	return tx.RpBrowserRouteUnreachable(host, f.err.Error())
+	return tx.RpBrowserRouteUnreachable(host)
 }
 
 // errorText is what went wrong with the page, "" if nothing did.
@@ -37,6 +37,19 @@ func (s *PageSurface) errorText(tx locales.Messages) string {
 		return s.routeFailure.text(tx, s.route.Label())
 	}
 	return s.BrowserErr
+}
+
+// errorDetail is the technical cause behind errorText, "" when the message
+// already says all there is.
+func (s *PageSurface) errorDetail() string {
+	if s == nil || s.routeFailure == nil || s.routeFailure.err == nil {
+		return ""
+	}
+	err := s.routeFailure.err
+	if errors.Is(err, nodebridge.ErrPortInUse) || errors.Is(err, nodebridge.ErrPortReserved) || errors.Is(err, kongrpc.ErrBrowseUnsupported) {
+		return ""
+	}
+	return err.Error()
 }
 
 // loopbackPort returns the port of a localhost address.
@@ -59,6 +72,7 @@ func (c *Controller) navigateThroughRoute(s *PageSurface, norm string) bool {
 	// A server bound to every address is reached as localhost.
 	norm = strings.Replace(norm, "://0.0.0.0", "://localhost", 1)
 	s.BrowserURL, s.BrowserDraft = norm, norm
+	s.Loading = true
 	s.routeSeq++
 	s.routePending, s.routeFailure = true, nil
 	lease, seq := s.route, s.routeSeq
@@ -70,9 +84,12 @@ func (c *Controller) navigateThroughRoute(s *PageSurface, norm string) bool {
 		}
 		s.routePending = false
 		if err != nil {
+			s.Loading = false
 			s.routeFailure = &routeFailure{port: port, err: err}
 		} else {
-			c.loadRouted(s, opts, norm)
+			if !c.loadRouted(s, opts, norm) {
+				s.Loading = false
+			}
 		}
 		c.host.InvalidateAllWindows()
 	}
@@ -89,17 +106,18 @@ func (c *Controller) navigateThroughRoute(s *PageSurface, norm string) bool {
 	return true
 }
 
-// loadRouted loads rawURL in the page's view, making one on the route first.
-func (c *Controller) loadRouted(s *PageSurface, opts mygo.PageOptions, rawURL string) {
+// loadRouted loads rawURL in the page's view, making one on the route first,
+// and reports whether the load started.
+func (c *Controller) loadRouted(s *PageSurface, opts mygo.PageOptions, rawURL string) bool {
 	window := c.host.MainWindow()
 	if !c.host.RuntimeReady() || window == nil || window.IsDestroyed() {
-		return
+		return false
 	}
 	if s.BrowserView == nil || s.BrowserView.IsDestroyed() {
 		wv, err := window.NewWebView(mygo.WebViewOptions{BackgroundColor: c.pageBackground(), Page: opts})
 		if err != nil {
 			s.BrowserErr = err.Error()
-			return
+			return false
 		}
 		s.BrowserView = wv
 		c.bindBrowserPageHandlers(s, wv)
@@ -107,5 +125,8 @@ func (c *Controller) loadRouted(s *PageSurface, opts mygo.PageOptions, rawURL st
 	}
 	if err := s.BrowserView.Page().LoadURL(rawURL); err != nil {
 		s.BrowserErr = err.Error()
+		return false
 	}
+	s.Loading = true
+	return true
 }

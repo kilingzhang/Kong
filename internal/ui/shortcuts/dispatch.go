@@ -109,6 +109,8 @@ func (s *Controller) executeClientControl(id string) (bool, bool) {
 		return s.host.JumpNextAttentionSession(), true
 	case "session.decision_deck":
 		return s.host.ToggleDecisionDeck(), true
+	case "session.overview":
+		s.host.ToggleSessionOverview()
 	case "session.switch":
 		s.host.ToggleQuickPalette(false)
 	case "client.palette.toggle":
