@@ -13,13 +13,17 @@ failure to a minimal sequence and prints a `tpbt1_…` replay token.
 
 | Path | Purpose |
 |---|---|
-| `bridge/main.go` | Go bridge: `--target batcher`, `--target binop`, `--target screen`, `--target queue` |
+| `bridge/main.go` | Go bridge: `--target batcher`, `binop`, `screen`, `queue`, `stream`, `sysev` |
 | `bridge/queue.go` | Hermetic `agentsvc.Service`, mock Claude driver, queue/dedup ops |
+| `bridge/stream.go` | Session event replay ring: emit, last seq, replay from a cursor |
+| `bridge/sysev.go` | System event channel, unified drain, failure/interleave hooks |
 | `lib/bridge.ts` | Spawns the bridge and speaks its request/reply protocol |
 | `batcher.tear.ts` | `agentsvc.DeltaBatcher`: coalescing, flushes, chunking, close |
 | `binop.tear.ts` | `agentsvc.BinaryOpTracker`: install/update/check/remove lifecycle |
 | `screen.tear.ts` | `agentproto.TerminalOutputScreenState`: ANSI/CR screen reducer |
 | `queue.tear.ts` | Queue ordering, `client_message_id` replay, drain/steer record upgrade |
+| `stream.tear.ts` | Event replay: seq assignment, ring wraparound, eviction gaps |
+| `sysev.tear.ts` | System event priority, batch caps, failed-dispatch restore |
 | `smoke.tear.ts` | Minimal in-process sanity test for the Tear setup |
 
 ## Run
@@ -32,14 +36,16 @@ npx tear test batcher.tear.ts --runs 200
 npx tear test binop.tear.ts --runs 200
 npx tear test screen.tear.ts --runs 200
 npx tear test queue.tear.ts --runs 200
+npx tear test stream.tear.ts --runs 200
+npx tear test sysev.tear.ts --runs 200
 ```
 
-`npm test` runs all four. `--seed N` reruns a search; a failure prints its own
+`npm test` runs all six. `--seed N` reruns a search; a failure prints its own
 `--replay tpbt1_…` command. Known bugs found by a model are declared with
 `knownBug(...)`, so a normal run skips them and keeps exploring; add
 `--masks run` to fail on them and print a replay token. The binop and screen
-models use `knownBug` for findings 1-3; the queue model has no masked bugs
-since findings 4-5 were fixed.
+models use `knownBug` for findings 1-3; the queue, stream and sysev models have
+no masked bugs since findings 4-6 were fixed.
 
 The queue target builds a real `agentsvc.Service` in `.bin/queue-state` with a
 mock Claude driver, so `DrainNextQueuedTurn` and `SteerQueuedTurn` start turns
@@ -48,13 +54,27 @@ process, which resets the state directory. The mock's `SteerTurn` succeeds when
 a turn is active, so the model covers both steer outcomes: a live steer merged
 into the running turn, and the fallback that starts a fresh turn.
 
+The stream target drives `EmitSessionEvent`, `SessionLastSeq` and
+`ReplayEventsSince` across three session ids. Payloads range from a few bytes
+to over the 2 MiB per-event cap, so the ring wraps, evicts and caches; the
+model checks seq assignment, the last-seq bookkeeping, and that a replay from a
+cursor returns exactly the retained contiguous suffix, or an honest gap.
+
+The sysev target runs a real `agentsvc.Service` with a caller session and a
+target session, so `HandleSessionSendMCP` produces real `session_message`
+system events through `FormatSystemEventPrompt`. It covers priority ordering,
+the 20-event / 128 KiB batch caps, direct dispatch on an idle session, the
+user-turn queue as the competing channel, and failed starts: the mock driver
+can fail the next start and optionally send a new system or user message from
+inside that failing start, which pinned down the restore order (finding 6).
+
 ## Findings
 
 These were found by the models in this directory. Findings 1-3 are deliberately
 left unfixed (the Tear workflow reports before changing product code) and are
-declared with `knownBug` so the rest of the model keeps running. Findings 4-5
-were fixed on 2026-12-11; the queue model now asserts the fixed behavior
-directly, and the Go tests named below keep them from regressing.
+declared with `knownBug` so the rest of the model keeps running. Findings 4-6
+were fixed on 2026-12-11; the queue and sysev models now assert the fixed
+behavior directly, and the Go tests named below keep them from regressing.
 
 1. **A deadline without a timeout string is reported as a cancellation.**
    `BinaryOpTracker.FinishErr` (`internal/agentsvc/bin_op_machine.go:121`)
@@ -121,6 +141,33 @@ directly, and the Go tests named below keep them from regressing.
    with `steerTurnID` set but no `ExistingClientTurn` result for `k1`, and a
    direct bridge retry re-enqueued `k1`; both now replay the turn.
    `TestSteerQueuedTurnUpgradesClientMessageReplay` keeps this fixed.
+
+6. **A failed dispatch restore buried messages that arrived while the start
+   was failing, including priority ones.** **Fixed 2026-12-11.**
+   `drainPendingSystemEvents` (`internal/agentsvc/system_event_queue.go`) pops
+   the candidate batch, tries to start the turn, and on failure used to
+   restore the queue as `batch + cur`. `DrainNextQueuedTurn`
+   (`internal/agentsvc/queue.go`) did the same with `[qt] + cur` for the user
+   channel. A message that landed between the pop and the restore sat at the
+   head of `cur`, so the rejected work was put back in front of it. For a
+   `priority: true` send this violated the documented contract "enqueue ahead
+   of normal queued turns" (`internal/agentsvc/ctrlmcp/session_policy.go:34`):
+   the priority message waited behind the work that just failed to start.
+   Minimal counterexample: queue one normal system event, then drain while the
+   start fails and one priority system event arrives during it. The queue ended
+   up `[normal, priority]` instead of `[priority, normal]`; the user channel
+   had the same behavior. Found by `sysev.tear.ts` (2-step shrink, replay token
+   `tpbt1_VFBCVAEBAxkeFdZKI4UCAAAJAAEAAgABAAABAAAKCwAAAQAAAACm85o4` with
+   `--masks run`). The fix snapshots both queues under `queueMu` right after
+   the pop and, on restore, keeps the items that appeared ahead of that
+   snapshot (`leadingArrivalCount`) in front of the restored batch or turn.
+   That preserves the original order when nothing arrives, which matters for
+   pre-existing priority items behind the popped candidate.
+   `TestSystemEventBatchDrainAndRestore/failed_system_drain_keeps_priority_arrival_ahead`
+   and `.../failed_user_drain_keeps_priority_arrival_ahead`
+   (`internal/agentsvc/system_event_queue_test.go`) fail on the old restore
+   order (`[normal, priority]`) and pass after the fix; the sysev model now
+   asserts the order directly.
 
 The queue model also pins down two deliberate behaviors rather than bugs: a
 retry after its queued item was removed by the user re-enqueues the message once

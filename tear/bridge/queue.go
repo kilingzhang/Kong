@@ -460,10 +460,50 @@ func (s *queueServer) stress(a queueAction) []stressRound {
 // starts turns synchronously. It exists so queue drains complete without a
 // real provider binary.
 type tearMockDriver struct {
-	mu     sync.Mutex
-	live   map[string]*tearMockSession
-	starts int
-	err    error
+	mu             sync.Mutex
+	live           map[string]*tearMockSession
+	starts         int
+	err            error
+	startLog       []tearMockStart
+	beforeErrStart func()
+}
+
+type tearMockStart struct {
+	turnID string
+	prompt string
+}
+
+func (d *tearMockDriver) setErr(err error) {
+	d.mu.Lock()
+	d.err = err
+	d.mu.Unlock()
+}
+
+func (d *tearMockDriver) setBeforeErrStart(fn func()) {
+	d.mu.Lock()
+	d.beforeErrStart = fn
+	d.mu.Unlock()
+}
+
+func (d *tearMockDriver) clearErr() {
+	d.setErr(nil)
+}
+
+func (d *tearMockDriver) startCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.startLog)
+}
+
+func (d *tearMockDriver) startsSince(n int) []tearMockStart {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if n < 0 || n > len(d.startLog) {
+		n = len(d.startLog)
+	}
+	out := make([]tearMockStart, len(d.startLog)-n)
+	copy(out, d.startLog[n:])
+	return out
 }
 
 func newTearMockDriver() *tearMockDriver {
@@ -525,11 +565,16 @@ func (s *tearMockSession) StartTurn(_ context.Context, req agentsvc.ProviderTurn
 	s.drv.mu.Lock()
 	if s.drv.err != nil {
 		err := s.drv.err
+		hook := s.drv.beforeErrStart
 		s.drv.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		return "", err
 	}
 	s.drv.starts++
 	turnID := fmt.Sprintf("tear-turn-%d", s.drv.starts)
+	s.drv.startLog = append(s.drv.startLog, tearMockStart{turnID: turnID, prompt: req.Prompt})
 	s.drv.mu.Unlock()
 
 	s.mu.Lock()

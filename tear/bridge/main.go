@@ -8,6 +8,8 @@
 //	--target binop    agentsvc.BinaryOpTracker
 //	--target screen   agentproto.TerminalOutputScreenState
 //	--target queue    agentsvc queue and client-turn dedup
+//	--target stream   agentsvc session event replay runtime
+//	--target sysev    agentsvc system event queue and unified drain
 package main
 
 import (
@@ -55,6 +57,10 @@ func main() {
 		handle = newScreenServer().handle
 	case "queue":
 		handle = newQueueServer().handle
+	case "stream":
+		handle = newStreamServer().handle
+	case "sysev":
+		handle = newSysevServer().handle
 	default:
 		fmt.Fprintf(os.Stderr, "unknown target %q\n", *target)
 		os.Exit(2)
