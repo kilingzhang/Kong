@@ -16,6 +16,7 @@ NOTES_FILE=""
 BETA=0
 SKIP_DMG=0
 SKIP_WINDOWS=0
+SKIP_MESH_GATE=0
 EXTRA_ARGS=()
 IOS_PID=""
 IOS_LOG=""
@@ -285,7 +286,7 @@ while [ "$#" -gt 0 ]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: script/publish-release.sh --publish [--beta] [--skip-windows] [--notes-file FILE] [--sign "Developer ID ..."]
+Usage: script/publish-release.sh --publish [--beta] [--skip-windows] [--skip-mesh-gate] [--notes-file FILE] [--sign "Developer ID ..."]
        script/publish-release.sh --publish [--beta] [--skip-windows] --resume-ios [--notes-file FILE]
        script/publish-release.sh (--upload|--publish) [--beta] [--skip-windows] --resume-upload [--notes-file FILE] [--sign "Developer ID ..."]
        script/publish-release.sh [--upload] [--beta] [--skip-windows] [--sign "Developer ID ..."] [-- extra mygo build flags]
@@ -310,6 +311,10 @@ It validates the tickets on the uploaded macOS assets before publishing.
 and stapled macOS artifacts already exist under build/darwin-arm64/, finishes
 any missing server tarballs, uploads all assets concurrently, and (with
 --publish) completes the paired TestFlight release.
+--skip-mesh-gate skips the mesh network gate. Pass it only when the gate is
+not needed for this run, such as a retry whose code cannot affect mesh
+behavior and whose earlier attempt already passed the gate; the log states
+that the run skipped it. Ordinary releases run the gate.
 --notes-file supplies GitHub release notes. Otherwise the draft notes are used.
 --upload notarizes and uploads macOS assets without running the paired release.
 Without --publish or --upload, the script only builds signed macOS artifacts.
@@ -333,6 +338,10 @@ EOF
       ;;
     --skip-windows)
       SKIP_WINDOWS=1
+      shift
+      ;;
+    --skip-mesh-gate)
+      SKIP_MESH_GATE=1
       shift
       ;;
     *)
@@ -1147,9 +1156,13 @@ if [ -d "$REPO_ROOT/internal/remotehost/swift" ]; then
 fi
 
 if [ "$DO_PUBLISH" -eq 1 ]; then
-  # Timing rows must run alone, so the gate runs before the parallel suite.
-  step "Running the mesh network gate (docs/specs/mesh-network.md section 7)"
-  "$SCRIPT_DIR/mesh-gate.sh"
+  if [ "$SKIP_MESH_GATE" -eq 1 ]; then
+    step "Skipping the mesh network gate (--skip-mesh-gate); this run has no mesh gate result"
+  else
+    # Timing rows must run alone, so the gate runs before the parallel suite.
+    step "Running the mesh network gate (docs/specs/mesh-network.md section 7)"
+    "$SCRIPT_DIR/mesh-gate.sh"
+  fi
   step "Running full Kong test suite and iOS IPA build in parallel"
   run_parallel_failfast \
     "tests" "env -u KONG_SERVER_SOCK -u KONG_SERVER -u KONG_STATE_DIR -u KONG_PREFERENCES_PATH CI=true KONG_LIVE_PREVIEW=0 \"$SCRIPT_DIR/test.sh\"" \
