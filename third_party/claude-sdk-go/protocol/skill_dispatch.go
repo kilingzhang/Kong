@@ -15,6 +15,11 @@ type SkillTarget struct {
 	CommandName        string
 }
 
+// AgentsPluginCommandPrefix is the Claude Code plugin namespace for the
+// universal .agents/skills view synthesized by Kong. Keep it in sync with
+// the "agents" plugin manifest written by EnsureClaudeAgentsPluginView.
+const AgentsPluginCommandPrefix = "agents:"
+
 // SkillDispatch holds the split text blocks for Claude Code's single-leading-slash expansion rule.
 type SkillDispatch struct {
 	LeadingText string
@@ -43,7 +48,7 @@ func InferPluginCommandName(name, path string) string {
 	}
 	slash := filepath.ToSlash(path)
 	if strings.Contains(slash, "/.agents/skills/") || strings.Contains(slash, "/claude-agents-view/") {
-		return "agents-skills:" + name
+		return AgentsPluginCommandPrefix + name
 	}
 	return ""
 }

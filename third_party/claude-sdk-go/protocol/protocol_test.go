@@ -22,6 +22,18 @@ func TestGenerateUUIDv4Format(t *testing.T) {
 	}
 }
 
+func TestInferPluginCommandName(t *testing.T) {
+	if got := InferPluginCommandName("outline", "/repo/.agents/skills/outline/SKILL.md"); got != AgentsPluginCommandPrefix+"outline" {
+		t.Fatalf("InferPluginCommandName(.agents) = %q, want %q", got, AgentsPluginCommandPrefix+"outline")
+	}
+	if got := InferPluginCommandName("outline", "/state/extensions-runtime/claude-agents-view/global/skills/outline/SKILL.md"); got != AgentsPluginCommandPrefix+"outline" {
+		t.Fatalf("InferPluginCommandName(plugin view) = %q, want %q", got, AgentsPluginCommandPrefix+"outline")
+	}
+	if got := InferPluginCommandName("lang-refactor", "/home/me/.claude/skills/lang-refactor/SKILL.md"); got != "" {
+		t.Fatalf("InferPluginCommandName(native) = %q, want empty", got)
+	}
+}
+
 func TestWritesUpdatesAsThinking(t *testing.T) {
 	cases := map[string]bool{
 		"claude-sonnet-4-6":      false,
