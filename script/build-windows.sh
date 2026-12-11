@@ -324,26 +324,9 @@ for arch in ${ARCHES//,/ }; do
     go build -trimpath -ldflags "-s -w -X kong/internal/kongd.ServerDomainHash=$SERVER_DOMAIN_SHA" -o "$helper_dir/KongServer.exe" ./cmd/kong
   # Winhost.dll belongs to the server closure (remote desktop host), so it
   # ships beside the helper and staging copies it into the version directory.
-  winhost_src=""
-  for cand in \
-    "$OUT_ROOT/windows-${arch}/Winhost.dll" \
-    "$REPO_ROOT/build/windows-${arch}/Winhost.dll" \
-    "$REPO_ROOT/.mygo/native/windows-${arch}/Winhost.dll"
-  do
-    if [ -f "$cand" ]; then
-      winhost_src="$cand"
-      break
-    fi
-  done
-  if [ -z "$winhost_src" ]; then
-    GOWORK=off go tool mygo native build -target "windows-${arch}" -lang rust internal/remotehost/winhost
-    winhost_src="$REPO_ROOT/.mygo/native/windows-${arch}/Winhost.dll"
-  fi
-  if [ ! -f "$winhost_src" ]; then
-    echo "error: Winhost.dll is missing for windows-${arch}" >&2
-    exit 1
-  fi
-  cp -L "$winhost_src" "$helper_dir/Winhost.dll"
+  # The app does not link it, so mygo build never compares it with its
+  # sources: it is built here, from the sources of this tree.
+  "$SCRIPT_DIR/windows-native-lib.sh" "$arch" internal/remotehost/winhost Winhost.dll "$helper_dir/Winhost.dll"
 done
 
 echo "==> Building Kong desktop app for $PLATFORMS"
