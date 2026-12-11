@@ -921,8 +921,10 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 
-			if _, ok := tt.Find(a.msg().AgentSideChatFleeting()); !ok {
-				t.Fatalf("%s: missing Side chat badge in Right Panel header", cfg.name)
+			// A side chat in the Right Panel names the session it came from
+			// instead of showing the standalone Side chat badge.
+			if _, ok := tt.Find(a.msg().AgentSideChatFromParent(parent.Title)); !ok {
+				t.Fatalf("%s: missing Side chat parent context in Right Panel header; texts=%v", cfg.name, tt.Texts())
 			}
 			for _, label := range []string{a.msg().AgentSideChatBringBack(), a.msg().AgentSideChatDelete(), a.msg().AgentSideChatPromote()} {
 				if !tt.HasText(label) {

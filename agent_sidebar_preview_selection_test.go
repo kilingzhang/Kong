@@ -172,6 +172,8 @@ func TestSidebarHoverPreviewUpdatesAfterModelAndAgentSwitch(t *testing.T) {
 	pv := a.chatCtrl().State.EnsurePaneView(blk.ID)
 	a.chatCtrl().SelectComposerEngineAndModel(tx, blk, pv, localServerID, agentproto.EngineAntigravity, "gemini-pro-orchestrator-neon", true)
 	tt.Frame()
+	click(t, tt, tx.AgentSwitchConfirmAction())
+	tt.Frame()
 
 	card = hoverRow()
 	if !hoverCardPopupContainsText(tt, card, agyLabel) || !hoverCardPopupContainsText(tt, card, "Orchestrator (Neon)") {
@@ -197,6 +199,8 @@ func TestSidebarHoverPreviewUpdatesAfterModelAndAgentSwitch(t *testing.T) {
 	blk = a.wsCtrl().EnsureLayout().Blocks[win.FocusedBlockID]
 	pv = a.chatCtrl().State.EnsurePaneView(blk.ID)
 	a.chatCtrl().SelectComposerEngineAndModel(tx, blk, pv, localServerID, agentproto.EngineCodex, "gpt-5.4", true)
+	tt.Frame()
+	click(t, tt, tx.AgentSwitchConfirmAction())
 	pv.PickerUI.EffortOverride = "low"
 	tt.Frame()
 

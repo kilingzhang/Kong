@@ -99,7 +99,7 @@ func TestExpandDetailedStepsSwitchChangesCurrentTimeline(t *testing.T) {
 		t.Fatalf("expanded history in A3 must open below main focus row: buildY=%.1f liveY=%.1f", buildR.Y, liveBtn.Bounds.Y)
 	}
 	click(t, tt, live)
-	updates, ok := findAccessContaining(tt, "· 1 update")
+	updates, ok := findAccessContaining(tt, a.msg().AgentUpdatesCount(1))
 	if !ok {
 		t.Fatal("missing disclosure for the earlier progress note")
 	}
