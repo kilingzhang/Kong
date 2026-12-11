@@ -1,6 +1,6 @@
 # MCP Apps (Port from T3 Code)
 
-- **Status**: Proposed, awaiting product decisions in section 7 before implementation
+- **Status**: Proposed. The client card host it renders into is landed ([generative-ui.md](generative-ui.md)); the provider and RPC layers are not started.
 - **Domain**: Rendering interactive [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) inline under their tool calls, with a host bridge for app-driven tool calls, resource reads, model context, links, and downloads
 - **Reference**: `pingdotgg/t3code` at `2fe9f93296` (2026-12-05), local checkout `~/t3code`
 
@@ -61,22 +61,22 @@ Kong's Codex `initialize` capabilities now match T3 Code except for the MCP Apps
 ### 4.2 Service and RPC layer (`internal/agentsvc`, `internal/kongd`)
 
 1. Add an `McpAppHost` capability to the driver interface, mirroring `McpAppRequests.ts`: `ToolInfo`, `CallTool`, `ReadResource`, and `UpdateModelContext`, each resolving the app from the stored turn item and refusing when the session is not running.
-2. Enforce server-side: `_meta.ui.visibility` must include `"app"`; `CallTool` on a tool without `readOnlyHint` opens a `PendingRequest` approval card before `Client.Mcp.ToolCall` runs; `UpdateModelContext` only accepts text content from the app's own session or a forked descendant and caps it at 16 KiB.
+2. Enforce server-side: `_meta.ui.visibility` must include `"app"`; a call the app makes runs without a per-call confirmation, matching the decision recorded in section 7; `UpdateModelContext` only accepts text content from the app's own session or a forked descendant and caps it at 16 KiB.
 3. Attach accepted model context to the next user turn or steer, as T3 does, instead of adding a synthetic timeline item.
 4. Add gateway RPCs `agent.mcpApp.toolInfo`, `agent.mcpApp.callTool`, `agent.mcpApp.readResource`, `agent.mcpApp.updateModelContext`, and `agent.mcpApp.document` so mobile and web clients use the same server-side enforcement as desktop.
 
 ### 4.3 Clients
 
-1. **Desktop**: a timeline card that hosts a `mygo.WebView` loaded with `LoadHTML` of the CSP-injected document, sized by `ui/notifications/size-changed` within the 80..2000 clamp, with fullscreen and `Esc` return. The JSON-RPC bridge is ported from `host.ts` into `internal/ui/chat/mcpapp/` with a transport interface so the same bridge is tested headlessly.
-2. **Web viewer and mobile**: a sandboxed iframe (`sandbox="allow-scripts"`, opaque origin) in the web viewer, and a native WebView component in the iOS and Android apps. Both speak the gateway RPCs in 4.2.
-3. **Safety prompts**: non-read-only tool calls, `ui/message`, `ui/open-link` on mobile, and `ui/download-file` reuse the existing approval card component with new localized copy in `locales/en.json` and `locales/zh-Hans.json`.
+1. **Desktop**: the card host of [generative-ui.md](generative-ui.md) shows the CSP-injected document in the same `kong-card` sandbox the Codex `visualize` cards use. The MCP Apps JSON-RPC bridge is ported from `host.ts` into `internal/ui/chat/mcpapp/` and speaks to the host over the card's same-origin request paths, so the same bridge is tested headlessly. Size notifications set the card height; fullscreen returns with `Esc`.
+2. **Web viewer and mobile**: the same card host serves the web viewer and the iOS and Android apps; the page is the same sandboxed frame, and both clients speak the gateway RPCs in 4.2. Phones are interactive, not view-only.
+3. **Prompts**: a card's tool calls need no per-call confirmation (section 7). `ui/message` and `ui/open-link` require a user gesture in the page, which the card runtime enforces; `ui/open-link` opens the default browser with `https` links only.
 
 ## 5. Open Investigations Before Phase 2
 
-- Whether `mygo.WebView` exposes a JS-to-Go message channel usable for `postMessage` bridging; if not, the bridge uses a custom scheme request channel or a mygo change.
+- ~~Whether `mygo.WebView` exposes a JS-to-Go message channel usable for `postMessage` bridging~~ Resolved: the card shell relays what the frame posts over same-origin `fetch` to the `kong-card` scheme.
 - Whether current Codex embeds the MCP App HTML in the tool result content or only the `ui://` reference; this decides whether `ResourceRead` is required on the hot path.
 - Which real MCP App server to use as the end-to-end fixture (an official `ext-apps` example server) and whether it needs sign-in.
-- How mobile WebView components are added to the current iOS and Android shells.
+- Whether the MCP document needs its own CSP beyond the card host's: the host's policy allows inline script and style and the CDN list, while an app's declared domains are narrower.
 
 ## 6. Delivery Phases and Verification
 
@@ -87,10 +87,10 @@ Kong's Codex `initialize` capabilities now match T3 Code except for the MCP Apps
 | 3 | Desktop card and bridge | Headless bridge tests, then isolated VM acceptance for real rendering, sizing, fullscreen, and approval prompts |
 | 4 | Web viewer and mobile | Physical device for mobile install and validation; VM for the web viewer |
 
-## 7. Decisions Needed
+## 7. Decisions
 
-1. **Mobile scope**: native WebView component in both apps, or view-only on mobile with interaction limited to desktop in the first release.
-2. **Approval policy**: T3 asks before every non-read-only call. Kong's scheduler already has an approval evaluator; should MCP App calls reuse it or always prompt.
+1. **Mobile scope** (decided 2026-12-11): phones are interactive, using the same card host as desktop. Not view-only.
+2. **Approval policy** (decided 2026-12-11): a call a web card makes does not ask for confirmation every time. Host-side checks (visibility, running session, argument shape) still apply.
 3. **Provider order**: Codex first, Claude Code 2.1.301+ second, matching T3's support matrix.
 4. **Storage**: documents under the state directory and deleted with the session, as proposed, or kept with exported session archives.
 
