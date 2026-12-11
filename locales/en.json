@@ -21,8 +21,16 @@
   "deviceLabelsSaving": "Saving labels…",
   "devicePlacementTitle": "Execution device",
   "devicePlacementThisDevice": "This device",
+  "devicePlacementSubtitle": "Choose where the Agent runs. Project files stay on this Mac.",
   "devicePlacementAutomatic": "Choose automatically",
-  "devicePlacementKeepHost": "Uses the device selected for this project. Automatic selection is off.",
+  "devicePlacementAutomaticHint": "Match online devices by labels and hardware",
+  "devicePlacementChooseDevice": "Choose a device",
+  "devicePlacementNoRemoteDevices": "No other devices are online",
+  "devicePlacementLocalHint": "Run on this Mac",
+  "devicePlacementProjectHostHint": "Project host · files stay local",
+  "devicePlacementReady": "Ready to mount",
+  "devicePlacementStatusUnknown": "Status unavailable",
+  "devicePlacementDone": "Done",
   "devicePlacementHint": "Only devices that meet all your requirements and can open the project are eligible.",
   "devicePlacementNoMatch": "No online device meets these requirements and can open the project. Adjust the requirements or connect a matching device, then try again.",
   "devicePlacementHardware": "Hardware and storage",
@@ -33,8 +41,17 @@
   "devicePlacementMinMemory": "Minimum memory",
   "devicePlacementMinAvailableMemory": "Minimum available memory",
   "devicePlacementAny": "No minimum",
-  "devicePlacementAttachRemote": "Keep project files on this computer and let another device work remotely",
-  "devicePlacementFSKitDisabled": "Turn on Kong Remote Workspace in System Settings -> Login Items & Extensions -> File System Extensions on that Mac.",
+  "devicePlacementFSKitDisabled": "On that Mac, turn on \"Kong Remote Workspace FS\" in System Settings -> General -> Login Items & Extensions -> File System Extensions.",
+  "devicePlacementFSKitMissingDetail": "Update Kong on that device to a build that includes the File System Extension, then re-check.",
+  "devicePlacementWinFspMissingDetail": "WinFsp is not installed on that PC. Install it there, then re-check.",
+  "devicePlacementInstallRemoteWinFspFmt": "Install WinFsp on {device}",
+  "@devicePlacementInstallRemoteWinFspFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "devicePlacementOpenFSKitSettings": "Open File System Extensions",
   "devicePlacementOpenRemoteFSKitFmt": "Open Settings on {device}",
   "@devicePlacementOpenRemoteFSKitFmt": {
@@ -45,6 +62,36 @@
     }
   },
   "devicePlacementRefreshStatus": "Re-check",
+  "devicePlacementSetupFailedFmt": "The setup did not start on {device}: {reason}",
+  "@devicePlacementSetupFailedFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "devicePlacementSetupNoAnswerFmt": "{device} did not answer, so the setup did not start. {reason}",
+  "@devicePlacementSetupNoAnswerFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "devicePlacementSetupWaitingFmt": "Waiting for the system confirmation on {device}; it updates by itself",
+  "@devicePlacementSetupWaitingFmt": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "permTitle": "System Permissions",
   "permRowDesc": "Review requested, unrequested, and missing OS permissions",
   "permSummaryPendingFmt": "{count} need attention",
@@ -63,14 +110,20 @@
   "permStatusGranted": "Granted",
   "permStatusNotDetermined": "Not requested",
   "permStatusDenied": "Needs enabling",
+  "permStatusMissing": "Not included",
   "permStatusOnDemand": "On demand",
   "permActionRequest": "Request Now",
   "permActionGuide": "Guide to Enable",
+  "permActionInstallWinFsp": "Install WinFsp",
   "permActionOpenSettings": "Open Settings",
   "permFSKitTitle": "Virtual Workspace Mount",
   "permFSKitDescMac": "Lets remote devices read and edit local projects without copying code (KongFSKitExtension)",
+  "permFSKitDescMacMissing": "This Kong build does not include KongFSKitExtension. Update Kong to enable virtual workspace mounts.",
+  "permFSKitDescMacOff": "Turn on \"Kong Remote Workspace FS\" in System Settings -> General -> Login Items & Extensions -> File System Extensions.",
   "permFSKitDescWin": "Lets remote devices mount local projects via WinFsp without syncing code",
+  "permFSKitDescWinMissing": "WinFsp is not installed on this device. Install WinFsp to enable virtual workspace mounts.",
   "permFSKitDescLinux": "Lets remote devices mount local projects via FUSE3 (/dev/fuse)",
+  "permFSKitDescLinuxMissing": "FUSE3 (/dev/fuse) is not available on this device. Install FUSE3 to enable virtual workspace mounts.",
   "permScreenRecTitle": "Screen Recording",
   "permScreenRecDesc": "Lets paired devices view this Mac's screen in Remote Desktop",
   "permAccessTitle": "Accessibility",
@@ -84,7 +137,6 @@
   "permNotifTitle": "Notifications",
   "permNotifDesc": "Sends task completion, approval, and network status alerts",
   "permViewAllLink": "All Permissions →",
-  "devicePlacementMountReady": "Virtual workspace mount ready",
   "devicePlacementMountUnavailableFmt": "Remote mount unavailable ({reason})",
   "@devicePlacementMountUnavailableFmt": {
     "placeholders": {
@@ -134,6 +186,7 @@
   "menuCheckUpdates": "Check for Updates…",
   "menuWelcomeGuide": "Welcome Guide…",
   "menuScreensaver": "ScreenSaver",
+  "menuSessionOverview": "Session Overview",
   "menuFile": "File",
   "menuClosePane": "Close Pane",
   "dialogOK": "OK",
@@ -300,11 +353,11 @@
   "typographyRestoreDefault": "Reset Typography",
   "typographyFontsHeading": "Fonts",
   "typographyUIFont": "Interface font",
-  "typographyUIFontDesc": "Used for menus, sidebars, messages, and headings.",
+  "typographyUIFontDesc": "Used for menus, sidebars, messages, and headings. Fonts beyond the first five must be installed on this device; otherwise the system font is used.",
   "typographyUIFontSystem": "System Default",
   "typographyCustomUIFont": "Custom interface font",
   "typographyMonoFont": "Monospace font",
-  "typographyMonoFontDesc": "Used for code blocks, diffs, tool output, and file previews.",
+  "typographyMonoFontDesc": "Used for code blocks, diffs, tool output, and file previews. Fonts other than SF Mono, Menlo, and Monaco must be installed on this device; otherwise the system monospace font is used.",
   "typographyCustomMonoFont": "Custom monospace font",
   "typographyLineHeight": "Line height",
   "typographyLineHeightDesc": "Line spacing multiplier for messages and Markdown.",
@@ -659,6 +712,20 @@
   "sidebarSearchLabel": "Search Sessions",
   "sidebarSearchClear": "Clear Search",
   "sidebarSearchEmpty": "No matching sessions",
+  "sidebarSearchScopeLabel": "Search scope",
+  "sidebarSearchScopeActive": "Active",
+  "sidebarSearchScopeUnarchived": "Unarchived",
+  "sidebarSearchScopeAll": "All",
+  "sidebarSearchIncludeUnarchived": "Include unarchived sessions",
+  "sidebarSearchIncludeArchived": "Include archived sessions",
+  "sidebarSearchSemanticTag": "Semantic",
+  "sidebarSearchSemanticOn": "Semantic search on",
+  "sidebarSearchSemanticOff": "Semantic search off",
+  "sidebarSearchSemanticUnavailable": "Semantic search unavailable",
+  "sidebarSearchEnableSemantic": "Turn on semantic search",
+  "sidebarSearchNoticeCooldown": "Semantic search is cooling down; showing keyword matches",
+  "sidebarSearchNoticeFailed": "Semantic search failed; showing keyword matches",
+  "sidebarSearchFailed": "Search unavailable",
   "sidebarProjectFilter": "Filter Sessions",
   "sidebarProjectFilterActive": "Filtered by {project}",
   "@sidebarProjectFilterActive": {
@@ -1837,6 +1904,33 @@
       }
     }
   },
+  "overviewTitle": "Session Overview",
+  "overviewSessionsCountFmt": "{count, plural, one {# session} other {# sessions}}",
+  "@overviewSessionsCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "overviewJumpHint": "Click a session to open it",
+  "overviewClose": "Close overview",
+  "overviewEmptyTitle": "No sessions yet",
+  "overviewEmptyBody": "Start a conversation or open a session to see its live event stream.",
+  "overviewRunning": "Working",
+  "overviewBackground": "Background",
+  "overviewWaiting": "Needs you",
+  "overviewStalled": "Stalled",
+  "overviewFailed": "Failed",
+  "overviewInterrupted": "Interrupted",
+  "overviewUnread": "Unread",
+  "overviewIdle": "Idle",
+  "overviewFilterAll": "All",
+  "overviewFilter": "Filter",
+  "overviewFilterEmptyTitle": "No matching sessions",
+  "overviewFilterEmptyBody": "Choose another status or show all sessions.",
+  "overviewShowAll": "Show all sessions",
+  "overviewNoActivity": "No live output yet",
   "agentBackgroundTasksNoOutput": "{count, plural, one {# background task · No output for {duration}} other {# background tasks · No output for {duration}}}",
   "@agentBackgroundTasksNoOutput": {
     "placeholders": {
@@ -2844,6 +2938,19 @@
   "agentSideChatEmpty": "Ask a question about the main thread.",
   "agentSideChatComposerPlaceholder": "Ask a question about the main thread…",
   "agentSideChatContextFrom": "Context from",
+  "agentSideChatFromLabel": "From",
+  "agentSideChatFromParent": "From {title}",
+  "@agentSideChatFromParent": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "agentSideChatRunsBeside": "Runs beside the main thread and shares its context.",
+  "agentSideChatSuggestSummary": "Summarize this thread",
+  "agentSideChatSuggestUnresolved": "What is still unresolved?",
+  "agentSideChatSuggestReview": "Review the latest change",
   "agentForkedFrom": "Forked from",
   "agentForkedFromHint": "Open the source session",
   "agentForkedFromMissing": "Source session unavailable",
@@ -2876,6 +2983,8 @@
   "agentSideChatOpenQuestion": "Open question",
   "agentSideChatOpenApproval": "Open approval",
   "agentSideChatPendingMerge": "Queued for the main thread’s next message.",
+  "agentSideChatBringBackUndo": "Undo",
+  "agentSideChatBringBackCanceled": "Bring back canceled.",
   "agentAddToChat": "Add to Chat",
   "agentAddedToChat": "Added to chat",
   "agentAddToChatOtherMachine": "This file is on a different machine from the chat",
@@ -3404,8 +3513,8 @@
   },
   "agentCopySessionID": "Copy Session ID",
   "experimentalPromptSuggestionsTitle": "Prompt suggestions",
-  "experimentalPromptSuggestionsDesc": "Predict the next message in the empty composer after a Codex turn completes. Press Tab to fill, Esc to dismiss. Sends one extra low-effort cached sample per turn (requires Codex 0.165+).",
-  "experimentalPromptSuggestionsUnsupportedFmt": "Current Codex CLI ({version}) is older than 0.165.0; update Codex CLI in Integrations to use prompt suggestions.",
+  "experimentalPromptSuggestionsDesc": "Predict the next message in the empty composer after a turn completes. Press Tab to fill, Esc to dismiss. Codex and Claude try their own prediction first (Codex 0.165+). Every other agent, and a failed attempt, asks the default AI provider and sends it a short excerpt of the conversation.",
+  "experimentalPromptSuggestionsUnsupportedFmt": "Current Codex CLI ({version}) is older than 0.165.0, so Codex predicts through the AI provider instead of its own sampler. Update Codex CLI in Integrations to use the built-in one.",
   "@experimentalPromptSuggestionsUnsupportedFmt": {
     "placeholders": {
       "version": {
@@ -3417,7 +3526,7 @@
   "agentPromptSuggestionTouchPill": "Use suggestion",
   "agentPromptSuggestionAcceptAction": "Accept prompt suggestion",
   "agentPromptSuggestionAcceptHint": "Press Tab to fill · Esc to dismiss",
-  "agentReconnectingProgressFmt": "Connection interrupted, reconnecting ({attempt}/{max})…",
+  "agentReconnectingProgressFmt": "Reconnecting ({attempt}/{max})…",
   "@agentReconnectingProgressFmt": {
     "placeholders": {
       "attempt": {
@@ -3428,7 +3537,7 @@
       }
     }
   },
-  "agentReconnectingDetailFmt": "Connection interrupted, reconnecting: {detail}",
+  "agentReconnectingDetailFmt": "Connection issue: {detail}",
   "@agentReconnectingDetailFmt": {
     "placeholders": {
       "detail": {
@@ -3436,7 +3545,7 @@
       }
     }
   },
-  "agentReconnectingGeneric": "Connection interrupted, reconnecting…",
+  "agentReconnectingGeneric": "Reconnecting…",
   "agentErrLocalGatewayStatusFmt": "Local proxy ({host}) returned {status}. Check the local proxy process and its upstream connection.",
   "@agentErrLocalGatewayStatusFmt": {
     "placeholders": {
@@ -3515,12 +3624,9 @@
   "layoutGuidesSidebar": "Sidebar",
   "layoutGuidesContent": "Content",
   "layoutGuidesMargin": "Margin",
-  "agentWorkedForUpdates": "Worked for {duration} · {count, plural, one {# update} other {# updates}}",
-  "@agentWorkedForUpdates": {
+  "agentUpdatesCount": "{count, plural, one {# update} other {# updates}}",
+  "@agentUpdatesCount": {
     "placeholders": {
-      "duration": {
-        "type": "String"
-      },
       "count": {
         "type": "int"
       }
@@ -3613,6 +3719,9 @@
   "agentMemoryCitationUnavailable": "Source file unavailable",
   "agentMemoryCitationRangeUnavailable": "Cited lines unavailable",
   "agentMemoryCitationSessionUnavailable": "Session unavailable in this workspace",
+  "agentVisualizeTitle": "Visualization",
+  "agentVisualizeLoading": "Loading…",
+  "agentVisualizeFailed": "This visualization could not be loaded.",
   "agentToolSectionSubagents": "Subagents",
   "hostLocalLabel": "Local",
   "remoteManageHosts": "Manage Devices…",
@@ -4369,6 +4478,8 @@
   "agentSubagentOpenParent": "Open parent",
   "agentSubagentStopAction": "Stop",
   "agentSubagentStopHint": "Stop this subagent",
+  "agentSubagentCardExpand": "Show full text",
+  "agentSubagentCardCollapse": "Collapse",
   "agentSubagentOpenHint": "Open subagent transcript",
   "agentSubagentWaitingApproval": "Waiting for approval",
   "agentSubagentBranchLabel": "Branch",
@@ -5445,6 +5556,14 @@
   "rpRestoreTooltip": "Restore panel size",
   "rpOpenASurface": "Open a surface",
   "rpSurfaceBrowser": "Browser",
+  "rpSurfaceBrowserRemote": "Browser · {host}",
+  "@rpSurfaceBrowserRemote": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
   "rpSurfaceTerminal": "Terminal",
   "rpSurfaceFiles": "Files",
   "rpSurfaceDiff": "Diff",
@@ -5466,9 +5585,28 @@
   "rpTabCloseAll": "Close all",
   "rpTabCopyPath": "Copy path",
   "rpBrowserURLPlaceholder": "Enter URL (e.g. http://localhost:3000)…",
+  "rpBrowserAddressTooltip": "Page address",
   "rpBrowserGo": "Go",
-  "rpBrowserReload": "Reload Preview",
+  "rpBrowserReload": "Reload",
+  "rpBrowserStop": "Stop loading",
   "rpBrowserOpenExternal": "Open in external browser",
+  "rpBrowserCopyURL": "Copy page address",
+  "rpBrowserFindInPage": "Find in page…",
+  "rpBrowserFindPlaceholder": "Find in page",
+  "rpBrowserFindMatches": "{selected} / {total}",
+  "@rpBrowserFindMatches": {
+    "placeholders": {
+      "selected": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserFindNoMatches": "No matches",
+  "rpBrowserFindMatchCase": "Match case",
+  "rpBrowserFindClose": "Close find bar",
   "rpBrowserRouteTooltip": "Pages in this tab load through {host}",
   "@rpBrowserRouteTooltip": {
     "placeholders": {
@@ -5515,18 +5653,40 @@
       }
     }
   },
-  "rpBrowserRouteUnreachable": "Can't reach {host}. {detail}",
+  "rpBrowserRouteUnreachable": "Can't reach {host}. Check that it is online and Kong is running there.",
   "@rpBrowserRouteUnreachable": {
     "placeholders": {
       "host": {
         "type": "String"
-      },
-      "detail": {
+      }
+    }
+  },
+  "rpBrowserRemoteTitle": "Browsing through {host}",
+  "@rpBrowserRemoteTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserRemoteHint": "Pages load from {host}, including its localhost and sign-ins.",
+  "@rpBrowserRemoteHint": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "rpBrowserOpenExternalRemote": "This address is on {host}, so it opens only in this tab.",
+  "@rpBrowserOpenExternalRemote": {
+    "placeholders": {
+      "host": {
         "type": "String"
       }
     }
   },
   "rpBrowserEmptyTitle": "Enter a local or web URL above to preview",
+  "rpBrowserShortcutHint": "⌘L for the address bar · ⌘F to find in page",
   "rpPROpenInGitHub": "Open on GitHub",
   "rpPRStateOpen": "Open",
   "rpPRStateMerged": "Merged",
@@ -5545,24 +5705,24 @@
   "remoteDesktopOpen": "Desktop",
   "remoteDesktopTitle": "Shared desktop",
   "remoteDesktopClose": "Close",
-  "remoteDesktopConnecting": "Connecting to that Mac's desktop…",
-  "remoteDesktopUnsupported": "This Mac does not provide desktop sharing. Update Kong Server on that Mac.",
+  "remoteDesktopConnecting": "Connecting to that computer's desktop…",
+  "remoteDesktopUnsupported": "This computer does not provide desktop sharing. Update Kong Server on that computer.",
   "remoteDesktopNeedsEncryptionTitle": "An encrypted route is required",
-  "remoteDesktopNeedsEncryptionDetail": "The desktop credential only travels over TLS, QUIC, P2P or SSH. Add one of those routes for this Mac, then open the desktop again.",
-  "remoteDesktopPermissionTitle": "Permission needed on that Mac",
-  "remoteDesktopPermissionDetail": "Turn on Screen Recording and Accessibility for Kong Server in System Settings on that Mac, then try again.",
-  "remoteDesktopNeedsRestart": "Kong Server on that Mac must restart before it can use the new permissions.",
+  "remoteDesktopNeedsEncryptionDetail": "The desktop credential only travels over TLS, QUIC, P2P or SSH. Add one of those routes for this computer, then open the desktop again.",
+  "remoteDesktopPermissionTitle": "Permission needed on that computer",
+  "remoteDesktopPermissionDetail": "Allow Kong to record the screen and control input on that computer, then try again.",
+  "remoteDesktopNeedsRestart": "Kong Server on that computer must restart before it can use the new permissions.",
   "remoteDesktopRemoteDisabledTitle": "Desktop sharing is off for this device",
-  "remoteDesktopRemoteDisabledDetail": "On that Mac, open Settings > Devices and turn on screen viewing for this device.",
-  "remoteDesktopPairingTitle": "Pair this device for desktop sharing",
-  "remoteDesktopPairingDetail": "Enter the 6-digit desktop pairing PIN shown on that Mac, or paste the desktop pairing code.",
-  "remoteDesktopPairingPIN": "Desktop PIN",
+  "remoteDesktopRemoteDisabledDetail": "In Kong Settings on that computer, turn on screen viewing for this device.",
+  "remoteDesktopPairingTitle": "Desktop sharing access",
+  "remoteDesktopPairingDetail": "Devices on the same Kong network authorize automatically, including LAN, tailnet, internet and relay connections. Only when automatic authorization does not take effect do you need the 6-digit PIN shown on that computer, or a full pairing code.",
+  "remoteDesktopPairingPIN": "6-digit PIN",
   "remoteDesktopPairingPINPlaceholder": "6 digits",
-  "remoteDesktopPairingCode": "Pairing code",
-  "remoteDesktopPairingCodePlaceholder": "Paste the desktop pairing code",
-  "remoteDesktopPairButton": "Pair",
+  "remoteDesktopPairingCode": "Full pairing code",
+  "remoteDesktopPairingCodePlaceholder": "Paste the full pairing code",
+  "remoteDesktopPairButton": "Authorize",
   "remoteDesktopReadOnly": "A window is view only. Choose a display to control it.",
-  "remoteDesktopLeaseConflict": "Another device is controlling that Mac. Try again when it releases control.",
+  "remoteDesktopLeaseConflict": "Another device is controlling that computer. Try again when it releases control.",
   "remoteDesktopDisplays": "Displays",
   "remoteDesktopWindows": "Windows",
   "remoteDesktopDisplayFallback": "Screen {id}",
@@ -5586,10 +5746,10 @@
   "remoteDesktopSurfaceLabel": "Remote desktop",
   "remoteDesktopSessionTooltip": "Open remote desktop",
   "remoteDesktopSessionHostTooltip": "Open {label} desktop",
-  "remoteDesktopPickHostTitle": "Choose a Mac to control",
+  "remoteDesktopPickHostTitle": "Choose a computer to control",
   "remoteDesktopManageDevices": "Manage devices",
   "remoteDesktopKeyboard": "Keyboard",
-  "remoteDesktopKeyboardInput": "Type text to send to remote Mac",
+  "remoteDesktopKeyboardInput": "Type text to send to the remote computer",
   "remoteDesktopRightClick": "Right-click",
   "remoteDesktopZoomIn": "Zoom in",
   "remoteDesktopZoomOut": "Zoom out",
@@ -5605,7 +5765,7 @@
   "remoteDesktopQualityLabel": "Video quality",
   "remoteDesktopFrameRateLabel": "Frame rate",
   "remoteDesktopConnectionInfo": "Connection",
-  "remoteDesktopCommands": "Mac commands",
+  "remoteDesktopCommands": "Quick commands",
   "remoteDesktopCmdSpotlight": "Spotlight",
   "remoteDesktopCmdSwitchApp": "Switch app",
   "remoteDesktopCmdMissionControl": "Mission Control",
@@ -5673,8 +5833,8 @@
   "remoteDesktopMetricRoute": "Route",
   "remoteDesktopMetricVideo": "Video",
   "remoteDesktopMetricResolution": "Resolution",
-  "remoteDesktopToastClipboardSent": "Clipboard sent to Mac",
-  "remoteDesktopToastClipboardPulled": "Clipboard copied from Mac",
+  "remoteDesktopToastClipboardSent": "Clipboard sent to the remote computer",
+  "remoteDesktopToastClipboardPulled": "Clipboard copied from the remote computer",
   "remoteDesktopToastAutoPickedApple": "Auto-selected Apple Screen Sharing",
   "remoteDesktopToastAppleShareStandard": "High performance unavailable, using standard mode",
   "remoteDesktopToastAutoFallbackKong": "Apple Screen Sharing unavailable, switched to Kong Server",
@@ -5691,7 +5851,7 @@
   "remoteDesktopCmdAppWindows": "App Windows",
   "remoteDesktopFunctionKeys": "Function keys",
   "remoteDesktopSwitching": "Switching stream…",
-  "remoteDesktopAccessibilityNeeded": "Grant Accessibility to Kong Server on that Mac to control it.",
+  "remoteDesktopAccessibilityNeeded": "Allow Kong to control input on that computer.",
   "remoteDesktopZoomMode": "Zoom Mode",
   "remoteDesktopPointerLock": "Lock Pointer",
   "remoteDesktopPointerLockHint": "Press ⌃⌥ to release the pointer",
@@ -5728,8 +5888,8 @@
   "remoteDesktopDropOverlay": "Drop to send to remote Desktop",
   "remoteDesktopDropSent": "Sent %d file(s) to remote Desktop",
   "remoteDesktopDropFailed": "Could not send files to remote Desktop",
-  "remoteDesktopToastClipboardImagePulled": "Image copied from Mac clipboard",
-  "remoteDesktopToastClipboardImageSent": "Image sent to Mac clipboard",
+  "remoteDesktopToastClipboardImagePulled": "Image copied from the remote computer clipboard",
+  "remoteDesktopToastClipboardImageSent": "Image sent to the remote computer clipboard",
   "remoteDesktopDebugRTT": "Latency",
   "remoteDesktopDebugDecode": "Decode",
   "remoteDesktopDebugBitrate": "Bitrate",
@@ -5741,7 +5901,7 @@
   "remoteDesktopAppSearchPlaceholder": "Search apps or windows…",
   "remoteDesktopAppTabRunning": "Running",
   "remoteDesktopAppTabAll": "All Apps",
-  "remoteDesktopAppEmptyRunning": "No open windows found on this Mac.",
+  "remoteDesktopAppEmptyRunning": "No open windows found on this computer.",
   "remoteDesktopAppEmptyAll": "No applications found.",
   "remoteDesktopAppNewWindow": "New window",
   "remoteDesktopAppQuit": "Quit",
@@ -5785,7 +5945,7 @@
   "remoteDesktopAppNoticeQuitStalled": "%s hasn't quit yet",
   "remoteDesktopAppNoticeQuitStalledDetail": "Wait a bit or force quit. Unsaved changes may be lost.",
   "remoteDesktopAppNoticeVirtualDisplayFailed": "Couldn't start mobile display",
-  "remoteDesktopAppNoticeAccessibility": "Enable Accessibility for Kong Server on this Mac to place and control windows.",
+  "remoteDesktopAppNoticeAccessibility": "Allow Kong to control input on that computer to arrange and control windows.",
   "remoteDesktopAppLoading": "Loading…",
   "remoteDesktopAppNotOpen": "Not open",
   "remoteDesktopAppRunningSummary": "Running · %s",
@@ -5836,9 +5996,15 @@
   "wireInspectorRefresh": "Refresh",
   "wireInspectorCopySummary": "Copy summary",
   "wireInspectorCopyRaw": "Copy raw",
+  "wireInspectorCopyPreview": "Copy preview",
   "wireInspectorCopied": "Copied",
   "wireInspectorContextLabel": "Context",
-  "wireInspectorCompactionsFmt": "{count} compactions",
+  "wireInspectorCompactionsFmt": "{count, plural, one {# compaction} other {# compactions}}",
+  "@wireInspectorCompactionsFmt": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "wireInspectorColModel": "Model",
   "wireInspectorColCalls": "Calls",
   "wireInspectorColTokens": "Uncached / Cached / Out",
@@ -5850,41 +6016,101 @@
   "wireInspectorEmptyFiltered": "No wire entries match the current filter.",
   "wireInspectorLoading": "Loading wire trace…",
   "wireInspectorTruncatedFmt": "Showing first {shown} of {raw} bytes",
-  "wireInspectorCompactionBreakdownTitle": "Retained replacement_history breakdown",
+  "wireInspectorCompactionBreakdownTitle": "Retained context breakdown",
+  "wireInspectorRawPayload": "Raw payload",
   "wireInspectorNoModelUsage": "No token usage recorded yet.",
   "wireInspectorSummaryCopied": "Wire inspector summary copied",
   "wireInspectorFilterAllTurns": "All",
-  "wireInspectorFilterHasDev": "Developer",
+  "wireInspectorFilterHasDev": "Dev / RPC",
+  "wireInspectorFilterAllTooltip": "Show every turn",
+  "wireInspectorFilterLowCacheTooltip": "Turns with a cache hit rate below 70%",
+  "wireInspectorFilterSwitchedTooltip": "Turns that switched models",
+  "wireInspectorFilterCompactionTooltip": "Turns that ran a context compaction",
+  "wireInspectorFilterDevTooltip": "Turns with developer or RPC entries",
+  "wireInspectorFilterSpikeTooltip": "Turns with a context jump of 10K tokens or more",
   "wireInspectorFilterHasCompaction": "Compacted",
   "wireInspectorFilterHighDelta": "Spikes",
   "wireInspectorCollapseAll": "Collapse all",
   "wireInspectorTurnInit": "Session init",
-  "wireInspectorTurnMetaFmt": "{calls} calls · {tools} tools",
-  "wireInspectorToolGroupFmt": "{tools} tool calls · {think} thoughts",
-  "wireInspectorToolGroupToolsOnlyFmt": "{tools} tool calls",
-  "wireInspectorToolGroupThinkOnlyFmt": "{think} thoughts",
+  "wireInspectorTurnCompactedFmt": "Compacted {from} → {to}",
+  "wireInspectorTurnDurationFmt": "Duration {duration}",
+  "wireInspectorTurnIDFmt": "turn {id}",
+  "wireInspectorTokenUsageFmt": "In {input} · cached {cached} · out {output}",
+  "wireInspectorTurnMetaFmt": "{calls, plural, one {# call} other {# calls}} · {tools, plural, one {# tool} other {# tools}}",
+  "@wireInspectorTurnMetaFmt": {
+    "placeholders": {
+      "calls": { "type": "int" },
+      "tools": { "type": "int" }
+    }
+  },
+  "wireInspectorToolGroupFmt": "{tools, plural, one {# tool call} other {# tool calls}} · {think, plural, one {# thought} other {# thoughts}}",
+  "@wireInspectorToolGroupFmt": {
+    "placeholders": {
+      "tools": { "type": "int" },
+      "think": { "type": "int" }
+    }
+  },
+  "wireInspectorToolGroupToolsOnlyFmt": "{tools, plural, one {# tool call} other {# tool calls}}",
+  "@wireInspectorToolGroupToolsOnlyFmt": {
+    "placeholders": {
+      "tools": { "type": "int" }
+    }
+  },
+  "wireInspectorToolGroupThinkOnlyFmt": "{think, plural, one {# thought} other {# thoughts}}",
+  "@wireInspectorToolGroupThinkOnlyFmt": {
+    "placeholders": {
+      "think": { "type": "int" }
+    }
+  },
   "wireInspectorToolInputLabel": "Input",
   "wireInspectorToolOutputLabel": "Output",
   "wireInspectorTurnTrimmedNotice": "Summary only (raw payloads retained for the latest turns).",
+  "wireInspectorTurnNoEntries": "No entries recorded for this turn.",
+  "wireInspectorLoadFailed": "Couldn't refresh the wire trace.",
+  "wireInspectorTurnLoadFailed": "Couldn't load this turn's wire entries.",
+  "wireInspectorTurnLoading": "Loading turn detail…",
+  "wireInspectorRetry": "Retry",
   "agentContextFilterAll": "All",
   "agentContextCostUnpriced": "Unpriced",
   "agentContextCallsFmt": "{count} calls",
   "agentContextModelTotal": "Model total",
-  "wireInspectorWhatIfTitle": "All-in single-model est.",
+  "wireInspectorWhatIfTitle": "Single-model estimate",
   "wireInspectorWhatIfHintAll": "Same total tokens",
   "wireInspectorWhatIfHintPartial": "Actual excludes unpriced",
   "wireInspectorWhatIfColEst": "All-in",
   "wireInspectorWhatIfColUnit": "$/1M",
   "wireInspectorWhatIfColCompare": "vs Actual",
-  "wireInspectorWhatIfMixSavedFmt": "Mix -{pct}%",
-  "wireInspectorWhatIfSoloCheaperFmt": "Solo -{pct}%",
+  "wireInspectorWhatIfCompareTooltip": "Mix saves means the current mix is cheaper. Single saves means running that model alone would be cheaper.",
+  "wireInspectorWhatIfMixSavedFmt": "Mix saves {pct}%",
+  "wireInspectorWhatIfSoloCheaperFmt": "Single saves {pct}%",
   "wireInspectorWhatIfSame": "Same",
   "wireInspectorWhatIfLowestFmt": "Lowest {cost} ({model})",
   "wireInspectorUnpricedCoverageFmt": "{pct}% priced",
   "wireInspectorUnpricedAll": "Unpriced",
-  "wireInspectorCallsPerTurnFmt": "{calls} calls · {perTurn}/turn",
-  "wireInspectorSwitchesFmt": "{count} switches",
-  "wireInspectorLowCacheFmt": "{count} low cache",
+  "wireInspectorCallsPerTurnFmt": "{calls, plural, one {# call} other {# calls}} · {perTurn}/turn",
+  "@wireInspectorCallsPerTurnFmt": {
+    "placeholders": {
+      "calls": { "type": "int" },
+      "perTurn": { "type": "String" }
+    }
+  },
+  "wireInspectorCostPerTurnFmt": "{cost}/turn",
+  "wireInspectorSwitchesFmt": "{count, plural, one {# switch} other {# switches}}",
+  "@wireInspectorSwitchesFmt": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "wireInspectorCompactionsTooltip": "Compaction events in this session. Click to show affected turns.",
+  "wireInspectorSwitchesTooltip": "Model switches in this session. Click to show affected turns.",
+  "wireInspectorSwitchCacheDropTooltipFmt": "{count, plural, one {# model switch dropped cache below 50%} other {# model switches dropped cache below 50%}}",
+  "@wireInspectorSwitchCacheDropTooltipFmt": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "wireInspectorLowCacheTooltip": "Turns with a cache hit rate below 70%. Click to filter.",
+  "wireInspectorLowCacheFmt": "Low cache {count}",
   "wireInspectorFilterLowCache": "Low cache",
   "wireInspectorFilterSwitched": "Switched",
   "wireInspectorSortNewest": "Newest",
@@ -6621,6 +6847,10 @@
   "agentStopConfirmBody": "The running task will stop immediately. Work already generated will be kept.",
   "agentStopConfirmCancel": "Keep running",
   "agentStopConfirmAction": "Stop task",
+  "agentSwitchConfirmTitle": "Switch now?",
+  "agentSwitchConfirmBody": "The new selection applies immediately. If the running agent supports live switching, this turn keeps running; otherwise it stops and restarts with the new selection.",
+  "agentSwitchConfirmCancel": "Keep current",
+  "agentSwitchConfirmAction": "Switch and continue",
   "agentFastModeCooldown": "Fast mode cooling down",
   "claudeOption1MContext": "1M Context",
   "claudeOptionThinking": "Thinking",
@@ -7315,6 +7545,7 @@
   "shortcutAction_session_new": "New Session",
   "shortcutAction_session_switch": "Change Session…",
   "shortcutAction_session_pin": "Pin or Unpin Session",
+  "shortcutAction_session_overview": "Session Overview",
   "shortcutAction_client_tab_new": "New Tab",
   "shortcutAction_client_tab_close": "Close Tab",
   "shortcutAction_client_tab_close_others": "Close Other Tabs",
@@ -7455,6 +7686,8 @@
   },
   "devicesPairedSourceICloud": "Connected via iCloud",
   "devicesPairedSourceManual": "Paired manually",
+  "devicesPairedSourceAuto": "Authorized on the Kong network",
+  "devicesPairedAllowExec": "Run commands",
   "devicesPairedEmpty": "No paired devices",
   "devicesPairedUnnamed": "Unnamed device",
   "devicesPairedUnnamedMobile": "Unnamed mobile device",
@@ -7566,6 +7799,14 @@
     }
   },
   "remoteCheckOnline": "Check online",
+  "chatHostConnectingBannerFmt": "Connecting to {host}…",
+  "@chatHostConnectingBannerFmt": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
   "chatHostStoppedBannerFmt": "{host} is stopped · Viewing cached history",
   "@chatHostStoppedBannerFmt": {
     "placeholders": {
@@ -7892,11 +8133,25 @@
   "mobileFilterRunningEmptyDesc": "Start a task and its progress will appear here.",
   "mobileFilterApprovalEmptyDesc": "Approval requests from running sessions will appear here.",
   "mobileFilterSettledEmptyDesc": "Sessions you settle will appear here.",
-  "mobileNodesPairScan": "Pair Host",
+  "mobileNodesPairScan": "Scan to Pair",
   "mobileNodesSnugControl": "App Mode",
   "mobileNodesDesktopControl": "Desktop",
   "mobileNodesInPiP": "In PiP",
+  "mobileNodesEmptyTitle": "No devices yet",
   "mobileNodesEmptyHint": "Pair a Mac or Linux host to run tasks and control apps remotely.",
+  "mobileNodesAppModeDesc": "Open one app or window",
+  "mobileNodesDesktopModeDesc": "Control the whole desktop",
+  "mobileNodesOnlineFmt": "{online}/{total} online",
+  "@mobileNodesOnlineFmt": {
+    "placeholders": {
+      "online": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "mobileNodesRunningCountFmt": "{count} running",
   "@mobileNodesRunningCountFmt": {
     "placeholders": {
@@ -8207,6 +8462,9 @@
   "aiProvidersBaseURLLabel": "Base URL",
   "aiProvidersModelLabel": "Default Model",
   "aiProvidersModelPlaceholder": "Auto-select from /models",
+  "aiProvidersBackgroundModelLabel": "Background Model",
+  "aiProvidersBackgroundModelPlaceholder": "Same as the default model",
+  "aiProvidersBackgroundModelDesc": "Names sessions and predicts the next message for every agent, so pick a fast model. Leave empty to use the default model; while it is empty, Codex and Claude try their own generators first.",
   "aiProvidersAPIKeyLabel": "API Key",
   "aiProvidersAPIKeySaved": "Saved",
   "aiProvidersAPIKeyClear": "Clear",
