@@ -77,6 +77,15 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 			return agentproto.Session{}, "", false, psErr
 		}
 		if psSteered {
+			// The message landed in psTurnID, so remember that outcome for its
+			// client_message_id. Without this, a queued message that was
+			// steered into the running turn leaves its replay record pointing
+			// at the removed queue item, and a late retry enqueues it again.
+			if strings.TrimSpace(psTurnID) != "" {
+				s.turnRT.runtimeMu.Lock()
+				s.rememberClientTurnStartLocked(sess.ID, opts.ClientMessageID, psTurnID)
+				s.turnRT.runtimeMu.Unlock()
+			}
 			s.NotifyUserInterjection(sess.ID, opts.Prompt)
 		}
 		return psSess, psTurnID, psSteered, nil

@@ -102,6 +102,12 @@ func (s *Service) ExistingClientTurn(sessionID, clientMessageID string) (agentpr
 func (s *Service) clientTurnRecord(key string, now time.Time) (clientTurnRecord, bool) {
 	s.turnRT.runtimeMu.Lock()
 	defer s.turnRT.runtimeMu.Unlock()
+	return s.clientTurnRecordLocked(key, now)
+}
+
+// clientTurnRecordLocked reads and expires one replay record. Callers must
+// hold turnRT.runtimeMu.
+func (s *Service) clientTurnRecordLocked(key string, now time.Time) (clientTurnRecord, bool) {
 	rec, ok := s.turnRT.clientTurnRecords[key]
 	if ok && now.Sub(rec.At) > clientTurnReplayTTL {
 		delete(s.turnRT.clientTurnRecords, key)
@@ -174,36 +180,67 @@ func (s *Service) runClientTurnOnce(ctx context.Context, sessionID, clientMessag
 		return res, nil
 	}
 
+	// A completed run stores its replay record before removing its flight, so a
+	// retry that sees no in-flight call must see that record under the same
+	// lock. Reading the record outside the lock instead lets a retry slip
+	// between the leader's record store and its flight removal, miss both, and
+	// enqueue the same message a second time. A queue record can stop resolving
+	// (its item was removed or steered away) while it is read, so at most two
+	// such records are resolved outside the lock before this call sends anew.
 	s.turnRT.runtimeMu.Lock()
-	if s.turnRT.clientTurnFlights == nil {
-		s.turnRT.clientTurnFlights = make(map[string]*clientTurnFlight)
-	}
-	if flight := s.turnRT.clientTurnFlights[key]; flight != nil {
-		s.turnRT.runtimeMu.Unlock()
-		select {
-		case <-flight.done:
-			return flight.res, flight.err
-		case <-ctx.Done():
-			return agentproto.EnqueueTurnResult{}, ctx.Err()
+	resolutions := 0
+	needResolve := true
+	for {
+		if s.turnRT.clientTurnFlights == nil {
+			s.turnRT.clientTurnFlights = make(map[string]*clientTurnFlight)
 		}
-	}
-	flight := &clientTurnFlight{done: make(chan struct{})}
-	s.turnRT.clientTurnFlights[key] = flight
-	s.turnRT.runtimeMu.Unlock()
+		if flight := s.turnRT.clientTurnFlights[key]; flight != nil {
+			s.turnRT.runtimeMu.Unlock()
+			return waitClientTurnFlight(ctx, flight)
+		}
+		rec, hasRec := s.clientTurnRecordLocked(key, s.NowTime())
+		if !hasRec || !needResolve || resolutions >= 2 {
+			flight := &clientTurnFlight{done: make(chan struct{})}
+			s.turnRT.clientTurnFlights[key] = flight
+			s.turnRT.runtimeMu.Unlock()
 
-	res, err := run()
-	if err == nil && (res.TurnID != "" || res.Queued != nil) {
-		s.storeClientTurnResult(key, res)
-	}
+			res, err := run()
+			if err == nil && (res.TurnID != "" || res.Queued != nil) {
+				s.storeClientTurnResult(key, res)
+			}
 
-	s.turnRT.runtimeMu.Lock()
-	if s.turnRT.clientTurnFlights[key] == flight {
-		delete(s.turnRT.clientTurnFlights, key)
+			s.turnRT.runtimeMu.Lock()
+			if s.turnRT.clientTurnFlights[key] == flight {
+				delete(s.turnRT.clientTurnFlights, key)
+			}
+			flight.res, flight.err = res, err
+			s.turnRT.runtimeMu.Unlock()
+			close(flight.done)
+			return res, err
+		}
+		s.turnRT.runtimeMu.Unlock()
+		resolutions++
+		if res, ok := s.ExistingClientTurn(sessionID, clientMessageID); ok {
+			return res, nil
+		}
+		s.turnRT.runtimeMu.Lock()
+		latest, ok := s.clientTurnRecordLocked(key, s.NowTime())
+		// Resolve again only when another call replaced the record while this
+		// one read it. An unchanged record is the removed/steered-away case:
+		// register on the next pass, which rechecks the flight under the lock.
+		needResolve = ok && (latest.TurnID != "" || latest.QueueID != rec.QueueID)
 	}
-	flight.res, flight.err = res, err
-	s.turnRT.runtimeMu.Unlock()
-	close(flight.done)
-	return res, err
+}
+
+// waitClientTurnFlight blocks until the call that owns key finishes, so a
+// concurrent retry returns the leader's outcome instead of running again.
+func waitClientTurnFlight(ctx context.Context, flight *clientTurnFlight) (agentproto.EnqueueTurnResult, error) {
+	select {
+	case <-flight.done:
+		return flight.res, flight.err
+	case <-ctx.Done():
+		return agentproto.EnqueueTurnResult{}, ctx.Err()
+	}
 }
 
 func (s *Service) startOrQueueClientTurn(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) (agentproto.EnqueueTurnResult, error) {

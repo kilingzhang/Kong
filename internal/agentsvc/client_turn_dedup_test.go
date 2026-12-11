@@ -106,8 +106,138 @@ func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
 	}
 }
 
-func TestClientMessageIDCoalescesConcurrentRetries(t *testing.T) {
+// TestClientMessageIDConcurrentEnqueueSingleEntry covers the retry that slips
+// between a leader's replay-record store and its flight removal. Every round
+// sends one key from several goroutines at a busy session and must end with
+// exactly one queue entry.
+func TestClientMessageIDConcurrentEnqueueSingleEntry(t *testing.T) {
+	svc, _, sess := newClientTurnTestService(t)
+	ctx := context.Background()
+	if _, err := svc.UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.Status = "running"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rounds := 400
+	if testing.Short() {
+		rounds = 60
+	}
+	const retries = 8
+	for round := 0; round < rounds; round++ {
+		clientID := fmt.Sprintf("cmid-concurrent-enqueue-%d", round)
+		errs := make([]error, retries)
+		var wg sync.WaitGroup
+		for i := 0; i < retries; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				_, errs[i] = svc.EnqueueTurnWithClientMessageID(ctx, agentproto.StartTurnOptions{
+					SessionID:       sess.ID,
+					Prompt:          "Retry from weak network",
+					ClientMessageID: clientID,
+					SkipTranslation: true,
+				})
+			}(i)
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d retry %d: %v", round, i, err)
+			}
+		}
+		queued := svc.QueuedTurns(sess.ID)
+		matching := 0
+		for _, qt := range queued {
+			if qt.ClientMessageID == clientID {
+				matching++
+			}
+		}
+		if matching != 1 {
+			t.Fatalf("round %d: %d queue entries for one client message id, want 1 (queue %+v)", round, matching, queued)
+		}
+		for _, qt := range queued {
+			if qt.ClientMessageID == clientID {
+				if _, _, _, err := svc.RemoveQueuedTurn(sess.ID, qt.ID); err != nil {
+					t.Fatalf("round %d: remove: %v", round, err)
+				}
+			}
+		}
+	}
+}
+
+// TestSteerQueuedTurnUpgradesClientMessageReplay covers a queued message that
+// the user steers into the running turn: the message is delivered, so its
+// client_message_id must resolve to that turn and a retry must replay it
+// instead of queueing a duplicate.
+func TestSteerQueuedTurnUpgradesClientMessageReplay(t *testing.T) {
 	svc, driver, sess := newClientTurnTestService(t)
+	ctx := context.Background()
+	const clientID = "cmid-steer-queued"
+
+	_, liveTurn, err := svc.StartTurnWithOptions(ctx, sess.ID, "Long running work", agentproto.TurnOptions{SkipTranslation: true})
+	if err != nil {
+		t.Fatalf("start live turn: %v", err)
+	}
+	if liveTurn == "" {
+		t.Fatal("live turn id is empty")
+	}
+	driver.mu.Lock()
+	driver.steerHook = func(_ context.Context, req ProviderTurnRequest) (string, bool, error) {
+		return req.TurnIDHint, true, nil
+	}
+	driver.mu.Unlock()
+
+	queued, err := svc.EnqueueTurnWithClientMessageID(ctx, agentproto.StartTurnOptions{
+		SessionID:       sess.ID,
+		Prompt:          "Steer me into the turn",
+		ClientMessageID: clientID,
+		SkipTranslation: true,
+	})
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	if queued.Queued == nil || queued.TurnID != "" {
+		t.Fatalf("enqueue = %+v, want queued", queued)
+	}
+	if res, ok := svc.ExistingClientTurn(sess.ID, clientID); !ok || res.Queued == nil || res.Queued.ID != queued.Queued.ID {
+		t.Fatalf("replay before steer = %+v ok=%v, want queue id %q", res, ok, queued.Queued.ID)
+	}
+
+	steered, err := svc.SteerQueuedTurn(ctx, sess.ID, queued.Queued.ID)
+	if err != nil {
+		t.Fatalf("steer queued turn: %v", err)
+	}
+	if !steered.Steered || steered.TurnID != liveTurn {
+		t.Fatalf("steer result = %+v, want steered into %q", steered, liveTurn)
+	}
+	if got := svc.QueuedTurns(sess.ID); len(got) != 0 {
+		t.Fatalf("queue after steer = %+v, want empty", got)
+	}
+
+	res, ok := svc.ExistingClientTurn(sess.ID, clientID)
+	if !ok || res.TurnID != liveTurn || res.Queued != nil {
+		t.Fatalf("replay after steer = %+v ok=%v, want turn %q", res, ok, liveTurn)
+	}
+
+	retry, err := svc.EnqueueTurnWithClientMessageID(ctx, agentproto.StartTurnOptions{
+		SessionID:       sess.ID,
+		Prompt:          "Steer me into the turn",
+		ClientMessageID: clientID,
+		SkipTranslation: true,
+	})
+	if err != nil {
+		t.Fatalf("retry after steer: %v", err)
+	}
+	if retry.TurnID != liveTurn || retry.Queued != nil {
+		t.Fatalf("retry after steer = %+v, want replay of %q", retry, liveTurn)
+	}
+	if got := svc.QueuedTurns(sess.ID); len(got) != 0 {
+		t.Fatalf("retry after steer queued a duplicate: %+v", got)
+	}
+}
+
+func TestClientMessageIDCoalescesConcurrentRetries(t *testing.T) {	svc, driver, sess := newClientTurnTestService(t)
 	ctx := context.Background()
 	const clientID = "cmid-concurrent-retry"
 
