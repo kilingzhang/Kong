@@ -3,6 +3,7 @@
 package agentsvc
 
 import (
+	"fmt"
 	"kong/internal/agentproto"
 	"testing"
 	"time"
@@ -69,5 +70,48 @@ func TestPutDraftRejectsStaleTimestampAndPreservesWhitespace(t *testing.T) {
 	}
 	if _, ok := svc.GetDraft("sess:s2"); ok {
 		t.Fatal("expected empty PutDraft to delete stored draft")
+	}
+}
+
+func TestPutDraftAtCapacityKeepsWrittenDraft(t *testing.T) {
+	now := time.UnixMilli(1_700_000_000_000)
+	svc := &Service{
+		drafts: newDraftStoreWithDB(nil, func() time.Time { return now }),
+	}
+	// Fill the store with drafts newer than the one written below.
+	for i := 0; i < draftsMaxEntries; i++ {
+		if _, _, err := svc.PutDraft(agentproto.ComposerDraft{
+			Key:         fmt.Sprintf("sess:fill-%d", i),
+			SessionID:   fmt.Sprintf("fill-%d", i),
+			Draft:       "fill",
+			UpdatedAtMs: int64(10_000 + i),
+		}); err != nil {
+			t.Fatalf("fill PutDraft %d: %v", i, err)
+		}
+	}
+	// A write older than every stored draft must not be trimmed in the same
+	// call: the caller has already been told changed=true.
+	saved, changed, err := svc.PutDraft(agentproto.ComposerDraft{
+		Key:         "sess:late",
+		SessionID:   "late",
+		Draft:       "late",
+		UpdatedAtMs: 1,
+	})
+	if err != nil || !changed {
+		t.Fatalf("late PutDraft: changed=%v err=%v", changed, err)
+	}
+	got, ok := svc.GetDraft("sess:late")
+	if !ok || got.Draft != saved.Draft {
+		t.Fatalf("written draft must stay readable: saved=%+v ok=%v got=%+v", saved, ok, got)
+	}
+	if n := len(svc.ListDrafts()); n != draftsMaxEntries {
+		t.Fatalf("store size = %d, want %d", n, draftsMaxEntries)
+	}
+	// The oldest other entry is the one that makes room.
+	if _, ok := svc.GetDraft("sess:fill-0"); ok {
+		t.Fatal("oldest fill draft should have been evicted")
+	}
+	if _, ok := svc.GetDraft("sess:fill-1"); !ok {
+		t.Fatal("newer fill draft should have survived")
 	}
 }

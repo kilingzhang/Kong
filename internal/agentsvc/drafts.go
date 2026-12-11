@@ -117,10 +117,13 @@ func (ds *draftStore) loadLocked() {
 		v.Key = ck
 		ds.entries[ck] = cloneComposerDraft(v)
 	}
-	ds.trimLocked()
+	ds.trimLocked("")
 }
 
-func (ds *draftStore) trimLocked() {
+// trimLocked drops the oldest entries beyond draftsMaxEntries. The keepKey
+// entry is never dropped: a put must stay readable after it reports changed,
+// even when its timestamp is older than every entry already stored.
+func (ds *draftStore) trimLocked(keepKey string) {
 	if len(ds.entries) <= draftsMaxEntries {
 		return
 	}
@@ -138,8 +141,13 @@ func (ds *draftStore) trimLocked() {
 		}
 		return list[i].key < list[j].key
 	})
-	for _, drop := range list[draftsMaxEntries:] {
-		delete(ds.entries, drop.key)
+	drop := len(list) - draftsMaxEntries
+	for i := len(list) - 1; i >= 0 && drop > 0; i-- {
+		if list[i].key == keepKey {
+			continue
+		}
+		delete(ds.entries, list[i].key)
+		drop--
 	}
 }
 
@@ -293,7 +301,7 @@ func (s *Service) PutDraft(in agentproto.ComposerDraft) (agentproto.ComposerDraf
 	stored := cloneComposerDraft(in)
 	ds.entries[ck] = stored
 	beforeTrim := len(ds.entries)
-	ds.trimLocked()
+	ds.trimLocked(ck)
 	var err error
 	if len(ds.entries) < beforeTrim {
 		err = ds.saveLocked()
