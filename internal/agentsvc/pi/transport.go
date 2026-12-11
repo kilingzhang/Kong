@@ -321,25 +321,36 @@ func (c *rpcClient) Call(ctx context.Context, cmdType string, fields map[string]
 
 	select {
 	case resp := <-respCh:
-		if !resp.Success {
-			errMsg := strings.TrimSpace(resp.Error)
-			if errMsg == "" {
-				errMsg = fmt.Sprintf("pi rpc %s failed", cmdType)
-			}
-			return resp, errors.New(errMsg)
-		}
-		return resp, nil
+		return rpcResponseResult(cmdType, resp)
 	case <-ctx.Done():
 		c.pendMu.Lock()
 		delete(c.pending, id)
 		c.pendMu.Unlock()
 		return rpcResponse{}, ctx.Err()
 	case <-c.lifecycle.doneCh:
+		// The process can close right after queueing its reply. Prefer a
+		// reply that already arrived over the close notification.
+		select {
+		case resp := <-respCh:
+			return rpcResponseResult(cmdType, resp)
+		default:
+		}
 		if excerpt := c.stderrExcerpt(); excerpt != "" {
 			return rpcResponse{}, fmt.Errorf("pi rpc closed while awaiting response (%s)", excerpt)
 		}
 		return rpcResponse{}, errors.New("pi rpc closed while awaiting response")
 	}
+}
+
+func rpcResponseResult(cmdType string, resp rpcResponse) (rpcResponse, error) {
+	if !resp.Success {
+		errMsg := strings.TrimSpace(resp.Error)
+		if errMsg == "" {
+			errMsg = fmt.Sprintf("pi rpc %s failed", cmdType)
+		}
+		return resp, errors.New(errMsg)
+	}
+	return resp, nil
 }
 
 func (c *rpcClient) SendRaw(payload map[string]any) error {
