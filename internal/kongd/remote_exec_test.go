@@ -199,8 +199,10 @@ func TestDecideRemoteExecAccess(t *testing.T) {
 		allowed bool
 	}{
 		{name: "local user", facts: remoteExecCallerFacts{Local: true}, allowed: true},
-		{name: "manual pairing", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "paired"}, allowed: true},
-		{name: "same iCloud", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "icloud"}, allowed: true},
+		{name: "manual pairing", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "paired", RemoteExec: true}, allowed: true},
+		{name: "manual pairing without grant", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "paired"}},
+		{name: "same iCloud", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "icloud", RemoteExec: true}, allowed: true},
+		{name: "same iCloud without grant", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "icloud"}},
 		{name: "tailscale mesh untrusted", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "tailscale"}},
 		{name: "tailscale mesh trusted", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "tailscale", PeerTrusted: true}, allowed: true},
 		{name: "forwarded request without credential", facts: remoteExecCallerFacts{}},

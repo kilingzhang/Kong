@@ -539,28 +539,7 @@ func (s *Server) signalReady() {
 }
 
 func (s *Server) checkAdmission(p kongproto.Principal) bool {
-	if isPrincipalLocal(p) {
-		return true
-	}
-	if isPrincipalExternal(p) {
-		if p.Admission == kongproto.AdmissionTailscale && p.PairedClientID == "" {
-			s.mu.Lock()
-			serverTagged := len(s.network.Tags) > 0 || strings.TrimSpace(s.settings.AdvertiseTags) != ""
-			restrict := s.settings.RestrictAccount
-			allowMembers := s.settings.AllowTailnetMembers
-			ownerLogin := s.network.LoginName
-			s.mu.Unlock()
-			if !serverTagged && restrict {
-				if ownerLogin != "" && !strings.EqualFold(p.TailnetLogin, ownerLogin) {
-					return false
-				}
-			} else if !allowMembers && ownerLogin != "" && !strings.EqualFold(p.TailnetLogin, ownerLogin) {
-				return false
-			}
-		}
-		return true
-	}
-	return s.cfg.AllowAnonymous
+	return s.allows(p, capConnect)
 }
 
 func (s *Server) samePrincipalIdentity(a, b kongproto.Principal) bool {

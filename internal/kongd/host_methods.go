@@ -65,6 +65,7 @@ func (s *Server) registerHostMethods() {
 	s.RegisterMethod("hosts.put", s.handleHostsPut)
 	s.RegisterMethod("hosts.remove", s.handleHostsRemove)
 	s.RegisterMethod("hosts.pair", s.handleHostsPair)
+	s.RegisterMethod("hosts.auto_pair", s.handleHostsAutoPair)
 	s.RegisterMethod("hosts.discover", s.handleHostsDiscover)
 }
 
@@ -181,6 +182,72 @@ func (s *Server) handleHostsPair(ctx context.Context, p kongproto.Principal, pay
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "cannot pair the local server with itself")
 	}
 	return s.saveHostRecordAndBroadcast(p, rec)
+}
+
+func (s *Server) handleHostsAutoPair(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	if !canMutateHosts(p) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Automatic pairing requires a local owner or paired device.")
+	}
+	var in kongproto.HostsAutoPairInput
+	if err := json.Unmarshal(payload, &in); err != nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid hosts.auto_pair payload")
+	}
+	want := strings.TrimSpace(in.HostID)
+	wantKey := ""
+	if in.Card != nil {
+		wantKey = in.Card.DeviceKey()
+	}
+	var rec kongproto.HostRecord
+	if out, err := s.transports.hosts.list(true); err == nil {
+		for _, candidate := range out.Hosts {
+			key := kongproto.NodeCardFromHostRecord(candidate).DeviceKey()
+			if (want != "" && (strings.EqualFold(candidate.HostID, want) || strings.EqualFold(candidate.ID, want))) ||
+				(wantKey != "" && key != "" && strings.EqualFold(key, wantKey)) {
+				rec = candidate
+				break
+			}
+		}
+	}
+	if rec.Card == nil && in.Card != nil {
+		rec.Card = in.Card
+	}
+	card := kongproto.NodeCardFromHostRecord(rec)
+	if card.DeviceKey() == "" {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "The host has no device key yet.")
+	}
+	if hid := strings.TrimSpace(rec.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "cannot pair the local server with itself")
+	}
+	label := strings.TrimSpace(in.Label)
+	if label == "" {
+		label = strings.TrimSpace(p.Display)
+	}
+	if label == "" {
+		s.mu.Lock()
+		label = s.currentHostLabelLocked()
+		s.mu.Unlock()
+	}
+	paired, err := kongrpc.AutoPairRemoteDesktop(ctx, card, label, rec.Token, in.Device, s.pairingLink)
+	if err != nil {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	}
+	paired.ID = rec.ID
+	if strings.TrimSpace(paired.Source) == "" {
+		paired.Source = rec.Source
+	}
+	if paired.Source == "" {
+		paired.Source = "paired"
+	}
+	if rec.RegistryManaged {
+		paired.RegistryManaged = true
+	}
+	saved, apiErr := s.saveHostRecordAndBroadcast(p, paired)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	// The caller may be a paired phone whose host records are redacted. Return
+	// the credential this request minted separately so it can use it.
+	return kongproto.HostsAutoPairOutput{Host: saved.Host, Token: paired.Token}, nil
 }
 
 func (s *Server) handleHostsDiscover(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {

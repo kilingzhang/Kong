@@ -588,6 +588,9 @@ func (s *Server) dispatchAgentSessionMetaMethod(ctx context.Context, caller *cli
 	case "agent.session.settle":
 		return s.handleAgentSessionSettle(ctx, payload)
 
+	case "agent.session.search":
+		return s.handleAgentSessionSearch(ctx, payload)
+
 	case "agent.session.unread":
 		return s.handleAgentSessionUnread(payload)
 

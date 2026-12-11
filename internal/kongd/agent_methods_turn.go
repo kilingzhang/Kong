@@ -398,6 +398,22 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 			"index":   snap,
 		})
 
+	case "agent.sidechat.merge_back.cancel":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.CancelMergeBackSideChat(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
 	case "agent.sidechat.close":
 		var in struct {
 			SessionID string `json:"session_id"`
@@ -561,6 +577,7 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 			Model              string `json:"model"`
 			ReasoningEffort    string `json:"reasoning_effort"`
 			ServiceTier        string `json:"service_tier"`
+			RuntimeMode        string `json:"runtime_mode"`
 			ContextWindow      string `json:"context_window"`
 			AlwaysThinking     *bool  `json:"always_thinking"`
 			Ultracode          *bool  `json:"ultracode"`
@@ -574,6 +591,7 @@ func (s *Server) dispatchAgentSessionMutationMethod(ctx context.Context, method 
 			Model:              in.Model,
 			Effort:             in.ReasoningEffort,
 			ServiceTier:        in.ServiceTier,
+			RuntimeMode:        in.RuntimeMode,
 			ContextWindow:      in.ContextWindow,
 			AlwaysThinking:     in.AlwaysThinking,
 			Ultracode:          in.Ultracode,

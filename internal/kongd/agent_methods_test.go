@@ -221,6 +221,16 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr != nil {
 		t.Fatalf("refreshing same-side merge-back returned %v", apiErr)
 	}
+	var canceled sessionReply
+	if apiErr := call("agent.sidechat.merge_back.cancel", "session_id", side.ID, &canceled); apiErr != nil {
+		t.Fatalf("cancel merge-back returned %v", apiErr)
+	}
+	if canceled.Session.ID != parent.ID || (canceled.Session.SideChat != nil && canceled.Session.SideChat.MergeBackPending) {
+		t.Fatalf("cancel did not clear the queued merge-back: %+v", canceled.Session.SideChat)
+	}
+	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr != nil {
+		t.Fatalf("re-queue merge-back after cancel returned %v", apiErr)
+	}
 
 	var promoted sessionReply
 	if apiErr := call("agent.sidechat.promote", "session_id", side.ID, &promoted); apiErr != nil {

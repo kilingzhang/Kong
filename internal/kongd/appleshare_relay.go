@@ -22,7 +22,7 @@ func (s *Server) handleAppleShareRelayHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	p := principalFromContext(r.Context())
-	if !s.checkAdmission(p) || !canManageDevice(p) {
+	if !s.allows(p, capConnect) || !s.allows(p, capAppleScreenRelay) {
 		http.Error(w, "forbidden screen sharing relay caller", http.StatusForbidden)
 		return
 	}

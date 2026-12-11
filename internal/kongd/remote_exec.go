@@ -27,7 +27,7 @@ const (
 	remoteExecICloudKind      = "icloud"
 	remoteExecTailscaleKind   = "tailscale"
 	remoteExecRefusedMessage  = "Remote command execution from this device is not allowed. " +
-		"Pair it with this device (same iCloud account or manual pairing), or on this device run: kong remote trust <device>"
+		"Enable Run commands for it in Kong > Devices on this computer, or run: kong remote trust <device>"
 )
 
 // Results of a remote.exec entry in the remote access audit log.
@@ -168,13 +168,13 @@ type remoteExecCallerFacts struct {
 	Local          bool
 	HasCredential  bool
 	CredentialKind string
+	RemoteExec     bool
 	PeerTrusted    bool
 }
 
 // decideRemoteExecAccess returns nil when the caller may run commands on this
-// device. The local user and devices paired through iCloud or manually follow
-// the permission mode of the calling session. A device known only from the
-// Tailscale mesh has to be trusted on this device first.
+// device. The grant is stored per credential; a Tailscale mesh credential uses
+// the host trust list that predates the per-device switch.
 func decideRemoteExecAccess(facts remoteExecCallerFacts) *kongproto.APIError {
 	if facts.Local {
 		return nil
@@ -182,7 +182,9 @@ func decideRemoteExecAccess(facts remoteExecCallerFacts) *kongproto.APIError {
 	if facts.HasCredential {
 		switch facts.CredentialKind {
 		case remoteExecPairedKind, remoteExecICloudKind:
-			return nil
+			if facts.RemoteExec {
+				return nil
+			}
 		case remoteExecTailscaleKind:
 			if facts.PeerTrusted {
 				return nil
@@ -195,16 +197,10 @@ func decideRemoteExecAccess(facts remoteExecCallerFacts) *kongproto.APIError {
 // authorizeRemoteExec applies the device-side rule to an RPC caller. A
 // forwarded request without a stored credential never counts as paired.
 func (s *Server) authorizeRemoteExec(principal kongproto.Principal) *kongproto.APIError {
-	facts := remoteExecCallerFacts{Local: isPrincipalLocal(principal)}
-	if !facts.Local && principal.PairedClientID != "" && s.transports.pairing != nil {
-		kind, peerHostID, ok := s.transports.pairing.remoteExecCredential(principal.PairedClientID)
-		if ok {
-			facts.HasCredential = true
-			facts.CredentialKind = kind
-			facts.PeerTrusted = kind == remoteExecTailscaleKind && s.remoteExecState().isTrusted(peerHostID)
-		}
+	if s.allows(principal, capRemoteExec) {
+		return nil
 	}
-	return decideRemoteExecAccess(facts)
+	return kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, remoteExecRefusedMessage)
 }
 
 func (s *Server) registerRemoteExecMethods() {
@@ -595,12 +591,23 @@ func (s *Server) handleRemoteTrust(_ context.Context, principal kongproto.Princi
 			return nil, remoteExecDeviceError(err, in.Host)
 		}
 		state.setTrusted(in.Host, false)
+		s.mu.Lock()
+		s.broadcastAllLocked("pairing_changed", nil)
+		s.mu.Unlock()
 		return remoteTrustOutput{Host: in.Host, TrustedHosts: state.trustedHosts()}, nil
 	}
 	if device.Self {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "this device always allows its local user; name another device")
 	}
 	state.setTrusted(device.HostID, trusted)
+	if s.transports.pairing != nil {
+		if err := s.transports.pairing.setRemoteExecForPeerHost(device.HostID, trusted); err != nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 500, err.Error())
+		}
+	}
+	s.mu.Lock()
+	s.broadcastAllLocked("pairing_changed", nil)
+	s.mu.Unlock()
 	return remoteTrustOutput{
 		Host:         device.name(),
 		HostID:       device.HostID,

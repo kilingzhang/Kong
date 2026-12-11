@@ -349,6 +349,7 @@ func (s *Server) handleTailnetToken(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	summary.RemoteExec = s.remoteExecAllowedForCredential(summary.ID)
 	s.mu.Lock()
 	s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": summary})
 	s.mu.Unlock()

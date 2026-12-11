@@ -469,7 +469,9 @@ func (s *Server) IsLocalNodeID(nodeID string) bool {
 
 func isPrincipalLocalOnlyMethod(method string) bool {
 	m := strings.TrimSpace(method)
-	if m == "server.stop" || m == "management.pairing.mint" {
+	if m == "server.stop" ||
+		m == "management.pairing.mint" ||
+		m == "management.pairing.update" {
 		return true
 	}
 	if strings.HasPrefix(m, "creation.") {

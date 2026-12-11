@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/creation"
 	"kong/internal/kongproto"
 	"kong/internal/workshopslot"
@@ -104,7 +105,7 @@ func (s *Server) startCreationBuildAsync(title, promptSummary, featureID, testPk
 				summary := strings.TrimSpace(promptSummary)
 				if recTitle == "" && s.agent != nil {
 					if sess, _, ok := s.findCreationSession(); ok {
-						trimmed := strings.TrimSpace(sess.Title)
+						trimmed := strings.TrimSpace(citation.PromptDisplayText(sess.Title))
 						switch trimmed {
 						case "", "创造模式", "Creation Mode", agentproto.CreationProjectName:
 						default:

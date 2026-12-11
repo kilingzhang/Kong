@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/relay"
 	"net/http"
@@ -497,7 +498,9 @@ func (p *liveActivityPusher) computeContentState(
 	rowCount := min(len(cands), liveActivityMaxRows)
 	rows := make([]relay.APNSLiveActivityRow, 0, rowCount)
 	for _, cand := range cands[:rowCount] {
-		title := strings.TrimSpace(agentproto.CleanSubagentResultPreview(cand.sess.Title, 0))
+		// A stored title can open with a serialized session reference; the
+		// lock screen row must name the referenced session, not its payload.
+		title := strings.TrimSpace(agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(cand.sess.Title), 0))
 		if title == "" {
 			title = str.untitled
 		}
