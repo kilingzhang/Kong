@@ -27,7 +27,7 @@ func TestMethodTableDeclaresUsableMethods(t *testing.T) {
 			}
 			continue
 		}
-		if b := m.Budget(); b <= 0 || b > time.Minute {
+		if b := m.Budget(); b <= 0 || (b > time.Minute && !m.UserWait) {
 			t.Errorf("%q: budget %s outside (0, 1m]", m.Name, b)
 		}
 		if got, ok := LookupMethod(m.Name); !ok || got != m {

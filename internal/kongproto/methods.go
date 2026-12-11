@@ -122,7 +122,10 @@ type MethodSpec struct {
 	// one request and one answer.
 	Shared bool
 	// Ordered methods from one client run in the order the client sent them.
-	Ordered     bool
+	Ordered bool
+	// UserWait methods hold their reply while a system prompt waits for the
+	// user, so their budget may exceed the usual one-minute cap.
+	UserWait    bool
 	Description string
 }
 
