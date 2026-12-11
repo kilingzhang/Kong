@@ -3,6 +3,7 @@ package workspace
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -270,9 +271,10 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 			ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 				kit.TerminalIcon.StandardView(c, hdrIconColor)
 			})
-			ui.Text(c, w.host.TerminalBlockTitle(tx, blk)).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			termTitle := w.host.TerminalBlockTitle(tx, blk)
+			ui.Text(c, termTitle).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			liveCwd := w.host.TerminalLiveCwd(blk)
-			if cwdShort := pathfmt.ShortenHome(liveCwd); cwdShort != "" && (leafW <= 0 || leafW >= 240) {
+			if cwdShort := pathfmt.ShortenHome(liveCwd); cwdShort != "" && !pathfmt.TitleShowsCwd(termTitle, liveCwd) && (leafW <= 0 || leafW >= 240) {
 				shownCwd := cwdShort
 				if w.NavA.PhoneWorkspace {
 					if base := filepath.Base(liveCwd); base != "" && base != "." && base != "/" {
@@ -382,7 +384,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 			agentTitle := false
 			if blk.SessionID != "" {
 				if sess, ok := w.host.FindSession(blk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
-					sessTitle = strings.TrimSpace(sess.Title)
+					sessTitle = citation.PromptDisplayText(sess.Title)
 					agentTitle = true
 				}
 			}

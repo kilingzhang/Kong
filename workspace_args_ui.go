@@ -103,6 +103,13 @@ func (h *threadDetailsHost) SubagentsFor(sid string) []agentproto.Session {
 func (h *threadDetailsHost) SideChatsFor(sid string) []agentproto.Session {
 	return h.a.companion().SideChatsFor(sid)
 }
+func (h *threadDetailsHost) SideChatAttentionKind(sessionID string) string {
+	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
+	if !ok {
+		return ""
+	}
+	return h.a.companion().SideChatAttentionKind(sess)
+}
 func (h *threadDetailsHost) SideChatDisabledReason(tx locales.Messages, blockID string) string {
 	return h.a.companion().SideChatDisabledReason(tx, blockID)
 }

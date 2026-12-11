@@ -390,6 +390,7 @@ type Host interface {
 	RootCompanionParentID(sessionID string) string
 	PruneSideChatTabs(blockID string) bool
 	SideChatDisabledReason(tx locales.Messages, chatBlockID string) string
+	SideChatAttentionKind(sessionID string) string
 	StartSideChat(chatBlockID, arg string)
 	DraftSideChatPreviewSession(blockID string) (agentproto.Session, bool)
 	RenderSideChatHeader(c *ui.Context, opts SideChatHeaderOpts)
@@ -456,6 +457,10 @@ type Host interface {
 	BrowserPageTitle(page any) string
 	BrowserPageURL(page any) string
 	BrowserRenderPanel(c *ui.Context, page any, opts BrowserRenderOpts) any
+	BrowserFocusAddress(page any)
+	BrowserReloadPage(page any)
+	BrowserHandleFindShortcut(page any, op string) bool
+	BrowserFindOpen(page any) bool
 	OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool
 
 	SimDevDetachView(devView *any)
@@ -606,6 +611,7 @@ type BrowserRenderOpts struct {
 	HostLabel     string
 	DevPorts      []int
 	MonoFont      string
+	PaneWidth     float32
 	OnSync        func()
 }
 

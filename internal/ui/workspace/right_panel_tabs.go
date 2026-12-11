@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"path/filepath"
 	"slices"
@@ -188,8 +189,8 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 		surf.Page = w.host.BrowserNewPage(surf.Title, initURL, nodeID)
 		if initURL != "" {
 			w.host.BrowserNavigate(surf.Page, initURL)
-			w.syncBrowserTitle(surf)
 		}
+		w.syncBrowserTitle(surf)
 	case RPKindTerminal:
 		surf.Title = tx.RpSurfaceTerminal()
 		subBlk := w.RegisterRightPanelSubBlock(args.rpID, kit.BlockKindTerminal, ownerChat)
@@ -248,7 +249,7 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 		if existingSessID := strings.TrimSpace(args.arg); existingSessID != "" {
 			w.host.SwitchBlockSession(subBlk, existingSessID)
 			if sess, ok := w.host.FindSession(existingSessID); ok && strings.TrimSpace(sess.Title) != "" {
-				surf.Title = strings.TrimSpace(sess.Title)
+				surf.Title = strings.TrimSpace(citation.PromptDisplayText(sess.Title))
 			}
 			w.host.SyncAgentAttachments()
 		} else if ownerChat != nil {
@@ -328,6 +329,9 @@ func (w *Controller) OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg 
 	if kind == RPKindSideChat && surf.SubBlockID != "" {
 		w.host.FocusChatComposer(surf.SubBlockID)
 		w.host.RecordWorkspaceNav()
+	}
+	if kind == RPKindBrowser && surf.Page != nil && strings.TrimSpace(w.host.BrowserPageURL(surf.Page)) == "" {
+		w.host.BrowserFocusAddress(surf.Page)
 	}
 	w.host.InvalidateAllWindows()
 	return surf.ID

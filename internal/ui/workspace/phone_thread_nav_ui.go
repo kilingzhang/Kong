@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -248,7 +249,7 @@ func (w *Controller) resolvePhoneThreadNavTitle(
 	hasSess bool,
 ) string {
 	if hasSess && strings.TrimSpace(sess.Title) != "" {
-		return strings.TrimSpace(sess.Title)
+		return citation.PromptDisplayText(sess.Title)
 	}
 	if hasSess && chatBlk != nil {
 		return w.BlockTitle(tx, chatBlk)
@@ -621,6 +622,7 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			})
 			renameIc := kit.WSEditIcon
 			curTitle := sess.Title
+			renameTitle := strings.TrimSpace(citation.PromptDisplayText(curTitle))
 			threadItems = append(threadItems, kit.ActionSheetItem{
 				Label: tx.AgentRenameSession(),
 				Icon:  &renameIc,
@@ -628,7 +630,9 @@ func (w *Controller) buildPhoneNavOverflowActions(
 					rn := ui.Local(c.Root(), phoneNavRenameKey{}, func() phoneNavRenameState { return phoneNavRenameState{} })
 					rn.open = true
 					rn.sessionID = sid
-					rn.title = curTitle
+					// The sheet edits the title the user reads and keeps the
+					// stored value as the unchanged baseline.
+					rn.title = renameTitle
 					rn.origTitle = curTitle
 					rn.needFocus = true
 				},

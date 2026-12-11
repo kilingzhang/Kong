@@ -2,9 +2,9 @@ package workspace
 
 import (
 	"math"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 )
 
@@ -358,7 +358,7 @@ func (w *Controller) renderRightPanelExistingSideChatsSection(c *ui.Context, rc 
 			Padding(0, 6, 2, 6).SingleLine()
 		for _, item := range sideChats {
 			sc := item
-			title := strings.TrimSpace(sc.Title)
+			title := citation.PromptDisplayText(sc.Title)
 			if title == "" {
 				title = tx.AgentSideChatFleeting()
 			}

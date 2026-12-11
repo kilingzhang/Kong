@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"slices"
@@ -161,7 +162,17 @@ func (w *Controller) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanel
 			})
 		}
 	}
-
+	// Cmd+L is a command shortcut, not a single-key launcher shortcut: it keeps
+	// working while a text input elsewhere still holds focus, like in a browser.
+	if !rp.AddMenuOpen && win != nil && win.FocusedBlockID == blk.ID && !rpOverlaysBlocked {
+		if page := w.ActiveRightPanelBrowserPage(blk); page != nil {
+			c.OnWindowShortcut(ui.Cmd, ui.KeyL, func() { w.host.BrowserFocusAddress(page) })
+			c.OnWindowShortcut(ui.Cmd, ui.KeyR, func() { w.host.BrowserReloadPage(page) })
+			if w.host.BrowserFindOpen(page) {
+				c.OnWindowShortcut(0, ui.KeyEscape, func() { w.host.BrowserHandleFindShortcut(page, "close") })
+			}
+		}
+	}
 }
 
 func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderCtx) {
@@ -239,23 +250,17 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 		fadeCol.A = 255
 		tabsWrap := ui.Box(c.Key("rp-tabs-wrap-" + blk.ID)).FillHeight().Shrink(1).MinWidth(0)
 		tabsWrap.Children(func() {
-			tabsScroll := ui.ScrollHorizontal(c.Key("rp-tabs-scroll-"+blk.ID)).
-				Fill().Padding(0, 6).Gap(4).AlignItems(ui.Center).
-				TrackScroll(&rp.TabScroll).
-				ScrollbarAxes(true, false).
-				ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 4, ThumbWidth: 2, MinLength: 20})
-			kit.ApplyHorizontalScrollFadeMask(tabsScroll, &rp.TabScroll)
-			bindRightPanelTabScrollInput(c, tabsScroll, rp)
-			tabsScroll.Children(func() {
-				canReorder := len(rp.Surfaces) > 1 && !touch
-				narrowTouchTabs := touch && ((contentPaneW > 0 && contentPaneW < 450) || w.host.Viewport().IsCompact())
-				var dragMoveID, dragTargetID string
-				var dragMoveBefore bool
+			canReorder := len(rp.Surfaces) > 1 && !touch
+			narrowTouchTabs := touch && ((contentPaneW > 0 && contentPaneW < 450) || w.host.Viewport().IsCompact())
+			var dragMoveID, dragTargetID string
+			var dragMoveBefore bool
+			renderTabs := func(compress bool) {
 				for i, s := range rp.Surfaces {
 					drop := w.renderRightPanelTab(c, rightPanelTabRenderOpts{
 						rc: rc, surface: s, index: i,
 						tabH: tabH, tabSelH: tabSelH, tabCloseSz: tabCloseSz,
 						narrowTouchTabs: narrowTouchTabs, canReorder: canReorder,
+						compress: compress,
 					})
 					if drop.moveID != "" {
 						dragMoveID, dragTargetID, dragMoveBefore = drop.moveID, drop.targetID, drop.before
@@ -264,7 +269,24 @@ func (w *Controller) renderRightPanelTabStrip(c *ui.Context, rc *rightPanelRende
 				if dragMoveID != "" {
 					w.MoveRightPanelSurface(blk.ID, rp, dragMoveID, dragTargetID, dragMoveBefore)
 				}
-			})
+			}
+			// A single tab keeps its icon. Two tabs share the strip width and
+			// truncate their titles instead of scrolling a tab's tail into
+			// view. Three or more keep the horizontal scroll so every tab stays
+			// reachable.
+			if len(rp.Surfaces) <= 2 {
+				ui.Row(c.Key("rp-tabs-fit-"+blk.ID)).Fill().Padding(0, 6).Gap(4).AlignItems(ui.Center).
+					MinWidth(0).Children(func() { renderTabs(len(rp.Surfaces) == 2) })
+				return
+			}
+			tabsScroll := ui.ScrollHorizontal(c.Key("rp-tabs-scroll-"+blk.ID)).
+				Fill().Padding(0, 6).Gap(4).AlignItems(ui.Center).
+				TrackScroll(&rp.TabScroll).
+				ScrollbarAxes(true, false).
+				ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 4, ThumbWidth: 2, MinLength: 20})
+			kit.ApplyHorizontalScrollFadeMask(tabsScroll, &rp.TabScroll)
+			bindRightPanelTabScrollInput(c, tabsScroll, rp)
+			tabsScroll.Children(func() { renderTabs(false) })
 			if rp.TabScroll.X > 2 {
 				ui.Box(c.Key("rp-tabs-fade-l-" + blk.ID)).Absolute().Left(0).Top(0).Bottom(0).Width(14).
 					LinearGradient(ui.LinearGradient{Angle: 90, From: fadeCol, To: fadeCol.Alpha(0)}).IgnoreInput(true)
@@ -286,6 +308,7 @@ type rightPanelTabRenderOpts struct {
 	tabCloseSz      float32
 	narrowTouchTabs bool
 	canReorder      bool
+	compress        bool
 }
 
 type rightPanelTabDrop struct {
@@ -302,6 +325,9 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 	idx := opts.index
 	isActive := surfItem.ID == rp.ActiveSurfaceID
 	showTabClose := !opts.narrowTouchTabs || isActive || len(rp.Surfaces) <= 1
+	if opts.compress && len(rp.Surfaces) > 1 {
+		showTabClose = isActive
+	}
 	tabTitle, tabAgentTitle := w.resolveRightPanelTabTitle(rc, surfItem)
 	tabTitleLabel := tabTitle
 	if tabAgentTitle {
@@ -317,6 +343,9 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 	}
 	tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(opts.tabH).Padding(0, padRight, 0, 10).Radius(8).Gap(5).
 		AlignItems(ui.Center).Shrink(0)
+	if opts.compress {
+		tabRow.Shrink(1).MinWidth(0)
+	}
 	if rp.RevealSurfaceID == surfItem.ID {
 		tabRow.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
 		rp.RevealSurfaceID = ""
@@ -378,6 +407,10 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 		}
 		selBtn := ui.ButtonBase(c.Key("rp-tab-sel-" + surfItem.ID)).Height(opts.tabSelH).Gap(5).
 			AlignItems(ui.Center).Label(tabTitleLabel).AccessSelected(isActive)
+		if opts.compress {
+			selBtn.Shrink(1).MinWidth(0)
+		}
+		selBtn.Tooltip(tabTitleLabel)
 		if opts.canReorder {
 			selBtn.Drag(rightPanelTabDrag{rpID: blk.ID, surfID: surfItem.ID})
 			if selBtn.Dragging() {
@@ -389,7 +422,9 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 		}
 		kit.ApplyTouchPressScale(c, tabRow, 0.96, disableTabMotion)
 		selBtn.Children(func() {
-			tabIcon.StandardView(c, tabFg).Shrink(0)
+			if !opts.compress {
+				tabIcon.StandardView(c, tabFg).Shrink(0)
+			}
 			tabMaxW := float32(140)
 			if opts.narrowTouchTabs {
 				if isActive {
@@ -405,13 +440,30 @@ func (w *Controller) renderRightPanelTab(c *ui.Context, opts rightPanelTabRender
 					Tone: tabFg, ToneOverride: true,
 				}); ok {
 					md.MaxWidth(tabMaxW)
+					if opts.compress {
+						md.Shrink(1).MinWidth(0)
+					}
 				} else {
 					ui.Text(c, tabTitleLabel).FontSize(12.5).FontWeight(tabWeight).
-						TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
+						TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…").
+						Shrink(1).MinWidth(0)
 				}
 			} else {
 				ui.Text(c, tabTitle).FontSize(12.5).FontWeight(tabWeight).
-					TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
+					TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…").
+					Shrink(1).MinWidth(0)
+			}
+			if surfItem.Kind == RPKindSideChat && surfItem.SubBlockID != "" {
+				if sub := rc.wl.Blocks[surfItem.SubBlockID]; sub != nil && sub.SessionID != "" {
+					switch w.host.SideChatAttentionKind(sub.SessionID) {
+					case "approval":
+						kit.RenderPixelStateDot(c, 6, p.Warning, p.Warning.Mix(ui.RGB(255, 255, 255), 0.30), false, disableTabMotion).Shrink(0)
+					case "input":
+						kit.RenderPixelStateDot(c, 6, p.Info, p.Info.Mix(ui.RGB(255, 255, 255), 0.30), false, disableTabMotion).Shrink(0)
+					case "running":
+						kit.RenderPixelStateDot(c, 6, p.Info, p.Info.Mix(ui.RGB(255, 255, 255), 0.30), true, disableTabMotion).Shrink(0)
+					}
+				}
 			}
 		})
 		selBtn.OnClick(func() {
@@ -477,7 +529,7 @@ func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem
 	if surfItem.Kind == RPKindSideChat && surfItem.SubBlockID != "" {
 		if subBlk := wl.Blocks[surfItem.SubBlockID]; subBlk != nil && subBlk.SessionID != "" {
 			if sess, ok := w.host.FindSession(subBlk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
-				tabTitle = strings.TrimSpace(sess.Title)
+				tabTitle = citation.PromptDisplayText(sess.Title)
 				agentTitle = true
 			}
 		}
@@ -528,6 +580,45 @@ func (w *Controller) attachRightPanelTabContextMenu(
 			},
 			kit.ActionSheetItem{Separator: true},
 		)
+	}
+	if surfItem.Kind == RPKindBrowser && surfItem.Page != nil {
+		page := surfItem.Page
+		pageURL := strings.TrimSpace(w.host.BrowserPageURL(page))
+		if pageURL != "" {
+			copyIc := kit.CopyIcon
+			tabItems = append(tabItems, kit.ActionSheetItem{
+				Label: tx.RpBrowserCopyURL(),
+				Icon:  &copyIc,
+				Run: func() {
+					c.Services().WriteClipboard(pageURL)
+					w.host.QueueToast("success", tx.ServerCopied(), "")
+				},
+			})
+			reloadIc := kit.RefreshIcon
+			tabItems = append(tabItems, kit.ActionSheetItem{
+				Label: tx.RpBrowserReload(),
+				Icon:  &reloadIc,
+				Run:   func() { w.host.BrowserReloadPage(page) },
+			})
+			searchIc := kit.SearchIcon
+			tabItems = append(tabItems, kit.ActionSheetItem{
+				Label: tx.RpBrowserFindInPage(),
+				Icon:  &searchIc,
+				Run: func() {
+					w.ActivateRightPanelSurface(blk.ID, rp, surfItem.ID)
+					w.host.BrowserHandleFindShortcut(page, "open")
+				},
+			})
+			extIc := kit.ExternalOpenIcon
+			if opener, ok := page.(interface{ OpensElsewhere() bool }); !ok || opener.OpensElsewhere() {
+				tabItems = append(tabItems, kit.ActionSheetItem{
+					Label: tx.RpBrowserOpenExternal(),
+					Icon:  &extIc,
+					Run:   func() { c.Services().OpenURL(pageURL) },
+				})
+			}
+		}
+		tabItems = append(tabItems, kit.ActionSheetItem{Separator: true})
 	}
 	surfID := surfItem.ID
 	closeIc := kit.CloseIcon
@@ -799,112 +890,5 @@ func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRe
 				w.ToggleWorkspaceRightPanel(blk.ID)
 			})
 		}
-	})
-}
-
-func (w *Controller) renderRightPanelEmptyLauncher(c *ui.Context, rc *rightPanelRenderCtx) {
-	p, tx, tones, surf := rc.p, rc.tx, rc.tones, rc.surf
-	blk, rp, options := rc.blk, rc.rp, rc.options
-	hdrHeight := rc.hdrHeight
-	touch := rc.flags.touch
-	launchRowH := float32(32)
-	launchGap := float32(2)
-	if touch {
-		launchRowH = 48
-		launchGap = 7
-	}
-	launcherBotPad := max(float32(20), hdrHeight*0.5)
-	disableLauncherMotion := kit.MotionDisabled(w.host.Motion(), c)
-	phone := kit.IsPhoneWorkspace(c)
-	hasAnyAvailable := false
-	for _, opt := range options {
-		if opt.available {
-			hasAnyAvailable = true
-			break
-		}
-	}
-	ui.Scroll(c.Key("rp-empty-launcher-" + blk.ID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().Padding(20, 20, launcherBotPad, 20).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).FillWidth().MaxWidth(348).Gap(launchGap).Children(func() {
-				if rc.flags.fullScreenPhonePage {
-					ui.Text(c, tx.RpOpenASurface()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).
-						Padding(0, 6, 4, 6).SingleLine()
-				} else {
-					ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Center().Children(func() {
-						ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
-					})
-				}
-
-				availRank := 0
-				for _, opt := range options {
-					if phone && hasAnyAvailable && !opt.available {
-						continue
-					}
-					item := opt
-					myRank := -1
-					if item.available {
-						myRank = availRank
-						availRank++
-					}
-					isHighlighted := item.available && rp.HighlightIdx == myRank
-					ui.Row(c.Key("rp-launch-wrap-" + blk.ID + "-" + item.kind)).FillWidth().AlignItems(ui.Center).Children(func() {
-						btn := ui.ButtonBase(c.Key("rp-launch-"+blk.ID+"-"+item.kind)).
-							Grow(1).MinWidth(0).Height(launchRowH).Padding(0, 14).Radius(12).Gap(12).AlignItems(ui.Center).
-							Label(item.label).Disabled(!item.available)
-						if touch && item.available {
-							btn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
-						}
-						if !item.available && item.disabledReason != "" {
-							btn.Tooltip(item.disabledReason)
-						} else if item.tooltip != "" {
-							btn.Tooltip(item.tooltip)
-						}
-						if item.available {
-							if btn.Pressed() {
-								btn.Background(p.Pressed)
-							} else if kit.TouchHover(c, btn) || isHighlighted {
-								btn.Background(surf.RowHover)
-							}
-							kit.ApplyTouchPressScale(c, btn, 0.97, disableLauncherMotion)
-						}
-						fg := p.Text
-						icTone := tones.Secondary
-						if !item.available {
-							fg = tones.Tertiary.Alpha(0.52)
-							icTone = tones.Tertiary.Alpha(0.45)
-						}
-						btn.Children(func() {
-							if touch && item.available {
-								ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
-									Background(p.Accent.Alpha(0.11)).Children(func() {
-									item.icon.StandardView(c, p.Accent)
-								})
-								ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							} else {
-								// A fixed icon box keeps every label on one edge,
-								// whatever each glyph's own width.
-								ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
-									item.icon.StandardView(c, icTone)
-								})
-								ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							}
-							if touch || rc.flags.fullScreenPhonePage {
-								w.renderRightPanelOptionTrailing(c, rc, item, false)
-							} else if item.shortcut != "" {
-								renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
-							}
-						})
-						btn.OnClick(func() {
-							if item.available {
-								w.TouchHapticSelection(c)
-								item.run()
-							}
-						})
-					})
-				}
-				w.renderRightPanelExistingSideChatsSection(c, rc, false)
-				w.renderRightPanelReopenClosedButton(c, rc, false)
-			})
-		})
 	})
 }

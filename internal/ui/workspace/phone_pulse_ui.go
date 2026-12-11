@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -315,6 +316,7 @@ func (w *Controller) renderPhoneHomeTopBarUtilities(
 	tx locales.Messages,
 	keyPrefix string,
 	disableMotion bool,
+	leading ...kit.PhoneTopBarUtilityItem,
 ) {
 	kit.PhoneHomeTopBarUtilities(c, kit.PhoneHomeTopBarUtilitiesOpts{
 		Theme:         t,
@@ -323,6 +325,7 @@ func (w *Controller) renderPhoneHomeTopBarUtilities(
 		KeyPrefix:     keyPrefix,
 		ButtonSize:    w.TouchControlSize(c, 44),
 		DisableMotion: disableMotion,
+		LeadingItems:  leading,
 		OnToggleTheme: func() {
 			w.TouchHapticSelection(c)
 			w.host.MobileToggleAppearance(c)
@@ -675,7 +678,7 @@ type phonePulseSessionRowArgs struct {
 
 func (w *Controller) renderPhonePulseSessionRow(c *ui.Context, args phonePulseSessionRowArgs) {
 	t, p, m, tx, sess := args.t, args.p, args.m, args.tx, args.sess
-	title := strings.TrimSpace(sess.Title)
+	title := citation.PromptDisplayText(sess.Title)
 	if title == "" {
 		title = tx.AgentNewSession()
 	}

@@ -42,7 +42,7 @@ func (w *Controller) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanel
 			activeSurf.Page = w.host.BrowserRenderPanel(c, activeSurf.Page, BrowserRenderOpts{
 				Theme: t, Pal: p, Tones: tones, Surf: surf, Tx: tx,
 				SurfID: activeSurf.ID, ServerID: sid, AnchorBlockID: anchorID, HostLabel: hostLbl,
-				DevPorts: devPorts, MonoFont: w.host.MonoFontFamily(),
+				DevPorts: devPorts, MonoFont: w.host.MonoFontFamily(), PaneWidth: contentPaneW,
 				OnSync: func() { w.syncBrowserTitle(activeSurf) },
 			})
 		case RPKindTerminal:

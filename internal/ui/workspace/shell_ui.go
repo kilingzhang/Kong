@@ -183,12 +183,12 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 				})
 			}
 		})
+		// The title-bar row above already occupies the area where macOS reveals
+		// the traffic-light capsule in full screen, so the search header stays
+		// tied to it instead of reserving a second band.
 		topPadding := float32(2)
 		if phoneRoot {
 			topPadding = 0
-		} else if w.IsDesktopPlatform() && w.host.FullScreen() {
-			// Keep the search header below the revealed native traffic-light capsule in macOS full screen.
-			topPadding = 30
 		}
 		w.host.RenderSidebarBody(c, t, p, m, topPadding)
 		// The reference app separates the glass sidebar from the pane with a one point line

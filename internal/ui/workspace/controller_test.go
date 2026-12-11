@@ -55,7 +55,11 @@ func (h *fakeWorkspaceHost) SelectedProjectID() string         { return h.select
 func (h *fakeWorkspaceHost) DefaultProject() (agentproto.Project, bool) {
 	return agentproto.Project{}, false
 }
-func (h *fakeWorkspaceHost) PaneTargetProjectID(blockID string) string { return "" }
+func (h *fakeWorkspaceHost) PaneTargetProjectID(blockID string) string  { return "" }
+func (h *fakeWorkspaceHost) BrowserFocusAddress(any)                    {}
+func (h *fakeWorkspaceHost) BrowserReloadPage(any)                      {}
+func (h *fakeWorkspaceHost) BrowserHandleFindShortcut(any, string) bool { return false }
+func (h *fakeWorkspaceHost) BrowserFindOpen(any) bool                   { return false }
 func (h *fakeWorkspaceHost) FindSession(id string) (agentproto.Session, bool) {
 	s, ok := h.sessions[id]
 	return s, ok
@@ -457,6 +461,33 @@ func TestRightPanelLauncherMarksOpenMultiInstanceAndDeviceSurfaces(t *testing.T)
 	}
 	if opts[3].alreadyOpen {
 		t.Fatalf("expected unopened RemoteDesktop alreadyOpen=false, got %+v", opts[3])
+	}
+}
+
+func TestActiveRightPanelBrowserPageFollowsActiveTab(t *testing.T) {
+	host := newFakeWorkspaceHost()
+	ctrl := New(host)
+	rpBlk := &kit.UIBlock{ID: "rp-1", Kind: kit.BlockKindRightPanel}
+	browserPage := &struct{ name string }{name: "browser"}
+	otherPage := &struct{ name string }{name: "other"}
+	ctrl.RightPanels["rp-1"] = &RightPanelPane{
+		ActiveSurfaceID: "s-browse",
+		Surfaces: []*RightPanelSurface{
+			{ID: "s-term", Kind: RPKindTerminal},
+			{ID: "s-browse", Kind: RPKindBrowser, Page: browserPage},
+			{ID: "s-browse-2", Kind: RPKindBrowser, Page: otherPage},
+		},
+	}
+
+	if got := ctrl.ActiveRightPanelBrowserPage(rpBlk); got != browserPage {
+		t.Fatalf("expected the active browser page, got %#v", got)
+	}
+	ctrl.RightPanels["rp-1"].ActiveSurfaceID = "s-term"
+	if got := ctrl.ActiveRightPanelBrowserPage(rpBlk); got != nil {
+		t.Fatalf("expected no browser page while a terminal tab is active, got %#v", got)
+	}
+	if got := ctrl.ActiveRightPanelBrowserPage(nil); got != nil {
+		t.Fatalf("expected no browser page without a Right Panel, got %#v", got)
 	}
 }
 

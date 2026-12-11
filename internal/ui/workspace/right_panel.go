@@ -129,6 +129,24 @@ func (w *Controller) ActiveRightPanelSideChatBlock(rpBlk *kit.UIBlock) *kit.UIBl
 	return nil
 }
 
+// ActiveRightPanelBrowserPage returns the page of a Right Panel's active
+// browser tab, or nil when another kind of tab is active.
+func (w *Controller) ActiveRightPanelBrowserPage(rpBlk *kit.UIBlock) any {
+	if w == nil || rpBlk == nil || rpBlk.Kind != kit.BlockKindRightPanel {
+		return nil
+	}
+	rp := w.RightPanels[rpBlk.ID]
+	if rp == nil || rp.ActiveSurfaceID == "" {
+		return nil
+	}
+	for _, s := range rp.Surfaces {
+		if s.ID == rp.ActiveSurfaceID && s.Kind == RPKindBrowser {
+			return s.Page
+		}
+	}
+	return nil
+}
+
 func (w *Controller) RightPanelHasSideChat(rpBlockID string) bool {
 	if w == nil || rpBlockID == "" {
 		return false

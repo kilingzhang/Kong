@@ -509,6 +509,76 @@ func TestMobileHomePulsePullToRefresh(t *testing.T) {
 	}
 }
 
+func TestMobileHomeNodesPullToRefresh(t *testing.T) {
+	a, _, tt, _ := newMobileHomeTestApp(t)
+	tt.SetPreferences(ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true})
+
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabNodes
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{
+		Hosts: []kongproto.HostRecord{{
+			ID:        "mac-studio",
+			HostID:    "host:mac-studio",
+			Label:     "Mac Studio",
+			Endpoints: []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("5c", 32))},
+		}},
+	})
+	a.gw.Mu.Lock()
+	if st := a.gw.Nodes["mac-studio"]; st != nil {
+		st.Connected = true
+		st.LinkPath = "direct"
+	}
+	a.gw.Mu.Unlock()
+
+	settle := func() {
+		for range 30 {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+	rowY := func() float32 {
+		t.Helper()
+		n, ok := tt.Find("Mac Studio")
+		if !ok {
+			t.Fatalf("missing paired device row; texts=%v", tt.Texts())
+		}
+		return n.Y
+	}
+	settle()
+	restY := rowY()
+
+	h := &workspaceHost{a: a}
+	rc := h.MobileRefreshControl()
+	if rc != &a.chatCtrl().State.SidebarShelves.SidebarRefresh {
+		t.Fatal("Devices must share the sidebar pull-to-refresh state")
+	}
+
+	// The completed pull holds the device list down and shows the indicator.
+	rc.Refreshing = true
+	settle()
+	if heldY := rowY(); heldY < restY+40 {
+		t.Fatalf("refresh hold did not move the device list down: rest y=%.1f held y=%.1f", restY, heldY)
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "nodes-pull-refresh", tt)
+
+	a.wsCtrl().PhoneShell.NodesScroll.Y = 120
+	tt.Frame()
+	if rc.Refreshing {
+		t.Fatal("refresh indicator stayed pinned after the device list scrolled away from the top")
+	}
+	a.wsCtrl().PhoneShell.NodesScroll.Y = 0
+	settle()
+	if afterY := rowY(); afterY > restY+2 {
+		t.Fatalf("device list kept the refresh hold after finishing: rest y=%.1f after y=%.1f", restY, afterY)
+	}
+
+	seqBefore := a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq
+	h.MobileTriggerRefresh()
+	if seq := a.chatCtrl().State.SidebarShelves.SidebarRefreshSeq; seq != seqBefore+1 {
+		t.Fatalf("Devices pull must start one refresh, seq before=%d after=%d", seqBefore, seq)
+	}
+}
+
 func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 	a, _, tt, tx := newMobileHomeTestApp(t)
 	nowMs := time.Now().UnixMilli()
@@ -770,10 +840,18 @@ func TestMobileHomeTabsSessionsStatusFilterPills(t *testing.T) {
 type nodesRecordingWorkspaceHost struct {
 	*workspaceHost
 	residents       []kit.MobileResidentRDInfo
+	forceNoCards    bool
 	openedHostID    string
 	openedViewMode  string
 	toggledPiPKey   string
 	disconnectedKey string
+}
+
+func (h *nodesRecordingWorkspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCardItem {
+	if h.forceNoCards {
+		return nil
+	}
+	return h.workspaceHost.MobileHostCards(tx)
 }
 
 func (h *nodesRecordingWorkspaceHost) MobileResidentRemoteDesktops() []kit.MobileResidentRDInfo {
@@ -807,6 +885,7 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	if _, ok := tt.Find(tx.MobileNodesEmptyHint()); !ok {
 		t.Fatalf("expected empty remote hosts hint %q; texts=%v", tx.MobileNodesEmptyHint(), tt.Texts())
 	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-single-device", tt)
 	isDesktop := true
 	a.wsCtrl().NavB.PlatformDesktopOverride = &isDesktop
 	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesPairScan())
@@ -887,6 +966,7 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 		kit.TransportBadgeText(tx, "direct"),
 		tx.MobileNodesRunningCountFmt(1),
 		tx.MobileNodesInPiP(),
+		tx.MobileNodesOnlineFmt(3, 3),
 	} {
 		if _, ok := tt.Find(expected); !ok {
 			t.Fatalf("missing Nodes text %q; texts=%v", expected, tt.Texts())
@@ -894,7 +974,8 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes", tt)
 
-	// Host row control mode callbacks (row tap -> "app", trailing icon -> "desktop").
+	// Host row control mode callbacks: the row opens App Mode, and the
+	// trailing more button raises the explicit mode action sheet.
 	specR, ok := tt.Find("macOS · Apple M4 Max · 64 GB")
 	if !ok {
 		t.Fatalf("missing Mac Studio spec bounds; texts=%v", tt.Texts())
@@ -908,7 +989,15 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "app" {
 		t.Fatalf("expected app-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
 	}
-	clickAccessCoveringY(t, tt, ui.RoleButton, tx.MobileNodesDesktopControl(), rowTargetY)
+	clickAccessCoveringY(t, tt, ui.RoleButton, tx.FilePreviewMoreActions(), rowTargetY)
+	if _, ok := tt.Find(tx.MobileNodesDesktopControl()); !ok {
+		t.Fatalf("expected device action sheet with desktop mode; texts=%v", tt.Texts())
+	}
+	if !tt.HasText(tx.ConnMonitorTitle()) {
+		t.Fatalf("expected device action sheet with connection details; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-actions", tt)
+	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesDesktopControl())
 	if recHost.openedHostID != "mac-studio" || recHost.openedViewMode != "desktop" {
 		t.Fatalf("expected desktop-mode remote desktop callback, got host=%q mode=%q", recHost.openedHostID, recHost.openedViewMode)
 	}
@@ -934,6 +1023,28 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 		clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarToggleAppearance())
 		savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-dark", tt)
 	}
+}
+
+func TestMobileHomeTabsNodesEmptyState(t *testing.T) {
+	a, _, tt, tx := newMobileHomeTestApp(t)
+	recHost := &nodesRecordingWorkspaceHost{workspaceHost: &workspaceHost{a: a}, forceNoCards: true}
+	a.ws = workspace.New(recHost)
+	a.wsCtrl().EnsureLayout()
+	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabNodes
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+
+	tt.Frame()
+	for _, want := range []string{
+		tx.MobileNodesEmptyTitle(),
+		tx.MobileNodesEmptyHint(),
+		tx.MobileNodesPairScan(),
+	} {
+		if _, ok := tt.Find(want); !ok {
+			t.Fatalf("missing Nodes empty state text %q; texts=%v", want, tt.Texts())
+		}
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-empty", tt)
 }
 
 func TestMobileHomeTabsNewTaskSheetOpensNewSession(t *testing.T) {

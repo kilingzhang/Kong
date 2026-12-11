@@ -9,8 +9,8 @@ import (
 	"kong/locales"
 )
 
-// RenderPhoneNodesTab renders resident remote desktop resume cards, local and
-// mesh host cards, and the host pairing action for phones.
+// RenderPhoneNodesTab renders resident remote desktop resume cards, the device
+// summary, local and mesh host cards, and the host pairing action for phones.
 func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
@@ -21,11 +21,15 @@ func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palet
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 
 	hasRemote := false
+	onlineCount, runningTotal := 0, 0
 	for _, card := range cards {
 		if !card.IsLocal {
 			hasRemote = true
-			break
 		}
+		if card.Online || card.Connecting {
+			onlineCount++
+		}
+		runningTotal += card.RunningCount
 	}
 
 	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
@@ -35,13 +39,28 @@ func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palet
 	}
 	totalTopH := topInset + rowH
 	padBottom := kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)
+	emptyMinH := max(float32(320), vp.WindowH-totalTopH-padBottom-28)
 
 	ui.Box(c.Key("phone-nodes-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
-		scroll := ui.Scroll(c.Key("phone-nodes-scroll")).Absolute().Fill().
+		// Start the viewport under the top bar so the system refresh indicator
+		// lands below the safe area instead of over the status bar.
+		scroll := ui.Scroll(c.Key("phone-nodes-scroll")).Absolute().Top(totalTopH).Right(0).Bottom(0).Left(0).
 			TrackScroll(&w.PhoneShell.NodesScroll).ScrollbarAxes(false, true)
+		if w.UseTouchUI(c) {
+			if rc := w.host.MobileRefreshControl(); rc != nil {
+				// The indicator is pinned to the viewport, so release it once
+				// the feed scrolls under it; the fetch continues in the background.
+				if rc.Refreshing && w.PhoneShell.NodesScroll.Y > 1 {
+					rc.Refreshing = false
+				}
+				if scroll.PullToRefresh(rc) {
+					w.host.MobileTriggerRefresh()
+				}
+			}
+		}
 		scroll.Children(func() {
 			ui.Column(c.Key("phone-nodes-content")).FillWidth().MinWidth(0).
-				Padding(totalTopH+4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(12).Children(func() {
+				Padding(4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(10).Children(func() {
 				if len(residents) > 0 {
 					ui.Column(c.Key("phone-nodes-rd-section")).FillWidth().MinWidth(0).Gap(8).Children(func() {
 						w.renderPhoneNodesSectionTitle(c, p, "phone-nodes-rd-hdr", tx.RemoteDesktopResidentSection(), len(residents), true)
@@ -50,14 +69,20 @@ func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palet
 						}
 					})
 				}
-				ui.Column(c.Key("phone-nodes-hosts-section")).FillWidth().MinWidth(0).Gap(8).Children(func() {
-					w.renderPhoneNodesHostsHeader(c, p, tx, len(cards), disableMotion)
-					if len(cards) > 0 {
-						w.renderPhoneNodesHostGroup(c, t, p, tx, cards, disableMotion)
+
+				if len(cards) == 0 {
+					w.renderPhoneNodesEmpty(c, t, p, tx, emptyMinH, disableMotion)
+					return
+				}
+
+				w.renderPhoneNodesSummary(c, p, tx, onlineCount, len(cards), runningTotal, disableMotion)
+				ui.Column(c.Key("phone-nodes-host-cards")).FillWidth().MinWidth(0).Gap(10).Children(func() {
+					for _, card := range cards {
+						w.renderPhoneNodesHostCard(c, t, p, tx, card, disableMotion)
 					}
 				})
 				if !hasRemote {
-					w.renderPhoneNodesEmptyHint(c, t, p, tx)
+					w.renderPhoneNodesPairHint(c, t, p, tx)
 				}
 			})
 		})
@@ -116,19 +141,15 @@ func (w *Controller) renderPhoneNodesTopBar(c *ui.Context, args phoneNodesTopBar
 
 		ui.Row(c.Key("phone-nodes-top-actions")).Gap(kit.PhoneTopBarActionGap).
 			Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {
-			kit.PhoneTopBarIconButton(c, kit.PhoneTopBarIconButtonOpts{
-				Key:           "phone-nodes-connections-btn",
-				Label:         tx.ConnMonitorTitle(),
-				Icon:          kit.NetworkLinksIcon,
-				Size:          w.TouchControlSize(c, 44),
-				Palette:       p,
-				DisableMotion: disableMotion,
+			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-nodes", disableMotion, kit.PhoneTopBarUtilityItem{
+				Key:   "phone-nodes-connections-btn",
+				Label: tx.ConnMonitorTitle(),
+				Icon:  kit.NetworkLinksIcon,
 				OnClick: func() {
 					w.TouchHapticSelection(c)
 					w.host.MobileOpenConnectionsMonitor()
 				},
 			})
-			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-nodes", disableMotion)
 		})
 
 		if scrolled {
@@ -137,42 +158,289 @@ func (w *Controller) renderPhoneNodesTopBar(c *ui.Context, args phoneNodesTopBar
 	})
 }
 
-func (w *Controller) renderPhoneNodesHostsHeader(
+// renderPhoneNodesSummary replaces the redundant section title with a live
+// status line and keeps the pairing action visible at the page rail.
+func (w *Controller) renderPhoneNodesSummary(
 	c *ui.Context,
 	p kit.Palette,
 	tx locales.Messages,
-	hostCount int,
+	online, total, running int,
 	disableMotion bool,
 ) {
-	pairLabel := tx.MobileNodesPairScan()
-	ui.Row(c.Key("phone-nodes-hosts-hdr")).FillWidth().Padding(2, 0, 0, 4).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.MobileTabNodes()).FontSize(13).FontWeight(600).TextColor(p.Muted).SingleLine()
-			if hostCount > 0 {
-				kit.ApplyNumericRollTransition(c, ui.Text(c, strconv.Itoa(hostCount)).FontSize(12.5).FontWeight(500).
-					FontFeatures("tnum").TextColor(p.Muted.Alpha(0.72)).SingleLine(), false)
+	ui.Row(c.Key("phone-nodes-summary")).FillWidth().MinWidth(0).Padding(2, 2, 0, 2).
+		Gap(10).AlignItems(ui.Center).Children(func() {
+		dotCol := p.Muted.Alpha(0.45)
+		if online > 0 {
+			dotCol = p.Success
+		}
+		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
+			kit.ApplyNumericRollTransition(c,
+				ui.Text(c, tx.MobileNodesOnlineFmt(online, total)).FontSize(12.5).FontWeight(500).
+					FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0), false)
+			if running > 0 {
+				ui.Text(c, "·").FontSize(12).TextColor(p.Muted.Alpha(0.5)).Shrink(0)
+				kit.ApplyNumericRollTransition(c,
+					ui.Text(c, tx.MobileNodesRunningCountFmt(running)).FontSize(12.5).FontWeight(600).
+						FontFeatures("tnum").TextColor(p.Accent).SingleLine().Shrink(0), false)
 			}
 		})
+		w.renderPhoneNodesPairButton(c, phoneNodesPairButtonOpts{
+			p: p, tx: tx, key: "phone-nodes-pair-btn", height: 32, fontSize: 12.5, disableMotion: disableMotion,
+		})
+	})
+}
 
-		pairBtn := ui.ButtonBase(c.Key("phone-nodes-pair-btn")).MinHeight(32).
-			Radius(8).Center().Shrink(0).Label(pairLabel)
-		pairBtn.Children(func() {
-			vis := ui.Row(c).MinHeight(32).Padding(0, 8).Radius(8).Gap(4).Center()
-			if pairBtn.Pressed() {
-				vis.Background(p.Accent.Alpha(0.14))
-			} else if kit.TouchHover(c, pairBtn) {
-				vis.Background(p.Accent.Alpha(0.08))
-			}
-			kit.ApplyTouchPressScaleTarget(c, pairBtn, vis, 0.92, disableMotion)
-			vis.Children(func() {
-				kit.AddIcon.DrawView(c, 13.5, p.Accent, 0, true)
-				ui.Text(c, pairLabel).FontSize(13).FontWeight(600).TextColor(p.Accent).SingleLine()
+// phoneNodesPairButtonOpts describes one pair-button variant: filled is the
+// prominent empty-state style, plain the header one.
+type phoneNodesPairButtonOpts struct {
+	p             kit.Palette
+	tx            locales.Messages
+	key           string
+	filled        bool
+	height        float32
+	fontSize      float32
+	disableMotion bool
+}
+
+func (w *Controller) renderPhoneNodesPairButton(c *ui.Context, o phoneNodesPairButtonOpts) {
+	p, tx, key := o.p, o.tx, o.key
+	filled, height, fontSize, disableMotion := o.filled, o.height, o.fontSize, o.disableMotion
+	label := tx.MobileNodesPairScan()
+	btn := ui.ButtonBase(c.Key(key)).MinHeight(kit.MinTouchTarget).Shrink(0).Center().Label(label)
+	btn.Children(func() {
+		fg := p.Accent
+		bg := p.Accent.Alpha(0.10)
+		border := p.Accent.Alpha(0.22)
+		if filled {
+			fg = phoneNodesOnAccent(p)
+			bg = p.Accent
+			border = ui.Color{}
+		}
+		vis := ui.Row(c).Height(height).Radius(height/2).Padding(0, 12).Gap(5).Center().Background(bg)
+		if border.A != 0 {
+			vis.Border(0.5, border)
+		}
+		switch {
+		case btn.Pressed() && filled:
+			vis.Background(p.Accent.Mix(ui.Hex("#000000"), 0.14))
+		case btn.Pressed():
+			vis.Background(p.Accent.Alpha(0.18))
+		case !filled && kit.TouchHover(c, btn):
+			vis.Background(p.Accent.Alpha(0.14))
+		}
+		kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.94, disableMotion)
+		vis.Children(func() {
+			kit.AddIcon.DrawView(c, fontSize+0.5, fg, 0, true)
+			ui.Text(c, label).FontSize(fontSize).FontWeight(600).TextColor(fg).SingleLine()
+		})
+	})
+	kit.BindTouchClick(c, btn, func() {
+		w.TouchHapticSelection(c)
+		w.host.MobileOpenPairHostEntry()
+	})
+}
+
+func phoneNodesOnAccent(p kit.Palette) ui.Color {
+	if p.AccentOnSolid.A != 0 {
+		return p.AccentOnSolid
+	}
+	return ui.Hex("#ffffff")
+}
+
+func (w *Controller) renderPhoneNodesHostCard(
+	c *ui.Context,
+	t *ui.Theme,
+	p kit.Palette,
+	tx locales.Messages,
+	card kit.MobileHostCardItem,
+	disableMotion bool,
+) {
+	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+	hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), card.Label)
+	cardKey := "phone-nodes-host-" + card.ID
+
+	renderInfo := func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(11).AlignItems(ui.Center).Children(func() {
+			w.renderPhoneNodesDeviceTile(c, t, p, card)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Justify(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, hostLabel).FontSize(15.5).FontWeight(600).TextColor(p.Text).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					if card.IsLocal {
+						ui.Box(c).Height(18).Padding(0, 6).Radius(9).Center().
+							Background(p.Text.Alpha(0.06)).Shrink(0).Children(func() {
+							ui.Text(c, tx.HostLocalLabel()).FontSize(10.5).FontWeight(600).
+								TextColor(p.Muted).SingleLine()
+						})
+					}
+					if card.RunningCount > 0 {
+						w.renderPhoneNodesRunningBadge(c, p, tx, card.RunningCount)
+					}
+				})
+				w.renderPhoneNodesMetaLine(c, p, tx, card)
 			})
 		})
-		kit.BindTouchClick(c, pairBtn, func() {
-			w.TouchHapticSelection(c)
-			w.host.MobileOpenPairHostEntry()
+	}
+
+	outer := ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Radius(kit.PhoneCardRadius).
+		Background(cardBg).Border(0.5, cardBorder).Clip()
+	kit.ApplyPhoneCardElevation(outer, t.Dark)
+	outer.Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
+			if card.IsLocal {
+				ui.Row(c).FillWidth().MinWidth(0).MinHeight(70).Padding(11, 12, 11, 12).Children(renderInfo)
+				return
+			}
+
+			openBtn := ui.ButtonBase(c.Key(cardKey+"-open")).Row().Grow(1).MinWidth(0).MinHeight(70).
+				Padding(11, 12, 11, 8).Label(tx.MobileNodesSnugControl()).Description(hostLabel)
+			if openBtn.Pressed() {
+				openBtn.Background(p.Pressed)
+			} else if kit.TouchHover(c, openBtn) {
+				openBtn.Background(p.Hover)
+			}
+			openBtn.Children(func() {
+				vis := ui.Row(c).FillWidth().MinWidth(0)
+				kit.ApplyTouchPressScaleTarget(c, openBtn, vis, 0.99, disableMotion)
+				vis.Children(renderInfo)
+			})
+			openBtn.OnClick(func() {
+				w.TouchHapticSelection(c)
+				w.host.MobileOpenRemoteDesktopHost(card.ID, "app")
+			})
+
+			w.renderPhoneNodesMoreButton(c, phoneNodesMoreButtonOpts{
+				p: p, tx: tx, card: card, hostLabel: hostLabel, cardKey: cardKey, disableMotion: disableMotion,
+			})
 		})
+	})
+}
+
+func (w *Controller) renderPhoneNodesDeviceTile(c *ui.Context, t *ui.Theme, p kit.Palette, card kit.MobileHostCardItem) {
+	tileBg := p.Text.Alpha(0.05)
+	if t.Dark {
+		tileBg = ui.RGBA(255, 255, 255, 0.07)
+	}
+	iconCol := p.Text.Alpha(0.78)
+	dotCol := p.Muted.Alpha(0.45)
+	switch {
+	case card.Online:
+		dotCol = p.Success
+	case card.Connecting:
+		dotCol = p.Warning
+	}
+	if !card.Online && !card.Connecting {
+		iconCol = p.Muted.Alpha(0.55)
+	}
+	ring := kit.PhoneCardOpaqueSurface(t.Dark, p)
+
+	tile := ui.Box(c).Size(40, 40).Radius(12).Center().Shrink(0).Background(tileBg)
+	tile.Children(func() {
+		kit.PlatformDeviceIcon(card.Platform).DrawView(c, 19, iconCol, 0, true).AccessHidden(true)
+		ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(10, 10).Radius(5).
+			Background(dotCol).Border(1.75, ring).AccessHidden(true)
+	})
+}
+
+func (w *Controller) renderPhoneNodesRunningBadge(c *ui.Context, p kit.Palette, tx locales.Messages, count int) {
+	badge := ui.Row(c).Height(21).Padding(0, 7).Radius(10.5).Gap(4).Center().
+		Background(p.Accent.Alpha(0.12)).Shrink(0)
+	badge.Children(func() {
+		ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
+		kit.ApplyNumericRollTransition(c,
+			ui.Text(c, tx.MobileNodesRunningCountFmt(count)).FontSize(11).FontWeight(600).
+				FontFeatures("tnum").TextColor(p.Accent).SingleLine(), false)
+	})
+}
+
+func (w *Controller) renderPhoneNodesMetaLine(c *ui.Context, p kit.Palette, tx locales.Messages, card kit.MobileHostCardItem) {
+	statusText, statusCol := tx.RemoteStatusOffline(), p.Muted
+	switch {
+	case card.Connecting:
+		statusText, statusCol = tx.SidebarConnecting(), p.Warning
+	case card.Online:
+		statusText, statusCol = tx.SettingsTargetOnlineBadge(), p.Success
+	}
+	specLine := formatPhoneNodeSpecLine(card.Platform, card.Chip, card.MemoryLabel)
+	transport := strings.TrimSpace(card.TransportLabel)
+	if card.IsLocal {
+		transport = ""
+	}
+
+	ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, statusText).FontSize(12).FontWeight(500).TextColor(statusCol).Shrink(0)
+			if transport != "" {
+				ui.Text(c, "·").FontSize(12).TextColor(p.Muted.Alpha(0.5)).Shrink(0)
+				ui.Text(c, transport).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(1).MinWidth(0)
+			}
+		})
+		if specLine != "" {
+			ui.Text(c, specLine).FontSize(12).TextColor(p.Muted).
+				SingleLine().Ellipsis("…")
+		}
+	})
+}
+
+// phoneNodesMoreButtonOpts describes the overflow menu of one host card.
+type phoneNodesMoreButtonOpts struct {
+	p             kit.Palette
+	tx            locales.Messages
+	card          kit.MobileHostCardItem
+	hostLabel     string
+	cardKey       string
+	disableMotion bool
+}
+
+func (w *Controller) renderPhoneNodesMoreButton(c *ui.Context, o phoneNodesMoreButtonOpts) {
+	p, tx, card := o.p, o.tx, o.card
+	hostLabel, cardKey, disableMotion := o.hostLabel, o.cardKey, o.disableMotion
+	btn := ui.ButtonBase(c.Key(cardKey+"-more")).Size(44, 44).Radius(12).Center().Shrink(0).
+		Margin(0, 2, 0, 6).Label(tx.FilePreviewMoreActions()).Description(hostLabel)
+	fg := p.Muted
+	if btn.Pressed() || kit.TouchHover(c, btn) {
+		fg = p.Text
+	}
+	btn.Children(func() {
+		vis := ui.Box(c).Size(34, 34).Radius(10).Center()
+		if btn.Pressed() {
+			vis.Background(p.Pressed)
+		} else if kit.TouchHover(c, btn) {
+			vis.Background(p.Hover)
+		}
+		kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.90, disableMotion)
+		vis.Children(func() {
+			kit.RDMoreIcon.DrawView(c, 16, fg, 0, true)
+		})
+	})
+
+	appIcon, deskIcon, connIcon := kit.WSDeviceIcon, kit.RDTargetIcon, kit.NetworkLinksIcon
+	w.AttachAdaptiveMenuButton(c, p, btn, "phone-nodes-host-sheet-"+card.ID, hostLabel, []kit.ActionSheetItem{
+		{
+			Label:    tx.MobileNodesSnugControl(),
+			Subtitle: tx.MobileNodesAppModeDesc(),
+			Icon:     &appIcon,
+			Run: func() {
+				w.host.MobileOpenRemoteDesktopHost(card.ID, "app")
+			},
+		},
+		{
+			Label:    tx.MobileNodesDesktopControl(),
+			Subtitle: tx.MobileNodesDesktopModeDesc(),
+			Icon:     &deskIcon,
+			Run: func() {
+				w.host.MobileOpenRemoteDesktopHost(card.ID, "desktop")
+			},
+		},
+		{Separator: true},
+		{
+			Label: tx.ConnMonitorTitle(),
+			Icon:  &connIcon,
+			Run: func() {
+				w.host.MobileOpenConnectionsMonitor()
+			},
+		},
 	})
 }
 
@@ -222,8 +490,14 @@ func (w *Controller) renderPhoneNodesResidentCard(
 		Background(cardBg).Border(0.5, p.Accent.Alpha(0.28)))
 	kit.ApplyPhoneCardElevation(resCard, t.Dark)
 	resCard.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(statusCol).Shrink(0)
+		ui.Row(c).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
+			tileBg := p.Accent.Alpha(0.12)
+			tile := ui.Box(c).Size(36, 36).Radius(11).Center().Shrink(0).Background(tileBg)
+			tile.Children(func() {
+				kit.WSRemoteDesktopIcon.DrawView(c, 17, p.Accent, 0, true).AccessHidden(true)
+				ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(9, 9).Radius(4.5).
+					Background(statusCol).Border(1.5, kit.PhoneCardOpaqueSurface(t.Dark, p)).AccessHidden(true)
+			})
 			ui.Text(c, label).FontSize(15.5).FontWeight(600).TextColor(p.Text).
 				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 			kit.ApplyContentMorphTransition(c, ui.Text(c, badgeText).FontSize(12).FontWeight(500).TextColor(statusCol).SingleLine().Shrink(0))
@@ -233,10 +507,7 @@ func (w *Controller) renderPhoneNodesResidentCard(
 			targetHost := kit.FirstNonEmptyString(rd.HostID, rd.Key)
 			expBtn := ui.ButtonBase(c.Key(cardKey + "-expand")).Grow(1).MinHeight(36).
 				Radius(10).Center().Label(tx.MobileRDPiPExpand())
-			expFg := p.AccentOnSolid
-			if expFg.A == 0 {
-				expFg = ui.Hex("#ffffff")
-			}
+			expFg := phoneNodesOnAccent(p)
 			expBtn.Children(func() {
 				expBg := p.Accent
 				if expBtn.Pressed() {
@@ -297,138 +568,44 @@ func (w *Controller) renderPhoneNodesResidentCard(
 	})
 }
 
-func phoneNodesHairlineColor(dark bool, p kit.Palette) ui.Color {
-	if !dark {
-		return p.Text.Alpha(0.065)
-	}
-	return p.Border.Alpha(0.48)
-}
-
-func (w *Controller) renderPhoneNodesHostGroup(
+func (w *Controller) renderPhoneNodesEmpty(
 	c *ui.Context,
 	t *ui.Theme,
 	p kit.Palette,
 	tx locales.Messages,
-	cards []kit.MobileHostCardItem,
+	minH float32,
 	disableMotion bool,
 ) {
-	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
-	dividerCol := phoneNodesHairlineColor(t.Dark, p)
-
-	hostGrp := ui.Column(c.Key("phone-nodes-host-group")).FillWidth().MinWidth(0).Radius(kit.PhoneCardRadius).
-		Background(cardBg).Border(0.5, cardBorder).Clip()
-	kit.ApplyPhoneCardElevation(hostGrp, t.Dark)
-	hostGrp.Children(func() {
-		for i, card := range cards {
-			if i > 0 {
-				ui.Box(c.Key("phone-nodes-sep-"+strconv.Itoa(i))).FillWidth().Padding(0, 0, 0, 29).Children(func() {
-					ui.Box(c).FillWidth().Height(1).Background(dividerCol)
-				})
-			}
-			w.renderPhoneNodesHostRow(c, p, tx, i, card, dividerCol, disableMotion)
-		}
+	ui.Column(c.Key("phone-nodes-empty")).FillWidth().MinHeight(max(float32(320), minH)).Center().
+		Padding(24, 20).Gap(12).Children(func() {
+		tile := ui.Box(c).Size(64, 64).Radius(18).Center().Background(p.Accent.Alpha(0.10))
+		tile.Children(func() {
+			kit.MobileNodesIcon.DrawView(c, 28, p.Accent, 0, true)
+		})
+		ui.Text(c, tx.MobileNodesEmptyTitle()).FontSize(17).FontWeight(600).
+			TextColor(p.Text).TextAlign(ui.Center)
+		ui.Text(c, tx.MobileNodesEmptyHint()).FontSize(13).TextColor(p.Muted).
+			TextAlign(ui.Center).MaxWidth(286)
+		w.renderPhoneNodesPairButton(c, phoneNodesPairButtonOpts{
+			p: p, tx: tx, key: "phone-nodes-empty-pair", filled: true, height: 38, fontSize: 13.5, disableMotion: disableMotion,
+		})
 	})
 }
 
-func (w *Controller) renderPhoneNodesHostRow(
-	c *ui.Context,
-	p kit.Palette,
-	tx locales.Messages,
-	idx int,
-	card kit.MobileHostCardItem,
-	dividerCol ui.Color,
-	disableMotion bool,
-) {
-	cardKey := "phone-nodes-host-" + strconv.Itoa(idx) + "-" + card.ID
-	dotCol := p.Muted.Alpha(0.45)
-	switch {
-	case card.Online:
-		dotCol = p.Success
-	case card.Connecting:
-		dotCol = p.Warning
-	}
-
-	hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), card.Label)
-	specLine := formatPhoneNodeSpecLine(card.Platform, card.Chip, card.MemoryLabel)
-	transport := strings.TrimSpace(card.TransportLabel)
-
-	renderInfo := func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
-			ui.Text(c, hostLabel).FontSize(15.5).FontWeight(600).
-				TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			if card.RunningCount > 0 {
-				ui.Text(c, tx.MobileNodesRunningCountFmt(card.RunningCount)).
-					FontSize(12).FontWeight(500).FontFeatures("tnum").
-					TextColor(p.Accent).SingleLine().Shrink(0)
-			}
+// renderPhoneNodesPairHint keeps the "pair another computer" explanation when
+// only this device is paired, without repeating the pairing button.
+func (w *Controller) renderPhoneNodesPairHint(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
+	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+	hint := ui.Row(c.Key("phone-nodes-empty-hint")).FillWidth().MinWidth(0).Radius(kit.PhoneCardRadius).
+		Padding(13, 14).Gap(11).AlignItems(ui.Center).Background(cardBg).Border(0.5, cardBorder)
+	kit.ApplyPhoneCardElevation(hint, t.Dark)
+	hint.Children(func() {
+		tile := ui.Box(c).Size(32, 32).Radius(10).Center().Shrink(0).Background(p.Accent.Alpha(0.10))
+		tile.Children(func() {
+			kit.MobileNodesIcon.DrawView(c, 16, p.Accent, 0, true)
 		})
-		if specLine != "" || transport != "" {
-			ui.Row(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 15).Gap(4).AlignItems(ui.Center).Children(func() {
-				if specLine != "" {
-					ui.Text(c, specLine).FontSize(12).TextColor(p.Muted).
-						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				}
-				if specLine != "" && transport != "" {
-					ui.Text(c, "·").FontSize(12).TextColor(p.Muted.Alpha(0.60)).SingleLine().Shrink(0)
-				}
-				if transport != "" {
-					ui.Text(c, transport).FontSize(12).TextColor(p.Muted).SingleLine().Shrink(0)
-				}
-			})
-		}
-	}
-
-	ui.Row(c.Key(cardKey)).FillWidth().MinWidth(0).MinHeight(64).AlignItems(ui.Center).Children(func() {
-		if card.IsLocal {
-			ui.Column(c.Key(cardKey+"-info")).Grow(1).MinWidth(0).MinHeight(64).
-				Justify(ui.Center).Padding(11, 14, 11, 14).Gap(3).Children(renderInfo)
-			return
-		}
-
-		rowBtn := ui.ButtonBase(c.Key(cardKey+"-snug")).Column().Grow(1).MinWidth(0).MinHeight(64).
-			Justify(ui.Center).Padding(11, 10, 11, 14).
-			Label(tx.MobileNodesSnugControl()).Description(hostLabel)
-		if rowBtn.Pressed() {
-			rowBtn.Background(p.Pressed)
-		} else if kit.TouchHover(c, rowBtn) {
-			rowBtn.Background(p.Hover)
-		}
-		rowBtn.Children(func() {
-			vis := ui.Column(c).FillWidth().MinWidth(0).Gap(3).Justify(ui.Center)
-			kit.ApplyTouchPressScaleTarget(c, rowBtn, vis, 0.985, disableMotion)
-			vis.Children(renderInfo)
-		})
-		rowBtn.OnClick(func() {
-			w.TouchHapticSelection(c)
-			w.host.MobileOpenRemoteDesktopHost(card.ID, "app")
-		})
-
-		ui.Box(c).Width(1).Height(22).Background(dividerCol).Shrink(0)
-
-		deskBtn := ui.ButtonBase(c.Key(cardKey+"-desktop")).Size(44, 44).Radius(10).Center().Shrink(0).
-			Margin(0, 6, 0, 4).
-			Label(tx.MobileNodesDesktopControl()).Tooltip(tx.MobileNodesDesktopControl()).Description(hostLabel)
-		deskFg := p.Muted
-		if deskBtn.Pressed() || kit.TouchHover(c, deskBtn) {
-			deskFg = p.Text
-		}
-		deskBtn.Children(func() {
-			vis := ui.Box(c).Size(36, 36).Radius(10).Center()
-			if deskBtn.Pressed() {
-				vis.Background(p.Pressed)
-			} else if kit.TouchHover(c, deskBtn) {
-				vis.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScaleTarget(c, deskBtn, vis, 0.88, disableMotion)
-			vis.Children(func() {
-				kit.RDTargetIcon.DrawView(c, 16, deskFg, 0, true)
-			})
-		})
-		deskBtn.OnClick(func() {
-			w.TouchHapticSelection(c)
-			w.host.MobileOpenRemoteDesktopHost(card.ID, "desktop")
-		})
+		ui.Text(c, tx.MobileNodesEmptyHint()).FontSize(12.5).TextColor(p.Muted).
+			MaxLines(2).Grow(1).MinWidth(0)
 	})
 }
 
@@ -508,14 +685,4 @@ func isOrdinalGenToken(tok string) bool {
 		}
 	}
 	return true
-}
-
-func (w *Controller) renderPhoneNodesEmptyHint(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
-	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
-	ui.Column(c.Key("phone-nodes-empty-hint")).FillWidth().MinWidth(0).Radius(kit.PhoneCardRadius).
-		Padding(22, 18).Gap(10).Center().Background(cardBg).Border(0.5, cardBorder).Children(func() {
-		kit.MobileNodesIcon.DrawView(c, 22, p.Muted, 0, true)
-		ui.Text(c, tx.MobileNodesEmptyHint()).FontSize(13).TextColor(p.Muted).
-			TextAlign(ui.Center).MaxWidth(280)
-	})
 }

@@ -12,6 +12,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	chat "kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -110,7 +111,7 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 		engLbl := h.a.settingsCtrl().EngineDisplayLabel(tx, sess.EffectiveEngine())
 		req := sv.PendingRequests[0]
 		title, summary, cmdPreview, danger := describeMobilePendingRequest(tx, req)
-		sessTitle := sess.Title
+		sessTitle := chat.AgentSessionTitleText(sess.Title)
 		if strings.TrimSpace(sessTitle) == "" {
 			sessTitle = tx.AgentNewSession()
 		}

@@ -7,9 +7,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
+	browserui "kong/internal/ui/browser"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/chat/wireinspector"
-	browserui "kong/internal/ui/browser"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/remotedesktop"
 	"kong/internal/ui/simdevices"
@@ -43,6 +43,13 @@ func (h *workspaceHost) PruneSideChatTabs(blockID string) bool {
 }
 func (h *workspaceHost) SideChatDisabledReason(tx locales.Messages, chatBlockID string) string {
 	return h.a.companion().SideChatDisabledReason(tx, chatBlockID)
+}
+func (h *workspaceHost) SideChatAttentionKind(sessionID string) string {
+	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
+	if !ok {
+		return ""
+	}
+	return h.a.companion().SideChatAttentionKind(sess)
 }
 func (h *workspaceHost) StartSideChat(chatBlockID, arg string) {
 	h.a.companion().StartSideChat(chatBlockID, arg)
@@ -102,7 +109,9 @@ func (h *workspaceHost) GitSummary(sid, root, baseRef string, force bool) (kongr
 	return h.a.chatCtrl().AgentGitSummaryForServer(sid, root, baseRef, force)
 }
 
-func (h *workspaceHost) DestroyPanelSelection(blockID string) { h.a.chatCtrl().DestroyPanelSelection(blockID) }
+func (h *workspaceHost) DestroyPanelSelection(blockID string) {
+	h.a.chatCtrl().DestroyPanelSelection(blockID)
+}
 func (h *workspaceHost) AttachPanelSelectable(c *ui.Context, rpID string, source kit.TextSelectionSource, col ui.Element) {
 	h.a.chatCtrl().AttachPanelSelectable(c, rpID, source, col)
 }
@@ -134,7 +143,9 @@ func (h *workspaceHost) CloseWireInspectorBlock(blk *kit.UIBlock) {
 }
 
 func (h *workspaceHost) BrowserNewPage(title, url, nodeID string) any {
-	return &browserui.PageSurface{Title: title, BrowserURL: url, BrowserDraft: url, BrowserNodeID: nodeID}
+	page := &browserui.PageSurface{Title: title, BrowserURL: url, BrowserDraft: url, BrowserNodeID: nodeID}
+	page.SetComputer(h.a.subsystems.browser.ComputerLabel(nodeID), h.a.subsystems.browser.RemoteServer(nodeID))
+	return page
 }
 func (h *workspaceHost) BrowserDestroyPage(page any) {
 	h.a.subsystems.browser.Destroy(browserPage(page))
@@ -143,16 +154,25 @@ func (h *workspaceHost) BrowserNavigate(page any, rawURL string) {
 	h.a.subsystems.browser.Navigate(browserPage(page), rawURL)
 }
 func (h *workspaceHost) BrowserPageTitle(page any) string {
-	if p := browserPage(page); p != nil {
-		return strings.TrimSpace(p.Title)
-	}
-	return ""
+	return browserPage(page).TabTitle(h.a.msg())
 }
 func (h *workspaceHost) BrowserPageURL(page any) string {
 	if p := browserPage(page); p != nil {
 		return p.BrowserURL
 	}
 	return ""
+}
+func (h *workspaceHost) BrowserFocusAddress(page any) {
+	h.a.subsystems.browser.FocusAddress(browserPage(page))
+}
+func (h *workspaceHost) BrowserReloadPage(page any) {
+	h.a.subsystems.browser.ReloadPage(browserPage(page))
+}
+func (h *workspaceHost) BrowserHandleFindShortcut(page any, op string) bool {
+	return h.a.subsystems.browser.HandleFindShortcut(browserPage(page), op)
+}
+func (h *workspaceHost) BrowserFindOpen(page any) bool {
+	return h.a.subsystems.browser.FindOpen(browserPage(page))
 }
 func (h *workspaceHost) BrowserRenderPanel(c *ui.Context, pageAny any, opts workspace.BrowserRenderOpts) any {
 	page := browserPage(pageAny)
@@ -174,6 +194,7 @@ func (h *workspaceHost) BrowserRenderPanel(c *ui.Context, pageAny any, opts work
 		HostLabel:      opts.HostLabel,
 		MonoFont:       opts.MonoFont,
 		DevServerPorts: opts.DevPorts,
+		PaneWidth:      opts.PaneWidth,
 		OnSyncSurface: func(_ *browserui.PageSurface) {
 			if opts.OnSync != nil {
 				opts.OnSync()
