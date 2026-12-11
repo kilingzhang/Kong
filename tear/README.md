@@ -1,0 +1,134 @@
+# Kong Tear models
+
+Model-based tests for Kong's stateful internals, written with
+[Tear](https://github.com/anomalyco/tear) (`@anomaly/tear` 0.3.1).
+
+Kong is a Go codebase, so `bridge/main.go` is a small Go program that imports the
+real production packages and serves them over line-delimited JSON on stdin and
+stdout. Each `*.tear.ts` file starts a fresh bridge process as a Tear local host,
+draws seeded action sequences, and checks invariants at quiet. Tear shrinks any
+failure to a minimal sequence and prints a `tpbt1_…` replay token.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `bridge/main.go` | Go bridge: `--target batcher`, `--target binop`, `--target screen`, `--target queue` |
+| `bridge/queue.go` | Hermetic `agentsvc.Service`, mock Claude driver, queue/dedup ops |
+| `lib/bridge.ts` | Spawns the bridge and speaks its request/reply protocol |
+| `batcher.tear.ts` | `agentsvc.DeltaBatcher`: coalescing, flushes, chunking, close |
+| `binop.tear.ts` | `agentsvc.BinaryOpTracker`: install/update/check/remove lifecycle |
+| `screen.tear.ts` | `agentproto.TerminalOutputScreenState`: ANSI/CR screen reducer |
+| `queue.tear.ts` | Queue ordering, `client_message_id` replay, drain/steer record upgrade |
+| `smoke.tear.ts` | Minimal in-process sanity test for the Tear setup |
+
+## Run
+
+```sh
+cd tear
+npm install
+npm run build:bridge      # go build -race -o .bin/kong-tear-bridge ../tear/bridge
+npx tear test batcher.tear.ts --runs 200
+npx tear test binop.tear.ts --runs 200
+npx tear test screen.tear.ts --runs 200
+npx tear test queue.tear.ts --runs 200
+```
+
+`npm test` runs all four. `--seed N` reruns a search; a failure prints its own
+`--replay tpbt1_…` command. Known bugs found by a model are declared with
+`knownBug(...)`, so a normal run skips them and keeps exploring; add
+`--masks run` to fail on them and print a replay token. The binop and screen
+models use `knownBug` for findings 1-3; the queue model has no masked bugs
+since findings 4-5 were fixed.
+
+The queue target builds a real `agentsvc.Service` in `.bin/queue-state` with a
+mock Claude driver, so `DrainNextQueuedTurn` and `SteerQueuedTurn` start turns
+synchronously without a provider binary. Each Tear trial starts a fresh bridge
+process, which resets the state directory. The mock's `SteerTurn` succeeds when
+a turn is active, so the model covers both steer outcomes: a live steer merged
+into the running turn, and the fallback that starts a fresh turn.
+
+## Findings
+
+These were found by the models in this directory. Findings 1-3 are deliberately
+left unfixed (the Tear workflow reports before changing product code) and are
+declared with `knownBug` so the rest of the model keeps running. Findings 4-5
+were fixed on 2026-12-11; the queue model now asserts the fixed behavior
+directly, and the Go tests named below keep them from regressing.
+
+1. **A deadline without a timeout string is reported as a cancellation.**
+   `BinaryOpTracker.FinishErr` (`internal/agentsvc/bin_op_machine.go:121`)
+   only maps `context.DeadlineExceeded` to `failed` when `TimeoutDetail` is
+   non-empty; otherwise it falls through to `cancelled` with error kind
+   `cancelled`. The codex and antigravity package-update paths
+   (`agent_bin_install.go:254`, `antigravity/bin_install.go:424`) call it
+   without `TimeoutDetail`, while their `opCtx` does have a timeout
+   (`agent_bin.go:671`, `antigravity/bin.go:739`). A timed-out update is shown
+   to the user as "cancelled" instead of a failure. The external-CLI path
+   passes `TimeoutDetail`, so the behavior is inconsistent as well.
+   Replay: `knownBug("deadline-timeout-reported-as-cancel")`.
+
+2. **ANSI escapes split across writes leak or disappear.**
+   `TerminalOutputScreenState.Write` (`internal/agentproto/terminal_screen.go`)
+   keeps no carry-over state for an incomplete escape sequence. Writing
+   `"\x1b["` and then `"32mred"` renders `32mred`, while writing
+   `"\x1b[32mred"` at once renders `red`. Command output arrives in streaming
+   deltas (`CommandOutputHub.Append`, `command_output_screen.go:34`), so a
+   color code split at a delta boundary becomes visible text.
+   Replay: `knownBug("chunk-split-escape")`.
+
+3. **Cursor-column escapes are not clamped, so short output expands to
+   unbounded memory.** `handleCSI` (`terminal_screen.go:169`) accepts any
+   positive `CSI n G` parameter and `putRune` pads the line with spaces up to
+   that column. An 8-byte input `ESC[8193Gx` produces a line of 8193 columns;
+   `ESC[1000000000Gx` would try to allocate gigabytes. Line count is capped at
+   4096 but columns are not.
+   Replay: `knownBug("unbounded-cursor-columns")`.
+
+4. **Concurrent retries with the same `client_message_id` can queue the message
+   twice.** **Fixed 2026-12-11.** `runClientTurnOnce`
+   (`internal/agentsvc/client_turn_dedup.go`) used to call `ExistingClientTurn`
+   before taking `turnRT.runtimeMu`, then check the in-flight map and register a
+   new flight. If the leader finished its whole run (`EnqueueTurn`,
+   `storeClientTurnResult`, then deleting the flight) between a follower's
+   replay check and its lock, the follower saw neither the stored record nor
+   the flight and ran `EnqueueTurn` again. Both calls created a queue entry for
+   the same key, so a double-submit or two overlapping weak-network retries
+   queued the same message twice. The fix reads the replay record under
+   `runtimeMu` in the same critical section as the flight check and
+   registration (a completed run stores its record before removing its flight),
+   and rechecks once after resolving a record whose queued item was removed.
+   Evidence: the stress action sending the same non-empty key from 8 goroutines
+   produced two queue items in 44 of 200 model trials before the fix and none
+   after. `TestClientMessageIDConcurrentEnqueueSingleEntry`
+   (`internal/agentsvc/client_turn_dedup_test.go`) fails on the old code
+   (two entries at round 15 in the verification run) and passes after.
+
+5. **A successful live steer forgets its `client_message_id`, so a retry
+   queues the message again.** **Fixed 2026-12-11.** `SteerQueuedTurn` removes
+   the queue item (`internal/agentsvc/queue.go`) and then calls
+   `SteerTurnDetailed`. When the live provider merged the message into the
+   running turn, `SteerTurnDetailed` returned without upgrading the client-turn
+   record, so the record still pointed at the removed queue item and
+   `ExistingClientTurn` treated the key as missing. After the user steered a
+   queued message into the running turn, a late weak-network retry or outbox
+   replay was accepted as a new send and queued again. The fix records the
+   client message id against the steer's turn id on the `psSteered` path
+   (`composer_turn_ops.go`), which also covers direct `agent.turn.steer` sends
+   that carry the same key. The fallback steer (no active turn) already
+   upgraded the record. Evidence: the model's 4-step counterexample (enqueue
+   `k2`, enqueue `k1`, drain `k2`, steer `k1` live) reported `steered: true`
+   with `steerTurnID` set but no `ExistingClientTurn` result for `k1`, and a
+   direct bridge retry re-enqueued `k1`; both now replay the turn.
+   `TestSteerQueuedTurnUpgradesClientMessageReplay` keeps this fixed.
+
+The queue model also pins down two deliberate behaviors rather than bugs: a
+retry after its queued item was removed by the user re-enqueues the message once
+`findQueuedTurn` no longer finds it, and records expire after the 24-hour
+`clientTurnReplayTTL`, after which the same key is treated as a new send. The
+model drives the clock with `advance` to cover expiry. A steered item leaves the
+queue the same way, but its record now moves to the steer's turn (finding 5).
+
+The `batcher.tear.ts` model was also verified against a planted bug (dropping
+the first byte of every coalesced delta): it failed with `delta-prefix` in two
+steps, and passed again after the plant was reverted.

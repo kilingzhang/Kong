@@ -1,0 +1,16 @@
+{
+  "name": "kong-tear",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "build:bridge": "cd .. && go build -race -o tear/.bin/kong-tear-bridge ./tear/bridge",
+    "test:batcher": "tear test batcher.tear.ts --runs 200",
+    "test:binop": "tear test binop.tear.ts --runs 200",
+    "test:screen": "tear test screen.tear.ts --runs 200",
+    "test:queue": "tear test queue.tear.ts --runs 200",
+    "test": "npm run test:batcher && npm run test:binop && npm run test:screen && npm run test:queue"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "^0.3.1"
+  }
+}

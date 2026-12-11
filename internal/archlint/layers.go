@@ -145,7 +145,7 @@ func IsServerDomainPackage(pkgRel string) bool {
 	if pkgRel == "" || pkgRel == "." {
 		return false
 	}
-	if strings.HasPrefix(pkgRel, "cmd/kong-host") || strings.HasPrefix(pkgRel, "script/") {
+	if strings.HasPrefix(pkgRel, "cmd/kong-host") || strings.HasPrefix(pkgRel, "script/") || strings.HasPrefix(pkgRel, "tear/") {
 		return false
 	}
 	switch pkgRel {
@@ -177,7 +177,7 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 		return pkgRole{layer: layerFoundation, name: "L0 UI Kit", uiOnly: true}, true
 	case strings.HasPrefix(pkgRel, "internal/ui/"):
 		return pkgRole{layer: layerEntry, name: "L4 UI Feature", uiOnly: true, isUIFeature: true}, true
-	case pkgRel == "internal/servercli" || strings.HasPrefix(pkgRel, "cmd/") || strings.HasPrefix(pkgRel, "script/"):
+	case pkgRel == "internal/servercli" || strings.HasPrefix(pkgRel, "cmd/") || strings.HasPrefix(pkgRel, "script/") || strings.HasPrefix(pkgRel, "tear/"):
 		return pkgRole{layer: layerEntry, name: "L4 CLI Entrypoint", isCLI: true}, true
 	case foundationZeroLeaves[pkgRel]:
 		return pkgRole{layer: layerFoundation, name: "L0 Zero-Dep Protocol/Catalog", zeroKong: true}, true

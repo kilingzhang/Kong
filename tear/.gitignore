@@ -1,0 +1,4 @@
+node_modules/
+.bin/
+.tear-failures/
+bun.lock
