@@ -36,6 +36,10 @@ type leaseWatcher struct {
 	rootPath     string
 	watcher      *fsnotify.Watcher
 	gen          atomic.Uint64
+	// mutating counts lease filesystem changes in flight. Their fs events can
+	// reach the watcher before bumpWrite records the self-echo, so a pending
+	// batch waits while a mutation is still running.
+	mutating atomic.Int32
 
 	mu            sync.Mutex
 	closed        bool
@@ -48,6 +52,7 @@ type leaseWatcher struct {
 	pendingPaths  map[string]struct{}
 	pendingOrigin string
 	pendingSeq    uint64
+	pendingSince  time.Time
 	flushTimer    *time.Timer
 	captureActive bool
 	capturePaths  map[string]struct{}
@@ -278,6 +283,9 @@ func (lw *leaseWatcher) handleFSEvent(ev fsnotify.Event) {
 	lw.mu.Unlock()
 
 	lw.pendingMu.Lock()
+	if len(lw.pendingPaths) == 0 {
+		lw.pendingSince = now
+	}
 	lw.pendingPaths[relSlash] = struct{}{}
 	if originID != "" {
 		lw.pendingOrigin = originID
@@ -292,6 +300,20 @@ func (lw *leaseWatcher) handleFSEvent(ev fsnotify.Event) {
 }
 
 func (lw *leaseWatcher) flushPending() {
+	// A lease mutation still running may own paths in this batch, but its
+	// self-echo is recorded only by bumpWrite at the end. Wait for the
+	// mutation instead of announcing its fs event as a foreign change; the
+	// echo window bounds the wait if a mutation never finishes.
+	if lw.mutating.Load() > 0 {
+		lw.pendingMu.Lock()
+		if time.Since(lw.pendingSince) < selfEchoWindow {
+			lw.flushTimer = time.AfterFunc(watchBatchWindow, lw.flushPending)
+			lw.pendingMu.Unlock()
+			return
+		}
+		lw.pendingMu.Unlock()
+	}
+
 	lw.pendingMu.Lock()
 	paths := make([]string, 0, len(lw.pendingPaths))
 	for p := range lw.pendingPaths {
@@ -302,6 +324,7 @@ func (lw *leaseWatcher) flushPending() {
 	originSeq := lw.pendingSeq
 	lw.pendingOrigin = ""
 	lw.pendingSeq = 0
+	lw.pendingSince = time.Time{}
 	lw.flushTimer = nil
 	lw.pendingMu.Unlock()
 
@@ -310,18 +333,12 @@ func (lw *leaseWatcher) flushPending() {
 	}
 	slices.Sort(paths)
 	gen := lw.bumpGen()
-	if originID == "" {
-		lw.broadcast(kongproto.WSFSChangeEvent{
-			Type:         "changes",
-			AttachmentID: lw.attachmentID,
-			WorkspaceGen: gen,
-			ChangedPaths: paths,
-		})
-		return
-	}
 
 	// One batch can mix a write made through this lease with a change another
-	// program made on the host in the same window. The writer drops every
+	// program made on the host in the same window. Classify at flush time
+	// rather than when the fs event arrives: the watcher can see a lease
+	// write's event before notifyMutation records its self-echo, and the batch
+	// would otherwise be announced as a foreign change. The writer drops every
 	// batch that carries its own origin, so the two groups are sent apart.
 	now := time.Now()
 	selfPaths := make([]string, 0, len(paths))
@@ -330,6 +347,12 @@ func (lw *leaseWatcher) flushPending() {
 	for _, p := range paths {
 		if se, ok := lw.selfEchoByRel[p]; ok && now.Before(se.expiresAt) {
 			selfPaths = append(selfPaths, p)
+			if originID == "" {
+				originID = se.originAttachmentID
+			}
+			if se.originWriteSeq > originSeq {
+				originSeq = se.originWriteSeq
+			}
 		} else {
 			otherPaths = append(otherPaths, p)
 		}
@@ -354,6 +377,11 @@ func (lw *leaseWatcher) flushPending() {
 		})
 	}
 }
+
+// beginMutation marks a lease filesystem change in flight. The matching
+// endMutation runs after bumpWrite has recorded the change's self-echo.
+func (lw *leaseWatcher) beginMutation() { lw.mutating.Add(1) }
+func (lw *leaseWatcher) endMutation()   { lw.mutating.Add(-1) }
 
 // notifyMutation bumps WorkspaceGen synchronously on RPC writes and ensures
 // subscribers receive invalidation even on platforms where fsnotify coalesces.

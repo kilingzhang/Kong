@@ -328,6 +328,11 @@ func (s *LeaseStore) Write(in kongproto.WSFSWriteInput) (kongproto.WSFSWriteOutp
 		lease.mu.Unlock()
 	}
 
+	// The fs event of this write can reach the watcher before bumpWrite
+	// records its self-echo; hold the mutation open until the echo exists.
+	lease.watcher.beginMutation()
+	defer lease.watcher.endMutation()
+
 	flags := os.O_RDWR
 	if in.Create {
 		flags |= os.O_CREATE
@@ -419,6 +424,8 @@ func (s *LeaseStore) Mkdir(in kongproto.WSFSMkdirInput) (kongproto.WSFSMkdirOutp
 	if err != nil {
 		return kongproto.WSFSMkdirOutput{}, err
 	}
+	lease.watcher.beginMutation()
+	defer lease.watcher.endMutation()
 	perm := fs.FileMode(0755)
 	if in.Mode != 0 {
 		perm = fs.FileMode(in.Mode).Perm()
@@ -471,6 +478,8 @@ func (s *LeaseStore) Rename(in kongproto.WSFSRenameInput) (kongproto.WSFSRenameO
 	if err != nil {
 		return kongproto.WSFSRenameOutput{}, err
 	}
+	lease.watcher.beginMutation()
+	defer lease.watcher.endMutation()
 	if !in.Replace {
 		var existsErr error
 		if newT.isWildcard {
@@ -511,6 +520,8 @@ func (s *LeaseStore) Remove(in kongproto.WSFSRemoveInput) (kongproto.WSFSRemoveO
 	if t.rel == "." {
 		return kongproto.WSFSRemoveOutput{}, ErrReadOnly
 	}
+	lease.watcher.beginMutation()
+	defer lease.watcher.endMutation()
 	if t.isWildcard {
 		if in.Recursive {
 			err = os.RemoveAll(t.absHostPath)
@@ -549,6 +560,8 @@ func (s *LeaseStore) Symlink(in kongproto.WSFSSymlinkInput) (kongproto.WSFSSymli
 	if err != nil {
 		return kongproto.WSFSSymlinkOutput{}, err
 	}
+	lease.watcher.beginMutation()
+	defer lease.watcher.endMutation()
 	if t.isWildcard {
 		err = os.Symlink(in.Target, t.absHostPath)
 	} else {
@@ -588,6 +601,8 @@ func (s *LeaseStore) SetAttr(in kongproto.WSFSSetAttrInput) (kongproto.WSFSSetAt
 	if err != nil {
 		return kongproto.WSFSSetAttrOutput{}, err
 	}
+	lease.watcher.beginMutation()
+	defer lease.watcher.endMutation()
 	// Permission bits and times of a link belong to its target on the host,
 	// where every system call here follows links. Changing them would reach
 	// outside what the lease authorized, so they are left alone and reported
