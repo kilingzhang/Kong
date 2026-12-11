@@ -674,23 +674,155 @@ for helper in "$OUT_ABS"/Contents/Helpers/*; do
   [ -L "$helper" ] && continue
   codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
 done
-if [ -d "$REPO_ROOT/darwin/KongFSKitExtension" ] && command -v swiftc >/dev/null 2>&1; then
-  FSKIT_APPEX="$OUT_ABS/Contents/Extensions/KongFSKitExtension.appex"
-  FSKIT_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
-  if [ -n "$FSKIT_SDK" ] && [ -n "${KONG_FSKIT_PROVISION_PROFILE:-}" ] && [ -f "${KONG_FSKIT_PROVISION_PROFILE:-}" ]; then
-    echo "==> Building & signing KongFSKitExtension.appex"
-    mkdir -p "$FSKIT_APPEX/Contents/MacOS"
-    cp "$REPO_ROOT/darwin/KongFSKitExtension/Info.plist" "$FSKIT_APPEX/Contents/Info.plist"
-    cp "$KONG_FSKIT_PROVISION_PROFILE" "$FSKIT_APPEX/Contents/embedded.provisionprofile"
-    swiftc -O -sdk "$FSKIT_SDK" -target arm64-apple-macosx26.0 \
-      -framework FSKit -framework ExtensionFoundation \
-      "$REPO_ROOT"/darwin/KongFSKitExtension/Sources/KongFSKitExtension/*.swift \
-      -o "$FSKIT_APPEX/Contents/MacOS/KongFSKitExtension"
-    codesign_with_retry --force --options runtime --timestamp \
-      --entitlements "$REPO_ROOT/darwin/KongFSKitExtension/KongFSKitExtension.entitlements" \
-      --sign "$SIGN_ID" "$FSKIT_APPEX"
-  else
-    echo "notice: KONG_FSKIT_PROVISION_PROFILE unset; skipping signed KongFSKitExtension.appex embed (source verified separately)"
+FSKIT_SOURCE_DIR="$REPO_ROOT/darwin/KongFSKitExtension"
+FSKIT_APPEX="$OUT_ABS/Contents/Extensions/KongFSKitExtension.appex"
+FSKIT_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+FSKIT_HOST_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OUT_ABS/Contents/Info.plist" 2>/dev/null || true)"
+if [ -z "$FSKIT_HOST_BUNDLE_ID" ]; then
+  FSKIT_HOST_BUNDLE_ID="${BUNDLE_ID:-app.kong}"
+fi
+FSKIT_BUNDLE_ID="${KONG_FSKIT_BUNDLE_ID:-${FSKIT_HOST_BUNDLE_ID}.fskit}"
+# Kong's Developer ID profile keeps the historical application identifier
+# (SD58V5WA54.app.kong), so an FSKit profile may be issued as that identifier
+# plus ".fskit" instead of the current CFBundleIdentifier.
+FSKIT_HOST_APP_ID=""
+if [ -f "$OUT_ABS/Contents/embedded.provisionprofile" ]; then
+  FSKIT_HOST_APP_ID="$(security cms -D -i "$OUT_ABS/Contents/embedded.provisionprofile" 2>/dev/null \
+    | /usr/bin/plutil -extract Entitlements.com.apple.application-identifier raw -o - - 2>/dev/null || true)"
+fi
+FSKIT_PROFILE="${KONG_FSKIT_PROVISION_PROFILE:-}"
+if [ -z "$FSKIT_PROFILE" ]; then
+  FSKIT_PROFILE="$(python3 - "$FSKIT_BUNDLE_ID" "$FSKIT_HOST_APP_ID" <<'PY'
+import datetime
+import glob
+import os
+import plistlib
+import subprocess
+import sys
+
+bundle_id = sys.argv[1]
+host_app_id = sys.argv[2]
+now = datetime.datetime.now(datetime.timezone.utc)
+paths = []
+for base in (
+    os.path.expanduser("~/Library/Developer/Xcode/UserData/Provisioning Profiles"),
+    os.path.expanduser("~/Library/MobileDevice/Provisioning Profiles"),
+):
+    paths.extend(glob.glob(os.path.join(base, "*.provisionprofile")))
+    paths.extend(glob.glob(os.path.join(base, "*.mobileprovision")))
+
+best = None
+for path in paths:
+    res = subprocess.run(["/usr/bin/security", "cms", "-D", "-i", path], capture_output=True)
+    if res.returncode != 0:
+        continue
+    try:
+        data = plistlib.loads(res.stdout)
+    except Exception:
+        continue
+    ent = data.get("Entitlements", {})
+    if not ent.get("com.apple.developer.fskit.fsmodule"):
+        continue
+    app_id = str(ent.get("com.apple.application-identifier", ""))
+    suffix = bundle_id.rsplit(".", 1)[-1]
+    legacy_app_id = host_app_id + "." + suffix if host_app_id else ""
+    if app_id != bundle_id and not app_id.endswith("." + bundle_id) and app_id != legacy_app_id:
+        continue
+    expires = data.get("ExpirationDate")
+    if isinstance(expires, datetime.datetime):
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=datetime.timezone.utc)
+        if expires <= now:
+            continue
+    score = 0
+    if data.get("ProvisionsAllDevices"):
+        score += 4
+    if not data.get("ProvisionedDevices"):
+        score += 2
+    mtime = os.path.getmtime(path)
+    if best is None or (score, mtime) > best[:2]:
+        best = (score, mtime, path)
+if best:
+    print(best[2])
+PY
+)"
+fi
+
+if [ ! -d "$FSKIT_SOURCE_DIR" ]; then
+  if [ "$RELEASE_BUILD" -eq 1 ] || [ "${KONG_FSKIT_REQUIRED:-0}" = "1" ]; then
+    echo "error: $FSKIT_SOURCE_DIR is missing; Kong releases must include KongFSKitExtension" >&2
+    exit 1
+  fi
+  echo "notice: KongFSKitExtension source is missing; skipping appex embed (development build)"
+elif [ -z "$FSKIT_SDK" ] || ! command -v swiftc >/dev/null 2>&1; then
+  if [ "$RELEASE_BUILD" -eq 1 ] || [ "${KONG_FSKIT_REQUIRED:-0}" = "1" ]; then
+    echo "error: macOS SDK or swiftc is unavailable; Kong releases must include KongFSKitExtension" >&2
+    exit 1
+  fi
+  echo "notice: macOS SDK or swiftc is unavailable; skipping appex embed (development build)"
+elif [ -z "$FSKIT_PROFILE" ] || [ ! -f "$FSKIT_PROFILE" ]; then
+  if [ "$RELEASE_BUILD" -eq 1 ] || [ "${KONG_FSKIT_REQUIRED:-0}" = "1" ]; then
+    echo "error: no Developer ID provisioning profile for $FSKIT_BUNDLE_ID with the FSKit Module capability was found." >&2
+    echo "       Register $FSKIT_BUNDLE_ID in App Store Connect, enable FSKit Module, create a Mac App Direct profile," >&2
+    echo "       download it, and set KONG_FSKIT_PROVISION_PROFILE to its path." >&2
+    exit 1
+  fi
+  echo "notice: no FSKit provisioning profile for $FSKIT_BUNDLE_ID; skipping appex embed (development build)"
+else
+  echo "==> Building & signing KongFSKitExtension.appex ($FSKIT_BUNDLE_ID)"
+  FSKIT_VERSION="${KONG_FSKIT_VERSION:-1.0}"
+  FSKIT_BUILD="${KONG_FSKIT_BUILD:-1}"
+  mkdir -p "$FSKIT_APPEX/Contents/MacOS"
+  cp "$FSKIT_SOURCE_DIR/Info.plist" "$FSKIT_APPEX/Contents/Info.plist"
+  plutil -replace CFBundleIdentifier -string "$FSKIT_BUNDLE_ID" "$FSKIT_APPEX/Contents/Info.plist"
+  plutil -replace CFBundleShortVersionString -string "$FSKIT_VERSION" "$FSKIT_APPEX/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "$FSKIT_BUILD" "$FSKIT_APPEX/Contents/Info.plist"
+  cp "$FSKIT_PROFILE" "$FSKIT_APPEX/Contents/embedded.provisionprofile"
+  # App-extension bundles must enter through Foundation's NSExtensionMain,
+  # which sets up the extension runtime before the Swift @main type runs.
+  # A plain Swift main traps in ExtensionFoundation's MainActor.assumeIsolated
+  # as soon as fskit_agent launches the module.
+  swiftc -O -sdk "$FSKIT_SDK" -target arm64-apple-macosx26.0 \
+    -framework FSKit -framework ExtensionFoundation \
+    -Xlinker -e -Xlinker _NSExtensionMain \
+    "$FSKIT_SOURCE_DIR"/Sources/KongFSKitExtension/*.swift \
+    -o "$FSKIT_APPEX/Contents/MacOS/KongFSKitExtension"
+  FSKIT_ENTITLEMENTS="$STAGE_SRC/kong-fskit-entitlements-resolved.plist"
+  python3 - "$FSKIT_SOURCE_DIR/KongFSKitExtension.entitlements" "$FSKIT_PROFILE" "$FSKIT_ENTITLEMENTS" "$SIGN_TEAM_ID" "$FSKIT_BUNDLE_ID" "$FSKIT_HOST_APP_ID" <<'PY'
+import plistlib
+import subprocess
+import sys
+
+template_path, profile_path, out_path, sign_team, bundle_id, host_app_id = sys.argv[1:7]
+profile = plistlib.loads(
+    subprocess.run(["/usr/bin/security", "cms", "-D", "-i", profile_path], capture_output=True, check=True).stdout
+)
+profile_ent = profile.get("Entitlements", {})
+if not profile_ent.get("com.apple.developer.fskit.fsmodule"):
+    raise SystemExit("error: provisioning profile does not include com.apple.developer.fskit.fsmodule")
+team = profile_ent.get("com.apple.developer.team-identifier") or sign_team
+if team != sign_team:
+    raise SystemExit(f"error: FSKit provisioning profile team {team!r} does not match {sign_team!r}")
+app_id = profile_ent.get("com.apple.application-identifier") or f"{team}.{bundle_id}"
+suffix = bundle_id.rsplit(".", 1)[-1]
+legacy_app_id = f"{host_app_id}.{suffix}" if host_app_id else ""
+if app_id != bundle_id and not app_id.endswith("." + bundle_id) and app_id != legacy_app_id:
+    raise SystemExit(f"error: FSKit provisioning profile app id {app_id!r} does not match {bundle_id!r}")
+with open(template_path, "rb") as handle:
+    merged = plistlib.load(handle)
+merged["com.apple.application-identifier"] = app_id
+merged["com.apple.developer.team-identifier"] = team
+merged["com.apple.developer.fskit.fsmodule"] = True
+with open(out_path, "wb") as handle:
+    plistlib.dump(merged, handle, fmt=plistlib.FMT_XML, sort_keys=False)
+PY
+  codesign_with_retry --force --options runtime --timestamp \
+    --entitlements "$FSKIT_ENTITLEMENTS" \
+    --sign "$SIGN_ID" "$FSKIT_APPEX"
+  /usr/bin/codesign --verify --strict "$FSKIT_APPEX"
+  if ! /usr/bin/codesign -d --entitlements :- "$FSKIT_APPEX" 2>/dev/null | grep -q 'com.apple.developer.fskit.fsmodule'; then
+    echo "error: signed KongFSKitExtension.appex is missing the FSKit Module entitlement" >&2
+    exit 1
   fi
 fi
 codesign_with_retry --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_ABS/Contents/MacOS/Kong"
