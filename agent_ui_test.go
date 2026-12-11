@@ -777,8 +777,10 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 		t.Fatalf("missing live trace button after toggle")
 	}
 
-	if liveNow.Bounds.Y < liveBeforeY-0.5 {
-		t.Fatalf("live trace header moved upward from %.1f to %.1f", liveBeforeY, liveNow.Bounds.Y)
+	// Expanding a focused running trace lifts the card toward the reveal inset
+	// as its history opens below, so the header may move up but never down.
+	if liveNow.Bounds.Y > liveBeforeY+0.5 {
+		t.Fatalf("live trace header moved downward from %.1f to %.1f", liveBeforeY, liveNow.Bounds.Y)
 	}
 
 	runSess, runSnap, err := h.svc.CreateSession(projBeta.ID, "Active Build", "", "")

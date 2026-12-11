@@ -31,6 +31,7 @@ type paneScrollAnchorState struct {
 	disclosureAnchorCurrentY float32
 	disclosureAnchorObserved bool
 	disclosureAnchorFrames   int
+	disclosureAnchorMode     uint8
 	LastRenderedScrollY      float32
 	ScrollMoving             bool
 	StreamRevealFrames       uint8

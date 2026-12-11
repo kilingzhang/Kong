@@ -92,6 +92,11 @@ func mobileStreamingVisibleTextLen(sv *SessionView) int {
 	return total
 }
 
+const (
+	disclosureAnchorFixed uint8 = iota
+	disclosureAnchorLift
+)
+
 func clearAgentDisclosureAnchor(pv *PaneView) {
 	if pv == nil {
 		return
@@ -101,6 +106,7 @@ func clearAgentDisclosureAnchor(pv *PaneView) {
 	pv.ScrollAnchor.disclosureAnchorCurrentY = 0
 	pv.ScrollAnchor.disclosureAnchorObserved = false
 	pv.ScrollAnchor.disclosureAnchorFrames = 0
+	pv.ScrollAnchor.disclosureAnchorMode = disclosureAnchorFixed
 }
 
 func TrackAgentDisclosureAnchor(pv *PaneView, key string, el ui.Element) {
@@ -135,6 +141,18 @@ func ArmAgentDisclosureAnchor(pv *PaneView, key string, el ui.Element, disableMo
 // appears instead of staying pinned at the pane bottom. It does not require
 // existing scroll headroom because the opening disclosure creates it.
 func armAgentDisclosureAnchorAtY(pv *PaneView, key string, targetY float32, disableMotion bool) {
+	armAgentDisclosureAnchorAtYMode(pv, key, targetY, disableMotion, disclosureAnchorFixed)
+}
+
+// armAgentDisclosureLiftAtY arms an anchor that lifts a row toward a reveal
+// inset while its history opens below. It stays armed through the whole
+// disclosure animation because the row can only rise as the drawer creates
+// scroll headroom.
+func armAgentDisclosureLiftAtY(pv *PaneView, key string, targetY float32, disableMotion bool) {
+	armAgentDisclosureAnchorAtYMode(pv, key, targetY, disableMotion, disclosureAnchorLift)
+}
+
+func armAgentDisclosureAnchorAtYMode(pv *PaneView, key string, targetY float32, disableMotion bool, mode uint8) {
 	if pv == nil || key == "" || pv.Scroll.Active() || pv.Scroll.Scrolling() {
 		return
 	}
@@ -142,6 +160,7 @@ func armAgentDisclosureAnchorAtY(pv *PaneView, key string, targetY float32, disa
 	pv.ScrollAnchor.disclosureAnchorTargetY = targetY
 	pv.ScrollAnchor.disclosureAnchorCurrentY = targetY
 	pv.ScrollAnchor.disclosureAnchorObserved = false
+	pv.ScrollAnchor.disclosureAnchorMode = mode
 	if disableMotion {
 		pv.ScrollAnchor.disclosureAnchorFrames = 3
 	} else {
@@ -150,7 +169,7 @@ func armAgentDisclosureAnchorAtY(pv *PaneView, key string, targetY float32, disa
 }
 
 func applyAgentDisclosureScrollAnchor(c *ui.Context, pv *PaneView) {
-	if pv == nil || pv.ScrollAnchor.disclosureAnchorKey == "" || pv.ScrollAnchor.disclosureAnchorFrames <= 0 {
+	if pv == nil || pv.ScrollAnchor.disclosureAnchorKey == "" || pv.ScrollAnchor.disclosureAnchorFrames <= 0 && !(pv.ScrollAnchor.disclosureAnchorMode == disclosureAnchorLift && pv.ScrollAnchor.DisclosureAnimating) {
 		return
 	}
 	// Never fight active user scrolling (wheel, trackpad, touch pan, scrollbar drag)
@@ -159,6 +178,7 @@ func applyAgentDisclosureScrollAnchor(c *ui.Context, pv *PaneView) {
 		clearAgentDisclosureAnchor(pv)
 		return
 	}
+	atTarget := false
 	if pv.ScrollAnchor.disclosureAnchorObserved {
 		delta := pv.ScrollAnchor.disclosureAnchorCurrentY - pv.ScrollAnchor.disclosureAnchorTargetY
 		pv.ScrollAnchor.disclosureAnchorObserved = false
@@ -170,10 +190,17 @@ func applyAgentDisclosureScrollAnchor(c *ui.Context, pv *PaneView) {
 					c.Invalidate()
 				}
 			}
+		} else {
+			atTarget = true
 		}
 	}
 	pv.ScrollAnchor.disclosureAnchorFrames--
-	if pv.ScrollAnchor.disclosureAnchorFrames <= 0 || (!pv.ScrollAnchor.DisclosureAnimating && pv.ScrollAnchor.HoldScrollFrames <= 0) {
+	// A lifted row may still be waiting for the disclosure below it to create
+	// scroll headroom. Keep tracking while the drawer animates even after the
+	// frame budget runs out, then stop once it settles or the row arrives.
+	framesExpired := pv.ScrollAnchor.disclosureAnchorFrames <= 0 &&
+		!(pv.ScrollAnchor.disclosureAnchorMode == disclosureAnchorLift && pv.ScrollAnchor.DisclosureAnimating)
+	if framesExpired || (atTarget && !pv.ScrollAnchor.DisclosureAnimating && pv.ScrollAnchor.HoldScrollFrames <= 0) {
 		clearAgentDisclosureAnchor(pv)
 	}
 }

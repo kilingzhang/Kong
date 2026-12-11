@@ -739,7 +739,25 @@ func (a *Controller) renderFocusedTraceMainRow(c *ui.Context, o focusedTraceMain
 				if next {
 					ephGs.Override = 1
 					sv.Disclosures.DisclosureExpandSeq++
-					ArmAgentDisclosureAnchor(pv, "timeline-row:"+ephemeralKey, ephRow, disableMotion)
+					// History opens below this row, so bring the row toward the top
+					// while the drawer grows instead of leaving it at the pane bottom.
+					// A row already above the reveal inset keeps its position.
+					vp := ui.Rect{}
+					if pv != nil {
+						vp = pv.MdLayout.ChatViewportBounds
+					}
+					b := ephRow.Bounds()
+					if b.H <= 0 {
+						b = ephRow.LayoutBounds()
+					}
+					if b.H > 0 {
+						targetY := b.Y
+						if vp.H > 0 {
+							inset := max(float32(24), min(float32(120), vp.H*0.3))
+							targetY = min(b.Y, vp.Y+inset)
+						}
+						armAgentDisclosureLiftAtY(pv, "timeline-row:"+ephemeralKey, targetY, disableMotion)
+					}
 				} else {
 					ephGs.Override = -1
 					ArmAgentDisclosureAnchor(pv, "timeline-row:"+ephemeralKey, ephRow, disableMotion)
