@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -27,7 +28,15 @@ type reqRenderCtx struct {
 }
 
 func cleanAgentLabel(source string) string {
-	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(strings.TrimSpace(source), 0))
+	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(source), 0))
+}
+
+// subagentAttributionBadge labels a request with the subagent that raised it.
+// A stored subagent title can be a placeholder derived from a prompt, so it
+// gets the same display cleanup as any other prompt excerpt.
+func subagentAttributionBadge(tx locales.Messages, subagentTitle string) string {
+	subTitle := kit.FirstNonEmptyString(strings.TrimSpace(citation.PromptDisplayText(subagentTitle)), tx.AgentSubagentLabel())
+	return tx.AgentSubagentAttributionBadge(subTitle)
 }
 
 func (ctrl *Controller) renderAgentPillContent(c *ui.Context, blockID, source string, fg ui.Color, tnum bool) {
@@ -178,8 +187,7 @@ func (ctrl *Controller) renderPendingRequestCard(
 			if hasBadges {
 				ui.Row(c.Key("req-card-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 					if hasSubagent {
-						subTitle := kit.FirstNonEmptyString(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
-						badgeText := tx.AgentSubagentAttributionBadge(subTitle)
+						badgeText := subagentAttributionBadge(tx, req.SubagentTitle)
 						if req.SubagentSessionID != "" {
 							btn := ui.ButtonBase(c.Key("req-subagent-badge-"+req.ID)).Height(20).Padding(0, 7).
 								Radius(99).Center().Label(cleanAgentLabel(badgeText)).Tooltip(tx.AgentSubagentOpenHint()).

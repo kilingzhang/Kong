@@ -472,7 +472,8 @@ func (a *Controller) renderAgentScheduledPromptCard(c *ui.Context, args Schedule
 	if title == "" {
 		title = strings.TrimSpace(item.DetailMeta.ScheduledTaskTitle)
 	}
-	firstLine := FirstSingleLine(item.Text)
+	title = citpkg.PromptDisplayText(title)
+	firstLine := FirstSingleLine(citpkg.PromptDisplayText(item.Text))
 	if title == "" {
 		title = firstLine
 	}

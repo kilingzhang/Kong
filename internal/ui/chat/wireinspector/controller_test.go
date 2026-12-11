@@ -2,6 +2,7 @@ package wireinspector
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -103,14 +104,225 @@ func TestFetchTraceIncrementalAndFullReload(t *testing.T) {
 	}
 }
 
+func TestFetchTraceRefetchesExpandedTrimmedTurn(t *testing.T) {
+	fh := newFakeHost()
+	fh.engines["s1"] = agentproto.EngineCodex
+	fh.traceFn = func(_ context.Context, _ string, _ int64, _ int) (agentproto.CodexWireTraceSnapshot, error) {
+		return agentproto.CodexWireTraceSnapshot{
+			SessionID:  "s1",
+			FileOffset: 120,
+			RPCSeq:     1,
+			Turns: []agentproto.CodexWireTurnSummary{{
+				Index: 1, EntriesTrimmed: true,
+			}},
+		}, nil
+	}
+	fh.turnFn = func(_ context.Context, _ string, turnIndex int) (agentproto.CodexWireTurnDetailResult, error) {
+		return agentproto.CodexWireTurnDetailResult{
+			SessionID: "s1",
+			TurnIndex: turnIndex,
+			Entries:   []agentproto.CodexWireTraceEntry{{ID: "e1", Kind: "assistant"}},
+		}, nil
+	}
+	ctrl := New(fh)
+	st := ctrl.EnsureState("s1")
+	st.ExpandedTurns["t-1"] = true
+
+	ctrl.FetchTrace("s1", true)
+	if fh.turnCalls != 1 {
+		t.Fatalf("expected expanded trimmed turn to load detail, turnCalls=%d", fh.turnCalls)
+	}
+	if len(st.loadedTurns[1]) != 1 {
+		t.Fatalf("expected loaded turn detail after full refresh, got %+v", st.loadedTurns)
+	}
+
+	ctrl.FetchTrace("s1", false)
+	if fh.turnCalls != 2 {
+		t.Fatalf("expected expanded turn detail to reload after incremental refresh, turnCalls=%d", fh.turnCalls)
+	}
+	if len(st.loadedTurns[1]) != 1 {
+		t.Fatalf("expected loaded turn detail to survive refresh, got %+v", st.loadedTurns)
+	}
+}
+
+func TestFetchTraceDoesNotAutoRetryFailedExpandedTurn(t *testing.T) {
+	fh := newFakeHost()
+	fh.engines["s1"] = agentproto.EngineCodex
+	fh.traceFn = func(_ context.Context, _ string, _ int64, _ int) (agentproto.CodexWireTraceSnapshot, error) {
+		return agentproto.CodexWireTraceSnapshot{
+			SessionID:  "s1",
+			FileOffset: 120,
+			Turns: []agentproto.CodexWireTurnSummary{{
+				Index: 1, EntriesTrimmed: true,
+			}},
+		}, nil
+	}
+	fh.turnFn = func(_ context.Context, _ string, _ int) (agentproto.CodexWireTurnDetailResult, error) {
+		return agentproto.CodexWireTurnDetailResult{}, context.DeadlineExceeded
+	}
+	ctrl := New(fh)
+	st := ctrl.EnsureState("s1")
+	st.ExpandedTurns["t-1"] = true
+
+	ctrl.FetchTrace("s1", true)
+	if fh.turnCalls != 1 || st.turnErrs[1] == "" {
+		t.Fatalf("expected one failed detail load, turnCalls=%d err=%q", fh.turnCalls, st.turnErrs[1])
+	}
+	ctrl.FetchTrace("s1", false)
+	if fh.turnCalls != 1 {
+		t.Fatalf("expected failed turn detail to wait for explicit retry, turnCalls=%d", fh.turnCalls)
+	}
+}
+
+func TestFetchTraceKeepsLoadedExpandedTurnDetail(t *testing.T) {
+	fh := newFakeHost()
+	fh.engines["s1"] = agentproto.EngineCodex
+	fh.traceFn = func(_ context.Context, _ string, _ int64, _ int) (agentproto.CodexWireTraceSnapshot, error) {
+		return agentproto.CodexWireTraceSnapshot{
+			SessionID:  "s1",
+			FileOffset: 120,
+			Turns: []agentproto.CodexWireTurnSummary{
+				{Index: 1, EntriesTrimmed: true},
+				{Index: 2, Entries: []agentproto.CodexWireTraceEntry{{ID: "e2"}}},
+			},
+		}, nil
+	}
+	fh.turnFn = func(_ context.Context, _ string, turnIndex int) (agentproto.CodexWireTurnDetailResult, error) {
+		return agentproto.CodexWireTurnDetailResult{
+			SessionID: "s1",
+			TurnIndex: turnIndex,
+			Entries:   []agentproto.CodexWireTraceEntry{{ID: "e1"}},
+		}, nil
+	}
+	ctrl := New(fh)
+	st := ctrl.EnsureState("s1")
+	st.ExpandedTurns["t-1"] = true
+
+	ctrl.FetchTrace("s1", true)
+	if fh.turnCalls != 1 || len(st.loadedTurns[1]) != 1 {
+		t.Fatalf("expected one detail load, turnCalls=%d loaded=%+v", fh.turnCalls, st.loadedTurns)
+	}
+
+	ctrl.FetchTrace("s1", false)
+	if fh.turnCalls != 1 {
+		t.Fatalf("expected loaded detail to be reused across refresh, turnCalls=%d", fh.turnCalls)
+	}
+}
+
+func TestFetchTraceRefreshesExpandedLiveTurnDetail(t *testing.T) {
+	fh := newFakeHost()
+	fh.engines["s1"] = agentproto.EngineCodex
+	offset := int64(120)
+	fh.traceFn = func(_ context.Context, _ string, _ int64, _ int) (agentproto.CodexWireTraceSnapshot, error) {
+		offset += 120
+		return agentproto.CodexWireTraceSnapshot{
+			SessionID:  "s1",
+			FileOffset: offset,
+			Turns:      []agentproto.CodexWireTurnSummary{{Index: 1, EntriesTrimmed: true}},
+		}, nil
+	}
+	fh.turnFn = func(_ context.Context, _ string, turnIndex int) (agentproto.CodexWireTurnDetailResult, error) {
+		return agentproto.CodexWireTurnDetailResult{
+			SessionID: "s1",
+			TurnIndex: turnIndex,
+			Entries:   []agentproto.CodexWireTraceEntry{{ID: fmt.Sprintf("fresh-%d", fh.turnCalls)}},
+		}, nil
+	}
+	ctrl := New(fh)
+	st := ctrl.EnsureState("s1")
+	st.ExpandedTurns["t-1"] = true
+	st.loadedTurns[1] = []agentproto.CodexWireTraceEntry{{ID: "old"}}
+
+	ctrl.FetchTrace("s1", false)
+	if fh.turnCalls != 1 {
+		t.Fatalf("expected expanded live turn detail refresh, turnCalls=%d", fh.turnCalls)
+	}
+	if got := st.loadedTurns[1][0].ID; got != "fresh-1" {
+		t.Fatalf("expected refreshed detail to replace the cached entries, got %q", got)
+	}
+
+	ctrl.FetchTrace("s1", false)
+	if fh.turnCalls != 2 {
+		t.Fatalf("expected each incremental update to refresh the expanded live turn, turnCalls=%d", fh.turnCalls)
+	}
+	if got := st.loadedTurns[1][0].ID; got != "fresh-2" {
+		t.Fatalf("expected second refresh to replace the cached entries, got %q", got)
+	}
+}
+
+func TestFetchTraceDropsCollapsedTurnDetail(t *testing.T) {
+	fh := newFakeHost()
+	fh.engines["s1"] = agentproto.EngineCodex
+	fh.traceFn = func(_ context.Context, _ string, _ int64, _ int) (agentproto.CodexWireTraceSnapshot, error) {
+		return agentproto.CodexWireTraceSnapshot{
+			SessionID:  "s1",
+			FileOffset: 120,
+			Turns: []agentproto.CodexWireTurnSummary{
+				{Index: 1, EntriesTrimmed: true},
+				{Index: 2, Entries: []agentproto.CodexWireTraceEntry{{ID: "e2"}}},
+			},
+		}, nil
+	}
+	ctrl := New(fh)
+	st := ctrl.EnsureState("s1")
+	st.loadedTurns[1] = []agentproto.CodexWireTraceEntry{{ID: "stale"}}
+
+	ctrl.FetchTrace("s1", false)
+	if len(st.loadedTurns) != 0 {
+		t.Fatalf("expected collapsed turn detail to be released, got %+v", st.loadedTurns)
+	}
+	if fh.turnCalls != 0 {
+		t.Fatalf("expected no detail RPC for collapsed turns, turnCalls=%d", fh.turnCalls)
+	}
+}
+
+func TestFetchTraceRefetchesExpandedTurnWithCappedEntries(t *testing.T) {
+	fh := newFakeHost()
+	fh.engines["s1"] = agentproto.EngineCodex
+	fh.traceFn = func(_ context.Context, _ string, _ int64, _ int) (agentproto.CodexWireTraceSnapshot, error) {
+		return agentproto.CodexWireTraceSnapshot{
+			SessionID:  "s1",
+			FileOffset: 120,
+			Turns: []agentproto.CodexWireTurnSummary{{
+				Index: 1,
+				Entries: []agentproto.CodexWireTraceEntry{{
+					ID: "e1", Truncated: true,
+				}},
+			}},
+		}, nil
+	}
+	fh.turnFn = func(_ context.Context, _ string, turnIndex int) (agentproto.CodexWireTurnDetailResult, error) {
+		return agentproto.CodexWireTurnDetailResult{
+			SessionID: "s1",
+			TurnIndex: turnIndex,
+			Entries:   []agentproto.CodexWireTraceEntry{{ID: "full"}},
+		}, nil
+	}
+	ctrl := New(fh)
+	st := ctrl.EnsureState("s1")
+	st.ExpandedTurns["t-1"] = true
+
+	ctrl.FetchTrace("s1", true)
+	if fh.turnCalls != 1 {
+		t.Fatalf("expected capped inline entries to load full detail, turnCalls=%d", fh.turnCalls)
+	}
+	if got := st.loadedTurns[1][0].ID; got != "full" {
+		t.Fatalf("expected full detail, got %q", got)
+	}
+}
+
 func TestCloseSessionStopsPendingTimer(t *testing.T) {
 	ctrl := New(newFakeHost())
 	st := ctrl.EnsureState("s1")
-	st.refreshPending = true
+	st.LoadedOnce = true
+	st.refresh.pending = true
 	st.refreshTimer = time.AfterFunc(time.Hour, func() {})
 	ctrl.CloseSession("s1")
-	if st.refreshPending || st.refreshTimer != nil {
-		t.Fatalf("expected CloseSession to clear timer and pending flag, pending=%v timer=%v", st.refreshPending, st.refreshTimer)
+	if st.refresh.pending || st.refreshTimer != nil {
+		t.Fatalf("expected CloseSession to clear timer and pending flag, pending=%v timer=%v", st.refresh.pending, st.refreshTimer)
+	}
+	if st.LoadedOnce {
+		t.Fatal("expected CloseSession to mark the cached snapshot stale")
 	}
 }
 

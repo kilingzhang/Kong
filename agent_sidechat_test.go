@@ -1,7 +1,6 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,7 @@ import (
 	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
+	chat "kong/internal/ui/chat"
 	companionui "kong/internal/ui/chat/companion"
 	settingsui "kong/internal/ui/settings"
 	"math"
@@ -126,10 +126,13 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
 
-	for _, label := range []string{"Side chat", "Parent thread", "Bring back", "Delete side chat", a.msg().AgentSideChatPromote()} {
+	for _, label := range []string{a.msg().AgentSideChatFromLabel(), "Parent thread", "Bring back", "Delete side chat", a.msg().AgentSideChatPromote()} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing side chat toolbar label %q", label)
 		}
+	}
+	if tt.HasText(a.msg().AgentSideChatContextFrom()) {
+		t.Fatal("side chat timeline repeats the parent context already shown in the header")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, side.Title); !ok {
 		t.Fatalf("missing Right Panel tab button for %q", side.Title)
@@ -177,6 +180,200 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatPromote()); ok {
 		t.Fatal("promote button should disappear after side chat becomes a standalone thread")
+	}
+}
+
+func TestSideChatTabsShareWidthUntilThreeTabs(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, snap, err := h.svc.AddProject("Sidechat tabs", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	active, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{
+		ParentSessionID: parent.ID, Title: "Why is it slow?",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	background, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{
+		ParentSessionID: parent.ID, Title: "Check the CI fixture",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	wl := a.wsCtrl().EnsureLayout()
+	win := wl.ActiveWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	if id := a.companion().OpenSideChatPane(background.ID, parentBlock.ID); id == "" {
+		t.Fatal("background side chat pane was not created")
+	}
+	if id := a.companion().OpenSideChatPane(active.ID, parentBlock.ID); id == "" {
+		t.Fatal("active side chat pane was not created")
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, parentBlock)
+	if rpBlk == nil {
+		t.Fatal("expected an open Right Panel")
+	}
+	rp := a.wsCtrl().RightPanels[rpBlk.ID]
+	if rp == nil || len(rp.Surfaces) != 2 {
+		t.Fatalf("expected two Right Panel tabs, got %+v", rp)
+	}
+	if rp.TabScroll.X > 2 || rp.TabScroll.MaxX > 2 {
+		t.Fatalf("two tabs should share the strip without horizontal scrolling, got %+v", rp.TabScroll)
+	}
+
+	activeTab, ok := tt.AccessByRole(ui.RoleButton, active.Title)
+	if !ok {
+		t.Fatalf("missing active tab button for %q", active.Title)
+	}
+	backgroundTab, ok := tt.AccessByRole(ui.RoleButton, background.Title)
+	if !ok {
+		t.Fatalf("missing background tab button for %q", background.Title)
+	}
+	for _, tab := range []struct {
+		title string
+		info  ui.AccessInfo
+	}{{active.Title, activeTab}, {background.Title, backgroundTab}} {
+		if tab.info.Bounds.W <= 0 || tab.info.Bounds.H <= 0 {
+			t.Fatalf("tab %q should be visible, got bounds %+v", tab.title, tab.info.Bounds)
+		}
+		if tab.info.Bounds.X < 0 || tab.info.Bounds.X+tab.info.Bounds.W > 1120 {
+			t.Fatalf("tab %q should stay inside the window, got bounds %+v", tab.title, tab.info.Bounds)
+		}
+	}
+	if activeTab.Bounds.X < backgroundTab.Bounds.X+backgroundTab.Bounds.W &&
+		backgroundTab.Bounds.X < activeTab.Bounds.X+activeTab.Bounds.W {
+		t.Fatalf("tab buttons should not overlap, got active=%+v background=%+v", activeTab.Bounds, backgroundTab.Bounds)
+	}
+	if activeTab.Description != active.Title || backgroundTab.Description != background.Title {
+		t.Fatalf("compressed tab tooltips should keep the full title, got active=%q background=%q",
+			activeTab.Description, backgroundTab.Description)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().RpTabClose()+" "+background.Title); ok {
+		t.Fatal("background tab should not spend width on a close button while two tabs share the strip")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().RpTabClose()+" "+active.Title); !ok {
+		t.Fatal("active tab should keep its close button while two tabs share the strip")
+	}
+
+	third, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{
+		ParentSessionID: parent.ID, Title: "Inspect the retry budget",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	if id := a.companion().OpenSideChatPane(third.ID, parentBlock.ID); id == "" {
+		t.Fatal("third side chat pane was not created")
+	}
+	tt.Frame()
+	if len(rp.Surfaces) != 3 {
+		t.Fatalf("expected three Right Panel tabs, got %d", len(rp.Surfaces))
+	}
+	if rp.TabScroll.MaxX <= 2 {
+		t.Fatalf("three tabs should restore horizontal scrolling, got %+v", rp.TabScroll)
+	}
+}
+
+func TestSideChatComposerAlignsWithMainComposer(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, snap, err := h.svc.AddProject("Sidechat alignment", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{
+		ParentSessionID: parent.ID, Title: "Why is it slow?",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	a.chatCtrl().State.EnsureSessionView(parent.ID).Items = []*chat.AgentRenderItem{
+		{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "The login test fails on CI."},
+	}
+	if id := a.companion().OpenSideChatPane(side.ID, parentBlock.ID); id == "" {
+		t.Fatal("side chat pane was not created")
+	}
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(wl.ActiveWindow(), parentBlock)
+	if rpBlk == nil {
+		t.Fatal("expected an open Right Panel")
+	}
+	sideBlock := a.wsCtrl().ActiveRightPanelSideChatBlock(rpBlk)
+	if sideBlock == nil {
+		t.Fatal("missing side chat block")
+	}
+
+	mainInput, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentComposerPlaceholder())
+	if !ok {
+		t.Fatal("missing main composer input")
+	}
+	sideInput, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentSideChatComposerPlaceholder())
+	if !ok {
+		t.Fatal("missing side chat composer input")
+	}
+	if math.Abs(float64(mainInput.Bounds.Y-sideInput.Bounds.Y)) > 0.01 {
+		t.Fatalf("side chat composer should align with the main composer: main=%+v side=%+v",
+			mainInput.Bounds, sideInput.Bounds)
+	}
+	if math.Abs(float64(mainInput.Bounds.H-sideInput.Bounds.H)) > 0.01 {
+		t.Fatalf("composer inputs should share height: main=%+v side=%+v", mainInput.Bounds, sideInput.Bounds)
+	}
+
+	mainPane := a.chatCtrl().State.Panes[parentBlock.ID]
+	sidePane := a.chatCtrl().State.Panes[sideBlock.ID]
+	if mainPane == nil || sidePane == nil {
+		t.Fatalf("missing composer pane state: main=%v side=%v", mainPane != nil, sidePane != nil)
+	}
+	mainCard, sideCard := mainPane.ComposerCardBounds, sidePane.ComposerCardBounds
+	if mainCard.W <= 0 || mainCard.H <= 0 || sideCard.W <= 0 || sideCard.H <= 0 {
+		t.Fatalf("missing composer card bounds: main=%+v side=%+v", mainCard, sideCard)
+	}
+	if math.Abs(float64(mainCard.Y-sideCard.Y)) > 0.01 {
+		t.Fatalf("composer card tops should align: main=%+v side=%+v", mainCard, sideCard)
+	}
+	if math.Abs(float64(mainCard.Y+mainCard.H-sideCard.Y-sideCard.H)) > 0.01 {
+		t.Fatalf("composer card bottoms should align: main=%+v side=%+v", mainCard, sideCard)
 	}
 }
 
@@ -1605,5 +1802,257 @@ func TestPromoteSideChatMovesToMainPaneAndSidebar(t *testing.T) {
 	requireButtonByAccessOrText(t, tt, a.msg().AgentForkedFrom()+" "+parent.Title)
 	if !tt.HasText(side.Title) {
 		t.Fatalf("expected promoted session title %q to appear in UI/sidebar", side.Title)
+	}
+}
+
+func TestSideChatHeaderShowsParentContextInsteadOfBadge(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	if id := a.companion().OpenSideChatPane(side.ID, parentBlock.ID); id == "" {
+		t.Fatal("side chat pane was not created")
+	}
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+	if !tt.HasText(a.msg().AgentSideChatFromLabel()) || !tt.HasText(parent.Title) {
+		t.Fatalf("side chat header does not identify its parent: texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatFromParent(parent.Title)); !ok {
+		t.Fatalf("missing clickable parent context button %q", a.msg().AgentSideChatFromParent(parent.Title))
+	}
+	for _, text := range tt.Texts() {
+		if text == a.msg().AgentSideChatFleeting() {
+			t.Fatalf("side chat header still renders the redundant badge: texts=%v", tt.Texts())
+		}
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "side-chat-header-context.png", tt)
+	}
+}
+
+func TestPhoneSideChatHeaderKeepsParentContextAndActions(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	if id := a.companion().OpenSideChatPane(side.ID, parentBlock.ID); id == "" {
+		t.Fatal("side chat pane was not created")
+	}
+	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+	if !a.wsCtrl().NavA.PhoneWorkspace {
+		t.Fatal("expected the phone workspace layout")
+	}
+	if !tt.HasText(a.msg().AgentSideChatFromLabel()) || !tt.HasText(parent.Title) {
+		t.Fatalf("phone side chat header lost its parent context: texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatPromote()); !ok {
+		t.Fatal("phone side chat header lost its actions")
+	}
+	if tt.HasText(a.msg().AgentSideChatContextFrom()) {
+		t.Fatal("phone side chat timeline repeats the parent context already shown in the header")
+	}
+}
+
+func TestSideChatEmptyStateSuggestionStartsFirstTurn(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	var turnRequests []mockTurnStartParams
+	var h *agentTestHarness
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": h.repoDir, "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"},
+				"thread": map[string]any{
+					"id": "thr-suggest-side", "projectId": nil, "sessionId": "sess-wire", "cliVersion": "1.0.0",
+					"createdAt": 1700000000, "cwd": h.repoDir, "modelProvider": "openai", "preview": "",
+					"source": "exec", "status": map[string]any{"type": "idle"}, "turns": []any{},
+					"updatedAt": 1700000000, "ephemeral": false,
+				},
+			})
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			var params mockTurnStartParams
+			_ = json.Unmarshal(req.Params, &params)
+			turnRequests = append(turnRequests, params)
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-suggest-side", "status": "inProgress", "items": []any{}}})
+			return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+		}
+		return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	})
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	a.chatCtrl().State.EnsureSessionView(parent.ID).Items = []*chat.AgentRenderItem{
+		{ID: "parent-u1", TurnID: "parent-t1", Kind: "user", Text: "The login test fails on CI."},
+	}
+	if id := a.wsCtrl().OpenRightPanelSurface(parentBlock.ID, rpKindSideChat, ""); id == "" {
+		t.Fatal("failed to open draft side chat")
+	}
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(wl.ActiveWindow(), parentBlock)
+	subBlk := a.wsCtrl().ActiveRightPanelSideChatBlock(rpBlk)
+	if subBlk == nil {
+		t.Fatal("missing draft side chat block")
+	}
+	subView := a.chatCtrl().State.EnsurePaneView(subBlk.ID)
+
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+	suggestion := a.msg().AgentSideChatSuggestSummary()
+	if !tt.HasText(suggestion) || !tt.HasText(a.msg().AgentSideChatRunsBeside()) {
+		t.Fatalf("draft side chat is missing suggestions: texts=%v", tt.Texts())
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "side-chat-empty-suggestions.png", tt)
+	}
+	subView.Draft = "A typed question"
+	tt.Frame()
+	if tt.HasText(suggestion) {
+		t.Fatal("suggestions should hide while the composer has a draft")
+	}
+	subView.Draft = ""
+	tt.Frame()
+	if err := tt.Click(suggestion); err != nil {
+		t.Fatalf("click suggestion: %v", err)
+	}
+	tt.Frame()
+	chats := a.companion().SideChatsFor(parent.ID)
+	if len(chats) != 1 {
+		t.Fatalf("expected the suggestion to create one side chat, got %d", len(chats))
+	}
+	if len(turnRequests) != 1 {
+		t.Fatalf("expected one turn request, got %d", len(turnRequests))
+	}
+	var sentText string
+	for _, input := range turnRequests[0].Input {
+		if input.Type == "text" {
+			sentText = input.Text
+			break
+		}
+	}
+	if !strings.HasSuffix(sentText, "User message:\n"+suggestion) {
+		t.Fatalf("suggestion sent %q, want %q", sentText, suggestion)
+	}
+}
+
+func TestSideChatMergeBackNoticeOffersUndo(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentproto.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	wl := a.wsCtrl().EnsureLayout()
+	parentBlock := wl.Blocks[wl.ActiveWindow().FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	a.chatCtrl().State.EnsureSessionView(parent.ID).Items = []*chat.AgentRenderItem{
+		{ID: "parent-u1", TurnID: "parent-t1", Kind: "user", Text: "Keep working"},
+	}
+	index := a.chatCtrl().State.Index
+	for i := range index.Sessions {
+		if index.Sessions[i].ID == parent.ID {
+			sc := index.Sessions[i].EnsureSideChatState()
+			sc.MergeBackPending = true
+			sc.MergeBackSourceSessionID = side.ID
+		}
+	}
+	a.chatCtrl().ApplyAgentIndex(index)
+
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+	if !tt.HasText(a.msg().AgentSideChatPendingMerge()) {
+		t.Fatal("missing pending merge-back notice")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatBringBackUndo()); !ok {
+		t.Fatal("missing merge-back undo action")
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "side-chat-mergeback-undo.png", tt)
+	}
+	if err := tt.Click(a.msg().AgentSideChatBringBackUndo()); err != nil {
+		t.Fatalf("click undo: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText(a.msg().AgentSideChatPendingMerge()) {
+		t.Fatal("pending merge-back notice should disappear after undo")
+	}
+	updated, ok := a.chatCtrl().AgentFindSession(parent.ID)
+	if !ok || (updated.SideChat != nil && updated.SideChat.MergeBackPending) {
+		t.Fatalf("undo did not clear the queued merge-back: ok=%v sess=%+v", ok, updated)
 	}
 }

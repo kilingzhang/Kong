@@ -41,19 +41,47 @@ func (a *Controller) agentQueuedTurnPreviewSource(qt agentproto.QueuedTurn) stri
 
 // agentQueuedTurnPreviewLine keeps the first visual line of a queued prompt as
 // Markdown source. Collapsed queue rows render this through the shared
-// transcript helper instead of flattening syntax into plain text.
+// transcript helper, or through the citation chip renderer when the line
+// carries inline references.
+const maxQueuedTurnPreviewRunes = 240
+
 func (a *Controller) agentQueuedTurnPreviewLine(qt agentproto.QueuedTurn) string {
 	text := a.agentQueuedTurnPreviewSource(qt)
 	if text == "" {
 		return ""
 	}
+	cut := false
 	if nl := strings.IndexByte(text, '\n'); nl >= 0 {
-		return strings.TrimSpace(text[:nl]) + "…"
+		text = strings.TrimSpace(text[:nl])
+		cut = true
+	}
+	// A serialized reference must stay whole. Cutting one apart leaves text that
+	// can no longer be parsed back into a chip, so the collapsed queue row would
+	// show raw JSON instead of the referenced session.
+	if refs := CollectAgentPromptReferences(text); len(refs) > 0 {
+		last := refs[len(refs)-1]
+		tail := strings.TrimSpace(text[last.End:])
+		if tail == "" {
+			if cut {
+				return text[:last.End] + "…"
+			}
+			return text[:last.End]
+		}
+		if runes := []rune(tail); len(runes) > maxQueuedTurnPreviewRunes {
+			tail = strings.TrimSpace(string(runes[:maxQueuedTurnPreviewRunes-3])) + "…"
+			cut = false
+		}
+		if cut {
+			tail += "…"
+		}
+		return text[:last.End] + tail
 	}
 	runes := []rune(text)
-	const maxRunes = 240
-	if len(runes) > maxRunes {
-		return strings.TrimSpace(string(runes[:maxRunes-3])) + "…"
+	if len(runes) > maxQueuedTurnPreviewRunes {
+		return strings.TrimSpace(string(runes[:maxQueuedTurnPreviewRunes-3])) + "…"
+	}
+	if cut {
+		return text + "…"
 	}
 	return text
 }

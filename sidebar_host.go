@@ -90,6 +90,42 @@ func (h *sidebarHost) MatchingSessions(q string) []agentproto.Session {
 func (h *sidebarHost) SessionMatchesQuery(sess agentproto.Session, proj agentproto.Project, q string) bool {
 	return h.a.chatCtrl().AgentSessionMatchesQuery(sess, proj, q)
 }
+func (h *sidebarHost) SessionSearchScope() agentproto.SessionSearchScope {
+	return h.a.chatCtrl().AgentSessionSearchScope()
+}
+func (h *sidebarHost) CycleSessionSearchScope(query string, composing bool) agentproto.SessionSearchScope {
+	return h.a.chatCtrl().AgentCycleSessionSearchScope(query, composing)
+}
+func (h *sidebarHost) SessionSearchSemanticEnabled() bool {
+	return h.a.chatCtrl().AgentSessionSearchSemanticEnabled()
+}
+func (h *sidebarHost) SessionSearchSemanticAvailable() bool {
+	return h.a.chatCtrl().AgentSessionSearchSemanticAvailable()
+}
+func (h *sidebarHost) ToggleSessionSearchSemantic(query string) bool {
+	return h.a.chatCtrl().AgentToggleSessionSearchSemantic(query)
+}
+func (h *sidebarHost) SessionSearchQueryChanged(query string, composing bool) {
+	h.a.chatCtrl().AgentSessionSearchQueryChanged(query, composing)
+}
+func (h *sidebarHost) SessionSearchWarmUp() {
+	h.a.chatCtrl().AgentSessionSearchWarmUp()
+}
+func (h *sidebarHost) SessionSearchHit(query, sessionID string) (agentproto.SessionSearchHit, bool) {
+	return h.a.chatCtrl().AgentSessionSearchHit(query, sessionID)
+}
+func (h *sidebarHost) SessionSearchSessions(query string) []agentproto.Session {
+	return h.a.chatCtrl().AgentSessionSearchSessions(query)
+}
+func (h *sidebarHost) SessionSearchRev() uint64 {
+	return h.a.chatCtrl().AgentSessionSearchRev()
+}
+func (h *sidebarHost) SessionSearchBusy() bool {
+	return h.a.chatCtrl().AgentSessionSearchBusy()
+}
+func (h *sidebarHost) SessionSearchNotice() string {
+	return h.a.chatCtrl().AgentSessionSearchNotice()
+}
 func (h *sidebarHost) IsMachineInScope(sid string) bool {
 	return h.a.chatCtrl().AgentIsMachineInScope(sid)
 }
@@ -469,6 +505,9 @@ func (h *sidebarHost) SetRememberedNewSessionProjectID(p string) {
 }
 func (h *sidebarHost) BindActivePaneToSession(sid string) {
 	h.a.chatCtrl().BindActivePaneToSession(sid)
+}
+func (h *sidebarHost) OpenSessionFromSearch(sid string) {
+	h.a.chatCtrl().AgentOpenSessionFromSearch(sid)
 }
 func (h *sidebarHost) EnterPhoneThreadView()           { h.a.wsCtrl().EnterPhoneThreadView() }
 func (h *sidebarHost) RenameSession(sid, title string) { h.a.chatCtrl().AgentRenameSession(sid, title) }

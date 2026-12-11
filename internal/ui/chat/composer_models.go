@@ -60,7 +60,7 @@ func (a *Controller) CanSwitchPaneEngine(blk *kit.UIBlock) bool {
 func (a *Controller) effectivePaneEngine(blk *kit.UIBlock, pv *PaneView) string {
 	if kit.IsDraftSideChatBlock(blk) {
 		if parent, ok := a.AgentFindSession(blk.OwnerSessionID); ok {
-			return parent.EffectiveEngine()
+			return parent.EffectiveUserSelectionEngine()
 		}
 	}
 	if blk != nil && blk.SessionID != "" {
@@ -71,7 +71,7 @@ func (a *Controller) effectivePaneEngine(blk *kit.UIBlock, pv *PaneView) string 
 			if pv != nil && strings.TrimSpace(pv.PickerUI.EngineOverride) != "" {
 				return agentproto.NormalizeEngine(pv.PickerUI.EngineOverride)
 			}
-			return sess.EffectiveEngine()
+			return sess.EffectiveUserSelectionEngine()
 		}
 	}
 	if pv != nil && strings.TrimSpace(pv.PickerUI.EngineOverride) != "" {
@@ -179,10 +179,11 @@ func (a *Controller) sessionEffectiveSelection(sess agentproto.Session) (effEngi
 			sess = latest
 		}
 	}
-	baseEngine := sess.EffectiveEngine()
+	baseProfile := sess.EffectiveUserSelection()
+	baseEngine := agentproto.EngineForProfile(baseProfile)
 	effEngine = baseEngine
 	if sess.IsProviderNativeSubagent() {
-		return effEngine, strings.TrimSpace(sess.UserSelection.Model), strings.TrimSpace(sess.UserSelection.Effort), nil
+		return effEngine, strings.TrimSpace(baseProfile.Model), strings.TrimSpace(baseProfile.Effort), nil
 	}
 	var pv *PaneView
 	if a != nil {
@@ -207,11 +208,11 @@ func (a *Controller) sessionEffectiveSelection(sess agentproto.Session) (effEngi
 	sameEngine := effEngine == baseEngine
 	effModel = modOv
 	if effModel == "" && sameEngine {
-		effModel = strings.TrimSpace(sess.UserSelection.Model)
+		effModel = strings.TrimSpace(baseProfile.Model)
 	}
 	effEffort = effOv
 	if effEffort == "" && sameEngine {
-		effEffort = strings.TrimSpace(sess.UserSelection.Effort)
+		effEffort = strings.TrimSpace(baseProfile.Effort)
 	}
 	return effEngine, effModel, effEffort, blk
 }
@@ -353,6 +354,41 @@ func (a *Controller) SelectComposerEngineAndModel(
 		a.SelectComposerOrchestration(blk, pv, modelVal, closePopover)
 		return
 	}
+	if a.composerSwitchInterruptsActiveTurn(blk, pv, targetEngine, modelVal) {
+		a.requestAgentSwitchConfirm(blk, pv, serverID, targetEngine, modelVal, closePopover)
+		return
+	}
+	a.applyComposerEngineAndModelSelection(tx, blk, pv, serverID, targetEngine, modelVal, closePopover)
+}
+
+// applyComposerSelectionReset clears every picker override so the composer falls
+// back to the newest persisted selection. A staged PendingSelection is preserved
+// instead of being cancelled by an explicit live-engine write.
+func (a *Controller) applyComposerSelectionReset(blk *kit.UIBlock, pv *PaneView) {
+	if pv == nil {
+		return
+	}
+	pv.PickerUI.EngineOverride = ""
+	pv.PickerUI.ModelOverride = ""
+	pv.PickerUI.EffortOverride = ""
+	pv.PickerUI.ContextWindowOverride = ""
+	pv.AlwaysThinkingOverride = nil
+	pv.UltracodeOverride = nil
+	pv.ProviderInstanceOverride = ""
+	a.AgentRememberComposerSelection(blk, pv)
+	a.agentSyncSessionSelectionIfEligible(blk, pv)
+	pv.PickerUI.ModelPickerOpen = false
+	pv.PickerUI.ModelPickerQuery = ""
+	pv.PickerUI.ModelListOpen = false
+	a.Host.InvalidateAllWindows()
+}
+
+func (a *Controller) applyComposerEngineAndModelSelection(
+	tx locales.Messages, blk *kit.UIBlock, pv *PaneView, serverID, targetEngine, modelVal string, closePopover bool,
+) {
+	if pv == nil {
+		return
+	}
 	pv.PendingOrchestrationID = ""
 	if blk != nil && blk.SessionID != "" {
 		sv := a.State.Sessions[blk.SessionID]
@@ -422,7 +458,7 @@ func (a *Controller) SelectComposerEngineAndModel(
 		}
 	}
 	a.AgentRememberComposerSelection(blk, pv)
-	a.agentSyncSessionSelectionIfEligible(blk, pv)
+	a.agentSyncSessionSelectionExplicitEngine(blk, pv)
 	pv.PickerUI.ModelPickerQuery = ""
 	pv.PickerUI.ModelListOpen = false
 	if closePopover {

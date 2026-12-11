@@ -296,18 +296,7 @@ func (a *Controller) renderDesktopQueueDeck(
 						FontSize(11.5).FontWeight(500).TextColor(titleCol).SingleLine().Shrink(0)
 					kit.RenderDisclosureChevron(c, 11, 0.85, bodyProg*90, chevCol)
 					if !expanded {
-						if firstPreview := a.agentQueuedTurnPreviewLine(items[0]); firstPreview != "" {
-							a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
-								T: args.T, Pv: args.Pv, BlockID: blk.ID, ProjectRoot: args.ProjectRoot, Tx: tx,
-								Source: firstPreview, Style: AgentMarkdownUserStyle,
-								Tone: tones.Secondary, Streaming: true, MaxLines: 1,
-							}).Grow(1).MinWidth(0)
-						} else if label := a.agentQueuedTurnLabel(tx, items[0]); label != "" {
-							ui.Text(c, label).FontSize(12).TextColor(tones.Secondary).
-								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						} else {
-							ui.Box(c).Grow(1).MinWidth(4)
-						}
+						a.renderCollapsedQueuedTurnPreview(c, args, items[0], "queued-collapsed-")
 					} else {
 						ui.Box(c).Grow(1).MinWidth(4)
 						if running {
@@ -370,6 +359,42 @@ func (a *Controller) renderDesktopQueueDeck(
 	return movedID, targetID, moveBefore
 }
 
+// renderCollapsedQueuedTurnPreview draws the first queued turn in a collapsed
+// queue bar. Inline session references must stay chips: their serialized
+// prompt payload is provider wire data, never user-visible text.
+func (a *Controller) renderCollapsedQueuedTurnPreview(c *ui.Context, args agentQueueDeckBodyArgs, item agentproto.QueuedTurn, keyPrefix string) {
+	preview := a.agentQueuedTurnPreviewLine(item)
+	if preview == "" {
+		if label := a.agentQueuedTurnLabel(args.Tx, item); label != "" {
+			ui.Text(c, label).FontSize(12).TextColor(args.Tones.Secondary).
+				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			return
+		}
+		ui.Box(c).Grow(1).MinWidth(4)
+		return
+	}
+	if refs := CollectAgentPromptReferences(preview); len(refs) > 0 {
+		lineH := a.Host.ContentFontSize() * a.Host.ProseLineHeight()
+		ui.Row(c.Key(keyPrefix + "preview-" + args.Blk.ID + "-" + item.ID)).
+			Grow(1).MinWidth(0).
+			MaxHeight(max(lineH+2, kit.AgentSidebarPreviewControlHeight)).
+			Clip().AlignItems(ui.Center).Children(func() {
+			a.renderAgentUserCitationBody(c, agentCitationCardArgs{
+				P: args.P, Tones: args.Tones, Tx: args.Tx,
+				BlockID: args.Blk.ID, ProjectRoot: args.ProjectRoot,
+				Key: keyPrefix + item.ID, Text: preview, Pv: args.Pv,
+				refs: refs, Item: &AgentRenderItem{Text: preview}, sidebarPreview: true,
+			})
+		})
+		return
+	}
+	a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+		T: args.T, Pv: args.Pv, BlockID: args.Blk.ID, ProjectRoot: args.ProjectRoot, Tx: args.Tx,
+		Source: preview, Style: AgentMarkdownUserStyle,
+		Tone: args.Tones.Secondary, Streaming: true, MaxLines: 1,
+	}).Grow(1).MinWidth(0)
+}
+
 func (a *Controller) renderAgentQueuedTurnsList(
 	c *ui.Context, args agentQueueDeckBodyArgs, listMaxH float32, sectionBg ui.Color,
 	compactMobile bool, confirmed int,
@@ -420,7 +445,6 @@ func (a *Controller) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueu
 		barH = 38
 		quickH = 30
 	}
-	firstPreview := a.agentQueuedTurnPreviewLine(items[0])
 	ui.Column(c.Key("composer-queue-section-" + blk.ID)).FillWidth().MinWidth(0).
 		Background(sectionBg).Children(func() {
 		row := ui.Row(c.Key("composer-queue-compact-bar-"+blk.ID)).
@@ -437,18 +461,7 @@ func (a *Controller) renderCollapsedMobileQueueBar(c *ui.Context, args agentQueu
 				ui.Text(c, tx.AgentQueueDeckTitle(len(items))).
 					FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
 				kit.RenderDisclosureChevron(c, 11, 0.85, 0, tones.Tertiary)
-				if firstPreview != "" {
-					a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
-						T: t, Pv: args.Pv, BlockID: blk.ID, ProjectRoot: args.ProjectRoot, Tx: tx,
-						Source: firstPreview, Style: AgentMarkdownUserStyle,
-						Tone: tones.Secondary, Streaming: true, MaxLines: 1,
-					}).Grow(1).MinWidth(0)
-				} else if label := a.agentQueuedTurnLabel(tx, items[0]); label != "" {
-					ui.Text(c, label).FontSize(12.5).TextColor(tones.Secondary).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				} else {
-					ui.Box(c).Grow(1).MinWidth(4)
-				}
+				a.renderCollapsedQueuedTurnPreview(c, args, items[0], "queued-compact-")
 			})
 			expandBtn.OnClick(func() {
 				if closing || st == nil {

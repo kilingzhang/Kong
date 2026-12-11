@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"slices"
@@ -72,12 +73,14 @@ func (a *Controller) ApplyAgentSessionEvent(ev agentproto.SessionEvent) {
 		sv.Startup = agentchat.SessionStartupState{}
 		a.applyAgentTurnCompletedEvent(sv, ev)
 	case "thread_name_updated":
-		if ev.Title != "" {
+		// Replayed history and older remote daemons can still carry a title
+		// with prompt wire text.
+		if title := strings.TrimSpace(citation.PromptDisplayText(ev.Title)); title != "" {
 			a.mutateAgentIndexSession(ev.SessionID, func(s *agentproto.Session) bool {
-				if s.Title == ev.Title {
+				if s.Title == title {
 					return false
 				}
-				s.Title = ev.Title
+				s.Title = title
 				return true
 			})
 		}
@@ -375,6 +378,9 @@ func (a *Controller) applyAgentTurnStartedEvent(sv *SessionView, ev agentproto.S
 }
 
 func (a *Controller) applyAgentItemStartedEvent(sv *SessionView, ev agentproto.SessionEvent, itemKind string) {
+	if ev.Item != nil && agentproto.IsProviderRetryNotice(*ev.Item) {
+		return
+	}
 	kind := itemKind
 	if kind == "user" {
 		if !a.ApplyAgentUserEventItem(sv, ev) {
@@ -566,6 +572,9 @@ func (a *Controller) applyAgentStreamDeltaEvent(sv *SessionView, ev agentproto.S
 }
 
 func (a *Controller) applyAgentItemCompletedEvent(sv *SessionView, ev agentproto.SessionEvent, itemKind string) {
+	if ev.Item != nil && agentproto.IsProviderRetryNotice(*ev.Item) {
+		return
+	}
 	kind := itemKind
 	if kind == "user" {
 		applied := a.ApplyAgentUserEventItem(sv, ev)
@@ -793,7 +802,6 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 		a.refreshGitStateAfterTurn(ev.SessionID)
 	}
 	a.pruneHistoryAfterSessionWork(ev.SessionID)
-
 }
 
 func pruneTurnCompletedDiscardedItems(sv *SessionView, ev agentproto.SessionEvent) {

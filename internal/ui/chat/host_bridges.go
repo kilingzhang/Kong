@@ -102,7 +102,7 @@ type ExplorerPort interface {
 
 // DevicesPort bridges chat to the sibling internal/ui/devices remote host and picker flows.
 type DevicesPort interface {
-	RenderChatHostOfflineStrip(c *ui.Context, opts ChatHostOfflineStripOpts)
+	RenderChatHostOfflineStrip(c *ui.Context, opts ChatHostOfflineStripOpts) bool
 	OpenRemoteFolderPicker(serverID string, onPick func(chosenSID, chosenPath string))
 	PairRemoteHostFromInput(raw string)
 	AddRemoteProjectForBlock(serverID, remotePath, bindBlockID string)

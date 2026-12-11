@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	toolcards "kong/internal/ui/chat/toolcards"
 )
 
@@ -70,9 +71,11 @@ func (a *Controller) AgentSessionTitleMarkdown(c *ui.Context, opts AgentSessionT
 	if blk := a.findChatBlockForSession(opts.Session.ID); blk != nil {
 		blockID = blk.ID
 	}
+	// A stored title can predate prompt-reference cleanup. A title is display
+	// text, so the Markdown pipeline never receives the wire payload.
 	return a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
 		T: opts.Theme, BlockID: blockID, Tx: a.Host.Tx(c),
-		Source: opts.Source, Title: true, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
+		Source: citation.PromptDisplayText(opts.Source), Title: true, FontSize: opts.FontSize, FontWeight: opts.FontWeight,
 		Tone: opts.TextColor, MaxLines: opts.MaxLines,
 	})
 }

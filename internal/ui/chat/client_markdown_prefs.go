@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	citpkg "kong/internal/citation"
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -65,6 +66,12 @@ func (a *Controller) configureAgentMarkdownLinks(c *ui.Context, opts *markdown.O
 			return
 		}
 		services := getServices()
+		if cit, ok := citpkg.ParseHref(dest); ok && pv != nil {
+			blk := a.Host.EnsureLayout().Blocks[blockID]
+			a.agentRevealCitation(c, blk, pv, cit, nil)
+			services.Invalidate()
+			return
+		}
 		if target, ok := kit.ParseFilePreviewTarget(dest, projectRoot); ok {
 			a.Host.OpenFilePreviewFromBlock(blockID, projectRoot, target)
 			services.Invalidate()
@@ -306,8 +313,8 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 		if userBubble {
 			// A user's own message shows code as written: no Run button and
 			// no diagram editor in their bubble.
-			opts.CodeBlock = nil
 			opts.Code = nil
+			a.Host.Markdown().ConfigureStaticCodeBlock(opts)
 		} else {
 			a.Host.Markdown().ConfigureCodeBlock(opts, blockID)
 			opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){
@@ -344,8 +351,8 @@ func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdown
 	serverID := pathfmt.NormalizeServerID(a.Host.BlockWorkspaceServerIDByID(blockID))
 	remoteFS := a.gwMgr.UsesGatewayFS(serverID)
 	compactViewport := a.Host.Viewport().IsCompact()
-	fontSize := max(12, a.Host.ScaledDocFont(12.5))
-	lineHeight := max(1.42, a.Host.ProseLineHeight()-0.06)
+	fontSize := max(12.5, a.Host.ScaledDocFont(13))
+	lineHeight := max(1.5, a.Host.ProseLineHeight()-0.04)
 	key := AgentMdOptsKey{
 		inited:          true,
 		Dark:            t.Dark,
@@ -385,6 +392,16 @@ func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdown
 	if cachedKey != nil && *cachedKey == key && opts.Theme != nil {
 		return opts
 	}
+	// Commentary stays a step quieter than the final answer, but it must still
+	// read clearly: body text leans toward the main text color, inline code gets
+	// a tint that differs from the card behind it, and headings are visibly
+	// larger so a section title is not mistaken for another body line.
+	bodyCol := tones.Secondary.Mix(p.Text, 0.38)
+	strongCol := p.Text.Mix(tones.Secondary, 0.08)
+	codeBg := p.Text.Alpha(0.055)
+	if t.Dark {
+		codeBg = p.Text.Alpha(0.095)
+	}
 	opts.Theme = &markdown.Theme{
 		Font:                key.uiFont,
 		CodeFont:            key.monoFont,
@@ -392,21 +409,30 @@ func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdown
 		LineHeight:          lineHeight,
 		CodeLineHeight:      max(1.28, a.Host.ProseLineHeight()-0.12),
 		CodeSize:            0.92,
-		Text:                tones.Secondary,
-		Strong:              p.Text.Mix(tones.Secondary, 0.25),
+		Text:                bodyCol,
+		Strong:              strongCol,
+		StrongWeight:        600,
 		Muted:               tones.Tertiary,
 		Link:                p.Accent,
 		Code:                p.Text.Alpha(0.86),
-		CodeBackground:      tones.CardBg,
+		CodeBackground:      codeBg,
 		CodeBlockBackground: tones.CardBg,
 		CodeBlockBorder:     tones.CardBorder,
 		CodeBlockRadius:     12,
 		CodeBlockPadding:    0.86,
-		BlockSpacing:        0.5,
-		ItemSpacing:         0.28,
+		BlockSpacing:        0.62,
+		ItemSpacing:         0.3,
 		ListIndent:          1.15,
 		QuoteBar:            tones.Rail,
 		QuoteText:           tones.Secondary,
+		Headings: [6]markdown.HeadingStyle{
+			{Size: 1.30, Weight: 600, Color: strongCol, Top: 1.0, Bottom: 0.34},
+			{Size: 1.20, Weight: 600, Color: strongCol, Top: 0.95, Bottom: 0.32},
+			{Size: 1.12, Weight: 600, Color: strongCol, Top: 0.85, Bottom: 0.3},
+			{Size: 1.06, Weight: 600, Color: strongCol, Top: 0.7, Bottom: 0.26},
+			{Size: 1.0, Weight: 600, Color: bodyCol, Top: 0.55, Bottom: 0.2},
+			{Size: 1.0, Weight: 600, Color: bodyCol, Top: 0.5, Bottom: 0.2},
+		},
 	}
 	kit.ApplyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, false)
 	a.configureAgentMarkdownLinks(c, opts, agentMarkdownLinkArgs{

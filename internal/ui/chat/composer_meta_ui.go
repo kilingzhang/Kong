@@ -223,7 +223,10 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 	const minGroupWidth = 320
 	stackGroups := !vp.DockedComposer && !sideChatRow && (showFolderSelect || showBranch) &&
 		columnWidth > 0 && columnWidth < minSingleRowWidth
-	desktopOverflow := !vp.DockedComposer && columnWidth > 0 && columnWidth < minGroupWidth
+	// The side chat footer already compacts and ellipsizes its model label.
+	// Reserve scrollbar chrome only for full-width panes; the 8px track would
+	// otherwise make the side composer taller and push it out of alignment.
+	desktopOverflow := !vp.DockedComposer && !sideChatRow && columnWidth > 0 && columnWidth < minGroupWidth
 	metaChildren := func() {
 		metaCtrlH := a.composerMetaControlHeight(c)
 		if showFolderSelect || showBranch {
@@ -376,6 +379,7 @@ func (a *Controller) renderComposerMetaRightCluster(c *ui.Context, args composer
 			IconOnly:  args.CompactSideChat,
 			OnSelect: func(string) {
 				a.AgentRememberComposerSelection(blk, pv)
+				a.agentSyncSessionSelectionIfEligible(blk, pv)
 			},
 		})
 		sandbox.KeepFocus()
@@ -562,15 +566,10 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 			a.agentSyncSessionSelectionIfEligible(blk, pv)
 		},
 		OnReset: func() {
-			pv.PickerUI.EngineOverride = ""
-			pv.PickerUI.ModelOverride = ""
-			pv.PickerUI.EffortOverride = ""
-			pv.PickerUI.ContextWindowOverride = ""
-			pv.AlwaysThinkingOverride = nil
-			pv.UltracodeOverride = nil
-			pv.ProviderInstanceOverride = ""
-			a.AgentRememberComposerSelection(blk, pv)
-			a.agentSyncSessionSelectionIfEligible(blk, pv)
+			if a.requestAgentResetConfirm(blk, pv) {
+				return
+			}
+			a.applyComposerSelectionReset(blk, pv)
 		},
 	})
 }

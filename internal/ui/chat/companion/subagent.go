@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -14,7 +15,7 @@ import (
 func FormatSubagentDisplayTitle(meta agentproto.SubagentStateMeta, sess *agentproto.Session) string {
 	agentPath := meta.AgentPath
 	role := meta.Role
-	title := meta.Title
+	title := citation.PromptDisplayText(meta.Title)
 	threadID := meta.ThreadID
 	if sess != nil {
 		if agentPath == "" && sess.ProviderSubagent != nil {
@@ -24,7 +25,7 @@ func FormatSubagentDisplayTitle(meta agentproto.SubagentStateMeta, sess *agentpr
 			role = sess.ProviderSubagent.Role
 		}
 		if title == "" {
-			title = sess.Title
+			title = citation.PromptDisplayText(sess.Title)
 		}
 		if threadID == "" {
 			threadID = sess.ActiveNativeThreadID()
@@ -45,12 +46,12 @@ func isGenericSubagentRoleTitle(raw string) bool {
 // (falling back to prompt preview when Title is a generic role like "Explore"),
 // along with an optional secondary role badge when distinct.
 func FormatSubagentTimelineTitle(meta agentproto.SubagentStateMeta, sess *agentproto.Session, it *RenderItem) (title, roleTag string) {
-	rawTitle := strings.TrimSpace(meta.Title)
+	rawTitle := strings.TrimSpace(citation.PromptDisplayText(meta.Title))
 	rawRole := strings.TrimSpace(meta.Role)
 	promptSource := strings.TrimSpace(meta.Message)
 	if sess != nil {
 		if rawTitle == "" {
-			rawTitle = strings.TrimSpace(sess.Title)
+			rawTitle = citation.PromptDisplayText(sess.Title)
 		}
 		if sess.ProviderSubagent != nil {
 			if rawRole == "" {
@@ -64,12 +65,13 @@ func FormatSubagentTimelineTitle(meta agentproto.SubagentStateMeta, sess *agentp
 	if promptSource == "" && it != nil {
 		promptSource = strings.TrimSpace(it.Text)
 	}
+	promptSource = citation.PromptDisplayText(promptSource)
 
 	switch {
 	case rawTitle != "" && !isGenericSubagentRoleTitle(rawTitle) && !agentproto.IsRootAgentPath(rawTitle):
 		title = rawTitle
 	case sess != nil && strings.TrimSpace(sess.Title) != "" && !isGenericSubagentRoleTitle(sess.Title) && !agentproto.IsRootAgentPath(sess.Title):
-		title = strings.TrimSpace(sess.Title)
+		title = citation.PromptDisplayText(sess.Title)
 	default:
 		if clean := agentproto.CleanSubagentResultPreview(promptSource, 96); clean != "" {
 			title = SubagentMiddleTruncate(clean, 56)
@@ -99,7 +101,7 @@ func FormatSubagentSessionTitle(sess agentproto.Session) string {
 		agentPath = sess.ProviderSubagent.AgentPath
 		role = sess.ProviderSubagent.Role
 	}
-	return agentproto.FormatSubagentDisplayTitle(agentPath, role, sess.Title, sess.ActiveNativeThreadID())
+	return agentproto.FormatSubagentDisplayTitle(agentPath, role, citation.PromptDisplayText(sess.Title), sess.ActiveNativeThreadID())
 }
 
 // SubagentMiddleTruncate trims raw to maxRunes while keeping both ends readable.
@@ -179,6 +181,7 @@ func SubagentCardDetail(tx locales.Messages, it *RenderItem, meta agentproto.Sub
 	if promptSource == "" && sess != nil && sess.ProviderSubagent != nil {
 		promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
 	}
+	promptSource = citation.PromptDisplayText(promptSource)
 	if agentproto.IsSubagentActiveStatus(status) {
 		if progress := strings.TrimSpace(meta.Progress); progress != "" {
 			return SubagentMiddleTruncate(progress, 68)
@@ -301,6 +304,7 @@ type subagentTooltipArgs struct {
 	p            kit.Palette
 	tones        kit.AgentTones
 	tx           locales.Messages
+	rowKey       string
 	title        string
 	model        string
 	effort       string
@@ -315,75 +319,367 @@ type subagentTooltipArgs struct {
 	status       string
 }
 
-func (ctrl *Controller) renderSubagentTooltip(c *ui.Context, row ui.Element, args subagentTooltipArgs) {
-	t, p, tones, tx := args.t, args.p, args.tones, args.tx
-	title, model, effort, statusLabel, elapsedLabel := args.title, args.model, args.effort, args.statusLabel, args.elapsedLabel
-	branch, worktree, envLabel, status := args.branch, args.worktree, args.envLabel, args.status
-	ui.TooltipBase(c, row, func(tip ui.Element) {
-		surf := ctrl.host.AgentSurfaces(t, p)
-		tip.AttachTo(row, ui.AnchorTopEnd, ui.AnchorTopStart).MarginStart(8).
-			MaxWidth(320).Padding(10, 12).Radius(10).
-			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22))
-		tip.Column().Gap(6).MinWidth(0)
-		tip.Children(func() {
-			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, status)).Shrink(0)
-				if md, ok := ctrl.renderAgentLine(c, args.blockID, title, p.Text); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, cleanAgentLabel(title)).FontSize(12).FontWeight(600).TextColor(p.Text).
-						Grow(1).Shrink(1).MinWidth(0)
-				}
-				if elapsedLabel != "" {
-					ui.Text(c, elapsedLabel).FontSize(11).TextColor(tones.Tertiary).
-						FontFeatures("tnum").SingleLine().Shrink(0)
-				}
+const (
+	subagentCardDelay       = 600 * time.Millisecond
+	subagentCardCloseGrace  = 180 * time.Millisecond
+	subagentCardCompactW    = float32(320)
+	subagentCardExpandedW   = float32(480)
+	subagentCardCompactH    = float32(360)
+	subagentCardPromptLines = 5
+	subagentCardResultLines = 4
+)
+
+// subagentCardState keeps one subagent hover card open across frames: the
+// pointer crosses the gap between the row and the card, and an expanded
+// card stays put while it is read.
+type subagentCardState struct {
+	hoverSince time.Time
+	closeAt    time.Time
+	shown      bool
+	dismissed  bool
+	expanded   bool
+	pinned     bool
+	scroll     ui.ScrollState
+}
+
+// subagentCardVisible advances the hover and close timers for one card and
+// reports whether it should render this frame.
+func (ctrl *Controller) subagentCardVisible(c *ui.Context, key string, st *subagentCardState, row ui.Element, rowHovered bool, now time.Time) bool {
+	if rowHovered {
+		if st.hoverSince.IsZero() {
+			st.hoverSince = now
+		}
+		st.dismissed = false
+		st.closeAt = time.Time{}
+	} else if st.shown && !st.pinned && st.closeAt.IsZero() && !st.dismissed {
+		// The pointer left the row: keep the card for a moment so it can
+		// cross the gap onto the card itself.
+		st.closeAt = now.Add(subagentCardCloseGrace)
+	}
+	if row.Pressed() {
+		st.dismissed = true
+	}
+
+	visible := st.pinned
+	if !visible && !st.dismissed {
+		if rowHovered {
+			if elapsed := now.Sub(st.hoverSince); st.shown || elapsed >= subagentCardDelay {
+				visible = true
+			} else {
+				c.After(subagentCardDelay - elapsed)
+			}
+		} else if st.shown && !st.closeAt.IsZero() && now.Before(st.closeAt) {
+			visible = true
+		}
+	}
+	if !visible {
+		if !st.pinned && !rowHovered && (st.closeAt.IsZero() || !now.Before(st.closeAt)) {
+			if rem := st.closeAt.Sub(now); rem > 0 {
+				c.After(rem)
+			}
+			delete(ctrl.subagentCards, key)
+		}
+		return false
+	}
+	st.shown = true
+	return true
+}
+
+// subagentCardContentOpts carries what the card's inner column renders.
+type subagentCardContentOpts struct {
+	st           *subagentCardState
+	args         subagentTooltipArgs
+	cardKey      string
+	expanded     bool
+	canExpand    bool
+	bodyMax      float32
+	bg           ui.Color
+	promptSource string
+	resultSource string
+}
+
+// renderSubagentCardContent draws the card's header, metadata, preview text,
+// and expand toggle.
+func (ctrl *Controller) renderSubagentCardContent(c *ui.Context, o subagentCardContentOpts) {
+	st, args, cardKey := o.st, o.args, o.cardKey
+	p, tones, tx := args.p, args.tones, args.tx
+	expanded, canExpand, bodyMax, bg := o.expanded, o.canExpand, o.bodyMax, o.bg
+	promptSource, resultSource := o.promptSource, o.resultSource
+	divider := p.Border.Alpha(0.7)
+
+	metaParts := []string{args.statusLabel}
+	if modelLine := strings.TrimSpace(args.model); modelLine != "" {
+		if args.effort != "" {
+			modelLine += " · " + args.effort
+		}
+		metaParts = append(metaParts, modelLine)
+	}
+	if args.envLabel != "" {
+		metaParts = append(metaParts, args.envLabel)
+	}
+	var loc []string
+	if args.branch != "" {
+		loc = append(loc, tx.AgentSubagentBranchLabel()+": "+args.branch)
+	}
+	if args.worktree != "" {
+		loc = append(loc, tx.AgentSubagentWorktreeLabel()+": "+SubagentMiddleTruncate(args.worktree, 40))
+	}
+
+	renderBody := func() {
+		if promptSource != "" && promptSource != resultSource {
+			ctrl.renderSubagentCardPreview(c, subagentCardPreviewOpts{
+				blockID: args.blockID, source: promptSource, tone: tones.Tertiary,
+				maxLines: subagentCardPromptLines, accent: p.Accent.Alpha(0.35), fadeBg: bg,
+				expanded: expanded,
 			})
+		}
+		if resultSource != "" {
+			if promptSource != "" && promptSource != resultSource {
+				ui.Box(c).FillWidth().Height(1).Background(divider)
+			}
+			ctrl.renderSubagentCardPreview(c, subagentCardPreviewOpts{
+				blockID: args.blockID, source: resultSource, tone: tones.Secondary,
+				maxLines: subagentCardResultLines, fadeBg: bg, expanded: expanded,
+			})
+		}
+	}
 
-			metaParts := []string{statusLabel}
-			if modelLine := strings.TrimSpace(model); modelLine != "" {
-				if effort != "" {
-					modelLine += " · " + effort
-				}
-				metaParts = append(metaParts, modelLine)
-			}
-			if envLabel != "" {
-				metaParts = append(metaParts, envLabel)
-			}
-			ui.Text(c, strings.Join(metaParts, " · ")).FontSize(11).TextColor(tones.Secondary)
-
-			if branch != "" || worktree != "" {
-				var loc []string
-				if branch != "" {
-					loc = append(loc, tx.AgentSubagentBranchLabel()+": "+branch)
-				}
-				if worktree != "" {
-					loc = append(loc, tx.AgentSubagentWorktreeLabel()+": "+SubagentMiddleTruncate(worktree, 40))
-				}
-				ui.Text(c, strings.Join(loc, " · ")).FontSize(10.5).TextColor(tones.Tertiary)
-			}
-			if strings.TrimSpace(args.promptSource) != "" && strings.TrimSpace(args.promptSource) != strings.TrimSpace(args.resultSource) {
-				ui.Box(c).FillWidth().Padding(0, 0, 0, 7).
-					BorderWidth(0, 0, 0, 2).BorderColor(p.Accent.Alpha(0.35)).Children(func() {
-					if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-						BlockID: args.blockID, Source: args.promptSource, Tone: tones.Tertiary, ToneOverride: true,
-					}); !ok {
-						ui.Text(c, agentproto.CleanSubagentResultPreview(args.promptSource, 220)).
-							FontSize(11).TextColor(tones.Tertiary)
+	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(SubagentStatusTone(p, tones, args.status)).Shrink(0)
+		if md, ok := ctrl.renderAgentLine(c, args.blockID, args.title, p.Text); ok {
+			md.Grow(1).Shrink(1).MinWidth(0)
+		} else {
+			ui.Text(c, cleanAgentLabel(args.title)).FontSize(12).FontWeight(600).TextColor(p.Text).
+				Grow(1).Shrink(1).MinWidth(0)
+		}
+		if args.elapsedLabel != "" {
+			ui.Text(c, args.elapsedLabel).FontSize(11).TextColor(tones.Tertiary).
+				FontFeatures("tnum").SingleLine().Shrink(0)
+		}
+	})
+	ui.Text(c, strings.Join(metaParts, " · ")).FontSize(11).TextColor(tones.Secondary).
+		SingleLine().Ellipsis("…").MinWidth(0)
+	if len(loc) > 0 {
+		ui.Text(c, strings.Join(loc, " · ")).FontSize(10.5).TextColor(tones.Tertiary).
+			SingleLine().Ellipsis("…").MinWidth(0)
+	}
+	if expanded {
+		ui.Scroll(c.Key("subagent-card-scroll-"+cardKey)).FillWidth().
+			MaxHeight(bodyMax).TrackScroll(&st.scroll).ScrollbarAxes(false, true).
+			Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(renderBody)
+			})
+	} else {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(renderBody)
+	}
+	if canExpand {
+		toggleLabel := tx.AgentSubagentCardExpand()
+		if expanded {
+			toggleLabel = tx.AgentSubagentCardCollapse()
+		}
+		ui.Row(c).FillWidth().Children(func() {
+			toggle := ui.ButtonBase(c.Key("subagent-card-toggle-"+cardKey)).
+				Padding(2, 7).Radius(6).Background(p.Accent.Alpha(0.08)).
+				Label(toggleLabel).Shrink(0)
+			toggle.Children(func() {
+				ui.Text(c, toggleLabel).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+			})
+			toggle.OnClick(func() {
+				s, found := ctrl.subagentCards[cardKey]
+				if !found {
+					s = &subagentCardState{}
+					if ctrl.subagentCards == nil {
+						ctrl.subagentCards = make(map[string]*subagentCardState)
 					}
-				})
-			}
-			if strings.TrimSpace(args.resultSource) != "" {
-				if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-					BlockID: args.blockID, Source: args.resultSource, Tone: tones.Secondary, ToneOverride: true,
-				}); !ok {
-					ui.Text(c, agentproto.CleanSubagentResultPreview(args.resultSource, 280)).
-						FontSize(11.5).TextColor(tones.Secondary)
+					ctrl.subagentCards[cardKey] = s
 				}
-			}
+				s.expanded = !s.expanded
+				s.pinned = s.expanded
+				if !s.expanded {
+					s.scroll = ui.ScrollState{}
+				}
+				c.Services().Invalidate()
+			})
+		})
+	}
+}
+
+// renderSubagentCard shows a compact preview card beside a subagent row.
+// The preview stays small; "show full text" expands the same card in place
+// into a scrollable reader instead of navigating away.
+func (ctrl *Controller) renderSubagentCard(c *ui.Context, row ui.Element, args subagentTooltipArgs) {
+	if ctrl == nil || c == nil || !row.Valid() {
+		return
+	}
+	key := args.blockID + "\x00" + args.rowKey
+	rowHovered := row.Hovered()
+	st, ok := ctrl.subagentCards[key]
+	if !ok {
+		if !rowHovered {
+			return
+		}
+		st = &subagentCardState{}
+		if ctrl.subagentCards == nil {
+			ctrl.subagentCards = make(map[string]*subagentCardState)
+		}
+		ctrl.subagentCards[key] = st
+	}
+
+	now := c.Now()
+	if !ctrl.subagentCardVisible(c, key, st, row, rowHovered, now) {
+		return
+	}
+
+	t, p := args.t, args.p
+	cardKey := key
+	promptSource := strings.TrimSpace(args.promptSource)
+	resultSource := strings.TrimSpace(args.resultSource)
+	promptTruncated := promptSource != "" && promptSource != resultSource &&
+		ctrl.subagentCardPreviewTruncated(c, promptSource, subagentCardPromptLines)
+	resultTruncated := resultSource != "" && ctrl.subagentCardPreviewTruncated(c, resultSource, subagentCardResultLines)
+	canExpand := promptTruncated || resultTruncated
+	expanded := st.expanded && canExpand
+	st.expanded, st.pinned = expanded, expanded
+
+	_, winH := c.Size()
+	maxW, maxH := subagentCardCompactW, subagentCardCompactH
+	bodyMax := float32(0)
+	if expanded {
+		maxW = subagentCardExpandedW
+		maxH = max(float32(260), min(float32(620), winH-24))
+		bodyMax = max(float32(120), min(float32(440), maxH-180))
+	}
+
+	surf := ctrl.host.AgentSurfaces(t, p)
+	bg := surf.PopoverBg
+	bg.A = 255
+	disableMotion := ctrl.host.MotionDisabled(c)
+	var panel ui.Element
+	ui.Overlay(c, func() {
+		panel = ui.Column(c.Key("subagent-card-"+cardKey)).
+			Role(ui.RolePopup).Label(cleanAgentLabel(args.title)).
+			MinWidth(260).MaxWidth(maxW).MaxHeight(maxH).
+			Padding(10, 12).Gap(6).Radius(10).
+			Background(bg).Border(1, surf.PopoverBorder).
+			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
+			AttachTo(row, ui.AnchorTopEnd, ui.AnchorTopStart).
+			Margin(0, 0, 0, 8).AttachEdgeMargin(8).
+			TransformOrigin(0, 0.2)
+		// An overlay panel takes the pointer only once it is clickable; the
+		// card must keep the hover while the pointer is on it, and the toggle
+		// inside it must take its own clicks.
+		panel.OnClick(func() {})
+		if !disableMotion {
+			glide := ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0.04, Precision: 0.25}}
+			panel.Transition(ui.ElementTransition{
+				Position:     true,
+				Size:         true,
+				Animation:    &glide,
+				ExitDuration: 90 * time.Millisecond,
+				ExitEase:     kit.MotionEaseOut,
+				Enter:        &ui.Motion{X: -5, Scale: 0.97, Opacity: 0},
+				Exit:         &ui.Motion{X: -3, Scale: 0.98, Opacity: 0},
+			})
+		}
+		panel.Children(func() {
+			ctrl.renderSubagentCardContent(c, subagentCardContentOpts{
+				st: st, args: args, cardKey: cardKey, expanded: expanded,
+				canExpand: canExpand, bodyMax: bodyMax, bg: bg,
+				promptSource: promptSource, resultSource: resultSource,
+			})
 		})
 	})
+
+	panelHovered := kit.TouchHover(c, panel)
+	if st.pinned {
+		if panel.OverlayShortcut(0, ui.KeyEscape) || panel.PressedOutside() {
+			delete(ctrl.subagentCards, key)
+			return
+		}
+	}
+	if panelHovered {
+		st.closeAt = time.Time{}
+	} else if !rowHovered && !st.pinned {
+		if st.closeAt.IsZero() {
+			st.closeAt = now.Add(subagentCardCloseGrace)
+		}
+		if rem := st.closeAt.Sub(now); rem > 0 {
+			c.After(rem)
+		}
+	}
+}
+
+type subagentCardPreviewOpts struct {
+	blockID  string
+	source   string
+	tone     ui.Color
+	maxLines int
+	accent   ui.Color
+	fadeBg   ui.Color
+	expanded bool
+}
+
+// renderSubagentCardPreview draws a bounded Markdown excerpt, or the whole
+// text when expanded. A long excerpt fades out at its last line instead of
+// stopping mid-line with no sign that more follows.
+func (ctrl *Controller) renderSubagentCardPreview(c *ui.Context, opts subagentCardPreviewOpts) {
+	source := citation.PromptDisplayText(strings.TrimSpace(opts.source))
+	if source == "" {
+		return
+	}
+	maxLines := opts.maxLines
+	if opts.expanded {
+		maxLines = 0
+	}
+	ui.Box(c).FillWidth().MinWidth(0).Children(func() {
+		preview := ui.Box(c).FillWidth().MinWidth(0)
+		if opts.accent.A != 0 {
+			preview.Padding(0, 0, 0, 8).
+				BorderWidth(0, 0, 0, 2).BorderColor(opts.accent)
+		}
+		preview.Children(func() {
+			if _, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+				BlockID: opts.blockID, Source: source, Tone: opts.tone, ToneOverride: true,
+				Preview: true, MaxLines: maxLines,
+			}); !ok {
+				txt := ui.Text(c, agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(source), 0)).
+					FontSize(11).TextColor(opts.tone)
+				if maxLines > 0 {
+					txt = txt.MaxLines(maxLines).Ellipsis("…")
+				}
+				txt.FillWidth().MinWidth(0)
+			}
+		})
+		if maxLines <= 0 || !ctrl.subagentCardPreviewTruncated(c, source, maxLines) {
+			return
+		}
+		lineH := ctrl.host.ScaledDocFont(11) * 1.5
+		fadeLeft := float32(0)
+		if opts.accent.A != 0 {
+			fadeLeft = 10
+		}
+		ui.Box(c).Absolute().Left(fadeLeft).Right(0).Bottom(0).Height(lineH).
+			IgnoreInput(true).AccessHidden(true).
+			LinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+				{Color: opts.fadeBg.Alpha(0), At: 0},
+				{Color: opts.fadeBg, At: 0.85},
+			}})
+	})
+}
+
+func (ctrl *Controller) subagentCardPreviewTruncated(c *ui.Context, source string, maxLines int) bool {
+	clean := agentproto.CleanSubagentResultPreview(source, 0)
+	if clean == "" {
+		return false
+	}
+	if strings.Count(source, "\n\n") >= maxLines {
+		return true
+	}
+	fontSize := ctrl.host.ScaledDocFont(11)
+	lineH := fontSize * 1.5
+	width := subagentCardCompactW - 24 - 10
+	_, h := c.MeasureText(width, ui.Span{Text: clean, Size: fontSize})
+	return h > float32(maxLines)*lineH-lineH*0.5
 }
 
 // SubagentEffectiveEngine infers the provider engine for a subagent item or linked Session.
@@ -583,100 +879,6 @@ func (ctrl *Controller) renderSubagentRowGutter(
 	}
 }
 
-func (ctrl *Controller) renderSubagentRowFields(
-	c *ui.Context, args SubagentRowArgs, v subagentRowView, rowFont float32, labelCol, metaCol ui.Color,
-) {
-	p, tones := args.Palette, args.Tones
-	renderEnvBadge := func() {
-		badge := ui.Box(c).Padding(1, 5).Radius(99).
-			Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0)
-		badge.Children(func() {
-			ui.Text(c, v.envLabel).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
-		})
-	}
-	if args.TwoColumn {
-		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			if md, ok := ctrl.renderAgentLine(c, args.BlockID, v.title, labelCol); ok {
-				md.Grow(1).Shrink(1).MinWidth(0)
-			} else {
-				ui.Text(c, v.title).FontSize(rowFont).TextColor(labelCol).
-					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			}
-			if args.ShowRoleTag && v.roleTag != "" {
-				pillBg := p.Text.Alpha(0.045)
-				pillBorder := p.Text.Alpha(0.08)
-				pillFg := p.Text.Alpha(0.50)
-				if args.Theme != nil && args.Theme.Dark {
-					pillBg = p.Text.Alpha(0.065)
-					pillBorder = p.Text.Alpha(0.10)
-					pillFg = p.Text.Alpha(0.54)
-				}
-				ui.Box(c).Padding(1.5, 6).Radius(99).Background(pillBg).Border(0.5, pillBorder).Shrink(0).Children(func() {
-					ui.Text(c, v.roleTag).FontSize(10.5).FontWeight(500).TextColor(pillFg).SingleLine()
-				})
-			}
-			if v.envLabel != "" {
-				renderEnvBadge()
-			}
-			if v.wfSummary != "" {
-				ui.Text(c, v.wfSummary).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
-			}
-		})
-		ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-			hasStatus := v.status == agentproto.SubagentStatusFailed || v.status == agentproto.SubagentStatusWaiting || v.status == agentproto.SubagentStatusInterrupted
-			if hasStatus {
-				statusColor := metaCol
-				if v.status == agentproto.SubagentStatusFailed || v.status == agentproto.SubagentStatusWaiting {
-					statusColor = SubagentStatusTone(p, tones, v.status)
-				}
-				ui.Text(c, v.statusLabel).FontSize(max(11.0, rowFont-1)).TextColor(statusColor).SingleLine().Shrink(0)
-			}
-			if hasStatus && v.elapsedLabel != "" {
-				ui.Text(c, "·").FontSize(max(11.0, rowFont-1)).TextColor(metaCol).SingleLine().Shrink(0)
-			}
-			if v.elapsedLabel != "" || v.canOpen {
-				ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if v.elapsedLabel != "" {
-						ui.Text(c, v.elapsedLabel).FontSize(max(11.0, rowFont-1)).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
-					}
-					if v.canOpen {
-						ctrl.host.RenderTraceExternalArrow(c, metaCol)
-					}
-				})
-			}
-		})
-		return
-	}
-	if md, ok := ctrl.renderAgentLine(c, args.BlockID, v.title, labelCol); ok {
-		md.Grow(1).Shrink(1).MinWidth(0)
-	} else {
-		ui.Text(c, v.title).FontSize(rowFont).TextColor(labelCol).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-	}
-	if v.envLabel != "" {
-		renderEnvBadge()
-	}
-	if v.wfSummary != "" {
-		ui.RichText(c,
-			ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
-			ui.Span{Text: v.wfSummary, Size: rowFont, Color: metaCol, Features: "tnum"},
-		).SingleLine().Shrink(0)
-	}
-	statusColor := metaCol
-	if v.active || v.status == agentproto.SubagentStatusFailed || v.status == agentproto.SubagentStatusWaiting {
-		statusColor = SubagentStatusTone(p, tones, v.status)
-	}
-	ui.RichText(c,
-		ui.Span{Text: "· ", Size: rowFont, Color: metaCol},
-		ui.Span{Text: v.statusLabel, Size: rowFont, Color: statusColor},
-	).SingleLine().Shrink(0)
-	if v.elapsedLabel != "" && v.active {
-		ui.Text(c, v.elapsedLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
-	}
-	if v.canOpen {
-		ctrl.host.RenderTraceExternalArrow(c, metaCol)
-	}
-}
-
 // RenderSubagentRow draws a single subagent timeline row with click-to-open companion navigation.
 func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 	if ctrl == nil || args.Item == nil {
@@ -719,8 +921,9 @@ func (ctrl *Controller) RenderSubagentRow(c *ui.Context, args SubagentRowArgs) {
 				ctrl.renderSubagentRowGutter(c, args, v, rowFont, dark, disableMotion)
 				ctrl.renderSubagentRowFields(c, args, v, rowFont, labelCol, metaCol)
 			})
-			ctrl.renderSubagentTooltip(c, row, subagentTooltipArgs{
+			ctrl.renderSubagentCard(c, row, subagentTooltipArgs{
 				t: t, p: p, tones: tones, tx: tx, title: v.title, model: v.model, effort: v.effort,
+				rowKey:      v.rowKey,
 				statusLabel: v.statusLabel, elapsedLabel: v.elapsedLabel, branch: v.branch, worktree: v.worktree,
 				envLabel: v.envLabel, blockID: blockID, promptSource: v.promptSource, resultSource: v.previewSource, status: v.status,
 			})

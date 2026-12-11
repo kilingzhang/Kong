@@ -195,3 +195,46 @@ func TestRankedAttentionSessionsFollowsStructuredPriority(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentSessionPreviewInfoHidesFragmentReferences(t *testing.T) {
+	const marker = "\ue200visualize\ue202{\"path\":\"/tmp/q4.html\",\"mode\":\"wide\",\"title\":\"Q4\"}\ue201"
+	host := newFakeChatHost()
+	ctrl, _ := newTestChatController(host)
+	ctrl.State.Index = agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: []agentproto.Session{
+			{ID: "sess-live", ProjectID: "proj-1", Title: "Q4 revenue", Status: "idle", HasUnread: true},
+			{
+				ID: "sess-digest", ProjectID: "proj-1", Title: "Q4 digest", Status: "idle", HasUnread: true,
+				Triage: &agentproto.SessionTriageState{
+					Summary:         "Here is Q4 revenue. " + marker,
+					SummaryMarkdown: "Here is Q4 revenue.\n\n" + marker,
+				},
+			},
+		},
+	}
+	sv := ctrl.State.EnsureSessionView("sess-live")
+	sv.Items = []*AgentRenderItem{
+		{ID: "u1", Kind: "user", Text: "Show me Q4 revenue by region."},
+		{ID: "a1", Kind: "assistant", Completed: true,
+			Text: "Here is Q4 revenue by region.\n\n" + marker + "\n\nThe table breaks it down."},
+	}
+
+	preview := ctrl.AgentSessionPreviewInfo("sess-live")
+	for _, text := range []string{preview.Snippet, preview.SnippetMarkdown} {
+		if strings.Contains(text, "visualize") || strings.Contains(text, "\ue200") {
+			t.Fatalf("a live preview must not carry a fragment reference, got %q", text)
+		}
+	}
+	if !strings.Contains(preview.Snippet, "Here is Q4 revenue by region.") ||
+		!strings.Contains(preview.Snippet, "The table breaks it down.") {
+		t.Fatalf("a live preview must keep the answer text around the reference, got %q", preview.Snippet)
+	}
+
+	preview = ctrl.AgentSessionPreviewInfo("sess-digest")
+	for _, text := range []string{preview.Snippet, preview.SnippetMarkdown} {
+		if strings.Contains(text, "visualize") || strings.Contains(text, "\ue200") {
+			t.Fatalf("a digest preview must not carry a fragment reference, got %q", text)
+		}
+	}
+}

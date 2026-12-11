@@ -17,11 +17,13 @@ type fakeHost struct {
 	hasBackend      bool
 	serverGen       uint64
 	traceCalls      int
+	turnCalls       int
 	lastAfterOffset int64
 	traceFn         func(ctx context.Context, sessionID string, afterOffset int64, limit int) (agentproto.CodexWireTraceSnapshot, error)
 	turnFn          func(ctx context.Context, sessionID string, turnIndex int) (agentproto.CodexWireTurnDetailResult, error)
 	invalidations   int
 	toasts          []string
+	locale          string
 }
 
 func newFakeHost() *fakeHost {
@@ -31,15 +33,20 @@ func newFakeHost() *fakeHost {
 		popoverSessions: make(map[string]bool),
 		hasBackend:      true,
 		serverGen:       1,
+		locale:          "en",
 	}
 }
 
 func (f *fakeHost) Tx(_ *ui.Context) locales.Messages {
-	return locales.In("en")
+	return locales.In(f.locale)
 }
 
 func (f *fakeHost) MonoFontFamily() string {
 	return "Menlo"
+}
+
+func (f *fakeHost) MotionDisabled(_ *ui.Context) bool {
+	return true
 }
 
 func (f *fakeHost) SessionEngine(sessionID string) (string, bool) {
@@ -77,6 +84,7 @@ func (f *fakeHost) CallWireTrace(ctx context.Context, sessionID string, afterOff
 }
 
 func (f *fakeHost) CallWireTraceTurn(ctx context.Context, sessionID string, turnIndex int) (agentproto.CodexWireTurnDetailResult, error) {
+	f.turnCalls++
 	if f.turnFn != nil {
 		return f.turnFn(ctx, sessionID, turnIndex)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/client/prefs"
+	"kong/internal/genui"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
 )
@@ -241,8 +242,8 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 		deletedLines = sess.Triage.DeletedLines
 		testStatus = sess.Triage.TestStatus
 		planReady = sess.Triage.PlanReady
-		summary = strings.TrimSpace(agentproto.PlainDigestText(sess.Triage.Summary))
-		digestMd = sess.Triage.SummaryMarkdown
+		summary = strings.TrimSpace(previewDisplayText(agentproto.PlainDigestText(sess.Triage.Summary)))
+		digestMd = previewDisplayText(sess.Triage.SummaryMarkdown)
 	}
 	if sv != nil {
 		if sv.TurnDiff != "" {
@@ -493,8 +494,8 @@ func (a *Controller) AgentRetrySession(sessionID, engine, model, prompt string) 
 func (a *Controller) AgentAlternateModelsForSession(sess agentproto.Session) []sidebarui.RetryModelOption {
 	sid := kit.AgentSessionServerID(sess)
 	tx := a.Host.Msg()
-	curEng := sess.EffectiveEngine()
-	curModel := strings.TrimSpace(sess.UserSelection.Model)
+	curEng := sess.EffectiveUserSelectionEngine()
+	curModel := strings.TrimSpace(sess.EffectiveUserSelection().Model)
 	seen := make(map[string]bool)
 	var out []sidebarui.RetryModelOption
 
@@ -570,6 +571,10 @@ func (a *Controller) AgentRemoveProjectApprovalRule(projectID, ruleID string) {
 			a.Host.InvalidateAllWindows()
 		})
 	})
+}
+
+func previewDisplayText(raw string) string {
+	return genui.StripReferences(raw)
 }
 
 func collapsePreviewText(raw string, maxRunes int) string {
@@ -676,6 +681,7 @@ func previewItemSnippet(it *AgentRenderItem) (snippet, markdown string) {
 		if len(it.Subagents) > 0 {
 			sa := it.Subagents[0]
 			if raw := strings.TrimSpace(sa.Progress); raw != "" {
+				raw = previewDisplayText(raw)
 				return collapsePreviewText(raw, 120), agentproto.PreviewMarkdownSource(raw)
 			}
 			if s := collapsePreviewText(kit.FirstNonEmptyString(sa.Title, sa.Role), 120); s != "" {
@@ -683,14 +689,17 @@ func previewItemSnippet(it *AgentRenderItem) (snippet, markdown string) {
 			}
 		}
 		if raw := strings.TrimSpace(it.Text); raw != "" {
+			raw = previewDisplayText(raw)
 			return collapsePreviewText(raw, 120), agentproto.PreviewMarkdownSource(raw)
 		}
 	case "thought":
 		if raw := strings.TrimSpace(kit.FirstNonEmptyString(it.ThoughtSummary, it.ThoughtText)); raw != "" {
+			raw = previewDisplayText(raw)
 			return collapsePreviewText(raw, 130), agentproto.PreviewMarkdownSource(raw)
 		}
 	case "commentary", "assistant":
 		if raw := strings.TrimSpace(it.Text); raw != "" {
+			raw = previewDisplayText(raw)
 			return collapsePreviewText(raw, 140), agentproto.PreviewMarkdownSource(raw)
 		}
 	}
@@ -732,8 +741,9 @@ func previewLatestReply(sv *SessionView) (snippet, markdown string) {
 			if it == nil || it.Kind != kind {
 				continue
 			}
-			if snippet = collapsePreviewText(it.Text, 140); snippet != "" {
-				return snippet, agentproto.PreviewMarkdownSource(it.Text)
+			raw := previewDisplayText(it.Text)
+			if snippet = collapsePreviewText(raw, 140); snippet != "" {
+				return snippet, agentproto.PreviewMarkdownSource(raw)
 			}
 		}
 	}

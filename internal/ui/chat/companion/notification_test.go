@@ -327,3 +327,93 @@ func TestBatchedSystemEventNotificationRowRenderAndInteract(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemEventNotificationLabelShowsDisplayText(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	wire := `<session_reference>{"session_id":"s-0","thread_id":"t-0","agent_type":"codex","server_id":"local","title":"排查设备卡死"}</session_reference>`
+	label, _, tooltip := SystemEventNotificationLabel(tx, &RenderItem{
+		Source: agentproto.TurnItemSourceSessionWake,
+		Status: agentproto.SubagentStatusCompleted,
+		Text:   wire,
+		Query:  "s-0",
+		Cwd:    "Goal (active): " + wire,
+	})
+	if strings.Contains(label+tooltip, "<session_reference>") || !strings.Contains(label, "排查设备卡死") {
+		t.Fatalf("expected the referenced session title, got label=%q tooltip=%q", label, tooltip)
+	}
+	handoffLabel, _, _ := SystemEventNotificationLabel(tx, &RenderItem{
+		Source: agentproto.TurnItemSourceSessionHandoff,
+		Status: agentproto.SubagentStatusCompleted,
+		Text:   "Handoff done",
+		Cwd:    wire,
+	})
+	if strings.Contains(handoffLabel, "<session_reference>") || !strings.Contains(handoffLabel, "排查设备卡死") {
+		t.Fatalf("expected the handoff subject as display text, got label=%q", handoffLabel)
+	}
+}
+
+func TestSystemEventNotificationRowsShowReferencedTitle(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	ctrl := NewController(nil)
+	wire := `<session_reference>{"session_id":"s-0","thread_id":"t-0","agent_type":"codex","server_id":"local","title":"排查设备卡死"}</session_reference>`
+	rows := []*RenderItem{
+		{
+			ItemKey: "wake-ref",
+			Source:  agentproto.TurnItemSourceSessionWake,
+			Status:  agentproto.SubagentStatusCompleted,
+			Text:    wire,
+			Query:   "s-0",
+			Output:  "Eval finished for " + wire + ".",
+		},
+		{
+			ItemKey: "sched-ref",
+			Source:  agentproto.TurnItemSourceSchedulerRelay,
+			Status:  agentproto.SubagentStatusCompleted,
+			Text:    "Goal activated",
+			Cwd:     "goal",
+			Output:  "Goal (active): " + wire,
+		},
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		tones := kit.AgentChatTones(0, c.Theme(), p)
+		ui.Column(c.Key("notif-ref-harness")).Fill().Padding(16).Gap(10).Background(p.Canvas).Children(func() {
+			for _, it := range rows {
+				ctrl.RenderNotificationRow(c, NotificationRowArgs{
+					Theme: c.Theme(), Palette: p, Tones: tones, Tx: tx, BlockID: "blk-1", Item: it,
+				})
+			}
+		})
+	}, 680, 220)
+	tester.Frame()
+	if !tester.HasText("排查设备卡死") {
+		t.Fatalf("missing referenced session title, got %v", tester.Texts())
+	}
+	if tester.HasText("<session_reference>") || tester.HasText("session_id") {
+		t.Fatalf("wire payload leaked into notification rows, got %v", tester.Texts())
+	}
+	if err := tester.Click(tx.SysNotifShowDetails()); err != nil {
+		t.Fatalf("click Details failed: %v", err)
+	}
+	if err := tester.Click(tx.SysNotifShowDetails()); err != nil {
+		t.Fatalf("click Details on the goal row failed: %v", err)
+	}
+	tester.Frame()
+	if tester.HasText("<session_reference>") || tester.HasText("session_id") || !tester.HasText("Goal (active): 排查设备卡死") {
+		t.Fatalf("wire payload leaked into an expanded notification body, got %v", tester.Texts())
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "system-notifications-session-reference.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tester.Image()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+}

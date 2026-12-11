@@ -48,8 +48,8 @@ func (c *Controller) RenderBlock(
 	}
 	root.Children(func() {
 		ui.Column(ctx.Key("wire-hdr-"+blk.ID)).FillWidth().Padding(10, 14, 0, 14).Gap(10).Shrink(0).Children(func() {
-			c.renderTelemetryCard(ctx, telemetryCardArgs{dark: dark, p: p, hairline: hairline, tx: tx, blk: blk, st: st, snap: snap, sessID: sessID, mono: mono, paneW: paneW})
-			c.renderFilterTabs(ctx, p, tx, blk, st, turns)
+			c.renderTelemetryCard(ctx, telemetryCardArgs{dark: dark, p: p, hairline: hairline, tx: tx, blk: blk, st: st, snap: snap, sessID: sessID, mono: mono, paneW: paneW, engine: eng})
+			c.renderFilterTabs(ctx, p, tx, blk, st, turns, paneW)
 		})
 
 		ui.Box(ctx).FillWidth().Height(0.5).Shrink(0).Background(hairline)
@@ -74,6 +74,7 @@ type telemetryCardArgs struct {
 	sessID   string
 	mono     string
 	paneW    float32
+	engine   string
 }
 
 type telemetryTotals struct {
@@ -87,12 +88,8 @@ type telemetryTotals struct {
 }
 
 func (c *Controller) renderTelemetryCard(ctx *ui.Context, args telemetryCardArgs) {
-	dark, p, hairline, blk, snap := args.dark, args.p, args.hairline, args.blk, args.snap
-	compact := args.paneW > 0 && args.paneW < 470
-	cardBorder := hairline
-	if dark {
-		cardBorder = p.Border
-	}
+	p, hairline, blk, snap := args.p, args.hairline, args.blk, args.snap
+	cardBorder := p.Border
 
 	var tot telemetryTotals
 	for _, ms := range snap.ModelStats {
@@ -110,43 +107,49 @@ func (c *Controller) renderTelemetryCard(ctx *ui.Context, args telemetryCardArgs
 
 	ui.Column(ctx.Key("wire-telemetry-card-"+blk.ID)).FillWidth().Radius(10).
 		Background(p.SurfaceRaised).Border(0.5, cardBorder).Children(func() {
-		c.renderTelemetryUtilityRow(ctx, args, diag, compact)
+		c.renderTelemetryUtilityRow(ctx, args, diag)
 		ui.Box(ctx).FillWidth().Height(0.5).Background(hairline)
 		c.renderTelemetryKPIStrip(ctx, args, diag, tot)
-		c.renderTelemetryModelTable(ctx, args, diag, tot, compact)
-		c.renderTelemetryWhatIfSection(ctx, args, diag, compact)
+		c.renderTelemetryModelTable(ctx, args, diag, tot)
+		c.renderTelemetryWhatIfSection(ctx, args, diag)
 	})
 }
 
 func resolveTelemetryDiagnostics(snap agentproto.CodexWireTraceSnapshot) agentproto.CodexWireDiagnostics {
 	diag := snap.Diagnostics
-	if len(snap.ModelStats) > 0 && diag.PricedTokenShare == 0 && !diag.AllUnpriced && !diag.HasUnpricedModels {
-		var pTok, aTok int64
-		for _, ms := range snap.ModelStats {
-			tok := ms.InputTokens + ms.OutputTokens
-			aTok += tok
-			if ms.CostUSD > 0 || (ms.CostSource != "" && ms.CostSource != "unpriced") {
-				pTok += tok
-			} else {
-				diag.HasUnpricedModels = true
-			}
+	if len(snap.ModelStats) == 0 {
+		return diag
+	}
+	var pTok, aTok int64
+	hasUnpriced := false
+	for _, ms := range snap.ModelStats {
+		tok := ms.InputTokens + ms.OutputTokens
+		if tok <= 0 {
+			continue
 		}
-		if aTok > 0 {
-			diag.PricedTokenShare = float64(pTok) / float64(aTok)
-			if pTok == 0 {
-				diag.AllUnpriced = true
-			}
+		aTok += tok
+		if ms.CostUSD > 0 || (ms.CostSource != "" && ms.CostSource != "unpriced") {
+			pTok += tok
+		} else {
+			hasUnpriced = true
 		}
 	}
+	if aTok == 0 {
+		return diag
+	}
+	diag.PricedTokenShare = float64(pTok) / float64(aTok)
+	diag.AllUnpriced = pTok == 0
+	diag.HasUnpricedModels = hasUnpriced && pTok > 0
 	return diag
 }
 
-func (c *Controller) renderTelemetryUtilityRow(ctx *ui.Context, args telemetryCardArgs, diag agentproto.CodexWireDiagnostics, compact bool) {
+func (c *Controller) renderTelemetryUtilityRow(ctx *ui.Context, args telemetryCardArgs, diag agentproto.CodexWireDiagnostics) {
 	p, tx, blk, st, snap, mono := args.p, args.tx, args.blk, args.st, args.snap, args.mono
+	tight := args.paneW > 0 && args.paneW < 500
 	ui.Row(ctx.Key("wire-util-row-"+blk.ID)).FillWidth().Padding(6, 12, 5, 12).Gap(6).AlignItems(ui.Center).Children(func() {
 		threadLabel := snap.ThreadID
-		if len(threadLabel) > 8 {
-			threadLabel = threadLabel[:8]
+		if runes := []rune(threadLabel); len(runes) > 8 {
+			threadLabel = string(runes[:8])
 		}
 		if threadLabel == "" {
 			threadLabel = "codex"
@@ -176,10 +179,20 @@ func (c *Controller) renderTelemetryUtilityRow(ctx *ui.Context, args telemetryCa
 		})
 
 		if snap.CompactionCount > 0 {
-			cmpBtn := ui.ButtonBase(ctx.Key("wire-badge-cmp-"+blk.ID)).Padding(1, 6).Radius(4).Background(p.Danger.Alpha(0.10)).Shrink(0).
-				Label(tx.WireInspectorCompactionsFmt(fmt.Sprintf("%d", snap.CompactionCount)))
+			cmpActive := st.FilterMode == "compaction"
+			cmpBg := p.Danger.Alpha(0.10)
+			if cmpActive {
+				cmpBg = p.Danger.Alpha(0.18)
+			}
+			cmpBtn := ui.ButtonBase(ctx.Key("wire-compaction-chip-"+blk.ID)).Padding(1, 6).Radius(4).Shrink(0).
+				Label(tx.WireInspectorCompactionsFmt(snap.CompactionCount)).
+				Tooltip(tx.WireInspectorCompactionsTooltip()).AccessSelected(cmpActive)
+			cmpBtn.Background(cmpBg)
+			if cmpActive {
+				cmpBtn.Border(0.5, p.Danger.Alpha(0.45))
+			}
 			cmpBtn.Children(func() {
-				ui.Text(ctx, tx.WireInspectorCompactionsFmt(fmt.Sprintf("%d", snap.CompactionCount))).
+				ui.Text(ctx, tx.WireInspectorCompactionsFmt(snap.CompactionCount)).
 					FontSize(10).FontWeight(600).TextColor(p.Danger).SingleLine()
 			})
 			cmpBtn.OnClick(func() {
@@ -192,16 +205,26 @@ func (c *Controller) renderTelemetryUtilityRow(ctx *ui.Context, args telemetryCa
 			})
 		}
 
-		if !compact && diag.ModelSwitchCount > 0 {
+		if !tight && diag.ModelSwitchCount > 0 {
+			swActive := st.FilterMode == "switched"
 			swTone := p.Info
 			if diag.SwitchCacheDrops > 0 {
 				swTone = p.Warning
 			}
-			swLbl := tx.WireInspectorSwitchesFmt(fmt.Sprintf("%d", diag.ModelSwitchCount))
-			swBtn := ui.ButtonBase(ctx.Key("wire-badge-sw-"+blk.ID)).Padding(1, 6).Radius(4).Background(swTone.Alpha(0.10)).Shrink(0).
-				Label(swLbl)
+			swLbl := tx.WireInspectorSwitchesFmt(diag.ModelSwitchCount)
+			swBg := swTone.Alpha(0.10)
+			if swActive {
+				swBg = swTone.Alpha(0.18)
+			}
+			swBtn := ui.ButtonBase(ctx.Key("wire-switches-chip-"+blk.ID)).Padding(1, 6).Radius(4).Background(swBg).Shrink(0).
+				Label(swLbl).AccessSelected(swActive)
 			if diag.SwitchCacheDrops > 0 {
-				swBtn.Tooltip(fmt.Sprintf("%s (%d <50%% cache)", swLbl, diag.SwitchCacheDrops))
+				swBtn.Tooltip(tx.WireInspectorSwitchCacheDropTooltipFmt(diag.SwitchCacheDrops))
+			} else {
+				swBtn.Tooltip(tx.WireInspectorSwitchesTooltip())
+			}
+			if swActive {
+				swBtn.Border(0.5, swTone.Alpha(0.45))
 			}
 			swBtn.Children(func() {
 				ui.Text(ctx, swLbl).FontSize(10).FontWeight(600).TextColor(swTone).SingleLine()
@@ -216,10 +239,18 @@ func (c *Controller) renderTelemetryUtilityRow(ctx *ui.Context, args telemetryCa
 			})
 		}
 
-		if !compact && diag.LowCacheTurnCount > 0 {
+		if !tight && diag.LowCacheTurnCount > 0 {
+			lcActive := st.FilterMode == "low_cache"
 			lcLbl := tx.WireInspectorLowCacheFmt(fmt.Sprintf("%d", diag.LowCacheTurnCount))
-			lcBtn := ui.ButtonBase(ctx.Key("wire-badge-lc-"+blk.ID)).Padding(1, 6).Radius(4).Background(p.Warning.Alpha(0.12)).Shrink(0).
-				Label(lcLbl)
+			lcBg := p.Warning.Alpha(0.12)
+			if lcActive {
+				lcBg = p.Warning.Alpha(0.20)
+			}
+			lcBtn := ui.ButtonBase(ctx.Key("wire-lowcache-chip-"+blk.ID)).Padding(1, 6).Radius(4).Background(lcBg).Shrink(0).
+				Label(lcLbl).Tooltip(tx.WireInspectorLowCacheTooltip()).AccessSelected(lcActive)
+			if lcActive {
+				lcBtn.Border(0.5, p.Warning.Alpha(0.45))
+			}
 			lcBtn.Children(func() {
 				ui.Text(ctx, lcLbl).FontSize(10).FontWeight(600).TextColor(p.Warning).SingleLine()
 			})
@@ -241,6 +272,7 @@ func (c *Controller) renderTelemetryUtilityRow(ctx *ui.Context, args telemetryCa
 
 func (c *Controller) renderTelemetryToolbarActions(ctx *ui.Context, args telemetryCardArgs) {
 	p, tx, blk, st, snap, sessID, mono := args.p, args.tx, args.blk, args.st, args.snap, args.sessID, args.mono
+	compactSort := args.paneW > 0 && args.paneW < 340
 	ui.Row(ctx.Key("wire-hdr-actions-" + blk.ID)).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
 		sortMode := st.SortMode
 		if sortMode == "" && !st.newestFirst {
@@ -273,25 +305,32 @@ func (c *Controller) renderTelemetryToolbarActions(ctx *ui.Context, args telemet
 		sortBtn.Children(func() {
 			ui.Row(ctx).Gap(3).AlignItems(ui.Center).Children(func() {
 				ui.Text(ctx, sortGlyph).Font(mono).FontSize(10.5).FontWeight(600).TextColor(sortTone).SingleLine()
-				ui.Text(ctx, sortLbl).FontSize(10.5).FontWeight(500).TextColor(sortTone).SingleLine()
+				if !compactSort {
+					ui.Text(ctx, sortLbl).FontSize(10.5).FontWeight(500).TextColor(sortTone).SingleLine()
+				}
 			})
 		})
-		sortBtn.OnClick(func() {
-			switch sortMode {
-			case "", "newest":
-				st.SortMode = "cost"
-				st.newestFirst = true
-			case "cost":
-				st.SortMode = "low_cache"
-				st.newestFirst = true
-			case "low_cache":
-				st.SortMode = "oldest"
-				st.newestFirst = false
-			default:
-				st.SortMode = ""
-				st.newestFirst = true
+		currentSort := sortMode
+		if currentSort == "" {
+			currentSort = "newest"
+		}
+		sortBtn.Menu(func(m *ui.Menu) {
+			for _, item := range []struct {
+				mode  string
+				label string
+			}{
+				{"newest", tx.WireInspectorSortNewest()},
+				{"oldest", tx.WireInspectorSortOldest()},
+				{"cost", tx.WireInspectorSortCost()},
+				{"low_cache", tx.WireInspectorSortLowCache()},
+			} {
+				mode := item.mode
+				if m.Item(item.label).Checked(currentSort == mode).Chosen() {
+					st.SortMode = mode
+					st.newestFirst = mode != "oldest"
+					ctx.Services().Invalidate()
+				}
 			}
-			ctx.Services().Invalidate()
 		})
 
 		copySumBtn := ui.ButtonBase(ctx.Key("wire-copy-summary-"+blk.ID)).Size(22, 22).Radius(5).Center().Shrink(0).
@@ -308,13 +347,18 @@ func (c *Controller) renderTelemetryToolbarActions(ctx *ui.Context, args telemet
 			kit.CopyIcon.StandardView(ctx, copyTone)
 		})
 		copySumBtn.OnClick(func() {
-			ctx.Services().WriteClipboard(formatSummaryReport(snap))
+			ctx.Services().WriteClipboard(formatSummaryReport(snap, args.engine))
 			c.host.QueueToast("info", tx.WireInspectorSummaryCopied(), "")
 		})
 
-		refBtn := ui.ButtonBase(ctx.Key("wire-refresh-"+blk.ID)).Size(22, 22).Radius(5).Center().Shrink(0).
-			Label(tx.WireInspectorRefresh()).Tooltip(tx.WireInspectorRefresh())
+		refTip := tx.WireInspectorRefresh()
 		refTone := p.Text.Alpha(0.46)
+		if st.Loading {
+			refTone = p.Accent
+			refTip = tx.WireInspectorLoading()
+		}
+		refBtn := ui.ButtonBase(ctx.Key("wire-refresh-"+blk.ID)).Size(22, 22).Radius(5).Center().Shrink(0).
+			Label(refTip).Tooltip(refTip)
 		if refBtn.Pressed() {
 			refBtn.Background(p.Pressed)
 			refTone = p.Text
@@ -323,6 +367,10 @@ func (c *Controller) renderTelemetryToolbarActions(ctx *ui.Context, args telemet
 			refTone = p.Text
 		}
 		refBtn.Children(func() {
+			if st.Loading {
+				kit.RenderPixelOrbitSpinner(ctx, 12, args.dark, p, c.host.MotionDisabled(ctx))
+				return
+			}
 			kit.RefreshIcon.StandardView(ctx, refTone)
 		})
 		refBtn.OnClick(func() {
@@ -334,15 +382,16 @@ func (c *Controller) renderTelemetryToolbarActions(ctx *ui.Context, args telemet
 func (c *Controller) renderTelemetryKPIStrip(ctx *ui.Context, args telemetryCardArgs, diag agentproto.CodexWireDiagnostics, tot telemetryTotals) {
 	p, tx, blk, snap, mono, paneW := args.p, args.tx, args.blk, args.snap, args.mono, args.paneW
 	totCalls, totCacheRate, hasTotCache := tot.calls, tot.cacheRate, tot.hasCache
+	tight := paneW > 0 && paneW < 420
 	ui.Column(ctx.Key("wire-kpi-sec-"+blk.ID)).FillWidth().Padding(9, 13, 9, 13).Gap(8).Children(func() {
 		ui.Row(ctx.Key("wire-kpi-row-" + blk.ID)).FillWidth().AlignItems(ui.Start).Gap(12).Children(func() {
 			ui.Column(ctx).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				if diag.HasUnpricedModels && !diag.AllUnpriced {
 					covPct := int(math.Round(diag.PricedTokenShare * 100.0))
 					ui.Row(ctx).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Text(ctx, tx.WireInspectorColCost()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.48)).SingleLine()
+						ui.Text(ctx, tx.WireInspectorColCost()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.48)).SingleLine().Shrink(0)
 						ui.Text(ctx, "· "+tx.WireInspectorUnpricedCoverageFmt(fmt.Sprintf("%d", covPct))).
-							FontSize(9.5).FontWeight(500).TextColor(p.Warning).SingleLine().Ellipsis("…")
+							FontSize(9.5).FontWeight(500).TextColor(p.Warning).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					})
 				} else {
 					ui.Text(ctx, tx.WireInspectorColCost()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.48)).SingleLine()
@@ -353,10 +402,13 @@ func (c *Controller) renderTelemetryKPIStrip(ctx *ui.Context, args telemetryCard
 						ui.Text(ctx, tx.WireInspectorUnpricedAll()).FontSize(10).TextColor(p.Text.Alpha(0.46)).SingleLine()
 					}
 				} else {
-					ui.Text(ctx, formatUSD(snap.TotalCostUSD)).Font(mono).FontSize(15).FontFeatures("tnum").FontWeight(600).TextColor(p.Text).SingleLine()
+					costEl := ui.Text(ctx, formatUSD(snap.TotalCostUSD)).Font(mono).FontSize(15).FontFeatures("tnum").FontWeight(600).TextColor(p.Text).SingleLine()
+					if diag.EffectiveCostPer1M > 0 {
+						costEl.Tooltip(fmt.Sprintf("%s %s / 1M tokens", tx.WireInspectorColCost(), formatUnitUSD(diag.EffectiveCostPer1M)))
+					}
 					if diag.AvgCostPerTurnUSD > 0 {
-						ui.Text(ctx, formatUSD(diag.AvgCostPerTurnUSD)+"/Turn").
-							Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.46)).SingleLine()
+						ui.Text(ctx, tx.WireInspectorCostPerTurnFmt(formatUSD(diag.AvgCostPerTurnUSD))).
+							Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.46)).SingleLine().Shrink(1).MinWidth(0)
 					}
 				}
 			})
@@ -369,13 +421,16 @@ func (c *Controller) renderTelemetryKPIStrip(ctx *ui.Context, args telemetryCard
 					cacheTxt = fmt.Sprintf("%.1f%%", totCacheRate*100.0)
 					cacheTone = CacheColor(totCacheRate, p)
 				}
-				ui.Text(ctx, cacheTxt).Font(mono).FontSize(15).FontFeatures("tnum").FontWeight(600).TextColor(cacheTone).SingleLine()
+				cacheEl := ui.Text(ctx, cacheTxt).Font(mono).FontSize(15).FontFeatures("tnum").FontWeight(600).TextColor(cacheTone).SingleLine()
+				if totCalls > 0 && diag.AvgCallsPerTurn > 0 {
+					cacheEl.Tooltip(tx.WireInspectorCallsPerTurnFmt(totCalls, fmt.Sprintf("%.1f", diag.AvgCallsPerTurn)))
+				}
 				if totCalls > 0 {
 					sub := fmt.Sprintf("%d %s", totCalls, tx.WireInspectorColCalls())
-					if diag.AvgCallsPerTurn > 0 {
-						sub = tx.WireInspectorCallsPerTurnFmt(fmt.Sprintf("%d", totCalls), fmt.Sprintf("%.1f", diag.AvgCallsPerTurn))
+					if diag.AvgCallsPerTurn > 0 && !tight {
+						sub = tx.WireInspectorCallsPerTurnFmt(totCalls, fmt.Sprintf("%.1f", diag.AvgCallsPerTurn))
 					}
-					ui.Text(ctx, sub).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.46)).SingleLine().Ellipsis("…")
+					ui.Text(ctx, sub).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.46)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 			})
 
@@ -383,9 +438,6 @@ func (c *Controller) renderTelemetryKPIStrip(ctx *ui.Context, args telemetryCard
 				ui.Text(ctx, tx.WireInspectorContextLabel()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.48)).SingleLine()
 				if snap.ContextWindow > 0 {
 					pct := float64(snap.CurrentTokens) / float64(snap.ContextWindow)
-					if pct > 1.0 {
-						pct = 1.0
-					}
 					ctxTone := p.Text
 					if pct >= 0.85 {
 						ctxTone = p.Danger
@@ -394,7 +446,7 @@ func (c *Controller) renderTelemetryKPIStrip(ctx *ui.Context, args telemetryCard
 					}
 					ui.Text(ctx, fmt.Sprintf("%.0f%%", pct*100.0)).Font(mono).FontSize(15).FontFeatures("tnum").FontWeight(600).TextColor(ctxTone).SingleLine()
 					ui.Text(ctx, fmt.Sprintf("%s / %s", formatTokensCompact(snap.CurrentTokens), formatTokensCompact(snap.ContextWindow))).
-						Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.48)).SingleLine()
+						Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.48)).SingleLine().Shrink(1).MinWidth(0)
 				} else {
 					ui.Text(ctx, "—").Font(mono).FontSize(15).TextColor(p.Text.Alpha(0.35)).SingleLine()
 				}
@@ -403,41 +455,45 @@ func (c *Controller) renderTelemetryKPIStrip(ctx *ui.Context, args telemetryCard
 
 		if snap.ContextWindow > 0 {
 			pct := float64(snap.CurrentTokens) / float64(snap.ContextWindow)
-			if pct > 1.0 {
-				pct = 1.0
+			fillPct := pct
+			if fillPct > 1.0 {
+				fillPct = 1.0
 			}
 			barTone := p.Accent
 			if pct >= 0.85 {
 				barTone = p.Danger
-			} else if pct >= 0.65 {
+			} else if pct >= 0.70 {
 				barTone = p.Warning
 			}
-			barW := max(float32(180), paneW-54)
-			if paneW <= 0 {
-				barW = 420
-			}
 			ui.Box(ctx.Key("wire-ctx-bar-" + blk.ID)).FillWidth().Height(3).Radius(1.5).Background(p.Text.Alpha(0.07)).Children(func() {
-				fillW := barW * float32(pct)
-				if fillW < 3 && snap.CurrentTokens > 0 {
-					fillW = 3
+				fill := float32(fillPct)
+				if snap.CurrentTokens > 0 && fill < 0.01 {
+					fill = 0.01
 				}
-				ui.Box(ctx).Size(fillW, 3).Radius(1.5).Background(barTone)
+				ui.Row(ctx).FillWidth().Height(3).Children(func() {
+					ui.Box(ctx).Basis(0).Grow(fill).Shrink(1).Height(3).Radius(1.5).Background(barTone)
+					ui.Box(ctx).Basis(0).Grow(1 - fill).Shrink(1).Height(3)
+				})
 			})
 		}
 	})
 }
 
-func (c *Controller) renderTelemetryModelTable(ctx *ui.Context, args telemetryCardArgs, diag agentproto.CodexWireDiagnostics, tot telemetryTotals, compact bool) {
+func (c *Controller) renderTelemetryModelTable(ctx *ui.Context, args telemetryCardArgs, diag agentproto.CodexWireDiagnostics, tot telemetryTotals) {
 	p, hairline, tx, blk, st, snap, mono := args.p, args.hairline, args.tx, args.blk, args.st, args.snap, args.mono
 	totCalls, totUncached, totCached, totOut, totCacheRate := tot.calls, tot.uncachedTok, tot.cachedTok, tot.outTok, tot.cacheRate
+	showCalls := args.paneW <= 0 || args.paneW >= 460
+	showTokens := args.paneW <= 0 || args.paneW >= 420
 	if len(snap.ModelStats) > 0 {
 		ui.Box(ctx).FillWidth().Height(0.5).Background(hairline)
 		ui.Column(ctx.Key("wire-models-sec-"+blk.ID)).FillWidth().Padding(7, 9, 9, 9).Gap(2).Children(func() {
 			ui.Row(ctx).FillWidth().Gap(6).AlignItems(ui.Center).Padding(0, 4, 3, 4).Children(func() {
 				ui.Text(ctx, tx.WireInspectorColModel()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.45)).SingleLine().Grow(1).MinWidth(100)
-				if !compact {
+				if showCalls {
 					ui.Text(ctx, tx.WireInspectorColCalls()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.45)).SingleLine().Width(38).TextAlign(ui.End)
-					ui.Text(ctx, tx.WireInspectorColTokens()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.45)).SingleLine().Width(116).TextAlign(ui.End)
+				}
+				if showTokens {
+					ui.Text(ctx, tx.WireInspectorColTokens()).FontSize(9.5).FontWeight(500).TextColor(p.Text.Alpha(0.45)).SingleLine().Width(132).TextAlign(ui.End)
 				}
 				ui.Text(ctx, tx.WireInspectorColCache()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.45)).SingleLine().Width(44).TextAlign(ui.End)
 				ui.Text(ctx, tx.WireInspectorColCost()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.45)).SingleLine().Width(60).TextAlign(ui.End)
@@ -445,8 +501,16 @@ func (c *Controller) renderTelemetryModelTable(ctx *ui.Context, args telemetryCa
 
 			for i, ms := range snap.ModelStats {
 				rowMS := ms
-				cacheTone := CacheColor(rowMS.CacheHitRate, p)
-				tokSummary := fmt.Sprintf("%s/%s/%s",
+				hasCache := rowMS.InputTokens > 0
+				cacheTone := p.Muted
+				if hasCache {
+					cacheTone = CacheColor(rowMS.CacheHitRate, p)
+				}
+				cacheTxt := "—"
+				if hasCache {
+					cacheTxt = fmt.Sprintf("%.1f%%", rowMS.CacheHitRate*100.0)
+				}
+				tokSummary := fmt.Sprintf("%s / %s / %s",
 					formatTokensCompact(rowMS.UncachedInputTokens),
 					formatTokensCompact(rowMS.CachedInputTokens),
 					formatTokensCompact(rowMS.OutputTokens),
@@ -458,9 +522,13 @@ func (c *Controller) renderTelemetryModelTable(ctx *ui.Context, args telemetryCa
 				}
 				displayModel := formatModelShort(rowMS.Model)
 				selected := st.ModelFilter == rowMS.Model
+				rowTip := rowMS.Model + " · " + tx.WireInspectorModelFilterTooltip()
+				if selected {
+					rowTip = tx.WireInspectorClearModelFilter()
+				}
 				rowBtn := ui.ButtonBase(ctx.Key(fmt.Sprintf("wire-model-row-%s-%d", blk.ID, i))).
 					FillWidth().Radius(5).Padding(2.5, 4).
-					Label(displayModel).Tooltip(rowMS.Model + " · " + tx.WireInspectorModelFilterTooltip()).
+					Label(displayModel).Tooltip(rowTip).
 					AccessSelected(selected)
 				if selected {
 					rowBtn.Background(p.Accent.Alpha(0.10))
@@ -472,19 +540,23 @@ func (c *Controller) renderTelemetryModelTable(ctx *ui.Context, args telemetryCa
 				rowBtn.Children(func() {
 					ui.Row(ctx).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Row(ctx).Grow(1).MinWidth(100).Gap(5).AlignItems(ui.Center).Children(func() {
+							barTone := ui.Color{}
 							if selected {
-								ui.Box(ctx).Size(2, 11).Radius(1).Background(p.Accent).Shrink(0)
+								barTone = p.Accent
 							}
+							ui.Box(ctx).Size(2, 11).Radius(1).Background(barTone).Shrink(0)
 							ui.Text(ctx, displayModel).Font(mono).FontSize(10.5).FontWeight(500).TextColor(p.Text).
 								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						})
-						if !compact {
+						if showCalls {
 							ui.Text(ctx, fmt.Sprintf("%d", rowMS.Calls)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.54)).
 								SingleLine().Width(38).TextAlign(ui.End)
-							ui.Text(ctx, tokSummary).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.54)).
-								SingleLine().Width(116).TextAlign(ui.End)
 						}
-						ui.Text(ctx, fmt.Sprintf("%.1f%%", rowMS.CacheHitRate*100.0)).Font(mono).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(cacheTone).
+						if showTokens {
+							ui.Text(ctx, tokSummary).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.54)).
+								SingleLine().Width(132).TextAlign(ui.End)
+						}
+						ui.Text(ctx, cacheTxt).Font(mono).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(cacheTone).
 							SingleLine().Width(44).TextAlign(ui.End)
 						ui.Text(ctx, costStr).Font(mono).FontSize(10.5).FontFeatures("tnum").FontWeight(500).TextColor(costTone).
 							SingleLine().Width(60).TextAlign(ui.End)
@@ -502,8 +574,15 @@ func (c *Controller) renderTelemetryModelTable(ctx *ui.Context, args telemetryCa
 
 			if len(snap.ModelStats) > 1 {
 				ui.Box(ctx).FillWidth().Height(0.5).Margin(2, 0).Background(hairline)
-				totCacheTone := CacheColor(totCacheRate, p)
-				totTokSummary := fmt.Sprintf("%s/%s/%s",
+				totCacheTone := p.Muted
+				if tot.hasCache {
+					totCacheTone = CacheColor(totCacheRate, p)
+				}
+				totCacheTxt := "—"
+				if tot.hasCache {
+					totCacheTxt = fmt.Sprintf("%.1f%%", totCacheRate*100.0)
+				}
+				totTokSummary := fmt.Sprintf("%s / %s / %s",
 					formatTokensCompact(totUncached),
 					formatTokensCompact(totCached),
 					formatTokensCompact(totOut),
@@ -517,16 +596,21 @@ func (c *Controller) renderTelemetryModelTable(ctx *ui.Context, args telemetryCa
 				ui.Row(ctx.Key("wire-model-total-"+blk.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Padding(2, 4, 0, 4).Children(func() {
 					ui.Text(ctx, tx.WireInspectorTotalRow()).FontSize(10.5).FontWeight(600).TextColor(p.Text).
 						SingleLine().Grow(1).MinWidth(100)
-					if !compact {
+					if showCalls {
 						ui.Text(ctx, fmt.Sprintf("%d", totCalls)).Font(mono).FontSize(10).FontFeatures("tnum").FontWeight(600).TextColor(p.Text).
 							SingleLine().Width(38).TextAlign(ui.End)
-						ui.Text(ctx, totTokSummary).Font(mono).FontSize(10).FontFeatures("tnum").FontWeight(500).TextColor(p.Text.Alpha(0.75)).
-							SingleLine().Width(116).TextAlign(ui.End)
 					}
-					ui.Text(ctx, fmt.Sprintf("%.1f%%", totCacheRate*100.0)).Font(mono).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(totCacheTone).
+					if showTokens {
+						ui.Text(ctx, totTokSummary).Font(mono).FontSize(10).FontFeatures("tnum").FontWeight(500).TextColor(p.Text.Alpha(0.75)).
+							SingleLine().Width(132).TextAlign(ui.End)
+					}
+					ui.Text(ctx, totCacheTxt).Font(mono).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(totCacheTone).
 						SingleLine().Width(44).TextAlign(ui.End)
-					ui.Text(ctx, totCostStr).Font(mono).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(totCostTone).
+					totCostEl := ui.Text(ctx, totCostStr).Font(mono).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(totCostTone).
 						SingleLine().Width(60).TextAlign(ui.End)
+					if diag.HasUnpricedModels && !diag.AllUnpriced {
+						totCostEl.Tooltip(tx.WireInspectorWhatIfHintPartial())
+					}
 				})
 			}
 		})
@@ -538,8 +622,9 @@ func (c *Controller) renderTelemetryModelTable(ctx *ui.Context, args telemetryCa
 	}
 }
 
-func (c *Controller) renderTelemetryWhatIfSection(ctx *ui.Context, args telemetryCardArgs, diag agentproto.CodexWireDiagnostics, compact bool) {
+func (c *Controller) renderTelemetryWhatIfSection(ctx *ui.Context, args telemetryCardArgs, diag agentproto.CodexWireDiagnostics) {
 	p, hairline, tx, blk, st, snap, mono := args.p, args.hairline, args.tx, args.blk, args.st, args.snap, args.mono
+	tight := args.paneW > 0 && args.paneW < 470
 	if len(snap.SingleModelEstimates) > 0 {
 		ui.Box(ctx).FillWidth().Height(0.5).Background(hairline)
 		ui.Column(ctx.Key("wire-whatif-sec-"+blk.ID)).FillWidth().Padding(6, 9, 8, 9).Gap(2).Children(func() {
@@ -549,10 +634,6 @@ func (c *Controller) renderTelemetryWhatIfSection(ctx *ui.Context, args telemetr
 					lowest = est
 				}
 			}
-			chevron := "▾"
-			if st.whatIfCollapsed {
-				chevron = "▸"
-			}
 			hdrBtn := ui.ButtonBase(ctx.Key("wire-whatif-toggle-"+blk.ID)).FillWidth().Radius(5).Padding(2, 4).
 				Label(tx.WireInspectorWhatIfTitle())
 			if hdrBtn.Hovered() {
@@ -560,16 +641,27 @@ func (c *Controller) renderTelemetryWhatIfSection(ctx *ui.Context, args telemetr
 			}
 			hdrBtn.Children(func() {
 				ui.Row(ctx).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(ctx, chevron).FontSize(10).TextColor(p.Text.Alpha(0.45)).SingleLine().Shrink(0)
-					ui.Text(ctx, tx.WireInspectorWhatIfTitle()).FontSize(10.5).FontWeight(600).TextColor(p.Text.Alpha(0.76)).SingleLine().Shrink(0)
+					chevTone := p.Text.Alpha(0.45)
+					if !st.whatIfCollapsed {
+						chevTone = p.Accent
+					}
+					ui.Box(ctx).Width(10).Height(12).Center().Shrink(0).Children(func() {
+						if st.whatIfCollapsed {
+							kit.WSChevronRightIcon.View(ctx, 10, chevTone)
+						} else {
+							kit.WSChevronDownIcon.View(ctx, 10, chevTone)
+						}
+					})
+					ui.Text(ctx, tx.WireInspectorWhatIfTitle()).FontSize(10.5).FontWeight(600).TextColor(p.Text.Alpha(0.76)).
+						SingleLine().Shrink(1).MinWidth(0).Ellipsis("…")
 					ui.Box(ctx).Grow(1).MinWidth(0)
 					if st.whatIfCollapsed {
 						ui.Text(ctx, tx.WireInspectorWhatIfLowestFmt(formatUSD(lowest.EstCostUSD), formatModelShort(lowest.Model))).
-							Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.50)).SingleLine().Ellipsis("…")
+							Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.50)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					} else if diag.HasUnpricedModels || diag.AllUnpriced {
-						ui.Text(ctx, tx.WireInspectorWhatIfHintPartial()).FontSize(10).TextColor(p.Warning.Alpha(0.85)).SingleLine().Ellipsis("…")
+						ui.Text(ctx, tx.WireInspectorWhatIfHintPartial()).FontSize(10).TextColor(p.Warning.Alpha(0.85)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					} else {
-						ui.Text(ctx, tx.WireInspectorWhatIfHintAll()).FontSize(10).TextColor(p.Text.Alpha(0.42)).SingleLine().Ellipsis("…")
+						ui.Text(ctx, tx.WireInspectorWhatIfHintAll()).FontSize(10).TextColor(p.Text.Alpha(0.42)).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					}
 				})
 			})
@@ -581,23 +673,24 @@ func (c *Controller) renderTelemetryWhatIfSection(ctx *ui.Context, args telemetr
 			if !st.whatIfCollapsed {
 				showDelta := !diag.HasUnpricedModels && !diag.AllUnpriced
 				ui.Row(ctx).FillWidth().Gap(6).AlignItems(ui.Center).Padding(2, 4, 2, 4).Children(func() {
-					ui.Text(ctx, tx.WireInspectorColModel()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.42)).SingleLine().Grow(1).MinWidth(100)
+					ui.Text(ctx, tx.WireInspectorColModel()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.42)).SingleLine().Grow(1).MinWidth(80)
 					ui.Text(ctx, tx.WireInspectorWhatIfColEst()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.42)).SingleLine().Width(64).TextAlign(ui.End)
-					if !compact {
+					if !tight {
 						ui.Text(ctx, tx.WireInspectorWhatIfColUnit()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.42)).SingleLine().Width(52).TextAlign(ui.End)
 					}
 					if showDelta {
-						ui.Text(ctx, tx.WireInspectorWhatIfColCompare()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.42)).SingleLine().Width(78).TextAlign(ui.End)
+						ui.Text(ctx, tx.WireInspectorWhatIfColCompare()).FontSize(10).FontWeight(500).TextColor(p.Text.Alpha(0.42)).
+							SingleLine().Width(104).TextAlign(ui.End).Tooltip(tx.WireInspectorWhatIfCompareTooltip())
 					}
 				})
 
 				for i, est := range snap.SingleModelEstimates {
 					mName := formatModelShort(est.Model)
 					ui.Row(ctx.Key(fmt.Sprintf("wire-whatif-row-%s-%d", blk.ID, i))).FillWidth().Gap(6).AlignItems(ui.Center).Padding(2, 4).Children(func() {
-						ui.Text(ctx, mName).Font(mono).FontSize(10.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(100)
+						ui.Text(ctx, mName).Font(mono).FontSize(10.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(80)
 						ui.Text(ctx, formatUSD(est.EstCostUSD)).Font(mono).FontSize(10.5).FontFeatures("tnum").FontWeight(600).TextColor(p.Text).
 							SingleLine().Width(64).TextAlign(ui.End)
-						if !compact {
+						if !tight {
 							ui.Text(ctx, formatUnitUSD(est.CostPer1MTokens)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.50)).
 								SingleLine().Width(52).TextAlign(ui.End)
 						}
@@ -615,7 +708,7 @@ func (c *Controller) renderTelemetryWhatIfSection(ctx *ui.Context, args telemetr
 								cmpTxt = tx.WireInspectorWhatIfSame()
 							}
 							ui.Text(ctx, cmpTxt).Font(mono).FontSize(10).FontFeatures("tnum").FontWeight(600).TextColor(cmpTone).
-								SingleLine().Width(78).TextAlign(ui.End)
+								SingleLine().Width(104).TextAlign(ui.End)
 						}
 					})
 				}
@@ -626,7 +719,7 @@ func (c *Controller) renderTelemetryWhatIfSection(ctx *ui.Context, args telemetr
 
 func (c *Controller) renderFilterTabs(
 	ctx *ui.Context, p kit.Palette, tx locales.Messages, blk BlockRef,
-	st *SessionState, turns []agentproto.CodexWireTurnSummary,
+	st *SessionState, turns []agentproto.CodexWireTurnSummary, paneW float32,
 ) {
 	var allN, lowCacheN, switchedN, devN, cmpN, spikeN int
 	for _, t := range turns {
@@ -654,56 +747,73 @@ func (c *Controller) renderFilterTabs(
 		id    string
 		label string
 		count int
+		tip   string
 	}{
-		{"", tx.WireInspectorFilterAllTurns(), allN},
-		{"low_cache", tx.WireInspectorFilterLowCache(), lowCacheN},
-		{"switched", tx.WireInspectorFilterSwitched(), switchedN},
-		{"compaction", tx.WireInspectorFilterHasCompaction(), cmpN},
-		{"dev", tx.WireInspectorFilterHasDev(), devN},
-		{"spike", tx.WireInspectorFilterHighDelta(), spikeN},
+		{"", tx.WireInspectorFilterAllTurns(), allN, tx.WireInspectorFilterAllTooltip()},
+		{"low_cache", tx.WireInspectorFilterLowCache(), lowCacheN, tx.WireInspectorFilterLowCacheTooltip()},
+		{"switched", tx.WireInspectorFilterSwitched(), switchedN, tx.WireInspectorFilterSwitchedTooltip()},
+		{"compaction", tx.WireInspectorFilterHasCompaction(), cmpN, tx.WireInspectorFilterCompactionTooltip()},
+		{"dev", tx.WireInspectorFilterHasDev(), devN, tx.WireInspectorFilterDevTooltip()},
+		{"spike", tx.WireInspectorFilterHighDelta(), spikeN, tx.WireInspectorFilterSpikeTooltip()},
 	}
 	hasExpanded := len(st.ExpandedTurns) > 0 || len(st.ExpandedGroups) > 0 || len(st.ExpandedEntries) > 0
+	tight := paneW > 0 && paneW < 420
+	tabGap := float32(13)
+	if tight {
+		tabGap = 10
+	}
 
 	mono := c.host.MonoFontFamily()
 	ui.Row(ctx.Key("wire-filter-row-" + blk.ID)).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.ScrollHorizontal(ctx.Key("wire-filter-scroll-"+blk.ID)).Grow(1).MinWidth(0).TrackScroll(&st.filterScroll).ScrollbarAxes(false, false).Children(func() {
-			ui.Row(ctx).Gap(13).AlignItems(ui.Center).Children(func() {
-				for _, f := range filters {
-					flt := f
-					active := st.FilterMode == flt.id
-					tabBtn := ui.ButtonBase(ctx.Key("wire-flt-"+blk.ID+"-"+flt.id)).
-						Shrink(0).Padding(2, 1, 0, 1).
-						Label(fmt.Sprintf("%s %d", flt.label, flt.count)).AccessSelected(active)
-					lblFg := p.Text.Alpha(0.54)
-					cntFg := p.Text.Alpha(0.36)
-					weight := 500
-					if active {
-						lblFg = p.Text
-						cntFg = p.Accent
-						weight = 600
-					} else if tabBtn.Hovered() {
-						lblFg = p.Text.Alpha(0.85)
-						cntFg = p.Text.Alpha(0.55)
-					}
-					tabBtn.Children(func() {
-						ui.Column(ctx).Gap(5).AlignItems(ui.Stretch).Children(func() {
-							ui.Row(ctx).Gap(4).AlignItems(ui.Baseline).Children(func() {
-								ui.Text(ctx, flt.label).FontSize(11.5).FontWeight(weight).TextColor(lblFg).SingleLine()
-								ui.Text(ctx, fmt.Sprintf("%d", flt.count)).Font(mono).FontSize(10).FontFeatures("tnum").FontWeight(weight).TextColor(cntFg).SingleLine()
+		ui.Box(ctx.Key("wire-filter-scroll-wrap-" + blk.ID)).Grow(1).MinWidth(0).Children(func() {
+			ui.ScrollHorizontal(ctx.Key("wire-filter-scroll-"+blk.ID)).FillWidth().TrackScroll(&st.filterScroll).ScrollbarAxes(false, false).Children(func() {
+				ui.Row(ctx).Gap(tabGap).AlignItems(ui.Center).Children(func() {
+					for _, f := range filters {
+						flt := f
+						active := st.FilterMode == flt.id
+						tabBtn := ui.ButtonBase(ctx.Key("wire-flt-"+blk.ID+"-"+flt.id)).
+							Shrink(0).Padding(2, 1, 0, 1).
+							Label(fmt.Sprintf("%s %d", flt.label, flt.count)).Tooltip(flt.tip).AccessSelected(active)
+						lblFg := p.Text.Alpha(0.54)
+						cntFg := p.Text.Alpha(0.36)
+						weight := 500
+						if active {
+							lblFg = p.Text
+							cntFg = p.Accent
+							weight = 600
+						} else if tabBtn.Hovered() {
+							lblFg = p.Text.Alpha(0.85)
+							cntFg = p.Text.Alpha(0.55)
+						}
+						tabBtn.Children(func() {
+							ui.Column(ctx).Gap(5).AlignItems(ui.Stretch).Children(func() {
+								ui.Row(ctx).Gap(4).AlignItems(ui.Baseline).Children(func() {
+									ui.Text(ctx, flt.label).FontSize(11.5).FontWeight(weight).TextColor(lblFg).SingleLine()
+									ui.Text(ctx, fmt.Sprintf("%d", flt.count)).Font(mono).FontSize(10).FontFeatures("tnum").FontWeight(weight).TextColor(cntFg).SingleLine()
+								})
+								barColor := ui.Color{}
+								if active {
+									barColor = p.Accent
+								}
+								ui.Box(ctx).FillWidth().Height(2).Radius(1).Background(barColor)
 							})
-							barColor := ui.Color{}
-							if active {
-								barColor = p.Accent
-							}
-							ui.Box(ctx).FillWidth().Height(2).Radius(1).Background(barColor)
 						})
-					})
-					tabBtn.OnClick(func() {
-						st.FilterMode = flt.id
-						ctx.Services().Invalidate()
-					})
-				}
+						tabBtn.OnClick(func() {
+							st.FilterMode = flt.id
+							ctx.Services().Invalidate()
+						})
+					}
+				})
 			})
+			fadeCol := p.Canvas
+			if st.filterScroll.X > 2 {
+				ui.Box(ctx.Key("wire-filter-fade-l-" + blk.ID)).Absolute().Left(0).Top(0).Bottom(0).Width(14).
+					LinearGradient(ui.LinearGradient{Angle: 90, From: fadeCol, To: fadeCol.Alpha(0)}).IgnoreInput(true)
+			}
+			if st.filterScroll.MaxX-st.filterScroll.X > 2 {
+				ui.Box(ctx.Key("wire-filter-fade-r-" + blk.ID)).Absolute().Right(0).Top(0).Bottom(0).Width(20).
+					LinearGradient(ui.LinearGradient{Angle: 90, From: fadeCol.Alpha(0), To: fadeCol}).IgnoreInput(true)
+			}
 		})
 
 		if st.ModelFilter != "" {
@@ -712,7 +822,8 @@ func (c *Controller) renderFilterTabs(
 				Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).
 				Label(chipLbl).Tooltip(tx.WireInspectorClearModelFilter())
 			clrBtn.Children(func() {
-				ui.Text(ctx, chipLbl).Font(mono).FontSize(10).FontWeight(600).TextColor(p.Accent).SingleLine()
+				ui.Text(ctx, chipLbl).Font(mono).FontSize(10).FontWeight(600).TextColor(p.Accent).SingleLine().
+					MaxWidth(140).Ellipsis("…")
 			})
 			clrBtn.OnClick(func() {
 				st.ModelFilter = ""
@@ -721,8 +832,13 @@ func (c *Controller) renderFilterTabs(
 		}
 
 		if hasExpanded {
-			colBtn := ui.ButtonBase(ctx.Key("wire-collapse-all-"+blk.ID)).Height(22).Padding(0, 6).Radius(5).Center().Shrink(0).
-				Label(tx.WireInspectorCollapseAll())
+			colBtn := ui.ButtonBase(ctx.Key("wire-collapse-all-" + blk.ID)).Height(22).Radius(5).Center().Shrink(0).
+				Label(tx.WireInspectorCollapseAll()).Tooltip(tx.WireInspectorCollapseAll())
+			if tight {
+				colBtn.Size(22, 22)
+			} else {
+				colBtn.Padding(0, 6)
+			}
 			colFg := p.Text.Alpha(0.52)
 			if colBtn.Pressed() {
 				colBtn.Background(p.Pressed)
@@ -732,7 +848,11 @@ func (c *Controller) renderFilterTabs(
 				colFg = p.Text
 			}
 			colBtn.Children(func() {
-				ui.Text(ctx, tx.WireInspectorCollapseAll()).FontSize(10.5).FontWeight(500).TextColor(colFg).SingleLine()
+				if tight {
+					kit.CollapseAllIcon.StandardView(ctx, colFg)
+				} else {
+					ui.Text(ctx, tx.WireInspectorCollapseAll()).FontSize(10.5).FontWeight(500).TextColor(colFg).SingleLine()
+				}
 			})
 			colBtn.OnClick(func() {
 				clear(st.ExpandedTurns)

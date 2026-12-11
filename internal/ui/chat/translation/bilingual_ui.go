@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/citation"
 	"kong/internal/client/prefs"
 	"kong/internal/translate"
 	"kong/internal/ui/kit"
@@ -162,7 +163,7 @@ func (ctrl *Controller) renderBilingualSubtextWithRail(
 	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Width(1.5).Radius(1).Background(opts.P.Accent.Alpha(railAlpha)).Shrink(0)
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			zhEl := workbench.RenderMarkdown(c, zhText, trMdOpts, streaming)
+			zhEl := workbench.RenderMarkdown(c, citation.ReadableLinks(zhText), trMdOpts, streaming)
 			if ctrl != nil && ctrl.host != nil {
 				ctrl.host.NoteStreamReveal(opts.BlockID, zhEl)
 			}
@@ -175,11 +176,11 @@ func (ctrl *Controller) renderBilingualSubtextWithRail(
 func (ctrl *Controller) RenderBilingualMarkdown(c *ui.Context, opts BilingualOpts) ui.Element {
 	zhSource, streaming, ok := ctrl.BilingualOverlayText(opts.Item)
 	if !ok {
-		return workbench.RenderMarkdown(c, opts.RenderText, opts.MdOpts, false)
+		return workbench.RenderMarkdown(c, citation.ReadableLinks(opts.RenderText), opts.MdOpts, false)
 	}
 	pairs := translate.AlignBilingualBlocks(opts.RenderText, zhSource, streaming)
 	if len(pairs) == 0 {
-		return workbench.RenderMarkdown(c, opts.RenderText, opts.MdOpts, false)
+		return workbench.RenderMarkdown(c, citation.ReadableLinks(opts.RenderText), opts.MdOpts, false)
 	}
 
 	trMdOpts := bilingualSubtextMarkdownOptions(opts)
@@ -216,18 +217,18 @@ func (ctrl *Controller) renderBilingualPair(
 		listCol.Children(func() {
 			for itemIdx, li := range pair.Items {
 				li := li
-				ui.Row(c.Key(idxKey+"-li-"+strconv.Itoa(itemIdx))).FillWidth().MinWidth(0).Gap(0).AlignItems(ui.Start).Children(func() {
+				ui.Row(c.Key(idxKey + "-li-" + strconv.Itoa(itemIdx))).FillWidth().MinWidth(0).Gap(0).AlignItems(ui.Start).Children(func() {
 					ui.Box(c).Width(markerW).Shrink(0).Padding(0, 4, 0, 0).Children(func() {
 						ui.Text(c, li.Marker).FontSize(opts.MdOpts.Theme.FontSize).LineHeight(opts.MdOpts.Theme.LineHeight).
 							TextColor(opts.Secondary).SingleLine()
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 						if li.English != "" {
-							enEl := workbench.RenderMarkdown(c, li.English, opts.MdOpts, false)
+							enEl := workbench.RenderMarkdown(c, citation.ReadableLinks(li.English), opts.MdOpts, false)
 							ctrl.registerBilingualCitation(c, opts, enEl)
 						}
 						if li.Chinese != "" {
-							zhEl := workbench.RenderMarkdown(c, li.Chinese, trMdOpts, li.Streaming)
+							zhEl := workbench.RenderMarkdown(c, citation.ReadableLinks(li.Chinese), trMdOpts, li.Streaming)
 							if ctrl != nil && ctrl.host != nil {
 								ctrl.host.NoteStreamReveal(opts.BlockID, zhEl)
 							}
@@ -239,13 +240,13 @@ func (ctrl *Controller) renderBilingualPair(
 		})
 
 	case pair.Kind == translate.BlockCode || pair.Kind == translate.BlockRule:
-		el := workbench.RenderMarkdown(c, pair.English, opts.MdOpts, false)
+		el := workbench.RenderMarkdown(c, citation.ReadableLinks(pair.English), opts.MdOpts, false)
 		ctrl.registerBilingualCitation(c, opts, el)
 
 	case pair.Kind == translate.BlockHeading:
 		ui.Column(c.Key(idxKey + "-hdr")).FillWidth().MinWidth(0).Gap(2).Children(func() {
 			if pair.English != "" {
-				enEl := workbench.RenderMarkdown(c, pair.English, opts.MdOpts, false)
+				enEl := workbench.RenderMarkdown(c, citation.ReadableLinks(pair.English), opts.MdOpts, false)
 				ctrl.registerBilingualCitation(c, opts, enEl)
 			}
 			if pair.Chinese != "" {
@@ -256,7 +257,7 @@ func (ctrl *Controller) renderBilingualPair(
 	default:
 		ui.Column(c.Key(idxKey + "-blk")).FillWidth().MinWidth(0).Gap(3.5).Children(func() {
 			if pair.English != "" {
-				enEl := workbench.RenderMarkdown(c, pair.English, opts.MdOpts, false)
+				enEl := workbench.RenderMarkdown(c, citation.ReadableLinks(pair.English), opts.MdOpts, false)
 				ctrl.registerBilingualCitation(c, opts, enEl)
 			}
 			if pair.Chinese != "" {

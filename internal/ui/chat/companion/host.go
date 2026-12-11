@@ -237,6 +237,7 @@ type Host interface {
 type Controller struct {
 	host          Host
 	notifExpanded map[string]bool
+	subagentCards map[string]*subagentCardState
 }
 
 // NewController creates a companion UI controller backed by host.

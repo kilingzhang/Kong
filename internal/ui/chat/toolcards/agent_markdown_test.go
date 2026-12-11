@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/citation"
 )
 
 func TestRenderAgentMarkdownElementRendersMarkdownAndKeepsTheme(t *testing.T) {
@@ -56,6 +57,57 @@ func TestRenderAgentMarkdownElementPreviewUsesOneLineSource(t *testing.T) {
 		if !tester.HasText(rendered) {
 			t.Fatalf("rendered Markdown %q is missing; texts=%v", rendered, tester.Texts())
 		}
+	}
+}
+
+func TestRenderAgentMarkdownElementShowsReadableCitationLabels(t *testing.T) {
+	cit := citation.Citation{
+		Version:       citation.Version,
+		EnvironmentID: "local",
+		ThreadID:      "thread",
+		MessageID:     "message",
+		Text:          "quoted passage",
+		Start:         0,
+		End:           citation.RuneLen("quoted passage"),
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+			Source: "See " + citation.Serialize(cit) + " for context.",
+			Opts:   &markdown.Options{Theme: markdown.DefaultTheme(c.Theme())},
+		})
+	}, 520, 160)
+	tester.Frame()
+
+	if tester.HasText("Assistant quote") {
+		t.Fatalf("agent Markdown kept the wire label: %v", tester.Texts())
+	}
+	if !tester.HasText("quoted passage") {
+		t.Fatalf("agent Markdown did not show the quoted text: %v", tester.Texts())
+	}
+}
+
+func TestRenderAgentMarkdownElementPlainFallbackHidesCitationMarkup(t *testing.T) {
+	cit := citation.Citation{
+		Version:       citation.Version,
+		EnvironmentID: "local",
+		ThreadID:      "thread",
+		MessageID:     "message",
+		Text:          "quoted passage",
+		Start:         0,
+		End:           citation.RuneLen("quoted passage"),
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+			Source: "See " + citation.Serialize(cit) + " for context.",
+		})
+	}, 520, 80)
+	tester.Frame()
+
+	if tester.HasText("kong-citation://") || tester.HasText("Assistant quote") {
+		t.Fatalf("plain fallback exposed citation markup: %v", tester.Texts())
+	}
+	if !tester.HasText("quoted passage") {
+		t.Fatalf("plain fallback did not show the quoted text: %v", tester.Texts())
 	}
 }
 

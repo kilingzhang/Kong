@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/workbench"
 )
 
@@ -34,9 +35,10 @@ func RenderAgentMarkdownElement(c *ui.Context, args AgentMarkdownElementOpts) ui
 	if src == "" {
 		return ui.Element{}
 	}
+	src = citation.ReadableLinks(src)
 	opts := args.Opts
 	if opts == nil || opts.Theme == nil {
-		return ui.Text(c, agentproto.CleanSubagentResultPreview(src, 0)).
+		return ui.Text(c, agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(src), 0)).
 			FontSize(11.5).TextColor(args.Tone).FillWidth().MinWidth(0)
 	}
 	previewCut := false
@@ -73,7 +75,7 @@ func RenderAgentMarkdownElement(c *ui.Context, args AgentMarkdownElementOpts) ui
 		width := float32(0)
 		if c != nil {
 			width, _ = c.MeasureText(0, ui.Span{
-				Text:   agentproto.CleanSubagentResultPreview(src, 0),
+				Text:   agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(src), 0),
 				Font:   opts.Theme.Font,
 				Size:   opts.Theme.FontSize,
 				Weight: opts.Theme.StrongWeight,

@@ -41,7 +41,7 @@ func NewAgentSessionReference(sess agentproto.Session, project string) AgentSess
 		ThreadID:  sess.ActiveNativeThreadID(),
 		AgentType: sess.EffectiveEngine(),
 		ServerID:  kit.AgentSessionServerID(sess),
-		Title:     strings.TrimSpace(sess.Title),
+		Title:     AgentSessionTitleText(sess.Title),
 		Project:   project,
 	}
 }
@@ -304,10 +304,37 @@ func (a *Controller) configureAgentSessionReferenceLink(link ui.Element, ref *Ag
 	})
 }
 
+// maxSessionTitlePasses bounds the rewrite. A reference created before titles
+// were cleaned carries the referenced session's stored title verbatim, and that
+// title can itself hold an older serialized reference. Each pass peels one
+// layer.
+const maxSessionTitlePasses = 4
+
+// AgentSessionTitleText converts a stored session title into display-safe
+// plain text.
+//
 // Titles can outlive the prompt excerpt that created them, including older
 // placeholders cut off in the middle of a serialized reference.
 func AgentSessionTitleText(title string) string {
+	for range maxSessionTitlePasses {
+		next := agentSessionTitlePass(title)
+		if next == title {
+			return next
+		}
+		title = next
+	}
+	// Nesting deeper than the pass budget still must not show wire markers.
+	if i := strings.Index(title, sessionReferenceOpen+"{"); i >= 0 {
+		title = title[:i]
+	}
+	return title
+}
+
+func agentSessionTitlePass(title string) string {
 	refs := CollectAgentPromptReferences(title)
+	// Only a pass that rewrote nothing complete may treat a remaining open
+	// tag as a truncated legacy title, matching citation.PromptDisplayText.
+	rewroteReference := slices.ContainsFunc(refs, func(ref AgentPromptReference) bool { return ref.Session != nil })
 	if len(refs) > 0 {
 		var text strings.Builder
 		cursor := 0
@@ -315,7 +342,7 @@ func AgentSessionTitleText(title string) string {
 			text.WriteString(title[cursor:ref.Start])
 			switch {
 			case ref.Session != nil:
-				text.WriteString(ref.Session.Title)
+				text.WriteString(citation.PromptDisplayText(ref.Session.Title))
 			case ref.Citation.IsFile():
 				text.WriteString(citation.Label(ref.Citation))
 			default:
@@ -326,8 +353,10 @@ func AgentSessionTitleText(title string) string {
 		text.WriteString(title[cursor:])
 		title = text.String()
 	}
-	if i := strings.Index(title, sessionReferenceOpen+"{"); i >= 0 {
-		title = title[:i]
+	if !rewroteReference {
+		if i := strings.Index(title, sessionReferenceOpen+"{"); i >= 0 {
+			title = title[:i]
+		}
 	}
 	return strings.TrimSpace(title)
 }

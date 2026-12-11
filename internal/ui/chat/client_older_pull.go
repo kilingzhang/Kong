@@ -418,6 +418,12 @@ func (a *Controller) markAgentPanesPrependAnchor(sessionID string) {
 		pv.ScrollAnchor.prependAnchorY = pv.Scroll.Y
 		pv.ScrollAnchor.prependAnchorMaxY = pv.Scroll.MaxY
 	}
+	if preview := a.sessionOverviewPanes[sessionID]; preview != nil && preview.pane != nil {
+		pv := preview.pane
+		pv.ScrollAnchor.prependAnchor = true
+		pv.ScrollAnchor.prependAnchorY = pv.Scroll.Y
+		pv.ScrollAnchor.prependAnchorMaxY = pv.Scroll.MaxY
+	}
 }
 
 func agentResolveEventItemKind(sv *SessionView, ev agentproto.SessionEvent) string {

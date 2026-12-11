@@ -80,7 +80,15 @@ type testHost struct {
 		id      string
 		settled bool
 	}
-	onRespondPending func(QuickRespondRequest)
+	searchScope             agentproto.SessionSearchScope
+	searchSemanticEnabled   bool
+	searchSemanticAvailable bool
+	searchRev               uint64
+	searchHits              map[string]agentproto.SessionSearchHit
+	searchSessions          []agentproto.Session
+	matchingSessions        []agentproto.Session
+	archivedSessions        []agentproto.Session
+	onRespondPending        func(QuickRespondRequest)
 }
 
 func (h *testHost) Tx(*ui.Context) locales.Messages {
@@ -104,13 +112,14 @@ func (h *testHost) EffectiveSidebarWidth(winW float32) float32 {
 func (h *testHost) AgentSurfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return kit.AgentSurfaces(h.material, t, p)
 }
-func (h *testHost) IndexRevision() uint64                   { return 1 }
-func (h *testHost) IndexMutationSeq() uint64                { return 0 }
-func (h *testHost) GatewayStateRev() uint64                 { return 0 }
-func (h *testHost) PendingRequestsRev() uint64              { return 0 }
-func (h *testHost) IndexSessions() []agentproto.Session     { return h.sessions }
-func (h *testHost) IndexProjects() []agentproto.Project     { return h.projects }
-func (h *testHost) ConfirmedOfflineRemoteHostsHash() uint64 { return 0 }
+func (h *testHost) IndexRevision() uint64                       { return 1 }
+func (h *testHost) IndexMutationSeq() uint64                    { return 0 }
+func (h *testHost) GatewayStateRev() uint64                     { return 0 }
+func (h *testHost) PendingRequestsRev() uint64                  { return 0 }
+func (h *testHost) IndexSessions() []agentproto.Session         { return h.sessions }
+func (h *testHost) IndexArchivedSessions() []agentproto.Session { return h.archivedSessions }
+func (h *testHost) IndexProjects() []agentproto.Project         { return h.projects }
+func (h *testHost) ConfirmedOfflineRemoteHostsHash() uint64     { return 0 }
 func (h *testHost) FindSession(id string) (agentproto.Session, bool) {
 	return findSessionByID(h.sessions, id)
 }
@@ -238,6 +247,64 @@ func (h *testHost) BindActivePaneToSession(id string) {
 	if h.onBind != nil {
 		h.onBind(id)
 	}
+}
+func (h *testHost) OpenSessionFromSearch(id string) {
+	h.BindActivePaneToSession(id)
+}
+func (h *testHost) SessionSearchScope() agentproto.SessionSearchScope {
+	return agentproto.NormalizeSessionSearchScope(string(h.searchScope))
+}
+func (h *testHost) CycleSessionSearchScope(string, bool) agentproto.SessionSearchScope {
+	h.searchScope = agentproto.NextSessionSearchScope(h.SessionSearchScope())
+	h.searchRev++
+	return h.searchScope
+}
+func (h *testHost) SessionSearchSemanticEnabled() bool   { return h.searchSemanticEnabled }
+func (h *testHost) SessionSearchSemanticAvailable() bool { return h.searchSemanticAvailable }
+func (h *testHost) ToggleSessionSearchSemantic(string) bool {
+	h.searchSemanticEnabled = !h.searchSemanticEnabled
+	h.searchRev++
+	return h.searchSemanticEnabled
+}
+func (h *testHost) SessionSearchQueryChanged(string, bool) {}
+func (h *testHost) SessionSearchWarmUp()                   {}
+func (h *testHost) SessionSearchHit(_, sessionID string) (agentproto.SessionSearchHit, bool) {
+	hit, ok := h.searchHits[sessionID]
+	return hit, ok
+}
+func (h *testHost) SessionSearchSessions(string) []agentproto.Session { return h.searchSessions }
+func (h *testHost) SessionSearchRev() uint64                          { return h.searchRev }
+func (h *testHost) SessionSearchBusy() bool                           { return false }
+func (h *testHost) SessionSearchNotice() string                       { return "" }
+func (h *testHost) MatchingSessions(query string) []agentproto.Session {
+	if h.matchingSessions != nil {
+		return h.matchingSessions
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	var out []agentproto.Session
+	for _, sess := range h.sessions {
+		if q == "" || strings.Contains(strings.ToLower(sess.Title), q) {
+			out = append(out, sess)
+		}
+	}
+	return out
+}
+func (h *testHost) SessionMatchesQuery(sess agentproto.Session, _ agentproto.Project, query string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	return q == "" || strings.Contains(strings.ToLower(sess.Title), q)
+}
+func (h *testHost) IsRemoteHostConfirmedOffline(serverID string) bool {
+	return h.offline[serverID]
+}
+func (h *testHost) FilteredProjects(query string) []agentproto.Project {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var out []agentproto.Project
+	for _, proj := range h.projects {
+		if q == "" || strings.Contains(strings.ToLower(proj.Name), q) {
+			out = append(out, proj)
+		}
+	}
+	return out
 }
 func (h *testHost) SetCompactSidebarOpen(bool) {}
 func (h *testHost) EnterPhoneThreadView()      {}

@@ -83,6 +83,38 @@ func TestSessionProposalCardRendersTLDRThroughMarkdown(t *testing.T) {
 	}
 }
 
+func TestSessionProposalCardHidesSessionReferenceWireText(t *testing.T) {
+	tx := locales.In("en")
+	var sources []string
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		RenderSessionProposalCard(c, SessionProposalCardOpts{
+			Palette: p,
+			Tones:   kit.AgentChatTones(0, c.Theme(), p),
+			Tx:      tx,
+			ItemKey: "proposal-ref",
+			Proposal: &agentproto.SessionProposalMeta{
+				ProposalID: "proposal-ref",
+				Status:     agentproto.SessionProposalPending,
+				Title:      "排查 " + testSessionReferenceWire,
+				TLDR:       "对比 " + testSessionReferenceWire + " 的日志",
+			},
+			RenderMarkdown: func(mc *ui.Context, src string, tone ui.Color, maxLines int) ui.Element {
+				sources = append(sources, src)
+				return ui.Text(mc.Key("rendered-"+src), src)
+			},
+		})
+	}, 520, 300)
+	tester.Frame()
+
+	if tester.HasText("session_") {
+		t.Fatalf("proposal card leaked wire text; texts=%v sources=%v", tester.Texts(), sources)
+	}
+	if !tester.HasText("排查 排查设备卡死") || !tester.HasText("对比 排查设备卡死 的日志") {
+		t.Fatalf("proposal card does not show the referenced session titles; texts=%v", tester.Texts())
+	}
+}
+
 func TestSessionProposalCardStatesAndClicks(t *testing.T) {
 	tx := locales.In("en")
 

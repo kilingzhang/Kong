@@ -171,7 +171,7 @@ func (a *Controller) isSessionVisibleInWorkspace(sessionID string) bool {
 // body events targeting background (non-visible) sessions so server pushes
 // update in-memory state with zero wasted UI redraws.
 func (a *Controller) AgentSessionEventRequiresRedraw(ev agentproto.SessionEvent) bool {
-	if ev.SessionID == "" || a.isSessionVisibleInWorkspace(ev.SessionID) {
+	if ev.SessionID == "" || a.sessionOverviewOpen || a.isSessionVisibleInWorkspace(ev.SessionID) {
 		return true
 	}
 	switch ev.Type {
@@ -318,6 +318,7 @@ func (a *Controller) SyncAgentAttachments() {
 			}
 		}
 	}
+	desired = mergeDesiredSessionSets(desired, a.sessionOverviewDesired())
 	pendingMetaDesired := a.collectPendingMetaDesired(desired)
 	keepAttached := mergeDesiredSessionSets(desired, pendingMetaDesired)
 

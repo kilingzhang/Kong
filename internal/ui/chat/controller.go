@@ -10,18 +10,21 @@ import (
 
 // Controller owns all chat UI, pane, session, draft, and stream state.
 type Controller struct {
-	Host             Host
-	gwMgr            *gateway.Manager
-	gw               *gateway.Runtime
-	prefs            *prefs.Preferences
-	State            FrontendState
-	PanelSelections  map[string]*PanelSelectionState
-	SelectionActions ChatSelectionActionRegistry
+	Host                 Host
+	gwMgr                *gateway.Manager
+	gw                   *gateway.Runtime
+	prefs                *prefs.Preferences
+	State                FrontendState
+	PanelSelections      map[string]*PanelSelectionState
+	SelectionActions     ChatSelectionActionRegistry
 	historyPins          map[string]struct{}
 	proposalBusy         map[string]string
 	lastInterruptAt      map[string]time.Time
 	lastResyncAt         map[string]time.Time
 	lastLateGitRefreshAt map[string]time.Time
+	sessionOverviewOpen  bool
+	sessionOverviewPanes map[string]*sessionOverviewPreviewPane
+	sessionSearch        sessionSearchRuntime
 }
 
 // New constructs a chat Controller wired to its platform/shell host and runtime.

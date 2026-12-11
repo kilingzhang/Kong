@@ -119,6 +119,10 @@ type SubagentRowArgs struct {
 	GutterMode  uint8 // 0 = standard/inline, 1 = A3 20pt left gutter, 2 = drawer rail-mounted node (+10pt), 3 = align settled row with active siblings
 	HoverStop   bool
 	ShowRoleTag bool
+	// MetaInline keeps the status and elapsed time next to the title instead of
+	// pinning them to the far edge. Use it when the row stands alone, so the
+	// eye does not have to cross the whole column to pair name and time.
+	MetaInline bool
 }
 
 // SubagentGroupArgs configures rendering a collapsible group of subagent timeline rows.

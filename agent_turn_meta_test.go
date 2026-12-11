@@ -346,6 +346,9 @@ func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
 	}
 }
 
+// While a turn runs, the status row below the reply owns the only live clock:
+// neither the first bubble nor mid-turn guidance shows a turn timer. Once the
+// turn finishes, exactly one bubble shows the turn's total.
 func TestAgentSteerBubbleRunsSingleTurnTimer(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
@@ -385,17 +388,29 @@ func TestAgentSteerBubbleRunsSingleTurnTimer(t *testing.T) {
 	// "Worked " is also a prefix of the tool-group summary "Worked for …";
 	// only turn timers count here.
 	groupPrefix := strings.TrimSuffix(tx.AgentWorkedFor("%s"), "%s")
-	worked := 0
-	for _, text := range tt.Texts() {
-		if groupPrefix != workedPrefix && strings.HasPrefix(text, groupPrefix) {
-			continue
+	countTurnTimers := func() int {
+		worked := 0
+		for _, text := range tt.Texts() {
+			if groupPrefix != workedPrefix && strings.HasPrefix(text, groupPrefix) {
+				continue
+			}
+			if strings.HasPrefix(text, workedPrefix) {
+				worked++
+			}
 		}
-		if strings.HasPrefix(text, workedPrefix) {
-			worked++
-		}
+		return worked
 	}
-	if worked != 1 {
-		t.Fatalf("expected exactly one turn timer, got %d, texts=%v", worked, tt.Texts())
+	if worked := countTurnTimers(); worked != 0 {
+		t.Fatalf("running turn must not show a bubble timer, got %d, texts=%v", worked, tt.Texts())
+	}
+
+	sv.Status = "idle"
+	sv.ActiveTurnID = ""
+	sv.Disclosures.TurnDurationMs = map[string]int64{"turn-timer": 95_000}
+	a.invalidateAllWindows()
+	tt.Frame()
+	if worked := countTurnTimers(); worked != 1 {
+		t.Fatalf("finished turn expected exactly one bubble timer, got %d, texts=%v", worked, tt.Texts())
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {

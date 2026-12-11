@@ -77,6 +77,8 @@ type sidebarRowRenderCtx struct {
 	pendingCount     int
 	pendingApprovals int
 	recentPosition   int
+	searchSubtitle   string
+	searchSemantic   bool
 	titleWeight      int
 	rowRole          sidebarRowRole
 	density          sidebarRowDensity
@@ -224,7 +226,11 @@ func (s *Controller) buildSidebarSessionRowElement(
 				s.shelves.SidebarRecentPosition = rc.recentPosition
 			}
 			s.h.EnterPhoneThreadView()
-			s.h.BindActivePaneToSession(sess.ID)
+			if sess.ArchivedAt != nil || sess.Status == "archived" {
+				s.h.OpenSessionFromSearch(sess.ID)
+			} else {
+				s.h.BindActivePaneToSession(sess.ID)
+			}
 		}
 		urgentUnread := rc.statusLabel != ""
 		isError := sess.Status == "error"
@@ -452,8 +458,11 @@ func (s *Controller) buildSidebarSessionMenuItems(c *ui.Context, rc *sidebarRowR
 		Run: func() {
 			s.search.RenamingSessionID = sess.ID
 			s.search.RenamingSessionSource = keyPrefix
+			// The field edits the title the user reads. It keeps the stored
+			// value as the unchanged baseline, so confirming a legacy title
+			// that still carries wire text stores the readable form.
 			s.search.RenameOriginalTitle = sess.Title
-			s.search.RenameDraft = sess.Title
+			s.search.RenameDraft = s.h.SessionTitleText(sess.Title)
 		},
 	})
 	regenLbl := tx.AgentRegenerateTitle()
@@ -759,12 +768,35 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 			Tooltip:        kit.SessionCheckoutTooltip(tx, checkout),
 		})
 	}
+	semanticTag := func() {
+		if !rc.searchSemantic {
+			return
+		}
+		ui.Box(c.Key(keyPrefix+"search-semantic-"+sess.ID)).
+			Padding(0, 4).Radius(4).Background(p.Accent.Alpha(0.14)).Shrink(0).
+			Children(func() {
+				ui.Text(c, tx.SidebarSearchSemanticTag()).
+					FontSize(max(9.5, metaFontSize-2)).FontWeight(600).
+					TextColor(p.Accent).SingleLine()
+			})
+	}
 
 	meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(metaLineH).
 		Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
 	meta.Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
-			if rc.flags.hideProjectMeta {
+			if subtitle := strings.TrimSpace(rc.searchSubtitle); subtitle != "" {
+				monogram(rc.monogramSize, rc.monogramRadius, func() float32 {
+					if phoneRoot {
+						return 8.5
+					}
+					return 7.5
+				}())
+				semanticTag()
+				ui.Text(c, subtitle).FontSize(metaFontSize).FontWeight(400).
+					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).
+					Tooltip(subtitle).Translate(0, -0.75)
+			} else if rc.flags.hideProjectMeta {
 				if checkout.Label != "" || checkout.IsWorktree {
 					checkoutTag(1)
 				}
@@ -775,6 +807,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 					}
 					return 7.5
 				}())
+				semanticTag()
 				hasCheckout := checkout.Label != "" || checkout.IsWorktree
 				projTxt := ui.Text(c, projText).FontSize(metaFontSize).FontWeight(400).
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
@@ -909,68 +942,5 @@ func (s *Controller) renderSidebarRowStatusBadge(c *ui.Context, rc *sidebarRowRe
 				FontSize(metaFontSize).FontWeight(400).FontFeatures("tnum").
 				TextColor(sideTones.Meta).SingleLine().Shrink(0)
 		}
-	}
-}
-
-func (s *Controller) renderSidebarRowPinAndSettle(c *ui.Context, pinSlot ui.Element, rc *sidebarRowRenderCtx, rowPadV, rowPadH float32) {
-	p, m, tx, sess := rc.p, rc.m, rc.tx, rc.sess
-	keyPrefix, actionLabel, actionIcon := rc.keyPrefix, rc.actionLabel, rc.actionIcon
-	titleLineH, pinW, pinH := rc.titleLineH, rc.pinW, rc.pinH
-	sideTones := rc.sideTones
-	active := rc.flags.active
-	activelyRunning, hasPin := rc.work.activelyRunning, rc.work.hasPin
-	rowHovered, showAction := rc.frame.rowHovered, rc.frame.showAction
-	if hasPin {
-		pb := ui.ButtonBase(c.Key(keyPrefix+"pin-"+sess.ID)).Size(pinW, pinH).Radius(4).Center().
-			Label(tx.AgentUnpinSession()).Tooltip(tx.AgentUnpinSession())
-		if activelyRunning {
-			// Keep the pin accessible as a separate button while the slot sets its position.
-			pb.AttachTo(pinSlot, ui.AnchorCenter, ui.AnchorCenter).AttachEdgeMargin(0)
-		} else {
-			pb.Absolute().Right(rowPadH).Top(rowPadV + (titleLineH-pinH)/2)
-		}
-		if pb.Pressed() {
-			pb.Background(p.Pressed)
-		} else if pb.Hovered() {
-			pb.Background(p.Hover)
-		}
-		kit.ApplyHoverColorTransition(c, pb)
-		pinIcon := kit.AgentPinIcon
-		pinTone := sideTones.Section
-		if active || rowHovered {
-			pinTone = sideTones.TitleRecede
-		}
-		if pb.Hovered() || pb.Pressed() {
-			pinIcon = kit.AgentPinSlashIcon
-			pinTone = p.Text
-		}
-		pb.Children(func() { pinIcon.StandardView(c, pinTone) })
-		pb.OnClick(func() { s.h.SetSessionPinned(sess.ID, false) })
-	}
-
-	if showAction {
-		actionRight := rowPadH
-		if hasPin {
-			actionRight += pinW + 4
-		}
-		action := ui.ButtonBase(c.Key(keyPrefix+"settle-"+sess.ID)).
-			Absolute().Right(actionRight).Top(rowPadV).Height(titleLineH).Padding(0, 5).Radius(5).Gap(3).
-			AlignItems(ui.Center).Justify(ui.Center).Label(actionLabel)
-		if action.Pressed() {
-			action.Background(p.Pressed)
-		} else if action.Hovered() {
-			action.Background(p.Hover)
-		}
-		kit.ApplySubtleFadeEnterExit(c, action, 0)
-		tone := sideTones.Section
-		if action.Hovered() || action.Pressed() {
-			tone = p.Text
-		}
-		action.Children(func() {
-			actionIcon.StandardView(c, tone).Shrink(0)
-			ui.Text(c, actionLabel).FontSize(max(11, m.FontSize-2)).FontWeight(400).
-				TextColor(tone).SingleLine().Shrink(0)
-		})
-		action.OnClick(func() { s.h.ToggleSessionSettled(sess.ID) })
 	}
 }

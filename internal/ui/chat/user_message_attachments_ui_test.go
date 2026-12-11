@@ -77,10 +77,10 @@ func (h *userBubbleMDHost) NormalizeServerID(s string) string {
 	}
 	return s
 }
-func (h *userBubbleMDHost) CanOpenInLocalHostShell(string) bool    { return false }
-func (h *userBubbleMDHost) Messages(*ui.Context) locales.Messages  { return locales.In("zh-Hans") }
-func (h *userBubbleMDHost) Msg() locales.Messages                  { return locales.In("zh-Hans") }
-func (h *userBubbleMDHost) Language() string                       { return "zh-Hans" }
+func (h *userBubbleMDHost) CanOpenInLocalHostShell(string) bool            { return false }
+func (h *userBubbleMDHost) Messages(*ui.Context) locales.Messages          { return locales.In("zh-Hans") }
+func (h *userBubbleMDHost) Msg() locales.Messages                          { return locales.In("zh-Hans") }
+func (h *userBubbleMDHost) Language() string                               { return "zh-Hans" }
 func (h *userBubbleMDHost) ThemePalette(_ bool, p kit.Palette) kit.Palette { return p }
 func (h *userBubbleMDHost) ChatTones(t *ui.Theme, p kit.Palette) markdownui.Tones {
 	at := kit.AgentChatTones(0, t, p)
@@ -111,7 +111,7 @@ func (h *userBubbleTestHost) Markdown() *markdownui.Controller         { return 
 func (h *userBubbleTestHost) Voice() *voiceui.Controller               { return nil }
 func (h *userBubbleTestHost) Material() int                            { return 0 }
 func (h *userBubbleTestHost) AgentMotionDisabled(*ui.Context) bool     { return true }
-func (h *userBubbleTestHost) ServerConnected() bool { return false }
+func (h *userBubbleTestHost) ServerConnected() bool                    { return false }
 func (h *userBubbleTestHost) NewMarkdownImageLoader(string, *kongrpc.Client, string, bool) func(string) (ui.ImageSource, error) {
 	return nil
 }
@@ -120,8 +120,14 @@ func (h *userBubbleTestHost) EngineInstalledStatusForServer(string, string) (boo
 }
 func (h *userBubbleTestHost) ClaudeSlashCommandsForServer(string) []string      { return nil }
 func (h *userBubbleTestHost) AntigravitySlashCommandsForServer(string) []string { return nil }
-func (h *userBubbleTestHost) Tx(*ui.Context) locales.Messages          { return locales.In("zh-Hans") }
-func (h *userBubbleTestHost) EnsureLayout() *kit.WorkspaceLayout       { return h.layout }
+func (h *userBubbleTestHost) Tx(*ui.Context) locales.Messages                   { return locales.In("zh-Hans") }
+func (h *userBubbleTestHost) EngineDisplayLabel(_ locales.Messages, engine string) string {
+	if engine == "" {
+		return "Codex"
+	}
+	return engine
+}
+func (h *userBubbleTestHost) EnsureLayout() *kit.WorkspaceLayout { return h.layout }
 func (h *userBubbleTestHost) ThemePalette(_ bool, p kit.Palette) kit.Palette {
 	return p
 }
@@ -576,6 +582,128 @@ func TestAgentUserMessageInlineMediaCitationCardsGallery(t *testing.T) {
 		tt.SetDark(true)
 		tt.Frame()
 		savePNG("user-bubble-inline-media-dark.png")
+	}
+}
+
+func TestAgentUserCitationCardsFitNarrowBubble(t *testing.T) {
+	root := t.TempDir()
+	const longName = "paste-179689961256458000.png"
+	comment := "This rendered result must stay inside the bubble and must not reach the action buttons."
+	fileCitation := citpkg.Citation{
+		Version:   citpkg.Version,
+		Path:      filepath.Join(root, longName),
+		MediaKind: agentproto.MediaKindLocalImage,
+		Name:      longName,
+		Comment:   &comment,
+	}
+	quote := strings.Repeat("An earlier reply must wrap inside the narrow bubble. ", 4)
+	quoteComment := "A quoted reply with a comment must not extend past the bubble."
+	quoteCitation := citpkg.Citation{
+		Version:       citpkg.Version,
+		EnvironmentID: "local",
+		ThreadID:      "thread-narrow",
+		MessageID:     "message-narrow",
+		Text:          quote,
+		Comment:       &quoteComment,
+		Start:         0,
+		End:           citpkg.RuneLen(quote),
+	}
+	sessionRef := AgentSessionReference{
+		Title:     "A very long referenced session title that should ellipsize inside the chip",
+		SessionID: "sess-narrow-reference",
+		AgentType: "codex",
+		ServerID:  "local",
+	}
+
+	fake := newFakeChatHost()
+	ctrl, _ := newTestChatController(fake)
+	blk := &kit.UIBlock{ID: "blk-narrow-citation", Kind: kit.BlockKindAgentChat, ProjectID: "proj-1", SessionID: "sess-narrow"}
+	ctrl.State.Index.Projects = []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: root}}
+	ctrl.Host = &userBubbleTestHost{
+		backgroundRunningTestHost: &backgroundRunningTestHost{fakeChatHost: fake},
+		trans:                     &translationui.Controller{},
+		md:                        markdownui.New(&userBubbleMDHost{}),
+		layout:                    &kit.WorkspaceLayout{Blocks: map[string]*kit.UIBlock{blk.ID: blk}},
+	}
+	sv := ctrl.State.EnsureSessionView(blk.SessionID)
+	pv := ctrl.State.EnsurePaneView(blk.ID)
+	tx := locales.In("zh-Hans")
+	fileItem := &AgentRenderItem{
+		ID:     "u-narrow-file-citation",
+		TurnID: "t-narrow-file",
+		Kind:   "user",
+		Text:   citpkg.Serialize(fileCitation),
+	}
+	quoteItem := &AgentRenderItem{
+		ID:     "u-narrow-quote-citation",
+		TurnID: "t-narrow-quote",
+		Kind:   "user",
+		Text:   citpkg.Serialize(quoteCitation),
+	}
+	mixedItem := &AgentRenderItem{
+		ID:     "u-narrow-mixed-citation",
+		TurnID: "t-narrow-mixed",
+		Kind:   "user",
+		Text: "Compare this file " + citpkg.Serialize(fileCitation) + " with this quote " +
+			citpkg.Serialize(quoteCitation) + " and this session " + sessionRef.PromptText() + " before continuing.",
+	}
+
+	const windowW float32 = 400
+	const padding float32 = 16
+	view := func(c *ui.Context) {
+		tTheme := c.Theme()
+		p := kit.Colors(tTheme.Dark)
+		tones := kit.AgentChatTones(0, tTheme, p)
+		ui.Column(c.Key("narrow-citation-gallery")).Fill().Padding(padding).Gap(12).
+			Background(p.Canvas).AlignItems(ui.End).Children(func() {
+			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
+				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
+				BlockID: blk.ID, ProjectRoot: root, Item: fileItem, PaneW: windowW,
+			})
+			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
+				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
+				BlockID: blk.ID, ProjectRoot: root, Item: quoteItem, PaneW: windowW,
+			})
+			ctrl.renderAgentUserBubbleBox(c, agentUserBubbleBoxArgs{
+				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
+				BlockID: blk.ID, ProjectRoot: root, Item: mixedItem, PaneW: windowW,
+			})
+		})
+	}
+
+	tt := ui.NewTesterWith(view, 400, 540, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	tt.SetScale(2)
+	tt.Frame()
+
+	var links []ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleLink && info.Bounds.W > 0 {
+			links = append(links, info)
+		}
+	}
+	if len(links) < 4 {
+		t.Fatalf("expected file, quote, and session references to render, got %d links; access=%v", len(links), tt.AccessAll())
+	}
+	rightEdge := windowW - padding
+	for _, link := range links {
+		if got := link.Bounds.X + link.Bounds.W; got > rightEdge+0.5 {
+			t.Fatalf("citation card %q ends at %.1f, past the %0.f-wide bubble edge %.1f: %+v",
+				link.Name, got, windowW, rightEdge, link.Bounds)
+		}
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		_ = os.MkdirAll(dir, 0o755)
+		f, err := os.Create(filepath.Join(dir, "user-file-citation-narrow.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

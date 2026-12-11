@@ -3,7 +3,6 @@ package wireinspector
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -11,13 +10,20 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
-	"kong/internal/ui/kit"
 )
 
 const (
 	refreshDebounceDuration       = 300 * time.Millisecond
 	spikeThreshold          int64 = 10_000
+	maxTrackedSessions            = 24
+	copyFeedbackTTL               = 1500 * time.Millisecond
 )
+
+type refreshFlags struct {
+	pending bool
+	queued  bool
+	force   bool
+}
 
 // SessionState holds per-session wire trace snapshots and disclosure state.
 type SessionState struct {
@@ -32,6 +38,7 @@ type SessionState struct {
 	ExpandedEntries map[string]bool
 	loadedTurns     map[int][]agentproto.CodexWireTraceEntry
 	loadingTurns    map[int]bool
+	turnErrs        map[int]string
 	newestFirst     bool
 	Loading         bool
 	LoadedOnce      bool
@@ -40,7 +47,8 @@ type SessionState struct {
 	lastRPCSeq      uint64
 	Snapshot        agentproto.CodexWireTraceSnapshot
 	refreshTimer    *time.Timer
-	refreshPending  bool
+	refresh         refreshFlags
+	lastUsed        time.Time
 	copiedKey       string
 	copiedAt        time.Time
 }
@@ -64,7 +72,11 @@ func (c *Controller) State(sessionID string) *SessionState {
 	if c == nil || sessionID == "" {
 		return nil
 	}
-	return c.states[sessionID]
+	st := c.states[sessionID]
+	if st != nil {
+		st.lastUsed = time.Now()
+	}
+	return st
 }
 
 // EnsureState returns the SessionState for sessionID, initializing maps on first access.
@@ -74,16 +86,19 @@ func (c *Controller) EnsureState(sessionID string) *SessionState {
 	}
 	st := c.states[sessionID]
 	if st == nil {
+		c.evictIdleState()
 		st = &SessionState{
 			ExpandedTurns:   make(map[string]bool),
 			ExpandedGroups:  make(map[string]bool),
 			ExpandedEntries: make(map[string]bool),
 			loadedTurns:     make(map[int][]agentproto.CodexWireTraceEntry),
 			loadingTurns:    make(map[int]bool),
+			turnErrs:        make(map[int]string),
 			newestFirst:     true,
 		}
 		c.states[sessionID] = st
 	}
+	st.lastUsed = time.Now()
 	if st.ExpandedTurns == nil {
 		st.ExpandedTurns = make(map[string]bool)
 	}
@@ -99,10 +114,39 @@ func (c *Controller) EnsureState(sessionID string) *SessionState {
 	if st.loadingTurns == nil {
 		st.loadingTurns = make(map[int]bool)
 	}
+	if st.turnErrs == nil {
+		st.turnErrs = make(map[int]string)
+	}
 	return st
 }
 
-// CloseSession cancels any pending debounced refresh timer for sessionID.
+// evictIdleState drops the least recently used state that no open inspector or
+// context popover references, keeping the per-session snapshot cache bounded.
+func (c *Controller) evictIdleState() {
+	if len(c.states) < maxTrackedSessions {
+		return
+	}
+	var oldestID string
+	var oldest time.Time
+	for sid, st := range c.states {
+		if c.host != nil && (c.host.IsWireInspectorOpenForSession(sid) || c.host.IsContextPopoverOpenForSession(sid)) {
+			continue
+		}
+		if oldestID == "" || st.lastUsed.Before(oldest) {
+			oldestID, oldest = sid, st.lastUsed
+		}
+	}
+	if oldestID == "" {
+		return
+	}
+	if st := c.states[oldestID]; st != nil && st.refreshTimer != nil {
+		st.refreshTimer.Stop()
+	}
+	delete(c.states, oldestID)
+}
+
+// CloseSession cancels pending refreshes and marks the cached snapshot stale so
+// reopening the inspector fetches current protocol data.
 func (c *Controller) CloseSession(sessionID string) {
 	if c == nil || sessionID == "" {
 		return
@@ -112,7 +156,9 @@ func (c *Controller) CloseSession(sessionID string) {
 			st.refreshTimer.Stop()
 			st.refreshTimer = nil
 		}
-		st.refreshPending = false
+		st.refresh = refreshFlags{}
+		st.LoadedOnce = false
+		st.lastUsed = time.Time{}
 	}
 }
 
@@ -144,10 +190,10 @@ func (c *Controller) MaybeScheduleRefresh(sessionID, eventType string) {
 		c.FetchTrace(sessionID, false)
 		return
 	}
-	if st.refreshPending {
+	if st.refresh.pending {
 		return
 	}
-	st.refreshPending = true
+	st.refresh.pending = true
 	if st.refreshTimer != nil {
 		st.refreshTimer.Stop()
 	}
@@ -158,7 +204,7 @@ func (c *Controller) MaybeScheduleRefresh(sessionID, eventType string) {
 			if cur == nil {
 				return
 			}
-			cur.refreshPending = false
+			cur.refresh.pending = false
 			cur.refreshTimer = nil
 			if !c.host.IsWireInspectorOpenForSession(sid) && !c.host.IsContextPopoverOpenForSession(sid) {
 				return
@@ -175,6 +221,8 @@ func (c *Controller) FetchTrace(sessionID string, forceFull bool) {
 	}
 	st := c.EnsureState(sessionID)
 	if st.Loading {
+		st.refresh.queued = true
+		st.refresh.force = st.refresh.force || forceFull
 		return
 	}
 	if !c.host.HasControlBackendForSession(sessionID) {
@@ -198,10 +246,15 @@ func (c *Controller) FetchTrace(sessionID string, forceFull bool) {
 			if c.host.ServerGenForSession(sessionID) != gen {
 				return
 			}
+			queued, queuedForce := cur.refresh.queued, cur.refresh.force
+			cur.refresh.queued, cur.refresh.force = false, false
 			if err != nil {
 				cur.LoadErr = err.Error()
 				cur.LoadedOnce = true
 				c.host.InvalidateAllWindows()
+				if queued {
+					c.FetchTrace(sessionID, queuedForce)
+				}
 				return
 			}
 			if res.Unchanged && res.RPCSeq != cur.lastRPCSeq && afterOffset > 0 {
@@ -217,11 +270,13 @@ func (c *Controller) FetchTrace(sessionID string, forceFull bool) {
 			cur.lastOffset = res.FileOffset
 			cur.lastRPCSeq = res.RPCSeq
 			cur.Snapshot = res
-			if forceFull {
-				clear(cur.loadedTurns)
-			} else if len(res.Turns) > 0 {
-				delete(cur.loadedTurns, res.Turns[len(res.Turns)-1].Index)
+			pruneTurnDetailCache(cur, res.Turns)
+			if queued {
+				c.FetchTrace(sessionID, queuedForce)
+				return
 			}
+			c.refreshLiveTurnDetail(sessionID, cur, res.Turns)
+			c.refetchExpandedTurnDetails(sessionID, cur, res.Turns)
 			c.host.InvalidateAllWindows()
 		}
 		if c.host.IsRuntimeReady() {
@@ -231,6 +286,83 @@ func (c *Controller) FetchTrace(sessionID string, forceFull bool) {
 		}
 	}
 	c.host.RunAsyncRPC(run)
+}
+
+func turnNeedsDetail(turn agentproto.CodexWireTurnSummary) bool {
+	if turn.EntriesTrimmed || len(turn.Entries) == 0 {
+		return true
+	}
+	for _, entry := range turn.Entries {
+		if entry.Truncated {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneTurnDetailCache drops cached full entries for turns that are no longer
+// present or no longer expanded. Expanded turns keep their detail visible while
+// the next update is fetched.
+func pruneTurnDetailCache(st *SessionState, turns []agentproto.CodexWireTurnSummary) {
+	keep := make(map[int]bool, len(turns))
+	for _, turn := range turns {
+		if st.ExpandedTurns[wireTurnKey(turn)] {
+			keep[turn.Index] = true
+		}
+	}
+	for index := range st.loadedTurns {
+		if !keep[index] {
+			delete(st.loadedTurns, index)
+		}
+	}
+	for index := range st.turnErrs {
+		if !keep[index] {
+			delete(st.turnErrs, index)
+		}
+	}
+}
+
+// refetchExpandedTurnDetails restores per-turn detail for expanded turns whose
+// snapshot entries were dropped, trimmed, or capped by the latest trace update.
+func (c *Controller) refetchExpandedTurnDetails(
+	sessionID string, st *SessionState, turns []agentproto.CodexWireTurnSummary,
+) {
+	for _, turn := range turns {
+		if !st.ExpandedTurns[wireTurnKey(turn)] {
+			continue
+		}
+		if _, loaded := st.loadedTurns[turn.Index]; loaded {
+			continue
+		}
+		if st.loadingTurns[turn.Index] || st.turnErrs[turn.Index] != "" {
+			continue
+		}
+		if !turnNeedsDetail(turn) {
+			continue
+		}
+		c.fetchTraceTurn(sessionID, turn.Index)
+	}
+}
+
+// refreshLiveTurnDetail keeps an expanded latest turn current without clearing
+// its previously loaded detail, so the raw view never flashes capped content.
+func (c *Controller) refreshLiveTurnDetail(
+	sessionID string, st *SessionState, turns []agentproto.CodexWireTurnSummary,
+) {
+	if len(turns) == 0 {
+		return
+	}
+	turn := turns[len(turns)-1]
+	if !st.ExpandedTurns[wireTurnKey(turn)] {
+		return
+	}
+	if _, loaded := st.loadedTurns[turn.Index]; !loaded {
+		return
+	}
+	if st.loadingTurns[turn.Index] || st.turnErrs[turn.Index] != "" {
+		return
+	}
+	c.fetchTraceTurn(sessionID, turn.Index)
 }
 
 func (c *Controller) fetchTraceTurn(sessionID string, turnIndex int) {
@@ -257,7 +389,10 @@ func (c *Controller) fetchTraceTurn(sessionID string, turnIndex int) {
 			if c.host.ServerGenForSession(sessionID) != gen {
 				return
 			}
-			if err == nil {
+			if err != nil {
+				cur.turnErrs[turnIndex] = err.Error()
+			} else {
+				delete(cur.turnErrs, turnIndex)
 				cur.loadedTurns[turnIndex] = res.Entries
 			}
 			c.host.InvalidateAllWindows()
@@ -282,51 +417,86 @@ type pairedStep struct {
 }
 
 func (s pairedStep) deltaTokens() int64 {
-	if s.output != nil && s.output.DeltaInputTokens != 0 {
-		return s.output.DeltaInputTokens
+	if s.call != nil && s.output != nil {
+		if s.call.DeltaInputTokens == s.output.DeltaInputTokens {
+			return s.output.DeltaInputTokens
+		}
+		return s.call.DeltaInputTokens + s.output.DeltaInputTokens
 	}
 	if s.call != nil && s.call.DeltaInputTokens != 0 {
 		return s.call.DeltaInputTokens
+	}
+	if s.output != nil {
+		return s.output.DeltaInputTokens
 	}
 	return s.thinking.DeltaInputTokens
 }
 
 func (s pairedStep) cacheRate() (float64, bool) {
-	if s.output != nil && s.output.HasCacheRate {
-		return s.output.CacheHitRate, true
+	rate, _, ok := s.cacheSample()
+	return rate, ok
+}
+
+func (s pairedStep) cacheSample() (float64, int64, bool) {
+	var rate float64
+	var weight int64
+	switch {
+	case s.output != nil && s.output.HasCacheRate:
+		rate, weight = s.output.CacheHitRate, s.output.InputTokens
+	case s.call != nil && s.call.HasCacheRate:
+		rate, weight = s.call.CacheHitRate, s.call.InputTokens
+	case s.isThinking && s.thinking.HasCacheRate:
+		rate, weight = s.thinking.CacheHitRate, s.thinking.InputTokens
+	default:
+		return 0, 0, false
 	}
-	if s.call != nil && s.call.HasCacheRate {
-		return s.call.CacheHitRate, true
+	if weight <= 0 {
+		switch {
+		case s.call != nil && s.call.InputTokens > 0:
+			weight = s.call.InputTokens
+		case s.output != nil && s.output.InputTokens > 0:
+			weight = s.output.InputTokens
+		case s.thinking.InputTokens > 0:
+			weight = s.thinking.InputTokens
+		}
 	}
-	return s.thinking.CacheHitRate, s.thinking.HasCacheRate
+	if weight <= 0 {
+		weight = 1
+	}
+	return rate, weight, true
 }
 
 func (s pairedStep) costUSD() float64 {
-	var c float64
+	if s.call != nil && s.output != nil {
+		if s.call.CostUSD == s.output.CostUSD {
+			return s.output.CostUSD
+		}
+		return s.call.CostUSD + s.output.CostUSD
+	}
 	if s.call != nil {
-		c += s.call.CostUSD
+		return s.call.CostUSD
 	}
 	if s.output != nil {
-		c += s.output.CostUSD
+		return s.output.CostUSD
 	}
 	if s.isThinking {
-		c += s.thinking.CostUSD
+		return s.thinking.CostUSD
 	}
-	return c
+	return 0
 }
 
 type turnSegment struct {
-	id         string
-	isExecRun  bool
-	single     *agentproto.CodexWireTraceEntry
-	steps      []pairedStep
-	toolCount  int
-	thinkCount int
-	deltaSum   int64
-	costSum    float64
-	bytesSum   int
-	cacheSum   float64
-	cacheN     int
+	id          string
+	isExecRun   bool
+	single      *agentproto.CodexWireTraceEntry
+	steps       []pairedStep
+	toolCount   int
+	thinkCount  int
+	deltaSum    int64
+	costSum     float64
+	bytesSum    int
+	cacheSum    float64
+	cacheWeight int64
 }
 
 func isExecStepKind(kind string) bool {
@@ -346,21 +516,11 @@ func buildTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEntry)
 		steps := make([]pairedStep, 0, len(runBuf))
 		callIndexByID := make(map[string]int)
 		var toolCount, thinkCount int
-		var deltaSum int64
-		var costSum float64
 		var bytesSum int
-		var cacheSum float64
-		var cacheN int
 
 		for _, e := range runBuf {
 			ev := e
 			bytesSum += ev.RawBytes
-			deltaSum += ev.DeltaInputTokens
-			costSum += ev.CostUSD
-			if ev.HasCacheRate {
-				cacheSum += ev.CacheHitRate
-				cacheN++
-			}
 			switch ev.Kind {
 			case "reasoning":
 				thinkCount++
@@ -386,23 +546,39 @@ func buildTurnSegments(turnKey string, entries []agentproto.CodexWireTraceEntry)
 						continue
 					}
 				}
+				toolCount++
 				steps = append(steps, pairedStep{
 					id:     ev.ID,
 					output: &ev,
 				})
 			}
 		}
+		// Summarize per paired step, not per raw entry: a tool call and its
+		// output can carry the same usage annotation, and counting both would
+		// double-report the group total.
+		var deltaSum int64
+		var costSum float64
+		var cacheSum float64
+		var cacheWeight int64
+		for _, step := range steps {
+			deltaSum += step.deltaTokens()
+			costSum += step.costUSD()
+			if rate, weight, ok := step.cacheSample(); ok {
+				cacheSum += rate * float64(weight)
+				cacheWeight += weight
+			}
+		}
 		segs = append(segs, turnSegment{
-			id:         fmt.Sprintf("%s-grp-%d", turnKey, runIdx),
-			isExecRun:  true,
-			steps:      steps,
-			toolCount:  toolCount,
-			thinkCount: thinkCount,
-			deltaSum:   deltaSum,
-			costSum:    costSum,
-			bytesSum:   bytesSum,
-			cacheSum:   cacheSum,
-			cacheN:     cacheN,
+			id:          fmt.Sprintf("%s-grp-%d", turnKey, runIdx),
+			isExecRun:   true,
+			steps:       steps,
+			toolCount:   toolCount,
+			thinkCount:  thinkCount,
+			deltaSum:    deltaSum,
+			costSum:     costSum,
+			bytesSum:    bytesSum,
+			cacheSum:    cacheSum,
+			cacheWeight: cacheWeight,
 		})
 		runBuf = runBuf[:0]
 	}
@@ -517,268 +693,4 @@ func turnMatchesModel(t agentproto.CodexWireTurnSummary, modelFilter string) boo
 		}
 	}
 	return false
-}
-
-func formatUnitUSD(per1M float64) string {
-	if per1M <= 0 {
-		return "—"
-	}
-	if per1M < 0.01 {
-		return fmt.Sprintf("$%.3f", per1M)
-	}
-	return fmt.Sprintf("$%.2f", per1M)
-}
-
-func kindStyle(kind string, p kit.Palette) (label string, tone ui.Color) {
-	switch kind {
-	case "developer":
-		return "DEV", p.Accent
-	case "rpc":
-		return "RPC", p.Accent
-	case "user":
-		return "USER", p.Text.Alpha(0.55)
-	case "assistant":
-		return "ASST", p.Success
-	case "reasoning":
-		return "THINK", p.Muted
-	case "tool_call":
-		return "TOOL", p.Warning
-	case "tool_output":
-		return "OUT", p.Accent
-	case "compaction":
-		return "CMP", p.Danger
-	default:
-		return strings.ToUpper(kind), p.Muted
-	}
-}
-
-func deltaColor(delta int64, p kit.Palette) ui.Color {
-	switch {
-	case delta < 0:
-		return p.Success
-	case delta >= 30_000:
-		return p.Danger
-	case delta >= 12_000:
-		return p.Warning
-	default:
-		return p.Muted
-	}
-}
-
-func formatTokensCompact(n int64) string {
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var s string
-	switch {
-	case n >= 100_000_000:
-		s = fmt.Sprintf("%.0fM", float64(n)/1_000_000.0)
-	case n >= 1_000_000:
-		s = fmt.Sprintf("%.1fM", float64(n)/1_000_000.0)
-	case n >= 100_000:
-		s = fmt.Sprintf("%.0fK", float64(n)/1_000.0)
-	case n >= 1_000:
-		s = fmt.Sprintf("%.1fK", float64(n)/1_000.0)
-	default:
-		s = fmt.Sprintf("%d", n)
-	}
-	if neg {
-		return "-" + s
-	}
-	return s
-}
-
-func formatModelTransition(models []string, fallback string) string {
-	if len(models) == 0 {
-		return formatModelShort(fallback)
-	}
-	first := formatModelShort(models[0])
-	if len(models) == 1 {
-		return first
-	}
-	last := formatModelShort(models[len(models)-1])
-	if first == last {
-		return first
-	}
-	p1 := strings.Split(first, "-")
-	p2 := strings.Split(last, "-")
-	common := 0
-	for common < len(p1)-1 && common < len(p2)-1 && p1[common] == p2[common] {
-		common++
-	}
-	if common > 0 {
-		last = strings.Join(p2[common:], "-")
-	}
-	return first + " → " + last
-}
-
-func formatDeltaSigned(n int64) string {
-	if n > 0 {
-		return "+" + formatTokensCompact(n)
-	}
-	return formatTokensCompact(n)
-}
-
-func formatBytesCompact(n int) string {
-	switch {
-	case n >= 1024*1024:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
-	case n >= 1024:
-		return fmt.Sprintf("%.1f KB", float64(n)/1024.0)
-	default:
-		return fmt.Sprintf("%d B", n)
-	}
-}
-
-func formatUSD(v float64) string {
-	if v <= 0 {
-		return "$0.00"
-	}
-	if v < 0.01 {
-		return fmt.Sprintf("$%.3f", v)
-	}
-	return fmt.Sprintf("$%.2f", v)
-}
-
-func formatOptionalUSD(v float64, costSource string) (string, bool) {
-	return FormatOptionalUSD(v, costSource)
-}
-
-// FormatOptionalUSD formats priced USD values and marks unpriced usage with a placeholder dash.
-func FormatOptionalUSD(v float64, costSource string) (string, bool) {
-	if v <= 0 && (costSource == "" || costSource == "unpriced") {
-		return "—", false
-	}
-	return formatUSD(v), true
-}
-
-func formatShortTime(ts string, withSeconds bool) string {
-	if ts == "" {
-		return ""
-	}
-	layout := "15:04"
-	if withSeconds {
-		layout = "15:04:05"
-	}
-	if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
-		return t.Local().Format(layout)
-	}
-	if t, err := time.Parse(time.RFC3339, ts); err == nil {
-		return t.Local().Format(layout)
-	}
-	return ""
-}
-
-func formatModelShort(model string) string {
-	return FormatModelShort(model)
-}
-
-// FormatModelShort strips any provider prefix (e.g. "auto/") from a model identifier.
-func FormatModelShort(model string) string {
-	m := strings.TrimSpace(model)
-	if idx := strings.LastIndex(m, "/"); idx >= 0 && idx+1 < len(m) {
-		return m[idx+1:]
-	}
-	return m
-}
-
-func formatSummaryReport(snap agentproto.CodexWireTraceSnapshot) string {
-	var b strings.Builder
-	diag := snap.Diagnostics
-	fmt.Fprintf(&b, "# Codex Orchestration & Cost Report\n")
-	if snap.ThreadID != "" {
-		fmt.Fprintf(&b, "- Thread: `%s`\n", snap.ThreadID)
-	}
-	if snap.RolloutPath != "" {
-		fmt.Fprintf(&b, "- Rollout: `%s`\n", snap.RolloutPath)
-	}
-	if snap.ContextWindow > 0 {
-		pct := float64(snap.CurrentTokens) / float64(snap.ContextWindow) * 100.0
-		fmt.Fprintf(&b, "- Context: %s / %s (%.1f%%), Compactions: %d, Turns: %d\n",
-			formatTokensCompact(snap.CurrentTokens), formatTokensCompact(snap.ContextWindow), pct, snap.CompactionCount, snap.TotalTurns)
-	}
-	if diag.AllUnpriced {
-		fmt.Fprintf(&b, "- Actual Cost: Unpriced\n")
-	} else if diag.HasUnpricedModels {
-		fmt.Fprintf(&b, "- Actual Cost (priced portion, %.0f%% of tokens): %s (Cache Saved: %s)\n",
-			diag.PricedTokenShare*100.0, formatUSD(snap.TotalCostUSD), formatUSD(snap.TotalCacheSaved))
-	} else {
-		fmt.Fprintf(&b, "- Actual Cost: %s (Cache Saved: %s)\n", formatUSD(snap.TotalCostUSD), formatUSD(snap.TotalCacheSaved))
-	}
-	if diag.AvgCallsPerTurn > 0 || diag.ModelSwitchCount > 0 || diag.LowCacheTurnCount > 0 {
-		fmt.Fprintf(&b, "- Efficiency: %.1f calls/turn, Switches: %d (cache drops: %d), Low-cache turns (<70%%): %d\n",
-			diag.AvgCallsPerTurn, diag.ModelSwitchCount, diag.SwitchCacheDrops, diag.LowCacheTurnCount)
-	}
-	b.WriteString("\n")
-	if len(snap.ModelStats) > 0 {
-		b.WriteString("## Actual Usage by Model\n")
-		b.WriteString("| Model | Calls | Uncached | Cached | Output | Cache Hit % | Cost | Saved |\n")
-		b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|\n")
-		for _, ms := range snap.ModelStats {
-			costStr, _ := formatOptionalUSD(ms.CostUSD, ms.CostSource)
-			savedStr := "—"
-			if ms.CacheSavingsUSD > 0 {
-				savedStr = formatUSD(ms.CacheSavingsUSD)
-			}
-			fmt.Fprintf(&b, "| %s | %d | %s | %s | %s | %.1f%% | %s | %s |\n",
-				ms.Model, ms.Calls,
-				formatTokensCompact(ms.UncachedInputTokens),
-				formatTokensCompact(ms.CachedInputTokens),
-				formatTokensCompact(ms.OutputTokens),
-				ms.CacheHitRate*100.0,
-				costStr,
-				savedStr,
-			)
-		}
-		b.WriteString("\n")
-	}
-	if len(snap.SingleModelEstimates) > 0 {
-		b.WriteString("## All-in Single-Model Estimates (Session Models Only)\n")
-		b.WriteString("| Model | All-in Cost | $/1M | Cache Saved | vs Actual |\n")
-		b.WriteString("|---|---:|---:|---:|---:|\n")
-		for _, est := range snap.SingleModelEstimates {
-			vs := "—"
-			if est.HasDelta {
-				if est.DeltaUSD > 0.005 {
-					vs = fmt.Sprintf("Mix saves %s (%.1f%%)", formatUSD(est.DeltaUSD), est.DeltaPct)
-				} else if est.DeltaUSD < -0.005 {
-					vs = fmt.Sprintf("Single cheaper by %s (%.1f%%)", formatUSD(-est.DeltaUSD), -est.DeltaPct)
-				} else {
-					vs = "Same"
-				}
-			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
-				est.Model, formatUSD(est.EstCostUSD), formatUnitUSD(est.CostPer1MTokens), formatUSD(est.EstCacheSavedUSD), vs)
-		}
-		b.WriteString("\n")
-	}
-	if len(snap.Turns) > 0 {
-		ranked := append([]agentproto.CodexWireTurnSummary(nil), snap.Turns...)
-		sort.SliceStable(ranked, func(i, j int) bool {
-			if ranked[i].CostUSD != ranked[j].CostUSD {
-				return ranked[i].CostUSD > ranked[j].CostUSD
-			}
-			return ranked[i].InputTokens > ranked[j].InputTokens
-		})
-		topN := min(5, len(ranked))
-		b.WriteString("## Top Turns by Cost / Volume\n")
-		b.WriteString("| Turn | Model | Calls | Cache % | Cost | Prompt |\n")
-		b.WriteString("|---|---|---:|---:|---:|---|\n")
-		for i := 0; i < topN; i++ {
-			t := ranked[i]
-			cStr, _ := formatOptionalUSD(t.CostUSD, t.CostSource)
-			cacheStr := "—"
-			if t.HasCacheRate {
-				cacheStr = fmt.Sprintf("%.0f%%", t.CacheHitRate*100.0)
-			}
-			pText := strings.ReplaceAll(strings.TrimSpace(t.PromptPreview), "|", "\\|")
-			if len(pText) > 72 {
-				pText = pText[:72] + "…"
-			}
-			fmt.Fprintf(&b, "| #%d | %s | %d | %s | %s | %s |\n",
-				t.Index, formatModelTransition(t.Models, t.Model), t.Calls, cacheStr, cStr, pText)
-		}
-	}
-	return b.String()
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -72,7 +73,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 		ui.Column(c.Key(keyBase)).FillWidth().MinWidth(0).Shrink(0).Padding(10, 12).Gap(6).Radius(10).
 			Background(p.SurfaceRaised).Border(1, tones.CardBorder).Children(func() {
 			ui.Row(c.Key(keyBase + "-hdr")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
-				title := kit.FirstNonEmptyString(strings.TrimSpace(prop.Title), tx.SessionProposalBadge())
+				title := kit.FirstNonEmptyString(strings.TrimSpace(citation.PromptDisplayText(prop.Title)), tx.SessionProposalBadge())
 				if opts.RenderMarkdown != nil {
 					opts.RenderMarkdown(c, title, p.Text, 1).Grow(1).MinWidth(0)
 				} else {
@@ -84,7 +85,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 				})
 			})
 
-			if tldr := strings.TrimSpace(prop.TLDR); tldr != "" {
+			if tldr := strings.TrimSpace(citation.PromptDisplayText(prop.TLDR)); tldr != "" {
 				if opts.RenderMarkdown != nil {
 					ui.Box(c.Key(keyBase + "-tldr")).FillWidth().MinWidth(0).Children(func() {
 						opts.RenderMarkdown(c, tldr, tones.Secondary, 4)

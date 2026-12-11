@@ -32,6 +32,7 @@ func (a *Controller) agentResolvePaneClaudeExtras(blk *kit.UIBlock, pv *PaneView
 		}
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
+	baseSelection := sess.EffectiveUserSelection()
 	sid := a.Host.BlockWorkspaceServerID(blk)
 	if sid == gateway.LocalServerID && hasSession && sess.ProjectID != "" {
 		sid, _ = kit.SplitServerEntityID(sess.ProjectID)
@@ -47,7 +48,7 @@ func (a *Controller) agentResolvePaneClaudeExtras(blk *kit.UIBlock, pv *PaneView
 	if !supportsExtras {
 		return "", nil, false, ""
 	}
-	sameEngine := !hasSession || effEngine == sess.EffectiveEngine()
+	sameEngine := !hasSession || effEngine == agentproto.EngineForProfile(baseSelection)
 	if pv != nil {
 		contextWindow = strings.TrimSpace(pv.PickerUI.ContextWindowOverride)
 		if pv.AlwaysThinkingOverride != nil {
@@ -61,26 +62,38 @@ func (a *Controller) agentResolvePaneClaudeExtras(blk *kit.UIBlock, pv *PaneView
 	}
 	if hasSession && sameEngine {
 		if contextWindow == "" {
-			contextWindow = strings.TrimSpace(sess.UserSelection.ContextWindow)
+			contextWindow = strings.TrimSpace(baseSelection.ContextWindow)
 		}
-		if alwaysThinking == nil && sess.UserSelection.AlwaysThinking != nil {
-			v := *sess.UserSelection.AlwaysThinking
+		if alwaysThinking == nil && baseSelection.AlwaysThinking != nil {
+			v := *baseSelection.AlwaysThinking
 			alwaysThinking = &v
 		}
 		if pv == nil || pv.UltracodeOverride == nil {
-			ultracode = sess.UserSelection.Ultracode
+			ultracode = baseSelection.Ultracode
 		}
 		if providerInstanceID == "" {
-			providerInstanceID = strings.TrimSpace(sess.UserSelection.ProviderInstanceID)
+			providerInstanceID = strings.TrimSpace(baseSelection.ProviderInstanceID)
 		}
 	}
 	return contextWindow, alwaysThinking, ultracode, providerInstanceID
 }
 
-// agentSyncSessionSelectionIfEligible persists model, effort, and service tier immediately on the
-// backend for same-engine picks (and engine too on untouched empty sessions), matching T3 Code's
-// thread.model-selection.set. Cross-engine picks on started sessions remain staged on pv until send.
+// agentSyncSessionSelectionIfEligible persists model, effort, service tier, and runtime mode on the
+// backend without changing the engine, matching T3 Code's thread.model-selection.set. An explicit
+// pane engine pick is included separately; cross-engine picks on started sessions are staged as the
+// session's PendingSelection so backend-driven continuations also follow the latest choice.
 func (a *Controller) agentSyncSessionSelectionIfEligible(blk *kit.UIBlock, pv *PaneView) {
+	a.agentSyncSessionSelectionWithEngine(blk, pv, false)
+}
+
+// agentSyncSessionSelectionExplicitEngine persists the picker exactly as shown,
+// including an engine pick that matches the live engine, so a staged
+// PendingSelection is cancelled instead of silently surviving.
+func (a *Controller) agentSyncSessionSelectionExplicitEngine(blk *kit.UIBlock, pv *PaneView) {
+	a.agentSyncSessionSelectionWithEngine(blk, pv, true)
+}
+
+func (a *Controller) agentSyncSessionSelectionWithEngine(blk *kit.UIBlock, pv *PaneView, engineExplicit bool) {
 	if a == nil || blk == nil || pv == nil || blk.SessionID == "" {
 		return
 	}
@@ -89,12 +102,7 @@ func (a *Controller) agentSyncSessionSelectionIfEligible(blk *kit.UIBlock, pv *P
 		return
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
-	sameEngine := effEngine == sess.EffectiveEngine()
-	emptyUntouched := sess.MessageCount == 0 && len(sess.ProviderThreads) == 0 && !sess.HasActiveWork()
-	if !sameEngine && !emptyUntouched {
-		return
-	}
-	model, effort, _, serviceTier := a.AgentResolvePaneTurnOptions(blk, pv)
+	model, effort, sandbox, serviceTier := a.AgentResolvePaneTurnOptions(blk, pv)
 	ctxWin, alwaysThink, ultra, instID := a.agentResolvePaneClaudeExtras(blk, pv)
 	var ultraPtr *bool
 	sid := a.Host.BlockWorkspaceServerID(blk)
@@ -103,12 +111,17 @@ func (a *Controller) agentSyncSessionSelectionIfEligible(blk *kit.UIBlock, pv *P
 		u := ultra
 		ultraPtr = &u
 	}
+	engine := ""
+	if engineExplicit || strings.TrimSpace(pv.PickerUI.EngineOverride) != "" {
+		engine = effEngine
+	}
 	a.agentSetSessionSelectionFull(blk.SessionID, agentproto.SessionSelectionUpdate{
-		Engine:             effEngine,
+		Engine:             engine,
 		ProviderInstanceID: instID,
 		Model:              model,
 		Effort:             effort,
 		ServiceTier:        serviceTier,
+		RuntimeMode:        sandbox,
 		ContextWindow:      ctxWin,
 		AlwaysThinking:     alwaysThink,
 		Ultracode:          ultraPtr,
@@ -131,6 +144,12 @@ func (a *Controller) agentSetSessionSelectionFull(sessionID string, upd agentpro
 		}
 		a.mutateAgentIndexSession(sessionID, func(s *agentproto.Session) bool {
 			s.UserSelection = updated.UserSelection
+			if updated.PendingSelection != nil {
+				cp := updated.PendingSelection.Clone()
+				s.PendingSelection = &cp
+			} else {
+				s.PendingSelection = nil
+			}
 			return true
 		})
 		a.reconcilePaneSelectionAfterSessionUpdate("", updated)
@@ -153,6 +172,9 @@ func (a *Controller) agentSetSessionSelectionFull(sessionID string, upd agentpro
 			"model":            upd.Model,
 			"reasoning_effort": upd.Effort,
 			"service_tier":     upd.ServiceTier,
+		}
+		if upd.RuntimeMode != "" {
+			params["runtime_mode"] = agentproto.NormalizeRuntimeMode(upd.RuntimeMode)
 		}
 		if upd.ProviderInstanceID != "" {
 			params["provider_instance_id"] = upd.ProviderInstanceID
@@ -195,15 +217,17 @@ func (a *Controller) reconcilePaneSelectionAfterSessionUpdate(blockID string, up
 	if a == nil || updated.ID == "" {
 		return
 	}
+	target := updated.EffectiveUserSelection()
+	targetEngine := agentproto.EngineForProfile(target)
 	if sv := a.State.Sessions[updated.ID]; sv != nil && sv.SavedPane.HasSavedPaneState {
-		if sv.SavedPane.SavedEngineOverride != "" && agentproto.NormalizeEngine(sv.SavedPane.SavedEngineOverride) == updated.EffectiveEngine() {
+		if sv.SavedPane.SavedEngineOverride != "" && agentproto.NormalizeEngine(sv.SavedPane.SavedEngineOverride) == targetEngine {
 			sv.SavedPane.SavedEngineOverride = ""
 		}
 		if sv.SavedPane.SavedEngineOverride == "" {
-			if sv.SavedPane.SavedModelOverride != "" && sv.SavedPane.SavedModelOverride == updated.UserSelection.Model {
+			if sv.SavedPane.SavedModelOverride != "" && sv.SavedPane.SavedModelOverride == target.Model {
 				sv.SavedPane.SavedModelOverride = ""
 			}
-			if sv.SavedPane.SavedEffortOverride != "" && sv.SavedPane.SavedEffortOverride == updated.UserSelection.Effort {
+			if sv.SavedPane.SavedEffortOverride != "" && sv.SavedPane.SavedEffortOverride == target.Effort {
 				sv.SavedPane.SavedEffortOverride = ""
 			}
 		}
@@ -222,14 +246,14 @@ func (a *Controller) reconcilePaneSelectionAfterSessionUpdate(blockID string, up
 	if pv == nil {
 		return
 	}
-	if pv.PickerUI.EngineOverride != "" && agentproto.NormalizeEngine(pv.PickerUI.EngineOverride) == updated.EffectiveEngine() {
+	if pv.PickerUI.EngineOverride != "" && agentproto.NormalizeEngine(pv.PickerUI.EngineOverride) == targetEngine {
 		pv.PickerUI.EngineOverride = ""
 	}
 	if pv.PickerUI.EngineOverride == "" {
-		if pv.PickerUI.ModelOverride != "" && pv.PickerUI.ModelOverride == updated.UserSelection.Model {
+		if pv.PickerUI.ModelOverride != "" && pv.PickerUI.ModelOverride == target.Model {
 			pv.PickerUI.ModelOverride = ""
 		}
-		if pv.PickerUI.EffortOverride != "" && pv.PickerUI.EffortOverride == updated.UserSelection.Effort {
+		if pv.PickerUI.EffortOverride != "" && pv.PickerUI.EffortOverride == target.Effort {
 			pv.PickerUI.EffortOverride = ""
 		}
 	}
@@ -391,7 +415,7 @@ func (a *Controller) agentSubmitOrSteerModeDispatch(blockID, prompt string, stee
 			}
 			if steerNow {
 				a.agentSteerTurnWithOptions(AgentTurnEnqueueReq{
-					BlockID: blockID, SessionID: blk.SessionID, Prompt: prompt,
+					BlockID: blockID, SessionID: blk.SessionID, Prompt: prompt, Engine: effEngine,
 					Model: model, Effort: effort, sandboxMode: sandbox, ServiceTier: serviceTier,
 					Attachments: atts, Media: media, Skills: skills, Mentions: mentions,
 					skipTranslation: skipTranslation,
@@ -448,8 +472,7 @@ func (a *Controller) agentSubmitGoalCommand(blockID, prompt string) {
 	if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.IsProviderNativeSubagent() {
 		return
 	}
-	pv := a.State.EnsurePaneView(blockID)
-	model, effort, sandbox, serviceTier := a.AgentResolvePaneTurnOptions(blk, pv)
+	a.State.EnsurePaneView(blockID)
 	sv := a.State.Sessions[blk.SessionID]
 	running := sv != nil && (sv.Status == "running" || sv.ActiveTurnID != "")
 	if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.HasActiveWork() {
@@ -467,13 +490,12 @@ func (a *Controller) agentSubmitGoalCommand(blockID, prompt string) {
 		}
 		a.AgentEnqueueTurn(AgentTurnEnqueueReq{
 			BlockID: blockID, SessionID: blk.SessionID, Prompt: prompt,
-			Model: model, Effort: effort, sandboxMode: sandbox, ServiceTier: serviceTier, priority: priority,
+			priority: priority,
 		})
 		return
 	}
 	a.SubmitAgentTurn(AgentTurnSubmitRequest{
 		SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt,
-		Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
 	})
 }
 
@@ -684,7 +706,7 @@ func (a *Controller) RestoreAgentTurnDraftOnError(sessionID, blockID, prompt str
 }
 
 func (a *Controller) NewOptimisticAgentUserItem(prompt, trimmed string, atts []string, cleanMedia []agentproto.MediaInput, cleanSkills []agentproto.SkillInput, cleanMentions []agentproto.MentionInput) *AgentRenderItem {
-	optText := prompt
+	optText := a.CanonicalizeSessionReferences(prompt)
 	if trimmed == "" {
 		if label := AgentOptimisticMediaLabel(trimmed, cleanMedia, atts); label != "" {
 			optText = label
@@ -774,10 +796,8 @@ func (a *Controller) agentResumeSession(blockID, continuePrompt string) {
 		if prompt == "" {
 			prompt = a.Host.Msg().AgentContinuePrompt()
 		}
-		model, effort, sandbox, serviceTier := a.AgentResolvePaneTurnOptions(blk, pv)
 		a.SubmitAgentTurn(AgentTurnSubmitRequest{
 			SessionID: blk.SessionID, BlockID: blockID, Prompt: prompt,
-			Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
 			PreserveDraft: true,
 		})
 		return

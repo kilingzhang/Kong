@@ -1189,7 +1189,7 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	}
 
 	// In default focused mode the live row says "Working · 2 steps" between
-	// tools without a separate trailing Working row; expanding reveals history above.
+	// tools without a separate trailing Working row; expanding reveals history below.
 	sv.Status = "running"
 	sv.ActiveTurnID = "t-2"
 	sv.Items = append(sv.Items,
@@ -1221,7 +1221,7 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 		t.Fatalf("expected Turn 2 auto-followed to bottom stage, pinned=%v y=%.1f maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
-	// Expand Turn 2's history above the single Working row: still only one Working row, with Ran pwd above it.
+	// Expand Turn 2's history below the single Working row: still only one Working row, with Ran pwd below it.
 	click(t, tt, "Working · 2 steps")
 	tt.Advance(20 * time.Millisecond)
 	tt.Frame()
@@ -1236,7 +1236,7 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 		}
 	}
 	if workingCount != 1 {
-		t.Fatalf("expanding history must keep the single bottom Working row, got %d; texts=%v", workingCount, tt.Texts())
+		t.Fatalf("expanding history must keep the single Working row, got %d; texts=%v", workingCount, tt.Texts())
 	}
 }
 

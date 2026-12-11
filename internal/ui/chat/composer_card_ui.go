@@ -410,6 +410,9 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 			fileDragOver = a.handleAgentComposerDrop(c, blk.ID, card)
 		})
 		kit.ApplyHoverColorTransition(c, card)
+		card.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+			pv.ComposerCardBounds = r
+		})
 		fc.composerMorph = 1
 		fc.cardRadius = 18
 		if !isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() {

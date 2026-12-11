@@ -18,6 +18,8 @@ type agentSidebarSessionRowSpec struct {
 	active            bool
 	keyPrefix         string
 	searchHighlighted bool
+	searchSubtitle    string
+	searchSemantic    bool
 	recentPosition    int
 	previews          *sidebarPreviewRequests
 	rowRole           sidebarRowRole
@@ -140,6 +142,8 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		pendingCount:     pendingCount,
 		pendingApprovals: pendingApprovals,
 		recentPosition:   recentPosition,
+		searchSubtitle:   spec.searchSubtitle,
+		searchSemantic:   spec.searchSemantic,
 		rowRole:          spec.rowRole, density: density, familyRootID: spec.familyRootID, drag: spec.drag,
 		flags: sidebarRowFlags{
 			active: active, phoneRoot: phoneRoot,

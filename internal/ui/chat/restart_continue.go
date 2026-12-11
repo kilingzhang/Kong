@@ -1,10 +1,10 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
+	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
-	"kong/internal/agentproto"
+	"kong/internal/ui/kit"
 	"time"
 )
 
@@ -24,15 +24,9 @@ func (a *Controller) AgentAutoContinueRestartedSessions(serverID string) {
 			continue
 		}
 		a.State.BinCodex.RestartContinueSent[sess.ID] = sess.UpdatedAt
-		blk := &kit.UIBlock{SessionID: sess.ID}
-		model, effort, sandbox, serviceTier := a.AgentResolvePaneTurnOptions(blk, nil)
 		a.SubmitAgentTurn(AgentTurnSubmitRequest{
 			SessionID:     sess.ID,
 			Prompt:        a.Host.Msg().AgentContinuePrompt(),
-			Model:         model,
-			Effort:        effort,
-			SandboxMode:   sandbox,
-			ServiceTier:   serviceTier,
 			PreserveDraft: true,
 		})
 	}

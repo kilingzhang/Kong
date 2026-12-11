@@ -511,7 +511,7 @@ func (a *Controller) AgentArchiveSession(sessionID string) {
 
 func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind AgentCreatedSessionBind) {
 	projectID, blockID, prompt := req.ProjectID, req.BlockID, req.Prompt
-	model, effort, sandboxMode, serviceTier := req.Model, req.Effort, req.SandboxMode, req.ServiceTier
+	model, effort, sandboxMode := req.Model, req.Effort, req.SandboxMode
 	atts, media, skills, mentions := req.Attachments, req.Media, req.Skills, req.Mentions
 	sess, snap := bind.Session, bind.Index
 	alreadyAttached, lastSeq, prebuiltOpt := bind.AlreadyAttached, bind.LastSeq, bind.PrebuiltOpt
@@ -597,7 +597,6 @@ func (a *Controller) BindCreatedAgentSession(req AgentTurnSubmitRequest, bind Ag
 	startTurn := func() {
 		a.SubmitAgentTurn(AgentTurnSubmitRequest{
 			SessionID: sess.ID, BlockID: blockID, Prompt: prompt,
-			Model: model, Effort: effort, SandboxMode: sandboxMode, ServiceTier: serviceTier,
 			Attachments: atts, Media: media, Skills: skills, Mentions: mentions, PrebuiltOpt: prebuiltOpt,
 		})
 	}
@@ -789,6 +788,11 @@ func claudeSettledBgTaskStopIDs(sv *SessionView) []string {
 }
 
 func (a *Controller) AgentInterruptTurn(sessionID string) {
+	a.agentInterruptTurn(sessionID)
+}
+
+// agentInterruptTurn stops the active turn.
+func (a *Controller) agentInterruptTurn(sessionID string) {
 	if sessionID == "" {
 		return
 	}

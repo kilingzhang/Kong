@@ -28,7 +28,8 @@ func (sv *SessionView) CachedDisplayTurnsFor(activeTurnID string, resource *agen
 		sv.TurnCache.CachedDisplayTurns != nil {
 		return sv.TurnCache.CachedDisplayTurns
 	}
-	items := sv.projectAnsweredUserInputs(ProjectResourceDiagnosticAnswers(sv.Items, diagnosis))
+	items := filterProviderRetryNotices(ProjectResourceDiagnosticAnswers(sv.Items, diagnosis))
+	items = sv.projectAnsweredUserInputs(items)
 	turns := GroupAgentDisplayTurns(GroupAgentTurnSegments(items, activeTurnID))
 	labels := make([]string, len(turns))
 	for i, turn := range turns {
@@ -44,6 +45,20 @@ func (sv *SessionView) CachedDisplayTurnsFor(activeTurnID string, resource *agen
 	sv.TurnCache.CachedDisplayTurns = turns
 	sv.TurnCache.CachedTurnLabels = labels
 	return turns
+}
+
+func filterProviderRetryNotices(items []*AgentRenderItem) []*AgentRenderItem {
+	if len(items) == 0 {
+		return items
+	}
+	out := make([]*AgentRenderItem, 0, len(items))
+	for _, it := range items {
+		if it != nil && it.Kind == agentproto.TurnItemKindNotification && it.Source == agentproto.TurnItemSourceProviderRetry {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
 }
 
 func (sv *SessionView) projectAnsweredUserInputs(items []*AgentRenderItem) []*AgentRenderItem {
@@ -755,6 +770,49 @@ func (sv *SessionView) TimelineGroupState(key string) *AgentTimelineGroupState {
 	return gs
 }
 
+// trackThoughtItems records which thought items the group currently renders.
+// Citation targets are message IDs, while a live thought span is keyed by its
+// first item, so the group cannot be found from the target ID alone.
+func (gs *AgentTimelineGroupState) trackThoughtItems(items []*AgentRenderItem) {
+	if gs == nil {
+		return
+	}
+	if gs.thoughtItemIDs == nil {
+		gs.thoughtItemIDs = make(map[string]struct{}, len(items)*2)
+	} else {
+		clear(gs.thoughtItemIDs)
+	}
+	for _, it := range items {
+		if it == nil {
+			continue
+		}
+		if key := agentchat.ItemKey(it); key != "" {
+			gs.thoughtItemIDs[key] = struct{}{}
+		}
+		if it.ID != "" {
+			gs.thoughtItemIDs[it.ID] = struct{}{}
+		}
+	}
+}
+
+// timelineGroupForCitation finds the thought disclosure that owns itemID and
+// can scroll internally. A collapsed group has no rendered viewport, so the
+// caller only uses a bound ScrollRef.
+func (sv *SessionView) timelineGroupForCitation(itemID string) *AgentTimelineGroupState {
+	if sv == nil || itemID == "" {
+		return nil
+	}
+	for _, gs := range sv.TimelineGroups {
+		if gs == nil || gs.Scroll == nil {
+			continue
+		}
+		if _, ok := gs.thoughtItemIDs[itemID]; ok {
+			return gs
+		}
+	}
+	return nil
+}
+
 func AgentResolveGroupExpanded(gs *AgentTimelineGroupState, forceOpen bool) bool {
 	if gs != nil && gs.Override != 0 {
 		return gs.Override > 0
@@ -762,20 +820,25 @@ func AgentResolveGroupExpanded(gs *AgentTimelineGroupState, forceOpen bool) bool
 	return forceOpen
 }
 
+func agentThoughtItemBody(it *AgentRenderItem) string {
+	if it == nil {
+		return ""
+	}
+	sum := strings.TrimSpace(it.ThoughtSummary)
+	txt := strings.TrimSpace(it.ThoughtText)
+	body := txt
+	if body == "" {
+		body = sum
+	} else if sum != "" && sum != txt && !strings.Contains(txt, sum) {
+		body = sum + "\n\n" + txt
+	}
+	return body
+}
+
 func agentThoughtGroupBody(items []*AgentRenderItem) string {
 	var b strings.Builder
 	for _, it := range items {
-		if it == nil {
-			continue
-		}
-		sum := strings.TrimSpace(it.ThoughtSummary)
-		txt := strings.TrimSpace(it.ThoughtText)
-		body := txt
-		if body == "" {
-			body = sum
-		} else if sum != "" && sum != txt && !strings.Contains(txt, sum) {
-			body = sum + "\n\n" + txt
-		}
+		body := agentThoughtItemBody(it)
 		if body == "" {
 			continue
 		}
@@ -785,4 +848,37 @@ func agentThoughtGroupBody(items []*AgentRenderItem) string {
 		b.WriteString(body)
 	}
 	return b.String()
+}
+
+// agentThoughtPendingCitation reports whether a citation is waiting to reveal
+// a thought in this group. A collapsed group does not render its body, so the
+// group has to open before the citation can find its quoted range.
+func agentThoughtPendingCitation(pv *PaneView, items []*AgentRenderItem) bool {
+	target := agentCitationPendingTarget(pv)
+	if target == "" {
+		return false
+	}
+	for _, it := range items {
+		if it != nil && (it.ID == target || agentchat.ItemKey(it) == target) {
+			return true
+		}
+	}
+	return false
+}
+
+// agentExpandThoughtForCitation opens a collapsed thought before its caller
+// decides whether to render the body. A pending citation can only measure and
+// reveal a quote once the thought body has laid out, and the user's collapse
+// must not hide the source they just asked to jump to.
+func agentExpandThoughtForCitation(sv *SessionView, pv *PaneView, gs *AgentTimelineGroupState, items []*AgentRenderItem) {
+	if gs == nil || !agentThoughtPendingCitation(pv, items) || gs.Override > 0 {
+		return
+	}
+	gs.Override = 1
+	if sv != nil {
+		sv.Disclosures.DisclosureExpandSeq++
+	}
+	if pv != nil {
+		pv.ScrollAnchor.DisclosureAnimating = true
+	}
 }

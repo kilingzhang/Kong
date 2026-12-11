@@ -196,19 +196,16 @@ func agentMinimalTurnElapsedMs(c *ui.Context, args agentMinimalTraceArgs) int64 
 }
 
 func (a *Controller) renderAgentQuietThoughtMarkdown(
-	c *ui.Context, tc AgentTimelineTraceCtx, mdOpts *markdown.Options, body string, streaming bool,
-) {
-	if body == "" || mdOpts == nil {
-		return
-	}
+	c *ui.Context, tc AgentTimelineTraceCtx, mdOpts *markdown.Options, streaming bool, citationItems []*AgentRenderItem,
+) ui.Element {
 	opts := toolcards.CloneMarkdownOptions(mdOpts)
 	if opts == nil {
-		return
+		return ui.Element{}
 	}
 	if opts.Theme != nil {
 		quiet := *opts.Theme
 		quiet.FontSize = max(11.5, a.Host.ScaledDocFont(12.0))
-		quiet.LineHeight = 1.46
+		quiet.LineHeight = 1.52
 		quiet.CodeSize = 0.88
 		if tc.T.Dark {
 			quiet.Text = tc.P.Text.Alpha(0.58)
@@ -220,8 +217,8 @@ func (a *Controller) renderAgentQuietThoughtMarkdown(
 			quiet.Code = tc.P.Text.Alpha(0.64)
 		}
 		quiet.CodeBackground = ui.Color{R: 1}
-		quiet.BlockSpacing = 0.28
-		quiet.ItemSpacing = 0.12
+		quiet.BlockSpacing = 0.42
+		quiet.ItemSpacing = 0.2
 		quiet.ListIndent = 0.95
 		opts.Theme = &quiet
 	}
@@ -231,17 +228,53 @@ func (a *Controller) renderAgentQuietThoughtMarkdown(
 			opts.Reveal = agentInstantReveal
 		}
 	}
-	thMd := a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
-		T: tc.T, Pv: tc.Pv, BlockID: tc.BlockID, ProjectRoot: tc.ProjectRoot, Tx: tc.Tx,
-		Source: body, Style: AgentMarkdownChatStyle, MarkdownOpts: opts, Streaming: streaming,
-	})
-	if streaming {
-		if tc.Pv != nil && !NoteChatStreamReveal(tc.Pv, thMd) {
-			tc.Pv.Creating.streamingActive = true
-		}
-	} else {
-		NoteChatStreamReveal(tc.Pv, thMd)
+	type thoughtPart struct {
+		item *AgentRenderItem
+		body string
 	}
+	parts := make([]thoughtPart, 0, len(citationItems))
+	for _, it := range citationItems {
+		if it == nil || it.ID == "" {
+			continue
+		}
+		if body := agentThoughtItemBody(it); body != "" {
+			parts = append(parts, thoughtPart{item: it, body: body})
+		}
+	}
+	if len(parts) == 0 {
+		return ui.Element{}
+	}
+	render := func(part thoughtPart) ui.Element {
+		md := a.RenderAgentMarkdown(c, AgentMarkdownRenderOpts{
+			T: tc.T, Pv: tc.Pv, BlockID: tc.BlockID, ProjectRoot: tc.ProjectRoot, Tx: tc.Tx,
+			Source: part.body, Style: AgentMarkdownChatStyle, MarkdownOpts: opts, Streaming: streaming,
+		})
+		if streaming {
+			if tc.Pv != nil && !NoteChatStreamReveal(tc.Pv, md) {
+				tc.Pv.Creating.streamingActive = true
+			}
+		} else {
+			NoteChatStreamReveal(tc.Pv, md)
+		}
+		a.registerAgentCitationRoot(c, tc.P, tc.Pv, part.item.ID, md, md)
+		return md
+	}
+	if len(parts) == 1 {
+		return render(parts[0])
+	}
+	// Each thought item owns its own Markdown root. A shared root cannot tell
+	// selection which item authored the text, and a citation link in one item
+	// would otherwise resolve to its own visible label first.
+	column := ui.Column(c.Key("quiet-thought-" + agentchat.ItemKey(parts[0].item))).FillWidth().MinWidth(0)
+	if opts.Theme != nil {
+		column.Gap(max(float32(2), opts.Theme.BlockSpacing*opts.Theme.FontSize))
+	}
+	column.Children(func() {
+		for _, part := range parts {
+			render(part)
+		}
+	})
+	return column
 }
 
 func (a *Controller) renderAgentFocusedLiveThought(
@@ -249,6 +282,8 @@ func (a *Controller) renderAgentFocusedLiveThought(
 ) bool {
 	stateKey := tc.TraceKey + ":think:" + lt.key
 	gs := tc.Sv.TimelineGroupState(stateKey)
+	gs.trackThoughtItems(lt.items)
+	agentExpandThoughtForCitation(tc.Sv, tc.Pv, gs, lt.items)
 	if gs.Override < 0 {
 		return false
 	}
@@ -346,22 +381,12 @@ func (a *Controller) renderAgentFocusedLiveThought(
 			pt.After(33 * time.Millisecond)
 		}
 	})
-	box.OnClick(func() {
-		a.Host.TouchHapticSelection(c)
-		if gs.Override > 0 {
-			gs.Override = 0
-		} else {
-			gs.Override = 1
-			if tc.Sv != nil {
-				tc.Sv.Disclosures.DisclosureExpandSeq++
-			}
-		}
-	})
 	box.Children(func() {
 		showBar := hovered || gs.Scroll.Scrolling()
 		ui.Box(c).FillWidth().MinWidth(0).Children(func() {
 			sc := ui.Scroll(c.Key("timeline-scroll-"+stateKey)).FillWidth().MinWidth(0).
 				MaxHeight(maxH).TrackScroll(gs.Scroll).
+				Bind(&gs.ScrollRef).
 				ScrollbarAxes(false, showBar).ScrollbarStyle(kit.AgentReqScrollbarStyle(tc.Tones))
 			sc.Draw(func(_ *ui.Painter, _ ui.Rect) {
 				if (follow || settleSnap) && gs.PinnedBottom && !gs.Scroll.Scrolling() && gs.Scroll.MaxY > gs.Scroll.Y+0.5 {
@@ -371,7 +396,7 @@ func (a *Controller) renderAgentFocusedLiveThought(
 			})
 			sc.Children(func() {
 				ui.Column(c).FillWidth().MinWidth(0).Padding(1, 0, 1, 0).Gap(2).Children(func() {
-					a.renderAgentQuietThoughtMarkdown(c, tc, mdOpts, body, lt.running)
+					a.renderAgentQuietThoughtMarkdown(c, tc, mdOpts, lt.running, lt.items)
 					if truncItem != nil {
 						a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{
 							T: tc.T, P: tc.P, Tones: tc.Tones, Tx: tc.Tx,
@@ -558,9 +583,9 @@ func (a *Controller) renderFocusedTraceHistoryDrawer(
 				pt.FillGradient(ui.Rect{X: r.X + 9.5, Y: r.Y + 3, W: 1.0, H: r.H - 3}, ui.LinearGradient{
 					Angle: 180,
 					Stops: []ui.GradientStop{
-						{Color: tones.Rail.Alpha(0.15), At: 0},
-						{Color: tones.Rail.Alpha(0.70), At: 0.08},
-						{Color: primary.Alpha(0.34), At: 1},
+						{Color: primary.Alpha(0.34), At: 0},
+						{Color: tones.Rail.Alpha(0.70), At: 0.92},
+						{Color: tones.Rail.Alpha(0.15), At: 1},
 					},
 				}, 0)
 			}
@@ -707,7 +732,6 @@ func (a *Controller) renderFocusedTraceMainRow(c *ui.Context, o focusedTraceMain
 		if canExpand {
 			ephRow.OnClick(func() {
 				a.Host.TouchHapticSelection(c)
-				ArmAgentDisclosureAnchor(pv, "timeline-row:"+ephemeralKey, ephRow, disableMotion)
 				next := !ephExpanded
 				if pv != nil && pv.Scroll.MaxY > 2 {
 					pv.Creating.PinnedBottom = false
@@ -715,8 +739,28 @@ func (a *Controller) renderFocusedTraceMainRow(c *ui.Context, o focusedTraceMain
 				if next {
 					ephGs.Override = 1
 					sv.Disclosures.DisclosureExpandSeq++
+					// History opens below this row, so bring the row toward the top
+					// while the drawer grows instead of leaving it at the pane bottom.
+					// A row already above the reveal inset keeps its position.
+					vp := ui.Rect{}
+					if pv != nil {
+						vp = pv.MdLayout.ChatViewportBounds
+					}
+					b := ephRow.Bounds()
+					if b.H <= 0 {
+						b = ephRow.LayoutBounds()
+					}
+					if b.H > 0 {
+						targetY := b.Y
+						if vp.H > 0 {
+							inset := max(float32(24), min(float32(120), vp.H*0.3))
+							targetY = min(b.Y, vp.Y+inset)
+						}
+						armAgentDisclosureAnchorAtY(pv, "timeline-row:"+ephemeralKey, targetY, disableMotion)
+					}
 				} else {
 					ephGs.Override = -1
+					ArmAgentDisclosureAnchor(pv, "timeline-row:"+ephemeralKey, ephRow, disableMotion)
 					if pv != nil && pv.ScrollAnchor.HoldScrollFrames < 2 {
 						pv.ScrollAnchor.HoldScrollFrames = 2
 					}
@@ -738,6 +782,7 @@ func (a *Controller) renderFocusedTraceActiveCompanions(
 				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
 				BlockID: blockID, Item: ToCompanionRenderItem(sub),
 				TwoColumn: true, GutterMode: 1, HoverStop: true, ShowRoleTag: true,
+				MetaInline: len(d.activeSubagents) == 1,
 			})
 		}
 	} else if len(d.activeSubagents) >= 3 {
@@ -776,7 +821,7 @@ func (a *Controller) renderAgentFocusedRunningTrace(c *ui.Context, args agentMin
 	}
 	elapsedMs := a.recordFocusedTraceElapsedMs(c, args, d)
 	if len(d.foldedText) > 0 {
-		a.renderAgentFocusedUpdatesGroup(c, args, d.foldedText, elapsedMs)
+		a.renderAgentFocusedUpdatesGroup(c, args, d.foldedText)
 	}
 	for _, ig := range d.inlineText {
 		a.RenderAgentTimelineGroup(c, tcLive, ig, false, false, 0)
@@ -785,6 +830,13 @@ func (a *Controller) renderAgentFocusedRunningTrace(c *ui.Context, args agentMin
 		a.RenderAgentTimelineGroup(c, tcLive, sg, false, false, 0)
 	}
 
+	// The live thought is rendered only while its group is not user-collapsed.
+	// Open it before that visibility check so a citation jump can still reveal
+	// its quote in a thought the user had collapsed.
+	if len(args.liveThought.items) > 0 {
+		thGs := sv.TimelineGroupState(traceKey + ":think:" + args.liveThought.key)
+		agentExpandThoughtForCitation(sv, pv, thGs, args.liveThought.items)
+	}
 	showLiveThought := len(args.liveThought.items) > 0 &&
 		(agentThoughtGroupBody(args.liveThought.items) != "" || agentAnyItemDetailTruncated(args.liveThought.items) != nil)
 	previewedThoughtItemKeys := make(map[string]bool)
@@ -814,20 +866,19 @@ func (a *Controller) renderAgentFocusedRunningTrace(c *ui.Context, args agentMin
 	ephemeralKey := traceKey + ":ephemeral"
 	ephGs := sv.TimelineGroupState(ephemeralKey)
 	canExpand := len(historyItems) > 0
-	if agentRevealPendingTargets(pv, d.chronological) {
+	if agentRevealPendingTargets(pv, historyItems) {
 		ephGs.Override = 1
 	}
 	ephExpanded := canExpand && AgentResolveGroupExpanded(ephGs, false)
 
-	grpCol := ui.Column(c.Key("timeline-group-" + ephemeralKey)).FillWidth().MinWidth(0).Gap(1)
+	// Leave room between the status row and the live thought so the preview
+	// reads as its own block instead of touching the header line.
+	grpCol := ui.Column(c.Key("timeline-group-" + ephemeralKey)).FillWidth().MinWidth(0).Gap(5)
 	ephProg := a.Host.AgentProgress(grpCol, "timeline-expand-"+ephemeralKey, ephExpanded, c)
 	if pv != nil && ((ephExpanded && ephProg < 0.999) || (!ephExpanded && ephProg > 0.005)) {
 		pv.ScrollAnchor.DisclosureAnimating = true
 	}
 	grpCol.Children(func() {
-		if canExpand && (ephExpanded || ephProg > 0.005) {
-			a.renderFocusedTraceHistoryDrawer(c, args, mdOpts, ephemeralKey, ephExpanded, ephProg, historyItems)
-		}
 		a.renderFocusedTraceMainRow(c, focusedTraceMainRowOpts{
 			args: args, d: d, ephemeralKey: ephemeralKey, ephGs: ephGs,
 			ephExpanded: ephExpanded, ephProg: ephProg, canExpand: canExpand, elapsedMs: elapsedMs,
@@ -837,10 +888,15 @@ func (a *Controller) renderAgentFocusedRunningTrace(c *ui.Context, args agentMin
 		}
 	})
 	a.renderFocusedTraceActiveCompanions(c, tcLive, mdOpts, ephemeralKey, !canExpand || (!ephExpanded && ephProg <= 0.005), d)
+	if canExpand && (ephExpanded || ephProg > 0.005) {
+		a.renderFocusedTraceHistoryDrawer(c, args, mdOpts, ephemeralKey, ephExpanded, ephProg, historyItems)
+	}
 }
 
+// renderAgentFocusedUpdatesGroup folds earlier commentary behind a count. It
+// carries no clock: the live row below is the only running timer.
 func (a *Controller) renderAgentFocusedUpdatesGroup(
-	c *ui.Context, args agentMinimalTraceArgs, foldedTextGroups []AgentTimelineGroup, elapsedMs int64,
+	c *ui.Context, args agentMinimalTraceArgs, foldedTextGroups []AgentTimelineGroup,
 ) {
 	t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey :=
 		args.T, args.P, args.Tones, args.Tx, args.Pv, args.BlockID, args.Sv, args.ProjectRoot, args.TraceKey
@@ -848,8 +904,14 @@ func (a *Controller) renderAgentFocusedUpdatesGroup(
 	traceFont := a.Host.ScaledDocFont(13.5)
 	updatesKey := traceKey + ":updates"
 	updatesGs := sv.TimelineGroupState(updatesKey)
+	for _, fg := range foldedTextGroups {
+		if agentRevealPendingTargets(pv, fg.Items) {
+			updatesGs.Override = 1
+			break
+		}
+	}
 	updatesExpanded := AgentResolveGroupExpanded(updatesGs, false)
-	updatesLabel := tx.AgentWorkedForUpdates(FormatAgentWorkDuration(max(int64(1000), elapsedMs)), len(foldedTextGroups))
+	updatesLabel := tx.AgentUpdatesCount(len(foldedTextGroups))
 	ui.Column(c.Key("timeline-group-" + updatesKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		var updatesProg float32
 		ui.Row(c.Key("timeline-row-wrap-" + updatesKey)).FillWidth().MinWidth(0).Children(func() {

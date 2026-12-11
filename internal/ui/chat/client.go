@@ -94,6 +94,8 @@ type PaneView struct {
 	DevicePlacement          kit.DevicePlacementState
 	Scroll                   ui.ScrollState
 	ComposerH                float32
+	ComposerCardBounds       ui.Rect
+	hostStripVisible         bool
 	ScrollAnchor             paneScrollAnchorState
 	Creating                 paneCreatingSessionState
 	PickerUI                 PaneModelPickerState

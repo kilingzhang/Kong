@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -340,5 +341,78 @@ func TestRenderAnsweredInputCardVisuals(t *testing.T) {
 			}
 			saveAnsweredCardPNG(t, renderDir, tc.name, tester)
 		})
+	}
+}
+
+func TestSubagentAttributionBadgeShowsDisplayText(t *testing.T) {
+	tx := locales.In("en")
+	wire := `<session_reference>{"session_id":"s-0","thread_id":"t-0","agent_type":"codex","server_id":"local","title":"排查设备卡死"}</session_reference>`
+	got := subagentAttributionBadge(tx, wire)
+	if strings.Contains(got, "<session_reference>") || !strings.Contains(got, "排查设备卡死") {
+		t.Fatalf("subagentAttributionBadge() = %q, want the referenced session title", got)
+	}
+	if fallback := subagentAttributionBadge(tx, "  "); !strings.Contains(fallback, tx.AgentSubagentLabel()) {
+		t.Fatalf("subagentAttributionBadge() = %q, want the generic subagent label", fallback)
+	}
+}
+
+type subagentBadgeTestHost struct {
+	ctrlMCPConfirmTestHost
+	sources []string
+}
+
+func (h *subagentBadgeTestHost) RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element {
+	h.sources = append(h.sources, opts.Source)
+	return ui.Text(c, opts.Source)
+}
+
+func TestPendingRequestSubagentBadgeShowsDisplayText(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	wire := `<session_reference>{"session_id":"s-0","thread_id":"t-0","agent_type":"codex","server_id":"local","title":"排查设备卡死"}</session_reference>`
+	host := &subagentBadgeTestHost{}
+	ctrl := New(host)
+	req := agentproto.PendingRequest{
+		ID:                "req-sub-1",
+		Kind:              agentproto.PendingRequestCommandExecution,
+		SessionID:         "sess-root",
+		SubagentSessionID: "sess-sub",
+		SubagentTitle:     wire,
+		Command:           "go test ./...",
+	}
+	tester := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		tones := kit.AgentChatTones(0, c.Theme(), p)
+		ui.Column(c.Key("subagent-badge-harness")).Fill().Padding(16).Background(p.Canvas).Children(func() {
+			ctrl.renderPendingRequestCard(c, reqRenderCtx{
+				Theme: c.Theme(), Palette: p, Tones: tones, Tx: tx, Req: req, SessionID: "sess-root",
+				Deck: &DeckState{}, DisableMotion: true,
+			}, 1, false)
+		})
+	}, 620, 240)
+	tester.Frame()
+	if !tester.HasText("排查设备卡死") {
+		t.Fatalf("missing referenced session title on the subagent badge, got %v", tester.Texts())
+	}
+	if tester.HasText("<session_reference>") || tester.HasText("session_id") {
+		t.Fatalf("wire payload leaked into the request card, got %v", tester.Texts())
+	}
+	for _, src := range host.sources {
+		if strings.Contains(src, "<session_reference>") {
+			t.Fatalf("wire payload reached the Markdown renderer: %q", src)
+		}
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "request-card-subagent-reference.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tester.Image()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		_ = f.Close()
 	}
 }

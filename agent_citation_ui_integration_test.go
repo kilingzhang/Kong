@@ -1,11 +1,11 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"image/png"
 	"kong/internal/agentproto"
 	citpkg "kong/internal/citation"
 	"kong/internal/client/agentchat"
+	chat "kong/internal/ui/chat"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,6 +268,64 @@ func TestAgentSentCitationCard(t *testing.T) {
 	}
 	tt.Advance(325 * time.Millisecond)
 	saveCitationSnapshot(t, tt, "sent-en")
+}
+
+func TestAgentSentFileCitationShowsFullComment(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("kong-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Sent file citation", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	tt := newTester(t, a)
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	comment := "Keep this signature and preserve the existing error wrapping."
+	citation := citpkg.Citation{
+		Version: citpkg.Version,
+		Path:    filepath.Join(h.repoDir, "main.go"),
+		Comment: &comment,
+	}
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed",
+			Text: "Review " + citpkg.Serialize(citation) + " before shipping."},
+	}
+	sv.ContentSeq++
+	tt.Frame()
+
+	chip, okChip := tt.AccessByRole(ui.RoleLink, "main.go")
+	commentText, okComment := findAccessContaining(tt, comment)
+	if !okChip || !okComment {
+		t.Fatalf("sent file citation must show its chip and full comment: %v", tt.Texts())
+	}
+	if hasAccessContaining(tt, citpkg.HrefPrefix) {
+		t.Fatalf("sent file citation exposed its encoded link: %v", tt.Texts())
+	}
+	if chip.Bounds.Y >= commentText.Bounds.Y {
+		t.Fatalf("file comment must render below its chip: chip %v, comment %v", chip.Bounds, commentText.Bounds)
+	}
+	prose, okProse := findAccessContaining(tt, "before shipping")
+	if !okProse {
+		t.Fatalf("trailing prose missing: %v", tt.Texts())
+	}
+	gap := prose.Bounds.X - (chip.Bounds.X + chip.Bounds.W)
+	dy := prose.Bounds.Y - chip.Bounds.Y
+	if dy < 0 {
+		dy = -dy
+	}
+	if gap > 24 || dy > 20 {
+		t.Fatalf("inline file comment pushed trailing prose away: chip %v, prose %v", chip.Bounds, prose.Bounds)
+	}
+	saveCitationSnapshot(t, tt, "sent-file-comment")
 }
 
 func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {

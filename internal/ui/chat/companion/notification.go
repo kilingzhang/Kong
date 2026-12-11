@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/locales"
 )
 
@@ -35,8 +36,11 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 	if it == nil {
 		return "", "", ""
 	}
-	title := strings.TrimSpace(it.Text)
-	detail := strings.TrimSpace(it.Cwd)
+	// A wake or relay event carries a stored session title or a goal status
+	// line. Both can embed prompt references, so they must read as display
+	// text wherever the label is shown.
+	title := strings.TrimSpace(citation.PromptDisplayText(it.Text))
+	detail := strings.TrimSpace(citation.PromptDisplayText(it.Cwd))
 	status := strings.ToLower(strings.TrimSpace(it.Status))
 	switch it.Source {
 	case agentproto.TurnItemSourceWorktreeHandoff:
@@ -141,7 +145,7 @@ func (ctrl *Controller) renderSystemNotificationEntry(
 	p, tones, tx := args.Palette, args.Tones, args.Tx
 	status := firstNonEmptyString(it.Status, agentproto.SubagentStatusCompleted)
 	label, badge, tooltip := SystemEventNotificationLabel(tx, it)
-	bodyText := strings.TrimSpace(it.Output)
+	bodyText := strings.TrimSpace(citation.PromptDisplayText(it.Output))
 	linkedSessionID := strings.TrimSpace(it.Query)
 	canOpenSession := linkedSessionID != "" && args.OnOpenSession != nil
 	hasBody := bodyText != ""
@@ -281,6 +285,8 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 	}
 
 	previewSource := firstNonEmptyString(it.Text, fallbackResult)
+	promptSource = citation.PromptDisplayText(promptSource)
+	previewSource = citation.PromptDisplayText(previewSource)
 	_, _, elapsedMs, _ := SubagentTiming(c.Now().UnixMilli(), it, meta, sess, status)
 	elapsedLabel := ctrl.host.FormatWorkDuration(elapsedMs)
 	tsMs := firstPositiveInt64(it.CompletedAtMs, it.StartedAtMs, meta.CompletedAtMs, it.SentAtMs)
@@ -389,9 +395,10 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 		})
 	})
 
-	ctrl.renderSubagentTooltip(c, row, subagentTooltipArgs{
+	ctrl.renderSubagentCard(c, row, subagentTooltipArgs{
 		t: t, p: p, tones: tones, tx: tx,
-		title: title, model: model, effort: effort, statusLabel: statusLabel,
+		rowKey: firstNonEmptyString(it.ItemKey, it.ID),
+		title:  title, model: model, effort: effort, statusLabel: statusLabel,
 		elapsedLabel: elapsedLabel, branch: branch, worktree: worktree,
 		envLabel: envLabel, blockID: args.BlockID,
 		promptSource: promptSource, resultSource: previewSource,

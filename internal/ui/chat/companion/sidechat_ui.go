@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -21,21 +22,14 @@ func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
 		if strings.TrimSpace(parent.Title) != "" {
-			parentTitle = parent.Title
+			parentTitle = citation.PromptDisplayText(parent.Title)
 		}
 	}
 	disableMotion := ctrl.host.MotionDisabled(c)
 	inRightPanel := ctrl.host.RightPanelOwningSubBlock(blockID) != ""
 	ui.Row(c.Key("sidechat-hdr-title-" + blockID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
-		if inRightPanel && kit.IsPhoneWorkspace(c) {
-			if hasParent {
-				if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, args.Tones.Secondary); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, parentTitle).FontSize(12).FontWeight(500).TextColor(args.Tones.Secondary).
-						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				}
-			}
+		if inRightPanel {
+			ctrl.renderSideChatParentContext(c, args, parent, hasParent, parentTitle)
 			return
 		}
 		badge := ui.Box(c.Key("sidechat-badge-"+blockID)).Padding(2, 7).Radius(99).
@@ -48,7 +42,7 @@ func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
 		})
 
 		if !inRightPanel {
-			title := strings.TrimSpace(sess.Title)
+			title := citation.PromptDisplayText(sess.Title)
 			if title == "" {
 				title = tx.AgentSideChatFleeting()
 			}
@@ -62,6 +56,44 @@ func (ctrl *Controller) RenderSideChatHeader(c *ui.Context, args HeaderArgs) {
 	})
 
 	ctrl.renderSideChatHeaderActions(c, args, parent, hasParent, parentTitle)
+}
+
+func (ctrl *Controller) renderSideChatParentContext(c *ui.Context, args HeaderArgs, parent agentproto.Session, hasParent bool, parentTitle string) {
+	tones, tx, blockID := args.Tones, args.Tx, args.BlockID
+	ui.Row(c.Key("sidechat-parent-context-" + blockID)).Grow(1).Shrink(1).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+		kit.AgentSideChatIcon.StandardView(c, tones.Tertiary).Shrink(0)
+		ui.Text(c, tx.AgentSideChatFromLabel()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		if !hasParent {
+			ui.Text(c, parentTitle).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			return
+		}
+		btnH := float32(22)
+		if kit.UsesTouchControls(c) {
+			btnH = 30
+		}
+		parentLabel := cleanAgentLabel(parentTitle)
+		btn := ui.ButtonBase(c.Key("sidechat-parent-open-"+blockID)).
+			MinHeight(btnH).Height(btnH).Padding(0, 6).Radius(6).MinWidth(0).Shrink(1).AlignItems(ui.Center).
+			Label(tx.AgentSideChatFromParent(parentLabel)).Tooltip(tx.AgentSideChatParentHint() + " · " + parentLabel)
+		if btn.Pressed() {
+			btn.Background(args.Palette.Pressed)
+		} else if kit.TouchHover(c, btn) {
+			btn.Background(args.Palette.Hover)
+		}
+		kit.ApplyTouchPressScale(c, btn, 0.97, ctrl.host.MotionDisabled(c))
+		btn.Children(func() {
+			if md, ok := ctrl.renderAgentLine(c, blockID, parentTitle, tones.Secondary); ok {
+				md.Grow(1).Shrink(1).MinWidth(0)
+			} else {
+				ui.Text(c, parentTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
+			}
+		})
+		btn.OnClick(func() {
+			ctrl.host.TouchHapticSelection(c)
+			ctrl.FocusSessionBlock(parent.ID)
+			c.Services().Invalidate()
+		})
+	})
 }
 
 func (ctrl *Controller) renderSideChatHeaderActions(c *ui.Context, args HeaderArgs, parent agentproto.Session, hasParent bool, parentTitle string) {
@@ -79,7 +111,7 @@ func (ctrl *Controller) renderSideChatHeaderActions(c *ui.Context, args HeaderAr
 	}
 
 	ui.Row(c.Key("sidechat-hdr-actions-" + blockID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
-		if hasParent && !narrow {
+		if hasParent && !narrow && ctrl.host.RightPanelOwningSubBlock(blockID) == "" {
 			parentLabel := cleanAgentLabel(parentTitle)
 			parentBtn := ui.ButtonBase(c.Key("sidechat-parent-"+blockID)).Size(btnSize, btnSize).Radius(8).Center().Shrink(0).
 				Label(parentLabel).Tooltip(tx.AgentSideChatParentHint() + " · " + parentLabel)
@@ -227,7 +259,7 @@ func (ctrl *Controller) RenderSideChatContextBanner(c *ui.Context, p kit.Palette
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
 		if strings.TrimSpace(parent.Title) != "" {
-			parentTitle = parent.Title
+			parentTitle = citation.PromptDisplayText(parent.Title)
 		}
 	}
 	row := ui.Row(c.Key("sidechat-context-from-"+blockID)).FillWidth().Padding(4, 0, 2, 0).
@@ -269,6 +301,16 @@ func (ctrl *Controller) RenderSideChatContextBanner(c *ui.Context, p kit.Palette
 			}
 		}
 	})
+}
+
+// SideChatHeaderShowsParentContext reports whether the side chat header already
+// names the parent thread. The timeline banner repeats that context, so callers
+// can skip it when the header carries the same information.
+func (ctrl *Controller) SideChatHeaderShowsParentContext(blockID string) bool {
+	if ctrl == nil || blockID == "" {
+		return false
+	}
+	return ctrl.host.RightPanelOwningSubBlock(blockID) != ""
 }
 
 // RenderSideChatWaitingBanner renders the waiting-for-approval/input banner at the bottom of a parent chat timeline.
@@ -489,15 +531,31 @@ func (ctrl *Controller) RenderMergeBackNotice(c *ui.Context, p kit.Palette, tone
 		return
 	}
 	row := ui.Row(c.Key("sidechat-mergeback-"+blockID+"-"+sess.ID)).FillWidth().MinHeight(28).Shrink(0).
-		Padding(0, 12).Gap(7).AlignItems(ui.Center)
-	dismiss := kit.NoticeDismissAction(row, sess.ID)
-	if dismiss == nil {
-		return
-	}
+		Padding(0, 10).Gap(7).AlignItems(ui.Center).
+		Radius(8).Background(p.Accent.Alpha(0.08)).Border(0.5, p.Accent.Alpha(0.18))
 	row.Children(func() {
 		ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Shrink(0)
 		ui.Text(c, tx.AgentSideChatPendingMerge()).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-		kit.NoticeCloseButton(c, p, tx.AgentDismissNotice(), tones.Secondary, dismiss)
+		sourceID := strings.TrimSpace(sess.SideChat.MergeBackSourceSessionID)
+		undo := ui.ButtonBase(c.Key("sidechat-mergeback-undo-"+blockID)).MinHeight(22).Padding(0, 8).Radius(6).Center().Shrink(0).
+			Label(tx.AgentSideChatBringBackUndo()).Tooltip(tx.AgentSideChatBringBackUndo()).
+			Disabled(sourceID == "")
+		if undo.Pressed() {
+			undo.Background(p.Pressed)
+		} else if kit.TouchHover(c, undo) {
+			undo.Background(p.Hover)
+		}
+		undo.Children(func() {
+			ui.Text(c, tx.AgentSideChatBringBackUndo()).FontSize(11.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+		})
+		undo.OnClick(func() {
+			if sourceID == "" {
+				return
+			}
+			ctrl.host.TouchHapticSelection(c)
+			ctrl.CancelMergeBackSideChat(sourceID)
+			c.Services().Invalidate()
+		})
 	})
 }
 

@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/locales"
 )
 
@@ -88,7 +89,7 @@ func (ctrl *Controller) DraftSideChatPreviewSession(blockID string) (agentproto.
 	if !ok {
 		return agentproto.Session{}, false
 	}
-	sel := parent.UserSelection
+	sel := parent.EffectiveUserSelection()
 	sel.ID = agentproto.ProfileSlotInherit
 	sandbox := parent.RuntimeMode
 	model, effort, paneSandbox := ctrl.host.PanePickerOverrides(blockID)
@@ -214,7 +215,7 @@ func (ctrl *Controller) RequestDeleteSideChat(sess agentproto.Session) {
 		return
 	}
 	tx := ctrl.host.Msg()
-	title := strings.TrimSpace(sess.Title)
+	title := citation.PromptDisplayText(sess.Title)
 	if title == "" {
 		title = tx.AgentSideChatFleeting()
 	}
@@ -617,6 +618,40 @@ func (ctrl *Controller) MergeBackSideChat(sessionID string) {
 			ctrl.host.InvalidateAllWindows()
 			_ = out.Session
 			ctrl.host.QueueToast("success", ctrl.host.Msg().AgentSideChatBringBackDone(), "")
+		})
+	})
+}
+
+// CancelMergeBackSideChat removes a queued merge-back from the parent session.
+func (ctrl *Controller) CancelMergeBackSideChat(sessionID string) {
+	if ctrl == nil || sessionID == "" {
+		return
+	}
+	opKey, ok := ctrl.host.BeginPendingAction("sidechat_merge_back_cancel", sessionID, 12*time.Second)
+	if !ok {
+		return
+	}
+	sid, _ := ctrl.host.SplitServerEntityID(sessionID)
+	gen := ctrl.host.ServerGenFor(sid)
+	ctrl.host.RunAgentRPC(func() {
+		ctx := context.Background()
+		var out struct {
+			Session agentproto.Session        `json:"session"`
+			Index   *agentproto.IndexSnapshot `json:"index,omitempty"`
+		}
+		err := ctrl.host.CallAgentRPC(ctx, sid, "agent.sidechat.merge_back.cancel", map[string]any{"session_id": sessionID}, &out)
+		ctrl.host.RunMain(func() {
+			ctrl.host.FinishPendingOp(opKey)
+			if ctrl.host.ServerGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				ctrl.host.QueueErrorToast(err)
+				return
+			}
+			ctrl.host.RecordMutationAgentIndex(sid, out.Index)
+			ctrl.host.QueueToast("success", ctrl.host.Msg().AgentSideChatBringBackCanceled(), "")
+			ctrl.host.InvalidateAllWindows()
 		})
 	})
 }

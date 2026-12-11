@@ -2,6 +2,7 @@ package chat
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -21,7 +22,7 @@ func (a *Controller) renderAgentForkContextBanner(c *ui.Context, p kit.Palette, 
 	source, hasSource := a.AgentFindSessionAny(sourceID)
 	sourceTitle := tx.AgentUntitledSession()
 	if hasSource && strings.TrimSpace(source.Title) != "" {
-		sourceTitle = strings.TrimSpace(source.Title)
+		sourceTitle = citation.PromptDisplayText(source.Title)
 	}
 	key := "fork-context-" + blk.ID
 

@@ -85,16 +85,14 @@ func (a *Controller) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRow
 	}
 	sess, hasSess := a.AgentFindSession(sessID)
 	workMs, live := AgentUserMetaWorkedMsWithSession(sv, sess, hasSess, item, now)
-	if live && !c.WindowHidden() {
-		// The elapsed time ticks once a second while the turn is still running.
-		c.After(time.Second)
-	}
 	sentAtMs := item.SentAtMs
 	if sentAtMs <= 0 && live && hasSess && sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
 		sentAtMs = *sess.TurnStartedAt
 	}
 	sentAt := FormatAgentSentTime(sentAtMs, now)
-	showWork := workMs > 0
+	// While the turn runs, the status row under the reply owns the only live
+	// clock. This bubble shows the turn's total once it has finished.
+	showWork := workMs > 0 && !live
 	canCopy := strings.TrimSpace(item.Text) != ""
 	// Rolling back is turn-level: it rewinds to before the message that started
 	// the turn. Mid-turn guidance and read-only subagent prompts show no rollback.

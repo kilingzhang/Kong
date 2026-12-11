@@ -273,8 +273,8 @@ func (h *chatHost) PreviewSnapshot(blockID string) (chat.PreviewSnapshotRef, boo
 }
 
 // Devices bridge
-func (h *chatHost) RenderChatHostOfflineStrip(c *ui.Context, opts chat.ChatHostOfflineStripOpts) {
-	h.a.subsystems.devices.RenderChatHostOfflineStrip(c, devicesui.OfflineStripOpts{
+func (h *chatHost) RenderChatHostOfflineStrip(c *ui.Context, opts chat.ChatHostOfflineStripOpts) bool {
+	return h.a.subsystems.devices.RenderChatHostOfflineStrip(c, devicesui.OfflineStripOpts{
 		Palette: opts.Palette, Tx: opts.Tx, CardBorder: opts.CardBorder, TextSecondary: opts.TextSecondary,
 		BlockID: opts.BlockID, ServerID: opts.ServerID, SidePad: opts.SidePad,
 		InsetStart: opts.InsetStart, InsetEnd: opts.InsetEnd, ColMaxW: opts.ColMaxW,

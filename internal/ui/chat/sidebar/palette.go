@@ -3,17 +3,20 @@ package sidebar
 import (
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 func (s *Controller) OpenQuickPalette(preferCommands bool) {
+	s.h.SessionSearchWarmUp()
 	s.palette.PaletteOpen = true
 	s.palette.PalettePreferCommands = preferCommands
 	s.palette.PaletteHighlight = 0
@@ -37,6 +40,9 @@ func (s *Controller) CloseQuickPalette() {
 	s.palette.PaletteOpen = false
 	s.palette.PalettePendingFocus = false
 	s.palette.PaletteQuery = ""
+	if strings.TrimSpace(*s.searchQuery) == "" {
+		s.h.SessionSearchQueryChanged("", false)
+	}
 }
 
 // QuickPaletteEntries returns flat palette entries for query across current workspace state.
@@ -448,20 +454,81 @@ func (s *Controller) collectQuickPaletteTerminals(pc paletteBuildCtx) []PaletteE
 }
 
 func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []PaletteEntry {
-	tx, activeSess, hasActiveSess, ql := pc.tx, pc.activeSess, pc.hasActiveSess, pc.ql
-	var sessions []PaletteEntry
-	working, pinned, recents, scheduled, _, _ := s.ShelfBucketsFull()
-	seenSess := make(map[string]bool, len(working)+len(pinned)+len(recents)+len(scheduled))
+	tx, activeSess, hasActiveSess, q, ql := pc.tx, pc.activeSess, pc.hasActiveSess, pc.q, pc.ql
+	scope := s.h.SessionSearchScope()
+	working, pinned, recents, scheduled, settled, _ := s.ShelfBucketsFull()
+	ordered := make([]agentproto.Session, 0, len(working)+len(pinned)+len(recents)+len(scheduled)+len(settled))
+	seen := make(map[string]bool, cap(ordered))
 	appendSession := func(sess agentproto.Session) {
-		if sess.SettledAt != nil || sess.ArchivedAt != nil || s.h.IsUntouchedEmptySession(sess) || seenSess[sess.ID] {
+		if sess.ID == "" || sess.IsHiddenChild() || seen[sess.ID] {
 			return
 		}
-		seenSess[sess.ID] = true
-		proj, _ := s.h.FindProject(sess.ProjectID)
-		if !s.h.SessionMatchesQuery(sess, proj, ql) {
+		if !agentproto.SessionInSearchScope(sess, scope) {
 			return
 		}
-		title := strings.TrimSpace(sess.Title)
+		if s.h.IsRemoteHostConfirmedOffline(kit.AgentSessionServerID(sess)) {
+			return
+		}
+		idMatch := ql != "" && (strings.Contains(strings.ToLower(sess.ID), ql) ||
+			strings.Contains(strings.ToLower(sess.ActiveNativeThreadID()), ql))
+		if s.h.IsUntouchedEmptySession(sess) && !idMatch {
+			return
+		}
+		_, hasHit := s.h.SessionSearchHit(q, sess.ID)
+		proj, hasProj := s.h.FindProject(sess.ProjectID)
+		if !hasHit && ql != "" && (!hasProj || !s.h.SessionMatchesQuery(sess, proj, ql)) {
+			return
+		}
+		seen[sess.ID] = true
+		ordered = append(ordered, sess)
+	}
+	for _, bucket := range [][]agentproto.Session{working, pinned, recents, scheduled, settled} {
+		for _, sess := range bucket {
+			appendSession(sess)
+		}
+	}
+	// Ensure sessions hidden behind an active sidebar project filter stay reachable in Cmd+K.
+	for _, sess := range s.h.IndexSessions() {
+		appendSession(sess)
+	}
+	if scope == agentproto.SessionSearchScopeAll {
+		for _, sess := range s.h.IndexArchivedSessions() {
+			appendSession(sess)
+		}
+	}
+	// Archived hits can be absent from the client index; the search RPC carries
+	// the sessions needed to open them.
+	for _, sess := range s.h.SessionSearchSessions(q) {
+		appendSession(sess)
+	}
+	if ql != "" {
+		scores := make(map[string]float64, len(ordered))
+		for _, sess := range ordered {
+			hit, ok := s.h.SessionSearchHit(q, sess.ID)
+			if ok {
+				scores[sess.ID] = hit.Score
+			} else {
+				scores[sess.ID] = 0.5
+			}
+		}
+		sort.SliceStable(ordered, func(i, j int) bool {
+			si, sj := scores[ordered[i].ID], scores[ordered[j].ID]
+			if si != sj {
+				return si > sj
+			}
+			return max(ordered[i].UpdatedAt, ordered[i].CreatedAt) > max(ordered[j].UpdatedAt, ordered[j].CreatedAt)
+		})
+	}
+
+	sessions := make([]PaletteEntry, 0, len(ordered))
+	for _, sess := range ordered {
+		hit, hasHit := s.h.SessionSearchHit(q, sess.ID)
+		proj, hasProj := s.h.FindProject(sess.ProjectID)
+		projectName := ""
+		if hasProj {
+			projectName = kit.ProjectDisplayName(tx, proj)
+		}
+		title := citation.PromptDisplayText(sess.Title)
 		if title == "" {
 			title = tx.AgentUntitledSession()
 		}
@@ -478,39 +545,34 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 		} else {
 			badge = kit.FormatRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
 		}
+		subtitle, tag := "", ""
+		if hasHit {
+			subtitle = hit.Subtitle
+			if hit.Source == "semantic" {
+				tag = tx.SidebarSearchSemanticTag()
+			}
+		}
 		sessID := sess.ID
 		sessCopy := sess
-		copyID := s.h.SessionCopyID(sess)
 		sessions = append(sessions, PaletteEntry{
 			Key:           "sess-" + sess.ID,
 			Kind:          PaletteEntrySession,
 			Title:         title,
 			sess:          &sessCopy,
-			projectName:   kit.ProjectDisplayName(tx, proj),
-			sessionCopyID: copyID,
+			subtitle:      subtitle,
+			projectName:   projectName,
+			sessionCopyID: s.h.SessionCopyID(sess),
+			tag:           tag,
 			badge:         badge,
 			accent:        activeWork,
 			active:        hasActiveSess && sess.ID == activeSess.ID,
 			running:       activeWork,
 			danger:        sess.Status == "error" && sess.HasUnread,
 			Run: func() {
-				s.h.BindActivePaneToSession(sessID)
+				s.h.OpenSessionFromSearch(sessID)
 			},
 		})
 	}
-	for _, bucket := range [][]agentproto.Session{working, pinned, recents, scheduled} {
-		for _, sess := range bucket {
-			appendSession(sess)
-		}
-	}
-	// Ensure sessions hidden behind an active sidebar project filter stay reachable in Cmd+K.
-	for _, sess := range s.h.IndexSessions() {
-		if sess.IsHiddenChild() || s.h.IsRemoteHostConfirmedOffline(kit.AgentSessionServerID(sess)) {
-			continue
-		}
-		appendSession(sess)
-	}
-
 	return sessions
 }
 

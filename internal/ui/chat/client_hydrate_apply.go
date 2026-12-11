@@ -381,6 +381,9 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 		sv.recordHydrateTurnMetaWithForce(t, force)
 		var lastTurnAssistant *AgentRenderItem
 		for _, it := range t.Items {
+			if agentproto.IsProviderRetryNotice(it) {
+				continue
+			}
 			if t.PromptDropped && it.Kind == "user" && it.Phase != "steer" {
 				continue
 			}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -242,6 +243,7 @@ func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 ) {
 	t, p, tones, tx := args.Theme, args.Palette, args.Tones, args.Tx
 	canOpen := strings.TrimSpace(ag.ChildSessionID) != ""
+	agentLabel := citation.PromptDisplayText(ag.Label)
 	statusLabel := workflowMemberStatusLabel(tx, ag.State)
 	tone := workflowMemberStatusTone(p, tones, ag.State)
 	metrics := ctrl.formatWorkflowMemberMetrics(tx, ag)
@@ -251,7 +253,7 @@ func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 		btn := ui.ButtonBase(c.Key(rowKey)).FillWidth().MinWidth(0).
 			MinHeight(kit.WorkspaceControlSize(c, 28)).Radius(7).Padding(4, 8, 4, 8).
 			Gap(6).AlignItems(ui.Center).Justify(ui.Start).
-			Label(cleanAgentLabel(ag.Label) + " · " + statusLabel).
+			Label(cleanAgentLabel(agentLabel) + " · " + statusLabel).
 			Description(tx.AgentWorkflowMemberOpenHint())
 		if btn.Pressed() {
 			btn.Background(p.Pressed)
@@ -278,10 +280,10 @@ func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 		} else {
 			ui.Box(c).Size(6, 6).Radius(3).Background(tone).Shrink(0)
 		}
-		if md, ok := ctrl.renderAgentLine(c, args.BlockID, ag.Label, p.Text); ok {
+		if md, ok := ctrl.renderAgentLine(c, args.BlockID, agentLabel, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
-			ui.Text(c, cleanAgentLabel(ag.Label)).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+			ui.Text(c, cleanAgentLabel(agentLabel)).FontSize(12.5).FontWeight(500).TextColor(p.Text).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 		if metrics != "" {
@@ -299,8 +301,9 @@ func (ctrl *Controller) renderWorkflowOpeningMemberRow(
 	if ag.DurationMs > 0 {
 		elapsedLabel = ctrl.host.FormatWorkDuration(ag.DurationMs)
 	}
-	ctrl.renderSubagentTooltip(c, rowEl, subagentTooltipArgs{
+	ctrl.renderSubagentCard(c, rowEl, subagentTooltipArgs{
 		t: t, p: p, tones: tones, tx: tx, title: ag.Label, model: ag.Model, effort: ag.Effort,
+		rowKey:      rowKey,
 		statusLabel: statusLabel, elapsedLabel: elapsedLabel,
 		blockID:      args.BlockID,
 		promptSource: ag.Prompt,
@@ -471,13 +474,14 @@ func (ctrl *Controller) renderTDWorkflowMemberRow(
 ) {
 	p, tones, surf, tx := args.Palette, args.Tones, args.Surface, args.Tx
 	canOpen := strings.TrimSpace(ag.ChildSessionID) != ""
+	agentLabel := citation.PromptDisplayText(ag.Label)
 	statusLabel := workflowMemberStatusLabel(tx, ag.State)
 	tone := workflowMemberStatusTone(p, tones, ag.State)
 	metrics := ctrl.formatWorkflowMemberMetrics(tx, ag)
 
 	var rowEl ui.Element
 	if canOpen {
-		btn := ui.ButtonBase(c.Key(key)).FillWidth().Label(cleanAgentLabel(ag.Label)).
+		btn := ui.ButtonBase(c.Key(key)).FillWidth().Label(cleanAgentLabel(agentLabel)).
 			Tooltip(tx.AgentWorkflowMemberOpenHint() + " · " + statusLabel)
 		kit.StyleThreadDetailsRow(c, btn, kit.ThreadDetailsRowOpts{
 			Palette:       p,
@@ -497,10 +501,10 @@ func (ctrl *Controller) renderTDWorkflowMemberRow(
 	}
 	rowEl.Children(func() {
 		ui.Box(c).Size(5, 5).Radius(2.5).Background(tone).Shrink(0)
-		if md, ok := ctrl.renderAgentLine(c, args.BlockID, ag.Label, p.Text); ok {
+		if md, ok := ctrl.renderAgentLine(c, args.BlockID, agentLabel, p.Text); ok {
 			md.Grow(1).Shrink(1).MinWidth(0)
 		} else {
-			ui.Text(c, cleanAgentLabel(ag.Label)).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, cleanAgentLabel(agentLabel)).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		}
 		if metrics != "" {
 			ui.Text(c, metrics).FontSize(10.5).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)

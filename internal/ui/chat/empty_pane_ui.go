@@ -1,13 +1,11 @@
 package chat
 
 import (
-	"context"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
-	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/locales"
@@ -33,13 +31,16 @@ func (a *Controller) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimap
 	if viewW <= 0 || viewW < colMaxW+44 {
 		return
 	}
-	gutterLeft := max(float32(10), (viewW-colMaxW)*0.25-6)
+	// Keep the dot rail close to the reading column instead of floating at a
+	// fixed fraction of the empty margin, so it reads as part of the page.
+	colLeft := (viewW - colMaxW) / 2
 	if lane.OffCenter() {
 		if lane.Left < 28 {
 			return
 		}
-		gutterLeft = max(float32(10), lane.Left*0.5-6)
+		colLeft = lane.Left
 	}
+	gutterLeft := max(float32(10), colLeft-22)
 	viewH := pv.MdLayout.ChatViewportBounds.H
 	if viewH <= 0 {
 		viewH = 720
@@ -131,7 +132,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 	if !hasSession {
 		a.ensurePaneComposerDraftRestored(blk, pv, proj.ID)
 		a.syncDraftComposerSelection(blk, pv, proj.ID)
-	} else if strings.TrimSpace(sess.UserSelection.Model) == "" && strings.TrimSpace(sess.UserSelection.Effort) == "" &&
+	} else if strings.TrimSpace(sess.EffectiveUserSelection().Model) == "" && strings.TrimSpace(sess.EffectiveUserSelection().Effort) == "" &&
 		agentproto.NormalizeRuntimeMode(sess.RuntimeMode) != agentproto.RuntimeModeReadOnly {
 		// An untouched empty session shows the same New Session surface as a
 		// draft, so it can use the project's remembered model and effort.
@@ -144,11 +145,11 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 	}
 	effModel := pv.PickerUI.ModelOverride
 	if effModel == "" && hasSession && effEngine == sess.EffectiveEngine() {
-		effModel = sess.UserSelection.Model
+		effModel = sess.EffectiveUserSelection().Model
 	}
 	effEffort := pv.PickerUI.EffortOverride
 	if effEffort == "" && hasSession && effEngine == sess.EffectiveEngine() {
-		effEffort = sess.UserSelection.Effort
+		effEffort = sess.EffectiveUserSelection().Effort
 	}
 	shownEffort := effEffort
 	if shownEffort == "" {
@@ -224,7 +225,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 				})
 			})
 
-			a.renderAgentConnectionNotice(c, p, tx, paneSID)
+			a.renderAgentConnectionNotice(c, p, tx, paneSID, nil, false)
 			if pv != nil && !hasSession {
 				effSID := paneSID
 				if !a.Host.IsDesktopPlatform() && (effSID == "" || effSID == kit.LocalServerID) {
@@ -248,11 +249,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 					HostLabel: hostLabel, Cards: a.gwMgr.DeviceNodeCards, Disabled: pv.Creating.CreatingSession,
 					HideLocalDevice: !a.Host.IsDesktopPlatform(), LocalHostID: localHostID,
 					OnOpenFSKitSettings: func(serverID string) {
-						go func() {
-							var out kongproto.WSFSOpenSettingsOutput
-							_ = a.gwMgr.CallServerNode(context.Background(), serverID, "wsfs.open_settings", nil, &out)
-							a.gwMgr.RefreshServerStatus()
-						}()
+						a.requestMountSetup(tx, &pv.DevicePlacement, serverID)
 					},
 					OnRefreshDevices: func() {
 						a.gwMgr.RefreshServerStatus()

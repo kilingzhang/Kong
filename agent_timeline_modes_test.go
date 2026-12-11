@@ -95,8 +95,8 @@ func TestExpandDetailedStepsSwitchChangesCurrentTimeline(t *testing.T) {
 	}
 	buildR, _ := tt.Find("Ran go build .")
 	liveBtn, _ := tt.AccessByRole(ui.RoleButton, live)
-	if buildR.Y >= liveBtn.Bounds.Y {
-		t.Fatalf("expanded history in A3 must open above main focus row: buildY=%.1f liveY=%.1f", buildR.Y, liveBtn.Bounds.Y)
+	if buildR.Y <= liveBtn.Bounds.Y {
+		t.Fatalf("expanded history in A3 must open below main focus row: buildY=%.1f liveY=%.1f", buildR.Y, liveBtn.Bounds.Y)
 	}
 	click(t, tt, live)
 	updates, ok := findAccessContaining(tt, "· 1 update")
@@ -327,8 +327,9 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 		t.Fatalf("wheeling back to bottom should re-pin live thought: pinned=%v y=%.1f maxY=%.1f", gs2.PinnedBottom, gs2.Scroll.Y, gs2.Scroll.MaxY)
 	}
 
-	// Expanding the main focus row reveals history (with historical cmd-2 exit code badge) ABOVE the main focus row,
-	// without moving the main focus row upward, and keeps historical thought #1 collapsed unless clicked individually.
+	// Expanding the main focus row opens history (with historical cmd-2 exit code badge) BELOW the main focus row.
+	// The row only travels up toward the reveal inset, never down, and historical thought #1 stays collapsed
+	// unless clicked individually.
 	beforeExpandY := status2Btn.Bounds.Y
 	click(t, tt, status2Btn.Name)
 	tt.Frame()
@@ -337,15 +338,15 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	if !okAfterStatus2 {
 		t.Fatalf("missing main focus row after expanding; texts=%v", tt.Texts())
 	}
-	if afterStatus2Btn.Bounds.Y < beforeExpandY-0.5 {
-		t.Fatalf("main focus row jumped upward from %.1f to %.1f on expand", beforeExpandY, afterStatus2Btn.Bounds.Y)
+	if afterStatus2Btn.Bounds.Y > beforeExpandY+0.5 {
+		t.Fatalf("main focus row jumped downward from %.1f to %.1f on expand", beforeExpandY, afterStatus2Btn.Bounds.Y)
 	}
 	cmd2Access, okCmd2 := findAccessContaining(tt, "go test ./internal/ui/chat -run NonExistent")
 	if !okCmd2 || !tt.HasText(failBadge) {
 		t.Fatalf("expanding history did not reveal tool steps and inline exit code badge; texts=%v", tt.Texts())
 	}
-	if cmd2Access.Bounds.Y >= afterStatus2Btn.Bounds.Y {
-		t.Fatalf("expected expanded history cmd-2 above main focus row: cmd2Y=%.1f focusY=%.1f", cmd2Access.Bounds.Y, afterStatus2Btn.Bounds.Y)
+	if cmd2Access.Bounds.Y <= afterStatus2Btn.Bounds.Y {
+		t.Fatalf("expected expanded history cmd-2 below main focus row: cmd2Y=%.1f focusY=%.1f", cmd2Access.Bounds.Y, afterStatus2Btn.Bounds.Y)
 	}
 	if tt.HasText(thought1Rendered) {
 		t.Fatalf("historical thought #1 inside expanded history should stay collapsed by default; texts=%v", tt.Texts())
@@ -477,6 +478,85 @@ func TestLiveLatestThinkingAutoDisplayAndRollover(t *testing.T) {
 	if tt.FramePending() {
 		t.Fatal("expected zero pending frames at rest")
 	}
+}
+
+func TestFocusedExpandLiftsRunningCardAboveHistory(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("FocusedExpand", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Focused Expand", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1120, 420)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Hydration.Hydrated = true
+	sv.Status, sv.ActiveTurnID = "running", "t-1"
+	items := []*chat.AgentRenderItem{{
+		ID: "u-1", TurnID: "t-1", Kind: "user", Completed: true, Status: "completed",
+		Text: "Audit the focused running trace expansion behavior",
+	}}
+	for i := 0; i < 40; i++ {
+		items = append(items, &chat.AgentRenderItem{
+			ID: fmt.Sprintf("c-%d", i), TurnID: "t-1", Kind: "command", Completed: true, Status: "completed",
+			Command: fmt.Sprintf("step %d", i), DurationMs: 1000,
+		})
+	}
+	items = append(items, &chat.AgentRenderItem{
+		ID: "c-live", TurnID: "t-1", Kind: "command", Status: "running", Command: "long running step",
+	})
+	sv.Items = items
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	viewport := pv.MdLayout.ChatViewportBounds
+	inset := max(float32(24), min(float32(120), viewport.H*0.3))
+	mainBtn, okMain := findAccessContaining(tt, "41 steps")
+	if !okMain {
+		t.Fatalf("expected focused main row with step count, access=%+v texts=%v", tt.AccessAll(), tt.Texts())
+	}
+	if mainBtn.Bounds.Y <= viewport.Y+inset {
+		t.Fatalf("precondition: running card should sit below the reveal inset before expanding, y=%.1f insetY=%.1f", mainBtn.Bounds.Y, viewport.Y+inset)
+	}
+	if !pv.Creating.PinnedBottom || pv.Scroll.Y < pv.Scroll.MaxY-2 {
+		t.Fatalf("expected long running turn pinned to bottom, pinned=%v y=%.1f maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+	}
+
+	// Expanding opens the history below the running card and lifts the card to the
+	// reveal inset so the start of the history stays visible.
+	click(t, tt, mainBtn.Name)
+	tt.Frame()
+	tt.Frame()
+	afterBtn, okAfter := findAccessContaining(tt, "41 steps")
+	if !okAfter {
+		t.Fatalf("missing focused main row after expanding, access=%+v texts=%v", tt.AccessAll(), tt.Texts())
+	}
+	if afterBtn.Bounds.Y > viewport.Y+inset+1 {
+		t.Fatalf("expanding should lift the running card to the reveal inset, y=%.1f targetY=%.1f", afterBtn.Bounds.Y, viewport.Y+inset)
+	}
+	histStep, okHist := findAccessContaining(tt, "Ran step 0")
+	if !okHist || histStep.Bounds.Y <= afterBtn.Bounds.Y {
+		t.Fatalf("expanded history should open below the running card, histY=%.1f cardY=%.1f ok=%v", histStep.Bounds.Y, afterBtn.Bounds.Y, okHist)
+	}
+	saveSnapshot(t, tt, "focused-expand-lifts-running-card")
 }
 
 func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
@@ -626,7 +706,7 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	tt.SetDark(false)
 	tt.Frame()
 
-	// Expand "Thinking · 17 steps" -> chronological inline compactions and settled subagents appear ABOVE main focus row.
+	// Expand "Thinking · 17 steps" -> chronological inline compactions and settled subagents appear BELOW main focus row.
 	click(t, tt, "Thinking · 17 steps")
 	tt.Frame()
 	tt.Frame()
@@ -636,8 +716,8 @@ func TestMultiCompactionTurnTimelineLayoutAndSnapshots(t *testing.T) {
 	expCompile, okExpCompile := tt.AccessByRole(ui.RoleButton, "Engine Compile · Completed")
 	cmp12, okCmp12 := tt.Find("240K → 30.1K · 14s")
 	afterExpandMain, _ := tt.AccessByRole(ui.RoleButton, "Thinking · 17 steps")
-	if !okExpCompile || !okCmp12 || !(cmp12.Y < expCompile.Bounds.Y && expCompile.Bounds.Y < afterExpandMain.Bounds.Y) {
-		t.Fatalf("expected chronological compactions & settled subagents ABOVE main focus row, cmp12=%.1f compile=%.1f main=%.1f", cmp12.Y, expCompile.Bounds.Y, afterExpandMain.Bounds.Y)
+	if !okExpCompile || !okCmp12 || !(afterExpandMain.Bounds.Y < cmp12.Y && cmp12.Y < expCompile.Bounds.Y) {
+		t.Fatalf("expected chronological compactions & settled subagents BELOW main focus row, main=%.1f cmp12=%.1f compile=%.1f", afterExpandMain.Bounds.Y, cmp12.Y, expCompile.Bounds.Y)
 	}
 	saveSnapshot(t, tt, "timeline-a3-running-expanded-light")
 

@@ -482,6 +482,9 @@ func agentUserItemMatchesOptimisticText(optText, serverText string, overlays map
 	if optTrim == "" || srvTrim == "" || optTrim == srvTrim {
 		return true
 	}
+	if agentUserTextForOptimisticMatch(optTrim) == agentUserTextForOptimisticMatch(srvTrim) {
+		return true
+	}
 	if overlays != nil {
 		if ov := overlays[translationui.PluginID]; ov != nil && ov.Kind == "user_translation" {
 			origClean := strings.TrimSpace(AgentUserMessageText(ov.OriginalText, sess))
@@ -759,10 +762,10 @@ func agentScanInlineMentionTokens(
 		return nil
 	}
 	type cand struct {
-		runes    []rune
-		idx      int
-		mention  agentproto.MentionInput
-		runeLen  int
+		runes   []rune
+		idx     int
+		mention agentproto.MentionInput
+		runeLen int
 	}
 	var cands []cand
 	for idx, m := range mentions {
@@ -909,17 +912,18 @@ func (a *Controller) AgentResolvePaneTurnOptions(blk *kit.UIBlock, pv *PaneView)
 		}
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
-	sameEngine := !hasSession || effEngine == sess.EffectiveEngine()
+	baseSelection := sess.EffectiveUserSelection()
+	sameEngine := !hasSession || effEngine == agentproto.EngineForProfile(baseSelection)
 	if pv != nil {
 		model = pv.PickerUI.ModelOverride
 		effort = pv.PickerUI.EffortOverride
 		sandbox = pv.PickerUI.SandboxOverride
 	}
 	if model == "" && hasSession && sameEngine {
-		model = sess.UserSelection.Model
+		model = baseSelection.Model
 	}
 	if effort == "" && hasSession && sameEngine {
-		effort = sess.UserSelection.Effort
+		effort = baseSelection.Effort
 	}
 	if sandbox == "" {
 		if hasSession && sess.RuntimeMode != "" {

@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	"kong/internal/agentproto"
+	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 	"slices"
 	"strings"
 )
@@ -276,30 +276,31 @@ func (a *Controller) AgentRememberComposerSelection(blk *kit.UIBlock, pv *PaneVi
 		}
 		projectID = sess.ProjectID
 		sid, _ := kit.SplitServerEntityID(projectID)
-		sessEngine := sess.EffectiveEngine()
+		baseSelection := sess.EffectiveUserSelection()
+		sessEngine := agentproto.EngineForProfile(baseSelection)
 		if engine == "" {
 			engine = sessEngine
 		}
 		if agentproto.NormalizeEngine(engine) == sessEngine {
 			if model == "" {
-				model = sess.UserSelection.Model
+				model = baseSelection.Model
 			}
 			if effort == "" {
-				effort = sess.UserSelection.Effort
+				effort = baseSelection.Effort
 			}
 			if a.Host.ProviderCapabilitiesForServer(sid, sessEngine).SupportsPromptUltrathink ||
-				(sess.UserSelection.ContextWindow != "" || sess.UserSelection.AlwaysThinking != nil || sess.UserSelection.Ultracode) {
+				(baseSelection.ContextWindow != "" || baseSelection.AlwaysThinking != nil || baseSelection.Ultracode) {
 				if ctxWindow == "" {
-					ctxWindow = sess.UserSelection.ContextWindow
+					ctxWindow = baseSelection.ContextWindow
 				}
-				if alwaysThinking == nil && sess.UserSelection.AlwaysThinking != nil {
-					alwaysThinking = prefs.CloneBoolPtr(sess.UserSelection.AlwaysThinking)
+				if alwaysThinking == nil && baseSelection.AlwaysThinking != nil {
+					alwaysThinking = prefs.CloneBoolPtr(baseSelection.AlwaysThinking)
 				}
 				if pv.UltracodeOverride == nil {
-					ultracode = sess.UserSelection.Ultracode
+					ultracode = baseSelection.Ultracode
 				}
 				if providerInstanceID == "" {
-					providerInstanceID = sess.UserSelection.ProviderInstanceID
+					providerInstanceID = baseSelection.ProviderInstanceID
 				}
 			}
 		}

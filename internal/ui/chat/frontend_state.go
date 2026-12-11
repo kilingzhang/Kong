@@ -60,6 +60,8 @@ type matchingSessionsCache struct {
 	mutSeq      uint64
 	gwStateRev  uint64
 	offlineHash uint64
+	scope       agentproto.SessionSearchScope
+	searchRev   uint64
 	sessLen     int
 	projLen     int
 	filtXOR     uint64
@@ -108,6 +110,7 @@ type agentExtCLIBinUIState = gateway.ExtCLIBinState
 type agentMediaOverlayState struct {
 	RollbackConfirm       AgentRollbackConfirm
 	StopConfirm           AgentStopConfirm
+	SwitchConfirm         AgentSwitchConfirm
 	SideChatDeleteConfirm companionui.SideChatDeleteConfirm
 	OrphanWTConfirm       worktreeui.OrphanConfirm
 	stopTaskConfirmKey    string

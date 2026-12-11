@@ -21,6 +21,7 @@ type BlockRef struct {
 type Host interface {
 	Tx(c *ui.Context) locales.Messages
 	MonoFontFamily() string
+	MotionDisabled(c *ui.Context) bool
 	SessionEngine(sessionID string) (string, bool)
 	IsWireInspectorOpenForSession(sessionID string) bool
 	IsContextPopoverOpenForSession(sessionID string) bool

@@ -260,6 +260,76 @@ func TestAssistantCitationIgnoresMalformedLinks(t *testing.T) {
 	}
 }
 
+func TestReadableCitationLinksKeepQuoteAndDestination(t *testing.T) {
+	comment := "Please keep this note"
+	quote := "quote [with] *markdown* | pipes and a long tail " + strings.Repeat("x", 40)
+	cit := Citation{
+		Version:       Version,
+		EnvironmentID: "local",
+		ThreadID:      "thread",
+		MessageID:     "answer",
+		Text:          quote,
+		Comment:       &comment,
+		Start:         0,
+		End:           RuneLen(quote),
+	}
+	source := "See " + Serialize(cit) + " for details."
+	readable := ReadableLinks(source)
+	if strings.Contains(readable, "Assistant quote") {
+		t.Fatalf("wire label survived: %q", readable)
+	}
+	if strings.Contains(readable, comment) {
+		t.Fatalf("quote link showed its comment instead of the quote: %q", readable)
+	}
+	if !strings.Contains(readable, `quote \[with\] \*markdown\* \| pipes`) {
+		t.Fatalf("quote label not escaped: %q", readable)
+	}
+	matches := Collect(readable)
+	if len(matches) != 1 || matches[0].Citation.Text != cit.Text {
+		t.Fatalf("readable link no longer parses: %#v", matches)
+	}
+	candidates := RevealCandidates(cit)
+	if len(candidates) != 2 || candidates[1].Text != LinkLabel(cit) ||
+		candidates[1].Prefix != "" || candidates[1].Suffix != "" {
+		t.Fatalf("visible label fallback missing: %#v", candidates)
+	}
+	stray := "A [note and " + Serialize(cit)
+	readableStray := ReadableLinks(stray)
+	if !strings.HasPrefix(readableStray, "A [note and [") {
+		t.Fatalf("a stray bracket swallowed nearby prose: %q", readableStray)
+	}
+	if matches := Collect(readableStray); len(matches) != 1 {
+		t.Fatalf("stray bracket changed citation parsing: %#v", matches)
+	}
+}
+
+func TestRevealCandidatesMatchShortenedVisibleLabel(t *testing.T) {
+	quote := strings.Repeat("A long quoted passage that exceeds the link label limit. ", 3)
+	cit := Citation{
+		Version:       Version,
+		EnvironmentID: "local",
+		ThreadID:      "thread",
+		MessageID:     "answer",
+		Text:          quote,
+		Start:         0,
+		End:           RuneLen(quote),
+	}
+	visible := LinkLabel(cit)
+	if visible == quote {
+		t.Fatal("long quote was not shortened")
+	}
+	if _, _, ok := FindRange(visible, cit); ok {
+		t.Fatal("full quote unexpectedly matched its shortened visible label")
+	}
+	candidates := RevealCandidates(cit)
+	if len(candidates) != 2 {
+		t.Fatalf("expected a visible-label fallback: %#v", candidates)
+	}
+	if _, _, ok := FindRange(visible, candidates[1]); !ok {
+		t.Fatalf("visible label fallback did not match: %#v", candidates[1])
+	}
+}
+
 func TestRestoreAssistantCitationsInPrompt(t *testing.T) {
 	first := assistantCitationTestValue()
 	second := assistantCitationTestValue()

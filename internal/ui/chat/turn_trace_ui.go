@@ -381,7 +381,7 @@ func (a *Controller) renderRunningTurnTrace(
 		}
 		shimmerStyle := kit.AgentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)
 		shimmerStyle.Weight = 500
-		ui.Row(c.Key("trace-live-wrap-"+traceKey)).FillWidth().MinWidth(0).Children(func() {
+		ui.Row(c.Key("trace-live-wrap-" + traceKey)).FillWidth().MinWidth(0).Children(func() {
 			ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).Grow(1).
 				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(2, 6, 2, 4).Margin(0, -6, 0, -4).Radius(7).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderAgentTimelineGutterLoader(c, kit.FirstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
@@ -489,6 +489,7 @@ func (a *Controller) renderWorkedForCollapsedExtras(
 				Theme: t, Palette: p, Tones: kit.AgentTones(tones), Tx: tx,
 				BlockID: blockID, Item: ToCompanionRenderItem(sub),
 				TwoColumn: true, GutterMode: 1, HoverStop: true, ShowRoleTag: true,
+				MetaInline: len(activeSubagents) == 1,
 			})
 		}
 	} else if len(activeSubagents) >= 3 {
@@ -742,7 +743,7 @@ func (a *Controller) renderSettledEmptyReplyFallbackNote(
 			}
 		})
 		box.Children(func() {
-			a.renderAgentQuietThoughtMarkdown(c, tc, mdOpts, body, false)
+			a.renderAgentQuietThoughtMarkdown(c, tc, mdOpts, false, []*AgentRenderItem{trailing})
 		})
 		return
 	}

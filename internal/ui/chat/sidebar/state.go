@@ -21,8 +21,13 @@ type SearchState struct {
 	SearchPendingFocus    bool
 	// SearchShown is the match scrolled into view as the highlight moved to it,
 	// and SearchShownQuery is the query it was found under.
-	SearchShown               string
-	SearchShownQuery          string
+	SearchShown      string
+	SearchShownQuery string
+	// SessionScope widens search from running work to settled and archived sessions.
+	SessionScope agentproto.SessionSearchScope
+	// SemanticDisabled turns off the optional SystemOne relevance pass. Semantic
+	// search is on by default whenever the node has a working SystemOne provider.
+	SemanticDisabled          bool
 	ProjectFilterIDs          map[string]bool
 	MachineFilterIDs          map[string]bool
 	MachineFilterPicking      bool
@@ -253,6 +258,9 @@ type QuickPaletteCacheState struct {
 	indexRev        uint64
 	indexMutSeq     uint64
 	gwStateRev      uint64
+	searchRev       uint64
+	searchScope     agentproto.SessionSearchScope
+	semanticEnabled bool
 	sessionCount    int
 	projectCount    int
 	windowCount     int

@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -86,7 +87,7 @@ func (ctrl *Controller) RenderCompanionTabStrip(c *ui.Context, args CompanionTab
 				continue
 			}
 			selected := currentSess.ID == tabID
-			label := strings.TrimSpace(tabSess.Title)
+			label := strings.TrimSpace(citation.PromptDisplayText(tabSess.Title))
 			if tabSess.IsSubagent() {
 				label = FormatSubagentSessionTitle(tabSess)
 			} else if label == "" {
@@ -165,7 +166,7 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
 		if strings.TrimSpace(parent.Title) != "" {
-			parentTitle = parent.Title
+			parentTitle = citation.PromptDisplayText(parent.Title)
 		}
 	}
 	rawSt := ""
@@ -289,7 +290,7 @@ func (ctrl *Controller) RenderSubagentContextBanner(
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
 		if strings.TrimSpace(parent.Title) != "" {
-			parentTitle = parent.Title
+			parentTitle = citation.PromptDisplayText(parent.Title)
 		}
 	}
 	row := ui.Row(c.Key("subagent-spawned-by-"+blockID)).FillWidth().Padding(4, 0, 2, 0).

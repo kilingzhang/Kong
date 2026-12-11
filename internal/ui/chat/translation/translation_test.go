@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -77,8 +79,8 @@ func (h *fakeTranslationHost) MutateNodeConfigAsync(target string, mutate func(*
 	}
 }
 func (h *fakeTranslationHost) FetchNodeConfigAsync(string, func(kongproto.NodeConfig, error)) {}
-func (h *fakeTranslationHost) RuntimeReady() bool                                            { return false }
-func (h *fakeTranslationHost) EffectiveSettingsTarget() string                               { return "local" }
+func (h *fakeTranslationHost) RuntimeReady() bool                                             { return false }
+func (h *fakeTranslationHost) EffectiveSettingsTarget() string                                { return "local" }
 func (h *fakeTranslationHost) SettingsTargetLabel(_ locales.Messages, targetID string) string {
 	return targetID
 }
@@ -90,20 +92,20 @@ func (h *fakeTranslationHost) CallNode(ctx context.Context, nodeID, method strin
 	}
 	return nil
 }
-func (h *fakeTranslationHost) NavigateSubpage(string)               {}
-func (h *fakeTranslationHost) OpenSettingsCategory(string)          {}
-func (h *fakeTranslationHost) PostHubUIUpdate(fn func())            { fn() }
-func (h *fakeTranslationHost) InvalidateAllWindows()                { h.invals++ }
-func (h *fakeTranslationHost) InvalidateSettingsViews()             {}
-func (h *fakeTranslationHost) Tx(*ui.Context) locales.Messages      { return locales.In("en") }
-func (h *fakeTranslationHost) Messages() locales.Messages           { return locales.In("en") }
-func (h *fakeTranslationHost) IsDesktopPlatform() bool              { return true }
-func (h *fakeTranslationHost) CompactDockedComposer() bool          { return false }
-func (h *fakeTranslationHost) UseGlassMaterial() bool               { return false }
-func (h *fakeTranslationHost) UseAdaptiveSheetViewport() bool       { return false }
-func (h *fakeTranslationHost) MotionDisabled(*ui.Context) bool      { return true }
-func (h *fakeTranslationHost) ContentFontSize() float32             { return 14 }
-func (h *fakeTranslationHost) ProseLineHeight() float32             { return 1.5 }
+func (h *fakeTranslationHost) NavigateSubpage(string)          {}
+func (h *fakeTranslationHost) OpenSettingsCategory(string)     {}
+func (h *fakeTranslationHost) PostHubUIUpdate(fn func())       { fn() }
+func (h *fakeTranslationHost) InvalidateAllWindows()           { h.invals++ }
+func (h *fakeTranslationHost) InvalidateSettingsViews()        {}
+func (h *fakeTranslationHost) Tx(*ui.Context) locales.Messages { return locales.In("en") }
+func (h *fakeTranslationHost) Messages() locales.Messages      { return locales.In("en") }
+func (h *fakeTranslationHost) IsDesktopPlatform() bool         { return true }
+func (h *fakeTranslationHost) CompactDockedComposer() bool     { return false }
+func (h *fakeTranslationHost) UseGlassMaterial() bool          { return false }
+func (h *fakeTranslationHost) UseAdaptiveSheetViewport() bool  { return false }
+func (h *fakeTranslationHost) MotionDisabled(*ui.Context) bool { return true }
+func (h *fakeTranslationHost) ContentFontSize() float32        { return 14 }
+func (h *fakeTranslationHost) ProseLineHeight() float32        { return 1.5 }
 func (h *fakeTranslationHost) ConfigureAdaptiveDialog(*ui.Context, ui.Element, ui.Element, float32) (bool, float32) {
 	return false, 0
 }
@@ -111,9 +113,9 @@ func (h *fakeTranslationHost) StyleAdaptiveDialogPanel(*ui.Context, ui.Element, 
 func (h *fakeTranslationHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, string, bool, func(), ui.Color) bool {
 	return false
 }
-func (h *fakeTranslationHost) TouchHapticLight(*ui.Context)                    {}
-func (h *fakeTranslationHost) IsSubagentOrSwarmSession(string) bool            { return false }
-func (h *fakeTranslationHost) ItemTextForTranslation(string, string) string    { return "" }
+func (h *fakeTranslationHost) TouchHapticLight(*ui.Context)                 {}
+func (h *fakeTranslationHost) IsSubagentOrSwarmSession(string) bool         { return false }
+func (h *fakeTranslationHost) ItemTextForTranslation(string, string) string { return "" }
 func (h *fakeTranslationHost) ApplyDirectItemOverlay(string, string, *agentproto.TurnItemOverlay) {
 }
 func (h *fakeTranslationHost) DeleteDirectItemOverlay(string, string) {}
@@ -136,8 +138,8 @@ func (h *fakeTranslationHost) TurnFooterActionSize(*ui.Context) (float32, float3
 func (h *fakeTranslationHost) StyleTurnGhostAction(_ *ui.Context, btn ui.Element, _ kit.Palette, _ bool, _ bool) ui.Element {
 	return btn
 }
-func (h *fakeTranslationHost) IsTextSpeakable(string) bool              { return false }
-func (h *fakeTranslationHost) IsSpeakingText(string) bool               { return false }
+func (h *fakeTranslationHost) IsTextSpeakable(string) bool                 { return false }
+func (h *fakeTranslationHost) IsSpeakingText(string) bool                  { return false }
 func (h *fakeTranslationHost) ToggleSpeakText(*ui.Context, string, string) {}
 
 func TestTranslationOverridesAndPendingPromptRecovery(t *testing.T) {
@@ -191,6 +193,51 @@ func TestSendErrorsAndSelectionDirection(t *testing.T) {
 	}
 	if SelectionDirection("Explain this architecture") != "en_to_zh" {
 		t.Fatal("expected en_to_zh")
+	}
+}
+
+func TestBilingualMarkdownShowsReadableCitationLabels(t *testing.T) {
+	host := newFakeTranslationHost()
+	ctrl := NewController(host)
+	const quoted = "quoted passage"
+	cit := citation.Citation{
+		Version:       citation.Version,
+		EnvironmentID: "local",
+		ThreadID:      "thread",
+		MessageID:     "message",
+		Text:          quoted,
+		Start:         0,
+		End:           citation.RuneLen(quoted),
+	}
+	link := citation.Serialize(cit)
+	english := "See " + link + " for context."
+	chinese := "查看 " + link + " 了解上下文。"
+	item := ItemSnapshot{
+		ID: "item", Kind: "assistant", Status: "completed", Completed: true,
+		Text: english,
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
+			PluginID: {
+				PluginID: PluginID, Kind: "assistant_translation", Status: "ready",
+				Translated: chinese, ReadingText: chinese,
+			},
+		},
+	}
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		t := c.Theme()
+		opts := &markdown.Options{Theme: markdown.DefaultTheme(t)}
+		ctrl.RenderBilingualMarkdown(c, BilingualOpts{
+			T: t, P: p, Secondary: p.Text, Tertiary: p.Text.Alpha(0.6),
+			CardBg: p.SurfaceRaised, CardBorder: p.Border,
+			KeyPrefix: "bilingual-citation", Item: item, RenderText: english, MdOpts: opts,
+		})
+	}, 640, 360, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Frame()
+	if tt.HasText("Assistant quote") {
+		t.Fatalf("bilingual citation kept the wire label: %v", tt.Texts())
+	}
+	if !tt.HasText(quoted) {
+		t.Fatalf("bilingual citation did not show the quoted text: %v", tt.Texts())
 	}
 }
 

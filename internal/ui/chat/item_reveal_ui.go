@@ -29,14 +29,40 @@ type paneItemRevealState struct {
 
 func (r paneItemRevealState) active() bool { return r.ItemID != "" }
 
+// agentCitationPendingTarget is the message a citation jump is waiting to lay
+// out. Highlight state alone must not reopen disclosures: the highlight
+// outlives its pending jump and the user may intentionally collapse the source
+// while it is still visible.
+func agentCitationPendingTarget(pv *PaneView) string {
+	if pv == nil || pv.Citations.citationPendingReveal == nil {
+		return ""
+	}
+	return pv.Citations.citationPendingReveal.MessageID
+}
+
 // agentRevealPendingTargets reports whether a reveal is still waiting for one
-// of items to be laid out. Callers open the disclosure that hides it.
+// of items to be laid out. Callers open the disclosure that hides it. A
+// citation jump counts because its target is otherwise not rendered and can
+// never produce the bounds the jump needs.
 func agentRevealPendingTargets(pv *PaneView, items []*AgentRenderItem) bool {
-	if pv == nil || !pv.ItemReveal.Pending {
+	if pv == nil {
+		return false
+	}
+	itemTarget := ""
+	if pv.ItemReveal.Pending {
+		itemTarget = pv.ItemReveal.ItemID
+	}
+	citationTarget := agentCitationPendingTarget(pv)
+	if itemTarget == "" && citationTarget == "" {
 		return false
 	}
 	return slices.ContainsFunc(items, func(it *AgentRenderItem) bool {
-		return it != nil && agentchat.ItemKey(it) == pv.ItemReveal.ItemID
+		if it == nil {
+			return false
+		}
+		key := agentchat.ItemKey(it)
+		return (itemTarget != "" && (key == itemTarget || it.ID == itemTarget)) ||
+			(citationTarget != "" && (key == citationTarget || it.ID == citationTarget))
 	})
 }
 

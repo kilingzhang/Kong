@@ -218,13 +218,20 @@ func fileCitationTooltip(cit citpkg.Citation) string {
 	return pathfmt.ShortenHome(loc)
 }
 
-// agentCitationDisplayLabel names a citation chip. File chips append a short
-// comment preview so an added note stays visible after the editor closes.
-func agentCitationDisplayLabel(tx locales.Messages, cit citpkg.Citation) string {
+// agentCitationChipLabel names a citation chip without its comment; sent file
+// citations render the full comment below the chip.
+func agentCitationChipLabel(tx locales.Messages, cit citpkg.Citation) string {
 	label := citpkg.Label(cit)
 	if m, ok := AgentCitationToMedia(cit); ok {
 		label = AgentMediaDisplayName(tx, m)
 	}
+	return label
+}
+
+// agentCitationDisplayLabel names a composer citation chip. File chips append
+// a short comment preview so an added note stays visible after the editor closes.
+func agentCitationDisplayLabel(tx locales.Messages, cit citpkg.Citation) string {
+	label := agentCitationChipLabel(tx, cit)
 	if !cit.IsFile() {
 		return label
 	}
@@ -275,7 +282,10 @@ func (a *Controller) openFileCitation(blockID string, cit citpkg.Citation) {
 // renderAgentFileContextChip is an attached file inside a sent message.
 func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitationCardArgs) ui.Element {
 	p, cit := args.P, args.cit
-	label := agentCitationDisplayLabel(args.Tx, cit)
+	label := agentCitationChipLabel(args.Tx, cit)
+	if args.sidebarPreview {
+		label = agentCitationDisplayLabel(args.Tx, cit)
+	}
 	tooltip := fileCitationTooltip(cit)
 	var mediaItem agentproto.MediaInput
 	isMedia := false
@@ -286,32 +296,44 @@ func (a *Controller) renderAgentFileContextChip(c *ui.Context, args agentCitatio
 			tooltip = args.Tx.AgentPreviewFileTooltip(AgentMediaDisplayName(args.Tx, m))
 		}
 	}
-	chip := ui.ButtonBase(c.Key("file-context-"+args.Key)).
-		AlignSelf(ui.Start).MaxWidth(480).MinWidth(0).
-		Padding(5, 8).Gap(5).AlignItems(ui.Center).Radius(8).
-		Background(p.Accent.Alpha(0.08)).Cursor(ui.CursorPointer).
-		Role(ui.RoleLink).Label(label).Tooltip(tooltip)
-	if args.sidebarPreview {
-		chip.Padding(0, 8).Height(kit.AgentSidebarPreviewControlHeight)
-	}
-	if chip.Hovered() || chip.FocusVisible() {
-		chip.Background(p.Accent.Alpha(0.15))
-	}
-	kit.ApplyTouchPressScale(c, chip, 0.98, a.Host.AgentMotionDisabled(c))
-	chip.OnClick(func() {
-		a.Host.TouchHapticSelection(c)
-		if isMedia {
-			a.Host.PreviewMediaAt(a.AgentMessageLocation(args.BlockID, args.ProjectRoot), mediaItem, label)
-			return
+	renderChip := func() ui.Element {
+		chip := ui.ButtonBase(c.Key("file-context-"+args.Key)).
+			AlignSelf(ui.Start).MaxWidthPercent(100).MaxWidth(480).MinWidth(0).Shrink(1).
+			Padding(5, 8).Gap(5).AlignItems(ui.Center).Radius(8).
+			Background(p.Accent.Alpha(0.08)).Cursor(ui.CursorPointer).
+			Role(ui.RoleLink).Label(label).Tooltip(tooltip)
+		if args.sidebarPreview {
+			chip.Padding(0, 8).Height(kit.AgentSidebarPreviewControlHeight)
 		}
-		a.openFileCitation(args.BlockID, cit)
+		if chip.Hovered() || chip.FocusVisible() {
+			chip.Background(p.Accent.Alpha(0.15))
+		}
+		kit.ApplyTouchPressScale(c, chip, 0.98, a.Host.AgentMotionDisabled(c))
+		chip.OnClick(func() {
+			a.Host.TouchHapticSelection(c)
+			if isMedia {
+				a.Host.PreviewMediaAt(a.AgentMessageLocation(args.BlockID, args.ProjectRoot), mediaItem, label)
+				return
+			}
+			a.openFileCitation(args.BlockID, cit)
+		})
+		chip.Children(func() {
+			fileCitationIcon(cit).View(c, 14, p.AccentOnContainer).Shrink(0)
+			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.AccentOnContainer).
+				SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+		})
+		return chip
+	}
+	comment := citpkg.Comment(cit)
+	if comment == "" || args.sidebarPreview || args.suppressComment {
+		return renderChip()
+	}
+	return ui.Column(c.Key("file-context-embed-" + args.Key)).AlignSelf(ui.Start).MaxWidthPercent(100).MinWidth(0).Gap(5).Children(func() {
+		renderChip()
+		ui.Text(c, comment).
+			FontSize(a.Host.ContentFontSize()).LineHeight(a.Host.ProseLineHeight()).
+			TextColor(p.Text).MinWidth(0)
 	})
-	chip.Children(func() {
-		fileCitationIcon(cit).View(c, 14, p.AccentOnContainer).Shrink(0)
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.AccentOnContainer).
-			SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-	})
-	return chip
 }
 
 // PanelSelection returns the text selected in blockID's pane and where it came

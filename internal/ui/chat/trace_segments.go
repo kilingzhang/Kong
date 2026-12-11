@@ -38,8 +38,12 @@ type AgentTimelineGroupState struct {
 	started      time.Time
 	nextTick     time.Time
 	Scroll       *ui.ScrollState
-	followPhase  uint8 // 0 = unprimed, 1 = following, 2 = settled
-	PinnedBottom bool
+	// ScrollRef resolves the group's inner scroll viewport while its disclosure
+	// is rendered. Citation jumps need it to scroll a long thought to the quote.
+	ScrollRef      ui.Handle
+	thoughtItemIDs map[string]struct{}
+	followPhase    uint8 // 0 = unprimed, 1 = following, 2 = settled
+	PinnedBottom   bool
 }
 
 type AgentAnsweredUserInput = agentchat.AnsweredUserInput

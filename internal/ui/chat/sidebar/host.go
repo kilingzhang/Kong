@@ -190,6 +190,18 @@ type Host interface {
 	ScopedFilterProjects() []agentproto.Project
 	MatchingSessions(query string) []agentproto.Session
 	SessionMatchesQuery(sess agentproto.Session, proj agentproto.Project, q string) bool
+	SessionSearchScope() agentproto.SessionSearchScope
+	CycleSessionSearchScope(query string, composing bool) agentproto.SessionSearchScope
+	SessionSearchSemanticEnabled() bool
+	SessionSearchSemanticAvailable() bool
+	ToggleSessionSearchSemantic(query string) bool
+	SessionSearchQueryChanged(query string, composing bool)
+	SessionSearchWarmUp()
+	SessionSearchHit(query, sessionID string) (agentproto.SessionSearchHit, bool)
+	SessionSearchSessions(query string) []agentproto.Session
+	SessionSearchRev() uint64
+	SessionSearchBusy() bool
+	SessionSearchNotice() string
 	IsMachineInScope(serverID string) bool
 	IsSessionInScope(sess agentproto.Session) bool
 	SingleMachineFilterID() string
@@ -245,6 +257,7 @@ type Host interface {
 	ToggleProjectPin(projectID string)
 	SetRememberedNewSessionProjectID(projectID string)
 	BindActivePaneToSession(sessionID string)
+	OpenSessionFromSearch(sessionID string)
 	EnterPhoneThreadView()
 	RenameSession(sessionID, title string)
 	RegenerateSessionTitle(sessionID string)

@@ -111,6 +111,10 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	if got := attached(); len(got) != 1 || got[0].Path != mainGo || got[0].Text != "" || got[0].StartLine != 0 {
 		t.Fatalf("header button attached %+v, draft %q", got, pv.Draft)
 	}
+	if pv.Citations.CitationComment == nil {
+		t.Fatal("header button did not open the file comment editor")
+	}
+	dismissCommentEditor()
 
 	// A selection in the code offers Add to Chat and keeps its line.
 	saveCitationSnapshot(t, tt, "file-preview")
@@ -156,6 +160,7 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 		t.Fatalf("tree menu: %v %v", err, tt.Menu())
 	}
 	settle()
+	dismissCommentEditor()
 	if got := attached(); len(got) != 3 || got[2].Path != srcDir+"/" {
 		t.Fatalf("tree menu attached %+v, draft %q", got, pv.Draft)
 	}
@@ -247,6 +252,7 @@ func TestAgentFileContextAttachAndSend(t *testing.T) {
 	settle()
 	click(t, tt, a.msg().FilePreviewAddFileToChat())
 	settle()
+	dismissCommentEditor()
 	if len(pv.Attachments) != 0 || len(pv.Media) != 0 {
 		t.Fatalf("picture kept legacy top attachments=%v media=%+v", pv.Attachments, pv.Media)
 	}

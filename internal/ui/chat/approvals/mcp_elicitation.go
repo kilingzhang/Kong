@@ -648,8 +648,7 @@ func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCt
 			if hasSubagent || serverName != "" || req.ForwardedToDispatcher || queueLen > 1 {
 				ui.Row(c.Key("req-mcp-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
 					if hasSubagent {
-						subTitle := kit.FirstNonEmptyString(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
-						badgeText := tx.AgentSubagentAttributionBadge(subTitle)
+						badgeText := subagentAttributionBadge(tx, req.SubagentTitle)
 						if req.SubagentSessionID != "" {
 							btn := ui.ButtonBase(c.Key("inline-mcp-subagent-"+req.ID)).Height(20).Padding(0, 7).
 								Radius(99).Center().Label(cleanAgentLabel(badgeText)).Tooltip(tx.AgentSubagentOpenHint()).

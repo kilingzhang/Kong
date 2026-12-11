@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/citation"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	companionui "kong/internal/ui/chat/companion"
@@ -178,7 +179,7 @@ func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *Pan
 func AgentDisplayTurnPreviewLabel(turn []AgentTurnSegment) string {
 	for _, seg := range turn {
 		if seg.UserItem != nil && !IsInternalSchedulerHandoffPrompt(seg.UserItem.Text) {
-			line := FirstSingleLine(seg.UserItem.Text)
+			line := FirstSingleLine(citation.PromptDisplayText(seg.UserItem.Text))
 			if line == "" {
 				continue
 			}

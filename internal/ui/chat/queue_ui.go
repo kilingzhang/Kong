@@ -192,11 +192,18 @@ func (a *Controller) applyAgentQueueSessionEvent(sv *SessionView, ev agentproto.
 }
 
 func (a *Controller) AgentEnqueueTurn(req AgentTurnEnqueueReq) {
-	req.Engine = ""
 	a.agentEnqueueTurnWithEngine(req)
 }
 
 func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
+	if req.SessionID != "" {
+		sel := a.AgentResolveTurnSelection(req.SessionID, req.BlockID, req.Engine, req.Model, req.Effort, req.sandboxMode, req.ServiceTier)
+		req.Engine = sel.Engine
+		req.Model = sel.Model
+		req.Effort = sel.Effort
+		req.sandboxMode = sel.SandboxMode
+		req.ServiceTier = sel.ServiceTier
+	}
 	blockID, sessionID, prompt, engine, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions, priority :=
 		req.BlockID, req.SessionID, req.Prompt, req.Engine, req.Model, req.Effort, req.sandboxMode, req.ServiceTier, req.Attachments, req.Media, req.Skills, req.Mentions, req.priority
 	trimmed := strings.TrimSpace(prompt)
@@ -218,7 +225,7 @@ func (a *Controller) agentEnqueueTurnWithEngine(req AgentTurnEnqueueReq) {
 	optQT := agentproto.QueuedTurn{
 		ID:              optQueueID,
 		CreatedAtMs:     time.Now().UnixMilli(),
-		Prompt:          prompt,
+		Prompt:          a.CanonicalizeSessionReferences(prompt),
 		ClientMessageID: req.clientMessageID,
 		Engine:          engine,
 		Model:           model,

@@ -126,9 +126,21 @@ func ArmAgentDisclosureAnchor(pv *PaneView, key string, el ui.Element, disableMo
 	if b.H <= 0 {
 		return
 	}
+	armAgentDisclosureAnchorAtY(pv, key, b.Y, disableMotion)
+}
+
+// armAgentDisclosureAnchorAtY keeps the tracked row at an explicit viewport Y
+// while a disclosure animates. The scroll only moves as far as the laid-out
+// content allows, so a row that opens downward travels up as its new content
+// appears instead of staying pinned at the pane bottom. It does not require
+// existing scroll headroom because the opening disclosure creates it.
+func armAgentDisclosureAnchorAtY(pv *PaneView, key string, targetY float32, disableMotion bool) {
+	if pv == nil || key == "" || pv.Scroll.Active() || pv.Scroll.Scrolling() {
+		return
+	}
 	pv.ScrollAnchor.disclosureAnchorKey = key
-	pv.ScrollAnchor.disclosureAnchorTargetY = b.Y
-	pv.ScrollAnchor.disclosureAnchorCurrentY = b.Y
+	pv.ScrollAnchor.disclosureAnchorTargetY = targetY
+	pv.ScrollAnchor.disclosureAnchorCurrentY = targetY
 	pv.ScrollAnchor.disclosureAnchorObserved = false
 	if disableMotion {
 		pv.ScrollAnchor.disclosureAnchorFrames = 3

@@ -54,8 +54,25 @@ func (h *queueDeckTestHost) NewMarkdownImageLoader(string, *kongrpc.Client, stri
 	return nil
 }
 func (h *queueDeckTestHost) ScheduledTasks() *agentchat.ScheduledTasksController { return h.tasks }
+func (h *queueDeckTestHost) EngineDisplayLabel(_ locales.Messages, engine string) string {
+	if engine == "" {
+		return "Codex"
+	}
+	return engine
+}
 
 type queueScheduledTasksHost struct{}
+
+type compactQueueDeckTestHost struct {
+	*queueDeckTestHost
+}
+
+func (h *compactQueueDeckTestHost) Viewport() kit.ViewportProfile {
+	return kit.ViewportProfile{
+		WindowW: 390, WindowH: 780, UsableW: 390, UsableH: 780,
+		WidthClass: kit.ViewportWidthCompact, SinglePane: true, DockedComposer: true, KeyboardOpen: true,
+	}
+}
 
 func (queueScheduledTasksHost) NormalizeServerID(id string) string {
 	if id == "" {
@@ -249,4 +266,165 @@ func TestQueueDeckScheduledTaskBadgeRendersMarkdown(t *testing.T) {
 			t.Fatalf("rendered Markdown %q is missing; texts=%v", rendered, tester.Texts())
 		}
 	}
+}
+
+func TestQueueDeckCollapsedRendersSessionReferenceChip(t *testing.T) {
+	fake := newFakeChatHost()
+	ctrl, _ := newTestChatController(fake)
+	host := &queueDeckTestHost{
+		backgroundRunningTestHost: &backgroundRunningTestHost{fakeChatHost: fake},
+		trans:                     &translationui.Controller{},
+		md:                        markdownui.New(queueDeckMarkdownHost{}),
+	}
+	ctrl.Host = host
+
+	tx := locales.In("zh-Hans")
+	blk := &kit.UIBlock{ID: "blk-queue-ref", SessionID: "sess-queue-ref"}
+	pv := ctrl.State.EnsurePaneView(blk.ID)
+	sv := ctrl.State.EnsureSessionView(blk.SessionID)
+	sv.Status = "running"
+	ref := AgentSessionReference{
+		SessionID: "sess-8b164a497becda47",
+		ThreadID:  "01a2601f-c097-71e1-b811-06db3fd1596a",
+		AgentType: "codex",
+		ServerID:  gateway.LocalServerID,
+		// Long enough that the serialized reference alone exceeds the preview
+		// budget, which used to cut it apart before it could become a chip.
+		Title:   strings.Repeat("排查设备卡死与后台服务启动失败", 6),
+		Project: "Kong",
+	}
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{
+		ID:     "q-ref",
+		Prompt: ref.PromptText() + "看看你导致的这个问题",
+	}}
+
+	view := func(c *ui.Context) {
+		tTheme := c.Theme()
+		p := kit.Colors(tTheme.Dark)
+		tones := kit.AgentChatTones(1, tTheme, p)
+		surf := kit.AgentSurfaces(1, tTheme, p)
+		ui.Column(c.Key("queue-deck-ref-harness")).Fill().Padding(24).Justify(ui.End).Background(p.Canvas).Children(func() {
+			card := workbench.ComposerCard(c.Key("mock-composer-card"), workbench.ComposerStyle{
+				Radius: 18, Background: surf.PopoverBg, BorderWidth: 0.75, BorderColor: tones.CardBorder,
+			}, nil)
+			card.Children(func() {
+				ctrl.renderAgentQueuedTurnsDeck(c, AgentComposerDeckArgs{
+					T: tTheme, P: p, Tones: tones, Surf: surf, Tx: tx,
+					Blk: blk, Pv: pv, Sv: sv, Running: true, DisableMotion: true,
+				})
+				ui.Column(c.Key("mock-composer-body")).FillWidth().Padding(14).Children(func() {
+					ui.Text(c, tx.AgentComposerPlaceholder()).FontSize(14).TextColor(tones.Tertiary)
+				})
+			})
+		})
+	}
+	tester := ui.NewTesterWith(view, 760, 460, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	tester.Frame()
+	tester.Frame()
+	if err := tester.Click(tx.AgentQueueDeckTitle(1)); err != nil {
+		t.Fatalf("collapse queue deck: %v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+
+	if tester.HasText("<session_reference>") || tester.HasText("session_id") {
+		t.Fatalf("collapsed queue leaked the serialized session reference; texts=%v", tester.Texts())
+	}
+	for _, rendered := range []string{"排查设备卡死与后台服务启动失败", "看看你导致的这个问题"} {
+		if !tester.HasText(rendered) {
+			t.Fatalf("collapsed queue is missing %q; texts=%v", rendered, tester.Texts())
+		}
+	}
+	saveBackgroundRunningSnapshot(t, tester, "queue-deck-collapsed-session-reference.png")
+}
+
+func TestAgentQueuedTurnPreviewLineKeepsWholeSessionReference(t *testing.T) {
+	ctrl, _ := newTestChatController(newFakeChatHost())
+	ref := AgentSessionReference{
+		SessionID: "sess-8b164a497becda47",
+		ThreadID:  "01a2601f-c097-71e1-b811-06db3fd1596a",
+		AgentType: "codex",
+		ServerID:  gateway.LocalServerID,
+		Title:     strings.Repeat("排查设备卡死与后台服务启动失败", 6),
+		Project:   "Kong",
+	}
+	tail := strings.Repeat("后续说明", 100)
+	for name, prompt := range map[string]string{
+		"same line": ref.PromptText() + tail,
+		"next line": ref.PromptText() + "\n" + tail,
+	} {
+		line := ctrl.agentQueuedTurnPreviewLine(agentproto.QueuedTurn{Prompt: prompt})
+		refs := CollectAgentPromptReferences(line)
+		if len(refs) != 1 || refs[0].Session == nil || refs[0].Session.SessionID != ref.SessionID {
+			t.Fatalf("%s: preview cut the session reference: %q", name, line)
+		}
+		if !strings.HasSuffix(line, "…") {
+			t.Fatalf("%s: expected the trailing text to be truncated: %q", name, line)
+		}
+		if got := len([]rune(line)); got > len([]rune(ref.PromptText()))+maxQueuedTurnPreviewRunes+3 {
+			t.Fatalf("%s: preview kept too much trailing text (%d runes): %q", name, got, line)
+		}
+	}
+}
+
+func TestQueueDeckCollapsedMobileBarRendersSessionReferenceChip(t *testing.T) {
+	fake := newFakeChatHost()
+	ctrl, _ := newTestChatController(fake)
+	host := &compactQueueDeckTestHost{queueDeckTestHost: &queueDeckTestHost{
+		backgroundRunningTestHost: &backgroundRunningTestHost{fakeChatHost: fake},
+		trans:                     &translationui.Controller{},
+		md:                        markdownui.New(queueDeckMarkdownHost{}),
+	}}
+	ctrl.Host = host
+
+	tx := locales.In("zh-Hans")
+	blk := &kit.UIBlock{ID: "blk-queue-ref-mobile", SessionID: "sess-queue-ref-mobile"}
+	pv := ctrl.State.EnsurePaneView(blk.ID)
+	sv := ctrl.State.EnsureSessionView(blk.SessionID)
+	sv.Status = "running"
+	ref := AgentSessionReference{
+		SessionID: "sess-8b164a497becda47",
+		ThreadID:  "01a2601f-c097-71e1-b811-06db3fd1596a",
+		AgentType: "codex",
+		ServerID:  gateway.LocalServerID,
+		Title:     "排查设备卡死与后台服务启动失败",
+		Project:   "Kong",
+	}
+	sv.Sched.QueuedTurns = []agentproto.QueuedTurn{{
+		ID:     "q-ref-mobile",
+		Prompt: ref.PromptText() + "看看你导致的这个问题",
+	}}
+
+	view := func(c *ui.Context) {
+		tTheme := c.Theme()
+		p := kit.Colors(tTheme.Dark)
+		tones := kit.AgentChatTones(1, tTheme, p)
+		surf := kit.AgentSurfaces(1, tTheme, p)
+		ui.Column(c.Key("queue-deck-ref-mobile-harness")).Fill().Padding(12).Justify(ui.End).Background(p.Canvas).Children(func() {
+			card := workbench.ComposerCard(c.Key("mock-composer-card"), workbench.ComposerStyle{
+				Radius: 18, Background: surf.PopoverBg, BorderWidth: 0.75, BorderColor: tones.CardBorder,
+			}, nil)
+			card.Children(func() {
+				ctrl.renderAgentQueuedTurnsDeck(c, AgentComposerDeckArgs{
+					T: tTheme, P: p, Tones: tones, Surf: surf, Tx: tx,
+					Blk: blk, Pv: pv, Sv: sv, Running: true, DisableMotion: true,
+				})
+			})
+		})
+	}
+	tester := ui.NewTesterWith(view, 390, 780, ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	tester.Frame()
+	tester.Frame()
+
+	if tester.HasText("<session_reference>") || tester.HasText("session_id") {
+		t.Fatalf("collapsed mobile queue leaked the serialized session reference; texts=%v", tester.Texts())
+	}
+	if !tester.HasText("排查设备卡死与后台服务启动失败") {
+		t.Fatalf("collapsed mobile queue is missing the referenced session title; texts=%v", tester.Texts())
+	}
+	saveBackgroundRunningSnapshot(t, tester, "queue-deck-mobile-collapsed-session-reference.png")
 }

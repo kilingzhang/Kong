@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -46,7 +47,9 @@ func (a *Controller) RenderAgentMarkdown(c *ui.Context, args AgentMarkdownRender
 	if src == "" {
 		return ui.Element{}
 	}
+	src = citation.ReadableLinks(src)
 	if args.Title {
+		args.Source = src
 		return a.renderAgentTitleMarkdown(c, args)
 	}
 	t := args.T
@@ -54,7 +57,7 @@ func (a *Controller) RenderAgentMarkdown(c *ui.Context, args AgentMarkdownRender
 		t = c.Theme()
 	}
 	if t == nil {
-		return ui.Text(c, agentproto.CleanSubagentResultPreview(src, 0)).
+		return ui.Text(c, agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(src), 0)).
 			FontSize(11.5).TextColor(args.Tone).FillWidth().MinWidth(0)
 	}
 	projectRoot := args.ProjectRoot
@@ -120,7 +123,7 @@ func (a *Controller) renderAgentTitleMarkdown(c *ui.Context, args AgentMarkdownR
 		t = c.Theme()
 	}
 	if t == nil {
-		return ui.Text(c, agentproto.CleanSubagentResultPreview(src, 0)).
+		return ui.Text(c, agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(src), 0)).
 			FontSize(fontSize).FontWeight(fontWeight).TextColor(args.Tone).
 			MaxLines(maxLines).Ellipsis("…").MinWidth(0)
 	}
@@ -134,7 +137,7 @@ func (a *Controller) renderAgentTitleMarkdown(c *ui.Context, args AgentMarkdownR
 	}
 	opts = toolcards.CloneMarkdownOptions(opts)
 	if opts == nil || opts.Theme == nil {
-		return ui.Text(c, agentproto.CleanSubagentResultPreview(src, 0)).
+		return ui.Text(c, agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(src), 0)).
 			FontSize(fontSize).FontWeight(fontWeight).TextColor(args.Tone).
 			MaxLines(maxLines).Ellipsis("…").MinWidth(0)
 	}
@@ -266,5 +269,5 @@ func (a *Controller) renderAgentLabelMarkdown(
 }
 
 func cleanAgentLabel(source string) string {
-	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(strings.TrimSpace(source), 0))
+	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(source), 0))
 }

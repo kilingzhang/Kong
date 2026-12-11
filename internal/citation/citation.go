@@ -70,7 +70,9 @@ type ProviderEntry struct {
 }
 
 var (
-	linkRE  = regexp.MustCompile(`\[(?:` + quoteLinkLabel + `|` + fileLinkLabel + `)\]\((` + regexp.QuoteMeta(HrefPrefix) + `[^\s)]+)\)`)
+	// Any label is accepted because ReadableLinks rewrites the wire
+	// placeholders to the quoted text; ParseHref still validates the target.
+	linkRE  = regexp.MustCompile(`\[(?:\\.|[^\[\]\\])*\]\((` + regexp.QuoteMeta(HrefPrefix) + `[^\s)]+)\)`)
 	digitRE = regexp.MustCompile(`^\d{1,16}$`)
 )
 
@@ -368,6 +370,41 @@ func Label(c Citation) string {
 	return string(runes[:64]) + "…"
 }
 
+// LinkLabel is the visible text of a citation link inside Markdown. A quote
+// keeps its quoted text so the rendered link still says what it refers to;
+// a file keeps its file name so the link still says what it opens. Labels are
+// bounded because they sit in running prose.
+func LinkLabel(c Citation) string {
+	if c.IsFile() {
+		return fileLabel(c)
+	}
+	preview := strings.Join(strings.Fields(c.Text), " ")
+	if RuneLen(preview) <= 64 {
+		return preview
+	}
+	runes := []rune(preview)
+	return string(runes[:64]) + "…"
+}
+
+// RevealCandidates returns the citations to search for when revealing a
+// rendered reference. Markdown links may show LinkLabel rather than the whole
+// quoted text, so the visible label is also a valid target for the scroll and
+// highlight. The first candidate is always the original citation.
+func RevealCandidates(c Citation) []Citation {
+	candidates := []Citation{c}
+	label := LinkLabel(c)
+	if label == "" || label == c.Text {
+		return candidates
+	}
+	visible := c
+	visible.Text = label
+	visible.Prefix = ""
+	visible.Suffix = ""
+	visible.Start = 0
+	visible.End = RuneLen(label)
+	return append(candidates, visible)
+}
+
 func Collect(text string) []Match {
 	if !strings.Contains(text, HrefPrefix) {
 		return nil
@@ -390,6 +427,42 @@ func Collect(text string) []Match {
 		})
 	}
 	return matches
+}
+
+// ReadableLinks rewrites serialized citation links so their visible label is
+// the quoted text, comment or file name instead of the wire placeholder. The
+// destination stays a citation link, so the rendered text still reveals its
+// source when clicked.
+func ReadableLinks(text string) string {
+	if !strings.Contains(text, HrefPrefix) {
+		return text
+	}
+	matches := Collect(text)
+	if len(matches) == 0 {
+		return text
+	}
+	var b strings.Builder
+	cursor := 0
+	for _, match := range matches {
+		b.WriteString(text[cursor:match.Start])
+		b.WriteString("[" + escapeLinkLabel(LinkLabel(match.Citation)) + "](" + FormatHref(match.Citation) + ")")
+		cursor = match.End
+	}
+	b.WriteString(text[cursor:])
+	return b.String()
+}
+
+func escapeLinkLabel(label string) string {
+	label = strings.Join(strings.Fields(label), " ")
+	var b strings.Builder
+	b.Grow(len(label) + 8)
+	for _, r := range label {
+		if r < utf8.RuneSelf && strings.ContainsRune("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func ToPlainText(prompt string) string {

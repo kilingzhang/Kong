@@ -198,19 +198,81 @@ func (a *Controller) renderAgentPillNotice(c *ui.Context, p kit.Palette, notice 
 	})
 }
 
-func (a *Controller) renderAgentConnectionNotice(c *ui.Context, p kit.Palette, tx locales.Messages, serverID string) {
-	key := "chat-connection-notice-" + serverID
-	if serverID == gateway.LocalServerID {
-		if a.gwMgr.ServerConnectionLost() {
-			a.RenderAgentNoticeBanner(c, p, key, "warning", tx.AgentReconnectingGeneric())
-		}
-	} else if conn, ok := a.gwMgr.RemoteConnSnapshot(serverID); !ok || !conn.Connected {
-		msg := tx.AgentReconnectingGeneric()
-		if !conn.Connecting {
-			msg = tx.RemoteHostNotConnected(a.gwMgr.ServerLabel(serverID))
-		}
-		a.RenderAgentNoticeBanner(c, p, key, "warning", msg)
+func (a *Controller) renderAgentConnectionNotice(c *ui.Context, p kit.Palette, tx locales.Messages, serverID string, sv *SessionView, hostStripVisible bool) {
+	if hostStripVisible {
+		return
 	}
+	key := "chat-connection-notice-" + serverID
+	if serverID != gateway.LocalServerID {
+		hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), a.gwMgr.ServerLabel(serverID))
+		conn, ok := a.gwMgr.RemoteConnSnapshot(serverID)
+		if !ok {
+			a.renderAgentConnectionBanner(c, p, key, tx.RemoteHostNotConnected(hostLabel), "", false)
+			return
+		}
+		switch {
+		case conn.Connected:
+			// The host is reachable; a provider retry may still be active below.
+		case conn.Connecting:
+			a.renderAgentConnectionBanner(c, p, key, tx.ChatHostConnectingBannerFmt(hostLabel), "", conn.AuthFailed)
+			return
+		case conn.Record.Disabled:
+			return
+		default:
+			a.renderAgentConnectionBanner(c, p, key, tx.RemoteHostNotConnected(hostLabel), "", conn.AuthFailed)
+			return
+		}
+	} else if a.gwMgr.ServerConnectionLost() {
+		a.renderAgentConnectionBanner(c, p, key, tx.AgentReconnectingGeneric(), "", false)
+		return
+	} else if a.gwMgr.ServerConnecting() {
+		hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), a.gwMgr.ConnectServerLabel())
+		a.renderAgentConnectionBanner(c, p, key, tx.ChatHostConnectingBannerFmt(hostLabel), "", false)
+		return
+	}
+
+	label, tooltip := formatAgentReconnectNotice(tx, sv)
+	if label == "" {
+		return
+	}
+	a.renderAgentConnectionBanner(c, p, key, label, tooltip, false)
+}
+
+// renderAgentConnectionBanner is the single live connection surface above the
+// composer. It stays non-dismissible because hiding it would hide the reason a
+// send cannot proceed.
+func (a *Controller) renderAgentConnectionBanner(c *ui.Context, p kit.Palette, key, msg, tooltip string, danger bool) {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return
+	}
+	t := c.Theme()
+	surf := a.Host.AgentSurfaces(t, p)
+	tones := a.Host.AgentChatTones(t, p)
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	rowH := kit.NoticeRowHeight(c)
+	status := "warning"
+	if danger {
+		status = "error"
+	}
+	toned := kit.ResolvePillTone(status, p)
+	banner := ui.Row(c.Key(key)).FillWidth().MinHeight(rowH).
+		Padding(4, 12, 4, 12).Gap(7).AlignItems(ui.Center).MinWidth(0)
+	style := kit.ApplyNoticeSurface(banner, c, kit.NoticeSurfaceOpts{
+		Palette:    p,
+		CardBorder: tones.CardBorder,
+		BaseBg:     surf.PopoverBg,
+		Tone:       agentNoticeToneForStatus(status),
+		Radius:     rowH / 2,
+	})
+	if tooltip != "" {
+		banner.Tooltip(pathfmt.ShortenHomeInText(tooltip))
+	}
+	banner.Children(func() {
+		kit.RenderPillStatusGlyph(c, "banner-glyph", toned.GlyphKind, toned.IndicatorColor, t.Dark, p, disableMotion)
+		ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(12.5).FontWeight(500).
+			TextColor(style.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Selectable()
+	})
 }
 
 func (a *Controller) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette, tx locales.Messages) {
@@ -266,20 +328,32 @@ func (a *Controller) renderCodexMissingBinaryBanner(c *ui.Context, p kit.Palette
 	})
 }
 
-func formatAgentReconnectNotice(tx locales.Messages, sv *SessionView) string {
+func formatAgentReconnectNotice(tx locales.Messages, sv *SessionView) (label, tooltip string) {
 	if sv == nil || sv.Hydration.RetryNotice == "" {
-		return ""
+		return "", ""
 	}
-	if sv.Hydration.RetryAttempt > 0 && sv.Hydration.RetryMax > 0 {
-		return tx.AgentReconnectingProgressFmt(strconv.Itoa(sv.Hydration.RetryAttempt), strconv.Itoa(sv.Hydration.RetryMax))
+	attempt, maxAttempts, detail, isReconnect := agentchat.ParseReconnectProgress(sv.Hydration.RetryNotice)
+	if sv.Hydration.RetryAttempt > 0 {
+		attempt = sv.Hydration.RetryAttempt
 	}
-	if _, _, detail, isReconnect := agentchat.ParseReconnectProgress(sv.Hydration.RetryNotice); isReconnect {
-		if detail == "" {
-			return tx.AgentReconnectingGeneric()
+	if sv.Hydration.RetryMax > 0 {
+		maxAttempts = sv.Hydration.RetryMax
+	}
+	if attempt > 0 && maxAttempts > 0 {
+		label = tx.AgentReconnectingProgressFmt(strconv.Itoa(attempt), strconv.Itoa(maxAttempts))
+		if detail != "" {
+			tooltip = tx.AgentReconnectingDetailFmt(detail)
 		}
-		return tx.AgentReconnectingDetailFmt(detail)
+		return label, tooltip
 	}
-	return tx.AgentReconnectingDetailFmt(sv.Hydration.RetryNotice)
+	if isReconnect {
+		label = tx.AgentReconnectingGeneric()
+		if detail != "" {
+			tooltip = tx.AgentReconnectingDetailFmt(detail)
+		}
+		return label, tooltip
+	}
+	return tx.AgentReconnectingGeneric(), tx.AgentReconnectingDetailFmt(sv.Hydration.RetryNotice)
 }
 
 // renderAgentSessionLoading shows the first-load state while session history

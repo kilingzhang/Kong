@@ -2,6 +2,7 @@ package chat
 
 import (
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/gateway"
 	toolcards "kong/internal/ui/chat/toolcards"
 	"strings"
@@ -69,7 +70,7 @@ func (a *Controller) agentGoalPresentationAt(tx locales.Messages, goal *agentpro
 	return agentGoalPresentation{
 		Status:          status,
 		Title:           title,
-		objective:       strings.TrimSpace(goal.Objective),
+		objective:       citation.PromptDisplayText(goal.Objective),
 		usage:           strings.Join(usage, " · "),
 		canPause:        status == "active",
 		canResume:       !isComplete && (status != "active" || !working),

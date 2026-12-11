@@ -2,6 +2,7 @@ package sidebar
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"strconv"
@@ -15,6 +16,9 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 	idxRev := s.h.IndexRevision()
 	idxMutSeq := s.h.IndexMutationSeq()
 	gwRev := s.h.GatewayStateRev()
+	searchRev := s.h.SessionSearchRev()
+	searchScope := s.h.SessionSearchScope()
+	semanticEnabled := s.h.SessionSearchSemanticEnabled()
 	sessCount := len(s.h.IndexSessions())
 	projCount := len(s.h.IndexProjects())
 	creationEnabled := s.h.CreationModeEnabled()
@@ -28,6 +32,9 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 		cache.indexRev == idxRev &&
 		cache.indexMutSeq == idxMutSeq &&
 		cache.gwStateRev == gwRev &&
+		cache.searchRev == searchRev &&
+		cache.searchScope == searchScope &&
+		cache.semanticEnabled == semanticEnabled &&
 		cache.sessionCount == sessCount &&
 		cache.projectCount == projCount &&
 		cache.windowCount == winCount &&
@@ -50,6 +57,9 @@ func (s *Controller) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme,
 		indexRev:        idxRev,
 		indexMutSeq:     idxMutSeq,
 		gwStateRev:      gwRev,
+		searchRev:       searchRev,
+		searchScope:     searchScope,
+		semanticEnabled: semanticEnabled,
 		sessionCount:    sessCount,
 		projectCount:    projCount,
 		windowCount:     winCount,
@@ -95,6 +105,10 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 			Placeholder(tx.PaletteSearchPlaceholder()).
 			Label(tx.PaletteSearchPlaceholder())
 		inputFocused = in.Focused()
+		in.OnChange(func() {
+			s.palette.PaletteHighlight = 0
+			s.h.SessionSearchQueryChanged(paletteSessionSearchQuery(s.palette.PaletteQuery), in.Composing())
+		})
 
 		if s.palette.PalettePendingFocus {
 			if !touch {
@@ -225,6 +239,106 @@ func (s *Controller) renderQuickPaletteSearchRow(c *ui.Context, qc quickPaletteR
 	return inputFocused
 }
 
+func (s *Controller) renderQuickPaletteSearchFilters(c *ui.Context, qc quickPaletteRenderCtx) {
+	if strings.TrimSpace(paletteSessionSearchQuery(s.palette.PaletteQuery)) == "" {
+		return
+	}
+	t, p, tones, surf, tx, touch := qc.t, qc.p, qc.tones, qc.surf, qc.tx, qc.touch
+	scope := s.h.SessionSearchScope()
+	scopeLabel := sessionSearchScopeLabel(tx, scope)
+	scopeTip := tx.SidebarSearchScopeLabel()
+	if scope != agentproto.SessionSearchScopeAll {
+		next := tx.SidebarSearchIncludeUnarchived()
+		if scope == agentproto.SessionSearchScopeUnarchived {
+			next = tx.SidebarSearchIncludeArchived()
+		}
+		scopeTip += " · " + next
+	}
+	semanticEnabled := s.h.SessionSearchSemanticEnabled()
+	semanticAvailable := s.h.SessionSearchSemanticAvailable()
+	semanticTip := tx.SidebarSearchSemanticOn()
+	if !semanticEnabled {
+		semanticTip = tx.SidebarSearchSemanticOff()
+	} else if !semanticAvailable {
+		semanticTip = tx.SidebarSearchSemanticUnavailable()
+	}
+	rowH := kit.WorkspaceControlSize(c, 30)
+	if touch {
+		rowH = 38
+	}
+	buttonH := rowH - 8
+	ui.Row(c.Key("quick-palette-search-filters")).FillWidth().Height(rowH).Shrink(0).
+		Padding(0, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+		scopeBtn := ui.ButtonBase(c.Key("quick-palette-scope")).
+			Height(buttonH).Radius(7).Padding(0, 9).Gap(4).AlignItems(ui.Center).
+			KeepFocus().Label(scopeLabel).Tooltip(scopeTip).
+			AccessSelected(scope != agentproto.SessionSearchScopeActive)
+		switch {
+		case scopeBtn.Pressed():
+			scopeBtn.Background(p.Pressed)
+		case kit.TouchHover(c, scopeBtn):
+			scopeBtn.Background(surf.RowHover)
+		default:
+			scopeBtn.Background(surf.SegmentTrackBg)
+		}
+		scopeBtn.Children(func() {
+			ui.Text(c, scopeLabel).FontSize(11.5).FontWeight(500).
+				TextColor(tones.Secondary).SingleLine()
+		})
+		scopeBtn.OnClick(func() {
+			s.h.CycleSessionSearchScope(s.palette.PaletteQuery, false)
+		})
+
+		semanticBtn := ui.ButtonBase(c.Key("quick-palette-semantic")).
+			Height(buttonH).Radius(7).Padding(0, 8).Gap(4).AlignItems(ui.Center).
+			KeepFocus().Label(tx.SidebarSearchSemanticTag()).Tooltip(semanticTip).
+			AccessSelected(semanticEnabled)
+		semanticTone := tones.Tertiary
+		switch {
+		case semanticEnabled && semanticAvailable:
+			semanticTone = p.Accent
+			if semanticBtn.Pressed() {
+				semanticBtn.Background(p.Accent.Alpha(0.22))
+			} else if kit.TouchHover(c, semanticBtn) {
+				semanticBtn.Background(p.Accent.Alpha(0.18))
+			} else {
+				semanticBtn.Background(p.Accent.Alpha(0.12))
+			}
+		case semanticBtn.Pressed():
+			semanticBtn.Background(p.Pressed)
+		case kit.TouchHover(c, semanticBtn):
+			semanticBtn.Background(surf.RowHover)
+		default:
+			semanticBtn.Background(surf.SegmentTrackBg)
+		}
+		semanticBtn.Children(func() {
+			kit.AgentSparkIcon.StandardView(c, semanticTone).Shrink(0)
+			ui.Text(c, tx.SidebarSearchSemanticTag()).FontSize(11.5).
+				FontWeight(500).TextColor(semanticTone).SingleLine()
+		})
+		semanticBtn.OnClick(func() {
+			s.h.ToggleSessionSearchSemantic(s.palette.PaletteQuery)
+		})
+
+		if s.h.SessionSearchBusy() {
+			kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, kit.MotionDisabled(s.h.Motion(), c))
+		}
+		if notice := sessionSearchNoticeText(tx, s.h.SessionSearchNotice()); notice != "" {
+			ui.Text(c, notice).FontSize(10.5).TextColor(tones.Tertiary).
+				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		}
+	})
+	ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
+}
+
+func paletteSessionSearchQuery(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, ">") {
+		return ""
+	}
+	return raw
+}
+
 func (s *Controller) renderQuickPaletteResultsList(c *ui.Context, qc quickPaletteRenderCtx) {
 	t, p, tones, m, tx := qc.t, qc.p, qc.tones, qc.m, qc.tx
 	sections, entries := qc.sections, qc.entries
@@ -235,6 +349,9 @@ func (s *Controller) renderQuickPaletteResultsList(c *ui.Context, qc quickPalett
 	if sheet {
 		if sheetMaxListH > 0 {
 			listMaxH = max(float32(180), sheetMaxListH-52)
+		}
+		if strings.TrimSpace(s.palette.PaletteQuery) != "" {
+			listMaxH = max(float32(180), listMaxH-38)
 		}
 		if !s.h.Viewport().KeyboardOpen && s.h.Viewport().SafeBottom > 0 {
 			listPadBot = s.h.Viewport().SafeBottom + 8
@@ -560,6 +677,7 @@ func (s *Controller) RenderQuickPaletteOverlay(c *ui.Context, t *ui.Theme, p kit
 				}
 			}
 			inputFocused := s.renderQuickPaletteSearchRow(c, qc)
+			s.renderQuickPaletteSearchFilters(c, qc)
 			if !inputFocused {
 				c.OnWindowShortcut(0, ui.KeyDown, func() {
 					if total > 0 {

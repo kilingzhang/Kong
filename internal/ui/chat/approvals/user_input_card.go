@@ -200,8 +200,7 @@ func (ctrl *Controller) renderUserInputCardHeader(c *ui.Context, qc *userInputQu
 		ui.Text(c, tx.AgentAskingQuestions(len(req.Questions))).FontSize(14).TextColor(p.Text).
 			Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
 		if req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != "" {
-			subTitle := kit.FirstNonEmptyString(strings.TrimSpace(req.SubagentTitle), tx.AgentSubagentLabel())
-			badgeText := tx.AgentSubagentAttributionBadge(subTitle)
+			badgeText := subagentAttributionBadge(tx, req.SubagentTitle)
 			if req.SubagentSessionID != "" {
 				btn := ui.ButtonBase(c.Key("inline-q-subagent-"+req.ID)).Height(20).Padding(0, 7).
 					Radius(99).Center().Label(cleanAgentLabel(badgeText)).Tooltip(tx.AgentSubagentOpenHint()).

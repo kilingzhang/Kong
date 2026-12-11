@@ -40,6 +40,14 @@ type SubmittedTurnOutcome struct {
 
 func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 	sessionID, blockID, prompt := req.SessionID, req.BlockID, req.Prompt
+	if sessionID != "" {
+		sel := a.AgentResolveTurnSelection(sessionID, blockID, req.Engine, req.Model, req.Effort, req.SandboxMode, req.ServiceTier)
+		req.Engine = sel.Engine
+		req.Model = sel.Model
+		req.Effort = sel.Effort
+		req.SandboxMode = sel.SandboxMode
+		req.ServiceTier = sel.ServiceTier
+	}
 	trimmed := strings.TrimSpace(prompt)
 	providerPrompt := citation.ExpandForProvider(a.CanonicalizeSessionReferences(prompt))
 	cleanMedia, atts := AgentCombinePromptAndExplicitMedia(prompt, req.Media, req.Attachments)
@@ -299,6 +307,14 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	if projectID == "" || (trimmed == "" && len(cleanMedia) == 0 && len(atts) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0) {
 		return
 	}
+	if blockID != "" {
+		sel := a.AgentResolveTurnSelection("", blockID, req.Engine, req.Model, req.Effort, req.SandboxMode, req.ServiceTier)
+		req.Engine = sel.Engine
+		req.Model = sel.Model
+		req.Effort = sel.Effort
+		req.SandboxMode = sel.SandboxMode
+		req.ServiceTier = sel.ServiceTier
+	}
 	var blk *kit.UIBlock
 	var pv *PaneView
 	if blockID != "" {
@@ -317,7 +333,10 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		pv.ResetComposerTransientState()
 	}
 	a.clearPersistedComposerDraftByKey(agentchat.UnboundDraftKey(projectID))
-	effEngine := a.effectivePaneEngine(blk, pv)
+	effEngine := strings.TrimSpace(req.Engine)
+	if effEngine == "" {
+		effEngine = a.effectivePaneEngine(blk, pv)
+	}
 	delete(a.State.CollapsedProjects, projectID)
 	initTitle := derivePromptSessionTitle(a.agentPromptTitleText(trimmed, projectID, effEngine))
 	if initTitle == "" {
@@ -574,6 +593,14 @@ func applyCreateTurnSelectionFields(dst map[string]any, req AgentTurnSubmitReque
 }
 
 func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
+	if req.SessionID != "" {
+		sel := a.AgentResolveTurnSelection(req.SessionID, req.BlockID, req.Engine, req.Model, req.Effort, req.sandboxMode, req.ServiceTier)
+		req.Engine = sel.Engine
+		req.Model = sel.Model
+		req.Effort = sel.Effort
+		req.sandboxMode = sel.SandboxMode
+		req.ServiceTier = sel.ServiceTier
+	}
 	blockID, sessionID, prompt, model, effort, sandboxMode, serviceTier, attachments, media, skills, mentions :=
 		req.BlockID, req.SessionID, req.Prompt, req.Model, req.Effort, req.sandboxMode, req.ServiceTier, req.Attachments, req.Media, req.Skills, req.Mentions
 	trimmed := strings.TrimSpace(prompt)
@@ -589,72 +616,78 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 	}
 	sv := a.State.EnsureSessionView(sessionID)
 
-	var steerEngine string
+	steerEngine := strings.TrimSpace(req.Engine)
 	var steerCtxWin string
 	var steerAlwaysThink *bool
 	var steerUltra bool
 	if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
 		if pv := a.State.Panes[blockID]; pv != nil {
-			steerEngine = a.effectivePaneEngine(blk, pv)
 			steerCtxWin, steerAlwaysThink, steerUltra, _ = a.agentResolvePaneClaudeExtras(blk, pv)
 		}
 	}
 	sess, hasSess := a.AgentFindSession(sessionID)
 	isCrossEngine := strings.TrimSpace(steerEngine) != "" && hasSess &&
-		agentproto.NormalizeEngine(steerEngine) != sess.EffectiveEngine()
+		agentproto.NormalizeEngine(steerEngine) != sess.EffectiveUserSelectionEngine()
 
-	optText := prompt
+	optText := a.CanonicalizeSessionReferences(prompt)
 	if trimmed == "" {
 		if label := AgentOptimisticMediaLabel(trimmed, cleanMedia, atts); label != "" {
 			optText = label
 		}
 	}
 
-	a.State.LocalOptimistic++
-	optID := fmt.Sprintf("optimistic-steer-%d", a.State.LocalOptimistic)
 	sv.ClearTurnError()
-	optTurnID := sv.ActiveTurnID
-	optPhase := "steer"
-	if isCrossEngine {
-		optTurnID = ""
-		optPhase = ""
+	optID := ""
+	if !req.silent {
+		a.State.LocalOptimistic++
+		optID = fmt.Sprintf("optimistic-steer-%d", a.State.LocalOptimistic)
+		optTurnID := sv.ActiveTurnID
+		optPhase := "steer"
+		if isCrossEngine {
+			optTurnID = ""
+			optPhase = ""
+		}
+		optItem := &AgentRenderItem{
+			ID:          optID,
+			UIKey:       optID,
+			TurnID:      optTurnID,
+			Kind:        "user",
+			Phase:       optPhase,
+			Text:        optText,
+			Status:      "completed",
+			Completed:   true,
+			SentAtMs:    time.Now().UnixMilli(),
+			Attachments: agentchat.CloneStrings(atts),
+			Media:       agentchat.CloneMedia(cleanMedia),
+			Skills:      agentchat.CloneSkills(cleanSkills),
+			Mentions:    agentchat.CloneMentions(cleanMentions),
+			Optimistic:  true,
+		}
+		sv.Items = append(sv.Items, optItem)
+		sv.IndexRenderItem(optItem)
+		sv.ContentSeq++
 	}
-	optItem := &AgentRenderItem{
-		ID:          optID,
-		UIKey:       optID,
-		TurnID:      optTurnID,
-		Kind:        "user",
-		Phase:       optPhase,
-		Text:        optText,
-		Status:      "completed",
-		Completed:   true,
-		SentAtMs:    time.Now().UnixMilli(),
-		Attachments: agentchat.CloneStrings(atts),
-		Media:       agentchat.CloneMedia(cleanMedia),
-		Skills:      agentchat.CloneSkills(cleanSkills),
-		Mentions:    agentchat.CloneMentions(cleanMentions),
-		Optimistic:  true,
-	}
-	sv.Items = append(sv.Items, optItem)
-	sv.IndexRenderItem(optItem)
-	sv.ContentSeq++
 
-	if pv := a.State.Panes[blockID]; pv != nil {
-		pv.Draft = ""
-		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-		pv.Attachments = nil
-		pv.Media = nil
-		pv.SelectedSkills = nil
-		pv.Mentions = nil
-		pv.ResetComposerTransientState()
-		a.armChatPanePinTop(blockID, sessionID, optID)
-		if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
-			a.ClearPersistedComposerDraftForPane(blk, pv)
+	if !req.preserveDraft {
+		if pv := a.State.Panes[blockID]; pv != nil {
+			pv.Draft = ""
+			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+			pv.Attachments = nil
+			pv.Media = nil
+			pv.SelectedSkills = nil
+			pv.Mentions = nil
+			pv.ResetComposerTransientState()
+			if optID != "" {
+				a.armChatPanePinTop(blockID, sessionID, optID)
+			}
+			if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
+				a.ClearPersistedComposerDraftForPane(blk, pv)
+			} else {
+				a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
+			}
 		} else {
 			a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
 		}
-	} else {
-		a.clearPersistedComposerDraftByKey(agentchat.SessionDraftKey(sessionID))
 	}
 	a.Host.InvalidateAllWindows()
 
@@ -701,7 +734,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 		}
 		a.AgentRunMain(func() {
 			if !a.Host.CanApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
-				if err != nil && a.State.Sessions[sessionID] == sv {
+				if err != nil && !req.preserveDraft && a.State.Sessions[sessionID] == sv {
 					if removeUnacceptedOptimisticAgentItem(sv, optID) {
 						a.RestoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 					}
@@ -709,7 +742,7 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 				return
 			}
 			if err != nil {
-				if removeUnacceptedOptimisticAgentItem(sv, optID) {
+				if !req.preserveDraft && removeUnacceptedOptimisticAgentItem(sv, optID) {
 					a.RestoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 				}
 				a.Host.RecordFollowUpSendError(sv, blockID, prompt, true, err)
@@ -722,7 +755,9 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 				if out.Steered != nil {
 					steered = *out.Steered
 				}
-				sv.reconcileSteerItem(optID, out.TurnID, steered)
+				if optID != "" {
+					sv.reconcileSteerItem(optID, out.TurnID, steered)
+				}
 			}
 			a.Host.InvalidateAllWindows()
 		})

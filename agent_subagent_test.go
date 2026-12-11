@@ -484,6 +484,147 @@ func TestRenderAgentSubagentSnapshots(t *testing.T) {
 	}
 }
 
+func TestSubagentTooltipStaysCompactForLongPrompt(t *testing.T) {
+	_, a, _, parent, _, _, _, _ := seedSubagentUIApp(t, int(kit.MotionOff), "en")
+	tt := testpreview.NewTester(t, a.view, 1440, 820)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+
+	promptLines := []string{
+		"You are an independent read-only code reviewer. Review the cross-language refactor task E03:",
+		"the old Go service at /Users/dev/projects/orders-api (baseline 1a2b3c4d) is being migrated to",
+		"/Users/dev/projects/orders-api-rs.",
+		"",
+		"Strictly read-only: do not modify files, do not start or stop services, do not change config,",
+		"and do not send network requests. Only read source and run local read-only commands.",
+		"",
+		"The old implementation is the only contract. Check each item:",
+	}
+	for i := 1; i <= 12; i++ {
+		promptLines = append(promptLines, fmt.Sprintf("%d. handler/handler_orders.go:%d ListHandler: query parsing, validator, pagination, default options, auth coverage, buildResponse, logError and writeResponse.", i, 250+i*31))
+	}
+	longPrompt := strings.Join(promptLines, "\n")
+
+	sv := a.chatCtrl().State.EnsureSessionView(parent.ID)
+	var longItem *chat.AgentRenderItem
+	for _, it := range sv.Items {
+		if it != nil && it.ID == "subagent:th-alpha" {
+			longItem = it
+			break
+		}
+	}
+	if longItem == nil || len(longItem.Subagents) == 0 {
+		t.Fatal("expected the seeded completed subagent row")
+	}
+	longItem.Subagents[0].Message = longPrompt
+	sv.IndexRenderItem(longItem)
+	sv.ContentSeq++
+	a.chatCtrl().BindActivePaneToSession(parent.ID)
+	tt.Frame()
+	tt.Frame()
+
+	row, ok := tt.Find("Shared Markup Entry · Completed")
+	if !ok {
+		t.Fatalf("expected long-prompt subagent row, texts=%v", tt.Texts())
+	}
+	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+
+	tip, ok := tt.AccessByRole(ui.RolePopup, "Shared Markup Entry")
+	if !ok {
+		t.Fatalf("expected subagent hover card, texts=%v", tt.Texts())
+	}
+	if tip.Bounds.H > 360 {
+		t.Fatalf("card height %.1f exceeds the compact bound", tip.Bounds.H)
+	}
+	if tip.Bounds.W > 320.5 {
+		t.Fatalf("card width %.1f exceeds the compact bound", tip.Bounds.W)
+	}
+	if tip.Bounds.Y < 0 || tip.Bounds.Y+tip.Bounds.H > 820 {
+		t.Fatalf("card escapes the window: %+v", tip.Bounds)
+	}
+	if !tt.HasText("handler/handler_orders.go") {
+		t.Fatalf("expected bounded prompt preview in the card, texts=%v", tt.Texts())
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "subagent-tooltip-long.png", tt)
+	}
+
+	// "Show full text" expands the same card in place: the rest of the prompt
+	// becomes readable and the parent session stays where it was.
+	if !tt.HasText("Show full text") {
+		t.Fatalf("expected the expand action, texts=%v", tt.Texts())
+	}
+	tt.Click("Show full text")
+	tt.Frame()
+	tt.Frame()
+	expandedCard, ok := tt.AccessByRole(ui.RolePopup, "Shared Markup Entry")
+	if !ok {
+		t.Fatalf("expected the expanded card, texts=%v", tt.Texts())
+	}
+	if expandedCard.Bounds.H <= tip.Bounds.H+40 {
+		t.Fatalf("expected the card to grow in place, compact=%.1f expanded=%.1f", tip.Bounds.H, expandedCard.Bounds.H)
+	}
+	if expandedCard.Bounds.Y < 0 || expandedCard.Bounds.Y+expandedCard.Bounds.H > 820 {
+		t.Fatalf("expanded card escapes the window: %+v", expandedCard.Bounds)
+	}
+	if !tt.HasText("auth coverage") {
+		t.Fatalf("expected the full prompt in the expanded card, texts=%v", tt.Texts())
+	}
+	wl := a.wsCtrl().EnsureLayout()
+	if got := wl.Blocks[wl.ActiveWindow().FocusedBlockID].SessionID; got != parent.ID {
+		t.Fatalf("expanding the card navigated away: focused session %q, want %q", got, parent.ID)
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "subagent-card-expanded.png", tt)
+	}
+
+	// The long body stops at the card's height cap and scrolls inside it.
+	if expandedCard.Bounds.H < 500 || expandedCard.Bounds.H > 620 {
+		t.Fatalf("expected the expanded card to sit between its scroll cap and the window, got %.1f", expandedCard.Bounds.H)
+	}
+	tt.Scroll(expandedCard.Bounds.X+expandedCard.Bounds.W/2, expandedCard.Bounds.Y+expandedCard.Bounds.H/2, 0, 600)
+	tt.Frame()
+	tt.Frame()
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "subagent-card-expanded-scrolled.png", tt)
+	}
+
+	tt.Click("Collapse")
+	tt.Frame()
+	tt.Frame()
+	collapsed, ok := tt.AccessByRole(ui.RolePopup, "Shared Markup Entry")
+	if !ok {
+		t.Fatalf("expected the card to collapse in place, texts=%v", tt.Texts())
+	}
+	if collapsed.Bounds.H >= expandedCard.Bounds.H-40 {
+		t.Fatalf("expected the card to shrink back, expanded=%.1f collapsed=%.1f", expandedCard.Bounds.H, collapsed.Bounds.H)
+	}
+	tt.Move(4, 4)
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RolePopup, "Shared Markup Entry"); ok {
+		t.Fatalf("expected the card to close after the pointer left, texts=%v", tt.Texts())
+	}
+
+	tt.SetDark(true)
+	tt.Frame()
+	row, ok = tt.Find("Shared Markup Entry · Completed")
+	if !ok {
+		t.Fatalf("expected the subagent row in dark mode, texts=%v", tt.Texts())
+	}
+	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RolePopup, "Shared Markup Entry"); !ok {
+		t.Fatalf("expected subagent hover card in dark mode, texts=%v", tt.Texts())
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "subagent-tooltip-long-dark.png", tt)
+	}
+}
+
 func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	h, a, proj, parentA, subAlpha, subBeta, subGamma, sideChat := seedSubagentUIApp(t, int(kit.MotionOff), "en")
 	tt := newTester(t, a)

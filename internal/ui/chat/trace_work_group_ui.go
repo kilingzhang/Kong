@@ -80,7 +80,19 @@ func (a *Controller) renderAgentThoughtDisclosure(
 	truncItem := agentAnyItemDetailTruncated(items)
 	hasBody := body != "" || truncItem != nil
 	gs := sv.TimelineGroupState(stateKey)
+	gs.trackThoughtItems(items)
+	agentExpandThoughtForCitation(sv, pv, gs, items)
 	expanded := AgentResolveGroupExpanded(gs, openMode != agentThoughtOpenDefault) && hasBody
+	if !expanded && pv != nil {
+		// A collapsed thought does not render its body, so a remembered
+		// position would make a later citation scroll to stale coordinates
+		// instead of reopening the group.
+		for _, it := range items {
+			if it != nil {
+				delete(pv.MdLayout.itemBounds, it.ID)
+			}
+		}
+	}
 	maxH := agentThoughtExpandedMaxHeight
 	if openMode == agentThoughtOpenAutoCompact && gs.Override <= 0 {
 		maxH = agentLiveThoughtMaxHeight
@@ -171,7 +183,7 @@ func (a *Controller) renderAgentThoughtDisclosure(
 		})
 		if hasBody && (expanded || rowProg > 0.005) {
 			a.renderAgentTimelineBody(c, tc, agentTimelineBodySpec{stateKey: stateKey, prog: rowProg, Expanded: expanded, maxHeight: maxH, follow: running}, func() {
-				a.renderAgentQuietThoughtMarkdown(c, tc, mdOpts, body, running)
+				a.renderAgentQuietThoughtMarkdown(c, tc, mdOpts, running, items)
 				if truncItem != nil {
 					a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: t, P: p, Tones: tones, Tx: tx, SessionID: sessID, Sv: sv, Item: truncItem, Key: "thought-pull-" + stateKey})
 				}
@@ -656,6 +668,7 @@ func (a *Controller) renderAgentTimelineBody(c *ui.Context, tc AgentTimelineTrac
 			}
 			sc := ui.Scroll(c.Key("timeline-scroll-"+stateKey)).FillWidth().MinWidth(0).
 				MaxHeight(maxHeight).TrackScroll(gs.Scroll).
+				Bind(&gs.ScrollRef).
 				ScrollbarAxes(false, true).ScrollbarStyle(kit.AgentReqScrollbarStyle(tones))
 			sc.Draw(func(_ *ui.Painter, _ ui.Rect) {
 				if (follow || settleSnap) && gs.PinnedBottom && !gs.Scroll.Scrolling() && gs.Scroll.MaxY > gs.Scroll.Y+0.5 {

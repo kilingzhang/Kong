@@ -49,6 +49,7 @@ type agentCitationCardArgs struct {
 	translatedQuote   string
 	translatedComment string
 	sidebarPreview    bool
+	suppressComment   bool
 }
 
 type agentEffortSliderArgs struct {
@@ -129,6 +130,8 @@ type AgentTurnEnqueueReq struct {
 	Mentions        []agentproto.MentionInput
 	priority        bool
 	skipTranslation bool
+	preserveDraft   bool
+	silent          bool
 }
 
 type agentUserMsgBodyArgs struct {

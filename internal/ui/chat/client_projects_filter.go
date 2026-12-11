@@ -1,12 +1,12 @@
 package chat
 
 import (
-	"kong/internal/pathfmt"
 	"context"
 	"errors"
 	"github.com/egoist/mygo"
 	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
+	"kong/internal/pathfmt"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
 	"os"
@@ -657,99 +657,8 @@ func (a *Controller) AgentSessionMatchesQuery(sess agentproto.Session, proj agen
 	return false
 }
 
-func hashStringSetXOR(m map[string]bool) uint64 {
-	var out uint64 = uint64(len(m)) * 1099511628211
-	for k, ok := range m {
-		if !ok {
-			continue
-		}
-		var h uint64 = 14695981039346656037
-		for i := 0; i < len(k); i++ {
-			h ^= uint64(k[i])
-			h *= 1099511628211
-		}
-		out ^= h
-	}
-	return out
-}
-
-func (a *Controller) AgentMatchingSessions(query string) []agentproto.Session {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return nil
-	}
-	offlineHash := a.gwMgr.ConfirmedOfflineRemoteHostsHash()
-	gwRev := a.gwMgr.StateRev()
-	filtXOR := hashStringSetXOR(a.State.SidebarSearch.ProjectFilterIDs) ^ (hashStringSetXOR(a.State.SidebarSearch.MachineFilterIDs) * 0x9e3779b97f4a7c15)
-	var sessSeqXOR uint64 = uint64(len(a.State.Sessions)) * 1099511628211
-	for id, sv := range a.State.Sessions {
-		if sv == nil {
-			continue
-		}
-		var sh uint64 = 14695981039346656037
-		for i := 0; i < len(id); i++ {
-			sh ^= uint64(id[i])
-			sh *= 1099511628211
-		}
-		sessSeqXOR ^= sh ^ (sv.ContentSeq * 1099511628211)
-	}
-	sc := &a.State.StatCaches.search
-	if sc.valid &&
-		sc.query == q &&
-		sc.indexRev == a.State.Index.Revision &&
-		sc.mutSeq == a.State.StatCaches.indexMutSeq &&
-		sc.gwStateRev == gwRev &&
-		sc.offlineHash == offlineHash &&
-		sc.sessLen == len(a.State.Index.Sessions) &&
-		sc.projLen == len(a.State.Index.Projects) &&
-		sc.filtXOR == filtXOR &&
-		sc.sessSeqXOR == sessSeqXOR {
-		return sc.matches
-	}
-
-	var pinnedMatches, restMatches []agentproto.Session
-	for _, sess := range a.State.Index.Sessions {
-		if sess.IsHiddenChild() || a.creationHiddenSession(sess) {
-			continue
-		}
-		idMatch := strings.Contains(strings.ToLower(sess.ID), q) || strings.Contains(strings.ToLower(sess.ActiveNativeThreadID()), q)
-		if IsUntouchedEmptySession(sess) && !idMatch {
-			continue
-		}
-		if !a.AgentIsSessionInScope(sess) {
-			continue
-		}
-		proj, ok := a.AgentFindProject(sess.ProjectID)
-		if !ok {
-			continue
-		}
-		if a.AgentSessionMatchesQuery(sess, proj, q) {
-			if sess.PinnedAt != nil {
-				pinnedMatches = append(pinnedMatches, sess)
-			} else {
-				restMatches = append(restMatches, sess)
-			}
-		}
-	}
-	pinnedMatches = agentproto.SortPinnedSessions(pinnedMatches)
-	out := append(pinnedMatches, restMatches...)
-	*sc = matchingSessionsCache{
-		valid:       true,
-		query:       q,
-		indexRev:    a.State.Index.Revision,
-		mutSeq:      a.State.StatCaches.indexMutSeq,
-		gwStateRev:  gwRev,
-		offlineHash: offlineHash,
-		sessLen:     len(a.State.Index.Sessions),
-		projLen:     len(a.State.Index.Projects),
-		filtXOR:     filtXOR,
-		sessSeqXOR:  sessSeqXOR,
-		matches:     out,
-	}
-	return out
-}
-
 func (a *Controller) FocusSidebarSearch() bool {
+	a.AgentSessionSearchWarmUp()
 	if a.Host.UsesPhoneSessionRoot() {
 		a.Host.SetPhoneOnSessionList(true)
 	} else if a.Host.CompactWorkspace() {

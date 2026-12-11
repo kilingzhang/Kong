@@ -448,6 +448,9 @@ func (a *Controller) AgentFindSession(sessionID string) (agentproto.Session, boo
 			return s, true
 		}
 	}
+	if sess, ok := a.findSessionSearchResult(sessionID); ok {
+		return sess, true
+	}
 	return agentproto.Session{}, false
 }
 
@@ -521,6 +524,7 @@ func (a *Controller) SetAgentSessionStatus(sessionID, status, lastError string) 
 		a.releaseChatPanePinTopForSession(sessionID)
 	}
 	a.Host.MobileRuntime().SyncLiveActivity()
+	a.syncSessionOverviewAttachments()
 }
 
 // mutateAgentIndexSession applies fn to the matching session across both the
@@ -575,6 +579,7 @@ func (a *Controller) setAgentSessionBackgroundState(sessionID string, count int,
 			a.Host.MaybeAdvanceServerUpdate()
 		}
 	}
+	a.syncSessionOverviewAttachments()
 }
 
 // reconcileAgentSessionRuntimeStatus aligns the merged and backing host index

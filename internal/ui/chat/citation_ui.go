@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -160,7 +159,7 @@ func (a *Controller) renderAgentCitationCard(c *ui.Context, args agentCitationCa
 		args.T, args.P, args.Tones, args.Tx, args.BlockID, args.Pv, args.cit, args.altCit, args.translatedQuote, args.translatedComment, args.Key, args.sidebarPreview
 	var card ui.Element
 	ui.Column(c.Key("cite-embed-" + key)).MinWidth(0).Gap(5).Children(func() {
-		card = ui.ButtonBase(c.Key("cite-card-"+key)).AlignSelf(ui.Start).MaxWidth(480).MinWidth(0).
+		card = ui.ButtonBase(c.Key("cite-card-"+key)).AlignSelf(ui.Start).MaxWidthPercent(100).MaxWidth(480).MinWidth(0).Shrink(1).
 			Padding(5, 8).Radius(8).AlignItems(ui.Start).Justify(ui.Start).
 			Border(0.5, p.Text.Alpha(0.08)).Cursor(ui.CursorPointer).
 			Role(ui.RoleLink).Label(tx.AgentCitationCardLabel())
@@ -276,7 +275,7 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 		if match.Session != nil {
 			label := a.agentPromptReferenceLabel(tx, match)
 			link := ui.ButtonBase(c.Key("user-session-reference-"+refKey)).
-				AlignSelf(ui.Start).MaxWidth(480).MinWidth(0).
+				AlignSelf(ui.Start).MaxWidthPercent(100).MaxWidth(480).MinWidth(0).Shrink(1).
 				Padding(5, 8).Gap(5).AlignItems(ui.Center).Radius(8).
 				Background(p.Accent.Alpha(0.08)).Cursor(ui.CursorPointer).
 				Role(ui.RoleLink).Label(label)
@@ -294,9 +293,26 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 		}
 		chip := a.renderAgentCitationCard(c, agentCitationCardArgs{
 			P: p, Tx: tx, BlockID: blockID, ProjectRoot: args.ProjectRoot, cit: match.Citation,
-			Key: refKey, sidebarPreview: sidebarPreview,
+			Key: refKey, sidebarPreview: sidebarPreview, suppressComment: match.Citation.IsFile(),
 		})
 		kit.KeepPreviewControlInView(chip, sidebarPreview)
+	}
+	renderFileComment := func(i int, refKey string) {
+		cit := refs[i].Citation
+		if !cit.IsFile() || sidebarPreview {
+			return
+		}
+		comment := strings.TrimSpace(citpkg.Comment(cit))
+		if comment == "" {
+			return
+		}
+		ui.Row(c.Key("user-file-comment-"+refKey)).FillWidth().MinWidth(0).
+			Gap(7).AlignItems(ui.Stretch).Padding(0, 3, 2, 3).Children(func() {
+			ui.Box(c).Width(2).Radius(1).Background(p.Accent.Alpha(0.38)).Shrink(0)
+			ui.Text(c, comment).FontSize(a.Host.ContentFontSize()).
+				LineHeight(a.Host.ProseLineHeight()).TextColor(tones.Secondary).
+				FillWidth().MinWidth(0)
+		})
 	}
 
 	renderInlineSegText := func(part string, atStart bool) {
@@ -319,6 +335,7 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 			cursor, i, citDelta = a.renderUserInlineRefGroup(c, userInlineRefGroupArgs{
 				text: text, refs: refs, key: key, cursor: cursor, index: i,
 				renderText: renderText, renderInlineSegText: renderInlineSegText, renderInlineRef: renderInlineRef,
+				renderFileComment: renderFileComment,
 			})
 			citIdx += citDelta
 			continue
@@ -332,11 +349,14 @@ func (a *Controller) renderAgentUserCitationBody(c *ui.Context, args agentCitati
 				strings.TrimSpace(text[refs[last].End:refs[last+1].Start]) == "" {
 				last++
 			}
-			ui.Row(c.Key("user-file-refs-" + refKey)).Wrap().Gap(6).MinWidth(0).Children(func() {
+			ui.Row(c.Key("user-file-refs-" + refKey)).Wrap().Gap(6).MaxWidthPercent(100).MinWidth(0).Children(func() {
 				for j := i; j <= last; j++ {
 					renderInlineRef(j, fmt.Sprintf("%s-%d", key, j))
 				}
 			})
+			for j := i; j <= last; j++ {
+				renderFileComment(j, fmt.Sprintf("%s-%d", key, j))
+			}
 			citIdx += last - i + 1
 			cursor, i = refs[last].End, last
 			continue
@@ -383,6 +403,7 @@ type userInlineRefGroupArgs struct {
 	renderText          func(part string, atStart bool)
 	renderInlineSegText func(part string, atStart bool)
 	renderInlineRef     func(i int, refKey string)
+	renderFileComment   func(i int, refKey string)
 }
 
 // renderUserInlineRefGroup renders one run of inline references that share a
@@ -447,7 +468,7 @@ func (a *Controller) renderUserInlineRefGroup(c *ui.Context, g userInlineRefGrou
 	if mixedProse {
 		rowKey = fmt.Sprintf("user-inline-refs-%s-%d", key, i)
 	}
-	ui.Row(c.Key(rowKey)).Wrap().Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
+	ui.Row(c.Key(rowKey)).Wrap().Gap(5).AlignItems(ui.Center).MaxWidthPercent(100).MinWidth(0).Children(func() {
 		segCursor := cursor
 		for j := i; j <= last; j++ {
 			g.renderInlineSegText(text[segCursor:refs[j].Start], segCursor == 0)
@@ -459,6 +480,9 @@ func (a *Controller) renderUserInlineRefGroup(c *ui.Context, g userInlineRefGrou
 		}
 		g.renderInlineSegText(text[segCursor:trailEnd], segCursor == 0)
 	})
+	for j := i; j <= last; j++ {
+		g.renderFileComment(j, fmt.Sprintf("%s-%d", key, j))
+	}
 	return trailEnd, last, citDelta
 }
 
@@ -469,7 +493,10 @@ func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationC
 		return ui.Text(c, ""), true
 	}
 	if !item.Completed || item.Status == "running" {
-		return workbench.RenderMarkdown(c, item.Text, mdOpts, true), true
+		if segments, ok := agentVisualizeSegments(item.Text); ok {
+			return a.renderAgentVisualAnswer(c, args, segments, true), false
+		}
+		return workbench.RenderMarkdown(c, citpkg.ReadableLinks(item.Text), mdOpts, true), true
 	}
 	snap := a.TranslationSnapshotForBlock(blockID, item)
 	renderText := a.Host.Translation().AssistantDisplayTextForRender(snap)
@@ -478,6 +505,9 @@ func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationC
 		a.translationPrefsForBlock(blockID).ReadingMode == prefs.TranslationModeChinese &&
 		ov.Status == "translating" && strings.TrimSpace(ov.Translated) != "" {
 		streamingChinese = true
+	}
+	if segments, ok := agentVisualizeSegments(renderText); ok {
+		return a.renderAgentVisualAnswer(c, args, segments, streamingChinese), false
 	}
 	matches := citpkg.Collect(renderText)
 	standalone := make([]citpkg.Match, 0, len(matches))
@@ -499,7 +529,7 @@ func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationC
 				RenderText: renderText, MdOpts: mdOpts,
 			}), false
 		}
-		return workbench.RenderMarkdown(c, renderText, mdOpts, streamingChinese), true
+		return workbench.RenderMarkdown(c, citpkg.ReadableLinks(renderText), mdOpts, streamingChinese), true
 	}
 	body := ui.Column(c.Key("msg-body-" + agentchat.ItemKey(item))).FillWidth().MinWidth(0).Gap(8)
 	body.Children(func() {
@@ -508,7 +538,7 @@ func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationC
 			if match.Start > cursor {
 				text := renderText[cursor:match.Start]
 				if strings.TrimSpace(text) != "" {
-					workbench.RenderMarkdown(c, text, mdOpts, false)
+					workbench.RenderMarkdown(c, citpkg.ReadableLinks(text), mdOpts, false)
 				}
 			}
 			a.renderAgentCitationCard(c, agentCitationCardArgs{
@@ -520,7 +550,7 @@ func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationC
 		if cursor < len(renderText) {
 			text := renderText[cursor:]
 			if strings.TrimSpace(text) != "" {
-				workbench.RenderMarkdown(c, text, mdOpts, false)
+				workbench.RenderMarkdown(c, citpkg.ReadableLinks(text), mdOpts, false)
 			}
 		}
 	})
@@ -601,29 +631,36 @@ const (
 )
 
 func (a *Controller) agentScrollToCitation(c *ui.Context, pv *PaneView, rect ui.Rect, cit citpkg.Citation, altCit *citpkg.Citation) {
-	cands := []citpkg.Citation{cit}
+	type revealCandidate struct {
+		cit citpkg.Citation
+		alt bool
+	}
+	cands := make([]revealCandidate, 0, 4)
+	for _, cand := range citpkg.RevealCandidates(cit) {
+		cands = append(cands, revealCandidate{cit: cand})
+	}
 	if altCit != nil && altCit.MessageID == cit.MessageID &&
 		(altCit.Text != cit.Text || altCit.Prefix != cit.Prefix || altCit.Suffix != cit.Suffix) {
-		cands = append(cands, *altCit)
+		for _, cand := range citpkg.RevealCandidates(*altCit) {
+			cands = append(cands, revealCandidate{cit: cand, alt: true})
+		}
 	}
 	matchedCit := cit
 	var fallbackAlt *citpkg.Citation
-	if len(cands) > 1 {
-		cp := cands[1]
-		fallbackAlt = &cp
-	}
 	if chat := c.Resolve(pv.MdLayout.ChatColHandle); chat.Valid() {
 		roots := pv.Citations.CitationMessageElementIDs[cit.MessageID]
 	searchLoop:
-		for idx, cand := range cands {
+		for _, cand := range cands {
 			for _, root := range roots {
-				if start, end, ok := citpkg.FindRange(chat.SubtreeText(root), cand); ok {
+				if start, end, ok := citpkg.FindRange(chat.SubtreeText(root), cand.cit); ok {
 					if bounds, ok := chat.SubtreeRangeBounds(root, start, end); ok {
 						rect = bounds
-						matchedCit = cand
-						if idx == 1 {
+						matchedCit = cand.cit
+						if cand.alt {
 							cp := cit
 							fallbackAlt = &cp
+						} else {
+							fallbackAlt = nil
 						}
 						break searchLoop
 					}
@@ -631,6 +668,7 @@ func (a *Controller) agentScrollToCitation(c *ui.Context, pv *PaneView, rect ui.
 			}
 		}
 	}
+	rect = a.agentScrollInsideCitationGroup(c, pv, cit, rect)
 	viewport := pv.MdLayout.ChatViewportBounds
 	target := pv.Scroll.Y + rect.Y - viewport.Y - 120
 	target = max(float32(0), min(target, pv.Scroll.MaxY))
@@ -644,6 +682,40 @@ func (a *Controller) agentScrollToCitation(c *ui.Context, pv *PaneView, rect ui.
 	pv.Citations.citationHighlightUntil = c.Now().Add(citationHighlightTime)
 	pv.ScrollAnchor.PinnedTopFollow = false
 	pv.Creating.PinnedBottom = false
+}
+
+// agentScrollInsideCitationGroup scrolls the thought disclosure that owns cit
+// so its quote is visible, then returns the viewport the outer chat scroll
+// should reveal. Long thoughts render inside a height-limited inner scroll;
+// scrolling only the outer timeline would stop at the clipped body.
+func (a *Controller) agentScrollInsideCitationGroup(c *ui.Context, pv *PaneView, cit citpkg.Citation, rect ui.Rect) ui.Rect {
+	if pv == nil {
+		return rect
+	}
+	sv := a.State.Sessions[pv.ScrollAnchor.LastSessionID]
+	gs := sv.timelineGroupForCitation(cit.MessageID)
+	if gs == nil || gs.Scroll == nil {
+		return rect
+	}
+	sc := c.Resolve(gs.ScrollRef)
+	if !sc.Valid() {
+		return rect
+	}
+	viewport := sc.Bounds()
+	if viewport.H <= 0 {
+		return rect
+	}
+	inset := max(float32(24), min(float32(80), viewport.H*0.3))
+	target := gs.Scroll.Y + rect.Y - viewport.Y - inset
+	target = max(float32(0), min(target, gs.Scroll.MaxY))
+	gs.PinnedBottom = false
+	gs.followPhase = 2
+	var glide ui.Animation
+	if !a.Host.AgentMotionDisabled(c) {
+		glide = a.Host.AgentScrollGlideAnim()
+	}
+	gs.Scroll.ScrollTo(0, target, glide)
+	return viewport
 }
 
 // agentHighlightFrame returns the accent alpha of a highlight that started
@@ -700,9 +772,19 @@ func (a *Controller) RenderAgentCitationHighlight(c *ui.Context, p kit.Palette, 
 		if !resolved {
 			resolved = true
 			source := chat.SubtreeText(root)
-			start, end, ok := citpkg.FindRange(source, cit)
+			var start, end int
+			var ok bool
+			for _, cand := range citpkg.RevealCandidates(cit) {
+				if start, end, ok = citpkg.FindRange(source, cand); ok {
+					break
+				}
+			}
 			if !ok && !commenting && altCit != nil && altCit.MessageID == messageID {
-				start, end, ok = citpkg.FindRange(source, *altCit)
+				for _, cand := range citpkg.RevealCandidates(*altCit) {
+					if start, end, ok = citpkg.FindRange(source, cand); ok {
+						break
+					}
+				}
 			}
 			if commenting && comment.removeOnCancel {
 				// The active selection identifies its occurrence even in repeated text.
@@ -730,251 +812,4 @@ func (a *Controller) RenderAgentCitationHighlight(c *ui.Context, p kit.Palette, 
 			pt.Fill(ui.Rect{X: rect.X, Y: rect.Y + 1, W: rect.W, H: max(0, rect.H-2)}, p.Accent.Alpha(alpha), 3)
 		}
 	})
-}
-
-func (a *Controller) renderAgentCitationCommentEditor(
-	c *ui.Context, args AgentComposerDeckArgs, group ui.Element, onSend func(string),
-) {
-	t, p, tx, blk, pv := args.T, args.P, args.Tx, args.Blk, args.Pv
-	state := pv.Citations.CitationComment
-	if state == nil {
-		return
-	}
-	if state.action != 0 {
-		action := state.action
-		state.action = 0
-		a.finishAgentCitationComment(c, pv, action, true, onSend)
-		if pv.Citations.CitationComment == nil {
-			return
-		}
-	}
-
-	bounds := group.Bounds()
-	anchor := state.anchor
-	if anchor.W <= 0 || anchor.H <= 0 {
-		anchor = bounds
-	}
-	marker := ui.Box(c.Key("citation-comment-anchor-"+blk.ID)).
-		Size(max(1, anchor.W), max(1, anchor.H)).Absolute().
-		Left(anchor.X - bounds.X).Top(anchor.Y - bounds.Y).IgnoreInput(true)
-	at, self := ui.AnchorTopStart, ui.AnchorBottomStart
-	if state.removeOnCancel {
-		at, self = ui.AnchorBottomStart, ui.AnchorTopStart
-	}
-
-	surf := a.Host.AgentSurfaces(t, p)
-	bg := p.SurfaceRaised
-	bg.A = 255
-	if a.Host.Viewport().IsCompactOrShort() || a.Host.Viewport().KeyboardOpen {
-		dialogOpen := true
-		ui.DialogBase(c.Key("citation-comment-dialog-"+blk.ID), &dialogOpen, func(backdrop, panel ui.Element) {
-			backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
-			sheet, _ := a.Host.ConfigureAdaptiveDialog(c, backdrop, panel, 420)
-			card := panel.Column().
-				Role(ui.RolePopup).Label(tx.AgentCitationComment()).
-				Gap(12).
-				Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.24)).Clip()
-			if sheet {
-				kit.ApplyMobileSheetGlass(c, card, bg)
-			} else {
-				card.Background(bg)
-			}
-			a.Host.StyleAdaptiveDialogPanel(c, card, kit.AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: surf.PopoverBorder, DesktopRadius: 13, TopPad: 24, HorizPad: 16, BottomPad: 14})
-			if a.Host.BindAdaptiveSheetGesture(c, backdrop, card, kit.AdaptiveSheetGestureOpts{Key: "citation-comment-dialog-" + blk.ID, Sheet: sheet, OnDismiss: func() {
-				a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
-			}, BaseAlpha: 0.36, BorderColor: surf.PopoverBorder}) {
-				return
-			}
-			card.Children(func() {
-				a.renderAgentCitationCommentBody(c, args, true, sheet, onSend)
-			})
-			c.OnWindowShortcut(0, ui.KeyEscape, func() {
-				a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
-			})
-		})
-		if !dialogOpen {
-			a.finishAgentCitationComment(c, pv, citationCommentSave, false, onSend)
-		}
-		return
-	}
-	ui.Overlay(c, func() {
-		card := ui.Column(c.Key("citation-comment-"+blk.ID)).
-			Role(ui.RolePopup).Label(tx.AgentCitationComment()).
-			Width(320).MaxWidthPercent(92).
-			Padding(12).Radius(12).Gap(8).
-			Background(bg).Border(0.5, surf.PopoverBorder).
-			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, kit.MapBoolFloat(t.Dark, 0.36, 0.17))).
-			AttachTo(marker, at, self).Margin(6, 0).AttachEdgeMargin(10)
-		card.Children(func() {
-			a.renderAgentCitationCommentBody(c, args, false, false, onSend)
-		})
-		if card.OverlayShortcut(0, ui.KeyEscape) {
-			a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
-		} else if card.PressedOutside() {
-			a.finishAgentCitationComment(c, pv, citationCommentSave, false, onSend)
-		}
-	})
-}
-
-func (a *Controller) renderAgentCitationCommentBody(
-	c *ui.Context, args AgentComposerDeckArgs, isDialog, isSheet bool, onSend func(string),
-) {
-	t, p, tones, tx, blk, pv := args.T, args.P, args.Tones, args.Tx, args.Blk, args.Pv
-	state := pv.Citations.CitationComment
-	surf := a.Host.AgentSurfaces(t, p)
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	isEditing := !state.removeOnCancel && citpkg.Comment(state.Citation) != ""
-	title := tx.AgentCitationAddComment()
-	if isEditing {
-		title = tx.AgentCitationEditComment()
-	}
-	quotePreview := strings.TrimSpace(assistantCitationFlatText(state.Citation.Text))
-	if quotePreview == "" && state.Citation.IsFile() {
-		quotePreview = fileCitationTooltip(state.Citation)
-	}
-	touch := kit.UsesTouchControls(c) || isSheet
-	iconSz, titleSize := float32(13), float32(12.5)
-	if isDialog || touch {
-		iconSz, titleSize = 14, 15
-	}
-	ui.Row(c.Key("citation-comment-hdr-" + blk.ID)).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-		if state.Citation.IsFile() {
-			fileCitationIcon(state.Citation).View(c, iconSz, p.Accent).Shrink(0)
-		} else {
-			ui.Image(c, kit.CitationQuoteSVG).Size(iconSz, iconSz).Shrink(0).TextColor(p.Accent)
-		}
-		ui.Text(c, title).FontSize(titleSize).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
-	})
-	if isDialog && quotePreview != "" {
-		ui.Row(c.Key("citation-comment-quote-"+blk.ID)).FillWidth().Padding(8, 10).Radius(9).
-			Background(tones.CardBg).Border(0.5, tones.CardBorder.Alpha(0.8)).Gap(8).AlignItems(ui.Stretch).Children(func() {
-			ui.Box(c).Width(2.5).Radius(1.25).Background(p.Accent.Alpha(0.55)).Shrink(0)
-			ui.Text(c, quotePreview).FontSize(12.5).LineHeight(1.4).TextColor(tones.Secondary).
-				MaxLines(2).Ellipsis("…").Grow(1).MinWidth(0)
-		})
-	}
-	fieldPadY, fieldPadX, fieldRadius := float32(7), float32(10), float32(8)
-	inputFontSize := a.Host.ContentFontSize()
-	if touch {
-		fieldPadY, fieldPadX, fieldRadius = 10, 12, 10
-		inputFontSize = max(14, inputFontSize)
-	}
-	tooLong := citpkg.RuneLen(state.Draft) > citpkg.MaxCommentLength
-	input := ui.TextAreaBase(c.Key("citation-comment-in-"+blk.ID), &state.Draft).
-		Bind(&pv.Citations.citationCommentHandle).
-		FillWidth().MinWidth(0).Lines(2, 5).
-		Padding(fieldPadY, fieldPadX).Radius(fieldRadius).
-		FontSize(inputFontSize).LineHeight(1.45).TextColor(p.Text).
-		Label(tx.AgentCitationComment()).
-		Placeholder(tx.AgentCitationCommentPlaceholder()).
-		PlaceholderColor(tones.Tertiary)
-	kit.AgentTrayFieldSurface(input, t.Dark, p, tones, kit.TouchHover(c, input), false)
-	if tooLong {
-		input.Border(1, p.Danger)
-	} else if input.Focused() {
-		input.Border(1, surf.ComposerFocusEdge)
-	}
-	if state.needsFocus {
-		state.needsFocus = false
-		input.SetTextSelection(utf8.RuneCountInString(state.Draft), utf8.RuneCountInString(state.Draft))
-		pv.Citations.citationCommentHandle.Focus(c)
-	}
-	send := func() { a.finishAgentCitationComment(c, pv, citationCommentSend, true, onSend) }
-	input.OnShortcut(ui.Cmd, ui.KeyEnter, send)
-	if ui.Cmd != ui.Ctrl {
-		input.OnShortcut(ui.Ctrl, ui.KeyEnter, send)
-	}
-	input.OnTextKey(func(k ui.TextKey) bool {
-		switch {
-		case k.Key == ui.KeyEscape && k.Mods == 0:
-			state.action = citationCommentCancel
-		case k.Key == ui.KeyEnter && k.Mods == 0:
-			state.action = citationCommentSave
-		default:
-			return false
-		}
-		state.Draft = k.Text()
-		return true
-	})
-	if tooLong {
-		ui.Text(c, tx.AgentCitationCommentTooLong()).FontSize(11.5).TextColor(p.Danger)
-	}
-	btnH, btnRadius, btnFontSize := float32(26), float32(7), float32(12)
-	cancelPadX, savePadX, btnGap, minBtnW := float32(12), float32(14), float32(6), float32(0)
-	if touch {
-		btnH, btnRadius, btnFontSize, cancelPadX, savePadX, btnGap, minBtnW = 40, 10, 14, 18, 20, 8, 72
-	}
-	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Gap(btnGap).Children(func() {
-		cancel := ui.ButtonBase(c.Key("citation-comment-cancel-"+blk.ID)).
-			Height(btnH).MinWidth(minBtnW).Padding(0, cancelPadX).Radius(btnRadius).Center().Shrink(0).
-			Label(tx.AgentCitationCancel())
-		kit.AgentTrayFieldSurface(cancel, t.Dark, p, tones, kit.TouchHover(c, cancel), cancel.Pressed())
-		kit.ApplyTouchPressScale(c, cancel, 0.95, disableMotion)
-		cancel.Children(func() {
-			ui.Text(c, tx.AgentCitationCancel()).FontSize(btnFontSize).FontWeight(500).TextColor(p.Text).SingleLine()
-		})
-		cancel.OnClick(func() {
-			a.Host.TouchHapticLight(c)
-			a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
-		})
-		save := ui.ButtonBase(c.Key("citation-comment-save-"+blk.ID)).
-			Height(btnH).MinWidth(minBtnW).Padding(0, savePadX).Radius(btnRadius).Center().Shrink(0).
-			Label(tx.AgentCitationSave()).Disabled(tooLong)
-		if tooLong {
-			save.Background(p.Accent.Alpha(0.45)).Opacity(0.55)
-		} else {
-			save.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.24))
-			if save.Pressed() {
-				save.Background(p.Accent.Alpha(0.84))
-			} else if kit.TouchHover(c, save) {
-				save.Background(p.Accent.Alpha(0.92))
-			} else {
-				save.Background(p.Accent)
-			}
-			kit.ApplyTouchPressScale(c, save, 0.95, disableMotion)
-		}
-		save.Children(func() {
-			ui.Text(c, tx.AgentCitationSave()).FontSize(btnFontSize).FontWeight(600).
-				TextColor(p.AccentOnSolid).SingleLine()
-		})
-		save.OnClick(func() {
-			a.Host.TouchHapticSuccess(c)
-			a.finishAgentCitationComment(c, pv, citationCommentSave, true, onSend)
-		})
-	})
-}
-
-func (a *Controller) finishAgentCitationComment(c *ui.Context, pv *PaneView, action agentCitationCommentAction, focusComposer bool, onSend func(string)) {
-	state := pv.Citations.CitationComment
-	if state == nil || (action != citationCommentCancel && citpkg.RuneLen(state.Draft) > citpkg.MaxCommentLength) {
-		return
-	}
-
-	pv.Citations.CitationComment = nil
-	in := c.Resolve(pv.CompFocus.ComposerHandle)
-	if !in.Valid() {
-		c.Invalidate()
-		return
-	}
-	for _, match := range citpkg.Collect(pv.Draft) {
-		start, end := AssistantCitationByteRangeToRune(pv.Draft, match.Start, match.End)
-		if start != state.Start || citpkg.Serialize(match.Citation) != citpkg.Serialize(state.Citation) {
-			continue
-		}
-		if action != citationCommentCancel {
-			in.ReplaceText(start, end, citpkg.Serialize(citpkg.WithComment(match.Citation, state.Draft)))
-		} else if state.removeOnCancel {
-			in.ReplaceText(state.insertionStart, state.insertionEnd, state.replaced)
-		}
-		if action == citationCommentSend {
-			text := pv.Draft
-			in.ReplaceText(0, utf8.RuneCountInString(text), "")
-			onSend(text)
-		}
-		break
-	}
-	if focusComposer {
-		pv.CompFocus.ComposerHandle.Focus(c)
-	}
-	c.Invalidate()
 }

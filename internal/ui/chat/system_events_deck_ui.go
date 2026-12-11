@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -249,7 +250,7 @@ func renderPendingSystemEventRow(
 		Cwd:    ev.Detail,
 		Output: ev.Body,
 	})
-	bodyText := strings.TrimSpace(ev.Body)
+	bodyText := strings.TrimSpace(citation.PromptDisplayText(ev.Body))
 	linkedSessionID := strings.TrimSpace(ev.SourceSessionID)
 	canOpen := linkedSessionID != "" && opts.OnOpenSession != nil
 	rowKey := keyBase + "-" + ev.ID

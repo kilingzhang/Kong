@@ -570,7 +570,7 @@ func (a *Controller) applyComposerPointerAndFocusGlow(c *ui.Context, fc *compose
 		inputBody.KeepFocus()
 	}
 	if fc.ultraActive {
-		borderW := float32(1.25)
+		borderW := float32(1)
 		borderCol := p.Accent.Alpha(0.68)
 		if focusStrength > 0.05 {
 			borderCol = p.Accent.Alpha(0.88)
@@ -578,6 +578,10 @@ func (a *Controller) applyComposerPointerAndFocusGlow(c *ui.Context, fc *compose
 		card.Border(borderW, borderCol)
 	} else {
 		kit.ApplyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, fc.cardRadius, focusStrength)
+		// Border width participates in layout. Keep it fixed across focus
+		// states so a focused side composer cannot grow taller than the main
+		// composer; focus remains visible through color, rim, and glow.
+		card.BorderWidth(1, 1, 1, 1)
 	}
 	if (focusStrength > 0 || fc.ultraActive) && !c.Preferences().HighContrast {
 		glowStrength := focusStrength

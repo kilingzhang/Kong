@@ -71,6 +71,9 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 	t, p, surf, m, tx, sideTones, spec :=
 		args.t, args.p, args.surf, args.m, args.tx, args.sideTones, args.spec
 	searchFocused := s.search.SearchHandle.Focused(c)
+	if searchFocused {
+		s.h.SessionSearchWarmUp()
+	}
 	searchBox := ui.Row(c.Key("sidebar-search-box")).
 		Grow(1).MinWidth(0).Height(spec.searchH).Radius(spec.fieldRadius).
 		Gap(7).AlignItems(ui.Center)
@@ -106,8 +109,15 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 			searchBox.Background(cardBg).Border(0.5, cardBorder)
 			kit.ApplyPhoneCardElevation(searchBox, t.Dark)
 		}
-	} else if searchHovered || kit.UsesTouchControls(c) {
-		searchBox.Background(surf.RowHover)
+	} else {
+		fieldBg := p.Text.Alpha(0.045)
+		if t.Dark && s.h.Material() == 0 {
+			fieldBg = p.Text.Alpha(0.06)
+		}
+		if searchHovered || kit.UsesTouchControls(c) {
+			fieldBg = p.Text.Alpha(0.075)
+		}
+		searchBox.Background(fieldBg).Border(0.5, p.Border.Alpha(0.55))
 	}
 	kit.ApplyHoverColorTransition(c, searchBox)
 	searchBox.Children(func() {
@@ -133,6 +143,7 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 		}
 		in.OnChange(func() {
 			s.search.SearchHighlightIdx = 0
+			s.h.SessionSearchQueryChanged(*s.searchQuery, in.Composing())
 		})
 		in.OnTextKey(func(k ui.TextKey) bool {
 			matches := s.h.MatchingSessions(*s.searchQuery)
@@ -154,13 +165,14 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 						idx = 0
 					}
 					s.h.SetCompactSidebarOpen(false)
-					s.h.BindActivePaneToSession(matches[idx].ID)
+					s.h.OpenSessionFromSearch(matches[idx].ID)
 					return true
 				}
 			case ui.KeyEscape:
 				if *s.searchQuery != "" {
 					*s.searchQuery = ""
 					s.search.SearchHighlightIdx = 0
+					s.h.SessionSearchQueryChanged("", false)
 					return true
 				}
 			}
@@ -182,6 +194,7 @@ func (s *Controller) renderSidebarSearchInputBox(c *ui.Context, headerRow ui.Ele
 			kit.BindTouchClick(c, clr, func() {
 				*s.searchQuery = ""
 				s.search.SearchHighlightIdx = 0
+				s.h.SessionSearchQueryChanged("", false)
 				s.search.SearchHandle.Focus()
 			})
 		}
@@ -221,7 +234,7 @@ func (s *Controller) renderSidebarFilterButtonContent(c *ui.Context, args sideba
 			})
 		})
 	case machineFiltered:
-		kit.SidebarMachineIcon.StandardView(c, p.Accent)
+		kit.SidebarMachineIcon.StandardView(c, filterIconTone)
 	default:
 		kit.AgentListFilterIcon.StandardView(c, filterIconTone)
 	}
@@ -239,17 +252,7 @@ func (s *Controller) renderSidebarHeaderDesktopToggles(c *ui.Context, args sideb
 	hideIdleBtn := ui.ButtonBase(c.Key("sidebar-hide-idle-toggle")).
 		Size(btnSize, btnSize).Radius(fieldRadius).Center().Shrink(0).
 		AccessSelected(hideIdle).Label(hideIdleLabel).Tooltip(hideIdleLabel)
-	hideIdleTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, hideIdleBtn, spec, false)
-	if hideIdle {
-		hideIdleTone = p.Accent
-		if !hideIdleBtn.Pressed() {
-			if hideIdleBtn.Hovered() {
-				hideIdleBtn.Background(p.Accent.Alpha(0.20))
-			} else {
-				hideIdleBtn.Background(p.Accent.Alpha(0.14))
-			}
-		}
-	}
+	hideIdleTone := s.sidebarHeaderIconButtonTone(c, t, p, surf, hideIdleBtn, spec, hideIdle)
 	kit.ApplyTouchPressScale(c, hideIdleBtn, 0.92, disableMotion)
 	hideIdleBtn.Children(func() {
 		kit.SidebarFocusActiveIcon.StandardView(c, hideIdleTone)
@@ -397,7 +400,7 @@ func (s *Controller) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p kit.
 		btnSize:       kit.WorkspaceControlSize(c, 28),
 		fieldRadius:   6,
 		headerPadH:    2,
-		headerGap:     4,
+		headerGap:     6,
 		phoneRoot:     phoneRoot,
 		disableMotion: kit.MotionDisabled(s.h.Motion(), c),
 	}
@@ -454,7 +457,7 @@ func (s *Controller) renderSidebarFilterScopeChip(c *ui.Context, p kit.Palette, 
 	text := strings.Join(scope, " · ")
 	label := tx.SidebarClearFilterScope(text)
 	chip := ui.ButtonBase(c.Key("sidebar-clear-scope")).
-		MaxWidthPercent(30).MinWidth(0).Shrink(1).Height(kit.WorkspaceControlSize(c, 22)).
+		MaxWidthPercent(30).MinWidth(0).Shrink(1).Height(kit.WorkspaceControlSize(c, 24)).
 		Padding(0, 4, 0, 6).Gap(2).Radius(6).AlignItems(ui.Center).KeepFocus().
 		Label(label).Tooltip(label).Background(p.Text.Alpha(0.07))
 	switch {

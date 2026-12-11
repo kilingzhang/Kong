@@ -38,7 +38,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 
 	btn := s.compactRowButtonBase(c, row, rc, openSession)
 	btn.FillWidth().Shrink(0).MinWidth(0).Padding(0, 8, 0, 8).
-		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(projText)
+		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(compactRowTooltip(projText, rc.searchSubtitle))
 	showReopen := rowHovered || btn.Focused() || s.h.UseTouchUI(c)
 	metaFontSize := max(float32(11), m.FontSize-2)
 	compactHostLabel := ""
@@ -154,7 +154,7 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 
 	btn := s.compactRowButtonBase(c, row, rc, openSession)
 	btn.FillWidth().Shrink(0).MinWidth(0).Padding(rowPadV, padRight, rowPadV, rowPadH).
-		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(projText)
+		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(compactRowTooltip(projText, rc.searchSubtitle))
 
 	var pinSlot ui.Element
 	btn.Children(func() {
@@ -211,4 +211,12 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 	s.styleSidebarRowSurface(c, row, rc, btn.Pressed())
 	s.renderSidebarRowPinAndSettle(c, pinSlot, rc, rowPadV, rowPadH)
 	return btn
+}
+
+func compactRowTooltip(project, subtitle string) string {
+	subtitle = strings.TrimSpace(subtitle)
+	if subtitle != "" {
+		return subtitle
+	}
+	return project
 }

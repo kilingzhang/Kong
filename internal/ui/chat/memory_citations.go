@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
 	"path"
@@ -286,7 +287,7 @@ func (a *Controller) RenderAgentMemoryFile(c *ui.Context, args AgentMemoryFileAr
 					card.Open = false
 					open(dest)
 				}
-				workbench.RenderMarkdown(c, source.Excerpt, opts, false).FillWidth().MinWidth(0)
+				workbench.RenderMarkdown(c, citation.ReadableLinks(source.Excerpt), opts, false).FillWidth().MinWidth(0)
 				if source.Truncated {
 					ui.Text(c, "…").FontSize(excerptSize).TextColor(tones.Secondary)
 				}
@@ -322,7 +323,7 @@ func (a *Controller) renderAgentMemorySession(c *ui.Context, args agentMemoryCit
 		if sid != serverID || session.ActiveNativeThreadID() != threadID {
 			continue
 		}
-		title := strings.TrimSpace(session.Title)
+		title := citation.PromptDisplayText(session.Title)
 		if title == "" {
 			title = threadID
 		}

@@ -392,11 +392,11 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 	}
 	effModel := pv.PickerUI.ModelOverride
 	if effModel == "" && effEngine == sess.EffectiveEngine() {
-		effModel = sess.UserSelection.Model
+		effModel = sess.EffectiveUserSelection().Model
 	}
 	effEffort := pv.PickerUI.EffortOverride
 	if effEffort == "" && effEngine == sess.EffectiveEngine() {
-		effEffort = sess.UserSelection.Effort
+		effEffort = sess.EffectiveUserSelection().Effort
 	}
 	shownEffort := effEffort
 	if shownEffort == "" {
@@ -472,7 +472,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 					BlockID: blk.ID, SessionID: blk.SessionID, Draft: pv.Draft, Pane: &pv.TransUI,
 				})
 			}
-			a.renderAgentConnectionNotice(c, p, tx, sessSID)
+			a.renderAgentConnectionNotice(c, p, tx, sessSID, sv, pv.hostStripVisible)
 			if sess.ID != "" {
 				bCtx := agentComposerBannerCtx{T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Sess: sess, AvailW: lane.Width, Pv: pv, Sv: sv}
 				if sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {

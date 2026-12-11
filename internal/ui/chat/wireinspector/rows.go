@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -28,15 +27,34 @@ func (c *Controller) renderTurnStream(
 	ctx *ui.Context, wd rowDrawCtx, turns []agentproto.CodexWireTurnSummary,
 ) {
 	p, tx, blk, st := wd.p, wd.tx, wd.blk, wd.st
-	if st.Loading && !st.LoadedOnce {
+	if st.Loading && len(turns) == 0 {
 		ui.Column(ctx.Key("wire-loading-" + blk.ID)).Grow(1).FillWidth().Center().Padding(24).Children(func() {
-			ui.Text(ctx, tx.WireInspectorLoading()).FontSize(12).TextColor(p.Muted)
+			ui.Row(ctx).Gap(8).AlignItems(ui.Center).Children(func() {
+				kit.RenderPixelOrbitSpinner(ctx, 13, wd.dark, p, c.host.MotionDisabled(ctx))
+				ui.Text(ctx, tx.WireInspectorLoading()).FontSize(12).TextColor(p.Muted)
+			})
 		})
 		return
 	}
 	if st.LoadErr != "" && len(turns) == 0 {
-		ui.Column(ctx.Key("wire-err-" + blk.ID)).Grow(1).FillWidth().Center().Padding(24).Children(func() {
-			ui.Text(ctx, st.LoadErr).FontSize(12).TextColor(p.Danger).Selectable()
+		sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID)
+		ui.Column(ctx.Key("wire-err-" + blk.ID)).Grow(1).FillWidth().Center().Padding(24).Gap(8).Children(func() {
+			ui.Text(ctx, tx.WireInspectorLoadFailed()).FontSize(12.5).FontWeight(600).TextColor(p.Text)
+			ui.Text(ctx, st.LoadErr).FontSize(11).TextColor(p.Muted).MaxLines(3).Ellipsis("…").FillWidth().MaxWidth(460).
+				TextAlign(ui.Center).Tooltip(st.LoadErr).Selectable()
+			retryBtn := ui.ButtonBase(ctx.Key("wire-err-retry-empty-"+blk.ID)).Height(24).Padding(0, 10).Radius(6).
+				Center().Shrink(0).Background(p.SurfaceRaised).Border(0.5, p.Border).Label(tx.WireInspectorRetry())
+			if retryBtn.Pressed() {
+				retryBtn.Background(p.Pressed)
+			} else if retryBtn.Hovered() {
+				retryBtn.Background(p.Hover)
+			}
+			retryBtn.Children(func() {
+				ui.Text(ctx, tx.WireInspectorRetry()).FontSize(11).FontWeight(600).TextColor(p.Text).SingleLine()
+			})
+			retryBtn.OnClick(func() {
+				c.FetchTrace(sessID, true)
+			})
 		})
 		return
 	}
@@ -52,6 +70,31 @@ func (c *Controller) renderTurnStream(
 		if turnMatchesModel(t, st.ModelFilter) && turnMatchesFilter(t, st.FilterMode) {
 			filtered = append(filtered, t)
 		}
+	}
+	if st.LoadErr != "" {
+		sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID)
+		ui.Row(ctx.Key("wire-err-banner-"+blk.ID)).FillWidth().Padding(5, 12).Gap(8).AlignItems(ui.Center).
+			Background(p.Danger.Alpha(0.08)).Children(func() {
+			ui.Text(ctx, tx.WireInspectorLoadFailed()).FontSize(10.5).FontWeight(600).TextColor(p.Danger).
+				SingleLine().Shrink(0)
+			ui.Text(ctx, st.LoadErr).FontSize(10.5).TextColor(p.Danger.Alpha(0.72)).
+				SingleLine().Ellipsis("…").Grow(1).MinWidth(0).Tooltip(st.LoadErr)
+			retryBtn := ui.ButtonBase(ctx.Key("wire-err-retry-"+blk.ID)).Height(20).Padding(0, 7).Radius(4).Center().Shrink(0).
+				Label(tx.WireInspectorRetry())
+			retryTone := p.Danger
+			if retryBtn.Pressed() {
+				retryBtn.Background(p.Pressed)
+			} else if retryBtn.Hovered() {
+				retryBtn.Background(p.Hover)
+			}
+			retryBtn.Children(func() {
+				ui.Text(ctx, tx.WireInspectorRetry()).FontSize(10).FontWeight(600).TextColor(retryTone).SingleLine()
+			})
+			retryBtn.OnClick(func() {
+				st.LoadErr = ""
+				c.FetchTrace(sessID, true)
+			})
+		})
 	}
 	if len(filtered) == 0 {
 		ui.Column(ctx.Key("wire-empty-flt-" + blk.ID)).Grow(1).FillWidth().Center().Padding(24).Children(func() {
@@ -109,16 +152,17 @@ func (c *Controller) renderTurnHeader(
 	ctx *ui.Context, wd rowDrawCtx, turn agentproto.CodexWireTurnSummary,
 	tKey, turnIdxLbl, promptLine, modelText string,
 ) {
-	dark, p, hairline, tx, blk, st, mono, paneW := wd.dark, wd.p, wd.hairline, wd.tx, wd.blk, wd.st, wd.mono, wd.paneW
+	p, tx, blk, st, mono, paneW := wd.p, wd.tx, wd.blk, wd.st, wd.mono, wd.paneW
 	expanded := st.ExpandedTurns[tKey]
-	compact := paneW > 0 && paneW < 460
-	showTime := paneW <= 0 || paneW >= 490
+	narrow := paneW > 0 && paneW < 420
+	showTime := paneW <= 0 || paneW >= 420
+	showMeta := paneW <= 0 || paneW >= 400
 	padH, padV, rad := float32(14), float32(9), float32(0)
 	if expanded {
 		padH, padV, rad = 11, 10, 10
 	}
 	hdr := ui.ButtonBase(ctx.Key("wire-turn-hdr-"+blk.ID+"-"+tKey)).
-		FillWidth().Padding(padV, padH).Radius(rad).Label(turnIdxLbl + " " + promptLine)
+		FillWidth().Padding(padV, padH).Radius(rad).Label(turnIdxLbl + " " + promptLine).Tooltip(turnTooltip(tx, turn))
 	if hdr.Pressed() {
 		hdr.Background(p.Pressed)
 	} else if hdr.Hovered() {
@@ -127,11 +171,17 @@ func (c *Controller) renderTurnHeader(
 	hdr.Children(func() {
 		ui.Column(ctx).FillWidth().Gap(3.5).Children(func() {
 			ui.Row(ctx).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				chev, chevTone := "▸", p.Text.Alpha(0.36)
+				chevTone := p.Text.Alpha(0.36)
 				if expanded {
-					chev, chevTone = "▾", p.Accent
+					chevTone = p.Accent
 				}
-				ui.Text(ctx, chev).FontSize(9.5).TextColor(chevTone).Width(10).Shrink(0)
+				ui.Box(ctx).Width(10).Height(12).Center().Shrink(0).Children(func() {
+					if expanded {
+						kit.WSChevronDownIcon.View(ctx, 10, chevTone)
+					} else {
+						kit.WSChevronRightIcon.View(ctx, 10, chevTone)
+					}
+				})
 				ui.Text(ctx, turnIdxLbl).Font(mono).FontSize(10.5).FontFeatures("tnum").FontWeight(500).
 					TextColor(p.Text.Alpha(0.42)).Width(34).Shrink(0).SingleLine()
 				ui.Text(ctx, promptLine).FontSize(12).FontWeight(500).TextColor(p.Text).
@@ -172,11 +222,11 @@ func (c *Controller) renderTurnHeader(
 					}
 				})
 			})
-			ui.Row(ctx).FillWidth().Padding(0, 0, 0, 50).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(ctx).FillWidth().Padding(0, 0, 0, 56).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Row(ctx).Gap(6).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
 					if modelText != "" {
 						ui.Text(ctx, modelText).Font(mono).FontSize(10.5).TextColor(p.Text.Alpha(0.54)).
-							SingleLine().Ellipsis("…").Shrink(1)
+							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					}
 					if turn.DeveloperCount > 0 {
 						ui.Text(ctx, fmt.Sprintf("· DEV %d", turn.DeveloperCount)).Font(mono).FontSize(10).
@@ -187,18 +237,22 @@ func (c *Controller) renderTurnHeader(
 							TextColor(p.Accent.Alpha(0.80)).SingleLine().Shrink(0)
 					}
 					if turn.CompactionCount > 0 {
-						cmpTxt := tx.WireInspectorCompactionsFmt(fmt.Sprintf("%d", turn.CompactionCount))
-						if !compact && turn.CompactionPreTok > 0 && turn.CompactionPostTok > 0 {
+						cmpTxt := fmt.Sprintf("CMP %d", turn.CompactionCount)
+						if !narrow {
 							cmpTxt = fmt.Sprintf("%s → %s", formatTokensCompact(turn.CompactionPreTok), formatTokensCompact(turn.CompactionPostTok))
+							if turn.CompactionPreTok <= 0 || turn.CompactionPostTok <= 0 {
+								cmpTxt = fmt.Sprintf("CMP %d", turn.CompactionCount)
+							}
 						}
 						ui.Box(ctx).Padding(0.5, 5).Radius(4).Background(p.Danger.Alpha(0.11)).Shrink(0).Children(func() {
 							ui.Text(ctx, cmpTxt).Font(mono).FontSize(9.5).FontWeight(600).TextColor(p.Danger).SingleLine()
 						})
 					}
 				})
-				if turn.Calls > 0 || turn.ToolCalls > 0 {
-					meta := tx.WireInspectorTurnMetaFmt(fmt.Sprintf("%d", turn.Calls), fmt.Sprintf("%d", turn.ToolCalls))
-					ui.Text(ctx, meta).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.42)).SingleLine().Shrink(0)
+				if showMeta && (turn.Calls > 0 || turn.ToolCalls > 0) {
+					meta := tx.WireInspectorTurnMetaFmt(turn.Calls, turn.ToolCalls)
+					ui.Text(ctx, meta).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.42)).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				}
 			})
 		})
@@ -208,15 +262,42 @@ func (c *Controller) renderTurnHeader(
 			delete(st.ExpandedTurns, tKey)
 		} else {
 			st.ExpandedTurns[tKey] = true
-			if _, hasFull := st.loadedTurns[turn.Index]; !hasFull && (turn.EntriesTrimmed || len(turn.Entries) == 0) {
+			if _, hasFull := st.loadedTurns[turn.Index]; !hasFull && turnNeedsDetail(turn) {
 				sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID)
 				c.fetchTraceTurn(sessID, turn.Index)
 			}
 		}
 		ctx.Services().Invalidate()
 	})
-	_ = dark
-	_ = hairline
+}
+
+func (c *Controller) renderTurnDetailError(
+	ctx *ui.Context, wd rowDrawCtx, turn agentproto.CodexWireTurnSummary, tKey, errText string,
+) {
+	p, tx, blk, st := wd.p, wd.tx, wd.blk, wd.st
+	sessID := kit.FirstNonEmptyString(blk.OwnerSessionID, blk.SessionID)
+	ui.Row(ctx.Key("wire-turn-err-"+blk.ID+"-"+tKey)).FillWidth().Padding(6, 4).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Column(ctx).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Text(ctx, tx.WireInspectorTurnLoadFailed()).FontSize(11).TextColor(p.Danger).SingleLine().Ellipsis("…")
+			ui.Text(ctx, errText).FontSize(10.5).TextColor(p.Danger.Alpha(0.72)).
+				SingleLine().Ellipsis("…").Tooltip(errText)
+		})
+		retryBtn := ui.ButtonBase(ctx.Key("wire-turn-retry-"+blk.ID+"-"+tKey)).Height(20).Padding(0, 7).Radius(4).Center().Shrink(0).
+			Label(tx.WireInspectorRetry())
+		retryTone := p.Danger
+		if retryBtn.Pressed() {
+			retryBtn.Background(p.Pressed)
+		} else if retryBtn.Hovered() {
+			retryBtn.Background(p.Hover)
+		}
+		retryBtn.Children(func() {
+			ui.Text(ctx, tx.WireInspectorRetry()).FontSize(10).FontWeight(600).TextColor(retryTone).SingleLine()
+		})
+		retryBtn.OnClick(func() {
+			delete(st.turnErrs, turn.Index)
+			c.fetchTraceTurn(sessID, turn.Index)
+		})
+	})
 }
 
 func (c *Controller) renderTurnBody(ctx *ui.Context, wd rowDrawCtx, turn agentproto.CodexWireTurnSummary, tKey string) {
@@ -230,21 +311,35 @@ func (c *Controller) renderTurnBody(ctx *ui.Context, wd rowDrawCtx, turn agentpr
 		if len(entries) == 0 {
 			if st.loadingTurns[turn.Index] {
 				ui.Box(ctx).FillWidth().Padding(10, 4).Children(func() {
-					ui.Text(ctx, tx.WireInspectorLoading()).FontSize(11).TextColor(p.Text.Alpha(0.50))
+					ui.Row(ctx).Gap(6).AlignItems(ui.Center).Children(func() {
+						kit.RenderPixelOrbitSpinner(ctx, 11, wd.dark, p, c.host.MotionDisabled(ctx))
+						ui.Text(ctx, tx.WireInspectorTurnLoading()).FontSize(11).TextColor(p.Text.Alpha(0.50))
+					})
 				})
 				return
 			}
-			if turn.EntriesTrimmed {
+			if errText := st.turnErrs[turn.Index]; errText != "" {
+				c.renderTurnDetailError(ctx, wd, turn, tKey, errText)
+				return
+			}
+			if _, loadedTurn := st.loadedTurns[turn.Index]; turn.EntriesTrimmed && !loadedTurn {
 				ui.Box(ctx).FillWidth().Padding(10, 4).Children(func() {
 					ui.Text(ctx, tx.WireInspectorTurnTrimmedNotice()).FontSize(11).TextColor(p.Text.Alpha(0.50))
 				})
 				return
 			}
+			ui.Box(ctx).FillWidth().Padding(10, 4).Children(func() {
+				ui.Text(ctx, tx.WireInspectorTurnNoEntries()).FontSize(11).TextColor(p.Text.Alpha(0.50))
+			})
+			return
+		}
+		if errText := st.turnErrs[turn.Index]; errText != "" {
+			c.renderTurnDetailError(ctx, wd, turn, tKey, errText)
 		}
 		segs := buildTurnSegments(tKey, entries)
 		if len(segs) == 0 {
 			ui.Box(ctx).FillWidth().Padding(10, 4).Children(func() {
-				ui.Text(ctx, tx.WireInspectorEmptyFiltered()).FontSize(11).TextColor(p.Text.Alpha(0.50))
+				ui.Text(ctx, tx.WireInspectorTurnNoEntries()).FontSize(11).TextColor(p.Text.Alpha(0.50))
 			})
 			return
 		}
@@ -271,7 +366,7 @@ func (c *Controller) renderTurnBody(ctx *ui.Context, wd rowDrawCtx, turn agentpr
 func (c *Controller) renderTurnRow(
 	ctx *ui.Context, wd rowDrawCtx, turn agentproto.CodexWireTurnSummary, showDivider bool,
 ) {
-	dark, p, hairline, tx, blk, st := wd.dark, wd.p, wd.hairline, wd.tx, wd.blk, wd.st
+	p, hairline, tx, blk, st := wd.p, wd.hairline, wd.tx, wd.blk, wd.st
 	tKey := wireTurnKey(turn)
 	expanded := st.ExpandedTurns[tKey]
 	turnIdxLbl := fmt.Sprintf("#%d", turn.Index)
@@ -284,23 +379,22 @@ func (c *Controller) renderTurnRow(
 		if turn.Index == 0 {
 			promptLine = tx.WireInspectorTurnInit()
 		} else if turn.CompactionCount > 0 && turn.CompactionPostTok > 0 {
-			promptLine = fmt.Sprintf("Compacted %s → %s", formatTokensCompact(turn.CompactionPreTok), formatTokensCompact(turn.CompactionPostTok))
+			promptLine = tx.WireInspectorTurnCompactedFmt(
+				formatTokensCompact(turn.CompactionPreTok),
+				formatTokensCompact(turn.CompactionPostTok),
+			)
 		} else {
 			promptLine = modelText
 		}
 	}
 	outer := ui.Box(ctx.Key("wire-turn-slot-" + blk.ID + "-" + tKey)).FillWidth()
 	if expanded {
-		outer.Padding(6, 12, 8, 12)
+		outer.Padding(6, 3, 8, 3)
 	}
 	outer.Children(func() {
 		wrap := ui.Column(ctx.Key("wire-turn-" + blk.ID + "-" + tKey)).FillWidth()
 		if expanded {
-			cardBorder := hairline
-			if dark {
-				cardBorder = p.Border
-			}
-			wrap.Radius(10).Background(p.SurfaceRaised).Border(0.5, cardBorder)
+			wrap.Radius(10).Background(p.SurfaceRaised).Border(0.5, p.Border)
 		}
 		wrap.Children(func() {
 			c.renderTurnHeader(ctx, wd, turn, tKey, turnIdxLbl, promptLine, modelText)
@@ -321,14 +415,21 @@ func (c *Controller) renderExecGroupRow(
 ) {
 	p, hairline, tx, blk, st, mono := wd.p, wd.hairline, wd.tx, wd.blk, wd.st, wd.mono
 	expanded := st.ExpandedGroups[seg.id]
+	showBytes := wd.paneW <= 0 || wd.paneW >= 430
+	groupLbl := "EXEC"
+	groupTone := p.Warning
+	if seg.toolCount == 0 {
+		groupLbl = "THINK"
+		groupTone = p.Muted
+	}
 	var label string
 	switch {
 	case seg.toolCount > 0 && seg.thinkCount > 0:
-		label = tx.WireInspectorToolGroupFmt(fmt.Sprintf("%d", seg.toolCount), fmt.Sprintf("%d", seg.thinkCount))
+		label = tx.WireInspectorToolGroupFmt(seg.toolCount, seg.thinkCount)
 	case seg.toolCount > 0:
-		label = tx.WireInspectorToolGroupToolsOnlyFmt(fmt.Sprintf("%d", seg.toolCount))
+		label = tx.WireInspectorToolGroupToolsOnlyFmt(seg.toolCount)
 	default:
-		label = tx.WireInspectorToolGroupThinkOnlyFmt(fmt.Sprintf("%d", seg.thinkCount))
+		label = tx.WireInspectorToolGroupThinkOnlyFmt(seg.thinkCount)
 	}
 
 	ui.Column(ctx.Key("wire-grp-" + blk.ID + "-" + seg.id)).FillWidth().Children(func() {
@@ -341,13 +442,19 @@ func (c *Controller) renderExecGroupRow(
 		}
 		hdr.Children(func() {
 			ui.Row(ctx).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-				chev := "▸"
+				chevTone := p.Text.Alpha(0.38)
 				if expanded {
-					chev = "▾"
+					chevTone = p.Accent
 				}
-				ui.Text(ctx, chev).FontSize(9).TextColor(p.Text.Alpha(0.38)).Width(10).Shrink(0)
-				ui.Box(ctx).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
-				ui.Text(ctx, "EXEC").Font(mono).FontSize(9.5).FontWeight(700).TextColor(p.Warning).Width(36).Shrink(0).SingleLine()
+				ui.Box(ctx).Width(10).Height(12).Center().Shrink(0).Children(func() {
+					if expanded {
+						kit.WSChevronDownIcon.View(ctx, 10, chevTone)
+					} else {
+						kit.WSChevronRightIcon.View(ctx, 10, chevTone)
+					}
+				})
+				ui.Box(ctx).Size(6, 6).Radius(3).Background(groupTone).Shrink(0)
+				ui.Text(ctx, groupLbl).Font(mono).FontSize(9.5).FontWeight(700).TextColor(groupTone).Width(36).Shrink(0).SingleLine()
 				ui.Text(ctx, label).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
 				ui.Row(ctx).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -355,15 +462,15 @@ func (c *Controller) renderExecGroupRow(
 						ui.Text(ctx, formatDeltaSigned(seg.deltaSum)).Font(mono).FontSize(10).FontFeatures("tnum").
 							FontWeight(500).TextColor(deltaColor(seg.deltaSum, p)).SingleLine()
 					}
-					if seg.cacheN > 0 {
-						avgCache := seg.cacheSum / float64(seg.cacheN)
+					if seg.cacheWeight > 0 {
+						avgCache := seg.cacheSum / float64(seg.cacheWeight)
 						ui.Text(ctx, fmt.Sprintf("%.0f%%", avgCache*100.0)).Font(mono).FontSize(10).FontFeatures("tnum").
 							FontWeight(600).TextColor(CacheColor(avgCache, p)).SingleLine()
 					}
 					if seg.costSum >= 0.0001 {
 						ui.Text(ctx, formatUSD(seg.costSum)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.60)).SingleLine()
 					}
-					if seg.bytesSum > 0 {
+					if seg.bytesSum > 0 && showBytes {
 						ui.Text(ctx, formatBytesCompact(seg.bytesSum)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.42)).SingleLine()
 					}
 				})
@@ -400,13 +507,14 @@ func (c *Controller) renderPairedToolRow(
 ) {
 	p, tx, blk, st, mono := wd.p, wd.tx, wd.blk, wd.st, wd.mono
 	expanded := st.ExpandedEntries[step.id]
+	showSize := wd.paneW <= 0 || wd.paneW >= 430
 	title := "tool"
 	preview := ""
 	if step.call != nil {
 		title = kit.FirstNonEmptyString(step.call.ToolName, step.call.Title, "tool")
 		preview = step.call.Preview
 	} else if step.output != nil {
-		title = kit.FirstNonEmptyString(step.output.Title, "tool_output")
+		title = kit.FirstNonEmptyString(step.output.ToolName, step.output.Title, "tool_output")
 		preview = step.output.Preview
 	}
 	sizeStr := ""
@@ -422,6 +530,9 @@ func (c *Controller) renderPairedToolRow(
 	ui.Column(ctx.Key("wire-tool-" + blk.ID + "-" + step.id)).FillWidth().Children(func() {
 		hdr := ui.ButtonBase(ctx.Key("wire-tool-hdr-"+blk.ID+"-"+step.id)).
 			FillWidth().Padding(5, 4).Radius(6).Label(title)
+		if preview != "" {
+			hdr.Tooltip(preview)
+		}
 		if hdr.Pressed() {
 			hdr.Background(p.Pressed)
 		} else if hdr.Hovered() {
@@ -430,11 +541,17 @@ func (c *Controller) renderPairedToolRow(
 		hdr.Children(func() {
 			ui.Column(ctx).FillWidth().Gap(2).Children(func() {
 				ui.Row(ctx).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-					chev := "▸"
+					chevTone := p.Text.Alpha(0.38)
 					if expanded {
-						chev = "▾"
+						chevTone = p.Accent
 					}
-					ui.Text(ctx, chev).FontSize(9).TextColor(p.Text.Alpha(0.38)).Width(10).Shrink(0)
+					ui.Box(ctx).Width(10).Height(12).Center().Shrink(0).Children(func() {
+						if expanded {
+							kit.WSChevronDownIcon.View(ctx, 10, chevTone)
+						} else {
+							kit.WSChevronRightIcon.View(ctx, 10, chevTone)
+						}
+					})
 					ui.Box(ctx).Size(5, 5).Radius(2.5).Background(p.Warning.Alpha(0.85)).Shrink(0)
 					ui.Text(ctx, "TOOL").Font(mono).FontSize(9.5).FontWeight(700).TextColor(p.Warning).Width(36).Shrink(0).SingleLine()
 					ui.Text(ctx, title).Font(mono).FontSize(11).FontWeight(500).TextColor(p.Text).
@@ -452,14 +569,14 @@ func (c *Controller) renderPairedToolRow(
 						if cost := step.costUSD(); cost >= 0.0001 {
 							ui.Text(ctx, formatUSD(cost)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.60)).SingleLine()
 						}
-						if sizeStr != "" {
+						if sizeStr != "" && showSize {
 							ui.Text(ctx, sizeStr).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.42)).SingleLine()
 						}
 					})
 				})
 				if !expanded && preview != "" {
 					ui.Text(ctx, preview).Font(mono).FontSize(10).TextColor(p.Text.Alpha(0.48)).
-						Padding(0, 0, 0, 65).SingleLine().Ellipsis("…").FillWidth()
+						Padding(0, 0, 0, 72).SingleLine().Ellipsis("…").FillWidth()
 				}
 			})
 		})
@@ -482,10 +599,10 @@ func (c *Controller) renderPairedToolRow(
 		if expanded {
 			ui.Column(ctx.Key("wire-tool-body-"+blk.ID+"-"+step.id)).FillWidth().Padding(4, 2, 8, 22).Gap(8).Children(func() {
 				if step.call != nil {
-					c.renderRawSection(ctx, wd, step.id+"-in", tx.WireInspectorToolInputLabel(), *step.call)
+					c.renderRawSection(ctx, wd, step.id+"-in", tx.WireInspectorToolInputLabel(), *step.call, true)
 				}
 				if step.output != nil {
-					c.renderRawSection(ctx, wd, step.id+"-out", tx.WireInspectorToolOutputLabel(), *step.output)
+					c.renderRawSection(ctx, wd, step.id+"-out", tx.WireInspectorToolOutputLabel(), *step.output, true)
 				}
 			})
 		}
@@ -495,13 +612,18 @@ func (c *Controller) renderPairedToolRow(
 func (c *Controller) renderSingleEntryRow(
 	ctx *ui.Context, wd rowDrawCtx, turnIndex int, entry agentproto.CodexWireTraceEntry,
 ) {
-	dark, p, hairline, tx, blk, st, mono, paneW := wd.dark, wd.p, wd.hairline, wd.tx, wd.blk, wd.st, wd.mono, wd.paneW
+	p, blk, st, mono, paneW := wd.p, wd.blk, wd.st, wd.mono, wd.paneW
 	expanded := st.ExpandedEntries[entry.ID]
 	kindLbl, kindTone := kindStyle(entry.Kind, p)
+	showBytes := paneW <= 0 || paneW >= 430
+	showTime := paneW <= 0 || paneW >= 420
 
 	ui.Column(ctx.Key("wire-card-" + blk.ID + "-" + entry.ID)).FillWidth().Children(func() {
 		hdr := ui.ButtonBase(ctx.Key("wire-card-hdr-"+blk.ID+"-"+entry.ID)).
 			FillWidth().Padding(6, 4).Radius(6).Label(kit.FirstNonEmptyString(entry.Title, entry.Kind))
+		if entry.Preview != "" {
+			hdr.Tooltip(entry.Preview)
+		}
 		if hdr.Pressed() {
 			hdr.Background(p.Pressed)
 		} else if hdr.Hovered() {
@@ -510,11 +632,17 @@ func (c *Controller) renderSingleEntryRow(
 		hdr.Children(func() {
 			ui.Column(ctx).FillWidth().Gap(2).Children(func() {
 				ui.Row(ctx).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
-					chev := "▸"
+					chevTone := p.Text.Alpha(0.38)
 					if expanded {
-						chev = "▾"
+						chevTone = p.Accent
 					}
-					ui.Text(ctx, chev).FontSize(9).TextColor(p.Text.Alpha(0.38)).Width(10).Shrink(0)
+					ui.Box(ctx).Width(10).Height(12).Center().Shrink(0).Children(func() {
+						if expanded {
+							kit.WSChevronDownIcon.View(ctx, 10, chevTone)
+						} else {
+							kit.WSChevronRightIcon.View(ctx, 10, chevTone)
+						}
+					})
 					ui.Box(ctx).Size(6, 6).Radius(3).Background(kindTone).Shrink(0)
 					ui.Text(ctx, kindLbl).Font(mono).FontSize(9.5).FontWeight(700).TextColor(kindTone).Width(36).Shrink(0).SingleLine()
 
@@ -539,10 +667,10 @@ func (c *Controller) renderSingleEntryRow(
 						if entry.CostUSD >= 0.0001 {
 							ui.Text(ctx, formatUSD(entry.CostUSD)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.60)).SingleLine()
 						}
-						if entry.RawBytes > 0 {
+						if entry.RawBytes > 0 && showBytes {
 							ui.Text(ctx, formatBytesCompact(entry.RawBytes)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.42)).SingleLine()
 						}
-						if ts := formatShortTime(entry.Timestamp, true); ts != "" {
+						if ts := formatShortTime(entry.Timestamp, true); ts != "" && showTime {
 							ui.Text(ctx, ts).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.38)).SingleLine()
 						}
 					})
@@ -550,7 +678,7 @@ func (c *Controller) renderSingleEntryRow(
 
 				if !expanded && entry.Preview != "" && (entry.Kind == "developer" || entry.Kind == "rpc" || entry.Kind == "compaction") {
 					ui.Text(ctx, entry.Preview).Font(mono).FontSize(10).TextColor(p.Text.Alpha(0.48)).
-						Padding(0, 0, 0, 66).SingleLine().Ellipsis("…").FillWidth()
+						Padding(0, 0, 0, 73).SingleLine().Ellipsis("…").FillWidth()
 				}
 			})
 		})
@@ -572,92 +700,164 @@ func (c *Controller) renderSingleEntryRow(
 		if expanded {
 			ui.Column(ctx.Key("wire-card-body-"+blk.ID+"-"+entry.ID)).FillWidth().Padding(4, 2, 8, 22).Gap(8).Children(func() {
 				if entry.Kind == "compaction" && len(entry.CompactionSummary) > 0 {
-					codeBg := p.Canvas
-					if dark {
-						codeBg = p.Pane
-					}
-					trackW := max(float32(180), paneW-94)
-					if paneW <= 0 {
-						trackW = 360
-					}
-					ui.Column(ctx.Key("wire-cmp-breakdown-"+blk.ID+"-"+entry.ID)).FillWidth().
-						Padding(9, 11).Radius(8).Gap(6).Background(codeBg).Border(0.5, hairline).Children(func() {
-						ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-							ui.Text(ctx, tx.WireInspectorCompactionBreakdownTitle()).FontSize(10.5).FontWeight(600).TextColor(p.Text).
-								SingleLine().Grow(1).MinWidth(0)
-							recentlyCopied := st.copiedKey == entry.ID && time.Since(st.copiedAt) < 1500*time.Millisecond
-							cpLabel := tx.WireInspectorCopyRaw()
-							cpTone := p.Text.Alpha(0.55)
-							if recentlyCopied {
-								cpLabel = tx.WireInspectorCopied()
-								cpTone = p.Success
-							}
-							cpBtn := ui.ButtonBase(ctx.Key("wire-copy-cmp-"+blk.ID+"-"+entry.ID)).
-								Height(20).Padding(0, 6).Radius(4).Center().Shrink(0).Label(cpLabel)
-							if cpBtn.Pressed() {
-								cpBtn.Background(p.Pressed)
-								cpTone = p.Text
-							} else if cpBtn.Hovered() {
-								cpBtn.Background(p.Hover)
-								cpTone = p.Text
-							}
-							cpBtn.Children(func() {
-								ui.Text(ctx, cpLabel).FontSize(10).FontWeight(500).TextColor(cpTone).SingleLine()
-							})
-							rawText := entry.Content
-							eid := entry.ID
-							cpBtn.OnClick(func() {
-								ctx.Services().WriteClipboard(rawText)
-								st.copiedKey = eid
-								st.copiedAt = time.Now()
-								ctx.Services().Invalidate()
-							})
-						})
-						for bi, bk := range entry.CompactionSummary {
-							barTone := p.Accent
-							if bk.SharePct >= 60 {
-								barTone = p.Danger
-							} else if bk.SharePct >= 20 {
-								barTone = p.Warning
-							}
-							ui.Column(ctx.Key(fmt.Sprintf("wire-cmp-bk-%s-%s-%d", blk.ID, entry.ID, bi))).FillWidth().Gap(3).Children(func() {
-								ui.Row(ctx).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-									ui.Text(ctx, bk.Label).Font(mono).FontSize(10.5).TextColor(p.Text).
-										SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-									ui.Text(ctx, fmt.Sprintf("%dx", bk.Count)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.48)).
-										SingleLine().Width(24).TextAlign(ui.End)
-									ui.Text(ctx, formatBytesCompact(bk.Bytes)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.55)).
-										SingleLine().Width(46).TextAlign(ui.End)
-									if bk.EstTokens > 0 {
-										ui.Text(ctx, "~"+formatTokensCompact(bk.EstTokens)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Warning).
-											SingleLine().Width(44).TextAlign(ui.End)
-									}
-									ui.Text(ctx, fmt.Sprintf("%.1f%%", bk.SharePct)).Font(mono).FontSize(10).FontFeatures("tnum").FontWeight(600).TextColor(p.Text).
-										SingleLine().Width(38).TextAlign(ui.End)
-								})
-								ui.Box(ctx).FillWidth().Height(2.5).Radius(1.25).Background(p.Text.Alpha(0.06)).Children(func() {
-									fillPct := bk.SharePct / 100.0
-									if fillPct < 0.02 {
-										fillPct = 0.02
-									}
-									if fillPct > 1.0 {
-										fillPct = 1.0
-									}
-									ui.Box(ctx).Size(trackW*float32(fillPct), 2.5).Radius(1.25).Background(barTone.Alpha(0.75))
-								})
-							})
-						}
-					})
+					c.renderCompactionEntryBody(ctx, wd, entry)
 					return
 				}
-				c.renderRawSection(ctx, wd, entry.ID, "", entry)
+				c.renderRawSection(ctx, wd, entry.ID, "", entry, true)
 			})
 		}
 	})
 }
 
+func (c *Controller) renderCompactionEntryBody(
+	ctx *ui.Context, wd rowDrawCtx, entry agentproto.CodexWireTraceEntry,
+) {
+	dark, p, hairline, tx, blk, st, mono, paneW := wd.dark, wd.p, wd.hairline, wd.tx, wd.blk, wd.st, wd.mono, wd.paneW
+	codeBg := p.Canvas
+	if dark {
+		codeBg = p.Pane
+	}
+	compact := paneW > 0 && paneW < 470
+	ui.Column(ctx.Key("wire-cmp-breakdown-"+blk.ID+"-"+entry.ID)).FillWidth().
+		Padding(9, 11).Radius(8).Gap(6).Background(codeBg).Border(0.5, hairline).Children(func() {
+		ui.Row(ctx).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(ctx, tx.WireInspectorCompactionBreakdownTitle()).FontSize(10.5).FontWeight(600).TextColor(p.Text).
+				SingleLine().Grow(1).MinWidth(0)
+			if entry.Content != "" {
+				now := ctx.Now()
+				recentlyCopied := st.copiedKey == entry.ID && now.Sub(st.copiedAt) < copyFeedbackTTL
+				if recentlyCopied {
+					ctx.After(copyFeedbackTTL - now.Sub(st.copiedAt))
+				}
+				cpLabel := tx.WireInspectorCopyRaw()
+				if entry.Truncated {
+					cpLabel = tx.WireInspectorCopyPreview()
+				}
+				cpTone := p.Text.Alpha(0.55)
+				if recentlyCopied {
+					cpLabel = tx.WireInspectorCopied()
+					cpTone = p.Success
+				}
+				cpBtn := ui.ButtonBase(ctx.Key("wire-copy-cmp-"+blk.ID+"-"+entry.ID)).
+					Height(20).MinWidth(56).Padding(0, 6).Radius(4).Center().Shrink(0).Label(cpLabel)
+				if cpBtn.Pressed() {
+					cpBtn.Background(p.Pressed)
+					cpTone = p.Text
+				} else if cpBtn.Hovered() {
+					cpBtn.Background(p.Hover)
+					cpTone = p.Text
+				}
+				cpBtn.Children(func() {
+					ui.Text(ctx, cpLabel).FontSize(10).FontWeight(500).TextColor(cpTone).SingleLine()
+				})
+				rawText := entry.Content
+				eid := entry.ID
+				cpBtn.OnClick(func() {
+					ctx.Services().WriteClipboard(rawText)
+					st.copiedKey = eid
+					st.copiedAt = ctx.Now()
+					ctx.After(copyFeedbackTTL)
+					ctx.Services().Invalidate()
+				})
+			}
+		})
+		for bi, bk := range entry.CompactionSummary {
+			share := bk.SharePct / 100.0
+			if share < 0 {
+				share = 0
+			}
+			if share > 1 {
+				share = 1
+			}
+			barTone := p.Accent.Alpha(float32(0.35 + 0.55*share))
+			ui.Column(ctx.Key(fmt.Sprintf("wire-cmp-bk-%s-%s-%d", blk.ID, entry.ID, bi))).FillWidth().Gap(5).Children(func() {
+				if compact {
+					ui.Row(ctx).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Text(ctx, bk.Label).Font(mono).FontSize(10.5).TextColor(p.Text).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(ctx, fmt.Sprintf("%.1f%%", bk.SharePct)).Font(mono).FontSize(10).FontFeatures("tnum").FontWeight(600).TextColor(p.Text).
+							SingleLine().Shrink(0)
+					})
+					ui.Row(ctx).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(ctx, fmt.Sprintf("%dx", bk.Count)).Font(mono).FontSize(9.5).FontFeatures("tnum").TextColor(p.Text.Alpha(0.48)).SingleLine()
+						ui.Text(ctx, formatBytesCompact(bk.Bytes)).Font(mono).FontSize(9.5).FontFeatures("tnum").TextColor(p.Text.Alpha(0.55)).SingleLine()
+						if bk.EstTokens > 0 {
+							ui.Text(ctx, "~"+formatTokensCompact(bk.EstTokens)).Font(mono).FontSize(9.5).FontFeatures("tnum").TextColor(p.Warning).SingleLine()
+						}
+					})
+				} else {
+					ui.Row(ctx).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Text(ctx, bk.Label).Font(mono).FontSize(10.5).TextColor(p.Text).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						ui.Text(ctx, fmt.Sprintf("%dx", bk.Count)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.48)).
+							SingleLine().Width(24).TextAlign(ui.End)
+						ui.Text(ctx, formatBytesCompact(bk.Bytes)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Text.Alpha(0.55)).
+							SingleLine().Width(46).TextAlign(ui.End)
+						if bk.EstTokens > 0 {
+							ui.Text(ctx, "~"+formatTokensCompact(bk.EstTokens)).Font(mono).FontSize(10).FontFeatures("tnum").TextColor(p.Warning).
+								SingleLine().Width(44).TextAlign(ui.End)
+						}
+						ui.Text(ctx, fmt.Sprintf("%.1f%%", bk.SharePct)).Font(mono).FontSize(10).FontFeatures("tnum").FontWeight(600).TextColor(p.Text).
+							SingleLine().Width(38).TextAlign(ui.End)
+					})
+				}
+				ui.Box(ctx).FillWidth().Height(2.5).Radius(1.25).Background(p.Text.Alpha(0.08)).Children(func() {
+					fillPct := bk.SharePct / 100.0
+					if fillPct < 0.02 {
+						fillPct = 0.02
+					}
+					if fillPct > 1.0 {
+						fillPct = 1.0
+					}
+					ui.Row(ctx).FillWidth().Height(2.5).Children(func() {
+						ui.Box(ctx).Basis(0).Grow(float32(fillPct)).Shrink(1).Height(2.5).Radius(1.25).Background(barTone)
+						ui.Box(ctx).Basis(0).Grow(float32(1 - fillPct)).Shrink(1).Height(2.5)
+					})
+				})
+			})
+		}
+	})
+	rawKey := entry.ID + "::raw"
+	rawExpanded := st.ExpandedEntries[rawKey]
+	rawBtn := ui.ButtonBase(ctx.Key("wire-cmp-raw-toggle-"+blk.ID+"-"+entry.ID)).
+		FillWidth().Padding(5, 4).Radius(5).Label(tx.WireInspectorRawPayload())
+	if rawBtn.Pressed() {
+		rawBtn.Background(p.Pressed)
+	} else if rawBtn.Hovered() {
+		rawBtn.Background(p.Hover)
+	}
+	rawBtn.Children(func() {
+		ui.Row(ctx).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.Start).Children(func() {
+			chevTone := p.Text.Alpha(0.40)
+			if rawExpanded {
+				chevTone = p.Accent
+			}
+			ui.Box(ctx).Width(10).Height(12).Center().Shrink(0).Children(func() {
+				if rawExpanded {
+					kit.WSChevronDownIcon.View(ctx, 10, chevTone)
+				} else {
+					kit.WSChevronRightIcon.View(ctx, 10, chevTone)
+				}
+			})
+			ui.Text(ctx, tx.WireInspectorRawPayload()).FontSize(10.5).FontWeight(600).
+				TextColor(p.Text.Alpha(0.72)).SingleLine()
+		})
+	})
+	rawBtn.OnClick(func() {
+		if st.ExpandedEntries[rawKey] {
+			delete(st.ExpandedEntries, rawKey)
+		} else {
+			st.ExpandedEntries[rawKey] = true
+		}
+		ctx.Services().Invalidate()
+	})
+	if rawExpanded {
+		c.renderRawSection(ctx, wd, entry.ID+"-raw", "", entry, false)
+	}
+}
+
 func (c *Controller) renderRawSection(
-	ctx *ui.Context, wd rowDrawCtx, sectionKey, heading string, entry agentproto.CodexWireTraceEntry,
+	ctx *ui.Context, wd rowDrawCtx, sectionKey, heading string, entry agentproto.CodexWireTraceEntry, showCopy bool,
 ) {
 	dark, p, hairline, tx, blk, st, mono := wd.dark, wd.p, wd.hairline, wd.tx, wd.blk, wd.st, wd.mono
 	codeBg := p.Canvas
@@ -684,41 +884,52 @@ func (c *Controller) renderRawSection(
 				metaParts = append(metaParts, formatBytesCompact(entry.RawBytes))
 			}
 			if entry.InputTokens > 0 || entry.OutputTokens > 0 {
-				metaParts = append(metaParts, fmt.Sprintf("in %s · cached %s · out %s",
+				metaParts = append(metaParts, tx.WireInspectorTokenUsageFmt(
 					formatTokensCompact(entry.InputTokens),
 					formatTokensCompact(entry.CachedInputTokens),
-					formatTokensCompact(entry.OutputTokens)))
+					formatTokensCompact(entry.OutputTokens),
+				))
 			}
 			ui.Text(ctx, strings.Join(metaParts, " · ")).Font(mono).FontSize(10).TextColor(p.Text.Alpha(0.45)).
 				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
-			recentlyCopied := st.copiedKey == sectionKey && time.Since(st.copiedAt) < 1500*time.Millisecond
-			cpLabel := tx.WireInspectorCopyRaw()
-			cpTone := p.Text.Alpha(0.55)
-			if recentlyCopied {
-				cpLabel = tx.WireInspectorCopied()
-				cpTone = p.Success
+			if showCopy && entry.Content != "" {
+				now := ctx.Now()
+				recentlyCopied := st.copiedKey == sectionKey && now.Sub(st.copiedAt) < copyFeedbackTTL
+				if recentlyCopied {
+					ctx.After(copyFeedbackTTL - now.Sub(st.copiedAt))
+				}
+				cpLabel := tx.WireInspectorCopyRaw()
+				if entry.Truncated {
+					cpLabel = tx.WireInspectorCopyPreview()
+				}
+				cpTone := p.Text.Alpha(0.55)
+				if recentlyCopied {
+					cpLabel = tx.WireInspectorCopied()
+					cpTone = p.Success
+				}
+				cpBtn := ui.ButtonBase(ctx.Key("wire-copy-"+blk.ID+"-"+sectionKey)).
+					Height(20).MinWidth(56).Padding(0, 6).Radius(4).Center().Shrink(0).Label(cpLabel)
+				if cpBtn.Pressed() {
+					cpBtn.Background(p.Pressed)
+					cpTone = p.Text
+				} else if cpBtn.Hovered() {
+					cpBtn.Background(p.Hover)
+					cpTone = p.Text
+				}
+				cpBtn.Children(func() {
+					ui.Text(ctx, cpLabel).FontSize(10).FontWeight(500).TextColor(cpTone).SingleLine()
+				})
+				rawText := entry.Content
+				sKey := sectionKey
+				cpBtn.OnClick(func() {
+					ctx.Services().WriteClipboard(rawText)
+					st.copiedKey = sKey
+					st.copiedAt = ctx.Now()
+					ctx.After(copyFeedbackTTL)
+					ctx.Services().Invalidate()
+				})
 			}
-			cpBtn := ui.ButtonBase(ctx.Key("wire-copy-"+blk.ID+"-"+sectionKey)).
-				Height(20).Padding(0, 6).Radius(4).Center().Shrink(0).Label(cpLabel)
-			if cpBtn.Pressed() {
-				cpBtn.Background(p.Pressed)
-				cpTone = p.Text
-			} else if cpBtn.Hovered() {
-				cpBtn.Background(p.Hover)
-				cpTone = p.Text
-			}
-			cpBtn.Children(func() {
-				ui.Text(ctx, cpLabel).FontSize(10).FontWeight(500).TextColor(cpTone).SingleLine()
-			})
-			rawText := entry.Content
-			sKey := sectionKey
-			cpBtn.OnClick(func() {
-				ctx.Services().WriteClipboard(rawText)
-				st.copiedKey = sKey
-				st.copiedAt = time.Now()
-				ctx.Services().Invalidate()
-			})
 		})
 
 		if entry.Truncated {

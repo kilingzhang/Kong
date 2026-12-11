@@ -221,7 +221,7 @@ func (a *Controller) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCt
 	if (ownerSID == "" || ownerSID == gateway.LocalServerID) && strings.TrimSpace(blk.ServerID) != "" {
 		ownerSID = pathfmt.NormalizeServerID(blk.ServerID)
 	}
-	a.Host.RenderChatHostOfflineStrip(c, ChatHostOfflineStripOpts{
+	rc.Pv.hostStripVisible = a.Host.RenderChatHostOfflineStrip(c, ChatHostOfflineStripOpts{
 		Palette:       p,
 		Tx:            tx,
 		CardBorder:    tones.CardBorder,
@@ -509,7 +509,7 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 	isWfSess := companionui.IsWorkflowSession(sess)
 	if sess.IsSubagent() && (len(sv.Items) > 0 || isWfSess) {
 		a.Host.Companion().RenderSubagentContextBanner(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
-	} else if sess.IsSideChat() && len(sv.Items) > 0 {
+	} else if sess.IsSideChat() && len(sv.Items) > 0 && !a.Host.Companion().SideChatHeaderShowsParentContext(blk.ID) {
 		a.Host.Companion().RenderSideChatContextBanner(c, p, kit.AgentTones(tones), tx, blk.ID, sess)
 	}
 	hasWorkflowScript := false
@@ -537,12 +537,12 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 	if wtSetupSnap == nil && len(sv.Items) == 0 && !isWfSess && !sv.HasVisibleTurnError() && sv.Hydration.RetryNotice == "" && !sv.Truncated && !hasMobileOutbox {
 		if sv.Hydration.Hydrating && !sv.Hydration.Hydrated {
 			a.renderAgentSessionLoading(c, p, tones, tx, sess.ID, sv)
+		} else if sess.IsSideChat() {
+			a.renderSideChatEmptyState(c, p, tones, tx, sess, blk, pv)
 		} else {
 			emptyLabel := tx.AgentEmptySessionReady()
 			if sess.IsSubagent() {
 				emptyLabel = tx.AgentSubagentRunsOnItsOwn()
-			} else if sess.IsSideChat() {
-				emptyLabel = tx.AgentSideChatEmpty()
 			}
 			ui.Column(c.Key("chat-session-empty-"+sess.ID)).FillWidth().Padding(48, 16, 24, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(36, 36).Radius(10).Center().
@@ -623,11 +623,6 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 
 	if sv.Interrupted && !lastAssistantInterrupted {
 		renderAgentSystemNotice(c, "turn-interrupted-"+sess.ID, tx.AgentTurnInterrupted(), tones)
-	}
-	if sv.Hydration.RetryNotice != "" && sv.TurnError == "" {
-		a.renderAgentPillNotice(c, p, agentPillNotice{
-			key: "turn-retry-" + sess.ID, status: "info", message: formatAgentReconnectNotice(tx, sv), occurrence: sv.LatestTurnID,
-		}, nil)
 	}
 	a.renderAgentTurnErrorBanner(c, tones, p, tx, blk, sess.ID, sv)
 	a.RenderAgentClaudePoolCooldownBanner(c, tones, p, tx, blk, pv, sv)

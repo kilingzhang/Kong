@@ -2,6 +2,7 @@ package companion
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"kong/internal/agentproto"
@@ -145,5 +146,24 @@ func TestActivateSideChatTabAndPruneSideChatTabsSyncAttachments(t *testing.T) {
 	}
 	if host.syncAttachCalls != 2 {
 		t.Fatalf("expected SyncAgentAttachments called after PruneSideChatTabs switch, got %d", host.syncAttachCalls)
+	}
+}
+
+func TestSubagentTitlesShowReferencedSessionNotWirePayload(t *testing.T) {
+	wire := `<session_reference>{"session_id":"s-0","thread_id":"t-0","agent_type":"codex","server_id":"local","title":"排查设备卡死"}</session_reference>`
+	sess := agentproto.Session{ID: "sess-sub", Title: wire}
+	if got := FormatSubagentSessionTitle(sess); got != "排查设备卡死" {
+		t.Fatalf("FormatSubagentSessionTitle() = %q, want the referenced session title", got)
+	}
+	title, roleTag := FormatSubagentTimelineTitle(agentproto.SubagentStateMeta{Title: wire}, &sess, nil)
+	if title != "排查设备卡死" || roleTag != "" {
+		t.Fatalf("FormatSubagentTimelineTitle() = (%q, %q), want the referenced session title", title, roleTag)
+	}
+	metaTitle, _ := FormatSubagentTimelineTitle(agentproto.SubagentStateMeta{Role: "Explore"}, &sess, nil)
+	if metaTitle != "排查设备卡死" {
+		t.Fatalf("FormatSubagentTimelineTitle() from session title = %q, want the referenced session title", metaTitle)
+	}
+	if strings.Contains(FormatSubagentSessionTitle(sess)+title+metaTitle, "<session_reference>") {
+		t.Fatal("subagent titles leaked the wire payload")
 	}
 }

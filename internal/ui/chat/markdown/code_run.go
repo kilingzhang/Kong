@@ -285,6 +285,17 @@ func (ctl *Controller) ConfigureCodeBlock(opts *md.Options, sourceBlockID string
 	}
 }
 
+// ConfigureStaticCodeBlock installs a width-bounded renderer for code blocks
+// that must not offer terminal actions, such as the code in a user's message.
+func (ctl *Controller) ConfigureStaticCodeBlock(opts *md.Options) {
+	if opts == nil {
+		return
+	}
+	opts.CodeBlock = func(mc *ui.Context, b *md.CodeBlockView) {
+		ctl.renderStaticCodeBlock(mc, opts, b)
+	}
+}
+
 func resolveMarkdownCodeBlockTheme(c *ui.Context, custom *md.Theme) (fontSize float32, text, muted, bg, border ui.Color, radius, pad float32) {
 	if custom != nil &&
 		custom.FontSize != 0 &&
@@ -358,42 +369,82 @@ func (ctl *Controller) cachedShellCodeBlockCommand(lang, code string) (string, b
 }
 
 func (ctl *Controller) renderCodeBlock(c *ui.Context, opts *md.Options, sourceBlockID string, b *md.CodeBlockView) {
-	if b == nil || !IsRunnableShellLanguage(b.Language) {
-		md.DefaultCodeBlock(c, b)
+	if b == nil {
+		return
+	}
+	if !IsRunnableShellLanguage(b.Language) {
+		ctl.renderStaticCodeBlock(c, opts, b)
 		return
 	}
 	cmd, ok := ctl.cachedShellCodeBlockCommand(b.Language, b.Code())
 	if !b.Open && !ok {
-		md.DefaultCodeBlock(c, b)
+		ctl.renderStaticCodeBlock(c, opts, b)
 		return
 	}
 
-	var customTheme *md.Theme
-	if opts != nil {
-		customTheme = opts.Theme
-	}
-	fontSize, text, muted, bg, border, radius, pad := resolveMarkdownCodeBlockTheme(c, customTheme)
+	fontSize, text, muted, bg, border, radius, pad := resolveMarkdownCodeBlockTheme(c, codeBlockTheme(opts))
 	em := func(v float32) float32 { return v * fontSize }
-
-	codeLabel := "Code"
-	if b.Language != "" {
-		codeLabel = "Code, " + b.Language
-	}
-	box := ui.Column(c).Direction(ui.LeftToRight).
-		Background(bg).Border(1, border).Radius(radius).
-		FillWidth().AlignSelf(ui.Stretch).Clip()
-	box.Role(ui.RoleGroup).Label(codeLabel)
+	box := codeBlockBox(c, b, bg, border, radius)
 	box.Children(func() {
-		head := ui.Row(c).AlignItems(ui.Center).Gap(em(0.18)).
-			Padding(em(0.35), em(0.4), 0, em(pad))
+		head := codeBlockHeader(c, fontSize, pad)
 		head.Children(func() {
 			ui.Text(c, b.Language).FontSize(em(0.8)).TextColor(muted).Unselectable()
 			ui.Spacer(c)
 			ctl.renderCodeBlockRunButton(c, b, sourceBlockID, cmd, fontSize, text, muted)
 			b.CopyButton(c)
 		})
-		b.Body(c)
+		codeBlockBody(c, b)
 	})
+}
+
+func (ctl *Controller) renderStaticCodeBlock(c *ui.Context, opts *md.Options, b *md.CodeBlockView) {
+	if b == nil {
+		return
+	}
+	fontSize, _, muted, bg, border, radius, pad := resolveMarkdownCodeBlockTheme(c, codeBlockTheme(opts))
+	em := func(v float32) float32 { return v * fontSize }
+	box := codeBlockBox(c, b, bg, border, radius)
+	box.Children(func() {
+		head := codeBlockHeader(c, fontSize, pad)
+		head.Children(func() {
+			ui.Text(c, b.Language).FontSize(em(0.8)).TextColor(muted).Unselectable()
+			ui.Spacer(c)
+			b.CopyButton(c)
+		})
+		codeBlockBody(c, b)
+	})
+}
+
+func codeBlockTheme(opts *md.Options) *md.Theme {
+	if opts == nil {
+		return nil
+	}
+	return opts.Theme
+}
+
+// codeBlockBox keeps a horizontally scrolling code block inside the transcript
+// column. Without an explicit zero minimum, the scroller's content width
+// becomes the box's minimum width on desktop and paints past the window.
+func codeBlockBox(c *ui.Context, b *md.CodeBlockView, bg, border ui.Color, radius float32) ui.Element {
+	box := ui.Column(c).Direction(ui.LeftToRight).
+		Background(bg).Border(1, border).Radius(radius).
+		FillWidth().MinWidth(0).Shrink(1).AlignSelf(ui.Stretch).Clip()
+	label := "Code"
+	if b != nil && b.Language != "" {
+		label = "Code, " + b.Language
+	}
+	box.Role(ui.RoleGroup).Label(label)
+	return box
+}
+
+func codeBlockHeader(c *ui.Context, fontSize, pad float32) ui.Element {
+	em := func(v float32) float32 { return v * fontSize }
+	return ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(em(0.18)).
+		Padding(em(0.35), em(0.4), 0, em(pad))
+}
+
+func codeBlockBody(c *ui.Context, b *md.CodeBlockView) ui.Element {
+	return b.Body(c).MinWidth(0).Shrink(1)
 }
 
 func (ctl *Controller) renderCodeBlockRunButton(

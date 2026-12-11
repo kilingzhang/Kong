@@ -4,8 +4,9 @@ import (
 	"strings"
 
 	"kong/internal/agentproto"
+	"kong/internal/citation"
 )
 
 func cleanAgentLabel(source string) string {
-	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(strings.TrimSpace(source), 0))
+	return strings.TrimSpace(agentproto.CleanSubagentResultPreview(citation.PromptDisplayText(source), 0))
 }
