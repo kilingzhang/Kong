@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -471,20 +472,121 @@ func TestSystemEventBatchDrainAndRestore(t *testing.T) {
 				Prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSessionWake, Title: "Second", Body: "2"}),
 			},
 		}
-		svc.queue.queueMu.Lock()
-		svc.queue.pendingSysEvents[sess.ID] = []pendingSystemEventRecord{{
+		restRec := pendingSystemEventRecord{
 			Event:  agentproto.PendingSystemEvent{ID: "r3", Kind: agentproto.TurnItemSourceSessionWake, Title: "Third"},
 			Prompt: agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{Kind: agentproto.TurnItemSourceSessionWake, Title: "Third", Body: "3"}),
-		}}
+		}
+		svc.queue.queueMu.Lock()
+		svc.queue.pendingSysEvents[sess.ID] = []pendingSystemEventRecord{restRec}
 		svc.queue.queueMu.Unlock()
 
-		_, drainErr := svc.drainPendingSystemEvents(sess.ID, sess, batch)
+		_, drainErr := svc.drainPendingSystemEvents(sess.ID, sess, batch, []pendingSystemEventRecord{restRec})
 		if drainErr == nil {
 			t.Fatal("expected drainPendingSystemEvents to fail without registered driver")
 		}
 		restored := svc.PendingSystemEvents(sess.ID)
 		if len(restored) != 3 || restored[0].ID != "r1" || restored[1].ID != "r2" || restored[2].ID != "r3" {
 			t.Fatalf("expected original batch order restored ahead of r3, got %+v", restored)
+		}
+	})
+
+	t.Run("failed_system_drain_keeps_priority_arrival_ahead", func(t *testing.T) {
+		svc, err := New(Options{StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = svc.Close() }()
+
+		drv := &crossEngineSteerMockDriver{name: agentproto.DriverClaude, startErr: errors.New("mock start failure")}
+		svc.RegisterDriver(drv)
+		proj, _, err := svc.AddProject("SysPriorityRestore", t.TempDir())
+		if err != nil {
+			t.Fatalf("AddProject: %v", err)
+		}
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID:   proj.ID,
+			Title:       "Priority Restore",
+			Engine:      agentproto.EngineClaude,
+			Model:       "claude-sonnet-4-5",
+			RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		})
+		if err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+
+		normalPrompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
+			Kind: agentproto.TurnItemSourceSessionMessage, Title: "normal", Body: "normal-body",
+		})
+		if _, _, err := svc.enqueuePendingSystemEvent(sess.ID, normalPrompt, agentproto.TurnOptions{SkipTranslation: true}, false, nil); err != nil {
+			t.Fatalf("enqueue normal: %v", err)
+		}
+
+		var once sync.Once
+		drv.onOpenHook = func() {
+			once.Do(func() {
+				priorityPrompt := agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
+					Kind: agentproto.TurnItemSourceSessionMessage, Title: "priority", Body: "priority-body",
+				})
+				if _, _, err := svc.enqueuePendingSystemEvent(sess.ID, priorityPrompt, agentproto.TurnOptions{SkipTranslation: true}, true, nil); err != nil {
+					t.Errorf("enqueue priority during failing start: %v", err)
+				}
+			})
+		}
+
+		svc.DrainNextQueuedTurn(sess.ID)
+
+		restored := svc.PendingSystemEvents(sess.ID)
+		if len(restored) != 2 || restored[0].Title != "priority" || restored[1].Title != "normal" {
+			t.Fatalf("expected priority arrival ahead of the restored batch, got %+v", restored)
+		}
+	})
+
+	t.Run("failed_user_drain_keeps_priority_arrival_ahead", func(t *testing.T) {
+		svc, err := New(Options{StateDir: t.TempDir()})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = svc.Close() }()
+
+		drv := &crossEngineSteerMockDriver{name: agentproto.DriverClaude, startErr: errors.New("mock start failure")}
+		svc.RegisterDriver(drv)
+		proj, _, err := svc.AddProject("UserPriorityRestore", t.TempDir())
+		if err != nil {
+			t.Fatalf("AddProject: %v", err)
+		}
+		sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+			ProjectID:   proj.ID,
+			Title:       "Priority Restore",
+			Engine:      agentproto.EngineClaude,
+			Model:       "claude-sonnet-4-5",
+			RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
+		})
+		if err != nil {
+			t.Fatalf("CreateSession: %v", err)
+		}
+
+		svc.queue.queueMu.Lock()
+		svc.queue.queuedBySession[sess.ID] = []agentproto.QueuedTurn{{
+			ID: "qturn-normal", Prompt: "normal", SkipTranslation: true,
+		}}
+		svc.queue.queueMu.Unlock()
+
+		var once sync.Once
+		drv.onOpenHook = func() {
+			once.Do(func() {
+				if _, err := svc.EnqueueTurn(context.Background(), agentproto.StartTurnOptions{
+					SessionID: sess.ID, Prompt: "priority", Priority: true, SkipTranslation: true,
+				}); err != nil {
+					t.Errorf("enqueue priority during failing start: %v", err)
+				}
+			})
+		}
+
+		svc.DrainNextQueuedTurn(sess.ID)
+
+		restored := svc.QueuedTurns(sess.ID)
+		if len(restored) != 2 || restored[0].Prompt != "priority" || !restored[0].Priority || restored[1].Prompt != "normal" {
+			t.Fatalf("expected priority arrival ahead of the restored turn, got %+v", restored)
 		}
 	})
 }

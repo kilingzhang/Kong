@@ -306,7 +306,7 @@ func combinePendingSystemEventBatch(batch []pendingSystemEventRecord) (string, a
 	return strings.Join(parts, "\n\n"), opts
 }
 
-func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Session, batch []pendingSystemEventRecord) (drainAgain bool, drainErr error) {
+func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Session, batch, rest []pendingSystemEventRecord) (drainAgain bool, drainErr error) {
 	if len(batch) == 0 {
 		return false, nil
 	}
@@ -322,9 +322,13 @@ func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Ses
 				s.queue.pendingSysEvents = make(map[string][]pendingSystemEventRecord)
 			}
 			cur := s.queue.pendingSysEvents[sessionID]
+			// Priority events that arrived while the start was failing sit at
+			// the head of the queue; keep them ahead of the restored batch.
+			lead := leadingSystemEventArrivals(cur, rest)
 			restored := make([]pendingSystemEventRecord, 0, len(batch)+len(cur))
+			restored = append(restored, cur[:lead]...)
 			restored = append(restored, batch...)
-			restored = append(restored, cur...)
+			restored = append(restored, cur[lead:]...)
 			s.queue.pendingSysEvents[sessionID] = restored
 			s.queue.queueMu.Unlock()
 			s.emitSystemEventsUpdated(sessionID, threadID)

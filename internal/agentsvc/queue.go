@@ -671,6 +671,68 @@ func (s *Service) tryPromoteNonSteerableQueuedTurn(
 	}, true, nil
 }
 
+// leadingArrivalCount reports how many items at the head of ids were added
+// after baselineIDs was captured. Priority sends prepend to the queue, so
+// those arrivals sit ahead of everything already queued and must stay ahead of
+// restored work. With an empty baseline the leading priority run is the set of
+// prepended arrivals and everything after it was appended.
+func leadingArrivalCount(ids, baselineIDs []string, priority []bool) int {
+	if len(ids) == 0 {
+		return 0
+	}
+	if len(baselineIDs) == 0 {
+		n := 0
+		for n < len(ids) && priority[n] {
+			n++
+		}
+		return n
+	}
+	seen := make(map[string]struct{}, len(baselineIDs))
+	for _, id := range baselineIDs {
+		seen[id] = struct{}{}
+	}
+	for n, id := range ids {
+		if _, ok := seen[id]; ok {
+			return n
+		}
+	}
+	// Every baseline item was removed while the start was failing; fall back
+	// to the priority prefix, which is what prepends produce.
+	n := 0
+	for n < len(ids) && priority[n] {
+		n++
+	}
+	return n
+}
+
+func leadingSystemEventArrivals(cur, baseline []pendingSystemEventRecord) int {
+	ids := make([]string, len(cur))
+	priority := make([]bool, len(cur))
+	for i := range cur {
+		ids[i] = cur[i].Event.ID
+		priority[i] = cur[i].Priority
+	}
+	baselineIDs := make([]string, len(baseline))
+	for i := range baseline {
+		baselineIDs[i] = baseline[i].Event.ID
+	}
+	return leadingArrivalCount(ids, baselineIDs, priority)
+}
+
+func leadingQueuedTurnArrivals(cur, baseline []agentproto.QueuedTurn) int {
+	ids := make([]string, len(cur))
+	priority := make([]bool, len(cur))
+	for i := range cur {
+		ids[i] = cur[i].ID
+		priority[i] = cur[i].Priority
+	}
+	baselineIDs := make([]string, len(baseline))
+	for i := range baseline {
+		baselineIDs[i] = baseline[i].ID
+	}
+	return leadingArrivalCount(ids, baselineIDs, priority)
+}
+
 func (s *Service) drainNextQueuedTurn(sessionID string) {
 	if s == nil || sessionID == "" {
 		return
@@ -719,6 +781,11 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		}
 		return
 	}
+	// Snapshot what stays queued behind the popped candidate so a failed start
+	// can restore the candidate to its original slot without burying priority
+	// sends that arrive while the start is failing.
+	restSys := slices.Clone(s.queue.pendingSysEvents[sessionID])
+	restUser := slices.Clone(s.queue.queuedBySession[sessionID])
 	s.queue.queueMu.Unlock()
 
 	drainAgain := false
@@ -743,7 +810,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	}()
 
 	if len(sysBatch) > 0 {
-		drainAgain, drainErr = s.drainPendingSystemEvents(sessionID, sess, sysBatch)
+		drainAgain, drainErr = s.drainPendingSystemEvents(sessionID, sess, sysBatch, restSys)
 		return
 	}
 	qt := *userQT
@@ -810,7 +877,12 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 			if s.queue.queuedBySession == nil {
 				s.queue.queuedBySession = make(map[string][]agentproto.QueuedTurn)
 			}
-			restored := append([]agentproto.QueuedTurn{qt}, s.queue.queuedBySession[sessionID]...)
+			cur := s.queue.queuedBySession[sessionID]
+			lead := leadingQueuedTurnArrivals(cur, restUser)
+			restored := make([]agentproto.QueuedTurn, 0, len(cur)+1)
+			restored = append(restored, cur[:lead]...)
+			restored = append(restored, qt)
+			restored = append(restored, cur[lead:]...)
 			if hasMeta {
 				s.queue.queuedMetaByID[qt.ID] = metaOpts
 			}
