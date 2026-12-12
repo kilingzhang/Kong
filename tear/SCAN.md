@@ -1,10 +1,12 @@
 # Repository Scan Coverage
 
-Date: 2026-12-11. Scope: every Go package reported by
+Date: 2026-12-11, expanded 2026-12-12. Scope: every Go package reported by
 `go list ./...` on this tree (143 packages), the non-Go source trees, the four
 locally forked SDK modules under `third_party/` that `go.mod` replaces, the
 embedded asset trees, and the Tear harness itself. This file records how each
-package was covered and where its findings are written down.
+package was covered and where its findings are written down. The
+2026-12-12 expansion added direct models for six more stateful packages
+(portfwd, clientcache, profilesync, worktree, termsvc, gitpanel).
 
 ## Method
 
@@ -50,11 +52,30 @@ On 2026-12-12 every `knownBug()` mask was removed and each model was rerun
 at 50 trials: all ten models above pass unmasked, `smoke.tear.ts` passes,
 and the models now assert the fixed behavior directly.
 
+## Model runs (2026-12-12 coverage expansion)
+
+| Model | Production packages exercised | Trials | Result |
+| --- | --- | --- | --- |
+| `portfwd.tear.ts` | `internal/transport/portfwd` (listener manager) | 100 | PASS |
+| `clientcache.tear.ts` | `internal/clientcache` (mirror store) | 50 | PASS |
+| `profilesync.tear.ts` | `internal/client/gateway` (ProfileSync) | 50 | PASS |
+| `worktree.tear.ts` | `internal/agentsvc/worktree` (lease manager) | 30 | PASS |
+| `termsvc.tear.ts` | `internal/termsvc` (terminal service) | 30 | PASS |
+| `gitpanel.tear.ts` | `internal/ui/chat/gitpanel` (changes controller) | 30 | PASS |
+
+The expansion models found no new product defects. `profilesync.tear.ts` was
+rewritten during the expansion to track the ProfileSync server base separately
+from the projected client profile and the fake gateway, which made the dirty
+reconciliation and zero-revision pre-hydration predictions exact; the earlier
+approximation had produced a model-side failure at 50 trials.
+
 ## Package coverage
 
 `model` means the package is exercised by a Tear model above. `review` means
-the package was read in the sweep described in Method. `embed` means the
-package only embeds static assets and has no runtime logic of its own.
+the package was read in the sweep described in Method. `review + model` means
+a model directly exercises part of the package and the rest was read in the
+sweep. `embed` means the package only embeds static assets and has no runtime
+logic of its own.
 
 ### Root, commands, tooling
 
@@ -120,7 +141,7 @@ package only embeds static assets and has no runtime logic of its own.
 | `internal/agentsvc/sched/orchestrator` | review | review note R5 |
 | `internal/agentsvc/sched/swarm` | review | no defect found |
 | `internal/agentsvc/services` | review | review note R6 (downgraded) |
-| `internal/agentsvc/worktree` | review | review note R7 |
+| `internal/agentsvc/worktree` | model | PASS (`worktree.tear.ts`); review note R7 |
 | `internal/aiprovider` | review | no defect found |
 
 ### Server, storage, terminals
@@ -132,7 +153,7 @@ package only embeds static assets and has no runtime logic of its own.
 | `internal/servercli` | review | no defect found |
 | `internal/serverui` | review | no defect found |
 | `internal/sqlitero` | review | no defect found |
-| `internal/termsvc` | review | Finding 15 |
+| `internal/termsvc` | model | PASS (`termsvc.tear.ts`); Finding 15 |
 | `internal/wsfs` | review | no defect found |
 | `internal/wsfsclient` | review | no defect found |
 | `internal/wsfsmount` | review | no defect found |
@@ -149,7 +170,7 @@ package only embeds static assets and has no runtime logic of its own.
 | --- | --- | --- |
 | `internal/client/agentchat` | review | review note R11 |
 | `internal/client/cloudmesh` | review | no defect found |
-| `internal/client/gateway` | review | review notes R12-R16 |
+| `internal/client/gateway` | review + model | PASS (`profilesync.tear.ts`); review notes R12-R16 |
 | `internal/client/hostsys` | review | no defect found |
 | `internal/client/mobile` | review | review note R17 |
 | `internal/client/openapp` | review | no defect found |
@@ -158,7 +179,7 @@ package only embeds static assets and has no runtime logic of its own.
 | `internal/client/screenapp` | review | no defect found |
 | `internal/client/viewerhtml` | review | no defect found |
 | `internal/client/voice` | review | no defect found |
-| `internal/clientcache` | review | no defect found |
+| `internal/clientcache` | model | PASS (`clientcache.tear.ts`); no defect found |
 | `internal/devicesvc` | review | review note R19 |
 | `internal/daemonctl` | review | no defect found |
 | `internal/binmgr` | review | no defect found |
@@ -179,7 +200,7 @@ package only embeds static assets and has no runtime logic of its own.
 | `internal/transport/meshjournal` | review | no defect found |
 | `internal/transport/netproxy` | review | no defect found |
 | `internal/transport/p2p` | review | no defect found |
-| `internal/transport/portfwd` | review | review note R22 |
+| `internal/transport/portfwd` | model | PASS (`portfwd.tear.ts`); review note R22 |
 | `internal/transport/relay` | review | no defect found |
 | `internal/transport/remotertp` | review | no defect found |
 | `internal/transport/sshagent` | review | no defect found |
@@ -203,7 +224,7 @@ package only embeds static assets and has no runtime logic of its own.
 | `internal/ui/chat` | review | no defect found |
 | `internal/ui/chat/approvals` | review | no defect found |
 | `internal/ui/chat/companion` | review | no defect found |
-| `internal/ui/chat/gitpanel` | review | Findings 12, 13 |
+| `internal/ui/chat/gitpanel` | model | PASS (`gitpanel.tear.ts`); Findings 12, 13 |
 | `internal/ui/chat/markdown` | review | no defect found |
 | `internal/ui/chat/mcpapp` | review | no defect found |
 | `internal/ui/chat/media` | review | no defect found |
