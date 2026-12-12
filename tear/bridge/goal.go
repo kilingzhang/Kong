@@ -27,6 +27,7 @@ const (
 
 var goalFixedNow = time.Unix(1_800_000_000, 0)
 
+//archlint:allow ARCH-STATE flat JSON action schema for the Tear bridge
 type goalAction struct {
 	Op            string `json:"op"`
 	Session       string `json:"session"`

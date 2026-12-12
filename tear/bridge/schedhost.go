@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 
 	"kong/internal/agentproto"
@@ -306,12 +305,6 @@ func (h *schedHost) goalEmittedFor(sessionID string) *agentproto.GoalState {
 	return nil
 }
 
-func (h *schedHost) updateCallsFor(sessionID string) int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.updateCalls[sessionID]
-}
-
 // schedSessionView is the JSON shape both scheduler models compare against.
 type schedSessionView struct {
 	ID                      string `json:"id"`
@@ -341,16 +334,3 @@ func (h *schedHost) sessionView(sessionID string) schedSessionView {
 	}
 	return v
 }
-
-func schedNormalizePhase(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "execute":
-		return "execute"
-	case "plan_review":
-		return "plan_review"
-	default:
-		return "plan"
-	}
-}
-
-func schedPhase(phase string) string { return schedNormalizePhase(phase) }
