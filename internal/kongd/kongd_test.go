@@ -487,10 +487,13 @@ func startInProcessExitEmptyServer(t *testing.T, overrides exitEmptyTiming) (dae
 
 func TestServerExitEmptyLifecycle(t *testing.T) {
 	fast := exitEmptyTiming{
-		reapInterval:      25 * time.Millisecond,
-		cleanEmptyGrace:   80 * time.Millisecond,
-		abnormalDropGrace: 140 * time.Millisecond,
-		startupGrace:      120 * time.Millisecond,
+		reapInterval: 25 * time.Millisecond,
+		// The graces must outlast the test's own client connects on a loaded
+		// machine; a server that exits before the first client registers would
+		// fail the connect instead of testing the lifecycle.
+		cleanEmptyGrace:   400 * time.Millisecond,
+		abnormalDropGrace: 500 * time.Millisecond,
+		startupGrace:      600 * time.Millisecond,
 	}
 
 	t.Run("exits when no client ever connects", func(t *testing.T) {

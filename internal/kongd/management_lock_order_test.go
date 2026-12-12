@@ -59,8 +59,8 @@ func TestTailnetPublishCardAndStatusNoDeadlock(t *testing.T) {
 	// The 600 lock-heavy iterations take a few seconds on an idle machine and
 	// stretch under load from parallel builds, while a real lock-order deadlock
 	// never finishes. Keep the deadline generous so the proof detects hangs
-	// instead of slow scheduling.
-	case <-time.After(30 * time.Second):
+	// instead of slow scheduling; the release suite runs it beside the iOS build.
+	case <-time.After(90 * time.Second):
 		t.Fatal("deadlock or stall across card broadcast, tailnet publish, and Server.mu")
 	}
 }
