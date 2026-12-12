@@ -222,8 +222,18 @@ func TestPortfwdHTTPTunnelUpgradeHalfCloseCapTimeoutAndAudit(t *testing.T) {
 		t.Fatalf("expected portfwd.connect and portfwd.close in %s, err=%v content=%q", auditPath, err, string(rawAudit))
 	}
 
-	// Verify active stream cap (128) rejects 129th connection with 429.
+	// Verify active stream cap (128) rejects 129th connection with 429. Wait
+	// for the tunnel above to release its slot first: its close handler
+	// decrements asynchronously, and a late decrement after the forced store
+	// would admit the capped connection.
 	pm := srv.portfwdState()
+	releaseDeadline := time.Now().Add(2 * time.Second)
+	for pm.activeStreams.Load() != 0 && time.Now().Before(releaseDeadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := pm.activeStreams.Load(); n != 0 {
+		t.Fatalf("active streams = %d after the tunnel closed", n)
+	}
 	rawTktCap, _ := srv.portfwdTicket(context.Background(), pA, payload)
 	tktCap := rawTktCap.(kongproto.PortForwardTicket)
 	pm.activeStreams.Store(portfwd.DefaultMaxConcurrentStreams)

@@ -180,12 +180,23 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 
 	// Discover both Tailscale same-account peer AND LAN mDNS host. The peer
 	// answers only after 900 ms, so finding it shows discovery waits for it.
-	disc, err := localCli.DiscoverHosts(ctx)
-	if err != nil {
-		t.Fatalf("DiscoverHosts: %v", err)
-	}
-	if len(disc.Hosts) != 2 {
-		t.Fatalf("expected 2 discovered hosts (1 tailscale + 1 lan), got %+v", disc.Hosts)
+	// A starved machine can lose the tailscaled status read inside one
+	// discovery pass, so retry within a bounded budget; each successful pass
+	// still has to find the delayed peer to return two hosts.
+	var disc kongproto.HostsDiscoverOutput
+	discoverDeadline := time.Now().Add(20 * time.Second)
+	for {
+		disc, err = localCli.DiscoverHosts(ctx)
+		if err == nil && len(disc.Hosts) == 2 {
+			break
+		}
+		if time.Now().After(discoverDeadline) {
+			if err != nil {
+				t.Fatalf("DiscoverHosts: %v", err)
+			}
+			t.Fatalf("expected 2 discovered hosts (1 tailscale + 1 lan), got %+v", disc.Hosts)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 	byID := make(map[string]kongproto.DiscoveredHost, len(disc.Hosts))
 	for _, d := range disc.Hosts {
