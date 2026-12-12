@@ -33,6 +33,9 @@ type PlaybackState struct {
 	pos     time.Duration
 	dur     time.Duration
 	errMsg  string
+	// errs records failures per source so a failed fetch for one clip does not
+	// take over the state of the clip that is currently playing.
+	errs map[string]string
 }
 
 // AudioMetaCache memoizes decoded audio metadata keyed by file path or data URI.

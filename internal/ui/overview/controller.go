@@ -60,7 +60,7 @@ func (ctrl *Controller) Stop(now time.Time) {
 // TakeFocusRestore reports once that a closed overview has to give the
 // keyboard focus back to the workspace.
 func (ctrl *Controller) TakeFocusRestore() bool {
-	if ctrl == nil || !ctrl.FocusRestorePending {
+	if ctrl == nil || ctrl.Open || !ctrl.FocusRestorePending {
 		return false
 	}
 	ctrl.FocusRestorePending = false

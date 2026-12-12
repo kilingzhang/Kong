@@ -452,10 +452,14 @@ func (c *Controller) SyncLiveActivity() {
 
 	if !c.host.RuntimeReady() {
 		if snap.Phase == "idle" {
-			_ = svc.End()
+			if err := svc.End(); err != nil {
+				c.forgetLiveActivitySnap(snap)
+			}
 			return
 		}
-		_ = svc.Update(snap)
+		if err := svc.Update(snap); err != nil {
+			c.forgetLiveActivitySnap(snap)
+		}
 		return
 	}
 
@@ -488,11 +492,25 @@ func (c *Controller) runLiveActivitySyncWorker(ch chan struct{}) {
 			continue
 		}
 		if snap.Phase == "idle" {
-			_ = svc.End()
+			if err := svc.End(); err != nil {
+				c.forgetLiveActivitySnap(*snap)
+			}
 			continue
 		}
-		_ = svc.Update(*snap)
+		if err := svc.Update(*snap); err != nil {
+			c.forgetLiveActivitySnap(*snap)
+		}
 	}
+}
+
+// forgetLiveActivitySnap clears the dedup snapshot after a failed ActivityKit
+// update, so the next sync retries instead of treating the content as sent.
+func (c *Controller) forgetLiveActivitySnap(snap liveactivity.Snapshot) {
+	c.LiveActivity.mu.Lock()
+	if c.LiveActivity.hasLastSnap && liveActivitySnapshotVisibleEqual(c.LiveActivity.lastSnap, snap) {
+		c.LiveActivity.hasLastSnap = false
+	}
+	c.LiveActivity.mu.Unlock()
 }
 
 // ParseSessionDeepLink extracts a session ID from kong://session/<id> or kong://thread/<id>.

@@ -500,3 +500,20 @@ func TestOverviewQuietCardSkipsTranscript(t *testing.T) {
 		t.Fatal("quiet overview card is missing its placeholder label")
 	}
 }
+
+func TestFocusRestoreWaitsForClose(t *testing.T) {
+	ctrl := New()
+	now := time.Now()
+	ctrl.Start(now)
+	ctrl.FocusHeld = true
+	if ctrl.TakeFocusRestore() {
+		t.Fatal("overview consumed the focus restore while still open")
+	}
+	ctrl.Stop(now)
+	if !ctrl.TakeFocusRestore() {
+		t.Fatal("closed overview did not hand the focus back")
+	}
+	if ctrl.TakeFocusRestore() {
+		t.Fatal("focus restore fired more than once")
+	}
+}

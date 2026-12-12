@@ -96,6 +96,7 @@ type ExplorerPort interface {
 	OpenFilePreviewFromBlock(sourceBlockID, projectRoot string, target kit.FilePreviewTarget)
 	SyncTurnDiffPreviewPanes(sessionID, diff string)
 	SyncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool)
+	InvalidatePreviewGitCacheForRepo(serverID, repoRoot string)
 	RenderMermaidBlock(c *ui.Context, p kit.Palette, b *markdown.CodeBlockView)
 	PreviewSnapshot(blockID string) (PreviewSnapshotRef, bool)
 }

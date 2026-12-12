@@ -94,24 +94,25 @@ func (h *fakeChatHost) NotifyAgentTurnStarted(sessionID, workingTitle string) bo
 func (h *fakeChatHost) RecordDiag(category, event string, fields map[string]any) {}
 func (h *fakeChatHost) SyncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
 }
-func (h *fakeChatHost) MobileRuntime() *mobileclient.Controller  { return nil }
-func (h *fakeChatHost) Companion() *companionui.Controller       { return nil }
-func (h *fakeChatHost) IsBackgrounded() bool                     { return false }
-func (h *fakeChatHost) WindowMinimized() bool                    { return false }
-func (h *fakeChatHost) WindowUnfocused() bool                    { return false }
-func (h *fakeChatHost) IsRemoteDesktopCoveringMainWindow() bool  { return false }
-func (h *fakeChatHost) IsBlockingOverlayOpen() bool              { return false }
-func (h *fakeChatHost) UsesPhoneSessionRoot() bool               { return false }
-func (h *fakeChatHost) PhoneOnSessionList() bool                 { return false }
-func (h *fakeChatHost) CompactWorkspace() bool                   { return false }
-func (h *fakeChatHost) CompactSidebarOpen() bool                 { return false }
-func (h *fakeChatHost) IsDesktopPlatform() bool                  { return true }
-func (h *fakeChatHost) Material() int                            { return 0 }
-func (h *fakeChatHost) CreationModeEnabled() bool                { return false }
-func (h *fakeChatHost) IsCompanionBlock(blk *kit.UIBlock) bool   { return false }
-func (h *fakeChatHost) GitPanel() *gitpanel.Controller           { return nil }
-func (h *fakeChatHost) WireInspector() *wireinspector.Controller { return nil }
-func (h *fakeChatHost) MainWindow() *mygo.Window                 { return nil }
+func (h *fakeChatHost) InvalidatePreviewGitCacheForRepo(string, string) {}
+func (h *fakeChatHost) MobileRuntime() *mobileclient.Controller         { return nil }
+func (h *fakeChatHost) Companion() *companionui.Controller              { return nil }
+func (h *fakeChatHost) IsBackgrounded() bool                            { return false }
+func (h *fakeChatHost) WindowMinimized() bool                           { return false }
+func (h *fakeChatHost) WindowUnfocused() bool                           { return false }
+func (h *fakeChatHost) IsRemoteDesktopCoveringMainWindow() bool         { return false }
+func (h *fakeChatHost) IsBlockingOverlayOpen() bool                     { return false }
+func (h *fakeChatHost) UsesPhoneSessionRoot() bool                      { return false }
+func (h *fakeChatHost) PhoneOnSessionList() bool                        { return false }
+func (h *fakeChatHost) CompactWorkspace() bool                          { return false }
+func (h *fakeChatHost) CompactSidebarOpen() bool                        { return false }
+func (h *fakeChatHost) IsDesktopPlatform() bool                         { return true }
+func (h *fakeChatHost) Material() int                                   { return 0 }
+func (h *fakeChatHost) CreationModeEnabled() bool                       { return false }
+func (h *fakeChatHost) IsCompanionBlock(blk *kit.UIBlock) bool          { return false }
+func (h *fakeChatHost) GitPanel() *gitpanel.Controller                  { return nil }
+func (h *fakeChatHost) WireInspector() *wireinspector.Controller        { return nil }
+func (h *fakeChatHost) MainWindow() *mygo.Window                        { return nil }
 func (h *fakeChatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL string) bool {
 	h.openedInternal = append(h.openedInternal, [3]string{anchorBlockID, serverID, rawURL})
 	return true

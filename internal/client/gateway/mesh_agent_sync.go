@@ -658,9 +658,17 @@ func (g *Manager) RecordMutationAgentIndex(serverID string, snap *agentproto.Ind
 		return
 	}
 	sid := pathfmt.NormalizeServerID(serverID)
+	g.RecordServerAgentIndex(sid, *snap)
+}
+
+func (g *Manager) RecordServerAgentIndex(serverID string, snap agentproto.IndexSnapshot) {
+	sid := pathfmt.NormalizeServerID(serverID)
+	// Every index path funnels through here, so a stale snapshot (for example
+	// a resync reply racing an ordered delta event) must not overwrite a newer
+	// index. Snapshots without a revision are always applied.
 	if snap.Revision > 0 {
-		var curRev uint64
 		g.rt.Mu.RLock()
+		var curRev uint64
 		if sid == LocalServerID {
 			curRev = g.rt.LocalAgentIndex.Revision
 		} else if st := g.rt.Nodes[sid]; st != nil {
@@ -671,11 +679,6 @@ func (g *Manager) RecordMutationAgentIndex(serverID string, snap *agentproto.Ind
 			return
 		}
 	}
-	g.RecordServerAgentIndex(sid, *snap)
-}
-
-func (g *Manager) RecordServerAgentIndex(serverID string, snap agentproto.IndexSnapshot) {
-	sid := pathfmt.NormalizeServerID(serverID)
 	g.rt.Mu.Lock()
 	hasRemote := len(g.rt.Hosts) > 0
 	if !hasRemote {

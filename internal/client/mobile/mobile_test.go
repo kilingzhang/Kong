@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"context"
+	"errors"
 	"iter"
 	"sync"
 	"testing"
@@ -45,14 +46,15 @@ func (f *fakeKeepAliveBackend) ExportRecentCapture(_ context.Context, _ string) 
 func (f *fakeKeepAliveBackend) Close() error { return nil }
 
 type fakeLiveActivityService struct {
-	updates []liveactivity.Snapshot
-	ends    int
+	updates   []liveactivity.Snapshot
+	ends      int
+	updateErr error
 }
 
 func (f *fakeLiveActivityService) Supported() bool { return true }
 func (f *fakeLiveActivityService) Update(s liveactivity.Snapshot) error {
 	f.updates = append(f.updates, s)
-	return nil
+	return f.updateErr
 }
 func (f *fakeLiveActivityService) End() error {
 	f.ends++
@@ -250,5 +252,36 @@ func TestWakeProbesOfflineGatewayOnlyForForegroundReasons(t *testing.T) {
 	ctrl.OnConnectionWake("network_changed")
 	if host.probeCalls != 3 {
 		t.Fatalf("expected network_changed not to duplicate foreground wake probe, got %d", host.probeCalls)
+	}
+}
+
+func TestLiveActivityRetriesFailedUpdate(t *testing.T) {
+	host := &fakeMobileHost{
+		stateDir: t.TempDir(),
+		sessions: []SessionActivityInfo{
+			{ID: "sess-run", Title: "Run", Status: "running", UpdatedAtMs: 100},
+		},
+	}
+	fakeLA := &fakeLiveActivityService{updateErr: errors.New("activitykit unavailable")}
+	ctrl := NewController(host)
+	ctrl.LiveActivity.Backend = fakeLA
+
+	ctrl.SyncLiveActivity()
+	if len(fakeLA.updates) != 1 {
+		t.Fatalf("expected first update attempt, got %d", len(fakeLA.updates))
+	}
+	ctrl.SyncLiveActivity()
+	if len(fakeLA.updates) != 2 {
+		t.Fatalf("failed update was not retried, got %d attempts", len(fakeLA.updates))
+	}
+
+	fakeLA.updateErr = nil
+	ctrl.SyncLiveActivity()
+	if len(fakeLA.updates) != 3 {
+		t.Fatalf("expected retry to reach the service, got %d attempts", len(fakeLA.updates))
+	}
+	ctrl.SyncLiveActivity()
+	if len(fakeLA.updates) != 3 {
+		t.Fatalf("successful update should be deduped, got %d attempts", len(fakeLA.updates))
 	}
 }

@@ -53,6 +53,7 @@ type ServerClientState struct {
 	// Cached live device detail & actions (keyed by hostID+"\x00"+deviceID).
 	Details       map[string]*kongproto.DeviceDetail
 	detailLoading map[string]bool
+	detailSeq     map[string]uint64
 	actionBusy    map[string]bool
 	actionErr     map[string]string
 	foregrounds   map[string]*kongproto.ForegroundApp
@@ -143,6 +144,7 @@ func (c *Controller) ensureServerState(serverID string) *ServerClientState {
 			dismissedWarn: make(map[string]string),
 			Details:       make(map[string]*kongproto.DeviceDetail),
 			detailLoading: make(map[string]bool),
+			detailSeq:     make(map[string]uint64),
 			actionBusy:    make(map[string]bool),
 			actionErr:     make(map[string]string),
 			foregrounds:   make(map[string]*kongproto.ForegroundApp),
@@ -518,12 +520,18 @@ func (c *Controller) RefreshDetailAsync(serverID, hostID, deviceID string, force
 		return
 	}
 	st.detailLoading[key] = true
+	st.detailSeq[key]++
+	seq := st.detailSeq[key]
 	go func() {
 		ctx := context.Background()
 		var det kongproto.DeviceDetail
 		err := c.host.CallServerNode(ctx, sid, "device.detail", kongproto.DetailInput{HostID: hostID, DeviceID: deviceID}, &det)
 		c.host.PostUIUpdate(func() {
 			cur := c.ensureServerState(sid)
+			if cur.detailSeq[key] != seq {
+				// A newer forced refresh owns this device; its response wins.
+				return
+			}
 			cur.detailLoading[key] = false
 			if err == nil {
 				d := det

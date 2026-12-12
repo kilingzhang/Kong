@@ -143,6 +143,13 @@ func (c *Controller) RefreshModelsAsync() {
 		}, &out)
 		c.PostUIUpdate(func() {
 			c.Mu.Lock()
+			if c.host.EffectiveSettingsTarget() != target {
+				// The settings surface moved to another host; drop the stale
+				// result but release the busy flag for the new target.
+				c.TestProbe.ModelsLoading = false
+				c.Mu.Unlock()
+				return
+			}
 			c.TestProbe.ModelsLoading = false
 			if err != nil {
 				c.TestProbe.ModelsErr = err.Error()
@@ -196,6 +203,11 @@ func (c *Controller) TestConnectionAsync() {
 		}, &out)
 		c.PostUIUpdate(func() {
 			c.Mu.Lock()
+			if c.host.EffectiveSettingsTarget() != target {
+				c.TestProbe.TestBusy = false
+				c.Mu.Unlock()
+				return
+			}
 			c.TestProbe.TestBusy = false
 			if err != nil {
 				c.TestProbe.TestOK = false

@@ -314,11 +314,9 @@ func (c *Controller) ToggleAudioPlaybackForServer(serverID, pathOrURI string) {
 			}
 			c.RemoteCache.mu.Unlock()
 			if err != nil {
-				c.Playback.mu.Lock()
-				c.Playback.source = source
-				c.Playback.errMsg = err.Error()
-				c.Playback.mu.Unlock()
-				c.invalidateWindows()
+				// Record the failure against this clip only; the currently
+				// playing clip keeps its source, progress, and controls.
+				c.setPlaybackError(source, err.Error())
 				return
 			}
 			c.ToggleAudioPlayback(localPath)

@@ -80,6 +80,21 @@ func LoadGitFileInfo(cache *GitCache, call CallFunc, cacheKey, targetPath string
 	return info
 }
 
+// InvalidatePrefix drops cached entries for key or anything under it, so a
+// Git action that leaves file mod times unchanged still refreshes the status.
+func (c *GitCache) InvalidatePrefix(prefix string) {
+	if c == nil || prefix == "" {
+		return
+	}
+	c.mu.Lock()
+	for key := range c.entries {
+		if key == prefix || strings.HasPrefix(key, prefix+"/") || strings.HasPrefix(key, prefix+"\\") {
+			delete(c.entries, key)
+		}
+	}
+	c.mu.Unlock()
+}
+
 func readNodeGitFileInfo(call CallFunc, targetPath string) GitFileInfo {
 	if call == nil {
 		return GitFileInfo{}

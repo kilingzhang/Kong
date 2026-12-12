@@ -35,6 +35,18 @@ func (ex *Controller) filePreviewGitDiffForServer(serverID string, info previewf
 	return previewfs.LoadGitDiff(ex.host.PreviewNodeCaller(serverID), info, targetPath)
 }
 
+// InvalidatePreviewGitCacheForRepo drops cached Git status for every previewed
+// file under repoRoot. A Git action does not change file mod times, so without
+// this the dirty badge would keep showing the pre-action status.
+func (ex *Controller) InvalidatePreviewGitCacheForRepo(serverID, repoRoot string) {
+	root := strings.TrimSpace(repoRoot)
+	if root == "" {
+		return
+	}
+	key := kit.QualifyServerEntityID(serverID, filepath.Clean(root))
+	filePreviewGitCache.InvalidatePrefix(key)
+}
+
 // filePreviewDetails is what a remote preview shows after its content: Git
 // status, a skill folder scan and an agent instruction stack. Each costs one or
 // more round trips to the host, so the text never waits for them.

@@ -323,6 +323,45 @@ func TestServiceDisabledZeroSubprocessAndSettingsPersist(t *testing.T) {
 	}
 }
 
+func TestConfigureRestoresSettingsWhenSaveFails(t *testing.T) {
+	stateDir := t.TempDir()
+	svc, err := NewService(ServiceOptions{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { svc.CloseAll(context.Background()) })
+
+	ctx := t.Context()
+	enabled := true
+	onboarded := true
+	if _, err := svc.Configure(ctx, kongproto.ConfigureInput{
+		Enabled:             &enabled,
+		OnboardingCompleted: &onboarded,
+	}); err != nil {
+		t.Fatalf("initial Configure failed: %v", err)
+	}
+
+	if err := svc.db.Close(); err != nil {
+		t.Fatalf("closing settings db: %v", err)
+	}
+
+	disabled := false
+	notOnboarded := false
+	if _, err := svc.Configure(ctx, kongproto.ConfigureInput{
+		Enabled:             &disabled,
+		OnboardingCompleted: &notOnboarded,
+	}); err == nil {
+		t.Fatal("expected Configure to fail after the settings store was closed")
+	}
+
+	svc.mu.RLock()
+	got := svc.settings
+	svc.mu.RUnlock()
+	if !got.Enabled || !got.OnboardingCompleted {
+		t.Fatalf("failed save left unpersisted settings in memory: %+v", got)
+	}
+}
+
 func TestDetectXcodeDeveloperDirOnDarwin(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("darwin only")

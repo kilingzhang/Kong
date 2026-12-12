@@ -364,18 +364,31 @@ func (g *Manager) RunExternalCLIBinaryRPC(driver, method string, payload any, ti
 	g.host.InvalidateAllWindows()
 	g.RunAgentRPC(func() {
 		ctx := context.Background()
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
 		var st agentproto.ProviderBinaryState
 		err := g.CallServerNode(ctx, LocalServerID, method, payload, &st)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx := context.Background()
+			if timeout > 0 {
+				var refCancel context.CancelFunc
+				refCtx, refCancel = context.WithTimeout(refCtx, timeout)
+				defer refCancel()
+			}
 			if rErr := g.CallServerNode(refCtx, LocalServerID, "provider.binary.status", map[string]any{"driver": driver}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 		}
 		g.host.RunOnCodexBinaryMain(func() {
 			if g.srv.Gen != gen {
+				// The result belongs to a previous gateway generation, but the
+				// busy flag is shared, so it must still be released.
+				g.SetCLIRuntimeReqBusy(driver, false)
 				return
 			}
 			g.SetCLIRuntimeReqBusy(driver, false)

@@ -258,6 +258,9 @@ func (h *chatHost) SyncTurnDiffPreviewPanes(sessionID, diff string) {
 func (h *chatHost) SyncFilePreviewAfterFileChange(sessionID string, changes []agentproto.FileChangeMeta, completed bool) {
 	h.a.explorer().SyncFilePreviewAfterFileChange(sessionID, changes, completed)
 }
+func (h *chatHost) InvalidatePreviewGitCacheForRepo(serverID, repoRoot string) {
+	h.a.explorer().InvalidatePreviewGitCacheForRepo(serverID, repoRoot)
+}
 func (h *chatHost) RenderMermaidBlock(c *ui.Context, p kit.Palette, b *markdown.CodeBlockView) {
 	h.a.explorer().RenderMermaidBlock(c, p, b)
 }

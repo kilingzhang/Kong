@@ -435,6 +435,8 @@ func (s *Controller) collectQuickPaletteTerminals(pc paletteBuildCtx) []PaletteE
 		badge := cwd
 		if te.Exited {
 			badge = tx.TerminalExitedBadge()
+		} else if pathfmt.TitleShowsCwd(te.Title, te.LiveCwd) {
+			badge = ""
 		}
 		entryCopy := te
 		terminals = append(terminals, PaletteEntry{

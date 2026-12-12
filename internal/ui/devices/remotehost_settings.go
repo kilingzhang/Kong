@@ -60,6 +60,7 @@ func (d *Controller) RemoteHostPermissionAction(perm, mode string) {
 		return
 	}
 	st.BusyPerm = perm + ":" + mode
+	busyPerm := st.BusyPerm
 	st.LastErr = ""
 	gen := d.host.LocalServerSnapshot().Gen
 	d.host.InvalidateAllWindows()
@@ -75,6 +76,11 @@ func (d *Controller) RemoteHostPermissionAction(perm, mode string) {
 		err := d.host.CallServerNode(ctx, localServerID, method, map[string]any{"permission": perm}, nil)
 		apply := func() {
 			if d.host.LocalServerSnapshot().Gen != gen {
+				// The server changed generation; release this action's busy
+				// flag so a later request is not blocked forever.
+				if st.BusyPerm == busyPerm {
+					st.BusyPerm = ""
+				}
 				return
 			}
 			st.BusyPerm = ""
@@ -126,6 +132,7 @@ func (d *Controller) RemoteHostConfigureUnlock(cfg kongproto.RemoteHostUnlockCon
 		err := d.host.CallServerNode(ctx, localServerID, "remotehost.unlock.configure", cfg, &status)
 		apply := func() {
 			if d.host.LocalServerSnapshot().Gen != gen {
+				st.UnlockBusy = false
 				return
 			}
 			st.UnlockBusy = false

@@ -88,3 +88,24 @@ func TestLocalAudioOnRemoteServerAvoidsRemoteDownload(t *testing.T) {
 		t.Fatal("expected fetchCalls > 0 for remote clip")
 	}
 }
+
+func TestPlaybackErrorDoesNotClobberActiveClip(t *testing.T) {
+	ctrl := New(&fakeHost{})
+	ctrl.Playback.mu.Lock()
+	ctrl.Playback.source = "playing.wav"
+	ctrl.Playback.playing = true
+	ctrl.Playback.pos = 3 * time.Second
+	ctrl.Playback.dur = 9 * time.Second
+	ctrl.Playback.mu.Unlock()
+
+	ctrl.setPlaybackError("broken.wav", "audio file not found")
+
+	active, playing, pos, dur, errMsg := ctrl.AudioPlaybackState("playing.wav")
+	if !active || !playing || pos != 3*time.Second || dur != 9*time.Second || errMsg != "" {
+		t.Fatalf("active clip state changed: active=%v playing=%v pos=%v dur=%v err=%q", active, playing, pos, dur, errMsg)
+	}
+	active, playing, _, _, errMsg = ctrl.AudioPlaybackState("broken.wav")
+	if active || playing || errMsg != "audio file not found" {
+		t.Fatalf("failed clip state = active=%v playing=%v err=%q", active, playing, errMsg)
+	}
+}

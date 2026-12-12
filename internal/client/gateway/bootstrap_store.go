@@ -336,8 +336,20 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 				cp := *s.entries[i].Card
 				gw.Card = &cp
 			}
-			if s.entries[i].ID != gw.ID && s.secrets != nil && gw.Token != "" {
-				_ = s.secrets.Set(gw.ID, []byte(strings.TrimSpace(gw.Token)))
+			if oldID := s.entries[i].ID; oldID != gw.ID && s.secrets != nil {
+				// The host ID changed: move the bearer token to the new
+				// account and drop the old one so it does not linger in the
+				// Keychain.
+				if gw.Token == "" {
+					if raw, err := s.secrets.Get(oldID); err == nil && len(raw) > 0 {
+						gw.Token = string(raw)
+					}
+				}
+				if gw.Token != "" {
+					if err := s.secrets.Set(gw.ID, []byte(strings.TrimSpace(gw.Token))); err == nil {
+						_ = s.secrets.Delete(oldID)
+					}
+				}
 			}
 			if strings.EqualFold(s.selectedID, s.entries[i].ID) || (gw.HostID != "" && strings.EqualFold(s.selectedID, gw.HostID)) {
 				s.selectedID = gw.ID

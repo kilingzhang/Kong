@@ -30,10 +30,20 @@ func (s *Service) Configure(ctx context.Context, in kongproto.ConfigureInput) (k
 	if in.OnboardingCompleted != nil {
 		nextOnboard = *in.OnboardingCompleted
 	}
+	prevEnabled := s.settings.Enabled
+	prevAgent := s.settings.AgentAccessEnabled
+	prevOnboard := s.settings.OnboardingCompleted
 	s.settings.Enabled = nextEnabled
 	s.settings.AgentAccessEnabled = nextAgent
 	s.settings.OnboardingCompleted = nextOnboard
 	saveErr := s.saveSettingsLocked()
+	if saveErr != nil {
+		// Keep memory in step with disk so callers do not observe settings
+		// that were never persisted.
+		s.settings.Enabled = prevEnabled
+		s.settings.AgentAccessEnabled = prevAgent
+		s.settings.OnboardingCompleted = prevOnboard
+	}
 	s.mu.Unlock()
 
 	if saveErr != nil {

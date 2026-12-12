@@ -63,8 +63,10 @@ type HostSnapshotsState struct {
 	Summaries         map[string]kongproto.Summary
 	SummaryErr        map[string]string
 	SummaryLoading    map[string]bool
+	SummarySeq        map[string]uint64
 	LimitsErr         map[string]string
 	LimitsLoading     map[string]bool
+	LimitsSeq         map[string]uint64
 	LimitsLastAutoAt  map[string]time.Time
 	LimitsNow         time.Time
 	SettingsByHost    map[string]kongproto.UsageSettings
@@ -137,8 +139,10 @@ func New(host Host) *Controller {
 			Summaries:        make(map[string]kongproto.Summary),
 			SummaryErr:       make(map[string]string),
 			SummaryLoading:   make(map[string]bool),
+			SummarySeq:       make(map[string]uint64),
 			LimitsErr:        make(map[string]string),
 			LimitsLoading:    make(map[string]bool),
+			LimitsSeq:        make(map[string]uint64),
 			LimitsLastAutoAt: make(map[string]time.Time),
 			SettingsByHost:   make(map[string]kongproto.UsageSettings),
 			HostIncompatible: make(map[string]bool),
@@ -159,8 +163,10 @@ func (u *Controller) ResetForGatewaySwitch() {
 	u.HostData.Summaries = make(map[string]kongproto.Summary)
 	u.HostData.SummaryErr = make(map[string]string)
 	u.HostData.SummaryLoading = make(map[string]bool)
+	u.HostData.SummarySeq = make(map[string]uint64)
 	u.HostData.LimitsErr = make(map[string]string)
 	u.HostData.LimitsLoading = make(map[string]bool)
+	u.HostData.LimitsSeq = make(map[string]uint64)
 	u.HostData.LimitsLastAutoAt = make(map[string]time.Time)
 	u.HostData.SettingsByHost = make(map[string]kongproto.UsageSettings)
 	u.HostData.HostIncompatible = make(map[string]bool)
@@ -568,13 +574,21 @@ func (u *Controller) fetchUsageSummaries(force bool) {
 	remaining := len(queued)
 	for _, sid := range queued {
 		hostID := sid
+		u.HostData.SummarySeq[hostID]++
+		token := u.HostData.SummarySeq[hostID]
 		u.host.RunAsync(func() {
 			var sum kongproto.Summary
 			ctx := context.Background()
 			err := u.host.CallUsageRPC(ctx, hostID, "usage.summary", in, &sum)
 
 			u.host.PublishUI(func() {
+				latest := u.HostData.SummarySeq[hostID] == token
 				if u.HostData.SummaryGen != gen {
+					// A newer request owns the list now, but this host must
+					// not stay marked as loading forever.
+					if latest {
+						delete(u.HostData.SummaryLoading, hostID)
+					}
 					return
 				}
 				delete(u.HostData.SummaryLoading, hostID)
@@ -648,12 +662,18 @@ func (u *Controller) FetchLimits(force bool) {
 	remaining := len(queued)
 	for _, sid := range queued {
 		hostID := sid
+		u.HostData.LimitsSeq[hostID]++
+		token := u.HostData.LimitsSeq[hostID]
 		u.host.RunAsync(func() {
 			var snap kongproto.LimitsSnapshot
 			ctx := context.Background()
 			err := u.host.CallUsageRPC(ctx, hostID, "usage.limits", map[string]bool{"refresh": force}, &snap)
 			u.host.PublishUI(func() {
+				latest := u.HostData.LimitsSeq[hostID] == token
 				if u.HostData.LimitsGen != gen {
+					if latest {
+						delete(u.HostData.LimitsLoading, hostID)
+					}
 					return
 				}
 				delete(u.HostData.LimitsLoading, hostID)
@@ -703,6 +723,8 @@ func (u *Controller) EnsureLimitsForServer(serverID string) {
 		return
 	}
 	gen := u.HostData.LimitsGen
+	u.HostData.LimitsSeq[sid]++
+	token := u.HostData.LimitsSeq[sid]
 	u.HostData.LimitsLoading[sid] = true
 	delete(u.HostData.LimitsErr, sid)
 	u.HostData.LimitsLastAutoAt[sid] = now
@@ -712,7 +734,11 @@ func (u *Controller) EnsureLimitsForServer(serverID string) {
 		ctx := context.Background()
 		err := u.host.CallUsageRPC(ctx, sid, "usage.limits", map[string]bool{"refresh": false}, &snap)
 		u.host.PublishUI(func() {
+			latest := u.HostData.LimitsSeq[sid] == token
 			if u.HostData.LimitsGen != gen {
+				if latest {
+					delete(u.HostData.LimitsLoading, sid)
+				}
 				return
 			}
 			delete(u.HostData.LimitsLoading, sid)

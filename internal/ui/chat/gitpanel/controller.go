@@ -13,12 +13,12 @@ import (
 )
 
 const (
-	localServerID              = "local"
-	defaultFileListH   float32 = 200
-	minFileListH       float32 = 40
-	minTouchFileListH  float32 = 56
-	minDiffPaneH       float32 = 120
-	minTouchDiffPaneH  float32 = 140
+	localServerID             = "local"
+	defaultFileListH  float32 = 200
+	minFileListH      float32 = 40
+	minTouchFileListH float32 = 56
+	minDiffPaneH      float32 = 120
+	minTouchDiffPaneH float32 = 140
 )
 
 // FileDiffCache stores parsed diff state for one file path in a git changes pane.
@@ -30,7 +30,6 @@ type FileDiffCache struct {
 	maxLineComputed bool
 	maxLine         int
 	Data            *kit.PatchPreviewData
-	gen             uint64
 }
 
 // SplitState holds split geometry handles, scroll state, and drag tracking for a git changes pane.
@@ -157,6 +156,11 @@ func (c *Controller) RefreshPane(blockID string, force bool) {
 		gp.FileDiffs = make(map[string]*FileDiffCache)
 		gp.HasLoaded = false
 		gp.SummaryErr = ""
+		// The old root's branch fetch is now stale; clear the flags so the new
+		// root fetches again instead of waiting on a callback that gen rejects.
+		gp.branchesLoading = false
+		gp.branchesRoot = ""
+		gp.Branches = nil
 	}
 	if gp.RootPath == "" {
 		gp.Summary = kongrpc.FSGitSummaryOutput{}
@@ -248,10 +252,7 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, is
 	if existing := gp.FileDiffs[relPath]; existing != nil && (existing.loading || existing.Data != nil || existing.Binary || existing.err != "") {
 		return
 	}
-	entry := &FileDiffCache{
-		loading: true,
-		gen:     gp.gen,
-	}
+	entry := &FileDiffCache{loading: true}
 	gp.FileDiffs[relPath] = entry
 	targetRoot := gp.RootPath
 	targetSID := gp.ServerID
@@ -268,14 +269,13 @@ func (c *Controller) ensureFileDiff(blockID string, gp *Pane, relPath string, is
 		IncludeUntracked: isUntracked,
 	}, func(out kongrpc.FSGitDiffOutput, err error) {
 		cur := c.panes[blockID]
-		if cur == nil || cur.gen != reqGen {
+		// The entry identity check drops a fetch whose cache map was replaced
+		// by InvalidateRepo while the request was in flight; recreating it here
+		// would resurrect a pre-invalidation diff as fresh.
+		if cur == nil || cur.gen != reqGen || cur.FileDiffs[relPath] != entry {
 			return
 		}
-		curEntry := cur.FileDiffs[relPath]
-		if curEntry == nil {
-			curEntry = &FileDiffCache{}
-			cur.FileDiffs[relPath] = curEntry
-		}
+		curEntry := entry
 		if err != nil {
 			curEntry.loading = false
 			curEntry.err = err.Error()

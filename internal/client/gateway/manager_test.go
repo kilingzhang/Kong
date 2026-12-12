@@ -60,6 +60,8 @@ type stubGatewayHost struct {
 	profileSync      *gateway.ProfileSync
 	draftsState      *agentchat.ComposerDraftsState
 	projects         map[string]agentproto.Project
+	sessionCores     map[string]*agentchat.SessionCore
+	sessions         map[string]agentproto.Session
 	invalidateCt     int
 	refreshCt        int
 	reattachCalls    []stubReattachCall
@@ -159,15 +161,24 @@ func (h *stubGatewayHost) ResetServerSessionsForDisconnect(string)              
 func (h *stubGatewayHost) ResetServerSessionsForReattach(sid string, sameEpoch bool) {
 	h.reattachCalls = append(h.reattachCalls, stubReattachCall{sid: sid, sameEpoch: sameEpoch})
 }
-func (h *stubGatewayHost) IsAgentIndexLoaded() bool                        { return false }
-func (h *stubGatewayHost) SetAgentIndexLoaded(bool)                        {}
-func (h *stubGatewayHost) AttachedSessionIDs() []string                    { return nil }
-func (h *stubGatewayHost) IndexSessions() []agentproto.Session             { return nil }
-func (h *stubGatewayHost) LookupSessionCore(string) *agentchat.SessionCore { return nil }
+func (h *stubGatewayHost) IsAgentIndexLoaded() bool            { return false }
+func (h *stubGatewayHost) SetAgentIndexLoaded(bool)            {}
+func (h *stubGatewayHost) AttachedSessionIDs() []string        { return nil }
+func (h *stubGatewayHost) IndexSessions() []agentproto.Session { return nil }
+func (h *stubGatewayHost) LookupSessionCore(id string) *agentchat.SessionCore {
+	if h != nil && h.sessionCores != nil {
+		return h.sessionCores[id]
+	}
+	return nil
+}
 func (h *stubGatewayHost) EnsureSessionCore(string) *agentchat.SessionCore {
 	return &agentchat.SessionCore{}
 }
-func (h *stubGatewayHost) FindSession(string) (agentproto.Session, bool) {
+func (h *stubGatewayHost) FindSession(id string) (agentproto.Session, bool) {
+	if h != nil && h.sessions != nil {
+		s, ok := h.sessions[id]
+		return s, ok
+	}
 	return agentproto.Session{}, false
 }
 func (h *stubGatewayHost) FindProject(id string) (agentproto.Project, bool) {
@@ -585,6 +596,48 @@ func TestHandleMeshNodeEventAgentIndexChangedPrunesAndGuardsStaleRevision(t *tes
 	rt.Mu.RUnlock()
 	if gotRev != 10 {
 		t.Fatalf("expected peer revision to remain 10, got %d", gotRev)
+	}
+}
+
+func TestRecordServerAgentIndexIgnoresStaleSnapshot(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: true}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{},
+		Prefs: &p,
+		Host:  host,
+	})
+
+	mgr.RecordServerAgentIndex("peer-1", agentproto.IndexSnapshot{
+		Revision: 10,
+		Sessions: []agentproto.Session{{ID: "sess-new"}},
+	})
+	mgr.RecordServerAgentIndex("peer-1", agentproto.IndexSnapshot{
+		Revision: 5,
+		Sessions: []agentproto.Session{{ID: "sess-old"}},
+	})
+	rt.Mu.RLock()
+	peer := rt.Nodes["peer-1"].AgentIndex
+	rt.Mu.RUnlock()
+	if peer.Revision != 10 || len(peer.Sessions) != 1 || !strings.HasSuffix(peer.Sessions[0].ID, "sess-new") {
+		t.Fatalf("peer index = rev %d sessions %+v, want rev 10 sess-new", peer.Revision, peer.Sessions)
+	}
+
+	mgr.RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 3,
+		Sessions: []agentproto.Session{{ID: "local-new"}},
+	})
+	mgr.RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 2,
+		Sessions: []agentproto.Session{{ID: "local-old"}},
+	})
+	rt.Mu.RLock()
+	local := rt.LocalAgentIndex
+	rt.Mu.RUnlock()
+	if local.Revision != 3 || len(local.Sessions) != 1 || local.Sessions[0].ID != "local-new" {
+		t.Fatalf("local index = rev %d sessions %+v, want rev 3 local-new", local.Revision, local.Sessions)
 	}
 }
 
@@ -1279,4 +1332,53 @@ func TestLateClientCacheLoadDoesNotResurrectStaleNodes(t *testing.T) {
 		t.Fatal("late cache load must not resurrect stale host:peer-legacy after live mesh snapshot")
 	}
 	waitForCachedNodeIDs(t, dbPath, []string{gateway.LocalServerID, "host:active-peer"})
+}
+
+func TestCloseClientCacheFlushesPendingSessionSave(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), clientcache.FileName)
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	sessionID := "host:peer-1/session/sess-flush"
+	sv := &agentchat.SessionCore{
+		Hydration: agentchat.SessionHydrateState{Hydrated: true},
+		Items: []*agentchat.RenderItem{{
+			ID:        "item-1",
+			TurnID:    "turn-1",
+			Kind:      "assistant",
+			Text:      "ready",
+			Completed: true,
+			Status:    "completed",
+		}},
+		CacheDirty: true,
+	}
+	host := &stubGatewayHost{
+		desktop:      true,
+		sessionCores: map[string]*agentchat.SessionCore{sessionID: sv},
+		sessions:     map[string]agentproto.Session{sessionID: {ID: sessionID, Title: "Flush"}},
+	}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  host,
+	})
+	mgr.InitClientCacheAt(dbPath)
+	mgr.ScheduleClientCacheSaveSession(sessionID)
+	mgr.CloseClientCache()
+
+	st, err := clientcache.Open(dbPath)
+	if err != nil {
+		t.Fatalf("reopen cache: %v", err)
+	}
+	defer st.Close()
+	entry, ok, err := st.LoadSession(sessionID)
+	if err != nil {
+		t.Fatalf("load session: %v", err)
+	}
+	if !ok {
+		t.Fatal("closing the client cache dropped the pending session save")
+	}
+	if entry.LastSeq != sv.LastSeq || len(entry.Hydrate.Turns) != 1 || entry.Hydrate.Turns[0].TurnID != "turn-1" {
+		t.Fatalf("cached entry = %+v, want the pending view", entry)
+	}
 }

@@ -1,11 +1,11 @@
 package chat
 
 import (
-	"kong/internal/ui/kit"
-	"kong/internal/pathfmt"
 	"context"
 	"errors"
 	"fmt"
+	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 	"path/filepath"
 	"strings"
 	"time"
@@ -69,6 +69,7 @@ func (a *Controller) InvalidateGitStateForRepo(serverID, rootPath string) {
 	}
 	a.invalidateGitSummaryCache(sid, clean)
 	a.Host.GitPanel().InvalidateRepo(sid, clean)
+	a.Host.InvalidatePreviewGitCacheForRepo(sid, clean)
 	a.Host.InvalidateAllWindows()
 }
 

@@ -198,3 +198,71 @@ func TestStackedSplitDragSinglePassShieldsAndFreezesSoftWrapDiff(t *testing.T) {
 		t.Fatalf("expected SoftWrap diff column width to reflow narrower after settle (before=%.1f settled=%.1f)", colWBefore, diffColRect.W)
 	}
 }
+
+func TestRefreshPaneRestartsBranchFetchAfterRootChange(t *testing.T) {
+	fh := newFakeHost()
+	fh.targets["b1"] = &fakeTarget{serverID: localServerID, rootPath: "/repo-a", baseRef: "HEAD"}
+	fh.summaryFn = func(_, root, _ string, _ bool) (kongrpc.FSGitSummaryOutput, bool, string) {
+		return kongrpc.FSGitSummaryOutput{IsRepo: true, Root: root}, false, ""
+	}
+	fh.holdBranches = true
+	ctrl := New(fh)
+	ctrl.RefreshPane("b1", false)
+	gp := ctrl.Pane("b1")
+	if gp == nil || !gp.branchesLoading || fh.branchCalls != 1 {
+		t.Fatalf("expected first branch fetch in flight, got gp=%+v calls=%d", gp, fh.branchCalls)
+	}
+
+	fh.targets["b1"].rootPath = "/repo-b"
+	ctrl.RefreshPane("b1", false)
+	if fh.branchCalls != 2 || !gp.branchesLoading {
+		t.Fatalf("root change must start a new branch fetch, got loading=%v calls=%d", gp.branchesLoading, fh.branchCalls)
+	}
+
+	// The stale response for the old root is ignored and must not leave the
+	// new fetch wedged.
+	fh.flushBranch(kongrpc.FSGitBranchesOutput{IsRepo: true, Root: "/repo-a"}, nil)
+	if gp.branchesRoot == "/repo-a" {
+		t.Fatal("stale branch response was applied to the new root")
+	}
+	fh.flushBranch(kongrpc.FSGitBranchesOutput{IsRepo: true, Root: "/repo-b"}, nil)
+	if gp.branchesLoading || gp.branchesRoot != "/repo-b" {
+		t.Fatalf("expected new root branches applied, got loading=%v root=%q", gp.branchesLoading, gp.branchesRoot)
+	}
+}
+
+func TestInvalidateRepoDropsInFlightDiff(t *testing.T) {
+	fh := newFakeHost()
+	fh.targets["b1"] = &fakeTarget{serverID: localServerID, rootPath: "/repo", baseRef: "HEAD"}
+	fh.summaryFn = func(_, root, _ string, _ bool) (kongrpc.FSGitSummaryOutput, bool, string) {
+		return kongrpc.FSGitSummaryOutput{
+			IsRepo: true,
+			Root:   root,
+			Files:  []kongrpc.FSGitFileChange{{Path: "main.go", Status: "M"}},
+		}, false, ""
+	}
+	fh.holdDiffs = true
+	ctrl := New(fh)
+	ctrl.RefreshPane("b1", false)
+	gp := ctrl.Pane("b1")
+	stale := gp.FileDiffs["main.go"]
+	if stale == nil || !stale.loading {
+		t.Fatalf("expected first diff fetch in flight, got %+v", stale)
+	}
+
+	ctrl.InvalidateRepo(localServerID, "/repo")
+	fresh := gp.FileDiffs["main.go"]
+	if fresh == nil || fresh == stale || !fresh.loading {
+		t.Fatalf("expected a new in-flight diff entry after invalidation, got %+v", fresh)
+	}
+
+	const diff = "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new\n"
+	fh.flushDiff(kongrpc.FSGitDiffOutput{IsRepo: true, Diff: diff}, nil)
+	if gp.FileDiffs["main.go"] != fresh || fresh.Data != nil {
+		t.Fatal("stale diff response resurrected a pre-invalidation entry")
+	}
+	fh.flushDiff(kongrpc.FSGitDiffOutput{IsRepo: true, Diff: diff}, nil)
+	if fresh.Data == nil {
+		t.Fatal("fresh diff response was not applied")
+	}
+}

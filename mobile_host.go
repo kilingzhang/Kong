@@ -214,7 +214,21 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 		return nil
 	}
 	rds := h.a.remoteDesktop().ResidentSessions()
-	sig := h.mobileFeedSignature() ^ (uint64(len(rds)) * 0x9e3779b97f4a7c15)
+	// Hash resident desktop identities, not just the count, so swapping one
+	// device for another cannot reuse stale host cards.
+	rdIDs := make([]string, 0, len(rds))
+	for _, rd := range rds {
+		rdIDs = append(rdIDs, rd.HostID+"\x00"+rd.Key)
+	}
+	slices.Sort(rdIDs)
+	var rdSig uint64 = 14695981039346656037
+	for _, id := range rdIDs {
+		for i := 0; i < len(id); i++ {
+			rdSig = (rdSig ^ uint64(id[i])) * 1099511628211
+		}
+		rdSig = (rdSig ^ 0xff) * 1099511628211
+	}
+	sig := h.mobileFeedSignature() ^ rdSig
 	if h.a.wsCtrl().IsDesktopPlatform() {
 		sig ^= 0x55aa
 	}

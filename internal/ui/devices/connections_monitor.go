@@ -159,6 +159,8 @@ type ConnMonitorState struct {
 	MediaLinks       []MediaLinkInfo
 	Rates            *ConnRateTracker
 	Scroll           ui.ScrollState
+	// Gen invalidates callbacks from a previous open/close cycle.
+	Gen uint64
 	// Poll refreshes the monitor on the scheduler while it is open.
 	Poll *kongrpc.Scheduled
 }
@@ -186,6 +188,7 @@ func (d *Controller) OpenConnectionsMonitorInSettings(focusHostID string) {
 
 func (d *Controller) openConnectionsMonitor(focusHostID string, inSettings uint8) {
 	d.ConnMonitor.Poll.Stop()
+	d.ConnMonitor.Gen++
 	d.ensureConnRates()
 	d.ConnMonitor.Open = true
 	d.ConnMonitor.OpenedInSettings = inSettings
@@ -213,6 +216,7 @@ func (d *Controller) openConnectionsMonitor(focusHostID string, inSettings uint8
 
 // CloseConnectionsMonitor closes the monitor dialog and stops its refresh.
 func (d *Controller) CloseConnectionsMonitor() {
+	d.ConnMonitor.Gen++
 	d.ConnMonitor.Open = false
 	d.ConnMonitor.Loading = false
 	d.ConnMonitor.Poll.Stop()
@@ -226,6 +230,7 @@ func (d *Controller) RefreshConnectionsMonitorOnce() {
 		return
 	}
 	d.ConnMonitor.Loading = true
+	gen := d.ConnMonitor.Gen
 
 	go func() {
 		ctx := context.Background()
@@ -237,6 +242,11 @@ func (d *Controller) RefreshConnectionsMonitorOnce() {
 		now := time.Now()
 
 		d.host.RunHubUIUpdate(func() {
+			if d.ConnMonitor.Gen != gen {
+				// The dialog was closed or reopened; a newer cycle owns the
+				// loading flag and state.
+				return
+			}
 			d.ConnMonitor.Loading = false
 			if !d.ConnMonitor.Open {
 				return

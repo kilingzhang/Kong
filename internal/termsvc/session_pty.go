@@ -335,6 +335,28 @@ func (s *session) readPTY(p ptyReadParams) {
 	s.svc.emitIndex()
 }
 
+// markSpawnFailed records that the session has no process and no terminal after
+// a failed restart, and wakes attached viewers with the exit state.
+func (s *session) markSpawnFailed() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.exited = true
+	s.exitCode = -1
+	s.updatedAt = time.Now().UTC()
+	info := s.infoLocked()
+	subs := s.subsLocked()
+	s.mu.Unlock()
+
+	for _, sub := range subs {
+		sub.enqueueMeta(info)
+	}
+	s.svc.emitEvent(kongproto.Event{TerminalID: s.id, Kind: "exited", ExitCode: -1})
+	s.svc.emitIndex()
+}
+
 func (s *session) recordToolLimitExit(proc *ptyProc, receipt *toolLimitReceipt, code int, waitErr error) {
 	defer receipt.file.Close()
 	if waitErr != nil || s.svc.toolLimitExit == nil {
@@ -600,6 +622,9 @@ func (s *session) restart(newCwd string, newCmd []string) (kongproto.SessionInfo
 	terminateProcessAndTerm(oldTerm, oldProc, oldReadDone)
 
 	if err := s.startProcess(cwd, cmdArgs, true); err != nil {
+		// The old terminal is already gone; without an exit state attached
+		// viewers would wait forever for frames that will never arrive.
+		s.markSpawnFailed()
 		return kongproto.SessionInfo{}, err
 	}
 

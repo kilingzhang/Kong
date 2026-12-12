@@ -253,8 +253,8 @@ func (h *settingsHost) TriggerSystemPermission(targetServerID, permID, action st
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
 		reason := h.runRemotePermissionAction(ctx, target, permID, action)
-		h.a.gwMgr().RefreshServerStatus()
 		mygo.RunOnMain(func() {
+			h.a.gwMgr().RefreshServerStatus()
 			h.remotePerms.finish(target, permID, reason)
 			h.InvalidateSettingsWindow()
 		})

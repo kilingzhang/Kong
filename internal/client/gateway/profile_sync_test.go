@@ -169,6 +169,46 @@ func TestProfileSyncApplyPushAndNodeConfig(t *testing.T) {
 	}
 }
 
+func TestProfileSyncPrefsChangeBeforeHydrationSurvivesServerProfile(t *testing.T) {
+	var pushed int
+	host := &fakeProfileSyncHost{
+		prefs:   prefs.Default(),
+		configs: make(map[string]kongproto.NodeConfig),
+		gw: &stubGatewayClient{
+			callFn: func(_ context.Context, _ string, method string, params, out any) error {
+				if method == "config.mesh.set" {
+					pushed++
+					req := params.(map[string]any)["profile"].(kongproto.MeshProfile)
+					req.Revision = 8
+					*out.(*kongproto.MeshProfile) = req
+				}
+				return nil
+			},
+		},
+	}
+	ps := NewProfileSync(host)
+	host.prefs.Interface.FontSize = 17
+	ps.PushMeshProfileAsync()
+	if ps.Loaded() {
+		t.Fatal("PushMeshProfileAsync must not mark the profile loaded")
+	}
+
+	serverMP := kongproto.DefaultMeshProfile()
+	serverMP.Revision = 7
+	serverMP.Interface.FontSize = 13
+	ps.ApplyServerLive(serverMP)
+
+	if !ps.Loaded() {
+		t.Fatal("ApplyServerLive should hydrate the profile")
+	}
+	if got := host.prefs.Interface.FontSize; got != 17 {
+		t.Fatalf("local change before hydration was overwritten: font size = %v, want 17", got)
+	}
+	if pushed == 0 {
+		t.Fatal("pending pre-hydration change was not pushed after hydration")
+	}
+}
+
 func TestProfileSyncReconciledServerResponses(t *testing.T) {
 	for _, nonInline := range []bool{false, true} {
 		mode := "inline"

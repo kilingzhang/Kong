@@ -142,6 +142,11 @@ func (c *ScheduledTasksController) callTaskNodeRPC(
 	}
 	c.host.RunAgentRPC(func() {
 		ctx := context.Background()
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
 		err := c.host.CallServerNode(ctx, sid, method, in, out)
 		c.host.PostUIUpdate(func() {
 			if err == nil && refreshOnOK {

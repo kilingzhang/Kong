@@ -109,15 +109,25 @@ func (s *ProfileSync) ApplyServerLive(mp kongproto.MeshProfile) {
 		(mp.Revision == s.serverProfile.Revision && !prefs.MeshProfilesVisuallyEqual(s.serverProfile, mp)) {
 		s.serverProfile = mp
 	}
-	if s.dirty && s.loaded {
+	if s.dirty {
+		clientProf := s.meshProfile
+		if !s.loaded {
+			// Prefs changed before the first hydration. Project them so the
+			// incoming server profile is reconciled against the local edit
+			// instead of silently overwriting it.
+			if p := s.host.Prefs(); p != nil {
+				clientProf = prefs.PrefsToMeshProfile(*p, kongproto.MeshProfile{})
+			}
+		}
 		var basePtr *kongproto.MeshProfile
 		if prevServerBase.Version != 0 {
 			cp := prevServerBase
 			basePtr = &cp
 		}
-		reconciled := kongrpc.ReconcileClientMeshProfileSet(mp, basePtr, s.meshProfile)
+		reconciled := kongrpc.ReconcileClientMeshProfileSet(mp, basePtr, clientProf)
 		kongrpc.NormalizeMeshProfile(&reconciled)
 		s.meshProfile = reconciled
+		s.loaded = true
 		alreadySynced := prefs.MeshProfilesVisuallyEqual(mp, reconciled)
 		if alreadySynced {
 			s.dirty = false
@@ -164,6 +174,11 @@ func (s *ProfileSync) PushMeshProfileAsync() {
 	dirty := s.dirty
 	s.mu.RUnlock()
 	if !loaded {
+		// No server profile yet. Keep the change marked dirty so the first
+		// hydration reconciles and pushes it instead of dropping it.
+		s.mu.Lock()
+		s.dirty = true
+		s.mu.Unlock()
 		return
 	}
 	if serverBase.Version == 0 {

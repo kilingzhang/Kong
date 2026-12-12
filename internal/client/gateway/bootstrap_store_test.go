@@ -396,3 +396,45 @@ func TestResolveSelectedBootstrapGatewayPrunesStaleICloudOnLiveSnapshotOnly(t *t
 		t.Fatal("expected removed iCloud gateway secret to be deleted from keychain")
 	}
 }
+
+func TestBootstrapStoreHostIDChangeMovesKeychainToken(t *testing.T) {
+	dir := t.TempDir()
+	secrets := &memBootstrapSecrets{}
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(dir, gateway.BootstrapGatewaysFileName), secrets)
+
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "host:old-id",
+		HostID:    "hostid:home",
+		Label:     "Home Mac",
+		Source:    "paired",
+		Token:     "tok-old-account",
+		Endpoints: []string{"https://192.168.1.10:8421"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(gateway.BootstrapGateway{
+		ID:        "host:new-id",
+		HostID:    "hostid:home",
+		Endpoints: []string{"https://192.168.1.10:8421"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	list := store.List()
+	if len(list) != 1 || list[0].ID != "host:new-id" {
+		t.Fatalf("rename should replace the entry, got %+v", list)
+	}
+	if raw, err := secrets.Get("host:new-id"); err != nil || string(raw) != "tok-old-account" {
+		t.Fatalf("token not moved to new account: raw=%q err=%v", raw, err)
+	}
+	if _, err := secrets.Get("host:old-id"); err == nil {
+		t.Fatal("old Keychain account still exists after host ID change")
+	}
+	if err := store.Load(); err != nil {
+		t.Fatal(err)
+	}
+	list = store.List()
+	if len(list) != 1 || list[0].Token != "tok-old-account" {
+		t.Fatalf("reloaded entry lost the token: %+v", list)
+	}
+}

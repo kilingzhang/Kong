@@ -25,6 +25,11 @@ type fakeHost struct {
 	diffCalls    int
 	branchCalls  int
 	invalids     int
+
+	holdBranches    bool
+	holdDiffs       bool
+	pendingBranches []func(kongrpc.FSGitBranchesOutput, error)
+	pendingDiffs    []func(kongrpc.FSGitDiffOutput, error)
 }
 
 func newFakeHost() *fakeHost {
@@ -85,16 +90,45 @@ func (f *fakeHost) GitSummary(serverID, rootPath, baseRef string, force bool) (k
 
 func (f *fakeHost) FetchBranches(_, _ string, onDone func(kongrpc.FSGitBranchesOutput, error)) {
 	f.branchCalls++
+	if f.holdBranches {
+		f.pendingBranches = append(f.pendingBranches, onDone)
+		return
+	}
 	if onDone != nil {
 		onDone(kongrpc.FSGitBranchesOutput{IsRepo: true}, nil)
 	}
 }
 
+// flushBranch delivers the oldest held branch response, modelling an async
+// fetch that completes after the pane state moved on.
+func (f *fakeHost) flushBranch(out kongrpc.FSGitBranchesOutput, err error) {
+	if len(f.pendingBranches) == 0 {
+		return
+	}
+	cb := f.pendingBranches[0]
+	f.pendingBranches = f.pendingBranches[1:]
+	cb(out, err)
+}
+
 func (f *fakeHost) FetchDiff(_ string, _ kongrpc.FSGitDiffInput, onDone func(kongrpc.FSGitDiffOutput, error)) {
 	f.diffCalls++
+	if f.holdDiffs {
+		f.pendingDiffs = append(f.pendingDiffs, onDone)
+		return
+	}
 	if onDone != nil {
 		onDone(kongrpc.FSGitDiffOutput{}, nil)
 	}
+}
+
+// flushDiff delivers the oldest held diff response.
+func (f *fakeHost) flushDiff(out kongrpc.FSGitDiffOutput, err error) {
+	if len(f.pendingDiffs) == 0 {
+		return
+	}
+	cb := f.pendingDiffs[0]
+	f.pendingDiffs = f.pendingDiffs[1:]
+	cb(out, err)
 }
 
 func (f *fakeHost) InvalidateAllWindows() {
@@ -138,9 +172,9 @@ func (f *fakeHost) AttachSelectable(_ *ui.Context, _ string, _ kit.TextSelection
 func (f *fakeHost) RenderSelectionOverlay(_ *ui.Context, _ ui.Element, _ SelectionOverlayArgs) {}
 func (f *fakeHost) RenderSummaryActionButton(_ *ui.Context, _ kit.Palette, _ kit.AgentSurfaceSpec, _ locales.Messages, _ string, _ bool) {
 }
-func (f *fakeHost) OpenFilePreview(_, _, _, _ string)                            {}
+func (f *fakeHost) OpenFilePreview(_, _, _, _ string)                                        {}
 func (f *fakeHost) RenderMobileTopScrollEdge(_ *ui.Context, _ string, _ ui.Color, _ float32) {}
-func (f *fakeHost) SendReviewCommentsToAgent(_ *ui.Context, _, _ string) bool   { return false }
+func (f *fakeHost) SendReviewCommentsToAgent(_ *ui.Context, _, _ string) bool                { return false }
 func (f *fakeHost) BindAdaptiveSheetGesture(_ *ui.Context, _ ui.Element, _ ui.Element, _ AdaptiveSheetGestureOpts) bool {
 	return false
 }

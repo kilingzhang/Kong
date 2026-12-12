@@ -223,6 +223,18 @@ func (g *Manager) CloseClientCache() {
 	if g == nil {
 		return
 	}
+	// Sessions with a pending debounced save are written synchronously before
+	// the store closes, so quitting the app does not drop the latest view.
+	g.rt.Cache.Mu.Lock()
+	pending := make([]string, 0, len(g.rt.Cache.SessionTimers))
+	for sid := range g.rt.Cache.SessionTimers {
+		pending = append(pending, sid)
+	}
+	g.rt.Cache.Mu.Unlock()
+	sort.Strings(pending)
+	for _, sid := range pending {
+		g.flushClientCacheSaveSessionOnMain(sid, true)
+	}
 	g.rt.Cache.Mu.Lock()
 	for k, t := range g.rt.Cache.IndexTimers {
 		if t != nil {
@@ -527,6 +539,14 @@ func (g *Manager) ScheduleClientCacheSaveSession(sessionID string) {
 }
 
 func (g *Manager) FlushClientCacheSaveSessionOnMain(sessionID string) {
+	g.flushClientCacheSaveSessionOnMain(sessionID, false)
+}
+
+// flushClientCacheSaveSessionOnMain persists one session view. syncWrite saves
+// on the calling goroutine so CloseClientCache can finish before the store
+// closes; otherwise the save runs in the background and a failure restores the
+// dirty flag so the next flush retries it.
+func (g *Manager) flushClientCacheSaveSessionOnMain(sessionID string, syncWrite bool) {
 	g.rt.Cache.Mu.Lock()
 	st := g.rt.Cache.Store
 	timer := g.rt.Cache.SessionTimers[sessionID]
@@ -561,8 +581,20 @@ func (g *Manager) FlushClientCacheSaveSessionOnMain(sessionID string) {
 		UpdatedAtMs: time.Now().UnixMilli(),
 		Hydrate:     hyd,
 	}
+	if syncWrite {
+		if err := st.SaveSession(entry); err != nil {
+			sv.CacheDirty = true
+		}
+		return
+	}
 	go func() {
-		_ = st.SaveSession(entry)
+		if err := st.SaveSession(entry); err != nil {
+			g.RunHubUIUpdate(func() {
+				if cur := g.host.LookupSessionCore(sessionID); cur != nil {
+					cur.CacheDirty = true
+				}
+			})
+		}
 	}()
 }
 
@@ -703,6 +735,7 @@ func turnItemFromRenderItem(ri *agentchat.RenderItem) agentproto.TurnItem {
 		Changes:             append([]agentproto.FileChangeMeta(nil), ri.Changes...),
 		ToolServer:          ri.ToolServer,
 		ToolName:            ri.ToolName,
+		McpApp:              ri.McpApp.Clone(),
 		Query:               ri.Query,
 		Status:              ri.Status,
 		StartedAtMs:         ri.StartedAtMs,

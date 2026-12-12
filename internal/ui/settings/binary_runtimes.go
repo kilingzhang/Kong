@@ -13,6 +13,10 @@ import (
 	"kong/internal/ui/kit"
 )
 
+// binaryStatusTimeout bounds provider.binary.status refreshes so a hung
+// server cannot leave the settings spinners running forever.
+const binaryStatusTimeout = 15 * time.Second
+
 func (s *Controller) RunOnCodexBinaryMain(fn func()) {
 	rt := s.host.ProviderRuntime()
 	if rt.CodexBin != nil && rt.CodexBin.BinaryDispatchMain != nil {
@@ -109,11 +113,13 @@ func (s *Controller) RefreshCodexBinaryStatusAsync() {
 	gen := rt.Server.Gen
 	rt.CodexBin.BinaryLoading = true
 	gw.RunAgentRPC(func() {
-		ctx := context.Background()
+		ctx, cancel := context.WithTimeout(context.Background(), binaryStatusTimeout)
+		defer cancel()
 		var st agentproto.ProviderBinaryState
 		err := gw.CallServerNode(ctx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &st)
 		s.RunOnCodexBinaryMain(func() {
 			if rt.Server.Gen != gen {
+				rt.CodexBin.BinaryLoading = false
 				return
 			}
 			rt.CodexBin.BinaryLoading = false
@@ -136,18 +142,29 @@ func (s *Controller) RunCodexBinaryRPC(method string, payload any, timeout time.
 	s.host.InvalidateAllWindows()
 	gw.RunAgentRPC(func() {
 		ctx := context.Background()
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
 		var st agentproto.ProviderBinaryState
 		err := gw.CallServerNode(ctx, kit.LocalServerID, method, payload, &st)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx := context.Background()
+			if timeout > 0 {
+				var refCancel context.CancelFunc
+				refCtx, refCancel = context.WithTimeout(refCtx, timeout)
+				defer refCancel()
+			}
 			if rErr := gw.CallServerNode(refCtx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineCodex}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 		}
 		s.RunOnCodexBinaryMain(func() {
 			if rt.Server.Gen != gen {
+				rt.CodexBin.BinaryReqBusy = false
 				return
 			}
 			rt.CodexBin.BinaryReqBusy = false
@@ -274,11 +291,13 @@ func (s *Controller) RefreshAntigravityBinaryStatusAsync() {
 	gen := rt.Server.Gen
 	rt.AgyBin.AgyBinaryLoading = true
 	gw.RunAgentRPC(func() {
-		ctx := context.Background()
+		ctx, cancel := context.WithTimeout(context.Background(), binaryStatusTimeout)
+		defer cancel()
 		var st agentproto.ProviderBinaryState
 		err := gw.CallServerNode(ctx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &st)
 		s.RunOnCodexBinaryMain(func() {
 			if rt.Server.Gen != gen {
+				rt.AgyBin.AgyBinaryLoading = false
 				return
 			}
 			rt.AgyBin.AgyBinaryLoading = false
@@ -301,18 +320,29 @@ func (s *Controller) RunAntigravityBinaryRPC(method string, payload any, timeout
 	s.host.InvalidateAllWindows()
 	gw.RunAgentRPC(func() {
 		ctx := context.Background()
+		if timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
 		var st agentproto.ProviderBinaryState
 		err := gw.CallServerNode(ctx, kit.LocalServerID, method, payload, &st)
 		var refreshed agentproto.ProviderBinaryState
 		var refreshedOK bool
 		if err != nil {
 			refCtx := context.Background()
+			if timeout > 0 {
+				var refCancel context.CancelFunc
+				refCtx, refCancel = context.WithTimeout(refCtx, timeout)
+				defer refCancel()
+			}
 			if rErr := gw.CallServerNode(refCtx, kit.LocalServerID, "provider.binary.status", map[string]any{"driver": agentproto.EngineAntigravity}, &refreshed); rErr == nil && refreshed.Driver != "" {
 				refreshedOK = true
 			}
 		}
 		s.RunOnCodexBinaryMain(func() {
 			if rt.Server.Gen != gen {
+				rt.AgyBin.AgyBinaryReqBusy = false
 				return
 			}
 			rt.AgyBin.AgyBinaryReqBusy = false

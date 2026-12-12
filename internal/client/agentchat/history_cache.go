@@ -47,6 +47,10 @@ func historyStringBytes(values ...string) int {
 func renderHistoryItemBytes(it *RenderItem) int {
 	n := int(unsafe.Sizeof(*it)) + historyStringBytes(it.ID, it.TurnID, it.Text, it.ThoughtSummary, it.ThoughtText,
 		it.Command, it.Cwd, it.Output, it.Query, it.ToolName, it.ToolServer, it.ProcessID, it.UIKey)
+	if it.McpApp != nil {
+		n += int(unsafe.Sizeof(*it.McpApp)) + historyStringBytes(it.McpApp.Server, it.McpApp.Tool, it.McpApp.ResourceURI,
+			it.McpApp.DisplayMode, it.McpApp.EnvironmentID) + len(it.McpApp.Arguments) + len(it.McpApp.Result)
+	}
 	n += cap(it.Actions)*int(unsafe.Sizeof(agentproto.CommandActionMeta{})) + cap(it.Changes)*int(unsafe.Sizeof(agentproto.FileChangeMeta{}))
 	for _, action := range it.Actions {
 		n += historyStringBytes(action.Path, action.Name, action.Query, action.Command)

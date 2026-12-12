@@ -400,13 +400,8 @@ func (a *app) restoreCreationUISnapshot(path string) {
 			ActiveWindowID: snap.ActiveWindowID,
 			Blocks:         snap.Blocks,
 			NextID:         maxSuffix + 1,
-			OnDeleteBlock: func(blockID string) {
-				a.explorer().DestroyFilePreviewPane(blockID)
-				a.explorer().DestroyExplorerPane(blockID)
-				a.gitPanel().DestroyPane(blockID)
-				a.wsCtrl().DestroyRightPanelPane(blockID)
-				delete(a.chatCtrl().State.Panes, blockID)
-			},
+			OnCloseBlock:   a.wsCtrl().ParkSideChatPanesForClosingBlock,
+			OnDeleteBlock:  a.deletePaneBlock,
 		}
 		if a.layout.ActiveWindow() == nil && len(a.layout.Windows) > 0 {
 			a.layout.ActiveWindowID = a.layout.Windows[0].ID

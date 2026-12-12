@@ -116,6 +116,7 @@ func (c *Controller) ToggleAudioPlayback(pathOrURI string) {
 	pb.pos = 0
 	pb.dur = dur
 	pb.errMsg = ""
+	delete(pb.errs, source)
 	pb.mu.Unlock()
 
 	pl.Play()
@@ -180,6 +181,32 @@ func (c *Controller) SeekAudioPlayback(frac float64) {
 	c.invalidateWindows()
 }
 
+const playbackErrorLimit = 64
+
+// setPlaybackError records a playback failure for source without disturbing the
+// clip that is currently playing or paused.
+func (c *Controller) setPlaybackError(source, msg string) {
+	if c == nil || source == "" || msg == "" {
+		return
+	}
+	pb := &c.Playback
+	pb.mu.Lock()
+	if pb.errs == nil {
+		pb.errs = make(map[string]string)
+	}
+	if len(pb.errs) >= playbackErrorLimit {
+		for k := range pb.errs {
+			if k != source {
+				delete(pb.errs, k)
+				break
+			}
+		}
+	}
+	pb.errs[source] = msg
+	pb.mu.Unlock()
+	c.invalidateWindows()
+}
+
 // AudioPlaybackState returns playback status and position for pathOrURI.
 func (c *Controller) AudioPlaybackState(pathOrURI string) (active, playing bool, pos, dur time.Duration, errMsg string) {
 	if c == nil {
@@ -193,8 +220,9 @@ func (c *Controller) AudioPlaybackState(pathOrURI string) (active, playing bool,
 	pb := &c.Playback
 	pb.mu.Lock()
 	if pb.source != source {
+		errMsg = pb.errs[source]
 		pb.mu.Unlock()
-		return false, false, 0, 0, ""
+		return false, false, 0, 0, errMsg
 	}
 	pl := pb.player
 	playing = pb.playing
