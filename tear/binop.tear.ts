@@ -2,7 +2,7 @@
 // CLI install/update/check/remove. It drives begin, progress, finish, cancel
 // and reset actions and checks that stale op ids never mutate state, cancel is
 // idempotent, and every finish path lands in the phase its contract promises.
-import { assert, choice, expect, g, generated, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, g, generated, host, test, type Choice } from "@anomaly/tear/mbt";
 import { BridgeProc, bridgeBin } from "./lib/bridge";
 
 type TermVariant = "plain" | "cancel_ctx" | "err_canceled" | "deadline_no_detail" | "deadline_with_detail";
@@ -300,9 +300,6 @@ export default test<Act, State, { binop: typeof binop }>({
             // FinishErr documents "failed (including deadline exceeded)": a
             // deadline without a display string is still a failure, never a
             // user cancellation.
-            if (after.phase !== "failed") {
-              knownBug("deadline-timeout-reported-as-cancel");
-            }
             expect(after.phase, "finish-err-deadline-nodetail").toEqual("failed");
             expect(after.errorKind, "finish-err-deadline-nodetail-kind").toEqual(kind);
             expect(after.errorDetail, "finish-err-deadline-nodetail-detail").toEqual(detail);

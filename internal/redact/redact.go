@@ -60,14 +60,69 @@ func UserPathsForHome(s, home string) string {
 	if home != "" {
 		cleanHome := filepath.Clean(home)
 		if cleanHome != "/" && cleanHome != "." {
-			out = strings.ReplaceAll(out, cleanHome, "~")
+			out = replaceHomeInText(out, cleanHome)
 			escaped := strings.ReplaceAll(url.PathEscape(cleanHome), "%2F", "/")
 			if escaped != "" && escaped != cleanHome {
-				out = strings.ReplaceAll(out, escaped, "~")
+				out = replaceHomeInText(out, escaped)
 			}
 		}
 	}
 	return Secrets(out)
+}
+
+// replaceHomeInText replaces home with ~ only at a path-name boundary, so a
+// longer sibling name such as home+".txt" or home+":8080" survives intact.
+// It mirrors pathfmt.ReplaceHomeInText; internal/redact must not import the
+// pathfmt layer, so the boundary rule lives here too.
+func replaceHomeInText(s, home string) string {
+	home = filepath.Clean(strings.TrimSpace(home))
+	if s == "" || home == "" || home == "/" || home == "." {
+		return s
+	}
+	s = strings.ReplaceAll(s, home+string(filepath.Separator), "~/")
+	for start := 0; ; {
+		idx := strings.Index(s[start:], home)
+		if idx < 0 {
+			break
+		}
+		idx += start
+		end := idx + len(home)
+		if isHomePathEnd(s, end) {
+			s = s[:idx] + "~" + s[end:]
+			start = idx + 1
+			continue
+		}
+		start = end
+	}
+	return s
+}
+
+func isHomePathEnd(s string, end int) bool {
+	if end >= len(s) {
+		return true
+	}
+	b := s[end]
+	if isPathBoundary(b) {
+		return true
+	}
+	switch b {
+	case ',', '.', ':', ';', '!', '?':
+		if end+1 >= len(s) {
+			return true
+		}
+		next := s[end+1]
+		return next < 0x20 || next == ' ' || next == '\t' || next == '\n' || next == '\r' || isPathBoundary(next)
+	}
+	return false
+}
+
+func isPathBoundary(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', '"', '\'', '`',
+		'(', ')', '[', ']', '{', '}', '<', '>', '|', '/', '\\':
+		return true
+	}
+	return b < 0x20
 }
 
 // Line redacts one log line or JSON document for agent-readable output.

@@ -14,7 +14,13 @@
     "test:citation": "tear test citation.tear.ts --runs 100",
     "test:sessionsearch": "tear test sessionsearch.tear.ts --runs 50",
     "test:agentproto": "tear test agentproto.tear.ts --runs 50",
-    "test": "npm run test:batcher && npm run test:binop && npm run test:screen && npm run test:queue && npm run test:stream && npm run test:sysev && npm run test:drafts && npm run test:citation && npm run test:sessionsearch && npm run test:agentproto"
+    "test:portfwd": "tear test portfwd.tear.ts --runs 100",
+    "test:clientcache": "tear test clientcache.tear.ts --runs 50",
+    "test:profilesync": "tear test profilesync.tear.ts --runs 50",
+    "test:worktree": "tear test worktree.tear.ts --runs 30",
+    "test:termsvc": "tear test termsvc.tear.ts --runs 30",
+    "test:gitpanel": "tear test gitpanel.tear.ts --runs 30",
+    "test": "npm run test:batcher && npm run test:binop && npm run test:screen && npm run test:queue && npm run test:stream && npm run test:sysev && npm run test:drafts && npm run test:citation && npm run test:sessionsearch && npm run test:agentproto && npm run test:portfwd && npm run test:clientcache && npm run test:profilesync && npm run test:worktree && npm run test:termsvc && npm run test:gitpanel"
   },
   "devDependencies": {
     "@anomaly/tear": "^0.3.1"

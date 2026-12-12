@@ -5,7 +5,7 @@
 // from the saved segment cursor. The model asserts the same rollout produces
 // the same outline whether it is ingested in one pass or across an append
 // boundary, and that every user prompt stays searchable.
-import { assert, expect, g, generated, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, expect, g, generated, host, test, type Choice } from "@anomaly/tear/mbt";
 import { BridgeProc, bridgeBin } from "./lib/bridge";
 
 type Variant = "turn" | "local";
@@ -77,13 +77,7 @@ export default test<Act, State, { search: typeof sessionSearchHost }>({
     expect(r.controlHits ?? [], "control-hits").toEqual(["s1"]);
 
     // The outline must not depend on where the ingest boundary fell.
-    if (incrementalUsers.join("\u0000") !== controlUsers.join("\u0000")) {
-      knownBug("sessionsearch-resume-drops-user-prompt");
-    }
     expect(incrementalUsers, "incremental-users").toEqual(controlUsers);
-    if ((r.incrementalHits ?? []).length === 0) {
-      knownBug("sessionsearch-resume-drops-user-prompt");
-    }
     expect(r.incrementalHits ?? [], "incremental-search").toEqual(["s1"]);
     w.state.pending = null;
   },

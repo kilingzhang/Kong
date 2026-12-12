@@ -135,32 +135,54 @@ func parseSystemEventMultiStrict(raw string) ([]SystemEventEnvelope, bool) {
 	if !strings.HasPrefix(rest, systemEventOpenTag+"\n") {
 		return nil, false
 	}
-	closeMarker := "\n" + systemEventCloseTag
-	var out []SystemEventEnvelope
-	for len(rest) > 0 {
-		if !strings.HasPrefix(rest, systemEventOpenTag+"\n") {
-			return nil, false
-		}
-		bodyStart := len(systemEventOpenTag) + 1
-		relClose := strings.Index(rest[bodyStart:], closeMarker)
-		if relClose < 0 {
-			return nil, false
-		}
-		closeEnd := bodyStart + relClose + len(closeMarker)
-		if closeEnd < len(rest) && rest[closeEnd] != '\n' {
-			return nil, false
-		}
-		ev, ok := parseSystemEventStrict(rest[:closeEnd])
-		if !ok {
-			return nil, false
-		}
-		out = append(out, ev)
-		rest = strings.TrimSpace(rest[closeEnd:])
-	}
-	if len(out) == 0 {
+	out, ok := parseSystemEventBlocks(rest, make(map[string]bool))
+	if !ok || len(out) == 0 {
 		return nil, false
 	}
 	return out, true
+}
+
+// parseSystemEventBlocks parses rest as one or more canonical envelopes. A body may quote
+// the close marker verbatim, so a candidate close is only accepted when the text after it
+// is either empty or can itself be parsed as envelopes; otherwise the scan continues to
+// the next close marker. failed memoizes suffixes that cannot be parsed.
+func parseSystemEventBlocks(rest string, failed map[string]bool) ([]SystemEventEnvelope, bool) {
+	if rest == "" {
+		return nil, true
+	}
+	if failed[rest] {
+		return nil, false
+	}
+	if !strings.HasPrefix(rest, systemEventOpenTag+"\n") {
+		failed[rest] = true
+		return nil, false
+	}
+	closeMarker := "\n" + systemEventCloseTag
+	searchFrom := len(systemEventOpenTag) + 1
+	for {
+		relClose := strings.Index(rest[searchFrom:], closeMarker)
+		if relClose < 0 {
+			failed[rest] = true
+			return nil, false
+		}
+		closeEnd := searchFrom + relClose + len(closeMarker)
+		suffix := rest[closeEnd:]
+		if suffix == "" {
+			if ev, ok := parseSystemEventStrict(rest); ok {
+				return []SystemEventEnvelope{ev}, true
+			}
+			failed[rest] = true
+			return nil, false
+		}
+		if suffix[0] == '\n' {
+			if ev, ok := parseSystemEventStrict(rest[:closeEnd]); ok {
+				if tail, tailOK := parseSystemEventBlocks(strings.TrimSpace(suffix), failed); tailOK {
+					return append([]SystemEventEnvelope{ev}, tail...), true
+				}
+			}
+		}
+		searchFrom = closeEnd
+	}
 }
 
 func parseSystemEventStrict(raw string) (SystemEventEnvelope, bool) {

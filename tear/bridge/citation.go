@@ -46,6 +46,7 @@ type citationTextReply struct {
 	HrefPrefix              string `json:"hrefPrefix"`
 }
 
+//archlint:allow ARCH-STATE flat JSON-RPC reply schema for the Tear bridge
 type citationReply struct {
 	Valid             bool                     `json:"valid"`
 	Href              string                   `json:"href,omitempty"`

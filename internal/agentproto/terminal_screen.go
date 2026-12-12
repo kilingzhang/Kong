@@ -6,6 +6,14 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	// maxScreenColumns bounds one retained line so an oversized cursor address
+	// cannot expand the snapshot without limit.
+	maxScreenColumns = 4096
+	// maxPendingEscape bounds the escape prefix carried across Write calls.
+	maxPendingEscape = 64
+)
+
 // TerminalOutputScreenState incrementally reduces streaming command output
 // containing carriage returns (\r) or ANSI line-erase/cursor-up CSI sequences
 // into a compact visible text snapshot without retaining transient progress frames.
@@ -13,6 +21,9 @@ type TerminalOutputScreenState struct {
 	lines [][]rune
 	row   int
 	col   int
+	// pending carries an escape sequence split across Write calls so chunked
+	// output reduces exactly like the same bytes written at once.
+	pending string
 }
 
 // NeedsTerminalScreenState reports whether s contains control characters that
@@ -23,6 +34,10 @@ func NeedsTerminalScreenState(s string) bool {
 
 // Write applies delta onto the virtual screen buffer.
 func (st *TerminalOutputScreenState) Write(delta string) {
+	if st.pending != "" {
+		delta = st.pending + delta
+		st.pending = ""
+	}
 	if delta == "" {
 		return
 	}
@@ -49,7 +64,15 @@ func (st *TerminalOutputScreenState) Write(delta string) {
 			}
 			i++
 		case '\x1b':
-			i += st.consumeEscape(delta[i:])
+			n, incomplete := st.consumeEscape(delta[i:])
+			if incomplete {
+				if len(delta)-i <= maxPendingEscape {
+					st.pending = delta[i:]
+					return
+				}
+				return
+			}
+			i += n
 		default:
 			r, size := utf8.DecodeRuneInString(delta[i:])
 			if size <= 0 {
@@ -100,6 +123,9 @@ func (st *TerminalOutputScreenState) newline() {
 }
 
 func (st *TerminalOutputScreenState) putRune(r rune) {
+	if st.col >= maxScreenColumns {
+		return
+	}
 	st.ensureRow(st.row)
 	line := st.lines[st.row]
 	for len(line) < st.col {
@@ -114,12 +140,15 @@ func (st *TerminalOutputScreenState) putRune(r rune) {
 	st.col++
 }
 
-func (st *TerminalOutputScreenState) consumeEscape(seq string) int {
+// consumeEscape reports how many bytes of seq belong to the escape sequence at
+// its start. incomplete is true when seq ends in the middle of a sequence the
+// caller should retry once more bytes arrive.
+func (st *TerminalOutputScreenState) consumeEscape(seq string) (n int, incomplete bool) {
 	if len(seq) < 2 {
-		return len(seq)
+		return len(seq), true
 	}
 	if seq[1] != '[' {
-		return 2
+		return 2, false
 	}
 	end := 2
 	for end < len(seq) {
@@ -127,11 +156,11 @@ func (st *TerminalOutputScreenState) consumeEscape(seq string) int {
 		if c >= 0x40 && c <= 0x7e {
 			param := seq[2:end]
 			st.handleCSI(c, param)
-			return end + 1
+			return end + 1, false
 		}
 		end++
 	}
-	return len(seq)
+	return len(seq), true
 }
 
 func (st *TerminalOutputScreenState) handleCSI(cmd byte, param string) {
@@ -173,6 +202,6 @@ func (st *TerminalOutputScreenState) handleCSI(cmd byte, param string) {
 				n = parsed
 			}
 		}
-		st.col = n - 1
+		st.col = min(n-1, maxScreenColumns)
 	}
 }

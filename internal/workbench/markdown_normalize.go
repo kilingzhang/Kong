@@ -119,6 +119,7 @@ func NormalizeMarkdownFileDestinations(src string) string {
 }
 
 func parseOpeningMarkdownFence(line string) (byte, int) {
+	_, line = splitMarkdownQuotePrefix(line)
 	i := 0
 	for i < len(line) && i < 3 && line[i] == ' ' {
 		i++
@@ -142,6 +143,7 @@ func parseOpeningMarkdownFence(line string) (byte, int) {
 }
 
 func isClosingMarkdownFence(line string, fenceChar byte, fenceLen int) bool {
+	_, line = splitMarkdownQuotePrefix(line)
 	i := 0
 	for i < len(line) && i < 3 && line[i] == ' ' {
 		i++

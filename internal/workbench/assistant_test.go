@@ -78,6 +78,16 @@ func TestNormalizeMarkdownFileDestinations(t *testing.T) {
 			in:   "> Preview:\n> ![a](/Users/dev/Application Support/a.png)",
 			want: "> Preview:\n>\n> ![a](</Users/dev/Application Support/a.png>)",
 		},
+		{
+			name: "links inside a blockquoted fence untouched",
+			in:   "> ```markdown\n> ![a](/Users/dev/Application Support/a.png)\n> ```\n> ![b](/Users/dev/Application Support/b.png)",
+			want: "> ```markdown\n> ![a](/Users/dev/Application Support/a.png)\n> ```\n> ![b](</Users/dev/Application Support/b.png>)",
+		},
+		{
+			name: "nested blockquoted fence untouched",
+			in:   "> > ```\n> > [doc](/Users/dev/Application Support/readme.md)\n> > ```",
+			want: "> > ```\n> > [doc](/Users/dev/Application Support/readme.md)\n> > ```",
+		},
 	}
 
 	for _, tc := range tests {

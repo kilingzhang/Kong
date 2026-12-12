@@ -572,6 +572,63 @@ func main() {
 	}
 }
 
+func TestTearModelBridgeMayImportClientPackages(t *testing.T) {
+	tmp := t.TempDir()
+	writeFiles(t, tmp, map[string]string{
+		"go.mod":                        "module kong\n\ngo 1.24\n",
+		"internal/clientcache/cache.go": "package clientcache\n\nconst Name = 1\n",
+		"tear/bridge/main.go": `package main
+
+import "kong/internal/clientcache"
+
+func main() {
+	_ = clientcache.Name
+}
+`,
+	})
+	vs, err := CheckRepo(Options{RootDir: tmp})
+	if err != nil {
+		t.Fatalf("CheckRepo: %v", err)
+	}
+	for _, v := range vs {
+		if v.Code == CodeLayer && strings.Contains(v.Summary, "tear/bridge") {
+			t.Fatalf("tear model bridge layer violation: %s", FormatViolations(vs))
+		}
+	}
+}
+
+func TestTearModelBridgeMayImportUIPackages(t *testing.T) {
+	tmp := t.TempDir()
+	writeFiles(t, tmp, map[string]string{
+		"go.mod":                         "module kong\n\ngo 1.24\n",
+		"internal/ui/kit/kit.go":         "package kit\n\nconst Name = 1\n",
+		"internal/ui/chat/gitpanel/c.go": "package gitpanel\n\nconst Name = 2\n",
+		"tear/bridge/main.go": `package main
+
+import (
+	"kong/internal/ui/chat/gitpanel"
+	"kong/internal/ui/kit"
+	"github.com/egoist/mygo/ui"
+)
+
+func main() {
+	_ = kit.Name
+	_ = gitpanel.Name
+	_ = ui.Context{}
+}
+`,
+	})
+	vs, err := CheckRepo(Options{RootDir: tmp})
+	if err != nil {
+		t.Fatalf("CheckRepo: %v", err)
+	}
+	for _, v := range vs {
+		if v.Code == CodeLayer && strings.Contains(v.Summary, "tear/bridge") {
+			t.Fatalf("tear model bridge layer violation: %s", FormatViolations(vs))
+		}
+	}
+}
+
 func TestStage03TestFileAndLoopSubprocessChecks(t *testing.T) {
 	t.Run("same-package internal test layering blocked while external test allowed", func(t *testing.T) {
 		tmp := t.TempDir()

@@ -17,7 +17,7 @@ indexes the findings from the full repository scan.
 
 | Path | Purpose |
 |---|---|
-| `bridge/main.go` | Go bridge: `--target batcher`, `binop`, `screen`, `queue`, `stream`, `sysev`, `drafts`, `citation`, `sessionsearch`, `agentproto` |
+| `bridge/main.go` | Go bridge: `--target batcher`, `binop`, `screen`, `queue`, `stream`, `sysev`, `drafts`, `citation`, `sessionsearch`, `agentproto`, `portfwd`, `clientcache`, `profilesync`, `worktree`, `termsvc`, `gitpanel` |
 | `bridge/queue.go` | Hermetic `agentsvc.Service`, mock Claude driver, queue/dedup ops |
 | `bridge/stream.go` | Session event replay ring: emit, last seq, replay from a cursor |
 | `bridge/sysev.go` | System event channel, unified drain, failure/interleave hooks |
@@ -25,6 +25,12 @@ indexes the findings from the full repository scan.
 | `bridge/citation.go` | Citation codec: serialize/collect, rewrite paths, selector ranges |
 | `bridge/sessionsearch.go` | Codex rollout ingest: incremental append vs single pass |
 | `bridge/agentproto.go` | System event envelope format/parse round trips |
+| `bridge/portfwd.go` | Port-forward listener manager with loopback echo streams |
+| `bridge/clientcache.go` | Client mirror cache: session/node persistence, LRU, reopen |
+| `bridge/profilesync.go` | Mesh profile sync against a scripted inline gateway |
+| `bridge/worktree.go` | Worktree leases over a throwaway git repository |
+| `bridge/termsvc.go` | Real terminal service with `/bin/sh` children and closed history |
+| `bridge/gitpanel.go` | Git changes controller with a scripted async host |
 | `lib/bridge.ts` | Spawns the bridge and speaks its request/reply protocol |
 | `batcher.tear.ts` | `agentsvc.DeltaBatcher`: coalescing, flushes, chunking, close |
 | `binop.tear.ts` | `agentsvc.BinaryOpTracker`: install/update/check/remove lifecycle |
@@ -36,6 +42,12 @@ indexes the findings from the full repository scan.
 | `citation.tear.ts` | Quote and file citations: wire form, href, rewrite, readability |
 | `sessionsearch.tear.ts` | Rollout resume: an appended chunk must match a single pass |
 | `agentproto.tear.ts` | Envelope round trip, header sanitizing, close tags in bodies |
+| `portfwd.tear.ts` | Forward rules, stream totals, echo/EOF, dial failures, close-all |
+| `clientcache.tear.ts` | Session/node mirror, cascade delete, oversized drop, 64-entry LRU |
+| `profilesync.tear.ts` | Hydration, live apply, dirty reconcile, push retry, gateway reset |
+| `worktree.tear.ts` | Lease acquire/release, dirty protection, reclaim rules, reload |
+| `termsvc.tear.ts` | Create/resize/restart failures, binds, close counts, history ring |
+| `gitpanel.tear.ts` | Pane refresh, async branch/diff guards, invalidation, selection |
 | `smoke.tear.ts` | Minimal in-process sanity test for the Tear setup |
 
 ## Run
@@ -54,15 +66,19 @@ npx tear test drafts.tear.ts --runs 200
 npx tear test citation.tear.ts --runs 100
 npx tear test sessionsearch.tear.ts --runs 50
 npx tear test agentproto.tear.ts --runs 50
+npx tear test portfwd.tear.ts --runs 100
+npx tear test clientcache.tear.ts --runs 50
+npx tear test profilesync.tear.ts --runs 50
+npx tear test worktree.tear.ts --runs 30
+npx tear test termsvc.tear.ts --runs 30
+npx tear test gitpanel.tear.ts --runs 30
 ```
 
-`npm test` runs all ten. `--seed N` reruns a search; a failure prints its own
-`--replay tpbt1_…` command. Known bugs found by a model are declared with
-`knownBug(...)`, so a normal run skips them and keeps exploring; add
-`--masks run` to fail on them and print a replay token. The binop, screen,
-sessionsearch and agentproto models use `knownBug` for findings 1-3 and 8-9;
-the queue, stream, sysev, drafts and citation models have no masked bugs since
-findings 4-7 were fixed and the citation model found none.
+`npm test` runs all sixteen. `--seed N` reruns a search; a failure prints its own
+`--replay tpbt1_…` command. Tear also supports `knownBug(...)` declarations,
+which mark a known finding without hiding the rest of the model; a normal run
+skips them and `--masks run` fails on them. No model currently uses
+`knownBug`: every finding recorded here is fixed and asserted directly.
 
 The queue target builds a real `agentsvc.Service` in `.bin/queue-state` with a
 mock Claude driver, so `DrainNextQueuedTurn` and `SteerQueuedTurn` start turns
@@ -115,45 +131,80 @@ including hostile bodies (embedded close tags, blank headers, CRLF, oversized
 comments) and multi-block prompts, and checks that formatting sanitizes header
 values while a body round-trips unchanged.
 
+The portfwd target owns a real `portfwd.ListenerManager` plus a loopback echo
+server. It opens rules over generated local ports, refuses duplicate rule ids,
+invalid binds, and targets the validator rejects, connects through accepted
+streams to check the echoed payload and per-rule stream totals, replaces the
+tunnel dial with an error to observe the EOF path, and asserts that close,
+close-all, and an independent snapshot agree with the model.
+
+The clientcache target runs `clientcache.Open` over a temp store and tracks
+exact session/node rows. It covers empty and empty-hydrate saves (no rows),
+node upserts, node deletion cascading to sessions by server id, silently
+dropped entries over the 4 MiB single-entry cap, reopening the store, and the
+64-entry LRU whose survivor set is computed from the model's access ticks.
+
+The profilesync target drives `gateway.ProfileSync` against an inline fake
+gateway that accepts (next revision), fails, or ignores the pushed field like
+an older server. The model tracks the projected client profile, the private
+server base, and the fake server separately, so it can predict dirty
+reconciliation (including the zero-revision pre-hydration projection), the
+conditional push, applyReconciled outcomes, failed pushes that stay dirty, and
+gateway-switch reset.
+
+The worktree target runs a real `agentsvc/worktree.Manager` against a throwaway
+git repository with isolated git config. It covers acquire refusals (invalid
+project id, missing root, branch already checked out), dirty release
+protection, force release, record-only branch updates, orphan reclamation that
+preserves session/creation and dirty leases, status sampling from real
+`git worktree list` output, and reload from the persisted lease store.
+
+The termsvc target creates real `/bin/sh` PTY sessions through a
+`termsvc.Service`. It checks create/list/get ordering and defaults, duplicate
+id, invalid command, and bad cwd refusals, resize bounds, clear, restart
+command reuse and replacement, bad-cwd restarts that still replace the stored
+command, spawn failures that leave an exited session with code -1, agent
+binding, close-by-project/agent counts, the 16-entry closed-history ring with
+oldest eviction, and shutdown behavior.
+
+The gitpanel target drives the real `gitpanel.Controller` with a scripted host
+that can hold and flush branch/diff callbacks. It tracks summary mode
+(ok/async/error), the early-return rules, selection fallback, diff payload
+states (text, binary, error), stale generation and stale cache-entry guards,
+pane destroy/recreate, and `InvalidateRepo` clearing diffs before the forced
+refresh. The model owns the fake gateway counters and pending queues, so every
+fetch and invalidation is checked.
+
 ## Findings
 
-These were found by the models in this directory. Findings 1-3 are
-deliberately left unfixed (the Tear workflow reports before changing product
-code) and are declared with `knownBug` so the rest of the model keeps running.
-Findings 4-7 were fixed on 2026-12-11; the queue, sysev and drafts models now
-assert the fixed behavior directly, and the Go tests named below keep them
-from regressing. Findings 8-9 were found by the later models and are also left
-unfixed; [SCAN.md](SCAN.md) indexes those and the findings from the rest of the
+These were found by the models in this directory. Findings 1-3, 8 and 9 were
+fixed on 2026-12-12; their `knownBug` masks are gone and the models assert the
+fixed behavior directly. Findings 4-7 were fixed on 2026-12-11; the queue, sysev
+and drafts models assert those too, and the Go tests named below keep them from
+regressing. [SCAN.md](SCAN.md) indexes the findings from the rest of the
 repository scan.
 
 1. **A deadline without a timeout string is reported as a cancellation.**
-   `BinaryOpTracker.FinishErr` (`internal/agentsvc/bin_op_machine.go:121`)
-   only maps `context.DeadlineExceeded` to `failed` when `TimeoutDetail` is
-   non-empty; otherwise it falls through to `cancelled` with error kind
-   `cancelled`. The codex and antigravity package-update paths
-   (`agent_bin_install.go:254`, `antigravity/bin_install.go:424`) call it
-   without `TimeoutDetail`, while their `opCtx` does have a timeout
-   (`agent_bin.go:671`, `antigravity/bin.go:739`). A timed-out update is shown
-   to the user as "cancelled" instead of a failure. The external-CLI path
-   passes `TimeoutDetail`, so the behavior is inconsistent as well.
-   Replay: `knownBug("deadline-timeout-reported-as-cancel")`.
+   **Fixed 2026-12-12.** `BinaryOpTracker.FinishErr`
+   (`internal/agentsvc/bin_op_machine.go`) checked `ctxErr`/`Err` for
+   cancellation before looking at `TimeoutDetail`, so a deadline without a
+   detail string became `cancelled`. It now maps `context.DeadlineExceeded`
+   to `failed` with `ErrorKind`/`TimeoutDetail` first and only then handles
+   cancellation. `binop.tear.ts` runs unmasked and asserts the failed
+   deadline state.
 
 2. **ANSI escapes split across writes leak or disappear.**
-   `TerminalOutputScreenState.Write` (`internal/agentproto/terminal_screen.go`)
-   keeps no carry-over state for an incomplete escape sequence. Writing
-   `"\x1b["` and then `"32mred"` renders `32mred`, while writing
-   `"\x1b[32mred"` at once renders `red`. Command output arrives in streaming
-   deltas (`CommandOutputHub.Append`, `command_output_screen.go:34`), so a
-   color code split at a delta boundary becomes visible text.
-   Replay: `knownBug("chunk-split-escape")`.
+   **Fixed 2026-12-12.** `TerminalOutputScreenState.Write`
+   (`internal/agentproto/terminal_screen.go`) keeps an incomplete escape
+   sequence in a bounded `pending` buffer and prepends it to the next write
+   (capped at `maxPendingEscape` bytes). `screen.tear.ts` runs unmasked and
+   asserts that split writes render the same as a single write.
 
 3. **Cursor-column escapes are not clamped, so short output expands to
-   unbounded memory.** `handleCSI` (`terminal_screen.go:169`) accepts any
-   positive `CSI n G` parameter and `putRune` pads the line with spaces up to
-   that column. An 8-byte input `ESC[8193Gx` produces a line of 8193 columns;
-   `ESC[1000000000Gx` would try to allocate gigabytes. Line count is capped at
-   4096 but columns are not.
-   Replay: `knownBug("unbounded-cursor-columns")`.
+   unbounded memory.** **Fixed 2026-12-12.** `handleCSI` clamps `CSI n G` to
+   `maxScreenColumns` (4096) and `putRune` drops runes written past that
+   column, so an `ESC[1000000000Gx` input can no longer allocate a huge line.
+   `screen.tear.ts` covers the clamped behavior.
 
 4. **Concurrent retries with the same `client_message_id` can queue the message
    twice.** **Fixed 2026-12-11.** `runClientTurnOnce`
@@ -249,39 +300,20 @@ repository scan.
    `put-readable` directly, and the old counterexample replay passes.
 
 8. **Resuming a growing Codex rollout drops the first user prompt of the
-   resumed turn.** `internal/sessionsearch/index.go:267` rebuilds the parser
-   state on every incremental pass as
-   `&rolloutParseState{currentTurnID: seg.CursorTurnID, turnSeq: make(map[string]int)}`,
-   so the per-turn sequence counter restarts at zero while `CursorTurnID`
-   still names the last turn it saw. The first new user message then gets the
-   same ID as the cursor turn (`parser.go:132-144`), and `MergeTurn`
-   (`internal/sessionsearch/outline.go:206-216`) finds that ID already has a
-   `User` and silently drops the new prompt. Minimal counterexample: a rollout
-   with `turn_context t1`, user `alpha`, assistant `reply`, then a second
-   append with user `beta`. Ingesting the two chunks with a resume yields
-   `[{t1 alpha reply}]` and `Search("beta")` finds nothing, while a single
-   pass yields `[{t1 alpha reply},{t1~2 beta ""}]` and finds the session. In
-   production this is a live tail of an active Codex session: the first prompt
-   typed after the index catches up is missing from search and outline until a
-   full rebuild. Found by `sessionsearch.tear.ts` (replay token
-   `tpbt1_VFBCVAEBsxiADk5zZUMBAAABAAEAAgACAAABAwABAAMqr2g` with
-   `--masks run`).
+   resumed turn.** **Fixed 2026-12-12.** The resume cursor now persists the
+   per-turn sequence counters (`cursor_turn_seq`, `cursor_local_seq` on the
+   rollout segment in `internal/sessionsearch/outline.go`), and the index
+   restores them instead of starting `turnSeq` at zero. Ingesting the split
+   rollout now yields the same outline as a single pass.
+   `sessionsearch.tear.ts` runs unmasked.
 
 9. **A system event body containing a line-start close tag makes the envelope
-   unparseable, and can inject a second envelope.** `FormatSystemEventPrompt`
-   (`internal/agentproto/system_event_envelope.go:44-79`) writes `Body`
-   verbatim between the tags, while `parseSystemEventMultiStrict`
-   (`:133-158`) ends the block at the first `"\n</kong_system_event>"`. A
-   session message whose text carries `</kong_system_event>` on its own line
-   (the body is the raw prompt, `system_event_queue.go:354-367`) produces a
-   prompt the strict parser rejects, so the receiver's
-   `normalizeSystemEventTurnItem` (`system_event_normalize.go:15`) and
-   `SystemEventFromPrompt` fall through and the event renders as an ordinary
-   user message instead of a notification; in a batch the whole prompt fails
-   to parse. A body that continues with `\n<kong_system_event>` after the
-   close tag is additionally parsed as a second, attacker-shaped event and
-   shown as a separate notification card. Found by `agentproto.tear.ts`
-   (masked in 43 of 50 trials).
+   unparseable, and can inject a second envelope.** **Fixed 2026-12-12.** The
+   strict parser (`internal/agentproto/system_event_envelope.go`) now treats a
+   close marker inside a body as body text unless the remaining suffix is empty
+   or itself parses as envelopes, with memoized failed suffixes. A body that
+   contains `</kong_system_event>` round-trips as one event and no longer
+   creates a second card. `agentproto.tear.ts` runs unmasked.
 
 The queue model also pins down two deliberate behaviors rather than bugs: a
 retry after its queued item was removed by the user re-enqueues the message once

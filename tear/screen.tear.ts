@@ -3,7 +3,7 @@
 // escapes. It checks that writing the same bytes in chunks produces the same
 // screen as writing them at once, that the screen stays bounded, and that no
 // control characters leak into the visible text.
-import { assert, choice, expect, g, generated, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, expect, g, generated, host, test, type Choice } from "@anomaly/tear/mbt";
 import { BridgeProc, bridgeBin } from "./lib/bridge";
 
 type Kind = "text" | "control" | "csi-g" | "csi-a" | "csi-k" | "esc-prefix" | "osc" | "reset";
@@ -98,9 +98,6 @@ export default test<Act, undefined, { screen: typeof screen }>({
 
     // The reducer bounds lines (4096) but must also keep columns bounded.
     assert(snap.lines <= 4096, "line-cap", `${snap.lines} lines retained`);
-    if (snap.maxWidth > columnCap) {
-      knownBug("unbounded-cursor-columns");
-    }
     assert(
       snap.maxWidth <= columnCap,
       "column-cap",
@@ -108,9 +105,6 @@ export default test<Act, undefined, { screen: typeof screen }>({
     );
 
     // Writing the same input in pieces must reduce to the same screen.
-    if (snap.text !== snap.freshText) {
-      knownBug("chunk-split-escape");
-    }
     expect(snap.text, "chunk-transparent").toEqual(snap.freshText);
 
     // Visible text carries no C0 controls besides newline and tab.

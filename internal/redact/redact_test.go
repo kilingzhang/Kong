@@ -41,3 +41,11 @@ func TestUserPathsReplacesHomeAndSecrets(t *testing.T) {
 		t.Fatalf("secret leaked: %q", got)
 	}
 }
+
+func TestUserPathsLeavesLongerSiblingNamesIntact(t *testing.T) {
+	for _, in := range []string{"/Users/example.txt", "/Users/example:8080", "/Users/example-other/data"} {
+		if got := UserPathsForHome("open "+in, "/Users/example"); got != "open "+in {
+			t.Fatalf("UserPathsForHome(%q) = %q, want it untouched", in, got)
+		}
+	}
+}

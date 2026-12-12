@@ -4,7 +4,7 @@
 // history hydration and title derivation can recognize them. Format must
 // sanitize and canonicalize the headers, and Parse must recover exactly the
 // envelope Format wrote, for any content the body may carry.
-import { assert, expect, g, generated, host, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, expect, g, generated, host, test, type Choice } from "@anomaly/tear/mbt";
 import { BridgeProc, bridgeBin } from "./lib/bridge";
 
 const OPEN = "<kong_system_event>";
@@ -202,7 +202,6 @@ export default test<Act, State, { proto: typeof agentprotoHost }>({
     if (hazard(body)) {
       // A body carrying the close marker must still round-trip instead of
       // being mistaken for the end of the envelope.
-      if (!r.parsedOK) knownBug("system-event-close-tag-in-body");
       expect(!!r.parsedOK, "hazard-parsed-ok").toEqual(true);
       expect(normalize(r.parsed ?? {}), "hazard-parsed").toEqual(wantFirst);
     } else {

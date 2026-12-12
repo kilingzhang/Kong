@@ -18,17 +18,19 @@ const (
 )
 
 type pkgRole struct {
-	layer       archLayer
-	name        string
-	zeroKong    bool // true for kongproto / locales: 0 internal kong/* imports allowed
-	uiOnly      bool // true for L0 UI primitive leaves (may import mygo/ui, UI-entry only)
-	isCLI       bool // true for CLI entrypoints (isolated from L3-Client & mygo/ui)
-	isDaemon    bool // true for internal/kongd itself
-	isUIFeature bool // true for L4 internal/ui/* feature packages (isolated from siblings)
+	layer        archLayer
+	name         string
+	zeroKong     bool // true for kongproto / locales: 0 internal kong/* imports allowed
+	uiOnly       bool // true for L0 UI primitive leaves (may import mygo/ui, UI-entry only)
+	isCLI        bool // true for CLI entrypoints (isolated from L3-Client & mygo/ui)
+	isTestBridge bool // true for tear/ model-test harnesses, which span both branches and UI
+	isDaemon     bool // true for internal/kongd itself
+	isUIFeature  bool // true for L4 internal/ui/* feature packages (isolated from siblings)
 }
 
 var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/aiprovider":            {"internal/kongproto": true},
+	"internal/genui":                 {"internal/agentsvc/mcpapp": true},
 	"internal/agentproto":            {"internal/kongproto": true, "internal/resourcediag": true},
 	"internal/citation":              {"internal/promptref": true},
 	"internal/pixelart":              {"internal/cosmos": true},
@@ -71,6 +73,7 @@ var foundationUIPkgs = map[string]bool{
 }
 
 var foundationInfraPkgs = map[string]bool{
+	"internal/agentsvc/mcpapp": true,
 	"internal/agentproto":      true,
 	"internal/aiprovider":      true,
 	"internal/applecloud":      true,
@@ -177,8 +180,14 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 		return pkgRole{layer: layerFoundation, name: "L0 UI Kit", uiOnly: true}, true
 	case strings.HasPrefix(pkgRel, "internal/ui/"):
 		return pkgRole{layer: layerEntry, name: "L4 UI Feature", uiOnly: true, isUIFeature: true}, true
-	case pkgRel == "internal/servercli" || strings.HasPrefix(pkgRel, "cmd/") || strings.HasPrefix(pkgRel, "script/") || strings.HasPrefix(pkgRel, "tear/"):
+	case pkgRel == "internal/servercli" || strings.HasPrefix(pkgRel, "cmd/") || strings.HasPrefix(pkgRel, "script/"):
 		return pkgRole{layer: layerEntry, name: "L4 CLI Entrypoint", isCLI: true}, true
+	case strings.HasPrefix(pkgRel, "tear/"):
+		// The Tear model-test bridge drives real server and client state
+		// machines from one harness binary. IsServerDomainPackage excludes
+		// tear/, so these imports cannot enter the app's server closure or
+		// trigger a background kongd restart.
+		return pkgRole{layer: layerEntry, name: "L4 Model Test Bridge", isCLI: true, isTestBridge: true}, true
 	case foundationZeroLeaves[pkgRel]:
 		return pkgRole{layer: layerFoundation, name: "L0 Zero-Dep Protocol/Catalog", zeroKong: true}, true
 	case foundationUIPkgs[pkgRel]:
@@ -336,6 +345,12 @@ func checkFileLayering(pkgDir string, pf *parsedFile, violations *[]Violation) {
 }
 
 func forbidsMygoUI(r pkgRole) bool {
+	if r.isTestBridge {
+		// The model-test bridge drives real UI controllers headlessly, exactly
+		// like the root UI entrypoint does. tear/ never enters a shipped build
+		// closure, so this import cannot pull rendering into a product binary.
+		return false
+	}
 	if r.layer == layerFoundation && r.uiOnly {
 		return false
 	}
@@ -353,7 +368,7 @@ func validateLayerEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (
 		return fmt.Sprintf("零依赖底层包 %s 禁止导入内部包 %s", srcPkg, dstPkg),
 			fmt.Sprintf("请将共享常量、错误码或基础类型留在 %s，解除对 %s 的依赖。", srcPkg, dstPkg), true
 	}
-	if dst.uiOnly && src.layer != layerFoundation && !(src.layer == layerEntry && !src.isCLI) {
+	if dst.uiOnly && src.layer != layerFoundation && !(src.layer == layerEntry && (!src.isCLI || src.isTestBridge)) {
 		return fmt.Sprintf("UI 原语隔离违规：%s (%s) 禁止导入 UI 基础组件包 %s", srcPkg, src.name, dstPkg),
 			fmt.Sprintf("%s 属于纯界面渲染原语（依赖 mygo/ui），仅允许根目录 UI 入口导入；请移除 %s 对它的依赖。", dstPkg, srcPkg), true
 	}
@@ -459,6 +474,12 @@ func validateClientEdge(srcPkg, dstPkg string, dst pkgRole) (string, string, boo
 
 func validateEntryEdge(srcPkg string, src pkgRole, dstPkg string, dst pkgRole) (string, string, bool) {
 	if src.isCLI {
+		if src.isTestBridge && (dst.layer == layerClient || (dst.layer == layerEntry && dst.isUIFeature)) {
+			// The model-test bridge drives real client state machines and UI
+			// controllers headlessly. tear/ is outside the server domain hash
+			// closure, so neither import can reach a shipped binary.
+			return "", "", false
+		}
 		if dst.layer == layerClient {
 			return fmt.Sprintf("CLI/服务端入口 %s 禁止导入客户端包 %s（防止污染 KongServerDomainSHA256）", srcPkg, dstPkg),
 				fmt.Sprintf("CLI 与 ./cmd/kong 服务端闭包严禁依赖 L3-Client（%s），否则改动客户端会触发后台 kongd 重启。", dstPkg), true

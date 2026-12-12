@@ -14,6 +14,12 @@
 //	--target citation citation codec and provider block round-trips
 //	--target sessionsearch Codex rollout outline indexing across appends
 //	--target agentproto system event prompt envelope round-trips
+//	--target portfwd  portfwd.ListenerManager rules and stream accounting
+//	--target clientcache client mirror cache save/load/delete and LRU eviction
+//	--target profilesync gateway.ProfileSync mesh profile reconciliation
+//	--target worktree  agentsvc/worktree lease lifecycle and reclamation
+//	--target termsvc   termsvc terminal session lifecycle and closed history
+//	--target gitpanel  gitpanel controller pane refresh, stale-callback guards, invalidation
 package main
 
 import (
@@ -73,6 +79,18 @@ func main() {
 		handle = handleSessionSearch
 	case "agentproto":
 		handle = handleAgentproto
+	case "portfwd":
+		handle = newPortfwdServer().handle
+	case "clientcache":
+		handle = newClientCacheServer().handle
+	case "profilesync":
+		handle = newProfileSyncServer().handle
+	case "worktree":
+		handle = newWorktreeServer().handle
+	case "termsvc":
+		handle = newTermsvcServer().handle
+	case "gitpanel":
+		handle = newGitpanelServer().handle
 	default:
 		fmt.Fprintf(os.Stderr, "unknown target %q\n", *target)
 		os.Exit(2)

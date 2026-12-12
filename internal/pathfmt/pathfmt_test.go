@@ -135,6 +135,8 @@ func TestShortenHomeInText(t *testing.T) {
 			filepath.Join(home+"-other", "data"),
 			filepath.Join(home+"-other", "data"),
 		},
+		{"sibling file sharing prefix untouched", home + ".txt", home + ".txt"},
+		{"sibling with port untouched", home + ":8080", home + ":8080"},
 		{"no paths", "build finished in 3s", "build finished in 3s"},
 		{"empty", "", ""},
 	}
@@ -160,17 +162,17 @@ func TestTitleShowsCwd(t *testing.T) {
 		cwd   string
 		want  bool
 	}{
-		{"prompt title with remote home", "dev@dev:~/sample-corner-store", "/sample-corner-store", true},
-		{"prompt title with nested remote path", "dev@dev:~/work/sample-corner-store", "/home/dev/work/sample-corner-store", true},
-		{"absolute prompt title", "dev@dev:/srv/app", "/srv/app", true},
-		{"prompt title with trailing slash", "dev@dev:/srv/app/", "/srv/app", true},
-		{"home prompt title", "dev@dev:~", home, true},
-		{"home prompt title outside home", "dev@dev:~", "/opt/app", false},
-		{"command title", "npm run dev", "/home/dev/sample-corner-store", false},
-		{"bare directory title", "sample-corner-store", "/home/dev/sample-corner-store", false},
-		{"different directory", "dev@dev:~/other", "/home/dev/sample-corner-store", false},
-		{"empty title", "", "/home/dev", false},
-		{"empty cwd", "dev@dev:~/sample-corner-store", "", false},
+		{"prompt title with home", "dev@host:~/sample-corner-store", filepath.Join(home, "sample-corner-store"), true},
+		{"prompt title with nested path", "dev@host:~/work/demo", filepath.Join(home, "work", "demo"), true},
+		{"absolute prompt title", "dev@host:/srv/app", "/srv/app", true},
+		{"prompt title with trailing slash", "dev@host:/srv/app/", "/srv/app", true},
+		{"home prompt title", "dev@host:~", home, true},
+		{"home prompt title outside home", "dev@host:~", "/opt/app", false},
+		{"command title", "npm run dev", filepath.Join(home, "sample-corner-store"), false},
+		{"bare directory title", "sample-corner-store", filepath.Join(home, "sample-corner-store"), false},
+		{"different directory", "dev@host:~/other", filepath.Join(home, "sample-corner-store"), false},
+		{"empty title", "", home, false},
+		{"empty cwd", "dev@host:~/sample-corner-store", "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

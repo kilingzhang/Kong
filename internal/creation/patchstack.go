@@ -175,7 +175,11 @@ func baselineTree(base *kongproto.Baseline) map[string]stackEntry {
 
 func computeStackedTree(stateDir string, base *kongproto.Baseline, features []kongproto.FeaturePatch, includeDisabledID string) (map[string]stackEntry, error) {
 	tree := baselineTree(base)
-	if wv, err := workshopslot.ActiveWorkingVersion(stateDir); err == nil && wv != nil && len(wv.Files) > 0 {
+	wv, err := workshopslot.ActiveWorkingVersion(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	if wv != nil && len(wv.Files) > 0 {
 		if err := applyDeltasToTree(stateDir, tree, wv.Files, wv.Name); err != nil {
 			return nil, err
 		}

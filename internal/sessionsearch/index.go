@@ -264,7 +264,14 @@ func (idx *Index) ingest(meta Meta) bool {
 			continue
 		}
 		started := time.Now()
-		state := &rolloutParseState{currentTurnID: seg.CursorTurnID, turnSeq: make(map[string]int)}
+		state := &rolloutParseState{
+			currentTurnID: seg.CursorTurnID,
+			turnSeq:       make(map[string]int),
+			localSeq:      seg.CursorLocalSeq,
+		}
+		if seg.CursorTurnID != "" {
+			state.turnSeq[seg.CursorTurnID] = seg.CursorTurnSeq
+		}
 		newOffset, err := parseRolloutFile(file.path, seg.Offset, file.compressed, &next, state)
 		if err != nil {
 			continue
@@ -275,6 +282,8 @@ func (idx *Index) ingest(meta Meta) bool {
 		seg.ModTimeMs = file.modTimeMs
 		seg.Compressed = file.compressed
 		seg.CursorTurnID = state.currentTurnID
+		seg.CursorTurnSeq = state.turnSeq[state.currentTurnID]
+		seg.CursorLocalSeq = state.localSeq
 		segments[file.path] = seg
 		changed = true
 		if time.Since(started) >= workerSlice {

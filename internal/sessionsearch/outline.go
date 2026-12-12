@@ -55,6 +55,11 @@ type Segment struct {
 	ModTimeMs    int64  `json:"mod_time_ms,omitempty"`
 	Compressed   bool   `json:"compressed,omitempty"`
 	CursorTurnID string `json:"cursor_turn_id,omitempty"`
+	// CursorTurnSeq counts user prompts already seen in CursorTurnID, and
+	// CursorLocalSeq counts prompts seen before any turn_context. Both are
+	// needed to resume duplicate-prompt numbering exactly where it left off.
+	CursorTurnSeq  int `json:"cursor_turn_seq,omitempty"`
+	CursorLocalSeq int `json:"cursor_local_seq,omitempty"`
 }
 
 // Outline is the persisted, bounded search representation of one session.
