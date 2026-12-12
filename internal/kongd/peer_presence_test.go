@@ -139,8 +139,19 @@ func TestPeerPresenceGracefulStopSleepRestartAndInboundWake(t *testing.T) {
 		return waitPeer(false, wantOnline, wantState, wantDormant)
 	}
 
-	// 1. Both servers auto-mesh over iCloud and report online presence.
-	waitSummary(true, kongproto.NodePresenceOnline, false)
+	// 1. Both servers auto-mesh over iCloud and report online presence. B
+	// publishes its project index only after the link is up, so wait for A to
+	// cache it before shutting B down; otherwise the retained-projects check
+	// below races the index sync instead of testing the cache.
+	online := waitSummary(true, kongproto.NodePresenceOnline, false)
+	indexDeadline := time.Now().Add(6 * time.Second)
+	for len(online.AgentIndex.Projects) == 0 && time.Now().Before(indexDeadline) {
+		time.Sleep(30 * time.Millisecond)
+		online = waitSummary(true, kongproto.NodePresenceOnline, false)
+	}
+	if len(online.AgentIndex.Projects) == 0 {
+		t.Fatal("peer B project index did not reach A before shutdown")
+	}
 
 	// 2. Host sleep marks peer B sleeping + dormant at once, then wake restores
 	// online. The link itself stays up until the machine's network goes; the

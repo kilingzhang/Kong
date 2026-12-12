@@ -101,21 +101,18 @@ func TestReadNodeFileBytesMatchesFileAcrossChunkBoundaries(t *testing.T) {
 func TestReadNodeFileBytesRequestsLaterChunksTogether(t *testing.T) {
 	content := bytes.Repeat([]byte("0123456789abcdef"), (2<<20)/16)
 	h := &fsReadHost{content: content, delay: 20 * time.Millisecond}
-	start := time.Now()
 	raw, _, truncated, err := newFSReadManager(h).ReadNodeFileBytes(context.Background(), "local", "/f", 2<<20)
-	elapsed := time.Since(start)
 	if err != nil || truncated || !bytes.Equal(raw, content) {
 		t.Fatalf("read = %d bytes truncated=%v err=%v", len(raw), truncated, err)
 	}
 	if h.calls.Load() != 4 {
 		t.Fatalf("fs.read calls = %d, want 4 chunks", h.calls.Load())
 	}
+	// The first chunk learns the file size; the remaining three must be in
+	// flight together. maxSeen measures that overlap directly, so the test
+	// needs no wall-clock bound that would stretch under parallel builds.
 	if h.maxSeen.Load() < 3 {
 		t.Fatalf("max chunks in flight = %d, want the 3 chunks after the first together", h.maxSeen.Load())
-	}
-	// One round trip for the first chunk, one for the rest.
-	if elapsed > 70*time.Millisecond {
-		t.Fatalf("2 MiB read took %v, want about two round trips", elapsed)
 	}
 }
 
