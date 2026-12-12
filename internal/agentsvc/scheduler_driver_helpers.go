@@ -41,7 +41,7 @@ func (s *Service) acquireManagedProviderSession(
 
 	openFreshOrResume := func(resumeID string) (*managedProviderSession, error) {
 		if existing != nil && existing.ps != nil {
-			if s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+			if !in.opts.ForceSelectionSwitch && s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 				return nil, errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 			}
 			if providerSessionOwnsService(existing.ps) {
@@ -326,11 +326,11 @@ func (s *Service) persistAndDispatchDriverTurn(
 	if uErr != nil {
 		return agentproto.Session{}, "", uErr
 	}
-	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn, opts.ResourceDiagnosticID)
+	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn, isScheduledOverride, opts.ResourceDiagnosticID)
 	s.setTurnTrackingUserInput(sessionID, cleanInput.attachments, cleanInput.media, cleanInput.skills, cleanInput.mentions, turnStartedAt)
 	s.setTurnTrackingSubagentWake(sessionID, cleanInput.isSubagentWake)
 
-	turnReq := buildProviderTurnRequest(in, managed, prep, cleanInput)
+	turnReq := s.buildProviderTurnRequest(in, managed, prep, cleanInput)
 
 	pending := s.beginTurnStart(sessionID, opts.ResourceDiagnosticID)
 	if pending == nil {
@@ -369,7 +369,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 		if opts.ResourceDiagnosticID != "" || errors.Is(startErr, agentproto.ErrResourceTurnStartUnconfirmed) || !s.resourceTurnAllowed(sessionID, "") {
 			return agentproto.Session{}, "", startErr
 		}
-		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, startErr)
+		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, in.isScheduledOverride, startErr)
 	}
 
 	s.setTurnTrackingID(sessionID, turnID)
@@ -390,7 +390,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	return updated, turnID, nil
 }
 
-func buildProviderTurnRequest(
+func (s *Service) buildProviderTurnRequest(
 	in providerDriverTurnInput,
 	managed *managedProviderSession,
 	prep driverTurnPreparedInput,
@@ -410,6 +410,9 @@ func buildProviderTurnRequest(
 			appendCtx = append([]string{strings.TrimSpace(prep.restartNote)}, appendCtx...)
 		}
 		userTurnCtx = slices.Clone(plan.UserTurnContext)
+		// MCP App cards contribute untrusted user-turn context until they
+		// clear it or the session starts a fresh context.
+		userTurnCtx = append(userTurnCtx, s.mcpAppModelContextNotes(sess.ID)...)
 	}
 	var profOverride *agentproto.ExecutionProfile
 	if plan.ProfileOverride != nil {
@@ -422,7 +425,8 @@ func buildProviderTurnRequest(
 		Prompt:               prep.reqPrompt,
 		RawPrompt:            prompt,
 		TitleSeed:            firstNonEmptyString(opts.TitleSeed, opts.FallbackTitleSeed),
-		Model:                effProfile.Model,
+		Model:                in.providerModel,
+		ForceModel:           in.forceModel,
 		Effort:               effProfile.Effort,
 		ServiceTier:          firstNonEmptyString(effProfile.ServiceTier, opts.ServiceTier),
 		ContextWindow:        firstNonEmptyString(opts.ContextWindow, effProfile.ContextWindow),

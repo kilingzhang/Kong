@@ -29,14 +29,9 @@ func (d *Driver) ForkSession(
 	if err := d.svc.CheckCreationPolicy(sess, proj); err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
-	effModel := strings.TrimSpace(opts.Model)
-	if effModel == "" {
-		effModel = sess.UserSelection.Model
-	}
-	effEffort := strings.TrimSpace(opts.ReasoningEffort)
-	if effEffort == "" {
-		effEffort = sess.UserSelection.Effort
-	}
+	nativeSel, _ := agentsvc.ForkSelectionProfiles(sess, opts.Model, opts.ReasoningEffort)
+	effModel := nativeSel.Model
+	effEffort := nativeSel.Effort
 	effEffort = d.effectiveCodexEffort(effModel, effEffort)
 	effRuntime := agentproto.NormalizeRuntimeMode(agentsvc.FirstNonEmptyTrimmed(opts.RuntimeMode, sess.RuntimeMode))
 	sandboxMode, _, approval := protocolSandboxConfig(effRuntime)
@@ -72,7 +67,7 @@ func (d *Driver) ForkSession(
 		if opts.ExcludeTurns {
 			params.ExcludeTurns = protocol.Ptr(true)
 		}
-		if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection); instr != "" {
+		if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, nativeSel); instr != "" {
 			params.DeveloperInstructions = &instr
 		}
 		resp, err := proc.Client.Thread.Fork(rpcCtx, params)
@@ -98,7 +93,7 @@ func (d *Driver) ForkSession(
 		base := agentsvc.FirstNonEmptyTrimmed(upstreamTitle, strings.TrimSpace(sess.Title))
 		title = agentsvc.ForkPlaceholderTitle(base)
 	}
-	forked, snap, err := d.svc.CreateForkedSession(sess, newThreadID, title, effModel, effEffort, effRuntime, titleAuto)
+	forked, snap, err := d.svc.CreateForkedSession(sess, newThreadID, title, opts.Model, opts.ReasoningEffort, effRuntime, titleAuto)
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}

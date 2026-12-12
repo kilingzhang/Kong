@@ -122,16 +122,19 @@ func (t *BinaryOpTracker) FinishErr(opID string, spec BinaryOpErrSpec) bool {
 	if t.OperationID != opID || t.Phase == agentproto.BinaryPhaseCancelled {
 		return false
 	}
-	if spec.CtxErr != nil || errors.Is(spec.Err, context.Canceled) {
-		if spec.TimeoutDetail != "" && errors.Is(spec.CtxErr, context.DeadlineExceeded) {
-			t.Phase = agentproto.BinaryPhaseFailed
-			t.ErrorKind = spec.ErrKind
-			t.ErrorDetail = spec.TimeoutDetail
-		} else {
-			t.Phase = agentproto.BinaryPhaseCancelled
-			t.ErrorKind = "cancelled"
-			t.ErrorDetail = spec.CancelDetail
+	// A deadline is always a failure, never a user cancellation, even when the
+	// caller has no dedicated timeout display string.
+	if errors.Is(spec.CtxErr, context.DeadlineExceeded) || errors.Is(spec.Err, context.DeadlineExceeded) {
+		t.Phase = agentproto.BinaryPhaseFailed
+		t.ErrorKind = spec.ErrKind
+		t.ErrorDetail = spec.TimeoutDetail
+		if t.ErrorDetail == "" {
+			t.ErrorDetail = spec.ErrDetail
 		}
+	} else if spec.CtxErr != nil || errors.Is(spec.Err, context.Canceled) {
+		t.Phase = agentproto.BinaryPhaseCancelled
+		t.ErrorKind = "cancelled"
+		t.ErrorDetail = spec.CancelDetail
 	} else {
 		t.Phase = agentproto.BinaryPhaseFailed
 		t.ErrorKind = spec.ErrKind

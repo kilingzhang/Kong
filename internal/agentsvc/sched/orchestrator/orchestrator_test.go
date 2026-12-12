@@ -1276,3 +1276,54 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 		}
 	})
 }
+
+func TestNamespacedControlToolsMatchPhaseGuards(t *testing.T) {
+	for name, want := range map[string]string{
+		"mcp__kong__plan_enter":        ToolEnterPlanMode,
+		"mcp__kong-ctrlmcp__plan_exit": ToolExitPlanMode,
+		"kong-ctrlmcp:plan_enter":      ToolEnterPlanMode,
+		"plan_exit":                    ToolExitPlanMode,
+	} {
+		if got := orchestratorControlToolBase(name); got != want {
+			t.Fatalf("orchestratorControlToolBase(%q) = %q, want %q", name, got, want)
+		}
+	}
+
+	host := newMockHost()
+	mod := New(host)
+	sess := newRootSession("s-ns")
+	host.putSession(sess)
+	_ = mod.Enable(&sess, "", "")
+	cur := host.getSession(sess.ID)
+	cur.Schedulers.Orchestrator.Phase = PhasePlan
+	host.putSession(cur)
+
+	dec, err := mod.OnApprovalRequest(context.Background(), &cur, agentsvc.ApprovalRequest{
+		Kind:     agentproto.PendingRequestDynamicToolCall,
+		ToolName: "mcp__kong__plan_enter",
+	})
+	if err != nil || dec.Action != agentsvc.ApprovalDeny || !strings.Contains(dec.Reason, "only permitted in execute phase") {
+		t.Fatalf("namespaced plan_enter outside execute must be denied, got dec=%+v err=%v", dec, err)
+	}
+
+	cur.Schedulers.Orchestrator.Phase = PhaseExecute
+	host.putSession(cur)
+	dec, err = mod.OnApprovalRequest(context.Background(), &cur, agentsvc.ApprovalRequest{
+		Kind:     agentproto.PendingRequestDynamicToolCall,
+		ToolName: "mcp__kong-ctrlmcp__plan_exit",
+	})
+	if err != nil || dec.Action != agentsvc.ApprovalDeny || !strings.Contains(dec.Reason, "only permitted in plan or plan_review phase") {
+		t.Fatalf("namespaced plan_exit during execute must be denied, got dec=%+v err=%v", dec, err)
+	}
+
+	before := host.getSession(sess.ID).Schedulers.Orchestrator.InvocationsSinceHandoff
+	_ = mod.OnStepObserved(context.Background(), &cur, agentsvc.StepEvent{
+		ItemID:   "ctl-ns-1",
+		Kind:     agentsvc.StepKindToolCall,
+		ToolName: "mcp__kong__plan_enter",
+	})
+	after := host.getSession(sess.ID).Schedulers.Orchestrator.InvocationsSinceHandoff
+	if after != before {
+		t.Fatalf("namespaced control tool counted as executor work: %d -> %d", before, after)
+	}
+}

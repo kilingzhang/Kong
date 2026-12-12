@@ -53,8 +53,11 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 		liveEngine = live.engine
 	}
 	engineSwitch := agentproto.EngineForProfile(target) != liveEngine
-	selectionSwitch := live.available && selectionSwitchRequired(target, live.profile)
-	if engineSwitch || (selectionSwitch && !canSteerSelectionSwitch(target, live.profile, live)) {
+	selectionSwitch := live.available && selectionSwitchRequired(target, live.profile, opts.ForceModel)
+	// An authoritative empty model is a deliberate switch to the provider
+	// default. Restart instead of steering, because a steer keeps the live
+	// model when the request model is empty.
+	if engineSwitch || (selectionSwitch && (opts.ForceModel || !canSteerSelectionSwitch(target, live.profile, live))) {
 		return s.restartTurnForSelectionSwitch(ctx, sess, opts)
 	}
 	if sess.Status == "running" {
@@ -74,6 +77,9 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 	steerOpts.Ultracode = target.Ultracode
 	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, steerOpts); handled {
 		if psErr != nil {
+			if selectionSwitch && errors.Is(psErr, ErrSelectionSwitchRequiresRestart) {
+				return s.restartTurnForSelectionSwitch(ctx, sess, opts)
+			}
 			return agentproto.Session{}, "", false, psErr
 		}
 		if psSteered {
@@ -107,7 +113,7 @@ func (s *Service) restartTurnForSelectionSwitch(ctx context.Context, sess agentp
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
+	if !opts.ForceSelectionSwitch && s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
 		return agentproto.Session{}, "", false, errors.New("The running agent still has background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 	}
 

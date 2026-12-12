@@ -56,7 +56,7 @@ func TestDriverEmitTokenUsageDoesNotDoubleCountSchedulerTurn(t *testing.T) {
 
 	const sessID = "sess-no-double-count"
 	const turnID = "turn-ndc-1"
-	svc.beginTurnTracking(sessID, "hi", agentproto.ExecutionProfile{}, false)
+	svc.beginTurnTracking(sessID, "hi", agentproto.ExecutionProfile{}, false, false)
 	svc.setTurnTrackingID(sessID, turnID)
 
 	emitEvent := func(ev agentproto.SessionEvent) {

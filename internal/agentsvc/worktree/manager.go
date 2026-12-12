@@ -479,8 +479,16 @@ func (m *Manager) AcquireWithProgress(ctx context.Context, opts agentsvc.Worktre
 	m.leases[lease.ID] = lease
 	delete(m.cache, projectID)
 	saveErr := m.saveStoreLocked()
+	if saveErr != nil {
+		// The lease was never persisted, so do not report it as active or leave
+		// its freshly created worktree behind.
+		delete(m.leases, lease.ID)
+		delete(m.cache, projectID)
+	}
 	m.mu.Unlock()
 	if saveErr != nil {
+		_ = RemoveLinkedWorktree(context.Background(), base.repoRoot, leasePath, true, m.runCmd)
+		_ = os.RemoveAll(leasePath)
 		return agentsvc.WorktreeLease{}, saveErr
 	}
 	return lease, nil

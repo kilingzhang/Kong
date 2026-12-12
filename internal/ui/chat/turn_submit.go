@@ -568,32 +568,8 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 	})
 }
 
-func applyCreateTurnSelectionFields(dst map[string]any, req AgentTurnSubmitRequest, ctxWindow string, alwaysThinking *bool, ultracode bool) {
-	if req.Model != "" {
-		dst["model"] = req.Model
-	}
-	if req.Effort != "" {
-		dst["reasoning_effort"] = req.Effort
-	}
-	if req.SandboxMode != "" {
-		dst["runtime_mode"] = agentproto.NormalizeRuntimeMode(req.SandboxMode)
-	}
-	if req.ServiceTier != "" {
-		dst["service_tier"] = req.ServiceTier
-	}
-	if ctxWindow != "" {
-		dst["context_window"] = ctxWindow
-	}
-	if alwaysThinking != nil {
-		dst["always_thinking"] = *alwaysThinking
-	}
-	if ultracode {
-		dst["ultracode"] = true
-	}
-}
-
 func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
-	if req.SessionID != "" {
+	if req.SessionID != "" && !req.forceModel {
 		sel := a.AgentResolveTurnSelection(req.SessionID, req.BlockID, req.Engine, req.Model, req.Effort, req.sandboxMode, req.ServiceTier)
 		req.Engine = sel.Engine
 		req.Model = sel.Model
@@ -692,22 +668,24 @@ func (a *Controller) agentSteerTurnWithOptions(req AgentTurnEnqueueReq) {
 	a.Host.InvalidateAllWindows()
 
 	opts := agentproto.StartTurnOptions{
-		SessionID:       sessionID,
-		Prompt:          providerPrompt,
-		ClientMessageID: req.clientMessageID,
-		Engine:          steerEngine,
-		Model:           model,
-		ReasoningEffort: effort,
-		RuntimeMode:     sandboxMode,
-		ServiceTier:     serviceTier,
-		ContextWindow:   steerCtxWin,
-		AlwaysThinking:  steerAlwaysThink,
-		Ultracode:       steerUltra,
-		Attachments:     atts,
-		Media:           cleanMedia,
-		Skills:          cleanSkills,
-		Mentions:        cleanMentions,
-		SkipTranslation: req.skipTranslation,
+		SessionID:            sessionID,
+		Prompt:               providerPrompt,
+		ClientMessageID:      req.clientMessageID,
+		Engine:               steerEngine,
+		Model:                model,
+		ReasoningEffort:      effort,
+		RuntimeMode:          sandboxMode,
+		ServiceTier:          serviceTier,
+		ContextWindow:        steerCtxWin,
+		AlwaysThinking:       steerAlwaysThink,
+		Ultracode:            steerUltra,
+		ForceModel:           req.forceModel,
+		Attachments:          atts,
+		Media:                cleanMedia,
+		Skills:               cleanSkills,
+		Mentions:             cleanMentions,
+		SkipTranslation:      req.skipTranslation,
+		ForceSelectionSwitch: req.forceSelectionSwitch,
 	}
 
 	sid, _ := kit.SplitServerEntityID(sessionID)

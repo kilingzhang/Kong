@@ -561,6 +561,19 @@ func (s *crossEngineSteerMockSession) StartTurn(_ context.Context, req ProviderT
 		s.drv.mu.Unlock()
 		return "", err
 	}
+	s.drv.mu.Unlock()
+
+	// Mark the turn active before recording the start. Tests poll the recorded
+	// starts and then finish the turn; if the two were ordered the other way, a
+	// poller could observe the start before activeTurnID was set, and its
+	// finishTurn call would silently emit nothing.
+	s.mu.Lock()
+	s.turnSeq++
+	turnID := fmt.Sprintf("turn-%s-%d", s.drv.name, s.turnSeq)
+	s.activeTurnID = turnID
+	s.mu.Unlock()
+
+	s.drv.mu.Lock()
 	s.drv.startedPrompts = append(s.drv.startedPrompts, req.Prompt)
 	s.drv.startedHandoffs = append(s.drv.startedHandoffs, req.Handoff)
 	s.drv.startedModels = append(s.drv.startedModels, req.Model)
@@ -571,12 +584,6 @@ func (s *crossEngineSteerMockSession) StartTurn(_ context.Context, req ProviderT
 	if startHook != nil {
 		startHook()
 	}
-
-	s.mu.Lock()
-	s.turnSeq++
-	turnID := fmt.Sprintf("turn-%s-%d", s.drv.name, s.turnSeq)
-	s.activeTurnID = turnID
-	s.mu.Unlock()
 
 	if s.cfg.OnEvent != nil {
 		s.cfg.OnEvent(agentproto.SessionEvent{
@@ -840,13 +847,14 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		}
 		mu.Unlock()
 
-		// Completing the Antigravity turn should drain q1 back onto Claude automatically.
+		// The cross-engine selection is the latest user choice, so the remaining
+		// queued user turn must drain onto Antigravity instead of the old engine.
 		agySess.finishTurn("completed")
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			claudeDrv.mu.Lock()
-			n := len(claudeDrv.startedPrompts)
-			claudeDrv.mu.Unlock()
+			acpDrv.mu.Lock()
+			n := len(acpDrv.startedPrompts)
+			acpDrv.mu.Unlock()
 			if n >= 2 {
 				break
 			}
@@ -854,13 +862,26 @@ func TestCrossEngineSteerQueuedAndDirectInterruptsAndHandsOff(t *testing.T) {
 		}
 		claudeDrv.mu.Lock()
 		gotClaudeStarts := len(claudeDrv.startedPrompts)
-		claudeSess := claudeDrv.activeSessions[sess.ID]
 		claudeDrv.mu.Unlock()
-		if gotClaudeStarts != 2 {
-			t.Fatalf("expected remaining queued item q1 to drain after Antigravity turn completed, claude starts=%d", gotClaudeStarts)
+		if gotClaudeStarts != 1 {
+			t.Fatalf("queued item q1 must not return to the superseded Claude engine, claude starts=%d", gotClaudeStarts)
+		}
+		acpDrv.mu.Lock()
+		gotAGYPrompts := append([]string(nil), acpDrv.startedPrompts...)
+		gotAGYModels := append([]string(nil), acpDrv.startedModels...)
+		agySess = acpDrv.activeSessions[sess.ID]
+		acpDrv.mu.Unlock()
+		if len(gotAGYPrompts) != 2 || !strings.Contains(gotAGYPrompts[1], "Follow up after handoff") {
+			t.Fatalf("expected remaining queued item q1 to drain on Antigravity, prompts=%+v", gotAGYPrompts)
+		}
+		if len(gotAGYModels) != 2 || gotAGYModels[1] != "gemini-4-neon" {
+			t.Fatalf("expected queued item q1 to use the latest Antigravity model, models=%+v", gotAGYModels)
+		}
+		if agySess == nil {
+			t.Fatal("missing active Antigravity session for the drained queued turn")
 		}
 		// Completing the final drained turn must drop ActiveTurnCount cleanly back to 0 (no leak).
-		claudeSess.finishTurn("completed")
+		agySess.finishTurn("completed")
 		deadline = time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) && svc.ActiveTurnCount() != 0 {
 			time.Sleep(15 * time.Millisecond)

@@ -78,6 +78,9 @@ func TestACPCreationPolicyFallbackAndExistingBinding(t *testing.T) {
 		if prompt == "" || strings.Contains(prompt, "Kong's Creation Mode engineering agent") != test.creation || !strings.Contains(prompt, "Turn guidance") {
 			t.Fatalf("creation=%v: unexpected prompt %q", test.creation, prompt)
 		}
+		if !strings.Contains(prompt, "render_html") {
+			t.Fatalf("creation=%v: ACP prompt missing the shared visual answer guidance: %q", test.creation, prompt)
+		}
 		if test.creation {
 			enabled.Store(false)
 			if _, err := binding.StartTurn(ctx, agentsvc.ProviderTurnRequest{Prompt: "Must not run"}); !errors.Is(err, agentsvc.ErrCreationModeDisabled) {

@@ -275,6 +275,11 @@ func (m *Manager) Release(ctx context.Context, leaseID string, force bool) error
 	delete(m.leases, leaseID)
 	delete(m.cache, lease.ProjectID)
 	saveErr := m.saveStoreLocked()
+	if saveErr != nil {
+		// Keep memory aligned with the store: the lease row is still on disk,
+		// and a retry must see it instead of reporting ErrLeaseNotFound.
+		m.leases[leaseID] = lease
+	}
 	m.mu.Unlock()
 	return saveErr
 }
@@ -296,6 +301,7 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 	}
 
 	seen := make(map[string]bool)
+	removedLeases := make(map[string]agentsvc.WorktreeLease)
 	var candidates []candidate
 
 	// 1. Tracked leases not in activeLeaseIDs.
@@ -418,7 +424,10 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 		reclaimed = append(reclaimed, c.leaseID)
 		if c.tracked {
 			m.mu.Lock()
-			delete(m.leases, c.leaseID)
+			if removed, ok := m.leases[c.leaseID]; ok {
+				removedLeases[c.leaseID] = removed
+				delete(m.leases, c.leaseID)
+			}
 			delete(m.cache, c.projectID)
 			m.mu.Unlock()
 			storeDirty = true
@@ -432,6 +441,13 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 	if storeDirty {
 		m.mu.Lock()
 		err := m.saveStoreLocked()
+		if err != nil {
+			// The store still lists these leases; restore them so memory and
+			// disk agree and a retry can reclaim them again.
+			for id, lease := range removedLeases {
+				m.leases[id] = lease
+			}
+		}
 		m.mu.Unlock()
 		if err != nil {
 			return reclaimed, err

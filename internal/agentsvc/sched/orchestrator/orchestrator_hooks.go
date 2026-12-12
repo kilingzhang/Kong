@@ -89,17 +89,18 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, r
 	}
 
 	toolName := strings.TrimSpace(req.ToolName)
+	baseTool := orchestratorControlToolBase(toolName)
 	phase := normalizePhase(s.Schedulers.Orchestrator.Phase)
 
 	// Guard against wrong-phase control tool invocation.
-	if toolName == ToolExitPlanMode && phase == PhaseExecute {
+	if baseTool == ToolExitPlanMode && phase == PhaseExecute {
 		return agentsvc.ApprovalDecision{
 			Action:    agentsvc.ApprovalDeny,
 			Reason:    fmt.Sprintf("%s: %s is only permitted in plan or plan_review phase", ErrCapabilityDenied, ToolExitPlanMode),
 			HandledBy: ModuleID,
 		}, nil
 	}
-	if toolName == ToolEnterPlanMode && phase != PhaseExecute {
+	if baseTool == ToolEnterPlanMode && phase != PhaseExecute {
 		return agentsvc.ApprovalDecision{
 			Action:    agentsvc.ApprovalDeny,
 			Reason:    fmt.Sprintf("%s: %s is only permitted in execute phase", ErrCapabilityDenied, ToolEnterPlanMode),
@@ -128,7 +129,7 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, r
 	}
 
 	if softGated {
-		if toolName == ToolEnterPlanMode {
+		if baseTool == ToolEnterPlanMode {
 			return agentsvc.ApprovalDecision{Action: agentsvc.ApprovalPassThrough}, nil
 		}
 		reason := gateNotice
@@ -141,7 +142,7 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentproto.Session, r
 			HandledBy: ModuleID,
 		}, nil
 	}
-	if gwGated && toolName != ToolEnterPlanMode {
+	if gwGated && baseTool != ToolEnterPlanMode {
 		reason := strings.TrimSpace(gwReason)
 		if reason == "" {
 			reason = fmt.Sprintf("%s Tool %q is gated; call %s.", PlanReviewDueMarker, toolName, ToolEnterPlanMode)
@@ -186,7 +187,8 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentproto.Session, step
 		return nil
 	}
 	// Control tool steps do not count as executor work invocations.
-	if step.Kind == agentsvc.StepKindControlTool || step.ToolName == ToolEnterPlanMode || step.ToolName == ToolExitPlanMode {
+	stepTool := orchestratorControlToolBase(step.ToolName)
+	if step.Kind == agentsvc.StepKindControlTool || stepTool == ToolEnterPlanMode || stepTool == ToolExitPlanMode {
 		return nil
 	}
 
@@ -305,6 +307,21 @@ func (m *Module) handleCompactionStepObserved(s *agentproto.Session, orc *agentp
 	if reanchorNotice != "" {
 		m.injectInternalSteer(s.ID, reanchorNotice)
 	}
+}
+
+// orchestratorControlToolBase strips MCP server prefixes so a namespaced
+// control tool such as mcp__kong__plan_enter matches plan_enter.
+func orchestratorControlToolBase(name string) string {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, pfx := range []string{
+		"mcp__kong__", "mcp__kong-ctrlmcp__",
+		"kong-ctrlmcp:", "kong-ctrlmcp/", "kong-ctrlmcp.", "mcp_kong-ctrlmcp_",
+	} {
+		if strings.HasPrefix(lower, pfx) {
+			return strings.TrimPrefix(lower, pfx)
+		}
+	}
+	return lower
 }
 
 func (m *Module) recordCommandStepOutcomeLocked(st *sessionRuntime, step agentsvc.StepEvent, esc *executeStepEscalationOpts) {

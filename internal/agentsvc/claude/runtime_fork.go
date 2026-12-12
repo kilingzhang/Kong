@@ -243,8 +243,6 @@ func (d *Driver) completeClaudeFallback(sessionID, nativeThreadID string) {
 }
 
 func (d *Driver) forkClaudeSession(_ context.Context, sess agentproto.Session, _ agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
-	effModel := agentsvc.FirstNonEmptyString(opts.Model, sess.UserSelection.Model)
-	effEffort := agentsvc.FirstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
 	effRuntime := agentproto.NormalizeRuntimeMode(agentsvc.FirstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	title := strings.TrimSpace(opts.Title)
@@ -307,7 +305,7 @@ func (d *Driver) forkClaudeSession(_ context.Context, sess agentproto.Session, _
 		}
 	}
 
-	forked, snap, err := d.svc.CreateForkedSession(sess, "", title, effModel, effEffort, effRuntime, titleAuto)
+	forked, snap, err := d.svc.CreateForkedSession(sess, "", title, opts.Model, opts.ReasoningEffort, effRuntime, titleAuto)
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}

@@ -128,11 +128,17 @@ func (s *Service) retargetQueuedTurnSelection(sessionID string, prof agentproto.
 		}
 		if meta, ok := s.queue.queuedMetaByID[next[i].ID]; ok {
 			if meta.Engine != engine || meta.Model != prof.Model ||
-				meta.ReasoningEffort != prof.Effort || meta.ServiceTier != prof.ServiceTier {
+				meta.ReasoningEffort != prof.Effort || meta.ServiceTier != prof.ServiceTier ||
+				meta.ContextWindow != prof.ContextWindow ||
+				!sameSelectionBool(meta.AlwaysThinking, prof.AlwaysThinking) ||
+				meta.Ultracode != prof.Ultracode {
 				meta.Engine = engine
 				meta.Model = prof.Model
 				meta.ReasoningEffort = prof.Effort
 				meta.ServiceTier = prof.ServiceTier
+				meta.ContextWindow = prof.ContextWindow
+				meta.AlwaysThinking = cloneOptionalBool(prof.AlwaysThinking)
+				meta.Ultracode = prof.Ultracode
 				s.queue.queuedMetaByID[next[i].ID] = meta
 				turnsChanged = true
 			}

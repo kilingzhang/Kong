@@ -149,6 +149,13 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if err != nil {
 		return "", err
 	}
+	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		req.Model = resolved
+	}
 
 	s.mu.Lock()
 	if !s.alive {
@@ -565,12 +572,20 @@ func (s *Session) InterruptTurn(ctx context.Context, turnID string) error {
 // ForkSession forks an existing Codex native thread.
 func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOptions) (string, error) {
 	var developerInstructions *string
+	forkSel := agentproto.NormalizeExecutionProfile(agentproto.ExecutionProfile{
+		Driver:             agentproto.DriverCodex,
+		ProviderInstanceID: s.providerInstanceID,
+		ServerID:           s.serverID,
+		Model:              strings.TrimSpace(opts.Model),
+		Effort:             strings.TrimSpace(opts.Effort),
+	})
 	if s.driver.svc != nil {
 		if sess, proj, ok := s.driver.svc.FindSessionByID(s.sessionID); ok {
 			if err := s.driver.svc.CheckCreationPolicy(sess, proj); err != nil {
 				return "", err
 			}
-			instructions, _ := s.driver.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, sess.UserSelection)
+			forkSel, _ = agentsvc.ForkSelectionProfiles(sess, opts.Model, opts.Effort)
+			instructions, _ := s.driver.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, forkSel)
 			developerInstructions = protocol.Ptr(instructions)
 		}
 	}
@@ -593,10 +608,10 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	if strings.TrimSpace(opts.Cwd) != "" {
 		params.Cwd = protocol.Ptr(strings.TrimSpace(opts.Cwd))
 	}
-	if strings.TrimSpace(opts.Model) != "" {
-		params.Model = protocol.Ptr(strings.TrimSpace(opts.Model))
+	if strings.TrimSpace(forkSel.Model) != "" {
+		params.Model = protocol.Ptr(strings.TrimSpace(forkSel.Model))
 	}
-	if cfgJSON := agentsvc.CodexResumeEffortConfig(s.driver.effectiveCodexEffort(opts.Model, opts.Effort)); len(cfgJSON) > 0 {
+	if cfgJSON := agentsvc.CodexResumeEffortConfig(s.driver.effectiveCodexEffort(forkSel.Model, forkSel.Effort)); len(cfgJSON) > 0 {
 		params.Config = cfgJSON
 	}
 	resp, err := withAppServerDeadline(s.driver, ctx, proc, "thread/fork", func(rpcCtx context.Context) (protocol.ThreadForkResponse, error) {

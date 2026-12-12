@@ -428,12 +428,12 @@ func (s *Service) launchResourceDiagnostic(ctx context.Context, sess agentproto.
 	if r == nil || r.ThreadID == "" || sess.ActiveNativeThreadID() != r.ThreadID || sess.EffectiveEngine() != r.Engine || sess.IsProviderNativeSubagent() {
 		return sess, "", errors.New("the original resource-protected thread is unavailable")
 	}
-	profile := sess.UserSelection.Clone()
+	profile := resourceDiagnosticSelection(sess, r.Engine)
 	if profile.ServerID != "" && profile.ServerID != "local" {
 		return sess, "", errors.New("diagnosis must run on the original execution host")
 	}
 	profile.AppendPrompt = ""
-	s.beginTurnTracking(sess.ID, prompt, profile, true, r.ID)
+	s.beginTurnTracking(sess.ID, prompt, profile, true, true, r.ID)
 	switch r.Engine {
 	case agentproto.EngineCodex, agentproto.EngineAntigravity:
 		drv, ok := s.DriverForEngine(r.Engine)
@@ -457,6 +457,18 @@ func (s *Service) launchResourceDiagnostic(ctx context.Context, sess agentproto.
 	default:
 		return sess, "", ErrUnsupportedCapability
 	}
+}
+
+// resourceDiagnosticSelection resolves the profile for an automatic resource
+// diagnosis. A diagnosis must run against the thread that was interrupted, so
+// a staged cross-engine selection is deferred: the live engine's newest
+// persisted selection is used instead of the target engine's profile.
+func resourceDiagnosticSelection(sess agentproto.Session, engine string) agentproto.ExecutionProfile {
+	profile := sess.EffectiveUserSelection()
+	if agentproto.EngineForProfile(profile) != agentproto.NormalizeEngine(engine) {
+		return sess.UserSelection.Clone()
+	}
+	return profile
 }
 
 func (s *Service) currentLocale() string {

@@ -31,6 +31,13 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		req.Model = resolved
+	}
 	s.mu.Lock()
 	if !s.alive || s.client == nil {
 		s.mu.Unlock()
@@ -114,6 +121,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		devInstr = s.defaultDeveloperInstr
 	}
 	devInstr = agentsvc.PrependUniqueInstructionBlocks(devInstr, baseInstructions)
+	prevDelivered := s.deliveredDeveloperInstr
 	includeDevInstr := ""
 	if devInstr != "" && !strings.HasPrefix(strings.TrimLeft(req.Prompt, " \t\r\n"), "/") && devInstr != s.deliveredDeveloperInstr {
 		includeDevInstr = devInstr
@@ -145,6 +153,16 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			sentCh <- nil
 		})
 		if !sent {
+			// The prompt never reached the engine, so these
+			// instructions were not delivered either; retry
+			// them on the next turn.
+			if includeDevInstr != "" {
+				s.mu.Lock()
+				if s.deliveredDeveloperInstr == includeDevInstr {
+					s.deliveredDeveloperInstr = prevDelivered
+				}
+				s.mu.Unlock()
+			}
 			sentCh <- err
 		}
 

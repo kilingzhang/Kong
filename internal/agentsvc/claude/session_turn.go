@@ -100,27 +100,54 @@ func (s *Session) SwitchSelectionInSession(ctx context.Context, model, effort, s
 	cwChanged := reqCW != "" && reqCW != prevCW && wireModel == ""
 
 	if binaryUpgraded || pinnedChanged || clearingEffort || permMismatch || cwChanged {
-		if hasBg {
-			return errors.New("cannot restart Claude Code to apply model/settings change while background work or session services are running")
-		}
 		if activeTurn == "" {
+			if hasBg {
+				return errors.New("cannot restart Claude Code to apply model/settings change while background work or session services are running")
+			}
 			return s.restartClaudeSessionForSelection(ctx, sel)
 		}
+		return fmt.Errorf("%w: Claude Code cannot apply this model or settings change inside the active turn", agentsvc.ErrSelectionSwitchRequiresRestart)
 	}
 
 	ctlCtx, cancel := context.WithTimeout(ctx, protocol.DefaultControlTimeout)
 	defer cancel()
 
 	if err := s.applyClaudeLiveSelectionControls(ctlCtx, proc, sel); err != nil {
-		return err
+		return s.fallbackClaudeSelectionControl(ctx, err, activeTurn, hasBg, sel)
 	}
 	if err := s.verifyClaudeSettingsReadback(ctlCtx, proc, sel); err != nil {
+		// A readback mismatch means the CLI accepted the controls but reports
+		// different settings. Restarting would not prove which side is wrong,
+		// so surface the mismatch instead of masking it with a restart.
+		if activeTurn != "" {
+			return fmt.Errorf("%w: %v", agentsvc.ErrSelectionSwitchRequiresRestart, err)
+		}
 		return err
 	}
 
 	s.commitClaudeSelectionState(sel, false)
 	s.armIdleTimer()
 	return nil
+}
+
+// fallbackClaudeSelectionControl replaces a failed live selection control with a
+// clean provider restart when no turn is active. During an active turn the caller
+// must decide whether to interrupt: Claude Code cannot hot-switch arbitrary
+// gateway models, so the service restarts the turn with the newest selection.
+func (s *Session) fallbackClaudeSelectionControl(
+	ctx context.Context,
+	cause error,
+	activeTurn string,
+	hasBg bool,
+	sel claudeSelectionSwitchSpec,
+) error {
+	if activeTurn != "" {
+		return fmt.Errorf("%w: %v", agentsvc.ErrSelectionSwitchRequiresRestart, cause)
+	}
+	if hasBg {
+		return cause
+	}
+	return s.restartClaudeSessionForSelection(ctx, sel)
 }
 
 func (s *Session) invalidateStartedModel() {
@@ -281,6 +308,13 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		req.Model = resolved
 	}
 	s.mu.Lock()
 	if s.closed {

@@ -189,7 +189,7 @@ func (ctrl *Controller) RenderSubagentHeader(c *ui.Context, args HeaderArgs) {
 	if leafW > 0 && leafW < 280 {
 		actionGap = 2
 	}
-	modelText := strings.TrimSpace(sess.UserSelection.Model)
+	modelText := strings.TrimSpace(sess.EffectiveUserSelection().Model)
 	showModel := modelText != "" && (leafW <= 0 || (!active && leafW >= 360) || (active && leafW >= 420))
 
 	badgeLabel := tx.AgentSubagentLabel()
@@ -296,7 +296,7 @@ func (ctrl *Controller) RenderSubagentContextBanner(
 	row := ui.Row(c.Key("subagent-spawned-by-"+blockID)).FillWidth().Padding(4, 0, 2, 0).
 		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
 	row.Children(func() {
-		SubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).DrawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
+		SubagentProviderIcon(sess.EffectiveUserSelection().Model, sess.EffectiveEngine()).DrawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
 		ui.Text(c, tx.AgentSubagentSpawnedBy()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		if hasParent {
 			parentBtn := ui.ButtonBase(c.Key("subagent-context-open-"+blockID)).
@@ -363,7 +363,7 @@ func (ctrl *Controller) RenderProviderSubagentBar(
 	renderAvatarAndText := func(singleLine bool) {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			RenderSubagentAvatar(c, SubagentAvatarOpts{
-				Palette: p, Tones: tones, Model: sess.UserSelection.Model,
+				Palette: p, Tones: tones, Model: sess.EffectiveUserSelection().Model,
 				Engine: sess.EffectiveEngine(), Status: subStatus, Size: 20, ShowDot: true,
 			})
 			txt := ui.Text(c, tx.AgentSubagentRunsOnItsOwn()).FontSize(12).TextColor(tones.Secondary).

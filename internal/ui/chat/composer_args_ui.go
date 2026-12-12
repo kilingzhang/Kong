@@ -132,6 +132,12 @@ type AgentTurnEnqueueReq struct {
 	skipTranslation bool
 	preserveDraft   bool
 	silent          bool
+	// forceSelectionSwitch marks a switch the user already confirmed, so the
+	// active turn may be interrupted even when background work is running.
+	forceSelectionSwitch bool
+	// forceModel marks Model as authoritative even when empty, selecting the
+	// provider default instead of inheriting the current model.
+	forceModel bool
 }
 
 type agentUserMsgBodyArgs struct {

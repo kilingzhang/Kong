@@ -18,6 +18,7 @@ type TurnOptions struct {
 	ContextWindow        string
 	AlwaysThinking       *bool
 	Ultracode            bool
+	ForceModel           bool
 	ProfileOverride      *ExecutionProfile
 	Handoff              *HandoffBundle
 	AppendContext        []string
@@ -32,6 +33,7 @@ type TurnOptions struct {
 	ScheduledTaskID      string
 	FreshContext         bool
 	SkipTranslation      bool
+	ForceSelectionSwitch bool
 	FallbackTitleSeed    string             `json:"-"`
 	RuntimeModeOverride  string             `json:"-"`
 	AppendPrompt         string             `json:"-"`
@@ -46,22 +48,24 @@ func (o StartTurnOptions) ToTurnOptions() TurnOptions {
 		alwaysThinking = &v
 	}
 	opts := TurnOptions{
-		ClientMessageID: o.ClientMessageID,
-		Engine:          o.Engine,
-		Model:           o.Model,
-		ReasoningEffort: o.ReasoningEffort,
-		RuntimeMode:     o.RuntimeMode,
-		ServiceTier:     o.ServiceTier,
-		ContextWindow:   o.ContextWindow,
-		AlwaysThinking:  alwaysThinking,
-		Ultracode:       o.Ultracode,
-		Attachments:     o.Attachments,
-		Media:           o.Media,
-		Skills:          o.Skills,
-		Mentions:        o.Mentions,
-		ScheduledTaskID: o.ScheduledTaskID,
-		FreshContext:    o.FreshContext,
-		SkipTranslation: o.SkipTranslation,
+		ClientMessageID:      o.ClientMessageID,
+		Engine:               o.Engine,
+		Model:                o.Model,
+		ReasoningEffort:      o.ReasoningEffort,
+		RuntimeMode:          o.RuntimeMode,
+		ServiceTier:          o.ServiceTier,
+		ContextWindow:        o.ContextWindow,
+		AlwaysThinking:       alwaysThinking,
+		Ultracode:            o.Ultracode,
+		ForceModel:           o.ForceModel,
+		Attachments:          o.Attachments,
+		Media:                o.Media,
+		Skills:               o.Skills,
+		Mentions:             o.Mentions,
+		ScheduledTaskID:      o.ScheduledTaskID,
+		FreshContext:         o.FreshContext,
+		SkipTranslation:      o.SkipTranslation,
+		ForceSelectionSwitch: o.ForceSelectionSwitch,
 	}
 	if extra := strings.TrimSpace(o.ExtraContext); extra != "" {
 		opts.UserTurnContext = append(opts.UserTurnContext, extra)
@@ -74,25 +78,27 @@ func (o StartTurnOptions) ToTurnOptions() TurnOptions {
 func (o TurnOptions) ToStartTurnOptions(sessionID, prompt string) StartTurnOptions {
 	extraContext := strings.TrimSpace(strings.Join(o.UserTurnContext, "\n\n"))
 	return StartTurnOptions{
-		SessionID:       sessionID,
-		Prompt:          prompt,
-		ClientMessageID: o.ClientMessageID,
-		Engine:          o.Engine,
-		Model:           o.Model,
-		ReasoningEffort: o.ReasoningEffort,
-		RuntimeMode:     o.RuntimeMode,
-		ServiceTier:     o.ServiceTier,
-		ContextWindow:   o.ContextWindow,
-		AlwaysThinking:  o.AlwaysThinking,
-		Ultracode:       o.Ultracode,
-		Attachments:     o.Attachments,
-		Media:           o.Media,
-		Skills:          o.Skills,
-		Mentions:        o.Mentions,
-		ExtraContext:    extraContext,
-		ScheduledTaskID: o.ScheduledTaskID,
-		FreshContext:    o.FreshContext,
-		SkipTranslation: o.SkipTranslation,
+		SessionID:            sessionID,
+		Prompt:               prompt,
+		ClientMessageID:      o.ClientMessageID,
+		Engine:               o.Engine,
+		Model:                o.Model,
+		ReasoningEffort:      o.ReasoningEffort,
+		RuntimeMode:          o.RuntimeMode,
+		ServiceTier:          o.ServiceTier,
+		ContextWindow:        o.ContextWindow,
+		AlwaysThinking:       o.AlwaysThinking,
+		Ultracode:            o.Ultracode,
+		ForceModel:           o.ForceModel,
+		Attachments:          o.Attachments,
+		Media:                o.Media,
+		Skills:               o.Skills,
+		Mentions:             o.Mentions,
+		ExtraContext:         extraContext,
+		ScheduledTaskID:      o.ScheduledTaskID,
+		FreshContext:         o.FreshContext,
+		SkipTranslation:      o.SkipTranslation,
+		ForceSelectionSwitch: o.ForceSelectionSwitch,
 	}
 }
 
@@ -175,21 +181,21 @@ const (
 
 // CreateSessionOptions configures creation of a Schema v2 multi-engine session.
 type CreateSessionOptions struct {
-	DeviceRequirements *kongproto.DeviceRequirements
-	ProjectID          string
-	Title              string
-	TitleAuto          bool
-	Model              string
-	ReasoningEffort    string
-	ServiceTier        string
-	ContextWindow      string
-	AlwaysThinking     *bool
-	Ultracode          bool
-	RuntimeMode        string
-	Engine             string
-	UserSelection      *ExecutionProfile
-	Lineage            *SessionLineage
-	Role               string
+	DeviceRequirements  *kongproto.DeviceRequirements
+	ProjectID           string
+	Title               string
+	TitleAuto           bool
+	Model               string
+	ReasoningEffort     string
+	ServiceTier         string
+	ContextWindow       string
+	AlwaysThinking      *bool
+	Ultracode           bool
+	RuntimeMode         string
+	Engine              string
+	UserSelection       *ExecutionProfile
+	Lineage             *SessionLineage
+	Role                string
 	WorktreeLeaseID     string
 	WorktreePath        string
 	AttachedWorkspace   *kongproto.WorkspaceAttachment

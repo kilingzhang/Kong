@@ -204,7 +204,7 @@ func (s *Service) promoteOutOfTurnDriverTurnStart(sessionID, turnID string) {
 	s.markTurnSlotActive(sessionID)
 	s.startOutOfTurnRuntime(sessionID, turnID)
 	s.clearHeldTurnCompletion(sessionID)
-	s.beginTurnTracking(sessionID, "", sess.EffectiveUserSelection(), true)
+	s.beginTurnTracking(sessionID, "", sess.EffectiveUserSelection(), true, false)
 	s.setTurnTrackingID(sessionID, turnID)
 	s.setTurnTrackingUserInput(sessionID, nil, nil, nil, nil, turnStartedAt)
 	if _, snap, uErr := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
@@ -395,7 +395,8 @@ func (s *Service) buildTurnOutcome(
 		ErrorText:            errMsg,
 	}
 	if tr != nil {
-		if strings.TrimSpace(tr.activeProfile.Driver) != "" || strings.TrimSpace(tr.activeProfile.ID) != "" {
+		if tr.isScheduledOverride &&
+			(strings.TrimSpace(tr.activeProfile.Driver) != "" || strings.TrimSpace(tr.activeProfile.ID) != "") {
 			outcome.ActiveProfile = tr.activeProfile.Clone()
 		}
 		if strings.HasPrefix(strings.TrimSpace(agentproto.StripConversationContext(tr.prompt, sess)), "/") {
@@ -742,7 +743,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	})
 	liveEngine := agentproto.EngineForProfile(liveProfile)
 	target := steerTargetSelection(sess, opts)
-	selectionChanged := selectionSwitchRequired(target, liveProfile)
+	selectionChanged := selectionSwitchRequired(target, liveProfile, opts.ForceModel)
 	expectedTurnID := s.activeTurn(sess.ID)
 	hostManaged := usesHostManagedTurnLifecycle(ps)
 	if !hostManaged && (sess.Status != "running" || expectedTurnID == "") {
@@ -755,13 +756,18 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
 	steerClientID := newID("steer")
+	steerModel := firstNonEmptyString(opts.Model, model)
+	if opts.ForceModel {
+		steerModel = strings.TrimSpace(opts.Model)
+	}
 	req := ProviderTurnRequest{
 		SessionID:       sess.ID,
 		TurnIDHint:      expectedTurnID,
 		ClientMessageID: steerClientID,
 		Prompt:          orchestratorExecuteSteerDirective(sess, opts.Prompt),
 		RawPrompt:       opts.Prompt,
-		Model:           firstNonEmptyString(opts.Model, model),
+		Model:           steerModel,
+		ForceModel:      opts.ForceModel,
 		Effort:          firstNonEmptyString(opts.ReasoningEffort, effort),
 		ServiceTier:     firstNonEmptyString(opts.ServiceTier, serviceTier),
 		ContextWindow:   firstNonEmptyString(opts.ContextWindow, contextWindow),
@@ -774,6 +780,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		Skills:          cleanSkills,
 		Mentions:        cleanMentions,
 		ExtraContext:    opts.ExtraContext,
+		UserTurnContext: s.mcpAppModelContextNotes(sess.ID),
 	}
 	turnID, steered, err := ps.SteerTurn(ctx, req)
 	if err != nil {
@@ -787,14 +794,18 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		turnID = expectedTurnID
 	}
 	if selectionChanged {
-		prior := sess.EffectiveUserSelection()
 		s.updateManagedSteerSelection(sess.ID, ps, target)
-		s.persistSteerSelection(sess.ID, prior, target, liveEngine)
-		if latest, _, ok := s.store.FindSession(sess.ID); ok {
-			s.retargetQueuedTurnSelection(sess.ID, latest.EffectiveUserSelection(), latest.RuntimeMode)
-			sess = latest
-		}
 	}
+	// A successful steer is the newest explicit execution intent. Commit it
+	// even when it matches the live provider exactly, so an older cross-engine
+	// PendingSelection cannot survive and hijack the next automatic turn.
+	prior := sess.EffectiveUserSelection()
+	s.persistSteerSelection(sess.ID, prior, target, liveEngine)
+	if latest, _, ok := s.store.FindSession(sess.ID); ok {
+		s.retargetQueuedTurnSelection(sess.ID, latest.EffectiveUserSelection(), latest.RuntimeMode)
+		sess = latest
+	}
+	s.setTurnTrackingSelection(sess.ID, sess.EffectiveUserSelection())
 	if hostManaged {
 		if latest, _, ok := s.store.FindSession(sess.ID); ok {
 			sess = latest

@@ -400,12 +400,12 @@ type Session struct {
 	mcpBearerToken    string
 	attachedWorkspace bool
 	latestTurnDiff    string
-	touchedFiles   map[string]bool
-	alive          bool
-	unsubscribe    func()
-	approvalWG     sync.WaitGroup
-	approvalCtx    context.Context
-	approvalCancel context.CancelFunc
+	touchedFiles      map[string]bool
+	alive             bool
+	unsubscribe       func()
+	approvalWG        sync.WaitGroup
+	approvalCtx       context.Context
+	approvalCancel    context.CancelFunc
 }
 
 func (s *Session) Driver() string             { return agentproto.DriverRemote }
@@ -476,6 +476,13 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		req.Model = resolved
+	}
 	s.mu.Lock()
 	if !s.alive {
 		s.mu.Unlock()
@@ -513,6 +520,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		"prompt":            buildRemotePrompt(req),
 		"client_message_id": req.ClientMessageID,
 		"model":             effModel,
+		"force_model":       req.ForceModel,
 		"reasoning_effort":  effEffort,
 		"runtime_mode":      effMode,
 		"service_tier":      effTier,
@@ -532,6 +540,13 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		if resolveErr != nil {
+			return "", false, resolveErr
+		}
+		req.Model = resolved
+	}
 	s.mu.Lock()
 	if !s.alive {
 		s.mu.Unlock()
@@ -543,6 +558,18 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	effMode := s.runtimeMode
 	if m := strings.TrimSpace(req.RuntimeMode); m != "" {
 		effMode = agentproto.NormalizeRuntimeMode(m)
+		s.runtimeMode = effMode
+	}
+	// A steer that changes model, effort, tier, or mode keeps those settings for
+	// the turns that follow, matching StartTurn.
+	if effModel != "" {
+		s.model = effModel
+	}
+	if effEffort != "" {
+		s.effort = effEffort
+	}
+	if effTier != "" {
+		s.serviceTier = effTier
 	}
 	remoteID := s.remoteSessionID
 	s.mu.Unlock()
@@ -555,6 +582,7 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		SessionID:       remoteID,
 		Prompt:          buildRemotePrompt(req),
 		Model:           effModel,
+		ForceModel:      req.ForceModel,
 		ReasoningEffort: effEffort,
 		RuntimeMode:     effMode,
 		ServiceTier:     effTier,

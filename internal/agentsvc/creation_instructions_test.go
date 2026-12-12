@@ -150,8 +150,11 @@ func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
 			t.Fatalf("missing safety/i18n instructions in creation thread/start[%d]:\n%s", i, capturedInstr[i])
 		}
 	}
-	if capturedInstr[2] != "" {
+	if strings.Contains(capturedInstr[2], "cmd/kong-host/") || strings.Contains(capturedInstr[2], "locales/en.json") {
 		t.Fatalf("normal session should not receive creation DeveloperInstructions, got %q", capturedInstr[2])
+	}
+	if !strings.Contains(capturedInstr[2], "render_html") {
+		t.Fatalf("normal root session should receive visual answer guidance, got %q", capturedInstr[2])
 	}
 
 	// Reload store from disk and verify project Meta + session Role survived.
@@ -166,5 +169,44 @@ func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
 	rSess2, _, ok2 := reloaded.FindSession(sess2.ID)
 	if !ok2 || !rSess2.IsCreation() {
 		t.Fatalf("reloaded second creation session lost: ok=%v sess=%+v", ok2, rSess2)
+	}
+}
+
+func TestVisualAnswerGuidanceReachesRootSessionsOnly(t *testing.T) {
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	root := agentproto.Session{ID: "sess-root"}
+	child := agentproto.Session{ID: "sess-child", Lineage: agentproto.SessionLineage{ParentSessionID: "sess-root"}}
+	side := agentproto.Session{ID: "sess-side", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSideChatFleeting}}
+
+	composers := []struct {
+		name  string
+		build func(agentproto.Session) string
+	}{
+		{"base", func(s agentproto.Session) string {
+			return svc.SessionBaseInstructions(s, agentproto.Project{})
+		}},
+		{"session developer instructions", func(s agentproto.Session) string {
+			return svc.ComposeSessionDeveloperInstructions(s, agentproto.Project{})
+		}},
+		{"codex developer instructions", func(s agentproto.Session) string {
+			got, _ := svc.ComposeCodexDeveloperInstructions(s, agentproto.Project{}, agentsvc.TurnPlan{}, agentproto.ExecutionProfile{})
+			return got
+		}},
+	}
+	for _, c := range composers {
+		if got := c.build(root); !strings.Contains(got, "render_html") || !strings.Contains(got, "chart") {
+			t.Fatalf("%s root instructions missing visual guidance: %q", c.name, got)
+		}
+		if got := c.build(child); strings.Contains(got, "render_html") {
+			t.Fatalf("%s child instructions should not advertise render_html: %q", c.name, got)
+		}
+		if got := c.build(side); strings.Contains(got, "render_html") {
+			t.Fatalf("%s sidechat instructions should not advertise render_html: %q", c.name, got)
+		}
 	}
 }

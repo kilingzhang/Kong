@@ -533,14 +533,6 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) agent
 }
 
 func (d *Driver) forkAntigravitySession(ctx context.Context, sess agentproto.Session, proj agentproto.Project, opts agentproto.ForkSessionOptions) (agentproto.Session, agentproto.IndexSnapshot, error) {
-	effModel := strings.TrimSpace(opts.Model)
-	if effModel == "" && sess.EffectiveEngine() == agentproto.EngineAntigravity {
-		effModel = sess.UserSelection.Model
-	}
-	effEffort := strings.TrimSpace(opts.ReasoningEffort)
-	if effEffort == "" && sess.EffectiveEngine() == agentproto.EngineAntigravity {
-		effEffort = sess.UserSelection.Effort
-	}
 	effRuntime := agentproto.NormalizeRuntimeMode(agentsvc.FirstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	title := strings.TrimSpace(opts.Title)
@@ -567,7 +559,7 @@ func (d *Driver) forkAntigravitySession(ctx context.Context, sess agentproto.Ses
 		newNativeThreadID = d.tryNativeAntigravityFork(ctx, sess.ID, proj.RootPath, srcNativeID)
 	}
 
-	forked, snap, err := d.svc.Store().CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
+	forked, snap, err := d.svc.Store().CreateForkedSession(sess, newNativeThreadID, title, opts.Model, opts.ReasoningEffort, effRuntime, titleAuto)
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}

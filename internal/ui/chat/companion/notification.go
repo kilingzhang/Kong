@@ -269,8 +269,9 @@ func (ctrl *Controller) renderSubagentNotificationRow(c *ui.Context, args Notifi
 	promptSource := strings.TrimSpace(meta.Message)
 	fallbackResult := meta.Result
 	if sess != nil {
-		model = firstNonEmptyString(model, sess.UserSelection.Model)
-		effort = firstNonEmptyString(effort, sess.UserSelection.Effort)
+		selection := sess.EffectiveUserSelection()
+		model = firstNonEmptyString(model, selection.Model)
+		effort = firstNonEmptyString(effort, selection.Effort)
 		if sess.ProviderSubagent != nil {
 			branch = firstNonEmptyString(branch, sess.ProviderSubagent.Branch)
 			worktree = firstNonEmptyString(worktree, sess.ProviderSubagent.WorktreePath)

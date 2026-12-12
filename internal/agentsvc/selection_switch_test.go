@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -150,6 +152,59 @@ func TestSteerSameEngineModelSwitchPersistsLatestSelection(t *testing.T) {
 	}
 }
 
+func TestSelectionChangeUpdatesActiveTurnProfileForAutoRetry(t *testing.T) {
+	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
+	if _, _, err := svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
+		Engine: agentproto.EngineClaude,
+		Model:  "claude-b",
+		Effort: "high",
+	}); err != nil {
+		t.Fatalf("SetSessionSelectionFull: %v", err)
+	}
+	latest, _, ok := svc.store.FindSession(sess.ID)
+	if !ok {
+		t.Fatal("session disappeared")
+	}
+	turnID := selectionSwitchActiveTurn(driver, sess.ID)
+	if turnID == "" {
+		t.Fatal("active turn not found")
+	}
+	svc.sched.schedMu.Lock()
+	tr := svc.sched.turnTrackBySess[sess.ID]
+	svc.sched.schedMu.Unlock()
+	outcome := svc.buildTurnOutcome(sess.ID, turnID, "failed", "503 overloaded", 10, tr, latest)
+	if outcome.ActiveProfile.Model != "claude-b" || outcome.ActiveProfile.Effort != "high" {
+		t.Fatalf("automatic retry kept the stale turn profile: %+v", outcome.ActiveProfile)
+	}
+}
+
+func TestPendingSelectionWinsForAutoRetryOutcome(t *testing.T) {
+	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
+	if _, _, err := svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
+		Engine: agentproto.EngineCodex,
+		Model:  "gpt-b",
+		Effort: "high",
+	}); err != nil {
+		t.Fatalf("SetSessionSelectionFull: %v", err)
+	}
+	latest, _, ok := svc.store.FindSession(sess.ID)
+	if !ok || latest.PendingSelection == nil {
+		t.Fatalf("cross-engine selection was not staged: %+v", latest.PendingSelection)
+	}
+	turnID := selectionSwitchActiveTurn(driver, sess.ID)
+	if turnID == "" {
+		t.Fatal("active turn not found")
+	}
+	svc.sched.schedMu.Lock()
+	tr := svc.sched.turnTrackBySess[sess.ID]
+	svc.sched.schedMu.Unlock()
+	outcome := svc.buildTurnOutcome(sess.ID, turnID, "failed", "503 overloaded", 10, tr, latest)
+	if got := agentproto.EngineForProfile(outcome.ActiveProfile); got != agentproto.EngineCodex ||
+		outcome.ActiveProfile.Model != "gpt-b" {
+		t.Fatalf("automatic retry ignored the staged selection: %+v", outcome.ActiveProfile)
+	}
+}
+
 func TestSteerFailureKeepsPendingSelection(t *testing.T) {
 	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
 	pending := sess.UserSelection.Clone()
@@ -286,6 +341,74 @@ func TestSteerSelectionPreservesNewerPickDuringSteer(t *testing.T) {
 	}
 }
 
+func TestSteerLiveEngineClearsSupersededCrossEnginePendingSelection(t *testing.T) {
+	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
+	if _, _, err := svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
+		Engine: agentproto.EngineCodex,
+		Model:  "gpt-staged",
+		Effort: "high",
+	}); err != nil {
+		t.Fatalf("stage cross-engine selection: %v", err)
+	}
+	driver.steerHook = func(context.Context, ProviderTurnRequest) (string, bool, error) {
+		return selectionSwitchActiveTurn(driver, sess.ID), true, nil
+	}
+
+	updated, _, steered, err := svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{
+		SessionID:       sess.ID,
+		Prompt:          "Use the live engine",
+		Engine:          agentproto.EngineClaude,
+		Model:           "claude-b",
+		ReasoningEffort: "high",
+		SkipTranslation: true,
+	})
+	if err != nil || !steered {
+		t.Fatalf("SteerTurnDetailed: steered=%v err=%v", steered, err)
+	}
+	if updated.PendingSelection != nil {
+		t.Fatalf("superseded cross-engine selection survived the steer: %+v", updated.PendingSelection)
+	}
+	got := updated.EffectiveUserSelection()
+	if agentproto.EngineForProfile(got) != agentproto.EngineClaude ||
+		got.Model != "claude-b" || got.Effort != "high" {
+		t.Fatalf("steer effective selection = %+v", got)
+	}
+}
+
+func TestSteerUnchangedLiveSelectionClearsSupersededCrossEnginePendingSelection(t *testing.T) {
+	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
+	if _, _, err := svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
+		Engine: agentproto.EngineCodex,
+		Model:  "gpt-staged",
+		Effort: "high",
+	}); err != nil {
+		t.Fatalf("stage cross-engine selection: %v", err)
+	}
+	driver.steerHook = func(context.Context, ProviderTurnRequest) (string, bool, error) {
+		return selectionSwitchActiveTurn(driver, sess.ID), true, nil
+	}
+
+	updated, _, steered, err := svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{
+		SessionID:       sess.ID,
+		Prompt:          "Keep using the live engine",
+		Engine:          agentproto.EngineClaude,
+		Model:           "claude-a",
+		ReasoningEffort: "low",
+		SkipTranslation: true,
+	})
+	if err != nil || !steered {
+		t.Fatalf("SteerTurnDetailed: steered=%v err=%v", steered, err)
+	}
+	if updated.PendingSelection != nil {
+		t.Fatalf("superseded cross-engine selection survived an unchanged live steer: %+v", updated.PendingSelection)
+	}
+	got := updated.EffectiveUserSelection()
+	if agentproto.EngineForProfile(got) != agentproto.EngineClaude ||
+		got.Model != "claude-a" || got.Effort != "low" {
+		t.Fatalf("steer effective selection = %+v", got)
+	}
+}
+
 func TestNonSteerableModelSwitchRestartsWithLatestSelection(t *testing.T) {
 	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineCodex, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineCodex))
 	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
@@ -325,6 +448,118 @@ func TestNonSteerableModelSwitchRestartsWithLatestSelection(t *testing.T) {
 	}
 }
 
+func TestSteerSelectionFallsBackToRestartWhenLiveSwitchRejected(t *testing.T) {
+	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
+	driver.steerHook = func(context.Context, ProviderTurnRequest) (string, bool, error) {
+		return "", false, fmt.Errorf("settings readback: %w", ErrSelectionSwitchRequiresRestart)
+	}
+
+	updated, turnID, steered, err := svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{
+		SessionID:            sess.ID,
+		Prompt:               "Continue",
+		Engine:               agentproto.EngineClaude,
+		Model:                "claude-b",
+		ReasoningEffort:      "high",
+		SkipTranslation:      true,
+		ForceSelectionSwitch: true,
+	})
+	if err != nil || steered || turnID == "" {
+		t.Fatalf("restart fallback: turn=%q steered=%v err=%v", turnID, steered, err)
+	}
+	driver.mu.Lock()
+	interrupts := driver.interruptCalls
+	models := append([]string(nil), driver.startedModels...)
+	driver.mu.Unlock()
+	if interrupts != 1 {
+		t.Fatalf("interrupts = %d, want 1", interrupts)
+	}
+	if len(models) < 2 || models[len(models)-1] != "claude-b" {
+		t.Fatalf("restart did not use the latest model: %+v", models)
+	}
+	if updated.EffectiveUserSelection().Model != "claude-b" {
+		t.Fatalf("restart returned stale selection: %+v", updated.EffectiveUserSelection())
+	}
+}
+
+func TestConfirmedSelectionSwitchInterruptsBackgroundWork(t *testing.T) {
+	svc, driver, sess := newSelectionSwitchTestService(t, agentproto.EngineClaude, agentproto.DefaultCapabilitiesForEngine(agentproto.EngineClaude))
+	driver.hasBgTasks = true
+	driver.steerHook = func(context.Context, ProviderTurnRequest) (string, bool, error) {
+		return "", false, fmt.Errorf("settings readback: %w", ErrSelectionSwitchRequiresRestart)
+	}
+
+	_, _, _, err := svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{
+		SessionID:       sess.ID,
+		Prompt:          "Continue",
+		Engine:          agentproto.EngineClaude,
+		Model:           "claude-b",
+		ReasoningEffort: "high",
+		SkipTranslation: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "background agents or commands") {
+		t.Fatalf("unconfirmed switch error = %v, want background guard", err)
+	}
+	driver.mu.Lock()
+	interrupts := driver.interruptCalls
+	driver.mu.Unlock()
+	if interrupts != 0 {
+		t.Fatalf("unconfirmed switch interrupted %d times", interrupts)
+	}
+
+	updated, turnID, steered, err := svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{
+		SessionID:            sess.ID,
+		Prompt:               "Continue",
+		Engine:               agentproto.EngineClaude,
+		Model:                "claude-b",
+		ReasoningEffort:      "high",
+		SkipTranslation:      true,
+		ForceSelectionSwitch: true,
+	})
+	if err != nil || steered || turnID == "" {
+		t.Fatalf("confirmed switch: turn=%q steered=%v err=%v", turnID, steered, err)
+	}
+	driver.mu.Lock()
+	interrupts = driver.interruptCalls
+	driver.mu.Unlock()
+	if interrupts != 1 {
+		t.Fatalf("confirmed switch interrupts = %d, want 1", interrupts)
+	}
+	if updated.EffectiveUserSelection().Model != "claude-b" {
+		t.Fatalf("confirmed switch kept stale selection: %+v", updated.EffectiveUserSelection())
+	}
+}
+
+func TestForceModelMakesEmptySelectionAuthoritative(t *testing.T) {
+	sess := agentproto.Session{
+		ID: "sess-force-model",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver:             agentproto.DriverCodex,
+			ProviderInstanceID: "codex:default",
+			Model:              "gpt-a",
+			Effort:             "low",
+		},
+	}
+	target := steerTargetSelection(sess, agentproto.StartTurnOptions{
+		Engine:     agentproto.EngineCodex,
+		ForceModel: true,
+	})
+	if target.Model != "" {
+		t.Fatalf("force_model did not clear the model: %q", target.Model)
+	}
+	live := agentproto.ExecutionProfile{
+		Driver:             agentproto.DriverCodex,
+		ProviderInstanceID: "codex:default",
+		Model:              "gpt-a",
+		Effort:             "low",
+	}
+	if !selectionSwitchRequired(target, live, true) {
+		t.Fatal("authoritative empty model must count as a selection change")
+	}
+	if selectionSwitchRequired(target, live, false) {
+		t.Fatal("empty model without force_model must inherit the live model")
+	}
+}
+
 func TestSelectionSwitchDoesNotSteerProviderInstanceOrServerChanges(t *testing.T) {
 	snap := liveProviderSelectionSnapshot{
 		available: true,
@@ -347,7 +582,7 @@ func TestSelectionSwitchDoesNotSteerProviderInstanceOrServerChanges(t *testing.T
 			ServerID: "device-b", Model: "claude-b",
 		},
 	} {
-		if !selectionSwitchRequired(target, snap.profile) {
+		if !selectionSwitchRequired(target, snap.profile, false) {
 			t.Fatalf("provider/server change was not detected: %+v", target)
 		}
 		if canSteerSelectionSwitch(target, snap.profile, snap) {

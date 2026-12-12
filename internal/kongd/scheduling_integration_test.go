@@ -529,6 +529,9 @@ func (s *spyHookChain) ResetSessionWatermarks(sessionID string) {
 	s.resetCount.Add(1)
 	s.inner.ResetSessionWatermarks(sessionID)
 }
+func (s *spyHookChain) ClearSessionFailover(sessionID string) {
+	s.inner.ClearSessionFailover(sessionID)
+}
 
 func scrubLiveKongEnv(t *testing.T) {
 	t.Helper()

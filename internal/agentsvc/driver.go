@@ -95,6 +95,7 @@ type ProviderTurnRequest struct {
 	RawPrompt            string
 	TitleSeed            string
 	Model                string
+	ForceModel           bool
 	Effort               string
 	ServiceTier          string
 	ContextWindow        string

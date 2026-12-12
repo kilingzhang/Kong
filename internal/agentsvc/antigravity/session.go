@@ -107,6 +107,13 @@ func (s *session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if err := s.svc.CheckCreationPolicy(sess, proj); err != nil {
 		return "", err
 	}
+	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.drv, s.cfg.ProviderInstanceID)
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		req.Model = resolved
+	}
 	s.mu.Lock()
 	if strings.TrimSpace(req.Model) != "" {
 		s.model = strings.TrimSpace(req.Model)

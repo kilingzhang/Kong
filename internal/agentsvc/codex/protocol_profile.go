@@ -3,11 +3,18 @@
 package codex
 
 import (
+	"encoding/json"
 	"kong/internal/agentproto"
 	"strings"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+
+	"kong/internal/agentsvc/mcpapp"
 )
+
+// mcpAppExtensionSettings declares that Kong renders MCP App documents as
+// text/html;profile=mcp-app, matching T3 Code's handshake.
+var mcpAppExtensionSettings = json.RawMessage(`{"mimeTypes":["` + mcpapp.MIMEType + `"]}`)
 
 // BuildInitializeParams builds the handshake parameters matched to versionHint.
 func BuildInitializeParams(clientVersion string, versionHint agentproto.Semver) *protocol.InitializeParams {
@@ -26,6 +33,9 @@ func BuildInitializeParams(clientVersion string, versionHint agentproto.Semver) 
 		params.Capabilities = &protocol.InitializeCapabilities{
 			ExperimentalAPI:           true,
 			OptOutNotificationMethods: []string{protocol.NotifyTurnDiffUpdated},
+			Extensions: map[string]json.RawMessage{
+				mcpapp.ExtensionID: mcpAppExtensionSettings,
+			},
 		}
 	}
 	return params

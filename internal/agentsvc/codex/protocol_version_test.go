@@ -17,6 +17,7 @@ import (
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/mcpapp"
 )
 
 func TestParseCodexServerVersionAndProfile(t *testing.T) {
@@ -114,8 +115,11 @@ func TestParseCodexServerVersionAndProfile(t *testing.T) {
 				if initParams.Capabilities.RequestAttestation {
 					t.Fatalf("Kong has no client attestation provider and must not opt into attestation/generate, got %+v", initParams.Capabilities)
 				}
-				if len(initParams.Capabilities.Extensions) != 0 {
-					t.Fatalf("Kong declares no initialize extensions before MCP apps land, got %v", initParams.Capabilities.Extensions)
+				if len(initParams.Capabilities.Extensions) != 1 {
+					t.Fatalf("expected only the MCP Apps UI extension declared, got %v", initParams.Capabilities.Extensions)
+				}
+				if got := string(initParams.Capabilities.Extensions[mcpapp.ExtensionID]); got != `{"mimeTypes":["text/html;profile=mcp-app"]}` {
+					t.Fatalf("unexpected MCP Apps extension settings: %s", got)
 				}
 				if !slices.Equal(initParams.Capabilities.OptOutNotificationMethods, []string{protocol.NotifyTurnDiffUpdated}) {
 					t.Fatalf("expected only turn/diff/updated opted out like T3 Code, got %v", initParams.Capabilities.OptOutNotificationMethods)
@@ -476,8 +480,11 @@ func TestRealCodexBinaryHandshakeV2Profile(t *testing.T) {
 	if initParams.Capabilities.RequestAttestation {
 		t.Fatalf("expected client attestation to stay opt-out on the wire, got %+v", initParams.Capabilities)
 	}
-	if len(initParams.Capabilities.Extensions) != 0 {
-		t.Fatalf("expected no initialized extensions, got %+v", initParams.Capabilities.Extensions)
+	if len(initParams.Capabilities.Extensions) != 1 {
+		t.Fatalf("expected only the MCP Apps UI extension on the wire, got %+v", initParams.Capabilities.Extensions)
+	}
+	if got := string(initParams.Capabilities.Extensions[mcpapp.ExtensionID]); got != `{"mimeTypes":["text/html;profile=mcp-app"]}` {
+		t.Fatalf("unexpected MCP Apps extension settings on the wire: %s", got)
 	}
 	if !slices.Equal(initParams.Capabilities.OptOutNotificationMethods, []string{protocol.NotifyTurnDiffUpdated}) {
 		t.Fatalf("expected only turn/diff/updated opted out on the wire, got %v", initParams.Capabilities.OptOutNotificationMethods)

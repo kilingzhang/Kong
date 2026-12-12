@@ -24,11 +24,26 @@ func (a *Controller) AgentAutoContinueRestartedSessions(serverID string) {
 			continue
 		}
 		a.State.BinCodex.RestartContinueSent[sess.ID] = sess.UpdatedAt
-		a.SubmitAgentTurn(AgentTurnSubmitRequest{
-			SessionID:     sess.ID,
-			Prompt:        a.Host.Msg().AgentContinuePrompt(),
-			PreserveDraft: true,
-		})
+		a.SubmitAgentTurn(agentRestartContinueSubmitRequest(sess, a.Host.Msg().AgentContinuePrompt()))
+	}
+}
+
+// agentRestartContinueSubmitRequest pins a server-initiated restart
+// continuation to the session's persisted effective selection. Without the
+// explicit fields, SubmitAgentTurn would resolve an arbitrary pane for the
+// session and could reuse a stale picker override that no longer matches the
+// selection every backend-driven continuation will use.
+func agentRestartContinueSubmitRequest(sess agentproto.Session, prompt string) AgentTurnSubmitRequest {
+	sel := sess.EffectiveUserSelection()
+	return AgentTurnSubmitRequest{
+		SessionID:     sess.ID,
+		Prompt:        prompt,
+		PreserveDraft: true,
+		Engine:        agentproto.EngineForProfile(sel),
+		Model:         sel.Model,
+		Effort:        sel.Effort,
+		SandboxMode:   agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
+		ServiceTier:   sel.ServiceTier,
 	}
 }
 

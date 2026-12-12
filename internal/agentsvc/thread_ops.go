@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/mcpapp"
 	"kong/internal/citation"
 	"os"
 	"strings"
@@ -50,21 +51,13 @@ func (s *Service) ForkSession(ctx context.Context, opts agentproto.ForkSessionOp
 		return s.ForkLocalHistorySession(ctx, sess, proj, ns, opts, s.NativeDriverForkFn(sess, proj, ns == LocalHistoryNamespaceACP, agentproto.DriverACP))
 	}
 	if sess.ActiveNativeThreadID() == "" {
-		effModel := strings.TrimSpace(opts.Model)
-		if effModel == "" {
-			effModel = sess.UserSelection.Model
-		}
-		effEffort := strings.TrimSpace(opts.ReasoningEffort)
-		if effEffort == "" {
-			effEffort = sess.UserSelection.Effort
-		}
 		effRuntime := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 		title := strings.TrimSpace(opts.Title)
 		titleAuto := title == ""
 		if titleAuto {
 			title = ForkPlaceholderTitle(sess.Title)
 		}
-		forked, snap, err := s.store.CreateForkedSession(sess, "", title, effModel, effEffort, effRuntime, titleAuto)
+		forked, snap, err := s.store.CreateForkedSession(sess, "", title, opts.Model, opts.ReasoningEffort, effRuntime, titleAuto)
 		if err != nil {
 			return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 		}
@@ -327,6 +320,8 @@ func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string
 	s.clearSessionWakeWatcher(sessionID)
 	s.deletePersistedSchedulerEvents(sessionID)
 	s.cleanupSessionMediaDir(sessionID)
+	s.ClearMcpAppModelContext(sessionID)
+	mcpapp.RemoveSessionSnapshots(s.stateDir, sessionID)
 	s.DeleteSessionServices(ctx, sessionID)
 
 	_, snap, err := s.store.DeleteSession(sessionID)
@@ -397,6 +392,7 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 	if sessionID == "" {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrSessionNotFound
 	}
+	priorSess, _, _ := s.store.FindSession(sessionID)
 	var rejectErr error
 	sameEngine := true
 	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *agentproto.Session) bool {
@@ -503,11 +499,8 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
 	if changed {
-		if sess.PendingSelection != nil {
-			s.retargetQueuedTurnSelection(sessionID, *sess.PendingSelection, sess.RuntimeMode)
-		} else {
-			s.retargetQueuedTurnSelection(sessionID, sess.UserSelection, sess.RuntimeMode)
-		}
+		s.syncSelectionMutation(sessionID, priorSess, sess)
+		s.resetSelectionFailover(sessionID, priorSess, sess)
 		if sameEngine && agentproto.EngineForProfile(sess.EffectiveUserSelection()) == sess.EffectiveEngine() {
 			if livePS := s.activeProviderSession(sessionID); livePS != nil && livePS.Alive() {
 				if q, ok := livePS.(pendingSelectionQueueSession); ok && s.isSessionBusyForQueue(sessionID, sess) {

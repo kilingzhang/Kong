@@ -212,6 +212,33 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 		t.Fatalf("remote client_message_id = %v, want cmid-remote-turn", remoteClientMessageID)
 	}
 
+	// An authoritative empty model must switch to the provider default instead
+	// of inheriting the live session's previous model.
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID:  "local-sess-1",
+		Prompt:     "Switch to the provider default",
+		ForceModel: true,
+	}); err != nil {
+		t.Fatalf("StartTurn force default: %v", err)
+	}
+	fakeClient.mu.Lock()
+	var forcedModel any
+	var forcedFlag any
+	for i := len(fakeClient.calls) - 1; i >= 0; i-- {
+		if fakeClient.calls[i].Method == "agent.turn.start" {
+			forcedModel = fakeClient.calls[i].Params["model"]
+			forcedFlag = fakeClient.calls[i].Params["force_model"]
+			break
+		}
+	}
+	fakeClient.mu.Unlock()
+	if forcedModel != "gpt-5.4" || forcedFlag != true {
+		t.Fatalf("force-default payload = (model=%v, force_model=%v), want (gpt-5.4, true)", forcedModel, forcedFlag)
+	}
+	if got := sess.CurrentModel(); got != "gpt-5.4" {
+		t.Fatalf("CurrentModel after force default = %q, want gpt-5.4", got)
+	}
+
 	// Stream structured timeline events, unified diff, file changes, token usage, and an interactive question!
 	fakeClient.emit("rsess-101", agentproto.SessionEvent{
 		Type:      "agent_delta",
@@ -292,8 +319,41 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 	mu.Unlock()
 
 	// Exercise SteerTurn, InterruptTurn, ForkSession, ListModels, ListSkills, and Close.
-	if _, steered, err := sess.SteerTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "Also profile memory"}); err != nil || !steered {
+	if _, steered, err := sess.SteerTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		Prompt:      "Also profile memory",
+		Model:       "gpt-5.4-mini",
+		Effort:      "high",
+		ServiceTier: "priority",
+		RuntimeMode: "read-only",
+	}); err != nil || !steered {
 		t.Fatalf("SteerTurn = (steered=%v, err=%v)", steered, err)
+	}
+	if got := sess.CurrentModel(); got != "gpt-5.4-mini" {
+		t.Fatalf("CurrentModel after steer = %q, want gpt-5.4-mini", got)
+	}
+	if got := sess.CurrentEffort(); got != "high" {
+		t.Fatalf("CurrentEffort after steer = %q, want high", got)
+	}
+	if got := sess.RuntimeMode(); got != "read-only" {
+		t.Fatalf("RuntimeMode after steer = %q, want read-only", got)
+	}
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "Continue after steer"}); err != nil {
+		t.Fatalf("StartTurn after steer: %v", err)
+	}
+	fakeClient.mu.Lock()
+	var steeredModel, steeredEffort, steeredTier, steeredMode any
+	for i := len(fakeClient.calls) - 1; i >= 0; i-- {
+		if fakeClient.calls[i].Method == "agent.turn.start" {
+			steeredModel = fakeClient.calls[i].Params["model"]
+			steeredEffort = fakeClient.calls[i].Params["reasoning_effort"]
+			steeredTier = fakeClient.calls[i].Params["service_tier"]
+			steeredMode = fakeClient.calls[i].Params["runtime_mode"]
+			break
+		}
+	}
+	fakeClient.mu.Unlock()
+	if steeredModel != "gpt-5.4-mini" || steeredEffort != "high" || steeredTier != "priority" || steeredMode != "read-only" {
+		t.Fatalf("turn after steer lost settings: model=%v effort=%v tier=%v mode=%v", steeredModel, steeredEffort, steeredTier, steeredMode)
 	}
 	if err := sess.InterruptTurn(context.Background(), "rturn-1"); err != nil {
 		t.Fatalf("InterruptTurn: %v", err)

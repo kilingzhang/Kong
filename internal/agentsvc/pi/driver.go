@@ -531,6 +531,7 @@ type Session struct {
 
 	emitMu              sync.Mutex
 	awaitingPromptAck   bool
+	flushingStartEvents bool
 	bufferedStartEvents []agentproto.SessionEvent
 
 	mu                    sync.Mutex
@@ -595,7 +596,7 @@ func (s *Session) emitEvent(ev agentproto.SessionEvent) {
 		return
 	}
 	s.emitMu.Lock()
-	if s.awaitingPromptAck {
+	if s.awaitingPromptAck || s.flushingStartEvents {
 		s.bufferedStartEvents = append(s.bufferedStartEvents, ev)
 		s.emitMu.Unlock()
 		return
@@ -614,21 +615,40 @@ func (s *Session) beginPromptStartBuffering() {
 func (s *Session) confirmPromptStartAndFlush(startEv agentproto.SessionEvent) {
 	s.emitMu.Lock()
 	s.awaitingPromptAck = false
+	s.flushingStartEvents = true
 	buffered := s.bufferedStartEvents
 	s.bufferedStartEvents = nil
 	s.emitMu.Unlock()
 	if s.onEvent == nil {
+		s.discardPromptStartBuffering()
 		return
 	}
 	s.onEvent(startEv)
 	for _, ev := range buffered {
 		s.onEvent(ev)
 	}
+	// Events emitted while the start block is being delivered were buffered by
+	// emitEvent; drain them in order before releasing the flush gate.
+	for {
+		s.emitMu.Lock()
+		pending := s.bufferedStartEvents
+		s.bufferedStartEvents = nil
+		if len(pending) == 0 {
+			s.flushingStartEvents = false
+			s.emitMu.Unlock()
+			return
+		}
+		s.emitMu.Unlock()
+		for _, ev := range pending {
+			s.onEvent(ev)
+		}
+	}
 }
 
 func (s *Session) discardPromptStartBuffering() {
 	s.emitMu.Lock()
 	s.awaitingPromptAck = false
+	s.flushingStartEvents = false
 	s.bufferedStartEvents = nil
 	s.emitMu.Unlock()
 }
@@ -795,6 +815,13 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
+		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
+		if resolveErr != nil {
+			return "", resolveErr
+		}
+		req.Model = resolved
+	}
 	turnID := strings.TrimSpace(req.TurnIDHint)
 	if turnID == "" {
 		turnID = agentsvc.NewProviderTurnID("pi-turn")
@@ -826,10 +853,16 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	s.mu.Unlock()
 
 	if m := strings.TrimSpace(req.Model); m != "" && m != s.CurrentModel() {
-		_ = s.SwitchModelInSession(ctx, m, "", "")
+		if err := s.SwitchModelInSession(ctx, m, "", ""); err != nil {
+			s.releaseUnstartedTurn(turnID, doneCh)
+			return "", err
+		}
 	}
 	if e := strings.TrimSpace(req.Effort); e != "" && normalizePiThinkingLevel(e) != "" && normalizePiThinkingLevel(e) != s.CurrentEffort() {
-		_ = s.SwitchModelInSession(ctx, "", e, "")
+		if err := s.SwitchModelInSession(ctx, "", e, ""); err != nil {
+			s.releaseUnstartedTurn(turnID, doneCh)
+			return "", err
+		}
 	}
 
 	fields := map[string]any{
@@ -853,22 +886,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if _, err := client.Call(rpcCtx, "prompt", fields); err != nil {
 		if agentsvc.IsTurnInProgressError(err) {
 			s.discardPromptStartBuffering()
-			s.mu.Lock()
-			if s.activeTurnID == turnID {
-				s.activeTurnID = ""
-				s.activeTurnDone = nil
-				s.activeAborted = false
-				s.activeTurnErr = ""
-				s.pendingEndTurnID = ""
-				s.pendingEndStatus = ""
-				s.pendingEndErr = ""
-				s.pendingEndGen++
-			}
-			s.mu.Unlock()
-			if doneCh != nil {
-				close(doneCh)
-			}
-			s.armIdleTimer()
+			s.releaseUnstartedTurn(turnID, doneCh)
 			return "", err
 		}
 		s.confirmPromptStartAndFlush(startEv)
@@ -877,6 +895,27 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	}
 	s.confirmPromptStartAndFlush(startEv)
 	return turnID, nil
+}
+
+// releaseUnstartedTurn frees a turn claimed by StartTurn whose prompt was never
+// sent, so a later turn can start and idle reclamation resumes.
+func (s *Session) releaseUnstartedTurn(turnID string, doneCh chan struct{}) {
+	s.mu.Lock()
+	if s.activeTurnID == turnID {
+		s.activeTurnID = ""
+		s.activeTurnDone = nil
+		s.activeAborted = false
+		s.activeTurnErr = ""
+		s.pendingEndTurnID = ""
+		s.pendingEndStatus = ""
+		s.pendingEndErr = ""
+		s.pendingEndGen++
+	}
+	s.mu.Unlock()
+	if doneCh != nil {
+		close(doneCh)
+	}
+	s.armIdleTimer()
 }
 
 // SteerTurn injects a mid-stream steering prompt (`streamingBehavior: "steer"`) when a turn is active,

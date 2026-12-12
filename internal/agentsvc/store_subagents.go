@@ -357,6 +357,7 @@ func (s *Store) findSubagentParentAndExistingLocked(parentSessID, parentThreadID
 }
 
 func applySubagentSessionUpdateFields(next *agentproto.Session, in subagentUpsertParams) {
+	parentSelection := in.parent.EffectiveUserSelection()
 	if next.ProviderSubagent == nil {
 		next.ProviderSubagent = &agentproto.ProviderSubagentMeta{}
 	}
@@ -399,12 +400,12 @@ func applySubagentSessionUpdateFields(next *agentproto.Session, in subagentUpser
 	if model := strings.TrimSpace(in.opts.Model); model != "" {
 		next.UserSelection.Model = model
 	} else if next.UserSelection.Model == "" {
-		next.UserSelection.Model = in.parent.UserSelection.Model
+		next.UserSelection.Model = parentSelection.Model
 	}
 	if effort := strings.TrimSpace(in.opts.ReasoningEffort); effort != "" {
 		next.UserSelection.Effort = effort
 	} else if next.UserSelection.Effort == "" {
-		next.UserSelection.Effort = in.parent.UserSelection.Effort
+		next.UserSelection.Effort = parentSelection.Effort
 	}
 	if sub.StartedAt == nil && in.opts.StartedAtMs > 0 {
 		ts := in.opts.StartedAtMs
@@ -488,9 +489,10 @@ func buildNewSubagentSession(in subagentUpsertParams) agentproto.Session {
 		turnStartedAt = &ts
 	}
 	title := strings.TrimSpace(in.opts.Title)
-	sel := agentproto.NormalizeExecutionProfile(in.parent.UserSelection)
-	sel.Model = firstNonEmptyTrimmed(in.opts.Model, in.parent.UserSelection.Model)
-	sel.Effort = firstNonEmptyTrimmed(in.opts.ReasoningEffort, in.parent.UserSelection.Effort)
+	parentSelection := in.parent.EffectiveUserSelection()
+	sel := agentproto.NormalizeExecutionProfile(parentSelection)
+	sel.Model = firstNonEmptyTrimmed(in.opts.Model, parentSelection.Model)
+	sel.Effort = firstNonEmptyTrimmed(in.opts.ReasoningEffort, parentSelection.Effort)
 
 	sess := agentproto.Session{
 		ID:        newID("sess"),

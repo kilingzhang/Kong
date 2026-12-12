@@ -45,6 +45,7 @@ type turnRuntimeState struct {
 	titleSamples            map[string]*inFlightTitleSample
 	titleAttempts           map[string]int
 	titleSeq                atomic.Uint64
+	mcpAppContext           mcpAppModelContextState
 }
 
 type lastTurnUserPrompt struct {

@@ -41,11 +41,11 @@ func (a *Controller) composerSwitchInterruptsActiveTurn(
 		return true
 	}
 	targetModel := strings.TrimSpace(modelVal)
-	if targetModel != "" {
-		curModel, _, _, _ := a.AgentResolvePaneTurnOptions(blk, pv)
-		return targetModel != strings.TrimSpace(curModel)
-	}
-	return strings.TrimSpace(pv.PickerUI.ModelOverride) != ""
+	// An empty target is the explicit "Default Model" row, not a no-op. Compare
+	// it with the current resolved model so clearing an override or a persisted
+	// model during a running turn still asks before interrupting.
+	curModel, _, _, _ := a.AgentResolvePaneTurnOptions(blk, pv)
+	return targetModel != strings.TrimSpace(curModel)
 }
 
 func (a *Controller) composerResetInterruptsActiveTurn(blk *kit.UIBlock, pv *PaneView) (string, string, bool) {
@@ -171,18 +171,24 @@ func (a *Controller) confirmAgentSwitch(tx locales.Messages) {
 		return
 	}
 	sel := a.AgentResolveTurnSelection(st.SessionID, blk.ID, st.Engine, st.Model, "", "", "")
+	// The resolver treats an empty model as "inherit", but this confirmed
+	// switch may explicitly choose the provider default. Pin it and tell the
+	// server the empty value is authoritative.
+	sel.Model = strings.TrimSpace(st.Model)
 	a.agentSteerTurnWithOptions(AgentTurnEnqueueReq{
-		BlockID:         blk.ID,
-		SessionID:       st.SessionID,
-		Prompt:          tx.AgentContinuePrompt(),
-		Engine:          sel.Engine,
-		Model:           sel.Model,
-		Effort:          sel.Effort,
-		sandboxMode:     sel.SandboxMode,
-		ServiceTier:     sel.ServiceTier,
-		skipTranslation: true,
-		preserveDraft:   true,
-		silent:          true,
+		BlockID:              blk.ID,
+		SessionID:            st.SessionID,
+		Prompt:               tx.AgentContinuePrompt(),
+		Engine:               sel.Engine,
+		Model:                sel.Model,
+		Effort:               sel.Effort,
+		sandboxMode:          sel.SandboxMode,
+		ServiceTier:          sel.ServiceTier,
+		skipTranslation:      true,
+		preserveDraft:        true,
+		silent:               true,
+		forceSelectionSwitch: true,
+		forceModel:           true,
 	})
 	a.Host.InvalidateAllWindows()
 }

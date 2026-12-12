@@ -708,6 +708,12 @@ func (d *Driver) onItemCompleted(n protocol.ItemCompletedNotification) {
 			d.svc.NoteCompactionContextRestoreNeeded(sess.ID)
 		}
 	}
+	if ti.McpApp != nil && !sess.IsSubagent() {
+		d.captureMcpAppSnapshot(sess.ID, n.ThreadID, n.Item.Value)
+		if d.mcpAppSnapshotStored(sess.ID, ti.ID) {
+			ti.McpApp.Snapshot = true
+		}
+	}
 	d.svc.DiagEvent("agent", "item.completed", map[string]any{
 		"session_id":  sess.ID,
 		"thread_id":   n.ThreadID,

@@ -103,8 +103,9 @@ func (s *Service) ForkLocalHistorySession(
 	opts agentproto.ForkSessionOptions,
 	nativeForkFn func(ctx context.Context, srcNativeID, effModel, effEffort, effRuntime string) string,
 ) (agentproto.Session, agentproto.IndexSnapshot, error) {
-	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
-	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
+	nativeSel, _ := ForkSelectionProfiles(sess, opts.Model, opts.ReasoningEffort)
+	effModel := nativeSel.Model
+	effEffort := nativeSel.Effort
 	effRuntime := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	title := strings.TrimSpace(opts.Title)
@@ -127,7 +128,7 @@ func (s *Service) ForkLocalHistorySession(
 		newNativeThreadID = strings.TrimSpace(nativeForkFn(ctx, srcNativeID, effModel, effEffort, effRuntime))
 	}
 
-	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
+	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, opts.Model, opts.ReasoningEffort, effRuntime, titleAuto)
 	if err != nil {
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
@@ -164,13 +165,16 @@ func (s *Service) NativeDriverForkFn(sess agentproto.Session, proj agentproto.Pr
 		if !ok || drv == nil {
 			return ""
 		}
+		profile := sess.UserSelection.Clone()
+		profile.Model = effModel
+		profile.Effort = effEffort
 		ps, err := drv.OpenSession(ctx, ProviderSessionConfig{
 			SessionID:              sess.ID + "-fork-tmp",
 			ProviderInstanceID:     sess.UserSelection.ProviderInstanceID,
 			ServerID:               sess.UserSelection.ServerID,
 			Cwd:                    proj.RootPath,
 			RuntimeMode:            effRuntime,
-			Profile:                sess.UserSelection.Clone(),
+			Profile:                profile,
 			ForkFromNativeThreadID: srcNativeID,
 		})
 		if err != nil {

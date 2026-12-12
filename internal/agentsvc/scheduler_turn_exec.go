@@ -124,7 +124,7 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 				}
 			}
 		}
-		if strings.TrimSpace(opts.Model) != "" {
+		if opts.ForceModel || strings.TrimSpace(opts.Model) != "" {
 			effProfile.Model = strings.TrimSpace(opts.Model)
 		}
 		if strings.TrimSpace(opts.ReasoningEffort) != "" {
@@ -387,6 +387,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			return sess, "", errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 		}
 		s.closeLiveProviderSession(sessionID)
+		s.ClearMcpAppModelContext(sessionID)
 		if updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *agentproto.Session) {
 			st.ActiveThreadRef = ""
 			st.ProviderThreads = []agentproto.ProviderThreadBinding{}
@@ -421,7 +422,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		Cwd:         cwd,
 		RuntimeMode: setup.effRuntime,
 	})
-	if decision.Kind == TransitionCreateWithHandoff && s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+	if decision.Kind == TransitionCreateWithHandoff && !opts.ForceSelectionSwitch && s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 		s.releaseTurnSlot(sessionID)
 		return sess, "", errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
 	}

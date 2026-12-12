@@ -75,11 +75,16 @@ func (s *Session) handleSessionToolCallUpdate(tc protocol.ToolCallUpdate, turnID
 		evType = "item_completed"
 		exitCode = explicitExit
 		if meta.StepKind == agentsvc.StepKindCommand && exitCode == nil {
-			code := int32(0)
-			if status == "failed" || status == "error" {
-				code = 1
+			// An interrupted command has no real exit status. Synthesizing 0
+			// would report it as a success and clear the failure streak.
+			switch status {
+			case "completed":
+				code := int32(0)
+				exitCode = &code
+			case "failed", "error":
+				code := int32(1)
+				exitCode = &code
 			}
-			exitCode = &code
 		}
 		if exitCode != nil && *exitCode != 0 && status == "completed" {
 			status = "failed"

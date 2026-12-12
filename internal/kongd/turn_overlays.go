@@ -49,7 +49,11 @@ type OverlayStore struct {
 	maxEntries int
 	mu         sync.RWMutex
 	ioMu       sync.Mutex
-	byPlugin   map[string]*pluginOverlayDiskState
+	// rev orders state mutations; lastWritten (guarded by ioMu) drops a
+	// delayed write whose snapshot is older than one already persisted.
+	rev         uint64
+	lastWritten map[string]uint64
+	byPlugin    map[string]*pluginOverlayDiskState
 }
 
 // Close ensures any in-flight SQLite write has completed and releases the DB handle.
@@ -171,11 +175,13 @@ func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov a
 	ps.UpdatedAtMs = nowMs
 	s.evictLocked(ps)
 	raw, err := s.marshalTrimmedLocked(ps)
+	s.rev++
+	rev := s.rev
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return s.writePluginFile(pid, raw)
+	return s.writePluginFile(pid, raw, rev)
 }
 
 func (s *OverlayStore) evictLocked(ps *pluginOverlayDiskState) {
@@ -240,11 +246,20 @@ func (s *OverlayStore) marshalTrimmedLocked(ps *pluginOverlayDiskState) ([]byte,
 	return append(raw, '\n'), nil
 }
 
-func (s *OverlayStore) writePluginFile(pid string, raw []byte) error {
+func (s *OverlayStore) writePluginFile(pid string, raw []byte, rev uint64) error {
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()
 	if s.db == nil {
 		return nil
+	}
+	if rev > 0 {
+		if s.lastWritten == nil {
+			s.lastWritten = make(map[string]uint64)
+		}
+		if rev < s.lastWritten[pid] {
+			return nil
+		}
+		s.lastWritten[pid] = rev
 	}
 	return s.db.PutTurnOverlay(pid, overlayPluginStateItemID, string(raw), time.Now().UnixMilli())
 }
@@ -438,6 +453,7 @@ func (s *OverlayStore) CopySession(fromSessionID, toSessionID string) error {
 	type pendingWrite struct {
 		pid string
 		raw []byte
+		rev uint64
 	}
 	var writes []pendingWrite
 	var firstErr error
@@ -462,18 +478,20 @@ func (s *OverlayStore) CopySession(fromSessionID, toSessionID string) error {
 		}
 		if changed {
 			ps.UpdatedAtMs = time.Now().UnixMilli()
+			s.rev++
+			rev := s.rev
 			if raw, err := s.marshalTrimmedLocked(ps); err != nil {
 				if firstErr == nil {
 					firstErr = err
 				}
 			} else {
-				writes = append(writes, pendingWrite{pid: pid, raw: raw})
+				writes = append(writes, pendingWrite{pid: pid, raw: raw, rev: rev})
 			}
 		}
 	}
 	s.mu.Unlock()
 	for _, w := range writes {
-		if err := s.writePluginFile(w.pid, w.raw); err != nil && firstErr == nil {
+		if err := s.writePluginFile(w.pid, w.raw, w.rev); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -492,6 +510,7 @@ func (s *OverlayStore) DeleteSession(sessionID string) error {
 	type pendingWrite struct {
 		pid string
 		raw []byte
+		rev uint64
 	}
 	var writes []pendingWrite
 	var firstErr error
@@ -508,18 +527,20 @@ func (s *OverlayStore) DeleteSession(sessionID string) error {
 		}
 		if changed {
 			ps.UpdatedAtMs = time.Now().UnixMilli()
+			s.rev++
+			rev := s.rev
 			if raw, err := s.marshalTrimmedLocked(ps); err != nil {
 				if firstErr == nil {
 					firstErr = err
 				}
 			} else {
-				writes = append(writes, pendingWrite{pid: pid, raw: raw})
+				writes = append(writes, pendingWrite{pid: pid, raw: raw, rev: rev})
 			}
 		}
 	}
 	s.mu.Unlock()
 	for _, w := range writes {
-		if err := s.writePluginFile(w.pid, w.raw); err != nil && firstErr == nil {
+		if err := s.writePluginFile(w.pid, w.raw, w.rev); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

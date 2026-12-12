@@ -72,6 +72,7 @@ type activeTurnTracking struct {
 	steeredUsers         []agentproto.TurnItem
 	activeProfile        agentproto.ExecutionProfile
 	isSchedulerTurn      bool
+	isScheduledOverride  bool
 	isSubagentWake       bool
 	resourceDiagnosticID string
 	assistantText        strings.Builder

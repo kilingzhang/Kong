@@ -3,10 +3,17 @@
 package agentsvc
 
 import (
+	"context"
+	"errors"
 	"strings"
 
 	"kong/internal/agentproto"
 )
+
+// ErrSelectionSwitchRequiresRestart reports that a live provider recognized a
+// selection change but cannot apply it inside the active turn. Callers should
+// interrupt the turn and restart it with the newest selection.
+var ErrSelectionSwitchRequiresRestart = errors.New("selection switch requires provider restart")
 
 // liveProviderSelectionSnapshot captures the managed provider session's current
 // selection. Steer handling uses it to decide whether an incoming message also
@@ -88,7 +95,9 @@ func steerTargetSelection(sess agentproto.Session, opts agentproto.StartTurnOpti
 			out.ProviderInstanceID = inst
 		}
 	}
-	if v := strings.TrimSpace(opts.Model); v != "" {
+	if v := strings.TrimSpace(opts.Model); opts.ForceModel || v != "" {
+		// ForceModel makes the field authoritative even when it is empty, which
+		// selects the provider default instead of inheriting the live model.
 		out.Model = v
 	}
 	if v := strings.TrimSpace(opts.ReasoningEffort); v != "" {
@@ -124,6 +133,26 @@ func startTurnOptionsWithSelection(opts agentproto.StartTurnOptions, target agen
 	return opts
 }
 
+func (s *Service) resolveProviderTurnModel(
+	ctx context.Context,
+	drv providerModelLister,
+	profile agentproto.ExecutionProfile,
+	explicit bool,
+) (string, bool, error) {
+	model := strings.TrimSpace(profile.Model)
+	if model != "" {
+		return model, explicit, nil
+	}
+	resolved, err := ResolveDefaultModelForProvider(ctx, drv, profile.ProviderInstanceID)
+	if err != nil {
+		if explicit {
+			return "", true, err
+		}
+		return "", false, nil
+	}
+	return resolved, explicit, nil
+}
+
 func normalizedSelectionTier(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "default", "standard":
@@ -145,7 +174,7 @@ func sameSelectionBool(a, b *bool) bool {
 
 // selectionSwitchRequired reports whether target differs from the provider
 // selection that is actually running.
-func selectionSwitchRequired(target, live agentproto.ExecutionProfile) bool {
+func selectionSwitchRequired(target, live agentproto.ExecutionProfile, modelAuthoritative bool) bool {
 	if agentproto.EngineForProfile(target) != agentproto.EngineForProfile(live) {
 		return true
 	}
@@ -161,7 +190,7 @@ func selectionSwitchRequired(target, live agentproto.ExecutionProfile) bool {
 	}
 	targetModel := strings.TrimSpace(target.Model)
 	liveModel := strings.TrimSpace(live.Model)
-	if targetModel != "" && targetModel != liveModel {
+	if (modelAuthoritative || targetModel != "") && targetModel != liveModel {
 		return true
 	}
 	if effort := strings.TrimSpace(target.Effort); effort != "" {
@@ -236,9 +265,10 @@ func (s *Service) persistSteerSelection(
 			return false
 		}
 		changed := false
-		if st.PendingSelection != nil &&
-			agentproto.EngineForProfile(*st.PendingSelection) == liveEngine &&
-			sameExecutionSelection(*st.PendingSelection, target) {
+		if st.PendingSelection != nil {
+			// A successful steer is the newest confirmed execution selection.
+			// Clear any older staged choice, including a cross-engine pick that
+			// the user superseded by explicitly steering the live engine.
 			st.PendingSelection = nil
 			changed = true
 		}
@@ -249,6 +279,9 @@ func (s *Service) persistSteerSelection(
 		return changed
 	})
 	if err == nil && changed {
+		if hc := s.HookChain(); hc != nil {
+			hc.ClearSessionFailover(sessionID)
+		}
 		s.notifyIndexChanged(snap)
 	}
 }
@@ -265,6 +298,35 @@ func sameExecutionSelection(a, b agentproto.ExecutionProfile) bool {
 		strings.TrimSpace(an.ContextWindow) == strings.TrimSpace(bn.ContextWindow) &&
 		sameSelectionBool(an.AlwaysThinking, bn.AlwaysThinking) &&
 		an.Ultracode == bn.Ultracode
+}
+
+// syncSelectionMutation keeps turn tracking and queued turns aligned after a
+// persisted selection changed. Failover history is cleared only by explicit
+// user selection writes: an automatic failover also persists its applied
+// profile, and clearing attempts there would restart the fallback chain.
+func (s *Service) syncSelectionMutation(sessionID string, prior, updated agentproto.Session) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	if sameExecutionSelection(prior.EffectiveUserSelection(), updated.EffectiveUserSelection()) {
+		return
+	}
+	s.setTurnTrackingSelection(sessionID, updated.EffectiveUserSelection())
+	s.retargetQueuedTurnSelection(sessionID, updated.EffectiveUserSelection(), updated.RuntimeMode)
+}
+
+// resetSelectionFailover starts a new failover chain from the selection the
+// user just chose. This must only run for explicit user mutations.
+func (s *Service) resetSelectionFailover(sessionID string, prior, updated agentproto.Session) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	if sameExecutionSelection(prior.EffectiveUserSelection(), updated.EffectiveUserSelection()) {
+		return
+	}
+	if hc := s.HookChain(); hc != nil {
+		hc.ClearSessionFailover(sessionID)
+	}
 }
 
 // updateManagedSteerSelection keeps the managed provider snapshot in sync after

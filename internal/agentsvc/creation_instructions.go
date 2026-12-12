@@ -12,6 +12,19 @@ import (
 	"kong/internal/workshopslot"
 )
 
+// VisualAnswerInstructions tells the model when to draw an inline card with
+// Kong's render_html tool. SessionBaseInstructions carries it to every engine
+// through the same developer/session instructions path each engine already
+// uses, so no provider needs a separate copy.
+const VisualAnswerInstructions = "When a chart, dashboard, diagram, comparison, timeline, or small interactive explainer answers the user better than prose, write it as an HTML fragment and call render_html so it shows as a card inline in the conversation; keep the surrounding answer brief and do not paste HTML into the answer."
+
+// SessionExposesRenderHTML reports whether the session's control MCP catalog
+// includes render_html. Only root sessions own a visible timeline to draw into;
+// child sessions, subagents and side chats do not.
+func SessionExposesRenderHTML(sess agentproto.Session) bool {
+	return !sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
+}
+
 func containsInstructionBlock(haystack, needle string) bool {
 	if needle == "" {
 		return true
@@ -54,14 +67,19 @@ func PrependUniqueInstructionBlocks(existing string, prefixBlocks ...string) str
 }
 
 // SessionBaseInstructions returns persistent session environment instructions
-// (CreationInstructions followed by AttachedWorkspaceInstructions). Safe when s is nil.
+// (CreationInstructions, visual-answer guidance for sessions that expose
+// render_html, then AttachedWorkspaceInstructions). Safe when s is nil.
 func (s *Service) SessionBaseInstructions(sess agentproto.Session, proj agentproto.Project) string {
 	var base string
 	if s != nil {
 		base = s.CreationInstructions(sess, proj)
 	}
+	visual := ""
+	if SessionExposesRenderHTML(sess) {
+		visual = VisualAnswerInstructions
+	}
 	att := AttachedWorkspaceInstructions(sess, proj)
-	return PrependUniqueInstructionBlocks(att, base)
+	return PrependUniqueInstructionBlocks(att, base, visual)
 }
 
 // ComposeSessionDeveloperInstructions prepends SessionBaseInstructions ahead of any

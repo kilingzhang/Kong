@@ -514,6 +514,14 @@ func (hc *HookChainRunner) clearSessionFailover(sessionID string) {
 	hc.mu.Unlock()
 }
 
+// ClearSessionFailover forgets failover attempts for a session after the user
+// explicitly changes the execution selection. The new selection must become the
+// origin of any later automatic retry instead of inheriting the previous
+// profile's fallback chain.
+func (hc *HookChainRunner) ClearSessionFailover(sessionID string) {
+	hc.clearSessionFailover(sessionID)
+}
+
 // claimGuardWatermark checks and atomically advances the (sessionID, moduleID, guardKey, stateSeq)
 // idempotency watermark. Returns false if the exact (or newer) sequence already intercepted.
 func (hc *HookChainRunner) claimGuardWatermark(sessionID, moduleID, guardKey string, stateSeq int64) bool {

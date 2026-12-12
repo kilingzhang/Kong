@@ -214,6 +214,7 @@ func registerBuiltInControlTools(
 	registerWorktreeTools(gw, svc)
 	registerServiceTools(gw, svc)
 	registerScheduleTools(gw, svc)
+	registerVisualCardTools(gw, svc)
 }
 
 func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMod *goal.Module, orcMod *orchestrator.Module) {

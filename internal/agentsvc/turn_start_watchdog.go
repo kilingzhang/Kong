@@ -26,7 +26,10 @@ func (s *Service) startProviderTurnBounded(ctx context.Context, sessionID string
 	}
 	done := make(chan startResult, 1)
 	go func() {
-		turnID, err := ps.StartTurn(ctx, req)
+		// The provider turn continues after this request returns, so its
+		// lifetime must not be tied to the request context. Interrupting the
+		// turn is handled explicitly through InterruptTurn.
+		turnID, err := ps.StartTurn(context.WithoutCancel(ctx), req)
 		done <- startResult{turnID: turnID, err: err}
 	}()
 	timeout := s.turnRT.startTimeout

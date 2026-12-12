@@ -847,6 +847,7 @@ func (s *Service) commitMultiEngineRewindState(ctx context.Context, sess agentpr
 		return true
 	})
 	if err == nil {
+		s.syncSelectionMutation(sess.ID, sess, updated)
 		sess = updated
 		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}

@@ -139,3 +139,88 @@ func TestBuildTurnStartParamsUsesCatalogDefaultEffortWhenUnset(t *testing.T) {
 		t.Fatalf("expected catalog default effort high when unset, got %v", params.Effort)
 	}
 }
+
+func TestConvertThreadItemMcpAppMetadata(t *testing.T) {
+	legacyURI := "ui://legacy/app.html"
+	contextURI := "ui://context/app.html"
+	envID := "env-1"
+	readOnly := true
+	appItem, ok := convertThreadItem(&protocol.McpToolCallThreadItem{
+		ID:            "mcp-app-1",
+		Server:        "weather",
+		Tool:          "forecast",
+		Status:        protocol.McpToolCallStatusCompleted,
+		EnvironmentID: &envID,
+		Arguments:     map[string]any{"city": "Shanghai"},
+		Result: &protocol.McpToolCallResult{
+			Content:           []interface{}{map[string]any{"type": "text", "text": "sunny"}},
+			StructuredContent: map[string]any{"temp": 21},
+		},
+		McpAppUI: &protocol.McpAppUI{
+			PreferredModelDisplayMode: protocol.McpAppDisplayModeFullscreen,
+			ResourceURI:               "ui://weather/app.html",
+		},
+		McpAppResourceURI: &legacyURI,
+		AppContext:        &protocol.McpToolCallAppContext{ConnectorID: "c1", ResourceURI: &contextURI},
+		ReadOnlyHint:      &readOnly,
+	})
+	if !ok || appItem.McpApp == nil {
+		t.Fatalf("expected MCP app metadata, got %+v", appItem)
+	}
+	meta := appItem.McpApp
+	if meta.ResourceURI != "ui://weather/app.html" || meta.DisplayMode != "fullscreen" ||
+		meta.EnvironmentID != "env-1" || !meta.ReadOnly || meta.Server != "weather" || meta.Tool != "forecast" {
+		t.Fatalf("unexpected MCP app metadata: %+v", meta)
+	}
+	if !strings.Contains(string(meta.Arguments), `"city":"Shanghai"`) {
+		t.Fatalf("expected arguments preserved, got %s", meta.Arguments)
+	}
+	if !strings.Contains(string(meta.Result), `"temp":21`) {
+		t.Fatalf("expected result preserved, got %s", meta.Result)
+	}
+
+	legacyItem, ok := convertThreadItem(&protocol.McpToolCallThreadItem{
+		ID:                "mcp-app-2",
+		Server:            "weather",
+		Tool:              "forecast",
+		Status:            protocol.McpToolCallStatusCompleted,
+		McpAppResourceURI: &legacyURI,
+		AppContext:        &protocol.McpToolCallAppContext{ConnectorID: "c1", ResourceURI: &contextURI},
+	})
+	if !ok || legacyItem.McpApp == nil || legacyItem.McpApp.ResourceURI != legacyURI {
+		t.Fatalf("expected legacy resource uri fallback, got %+v", legacyItem.McpApp)
+	}
+
+	contextItem, ok := convertThreadItem(&protocol.McpToolCallThreadItem{
+		ID:         "mcp-app-3",
+		Server:     "weather",
+		Tool:       "forecast",
+		Status:     protocol.McpToolCallStatusCompleted,
+		AppContext: &protocol.McpToolCallAppContext{ConnectorID: "c1", ResourceURI: &contextURI},
+	})
+	if !ok || contextItem.McpApp == nil || contextItem.McpApp.ResourceURI != contextURI {
+		t.Fatalf("expected app context resource uri fallback, got %+v", contextItem.McpApp)
+	}
+
+	plain, ok := convertThreadItem(&protocol.McpToolCallThreadItem{
+		ID:     "mcp-plain",
+		Server: "docs",
+		Tool:   "search",
+		Status: protocol.McpToolCallStatusCompleted,
+	})
+	if !ok || plain.McpApp != nil {
+		t.Fatalf("expected no MCP app metadata for a plain tool, got %+v", plain.McpApp)
+	}
+
+	badURI := "https://example.com/app.html"
+	rejected, ok := convertThreadItem(&protocol.McpToolCallThreadItem{
+		ID:                "mcp-bad",
+		Server:            "weather",
+		Tool:              "forecast",
+		Status:            protocol.McpToolCallStatusCompleted,
+		McpAppResourceURI: &badURI,
+	})
+	if !ok || rejected.McpApp != nil {
+		t.Fatalf("expected non ui:// resource rejected, got %+v", rejected.McpApp)
+	}
+}

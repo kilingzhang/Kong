@@ -605,26 +605,32 @@ type MentionInput struct {
 
 // StartTurnOptions configures starting or steering an Agent turn.
 type StartTurnOptions struct {
-	SessionID       string         `json:"session_id"`
-	Prompt          string         `json:"prompt"`
-	ClientMessageID string         `json:"client_message_id,omitempty"`
-	Engine          string         `json:"engine,omitempty"`
-	Model           string         `json:"model,omitempty"`
-	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
-	RuntimeMode     string         `json:"runtime_mode,omitempty"`
-	ServiceTier     string         `json:"service_tier,omitempty"`
-	ContextWindow   string         `json:"context_window,omitempty"`
-	AlwaysThinking  *bool          `json:"always_thinking,omitempty"`
-	Ultracode       bool           `json:"ultracode,omitempty"`
-	Attachments     []string       `json:"attachments,omitempty"`
-	Media           []MediaInput   `json:"media,omitempty"`
-	Skills          []SkillInput   `json:"skills,omitempty"`
-	Mentions        []MentionInput `json:"mentions,omitempty"`
-	Priority        bool           `json:"priority,omitempty"`
-	ScheduledTaskID string         `json:"scheduled_task_id,omitempty"`
-	FreshContext    bool           `json:"fresh_context,omitempty"`
-	ExtraContext    string         `json:"extra_context,omitempty"`
-	SkipTranslation bool           `json:"skip_translation,omitempty"`
+	SessionID       string `json:"session_id"`
+	Prompt          string `json:"prompt"`
+	ClientMessageID string `json:"client_message_id,omitempty"`
+	Engine          string `json:"engine,omitempty"`
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	RuntimeMode     string `json:"runtime_mode,omitempty"`
+	ServiceTier     string `json:"service_tier,omitempty"`
+	ContextWindow   string `json:"context_window,omitempty"`
+	AlwaysThinking  *bool  `json:"always_thinking,omitempty"`
+	Ultracode       bool   `json:"ultracode,omitempty"`
+	// ForceModel marks Model as authoritative even when it is empty. An empty
+	// model then means the provider default instead of inheriting the current one.
+	ForceModel bool `json:"force_model,omitempty"`
+	// ForceSelectionSwitch allows an explicit, confirmed model or agent switch
+	// to interrupt an active turn even when background work is running.
+	ForceSelectionSwitch bool           `json:"force_selection_switch,omitempty"`
+	Attachments          []string       `json:"attachments,omitempty"`
+	Media                []MediaInput   `json:"media,omitempty"`
+	Skills               []SkillInput   `json:"skills,omitempty"`
+	Mentions             []MentionInput `json:"mentions,omitempty"`
+	Priority             bool           `json:"priority,omitempty"`
+	ScheduledTaskID      string         `json:"scheduled_task_id,omitempty"`
+	FreshContext         bool           `json:"fresh_context,omitempty"`
+	ExtraContext         string         `json:"extra_context,omitempty"`
+	SkipTranslation      bool           `json:"skip_translation,omitempty"`
 }
 
 // RuntimeModeLimitReason identifies whose settings prevent running a runtime mode in a directory.

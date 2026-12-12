@@ -152,10 +152,12 @@ func (s *Service) ChildSessions(parentSessionID string) []agentproto.Session {
 
 // UpdateSession mutates an active session atomically and broadcasts the updated index snapshot.
 func (s *Service) UpdateSession(sessionID string, fn func(*agentproto.Session)) (agentproto.Session, error) {
+	prior, _, _ := s.store.FindSession(sessionID)
 	sess, snap, err := s.store.UpdateSession(sessionID, fn)
 	if err != nil {
 		return agentproto.Session{}, err
 	}
+	s.syncSelectionMutation(sessionID, prior, sess)
 	s.notifyIndexChanged(s.withPendingCounts(snap))
 	return sess, nil
 }

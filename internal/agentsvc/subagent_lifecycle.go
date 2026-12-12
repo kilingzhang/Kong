@@ -799,6 +799,7 @@ func (s *Service) applyFoldedSubagentsToTurn(parentSess agentproto.Session, turn
 			}
 		}
 		if childSess.ActiveNativeThreadID() == "" {
+			parentSelection := parentSess.EffectiveUserSelection()
 			childSess = agentproto.Session{
 				Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindSubagent},
 				ProviderSubagent: &agentproto.ProviderSubagentMeta{
@@ -812,8 +813,8 @@ func (s *Service) applyFoldedSubagentsToTurn(parentSess agentproto.Session, turn
 				UserSelection: agentproto.ExecutionProfile{
 					Driver:             agentproto.DriverCodex,
 					ProviderInstanceID: "codex:default",
-					Model:              firstNonEmptyString(f.model, parentSess.UserSelection.Model),
-					Effort:             firstNonEmptyString(f.effort, parentSess.UserSelection.Effort),
+					Model:              firstNonEmptyString(f.model, parentSelection.Model),
+					Effort:             firstNonEmptyString(f.effort, parentSelection.Effort),
 				},
 			}
 			childSess.BindProviderThread(agentproto.DriverCodex, "codex:default", "", childTID, f.start)

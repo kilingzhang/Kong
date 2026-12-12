@@ -243,6 +243,19 @@ func TestComposerSwitchOnlyInterruptsWhenSelectionActuallyChanges(t *testing.T) 
 	}
 }
 
+func TestDefaultModelSwitchDuringRunningTurnAsksForConfirm(t *testing.T) {
+	ctrl, host := newEngineSwitchTestController(t)
+	blk, pv := setupRunningEngineSwitchSession(t, ctrl, host)
+
+	if !ctrl.composerSwitchInterruptsActiveTurn(blk, pv, agentproto.EngineCodex, "") {
+		t.Fatal("clearing an explicit model to the default must interrupt the active turn")
+	}
+	ctrl.State.Index.Sessions[0].UserSelection.Model = ""
+	if ctrl.composerSwitchInterruptsActiveTurn(blk, pv, agentproto.EngineCodex, "") {
+		t.Fatal("default-to-default must not interrupt the active turn")
+	}
+}
+
 func TestConfirmRunningSwitchSteersContinueWithNewSelection(t *testing.T) {
 	steerCh := make(chan map[string]any, 1)
 	var (
@@ -311,6 +324,12 @@ func TestConfirmRunningSwitchSteersContinueWithNewSelection(t *testing.T) {
 		if got := req["prompt"]; got != "Continue" {
 			t.Fatalf("steer prompt = %v, want Continue", got)
 		}
+		if got := req["force_selection_switch"]; got != true {
+			t.Fatalf("force_selection_switch = %v, want true", got)
+		}
+		if got := req["force_model"]; got != true {
+			t.Fatalf("force_model = %v, want true", got)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("confirm did not send a steer request")
 	}
@@ -324,6 +343,71 @@ func TestConfirmRunningSwitchSteersContinueWithNewSelection(t *testing.T) {
 		if method == "agent.turn.interrupt" {
 			t.Fatalf("steer-capable confirmation interrupted the active turn: %v", gotMethods)
 		}
+	}
+}
+
+func TestConfirmRunningDefaultModelSwitchSendsAuthoritativeEmptyModel(t *testing.T) {
+	steerCh := make(chan map[string]any, 1)
+	p := prefs.Default()
+	rt := gateway.NewRuntime()
+	rt.Client = &settleStubGatewayClient{callFn: func(_ context.Context, _, method string, params any) (json.RawMessage, error) {
+		switch method {
+		case "agent.turn.steer":
+			raw, _ := json.Marshal(params)
+			var req map[string]any
+			_ = json.Unmarshal(raw, &req)
+			steerCh <- req
+			return json.RawMessage(`{"session":{"id":"sess-1","project_id":"proj-1","status":"running"},"turn_id":"turn-1","steered":true}`), nil
+		case "agent.session.set_selection":
+			return json.RawMessage(`{}`), nil
+		}
+		return json.RawMessage(`{}`), nil
+	}}
+	gwHost := &settleGatewayHost{}
+	mgr := gateway.NewManager(gateway.ManagerConfig{RT: &rt, Prefs: &p, Host: gwHost})
+	host := &engineSwitchResumeHost{settleChatHost: newSettleChatHost()}
+	ctrl := New(host, mgr, &rt, &p)
+	ctrl.State.StateDir = t.TempDir()
+	gwHost.ctrl = ctrl
+	t.Cleanup(mgr.CloseClientCache)
+
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "running",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "gpt-a", Effort: "medium",
+		},
+	}}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	host.layout.Blocks[blk.ID] = blk
+	sv := ctrl.State.EnsureSessionView(blk.SessionID)
+	sv.Status = "running"
+	sv.ActiveTurnID = "turn-1"
+	pv := ctrl.State.EnsurePaneView(blk.ID)
+	pv.PickerUI.ModelOverride = "gpt-a"
+
+	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineCodex, "", true)
+	if !ctrl.State.MediaModals.SwitchConfirm.Open {
+		t.Fatal("running default-model switch did not open confirmation")
+	}
+	ctrl.confirmAgentSwitch(host.Msg())
+
+	select {
+	case req := <-steerCh:
+		if got, ok := req["model"]; ok && got != "" {
+			t.Fatalf("steer model = %v, want empty default", got)
+		}
+		if got := req["force_model"]; got != true {
+			t.Fatalf("force_model = %v, want true", got)
+		}
+		if got := req["engine"]; got != agentproto.EngineCodex {
+			t.Fatalf("steer engine = %v, want codex", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("confirm did not send a steer request")
 	}
 }
 

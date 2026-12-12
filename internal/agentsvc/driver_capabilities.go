@@ -818,11 +818,13 @@ type managedLifecycleTurnInput struct {
 	mcpToken            string
 	toolsSig            string
 	isScheduledOverride bool
+	providerModel       string
+	forceModel          bool
 }
 
 func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in managedLifecycleTurnInput) (agentproto.Session, string, error) {
 	sessionID := in.sess.ID
-	s.beginTurnTracking(sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.opts.ResourceDiagnosticID)
+	s.beginTurnTracking(sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.isScheduledOverride, in.opts.ResourceDiagnosticID)
 	var profOverride *agentproto.ExecutionProfile
 	if in.plan.ProfileOverride != nil {
 		cp := in.plan.ProfileOverride.Clone()
@@ -834,7 +836,8 @@ func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in mana
 		Prompt:               in.prompt,
 		RawPrompt:            in.prompt,
 		TitleSeed:            firstNonEmptyString(in.opts.TitleSeed, in.opts.FallbackTitleSeed),
-		Model:                in.effProfile.Model,
+		Model:                in.providerModel,
+		ForceModel:           in.forceModel,
 		Effort:               in.effProfile.Effort,
 		ServiceTier:          firstNonEmptyString(in.effProfile.ServiceTier, in.opts.ServiceTier),
 		ContextWindow:        firstNonEmptyString(in.opts.ContextWindow, in.effProfile.ContextWindow),
@@ -862,7 +865,10 @@ func (s *Service) startManagedLifecycleProviderTurn(ctx context.Context, in mana
 		MCPBearerToken:       in.mcpToken,
 		ToolsSignature:       in.toolsSig,
 	}
-	turnID, startErr := in.ps.StartTurn(ctx, turnReq)
+	// The provider turn continues after this request returns, so its lifetime
+	// must not be tied to the request context. Interrupting the turn is
+	// handled explicitly through InterruptTurn.
+	turnID, startErr := in.ps.StartTurn(context.WithoutCancel(ctx), turnReq)
 	if startErr != nil {
 		return agentproto.Session{}, "", startErr
 	}

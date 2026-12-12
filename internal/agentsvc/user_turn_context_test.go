@@ -171,8 +171,14 @@ func TestCodexExtraContextStaysOutOfDeveloperInstructions(t *testing.T) {
 	if threadUnsubs != 0 || threadResumes != 0 {
 		t.Fatalf("expected zero thread reloads for per-turn extra context, got unsubscribe=%d resume=%d", threadUnsubs, threadResumes)
 	}
-	if len(devInstrSeen) != 1 || devInstrSeen[0] != "" {
-		t.Fatalf("expected empty Codex developerInstructions, got %#v", devInstrSeen)
+	if len(devInstrSeen) != 1 {
+		t.Fatalf("expected one Codex thread/start, got %#v", devInstrSeen)
+	}
+	if !strings.Contains(devInstrSeen[0], "render_html") {
+		t.Fatalf("expected visual answer guidance in Codex developer instructions, got %q", devInstrSeen[0])
+	}
+	if strings.Contains(devInstrSeen[0], "Reply in English.") || strings.Contains(devInstrSeen[0], "Another per-turn hint.") {
+		t.Fatalf("per-turn ExtraContext leaked into developer instructions: %q", devInstrSeen[0])
 	}
 	if len(turnInputTexts) != 3 {
 		t.Fatalf("expected 3 turn inputs, got %d", len(turnInputTexts))

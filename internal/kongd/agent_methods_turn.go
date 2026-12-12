@@ -14,54 +14,14 @@ import (
 func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	switch method {
 	case "agent.turn.start":
-		var in struct {
-			SessionID       string                       `json:"session_id"`
-			Prompt          string                       `json:"prompt"`
-			ClientMessageID string                       `json:"client_message_id"`
-			Engine          string                       `json:"engine"`
-			Model           string                       `json:"model"`
-			ReasoningEffort string                       `json:"reasoning_effort"`
-			RuntimeMode     string                       `json:"runtime_mode"`
-			ServiceTier     string                       `json:"service_tier"`
-			ContextWindow   string                       `json:"context_window"`
-			AlwaysThinking  *bool                        `json:"always_thinking"`
-			Ultracode       bool                         `json:"ultracode"`
-			ProfileOverride *agentproto.ExecutionProfile `json:"profile_override"`
-			Handoff         *agentproto.HandoffBundle    `json:"handoff"`
-			Attachments     []string                     `json:"attachments"`
-			Media           []agentproto.MediaInput      `json:"media"`
-			Skills          []agentproto.SkillInput      `json:"skills"`
-			Mentions        []agentproto.MentionInput    `json:"mentions"`
-			ExtraContext    string                       `json:"extra_context"`
-			SkipTranslation bool                         `json:"skip_translation,omitempty"`
-		}
+		var in agentTurnStartPayload
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
 		}
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 		}
-		turnOpts := agentproto.TurnOptions{
-			ClientMessageID: in.ClientMessageID,
-			Engine:          in.Engine,
-			Model:           in.Model,
-			ReasoningEffort: in.ReasoningEffort,
-			RuntimeMode:     strings.TrimSpace(in.RuntimeMode),
-			ServiceTier:     in.ServiceTier,
-			ContextWindow:   in.ContextWindow,
-			AlwaysThinking:  in.AlwaysThinking,
-			Ultracode:       in.Ultracode,
-			ProfileOverride: in.ProfileOverride,
-			Handoff:         in.Handoff,
-			Attachments:     in.Attachments,
-			Media:           in.Media,
-			Skills:          in.Skills,
-			Mentions:        in.Mentions,
-			SkipTranslation: in.SkipTranslation,
-		}
-		if extra := strings.TrimSpace(in.ExtraContext); extra != "" {
-			turnOpts.UserTurnContext = append(turnOpts.UserTurnContext, extra)
-		}
+		turnOpts := in.turnOptions()
 		effectivePrompt := in.Prompt
 		if s.translator != nil {
 			var transformed bool
@@ -147,6 +107,57 @@ func (s *Server) dispatchAgentTurnQueueMethod(ctx context.Context, method string
 	default:
 		return nil, errAgentMethodUnhandled
 	}
+}
+
+type agentTurnStartPayload struct {
+	SessionID            string                       `json:"session_id"`
+	Prompt               string                       `json:"prompt"`
+	ClientMessageID      string                       `json:"client_message_id"`
+	Engine               string                       `json:"engine"`
+	Model                string                       `json:"model"`
+	ReasoningEffort      string                       `json:"reasoning_effort"`
+	RuntimeMode          string                       `json:"runtime_mode"`
+	ServiceTier          string                       `json:"service_tier"`
+	ContextWindow        string                       `json:"context_window"`
+	AlwaysThinking       *bool                        `json:"always_thinking"`
+	Ultracode            bool                         `json:"ultracode"`
+	ForceModel           bool                         `json:"force_model"`
+	ForceSelectionSwitch bool                         `json:"force_selection_switch"`
+	ProfileOverride      *agentproto.ExecutionProfile `json:"profile_override"`
+	Handoff              *agentproto.HandoffBundle    `json:"handoff"`
+	Attachments          []string                     `json:"attachments"`
+	Media                []agentproto.MediaInput      `json:"media"`
+	Skills               []agentproto.SkillInput      `json:"skills"`
+	Mentions             []agentproto.MentionInput    `json:"mentions"`
+	ExtraContext         string                       `json:"extra_context"`
+	SkipTranslation      bool                         `json:"skip_translation,omitempty"`
+}
+
+func (in agentTurnStartPayload) turnOptions() agentproto.TurnOptions {
+	opts := agentproto.TurnOptions{
+		ClientMessageID:      in.ClientMessageID,
+		Engine:               in.Engine,
+		Model:                in.Model,
+		ReasoningEffort:      in.ReasoningEffort,
+		RuntimeMode:          strings.TrimSpace(in.RuntimeMode),
+		ServiceTier:          in.ServiceTier,
+		ContextWindow:        in.ContextWindow,
+		AlwaysThinking:       in.AlwaysThinking,
+		Ultracode:            in.Ultracode,
+		ForceModel:           in.ForceModel,
+		ForceSelectionSwitch: in.ForceSelectionSwitch,
+		ProfileOverride:      in.ProfileOverride,
+		Handoff:              in.Handoff,
+		Attachments:          in.Attachments,
+		Media:                in.Media,
+		Skills:               in.Skills,
+		Mentions:             in.Mentions,
+		SkipTranslation:      in.SkipTranslation,
+	}
+	if extra := strings.TrimSpace(in.ExtraContext); extra != "" {
+		opts.UserTurnContext = append(opts.UserTurnContext, extra)
+	}
+	return opts
 }
 
 func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {

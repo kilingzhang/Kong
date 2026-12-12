@@ -548,7 +548,7 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 				ui.Box(c).Size(36, 36).Radius(10).Center().
 					Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
 					if sess.IsSubagent() {
-						companionui.SubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).DrawView(c, 18, tones.Secondary, 0, false)
+						companionui.SubagentProviderIcon(sess.EffectiveUserSelection().Model, sess.EffectiveEngine()).DrawView(c, 18, tones.Secondary, 0, false)
 					} else if sess.IsSideChat() {
 						agentSideChatIcon.StandardView(c, tones.Secondary)
 					} else {

@@ -335,6 +335,7 @@ func convertCodexToolThreadItem(raw protocol.ThreadItem, outputCap int) (agentpr
 			Kind:            "mcp_tool",
 			ToolServer:      it.Server,
 			ToolName:        it.Tool,
+			McpApp:          codexMcpAppMeta(it),
 			Query:           query,
 			Text:            text,
 			StartedAtMs:     derefInt64Ptr(it.StartedAtMs),

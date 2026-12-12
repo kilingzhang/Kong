@@ -27,10 +27,19 @@ type providerDriverTurnInput struct {
 	mcpToken            string
 	visibleTools        []agentproto.ToolDescriptor
 	isScheduledOverride bool
+	providerModel       string
+	forceModel          bool
 }
 
 func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriverTurnInput) (agentproto.Session, string, error) {
 	sessionID := in.sess.ID
+	providerModel, forceModel, resolveErr := s.resolveProviderTurnModel(ctx, in.drv, in.effProfile, in.opts.ForceModel)
+	if resolveErr != nil {
+		s.releaseTurnSlot(sessionID)
+		return s.handleSynchronousStartError(ctx, sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.isScheduledOverride, resolveErr)
+	}
+	in.providerModel = providerModel
+	in.forceModel = forceModel
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(in.opts.Attachments, in.opts.Media)
 	cleanSkills := normalizeSkillInputs(in.opts.Skills)
 	cleanMentions := normalizeMentionInputs(in.opts.Mentions)
@@ -46,7 +55,7 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 	managed, err := s.acquireManagedProviderSession(ctx, in, caps, toolsSig, existing)
 	if err != nil {
 		s.releaseTurnSlot(sessionID)
-		return s.handleSynchronousStartError(ctx, sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, err)
+		return s.handleSynchronousStartError(ctx, sessionID, in.prompt, in.effProfile, in.opts.IsSchedulerTurn, in.isScheduledOverride, err)
 	}
 
 	if prep, ok := in.drv.(SessionTurnPrepHook); ok && existing != nil && managed == existing {
@@ -67,6 +76,7 @@ func (s *Service) startProviderDriverTurn(ctx context.Context, in providerDriver
 			cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
 			mcpEndpoint: in.mcpEndpoint, mcpToken: in.mcpToken, toolsSig: toolsSig,
 			isScheduledOverride: in.isScheduledOverride,
+			providerModel:       in.providerModel, forceModel: in.forceModel,
 		}
 		return s.startManagedLifecycleProviderTurn(ctx, lifecycleIn)
 	}
@@ -93,11 +103,15 @@ func (s *Service) handleSynchronousStartError(
 	prompt string,
 	effProfile agentproto.ExecutionProfile,
 	isSchedulerTurn bool,
+	isScheduledOverride bool,
 	startErr error,
 ) (agentproto.Session, string, error) {
 	isRL, isTrans := classifyFaultError(startErr.Error())
 	if (isRL || isTrans) && s.HookChain() != nil {
 		if latest, _, ok := s.store.FindSession(sessionID); ok {
+			if !isScheduledOverride {
+				effProfile = latest.EffectiveUserSelection()
+			}
 			diff, cmds, files := s.SessionDiffAndCommands(sessionID)
 			outcome := TurnOutcome{
 				Status:           "failed",
@@ -135,6 +149,9 @@ func (s *Service) handleSynchronousStartError(
 	errClass := ClassifyErrorClass(startErr.Error())
 	errResetAt := ""
 	if errClass == "usage_limit" {
+		if latest, _, ok := s.store.FindSession(sessionID); ok && !isScheduledOverride {
+			effProfile = latest.EffectiveUserSelection()
+		}
 		resolveCtx, resolveCancel := context.WithTimeout(s.SchedulerContext(), usageLimitResolveTimeout)
 		errResetAt = s.ResolveUsageLimitResetAt(resolveCtx, agentproto.EngineForProfile(effProfile), effProfile.ProviderInstanceID, effProfile.Model)
 		resolveCancel()
@@ -159,19 +176,45 @@ func (s *Service) handleSynchronousStartError(
 	return failed, "", startErr
 }
 
-func (s *Service) beginTurnTracking(sessionID, prompt string, profile agentproto.ExecutionProfile, isSchedulerTurn bool, diagnosisIDs ...string) {
+func (s *Service) beginTurnTracking(
+	sessionID, prompt string,
+	profile agentproto.ExecutionProfile,
+	isSchedulerTurn, isScheduledOverride bool,
+	diagnosisIDs ...string,
+) {
+	if !isScheduledOverride {
+		if latest, _, ok := s.store.FindSession(sessionID); ok {
+			profile = latest.EffectiveUserSelection()
+		}
+	}
 	s.sched.schedMu.Lock()
 	if s.sched.turnTrackBySess == nil {
 		s.sched.turnTrackBySess = make(map[string]*activeTurnTracking)
 	}
 	s.sched.turnTrackBySess[sessionID] = &activeTurnTracking{
-		prompt:          prompt,
-		activeProfile:   profile.Clone(),
-		isSchedulerTurn: isSchedulerTurn,
-		startedAt:       time.Now(),
+		prompt:              prompt,
+		activeProfile:       profile.Clone(),
+		isSchedulerTurn:     isSchedulerTurn,
+		isScheduledOverride: isScheduledOverride,
+		startedAt:           time.Now(),
 	}
 	if len(diagnosisIDs) > 0 {
 		s.sched.turnTrackBySess[sessionID].resourceDiagnosticID = diagnosisIDs[0]
+	}
+	s.sched.schedMu.Unlock()
+}
+
+// setTurnTrackingSelection keeps the active turn's profile aligned with a
+// newer user selection so automatic failover and retry use the model the user
+// actually chose instead of the one the turn started with.
+func (s *Service) setTurnTrackingSelection(sessionID string, profile agentproto.ExecutionProfile) {
+	if s == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	profile = agentproto.NormalizeExecutionProfile(profile)
+	s.sched.schedMu.Lock()
+	if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
+		tr.activeProfile = profile.Clone()
 	}
 	s.sched.schedMu.Unlock()
 }
