@@ -1,0 +1,9 @@
+{
+  "mobile": {
+    "id": "kongkeyboard",
+    "ios": {
+      "sources": ["ios/*.swift"],
+      "class": "KongKeyboardPlugin"
+    }
+  }
+}

@@ -42,6 +42,15 @@ final class KeyInputProxy: UIView, UITextInput {
     var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
     var returnKeyType: UIReturnKeyType = .default
 
+    // The keyboard forwards keystrokes to the remote Mac, so Writing Tools
+    // cannot edit this text. Opting out also keeps iOS 27's "Write with Siri"
+    // bar from building itself for a custom UITextInput.
+    @available(iOS 18.0, *)
+    @objc var writingToolsBehavior: UIWritingToolsBehavior {
+        get { .none }
+        set {}
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isHidden = false
