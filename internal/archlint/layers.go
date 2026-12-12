@@ -85,6 +85,7 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/daemonctl":       true,
 	"internal/fdlimit":         true,
 	"internal/genui":           true,
+	"internal/ioskeyboard":     true,
 	"internal/irohp2p":         true,
 	"internal/kongdb":          true,
 	"internal/liveactivity":    true,
@@ -153,6 +154,7 @@ func IsServerDomainPackage(pkgRel string) bool {
 	}
 	switch pkgRel {
 	case "internal/configmeta",
+		"internal/ioskeyboard",
 		"internal/liveactivity",
 		"internal/mobilekeepalive",
 		"internal/mobilevoice",
