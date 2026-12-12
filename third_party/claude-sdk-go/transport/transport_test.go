@@ -4,10 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -144,4 +147,175 @@ func TestSpawnProcessGroupKillsChildTree(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("expected process %d terminated after Kill", pipes.PID)
+}
+
+type signalWriteCloser struct {
+	once  sync.Once
+	wrote chan struct{}
+}
+
+func (w *signalWriteCloser) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.wrote) })
+	return len(p), nil
+}
+
+func (w *signalWriteCloser) Close() error { return nil }
+
+type gatedWriteCloser struct {
+	writes    atomic.Int32
+	first     chan struct{}
+	blocked   chan struct{}
+	release   chan struct{}
+	firstOnce sync.Once
+	blockOnce sync.Once
+}
+
+func (w *gatedWriteCloser) Write(p []byte) (int, error) {
+	if w.writes.Add(1) == 1 {
+		w.firstOnce.Do(func() { close(w.first) })
+		return len(p), nil
+	}
+	w.blockOnce.Do(func() { close(w.blocked) })
+	<-w.release
+	return 0, errors.New("write released")
+}
+
+func (w *gatedWriteCloser) Close() error { return nil }
+
+func TestControlCallsFailBeforeProcessWait(t *testing.T) {
+	waitRelease := make(chan struct{})
+	var killOnce sync.Once
+	wrote := make(chan struct{})
+	stdoutR, stdoutW := io.Pipe()
+	exitCh := make(chan error, 1)
+
+	conn, err := Start(context.Background(), func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+		return ProcessPipes{
+			PID:    88,
+			Stdin:  &signalWriteCloser{wrote: wrote},
+			Stdout: stdoutR,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait: func() error {
+				<-waitRelease
+				return nil
+			},
+			Kill: func() error {
+				killOnce.Do(func() { close(waitRelease) })
+				return nil
+			},
+		}, nil
+	}, LaunchSpec{}, Options{
+		OnExit: func(_ *Conn, exitErr error) { exitCh <- exitErr },
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conn.Close()
+
+	reqCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		_, sendErr := conn.SendControlRequest(reqCtx, map[string]any{"subtype": "initialize"})
+		errCh <- sendErr
+	}()
+	select {
+	case <-wrote:
+	case <-time.After(time.Second):
+		t.Fatal("control request was not written")
+	}
+
+	// Child stdout ends while Wait is still blocked on the process.
+	_ = stdoutW.Close()
+
+	select {
+	case sendErr := <-errCh:
+		if sendErr == nil {
+			t.Fatal("expected control request failure after stdout EOF")
+		}
+		if strings.Contains(sendErr.Error(), "deadline") {
+			t.Fatalf("control request stayed pending until its deadline: %v", sendErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("control request stayed pending while process Wait blocked")
+	}
+	select {
+	case <-exitCh:
+	case <-time.After(time.Second):
+		t.Fatal("OnExit was not called before process Wait completed")
+	}
+}
+
+func TestCloseDoesNotBlockOnStuckWrite(t *testing.T) {
+	stdoutR, stdoutW := io.Pipe()
+	stdin := &gatedWriteCloser{
+		first:   make(chan struct{}),
+		blocked: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	releaseWrite := func() { releaseOnce.Do(func() { close(stdin.release) }) }
+
+	conn, err := Start(context.Background(), func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+		return ProcessPipes{
+			PID:    89,
+			Stdin:  stdin,
+			Stdout: stdoutR,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill: func() error {
+				releaseWrite()
+				_ = stdoutW.Close()
+				return nil
+			},
+		}, nil
+	}, LaunchSpec{}, Options{})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, sendErr := conn.SendControlRequest(context.Background(), map[string]any{"subtype": "initialize"})
+		firstDone <- sendErr
+	}()
+	<-stdin.first
+
+	secondDone := make(chan error, 1)
+	go func() {
+		_, sendErr := conn.SendControlRequest(context.Background(), map[string]any{"subtype": "set_model"})
+		secondDone <- sendErr
+	}()
+	select {
+	case <-stdin.blocked:
+	case <-time.After(2 * time.Second):
+		releaseWrite()
+		t.Fatal("expected the second stdin write to block")
+	}
+
+	_ = stdoutW.Close()
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- conn.Close() }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			releaseWrite()
+			t.Fatalf("Close: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		releaseWrite()
+		t.Fatal("Close blocked behind a stuck stdin write")
+	}
+	releaseWrite()
+	select {
+	case <-secondDone:
+	case <-time.After(time.Second):
+		t.Fatal("stuck control request did not resolve after Close")
+	}
+	select {
+	case <-firstDone:
+	case <-time.After(time.Second):
+		t.Fatal("pending control request did not resolve after stdout EOF")
+	}
 }

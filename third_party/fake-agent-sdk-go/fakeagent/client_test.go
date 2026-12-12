@@ -593,3 +593,40 @@ func TestDemoSuiteAssetsIsolationChildEventsAndMCPOAuth(t *testing.T) {
 		t.Fatalf("expected suite.Close to remove owned temp assetsDir %q, stat err=%v", assetsDir, err)
 	}
 }
+
+func TestStartTurnPropagatesCallerCancellation(t *testing.T) {
+	client := NewClient(ClientConfig{Capabilities: DefaultCapabilities()})
+	started := make(chan struct{})
+	client.EnqueueTurn(func(ctx context.Context, ctrl *TurnController) {
+		close(started)
+		<-ctx.Done()
+		ctrl.CompleteInterrupted()
+	})
+
+	var completed TurnCompletedEvent
+	sess := client.OpenSession(SessionConfig{
+		SessionID: "s-cancel",
+		OnEvent: func(ev Event) {
+			if tc, ok := ev.(TurnCompletedEvent); ok {
+				completed = tc
+			}
+		},
+	})
+	defer sess.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	if _, err := sess.StartTurn(ctx, TurnInput{Prompt: "cancel me"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	<-started
+	cancel()
+
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer waitCancel()
+	if err := sess.WaitIdle(waitCtx); err != nil {
+		t.Fatalf("turn did not observe caller cancellation: %v", err)
+	}
+	if completed.Status != "interrupted" {
+		t.Fatalf("expected interrupted completion event, got %+v", completed)
+	}
+}

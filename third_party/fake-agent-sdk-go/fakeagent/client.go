@@ -586,7 +586,12 @@ func (s *Session) StartTurn(ctx context.Context, in TurnInput) (string, error) {
 	if strings.TrimSpace(in.Effort) != "" {
 		s.effort = strings.TrimSpace(in.Effort)
 	}
-	turnCtx, cancel := context.WithCancel(context.Background())
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Derive the turn context from the caller so cancellation propagates into
+	// scripted turns and their pending interaction gates.
+	turnCtx, cancel := context.WithCancel(ctx)
 	turn := &activeTurn{
 		sessionID:  s.sessionID,
 		turnID:     turnID,

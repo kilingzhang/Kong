@@ -144,16 +144,15 @@ func (c *Conn) readStderrLoop() {
 func (c *Conn) readStdoutLoop() {
 	var exitErr error
 	defer func() {
-		if c.pipes.Wait != nil {
-			if wErr := c.pipes.Wait(); wErr != nil && exitErr == nil {
-				exitErr = wErr
-			}
-		}
-		c.failAllPending(exitErr)
+		// Fail pending control calls and announce exit before reaping the child:
+		// Wait can block behind a lingering pipe writer or the OS process reaper,
+		// which would leave callers waiting on responses that can never arrive.
+		notifyErr, ownsExitErr := c.failAllPending(exitErr)
 		close(c.doneCh)
 		if c.onExit != nil {
-			c.onExit(c, exitErr)
+			c.onExit(c, notifyErr)
 		}
+		c.reapPipes(ownsExitErr)
 	}()
 
 	if c.pipes.Stdout == nil {
@@ -284,7 +283,7 @@ func (c *Conn) SendControlResponse(requestID string, response any, errMsg string
 	})
 }
 
-func (c *Conn) failAllPending(err error) {
+func (c *Conn) failAllPending(err error) (error, bool) {
 	if err == nil || errors.Is(err, io.EOF) {
 		tail := c.stderrTail.String()
 		if tail != "" {
@@ -295,7 +294,8 @@ func (c *Conn) failAllPending(err error) {
 	}
 	c.mu.Lock()
 	c.exited = true
-	if c.exitErr == nil {
+	ownsExitErr := c.exitErr == nil
+	if ownsExitErr {
 		c.exitErr = err
 	}
 	pending := c.pending
@@ -306,6 +306,32 @@ func (c *Conn) failAllPending(err error) {
 	for _, pend := range pending {
 		pend.ch <- controlCallReply{err: err}
 	}
+	return err, ownsExitErr
+}
+
+// reapPipes waits for the child process after teardown has already been
+// announced. It runs in its own goroutine so a blocked Wait cannot delay
+// pending calls, and records the eventual process status when it owns the
+// recorded exit error.
+func (c *Conn) reapPipes(ownsExitErr bool) {
+	if c.pipes.Wait == nil {
+		return
+	}
+	go func() {
+		waitErr := c.pipes.Wait()
+		if waitErr == nil {
+			return
+		}
+		c.mu.Lock()
+		if ownsExitErr {
+			err := error(waitErr)
+			if tail := c.stderrTail.String(); tail != "" {
+				err = fmt.Errorf("%w (%s)", waitErr, tail)
+			}
+			c.exitErr = err
+		}
+		c.mu.Unlock()
+	}()
 }
 
 // Close closes stdin, waits briefly for graceful exit, then tears down the child process group.
@@ -315,11 +341,15 @@ func (c *Conn) Close() error {
 	c.mu.Unlock()
 
 	c.reqStop()
-	c.writeMu.Lock()
-	if c.pipes.Stdin != nil {
-		_ = c.pipes.Stdin.Close()
+	// TryLock keeps Close from deadlocking behind a writer stuck in Stdin.Write.
+	// When a write is in progress we skip closing stdin and rely on the kill
+	// path below to unblock the writer and tear the process down.
+	if c.writeMu.TryLock() {
+		if c.pipes.Stdin != nil {
+			_ = c.pipes.Stdin.Close()
+		}
+		c.writeMu.Unlock()
 	}
-	c.writeMu.Unlock()
 
 	if !alreadyExited {
 		select {

@@ -395,3 +395,39 @@ func TestListenerManagerLifecycleAndStreamCap(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestAcceptLoopRetiresRuleAfterListenerFailure(t *testing.T) {
+	lm := NewListenerManager(ListenerManagerOptions{
+		DialTunnel: func(ctx context.Context, _ kongproto.PortForwardSpec) (net.Conn, error) {
+			return nil, errors.New("unused")
+		},
+	})
+	status, err := lm.Open(kongproto.PortForwardSpec{
+		RuleID:     "rule-broken",
+		LocalBind:  "127.0.0.1:0",
+		TargetHost: "127.0.0.1",
+		TargetPort: 9,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	lm.mu.Lock()
+	rule := lm.rules[status.RuleID]
+	lm.mu.Unlock()
+	if rule == nil {
+		t.Fatal("rule not registered")
+	}
+
+	// Close the listener underneath the accept loop, as an external failure
+	// would. The rule must disappear from List() instead of staying open.
+	_ = rule.ln.Close()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(lm.List()) == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("rule still listed after listener failure: %+v", lm.List())
+}

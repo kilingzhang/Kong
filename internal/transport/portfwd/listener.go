@@ -271,13 +271,45 @@ func (m *ListenerManager) tryAcquireStreamSlot() bool {
 	}
 }
 
+const (
+	maxAcceptRetries   = 10
+	acceptRetryBase    = 20 * time.Millisecond
+	acceptRetryMaxWait = 500 * time.Millisecond
+)
+
 func (m *ListenerManager) acceptLoop(rule *managedRule) {
 	defer close(rule.done)
+	failures := 0
 	for {
 		conn, err := rule.ln.Accept()
 		if err != nil {
-			return
+			if rule.ctx.Err() != nil {
+				return // stopping the rule closes the listener on purpose
+			}
+			if errors.Is(err, net.ErrClosed) {
+				m.retireRule(rule)
+				return
+			}
+			// Transient accept failures (descriptor pressure, aborted
+			// handshakes) should not silently end the rule. Retry briefly,
+			// then retire it so List() stops reporting a dead rule.
+			failures++
+			if failures > maxAcceptRetries {
+				m.retireRule(rule)
+				return
+			}
+			delay := acceptRetryBase << (failures - 1)
+			if delay > acceptRetryMaxWait {
+				delay = acceptRetryMaxWait
+			}
+			select {
+			case <-time.After(delay):
+			case <-rule.ctx.Done():
+				return
+			}
+			continue
 		}
+		failures = 0
 		if !m.tryAcquireStreamSlot() {
 			_ = conn.Close()
 			continue
@@ -286,6 +318,20 @@ func (m *ListenerManager) acceptLoop(rule *managedRule) {
 		rule.totalStreams.Add(1)
 		go m.serveAcceptedConn(rule, conn)
 	}
+}
+
+// retireRule removes a rule whose accept loop ended on its own, so List() no
+// longer reports it as open. Callers stopping a rule remove it from the map
+// first, so this is a no-op for them.
+func (m *ListenerManager) retireRule(rule *managedRule) {
+	m.mu.Lock()
+	if m.rules[rule.spec.RuleID] == rule {
+		delete(m.rules, rule.spec.RuleID)
+	}
+	m.mu.Unlock()
+	rule.cancel()
+	_ = rule.ln.Close()
+	rule.closeAllConns()
 }
 
 func (m *ListenerManager) serveAcceptedConn(rule *managedRule, localConn net.Conn) {

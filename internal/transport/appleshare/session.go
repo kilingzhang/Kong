@@ -246,6 +246,10 @@ func readRekeyUpdate(w *wire) (payload []byte, rekey bool, err error) {
 // Run reads server messages until the connection closes. It blocks.
 func (s *Session) Run(ctx context.Context) error {
 	defer s.Close()
+	// The zlib reader is only touched by the goroutine reading frames, so it
+	// is closed here instead of in Close, which may run concurrently from the
+	// UI and would race with an in-flight compressed rectangle.
+	defer s.zr.close()
 	if s.opts.ViewWidth > 0 && s.opts.ViewHeight > 0 && s.version >= 889 {
 		go s.reviveBlackDisplay()
 	}
@@ -710,7 +714,6 @@ func (s *Session) Close() error {
 		if s.hp != nil {
 			s.hp.close()
 		}
-		s.zr.close()
 		err = s.w.close()
 		close(s.done)
 	})

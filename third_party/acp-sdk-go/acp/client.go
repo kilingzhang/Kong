@@ -589,16 +589,23 @@ func (c *Client) Close() error {
 	c.mu.Unlock()
 
 	c.reqCancel()
-	c.writeMu.Lock()
-	if c.pipes.Stdin != nil {
-		_ = c.pipes.Stdin.Close()
+	// TryLock keeps Close from deadlocking behind a writer stuck in Stdin.Write.
+	// When a write is in progress we skip closing stdin and fall through to the
+	// kill path, which unblocks the writer and tears the process down.
+	writeLocked := c.writeMu.TryLock()
+	if writeLocked {
+		if c.pipes.Stdin != nil {
+			_ = c.pipes.Stdin.Close()
+		}
+		c.writeMu.Unlock()
 	}
-	c.writeMu.Unlock()
 
 	if !alreadyClosed {
 		select {
 		case <-c.doneCh:
-			return nil
+			if writeLocked {
+				return nil
+			}
 		case <-time.After(1 * time.Second):
 		}
 	}
@@ -662,11 +669,6 @@ func (c *Client) runNotifLoop() {
 func (c *Client) readStdoutLoop() {
 	var exitErr error
 	defer func() {
-		if c.pipes.Wait != nil {
-			if waitErr := c.pipes.Wait(); waitErr != nil {
-				exitErr = waitErr
-			}
-		}
 		if stderrMsg := c.stderrTail.String(); stderrMsg != "" {
 			if exitErr != nil {
 				exitErr = fmt.Errorf("%w (%s)", exitErr, firstLine(stderrMsg))
@@ -676,9 +678,6 @@ func (c *Client) readStdoutLoop() {
 		}
 		c.mu.Lock()
 		c.closed = true
-		if c.closeErr == nil && exitErr != nil {
-			c.closeErr = exitErr
-		}
 		subs := c.subs
 		c.subs = make(map[uint64]chan protocol.SessionUpdateEvent)
 		c.mu.Unlock()
@@ -688,11 +687,16 @@ func (c *Client) readStdoutLoop() {
 		for _, sub := range subs {
 			close(sub)
 		}
-		c.failAllPending(exitErr)
+		// Fail pending calls and announce teardown before reaping the child: Wait
+		// can block behind a lingering pipe writer or the OS process reaper, and
+		// callers must not stay blocked on requests that can never be answered
+		// once stdout has closed.
+		notifyErr, ownsCloseErr := c.failAllPending(exitErr)
 		close(c.doneCh)
 		if c.onDisconnected != nil {
-			c.onDisconnected(exitErr)
+			c.onDisconnected(notifyErr)
 		}
+		c.reapPipes(ownsCloseErr)
 	}()
 
 	if c.pipes.Stdout == nil {
@@ -839,7 +843,7 @@ func (c *Client) writeJSONLine(msg any) error {
 	return err
 }
 
-func (c *Client) failAllPending(err error) {
+func (c *Client) failAllPending(err error) (error, bool) {
 	if err == nil || errors.Is(err, io.EOF) {
 		stderrMsg := c.stderrTail.String()
 		if stderrMsg != "" {
@@ -850,7 +854,8 @@ func (c *Client) failAllPending(err error) {
 	}
 	c.mu.Lock()
 	c.closed = true
-	if c.closeErr == nil {
+	ownsCloseErr := c.closeErr == nil
+	if ownsCloseErr {
 		c.closeErr = err
 	}
 	pending := c.pending
@@ -861,6 +866,32 @@ func (c *Client) failAllPending(err error) {
 	for _, p := range pending {
 		p.ch <- callReply{err: err}
 	}
+	return err, ownsCloseErr
+}
+
+// reapPipes waits for the child process after teardown has already been
+// announced. It runs in its own goroutine so a blocked Wait cannot delay
+// pending calls, and records the eventual process status when it owns the
+// recorded close error.
+func (c *Client) reapPipes(ownsCloseErr bool) {
+	if c.pipes.Wait == nil {
+		return
+	}
+	go func() {
+		waitErr := c.pipes.Wait()
+		if waitErr == nil {
+			return
+		}
+		c.mu.Lock()
+		if ownsCloseErr {
+			err := error(waitErr)
+			if stderrMsg := c.stderrTail.String(); stderrMsg != "" {
+				err = fmt.Errorf("%w (%s)", waitErr, firstLine(stderrMsg))
+			}
+			c.closeErr = err
+		}
+		c.mu.Unlock()
+	}()
 }
 
 func firstNonEmpty(values ...string) string {

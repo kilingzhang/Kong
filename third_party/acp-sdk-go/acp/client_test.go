@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -214,5 +215,147 @@ func TestClientPrefersProcessExitStderrOverBrokenPipe(t *testing.T) {
 	_, _ = buf.Write([]byte("prefix你好世界"))
 	if got := buf.String(); !utf8.ValidString(got) {
 		t.Fatalf("stderrBuffer truncated mid-rune: %q", got)
+	}
+}
+
+type discardWriteCloser struct{}
+
+func (discardWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
+func (discardWriteCloser) Close() error                { return nil }
+
+type gatedWriteCloser struct {
+	pipe      *io.PipeWriter
+	writes    atomic.Int32
+	blocked   chan struct{}
+	release   chan struct{}
+	blockOnce sync.Once
+}
+
+func (w *gatedWriteCloser) Write(p []byte) (int, error) {
+	if w.writes.Add(1) == 1 {
+		return w.pipe.Write(p)
+	}
+	w.blockOnce.Do(func() { close(w.blocked) })
+	<-w.release
+	return 0, errors.New("write released")
+}
+
+func (w *gatedWriteCloser) Close() error { return w.pipe.Close() }
+
+func TestPendingCallsFailBeforeProcessWait(t *testing.T) {
+	waitRelease := make(chan struct{})
+	var killOnce sync.Once
+	factory := func(_ context.Context, _ transport.SpawnSpec) (transport.StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		_ = serverOut.Close()
+		return transport.StdioPipes{
+			PID:    77,
+			Stdin:  discardWriteCloser{},
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait: func() error {
+				<-waitRelease
+				return nil
+			},
+			Kill: func() error {
+				killOnce.Do(func() { close(waitRelease) })
+				return nil
+			},
+		}, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := StartClient(ctx, ClientOptions{
+		Spec:    transport.SpawnSpec{Backend: "kimi"},
+		Factory: factory,
+	})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected StartClient to fail after stdout EOF")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("teardown blocked on process Wait for %s: %v", elapsed, err)
+	}
+	if strings.Contains(err.Error(), "deadline exceeded") {
+		t.Fatalf("pending initialize call was not failed before Wait: %v", err)
+	}
+}
+
+func TestCloseDoesNotBlockOnStuckWrite(t *testing.T) {
+	serverIn, clientOut := io.Pipe()
+	clientIn, serverOut := io.Pipe()
+	stdin := &gatedWriteCloser{
+		pipe:    clientOut,
+		blocked: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	releaseWrite := func() { releaseOnce.Do(func() { close(stdin.release) }) }
+
+	initDone := make(chan struct{})
+	go func() {
+		defer close(initDone)
+		sc := bufio.NewScanner(serverIn)
+		if sc.Scan() {
+			_, _ = io.WriteString(serverOut, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`+"\n")
+		}
+	}()
+
+	factory := func(_ context.Context, _ transport.SpawnSpec) (transport.StdioPipes, error) {
+		return transport.StdioPipes{
+			PID:    78,
+			Stdin:  stdin,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill: func() error {
+				releaseWrite()
+				_ = serverOut.Close()
+				return nil
+			},
+		}, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, err := StartClient(ctx, ClientOptions{
+		Spec:    transport.SpawnSpec{Backend: "kimi"},
+		Factory: factory,
+	})
+	if err != nil {
+		t.Fatalf("StartClient: %v", err)
+	}
+	defer c.Close()
+	<-initDone
+
+	callDone := make(chan error, 1)
+	go func() {
+		callDone <- c.Call(context.Background(), "session/new", nil, nil)
+	}()
+	select {
+	case <-stdin.blocked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected the second stdin write to block")
+	}
+
+	// The child closes stdout while the write is still stuck in Stdin.Write.
+	_ = serverOut.Close()
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- c.Close() }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close blocked behind a stuck stdin write")
+	}
+	select {
+	case <-callDone:
+	case <-time.After(time.Second):
+		t.Fatal("stuck call did not resolve after Close")
 	}
 }
