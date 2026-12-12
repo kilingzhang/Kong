@@ -20,7 +20,10 @@
     "test:worktree": "tear test worktree.tear.ts --runs 30",
     "test:termsvc": "tear test termsvc.tear.ts --runs 30",
     "test:gitpanel": "tear test gitpanel.tear.ts --runs 30",
-    "test": "npm run test:batcher && npm run test:binop && npm run test:screen && npm run test:queue && npm run test:stream && npm run test:sysev && npm run test:drafts && npm run test:citation && npm run test:sessionsearch && npm run test:agentproto && npm run test:portfwd && npm run test:clientcache && npm run test:profilesync && npm run test:worktree && npm run test:termsvc && npm run test:gitpanel"
+    "test:orchestrator": "tear test orchestrator.tear.ts --runs 50",
+    "test:goal": "tear test goal.tear.ts --runs 50",
+    "test:outbox": "tear test outbox.tear.ts --runs 50",
+    "test": "npm run test:batcher && npm run test:binop && npm run test:screen && npm run test:queue && npm run test:stream && npm run test:sysev && npm run test:drafts && npm run test:citation && npm run test:sessionsearch && npm run test:agentproto && npm run test:portfwd && npm run test:clientcache && npm run test:profilesync && npm run test:worktree && npm run test:termsvc && npm run test:gitpanel && npm run test:orchestrator && npm run test:goal && npm run test:outbox"
   },
   "devDependencies": {
     "@anomaly/tear": "^0.3.1"

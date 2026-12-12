@@ -6,7 +6,9 @@ locally forked SDK modules under `third_party/` that `go.mod` replaces, the
 embedded asset trees, and the Tear harness itself. This file records how each
 package was covered and where its findings are written down. The
 2026-12-12 expansion added direct models for six more stateful packages
-(portfwd, clientcache, profilesync, worktree, termsvc, gitpanel).
+(portfwd, clientcache, profilesync, worktree, termsvc, gitpanel); a second
+2026-12-12 pass added the scheduler modules (goal, orchestrator) and the
+offline outbox controller.
 
 ## Method
 
@@ -68,6 +70,24 @@ rewritten during the expansion to track the ProfileSync server base separately
 from the projected client profile and the fake gateway, which made the dirty
 reconciliation and zero-revision pre-hydration predictions exact; the earlier
 approximation had produced a model-side failure at 50 trials.
+
+## Model runs (2026-12-12 scheduler and outbox expansion)
+
+| Model | Production packages exercised | Trials | Result |
+| --- | --- | --- | --- |
+| `orchestrator.tear.ts` | `internal/agentsvc/sched/orchestrator` (phase machine, gates) | 100 | PASS |
+| `goal.tear.ts` | `internal/agentsvc/sched/goal` (goal lifecycle, budgets, routing) | 100 | PASS |
+| `outbox.tear.ts` | `internal/ui/chat/outbox` (offline queue controller) | 100 | PASS |
+
+These models found no new product defects; three mismatches were defects in
+the throwaway bridge reply shapes (a missing resume start prompt and two
+classification fields), not in the production packages. The goal model now
+also covers swarm deferral and `ResumeOnWake`, and the outbox model reproduces
+Go slice-range aliasing while `DrainForAllConnected` removes entries during
+synchronous dispatch. `orchestrator.tear.ts` covers slot combinations, soft
+gates (two failures, cadence, user interjection, force review), `plan_enter` /
+`plan_exit` payloads, executor/planner prompt selection (including the
+`plan_review_user` trigger), approval interception, and crash healing.
 
 ## Package coverage
 
@@ -137,8 +157,8 @@ logic of its own.
 | `internal/agentsvc/mcpapp` | review | no defect found |
 | `internal/agentsvc/pi` | review | review note R3 |
 | `internal/agentsvc/remote` | review | review note R4 |
-| `internal/agentsvc/sched/goal` | review | no defect found |
-| `internal/agentsvc/sched/orchestrator` | review | review note R5 |
+| `internal/agentsvc/sched/goal` | review + model | PASS (`goal.tear.ts`) |
+| `internal/agentsvc/sched/orchestrator` | review + model | PASS (`orchestrator.tear.ts`); review note R5 |
 | `internal/agentsvc/sched/swarm` | review | no defect found |
 | `internal/agentsvc/services` | review | review note R6 (downgraded) |
 | `internal/agentsvc/worktree` | model | PASS (`worktree.tear.ts`); review note R7 |
@@ -228,7 +248,7 @@ logic of its own.
 | `internal/ui/chat/markdown` | review | no defect found |
 | `internal/ui/chat/mcpapp` | review | no defect found |
 | `internal/ui/chat/media` | review | no defect found |
-| `internal/ui/chat/outbox` | review | no defect found |
+| `internal/ui/chat/outbox` | review + model | PASS (`outbox.tear.ts`); `render.go` reviewed |
 | `internal/ui/chat/sidebar` | review | no defect found |
 | `internal/ui/chat/toolcards` | review | no defect found |
 | `internal/ui/chat/translation` | review | review note R23 |
