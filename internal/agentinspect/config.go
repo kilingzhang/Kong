@@ -82,15 +82,26 @@ func runConfig(args []string) error {
 
 	if *category != "" {
 		cat := strings.TrimSpace(*category)
-		entries := []configSetting{}
+		max := clampLimit(*limit)
+		if max > 50 {
+			max = 50
+		}
+		entries := make([]configSetting, 0, max)
+		total := 0
 		for _, setting := range snapshot.Settings {
-			if setting.Category == cat {
+			if setting.Category != cat {
+				continue
+			}
+			total++
+			if len(entries) < max {
 				entries = append(entries, setting)
 			}
 		}
 		return writeJSON(map[string]any{
 			"category":  cat,
 			"count":     len(entries),
+			"total":     total,
+			"limit":     max,
 			"settings":  entries,
 			"available": snapshotErr == nil,
 		})

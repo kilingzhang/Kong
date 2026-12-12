@@ -138,6 +138,11 @@ async function importSigningKey(pemText: string): Promise<CryptoKey> {
   return key;
 }
 
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export async function getAPNSProviderJWT(env: Env, nowMs = Date.now()): Promise<string> {
   const keyId = (env.APNS_KEY_ID ?? "").trim();
   const teamId = (env.APNS_TEAM_ID ?? "").trim();
@@ -145,7 +150,8 @@ export async function getAPNSProviderJWT(env: Env, nowMs = Date.now()): Promise<
   if (!keyId || !teamId || !pem.trim()) {
     throw new Error("apns_not_configured");
   }
-  const fingerprint = `${keyId}:${teamId}:${pem.length}`;
+  // Hash the full PEM so two different signing keys of equal length never share a cache entry.
+  const fingerprint = `${keyId}:${teamId}:${await sha256Hex(pem)}`;
   if (cachedJWT && cachedJWT.fingerprint === fingerprint && nowMs - cachedJWT.issuedAtMs < JWT_CACHE_MS) {
     return cachedJWT.token;
   }
@@ -257,6 +263,60 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
   });
 }
 
+function declaredContentLength(request: Request): number | null {
+  const raw = (request.headers.get("content-length") ?? "").trim();
+  if (!/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/**
+ * Reads the request body without buffering more than `maxBytes`.
+ * Returns null when the declared or actual body size exceeds the limit.
+ */
+async function readBodyWithinLimit(request: Request, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = declaredContentLength(request);
+  if (declared !== null && declared > maxBytes) {
+    return null;
+  }
+  if (!request.body) {
+    return new Uint8Array(0);
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // The body may already be closed or cancelled by the runtime.
+        }
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Ignore a lock that the runtime already released.
+    }
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
+}
+
 export async function handleRequest(
   request: Request,
   env: Env,
@@ -301,14 +361,14 @@ export async function handleRequest(
     return jsonResponse({ ok: false, reason: "rate_limited_ip" }, 429);
   }
 
-  const rawText = await request.text();
-  if (new TextEncoder().encode(rawText).byteLength > MAX_REQUEST_BYTES) {
+  const rawBytes = await readBodyWithinLimit(request, MAX_REQUEST_BYTES);
+  if (rawBytes === null) {
     return jsonResponse({ ok: false, reason: "request_too_large" }, 413);
   }
 
   let body: any;
   try {
-    body = JSON.parse(rawText);
+    body = JSON.parse(new TextDecoder().decode(rawBytes));
   } catch {
     return jsonResponse({ ok: false, reason: "invalid_json" }, 400);
   }

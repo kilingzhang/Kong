@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { webcrypto } from "node:crypto";
-import { handleRequest, resetRelayCachesForTests } from "../src/index.ts";
+import { getAPNSProviderJWT, handleRequest, resetRelayCachesForTests } from "../src/index.ts";
 
 const subtle = webcrypto.subtle;
 
@@ -194,4 +194,95 @@ test("Cloudflare Worker APNs relay signs valid ES256 JWT, caches it, handles 410
   );
   assert.equal(endResp.status, 200);
   assert.equal(capturedInit.headers["apns-expiration"], String(Math.floor(now / 1000) + 60));
+});
+
+test("caches APNs JWTs per signing key, not per PEM length", async () => {
+  resetRelayCachesForTests();
+  const first = await generateTestKeyPair();
+  const second = await generateTestKeyPair();
+  let firstPem = first.pem;
+  let secondPem = second.pem;
+  // Pad with whitespace (stripped during key import) to force the old length-only fingerprint to collide.
+  while (firstPem.length < secondPem.length) firstPem += " ";
+  while (secondPem.length < firstPem.length) secondPem += " ";
+  assert.equal(firstPem.length, secondPem.length);
+  assert.notEqual(firstPem, secondPem);
+
+  const keyId = "KEYID12345";
+  const teamId = "TEAMID1234";
+  const now = 1763800000_000;
+  const firstToken = await getAPNSProviderJWT(
+    { APNS_PRIVATE_KEY_P8: firstPem, APNS_KEY_ID: keyId, APNS_TEAM_ID: teamId },
+    now,
+  );
+  // A repeat request for the same key reuses the cached token.
+  const firstTokenAgain = await getAPNSProviderJWT(
+    { APNS_PRIVATE_KEY_P8: firstPem, APNS_KEY_ID: keyId, APNS_TEAM_ID: teamId },
+    now + 60_000,
+  );
+  assert.equal(firstTokenAgain, firstToken);
+
+  const secondToken = await getAPNSProviderJWT(
+    { APNS_PRIVATE_KEY_P8: secondPem, APNS_KEY_ID: keyId, APNS_TEAM_ID: teamId },
+    now + 120_000,
+  );
+  assert.notEqual(firstToken, secondToken);
+
+  const verify = async (token, publicKey) => {
+    const [hdrB64, claimsB64, sigB64] = token.split(".");
+    return subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      publicKey,
+      b64urlDecode(sigB64),
+      new TextEncoder().encode(`${hdrB64}.${claimsB64}`),
+    );
+  };
+  assert.equal(await verify(firstToken, first.publicKey), true);
+  assert.equal(await verify(secondToken, second.publicKey), true);
+});
+
+test("rejects oversized request bodies before buffering them", async () => {
+  resetRelayCachesForTests();
+  const url = "https://relay.example/v1/apns/live-activity";
+  const env = {};
+
+  // A declared Content-Length over the limit is rejected without reading the body.
+  const declaredResp = await handleRequest(
+    new Request(url, {
+      method: "POST",
+      headers: {
+        "content-length": String(16 * 1024 + 1),
+        "cf-connecting-ip": "203.0.113.201",
+      },
+      body: "{}",
+    }),
+    env,
+  );
+  assert.equal(declaredResp.status, 413);
+  assert.deepEqual(await declaredResp.json(), { ok: false, reason: "request_too_large" });
+
+  // Streamed bodies without a Content-Length stop reading once the limit is crossed.
+  const chunk = new Uint8Array(8 * 1024).fill(0x61);
+  let enqueued = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (enqueued >= 4 * chunk.byteLength) {
+        controller.close();
+        return;
+      }
+      enqueued += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+  });
+  const streamedResp = await handleRequest(
+    new Request(url, {
+      method: "POST",
+      headers: { "cf-connecting-ip": "203.0.113.202" },
+      body: stream,
+      duplex: "half",
+    }),
+    env,
+  );
+  assert.equal(streamedResp.status, 413);
+  assert.deepEqual(await streamedResp.json(), { ok: false, reason: "request_too_large" });
 });

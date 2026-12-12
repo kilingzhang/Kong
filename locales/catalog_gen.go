@@ -17572,6 +17572,112 @@ func (msgs Messages) AgentVisualizeFailed() string {
 	return Catalog.Format(msgs.locale, "agentVisualizeFailed", nil)
 }
 
+// AgentMcpAppLoading says "Loading app…"
+// in the language the app shows.
+func AgentMcpAppLoading() string { return In(i18n.Locale()).AgentMcpAppLoading() }
+
+// AgentMcpAppLoading says "Loading app…"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppLoading() string {
+	return Catalog.Format(msgs.locale, "agentMcpAppLoading", nil)
+}
+
+// AgentMcpAppClosedFmt says "The {server} app was closed"
+// in the language the app shows.
+func AgentMcpAppClosedFmt(server string) string {
+	return In(i18n.Locale()).AgentMcpAppClosedFmt(server)
+}
+
+// AgentMcpAppClosedFmt says "The {server} app was closed"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppClosedFmt(server string) string {
+	return Catalog.Format(msgs.locale, "agentMcpAppClosedFmt", map[string]any{"server": server})
+}
+
+// AgentMcpAppShow says "Show app"
+// in the language the app shows.
+func AgentMcpAppShow() string { return In(i18n.Locale()).AgentMcpAppShow() }
+
+// AgentMcpAppShow says "Show app"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppShow() string {
+	return Catalog.Format(msgs.locale, "agentMcpAppShow", nil)
+}
+
+// AgentMcpAppCancel says "Cancel"
+// in the language the app shows.
+func AgentMcpAppCancel() string { return In(i18n.Locale()).AgentMcpAppCancel() }
+
+// AgentMcpAppCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppCancel() string {
+	return Catalog.Format(msgs.locale, "agentMcpAppCancel", nil)
+}
+
+// AgentMcpAppAllow says "Allow"
+// in the language the app shows.
+func AgentMcpAppAllow() string { return In(i18n.Locale()).AgentMcpAppAllow() }
+
+// AgentMcpAppAllow says "Allow"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppAllow() string {
+	return Catalog.Format(msgs.locale, "agentMcpAppAllow", nil)
+}
+
+// AgentMcpAppToolConfirmTitle says "Allow this tool call?"
+// in the language the app shows.
+func AgentMcpAppToolConfirmTitle() string { return In(i18n.Locale()).AgentMcpAppToolConfirmTitle() }
+
+// AgentMcpAppToolConfirmTitle says "Allow this tool call?"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppToolConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "agentMcpAppToolConfirmTitle", nil)
+}
+
+// AgentMcpAppToolConfirmMessageFmt says "{server} wants to run {tool}."
+// in the language the app shows.
+func AgentMcpAppToolConfirmMessageFmt(server string, tool string) string {
+	return In(i18n.Locale()).AgentMcpAppToolConfirmMessageFmt(server, tool)
+}
+
+// AgentMcpAppToolConfirmMessageFmt says "{server} wants to run {tool}."
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppToolConfirmMessageFmt(server string, tool string) string {
+	return Catalog.Format(msgs.locale, "agentMcpAppToolConfirmMessageFmt", map[string]any{"server": server, "tool": tool})
+}
+
+// AgentMcpAppSaveFileTitle says "Save file"
+// in the language the app shows.
+func AgentMcpAppSaveFileTitle() string { return In(i18n.Locale()).AgentMcpAppSaveFileTitle() }
+
+// AgentMcpAppSaveFileTitle says "Save file"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppSaveFileTitle() string {
+	return Catalog.Format(msgs.locale, "agentMcpAppSaveFileTitle", nil)
+}
+
+// AgentMcpAppSaveFilesTitle says "Save files"
+// in the language the app shows.
+func AgentMcpAppSaveFilesTitle() string { return In(i18n.Locale()).AgentMcpAppSaveFilesTitle() }
+
+// AgentMcpAppSaveFilesTitle says "Save files"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppSaveFilesTitle() string {
+	return Catalog.Format(msgs.locale, "agentMcpAppSaveFilesTitle", nil)
+}
+
+// AgentMcpAppSaveFileMessageFmt says "Choose where to save what the {server} app sent."
+// in the language the app shows.
+func AgentMcpAppSaveFileMessageFmt(server string) string {
+	return In(i18n.Locale()).AgentMcpAppSaveFileMessageFmt(server)
+}
+
+// AgentMcpAppSaveFileMessageFmt says "Choose where to save what the {server} app sent."
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppSaveFileMessageFmt(server string) string {
+	return Catalog.Format(msgs.locale, "agentMcpAppSaveFileMessageFmt", map[string]any{"server": server})
+}
+
 // AgentToolSectionSubagents says "Subagents"
 // in the language the app shows.
 func AgentToolSectionSubagents() string { return In(i18n.Locale()).AgentToolSectionSubagents() }
@@ -35556,11 +35662,11 @@ func (msgs Messages) AgentSwitchConfirmTitle() string {
 	return Catalog.Format(msgs.locale, "agentSwitchConfirmTitle", nil)
 }
 
-// AgentSwitchConfirmBody says "The new selection applies immediately. If the running agent supports live switching, this turn keeps running; otherwi…"
+// AgentSwitchConfirmBody says "Confirm to switch immediately: if the running agent supports live switching, this turn continues; otherwise Kong inte…"
 // in the language the app shows.
 func AgentSwitchConfirmBody() string { return In(i18n.Locale()).AgentSwitchConfirmBody() }
 
-// AgentSwitchConfirmBody says "The new selection applies immediately. If the running agent supports live switching, this turn keeps running; otherwi…"
+// AgentSwitchConfirmBody says "Confirm to switch immediately: if the running agent supports live switching, this turn continues; otherwise Kong inte…"
 // in the language of msgs.
 func (msgs Messages) AgentSwitchConfirmBody() string {
 	return Catalog.Format(msgs.locale, "agentSwitchConfirmBody", nil)

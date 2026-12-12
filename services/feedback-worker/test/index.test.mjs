@@ -491,4 +491,202 @@ describe("kong-feedback-worker", () => {
     assert.equal(badB64Resp.status, 400);
     assert.equal((await badB64Resp.json()).reason, "invalid_attachment_base64");
   });
+
+  it("follows Link rel=next when deduplicating crash issues", async () => {
+    const calls = [];
+    const sig = "ab12cd34ef56";
+    const incident = "eeeeeeee-ffff-1111-2222-333333333333";
+    const listBase = "https://github-api.test/repos/kilingzhang/kong-feedback/issues";
+    const fetchImpl = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method });
+      if (init?.method === "GET" && String(url).includes("/issues?")) {
+        if (String(url).includes("page=2")) {
+          return new Response(
+            JSON.stringify([{ number: 77, body: `<!-- kong-crash-sig:${sig} -->` }]),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify([{ number: 1, body: "unrelated issue" }]), {
+          status: 200,
+          headers: {
+            link: `<${listBase}?state=open&labels=type:crash&per_page=100&sort=updated&direction=desc&page=2>; rel="next"`,
+          },
+        });
+      }
+      if (init?.method === "GET" && String(url).includes("/comments")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response(JSON.stringify({ id: 999 }), { status: 201 });
+    };
+
+    const resp = await handleRequest(
+      new Request("https://feedback.test/v1/crash", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-link-pagination" },
+        body: JSON.stringify({
+          kind: "crash",
+          platform: "macos",
+          crash_signature: sig,
+          crash_incident_id: incident,
+          crash_trace: "panic: nil pointer dereference",
+        }),
+      }),
+      baseEnv,
+      { fetchImpl, nowMs: () => Date.UTC(2026, 11, 12, 9, 0, 0) },
+    );
+    assert.equal(resp.status, 200);
+    assert.equal((await resp.json()).deduplicated, true);
+    const issueGets = calls.filter((call) => call.method === "GET" && call.url.includes("/issues?"));
+    assert.equal(issueGets.length, 2);
+    assert.match(issueGets[1].url, /[?&]page=2(?:&|$)/);
+  });
+
+  it("pages through issue comments when checking incident markers", async () => {
+    const calls = [];
+    const sig = "ab12cd34ef56";
+    const incident = "ffffffff-1111-2222-3333-444444444444";
+    const fetchImpl = async (url, init) => {
+      calls.push({ url: String(url), method: init?.method });
+      if (init?.method === "GET" && String(url).includes("/issues?")) {
+        return new Response(
+          JSON.stringify([{ number: 17, body: `<!-- kong-crash-sig:${sig} -->\nold crash` }]),
+          { status: 200 },
+        );
+      }
+      if (init?.method === "GET" && String(url).includes("/comments")) {
+        const page = Number(new URL(url).searchParams.get("page") ?? "1");
+        if (page === 1) {
+          return new Response(
+            JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ body: `comment ${i}` }))),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify([{ body: `<!-- kong-crash-incident:${incident} -->` }]),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ id: 999 }), { status: 201 });
+    };
+
+    const resp = await handleRequest(
+      new Request("https://feedback.test/v1/crash", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-comment-pagination" },
+        body: JSON.stringify({
+          kind: "crash",
+          platform: "macos",
+          crash_signature: sig,
+          crash_incident_id: incident,
+          crash_trace: "panic: nil pointer dereference",
+        }),
+      }),
+      baseEnv,
+      { fetchImpl, nowMs: () => Date.UTC(2026, 11, 12, 9, 5, 0) },
+    );
+    assert.equal(resp.status, 200);
+    assert.equal((await resp.json()).deduplicated, true);
+    const commentGets = calls.filter((call) => call.method === "GET" && call.url.includes("/comments"));
+    assert.equal(commentGets.length, 2);
+    assert.match(commentGets[1].url, /[?&]page=2(?:&|$)/);
+    assert.equal(calls.some((call) => call.method === "POST"), false);
+  });
+
+  it("rejects oversized JSON bodies before buffering them", async () => {
+    const limit = 16 * 1024 * 1024;
+    const url = "https://feedback.test/v1/feedback";
+
+    const declaredResp = await handleRequest(
+      new Request(url, {
+        method: "POST",
+        headers: {
+          "content-length": String(limit + 1),
+          "cf-connecting-ip": "public-ip-body-declared",
+        },
+        body: "{}",
+      }),
+      baseEnv,
+    );
+    assert.equal(declaredResp.status, 413);
+    assert.equal((await declaredResp.json()).reason, "body_too_large");
+
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (sent >= 20) {
+          controller.close();
+          return;
+        }
+        sent += 1;
+        controller.enqueue(chunk);
+      },
+    });
+    const streamedResp = await handleRequest(
+      new Request(url, {
+        method: "POST",
+        headers: { "cf-connecting-ip": "public-ip-body-streamed" },
+        body: stream,
+        duplex: "half",
+      }),
+      baseEnv,
+    );
+    assert.equal(streamedResp.status, 413);
+    assert.equal((await streamedResp.json()).reason, "body_too_large");
+  });
+
+  it("caps inline attachment count, per-file size, and total size", async () => {
+    const url = "https://feedback.test/v1/feedback";
+    const tiny = Buffer.from("hello").toString("base64");
+
+    const tooManyResp = await handleRequest(
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-too-many" },
+        body: JSON.stringify({
+          platform: "macos",
+          message: "too many attachments",
+          attachments: Array.from({ length: 11 }, (_, i) => ({
+            name: `note-${i + 1}.txt`,
+            content_base64: tiny,
+          })),
+        }),
+      }),
+      baseEnv,
+    );
+    assert.equal(tooManyResp.status, 400);
+    assert.equal((await tooManyResp.json()).reason, "too_many_attachments");
+
+    const oversized = Buffer.alloc(4 * 1024 * 1024 + 1).toString("base64");
+    const tooLargeResp = await handleRequest(
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-too-large" },
+        body: JSON.stringify({
+          platform: "macos",
+          message: "attachment too large",
+          attachments: [{ name: "large.bin", content_base64: oversized }],
+        }),
+      }),
+      baseEnv,
+    );
+    assert.equal(tooLargeResp.status, 400);
+    assert.equal((await tooLargeResp.json()).reason, "attachment_too_large");
+
+    const part = Buffer.alloc(3_600_000).toString("base64");
+    const totalResp = await handleRequest(
+      new Request(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "public-ip-total-large" },
+        body: JSON.stringify({
+          platform: "macos",
+          message: "attachments total too large",
+          attachments: [1, 2, 3].map((n) => ({ name: `part-${n}.bin`, content_base64: part })),
+        }),
+      }),
+      baseEnv,
+    );
+    assert.equal(totalResp.status, 400);
+    assert.equal((await totalResp.json()).reason, "attachments_total_too_large");
+  });
 });

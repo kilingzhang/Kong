@@ -3722,6 +3722,16 @@
   "agentVisualizeTitle": "Visualization",
   "agentVisualizeLoading": "Loading…",
   "agentVisualizeFailed": "This visualization could not be loaded.",
+  "agentMcpAppLoading": "Loading app…",
+  "agentMcpAppClosedFmt": "The {server} app was closed",
+  "agentMcpAppShow": "Show app",
+  "agentMcpAppCancel": "Cancel",
+  "agentMcpAppAllow": "Allow",
+  "agentMcpAppToolConfirmTitle": "Allow this tool call?",
+  "agentMcpAppToolConfirmMessageFmt": "{server} wants to run {tool}.",
+  "agentMcpAppSaveFileTitle": "Save file",
+  "agentMcpAppSaveFilesTitle": "Save files",
+  "agentMcpAppSaveFileMessageFmt": "Choose where to save what the {server} app sent.",
   "agentToolSectionSubagents": "Subagents",
   "hostLocalLabel": "Local",
   "remoteManageHosts": "Manage Devices…",
@@ -6002,7 +6012,9 @@
   "wireInspectorCompactionsFmt": "{count, plural, one {# compaction} other {# compactions}}",
   "@wireInspectorCompactionsFmt": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "wireInspectorColModel": "Model",
@@ -6039,27 +6051,39 @@
   "wireInspectorTurnMetaFmt": "{calls, plural, one {# call} other {# calls}} · {tools, plural, one {# tool} other {# tools}}",
   "@wireInspectorTurnMetaFmt": {
     "placeholders": {
-      "calls": { "type": "int" },
-      "tools": { "type": "int" }
+      "calls": {
+        "type": "int"
+      },
+      "tools": {
+        "type": "int"
+      }
     }
   },
   "wireInspectorToolGroupFmt": "{tools, plural, one {# tool call} other {# tool calls}} · {think, plural, one {# thought} other {# thoughts}}",
   "@wireInspectorToolGroupFmt": {
     "placeholders": {
-      "tools": { "type": "int" },
-      "think": { "type": "int" }
+      "tools": {
+        "type": "int"
+      },
+      "think": {
+        "type": "int"
+      }
     }
   },
   "wireInspectorToolGroupToolsOnlyFmt": "{tools, plural, one {# tool call} other {# tool calls}}",
   "@wireInspectorToolGroupToolsOnlyFmt": {
     "placeholders": {
-      "tools": { "type": "int" }
+      "tools": {
+        "type": "int"
+      }
     }
   },
   "wireInspectorToolGroupThinkOnlyFmt": "{think, plural, one {# thought} other {# thoughts}}",
   "@wireInspectorToolGroupThinkOnlyFmt": {
     "placeholders": {
-      "think": { "type": "int" }
+      "think": {
+        "type": "int"
+      }
     }
   },
   "wireInspectorToolInputLabel": "Input",
@@ -6090,15 +6114,21 @@
   "wireInspectorCallsPerTurnFmt": "{calls, plural, one {# call} other {# calls}} · {perTurn}/turn",
   "@wireInspectorCallsPerTurnFmt": {
     "placeholders": {
-      "calls": { "type": "int" },
-      "perTurn": { "type": "String" }
+      "calls": {
+        "type": "int"
+      },
+      "perTurn": {
+        "type": "String"
+      }
     }
   },
   "wireInspectorCostPerTurnFmt": "{cost}/turn",
   "wireInspectorSwitchesFmt": "{count, plural, one {# switch} other {# switches}}",
   "@wireInspectorSwitchesFmt": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "wireInspectorCompactionsTooltip": "Compaction events in this session. Click to show affected turns.",
@@ -6106,7 +6136,9 @@
   "wireInspectorSwitchCacheDropTooltipFmt": "{count, plural, one {# model switch dropped cache below 50%} other {# model switches dropped cache below 50%}}",
   "@wireInspectorSwitchCacheDropTooltipFmt": {
     "placeholders": {
-      "count": { "type": "int" }
+      "count": {
+        "type": "int"
+      }
     }
   },
   "wireInspectorLowCacheTooltip": "Turns with a cache hit rate below 70%. Click to filter.",
@@ -6848,7 +6880,7 @@
   "agentStopConfirmCancel": "Keep running",
   "agentStopConfirmAction": "Stop task",
   "agentSwitchConfirmTitle": "Switch now?",
-  "agentSwitchConfirmBody": "The new selection applies immediately. If the running agent supports live switching, this turn keeps running; otherwise it stops and restarts with the new selection.",
+  "agentSwitchConfirmBody": "Confirm to switch immediately: if the running agent supports live switching, this turn continues; otherwise Kong interrupts this turn and restarts it with the new selection. Cancel keeps the current selection and changes nothing.",
   "agentSwitchConfirmCancel": "Keep current",
   "agentSwitchConfirmAction": "Switch and continue",
   "agentFastModeCooldown": "Fast mode cooling down",

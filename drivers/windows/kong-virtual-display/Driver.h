@@ -59,6 +59,9 @@ namespace Kong
             SwapChainProcessor(IDDCX_SWAPCHAIN hSwapChain, std::shared_ptr<Direct3DDevice> device, HANDLE newFrameEvent);
             ~SwapChainProcessor();
 
+            // Valid only when the termination event and worker thread were both created.
+            bool IsValid() const { return m_hTerminateEvent.IsValid() && m_hThread.IsValid(); }
+
         private:
             static DWORD CALLBACK RunThread(LPVOID argument);
             void Run();

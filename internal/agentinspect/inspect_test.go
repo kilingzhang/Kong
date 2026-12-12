@@ -226,3 +226,43 @@ func TestReadJSONBoundedRejectsOversize(t *testing.T) {
 		t.Fatal("expected an oversize error")
 	}
 }
+
+func TestConfigCategoryHonorsLimit(t *testing.T) {
+	stateDir := t.TempDir()
+	root := filepath.Join(stateDir, "creation")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := `{
+  "v": 1,
+  "generated_at": "2026-11-17T00:00:00Z",
+  "compact": {"v": 1, "categories": []},
+  "settings": [
+    {"key": "interface.language", "category": "interface", "title": "Language", "summary": "Interface language.", "type": "enum", "apply": "live", "risk": "safe", "reversible": true},
+    {"key": "interface.theme", "category": "interface", "title": "Theme", "summary": "Interface theme.", "type": "enum", "apply": "live", "risk": "safe", "reversible": true},
+    {"key": "interface.density", "category": "interface", "title": "Density", "summary": "Interface density.", "type": "enum", "apply": "live", "risk": "safe", "reversible": true}
+  ]
+}`
+	if err := os.WriteFile(filepath.Join(root, "config-meta.json"), []byte(snapshot), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := captureStdout(t, func() error {
+		return runConfig([]string{"--state-dir", stateDir, "--category", "interface", "--limit", "2"})
+	})
+	if err != nil {
+		t.Fatalf("runConfig category: %v", err)
+	}
+	var got struct {
+		Count    int             `json:"count"`
+		Total    int             `json:"total"`
+		Limit    int             `json:"limit"`
+		Settings []configSetting `json:"settings"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("unmarshal category output: %v\nraw=%s", err, out)
+	}
+	if got.Count != 2 || got.Total != 3 || got.Limit != 2 || len(got.Settings) != 2 {
+		t.Fatalf("category limit not applied: count=%d total=%d limit=%d settings=%d", got.Count, got.Total, got.Limit, len(got.Settings))
+	}
+}

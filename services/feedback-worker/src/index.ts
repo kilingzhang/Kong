@@ -27,6 +27,16 @@ const IP_LIMIT_PER_MIN = 10;
 const IP_LIMIT_PER_HOUR = 40;
 const ATTACH_IP_LIMIT_PER_MIN = 120;
 const ATTACH_IP_LIMIT_PER_HOUR = 600;
+// The Go client truncates crash traces to 40 KiB and diagnostics to 32 KiB, so its JSON
+// reports stay well below 100 KiB. The legacy inline-attachment path may carry base64
+// data, so the body cap still allows the 10 MiB total attachment limit plus base64 overhead.
+const MAX_FEEDBACK_JSON_BYTES = 16 * 1024 * 1024;
+const MAX_INLINE_ATTACHMENTS = 10;
+const MAX_INLINE_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+const MAX_INLINE_ATTACHMENTS_TOTAL_BYTES = 10 * 1024 * 1024;
+const GITHUB_PER_PAGE = 100;
+// Safety bound so a malformed upstream cannot keep us paginating forever.
+const MAX_GITHUB_LIST_PAGES = 20;
 const ALLOWED_KINDS = new Set(["feedback", "bug", "crash"]);
 const ALLOWED_PLATFORMS = new Set(["macos", "ios", "ipados", "android", "windows", "linux"]);
 const INLINE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -129,6 +139,60 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
       "cache-control": "no-store",
     },
   });
+}
+
+function declaredContentLength(request: Request): number | null {
+  const raw = (request.headers.get("content-length") ?? "").trim();
+  if (!/^\d+$/.test(raw)) return null;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/**
+ * Reads the request body without buffering more than `maxBytes`.
+ * Returns null when the declared or actual body size exceeds the limit.
+ */
+async function readBodyWithinLimit(request: Request, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = declaredContentLength(request);
+  if (declared !== null && declared > maxBytes) {
+    return null;
+  }
+  if (!request.body) {
+    return new Uint8Array(0);
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try {
+          await reader.cancel();
+        } catch {
+          // The body may already be closed or cancelled by the runtime.
+        }
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Ignore a lock that the runtime already released.
+    }
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return body;
 }
 
 function parseRepoSlug(raw: string): { owner: string; repo: string } | null {
@@ -252,7 +316,11 @@ function normalizeAttachments(raw: unknown): { ok: true; items: NormalizedAttach
   if (!Array.isArray(raw)) {
     return { ok: false, reason: "invalid_attachments" };
   }
+  if (raw.length > MAX_INLINE_ATTACHMENTS) {
+    return { ok: false, reason: "too_many_attachments" };
+  }
   const items: NormalizedAttachment[] = [];
+  let totalBytes = 0;
   for (let i = 0; i < raw.length; i++) {
     const entry = raw[i];
     if (!entry || typeof entry !== "object") {
@@ -267,6 +335,13 @@ function normalizeAttachments(raw: unknown): { ok: true; items: NormalizedAttach
     const sizeBytes = Math.floor((cleanB64.length * 3) / 4) - pad;
     if (sizeBytes <= 0) {
       return { ok: false, reason: "empty_attachment" };
+    }
+    if (sizeBytes > MAX_INLINE_ATTACHMENT_BYTES) {
+      return { ok: false, reason: "attachment_too_large" };
+    }
+    totalBytes += sizeBytes;
+    if (totalBytes > MAX_INLINE_ATTACHMENTS_TOTAL_BYTES) {
+      return { ok: false, reason: "attachments_total_too_large" };
     }
     const { displayName, safePathName } = sanitizeAttachmentNames((entry as any).name, i);
     const rawMime = typeof (entry as any).mime_type === "string" ? (entry as any).mime_type.trim().toLowerCase() : "";
@@ -765,6 +840,48 @@ function githubHeaders(token: string): Record<string, string> {
   };
 }
 
+function parseNextLink(linkHeader: string | null): string | null {
+  if (!linkHeader) return null;
+  for (const part of linkHeader.split(",")) {
+    const match = /<([^>]+)>\s*;\s*rel\s*=\s*"?next"?/i.exec(part);
+    if (match && match[1]) {
+      return match[1].trim();
+    }
+  }
+  return null;
+}
+
+function pageNumberFromUrl(rawUrl: string): number {
+  try {
+    const page = Number(new URL(rawUrl).searchParams.get("page"));
+    return Number.isInteger(page) && page > 0 ? page : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function withPageParam(listUrl: string, page: number): string {
+  const next = new URL(listUrl);
+  next.searchParams.set("page", String(page));
+  return next.toString();
+}
+
+/**
+ * Returns the next page URL from a GitHub Link header, or falls back to the next
+ * numbered page while the current page is full. A short page ends pagination.
+ */
+function nextListPage(
+  listUrl: string,
+  currentUrl: string,
+  itemCount: number,
+  linkHeader: string | null,
+): string | null {
+  const linkNext = parseNextLink(linkHeader);
+  if (linkNext) return linkNext;
+  if (itemCount < GITHUB_PER_PAGE) return null;
+  return withPageParam(listUrl, pageNumberFromUrl(currentUrl) + 1);
+}
+
 interface CrashIssueMatch {
   number: number;
   incidentMatch: boolean;
@@ -784,21 +901,27 @@ async function findOpenCrashIssue(
   }
   const signatureMarker = crashSignature ? `<!-- kong-crash-sig:${crashSignature} -->` : "";
   const incidentMarker = crashIncidentID ? `<!-- kong-crash-incident:${crashIncidentID} -->` : "";
-  const url = `${apiBase}/repos/${owner}/${repo}/issues?state=open&labels=type:crash&per_page=50&sort=updated&direction=desc`;
-  const resp = await fetchImpl(url, { method: "GET", headers: githubHeaders(token) });
-  if (!resp.ok) return { ok: false };
-  const issues: any = await resp.json();
-  if (!Array.isArray(issues)) return { ok: false };
+  const listUrl = `${apiBase}/repos/${owner}/${repo}/issues?state=open&labels=type:crash&per_page=${GITHUB_PER_PAGE}&sort=updated&direction=desc`;
   let signatureMatch: number | null = null;
-  for (const issue of issues) {
-    if (!issue || issue.pull_request || typeof issue.body !== "string") continue;
-    if (typeof issue.number !== "number" || issue.number <= 0) continue;
-    if (incidentMarker && issue.body.includes(incidentMarker)) {
-      return { ok: true, match: { number: issue.number, incidentMatch: true } };
+  let nextUrl: string | null = listUrl;
+  let fetchedPages = 0;
+  while (nextUrl && fetchedPages < MAX_GITHUB_LIST_PAGES) {
+    fetchedPages += 1;
+    const resp = await fetchImpl(nextUrl, { method: "GET", headers: githubHeaders(token) });
+    if (!resp.ok) return { ok: false };
+    const issues: any = await resp.json();
+    if (!Array.isArray(issues)) return { ok: false };
+    for (const issue of issues) {
+      if (!issue || issue.pull_request || typeof issue.body !== "string") continue;
+      if (typeof issue.number !== "number" || issue.number <= 0) continue;
+      if (incidentMarker && issue.body.includes(incidentMarker)) {
+        return { ok: true, match: { number: issue.number, incidentMatch: true } };
+      }
+      if (signatureMarker && issue.body.includes(signatureMarker) && signatureMatch === null) {
+        signatureMatch = issue.number;
+      }
     }
-    if (signatureMarker && issue.body.includes(signatureMarker) && signatureMatch === null) {
-      signatureMatch = issue.number;
-    }
+    nextUrl = nextListPage(listUrl, nextUrl, issues.length, resp.headers.get("link"));
   }
   return {
     ok: true,
@@ -816,12 +939,21 @@ async function issueCommentsContainMarker(
   fetchImpl: typeof fetch,
 ): Promise<boolean | null> {
   if (!marker) return false;
-  const url = `${apiBase}/repos/${owner}/${repo}/issues/${issueNumber}/comments?per_page=100`;
-  const resp = await fetchImpl(url, { method: "GET", headers: githubHeaders(token) });
-  if (!resp.ok) return null;
-  const comments: any = await resp.json();
-  if (!Array.isArray(comments)) return null;
-  return comments.some((comment) => comment && typeof comment.body === "string" && comment.body.includes(marker));
+  const listUrl = `${apiBase}/repos/${owner}/${repo}/issues/${issueNumber}/comments?per_page=${GITHUB_PER_PAGE}`;
+  let nextUrl: string | null = listUrl;
+  let fetchedPages = 0;
+  while (nextUrl && fetchedPages < MAX_GITHUB_LIST_PAGES) {
+    fetchedPages += 1;
+    const resp = await fetchImpl(nextUrl, { method: "GET", headers: githubHeaders(token) });
+    if (!resp.ok) return null;
+    const comments: any = await resp.json();
+    if (!Array.isArray(comments)) return null;
+    if (comments.some((comment) => comment && typeof comment.body === "string" && comment.body.includes(marker))) {
+      return true;
+    }
+    nextUrl = nextListPage(listUrl, nextUrl, comments.length, resp.headers.get("link"));
+  }
+  return false;
 }
 
 export async function handleRequest(
@@ -892,10 +1024,13 @@ export async function handleRequest(
     return jsonResponse({ ok: false, reason: "rate_limited" }, 429);
   }
 
-  const rawText = await request.text();
+  const rawBytes = await readBodyWithinLimit(request, MAX_FEEDBACK_JSON_BYTES);
+  if (rawBytes === null) {
+    return jsonResponse({ ok: false, reason: "body_too_large" }, 413);
+  }
   let body: any;
   try {
-    body = JSON.parse(rawText);
+    body = JSON.parse(new TextDecoder().decode(rawBytes));
   } catch {
     return jsonResponse({ ok: false, reason: "invalid_json" }, 400);
   }

@@ -385,9 +385,19 @@ NTSTATUS KongVddDeviceAdd(WDFDRIVER driver, PWDFDEVICE_INIT pDeviceInit)
     pContext->pContext = new IndirectDeviceContext(device);
 
     // Expose both PnP device interface GUID and symbolic link for Winhost.dll discovery.
-    (void)WdfDeviceCreateDeviceInterface(device, &GUID_DEVINTERFACE_KONG_VIRTUAL_DISPLAY, nullptr);
+    // Returning a failure from EvtDeviceAdd makes the framework delete the device
+    // object and run its cleanup callback, releasing partially created state.
+    status = WdfDeviceCreateDeviceInterface(device, &GUID_DEVINTERFACE_KONG_VIRTUAL_DISPLAY, nullptr);
+    if (!NT_SUCCESS(status))
+    {
+        return status;
+    }
     DECLARE_CONST_UNICODE_STRING(symbolicLink, KONG_VDD_SYMBOLIC_NAME_SYS);
-    (void)WdfDeviceCreateSymbolicLink(device, &symbolicLink);
+    status = WdfDeviceCreateSymbolicLink(device, &symbolicLink);
+    if (!NT_SUCCESS(status))
+    {
+        return status;
+    }
 
     return STATUS_SUCCESS;
 }
@@ -442,7 +452,10 @@ SwapChainProcessor::SwapChainProcessor(
     , m_hAvailableBufferEvent(newFrameEvent)
 {
     m_hTerminateEvent.Attach(CreateEventW(nullptr, FALSE, FALSE, nullptr));
-    m_hThread.Attach(CreateThread(nullptr, 0, RunThread, this, 0, nullptr));
+    if (m_hTerminateEvent.IsValid())
+    {
+        m_hThread.Attach(CreateThread(nullptr, 0, RunThread, this, 0, nullptr));
+    }
 }
 
 SwapChainProcessor::~SwapChainProcessor()
@@ -553,7 +566,15 @@ void IndirectMonitorContext::AssignSwapChain(IDDCX_SWAPCHAIN swapChain, LUID ren
         WdfObjectDelete(reinterpret_cast<WDFOBJECT>(swapChain));
         return;
     }
-    m_ProcessingThread = std::make_unique<SwapChainProcessor>(swapChain, std::move(device), newFrameEvent);
+    auto processor = std::make_unique<SwapChainProcessor>(swapChain, std::move(device), newFrameEvent);
+    if (!processor->IsValid())
+    {
+        // No worker thread was created to own the swap chain, so release it here
+        // instead of leaking it (Run, which normally deletes it, never starts).
+        WdfObjectDelete(reinterpret_cast<WDFOBJECT>(swapChain));
+        return;
+    }
+    m_ProcessingThread = std::move(processor);
 }
 
 void IndirectMonitorContext::UnassignSwapChain()
@@ -587,12 +608,7 @@ IndirectDeviceContext::~IndirectDeviceContext()
     EnterCriticalSection(&m_Lock);
     for (auto& slot : m_Slots)
     {
-        if (slot.Active && slot.Monitor != nullptr)
-        {
-            (void)IddCxMonitorDeparture(slot.Monitor);
-            slot.Monitor = nullptr;
-            slot.Active = false;
-        }
+        (void)DepartMonitorSlot(slot);
     }
     LeaveCriticalSection(&m_Lock);
     DeleteCriticalSection(&m_Lock);
@@ -682,10 +698,14 @@ NTSTATUS IndirectDeviceContext::DepartMonitorSlot(VirtualMonitorSlot& slot)
         slot.Monitor = nullptr;
         return STATUS_SUCCESS;
     }
-    const NTSTATUS status = IddCxMonitorDeparture(slot.Monitor);
+    IDDCX_MONITOR monitor = slot.Monitor;
     slot.Monitor = nullptr;
     slot.Active = false;
     slot.Spec = {};
+    const NTSTATUS status = IddCxMonitorDeparture(monitor);
+    // IddCxMonitorDeparture only notifies the OS; the monitor WDF object remains
+    // owned by the driver and must be deleted to run its context cleanup callback.
+    WdfObjectDelete(reinterpret_cast<WDFOBJECT>(monitor));
     return status;
 }
 
@@ -739,7 +759,9 @@ NTSTATUS IndirectDeviceContext::CreateAndArriveMonitor(UINT connectorIndex, cons
     status = IddCxMonitorArrival(monitorCreateOut.MonitorObject, &arrivalOut);
     if (!NT_SUCCESS(status))
     {
-        (void)IddCxMonitorDeparture(monitorCreateOut.MonitorObject);
+        // The monitor never arrived, so departure is not valid. Delete the WDF
+        // object so its cleanup callback releases the monitor context.
+        WdfObjectDelete(reinterpret_cast<WDFOBJECT>(monitorCreateOut.MonitorObject));
         return status;
     }
 
