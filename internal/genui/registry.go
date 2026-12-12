@@ -14,6 +14,9 @@ import (
 const (
 	// maxCardBodyBytes caps what a card page may post to the host.
 	maxCardBodyBytes = 8 << 10
+	// maxMCPBodyBytes caps one MCP Apps frame plus its envelope. The protocol
+	// limit is 256 KiB per message; the rest leaves room for the envelope.
+	maxMCPBodyBytes = 320 << 10
 	// maxCards caps the documents kept for serving; the least recently
 	// added leave first.
 	maxCards = 64
@@ -30,6 +33,8 @@ type Handlers struct {
 	Open func(href string)
 	// FollowUp is called when the card asked to send a message.
 	FollowUp func(prompt, title string)
+	// MCP runs one MCP App host event and returns the frames to hand back.
+	MCP MCPHandler
 }
 
 // Card stands for a document served by a Registry. Close it when its web
@@ -156,6 +161,8 @@ func (r *Registry) serve(w http.ResponseWriter, req *http.Request, caller any) {
 		serveOpen(w, req, entry.handlers.Open)
 	case "follow-up":
 		serveFollowUp(w, req, entry.handlers.FollowUp)
+	case "mcp":
+		serveMCP(w, req, entry.handlers.MCP)
 	default:
 		http.NotFound(w, req)
 	}
@@ -263,6 +270,30 @@ func serveFollowUp(w http.ResponseWriter, req *http.Request, handler func(string
 }
 
 var errCardBodyTooLarge = errors.New("genui: card request body too large")
+
+// serveMCP runs one MCP Apps host event. The page receives the JSON-RPC
+// frames to deliver to the app, in order.
+func serveMCP(w http.ResponseWriter, req *http.Request, handler MCPHandler) {
+	if handler == nil {
+		http.NotFound(w, nil)
+		return
+	}
+	body := http.MaxBytesReader(w, req.Body, maxMCPBodyBytes)
+	var ev MCPEvent
+	if err := json.NewDecoder(body).Decode(&ev); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, errCardBodyTooLarge.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid card request", http.StatusBadRequest)
+		return
+	}
+	messages := handler(req.Context(), ev)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(MCPResponse{Messages: messages})
+}
 
 // decodeCardBody reads a card's JSON request body and answers the request
 // itself when the body is not one.

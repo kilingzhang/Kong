@@ -669,6 +669,7 @@ func AgentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 		Changes:            append([]agentproto.FileChangeMeta(nil), it.Changes...),
 		ToolServer:         it.ToolServer,
 		ToolName:           it.ToolName,
+		McpApp:             it.McpApp.Clone(),
 		Query:              it.Query,
 		Status:             status,
 		StartedAtMs:        it.StartedAtMs,

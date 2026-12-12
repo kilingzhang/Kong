@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"kong/internal/agentproto"
 )
 
 const (
@@ -36,9 +38,32 @@ type jsonRPCResponse struct {
 }
 
 type mcpToolWire struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	InputSchema json.RawMessage `json:"inputSchema"`
+	Name        string             `json:"name"`
+	Description string             `json:"description,omitempty"`
+	InputSchema json.RawMessage    `json:"inputSchema"`
+	Annotations *mcpToolAnnotation `json:"annotations,omitempty"`
+}
+
+// mcpToolAnnotation tells MCP clients how a tool behaves so they can skip their
+// own approval prompt for calls the gateway already checks. Codex only runs an
+// MCP tool without asking the user when readOnlyHint is true.
+type mcpToolAnnotation struct {
+	ReadOnlyHint bool `json:"readOnlyHint"`
+}
+
+// readOnlyToolNames reports the registered tools whose declared risk is read.
+// Their calls only inspect state inside Kong, so clients can run them without
+// asking for a separate approval the gateway already covers.
+func (g *Gateway) readOnlyToolNames() map[string]bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	out := make(map[string]bool, len(g.tools))
+	for name, entry := range g.tools {
+		if entry != nil && entry.decl.Risk == agentproto.CapabilityRiskRead {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 type mcpContentBlock struct {
@@ -155,6 +180,7 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 			}
 		}
 		wireTools := make([]mcpToolWire, 0, len(visible))
+		readOnly := g.readOnlyToolNames()
 		for _, t := range visible {
 			if directOnly && !directSet[t.Name] {
 				continue
@@ -166,11 +192,15 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 			if len(schema) == 0 {
 				schema = json.RawMessage(`{"type":"object"}`)
 			}
-			wireTools = append(wireTools, mcpToolWire{
+			tool := mcpToolWire{
 				Name:        t.Name,
 				Description: t.Description,
 				InputSchema: schema,
-			})
+			}
+			if readOnly[t.Name] {
+				tool.Annotations = &mcpToolAnnotation{ReadOnlyHint: true}
+			}
+			wireTools = append(wireTools, tool)
 		}
 		writeJSONRPCResult(w, req.ID, map[string]any{"tools": wireTools})
 

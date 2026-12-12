@@ -521,6 +521,11 @@ func mergeCompletedTurnToolMeta(existing *RenderItem, ti agentproto.TurnItem) {
 	if existing.ToolName == "" && ti.ToolName != "" {
 		existing.ToolName = ti.ToolName
 	}
+	if existing.McpApp == nil && ti.McpApp != nil {
+		existing.McpApp = ti.McpApp.Clone()
+	} else if existing.McpApp != nil && ti.McpApp != nil && !existing.McpApp.Snapshot && ti.McpApp.Snapshot {
+		existing.McpApp.Snapshot = true
+	}
 	if existing.Query == "" && ti.Query != "" {
 		existing.Query = ti.Query
 	}
@@ -676,6 +681,7 @@ func insertCompletedTurnItem(sv *SessionCore, rc *reconcileTurnCtx, i int) {
 		Changes:            append([]agentproto.FileChangeMeta(nil), ti.Changes...),
 		ToolServer:         ti.ToolServer,
 		ToolName:           ti.ToolName,
+		McpApp:             ti.McpApp.Clone(),
 		Query:              ti.Query,
 		Status:             status,
 		Background:         isBackgroundCmd,

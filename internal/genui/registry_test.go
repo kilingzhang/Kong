@@ -1,6 +1,8 @@
 package genui
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -152,5 +154,56 @@ func TestRegistryRemoveStopsServing(t *testing.T) {
 	reg.Remove(doc.ID)
 	if rec := serveCard(reg, http.MethodGet, doc.ID, "shell", "", "page-1"); rec.Code != http.StatusNotFound {
 		t.Errorf("a removed card answered %d", rec.Code)
+	}
+}
+
+func TestRegistryMCPEvent(t *testing.T) {
+	doc, err := BuildMcpAppShell(McpAppShellOptions{AppHTML: "<!doctype html><p>x</p>", Title: "App", Proof: "proof-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := NewRegistry()
+	var got MCPEvent
+	reg.Add(doc, Handlers{MCP: func(ctx context.Context, ev MCPEvent) []json.RawMessage {
+		got = ev
+		return []json.RawMessage{json.RawMessage(`{"jsonrpc":"2.0","id":1,"result":{}}`)}
+	}})
+	serveCard(reg, http.MethodGet, doc.ID, "shell", "", "page-1")
+	body := `{"message":{"jsonrpc":"2.0","id":1,"method":"ping"},"appearance":"dark","active":true,"width":640,"height":320}`
+	rec := serveCard(reg, http.MethodPost, doc.ID, "mcp", body, "page-1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("mcp: %d %s", rec.Code, rec.Body.String())
+	}
+	if string(got.Message) != `{"jsonrpc":"2.0","id":1,"method":"ping"}` || got.Appearance != "dark" || !got.Active || got.Height != 320 {
+		t.Errorf("event = %+v", got)
+	}
+	var response MCPResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Messages) != 1 || !strings.Contains(string(response.Messages[0]), `"result"`) {
+		t.Errorf("messages = %v", response.Messages)
+	}
+}
+
+func TestRegistryMCPRejectsOversizeAndMissingHandler(t *testing.T) {
+	doc, err := BuildMcpAppShell(McpAppShellOptions{AppHTML: "<!doctype html><p>x</p>", Title: "App", Proof: "proof-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := NewRegistry()
+	reg.Add(doc, Handlers{MCP: func(ctx context.Context, ev MCPEvent) []json.RawMessage { return nil }})
+	serveCard(reg, http.MethodGet, doc.ID, "shell", "", "page-1")
+	if rec := serveCard(reg, http.MethodPost, doc.ID, "mcp", `{"message":"`+strings.Repeat("a", maxMCPBodyBytes+1)+`"}`, "page-1"); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversize body: %d", rec.Code)
+	}
+	bare, err := BuildMcpAppShell(McpAppShellOptions{AppHTML: "<!doctype html><p>x</p>", Title: "App", Proof: "proof-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Add(bare, Handlers{})
+	serveCard(reg, http.MethodGet, bare.ID, "shell", "", "page-2")
+	if rec := serveCard(reg, http.MethodPost, bare.ID, "mcp", `{}`, "page-2"); rec.Code != http.StatusNotFound {
+		t.Errorf("missing handler: %d", rec.Code)
 	}
 }

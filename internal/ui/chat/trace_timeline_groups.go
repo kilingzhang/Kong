@@ -428,6 +428,12 @@ func agentGroupCollapsedDeliverableItems(items []*AgentRenderItem) []*AgentRende
 			if it.Source == "user_shell" || it.Source == "userShell" {
 				out = append(out, it)
 			}
+		case "mcp_tool":
+			if _, ok := agentVisualToolRef(it); ok {
+				out = append(out, it)
+			} else if agentMcpAppItem(it) != nil {
+				out = append(out, it)
+			}
 		}
 	}
 	return out
@@ -457,6 +463,12 @@ func agentCollapsedDeliverableItems(sv *SessionView, seg AgentTurnSegment) []*Ag
 			}
 		case "command":
 			if it.Source == "user_shell" || it.Source == "userShell" {
+				out = append(out, it)
+			}
+		case "mcp_tool":
+			if _, ok := agentVisualToolRef(it); ok {
+				out = append(out, it)
+			} else if agentMcpAppItem(it) != nil {
 				out = append(out, it)
 			}
 		case "plan":

@@ -74,6 +74,7 @@ type RenderItem struct {
 	Changes            []agentproto.FileChangeMeta
 	ToolServer         string
 	ToolName           string
+	McpApp             *agentproto.McpAppMeta
 	Query              string
 	Status             string // "running", "completed", "interrupted", "failed", "declined"
 	StartedAtMs        int64

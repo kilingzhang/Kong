@@ -185,6 +185,12 @@ func (a *Controller) RenderAgentTraceToolStep(c *ui.Context, args AgentTraceTool
 		}, item)
 		return
 	}
+	if a.renderAgentMcpAppStep(c, args) {
+		return
+	}
+	if a.renderAgentVisualToolStep(c, args) {
+		return
+	}
 	label, _ := agentToolStepLabelParts(tx, projectRoot, item)
 	hasDetail := agentToolStepHasDetail(item)
 	running := (!item.Completed || item.Status == "running") && !(item.Kind == "plan" && item.Source != "proposed")

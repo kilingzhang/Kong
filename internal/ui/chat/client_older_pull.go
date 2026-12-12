@@ -489,6 +489,9 @@ func copyTurnItemMeta(dst *AgentRenderItem, src *agentproto.TurnItem) {
 	if src.ToolName != "" {
 		dst.ToolName = src.ToolName
 	}
+	if src.McpApp != nil {
+		dst.McpApp = src.McpApp.Clone()
+	}
 	if src.Query != "" {
 		dst.Query = src.Query
 	}

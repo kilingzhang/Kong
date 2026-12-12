@@ -89,6 +89,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 		func() (json.RawMessage, *kongproto.APIError) {
 			return s.dispatchAgentSwarmBoardMethod(ctx, method, payload)
 		},
+		func() (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchAgentMcpAppMethod(ctx, method, payload)
+		},
 	}
 	for _, h := range handlers {
 		if res, apiErr := h(); apiErr != errAgentMethodUnhandled {

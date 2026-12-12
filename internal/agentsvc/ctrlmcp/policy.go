@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc"
 	"strings"
 )
 
@@ -36,6 +37,7 @@ const (
 	ToolServiceStop      = "service_stop"
 	ToolServiceList      = "service_list"
 	ToolServiceLogs      = "service_logs"
+	ToolRenderHTML       = "render_html"
 )
 
 // ServerInstructions is returned in the MCP initialize response so every
@@ -258,6 +260,8 @@ var (
 	schemaServiceTarget = json.RawMessage(`{"type":"object","properties":{"service":{"type":"string","description":"Service id or name from service_list."}},"required":["service"],"additionalProperties":false}`)
 
 	schemaServiceLogs = json.RawMessage(`{"type":"object","properties":{"service":{"type":"string","description":"Service id or name from service_list."},"tail":{"type":"integer","minimum":1,"maximum":1000,"description":"Number of log lines to return (default 200)."}},"required":["service"],"additionalProperties":false}`)
+
+	schemaRenderHTML = json.RawMessage(`{"type":"object","properties":{"html":{"type":"string","description":"HTML fragment to show as a card: markup only, without a doctype, <html>, <head> or <body>, at most 1048576 bytes. Inline CSS and JavaScript are allowed."},"title":{"type":"string","description":"Short title naming the card."},"mode":{"type":"string","enum":["inline","wide"],"description":"inline (default) keeps the card at answer width; wide uses the wider surface."}},"required":["html"],"additionalProperties":false}`)
 )
 
 // BuiltInToolDecls returns the canonical built-in control tool declarations.
@@ -430,7 +434,32 @@ func allBuiltInToolDecls() []ToolDecl {
 	base := builtInCoreToolDecls()
 	base = append(base, builtInSessionToolDecls()...)
 	base = append(base, builtInServiceToolDecls()...)
+	base = append(base, builtInUIToolDecls()...)
 	return append(base, builtInWorkspaceToolDecls()...)
+}
+
+// exposeRenderHTML offers the card renderer to root sessions, which are the
+// conversations with a timeline of their own; child sessions keep the
+// narrower tool set they already have. The same predicate gates the visual
+// guidance in SessionBaseInstructions.
+func exposeRenderHTML(sess *agentproto.Session) bool {
+	return sess != nil && agentsvc.SessionExposesRenderHTML(*sess)
+}
+
+func builtInUIToolDecls() []ToolDecl {
+	return []ToolDecl{
+		{
+			Name:          ToolRenderHTML,
+			Domain:        "ui",
+			Action:        "render",
+			Description:   "Show an interactive HTML card inline in the conversation when a visual answers the user's request better than prose: a chart, dashboard, diagram, comparison, timeline, or small interactive explainer. Pass a complete HTML fragment with inline CSS and JavaScript, without a doctype, <html>, <head> or <body>. Common CDN scripts and fonts are allowed. Call this instead of pasting HTML into the answer, and keep the answer's text brief.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    false,
+			InputSchema:   schemaRenderHTML,
+			ExposeToModel: exposeRenderHTML,
+			TargetCheck:   TargetCallerSelf,
+		},
+	}
 }
 
 func builtInServiceToolDecls() []ToolDecl {

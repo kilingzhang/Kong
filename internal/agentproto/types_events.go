@@ -76,6 +76,7 @@ type TurnItem struct {
 	Changes             []FileChangeMeta            `json:"changes,omitempty"`
 	ToolServer          string                      `json:"tool_server,omitempty"`
 	ToolName            string                      `json:"tool_name,omitempty"`
+	McpApp              *McpAppMeta                 `json:"mcp_app,omitempty"`
 	Query               string                      `json:"query,omitempty"`
 	Status              string                      `json:"status,omitempty"`
 	StartedAtMs         int64                       `json:"started_at_ms,omitempty"`

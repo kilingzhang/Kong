@@ -23,6 +23,7 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		"worktree_status", "worktree_handoff",
 		"device_list", "device_open", "device_screenshot", "device_close",
 		"swarm_manage", "swarm_post", "swarm_board", "swarm_wait",
+		"render_html",
 		"plan_exit", "plan_enter", "goal_complete":
 		return name, true
 	default:

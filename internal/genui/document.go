@@ -4,14 +4,18 @@ import (
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"kong/internal/agentsvc/mcpapp"
 )
 
-//go:embed assets/card.css assets/bridge.js assets/shell.js
+//go:embed assets/card.css assets/bridge.js assets/shell.js assets/mcp-shell.js
 var assets embed.FS
 
 const (
@@ -53,18 +57,35 @@ func (d *Document) URL() string {
 	return Scheme + "://card/" + d.ID + "/shell"
 }
 
+// ValidateFragment reports why a fragment cannot be shown as a card: it is
+// empty, larger than MaxFragmentBytes, or a whole document rather than a
+// fragment.
+func ValidateFragment(fragment string) error {
+	if len(fragment) > MaxFragmentBytes {
+		return ErrFragmentTooLarge
+	}
+	if strings.TrimSpace(fragment) == "" {
+		return ErrFragmentUndefined
+	}
+	if documentTagRE.MatchString(fragment[:min(len(fragment), documentTagScanBytes)]) {
+		return ErrFragmentDocument
+	}
+	return nil
+}
+
 // BuildDocument wraps an HTML fragment in the card's shell and document.
 // The fragment is the unit an agent writes: markup without a doctype,
 // <html>, <head> or <body>, at most MaxFragmentBytes.
 func BuildDocument(fragment, title string) (*Document, error) {
-	if len(fragment) > MaxFragmentBytes {
-		return nil, ErrFragmentTooLarge
-	}
-	if strings.TrimSpace(fragment) == "" {
-		return nil, ErrFragmentUndefined
-	}
-	if documentTagRE.MatchString(fragment[:min(len(fragment), documentTagScanBytes)]) {
-		return nil, ErrFragmentDocument
+	return BuildDocumentThemed(fragment, title, false)
+}
+
+// BuildDocumentThemed wraps a fragment in the card's shell using the
+// window's color scheme, so the card follows Kong's theme rather than the
+// system appearance the web view reports.
+func BuildDocumentThemed(fragment, title string, dark bool) (*Document, error) {
+	if err := ValidateFragment(fragment); err != nil {
+		return nil, err
 	}
 	id, err := newCardID()
 	if err != nil {
@@ -73,7 +94,7 @@ func BuildDocument(fragment, title string) (*Document, error) {
 	return &Document{
 		ID:    id,
 		Title: title,
-		Shell: buildShell(buildFrame(fragment, title), title),
+		Shell: buildShell(buildFrame(fragment, title), title, dark),
 	}, nil
 }
 
@@ -113,9 +134,13 @@ func buildFrame(fragment, title string) string {
 // buildShell assembles the page the web view loads: a sandboxed frame with
 // no origin of its own holding the card document, and the script relaying
 // its measurements and requests to Go.
-func buildShell(frame, title string) string {
+func buildShell(frame, title string, dark bool) string {
 	shell, _ := assets.ReadFile("assets/shell.js")
 	escapedTitle := html.EscapeString(title)
+	scheme := "light"
+	if dark {
+		scheme = "dark"
+	}
 	var b strings.Builder
 	b.Grow(len(frame) + len(shell) + 1024)
 	b.WriteString("<!doctype html>\n<html lang=\"en\" data-kong-card-shell>\n<head>\n")
@@ -124,9 +149,9 @@ func buildShell(frame, title string) string {
 	b.WriteString("<meta name=\"referrer\" content=\"no-referrer\">\n")
 	fmt.Fprintf(&b, "<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n", html.EscapeString(shellCSP))
 	fmt.Fprintf(&b, "<title>%s</title>\n", escapedTitle)
-	b.WriteString("<style>html,body{margin:0;background:transparent}iframe{display:block;width:100%;height:0;border:0}</style>\n")
+	fmt.Fprintf(&b, "<style>html,body{margin:0;background:transparent}html{color-scheme:%s}iframe{display:block;width:100%%;height:0;border:0;color-scheme:%s}</style>\n", scheme, scheme)
 	b.WriteString("</head>\n<body>\n")
-	fmt.Fprintf(&b, "<iframe id=\"kong-card-frame\" sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"%s\" data-srcdoc=\"%s\"></iframe>\n", escapedTitle, html.EscapeString(frame))
+	fmt.Fprintf(&b, "<iframe id=\"kong-card-frame\" sandbox=\"allow-scripts allow-forms\" referrerpolicy=\"no-referrer\" title=\"%s\" data-srcdoc=\"%s\"></iframe>\n", escapedTitle, html.EscapeString(frame))
 	b.WriteString("<script>\n")
 	b.Write(shell)
 	b.WriteString("\n</script>\n</body>\n</html>\n")
@@ -157,3 +182,78 @@ var shellCSP = strings.NewReplacer(
 	"frame-src 'none'", "frame-src 'self'",
 	"connect-src blob: data:", "connect-src 'self' blob: data:",
 ).Replace(frameCSP)
+
+// McpAppShellOptions builds the page of an MCP App card: the app's own
+// document in a sandboxed frame, bound to the host by proof.
+type McpAppShellOptions struct {
+	// AppHTML is the app document as the provider stored it.
+	AppHTML string
+	// Title names the card and its page.
+	Title string
+	// Proof authenticates the document handshake with the app frame.
+	Proof string
+	// Allow is the frame's permissions policy, from what the app declared.
+	Allow string
+	// Dark makes the frame follow Kong's dark theme instead of the system
+	// appearance the web view reports.
+	Dark bool
+}
+
+// BuildMcpAppShell wraps an MCP App document in the card shell. The app
+// document must already carry its CSP and the host document bootstrap; the
+// shell only adds the frame and the host bridge.
+func BuildMcpAppShell(opts McpAppShellOptions) (*Document, error) {
+	if strings.TrimSpace(opts.AppHTML) == "" {
+		return nil, ErrFragmentUndefined
+	}
+	if len(opts.AppHTML) > mcpapp.MaxHTMLBytes {
+		return nil, ErrFragmentTooLarge
+	}
+	if strings.TrimSpace(opts.Proof) == "" {
+		return nil, errors.New("genui: mcp app proof is required")
+	}
+	id, err := newCardID()
+	if err != nil {
+		return nil, err
+	}
+	return &Document{
+		ID:    id,
+		Title: opts.Title,
+		Shell: buildMcpShell(opts),
+	}, nil
+}
+
+// buildMcpShell assembles the page holding an MCP App frame. Unlike a
+// fragment card the frame document is a whole HTML document, and the shell
+// script speaks the MCP Apps document handshake instead of the card bridge.
+func buildMcpShell(opts McpAppShellOptions) string {
+	script, _ := assets.ReadFile("assets/mcp-shell.js")
+	escapedTitle := html.EscapeString(opts.Title)
+	proofJSON, _ := json.Marshal(opts.Proof)
+	proofJSON = []byte(strings.ReplaceAll(string(proofJSON), "<", "\\u003c"))
+	script = []byte(strings.ReplaceAll(string(script), "%PROOF%", string(proofJSON)))
+	script = []byte(strings.ReplaceAll(string(script), "%DEFAULT_HEIGHT%", strconv.Itoa(mcpapp.DefaultHeight)))
+	allow := ""
+	if strings.TrimSpace(opts.Allow) != "" {
+		allow = fmt.Sprintf(" allow=\"%s\"", html.EscapeString(opts.Allow))
+	}
+	scheme := "light"
+	if opts.Dark {
+		scheme = "dark"
+	}
+	var b strings.Builder
+	b.Grow(len(opts.AppHTML) + len(script) + 1024)
+	b.WriteString("<!doctype html>\n<html lang=\"en\" data-kong-card-shell data-kong-mcp-app>\n<head>\n")
+	b.WriteString("<meta charset=\"utf-8\">\n")
+	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+	b.WriteString("<meta name=\"referrer\" content=\"no-referrer\">\n")
+	fmt.Fprintf(&b, "<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n", html.EscapeString(shellCSP))
+	fmt.Fprintf(&b, "<title>%s</title>\n", escapedTitle)
+	fmt.Fprintf(&b, "<style>html,body{margin:0;background:transparent}html{color-scheme:%s}iframe{display:block;width:100%%;height:%dpx;border:0;color-scheme:%s}</style>\n", scheme, mcpapp.DefaultHeight, scheme)
+	b.WriteString("</head>\n<body>\n")
+	fmt.Fprintf(&b, "<iframe id=\"kong-card-frame\" sandbox=\"allow-scripts allow-forms\"%s referrerpolicy=\"no-referrer\" title=\"%s\" data-srcdoc=\"%s\"></iframe>\n", allow, escapedTitle, html.EscapeString(opts.AppHTML))
+	b.WriteString("<script>\n")
+	b.Write(script)
+	b.WriteString("\n</script>\n</body>\n</html>\n")
+	return b.String()
+}

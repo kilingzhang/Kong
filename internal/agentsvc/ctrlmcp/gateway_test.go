@@ -43,6 +43,7 @@ func rootSessionTools() []string {
 		ToolServiceStop,
 		ToolServiceList,
 		ToolServiceLogs,
+		ToolRenderHTML,
 	}
 }
 
@@ -1072,6 +1073,67 @@ func TestCtrlMCPDirectToolsHeaderFiltering(t *testing.T) {
 	}
 	if slices.Contains(excluded, ToolGoalComplete) || !slices.Contains(excluded, ToolSessionList) {
 		t.Fatalf("unexpected excluded-direct tools: %v", excluded)
+	}
+}
+
+func TestToolsListMarksReadToolsWithoutClientApproval(t *testing.T) {
+	sess := &agentproto.Session{
+		ID: "sess-readonly-hints",
+		Schedulers: agentproto.SessionSchedulers{
+			Goal: &agentproto.GoalState{Status: "active", Objective: "chart the revenue"},
+		},
+	}
+	gw, err := NewGateway(Options{
+		SessionLookup: func(id string) (*agentproto.Session, bool) {
+			if id == sess.ID {
+				cp := agentproto.CloneSession(*sess)
+				return &cp, true
+			}
+			return nil, false
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewGateway: %v", err)
+	}
+	defer func() { _ = gw.Close() }()
+	ep, tok, err := gw.AttachSession(sess)
+	if err != nil || ep == "" || tok == "" {
+		t.Fatalf("AttachSession: ep=%q tok=%q err=%v", ep, tok, err)
+	}
+
+	status, body := postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	if status != http.StatusOK {
+		t.Fatalf("tools/list status=%d body=%s", status, body)
+	}
+	type toolAnnotations struct {
+		ReadOnlyHint bool `json:"readOnlyHint"`
+	}
+	var out struct {
+		Result struct {
+			Tools []struct {
+				Name        string           `json:"name"`
+				Annotations *toolAnnotations `json:"annotations"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatalf("decode tools/list: %v", err)
+	}
+	byName := make(map[string]*toolAnnotations, len(out.Result.Tools))
+	for _, tool := range out.Result.Tools {
+		byName[tool.Name] = tool.Annotations
+	}
+	renderAnnotations, ok := byName[ToolRenderHTML]
+	if !ok {
+		t.Fatalf("tools/list missing %s: %s", ToolRenderHTML, body)
+	}
+	if renderAnnotations == nil || !renderAnnotations.ReadOnlyHint {
+		t.Fatalf("%s must advertise readOnlyHint so clients skip their approval prompt, got %+v", ToolRenderHTML, renderAnnotations)
+	}
+	if serviceAnnotations, ok := byName[ToolServiceStart]; !ok {
+		t.Fatalf("tools/list missing %s: %s", ToolServiceStart, body)
+	} else if serviceAnnotations != nil && serviceAnnotations.ReadOnlyHint {
+		t.Fatalf("%s is a write tool and must not advertise readOnlyHint", ToolServiceStart)
 	}
 }
 

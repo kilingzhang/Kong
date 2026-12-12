@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -110,6 +111,42 @@ func (s *agentVisualCardState) fail() {
 	s.mu.Unlock()
 }
 
+// noteTheme records Kong's current appearance and reports whether it changed,
+// so the card can reload under the matching color scheme.
+func (s *agentVisualCardState) noteTheme(dark bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dark == dark {
+		return false
+	}
+	s.dark = dark
+	return true
+}
+
+func (s *agentVisualCardState) isDark() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dark
+}
+
+// reloadForTheme drops the served page so the next frame loads the fragment
+// again with the new appearance.
+func (s *agentVisualCardState) reloadForTheme() {
+	s.mu.Lock()
+	view, card := s.view, s.card
+	s.view, s.card = nil, nil
+	s.started = false
+	s.failed = false
+	s.height = 0
+	s.mu.Unlock()
+	if view != nil {
+		_ = view.Close()
+	}
+	if card != nil {
+		_ = card.Close()
+	}
+}
+
 // attachView adopts the web view and served page of the fragment.
 func (s *agentVisualCardState) attachView(view *mygo.WebView, card *genui.Card) {
 	s.mu.Lock()
@@ -145,6 +182,73 @@ func (s *agentVisualCardState) snapshot() (view *mygo.WebView, height int, faile
 func agentVisualizeSegments(text string) ([]genui.Segment, bool) {
 	segments, _ := genui.SplitAnswer(text)
 	return segments, genui.HasReferences(segments)
+}
+
+// agentVisualToolRef reports whether a completed step is Kong's built-in
+// render tool and, if so, the fragment it saved. Any provider that reaches
+// the ctrlmcp gateway can call the tool, so the card no longer depends on a
+// provider's own visual answer format.
+func agentVisualToolRef(it *AgentRenderItem) (genui.Ref, bool) {
+	if it == nil || it.Kind != "mcp_tool" || !it.Completed || it.Status == "running" {
+		return genui.Ref{}, false
+	}
+	switch strings.ToLower(strings.TrimSpace(it.Status)) {
+	case "failed", "declined", "interrupted", "canceled", "cancelled", "error":
+		return genui.Ref{}, false
+	}
+	name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName)
+	if !ok || name != "render_html" {
+		return genui.Ref{}, false
+	}
+	// Codex reports the result as content text; Claude and ACP report it as
+	// the tool's output. Either can carry the saved fragment's JSON.
+	payload := unwrapControlMCPPayload(it.Text)
+	if len(payload) == 0 {
+		payload = unwrapControlMCPPayload(it.Output)
+	}
+	if len(payload) == 0 {
+		return genui.Ref{}, false
+	}
+	var saved struct {
+		Path  string `json:"path"`
+		Title string `json:"title"`
+		Mode  string `json:"mode"`
+	}
+	if err := json.Unmarshal(payload, &saved); err != nil {
+		return genui.Ref{}, false
+	}
+	ref := genui.Ref{
+		Path:  strings.TrimSpace(saved.Path),
+		Title: strings.TrimSpace(saved.Title),
+		Mode:  saved.Mode,
+	}
+	if ref.Path == "" || strings.ContainsRune(ref.Path, 0) {
+		return genui.Ref{}, false
+	}
+	if ref.Mode != genui.FragmentModeWide {
+		ref.Mode = ""
+	}
+	return ref, true
+}
+
+// renderAgentVisualToolStep shows a built-in render tool step as the card it
+// produced instead of as a tool row. It reports whether the step was one.
+func (a *Controller) renderAgentVisualToolStep(c *ui.Context, args AgentTraceToolStepArgs) bool {
+	ref, ok := agentVisualToolRef(args.Item)
+	if !ok {
+		return false
+	}
+	title := ref.Title
+	if title == "" {
+		title = args.Tx.AgentVisualizeTitle()
+	}
+	a.renderAgentVisualCard(c, agentVisualCardArgs{
+		T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx,
+		BlockID: args.BlockID, ProjectRoot: args.ProjectRoot,
+		Key:  "trace-viz-" + agentchat.ItemKey(args.Item),
+		Path: ref.Path, Title: title, Mode: ref.Mode,
+	})
+	return true
 }
 
 // renderAgentVisualAnswer shows an answer that references fragments: its
@@ -241,6 +345,9 @@ func (a *Controller) renderAgentVisualCard(c *ui.Context, args agentVisualCardAr
 	if st == nil {
 		return
 	}
+	if st.noteTheme(args.T.Dark) {
+		st.reloadForTheme()
+	}
 	if st.begin() {
 		a.startAgentVisualCardLoad(st)
 	}
@@ -272,7 +379,7 @@ func (a *Controller) renderAgentVisualCardNotice(c *ui.Context, args agentVisual
 		AlignItems(ui.Center).Background(args.Tones.CardBg).
 		Border(0.5, args.Tones.CardBorder).Radius(agentVisualCardRadius)
 	row.Children(func() {
-		ui.Column(c.Key(args.Key+"-notice-text")).Grow(1).MinWidth(0).Gap(3).Children(func() {
+		ui.Column(c.Key(args.Key + "-notice-text")).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			title := st.title
 			if strings.TrimSpace(title) == "" {
 				title = args.Tx.AgentVisualizeTitle()
@@ -291,7 +398,7 @@ func (a *Controller) startAgentVisualCardLoad(st *agentVisualCardState) {
 		fragment, err := a.readAgentVisualFragment(st.serverID, st.path)
 		var doc *genui.Document
 		if err == nil {
-			doc, err = genui.BuildDocument(fragment, st.title)
+			doc, err = genui.BuildDocumentThemed(fragment, st.title, st.isDark())
 		}
 		a.Host.AgentRunOnMain(func() {
 			if st.isClosed() {

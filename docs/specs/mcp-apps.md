@@ -1,22 +1,22 @@
 # MCP Apps (Port from T3 Code)
 
-- **Status**: Proposed. The client card host it renders into is landed ([generative-ui.md](generative-ui.md)); the provider and RPC layers are not started.
+- **Status**: Active for Codex sessions on desktop (landed 2026-12-11). A completed `mcpToolCall` that carries a `ui://` document renders as an interactive card, can call its own server while the session runs, and can leave model context for later turns. Claude, ACP providers and the mobile and web clients are not wired yet.
 - **Domain**: Rendering interactive [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) inline under their tool calls, with a host bridge for app-driven tool calls, resource reads, model context, links, and downloads
 - **Reference**: `pingdotgg/t3code` at `2fe9f93296` (2026-12-05), local checkout `~/t3code`
 
-## 1. Relation to the Codex Initialize Alignment
+## 1. Codex initialize alignment
 
-Kong's Codex `initialize` capabilities now match T3 Code except for the MCP Apps extension:
+Kong's Codex `initialize` capabilities match T3 Code, including the MCP Apps extension:
 
-| Capability | T3 Code (`apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:359`) | Kong today |
+| Capability | T3 Code (`apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:359`) | Kong |
 | --- | --- | --- |
 | `experimentalApi` | `true` | `true` |
 | `optOutNotificationMethods` | `["turn/diff/updated"]` | `["turn/diff/updated"]` |
-| `extensions` | `{"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}` | none |
+| `extensions` | `{"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}` | same |
 
-`openai/form` and `requestAttestation` are not declared by either client. Kong renders its own "current turn changes" preview from applied `fileChange` items instead of `turn/diff/updated`, so the opt-out is safe. Declaring `io.modelcontextprotocol/ui` is the last gap and is only useful once this spec ships, because the declaration tells Codex to surface MCP App UIs that the client must render.
+`internal/agentsvc/codex/protocol_profile.go` builds this object; `protocol_version_test.go` asserts the extension is the only declared one.
 
-## 2. What T3 Code Implements
+## 2. What T3 Code implements
 
 ### 2.1 Shared protocol module (`packages/shared/src/mcpApp.ts`)
 
@@ -28,73 +28,82 @@ Kong's Codex `initialize` capabilities now match T3 Code except for the MCP Apps
 
 ### 2.2 Server (`apps/server/src/mcpApps/`)
 
-- `McpAppSnapshot.ts` (94 lines): when a tool result carries a `ui://` resource with the MCP App MIME type, it decodes `text` or base64 `blob`, enforces the size cap, injects the CSP, writes the document as a `.html` attachment, and returns an `McpAppReference` carrying CSP, permissions, and border preference.
-- `McpAppRequests.ts` (225 lines): host-side JSON-RPC surface with `toolInfo`, `callTool`, `readResource`, and `updateModelContext`. It resolves the app from the turn item, requires the provider session to be running (`session-stopped`), enforces `_meta.ui.visibility` and `readOnlyHint` server-side, and only accepts model context from the app's own thread or its fork descendants (16 KiB cap in `McpAppModelContext.ts`).
-- `McpSignIn.ts` (819 lines): MCP server sign-in flows, including URL-mode elicitation, so apps from servers that need OAuth can run.
-- Codex adapter (`CodexAdapterV2.ts:8716`): `listTools`, `callTool`, and `readResource` map to Codex app-server requests `mcpServerStatus/list`, `mcpServer/tool/call`, and `mcpServer/resource/read`. Claude Code 2.1.301+ is supported through `ClaudeAdapterV2.ts` with the same interface.
+- `McpAppSnapshot.ts`: when a tool result carries a `ui://` resource with the MCP App MIME type, it decodes `text` or base64 `blob`, enforces the size cap, injects the CSP, writes the document as a `.html` attachment, and returns an `McpAppReference` carrying CSP, permissions, and border preference.
+- `McpAppRequests.ts`: host-side JSON-RPC surface with `toolInfo`, `callTool`, `readResource`, and `updateModelContext`. It resolves the app from the turn item, requires the provider session to be running (`session-stopped`), enforces `_meta.ui.visibility` and `readOnlyHint` server-side, and only accepts model context from the app's own thread or its fork descendants (16 KiB cap in `McpAppModelContext.ts`).
+- Codex adapter: `listTools`, `callTool`, and `readResource` map to Codex app-server requests `mcpServerStatus/list`, `mcpServer/tool/call`, and `mcpServer/resource/read`.
 - Model context is attached to the next provider turn or steer rather than injected as a separate item.
 
-### 2.3 Client runtime and clients
+### 2.3 Client runtime
 
-- `packages/client-runtime/src/mcpApps/host.ts` (581 lines): the JSON-RPC host bridge. Requests from the app: `ui/initialize`, `tools/call`, `resources/read`, `ui/open-link`, `ui/message`, `ui/request-display-mode`, `ui/update-model-context`, `ui/download-file`. Notifications from the host: `ui/notifications/tool-input`, `tool-result`, `initialized`, `size-changed`, `request-teardown`, `host-context-changed`, and `ui/resource-teardown` on teardown.
-- Web (`apps/web/src/components/chat/McpAppFrame.tsx`, 543 lines) renders a sandboxed iframe; desktop Electron hosts the same page; mobile React Native uses `McpAppWebView.tsx` (656 lines).
-- User-facing behavior (`docs/user/html-renders.md`): the host asks before an app runs a non-read-only tool, posts a message to the thread, opens a link (mobile), or saves a file; navigating away from its own page stops the app; apps stay viewable after a turn ends but interaction requires the agent session to be running; fullscreen returns with `Esc`.
+- `packages/client-runtime/src/mcpApps/host.ts`: the JSON-RPC host bridge. Requests from the app: `ui/initialize`, `tools/call`, `resources/read`, `ui/open-link`, `ui/message`, `ui/request-display-mode`, `ui/update-model-context`, `ui/download-file`. Notifications from the host: `ui/notifications/tool-input`, `tool-result`, `initialized`, `size-changed`, `request-teardown`, `host-context-changed`, and `ui/resource-teardown` on teardown.
+- `McpAppFrame.tsx` renders a sandboxed `iframe` (`sandbox="allow-scripts allow-forms"`, no `allow-same-origin`). It asks before an app runs a non-read-only tool, checks `toolInfo.callable` before `callTool`, opens links only after a user gesture, and shows “The {server} app was closed” with a “Show app” action after teardown. Fullscreen uses a popover.
+- Apps stay viewable after a turn ends, but interaction requires the agent session to be running.
 
-## 3. What Kong Already Has
+## 3. Kong implementation
 
-- **SDK**: `third_party/codex-sdk-go` exposes `Client.Mcp.ListServerStatus`, `Client.Mcp.ToolCall`, and `Client.Mcp.ResourceRead` (`appserver/protocol/mcp.go:454-489`), which are the same three Codex requests T3 uses. `McpToolCallThreadItem` already carries `Server`, `Tool`, `Arguments`, `Result`, `ReadOnlyHint`, `McpAppResourceURI`, `AppContext`, and `McpAppUI` (`appserver/protocol/thread_item.go:179`). Since upstream sync `5c05c76` the item also carries `EnvironmentID`, and the three requests accept `EnvironmentID` to select one exact server registration. The host bridge must pass the originating item's value through; omitting it keeps name-only selection.
-- **Provider layer**: `internal/agentsvc/codex/item_convert.go` converts MCP tool calls to `TurnItem{Kind: "mcp_tool"}` but drops `McpAppUI`, `AppContext`, and the raw result content; `agentproto.TurnItem` has no MCP App fields.
-- **Desktop rendering**: the `mygo` UI framework provides `Window.NewWebView` with `LoadHTML(html, baseURL)`, `Eval`, `CallAsyncFunction`, `SetUserScripts`, `SetContentRules`, and `PageOptions.PreloadScript`/`TrustedOrigins`. Kong already embeds WebViews for its in-app browser (`internal/ui/browser/panel.go`), with resize smoothing in `internal/ui/kit/resize_smooth.go`; no WebView currently sits inline in the timeline.
-- **Cross-device path**: mobile and web clients do not talk to the provider directly; they receive session events and call RPCs through `internal/kongd`. The provider package is not built on iOS or Android (`//go:build !ios && !android`).
-- **Approvals**: `internal/agentsvc` already routes provider approval requests to `PendingRequest` cards on every client.
+### 3.1 Protocol and storage (`internal/agentsvc/mcpapp`)
 
-## 4. Proposed Architecture
+- `protocol.go` ports the T3 constants and validators: `MaxHTMLBytes` 5 MiB, `DefaultHeight` 320 with an 80..2000 clamp, `ValidResourceURI`, `ToolCallableByApp`, `ReadDocument`, and the CSP/permission parsers.
+- `document.go` ports the four injections: `InjectCSP`, `InjectCookieBootstrap`, `InjectThemeBootstrap`, and `InjectDocumentBootstrap`. `DocumentHTML(html, csp, proof)` applies all four in order; the shell embeds the result as an escaped `srcdoc`.
+- `snapshot.go` stores each card under `<state dir>/mcpapps/<session hash>/<item>.html` plus a `.json` sibling with server, tool, resource URI, display mode, environment, CSP, permissions, border preference, tool input/result, and the read-only hint. `WriteSnapshot` refuses documents over the cap or invalid UTF-8. `ReadSnapshot` returns false when nothing is stored.
+- Snapshots are removed with the session in `Service.DeleteSession` (`internal/agentsvc/thread_ops.go`), which also clears model context.
 
-### 4.1 Provider layer (`internal/agentsvc/codex`)
+### 3.2 Provider layer (`internal/agentsvc/codex`)
 
-1. Declare `extensions: {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}}` in `BuildInitializeParams` together with the existing opt-out list, matching `CodexAdapterV2.ts:359`.
-2. Extend `agentproto.TurnItem` with `McpApp *McpAppMeta{Server, Tool, ResourceURI, PreferredDisplayMode}` and populate it from `McpToolCallThreadItem.McpAppUI`, `McpAppResourceURI`, and `AppContext` in `convertThreadItem`. The card is rendered where the `mcp_tool` item renders.
-3. Snapshot the HTML document when the tool result does not embed it: call `Client.Mcp.ResourceRead` with the item's `threadId` and `ui://` URI, pick the content whose MIME type is `text/html;profile=mcp-app`, and enforce the 5 MiB cap.
-4. Port the CSP builder and the three HTML injections from `mcpApp.ts` into `internal/agentsvc/mcpapp/` as pure Go functions with table-driven tests that mirror T3's fixtures.
-5. Store documents under the state directory as `<sessionID>/<itemID>.html` and delete them in `Service.DeleteSession` (`internal/agentsvc/thread_ops.go:293`), which already clears per-session runtime state. Documents are keyed by item so hydration replays the same card.
+- `item_convert.go` converts `McpToolCallThreadItem` into `TurnItem{Kind: "mcp_tool", McpApp: {Server, Tool, ResourceURI, PreferredDisplayMode}}` using `mcpAppUi.resourceUri`, the flat `mcpAppResourceUri` fallback, and `appContext`/`environmentId`.
+- `mcp_app_host.go` implements `agentsvc.McpAppHost`:
+  - `McpAppDocument` answers from the stored snapshot first, so a card still opens after its session stops; otherwise it reads the resource once and stores it. A resource read is bounded at 4 seconds.
+  - `McpAppCallTool` resolves the stored snapshot, requires the tool to belong to the card's own server, requires `_meta.ui.visibility` to include `"app"`, then calls `mcpServer/tool/call` with the item's environment.
+  - `McpAppReadResource` and `McpAppToolInfo` use the same snapshot and server confinement.
+- On `item/completed`, `events.go` calls `captureMcpAppSnapshot`. It stores only completed results without errors, and marks `TurnItem.McpApp.Snapshot` so the client knows a stored document is available. Diagnostics record `mcp_app.capture_failed` and `mcp_app.capture_write_failed` without content.
 
-### 4.2 Service and RPC layer (`internal/agentsvc`, `internal/kongd`)
+### 3.3 Service and RPC layer
 
-1. Add an `McpAppHost` capability to the driver interface, mirroring `McpAppRequests.ts`: `ToolInfo`, `CallTool`, `ReadResource`, and `UpdateModelContext`, each resolving the app from the stored turn item and refusing when the session is not running.
-2. Enforce server-side: `_meta.ui.visibility` must include `"app"`; a call the app makes runs without a per-call confirmation, matching the decision recorded in section 7; `UpdateModelContext` only accepts text content from the app's own session or a forked descendant and caps it at 16 KiB.
-3. Attach accepted model context to the next user turn or steer, as T3 does, instead of adding a synthetic timeline item.
-4. Add gateway RPCs `agent.mcpApp.toolInfo`, `agent.mcpApp.callTool`, `agent.mcpApp.readResource`, `agent.mcpApp.updateModelContext`, and `agent.mcpApp.document` so mobile and web clients use the same server-side enforcement as desktop.
+- `internal/agentsvc/mcp_app_model_context.go` holds the `McpAppHost` interface, model-context storage, and the wire document conversion.
+- Model context is per session and item. `SetMcpAppModelContext` accepts at most 16 KiB of text, empty text clears the card's note, and notes are rendered as hidden `<mcp_app_context item_id server tool>` blocks in the next user turn (`scheduler_driver_helpers.go`) or steer (`scheduler_turn_settle.go`). A fresh context and session deletion clear them.
+- Gateway methods (`internal/kongproto/methods_table.go`, `internal/kongd/mcp_app_methods.go`):
+  - `agent.mcp_app.document` serves a stored snapshot without a live session; otherwise it needs the running provider host.
+  - `agent.mcp_app.call_tool`, `agent.mcp_app.read_resource`, and `agent.mcp_app.tool_info` require a running session and return 409 with `ErrMcpAppSessionStopped` otherwise.
+  - `agent.model_context.set` stores or clears a card's note; oversized text is 400, a missing session 404.
+- The document response includes the raw HTML, CSP, permissions, display mode, tool input and result, and the read-only hint. Content never leaves the device; the client builds the frame locally.
 
-### 4.3 Clients
+### 3.4 Desktop card and bridge
 
-1. **Desktop**: the card host of [generative-ui.md](generative-ui.md) shows the CSP-injected document in the same `kong-card` sandbox the Codex `visualize` cards use. The MCP Apps JSON-RPC bridge is ported from `host.ts` into `internal/ui/chat/mcpapp/` and speaks to the host over the card's same-origin request paths, so the same bridge is tested headlessly. Size notifications set the card height; fullscreen returns with `Esc`.
-2. **Web viewer and mobile**: the same card host serves the web viewer and the iOS and Android apps; the page is the same sandboxed frame, and both clients speak the gateway RPCs in 4.2. Phones are interactive, not view-only.
-3. **Prompts**: a card's tool calls need no per-call confirmation (section 7). `ui/message` and `ui/open-link` require a user gesture in the page, which the card runtime enforces; `ui/open-link` opens the default browser with `https` links only.
+- `internal/genui` gained `BuildMcpAppShell`: a shell page with `data-kong-mcp-app`, one sandboxed iframe (`sandbox="allow-scripts allow-forms"`), the app document in `data-srcdoc`, and `mcp-shell.js`. The shell script performs the MCP Apps document handshake over a `MessageChannel`, relays frames over same-origin `fetch("mcp")`, reports height changes, and gates `open-link` and `message` on `document.activeElement === frame` plus `navigator.userActivation?.isActive`.
+- `internal/genui/registry.go` accepts `Handlers.MCP`: a card's `mcp` path decodes JSON-RPC frames (320 KiB body cap) and returns the host's frames.
+- `internal/ui/chat/mcpapp` is the Go port of `host.ts`: `initialize`, `ping`, `tools/call`, `resources/read`, `ui/open-link`, `ui/message`, `ui/request-display-mode`, `ui/update-model-context`, and `ui/download-file`. Malformed params are `-32602`; refusals are `-32000` with a readable message. `callTool` checks `ToolInfo.Callable`, runs read-only tools directly, and confirms other tools through a dialog that shows the server, tool title, and compacted arguments.
+- `internal/ui/chat/mcp_app_card_ui.go` renders the card:
+  - Detection: completed `mcp_tool` items with a server and a valid `ui://` URI render as a card instead of a tool row, both in an expanded trace and under the collapsed work row.
+  - Loading: `agent.mcp_app.document` runs off the UI thread; the card shows a placeholder until the document arrives and a failure notice when it does not.
+  - Frame: the document is prepared with a random proof token, the declared CSP and permissions, and hosted in a `mygo.WebView` (`Untrusted` page) sized to the reported height, default 320.
+  - Tool calls go through the gateway with the session, item, server, and environment, so the server re-checks visibility even when the app asks directly.
+  - `ui/open-link` opens `https` links in the default browser. `ui/message` sends a follow-up turn through the normal agent path.
+  - Downloads are saved with `Dialog.Save` for one file or a chosen directory for several; existing files are never overwritten (`name 2.ext`).
+  - Teardown leaves fullscreen first and then shows “The {server} app was closed” with “Show app”. Fullscreen expands the card to the window height minus 140 points (clamped 400..2000) inline instead of T3's popover.
+  - Appearance follows Kong's light or dark theme, not the system appearance the web view reports: the shell sets `color-scheme` on its document and iframe, `hostContext.theme` comes from the card's Kong theme (which wins over the frame's own system report), and a theme switch reloads the app under the new scheme. A torn-down app stays closed until “Show app”.
+- The card survives a stopped session with its stored snapshot, but tool calls, resource reads, tool info, and link/message actions that need the provider report that the session is not running.
 
-## 5. Open Investigations Before Phase 2
+## 4. Limits and known gaps
 
-- ~~Whether `mygo.WebView` exposes a JS-to-Go message channel usable for `postMessage` bridging~~ Resolved: the card shell relays what the frame posts over same-origin `fetch` to the `kong-card` scheme.
-- Whether current Codex embeds the MCP App HTML in the tool result content or only the `ui://` reference; this decides whether `ResourceRead` is required on the hot path.
-- Which real MCP App server to use as the end-to-end fixture (an official `ext-apps` example server) and whether it needs sign-in.
-- Whether the MCP document needs its own CSP beyond the card host's: the host's policy allows inline script and style and the CDN list, while an app's declared domains are narrower.
+- **Providers**: only Codex implements `McpAppHost`. Claude and ACP sessions show the MCP tool call as a normal row. The provider package is not built on iOS or Android.
+- **Clients**: only the desktop chat timeline renders MCP Apps. The web viewer and mobile clients need the same card host over the gateway RPCs.
+- **Fullscreen**: inline expansion, not a popover. `Esc` handling is shared with the other expanded surfaces.
+- **Sign-in**: MCP servers that need OAuth can run only when the Codex app-server already has a usable session; the T3 `McpSignIn` flow is not ported.
+- **Resources**: `resources/read` from an app is proxied only for the app's own server; other servers are refused.
+- **Snapshot timing**: the document is captured when the tool item completes. A turn that is interrupted before the item completes has no stored card.
 
-## 6. Delivery Phases and Verification
+## 5. Verification
 
-| Phase | Scope | Verification |
-| --- | --- | --- |
-| 1 | Protocol constants, CSP builder, HTML injections, `TurnItem` fields, initialize extension, document snapshot | `go test ./internal/agentsvc/mcpapp/` with T3-mirrored fixtures; `TestRealCodexBinaryHandshakeV2Profile` asserts the extension on the wire |
-| 2 | Driver `McpAppHost`, server-side enforcement, model context, gateway RPCs | `./script/test.sh ./internal/agentsvc ./internal/kongd`; real Codex binary against a local MCP App server fixture |
-| 3 | Desktop card and bridge | Headless bridge tests, then isolated VM acceptance for real rendering, sizing, fullscreen, and approval prompts |
-| 4 | Web viewer and mobile | Physical device for mobile install and validation; VM for the web viewer |
+- `go test ./internal/agentsvc/mcpapp/` covers the protocol constants, CSP builder, injections, document decoding, snapshot write/read, and size limits.
+- `go test ./internal/agentsvc/codex/` covers item conversion, the initialize extension, snapshot capture, and the host checks (server confinement, callable visibility, stopped sessions).
+- `go test ./internal/agentsvc/` covers model-context ordering, replacement, clearing, the 16 KiB cap, and missing sessions.
+- `go test ./internal/kongd/` covers the document RPC serving a stored snapshot without a live session, the 409 stopped-session path, and `agent.model_context.set` (`400`/`404`).
+- `go test ./internal/genui/` covers the MCP shell (sandbox, allow attribute, proof escaping, default height) and the registry MCP route (frame relay, 413 oversize, 404 without a handler).
+- `go test ./internal/ui/chat/mcpapp/` covers the host bridge: initialize, tool call confirmation and refusal, read-only tools, malformed params, resource reads, links, messages, display mode, downloads, and model context.
+- `go test ./internal/ui/chat/ -run 'TestAgentMcpApp|TestWriteMcpAppDownload|TestMcpAppDetail'` covers card detection, deliverable selection, download naming, and argument compaction.
+- Visual acceptance uses a signed e2e build in an isolated macOS VM with a fixture Codex app-server that reports one `mcpToolCall` carrying a `ui://` document. It verifies the card's real rendering, height reporting, a tool round-trip, teardown and “Show app”, and that switching Kong to dark reloads the app dark with legible controls.
 
-## 7. Decisions
+## 6. Out of scope
 
-1. **Mobile scope** (decided 2026-12-11): phones are interactive, using the same card host as desktop. Not view-only.
-2. **Approval policy** (decided 2026-12-11): a call a web card makes does not ask for confirmation every time. Host-side checks (visibility, running session, argument shape) still apply.
-3. **Provider order**: Codex first, Claude Code 2.1.301+ second, matching T3's support matrix.
-4. **Storage**: documents under the state directory and deleted with the session, as proposed, or kept with exported session archives.
-
-## 8. Out of Scope
-
-- Visual replies (self-contained HTML renders asked from the agent), which T3 ships separately from MCP Apps.
+- T3 Code Visual replies (self-contained HTML renders asked from the agent), which T3 ships separately from MCP Apps and Kong's built-in `render_html` already covers.
 - Legacy `openai/form` MCP forms, which neither client declares.

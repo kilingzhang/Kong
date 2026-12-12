@@ -51,3 +51,13 @@ func TestLanePoliciesKeepInteractiveAhead(t *testing.T) {
 		t.Fatalf("bulk lane has no total deadline, got %s", bulk.Deadline)
 	}
 }
+
+func TestAgentTurnSteerBudgetCoversProviderRestart(t *testing.T) {
+	spec, ok := LookupMethod("agent.turn.steer")
+	if !ok {
+		t.Fatal("agent.turn.steer is not declared")
+	}
+	if got := spec.Budget(); got < 30*time.Second {
+		t.Fatalf("agent.turn.steer budget = %s; a confirmed provider restart must not time out mid-switch", got)
+	}
+}

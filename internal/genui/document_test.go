@@ -3,6 +3,7 @@ package genui
 import (
 	"errors"
 	"html"
+	"kong/internal/agentsvc/mcpapp"
 	"strings"
 	"testing"
 )
@@ -20,7 +21,7 @@ func TestBuildDocumentWrapsFragment(t *testing.T) {
 	}
 	shell := doc.Shell
 	for _, want := range []string{
-		`sandbox="allow-scripts"`,
+		`sandbox="allow-scripts allow-forms"`,
 		`data-srcdoc="`,
 		`id="kong-card-frame"`,
 		`kong-card-initialize`,
@@ -98,5 +99,77 @@ func TestBuildDocumentRejectsEmptyAndOversize(t *testing.T) {
 	}
 	if _, err := BuildDocument(strings.Repeat("a", MaxFragmentBytes+1), ""); !errors.Is(err, ErrFragmentTooLarge) {
 		t.Errorf("oversize fragment = %v", err)
+	}
+}
+
+func TestBuildDocumentThemedSetsColorScheme(t *testing.T) {
+	dark, err := BuildDocumentThemed("<p>42</p>", "Dark", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(dark.Shell, "html{color-scheme:dark}") || strings.Contains(dark.Shell, "color-scheme:light") {
+		t.Fatalf("dark fragment shell does not carry the dark scheme: %s", dark.Shell)
+	}
+	light, err := BuildDocumentThemed("<p>42</p>", "Light", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(light.Shell, "html{color-scheme:light}") || strings.Contains(light.Shell, "color-scheme:dark") {
+		t.Fatalf("light fragment shell does not carry the light scheme: %s", light.Shell)
+	}
+	app, err := BuildMcpAppShell(McpAppShellOptions{AppHTML: "<!doctype html><p>app</p>", Title: "App", Proof: "p", Dark: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(app.Shell, "html{color-scheme:dark}") || strings.Contains(app.Shell, "color-scheme:light") {
+		t.Fatalf("dark MCP app shell does not carry the dark scheme: %s", app.Shell)
+	}
+}
+
+func TestBuildMcpAppShellEmbedsAppAndHandshake(t *testing.T) {
+	app := `<!doctype html><html><body><p>It's an app</p></body></html>`
+	doc, err := BuildMcpAppShell(McpAppShellOptions{
+		AppHTML: app,
+		Title:   "Weather <now>",
+		Proof:   `p"<1`,
+		Allow:   "camera; microphone",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell := doc.Shell
+	for _, want := range []string{
+		`data-kong-mcp-app`,
+		`sandbox="allow-scripts allow-forms"`,
+		`allow="camera; microphone"`,
+		`const PROOF = "p\"\u003c1";`,
+		`const DEFAULT_HEIGHT = 320;`,
+		`Weather &lt;now&gt;`,
+	} {
+		if !strings.Contains(shell, want) {
+			t.Errorf("shell misses %q", want)
+		}
+	}
+	if strings.Contains(shell, `%PROOF%`) || strings.Contains(shell, `%DEFAULT_HEIGHT%`) {
+		t.Error("shell keeps a placeholder")
+	}
+	// The app document rides in the frame's srcdoc attribute, escaped.
+	if !strings.Contains(shell, "data-srcdoc=\"") || strings.Contains(shell, app) {
+		t.Error("app document is not embedded as an escaped srcdoc")
+	}
+	if strings.Contains(shell, "It's an app") {
+		t.Error("app document was not attribute-escaped")
+	}
+}
+
+func TestBuildMcpAppShellRejectsBadInput(t *testing.T) {
+	if _, err := BuildMcpAppShell(McpAppShellOptions{AppHTML: " ", Proof: "p"}); !errors.Is(err, ErrFragmentUndefined) {
+		t.Errorf("empty app = %v", err)
+	}
+	if _, err := BuildMcpAppShell(McpAppShellOptions{AppHTML: strings.Repeat("a", mcpapp.MaxHTMLBytes+1), Proof: "p"}); !errors.Is(err, ErrFragmentTooLarge) {
+		t.Errorf("oversize app = %v", err)
+	}
+	if _, err := BuildMcpAppShell(McpAppShellOptions{AppHTML: "<p>x</p>", Proof: " "}); err == nil {
+		t.Error("missing proof was accepted")
 	}
 }
