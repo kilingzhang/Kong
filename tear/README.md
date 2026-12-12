@@ -184,6 +184,10 @@ and drafts models assert those too, and the Go tests named below keep them from
 regressing. [SCAN.md](SCAN.md) indexes the findings from the rest of the
 repository scan.
 
+The 2026-12-12 coverage expansion (portfwd, clientcache, profilesync,
+worktree, termsvc, gitpanel) found no new product defects. Each new model
+passes at the trial counts recorded in [SCAN.md](SCAN.md#model-runs-2026-12-12-coverage-expansion).
+
 1. **A deadline without a timeout string is reported as a cancellation.**
    **Fixed 2026-12-12.** `BinaryOpTracker.FinishErr`
    (`internal/agentsvc/bin_op_machine.go`) checked `ctxErr`/`Err` for
