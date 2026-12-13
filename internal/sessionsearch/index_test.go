@@ -1,12 +1,16 @@
 package sessionsearch
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 func writeRolloutLine(t *testing.T, f *os.File, value any) {
@@ -124,6 +128,141 @@ func TestSearchMatchesSessionAndNativeThreadIDs(t *testing.T) {
 		hits, _ := idx.Search(query, []Meta{meta}, 10)
 		if len(hits) != 1 || hits[0].SessionID != meta.ID {
 			t.Fatalf("query %q hits = %+v", query, hits)
+		}
+	}
+}
+
+// writeTestRollout writes one user turn per prompt to a rollout file for
+// threadID under home, compressing it with zstd when compressed is set.
+func writeTestRollout(t *testing.T, home, threadID string, compressed bool, prompts ...string) string {
+	t.Helper()
+	name := "rollout-2026-12-11T10-00-00-" + threadID + ".jsonl"
+	if compressed {
+		name += ".zst"
+	}
+	path := filepath.Join(home, "sessions", "2026", "12", "11", name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	for i, prompt := range prompts {
+		for _, value := range []any{
+			map[string]any{"type": "turn_context", "payload": map[string]any{"turn_id": threadID + "-t" + strconv.Itoa(i)}},
+			map[string]any{"type": "response_item", "payload": map[string]any{
+				"type": "message", "role": "user",
+				"content": []map[string]any{{"type": "input_text", "text": prompt}},
+			}},
+		} {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			buf.Write(append(raw, '\n'))
+		}
+	}
+	data := buf.Bytes()
+	if compressed {
+		enc, err := zstd.NewWriter(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = enc.EncodeAll(data, nil)
+		_ = enc.Close()
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestIngestOfAnUnchangedSessionChangesNothing guards the background pass that
+// revisits every session: a session whose rollouts did not grow must not bump
+// the revision, which keys the search cache, nor mark the snapshot for saving.
+func TestIngestOfAnUnchangedSessionChangesNothing(t *testing.T) {
+	home := t.TempDir()
+	threadID := "01a1ec6c-292f-76f1-9b23-f5620a133878"
+	path := writeTestRollout(t, home, threadID, false, "first question about deploys")
+	saves := 0
+	idx := New(Options{CodexHome: home, Save: func(Snapshot) error { saves++; return nil }})
+	meta := Meta{ID: "sess-1", NativeThreadID: threadID, UpdatedAt: 1}
+	if !idx.IngestSession(meta) {
+		t.Fatal("first ingest reported no change")
+	}
+	_ = idx.SaveNow()
+	rev, savedBefore := idx.Revision(), saves
+	for range 3 {
+		if idx.IngestSession(meta) {
+			t.Fatal("an unchanged rollout must not report a change")
+		}
+	}
+	if idx.Revision() != rev {
+		t.Fatalf("revision moved from %d to %d without new lines", rev, idx.Revision())
+	}
+	if err := idx.save(false); err != nil || saves != savedBefore {
+		t.Fatalf("an unchanged index was saved again (saves %d -> %d, err %v)", savedBefore, saves, err)
+	}
+
+	// The rollout grows after discovery cached its size. The new turn is read
+	// incrementally, and the next pass is quiet again instead of mistaking the
+	// stale size for a truncated file.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRolloutLine(t, f, map[string]any{"type": "turn_context", "payload": map[string]any{"turn_id": "t-later"}})
+	writeRolloutLine(t, f, map[string]any{"type": "response_item", "payload": map[string]any{
+		"type": "message", "role": "user",
+		"content": []map[string]any{{"type": "input_text", "text": "second question about rollbacks"}},
+	}})
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !idx.IngestSession(meta) {
+		t.Fatal("appended lines were not ingested")
+	}
+	if idx.IngestSession(meta) {
+		t.Fatal("the pass after an append must not rebuild or report a change")
+	}
+	if outline, _ := idx.Outline("sess-1"); len(outline.Turns) != 2 {
+		t.Fatalf("turns = %+v, want both questions", outline.Turns)
+	}
+}
+
+// TestRebuildKeepsTurnsOfEveryCompressedSegment covers a session with two
+// threads whose rollouts are both compressed. When one of them is rewritten,
+// the rebuild must parse the unchanged one again rather than drop its turns.
+func TestRebuildKeepsTurnsOfEveryCompressedSegment(t *testing.T) {
+	home := t.TempDir()
+	first := "01a1ec6c-292f-76f1-9b23-f5620a133878"
+	second := "02b2fd7d-393f-87f2-ac34-a6731b244989"
+	writeTestRollout(t, home, first, true, "alpha question")
+	secondPath := writeTestRollout(t, home, second, true, "beta question")
+	idx := New(Options{CodexHome: home})
+	meta := Meta{ID: "sess-1", NativeThreadID: second, ThreadIDs: []string{first}, UpdatedAt: 1}
+	if !idx.IngestSession(meta) {
+		t.Fatal("first ingest reported no change")
+	}
+	if outline, _ := idx.Outline("sess-1"); len(outline.Turns) != 2 {
+		t.Fatalf("turns = %+v, want one per thread", outline.Turns)
+	}
+
+	writeTestRollout(t, home, second, true, "beta question", "gamma question")
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(secondPath, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if !idx.IngestSession(meta) {
+		t.Fatal("a rewritten compressed rollout was not ingested")
+	}
+	outline, _ := idx.Outline("sess-1")
+	var users []string
+	for _, turn := range outline.Turns {
+		users = append(users, turn.User)
+	}
+	joined := strings.Join(users, " | ")
+	for _, want := range []string{"alpha", "beta", "gamma"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("turns after rebuild = %q, missing %q", joined, want)
 		}
 	}
 }

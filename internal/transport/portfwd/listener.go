@@ -271,10 +271,11 @@ func (m *ListenerManager) tryAcquireStreamSlot() bool {
 	}
 }
 
-const (
-	maxAcceptRetries   = 10
+// acceptRetryBase and acceptRetryMaxWait pace retries after a transient
+// accept error. They are variables so tests can shorten the wait.
+var (
 	acceptRetryBase    = 20 * time.Millisecond
-	acceptRetryMaxWait = 500 * time.Millisecond
+	acceptRetryMaxWait = time.Second
 )
 
 func (m *ListenerManager) acceptLoop(rule *managedRule) {
@@ -290,18 +291,15 @@ func (m *ListenerManager) acceptLoop(rule *managedRule) {
 				m.retireRule(rule)
 				return
 			}
-			// Transient accept failures (descriptor pressure, aborted
-			// handshakes) should not silently end the rule. Retry briefly,
-			// then retire it so List() stops reporting a dead rule.
+			// The listener is still open, so the failure is transient:
+			// descriptor pressure or an aborted handshake. Back off and keep
+			// serving, as net/http does, rather than drop a rule the user set
+			// up because the system ran short of descriptors for a while.
+			delay := acceptRetryMaxWait
+			if shifted := acceptRetryBase << failures; failures < 8 && shifted < acceptRetryMaxWait {
+				delay = shifted
+			}
 			failures++
-			if failures > maxAcceptRetries {
-				m.retireRule(rule)
-				return
-			}
-			delay := acceptRetryBase << (failures - 1)
-			if delay > acceptRetryMaxWait {
-				delay = acceptRetryMaxWait
-			}
 			select {
 			case <-time.After(delay):
 			case <-rule.ctx.Done():

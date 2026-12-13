@@ -31,25 +31,29 @@ type PermissionRuntime struct {
 	Gen      uint64
 }
 
-// LocalPermissions returns a snapshot of local OS permission states. If no probe
-// has been cached yet, it runs a synchronous passive check first.
-func (ctl *Controller) LocalPermissions() map[string]PermissionEntry {
+// LocalPermissions returns the cached local OS permission states and whether a
+// probe is still running. It never probes on the caller's goroutine: the
+// probes ask system services, and the caller is drawing a frame. The first
+// call starts a background probe that redraws the settings window when done.
+func (ctl *Controller) LocalPermissions() (map[string]PermissionEntry, bool) {
 	if ctl == nil {
-		return nil
+		return nil, false
 	}
 	ctl.Perms.Mu.Lock()
-	inited := ctl.Perms.Inited
-	ctl.Perms.Mu.Unlock()
-	if !inited {
-		ctl.RefreshLocalPermissionsSync()
+	start := !ctl.Perms.Inited && !ctl.Perms.Scanning
+	if start {
+		ctl.Perms.Scanning = true
 	}
-	ctl.Perms.Mu.Lock()
-	defer ctl.Perms.Mu.Unlock()
 	out := make(map[string]PermissionEntry, len(ctl.Perms.Entries))
 	for k, v := range ctl.Perms.Entries {
 		out[k] = v
 	}
-	return out
+	loading := ctl.Perms.Scanning
+	ctl.Perms.Mu.Unlock()
+	if start {
+		go ctl.refreshLocalPermissionsAndRedraw()
+	}
+	return out, loading
 }
 
 // RefreshLocalPermissionsAsync triggers an asynchronous passive permission probe
@@ -61,14 +65,16 @@ func (ctl *Controller) RefreshLocalPermissionsAsync() {
 	ctl.Perms.Mu.Lock()
 	ctl.Perms.Scanning = true
 	ctl.Perms.Mu.Unlock()
-	go func() {
-		ctl.RefreshLocalPermissionsSync()
-		ctl.runNoticesOnMain(func() {
-			if ctl.host != nil {
-				ctl.host.InvalidateSettingsWindow()
-			}
-		})
-	}()
+	go ctl.refreshLocalPermissionsAndRedraw()
+}
+
+func (ctl *Controller) refreshLocalPermissionsAndRedraw() {
+	ctl.RefreshLocalPermissionsSync()
+	ctl.runNoticesOnMain(func() {
+		if ctl.host != nil {
+			ctl.host.InvalidateSettingsWindow()
+		}
+	})
 }
 
 // RefreshLocalPermissionsSync synchronously runs passive OS permission probes

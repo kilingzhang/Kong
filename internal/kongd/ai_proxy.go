@@ -35,10 +35,9 @@ type aiProxySessionEntry struct {
 }
 
 type aiProxyTarget struct {
-	baseURL      string
-	protocol     string
-	apiKey       string
-	defaultModel string
+	baseURL  string
+	protocol string
+	apiKey   string
 }
 
 // aiProxyModule runs the loopback session inference proxy on the workspace host
@@ -521,10 +520,9 @@ func (m *aiProxyModule) resolveAIProxyTarget(p kongproto.Principal, in kongproto
 		return aiProxyTarget{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, fmt.Sprintf("ai provider %q has empty base_url", prov.ID))
 	}
 	return aiProxyTarget{
-		baseURL:      base,
-		protocol:     firstNonEmptyString(in.Protocol, prov.Protocol),
-		apiKey:       m.srv.AIProviderAPIKey(prov.ID),
-		defaultModel: prov.DefaultModel,
+		baseURL:  base,
+		protocol: firstNonEmptyString(in.Protocol, prov.Protocol),
+		apiKey:   m.srv.AIProviderAPIKey(prov.ID),
 	}, nil
 }
 

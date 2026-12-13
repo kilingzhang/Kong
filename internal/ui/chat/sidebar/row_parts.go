@@ -578,15 +578,14 @@ func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *si
 }
 
 func (s *Controller) paintDesktopActiveRowSurface(rc *sidebarRowRenderCtx, el ui.Element) {
-	t, p, surf := rc.t, rc.p, rc.surf
+	t, p := rc.t, rc.p
 	if rc.flags.glass {
 		el.Border(kit.SelectionRimWidth(t.Dark), ui.Color{}).
 			LinearGradient(kit.SelectionCapsule(t.Dark)).
 			BorderLinearGradient(kit.SelectionRim(t.Dark))
 		return
 	}
-	cardBg := surf.RowSelected
-	cardBorder := p.BorderStrong.Alpha(0.75)
+	var cardBg, cardBorder ui.Color
 	if !t.Dark {
 		cardBg = p.SurfaceRaised
 		if cardBg.A == 0 || p.Canvas != ui.Hex("#f6f7fb") {

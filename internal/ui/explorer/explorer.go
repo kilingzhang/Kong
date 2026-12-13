@@ -127,7 +127,6 @@ type explorerSplitState struct {
 	dragBase        float32
 	dragStartX      float32
 	dragLastX       float32
-	dragHandle      ui.Handle
 }
 
 type explorerMenusState struct {

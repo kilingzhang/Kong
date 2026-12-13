@@ -60,10 +60,7 @@ type SystemPermissionsSnapshot struct {
 func (s *Controller) generalPermissionsSummaryCard(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
 	snap := s.host.SystemPermissionsForTarget(kit.LocalServerID)
-	summary := tx.PermSummaryAllReady()
-	if snap.PendingCount > 0 {
-		summary = tx.PermSummaryPendingFmt(strconv.Itoa(snap.PendingCount))
-	}
+	summary := permissionsSummary(tx, snap)
 	kit.SettingsCardGap(c)
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsDrillRow(c, "general-permissions-row", p, tx.PermTitle(), tx.PermRowDesc(), summary, func() {
@@ -79,10 +76,7 @@ func (s *Controller) generalPermissionsSubpage(c *ui.Context, p kit.Palette, car
 	snap := s.host.SystemPermissionsForTarget(target)
 
 	// Summary + refresh bar cleanly aligned to SettingsHeadingRow conventions.
-	summary := tx.PermSummaryAllReady()
-	if snap.PendingCount > 0 {
-		summary = tx.PermSummaryPendingFmt(strconv.Itoa(snap.PendingCount))
-	}
+	summary := permissionsSummary(tx, snap)
 	ui.Row(c.Key("perm-subpage-header")).FillWidth().Margin(0, 0, 12, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, summary).FontSize(12.5).FontWeight(500).TextColor(p.Muted).Grow(1).MinWidth(0)
 		kit.SettingsButton(c, "perm-refresh-all", p, tx.PermRefreshBtn()).
@@ -103,6 +97,19 @@ func (s *Controller) generalPermissionsSubpage(c *ui.Context, p kit.Palette, car
 			p: p, card: card, tx: tx, target: target, snap: snap,
 			group: SystemPermGroupNotices, heading: tx.PermGroupNotices(), first: false,
 		})
+	}
+}
+
+// permissionsSummary is the one-line state of every permission, or that it is
+// still being checked: before the first probe ends there is nothing to count.
+func permissionsSummary(tx locales.Messages, snap SystemPermissionsSnapshot) string {
+	switch {
+	case snap.PendingCount > 0:
+		return tx.PermSummaryPendingFmt(strconv.Itoa(snap.PendingCount))
+	case snap.Loading && len(snap.Items) == 0:
+		return tx.PermSummaryChecking()
+	default:
+		return tx.PermSummaryAllReady()
 	}
 }
 

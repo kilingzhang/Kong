@@ -608,6 +608,16 @@ func (msgs Messages) PermSummaryAllReady() string {
 	return Catalog.Format(msgs.locale, "permSummaryAllReady", nil)
 }
 
+// PermSummaryChecking says "Checking…"
+// in the language the app shows.
+func PermSummaryChecking() string { return In(i18n.Locale()).PermSummaryChecking() }
+
+// PermSummaryChecking says "Checking…"
+// in the language of msgs.
+func (msgs Messages) PermSummaryChecking() string {
+	return Catalog.Format(msgs.locale, "permSummaryChecking", nil)
+}
+
 // PermRefreshBtn says "Refresh Status"
 // in the language the app shows.
 func PermRefreshBtn() string { return In(i18n.Locale()).PermRefreshBtn() }
@@ -936,16 +946,6 @@ func PermNotifDesc() string { return In(i18n.Locale()).PermNotifDesc() }
 // in the language of msgs.
 func (msgs Messages) PermNotifDesc() string {
 	return Catalog.Format(msgs.locale, "permNotifDesc", nil)
-}
-
-// PermViewAllLink says "All Permissions →"
-// in the language the app shows.
-func PermViewAllLink() string { return In(i18n.Locale()).PermViewAllLink() }
-
-// PermViewAllLink says "All Permissions →"
-// in the language of msgs.
-func (msgs Messages) PermViewAllLink() string {
-	return Catalog.Format(msgs.locale, "permViewAllLink", nil)
 }
 
 // DevicePlacementMountUnavailableFmt says "Remote mount unavailable ({reason})"
@@ -46402,16 +46402,6 @@ func (msgs Messages) WorkbenchStatusBackground() string {
 	return Catalog.Format(msgs.locale, "workbenchStatusBackground", nil)
 }
 
-// WorkbenchModeHostTag says "Host"
-// in the language the app shows.
-func WorkbenchModeHostTag() string { return In(i18n.Locale()).WorkbenchModeHostTag() }
-
-// WorkbenchModeHostTag says "Host"
-// in the language of msgs.
-func (msgs Messages) WorkbenchModeHostTag() string {
-	return Catalog.Format(msgs.locale, "workbenchModeHostTag", nil)
-}
-
 // WorkbenchModeTempDirTag says "Folder (not in project list)"
 // in the language the app shows.
 func WorkbenchModeTempDirTag() string { return In(i18n.Locale()).WorkbenchModeTempDirTag() }
@@ -46494,24 +46484,4 @@ func WorkbenchDiffNeedsDir() string { return In(i18n.Locale()).WorkbenchDiffNeed
 // in the language of msgs.
 func (msgs Messages) WorkbenchDiffNeedsDir() string {
 	return Catalog.Format(msgs.locale, "workbenchDiffNeedsDir", nil)
-}
-
-// WorkbenchHostTerminal says "Open Terminal"
-// in the language the app shows.
-func WorkbenchHostTerminal() string { return In(i18n.Locale()).WorkbenchHostTerminal() }
-
-// WorkbenchHostTerminal says "Open Terminal"
-// in the language of msgs.
-func (msgs Messages) WorkbenchHostTerminal() string {
-	return Catalog.Format(msgs.locale, "workbenchHostTerminal", nil)
-}
-
-// WorkbenchHostFiles says "Browse Files"
-// in the language the app shows.
-func WorkbenchHostFiles() string { return In(i18n.Locale()).WorkbenchHostFiles() }
-
-// WorkbenchHostFiles says "Browse Files"
-// in the language of msgs.
-func (msgs Messages) WorkbenchHostFiles() string {
-	return Catalog.Format(msgs.locale, "workbenchHostFiles", nil)
 }

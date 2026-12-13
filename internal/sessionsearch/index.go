@@ -212,9 +212,25 @@ func (idx *Index) backfill(ctx context.Context, metas []Meta) {
 	_ = idx.save(false)
 }
 
-// ingest incrementally parses one session's rollout segments.
+// ingest incrementally parses one session's rollout segments. It reports
+// whether the outline changed, so an unchanged session costs one stat per
+// segment and neither bumps the revision nor rewrites the snapshot.
 func (idx *Index) ingest(meta Meta) bool {
 	files := idx.filesForMeta(meta)
+	// Discovery runs at most once per discoverTTL, so its sizes lag a rollout
+	// that is still being written. A stale size below the parsed offset would
+	// look like a truncated file and force a full rebuild.
+	live := files[:0]
+	for _, file := range files {
+		st, err := os.Stat(file.path)
+		if err != nil {
+			continue
+		}
+		file.size = st.Size()
+		file.modTimeMs = st.ModTime().UnixMilli()
+		live = append(live, file)
+	}
+	files = live
 	if len(files) == 0 {
 		return false
 	}
@@ -234,35 +250,47 @@ func (idx *Index) ingest(meta Meta) bool {
 	for _, seg := range current.Segments {
 		segments[seg.Path] = seg
 	}
-	changed := false
+	// A compressed segment is parsed whole, and a truncated or vanished file
+	// leaves turns behind that no longer exist, so any of them rebuilds the
+	// outline from every current segment.
 	rebuild := false
+	present := make(map[string]bool, len(files))
 	for _, file := range files {
-		seg := segments[file.path]
-		if file.compressed {
-			if seg.FileSize == file.size && seg.ModTimeMs == file.modTimeMs && seg.Compressed {
-				continue
+		present[file.path] = true
+		seg, known := segments[file.path]
+		switch {
+		case file.compressed:
+			if !known || !seg.Compressed || seg.FileSize != file.size || seg.ModTimeMs != file.modTimeMs {
+				rebuild = true
 			}
-			seg = Segment{Path: file.path, Compressed: true}
-			rebuild = true
-		} else if seg.FileSize > 0 && file.size < seg.Offset {
-			seg = Segment{Path: file.path}
+		case known && file.size < seg.Offset:
 			rebuild = true
 		}
-		segments[file.path] = seg
+	}
+	for path := range segments {
+		if !present[path] {
+			delete(segments, path)
+			rebuild = true
+		}
 	}
 	if rebuild {
 		next.Turns = nil
-		for path, seg := range segments {
-			seg.Offset = 0
-			segments[path] = seg
-		}
+		// Parsing restarts at the top, so the turn cursors restart too.
+		clear(segments)
 	}
 
+	changed := rebuild
 	for _, file := range files {
 		seg := segments[file.path]
-		if file.compressed && seg.FileSize == file.size && seg.ModTimeMs == file.modTimeMs && seg.Compressed {
-			continue
+		if !rebuild {
+			if file.compressed {
+				continue
+			}
+			if seg.Offset >= file.size && seg.FileSize == file.size && seg.ModTimeMs == file.modTimeMs {
+				continue
+			}
 		}
+		prevOffset, prevSize, prevModTime := seg.Offset, seg.FileSize, seg.ModTimeMs
 		started := time.Now()
 		state := &rolloutParseState{
 			currentTurnID: seg.CursorTurnID,
@@ -285,7 +313,9 @@ func (idx *Index) ingest(meta Meta) bool {
 		seg.CursorTurnSeq = state.turnSeq[state.currentTurnID]
 		seg.CursorLocalSeq = state.localSeq
 		segments[file.path] = seg
-		changed = true
+		if file.compressed || newOffset != prevOffset || file.size != prevSize || file.modTimeMs != prevModTime {
+			changed = true
+		}
 		if time.Since(started) >= workerSlice {
 			time.Sleep(workerPause)
 		}

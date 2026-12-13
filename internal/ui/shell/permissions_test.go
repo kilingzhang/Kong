@@ -2,6 +2,7 @@ package shell
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/plugins/permissionflow"
 )
@@ -27,7 +28,21 @@ func TestPermissionFlowStatusMappingAndProbe(t *testing.T) {
 	}
 
 	ctl := New(newFakeHost())
-	perms := ctl.LocalPermissions()
+	ctl.Notices.RunOnMain = func(fn func()) { fn() }
+	// The first read starts the probe in the background instead of blocking
+	// the frame that asked, and reports that it is still loading.
+	perms, loading := ctl.LocalPermissions()
+	if !loading {
+		t.Fatalf("first read reported no probe in progress: %+v", perms)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for loading {
+		if time.Now().After(deadline) {
+			t.Fatal("the background permission probe never finished")
+		}
+		time.Sleep(5 * time.Millisecond)
+		perms, loading = ctl.LocalPermissions()
+	}
 	if _, ok := perms["microphone"]; !ok {
 		t.Fatalf("expected microphone entry in LocalPermissions, got %+v", perms)
 	}

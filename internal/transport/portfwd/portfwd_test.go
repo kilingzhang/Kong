@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -430,4 +432,75 @@ func TestAcceptLoopRetiresRuleAfterListenerFailure(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("rule still listed after listener failure: %+v", lm.List())
+}
+
+// flakyListener fails Accept with a transient error a number of times before
+// handing calls to the real listener, as a listener under descriptor
+// pressure does.
+type flakyListener struct {
+	net.Listener
+	failures atomic.Int32
+}
+
+func (l *flakyListener) Accept() (net.Conn, error) {
+	if l.failures.Add(-1) >= 0 {
+		return nil, syscall.EMFILE
+	}
+	return l.Listener.Accept()
+}
+
+// TestAcceptLoopOutlastsTransientFailures keeps a rule open through a long run
+// of transient accept errors: it serves the next connection once they pass.
+func TestAcceptLoopOutlastsTransientFailures(t *testing.T) {
+	lm := NewListenerManager(ListenerManagerOptions{
+		DialTunnel: func(ctx context.Context, _ kongproto.PortForwardSpec) (net.Conn, error) {
+			return nil, errors.New("unused")
+		},
+	})
+	base, maxWait := acceptRetryBase, acceptRetryMaxWait
+	acceptRetryBase, acceptRetryMaxWait = time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { acceptRetryBase, acceptRetryMaxWait = base, maxWait })
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flaky := &flakyListener{Listener: inner}
+	flaky.failures.Store(40)
+	ctx, cancel := context.WithCancel(context.Background())
+	rule := &managedRule{
+		spec:      kongproto.PortForwardSpec{RuleID: "rule-flaky", LocalBind: inner.Addr().String(), TargetHost: "127.0.0.1", TargetPort: 9},
+		localAddr: inner.Addr().String(),
+		ln:        flaky,
+		ctx:       ctx,
+		cancel:    cancel,
+		done:      make(chan struct{}),
+	}
+	lm.mu.Lock()
+	lm.rules[rule.spec.RuleID] = rule
+	lm.mu.Unlock()
+	go lm.acceptLoop(rule)
+	t.Cleanup(func() { _ = lm.Close(rule.spec.RuleID) })
+
+	deadline := time.Now().Add(20 * time.Second)
+	for flaky.failures.Load() >= 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("accept loop stopped retrying with %d failures left", flaky.failures.Load())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(lm.List()) != 1 {
+		t.Fatalf("rule retired after transient failures: %+v", lm.List())
+	}
+	conn, err := net.DialTimeout("tcp", inner.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial after transient failures: %v", err)
+	}
+	_ = conn.Close()
+	for time.Now().Before(deadline) {
+		if rule.totalStreams.Load() > 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the rule did not serve a connection after transient failures")
 }

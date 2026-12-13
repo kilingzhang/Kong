@@ -708,12 +708,6 @@ func (m *Manager) releaseStartLocked(sessionID, name string) {
 	}
 }
 
-func (m *Manager) remove(id string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.removeLocked(id)
-}
-
 func (m *Manager) removeLocked(id string) {
 	ms := m.byID[id]
 	if ms == nil {

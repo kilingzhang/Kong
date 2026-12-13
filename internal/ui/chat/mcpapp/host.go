@@ -478,7 +478,9 @@ func (h *Host) openLink(ctx context.Context, frame rpcFrame, ev genui.MCPEvent) 
 	return json.RawMessage(`{}`), nil
 }
 
-func (h *Host) sendMessage(ctx context.Context, frame rpcFrame, _ genui.MCPEvent) (json.RawMessage, error) {
+// sendMessage posts a follow-up turn as the user, so like a link it needs a
+// click in the app: an app must not speak for the user on its own.
+func (h *Host) sendMessage(ctx context.Context, frame rpcFrame, ev genui.MCPEvent) (json.RawMessage, error) {
 	var params struct {
 		Role    string          `json:"role"`
 		Content json.RawMessage `json:"content"`
@@ -493,6 +495,9 @@ func (h *Host) sendMessage(ctx context.Context, frame rpcFrame, _ genui.MCPEvent
 	text := strings.TrimSpace(strings.Join(texts, "\n"))
 	if text == "" {
 		return nil, badParams("ui/message needs non-empty text.")
+	}
+	if !ev.Active {
+		return nil, refuse("Messages are sent only from a click in the app.")
 	}
 	if h.Surface == nil {
 		return nil, refuse("Messages are not available here.")

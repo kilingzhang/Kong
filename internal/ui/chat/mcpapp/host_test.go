@@ -253,6 +253,17 @@ func TestOpenLinkAndMessages(t *testing.T) {
 	if frames[0]["result"] == nil || surface.sent != "first\nsecond" {
 		t.Fatalf("expected a joined user message, got %v / %q", frames[0], surface.sent)
 	}
+	surface.sent = ""
+	unprompted := host.Handle(context.Background(), genui.MCPEvent{
+		Message:    json.RawMessage(`{"jsonrpc":"2.0","id":8,"method":"ui/message","params":{"role":"user","content":[{"type":"text","text":"run this for me"}]}}`),
+		Appearance: "dark",
+		Active:     false,
+	})
+	frame = nil
+	_ = json.Unmarshal(unprompted[0], &frame)
+	if frame["error"] == nil || surface.sent != "" {
+		t.Fatalf("expected a message without activation refused, got %v / %q", frame, surface.sent)
+	}
 	frames = call(t, host, `{"jsonrpc":"2.0","id":6,"method":"ui/message","params":{"role":"assistant","content":[{"type":"text","text":"hi"}]}}`)
 	if frames[0]["error"] == nil {
 		t.Fatalf("expected non-user roles refused, got %v", frames[0])

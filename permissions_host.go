@@ -75,7 +75,7 @@ func (h *settingsHost) SystemPermissionsForTarget(targetServerID string) setting
 }
 
 func (h *settingsHost) localSystemPermissionsSnapshot() settingsui.SystemPermissionsSnapshot {
-	raw := h.a.shell().LocalPermissions()
+	raw, loading := h.a.shell().LocalPermissions()
 	needsRestart := h.a.subsystems.devices.RemoteHost.Status.NeedsRestart
 
 	ordered := []struct {
@@ -124,6 +124,7 @@ func (h *settingsHost) localSystemPermissionsSnapshot() settingsui.SystemPermiss
 		TargetLabel:    h.a.gwMgr().ServerLabel(kit.LocalServerID),
 		IsRemote:       false,
 		PendingCount:   pending,
+		Loading:        loading,
 		Items:          items,
 	}
 }

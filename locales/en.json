@@ -103,6 +103,7 @@
     }
   },
   "permSummaryAllReady": "All ready",
+  "permSummaryChecking": "Checking…",
   "permRefreshBtn": "Refresh Status",
   "permGroupRemote": "Remote Collaboration & Virtual Mount",
   "permGroupMedia": "Microphone & Camera",
@@ -136,7 +137,6 @@
   "permCamDesc": "Scans pairing QR codes and captures photo attachments",
   "permNotifTitle": "Notifications",
   "permNotifDesc": "Sends task completion, approval, and network status alerts",
-  "permViewAllLink": "All Permissions →",
   "devicePlacementMountUnavailableFmt": "Remote mount unavailable ({reason})",
   "@devicePlacementMountUnavailableFmt": {
     "placeholders": {
@@ -8826,7 +8826,6 @@
   "workbenchClose": "Close Workbench",
   "workbenchStatusForeground": "Active",
   "workbenchStatusBackground": "Keeping alive",
-  "workbenchModeHostTag": "Host",
   "workbenchModeTempDirTag": "Folder (not in project list)",
   "workbenchAIChatButton": "AI Chat",
   "workbenchHideAIButton": "Hide AI",
@@ -8834,7 +8833,5 @@
   "workbenchNewDraftChat": "New Draft Chat",
   "workbenchRecentSessionsHeading": "Recent Chats",
   "workbenchNoMatchingSessions": "No chats in this directory yet",
-  "workbenchDiffNeedsDir": "Open a folder first to inspect Git changes",
-  "workbenchHostTerminal": "Open Terminal",
-  "workbenchHostFiles": "Browse Files"
+  "workbenchDiffNeedsDir": "Open a folder first to inspect Git changes"
 }

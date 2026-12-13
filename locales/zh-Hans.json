@@ -55,6 +55,7 @@
   "permRowDesc": "查看已授权、未申请与待开启的系统权限，并可重新发起授权",
   "permSummaryPendingFmt": "{count} 项待开启",
   "permSummaryAllReady": "全部已就绪",
+  "permSummaryChecking": "正在检查…",
   "permRefreshBtn": "重新检查状态",
   "permGroupRemote": "远程协同与虚拟挂载",
   "permGroupMedia": "麦克风与相机",
@@ -88,7 +89,6 @@
   "permCamDesc": "扫描设备配对二维码或拍摄图片附件",
   "permNotifTitle": "系统通知",
   "permNotifDesc": "推送任务完成、审批请求与节点状态提醒",
-  "permViewAllLink": "查看全部权限状态 →",
   "devicePlacementMountUnavailableFmt": "远程挂载不可用（{reason}）",
   "devicePlacementStatusFSKitDisabled": "未启用 FSKit",
   "devicePlacementStatusFSKitMissing": "未安装 FSKit 扩展",
@@ -5703,7 +5703,6 @@
   "workbenchClose": "关闭工作台",
   "workbenchStatusForeground": "当前显示",
   "workbenchStatusBackground": "后台保活",
-  "workbenchModeHostTag": "设备",
   "workbenchModeTempDirTag": "临时目录",
   "workbenchAIChatButton": "AI 对话",
   "workbenchHideAIButton": "收起 AI",
@@ -5711,7 +5710,5 @@
   "workbenchNewDraftChat": "新对话草稿",
   "workbenchRecentSessionsHeading": "最近对话",
   "workbenchNoMatchingSessions": "当前目录暂无历史对话",
-  "workbenchDiffNeedsDir": "先选择目录后才能查看 Git 改动",
-  "workbenchHostTerminal": "打开终端",
-  "workbenchHostFiles": "浏览文件"
+  "workbenchDiffNeedsDir": "先选择目录后才能查看 Git 改动"
 }
