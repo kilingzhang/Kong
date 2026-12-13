@@ -322,6 +322,9 @@ type DrawOpts struct {
 	Speed          float64
 	MotionDisabled bool
 	Mobile         bool
+	// Paused freezes the live scene where it is and schedules no frames,
+	// for a window the user is not working in.
+	Paused bool
 }
 
 // Draw renders the interactive empty-session cosmos scene.
@@ -345,6 +348,12 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, o DrawOpts)
 	st.lastBoxH = box.H
 	if !st.initialized {
 		st.init(NewSeed(o.SeedOverride), now)
+	} else if o.Paused {
+		st.paused = true
+		now = st.lastTick
+	} else if st.paused {
+		st.paused = false
+		st.lastTick = now
 	} else {
 		rawDt := now.Sub(st.lastTick).Seconds()
 		st.lastTick = now
@@ -359,7 +368,9 @@ func Draw(pt *ui.Painter, box ui.Rect, p Palette, st *DirectorState, o DrawOpts)
 			st.step(rawDt * speed)
 		}
 	}
-	if st.hasActiveInteractiveMotion(now) {
+	if o.Paused {
+		// No frames until the window is active again and rebuilds.
+	} else if st.hasActiveInteractiveMotion(now) {
 		pt.AnimationFrame()
 	} else if o.Mobile {
 		pt.After(66 * time.Millisecond)

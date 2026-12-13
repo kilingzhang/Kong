@@ -16,6 +16,8 @@ type NewSessionCosmosOpts struct {
 	Mode           MotionMode
 	MotionDisabled bool
 	Mobile         bool
+	// Paused freezes the live sky while the window is not the active one.
+	Paused bool
 }
 
 // AquariumDrawOpts configures drawing the screensaver aquarium overlay.
@@ -74,6 +76,7 @@ func DrawNewSessionCosmos(pt *ui.Painter, box ui.Rect, state *cosmos.DirectorSta
 		Speed:          speed,
 		MotionDisabled: o.MotionDisabled,
 		Mobile:         o.Mobile,
+		Paused:         o.Paused,
 	})
 }
 

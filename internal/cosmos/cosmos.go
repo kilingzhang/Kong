@@ -196,6 +196,9 @@ type DirectorState struct {
 	pulseHead      int
 	showerUntil    float64
 	calmUntil      float64
+	// paused holds the scene still, at lastTick, while the window is not
+	// the active one; resuming continues from there without a time jump.
+	paused bool
 }
 
 type cosmosColorRamp struct {

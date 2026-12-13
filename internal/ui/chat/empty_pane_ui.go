@@ -189,7 +189,10 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 	heroLane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, a.Host.AgentNewSessionMaxWidth(paneW))
 	resizing := kit.WorkspaceResizeMoving(c)
 	col := ui.Column(c.Key("new-sess-col-"+blk.ID)).Fill().Clip().Padding(16, sidePad+heroLane.InsetEnd, 20, sidePad+heroLane.InsetStart).AlignItems(ui.Center).MinWidth(0)
-	if !disableMotion && !surfaceHidden && !resizing {
+	// The sky holds still while the user works in another window, so an idle
+	// Kong left open beside other apps redraws nothing.
+	windowActive := c.WindowActive()
+	if !disableMotion && !surfaceHidden && !resizing && windowActive {
 		px, py, over := col.PointerPosition()
 		pv.Cosmos.RecordPointer(c.Now(), px, py, over)
 		col.HandleInput(func(ev ui.InputEvent) bool {
@@ -207,6 +210,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 			Mode:           kit.MotionMode(a.Host.Motion()),
 			MotionDisabled: disableMotion || surfaceHidden || kit.MobileBackdropFrozen(c) || resizing,
 			Mobile:         !a.Host.IsDesktopPlatform(),
+			Paused:         !windowActive,
 		})
 	}).Children(func() {
 		// Golden-section vertical focal composition (38.2% top / 61.8% bottom).
