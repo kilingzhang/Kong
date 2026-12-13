@@ -459,6 +459,10 @@ func (d *Driver) settleAntigravityDetachedSubagent(
 		return
 	}
 
+	// Persist the settled item before the session can flip back to running, so
+	// whoever sees it running again also sees the finished subagent.
+	d.updatePersistedAntigravityTurnItem(ts.sessionID, ts.turnID, itemSnapshot)
+
 	promotedOutOfTurn := false
 	if armedPendingWakeup && !hasRemainingNonDaemonBg && wakeupDBPath != "" {
 		if busy, known := inspectAntigravityConversationBusyFn(wakeupDBPath, wakeupStepIdx); known && busy {
@@ -485,7 +489,6 @@ func (d *Driver) settleAntigravityDetachedSubagent(
 		activeOutOfTurn.signalOutOfTurn()
 	}
 
-	d.updatePersistedAntigravityTurnItem(ts.sessionID, ts.turnID, itemSnapshot)
 	cp := agentsvc.CloneTurnItem(itemSnapshot)
 	ref.emitMu.Lock()
 	if !ref.settled {
