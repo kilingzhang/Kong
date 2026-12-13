@@ -43,7 +43,10 @@ type sessionSearchRuntime struct {
 }
 
 func compactSearchQuery(raw string) string {
-	return strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	if agentproto.SingleSpaced(raw) {
+		return raw
+	}
+	return strings.Join(strings.Fields(raw), " ")
 }
 
 func (a *Controller) AgentSessionSearchScope() agentproto.SessionSearchScope {
@@ -310,7 +313,16 @@ func (a *Controller) AgentSessionSearchHit(query, sessionID string) (agentproto.
 	if a == nil {
 		return agentproto.SessionSearchHit{}, false
 	}
-	hit, ok := a.searchHitsForQuery(query, a.AgentSessionSearchScope())[sessionID]
+	// A list asks for every session's hit each frame, so this looks the one
+	// hit up rather than copying the hits as searchHitsForQuery does.
+	q := compactSearchQuery(query)
+	scope := a.AgentSessionSearchScope()
+	a.sessionSearch.mu.Lock()
+	defer a.sessionSearch.mu.Unlock()
+	if q == "" || a.sessionSearch.appliedQuery != q || a.sessionSearch.appliedScope != scope {
+		return agentproto.SessionSearchHit{}, false
+	}
+	hit, ok := a.sessionSearch.hits[sessionID]
 	return hit, ok
 }
 

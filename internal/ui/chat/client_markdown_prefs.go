@@ -193,31 +193,17 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 	tones := a.Host.AgentChatTones(t, p)
 	serverID := pathfmt.NormalizeServerID(a.Host.BlockWorkspaceServerIDByID(blockID))
 	remoteFS := a.gwMgr.UsesGatewayFS(serverID)
-	key := AgentMdOptsKey{
-		inited:      true,
-		Dark:        t.Dark,
-		uiFont:      a.Host.UIFontFamily(),
-		monoFont:    a.Host.MonoFontFamily(),
-		fontSize:    a.Host.ContentFontSize(),
-		lineHeight:  a.Host.ProseLineHeight(),
-		BlockID:     blockID,
-		ServerID:    serverID,
-		ProjectRoot: projectRoot,
-		remoteFS:    remoteFS,
-		textColor:   p.Text,
-		mutedColor:  tones.Secondary,
-		accentColor: p.Accent,
-		cardBg:      tones.CardBg,
-		cardBorder:  tones.CardBorder,
-	}
 	compact := style == agentMarkdownExcerptStyle
 	userBubble := style == agentMarkdownUserStyle
 	compactViewport := !compact && a.Host.Viewport().IsCompact()
+	key := a.agentMarkdownLookKey(t.Dark, p, tones, compact)
+	key.BlockID = blockID
+	key.ServerID = serverID
+	key.ProjectRoot = projectRoot
+	key.remoteFS = remoteFS
 	key.compactViewport = compactViewport
 	key.userBubble = userBubble
 	if compact {
-		key.fontSize = a.Host.ScaledDocFont(11)
-		key.lineHeight = max(1.25, a.Host.ProseLineHeight()-0.18)
 		pv = nil
 	}
 	var opts *markdown.Options
@@ -257,59 +243,8 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 	if cachedKey != nil && *cachedKey == key && opts.Theme != nil {
 		return opts
 	}
-	codeBg := p.Text.Alpha(0.052)
-	ruleCol := p.Text.Alpha(0.10)
-	if t.Dark {
-		codeBg = p.Text.Alpha(0.095)
-		ruleCol = p.Text.Alpha(0.12)
-	}
-	opts.Theme = &markdown.Theme{
-		Font:                key.uiFont,
-		CodeFont:            key.monoFont,
-		FontSize:            key.fontSize,
-		LineHeight:          key.lineHeight,
-		CodeLineHeight:      max(1.25, key.lineHeight-0.07),
-		CodeSize:            0.87,
-		Text:                p.Text,
-		Strong:              p.Text,
-		StrongWeight:        600,
-		Muted:               tones.Secondary,
-		Link:                p.Accent.Mix(p.Text, 0.12),
-		LinkWeight:          500,
-		Code:                p.Text.Alpha(0.88),
-		CodeBackground:      codeBg,
-		CodeBlockBackground: tones.CardBg,
-		CodeBlockBorder:     tones.CardBorder,
-		CodeBlockRadius:     12,
-		CodeBlockPadding:    0.86,
-		BlockSpacing:        0.74,
-		ItemSpacing:         0.34,
-		ListIndent:          1.48,
-		Rule:                ruleCol,
-		QuoteBar:            p.Accent.Alpha(0.55),
-		QuoteText:           tones.Secondary,
-		Headings: [6]markdown.HeadingStyle{
-			{Size: 1.30, Weight: 600, Color: p.Text, Top: 1.25, Bottom: 0.42},
-			{Size: 1.18, Weight: 600, Color: p.Text, Top: 1.15, Bottom: 0.38},
-			{Size: 1.08, Weight: 600, Color: p.Text, Top: 1.00, Bottom: 0.32},
-			{Size: 1.02, Weight: 600, Color: p.Text, Top: 0.80, Bottom: 0.24},
-			{Size: 0.98, Weight: 500, Color: p.Text, Top: 0.64, Bottom: 0.20},
-			{Size: 0.94, Weight: 500, Color: tones.Secondary, Top: 0.54, Bottom: 0.18},
-		},
-	}
-	kit.ApplyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, compact)
-	if compact {
-		opts.Theme.BlockSpacing = 0.3
-		opts.Theme.ItemSpacing = 0.14
-		for i := range opts.Theme.Headings {
-			opts.Theme.Headings[i].Top *= 0.5
-			opts.Theme.Headings[i].Bottom *= 0.7
-		}
-	} else {
-		if compactViewport {
-			opts.Theme.CodeSize = 0.86
-			opts.Theme.CodeBlockPadding = 0.70
-		}
+	opts.Theme = agentMarkdownTheme(key, p, tones, compact, compactViewport)
+	if !compact {
 		if userBubble {
 			// A user's own message shows code as written: no Run button and
 			// no diagram editor in their bubble.
@@ -344,6 +279,88 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 		*cachedKey = key
 	}
 	return opts
+}
+
+// agentMarkdownLookKey returns what an agent Markdown theme is built from:
+// the fonts, sizes, and colors, without the block the options serve.
+func (a *Controller) agentMarkdownLookKey(dark bool, p kit.Palette, tones kit.AgentTones, compact bool) AgentMdOptsKey {
+	key := AgentMdOptsKey{
+		inited:      true,
+		Dark:        dark,
+		uiFont:      a.Host.UIFontFamily(),
+		monoFont:    a.Host.MonoFontFamily(),
+		fontSize:    a.Host.ContentFontSize(),
+		lineHeight:  a.Host.ProseLineHeight(),
+		textColor:   p.Text,
+		mutedColor:  tones.Secondary,
+		accentColor: p.Accent,
+		cardBg:      tones.CardBg,
+		cardBorder:  tones.CardBorder,
+	}
+	if compact {
+		key.fontSize = a.Host.ScaledDocFont(11)
+		key.lineHeight = max(1.25, a.Host.ProseLineHeight()-0.18)
+	}
+	return key
+}
+
+// agentMarkdownTheme builds the transcript Markdown theme for key: the
+// excerpt variant when compact, otherwise the chat variant at the viewport's
+// density.
+func agentMarkdownTheme(key AgentMdOptsKey, p kit.Palette, tones kit.AgentTones, compact, compactViewport bool) *markdown.Theme {
+	codeBg := p.Text.Alpha(0.052)
+	ruleCol := p.Text.Alpha(0.10)
+	if key.Dark {
+		codeBg = p.Text.Alpha(0.095)
+		ruleCol = p.Text.Alpha(0.12)
+	}
+	th := &markdown.Theme{
+		Font:                key.uiFont,
+		CodeFont:            key.monoFont,
+		FontSize:            key.fontSize,
+		LineHeight:          key.lineHeight,
+		CodeLineHeight:      max(1.25, key.lineHeight-0.07),
+		CodeSize:            0.87,
+		Text:                p.Text,
+		Strong:              p.Text,
+		StrongWeight:        600,
+		Muted:               tones.Secondary,
+		Link:                p.Accent.Mix(p.Text, 0.12),
+		LinkWeight:          500,
+		Code:                p.Text.Alpha(0.88),
+		CodeBackground:      codeBg,
+		CodeBlockBackground: tones.CardBg,
+		CodeBlockBorder:     tones.CardBorder,
+		CodeBlockRadius:     12,
+		CodeBlockPadding:    0.86,
+		BlockSpacing:        0.74,
+		ItemSpacing:         0.34,
+		ListIndent:          1.48,
+		Rule:                ruleCol,
+		QuoteBar:            p.Accent.Alpha(0.55),
+		QuoteText:           tones.Secondary,
+		Headings: [6]markdown.HeadingStyle{
+			{Size: 1.30, Weight: 600, Color: p.Text, Top: 1.25, Bottom: 0.42},
+			{Size: 1.18, Weight: 600, Color: p.Text, Top: 1.15, Bottom: 0.38},
+			{Size: 1.08, Weight: 600, Color: p.Text, Top: 1.00, Bottom: 0.32},
+			{Size: 1.02, Weight: 600, Color: p.Text, Top: 0.80, Bottom: 0.24},
+			{Size: 0.98, Weight: 500, Color: p.Text, Top: 0.64, Bottom: 0.20},
+			{Size: 0.94, Weight: 500, Color: tones.Secondary, Top: 0.54, Bottom: 0.18},
+		},
+	}
+	kit.ApplyMarkdownTableTheme(th, key.Dark, p.Text, tones.CardBorder, compactViewport, compact)
+	if compact {
+		th.BlockSpacing = 0.3
+		th.ItemSpacing = 0.14
+		for i := range th.Headings {
+			th.Headings[i].Top *= 0.5
+			th.Headings[i].Bottom *= 0.7
+		}
+	} else if compactViewport {
+		th.CodeSize = 0.86
+		th.CodeBlockPadding = 0.70
+	}
+	return th
 }
 
 func (a *Controller) AgentTraceMarkdownOptions(c *ui.Context, args AgentMarkdownOptsArgs) *markdown.Options {

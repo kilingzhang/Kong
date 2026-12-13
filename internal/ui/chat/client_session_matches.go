@@ -29,7 +29,6 @@ func (a *Controller) AgentMatchingSessions(query string) []agentproto.Session {
 		return nil
 	}
 	scope := a.AgentSessionSearchScope()
-	searchHits := a.searchHitsForQuery(query, scope)
 	searchRev := a.AgentSessionSearchRev()
 	offlineHash := a.gwMgr.ConfirmedOfflineRemoteHostsHash()
 	gwRev := a.gwMgr.StateRev()
@@ -62,6 +61,7 @@ func (a *Controller) AgentMatchingSessions(query string) []agentproto.Session {
 		return sc.matches
 	}
 
+	searchHits := a.searchHitsForQuery(query, scope)
 	type scoredMatch struct {
 		sess  agentproto.Session
 		score float64

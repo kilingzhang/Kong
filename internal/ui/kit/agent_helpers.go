@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -347,8 +348,42 @@ func ResolveSessionCheckoutDisplay(sess agentproto.Session, projectBranch string
 	return SessionCheckoutDisplay{Label: strings.TrimSpace(projectBranch)}
 }
 
-// SessionCheckoutTooltip returns a localized tooltip describing disp.
+// SessionCheckoutTooltip returns a localized tooltip describing disp. Lists
+// ask for it for every row each frame, as it is also the tag's accessible
+// description, so recent tooltips are kept rather than formatted again.
 func SessionCheckoutTooltip(tx locales.Messages, disp SessionCheckoutDisplay) string {
+	key := checkoutTooltipKey{tx, disp}
+	checkoutTooltips.Lock()
+	tip, ok := checkoutTooltips.m[key]
+	checkoutTooltips.Unlock()
+	if ok {
+		return tip
+	}
+	tip = formatSessionCheckoutTooltip(tx, disp)
+	checkoutTooltips.Lock()
+	if checkoutTooltips.m == nil || len(checkoutTooltips.m) >= maxCheckoutTooltips {
+		checkoutTooltips.m = make(map[checkoutTooltipKey]string, 64)
+	}
+	checkoutTooltips.m[key] = tip
+	checkoutTooltips.Unlock()
+	return tip
+}
+
+type checkoutTooltipKey struct {
+	tx   locales.Messages
+	disp SessionCheckoutDisplay
+}
+
+// maxCheckoutTooltips bounds the kept tooltips well above the branches a list
+// shows; the cache starts over when full.
+const maxCheckoutTooltips = 512
+
+var checkoutTooltips struct {
+	sync.Mutex
+	m map[checkoutTooltipKey]string
+}
+
+func formatSessionCheckoutTooltip(tx locales.Messages, disp SessionCheckoutDisplay) string {
 	if disp.IsWorktree {
 		if disp.WorktreePath != "" {
 			return tx.WtModeLockedTooltipFmt(disp.WorktreePath)

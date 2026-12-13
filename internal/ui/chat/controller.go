@@ -3,6 +3,7 @@
 package chat
 
 import (
+	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"sync"
@@ -29,6 +30,8 @@ type Controller struct {
 	cardMu               sync.Mutex
 	expandedCard         *agentExpandedCardState
 	mcpAppApprovedTools  map[string]map[string]bool
+	titleThemeMu         sync.Mutex
+	titleThemes          map[agentTitleThemeKey]*markdown.Theme
 }
 
 // New constructs a chat Controller wired to its platform/shell host and runtime.

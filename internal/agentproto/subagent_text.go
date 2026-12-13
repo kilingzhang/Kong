@@ -3,6 +3,7 @@ package agentproto
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 func IsRootAgentPath(agentPath string) bool {
@@ -85,6 +86,53 @@ func CleanSubagentResultPreview(raw string, maxRunes int) string {
 	if s == "" {
 		return ""
 	}
+	joined := s
+	if !previewTextIsClean(s) {
+		joined = cleanPreviewText(s)
+	}
+	if maxRunes <= 0 {
+		return joined
+	}
+	if utf8.RuneCountInString(joined) <= maxRunes {
+		return joined
+	}
+	runes := []rune(joined)
+	if maxRunes <= 3 {
+		return string(runes[:maxRunes])
+	}
+	return strings.TrimSpace(string(runes[:maxRunes-3])) + "..."
+}
+
+// previewTextIsClean reports whether cleanPreviewText would return s, a
+// trimmed and nonempty text, unchanged: one single-spaced line with no block
+// marker at its start and no emphasis or code markers. Most labels are
+// already clean, and lists clean every label each frame.
+func previewTextIsClean(s string) bool {
+	if s[0] == '#' || s[0] == '>' || strings.HasPrefix(s, "- ") || strings.HasPrefix(s, "* ") ||
+		strings.Contains(s, "**") || strings.Contains(s, "__") || strings.IndexByte(s, '`') >= 0 {
+		return false
+	}
+	return SingleSpaced(s)
+}
+
+// SingleSpaced reports whether s reads the same with its whitespace
+// collapsed, as strings.Join(strings.Fields(s), " ") collapses it: no space
+// at either end, and none but single ASCII spaces between words. Text drawn
+// every frame is usually in that form already, which this checks without
+// allocating.
+func SingleSpaced(s string) bool {
+	prevSpace := true // so a leading space counts as a run
+	for _, r := range s {
+		space := unicode.IsSpace(r)
+		if space && (r != ' ' || prevSpace) {
+			return false
+		}
+		prevSpace = space
+	}
+	return !prevSpace || s == ""
+}
+
+func cleanPreviewText(s string) string {
 	lines := strings.Split(s, "\n")
 	cleaned := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -106,16 +154,5 @@ func CleanSubagentResultPreview(raw string, maxRunes int) string {
 	joined = strings.ReplaceAll(joined, "**", "")
 	joined = strings.ReplaceAll(joined, "__", "")
 	joined = strings.ReplaceAll(joined, "`", "")
-	joined = strings.Join(strings.Fields(joined), " ")
-	if maxRunes <= 0 {
-		return joined
-	}
-	runes := []rune(joined)
-	if len(runes) <= maxRunes {
-		return joined
-	}
-	if maxRunes <= 3 {
-		return string(runes[:maxRunes])
-	}
-	return strings.TrimSpace(string(runes[:maxRunes-3])) + "..."
+	return strings.Join(strings.Fields(joined), " ")
 }

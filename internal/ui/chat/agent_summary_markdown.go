@@ -127,6 +127,14 @@ func (a *Controller) renderAgentTitleMarkdown(c *ui.Context, args AgentMarkdownR
 			FontSize(fontSize).FontWeight(fontWeight).TextColor(args.Tone).
 			MaxLines(maxLines).Ellipsis("…").MinWidth(0)
 	}
+	if maxLines == 1 && args.MarkdownOpts == nil {
+		// Lists draw every title each frame. One line of rich text needs only
+		// the theme, so the full options, whose links and tokens a one-line
+		// title never uses, are resolved only for a title that needs more.
+		if el, ok := toolcards.RenderSingleLineMarkdown(c, "# "+src, a.agentTitleTheme(t, fontSize, fontWeight, args.Tone), true); ok {
+			return el.IgnoreInput(true)
+		}
+	}
 	projectRoot := args.ProjectRoot
 	if projectRoot == "" && args.BlockID != "" {
 		projectRoot = a.agentBlockProjectRoot(args.BlockID, "")
@@ -142,17 +150,7 @@ func (a *Controller) renderAgentTitleMarkdown(c *ui.Context, args AgentMarkdownR
 			MaxLines(maxLines).Ellipsis("…").MinWidth(0)
 	}
 	theme := *opts.Theme
-	theme.FontSize = fontSize
-	theme.LineHeight = max(1.22, theme.LineHeight)
-	theme.BlockSpacing = 0.01
-	theme.ItemSpacing = 0.01
-	h := &theme.Headings[0]
-	h.Size = 1
-	h.Weight = fontWeight
-	h.Color = args.Tone
-	h.Top = 0.01
-	h.Bottom = 0.01
-	h.Rule = false
+	applyAgentTitleTheme(&theme, fontSize, fontWeight, args.Tone)
 	opts.Theme = &theme
 	el := toolcards.RenderAgentMarkdownElement(c, toolcards.AgentMarkdownElementOpts{
 		Source:       "# " + src,
@@ -168,12 +166,77 @@ func (a *Controller) renderAgentTitleMarkdown(c *ui.Context, args AgentMarkdownR
 	return el
 }
 
+// applyAgentTitleTheme sets theme to draw a title as its first heading: at
+// the title's size and weight, in tone, with no gaps or rule around it.
+func applyAgentTitleTheme(theme *markdown.Theme, fontSize float32, fontWeight int, tone ui.Color) {
+	theme.FontSize = fontSize
+	theme.LineHeight = max(1.22, theme.LineHeight)
+	theme.BlockSpacing = 0.01
+	theme.ItemSpacing = 0.01
+	h := &theme.Headings[0]
+	h.Size = 1
+	h.Weight = fontWeight
+	h.Color = tone
+	h.Top = 0.01
+	h.Bottom = 0.01
+	h.Rule = false
+}
+
+// agentTitleThemeKey is what a one-line title theme is built from.
+type agentTitleThemeKey struct {
+	look       AgentMdOptsKey
+	fontSize   float32
+	fontWeight int
+	tone       ui.Color
+}
+
+// maxAgentTitleThemes bounds the title themes kept: a few sizes and tones per
+// look. The cache starts over when full.
+const maxAgentTitleThemes = 64
+
+// agentTitleTheme returns the theme a one-line title draws with: the excerpt
+// theme set for the title, with tone applied as RenderAgentMarkdownElement
+// applies a tone override. Lists draw every title each frame, so the theme is
+// built once per look, size, weight, and tone, and is shared read-only.
+func (a *Controller) agentTitleTheme(t *ui.Theme, fontSize float32, fontWeight int, tone ui.Color) *markdown.Theme {
+	p := a.Host.ThemePalette(t.Dark, kit.Colors(t.Dark))
+	tones := a.Host.AgentChatTones(t, p)
+	key := agentTitleThemeKey{
+		look:       a.agentMarkdownLookKey(t.Dark, p, tones, true),
+		fontSize:   fontSize,
+		fontWeight: fontWeight,
+		tone:       tone,
+	}
+	a.titleThemeMu.Lock()
+	defer a.titleThemeMu.Unlock()
+	if th, ok := a.titleThemes[key]; ok {
+		return th
+	}
+	th := agentMarkdownTheme(key.look, p, tones, true, false)
+	applyAgentTitleTheme(th, fontSize, fontWeight, tone)
+	if tone.A != 0 {
+		toolcards.ApplyMarkdownTone(th, tone)
+	}
+	if a.titleThemes == nil || len(a.titleThemes) >= maxAgentTitleThemes {
+		a.titleThemes = make(map[agentTitleThemeKey]*markdown.Theme, 8)
+	}
+	a.titleThemes[key] = th
+	return th
+}
+
 // normalizeAgentTitleMarkdownSource keeps a title on one line and removes
 // leading block markers that would otherwise appear literally inside the
 // heading used to preserve the title's weight. Inline emphasis, code, and
 // links stay intact for the Markdown renderer.
 func normalizeAgentTitleMarkdownSource(raw string) string {
 	title := AgentSessionTitleText(raw)
+	if agentTitleIsNormalized(title) {
+		return title
+	}
+	return joinAgentTitleLines(title)
+}
+
+func joinAgentTitleLines(title string) string {
 	lines := strings.Split(strings.ReplaceAll(title, "\r\n", "\n"), "\n")
 	parts := make([]string, 0, len(lines))
 	for _, line := range lines {
@@ -183,6 +246,14 @@ func normalizeAgentTitleMarkdownSource(raw string) string {
 		}
 	}
 	return strings.TrimSpace(strings.Join(parts, " "))
+}
+
+// agentTitleIsNormalized reports whether joinAgentTitleLines would return
+// title unchanged: one line of single spaces, no surrounding
+// space, and no leading block marker. Titles are drawn every frame, and most
+// are already in that form.
+func agentTitleIsNormalized(title string) bool {
+	return agentproto.SingleSpaced(title) && stripAgentTitleBlockPrefix(title) == title
 }
 
 func stripAgentTitleBlockPrefix(src string) string {

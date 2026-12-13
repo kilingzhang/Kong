@@ -208,9 +208,19 @@ type Palette struct {
 	Info, InfoContainer, InfoOnContainer          ui.Color
 }
 
-// uiColors is the fallback palette matching Starlight Mist and Obsidian Dusk
-// default themes, while preserving the reference app's measured translucent glass optics.
+// Colors returns the fallback palette matching Starlight Mist and Obsidian
+// Dusk default themes, while preserving the reference app's measured translucent glass
+// optics. Views ask for it many times a frame, so both palettes are built once.
 func Colors(dark bool) Palette {
+	if dark {
+		return darkColors
+	}
+	return lightColors
+}
+
+var darkColors, lightColors = buildColors(true), buildColors(false)
+
+func buildColors(dark bool) Palette {
 	if dark {
 		return Palette{
 			Canvas: ui.Hex("#10131e"), Pane: ui.Hex("#131724"),

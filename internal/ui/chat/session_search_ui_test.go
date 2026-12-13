@@ -56,3 +56,27 @@ func TestAgentMatchingSessionsRespectsScopeAndSemanticHits(t *testing.T) {
 		t.Fatalf("expected only active session in active scope, got %v", active)
 	}
 }
+
+func TestAgentSessionSearchHitMatchesTheAppliedSearch(t *testing.T) {
+	host := newFakeChatHost()
+	ctrl, _ := newTestChatController(host)
+	ctrl.State.SidebarSearch.SessionScope = agentproto.SessionSearchScopeAll
+	ctrl.sessionSearch.appliedQuery = "alpha beta"
+	ctrl.sessionSearch.appliedScope = agentproto.SessionSearchScopeAll
+	ctrl.sessionSearch.hits = map[string]agentproto.SessionSearchHit{
+		"s1": {SessionID: "s1", Score: 0.8, Subtitle: "match"},
+	}
+	if hit, ok := ctrl.AgentSessionSearchHit("  alpha \t beta ", "s1"); !ok || hit.Subtitle != "match" {
+		t.Fatalf("hit for the applied query = %+v, %v; want the stored hit", hit, ok)
+	}
+	if _, ok := ctrl.AgentSessionSearchHit("alpha beta", "s2"); ok {
+		t.Fatal("a session without a hit reported one")
+	}
+	if _, ok := ctrl.AgentSessionSearchHit("alpha", "s1"); ok {
+		t.Fatal("a query other than the applied one reported a hit")
+	}
+	ctrl.State.SidebarSearch.SessionScope = agentproto.SessionSearchScopeActive
+	if _, ok := ctrl.AgentSessionSearchHit("alpha beta", "s1"); ok {
+		t.Fatal("a hit from another scope was reported")
+	}
+}

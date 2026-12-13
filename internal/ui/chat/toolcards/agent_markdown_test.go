@@ -1,11 +1,15 @@
 package toolcards
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 	"kong/internal/citation"
+	"pgregory.net/rapid"
 )
 
 func TestRenderAgentMarkdownElementRendersMarkdownAndKeepsTheme(t *testing.T) {
@@ -176,5 +180,127 @@ func TestRenderAgentMarkdownElementOneLineInColumnDoesNotOverflow(t *testing.T) 
 	}
 	if elBounds.W <= 0 || elBounds.X+elBounds.W > dur.X+0.5 {
 		t.Fatalf("one-line Markdown in Column overflowed into trailing text: el=%+v dur=%+v", elBounds, dur)
+	}
+}
+
+// markdownProbeAlphabet mixes plain text with every byte that can start
+// Markdown syntax, so random lines exercise both sides of plainMarkdownLine.
+var markdownProbeAlphabet = []string{
+	"a", "b", "w", "g", "h", "G", "H", "x", "1", "9", " ", "  ", "-", "+", "=", ".", ")",
+	":", "/", "#", "@", "`", "*", "_", "[", "]", "(", "!", "<", ">", "&", "~", "$", "|", "\\",
+	"^", "\t", "\n", "\x00", "www.", "://", "http", "GH-", "&amp;", "中", "é", "…", " ",
+}
+
+func TestPlainMarkdownLineMatchesParser(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		// Half the lines draw only from bytes the shortcut accepts, so plain
+		// lines are common enough to test the claim, not just the rejections.
+		alphabet := markdownProbeAlphabet
+		if rapid.Bool().Draw(rt, "plainish") {
+			alphabet = []string{"a", "w", "g", "h", "G", "1", " ", "-", "+", "=", ".", ")", ":", "/", "中", "é", "…"}
+		}
+		parts := rapid.SliceOfN(rapid.SampledFrom(alphabet), 1, 12).Draw(rt, "parts")
+		prefix := rapid.SampledFrom([]string{"", "# ", "## ", "###### ", "####### ", "#"}).Draw(rt, "prefix")
+		src := prefix + strings.Join(parts, "")
+		text, level, ok := plainMarkdownLine(src)
+		if !ok {
+			return
+		}
+		for _, streaming := range []bool{false, true} {
+			doc := parser.New(parser.Default | parser.ExtDollarMath)
+			doc.SetStreaming(streaming)
+			doc.Set(src)
+			if doc.Len() != 2 {
+				rt.Fatalf("plain %q parsed to %d blocks (streaming=%v)", src, doc.Len()-1, streaming)
+			}
+			blk := doc.Block(1)
+			wantKind := parser.Paragraph
+			if level > 0 {
+				wantKind = parser.Heading
+			}
+			if blk.Kind != wantKind || (level > 0 && blk.Level != level) {
+				rt.Fatalf("plain %q parsed as kind %v level %d, want level %d (streaming=%v)", src, blk.Kind, blk.Level, level, streaming)
+			}
+			inl := doc.Inlines(1)
+			if len(inl) != 1 || inl[0].Kind != parser.Text || inl[0].Text != text {
+				rt.Fatalf("plain %q parsed to inlines %+v, want one text %q (streaming=%v)", src, inl, text, streaming)
+			}
+		}
+	})
+}
+
+func TestPlainMarkdownLineSendsSyntaxToTheParser(t *testing.T) {
+	for _, src := range []string{
+		"# **Ship** notes", "# see https://example.com", "# www.example.com", "# fix GH-12",
+		"# ping @kong", "# issue #4", "# a | b", "# x &amp; y", "# trailing #", "#nospace",
+		"- item", "1. item", "+ item", "=== ", "# ", "",
+	} {
+		if _, _, ok := plainMarkdownLine(src); ok {
+			t.Errorf("plainMarkdownLine(%q) = plain, want the parser", src)
+		}
+	}
+	for _, src := range []string{"# Fix the login page", "Release 0.2.61: notes", "## 中文标题 and more", "# ship-it"} {
+		if _, _, ok := plainMarkdownLine(src); !ok {
+			t.Errorf("plainMarkdownLine(%q) = syntax, want plain", src)
+		}
+	}
+}
+
+// TestSingleLineShortcutsDrawLikeTheFullPath draws each title three ways and
+// requires identical pixels, at a width that fits the title and one that cuts
+// it with an ellipsis: through the parser, through RenderAgentMarkdownElement
+// with a tone override, and through RenderSingleLineMarkdown with the tone
+// already in the theme. Plain titles take the no-parse shortcut in the last
+// two; titles with syntax take the cached parse.
+func TestSingleLineShortcutsDrawLikeTheFullPath(t *testing.T) {
+	tone := ui.Hex("#2a5db0")
+	for _, title := range []string{
+		"Fix the login page",
+		"Release 0.2.61: notes for the beta build",
+		"中文标题 with mixed text and a long tail to cut",
+		"**Ship** `v2` notes",
+		"Scale topic #00042",
+		"Fix GH-12 for @kong",
+	} {
+		for _, width := range []float32{360, 120} {
+			draw := func(way int) []byte {
+				tester := ui.NewTester(func(c *ui.Context) {
+					ui.Row(c).Width(width).Height(20).AlignItems(ui.Center).Children(func() {
+						th := *markdown.DefaultTheme(c.Theme())
+						th.FontSize = 13
+						th.Headings[0].Size, th.Headings[0].Weight = 1, 600
+						toned := th
+						ApplyMarkdownTone(&toned, tone)
+						var ok bool
+						switch way {
+						case 0:
+							_, ok = renderParsedSingleLine(c, "# "+title, &markdown.Options{Theme: &toned}, true)
+						case 1:
+							RenderAgentMarkdownElement(c, AgentMarkdownElementOpts{
+								Source: "# " + title, Opts: &markdown.Options{Theme: &th},
+								Tone: tone, ToneOverride: true, MaxLines: 1, Streaming: true,
+							})
+							ok = true
+						case 2:
+							_, ok = RenderSingleLineMarkdown(c, "# "+title, &toned, true)
+						}
+						if !ok {
+							t.Fatalf("title %q took the full renderer (way %d)", title, way)
+						}
+					})
+				}, int(width)+20, 40)
+				tester.Frame()
+				return tester.Image().Pix
+			}
+			parsed := draw(0)
+			if bytes.Count(parsed, parsed[:4]) == len(parsed)/4 {
+				t.Fatalf("title %q at width %v drew nothing", title, width)
+			}
+			for way := 1; way <= 2; way++ {
+				if !bytes.Equal(parsed, draw(way)) {
+					t.Errorf("title %q at width %v draws differently (way %d)", title, width, way)
+				}
+			}
+		}
 	}
 }

@@ -464,72 +464,77 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 	tx, activeSess, hasActiveSess, q, ql := pc.tx, pc.activeSess, pc.hasActiveSess, pc.q, pc.ql
 	scope := s.h.SessionSearchScope()
 	working, pinned, recents, scheduled, settled, _ := s.ShelfBucketsFull()
-	ordered := make([]agentproto.Session, 0, len(working)+len(pinned)+len(recents)+len(scheduled)+len(settled))
+	// Candidates point into the source lists: a session is a large record,
+	// and a keystroke can scan every session the client knows.
+	type candidate struct {
+		sess   *agentproto.Session
+		hit    agentproto.SessionSearchHit
+		hasHit bool
+		score  float64
+	}
+	ordered := make([]candidate, 0, len(working)+len(pinned)+len(recents)+len(scheduled)+len(settled))
 	seen := make(map[string]bool, cap(ordered))
-	appendSession := func(sess agentproto.Session) {
+	appendSession := func(sess *agentproto.Session) {
 		if sess.ID == "" || sess.IsHiddenChild() || seen[sess.ID] {
 			return
 		}
-		if !agentproto.SessionInSearchScope(sess, scope) {
+		if !agentproto.SessionInSearchScope(*sess, scope) {
 			return
 		}
-		if s.h.IsRemoteHostConfirmedOffline(kit.AgentSessionServerID(sess)) {
+		if s.h.IsRemoteHostConfirmedOffline(kit.AgentSessionServerID(*sess)) {
 			return
 		}
 		idMatch := ql != "" && (strings.Contains(strings.ToLower(sess.ID), ql) ||
 			strings.Contains(strings.ToLower(sess.ActiveNativeThreadID()), ql))
-		if s.h.IsUntouchedEmptySession(sess) && !idMatch {
+		if s.h.IsUntouchedEmptySession(*sess) && !idMatch {
 			return
 		}
-		_, hasHit := s.h.SessionSearchHit(q, sess.ID)
-		proj, hasProj := s.h.FindProject(sess.ProjectID)
-		if !hasHit && ql != "" && (!hasProj || !s.h.SessionMatchesQuery(sess, proj, ql)) {
-			return
+		hit, hasHit := s.h.SessionSearchHit(q, sess.ID)
+		if !hasHit && ql != "" {
+			proj, hasProj := s.h.FindProject(sess.ProjectID)
+			if !hasProj || !s.h.SessionMatchesQuery(*sess, proj, ql) {
+				return
+			}
 		}
 		seen[sess.ID] = true
-		ordered = append(ordered, sess)
+		ordered = append(ordered, candidate{sess: sess, hit: hit, hasHit: hasHit})
+	}
+	appendAll := func(list []agentproto.Session) {
+		for i := range list {
+			appendSession(&list[i])
+		}
 	}
 	for _, bucket := range [][]agentproto.Session{working, pinned, recents, scheduled, settled} {
-		for _, sess := range bucket {
-			appendSession(sess)
-		}
+		appendAll(bucket)
 	}
 	// Ensure sessions hidden behind an active sidebar project filter stay reachable in Cmd+K.
-	for _, sess := range s.h.IndexSessions() {
-		appendSession(sess)
-	}
+	appendAll(s.h.IndexSessions())
 	if scope == agentproto.SessionSearchScopeAll {
-		for _, sess := range s.h.IndexArchivedSessions() {
-			appendSession(sess)
-		}
+		appendAll(s.h.IndexArchivedSessions())
 	}
 	// Archived hits can be absent from the client index; the search RPC carries
 	// the sessions needed to open them.
-	for _, sess := range s.h.SessionSearchSessions(q) {
-		appendSession(sess)
-	}
+	appendAll(s.h.SessionSearchSessions(q))
 	if ql != "" {
-		scores := make(map[string]float64, len(ordered))
-		for _, sess := range ordered {
-			hit, ok := s.h.SessionSearchHit(q, sess.ID)
-			if ok {
-				scores[sess.ID] = hit.Score
-			} else {
-				scores[sess.ID] = 0.5
+		for i := range ordered {
+			ordered[i].score = 0.5
+			if ordered[i].hasHit {
+				ordered[i].score = ordered[i].hit.Score
 			}
 		}
 		sort.SliceStable(ordered, func(i, j int) bool {
-			si, sj := scores[ordered[i].ID], scores[ordered[j].ID]
+			si, sj := ordered[i].score, ordered[j].score
 			if si != sj {
 				return si > sj
 			}
-			return max(ordered[i].UpdatedAt, ordered[i].CreatedAt) > max(ordered[j].UpdatedAt, ordered[j].CreatedAt)
+			a, b := ordered[i].sess, ordered[j].sess
+			return max(a.UpdatedAt, a.CreatedAt) > max(b.UpdatedAt, b.CreatedAt)
 		})
 	}
 
 	sessions := make([]PaletteEntry, 0, len(ordered))
-	for _, sess := range ordered {
-		hit, hasHit := s.h.SessionSearchHit(q, sess.ID)
+	for _, cand := range ordered {
+		sess, hit, hasHit := *cand.sess, cand.hit, cand.hasHit
 		proj, hasProj := s.h.FindProject(sess.ProjectID)
 		projectName := ""
 		if hasProj {
