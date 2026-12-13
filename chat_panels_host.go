@@ -479,6 +479,13 @@ func (h *gitPanelHost) SendReviewCommentsToAgent(c *ui.Context, blockID, formatt
 		}
 	}
 	if targetChat == nil {
+		if wb := h.a.wsCtrl().WorkbenchContainingBlock(blk.ID); wb != nil {
+			if chatID := h.a.wsCtrl().SummonWorkbenchChat(wb.Key); chatID != "" {
+				targetChat = wl.Blocks[chatID]
+			}
+		}
+	}
+	if targetChat == nil {
 		for _, cand := range wl.Blocks {
 			if cand != nil && cand.Kind == blockKindAgentChat {
 				targetChat = cand

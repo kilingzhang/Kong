@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -111,6 +112,10 @@ func (h *explorerHost) FetchNodeMediaToCache(ctx context.Context, serverID, remo
 
 func (h *explorerHost) RemoteMediaStreamURL(serverID, path string) string {
 	return h.a.gwMgr().RemoteMediaStreamURL(serverID, path)
+}
+
+func (h *explorerHost) ProxyNodeFile(ctx context.Context, w http.ResponseWriter, r *http.Request, serverID, remotePath string) error {
+	return h.a.gwMgr().ProxyNodeFile(ctx, w, r, serverID, remotePath)
 }
 
 func (h *explorerHost) CachedFileExists(absPath string) bool {
@@ -298,6 +303,24 @@ func (h *explorerHost) SetExplorerServerID(blockID, serverID string) {
 	}
 }
 
+func (h *explorerHost) SetExplorerRoot(blockID, rootPath string) {
+	if blk := h.blockByID(blockID); blk != nil {
+		blk.ExplorerRoot = rootPath
+	}
+	ws := h.a.wsCtrl()
+	if wb := ws.WorkbenchContainingBlock(blockID); wb != nil && wb.Mode == kit.WorkbenchModeHost && (wb.RootPath == "" || wb.RootPath == "~") {
+		wb.RootPath = rootPath
+		if rpBlk := ws.FindBlockIncludingHidden(wb.BlockID); rpBlk != nil {
+			rpBlk.ExplorerRoot = rootPath
+		}
+		if wb.DockedChatID != "" {
+			if chatBlk := ws.FindBlockIncludingHidden(wb.DockedChatID); chatBlk != nil {
+				chatBlk.ExplorerRoot = rootPath
+			}
+		}
+	}
+}
+
 func (h *explorerHost) SetExplorerExpanded(blockID string, expanded map[string]bool) {
 	if blk := h.blockByID(blockID); blk != nil {
 		blk.ExplorerExpanded = expanded
@@ -411,6 +434,10 @@ func (h *explorerHost) SetFilePreviewBlockMeta(blockID, serverID, filePath, turn
 
 func (h *explorerHost) RecordWorkspaceNav() {
 	h.a.chatCtrl().RecordWorkspaceNav()
+}
+
+func (h *explorerHost) PostUIUpdate(fn func()) {
+	h.a.postHubUIUpdate(fn)
 }
 
 func (h *explorerHost) InvalidateAllWindows() {
@@ -622,7 +649,8 @@ func (h *explorerHost) SyncPanelEditorSelection(c *ui.Context, blockID string, s
 }
 
 func (h *explorerHost) CanAddToChat(blockID string) bool {
-	return h.a.chatCtrl().FileChatTarget(blockID) != nil
+	chats := h.a.chatCtrl()
+	return chats.FileChatTarget(blockID) != nil || chats.Host.CanSummonWorkbenchChatForBlock(blockID)
 }
 
 func (h *explorerHost) PanelSelection(blockID string) (kit.TextSelectionSource, string, bool) {
@@ -631,9 +659,16 @@ func (h *explorerHost) PanelSelection(blockID string) (kit.TextSelectionSource, 
 
 func (h *explorerHost) AddToChat(c *ui.Context, blockID string, source kit.TextSelectionSource, text string) {
 	chats := h.a.chatCtrl()
+	target := chats.FileChatTarget(blockID)
+	if target == nil {
+		target = chats.Host.SummonWorkbenchChatForBlock(blockID)
+	}
+	if target == nil {
+		return
+	}
 	// Adding a file reference and annotating it are one action: the comment
 	// editor opens on the citation that was just inserted.
-	chats.AddFileToChatAndComment(c, chats.FileChatTarget(blockID), source, text, ui.Rect{})
+	chats.AddFileToChatAndComment(c, target, source, text, ui.Rect{})
 }
 
 var _ explorer.Host = (*explorerHost)(nil)

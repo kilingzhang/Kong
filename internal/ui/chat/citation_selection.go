@@ -138,7 +138,8 @@ func builtInCiteSelectionAction(a *Controller, tx locales.Messages, blk *kit.UIB
 		return nil
 	}
 	targetChat := a.resolveSelectionTargetChat(blk, sel.OwnerChat)
-	if targetChat == nil {
+	canSummon := targetChat == nil && blk != nil && a.Host.CanSummonWorkbenchChatForBlock(blk.ID)
+	if targetChat == nil && !canSummon {
 		return nil
 	}
 	if sel.Source.FilePath != "" {
@@ -155,7 +156,14 @@ func builtInCiteSelectionAction(a *Controller, tx locales.Messages, blk *kit.UIB
 			Disabled: tooLong,
 			Order:    10,
 			OnInvoke: func(c *ui.Context, _ *kit.UIBlock, _ *PaneView, selCtx ChatSelectionContext) {
-				a.AddFileToChatAndComment(c, targetChat, selCtx.Source, selCtx.Text, selCtx.Bounds)
+				dst := targetChat
+				if dst == nil && blk != nil {
+					dst = a.Host.SummonWorkbenchChatForBlock(blk.ID)
+				}
+				if dst == nil {
+					return
+				}
+				a.AddFileToChatAndComment(c, dst, selCtx.Source, selCtx.Text, selCtx.Bounds)
 				if selCtx.Clear != nil {
 					selCtx.Clear()
 				}
@@ -171,7 +179,14 @@ func builtInCiteSelectionAction(a *Controller, tx locales.Messages, blk *kit.UIB
 		Accent:  false,
 		Order:   10,
 		OnInvoke: func(c *ui.Context, _ *kit.UIBlock, _ *PaneView, selCtx ChatSelectionContext) {
-			a.citePanelSelectionToChat(c, targetChat, selCtx)
+			dst := targetChat
+			if dst == nil && blk != nil {
+				dst = a.Host.SummonWorkbenchChatForBlock(blk.ID)
+			}
+			if dst == nil {
+				return
+			}
+			a.citePanelSelectionToChat(c, dst, selCtx)
 		},
 	}
 }
@@ -229,6 +244,7 @@ func (a *Controller) attachCitationSelection(c *ui.Context, blk *kit.UIBlock, pv
 	}
 	chatCol.OnSelectionChange(func(parts []ui.SelectedText) {
 		pv.MdLayout.HasChatSelection = len(parts) > 0
+		pv.MdLayout.selectedTurnKeys = selectedTurnKeysForParts(pv, parts)
 		previous := pv.Citations.citationSelection
 		prevText := pv.MdLayout.chatSelectionText
 		pv.Citations.citationSelection = a.agentCaptureCitation(c, blk, pv, sessionID, parts)
@@ -237,6 +253,38 @@ func (a *Controller) attachCitationSelection(c *ui.Context, blk *kit.UIBlock, pv
 			c.Invalidate()
 		}
 	})
+}
+
+// selectedTurnKeysForParts finds the timeline turns that hold the selected
+// text. Those turns stay live while the selection exists so scrolling cannot
+// collapse them and drop the selection; other turns keep their virtualization.
+func selectedTurnKeysForParts(pv *PaneView, parts []ui.SelectedText) map[string]struct{} {
+	if pv == nil || len(parts) == 0 || len(pv.MdLayout.turnElementKeys) == 0 {
+		return nil
+	}
+	var keys map[string]struct{}
+	add := func(id uint64) bool {
+		key := pv.MdLayout.turnElementKeys[id]
+		if key == "" {
+			return false
+		}
+		if keys == nil {
+			keys = make(map[string]struct{}, 1)
+		}
+		keys[key] = struct{}{}
+		return true
+	}
+	for _, part := range parts {
+		if add(part.ID) {
+			continue
+		}
+		for _, ancestor := range part.Ancestors {
+			if add(ancestor) {
+				break
+			}
+		}
+	}
+	return keys
 }
 
 func (a *Controller) agentCaptureCitation(

@@ -276,3 +276,43 @@ func (h *chatHost) PruneParkedSideChatPanes(ownerKey string, stash *kit.SessionP
 }
 func (h *chatHost) PruneStaleRightPanelSideChats()              { h.a.wsCtrl().PruneStaleRightPanelSideChats() }
 func (h *chatHost) ReconcilePaneProjectPicker(blk *kit.UIBlock) { h.a.wsCtrl().ReconcilePaneProjectPicker(blk) }
+func (h *chatHost) ParkActiveWorkbenchForSessionSwitch(win *kit.WorkspaceWindow) bool {
+	return h.a.wsCtrl().ParkActiveWorkbenchForSessionSwitch(win)
+}
+func (h *chatHost) SyncWorkbenchProjectID(wbKey, projectID string) {
+	ws := h.a.wsCtrl()
+	if wb := ws.Workbenches[wbKey]; wb != nil && projectID != "" {
+		wb.ProjectID = projectID
+		if blk := ws.FindBlockIncludingHidden(wb.BlockID); blk != nil {
+			blk.ProjectID = projectID
+		}
+		if wb.DockedChatID != "" {
+			if cblk := ws.FindBlockIncludingHidden(wb.DockedChatID); cblk != nil {
+				cblk.ProjectID = projectID
+			}
+		}
+	}
+}
+func (h *chatHost) WorkbenchDockedChatForBlock(blockID string) *kit.UIBlock {
+	ws := h.a.wsCtrl()
+	wb := ws.WorkbenchContainingBlock(blockID)
+	if wb == nil || !wb.ChatOpen || wb.DockedChatID == "" {
+		return nil
+	}
+	return h.a.layout.Blocks[wb.DockedChatID]
+}
+func (h *chatHost) CanSummonWorkbenchChatForBlock(blockID string) bool {
+	return h.a.wsCtrl().WorkbenchContainingBlock(blockID) != nil
+}
+func (h *chatHost) SummonWorkbenchChatForBlock(blockID string) *kit.UIBlock {
+	ws := h.a.wsCtrl()
+	wb := ws.WorkbenchContainingBlock(blockID)
+	if wb == nil {
+		return nil
+	}
+	chatID := ws.SummonWorkbenchChat(wb.Key)
+	if chatID == "" {
+		return nil
+	}
+	return h.a.layout.Blocks[chatID]
+}

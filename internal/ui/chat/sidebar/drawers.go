@@ -448,7 +448,7 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 			ui.Box(c.Key("phone-root-footer-hairline")).Absolute().Left(-14).Right(-14).Top(0).Height(0.5).
 				Background(p.Border.Alpha(0.65)).IgnoreInput(true)
 		}
-		leftRow := ui.Row(c.Key("sidebar-footer-left")).Grow(1).MinWidth(buttonSize).AlignItems(ui.Center)
+		leftRow := ui.Row(c.Key("sidebar-footer-left")).Grow(1).MinWidth(buttonSize).Gap(4).AlignItems(ui.Center)
 		leftRow.Children(func() {
 			appBtn := ui.ButtonBase(c.Key("sidebar-theme-toggle")).Size(buttonSize, buttonSize).Radius(btnRadius).Center().
 				Label(tx.SidebarToggleAppearance()).Tooltip(tx.SidebarToggleAppearance())
@@ -474,6 +474,8 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 				}
 				s.h.PreferencesChanged()
 			})
+
+			s.renderSidebarOpenFolderButton(c, p, tx, buttonSize, btnRadius, disableMotion, footerIconTone)
 		})
 
 		actionGap := float32(4)

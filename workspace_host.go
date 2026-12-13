@@ -350,8 +350,22 @@ func (h *workspaceHost) CallServerNode(ctx context.Context, serverID, method str
 func (h *workspaceHost) FindProject(id string) (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentFindProject(id)
 }
+func (h *workspaceHost) MatchProjectByRoot(serverID, rootPath string) (agentproto.Project, bool) {
+	return h.a.chatCtrl().AgentMatchProjectByRoot(serverID, rootPath)
+}
 func (h *workspaceHost) FindSession(id string) (agentproto.Session, bool) {
 	return h.a.chatCtrl().AgentFindSession(id)
+}
+func (h *workspaceHost) SessionActivity(sessionID string) (running, unread bool) {
+	c := h.a.chatCtrl()
+	if sessionID == "" {
+		return false, false
+	}
+	if sess, ok := c.AgentFindSession(sessionID); ok {
+		running = sess.HasActiveWork()
+		unread = sess.HasUnread
+	}
+	return running, unread
 }
 func (h *workspaceHost) DefaultProject() (agentproto.Project, bool) {
 	return h.a.chatCtrl().AgentDefaultProject()
@@ -465,6 +479,23 @@ func (h *workspaceHost) ParkAndSavePaneDraft(blk *kit.UIBlock) {
 }
 func (h *workspaceHost) SwitchBlockSession(blk *kit.UIBlock, sessionID string) {
 	h.a.chatCtrl().SwitchBlockSession(blk, sessionID)
+}
+func (h *workspaceHost) BindWorkspaceSession(sessionID, preferredBlockID string) {
+	h.a.chatCtrl().BindWorkspaceSession(sessionID, preferredBlockID)
+}
+func (h *workspaceHost) RenderWorkbenchSessionSwitcher(c *ui.Context, anchor ui.Element, opts workspace.WorkbenchSessionSwitcherOpts) {
+	h.a.chatCtrl().RenderWorkbenchSessionSwitcher(c, anchor, chat.WorkbenchSessionSwitcherArgs{
+		Theme:    opts.Theme,
+		Pal:      opts.Pal,
+		Tones:    kit.AgentTones(opts.Tones),
+		Tx:       opts.Tx,
+		BlockID:  opts.BlockID,
+		ServerID: opts.ServerID,
+		RootPath: opts.RootPath,
+		ProjID:   opts.ProjID,
+		SessID:   opts.SessID,
+		Open:     opts.Open,
+	})
 }
 func (h *workspaceHost) ChatBlockForSessionInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock {
 	return h.a.chatCtrl().ChatBlockForSessionInWindow(win, sessionID)

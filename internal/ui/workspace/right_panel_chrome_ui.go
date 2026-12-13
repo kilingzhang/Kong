@@ -19,10 +19,7 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 		win = wl.ActiveWindow()
 	}
 	ownerChat := w.ResolveRightPanelOwnerChat(wl, blk)
-	sid, root, _, hasProj := w.AgentBlockEffectiveServerAndRoot(ownerChat)
-	if !hasProj && blk.ProjectID != "" {
-		sid, root, _, hasProj = w.AgentBlockEffectiveServerAndRoot(blk)
-	}
+	sid, root, _, hasProj := w.resolveRightPanelContext(wl, blk, ownerChat)
 	var sum kongrpc.FSGitSummaryOutput
 	if root != "" && !w.PhoneShell.NavAnimating {
 		sum, _, _ = w.host.GitSummary(sid, root, "HEAD", false)
@@ -91,9 +88,17 @@ func (w *Controller) RenderRightPanelBlock(c *ui.Context, blk *kit.UIBlock, opts
 		headerActionTone: headerActionTone, hdrHeight: hdrHeight, contentPaneW: contentPaneW,
 		topSafeInset: opts.TopSafeInset, safeLeft: opts.SafeLeft,
 		safeRight: opts.SafeRight, bottomPad: opts.BottomPad,
+		titleBar: rpTitleBarChrome{
+			reserveLeft:       opts.ReserveTitleBarLft,
+			reserveRight:      reserveTitleBarRight,
+			showSidebarToggle: opts.ShowSidebarToggle,
+			sidebarShown:      opts.SidebarShown,
+		},
 		flags: rightPanelRenderFlags{
-			fadeContent: fadeContent, reserveTitleBarRight: reserveTitleBarRight,
-			touch: touch, showBackBtn: showBackBtn, fullScreenPhonePage: opts.FullScreenPhonePage,
+			fadeContent:         fadeContent,
+			touch:               touch,
+			showBackBtn:         showBackBtn,
+			fullScreenPhonePage: opts.FullScreenPhonePage,
 		},
 	}
 	w.bindRightPanelWindowShortcuts(c, rc)

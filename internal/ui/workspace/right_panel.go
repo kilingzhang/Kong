@@ -89,6 +89,7 @@ func (w *Controller) RightPanelOwningSubBlock(subBlockID string) string {
 func (w *Controller) RegisterRightPanelSubBlock(rpBlockID string, kind string, ownerChat *kit.UIBlock) *kit.UIBlock {
 	wl := w.EnsureLayout()
 	subBlk := wl.CreateBlock(kind)
+	rpBlk := wl.Blocks[rpBlockID]
 	if ownerChat != nil {
 		sid, _, proj, hasProj := w.AgentBlockEffectiveServerAndRoot(ownerChat)
 		subBlk.ServerID = sid
@@ -96,6 +97,21 @@ func (w *Controller) RegisterRightPanelSubBlock(rpBlockID string, kind string, o
 			subBlk.ProjectID = proj.ID
 		}
 		w.BindAuxiliaryBlockOwnerFromAnchor(subBlk, ownerChat)
+	}
+	if rpBlk != nil {
+		if subBlk.ServerID == "" || ownerChat == nil {
+			subBlk.ServerID = kit.ServerIDForBlock(rpBlk)
+		}
+		if subBlk.ProjectID == "" && rpBlk.ProjectID != "" {
+			subBlk.ProjectID = rpBlk.ProjectID
+		}
+		if rpBlk.WorkbenchKey != "" {
+			subBlk.WorkbenchKey = rpBlk.WorkbenchKey
+			subBlk.WorkbenchMode = rpBlk.WorkbenchMode
+			if kind != kit.BlockKindAgentChat && subBlk.ExplorerRoot == "" && rpBlk.ExplorerRoot != "" {
+				subBlk.ExplorerRoot = rpBlk.ExplorerRoot
+			}
+		}
 	}
 	if w.RPSubBlockParents == nil {
 		w.RPSubBlockParents = make(map[string]string)
@@ -400,6 +416,39 @@ func (w *Controller) pruneHiddenRightPanels() {
 	}
 }
 
+func (w *Controller) parkRightPanelSurfaces(wl *kit.WorkspaceLayout, rpID string, store map[string]*kit.UIBlock) {
+	if w == nil || wl == nil || rpID == "" {
+		return
+	}
+	rp := w.RightPanels[rpID]
+	if rp == nil {
+		return
+	}
+	for _, s := range rp.Surfaces {
+		if s.Kind == RPKindRemoteDesktop {
+			w.host.RDPauseIfEmbedded(rpID, s.ID)
+		}
+		if s.Kind == RPKindDevice {
+			w.host.SimDevPauseView(s.DevView)
+		}
+		if s.SubBlockID == "" {
+			continue
+		}
+		sub := wl.Blocks[s.SubBlockID]
+		if sub == nil {
+			continue
+		}
+		w.detachAndParkSessionBlock(sub)
+		if sub.Kind == kit.BlockKindWireInspector {
+			w.host.CloseWireInspectorBlock(sub)
+		}
+		if store != nil {
+			store[sub.ID] = sub
+		}
+		delete(wl.Blocks, sub.ID)
+	}
+}
+
 func (w *Controller) hideRightPanelBlock(win *kit.WorkspaceWindow, rpBlk, anchorBlk *kit.UIBlock) bool {
 	if w == nil || win == nil || rpBlk == nil || rpBlk.Kind != kit.BlockKindRightPanel {
 		return false
@@ -451,33 +500,7 @@ func (w *Controller) hideRightPanelBlock(win *kit.WorkspaceWindow, rpBlk, anchor
 		SubBlocks: make(map[string]*kit.UIBlock),
 		SplitPct:  splitPct,
 	}
-	for _, s := range rp.Surfaces {
-		if s.Kind == RPKindRemoteDesktop {
-			w.host.RDPauseIfEmbedded(rpBlk.ID, s.ID)
-		}
-		if s.Kind == RPKindDevice {
-			w.host.SimDevPauseView(s.DevView)
-		}
-		if s.SubBlockID == "" {
-			continue
-		}
-		sub := wl.Blocks[s.SubBlockID]
-		if sub == nil {
-			continue
-		}
-		switch sub.Kind {
-		case kit.BlockKindAgentChat:
-			w.host.ParkAndSavePaneDraft(sub)
-		case kit.BlockKindTerminal:
-			w.host.TerminalDetachView(sub.ID)
-		case kit.BlockKindFilePreview, kit.BlockKindExplorer:
-			w.host.DetachPreviewMedia(sub.ID)
-		case kit.BlockKindWireInspector:
-			w.host.CloseWireInspectorBlock(sub)
-		}
-		hidden.SubBlocks[sub.ID] = sub
-		delete(wl.Blocks, sub.ID)
-	}
+	w.parkRightPanelSurfaces(wl, rpBlk.ID, hidden.SubBlocks)
 	delete(wl.Blocks, rpBlk.ID)
 
 	ownerKey := w.rightPanelHiddenOwnerKey(win, rpBlk, anchorBlk)
@@ -627,6 +650,9 @@ func (w *Controller) ToggleWorkspaceRightPanel(blockID string) string {
 		return ""
 	}
 	if blk := wl.Blocks[blockID]; blk != nil && blk.Kind == kit.BlockKindRightPanel {
+		if kit.IsStandaloneWorkbenchBlock(blk) {
+			return ""
+		}
 		if owner := w.OwningChatBlockInWindow(win, blk); owner != nil {
 			anchorBlk = owner
 		}
@@ -676,6 +702,26 @@ func (w *Controller) EnsureWorkspaceRightPanelOpen(blockID string) string {
 	}
 	if win == nil {
 		return ""
+	}
+	if wb := w.WorkbenchContainingBlock(blockID); wb != nil {
+		if !w.IsWorkbenchActive(wb.Key) {
+			w.ActivateWorkbench(wb.Key)
+			win = wl.WindowContainingBlock(wb.BlockID)
+		}
+		if wb.BlockID != "" && wl.Blocks[wb.BlockID] != nil {
+			if win != nil {
+				wl.ActiveWindowID = win.ID
+				win.FocusedBlockID = wb.BlockID
+				if win.ZoomedBlockID != "" && win.ZoomedBlockID != wb.BlockID {
+					win.ZoomedBlockID = ""
+				}
+			}
+			w.EnsureRightPanelPane(wb.BlockID)
+			w.EnterPhoneThreadView()
+			w.host.RecordWorkspaceNav()
+			w.host.InvalidateAllWindows()
+			return wb.BlockID
+		}
 	}
 	chatBlk := w.ResolveWorkspaceChatBlock(win, blockID)
 	anchorBlk := chatBlk

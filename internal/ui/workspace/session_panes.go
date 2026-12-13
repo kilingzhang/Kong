@@ -31,6 +31,22 @@ func (w *Controller) FindBlockIncludingHidden(blockID string) *kit.UIBlock {
 			return stash.Blocks[blockID]
 		}
 	}
+	for _, wb := range w.Workbenches {
+		if wb == nil {
+			continue
+		}
+		if wb.ParkedDockedChat != nil && wb.ParkedDockedChat.ID == blockID {
+			return wb.ParkedDockedChat
+		}
+		if wb.Layout != nil && wb.Layout.Blocks[blockID] != nil {
+			return wb.Layout.Blocks[blockID]
+		}
+	}
+	for _, parked := range w.ParkedPrimaryChats {
+		if parked != nil && parked.Blocks[blockID] != nil {
+			return parked.Blocks[blockID]
+		}
+	}
 	return nil
 }
 
@@ -132,7 +148,7 @@ func (w *Controller) CountPrimaryChatBlocksInWindow(win *kit.WorkspaceWindow) in
 		var ids []string
 		kit.CollectLeafBlockIDs(layer.Layout, &ids)
 		for _, id := range ids {
-			if b := w.host.Layout().Blocks[id]; b != nil && b.Kind == kit.BlockKindAgentChat && !w.IsCompanionBlock(b) {
+			if b := w.host.Layout().Blocks[id]; b != nil && b.Kind == kit.BlockKindAgentChat && !w.IsCompanionBlock(b) && !kit.IsWorkbenchDockedChatBlock(b) {
 				count++
 			}
 		}
@@ -144,7 +160,7 @@ func (w *Controller) CountPrimaryChatBlocksInWindow(win *kit.WorkspaceWindow) in
 // for any auxiliary or companion pane, plus whether blk is a companion chat and
 // whether blk participates in session-scoped layout ownership.
 func (w *Controller) BlockOwnerSlot(blk *kit.UIBlock) (ownerSessionID, ownerChatBlockID string, isCompanion, isAuxiliary bool) {
-	if blk == nil {
+	if blk == nil || blk.WorkbenchKey != "" {
 		return "", "", false, false
 	}
 	isCompanion = w.IsCompanionBlock(blk)
@@ -235,6 +251,10 @@ func (w *Controller) BindAuxiliaryBlockOwnerFromAnchor(blk, anchorBlk *kit.UIBlo
 		return
 	}
 	blk.ServerID = kit.ServerIDForBlock(anchorBlk)
+	if anchorBlk.WorkbenchKey != "" {
+		kit.InheritAuxiliaryBlockOwner(blk, anchorBlk)
+		return
+	}
 	if anchorBlk.Kind == kit.BlockKindAgentChat && !w.IsCompanionBlock(anchorBlk) {
 		w.SetAuxiliaryBlockOwner(blk, anchorBlk.SessionID, anchorBlk.ID)
 		return

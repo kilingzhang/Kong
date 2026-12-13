@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	chat "kong/internal/ui/chat"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
@@ -373,6 +375,22 @@ func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 			addTerm(bid, blk, nil, sKey)
 		}
 	}
+	for _, wb := range h.a.wsCtrl().Workbenches {
+		if wb == nil || wb.Layout == nil {
+			continue
+		}
+		for bid, blk := range wb.Layout.Blocks {
+			addTerm(bid, blk, nil, "")
+		}
+	}
+	for _, parked := range h.a.wsCtrl().ParkedPrimaryChats {
+		if parked == nil {
+			continue
+		}
+		for bid, blk := range parked.Blocks {
+			addTerm(bid, blk, nil, "")
+		}
+	}
 	return ws
 }
 
@@ -622,6 +640,87 @@ func (h *sidebarHost) ToggleRemoteDesktopPiP(key string) {
 }
 func (h *sidebarHost) DisconnectRemoteDesktopSession(key string) {
 	h.a.remoteDesktop().DisconnectSession(key, true)
+}
+func (h *sidebarHost) OpenWorkbenches() []sidebarui.WorkbenchEntry {
+	ws := h.a.wsCtrl()
+	wbs := ws.ActiveWorkbenches()
+	if len(wbs) == 0 {
+		return nil
+	}
+	out := make([]sidebarui.WorkbenchEntry, 0, len(wbs))
+	for _, wb := range wbs {
+		running, unread := ws.WorkbenchChatActivity(wb)
+		out = append(out, sidebarui.WorkbenchEntry{
+			Key:           wb.Key,
+			Mode:          wb.Mode,
+			ServerID:      wb.ServerID,
+			Title:         ws.WorkbenchTitle(wb),
+			RootPath:      wb.RootPath,
+			Active:        ws.IsWorkbenchActive(wb.Key),
+			Running:       running,
+			Unread:        unread,
+			TerminalCount: ws.WorkbenchOpenTerminalCount(wb),
+			HasRD:         ws.WorkbenchHasRemoteDesktop(wb),
+			ChatOpen:      wb.ChatOpen,
+			HostOnline:    h.a.gwMgr().HasControlBackendFor(wb.ServerID),
+		})
+	}
+	return out
+}
+func (h *sidebarHost) FocusWorkbench(key string) {
+	h.a.wsCtrl().ActivateWorkbench(key)
+}
+func (h *sidebarHost) CloseWorkbench(key string) {
+	h.a.wsCtrl().CloseWorkbench(key)
+}
+func (h *sidebarHost) OpenDirWorkbench(serverID, rootPath, initialKind string) {
+	h.a.wsCtrl().OpenDirWorkbench(serverID, rootPath, initialKind)
+}
+func (h *sidebarHost) OpenHostWorkbench(serverID, initialKind string) {
+	h.a.wsCtrl().OpenHostWorkbench(serverID, initialKind)
+}
+func (h *sidebarHost) OpenFolderForWorkbench(serverID string) {
+	sid := kit.NormalizeServerID(serverID)
+	if sid != localServerID && !h.a.gwMgr().CanOpenInLocalHostShell(sid) {
+		h.a.subsystems.devices.OpenRemoteFolderPicker(sid, func(chosenSID, chosenPath string) {
+			h.a.wsCtrl().OpenDirWorkbench(chosenSID, chosenPath, "")
+		})
+		return
+	}
+	if !h.a.wsCtrl().IsDesktopPlatform() {
+		return
+	}
+	tx := h.a.msg()
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:            h.a.win,
+			Title:             tx.WorkbenchOpenFolder(),
+			ButtonLabel:       tx.WorkbenchOpenHere(),
+			Directory:         true,
+			CreateDirectories: true,
+		})
+		if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+			return
+		}
+		chosen := paths[0]
+		mygo.RunOnMain(func() {
+			h.a.wsCtrl().OpenDirWorkbench(localServerID, chosen, "")
+		})
+	}()
+}
+func (h *sidebarHost) ConnectedRemoteHostsForWorkbench() []sidebarui.WorkbenchHostChoice {
+	hosts := h.a.gwMgr().RemoteHostsSnapshot()
+	var out []sidebarui.WorkbenchHostChoice
+	for _, host := range hosts {
+		if host.Disabled || !h.a.gwMgr().HasControlBackendFor(host.ID) {
+			continue
+		}
+		out = append(out, sidebarui.WorkbenchHostChoice{
+			ServerID: host.ID,
+			Label:    kit.FirstDisplayHostLabelOr(host.ID, host.Label),
+		})
+	}
+	return out
 }
 func (h *sidebarHost) OpenWorkspaceGitAction(c *ui.Context, chatID, action string) {
 	h.a.threadDetails().OpenWorkspaceGitAction(c, chatID, action)

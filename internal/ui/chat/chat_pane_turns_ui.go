@@ -14,6 +14,7 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -112,12 +113,28 @@ func (a *Controller) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRe
 		}
 	}
 	if !ok {
-		if len(a.AgentUserProjects()) == 0 {
-			a.RenderAgentEmptyPane(c, AgentEmptyPaneArgs{T: t, Tones: tones, P: p, M: m, Tx: tx, Blk: blk, Pv: pv})
-			return agentproto.Session{}, nil, false
-		}
 		if proj, hasProj := a.AgentPaneProject(blk); hasProj {
 			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, M: m, Tx: tx, Blk: blk, Pv: pv, Proj: proj, PaneW: paneW})
+			return agentproto.Session{}, nil, false
+		}
+		if kit.IsWorkbenchDockedChatBlock(blk) && (strings.TrimSpace(blk.ExplorerRoot) != "" || blk.WorkbenchMode == kit.WorkbenchModeHost) {
+			sid := kit.ServerIDForBlock(blk)
+			root := strings.TrimSpace(blk.ExplorerRoot)
+			if root == "" {
+				root = "~"
+			}
+			virtProj := agentproto.Project{
+				Name:     filepath.Base(root),
+				RootPath: root,
+			}
+			if virtProj.Name == "" || virtProj.Name == "." || virtProj.Name == "/" || root == "~" {
+				virtProj.Name = a.gwMgr.ServerLabel(sid)
+			}
+			a.renderAgentNewSessionPane(c, agentNewSessionPaneArgs{T: t, P: p, Tones: tones, M: m, Tx: tx, Blk: blk, Pv: pv, Proj: virtProj, PaneW: paneW})
+			return agentproto.Session{}, nil, false
+		}
+		if len(a.AgentUserProjects()) == 0 {
+			a.RenderAgentEmptyPane(c, AgentEmptyPaneArgs{T: t, Tones: tones, P: p, M: m, Tx: tx, Blk: blk, Pv: pv})
 			return agentproto.Session{}, nil, false
 		}
 		a.RenderAgentEmptyPane(c, AgentEmptyPaneArgs{T: t, Tones: tones, P: p, M: m, Tx: tx, Blk: blk, Pv: pv})
@@ -145,6 +162,7 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 		pv.Creating.pendingChipLabel = ""
 		pv.Creating.pendingChipError = false
 		pv.MdLayout.HasChatSelection = false
+		clear(pv.MdLayout.selectedTurnKeys)
 		pv.ScrollAnchor.ScrollMoving = false
 		pv.ScrollAnchor.LastRenderedScrollY = pv.Scroll.Y
 		pv.MdLayout.clearTurnHeightCache()
@@ -643,6 +661,11 @@ func (a *Controller) renderChatPaneDisplayTurns(
 	blk, pv, sv, sess := rc.Blk, rc.Pv, rc.Sv, rc.Sess
 	bottomPad := rc.bottomPad
 	lastAssistantInterrupted := *lastInterruptedPtr
+	if pv.MdLayout.turnElementKeys == nil {
+		pv.MdLayout.turnElementKeys = make(map[uint64]string, len(displayTurns))
+	} else {
+		clear(pv.MdLayout.turnElementKeys)
+	}
 	if len(displayTurns) > 0 {
 		if pv.MdLayout.seenTurnKeys == nil {
 			pv.MdLayout.seenTurnKeys = make(map[string]int, len(displayTurns))
@@ -671,7 +694,6 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			keepEdges = 1
 		}
 		canVirt := len(displayTurns) > collapseMinTurns &&
-			!pv.MdLayout.HasChatSelection &&
 			pv.Citations.citationPendingReveal == nil &&
 			pv.Citations.CitationHighlight.MessageID == "" &&
 			!pv.ItemReveal.active() &&
@@ -768,6 +790,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 					}
 				}
 				turnCol := ui.Column(c.Key("turn-grp-" + turnGroupKey)).FillWidth().MinWidth(0).Gap(10)
+				pv.MdLayout.turnElementKeys[turnCol.ID()] = turnGroupKey
 				pinStageFrom, stageH := resolveLatestTurnPinStage(latestTurnPinStageOpts{
 					pv:                           pv,
 					turn:                         turn,

@@ -173,6 +173,11 @@ type WorkspaceHost interface {
 	PruneParkedSideChatPanes(ownerKey string, stash *kit.SessionPaneLayout)
 	PruneStaleRightPanelSideChats()
 	ReconcilePaneProjectPicker(blk *kit.UIBlock)
+	ParkActiveWorkbenchForSessionSwitch(win *kit.WorkspaceWindow) bool
+	SyncWorkbenchProjectID(wbKey, projectID string)
+	WorkbenchDockedChatForBlock(blockID string) *kit.UIBlock
+	CanSummonWorkbenchChatForBlock(blockID string) bool
+	SummonWorkbenchChatForBlock(blockID string) *kit.UIBlock
 }
 
 // SettingsHost bridges chat model/provider pickers to internal/ui/settings and usage.

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"fmt"
+	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/ui/kit"
 	"path/filepath"
@@ -14,6 +15,9 @@ func (w *Controller) ResolveRightPanelOwnerChat(wl *kit.WorkspaceLayout, rpBlk *
 	if w == nil || wl == nil || rpBlk == nil {
 		return nil
 	}
+	if kit.IsStandaloneWorkbenchBlock(rpBlk) {
+		return nil
+	}
 	if win := wl.WindowContainingBlock(rpBlk.ID); win != nil {
 		if owner := w.OwningChatBlockInWindow(win, rpBlk); owner != nil {
 			return owner
@@ -21,6 +25,19 @@ func (w *Controller) ResolveRightPanelOwnerChat(wl *kit.WorkspaceLayout, rpBlk *
 		return w.host.PrimaryChatBlockInWindow(win)
 	}
 	return nil
+}
+
+func (w *Controller) resolveRightPanelContext(wl *kit.WorkspaceLayout, rpBlk, ownerChat *kit.UIBlock) (sid, root string, proj agentproto.Project, hasProj bool) {
+	if ownerChat == nil && rpBlk != nil && !kit.IsStandaloneWorkbenchBlock(rpBlk) {
+		ownerChat = w.ResolveRightPanelOwnerChat(wl, rpBlk)
+	}
+	if ownerChat != nil {
+		return w.AgentBlockEffectiveServerAndRoot(ownerChat)
+	}
+	if rpBlk != nil {
+		return w.AgentBlockEffectiveServerAndRoot(rpBlk)
+	}
+	return kit.LocalServerID, "", agentproto.Project{}, false
 }
 
 func (w *Controller) OpenRightPanelSurface(anchorBlockID string, kind string, arg string) string {
@@ -45,6 +62,13 @@ type rightPanelOpenArgs struct {
 }
 
 func (w *Controller) openRightPanelRemoteDesktop(anchorBlockID, arg string, ownerChat *kit.UIBlock) string {
+	if strings.TrimSpace(arg) == "" && ownerChat == nil {
+		if blk := w.FindBlockIncludingHidden(anchorBlockID); blk != nil {
+			if sid := kit.ServerIDForBlock(blk); sid != kit.LocalServerID {
+				arg = sid
+			}
+		}
+	}
 	return w.host.RDOpenHostEmbedded(arg, ownerChat, anchorBlockID)
 }
 
@@ -200,17 +224,19 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 	case RPKindFiles:
 		surf.Title = tx.RpSurfaceFiles()
 		subBlk := w.RegisterRightPanelSubBlock(args.rpID, kit.BlockKindExplorer, ownerChat)
-		_, root, _, _ := w.AgentBlockEffectiveServerAndRoot(ownerChat)
+		wl := w.EnsureLayout()
+		_, root, _, _ := w.resolveRightPanelContext(wl, wl.Blocks[args.rpID], ownerChat)
 		subBlk.ExplorerRoot = root
 		subBlk.ExplorerExpanded = map[string]bool{}
-		if root != "" {
+		if root != "" && root != "~" {
 			subBlk.ExplorerExpanded[root] = true
 		}
 		surf.SubBlockID = subBlk.ID
 	case RPKindDiff:
 		surf.Title = tx.RpSurfaceDiff()
 		subBlk := w.RegisterRightPanelSubBlock(args.rpID, kit.BlockKindGitChanges, ownerChat)
-		sid, root, _, _ := w.AgentBlockEffectiveServerAndRoot(ownerChat)
+		wl := w.EnsureLayout()
+		sid, root, _, _ := w.resolveRightPanelContext(wl, wl.Blocks[args.rpID], ownerChat)
 		base := strings.TrimSpace(args.arg)
 		if base == "" {
 			base = "HEAD"
@@ -230,16 +256,19 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 		} else {
 			surf.Title = tx.RpSurfacePR()
 		}
-		sid, root, _, _ := w.AgentBlockEffectiveServerAndRoot(ownerChat)
+		wl := w.EnsureLayout()
+		sid, root, _, _ := w.resolveRightPanelContext(wl, wl.Blocks[args.rpID], ownerChat)
 		w.ensureRightPanelPRs(args.rpID, rp, sid, root, false)
 	case RPKindPRs:
 		surf.Title = tx.RpSurfaceLinkedPRs()
-		sid, root, _, _ := w.AgentBlockEffectiveServerAndRoot(ownerChat)
+		wl := w.EnsureLayout()
+		sid, root, _, _ := w.resolveRightPanelContext(wl, wl.Blocks[args.rpID], ownerChat)
 		w.ensureRightPanelPRs(args.rpID, rp, sid, root, true)
 	case RPKindDevice:
 		surf.Title = tx.RpSurfaceDevice()
 		w.host.SimDevInitUnassignedView(&surf.DevView, "phone")
-		sid, _, _, _ := w.AgentBlockEffectiveServerAndRoot(ownerChat)
+		wl := w.EnsureLayout()
+		sid, _, _, _ := w.resolveRightPanelContext(wl, wl.Blocks[args.rpID], ownerChat)
 		w.host.SimDevEnsureLoaded(sid)
 	case RPKindSideChat:
 		surf.Title = tx.RpSurfaceSideChat()
@@ -295,7 +324,7 @@ func (w *Controller) OpenRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg 
 		if path == "" {
 			return ""
 		}
-		_, root, _, _ := w.AgentBlockEffectiveServerAndRoot(ownerChat)
+		_, root, _, _ := w.resolveRightPanelContext(wl, rpBlk, ownerChat)
 		if w.OpenFileInRightPanel(rpID, root, kit.FilePreviewTarget{Path: path}) {
 			return rp.ActiveSurfaceID
 		}
@@ -408,7 +437,11 @@ func (w *Controller) OpenFileInRightPanel(rpID string, projectRoot string, targe
 	subBlk := w.RegisterRightPanelSubBlock(rpID, kit.BlockKindFilePreview, ownerChat)
 	subBlk.FilePath = cleanPath
 	if target.ServerID == "" {
-		target.ServerID = kit.ServerIDForBlock(rpBlk)
+		if ownerChat != nil {
+			target.ServerID, _, _, _ = w.AgentBlockEffectiveServerAndRoot(ownerChat)
+		} else {
+			target.ServerID = kit.ServerIDForBlock(rpBlk)
+		}
 	}
 	w.host.OpenPreviewTarget(subBlk.ID, target, projectRoot)
 

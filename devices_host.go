@@ -448,6 +448,9 @@ func (h *devicesHost) RemoteServerSetDevicePermissions(serverID, clientID string
 func (h *devicesHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	h.a.remoteDesktop().OpenHost(rec)
 }
+func (h *devicesHost) OpenHostWorkbench(serverID, initialKind string) {
+	h.a.wsCtrl().OpenHostWorkbench(serverID, initialKind)
+}
 func (h *devicesHost) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string) {
 	h.a.settingsCtrl().RenderRemoteNodeSharedDesktopSubpage(c, p, card, serverID)
 }

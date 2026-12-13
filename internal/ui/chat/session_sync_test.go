@@ -18,6 +18,11 @@ func (*historyTestHost) PromoteDraftPanesToSession(*kit.UIBlock, string)        
 func (*historyTestHost) ChatBlockOwnerKey(*kit.UIBlock, string, string) string               { return "" }
 func (*historyTestHost) StashSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string, string) {}
 func (*historyTestHost) RestoreSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string) {}
+func (*historyTestHost) ParkActiveWorkbenchForSessionSwitch(*kit.WorkspaceWindow) bool { return false }
+func (*historyTestHost) SyncWorkbenchProjectID(string, string)                        {}
+func (*historyTestHost) WorkbenchDockedChatForBlock(string) *kit.UIBlock              { return nil }
+func (*historyTestHost) CanSummonWorkbenchChatForBlock(string) bool                   { return false }
+func (*historyTestHost) SummonWorkbenchChatForBlock(string) *kit.UIBlock              { return nil }
 func (*historyTestHost) ResetTDTransientState(string)                                        {}
 func (*historyTestHost) Voice() *voice.Controller                                            { return nil }
 func (*historyTestHost) ToolCards() *toolcards.Controller                                    { return nil }

@@ -586,6 +586,14 @@ func (a *Controller) AgentSubmitPrompt(blockID, prompt string, skipTranslation b
 
 	proj, hasProj := a.AgentPaneProject(blk)
 	if !hasProj || proj.ID == "" {
+		if kit.IsWorkbenchDockedChatBlock(blk) {
+			a.registerWorkbenchProjectAndSubmit(blk, pv, AgentTurnSubmitRequest{
+				BlockID: blockID, Prompt: prompt, Engine: effEngine,
+				Model: model, Effort: effort, SandboxMode: sandbox, ServiceTier: serviceTier,
+				Attachments: atts, Media: media, Skills: skills, Mentions: mentions, SkipTranslation: skipTranslation,
+			})
+			return
+		}
 		origPrompt := a.Host.Translation().UserOriginalPromptForSent(blk.SessionID, blockID, prompt)
 		pv.Draft = origPrompt
 		pv.Media, pv.Attachments = AgentFilterMediaNotInPrompt(origPrompt, media, atts)

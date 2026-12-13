@@ -31,6 +31,7 @@ type leafHeaderVisFlags struct {
 type leafHeaderModeFlags struct {
 	includesSidebarToggle bool
 	isRegularAgentChat    bool
+	isDockedWBChat        bool
 	wsPopoverOpen         bool
 }
 
@@ -125,7 +126,8 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 	if isCreationPane {
 		hc.creationHdr, hc.creationStatusPill = w.host.CreationHeaderState(creationW, showHeaderActions, isSingleInLayer)
 	}
-	isRegularAgentChat := blk.Kind == kit.BlockKindAgentChat && !isSideChatPane && !isCreationPane
+	isDockedWBChat := kit.IsWorkbenchDockedChatBlock(blk)
+	isRegularAgentChat := blk.Kind == kit.BlockKindAgentChat && !isSideChatPane && !isCreationPane && !isDockedWBChat
 	wsPopoverOpen := false
 	if isRegularAgentChat {
 		if _, wsOpen, _, _, _ := w.host.ChatPaneUIState(blk.ID); wsOpen {
@@ -140,6 +142,7 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 	hc.mode = leafHeaderModeFlags{
 		includesSidebarToggle: includesSidebarToggle,
 		isRegularAgentChat:    isRegularAgentChat,
+		isDockedWBChat:        isDockedWBChat,
 		wsPopoverOpen:         wsPopoverOpen,
 	}
 
@@ -295,6 +298,8 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 					kit.RenderPixelPendingBeacon(c, 8, t.Dark, p)
 				})
 			}
+		} else if hc.mode.isDockedWBChat {
+			w.renderDockedWorkbenchChatHeaderTitle(c, hc, proj, hasProj)
 		} else if blk.Kind == kit.BlockKindAgentChat && hasProj {
 			showBadge := leafW <= 0 || leafW >= 95
 			showName := !(w.NavA.PhoneWorkspace || (leafW > 0 && (leafW < 180 || (showHeaderActions && leafW < 280) || (isCreationPane && creationW > 0 && creationW < 460))))

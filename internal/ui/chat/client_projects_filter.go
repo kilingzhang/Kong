@@ -404,7 +404,7 @@ func (a *Controller) PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.UIB
 		var ids []string
 		kit.CollectLeafBlockIDs(layer.Layout, &ids)
 		for _, id := range ids {
-			if b := wl.Blocks[id]; b != nil && b.Kind == kit.BlockKindAgentChat {
+			if b := wl.Blocks[id]; b != nil && b.Kind == kit.BlockKindAgentChat && !kit.IsWorkbenchDockedChatBlock(b) {
 				if !a.Host.IsCompanionBlock(b) {
 					return b
 				}

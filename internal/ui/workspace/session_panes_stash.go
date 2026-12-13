@@ -310,25 +310,10 @@ func (w *Controller) detachAndParkSessionBlock(b *kit.UIBlock) {
 
 func (w *Controller) detachAndParkRightPanelOwnedBlocks(oid string, stash *kit.SessionPaneLayout) {
 	wl := w.host.Layout()
-	rp := w.RightPanels[oid]
-	if rp == nil {
+	if stash == nil {
 		return
 	}
-	for _, s := range rp.Surfaces {
-		if s.Kind == RPKindRemoteDesktop {
-			w.host.RDPauseIfEmbedded(oid, s.ID)
-		}
-		if s.SubBlockID == "" {
-			continue
-		}
-		sub := wl.Blocks[s.SubBlockID]
-		if sub == nil {
-			continue
-		}
-		w.detachAndParkSessionBlock(sub)
-		stash.Blocks[sub.ID] = sub
-		delete(wl.Blocks, sub.ID)
-	}
+	w.parkRightPanelSurfaces(wl, oid, stash.Blocks)
 }
 
 // Closing a parent parks only its companion panes; independent panes keep their
@@ -466,7 +451,7 @@ func (w *Controller) RestoreSessionPanesForChatBlock(win *kit.WorkspaceWindow, c
 // promoteDraftPanesToSession binds all auxiliary panes owned by a draft chat
 // pane to the newly created live session ID so they move with it cleanly.
 func (w *Controller) PromoteDraftPanesToSession(chatBlk *kit.UIBlock, newSessionID string) {
-	if w.host.Layout() == nil || chatBlk == nil || newSessionID == "" {
+	if w.host.Layout() == nil || chatBlk == nil || newSessionID == "" || kit.IsWorkbenchDockedChatBlock(chatBlk) {
 		return
 	}
 	win := w.host.Layout().WindowContainingBlock(chatBlk.ID)

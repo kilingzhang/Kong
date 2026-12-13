@@ -448,7 +448,7 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 	prevSessionID := blk.SessionID
 	prevOwnerKey := a.Host.ChatBlockOwnerKey(blk, prevSessionID, "")
 	nextOwnerKey := a.Host.ChatBlockOwnerKey(blk, sessionID, draftProjectID)
-	isCompanion := a.Host.IsCompanionBlock(blk)
+	isCompanion := a.Host.IsCompanionBlock(blk) || kit.IsWorkbenchDockedChatBlock(blk)
 	if !isCompanion && sessionID != "" {
 		if s, ok := a.AgentFindSession(sessionID); ok && s.IsHiddenChild() {
 			isCompanion = true
@@ -482,7 +482,7 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 	if prevSessionID != sessionID {
 		a.Host.ToolCards().ReleaseColdImagePixels()
 	}
-	if sessionID != "" {
+	if sessionID != "" && !kit.IsWorkbenchDockedChatBlock(blk) {
 		sid, _ := kit.SplitServerEntityID(sessionID)
 		blk.ServerID = sid
 		if sid != gateway.LocalServerID {

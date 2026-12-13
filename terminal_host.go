@@ -254,6 +254,19 @@ func (a *app) findTerminalBlock(blockID string) (blk *UIBlock, stashKey string, 
 			return blk, "", nil
 		}
 	}
+	for _, wb := range a.wsCtrl().Workbenches {
+		if wb == nil || wb.Layout == nil {
+			continue
+		}
+		if blk = wb.Layout.Blocks[blockID]; blk != nil {
+			return blk, "", nil
+		}
+	}
+	for _, parked := range a.wsCtrl().ParkedPrimaryChats {
+		if parked != nil && parked.Blocks[blockID] != nil {
+			return parked.Blocks[blockID], "", nil
+		}
+	}
 	return nil, "", nil
 }
 
@@ -289,6 +302,16 @@ func (a *app) matchingTerminalBlockIDs(terminalID string) []string {
 	for _, hidden := range a.wsCtrl().HiddenRightPanels {
 		if hidden != nil {
 			appendUnique(hidden.SubBlocks)
+		}
+	}
+	for _, wb := range a.wsCtrl().Workbenches {
+		if wb != nil && wb.Layout != nil {
+			appendUnique(wb.Layout.Blocks)
+		}
+	}
+	for _, parked := range a.wsCtrl().ParkedPrimaryChats {
+		if parked != nil {
+			appendUnique(parked.Blocks)
 		}
 	}
 	return ids
@@ -386,6 +409,30 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 					return proj.RootPath, proj.ID
 				}
 			}
+		case blockKindRightPanel:
+			if anchorBlk.WorkbenchMode == kit.WorkbenchModeHost {
+				if !a.gwMgr().CanOpenInLocalHostShell(targetSID) {
+					return "", anchorBlk.ProjectID
+				}
+				home, _ := os.UserHomeDir()
+				return home, anchorBlk.ProjectID
+			}
+			if root := strings.TrimSpace(anchorBlk.ExplorerRoot); root != "" && root != "~" && validDir(targetSID, root) {
+				return root, anchorBlk.ProjectID
+			}
+		}
+		if anchorBlk.WorkbenchKey != "" {
+			if anchorBlk.WorkbenchMode == kit.WorkbenchModeHost {
+				if !a.gwMgr().CanOpenInLocalHostShell(targetSID) {
+					return "", anchorBlk.ProjectID
+				}
+				home, _ := os.UserHomeDir()
+				return home, anchorBlk.ProjectID
+			}
+			if root := strings.TrimSpace(anchorBlk.ExplorerRoot); root != "" && root != "~" && validDir(targetSID, root) {
+				return root, anchorBlk.ProjectID
+			}
+			return "", anchorBlk.ProjectID
 		}
 		if !a.gwMgr().CanOpenInLocalHostShell(targetSID) {
 			return "", anchorBlk.ProjectID
@@ -418,6 +465,9 @@ func (a *app) initTerminalBlockContextDefaults(blk *UIBlock, anchorBlk *UIBlock)
 	if blk == nil {
 		return
 	}
+	if anchorBlk == nil && blk.WorkbenchKey != "" {
+		anchorBlk = blk
+	}
 	cwd, pid := a.activeTerminalContext(anchorBlk)
 	if strings.TrimSpace(a.terminalBlockCwd(blk)) == "" {
 		a.setTerminalBlockCwd(blk, cwd)
@@ -425,7 +475,9 @@ func (a *app) initTerminalBlockContextDefaults(blk *UIBlock, anchorBlk *UIBlock)
 	if blk.ProjectID == "" {
 		blk.ProjectID = pid
 	}
-	if sid, _ := splitServerEntityID(blk.ProjectID); sid != localServerID {
+	if anchorBlk != nil && anchorBlk.WorkbenchKey != "" {
+		blk.ServerID = kit.ServerIDForBlock(anchorBlk)
+	} else if sid, _ := splitServerEntityID(blk.ProjectID); sid != localServerID {
 		blk.ServerID = sid
 	} else if anchorBlk != nil {
 		blk.ServerID = kit.ServerIDForBlock(anchorBlk)

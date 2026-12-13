@@ -48,6 +48,7 @@ func (w *Controller) AgentBlockEffectiveServerAndRoot(blk *kit.UIBlock) (serverI
 		return serverID, "", agentproto.Project{}, false
 	}
 	if blk != nil {
+		isWorkbenchBlk := blk.WorkbenchKey != "" || blk.WorkbenchMode != ""
 		if p, ok := w.host.PaneProject(blk); ok {
 			proj = p
 			hasProj = true
@@ -66,6 +67,14 @@ func (w *Controller) AgentBlockEffectiveServerAndRoot(blk *kit.UIBlock) (serverI
 				}
 				return kit.NormalizeServerID(serverID), rootPath, proj, true
 			}
+		}
+		if isWorkbenchBlk {
+			if root := strings.TrimSpace(blk.ExplorerRoot); root != "" {
+				rootPath = root
+			} else if cwd := strings.TrimSpace(w.host.TerminalBlockCwd(blk)); cwd != "" {
+				rootPath = cwd
+			}
+			return kit.NormalizeServerID(serverID), rootPath, proj, false
 		}
 		if cwd := strings.TrimSpace(w.host.TerminalBlockCwd(blk)); cwd != "" {
 			rootPath = cwd

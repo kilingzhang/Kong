@@ -396,6 +396,15 @@ func (h *workspaceHost) RDOpenHostEmbedded(hostID string, ownerChat *kit.UIBlock
 func (h *workspaceHost) RDCanQuickOpen(chatBlockID string) bool {
 	return h.a.remoteDesktop().CanQuickOpen(chatBlockID)
 }
+func (h *workspaceHost) RDCanOpenHost(hostID string) bool {
+	sid := kit.NormalizeServerID(hostID)
+	for _, rec := range h.a.remoteDesktop().EnabledHosts() {
+		if strings.EqualFold(rec.ID, sid) || kit.NormalizeServerID(rec.ID) == sid {
+			return true
+		}
+	}
+	return false
+}
 func (h *workspaceHost) RDTooltipForBlock(tx locales.Messages, chatBlockID string) string {
 	return h.a.remoteDesktop().TooltipForBlock(tx, chatBlockID)
 }

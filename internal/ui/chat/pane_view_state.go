@@ -301,6 +301,14 @@ type chatResizeFreeze struct {
 	frozenLane    kit.ChatCanvasLane
 }
 
+type paneTurnHeightKey struct {
+	colW       float32
+	fontSize   float32
+	lineHeight float32
+	transSig   uint8
+	touch      bool
+}
+
 type paneMarkdownLayoutCache struct {
 	MdOptsLight           *markdown.Options
 	MdOptsDark            *markdown.Options
@@ -337,12 +345,10 @@ type paneMarkdownLayoutCache struct {
 	TurnHeights           map[string]float32
 	turnHeightSegCounts   map[string]int
 	turnVirtState         map[string]uint8
-	turnHeightsW          float32
-	turnHeightsFontSize   float32
-	turnHeightsLineHeight float32
-	turnHeightsTransSig   uint8
+	turnElementKeys       map[uint64]string
+	selectedTurnKeys      map[string]struct{}
+	turnHeightKey         paneTurnHeightKey
 	turnCollapseDefer     uint8
-	turnHeightsTouch      bool
 	seenTurnKeys          map[string]int
 	seenTraceKeys         map[string]int
 	seenAnswered          map[string]bool
@@ -356,6 +362,7 @@ func (m *paneMarkdownLayoutCache) clearTurnHeightCache() {
 	clear(m.TurnHeights)
 	clear(m.turnHeightSegCounts)
 	clear(m.turnVirtState)
+	clear(m.turnElementKeys)
 	m.turnCollapseDefer = 0
 }
 

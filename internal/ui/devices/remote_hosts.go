@@ -553,6 +553,9 @@ func (d *Controller) renderRemoteHostRow(
 					kit.SettingsButton(c, "remote-configure-"+hostRec.ID, p, tx.SettingsRemoteConfigureAction()).
 						Tooltip(tx.SettingsRemoteConfigureAction()).
 						OnClick(func() { d.host.OpenDeviceSettingsForHost(hostRec.ID, "devices") })
+					kit.SettingsButton(c, "remote-wb-"+hostRec.ID, p, tx.WorkbenchOpenHere()).
+						Tooltip(tx.WorkbenchOpenHere()).
+						OnClick(func() { d.host.OpenHostWorkbench(hostRec.ID, "") })
 					kit.SettingsIconButton(c, "remote-open-folder-"+hostRec.ID, p, tx.RemoteOpenFolder(), kit.FolderIcon).
 						Tooltip(tx.RemoteOpenFolder()).
 						OnClick(func() {
@@ -764,6 +767,14 @@ func (d *Controller) renderMobileRemoteHostActionSheet(c *ui.Context, anchor ui.
 					onClick: func() {
 						*menuOpen = false
 						d.host.OpenDeviceSettingsForHost(hostRec.ID, "devices")
+					},
+				})
+				renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
+					key: "remote-sheet-wb-" + hostRec.ID, p: p, icon: kit.WSRemoteDesktopIcon,
+					label: tx.WorkbenchOpenHere(),
+					onClick: func() {
+						*menuOpen = false
+						d.host.OpenHostWorkbench(hostRec.ID, "")
 					},
 				})
 				renderMobileSheetActionRow(c, mobileSheetActionRowOpts{

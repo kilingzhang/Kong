@@ -41,6 +41,19 @@ func (a *Controller) AgentPaneProject(blk *kit.UIBlock) (agentproto.Project, boo
 				return proj, true
 			}
 		}
+		if kit.IsWorkbenchDockedChatBlock(blk) || blk.WorkbenchKey != "" || blk.WorkbenchMode != "" {
+			if blk.ProjectID != "" {
+				if proj, ok := a.AgentFindProject(blk.ProjectID); ok && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID)) {
+					return proj, true
+				}
+			}
+			if root := strings.TrimSpace(blk.ExplorerRoot); root != "" && root != "~" {
+				if proj, ok := a.AgentMatchProjectByRoot(kit.ServerIDForBlock(blk), root); ok {
+					return proj, true
+				}
+			}
+			return agentproto.Project{}, false
+		}
 	}
 	if a.State.SidebarSearch.SelectedProjectID != "" {
 		if proj, ok := a.AgentFindProject(a.State.SidebarSearch.SelectedProjectID); ok && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID)) {
@@ -48,6 +61,21 @@ func (a *Controller) AgentPaneProject(blk *kit.UIBlock) (agentproto.Project, boo
 		}
 	}
 	return a.AgentDefaultProject()
+}
+
+func (a *Controller) AgentMatchProjectByRoot(serverID, rootPath string) (agentproto.Project, bool) {
+	sid := kit.NormalizeServerID(serverID)
+	clean := kit.CleanWorkbenchRoot(sid, rootPath)
+	if clean == "" || clean == "~" {
+		return agentproto.Project{}, false
+	}
+	for _, p := range a.AgentUserProjects() {
+		pSID, _ := kit.SplitServerEntityID(p.ID)
+		if kit.NormalizeServerID(pSID) == sid && kit.CleanWorkbenchRoot(sid, p.RootPath) == clean {
+			return p, true
+		}
+	}
+	return agentproto.Project{}, false
 }
 
 func (a *Controller) pinOtherUnboundPaneProjects(exceptBlockID string) {
@@ -461,7 +489,7 @@ func (a *Controller) EnsureChatTargetInActiveWindow() (*kit.WorkspaceWindow, *ki
 				if b == nil {
 					continue
 				}
-				if b.Kind == kit.BlockKindAgentChat {
+				if b.Kind == kit.BlockKindAgentChat && !kit.IsWorkbenchDockedChatBlock(b) {
 					if a.isSideChatBlock(b) {
 						if sideChatFallback == nil {
 							sideChatFallback = b
@@ -481,10 +509,15 @@ func (a *Controller) EnsureChatTargetInActiveWindow() (*kit.WorkspaceWindow, *ki
 		}
 	}
 	if blk == nil && sideChatFallback != nil {
-		if b := wl.Blocks[win.FocusedBlockID]; b != nil && b.Kind == kit.BlockKindAgentChat {
+		if b := wl.Blocks[win.FocusedBlockID]; b != nil && b.Kind == kit.BlockKindAgentChat && !kit.IsWorkbenchDockedChatBlock(b) {
 			blk = b
 		} else {
 			blk = sideChatFallback
+		}
+	}
+	if blk == nil && a.Host.ParkActiveWorkbenchForSessionSwitch(win) {
+		if restored := a.PrimaryChatBlockInWindow(win); restored != nil {
+			blk = restored
 		}
 	}
 	if blk == nil {
@@ -607,7 +640,7 @@ findVisible:
 			var ids []string
 			kit.CollectLeafBlockIDs(l.Layout, &ids)
 			for _, bid := range ids {
-				if b := wl.Blocks[bid]; b != nil && b.Kind == kit.BlockKindAgentChat && b.SessionID == sessionID {
+				if b := wl.Blocks[bid]; b != nil && b.Kind == kit.BlockKindAgentChat && b.SessionID == sessionID && !kit.IsWorkbenchDockedChatBlock(b) {
 					if l.Minimized {
 						if minimizedBlock == nil {
 							minimizedWin, minimizedBlock = w, b
@@ -622,6 +655,11 @@ findVisible:
 	}
 	if blk == nil {
 		win, blk = minimizedWin, minimizedBlock
+	}
+	if blk == nil && a.Host.ParkActiveWorkbenchForSessionSwitch(activeWin) {
+		if restored := a.ChatBlockForSessionInWindow(activeWin, sessionID); restored != nil && !kit.IsWorkbenchDockedChatBlock(restored) {
+			win, blk = activeWin, restored
+		}
 	}
 	switched := blk == nil
 	if switched {

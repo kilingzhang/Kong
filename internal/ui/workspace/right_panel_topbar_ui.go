@@ -14,11 +14,17 @@ type rpTabMatchKey struct {
 }
 
 type rightPanelRenderFlags struct {
-	fadeContent          bool
-	reserveTitleBarRight bool
-	touch                bool
-	showBackBtn          bool
-	fullScreenPhonePage  bool
+	fadeContent         bool
+	touch               bool
+	showBackBtn         bool
+	fullScreenPhonePage bool
+}
+
+type rpTitleBarChrome struct {
+	reserveLeft       bool
+	reserveRight      bool
+	showSidebarToggle bool
+	sidebarShown      float32
 }
 
 type rightPanelRenderCtx struct {
@@ -44,6 +50,7 @@ type rightPanelRenderCtx struct {
 	safeLeft         float32
 	safeRight        float32
 	bottomPad        float32
+	titleBar         rpTitleBarChrome
 	flags            rightPanelRenderFlags
 }
 
@@ -178,9 +185,26 @@ func (w *Controller) bindRightPanelWindowShortcuts(c *ui.Context, rc *rightPanel
 func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderCtx) {
 	p, win, blk := rc.p, rc.win, rc.blk
 	hdrHeight, backPrimaryID := rc.hdrHeight, rc.backPrimaryID
-	reserveTitleBarRight, showBackBtn, fullPhone := rc.flags.reserveTitleBarRight, rc.flags.showBackBtn, rc.flags.fullScreenPhonePage
+	reserveTitleBarRight, showBackBtn, fullPhone := rc.titleBar.reserveRight, rc.flags.showBackBtn, rc.flags.fullScreenPhonePage
 
 	barPadL := float32(8)
+	if rc.titleBar.reserveLeft {
+		controlInset := float32(116)
+		if !w.IsDesktopPlatform() {
+			controlInset = w.TouchControlSize(c, 28) + 8
+		} else if w.host.FullScreen() {
+			controlInset = 40
+		} else if barL := float32(c.TitleBar().Left); barL > 0 {
+			controlInset = max(controlInset, max(barL+8, 84)+36)
+		}
+		barPadL = max(barPadL, 16+max(float32(0), 1-rc.titleBar.sidebarShown)*controlInset)
+		if rc.titleBar.showSidebarToggle {
+			barPadL = 4
+			if w.IsDesktopPlatform() && c.TitleBar().Left > 0 {
+				barPadL = float32(c.TitleBar().Left) + 8
+			}
+		}
+	}
 	if showBackBtn {
 		barPadL = 4
 	}
@@ -216,6 +240,9 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 			ui.Box(c.Key("rp-topbar-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
 				Background(rc.surf.HeaderHairline).IgnoreInput(true)
 		}
+		if rc.titleBar.showSidebarToggle && !showBackBtn && !fullPhone {
+			w.CompactSidebarToggle(c, p, false)
+		}
 		if showBackBtn {
 			w.renderPhonePaneBack(c, p, win, backPrimaryID, blk.ID)
 		}
@@ -224,6 +251,9 @@ func (w *Controller) renderRightPanelTopBar(c *ui.Context, rc *rightPanelRenderC
 				Padding(0, 4).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		} else {
 			ui.Row(c.Key("rp-tabbar-left-" + blk.ID)).FillHeight().Grow(1).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				if kit.IsStandaloneWorkbenchBlock(blk) && !rc.flags.touch {
+					w.renderWorkbenchTopBarBadge(c, rc)
+				}
 				w.renderRightPanelTabStrip(c, rc)
 				w.renderRightPanelAddSurfaceControl(c, rc)
 			})
@@ -862,6 +892,7 @@ func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRe
 			})
 		}
 
+		isStandaloneWB := kit.IsStandaloneWorkbenchBlock(blk)
 		if !w.NavA.PhoneWorkspace && !rc.flags.fullScreenPhonePage {
 			isZoomed := win != nil && win.ZoomedBlockID == blk.ID
 			maxIcon := kit.RpMaximizeIcon
@@ -879,13 +910,36 @@ func (w *Controller) renderRightPanelTopBarRight(c *ui.Context, rc *rightPanelRe
 			if ownerChat != nil {
 				anchorID = ownerChat.ID
 			}
-			termOpen := w.FindOwnedTerminalBlock(win, ownerChat) != nil
+			termOpen := false
+			if isStandaloneWB {
+				if rp := w.RightPanels[blk.ID]; rp != nil {
+					for _, s := range rp.Surfaces {
+						if s != nil && s.Kind == RPKindTerminal {
+							termOpen = true
+							break
+						}
+					}
+				}
+			} else {
+				termOpen = w.FindOwnedTerminalBlock(win, ownerChat) != nil
+			}
 			renderHdrBtn("rp-term-"+blk.ID, kit.WSTerminalDrawerIcon, tx.WorkspaceToggleTerminalTooltip(), termOpen, func() {
+				if isStandaloneWB {
+					w.OpenRightPanelSurface(blk.ID, RPKindTerminal, "")
+					return
+				}
 				w.ToggleWorkspaceTerminalSplit(anchorID)
 			})
 		}
 
-		if !rc.flags.fullScreenPhonePage {
+		if isStandaloneWB {
+			w.renderWorkbenchAIChatToggleButton(c, rc, hdrBtnSize, disableMotion)
+			if !rc.flags.fullScreenPhonePage {
+				renderHdrBtn("rp-wb-close-"+blk.ID, kit.CloseIcon, tx.WorkbenchClose(), false, func() {
+					w.CloseWorkbench(blk.WorkbenchKey)
+				})
+			}
+		} else if !rc.flags.fullScreenPhonePage {
 			renderHdrBtn("rp-close-panel-"+blk.ID, kit.WSChangesPanelIcon, tx.WorkspaceToggleChangesTooltip(), true, func() {
 				w.ToggleWorkspaceRightPanel(blk.ID)
 			})

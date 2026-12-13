@@ -328,6 +328,7 @@ func (f *fakeHost) RemoteServerSetDevicePermissions(string, string, bool, bool) 
 func (f *fakeHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	f.openedDesktopHosts = append(f.openedDesktopHosts, rec.ID)
 }
+func (f *fakeHost) OpenHostWorkbench(string, string) {}
 func (f *fakeHost) RenderRemoteNodeSharedDesktopSubpage(*ui.Context, kit.Palette, ui.Color, string) {}
 func (f *fakeHost) AddRemoteProjectAndOpen(serverID, remotePath string) {
 	f.openedProjects = append(f.openedProjects, [2]string{serverID, remotePath})

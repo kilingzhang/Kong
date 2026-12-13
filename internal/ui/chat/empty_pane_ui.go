@@ -144,11 +144,11 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 		paneSID, _ = kit.SplitServerEntityID(proj.ID)
 	}
 	effModel := pv.PickerUI.ModelOverride
-	if effModel == "" && hasSession && effEngine == sess.EffectiveEngine() {
+	if effModel == "" && hasSession && effEngine == sess.EffectiveUserSelectionEngine() {
 		effModel = sess.EffectiveUserSelection().Model
 	}
 	effEffort := pv.PickerUI.EffortOverride
-	if effEffort == "" && hasSession && effEngine == sess.EffectiveEngine() {
+	if effEffort == "" && hasSession && effEngine == sess.EffectiveUserSelectionEngine() {
 		effEffort = sess.EffectiveUserSelection().Effort
 	}
 	shownEffort := effEffort
@@ -303,6 +303,26 @@ type agentBottomSheetOpenKey struct {
 }
 
 func (a *Controller) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages, selected *string, proj agentproto.Project) ui.Element {
+	if proj.ID == "" {
+		dirName := strings.TrimSpace(proj.Name)
+		if dirName == "" {
+			dirName = strings.TrimSpace(proj.RootPath)
+		}
+		tip := pathfmt.ShortenHome(proj.RootPath)
+		if tip != "" {
+			tip = tx.WorkbenchModeTempDirTag() + " · " + tip
+		} else {
+			tip = tx.WorkbenchModeTempDirTag()
+		}
+		b := ui.ButtonBase(c).
+			Height(a.composerMetaControlHeight(c)).Padding(0, 4).Radius(6).Gap(3).AlignItems(ui.Center).
+			Shrink(1).MinWidth(kit.WorkspaceControlSize(c, 0)).Label(dirName).Tooltip(tip)
+		b.Children(func() {
+			kit.AgentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
+			ui.Text(c, dirName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(210).MinWidth(0)
+		})
+		return b
+	}
 	projSID, _ := kit.SplitServerEntityID(proj.ID)
 	canRevealProj := proj.ID != "" && !proj.IsCreation() && a.gwMgr.CanOpenInLocalHostShell(projSID)
 	projDisplay := kit.ProjectDisplayName(tx, proj)

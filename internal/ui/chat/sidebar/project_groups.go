@@ -300,4 +300,18 @@ func (s *Controller) renderDesktopProjectGroupHeader(
 		s.h.TouchHapticSelection(c)
 		s.toggleProjectGroup(grp.id)
 	})
+	if proj, ok := s.h.FindProject(grp.id); ok && strings.TrimSpace(proj.RootPath) != "" {
+		pSID, _ := kit.SplitServerEntityID(proj.ID)
+		folderIc := kit.AgentFolderIcon
+		s.h.AttachAdaptiveContextMenu(c, p, hdr, "sidebar-proj-ctx-"+grp.id, grp.title, []kit.ActionSheetItem{
+			{
+				Label: sec.tx.WorkbenchOpenHere(),
+				Icon:  &folderIc,
+				Run: func() {
+					s.h.SetCompactSidebarOpen(false)
+					s.h.OpenDirWorkbench(kit.NormalizeServerID(pSID), proj.RootPath, "")
+				},
+			},
+		})
+	}
 }

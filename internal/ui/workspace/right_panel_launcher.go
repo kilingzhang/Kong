@@ -20,6 +20,9 @@ func (w *Controller) CloseEmptyRightPanel(rpID string) {
 	}
 	if wl := w.host.Layout(); wl != nil {
 		if rpBlk := wl.Blocks[rpID]; rpBlk != nil && rpBlk.Kind == kit.BlockKindRightPanel {
+			if kit.IsStandaloneWorkbenchBlock(rpBlk) {
+				return
+			}
 			if win := wl.WindowContainingBlock(rpID); win != nil {
 				owner := w.OwningChatBlockInWindow(win, rpBlk)
 				if owner == nil {
@@ -162,7 +165,7 @@ func (w *Controller) closeOtherRightPanelSurfaces(rpID string, rp *RightPanelPan
 		w.recordClosedRightPanelTab(rpID, s)
 		w.DestroyRightPanelSurfaceResources(rpID, s)
 	}
-	if len(rp.Surfaces) == 0 {
+	if len(rp.Surfaces) == 0 && !w.shouldKeepEmptyRightPanelOpen(rpID) {
 		w.CloseEmptyRightPanel(rpID)
 	} else {
 		w.FocusActiveRightPanelSurface(rpID)
@@ -227,11 +230,17 @@ func (w *Controller) CloseAllRightPanelSurfaces(rpID string, rp *RightPanelPane)
 }
 
 func (w *Controller) shouldKeepEmptyRightPanelOpen(rpID string) bool {
-	if w == nil || rpID == "" || !w.UsesPhoneSessionRoot() || w.NavA.PhoneOnSessionList {
+	if w == nil || rpID == "" {
 		return false
 	}
 	wl := w.host.Layout()
 	if wl == nil {
+		return false
+	}
+	if kit.IsStandaloneWorkbenchBlock(wl.Blocks[rpID]) {
+		return true
+	}
+	if !w.UsesPhoneSessionRoot() || w.NavA.PhoneOnSessionList {
 		return false
 	}
 	win := wl.WindowContainingBlock(rpID)
@@ -391,9 +400,22 @@ func (w *Controller) buildRightPanelLauncherOptions(args rpLauncherArgs) []rpLau
 		anchorID = ownerChat.ID
 	}
 	hasWorkspace := hasProj && strings.TrimSpace(root) != ""
+	isWB := kit.IsStandaloneWorkbenchBlock(wlBlockOrNil(w.host.Layout(), rpID))
+	var wbBlk *kit.UIBlock
+	if wl := w.host.Layout(); wl != nil {
+		wbBlk = wl.Blocks[rpID]
+	}
+	isHostWB := isWB && wbBlk != nil && wbBlk.WorkbenchMode == kit.WorkbenchModeHost
+	isDirWB := isWB && !isHostWB
+	if isDirWB && strings.TrimSpace(root) != "" && root != "~" {
+		hasWorkspace = true
+	}
 	isServerThread := ownerChat != nil && strings.TrimSpace(ownerChat.SessionID) != ""
-	diffAvail := isServerThread && sum.IsRepo
+	diffAvail := (isServerThread || (isDirWB && strings.TrimSpace(root) != "" && root != "~")) && sum.IsRepo
 	diffReason := tx.RpDisabledNoDiff()
+	if isHostWB {
+		diffReason = tx.WorkbenchDiffNeedsDir()
+	}
 
 	prAvail := rp.PROut.Available && rp.PROut.CurrentPR != nil
 	prsAvail := rp.PROut.Available && len(rp.PROut.PullRequests) > 0
@@ -402,6 +424,12 @@ func (w *Controller) buildRightPanelLauncherOptions(args rpLauncherArgs) []rpLau
 	rdTooltip := ""
 	if rdAvail {
 		rdTooltip = w.host.RDTooltipForBlock(tx, ownerChat.ID)
+	} else if isWB {
+		if kit.NormalizeServerID(sid) != kit.LocalServerID {
+			rdAvail = w.host.RDCanOpenHost(sid)
+		} else {
+			rdAvail = w.host.RDCanQuickOpen(rpID)
+		}
 	}
 
 	ownerChatID := ""
@@ -443,7 +471,7 @@ func (w *Controller) buildRightPanelLauncherOptions(args rpLauncherArgs) []rpLau
 			label:          tx.RpSurfaceTerminal(),
 			shortcut:       "T",
 			icon:           kit.RpTerminalIcon,
-			available:      hasWorkspace,
+			available:      hasWorkspace || isHostWB,
 			disabledReason: tx.RpDisabledNoWorkspace(),
 			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindTerminal, "") },
 		},
@@ -452,9 +480,14 @@ func (w *Controller) buildRightPanelLauncherOptions(args rpLauncherArgs) []rpLau
 			label:          tx.RpSurfaceFiles(),
 			shortcut:       "F",
 			icon:           kit.RpFilesIcon,
-			available:      hasWorkspace,
+			available:      hasWorkspace || isHostWB,
 			disabledReason: tx.RpDisabledNoWorkspace(),
-			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindFiles, "") },
+			run: func() {
+				if isHostWB && wbBlk != nil && strings.TrimSpace(wbBlk.ExplorerRoot) == "" {
+					wbBlk.ExplorerRoot = "~"
+				}
+				w.OpenRightPanelSurface(anchorID, RPKindFiles, "")
+			},
 		},
 		{
 			kind:           RPKindDiff,
@@ -522,8 +555,25 @@ func (w *Controller) buildRightPanelLauncherOptions(args rpLauncherArgs) []rpLau
 			run:            func() { w.OpenRightPanelSurface(anchorID, RPKindWire, wireSessID) },
 		},
 	}
+	if isWB {
+		filtered := make([]rpLauncherOption, 0, len(options))
+		for _, opt := range options {
+			if opt.kind == RPKindSideChat || opt.kind == RPKindWire {
+				continue
+			}
+			filtered = append(filtered, opt)
+		}
+		options = filtered
+	}
 	w.populateRightPanelLauncherMeta(rp, sum, options)
 	return options
+}
+
+func wlBlockOrNil(wl *kit.WorkspaceLayout, id string) *kit.UIBlock {
+	if wl == nil || id == "" {
+		return nil
+	}
+	return wl.Blocks[id]
 }
 
 func (w *Controller) populateRightPanelLauncherMeta(rp *RightPanelPane, sum kongrpc.FSGitSummaryOutput, options []rpLauncherOption) {

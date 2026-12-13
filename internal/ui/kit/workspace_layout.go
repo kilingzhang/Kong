@@ -102,6 +102,8 @@ type UIBlock struct {
 	TerminalID               string
 	TerminalCwd              string
 	ProjectID                string
+	WorkbenchMode            string          `json:"workbench_mode,omitempty"`
+	WorkbenchKey             string          `json:"workbench_key,omitempty"`
 	ExplorerRoot             string          `json:"explorer_root,omitempty"`
 	ExplorerExpanded         map[string]bool `json:"explorer_expanded,omitempty"`
 	ExplorerShowHidden       bool            `json:"explorer_show_hidden,omitempty"`
@@ -264,21 +266,37 @@ func (wl *WorkspaceLayout) SplitBlockWithPercent(targetBlockID, direction, newKi
 	if targetBlockID == "" {
 		targetBlockID = win.FocusedBlockID
 	}
-	if direction == "" {
-		direction = "horizontal"
-	}
 	if newKind == "" {
 		newKind = BlockKindAgentChat
-	}
-	if percent < 15 {
-		percent = 15
-	} else if percent > 85 {
-		percent = 85
 	}
 	newBlk := wl.CreateBlock(newKind)
 	if src := wl.Blocks[targetBlockID]; src != nil {
 		newBlk.ServerID = ServerIDForBlock(src)
 		InheritAuxiliaryBlockOwner(newBlk, src)
+	}
+	if !wl.SplitExistingBlockWithPercent(targetBlockID, direction, newBlk.ID, percent) {
+		delete(wl.Blocks, newBlk.ID)
+		return ""
+	}
+	return newBlk.ID
+}
+
+// SplitExistingBlockWithPercent splits targetBlockID along direction placing an existing registered blockID.
+func (wl *WorkspaceLayout) SplitExistingBlockWithPercent(targetBlockID, direction, existingBlockID string, percent float32) bool {
+	win := wl.ActiveWindow()
+	if win == nil || existingBlockID == "" || wl.Blocks[existingBlockID] == nil {
+		return false
+	}
+	if targetBlockID == "" {
+		targetBlockID = win.FocusedBlockID
+	}
+	if direction == "" {
+		direction = "horizontal"
+	}
+	if percent < 15 {
+		percent = 15
+	} else if percent > 85 {
+		percent = 85
 	}
 	splitID := wl.AllocID("split")
 	firstLeafID := wl.AllocID("leaf")
@@ -286,19 +304,18 @@ func (wl *WorkspaceLayout) SplitBlockWithPercent(targetBlockID, direction, newKi
 
 	placed := false
 	for _, layer := range win.Layers {
-		if next, ok := SplitTreeLeafWithPercent(layer.Layout, SplitTreeLeafOpts{TargetBlockID: targetBlockID, NewBlockID: newBlk.ID, Direction: direction, SplitID: splitID, FirstLeafID: firstLeafID, SecondLeafID: secondLeafID, Percent: percent}); ok {
+		if next, ok := SplitTreeLeafWithPercent(layer.Layout, SplitTreeLeafOpts{TargetBlockID: targetBlockID, NewBlockID: existingBlockID, Direction: direction, SplitID: splitID, FirstLeafID: firstLeafID, SecondLeafID: secondLeafID, Percent: percent}); ok {
 			layer.Layout = next
 			placed = true
 			break
 		}
 	}
 	if !placed {
-		delete(wl.Blocks, newBlk.ID)
-		return ""
+		return false
 	}
-	win.FocusedBlockID = newBlk.ID
+	win.FocusedBlockID = existingBlockID
 	win.ZoomedBlockID = ""
-	return newBlk.ID
+	return true
 }
 
 // AddFloatingLayer adds a new floating layer containing a pane of kind.
@@ -375,6 +392,7 @@ func CopyBlockContentIdentity(dst, src *UIBlock) {
 	} else if src.Kind == BlockKindRightPanel {
 		dst.SessionID = src.SessionID
 		dst.ProjectID = src.ProjectID
+		dst.ExplorerRoot = src.ExplorerRoot
 	}
 }
 
@@ -382,6 +400,16 @@ func CopyBlockContentIdentity(dst, src *UIBlock) {
 func InheritAuxiliaryBlockOwner(dst, src *UIBlock) {
 	if dst == nil || src == nil || dst.Kind == BlockKindAgentChat {
 		return
+	}
+	if src.WorkbenchKey != "" {
+		dst.WorkbenchKey = src.WorkbenchKey
+		dst.WorkbenchMode = src.WorkbenchMode
+		if src.ExplorerRoot != "" && dst.ExplorerRoot == "" {
+			dst.ExplorerRoot = src.ExplorerRoot
+		}
+		if src.ProjectID != "" && dst.ProjectID == "" {
+			dst.ProjectID = src.ProjectID
+		}
 	}
 	if src.Kind == BlockKindAgentChat && !src.Companion && len(src.SideChatTabs) == 0 {
 		if src.SessionID != "" {

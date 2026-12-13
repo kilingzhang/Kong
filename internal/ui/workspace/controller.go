@@ -247,7 +247,10 @@ type RightPanelBlockOpts struct {
 	FadeContent         bool
 	ContentPaneW        float32
 	HeaderHeight        float32
+	ReserveTitleBarLft  bool
 	ReserveTitleBarRgt  bool
+	ShowSidebarToggle   bool
+	SidebarShown        float32
 	TopSafeInset        float32
 	SafeLeft            float32
 	SafeRight           float32
@@ -353,7 +356,9 @@ type Host interface {
 	CallServerNode(ctx context.Context, serverID, method string, params, out any) error
 
 	FindProject(id string) (agentproto.Project, bool)
+	MatchProjectByRoot(serverID, rootPath string) (agentproto.Project, bool)
 	FindSession(id string) (agentproto.Session, bool)
+	SessionActivity(sessionID string) (running, unread bool)
 	DefaultProject() (agentproto.Project, bool)
 	PaneProject(blk *kit.UIBlock) (agentproto.Project, bool)
 	PaneTargetProjectID(blockID string) string
@@ -368,6 +373,8 @@ type Host interface {
 	BlurChatInputs(c *ui.Context) bool
 	ParkAndSavePaneDraft(blk *kit.UIBlock)
 	SwitchBlockSession(blk *kit.UIBlock, sessionID string)
+	BindWorkspaceSession(sessionID, preferredBlockID string)
+	RenderWorkbenchSessionSwitcher(c *ui.Context, anchor ui.Element, opts WorkbenchSessionSwitcherOpts)
 	ChatBlockForSessionInWindow(win *kit.WorkspaceWindow, sessionID string) *kit.UIBlock
 	PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *kit.UIBlock
 	MarkVisibleActiveSessionRead()
@@ -479,6 +486,7 @@ type Host interface {
 	SimDevSetTarget(devView *any, target any, presentation string)
 
 	RDOpenHostEmbedded(hostID string, ownerChat *kit.UIBlock, anchorBlockID string) string
+	RDCanOpenHost(hostID string) bool
 	RDCanQuickOpen(chatBlockID string) bool
 	RDTooltipForBlock(tx locales.Messages, chatBlockID string) string
 	RDIsActiveForBlock(chatBlockID string) bool
@@ -542,6 +550,10 @@ type Controller struct {
 	ClosedRightPanelTabs map[string][]ClosedRightPanelTab
 	RPSubBlockParents    map[string]string
 	SessionLayouts       map[string]*kit.SessionPaneLayout
+	Workbenches          map[string]*StandaloneWorkbenchState
+	WorkbenchOrder       []string
+	ActiveWorkbenchKey   map[string]string
+	ParkedPrimaryChats   map[string]*parkedPrimaryWin
 }
 
 type ProjectPickerPopoverOpts struct {
@@ -552,6 +564,19 @@ type ProjectPickerPopoverOpts struct {
 	BlockID       string
 	CurrentProjID string
 	Open          *bool
+}
+
+type WorkbenchSessionSwitcherOpts struct {
+	Theme    *ui.Theme
+	Pal      kit.Palette
+	Tones    kit.AgentTones
+	Tx       locales.Messages
+	BlockID  string
+	ServerID string
+	RootPath string
+	ProjID   string
+	SessID   string
+	Open     *bool
 }
 
 type SideChatHeaderOpts struct {

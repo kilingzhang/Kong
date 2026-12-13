@@ -469,7 +469,18 @@ func (w *Controller) renderSplitNode(c *ui.Context, spec leafPaneRenderSpec, nod
 			w.renderSplitNode(c, secondSpec, node.Second)
 		})
 	}
-	w.renderWorkspaceSplit(c, spec, node, firstFn, secondFn, 50)
+	resetPct := float32(50)
+	var syncedDockedWB *StandaloneWorkbenchState
+	if node.Direction == "horizontal" && node.Second != nil && node.Second.BlockID != "" {
+		if secBlk := wl.Blocks[node.Second.BlockID]; kit.IsWorkbenchDockedChatBlock(secBlk) {
+			resetPct = kit.GoldenSplitPct
+			syncedDockedWB = w.WorkbenchContainingBlock(secBlk.ID)
+		}
+	}
+	w.renderWorkspaceSplit(c, spec, node, firstFn, secondFn, resetPct)
+	if syncedDockedWB != nil && node.Percent >= 15 && node.Percent <= 85 {
+		syncedDockedWB.ChatSplitPct = node.Percent
+	}
 }
 
 type floatingLayerDragState struct {

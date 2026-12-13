@@ -116,6 +116,13 @@ func (h *settleChatHost) StashSessionPanesForChatBlock(*kit.WorkspaceWindow, *ki
 }
 func (h *settleChatHost) RestoreSessionPanesForChatBlock(*kit.WorkspaceWindow, *kit.UIBlock, string) {
 }
+func (h *settleChatHost) ParkActiveWorkbenchForSessionSwitch(*kit.WorkspaceWindow) bool {
+	return false
+}
+func (h *settleChatHost) SyncWorkbenchProjectID(string, string)              {}
+func (h *settleChatHost) WorkbenchDockedChatForBlock(string) *kit.UIBlock    { return nil }
+func (h *settleChatHost) CanSummonWorkbenchChatForBlock(string) bool         { return false }
+func (h *settleChatHost) SummonWorkbenchChatForBlock(string) *kit.UIBlock    { return nil }
 func (h *settleChatHost) ChatBlockOwnerKey(blk *kit.UIBlock, overrideSessionID, overrideDraftProjID string) string {
 	if overrideSessionID != "" {
 		return "sess:" + overrideSessionID

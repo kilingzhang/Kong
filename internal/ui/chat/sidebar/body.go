@@ -52,6 +52,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
 			})
 			if !s.h.PhoneBottomDockActive() {
+				s.renderSidebarWorkbenchStrip(c, t, p, m, tx)
 				s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
 				s.renderAgentSidebarFooter(c, t, p, tones, tx)
 			}
@@ -61,6 +62,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 		if searching {
 			s.renderAgentSidebarSearchResults(c, t, p, m, tx, activeSessionID)
 			if !s.h.PhoneBottomDockActive() {
+				s.renderSidebarWorkbenchStrip(c, t, p, m, tx)
 				s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
 				s.renderAgentSidebarFooter(c, t, p, tones, tx)
 			}
@@ -93,6 +95,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			drag: &drag,
 		})
 		if !s.h.PhoneBottomDockActive() {
+			s.renderSidebarWorkbenchStrip(c, t, p, m, tx)
 			s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
 			s.renderAgentSidebarFooter(c, t, p, tones, tx)
 		}

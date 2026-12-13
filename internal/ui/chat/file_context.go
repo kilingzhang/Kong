@@ -21,6 +21,9 @@ func (a *Controller) FileChatTarget(blockID string) *kit.UIBlock {
 	if layout == nil {
 		return nil
 	}
+	if wbBlk := a.Host.WorkbenchDockedChatForBlock(blockID); wbBlk != nil {
+		return wbBlk
+	}
 	// A Right Panel tab attaches to the chat its panel belongs to.
 	var owner *kit.UIBlock
 	if panel := layout.Blocks[a.Host.RightPanelOwningSubBlock(blockID)]; panel != nil {

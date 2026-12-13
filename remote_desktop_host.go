@@ -58,7 +58,10 @@ func (h *remoteDesktopHost) FetchICloudPeerHosts(ctx context.Context) {
 // EnsureRemoteDesktopAutoPair gets a desktop credential from a host over the
 // device link. A phone first asks the computer it is connected to, which owns
 // a link and a credential for the host. A computer asks its own server. When
-// neither has a credential for the host, the phone dials the host itself.
+// neither has a credential for the host, the phone dials the host itself
+// with what it holds there. The host pairs only for a caller that already
+// holds a credential on it; a device that holds none is refused and pairs by
+// code or PIN instead.
 func (h *remoteDesktopHost) EnsureRemoteDesktopAutoPair(ctx context.Context, rec kongproto.HostRecord) (kongproto.HostRecord, bool) {
 	card := kongproto.NodeCardFromHostRecord(rec)
 	if card.DeviceKey() == "" {
@@ -558,11 +561,25 @@ func (h *remoteDesktopHost) FocusEmbeddedTab(rpID string) bool {
 	if h.a == nil || h.a.layout == nil || rpID == "" {
 		return false
 	}
+	ws := h.a.wsCtrl()
+	wokeWorkbench := false
+	if wb := ws.WorkbenchContainingBlock(rpID); wb != nil {
+		wokeWorkbench = ws.ActivateWorkbench(wb.Key)
+	}
+	if rp := ws.RightPanels[rpID]; rp != nil {
+		for _, s := range rp.Surfaces {
+			if s.Kind == rpKindRemoteDesktop && s.ID != "" {
+				rp.ActiveSurfaceID = s.ID
+				rp.RevealSurfaceID = s.ID
+				break
+			}
+		}
+	}
 	if win := h.a.layout.WindowContainingBlock(rpID); win != nil && win.FocusedBlockID != rpID {
 		win.FocusedBlockID = rpID
 		return true
 	}
-	return false
+	return wokeWorkbench
 }
 
 func (h *remoteDesktopHost) Msg() locales.Messages                { return h.a.msg() }

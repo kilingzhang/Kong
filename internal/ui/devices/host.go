@@ -279,6 +279,7 @@ type Host interface {
 	RemoteServerProbeP2P(serverID string)
 	RemoteServerSetDevicePermissions(serverID, clientID string, view, control bool)
 	OpenRemoteDesktopForHost(rec kongproto.HostRecord)
+	OpenHostWorkbench(serverID, initialKind string)
 	RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string)
 	AddRemoteProjectAndOpen(serverID, remotePath string)
 	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)

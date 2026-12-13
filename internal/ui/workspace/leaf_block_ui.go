@@ -135,7 +135,10 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 			w.RenderRightPanelBlock(c, blk, RightPanelBlockOpts{
 				Theme: t, Pal: p, Met: m, FadeContent: fadeContent,
 				ContentPaneW: contentPaneW, HeaderHeight: rpHdrH,
+				ReserveTitleBarLft: isTiled && isTopLeft,
 				ReserveTitleBarRgt: isTiled && isTopRow && isTopRight,
+				ShowSidebarToggle:  blk.ID == w.NavA.CompactTogglePane,
+				SidebarShown:       shown,
 			})
 		default:
 			w.host.RenderAgentChatBlock(c, t, p, m, blk, fadeContent, contentPaneW)

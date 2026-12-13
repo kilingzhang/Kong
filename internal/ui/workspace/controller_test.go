@@ -55,7 +55,10 @@ func (h *fakeWorkspaceHost) SelectedProjectID() string         { return h.select
 func (h *fakeWorkspaceHost) DefaultProject() (agentproto.Project, bool) {
 	return agentproto.Project{}, false
 }
-func (h *fakeWorkspaceHost) PaneTargetProjectID(blockID string) string  { return "" }
+func (h *fakeWorkspaceHost) PaneTargetProjectID(blockID string) string              { return "" }
+func (h *fakeWorkspaceHost) BindWorkspaceSession(sessionID, preferredBlockID string) {}
+func (h *fakeWorkspaceHost) RenderWorkbenchSessionSwitcher(*ui.Context, ui.Element, WorkbenchSessionSwitcherOpts) {
+}
 func (h *fakeWorkspaceHost) BrowserFocusAddress(any)                    {}
 func (h *fakeWorkspaceHost) BrowserReloadPage(any)                      {}
 func (h *fakeWorkspaceHost) BrowserHandleFindShortcut(any, string) bool { return false }
@@ -68,6 +71,18 @@ func (h *fakeWorkspaceHost) FindProject(id string) (agentproto.Project, bool) {
 	p, ok := h.projects[id]
 	return p, ok
 }
+func (h *fakeWorkspaceHost) MatchProjectByRoot(serverID, rootPath string) (agentproto.Project, bool) {
+	sid := kit.NormalizeServerID(serverID)
+	clean := kit.CleanWorkbenchRoot(sid, rootPath)
+	for _, p := range h.projects {
+		pSID, _ := kit.SplitServerEntityID(p.ID)
+		if kit.NormalizeServerID(pSID) == sid && kit.CleanWorkbenchRoot(sid, p.RootPath) == clean {
+			return p, true
+		}
+	}
+	return agentproto.Project{}, false
+}
+func (h *fakeWorkspaceHost) SessionActivity(string) (bool, bool) { return false, false }
 func (h *fakeWorkspaceHost) PaneProject(blk *kit.UIBlock) (agentproto.Project, bool) {
 	if blk != nil && blk.ProjectID != "" {
 		return h.FindProject(blk.ProjectID)
@@ -81,12 +96,13 @@ func (h *fakeWorkspaceHost) PrimaryChatBlockInWindow(win *kit.WorkspaceWindow) *
 		return nil
 	}
 	for _, id := range kit.LeafBlockIDsInWindow(win) {
-		if b := h.layout.Blocks[id]; b != nil && b.Kind == kit.BlockKindAgentChat && !b.Companion {
+		if b := h.layout.Blocks[id]; b != nil && b.Kind == kit.BlockKindAgentChat && !b.Companion && !kit.IsWorkbenchDockedChatBlock(b) {
 			return b
 		}
 	}
 	return nil
 }
+func (h *fakeWorkspaceHost) RDCanOpenHost(string) bool { return false }
 func (h *fakeWorkspaceHost) InitTerminalBlockDefaults(dst, src *kit.UIBlock) {
 	if dst != nil {
 		h.terminalInited = append(h.terminalInited, dst.ID)

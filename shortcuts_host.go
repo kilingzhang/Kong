@@ -417,6 +417,15 @@ func (a *app) closeFocusedPane() bool {
 		return false
 	}
 	blk := wl.Blocks[win.FocusedBlockID]
+	if blk != nil && kit.IsWorkbenchDockedChatBlock(blk) {
+		return a.wsCtrl().HideWorkbenchChat(blk.WorkbenchKey)
+	}
+	if blk != nil && blk.Kind == blockKindRightPanel && kit.IsStandaloneWorkbenchBlock(blk) {
+		if a.wsCtrl().CloseActiveRightPanelSurface(blk.ID) {
+			return true
+		}
+		return a.wsCtrl().CloseWorkbench(blk.WorkbenchKey)
+	}
 	if blk != nil && blk.Kind == blockKindRightPanel && a.wsCtrl().CloseActiveRightPanelSurface(blk.ID) {
 		return true
 	}

@@ -302,6 +302,13 @@ type Host interface {
 	FocusRemoteDesktopSession(key string)
 	ToggleRemoteDesktopPiP(key string)
 	DisconnectRemoteDesktopSession(key string)
+	OpenWorkbenches() []WorkbenchEntry
+	FocusWorkbench(key string)
+	CloseWorkbench(key string)
+	OpenDirWorkbench(serverID, rootPath, initialKind string)
+	OpenHostWorkbench(serverID, initialKind string)
+	OpenFolderForWorkbench(serverID string)
+	ConnectedRemoteHostsForWorkbench() []WorkbenchHostChoice
 	OpenWorkspaceGitAction(c *ui.Context, chatID, action string)
 	OpenWorkspaceBranchPopover(c *ui.Context, chatID string)
 	StartSideChat(chatID string)

@@ -431,6 +431,15 @@ func (h *testHost) ResidentRemoteDesktops() []ResidentRemoteDesktopItem { return
 func (h *testHost) FocusRemoteDesktopSession(key string)                { h.focused = append(h.focused, key) }
 func (h *testHost) ToggleRemoteDesktopPiP(key string)                   { h.pipped = append(h.pipped, key) }
 func (h *testHost) DisconnectRemoteDesktopSession(key string)           { h.disced = append(h.disced, key) }
+func (h *testHost) OpenWorkbenches() []WorkbenchEntry                   { return nil }
+func (h *testHost) FocusWorkbench(string)                               {}
+func (h *testHost) CloseWorkbench(string)                               {}
+func (h *testHost) OpenDirWorkbench(string, string, string)             {}
+func (h *testHost) OpenHostWorkbench(string, string)                    {}
+func (h *testHost) OpenFolderForWorkbench(string)                       {}
+func (h *testHost) ConnectedRemoteHostsForWorkbench() []WorkbenchHostChoice {
+	return nil
+}
 func (h *testHost) PhoneBottomDockActive() bool                         { return false }
 func (h *testHost) IngressPresenceState() kongproto.NodePresenceState   { return "" }
 func (h *testHost) RespondPendingQuick(req QuickRespondRequest) {

@@ -149,6 +149,11 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 	addCmd("cmd-new-chat", tx.PaletteCmdNewChat(), s.h.ShortcutDisplayFor("session.new"), func() {
 		s.h.TriggerShortcutNewSession()
 	})
+	if s.h.IsDesktopPlatform() {
+		addCmd("cmd-open-folder-workbench", tx.WorkbenchOpenFolder(), "", func() {
+			s.h.OpenFolderForWorkbench(kit.LocalServerID)
+		})
+	}
 	if desktopPalette {
 		addCmd("cmd-new-terminal", tx.PaletteCmdNewTerminal(), s.h.ShortcutDisplayFor("client.tab.new"), func() {
 			s.h.OpenTerminal("tab", "")

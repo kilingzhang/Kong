@@ -42,6 +42,21 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 	if leafW > 0 && leafW < 280 {
 		actionGap = 2
 	}
+	if hc.mode.isDockedWBChat {
+		ui.Row(c.Key("wb-dock-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
+			if blk.SessionID != "" {
+				kit.LeafAction(c, p, headerActionTone, "wb-promote-sess-"+blk.ID, kit.ExternalOpenIcon, tx.WorkbenchPromoteSessionTooltip(), func() {
+					w.TouchHapticSelection(c)
+					w.PromoteWorkbenchChatToSession(blk.WorkbenchKey)
+				})
+			}
+			kit.LeafAction(c, p, headerActionTone, "wb-hide-ai-"+blk.ID, kit.CloseIcon, tx.WorkbenchHideAIButton(), func() {
+				w.TouchHapticSelection(c)
+				w.HideWorkbenchChat(blk.WorkbenchKey)
+			})
+		})
+		return
+	}
 	if isRegularAgentChat && !w.NavA.CompactWorkspace {
 		canClosePane := !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1)
 		hdrPaneW := leafW
