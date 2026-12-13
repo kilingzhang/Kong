@@ -25332,11 +25332,11 @@ func (msgs Messages) ServerIrohRelayURLLabel() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayURLLabel", nil)
 }
 
-// ServerIrohRelayURLPlaceholder says "https://203.0.113.10:7842/"
+// ServerIrohRelayURLPlaceholder says "https://relay.example.com:7842/"
 // in the language the app shows.
 func ServerIrohRelayURLPlaceholder() string { return In(i18n.Locale()).ServerIrohRelayURLPlaceholder() }
 
-// ServerIrohRelayURLPlaceholder says "https://203.0.113.10:7842/"
+// ServerIrohRelayURLPlaceholder says "https://relay.example.com:7842/"
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayURLPlaceholder() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayURLPlaceholder", nil)

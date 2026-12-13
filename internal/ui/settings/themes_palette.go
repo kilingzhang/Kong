@@ -323,7 +323,7 @@ func (tc *ThemeCache) computePalette(themePrefs prefs.ThemePreferences, te *Them
 	}
 	optics := kit.Colors(dark)
 	p.ShellTint, p.PaneTint, p.NavigationGlassTint = optics.ShellTint, optics.PaneTint, optics.NavigationGlassTint
-	if t.ID != "lilac-study" && t.ID != "sample-dark" && t.ID != "warm-clay-light" && t.ID != "warm-clay-dark" && t.ID != "starlight-mist" && t.ID != "obsidian-dusk" {
+	if t.ID != "warm-clay-light" && t.ID != "warm-clay-dark" && t.ID != "starlight-mist" && t.ID != "obsidian-dusk" {
 		shellBase := p.Canvas
 		paneBase := p.Pane
 		if !dark {

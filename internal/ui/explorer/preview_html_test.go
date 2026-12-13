@@ -80,7 +80,7 @@ func TestHTMLPreviewMountResolvesRelativeAssetsAndEnforcesMIME(t *testing.T) {
 		"/Users/dev/p1/docs/01-guide/site-map/index.html": {ct: "application/octet-stream", body: "<link rel=stylesheet href=style.css>"},
 		"/Users/dev/p1/docs/01-guide/site-map/style.css":  {ct: "text/plain", body: "body{color:red}"},
 		"/Users/dev/p1/docs/01-guide/site-map/app.mjs":    {ct: "application/octet-stream", body: "export const ok = 1;"},
-		"/Users/dev/p1/docs/assets/底图 1.png":               {ct: "application/octet-stream", body: "PNGDATA"},
+		"/Users/dev/p1/docs/assets/底图 1.png":              {ct: "application/octet-stream", body: "PNGDATA"},
 	}
 
 	var gotCondHeaders bool

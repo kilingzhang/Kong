@@ -5277,7 +5277,7 @@
   "serverIrohRelayNameLabel": "Name",
   "serverIrohRelayNamePlaceholder": "e.g. Aliyun Shenzhen",
   "serverIrohRelayURLLabel": "Relay URL",
-  "serverIrohRelayURLPlaceholder": "https://203.0.113.10:7842/",
+  "serverIrohRelayURLPlaceholder": "https://relay.example.com:7842/",
   "serverIrohRelayTokenLabel": "Token",
   "serverIrohRelayTokenPlaceholder": "Optional shared_token (leave empty if open)",
   "serverIrohRelayTokenTag": "Token",

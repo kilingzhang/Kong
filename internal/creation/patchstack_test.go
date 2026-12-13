@@ -325,7 +325,7 @@ func TestPackSourceStrictAllowlistAndSizeCap(t *testing.T) {
 		"vendor/tailscale.com/util/eventbus/assets/test.min.js.gz": "gzip-embed",
 		"resources/ignore.gz":                              "non-vendor-gz",
 		"app-study/demo.mov":                               "fake-video",
-		"design/reference/evidence/big.png":                      "fake-png",
+		"design/reference/evidence/big.png":                "fake-png",
 		".impeccable/qa/Test.app/Info.plist":               "<plist/>",
 		"docs/notes.md":                                    "# notes\n",
 		".agents/skills/kong-playbooks/SKILL.md":           "---\nname: kong-playbooks\n---\n",

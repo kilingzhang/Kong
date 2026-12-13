@@ -3415,7 +3415,7 @@
   "serverIrohRelayNameLabel": "名称",
   "serverIrohRelayNamePlaceholder": "例如：示例中继 · 甲地",
   "serverIrohRelayURLLabel": "中继地址",
-  "serverIrohRelayURLPlaceholder": "https://203.0.113.10:7842/",
+  "serverIrohRelayURLPlaceholder": "https://relay.example.com:7842/",
   "serverIrohRelayTokenLabel": "访问令牌",
   "serverIrohRelayTokenPlaceholder": "可选 shared_token（无鉴权可留空）",
   "serverIrohRelayTokenTag": "令牌",

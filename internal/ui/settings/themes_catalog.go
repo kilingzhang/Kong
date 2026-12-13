@@ -21,10 +21,17 @@ import (
 )
 
 // BundledThemes decodes the shipped light/dark themes prepended with Kong's two default themes.
+// Entries that ship only their source colors get the derived colors computed here.
 func BundledThemes() ([]prefs.AppTheme, error) {
 	var themes []prefs.AppTheme
 	if err := json.Unmarshal(uiresources.BundledThemesJSON, &themes); err != nil {
 		return nil, err
+	}
+	for i := range themes {
+		if len(themes[i].Semantic) == 0 {
+			RebuildThemeDerivedColors(&themes[i])
+			RegenerateThemePalette(&themes[i])
+		}
 	}
 	return append(defaultBuiltinThemes(), themes...), nil
 }
