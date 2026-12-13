@@ -214,6 +214,7 @@ func mergeAntigravityToolItemWithEditCache(prev agentproto.TurnItem, u agyRawToo
 		unifiedPatch, nextCachedEdit = applyAntigravityFileChangeUpdate(&out, u, &io, projectRoot, cachedEdit)
 	default:
 		applyAntigravityOtherToolKind(&out, u, &io, projectRoot)
+		promoteAntigravityImageRead(&out)
 	}
 	return out, unifiedPatch, nextCachedEdit
 }
@@ -373,6 +374,8 @@ func applyAntigravityOtherToolKind(out *agentproto.TurnItem, u agyRawToolUpdate,
 
 	case rawKind == "read":
 		out.Kind = "command"
+		// A failed image read was an image view while running; drop its path query.
+		out.Query = ""
 		rel := relativizePathIfUnder(locPath, projectRoot)
 		if rel != "" {
 			out.Command = agentsvc.FirstNonEmptyString(out.Command, "read "+rel)

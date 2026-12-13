@@ -422,7 +422,7 @@ func (d *Driver) persistCompletedAntigravityTurn(ts *agyActiveTurnState, in agyP
 			CompletedAtMs: in.nowMs, DurationMs: in.elapsedMs, ErrorMessage: in.errMsg, Items: in.finalItems,
 		}
 		hist.Turns = agentsvc.UpsertPersistedTurn(hist.Turns, completedTurn)
-		sanitizeAntigravityTurnsControlComments(hist.Turns)
+		normalizeAntigravityHistoryTurns(hist.Turns)
 		d.svc.SaveLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, ts.sessionID, hist)
 		if in.inspectedOutcome != nil && in.inspectedOutcome.ThreadBroken && !in.superseded && !in.resourcePaused {
 			d.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)

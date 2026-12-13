@@ -15,7 +15,7 @@ import (
 
 func (d *Driver) revertAntigravitySession(ctx context.Context, sess agentproto.Session, beforeTurnID string) (agentproto.HydrateResult, error) {
 	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID)
-	sanitizeAntigravityTurnsControlComments(hist.Turns)
+	normalizeAntigravityHistoryTurns(hist.Turns)
 	keep := -1
 	for i, t := range hist.Turns {
 		if t.TurnID == beforeTurnID {
@@ -35,7 +35,7 @@ func (d *Driver) applyAntigravityRewind(ctx context.Context, sess agentproto.Ses
 	d.waitAntigravityTurnFinish(oldThreadID)
 
 	hist = d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID)
-	sanitizeAntigravityTurnsControlComments(hist.Turns)
+	normalizeAntigravityHistoryTurns(hist.Turns)
 	if keep > len(hist.Turns) {
 		keep = len(hist.Turns)
 	}
@@ -193,7 +193,7 @@ func (d *Driver) syncExternalThreadsSelected(ctx context.Context, projectID stri
 			}
 			if len(hist.Turns) == 0 {
 				if importedTurns := d.hydrateExternalAntigravityTranscript(sum.ConversationID, agentsvc.FirstNonEmptyString(hist.ExternalAppDataDir, sum.AppDataDir)); len(importedTurns) > 0 {
-					sanitizeAntigravityTurnsControlComments(importedTurns)
+					normalizeAntigravityHistoryTurns(importedTurns)
 					hist.Turns = importedTurns
 					dirty = true
 				}
@@ -254,7 +254,7 @@ func (d *Driver) syncExternalThreadsSelected(ctx context.Context, projectID stri
 			}
 			if len(hist.Turns) == 0 {
 				if importedTurns := d.hydrateExternalAntigravityTranscript(ch.ConversationID, agentsvc.FirstNonEmptyString(hist.ExternalAppDataDir, ch.AppDataDir)); len(importedTurns) > 0 {
-					sanitizeAntigravityTurnsControlComments(importedTurns)
+					normalizeAntigravityHistoryTurns(importedTurns)
 					hist.Turns = importedTurns
 					dirty = true
 				}

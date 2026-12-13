@@ -132,7 +132,7 @@ func (d *Driver) loadAntigravityPersistedHistory(sess agentproto.Session) agents
 	isNativeSubagent := sess.IsSubagent() && sess.ProviderSubagent != nil && sess.ProviderSubagent.Origin == agentproto.SubagentOriginProviderNative
 	if isNativeSubagent && threadID != "" {
 		if importedTurns := d.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
-			sanitizeAntigravityTurnsControlComments(importedTurns)
+			normalizeAntigravityHistoryTurns(importedTurns)
 			hist.Turns = importedTurns
 			hist.ThreadID = threadID
 			if agentproto.IsSubagentSettledStatus(sess.ProviderSubagent.Status) {
@@ -141,7 +141,7 @@ func (d *Driver) loadAntigravityPersistedHistory(sess agentproto.Session) agents
 		}
 	}
 	turns := hist.Turns
-	sanitizeAntigravityTurnsControlComments(turns)
+	normalizeAntigravityHistoryTurns(turns)
 	d.overlayAntigravityDetachedToolOutputs(threadID, turns)
 	return agentsvc.HistorySnapshot{
 		Turns:      turns,
@@ -542,7 +542,7 @@ func (d *Driver) forkAntigravitySession(ctx context.Context, sess agentproto.Ses
 	}
 
 	srcHist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID)
-	sanitizeAntigravityTurnsControlComments(srcHist.Turns)
+	normalizeAntigravityHistoryTurns(srcHist.Turns)
 	srcNativeID := sess.ActiveNativeThreadID()
 	forkedTurns, isForkAtHead := agentsvc.SliceTurnsForFork(srcHist.Turns, opts)
 
@@ -624,7 +624,7 @@ func (d *Driver) rollbackAntigravitySession(ctx context.Context, sess agentproto
 		numTurns = 1
 	}
 	hist := d.svc.LoadLocalHistory(agentsvc.LocalHistoryNamespaceAntigravity, sess.ID)
-	sanitizeAntigravityTurnsControlComments(hist.Turns)
+	normalizeAntigravityHistoryTurns(hist.Turns)
 	if len(hist.Turns) == 0 {
 		return d.hydrateAntigravitySession(ctx, sess)
 	}

@@ -343,14 +343,35 @@ func stripAntigravityControlCommentsInLine(line string, inCodeTicks *int) (strin
 	return b.String(), true
 }
 
-func sanitizeAntigravityTurnsControlComments(turns []agentproto.HydrateTurn) {
+func normalizeAntigravityHistoryTurns(turns []agentproto.HydrateTurn) {
 	for ti := range turns {
 		for ii := range turns[ti].Items {
-			if turns[ti].Items[ii].Kind == "assistant" {
-				turns[ti].Items[ii].Text = stripAntigravityControlComments(turns[ti].Items[ii].Text)
+			item := &turns[ti].Items[ii]
+			if item.Kind == "assistant" {
+				item.Text = stripAntigravityControlComments(item.Text)
 			}
+			promoteAntigravityImageRead(item)
 		}
 	}
+}
+
+// promoteAntigravityImageRead turns a successful read of a raster image into an
+// image view of that file. Antigravity's read_file sends the model the picture but
+// sends the client only "Showing binary file of type image/png", so the read card
+// would show that placeholder instead of the image.
+func promoteAntigravityImageRead(item *agentproto.TurnItem) {
+	if item.Kind != "command" || item.Status == "failed" || len(item.Actions) != 1 {
+		return
+	}
+	act := item.Actions[0]
+	if act.Kind != "read" || !agentproto.IsImageAttachmentExt(act.Path) {
+		return
+	}
+	item.Kind = "image_view"
+	item.Query = act.Path
+	item.Command = ""
+	item.Actions = nil
+	item.Output = ""
 }
 
 func singleLineInstructionValue(v string) string {
