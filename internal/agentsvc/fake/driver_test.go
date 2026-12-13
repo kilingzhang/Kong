@@ -572,7 +572,6 @@ func TestFakeDriverUserInputAnsweredItemChronologicalOrder(t *testing.T) {
 	<-turnDone
 
 	mu.Lock()
-	var completedKinds []string
 	var resolvedOutcome string
 	var answeredIdx, resolvedIdx, assistantIdx = -1, -1, -1
 	for idx, ev := range events {
@@ -581,7 +580,6 @@ func TestFakeDriverUserInputAnsweredItemChronologicalOrder(t *testing.T) {
 			resolvedIdx = idx
 		}
 		if ev.Type == "item_completed" && ev.Item != nil {
-			completedKinds = append(completedKinds, ev.Item.Kind)
 			if ev.Item.Kind == agentproto.TurnItemKindAnsweredInput {
 				answeredIdx = idx
 			}
@@ -599,9 +597,20 @@ func TestFakeDriverUserInputAnsweredItemChronologicalOrder(t *testing.T) {
 		t.Fatalf("expected item_completed(answered_input) < request_resolved < item_completed(assistant), got answered=%d resolved=%d assistant=%d",
 			answeredIdx, resolvedIdx, assistantIdx)
 	}
+	// The user message is announced only after the provider accepts the turn,
+	// so live events may report the first thought before it. Order is asserted
+	// on the saved turn.
+	hydrated, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil || len(hydrated.Turns) != 1 {
+		t.Fatalf("HydrateSession: turns=%d err=%v", len(hydrated.Turns), err)
+	}
+	var kinds []string
+	for _, item := range hydrated.Turns[0].Items {
+		kinds = append(kinds, item.Kind)
+	}
 	wantOrder := []string{"user", "thought", agentproto.TurnItemKindAnsweredInput, "assistant"}
-	if strings.Join(completedKinds, ",") != strings.Join(wantOrder, ",") {
-		t.Fatalf("completedKinds = %v, want %v", completedKinds, wantOrder)
+	if strings.Join(kinds, ",") != strings.Join(wantOrder, ",") {
+		t.Fatalf("turn item kinds = %v, want %v", kinds, wantOrder)
 	}
 
 	recs := svc.AnsweredInputsForSession(sess.ID)
