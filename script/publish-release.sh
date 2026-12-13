@@ -730,7 +730,10 @@ upload_release_assets() {
   local upload_jobs="${KONG_UPLOAD_JOBS:-4}"
   if [ "$draft_state" != draft ]; then
     step "Creating GitHub draft release $TAG in $REPO"
-    local create_args=(release create "$TAG" --repo "$REPO" --draft --title "Kong ${CFG_VERSION}")
+    # Releases live next to the source, so tag the commit that was built rather
+    # than whatever the default branch points at. It must already be pushed.
+    local create_args=(release create "$TAG" --repo "$REPO" --draft --title "Kong ${CFG_VERSION}"
+      --target "$(git rev-parse HEAD)")
     if [ "$BETA" -eq 1 ]; then
       create_args+=(--prerelease)
     fi

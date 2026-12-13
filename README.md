@@ -37,13 +37,15 @@ Go downloads Kong's pinned revision of the public MyGo fork using the
 replacement in `go.mod` and the checksums in `go.sum`. Kong uses the upstream
 module path `github.com/egoist/mygo` in its imports and tool declaration.
 
-## Repositories
+## Repository
 
-- Source: `git@github.com:kilingzhang/Kong.git`
-- Public releases and update feed: `kilingzhang/kong-releases`
+`git@github.com:kilingzhang/Kong.git` holds the source and, on its Releases page,
+the downloads. The update feed configured in `mygo.json` reads from those
+releases.
 
-The source repository is private. The release repository is public and is used
-by the update feed configured in `mygo.json`.
+Older installs read their updates from `kilingzhang/kong-releases`, which stays
+public to move them over. After the first beta and the first stable release
+published here, run `./script/publish-handover.sh <tag>` once.
 
 ## Build and test
 

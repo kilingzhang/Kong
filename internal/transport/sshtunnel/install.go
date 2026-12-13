@@ -23,7 +23,7 @@ import (
 
 const (
 	EnvReleaseBaseURL     = "KONG_RELEASE_BASE_URL"
-	defaultReleaseBaseURL = "https://github.com/MoeForge/Kong/releases/download"
+	defaultReleaseBaseURL = "https://github.com/kilingzhang/Kong/releases/download"
 )
 
 // InstallOptions configures `kong server install ssh://user@host`.
