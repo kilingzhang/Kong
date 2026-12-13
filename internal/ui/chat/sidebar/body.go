@@ -73,11 +73,16 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			s.shelves.LastAutoExpandedChildID = ""
 		}
 		working, pinned, recents, scheduled, older, settled, _ := s.FamilyBuckets(c.Now())
+		// Phone status filters list running and older threads in the open,
+		// so only the full list moves the open thread out of a folded drawer.
+		statusFiltered := phoneRoot && s.search.PhoneStatusFilter != kit.PhoneFilterAll
+		if !statusFiltered {
+			working, recents, older = s.KeepActiveFamilyOutOfFoldedDrawers(activeSessionID, working, recents, older)
+		}
 		recents = s.KeepActiveSidebarRecentFamilies(activeSessionID, recents)
 		if !phoneRoot {
 			s.renderDesktopTriageBar(c, t, p, m, tx, s.computeDesktopTriageCounts(working, pinned, recents, scheduled))
 		}
-		statusFiltered := phoneRoot && s.search.PhoneStatusFilter != kit.PhoneFilterAll
 		if statusFiltered {
 			pinned, recents, working, scheduled, older, settled = s.cachedFilteredPhoneBuckets(
 				s.search.PhoneStatusFilter, c.Now(), activeSessionID, recents,

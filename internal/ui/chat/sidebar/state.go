@@ -112,14 +112,17 @@ type SidebarHoverCardState struct {
 
 // ShelfState owns sidebar shelf drawer expansion, scroll positions, hover card, and cache state.
 type ShelfState struct {
-	WorkingExpanded           bool
-	ScheduledExpanded         bool
-	OlderExpanded             bool
-	SettledExpanded           bool
-	FamilyExpanded            map[string]bool
-	LastAutoExpandedChildID   string
-	SidebarRecentSessionID    string
-	SidebarRecentPosition     int
+	WorkingExpanded         bool
+	ScheduledExpanded       bool
+	OlderExpanded           bool
+	SettledExpanded         bool
+	FamilyExpanded          map[string]bool
+	LastAutoExpandedChildID string
+	SidebarRecentSessionID  string
+	SidebarRecentPosition   int
+	// LiftedFamilyID is the open thread's family shown in Recents instead of
+	// a folded drawer; see KeepActiveFamilyOutOfFoldedDrawers.
+	LiftedFamilyID            string
 	KeepActiveUnreadSessionID string
 	SidebarListScroll         ui.ScrollState
 	SidebarSearchScroll       ui.ScrollState
@@ -163,6 +166,12 @@ type BucketsCacheState struct {
 	FiltScheduled      []SessionFamily
 	FiltOlder          []SessionFamily
 	FiltSettled        []SessionFamily
+	// The buckets with the open thread's family moved out of a folded
+	// drawer, cached so a running thread does not copy them every frame.
+	LiftKey     liftedFamilyKey
+	LiftWorking []SessionFamily
+	LiftRecents []SessionFamily
+	LiftOlder   []SessionFamily
 }
 
 // DecisionDeckState holds UI state for the standalone modal Decision Deck overlay.
