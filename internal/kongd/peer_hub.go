@@ -510,6 +510,7 @@ func (h *peerHub) waitPeerSessionEnd(ctx context.Context, p *peerEntry, sess *pe
 				sess.cli.Close(context.Background())
 				return errLinkReplaced
 			}
+			h.followPeerLink(p, sess.cli)
 		case <-p.wake:
 			p.mu.RLock()
 			redial := p.record.Token != p.lastDialedToken
@@ -531,6 +532,40 @@ func (h *peerHub) setPeerIdle(p *peerEntry, link meshconn.Link) {
 	p.online = false
 	p.connecting = connecting
 	p.setOfflinePresenceLocked()
+	p.mu.Unlock()
+	if changed {
+		h.scheduleMeshNodesChanged()
+	}
+}
+
+// linkReturningLocked reports whether a session whose events stream dropped
+// is on its way back: its link is being dialed, is up while the stream
+// reopens, or the device announced a restart. Liveness belongs to the link,
+// so a down link means offline until it is dialed again, not connecting. An
+// SSH link opens on demand when the stream reopens, so it counts as on its
+// way back.
+func (p *peerEntry) linkReturningLocked() bool {
+	if p.sshLink || p.link == nil {
+		return true
+	}
+	switch p.link.State() {
+	case meshconn.LinkConnecting, meshconn.LinkUp, meshconn.LinkRestarting:
+		return true
+	}
+	return false
+}
+
+// followPeerLink keeps a session whose events stream is down shown as
+// connecting only while its link is on its way back.
+func (h *peerHub) followPeerLink(p *peerEntry, cli *kongrpc.Client) {
+	p.mu.Lock()
+	if p.client != cli || p.online {
+		p.mu.Unlock()
+		return
+	}
+	connecting := p.linkReturningLocked()
+	changed := p.connecting != connecting
+	p.connecting = connecting
 	p.mu.Unlock()
 	if changed {
 		h.scheduleMeshNodesChanged()

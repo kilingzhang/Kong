@@ -76,6 +76,7 @@ Root cause in one sentence: each layer turned "slow" into "failed", and the laye
 | SSH | Hosts reached by plain SSH | One SSH channel to the remote server's socket |
 
 - Link states: `Connecting`, `Up`, `Restarting`, `UpdateRequired`, `Down`. Every transition is journaled with its reason.
+- A device shows as connecting only while its link is `Connecting` or `Restarting`, or `Up` while a session's events stream reopens on it. A `Down` link shows the device offline, also while a session waits on it for its stream to come back: a Windows PC asleep for hours showed as connecting on every device.
 - Liveness belongs to the link and nowhere else. A path that hears nothing for 3 s is dead and the link moves off it; iroh abandons it at 6 s. A link that hears nothing for 10 s is `Down`, however many new paths it opens meanwhile: only a received packet keeps it alive (Kong patch to noq; upstream restarted the idle timer for each new path, which kept a dead link up for up to 45 s). The session layer has no ping.
 - Reconnection never stops while the device is in the registry: retry after 0, 1, 2, 5, 15 s, then every 60 s with jitter. A network change, contact from that device, a push, or a registry update retries at once.
 

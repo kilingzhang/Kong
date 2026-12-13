@@ -163,7 +163,7 @@ func (h *peerHub) setPeerStreamDown(p *peerEntry, cli *kongrpc.Client, endErr er
 		return
 	}
 	p.online = false
-	p.connecting = true
+	p.connecting = p.linkReturningLocked()
 	p.connectedAt = time.Time{}
 	p.disconnectCount++
 	if endErr != nil {
