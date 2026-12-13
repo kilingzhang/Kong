@@ -92,6 +92,22 @@ func (s *Controller) generalSettings(c *ui.Context, p kit.Palette, card ui.Color
 	s.generalPermissionsSummaryCard(c, p, card)
 	s.defaultOpenerSummaryCard(c, p, card)
 
+	if !s.host.PlatformDesktop() {
+		// iPhone and iPad update through TestFlight or the App Store; the
+		// in-app updater exists only for the Mac bundle, so its check button
+		// could only fail here.
+		kit.SettingsHeading(c, p, tx.SettingsAboutHeading())
+		kit.SettingsCard(c, card, func() {
+			kit.SettingsRow(c, p, tx.UpdatesCurrentVersion(s.host.AppVersion()), tx.UpdatesMobileStoreDetail(), nil)
+			kit.SettingsRule(c, p)
+			kit.SettingsDrillRow(c, "general-shortcuts-row", p, tx.GeneralShortcutsRowTitle(), "", "", func() {
+				s.NavigateSubpage("shortcuts")
+				s.host.ShortcutSettingsDidNavigate()
+			})
+		})
+		s.RenderAdvancedSubpageRow(c, p, card, "general", "general_advanced", tx.GeneralAdvancedHint())
+		return
+	}
 	activeUpdate, checkingUpdate := s.host.UpdatePhase()
 	kit.SettingsHeading(c, p, tx.UpdatesHeading())
 	if activeUpdate {

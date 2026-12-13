@@ -2608,6 +2608,8 @@
   "menuRestartToUpdate": "Restart to Update…",
   "updatesHeading": "Updates",
   "updatesCurrentVersion": "Kong {version}",
+  "updatesMobileStoreDetail": "Updates arrive through TestFlight or the App Store.",
+  "settingsAboutHeading": "About",
   "@updatesCurrentVersion": {
     "placeholders": {
       "version": {

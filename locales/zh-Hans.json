@@ -1409,6 +1409,8 @@
   "menuRestartToUpdate": "重启以完成更新…",
   "updatesHeading": "软件更新",
   "updatesCurrentVersion": "Kong {version}",
+  "updatesMobileStoreDetail": "通过 TestFlight 或 App Store 获取更新。",
+  "settingsAboutHeading": "关于",
   "updatesStatusUpToDate": "已是最新版本",
   "updatesStatusLastChecked": "已是最新版本 · 上次检查于 {time}",
   "updatesStatusNeverChecked": "已启用自动更新",

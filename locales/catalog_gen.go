@@ -12932,6 +12932,26 @@ func (msgs Messages) UpdatesCurrentVersion(version string) string {
 	return Catalog.Format(msgs.locale, "updatesCurrentVersion", map[string]any{"version": version})
 }
 
+// UpdatesMobileStoreDetail says "Updates arrive through TestFlight or the App Store."
+// in the language the app shows.
+func UpdatesMobileStoreDetail() string { return In(i18n.Locale()).UpdatesMobileStoreDetail() }
+
+// UpdatesMobileStoreDetail says "Updates arrive through TestFlight or the App Store."
+// in the language of msgs.
+func (msgs Messages) UpdatesMobileStoreDetail() string {
+	return Catalog.Format(msgs.locale, "updatesMobileStoreDetail", nil)
+}
+
+// SettingsAboutHeading says "About"
+// in the language the app shows.
+func SettingsAboutHeading() string { return In(i18n.Locale()).SettingsAboutHeading() }
+
+// SettingsAboutHeading says "About"
+// in the language of msgs.
+func (msgs Messages) SettingsAboutHeading() string {
+	return Catalog.Format(msgs.locale, "settingsAboutHeading", nil)
+}
+
 // UpdatesStatusUpToDate says "Up to date"
 // in the language the app shows.
 func UpdatesStatusUpToDate() string { return In(i18n.Locale()).UpdatesStatusUpToDate() }
