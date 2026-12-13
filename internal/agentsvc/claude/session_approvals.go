@@ -27,8 +27,9 @@ func (s *Session) evaluateUserDialog(ctx context.Context, turnID, requestID stri
 	}
 	argsRaw, _ := json.Marshal(map[string]any{
 		"questions": []map[string]any{{
-			"header":   "Compact stale session",
-			"question": dlg.FormatResumeReturnQuestion(),
+			"header":      "Compact stale session",
+			"question":    dlg.FormatResumeReturnQuestion(),
+			"choicesOnly": true,
 			"options": []map[string]any{
 				{"label": "Compact and continue", "description": "Summarize history first, then send your message"},
 				{"label": "Keep full history", "description": "Continue without compacting this time"},

@@ -573,7 +573,17 @@ func (s *Session) handleElicitationRequest(ctx context.Context, req protocol.Eli
 	}
 
 	questions := protocol.BuildElicitationQuestions(qID, promptMsg, req.RequestedSchema)
-	argsRaw, _ := json.Marshal(map[string]any{"questions": questions})
+	// A schema choice without a free-text companion is closed: a typed answer
+	// would be dropped or fail validation.
+	type questionArg struct {
+		protocol.ElicitationQuestion
+		ChoicesOnly bool `json:"choicesOnly"`
+	}
+	args := make([]questionArg, len(questions))
+	for i, q := range questions {
+		args[i] = questionArg{ElicitationQuestion: q, ChoicesOnly: len(q.Options) > 0 && !q.AllowOther}
+	}
+	argsRaw, _ := json.Marshal(map[string]any{"questions": args})
 
 	dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
 		RequestID:   qID,

@@ -476,6 +476,9 @@ func parseApprovalUserQuestions(raw json.RawMessage) []agentproto.PendingQuestio
 			Header      string `json:"header"`
 			Question    string `json:"question"`
 			MultiSelect bool   `json:"multiSelect"`
+			// ChoicesOnly marks a protocol that rejects anything but the
+			// listed options, so no typed answer may be offered.
+			ChoicesOnly bool `json:"choicesOnly"`
 			Options     []struct {
 				Label       string `json:"label"`
 				Description string `json:"description"`
@@ -519,6 +522,7 @@ func parseApprovalUserQuestions(raw json.RawMessage) []agentproto.PendingQuestio
 			Header:        header,
 			Question:      questionText,
 			IsMultiSelect: q.MultiSelect,
+			IsOther:       !q.ChoicesOnly,
 			Options:       opts,
 		})
 	}

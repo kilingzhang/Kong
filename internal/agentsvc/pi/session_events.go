@@ -609,6 +609,8 @@ func (s *Session) handleExtensionUIRequest(raw json.RawMessage, turnID string) {
 			"header":   header,
 			"question": question,
 			"options":  opts,
+			// Pi's confirm and select dialogs only understand their own choices.
+			"choicesOnly": len(opts) > 0,
 		}},
 	})
 
