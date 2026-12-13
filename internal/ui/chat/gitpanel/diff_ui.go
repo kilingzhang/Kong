@@ -314,7 +314,7 @@ func (c *Controller) renderDiffViewport(
 			}
 			rf, effDiffViewW := prepareDiffResizeFreeze(ctx, sc, gp, diffViewW)
 			diffPadBot := float32(12) + c.host.DockedComposerBottomInset()
-			diffCol := ui.Column(ctx.Key("changes-diff-col-"+blockID+"-"+selFile.Path)).Bind(&gp.SplitDrag.diffColHandle).MinWidthPercent(100).Padding(0, 0, diffPadBot, 0).Selectable()
+			diffCol := ui.Column(ctx.Key("changes-diff-col-"+blockID+"-"+selFile.Path)).Bind(&gp.SplitDrag.diffColHandle).Padding(0, 0, diffPadBot, 0).Selectable()
 			c.host.AttachSelectable(ctx, blockID, kit.TextSelectionSource{Kind: "diff", FilePath: selFile.Path}, diffCol)
 			if gp.SoftWrap {
 				if rf.frozen && rf.frozenColW > 1 {
@@ -322,6 +322,8 @@ func (c *Controller) renderDiffViewport(
 				} else {
 					diffCol.FillWidth().MinWidth(0)
 				}
+			} else {
+				kit.FillScrollViewWidth(diffCol, sc)
 			}
 			rowH := gp.diffRowH
 			if rowH < 18 {

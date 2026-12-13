@@ -90,10 +90,12 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 			sc = ui.ScrollBoth(c.Key("patch-scroll-" + blockID + "-" + strconv.Itoa(state.Selected)))
 		}
 		sc.Grow(1).MinHeight(0).MinWidth(0).FillWidth().TrackScroll(&state.Scroll).ScrollbarAxes(!state.SoftWrap, true).Children(func() {
-			col := ui.Column(c.Key("patch-col-" + blockID + "-" + strconv.Itoa(state.Selected))).MinWidthPercent(100).Selectable()
+			col := ui.Column(c.Key("patch-col-" + blockID + "-" + strconv.Itoa(state.Selected))).Selectable()
 			ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "diff"), col)
 			if state.SoftWrap {
 				col.FillWidth().MinWidth(0)
+			} else {
+				kit.FillScrollViewWidth(col, sc)
 			}
 			scViewH := sc.LayoutBounds().H
 			rowH := state.RowH

@@ -428,7 +428,7 @@ func renderComposerMetaScroll(c *ui.Context, blockID string, tones kit.AgentTone
 		scroll.ScrollbarStyle(style).KeepScrollbars(true).Padding(0, 0, style.TrackWidth)
 	}
 	scroll.Children(func() {
-		renderMeta(ui.Row(c.Key("composer-meta-" + blockID)).MinWidthPercent(100))
+		renderMeta(kit.FillScrollViewWidth(ui.Row(c.Key("composer-meta-"+blockID)), scroll))
 	})
 }
 

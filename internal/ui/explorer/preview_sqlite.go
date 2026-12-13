@@ -162,7 +162,7 @@ func (ex *Controller) renderSQLitePreviewView(c *ui.Context, args sqlitePreviewV
 			rowH = max(float32(25), ex.host.ScaledCardMonoFont(11.5)*1.4+10)
 		}
 		sc.Children(func() {
-			ui.Column(c).MinWidthPercent(100).Padding(8, 12).Children(func() {
+			kit.FillScrollViewWidth(ui.Column(c), sc).Padding(8, 12).Children(func() {
 				tableBox := ui.Column(c).FillWidth().MinWidth(0).Radius(8).Clip().Border(0.5, p.Border)
 				tableBox.Children(func() {
 					renderRow(table.Columns, true, 0)

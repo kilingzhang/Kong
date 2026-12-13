@@ -273,7 +273,7 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 				effPaneW = rf.frozenPaneW
 			}
 
-			listCol := ui.Column(c.Key(fp.diffView.revision)).Bind(&rf.colHandle).Padding(6, 0).MinWidthPercent(100).Selectable()
+			listCol := ui.Column(c.Key(fp.diffView.revision)).Bind(&rf.colHandle).Padding(6, 0).Selectable()
 			ex.host.AttachPanelSelectable(c, previewHostBlockID(blockID), ex.selectionSource(blockID, "diff"), listCol)
 			if fp.softWrap {
 				if rf.frozen && rf.frozenColW > 1 {
@@ -281,6 +281,8 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 				} else {
 					listCol.FillWidth().MinWidth(0)
 				}
+			} else {
+				kit.FillScrollViewWidth(listCol, sc)
 			}
 			scViewH := sc.LayoutBounds().H
 			if scViewH <= 0 {
