@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/genui"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -23,7 +24,7 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		"worktree_status", "worktree_handoff",
 		"device_list", "device_open", "device_screenshot", "device_close",
 		"swarm_manage", "swarm_post", "swarm_board", "swarm_wait",
-		"render_html",
+		"render_html", "render_ui", "preview_html",
 		"plan_exit", "plan_enter", "goal_complete":
 		return name, true
 	default:
@@ -369,6 +370,11 @@ func controlMCPAgentStepLabel(tx locales.Messages, name string, running bool) (s
 			return tx.CtrlMcpGoalCompleteRunning(), true
 		}
 		return tx.CtrlMcpGoalCompleteDone(), true
+	case "preview_html":
+		if running {
+			return tx.AgentVisualizeLoading(), true
+		}
+		return genui.DefaultTitle(genui.Ref{Title: tx.AgentVisualizeTitle()}), true
 	}
 	return "", false
 }
