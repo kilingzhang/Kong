@@ -463,7 +463,10 @@ func (s *Controller) collectQuickPaletteTerminals(pc paletteBuildCtx) []PaletteE
 func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildCtx) []PaletteEntry {
 	tx, activeSess, hasActiveSess, q, ql := pc.tx, pc.activeSess, pc.hasActiveSess, pc.q, pc.ql
 	scope := s.h.SessionSearchScope()
-	working, pinned, recents, scheduled, settled, _ := s.ShelfBucketsFull()
+	// The sidebar's cached buckets: rebuilding them per keystroke regrouped
+	// every session the client knows. Recents and Older together are the
+	// recent shelf in its own order.
+	working, pinned, recents, scheduled, older, settled, _ := s.Buckets(c.Now())
 	// Candidates point into the source lists: a session is a large record,
 	// and a keystroke can scan every session the client knows.
 	type candidate struct {
@@ -472,7 +475,7 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 		hasHit bool
 		score  float64
 	}
-	ordered := make([]candidate, 0, len(working)+len(pinned)+len(recents)+len(scheduled)+len(settled))
+	ordered := make([]candidate, 0, len(working)+len(pinned)+len(recents)+len(older)+len(scheduled)+len(settled))
 	seen := make(map[string]bool, cap(ordered))
 	appendSession := func(sess *agentproto.Session) {
 		if sess.ID == "" || sess.IsHiddenChild() || seen[sess.ID] {
@@ -504,7 +507,7 @@ func (s *Controller) collectQuickPaletteSessions(c *ui.Context, pc paletteBuildC
 			appendSession(&list[i])
 		}
 	}
-	for _, bucket := range [][]agentproto.Session{working, pinned, recents, scheduled, settled} {
+	for _, bucket := range [][]agentproto.Session{working, pinned, recents, older, scheduled, settled} {
 		appendAll(bucket)
 	}
 	// Ensure sessions hidden behind an active sidebar project filter stay reachable in Cmd+K.

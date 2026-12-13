@@ -318,12 +318,6 @@ func sidebarPriority(sess agentproto.Session, pending int) sidebarSessionPriorit
 	}
 }
 
-// ShelfBucketsFull returns flattened visible session buckets derived from grouped families.
-func (s *Controller) ShelfBucketsFull() (working, pinned, recents, scheduled, settled []agentproto.Session, anyRunning bool) {
-	wf, pf, rf, scf, stf, anyRunning := s.ShelfFamilyBucketsFull()
-	return flattenFamilies(wf), flattenFamilies(pf), flattenFamilies(rf), flattenFamilies(scf), flattenFamilies(stf), anyRunning
-}
-
 func (s *Controller) renderAgentDrawerHeader(
 	c *ui.Context, sec sidebarSectionArgs, hdrSpec agentSidebarDrawerHeaderSpec,
 ) {

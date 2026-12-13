@@ -496,7 +496,6 @@ func (s *Controller) FamilyBuckets(now time.Time) (working, pinned, recents, sch
 		AgeMinute:          ageMin,
 		Working:            flattenFamilies(working),
 		Pinned:             flattenFamilies(pinned),
-		RecentsAll:         flattenFamilies(recentsAll),
 		Recents:            flattenFamilies(recents),
 		Scheduled:          flattenFamilies(scheduled),
 		Older:              flattenFamilies(older),

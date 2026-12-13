@@ -25,7 +25,7 @@ func rawSessionEntityID(sessionID string) string {
 	return strings.TrimSpace(s[slash+1:])
 }
 
-func stepSessionFamilyParentID(cur Session, overrides map[string]string, rawToFullID map[string]string) string {
+func stepSessionFamilyParentID(cur *Session, overrides map[string]string, rawToFullID map[string]string) string {
 	if cur.IsHiddenChild() {
 		if pid := strings.TrimSpace(cur.Lineage.ParentSessionID); pid != "" && pid != cur.ID {
 			return pid
@@ -50,7 +50,7 @@ func stepSessionFamilyParentID(cur Session, overrides map[string]string, rawToFu
 	return cur.SidebarGroupParentID()
 }
 
-func buildRawSessionIDMap(allByID map[string]Session) map[string]string {
+func buildRawSessionIDMap(allByID map[string]*Session) map[string]string {
 	rawToFullID := make(map[string]string, len(allByID))
 	for id, sess := range allByID {
 		raw := rawSessionEntityID(id)
@@ -87,11 +87,13 @@ func collectFamilyMemberIDs(families []SessionFamily, sessionID string) []string
 
 // BuildSessionFamilies groups pool sessions under their highest visible ancestor in pool,
 // honoring manual SidebarSessionGroups overrides and optional pinned-child detachment.
-func BuildSessionFamilies(pool []Session, allByID map[string]Session, overrides map[string]string, detachPinnedChild bool) []SessionFamily {
+// pool and allByID point at the caller's sessions, so a large index is walked
+// without copying it; each grouped session is copied once, into the result.
+func BuildSessionFamilies(pool []*Session, allByID map[string]*Session, overrides map[string]string, detachPinnedChild bool) []SessionFamily {
 	if len(pool) == 0 {
 		return nil
 	}
-	inPool := make(map[string]Session, len(pool))
+	inPool := make(map[string]*Session, len(pool))
 	rawToFullID := buildRawSessionIDMap(allByID)
 	for _, sess := range pool {
 		inPool[sess.ID] = sess
@@ -99,24 +101,28 @@ func BuildSessionFamilies(pool []Session, allByID map[string]Session, overrides 
 			rawToFullID[raw] = sess.ID
 		}
 	}
-	resolveRoot := func(sess Session) string {
-		path := []string{sess.ID}
-		visited := map[string]bool{sess.ID: true}
-		cur := sess
-		for {
-			pid := stepSessionFamilyParentID(cur, overrides, rawToFullID)
-			if pid == "" || visited[pid] {
-				break
-			}
+	// path and visited are reused across sessions; most sessions have no
+	// parent and return before touching them.
+	var path []string
+	visited := make(map[string]bool)
+	resolveRoot := func(sess *Session) string {
+		pid := stepSessionFamilyParentID(sess, overrides, rawToFullID)
+		if pid == "" || pid == sess.ID {
+			return sess.ID
+		}
+		path = append(path[:0], sess.ID)
+		clear(visited)
+		visited[sess.ID] = true
+		for pid != "" && !visited[pid] {
 			visited[pid] = true
 			if _, ok := inPool[pid]; ok {
 				path = append(path, pid)
 			}
-			parentSess, ok := allByID[pid]
+			parent, ok := allByID[pid]
 			if !ok {
 				break
 			}
-			cur = parentSess
+			pid = stepSessionFamilyParentID(parent, overrides, rawToFullID)
 		}
 		rootID := path[len(path)-1]
 		if detachPinnedChild && inPool[rootID].PinnedAt == nil {
@@ -129,31 +135,39 @@ func BuildSessionFamilies(pool []Session, allByID map[string]Session, overrides 
 		return rootID
 	}
 
-	rootIDs := make([]string, 0, len(pool))
-	byRoot := make(map[string]*SessionFamily, len(pool))
-	ensureRoot := func(rootSess Session) *SessionFamily {
-		if fam, ok := byRoot[rootSess.ID]; ok {
-			return fam
-		}
-		fam := &SessionFamily{Parent: rootSess}
-		byRoot[rootSess.ID] = fam
-		rootIDs = append(rootIDs, rootSess.ID)
-		return fam
-	}
-
+	out := make([]SessionFamily, 0, len(pool))
+	famIndex := make(map[string]int, len(pool))
 	for _, sess := range pool {
 		rootID := resolveRoot(sess)
-		fam := ensureRoot(inPool[rootID])
+		idx, ok := famIndex[rootID]
+		if !ok {
+			idx = len(out)
+			famIndex[rootID] = idx
+			out = append(out, SessionFamily{Parent: *inPool[rootID]})
+		}
 		if rootID != sess.ID {
-			fam.Children = append(fam.Children, sess)
+			out[idx].Children = append(out[idx].Children, *sess)
 		}
 	}
-
-	out := make([]SessionFamily, 0, len(rootIDs))
-	for _, rid := range rootIDs {
-		out = append(out, *byRoot[rid])
-	}
 	return out
+}
+
+// sessionFamilyIndex points every session with an ID in each list at its
+// entry, later lists overriding earlier ones, for BuildSessionFamilies.
+func sessionFamilyIndex(lists ...[]Session) map[string]*Session {
+	n := 0
+	for _, list := range lists {
+		n += len(list)
+	}
+	byID := make(map[string]*Session, n)
+	for _, list := range lists {
+		for i := range list {
+			if list[i].ID != "" {
+				byID[list[i].ID] = &list[i]
+			}
+		}
+	}
+	return byID
 }
 
 // ResolveSessionFamilySettleIDs returns sessionID followed by all active visible child
@@ -163,9 +177,10 @@ func ResolveSessionFamilySettleIDs(allSessions []Session, overrides map[string]s
 	if sessionID == "" {
 		return nil
 	}
-	allByID := make(map[string]Session, len(allSessions))
-	activePool := make([]Session, 0, len(allSessions))
-	for _, sess := range allSessions {
+	allByID := make(map[string]*Session, len(allSessions))
+	activePool := make([]*Session, 0, len(allSessions))
+	for i := range allSessions {
+		sess := &allSessions[i]
 		if sess.ArchivedAt != nil {
 			continue
 		}
@@ -185,10 +200,11 @@ func ResolveSessionFamilyArchiveIDs(allSessions []Session, overrides map[string]
 	if sessionID == "" {
 		return nil
 	}
-	allByID := make(map[string]Session, len(allSessions))
-	activePool := make([]Session, 0, len(allSessions))
-	settledPool := make([]Session, 0, 16)
-	for _, sess := range allSessions {
+	allByID := make(map[string]*Session, len(allSessions))
+	activePool := make([]*Session, 0, len(allSessions))
+	settledPool := make([]*Session, 0, 16)
+	for i := range allSessions {
+		sess := &allSessions[i]
 		if sess.ArchivedAt != nil {
 			continue
 		}
@@ -237,19 +253,11 @@ func ResolveArchivedSessionFamilyUnarchiveIDs(archivedSessions, activeSessions [
 	if sessionID == "" {
 		return nil
 	}
-	allByID := make(map[string]Session, len(activeSessions)+len(archivedSessions))
-	for _, sess := range activeSessions {
-		if sess.ID != "" {
-			allByID[sess.ID] = sess
-		}
-	}
-	archivedPool := make([]Session, 0, len(archivedSessions))
-	for _, sess := range archivedSessions {
-		if sess.ID == "" {
-			continue
-		}
-		allByID[sess.ID] = sess
-		if !sess.IsHiddenChild() {
+	allByID := sessionFamilyIndex(activeSessions, archivedSessions)
+	archivedPool := make([]*Session, 0, len(archivedSessions))
+	for i := range archivedSessions {
+		sess := &archivedSessions[i]
+		if sess.ID != "" && !sess.IsHiddenChild() {
 			archivedPool = append(archivedPool, sess)
 		}
 	}
@@ -263,12 +271,11 @@ func ResolveSessionFamilyActiveChildIDs(allSessions []Session, overrides map[str
 	if parentID == "" {
 		return nil
 	}
-	allByID := make(map[string]Session, len(allSessions))
-	for _, sess := range allSessions {
-		if sess.ArchivedAt != nil || sess.ID == "" {
-			continue
+	allByID := make(map[string]*Session, len(allSessions))
+	for i := range allSessions {
+		if sess := &allSessions[i]; sess.ArchivedAt == nil && sess.ID != "" {
+			allByID[sess.ID] = sess
 		}
-		allByID[sess.ID] = sess
 	}
 	parentSess, ok := allByID[parentID]
 	if !ok {
@@ -277,7 +284,8 @@ func ResolveSessionFamilyActiveChildIDs(allSessions []Session, overrides map[str
 	parentPinned := parentSess.PinnedAt != nil
 	rawToFullID := buildRawSessionIDMap(allByID)
 	var children []string
-	for _, sess := range allSessions {
+	for i := range allSessions {
+		sess := &allSessions[i]
 		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.ID == "" || sess.ID == parentID {
 			continue
 		}

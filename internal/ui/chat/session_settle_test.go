@@ -318,9 +318,10 @@ func TestAgentSetSessionSettledCascadesAndUnbindsChildPane(t *testing.T) {
 	if host.layout.Blocks["blk-1"].SessionID != "" {
 		t.Fatalf("expected open child pane unbound to draft, got sessionID=%q", host.layout.Blocks["blk-1"].SessionID)
 	}
-	allByID := make(map[string]agentproto.Session, len(ctrl.State.Index.Sessions))
-	var settledPool []agentproto.Session
-	for _, sess := range ctrl.State.Index.Sessions {
+	allByID := make(map[string]*agentproto.Session, len(ctrl.State.Index.Sessions))
+	var settledPool []*agentproto.Session
+	for i := range ctrl.State.Index.Sessions {
+		sess := &ctrl.State.Index.Sessions[i]
 		allByID[sess.ID] = sess
 		if sess.SettledAt != nil {
 			settledPool = append(settledPool, sess)

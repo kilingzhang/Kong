@@ -175,13 +175,17 @@ func compareInt64Desc(a, b int64) int {
 
 // ShelfFamilyBucketsFull partitions visible sessions into grouped parent-child families across sidebar shelves.
 func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, scheduled, settled []SessionFamily, anyRunning bool) {
+	// Walk the index through pointers: a session is about 1 KB, and copying
+	// the whole index into maps and pools on every status change was most of
+	// the sidebar's garbage with a large index.
 	allSessions := s.h.IndexSessions()
-	allByID := make(map[string]agentproto.Session, len(allSessions))
-	activePool := make([]agentproto.Session, 0, len(allSessions))
-	settledPool := make([]agentproto.Session, 0, 16)
-	for _, sess := range allSessions {
+	allByID := make(map[string]*agentproto.Session, len(allSessions))
+	activePool := make([]*agentproto.Session, 0, len(allSessions))
+	var settledPool []*agentproto.Session
+	for i := range allSessions {
+		sess := &allSessions[i]
 		allByID[sess.ID] = sess
-		if sess.IsHiddenChild() || s.h.IsUntouchedEmptySession(sess) || !s.h.IsSessionInScope(sess) {
+		if sess.IsHiddenChild() || s.h.IsUntouchedEmptySession(*sess) || !s.h.IsSessionInScope(*sess) {
 			continue
 		}
 		if sess.SettledAt != nil {
@@ -196,22 +200,47 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 	// Settled sessions are history entries, not working folders. Show each one as a
 	// standalone row so completed families never keep a folder toggle in the sidebar.
 	settled = make([]SessionFamily, 0, len(settledPool))
-	for i := range settledPool {
-		settled = append(settled, SessionFamily{Parent: settledPool[i]})
+	for _, sess := range settledPool {
+		settled = append(settled, SessionFamily{Parent: *sess})
 	}
 
+	const (
+		shelfRecents = iota
+		shelfPinned
+		shelfScheduled
+		shelfWorking
+	)
 	metricsByRoot := make(map[string]familyBucketMetrics, len(activeFamilies)+len(settled))
+	shelves := make([]uint8, len(activeFamilies))
+	var shelfCounts [4]int
 	for i := range activeFamilies {
 		s.sortFamilyChildren(activeFamilies[i].Children)
 		m := s.familyBucketMetrics(activeFamilies[i])
 		metricsByRoot[activeFamilies[i].Parent.ID] = m
 		anyRunning = anyRunning || m.hasActiveWork
+		shelf := uint8(shelfRecents)
 		switch {
 		case activeFamilies[i].Parent.PinnedAt != nil:
-			pinned = append(pinned, activeFamilies[i])
+			shelf = shelfPinned
 		case strings.TrimSpace(activeFamilies[i].Parent.ScheduledTaskID) != "":
-			scheduled = append(scheduled, activeFamilies[i])
+			shelf = shelfScheduled
 		case m.hasActiveWork:
+			shelf = shelfWorking
+		}
+		shelves[i] = shelf
+		shelfCounts[shelf]++
+	}
+	recents = make([]SessionFamily, 0, shelfCounts[shelfRecents])
+	pinned = make([]SessionFamily, 0, shelfCounts[shelfPinned])
+	scheduled = make([]SessionFamily, 0, shelfCounts[shelfScheduled])
+	working = make([]SessionFamily, 0, shelfCounts[shelfWorking])
+	for i := range activeFamilies {
+		switch shelves[i] {
+		case shelfPinned:
+			pinned = append(pinned, activeFamilies[i])
+		case shelfScheduled:
+			scheduled = append(scheduled, activeFamilies[i])
+		case shelfWorking:
 			working = append(working, activeFamilies[i])
 		default:
 			recents = append(recents, activeFamilies[i])
@@ -298,13 +327,27 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 
 // SplitRecentsFamiliesByAge splits idle, read, >24h-old families into the Older drawer.
 func (s *Controller) SplitRecentsFamiliesByAge(now time.Time, recents []SessionFamily) (recent, older []SessionFamily) {
-	for _, fam := range recents {
-		m := s.familyBucketMetrics(fam)
+	isOlder := make([]bool, len(recents))
+	olderCount := 0
+	for i := range recents {
+		m := s.familyBucketMetrics(recents[i])
 		if m.maxActMs > 0 && !m.hasPending && !m.hasUnread && now.Sub(time.UnixMilli(m.maxActMs)) >= 24*time.Hour {
-			older = append(older, fam)
-			continue
+			isOlder[i] = true
+			olderCount++
 		}
-		recent = append(recent, fam)
+	}
+	if olderCount > 0 {
+		older = make([]SessionFamily, 0, olderCount)
+	}
+	if olderCount < len(recents) {
+		recent = make([]SessionFamily, 0, len(recents)-olderCount)
+	}
+	for i := range recents {
+		if isOlder[i] {
+			older = append(older, recents[i])
+		} else {
+			recent = append(recent, recents[i])
+		}
 	}
 	return recent, older
 }

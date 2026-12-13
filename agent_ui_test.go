@@ -1137,8 +1137,16 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 }
 
 func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []agentproto.Session, anyRunning bool) {
-	working, pinned, recents, _, settled, anyRunning = a.sidebarUI().ShelfBucketsFull()
-	return working, pinned, recents, settled, anyRunning
+	wf, pf, rf, _, sf, anyRunning := a.sidebarUI().ShelfFamilyBucketsFull()
+	flatten := func(families []agentproto.SessionFamily) []agentproto.Session {
+		var out []agentproto.Session
+		for _, fam := range families {
+			out = append(out, fam.Parent)
+			out = append(out, fam.Children...)
+		}
+		return out
+	}
+	return flatten(wf), flatten(pf), flatten(rf), flatten(sf), anyRunning
 }
 
 func (a *app) agentApplyModelOverride(tx locales.Messages, pv *chat.PaneView, modelID string) {

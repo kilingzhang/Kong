@@ -143,7 +143,6 @@ type BucketsCacheState struct {
 	AgeMinute          int64
 	Working            []agentproto.Session
 	Pinned             []agentproto.Session
-	RecentsAll         []agentproto.Session
 	Recents            []agentproto.Session
 	Scheduled          []agentproto.Session
 	Older              []agentproto.Session
