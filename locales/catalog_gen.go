@@ -17572,6 +17572,66 @@ func (msgs Messages) AgentVisualizeFailed() string {
 	return Catalog.Format(msgs.locale, "agentVisualizeFailed", nil)
 }
 
+// AgentCardExpand says "Expand"
+// in the language the app shows.
+func AgentCardExpand() string { return In(i18n.Locale()).AgentCardExpand() }
+
+// AgentCardExpand says "Expand"
+// in the language of msgs.
+func (msgs Messages) AgentCardExpand() string {
+	return Catalog.Format(msgs.locale, "agentCardExpand", nil)
+}
+
+// AgentCardCollapse says "Close"
+// in the language the app shows.
+func AgentCardCollapse() string { return In(i18n.Locale()).AgentCardCollapse() }
+
+// AgentCardCollapse says "Close"
+// in the language of msgs.
+func (msgs Messages) AgentCardCollapse() string {
+	return Catalog.Format(msgs.locale, "agentCardCollapse", nil)
+}
+
+// AgentCardWideBadge says "Wide"
+// in the language the app shows.
+func AgentCardWideBadge() string { return In(i18n.Locale()).AgentCardWideBadge() }
+
+// AgentCardWideBadge says "Wide"
+// in the language of msgs.
+func (msgs Messages) AgentCardWideBadge() string {
+	return Catalog.Format(msgs.locale, "agentCardWideBadge", nil)
+}
+
+// AgentCardCopied says "Copied"
+// in the language the app shows.
+func AgentCardCopied() string { return In(i18n.Locale()).AgentCardCopied() }
+
+// AgentCardCopied says "Copied"
+// in the language of msgs.
+func (msgs Messages) AgentCardCopied() string {
+	return Catalog.Format(msgs.locale, "agentCardCopied", nil)
+}
+
+// AgentNativeCardLoading says "Loading card…"
+// in the language the app shows.
+func AgentNativeCardLoading() string { return In(i18n.Locale()).AgentNativeCardLoading() }
+
+// AgentNativeCardLoading says "Loading card…"
+// in the language of msgs.
+func (msgs Messages) AgentNativeCardLoading() string {
+	return Catalog.Format(msgs.locale, "agentNativeCardLoading", nil)
+}
+
+// AgentNativeCardFailed says "This card could not be loaded."
+// in the language the app shows.
+func AgentNativeCardFailed() string { return In(i18n.Locale()).AgentNativeCardFailed() }
+
+// AgentNativeCardFailed says "This card could not be loaded."
+// in the language of msgs.
+func (msgs Messages) AgentNativeCardFailed() string {
+	return Catalog.Format(msgs.locale, "agentNativeCardFailed", nil)
+}
+
 // AgentMcpAppLoading says "Loading app…"
 // in the language the app shows.
 func AgentMcpAppLoading() string { return In(i18n.Locale()).AgentMcpAppLoading() }
@@ -17622,6 +17682,26 @@ func AgentMcpAppAllow() string { return In(i18n.Locale()).AgentMcpAppAllow() }
 // in the language of msgs.
 func (msgs Messages) AgentMcpAppAllow() string {
 	return Catalog.Format(msgs.locale, "agentMcpAppAllow", nil)
+}
+
+// AgentMcpAppAllowSession says "Always in session"
+// in the language the app shows.
+func AgentMcpAppAllowSession() string { return In(i18n.Locale()).AgentMcpAppAllowSession() }
+
+// AgentMcpAppAllowSession says "Always in session"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppAllowSession() string {
+	return Catalog.Format(msgs.locale, "agentMcpAppAllowSession", nil)
+}
+
+// AgentMcpAppExitFullscreen says "Exit fullscreen"
+// in the language the app shows.
+func AgentMcpAppExitFullscreen() string { return In(i18n.Locale()).AgentMcpAppExitFullscreen() }
+
+// AgentMcpAppExitFullscreen says "Exit fullscreen"
+// in the language of msgs.
+func (msgs Messages) AgentMcpAppExitFullscreen() string {
+	return Catalog.Format(msgs.locale, "agentMcpAppExitFullscreen", nil)
 }
 
 // AgentMcpAppToolConfirmTitle says "Allow this tool call?"
@@ -46250,4 +46330,188 @@ func DefaultOpenerRefresh() string { return In(i18n.Locale()).DefaultOpenerRefre
 // in the language of msgs.
 func (msgs Messages) DefaultOpenerRefresh() string {
 	return Catalog.Format(msgs.locale, "defaultOpenerRefresh", nil)
+}
+
+// WorkbenchStripHeading says "Workbenches"
+// in the language the app shows.
+func WorkbenchStripHeading() string { return In(i18n.Locale()).WorkbenchStripHeading() }
+
+// WorkbenchStripHeading says "Workbenches"
+// in the language of msgs.
+func (msgs Messages) WorkbenchStripHeading() string {
+	return Catalog.Format(msgs.locale, "workbenchStripHeading", nil)
+}
+
+// WorkbenchOpenFolder says "Open Folder…"
+// in the language the app shows.
+func WorkbenchOpenFolder() string { return In(i18n.Locale()).WorkbenchOpenFolder() }
+
+// WorkbenchOpenFolder says "Open Folder…"
+// in the language of msgs.
+func (msgs Messages) WorkbenchOpenFolder() string {
+	return Catalog.Format(msgs.locale, "workbenchOpenFolder", nil)
+}
+
+// WorkbenchOpenFolderTooltip says "Open any local or remote folder without starting a chat"
+// in the language the app shows.
+func WorkbenchOpenFolderTooltip() string { return In(i18n.Locale()).WorkbenchOpenFolderTooltip() }
+
+// WorkbenchOpenFolderTooltip says "Open any local or remote folder without starting a chat"
+// in the language of msgs.
+func (msgs Messages) WorkbenchOpenFolderTooltip() string {
+	return Catalog.Format(msgs.locale, "workbenchOpenFolderTooltip", nil)
+}
+
+// WorkbenchOpenHere says "Open Workbench"
+// in the language the app shows.
+func WorkbenchOpenHere() string { return In(i18n.Locale()).WorkbenchOpenHere() }
+
+// WorkbenchOpenHere says "Open Workbench"
+// in the language of msgs.
+func (msgs Messages) WorkbenchOpenHere() string {
+	return Catalog.Format(msgs.locale, "workbenchOpenHere", nil)
+}
+
+// WorkbenchClose says "Close Workbench"
+// in the language the app shows.
+func WorkbenchClose() string { return In(i18n.Locale()).WorkbenchClose() }
+
+// WorkbenchClose says "Close Workbench"
+// in the language of msgs.
+func (msgs Messages) WorkbenchClose() string {
+	return Catalog.Format(msgs.locale, "workbenchClose", nil)
+}
+
+// WorkbenchStatusForeground says "Active"
+// in the language the app shows.
+func WorkbenchStatusForeground() string { return In(i18n.Locale()).WorkbenchStatusForeground() }
+
+// WorkbenchStatusForeground says "Active"
+// in the language of msgs.
+func (msgs Messages) WorkbenchStatusForeground() string {
+	return Catalog.Format(msgs.locale, "workbenchStatusForeground", nil)
+}
+
+// WorkbenchStatusBackground says "Keeping alive"
+// in the language the app shows.
+func WorkbenchStatusBackground() string { return In(i18n.Locale()).WorkbenchStatusBackground() }
+
+// WorkbenchStatusBackground says "Keeping alive"
+// in the language of msgs.
+func (msgs Messages) WorkbenchStatusBackground() string {
+	return Catalog.Format(msgs.locale, "workbenchStatusBackground", nil)
+}
+
+// WorkbenchModeHostTag says "Host"
+// in the language the app shows.
+func WorkbenchModeHostTag() string { return In(i18n.Locale()).WorkbenchModeHostTag() }
+
+// WorkbenchModeHostTag says "Host"
+// in the language of msgs.
+func (msgs Messages) WorkbenchModeHostTag() string {
+	return Catalog.Format(msgs.locale, "workbenchModeHostTag", nil)
+}
+
+// WorkbenchModeTempDirTag says "Folder (not in project list)"
+// in the language the app shows.
+func WorkbenchModeTempDirTag() string { return In(i18n.Locale()).WorkbenchModeTempDirTag() }
+
+// WorkbenchModeTempDirTag says "Folder (not in project list)"
+// in the language of msgs.
+func (msgs Messages) WorkbenchModeTempDirTag() string {
+	return Catalog.Format(msgs.locale, "workbenchModeTempDirTag", nil)
+}
+
+// WorkbenchAIChatButton says "AI Chat"
+// in the language the app shows.
+func WorkbenchAIChatButton() string { return In(i18n.Locale()).WorkbenchAIChatButton() }
+
+// WorkbenchAIChatButton says "AI Chat"
+// in the language of msgs.
+func (msgs Messages) WorkbenchAIChatButton() string {
+	return Catalog.Format(msgs.locale, "workbenchAIChatButton", nil)
+}
+
+// WorkbenchHideAIButton says "Hide AI"
+// in the language the app shows.
+func WorkbenchHideAIButton() string { return In(i18n.Locale()).WorkbenchHideAIButton() }
+
+// WorkbenchHideAIButton says "Hide AI"
+// in the language of msgs.
+func (msgs Messages) WorkbenchHideAIButton() string {
+	return Catalog.Format(msgs.locale, "workbenchHideAIButton", nil)
+}
+
+// WorkbenchPromoteSessionTooltip says "Open in Session View"
+// in the language the app shows.
+func WorkbenchPromoteSessionTooltip() string {
+	return In(i18n.Locale()).WorkbenchPromoteSessionTooltip()
+}
+
+// WorkbenchPromoteSessionTooltip says "Open in Session View"
+// in the language of msgs.
+func (msgs Messages) WorkbenchPromoteSessionTooltip() string {
+	return Catalog.Format(msgs.locale, "workbenchPromoteSessionTooltip", nil)
+}
+
+// WorkbenchNewDraftChat says "New Draft Chat"
+// in the language the app shows.
+func WorkbenchNewDraftChat() string { return In(i18n.Locale()).WorkbenchNewDraftChat() }
+
+// WorkbenchNewDraftChat says "New Draft Chat"
+// in the language of msgs.
+func (msgs Messages) WorkbenchNewDraftChat() string {
+	return Catalog.Format(msgs.locale, "workbenchNewDraftChat", nil)
+}
+
+// WorkbenchRecentSessionsHeading says "Recent Chats"
+// in the language the app shows.
+func WorkbenchRecentSessionsHeading() string {
+	return In(i18n.Locale()).WorkbenchRecentSessionsHeading()
+}
+
+// WorkbenchRecentSessionsHeading says "Recent Chats"
+// in the language of msgs.
+func (msgs Messages) WorkbenchRecentSessionsHeading() string {
+	return Catalog.Format(msgs.locale, "workbenchRecentSessionsHeading", nil)
+}
+
+// WorkbenchNoMatchingSessions says "No chats in this directory yet"
+// in the language the app shows.
+func WorkbenchNoMatchingSessions() string { return In(i18n.Locale()).WorkbenchNoMatchingSessions() }
+
+// WorkbenchNoMatchingSessions says "No chats in this directory yet"
+// in the language of msgs.
+func (msgs Messages) WorkbenchNoMatchingSessions() string {
+	return Catalog.Format(msgs.locale, "workbenchNoMatchingSessions", nil)
+}
+
+// WorkbenchDiffNeedsDir says "Open a folder first to inspect Git changes"
+// in the language the app shows.
+func WorkbenchDiffNeedsDir() string { return In(i18n.Locale()).WorkbenchDiffNeedsDir() }
+
+// WorkbenchDiffNeedsDir says "Open a folder first to inspect Git changes"
+// in the language of msgs.
+func (msgs Messages) WorkbenchDiffNeedsDir() string {
+	return Catalog.Format(msgs.locale, "workbenchDiffNeedsDir", nil)
+}
+
+// WorkbenchHostTerminal says "Open Terminal"
+// in the language the app shows.
+func WorkbenchHostTerminal() string { return In(i18n.Locale()).WorkbenchHostTerminal() }
+
+// WorkbenchHostTerminal says "Open Terminal"
+// in the language of msgs.
+func (msgs Messages) WorkbenchHostTerminal() string {
+	return Catalog.Format(msgs.locale, "workbenchHostTerminal", nil)
+}
+
+// WorkbenchHostFiles says "Browse Files"
+// in the language the app shows.
+func WorkbenchHostFiles() string { return In(i18n.Locale()).WorkbenchHostFiles() }
+
+// WorkbenchHostFiles says "Browse Files"
+// in the language of msgs.
+func (msgs Messages) WorkbenchHostFiles() string {
+	return Catalog.Format(msgs.locale, "workbenchHostFiles", nil)
 }
