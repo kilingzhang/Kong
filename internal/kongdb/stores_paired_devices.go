@@ -29,6 +29,7 @@ func upsertPairedDeviceTx(tx *sql.Tx, r PairedDeviceRow) error {
 	// padded id would name a pairing that can never be revoked by id.
 	r.ID = strings.TrimSpace(r.ID)
 	r.DeviceID = strings.TrimSpace(r.DeviceID)
+	r.LinkEndpoint = strings.TrimSpace(r.LinkEndpoint)
 	if r.Kind != "icloud" {
 		r.TokenPlaintext = ""
 	} else if r.DeviceID != "" {
@@ -41,8 +42,9 @@ func upsertPairedDeviceTx(tx *sql.Tx, r PairedDeviceRow) error {
 	_, err := tx.Exec(`
 		INSERT INTO paired_devices (
 			id, token_sha256, token_plaintext, kind, device_id, pairing_device_key, label,
-			screen_view, desktop_control, remote_exec, authz_version, created_at_ms, last_seen_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			screen_view, desktop_control, remote_exec, authz_version, created_at_ms, last_seen_at_ms,
+			link_endpoint
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			token_sha256 = excluded.token_sha256,
 			token_plaintext = excluded.token_plaintext,
@@ -54,11 +56,12 @@ func upsertPairedDeviceTx(tx *sql.Tx, r PairedDeviceRow) error {
 			desktop_control = excluded.desktop_control,
 			remote_exec = excluded.remote_exec,
 			authz_version = excluded.authz_version,
-			last_seen_at_ms = excluded.last_seen_at_ms
+			last_seen_at_ms = excluded.last_seen_at_ms,
+			link_endpoint = COALESCE(NULLIF(excluded.link_endpoint, ''), paired_devices.link_endpoint)
 	`,
 		r.ID, r.TokenSHA256, r.TokenPlaintext, r.Kind, r.DeviceID, r.PairingDeviceKey, r.Label,
 		boolToInt(r.ScreenView), boolToInt(r.DesktopControl), boolToInt(r.RemoteExec), r.AuthzVersion,
-		r.CreatedAtMs, r.LastSeenAtMs,
+		r.CreatedAtMs, r.LastSeenAtMs, r.LinkEndpoint,
 	)
 	return err
 }
@@ -69,7 +72,8 @@ func (db *DB) ListPairedDevices() ([]PairedDeviceRow, error) {
 	}
 	rows, err := db.core.sqlDB.Query(`
 		SELECT id, token_sha256, token_plaintext, kind, device_id, pairing_device_key, label,
-		       screen_view, desktop_control, remote_exec, authz_version, created_at_ms, last_seen_at_ms
+		       screen_view, desktop_control, remote_exec, authz_version, created_at_ms, last_seen_at_ms,
+		       link_endpoint
 		FROM paired_devices
 		ORDER BY created_at_ms ASC, id ASC
 	`)
@@ -84,7 +88,7 @@ func (db *DB) ListPairedDevices() ([]PairedDeviceRow, error) {
 		var sv, dc, re int
 		if err := rows.Scan(
 			&r.ID, &r.TokenSHA256, &r.TokenPlaintext, &r.Kind, &r.DeviceID, &r.PairingDeviceKey, &r.Label,
-			&sv, &dc, &re, &r.AuthzVersion, &r.CreatedAtMs, &r.LastSeenAtMs,
+			&sv, &dc, &re, &r.AuthzVersion, &r.CreatedAtMs, &r.LastSeenAtMs, &r.LinkEndpoint,
 		); err != nil {
 			return nil, err
 		}

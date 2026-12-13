@@ -56,9 +56,10 @@ type HostsPairInput struct {
 	RegistryManaged bool                `json:"registry_managed,omitempty"`
 }
 
-// HostsAutoPairInput asks a computer to pair with a host over the device
-// link without a PIN. The host grants the credential when the request
-// arrives on that host's own device link.
+// HostsAutoPairInput asks the local owner's computer to pair with a host
+// over the device link without a PIN. The computer asks with the credential
+// it already holds on that host, and the host issues one that holds no more.
+// A computer that holds none there is refused.
 type HostsAutoPairInput struct {
 	HostID string              `json:"host_id,omitempty"`
 	Card   *NodeCard           `json:"card,omitempty"`
@@ -103,8 +104,9 @@ type PairedClientSummary struct {
 	RemoteExec         bool      `json:"remote_exec"`
 	AuthzVersion       int       `json:"authz_version,omitempty"`
 	// AutoPaired reports a credential issued over the device link without a
-	// PIN. Its grants stay per-device; the flag only explains where it came
-	// from in the device list.
+	// PIN to a device that already held a credential here. Its grants stay
+	// per-device; the flag only explains where it came from in the device
+	// list.
 	AutoPaired       bool                     `json:"auto_paired,omitempty"`
 	ConnectedDevices []PairedDeviceConnection `json:"connected_devices,omitempty"`
 }

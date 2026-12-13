@@ -580,6 +580,8 @@ func dispatchInternalGroup(args []string) int {
 		return sshaskpass.RunHelperClient(args[1:], os.Stdout, os.Stderr)
 	case "mcp-bridge":
 		return runMCPBridgeCommand(args[1:])
+	case "preview-html":
+		return runPreviewHTMLCommand(args[1:])
 	case "display-set-mode":
 		// Short-lived helper subprocess for Snug VirtualDisplayService.runHelper:
 		// applies CGDisplaySetDisplayMode outside the process owning CGVirtualDisplay.

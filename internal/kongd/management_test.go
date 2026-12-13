@@ -87,7 +87,7 @@ func TestPairingSingleUseExpirationPersistence(t *testing.T) {
 	dir := t.TempDir()
 	p := newPairingService(dir)
 	card := testPairingCard("Kong")
-	info, e := p.create(card)
+	info, e := p.create(card, fullDeviceGrants())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -114,12 +114,12 @@ func TestPairingSingleUseExpirationPersistence(t *testing.T) {
 	if fi.Mode().Perm() != 0600 {
 		t.Fatalf("mode %o", fi.Mode().Perm())
 	}
-	info, _ = p.create(card)
+	info, _ = p.create(card, fullDeviceGrants())
 	p.expires = time.Now().Add(-time.Second)
 	if _, e = p.exchange(info.Bundle.Token, ""); e == nil {
 		t.Fatal("expired nonce accepted")
 	}
-	info, _ = p.create(card)
+	info, _ = p.create(card, fullDeviceGrants())
 	p.cancel()
 	if _, e = p.exchange(info.Bundle.Token, ""); e == nil {
 		t.Fatal("cancelled nonce accepted")
@@ -129,7 +129,7 @@ func TestPairingFailsClosedOnCorruptStore(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "kong.db"), []byte("not-a-valid-sqlite-header-at-all"), 0600)
 	p := newPairingService(dir)
-	if _, err := p.create(testPairingCard("Kong")); err == nil {
+	if _, err := p.create(testPairingCard("Kong"), fullDeviceGrants()); err == nil {
 		t.Fatal("corrupt store accepted")
 	}
 }
@@ -241,7 +241,7 @@ func TestRemoteRoutesDenyUnpairedAndPrivilegedAccess(t *testing.T) {
 			t.Fatal(route.path, w.Code)
 		}
 	}
-	pair, _ := s.transports.pairing.create(testPairingCard("Remote"))
+	pair, _ := s.transports.pairing.create(testPairingCard("Remote"), fullDeviceGrants())
 	token, _ := s.transports.pairing.exchange(pair.Bundle.Token, "browser")
 	post := func(path string) int {
 		r := httptest.NewRequest("POST", path, nil)
@@ -496,7 +496,7 @@ func TestPairedCredentialLabelProtectionAndRepair(t *testing.T) {
 	if !shared.IsSharedICloud() || shared.Kind != "icloud" {
 		t.Fatalf("unexpected shared iCloud summary: %+v", shared)
 	}
-	if updated, changed, err := p.updatePairedDevice(shared.ID, "iPhone 17", ""); err != nil || changed || updated.Label != "iCloud Mesh" {
+	if updated, changed, err := p.updatePairedDevice(shared.ID, "iPhone 17", "", ""); err != nil || changed || updated.Label != "iCloud Mesh" {
 		t.Fatalf("shared iCloud credential must not be renamed: updated=%+v changed=%v err=%v", updated, changed, err)
 	}
 
@@ -507,13 +507,13 @@ func TestPairedCredentialLabelProtectionAndRepair(t *testing.T) {
 	if manual.IsSharedICloud() || manual.Kind != "paired" {
 		t.Fatalf("unexpected manual summary: %+v", manual)
 	}
-	if updated, changed, err := p.updatePairedDevice(manual.ID, "kongd-peer:hostid:abc", ""); err != nil || changed || updated.ID != "" {
+	if updated, changed, err := p.updatePairedDevice(manual.ID, "kongd-peer:hostid:abc", "", ""); err != nil || changed || updated.ID != "" {
 		t.Fatalf("internal peer label must be ignored: updated=%+v changed=%v err=%v", updated, changed, err)
 	}
 	if cur, ok := p.pairedCredentialByID(manual.ID); !ok || cur.Label != "Kong Mobile" {
 		t.Fatalf("expected manual credential label to remain Kong Mobile, got %+v (ok=%v)", cur, ok)
 	}
-	if updated, changed, err := p.updatePairedDevice(manual.ID, "iPhone 17", ""); err != nil || !changed || updated.Label != "iPhone 17" {
+	if updated, changed, err := p.updatePairedDevice(manual.ID, "iPhone 17", "", ""); err != nil || !changed || updated.Label != "iPhone 17" {
 		t.Fatalf("real client label must update generic manual credential: updated=%+v changed=%v err=%v", updated, changed, err)
 	}
 

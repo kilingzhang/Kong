@@ -158,9 +158,9 @@ func (s *Server) handleFSDownloadBinary(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "path is required", http.StatusBadRequest)
 		return
 	}
-	targetPath, _, err := resolveFSPath(rawPath)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+	targetPath, _, apiErr := s.resolveFSPathForCaller(principalFromContext(r.Context()), rawPath)
+	if apiErr != nil {
+		http.Error(w, apiErr.Message, apiErr.Status)
 		return
 	}
 	f, err := os.Open(targetPath)

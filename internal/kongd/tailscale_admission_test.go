@@ -99,7 +99,7 @@ func TestPairingCookieFlowWithoutEmbeddedWebUI(t *testing.T) {
 		t.Fatalf("expected 404 on / after removing the embedded Web Workbench, got %d", respRoot.StatusCode)
 	}
 
-	pairInfo, err := srv.transports.pairing.create(testPairingCard("Host"))
+	pairInfo, err := srv.transports.pairing.create(testPairingCard("Host"), fullDeviceGrants())
 	if err != nil {
 		t.Fatal(err)
 	}

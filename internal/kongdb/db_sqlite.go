@@ -206,6 +206,17 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 			return fmt.Errorf("kongdb: record schema v4: %w", err)
 		}
 	}
+	if version < 5 {
+		// A device is known by its pairing key and by the link endpoint it
+		// speaks from. The endpoint lets a device that stops presenting its
+		// key keep the permissions the owner already set for it.
+		if _, err := tx.Exec(`ALTER TABLE paired_devices ADD COLUMN link_endpoint TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("kongdb: apply schema v5: %w", err)
+		}
+		if _, err := tx.Exec(recordMigration, 5, now); err != nil {
+			return fmt.Errorf("kongdb: record schema v5: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("kongdb: commit schema: %w", err)
 	}

@@ -225,35 +225,35 @@ func TestManualPairingReplacementKeepsOldTokenOnError(t *testing.T) {
 	defer p.db.Close()
 	key := newPairingDeviceTestKey(t)
 	card := testPairingCard("Kong")
-	first, err := p.create(card)
+	first, err := p.create(card, fullDeviceGrants())
 	if err != nil {
 		t.Fatal(err)
 	}
 	oldProof := kongproto.SignPairingDevice(key, kongproto.PairingProofExchange, first.Bundle.Token)
-	token, old, _, err := p.exchangeSummary(first.Bundle.Token, "iPhone", oldProof)
+	token, old, _, err := p.exchangeSummary(first.Bundle.Token, "iPhone", oldProof, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := p.create(card)
+	next, err := p.create(card, fullDeviceGrants())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := p.exchangeSummary(next.Bundle.Token, "iPhone", oldProof); err == nil {
+	if _, _, _, err := p.exchangeSummary(next.Bundle.Token, "iPhone", oldProof, ""); err == nil {
 		t.Fatal("a signature for another invitation cannot replace a pairing")
 	}
 	proof := kongproto.SignPairingDevice(key, kongproto.PairingProofExchange, next.Bundle.Token)
 	p.db.SetFailWritesForTest(true)
-	if _, _, _, err := p.exchangeSummary(next.Bundle.Token, "iPhone", proof); err == nil {
+	if _, _, _, err := p.exchangeSummary(next.Bundle.Token, "iPhone", proof, ""); err == nil {
 		t.Fatal("expected the simulated write failure to abort replacement")
 	}
 	p.db.SetFailWritesForTest(false)
 	if p.authenticate(token) != old.ID {
 		t.Fatal("failed replacement must keep the original token")
 	}
-	if _, _, replaced, err := p.exchangeSummary(next.Bundle.Token, "iPhone", proof); err != nil || !slices.Equal(replaced, []string{old.ID}) {
+	if _, _, replaced, err := p.exchangeSummary(next.Bundle.Token, "iPhone", proof, ""); err != nil || !slices.Equal(replaced, []string{old.ID}) {
 		t.Fatalf("retry the same invitation: %v", err)
 	}
-	if _, _, _, err := p.exchangeSummary(next.Bundle.Token, "iPhone", proof); err == nil {
+	if _, _, _, err := p.exchangeSummary(next.Bundle.Token, "iPhone", proof, ""); err == nil {
 		t.Fatal("a successful exchange must still consume the invitation")
 	}
 }

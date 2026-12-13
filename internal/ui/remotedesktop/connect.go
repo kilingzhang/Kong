@@ -260,9 +260,10 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 	}
 	hadToken := strings.TrimSpace(rec.Token) != ""
 	if strings.TrimSpace(rec.Token) == "" {
-		// A host on the Kong network grants this device a credential over its
-		// own device link. Windows has no iCloud account, so this is the path
-		// that keeps desktop sharing zero-pair there.
+		// A host pairs this device over its device link only when the device
+		// already holds a credential there, or reaches it through the owner's
+		// iCloud account. A computer that holds nothing there, a Windows
+		// machine without that account included, pairs once by code or PIN.
 		if autoRec, ok := r.remoteDesktopAutoPair(rec); ok {
 			rec = autoRec
 		}
@@ -402,8 +403,9 @@ func (r *Controller) remoteDesktopRepairCredential(rec kongproto.HostRecord, had
 }
 
 // remoteDesktopAutoPair asks the host for a credential over the current Kong
-// device link. It is used both for a fresh record and for a saved token that
-// the host no longer accepts.
+// device link, presenting the credential this device already holds on the
+// host when it has one. It is used both for a fresh record and for a saved
+// token that the host no longer accepts.
 func (r *Controller) remoteDesktopAutoPair(rec kongproto.HostRecord) (kongproto.HostRecord, bool) {
 	autoCtx, autoCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer autoCancel()
@@ -426,7 +428,7 @@ func remoteDesktopLooksUnauthorized(err error) bool {
 
 // remoteDesktopCredentialRejected reports a saved credential the host refused,
 // rather than a reachable host with sharing turned off (403). Only the former
-// is worth replacing through zero-pair.
+// is worth replacing by asking the host again.
 func remoteDesktopCredentialRejected(err error) bool {
 	if err == nil {
 		return false

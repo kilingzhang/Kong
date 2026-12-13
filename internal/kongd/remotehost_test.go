@@ -864,11 +864,11 @@ func TestRemoteHostDesktopCredentialLookupRequired(t *testing.T) {
 
 func TestPairedDeviceDesktopPermissionsDefaultOnAndToggle(t *testing.T) {
 	p := newPairingService(t.TempDir())
-	info, err := p.create(testPairingCard("Kong"))
+	info, err := p.create(testPairingCard("Kong"), fullDeviceGrants())
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, summary, _, err := p.exchangeSummary(info.Bundle.Token, "iPad", nil)
+	tok, summary, _, err := p.exchangeSummary(info.Bundle.Token, "iPad", nil, "")
 	if err != nil {
 		t.Fatalf("exchange: %v", err)
 	}

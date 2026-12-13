@@ -300,11 +300,12 @@ func exchangePairingPIN(ctx context.Context, target kongproto.NodeCard, pin, cli
 }
 
 // AutoPairRemoteDesktop asks a host for a desktop credential over its own
-// device link. The host treats any valid Kong device link as network
-// membership and grants the credential without a PIN. bearerToken, when
-// present, is still sent as the caller's existing credential; device lets a
-// previously paired device identify itself so repeated requests replace its
-// own auto-pair credential.
+// device link. The host pairs without a PIN only for a caller that already
+// holds a credential there: bearerToken is that credential, and the new one
+// holds no more than it. Without one the host refuses with
+// ErrPairingRejected and the device pairs by code or PIN instead. device
+// lets a previously paired device identify itself so repeated requests
+// replace its own earlier credential.
 func AutoPairRemoteDesktop(ctx context.Context, target kongproto.NodeCard, clientLabel, bearerToken string, device *kongproto.PairingDeviceProof, links ...LinkResolver) (kongproto.HostRecord, error) {
 	resolve := ClientLinkResolver
 	if len(links) > 0 && links[0] != nil {

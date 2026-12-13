@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 4
+const CurrentSchemaVersion = 5
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -46,6 +46,7 @@ type PairedDeviceRow struct {
 	Kind             string // "icloud" | "paired"
 	DeviceID         string
 	PairingDeviceKey string
+	LinkEndpoint     string
 	Label            string
 	ScreenView       bool
 	DesktopControl   bool

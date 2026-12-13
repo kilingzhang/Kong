@@ -24,10 +24,13 @@ import (
 type propCredential struct {
 	id             string
 	kind           string // "paired", "icloud" or "tailscale"
-	deviceKey      string
+	deviceKey      string // the pairing key the device proved
+	link           string // the device link it was issued to or first used from
 	peerHostID     string // tailscale only
+	icloudPeer     string // an iCloud credential bound to one device names it
 	screenView     bool
 	desktopControl bool
+	remoteExec     bool
 	authzVersion   int
 }
 
@@ -36,6 +39,7 @@ type propChallenge struct {
 	pin      string
 	nonce    string
 	failures int
+	ceiling  deviceGrants
 }
 
 type propPairingHarness struct {
@@ -45,16 +49,54 @@ type propPairingHarness struct {
 	dead      []string                   // tokens that must never work again
 	challenge propChallenge
 	devices   []ed25519.PrivateKey
+	links     []string
 }
 
 func newPropPairingHarness(dir string) *propPairingHarness {
-	h := &propPairingHarness{dir: dir, svc: newPairingService(dir), live: map[string]*propCredential{}}
+	h := &propPairingHarness{
+		dir: dir, svc: newPairingService(dir), live: map[string]*propCredential{},
+		links: []string{strings.Repeat("ab", 32), strings.Repeat("cd", 32), strings.Repeat("ce", 32), strings.Repeat("ac", 32), strings.Repeat("ad", 32)},
+	}
 	for i := byte(1); i <= 3; i++ {
 		seed := make([]byte, ed25519.SeedSize)
 		seed[0] = i
 		h.devices = append(h.devices, ed25519.NewKeyFromSeed(seed))
 	}
 	return h
+}
+
+// sharedICloud reports whether this is the one credential that belongs to the
+// owner's iCloud account and not to a device.
+func (c *propCredential) sharedICloud() bool {
+	return c.kind == "icloud" && c.icloudPeer == ""
+}
+
+// sameDevice reports whether two credentials name one Kong installation: the
+// device proved the same pairing key, or spoke from the same link, or is
+// named by the same iCloud peer. The shared iCloud credential belongs to an
+// account and a Tailscale credential to a tailnet host, so neither is one.
+func (c *propCredential) sameDevice(o *propCredential) bool {
+	if c.sharedICloud() || o.sharedICloud() {
+		return false
+	}
+	if c.kind == "tailscale" || o.kind == "tailscale" {
+		return c.kind == o.kind && c.peerHostID == o.peerHostID
+	}
+	switch {
+	case c.icloudPeer != "" && c.icloudPeer == o.icloudPeer:
+		return true
+	case c.deviceKey != "" && c.deviceKey == o.deviceKey:
+		return true
+	}
+	return c.link != "" && c.link == o.link
+}
+
+func (c *propCredential) grants() deviceGrants {
+	return deviceGrants{ScreenView: c.screenView, DesktopControl: c.desktopControl, RemoteExec: c.remoteExec}
+}
+
+func (c *propCredential) takeGrants(g deviceGrants) {
+	c.screenView, c.desktopControl, c.remoteExec = g.ScreenView, g.DesktopControl, g.RemoteExec
 }
 
 func (h *propPairingHarness) kill(token string) {
@@ -90,20 +132,107 @@ func (h *propPairingHarness) byID(id string) (string, *propCredential) {
 	return "", nil
 }
 
+// drawDevice picks one of the installations that pair with this computer.
+func (h *propPairingHarness) drawDevice(t *rapid.T) ed25519.PrivateKey {
+	return rapid.SampledFrom(h.devices).Draw(t, "device_key")
+}
+
+func deviceProofKey(key ed25519.PrivateKey) string {
+	return base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+}
+
+// drawLink picks the device link a request arrives on.
+func (h *propPairingHarness) drawLink(t *rapid.T) string {
+	return rapid.SampledFrom(h.links).Draw(t, "link")
+}
+
+// drawLive picks a credential that is still valid, or none.
+func (h *propPairingHarness) drawLive(t *rapid.T) *propCredential {
+	ids := h.liveIDs("")
+	if len(ids) == 0 || rapid.IntRange(0, 4).Draw(t, "no_credential") == 0 {
+		return nil
+	}
+	_, c := h.byID(rapid.SampledFrom(ids).Draw(t, "live_id"))
+	return c
+}
+
+// issued applies the contract of a new credential to the model and checks
+// what the service did against it. A new credential takes the place of the
+// device's earlier credential of the same kind, keeps the names the device
+// was known by, and holds only what it asked for and every credential the
+// device still holds. replaced is what the call reported; a call that
+// reports nothing is covered by the next check, which refuses every token
+// of a replaced credential.
+func (h *propPairingHarness) issued(t *rapid.T, token string, want *propCredential, summary kongproto.PairedClientSummary, replaced []string, reportsReplaced bool) {
+	var same, swapped []*propCredential
+	for tok, c := range h.live {
+		if !c.sameDevice(want) {
+			continue
+		}
+		same = append(same, c)
+		if c.kind == want.kind {
+			swapped = append(swapped, c)
+			h.kill(tok)
+		}
+	}
+	grants := want.grants()
+	for _, c := range same {
+		grants = grants.within(c.grants())
+	}
+	want.takeGrants(grants)
+	sort.Slice(swapped, func(i, j int) bool { return swapped[i].id < swapped[j].id })
+	var wantReplaced []string
+	for _, c := range swapped {
+		wantReplaced = append(wantReplaced, c.id)
+		if want.deviceKey == "" {
+			want.deviceKey = c.deviceKey
+		}
+		if want.link == "" {
+			want.link = c.link
+		}
+	}
+	if reportsReplaced {
+		sort.Strings(replaced)
+		if fmt.Sprint(replaced) != fmt.Sprint(wantReplaced) {
+			t.Fatalf("new credential replaced %v, want %v", replaced, wantReplaced)
+		}
+	}
+	if token == "" || summary.ID == "" {
+		t.Fatalf("the service issued an empty credential: %+v", summary)
+	}
+	want.id = summary.ID
+	h.live[token] = want
+}
+
 func (h *propPairingHarness) mint(t *rapid.T) {
 	token, summary, err := h.svc.mint(rapid.StringMatching(`[a-z]{0,8}`).Draw(t, "label"))
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	h.live[token] = &propCredential{id: summary.ID, kind: "paired", screenView: true, desktopControl: true, authzVersion: 1}
+	// A credential the owner mints names no device and holds every grant.
+	want := &propCredential{kind: "paired", authzVersion: 1}
+	want.takeGrants(fullDeviceGrants())
+	h.issued(t, token, want, summary, nil, false)
 }
 
+// createChallenge opens a pairing session on behalf of the owner, of a device
+// that holds a credential here, or of nobody. Whoever redeems it receives no
+// more than that caller holds.
 func (h *propPairingHarness) createChallenge(t *rapid.T) {
-	info, err := h.svc.create(testPairingCard("Host"))
+	var ceiling deviceGrants
+	switch rapid.SampledFrom([]string{"owner", "device", "nobody"}).Draw(t, "opener") {
+	case "owner":
+		ceiling = fullDeviceGrants()
+	case "device":
+		if opener := h.drawLive(t); opener != nil {
+			ceiling = opener.grants()
+		}
+	}
+	info, err := h.svc.create(testPairingCard("Host"), ceiling)
 	if err != nil {
 		t.Fatalf("create challenge: %v", err)
 	}
-	h.challenge = propChallenge{active: true, pin: info.PIN, nonce: info.Bundle.Token}
+	h.challenge = propChallenge{active: true, pin: info.PIN, nonce: info.Bundle.Token, ceiling: ceiling}
 }
 
 func (h *propPairingHarness) expireChallenge(*rapid.T) {
@@ -151,18 +280,22 @@ func (h *propPairingHarness) exchange(t *rapid.T) {
 	var proof *kongproto.PairingDeviceProof
 	deviceKey := ""
 	if deviceKind != "none" {
-		key := rapid.SampledFrom(h.devices).Draw(t, "device_key")
+		key := h.drawDevice(t)
 		signed := secret
 		if deviceKind == "forged" {
 			signed = secret + "-another-challenge"
 		} else {
-			deviceKey = base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+			deviceKey = deviceProofKey(key)
 		}
 		proof = kongproto.SignPairingDevice(key, kongproto.PairingProofExchange, signed)
 	}
 	padded := rapid.SampledFrom([]string{"", " ", "\n"}).Draw(t, "pad") + secret
+	link := h.drawLink(t)
+	if rapid.Bool().Draw(t, "off_link") {
+		link = ""
+	}
 
-	token, summary, replaced, err := h.svc.exchangeSummary(padded, "phone", proof)
+	token, summary, replaced, err := h.svc.exchangeSummary(padded, "phone", proof, link)
 
 	switch {
 	case !h.challenge.active:
@@ -185,30 +318,11 @@ func (h *propPairingHarness) exchange(t *rapid.T) {
 		if err != nil {
 			t.Fatalf("exchange with the right secret failed: %v", err)
 		}
-		var wantReplaced []string
-		previousView, previousControl := false, false
-		for tok, c := range h.live {
-			if deviceKey != "" && c.kind == "paired" && c.deviceKey == deviceKey {
-				wantReplaced = append(wantReplaced, c.id)
-				previousView, previousControl = c.screenView, c.desktopControl
-				h.kill(tok)
-			}
-		}
-		sort.Strings(wantReplaced)
-		sort.Strings(replaced)
-		if fmt.Sprint(replaced) != fmt.Sprint(wantReplaced) {
-			t.Fatalf("re-pairing device replaced %v, want %v", replaced, wantReplaced)
-		}
-		// A new paired device starts with every grant. Re-pairing the same
-		// device keeps the owner's current choices instead of restoring them.
-		screenView, desktopControl := true, true
-		if len(wantReplaced) > 0 {
-			screenView, desktopControl = previousView, previousControl
-		}
-		h.live[token] = &propCredential{
-			id: summary.ID, kind: "paired", deviceKey: deviceKey,
-			screenView: screenView, desktopControl: desktopControl, authzVersion: 1,
-		}
+		// A new device starts with what the caller that opened the session
+		// holds. A device that pairs again keeps the owner's current choices.
+		want := &propCredential{kind: "paired", deviceKey: deviceKey, link: link, authzVersion: 1}
+		want.takeGrants(h.challenge.ceiling)
+		h.issued(t, token, want, summary, replaced, true)
 		h.challenge.active = false // a challenge is single use
 	}
 	if err != nil && token != "" {
@@ -223,21 +337,65 @@ func (h *propPairingHarness) tailscale(t *rapid.T) {
 	if err != nil {
 		t.Fatalf("ensureTailscalePeerToken: %v", err)
 	}
-	next := &propCredential{id: summary.ID, kind: "tailscale", deviceKey: "ts-mesh:" + hostID, peerHostID: hostID, authzVersion: 1}
-	for tok, c := range h.live {
-		if c.kind == "tailscale" && c.peerHostID == hostID {
-			// The peer's desktop permissions carry over to its new credential.
-			next.screenView, next.desktopControl = c.screenView, c.desktopControl
-			h.kill(tok)
+	// A mesh peer starts without any grant and keeps the owner's choice when
+	// it bootstraps again.
+	want := &propCredential{kind: "tailscale", peerHostID: hostID, authzVersion: 1}
+	for _, c := range h.live {
+		if c.sameDevice(want) {
+			want.takeGrants(c.grants())
+			break
 		}
 	}
-	h.live[token] = next
+	h.issued(t, token, want, summary, nil, false)
+}
+
+// autoPair is a device that reaches this computer on its link and presents
+// the credential of a sponsor. The owner's iCloud account introduces the
+// device with a credential of its own; any other sponsor only re-issues what
+// it holds. Either way the device receives no more than the sponsor, and no
+// more than it held before.
+func (h *propPairingHarness) autoPair(t *rapid.T) {
+	want := &propCredential{kind: "paired", link: h.drawLink(t), authzVersion: 1}
+	if rapid.Bool().Draw(t, "proves_key") {
+		want.deviceKey = deviceProofKey(h.drawDevice(t))
+	}
+	var sponsor pairedCredential
+	if presented := h.drawLive(t); presented != nil {
+		sponsor = pairedCredential{
+			Kind: presented.kind, ICloudPeerID: presented.icloudPeer,
+			HostScreenView: presented.screenView, HostDesktopControl: presented.desktopControl, RemoteExec: presented.remoteExec,
+		}
+		want.takeGrants(presented.grants())
+	}
+	if sponsor.isSharedICloud() {
+		want.kind = "icloud"
+		want.icloudPeer = want.deviceKey
+		if want.icloudPeer == "" {
+			want.icloudPeer = want.link
+		}
+	}
+	token, summary, replaced, err := h.svc.ensureAutoPeerToken(autoPairRequest{
+		sponsor: sponsor, endpoint: want.link, proofKey: want.deviceKey, label: "phone",
+	})
+	if err != nil {
+		t.Fatalf("auto pair: %v", err)
+	}
+	h.issued(t, token, want, summary, replaced, true)
 }
 
 func (h *propPairingHarness) ensureICloud(t *rapid.T) {
 	existing := ""
-	if ids := h.liveIDs("icloud"); len(ids) > 0 && rapid.Bool().Draw(t, "reuse") {
-		existing = rapid.SampledFrom(ids).Draw(t, "existing")
+	// Only the account's own credential can be reused; a device-bound iCloud
+	// credential belongs to one device and is not looked up by this call.
+	var shared []string
+	for _, c := range h.live {
+		if c.sharedICloud() {
+			shared = append(shared, c.id)
+		}
+	}
+	sort.Strings(shared)
+	if len(shared) > 0 && rapid.Bool().Draw(t, "reuse") {
+		existing = rapid.SampledFrom(shared).Draw(t, "existing")
 	} else if rapid.Bool().Draw(t, "stale_id") {
 		existing = "stale-id"
 	}
@@ -254,7 +412,9 @@ func (h *propPairingHarness) ensureICloud(t *rapid.T) {
 	if !changed {
 		t.Fatalf("a freshly minted iCloud credential must report changed")
 	}
-	h.live[token] = &propCredential{id: summary.ID, kind: "icloud", screenView: true, desktopControl: true, authzVersion: 1}
+	want := &propCredential{kind: "icloud", authzVersion: 1}
+	want.takeGrants(fullDeviceGrants())
+	h.issued(t, token, want, summary, nil, false)
 }
 
 func (h *propPairingHarness) revoke(t *rapid.T) {
@@ -293,6 +453,7 @@ func (h *propPairingHarness) setPermissions(t *rapid.T) {
 	id := h.drawKnownOrBogusID(t)
 	view := rapid.Bool().Draw(t, "view")
 	control := rapid.Bool().Draw(t, "control")
+	exec := rapid.Bool().Draw(t, "exec")
 	summary, ok, err := h.svc.setDesktopPermissions(id, view, control)
 	if err != nil {
 		t.Fatalf("setDesktopPermissions: %v", err)
@@ -301,12 +462,17 @@ func (h *propPairingHarness) setPermissions(t *rapid.T) {
 	if ok != (c != nil) {
 		t.Fatalf("setDesktopPermissions(%s) ok=%v, want %v", id, ok, c != nil)
 	}
+	_, execOK, err := h.svc.setRemoteExec(id, exec)
+	if err != nil || execOK != ok {
+		t.Fatalf("setRemoteExec(%s) ok=%v err=%v, want ok=%v", id, execOK, err, ok)
+	}
 	if c == nil {
 		return
 	}
 	// Control implies view; without view there is no control.
 	c.screenView, c.desktopControl = view || control, control
-	c.authzVersion++
+	c.remoteExec = exec
+	c.authzVersion++ // only the desktop change has a version of its own
 	if summary.HostDesktopControl && !summary.HostScreenView {
 		t.Fatalf("control granted without view: %+v", summary)
 	}
@@ -335,6 +501,33 @@ func (h *propPairingHarness) markAuthenticated(t *rapid.T) {
 	}
 }
 
+// useOnLink is a request that authenticates with a credential on a device
+// link. A credential issued before links were recorded learns its device's
+// link from the first such request.
+func (h *propPairingHarness) useOnLink(t *rapid.T) {
+	used := h.drawLive(t)
+	if used == nil {
+		return
+	}
+	link := h.drawLink(t)
+	h.svc.observeEndpoint(used.id, link)
+	if used.sharedICloud() || used.link != "" {
+		return
+	}
+	var learns []*propCredential
+	for _, c := range h.live {
+		if c.sharedICloud() || c.link != "" {
+			continue
+		}
+		if c == used || c.sameDevice(used) {
+			learns = append(learns, c)
+		}
+	}
+	for _, c := range learns {
+		c.link = link
+	}
+}
+
 func (h *propPairingHarness) check(t *rapid.T) {
 	for tok, c := range h.live {
 		got, ok := h.svc.authenticateInfo(tok)
@@ -342,9 +535,9 @@ func (h *propPairingHarness) check(t *rapid.T) {
 			t.Fatalf("issued and never revoked token for %s (%s) no longer authenticates", c.id, c.kind)
 		}
 		if got.ID != c.id || got.Kind != c.kind || got.HostScreenView != c.screenView ||
-			got.HostDesktopControl != c.desktopControl || got.AuthzVersion != c.authzVersion {
-			t.Fatalf("credential drifted: got id=%s kind=%s view=%v control=%v authz=%d, want %+v",
-				got.ID, got.Kind, got.HostScreenView, got.HostDesktopControl, got.AuthzVersion, *c)
+			got.HostDesktopControl != c.desktopControl || got.RemoteExec != c.remoteExec || got.AuthzVersion != c.authzVersion {
+			t.Fatalf("credential drifted: got id=%s kind=%s view=%v control=%v exec=%v authz=%d, want %+v",
+				got.ID, got.Kind, got.HostScreenView, got.HostDesktopControl, got.RemoteExec, got.AuthzVersion, *c)
 		}
 		// Trust decision: an untrusted Tailscale mesh peer must be refused in
 		// every reachable state, a paired or iCloud device must be allowed.
@@ -419,10 +612,13 @@ func (h *propPairingHarness) checkListing(t *rapid.T) {
 // State machine over the pairing service with a real database in a temp dir.
 // Rules: a token authenticates exactly while it is issued and not revoked or
 // replaced; kind, permissions and authz version survive a restart unchanged;
-// a pairing challenge is single use, dies after five wrong secrets, and never
-// accepts a device proof signed for another challenge; a device or mesh peer
-// holds at most one credential; an untrusted Tailscale mesh credential can
-// never run commands.
+// a pairing challenge is single use, dies after five wrong secrets, never
+// accepts a device proof signed for another challenge, and hands out no more
+// than the caller that opened it holds; a device that pairs again, by code,
+// over its link or through the owner's iCloud account, receives no grant that
+// any credential of its own lacks, and holds at most one credential of each
+// kind; a mesh peer holds one credential and starts without any grant; an
+// untrusted Tailscale mesh credential can never run commands.
 func TestProp_PairingServiceMatchesCredentialModel(t *testing.T) {
 	nextDir := propTempDirs(t)
 	rapid.Check(t, func(t *rapid.T) {
@@ -439,6 +635,7 @@ func TestProp_PairingServiceMatchesCredentialModel(t *testing.T) {
 			"cancelChallenge":   h.cancelChallenge,
 			"exchange":          h.exchange,
 			"exchangeAgain":     h.exchange,
+			"autoPair":          h.autoPair,
 			"tailscale":         h.tailscale,
 			"ensureICloud":      h.ensureICloud,
 			"revoke":            h.revoke,
@@ -446,6 +643,7 @@ func TestProp_PairingServiceMatchesCredentialModel(t *testing.T) {
 			"setPermissions":    h.setPermissions,
 			"restart":           h.restart,
 			"markAuthenticated": h.markAuthenticated,
+			"useOnLink":         h.useOnLink,
 			"":                  h.check,
 		})
 	})
@@ -494,7 +692,7 @@ func TestProof_PairingChallengeDiesAfterFiveWrongSecrets(t *testing.T) {
 	var walk func(seq []int)
 	walk = func(seq []int) {
 		svc := newPairingService("")
-		info, err := svc.create(testPairingCard("Host"))
+		info, err := svc.create(testPairingCard("Host"), fullDeviceGrants())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -503,20 +701,20 @@ func TestProof_PairingChallengeDiesAfterFiveWrongSecrets(t *testing.T) {
 			var attemptErr error
 			switch kind {
 			case 0:
-				_, _, _, attemptErr = svc.exchangeSummary(propWrongPIN(info.PIN), "x", nil)
+				_, _, _, attemptErr = svc.exchangeSummary(propWrongPIN(info.PIN), "x", nil, "")
 				wrong++
 			case 1:
-				_, _, _, attemptErr = svc.exchangeSummary(strings.Repeat("cd", 32), "x", nil)
+				_, _, _, attemptErr = svc.exchangeSummary(strings.Repeat("cd", 32), "x", nil, "")
 				wrong++
 			case 2:
 				forged := kongproto.SignPairingDevice(device, kongproto.PairingProofExchange, "other")
-				_, _, _, attemptErr = svc.exchangeSummary(info.PIN, "x", forged)
+				_, _, _, attemptErr = svc.exchangeSummary(info.PIN, "x", forged, "")
 			}
 			if attemptErr == nil {
 				t.Fatalf("sequence %v: attempt of kind %d succeeded", seq, kind)
 			}
 		}
-		_, _, _, err = svc.exchangeSummary(info.PIN, "x", nil)
+		_, _, _, err = svc.exchangeSummary(info.PIN, "x", nil, "")
 		if alive := wrong < 5; alive != (err == nil) {
 			t.Fatalf("sequence %v (%d wrong secrets): right PIN accepted=%v, want %v", seq, wrong, err == nil, alive)
 		}

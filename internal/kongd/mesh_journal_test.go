@@ -103,7 +103,7 @@ func TestPairedPhoneOnALinkIsKnownByItsLink(t *testing.T) {
 			Transport: "link", Path: "lan", Display: "lan", RemoteAddr: "p2p://" + phoneKey,
 		}, nil
 	})
-	pair, _ := s.transports.pairing.create(testPairingCard("Phone"))
+	pair, _ := s.transports.pairing.create(testPairingCard("Phone"), fullDeviceGrants())
 	token, err := s.transports.pairing.exchange(pair.Bundle.Token, "iPhone")
 	if err != nil {
 		t.Fatal(err)

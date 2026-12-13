@@ -56,6 +56,10 @@ func TestAccessSourceClassification(t *testing.T) {
 }
 
 func TestAccessPolicyKongLinkCapabilities(t *testing.T) {
+	// A device link can carry an automatic pairing request on every path. A
+	// link only shows that the device can reach this computer: the credential
+	// it presents decides whether it is paired, see
+	// TestAutoPairRefusesALinkThatHoldsNoCredential.
 	srv, _, _ := startLinkedTestServer(t, daemonctl.Config{})
 	key := strings.Repeat("7f", 32)
 	cases := []struct {

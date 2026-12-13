@@ -18,14 +18,14 @@ import (
 	"kong/internal/kongrpc"
 )
 
-func (s *Server) handleFSGitInfo(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+func (s *Server) handleFSGitInfo(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSGitInfoInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, err := resolveFSPath(in.Path)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	st, err := os.Stat(targetPath)
 	if err != nil {
@@ -64,14 +64,14 @@ func (s *Server) handleFSGitInfo(ctx context.Context, _ kongproto.Principal, pay
 	}, nil
 }
 
-func (s *Server) handleFSGitDiff(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+func (s *Server) handleFSGitDiff(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSGitDiffInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, err := resolveFSPath(in.Path)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	in.Path = targetPath
 	out, err := GitDiff(ctx, in)
@@ -81,14 +81,14 @@ func (s *Server) handleFSGitDiff(ctx context.Context, _ kongproto.Principal, pay
 	return out, nil
 }
 
-func (s *Server) handleFSGitSummary(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+func (s *Server) handleFSGitSummary(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSGitSummaryInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, err := resolveFSPath(in.Path)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	out, err := GitSummary(ctx, targetPath, in.BaseRef)
 	if err != nil {
@@ -97,14 +97,14 @@ func (s *Server) handleFSGitSummary(ctx context.Context, _ kongproto.Principal, 
 	return out, nil
 }
 
-func (s *Server) handleFSGitBranches(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+func (s *Server) handleFSGitBranches(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSGitBranchesInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, err := resolveFSPath(in.Path)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	out, err := GitBranches(ctx, targetPath)
 	if err != nil {
@@ -113,14 +113,14 @@ func (s *Server) handleFSGitBranches(ctx context.Context, _ kongproto.Principal,
 	return out, nil
 }
 
-func (s *Server) handleFSGitCheckoutPR(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+func (s *Server) handleFSGitCheckoutPR(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSGitCheckoutPRInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" || strings.TrimSpace(in.PRRef) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path and pr_ref are required")
 	}
-	targetPath, _, err := resolveFSPath(in.Path)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil && s.agent.SessionHasActiveWork(sid) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, "cannot switch session to PR worktree while a turn is running")
@@ -143,14 +143,14 @@ func (s *Server) handleFSGitCheckoutPR(ctx context.Context, _ kongproto.Principa
 	return out, nil
 }
 
-func (s *Server) handleFSGitAction(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+func (s *Server) handleFSGitAction(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSGitActionInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, err := resolveFSPath(in.Path)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	in.Path = targetPath
 	// A feature-branch commit runs git checkout -b, so it needs the same busy guard as a branch switch.
@@ -174,14 +174,14 @@ func gitRPCError(err error) *kongproto.APIError {
 	return kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 }
 
-func (s *Server) handleFSGitPRs(ctx context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+func (s *Server) handleFSGitPRs(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSGitPullRequestsInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, err := resolveFSPath(in.Path)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	out, err := GitPullRequests(ctx, targetPath)
 	if err != nil {
@@ -190,9 +190,9 @@ func (s *Server) handleFSGitPRs(ctx context.Context, _ kongproto.Principal, payl
 	if s.agent != nil && out.CurrentPR != nil && strings.EqualFold(out.CurrentPR.State, "MERGED") && strings.TrimSpace(out.CurrentPR.HeadRefName) != "" {
 		go func(headBranch, dir string) {
 			snap := s.agent.Index()
-			for _, p := range snap.Projects {
-				if strings.TrimSpace(p.RootPath) != "" && (filepath.Clean(p.RootPath) == filepath.Clean(dir) || strings.HasPrefix(filepath.Clean(dir), filepath.Clean(p.RootPath)+string(filepath.Separator))) {
-					agentsvc.NewWorktreeCleanupService(s.agent).OnPRMerged(context.Background(), p.ID, headBranch)
+			for _, proj := range snap.Projects {
+				if strings.TrimSpace(proj.RootPath) != "" && (filepath.Clean(proj.RootPath) == filepath.Clean(dir) || strings.HasPrefix(filepath.Clean(dir), filepath.Clean(proj.RootPath)+string(filepath.Separator))) {
+					agentsvc.NewWorktreeCleanupService(s.agent).OnPRMerged(context.Background(), proj.ID, headBranch)
 					break
 				}
 			}
@@ -201,7 +201,7 @@ func (s *Server) handleFSGitPRs(ctx context.Context, _ kongproto.Principal, payl
 	return out, nil
 }
 
-func (s *Server) handleFSUploadAttachment(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+func (s *Server) handleFSUploadAttachment(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSUploadAttachmentInput
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid fs.upload_attachment payload")
@@ -272,14 +272,14 @@ func (s *Server) handleFSUploadAttachment(_ context.Context, _ kongproto.Princip
 	}, nil
 }
 
-func (s *Server) handleFSMkdir(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+func (s *Server) handleFSMkdir(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	var in kongrpc.FSMkdirInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
 	}
-	targetPath, _, err := resolveFSPath(in.Path)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	targetPath, _, apiErr := s.resolveFSPathForCaller(p, in.Path)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	if err := os.MkdirAll(targetPath, 0755); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())

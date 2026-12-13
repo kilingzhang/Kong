@@ -392,7 +392,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 	}
 
 	// Client C: remote paired bystander/attacker connection over TCP.
-	pairInfo, err := srv.transports.pairing.create(testPairingCard("Test Host"))
+	pairInfo, err := srv.transports.pairing.create(testPairingCard("Test Host"), fullDeviceGrants())
 	if err != nil {
 		t.Fatal(err)
 	}

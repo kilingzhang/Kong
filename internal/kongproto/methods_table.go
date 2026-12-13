@@ -164,7 +164,7 @@ var methodTable = []MethodSpec{
 	{Name: "fs.upload_attachment", Lane: LaneBulk, Description: "Upload a local screenshot or attachment chunk into <StateDir>/uploads/ for remote Codex sessions."},
 	{Name: "fs.write", Lane: LaneNormal, Ordered: true, Description: "Write or create a UTF-8 or base64 file (<= 2 MiB) on this host."},
 	{Name: "help.all", Lane: LaneNormal, Idempotent: true, Description: "Return machine-readable API documentation for all built-in and Go methods."},
-	{Name: "hosts.auto_pair", Lane: LaneNormal, Deadline: 30 * time.Second, Ordered: true, Description: "Pair with a host over its device link without a PIN and save the remote host record."},
+	{Name: "hosts.auto_pair", Lane: LaneNormal, Deadline: 30 * time.Second, Ordered: true, Description: "For the local owner: pair with a host over its device link with the credential this computer already holds there, and save the remote host record."},
 	{Name: "hosts.discover", Lane: LaneNormal, Deadline: 30 * time.Second, Description: "Discover reachable Kong servers on the local network and same-account Tailscale tailnet."},
 	{Name: "hosts.list", Lane: LaneNormal, Idempotent: true, Shared: true, Description: "List configured remote Kong hosts from the overlay directory."},
 	{Name: "hosts.pair", Lane: LaneNormal, Deadline: 30 * time.Second, Ordered: true, Description: "Exchange a v2 pairing code or 6-digit LAN PIN and save the remote host record."},

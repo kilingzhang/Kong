@@ -152,11 +152,11 @@ func TestPortfwdHTTPTunnelUpgradeHalfCloseCapTimeoutAndAudit(t *testing.T) {
 	srv, _ := newPortfwdTestServer(t, daemonctl.Config{})
 	targetPort, _ := startEchoTCPServer(t)
 
-	sumA, err := srv.transports.pairing.create(testPairingCard("Host"))
+	sumA, err := srv.transports.pairing.create(testPairingCard("Host"), fullDeviceGrants())
 	if err != nil {
 		t.Fatalf("create pairing: %v", err)
 	}
-	tokA, _, _, err := srv.transports.pairing.exchangeSummary(sumA.Bundle.Token, "Client A", nil)
+	tokA, _, _, err := srv.transports.pairing.exchangeSummary(sumA.Bundle.Token, "Client A", nil, "")
 	if err != nil {
 		t.Fatalf("exchangeSummary A: %v", err)
 	}

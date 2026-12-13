@@ -185,8 +185,12 @@ func (s *Server) handleHostsPair(ctx context.Context, p kongproto.Principal, pay
 }
 
 func (s *Server) handleHostsAutoPair(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canMutateHosts(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Automatic pairing requires a local owner or paired device.")
+	// This computer asks for itself, with the credential it already holds on
+	// the host. A paired device must ask the host on its own link, so it
+	// cannot borrow this computer's credential for a host it was never paired
+	// with.
+	if !isPrincipalLocal(p) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Automatic pairing requires the local owner.")
 	}
 	var in kongproto.HostsAutoPairInput
 	if err := json.Unmarshal(payload, &in); err != nil {
@@ -226,6 +230,9 @@ func (s *Server) handleHostsAutoPair(ctx context.Context, p kongproto.Principal,
 		s.mu.Lock()
 		label = s.currentHostLabelLocked()
 		s.mu.Unlock()
+	}
+	if strings.TrimSpace(rec.Token) == "" {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "This computer holds no credential for that host yet. Pair with it first.")
 	}
 	paired, err := kongrpc.AutoPairRemoteDesktop(ctx, card, label, rec.Token, in.Device, s.pairingLink)
 	if err != nil {

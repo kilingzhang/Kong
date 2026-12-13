@@ -217,7 +217,9 @@ func (s *Server) handlePairing(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		nodeCard := s.currentNodeCardLocked()
 		s.mu.Unlock()
-		info, err := s.transports.pairing.create(nodeCard)
+		// The code and PIN hand out what the caller holds: every grant for the
+		// local owner, and for a paired device only that device's own grants.
+		info, err := s.transports.pairing.create(nodeCard, s.grantCeiling(principalFromContext(r.Context())))
 		if err != nil {
 			writeJSON(w, 409, map[string]string{"error": err.Error()})
 			return
@@ -512,7 +514,11 @@ func (s *Server) recordPairedDeviceHello(r *http.Request, pairedID string, hello
 		}
 	}
 	label := observedPairedDeviceLabel(hello.Info)
-	if updated, labelChanged, err := s.transports.pairing.updatePairedDevice(pairedID, label, key); err == nil && labelChanged {
+	endpoint := ""
+	if p, ok := r.Context().Value(ctxKeyPrincipal{}).(kongproto.Principal); ok {
+		endpoint = deviceLinkEndpointID(p)
+	}
+	if updated, labelChanged, err := s.transports.pairing.updatePairedDevice(pairedID, label, key, endpoint); err == nil && labelChanged {
 		s.mu.Lock()
 		s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": updated})
 		s.mu.Unlock()
@@ -663,7 +669,9 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 		secret = strings.TrimSpace(req.PIN)
 		usedPIN = true
 	}
+	endpoint := ""
 	if baseP, ok := r.Context().Value(ctxKeyPrincipal{}).(kongproto.Principal); ok {
+		endpoint = deviceLinkEndpointID(baseP)
 		if baseP.Transport == "link" && !s.allows(baseP, capShortPairingPIN) {
 			// A short 6-digit PIN is redeemed only from the local network or the
 			// tailnet, never across the internet or through a relay (whether
@@ -689,7 +697,7 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"error": "Invalid pairing request."})
 		return
 	}
-	token, summary, replaced, err := s.transports.pairing.exchangeSummary(secret, req.Label, device)
+	token, summary, replaced, err := s.transports.pairing.exchangeSummary(secret, req.Label, device, endpoint)
 	if err != nil {
 		writeJSON(w, 403, map[string]string{"error": err.Error()})
 		return
@@ -738,17 +746,30 @@ func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request, p kongpr
 			return
 		}
 	}
-	sharedICloud := false
-	if bearer, _ := extractBearerOrSessionCookie(r); bearer != "" {
-		if cred, ok := s.transports.pairing.markAuthenticated(bearer); ok && cred.isSharedICloud() {
-			sharedICloud = true
-		}
+	// A device link only shows that the caller can reach this computer. It
+	// pairs automatically when it already holds a credential here: the shared
+	// credential of the owner's iCloud account, or its own earlier pairing.
+	// Anything else pairs by code and PIN, with the owner's consent.
+	sponsor, ok := s.pairingSponsor(r)
+	if !ok {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "Automatic pairing needs the same iCloud account or an existing pairing. Pair this device with a code or PIN.",
+		})
+		return
 	}
+	// The sponsor spoke from this link, so the credential issued below is
+	// recognised as the same device's and takes its place.
+	s.transports.pairing.observeEndpoint(sponsor.ID, deviceKey)
 	var req kongproto.PairExchangeInput
 	if !decodeManagement(w, r, &req) {
 		return
 	}
-	token, summary, replaced, err := s.transports.pairing.ensureAutoPeerToken(deviceKey, proofKey, req.Label, sharedICloud)
+	token, summary, replaced, err := s.transports.pairing.ensureAutoPeerToken(autoPairRequest{
+		sponsor:  sponsor,
+		endpoint: deviceKey,
+		proofKey: proofKey,
+		label:    req.Label,
+	})
 	if err != nil {
 		writeJSON(w, 403, map[string]string{"error": err.Error()})
 		return
@@ -768,6 +789,17 @@ func (s *Server) handlePairAuto(w http.ResponseWriter, r *http.Request, p kongpr
 	})
 }
 
+// pairingSponsor returns the credential a pairing request presents in its
+// Authorization header. A session cookie is not accepted: a browser can send
+// one to a link endpoint it did not intend to pair with.
+func (s *Server) pairingSponsor(r *http.Request) (pairedCredential, bool) {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) <= 7 || !strings.EqualFold(auth[:7], "Bearer ") {
+		return pairedCredential{}, false
+	}
+	return s.transports.pairing.markAuthenticated(strings.TrimSpace(auth[7:]))
+}
+
 func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Principal, error)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -784,9 +816,8 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 			s.handlePairExchange(w, r)
 			return
 		}
-		// A device that reached this computer over a device link is already on
-		// the Kong network. Grant it a credential without a PIN, whatever path
-		// the link took (LAN, tailnet, relay or public direct).
+		// An automatic pairing request names the device link it arrived on;
+		// handlePairAuto decides whether the caller may have a credential.
 		if r.URL.Path == "/api/pair/auto" && r.Method == http.MethodPost {
 			baseP, _ := authFn(r)
 			s.handlePairAuto(w, r, baseP)
@@ -840,6 +871,10 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 					}
 					r = r.WithContext(context.WithValue(r.Context(), principalKey{}, cred.ID))
 					pairedOK = true
+					// Remember which link endpoint this credential speaks from,
+					// so the device keeps the grants the owner gave it however it
+					// identifies itself later.
+					s.transports.pairing.observeEndpoint(cred.ID, deviceLinkEndpointID(p))
 				}
 			}
 		}

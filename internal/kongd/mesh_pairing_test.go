@@ -48,7 +48,7 @@ func TestPairingExchangeAdmissionAndEvents(t *testing.T) {
 	srv.settings.AllowTailnetMembers = false
 	srv.mu.Unlock()
 
-	pairInfo, err := srv.transports.pairing.create(testPairingCard("Test Host"))
+	pairInfo, err := srv.transports.pairing.create(testPairingCard("Test Host"), fullDeviceGrants())
 	if err != nil {
 		t.Fatalf("create pairing: %v", err)
 	}

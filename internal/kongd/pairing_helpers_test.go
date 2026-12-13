@@ -17,7 +17,7 @@ func testPairingCard(label string) kongproto.NodeCard {
 }
 
 func (p *pairingService) exchange(secret, label string) (string, error) {
-	tok, _, _, err := p.exchangeSummary(secret, label, nil)
+	tok, _, _, err := p.exchangeSummary(secret, label, nil, "")
 	return tok, err
 }
 

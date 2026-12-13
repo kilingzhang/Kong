@@ -55,8 +55,8 @@ func accessSourceOf(p kongproto.Principal) accessSource {
 }
 
 // deviceLinkEndpointID returns the peer's Iroh endpoint ID when the request
-// arrived over a real Kong device link. This is the single definition of
-// "joined the automatically assembled network".
+// arrived over a real Kong device link. A link shows that the peer can reach
+// this computer; it is not proof that the owner paired it.
 func deviceLinkEndpointID(p kongproto.Principal) string {
 	if p.Transport != "link" {
 		return ""
@@ -88,6 +88,8 @@ func desktopCredentialAllows(cred kongproto.PairedClientSummary, cap accessCapab
 // allows reports whether p may perform cap on this server.
 func (s *Server) allows(p kongproto.Principal, cap accessCapability) bool {
 	switch cap {
+	// A device link can carry an automatic pairing request. What lets the
+	// request through is the credential it presents; see handlePairAuto.
 	case capAutoPairDesktop:
 		return deviceLinkEndpointID(p) != ""
 	case capShortPairingPIN:
@@ -130,6 +132,23 @@ func (s *Server) allows(p kongproto.Principal, cap accessCapability) bool {
 		return s.cfg.AllowAnonymous
 	}
 	return false
+}
+
+// grantCeiling is the most a new credential may hold when p asks for one.
+// Only the local owner pairs a device with every grant. Anyone else, the
+// shared iCloud credential included, can only pass on what its own
+// credential holds, so a restricted device cannot pair its way back to full
+// access.
+func (s *Server) grantCeiling(p kongproto.Principal) deviceGrants {
+	if isPrincipalLocal(p) {
+		return fullDeviceGrants()
+	}
+	if p.PairedClientID != "" && s.transports.pairing != nil {
+		if cred, ok := s.transports.pairing.pairedCredentialByID(p.PairedClientID); ok {
+			return deviceGrants{ScreenView: cred.HostScreenView, DesktopControl: cred.HostDesktopControl, RemoteExec: cred.RemoteExec}
+		}
+	}
+	return deviceGrants{}
 }
 
 // tailnetIdentityAdmitted applies the server's Tailscale account and member
