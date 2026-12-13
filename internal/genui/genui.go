@@ -35,6 +35,8 @@ type Ref struct {
 	Mode string
 	// Title names the card; empty when the reference has none.
 	Title string
+	// Kind is "ui" for native UI block specs or "html" (default) for HTML fragments.
+	Kind string
 }
 
 // Segment is a run of answer text, or a reference to a fragment to show
@@ -48,6 +50,22 @@ type markerPayload struct {
 	Path  string `json:"path"`
 	Mode  string `json:"mode"`
 	Title string `json:"title"`
+	Kind  string `json:"kind"`
+}
+
+// InferFragmentKind resolves the canonical fragment kind ("ui" or "html")
+// from an explicit kind field and fragment file path.
+func InferFragmentKind(kind, path string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case FragmentKindUI:
+		return FragmentKindUI
+	case FragmentKindHTML:
+		return FragmentKindHTML
+	}
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(path)), ".json") {
+		return FragmentKindUI
+	}
+	return FragmentKindHTML
 }
 
 // HasReferences reports whether segments hold a fragment reference.
@@ -176,7 +194,10 @@ func parsePayload(raw string) *Ref {
 	if path == "" || len(path) > maxPathBytes || strings.ContainsRune(path, 0) || hasControl(path) {
 		return nil
 	}
-	ref := &Ref{Path: path}
+	ref := &Ref{
+		Path: path,
+		Kind: InferFragmentKind(p.Kind, path),
+	}
 	if p.Mode == "wide" {
 		ref.Mode = "wide"
 	}

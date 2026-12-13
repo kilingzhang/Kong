@@ -5,6 +5,7 @@ package chat
 import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
+	"sync"
 	"time"
 )
 
@@ -25,6 +26,9 @@ type Controller struct {
 	sessionOverviewOpen  bool
 	sessionOverviewPanes map[string]*sessionOverviewPreviewPane
 	sessionSearch        sessionSearchRuntime
+	cardMu               sync.Mutex
+	expandedCard         *agentExpandedCardState
+	mcpAppApprovedTools  map[string]map[string]bool
 }
 
 // New constructs a chat Controller wired to its platform/shell host and runtime.

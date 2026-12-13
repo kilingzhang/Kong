@@ -42,10 +42,12 @@
 
 html {
   background: var(--background);
+  overflow-y: hidden;
   -webkit-text-size-adjust: 100%;
 }
 
 body {
+  display: flow-root;
   margin: 0;
   color: var(--foreground);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;

@@ -69,9 +69,10 @@ type explorerEntry struct {
 }
 
 type explorerDirData struct {
-	Entries   []explorerEntry
-	Err       string
-	Truncated bool
+	Entries      []explorerEntry
+	ResolvedPath string
+	Err          string
+	Truncated    bool
 }
 
 type explorerGitState struct {
@@ -148,6 +149,7 @@ type explorerCacheMeta struct {
 
 // explorerPane owns directory caches, search, Git state, inline CRUD, and split state for an Explorer pane.
 type explorerPane struct {
+	blockID    string
 	serverID   string
 	root       string
 	gen        uint64
@@ -211,7 +213,10 @@ func (ex *Controller) ensureExplorerPane(blockID string) *explorerPane {
 	ep := ex.explorers[blockID]
 	if ep == nil {
 		ep = newExplorerPane()
+		ep.blockID = blockID
 		ex.explorers[blockID] = ep
+	} else if ep.blockID == "" {
+		ep.blockID = blockID
 	}
 	return ep
 }
@@ -280,7 +285,16 @@ func (ep *explorerPane) ensureDir(ex *Controller, dir string, force bool) {
 			if ep.gen != gen || ep.root == "" {
 				return
 			}
-			ep.dirs[dir] = data
+			appliedDir := dir
+			if dir == "~" && data.ResolvedPath != "" && data.Err == "" {
+				if resolved := explorerCleanPath(data.ResolvedPath); resolved != "" {
+					ep.root = resolved
+					appliedDir = resolved
+					ex.host.SetExplorerRoot(ep.blockID, resolved)
+					ex.host.SetExplorerExpanded(ep.blockID, map[string]bool{resolved: true})
+				}
+			}
+			ep.dirs[appliedDir] = data
 			delete(ep.loading, dir)
 			ep.dataRev++
 			if len(ep.loading) == 0 {
@@ -314,6 +328,7 @@ func (ex *Controller) readExplorerDirRemote(serverID, dir string) *explorerDirDa
 		data.Err = err.Error()
 		return data
 	}
+	data.ResolvedPath = out.Path
 	data.Truncated = out.Truncated
 	for _, entry := range out.Entries {
 		if len(data.Entries) >= explorerDirMaxEntries {

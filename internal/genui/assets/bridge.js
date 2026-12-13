@@ -20,12 +20,13 @@
 
   let state = initial.widgetState ?? null;
   const statePersistence = initial.statePersistence ?? "none";
+  const fixedTheme = initial.theme === "dark" || initial.theme === "light" ? initial.theme : null;
   let hostPort = null;
 
   const toHost = (message) => {
     if (hostPort != null) hostPort.postMessage(message);
   };
-  const theme = () => (media.matches ? "dark" : "light");
+  const theme = () => fixedTheme ?? (media.matches ? "dark" : "light");
 
   const persistenceError = () =>
     Object.assign(
@@ -91,13 +92,25 @@
 
   const sendHeight = () => {
     const body = document.body;
-    if (body == null) return;
+    // Skip zero-width frames (such as a web view still waiting for its first
+    // layout): wrapping content into 0 px would report a bogus tall height.
+    if (body == null || globalThis.innerWidth <= 0) return;
+    // The shell sizes this frame from the height reported here, so the
+    // document element's scroll height would include the frame's viewport
+    // and could only grow. The body box follows the card's content, so it
+    // can shrink when the content does; include body's own margins and
+    // bottom offset so explicit body margins or collapsed margins are never
+    // clipped.
+    const rect = body.getBoundingClientRect();
+    const cs = globalThis.getComputedStyle?.(body);
+    const mt = parseFloat(cs?.marginTop ?? "0") || 0;
+    const mb = parseFloat(cs?.marginBottom ?? "0") || 0;
+    const scrollY = globalThis.scrollY || 0;
     const height = Math.ceil(
       Math.max(
-        body.scrollHeight,
-        document.documentElement?.scrollHeight ?? 0,
-        body.getBoundingClientRect().height,
-      ),
+        body.scrollHeight + mt,
+        rect.bottom + scrollY,
+      ) + mb,
     );
     toHost({ type: "height", height });
   };
@@ -135,6 +148,15 @@
     new ResizeObserver(sendHeight).observe(document.body);
   }
   document.fonts?.ready?.then(sendHeight).catch(() => {});
+  const notifyReady = () => {
+    globalThis.parent?.postMessage({ type: "kong-card-ready" }, "*");
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", notifyReady, { once: true });
+  } else {
+    notifyReady();
+  }
+  globalThis.addEventListener("load", sendHeight);
 
   globalThis.addEventListener("click", (event) => {
     if (event.defaultPrevented) return;

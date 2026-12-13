@@ -17,19 +17,24 @@
   const MAX_HEIGHT = 2000;
   const TEARDOWN_TIMEOUT_MS = 2000;
   const DEFAULT_HEIGHT = %DEFAULT_HEIGHT%;
+  const THEME = %THEME%;
 
   const encoder = new TextEncoder();
   let port;
   let disposed = false;
   let initialized = false;
+  let fullscreen = false;
   let nextProbe = 0;
   let nextHostRequest = 0;
   let lastHeight = DEFAULT_HEIGHT;
   let frameHeight = DEFAULT_HEIGHT;
+  let inflightHeight = false;
+  let queuedHeight = -1;
   const unconfirmed = new Map();
   const hostRequests = new Map();
 
   const appearance = () => {
+    if (THEME === "dark" || THEME === "light") return THEME;
     try {
       return globalThis.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     } catch {
@@ -69,21 +74,58 @@
       return Promise.reject(new Error("card host unavailable"));
     }
   };
+  const flushHeight = () => {
+    if (inflightHeight || queuedHeight < 0) return;
+    const height = queuedHeight;
+    queuedHeight = -1;
+    inflightHeight = true;
+    post("height", { height })
+      .catch(() => {})
+      .finally(() => {
+        inflightHeight = false;
+        flushHeight();
+      });
+  };
   const report = (height) => {
     const clamped = clampHeight(height);
     frameHeight = clamped;
-    frame.style.height = `${clamped}px`;
+    if (!fullscreen) frame.style.height = `${clamped}px`;
     if (clamped === lastHeight) return;
     lastHeight = clamped;
-    post("height", { height: clamped }).catch(() => {});
+    queuedHeight = clamped;
+    flushHeight();
   };
   const hostPost = (message) => {
     if (port === undefined || disposed) return;
     port.postMessage({ message, origin: origin() });
   };
+  const applyDisplayMode = (mode) => {
+    fullscreen = mode === "fullscreen";
+    frame.style.height = fullscreen ? "100vh" : `${frameHeight}px`;
+  };
+  globalThis.kongMcpSetDisplayMode = (mode) => {
+    applyDisplayMode(mode);
+    if (disposed || port === undefined || !initialized) return;
+    hostPost({
+      jsonrpc: "2.0",
+      method: "ui/notifications/host-context-changed",
+      params: { displayMode: fullscreen ? "fullscreen" : "inline" },
+    });
+  };
   const deliver = (messages) => {
     if (!Array.isArray(messages)) return;
-    for (const message of messages) hostPost(message);
+    for (const message of messages) {
+      if (
+        message &&
+        typeof message === "object" &&
+        message.method === "ui/notifications/host-context-changed" &&
+        message.params &&
+        typeof message.params.displayMode === "string"
+      ) {
+        applyDisplayMode(message.params.displayMode);
+      }
+      hostPost(message);
+    }
   };
 
   // One round trip to the native host: it runs the request and answers with

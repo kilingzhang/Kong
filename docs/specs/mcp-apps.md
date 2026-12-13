@@ -1,6 +1,6 @@
 # MCP Apps (Port from T3 Code)
 
-- **Status**: Active for Codex sessions on desktop (landed 2026-12-11). A completed `mcpToolCall` that carries a `ui://` document renders as an interactive card, can call its own server while the session runs, and can leave model context for later turns. Claude, ACP providers and the mobile and web clients are not wired yet.
+- **Status**: Active for Codex sessions on desktop and mobile gateway clients. A completed `mcpToolCall` that carries a `ui://` document renders as an interactive card, can call its own server while the session runs, and can leave model context for later turns. Claude and ACP providers are not wired yet.
 - **Domain**: Rendering interactive [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) inline under their tool calls, with a host bridge for app-driven tool calls, resource reads, model context, links, and downloads
 - **Reference**: `pingdotgg/t3code` at `2fe9f93296` (2026-12-05), local checkout `~/t3code`
 
@@ -78,16 +78,17 @@ Kong's Codex `initialize` capabilities match T3 Code, including the MCP Apps ext
   - Frame: the document is prepared with a random proof token, the declared CSP and permissions, and hosted in a `mygo.WebView` (`Untrusted` page) sized to the reported height, default 320.
   - Tool calls go through the gateway with the session, item, server, and environment, so the server re-checks visibility even when the app asks directly.
   - `ui/open-link` opens `https` links in the default browser. `ui/message` sends a follow-up turn through the normal agent path.
-  - Downloads are saved with `Dialog.Save` for one file or a chosen directory for several; existing files are never overwritten (`name 2.ext`).
-  - Teardown leaves fullscreen first and then shows “The {server} app was closed” with “Show app”. Fullscreen expands the card to the window height minus 140 points (clamped 400..2000) inline instead of T3's popover.
+  - Host context reports `Platform: "mobile"` on phone clients and `"desktop"` on desktop clients.
+  - Non-read-only `tools/call` confirmations offer `Cancel`, `Allow`, and `Always in session` (`agentMcpAppAllowSession`), caching session-scoped tool approvals per `(session, server, tool)`.
+  - Downloads use `Dialog.Save` / directory open on desktop and `Dialog.SaveCopy` via the system export sheet on mobile; existing files on desktop are never overwritten (`name 2.ext`).
+  - Fullscreen renders an exit header bar and binds `Esc` (`exitMcpAppFullscreen`), clearing fullscreen state and notifying the app via `ui/notifications/host-context-changed` (`inline`).
+  - Teardown leaves fullscreen first and then shows “The {server} app was closed” with “Show app”. Fullscreen expands the card to the window height minus 140 points (clamped 400..2000).
   - Appearance follows Kong's light or dark theme, not the system appearance the web view reports: the shell sets `color-scheme` on its document and iframe, `hostContext.theme` comes from the card's Kong theme (which wins over the frame's own system report), and a theme switch reloads the app under the new scheme. A torn-down app stays closed until “Show app”.
 - The card survives a stopped session with its stored snapshot, but tool calls, resource reads, tool info, and link/message actions that need the provider report that the session is not running.
 
 ## 4. Limits and known gaps
 
-- **Providers**: only Codex implements `McpAppHost`. Claude and ACP sessions show the MCP tool call as a normal row. The provider package is not built on iOS or Android.
-- **Clients**: only the desktop chat timeline renders MCP Apps. The web viewer and mobile clients need the same card host over the gateway RPCs.
-- **Fullscreen**: inline expansion, not a popover. `Esc` handling is shared with the other expanded surfaces.
+- **Providers**: only Codex implements `McpAppHost`. Claude and ACP sessions show the MCP tool call as a normal row. The provider package runs on the host/daemon and reaches mobile clients over gateway RPCs.
 - **Sign-in**: MCP servers that need OAuth can run only when the Codex app-server already has a usable session; the T3 `McpSignIn` flow is not ported.
 - **Resources**: `resources/read` from an app is proxied only for the app's own server; other servers are refused.
 - **Snapshot timing**: the document is captured when the tool item completes. A turn that is interrupted before the item completes has no stored card.

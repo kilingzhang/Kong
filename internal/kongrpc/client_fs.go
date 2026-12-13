@@ -218,12 +218,19 @@ func (c *Client) DownloadNodeImagePreview(ctx context.Context, nodeID, remotePat
 // players can stream large remote videos/audio with instant seeking and zero
 // upfront full-file download.
 func (c *Client) ProxyMediaDownload(ctx context.Context, w http.ResponseWriter, r *http.Request, remotePath string) error {
+	return c.ProxyNodeFileDownload(ctx, w, r, "", remotePath)
+}
+
+// ProxyNodeFileDownload forwards an HTTP GET/HEAD request (including Range
+// headers) to target nodeID's /api/fs/download endpoint over the active gateway
+// transport. Empty/"local" nodeID targets the ingress node directly.
+func (c *Client) ProxyNodeFileDownload(ctx context.Context, w http.ResponseWriter, r *http.Request, nodeID, remotePath string) error {
 	if c == nil {
 		http.Error(w, "host disconnected", http.StatusBadGateway)
 		return ErrNotConnected
 	}
 	hc, baseURL := c.pooledMediaHTTPClient()
-	u := strings.TrimRight(baseURL, "/") + "/api/fs/download?path=" + url.QueryEscape(remotePath)
+	u := strings.TrimRight(baseURL, "/") + c.nodePathPrefix(nodeID) + "/api/fs/download?path=" + url.QueryEscape(remotePath)
 	method := r.Method
 	if method != http.MethodHead {
 		method = http.MethodGet

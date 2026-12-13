@@ -6,6 +6,7 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/pathfmt"
+	"net/http"
 	"reflect"
 	"sort"
 	"strings"
@@ -715,6 +716,24 @@ func (g *Manager) RemoteMediaStreamURL(serverID, remotePath string) string {
 		return g.ServerClientFor(serverID)
 	}
 	return g.nodeBridge.MediaStreamURL(provider, g.TargetNodeID(serverID), remotePath)
+}
+
+// ProxyNodeFile streams remotePath from serverID directly to w via kongd's
+// /api/fs/download endpoint over the active ingress gateway connection.
+func (g *Manager) ProxyNodeFile(ctx context.Context, w http.ResponseWriter, r *http.Request, serverID, remotePath string) error {
+	if g == nil {
+		http.Error(w, "gateway unavailable", http.StatusBadGateway)
+		return kongrpc.ErrNotConnected
+	}
+	cli := g.ActiveKongdClient()
+	if cli == nil {
+		cli = g.ServerClientFor(serverID)
+	}
+	if cli == nil {
+		http.Error(w, "host disconnected", http.StatusBadGateway)
+		return kongrpc.ErrNotConnected
+	}
+	return cli.ProxyNodeFileDownload(ctx, w, r, g.TargetNodeID(serverID), remotePath)
 }
 
 // handleServerOverlayUpdatedEvent applies a server-generated TurnItemOverlay

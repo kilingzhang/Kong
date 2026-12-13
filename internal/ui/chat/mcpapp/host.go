@@ -362,6 +362,15 @@ func (h *Host) hostContextChanged() []json.RawMessage {
 	return []json.RawMessage{notification("ui/notifications/host-context-changed", changes)}
 }
 
+func (h *Host) SetDisplayMode(mode string) {
+	if mode != "fullscreen" {
+		mode = "inline"
+	}
+	h.mu.Lock()
+	h.displayMode = mode
+	h.mu.Unlock()
+}
+
 func (h *Host) requestDisplayMode(ctx context.Context, frame rpcFrame, ev genui.MCPEvent) []json.RawMessage {
 	var params struct {
 		Mode string `json:"mode"`

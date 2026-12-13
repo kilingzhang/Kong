@@ -3,6 +3,7 @@ package explorer
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,6 +225,10 @@ func (f *fakeHost) FetchNodeMediaToCache(context.Context, string, string, int64,
 	return "", nil
 }
 func (f *fakeHost) RemoteMediaStreamURL(string, string) string { return "" }
+func (f *fakeHost) ProxyNodeFile(_ context.Context, w http.ResponseWriter, r *http.Request, _, _ string) error {
+	http.NotFound(w, r)
+	return nil
+}
 func (f *fakeHost) CachedFileExists(p string) bool             { return kit.FileExistsOnDisk(p) }
 func (f *fakeHost) EvictCodeLinkStatCache(string, string) bool { return false }
 func (f *fakeHost) InvalidateCodeLinkCachesForServer(string)   {}
@@ -301,6 +306,11 @@ func (f *fakeHost) SetExplorerServerID(id, sid string) {
 	b.ServerID = sid
 	f.blocks[id] = b
 }
+func (f *fakeHost) SetExplorerRoot(id, rootPath string) {
+	b := f.blocks[id]
+	b.ExplorerRoot = rootPath
+	f.blocks[id] = b
+}
 func (f *fakeHost) SetExplorerExpanded(id string, expanded map[string]bool) {
 	b := f.blocks[id]
 	b.ExplorerExpanded = expanded
@@ -345,6 +355,11 @@ func (f *fakeHost) SetFilePreviewBlockMeta(id, sid, filePath, turnDiffSID string
 	f.blocks[id] = b
 }
 func (f *fakeHost) RecordWorkspaceNav()                                              { f.navRecords++ }
+func (f *fakeHost) PostUIUpdate(fn func()) {
+	if fn != nil {
+		fn()
+	}
+}
 func (f *fakeHost) InvalidateAllWindows()                                            { f.invalidations++ }
 func (f *fakeHost) MainWindow() *mygo.Window                                         { return nil }
 func (f *fakeHost) OpenImagePreview(string, ui.ImageSource, int, int, int64, []byte) {}

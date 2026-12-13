@@ -13,10 +13,10 @@ import (
 )
 
 // VisualAnswerInstructions tells the model when to draw an inline card with
-// Kong's render_html tool. SessionBaseInstructions carries it to every engine
-// through the same developer/session instructions path each engine already
-// uses, so no provider needs a separate copy.
-const VisualAnswerInstructions = "When a chart, dashboard, diagram, comparison, timeline, or small interactive explainer answers the user better than prose, write it as an HTML fragment and call render_html so it shows as a card inline in the conversation; keep the surrounding answer brief and do not paste HTML into the answer."
+// Kong's render_ui / render_html tools. SessionBaseInstructions carries it to
+// every engine through the same developer/session instructions path each engine
+// already uses, so no provider needs a separate copy.
+const VisualAnswerInstructions = "When a chart, dashboard, diagram, comparison, timeline, table, checklist, or interactive explainer answers the user better than prose, prefer render_ui for structured native cards (KPIs, bar/line/progress charts, tables, comparisons, timelines, checklists, tabs, action buttons) and use render_html (calling preview_html first when layout or script checks help) for custom SVG/Canvas diagrams or bespoke HTML/JS; keep the surrounding answer brief and do not paste HTML or raw UI JSON into the answer."
 
 // SessionExposesRenderHTML reports whether the session's control MCP catalog
 // includes render_html. Only root sessions own a visible timeline to draw into;

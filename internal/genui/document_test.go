@@ -110,6 +110,10 @@ func TestBuildDocumentThemedSetsColorScheme(t *testing.T) {
 	if !strings.Contains(dark.Shell, "html{color-scheme:dark}") || strings.Contains(dark.Shell, "color-scheme:light") {
 		t.Fatalf("dark fragment shell does not carry the dark scheme: %s", dark.Shell)
 	}
+	darkFrame := html.UnescapeString(attributeValue(t, dark.Shell, "data-srcdoc"))
+	if !strings.Contains(darkFrame, `style="color-scheme:dark"`) || !strings.Contains(darkFrame, `"theme":"dark"`) {
+		t.Fatalf("dark fragment frame does not pin the dark theme")
+	}
 	light, err := BuildDocumentThemed("<p>42</p>", "Light", false)
 	if err != nil {
 		t.Fatal(err)
@@ -117,12 +121,54 @@ func TestBuildDocumentThemedSetsColorScheme(t *testing.T) {
 	if !strings.Contains(light.Shell, "html{color-scheme:light}") || strings.Contains(light.Shell, "color-scheme:dark") {
 		t.Fatalf("light fragment shell does not carry the light scheme: %s", light.Shell)
 	}
+	lightFrame := html.UnescapeString(attributeValue(t, light.Shell, "data-srcdoc"))
+	if !strings.Contains(lightFrame, `style="color-scheme:light"`) || !strings.Contains(lightFrame, `"theme":"light"`) {
+		t.Fatalf("light fragment frame does not pin the light theme")
+	}
 	app, err := BuildMcpAppShell(McpAppShellOptions{AppHTML: "<!doctype html><p>app</p>", Title: "App", Proof: "p", Dark: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(app.Shell, "html{color-scheme:dark}") || strings.Contains(app.Shell, "color-scheme:light") {
 		t.Fatalf("dark MCP app shell does not carry the dark scheme: %s", app.Shell)
+	}
+	if !strings.Contains(app.Shell, `const THEME = "dark";`) {
+		t.Fatalf("dark MCP app shell does not inject the dark theme constant")
+	}
+}
+
+// The shell sizes the frame from the height the card reports. If the card
+// measured the document element, its scroll height would include the frame
+// viewport and the frame could grow but never shrink.
+func TestBuildDocumentMeasuresBodyHeight(t *testing.T) {
+	doc, err := BuildDocument("<p>42</p>", "Height")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"html,body{margin:0;overflow:hidden;background:transparent}",
+		"flushHeight",
+		"kong-card-ready",
+	} {
+		if !strings.Contains(doc.Shell, want) {
+			t.Errorf("card shell misses %q", want)
+		}
+	}
+	frame := html.UnescapeString(attributeValue(t, doc.Shell, "data-srcdoc"))
+	for _, want := range []string{
+		"globalThis.innerWidth <= 0",
+		"body.scrollHeight + mt",
+		"rect.bottom + scrollY",
+		"overflow-y: hidden;",
+		"display: flow-root;",
+		"kong-card-ready",
+	} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("card frame misses %q", want)
+		}
+	}
+	if strings.Contains(frame, "documentElement?.scrollHeight") {
+		t.Error("card frame measures the viewport through the document element")
 	}
 }
 
@@ -144,13 +190,17 @@ func TestBuildMcpAppShellEmbedsAppAndHandshake(t *testing.T) {
 		`allow="camera; microphone"`,
 		`const PROOF = "p\"\u003c1";`,
 		`const DEFAULT_HEIGHT = 320;`,
+		`const THEME = "light";`,
+		`flushHeight`,
+		`kongMcpSetDisplayMode`,
+		`mode === "fullscreen"`,
 		`Weather &lt;now&gt;`,
 	} {
 		if !strings.Contains(shell, want) {
 			t.Errorf("shell misses %q", want)
 		}
 	}
-	if strings.Contains(shell, `%PROOF%`) || strings.Contains(shell, `%DEFAULT_HEIGHT%`) {
+	if strings.Contains(shell, `%PROOF%`) || strings.Contains(shell, `%DEFAULT_HEIGHT%`) || strings.Contains(shell, `%THEME%`) {
 		t.Error("shell keeps a placeholder")
 	}
 	// The app document rides in the frame's srcdoc attribute, escaped.

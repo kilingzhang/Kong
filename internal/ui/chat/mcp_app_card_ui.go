@@ -93,6 +93,7 @@ type agentMcpAppCardArgs struct {
 // last measured.
 type agentMcpAppCardState struct {
 	mu         sync.Mutex
+	gen        uint64
 	started    bool
 	closed     bool
 	failed     bool
@@ -122,6 +123,7 @@ func (s *agentMcpAppCardState) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.gen++
 	view, card := s.view, s.card
 	s.view, s.card = nil, nil
 	s.mu.Unlock()
@@ -134,27 +136,31 @@ func (s *agentMcpAppCardState) Close() error {
 	return nil
 }
 
-// begin reports whether the card should start loading, once.
-func (s *agentMcpAppCardState) begin() bool {
+// begin reports whether the card should start loading, once per generation.
+func (s *agentMcpAppCardState) begin() (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.started || s.closed || s.appClosed {
-		return false
+		return 0, false
 	}
 	s.started = true
-	return true
+	return s.gen, true
 }
 
-func (s *agentMcpAppCardState) isClosed() bool {
+func (s *agentMcpAppCardState) isCurrent(gen uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.closed
+	return !s.closed && !s.appClosed && s.gen == gen
 }
 
-func (s *agentMcpAppCardState) fail() {
+func (s *agentMcpAppCardState) fail(gen uint64) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.gen != gen {
+		return false
+	}
 	s.failed = true
-	s.mu.Unlock()
+	return true
 }
 
 // noteTheme records Kong's current appearance and reports whether it changed,
@@ -180,6 +186,7 @@ func (s *agentMcpAppCardState) isDark() bool {
 // failed load keeps its notice.
 func (s *agentMcpAppCardState) reloadForTheme() {
 	s.mu.Lock()
+	s.gen++
 	view, card := s.view, s.card
 	s.view, s.card, s.host = nil, nil, nil
 	if !s.appClosed && !s.failed {
@@ -200,6 +207,7 @@ func (s *agentMcpAppCardState) reloadForTheme() {
 func (s *agentMcpAppCardState) closeByApp() {
 	s.mu.Lock()
 	s.appClosed = true
+	s.gen++
 	s.mu.Unlock()
 }
 
@@ -221,6 +229,7 @@ func (s *agentMcpAppCardState) closeAttached() {
 func (s *agentMcpAppCardState) reopen() {
 	s.closeAttached()
 	s.mu.Lock()
+	s.gen++
 	s.appClosed = false
 	s.started = false
 	s.failed = false
@@ -241,17 +250,36 @@ func (s *agentMcpAppCardState) isFullscreen() bool {
 	return s.fullscreen
 }
 
-// attachView adopts the web view, served page, and host bridge of the app.
-func (s *agentMcpAppCardState) attachView(view *mygo.WebView, card *genui.Card, host *mcpappui.Host) {
+func (s *agentMcpAppCardState) exitFullscreen() (*mygo.WebView, *mcpappui.Host, bool) {
 	s.mu.Lock()
-	if s.closed {
+	was := s.fullscreen
+	s.fullscreen = false
+	view, host := s.view, s.host
+	s.mu.Unlock()
+	return view, host, was
+}
+
+// attachView adopts the web view, served page, and host bridge of the app for
+// gen. If the card closed or moved to a newer generation while loading, the
+// new view and card are closed immediately.
+func (s *agentMcpAppCardState) attachView(gen uint64, view *mygo.WebView, card *genui.Card, host *mcpappui.Host) bool {
+	s.mu.Lock()
+	if s.closed || s.appClosed || s.gen != gen {
 		s.mu.Unlock()
 		_ = view.Close()
 		_ = card.Close()
-		return
+		return false
 	}
+	prevView, prevCard := s.view, s.card
 	s.view, s.card, s.host = view, card, host
 	s.mu.Unlock()
+	if prevView != nil {
+		_ = prevView.Close()
+	}
+	if prevCard != nil {
+		_ = prevCard.Close()
+	}
+	return true
 }
 
 func (s *agentMcpAppCardState) snapshotTitle() string {
@@ -260,10 +288,10 @@ func (s *agentMcpAppCardState) snapshotTitle() string {
 	return s.title
 }
 
-func (s *agentMcpAppCardState) noteHeight(height int) bool {
+func (s *agentMcpAppCardState) noteHeight(gen uint64, height int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.height == height {
+	if s.closed || s.gen != gen || s.height == height {
 		return false
 	}
 	s.height = height
@@ -319,37 +347,105 @@ func (a *Controller) renderAgentMcpAppCard(c *ui.Context, args agentMcpAppCardAr
 	if st.noteTheme(args.T.Dark) {
 		st.reloadForTheme()
 	}
-	if st.begin() {
-		a.startAgentMcpAppLoad(st, args.Meta)
+	if gen, ok := st.begin(); ok {
+		a.startAgentMcpAppLoad(st, gen, args.Meta)
 	}
 	view, height, failed, appClosed, fullscreen := st.snapshot()
-	switch {
-	case appClosed:
-		a.renderAgentMcpAppClosed(c, args, st)
-	case failed:
-		a.renderAgentVisualCardNotice(c, agentVisualCardArgs{
-			T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key,
-		}, &agentVisualCardState{title: st.snapshotTitle()}, args.Tx.AgentVisualizeFailed())
-	case view == nil:
-		a.renderAgentVisualCardNotice(c, agentVisualCardArgs{
-			T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key,
-		}, &agentVisualCardState{title: st.snapshotTitle()}, args.Tx.AgentMcpAppLoading())
-	default:
-		if fullscreen {
-			height = agentMcpAppExpandedHeight(a.Host.MainWindow())
-		} else if height <= 0 {
-			// The shell starts the frame at the protocol's default height, so
-			// the box matches it until the app measures itself.
-			height = srvapp.DefaultHeight
+	box.Children(func() {
+		switch {
+		case appClosed:
+			a.renderAgentMcpAppClosed(c, args, st)
+		case failed:
+			a.renderAgentVisualCardNotice(c, agentVisualCardArgs{
+				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key,
+			}, &agentVisualCardState{title: st.snapshotTitle()}, args.Tx.AgentVisualizeFailed())
+		case view == nil:
+			a.renderAgentVisualCardNotice(c, agentVisualCardArgs{
+				T: args.T, P: args.P, Tones: args.Tones, Tx: args.Tx, Key: args.Key,
+			}, &agentVisualCardState{title: st.snapshotTitle()}, args.Tx.AgentMcpAppLoading())
+		default:
+			if fullscreen {
+				c.OnWindowShortcut(0, ui.KeyEscape, func() {
+					a.exitMcpAppFullscreen(st)
+				})
+				height = agentMcpAppExpandedHeight(a.Host.MainWindow())
+				frame := ui.Column(c.Key(args.Key+"-frame")).FillWidth().MinWidth(0).
+					Radius(agentVisualCardRadius).Border(agentVisualCardBorder, args.Tones.CardBorder).
+					Clip().Background(agentVisualCardBackgroundColor(args.T.Dark))
+				frame.Children(func() {
+					a.renderAgentMcpAppFullscreenBar(c, args, st)
+					ui.Box(c).FillWidth().Height(1).Background(args.Tones.CardBorder)
+					ui.Box(c.Key(args.Key+"-wv-wrap")).FillWidth().MinWidth(0).
+						Height(agentVisualCardContentHeight(c, max(height-34, 160))).
+						Children(func() {
+							ui.WebView(c.Key(args.Key+"-wv"), view).Fill()
+						})
+				})
+			} else {
+				if height <= 0 {
+					// The shell starts the frame at the protocol's default height, so
+					// the box matches it until the app measures itself.
+					height = srvapp.DefaultHeight
+				}
+				frame := ui.Box(c.Key(args.Key+"-frame")).FillWidth().MinWidth(0).
+					Height(agentVisualCardFrameHeight(c, height)).
+					Radius(agentVisualCardRadius).Border(agentVisualCardBorder, args.Tones.CardBorder).
+					Clip().Background(args.Tones.CardBg)
+				frame.Children(func() {
+					ui.WebView(c.Key(args.Key+"-wv"), view).Fill()
+				})
+			}
 		}
-		frame := ui.Box(c.Key(args.Key+"-frame")).FillWidth().MinWidth(0).
-			Height(float32(max(height, agentVisualCardMinHeight))).
-			Radius(agentVisualCardRadius).Border(0.5, args.Tones.CardBorder).
-			Clip().Background(args.Tones.CardBg)
-		frame.Children(func() {
-			ui.WebView(c.Key(args.Key+"-wv"), view).Fill()
-		})
+	})
+}
+
+func (a *Controller) exitMcpAppFullscreen(st *agentMcpAppCardState) {
+	if st == nil {
+		return
 	}
+	view, host, was := st.exitFullscreen()
+	if !was {
+		return
+	}
+	if host != nil {
+		host.SetDisplayMode("inline")
+	}
+	if view != nil {
+		if page := view.Page(); page != nil {
+			_, _ = page.Eval("window.kongMcpSetDisplayMode && window.kongMcpSetDisplayMode('inline')")
+		}
+	}
+	a.Host.InvalidateAllWindows()
+}
+
+func (a *Controller) renderAgentMcpAppFullscreenBar(c *ui.Context, args agentMcpAppCardArgs, st *agentMcpAppCardState) {
+	title := strings.TrimSpace(st.snapshotTitle())
+	if title == "" {
+		title = strings.TrimSpace(args.Meta.Server)
+	}
+	hdr := ui.Row(c.Key(args.Key+"-fs-bar")).FillWidth().MinWidth(0).Padding(7, 12).Gap(8).
+		AlignItems(ui.Center).Background(args.Tones.CardBg)
+	hdr.Children(func() {
+		ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(args.P.Text).
+			Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+		exitLabel := args.Tx.AgentMcpAppExitFullscreen()
+		btn := ui.ButtonBase(c.Key(args.Key+"-exit-fs")).Height(24).Padding(0, 9).
+			Radius(6).Center().Shrink(0).Border(0.5, args.Tones.CardBorder).Label(exitLabel)
+		switch {
+		case btn.Pressed():
+			btn.Background(args.P.Accent.Alpha(0.16))
+		case kit.TouchHover(c, btn):
+			btn.Background(args.P.Accent.Alpha(0.09))
+		default:
+			btn.Background(args.Tones.CardBg)
+		}
+		btn.Children(func() {
+			ui.Text(c, exitLabel).FontSize(11).FontWeight(500).TextColor(args.P.Accent).SingleLine()
+		})
+		btn.OnClick(func() {
+			a.exitMcpAppFullscreen(st)
+		})
+	})
 }
 
 // renderAgentMcpAppClosed replaces a torn-down app with a row that brings it
@@ -401,27 +497,23 @@ func agentMcpAppExpandedHeight(window *mygo.Window) int {
 
 // startAgentMcpAppLoad fetches the app document off the UI thread and, on
 // the main thread, attaches the page that runs it.
-func (a *Controller) startAgentMcpAppLoad(st *agentMcpAppCardState, meta *agentproto.McpAppMeta) {
+func (a *Controller) startAgentMcpAppLoad(st *agentMcpAppCardState, gen uint64, meta *agentproto.McpAppMeta) {
+	dark := st.isDark()
 	go func() {
 		doc, err := a.fetchAgentMcpAppDocument(st, meta)
 		a.Host.AgentRunOnMain(func() {
-			if st.isClosed() || st.isAppClosed() {
+			if !st.isCurrent(gen) {
 				return
 			}
 			if err != nil {
-				st.fail()
-				a.Host.InvalidateAllWindows()
+				if st.fail(gen) {
+					a.Host.InvalidateAllWindows()
+				}
 				return
 			}
-			a.attachAgentMcpAppCard(st, doc)
+			a.attachAgentMcpAppCard(st, gen, dark, doc)
 		})
 	}()
-}
-
-func (s *agentMcpAppCardState) isAppClosed() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.appClosed
 }
 
 // fetchAgentMcpAppDocument reads the document the app's tool call stored,
@@ -448,11 +540,12 @@ func (a *Controller) fetchAgentMcpAppDocument(st *agentMcpAppCardState, meta *ag
 
 // attachAgentMcpAppCard serves the app's page and shows it in a web view
 // that follows the app's measurements.
-func (a *Controller) attachAgentMcpAppCard(st *agentMcpAppCardState, doc agentproto.McpAppDocument) {
+func (a *Controller) attachAgentMcpAppCard(st *agentMcpAppCardState, gen uint64, dark bool, doc agentproto.McpAppDocument) {
 	window := a.Host.MainWindow()
 	if window == nil {
-		st.fail()
-		a.Host.InvalidateAllWindows()
+		if st.fail(gen) {
+			a.Host.InvalidateAllWindows()
+		}
 		return
 	}
 	proof := newMcpAppProof()
@@ -462,7 +555,6 @@ func (a *Controller) attachAgentMcpAppCard(st *agentMcpAppCardState, doc agentpr
 	if title == "" {
 		title = st.title
 	}
-	dark := st.isDark()
 	shell, err := genui.BuildMcpAppShell(genui.McpAppShellOptions{
 		AppHTML: srvapp.DocumentHTML(doc.HTML, csp, proof),
 		Title:   title,
@@ -471,8 +563,9 @@ func (a *Controller) attachAgentMcpAppCard(st *agentMcpAppCardState, doc agentpr
 		Dark:    dark,
 	})
 	if err != nil {
-		st.fail()
-		a.Host.InvalidateAllWindows()
+		if st.fail(gen) {
+			a.Host.InvalidateAllWindows()
+		}
 		return
 	}
 	theme := "light"
@@ -492,12 +585,12 @@ func (a *Controller) attachAgentMcpAppCard(st *agentMcpAppCardState, doc agentpr
 		Client:   &agentMcpAppClient{a: a, st: st},
 		Surface:  &agentMcpAppSurface{a: a, st: st, tx: a.Host.Msg(), sessionID: st.sessionID},
 		Locale:   i18n.Locale(),
-		Platform: "desktop",
+		Platform: a.mcpAppPlatform(),
 	}
 	card := genui.Default.Add(shell, genui.Handlers{
 		MCP: host.Handle,
 		Height: func(height int) {
-			if st.noteHeight(height) {
+			if st.noteHeight(gen, height) {
 				a.Host.PostHubUIUpdate(a.Host.InvalidateAllWindows)
 			}
 		},
@@ -510,12 +603,14 @@ func (a *Controller) attachAgentMcpAppCard(st *agentMcpAppCardState, doc agentpr
 	})
 	if err != nil {
 		_ = card.Close()
-		st.fail()
-		a.Host.InvalidateAllWindows()
+		if st.fail(gen) {
+			a.Host.InvalidateAllWindows()
+		}
 		return
 	}
-	st.attachView(view, card, host)
-	a.Host.InvalidateAllWindows()
+	if st.attachView(gen, view, card, host) {
+		a.Host.InvalidateAllWindows()
+	}
 }
 
 // newMcpAppProof returns a per-card secret that binds the frame document to
@@ -577,19 +672,59 @@ type agentMcpAppSurface struct {
 	sessionID string
 }
 
+func (a *Controller) mcpAppPlatform() string {
+	if a != nil && a.Host != nil && !a.Host.IsDesktopPlatform() {
+		return "mobile"
+	}
+	return "desktop"
+}
+
+func (a *Controller) isMcpAppToolApproved(sessionID, server, tool string) bool {
+	if a == nil || sessionID == "" || server == "" || tool == "" {
+		return false
+	}
+	key := server + "\x00" + tool
+	a.cardMu.Lock()
+	defer a.cardMu.Unlock()
+	return a.mcpAppApprovedTools[sessionID][key]
+}
+
+func (a *Controller) approveMcpAppToolForSession(sessionID, server, tool string) {
+	if a == nil || sessionID == "" || server == "" || tool == "" {
+		return
+	}
+	key := server + "\x00" + tool
+	a.cardMu.Lock()
+	if a.mcpAppApprovedTools == nil {
+		a.mcpAppApprovedTools = make(map[string]map[string]bool)
+	}
+	if a.mcpAppApprovedTools[sessionID] == nil {
+		a.mcpAppApprovedTools[sessionID] = make(map[string]bool)
+	}
+	a.mcpAppApprovedTools[sessionID][key] = true
+	a.cardMu.Unlock()
+}
+
 func (s *agentMcpAppSurface) ConfirmToolCall(ctx context.Context, server, tool, title string, arguments json.RawMessage) bool {
+	if s.a.isMcpAppToolApproved(s.sessionID, server, tool) {
+		return true
+	}
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{
 		Parent:        s.a.Host.MainWindow(),
 		Type:          mygo.MessageQuestion,
 		Title:         s.tx.AgentMcpAppToolConfirmTitle(),
 		Message:       s.tx.AgentMcpAppToolConfirmMessageFmt(server, title),
 		Detail:        mcpAppDetail(arguments),
-		Buttons:       []string{s.tx.AgentMcpAppCancel(), s.tx.AgentMcpAppAllow()},
+		Buttons:       []string{s.tx.AgentMcpAppCancel(), s.tx.AgentMcpAppAllow(), s.tx.AgentMcpAppAllowSession()},
 		DefaultButton: 0,
 		CancelButton:  0,
 	})
 	if err != nil {
 		return false
+	}
+	if res.Button == 2 {
+		s.a.approveMcpAppToolForSession(s.sessionID, server, tool)
+		return true
 	}
 	return res.Button == 1
 }
@@ -611,6 +746,14 @@ func (s *agentMcpAppSurface) SendMessage(ctx context.Context, text string) error
 
 func (s *agentMcpAppSurface) SaveDownloads(ctx context.Context, files []mcpappui.Download) error {
 	if len(files) == 0 {
+		return nil
+	}
+	if s.a != nil && s.a.Host != nil && !s.a.Host.IsDesktopPlatform() {
+		for _, file := range files {
+			if err := saveMcpAppDownloadCopy(file); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	if len(files) == 1 {
@@ -646,6 +789,35 @@ func (s *agentMcpAppSurface) SaveDownloads(ctx context.Context, files []mcpappui
 		if err := writeMcpAppDownload(dir, file); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func saveMcpAppDownloadCopy(file mcpappui.Download) error {
+	name := strings.TrimSpace(file.Name)
+	if name == "" {
+		name = "download"
+	}
+	ext := filepath.Ext(name)
+	tmp, err := os.CreateTemp("", "kong-mcp-*"+ext)
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if _, err := tmp.Write(file.Bytes); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	saved, err := mygo.Dialog.SaveCopy(tmpPath, name)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(saved) == "" {
+		return mcpappui.Decline("Declined by the user.")
 	}
 	return nil
 }

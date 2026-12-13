@@ -36,6 +36,7 @@ type SavedFragment struct {
 	Path  string `json:"path"`
 	Title string `json:"title,omitempty"`
 	Mode  string `json:"mode,omitempty"`
+	Kind  string `json:"kind,omitempty"`
 }
 
 // NormalizeFragmentMode maps a requested mode onto the modes a card
@@ -89,12 +90,16 @@ func fragmentSessionDir(sessionID string) string {
 // fragmentFileName names one fragment after its title, with a content hash
 // keeping the file unique and stable.
 func fragmentFileName(title, fragment string) string {
+	return fragmentFileNameWithExt(title, fragment, ".html")
+}
+
+func fragmentFileNameWithExt(title, content, ext string) string {
 	slug := fragmentSlug(title)
 	if slug == "" {
 		slug = "card"
 	}
-	sum := sha256.Sum256([]byte(fragment))
-	return slug + "-" + hex.EncodeToString(sum[:6]) + ".html"
+	sum := sha256.Sum256([]byte(content))
+	return slug + "-" + hex.EncodeToString(sum[:6]) + ext
 }
 
 // fragmentSlug reduces a title to a readable file name part.
@@ -135,7 +140,8 @@ func pruneFragments(dir string) {
 	}
 	files := make([]fragmentFile, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".html") {
+		name := entry.Name()
+		if entry.IsDir() || (!strings.HasSuffix(name, ".html") && !strings.HasSuffix(name, ".json")) {
 			continue
 		}
 		info, err := entry.Info()

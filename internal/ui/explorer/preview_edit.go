@@ -126,6 +126,9 @@ func (fp *filePreviewPane) saveEdit(ex *Controller) {
 			fp.edit.saveErr = ""
 			fp.edit.externalModified = false
 			fp.reparseTextMetadata(ex, content)
+			if fp.kind == fileKindHTML && fp.richView.docView != nil {
+				fp.ensureDocView(ex)
+			}
 			ex.notifyExplorerWorkspaceChange(projRoot, sid, pth)
 			ex.host.InvalidateAllWindows()
 		}

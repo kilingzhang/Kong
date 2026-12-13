@@ -2,6 +2,7 @@ package explorer
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -118,6 +119,7 @@ type FilesystemPort interface {
 	ReadNodeFileBytesFast(ctx context.Context, serverID, path string, size, maxBytes int64) ([]byte, error)
 	FetchNodeMediaToCache(ctx context.Context, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error)
 	RemoteMediaStreamURL(serverID, path string) string
+	ProxyNodeFile(ctx context.Context, w http.ResponseWriter, r *http.Request, serverID, remotePath string) error
 	CachedFileExists(absPath string) bool
 	EvictCodeLinkStatCache(serverID, absPath string) bool
 	InvalidateCodeLinkCachesForServer(serverID string)
@@ -149,6 +151,7 @@ type WorkspacePort interface {
 	EnsureRightPanelSplitViewerWidthForPane(explorerBlockID string)
 	AddRecentDocument(path string)
 	SetExplorerServerID(blockID, serverID string)
+	SetExplorerRoot(blockID, rootPath string)
 	SetExplorerExpanded(blockID string, expanded map[string]bool)
 	ToggleExplorerExpanded(blockID, path string) bool
 	ToggleExplorerShowHidden(blockID string) bool
@@ -156,6 +159,7 @@ type WorkspacePort interface {
 	RevealFileInExplorer(sourceBlockID, projectRoot, targetPath, serverID string)
 	SetFilePreviewBlockMeta(blockID, serverID, filePath, turnDiffSessionID string)
 	RecordWorkspaceNav()
+	PostUIUpdate(fn func())
 	InvalidateAllWindows()
 }
 

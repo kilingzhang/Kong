@@ -38,6 +38,8 @@ const (
 	ToolServiceList      = "service_list"
 	ToolServiceLogs      = "service_logs"
 	ToolRenderHTML       = "render_html"
+	ToolPreviewHTML      = "preview_html"
+	ToolRenderUI         = "render_ui"
 )
 
 // ServerInstructions is returned in the MCP initialize response so every
@@ -262,6 +264,10 @@ var (
 	schemaServiceLogs = json.RawMessage(`{"type":"object","properties":{"service":{"type":"string","description":"Service id or name from service_list."},"tail":{"type":"integer","minimum":1,"maximum":1000,"description":"Number of log lines to return (default 200)."}},"required":["service"],"additionalProperties":false}`)
 
 	schemaRenderHTML = json.RawMessage(`{"type":"object","properties":{"html":{"type":"string","description":"HTML fragment to show as a card: markup only, without a doctype, <html>, <head> or <body>, at most 1048576 bytes. Inline CSS and JavaScript are allowed."},"title":{"type":"string","description":"Short title naming the card."},"mode":{"type":"string","enum":["inline","wide"],"description":"inline (default) keeps the card at answer width; wide uses the wider surface."}},"required":["html"],"additionalProperties":false}`)
+
+	schemaPreviewHTML = json.RawMessage(`{"type":"object","properties":{"html":{"type":"string","description":"HTML fragment to render off-screen before render_html, without doctype, <html>, <head> or <body>."},"title":{"type":"string","description":"Optional title for the preview card."},"width":{"type":"integer","minimum":240,"maximum":1440,"description":"Viewport width in CSS pixels (default 760 for desktop, ~360 for phones)."},"appearance":{"type":"string","enum":["light","dark"],"description":"Color scheme to preview (default light)."}},"required":["html"],"additionalProperties":false}`)
+
+	schemaRenderUI = json.RawMessage(`{"type":"object","properties":{"title":{"type":"string","description":"Short title for the native card."},"subtitle":{"type":"string","description":"Optional short subtitle."},"mode":{"type":"string","enum":["inline","wide"],"description":"inline (default) keeps the card at answer width; wide enables wide expansion."},"blocks":{"type":"array","minItems":1,"maxItems":64,"description":"Ordered native UI blocks: metrics, chart (bar/line/progress), table, list (kv/timeline/checklist), comparison, tabs, callout, actions, text, divider.","items":{"type":"object","properties":{"type":{"type":"string","enum":["metrics","chart","table","list","comparison","tabs","callout","actions","text","divider"]},"title":{"type":"string"},"subtitle":{"type":"string"},"body":{"type":"string"},"text":{"type":"string"},"muted":{"type":"boolean"},"tone":{"type":"string","enum":["neutral","positive","negative","warn","accent","info","success","danger"]},"kind":{"type":"string","enum":["bar","line","progress"]},"variant":{"type":"string","enum":["kv","timeline","checklist"]},"unit":{"type":"string"},"stacked":{"type":"boolean"},"sortable":{"type":"boolean"},"labels":{"type":"array","items":{"type":"string"}},"series":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"tone":{"type":"string"},"values":{"type":"array","items":{"type":"number"}}},"required":["name","values"]}},"columns":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"align":{"type":"string","enum":["start","center","end"]}},"required":["label"]}},"rows":{"type":"array","items":{"type":"array","items":{"type":"string"}}},"items":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"value":{"type":"string"},"delta":{"type":"string"},"tone":{"type":"string"},"title":{"type":"string"},"subtitle":{"type":"string"},"badge":{"type":"string"},"status":{"type":"string"},"checked":{"type":"boolean"},"style":{"type":"string","enum":["primary","secondary"]},"prompt":{"type":"string"},"copy_text":{"type":"string"}}}},"compare":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"badge":{"type":"string"},"recommended":{"type":"boolean"},"rows":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"value":{"type":"string"}},"required":["label","value"]}}},"required":["title","rows"]}},"tabs":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"blocks":{"type":"array","items":{"type":"object"}}},"required":["label","blocks"]}}},"required":["type"]}}},"required":["blocks"],"additionalProperties":false}`)
 )
 
 // BuiltInToolDecls returns the canonical built-in control tool declarations.
@@ -449,10 +455,32 @@ func exposeRenderHTML(sess *agentproto.Session) bool {
 func builtInUIToolDecls() []ToolDecl {
 	return []ToolDecl{
 		{
+			Name:          ToolRenderUI,
+			Domain:        "ui",
+			Action:        "render_native",
+			Description:   "Show a native Kong UI card inline in the conversation. Prefer this over render_html for structured dashboards, KPIs, bar/line/progress charts, sortable tables, timelines, checklists, side-by-side comparisons, tabbed breakdowns, and follow-up action buttons. Native cards match Kong's theme, zoom, and mobile touch natively with zero WebView overhead.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    false,
+			InputSchema:   schemaRenderUI,
+			ExposeToModel: exposeRenderHTML,
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolPreviewHTML,
+			Domain:        "ui",
+			Action:        "preview",
+			Description:   "Render an HTML fragment off-screen before calling render_html and return its measured contentHeight, overflowX flag, consoleMessages, missingImages, and a PNG screenshot so layout, font wrapping, and script errors can be verified and fixed first.",
+			Risk:          agentproto.CapabilityRiskRead,
+			CLIExposed:    false,
+			InputSchema:   schemaPreviewHTML,
+			ExposeToModel: exposeRenderHTML,
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
 			Name:          ToolRenderHTML,
 			Domain:        "ui",
 			Action:        "render",
-			Description:   "Show an interactive HTML card inline in the conversation when a visual answers the user's request better than prose: a chart, dashboard, diagram, comparison, timeline, or small interactive explainer. Pass a complete HTML fragment with inline CSS and JavaScript, without a doctype, <html>, <head> or <body>. Common CDN scripts and fonts are allowed. Call this instead of pasting HTML into the answer, and keep the answer's text brief.",
+			Description:   "Show a custom interactive HTML card inline in the conversation when a visual needs freeform Canvas/SVG diagrams, simulations, maps, or custom HTML/JS beyond render_ui blocks. Pass a complete HTML fragment with inline CSS and JavaScript, without a doctype, <html>, <head> or <body>. Common CDN scripts and fonts are allowed. Call preview_html first for complex layouts, avoid pasting HTML into the answer, and keep the answer text brief.",
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    false,
 			InputSchema:   schemaRenderHTML,

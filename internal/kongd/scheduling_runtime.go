@@ -123,14 +123,15 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		svc:      svc,
 	})
 
-	// Register all 7 built-in control tool handlers on ctrlmcp Gateway (preserving built-in policy defaults).
-	registerBuiltInControlTools(gw, svc, goalMod, orcMod, swarmMod)
-
-	// 4. Register concrete ProviderDrivers (codex, claude, acp, pi, remote, fake) plus any caller overrides.
 	kongExe := strings.TrimSpace(opts.KongExecutable)
 	if kongExe == "" {
 		kongExe, _ = os.Executable()
 	}
+
+	// Register all built-in control tool handlers on ctrlmcp Gateway (preserving built-in policy defaults).
+	registerBuiltInControlTools(gw, svc, goalMod, orcMod, swarmMod, kongExe)
+
+	// 4. Register concrete ProviderDrivers (codex, claude, acp, pi, remote, fake) plus any caller overrides.
 	var fakeAssetsDir string
 	if strings.TrimSpace(svc.StateDir()) != "" {
 		fakeAssetsDir = filepath.Join(svc.StateDir(), "fake-demo-assets")
@@ -208,13 +209,14 @@ func registerBuiltInControlTools(
 	goalMod *goal.Module,
 	orcMod *orchestrator.Module,
 	swarmMod *swarm.Module,
+	kongExe string,
 ) {
 	registerGoalAndPlanTools(gw, svc, goalMod, orcMod)
 	registerSwarmTools(gw, svc, swarmMod)
 	registerWorktreeTools(gw, svc)
 	registerServiceTools(gw, svc)
 	registerScheduleTools(gw, svc)
-	registerVisualCardTools(gw, svc)
+	registerVisualCardTools(gw, svc, kongExe)
 }
 
 func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMod *goal.Module, orcMod *orchestrator.Module) {

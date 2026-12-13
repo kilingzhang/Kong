@@ -62,6 +62,7 @@ type fpStructuredViewState struct {
 	docRouteID   string
 	docRoute     kit.WebRoute
 	docRoutePage *mygo.PageOptions
+	docMount     *htmlPreviewMount
 }
 
 type fpMediaViewState struct {

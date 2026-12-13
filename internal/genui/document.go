@@ -94,7 +94,7 @@ func BuildDocumentThemed(fragment, title string, dark bool) (*Document, error) {
 	return &Document{
 		ID:    id,
 		Title: title,
-		Shell: buildShell(buildFrame(fragment, title), title, dark),
+		Shell: buildShell(buildFrame(fragment, title, dark), title, dark),
 	}, nil
 }
 
@@ -108,12 +108,16 @@ func newCardID() (string, error) {
 
 // buildFrame assembles the document the sandboxed frame shows: the card
 // styles, the runtime, and the agent's fragment.
-func buildFrame(fragment, title string) string {
+func buildFrame(fragment, title string, dark bool) string {
 	css, _ := assets.ReadFile("assets/card.css")
 	bridge, _ := assets.ReadFile("assets/bridge.js")
+	scheme := "light"
+	if dark {
+		scheme = "dark"
+	}
 	var b strings.Builder
 	b.Grow(len(fragment) + len(css) + len(bridge) + 1024)
-	b.WriteString("<!doctype html>\n<html lang=\"en\" data-kong-card>\n<head>\n")
+	fmt.Fprintf(&b, "<!doctype html>\n<html lang=\"en\" data-kong-card style=\"color-scheme:%s\">\n<head>\n", scheme)
 	b.WriteString("<meta charset=\"utf-8\">\n")
 	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
 	b.WriteString("<meta name=\"referrer\" content=\"no-referrer\">\n")
@@ -122,7 +126,7 @@ func buildFrame(fragment, title string) string {
 	b.WriteString("<style>\n")
 	b.Write(css)
 	b.WriteString("\n</style>\n</head>\n<body>\n")
-	b.WriteString("<script type=\"application/json\" id=\"kong-card-globals\">{\"widgetState\":null,\"statePersistence\":\"none\"}</script>\n")
+	fmt.Fprintf(&b, "<script type=\"application/json\" id=\"kong-card-globals\">{\"theme\":%q,\"widgetState\":null,\"statePersistence\":\"none\"}</script>\n", scheme)
 	b.WriteString("<script>\n")
 	b.Write(bridge)
 	b.WriteString("\n</script>\n")
@@ -149,7 +153,7 @@ func buildShell(frame, title string, dark bool) string {
 	b.WriteString("<meta name=\"referrer\" content=\"no-referrer\">\n")
 	fmt.Fprintf(&b, "<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n", html.EscapeString(shellCSP))
 	fmt.Fprintf(&b, "<title>%s</title>\n", escapedTitle)
-	fmt.Fprintf(&b, "<style>html,body{margin:0;background:transparent}html{color-scheme:%s}iframe{display:block;width:100%%;height:0;border:0;color-scheme:%s}</style>\n", scheme, scheme)
+	fmt.Fprintf(&b, "<style>html,body{margin:0;overflow:hidden;background:transparent}html{color-scheme:%s}iframe{display:block;width:100%%;height:0;border:0;color-scheme:%s}</style>\n", scheme, scheme)
 	b.WriteString("</head>\n<body>\n")
 	fmt.Fprintf(&b, "<iframe id=\"kong-card-frame\" sandbox=\"allow-scripts allow-forms\" referrerpolicy=\"no-referrer\" title=\"%s\" data-srcdoc=\"%s\"></iframe>\n", escapedTitle, html.EscapeString(frame))
 	b.WriteString("<script>\n")
@@ -231,15 +235,16 @@ func buildMcpShell(opts McpAppShellOptions) string {
 	escapedTitle := html.EscapeString(opts.Title)
 	proofJSON, _ := json.Marshal(opts.Proof)
 	proofJSON = []byte(strings.ReplaceAll(string(proofJSON), "<", "\\u003c"))
-	script = []byte(strings.ReplaceAll(string(script), "%PROOF%", string(proofJSON)))
-	script = []byte(strings.ReplaceAll(string(script), "%DEFAULT_HEIGHT%", strconv.Itoa(mcpapp.DefaultHeight)))
-	allow := ""
-	if strings.TrimSpace(opts.Allow) != "" {
-		allow = fmt.Sprintf(" allow=\"%s\"", html.EscapeString(opts.Allow))
-	}
 	scheme := "light"
 	if opts.Dark {
 		scheme = "dark"
+	}
+	script = []byte(strings.ReplaceAll(string(script), "%PROOF%", string(proofJSON)))
+	script = []byte(strings.ReplaceAll(string(script), "%DEFAULT_HEIGHT%", strconv.Itoa(mcpapp.DefaultHeight)))
+	script = []byte(strings.ReplaceAll(string(script), "%THEME%", strconv.Quote(scheme)))
+	allow := ""
+	if strings.TrimSpace(opts.Allow) != "" {
+		allow = fmt.Sprintf(" allow=\"%s\"", html.EscapeString(opts.Allow))
 	}
 	var b strings.Builder
 	b.Grow(len(opts.AppHTML) + len(script) + 1024)
@@ -249,7 +254,7 @@ func buildMcpShell(opts McpAppShellOptions) string {
 	b.WriteString("<meta name=\"referrer\" content=\"no-referrer\">\n")
 	fmt.Fprintf(&b, "<meta http-equiv=\"Content-Security-Policy\" content=\"%s\">\n", html.EscapeString(shellCSP))
 	fmt.Fprintf(&b, "<title>%s</title>\n", escapedTitle)
-	fmt.Fprintf(&b, "<style>html,body{margin:0;background:transparent}html{color-scheme:%s}iframe{display:block;width:100%%;height:%dpx;border:0;color-scheme:%s}</style>\n", scheme, mcpapp.DefaultHeight, scheme)
+	fmt.Fprintf(&b, "<style>html,body{margin:0;overflow:hidden;background:transparent}html{color-scheme:%s}iframe{display:block;width:100%%;height:%dpx;border:0;color-scheme:%s}</style>\n", scheme, mcpapp.DefaultHeight, scheme)
 	b.WriteString("</head>\n<body>\n")
 	fmt.Fprintf(&b, "<iframe id=\"kong-card-frame\" sandbox=\"allow-scripts allow-forms\"%s referrerpolicy=\"no-referrer\" title=\"%s\" data-srcdoc=\"%s\"></iframe>\n", allow, escapedTitle, html.EscapeString(opts.AppHTML))
 	b.WriteString("<script>\n")

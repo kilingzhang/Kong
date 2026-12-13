@@ -9,16 +9,29 @@
   if (!(frame instanceof HTMLIFrameElement)) return;
 
   let lastHeight = -1;
+  let inflightHeight = false;
+  let queuedHeight = -1;
   const post = (action, body) => {
     try {
-      fetch(action, {
+      return fetch(action, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       }).catch(() => {});
     } catch {
       // A card whose host went away has nothing left to tell.
+      return Promise.resolve();
     }
+  };
+  const flushHeight = () => {
+    if (inflightHeight || queuedHeight < 0) return;
+    const height = queuedHeight;
+    queuedHeight = -1;
+    inflightHeight = true;
+    post("height", { height }).finally(() => {
+      inflightHeight = false;
+      flushHeight();
+    });
   };
   const report = (height) => {
     const h = Math.ceil(Number(height));
@@ -27,7 +40,8 @@
     frame.style.height = `${clamped}px`;
     if (clamped === lastHeight) return;
     lastHeight = clamped;
-    post("height", { height: clamped });
+    queuedHeight = clamped;
+    flushHeight();
   };
 
   const channel = new MessageChannel();
@@ -59,13 +73,17 @@
 
   const srcdoc = frame.dataset.srcdoc;
   if (srcdoc == null) return;
-  frame.addEventListener(
-    "load",
-    () => {
-      frame.contentWindow?.postMessage({ type: "kong-card-initialize" }, "*", [channel.port2]);
-    },
-    { once: true },
-  );
+  let initialized = false;
+  const initialize = () => {
+    if (initialized) return;
+    initialized = true;
+    frame.contentWindow?.postMessage({ type: "kong-card-initialize" }, "*", [channel.port2]);
+  };
+  globalThis.addEventListener("message", (event) => {
+    if (event.source !== frame.contentWindow) return;
+    if (event.data?.type === "kong-card-ready") initialize();
+  });
+  frame.addEventListener("load", initialize, { once: true });
   frame.srcdoc = srcdoc;
   delete frame.dataset.srcdoc;
   globalThis.addEventListener("resize", () => {

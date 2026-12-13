@@ -7,9 +7,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	mcpappui "kong/internal/ui/chat/mcpapp"
+	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 func mcpAppItem(meta *agentproto.McpAppMeta) *agentchat.RenderItem {
@@ -131,20 +135,110 @@ func TestAgentMcpAppThemeReload(t *testing.T) {
 	}
 	st.closeByApp()
 	st.reloadForTheme()
-	if !st.isAppClosed() {
+	if _, _, _, appClosed, _ := st.snapshot(); !appClosed {
 		t.Fatal("a closed app must stay closed across theme changes")
 	}
 	st.reopen()
-	if !st.begin() {
+	gen, ok := st.begin()
+	if !ok {
 		t.Fatal("Show app must load the reopened app")
 	}
 	if !st.isDark() {
 		t.Fatal("the reopened app must keep the current appearance")
+	}
+	if st.noteHeight(gen-1, 500) {
+		t.Fatal("stale generation height must be ignored")
+	}
+	if !st.noteHeight(gen, 480) {
+		t.Fatal("current generation height must be recorded")
 	}
 }
 
 func TestAgentMcpAppExpandedHeight(t *testing.T) {
 	if got := agentMcpAppExpandedHeight(nil); got < agentMcpAppExpandedMinHeight || got > 2000 {
 		t.Errorf("no window = %d", got)
+	}
+}
+
+func TestAgentMcpAppSessionApprovalAndPlatform(t *testing.T) {
+	fake := newFakeChatHost()
+	host := &nativeCardTestHost{fakeChatHost: fake, desktop: false, winW: 390, winH: 844}
+	ctrl, _ := newTestChatController(fake)
+	ctrl.Host = host
+	if got := ctrl.mcpAppPlatform(); got != "mobile" {
+		t.Fatalf("mcpAppPlatform() = %q, want mobile", got)
+	}
+	host.desktop = true
+	if got := ctrl.mcpAppPlatform(); got != "desktop" {
+		t.Fatalf("mcpAppPlatform() = %q, want desktop", got)
+	}
+
+	if ctrl.isMcpAppToolApproved("sess-1", "weather", "set_alert") {
+		t.Fatal("expected unapproved tool initially")
+	}
+	ctrl.approveMcpAppToolForSession("sess-1", "weather", "set_alert")
+	if !ctrl.isMcpAppToolApproved("sess-1", "weather", "set_alert") {
+		t.Fatal("expected tool approved for sess-1")
+	}
+	if ctrl.isMcpAppToolApproved("sess-2", "weather", "set_alert") {
+		t.Fatal("approval must not leak across sessions")
+	}
+	if ctrl.isMcpAppToolApproved("sess-1", "weather", "delete_all") {
+		t.Fatal("approval must not leak across tool names")
+	}
+}
+
+func TestAgentMcpAppFullscreenExitBarAndEscape(t *testing.T) {
+	fake := newFakeChatHost()
+	ctrl, _ := newTestChatController(fake)
+	mcpHost := &mcpappui.Host{
+		App: mcpappui.App{Server: "weather", Tool: "forecast", DisplayMode: "fullscreen"},
+	}
+	st := &agentMcpAppCardState{
+		server:     "weather",
+		title:      "Forecast App",
+		fullscreen: true,
+		host:       mcpHost,
+	}
+	tx := locales.In("en")
+	tt := ui.NewTester(func(c *ui.Context) {
+		tTheme := c.Theme()
+		p := kit.Colors(tTheme.Dark)
+		tones := kit.AgentChatTones(1, tTheme, p)
+		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+			ctrl.exitMcpAppFullscreen(st)
+		})
+		if st.isFullscreen() {
+			ctrl.renderAgentMcpAppFullscreenBar(c, agentMcpAppCardArgs{
+				T: tTheme, P: p, Tones: tones, Tx: tx,
+				Key: "fs-test", Meta: &agentproto.McpAppMeta{Server: "weather"},
+			}, st)
+		}
+	}, 800, 600)
+	tt.Frame()
+	if !tt.HasText("Exit fullscreen") || !tt.HasText("Forecast App") {
+		t.Fatalf("missing fullscreen bar text; texts=%v", tt.Texts())
+	}
+	if err := tt.Click("Exit fullscreen"); err != nil {
+		t.Fatalf("failed clicking Exit fullscreen: %v", err)
+	}
+	tt.Frame()
+	if st.isFullscreen() {
+		t.Fatal("expected fullscreen cleared after button click")
+	}
+	if tt.HasText("Exit fullscreen") {
+		t.Fatalf("fullscreen bar should disappear after exit; texts=%v", tt.Texts())
+	}
+
+	// Re-enter fullscreen and verify Escape key clears it.
+	st.setFullscreen(true)
+	tt.Frame()
+	if !tt.HasText("Exit fullscreen") {
+		t.Fatalf("expected fullscreen bar after re-entering fullscreen; texts=%v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if st.isFullscreen() {
+		t.Fatal("expected fullscreen cleared on Escape")
 	}
 }

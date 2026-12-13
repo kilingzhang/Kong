@@ -375,9 +375,17 @@ func (fp *filePreviewPane) closeDocView() {
 		fp.richView.docView.Destroy()
 		fp.richView.docView = nil
 	}
+	fp.closeDocMount()
 	fp.releaseDocRoute()
 	fp.richView.docRouteID = ""
 	fp.richView.docErr = ""
+}
+
+func (fp *filePreviewPane) closeDocMount() {
+	if fp.richView.docMount != nil {
+		fp.richView.docMount.Close()
+		fp.richView.docMount = nil
+	}
 }
 
 func (fp *filePreviewPane) releaseDocRoute() {
@@ -488,6 +496,12 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 			if err != nil || u.Scheme == "" || u.Scheme == "file" || u.Scheme == "about" {
 				return
 			}
+			if strings.EqualFold(u.Scheme, htmlPreviewScheme) {
+				if !ex.handleHTMLPreviewNavigate(fp, u, e.UserInitiated) {
+					e.PreventDefault()
+				}
+				return
+			}
 			e.PreventDefault()
 			if e.UserInitiated {
 				ex.host.OpenInternalBrowserURL(previewHostBlockID(fp.blockID), fp.serverID, e.URL)
@@ -495,17 +509,47 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 		})
 		wv.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
 			if req.UserInitiated || !ex.host.IsDesktopPlatform() {
+				if u, err := url.Parse(req.URL); err == nil && strings.EqualFold(u.Scheme, htmlPreviewScheme) {
+					ex.openHTMLPreviewRelativeFile(fp, u)
+					return nil
+				}
 				ex.host.OpenInternalBrowserURL(previewHostBlockID(fp.blockID), fp.serverID, req.URL)
 			}
 			return nil
 		})
 	}
-	source := fp.mediaSourcePath()
-	if fp.kind == fileKindHTML && !ex.htmlLoadsFromDisk(fp) {
+	if fp.kind == fileKindHTML {
+		if proxy, isLocal := ex.htmlPreviewFileProxy(fp); proxy != nil {
+			if rootDir, entryRel, ok := resolveHTMLPreviewMount(fp.projectRoot, fp.path); ok {
+				page := fp.richView.docView.Page()
+				reusedMount := fp.richView.docMount.Matches(fp.serverID, isLocal, rootDir, entryRel, page)
+				if !reusedMount {
+					fp.closeDocMount()
+					fp.richView.docMount = defaultHTMLPreviewRegistry.Mount(fp.serverID, isLocal, rootDir, entryRel, page, proxy)
+				}
+				if fp.richView.docMount != nil {
+					targetURL := fp.richView.docMount.URL()
+					if reusedMount && sameBaseURL(page.URL(), targetURL) {
+						page.ReloadIgnoringCache()
+						fp.richView.docErr = ""
+						return
+					}
+					if err := page.LoadURL(targetURL); err != nil {
+						fp.richView.docErr = err.Error()
+					} else {
+						fp.richView.docErr = ""
+					}
+					return
+				}
+			}
+		}
+		fp.closeDocMount()
 		fp.richView.docView.Page().LoadHTML(fp.textContent, "")
 		fp.richView.docErr = ""
 		return
 	}
+	source := fp.mediaSourcePath()
+	fp.closeDocMount()
 	if err := fp.richView.docView.Page().LoadFile(source); err != nil {
 		fp.richView.docErr = err.Error()
 	} else {
@@ -513,11 +557,69 @@ func (fp *filePreviewPane) ensureDocView(ex *Controller) {
 	}
 }
 
-// htmlLoadsFromDisk reports whether the web view can open fp's page as a file,
-// which keeps its relative styles and images working. Another host's path
-// means nothing here, even when a file of that name exists.
-func (ex *Controller) htmlLoadsFromDisk(fp *filePreviewPane) bool {
-	return ex.host.CanOpenInLocalHostShell(fp.serverID) && kit.FileExistsOnDisk(fp.path)
+// htmlPreviewFileProxy picks the kong-file:// backing reader for fp:
+// local files on this machine read directly from disk, remote host files proxy
+// through the owning node, and virtual buffers without a disk file fall back
+// to inline LoadHTML.
+func (ex *Controller) htmlPreviewFileProxy(fp *filePreviewPane) (proxy htmlPreviewFileProxy, local bool) {
+	if fp == nil || strings.TrimSpace(fp.path) == "" {
+		return nil, false
+	}
+	if ex.host.CanOpenInLocalHostShell(fp.serverID) {
+		if kit.FileExistsOnDisk(fp.path) {
+			return serveLocalHTMLFile, true
+		}
+		return nil, false
+	}
+	return ex.host.ProxyNodeFile, false
+}
+
+func sameBaseURL(cur, target string) bool {
+	if cur == target {
+		return true
+	}
+	base, _, found := strings.Cut(cur, "#")
+	return found && base == target
+}
+
+func (ex *Controller) handleHTMLPreviewNavigate(fp *filePreviewPane, u *url.URL, userInitiated bool) bool {
+	m := fp.richView.docMount
+	if m == nil || !m.OwnsURL(u) {
+		return false
+	}
+	targetPath, ok := m.ResolveURLPath(u.Path)
+	if !ok {
+		return false
+	}
+	if userInitiated && !kit.IsHTMLPreviewExt(targetPath) {
+		ex.openHTMLPreviewFileInRightPanel(fp, targetPath)
+		return false
+	}
+	return true
+}
+
+func (ex *Controller) openHTMLPreviewRelativeFile(fp *filePreviewPane, u *url.URL) {
+	m := fp.richView.docMount
+	if m == nil || !m.OwnsURL(u) {
+		return
+	}
+	targetPath, ok := m.ResolveURLPath(u.Path)
+	if !ok {
+		return
+	}
+	ex.openHTMLPreviewFileInRightPanel(fp, targetPath)
+}
+
+func (ex *Controller) openHTMLPreviewFileInRightPanel(fp *filePreviewPane, targetPath string) {
+	blockID := previewHostBlockID(fp.blockID)
+	projRoot := fp.projectRoot
+	serverID := fp.serverID
+	ex.host.PostUIUpdate(func() {
+		ex.openFilePreviewFromBlock(blockID, projRoot, kit.FilePreviewTarget{
+			Path:     targetPath,
+			ServerID: serverID,
+		})
+	})
 }
 
 // syncFilePreviewRichMedia keeps the native video player and web view in
@@ -529,7 +631,7 @@ func (ex *Controller) syncFilePreviewRichMedia(fp *filePreviewPane) {
 		fp.closeVideoPlayer(ex)
 	}
 	// A view made for one computer's traffic never shows another's file.
-	if fp.richView.docView != nil || fp.richView.docRoute != nil {
+	if fp.richView.docView != nil || fp.richView.docRoute != nil || fp.richView.docMount != nil {
 		if (fp.kind != fileKindHTML && fp.kind != fileKindPDF) || fp.richView.docRouteID != ex.docRouteTarget(fp) {
 			fp.closeDocView()
 		}

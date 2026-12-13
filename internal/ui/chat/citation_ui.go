@@ -506,7 +506,7 @@ func (a *Controller) renderAgentAssistantBody(c *ui.Context, args agentCitationC
 		ov.Status == "translating" && strings.TrimSpace(ov.Translated) != "" {
 		streamingChinese = true
 	}
-	if segments, ok := agentVisualizeSegments(renderText); ok {
+	if segments, ok := mergeVisualSegments(renderText, item.Text); ok {
 		return a.renderAgentVisualAnswer(c, args, segments, streamingChinese), false
 	}
 	matches := citpkg.Collect(renderText)

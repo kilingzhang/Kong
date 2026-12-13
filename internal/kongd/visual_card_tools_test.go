@@ -46,7 +46,7 @@ func TestRenderHTMLToolSavesFragmentAndReturnsCard(t *testing.T) {
 		t.Fatalf("AttachSession: %v", err)
 	}
 
-	registerVisualCardTools(gw, svc)
+	registerVisualCardTools(gw, svc, "")
 
 	args, _ := json.Marshal(map[string]string{
 		"html":  `<div class="viz-stat">42</div>`,
@@ -78,5 +78,31 @@ func TestRenderHTMLToolSavesFragmentAndReturnsCard(t *testing.T) {
 	bad, _ := json.Marshal(map[string]string{"html": "<html><body>x</body></html>"})
 	if _, err := gw.CallTool(context.Background(), sess.ID, ctrlmcp.ToolRenderHTML, bad); err == nil {
 		t.Fatal("a whole document was accepted")
+	}
+
+	uiRes, err := gw.CallTool(context.Background(), sess.ID, ctrlmcp.ToolRenderUI,
+		json.RawMessage(`{"title":"Q4","mode":"wide","blocks":[{"type":"metrics","items":[{"label":"Users","value":"42"}]}]}`))
+	if err != nil {
+		t.Fatalf("render_ui: %v", err)
+	}
+	var savedUI genui.SavedFragment
+	if err := json.Unmarshal(uiRes, &savedUI); err != nil {
+		t.Fatalf("decode render_ui: %v", err)
+	}
+	if savedUI.Kind != genui.FragmentKindUI || savedUI.Mode != genui.FragmentModeWide || !strings.HasSuffix(savedUI.Path, ".json") {
+		t.Fatalf("unexpected render_ui saved: %+v", savedUI)
+	}
+
+	pvRes, err := gw.CallTool(context.Background(), sess.ID, ctrlmcp.ToolPreviewHTML,
+		json.RawMessage(`{"html":"<p>42</p>","width":640,"appearance":"dark"}`))
+	if err != nil {
+		t.Fatalf("preview_html: %v", err)
+	}
+	var pv genui.PreviewResult
+	if err := json.Unmarshal(pvRes, &pv); err != nil {
+		t.Fatalf("decode preview_html: %v", err)
+	}
+	if pv.Width != 640 {
+		t.Fatalf("preview width = %d, want 640", pv.Width)
 	}
 }

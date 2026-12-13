@@ -283,6 +283,38 @@ func buildMCPCallContent(toolName string, res json.RawMessage) []mcpContentBlock
 			}
 		}
 	}
+	if toolName == ToolPreviewHTML {
+		var preview struct {
+			Available       bool            `json:"available"`
+			Note            string          `json:"note,omitempty"`
+			Width           int             `json:"width"`
+			ContentHeight   int             `json:"contentHeight"`
+			CapturedHeight  int             `json:"capturedHeight,omitempty"`
+			OverflowX       bool            `json:"overflowX"`
+			ConsoleMessages json.RawMessage `json:"consoleMessages"`
+			MissingImages   json.RawMessage `json:"missingImages,omitempty"`
+			ScreenshotB64   string          `json:"screenshotBase64,omitempty"`
+		}
+		if json.Unmarshal(res, &preview) == nil {
+			meta, _ := json.Marshal(map[string]any{
+				"available":       preview.Available,
+				"note":            preview.Note,
+				"width":           preview.Width,
+				"contentHeight":   preview.ContentHeight,
+				"capturedHeight":  preview.CapturedHeight,
+				"overflowX":       preview.OverflowX,
+				"consoleMessages": preview.ConsoleMessages,
+				"missingImages":   preview.MissingImages,
+			})
+			if preview.ScreenshotB64 != "" {
+				return []mcpContentBlock{
+					{Type: "image", MimeType: "image/png", Data: preview.ScreenshotB64},
+					{Type: "text", Text: string(meta)},
+				}
+			}
+			return []mcpContentBlock{{Type: "text", Text: string(meta)}}
+		}
+	}
 	return []mcpContentBlock{{Type: "text", Text: string(res)}}
 }
 
