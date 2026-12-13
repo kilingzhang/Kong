@@ -476,10 +476,12 @@ func buildMobileHostCard(in mobileHostCardInput) kit.MobileHostCardItem {
 		Label:          kit.DisplayHostLabel(in.label),
 		TransportLabel: in.transportLabel,
 		Online:         in.conn.Connected,
-		Connecting:     in.conn.Connecting,
-		IsLocal:        in.isLocal,
-		RDActive:       in.rdActive,
-		RunningCount:   in.runningCount,
+		// A connected host is online, whatever a connect in flight says, so
+		// the status text and the dot never disagree.
+		Connecting:   in.conn.Connecting && !in.conn.Connected,
+		IsLocal:      in.isLocal,
+		RDActive:     in.rdActive,
+		RunningCount: in.runningCount,
 	}
 	if in.card != nil {
 		item.Platform = kit.FirstNonEmptyString(in.card.Platform, in.card.Capabilities.OS)

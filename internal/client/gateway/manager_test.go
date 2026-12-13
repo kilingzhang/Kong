@@ -831,6 +831,36 @@ func TestIngressConnEpochAdvancesOnGatewayConnectAndFastResume(t *testing.T) {
 	}
 }
 
+// A phone's session survives its computer's server restart: the restart
+// notice marks it connecting, and the events stream comes back with a reset.
+// The session is connected again, not left connecting.
+func TestResetBootstrapAfterRestartClearsConnecting(t *testing.T) {
+	rt := gateway.NewRuntime()
+	srv := gateway.ServerRuntime{}
+	p := prefs.Default()
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &srv,
+		Prefs: &p,
+		Host:  &stubGatewayHost{desktop: false},
+	})
+	mgr.ApplyConnectedGateway(&stubGatewayClient{hostID: "hostid:gw", connected: true}, kongrpc.BootstrapOutput{
+		ServerStatus: kongproto.ServerStatus{InstanceID: "inst-1"},
+	}, "gw-1", "Mac", "lan", 4)
+
+	mgr.HandleGatewayStoppingEvent(srv.Gen, json.RawMessage(`{"reason":"restarting"}`))
+	if !srv.Connecting || srv.Connected {
+		t.Fatalf("after restart notice: connecting=%v connected=%v, want connecting and not connected", srv.Connecting, srv.Connected)
+	}
+
+	mgr.ApplyResetBootstrap(kongrpc.BootstrapOutput{
+		ServerStatus: kongproto.ServerStatus{InstanceID: "inst-2"},
+	})
+	if srv.Connecting || !srv.Connected {
+		t.Fatalf("after reset bootstrap: connecting=%v connected=%v, want connected and not connecting", srv.Connecting, srv.Connected)
+	}
+}
+
 func TestServerLabelResolvesHostIDToDeviceName(t *testing.T) {
 	rt := gateway.NewRuntime()
 	rt.Nodes["self"] = &gateway.MeshNodeState{

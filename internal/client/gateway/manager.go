@@ -352,6 +352,8 @@ func (g *Manager) ApplyResetBootstrap(boot kongrpc.BootstrapOutput) {
 	}
 	sameEpoch := SameKongdProcessEpoch(g.srv.Status, boot.ServerStatus)
 	g.BumpIngressConnEpoch()
+	// A restarting computer marked the session connecting; it is back.
+	g.srv.Connecting = false
 	g.srv.Connected = true
 	g.srv.ConnLife.Lost = false
 	g.srv.ConnLife.Resumed = false
