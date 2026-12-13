@@ -404,7 +404,7 @@ func (a *Controller) applyComposerEngineAndModelSelection(
 			return
 		}
 		if blk != nil && blk.SessionID != "" {
-			if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == normEngine {
+			if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.EffectiveUserSelectionEngine() == normEngine {
 				pv.PickerUI.EngineOverride = ""
 			} else {
 				pv.PickerUI.EngineOverride = normEngine
@@ -417,7 +417,7 @@ func (a *Controller) applyComposerEngineAndModelSelection(
 		}
 	} else if a.CanSwitchPaneEngine(blk) {
 		if blk != nil && blk.SessionID != "" {
-			if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == normEngine {
+			if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.EffectiveUserSelectionEngine() == normEngine {
 				pv.PickerUI.EngineOverride = ""
 			} else {
 				pv.PickerUI.EngineOverride = normEngine

@@ -284,6 +284,10 @@ func (a *Controller) renderModelPickerRefreshAction(c *ui.Context, fc *modelEffo
 	})
 }
 
+func renderModelPickerIconSlot(c *ui.Context, draw func()) {
+	ui.Box(c).Size(kit.UIIconSize, kit.UIIconSize).Center().Shrink(0).Children(draw)
+}
+
 func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFrameCtx, railW, panelMaxH float32) {
 	p, tones, surf, tx, props, st := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.props, fc.st
 	keyID := fc.KeyID
@@ -336,7 +340,9 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 			favBtn.Background(surf.RowHover)
 		}
 		favBtn.Children(func() {
-			favIcon.StandardView(c, favIconCol).Shrink(0)
+			renderModelPickerIconSlot(c, func() {
+				favIcon.StandardView(c, favIconCol)
+			})
 			lbl := ui.Text(c, tx.AgentModelFavorites()).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(favTxtCol)
 			if favActive {
 				lbl.FontWeight(600)
@@ -368,7 +374,9 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 				orchBtn.Background(surf.RowHover)
 			}
 			orchBtn.Children(func() {
-				kit.AgentPlanRunIcon.StandardView(c, orchIconCol).Shrink(0)
+				renderModelPickerIconSlot(c, func() {
+					kit.AgentPlanRunIcon.StandardView(c, orchIconCol)
+				})
 				lbl := ui.Text(c, tx.ComposerPickerOrchestration()).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(orchTxtCol)
 				if orchActiveTab {
 					lbl.FontWeight(600)
@@ -414,7 +422,9 @@ func (a *Controller) renderModelPickerAgentRail(c *ui.Context, fc *modelEffortFr
 						agBtn.Background(surf.RowHover)
 					}
 					agBtn.Children(func() {
-						agSpec.Icon.DrawView(c, 13, iconCol, 0, false).Shrink(0)
+						renderModelPickerIconSlot(c, func() {
+							agSpec.Icon.DrawView(c, 13, iconCol, 0, false)
+						})
 						lbl := ui.Text(c, agSpec.Label).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(txtCol)
 						if agSelected {
 							lbl.FontWeight(600)

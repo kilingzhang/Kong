@@ -159,6 +159,9 @@ func (a *Controller) resolveTurnSelection(sessionID, blockID string, explicit Ag
 	// explicit engine points elsewhere, let that engine's default or the
 	// session's same-engine selection apply instead of reusing a foreign slug.
 	paneModelEngine := sessionEngine
+	if canSwitch && pendingEngine != "" {
+		paneModelEngine = pendingEngine
+	}
 	if paneModelEngine == "" {
 		paneModelEngine = baseEngine
 	}

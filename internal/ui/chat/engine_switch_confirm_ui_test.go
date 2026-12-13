@@ -485,3 +485,59 @@ func TestConfirmRunningResetSteersEffectiveSelection(t *testing.T) {
 		t.Fatalf("reset steering cleared the composer draft: %q", pv.Draft)
 	}
 }
+
+func TestSelectComposerEngineBackToLiveCancelsPendingSelection(t *testing.T) {
+	selCh := make(chan map[string]any, 1)
+	p := prefs.Default()
+	rt := gateway.NewRuntime()
+	rt.Client = &settleStubGatewayClient{callFn: func(_ context.Context, _, method string, params any) (json.RawMessage, error) {
+		if method == "agent.session.set_selection" {
+			raw, _ := json.Marshal(params)
+			var req map[string]any
+			_ = json.Unmarshal(raw, &req)
+			selCh <- req
+			return json.RawMessage(`{"session":{"id":"sess-1","project_id":"proj-1","status":"idle","user_selection":{"driver":"acp","provider_instance_id":"acp:antigravity","model":"gemini-4-neon","effort":"high"}}}`), nil
+		}
+		return json.RawMessage(`{}`), nil
+	}}
+	gwHost := &settleGatewayHost{}
+	mgr := gateway.NewManager(gateway.ManagerConfig{RT: &rt, Prefs: &p, Host: gwHost})
+	host := &engineSwitchResumeHost{settleChatHost: newSettleChatHost()}
+	ctrl := New(host, mgr, &rt, &p)
+	ctrl.State.StateDir = t.TempDir()
+	gwHost.ctrl = ctrl
+	t.Cleanup(mgr.CloseClientCache)
+
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:           "sess-1",
+		ProjectID:    "proj-1",
+		Status:       "idle",
+		MessageCount: 2,
+		RuntimeMode:  "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity",
+			Model: "gemini-4-neon", Effort: "high",
+		},
+		PendingSelection: &agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "", Effort: "max",
+		},
+	}}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	host.layout.Blocks[blk.ID] = blk
+	pv := ctrl.State.EnsurePaneView(blk.ID)
+
+	ctrl.SelectComposerEngineAndModel(host.Msg(), blk, pv, "srv-test", agentproto.EngineAntigravity, "gemini-4-neon", true)
+
+	select {
+	case req := <-selCh:
+		if got := req["engine"]; got != agentproto.EngineAntigravity {
+			t.Fatalf("set_selection engine = %v, want antigravity to cancel pending codex selection", got)
+		}
+		if got := req["model"]; got != "gemini-4-neon" {
+			t.Fatalf("set_selection model = %v, want gemini-4-neon", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("selecting live engine back did not send agent.session.set_selection")
+	}
+}

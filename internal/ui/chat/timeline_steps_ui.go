@@ -391,11 +391,11 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 		sessSID = a.Host.BlockWorkspaceServerID(blk)
 	}
 	effModel := pv.PickerUI.ModelOverride
-	if effModel == "" && effEngine == sess.EffectiveEngine() {
+	if effModel == "" && effEngine == sess.EffectiveUserSelectionEngine() {
 		effModel = sess.EffectiveUserSelection().Model
 	}
 	effEffort := pv.PickerUI.EffortOverride
-	if effEffort == "" && effEngine == sess.EffectiveEngine() {
+	if effEffort == "" && effEngine == sess.EffectiveUserSelectionEngine() {
 		effEffort = sess.EffectiveUserSelection().Effort
 	}
 	shownEffort := effEffort

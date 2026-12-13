@@ -143,6 +143,9 @@ func shouldCollapseDisplayTurn(
 	pv *PaneView, sv *SessionView, turn []AgentTurnSegment,
 	key string, turnIdx int, st *displayTurnLoopState,
 ) (float32, bool) {
+	if _, keepLive := pv.MdLayout.selectedTurnKeys[key]; keepLive {
+		return 0, false
+	}
 	if !st.canCollapse || !st.estYValid || turnIdx < st.keepEdges || turnIdx >= st.totalTurns-st.keepEdges {
 		return 0, false
 	}

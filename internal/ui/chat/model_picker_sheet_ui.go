@@ -126,15 +126,17 @@ func (a *Controller) renderModelPickerRowItem(c *ui.Context, fc *modelEffortFram
 			if isActive {
 				iconCol = p.Accent
 			}
-			if row.IsOrchestration {
-				row.AgentIcon.StandardView(c, iconCol).Shrink(0)
-			} else if row.ShowAgent {
-				row.AgentIcon.DrawView(c, 13, iconCol, 0, false).Shrink(0)
-			} else if row.Value == "" {
-				kit.AgentSparkIcon.StandardView(c, p.Accent).Shrink(0)
-			} else {
-				row.AgentIcon.DrawView(c, 12.5, iconCol, 0, false).Shrink(0)
-			}
+			renderModelPickerIconSlot(c, func() {
+				if row.IsOrchestration {
+					row.AgentIcon.StandardView(c, iconCol)
+				} else if row.ShowAgent {
+					row.AgentIcon.DrawView(c, 13, iconCol, 0, false)
+				} else if row.Value == "" {
+					kit.AgentSparkIcon.StandardView(c, p.Accent)
+				} else {
+					row.AgentIcon.DrawView(c, 12.5, iconCol, 0, false)
+				}
+			})
 			if row.Subtitle != "" {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 					ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {

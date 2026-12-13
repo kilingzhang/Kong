@@ -735,3 +735,287 @@ func TestMobileModelPickerRefreshPinnedLandscape(t *testing.T) {
 	}
 	saveMobileRenderPNG(t, dir, "mobile-model-picker-landscape-refresh", tt)
 }
+
+func TestAgentEffortSliderPersistsOnPendingCrossEngineSelection(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	a.chatCtrl().State.ProviderStat.DaemonLoaded = true
+	a.chatCtrl().State.ProviderStat.Daemon = agentproto.DaemonStatus{
+		Running:   true,
+		CodexPath: "/usr/local/bin/codex",
+		Models: []agentproto.ModelOption{
+			{
+				Model:                  "auto/deepseek-v4.1-flash",
+				DisplayName:            "DeepSeek V4.1 Flash",
+				IsDefault:              true,
+				DefaultReasoningEffort: "high",
+				SupportedEfforts:       []string{"medium", "high", "max", "ultra"},
+			},
+			{
+				Model:                  "auto/glm-5.3-flash",
+				DisplayName:            "GLM-5.3-Flash",
+				DefaultReasoningEffort: "high",
+				SupportedEfforts:       []string{"medium", "high", "max", "ultra"},
+			},
+		},
+	}
+
+	proj, snap, err := h.svc.AddProject("Pending Effort", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Started Antigravity Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed a started Antigravity session with a staged cross-engine switch to Codex.
+	sess, snap, err = h.svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
+		Engine: agentproto.EngineAntigravity,
+		Model:  "gemini-4-neon",
+		Effort: "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+		st.MessageCount = 2
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err = h.svc.SetSessionSelectionFull(sess.ID, agentproto.SessionSelectionUpdate{
+		Engine: agentproto.EngineCodex,
+		Model:  "",
+		Effort: "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.EffectiveEngine() != agentproto.EngineAntigravity || sess.EffectiveUserSelectionEngine() != agentproto.EngineCodex {
+		t.Fatalf("unexpected seeded session engines: live=%q effective=%q", sess.EffectiveEngine(), sess.EffectiveUserSelectionEngine())
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetDark(false)
+	tt.SetVibrancy(false)
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	blk := a.wsCtrl().EnsureLayout().Blocks[blkID]
+	blk.SessionID = sess.ID
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	tt.Frame()
+	tt.Frame()
+
+	click(t, tt, "Default Model · High")
+	tt.Frame()
+
+	sliderInfo, ok := tt.AccessByRole(ui.RoleSlider, a.msg().AgentEffortGroupLabel())
+	if !ok {
+		t.Fatalf("expected effort slider inside popover, texts=%v", tt.Texts())
+	}
+	// Click stop 2 ("max") out of 4 stops (0..3).
+	maxFrac := float32(2) / float32(3)
+	maxX := sliderInfo.Bounds.X + chat.EffortStopInset + (sliderInfo.Bounds.W-2*chat.EffortStopInset)*maxFrac
+	tt.ClickAt(maxX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
+	tt.Frame()
+
+	// Wait for agent.session.set_selection to persist and reconcile EffortOverride back to "".
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		h.pump(a, tt)
+		tt.Frame()
+		if cur, ok := a.chatCtrl().AgentFindSession(sess.ID); ok &&
+			cur.EffectiveUserSelection().Effort == "max" &&
+			pv.PickerUI.EffortOverride == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+
+	if cur, ok := a.chatCtrl().AgentFindSession(sess.ID); !ok || cur.EffectiveUserSelection().Effort != "max" {
+		t.Fatalf("expected pending selection effort to persist as max, got %+v", cur.PendingSelection)
+	}
+	if pv.PickerUI.EffortOverride != "" {
+		t.Fatalf("expected EffortOverride to reconcile after backend persisted max, got %q", pv.PickerUI.EffortOverride)
+	}
+	if !tt.HasText("Max") {
+		t.Fatalf("expected effort popover title to stay 'Max' after reconcile, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Default Model · Max"); !ok {
+		t.Fatalf("expected composer pill to stay 'Default Model · Max' after reconcile, texts=%v", tt.Texts())
+	}
+
+	// Also verify selecting a specific model on the pending engine persists after reconcile.
+	drillBtn, ok := tt.AccessByRole(ui.RoleButton, "Default Model")
+	if !ok {
+		t.Fatalf("missing model drill button, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(drillBtn.Bounds.X+drillBtn.Bounds.W/2, drillBtn.Bounds.Y+drillBtn.Bounds.H/2)
+	tt.Frame()
+	opt, ok := tt.AccessByRole(ui.RoleOption, "GLM-5.3-Flash")
+	if !ok {
+		t.Fatalf("missing GLM-5.3-Flash option, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(opt.Bounds.X+opt.Bounds.W/2, opt.Bounds.Y+opt.Bounds.H/2)
+	tt.Frame()
+
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		h.pump(a, tt)
+		tt.Frame()
+		if cur, ok := a.chatCtrl().AgentFindSession(sess.ID); ok &&
+			cur.EffectiveUserSelection().Model == "auto/glm-5.3-flash" &&
+			pv.PickerUI.ModelOverride == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "GLM-5.3-Flash · Max"); !ok {
+		t.Fatalf("expected composer pill to stay 'GLM-5.3-Flash · Max' after model reconcile, texts=%v", tt.Texts())
+	}
+}
+
+func TestAgentModelPickerRailIconsAligned(t *testing.T) {
+	h, a, tt, proj, _, blkID := newM2AppHarness(t, nil)
+	a.setLanguage("zh-Hans")
+	tt.SetDark(false)
+	tt.SetVibrancy(false)
+
+	unstarted, snap, err := h.svc.CreateSession(proj.ID, "Alignment Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	a.chatCtrl().BindActivePaneToSession(unstarted.ID)
+
+	a.toggleFavoriteEngineModel(agentproto.EngineCodex, "gpt-5.4")
+	openPickerScope(t, a, tt, blkID, chat.ComposerScopeFavorites)
+	saveSchedulingRenderSnapshot(t, tt, "model-picker-rail-aligned")
+
+	img := tt.Image()
+	if img == nil {
+		t.Fatal("missing rendered image")
+	}
+	all := tt.AccessAll()
+	railLabels := []string{
+		a.msg().AgentModelFavorites(),
+		a.msg().ComposerPickerOrchestration(),
+		"Codex",
+		"Claude Code",
+		"Antigravity",
+	}
+
+	measureIconCenterX := func(rowBounds ui.Rect) (float32, bool) {
+		// Measure only the leading icon slot on the left of the row (padding 8 + 16 slot).
+		iconRect := ui.Rect{X: rowBounds.X + 4, Y: rowBounds.Y + 2, W: 22, H: rowBounds.H - 4}
+		bg := img.RGBAAt(int(rowBounds.X)+2, int(rowBounds.Y)+2)
+		minX, maxX := float64(iconRect.X+iconRect.W), float64(iconRect.X)
+		for y := int(iconRect.Y); y < int(iconRect.Y+iconRect.H); y++ {
+			for x := int(iconRect.X); x < int(iconRect.X+iconRect.W); x++ {
+				c := img.RGBAAt(x, y)
+				delta := pixelDelta(int(c.R)-int(bg.R)) + pixelDelta(int(c.G)-int(bg.G)) + pixelDelta(int(c.B)-int(bg.B))
+				if delta < 40 {
+					continue
+				}
+				minX = math.Min(minX, float64(x))
+				maxX = math.Max(maxX, float64(x))
+			}
+		}
+		if minX > maxX {
+			return 0, false
+		}
+		return float32((minX + maxX) / 2), true
+	}
+
+	measureLabelStartX := func(rowBounds ui.Rect) (float32, bool) {
+		// Measure the first ink column of the label text after the 16 DIP icon slot + 6 DIP gap.
+		lblRect := ui.Rect{X: rowBounds.X + 26, Y: rowBounds.Y + 4, W: 44, H: rowBounds.H - 8}
+		bg := img.RGBAAt(int(rowBounds.X)+2, int(rowBounds.Y)+2)
+		for x := int(lblRect.X); x < int(lblRect.X+lblRect.W); x++ {
+			for y := int(lblRect.Y); y < int(lblRect.Y+lblRect.H); y++ {
+				c := img.RGBAAt(x, y)
+				delta := pixelDelta(int(c.R)-int(bg.R)) + pixelDelta(int(c.G)-int(bg.G)) + pixelDelta(int(c.B)-int(bg.B))
+				if delta >= 40 {
+					return float32(x), true
+				}
+			}
+		}
+		return 0, false
+	}
+
+	findRailButton := func(lbl string) ui.AccessInfo {
+		for _, info := range all {
+			if info.Role == ui.RoleButton && info.Name == lbl && info.Bounds.W > 80 && info.Bounds.W < 220 {
+				return info
+			}
+		}
+		t.Fatalf("missing rail button %q, texts=%v", lbl, tt.Texts())
+		return ui.AccessInfo{}
+	}
+
+	var refIconX, refLabelX float32
+	for i, lbl := range railLabels {
+		btn := findRailButton(lbl)
+		icX, ok := measureIconCenterX(btn.Bounds)
+		if !ok {
+			t.Fatalf("no icon ink found for rail button %q at %+v", lbl, btn.Bounds)
+		}
+		lblX, ok := measureLabelStartX(btn.Bounds)
+		if !ok {
+			t.Fatalf("no label ink found for rail button %q at %+v", lbl, btn.Bounds)
+		}
+		if i == 0 {
+			refIconX = icX
+			refLabelX = lblX
+			continue
+		}
+		if math.Abs(float64(icX-refIconX)) > 1.0 {
+			t.Fatalf("rail icon %q center X = %.2f differs from %q center X = %.2f", lbl, icX, railLabels[0], refIconX)
+		}
+		if math.Abs(float64(lblX-refLabelX)) > 1.5 {
+			t.Fatalf("rail label %q start X = %.2f differs from %q start X = %.2f", lbl, lblX, railLabels[0], refLabelX)
+		}
+	}
+
+	// Also verify right-hand list rows align default-model icon/label with provider model rows.
+	openPickerScope(t, a, tt, blkID, agentproto.EngineCodex)
+	img = tt.Image()
+	all = tt.AccessAll()
+	var defOpt, modelOpt ui.AccessInfo
+	for _, info := range all {
+		if info.Role != ui.RoleOption {
+			continue
+		}
+		if info.Name == "GPT-5.4" && defOpt.Role != ui.RoleOption {
+			defOpt = info
+		}
+		if info.Name == "GPT-5.4-Mini" && modelOpt.Role != ui.RoleOption {
+			modelOpt = info
+		}
+	}
+	if defOpt.Role != ui.RoleOption || modelOpt.Role != ui.RoleOption {
+		t.Fatalf("missing Codex options in list, texts=%v", tt.Texts())
+	}
+	defIcX, ok1 := measureIconCenterX(defOpt.Bounds)
+	modIcX, ok2 := measureIconCenterX(modelOpt.Bounds)
+	if !ok1 || !ok2 {
+		t.Fatalf("missing option icon ink: def=%v mod=%v", ok1, ok2)
+	}
+	if math.Abs(float64(defIcX-modIcX)) > 1.0 {
+		t.Fatalf("option icon center X mismatch: GPT-5.4=%.2f GPT-5.4-Mini=%.2f", defIcX, modIcX)
+	}
+	defLblX, ok1 := measureLabelStartX(defOpt.Bounds)
+	modLblX, ok2 := measureLabelStartX(modelOpt.Bounds)
+	if !ok1 || !ok2 {
+		t.Fatalf("missing option label ink: def=%v mod=%v", ok1, ok2)
+	}
+	if math.Abs(float64(defLblX-modLblX)) > 1.5 {
+		t.Fatalf("option label start X mismatch: GPT-5.4=%.2f GPT-5.4-Mini=%.2f", defLblX, modLblX)
+	}
+}

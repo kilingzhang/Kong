@@ -158,21 +158,20 @@ func (a *Controller) resetTurnHeightCacheIfMetricsChanged(c *ui.Context, pv *Pan
 		touchMode = true
 	}
 	transSig := a.turnHeightsTranslationSig(sessionID)
-	if math.Abs(float64(colMaxW-pv.MdLayout.turnHeightsW)) > 0.5 ||
-		pv.MdLayout.turnHeightsFontSize != fontSz ||
-		pv.MdLayout.turnHeightsLineHeight != lineHt ||
-		pv.MdLayout.turnHeightsTransSig != transSig ||
-		pv.MdLayout.turnHeightsTouch != touchMode {
+	key := pv.MdLayout.turnHeightKey
+	if math.Abs(float64(colMaxW-key.colW)) > 0.5 ||
+		key.fontSize != fontSz ||
+		key.lineHeight != lineHt ||
+		key.transSig != transSig ||
+		key.touch != touchMode {
 		pv.MdLayout.clearTurnHeightCache()
 		if sv != nil {
 			clear(sv.Disclosures.UserMsgMeasured)
 			clear(sv.Disclosures.UserMsgOverflow)
 		}
-		pv.MdLayout.turnHeightsW = colMaxW
-		pv.MdLayout.turnHeightsFontSize = fontSz
-		pv.MdLayout.turnHeightsLineHeight = lineHt
-		pv.MdLayout.turnHeightsTransSig = transSig
-		pv.MdLayout.turnHeightsTouch = touchMode
+		pv.MdLayout.turnHeightKey = paneTurnHeightKey{
+			colW: colMaxW, fontSize: fontSz, lineHeight: lineHt, transSig: transSig, touch: touchMode,
+		}
 	}
 }
 

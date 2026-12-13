@@ -300,3 +300,37 @@ func TestAgentResolveTurnSelectionClearsForeignPaneModelOnExplicitEngine(t *test
 		t.Fatalf("expected foreign pane model to be dropped, got %+v", got)
 	}
 }
+
+func TestAgentResolveTurnSelectionReconciledPendingWithPaneEffortOverride(t *testing.T) {
+	ctrl, host := newTurnSelectionController(t)
+	ctrl.State.Index.Sessions = []agentproto.Session{{
+		ID:          "sess-1",
+		ProjectID:   "proj-1",
+		Status:      "idle",
+		RuntimeMode: "full-access",
+		UserSelection: agentproto.ExecutionProfile{
+			Driver: agentproto.DriverACP, ProviderInstanceID: "acp:antigravity",
+			Model: "gemini-4-neon", Effort: "high",
+		},
+		PendingSelection: &agentproto.ExecutionProfile{
+			Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:default",
+			Model: "", Effort: "high",
+		},
+	}}
+	blk := &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat, SessionID: "sess-1"}
+	host.layout.Blocks["blk-1"] = blk
+	pv := &PaneView{}
+	// EngineOverride has already reconciled to "" after staging PendingSelection;
+	// a subsequent model or effort pick on the pending engine must still apply.
+	pv.PickerUI.ModelOverride = "gpt-5.4"
+	pv.PickerUI.EffortOverride = "max"
+	if ctrl.State.Panes == nil {
+		ctrl.State.Panes = make(map[string]*PaneView)
+	}
+	ctrl.State.Panes["blk-1"] = pv
+
+	got := ctrl.AgentResolveTurnSelection("sess-1", "blk-1", "", "", "", "", "")
+	if got.Engine != agentproto.EngineCodex || got.Model != "gpt-5.4" || got.Effort != "max" {
+		t.Fatalf("expected unreconciled pane overrides for pending engine to apply, got %+v", got)
+	}
+}
