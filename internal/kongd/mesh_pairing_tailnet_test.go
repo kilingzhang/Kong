@@ -153,6 +153,9 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 			return (&net.Dialer{}).DialContext(ctx, network, peerAddr)
 		},
 	}}
+	// Keep background adoption from saving the peer: discovery hides saved
+	// devices, so a retry after a slow first pass could never find it.
+	srv.addTailscaleOptOut(peerCard.HostID)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
