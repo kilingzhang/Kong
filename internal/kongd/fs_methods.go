@@ -65,6 +65,14 @@ func resolveFSPath(raw string) (string, string, error) {
 // holds its device key and a token for every other computer, which would let
 // that caller act as this one everywhere, whatever permissions the owner
 // gave it.
+// authorizeFSRead requires the Run Commands grant for the file API's read
+// methods. Pairing admits a device to this computer; reading files on it is
+// the same trust as running commands there, and a device the owner restricted
+// must reach neither.
+func (s *Server) authorizeFSRead(p kongproto.Principal) *kongproto.APIError {
+	return s.authorizeRemoteExec(p)
+}
+
 func (s *Server) resolveFSPathForCaller(p kongproto.Principal, raw string) (string, string, *kongproto.APIError) {
 	target, home, err := resolveFSPath(raw)
 	if err != nil {
@@ -350,6 +358,9 @@ func (s *Server) registerFSMethods() {
 }
 
 func (s *Server) handleFSList(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	if apiErr := s.authorizeFSRead(p); apiErr != nil {
+		return nil, apiErr
+	}
 	var in kongrpc.FSListInput
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -441,6 +452,9 @@ func (s *Server) handleFSList(_ context.Context, p kongproto.Principal, payload 
 }
 
 func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	if apiErr := s.authorizeFSRead(p); apiErr != nil {
+		return nil, apiErr
+	}
 	var in kongrpc.FSStatInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")
@@ -509,6 +523,9 @@ func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload 
 }
 
 func (s *Server) handleFSRead(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	if apiErr := s.authorizeFSRead(p); apiErr != nil {
+		return nil, apiErr
+	}
 	var in kongrpc.FSReadInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "path is required")

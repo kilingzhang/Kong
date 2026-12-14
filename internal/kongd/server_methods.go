@@ -445,6 +445,11 @@ func (s *Server) dispatchMethod(ctx context.Context, caller *clientState, p kong
 	if _, declared := kongproto.LookupMethod(method); !declared {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 	}
+	if agentMethodsRequiringRemoteExec[method] {
+		if apiErr := s.authorizeRemoteExec(p); apiErr != nil {
+			return nil, apiErr
+		}
+	}
 	h := s.handlerFor(method)
 	if h == nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("method %q is not served by this device", method))

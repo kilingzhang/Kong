@@ -96,6 +96,9 @@ func isSubsequenceMatch(haystack, needle string) bool {
 }
 
 func (s *Server) handleFSSearch(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	if apiErr := s.authorizeFSRead(p); apiErr != nil {
+		return nil, apiErr
+	}
 	var in kongrpc.FSSearchInput
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid fs.search payload")

@@ -53,6 +53,26 @@ func zeroGrantPairedCaller(t *testing.T, srv *Server) (string, kongproto.Princip
 	return token, pairedPrincipal(summary.ID)
 }
 
+// execPairedCaller returns a device the owner paired with the Run Commands
+// grant on, which is the grant the file API's read methods require.
+func execPairedCaller(t *testing.T, srv *Server) (string, kongproto.Principal) {
+	t.Helper()
+	pairing := srv.transports.pairing
+	pairing.mu.Lock()
+	token, summary, _, err := pairing.issueCredentialLocked(pairedCredential{
+		Label:              "Full phone",
+		Kind:               "paired",
+		HostScreenView:     true,
+		HostDesktopControl: true,
+		RemoteExec:         true,
+	})
+	pairing.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token, pairedPrincipal(summary.ID)
+}
+
 func writeTestFile(t *testing.T, path, content string) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -175,22 +195,38 @@ func TestFileAPIKeepsKongsOwnFilesOnThisComputer(t *testing.T) {
 		}
 	}
 
-	// The folders with what the user made stay open to the paired device.
-	for _, item := range []target{
+	// Reads need the Run Commands grant too: a device with every grant off
+	// reads nothing, not even the folders that hold what the user made.
+	readable := []target{
 		{"an uploaded attachment", attachment},
 		{"a pasted image", pasted},
 		{"a project file", plain},
-	} {
-		out, apiErr := fsRPC(t, srv, paired, "fs.read", kongrpc.FSReadInput{Path: item.path})
+	}
+	for _, item := range readable {
+		if out, apiErr := fsRPC(t, srv, paired, "fs.read", kongrpc.FSReadInput{Path: item.path}); apiErr == nil || apiErr.Status != http.StatusForbidden {
+			t.Fatalf("a device with every grant off read %s: %+v, %v; want 403", item.name, out, apiErr)
+		}
+	}
+	if _, apiErr := fsRPC(t, srv, paired, "fs.list", kongrpc.FSListInput{Path: filepath.Dir(attachment)}); apiErr == nil || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("a device with every grant off listed the uploads folder: %v; want 403", apiErr)
+	}
+
+	// A device the owner let run commands reads and lists them.
+	execToken, execPaired := execPairedCaller(t, srv)
+	for _, item := range readable {
+		out, apiErr := fsRPC(t, srv, execPaired, "fs.read", kongrpc.FSReadInput{Path: item.path})
 		if apiErr != nil {
-			t.Fatalf("the paired device must read %s: %v", item.name, apiErr)
+			t.Fatalf("a device with Run Commands must read %s: %v", item.name, apiErr)
 		}
 		if read, ok := out.(kongrpc.FSReadOutput); !ok || read.Size == 0 {
 			t.Fatalf("fs.read on %s returned %+v", item.name, out)
 		}
 	}
-	if _, apiErr := fsRPC(t, srv, paired, "fs.list", kongrpc.FSListInput{Path: filepath.Dir(attachment)}); apiErr != nil {
-		t.Fatalf("the paired device must list the uploads folder: %v", apiErr)
+	if _, apiErr := fsRPC(t, srv, execPaired, "fs.list", kongrpc.FSListInput{Path: filepath.Dir(attachment)}); apiErr != nil {
+		t.Fatalf("a device with Run Commands must list the uploads folder: %v", apiErr)
+	}
+	if _, apiErr := fsRPC(t, srv, execPaired, "fs.read", kongrpc.FSReadInput{Path: database}); apiErr == nil || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("a device with Run Commands read kong.db: %v; want 403", apiErr)
 	}
 
 	// The local owner keeps the whole disk.
@@ -212,17 +248,22 @@ func TestFileAPIKeepsKongsOwnFilesOnThisComputer(t *testing.T) {
 	linkHandler := srv.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
 		return autoPairLinkPrincipal(strings.Repeat("ab", 32), "lan"), nil
 	})
-	download := func(path string) *httptest.ResponseRecorder {
+	download := func(token, path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/api/fs/download?path="+url.QueryEscape(path), nil)
-		req.Header.Set("Authorization", "Bearer "+pairedToken)
+		req.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
 		linkHandler.ServeHTTP(w, req)
 		return w
 	}
-	if w := download(database); w.Code != http.StatusForbidden {
-		t.Fatalf("download of kong.db on a device link = %d %s, want 403", w.Code, w.Body.String())
+	for _, token := range []string{pairedToken, execToken} {
+		if w := download(token, database); w.Code != http.StatusForbidden {
+			t.Fatalf("download of kong.db on a device link = %d %s, want 403", w.Code, w.Body.String())
+		}
 	}
-	if w := download(attachment); w.Code != http.StatusOK || w.Body.String() != "uploaded on this device" {
+	if w := download(pairedToken, attachment); w.Code != http.StatusForbidden {
+		t.Fatalf("download of an attachment by a device with every grant off = %d %q, want 403", w.Code, w.Body.String())
+	}
+	if w := download(execToken, attachment); w.Code != http.StatusOK || w.Body.String() != "uploaded on this device" {
 		t.Fatalf("download of an attachment on a device link = %d %q", w.Code, w.Body.String())
 	}
 }
@@ -253,6 +294,7 @@ func TestImagePreviewKeepsKongsOwnFilesOnThisComputer(t *testing.T) {
 	// can tell the two requests apart.
 	privateImage := writeTestFile(t, filepath.Join(stateDir, "device", "wallpaper.png"), string(pngBytes))
 	_, paired := zeroGrantPairedCaller(t, srv)
+	_, execPaired := execPairedCaller(t, srv)
 	anonymous := kongproto.Principal{Kind: "anonymous", Admission: kongproto.AdmissionAnonymous, Transport: "tcp"}
 
 	serve := func(handler http.HandlerFunc, p kongproto.Principal, path string) *httptest.ResponseRecorder {
@@ -278,11 +320,20 @@ func TestImagePreviewKeepsKongsOwnFilesOnThisComputer(t *testing.T) {
 			t.Fatalf("%s: the local owner must read an image in a private folder, got %d", name, w.Code)
 		}
 	}
-	if w := serve(srv.handleFSDownloadBinary, paired, sharedImage); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), pngBytes) {
-		t.Fatalf("download of an attachment image for the paired device = %d (%d bytes)", w.Code, w.Body.Len())
+	if w := serve(srv.handleFSDownloadBinary, paired, sharedImage); w.Code != http.StatusForbidden {
+		t.Fatalf("download of an attachment image for a device with every grant off = %d, want 403", w.Code)
 	}
-	if w := serve(srv.handleFSImagePreview, paired, sharedImage); w.Code != http.StatusOK {
-		t.Fatalf("preview of an attachment image for the paired device = %d %s", w.Code, w.Body.String())
+	if w := serve(srv.handleFSImagePreview, paired, sharedImage); w.Code != http.StatusForbidden {
+		t.Fatalf("preview of an attachment image for a device with every grant off = %d, want 403", w.Code)
+	}
+	if w := serve(srv.handleFSDownloadBinary, execPaired, sharedImage); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), pngBytes) {
+		t.Fatalf("download of an attachment image for a device with Run Commands = %d (%d bytes)", w.Code, w.Body.Len())
+	}
+	if w := serve(srv.handleFSImagePreview, execPaired, sharedImage); w.Code != http.StatusOK {
+		t.Fatalf("preview of an attachment image for a device with Run Commands = %d %s", w.Code, w.Body.String())
+	}
+	if w := serve(srv.handleFSDownloadBinary, execPaired, privateImage); w.Code != http.StatusForbidden {
+		t.Fatalf("download of a private image for a device with Run Commands = %d, want 403", w.Code)
 	}
 }
 
@@ -297,6 +348,7 @@ func TestFileSearchSkipsKongsOwnFolderForOtherDevices(t *testing.T) {
 	above := filepath.Dir(stateDir)
 	plain := writeTestFile(t, filepath.Join(above, needle+"-note.txt"), "a plain file")
 	_, paired := zeroGrantPairedCaller(t, srv)
+	_, execPaired := execPairedCaller(t, srv)
 	anonymous := kongproto.Principal{Kind: "anonymous", Admission: kongproto.AdmissionAnonymous, Transport: "tcp"}
 
 	search := func(p kongproto.Principal) []string {
@@ -315,7 +367,12 @@ func TestFileSearchSkipsKongsOwnFolderForOtherDevices(t *testing.T) {
 		return paths
 	}
 
-	for name, caller := range map[string]kongproto.Principal{"a paired device": paired, "an anonymous client": anonymous} {
+	for name, caller := range map[string]kongproto.Principal{"a device with every grant off": paired, "an anonymous client": anonymous} {
+		if _, apiErr := fsRPC(t, srv, caller, "fs.search", kongrpc.FSSearchInput{Path: above, Query: needle, IncludeHidden: true}); apiErr == nil || apiErr.Status != http.StatusForbidden {
+			t.Fatalf("%s: fs.search = %v, want 403", name, apiErr)
+		}
+	}
+	for name, caller := range map[string]kongproto.Principal{"a device with Run Commands": execPaired} {
 		found := search(caller)
 		if !slices.Contains(found, plain) {
 			t.Fatalf("%s: an ordinary file next to the state directory was not found, got %v", name, found)

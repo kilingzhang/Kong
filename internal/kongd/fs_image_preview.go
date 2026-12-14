@@ -265,7 +265,12 @@ func (s *Server) handleFSImagePreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "path is required", http.StatusBadRequest)
 		return
 	}
-	targetPath, _, apiErr := s.resolveFSPathForCaller(principalFromContext(r.Context()), rawPath)
+	p := principalFromContext(r.Context())
+	if apiErr := s.authorizeFSRead(p); apiErr != nil {
+		http.Error(w, apiErr.Message, apiErr.Status)
+		return
+	}
+	targetPath, _, apiErr := s.resolveFSPathForCaller(p, rawPath)
 	if apiErr != nil {
 		http.Error(w, apiErr.Message, apiErr.Status)
 		return

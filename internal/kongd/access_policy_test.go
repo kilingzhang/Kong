@@ -5,6 +5,7 @@ package kongd
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -357,5 +358,65 @@ func TestSharedICloudDesktopIdentityRequiresDeviceCredential(t *testing.T) {
 	}
 	if apiErr := manager.authz.Authorize(manager.Subject(devicePrincipal), remoteHostActionCapture); apiErr != nil {
 		t.Fatalf("device-bound iCloud credential must view and control: %v", apiErr)
+	}
+}
+
+// TestAgentMethodsRequireRemoteExec covers the RPC methods that create a
+// project or session, start, queue or steer a turn, and answer approvals. An
+// anonymous listener and a paired device with every grant off stop at the
+// gate; the local owner and a device with Run Commands pass it.
+func TestAgentMethodsRequireRemoteExec(t *testing.T) {
+	srv, _, _ := startLinkedTestServer(t, daemonctl.Config{})
+	pairing := srv.transports.pairing
+	pairing.mu.Lock()
+	_, zeroGrant, _, err := pairing.issueCredentialLocked(pairedCredential{Label: "Restricted phone", Kind: "paired"})
+	if err != nil {
+		pairing.mu.Unlock()
+		t.Fatal(err)
+	}
+	_, execCred, _, err := pairing.issueCredentialLocked(pairedCredential{
+		Label: "Full phone", Kind: "paired",
+		HostScreenView: true, HostDesktopControl: true, RemoteExec: true,
+	})
+	pairing.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	methods := []string{
+		"agent.project.add",
+		"agent.session.create",
+		"agent.turn.start",
+		"agent.turn.enqueue",
+		"agent.turn.steer",
+		"agent.request.respond",
+	}
+	for _, caller := range []struct {
+		name string
+		p    kongproto.Principal
+	}{
+		{"an anonymous client", kongproto.Principal{Kind: "anonymous", Admission: kongproto.AdmissionAnonymous, Transport: "tcp"}},
+		{"a paired device with every grant off", pairedPrincipal(zeroGrant.ID)},
+	} {
+		for _, method := range methods {
+			_, apiErr := srv.dispatchMethod(context.Background(), nil, caller.p, method, json.RawMessage(`{}`))
+			if apiErr == nil || apiErr.Status != http.StatusForbidden || apiErr.Message != remoteExecRefusedMessage {
+				t.Fatalf("%s: %s = %v, want the Run Commands refusal", caller.name, method, apiErr)
+			}
+		}
+	}
+
+	for _, caller := range []struct {
+		name string
+		p    kongproto.Principal
+	}{
+		{"the local owner", localTestPrincipal()},
+		{"a paired device with Run Commands", pairedPrincipal(execCred.ID)},
+	} {
+		for _, method := range methods {
+			if _, apiErr := srv.dispatchMethod(context.Background(), nil, caller.p, method, json.RawMessage(`{}`)); apiErr != nil && apiErr.Status == http.StatusForbidden && apiErr.Message == remoteExecRefusedMessage {
+				t.Fatalf("%s must pass the Run Commands gate for %s", caller.name, method)
+			}
+		}
 	}
 }
