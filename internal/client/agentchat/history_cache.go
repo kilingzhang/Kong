@@ -119,9 +119,12 @@ func nestedHistoryItemBytes(it *RenderItem) int {
 func turnCacheBytes(c *SessionTurnCache) int {
 	const ptrBytes = int(unsafe.Sizeof((*RenderItem)(nil)))
 	n := historyMapSlotBytes * (len(c.TurnFirstUserPtr) + len(c.TurnFirstUserID) + len(c.TurnStartMsCache) +
-		len(c.TurnStepSumMsCache) + len(c.TurnHasSteerCache) + len(c.TurnRealUserCache) + len(c.CachedTraceSummary))
+		len(c.TurnStepSumMsCache) + len(c.TurnRealUserCache) + len(c.CachedTraceSummary))
 	for _, chain := range c.TurnRelayChainCache {
 		n += historyMapSlotBytes + cap(chain)*int(unsafe.Sizeof(""))
+	}
+	for _, restarts := range c.TurnRestartMsCache {
+		n += historyMapSlotBytes + cap(restarts)*int(unsafe.Sizeof(int64(0)))
 	}
 	n += cap(c.CachedTurnLabels)*int(unsafe.Sizeof("")) + historyStringBytes(c.CachedTurnLabels...)
 	n += cap(c.CachedDisplayTurns) * int(unsafe.Sizeof([]TurnSegment(nil)))

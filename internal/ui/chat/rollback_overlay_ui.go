@@ -95,8 +95,9 @@ func (a *Controller) renderAgentUserMetaRow(c *ui.Context, args agentUserMetaRow
 	showWork := workMs > 0 && !live
 	canCopy := strings.TrimSpace(item.Text) != ""
 	// Rolling back is turn-level: it rewinds to before the message that started
-	// the turn. Mid-turn guidance and read-only subagent prompts show no rollback.
-	isSubagentSess := hasSess && sess.IsSubagent()
+	// the turn. Mid-turn guidance and read-only subagent prompts show no rollback,
+	// and neither does a bot's one permanent conversation.
+	isSubagentSess := hasSess && (sess.IsSubagent() || sess.IsBotChat())
 	canRollback := !isSubagentSess && sessID != "" && sv != nil && sv.Status != "running" && !(hasSess && sess.HasActiveWork()) && strings.TrimSpace(item.TurnID) != "" &&
 		!AgentIsMidTurnSteer(sv, item)
 	if sentAt == "" && !showWork && !canCopy && !canRollback {

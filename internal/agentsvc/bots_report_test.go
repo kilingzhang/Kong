@@ -23,6 +23,7 @@ type botTurnStep struct {
 	status   string // "" means completed
 	errText  string
 	startErr error
+	hold     chan struct{} // when set, the turn runs until it is closed
 }
 
 // botScriptDriver runs scripted turns for bot sessions.
@@ -109,6 +110,9 @@ func (s *botScriptSession) StartTurn(_ context.Context, req ProviderTurnRequest)
 	emit(agentproto.SessionEvent{Type: "turn_started", SessionID: sid, ThreadID: thread, TurnID: turnID, Status: "running"})
 	go func() {
 		time.Sleep(10 * time.Millisecond)
+		if step.hold != nil {
+			<-step.hold
+		}
 		if step.tokens > 0 {
 			svc.ObserveStep(context.Background(), sid, StepEvent{TokensDelta: step.tokens})
 		}
@@ -153,14 +157,22 @@ func (c *botTestClock) Advance(d time.Duration) {
 
 func newBotReportEnv(t *testing.T) *botReportEnv {
 	t.Helper()
-	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+	return newBotReportEnvWith(t, "")
+}
+
+// newBotReportEnvWith starts the service with System One at systemOneURL, or
+// without System One when it is empty.
+func newBotReportEnvWith(t *testing.T, systemOneURL string) *botReportEnv {
+	t.Helper()
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR", "KONG_SYSTEMONE_URL"} {
 		t.Setenv(k, "")
 	}
 	clock := &botTestClock{now: time.Date(2026, 12, 14, 9, 0, 0, 0, time.Local)}
 	env := &botTestEnv{stateDir: t.TempDir()}
 	svc, err := New(Options{
-		StateDir: env.stateDir,
-		Now:      clock.Now,
+		StateDir:          env.stateDir,
+		Now:               clock.Now,
+		SystemOneEndpoint: systemOneURL,
 		OnBotsChanged: func(res agentproto.BotListResult) {
 			env.mu.Lock()
 			env.lists = append(env.lists, res)
@@ -338,6 +350,84 @@ func TestBotRoutineUpsertTiesTheTaskToItsBot(t *testing.T) {
 	}
 }
 
+// TestBotChatListsItsRoutinesAndEveryProject covers schedule_list from a bot
+// chat: no project_id lists the bot's own folder, "*" lists every project.
+func TestBotChatListsItsRoutinesAndEveryProject(t *testing.T) {
+	env := newBotReportEnv(t)
+	a := env.createBot(t, "Watcher")
+	b := env.createBot(t, "Reviewer")
+	env.addRoutine(t, a, "Morning brief")
+	env.addRoutine(t, b, "Review PRs")
+	titles := func(args string) []string {
+		t.Helper()
+		var raw json.RawMessage
+		if args != "" {
+			raw = json.RawMessage(args)
+		}
+		out, err := env.svc.HandleListScheduledTasksMCP(context.Background(), a.ChatSessionID, raw)
+		if err != nil {
+			t.Fatalf("schedule_list %s: %v", args, err)
+		}
+		var res struct {
+			Tasks []struct {
+				Title string `json:"title"`
+			} `json:"tasks"`
+		}
+		if err := json.Unmarshal(out, &res); err != nil {
+			t.Fatalf("decode %s: %v", out, err)
+		}
+		var got []string
+		for _, task := range res.Tasks {
+			got = append(got, task.Title)
+		}
+		return got
+	}
+	if got := titles(""); len(got) != 1 || got[0] != "Morning brief" {
+		t.Fatalf("schedule_list here = %v, want the bot's own routine", got)
+	}
+	if got := titles(`{"project_id":"*"}`); len(got) != 2 {
+		t.Fatalf("schedule_list * = %v, want both bots' routines", got)
+	}
+}
+
+// TestBotRoutineTurnTheUserSteersIsUserDirected covers a message the user
+// sends while a routine runs: it steers the routine, and from then on the
+// turn counts as directed by the user, so its schedule changes need no
+// confirmation.
+func TestBotRoutineTurnTheUserSteersIsUserDirected(t *testing.T) {
+	env := newBotReportEnv(t)
+	b := env.createBot(t, "Watcher")
+	task := env.addRoutine(t, b, "Hourly look")
+	hold := make(chan struct{})
+	env.driver.push(botTurnStep{hold: hold, report: &agentproto.BotReport{Status: agentproto.BotReportNothing, Headline: "Nothing new"}, reply: "Checked."})
+	if _, err := env.svc.RunScheduledTaskNow(context.Background(), task.ID); err != nil {
+		t.Fatalf("RunScheduledTaskNow: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for env.svc.TurnOrigin(b.ChatSessionID) == "" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := env.svc.TurnOrigin(b.ChatSessionID); got != TurnOriginScheduled {
+		t.Fatalf("routine turn origin = %q, want scheduled", got)
+	}
+	if env.svc.TurnUserDirected(b.ChatSessionID) {
+		t.Fatal("a routine turn counted as directed by the user before the user wrote")
+	}
+	_, _, steered, err := env.svc.SteerTurnDetailed(context.Background(), agentproto.StartTurnOptions{SessionID: b.ChatSessionID, Prompt: "Move the brief to 9"})
+	if err != nil || !steered {
+		t.Fatalf("SteerTurnDetailed = steered %v, err %v; want the message steered into the routine", steered, err)
+	}
+	if !env.svc.TurnUserDirected(b.ChatSessionID) {
+		t.Fatal("a routine turn the user steered should count as directed by the user")
+	}
+	close(hold)
+	env.waitReports(t, b.ID, 1)
+	waitForSessionIdle(t, env.svc, b.ChatSessionID)
+	if env.svc.TurnUserDirected(b.ChatSessionID) {
+		t.Fatal("no turn is running, so nothing is directed by the user")
+	}
+}
+
 func TestBotRoutineReportsSetUnreadAndAttention(t *testing.T) {
 	env := newBotReportEnv(t)
 	b := env.createBot(t, "Watcher")
@@ -504,7 +594,7 @@ func TestBotNewThreadRoutineStartsBotWork(t *testing.T) {
 // from bot work saves an ordinary task.
 func TestBotScheduleSaveFromChatMakesARoutine(t *testing.T) {
 	env := newBotReportEnv(t)
-	b := env.createBot(t, "Chief")
+	b := env.createBot(t, "Helper")
 	args := json.RawMessage(`{"title":"Hourly check","prompt":"Check the release.","schedule":{"type":"interval","every_ms":3600000}}`)
 	raw, err := env.svc.HandleScheduleTaskMCP(context.Background(), b.ChatSessionID, args)
 	if err != nil {
@@ -525,5 +615,157 @@ func TestBotScheduleSaveFromChatMakesARoutine(t *testing.T) {
 	}
 	if v := env.view(t, b.ID); v.RoutineCount != 1 {
 		t.Fatalf("routine count = %d, want 1", v.RoutineCount)
+	}
+}
+
+func TestAssistantStartsWithBriefHeartbeatAndAHello(t *testing.T) {
+	for _, tc := range []struct {
+		lang, name, brief, heartbeat string
+	}{
+		{"en", "Assistant", "Morning brief", "Heartbeat"},
+		{"zh-Hans", "助理", "早报", "心跳"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			env := newBotReportEnv(t)
+			// The hello is a chat message: even a bot_report call makes no report.
+			env.driver.push(botTurnStep{reply: "Hi, I'm your assistant.", report: &agentproto.BotReport{Status: agentproto.BotReportUpdate, Headline: "Hello"}})
+			in := blankBotInput(tc.name)
+			in.Main, in.Language, in.DecidesFor = true, tc.lang, agentproto.BotDecidesAll
+			b, err := env.svc.UpsertBot(context.Background(), in)
+			if err != nil {
+				t.Fatalf("UpsertBot: %v", err)
+			}
+			if !b.Main || b.Language != tc.lang || b.DecidesFor != agentproto.BotDecidesAll {
+				t.Fatalf("bot = %+v, want the assistant in %s deciding for everything", b.Bot, tc.lang)
+			}
+			got, err := env.svc.BotInstructions(b.ID)
+			if err != nil || got.Text != assistantInstructions(tc.name) || !strings.HasPrefix(got.Text, "# "+tc.name+"\n") {
+				t.Fatalf("instructions = %q, %v; want the assistant BOT.md", got.Text, err)
+			}
+			// The hello runs at once, as a hidden prompt with the real schedule.
+			deadline := time.Now().Add(3 * time.Second)
+			for env.driver.lastPrompt() == "" && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			waitForSessionIdle(t, env.svc, b.ChatSessionID)
+			hello, ok := agentproto.ParseSystemEventPrompt(env.driver.lastPrompt())
+			if !ok || hello.Kind != agentproto.TurnItemSourceBotHello ||
+				!strings.Contains(hello.Body, "check in every 15 minutes and send a morning brief at 08:30") {
+				t.Fatalf("first turn prompt = %q, want the hello with the schedule", env.driver.lastPrompt())
+			}
+			if got := turnOriginForPrompt(env.chat(t, b), env.driver.lastPrompt(), false); got != TurnOriginHello {
+				t.Fatalf("hello origin = %q, want %q", got, TurnOriginHello)
+			}
+			time.Sleep(50 * time.Millisecond)
+			if got := env.reports(b.ID); len(got) != 0 {
+				t.Fatalf("reports = %+v, want none from the hello", got)
+			}
+			if got := env.reportEvents(t, b); len(got) != 0 {
+				t.Fatalf("report events = %+v, want none from the hello", got)
+			}
+			var brief, heartbeat *agentproto.ScheduledTask
+			for _, task := range env.svc.ListScheduledTasks().Tasks {
+				if task.BotID != b.ID {
+					continue
+				}
+				task := task
+				switch task.Schedule.Type {
+				case agentproto.ScheduleTypeFixedTime:
+					brief = &task
+				case agentproto.ScheduleTypeInterval:
+					heartbeat = &task
+				default:
+					t.Fatalf("unexpected routine %+v", task)
+				}
+			}
+			if brief == nil || brief.Title != tc.brief || !brief.Enabled || brief.Schedule.TimeOfDay != assistantBriefTime ||
+				brief.ThreadMode != agentproto.ScheduledThreadModeContinue || brief.SessionID != b.ChatSessionID || brief.RunCount != 0 {
+				t.Fatalf("brief = %+v, want an enabled %q at 08:30 in the chat that has not run", brief, tc.brief)
+			}
+			if heartbeat == nil || heartbeat.Title != tc.heartbeat || !heartbeat.Enabled || heartbeat.Schedule.EveryMs != agentproto.DefaultBotHeartbeatEveryMs ||
+				heartbeat.SessionID != b.ChatSessionID || heartbeat.RunCount != 0 || heartbeat.Prompt != assistantHeartbeatPrompt {
+				t.Fatalf("heartbeat = %+v, want an enabled %q every 15 minutes in the chat", heartbeat, tc.heartbeat)
+			}
+			if v := env.view(t, b.ID); v.HeartbeatTaskID != heartbeat.ID || v.RoutineCount != 1 {
+				t.Fatalf("view = heartbeat %q, %d routines; want the heartbeat %q and only the brief counted", v.HeartbeatTaskID, v.RoutineCount, heartbeat.ID)
+			}
+
+			// One assistant per computer.
+			second := blankBotInput("Second")
+			second.Main = true
+			if _, err := env.svc.UpsertBot(context.Background(), second); !errors.Is(err, agentproto.ErrBotMainExists) {
+				t.Fatalf("second assistant err = %v, want ErrBotMainExists", err)
+			}
+			// An extra bot keeps the short placeholder and gets no routine.
+			extra := env.createBot(t, "Plain")
+			if extra.Main {
+				t.Fatal("extra bot marked main")
+			}
+			if got, _ := env.svc.BotInstructions(extra.ID); got.Text != botBlankInstructions("Plain") {
+				t.Fatalf("extra instructions = %q", got.Text)
+			}
+			for _, task := range env.svc.ListScheduledTasks().Tasks {
+				if task.BotID == extra.ID {
+					t.Fatalf("extra bot got routine %+v", task)
+				}
+			}
+		})
+	}
+}
+
+func TestBotIntervalRoutinesSkipQuietHours(t *testing.T) {
+	env := newBotReportEnv(t)
+	b := env.createBot(t, "Watcher") // quiet 22:00 to 08:00; the clock starts at 09:00
+	task := env.addRoutine(t, b, "Hourly look")
+	env.clock.Advance(13*time.Hour + 30*time.Minute) // 22:30
+	env.svc.RunDueScheduledWork(context.Background())
+	got := env.svc.ListScheduledTasks().Tasks[0]
+	if got.RunCount != 0 || got.NextRunAt == task.NextRunAt || got.NextRunAt == "" || got.LastRunError != "" {
+		t.Fatalf("interval routine during quiet hours = %+v, want skipped with the next run kept", got)
+	}
+	env.driver.push(botTurnStep{report: &agentproto.BotReport{Status: agentproto.BotReportNothing, Headline: "Quiet"}})
+	env.clock.Advance(10 * time.Hour) // 08:30 the next day
+	env.svc.RunDueScheduledWork(context.Background())
+	env.waitReports(t, b.ID, 1)
+	if got := env.svc.ListScheduledTasks().Tasks[0]; got.RunCount != 1 {
+		t.Fatalf("interval routine after quiet hours ran %d times, want 1", got.RunCount)
+	}
+}
+
+func TestBotViewListsRecentReportsNewestFirst(t *testing.T) {
+	env := newBotReportEnv(t)
+	b := env.createBot(t, "Watcher")
+	task := env.addRoutine(t, b, "Hourly check")
+	env.driver.push(botTurnStep{report: &agentproto.BotReport{Status: agentproto.BotReportNeedsYou, Headline: "Release waits on you"}})
+	env.runRoutine(t, b, task)
+	env.clock.Advance(time.Minute)
+	env.driver.push(botTurnStep{report: &agentproto.BotReport{Status: agentproto.BotReportNothing, Headline: "Nothing changed"}})
+	env.runRoutine(t, b, task)
+	v := env.view(t, b.ID)
+	// The unread needs-you report stays the latest line over the later quiet check.
+	if v.LatestReportStatus != agentproto.BotReportNeedsYou || v.LatestHeadline != "Release waits on you" {
+		t.Fatalf("latest = %q %q, want the unread needs-you report", v.LatestReportStatus, v.LatestHeadline)
+	}
+	if len(v.RecentReports) != 2 || v.RecentReports[0].Status != agentproto.BotReportNothing ||
+		v.RecentReports[1].Status != agentproto.BotReportNeedsYou || v.RecentReports[1].RoutineTitle != "Hourly check" ||
+		v.RecentReports[0].ID == "" || v.RecentReports[0].ID == v.RecentReports[1].ID {
+		t.Fatalf("recent = %+v, want both reports newest first with their routine", v.RecentReports)
+	}
+	if !v.RecentReports[1].Unread || v.RecentReports[0].Unread || v.AttentionCount != 1 {
+		t.Fatalf("recent = %+v attention %d, want the needs-you report unread", v.RecentReports, v.AttentionCount)
+	}
+}
+
+func TestHeartbeatCadence(t *testing.T) {
+	for everyMs, want := range map[int64]string{
+		15 * 60_000:  "every 15 minutes",
+		30 * 60_000:  "every 30 minutes",
+		60 * 60_000:  "every hour",
+		120 * 60_000: "every 2 hours",
+		90 * 60_000:  "every 90 minutes",
+	} {
+		if got := heartbeatCadence(everyMs); got != want {
+			t.Errorf("heartbeatCadence(%d) = %q, want %q", everyMs, got, want)
+		}
 	}
 }

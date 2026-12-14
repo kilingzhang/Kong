@@ -51,15 +51,16 @@ type mcpToolAnnotation struct {
 	ReadOnlyHint bool `json:"readOnlyHint"`
 }
 
-// readOnlyToolNames reports the registered tools whose declared risk is read.
-// Their calls only inspect state inside Kong, so clients can run them without
-// asking for a separate approval the gateway already covers.
-func (g *Gateway) readOnlyToolNames() map[string]bool {
+// promptFreeToolNames reports the registered tools clients may run without
+// asking: tools whose declared risk is read, which only inspect state inside
+// Kong, and tools marked NoEnginePrompt, which only touch the caller's own
+// turn. The gateway already checks both, so a client prompt adds nothing.
+func (g *Gateway) promptFreeToolNames() map[string]bool {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	out := make(map[string]bool, len(g.tools))
 	for name, entry := range g.tools {
-		if entry != nil && entry.decl.Risk == agentproto.CapabilityRiskRead {
+		if entry != nil && (entry.decl.Risk == agentproto.CapabilityRiskRead || entry.decl.NoEnginePrompt) {
 			out[name] = true
 		}
 	}
@@ -180,7 +181,7 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 			}
 		}
 		wireTools := make([]mcpToolWire, 0, len(visible))
-		readOnly := g.readOnlyToolNames()
+		promptFree := g.promptFreeToolNames()
 		for _, t := range visible {
 			if directOnly && !directSet[t.Name] {
 				continue
@@ -197,7 +198,7 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 				Description: t.Description,
 				InputSchema: schema,
 			}
-			if readOnly[t.Name] {
+			if promptFree[t.Name] {
 				tool.Annotations = &mcpToolAnnotation{ReadOnlyHint: true}
 			}
 			wireTools = append(wireTools, tool)

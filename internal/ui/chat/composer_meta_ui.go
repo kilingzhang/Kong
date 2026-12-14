@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/pixelart"
 	worktreeui "kong/internal/ui/chat/worktree"
@@ -370,49 +371,25 @@ func (a *Controller) renderComposerMetaRightCluster(c *ui.Context, args composer
 	})
 
 	rightCluster := func() {
-		// A bot's permissions are a bot setting, raised only with a
-		// confirmation on its page, so its chat shows no permissions picker.
-		if !a.isBotChatBlock(blk) {
-			sandbox := a.AgentSandboxSelect(c.Key("composer-sandbox-"+blk.ID), t, p, tones, tx, AgentSandboxSelectProps{
-				ServerID:  args.MetaSID,
-				Engine:    args.EffEngine,
-				Cwd:       args.ProjRoot,
-				Selected:  &pv.PickerUI.SandboxOverride,
-				Effective: args.EffSandbox,
-				IconOnly:  args.CompactSideChat,
-				OnSelect: func(string) {
-					a.AgentRememberComposerSelection(blk, pv)
-					a.agentSyncSessionSelectionIfEligible(blk, pv)
-				},
-			})
-			sandbox.KeepFocus()
-			if a.Host.Viewport().DockedComposer {
-				sandbox.Shrink(1)
-			}
+		sandbox := a.AgentSandboxSelect(c.Key("composer-sandbox-"+blk.ID), t, p, tones, tx, AgentSandboxSelectProps{
+			ServerID:  args.MetaSID,
+			Engine:    args.EffEngine,
+			Cwd:       args.ProjRoot,
+			Selected:  &pv.PickerUI.SandboxOverride,
+			Effective: args.EffSandbox,
+			IconOnly:  args.CompactSideChat,
+			OnSelect: func(string) {
+				a.AgentRememberComposerSelection(blk, pv)
+				a.agentSyncSessionSelectionIfEligible(blk, pv)
+			},
+		})
+		sandbox.KeepFocus()
+		if a.Host.Viewport().DockedComposer {
+			sandbox.Shrink(1)
 		}
 		a.renderAgentContextRingControl(c, agentContextRingArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sv: sv, DisableMotion: args.DisableMotion})
-		if a.Host.Viewport().KeyboardOpen || (pv.CompFocus.ComposerFocused && (a.Host.UsesPhoneSessionRoot() || !a.Host.IsDesktopPlatform())) {
-			kbH := args.MetaCtrlH
-			kbW := kbH
-			if args.CompactDocked {
-				kbW = max(float32(36), kbH)
-			}
-			hideKB := ui.ButtonBase(c.Key("composer-dismiss-kb-"+blk.ID)).
-				Size(kbW, kbH).Radius(8).Center().Shrink(0).KeepFocus().
-				Label(tx.AgentHideKeyboard()).Tooltip(tx.AgentHideKeyboard())
-			if hideKB.Pressed() {
-				hideKB.Background(p.Pressed)
-			} else if hideKB.Hovered() {
-				hideKB.Background(surf.RowHover)
-			} else if args.CompactDocked {
-				hideKB.Background(p.SurfaceSubtle)
-			}
-			hideKB.Children(func() {
-				kit.RenderDisclosureChevron(c, 12, 1, 90, tones.Secondary)
-			})
-			hideKB.OnClick(func() {
-				a.Host.BlurFocusedInputs(c)
-			})
+		if a.composerShowsHideKeyboard(pv) {
+			a.renderComposerHideKeyboard(c, composerHideKeyboardArgs{P: p, Tones: tones, Surf: surf, Tx: tx, Blk: blk, Height: args.MetaCtrlH, CompactDocked: args.CompactDocked})
 		}
 	}
 	if args.WrapActionsRow {
@@ -576,6 +553,57 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 			a.applyComposerSelectionReset(blk, pv)
 		},
 	})
+}
+
+// composerShowsHideKeyboard reports whether the composer offers a button that
+// dismisses the on-screen keyboard.
+func (a *Controller) composerShowsHideKeyboard(pv *PaneView) bool {
+	return a.Host.Viewport().KeyboardOpen || (pv.CompFocus.ComposerFocused && (a.Host.UsesPhoneSessionRoot() || !a.Host.IsDesktopPlatform()))
+}
+
+type composerHideKeyboardArgs struct {
+	P             kit.Palette
+	Tones         kit.AgentTones
+	Surf          kit.AgentSurfaceSpec
+	Tx            locales.Messages
+	Blk           *kit.UIBlock
+	Height        float32
+	CompactDocked bool
+}
+
+func (a *Controller) renderComposerHideKeyboard(c *ui.Context, args composerHideKeyboardArgs) {
+	p, tx := args.P, args.Tx
+	kbH := args.Height
+	kbW := kbH
+	if args.CompactDocked {
+		kbW = max(float32(36), kbH)
+	}
+	hideKB := ui.ButtonBase(c.Key("composer-dismiss-kb-"+args.Blk.ID)).
+		Size(kbW, kbH).Radius(8).Center().Shrink(0).KeepFocus().
+		Label(tx.AgentHideKeyboard()).Tooltip(tx.AgentHideKeyboard())
+	if hideKB.Pressed() {
+		hideKB.Background(p.Pressed)
+	} else if hideKB.Hovered() {
+		hideKB.Background(args.Surf.RowHover)
+	} else if args.CompactDocked {
+		hideKB.Background(p.SurfaceSubtle)
+	}
+	hideKB.Children(func() {
+		kit.RenderDisclosureChevron(c, 12, 1, 90, args.Tones.Secondary)
+	})
+	hideKB.OnClick(func() {
+		a.Host.BlurFocusedInputs(c)
+	})
+}
+
+// botChatPlaceholder invites a message to the bot by name. The chat title
+// follows the bot's name.
+func botChatPlaceholder(tx locales.Messages, sess agentproto.Session) string {
+	name := strings.TrimSpace(sess.Title)
+	if name == "" {
+		name = tx.BotsAssistantName()
+	}
+	return tx.BotsMessagePlaceholder(name)
 }
 
 // isBotChatBlock reports whether blk shows a bot's permanent chat.

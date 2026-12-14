@@ -2,19 +2,14 @@
 
 package agentsvc
 
-// Temporary until groups 2 to 6 land. Delete this file when they do.
+// Temporary until groups 4 (phone alerts) and 6 (decisions) land. Delete
+// this file when they do.
 
-import (
-	"context"
-	"kong/internal/agentproto"
-)
+import "context"
 
 type botAlertRecord struct{}
 
-const chiefOfStaffInstructions = ""
-
-func (s *Service) archiveInterruptedDecisionChats()                {}
-func (s *Service) createChiefOfStaffRoutines(agentproto.Bot) error { return nil }
-func (s *Service) cancelBotDecisions(string)                       {}
-func (s *Service) dropBotAlerts(context.Context, string)           {}
-func (s *Service) botAlertsAvailable() bool                        { return false }
+func (s *Service) archiveInterruptedDecisionChats()      {}
+func (s *Service) cancelBotDecisions(string)             {}
+func (s *Service) dropBotAlerts(context.Context, string) {}
+func (s *Service) botAlertsAvailable() bool              { return false }

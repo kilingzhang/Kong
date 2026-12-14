@@ -68,19 +68,57 @@ func clickRightmostNamed(t *testing.T, tt *ui.Tester, label string) {
 	tt.Frame()
 }
 
-func TestDesktopBotPageAndActions(t *testing.T) {
-	a, gw, tt, tx := newBotsDesktopTestApp(t)
-	chief := phoneTestBot("b1", "Chief of staff", "Keeps watch over all your work", agentproto.BotStateQuiet, "Two PRs are ready for review", 0x5eed01, 1)
-	chief.Template = agentproto.BotTemplateChiefOfStaff
-	chief.DecidesFor = agentproto.BotDecidesAll
-	chief.UsageTokens7d = 182_400
-	reviewer := phoneTestBot("b2", "Reviewer", "Reviews every PR", agentproto.BotStateWorking, "", 0x5eed02, 2)
-	// One piece of work the Chief of staff started.
-	seedBotsWithWork(a, gw, []agentproto.Session{{
-		ID: "work-1", ProjectID: "proj-1", Title: "Triage flaky upload test", Status: "idle", BotID: "b1",
-		UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex}, UpdatedAt: time.Now().UnixMilli(),
-	}}, chief, reviewer)
+// testAssistant is the assistant the desktop and phone tests seed.
+func testAssistant(state, headline string) agentproto.BotView {
+	v := phoneTestBot("b1", "Assistant", "", state, headline, 0x5eed01, 1)
+	v.Main = true
+	v.DecidesFor = agentproto.BotDecidesAll
+	v.RuntimeMode = agentproto.RuntimeModeFullAccess
+	v.Language = "en"
+	v.HeartbeatTaskID = "task-heartbeat"
+	return v
+}
 
+// assistantRoutines are the brief and the heartbeat a new assistant gets.
+func assistantRoutines() []agentproto.ScheduledTask {
+	now := time.Now()
+	return []agentproto.ScheduledTask{
+		{ID: "task-brief", BotID: "b1", Title: "Morning brief", Prompt: "Write my morning brief.", Enabled: true,
+			ProjectID: "proj-b1", SessionID: "chat-b1", ThreadMode: agentproto.ScheduledThreadModeContinue,
+			Schedule:  agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeFixedTime, TimeOfDay: "08:30"},
+			NextRunAt: agentproto.FormatScheduledISO(now.Add(20 * time.Hour)), CreatedAt: agentproto.FormatScheduledISO(now.Add(-time.Hour))},
+		{ID: "task-heartbeat", BotID: "b1", Title: "Heartbeat", Prompt: "Heartbeat. Go over what changed.", Enabled: true,
+			ProjectID: "proj-b1", SessionID: "chat-b1", ThreadMode: agentproto.ScheduledThreadModeContinue,
+			Schedule:  agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeInterval, EveryMs: agentproto.DefaultBotHeartbeatEveryMs},
+			NextRunAt: agentproto.FormatScheduledISO(now.Add(12 * time.Minute)), CreatedAt: agentproto.FormatScheduledISO(now.Add(-time.Hour + time.Second))},
+	}
+}
+
+// rightmostAccess finds the rightmost element named label, which is the one
+// in the right panel when the sidebar shows the same words.
+func rightmostAccess(tt *ui.Tester, label string) ui.AccessInfo {
+	var best ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Name == label && info.Bounds.W > 0 && info.Bounds.X >= best.Bounds.X {
+			best = info
+		}
+	}
+	return best
+}
+
+func clickNamed(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
+	t.Helper()
+	clickAccessCenter(t, tt, role, name)
+	tt.Frame()
+	tt.Frame()
+}
+
+// TestDesktopAssistantIntroStartsTheAssistant follows the first run: the Get
+// started row, the introduction, and Start, which creates the assistant with
+// its defaults and opens its chat.
+func TestDesktopAssistantIntroStartsTheAssistant(t *testing.T) {
+	a, gw, tt, tx := newBotsDesktopTestApp(t)
+	seedPhoneBots(a, gw)
 	var upserts []agentproto.BotUpsertInput
 	gw.Handle("agent.bots.upsert", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var in agentproto.BotUpsertInput
@@ -88,9 +126,176 @@ func TestDesktopBotPageAndActions(t *testing.T) {
 			return nil, err
 		}
 		upserts = append(upserts, in)
-		v := chief
-		v.Name, v.Role, v.DecidesFor = in.Name, in.Role, in.DecidesFor
+		v := phoneTestBot("b9", in.Name, in.Role, agentproto.BotStateWorking, "", in.AvatarSeed, 9)
+		v.Main = in.Main
 		return v, nil
+	})
+	tt.Frame()
+	tt.Frame()
+
+	var row ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == tx.BotsAssistantName() && info.Description == tx.BotsAssistantGetStarted() {
+			row = info
+		}
+	}
+	if row.Bounds.W == 0 {
+		t.Fatalf("missing the Get started row; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-assistant-get-started", tt)
+	tt.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+	tt.Frame()
+	tt.Frame()
+	if !a.botsUI().Intro.Open {
+		t.Fatal("Get started should open the introduction")
+	}
+	for _, want := range []string{tx.BotsIntroTitle(), tx.BotsIntroWatch(), tx.BotsIntroBrief(), tx.BotsIntroNeedsYou(), tx.BotsIntroStart()} {
+		if !tt.HasText(want) {
+			t.Fatalf("introduction misses %q; texts=%v", want, tt.Texts())
+		}
+	}
+	if !tt.HasText(tx.BotsIntroFootnote(a.gwMgr().ServerLabel(localServerID), "Codex")) {
+		t.Fatalf("introduction should say where it runs; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-assistant-intro", tt)
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-assistant-intro-dark", tt)
+	a.prefs.Interface.Scheme = 1
+	tt.Frame()
+
+	clickNamed(t, tt, ui.RoleButton, tx.BotsIntroStart())
+	if len(upserts) != 1 {
+		t.Fatalf("expected one upsert, got %d", len(upserts))
+	}
+	in := upserts[0]
+	if !in.Main || in.Name != tx.BotsAssistantName() || in.Language != "en" || in.RuntimeMode != agentproto.RuntimeModeFullAccess ||
+		in.DecidesFor != agentproto.BotDecidesAll || !in.Enabled || in.AvatarSeed == 0 || in.QuietHours != agentproto.DefaultBotQuietHours() {
+		t.Fatalf("unexpected assistant input %+v", in)
+	}
+	if agentproto.EngineForProfile(in.Profile) != agentproto.EngineCodex {
+		t.Fatalf("expected the default engine, got %+v", in.Profile)
+	}
+	if a.botsUI().Intro.Open {
+		t.Fatal("the introduction should close after Start")
+	}
+	if got := phoneFocusedChatSession(a); got != "chat-b9" {
+		t.Fatalf("expected the assistant chat to open, got %q", got)
+	}
+}
+
+// TestDesktopAssistantStartsWithoutAnyProject covers a fresh install: the
+// assistant needs no project, so its row shows before one is added, and its
+// chat opens in the pane that otherwise asks for a folder.
+func TestDesktopAssistantStartsWithoutAnyProject(t *testing.T) {
+	a, gw, tt, tx := newBotsDesktopTestApp(t)
+	seedBotHost(a, gw, nil, nil)
+	gw.Handle("agent.bots.upsert", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in agentproto.BotUpsertInput
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, err
+		}
+		v := testAssistant(agentproto.BotStateWorking, "")
+		v.AvatarSeed = in.AvatarSeed
+		seedBotHost(a, gw, nil, nil, v)
+		return v, nil
+	})
+	tt.Frame()
+	tt.Frame()
+
+	if !tt.HasText(tx.AgentNoProjectsHint()) || !tt.HasText(tx.AgentEmptyNoProjectTitle()) {
+		t.Fatalf("expected the fresh install screen; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-assistant-fresh-install", tt)
+	clickNamed(t, tt, ui.RoleButton, tx.BotsAssistantName())
+	clickNamed(t, tt, ui.RoleButton, tx.BotsIntroStart())
+	if got := phoneFocusedChatSession(a); got != "chat-b1" {
+		t.Fatalf("expected the assistant chat to open, got %q", got)
+	}
+	tt.Frame()
+	if tt.HasText(tx.AgentEmptyNoProjectTitle()) {
+		t.Fatalf("the assistant chat should replace the folder prompt; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-assistant-fresh-install-chat", tt)
+}
+
+// TestDesktopAssistantActivityAndSettings covers the Activity panel and the
+// settings behind its gear.
+func TestDesktopAssistantActivityAndSettings(t *testing.T) {
+	a, gw, tt, tx := newBotsDesktopTestApp(t)
+	now := time.Now()
+	assistant := testAssistant(agentproto.BotStateNeedsYou, "Release waits on you")
+	assistant.AttentionCount, assistant.UnreadCount = 1, 1
+	assistant.LatestReportStatus, assistant.LatestReportAt = agentproto.BotReportNeedsYou, now.Add(-10*time.Minute).UnixMilli()
+	assistant.UsageTokens7d = 182_400
+	assistant.Heartbeat = agentproto.BotHeartbeatStatus{LastAtMs: now.Add(-4 * time.Minute).UnixMilli(), ChecksToday: 18, WakesToday: 2}
+	assistant.Watch = []agentproto.BotWatchItem{
+		{ID: "w_pr", Text: "Check whether PR 12 merged", EveryMinutes: 60, AddedAtMs: now.Add(-2 * time.Hour).UnixMilli()},
+		{ID: "w_rel", Text: "Tell me when the release session finishes", AddedAtMs: now.Add(-time.Hour).UnixMilli()},
+	}
+	assistant.RecentReports = []agentproto.BotReportSummary{
+		{ID: "t3", TurnID: "t3", Status: agentproto.BotReportNeedsYou, Headline: "Release waits on you", RoutineTitle: "Heartbeat", AtMs: now.Add(-10 * time.Minute).UnixMilli(), Unread: true},
+		{ID: "t2", TurnID: "t2", Status: agentproto.BotReportNothing, Headline: "Quiet", RoutineTitle: "Heartbeat", AtMs: now.Add(-3 * time.Hour).UnixMilli()},
+		{ID: "t1", TurnID: "t1", Status: agentproto.BotReportUpdate, Headline: "Two PRs merged overnight", RoutineTitle: "Morning brief", AtMs: now.Add(-5 * time.Hour).UnixMilli()},
+	}
+	reviewer := phoneTestBot("b2", "Reviewer", "Reviews every PR", agentproto.BotStateQuiet, "", 0x5eed02, 2)
+	seedBotsWithWork(a, gw, []agentproto.Session{
+		{ID: "work-1", ProjectID: "proj-1", Title: "Triage flaky upload test", Status: "idle", BotID: "b1",
+			UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex}, UpdatedAt: now.Add(-time.Hour).UnixMilli()},
+		{ID: "work-2", ProjectID: "proj-1", Title: "Bump the release notes", Status: "running", BotID: "b1",
+			UserSelection: agentproto.ExecutionProfile{Driver: agentproto.EngineCodex}, UpdatedAt: now.UnixMilli()},
+	}, assistant, reviewer)
+	tasks := assistantRoutines()
+	gw.Handle("agent.scheduled_tasks.list", func(context.Context, string, json.RawMessage) (any, error) {
+		return agentproto.ScheduledTaskListResult{Tasks: tasks, TimeZone: "UTC"}, nil
+	})
+	var toggles []agentproto.ScheduledTaskSetEnabledInput
+	gw.Handle("agent.scheduled_tasks.set_enabled", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in agentproto.ScheduledTaskSetEnabledInput
+		_ = json.Unmarshal(params, &in)
+		toggles = append(toggles, in)
+		for i := range tasks {
+			if tasks[i].ID == in.ID {
+				tasks[i].Enabled = in.Enabled
+				return map[string]any{"task": tasks[i]}, nil
+			}
+		}
+		return nil, nil
+	})
+	var routineUpserts []agentproto.ScheduledTaskUpsertInput
+	gw.Handle("agent.scheduled_tasks.upsert", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in agentproto.ScheduledTaskUpsertInput
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, err
+		}
+		routineUpserts = append(routineUpserts, in)
+		for i := range tasks {
+			if tasks[i].ID == in.ID {
+				tasks[i].Enabled = in.Enabled
+				tasks[i].Schedule.TimeOfDay = in.Schedule.TimeOfDay
+				tasks[i].UpdatedAt = agentproto.FormatScheduledISO(time.Now())
+				return map[string]any{"task": tasks[i]}, nil
+			}
+		}
+		return nil, nil
+	})
+	var upserts []agentproto.BotUpsertInput
+	gw.Handle("agent.bots.upsert", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in agentproto.BotUpsertInput
+		if err := json.Unmarshal(params, &in); err != nil {
+			return nil, err
+		}
+		upserts = append(upserts, in)
+		v := assistant
+		v.Name, v.Role, v.DecidesFor, v.UpdatedAt = in.Name, in.Role, in.DecidesFor, time.Now().UnixMilli()
+		return v, nil
+	})
+	var watchRemovals []agentproto.BotWatchRemoveInput
+	gw.Handle("agent.bots.watch.remove", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in agentproto.BotWatchRemoveInput
+		_ = json.Unmarshal(params, &in)
+		watchRemovals = append(watchRemovals, in)
+		return map[string]any{"ok": true}, nil
 	})
 	var deletes []string
 	gw.Handle("agent.bots.delete", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
@@ -100,7 +305,7 @@ func TestDesktopBotPageAndActions(t *testing.T) {
 		return map[string]any{"ok": true}, nil
 	})
 	gw.Handle("agent.bots.instructions.get", func(context.Context, string, json.RawMessage) (any, error) {
-		return agentproto.BotInstructionsResult{Text: "# Chief of staff\n\nTell me only what needs me.\n", Revision: 3}, nil
+		return agentproto.BotInstructionsResult{Text: "# Assistant\n\nTell me only what needs me.\n", Revision: 3}, nil
 	})
 	var saved []agentproto.BotFileSaveInput
 	gw.Handle("agent.bots.instructions.save", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
@@ -109,44 +314,22 @@ func TestDesktopBotPageAndActions(t *testing.T) {
 		saved = append(saved, in)
 		return agentproto.BotRevisionResult{Revision: in.BaseRevision + 1}, nil
 	})
-
 	tt.Frame()
 	tt.Frame()
 
-	// The sidebar row opens the bot chat, whose header names the bot.
-	var row ui.AccessInfo
-	for _, info := range tt.AccessAll() {
-		if strings.HasPrefix(info.Name, "Chief of staff") && info.Role == ui.RoleButton {
-			row = info
-			break
-		}
-	}
-	if row.Bounds.W == 0 {
-		t.Fatalf("missing the Chief of staff row; texts=%v", tt.Texts())
-	}
-	tt.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
-	tt.Frame()
-	tt.Frame()
+	// The assistant row leads the list and opens the chat.
+	clickNamed(t, tt, ui.RoleButton, "Assistant")
 	if got := phoneFocusedChatSession(a); got != "chat-b1" {
-		t.Fatalf("expected the bot chat in the pane, got %q", got)
+		t.Fatalf("expected the assistant chat in the pane, got %q", got)
 	}
 	for _, mode := range []string{tx.AgentSandboxWorkspaceWrite(), tx.AgentSandboxFullAccess()} {
 		if tt.HasText(mode) {
 			t.Fatalf("a bot chat's composer must not offer permissions (%q); texts=%v", mode, tt.Texts())
 		}
 	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat", tt)
 
-	// The header's Bot page action opens the bot page as a right panel tab.
-	clickAccessCenter(t, tt, ui.RoleButton, tx.BotsPage())
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText(tx.BotsTabInstructions()) || !tt.HasText(tx.BotsTabWork()) || !tt.HasText(tx.BotsTabSettings()) {
-		t.Fatalf("expected the bot page tabs; texts=%v", tt.Texts())
-	}
-	if ed, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsTabInstructions()); !ok || !strings.Contains(ed.Value, "Tell me only what needs me.") {
-		t.Fatalf("expected BOT.md in the editor, got %q", ed.Value)
-	}
+	// The header's Activity action opens Activity as a right panel tab.
+	clickNamed(t, tt, ui.RoleButton, tx.BotsActivity())
 	var botSurface bool
 	for _, rp := range a.wsCtrl().RightPanels {
 		for _, s := range rp.Surfaces {
@@ -158,13 +341,161 @@ func TestDesktopBotPageAndActions(t *testing.T) {
 	if !botSurface {
 		t.Fatal("expected a bot right panel surface")
 	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-page-instructions", tt)
-
-	// Editing and saving BOT.md sends the base revision.
-	editor, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsTabInstructions())
-	if !ok {
-		t.Fatalf("missing the instructions editor; access=%v", tt.AccessAll())
+	for _, want := range []string{
+		tx.BotsActivityNeedsYou(), tx.BotsActivityRunning(), tx.BotsHeartbeat(), tx.BotsWatching(), tx.BotsActivityScheduled(), tx.BotsActivityDone(),
+		"Release waits on you", "Bump the release notes", "Morning brief",
+		tx.BotsHeartbeatLastQuiet(tx.SchedTaskRelativeAgo("4m")), tx.BotsHeartbeatToday(18, 2),
+		tx.BotsIntervalScheduleLabel(tx.BotsEveryMinutes(15)) + " · " + tx.SchedTaskNextRunFmt(tx.SchedTaskRelativeIn("12m")),
+		"Check whether PR 12 merged", tx.BotsEveryHours(1), "Tell me when the release session finishes", tx.BotsWatchOnChange(),
+		"Two PRs merged overnight", "Triage flaky upload test", tx.BotsActivityAskToSchedule("Assistant"),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("Activity misses %q; texts=%v", want, tt.Texts())
+		}
 	}
+	hbMeta := tx.BotsIntervalScheduleLabel(tx.BotsEveryMinutes(15)) + " · " + tx.SchedTaskNextRunFmt(tx.SchedTaskRelativeIn("12m"))
+	if countTestText(tt, hbMeta) != 1 || countTestText(tt, tx.BotsHeartbeat()) != 1 {
+		t.Fatalf("the heartbeat must not repeat as a routine; texts=%v", tt.Texts())
+	}
+	needs := rightmostAccess(tt, tx.BotsActivityNeedsYou()).Bounds
+	running := rightmostAccess(tt, tx.BotsActivityRunning()).Bounds
+	heartbeat := rightmostAccess(tt, tx.BotsHeartbeat()).Bounds
+	watching := rightmostAccess(tt, tx.BotsWatching()).Bounds
+	scheduled := rightmostAccess(tt, tx.BotsActivityScheduled()).Bounds
+	done := rightmostAccess(tt, tx.BotsActivityDone()).Bounds
+	if !(needs.Y < running.Y && running.Y < heartbeat.Y && heartbeat.Y < watching.Y && watching.Y < scheduled.Y && scheduled.Y < done.Y) {
+		t.Fatalf("Activity sections out of order: needs=%v running=%v heartbeat=%v watching=%v scheduled=%v done=%v",
+			needs.Y, running.Y, heartbeat.Y, watching.Y, scheduled.Y, done.Y)
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-activity", tt)
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-activity-dark", tt)
+	a.prefs.Interface.Scheme = 1
+	tt.Frame()
+
+	// The heartbeat's switch pauses it, and its menu only runs it now.
+	clickNamed(t, tt, ui.RoleSwitch, tx.SchedTaskEnableLabelFmt(tx.BotsHeartbeat()))
+	if len(toggles) != 1 || toggles[0].ID != "task-heartbeat" || toggles[0].Enabled {
+		t.Fatalf("expected the switch to pause the heartbeat, got %+v", toggles)
+	}
+	hbMenu := rightmostAccess(tt, tx.BotsRoutineActions(tx.BotsHeartbeat()))
+	tt.ClickAt(hbMenu.Bounds.X+hbMenu.Bounds.W/2, hbMenu.Bounds.Y+hbMenu.Bounds.H/2)
+	tt.Frame()
+	if got := tt.Menu(); len(got) != 1 || got[0] != tx.SchedTaskRunNowAction() {
+		t.Fatalf("heartbeat menu = %q, want only Run now", got)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	// A watch item's button removes it.
+	clickNamed(t, tt, ui.RoleButton, tx.BotsWatchRemoveItem("Tell me when the release session finishes"))
+	if len(watchRemovals) != 1 || watchRemovals[0].ID != "b1" || watchRemovals[0].ItemID != "w_rel" {
+		t.Fatalf("expected the release item removed, got %+v", watchRemovals)
+	}
+
+	// A routine's menu runs, edits, or deletes it.
+	menuBtn := rightmostAccess(tt, tx.BotsRoutineActions("Morning brief"))
+	if menuBtn.Bounds.W == 0 {
+		t.Fatalf("missing the routine menu button; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(menuBtn.Bounds.X+menuBtn.Bounds.W/2, menuBtn.Bounds.Y+menuBtn.Bounds.H/2)
+	tt.Frame()
+	if got := strings.Join(tt.Menu(), "|"); !strings.Contains(got, tx.SchedTaskRunNowAction()) || !strings.Contains(got, tx.SchedTaskEditAction()) || !strings.Contains(got, tx.SchedTaskDeleteAction()) {
+		t.Fatalf("routine menu = %q", got)
+	}
+	if err := tt.ChooseMenuItem(tx.SchedTaskEditAction()); err != nil {
+		t.Fatalf("choose Edit: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(tx.BotsRoutineEditorTitle("Assistant")) {
+		t.Fatalf("Edit should open the routine editor; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-routine-editor", tt)
+	clickNamed(t, tt, ui.RoleButton, tx.SchedTaskCancelAction())
+	if tt.HasText(tx.BotsRoutineEditorTitle("Assistant")) {
+		t.Fatal("Cancel should close the routine editor")
+	}
+
+	// The gear opens settings: brief, heartbeat, quiet hours, and pause.
+	clickNamed(t, tt, ui.RoleButton, tx.BotsSettings())
+	for _, want := range []string{tx.BotsSettingsBrief(), tx.BotsHeartbeat(), tx.BotsSettingsHeartbeatDesc(), tx.BotsQuietHours(), tx.BotsQuietHoursDesc(), tx.BotsPause(), tx.BotsSettingsAdvanced()} {
+		if !tt.HasText(want) {
+			t.Fatalf("settings miss %q; texts=%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText(tx.BotsFieldRole()) || tt.HasText(tx.BotsInstructions()) {
+		t.Fatalf("role and instructions wait under Advanced; texts=%v", tt.Texts())
+	}
+	// The heartbeat was paused above, so its interval waits until it is on again.
+	if tt.HasText(tx.BotsEveryMinutes(15)) {
+		t.Fatalf("a paused heartbeat hides its interval; texts=%v", tt.Texts())
+	}
+	clickNamed(t, tt, ui.RoleSwitch, tx.BotsHeartbeat())
+	if !tt.HasText(tx.BotsEveryMinutes(15)) {
+		t.Fatalf("the heartbeat's interval should show once it is on; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-settings", tt)
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-settings-dark", tt)
+	a.prefs.Interface.Scheme = 1
+	tt.Frame()
+
+	// Rename, turn the brief off and the heartbeat back on, then save: the bot first, then the routines.
+	nameField, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsFieldName())
+	if !ok {
+		t.Fatalf("missing the name field; access=%v", tt.AccessAll())
+	}
+	tt.ClickAt(nameField.Bounds.X+nameField.Bounds.W/2, nameField.Bounds.Y+nameField.Bounds.H/2)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("Helper")
+	tt.Frame()
+	clickNamed(t, tt, ui.RoleSwitch, tx.BotsSettingsBrief())
+	clickNamed(t, tt, ui.RoleButton, tx.BotsSave())
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	if len(upserts) != 1 || upserts[0].ID != "b1" || upserts[0].Name != "Helper" || upserts[0].DecidesFor != agentproto.BotDecidesAll || upserts[0].Confirmed {
+		t.Fatalf("expected one rename upsert for b1 that keeps coverage, got %+v", upserts)
+	}
+	if len(routineUpserts) != 2 || routineUpserts[0].ID != "task-brief" || routineUpserts[0].Enabled ||
+		routineUpserts[0].Schedule.TimeOfDay != "08:30" || !routineUpserts[0].RequireExisting || routineUpserts[0].BotID != "b1" {
+		t.Fatalf("expected the brief turned off and kept otherwise, got %+v", routineUpserts)
+	}
+	if hb := routineUpserts[1]; hb.ID != "task-heartbeat" || !hb.Enabled || hb.Schedule.EveryMs != agentproto.DefaultBotHeartbeatEveryMs ||
+		hb.Schedule.Type != agentproto.ScheduleTypeInterval || !hb.RequireExisting || hb.BotID != "b1" {
+		t.Fatalf("expected the heartbeat back on its default interval, got %+v", hb)
+	}
+
+	// Back returns to Activity, and the gear opens settings again. The
+	// pane header's action and the panel tab share its name, higher up.
+	var back ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == tx.BotsActivity() && info.Bounds.Y > back.Bounds.Y {
+			back = info
+		}
+	}
+	tt.ClickAt(back.Bounds.X+back.Bounds.W/2, back.Bounds.Y+back.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText(tx.BotsActivityScheduled()) || tt.HasText(tx.BotsSettingsAdvanced()) {
+		t.Fatalf("Back should return to Activity; texts=%v", tt.Texts())
+	}
+	clickNamed(t, tt, ui.RoleButton, tx.BotsSettings())
+
+	// Advanced holds the role, the model, BOT.md, usage, and Delete.
+	clickNamed(t, tt, ui.RoleButton, tx.BotsSettingsAdvanced())
+	if ed, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsInstructions()); !ok || !strings.Contains(ed.Value, "Tell me only what needs me.") {
+		t.Fatalf("expected BOT.md under Advanced, got %q", ed.Value)
+	}
+	if !tt.HasText(tx.BotsUsageTokens(kit.FormatCompactTokenCount(182_400))) {
+		t.Fatalf("expected 7-day usage under Advanced; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-settings-advanced", tt)
+	editor, _ := tt.AccessByRole(ui.RoleTextField, tx.BotsInstructions())
 	tt.ClickAt(editor.Bounds.X+editor.Bounds.W/2, editor.Bounds.Y+editor.Bounds.H-12)
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyDown)
@@ -176,59 +507,33 @@ func TestDesktopBotPageAndActions(t *testing.T) {
 		t.Fatalf("expected one instructions save on revision 3, got %+v", saved)
 	}
 
-	// The Work tab lists what the bot started.
-	clickRightmostNamed(t, tt, tx.BotsTabWork())
-	tt.Frame()
-	if !tt.HasText("Triage flaky upload test") {
-		t.Fatalf("expected the bot's work on the Work tab; texts=%v", tt.Texts())
+	// Delete, at the end of Advanced, asks first, then deletes.
+	for i := 0; i < 10; i++ {
+		if btn := rightmostAccess(tt, tx.BotsDelete()); btn.Bounds.W > 0 && btn.Bounds.Y+btn.Bounds.H < 800 {
+			break
+		}
+		// The right panel holds the right edge of the window.
+		tt.Move(1180, 400)
+		tt.Scroll(1180, 400, 0, 200)
+		tt.Frame()
 	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-page-work", tt)
-
-	// Settings: rename and save.
-	clickRightmostNamed(t, tt, tx.BotsTabSettings())
-	tt.Frame()
-	if !tt.HasText(tx.BotsUsageTokens(kit.FormatCompactTokenCount(182_400))) {
-		t.Fatalf("expected 7-day usage on the Settings tab; texts=%v", tt.Texts())
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-settings-advanced-end", tt)
+	clickNamed(t, tt, ui.RoleButton, tx.BotsDelete())
+	if len(deletes) != 0 || !tt.HasText(tx.BotsDeleteConfirmTitle("Helper")) {
+		t.Fatalf("delete must ask first; deletes=%v texts=%v", deletes, tt.Texts())
 	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-page-settings", tt)
-	nameField, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsFieldName())
-	if !ok {
-		t.Fatalf("missing the name field; access=%v", tt.AccessAll())
-	}
-	tt.ClickAt(nameField.Bounds.X+nameField.Bounds.W/2, nameField.Bounds.Y+nameField.Bounds.H/2)
-	tt.Frame()
-	tt.Key(ui.Cmd, ui.KeyA)
-	tt.Type("Chief")
-	tt.Frame()
-	clickAccessCenter(t, tt, ui.RoleButton, tx.BotsSave())
-	tt.Frame()
-	if len(upserts) != 1 || upserts[0].ID != "b1" || upserts[0].Name != "Chief" {
-		t.Fatalf("expected one rename upsert for b1, got %+v", upserts)
-	}
-	if upserts[0].DecidesFor != agentproto.BotDecidesAll || upserts[0].Confirmed {
-		t.Fatalf("a rename must keep coverage and need no confirmation, got %+v", upserts[0])
-	}
-
-	// Delete asks first, then deletes.
-	clickAccessCenter(t, tt, ui.RoleButton, tx.BotsDelete())
-	tt.Frame()
-	if !tt.HasText(tx.BotsDeleteConfirmTitle("Chief")) {
-		t.Fatalf("expected the delete confirmation; texts=%v", tt.Texts())
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-delete-confirm", tt)
-	if len(deletes) != 0 {
-		t.Fatal("delete must wait for confirmation")
-	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.BotsDeleteAction())
-	tt.Frame()
+	clickNamed(t, tt, ui.RoleButton, tx.BotsDeleteAction())
 	if len(deletes) != 1 || deletes[0] != "b1" {
 		t.Fatalf("expected agent.bots.delete for b1, got %v", deletes)
 	}
+
 }
 
-func TestDesktopCreateBotDialog(t *testing.T) {
+// TestDesktopNewBotFromTheAssistantMenu adds an extra bot from the assistant
+// row's menu.
+func TestDesktopNewBotFromTheAssistantMenu(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
-	seedPhoneBots(a, gw)
+	seedPhoneBots(a, gw, testAssistant(agentproto.BotStateQuiet, ""))
 	var upserts []agentproto.BotUpsertInput
 	gw.Handle("agent.bots.upsert", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
 		var in agentproto.BotUpsertInput
@@ -236,58 +541,52 @@ func TestDesktopCreateBotDialog(t *testing.T) {
 			return nil, err
 		}
 		upserts = append(upserts, in)
-		v := phoneTestBot("b9", in.Name, in.Role, agentproto.BotStateQuiet, "", in.AvatarSeed, 9)
-		v.Template = in.Template
-		return v, nil
+		return phoneTestBot("b9", in.Name, in.Role, agentproto.BotStateQuiet, "", in.AvatarSeed, 9), nil
 	})
 	tt.Frame()
 	tt.Frame()
-
-	// The empty sidebar section offers Create a bot.
-	if !tt.HasText(tx.BotsEmptyHint()) {
-		t.Fatalf("expected the empty Bots hint in the sidebar; texts=%v", tt.Texts())
+	row, ok := tt.AccessByRole(ui.RoleButton, "Assistant")
+	if !ok {
+		t.Fatalf("missing the assistant row; texts=%v", tt.Texts())
 	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.BotsNewBotTooltip())
+	tt.RightClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
 	tt.Frame()
-	if !a.botsUI().Create.Open {
-		t.Fatal("expected the sidebar + to open the create dialog")
+	if got := strings.Join(tt.Menu(), "|"); strings.Contains(got, tx.BotsDelete()) || !strings.Contains(got, tx.BotsNewBot()) {
+		t.Fatalf("assistant menu = %q, want New bot and no Delete", got)
 	}
-	if !tt.HasText(tx.BotsCreateDialogTitle()) || !tt.HasText(tx.BotsTemplateChief()) || !tt.HasText(tx.BotsTemplateBlank()) {
-		t.Fatalf("expected the dialog title and both templates; texts=%v", tt.Texts())
+	if err := tt.ChooseMenuItem(tx.BotsNewBot()); err != nil {
+		t.Fatalf("choose New bot: %v", err)
 	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-create", tt)
-	prev := a.prefs.Interface.Scheme
-	a.prefs.Interface.Scheme = 2
 	tt.Frame()
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-create-dark", tt)
-	a.prefs.Interface.Scheme = prev
 	tt.Frame()
-
-	// Chief of staff is the default for a first bot; switching to Blank
-	// clears the name it filled in.
-	if a.botsUI().Create.Template != agentproto.BotTemplateChiefOfStaff || a.botsUI().Create.Name != tx.BotsTemplateChief() {
-		t.Fatalf("expected the Chief of staff template first, got %q %q", a.botsUI().Create.Template, a.botsUI().Create.Name)
-	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.BotsTemplateBlank())
-	if a.botsUI().Create.Template != agentproto.BotTemplateBlank || a.botsUI().Create.Name != "" {
-		t.Fatalf("expected Blank to clear the template name, got %q %q", a.botsUI().Create.Template, a.botsUI().Create.Name)
+	if !a.botsUI().Create.Open || !tt.HasText(tx.BotsCreateDialogTitle()) {
+		t.Fatalf("New bot should open the dialog; texts=%v", tt.Texts())
 	}
 	if btn, _ := tt.AccessByRole(ui.RoleButton, tx.BotsCreateAction()); !btn.Disabled {
 		t.Fatal("Create must stay disabled without a name")
 	}
-	clickAccessCenter(t, tt, ui.RoleButton, tx.BotsTemplateChief())
-	clickAccessCenter(t, tt, ui.RoleButton, tx.BotsCreateAction())
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-create", tt)
+	a.prefs.Interface.Scheme = 2
 	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-create-dark", tt)
+	a.prefs.Interface.Scheme = 1
+	tt.Frame()
+	name, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsFieldName())
+	if !ok {
+		t.Fatalf("missing the name field; access=%v", tt.AccessAll())
+	}
+	tt.ClickAt(name.Bounds.X+name.Bounds.W/2, name.Bounds.Y+name.Bounds.H/2)
+	tt.Frame()
+	tt.Type("Reviewer")
+	tt.Frame()
+	clickNamed(t, tt, ui.RoleButton, tx.BotsCreateAction())
 	if len(upserts) != 1 {
 		t.Fatalf("expected one upsert, got %d", len(upserts))
 	}
 	in := upserts[0]
-	if in.Name != tx.BotsTemplateChief() || in.Template != agentproto.BotTemplateChiefOfStaff || in.DecidesFor != agentproto.BotDecidesAll ||
-		in.RuntimeMode != agentproto.RuntimeModeWorkspaceWrite || !in.Enabled || in.AvatarSeed == 0 {
-		t.Fatalf("unexpected create input %+v", in)
-	}
-	if agentproto.EngineForProfile(in.Profile) != agentproto.EngineCodex {
-		t.Fatalf("expected codex as the default engine, got %+v", in.Profile)
+	if in.Main || in.Name != "Reviewer" || in.DecidesFor != agentproto.BotDecidesOwnWork || in.RuntimeMode != agentproto.RuntimeModeFullAccess ||
+		in.Language != "en" || !in.Enabled || in.AvatarSeed == 0 || agentproto.EngineForProfile(in.Profile) != agentproto.EngineCodex {
+		t.Fatalf("unexpected extra bot input %+v", in)
 	}
 	if a.botsUI().Create.Open {
 		t.Fatal("expected the dialog to close after create")
@@ -321,9 +620,9 @@ func botRoutineHistoryTurn(turnID string, at time.Time, status, headline, detail
 
 func TestDesktopBotChatFoldsRoutineWorkUnderReports(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
-	chief := phoneTestBot("b1", "Chief of staff", "Keeps watch over all your work", agentproto.BotStateNeedsYou, "Release is blocked on your review", 0x5eed01, 1)
-	chief.AttentionCount = 1
-	seedBotsWithWork(a, gw, nil, chief)
+	assistant := testAssistant(agentproto.BotStateNeedsYou, "Release is blocked on your review")
+	assistant.AttentionCount = 1
+	seedBotsWithWork(a, gw, nil, assistant)
 	day := time.Now()
 	at := func(h int) time.Time { return time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, time.Local) }
 	history := []agentproto.HydrateTurn{
@@ -417,152 +716,323 @@ func TestDesktopBotChatFoldsRoutineWorkUnderReports(t *testing.T) {
 // agentSentClock formats a timeline time the way report rows show it today.
 func agentSentClock(at time.Time) string { return at.Local().Format("15:04") }
 
-func TestDesktopBotRoutinesTab(t *testing.T) {
+// TestDesktopBotChatSuggestions checks the empty assistant chat's
+// suggestions and that one sends its prompt.
+func TestDesktopBotChatSuggestions(t *testing.T) {
 	a, gw, tt, tx := newBotsDesktopTestApp(t)
-	chief := phoneTestBot("b1", "Chief of staff", "Keeps watch over all your work", agentproto.BotStateQuiet, "", 0x5eed01, 1)
-	seedBotsWithWork(a, gw, nil, chief)
-	var tasks []agentproto.ScheduledTask
-	gw.Handle("agent.scheduled_tasks.list", func(context.Context, string, json.RawMessage) (any, error) {
-		return agentproto.ScheduledTaskListResult{Tasks: tasks, TimeZone: "UTC"}, nil
-	})
-	var upserts []agentproto.ScheduledTaskUpsertInput
-	gw.Handle("agent.scheduled_tasks.upsert", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in agentproto.ScheduledTaskUpsertInput
-		if err := json.Unmarshal(params, &in); err != nil {
-			return nil, err
+	seedBotsWithWork(a, gw, nil, testAssistant(agentproto.BotStateQuiet, ""))
+	gw.Handle("agent.session.attach", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var req struct {
+			SessionID string `json:"session_id"`
 		}
-		upserts = append(upserts, in)
-		task := agentproto.ScheduledTask{
-			ID: "task-1", BotID: in.BotID, Title: in.Title, Prompt: in.Prompt, Enabled: in.Enabled,
-			ProjectID: "proj-b1", SessionID: "chat-b1", ThreadMode: agentproto.ScheduledThreadModeContinue,
-			Schedule:  agentproto.ScheduledTaskSchedule{Type: agentproto.ScheduleTypeFixedTime, TimeOfDay: "09:00"},
-			NextRunAt: agentproto.FormatScheduledISO(time.Now().Add(3 * time.Hour)), CreatedAt: agentproto.FormatScheduledISO(time.Now()),
-		}
-		tasks = []agentproto.ScheduledTask{task}
-		return map[string]any{"task": task}, nil
+		_ = json.Unmarshal(params, &req)
+		sess, _ := a.chatCtrl().AgentFindSessionAny(kit.QualifyServerEntityID(localServerID, req.SessionID))
+		return agentproto.HydrateResult{Session: sess, LastSeq: 9}, nil
 	})
-	var toggles []agentproto.ScheduledTaskSetEnabledInput
-	gw.Handle("agent.scheduled_tasks.set_enabled", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in agentproto.ScheduledTaskSetEnabledInput
+	var sent []string
+	gw.Handle("agent.turn.start", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in struct {
+			Prompt string `json:"prompt"`
+		}
 		_ = json.Unmarshal(params, &in)
-		toggles = append(toggles, in)
-		tasks[0].Enabled = in.Enabled
-		return map[string]any{"task": tasks[0]}, nil
+		sent = append(sent, in.Prompt)
+		return map[string]any{"turn_id": "t-user"}, nil
 	})
 	tt.Frame()
 	tt.Frame()
-	a.openBotPage(kit.QualifyServerEntityID(localServerID, "chat-b1"))
-	tt.Frame()
-	tt.Frame()
-	clickRightmostNamed(t, tt, tx.BotsTabRoutines())
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText(tx.BotsRoutinesEmpty()) {
-		t.Fatalf("expected the empty routines note; texts=%v", tt.Texts())
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-routines-empty", tt)
-
-	// Add routine opens the editor over the bot page, preset for the bot.
-	clickRightmostNamed(t, tt, tx.BotsAddRoutine())
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText(tx.BotsRoutineEditorTitle("Chief of staff")) || !tt.HasText(tx.BotsRoutineWhere()) || !tt.HasText(tx.BotsRoutineChatModelHint()) {
-		t.Fatalf("expected the routine editor; texts=%v", tt.Texts())
-	}
-	for _, hidden := range []string{tx.SchedTaskFieldProject(), tx.SchedTaskFieldThread(), tx.SchedTaskFieldDestination(), tx.DevicePlacementTitle()} {
-		if tt.HasText(hidden) {
-			t.Fatalf("a routine's bot fixes %q; texts=%v", hidden, tt.Texts())
-		}
-	}
-	if !tt.HasText(tx.BotsTabRoutines()) {
-		t.Fatal("the editor must open over the bot page, not in Settings")
-	}
-	name, ok := tt.AccessByRole(ui.RoleTextField, tx.SchedTaskFieldName())
-	if !ok {
-		t.Fatalf("missing the name field; access=%v", tt.AccessAll())
-	}
-	tt.ClickAt(name.Bounds.X+name.Bounds.W/2, name.Bounds.Y+name.Bounds.H/2)
-	tt.Frame()
-	tt.Type("Morning brief")
-	prompt, ok := tt.AccessByRole(ui.RoleTextField, tx.SchedTaskFieldPrompt())
-	if !ok {
-		t.Fatalf("missing the prompt field; access=%v", tt.AccessAll())
-	}
-	tt.ClickAt(prompt.Bounds.X+prompt.Bounds.W/2, prompt.Bounds.Y+prompt.Bounds.H/2)
-	tt.Frame()
-	tt.Type("Write my morning brief.")
-	tt.Frame()
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-routine-editor", tt)
-	a.prefs.Interface.Scheme = 2
-	tt.Frame()
-	tt.Frame()
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-routine-editor-dark", tt)
-	a.prefs.Interface.Scheme = 1
-	tt.Frame()
-
-	// Starts new work shows the model fields with the bot model hint.
-	clickRightmostNamed(t, tt, tx.BotsRoutineAsWork())
-	tt.Frame()
-	tt.Frame()
-	if !tt.HasText(tx.BotsRoutineEngineHint()) || tt.HasText(tx.BotsRoutineChatModelHint()) {
-		t.Fatalf("expected model fields for new work; texts=%v", tt.Texts())
-	}
-	clickRightmostNamed(t, tt, tx.BotsRoutineInChat())
-	tt.Frame()
-	clickRightmostNamed(t, tt, tx.BotsAddRoutine())
+	a.chatCtrl().BindWorkspaceSession(kit.QualifyServerEntityID(localServerID, "chat-b1"), "")
 	for i := 0; i < 6; i++ {
 		tt.Frame()
 	}
-	if len(upserts) != 1 {
-		t.Fatalf("expected one upsert, got %+v", upserts)
+	for _, want := range []string{tx.BotsEmptyChatHint(), tx.BotsSuggestNeedsMe(), tx.BotsSuggestCI(), tx.BotsSuggestTests()} {
+		if !tt.HasText(want) {
+			t.Fatalf("empty bot chat misses %q; texts=%v", want, tt.Texts())
+		}
 	}
-	in := upserts[0]
-	if in.BotID != "b1" || in.Title != "Morning brief" || in.ThreadMode != agentproto.ScheduledThreadModeContinue ||
-		in.ProjectID != "" || in.Engine != "" || in.DeviceRequirements != nil || !in.UseDefaultDevice {
-		t.Fatalf("routine upsert = %+v, want b1 in the chat on the bot's model", in)
+	if tt.HasText(tx.AgentEmptySessionReady()) {
+		t.Fatalf("a bot chat must not show the plain empty label; texts=%v", tt.Texts())
 	}
-	if tt.HasText(tx.BotsRoutineEditorTitle("Chief of staff")) {
-		t.Fatalf("the editor must close after saving; texts=%v", tt.Texts())
-	}
-
-	// The new routine is listed with where it runs and its schedule.
-	if !tt.HasText("Morning brief") || !tt.HasText(tx.BotsRoutineInChat()) {
-		t.Fatalf("expected the routine row; texts=%v", tt.Texts())
-	}
-	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-routines-list", tt)
-	clickAccessCenter(t, tt, ui.RoleSwitch, tx.SchedTaskEnableLabelFmt("Morning brief"))
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-empty", tt)
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-empty-dark", tt)
+	a.prefs.Interface.Scheme = 1
+	tt.Frame()
+	clickNamed(t, tt, ui.RoleButton, tx.BotsSuggestNeedsMe())
 	for i := 0; i < 4; i++ {
 		tt.Frame()
 	}
-	if len(toggles) != 1 || toggles[0].ID != "task-1" || toggles[0].Enabled {
-		t.Fatalf("expected the switch to pause task-1, got %+v", toggles)
-	}
-	if !tt.HasText(tx.SchedTaskStatusPaused()) {
-		t.Fatalf("a paused routine says so; texts=%v", tt.Texts())
+	if len(sent) != 1 || !strings.Contains(sent[0], tx.BotsSuggestNeedsMe()) {
+		t.Fatalf("a suggestion should send its prompt, sent=%q", sent)
 	}
 
-	// Delete asks first, then removes the routine.
-	var deletes []string
-	gw.Handle("agent.scheduled_tasks.delete", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
-		var in agentproto.ScheduledTaskDeleteInput
-		_ = json.Unmarshal(params, &in)
-		deletes = append(deletes, in.ID)
-		tasks = nil
-		return map[string]any{"ok": true}, nil
-	})
-	clickAccessCenter(t, tt, ui.RoleButton, tx.SchedTaskDeleteAction())
-	tt.Frame()
-	if !tt.HasText(tx.SchedTaskDeleteConfirmTitleFmt("Morning brief")) || len(deletes) != 0 {
-		t.Fatalf("delete must ask first; deletes=%v texts=%v", deletes, tt.Texts())
+}
+
+// TestDesktopBotChatLiveRun checks the one row a running routine shows in
+// place of its steps, and Show work on it.
+func TestDesktopBotChatLiveRun(t *testing.T) {
+	a, gw, tt, tx := newBotsDesktopTestApp(t)
+	assistant := testAssistant(agentproto.BotStateWorking, "")
+	seedBotsWithWork(a, gw, nil, assistant)
+	start := time.Now().Add(-90 * time.Second).UnixMilli()
+	history := []agentproto.HydrateTurn{
+		botRoutineHistoryTurn("t1", time.Now().Add(-3*time.Hour), agentproto.BotReportUpdate, "Two PRs merged overnight", ""),
+		{TurnID: "t2", Status: "in_progress", Items: []agentproto.TurnItem{
+			{ID: "t2-routine", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceBotRoutine,
+				Status: "completed", Text: "Heartbeat", Output: "Heartbeat. Go over what changed.", StartedAtMs: start},
+			{ID: "t2-cmd", Kind: "command", Status: "in_progress", Command: "gh run list --limit 5", StartedAtMs: start + 1000},
+		}},
 	}
-	clickRightmostNamed(t, tt, tx.SchedTaskDeleteAction())
+	gw.Handle("agent.session.attach", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var req struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(params, &req)
+		sess, _ := a.chatCtrl().AgentFindSessionAny(kit.QualifyServerEntityID(localServerID, req.SessionID))
+		sess.Status = "running"
+		return agentproto.HydrateResult{Session: sess, LastSeq: 9, Turns: history, ActiveTurnID: "t2"}, nil
+	})
+	tt.Frame()
+	tt.Frame()
+	a.chatCtrl().BindWorkspaceSession(kit.QualifyServerEntityID(localServerID, "chat-b1"), "")
 	for i := 0; i < 6; i++ {
 		tt.Frame()
 	}
-	if len(deletes) != 1 || deletes[0] != "task-1" {
-		t.Fatalf("expected task-1 deleted, got %v", deletes)
+	live := "Heartbeat · " + tx.BotsLiveCommand()
+	if !tt.HasText(live) {
+		t.Fatalf("expected the live row %q; texts=%v", live, tt.Texts())
 	}
-	if !tt.HasText(tx.BotsRoutinesEmpty()) || tt.HasText(tx.SchedTaskDeleteConfirmTitleFmt("Morning brief")) {
-		t.Fatalf("expected the empty list with the dialog closed; texts=%v", tt.Texts())
+	// The sidebar row says Working, once as its label and once as text; the
+	// chat itself must not say it again.
+	if tt.HasText("gh run list --limit 5") || countTestText(tt, tx.AgentWorkingLive()) > 2 || tt.HasText(tx.BotsSuggestNeedsMe()) || !tt.HasText("Two PRs merged overnight") {
+		t.Fatalf("a running routine hides its steps and the suggestions; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-live", tt)
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-live-dark", tt)
+	a.prefs.Interface.Scheme = 1
+	tt.Frame()
+	var showWork ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Name == tx.BotReportShowWork() && info.Bounds.Y > showWork.Bounds.Y {
+			showWork = info
+		}
+	}
+	if showWork.Bounds.W == 0 {
+		t.Fatalf("expected Show work on the live row; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(showWork.Bounds.X+showWork.Bounds.W/2, showWork.Bounds.Y+showWork.Bounds.H/2)
+	tt.Frame()
+	tt.Frame()
+	// Show work brings back the turn's work group, as any session shows it.
+	if !tt.HasText(tx.BotReportHideWork()) || !tt.HasText(tx.AgentWorkingLive()) {
+		t.Fatalf("Show work should bring back the running work; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-live-open", tt)
+}
+
+// TestBotChatRaisesNoWorkingNotice checks that a bot chat starting a turn
+// raises no "working" notice (pop-up, sound, system notification, Dock
+// badge), while an ordinary session still does.
+func TestBotChatRaisesNoWorkingNotice(t *testing.T) {
+	a, gw, _, _ := newBotsDesktopTestApp(t)
+	seedBotsWithWork(a, gw, nil, testAssistant(agentproto.BotStateWorking, ""))
+	host := &shellHost{a: a}
+	if _, ok := host.SessionNotifyTarget(kit.QualifyServerEntityID(localServerID, "chat-b1")); ok {
+		t.Fatal("the assistant's chat must not raise a working notice")
+	}
+	if body, ok := host.SessionNotifyTarget(kit.QualifyServerEntityID(localServerID, "sess-1")); !ok || body != "Fix the release script" {
+		t.Fatalf("an ordinary session's working notice = (%q, %v), want its title", body, ok)
+	}
+}
+
+// botHelloTurn is a new assistant's first turn: the hidden hello prompt, a
+// look at the sessions, and, once done, the hello itself.
+func botHelloTurn(at time.Time, reply string) agentproto.HydrateTurn {
+	ms := at.UnixMilli()
+	turn := agentproto.HydrateTurn{TurnID: "t-hello", Status: "in_progress", Items: []agentproto.TurnItem{
+		{ID: "t-hello-prompt", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceBotHello,
+			Status: "completed", Text: "Hello", Output: "You were just started, and the user is looking at this chat. Say hello.", StartedAtMs: ms},
+		{ID: "t-hello-tool", Kind: "mcp_tool", Status: "completed", ToolServer: "kong-ctrlmcp", ToolName: "session_list",
+			StartedAtMs: ms + 400, CompletedAtMs: ms + 900},
+	}}
+	if reply != "" {
+		turn.Status = "completed"
+		turn.Items = append(turn.Items, agentproto.TurnItem{ID: "t-hello-reply", Kind: "assistant", Status: "completed", Text: reply, CompletedAtMs: ms + 6000})
+	}
+	return turn
+}
+
+// TestDesktopBotChatHello checks a new assistant's first turn: the hidden
+// prompt never shows, the chat shows the bot at work, and the hello lands as
+// a plain message with no report card.
+func TestDesktopBotChatHello(t *testing.T) {
+	const hello = "Hi, I'm Assistant. I keep an eye on your sessions on all your computers and tell you only what needs you. " +
+		"I check in every 15 minutes and send a morning brief at 08:30.\n\nNothing needs you right now. What should I keep an eye on?"
+	for _, tc := range []struct {
+		name  string
+		reply string
+	}{{"running", ""}, {"done", hello}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, gw, tt, tx := newBotsDesktopTestApp(t)
+			assistant := testAssistant(agentproto.BotStateQuiet, "")
+			if tc.reply == "" {
+				assistant.State = agentproto.BotStateWorking
+			}
+			seedBotsWithWork(a, gw, nil, assistant)
+			turn := botHelloTurn(time.Now().Add(-8*time.Second), tc.reply)
+			gw.Handle("agent.session.attach", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+				var req struct {
+					SessionID string `json:"session_id"`
+				}
+				_ = json.Unmarshal(params, &req)
+				sess, _ := a.chatCtrl().AgentFindSessionAny(kit.QualifyServerEntityID(localServerID, req.SessionID))
+				res := agentproto.HydrateResult{Session: sess, LastSeq: 9, Turns: []agentproto.HydrateTurn{turn}}
+				if tc.reply == "" {
+					res.Session.Status = "running"
+					res.ActiveTurnID = turn.TurnID
+				}
+				return res, nil
+			})
+			tt.Frame()
+			tt.Frame()
+			a.chatCtrl().BindWorkspaceSession(kit.QualifyServerEntityID(localServerID, "chat-b1"), "")
+			for i := 0; i < 6; i++ {
+				tt.Frame()
+			}
+			for _, hidden := range []string{"Hello", "You were just started, and the user is looking at this chat. Say hello.", tx.BotReportShowWork()} {
+				if tt.HasText(hidden) {
+					t.Fatalf("the hello turn shows %q; texts=%v", hidden, tt.Texts())
+				}
+			}
+			if tc.reply == "" && !tt.HasText(tx.AgentWorkingLive()) {
+				t.Fatalf("the chat should show the bot at work; texts=%v", tt.Texts())
+			}
+			if tc.reply != "" {
+				if !tt.HasText("Nothing needs you right now. What should I keep an eye on?") {
+					t.Fatalf("the hello should show as a message; texts=%v", tt.Texts())
+				}
+				// A settled hello is only its message: no steps or work row.
+				if tt.HasText(tx.AgentWorkingLive()) || countTestText(tt, "session_list") > 0 || hasVisibleAccess(tt, "Listed sessions") {
+					t.Fatalf("the settled hello shows its work; texts=%v", tt.Texts())
+				}
+			}
+			savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-hello-"+tc.name, tt)
+			a.prefs.Interface.Language = "zh-Hans"
+			tt.Frame()
+			tt.Frame()
+			savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-hello-"+tc.name+"-zh", tt)
+			a.prefs.Interface.Language = "en"
+			a.prefs.Interface.Scheme = 2
+			tt.Frame()
+			tt.Frame()
+			savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-hello-"+tc.name+"-dark", tt)
+		})
+	}
+}
+
+// hasVisibleAccess reports whether an on-screen element is named name.
+func hasVisibleAccess(tt *ui.Tester, name string) bool {
+	for _, info := range tt.AccessAll() {
+		if info.Name == name && info.Bounds.W > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// TestDesktopBotChatIsOnlyAConversation checks that a bot chat shows a plain
+// conversation: no model, folder, or workspace tools, a placeholder that
+// names the bot, and a message sent while the bot works steers that work.
+func TestDesktopBotChatIsOnlyAConversation(t *testing.T) {
+	a, gw, tt, tx := newBotsDesktopTestApp(t)
+	seedBotsWithWork(a, gw, nil, testAssistant(agentproto.BotStateWorking, ""))
+	start := time.Now().Add(-40 * time.Second).UnixMilli()
+	history := []agentproto.HydrateTurn{
+		botRoutineHistoryTurn("t1", time.Now().Add(-3*time.Hour), agentproto.BotReportUpdate, "Two PRs merged overnight", ""),
+		{TurnID: "t2", Status: "in_progress", Items: []agentproto.TurnItem{
+			{ID: "t2-routine", Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceBotRoutine,
+				Status: "completed", Text: "Morning brief", Output: "Write my morning brief.", StartedAtMs: start},
+			{ID: "t2-cmd", Kind: "command", Status: "completed", Command: "kong session list", StartedAtMs: start + 1000},
+			{ID: "t2-steer", Kind: "user", Phase: "steer", Text: "Move the brief to 9 from tomorrow", StartedAtMs: start + 20000},
+			{ID: "t2-answer", Kind: "assistant", Status: "completed", Text: "Done. The brief runs at 09:00 from tomorrow.", StartedAtMs: start + 30000},
+		}},
+	}
+	gw.Handle("agent.session.attach", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var req struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(params, &req)
+		sess, _ := a.chatCtrl().AgentFindSessionAny(kit.QualifyServerEntityID(localServerID, req.SessionID))
+		sess.Status = "running"
+		return agentproto.HydrateResult{Session: sess, LastSeq: 9, Turns: history, ActiveTurnID: "t2"}, nil
+	})
+	var steered []string
+	gw.Handle("agent.turn.steer", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in struct {
+			Prompt string `json:"prompt"`
+		}
+		_ = json.Unmarshal(params, &in)
+		steered = append(steered, in.Prompt)
+		return map[string]any{"turn_id": "t2", "steered": true}, nil
+	})
+	tt.Frame()
+	tt.Frame()
+	a.chatCtrl().BindWorkspaceSession(kit.QualifyServerEntityID(localServerID, "chat-b1"), "")
+	for i := 0; i < 6; i++ {
+		tt.Frame()
+	}
+	placeholder := tx.BotsMessagePlaceholder("Assistant")
+	if !tt.HasText(placeholder) || tt.HasText(tx.AgentComposerPlaceholder()) {
+		t.Fatalf("the composer should invite a message to the bot; texts=%v", tt.Texts())
+	}
+	if tt.HasText("Default Model") {
+		t.Fatalf("a bot chat shows no model picker; texts=%v", tt.Texts())
+	}
+	for _, tool := range []string{tx.WorkspaceForceRefreshTooltip(), tx.WorkspaceMenuTooltip(), tx.WorkspaceToggleTerminalTooltip(), tx.WorkspaceToggleChangesTooltip()} {
+		if hasVisibleAccess(tt, tool) {
+			t.Fatalf("a bot chat header shows the workspace tool %q", tool)
+		}
+	}
+	for _, want := range []string{tx.BotsNewChat(), tx.BotsActivity()} {
+		if !hasVisibleAccess(tt, want) {
+			t.Fatalf("the bot chat header misses %q", want)
+		}
+	}
+	// A message the user steered into the routine, and the reply, stay in
+	// the conversation while the routine's own steps stay folded.
+	for _, want := range []string{"Move the brief to 9 from tomorrow", "Done. The brief runs at 09:00 from tomorrow."} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in the running routine; texts=%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("kong session list") {
+		t.Fatalf("the routine's steps should stay folded; texts=%v", tt.Texts())
+	}
+	// Every message in a bot chat steers, so none is marked as one.
+	if tt.HasText(tx.AgentSteeredBadge()) {
+		t.Fatalf("a bot chat marks no message as steered; texts=%v", tt.Texts())
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-steered", tt)
+
+	inBounds, ok := tt.Find(placeholder)
+	if !ok {
+		t.Fatalf("missing the composer placeholder; texts=%v", tt.Texts())
+	}
+	tt.ClickAt(inBounds.X+16, inBounds.Y+inBounds.H/2)
+	tt.Frame()
+	tt.Type("Also skip weekends")
+	tt.Frame()
+	if hasVisibleAccess(tt, tx.AgentQueueButton()) {
+		t.Fatalf("a bot chat offers no queue")
+	}
+	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "desktop-bot-chat-typing-while-working", tt)
+	tt.Key(0, ui.KeyEnter)
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	if len(steered) != 1 || !strings.Contains(steered[0], "Also skip weekends") || gw.CallCount("agent.turn.enqueue") != 0 {
+		t.Fatalf("a message sent while the bot works should steer it: steered=%q enqueued=%d", steered, gw.CallCount("agent.turn.enqueue"))
 	}
 }

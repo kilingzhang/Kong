@@ -3,7 +3,7 @@ package workspace
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/ui/kit"
-		)
+)
 
 func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, hc *leafHeaderCtx, tiledPaneIDs []string, phonePrimaryID string) {
 	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
@@ -38,6 +38,7 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 	if !showHeaderActions && !wsPopoverOpen {
 		return
 	}
+	_, isBotChat := w.botHeaderInfo(blk)
 	actionGap := float32(6)
 	if leafW > 0 && leafW < 280 {
 		actionGap = 2
@@ -67,12 +68,13 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 				hdrPaneW = w.EstimatedCanvasWidth(c)
 			}
 		}
-		if _, isBot := w.botHeaderInfo(blk); isBot && (hdrPaneW <= 0 || hdrPaneW >= 220) {
+		if isBotChat && (hdrPaneW <= 0 || hdrPaneW >= 220) {
 			w.renderBotChatHeaderActions(c, hc, actionGap)
 		}
 		w.host.ThreadDetailsRenderHeaderActions(c, TDHeaderActionsOpts{
 			Theme: t, Pal: p, Tx: tx, Layout: wl, Win: win, Blk: blk,
 			ActionTone: headerActionTone, ActionGap: actionGap, CanClosePane: canClosePane, LeafW: hdrPaneW,
+			ChatOnly: isBotChat,
 		})
 		return
 	}
@@ -118,10 +120,10 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 				}
 				return overflowItems
 			})
-			if isRegularAgentChat {
+			if isRegularAgentChat && !isBotChat {
 				w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, blk, btn)
 			}
-		} else if isRegularAgentChat {
+		} else if isRegularAgentChat && !isBotChat {
 			w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, blk, hdr)
 		}
 	} else {
@@ -162,14 +164,16 @@ func (w *Controller) appendCompactLeafOverflowActions(c *ui.Context, hc *leafHea
 		}
 	}
 	if w.NavA.CompactWorkspace {
-		if _, isBot := w.botHeaderInfo(blk); isBot {
+		_, isBot := w.botHeaderInfo(blk)
+		if isBot {
 			sessID := blk.SessionID
 			overflow = append(overflow,
 				paneAction{label: tx.BotsNewChat(), run: func() { w.host.BotNewChat(sessID) }},
-				paneAction{label: tx.BotsPage(), run: func() { w.host.OpenBotPage(sessID) }},
+				paneAction{label: tx.BotsActivity(), run: func() { w.host.OpenBotActivity(sessID) }},
 			)
 		}
-		if isRegularAgentChat {
+		// A bot chat is only a conversation, without workspace tools.
+		if isRegularAgentChat && !isBot {
 			if w.host.RDCanQuickOpen(blk.ID) {
 				overflow = append(overflow, paneAction{
 					label: w.host.RDTooltipForBlock(tx, blk.ID),
@@ -475,9 +479,9 @@ func (w *Controller) renderBotChatHeaderActions(c *ui.Context, hc *leafHeaderCtx
 			w.TouchHapticSelection(c)
 			w.host.BotNewChat(sessID)
 		})
-		kit.LeafAction(c, p, tone, "bot-page-"+blk.ID, kit.BotIcon, tx.BotsPage(), func() {
+		kit.LeafAction(c, p, tone, "bot-page-"+blk.ID, kit.BotIcon, tx.BotsActivity(), func() {
 			w.TouchHapticSelection(c)
-			w.host.OpenBotPage(sessID)
+			w.host.OpenBotActivity(sessID)
 		})
 	})
 }

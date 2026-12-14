@@ -155,7 +155,10 @@ func (a *Controller) renderChatPaneViewportOverlays(c *ui.Context, timelineWrap 
 	blk, pv, lane := rc.Blk, rc.Pv, rc.lane
 	colMaxW := rc.ColMaxW
 	if pv != nil {
-		a.renderAgentTurnMinimap(c, agentTurnMinimapArgs{P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Pv: pv, ColMaxW: colMaxW, lane: lane})
+		// A bot chat is a plain conversation, without the turn rail.
+		if !a.isBotChatBlock(blk) {
+			a.renderAgentTurnMinimap(c, agentTurnMinimapArgs{P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Pv: pv, ColMaxW: colMaxW, lane: lane})
+		}
 		if pv.Citations.citationPendingReveal != nil {
 			cit := *pv.Citations.citationPendingReveal
 			alt := pv.Citations.citationPendingRevealAlt

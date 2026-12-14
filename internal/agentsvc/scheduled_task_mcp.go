@@ -346,8 +346,11 @@ func (s *Service) HandleListScheduledTasksMCP(ctx context.Context, callerSession
 	if len(rawArgs) > 0 {
 		_ = json.Unmarshal(rawArgs, &in)
 	}
+	// "*" lists every project, matching session_list.
 	projectID := strings.TrimSpace(in.ProjectID)
-	if projectID == "" {
+	if projectID == "*" {
+		projectID = ""
+	} else if projectID == "" {
 		projectID = callerProjectID
 	}
 	taskFilter := strings.TrimSpace(in.ScheduledTaskID)

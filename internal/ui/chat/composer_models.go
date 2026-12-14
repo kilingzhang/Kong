@@ -54,7 +54,7 @@ func (a *Controller) CanSwitchPaneEngine(blk *kit.UIBlock) bool {
 	if !ok {
 		return true
 	}
-	return !sess.IsHiddenChild() && !sess.IsCreation() && !sess.IsProviderNativeSubagent()
+	return !sess.IsHiddenChild() && !sess.IsCreation() && !sess.IsProviderNativeSubagent() && !sess.IsBotChat()
 }
 
 func (a *Controller) effectivePaneEngine(blk *kit.UIBlock, pv *PaneView) string {
@@ -83,6 +83,12 @@ func (a *Controller) effectivePaneEngine(blk *kit.UIBlock, pv *PaneView) string 
 			sid, _ = kit.SplitServerEntityID(proj.ID)
 		}
 	}
+	return a.DefaultEngineForServer(sid)
+}
+
+// DefaultEngineForServer is the engine a new session on a host starts with:
+// Codex, or the first installed engine when Codex is missing there.
+func (a *Controller) DefaultEngineForServer(sid string) string {
 	if codexInst, codexKnown := a.Host.EngineInstalledStatusForServer(sid, agentproto.EngineCodex); codexKnown && !codexInst {
 		if claudeInst, _ := a.Host.EngineInstalledStatusForServer(sid, agentproto.EngineClaude); claudeInst {
 			return agentproto.EngineClaude

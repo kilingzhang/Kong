@@ -8836,43 +8836,24 @@
   "workbenchRecentSessionsHeading": "Recent Chats",
   "workbenchNoMatchingSessions": "No chats in this directory yet",
   "workbenchDiffNeedsDir": "Open a folder first to inspect Git changes",
-  "botsSectionTitle": "Bots",
-  "botsEmptyHint": "Bots watch your work and tell you what needs you.",
-  "botsCreate": "Create a bot",
-  "botsNewBotTooltip": "New bot",
   "botsCreateDialogTitle": "New bot",
-  "botsCreateDialogDesc": "A bot keeps its own chat, instructions, and memory, and works while you are away.",
-  "botsTemplateChief": "Chief of staff",
-  "botsTemplateChiefDesc": "Watches all your work, briefs you each morning, and answers routine requests the way you would.",
-  "botsTemplateBlank": "Blank bot",
-  "botsTemplateBlankDesc": "Starts empty. Tell it what to watch in its instructions.",
+  "botsCreateDialogDesc": "An extra bot for a separate job. It has its own chat and starts with no routines.",
   "botsFieldName": "Name",
-  "botsFieldNamePlaceholder": "Chief of staff",
+  "botsFieldNamePlaceholder": "Reviewer",
   "botsFieldRole": "Role",
   "botsFieldRolePlaceholder": "What it does, in a few words",
   "botsFieldHome": "Runs on",
   "botsFieldProject": "Project",
   "botsOwnFolder": "Its own folder",
-  "botsFieldDecidesFor": "Decides for",
-  "botsDecidesForDesc": "Requests it may answer for you, based on what it has learned you allow.",
-  "botsDecidesNone": "Nobody",
-  "botsDecidesOwn": "Its own work",
-  "botsDecidesAll": "Everything",
   "botsQuietHours": "Quiet hours",
-  "botsQuietHoursDesc": "Phone alerts wait until the window ends.",
+  "botsQuietHoursDesc": "The heartbeat pauses during this window.",
   "botsQuietFrom": "From",
   "botsQuietUntil": "Until",
-  "botsEnabled": "Enabled",
-  "botsEnabledDesc": "A disabled bot skips its routines but keeps its chat.",
   "botsStateWorking": "Working",
   "botsStateNeedsYou": "Needs you",
   "botsStateQuiet": "Quiet",
-  "botsStateDisabled": "Disabled",
   "botsOffline": "Offline",
   "botsNewChat": "New chat",
-  "botsPage": "Bot page",
-  "botsEnable": "Enable",
-  "botsDisable": "Disable",
   "botsDelete": "Delete bot",
   "botsDeleteConfirmTitle": "Delete {bot}?",
   "@botsDeleteConfirmTitle": {
@@ -8892,13 +8873,7 @@
   "botsSaved": "Saved",
   "botsNameRequired": "Give the bot a name.",
   "botsNameTaken": "Another bot already has this name.",
-  "botsTabInstructions": "Instructions",
-  "botsTabRoutines": "Routines",
-  "botsTabMemory": "Memory",
-  "botsTabDecisions": "Decisions",
-  "botsTabWork": "Work",
-  "botsTabSettings": "Settings",
-  "botsInstructionsDesc": "The bot reads these at the start of every turn.",
+  "botsInstructionsDesc": "The bot reads these at the start of every turn. Telling it in the chat works too.",
   "botsInstructionsPlaceholder": "Tell the bot what to watch, how to report, and when to stay quiet.",
   "botsInstructionsConflictTitle": "Instructions changed elsewhere",
   "botsInstructionsConflictDesc": "A newer version was saved while you were editing.",
@@ -8906,7 +8881,6 @@
   "botsLoadLatest": "Load latest",
   "botsUnsaved": "Unsaved changes",
   "botsFilesRecreated": "Some of this bot's files were missing and were recreated empty.",
-  "botsWorkEmpty": "Sessions this bot starts appear here.",
   "botsAvatar": "Avatar",
   "botsRandomize": "Randomize",
   "botsUsage7d": "Usage, last 7 days",
@@ -8918,9 +8892,6 @@
       }
     }
   },
-  "botsPhoneAlerts": "Phone alerts",
-  "botsPhoneAlertsOn": "On",
-  "botsPhoneAlertsOff": "Not set up",
   "botsRaiseRuntimeTitle": "Give {bot} more access?",
   "@botsRaiseRuntimeTitle": {
     "placeholders": {
@@ -8971,9 +8942,6 @@
       }
     }
   },
-  "botsPhoneEmptyTitle": "No bots yet",
-  "botsAlertsPermissionTitle": "Let bots reach you when something needs you",
-  "botsAlertsAllow": "Allow",
   "botsAttentionCount": "{count} need you",
   "@botsAttentionCount": {
     "placeholders": {
@@ -8990,8 +8958,7 @@
       }
     }
   },
-  "mobileTabBots": "Bots",
-  "botsTemplateChiefRole": "Keeps watch over all your work",
+  "mobileTabBots": "Assistant",
   "sysNotifBotRoutineFmt": "Routine: {title}",
   "@sysNotifBotRoutineFmt": {
     "placeholders": {
@@ -9005,7 +8972,6 @@
   "botReportNeedsYou": "Needs you",
   "botReportUpdate": "Update",
   "botReportNothing": "Nothing new",
-  "botReportLabel": "Report",
   "botQuietOnceFmt": "Checked {time}, nothing new",
   "@botQuietOnceFmt": {
     "placeholders": {
@@ -9030,13 +8996,11 @@
   },
   "botQuietShowEach": "Show each",
   "botQuietCollapse": "Collapse",
-  "botsAddRoutine": "Add routine",
-  "botsRoutinesEmpty": "No routines yet. A routine runs on a schedule and reports only when something matters.",
+  "botsRoutinesEmpty": "No routines yet. Ask {bot} to check something on a schedule.",
   "botsRoutineInChat": "Runs in this chat",
   "botsRoutineAsWork": "Starts new work",
   "botsRoutineWhere": "Where it runs",
   "botsRoutineWhereDesc": "In the chat it keeps one thread of context. As new work it starts a fresh session each time.",
-  "botsRoutineBotOff": "Bot is off",
   "botsRoutineEditorTitle": "Routine for {bot}",
   "@botsRoutineEditorTitle": {
     "placeholders": {
@@ -9093,6 +9057,199 @@
   "@codexHooksSummaryAllTrusted": {
     "placeholders": {
       "total": {
+        "type": "String"
+      }
+    }
+  },
+  "ctrlMcpBotWatchListRunning": "Checking the watch list",
+  "ctrlMcpBotWatchListDone": "Checked the watch list",
+  "ctrlMcpBotWatchRunning": "Updating the watch list",
+  "ctrlMcpBotWatchDone": "Updated the watch list",
+  "ctrlMcpKongApiFindRunning": "Looking up what Kong can do",
+  "ctrlMcpKongApiFindDone": "Looked up what Kong can do",
+  "ctrlMcpKongApiCallRunningFmt": "Working in Kong: {method}",
+  "ctrlMcpKongApiReadFmt": "Read from Kong: {method}",
+  "ctrlMcpKongApiChangedFmt": "Changed in Kong: {method}",
+  "ctrlMcpKongApiFailedFmt": "Tried in Kong: {method}",
+  "ctrlConfirmKongChangeTitle": "Allow this change in Kong?",
+  "ctrlConfirmKongChangeButton": "Allow",
+  "botsChatRecreated": "This chat was recreated after its session was lost.",
+  "botsOtherBots": "Other bots",
+  "botsMessagePlaceholder": "Message {bot}…",
+  "@botsMessagePlaceholder": {
+    "placeholders": {
+      "bot": {
+        "type": "String"
+      }
+    }
+  },
+  "botsAssistantName": "Assistant",
+  "botsAssistantGetStarted": "Get started",
+  "botsStatePaused": "Paused",
+  "botsCheckedNothing": "Checked {time}, nothing new",
+  "botsNothingNew": "Nothing new",
+  "@botsCheckedNothing": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "botsActivity": "Activity",
+  "botsPause": "Pause",
+  "botsPauseDesc": "Paused bots skip their routines. The chat still answers.",
+  "botsResume": "Resume",
+  "botsNewBot": "New bot",
+  "botsIntroTitle": "Your assistant",
+  "botsIntroWatch": "Watches all your sessions on every computer",
+  "botsIntroBrief": "Briefs you at 8:30 every morning",
+  "botsIntroNeedsYou": "Tells you when something needs you",
+  "botsIntroStart": "Start",
+  "botsIntroStarting": "Starting…",
+  "botsIntroNoComputer": "Connect a computer to start your assistant.",
+  "botsIntroFootnote": "Runs on {host} with {engine}. Change anything later by asking it.",
+  "@botsIntroFootnote": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      },
+      "engine": {
+        "type": "String"
+      }
+    }
+  },
+  "botsIntroFootnoteHost": "Runs with {engine}. Change anything later by asking it.",
+  "@botsIntroFootnoteHost": {
+    "placeholders": {
+      "engine": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSettings": "Settings",
+  "botsActivityNeedsYou": "Needs you",
+  "botsActivityRunning": "Running",
+  "botsActivityScheduled": "Scheduled",
+  "botsActivityDone": "Done",
+  "botsActivityAskToSchedule": "Ask {bot} to add or change a schedule.",
+  "@botsActivityAskToSchedule": {
+    "placeholders": {
+      "bot": {
+        "type": "String"
+      }
+    }
+  },
+  "botsWorkingInChat": "Working in the chat",
+  "botsRoutineActions": "More actions for {title}",
+  "@botsRoutineActions": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSettingsBrief": "Morning brief",
+  "botsSettingsBriefDesc": "What needs you, what finished, and what is still running.",
+  "botsSettingsAdvanced": "Advanced",
+  "botsEveryHours": "{count, plural, one {Every hour} other {Every # hours}}",
+  "@botsEveryHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsEveryMinutes": "{count, plural, one {Every minute} other {Every # minutes}}",
+  "@botsEveryMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsInstructions": "Instructions",
+  "botsSaveInstructions": "Save instructions",
+  "botsRoutineBriefTitle": "Morning brief",
+  "botsLiveReading": "{count, plural, one {Reading # session} other {Reading # sessions}}",
+  "@botsLiveReading": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsLiveCommand": "Running a command",
+  "botsLiveReporting": "Writing the report",
+  "botsLiveThinking": "Thinking",
+  "botsLiveWorking": "Working",
+  "botsEmptyChatHint": "Ask me anything about your work, or tell me how you like things done.",
+  "botsSuggestNeedsMe": "What needs me today?",
+  "botsSuggestCI": "Check CI every hour",
+  "botsSuggestTests": "Running tests doesn't need my approval",
+  "@botsRoutinesEmpty": {
+    "placeholders": {
+      "bot": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRoutineHeartbeatTitle": "Heartbeat",
+  "botsHeartbeat": "Heartbeat",
+  "botsSettingsHeartbeatDesc": "Kong checks what changed for free and wakes the bot only when it matters.",
+  "botsIntervalScheduleLabel": "{schedule}, not during quiet hours",
+  "@botsIntervalScheduleLabel": {
+    "placeholders": {
+      "schedule": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHeartbeatNever": "No heartbeat yet",
+  "botsHeartbeatLastQuiet": "Checked {time}, nothing new",
+  "@botsHeartbeatLastQuiet": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHeartbeatLastWoke": "Woke {bot} {time}",
+  "@botsHeartbeatLastWoke": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "bot": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHeartbeatToday": "Today: {checks, plural, one {# check} other {# checks}}, {wakes, plural, =0 {the model stayed off} one {the model ran once} other {the model ran # times}}",
+  "@botsHeartbeatToday": {
+    "placeholders": {
+      "checks": {
+        "type": "int"
+      },
+      "wakes": {
+        "type": "int"
+      }
+    }
+  },
+  "botsWatching": "Watching",
+  "botsWatchEmpty": "Nothing on the watch list. Ask {bot} to keep an eye on something.",
+  "@botsWatchEmpty": {
+    "placeholders": {
+      "bot": {
+        "type": "String"
+      }
+    }
+  },
+  "botsWatchOnChange": "When sessions change",
+  "botsWatchRemove": "Stop watching",
+  "botsWatchRemoveItem": "Stop watching: {item}",
+  "@botsWatchRemoveItem": {
+    "placeholders": {
+      "item": {
         "type": "String"
       }
     }

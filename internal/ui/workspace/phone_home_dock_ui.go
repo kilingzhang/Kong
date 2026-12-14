@@ -126,6 +126,16 @@ func (w *Controller) renderPhoneHomeDock(
 			GlassMaterial: w.host.Material() == 0,
 		})
 
+		// The Assistant tab counts reports that need the user, as the
+		// sidebar rows do.
+		botsAttention := 0
+		if cards, _ := w.host.MobileBotCards(); len(cards) > 0 {
+			for _, card := range cards {
+				if !card.Offline {
+					botsAttention += card.AttentionCount
+				}
+			}
+		}
 		tabs := []phoneDockTabSpec{
 			{
 				key:   "phone-dock-tab-pulse",
@@ -145,6 +155,7 @@ func (w *Controller) renderPhoneHomeDock(
 				tab:   kit.PhoneTabBots,
 				label: tx.MobileTabBots(),
 				icon:  kit.MobileBotsIcon,
+				badge: kit.MobileBadgeCountText(botsAttention),
 			},
 			{
 				key:   "phone-dock-tab-nodes",
@@ -236,7 +247,11 @@ func (w *Controller) renderPhoneHomeDock(
 			}
 		})
 
-		w.renderPhoneNewTaskOrb(c, p, tx, dockH, disableMotion)
+		// The Assistant tab's own composer is its entry point, so it has no
+		// second New Task button.
+		if w.PhoneShell.Tab != kit.PhoneTabBots {
+			w.renderPhoneNewTaskOrb(c, p, tx, dockH, disableMotion)
+		}
 	})
 }
 
@@ -335,6 +350,13 @@ func (w *Controller) renderPhoneHomeDockTab(
 		}
 		w.TouchHapticSelection(c)
 		w.PhoneShell.Tab = spec.tab
+		if spec.tab == kit.PhoneTabBots {
+			// The tab opens the assistant's chat at once; going back shows
+			// its Activity and the other bots.
+			if a, ok := w.phoneAssistantCard(); ok && a.ChatSessionID != "" && !a.Offline {
+				w.host.MobileOpenSessionInThread(a.ChatSessionID)
+			}
+		}
 		if spec.tab == kit.PhoneTabUsage && prev != kit.PhoneTabUsage {
 			w.host.MobileActivateUsageTab()
 		} else if prev == kit.PhoneTabUsage && spec.tab != kit.PhoneTabUsage {

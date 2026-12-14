@@ -566,12 +566,7 @@ func (w *Controller) resolveRightPanelTabTitle(rc *rightPanelRenderCtx, surfItem
 	} else if surfItem.Kind == RPKindWire {
 		tabTitle = tx.RpSurfaceWireInspector()
 	} else if surfItem.Kind == RPKindBot {
-		tabTitle = tx.BotsPage()
-		if rc.ownerChat != nil {
-			if name, ok := w.host.BotPanelTitle(rc.ownerChat.SessionID); ok {
-				tabTitle = name
-			}
-		}
+		tabTitle = tx.BotsActivity()
 	} else if surfItem.Kind == RPKindRemoteDesktop {
 		if lbl, ok := w.host.RDEmbeddedTitle(blk.ID, surfItem.ID); ok {
 			tabTitle = lbl

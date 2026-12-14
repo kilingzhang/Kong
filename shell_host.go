@@ -382,7 +382,10 @@ func (h *shellHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 
 func (h *shellHost) SessionNotifyTarget(sessionID string) (string, bool) {
 	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
-	if !ok || sess.IsHiddenChild() {
+	// A bot chat works on its own schedule and reaches the user only through
+	// its reports (docs/specs/bots.md): a heartbeat that finds nothing new must
+	// not raise a working pop-up, sound, system notification, or Dock badge.
+	if !ok || sess.IsHiddenChild() || sess.IsBotChat() {
 		return "", false
 	}
 	body := strings.TrimSpace(agentproto.CleanSubagentResultPreview(chat.AgentSessionTitleText(sess.Title), 0))

@@ -484,3 +484,40 @@ func TestBotForkedWorkKeepsTheBotID(t *testing.T) {
 		t.Fatalf("a fork a person asked for is not bot work: %+v", p)
 	}
 }
+
+func TestBotBlockAsksForTheBotsLanguage(t *testing.T) {
+	b := agentproto.Bot{Name: "助理", Language: "zh-Hans"}
+	if got := composeBotBlock(b, "", "", false); !strings.Contains(got, "Write to the user in Simplified Chinese, unless they write to you in another language.") {
+		t.Fatalf("block without the language line:\n%s", got)
+	}
+	b.Language = ""
+	if got := composeBotBlock(b, "", "", false); strings.Contains(got, "Write to the user in") {
+		t.Fatalf("block names a language the bot has none of:\n%s", got)
+	}
+	if got := composeBotBlock(b, "", "", false); !strings.Contains(got, `Use "needs_you" when anything in the report needs the user to act or decide.`) ||
+		!strings.Contains(got, "call bot_report once as the very last step") {
+		t.Fatalf("block misses the report rules:\n%s", got)
+	}
+}
+
+// TestOnlyTheAssistantIsToldItCanDoEverything checks that the assistant's
+// block says it can do anything the user can do in Kong, and that an extra
+// bot's block and a decision side chat's block do not.
+func TestOnlyTheAssistantIsToldItCanDoEverything(t *testing.T) {
+	assistant := agentproto.Bot{Name: "Assistant", Main: true}
+	got := composeBotBlock(assistant, "", "", false)
+	if !strings.Contains(got, "anything they can do in Kong with kong_api") {
+		t.Fatalf("the assistant's block misses kong_api:\n%s", got)
+	}
+	// A bot's regular checks belong on its watch list, which gives it a real
+	// heartbeat, not on a routine the assistant makes up.
+	if !strings.Contains(got, "agent.bots.watch.add rather than making a routine") {
+		t.Fatalf("the assistant's block does not say how a bot keeps watch:\n%s", got)
+	}
+	if got := composeBotBlock(assistant, "", "", true); strings.Contains(got, "kong_api") {
+		t.Fatalf("a decision side chat is told about kong_api:\n%s", got)
+	}
+	if got := composeBotBlock(agentproto.Bot{Name: "Scout"}, "", "", false); strings.Contains(got, "kong_api") {
+		t.Fatalf("an extra bot is told about kong_api:\n%s", got)
+	}
+}

@@ -3,6 +3,7 @@ package chat
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -19,6 +20,17 @@ const (
 	botQuietRunSource   = "bot_quiet_run"
 	// botQuietCardSource is a report card listed under an opened quiet row.
 	botQuietCardSource = "bot_quiet_card"
+	// botLiveRunSource is the one row a running routine shows instead of its work.
+	botLiveRunSource = "bot_live_run"
+)
+
+// Live row steps, from the newest work item of a running routine.
+const (
+	botLiveStepWorking = iota
+	botLiveStepThinking
+	botLiveStepReading
+	botLiveStepCommand
+	botLiveStepReporting
 )
 
 // botQuietKey names the disclosure that shows a quiet run's reports one by one.
@@ -28,12 +40,54 @@ func botQuietKey(first *AgentRenderItem) string { return "quiet:" + first.TurnID
 // own display turn: a routine run is not part of the turn before it, so the
 // earlier turn keeps its footer and duration.
 func isBotTimelineRow(it *AgentRenderItem) bool {
-	return it != nil && (it.Source == botReportCardSource || it.Source == botQuietRunSource)
+	return it != nil && (it.Source == botReportCardSource || it.Source == botQuietRunSource || it.Source == botLiveRunSource)
+}
+
+// isBotHello reports the hidden prompt of a new assistant's first turn. It
+// never shows: the bot's own hello is the first message in its chat.
+func isBotHello(it *AgentRenderItem) bool {
+	return it != nil && it.Kind == agentproto.TurnItemKindNotification && it.Source == agentproto.TurnItemSourceBotHello
+}
+
+// dropBotHelloWork removes the hidden hello prompt and, once the hello turn
+// has settled, the work behind it, so the hello reads as a message and not
+// as steps (OpenClaw's bootstrap and Hermes Agent's onboarding never narrate
+// their tools). While the turn runs its work stays, so the chat shows the bot
+// at work.
+func dropBotHelloWork(items []*AgentRenderItem, activeTurnID string) []*AgentRenderItem {
+	var hello string
+	for _, it := range items {
+		if isBotHello(it) {
+			hello = it.TurnID
+			break
+		}
+	}
+	if hello == "" {
+		return items
+	}
+	settled := hello != activeTurnID
+	out := make([]*AgentRenderItem, 0, len(items))
+	for _, it := range items {
+		switch {
+		case isBotHello(it):
+		case settled && it.TurnID == hello && !botTalkItem(it, true):
+		default:
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func isBotReportEvent(it *AgentRenderItem) bool {
 	return it != nil && it.Kind == "scheduler_event" && it.SchedulerEvent != nil && it.SchedulerEvent.Bot != nil &&
 		it.SchedulerEvent.Module == agentproto.SchedulerModuleBot && it.SchedulerEvent.EventKind == agentproto.BotEventReport
+}
+
+// isBotChatMarker reports whether it is a bot event that marks the chat, such
+// as the New chat divider, rather than a report.
+func isBotChatMarker(it *AgentRenderItem) bool {
+	return it != nil && it.Kind == "scheduler_event" && it.SchedulerEvent != nil &&
+		it.SchedulerEvent.Module == agentproto.SchedulerModuleBot && it.SchedulerEvent.EventKind != agentproto.BotEventReport
 }
 
 func isBotReportToolCall(it *AgentRenderItem) bool {
@@ -51,14 +105,28 @@ func botReportTurnID(it *AgentRenderItem) string {
 	return strings.TrimSpace(kit.FirstNonEmptyString(it.SchedulerEvent.TargetTurnID, it.TurnID))
 }
 
-// projectBotReports folds every reported turn of a bot chat under its report:
-// the routine row and the work collapse into one report card, and "Show work"
-// (open[turnID]) brings the work back under the card. Consecutive "nothing"
+// botTalkItem reports whether a routine turn item is part of the
+// conversation: a message the user steered into the routine, or a reply the
+// bot wrote after one. Those stay in the chat while the routine's work folds.
+func botTalkItem(it *AgentRenderItem, steered bool) bool {
+	if it.Kind == "user" {
+		return true
+	}
+	return steered && it.Kind == "assistant" && it.Phase != "commentary"
+}
+
+// projectBotReports drops the hello's prompt and settled work, and folds
+// every reported turn of a bot chat under its report: the routine row and the work collapse
+// into one report card, and "Show work" (open[turnID]) brings the work back
+// under the card. Consecutive "nothing"
 // reports then merge into one quiet row. The raw bot_report tool call never
-// shows, because the card already says what it reported.
+// shows, because the card already says what it reported. Messages the user
+// steered into a routine, and the replies after them, stay in the chat.
 func projectBotReports(items []*AgentRenderItem, open map[string]bool, activeTurnID string) []*AgentRenderItem {
+	items = dropBotHelloWork(items, activeTurnID)
 	reports := make(map[string]*AgentRenderItem)
 	toolCalls := false
+	var live *AgentRenderItem
 	for _, it := range items {
 		switch {
 		case isBotReportEvent(it):
@@ -67,15 +135,55 @@ func projectBotReports(items []*AgentRenderItem, open map[string]bool, activeTur
 			}
 		case isBotReportToolCall(it):
 			toolCalls = true
+		case activeTurnID != "" && it.TurnID == activeTurnID && isBotRoutineStart(it):
+			live = it
 		}
 	}
-	if len(reports) == 0 && !toolCalls {
+	if len(reports) == 0 && !toolCalls && live == nil {
 		return items
 	}
 	out := make([]*AgentRenderItem, 0, len(items))
 	emitted := make(map[string]bool, len(reports))
+	steered := make(map[string]bool)
+	var liveRow *AgentRenderItem
 	for _, it := range items {
-		if it == nil || isBotReportToolCall(it) {
+		if it == nil {
+			continue
+		}
+		if it.Kind == "user" && it.TurnID != "" {
+			steered[it.TurnID] = true
+		}
+		if live != nil && it.TurnID == activeTurnID {
+			// A running routine shows one row; Show work lists its work under it.
+			if liveRow == nil {
+				liveRow = botLiveRow(live)
+				out = append(out, liveRow)
+			}
+			if it == live {
+				continue
+			}
+			if isBotReportToolCall(it) {
+				liveRow.Status = agentproto.SubagentStatusRunning
+				liveRow.Query = "report"
+				continue
+			}
+			if botTalkItem(it, steered[it.TurnID]) {
+				out = append(out, it)
+				continue
+			}
+			liveRow.Folded = append(liveRow.Folded, it)
+			if open[activeTurnID] {
+				out = append(out, it)
+			}
+			continue
+		}
+		if isBotReportToolCall(it) {
+			continue
+		}
+		if isBotChatMarker(it) {
+			// A divider such as New chat marks the chat itself, never a
+			// report's work, whichever turn it was filed under.
+			out = append(out, it)
 			continue
 		}
 		tid := it.TurnID
@@ -96,11 +204,68 @@ func projectBotReports(items []*AgentRenderItem, open map[string]bool, activeTur
 			emitted[tid] = true
 			out = append(out, botReportCard(rep))
 		}
-		if open[tid] && !isBotReportEvent(it) && it.Source != agentproto.TurnItemSourceBotRoutine {
+		if (open[tid] || botTalkItem(it, steered[tid])) && !isBotReportEvent(it) && it.Source != agentproto.TurnItemSourceBotRoutine {
 			out = append(out, it)
 		}
 	}
 	return mergeBotQuietRuns(out, open)
+}
+
+// botToolSessionRead is the control tool a routine reads a session with.
+const botToolSessionRead = "session_read"
+
+func firstNonZeroMs(values ...int64) int64 {
+	for _, v := range values {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+// botLiveRow is the row a running routine shows: its title, the step it is
+// on, and how long it has run. Folded collects the turn's work so far.
+func botLiveRow(routine *AgentRenderItem) *AgentRenderItem {
+	return &AgentRenderItem{
+		ID:          "bot-live-" + routine.TurnID,
+		TurnID:      routine.TurnID,
+		Kind:        agentproto.TurnItemKindNotification,
+		Source:      botLiveRunSource,
+		Status:      agentproto.SubagentStatusRunning,
+		Text:        routine.Text,
+		StartedAtMs: firstNonZeroMs(routine.StartedAtMs, routine.SentAtMs, routine.CompletedAtMs),
+	}
+}
+
+// botLiveStep names what a running routine is doing from its newest work,
+// and how many sessions it has read.
+func botLiveStep(row *AgentRenderItem) (step, sessionsRead int) {
+	read := map[string]bool{}
+	for _, it := range row.Folded {
+		if name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName); ok && it.Kind == "mcp_tool" && name == botToolSessionRead {
+			read[kit.FirstNonEmptyString(strings.TrimSpace(it.Query), it.ID)] = true
+		}
+	}
+	if row.Query == "report" {
+		return botLiveStepReporting, len(read)
+	}
+	for i := len(row.Folded) - 1; i >= 0; i-- {
+		it := row.Folded[i]
+		switch it.Kind {
+		case "mcp_tool":
+			if name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName); ok && strings.HasPrefix(name, "session_") {
+				return botLiveStepReading, max(1, len(read))
+			}
+			return botLiveStepWorking, len(read)
+		case "command":
+			return botLiveStepCommand, len(read)
+		case "thought", "commentary":
+			return botLiveStepThinking, len(read)
+		case "assistant":
+			return botLiveStepWorking, len(read)
+		}
+	}
+	return botLiveStepThinking, len(read)
 }
 
 func botReportCard(rep *AgentRenderItem) *AgentRenderItem {
@@ -203,8 +368,114 @@ func (a *Controller) renderBotTimelineRow(c *ui.Context, args botTimelineRowArgs
 	case botQuietRunSource:
 		a.renderBotQuietRow(c, args)
 		return true
+	case botLiveRunSource:
+		a.renderBotLiveRow(c, args)
+		return true
 	}
 	return false
+}
+
+// renderBotLiveRow shows a running routine as one line: a loader, the
+// routine, the step it is on in plain words, the elapsed time, and Show work.
+// botLiveLabel is what a live row says: the routine's title and its step.
+func botLiveLabel(tx locales.Messages, it *AgentRenderItem) string {
+	title := strings.TrimSpace(citation.PromptDisplayText(it.Text))
+	step, read := botLiveStep(it)
+	var stepText string
+	switch step {
+	case botLiveStepReading:
+		stepText = tx.BotsLiveReading(read)
+	case botLiveStepCommand:
+		stepText = tx.BotsLiveCommand()
+	case botLiveStepReporting:
+		stepText = tx.BotsLiveReporting()
+	case botLiveStepThinking:
+		stepText = tx.BotsLiveThinking()
+	default:
+		stepText = tx.BotsLiveWorking()
+	}
+	if title == "" {
+		return stepText
+	}
+	return title + " · " + stepText
+}
+
+// BotChatLiveLabel returns what the bot chat's live row says while a routine
+// runs there, such as "Morning brief · Running a command", so Activity can
+// show the same words. ok is false when no routine is running in the chat,
+// or the chat has not been loaded.
+func (a *Controller) BotChatLiveLabel(tx locales.Messages, sessionID string) (label string, ok bool) {
+	row := botChatLiveRow(a.State.Sessions[sessionID])
+	if row == nil {
+		return "", false
+	}
+	return botLiveLabel(tx, row), true
+}
+
+// botChatLiveRow builds the live row of the routine running in a bot chat,
+// with the work it has done so far, or returns nil when none runs.
+func botChatLiveRow(sv *SessionView) *AgentRenderItem {
+	if sv == nil || sv.ActiveTurnID == "" {
+		return nil
+	}
+	// The active turn is at the end of the timeline; walk back to its start.
+	var turn []*AgentRenderItem
+	var live *AgentRenderItem
+	inTurn := false
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
+		if it == nil || it.TurnID != sv.ActiveTurnID {
+			if inTurn && it != nil && it.TurnID != "" {
+				break // past the turn: a user turn has no routine row
+			}
+			continue
+		}
+		inTurn = true
+		if isBotRoutineStart(it) {
+			live = it
+			break
+		}
+		turn = append(turn, it)
+	}
+	if live == nil {
+		return nil
+	}
+	row := botLiveRow(live)
+	for i := len(turn) - 1; i >= 0; i-- {
+		if isBotReportToolCall(turn[i]) {
+			row.Query = "report"
+		} else {
+			row.Folded = append(row.Folded, turn[i])
+		}
+	}
+	return row
+}
+
+func (a *Controller) renderBotLiveRow(c *ui.Context, args botTimelineRowArgs) {
+	t, p, tones, tx, it := args.T, args.P, args.Tones, args.Tx, args.Item
+	key := agentchat.ItemKey(it)
+	label := botLiveLabel(tx, it)
+	elapsed := ""
+	if it.StartedAtMs > 0 {
+		ms := c.Now().UnixMilli() - it.StartedAtMs
+		elapsed = FormatAgentWorkDuration(max(ms, 1000))
+		c.After(time.Second)
+	}
+	open := args.Sv.Disclosures.BotWork[it.TurnID]
+	colors := kit.SidebarSessionStatusColors(t.Dark)
+	small := a.Host.ScaledDocFont(12)
+	ui.Row(c.Key("bot-live-"+key)).FillWidth().MinWidth(0).Padding(7, 8, 7, 12).Gap(9).AlignItems(ui.Center).
+		Radius(10).Border(0.5, tones.CardBorder).Background(tones.CardBg.Alpha(0.5)).Label(label).Children(func() {
+		ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
+			kit.RenderPixelOrbitSpinner(c, 11, t.Dark, kit.SidebarStatusSpritePalette(colors.Running), a.Host.AgentMotionDisabled(c))
+		})
+		ui.Text(c, label).FontSize(small).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+		if elapsed != "" {
+			ui.Text(c, elapsed).FontSize(small).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		}
+		a.renderBotDisclosureButton(c, args, "bot-live-work-"+key, it.TurnID, open, tx.BotReportShowWork(), tx.BotReportHideWork())
+	})
+	_ = p
 }
 
 func (a *Controller) renderBotReportCard(c *ui.Context, args botTimelineRowArgs) {
@@ -326,5 +597,78 @@ func (a *Controller) renderBotQuietRow(c *ui.Context, args botTimelineRowArgs) {
 		ui.Text(c, text).FontSize(a.Host.ScaledDocFont(12)).FontFeatures("tnum").TextColor(tones.Tertiary).
 			SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 		a.renderBotDisclosureButton(c, args, "bot-quiet-toggle-"+key, toggle, open, tx.BotQuietShowEach(), tx.BotQuietCollapse())
+	})
+}
+
+func botChatSuggestions(tx locales.Messages) []sideChatSuggestion {
+	return []sideChatSuggestion{
+		{id: "needs-me", prompt: tx.BotsSuggestNeedsMe()},
+		{id: "ci", prompt: tx.BotsSuggestCI()},
+		{id: "tests", prompt: tx.BotsSuggestTests()},
+	}
+}
+
+// botChatPastFirstRun reports whether the first-run suggestions are done
+// with: the user has written in the bot chat, or it has more history than is
+// loaded, so it is no longer new.
+func botChatPastFirstRun(sv *SessionView) bool {
+	if sv.Truncated {
+		return true
+	}
+	for _, it := range sv.Items {
+		if it != nil && it.Kind == "user" {
+			return true
+		}
+	}
+	return false
+}
+
+// renderBotChatSuggestions offers things to say until the user first writes
+// in the bot chat: under the face and a hint when the chat is empty, and
+// under the routine runs once it is not. They wait while a turn runs, since
+// a click then would steer the routine.
+type botChatSuggestionsArgs struct {
+	Session agentproto.Session
+	View    *SessionView
+	Block   *kit.UIBlock
+	Pane    *PaneView
+	// Empty is true when the chat has no items yet.
+	Empty bool
+}
+
+func (a *Controller) renderBotChatSuggestions(c *ui.Context, p kit.Palette, tones kit.AgentTones, args botChatSuggestionsArgs) {
+	tx := a.Host.Tx(c)
+	sess, sv, blk, pv, empty := args.Session, args.View, args.Block, args.Pane, args.Empty
+	working := sv.ActiveTurnID != "" || sess.HasActiveWork()
+	if !empty && (working || botChatPastFirstRun(sv)) {
+		return
+	}
+	touch := kit.UsesTouchControls(c)
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	// No suggestions while the bot works, as during its hello.
+	showChips := sideChatComposerEmpty(pv) && !working
+	t := c.Theme()
+	pad := float32(16)
+	if empty {
+		pad = 40
+	}
+	ui.Column(c.Key("bot-chat-suggestions-"+sess.ID)).FillWidth().Padding(pad, 18, 18, 18).Gap(9).AlignItems(ui.Center).Children(func() {
+		if empty {
+			ui.Box(c).Size(44, 44).Radius(11).Center().Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
+				seed := uint64(0)
+				if e, ok := a.Host.Bots().FindByChat(sess.ID); ok {
+					seed = e.AvatarSeed
+				}
+				kit.RenderPixelBotAvatar(c, seed, 30, t.Dark, p, false)
+			})
+			ui.Text(c, tx.BotsEmptyChatHint()).FontSize(13.5).TextColor(tones.Secondary).TextAlign(ui.Center).MaxWidth(320)
+		}
+		if showChips {
+			ui.Column(c.Key("bot-chat-suggestion-list-"+blk.ID)).FillWidth().MaxWidth(320).Gap(6).Padding(6, 0, 0, 0).Children(func() {
+				for _, s := range botChatSuggestions(tx) {
+					a.renderSideChatSuggestion(c, p, tones, disableMotion, touch, blk.ID, s)
+				}
+			})
+		}
 	})
 }

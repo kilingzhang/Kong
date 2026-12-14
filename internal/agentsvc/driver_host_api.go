@@ -494,6 +494,12 @@ func (s *Service) OverlayPersistedSchedulerEvents(sessionID string, turns []agen
 	return s.overlayPersistedSchedulerEvents(sessionID, turns)
 }
 
+// OverlaySchedulerEventsOnPage overlays the persisted scheduler events that
+// belong to one page of a session's turns.
+func (s *Service) OverlaySchedulerEventsOnPage(sessionID string, turns []agentproto.HydrateTurn, page SchedulerEventPage) []agentproto.HydrateTurn {
+	return overlaySchedulerEventsOnPage(s.loadPersistedSchedulerEvents(sessionID), turns, page)
+}
+
 // InvalidateSkillsCache clears cached skill catalogs across sessions.
 func (s *Service) InvalidateSkillsCache() {
 	s.invalidateSkillsCache()

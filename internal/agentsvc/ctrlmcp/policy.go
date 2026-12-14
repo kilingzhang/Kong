@@ -16,6 +16,8 @@ import (
 const (
 	ToolGoalComplete     = agentproto.CtrlMCPToolGoalComplete
 	ToolBotReport        = agentproto.CtrlMCPToolBotReport
+	ToolBotWatch         = agentproto.CtrlMCPToolBotWatch
+	ToolKongAPI          = agentproto.CtrlMCPToolKongAPI
 	ToolPlanExit         = agentproto.CtrlMCPToolPlanExit
 	ToolPlanEnter        = agentproto.CtrlMCPToolPlanEnter
 	ToolSwarmManage      = "swarm_manage"
@@ -176,6 +178,9 @@ type ToolDecl struct {
 	InputSchema   json.RawMessage
 	ExposeToModel func(sess *agentproto.Session) bool
 	TargetCheck   TargetCheck
+	// NoEnginePrompt marks a write tool whose only effect is on the caller's
+	// own Kong turn, so engines run it without their own approval prompt.
+	NoEnginePrompt bool
 
 	// ResolveTargetCheck optionally refines TargetCheck from call arguments (for example,
 	// swarm_manage actions: status/models/add vs model/kill vs title/end).

@@ -4,6 +4,8 @@ package agentproto
 const (
 	CtrlMCPToolGoalComplete    = "goal_complete"
 	CtrlMCPToolBotReport       = "bot_report"
+	CtrlMCPToolBotWatch        = "bot_watch"
+	CtrlMCPToolKongAPI         = "kong_api"
 	CtrlMCPToolPlanEnter       = "plan_enter"
 	CtrlMCPToolPlanExit        = "plan_exit"
 	CtrlMCPToolSessionHandoff  = "session_handoff"
@@ -21,6 +23,7 @@ func CtrlMCPDirectToolNames() []string {
 	return []string{
 		CtrlMCPToolBotReport,
 		CtrlMCPToolGoalComplete,
+		CtrlMCPToolKongAPI,
 		CtrlMCPToolPlanEnter,
 		CtrlMCPToolPlanExit,
 		CtrlMCPToolSessionHandoff,

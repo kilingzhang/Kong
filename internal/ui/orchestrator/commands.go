@@ -521,6 +521,14 @@ func ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEv
 		}
 		return title, detail
 	}
+	if meta.Module == agentproto.SchedulerModuleBot {
+		switch meta.EventKind {
+		case agentproto.BotEventNewChat:
+			return tx.BotsNewChat(), ""
+		case agentproto.BotEventChatRecreated:
+			return tx.BotsChatRecreated(), ""
+		}
+	}
 	if isInternalPromptLeak(detail) {
 		detail = ""
 	}

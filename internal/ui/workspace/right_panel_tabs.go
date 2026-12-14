@@ -260,7 +260,7 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 		sid, root, _, _ := w.resolveRightPanelContext(wl, wl.Blocks[args.rpID], ownerChat)
 		w.ensureRightPanelPRs(args.rpID, rp, sid, root, false)
 	case RPKindBot:
-		surf.Title = tx.BotsPage()
+		surf.Title = tx.BotsActivity()
 	case RPKindPRs:
 		surf.Title = tx.RpSurfaceLinkedPRs()
 		wl := w.EnsureLayout()

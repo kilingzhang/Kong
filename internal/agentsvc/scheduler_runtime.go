@@ -74,7 +74,7 @@ type activeTurnTracking struct {
 	isSchedulerTurn      bool
 	isScheduledOverride  bool
 	isSubagentWake       bool
-	origin               string // TurnOrigin* for the turn's first prompt
+	direction            turnDirection
 	resourceDiagnosticID string
 	assistantText        strings.Builder
 	assistantSpans       []assistantTextSpan
@@ -88,6 +88,13 @@ type activeTurnTracking struct {
 	lastRetryError       string
 	isRateLimited        bool
 	isTransientFault     bool
+}
+
+// turnDirection records who directs a turn: what started it, and whether
+// the user has since steered a message into it.
+type turnDirection struct {
+	origin      string // TurnOrigin* for the turn's first prompt
+	userSteered bool
 }
 
 // assistantTextSpan marks where one answer item's streamed text begins inside assistantText.
@@ -632,10 +639,6 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 // across immediate queue drains, cross-engine steer handoffs, or scheduler post-turn
 // evaluation so the sidebar never flickers to Recents before the continuation turn starts.
 func (s *Service) beginPostTurnSettlement(cfg turnCompletionState, willDrainQueue, schedHandlesPostTurn bool) bool {
-	if s.takeBotQuietTurn(cfg.sessionID, cfg.turnID) {
-		// A bot turn that found nothing new never raises unread.
-		cfg.skipUnread = true
-	}
 	s.sched.schedMu.Lock()
 	h := s.sched.crossEngineSteerBySess[cfg.sessionID]
 	hasCrossSteer := h != nil && h.phase == crossEngineSteerStopping

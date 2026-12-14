@@ -324,7 +324,8 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 		if !(hasBgWork && preserveBackground) && !schedHandlesPostTurn {
 			d.svc.ClearTurnCycleStartedAt(ts.sessionID)
 		}
-		if persistTurn && hasBgWork && !willDrainQueue && turnStatus != "interrupted" && !sess.IsHiddenChild() {
+		reportOwnsUnread := agentsvc.BotReportOwnsUnread(sess, agyOutcome.Origin)
+		if persistTurn && hasBgWork && !willDrainQueue && turnStatus != "interrupted" && !sess.IsHiddenChild() && !reportOwnsUnread {
 			d.svc.SetDeferredBackgroundUnread(ts.sessionID, ts.turnID)
 		} else {
 			d.svc.ClearDeferredBackgroundUnread(ts.sessionID)
@@ -333,7 +334,7 @@ func (d *Driver) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPr
 			SessionID: ts.sessionID, TurnID: ts.turnID, TurnStatus: turnStatus,
 			TerminalStatus: sessionStatus, ErrMsg: errMsg,
 			SuppressUnread: turnStatus == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
-			SkipUnread:     !persistTurn, MarkSideChat: persistTurn && turnStatus == "completed",
+			SkipUnread:     !persistTurn || reportOwnsUnread, MarkSideChat: persistTurn && turnStatus == "completed",
 		}, willDrainQueue, schedHandlesPostTurn)
 		if persistTurn && hasBgWork && !holdRunning && !d.svc.HasBackgroundWorkForSession(ts.sessionID, time.Now()) {
 			d.svc.FlushDeferredBackgroundUnread(ts.sessionID)

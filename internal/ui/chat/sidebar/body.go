@@ -48,6 +48,13 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 		}
 
 		if !hasProjects {
+			// The assistant needs no project, so its row shows on a fresh
+			// install too.
+			if rows, ok := s.botRowsForList(); ok {
+				s.renderBotsSection(c, sidebarSectionArgs{
+					t: t, p: p, sideTones: sideTones, m: m, tx: tx, activeSessionID: activeSessionID,
+				}, rows)
+			}
 			ui.Column(c.Key("sidebar-no-projects")).Grow(1).Padding(6, 10).Children(func() {
 				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
 			})
@@ -648,9 +655,9 @@ func (s *Controller) renderSidebarListBody(c *ui.Context, a sidebarListBodyArgs)
 						activeSessionID: activeSessionID, previews: &previews,
 						scrollY: scrollY, viewH: viewportH, sectionY: sectionStartY, drag: &dragFrame,
 					}
-					if bots, ok := s.botEntries(); ok {
-						s.renderBotsSection(c, baseSec, bots)
-						baseSec.sectionY += s.botsSectionHeight(c, m, bots) + listGap
+					if rows, ok := s.botRowsForList(); ok {
+						s.renderBotsSection(c, baseSec, rows)
+						baseSec.sectionY += s.botsSectionHeight(c, m, rows) + listGap
 					}
 					s.renderAgentSidebarSessionLists(c, sidebarSessionListsArgs{
 						baseSec:   baseSec,

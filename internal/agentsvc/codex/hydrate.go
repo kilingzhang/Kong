@@ -70,6 +70,9 @@ func (d *Driver) HydrateSession(
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" {
+		if len(earlierCodexThreads(sess)) > 0 {
+			return d.hydrateEarlierOnly(ctx, sess, proj, res, preSeq, preActive), nil
+		}
 		return d.svc.HydrateWithoutProviderHistory(res), nil
 	}
 
@@ -117,13 +120,23 @@ func (d *Driver) HydrateSession(
 	d.svc.ApplyFoldedSubagentTurns(sess, fetched.rolloutPath, turns, extractFoldedSubagentTurns(threadID, fetched.rawTurns, turns))
 	agentsvc.HydrateCompactionItemsFromRollout(fetched.rolloutPath, turns)
 	turns, res.ActiveTurnID, res.LastSeq = d.svc.OverlayLiveStreamOnHydrateWithSeq(sessionID, res.ActiveTurnID, turns, preSeq, preActive)
-	turns = d.svc.OverlayPersistedSchedulerEvents(sessionID, turns)
+	// A page that reaches the start of the thread goes on with the threads a
+	// bot chat set aside.
+	moreEarlier := false
+	if fetched.incrementalPrefix == 0 && !fetched.paginatedTruncated {
+		turns, moreEarlier = d.fillFromEarlierThreads(rpcCtx, sess, proj, turns)
+	}
+	// The page reaches the start of the history only when nothing is older
+	// and the client holds no prefix of it.
+	turns = d.svc.OverlaySchedulerEventsOnPage(sessionID, turns, agentsvc.SchedulerEventPage{
+		Complete: fetched.incrementalPrefix == 0 && !fetched.paginatedTruncated && !moreEarlier,
+	})
 	if current, _, ok := d.svc.FindSessionByID(sessionID); ok && current.ActiveNativeThreadID() == threadID {
 		res.Session = current
 	}
 	turns, res.Session = d.svc.HydrateSubagentInputItemsFromRollout(res.Session, fetched.rolloutPath, res.ActiveTurnID, turns)
 
-	paginatedTruncated := fetched.paginatedTruncated
+	paginatedTruncated := fetched.paginatedTruncated || moreEarlier
 	paginatedPrevID := fetched.paginatedPrevID
 	hasEarlierTurns := paginatedTruncated
 	if res.Session.IsSideChat() && res.Session.SideChat != nil && res.Session.SideChat.ForkedFromParent {

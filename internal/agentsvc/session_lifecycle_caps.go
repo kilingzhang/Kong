@@ -592,6 +592,7 @@ func truncateRunes(text string, maxRunes int) string {
 
 // ClearSessionContext resets a session's active provider thread and transient runtime state so
 // the next turn starts with a fresh provider context while preserving persisted history and metadata.
+// A bot chat keeps its threads as earlier threads, so its timeline still shows the old conversation.
 func (s *Service) ClearSessionContext(ctx context.Context, sessionID string) (agentproto.Session, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
@@ -609,6 +610,13 @@ func (s *Service) ClearSessionContext(ctx context.Context, sessionID string) (ag
 	}
 	s.closeLiveProviderSession(sid)
 	updated, snap, err := s.store.UpdateSession(sid, func(st *agentproto.Session) {
+		if st.IsBotChat() {
+			for _, pt := range st.ProviderThreads {
+				if strings.TrimSpace(pt.NativeThreadID) != "" {
+					st.EarlierThreads = append(st.EarlierThreads, pt)
+				}
+			}
+		}
 		st.ActiveThreadRef = ""
 		st.ProviderThreads = []agentproto.ProviderThreadBinding{}
 	})

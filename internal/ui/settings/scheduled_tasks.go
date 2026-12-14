@@ -316,21 +316,11 @@ func (s *Controller) OpenEditScheduledTaskEditor(serverID string, task agentprot
 	s.openScheduledTaskEditor(sid, scheduledTaskToDraft(sid, task), false)
 }
 
-// OpenRoutineEditor opens the editor over the workspace for one bot's
-// routine: a new one when task is nil. A new routine runs in the bot chat
-// every day at 09:00 and uses the bot's model.
-func (s *Controller) OpenRoutineEditor(serverID, botID string, task *agentproto.ScheduledTask) {
+// OpenRoutineEditor opens the editor over the workspace for one of a bot's
+// routines. New routines come from asking the bot.
+func (s *Controller) OpenRoutineEditor(serverID, botID string, task agentproto.ScheduledTask) {
 	sid := kit.NormalizeServerID(serverID)
-	var d ScheduledTaskDraft
-	if task != nil {
-		d = scheduledTaskToDraft(sid, *task)
-	} else {
-		d = newDefaultScheduledTaskDraft(s, sid)
-		d.ThreadMode = agentproto.ScheduledThreadModeContinue
-		d.ProjectID, d.SessionID, d.SavedSessionID = "", "", ""
-		d.Engine, d.Model, d.Effort, d.ServiceTier, d.RuntimeMode = "", "", "", "", ""
-		d.DevicePlacement = kit.DevicePlacementState{}
-	}
+	d := scheduledTaskToDraft(sid, task)
 	d.BotID = botID
 	if _, ownFolder := s.host.BotRoutineInfo(sid, botID); ownFolder {
 		d.WorkspaceMode = agentproto.ScheduledWorkspaceRoot

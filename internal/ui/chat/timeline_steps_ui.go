@@ -284,6 +284,14 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 	if vis := turnActionVisibility(footRow, "foot-vis", footTarget, disableMotion); vis < 0.999 {
 		footRow.Opacity(vis)
 	}
+	sessID := ""
+	engine := ""
+	botChat := false
+	if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
+		sessID = blk.SessionID
+		engine = a.effectivePaneEngine(blk, pv)
+		botChat = a.isBotChatBlock(blk)
+	}
 	footRow.Children(func() {
 		ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Children(func() {
 			renderTurnCopyButton(c, agentTurnCopyOpts{
@@ -293,13 +301,8 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 				copied: copied, DisableMotion: disableMotion, Sv: sv, ItemID: itemKey,
 			})
 
-			sessID := ""
-			engine := ""
-			if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
-				sessID = blk.SessionID
-				engine = a.effectivePaneEngine(blk, pv)
-			}
-			if sessID != "" && AgentTurnCanFork(sv, item) {
+			// A bot's chat is one conversation, so it offers no fork.
+			if sessID != "" && !botChat && AgentTurnCanFork(sv, item) {
 				forkKey := AgentPendingOpKey(AgentPendingFork, sessID)
 				forkActive := a.AgentPendingOpActive(c, forkKey)
 				forkTarget := a.AgentPendingOpDetail(forkKey)
@@ -339,9 +342,14 @@ func (a *Controller) renderAgentAssistantFooter(c *ui.Context, args agentAssista
 		if endMs := AgentTurnEndMsFor(sv, item); endMs > 0 {
 			endTime := time.UnixMilli(endMs).Local()
 			full := endTime.Format("2006-01-02 15:04:05")
-			ui.Text(c, tx.AgentTurnEndedAt(FormatAgentSentTime(endMs, c.Now()))).FontSize(11).
+			// A bot's chat stamps its messages like a messenger: the time alone.
+			label, tip := tx.AgentTurnEndedAt(FormatAgentSentTime(endMs, c.Now())), tx.AgentTurnEndedAt(full)
+			if botChat {
+				label, tip = FormatAgentSentTime(endMs, c.Now()), full
+			}
+			ui.Text(c, label).FontSize(11).
 				FontFeatures("tnum").TextColor(tones.Secondary).SingleLine().
-				Tooltip(tx.AgentTurnEndedAt(full))
+				Tooltip(tip)
 		}
 
 		if citCount > 0 {

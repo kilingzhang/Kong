@@ -303,6 +303,7 @@ func (d *Driver) commitAntigravityTurnSession(
 	mergeBackPrefix, deliveredSideContext := cmt.mergeBackPrefix, cmt.deliveredSideContext
 	opts, isSlashCmd, deliverContext := cmt.opts, cmt.isSlashCmd, cmt.deliverContext
 	persistUserSelection := opts.ProfileOverride == nil
+	keepUnread := d.svc.BotTurnKeepsUnread(sess)
 	updated, snap, err := d.svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
 		engineChanged := st.EffectiveEngine() != agentproto.EngineAntigravity
 		if persistUserSelection {
@@ -313,7 +314,9 @@ func (d *Driver) commitAntigravityTurnSession(
 		st.Status = "running"
 		st.InterruptedByRestart = false
 		st.AwaitingInput = false
-		st.ClearUnread()
+		if !keepUnread {
+			st.ClearUnread()
+		}
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.LastError = ""

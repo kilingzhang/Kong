@@ -292,6 +292,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	turnStartedAt := s.resolveTurnStartedAt(sessionID, opts.IsSchedulerTurn, nowMs)
 	nativeThreadID := strings.TrimSpace(managed.ps.NativeThreadID())
 
+	keepUnread := botTurnKeepsUnread(sess, turnOriginForPrompt(sess, prompt, opts.IsSchedulerTurn))
 	updated, uErr := s.updateTurnSession(sessionID, func(st *agentproto.Session) {
 		if nativeThreadID != "" {
 			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, nativeThreadID, nowMs)
@@ -300,7 +301,9 @@ func (s *Service) persistAndDispatchDriverTurn(
 		st.InterruptedByRestart = false
 		st.TurnStartPending = true
 		st.AwaitingInput = false
-		st.ClearUnread()
+		if !keepUnread {
+			st.ClearUnread()
+		}
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.ClearErrorState()

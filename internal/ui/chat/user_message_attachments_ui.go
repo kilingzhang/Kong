@@ -20,11 +20,12 @@ type userMessageBodyRenderCtx struct {
 	Item           *AgentRenderItem
 	itemKey        string
 	sidebarPreview bool
+	hideSteerBadge bool
 }
 
 func (a *Controller) renderUserMessagePhaseBadges(c *ui.Context, mc userMessageBodyRenderCtx) {
 	p, tx, item := mc.P, mc.Tx, mc.Item
-	if item != nil && item.Phase == "steer" {
+	if item != nil && item.Phase == "steer" && !mc.hideSteerBadge {
 		ui.Row(c).Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Padding(2, 7).Radius(99).Background(p.Accent.Alpha(0.12)).Children(func() {
 				ui.Text(c, tx.AgentSteeredBadge()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()

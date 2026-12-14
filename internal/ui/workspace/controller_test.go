@@ -55,7 +55,7 @@ func (h *fakeWorkspaceHost) SelectedProjectID() string         { return h.select
 func (h *fakeWorkspaceHost) DefaultProject() (agentproto.Project, bool) {
 	return agentproto.Project{}, false
 }
-func (h *fakeWorkspaceHost) PaneTargetProjectID(blockID string) string              { return "" }
+func (h *fakeWorkspaceHost) PaneTargetProjectID(blockID string) string               { return "" }
 func (h *fakeWorkspaceHost) BindWorkspaceSession(sessionID, preferredBlockID string) {}
 func (h *fakeWorkspaceHost) RenderWorkbenchSessionSwitcher(*ui.Context, ui.Element, WorkbenchSessionSwitcherOpts) {
 }
@@ -153,7 +153,8 @@ func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string) {}
 func (h *fakeWorkspaceHost) BotHeaderInfo(string) (BotHeaderInfo, bool) {
 	return BotHeaderInfo{}, false
 }
-func (h *fakeWorkspaceHost) BotPanelTitle(string) (string, bool) { return "", false }
+func (h *fakeWorkspaceHost) MobileRenderAssistantIntro(*ui.Context, kit.Palette)      {}
+func (h *fakeWorkspaceHost) MobileRenderBotActivity(*ui.Context, kit.Palette, string) {}
 func (h *fakeWorkspaceHost) MobileBotCards() ([]kit.MobileBotCardItem, bool) {
 	return nil, false
 }

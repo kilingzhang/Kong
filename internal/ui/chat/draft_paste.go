@@ -155,6 +155,10 @@ func ApplyAgentPaneDraftToSession(sv *SessionView, pv *PaneView) {
 	sv.SavedPane.SavedProviderInstanceOverride = d.ProviderInstanceOverride
 	sv.SavedPane.SavedScrollY = d.ScrollY
 	sv.SavedPane.SavedPinnedBottom = d.PinnedBottom
+	sv.SavedPane.SavedPinnedTopKey = ""
+	if pv.ScrollAnchor.PinnedTopFollow {
+		sv.SavedPane.SavedPinnedTopKey = pv.ScrollAnchor.PinnedTopStageKey
+	}
 	sv.SavedPane.SavedAttachments = d.Attachments
 	sv.SavedPane.SavedMedia = d.Media
 	sv.SavedPane.SavedSelectedSkills = d.SelectedSkills
@@ -184,6 +188,7 @@ func restoreAgentPaneDraftFromSession(pv *PaneView, sv *SessionView) {
 	pv.ProviderInstanceOverride = sv.SavedPane.SavedProviderInstanceOverride
 	pv.Creating.PinnedBottom = sv.SavedPane.SavedPinnedBottom
 	pv.Scroll.Y = sv.SavedPane.SavedScrollY
+	pv.ScrollAnchor.RestoredPinKey = sv.SavedPane.SavedPinnedTopKey
 	pv.Attachments = agentchat.CloneStrings(sv.SavedPane.SavedAttachments)
 	pv.Media = agentchat.CloneMedia(sv.SavedPane.SavedMedia)
 	if len(pv.Attachments) > 0 || len(pv.Media) > 0 {

@@ -149,6 +149,9 @@ type agentUserMsgBodyArgs struct {
 	location       UserMessageLocation
 	Item           *AgentRenderItem
 	sidebarPreview bool
+	// hideSteerBadge drops the Steered badge where every message steers,
+	// as in a bot chat.
+	hideSteerBadge bool
 }
 
 type agentRunningClusterArgs struct {
@@ -171,6 +174,7 @@ type agentRunningClusterRenderState struct {
 	stopPressedScale float32
 	showSendToQueue  bool
 	defaultSteer     bool
+	steerOnly        bool // a bot chat offers no queue
 	primaryLabel     string
 	primaryTooltip   string
 }

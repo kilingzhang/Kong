@@ -866,8 +866,9 @@ func (a *app) triggerSidebarPullRefresh() {
 
 func (h *sidebarHost) Bots() *agentchat.BotsController { return h.a.bots() }
 func (h *sidebarHost) OpenCreateBot()                  { h.a.botsUI().OpenCreate("") }
-func (h *sidebarHost) OpenBotPage(chatSessionID string) {
-	h.a.openBotPage(chatSessionID)
+func (h *sidebarHost) OpenAssistantIntro()             { h.a.botsUI().OpenIntro() }
+func (h *sidebarHost) OpenBotActivity(chatSessionID string) {
+	h.a.openBotActivity(chatSessionID)
 }
 func (h *sidebarHost) SetBotEnabled(serverID, botID string, enabled bool) {
 	h.a.botsUI().SetEnabled(serverID, botID, enabled)

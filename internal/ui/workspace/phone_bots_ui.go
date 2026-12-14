@@ -11,14 +11,25 @@ import (
 	"kong/locales"
 )
 
-// RenderPhoneBotsTab renders the phone Bots tab: one card per bot across the
-// connected hosts, with create in the top bar and an empty state.
+// RenderPhoneBotsTab renders the phone Assistant tab. Before the assistant
+// exists it is the introduction that starts it. After that, choosing the tab
+// opens the assistant's chat, and this page, shown on the way back, carries
+// the assistant card, its Activity, and any other bots.
 func (w *Controller) RenderPhoneBotsTab(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
 	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
 	disableMotion := kit.MotionDisabled(w.host.Motion(), c)
 	cards, loaded := w.host.MobileBotCards()
+	var assistant *kit.MobileBotCardItem
+	var extras []kit.MobileBotCardItem
+	for i := range cards {
+		if cards[i].Assistant && assistant == nil {
+			assistant = &cards[i]
+		} else {
+			extras = append(extras, cards[i])
+		}
+	}
 
 	topInset := kit.PhoneTopSafeInset(vp, w.IsDesktopPlatform())
 	rowH := kit.PhoneTopBarRowHeight
@@ -27,7 +38,7 @@ func (w *Controller) RenderPhoneBotsTab(c *ui.Context, t *ui.Theme, p kit.Palett
 	}
 	totalTopH := topInset + rowH
 	padBottom := kit.PhoneDockScrollPadBottom(vp, hwBottom, kbOpen)
-	emptyMinH := max(float32(320), vp.WindowH-totalTopH-padBottom-28)
+	introMinH := max(float32(420), vp.WindowH-totalTopH-padBottom-28)
 
 	ui.Box(c.Key("phone-bots-tab")).Grow(1).FillWidth().MinHeight(0).MinWidth(0).Children(func() {
 		scroll := ui.Scroll(c.Key("phone-bots-scroll")).Absolute().Top(totalTopH).Right(0).Bottom(0).Left(0).
@@ -45,13 +56,42 @@ func (w *Controller) RenderPhoneBotsTab(c *ui.Context, t *ui.Theme, p kit.Palett
 		scroll.Children(func() {
 			ui.Column(c.Key("phone-bots-content")).FillWidth().MinWidth(0).
 				Padding(4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(10).Children(func() {
-				if len(cards) == 0 {
-					w.renderPhoneBotsEmpty(c, t, p, tx, emptyMinH, loaded, disableMotion)
-					return
+				switch {
+				case assistant != nil:
+					w.renderPhoneAssistantCard(c, t, p, tx, *assistant, disableMotion)
+					ui.Column(c.Key("phone-assistant-activity")).FillWidth().MinWidth(0).Children(func() {
+						w.host.MobileRenderBotActivity(c, p, assistant.ChatSessionID)
+					})
+				case loaded:
+					ui.Column(c.Key("phone-assistant-intro")).FillWidth().MinHeight(introMinH).Padding(12, 10).Justify(ui.Center).Children(func() {
+						w.host.MobileRenderAssistantIntro(c, p)
+					})
 				}
-				now := time.Now()
-				for _, card := range cards {
-					w.renderPhoneBotCard(c, t, p, tx, card, now, disableMotion)
+				if len(extras) > 0 {
+					ui.Text(c.Key("phone-bots-others-title"), tx.BotsOtherBots()).FontSize(13).FontWeight(600).
+						TextColor(p.Muted).Margin(10, 4, 0, 4)
+					now := time.Now()
+					for _, card := range extras {
+						w.renderPhoneBotCard(c, t, p, tx, card, now, disableMotion)
+					}
+				}
+				if assistant != nil {
+					newBot := ui.ButtonBase(c.Key("phone-bots-new")).MinHeight(kit.MinTouchTarget).Padding(0, 4).
+						AlignItems(ui.Center).Label(tx.BotsNewBot()).Margin(2, 0, 0, 0)
+					newBot.Children(func() {
+						tone := p.Accent
+						if newBot.Pressed() {
+							tone = p.Accent.Mix(p.Text, 0.25)
+						}
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							kit.AddIcon.DrawView(c, 13, tone, 0, true)
+							ui.Text(c, tx.BotsNewBot()).FontSize(13.5).FontWeight(500).TextColor(tone).SingleLine()
+						})
+					})
+					kit.BindTouchClick(c, newBot, func() {
+						w.TouchHapticSelection(c)
+						w.host.MobileCreateBot()
+					})
 				}
 			})
 		})
@@ -65,6 +105,88 @@ func (w *Controller) RenderPhoneBotsTab(c *ui.Context, t *ui.Theme, p kit.Palett
 			t: t, p: p, tx: tx, vp: vp, topInset: topInset, rowH: rowH, disableMotion: disableMotion,
 		})
 	})
+}
+
+// phoneAssistantCard returns the assistant, when a host has one.
+func (w *Controller) phoneAssistantCard() (kit.MobileBotCardItem, bool) {
+	cards, _ := w.host.MobileBotCards()
+	for _, card := range cards {
+		if card.Assistant {
+			return card, true
+		}
+	}
+	return kit.MobileBotCardItem{}, false
+}
+
+// renderPhoneAssistantCard is the head of the Assistant tab: the face, the
+// status line, and a message field that opens the chat.
+func (w *Controller) renderPhoneAssistantCard(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, card kit.MobileBotCardItem, disableMotion bool) {
+	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
+	statusColors := kit.SidebarSessionStatusColors(t.Dark)
+	dimmed := card.Offline || !card.Enabled
+	if !dimmed && card.AttentionCount > 0 {
+		cardBorder = statusColors.Pending.Alpha(0.34)
+	}
+	line := phoneBotLine(tx, card)
+	open := func() {
+		if card.ChatSessionID == "" {
+			return
+		}
+		w.TouchHapticSelection(c)
+		w.host.MobileOpenSessionInThread(card.ChatSessionID)
+	}
+	outer := ui.Column(c.Key("phone-assistant-card")).FillWidth().MinWidth(0).Radius(kit.PhoneCardRadius).
+		Background(cardBg).Border(0.5, cardBorder).Padding(14).Gap(12).Clip()
+	kit.ApplyPhoneCardElevation(outer, t.Dark)
+	outer.Children(func() {
+		head := ui.ButtonBase(c.Key("phone-assistant-open")).Row().FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Center).
+			Label(card.Name).Description(line)
+		head.Children(func() {
+			tileBg := p.Text.Alpha(0.05)
+			if t.Dark {
+				tileBg = ui.RGBA(255, 255, 255, 0.07)
+			}
+			ui.Box(c).Size(48, 48).Radius(13).Center().Shrink(0).Background(tileBg).AccessHidden(true).Children(func() {
+				kit.RenderPixelBotAvatar(c, card.AvatarSeed, 34, t.Dark, p, dimmed)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, card.Name).FontSize(17).FontWeight(650).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					ui.Spacer(c)
+					w.renderPhoneBotCardMark(c, t, tx, card, statusColors, disableMotion)
+				})
+				ui.Text(c, line).FontSize(13).TextColor(p.Text.Mix(p.Muted, 0.35)).MaxLines(2).Ellipsis("…")
+			})
+		})
+		kit.BindTouchClick(c, head, open)
+		field := ui.ButtonBase(c.Key("phone-assistant-message")).FillWidth().Height(40).Radius(20).Padding(0, 6, 0, 14).
+			Gap(8).AlignItems(ui.Center).Label(tx.BotsMessagePlaceholder(card.Name))
+		fieldBg := p.Text.Alpha(0.045)
+		if field.Pressed() {
+			fieldBg = p.Text.Alpha(0.08)
+		}
+		field.Background(fieldBg).Border(0.5, p.Text.Alpha(0.08))
+		field.Children(func() {
+			ui.Text(c, tx.BotsMessagePlaceholder(card.Name)).FontSize(14).TextColor(p.Muted).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Box(c).Size(28, 28).Radius(14).Center().Background(p.Accent).Shrink(0).Children(func() {
+				kit.AgentSendIcon.DrawView(c, 14, phoneNodesOnAccent(p), 0, true)
+			})
+		})
+		kit.BindTouchClick(c, field, open)
+	})
+}
+
+// phoneBotLine is the status line of a bot card.
+func phoneBotLine(tx locales.Messages, card kit.MobileBotCardItem) string {
+	return kit.BotSubtitle(tx, kit.BotLineInput{
+		Offline:        card.Offline,
+		Enabled:        card.Enabled,
+		State:          card.State,
+		LatestStatus:   card.LatestStatus,
+		LatestHeadline: card.LatestHeadline,
+		LatestAtMs:     card.LatestAtMs,
+		Role:           card.Role,
+	}, time.Now())
 }
 
 func (w *Controller) renderPhoneBotsTopBar(c *ui.Context, args phoneTabTopBarArgs) {
@@ -97,82 +219,12 @@ func (w *Controller) renderPhoneBotsTopBar(c *ui.Context, args phoneTabTopBarArg
 		ui.Spacer(c)
 		ui.Row(c.Key("phone-bots-top-actions")).Gap(kit.PhoneTopBarActionGap).
 			Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {
-			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-bots", disableMotion, kit.PhoneTopBarUtilityItem{
-				Key:   "phone-bots-add-btn",
-				Label: tx.BotsNewBotTooltip(),
-				Icon:  kit.NewTabIcon,
-				OnClick: func() {
-					w.TouchHapticSelection(c)
-					w.BlurFocusedInputs(c)
-					w.host.MobileCreateBot()
-				},
-			})
+			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-bots", disableMotion)
 		})
 		if scrolled {
 			kit.PhoneHomeTopBarScrollHairline(c, "phone-bots-topbar-hairline", p)
 		}
 	})
-}
-
-// renderPhoneBotsEmpty shows the planet badge and the create action. Until a
-// host has answered, the action stays hidden so it never offers to create a
-// bot with nowhere to run it.
-func (w *Controller) renderPhoneBotsEmpty(
-	c *ui.Context,
-	t *ui.Theme,
-	p kit.Palette,
-	tx locales.Messages,
-	minH float32,
-	loaded bool,
-	disableMotion bool,
-) {
-	ui.Column(c.Key("phone-bots-empty")).FillWidth().MinHeight(max(float32(320), minH)).Center().
-		Padding(24, 20).Gap(10).Children(func() {
-		ui.Box(c).Size(64, 64).Radius(18).Center().Background(p.Accent.Alpha(0.10)).Children(func() {
-			kit.RenderPixelPlanetBadge(c, 36, t.Dark, p)
-		})
-		ui.Text(c, tx.BotsPhoneEmptyTitle()).FontSize(17).FontWeight(600).
-			TextColor(p.Text).TextAlign(ui.Center).Margin(2, 0, 0, 0)
-		ui.Text(c, tx.BotsEmptyHint()).FontSize(13).TextColor(p.Muted).
-			TextAlign(ui.Center).MaxWidth(286)
-		if !loaded {
-			return
-		}
-		label := tx.BotsCreate()
-		btn := ui.ButtonBase(c.Key("phone-bots-create-btn")).MinHeight(kit.MinTouchTarget).Shrink(0).
-			Center().Label(label).Margin(4, 0, 0, 0)
-		btn.Children(func() {
-			fg := phoneNodesOnAccent(p)
-			bg := p.Accent
-			if btn.Pressed() {
-				bg = p.Accent.Mix(ui.Hex("#000000"), 0.14)
-			}
-			vis := ui.Row(c).Height(38).Radius(19).Padding(0, 16).Gap(6).Center().Background(bg)
-			kit.ApplyTouchPressScaleTarget(c, btn, vis, 0.94, disableMotion)
-			vis.Children(func() {
-				kit.AddIcon.DrawView(c, 14.5, fg, 0, true)
-				ui.Text(c, label).FontSize(14).FontWeight(600).TextColor(fg).SingleLine()
-			})
-		})
-		kit.BindTouchClick(c, btn, func() {
-			w.TouchHapticSelection(c)
-			w.host.MobileCreateBot()
-		})
-	})
-}
-
-func phoneBotStateLabel(tx locales.Messages, card kit.MobileBotCardItem) string {
-	switch {
-	case card.Offline:
-		return tx.BotsOffline()
-	case !card.Enabled:
-		return tx.BotsStateDisabled()
-	case card.State == agentproto.BotStateNeedsYou:
-		return tx.BotsStateNeedsYou()
-	case card.State == agentproto.BotStateWorking:
-		return tx.BotsStateWorking()
-	}
-	return tx.BotsStateQuiet()
 }
 
 func (w *Controller) renderPhoneBotCard(
@@ -194,11 +246,12 @@ func (w *Controller) renderPhoneBotCard(
 		cardBorder = statusColors.Pending.Alpha(0.34)
 	}
 
-	headline := strings.TrimSpace(card.LatestHeadline)
-	if headline == "" {
-		headline = strings.TrimSpace(card.Role)
-	}
+	headline := phoneBotLine(tx, card)
 	stateLabel := phoneBotStateLabel(tx, card)
+	if headline == stateLabel {
+		// The state line under it already says this.
+		headline = ""
+	}
 	stateCol := p.Muted
 	switch {
 	case attention || (live && card.State == agentproto.BotStateNeedsYou):
@@ -291,8 +344,8 @@ func (w *Controller) renderPhoneBotCard(
 		w.AttachAdaptiveContextMenuLazy(c, p, btn, cardKey+"-menu", card.Name, func() []kit.ActionSheetItem {
 			page, chat := kit.BotIcon, kit.SquarePenIcon
 			return []kit.ActionSheetItem{
-				{Label: tx.BotsPage(), Icon: &page, Disabled: card.ChatSessionID == "", Run: func() {
-					w.host.OpenBotPage(card.ChatSessionID)
+				{Label: tx.BotsActivity(), Icon: &page, Disabled: card.ChatSessionID == "", Run: func() {
+					w.host.OpenBotActivity(card.ChatSessionID)
 				}},
 				{Label: tx.BotsNewChat(), Icon: &chat, Disabled: card.Offline || card.ChatSessionID == "", Run: func() {
 					w.host.BotNewChat(card.ChatSessionID)
@@ -333,4 +386,8 @@ func (w *Controller) renderPhoneBotCardMark(
 		ui.Box(c).Size(8, 8).Radius(4).Shrink(0).Background(statusColors.Completed).
 			Label(tx.BotsUnreadCount(card.UnreadCount))
 	}
+}
+
+func phoneBotStateLabel(tx locales.Messages, card kit.MobileBotCardItem) string {
+	return kit.BotStateLabel(tx, kit.BotLineInput{Offline: card.Offline, Enabled: card.Enabled, State: card.State})
 }

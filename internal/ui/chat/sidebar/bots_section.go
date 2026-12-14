@@ -13,26 +13,35 @@ import (
 
 const botsSectionRowGap = float32(2)
 
-// botEntries returns the bots the desktop list shows, or nil when the section
-// stays hidden: on the phone root, which has a Bots tab, and until a host has
-// answered, so the empty hint never flashes while connecting.
-func (s *Controller) botEntries() ([]agentchat.BotEntry, bool) {
+// botRows holds what the top of the desktop list shows: the assistant, or its
+// Get started row when no host has one yet, and any extra bots.
+type botRows struct {
+	assistant    agentchat.BotEntry
+	hasAssistant bool
+	extras       []agentchat.BotEntry
+}
+
+func (r botRows) count() int { return 1 + len(r.extras) }
+
+// botRowsForList returns the bot rows, or false when they stay hidden: on the
+// phone root, which has an Assistant tab, and until a host has answered, so
+// Get started never flashes while connecting.
+func (s *Controller) botRowsForList() (botRows, bool) {
 	if s.h.UsesPhoneSessionRoot() {
-		return nil, false
+		return botRows{}, false
 	}
 	b := s.h.Bots()
 	if b == nil {
-		return nil, false
+		return botRows{}, false
 	}
-	entries := b.All()
-	if len(entries) == 0 && !b.AnyLoaded() {
-		return nil, false
+	all := b.All()
+	if len(all) == 0 && !b.AnyLoaded() {
+		return botRows{}, false
 	}
-	return entries, true
-}
-
-func (s *Controller) botsSectionExpanded() bool {
-	return !s.shelves.Triage.BotsCollapsed
+	var rows botRows
+	rows.assistant, rows.hasAssistant = b.Assistant()
+	rows.extras = b.Extras()
+	return rows, true
 }
 
 // botRowHeight matches the full session row, so bot rows share its rhythm.
@@ -40,133 +49,65 @@ func (s *Controller) botRowHeight(c *ui.Context, m kit.UIMetrics) float32 {
 	return SessionCardHeight(m)
 }
 
-// botsSectionHeight is the laid-out height of the Bots section, so the session
-// sections under it keep correct row virtualization offsets.
-func (s *Controller) botsSectionHeight(c *ui.Context, m kit.UIMetrics, entries []agentchat.BotEntry) float32 {
-	h := 3 + s.h.TouchControlSize(c, RowHeight) + 1
-	if !s.botsSectionExpanded() {
-		return h
-	}
-	if len(entries) == 0 {
-		return h + 1 + s.botRowHeight(c, m)
-	}
-	n := float32(len(entries))
-	return h + 1 + n*s.botRowHeight(c, m) + (n-1)*botsSectionRowGap
+// botsSectionHeight is the laid-out height of the bot rows, so the session
+// sections under them keep correct row virtualization offsets.
+func (s *Controller) botsSectionHeight(c *ui.Context, m kit.UIMetrics, rows botRows) float32 {
+	n := float32(rows.count())
+	return n*s.botRowHeight(c, m) + (n-1)*botsSectionRowGap
 }
 
-func (s *Controller) renderBotsSection(c *ui.Context, sec sidebarSectionArgs, entries []agentchat.BotEntry) {
-	expanded := s.botsSectionExpanded()
-	group := s.agentSidebarDrawer(c, sec.p, "sidebar-bots-section")
-	prog := kit.Progress(group, "bots-open", expanded, s.h.Motion(), c)
-	group.Children(func() {
-		s.renderBotsSectionHeader(c, sec, entries, prog)
-		if !expanded && prog <= 0.005 {
-			return
+func (s *Controller) renderBotsSection(c *ui.Context, sec sidebarSectionArgs, rows botRows) {
+	ui.Column(c.Key("sidebar-bots-section")).FillWidth().MinWidth(0).Gap(botsSectionRowGap).Shrink(0).Children(func() {
+		if rows.hasAssistant {
+			s.renderBotRow(c, sec, rows.assistant)
+		} else {
+			s.renderAssistantGetStarted(c, sec)
 		}
-		clip := ui.Column(c.Key("sidebar-bots-rows")).MinWidth(0).Shrink(0)
-		var content ui.Element
-		clip.Children(func() {
-			content = ui.Column(c.Key("sidebar-bots-content")).FillWidth().MinWidth(0).Gap(botsSectionRowGap).Shrink(0)
-			content.Children(func() {
-				if len(entries) == 0 {
-					s.renderBotsEmptyHint(c, sec)
-					return
-				}
-				for _, e := range entries {
-					s.renderBotRow(c, sec, e)
-				}
-			})
-		})
-		if prog < 0.999 {
-			contentH := max(content.LayoutBounds().H, s.botsSectionHeight(c, sec.m, entries)-(3+s.h.TouchControlSize(c, RowHeight)+1)-1)
-			clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!expanded)
+		for _, e := range rows.extras {
+			s.renderBotRow(c, sec, e)
 		}
 	})
 }
 
-func (s *Controller) renderBotsSectionHeader(c *ui.Context, sec sidebarSectionArgs, entries []agentchat.BotEntry, prog float32) {
-	p, sideTones, m, tx := sec.p, sec.sideTones, sec.m, sec.tx
-	hdrH := s.h.TouchControlSize(c, RowHeight)
-	attention := 0
-	if !s.botsSectionExpanded() {
-		for _, e := range entries {
-			if !e.Offline && e.AttentionCount > 0 {
-				attention += e.AttentionCount
-			}
-		}
+// renderAssistantGetStarted is the assistant row before any host has one.
+// It opens the introduction.
+func (s *Controller) renderAssistantGetStarted(c *ui.Context, sec sidebarSectionArgs) {
+	t, p, m, tx, sideTones := sec.t, sec.p, sec.m, sec.tx, sec.sideTones
+	name := tx.BotsAssistantName()
+	row := ui.ButtonBase(c.Key("sidebar-assistant-get-started")).FillWidth().Height(s.botRowHeight(c, m)).Radius(9).
+		Padding(4, 8).Gap(8).AlignItems(ui.Center).Shrink(0).MinWidth(0).
+		Label(name).Description(tx.BotsAssistantGetStarted())
+	hovered := kit.TouchHover(c, row)
+	if row.Pressed() {
+		row.Background(p.Pressed)
+	} else if hovered {
+		row.Background(s.botRowHoverBackground(sec))
 	}
-	ui.Row(c.Key("sidebar-bots-hdr-row")).FillWidth().Height(hdrH).Gap(2).AlignItems(ui.Center).Children(func() {
-		label := tx.BotsSectionTitle()
-		hdr := ui.ButtonBase(c.Key("sidebar-bots-hdr")).Height(hdrH).Radius(8).Padding(0, 8, 0, 8).Gap(4).
-			AlignItems(ui.Center).Justify(ui.Start).Label(label).Grow(1).MinWidth(0)
-		tone, countTone, chevronTone := sideTones.Section, sideTones.Meta, sideTones.Meta
-		if hdr.Pressed() {
-			hdr.Background(p.Pressed)
-			tone, countTone, chevronTone = p.Text, sideTones.Section, sideTones.Section
-		} else if kit.TouchHover(c, hdr) {
-			tone, countTone, chevronTone = p.Text, sideTones.Section, sideTones.Section
-		}
-		kit.ApplyTouchPressScale(c, hdr, 0.98, kit.MotionDisabled(s.h.Motion(), c))
-		hdr.Children(func() {
-			ui.Text(c, label).FontSize(max(11, m.FontSize-1.5)).FontWeight(500).TextColor(tone).Grow(1).MinWidth(0).SingleLine()
-			if attention > 0 {
-				s.renderDrawerAlertBadges(c, sec, DrawerAlertSummary{Pending: attention}, false)
-			}
-			if len(entries) > 0 {
-				ui.Text(c, strconv.Itoa(len(entries))).FontSize(max(11, m.FontSize-1.5)).FontWeight(400).
-					FontFeatures("tnum").TextColor(countTone).SingleLine().Shrink(0)
-			}
-			kit.RenderDisclosureChevron(c, 16, 0.78, prog*90, chevronTone)
-		})
-		hdr.OnClick(func() {
-			s.h.TouchHapticSelection(c)
-			s.shelves.Triage.BotsCollapsed = !s.shelves.Triage.BotsCollapsed
-		})
-
-		addSize := hdrH - 2
-		add := ui.ButtonBase(c.Key("sidebar-bots-add")).Size(addSize, addSize).Radius(7).Center().Shrink(0).
-			Label(tx.BotsNewBotTooltip()).Tooltip(tx.BotsNewBotTooltip())
-		addTone := sideTones.Meta
-		if add.Pressed() {
-			add.Background(p.Pressed)
-			addTone = p.Text
-		} else if kit.TouchHover(c, add) {
-			add.Background(p.Hover)
-			addTone = p.Text
-		}
-		kit.ApplyHoverColorTransition(c, add)
-		add.Children(func() {
-			kit.NewTabIcon.DrawView(c, 14, addTone, 0, true)
-		})
-		add.OnClick(func() {
-			s.h.TouchHapticSelection(c)
-			s.h.OpenCreateBot()
+	kit.ApplyHoverColorTransition(c, row)
+	kit.ApplyTouchPressScale(c, row, 0.985, kit.MotionDisabled(s.h.Motion(), c))
+	nameTone := sideTones.TitleRecede
+	if hovered {
+		nameTone = sideTones.TitleActive
+	}
+	titleLineH := max(float32(18), m.FontSize+5)
+	metaLineH := max(float32(15), m.FontSize+2)
+	row.Children(func() {
+		kit.RenderPixelBotAvatar(c, assistantPlaceholderSeed, 20, t.Dark, p, true)
+		ui.Column(c).Grow(1).MinWidth(0).Justify(ui.Center).Children(func() {
+			ui.Text(c, name).FontSize(m.FontSize).FontWeight(500).TextColor(nameTone).
+				SingleLine().FillWidth().Height(titleLineH).MinWidth(0)
+			ui.Text(c, tx.BotsAssistantGetStarted()).FontSize(max(11, m.FontSize-2)).TextColor(p.Accent).
+				SingleLine().FillWidth().Height(metaLineH).MinWidth(0)
 		})
 	})
-}
-
-func (s *Controller) renderBotsEmptyHint(c *ui.Context, sec sidebarSectionArgs) {
-	p, m, tx, sideTones := sec.p, sec.m, sec.tx, sec.sideTones
-	hint := ui.ButtonBase(c.Key("sidebar-bots-empty")).FillWidth().Height(s.botRowHeight(c, m)).Radius(9).
-		Padding(0, 8).Gap(8).AlignItems(ui.Center).Label(tx.BotsCreate()).Description(tx.BotsEmptyHint())
-	tone := sideTones.Meta
-	if hint.Pressed() {
-		hint.Background(p.Pressed)
-		tone = sideTones.Section
-	} else if kit.TouchHover(c, hint) {
-		hint.Background(s.botRowHoverBackground(sec))
-		tone = sideTones.Section
-	}
-	kit.ApplyHoverColorTransition(c, hint)
-	hint.Children(func() {
-		ui.Text(c, tx.BotsEmptyHint()).FontSize(max(11, m.FontSize-2)).TextColor(tone).
-			MaxLines(2).Grow(1).MinWidth(0)
-	})
-	hint.OnClick(func() {
+	row.OnClick(func() {
 		s.h.TouchHapticSelection(c)
-		s.h.OpenCreateBot()
+		s.h.OpenAssistantIntro()
 	})
 }
+
+// assistantPlaceholderSeed draws the faded face the Get started row shows.
+const assistantPlaceholderSeed = 0xa5515a17
 
 func (s *Controller) botRowHoverBackground(sec sidebarSectionArgs) ui.Color {
 	t, p := sec.t, sec.p
@@ -183,44 +124,13 @@ func (s *Controller) botRowHoverBackground(sec sidebarSectionArgs) ui.Color {
 	}
 }
 
-// botHeadline is the second line of a bot row.
-func botHeadline(sec sidebarSectionArgs, e agentchat.BotEntry) string {
-	tx := sec.tx
-	switch {
-	case e.Offline:
-		return tx.BotsOffline()
-	case !e.Enabled:
-		return tx.BotsStateDisabled()
-	case strings.TrimSpace(e.LatestHeadline) != "":
-		return strings.TrimSpace(e.LatestHeadline)
-	case strings.TrimSpace(e.Role) != "":
-		return strings.TrimSpace(e.Role)
-	}
-	return botStateLabel(sec, e)
-}
-
-func botStateLabel(sec sidebarSectionArgs, e agentchat.BotEntry) string {
-	tx := sec.tx
-	switch {
-	case e.Offline:
-		return tx.BotsOffline()
-	case !e.Enabled:
-		return tx.BotsStateDisabled()
-	case e.State == agentproto.BotStateNeedsYou:
-		return tx.BotsStateNeedsYou()
-	case e.State == agentproto.BotStateWorking:
-		return tx.BotsStateWorking()
-	}
-	return tx.BotsStateQuiet()
-}
-
 func botTooltip(sec sidebarSectionArgs, e agentchat.BotEntry, now time.Time) string {
 	tx := sec.tx
 	lines := []string{e.Name}
 	if role := strings.TrimSpace(e.Role); role != "" {
 		lines = append(lines, tx.BotsRoleTooltipLine(role))
 	}
-	lines = append(lines, tx.BotsStateTooltipLine(botStateLabel(sec, e)))
+	lines = append(lines, tx.BotsStateTooltipLine(kit.BotStateLabel(tx, kit.BotLineFromView(e.BotView, e.Offline))))
 	if next := strings.TrimSpace(e.NextRoutineAt); next != "" && e.Enabled && !e.Offline {
 		lines = append(lines, tx.BotsNextRoutine(kit.FormatScheduledRelativeTime(tx, next, now)))
 	}
@@ -237,7 +147,7 @@ func (s *Controller) renderBotRow(c *ui.Context, sec sidebarSectionArgs, e agent
 	active := e.ChatSessionID != "" && e.ChatSessionID == sec.activeSessionID
 	dimmed := e.Offline || !e.Enabled
 	rowH := s.botRowHeight(c, m)
-	headline := botHeadline(sec, e)
+	headline := kit.BotSubtitle(sec.tx, kit.BotLineFromView(e.BotView, e.Offline), c.Now())
 
 	row := ui.ButtonBase(c.Key(key)).FillWidth().Height(rowH).Radius(9).Padding(4, 8).Gap(8).
 		AlignItems(ui.Center).Shrink(0).MinWidth(0).
@@ -334,17 +244,19 @@ func (s *Controller) renderBotRowStatus(c *ui.Context, sec sidebarSectionArgs, e
 func (s *Controller) botContextMenuItems(sec sidebarSectionArgs, e agentchat.BotEntry) []kit.ActionSheetItem {
 	tx := sec.tx
 	items := []kit.ActionSheetItem{
-		{Label: tx.BotsPage(), Disabled: e.ChatSessionID == "", Run: func() { s.h.OpenBotPage(e.ChatSessionID) }},
+		{Label: tx.BotsActivity(), Disabled: e.ChatSessionID == "", Run: func() { s.h.OpenBotActivity(e.ChatSessionID) }},
 		{Label: tx.BotsNewChat(), Disabled: e.Offline, Run: func() { s.h.Bots().NewChatAsync(e.ServerID, e.ID, nil) }},
 	}
-	toggle := tx.BotsDisable()
+	toggle := tx.BotsPause()
 	if !e.Enabled {
-		toggle = tx.BotsEnable()
+		toggle = tx.BotsResume()
 	}
 	items = append(items,
 		kit.ActionSheetItem{Label: toggle, Disabled: e.Offline, Run: func() { s.h.SetBotEnabled(e.ServerID, e.ID, !e.Enabled) }},
 		kit.ActionSheetItem{Separator: true},
-		kit.ActionSheetItem{Label: tx.BotsDelete(), Destructive: true, Disabled: e.Offline, Run: func() { s.h.ConfirmDeleteBot(e.ServerID, e.ID) }},
 	)
-	return items
+	if e.Assistant {
+		return append(items, kit.ActionSheetItem{Label: tx.BotsNewBot(), Run: func() { s.h.OpenCreateBot() }})
+	}
+	return append(items, kit.ActionSheetItem{Label: tx.BotsDelete(), Destructive: true, Disabled: e.Offline, Run: func() { s.h.ConfirmDeleteBot(e.ServerID, e.ID) }})
 }

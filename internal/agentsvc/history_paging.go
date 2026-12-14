@@ -44,7 +44,7 @@ func (s *Service) loadOlderTurnsForSession(ctx context.Context, sess agentproto.
 	if older, handled := s.loadOlderLocalTurns(sess, beforeTurnID); handled {
 		return older, nil
 	}
-	if sess.ActiveNativeThreadID() == "" || strings.TrimSpace(beforeTurnID) == "" {
+	if (sess.ActiveNativeThreadID() == "" && len(sess.EarlierThreads) == 0) || strings.TrimSpace(beforeTurnID) == "" {
 		return agentproto.OlderTurnsResult{}, nil
 	}
 	drv, ok := s.DriverForProfile(sess.UserSelection)
@@ -100,10 +100,12 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess agentproto.Se
 				}
 			}
 		}
-		return agentproto.HydrateTurn{}, false, nil
+		if len(sess.EarlierThreads) == 0 {
+			return agentproto.HydrateTurn{}, false, nil
+		}
 	}
 
-	if threadID == "" {
+	if threadID == "" && len(sess.EarlierThreads) == 0 {
 		return agentproto.HydrateTurn{}, false, nil
 	}
 	drv, ok := s.DriverForProfile(sess.UserSelection)

@@ -228,12 +228,13 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 	meta.engineLabel = engineLbl
 	meta.subtitle = strings.Join(parts, " · ")
 	if bot, ok := w.botHeaderInfo(meta.chatBlk); ok {
-		// A bot chat runs in the bot's own folder, so its branch says
-		// nothing; the role names what the bot is for.
+		// A bot chat runs in the bot's own folder, so its branch and engine
+		// say nothing; the role names what the bot is for.
 		meta.bot, meta.isBot = bot, true
 		meta.sessTitle = bot.Name
 		meta.agentTitle = false
 		meta.subtitle = bot.Role
+		meta.engine, meta.engineLabel = "", ""
 	}
 	meta.wsCount = w.countPhoneWorkspaceOpenTabs(win, meta.chatBlk)
 	return meta
@@ -363,7 +364,7 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 	}
 	canOpenDetails := !meta.isBot && w.phoneThreadDetailsBlock(meta.menuBlk) && (meta.menuBlk.SessionID != "" || meta.subtitle != "" || meta.engine != "")
 	if meta.isBot {
-		titleBtn.Description(meta.bot.Role).Tooltip(tx.BotsPage())
+		titleBtn.Description(meta.bot.Role).Tooltip(tx.BotsActivity())
 	}
 	titleBtn.Children(func() {
 		vis := ui.Column(c).FillWidth().MinWidth(0).Gap(1).AlignItems(ui.Start).Clip()
@@ -426,7 +427,7 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 		w.TouchHapticSelection(c)
 		if meta.isBot && meta.chatBlk != nil {
 			w.BlurFocusedInputs(c)
-			w.host.OpenBotPage(meta.chatBlk.SessionID)
+			w.host.OpenBotActivity(meta.chatBlk.SessionID)
 		} else if canOpenDetails {
 			w.BlurFocusedInputs(c)
 			w.host.ThreadDetailsOpenWorkspacePopover(c, meta.menuBlk.ID, "")
@@ -469,52 +470,56 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	titleNeed := max(titleW+14, subW) + 12 // chevron + gap, button padding
 	sideW := w.TouchControlSize(c, 32) + w.TouchControlSize(c, 30) + 3*4
 	iconOnly := meta.rowW > 0 && meta.rowW-sideW-(labelW+22) < min(titleNeed, phoneNavMinTitleW)
-	pill := ui.ButtonBase(c.Key("phone-thread-nav-ws")).
-		Height(36).Radius(18).Center().Shrink(0).
-		Role(ui.RoleButton).Label(wsLabel).AccessSelected(wsOpen)
-	if iconOnly {
-		pill.MinWidth(38).Tooltip(wsLabel)
-	}
-	pill.Children(func() {
-		vis := ui.Row(c).FillHeight().Radius(18).Gap(4).Center()
+	// A bot chat's Activity opens from its title, so the workspace pill
+	// would only repeat it.
+	if !meta.isBot {
+		pill := ui.ButtonBase(c.Key("phone-thread-nav-ws")).
+			Height(36).Radius(18).Center().Shrink(0).
+			Role(ui.RoleButton).Label(wsLabel).AccessSelected(wsOpen)
 		if iconOnly {
-			vis.MinWidth(38).Padding(0, 9)
-		} else {
-			vis.Padding(0, 12)
+			pill.MinWidth(38).Tooltip(wsLabel)
 		}
-		if kit.ApplyMobileControlGlass(c, vis, p, kit.MobileControlGlassOpts{Radius: 18, Interactive: true, Pressed: pill.Pressed(), IsDesktop: w.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
-			if wsOpen || meta.wsCount > 0 {
-				vis.Border(0.75, p.Accent.Alpha(0.45))
-			}
-		} else {
-			bg := p.AccentContainer
-			if pill.Pressed() {
-				bg = p.AccentContainer.Mix(p.Text, 0.08)
-			}
-			vis.Background(bg)
-		}
-		kit.ApplyTouchPressScaleTarget(c, pill, vis, 0.92, disableMotion)
-		vis.Children(func() {
+		pill.Children(func() {
+			vis := ui.Row(c).FillHeight().Radius(18).Gap(4).Center()
 			if iconOnly {
-				kit.WorkspaceIcon.DrawView(c, 15, p.AccentOnContainer, 0, true)
-				if meta.wsCount > 0 {
-					ui.Text(c, strconv.Itoa(meta.wsCount)).FontSize(12.5).FontWeight(600).
-						TextColor(p.AccentOnContainer).FontFeatures("tnum").SingleLine()
-				}
-				return
+				vis.MinWidth(38).Padding(0, 9)
+			} else {
+				vis.Padding(0, 12)
 			}
-			ui.Text(c, wsLabel).FontSize(12.5).FontWeight(600).TextColor(p.AccentOnContainer).
-				FontFeatures("tnum").SingleLine()
+			if kit.ApplyMobileControlGlass(c, vis, p, kit.MobileControlGlassOpts{Radius: 18, Interactive: true, Pressed: pill.Pressed(), IsDesktop: w.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
+				if wsOpen || meta.wsCount > 0 {
+					vis.Border(0.75, p.Accent.Alpha(0.45))
+				}
+			} else {
+				bg := p.AccentContainer
+				if pill.Pressed() {
+					bg = p.AccentContainer.Mix(p.Text, 0.08)
+				}
+				vis.Background(bg)
+			}
+			kit.ApplyTouchPressScaleTarget(c, pill, vis, 0.92, disableMotion)
+			vis.Children(func() {
+				if iconOnly {
+					kit.WorkspaceIcon.DrawView(c, 15, p.AccentOnContainer, 0, true)
+					if meta.wsCount > 0 {
+						ui.Text(c, strconv.Itoa(meta.wsCount)).FontSize(12.5).FontWeight(600).
+							TextColor(p.AccentOnContainer).FontFeatures("tnum").SingleLine()
+					}
+					return
+				}
+				ui.Text(c, wsLabel).FontSize(12.5).FontWeight(600).TextColor(p.AccentOnContainer).
+					FontFeatures("tnum").SingleLine()
+			})
 		})
-	})
-	kit.BindTouchClick(c, pill, func() {
-		w.TouchHapticSelection(c)
-		w.BlurFocusedInputs(c)
-		if anchorID != "" {
-			w.EnsureWorkspaceRightPanelOpen(anchorID)
-		}
-		c.Services().Invalidate()
-	})
+		kit.BindTouchClick(c, pill, func() {
+			w.TouchHapticSelection(c)
+			w.BlurFocusedInputs(c)
+			if anchorID != "" {
+				w.EnsureWorkspaceRightPanelOpen(anchorID)
+			}
+			c.Services().Invalidate()
+		})
+	}
 
 	blkKey := win.ID
 	if meta.menuBlk != nil {
@@ -601,7 +606,8 @@ func (w *Controller) buildPhoneNavOverflowActions(
 			appendSep()
 			items = append(items, ctxItems...)
 		}
-		if w.phoneThreadDetailsBlock(blk) && (blk.SessionID != "" || blk.ProjectID != "") {
+		_, isBot := w.botHeaderInfo(blk)
+		if !isBot && w.phoneThreadDetailsBlock(blk) && (blk.SessionID != "" || blk.ProjectID != "") {
 			appendSep()
 			tdIc := kit.InfoIcon
 			targetBlkID := blk.ID
@@ -611,9 +617,9 @@ func (w *Controller) buildPhoneNavOverflowActions(
 				Run:   func() { w.host.ThreadDetailsOpenWorkspacePopover(c, targetBlkID, "") },
 			})
 		}
-		if _, isBot := w.botHeaderInfo(blk); isBot {
+		if isBot {
 			appendSep()
-			items = append(items, w.buildPhoneBotChatActions(c, tx, blk.SessionID)...)
+			items = append(items, w.buildPhoneBotChatActions(tx, blk.SessionID)...)
 		} else if blk.SessionID != "" {
 			var threadItems []kit.ActionSheetItem
 			sess, hasSess := w.host.FindSession(blk.SessionID)
@@ -884,26 +890,12 @@ func (w *Controller) renderPhoneThreadNavRenameSheet(
 }
 
 // buildPhoneBotChatActions replaces a bot chat's thread actions: the chat is
-// permanent, so it offers the bot page and a fresh context instead of pin,
-// rename, and archive.
-func (w *Controller) buildPhoneBotChatActions(c *ui.Context, tx locales.Messages, sessionID string) []kit.ActionSheetItem {
-	pageIc, chatIc, refIc := kit.BotIcon, kit.SquarePenIcon, kit.RefreshIcon
-	items := []kit.ActionSheetItem{
-		{Label: tx.BotsPage(), Icon: &pageIc, Run: func() { w.host.OpenBotPage(sessionID) }},
+// one permanent conversation, so it offers the bot's Activity and a fresh
+// context instead of pin, rename, archive, and session tools.
+func (w *Controller) buildPhoneBotChatActions(tx locales.Messages, sessionID string) []kit.ActionSheetItem {
+	pageIc, chatIc := kit.BotIcon, kit.SquarePenIcon
+	return []kit.ActionSheetItem{
+		{Label: tx.BotsActivity(), Icon: &pageIc, Run: func() { w.host.OpenBotActivity(sessionID) }},
 		{Label: tx.BotsNewChat(), Icon: &chatIc, Run: func() { w.host.BotNewChat(sessionID) }},
-		{Label: tx.WorkspaceForceRefreshTooltip(), Icon: &refIc, Run: func() { w.host.ForceRefreshSession(sessionID) }},
 	}
-	if copyID := w.host.SessionCopyID(sessionID); copyID != "" {
-		copyIc := kit.CopyIcon
-		svcs := c.Services()
-		items = append(items, kit.ActionSheetItem{
-			Label: tx.AgentCopySessionID(),
-			Icon:  &copyIc,
-			Run: func() {
-				svcs.WriteClipboard(copyID)
-				w.host.QueueToast("success", tx.ServerCopied(), "")
-			},
-		})
-	}
-	return items
 }

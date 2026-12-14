@@ -139,6 +139,33 @@ func TestBotRPCRoundTrip(t *testing.T) {
 	var ok struct {
 		OK bool `json:"ok"`
 	}
+	// The user, or the assistant for them, adds a watch item, which gives the
+	// bot its heartbeat; then removes it.
+	expectCode(cl.Call(ctx, "agent.bots.watch.add", agentproto.BotWatchAddInput{Text: "CI on main turns red"}, &ok), 400)
+	expectCode(cl.Call(ctx, "agent.bots.watch.add", agentproto.BotWatchAddInput{ID: "bot_missing", Text: "CI on main turns red"}, &ok), 404)
+	expectCode(cl.Call(ctx, "agent.bots.watch.add", agentproto.BotWatchAddInput{ID: bot.ID, Text: "CI on main turns red", EveryMinutes: 5}, &ok), 400)
+	if err := cl.Call(ctx, "agent.bots.watch.add", agentproto.BotWatchAddInput{ID: bot.ID, Text: "CI on main turns red", EveryMinutes: 60}, &ok); err != nil || !ok.OK {
+		t.Fatalf("watch.add = %+v, %v", ok, err)
+	}
+	var watched agentproto.BotListResult
+	if err := cl.Call(ctx, "agent.bots.list", nil, &watched); err != nil || len(watched.Bots) != 1 || len(watched.Bots[0].Watch) != 1 || watched.Bots[0].HeartbeatTaskID == "" {
+		t.Fatalf("list after watch.add = %+v, %v; want the item and a heartbeat", watched, err)
+	}
+	if w := watched.Bots[0].Watch[0]; w.Text != "CI on main turns red" || w.EveryMinutes != 60 {
+		t.Fatalf("watch item = %+v", w)
+	}
+	itemID := watched.Bots[0].Watch[0].ID
+	expectCode(cl.Call(ctx, "agent.bots.watch.remove", agentproto.BotWatchRemoveInput{ID: bot.ID}, &ok), 400)
+	expectCode(cl.Call(ctx, "agent.bots.watch.remove", agentproto.BotWatchRemoveInput{ID: "bot_missing", ItemID: itemID}, &ok), 404)
+	if err := cl.Call(ctx, "agent.bots.watch.remove", agentproto.BotWatchRemoveInput{ID: bot.ID, ItemID: itemID}, &ok); err != nil || !ok.OK {
+		t.Fatalf("watch.remove = %+v, %v", ok, err)
+	}
+	expectCode(cl.Call(ctx, "agent.bots.watch.remove", agentproto.BotWatchRemoveInput{ID: bot.ID, ItemID: itemID}, &ok), 400)
+	waitFor("watch removal broadcast", func(evs []agentproto.BotListResult) bool {
+		last := evs[len(evs)-1]
+		return len(last.Bots) == 1 && len(last.Bots[0].Watch) == 0 && last.Bots[0].HeartbeatTaskID != ""
+	})
+
 	if err := cl.Call(ctx, "agent.bots.new_chat", agentproto.BotIDInput{ID: bot.ID}, &ok); err != nil || !ok.OK {
 		t.Fatalf("new_chat = %+v, %v", ok, err)
 	}
@@ -152,22 +179,28 @@ func TestBotRPCRoundTrip(t *testing.T) {
 	expectCode(cl.Call(ctx, "agent.bots.instructions.get", agentproto.BotIDInput{}, &instr), 400)
 }
 
-// TestResolveScheduleSaveRiskConfirmsForBots checks that a bot chat or its
-// work must ask before saving a scheduled task, while other sessions save
-// as before.
-func TestResolveScheduleSaveRiskConfirmsForBots(t *testing.T) {
+// TestScheduleSaveRiskConfirmsForBotsUnlessTheUserAsked checks that a bot
+// chat or its work must ask before saving a scheduled task, except in a bot
+// chat turn the user directs, while other sessions save as before.
+func TestScheduleSaveRiskConfirmsForBotsUnlessTheUserAsked(t *testing.T) {
+	chat := &agentproto.Session{ID: "chat", BotID: "b1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}}
+	work := &agentproto.Session{ID: "work", BotID: "b1"}
 	cases := []struct {
-		name string
-		sess *agentproto.Session
-		want agentproto.CapabilityRisk
+		name     string
+		sess     *agentproto.Session
+		directed bool
+		want     agentproto.CapabilityRisk
 	}{
-		{"no session", nil, agentproto.CapabilityRiskWrite},
-		{"ordinary session", &agentproto.Session{ID: "s1"}, agentproto.CapabilityRiskWrite},
-		{"bot chat", &agentproto.Session{ID: "chat", BotID: "b1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}}, agentproto.CapabilityRiskConfirm},
-		{"bot work", &agentproto.Session{ID: "work", BotID: "b1"}, agentproto.CapabilityRiskConfirm},
+		{"no session", nil, false, agentproto.CapabilityRiskWrite},
+		{"ordinary session", &agentproto.Session{ID: "s1"}, true, agentproto.CapabilityRiskWrite},
+		{"bot chat, user turn", chat, true, agentproto.CapabilityRiskWrite},
+		{"bot chat, routine turn", chat, false, agentproto.CapabilityRiskConfirm},
+		{"bot work, user turn", work, true, agentproto.CapabilityRiskConfirm},
 	}
 	for _, tc := range cases {
-		if got := resolveScheduleSaveRisk(tc.sess, nil); got != tc.want {
+		directed := tc.directed
+		risk := scheduleSaveRisk(func(string) bool { return directed })
+		if got := risk(tc.sess, nil); got != tc.want {
 			t.Errorf("%s: risk = %q, want %q", tc.name, got, tc.want)
 		}
 	}

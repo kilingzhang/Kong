@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/genui"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -14,6 +15,11 @@ import (
 func isKongCtrlMCPServer(server string) bool {
 	return server == "kong-ctrlmcp" || server == "kong" || strings.HasPrefix(server, "kong-ctrlmcp_")
 }
+
+// kongCtrlMCPDirectServer is the second name Codex gets for the same server,
+// carrying the long-blocking tools (agentproto.CtrlMCPDirectToolNames, set up
+// in agentsvc buildCodexThreadConfigWithShellEnv).
+const kongCtrlMCPDirectServer = "kong-ctrlmcp-direct"
 
 func canonicalControlMCPToolName(name string) (string, bool) {
 	switch name {
@@ -25,7 +31,7 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		"device_list", "device_open", "device_screenshot", "device_close",
 		"swarm_manage", "swarm_post", "swarm_board", "swarm_wait",
 		"render_html", "render_ui", "preview_html",
-		"plan_exit", "plan_enter", "goal_complete", "bot_report":
+		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_watch", "kong_api":
 		return name, true
 	default:
 		return "", false
@@ -40,6 +46,9 @@ func NormalizeControlMCPToolName(rawServer, rawToolName string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
+	// A tool on the direct entry is the same Kong tool, so its name folds in.
+	server = strings.Replace(server, kongCtrlMCPDirectServer, "kong-ctrlmcp", 1)
+	name = strings.Replace(name, kongCtrlMCPDirectServer, "kong-ctrlmcp", 1)
 	stripped := false
 	for _, pfx := range []string{"mcp__kong__", "mcp__kong-ctrlmcp__", "kong-ctrlmcp:", "kong-ctrlmcp/", "kong-ctrlmcp."} {
 		if strings.HasPrefix(name, pfx) {
@@ -86,6 +95,12 @@ func unwrapControlMCPPayload(raw string) []byte {
 		}
 	}
 	return []byte(trimmed)
+}
+
+// controlMCPResult is a tool step's result: Codex keeps an MCP tool's result
+// in Text, other engines in Output.
+func controlMCPResult(item *AgentRenderItem) string {
+	return kit.FirstNonEmptyString(item.Output, item.Text)
 }
 
 func parseControlMCPJSONMap(raw string) map[string]any {
@@ -136,7 +151,7 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 		return "", false
 	}
 	args := parseControlMCPJSONMap(item.Query)
-	out := parseControlMCPJSONMap(item.Output)
+	out := parseControlMCPJSONMap(controlMCPResult(item))
 	if label, ok := controlMCPSessionStepLabel(tx, name, args, out, running); ok {
 		return label, true
 	}
@@ -152,7 +167,48 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 	if label, ok := controlMCPAgentStepLabel(tx, name, running); ok {
 		return label, true
 	}
+	if name == "bot_watch" {
+		return controlMCPBotWatchStepLabel(tx, args, running), true
+	}
+	if name == "kong_api" {
+		return controlMCPKongAPIStepLabel(tx, args, running, item.Status == "failed" || item.Status == "declined"), true
+	}
 	return "", false
+}
+
+// controlMCPKongAPIStepLabel says what the assistant did in Kong: looked up
+// what it can do, read something, or changed something. Whether a call
+// changed something follows from its method, by the rule kong_api itself
+// uses, so a result that was cut short or not loaded cannot mislabel it.
+func controlMCPKongAPIStepLabel(tx locales.Messages, args map[string]any, running, failed bool) string {
+	method := jsonMapString(args, "method")
+	switch {
+	case jsonMapString(args, "action") != "call" || method == "":
+		if running {
+			return tx.CtrlMcpKongApiFindRunning()
+		}
+		return tx.CtrlMcpKongApiFindDone()
+	case running:
+		return tx.CtrlMcpKongApiCallRunningFmt(method)
+	case failed:
+		return tx.CtrlMcpKongApiFailedFmt(method)
+	case kongproto.MethodChanges(method):
+		return tx.CtrlMcpKongApiChangedFmt(method)
+	}
+	return tx.CtrlMcpKongApiReadFmt(method)
+}
+
+// controlMCPBotWatchStepLabel says whether bot_watch read or changed the watch list.
+func controlMCPBotWatchStepLabel(tx locales.Messages, args map[string]any, running bool) string {
+	switch action := jsonMapString(args, "action"); {
+	case (action == "" || action == "list") && running:
+		return tx.CtrlMcpBotWatchListRunning()
+	case action == "" || action == "list":
+		return tx.CtrlMcpBotWatchListDone()
+	case running:
+		return tx.CtrlMcpBotWatchRunning()
+	}
+	return tx.CtrlMcpBotWatchDone()
 }
 
 func controlMCPSessionStepLabel(tx locales.Messages, name string, args, out map[string]any, running bool) (string, bool) {
@@ -390,7 +446,7 @@ func ControlMCPStepActions(item *AgentRenderItem) (openSessionID, copyTranscript
 		return "", ""
 	}
 	args := parseControlMCPJSONMap(item.Query)
-	out := parseControlMCPJSONMap(item.Output)
+	out := parseControlMCPJSONMap(controlMCPResult(item))
 	switch name {
 	case "session_start", "session_handoff", "session_send", "schedule_run":
 		if sid := jsonMapString(out, "session_id"); sid != "" {
@@ -404,7 +460,7 @@ func ControlMCPStepActions(item *AgentRenderItem) (openSessionID, copyTranscript
 			if tr := jsonMapString(out, "transcript"); tr != "" {
 				return "", tr
 			}
-			if raw := strings.TrimSpace(string(unwrapControlMCPPayload(item.Output))); raw != "" {
+			if raw := strings.TrimSpace(string(unwrapControlMCPPayload(controlMCPResult(item)))); raw != "" {
 				return "", raw
 			}
 		}

@@ -599,6 +599,8 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 		switch s {
 		case "goal_complete",
 			"bot_report",
+			"bot_watch",
+			"kong_api",
 			"plan_exit",
 			"plan_enter",
 			"swarm_manage",

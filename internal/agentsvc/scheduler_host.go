@@ -698,7 +698,10 @@ func (s *Service) prunePersistedSchedulerEventsAgainstHydrate(sessionID string, 
 // (Goal lifecycle, Orchestrator handoffs, Swarm alerts) into hydrated turns in
 // chronological order, skipping any event IDs already present from live overlay.
 func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []agentproto.HydrateTurn) []agentproto.HydrateTurn {
-	records := s.loadPersistedSchedulerEvents(sessionID)
+	return overlaySchedulerEventRecords(s.loadPersistedSchedulerEvents(sessionID), turns)
+}
+
+func overlaySchedulerEventRecords(records []persistedSchedulerEvent, turns []agentproto.HydrateTurn) []agentproto.HydrateTurn {
 	if len(records) == 0 {
 		return turns
 	}
@@ -726,14 +729,7 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []agen
 
 		targetIdx := findSchedulerEventTargetTurn(out, rec)
 		if targetIdx < 0 {
-			turnID := firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID, "sched-"+rec.ID)
-			out = append(out, agentproto.HydrateTurn{
-				TurnID:        turnID,
-				Status:        "completed",
-				StartedAtMs:   ti.StartedAtMs,
-				CompletedAtMs: ti.CompletedAtMs,
-				Items:         []agentproto.TurnItem{ti},
-			})
+			out = insertStandaloneSchedulerEvent(out, firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID, "sched-"+rec.ID), ti)
 			continue
 		}
 		out[targetIdx].Items = insertSchedulerEventItemChronological(out[targetIdx], ti)
@@ -779,14 +775,22 @@ func findSchedulerEventTargetTurn(turns []agentproto.HydrateTurn, rec persistedS
 			}
 		}
 		// Otherwise attach to the latest turn started before evTS.
-		best := -1
+		best, timed := -1, false
 		for i := range turns {
-			if turns[i].StartedAtMs > 0 && turns[i].StartedAtMs <= evTS {
-				best = i
+			if turns[i].StartedAtMs > 0 {
+				timed = true
+				if turns[i].StartedAtMs <= evTS {
+					best = i
+				}
 			}
 		}
 		if best >= 0 {
 			return best
+		}
+		if timed {
+			// Older than every turn, such as an event of a turn a cleared
+			// context left behind: it stands on its own at its time.
+			return -1
 		}
 	}
 	return len(turns) - 1

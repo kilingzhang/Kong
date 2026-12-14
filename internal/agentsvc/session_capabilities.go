@@ -14,26 +14,6 @@ import (
 	"unicode/utf8"
 )
 
-type sessionListEntry struct {
-	SessionID          string `json:"session_id"`
-	ProjectID          string `json:"project_id"`
-	Title              string `json:"title"`
-	Status             string `json:"status"`
-	Engine             string `json:"engine"`
-	Model              string `json:"model,omitempty"`
-	ReasoningEffort    string `json:"reasoning_effort,omitempty"`
-	RuntimeMode        string `json:"runtime_mode"`
-	ServerID           string `json:"server_id,omitempty"`
-	LineageKind        string `json:"lineage_kind,omitempty"`
-	ParentSessionID    string `json:"parent_session_id,omitempty"`
-	ForkedFromID       string `json:"forked_from_id,omitempty"`
-	SpawnedBySessionID string `json:"spawned_by_session_id,omitempty"`
-	WorktreePath       string `json:"worktree_path,omitempty"`
-	Branch             string `json:"branch,omitempty"`
-	Archived           bool   `json:"archived"`
-	UpdatedAtMs        int64  `json:"updated_at_ms"`
-}
-
 func sessionRankFull(mode string) int {
 	switch agentproto.NormalizeRuntimeMode(mode) {
 	case agentproto.RuntimeModeReadOnly:
@@ -64,106 +44,6 @@ func (s *Service) resolveCallerAndTarget(callerSessionID, requestedTarget string
 		tid = caller.ID
 	}
 	return caller, tid, nil
-}
-
-// HandleSessionListMCP implements `session_list` / `kong session list`.
-func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
-	var in struct {
-		ProjectID       string `json:"project_id"`
-		IncludeArchived bool   `json:"include_archived"`
-		Lineage         string `json:"lineage"`
-		LinkedTo        string `json:"linked_to"`
-		Limit           int    `json:"limit"`
-	}
-	if len(rawArgs) > 0 {
-		if err := json.Unmarshal(rawArgs, &in); err != nil {
-			return nil, fmt.Errorf("invalid session_list arguments: %w", err)
-		}
-	}
-	projectFilter := strings.TrimSpace(in.ProjectID)
-	if projectFilter == "*" {
-		projectFilter = ""
-	} else if projectFilter == "" && strings.TrimSpace(callerSessionID) != "" {
-		if caller, _, ok := s.store.FindSessionAny(strings.TrimSpace(callerSessionID)); ok {
-			projectFilter = caller.ProjectID
-		}
-	}
-	lineage := strings.ToLower(strings.TrimSpace(in.Lineage))
-	if lineage == "" {
-		lineage = "all"
-	}
-	linkedAnchor := strings.TrimSpace(in.LinkedTo)
-	if strings.EqualFold(linkedAnchor, "self") {
-		linkedAnchor = strings.TrimSpace(callerSessionID)
-	}
-	limit := in.Limit
-	if limit <= 0 {
-		limit = 20
-	}
-	if limit > 100 {
-		limit = 100
-	}
-
-	snap := s.Index()
-	var linkedSet map[string]bool
-	if linkedAnchor != "" {
-		linkedSet = sessionsLinkedFamily(snap.Sessions, linkedAnchor)
-	}
-	filtered := make([]agentproto.Session, 0, len(snap.Sessions))
-	for _, sess := range snap.Sessions {
-		if sess.IsHiddenChild() {
-			continue
-		}
-		if linkedSet != nil && !linkedSet[sess.ID] {
-			continue
-		}
-		if projectFilter != "" && sess.ProjectID != projectFilter {
-			continue
-		}
-		isArchived := sess.ArchivedAt != nil || sess.Status == "archived"
-		if isArchived && !in.IncludeArchived {
-			continue
-		}
-		hasParent := strings.TrimSpace(sess.Lineage.ParentSessionID) != "" || sess.SidebarGroupParentID() != ""
-		if (lineage == "root" && hasParent) || (lineage == "children" && !hasParent) {
-			continue
-		}
-		filtered = append(filtered, sess)
-	}
-	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].UpdatedAt > filtered[j].UpdatedAt
-	})
-	total := len(filtered)
-	if len(filtered) > limit {
-		filtered = filtered[:limit]
-	}
-	out := make([]sessionListEntry, 0, len(filtered))
-	for _, sess := range filtered {
-		selection := sess.EffectiveUserSelection()
-		out = append(out, sessionListEntry{
-			SessionID:          sess.ID,
-			ProjectID:          sess.ProjectID,
-			Title:              sess.Title,
-			Status:             sess.Status,
-			Engine:             agentproto.EngineForProfile(selection),
-			Model:              selection.Model,
-			ReasoningEffort:    selection.Effort,
-			RuntimeMode:        agentproto.NormalizeRuntimeMode(sess.RuntimeMode),
-			ServerID:           selection.ServerID,
-			LineageKind:        sess.Lineage.Kind,
-			ParentSessionID:    sess.Lineage.ParentSessionID,
-			ForkedFromID:       sess.Lineage.ForkedFromID,
-			SpawnedBySessionID: sess.Lineage.SpawnedBySessionID,
-			WorktreePath:       sess.WorktreePath,
-			Branch:             sess.Branch,
-			Archived:           sess.ArchivedAt != nil || sess.Status == "archived",
-			UpdatedAtMs:        sess.UpdatedAt,
-		})
-	}
-	return json.Marshal(map[string]any{
-		"sessions": out,
-		"total":    total,
-	})
 }
 
 // HandleSessionReadMCP implements `session_read` / `kong session read`, supporting summary, messages, activity, and export views.
@@ -230,10 +110,12 @@ type sessionSearchHit struct {
 	Archived    bool     `json:"archived"`
 	UpdatedAtMs int64    `json:"updated_at_ms"`
 	Snippets    []string `json:"snippets,omitempty"`
+	Computer    string   `json:"computer,omitempty"` // another of the user's computers, for a bot's search
 }
 
 // HandleSessionSearchMCP implements `session_search` / `kong session search`.
-func (s *Service) HandleSessionSearchMCP(ctx context.Context, _ string, rawArgs json.RawMessage) (json.RawMessage, error) {
+// A bot's chat searches the user's other computers at the same time.
+func (s *Service) HandleSessionSearchMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	var in struct {
 		Query           string `json:"query"`
 		ProjectID       string `json:"project_id"`
@@ -256,6 +138,7 @@ func (s *Service) HandleSessionSearchMCP(ctx context.Context, _ string, rawArgs 
 		limit = 50
 	}
 	projectFilter := strings.TrimSpace(in.ProjectID)
+	peers := s.startPeerSessionSearch(ctx, callerSessionID, rawArgs)
 	snap := s.Index()
 	sessions := append([]agentproto.Session(nil), snap.Sessions...)
 	sort.Slice(sessions, func(i, j int) bool {
@@ -305,10 +188,18 @@ func (s *Service) HandleSessionSearchMCP(ctx context.Context, _ string, rawArgs 
 			}
 		}
 	}
-	return json.Marshal(map[string]any{
+	out := map[string]any{
 		"query": query,
 		"hits":  hits,
-	})
+	}
+	if peers != nil {
+		var unsearched []unsearchedComputer
+		out["hits"], unsearched = mergePeerSearchHits(hits, <-peers, limit)
+		if len(unsearched) > 0 {
+			out["unsearched_computers"] = unsearched
+		}
+	}
+	return json.Marshal(out)
 }
 
 func extractSearchSnippet(text string, matchByteIdx, queryLen int) string {

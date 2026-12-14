@@ -501,6 +501,7 @@ func (h *scheduledTasksHost) ServerIDs() []string {
 		ids = append(ids, sid)
 	}
 	h.a.gw.Mu.RUnlock()
+	sortRemoteServerIDs(ids, h.a.gwMgr().ServerLabel)
 	return ids
 }
 func (h *scheduledTasksHost) RunAgentRPC(fn func()) { h.a.gwMgr().RunAgentRPC(fn) }

@@ -25,22 +25,29 @@ const botNotifyDelay = 150 * time.Millisecond
 // ordinary sessions and scheduled tasks; the manager only keeps the bot records
 // and the per-bot meta (reports, usage, alerts) that spans sessions.
 type botManager struct {
-	mu                sync.Mutex
+	mu sync.Mutex
+	// lifeMu keeps giving a bot its heartbeat routine from interleaving with
+	// another such call or with deleting the bot. Taken before mu and the
+	// scheduled task store.
+	lifeMu            sync.Mutex
 	bots              map[string]*agentproto.Bot
 	meta              botsMetaDoc
 	files             *botFiles
 	filesRecreated    map[string]bool
-	quietTurns        map[string]string // session ID -> turn that reported "nothing"
 	lastBroadcastJSON string
 	notifyTimer       *time.Timer
+	nudgeTimer        *time.Timer // an early heartbeat waiting for a burst of session events to end
+	peerSessions      func() []PeerSessions
+	peerSearch        func(ctx context.Context, args json.RawMessage) []PeerSearch
 	closed            bool
 }
 
 // botsMetaDoc is persisted as the bots_meta config value.
 type botsMetaDoc struct {
-	Reports map[string][]botReportRecord `json:"reports,omitempty"`
-	Usage   map[string]map[string]int64  `json:"usage,omitempty"` // bot ID -> "YYYY-MM-DD" -> tokens
-	Alerts  []botAlertRecord             `json:"alerts,omitempty"`
+	Reports    map[string][]botReportRecord  `json:"reports,omitempty"`
+	Usage      map[string]map[string]int64   `json:"usage,omitempty"` // bot ID -> "YYYY-MM-DD" -> tokens
+	Alerts     []botAlertRecord              `json:"alerts,omitempty"`
+	Heartbeats map[string]*botHeartbeatState `json:"heartbeats,omitempty"` // bot ID -> watch list and what the last heartbeat saw
 }
 
 func newBotManager(stateDir string) *botManager {
@@ -48,7 +55,6 @@ func newBotManager(stateDir string) *botManager {
 		bots:           make(map[string]*agentproto.Bot),
 		files:          newBotFiles(stateDir),
 		filesRecreated: make(map[string]bool),
-		quietTurns:     make(map[string]string),
 	}
 }
 
@@ -89,6 +95,10 @@ func (s *Service) closeBots() {
 	if m.notifyTimer != nil {
 		m.notifyTimer.Stop()
 		m.notifyTimer = nil
+	}
+	if m.nudgeTimer != nil {
+		m.nudgeTimer.Stop()
+		m.nudgeTimer = nil
 	}
 	m.mu.Unlock()
 }
@@ -287,9 +297,8 @@ func (s *Service) createBot(ctx context.Context, in agentproto.BotUpsertInput) (
 	if err != nil {
 		return agentproto.BotView{}, err
 	}
-	template := strings.TrimSpace(in.Template)
-	if template != agentproto.BotTemplateChiefOfStaff {
-		template = agentproto.BotTemplateBlank
+	if in.Main && s.hasMainBot() {
+		return agentproto.BotView{}, agentproto.ErrBotMainExists
 	}
 	nowMs := s.currentTime().UnixMilli()
 	b := agentproto.Bot{
@@ -297,12 +306,13 @@ func (s *Service) createBot(ctx context.Context, in agentproto.BotUpsertInput) (
 		Name:        v.name,
 		Role:        v.role,
 		AvatarSeed:  in.AvatarSeed,
+		Main:        in.Main,
+		Language:    agentproto.NormalizeBotLanguage(in.Language),
 		Profile:     v.profile,
 		RuntimeMode: v.runtimeMode,
 		DecidesFor:  v.decidesFor,
 		QuietHours:  v.quietHours,
 		Enabled:     true,
-		Template:    template,
 		CreatedAt:   nowMs,
 		UpdatedAt:   nowMs,
 	}
@@ -319,8 +329,8 @@ func (s *Service) createBot(ctx context.Context, in agentproto.BotUpsertInput) (
 
 	m := s.bots
 	instructions := botBlankInstructions(b.Name)
-	if template == agentproto.BotTemplateChiefOfStaff {
-		instructions = chiefOfStaffInstructions
+	if b.Main {
+		instructions = assistantInstructions(b.Name)
 	}
 	if err := m.files.create(b.ID, instructions, projectID == ""); err != nil {
 		return agentproto.BotView{}, fmt.Errorf("create bot files: %w", err)
@@ -353,6 +363,11 @@ func (s *Service) createBot(ctx context.Context, in agentproto.BotUpsertInput) (
 	b.ChatSessionID = chat.ID
 
 	m.mu.Lock()
+	if b.Main && m.hasMainLocked() {
+		m.mu.Unlock()
+		rollback()
+		return agentproto.BotView{}, agentproto.ErrBotMainExists
+	}
 	m.bots[b.ID] = &b
 	if err := s.saveBotsLocked(); err != nil {
 		delete(m.bots, b.ID)
@@ -362,13 +377,30 @@ func (s *Service) createBot(ctx context.Context, in agentproto.BotUpsertInput) (
 	}
 	m.mu.Unlock()
 
-	if template == agentproto.BotTemplateChiefOfStaff {
-		if err := s.createChiefOfStaffRoutines(b); err != nil {
-			s.diagEvent("agent", "bots.template_routines_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
+	if b.Main {
+		if err := s.createAssistantRoutines(b); err != nil {
+			s.diagEvent("agent", "bots.assistant_routines_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
 		}
 	}
 	s.notifyBotsChanged()
 	return s.botView(b.ID)
+}
+
+// hasMainBot reports whether this host already has an assistant.
+func (s *Service) hasMainBot() bool {
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.hasMainLocked()
+}
+
+func (m *botManager) hasMainLocked() bool {
+	for _, b := range m.bots {
+		if b.Main {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) updateBot(ctx context.Context, in agentproto.BotUpsertInput) (agentproto.BotView, error) {
@@ -400,6 +432,9 @@ func (s *Service) updateBot(ctx context.Context, in agentproto.BotUpsertInput) (
 	next.Role = v.role
 	if in.AvatarSeed != 0 {
 		next.AvatarSeed = in.AvatarSeed
+	}
+	if lang := agentproto.NormalizeBotLanguage(in.Language); lang != "" {
+		next.Language = lang
 	}
 	next.Profile = v.profile
 	next.RuntimeMode = v.runtimeMode
@@ -516,6 +551,8 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 		return agentproto.ErrBotNotFound
 	}
 	m := s.bots
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
 	m.mu.Lock()
 	cur, ok := m.bots[strings.TrimSpace(botID)]
 	if !ok {
@@ -551,6 +588,7 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	delete(m.filesRecreated, b.ID)
 	delete(m.meta.Reports, b.ID)
 	delete(m.meta.Usage, b.ID)
+	delete(m.meta.Heartbeats, b.ID)
 	err := s.saveBotsLocked()
 	m.mu.Unlock()
 	s.notifyBotsChanged()
@@ -598,6 +636,35 @@ func (s *Service) NewBotChat(ctx context.Context, botID string) error {
 	return nil
 }
 
+// BotUpsertBase returns the input that saves the bot as it is. An update
+// decoded on top of it changes only the fields the caller names, so a call
+// that only renames a bot leaves it enabled and its quiet hours as they were.
+func (s *Service) BotUpsertBase(botID string) (agentproto.BotUpsertInput, bool) {
+	b, ok := s.Bot(botID)
+	if !ok {
+		return agentproto.BotUpsertInput{}, false
+	}
+	in := agentproto.BotUpsertInput{
+		ID:          b.ID,
+		Name:        b.Name,
+		Role:        b.Role,
+		AvatarSeed:  b.AvatarSeed,
+		Language:    b.Language,
+		Profile:     b.Profile.Clone(),
+		RuntimeMode: b.RuntimeMode,
+		DecidesFor:  b.DecidesFor,
+		QuietHours:  b.QuietHours,
+		Enabled:     b.Enabled,
+	}
+	if !b.OwnProject {
+		in.ProjectID = b.ProjectID // empty means the bot's own folder
+	}
+	if chat, _, ok := s.store.FindSession(b.ChatSessionID); ok {
+		in.RuntimeMode = chat.RuntimeMode // what a raise is measured against
+	}
+	return in, true
+}
+
 // Bot returns one bot record.
 func (s *Service) Bot(botID string) (agentproto.Bot, bool) {
 	if s == nil || s.bots == nil {
@@ -611,6 +678,17 @@ func (s *Service) Bot(botID string) (agentproto.Bot, bool) {
 		return agentproto.Bot{}, false
 	}
 	return b.Clone(), true
+}
+
+// IsAssistantChat reports whether a session is the assistant's own chat. Only
+// that chat may do everything the user can do in Kong (kong_api): not an extra
+// bot, not a decision side chat, and not the work the assistant starts.
+func (s *Service) IsAssistantChat(sess *agentproto.Session) bool {
+	if sess == nil || !sess.IsBotChat() {
+		return false
+	}
+	b, ok := s.Bot(sess.BotID)
+	return ok && b.Main && b.ChatSessionID == sess.ID
 }
 
 // BotForSession returns the bot a session belongs to: its chat, a decision side chat, or bot work.
@@ -738,6 +816,7 @@ func (s *Service) composeBotView(b agentproto.Bot, snap agentproto.IndexSnapshot
 	m.mu.Unlock()
 	s.fillBotReportState(&v, chat)
 	s.fillBotRoutineState(&v)
+	s.fillBotHeartbeatState(&v)
 	v.UsageTokens7d = s.botUsage7d(b.ID)
 	v.AlertsAvailable = s.botAlertsAvailable()
 	switch {
@@ -778,7 +857,7 @@ func (s *Service) saveBotsLocked() error {
 		})
 	}
 	metaJSON := ""
-	if len(m.meta.Reports) > 0 || len(m.meta.Usage) > 0 || len(m.meta.Alerts) > 0 {
+	if len(m.meta.Reports) > 0 || len(m.meta.Usage) > 0 || len(m.meta.Alerts) > 0 || len(m.meta.Heartbeats) > 0 {
 		raw, err := json.Marshal(m.meta)
 		if err != nil {
 			return err

@@ -114,8 +114,15 @@ func (h *threadDetailsHost) SideChatDisabledReason(tx locales.Messages, blockID 
 	return h.a.companion().SideChatDisabledReason(tx, blockID)
 }
 func (h *threadDetailsHost) CanShowThreadDetails(blockID string) bool {
+	if h.a == nil {
+		return false
+	}
 	blk := h.a.wsCtrl().EnsureLayout().Blocks[blockID]
-	if h.a == nil || blk == nil || blk.Kind != blockKindAgentChat || h.a.wsCtrl().IsCompanionBlock(blk) {
+	if blk == nil || blk.Kind != blockKindAgentChat || h.a.wsCtrl().IsCompanionBlock(blk) {
+		return false
+	}
+	// A bot chat is only a conversation: no workspace card beside it.
+	if sess, ok := h.a.chatCtrl().AgentFindSession(blk.SessionID); ok && sess.IsBotChat() {
 		return false
 	}
 	_, _, proj, hasProj := h.a.wsCtrl().AgentBlockEffectiveServerAndRoot(blk)

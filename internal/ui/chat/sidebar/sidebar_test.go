@@ -444,8 +444,8 @@ func (h *testHost) OpenFolderForWorkbench(string)                       {}
 func (h *testHost) ConnectedRemoteHostsForWorkbench() []WorkbenchHostChoice {
 	return nil
 }
-func (h *testHost) PhoneBottomDockActive() bool                         { return false }
-func (h *testHost) IngressPresenceState() kongproto.NodePresenceState   { return "" }
+func (h *testHost) PhoneBottomDockActive() bool                       { return false }
+func (h *testHost) IngressPresenceState() kongproto.NodePresenceState { return "" }
 func (h *testHost) RespondPendingQuick(req QuickRespondRequest) {
 	h.quickResponds = append(h.quickResponds, req)
 	if h.onRespondPending != nil {
@@ -511,12 +511,17 @@ func (h *testHost) BindAdaptiveSheetGesture(_ *ui.Context, _, _ ui.Element, _ ki
 	return false
 }
 func (h *testHost) Bots() *agentchat.BotsController { return h.bots }
+func (h *testHost) OpenAssistantIntro()             { h.botCalls = append(h.botCalls, "intro") }
 func (h *testHost) OpenCreateBot()                  { h.botCalls = append(h.botCalls, "create") }
-func (h *testHost) OpenBotPage(chatID string)       { h.botCalls = append(h.botCalls, "page:"+chatID) }
+func (h *testHost) OpenBotActivity(chatID string) {
+	h.botCalls = append(h.botCalls, "activity:"+chatID)
+}
 func (h *testHost) SetBotEnabled(sid, botID string, enabled bool) {
 	h.botCalls = append(h.botCalls, "enabled:"+botID+":"+strconv.FormatBool(enabled))
 }
-func (h *testHost) ConfirmDeleteBot(sid, botID string) { h.botCalls = append(h.botCalls, "delete:"+botID) }
+func (h *testHost) ConfirmDeleteBot(sid, botID string) {
+	h.botCalls = append(h.botCalls, "delete:"+botID)
+}
 
 func TestBucketsSplitsAndCachesSessions(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)

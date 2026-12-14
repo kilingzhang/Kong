@@ -312,8 +312,9 @@ func (a *Controller) agentSubmitOrSteerModeWithSkip(blockID, prompt string, stee
 		return
 	}
 	// /btw opens a side chat instead of sending to this thread, even
-	// while the thread is running.
-	if sidePrompt, ok := companionui.ParseSideChatCommand(prompt); ok {
+	// while the thread is running. A bot chat has no side chats, so there
+	// the text reaches the bot as it was typed.
+	if sidePrompt, ok := companionui.ParseSideChatCommand(prompt); ok && !a.isBotChatBlock(blk) {
 		a.Host.Companion().StartSideChatFromComposer(blockID, prompt, sidePrompt)
 		return
 	}
@@ -378,6 +379,11 @@ func (a *Controller) agentSubmitOrSteerModeDispatch(blockID, prompt string, stee
 		sess, hasSess := a.AgentFindSession(blk.SessionID)
 		sv := a.State.Sessions[blk.SessionID]
 		if (hasSess && sess.HasActiveWork()) || (sv != nil && sv.Status == "running") {
+			// A bot chat is one conversation: a message sent while the bot
+			// works joins that work instead of waiting in a queue.
+			if hasSess && sess.IsBotChat() {
+				steerNow = true
+			}
 			media, atts := AgentCombinePromptAndExplicitMedia(prompt, pv.Media, pv.Attachments)
 			skills := a.AgentResolveSubmissionSkills(blk, pv, prompt, pv.SelectedSkills)
 			mentions := agentchat.PruneMentions(prompt, pv.Mentions)

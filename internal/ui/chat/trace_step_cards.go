@@ -276,6 +276,11 @@ func (a *Controller) renderAgentSessionNoticesBar(
 		return
 	}
 	warnings := a.visibleAgentSessionWarnings(sv.Warnings)
+	if sess.IsBotChat() {
+		// Engine setup warnings (an MCP server that did not start) are about
+		// the user's engine, not the assistant; ordinary sessions show them.
+		warnings = nil
+	}
 	if strings.TrimSpace(sv.ModelReroute) == "" && len(warnings) == 0 {
 		return
 	}

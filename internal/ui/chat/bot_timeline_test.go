@@ -10,7 +10,8 @@ func botRoutineTurn(turnID, status, headline string, atMs int64) []*AgentRenderI
 	return []*AgentRenderItem{
 		{ID: turnID + "-routine", TurnID: turnID, Kind: agentproto.TurnItemKindNotification, Source: agentproto.TurnItemSourceBotRoutine, Text: "Morning brief"},
 		{ID: turnID + "-cmd", TurnID: turnID, Kind: "command", Command: "git status", Status: "completed"},
-		{ID: turnID + "-tool", TurnID: turnID, Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "bot_report", Status: "completed"},
+		// Codex runs bot_report on the direct entry of Kong's server.
+		{ID: turnID + "-tool", TurnID: turnID, Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "bot_report", Status: "completed"},
 		{ID: turnID + "-reply", TurnID: turnID, Kind: "assistant", Text: headline, Completed: true, Status: "completed"},
 		{ID: turnID + "-report", TurnID: turnID, Kind: "scheduler_event", SchedulerEvent: &agentproto.SchedulerEventMeta{
 			Module: agentproto.SchedulerModuleBot, EventKind: agentproto.BotEventReport, TargetTurnID: turnID, CreatedAtMs: atMs,
@@ -98,11 +99,39 @@ func TestProjectBotReportsFoldsWorkAndMergesQuietRuns(t *testing.T) {
 		t.Fatalf("a folded run must hide its opened work too: %v", sources(got))
 	}
 
-	// The active turn has no report yet and renders as usual.
+	// A running routine shows one live row in place of its steps, and Show
+	// work lists the steps under it.
 	running := append(items[:2:2], botRoutineTurn("t9", agentproto.BotReportUpdate, "x", 9000)[:2]...)
 	got = projectBotReports(running, nil, "t9")
-	if len(got) != len(running) {
-		t.Fatalf("active turn was folded: %v", sources(got))
+	if src := sources(got); len(got) != 3 || src[2] != "notification:"+botLiveRunSource || len(got[2].Folded) == 0 || !isBotTimelineRow(got[2]) {
+		t.Fatalf("running routine = %v, want the earlier turn and one live row", src)
+	}
+	got = projectBotReports(running, map[string]bool{"t9": true}, "t9")
+	if src := sources(got); len(got) <= 3 || src[2] != "notification:"+botLiveRunSource || got[3].TurnID != "t9" {
+		t.Fatalf("open running routine = %v, want the live row and its steps", src)
+	}
+	// A turn the user started renders as usual.
+	asked := append(items[:2:2], &AgentRenderItem{ID: "u9", TurnID: "t9", Kind: "user", Text: "what now?"}, &AgentRenderItem{ID: "c9", TurnID: "t9", Kind: "command", Command: "ls"})
+	if got = projectBotReports(asked, nil, "t9"); len(got) != len(asked) {
+		t.Fatalf("a user turn was folded: %v", sources(got))
+	}
+}
+
+func TestNewChatDividerNeverFoldsUnderAReport(t *testing.T) {
+	// After New chat, history serves the old reports in one turn with the
+	// divider filed after them.
+	items := botRoutineTurn("old", agentproto.BotReportNeedsYou, "Release blocked", 1000)
+	items = append(items, &AgentRenderItem{ID: "divider", TurnID: "old", Kind: "scheduler_event", SchedulerEvent: &agentproto.SchedulerEventMeta{
+		Module: agentproto.SchedulerModuleBot, EventKind: agentproto.BotEventNewChat, CreatedAtMs: 2000,
+	}})
+	items = append(items, &AgentRenderItem{ID: "u1", TurnID: "new", Kind: "user", Text: "Rename the CI bot"})
+	got := projectBotReports(items, nil, "")
+	var ids []string
+	for _, it := range got {
+		ids = append(ids, it.ID)
+	}
+	if len(ids) != 3 || ids[0] != "bot-report-old-report" || ids[1] != "divider" || ids[2] != "u1" {
+		t.Fatalf("rows = %v, want the report card, the divider, then the message", ids)
 	}
 }
 
@@ -114,5 +143,32 @@ func TestProjectBotReportsLeavesOtherChatsAlone(t *testing.T) {
 	got := projectBotReports(items, nil, "")
 	if len(got) != 2 || &got[0] != &items[0] {
 		t.Fatalf("projection changed a chat without reports: %v", sources(got))
+	}
+}
+
+// TestBotChatLiveRowForActivity checks the live row Activity reads its words
+// from: the running routine with its work so far, and none for a turn the
+// user started.
+func TestBotChatLiveRowForActivity(t *testing.T) {
+	routine := botRoutineTurn("t9", agentproto.BotReportUpdate, "Two PRs merged", 1)
+	sv := &SessionView{}
+	sv.Items = append(botRoutineTurn("t1", agentproto.BotReportUpdate, "Earlier", 1), routine[0], routine[1])
+	sv.ActiveTurnID = "t9"
+	row := botChatLiveRow(sv)
+	if row == nil || row.Text != "Morning brief" || len(row.Folded) != 1 || row.Folded[0].Kind != "command" {
+		t.Fatalf("live row = %+v, want the routine with its command", row)
+	}
+	if step, _ := botLiveStep(row); step != botLiveStepCommand {
+		t.Fatalf("live step = %v, want running a command", step)
+	}
+	sv.Items = append(sv.Items, routine[2])
+	if row := botChatLiveRow(sv); row == nil || row.Query != "report" {
+		t.Fatalf("live row after bot_report = %+v, want it writing the report", row)
+	}
+	user := &AgentRenderItem{ID: "u1", TurnID: "t10", Kind: "user", Text: "What needs me today?"}
+	sv.Items = append(sv.Items, user)
+	sv.ActiveTurnID = "t10"
+	if row := botChatLiveRow(sv); row != nil {
+		t.Fatalf("a turn the user started has no live row: %+v", row)
 	}
 }

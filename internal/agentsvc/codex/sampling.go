@@ -126,7 +126,7 @@ func (d *Driver) LatestCompletedTurnID(ctx context.Context, sess agentproto.Sess
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if _, err := d.ensureHistoryThread(rpcCtx, proc, sess, proj); err != nil {
+	if _, err := d.ensureHistoryThread(rpcCtx, proc, sess, proj, threadID); err != nil {
 		return "", err
 	}
 	if d.ProtocolProfile().UsePaginatedHydration {

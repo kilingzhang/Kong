@@ -249,6 +249,8 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	s.transports.peerHub = newPeerHub(s)
 	s.translator = newTranslatePlugin(s)
 	if s.agent != nil {
+		s.agent.SetPeerSessions(s.transports.peerHub.peerSessionLists)
+		s.agent.SetPeerSessionSearch(s.transports.peerHub.searchSessionsOnPeers)
 		s.agent.SetWorktreeTurnDispatcher(func(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error {
 			if s.translator != nil {
 				origPrompt := prompt

@@ -213,7 +213,7 @@ func (a *Controller) renderComposerInputRow(
 			if fc.vpFlags.compactCapsuleInline && pv.Draft == "" {
 				phSize := min(a.Host.ContentFontSize(), float32(15))
 				compactPh := fc.placeholderText
-				if fc.offeredSuggestion == "" {
+				if fc.offeredSuggestion == "" && !a.isBotChatBlock(blk) {
 					compactPh = tx.AgentComposerCompactPlaceholder()
 				}
 				ui.Row(c.Key("composer-compact-ph-" + blk.ID)).Absolute().Fill().
@@ -286,6 +286,26 @@ func (a *Controller) renderComposerInputRow(
 		}
 	})
 	return popupOpen, trig, trigItems
+}
+
+// renderAgentComposerSessionPopovers renders the review and hooks popovers
+// anchored to the composer card when the session's engine supports them.
+// deck names the composer's block, which must be set.
+func (a *Controller) renderAgentComposerSessionPopovers(c *ui.Context, card ui.Element, deck AgentComposerDeckArgs, effSID string, isDraft bool) {
+	var sess agentproto.Session
+	found := false
+	if deck.Blk.SessionID != "" {
+		sess, found = a.AgentFindSession(deck.Blk.SessionID)
+	}
+	if !isDraft && found && a.Host.SupportsNativeReviewForServer(effSID, sess.EffectiveEngine()) {
+		a.renderAgentReviewPopover(c, AgentComposerDeckArgs{
+			T: deck.T, P: deck.P, Tones: deck.Tones, M: deck.M, Tx: deck.Tx, Pv: deck.Pv, Sess: sess,
+		}, card)
+	}
+	if a.Host.SupportsHooksForServer(effSID, deck.effEngine) {
+		deck.Sess = sess
+		a.renderAgentHooksPopover(c, deck, effSID, card)
+	}
 }
 
 func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnifiedComposerArgs) {
@@ -430,23 +450,19 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		})
 
 		a.renderAgentComposerTriggerPopup(c, card, agentComposerTriggerPopupArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj, EffModel: effModel, ShownEffort: shownEffort, effSandbox: effSandbox, local: fc.local, Trig: trig, items: trigItems})
-		if !isDraft && blk != nil && blk.SessionID != "" {
-			if sess, ok := a.AgentFindSession(blk.SessionID); ok && a.Host.SupportsNativeReviewForServer(effSID, sess.EffectiveEngine()) {
-				a.renderAgentReviewPopover(c, AgentComposerDeckArgs{
-					T: t, P: p, Tones: tones, M: kit.Metrics(a.Host.Density() == 1), Tx: tx, Pv: pv, Sess: sess,
-				}, card)
-			}
+		if blk != nil {
+			a.renderAgentComposerSessionPopovers(c, card, AgentComposerDeckArgs{
+				T: t, P: p, Tones: tones, M: kit.Metrics(a.Host.Density() == 1), Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: proj.RootPath, effEngine: effEngine,
+			}, effSID, isDraft)
 		}
-		if blk != nil && a.Host.SupportsHooksForServer(effSID, effEngine) {
-			var sess agentproto.Session
-			if blk.SessionID != "" {
-				sess, _ = a.AgentFindSession(blk.SessionID)
-			}
-			a.renderAgentHooksPopover(c, AgentComposerDeckArgs{
-				T: t, P: p, Tones: tones, M: kit.Metrics(a.Host.Density() == 1), Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: proj.RootPath, effEngine: effEngine, Sess: sess,
-			}, effSID, card)
-		}
-		if !shortKB && !fc.vpFlags.compactCapsuleInline {
+		// A bot chat is only a conversation: its model, folder, and
+		// permissions are bot settings, so it shows no context strip.
+		if botChat := a.isBotChatBlock(blk); botChat && !shortKB && !fc.vpFlags.compactCapsuleInline && a.composerShowsHideKeyboard(pv) {
+			ui.Row(c.Key("composer-bot-kb-" + blk.ID)).FillWidth().Justify(ui.End).Children(func() {
+				compactDocked := a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact()
+				a.renderComposerHideKeyboard(c, composerHideKeyboardArgs{P: p, Tones: kit.AgentTones(tones), Surf: surf, Tx: tx, Blk: blk, Height: a.composerMetaControlHeight(c), CompactDocked: compactDocked})
+			})
+		} else if !botChat && !shortKB && !fc.vpFlags.compactCapsuleInline {
 			ctxMorph := ui.Column(c.Key("composer-ctx-morph-" + blk.ID)).FillWidth()
 			if !isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() && fc.composerMorph < 0.999 {
 				stripAlpha := max(float32(0), min(float32(1), (fc.composerMorph-0.35)/0.65))

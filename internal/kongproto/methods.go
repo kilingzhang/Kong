@@ -2,6 +2,7 @@ package kongproto
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -165,4 +166,28 @@ func Methods() []MethodSpec {
 	copy(out, methodTable)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// methodReadVerbs are the last segments of methods that only look. "test"
+// and "models" are not among them: a provider probe sends the saved API key
+// to whatever address the call names.
+var methodReadVerbs = map[string]bool{
+	"list": true, "get": true, "status": true, "read": true, "search": true, "stat": true,
+	"detail": true, "summary": true, "stats": true, "limits": true,
+	"capabilities": true, "hosts": true, "displays": true, "windows": true, "apps": true,
+	"doctor": true, "guide": true, "resources": true, "older_turns": true, "item_detail": true,
+	"document": true, "tool_info": true, "read_resource": true, "wire_trace": true,
+	"wire_trace_turn": true, "listening_ports": true, "git_branches": true, "git_info": true,
+	"git_prs": true, "git_summary": true, "git_diff": true, "runtime_mode_limits": true,
+	"discover": true, "screenshot": true, "state": true, "check_updates": true,
+	"logs": true, "snapshot": true, "modes": true, "nodes": true,
+}
+
+// MethodChanges reports whether a method changes anything, judged by its
+// last segment: a reading verb such as list, get, or status only looks.
+// kong_api asks the user before an unrequested change by this rule, and the
+// chat labels its steps by it.
+func MethodChanges(method string) bool {
+	verb := method[strings.LastIndexByte(method, '.')+1:]
+	return !methodReadVerbs[verb]
 }

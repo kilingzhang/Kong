@@ -1,7 +1,9 @@
-// Package bots renders the bot create dialog, the bot page, and the phone Bots tab.
+// Package bots renders the assistant's introduction, the Activity panel with
+// its settings, the extra bot dialog, and the bot confirmations.
 package bots
 
 import (
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -24,16 +26,29 @@ type Host interface {
 	MonoFontFamily() string
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
+	// AttachAdaptiveMenuButtonLazy gives btn a popup menu on desktop and an action sheet on the phone.
+	AttachAdaptiveMenuButtonLazy(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
 	// RenderModelRuntimeFields draws the shared Model and Runtime mode fields.
 	RenderModelRuntimeFields(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts)
 	// ConnectedServerIDs lists hosts a bot can live on, the local host first.
 	ConnectedServerIDs() []string
 	ServerLabel(serverID string) string
+	// DefaultEngine is the engine a new session on serverID starts with.
+	DefaultEngine(serverID string) string
+	EngineLabel(tx locales.Messages, engine string) string
+	// UILanguage is the app's current language tag, such as "en" or "zh-Hans".
+	UILanguage() string
 	// UserProjectsOnServer lists a host's user projects with qualified IDs.
 	UserProjectsOnServer(serverID string) []agentproto.Project
 	// OpenSession shows a session: in the current pane on desktop, full screen on the phone.
 	OpenSession(qualifiedSessionID string)
+	// SessionHasActiveWork reports whether a session, by qualified ID, is
+	// running a turn or about to.
+	SessionHasActiveWork(qualifiedSessionID string) bool
+	// BotChatLiveLabel is what the bot chat's live row says while a routine
+	// runs there; ok is false otherwise.
+	BotChatLiveLabel(tx locales.Messages, qualifiedSessionID string) (label string, ok bool)
 	// BotWorkSessions lists sessions with this BotID, newest first, with qualified IDs.
 	BotWorkSessions(serverID, botID string) []agentproto.Session
 	SessionTitleText(title string) string
@@ -41,20 +56,22 @@ type Host interface {
 	SessionMeta(tx locales.Messages, sess agentproto.Session) string
 	QueueToast(kind, title, detail string)
 	FormatError(err error) string
-	// BotRoutines lists the bot's routines from the scheduled task cache, and
-	// the host's time zone for their schedules.
+	// BotRoutines lists the bot's routines from the scheduled task cache,
+	// oldest first, and the host's time zone for their schedules.
 	BotRoutines(serverID, botID string) (tasks []agentproto.ScheduledTask, timeZone string)
 	// OpenRoutineEditor opens the scheduled task editor for one of the bot's
-	// routines over the workspace; a new routine when task is nil.
-	OpenRoutineEditor(serverID, botID string, task *agentproto.ScheduledTask)
+	// routines over the workspace.
+	OpenRoutineEditor(serverID, botID string, task agentproto.ScheduledTask)
+	UpsertRoutineAsync(serverID string, in agentproto.ScheduledTaskUpsertInput, onDone func(error))
 	SetRoutineEnabledAsync(serverID, taskID string, enabled bool, onDone func(error))
 	RunRoutineNowAsync(serverID, taskID string, onDone func(error))
 	DeleteRoutineAsync(serverID, taskID string, onDone func(error))
 }
 
-// Controller owns the bot dialogs and the per-bot page state.
+// Controller owns the bot dialogs and the per-bot Activity state.
 type Controller struct {
 	host   Host
+	Intro  IntroState
 	Create CreateState
 	Delete DeleteState
 	Raise  RaiseState
@@ -64,36 +81,6 @@ type Controller struct {
 // New creates the bots UI controller.
 func New(h Host) *Controller {
 	return &Controller{host: h, pages: map[string]*PageState{}}
-}
-
-// CreateState is the create dialog's draft.
-type CreateState struct {
-	Open        bool
-	ServerID    string
-	Template    string
-	Name        string
-	Role        string
-	AvatarSeed  uint64
-	Engine      string
-	Model       string
-	Effort      string
-	ServiceTier string
-	// ProjectID is raw on ServerID. Empty means the bot's own folder.
-	ProjectID  string
-	DecidesFor string
-	Picker     kit.ModelPickerUI
-	Saving     bool
-	Err        string
-	Scroll     ui.ScrollState
-	// autoName and autoRole hold the template defaults, so switching the
-	// template replaces them only while the user has not typed their own.
-	autoName string
-	autoRole string
-	// pendingTemplate is applied on the first render, which has the strings
-	// the template fills in. The blank template's value is empty, so the
-	// flag, not the value, says whether it still needs applying.
-	pendingTemplate      string
-	pendingTemplateApply bool
 }
 
 // DeleteState is the delete confirmation.
@@ -113,17 +100,23 @@ type RaiseState struct {
 	onDone   func(error)
 }
 
-// PageState is one bot page's tab and editors.
+// Activity panel views.
+const (
+	ViewActivity = "activity"
+	ViewSettings = "settings"
+)
+
+// PageState is one bot's Activity panel: which view shows, and its editors.
 type PageState struct {
-	Tab        string
-	Instr      InstructionsState
-	Routines   RoutinesState
-	Settings   SettingsDraft
-	Scroll     ui.ScrollState
-	TabsScroll ui.ScrollState
+	View         string
+	AdvancedOpen bool
+	Instr        InstructionsState
+	Routines     RoutinesState
+	Settings     SettingsDraft
+	Scroll       ui.ScrollState
 }
 
-// InstructionsState edits BOT.md.
+// InstructionsState edits BOT.md under Advanced.
 type InstructionsState struct {
 	Loaded   bool
 	Loading  bool
@@ -139,38 +132,26 @@ type InstructionsState struct {
 // Dirty reports unsaved edits.
 func (s *InstructionsState) Dirty() bool { return s.Loaded && s.Text != s.Base }
 
-// SettingsDraft edits a bot's settings.
-type SettingsDraft struct {
-	Loaded       bool
-	FromUpdated  int64
-	Name         string
-	Role         string
-	AvatarSeed   uint64
-	Engine       string
-	Model        string
-	Effort       string
-	ServiceTier  string
-	RuntimeMode  string
-	ProjectID    string
-	DecidesFor   string
-	QuietEnabled bool
-	QuietStart   string
-	QuietEnd     string
-	Enabled      bool
-	Picker       kit.ModelPickerUI
-	Saving       bool
-	Err          string
+// RoutinesState tracks routine rows waiting on the host and the delete
+// confirmation.
+type RoutinesState struct {
+	Busy        map[string]bool
+	DeleteOpen  bool
+	DeleteID    string
+	DeleteTitle string
+	Deleting    bool
 }
 
-// Page tabs, in display order.
-const (
-	TabInstructions = "instructions"
-	TabRoutines     = "routines"
-	TabMemory       = "memory"
-	TabDecisions    = "decisions"
-	TabWork         = "work"
-	TabSettings     = "settings"
-)
+func (st *RoutinesState) setBusy(taskID string, busy bool) {
+	if st.Busy == nil {
+		st.Busy = make(map[string]bool)
+	}
+	if busy {
+		st.Busy[taskID] = true
+	} else {
+		delete(st.Busy, taskID)
+	}
+}
 
 func pageKey(serverID, botID string) string { return serverID + "/" + botID }
 
@@ -178,75 +159,31 @@ func (ctl *Controller) page(e agentchat.BotEntry) *PageState {
 	k := pageKey(e.ServerID, e.ID)
 	st := ctl.pages[k]
 	if st == nil {
-		st = &PageState{Tab: TabInstructions}
+		st = &PageState{View: ViewActivity}
 		ctl.pages[k] = st
 	}
 	return st
 }
 
-// draftFromEntry fills the settings draft from the bot's current state.
-func draftFromEntry(e agentchat.BotEntry) SettingsDraft {
-	p := agentproto.NormalizeExecutionProfile(e.Profile)
-	d := SettingsDraft{
-		Loaded:       true,
-		FromUpdated:  e.UpdatedAt,
-		Name:         e.Name,
-		Role:         e.Role,
-		AvatarSeed:   e.AvatarSeed,
-		Engine:       agentproto.EngineForProfile(p),
-		Model:        p.Model,
-		Effort:       p.Effort,
-		ServiceTier:  p.ServiceTier,
-		RuntimeMode:  agentproto.NormalizeRuntimeMode(e.RuntimeMode),
-		DecidesFor:   agentproto.NormalizeBotDecidesFor(e.DecidesFor),
-		QuietEnabled: e.QuietHours.Enabled,
-		QuietStart:   e.QuietHours.Start,
-		QuietEnd:     e.QuietHours.End,
-		Enabled:      e.Enabled,
+// ShowActivity resets a bot's panel to its Activity view, so opening it from
+// the chat header or a menu never lands on a settings page left open earlier.
+func (ctl *Controller) ShowActivity(chatSessionID string) {
+	e, ok := ctl.host.Bots().FindByChat(chatSessionID)
+	if !ok {
+		return
 	}
-	if !e.OwnProject {
-		_, d.ProjectID = kit.SplitServerEntityID(e.ProjectID)
-	}
-	if d.QuietStart == "" || d.QuietEnd == "" {
-		def := agentproto.DefaultBotQuietHours()
-		d.QuietStart, d.QuietEnd = def.Start, def.End
-	}
-	return d
+	st := ctl.page(e)
+	st.View = ViewActivity
+	st.Scroll = ui.ScrollState{}
 }
 
-// dirty reports whether the draft differs from the bot.
-func (d *SettingsDraft) dirty(e agentchat.BotEntry) bool {
-	base := draftFromEntry(e)
-	return d.Name != base.Name || d.Role != base.Role || d.AvatarSeed != base.AvatarSeed ||
-		agentproto.NormalizeEngine(d.Engine) != agentproto.NormalizeEngine(base.Engine) ||
-		strings.TrimSpace(d.Model) != strings.TrimSpace(base.Model) ||
-		d.Effort != base.Effort || d.ServiceTier != base.ServiceTier ||
-		agentproto.NormalizeRuntimeMode(d.RuntimeMode) != base.RuntimeMode ||
-		d.ProjectID != base.ProjectID || d.DecidesFor != base.DecidesFor ||
-		d.QuietEnabled != base.QuietEnabled || d.QuietStart != base.QuietStart || d.QuietEnd != base.QuietEnd ||
-		d.Enabled != base.Enabled
-}
-
-// upsertInput turns the draft into an update for bot e.
-func (d *SettingsDraft) upsertInput(e agentchat.BotEntry) agentproto.BotUpsertInput {
-	return agentproto.BotUpsertInput{
-		ID:          e.ID,
-		Name:        strings.TrimSpace(d.Name),
-		Role:        strings.TrimSpace(d.Role),
-		AvatarSeed:  d.AvatarSeed,
-		Profile:     agentproto.NewUserSelectionProfile(d.Engine, d.Model, d.Effort, d.ServiceTier),
-		ProjectID:   d.ProjectID,
-		RuntimeMode: agentproto.NormalizeRuntimeMode(d.RuntimeMode),
-		DecidesFor:  d.DecidesFor,
-		QuietHours:  agentproto.BotQuietHours{Enabled: d.QuietEnabled, Start: d.QuietStart, End: d.QuietEnd},
-		Enabled:     d.Enabled,
+// newAvatarSeed picks a non-zero seed; zero asks the server to pick.
+func newAvatarSeed() uint64 {
+	for {
+		if v := rand.Uint64(); v != 0 {
+			return v
+		}
 	}
-}
-
-// entryInput is the bot's current settings as an update, for one-field changes.
-func entryInput(e agentchat.BotEntry) agentproto.BotUpsertInput {
-	d := draftFromEntry(e)
-	return d.upsertInput(e)
 }
 
 func runtimeModeLabel(tx locales.Messages, mode string) string {
@@ -261,14 +198,6 @@ func runtimeModeLabel(tx locales.Messages, mode string) string {
 	return tx.AgentSandboxWorkspaceWrite()
 }
 
-func decidesForOptions(tx locales.Messages) []kit.SelectOption {
-	return []kit.SelectOption{
-		{Value: agentproto.BotDecidesNone, Label: tx.BotsDecidesNone()},
-		{Value: agentproto.BotDecidesOwnWork, Label: tx.BotsDecidesOwn()},
-		{Value: agentproto.BotDecidesAll, Label: tx.BotsDecidesAll()},
-	}
-}
-
 // projectOptions lists "Its own folder" and the host's user projects with raw IDs.
 func (ctl *Controller) projectOptions(tx locales.Messages, serverID string) []kit.SelectOption {
 	opts := []kit.SelectOption{{Value: "", Label: tx.BotsOwnFolder()}}
@@ -279,7 +208,27 @@ func (ctl *Controller) projectOptions(tx locales.Messages, serverID string) []ki
 	return opts
 }
 
-// SetEnabled turns a bot on or off.
+// entryInput is the bot's current settings as an update, for one-field changes.
+func entryInput(e agentchat.BotEntry) agentproto.BotUpsertInput {
+	projectID := ""
+	if !e.OwnProject {
+		_, projectID = kit.SplitServerEntityID(e.ProjectID)
+	}
+	return agentproto.BotUpsertInput{
+		ID:          e.ID,
+		Name:        e.Name,
+		Role:        e.Role,
+		AvatarSeed:  e.AvatarSeed,
+		Profile:     agentproto.NormalizeExecutionProfile(e.Profile),
+		ProjectID:   projectID,
+		RuntimeMode: agentproto.NormalizeRuntimeMode(e.RuntimeMode),
+		DecidesFor:  e.DecidesFor,
+		QuietHours:  e.QuietHours,
+		Enabled:     e.Enabled,
+	}
+}
+
+// SetEnabled pauses or resumes a bot.
 func (ctl *Controller) SetEnabled(serverID, botID string, enabled bool) {
 	e, ok := ctl.host.Bots().Find(serverID, botID)
 	if !ok {
@@ -306,3 +255,41 @@ func (ctl *Controller) save(e agentchat.BotEntry, in agentproto.BotUpsertInput, 
 		}
 	})
 }
+
+// RenderOverlays draws the introduction, extra bot, delete, and runtime mode dialogs.
+func (ctl *Controller) RenderOverlays(c *ui.Context, p kit.Palette) {
+	if ctl.Intro.Open {
+		ctl.renderIntroDialog(c, p)
+	}
+	if ctl.Create.Open {
+		ctl.renderCreateDialog(c, p)
+	}
+	if ctl.Delete.Open {
+		ctl.renderDeleteDialog(c, p)
+	}
+	if ctl.Raise.Open {
+		ctl.renderRaiseDialog(c, p)
+	}
+}
+
+func dialogChrome(t *ui.Theme) (scrim, shadow, border float32) {
+	scrim, shadow, border = .30, .26, .12
+	if t.Dark {
+		scrim, shadow, border = .58, .54, .16
+	}
+	return
+}
+
+func formField(c *ui.Context, p kit.Palette, label string, content func()) {
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text)
+		content()
+	})
+}
+
+func formNote(c *ui.Context, p kit.Palette, text string) {
+	ui.Text(c, text).FontSize(11.5).TextColor(p.Muted)
+}
+
+// normalizedName trims a typed name the way the server does.
+func normalizedName(s string) string { return agentproto.NormalizeBotName(strings.TrimSpace(s)) }

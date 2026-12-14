@@ -447,13 +447,11 @@ type Host interface {
 	WireFetchTrace(sessionID string, force bool)
 	WireRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32)
 
-	// BotRenderPanelSurface draws the bot page of the bot whose chat is chatSessionID.
+	// BotRenderPanelSurface draws the Activity panel of the bot whose chat is chatSessionID.
 	BotRenderPanelSurface(c *ui.Context, t *ui.Theme, p kit.Palette, chatSessionID string, paneW float32)
-	// BotPanelTitle names the bot page tab of the bot whose chat is chatSessionID.
-	BotPanelTitle(chatSessionID string) (string, bool)
 	// BotHeaderInfo describes the bot whose chat is chatSessionID, for its pane header.
 	BotHeaderInfo(chatSessionID string) (BotHeaderInfo, bool)
-	OpenBotPage(chatSessionID string)
+	OpenBotActivity(chatSessionID string)
 	BotNewChat(chatSessionID string)
 	CloseWireInspectorBlock(blk *kit.UIBlock)
 
@@ -547,6 +545,10 @@ type Host interface {
 	MobileActivateUsageTab()
 	MobileDeactivateUsageTab()
 	MobileScrollUsageTabToTop(disableMotion bool)
+	// MobileRenderAssistantIntro draws the introduction that starts the assistant.
+	MobileRenderAssistantIntro(c *ui.Context, p kit.Palette)
+	// MobileRenderBotActivity draws a bot's Activity sections inline.
+	MobileRenderBotActivity(c *ui.Context, p kit.Palette, chatSessionID string)
 	// MobileBotCards lists the bots of every connected host for the phone
 	// Bots tab. loaded is false until at least one host has answered.
 	MobileBotCards() (cards []kit.MobileBotCardItem, loaded bool)
@@ -645,6 +647,9 @@ type TDHeaderActionsOpts struct {
 	ActionGap    float32
 	CanClosePane bool
 	LeafW        float32
+	// ChatOnly leaves out the workspace tools (refresh, workspace menu,
+	// terminal, side panel), as in a bot chat.
+	ChatOnly bool
 }
 
 type BrowserRenderOpts struct {

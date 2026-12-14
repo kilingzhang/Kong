@@ -325,7 +325,8 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 	if !hasBgWork && !schedHandlesPostTurn {
 		s.clearTurnCycleStartedAt(sessionID)
 	}
-	if hasBgWork && !willDrainQueue && status != "interrupted" && !sess.IsHiddenChild() {
+	reportOwnsUnread := BotReportOwnsUnread(sess, outcome.Origin)
+	if hasBgWork && !willDrainQueue && status != "interrupted" && !sess.IsHiddenChild() && !reportOwnsUnread {
 		s.setDeferredBackgroundUnread(sessionID, ev.TurnID)
 	} else {
 		s.clearDeferredBackgroundUnread(sessionID)
@@ -340,6 +341,7 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		errResetAt:     strings.TrimSpace(ev.ResetAt),
 		errActionURL:   strings.TrimSpace(ev.VerificationURL),
 		suppressUnread: status == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
+		skipUnread:     reportOwnsUnread,
 		markSideChat:   status == "completed",
 	}, willDrainQueue, schedHandlesPostTurn)
 	if hasBgWork && !holdRunning && !s.hasBackgroundWorkForSession(sessionID, time.Now()) {
@@ -412,7 +414,7 @@ func (s *Service) buildTurnOutcome(
 			outcome.SkipMissingReplyContinue = true
 		}
 		outcome.AssistantText = tr.assistantText.String()
-		outcome.Origin = tr.origin
+		outcome.Origin = tr.direction.origin
 		outcome.TokensUsed = tr.tokensUsed
 		outcome.ControlSignal = tr.controlSignal
 		outcome.ControlPayload = tr.controlPayload

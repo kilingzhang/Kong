@@ -38,6 +38,9 @@ func (s *Server) registerSessionCapabilityHandlers() {
 	})
 
 	_ = gw.SetToolHandler(ctrlmcp.ToolSessionRead, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		if res, handled, err := s.readSessionOnPeer(ctx, svc, caller.SessionID, args); handled {
+			return res, mapSessionCapErr(ctrlmcp.ToolSessionRead, err)
+		}
 		res, err := svc.HandleSessionReadMCP(ctx, caller.SessionID, args)
 		if err != nil {
 			return nil, mapSessionCapErr(ctrlmcp.ToolSessionRead, err)
@@ -85,6 +88,7 @@ func (s *Server) registerSessionCapabilityHandlers() {
 		return res, mapSessionCapErr(ctrlmcp.ToolSessionDelete, err)
 	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolRemoteExec, s.handleRemoteExecCapability)
+	s.registerKongAPITool(gw, svc)
 	s.registerAttachedWorkspaceControlHandlers(gw)
 }
 

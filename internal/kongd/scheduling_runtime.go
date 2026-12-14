@@ -226,6 +226,9 @@ func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMo
 		}
 		return json.RawMessage(`{"ok":true}`), nil
 	})
+	_ = gw.SetToolHandler(ctrlmcp.ToolBotWatch, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleBotWatch(caller.SessionID, args)
+	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolGoalComplete, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := goalMod.HandleGoalComplete(ctx, caller.SessionID, args)
 		if err == nil {
@@ -365,7 +368,7 @@ func registerScheduleTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 		Action:        "list",
 		Risk:          agentproto.CapabilityRiskRead,
 		CLIExposed:    true,
-		Description:   "List scheduled tasks. Omit project_id for this session's project. Pass a scheduled_task_id to inspect a single task.",
+		Description:   "List scheduled tasks. Omit project_id for this session's project, or pass \"*\" for every project. Pass a scheduled_task_id to inspect a single task.",
 		InputSchema:   json.RawMessage(`{"type":"object","properties":{"project_id":{"type":"string"},"scheduled_task_id":{"type":"string"}}}`),
 		ExposeToModel: exposeScheduledTaskTools,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
@@ -383,7 +386,7 @@ func registerScheduleTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 		Description:   "Create or partially update a scheduled task (fixed_time, once, interval, or webhook). Omit scheduled_task_id to create; pass it to update only given fields (enabled=false pauses).",
 		InputSchema:   scheduledTaskDeviceSchema(json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"},"project_id":{"type":"string"},"title":{"type":"string"},"prompt":{"type":"string"},"enabled":{"type":"boolean"},"bind_to_current_session":{"type":"boolean"},"fresh_session":{"type":"boolean"},"client_request_id":{"type":"string"},"schedule":{"type":"object","properties":{"type":{"type":"string","enum":["fixed_time","once","interval","webhook"]},"time_of_day":{"type":"string"},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6}},"run_at":{"type":"string"},"every_ms":{"type":"integer","minimum":60000}},"required":["type"]}}}`)),
 		ExposeToModel: exposeScheduledTaskTools,
-		ResolveRisk:   resolveScheduleSaveRisk,
+		ResolveRisk:   scheduleSaveRisk(svc.TurnUserDirected),
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
 	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := svc.HandleScheduleTaskMCP(ctx, caller.SessionID, args)
@@ -421,13 +424,19 @@ func registerScheduleTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 	})
 }
 
-// resolveScheduleSaveRisk asks the user before a bot or its work saves a
-// scheduled task, because routines spend the user's usage while they are away.
-func resolveScheduleSaveRisk(sess *agentproto.Session, _ json.RawMessage) agentproto.CapabilityRisk {
-	if sess != nil && sess.BotID != "" {
+// scheduleSaveRisk asks the user before a bot or its work saves a scheduled
+// task, because routines spend the user's usage while they are away. A bot
+// chat turn the user started is the exception: the user just asked for it.
+func scheduleSaveRisk(userDirected func(sessionID string) bool) func(*agentproto.Session, json.RawMessage) agentproto.CapabilityRisk {
+	return func(sess *agentproto.Session, _ json.RawMessage) agentproto.CapabilityRisk {
+		if sess == nil || sess.BotID == "" {
+			return agentproto.CapabilityRiskWrite
+		}
+		if sess.IsBotChat() && userDirected != nil && userDirected(sess.ID) {
+			return agentproto.CapabilityRiskWrite
+		}
 		return agentproto.CapabilityRiskConfirm
 	}
-	return agentproto.CapabilityRiskWrite
 }
 
 type swarmAuthAdapter struct {

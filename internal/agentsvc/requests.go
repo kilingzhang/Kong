@@ -304,6 +304,7 @@ func (s *Service) waitPendingRequest(
 		Request:   &openedCopy,
 	})
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
+	s.nudgeBotHeartbeats(openedCopy.SessionID)
 
 	select {
 	case reply := <-entry.replyCh:

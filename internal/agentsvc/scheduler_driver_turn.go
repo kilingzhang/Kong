@@ -196,7 +196,7 @@ func (s *Service) beginTurnTracking(
 		activeProfile:       profile.Clone(),
 		isSchedulerTurn:     isSchedulerTurn,
 		isScheduledOverride: isScheduledOverride,
-		origin:              origin,
+		direction:           turnDirection{origin: origin},
 		startedAt:           time.Now(),
 	}
 	if len(diagnosisIDs) > 0 {

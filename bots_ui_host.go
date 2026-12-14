@@ -22,11 +22,13 @@ func (a *app) botsUI() *botsui.Controller {
 	return a.subsystems.bots
 }
 
-// openBotPage shows a bot's page: a right panel tab of its chat on desktop.
-func (a *app) openBotPage(chatSessionID string) {
+// openBotActivity shows a bot's Activity: a right panel tab of its chat on
+// desktop, a page pushed over the chat on the phone.
+func (a *app) openBotActivity(chatSessionID string) {
 	if chatSessionID == "" {
 		return
 	}
+	a.botsUI().ShowActivity(chatSessionID)
 	ws := a.wsCtrl()
 	ws.NavA.CompactSidebarOpen = false
 	ws.EnterPhoneThreadView()
@@ -58,12 +60,42 @@ func (h *botsUIHost) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.E
 func (h *botsUIHost) StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts) {
 	h.a.wsCtrl().StyleAdaptiveDialogPanel(c, panel, opts)
 }
+func (h *botsUIHost) AttachAdaptiveMenuButtonLazy(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, build func() []kit.ActionSheetItem) {
+	h.a.wsCtrl().AttachAdaptiveMenuButtonLazy(c, p, btn, key, title, build)
+}
+func (h *botsUIHost) DefaultEngine(serverID string) string {
+	return h.a.chatCtrl().DefaultEngineForServer(normalizeServerID(serverID))
+}
+func (h *botsUIHost) EngineLabel(tx locales.Messages, engine string) string {
+	return h.a.settingsCtrl().EngineDisplayLabel(tx, engine)
+}
+func (h *botsUIHost) UILanguage() string { return h.a.currentLocale() }
+func (h *botsUIHost) UpsertRoutineAsync(serverID string, in agentproto.ScheduledTaskUpsertInput, onDone func(error)) {
+	h.a.scheduledTasks().UpsertAsync(serverID, in, func(_ agentproto.ScheduledTask, err error) { onDone(err) })
+}
 func (h *botsUIHost) BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool {
 	return h.a.wsCtrl().BindAdaptiveSheetGesture(c, backdrop, panel, opts)
 }
 func (h *botsUIHost) RenderModelRuntimeFields(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
 	h.a.settingsCtrl().RenderModelRuntimeFields(c, p, tx, o)
 }
+// sortRemoteServerIDs sorts the hosts after a leading local one by name.
+// Connected hosts come from a map, so without it pickers and the "first
+// connected host" default would change from frame to frame.
+func sortRemoteServerIDs(ids []string, label func(string) string) {
+	remote := ids
+	if len(ids) > 0 && ids[0] == localServerID {
+		remote = ids[1:]
+	}
+	labels := make(map[string]string, len(remote))
+	for _, sid := range remote {
+		labels[sid] = strings.ToLower(label(sid))
+	}
+	slices.SortFunc(remote, func(a, b string) int {
+		return cmp.Or(strings.Compare(labels[a], labels[b]), strings.Compare(a, b))
+	})
+}
+
 func (h *botsUIHost) ConnectedServerIDs() []string {
 	ids := h.a.scheduledTasks().ServerIDs()
 	if i := slices.Index(ids, localServerID); i > 0 {
@@ -80,6 +112,13 @@ func (h *botsUIHost) OpenSession(sessionID string) {
 	ws.NavA.CompactSidebarOpen = false
 	ws.EnterPhoneThreadView()
 	h.a.chatCtrl().BindActivePaneToSession(sessionID)
+}
+func (h *botsUIHost) SessionHasActiveWork(sessionID string) bool {
+	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
+	return ok && sess.HasActiveWork()
+}
+func (h *botsUIHost) BotChatLiveLabel(tx locales.Messages, sessionID string) (string, bool) {
+	return h.a.chatCtrl().BotChatLiveLabel(tx, sessionID)
 }
 func (h *botsUIHost) BotWorkSessions(serverID, botID string) []agentproto.Session {
 	sid := normalizeServerID(serverID)
@@ -130,7 +169,7 @@ func (h *botsUIHost) BotRoutines(serverID, botID string) ([]agentproto.Scheduled
 	})
 	return out, st.TimeZone
 }
-func (h *botsUIHost) OpenRoutineEditor(serverID, botID string, task *agentproto.ScheduledTask) {
+func (h *botsUIHost) OpenRoutineEditor(serverID, botID string, task agentproto.ScheduledTask) {
 	h.a.settingsCtrl().OpenRoutineEditor(serverID, botID, task)
 }
 func (h *botsUIHost) SetRoutineEnabledAsync(serverID, taskID string, enabled bool, onDone func(error)) {

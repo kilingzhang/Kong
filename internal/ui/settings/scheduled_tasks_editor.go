@@ -141,11 +141,8 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 				kit.SettingsButton(c, "sched-ed-cancel", p, tx.SchedTaskCancelAction()).
 					Disabled(st.EditorUI.EditorSaving).OnClick(cancel)
 				saveLabel := tx.SchedTaskCreateAction()
-				switch {
-				case d.EditingID != "":
+				if d.EditingID != "" {
 					saveLabel = tx.SchedTaskSaveAction()
-				case d.BotID != "":
-					saveLabel = tx.BotsAddRoutine()
 				}
 				if st.EditorUI.EditorSaving {
 					saveLabel = tx.SchedTaskSavingAction()

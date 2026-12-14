@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"kong/internal/agentproto"
 	"strings"
+	"time"
 )
 
 // prepareBotRoutineUpsert ties a scheduled task to its bot. A routine runs in
@@ -107,6 +108,21 @@ func (s *Service) botRoutineDisabled(task agentproto.ScheduledTask) bool {
 	return !ok || !b.Enabled
 }
 
+// botRoutineQuiet reports whether an interval routine (such as the heartbeat) falls in
+// its bot's quiet hours, so the timer skips this occurrence. Other routines
+// run on time; quiet hours only delay their alerts.
+func (s *Service) botRoutineQuiet(task agentproto.ScheduledTask, now time.Time) bool {
+	if task.BotID == "" || task.Schedule.Type != agentproto.ScheduleTypeInterval {
+		return false
+	}
+	b, ok := s.Bot(task.BotID)
+	if !ok {
+		return false
+	}
+	local := now.Local()
+	return b.QuietHours.Contains(local.Hour()*60 + local.Minute())
+}
+
 // DeleteScheduledTasksForBot removes a deleted bot's routines.
 func (s *Service) DeleteScheduledTasksForBot(botID string) {
 	if s == nil || s.schedTasks == nil || strings.TrimSpace(botID) == "" {
@@ -131,7 +147,8 @@ func (s *Service) DeleteScheduledTasksForBot(botID string) {
 }
 
 // fillBotRoutineState counts a bot's routines and finds the next one to run.
-// A disabled bot has no next routine, because the timer skips its routines.
+// The heartbeat is not counted: it is always about to run. A disabled bot has
+// no next routine, because the timer skips its routines.
 func (s *Service) fillBotRoutineState(v *agentproto.BotView) {
 	if s.schedTasks == nil {
 		return
@@ -143,7 +160,7 @@ func (s *Service) fillBotRoutineState(v *agentproto.BotView) {
 	var nextAt int64
 	for _, rec := range m.tasks {
 		t := rec.Task
-		if t.BotID != v.ID {
+		if t.BotID != v.ID || t.ID == v.HeartbeatTaskID {
 			continue
 		}
 		v.RoutineCount++

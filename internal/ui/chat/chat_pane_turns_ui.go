@@ -557,6 +557,8 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 			a.renderAgentSessionLoading(c, p, tones, tx, sess.ID, sv)
 		} else if sess.IsSideChat() {
 			a.renderSideChatEmptyState(c, p, tones, tx, sess, blk, pv)
+		} else if sess.IsBotChat() {
+			a.renderBotChatSuggestions(c, p, kit.AgentTones(tones), botChatSuggestionsArgs{Session: sess, View: sv, Block: blk, Pane: pv, Empty: true})
 		} else {
 			emptyLabel := tx.AgentEmptySessionReady()
 			if sess.IsSubagent() {
@@ -595,6 +597,9 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 	}
 	displayTurns := sv.CachedDisplayTurnsFor(effectiveActiveTurnID, sess.ResourceProtection)
 	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered, &lastAssistantInterrupted)
+	if sess.IsBotChat() && len(sv.Items) > 0 && effectiveActiveTurnID == "" {
+		a.renderBotChatSuggestions(c, p, kit.AgentTones(tones), botChatSuggestionsArgs{Session: sess, View: sv, Block: blk, Pane: pv, Empty: false})
+	}
 
 	if sv != nil {
 		a.Host.Approvals().RenderAnsweredUserInputs(c, approvalsui.AnsweredUserInputsRenderOpts{
@@ -661,6 +666,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 	blk, pv, sv, sess := rc.Blk, rc.Pv, rc.Sv, rc.Sess
 	bottomPad := rc.bottomPad
 	lastAssistantInterrupted := *lastInterruptedPtr
+	settlePinForTurns(pv, displayTurns)
 	if pv.MdLayout.turnElementKeys == nil {
 		pv.MdLayout.turnElementKeys = make(map[uint64]string, len(displayTurns))
 	} else {
@@ -853,6 +859,9 @@ func (a *Controller) renderChatPaneTurnSegments(
 			lastTracePos = pos
 		}
 	}
+	// A running bot routine shows one live row; the turn's empty trace
+	// would add a second Working line under it until Show work opens it.
+	botLiveFolded := len(turn) > 0 && turn[0].NotificationItem != nil && turn[0].NotificationItem.Source == botLiveRunSource
 	turnSettledWithoutReply := !st.latestTurnActive && !turnHasReplyItem &&
 		!(st.isLatestTurn && (sv.Interrupted || sv.TurnError != "" || sv.Status == "interrupted" || sv.Status == "error" || sv.Status == "running"))
 	renderSeg := func(pos int, seg AgentTurnSegment) {
@@ -910,6 +919,9 @@ func (a *Controller) renderChatPaneTurnSegments(
 					a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, targetSessionID), targetBlockID)
 				},
 			})
+			return
+		}
+		if botLiveFolded && len(seg.TraceItems) == 0 && seg.AnswerItem == nil {
 			return
 		}
 		traceKey := agentAllocateTraceKey(seg, curIdx, seenTraceKeys)

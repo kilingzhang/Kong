@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +45,8 @@ type BotEntry struct {
 	ChatSessionID string
 	ProjectID     string
 	Offline       bool
+	// Assistant marks the one bot clients show as the user's assistant.
+	Assistant bool
 }
 
 // BotsController merges the bots of every connected host.
@@ -123,12 +126,21 @@ func (c *BotsController) HandleServerEvent(serverID string, raw json.RawMessage)
 
 // RefreshForServerAsync reloads one host's bots.
 func (c *BotsController) RefreshForServerAsync(serverID string) {
+	c.RefreshThen(serverID, nil)
+}
+
+// RefreshThen reloads one host's bots, then calls onDone, when set, with the
+// result.
+func (c *BotsController) RefreshThen(serverID string, onDone func(error)) {
 	if c == nil || c.host == nil {
 		return
 	}
 	sid := c.normSID(serverID)
 	st := c.stateFor(sid)
 	if !c.host.HasControlBackendFor(sid) {
+		if onDone != nil {
+			onDone(errors.New("this computer is not connected"))
+		}
 		return
 	}
 	st.Loading = true
@@ -146,6 +158,9 @@ func (c *BotsController) RefreshForServerAsync(serverID string) {
 				cur.Loaded = true
 			} else {
 				c.ApplyList(sid, res)
+			}
+			if onDone != nil {
+				onDone(err)
 			}
 			c.host.InvalidateAllWindows()
 		})
@@ -179,7 +194,10 @@ func (c *BotsController) syncConnections() {
 	}
 }
 
-// All returns every bot from every host in a stable order: by creation, offline hosts last.
+// All returns every bot from every host in a stable order: the assistant
+// first, then the other bots by creation, offline hosts last. The assistant
+// is the earliest main bot on a connected host, or on any host when none is
+// connected; a second main bot is listed as an extra bot.
 func (c *BotsController) All() []BotEntry {
 	if c == nil {
 		return nil
@@ -222,8 +240,31 @@ func (c *BotsController) All() []BotEntry {
 		}
 		return out[i].ID < out[j].ID
 	})
+	if i := slices.IndexFunc(out, func(e BotEntry) bool { return e.Main }); i >= 0 {
+		main := out[i]
+		main.Assistant = true
+		out = append([]BotEntry{main}, slices.Delete(out, i, i+1)...)
+	}
 	c.all, c.allRev, c.allOK = out, c.rev, true
 	return out
+}
+
+// Assistant returns the user's assistant.
+func (c *BotsController) Assistant() (BotEntry, bool) {
+	all := c.All()
+	if len(all) > 0 && all[0].Assistant {
+		return all[0], true
+	}
+	return BotEntry{}, false
+}
+
+// Extras returns every bot except the assistant.
+func (c *BotsController) Extras() []BotEntry {
+	all := c.All()
+	if len(all) > 0 && all[0].Assistant {
+		return all[1:]
+	}
+	return all
 }
 
 // Find returns one bot.
@@ -364,9 +405,22 @@ func (c *BotsController) SaveInstructionsAsync(serverID string, in agentproto.Bo
 	})
 }
 
+// RemoveWatchAsync removes one item from a bot's watch list.
+func (c *BotsController) RemoveWatchAsync(serverID, botID, itemID string, onDone func(error)) {
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	c.call(serverID, "agent.bots.watch.remove", 15*time.Second, agentproto.BotWatchRemoveInput{ID: botID, ItemID: itemID}, &out, onDone)
+}
+
 // IsRevisionConflict reports whether err is a stale-revision save.
 func IsRevisionConflict(err error) bool {
 	return err != nil && strings.Contains(err.Error(), agentproto.ErrBotRevisionConflict.Error())
+}
+
+// IsMainExists reports whether err says the host already has an assistant.
+func IsMainExists(err error) bool {
+	return err != nil && strings.Contains(err.Error(), agentproto.ErrBotMainExists.Error())
 }
 
 // IsNameTaken reports whether err is a duplicate bot name.

@@ -23,7 +23,7 @@ const (
 const deviceRequirementsSchemaFragment = `"device_requirements":{"type":"object","description":"Automatic execution device placement criteria across connected Kong Mesh nodes (ignored when server_id is explicitly set).","properties":{"os":{"type":"string"},"arch":{"type":"string"},"model":{"type":"string"},"chip":{"type":"string"},"gpu":{"type":"string"},"labels":{"type":"array","items":{"type":"string"}},"min_cpu_cores":{"type":"integer","minimum":0},"min_memory_bytes":{"type":"integer","minimum":0},"min_available_memory_bytes":{"type":"integer","minimum":0},"min_free_disk_bytes":{"type":"integer","minimum":0}},"additionalProperties":false}`
 
 var (
-	schemaSessionList = json.RawMessage(`{"type":"object","properties":{"project_id":{"type":"string","description":"Optional project ID filter (omit for current project; pass \"*\" for all projects)."},"include_archived":{"type":"boolean","description":"Include archived sessions (default false)."},"lineage":{"type":"string","enum":["all","root","children"],"description":"Filter by session lineage (default \"all\")."},"linked_to":{"type":"string","description":"Filter to sessions linked in the same lineage/fork family as this session ID (accepts \"self\")."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Maximum sessions to return (default 20, max 100)."}},"additionalProperties":false}`)
+	schemaSessionList = json.RawMessage(`{"type":"object","properties":{"project_id":{"type":"string","description":"Optional project ID filter (omit for current project, or for every project on every computer in a bot's chat; pass \"*\" for all projects)."},"include_archived":{"type":"boolean","description":"Include archived sessions (default false)."},"lineage":{"type":"string","enum":["all","root","children"],"description":"Filter by session lineage (default \"all\")."},"linked_to":{"type":"string","description":"Filter to sessions linked in the same lineage/fork family as this session ID (accepts \"self\")."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Maximum sessions to return (default 20, max 100)."}},"additionalProperties":false}`)
 
 	schemaSessionSearch = json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"Case-insensitive search query matched against session titles and persisted transcript text."},"project_id":{"type":"string","description":"Optional project ID filter (omit for all visible projects)."},"include_archived":{"type":"boolean","description":"Include archived sessions (default false)."},"limit":{"type":"integer","minimum":1,"maximum":50,"description":"Maximum matching sessions to return (default 20, max 50)."}},"required":["query"],"additionalProperties":false}`)
 
@@ -179,7 +179,7 @@ func builtInSessionToolDecls() []ToolDecl {
 			Name:          ToolSessionSearch,
 			Domain:        "session",
 			Action:        "search",
-			Description:   "Search across sessions by title and persisted transcript text, returning matching sessions and snippets.",
+			Description:   "Search across sessions by title and persisted transcript text, returning matching sessions and snippets. In a bot's chat it searches every computer at once: hits from another computer name it, and computers it could not search are listed.",
 			Risk:          agentproto.CapabilityRiskRead,
 			CLIExposed:    true,
 			InputSchema:   schemaSessionSearch,

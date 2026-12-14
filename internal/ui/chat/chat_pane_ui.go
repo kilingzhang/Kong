@@ -59,7 +59,9 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 		}
 		proj, _ := a.AgentFindProject(sess.ProjectID)
 		hasMobileOutbox := len(a.Host.Outbox().EntriesForSession(sess.ID)) > 0
-		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.Items) == 0 && len(sv.Sched.QueuedTurns) == 0 && len(sv.Sched.PendingSystemEvents) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !sv.Truncated && sess.Status != "running" && a.Host.WorktreeUI().SetupSnapshot(sess.ID) == nil {
+		// A bot chat never shows the new session hero: its empty state offers
+		// things to ask instead.
+		if !sess.IsHiddenChild() && !sess.IsBotChat() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.Items) == 0 && len(sv.Sched.QueuedTurns) == 0 && len(sv.Sched.PendingSystemEvents) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.TurnError == "" && sv.Hydration.RetryNotice == "" && !sv.Truncated && sess.Status != "running" && a.Host.WorktreeUI().SetupSnapshot(sess.ID) == nil {
 			if pv.ScrollAnchor.PinnedTopSessionID != "" && pv.ScrollAnchor.PinnedTopSessionID != sess.ID {
 				clearChatPanePinTop(pv)
 			}

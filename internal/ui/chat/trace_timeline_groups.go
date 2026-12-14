@@ -339,15 +339,67 @@ func AnalyzeAgentTurnTrace(sv *SessionView, seg AgentTurnSegment) AgentTurnTrace
 			sum.HasExpandableSteps = true
 		}
 	}
-	if sum.TraceDurMs <= 0 && !sum.AnyTraceRunning && len(seg.TraceItems) > 0 && seg.TurnID != "" && sv != nil {
-		// A steered turn spans several trace segments; its total duration can
-		// never stand in for one segment's working time.
-		if !seg.IsPostAnswerTail && !agentTurnHasMidTurnSteer(sv, seg.TurnID) {
-			sum.TraceDurMs = sv.Disclosures.TurnDurationMs[seg.TurnID]
-		}
+	if !sum.AnyTraceRunning && len(seg.TraceItems) > 0 && seg.TurnID != "" && sv != nil {
+		sum.TraceDurMs = agentSettledTraceMs(sv, seg, sum.TraceDurMs)
 	}
 	sum.Show = sum.AnyTraceRunning || sum.HasExpandableSteps || sum.TraceDurMs > 0
 	return sum
+}
+
+// agentSettledTraceMs is how long a settled stretch of work took, by the
+// wall clock as T3 Code counts it (MessagesTimeline.logic.ts): the turn's
+// first work shows the whole turn's time, steers included, and work after a
+// steer or an answer runs from that point to its last step or answer
+// (agentTurnRestartMs). Adding up step durations would leave out the model's
+// thinking between steps, so it is only the fallback when the items carry no
+// times.
+func agentSettledTraceMs(sv *SessionView, seg AgentTurnSegment, stepSumMs int64) int64 {
+	var startMs, endMs int64
+	for _, it := range seg.TraceItems {
+		if it == nil {
+			continue
+		}
+		ts := it.StartedAtMs
+		if ts <= 0 {
+			ts = it.SentAtMs
+		}
+		if ts > 0 && (startMs == 0 || ts < startMs) {
+			startMs = ts
+		}
+		endMs = max(endMs, it.CompletedAtMs)
+	}
+	if seg.AnswerItem != nil {
+		endMs = max(endMs, seg.AnswerItem.CompletedAtMs)
+	}
+	if startMs > 0 {
+		if restart := agentTurnRestartBeforeMs(sv, seg.TurnID, startMs); restart > 0 {
+			if endMs > restart {
+				return endMs - restart
+			}
+			return stepSumMs
+		}
+		if !seg.IsPostAnswerTail {
+			if ms := AgentSingleTurnWorkedMs(sv, seg.TurnID); ms > 0 {
+				return ms
+			}
+		}
+		if endMs > startMs {
+			return endMs - startMs
+		}
+		return stepSumMs
+	}
+	// Without times only the turn's first work can be placed: it shows the
+	// whole turn, as with times.
+	first := seg.AnswerItem
+	if len(seg.TraceItems) > 0 {
+		first = seg.TraceItems[0]
+	}
+	if !seg.IsPostAnswerTail && !agentTurnProducedBefore(sv, seg.TurnID, first) {
+		if ms := AgentSingleTurnWorkedMs(sv, seg.TurnID); ms > 0 {
+			return ms
+		}
+	}
+	return stepSumMs
 }
 
 // codexBackgroundRunningItems lists commands still running after their tool

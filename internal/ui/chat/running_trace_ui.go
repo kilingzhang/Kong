@@ -150,6 +150,12 @@ func agentMinimalTurnElapsedMs(c *ui.Context, args agentMinimalTraceArgs) int64 
 			start = time.UnixMilli(seg.UserItem.SentAtMs)
 			foundStart = true
 		}
+		// Work after a steer or an answer counts from that point, as it will
+		// once it settles (agentSettledTraceMs).
+		if restart := agentTurnRestartBeforeMs(sv, seg.TurnID, c.Now().UnixMilli()); !foundStart && restart > 0 {
+			start = time.UnixMilli(restart)
+			foundStart = true
+		}
 		if !foundStart && sv != nil && seg.TurnID != "" && sv.Disclosures.TurnStartedAtMs != nil {
 			if ts := sv.Disclosures.TurnStartedAtMs[seg.TurnID]; ts > 0 {
 				start = time.UnixMilli(ts)
@@ -556,7 +562,8 @@ func (a *Controller) recordFocusedTraceElapsedMs(c *ui.Context, args agentMinima
 		if elapsedMs > sv.Disclosures.TraceLiveElapsedMs[traceKey] {
 			sv.Disclosures.TraceLiveElapsedMs[traceKey] = elapsedMs
 		}
-		if seg.TurnID != "" {
+		// Only work timed from the turn's start says how long the turn has run.
+		if seg.TurnID != "" && agentTurnRestartBeforeMs(sv, seg.TurnID, c.Now().UnixMilli()) == 0 {
 			turnKey := "turn:" + seg.TurnID
 			if elapsedMs > sv.Disclosures.TraceLiveElapsedMs[turnKey] {
 				sv.Disclosures.TraceLiveElapsedMs[turnKey] = elapsedMs

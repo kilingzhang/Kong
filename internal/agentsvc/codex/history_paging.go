@@ -29,7 +29,9 @@ type olderTurnPage struct {
 	turns []protocol.Turn
 }
 
-// LoadOlderTurns fetches the slice of persisted turns immediately preceding beforeTurnID.
+// LoadOlderTurns fetches the slice of persisted turns immediately preceding
+// beforeTurnID. In a bot chat that set threads aside, the page before the
+// start of a thread is the end of the thread before it.
 func (d *Driver) LoadOlderTurns(
 	ctx context.Context,
 	sess agentproto.Session,
@@ -39,8 +41,8 @@ func (d *Driver) LoadOlderTurns(
 	if d.svc == nil {
 		return agentproto.OlderTurnsResult{}, agentsvc.ErrUnsupportedCapability
 	}
-	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" || strings.TrimSpace(beforeTurnID) == "" {
+	threads, hasActive := timelineThreads(sess)
+	if len(threads) == 0 || strings.TrimSpace(beforeTurnID) == "" {
 		return agentproto.OlderTurnsResult{}, nil
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
@@ -49,67 +51,57 @@ func (d *Driver) LoadOlderTurns(
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	rolloutPath, err := d.ensureHistoryThread(rpcCtx, proc, sess, proj)
-	if err != nil {
-		return agentproto.OlderTurnsResult{}, err
-	}
-	pages, boundaryPage, boundaryIdx, err := walkOlderTurnPages(rpcCtx, proc, threadID, beforeTurnID)
-	if err != nil {
-		return agentproto.OlderTurnsResult{}, err
-	}
-	if boundaryPage < 0 && len(pages) > 0 {
-		liveTurns, liveActive := d.svc.OverlayLiveStreamOnHydrate(sess.ID, d.svc.ActiveTurnForSession(sess.ID), nil)
-		isLiveBoundary := beforeTurnID == liveActive
-		for _, lt := range liveTurns {
-			if lt.TurnID == beforeTurnID {
-				isLiveBoundary = true
-				break
+	for i := len(threads) - 1; i >= 0; i-- {
+		active := hasActive && i == len(threads)-1
+		page, found, err := d.olderThreadPage(rpcCtx, proc, sess, proj, olderPageRequest{threadID: threads[i], beforeTurnID: beforeTurnID, live: active, limit: olderTurnsTargetTurns})
+		if err != nil {
+			if active {
+				return agentproto.OlderTurnsResult{}, err
 			}
+			continue // an earlier thread Codex can no longer read
 		}
-		if isLiveBoundary {
-			boundaryPage = len(pages) - 1
-			boundaryIdx = len(pages[boundaryPage].turns)
+		if !found {
+			continue
+		}
+		if len(page.turns) == 0 {
+			boundaryMs := page.boundaryMs
+			if page, i = d.earlierThreadTail(rpcCtx, proc, sess, proj, threads, i-1, olderTurnsTargetTurns); i < 0 {
+				return agentproto.OlderTurnsResult{}, nil
+			}
+			page.boundaryMs = boundaryMs
+		}
+		turns, err := d.convertThreadPage(rpcCtx, proc, sess, page)
+		if err != nil || len(turns) == 0 {
+			return agentproto.OlderTurnsResult{}, err
+		}
+		// A page ends at its size: the turns before it stay older.
+		turns = turns[agentsvc.PageStart(turns, len(turns)):]
+		hasMore := page.more || len(turns) < len(page.turns) || i > 0
+		turns = d.svc.OverlaySchedulerEventsOnPage(sess.ID, turns, agentsvc.SchedulerEventPage{
+			Complete: !hasMore,
+			BeforeMs: page.boundaryMs,
+		})
+		return agentproto.OlderTurnsResult{Turns: turns, HasMore: hasMore}, nil
+	}
+	return agentproto.OlderTurnsResult{}, nil
+}
+
+// olderPageBoundaryStartMs is when the turn the older page ends before
+// started: a turn of the thread, or the live turn past its last page.
+func olderPageBoundaryStartMs(pages []olderTurnPage, boundaryPage, boundaryIdx int, svc *agentsvc.Service, sessionID string) int64 {
+	if turns := pages[boundaryPage].turns; boundaryIdx < len(turns) {
+		if at := turns[boundaryIdx].StartedAt; at != nil && *at > 0 {
+			return *at * 1000
+		}
+		return 0
+	}
+	live, _ := svc.OverlayLiveStreamOnHydrate(sessionID, svc.ActiveTurnForSession(sessionID), nil)
+	for _, t := range live {
+		if t.StartedAtMs > 0 {
+			return t.StartedAtMs
 		}
 	}
-	if boundaryPage < 0 {
-		return agentproto.OlderTurnsResult{}, nil
-	}
-
-	olderCandidates := collectOlderCandidateTurns(sess, pages, boundaryPage, boundaryIdx)
-	totalOlder := len(olderCandidates)
-	if totalOlder == 0 {
-		return agentproto.OlderTurnsResult{}, nil
-	}
-	startIdx := 0
-	if totalOlder > olderTurnsTargetTurns {
-		startIdx = totalOlder - olderTurnsTargetTurns
-	}
-	picked := olderCandidates[startIdx:]
-	rawTurns, err := d.loadOlderTurnItemsInWaves(rpcCtx, proc, threadID, picked)
-	if err != nil {
-		return agentproto.OlderTurnsResult{}, err
-	}
-	if len(rawTurns) == 0 {
-		return agentproto.OlderTurnsResult{}, nil
-	}
-
-	turns := convertTurns(rawTurns)
-	d.enrichHydratedTurns(sess.ID, threadID, rawTurns, turns)
-	d.svc.OverlayHydratedTurnMeta(sess.ID, clientIDMapFromTurns(rawTurns), turns)
-	d.svc.ApplyFoldedSubagentTurns(sess, rolloutPath, turns, extractFoldedSubagentTurns(threadID, rawTurns, turns))
-	agentsvc.HydrateCompactionItemsFromRollout(rolloutPath, turns)
-	turns, _ = d.svc.HydrateSubagentInputItemsFromRollout(sess, rolloutPath, "", turns)
-	agentsvc.StripConversationContextFromTurns(turns, sess)
-	agentsvc.CompactHistoricalTurnTraces(turns)
-	if d.svc.RestoreViewedImagesFromRollout(rpcCtx, sess.ID, rolloutPath, turns) {
-		agentsvc.CompactHistoricalTurnTraces(turns)
-	}
-	// A page ends at its size: the turns before it stay older.
-	turns = turns[agentsvc.PageStart(turns, len(turns)):]
-	return agentproto.OlderTurnsResult{
-		Turns:   turns,
-		HasMore: len(turns) < totalOlder,
-	}, nil
+	return 0
 }
 
 func collectOlderCandidateTurns(sess agentproto.Session, pages []olderTurnPage, boundaryPage, boundaryIdx int) []protocol.Turn {
@@ -169,7 +161,9 @@ func (d *Driver) loadOlderTurnItemsInWaves(
 	return picked[loadedStart:], nil
 }
 
-// LoadSingleHydratedTurn hydrates one turn (or matching item) at higher text/output caps for chunked pulls.
+// LoadSingleHydratedTurn hydrates one turn (or matching item) at higher
+// text/output caps for chunked pulls, looking in the active thread first and
+// then in the threads a bot chat set aside.
 func (d *Driver) LoadSingleHydratedTurn(
 	ctx context.Context,
 	sess agentproto.Session,
@@ -182,15 +176,16 @@ func (d *Driver) LoadSingleHydratedTurn(
 	}
 	cleanTurnID := strings.TrimSpace(turnID)
 	cleanItemID := strings.TrimSpace(itemID)
-	threadID := sess.ActiveNativeThreadID()
-	if liveTurns, _ := d.svc.OverlayLiveStreamOnHydrate(sess.ID, "", nil); len(liveTurns) > 0 && threadID == "" {
-		agentsvc.StripConversationContextFromTurns(liveTurns, sess)
-		if match, ok := findHydratedTurnMatch(liveTurns, cleanTurnID, cleanItemID); ok {
-			return match, true, nil
+	threads, hasActive := timelineThreads(sess)
+	if !hasActive {
+		if liveTurns, _ := d.svc.OverlayLiveStreamOnHydrate(sess.ID, "", nil); len(liveTurns) > 0 {
+			agentsvc.StripConversationContextFromTurns(liveTurns, sess)
+			if match, ok := findHydratedTurnMatch(liveTurns, cleanTurnID, cleanItemID); ok {
+				return match, true, nil
+			}
 		}
-		return agentproto.HydrateTurn{}, false, nil
 	}
-	if threadID == "" {
+	if len(threads) == 0 {
 		return agentproto.HydrateTurn{}, false, nil
 	}
 	proc, _, _, err := d.ensureProcess(ctx)
@@ -199,7 +194,38 @@ func (d *Driver) LoadSingleHydratedTurn(
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	rolloutPath, err := d.ensureHistoryThread(rpcCtx, proc, sess, proj)
+	for i := len(threads) - 1; i >= 0; i-- {
+		match, found, err := d.singleTurnInThread(rpcCtx, proc, sess, proj, singleTurnRequest{
+			threadID: threads[i], turnID: cleanTurnID, itemID: cleanItemID, textCap: textCap, outputCap: outputCap,
+		})
+		if err != nil && hasActive && i == len(threads)-1 {
+			return agentproto.HydrateTurn{}, false, err
+		}
+		if found {
+			return match, true, nil
+		}
+	}
+	return agentproto.HydrateTurn{}, false, nil
+}
+
+// singleTurnRequest names one turn, or one of its items, in a thread and the
+// caps to hydrate it with.
+type singleTurnRequest struct {
+	threadID, turnID, itemID string
+	textCap, outputCap       int
+}
+
+// singleTurnInThread hydrates one turn (or matching item) of a thread.
+func (d *Driver) singleTurnInThread(
+	rpcCtx context.Context,
+	proc *appserver.Process,
+	sess agentproto.Session,
+	proj agentproto.Project,
+	req singleTurnRequest,
+) (agentproto.HydrateTurn, bool, error) {
+	threadID, cleanTurnID, cleanItemID := req.threadID, req.turnID, req.itemID
+	textCap, outputCap := req.textCap, req.outputCap
+	rolloutPath, err := d.ensureHistoryThread(rpcCtx, proc, sess, proj, threadID)
 	if err != nil {
 		return agentproto.HydrateTurn{}, false, err
 	}
@@ -306,8 +332,9 @@ func walkOlderTurnPages(ctx context.Context, proc *appserver.Process, threadID, 
 	return pages, -1, -1, nil
 }
 
-func (d *Driver) ensureHistoryThread(ctx context.Context, proc *appserver.Process, sess agentproto.Session, proj agentproto.Project) (string, error) {
-	threadID := sess.NativeThreadIDForEngine(agentproto.EngineCodex)
+// ensureHistoryThread makes threadID readable, one of sess's Codex threads,
+// and returns its rollout path.
+func (d *Driver) ensureHistoryThread(ctx context.Context, proc *appserver.Process, sess agentproto.Session, proj agentproto.Project, threadID string) (string, error) {
 	if threadID == "" {
 		return "", errors.New("no codex native thread bound")
 	}

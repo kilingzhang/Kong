@@ -30,9 +30,11 @@ func (h *peerHub) handlePeerAgentIndexDelta(p *peerEntry, data json.RawMessage) 
 	}
 	var resyncCli *kongrpc.Client
 	var appliedDelta bool
+	var waiting []agentproto.Session
 	p.mu.Lock()
 	if p.idx.hasIndex {
 		if applied, ok := agentproto.ApplyIndexDelta(p.idx.agentIndex, delta); ok {
+			waiting = newlyWaitingSessions(p.idx.agentIndex, delta)
 			p.idx.agentIndex = applied
 			if delta.Revision <= p.idx.deltaRing.latestRev && agentproto.IndexDeltaHasChanges(delta) {
 				p.idx.deltaRing.reset(0)
@@ -51,6 +53,11 @@ func (h *peerHub) handlePeerAgentIndexDelta(p *peerEntry, data json.RawMessage) 
 	p.mu.Unlock()
 	if appliedDelta {
 		h.schedulePeerIndexCacheSave(p)
+	}
+	if h.server != nil && h.server.agent != nil {
+		for _, sess := range waiting {
+			h.server.agent.NotePeerSessionWaiting(sess)
+		}
 	}
 	if resyncCli != nil {
 		go h.resyncPeerAgentIndex(p, resyncCli)

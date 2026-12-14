@@ -94,7 +94,6 @@ type DesktopTriageState struct {
 	Filter              DesktopStatusFilter
 	GroupMode           SidebarGroupMode
 	PinnedToggle        DrawerToggleState
-	BotsCollapsed       bool
 	CompactRows         bool
 	HideIdle            bool
 	ProjectCollapsed    map[string]bool

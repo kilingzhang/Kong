@@ -804,6 +804,8 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 		if blk != nil && blk.SessionID != "" {
 			if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.IsSideChat() {
 				fc.basePlaceholder = tx.AgentSideChatComposerPlaceholder()
+			} else if ok && sess.IsBotChat() {
+				fc.basePlaceholder = botChatPlaceholder(tx, sess)
 			}
 		} else if kit.IsDraftSideChatBlock(blk) {
 			fc.basePlaceholder = tx.AgentSideChatComposerPlaceholder()

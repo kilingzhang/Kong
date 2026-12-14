@@ -929,6 +929,14 @@ func (a *Controller) AgentResolvePaneTurnOptions(blk *kit.UIBlock, pv *PaneView)
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
 	baseSelection := sess.EffectiveUserSelection()
+	// A bot chat runs on the bot's settings; the composer has no pickers.
+	if hasSession && sess.IsBotChat() {
+		sandbox = agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
+		if sandbox == "" {
+			sandbox = agentproto.RuntimeModeFullAccess
+		}
+		return baseSelection.Model, baseSelection.Effort, sandbox, baseSelection.ServiceTier
+	}
 	sameEngine := !hasSession || effEngine == agentproto.EngineForProfile(baseSelection)
 	if pv != nil {
 		model = pv.PickerUI.ModelOverride

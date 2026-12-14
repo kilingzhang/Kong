@@ -105,7 +105,7 @@ func TestCodexHistoryResumeCreationPolicy(t *testing.T) {
 							fetched, err = driver.fetchThreadTurnsForHydrate(context.Background(), sess, proj, "parent-thread", nil, false)
 							path = fetched.rolloutPath
 						case "paging":
-							path, err = driver.ensureHistoryThread(context.Background(), proc, sess, proj)
+							path, err = driver.ensureHistoryThread(context.Background(), proc, sess, proj, "parent-thread")
 						case "subagent":
 							header, ok := driver.ReadSubagentThreadHeader(context.Background(), "child-thread")
 							if ok == blocked {

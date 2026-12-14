@@ -400,7 +400,8 @@ func (s *Service) HandleUpstreamTurnStarted(threadID, turnID string) (sessionID 
 		existingOwnTurns = sess.SideChat.OwnTurnIDs
 	}
 	recordOwnTurn := sess.IsSideChat() && turnID != "" && !slices.Contains(existingOwnTurns, turnID)
-	if recordOwnTurn || sess.Status != "running" || sess.HasUnread || sess.LastError != "" || sess.TurnStartedAt == nil || sess.SettledAt != nil {
+	keepUnread := botTurnKeepsUnread(sess, s.TurnOrigin(sess.ID))
+	if recordOwnTurn || sess.Status != "running" || (sess.HasUnread && !keepUnread) || sess.LastError != "" || sess.TurnStartedAt == nil || sess.SettledAt != nil {
 		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) {
 			if recordOwnTurn {
 				sc := st.EnsureSideChatState()
@@ -411,7 +412,9 @@ func (s *Service) HandleUpstreamTurnStarted(threadID, turnID string) (sessionID 
 			st.Status = "running"
 			st.InterruptedByRestart = false
 			st.AwaitingInput = false
-			st.ClearUnread()
+			if !keepUnread {
+				st.ClearUnread()
+			}
 			if st.TurnStartedAt == nil {
 				v := time.Now().UnixMilli()
 				if cycleStart := s.currentTurnCycleStartedAt(sess.ID); cycleStart > 0 {

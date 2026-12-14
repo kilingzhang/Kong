@@ -648,7 +648,9 @@ func (h *workspaceHost) TerminalStageInput(blockID, cmd string, autoRun, focus b
 	h.a.term.StageInput(blockID, cmd, autoRun, focus)
 }
 func (h *workspaceHost) ThreadDetailsRenderHeaderActions(c *ui.Context, opts workspace.TDHeaderActionsOpts) {
-	h.a.threadDetails().RenderHeaderActions(c, h.a.fillTDHeaderActionsArgs(opts.Layout, opts.Win, opts.Blk, threaddetailsHeaderArgs(opts.Theme, opts.Pal, opts.Tx, opts.ActionTone, opts.ActionGap, opts.CanClosePane, opts.LeafW)))
+	args := h.a.fillTDHeaderActionsArgs(opts.Layout, opts.Win, opts.Blk, threaddetailsHeaderArgs(opts.Theme, opts.Pal, opts.Tx, opts.ActionTone, opts.ActionGap, opts.CanClosePane, opts.LeafW))
+	args.ChatOnly = opts.ChatOnly
+	h.a.threadDetails().RenderHeaderActions(c, args)
 }
 func (h *workspaceHost) ThreadDetailsRenderPopoverSheet(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, anchor ui.Element) {
 	h.a.threadDetails().RenderPopoverSheet(c, t, p, tx, tdBlockRef(blk), anchor)

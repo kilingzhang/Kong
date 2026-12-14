@@ -451,7 +451,7 @@ func (w *Controller) renderBotChatHeaderTitle(c *ui.Context, hc *leafHeaderCtx, 
 	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
 	blk := hc.blk
 	btn := ui.ButtonBase(c.Key("hdr-bot-"+blk.ID)).Height(kit.WorkspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(6).
-		AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(bot.Name).Description(bot.Role).Tooltip(tx.BotsPage())
+		AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(bot.Name).Description(bot.Role).Tooltip(tx.BotsActivity())
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
 	} else if kit.TouchHover(c, btn) {
@@ -469,6 +469,6 @@ func (w *Controller) renderBotChatHeaderTitle(c *ui.Context, hc *leafHeaderCtx, 
 	sessID := blk.SessionID
 	btn.OnClick(func() {
 		w.TouchHapticSelection(c)
-		w.host.OpenBotPage(sessID)
+		w.host.OpenBotActivity(sessID)
 	})
 }

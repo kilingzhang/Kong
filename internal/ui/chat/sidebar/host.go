@@ -327,8 +327,11 @@ type Host interface {
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
 
 	Bots() *agentchat.BotsController
+	// OpenAssistantIntro shows the introduction that starts the assistant.
+	OpenAssistantIntro()
+	// OpenCreateBot opens the dialog for an extra bot.
 	OpenCreateBot()
-	OpenBotPage(chatSessionID string)
+	OpenBotActivity(chatSessionID string)
 	SetBotEnabled(serverID, botID string, enabled bool)
 	ConfirmDeleteBot(serverID, botID string)
 }

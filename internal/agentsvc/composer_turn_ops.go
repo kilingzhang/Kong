@@ -83,6 +83,7 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 			return agentproto.Session{}, "", false, psErr
 		}
 		if psSteered {
+			s.markTurnUserSteered(sess.ID)
 			// The message landed in psTurnID, so remember that outcome for its
 			// client_message_id. Without this, a queued message that was
 			// steered into the running turn leaves its replay record pointing

@@ -1,11 +1,11 @@
 package main
 
 import (
-	chat "kong/internal/ui/chat"
 	"fmt"
 	"image/png"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
+	chat "kong/internal/ui/chat"
 	"os"
 	"path/filepath"
 	"strings"
@@ -178,33 +178,89 @@ func TestAgentUserMetaWorkedMsForSkipsSteer(t *testing.T) {
 	}
 }
 
-func TestAnalyzeAgentTurnTraceSkipsTurnDurationForSteeredTurn(t *testing.T) {
-	now := time.Now()
-	items := []*chat.AgentRenderItem{
-		{ID: "u1", Kind: "user", TurnID: "t1", SentAtMs: now.Add(-90 * time.Second).UnixMilli()},
-		{ID: "c1", Kind: "command", TurnID: "t1", Command: "ls", Completed: true, Status: "completed"},
-		{ID: "u2", Kind: "user", TurnID: "t1", Phase: "steer", SentAtMs: now.Add(-10 * time.Second).UnixMilli()},
-		{ID: "c2", Kind: "command", TurnID: "t1", Command: "pwd", Completed: true, Status: "completed"},
+// TestSettledWorkedForCountsTheWallClock checks the settled "Worked for"
+// time, counted as T3 Code does: the turn's first work shows the whole
+// turn's time, steers included, and work after a steer or an answer runs
+// from that point to its end. Adding up step times left out the model's
+// thinking between steps, so a reloaded 39-second turn read 12 seconds.
+func TestSettledWorkedForCountsTheWallClock(t *testing.T) {
+	at := func(s int) int64 { return int64(1_000_000_000 + s*1000) }
+	seg := func(turnID string, items ...*chat.AgentRenderItem) chat.AgentTurnSegment {
+		return chat.AgentTurnSegment{TurnID: turnID, TraceItems: items}
 	}
-	sv := &chat.SessionView{
-		SessionCore: agentchat.SessionCore{
-			Items: items,
-			Disclosures: agentchat.SessionDisclosureCore{
-				TurnDurationMs: map[string]int64{"t1": 95_000},
-			},
-		},
+	view := func(turnMs int64, items ...*chat.AgentRenderItem) *chat.SessionView {
+		return &chat.SessionView{SessionCore: agentchat.SessionCore{
+			Items:       items,
+			Disclosures: agentchat.SessionDisclosureCore{TurnDurationMs: map[string]int64{"t1": turnMs}},
+		}}
 	}
-	for _, idx := range []int{1, 3} {
-		seg := chat.AgentTurnSegment{TurnID: "t1", TraceItems: []*chat.AgentRenderItem{items[idx]}}
-		if sum := chat.AnalyzeAgentTurnTrace(sv, seg); sum.TraceDurMs != 0 {
-			t.Fatalf("segment %d borrowed the steered turn's total duration: %d", idx, sum.TraceDurMs)
-		}
+
+	// A plain turn: two 6-second steps in a 39-second turn read 39 seconds.
+	u1 := &chat.AgentRenderItem{ID: "u1", Kind: "user", TurnID: "t1", SentAtMs: at(0)}
+	c1 := &chat.AgentRenderItem{ID: "c1", Kind: "mcp_tool", TurnID: "t1", Completed: true, Status: "completed", StartedAtMs: at(5), CompletedAtMs: at(11), DurationMs: 6000}
+	c2 := &chat.AgentRenderItem{ID: "c2", Kind: "mcp_tool", TurnID: "t1", Completed: true, Status: "completed", StartedAtMs: at(20), CompletedAtMs: at(26), DurationMs: 6000}
+	a1 := &chat.AgentRenderItem{ID: "a1", Kind: "assistant", Phase: "final_answer", TurnID: "t1", Text: "Done.", Completed: true, Status: "completed", StartedAtMs: at(36), CompletedAtMs: at(39)}
+	sv := view(39_000, u1, c1, c2, a1)
+	plain := seg("t1", c1, c2)
+	plain.AnswerItem = a1
+	if got := chat.AnalyzeAgentTurnTrace(sv, plain).TraceDurMs; got != 39_000 {
+		t.Fatalf("plain turn worked for %dms, want the turn's 39000ms", got)
 	}
-	// Without guidance the same fallback is still valid for a plain turn.
-	sv.Items = items[:2]
-	seg := chat.AgentTurnSegment{TurnID: "t1", TraceItems: []*chat.AgentRenderItem{items[1]}}
-	if sum := chat.AnalyzeAgentTurnTrace(sv, seg); sum.TraceDurMs != 95_000 {
-		t.Fatalf("plain turn fallback = %d, want 95000", sum.TraceDurMs)
+
+	// Work after the answer runs from the answer's end to its own end.
+	c3 := &chat.AgentRenderItem{ID: "c3", Kind: "command", TurnID: "t1", Completed: true, Status: "completed", StartedAtMs: at(40), CompletedAtMs: at(42), DurationMs: 2000}
+	sv = view(43_000, u1, c1, c2, a1, c3)
+	tail := seg("t1", c3)
+	tail.IsPostAnswerTail = true
+	if got := chat.AnalyzeAgentTurnTrace(sv, tail).TraceDurMs; got != 3_000 {
+		t.Fatalf("work after the answer = %dms, want 3000ms from the answer's end", got)
+	}
+
+	// A steered turn: the first work shows the whole turn, steer included;
+	// the work after the steer runs from the steer to its answer.
+	s1 := &chat.AgentRenderItem{ID: "s1", Kind: "user", Phase: "steer", TurnID: "t1", SentAtMs: at(30)}
+	c4 := &chat.AgentRenderItem{ID: "c4", Kind: "command", TurnID: "t1", Completed: true, Status: "completed", StartedAtMs: at(34), CompletedAtMs: at(50), DurationMs: 16000}
+	a2 := &chat.AgentRenderItem{ID: "a2", Kind: "assistant", Phase: "final_answer", TurnID: "t1", Text: "Done.", Completed: true, Status: "completed", StartedAtMs: at(52), CompletedAtMs: at(55)}
+	sv = view(95_000, u1, c1, s1, c4, a2)
+	if got := chat.AnalyzeAgentTurnTrace(sv, seg("t1", c1)).TraceDurMs; got != 95_000 {
+		t.Fatalf("first work of a steered turn = %dms, want the whole turn's 95000ms", got)
+	}
+	afterSteer := seg("t1", c4)
+	afterSteer.AnswerItem = a2
+	if got := chat.AnalyzeAgentTurnTrace(sv, afterSteer).TraceDurMs; got != 25_000 {
+		t.Fatalf("work after the steer = %dms, want 25000ms from the steer to the answer", got)
+	}
+
+	// A steer before any work stays inside the turn's own span, as T3 folds
+	// it: the work after it still shows the whole turn.
+	s0 := &chat.AgentRenderItem{ID: "s0", Kind: "user", Phase: "steer", TurnID: "t1", SentAtMs: at(2)}
+	sv = view(39_000, u1, s0, c1, c2, a1)
+	early := seg("t1", c1, c2)
+	early.AnswerItem = a1
+	if got := chat.AnalyzeAgentTurnTrace(sv, early).TraceDurMs; got != 39_000 {
+		t.Fatalf("work after an early steer = %dms, want the whole turn's 39000ms", got)
+	}
+
+	// Without times, the turn's first work still shows the whole turn, steer
+	// or not; later work keeps its step times, as does each answer's work
+	// after the first.
+	bare := &chat.AgentRenderItem{ID: "b1", Kind: "command", TurnID: "t1", Completed: true, Status: "completed", DurationMs: 4000}
+	bare2 := &chat.AgentRenderItem{ID: "b2", Kind: "command", TurnID: "t1", Completed: true, Status: "completed", DurationMs: 3000}
+	sv = view(95_000, u1, bare, s1, bare2)
+	if got := chat.AnalyzeAgentTurnTrace(sv, seg("t1", bare)).TraceDurMs; got != 95_000 {
+		t.Fatalf("untimed first work of a steered turn = %dms, want the turn's 95000ms", got)
+	}
+	if got := chat.AnalyzeAgentTurnTrace(sv, seg("t1", bare2)).TraceDurMs; got != 3_000 {
+		t.Fatalf("untimed work after the steer = %dms, want its 3000ms of steps", got)
+	}
+	mid := &chat.AgentRenderItem{ID: "m1", Kind: "assistant", Phase: "final_answer", TurnID: "t1", Text: "First part done.", Completed: true, Status: "completed"}
+	sv = view(95_000, u1, bare, mid, bare2)
+	if got := chat.AnalyzeAgentTurnTrace(sv, seg("t1", bare2)).TraceDurMs; got != 3_000 {
+		t.Fatalf("untimed work after an answer = %dms, want its 3000ms of steps", got)
+	}
+	sv = view(95_000, u1, bare)
+	if got := chat.AnalyzeAgentTurnTrace(sv, seg("t1", bare)).TraceDurMs; got != 95_000 {
+		t.Fatalf("untimed work in a plain turn = %dms, want the turn's 95000ms", got)
 	}
 }
 

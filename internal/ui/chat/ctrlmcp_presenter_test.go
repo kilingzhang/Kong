@@ -75,6 +75,41 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 			},
 			want: tx.CtrlMcpSessionStartNamedFmt("Remote Task"),
 		},
+		{
+			// Codex runs kong_api on the direct entry of the same server.
+			name: "kong_api find",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "kong_api",
+				Completed: true, Query: `{"action":"find","query":"bot"}`, Output: `{"methods":[]}`,
+			},
+			want: tx.CtrlMcpKongApiFindDone(),
+		},
+		{
+			name: "kong_api change",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "kong_api",
+				// Codex keeps the result in Text, cut short when it is long;
+				// the method alone says the call changed something.
+				Completed: true, Query: `{"action":"call","method":"agent.bots.upsert"}`, Text: `{"changes":true,"method":"agent.bots.upsert","result":{"id":"bot_1",...`,
+			},
+			want: tx.CtrlMcpKongApiChangedFmt("agent.bots.upsert"),
+		},
+		{
+			name: "kong_api read",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolName: "mcp__kong-ctrlmcp-direct__kong_api",
+				Completed: true, Query: `{"action":"call","method":"agent.bots.list"}`, Text: `{"method":"agent.bots.list","changes":false}`,
+			},
+			want: tx.CtrlMcpKongApiReadFmt("agent.bots.list"),
+		},
+		{
+			name: "kong_api declined",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp", ToolName: "kong_api", Status: "failed",
+				Completed: true, Query: `{"action":"call","method":"agent.bots.upsert"}`,
+			},
+			want: tx.CtrlMcpKongApiFailedFmt("agent.bots.upsert"),
+		},
 	}
 
 	for _, tc := range cases {
@@ -92,6 +127,14 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 	}
 	if gotID, _ := ControlMCPStepActions(remoteItem); gotID != kit.QualifyServerEntityID("hostid:peer-2", "sess-remote-1") {
 		t.Fatalf("expected server-qualified remote session id, got %q", gotID)
+	}
+	// Codex runs session_start on the direct entry and keeps the result in Text.
+	codexStart := &agentchat.RenderItem{
+		Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "session_start",
+		Completed: true, Text: `{"session_id":"sess-codex-3","title":"Fix Parser"}`,
+	}
+	if gotID, _ := ControlMCPStepActions(codexStart); gotID != "sess-codex-3" {
+		t.Fatalf("Codex session_start opens %q, want sess-codex-3", gotID)
 	}
 
 	// Verify inline action pills ("Open session" and "Copy transcript") click cleanly.

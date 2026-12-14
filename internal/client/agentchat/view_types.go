@@ -314,6 +314,7 @@ type SessionSavedPaneState struct {
 	SavedProviderInstanceOverride string
 	SavedScrollY                  float32
 	SavedPinnedBottom             bool
+	SavedPinnedTopKey             string // message pinned to the top when the pane left
 	SavedAttachments              []string
 	SavedMedia                    []agentproto.MediaInput
 	SavedSelectedSkills           []agentproto.SkillInput
@@ -355,7 +356,7 @@ type SessionTurnCache struct {
 	TurnFirstUserID         map[string]string
 	TurnStartMsCache        map[string]int64
 	TurnStepSumMsCache      map[string]int64
-	TurnHasSteerCache       map[string]bool
+	TurnRestartMsCache      map[string][]int64 // when work restarted inside a turn: steers sent, answers finished
 	TurnRelayChainCache     map[string][]string
 	TurnRealUserCache       map[string]bool
 	TurnTrailingRootID      string

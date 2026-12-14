@@ -1,0 +1,8973 @@
+{
+ "agent.archive_policy.configure": {
+  "properties": {
+   "settled_after": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.archive_policy.status": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.delete": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.instructions.get": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.instructions.save": {
+  "properties": {
+   "base_revision": {
+    "type": "integer"
+   },
+   "id": {
+    "type": "string"
+   },
+   "text": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.new_chat": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.upsert": {
+  "properties": {
+   "avatar_seed": {
+    "type": "integer"
+   },
+   "confirmed": {
+    "description": "Confirmed must be true to raise the runtime mode of an existing bot.",
+    "type": "boolean"
+   },
+   "decides_for": {
+    "type": "string"
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "id": {
+    "type": "string"
+   },
+   "language": {
+    "description": "kept when empty",
+    "type": "string"
+   },
+   "main": {
+    "description": "read only on create",
+    "type": "boolean"
+   },
+   "name": {
+    "type": "string"
+   },
+   "profile": {
+    "properties": {
+     "ai_proxy": {
+      "description": "Tier 1 remote model inference bridge",
+      "properties": {
+       "model": {
+        "type": "string"
+       },
+       "protocol": {
+        "description": "\"openai\" | \"anthropic\"",
+        "type": "string"
+       },
+       "provider_id": {
+        "type": "string"
+       },
+       "server_id": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "always_thinking": {
+      "type": "boolean"
+     },
+     "append_prompt": {
+      "type": "string"
+     },
+     "context_window": {
+      "type": "string"
+     },
+     "default_skills": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "device_requirements": {
+      "properties": {
+       "arch": {
+        "type": "string"
+       },
+       "chip": {
+        "type": "string"
+       },
+       "gpu": {
+        "type": "string"
+       },
+       "labels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "min_available_memory_bytes": {
+        "type": "integer"
+       },
+       "min_cpu_cores": {
+        "type": "integer"
+       },
+       "min_free_disk_bytes": {
+        "type": "integer"
+       },
+       "min_memory_bytes": {
+        "type": "integer"
+       },
+       "model": {
+        "type": "string"
+       },
+       "os": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "driver": {
+      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "type": "string"
+     },
+     "effort": {
+      "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
+      "type": "string"
+     },
+     "failover_chain": {
+      "description": "fallback profile IDs on 429 limits or transient outages",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "id": {
+      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "type": "string"
+     },
+     "model": {
+      "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
+      "type": "string"
+     },
+     "prefer_hetero_author": {
+      "description": "verifier prefers a different vendor than the author under review",
+      "type": "boolean"
+     },
+     "provider_instance_id": {
+      "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
+      "type": "string"
+     },
+     "server_id": {
+      "description": "\"\"/\"local\" or remote host ID e.g. \"host:linux-gpu\"",
+      "type": "string"
+     },
+     "service_tier": {
+      "description": "\"standard\" | \"fast\"",
+      "type": "string"
+     },
+     "ultracode": {
+      "type": "boolean"
+     },
+     "workspace_attach_mode": {
+      "description": "\"\" | \"attach\" | \"remote_native\"",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "project_id": {
+    "type": "string"
+   },
+   "quiet_hours": {
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "end": {
+      "description": "\"08:00\"; Start > End spans midnight",
+      "type": "string"
+     },
+     "start": {
+      "description": "\"22:00\"",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "role": {
+    "type": "string"
+   },
+   "runtime_mode": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.watch.add": {
+  "properties": {
+   "every_minutes": {
+    "description": "EveryMinutes is how often the item needs an outside look: 0 to look when the user's sessions change, or 15 or more.",
+    "type": "integer"
+   },
+   "id": {
+    "type": "string"
+   },
+   "text": {
+    "description": "Text says what to keep an eye on, in the user's words (1 to 200 characters).",
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.watch.remove": {
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "item_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.experimental.configure": {
+  "properties": {
+   "prompt_suggestions": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.experimental.status": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.files.search": {
+  "properties": {
+   "limit": {
+    "type": "integer"
+   },
+   "projectId": {
+    "type": "string"
+   },
+   "project_id": {
+    "type": "string"
+   },
+   "query": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.goal.clear": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.goal.pause": {
+  "properties": {
+   "reason": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.goal.resume": {
+  "properties": {
+   "max_tokens": {
+    "type": "integer"
+   },
+   "max_turns": {
+    "type": "integer"
+   },
+   "minutes": {
+    "type": "integer"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "start_turn": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.index.archived.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.index.list": {
+  "properties": {
+   "omit_archived": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.mcp_app.call_tool": {
+  "properties": {
+   "arguments": {},
+   "environment_id": {
+    "type": "string"
+   },
+   "item_id": {
+    "type": "string"
+   },
+   "server": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "tool": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.mcp_app.document": {
+  "properties": {
+   "environment_id": {
+    "type": "string"
+   },
+   "item_id": {
+    "type": "string"
+   },
+   "resource_uri": {
+    "type": "string"
+   },
+   "server": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.mcp_app.read_resource": {
+  "properties": {
+   "environment_id": {
+    "type": "string"
+   },
+   "item_id": {
+    "type": "string"
+   },
+   "server": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "uri": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.mcp_app.tool_info": {
+  "properties": {
+   "item_id": {
+    "type": "string"
+   },
+   "name": {
+    "type": "string"
+   },
+   "server": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.memory_citations.read": {
+  "items": {
+   "properties": {
+    "line_end": {
+     "type": "integer"
+    },
+    "line_start": {
+     "type": "integer"
+    },
+    "note": {
+     "type": "string"
+    },
+    "path": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "type": "array"
+ },
+ "agent.model_context.set": {
+  "properties": {
+   "key": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "text": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.orchestrator.disable": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.orchestrator.enable": {
+  "properties": {
+   "executor_slot": {
+    "type": "string"
+   },
+   "planner_slot": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.orchestrator.force_review": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.profile.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.profile.upsert": {
+  "properties": {
+   "ai_proxy": {
+    "description": "Tier 1 remote model inference bridge",
+    "properties": {
+     "model": {
+      "type": "string"
+     },
+     "protocol": {
+      "description": "\"openai\" | \"anthropic\"",
+      "type": "string"
+     },
+     "provider_id": {
+      "type": "string"
+     },
+     "server_id": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "always_thinking": {
+    "type": "boolean"
+   },
+   "append_prompt": {
+    "type": "string"
+   },
+   "context_window": {
+    "type": "string"
+   },
+   "default_skills": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "device_requirements": {
+    "properties": {
+     "arch": {
+      "type": "string"
+     },
+     "chip": {
+      "type": "string"
+     },
+     "gpu": {
+      "type": "string"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "min_available_memory_bytes": {
+      "type": "integer"
+     },
+     "min_cpu_cores": {
+      "type": "integer"
+     },
+     "min_free_disk_bytes": {
+      "type": "integer"
+     },
+     "min_memory_bytes": {
+      "type": "integer"
+     },
+     "model": {
+      "type": "string"
+     },
+     "os": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "driver": {
+    "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+    "type": "string"
+   },
+   "effort": {
+    "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
+    "type": "string"
+   },
+   "failover_chain": {
+    "description": "fallback profile IDs on 429 limits or transient outages",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "id": {
+    "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+    "type": "string"
+   },
+   "model": {
+    "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
+    "type": "string"
+   },
+   "prefer_hetero_author": {
+    "description": "verifier prefers a different vendor than the author under review",
+    "type": "boolean"
+   },
+   "profile": {
+    "properties": {
+     "ai_proxy": {
+      "description": "Tier 1 remote model inference bridge",
+      "properties": {
+       "model": {
+        "type": "string"
+       },
+       "protocol": {
+        "description": "\"openai\" | \"anthropic\"",
+        "type": "string"
+       },
+       "provider_id": {
+        "type": "string"
+       },
+       "server_id": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "always_thinking": {
+      "type": "boolean"
+     },
+     "append_prompt": {
+      "type": "string"
+     },
+     "context_window": {
+      "type": "string"
+     },
+     "default_skills": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "device_requirements": {
+      "properties": {
+       "arch": {
+        "type": "string"
+       },
+       "chip": {
+        "type": "string"
+       },
+       "gpu": {
+        "type": "string"
+       },
+       "labels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "min_available_memory_bytes": {
+        "type": "integer"
+       },
+       "min_cpu_cores": {
+        "type": "integer"
+       },
+       "min_free_disk_bytes": {
+        "type": "integer"
+       },
+       "min_memory_bytes": {
+        "type": "integer"
+       },
+       "model": {
+        "type": "string"
+       },
+       "os": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "driver": {
+      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "type": "string"
+     },
+     "effort": {
+      "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
+      "type": "string"
+     },
+     "failover_chain": {
+      "description": "fallback profile IDs on 429 limits or transient outages",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "id": {
+      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "type": "string"
+     },
+     "model": {
+      "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
+      "type": "string"
+     },
+     "prefer_hetero_author": {
+      "description": "verifier prefers a different vendor than the author under review",
+      "type": "boolean"
+     },
+     "provider_instance_id": {
+      "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
+      "type": "string"
+     },
+     "server_id": {
+      "description": "\"\"/\"local\" or remote host ID e.g. \"host:linux-gpu\"",
+      "type": "string"
+     },
+     "service_tier": {
+      "description": "\"standard\" | \"fast\"",
+      "type": "string"
+     },
+     "ultracode": {
+      "type": "boolean"
+     },
+     "workspace_attach_mode": {
+      "description": "\"\" | \"attach\" | \"remote_native\"",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "provider_instance_id": {
+    "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
+    "type": "string"
+   },
+   "server_id": {
+    "description": "\"\"/\"local\" or remote host ID e.g. \"host:linux-gpu\"",
+    "type": "string"
+   },
+   "service_tier": {
+    "description": "\"standard\" | \"fast\"",
+    "type": "string"
+   },
+   "ultracode": {
+    "type": "boolean"
+   },
+   "workspace_attach_mode": {
+    "description": "\"\" | \"attach\" | \"remote_native\"",
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.project.add": {
+  "properties": {
+   "name": {
+    "type": "string"
+   },
+   "root_path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.project.approval_rule.remove": {
+  "properties": {
+   "projectId": {
+    "type": "string"
+   },
+   "project_id": {
+    "type": "string"
+   },
+   "ruleId": {
+    "type": "string"
+   },
+   "rule_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.project.extra_roots.set": {
+  "properties": {
+   "extra_roots": {
+    "items": {
+     "properties": {
+      "alias": {
+       "type": "string"
+      },
+      "host_path": {
+       "type": "string"
+      },
+      "read_only": {
+       "type": "boolean"
+      },
+      "scope": {
+       "description": "\"dir\" | \"*\"",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "project_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.project.pin": {
+  "properties": {
+   "pinned": {
+    "type": "boolean"
+   },
+   "project_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.project.remove": {
+  "properties": {
+   "project_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.project.scripts.set": {
+  "properties": {
+   "project_id": {
+    "type": "string"
+   },
+   "scripts": {
+    "items": {
+     "properties": {
+      "async": {
+       "type": "boolean"
+      },
+      "command": {
+       "type": "string"
+      },
+      "icon": {
+       "type": "string"
+      },
+      "id": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "run_on_worktree_create": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "agent.request.respond": {
+  "properties": {
+   "action": {
+    "type": "string"
+   },
+   "answers": {
+    "additionalProperties": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "type": "object"
+   },
+   "decision": {
+    "properties": {
+     "action": {
+      "type": "string"
+     },
+     "answers": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "object"
+     },
+     "grantScope": {
+      "type": "string"
+     },
+     "handlerAttribution": {
+      "type": "string"
+     },
+     "rememberForProject": {
+      "type": "boolean"
+     },
+     "rulePattern": {
+      "type": "string"
+     },
+     "skip_translation": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "grantScope": {
+    "type": "string"
+   },
+   "handlerAttribution": {
+    "type": "string"
+   },
+   "rememberForProject": {
+    "type": "boolean"
+   },
+   "remember_for_project": {
+    "type": "boolean"
+   },
+   "requestId": {
+    "type": "string"
+   },
+   "request_id": {
+    "type": "string"
+   },
+   "rulePattern": {
+    "type": "string"
+   },
+   "rule_pattern": {
+    "type": "string"
+   },
+   "sessionId": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "skipTranslation": {
+    "type": "boolean"
+   },
+   "skip_translation": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.review.start": {
+  "properties": {
+   "branch": {
+    "type": "string"
+   },
+   "commit_sha": {
+    "type": "string"
+   },
+   "commit_title": {
+    "type": "string"
+   },
+   "instructions": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "target_kind": {
+    "description": "\"uncommittedChanges\", \"baseBranch\", \"commit\", \"custom\"",
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.scheduled_tasks.delete": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.scheduled_tasks.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.scheduled_tasks.rotate_webhook_token": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.scheduled_tasks.run_now": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.scheduled_tasks.set_enabled": {
+  "properties": {
+   "enabled": {
+    "type": "boolean"
+   },
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.scheduled_tasks.upsert": {
+  "properties": {
+   "bot_id": {
+    "description": "BotID makes a new task a routine of that bot. A task's bot never changes.",
+    "type": "string"
+   },
+   "command_id": {
+    "type": "string"
+   },
+   "created_by": {
+    "type": "string"
+   },
+   "creation_source": {
+    "type": "string"
+   },
+   "device_requirements": {
+    "properties": {
+     "arch": {
+      "type": "string"
+     },
+     "chip": {
+      "type": "string"
+     },
+     "gpu": {
+      "type": "string"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "min_available_memory_bytes": {
+      "type": "integer"
+     },
+     "min_cpu_cores": {
+      "type": "integer"
+     },
+     "min_free_disk_bytes": {
+      "type": "integer"
+     },
+     "min_memory_bytes": {
+      "type": "integer"
+     },
+     "model": {
+      "type": "string"
+     },
+     "os": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "engine": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   },
+   "model": {
+    "type": "string"
+   },
+   "project_id": {
+    "type": "string"
+   },
+   "prompt": {
+    "type": "string"
+   },
+   "reasoning_effort": {
+    "type": "string"
+   },
+   "require_existing": {
+    "type": "boolean"
+   },
+   "runtime_mode": {
+    "type": "string"
+   },
+   "schedule": {
+    "properties": {
+     "clear_signature": {
+      "type": "boolean"
+     },
+     "dedupe": {
+      "properties": {
+       "coalesce_key": {
+        "type": "string"
+       },
+       "coalesce_window_seconds": {
+        "type": "integer"
+       },
+       "replay_key": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "every_ms": {
+      "type": "integer"
+     },
+     "filters": {
+      "items": {
+       "properties": {
+        "op": {
+         "description": "\"equals\" | \"notEquals\" | \"startsWith\" | \"in\" | \"exists\"",
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        },
+        "value": {
+         "description": "for equals / notEquals / startsWith",
+         "type": "string"
+        },
+        "values": {
+         "description": "for in",
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "has_filters": {
+      "type": "boolean"
+     },
+     "max_delivery_age_minutes": {
+      "type": "integer"
+     },
+     "run_at": {
+      "type": "string"
+     },
+     "signature": {
+      "properties": {
+       "encoding": {
+        "description": "\"hex\" | \"base64\"",
+        "type": "string"
+       },
+       "header": {
+        "type": "string"
+       },
+       "prefix": {
+        "type": "string"
+       },
+       "secret": {
+        "description": "empty keeps existing secret on update",
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "time_of_day": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     },
+     "weekdays": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "service_tier": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "thread_mode": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string"
+   },
+   "unbind_session": {
+    "type": "boolean"
+   },
+   "use_default_device": {
+    "type": "boolean"
+   },
+   "user_selection": {
+    "properties": {
+     "ai_proxy": {
+      "description": "Tier 1 remote model inference bridge",
+      "properties": {
+       "model": {
+        "type": "string"
+       },
+       "protocol": {
+        "description": "\"openai\" | \"anthropic\"",
+        "type": "string"
+       },
+       "provider_id": {
+        "type": "string"
+       },
+       "server_id": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "always_thinking": {
+      "type": "boolean"
+     },
+     "append_prompt": {
+      "type": "string"
+     },
+     "context_window": {
+      "type": "string"
+     },
+     "default_skills": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "device_requirements": {
+      "properties": {
+       "arch": {
+        "type": "string"
+       },
+       "chip": {
+        "type": "string"
+       },
+       "gpu": {
+        "type": "string"
+       },
+       "labels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "min_available_memory_bytes": {
+        "type": "integer"
+       },
+       "min_cpu_cores": {
+        "type": "integer"
+       },
+       "min_free_disk_bytes": {
+        "type": "integer"
+       },
+       "min_memory_bytes": {
+        "type": "integer"
+       },
+       "model": {
+        "type": "string"
+       },
+       "os": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "driver": {
+      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "type": "string"
+     },
+     "effort": {
+      "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
+      "type": "string"
+     },
+     "failover_chain": {
+      "description": "fallback profile IDs on 429 limits or transient outages",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "id": {
+      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "type": "string"
+     },
+     "model": {
+      "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
+      "type": "string"
+     },
+     "prefer_hetero_author": {
+      "description": "verifier prefers a different vendor than the author under review",
+      "type": "boolean"
+     },
+     "provider_instance_id": {
+      "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
+      "type": "string"
+     },
+     "server_id": {
+      "description": "\"\"/\"local\" or remote host ID e.g. \"host:linux-gpu\"",
+      "type": "string"
+     },
+     "service_tier": {
+      "description": "\"standard\" | \"fast\"",
+      "type": "string"
+     },
+     "ultracode": {
+      "type": "boolean"
+     },
+     "workspace_attach_mode": {
+      "description": "\"\" | \"attach\" | \"remote_native\"",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "workspace_strategy": {
+    "properties": {
+     "base_ref": {
+      "description": "for \"worktree\"",
+      "type": "string"
+     },
+     "start_from_origin": {
+      "description": "for \"worktree\"",
+      "type": "boolean"
+     },
+     "type": {
+      "description": "\"worktree\" | \"root\" | \"existing_worktree\"",
+      "type": "string"
+     },
+     "worktree_path": {
+      "description": "for \"existing_worktree\"",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   }
+  },
+  "type": "object"
+ },
+ "agent.scheduled_tasks.webhook_deliveries.delete": {
+  "properties": {
+   "all": {
+    "type": "boolean"
+   },
+   "delivery_id": {
+    "type": "string"
+   },
+   "delivery_ids": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.scheduled_tasks.webhook_deliveries.get": {
+  "properties": {
+   "delivery_id": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.scheduled_tasks.webhook_deliveries.list": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.services.list": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.services.logs": {
+  "properties": {
+   "service": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "tail": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "agent.services.stop": {
+  "properties": {
+   "service": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.archive": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   },
+   "session_ids": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.compact": {
+  "properties": {
+   "sessionId": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.create": {
+  "properties": {
+   "always_thinking": {
+    "type": "boolean"
+   },
+   "attach": {
+    "type": "boolean"
+   },
+   "attached_workspace": {
+    "properties": {
+     "attachment_id": {
+      "type": "string"
+     },
+     "capability_token": {
+      "type": "string"
+     },
+     "expires_at_unix_ms": {
+      "type": "integer"
+     },
+     "extra_roots": {
+      "items": {
+       "properties": {
+        "alias": {
+         "type": "string"
+        },
+        "host_path": {
+         "type": "string"
+        },
+        "read_only": {
+         "type": "boolean"
+        },
+        "scope": {
+         "description": "\"dir\" | \"*\"",
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "host_arch": {
+      "type": "string"
+     },
+     "host_device_key": {
+      "type": "string"
+     },
+     "host_os": {
+      "type": "string"
+     },
+     "host_shell": {
+      "type": "string"
+     },
+     "initial_gen": {
+      "type": "integer"
+     },
+     "repo_name": {
+      "type": "string"
+     },
+     "runtime_mode": {
+      "type": "string"
+     },
+     "session_id": {
+      "type": "string"
+     },
+     "worktree_id": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "auto_title": {
+    "type": "boolean"
+   },
+   "context_window": {
+    "type": "string"
+   },
+   "device_requirements": {
+    "properties": {
+     "arch": {
+      "type": "string"
+     },
+     "chip": {
+      "type": "string"
+     },
+     "gpu": {
+      "type": "string"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "min_available_memory_bytes": {
+      "type": "integer"
+     },
+     "min_cpu_cores": {
+      "type": "integer"
+     },
+     "min_free_disk_bytes": {
+      "type": "integer"
+     },
+     "min_memory_bytes": {
+      "type": "integer"
+     },
+     "model": {
+      "type": "string"
+     },
+     "os": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "engine": {
+    "type": "string"
+   },
+   "ephemeral": {
+    "type": "boolean"
+   },
+   "initial_turn": {
+    "properties": {
+     "always_thinking": {
+      "type": "boolean"
+     },
+     "attachments": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "context_window": {
+      "type": "string"
+     },
+     "engine": {
+      "type": "string"
+     },
+     "extra_context": {
+      "type": "string"
+     },
+     "handoff": {
+      "properties": {
+       "instruction": {
+        "type": "string"
+       },
+       "kind": {
+        "description": "\"user_switch\" | \"plan_to_exec\" | \"exec_to_review\" | \"to_verifier\" | \"failover\"",
+        "type": "string"
+       },
+       "recent_commands": {
+        "items": {
+         "properties": {
+          "command": {
+           "type": "string"
+          },
+          "cwd": {
+           "type": "string"
+          },
+          "duration_ms": {
+           "type": "integer"
+          },
+          "exit_code": {
+           "type": "integer"
+          },
+          "stderr_tail": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "touched_files": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "unified_diff": {
+        "type": "string"
+       },
+       "user_queued_delta": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "media": {
+      "items": {
+       "properties": {
+        "detail": {
+         "type": "string"
+        },
+        "durationMs": {
+         "type": "integer"
+        },
+        "fileId": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string"
+        },
+        "mimeType": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "mentions": {
+      "items": {
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "model": {
+      "type": "string"
+     },
+     "profile_override": {
+      "properties": {
+       "ai_proxy": {
+        "description": "Tier 1 remote model inference bridge",
+        "properties": {
+         "model": {
+          "type": "string"
+         },
+         "protocol": {
+          "description": "\"openai\" | \"anthropic\"",
+          "type": "string"
+         },
+         "provider_id": {
+          "type": "string"
+         },
+         "server_id": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "always_thinking": {
+        "type": "boolean"
+       },
+       "append_prompt": {
+        "type": "string"
+       },
+       "context_window": {
+        "type": "string"
+       },
+       "default_skills": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "device_requirements": {
+        "properties": {
+         "arch": {
+          "type": "string"
+         },
+         "chip": {
+          "type": "string"
+         },
+         "gpu": {
+          "type": "string"
+         },
+         "labels": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "min_available_memory_bytes": {
+          "type": "integer"
+         },
+         "min_cpu_cores": {
+          "type": "integer"
+         },
+         "min_free_disk_bytes": {
+          "type": "integer"
+         },
+         "min_memory_bytes": {
+          "type": "integer"
+         },
+         "model": {
+          "type": "string"
+         },
+         "os": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "driver": {
+        "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+        "type": "string"
+       },
+       "effort": {
+        "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
+        "type": "string"
+       },
+       "failover_chain": {
+        "description": "fallback profile IDs on 429 limits or transient outages",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "id": {
+        "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+        "type": "string"
+       },
+       "model": {
+        "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
+        "type": "string"
+       },
+       "prefer_hetero_author": {
+        "description": "verifier prefers a different vendor than the author under review",
+        "type": "boolean"
+       },
+       "provider_instance_id": {
+        "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
+        "type": "string"
+       },
+       "server_id": {
+        "description": "\"\"/\"local\" or remote host ID e.g. \"host:linux-gpu\"",
+        "type": "string"
+       },
+       "service_tier": {
+        "description": "\"standard\" | \"fast\"",
+        "type": "string"
+       },
+       "ultracode": {
+        "type": "boolean"
+       },
+       "workspace_attach_mode": {
+        "description": "\"\" | \"attach\" | \"remote_native\"",
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "prompt": {
+      "type": "string"
+     },
+     "reasoning_effort": {
+      "type": "string"
+     },
+     "runtime_mode": {
+      "type": "string"
+     },
+     "service_tier": {
+      "type": "string"
+     },
+     "skills": {
+      "items": {
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        },
+        "userInvocationOnly": {
+         "type": "boolean"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "skip_translation": {
+      "type": "boolean"
+     },
+     "ultracode": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "lineage": {
+    "properties": {
+     "forked_from_id": {
+      "type": "string"
+     },
+     "kind": {
+      "description": "\"root\" | \"sidechat_fleeting\" | \"swarm_child\" | \"subagent\" | \"bot\"",
+      "type": "string"
+     },
+     "parent_session_id": {
+      "type": "string"
+     },
+     "role": {
+      "description": "\"coordinator\" | \"worker\" | \"verifier\" | \"creation\"",
+      "type": "string"
+     },
+     "spawned_by_session_id": {
+      "type": "string"
+     },
+     "swarm_id": {
+      "type": "string"
+     },
+     "wake_parent_session_id": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "model": {
+    "type": "string"
+   },
+   "project_id": {
+    "type": "string"
+   },
+   "reasoning_effort": {
+    "type": "string"
+   },
+   "role": {
+    "type": "string"
+   },
+   "runtime_mode": {
+    "type": "string"
+   },
+   "service_tier": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string"
+   },
+   "ultracode": {
+    "type": "boolean"
+   },
+   "user_selection": {
+    "properties": {
+     "ai_proxy": {
+      "description": "Tier 1 remote model inference bridge",
+      "properties": {
+       "model": {
+        "type": "string"
+       },
+       "protocol": {
+        "description": "\"openai\" | \"anthropic\"",
+        "type": "string"
+       },
+       "provider_id": {
+        "type": "string"
+       },
+       "server_id": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "always_thinking": {
+      "type": "boolean"
+     },
+     "append_prompt": {
+      "type": "string"
+     },
+     "context_window": {
+      "type": "string"
+     },
+     "default_skills": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "device_requirements": {
+      "properties": {
+       "arch": {
+        "type": "string"
+       },
+       "chip": {
+        "type": "string"
+       },
+       "gpu": {
+        "type": "string"
+       },
+       "labels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "min_available_memory_bytes": {
+        "type": "integer"
+       },
+       "min_cpu_cores": {
+        "type": "integer"
+       },
+       "min_free_disk_bytes": {
+        "type": "integer"
+       },
+       "min_memory_bytes": {
+        "type": "integer"
+       },
+       "model": {
+        "type": "string"
+       },
+       "os": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "driver": {
+      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "type": "string"
+     },
+     "effort": {
+      "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
+      "type": "string"
+     },
+     "failover_chain": {
+      "description": "fallback profile IDs on 429 limits or transient outages",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "id": {
+      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "type": "string"
+     },
+     "model": {
+      "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
+      "type": "string"
+     },
+     "prefer_hetero_author": {
+      "description": "verifier prefers a different vendor than the author under review",
+      "type": "boolean"
+     },
+     "provider_instance_id": {
+      "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
+      "type": "string"
+     },
+     "server_id": {
+      "description": "\"\"/\"local\" or remote host ID e.g. \"host:linux-gpu\"",
+      "type": "string"
+     },
+     "service_tier": {
+      "description": "\"standard\" | \"fast\"",
+      "type": "string"
+     },
+     "ultracode": {
+      "type": "boolean"
+     },
+     "workspace_attach_mode": {
+      "description": "\"\" | \"attach\" | \"remote_native\"",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "workspace_attach_mode": {
+    "type": "string"
+   },
+   "workspace_strategy": {
+    "properties": {
+     "base_ref": {
+      "type": "string"
+     },
+     "branch": {
+      "type": "string"
+     },
+     "repositories": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "start_from_origin": {
+      "type": "boolean"
+     },
+     "type": {
+      "description": "\"local\" | \"existing_worktree\" | \"worktree\"",
+      "type": "string"
+     },
+     "worktree_path": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "worktree_lease_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.delete": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.dismiss_proposal": {
+  "properties": {
+   "proposal_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.dismiss_warning": {
+  "properties": {
+   "message": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.force_stop": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.fork": {
+  "properties": {
+   "exclude_turns": {
+    "type": "boolean"
+   },
+   "last_turn_id": {
+    "type": "string"
+   },
+   "model": {
+    "type": "string"
+   },
+   "reasoning_effort": {
+    "type": "string"
+   },
+   "runtime_mode": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.item_detail": {
+  "properties": {
+   "item_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "turn_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.mark_read": {
+  "properties": {
+   "omit_index": {
+    "type": "boolean"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.older_turns": {
+  "properties": {
+   "before_turn_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.pin": {
+  "properties": {
+   "pinned": {
+    "type": "boolean"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.pin_move": {
+  "properties": {
+   "delta": {
+    "type": "integer"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.refresh": {
+  "properties": {
+   "known_turns": {
+    "items": {
+     "properties": {
+      "item_count": {
+       "type": "integer"
+      },
+      "overlay_version": {
+       "type": "integer"
+      },
+      "status": {
+       "type": "string"
+      },
+      "turn_id": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.regenerate_title": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.rename": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.revert": {
+  "properties": {
+   "before_turn_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.rollback": {
+  "properties": {
+   "num_turns": {
+    "type": "integer"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.search": {
+  "properties": {
+   "limit": {
+    "type": "integer"
+   },
+   "query": {
+    "type": "string"
+   },
+   "scope": {
+    "enum": [
+     "active",
+     "unarchived",
+     "all"
+    ],
+    "type": "string"
+   },
+   "semantic": {
+    "type": "boolean"
+   },
+   "session_ids": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.set_selection": {
+  "properties": {
+   "always_thinking": {
+    "type": "boolean"
+   },
+   "context_window": {
+    "type": "string"
+   },
+   "engine": {
+    "type": "string"
+   },
+   "model": {
+    "type": "string"
+   },
+   "provider_instance_id": {
+    "type": "string"
+   },
+   "reasoning_effort": {
+    "type": "string"
+   },
+   "runtime_mode": {
+    "type": "string"
+   },
+   "service_tier": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "ultracode": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.settle": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   },
+   "session_ids": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "settled": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.start_proposal": {
+  "properties": {
+   "proposal_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.unarchive": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   },
+   "session_ids": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.unread": {
+  "properties": {
+   "omit_index": {
+    "type": "boolean"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "session_ids": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "unread": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.wire_trace": {
+  "properties": {
+   "after_offset": {
+    "type": "integer"
+   },
+   "limit": {
+    "type": "integer"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.session.wire_trace_turn": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   },
+   "turn_index": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "agent.sidechat.close": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.sidechat.create": {
+  "properties": {
+   "model": {
+    "type": "string"
+   },
+   "parent_session_id": {
+    "type": "string"
+   },
+   "reasoning_effort": {
+    "type": "string"
+   },
+   "runtime_mode": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.sidechat.merge_back": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.sidechat.merge_back.cancel": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.sidechat.promote": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.skills.list": {
+  "properties": {
+   "engine": {
+    "type": "string"
+   },
+   "forceReload": {
+    "type": "boolean"
+   },
+   "force_reload": {
+    "type": "boolean"
+   },
+   "projectId": {
+    "type": "string"
+   },
+   "project_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.swarm.member.kill": {
+  "properties": {
+   "name": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.swarm.member.model": {
+  "properties": {
+   "effort": {
+    "type": "string"
+   },
+   "model": {
+    "type": "string"
+   },
+   "name": {
+    "type": "string"
+   },
+   "profile": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.swarm.mode": {
+  "properties": {
+   "mode": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.swarm.post": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   },
+   "text": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.swarm.start": {
+  "properties": {
+   "goal": {
+    "type": "string"
+   },
+   "mode": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "swarm_id": {
+    "type": "string"
+   },
+   "tasks": {
+    "items": {
+     "properties": {
+      "assignee": {
+       "type": "string"
+      },
+      "id": {
+       "type": "string"
+      },
+      "status": {
+       "type": "string"
+      },
+      "title": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "threads": {
+    "items": {
+     "properties": {
+      "description": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "agent.swarm.stop": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.turn.enqueue": {
+  "properties": {
+   "always_thinking": {
+    "type": "boolean"
+   },
+   "attachments": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "client_message_id": {
+    "type": "string"
+   },
+   "context_window": {
+    "type": "string"
+   },
+   "engine": {
+    "type": "string"
+   },
+   "extra_context": {
+    "type": "string"
+   },
+   "force_model": {
+    "description": "ForceModel marks Model as authoritative even when it is empty. An empty model then means the provider default instead of inheriting the current one.",
+    "type": "boolean"
+   },
+   "force_selection_switch": {
+    "description": "ForceSelectionSwitch allows an explicit, confirmed model or agent switch to interrupt an active turn even when background work is running.",
+    "type": "boolean"
+   },
+   "fresh_context": {
+    "type": "boolean"
+   },
+   "media": {
+    "items": {
+     "properties": {
+      "detail": {
+       "type": "string"
+      },
+      "durationMs": {
+       "type": "integer"
+      },
+      "fileId": {
+       "type": "string"
+      },
+      "kind": {
+       "type": "string"
+      },
+      "mimeType": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      },
+      "url": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "mentions": {
+    "items": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "model": {
+    "type": "string"
+   },
+   "priority": {
+    "type": "boolean"
+   },
+   "prompt": {
+    "type": "string"
+   },
+   "reasoning_effort": {
+    "type": "string"
+   },
+   "runtime_mode": {
+    "type": "string"
+   },
+   "scheduled_task_id": {
+    "type": "string"
+   },
+   "service_tier": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "skills": {
+    "items": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      },
+      "userInvocationOnly": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "skip_translation": {
+    "type": "boolean"
+   },
+   "ultracode": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.turn.extend_stall": {
+  "properties": {
+   "duration_seconds": {
+    "type": "integer"
+   },
+   "sessionId": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.turn.interrupt": {
+  "properties": {
+   "clear_queue": {
+    "type": "boolean"
+   },
+   "force": {
+    "type": "boolean"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.turn.queue.move": {
+  "properties": {
+   "before": {
+    "type": "boolean"
+   },
+   "queue_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "target_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.turn.queue.remove": {
+  "properties": {
+   "queue_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.turn.queue.steer": {
+  "properties": {
+   "queue_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.turn.start": {
+  "properties": {
+   "always_thinking": {
+    "type": "boolean"
+   },
+   "attachments": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "client_message_id": {
+    "type": "string"
+   },
+   "context_window": {
+    "type": "string"
+   },
+   "engine": {
+    "type": "string"
+   },
+   "extra_context": {
+    "type": "string"
+   },
+   "force_model": {
+    "type": "boolean"
+   },
+   "force_selection_switch": {
+    "type": "boolean"
+   },
+   "handoff": {
+    "properties": {
+     "instruction": {
+      "type": "string"
+     },
+     "kind": {
+      "description": "\"user_switch\" | \"plan_to_exec\" | \"exec_to_review\" | \"to_verifier\" | \"failover\"",
+      "type": "string"
+     },
+     "recent_commands": {
+      "items": {
+       "properties": {
+        "command": {
+         "type": "string"
+        },
+        "cwd": {
+         "type": "string"
+        },
+        "duration_ms": {
+         "type": "integer"
+        },
+        "exit_code": {
+         "type": "integer"
+        },
+        "stderr_tail": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "touched_files": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "unified_diff": {
+      "type": "string"
+     },
+     "user_queued_delta": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "media": {
+    "items": {
+     "properties": {
+      "detail": {
+       "type": "string"
+      },
+      "durationMs": {
+       "type": "integer"
+      },
+      "fileId": {
+       "type": "string"
+      },
+      "kind": {
+       "type": "string"
+      },
+      "mimeType": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      },
+      "url": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "mentions": {
+    "items": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "model": {
+    "type": "string"
+   },
+   "profile_override": {
+    "properties": {
+     "ai_proxy": {
+      "description": "Tier 1 remote model inference bridge",
+      "properties": {
+       "model": {
+        "type": "string"
+       },
+       "protocol": {
+        "description": "\"openai\" | \"anthropic\"",
+        "type": "string"
+       },
+       "provider_id": {
+        "type": "string"
+       },
+       "server_id": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "always_thinking": {
+      "type": "boolean"
+     },
+     "append_prompt": {
+      "type": "string"
+     },
+     "context_window": {
+      "type": "string"
+     },
+     "default_skills": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "device_requirements": {
+      "properties": {
+       "arch": {
+        "type": "string"
+       },
+       "chip": {
+        "type": "string"
+       },
+       "gpu": {
+        "type": "string"
+       },
+       "labels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "min_available_memory_bytes": {
+        "type": "integer"
+       },
+       "min_cpu_cores": {
+        "type": "integer"
+       },
+       "min_free_disk_bytes": {
+        "type": "integer"
+       },
+       "min_memory_bytes": {
+        "type": "integer"
+       },
+       "model": {
+        "type": "string"
+       },
+       "os": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "driver": {
+      "description": "\"codex\" | \"claude\" | \"acp\" | \"remote\"",
+      "type": "string"
+     },
+     "effort": {
+      "description": "\"minimal\" | \"low\" | \"medium\" | \"high\" | \"xhigh\" | \"max\" | \"ultrathink\"",
+      "type": "string"
+     },
+     "failover_chain": {
+      "description": "fallback profile IDs on 429 limits or transient outages",
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "id": {
+      "description": "\"inherit\" | \"planner\" | \"executor\" | \"verifier\" | \"researcher\" | custom ID",
+      "type": "string"
+     },
+     "model": {
+      "description": "e.g. \"claude-opus-5-5\" | \"gpt-5.3-codex-spark\"",
+      "type": "string"
+     },
+     "prefer_hetero_author": {
+      "description": "verifier prefers a different vendor than the author under review",
+      "type": "boolean"
+     },
+     "provider_instance_id": {
+      "description": "e.g. \"codex:default\" | \"claude:work\" | \"acp:kimi\"",
+      "type": "string"
+     },
+     "server_id": {
+      "description": "\"\"/\"local\" or remote host ID e.g. \"host:linux-gpu\"",
+      "type": "string"
+     },
+     "service_tier": {
+      "description": "\"standard\" | \"fast\"",
+      "type": "string"
+     },
+     "ultracode": {
+      "type": "boolean"
+     },
+     "workspace_attach_mode": {
+      "description": "\"\" | \"attach\" | \"remote_native\"",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "prompt": {
+    "type": "string"
+   },
+   "reasoning_effort": {
+    "type": "string"
+   },
+   "runtime_mode": {
+    "type": "string"
+   },
+   "service_tier": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "skills": {
+    "items": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      },
+      "userInvocationOnly": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "skip_translation": {
+    "type": "boolean"
+   },
+   "ultracode": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.turn.steer": {
+  "properties": {
+   "always_thinking": {
+    "type": "boolean"
+   },
+   "attachments": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "client_message_id": {
+    "type": "string"
+   },
+   "context_window": {
+    "type": "string"
+   },
+   "engine": {
+    "type": "string"
+   },
+   "extra_context": {
+    "type": "string"
+   },
+   "force_model": {
+    "description": "ForceModel marks Model as authoritative even when it is empty. An empty model then means the provider default instead of inheriting the current one.",
+    "type": "boolean"
+   },
+   "force_selection_switch": {
+    "description": "ForceSelectionSwitch allows an explicit, confirmed model or agent switch to interrupt an active turn even when background work is running.",
+    "type": "boolean"
+   },
+   "fresh_context": {
+    "type": "boolean"
+   },
+   "media": {
+    "items": {
+     "properties": {
+      "detail": {
+       "type": "string"
+      },
+      "durationMs": {
+       "type": "integer"
+      },
+      "fileId": {
+       "type": "string"
+      },
+      "kind": {
+       "type": "string"
+      },
+      "mimeType": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      },
+      "url": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "mentions": {
+    "items": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "model": {
+    "type": "string"
+   },
+   "priority": {
+    "type": "boolean"
+   },
+   "prompt": {
+    "type": "string"
+   },
+   "reasoning_effort": {
+    "type": "string"
+   },
+   "runtime_mode": {
+    "type": "string"
+   },
+   "scheduled_task_id": {
+    "type": "string"
+   },
+   "service_tier": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "skills": {
+    "items": {
+     "properties": {
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      },
+      "userInvocationOnly": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "skip_translation": {
+    "type": "boolean"
+   },
+   "ultracode": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "agent.worktree.rebind": {
+  "properties": {
+   "branch": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "worktree_path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.worktree.setup.cancel": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.worktree.setup.continue": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.worktree.setup.retry": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.worktree.setup.work_locally": {
+  "properties": {
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "ai.provider.models": {
+  "properties": {
+   "api_key": {
+    "type": "string"
+   },
+   "base_url": {
+    "type": "string"
+   },
+   "protocol": {
+    "type": "string"
+   },
+   "provider_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "ai.provider.test": {
+  "properties": {
+   "api_key": {
+    "type": "string"
+   },
+   "base_url": {
+    "type": "string"
+   },
+   "model": {
+    "type": "string"
+   },
+   "protocol": {
+    "type": "string"
+   },
+   "provider_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "ai.systemone.test": {
+  "properties": {
+   "endpoint": {
+    "type": "string"
+   },
+   "model": {
+    "type": "string"
+   },
+   "timeout_ms": {
+    "type": "integer"
+   },
+   "token": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "config.mesh.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "config.mesh.set": {
+  "properties": {
+   "base": {
+    "properties": {
+     "archive": {
+      "properties": {
+       "auto_archive_settled_after": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "composer": {
+      "properties": {
+       "projects": {
+        "additionalProperties": {
+         "properties": {
+          "always_thinking": {
+           "type": "boolean"
+          },
+          "context_window": {
+           "type": "string"
+          },
+          "effort": {
+           "type": "string"
+          },
+          "engine": {
+           "type": "string"
+          },
+          "model": {
+           "type": "string"
+          },
+          "provider_instance_id": {
+           "type": "string"
+          },
+          "ultracode": {
+           "type": "boolean"
+          }
+         },
+         "type": "object"
+        },
+        "type": "object"
+       }
+      },
+      "type": "object"
+     },
+     "developer": {
+      "properties": {
+       "enabled": {
+        "description": "Enabled controls diagnostic logging and the server-side resource sampler, which kongd reads directly, so it stays account-wide.",
+        "type": "boolean"
+       },
+       "prompt_suggestions": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "interface": {
+      "properties": {
+       "auto_continue_restarted_sessions": {
+        "type": "boolean"
+       },
+       "default_git_action": {
+        "type": "string"
+       },
+       "fast_mode": {
+        "type": "boolean"
+       },
+       "favorite_models": {
+        "description": "FavoriteModels is deprecated on MeshProfile (model favorites are now strictly per-device in NodeConfig.Integrations.FavoriteModels). Retained only for legacy JSON decoding during one-time origin-host adoption and cleared during…",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "follow_up_behavior": {
+        "type": "string"
+       },
+       "font_family": {
+        "type": "string"
+       },
+       "font_size": {
+        "type": "number"
+       },
+       "hide_model_service_tier_warnings": {
+        "type": "boolean"
+       },
+       "language": {
+        "type": "string"
+       },
+       "line_height": {
+        "type": "number"
+       },
+       "material": {
+        "type": "integer"
+       },
+       "mono_font_family": {
+        "type": "string"
+       },
+       "motion": {
+        "type": "integer"
+       },
+       "onboarding_completed": {
+        "description": "OnboardingCompleted is deprecated on MeshProfile (onboarding state is now strictly per-device in NodeConfig on desktop and bootstrap_gateways.json on mobile). Retained only for legacy JSON decoding and cleared during normalization.",
+        "type": "boolean"
+       },
+       "preferred_script_by_project": {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       "scheme": {
+        "type": "integer"
+       },
+       "sidebar_session_groups": {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       "sidebar_session_groups_updated_at_ms": {
+        "type": "integer"
+       },
+       "thread_details_items": {
+        "additionalProperties": {
+         "type": "boolean"
+        },
+        "type": "object"
+       },
+       "thread_details_open": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "network": {
+      "properties": {
+       "iroh_disable_default_relays": {
+        "type": "boolean"
+       },
+       "iroh_relays": {
+        "items": {
+         "properties": {
+          "enabled": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "token": {
+           "type": "string"
+          },
+          "url": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "iroh_relays_updated_at_unix": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "origin_host_id": {
+      "type": "string"
+     },
+     "revision": {
+      "type": "integer"
+     },
+     "terminal": {
+      "properties": {
+       "cursor_blink": {
+        "type": "boolean"
+       },
+       "cursor_style": {
+        "type": "string"
+       },
+       "font_family": {
+        "type": "string"
+       },
+       "font_size": {
+        "type": "number"
+       },
+       "line_height": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "themes": {
+      "properties": {
+       "custom": {
+        "items": {
+         "properties": {
+          "data": {},
+          "id": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "dark_id": {
+        "type": "string"
+       },
+       "deleted_ids": {
+        "additionalProperties": {
+         "type": "integer"
+        },
+        "type": "object"
+       },
+       "light_id": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "updated_at_unix_ms": {
+      "type": "integer"
+     },
+     "usage": {
+      "properties": {
+       "breakdown_tab": {
+        "type": "string"
+       },
+       "hidden_providers": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "metric": {
+        "type": "string"
+       },
+       "window_days": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "version": {
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "profile": {
+    "properties": {
+     "archive": {
+      "properties": {
+       "auto_archive_settled_after": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "composer": {
+      "properties": {
+       "projects": {
+        "additionalProperties": {
+         "properties": {
+          "always_thinking": {
+           "type": "boolean"
+          },
+          "context_window": {
+           "type": "string"
+          },
+          "effort": {
+           "type": "string"
+          },
+          "engine": {
+           "type": "string"
+          },
+          "model": {
+           "type": "string"
+          },
+          "provider_instance_id": {
+           "type": "string"
+          },
+          "ultracode": {
+           "type": "boolean"
+          }
+         },
+         "type": "object"
+        },
+        "type": "object"
+       }
+      },
+      "type": "object"
+     },
+     "developer": {
+      "properties": {
+       "enabled": {
+        "description": "Enabled controls diagnostic logging and the server-side resource sampler, which kongd reads directly, so it stays account-wide.",
+        "type": "boolean"
+       },
+       "prompt_suggestions": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "interface": {
+      "properties": {
+       "auto_continue_restarted_sessions": {
+        "type": "boolean"
+       },
+       "default_git_action": {
+        "type": "string"
+       },
+       "fast_mode": {
+        "type": "boolean"
+       },
+       "favorite_models": {
+        "description": "FavoriteModels is deprecated on MeshProfile (model favorites are now strictly per-device in NodeConfig.Integrations.FavoriteModels). Retained only for legacy JSON decoding during one-time origin-host adoption and cleared during…",
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "follow_up_behavior": {
+        "type": "string"
+       },
+       "font_family": {
+        "type": "string"
+       },
+       "font_size": {
+        "type": "number"
+       },
+       "hide_model_service_tier_warnings": {
+        "type": "boolean"
+       },
+       "language": {
+        "type": "string"
+       },
+       "line_height": {
+        "type": "number"
+       },
+       "material": {
+        "type": "integer"
+       },
+       "mono_font_family": {
+        "type": "string"
+       },
+       "motion": {
+        "type": "integer"
+       },
+       "onboarding_completed": {
+        "description": "OnboardingCompleted is deprecated on MeshProfile (onboarding state is now strictly per-device in NodeConfig on desktop and bootstrap_gateways.json on mobile). Retained only for legacy JSON decoding and cleared during normalization.",
+        "type": "boolean"
+       },
+       "preferred_script_by_project": {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       "scheme": {
+        "type": "integer"
+       },
+       "sidebar_session_groups": {
+        "additionalProperties": {
+         "type": "string"
+        },
+        "type": "object"
+       },
+       "sidebar_session_groups_updated_at_ms": {
+        "type": "integer"
+       },
+       "thread_details_items": {
+        "additionalProperties": {
+         "type": "boolean"
+        },
+        "type": "object"
+       },
+       "thread_details_open": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "network": {
+      "properties": {
+       "iroh_disable_default_relays": {
+        "type": "boolean"
+       },
+       "iroh_relays": {
+        "items": {
+         "properties": {
+          "enabled": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "token": {
+           "type": "string"
+          },
+          "url": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "iroh_relays_updated_at_unix": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "origin_host_id": {
+      "type": "string"
+     },
+     "revision": {
+      "type": "integer"
+     },
+     "terminal": {
+      "properties": {
+       "cursor_blink": {
+        "type": "boolean"
+       },
+       "cursor_style": {
+        "type": "string"
+       },
+       "font_family": {
+        "type": "string"
+       },
+       "font_size": {
+        "type": "number"
+       },
+       "line_height": {
+        "type": "number"
+       }
+      },
+      "type": "object"
+     },
+     "themes": {
+      "properties": {
+       "custom": {
+        "items": {
+         "properties": {
+          "data": {},
+          "id": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "dark_id": {
+        "type": "string"
+       },
+       "deleted_ids": {
+        "additionalProperties": {
+         "type": "integer"
+        },
+        "type": "object"
+       },
+       "light_id": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "updated_at_unix_ms": {
+      "type": "integer"
+     },
+     "usage": {
+      "properties": {
+       "breakdown_tab": {
+        "type": "string"
+       },
+       "hidden_providers": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "metric": {
+        "type": "string"
+       },
+       "window_days": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "version": {
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   }
+  },
+  "type": "object"
+ },
+ "config.node.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "config.node.set": {
+  "properties": {
+   "config": {
+    "properties": {
+     "ai": {
+      "properties": {
+       "default_provider_id": {
+        "type": "string"
+       },
+       "providers": {
+        "items": {
+         "properties": {
+          "allow_mesh_borrow": {
+           "type": "boolean"
+          },
+          "api_key": {
+           "type": "string"
+          },
+          "background_model": {
+           "description": "BackgroundModel names the model for small background tasks such as session titles and prompt suggestions. Empty falls back to DefaultModel.",
+           "type": "string"
+          },
+          "base_url": {
+           "type": "string"
+          },
+          "clear_api_key": {
+           "type": "boolean"
+          },
+          "default_model": {
+           "type": "string"
+          },
+          "enabled": {
+           "type": "boolean"
+          },
+          "has_api_key": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "protocol": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "systemone": {
+        "properties": {
+         "clear_token": {
+          "type": "boolean"
+         },
+         "enabled": {
+          "type": "boolean"
+         },
+         "endpoint": {
+          "type": "string"
+         },
+         "has_token": {
+          "type": "boolean"
+         },
+         "model": {
+          "type": "string"
+         },
+         "timeout_ms": {
+          "type": "integer"
+         },
+         "token": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      },
+      "type": "object"
+     },
+     "client_state": {
+      "properties": {
+       "last_checked_at": {
+        "type": "string"
+       },
+       "last_reported_crash_key": {
+        "type": "string"
+       },
+       "skipped_version": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "creation_mode_enabled": {
+      "type": "boolean"
+     },
+     "integrations": {
+      "properties": {
+       "antigravity_binary_path": {
+        "type": "string"
+       },
+       "antigravity_channel": {
+        "type": "string"
+       },
+       "antigravity_mode": {
+        "type": "string"
+       },
+       "auto_update_engines": {
+        "type": "boolean"
+       },
+       "claude_binary_path": {
+        "type": "string"
+       },
+       "codex_binary_path": {
+        "type": "string"
+       },
+       "codex_channel": {
+        "type": "string"
+       },
+       "codex_mode": {
+        "type": "string"
+       },
+       "cursor_binary_path": {
+        "type": "string"
+       },
+       "favorite_models": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "grok_binary_path": {
+        "type": "string"
+       },
+       "kimi_binary_path": {
+        "type": "string"
+       },
+       "open_code_binary_path": {
+        "type": "string"
+       },
+       "pi_binary_path": {
+        "type": "string"
+       },
+       "runtime_check_interval_hours": {
+        "type": "number"
+       },
+       "runtime_update_policy": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "network": {
+      "properties": {
+       "advertise_tags": {
+        "type": "string"
+       },
+       "allow_tailnet_members": {
+        "type": "boolean"
+       },
+       "apns_relay_token": {
+        "type": "string"
+       },
+       "apns_relay_url": {
+        "type": "string"
+       },
+       "auth_key": {
+        "type": "string"
+       },
+       "control_url": {
+        "type": "string"
+       },
+       "hostname": {
+        "type": "string"
+       },
+       "iroh_disable_default_relays": {
+        "type": "boolean"
+       },
+       "iroh_disable_public_discovery": {
+        "type": "boolean"
+       },
+       "iroh_relay_url": {
+        "type": "string"
+       },
+       "iroh_relays": {
+        "items": {
+         "properties": {
+          "enabled": {
+           "type": "boolean"
+          },
+          "id": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          },
+          "token": {
+           "type": "string"
+          },
+          "url": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "restrict_account": {
+        "type": "boolean"
+       },
+       "serve": {
+        "type": "boolean"
+       },
+       "tailscale_enabled": {
+        "type": "boolean"
+       },
+       "tailscale_mode": {
+        "description": "\"auto\" (default), \"tsnet\", \"tailscaled\", \"off\"",
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "onboarding_completed": {
+      "type": "boolean"
+     },
+     "proxy": {
+      "properties": {
+       "mode": {
+        "description": "\"system\" (default), \"off\", \"manual\"",
+        "type": "string"
+       },
+       "no_proxy": {
+        "description": "optional comma-separated bypass hosts/CIDRs",
+        "type": "string"
+       },
+       "url": {
+        "description": "manual proxy URL (http://, https://, socks5://, socks5h://)",
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "revision": {
+      "type": "integer"
+     },
+     "terminal": {
+      "properties": {
+       "custom_shell": {
+        "type": "string"
+       },
+       "shell_mode": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "translation": {
+      "properties": {
+       "allow_mesh_borrow": {
+        "type": "boolean"
+       },
+       "api_key": {
+        "type": "string"
+       },
+       "base_url": {
+        "type": "string"
+       },
+       "clear_api_key": {
+        "type": "boolean"
+       },
+       "enabled": {
+        "type": "boolean"
+       },
+       "has_api_key": {
+        "type": "boolean"
+       },
+       "model": {
+        "type": "string"
+       },
+       "plugin": {
+        "description": "Plugin settings are per-device and never replicate through MeshProfile.",
+        "properties": {
+         "agent_overrides": {
+          "additionalProperties": {
+           "type": "boolean"
+          },
+          "type": "object"
+         },
+         "configured": {
+          "type": "boolean"
+         },
+         "default_enabled": {
+          "type": "boolean"
+         },
+         "enabled": {
+          "type": "boolean"
+         },
+         "learning_enabled": {
+          "type": "boolean"
+         },
+         "learning_expanded": {
+          "type": "boolean"
+         },
+         "reading_mode": {
+          "type": "string"
+         },
+         "session_overrides": {
+          "additionalProperties": {
+           "type": "boolean"
+          },
+          "type": "object"
+         },
+         "source_lang": {
+          "type": "string"
+         },
+         "target_lang": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "provider_id": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "updated_at_unix_ms": {
+      "type": "integer"
+     },
+     "version": {
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   }
+  },
+  "type": "object"
+ },
+ "creation.build": {
+  "properties": {
+   "feature_id": {
+    "type": "string"
+   },
+   "prompt_summary": {
+    "type": "string"
+   },
+   "skip_tests": {
+    "type": "boolean"
+   },
+   "test_pkg": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "creation.feature.export_patch": {
+  "properties": {
+   "dest_dir": {
+    "type": "string"
+   },
+   "feature_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "creation.feature.toggle": {
+  "properties": {
+   "enabled": {
+    "type": "boolean"
+   },
+   "feature_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "creation.migration.adapt": {
+  "properties": {
+   "auto_send": {
+    "type": "boolean"
+   },
+   "feature_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "creation.open_session": {
+  "properties": {
+   "active_slot": {
+    "type": "string"
+   },
+   "archive_path": {
+    "type": "string"
+   },
+   "bundle_archive_sha256": {
+    "type": "string"
+   },
+   "bundle_contents_dir": {
+    "type": "string"
+   },
+   "bundle_id": {
+    "type": "string"
+   },
+   "bundle_src_sha256": {
+    "type": "string"
+   },
+   "bundle_version": {
+    "type": "string"
+   },
+   "core_build_id": {
+    "type": "string"
+   },
+   "create_new": {
+    "type": "boolean"
+   },
+   "helpers_dir": {
+    "type": "string"
+   },
+   "new_session": {
+    "type": "boolean"
+   },
+   "source_url": {
+    "type": "string"
+   },
+   "team_id": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string"
+   },
+   "upgrade_fallback_reason": {
+    "type": "string"
+   },
+   "upgraded_from_slot": {
+    "type": "string"
+   },
+   "with_e2e": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "creation.source.setup": {
+  "properties": {
+   "active_slot": {
+    "type": "string"
+   },
+   "archive_path": {
+    "type": "string"
+   },
+   "bundle_archive_sha256": {
+    "type": "string"
+   },
+   "bundle_contents_dir": {
+    "type": "string"
+   },
+   "bundle_id": {
+    "type": "string"
+   },
+   "bundle_src_sha256": {
+    "type": "string"
+   },
+   "bundle_version": {
+    "type": "string"
+   },
+   "core_build_id": {
+    "type": "string"
+   },
+   "force": {
+    "type": "boolean"
+   },
+   "helpers_dir": {
+    "type": "string"
+   },
+   "source_url": {
+    "type": "string"
+   },
+   "team_id": {
+    "type": "string"
+   },
+   "upgrade_fallback_reason": {
+    "type": "string"
+   },
+   "upgraded_from_slot": {
+    "type": "string"
+   },
+   "with_e2e": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "creation.status": {
+  "properties": {
+   "active_slot": {
+    "type": "string"
+   },
+   "archive_path": {
+    "type": "string"
+   },
+   "bundle_archive_sha256": {
+    "type": "string"
+   },
+   "bundle_contents_dir": {
+    "type": "string"
+   },
+   "bundle_id": {
+    "type": "string"
+   },
+   "bundle_src_sha256": {
+    "type": "string"
+   },
+   "bundle_version": {
+    "type": "string"
+   },
+   "core_build_id": {
+    "type": "string"
+   },
+   "helpers_dir": {
+    "type": "string"
+   },
+   "source_url": {
+    "type": "string"
+   },
+   "team_id": {
+    "type": "string"
+   },
+   "upgrade_fallback_reason": {
+    "type": "string"
+   },
+   "upgraded_from_slot": {
+    "type": "string"
+   },
+   "with_e2e": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "creation.toolchain.setup": {
+  "properties": {
+   "active_slot": {
+    "type": "string"
+   },
+   "archive_path": {
+    "type": "string"
+   },
+   "bundle_archive_sha256": {
+    "type": "string"
+   },
+   "bundle_contents_dir": {
+    "type": "string"
+   },
+   "bundle_id": {
+    "type": "string"
+   },
+   "bundle_src_sha256": {
+    "type": "string"
+   },
+   "bundle_version": {
+    "type": "string"
+   },
+   "core_build_id": {
+    "type": "string"
+   },
+   "helpers_dir": {
+    "type": "string"
+   },
+   "source_url": {
+    "type": "string"
+   },
+   "team_id": {
+    "type": "string"
+   },
+   "upgrade_fallback_reason": {
+    "type": "string"
+   },
+   "upgraded_from_slot": {
+    "type": "string"
+   },
+   "with_e2e": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "creation.version.checkout": {
+  "properties": {
+   "active_slot": {
+    "type": "string"
+   },
+   "archive_path": {
+    "type": "string"
+   },
+   "bundle_archive_sha256": {
+    "type": "string"
+   },
+   "bundle_contents_dir": {
+    "type": "string"
+   },
+   "bundle_id": {
+    "type": "string"
+   },
+   "bundle_src_sha256": {
+    "type": "string"
+   },
+   "bundle_version": {
+    "type": "string"
+   },
+   "core_build_id": {
+    "type": "string"
+   },
+   "helpers_dir": {
+    "type": "string"
+   },
+   "open_session": {
+    "type": "boolean"
+   },
+   "source_url": {
+    "type": "string"
+   },
+   "team_id": {
+    "type": "string"
+   },
+   "title": {
+    "type": "string"
+   },
+   "upgrade_fallback_reason": {
+    "type": "string"
+   },
+   "upgraded_from_slot": {
+    "type": "string"
+   },
+   "version_id": {
+    "type": "string"
+   },
+   "with_e2e": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "creation.version.delete": {
+  "properties": {
+   "version_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "creation.version.rename": {
+  "properties": {
+   "name": {
+    "type": "string"
+   },
+   "version_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "creation.version.save": {
+  "properties": {
+   "description": {
+    "type": "string"
+   },
+   "force_new": {
+    "type": "boolean"
+   },
+   "name": {
+    "type": "string"
+   },
+   "name_is_default": {
+    "type": "boolean"
+   },
+   "set_working": {
+    "type": "boolean"
+   },
+   "source_slot": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "creation.version.stage_activate": {
+  "properties": {
+   "active_slot": {
+    "type": "string"
+   },
+   "archive_path": {
+    "type": "string"
+   },
+   "bundle_archive_sha256": {
+    "type": "string"
+   },
+   "bundle_contents_dir": {
+    "type": "string"
+   },
+   "bundle_id": {
+    "type": "string"
+   },
+   "bundle_src_sha256": {
+    "type": "string"
+   },
+   "bundle_version": {
+    "type": "string"
+   },
+   "core_build_id": {
+    "type": "string"
+   },
+   "helpers_dir": {
+    "type": "string"
+   },
+   "skip_tests": {
+    "type": "boolean"
+   },
+   "source_url": {
+    "type": "string"
+   },
+   "team_id": {
+    "type": "string"
+   },
+   "test_pkg": {
+    "type": "string"
+   },
+   "upgrade_fallback_reason": {
+    "type": "string"
+   },
+   "upgraded_from_slot": {
+    "type": "string"
+   },
+   "version_id": {
+    "type": "string"
+   },
+   "with_e2e": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "device.action": {
+  "properties": {
+   "appId": {
+    "type": "string"
+   },
+   "boolValue": {
+    "type": "boolean"
+   },
+   "decision": {
+    "type": "string"
+   },
+   "deviceId": {
+    "type": "string"
+   },
+   "hostId": {
+    "type": "string"
+   },
+   "latitude": {
+    "type": "number"
+   },
+   "longitude": {
+    "type": "number"
+   },
+   "payload": {},
+   "permission": {
+    "type": "string"
+   },
+   "setting": {
+    "type": "string"
+   },
+   "type": {
+    "type": "string"
+   },
+   "url": {
+    "type": "string"
+   },
+   "value": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "device.close": {
+  "properties": {
+   "deviceId": {
+    "type": "string"
+   },
+   "hostId": {
+    "type": "string"
+   },
+   "shutdown": {
+    "type": "boolean"
+   },
+   "threadId": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "device.configure": {
+  "properties": {
+   "agentAccessEnabled": {
+    "type": "boolean"
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "onboardingCompleted": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "device.detail": {
+  "properties": {
+   "deviceId": {
+    "type": "string"
+   },
+   "hostId": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "device.list": {
+  "properties": {
+   "inspectOnly": {
+    "type": "boolean"
+   },
+   "retryHostId": {
+    "type": "string"
+   },
+   "updateTool": {
+    "description": "\"hub\" | \"agent\"",
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "device.open": {
+  "properties": {
+   "boot": {
+    "type": "boolean"
+   },
+   "deviceId": {
+    "type": "string"
+   },
+   "hostId": {
+    "type": "string"
+   },
+   "openedByAgent": {
+    "type": "boolean"
+   },
+   "platform": {
+    "enum": [
+     "ios",
+     "android"
+    ],
+    "type": "string"
+   },
+   "threadId": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "device.screenshot": {
+  "properties": {
+   "deviceId": {
+    "type": "string"
+   },
+   "hostId": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "device.shutdown": {
+  "properties": {
+   "deviceId": {
+    "type": "string"
+   },
+   "hostId": {
+    "type": "string"
+   },
+   "platform": {
+    "enum": [
+     "ios",
+     "android"
+    ],
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "device.state": {
+  "properties": {},
+  "type": "object"
+ },
+ "draft.delete": {
+  "properties": {
+   "key": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "draft.get": {
+  "properties": {
+   "key": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "draft.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "draft.put": {
+  "properties": {
+   "draft": {
+    "properties": {
+     "alwaysThinkingOverride": {
+      "type": "boolean"
+     },
+     "attachments": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "contextWindowOverride": {
+      "type": "string"
+     },
+     "draft": {
+      "type": "string"
+     },
+     "effortOverride": {
+      "type": "string"
+     },
+     "engineOverride": {
+      "type": "string"
+     },
+     "key": {
+      "type": "string"
+     },
+     "media": {
+      "items": {
+       "properties": {
+        "detail": {
+         "type": "string"
+        },
+        "durationMs": {
+         "type": "integer"
+        },
+        "fileId": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string"
+        },
+        "mimeType": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "mentions": {
+      "items": {
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "modelOverride": {
+      "type": "string"
+     },
+     "projectId": {
+      "type": "string"
+     },
+     "providerInstanceOverride": {
+      "type": "string"
+     },
+     "reqActiveId": {
+      "type": "string"
+     },
+     "reqDraftAnswers": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "object"
+     },
+     "reqMultiSelect": {
+      "additionalProperties": {
+       "type": "boolean"
+      },
+      "type": "object"
+     },
+     "reqOtherSelected": {
+      "additionalProperties": {
+       "type": "boolean"
+      },
+      "type": "object"
+     },
+     "reqOtherText": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object"
+     },
+     "reqQuestionIdx": {
+      "type": "integer"
+     },
+     "reqScopeSession": {
+      "type": "boolean"
+     },
+     "sandboxOverride": {
+      "type": "string"
+     },
+     "selectedSkills": {
+      "items": {
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        },
+        "userInvocationOnly": {
+         "type": "boolean"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "sessionId": {
+      "type": "string"
+     },
+     "ultracodeOverride": {
+      "type": "boolean"
+     },
+     "updatedAtMs": {
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   }
+  },
+  "type": "object"
+ },
+ "fs.delete": {
+  "properties": {
+   "path": {
+    "type": "string"
+   },
+   "recursive": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "fs.git.checkout_pr": {
+  "properties": {
+   "create_worktree": {
+    "type": "boolean"
+   },
+   "path": {
+    "type": "string"
+   },
+   "pr_ref": {
+    "type": "string"
+   },
+   "project_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.git_action": {
+  "properties": {
+   "action": {
+    "description": "\"generate_message\", \"commit\", \"commit_push\", \"push\", \"pull\", \"fetch\", \"create_pr\"",
+    "type": "string"
+   },
+   "feature_branch": {
+    "type": "boolean"
+   },
+   "files": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "message": {
+    "type": "string"
+   },
+   "path": {
+    "type": "string"
+   },
+   "pr_base": {
+    "type": "string"
+   },
+   "pr_body": {
+    "type": "string"
+   },
+   "pr_draft": {
+    "type": "boolean"
+   },
+   "pr_title": {
+    "type": "string"
+   },
+   "stage_all": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "fs.git_branches": {
+  "properties": {
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.git_checkout": {
+  "properties": {
+   "branch": {
+    "type": "string"
+   },
+   "create": {
+    "type": "boolean"
+   },
+   "path": {
+    "type": "string"
+   },
+   "start_point": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.git_diff": {
+  "properties": {
+   "base_ref": {
+    "type": "string"
+   },
+   "file": {
+    "type": "string"
+   },
+   "include_untracked": {
+    "type": "boolean"
+   },
+   "path": {
+    "type": "string"
+   },
+   "staged": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "fs.git_info": {
+  "properties": {
+   "branch_only": {
+    "type": "boolean"
+   },
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.git_prs": {
+  "properties": {
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.git_summary": {
+  "properties": {
+   "base_ref": {
+    "type": "string"
+   },
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.list": {
+  "properties": {
+   "dirs_only": {
+    "type": "boolean"
+   },
+   "include_hidden": {
+    "type": "boolean"
+   },
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.mkdir": {
+  "properties": {
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.read": {
+  "properties": {
+   "limit": {
+    "type": "integer"
+   },
+   "offset": {
+    "type": "integer"
+   },
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.rename": {
+  "properties": {
+   "new_path": {
+    "type": "string"
+   },
+   "old_path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.search": {
+  "properties": {
+   "include_hidden": {
+    "type": "boolean"
+   },
+   "max_results": {
+    "type": "integer"
+   },
+   "path": {
+    "type": "string"
+   },
+   "query": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.stat": {
+  "properties": {
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.upload_attachment": {
+  "properties": {
+   "data_base64": {
+    "type": "string"
+   },
+   "eof": {
+    "type": "boolean"
+   },
+   "filename": {
+    "type": "string"
+   },
+   "mime": {
+    "type": "string"
+   },
+   "offset": {
+    "type": "integer"
+   },
+   "upload_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "fs.write": {
+  "properties": {
+   "content": {
+    "type": "string"
+   },
+   "create_only": {
+    "type": "boolean"
+   },
+   "encoding": {
+    "description": "\"utf8\" (default) or \"base64\"",
+    "type": "string"
+   },
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "hosts.auto_pair": {
+  "properties": {
+   "card": {
+    "properties": {
+     "capabilities": {
+      "properties": {
+       "accessibility_ready": {
+        "type": "boolean"
+       },
+       "arch": {
+        "type": "string"
+       },
+       "attached_workspace_status": {
+        "type": "string"
+       },
+       "features": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "hostname": {
+        "type": "string"
+       },
+       "os": {
+        "type": "string"
+       },
+       "remote_desktop_enabled": {
+        "type": "boolean"
+       },
+       "screen_capture_ready": {
+        "type": "boolean"
+       },
+       "supports_attached_workspace": {
+        "type": "boolean"
+       },
+       "supports_creation_mode": {
+        "type": "boolean"
+       },
+       "supports_kong_cli": {
+        "type": "boolean"
+       },
+       "supports_remote_desktop": {
+        "type": "boolean"
+       },
+       "supports_resource_protection": {
+        "type": "boolean"
+       },
+       "supports_ssh_outbound": {
+        "type": "boolean"
+       },
+       "supports_tailscale": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "channels": {
+      "properties": {
+       "p2p": {
+        "properties": {
+         "direct_addrs": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "endpoint_id": {
+          "type": "string"
+         },
+         "relay_url": {
+          "description": "RelayURL is the home relay alone, the only relay a device before 0.2.61 reads. Normalized keeps it equal to the first of RelayURLs, and fills RelayURLs from it for a card from such a device. Delete it once no device before 0.2.61 is left.",
+          "type": "string"
+         },
+         "relay_urls": {
+          "description": "RelayURLs are the relays the device holds, its home relay first; a link opens a path through each.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "tailscale": {
+        "properties": {
+         "addrs": {
+          "description": "Addrs are the tailnet road's addresses (\"ip:7843\"): the link's tailnet path and the introduction service.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "dns_name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      },
+      "type": "object"
+     },
+     "hardware": {
+      "properties": {
+       "chip": {
+        "type": "string"
+       },
+       "cpu_cores": {
+        "type": "integer"
+       },
+       "gpu": {
+        "type": "string"
+       },
+       "memory_bytes": {
+        "type": "integer"
+       },
+       "model": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "host_id": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "machine_slot": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "presence": {
+      "properties": {
+       "epoch": {
+        "type": "string"
+       },
+       "heartbeat_at_ms": {
+        "type": "integer"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "state": {
+        "enum": [
+         "",
+         "online",
+         "restarting",
+         "sleeping",
+         "stopped",
+         "offline"
+        ],
+        "type": "string"
+       },
+       "state_changed_ms": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "updated_at_ms": {
+      "type": "integer"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "wol_targets": {
+      "items": {
+       "properties": {
+        "broadcast": {
+         "type": "string"
+        },
+        "interface": {
+         "type": "string"
+        },
+        "mac": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "device": {
+    "properties": {
+     "public_key": {
+      "type": "string"
+     },
+     "signature": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "host_id": {
+    "type": "string"
+   },
+   "label": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "hosts.discover": {
+  "properties": {},
+  "type": "object"
+ },
+ "hosts.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "hosts.pair": {
+  "properties": {
+   "card": {
+    "properties": {
+     "capabilities": {
+      "properties": {
+       "accessibility_ready": {
+        "type": "boolean"
+       },
+       "arch": {
+        "type": "string"
+       },
+       "attached_workspace_status": {
+        "type": "string"
+       },
+       "features": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "hostname": {
+        "type": "string"
+       },
+       "os": {
+        "type": "string"
+       },
+       "remote_desktop_enabled": {
+        "type": "boolean"
+       },
+       "screen_capture_ready": {
+        "type": "boolean"
+       },
+       "supports_attached_workspace": {
+        "type": "boolean"
+       },
+       "supports_creation_mode": {
+        "type": "boolean"
+       },
+       "supports_kong_cli": {
+        "type": "boolean"
+       },
+       "supports_remote_desktop": {
+        "type": "boolean"
+       },
+       "supports_resource_protection": {
+        "type": "boolean"
+       },
+       "supports_ssh_outbound": {
+        "type": "boolean"
+       },
+       "supports_tailscale": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "channels": {
+      "properties": {
+       "p2p": {
+        "properties": {
+         "direct_addrs": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "endpoint_id": {
+          "type": "string"
+         },
+         "relay_url": {
+          "description": "RelayURL is the home relay alone, the only relay a device before 0.2.61 reads. Normalized keeps it equal to the first of RelayURLs, and fills RelayURLs from it for a card from such a device. Delete it once no device before 0.2.61 is left.",
+          "type": "string"
+         },
+         "relay_urls": {
+          "description": "RelayURLs are the relays the device holds, its home relay first; a link opens a path through each.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "tailscale": {
+        "properties": {
+         "addrs": {
+          "description": "Addrs are the tailnet road's addresses (\"ip:7843\"): the link's tailnet path and the introduction service.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "dns_name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      },
+      "type": "object"
+     },
+     "hardware": {
+      "properties": {
+       "chip": {
+        "type": "string"
+       },
+       "cpu_cores": {
+        "type": "integer"
+       },
+       "gpu": {
+        "type": "string"
+       },
+       "memory_bytes": {
+        "type": "integer"
+       },
+       "model": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "host_id": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "machine_slot": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "presence": {
+      "properties": {
+       "epoch": {
+        "type": "string"
+       },
+       "heartbeat_at_ms": {
+        "type": "integer"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "state": {
+        "enum": [
+         "",
+         "online",
+         "restarting",
+         "sleeping",
+         "stopped",
+         "offline"
+        ],
+        "type": "string"
+       },
+       "state_changed_ms": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "updated_at_ms": {
+      "type": "integer"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "wol_targets": {
+      "items": {
+       "properties": {
+        "broadcast": {
+         "type": "string"
+        },
+        "interface": {
+         "type": "string"
+        },
+        "mac": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "code": {
+    "type": "string"
+   },
+   "device": {
+    "properties": {
+     "public_key": {
+      "type": "string"
+     },
+     "signature": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "host_id": {
+    "type": "string"
+   },
+   "label": {
+    "type": "string"
+   },
+   "pin": {
+    "type": "string"
+   },
+   "registry_managed": {
+    "type": "boolean"
+   },
+   "source": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "hosts.put": {
+  "properties": {
+   "apple_share_addr": {
+    "type": "string"
+   },
+   "apple_share_user": {
+    "type": "string"
+   },
+   "auth_error": {
+    "type": "string"
+   },
+   "auth_failed": {
+    "type": "boolean"
+   },
+   "card": {
+    "properties": {
+     "capabilities": {
+      "properties": {
+       "accessibility_ready": {
+        "type": "boolean"
+       },
+       "arch": {
+        "type": "string"
+       },
+       "attached_workspace_status": {
+        "type": "string"
+       },
+       "features": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "hostname": {
+        "type": "string"
+       },
+       "os": {
+        "type": "string"
+       },
+       "remote_desktop_enabled": {
+        "type": "boolean"
+       },
+       "screen_capture_ready": {
+        "type": "boolean"
+       },
+       "supports_attached_workspace": {
+        "type": "boolean"
+       },
+       "supports_creation_mode": {
+        "type": "boolean"
+       },
+       "supports_kong_cli": {
+        "type": "boolean"
+       },
+       "supports_remote_desktop": {
+        "type": "boolean"
+       },
+       "supports_resource_protection": {
+        "type": "boolean"
+       },
+       "supports_ssh_outbound": {
+        "type": "boolean"
+       },
+       "supports_tailscale": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "channels": {
+      "properties": {
+       "p2p": {
+        "properties": {
+         "direct_addrs": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "endpoint_id": {
+          "type": "string"
+         },
+         "relay_url": {
+          "description": "RelayURL is the home relay alone, the only relay a device before 0.2.61 reads. Normalized keeps it equal to the first of RelayURLs, and fills RelayURLs from it for a card from such a device. Delete it once no device before 0.2.61 is left.",
+          "type": "string"
+         },
+         "relay_urls": {
+          "description": "RelayURLs are the relays the device holds, its home relay first; a link opens a path through each.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         }
+        },
+        "type": "object"
+       },
+       "tailscale": {
+        "properties": {
+         "addrs": {
+          "description": "Addrs are the tailnet road's addresses (\"ip:7843\"): the link's tailnet path and the introduction service.",
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "dns_name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       }
+      },
+      "type": "object"
+     },
+     "hardware": {
+      "properties": {
+       "chip": {
+        "type": "string"
+       },
+       "cpu_cores": {
+        "type": "integer"
+       },
+       "gpu": {
+        "type": "string"
+       },
+       "memory_bytes": {
+        "type": "integer"
+       },
+       "model": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "host_id": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "machine_slot": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string"
+     },
+     "presence": {
+      "properties": {
+       "epoch": {
+        "type": "string"
+       },
+       "heartbeat_at_ms": {
+        "type": "integer"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "state": {
+        "enum": [
+         "",
+         "online",
+         "restarting",
+         "sleeping",
+         "stopped",
+         "offline"
+        ],
+        "type": "string"
+       },
+       "state_changed_ms": {
+        "type": "integer"
+       }
+      },
+      "type": "object"
+     },
+     "updated_at_ms": {
+      "type": "integer"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "wol_targets": {
+      "items": {
+       "properties": {
+        "broadcast": {
+         "type": "string"
+        },
+        "interface": {
+         "type": "string"
+        },
+        "mac": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "disabled": {
+    "type": "boolean"
+   },
+   "endpoints": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "host": {
+    "properties": {
+     "apple_share_addr": {
+      "type": "string"
+     },
+     "apple_share_user": {
+      "type": "string"
+     },
+     "auth_error": {
+      "type": "string"
+     },
+     "auth_failed": {
+      "type": "boolean"
+     },
+     "card": {
+      "properties": {
+       "capabilities": {
+        "properties": {
+         "accessibility_ready": {
+          "type": "boolean"
+         },
+         "arch": {
+          "type": "string"
+         },
+         "attached_workspace_status": {
+          "type": "string"
+         },
+         "features": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "hostname": {
+          "type": "string"
+         },
+         "os": {
+          "type": "string"
+         },
+         "remote_desktop_enabled": {
+          "type": "boolean"
+         },
+         "screen_capture_ready": {
+          "type": "boolean"
+         },
+         "supports_attached_workspace": {
+          "type": "boolean"
+         },
+         "supports_creation_mode": {
+          "type": "boolean"
+         },
+         "supports_kong_cli": {
+          "type": "boolean"
+         },
+         "supports_remote_desktop": {
+          "type": "boolean"
+         },
+         "supports_resource_protection": {
+          "type": "boolean"
+         },
+         "supports_ssh_outbound": {
+          "type": "boolean"
+         },
+         "supports_tailscale": {
+          "type": "boolean"
+         }
+        },
+        "type": "object"
+       },
+       "channels": {
+        "properties": {
+         "p2p": {
+          "properties": {
+           "direct_addrs": {
+            "items": {
+             "type": "string"
+            },
+            "type": "array"
+           },
+           "endpoint_id": {
+            "type": "string"
+           },
+           "relay_url": {
+            "description": "RelayURL is the home relay alone, the only relay a device before 0.2.61 reads. Normalized keeps it equal to the first of RelayURLs, and fills RelayURLs from it for a card from such a device. Delete it once no device before 0.2.61 is left.",
+            "type": "string"
+           },
+           "relay_urls": {
+            "description": "RelayURLs are the relays the device holds, its home relay first; a link opens a path through each.",
+            "items": {
+             "type": "string"
+            },
+            "type": "array"
+           }
+          },
+          "type": "object"
+         },
+         "tailscale": {
+          "properties": {
+           "addrs": {
+            "description": "Addrs are the tailnet road's addresses (\"ip:7843\"): the link's tailnet path and the introduction service.",
+            "items": {
+             "type": "string"
+            },
+            "type": "array"
+           },
+           "dns_name": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         }
+        },
+        "type": "object"
+       },
+       "hardware": {
+        "properties": {
+         "chip": {
+          "type": "string"
+         },
+         "cpu_cores": {
+          "type": "integer"
+         },
+         "gpu": {
+          "type": "string"
+         },
+         "memory_bytes": {
+          "type": "integer"
+         },
+         "model": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "host_id": {
+        "type": "string"
+       },
+       "label": {
+        "type": "string"
+       },
+       "labels": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "machine_slot": {
+        "type": "string"
+       },
+       "platform": {
+        "type": "string"
+       },
+       "presence": {
+        "properties": {
+         "epoch": {
+          "type": "string"
+         },
+         "heartbeat_at_ms": {
+          "type": "integer"
+         },
+         "reason": {
+          "type": "string"
+         },
+         "state": {
+          "enum": [
+           "",
+           "online",
+           "restarting",
+           "sleeping",
+           "stopped",
+           "offline"
+          ],
+          "type": "string"
+         },
+         "state_changed_ms": {
+          "type": "integer"
+         }
+        },
+        "type": "object"
+       },
+       "updated_at_ms": {
+        "type": "integer"
+       },
+       "version": {
+        "type": "integer"
+       },
+       "wol_targets": {
+        "items": {
+         "properties": {
+          "broadcast": {
+           "type": "string"
+          },
+          "interface": {
+           "type": "string"
+          },
+          "mac": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "disabled": {
+      "type": "boolean"
+     },
+     "endpoints": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "host_id": {
+      "type": "string"
+     },
+     "icon": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "iroh_direct_addrs": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "iroh_relay_urls": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "label": {
+      "type": "string"
+     },
+     "registry_account": {
+      "type": "string"
+     },
+     "registry_credential_issued_at_unix": {
+      "type": "integer"
+     },
+     "registry_credential_version": {
+      "type": "string"
+     },
+     "registry_managed": {
+      "type": "boolean"
+     },
+     "remote_desktop_mode": {
+      "enum": [
+       "auto",
+       "kong",
+       "appleshare"
+      ],
+      "type": "string"
+     },
+     "source": {
+      "type": "string"
+     },
+     "ssh_agent": {
+      "type": "string"
+     },
+     "token": {
+      "type": "string"
+     },
+     "updated_at": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "host_id": {
+    "type": "string"
+   },
+   "icon": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   },
+   "iroh_direct_addrs": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "iroh_relay_urls": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "label": {
+    "type": "string"
+   },
+   "registry_account": {
+    "type": "string"
+   },
+   "registry_credential_issued_at_unix": {
+    "type": "integer"
+   },
+   "registry_credential_version": {
+    "type": "string"
+   },
+   "registry_managed": {
+    "type": "boolean"
+   },
+   "remote_desktop_mode": {
+    "enum": [
+     "auto",
+     "kong",
+     "appleshare"
+    ],
+    "type": "string"
+   },
+   "source": {
+    "type": "string"
+   },
+   "ssh_agent": {
+    "type": "string"
+   },
+   "token": {
+    "type": "string"
+   },
+   "updated_at": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "hosts.remove": {
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "label": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "kong.cli.add_to_path": {
+  "properties": {},
+  "type": "object"
+ },
+ "kong.cli.install": {
+  "properties": {},
+  "type": "object"
+ },
+ "kong.cli.status": {
+  "properties": {},
+  "type": "object"
+ },
+ "kong.cli.uninstall": {
+  "properties": {},
+  "type": "object"
+ },
+ "liveactivity.status": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.icloud.sync": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.network.login": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.network.logout": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.network.rename": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.pairing.cancel": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.pairing.create": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.pairing.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.pairing.mint": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.pairing.revoke": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.pairing.update": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.settings.update": {
+  "properties": {},
+  "type": "object"
+ },
+ "management.status": {
+  "properties": {},
+  "type": "object"
+ },
+ "mesh.device.labels.set": {
+  "properties": {
+   "labels": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "mesh.device.resources": {
+  "properties": {
+   "project_root": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "mesh.link.status": {
+  "properties": {
+   "node_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "mesh.links.stats": {
+  "properties": {},
+  "type": "object"
+ },
+ "mesh.nodes.list": {
+  "properties": {
+   "status_only": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "mesh.wol.wake": {
+  "properties": {
+   "label": {
+    "type": "string"
+   },
+   "node_id": {
+    "type": "string"
+   },
+   "relay": {
+    "type": "boolean"
+   },
+   "target": {
+    "type": "string"
+   },
+   "wol_targets": {
+    "items": {
+     "properties": {
+      "broadcast": {
+       "type": "string"
+      },
+      "interface": {
+       "type": "string"
+      },
+      "mac": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "plugin.translation.cache.clear": {
+  "properties": {},
+  "type": "object"
+ },
+ "plugin.translation.cache.stats": {
+  "properties": {},
+  "type": "object"
+ },
+ "plugin.translation.cancel_item": {
+  "properties": {
+   "item_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "plugin.translation.models": {
+  "properties": {
+   "api_key": {
+    "type": "string"
+   },
+   "base_url": {
+    "type": "string"
+   },
+   "provider_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "plugin.translation.retranslate_item": {
+  "properties": {
+   "answered_input": {
+    "properties": {
+     "answers": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "object"
+     },
+     "at_ms": {
+      "type": "integer"
+     },
+     "extension_overlays": {
+      "additionalProperties": {
+       "properties": {
+        "answer_originals": {
+         "additionalProperties": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "type": "object"
+        },
+        "answer_translated": {
+         "additionalProperties": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "type": "object"
+        },
+        "elicitation_fields": {
+         "items": {
+          "properties": {
+           "description": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           },
+           "option_labels": {
+            "items": {
+             "type": "string"
+            },
+            "type": "array"
+           },
+           "title": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "error": {
+         "type": "string"
+        },
+        "kind": {
+         "description": "\"user_translation\" | \"assistant_translation\" | \"request_translation\"",
+         "type": "string"
+        },
+        "original_text": {
+         "type": "string"
+        },
+        "phrases": {
+         "items": {
+          "properties": {
+           "example": {
+            "type": "string"
+           },
+           "expression": {
+            "type": "string"
+           },
+           "meaning": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "plugin_id": {
+         "type": "string"
+        },
+        "provider_key": {
+         "type": "string"
+        },
+        "questions": {
+         "items": {
+          "properties": {
+           "header": {
+            "type": "string"
+           },
+           "id": {
+            "type": "string"
+           },
+           "options": {
+            "items": {
+             "properties": {
+              "description": {
+               "type": "string"
+              },
+              "label": {
+               "type": "string"
+              }
+             },
+             "type": "object"
+            },
+            "type": "array"
+           },
+           "question": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "reading_text": {
+         "type": "string"
+        },
+        "reason": {
+         "type": "string"
+        },
+        "source_lang": {
+         "type": "string"
+        },
+        "status": {
+         "description": "\"translating\" | \"ready\" | \"error\"",
+         "type": "string"
+        },
+        "target_lang": {
+         "type": "string"
+        },
+        "translated_text": {
+         "type": "string"
+        },
+        "updated_at_ms": {
+         "type": "integer"
+        }
+       },
+       "type": "object"
+      },
+      "type": "object"
+     },
+     "handler_attribution": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "item_id": {
+      "type": "string"
+     },
+     "questions": {
+      "items": {
+       "properties": {
+        "choicesOnly": {
+         "type": "boolean"
+        },
+        "header": {
+         "type": "string"
+        },
+        "id": {
+         "type": "string"
+        },
+        "isMultiSelect": {
+         "type": "boolean"
+        },
+        "isOther": {
+         "type": "boolean"
+        },
+        "isSecret": {
+         "type": "boolean"
+        },
+        "optional": {
+         "type": "boolean"
+        },
+        "options": {
+         "items": {
+          "properties": {
+           "description": {
+            "type": "string"
+           },
+           "label": {
+            "type": "string"
+           },
+           "preview": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "question": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "turn_id": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "force": {
+    "type": "boolean"
+   },
+   "item_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "text": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "plugin.translation.retranslate_request": {
+  "properties": {
+   "answered_input": {
+    "properties": {
+     "answers": {
+      "additionalProperties": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "object"
+     },
+     "at_ms": {
+      "type": "integer"
+     },
+     "extension_overlays": {
+      "additionalProperties": {
+       "properties": {
+        "answer_originals": {
+         "additionalProperties": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "type": "object"
+        },
+        "answer_translated": {
+         "additionalProperties": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "type": "object"
+        },
+        "elicitation_fields": {
+         "items": {
+          "properties": {
+           "description": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           },
+           "option_labels": {
+            "items": {
+             "type": "string"
+            },
+            "type": "array"
+           },
+           "title": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "error": {
+         "type": "string"
+        },
+        "kind": {
+         "description": "\"user_translation\" | \"assistant_translation\" | \"request_translation\"",
+         "type": "string"
+        },
+        "original_text": {
+         "type": "string"
+        },
+        "phrases": {
+         "items": {
+          "properties": {
+           "example": {
+            "type": "string"
+           },
+           "expression": {
+            "type": "string"
+           },
+           "meaning": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "plugin_id": {
+         "type": "string"
+        },
+        "provider_key": {
+         "type": "string"
+        },
+        "questions": {
+         "items": {
+          "properties": {
+           "header": {
+            "type": "string"
+           },
+           "id": {
+            "type": "string"
+           },
+           "options": {
+            "items": {
+             "properties": {
+              "description": {
+               "type": "string"
+              },
+              "label": {
+               "type": "string"
+              }
+             },
+             "type": "object"
+            },
+            "type": "array"
+           },
+           "question": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "reading_text": {
+         "type": "string"
+        },
+        "reason": {
+         "type": "string"
+        },
+        "source_lang": {
+         "type": "string"
+        },
+        "status": {
+         "description": "\"translating\" | \"ready\" | \"error\"",
+         "type": "string"
+        },
+        "target_lang": {
+         "type": "string"
+        },
+        "translated_text": {
+         "type": "string"
+        },
+        "updated_at_ms": {
+         "type": "integer"
+        }
+       },
+       "type": "object"
+      },
+      "type": "object"
+     },
+     "handler_attribution": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "item_id": {
+      "type": "string"
+     },
+     "questions": {
+      "items": {
+       "properties": {
+        "choicesOnly": {
+         "type": "boolean"
+        },
+        "header": {
+         "type": "string"
+        },
+        "id": {
+         "type": "string"
+        },
+        "isMultiSelect": {
+         "type": "boolean"
+        },
+        "isOther": {
+         "type": "boolean"
+        },
+        "isSecret": {
+         "type": "boolean"
+        },
+        "optional": {
+         "type": "boolean"
+        },
+        "options": {
+         "items": {
+          "properties": {
+           "description": {
+            "type": "string"
+           },
+           "label": {
+            "type": "string"
+           },
+           "preview": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "question": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "turn_id": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "force": {
+    "type": "boolean"
+   },
+   "request": {
+    "properties": {
+     "allowSessionScope": {
+      "type": "boolean"
+     },
+     "changes": {
+      "items": {
+       "properties": {
+        "additions": {
+         "type": "integer"
+        },
+        "deletions": {
+         "type": "integer"
+        },
+        "diff": {
+         "type": "string"
+        },
+        "kind": {
+         "description": "\"add\", \"delete\", \"update\"",
+         "type": "string"
+        },
+        "move_path": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "command": {
+      "type": "string"
+     },
+     "createdAt": {
+      "type": "integer"
+     },
+     "cwd": {
+      "type": "string"
+     },
+     "elicitationFields": {
+      "items": {
+       "properties": {
+        "default": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "description": {
+         "type": "string"
+        },
+        "format": {
+         "type": "string"
+        },
+        "isSecret": {
+         "type": "boolean"
+        },
+        "maxItems": {
+         "type": "integer"
+        },
+        "maxLength": {
+         "type": "integer"
+        },
+        "maxValue": {
+         "type": "number"
+        },
+        "minItems": {
+         "type": "integer"
+        },
+        "minLength": {
+         "type": "integer"
+        },
+        "minValue": {
+         "type": "number"
+        },
+        "name": {
+         "type": "string"
+        },
+        "options": {
+         "items": {
+          "properties": {
+           "label": {
+            "type": "string"
+           },
+           "value": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "required": {
+         "type": "boolean"
+        },
+        "title": {
+         "type": "string"
+        },
+        "type": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "elicitationMode": {
+      "type": "string"
+     },
+     "elicitationUrl": {
+      "type": "string"
+     },
+     "execpolicyAmendment": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "extension_overlays": {
+      "additionalProperties": {
+       "properties": {
+        "answer_originals": {
+         "additionalProperties": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "type": "object"
+        },
+        "answer_translated": {
+         "additionalProperties": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "type": "object"
+        },
+        "elicitation_fields": {
+         "items": {
+          "properties": {
+           "description": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           },
+           "option_labels": {
+            "items": {
+             "type": "string"
+            },
+            "type": "array"
+           },
+           "title": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "error": {
+         "type": "string"
+        },
+        "kind": {
+         "description": "\"user_translation\" | \"assistant_translation\" | \"request_translation\"",
+         "type": "string"
+        },
+        "original_text": {
+         "type": "string"
+        },
+        "phrases": {
+         "items": {
+          "properties": {
+           "example": {
+            "type": "string"
+           },
+           "expression": {
+            "type": "string"
+           },
+           "meaning": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "plugin_id": {
+         "type": "string"
+        },
+        "provider_key": {
+         "type": "string"
+        },
+        "questions": {
+         "items": {
+          "properties": {
+           "header": {
+            "type": "string"
+           },
+           "id": {
+            "type": "string"
+           },
+           "options": {
+            "items": {
+             "properties": {
+              "description": {
+               "type": "string"
+              },
+              "label": {
+               "type": "string"
+              }
+             },
+             "type": "object"
+            },
+            "type": "array"
+           },
+           "question": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "reading_text": {
+         "type": "string"
+        },
+        "reason": {
+         "type": "string"
+        },
+        "source_lang": {
+         "type": "string"
+        },
+        "status": {
+         "description": "\"translating\" | \"ready\" | \"error\"",
+         "type": "string"
+        },
+        "target_lang": {
+         "type": "string"
+        },
+        "translated_text": {
+         "type": "string"
+        },
+        "updated_at_ms": {
+         "type": "integer"
+        }
+       },
+       "type": "object"
+      },
+      "type": "object"
+     },
+     "forwardedToDispatcher": {
+      "type": "boolean"
+     },
+     "grantRoot": {
+      "type": "string"
+     },
+     "handlerAttribution": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "itemId": {
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "commandExecution",
+       "fileChange",
+       "permissions",
+       "userInput",
+       "mcpElicitation",
+       "dynamicToolCall"
+      ],
+      "type": "string"
+     },
+     "networkHost": {
+      "type": "string"
+     },
+     "networkPolicyAmendment": {
+      "properties": {
+       "action": {
+        "description": "\"allow\" or \"deny\"",
+        "type": "string"
+       },
+       "host": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "networkProtocol": {
+      "type": "string"
+     },
+     "permissions": {
+      "properties": {
+       "macosSummary": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "networkHosts": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "readRoots": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "writeRoots": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "pushHooks": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "questions": {
+      "items": {
+       "properties": {
+        "choicesOnly": {
+         "type": "boolean"
+        },
+        "header": {
+         "type": "string"
+        },
+        "id": {
+         "type": "string"
+        },
+        "isMultiSelect": {
+         "type": "boolean"
+        },
+        "isOther": {
+         "type": "boolean"
+        },
+        "isSecret": {
+         "type": "boolean"
+        },
+        "optional": {
+         "type": "boolean"
+        },
+        "options": {
+         "items": {
+          "properties": {
+           "description": {
+            "type": "string"
+           },
+           "label": {
+            "type": "string"
+           },
+           "preview": {
+            "type": "string"
+           }
+          },
+          "type": "object"
+         },
+         "type": "array"
+        },
+        "question": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "serverName": {
+      "type": "string"
+     },
+     "sessionId": {
+      "type": "string"
+     },
+     "sessionScopeWarning": {
+      "type": "string"
+     },
+     "subagentSessionId": {
+      "type": "string"
+     },
+     "subagentTitle": {
+      "type": "string"
+     },
+     "threadId": {
+      "type": "string"
+     },
+     "toolArguments": {
+      "type": "string"
+     },
+     "toolName": {
+      "type": "string"
+     },
+     "toolNamespace": {
+      "type": "string"
+     },
+     "turnId": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "request_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "plugin.translation.test": {
+  "properties": {
+   "api_key": {
+    "type": "string"
+   },
+   "base_url": {
+    "type": "string"
+   },
+   "model": {
+    "type": "string"
+   },
+   "provider_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "plugin.translation.translate": {
+  "properties": {
+   "batch": {
+    "items": {
+     "properties": {
+      "is_quote": {
+       "type": "boolean"
+      },
+      "text": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "context_hint": {
+    "type": "string"
+   },
+   "force": {
+    "type": "boolean"
+   },
+   "learning": {
+    "type": "boolean"
+   },
+   "op": {
+    "description": "\"to_english\" | \"analyze_chinese\"",
+    "type": "string"
+   },
+   "text": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "portfwd.close": {
+  "properties": {
+   "rule_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "portfwd.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "portfwd.open": {
+  "properties": {
+   "local_bind": {
+    "type": "string"
+   },
+   "node_id": {
+    "type": "string"
+   },
+   "rule_id": {
+    "type": "string"
+   },
+   "target_host": {
+    "type": "string"
+   },
+   "target_port": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "provider.auth.cancel": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.auth.configure": {
+  "properties": {
+   "config": {},
+   "driver": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.auth.login": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "instance_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.auth.logout": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "instance_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.binary.auto_check": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "force": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "provider.binary.cancel": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "operation_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.binary.check_updates": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.binary.configure": {
+  "properties": {
+   "check_interval_hours": {
+    "type": "number"
+   },
+   "config": {
+    "properties": {
+     "auto_update_engines": {
+      "type": "boolean"
+     },
+     "channel": {
+      "description": "\"stable\", \"beta\"",
+      "type": "string"
+     },
+     "check_interval_hours": {
+      "description": "1..24, default 1",
+      "type": "number"
+     },
+     "custom_binary_path": {
+      "type": "string"
+     },
+     "mode": {
+      "description": "\"auto\", \"managed\", \"custom\"",
+      "type": "string"
+     },
+     "update_policy": {
+      "description": "\"check\", \"auto\", \"manual\"",
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "driver": {
+    "type": "string"
+   },
+   "update_policy": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.binary.install": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "reinstall": {
+    "type": "boolean"
+   },
+   "version": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.binary.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "provider.binary.status": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.binary.uninstall": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.binary.update": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.configure": {
+  "properties": {
+   "config": {},
+   "driver": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.external_sessions.list": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "include_archived": {
+    "type": "boolean"
+   },
+   "project_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.external_sessions.sync": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "include_archived": {
+    "type": "boolean"
+   },
+   "project_id": {
+    "type": "string"
+   },
+   "thread_ids": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "provider.hooks.list": {
+  "properties": {
+   "cwds": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "driver": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "thread_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.hooks.set_enabled": {
+  "properties": {
+   "cwds": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "driver": {
+    "type": "string"
+   },
+   "enabled": {
+    "type": "boolean"
+   },
+   "key": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "thread_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.hooks.trust": {
+  "properties": {
+   "all": {
+    "type": "boolean"
+   },
+   "cwds": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "driver": {
+    "type": "string"
+   },
+   "keys": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "targets": {
+    "items": {
+     "properties": {
+      "current_hash": {
+       "type": "string"
+      },
+      "key": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "thread_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.instances.remove": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.instances.select": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.instances.upsert": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "instance": {}
+  },
+  "type": "object"
+ },
+ "provider.mcp.authenticate": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "server_name": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.mcp.reconnect": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "server_name": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.models.list": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "instance_id": {
+    "type": "string"
+   },
+   "refresh": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "provider.refresh": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "force": {
+    "type": "boolean"
+   },
+   "instance_id": {
+    "type": "string"
+   },
+   "refresh_models": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "provider.runtime.restart": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "force": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "provider.runtime_mode_limits": {
+  "properties": {
+   "cwd": {
+    "type": "string"
+   },
+   "driver": {
+    "type": "string"
+   },
+   "instance_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.status": {
+  "properties": {
+   "cached": {
+    "type": "boolean"
+   },
+   "driver": {
+    "type": "string"
+   },
+   "instance_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "provider.task.stop": {
+  "properties": {
+   "driver": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "task_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remote.exec": {
+  "properties": {
+   "command": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "cwd": {
+    "type": "string"
+   },
+   "env": {
+    "additionalProperties": {
+     "type": "string"
+    },
+    "type": "object"
+   },
+   "max_output_bytes": {
+    "type": "integer"
+   },
+   "shell": {
+    "type": "string"
+   },
+   "stdin": {
+    "type": "string"
+   },
+   "timeout_ms": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "remote.trust": {
+  "properties": {
+   "host": {
+    "type": "string"
+   },
+   "list": {
+    "type": "boolean"
+   },
+   "trusted": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.app.open": {
+  "properties": {
+   "bundle_id": {
+    "type": "string"
+   },
+   "path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.apps": {
+  "properties": {
+   "include_icons": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.audio.host_mute": {
+  "properties": {
+   "muted": {
+    "type": "boolean"
+   },
+   "persist_auto": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.audit.list": {
+  "properties": {
+   "limit": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.capture.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.control.acquire": {
+  "properties": {
+   "mode": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.control.release": {
+  "properties": {
+   "lease_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.device.set_permissions": {
+  "properties": {
+   "client_id": {
+    "type": "string"
+   },
+   "desktop_device_id": {
+    "type": "string"
+   },
+   "host_desktop_control": {
+    "type": "boolean"
+   },
+   "host_screen_view": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.display.modes": {
+  "properties": {
+   "display_id": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.display.restore_modes": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.display.set_mode": {
+  "properties": {
+   "display_id": {
+    "type": "integer"
+   },
+   "height": {
+    "type": "integer"
+   },
+   "hidpi": {
+    "type": "boolean"
+   },
+   "width": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.display.virtual.destroy": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.display.virtual.ensure": {
+  "properties": {
+   "height": {
+    "type": "integer"
+   },
+   "hidpi": {
+    "type": "boolean"
+   },
+   "width": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.displays": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.doctor": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.file.save_desktop": {
+  "properties": {
+   "filename": {
+    "type": "string"
+   },
+   "lease_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "upload_path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.guide": {
+  "properties": {
+   "permission": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.input.send": {
+  "properties": {
+   "events": {
+    "items": {
+     "properties": {
+      "button": {
+       "description": "left, right, middle",
+       "type": "string"
+      },
+      "clicks": {
+       "type": "integer"
+      },
+      "delta_x": {
+       "type": "number"
+      },
+      "delta_y": {
+       "type": "number"
+      },
+      "display_id": {
+       "type": "integer"
+      },
+      "has_key_code": {
+       "type": "boolean"
+      },
+      "key": {
+       "type": "string"
+      },
+      "key_code": {
+       "description": "raw macOS CGKeyCode (0..255)",
+       "type": "integer"
+      },
+      "kind": {
+       "description": "mouse_move, mouse_down, mouse_up, scroll, key_down, key_up, text",
+       "type": "string"
+      },
+      "modifiers": {
+       "description": "cmd, ctrl, alt, shift, fn",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "precise": {
+       "description": "continuous trackpad/pixel scroll vs discrete wheel",
+       "type": "boolean"
+      },
+      "repeat": {
+       "type": "boolean"
+      },
+      "scroll_phase": {
+       "description": "began, changed, ended, cancelled, momentum",
+       "type": "string"
+      },
+      "seq": {
+       "type": "integer"
+      },
+      "text": {
+       "type": "string"
+      },
+      "x": {
+       "description": "0..1 normalized",
+       "type": "number"
+      },
+      "y": {
+       "type": "number"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   },
+   "lease_id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.lock": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.open_settings": {
+  "properties": {
+   "permission": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.prelogin.install": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.prelogin.uninstall": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.privacy.set": {
+  "properties": {
+   "mode": {
+    "enum": [
+     "off",
+     "curtain",
+     "screen_off"
+    ],
+    "type": "string"
+   },
+   "persist_auto": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.privacy.status": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.request": {
+  "properties": {
+   "permission": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.screen_sharing.open": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.settings.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.settings.set": {
+  "properties": {
+   "allow_local_screen_view": {
+    "type": "boolean"
+   },
+   "audit_retention_days": {
+    "type": "integer"
+   },
+   "auto_lock_on_disconnect": {
+    "type": "boolean"
+   },
+   "auto_unlock_enabled": {
+    "type": "boolean"
+   },
+   "keep_awake": {
+    "type": "boolean"
+   },
+   "max_session_minutes": {
+    "type": "integer"
+   },
+   "mute_host_on_remote": {
+    "type": "boolean"
+   },
+   "port_forward_allow_lan": {
+    "type": "boolean"
+   },
+   "privacy_auto_mode": {
+    "enum": [
+     "off",
+     "curtain",
+     "screen_off"
+    ],
+    "type": "string"
+   },
+   "prompted_identities": {
+    "additionalProperties": {
+     "properties": {
+      "accessibility": {
+       "type": "boolean"
+      },
+      "screen_recording": {
+       "type": "boolean"
+      },
+      "updated_at": {
+       "format": "date-time",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "object"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.status": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.stop_all": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.unlock": {
+  "properties": {
+   "password": {
+    "type": "string"
+   },
+   "save": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.unlock.configure": {
+  "properties": {
+   "auto_lock_on_disconnect": {
+    "type": "boolean"
+   },
+   "auto_unlock_enabled": {
+    "type": "boolean"
+   },
+   "clear_password": {
+    "type": "boolean"
+   },
+   "keep_awake": {
+    "type": "boolean"
+   },
+   "password": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.window.action": {
+  "properties": {
+   "action": {
+    "type": "string"
+   },
+   "pid": {
+    "type": "integer"
+   },
+   "window_id": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.window.focus": {
+  "properties": {
+   "display_id": {
+    "type": "integer"
+   },
+   "fit": {
+    "type": "boolean"
+   },
+   "pid": {
+    "type": "integer"
+   },
+   "window_id": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.window.restore": {
+  "properties": {},
+  "type": "object"
+ },
+ "remotehost.window.snapshot": {
+  "properties": {
+   "window_id": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "remotehost.windows": {
+  "properties": {
+   "display_id": {
+    "type": "integer"
+   },
+   "on_screen_only": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "server.status": {
+  "properties": {},
+  "type": "object"
+ },
+ "ssh.agents.list": {
+  "properties": {
+   "custom_paths": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "ssh.config.capabilities": {
+  "properties": {
+   "config_path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "ssh.config.hosts": {
+  "properties": {
+   "config_path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "ssh.config.set_term_guard": {
+  "properties": {
+   "config_path": {
+    "type": "string"
+   },
+   "enabled": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "terminal.bind_session": {
+  "properties": {
+   "agent_session_id": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   },
+   "terminal_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "terminal.clear": {
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "terminal_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "terminal.close": {
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "terminal_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "terminal.create": {
+  "properties": {
+   "agent_session_id": {
+    "type": "string"
+   },
+   "cols": {
+    "type": "integer"
+   },
+   "command": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "cursor": {
+    "description": "\"block\"|\"bar\"|\"underline\"",
+    "type": "string"
+   },
+   "cwd": {
+    "type": "string"
+   },
+   "env": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "id": {
+    "type": "string"
+   },
+   "no_blink": {
+    "type": "boolean"
+   },
+   "project_id": {
+    "type": "string"
+   },
+   "rows": {
+    "type": "integer"
+   },
+   "scrollback": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "terminal.get": {
+  "properties": {
+   "id": {
+    "type": "string"
+   },
+   "terminal_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "terminal.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "terminal.resize": {
+  "properties": {
+   "cell_height": {
+    "type": "integer"
+   },
+   "cell_width": {
+    "type": "integer"
+   },
+   "cols": {
+    "type": "integer"
+   },
+   "id": {
+    "type": "string"
+   },
+   "rows": {
+    "type": "integer"
+   },
+   "terminal_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "terminal.restart": {
+  "properties": {
+   "command": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "cwd": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   },
+   "terminal_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "usage.limits": {
+  "properties": {
+   "refresh": {
+    "type": "boolean"
+   }
+  },
+  "type": "object"
+ },
+ "usage.limits.consumeResetCredit": {
+  "properties": {
+   "accountId": {
+    "type": "string"
+   },
+   "accountKey": {
+    "type": "string"
+   },
+   "creditId": {
+    "type": "string"
+   },
+   "driver": {
+    "enum": [
+     "codex",
+     "claude",
+     "grok",
+     "cursor",
+     "opencode",
+     "antigravity",
+     "pi",
+     "muse"
+    ],
+    "type": "string"
+   },
+   "requestId": {
+    "type": "string"
+   },
+   "sourceId": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "usage.settings.update": {
+  "properties": {
+   "clearModelFilter": {
+    "type": "boolean"
+   },
+   "limitSources": {
+    "additionalProperties": {
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "hasKey": {
+       "type": "boolean"
+      },
+      "kind": {
+       "description": "\"cliproxy\"",
+       "type": "string"
+      },
+      "label": {
+       "type": "string"
+      },
+      "managementKey": {
+       "type": "string"
+      },
+      "url": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "object"
+   },
+   "modelAliases": {
+    "additionalProperties": {
+     "type": "string"
+    },
+    "type": "object"
+   },
+   "modelFilter": {
+    "properties": {
+     "exclude": {
+      "items": {
+       "properties": {
+        "model": {
+         "type": "string"
+        },
+        "provider": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "include": {
+      "items": {
+       "properties": {
+        "model": {
+         "type": "string"
+        },
+        "provider": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "priceOverrides": {
+    "additionalProperties": {
+     "properties": {
+      "cacheReadCostPerMillionTokens": {
+       "type": "number"
+      },
+      "cacheWriteCostPerMillionTokens": {
+       "type": "number"
+      },
+      "inputCostPerMillionTokens": {
+       "type": "number"
+      },
+      "outputCostPerMillionTokens": {
+       "type": "number"
+      }
+     },
+     "type": "object"
+    },
+    "type": "object"
+   },
+   "retentionDays": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "usage.summary": {
+  "properties": {
+   "forceRefresh": {
+    "type": "boolean"
+   },
+   "modelFilter": {
+    "properties": {
+     "exclude": {
+      "items": {
+       "properties": {
+        "model": {
+         "type": "string"
+        },
+        "provider": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "include": {
+      "items": {
+       "properties": {
+        "model": {
+         "type": "string"
+        },
+        "provider": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "type": "object"
+   },
+   "resolution": {
+    "enum": [
+     "day",
+     "hour"
+    ],
+    "type": "string"
+   },
+   "sinceDay": {
+    "type": "string"
+   },
+   "sinceTime": {
+    "type": "string"
+   },
+   "timeZone": {
+    "type": "string"
+   },
+   "untilDay": {
+    "type": "string"
+   },
+   "untilTime": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "workspace.exec": {
+  "properties": {
+   "argv": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "attachment_id": {
+    "type": "string"
+   },
+   "capability_token": {
+    "type": "string"
+   },
+   "command": {
+    "type": "string"
+   },
+   "cwd": {
+    "description": "relative to workspace root or mount path",
+    "type": "string"
+   },
+   "env": {
+    "additionalProperties": {
+     "type": "string"
+    },
+    "type": "object"
+   },
+   "max_bytes": {
+    "type": "integer"
+   },
+   "min_write_seq": {
+    "type": "integer"
+   },
+   "mount_root": {
+    "description": "Runner mount root for bidirectional path mapping",
+    "type": "string"
+   },
+   "timeout_ms": {
+    "type": "integer"
+   }
+  },
+  "type": "object"
+ },
+ "workspace.git": {
+  "properties": {
+   "action": {
+    "description": "\"status\" | \"diff\" | \"summary\" | \"branches\" | \"log\" | \"stage\" | \"commit\" | \"checkout\"",
+    "type": "string"
+   },
+   "attachment_id": {
+    "type": "string"
+   },
+   "base_ref": {
+    "type": "string"
+   },
+   "branch": {
+    "type": "string"
+   },
+   "capability_token": {
+    "type": "string"
+   },
+   "create": {
+    "type": "boolean"
+   },
+   "file": {
+    "type": "string"
+   },
+   "limit": {
+    "type": "integer"
+   },
+   "message": {
+    "type": "string"
+   },
+   "min_write_seq": {
+    "type": "integer"
+   },
+   "paths": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "workspace.layout.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "workspace.layout.put": {
+  "properties": {
+   "layout": {}
+  },
+  "type": "object"
+ },
+ "workspace.ports.list": {
+  "properties": {
+   "root_path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "workspace.ports.stop": {
+  "properties": {
+   "pid": {
+    "type": "integer"
+   },
+   "root_path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "workspace.search": {
+  "properties": {
+   "attachment_id": {
+    "type": "string"
+   },
+   "capability_token": {
+    "type": "string"
+   },
+   "glob": {
+    "type": "string"
+   },
+   "ignore_case": {
+    "type": "boolean"
+   },
+   "kind": {
+    "description": "\"content\" (rg) | \"files\" (fd)",
+    "type": "string"
+   },
+   "max_results": {
+    "type": "integer"
+   },
+   "min_write_seq": {
+    "type": "integer"
+   },
+   "mount_root": {
+    "type": "string"
+   },
+   "path": {
+    "description": "relative sub-path or host path when \"*\" is enabled",
+    "type": "string"
+   },
+   "query": {
+    "type": "string"
+   },
+   "regex": {
+    "type": "boolean"
+   },
+   "root_alias": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "worktree.cleanup.run": {
+  "properties": {
+   "dry_run": {
+    "type": "boolean"
+   },
+   "project_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "worktree.remove": {
+  "properties": {
+   "force": {
+    "type": "boolean"
+   },
+   "project_root": {
+    "type": "string"
+   },
+   "worktree_path": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "worktree.settings.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "worktree.settings.update": {
+  "properties": {
+   "branch_name_instructions": {
+    "type": "string"
+   },
+   "branch_name_prefix": {
+    "type": "string"
+   },
+   "branch_naming_mode": {
+    "type": "string"
+   },
+   "cleanup": {
+    "properties": {
+     "worktree_after_days": {
+      "type": "integer"
+     },
+     "worktree_keep_when": {
+      "type": "string"
+     },
+     "worktree_on_delete": {
+      "type": "boolean"
+     },
+     "worktree_on_merge": {
+      "type": "boolean"
+     },
+     "worktree_settled_after_days": {
+      "type": "integer"
+     },
+     "worktree_unchanged": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "fast_checkout": {
+    "type": "boolean"
+   },
+   "new_worktrees_start_from_origin": {
+    "type": "boolean"
+   },
+   "previous_worktrees_directories": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "project_overrides": {
+    "additionalProperties": {
+     "properties": {
+      "branch_name_instructions": {
+       "type": "string"
+      },
+      "branch_name_prefix": {
+       "type": "string"
+      },
+      "branch_naming_mode": {
+       "type": "string"
+      },
+      "cleanup": {
+       "properties": {
+        "worktree_after_days": {
+         "type": "integer"
+        },
+        "worktree_keep_when": {
+         "type": "string"
+        },
+        "worktree_on_delete": {
+         "type": "boolean"
+        },
+        "worktree_on_merge": {
+         "type": "boolean"
+        },
+        "worktree_settled_after_days": {
+         "type": "integer"
+        },
+        "worktree_unchanged": {
+         "type": "boolean"
+        }
+       },
+       "type": "object"
+      },
+      "cleanup_mode": {
+       "description": "\"inherit\" | \"off\" | \"custom\"",
+       "type": "string"
+      },
+      "new_worktrees_start_from_origin": {
+       "type": "boolean"
+      },
+      "worktree_submodules": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "object"
+   },
+   "settings": {
+    "properties": {
+     "branch_name_instructions": {
+      "type": "string"
+     },
+     "branch_name_prefix": {
+      "type": "string"
+     },
+     "branch_naming_mode": {
+      "type": "string"
+     },
+     "cleanup": {
+      "properties": {
+       "worktree_after_days": {
+        "type": "integer"
+       },
+       "worktree_keep_when": {
+        "type": "string"
+       },
+       "worktree_on_delete": {
+        "type": "boolean"
+       },
+       "worktree_on_merge": {
+        "type": "boolean"
+       },
+       "worktree_settled_after_days": {
+        "type": "integer"
+       },
+       "worktree_unchanged": {
+        "type": "boolean"
+       }
+      },
+      "type": "object"
+     },
+     "fast_checkout": {
+      "type": "boolean"
+     },
+     "new_worktrees_start_from_origin": {
+      "type": "boolean"
+     },
+     "previous_worktrees_directories": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "project_overrides": {
+      "additionalProperties": {
+       "properties": {
+        "branch_name_instructions": {
+         "type": "string"
+        },
+        "branch_name_prefix": {
+         "type": "string"
+        },
+        "branch_naming_mode": {
+         "type": "string"
+        },
+        "cleanup": {
+         "properties": {
+          "worktree_after_days": {
+           "type": "integer"
+          },
+          "worktree_keep_when": {
+           "type": "string"
+          },
+          "worktree_on_delete": {
+           "type": "boolean"
+          },
+          "worktree_on_merge": {
+           "type": "boolean"
+          },
+          "worktree_settled_after_days": {
+           "type": "integer"
+          },
+          "worktree_unchanged": {
+           "type": "boolean"
+          }
+         },
+         "type": "object"
+        },
+        "cleanup_mode": {
+         "description": "\"inherit\" | \"off\" | \"custom\"",
+         "type": "string"
+        },
+        "new_worktrees_start_from_origin": {
+         "type": "boolean"
+        },
+        "worktree_submodules": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "object"
+     },
+     "worktree_submodules": {
+      "type": "string"
+     },
+     "worktrees_directory": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "worktree_submodules": {
+    "type": "string"
+   },
+   "worktrees_directory": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ }
+}

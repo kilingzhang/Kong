@@ -142,6 +142,23 @@ func TestResolveSchedulerEventCopyShowsDisplayText(t *testing.T) {
 	}
 }
 
+func TestBotChatEventsReadInTheUsersLanguage(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	for _, c := range []struct {
+		kind, stored, want string
+	}{
+		{agentproto.BotEventNewChat, "New chat", tx.BotsNewChat()},
+		{agentproto.BotEventChatRecreated, "This chat was recreated after its session was lost", tx.BotsChatRecreated()},
+	} {
+		title, detail := ResolveSchedulerEventCopy(tx, &agentproto.SchedulerEventMeta{
+			Module: agentproto.SchedulerModuleBot, EventKind: c.kind, Title: c.stored,
+		}, c.stored, "")
+		if title != c.want || detail != "" || title == c.stored {
+			t.Fatalf("%s: title=%q detail=%q, want %q", c.kind, title, detail, c.want)
+		}
+	}
+}
+
 func TestSessionStatusLabel(t *testing.T) {
 	tx := locales.In("en")
 	if got := SessionStatusLabel(tx, "", "idle", false, 0, nil); got != tx.SchedOrcPhaseInactive() {

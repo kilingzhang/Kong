@@ -433,7 +433,7 @@ func (a *Controller) agentExecuteSlashRollback(blk *kit.UIBlock) {
 	}
 	sv := a.State.Sessions[blk.SessionID]
 	sess, hasSess := a.AgentFindSession(blk.SessionID)
-	if (sv != nil && (sv.Status == "running" || sv.RewindInFlight > 0)) || (hasSess && (sess.HasActiveWork() || sess.IsSubagent())) {
+	if (sv != nil && (sv.Status == "running" || sv.RewindInFlight > 0)) || (hasSess && (sess.HasActiveWork() || sess.IsSubagent() || sess.IsBotChat())) {
 		return
 	}
 	// Route /rollback through the same confirmation dialog as the turn Revert button.

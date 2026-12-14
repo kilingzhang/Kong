@@ -930,10 +930,11 @@ func (d *Driver) OnSessionUnarchived(ctx context.Context, sess agentproto.Sessio
 	cancel()
 }
 
-// OnSessionDeleted deletes all Codex native threads associated with sess upstream.
+// OnSessionDeleted deletes all Codex native threads associated with sess upstream,
+// including the earlier threads a bot chat set aside.
 func (d *Driver) OnSessionDeleted(ctx context.Context, sess agentproto.Session) {
 	proc, _, ok := d.currentProc()
-	for _, pt := range sess.ProviderThreads {
+	for _, pt := range slices.Concat(sess.EarlierThreads, sess.ProviderThreads) {
 		if !strings.EqualFold(strings.TrimSpace(pt.Driver), agentproto.DriverCodex) {
 			continue
 		}

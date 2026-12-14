@@ -6,6 +6,7 @@ import (
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -189,15 +190,19 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 	}
 	defs = a.appendProviderSlashDefs(defs, slashSID, effEngine, projSkills, tx)
 	if blk != nil && blk.SessionID != "" {
-		if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
-			kept := defs[:0]
-			for _, def := range defs {
-				if def.Id == agentSlashBtw || def.Id == AgentSlashFork {
-					continue
-				}
-				kept = append(kept, def)
+		if sess, ok := a.AgentFindSession(blk.SessionID); ok {
+			var drop []AgentSlashCmdID
+			switch {
+			case sess.IsBotChat():
+				// A bot chat is one permanent conversation: no new session,
+				// review, side chat, fork, or rewind.
+				drop = []AgentSlashCmdID{agentSlashNew, AgentSlashReview, agentSlashBtw, AgentSlashFork, AgentSlashRollback}
+			case sess.IsHiddenChild():
+				drop = []AgentSlashCmdID{agentSlashBtw, AgentSlashFork}
 			}
-			defs = kept
+			if len(drop) > 0 {
+				defs = slices.DeleteFunc(defs, func(def agentSlashDef) bool { return slices.Contains(drop, def.Id) })
+			}
 		}
 	}
 	return filterSlashPopupItems(defs, q)

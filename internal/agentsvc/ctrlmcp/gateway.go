@@ -269,6 +269,9 @@ func (g *Gateway) RegisterTool(decl ToolDecl, handler ToolHandler) error {
 		if decl.DescribeForSession == nil {
 			decl.DescribeForSession = builtin.DescribeForSession
 		}
+		if !decl.NoEnginePrompt {
+			decl.NoEnginePrompt = builtin.NoEnginePrompt
+		}
 	}
 	decl = normalizeToolDecl(decl)
 
@@ -906,6 +909,7 @@ func cloneSession(s *agentproto.Session) *agentproto.Session {
 	cp.SideChat = s.SideChat.Clone()
 	cp.ProviderSubagent = s.ProviderSubagent.Clone()
 	cp.ProviderThreads = slices.Clone(s.ProviderThreads)
+	cp.EarlierThreads = slices.Clone(s.EarlierThreads)
 	if s.PendingHandoff != nil {
 		ph := *s.PendingHandoff
 		cp.PendingHandoff = &ph

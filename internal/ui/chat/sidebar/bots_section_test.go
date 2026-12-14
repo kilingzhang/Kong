@@ -70,17 +70,27 @@ func saveBotsShot(tt *ui.Tester, name string) {
 	}
 }
 
+func menuLabels(items []kit.ActionSheetItem) string {
+	var labels []string
+	for _, it := range items {
+		labels = append(labels, it.Label)
+	}
+	return strings.Join(labels, "|")
+}
+
 func TestSidebarBotsSectionRowsAndActions(t *testing.T) {
 	now := time.Now()
 	ms := now.Add(-time.Minute).UnixMilli()
-	chief := botView("b1", "Chief of staff", "Keeps watch over all your work", agentproto.BotStateQuiet, "Two PRs are ready for review", 0x5eed01, 1)
-	chief.UnreadCount = 1
+	// The assistant leads even when an extra bot is older.
+	assistant := botView("b1", "Assistant", "", agentproto.BotStateQuiet, "Two PRs are ready for review", 0x5eed01, 5)
+	assistant.Main = true
+	assistant.UnreadCount = 1
 	reviewer := botView("b2", "Reviewer", "Reviews every PR", agentproto.BotStateWorking, "", 0x5eed02, 2)
 	triage := botView("b3", "Triage", "", agentproto.BotStateNeedsYou, "Deploy is waiting for your approval", 0x5eed03, 3)
 	triage.AttentionCount = 2
 	paused := botView("b4", "Night shift", "Watches CI overnight", agentproto.BotStateQuiet, "", 0x5eed04, 4)
 	paused.Enabled = false
-	bots := newBotsTestController(chief, reviewer, triage, paused)
+	bots := newBotsTestController(assistant, reviewer, triage, paused)
 
 	proj := agentproto.Project{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}
 	host := &testHost{
@@ -89,7 +99,7 @@ func TestSidebarBotsSectionRowsAndActions(t *testing.T) {
 		motion:   int(kit.MotionOff),
 		sessions: []agentproto.Session{
 			{ID: "s1", ProjectID: proj.ID, Title: "Fix the sidebar", Status: "idle", CreatedAt: ms, UpdatedAt: ms},
-			{ID: "chat-b1", ProjectID: "proj-b1", Title: "Chief of staff", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}, BotID: "b1", CreatedAt: ms, UpdatedAt: ms},
+			{ID: "chat-b1", ProjectID: "proj-b1", Title: "Assistant", Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}, BotID: "b1", CreatedAt: ms, UpdatedAt: ms},
 			// Work the bot chat started has the hidden chat as its parent.
 			{ID: "w1", ProjectID: proj.ID, Title: "Bump the release notes", Status: "idle", BotID: "b1",
 				Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: "chat-b1"}, CreatedAt: ms - 1, UpdatedAt: ms - 1},
@@ -112,28 +122,39 @@ func TestSidebarBotsSectionRowsAndActions(t *testing.T) {
 	tt.Frame()
 	saveBotsShot(tt, "bots-section-light.png")
 
-	for _, name := range []string{"Chief of staff", "Reviewer", "Triage", "Night shift"} {
-		if _, ok := tt.AccessByRole(ui.RoleButton, name); !ok {
+	tx := host.Tx(nil)
+	var prevY float32 = -1
+	for _, name := range []string{"Assistant", "Reviewer", "Triage", "Night shift"} {
+		row, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok {
 			t.Fatalf("bot row %q not rendered", name)
 		}
+		if row.Bounds.Y <= prevY {
+			t.Fatalf("bot row %q out of order", name)
+		}
+		prevY = row.Bounds.Y
 	}
-	// The bot chat lives in the Bots section only, never in the session list.
+	// No section header and no + button: the assistant row is the top.
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.BotsNewBot()); ok {
+		t.Fatal("the list must not show a New bot button")
+	}
+	// The bot chat lives in the bot rows only, never in the session list.
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Fix the sidebar"); !ok {
 		t.Fatal("ordinary session row missing")
 	}
-	chiefRow, _ := tt.AccessByRole(ui.RoleButton, "Chief of staff")
+	assistantRow, _ := tt.AccessByRole(ui.RoleButton, "Assistant")
 	sessRow, _ := tt.AccessByRole(ui.RoleButton, "Fix the sidebar")
-	if sessRow.Bounds.Y <= chiefRow.Bounds.Y {
-		t.Fatalf("Bots section must sit above the session list: bot y=%v session y=%v", chiefRow.Bounds.Y, sessRow.Bounds.Y)
+	if sessRow.Bounds.Y <= prevY {
+		t.Fatalf("bot rows must sit above the session list: last bot y=%v session y=%v", prevY, sessRow.Bounds.Y)
 	}
 	count := 0
 	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, "Chief of staff") {
+		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, "Assistant") {
 			count++
 		}
 	}
 	if count != 1 {
-		t.Fatalf("bot chat should show once (Bots row only), got %d buttons", count)
+		t.Fatalf("bot chat should show once (bot row only), got %d buttons", count)
 	}
 	// Bot work never folds under the hidden chat: it is a row of its own.
 	workRow, ok := tt.AccessByRole(ui.RoleButton, "Bump the release notes")
@@ -141,7 +162,7 @@ func TestSidebarBotsSectionRowsAndActions(t *testing.T) {
 		t.Fatalf("bot work must be a top-level row like any session: found=%v work=%+v session=%+v", ok, workRow.Bounds, sessRow.Bounds)
 	}
 
-	tt.ClickAt(chiefRow.Bounds.X+chiefRow.Bounds.W/2, chiefRow.Bounds.Y+chiefRow.Bounds.H/2)
+	tt.ClickAt(assistantRow.Bounds.X+assistantRow.Bounds.W/2, assistantRow.Bounds.Y+assistantRow.Bounds.H/2)
 	tt.Frame()
 	if host.activeID != "chat-b1" {
 		t.Fatalf("clicking a bot row should open its chat, active=%q", host.activeID)
@@ -149,46 +170,22 @@ func TestSidebarBotsSectionRowsAndActions(t *testing.T) {
 	tt.Frame()
 	saveBotsShot(tt, "bots-section-light-active.png")
 
-	tx := host.Tx(nil)
-	add, ok := tt.AccessByRole(ui.RoleButton, tx.BotsNewBotTooltip())
-	if !ok {
-		t.Fatal("+ button missing")
+	// The assistant cannot be deleted from here; its menu adds extra bots.
+	items := host.menuBuilders["bot-row-actions-"+kit.LocalServerID+"-b1"]()
+	if got, want := menuLabels(items), tx.BotsActivity()+"|"+tx.BotsNewChat()+"|"+tx.BotsPause()+"||"+tx.BotsNewBot(); got != want {
+		t.Fatalf("assistant menu = %q, want %q", got, want)
 	}
-	tt.ClickAt(add.Bounds.X+add.Bounds.W/2, add.Bounds.Y+add.Bounds.H/2)
-	tt.Frame()
-	if len(host.botCalls) == 0 || host.botCalls[len(host.botCalls)-1] != "create" {
-		t.Fatalf("+ should open the create dialog, calls=%v", host.botCalls)
-	}
-
-	items := host.menuBuilders["bot-row-actions-"+kit.LocalServerID+"-b4"]()
-	var labels []string
-	for _, it := range items {
-		labels = append(labels, it.Label)
-	}
-	if got := strings.Join(labels, "|"); got != tx.BotsPage()+"|"+tx.BotsNewChat()+"|"+tx.BotsEnable()+"||"+tx.BotsDelete() {
-		t.Fatalf("context menu = %q", got)
+	items[0].Run()
+	items[4].Run()
+	items = host.menuBuilders["bot-row-actions-"+kit.LocalServerID+"-b4"]()
+	if got, want := menuLabels(items), tx.BotsActivity()+"|"+tx.BotsNewChat()+"|"+tx.BotsResume()+"||"+tx.BotsDelete(); got != want {
+		t.Fatalf("extra bot menu = %q, want %q", got, want)
 	}
 	items[2].Run()
 	items[4].Run()
-	if got := strings.Join(host.botCalls[1:], ","); got != "enabled:b4:true,delete:b4" {
+	if got := strings.Join(host.botCalls, ","); got != "activity:chat-b1,create,enabled:b4:true,delete:b4" {
 		t.Fatalf("menu actions = %q", got)
 	}
-
-	hdr, _ := tt.AccessByRole(ui.RoleButton, tx.BotsSectionTitle())
-	tt.ClickAt(hdr.Bounds.X+hdr.Bounds.W/2, hdr.Bounds.Y+hdr.Bounds.H/2)
-	tt.Frame()
-	if !shelves.Triage.BotsCollapsed {
-		t.Fatal("header click should fold the section")
-	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "Reviewer"); ok {
-		t.Fatal("folded section still shows rows")
-	}
-	folded, _ := tt.AccessByRole(ui.RoleButton, "Fix the sidebar")
-	if folded.Bounds.Y >= sessRow.Bounds.Y {
-		t.Fatalf("session list should move up when Bots fold: %v -> %v", sessRow.Bounds.Y, folded.Bounds.Y)
-	}
-	saveBotsShot(tt, "bots-section-light-folded.png")
-	shelves.Triage.BotsCollapsed = false
 
 	dark = true
 	host.activeID = ""
@@ -199,15 +196,16 @@ func TestSidebarBotsSectionRowsAndActions(t *testing.T) {
 	saveBotsShot(tt, "bots-section-dark-glass.png")
 }
 
-func TestSidebarBotsSectionEmptyAndHiddenStates(t *testing.T) {
+func TestSidebarBotsSectionGetStartedAndHiddenStates(t *testing.T) {
 	host := &testHost{motion: int(kit.MotionOff)}
 	shelves := ShelfState{}
 	host.shelvesRef = &shelves
 	host.projects = []agentproto.Project{{ID: "proj-1", Name: "Kong", RootPath: "/tmp/kong"}}
 	ctrl := New(host, &SearchState{ProjectFilterIDs: map[string]bool{}, MachineFilterIDs: map[string]bool{}}, &shelves, &PaletteState{}, new(string))
+	dark := false
 	render := func(c *ui.Context) {
-		th := &ui.Theme{}
-		p := kit.Colors(false)
+		th := &ui.Theme{Dark: dark}
+		p := kit.Colors(dark)
 		ui.Box(c).Fill().Background(p.SurfaceSubtle).Children(func() {
 			ctrl.RenderBody(c, th, p, kit.Metrics(false), 10)
 		})
@@ -215,28 +213,47 @@ func TestSidebarBotsSectionEmptyAndHiddenStates(t *testing.T) {
 	tt := ui.NewTester(render, 288, 360)
 	tt.Frame()
 	tx := host.Tx(nil)
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.BotsSectionTitle()); ok {
-		t.Fatal("Bots section should stay hidden until a host answers")
+	getStarted := func() (ui.AccessInfo, bool) {
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == tx.BotsAssistantName() && info.Description == tx.BotsAssistantGetStarted() {
+				return info, true
+			}
+		}
+		return ui.AccessInfo{}, false
+	}
+	if _, ok := getStarted(); ok {
+		t.Fatal("Get started should stay hidden until a host answers")
 	}
 
 	host.bots = agentchat.NewBotsController(fakeBotsHost{})
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.BotsSectionTitle()); ok {
-		t.Fatal("Bots section should stay hidden while the list loads")
+	if _, ok := getStarted(); ok {
+		t.Fatal("Get started should stay hidden while the list loads")
 	}
 	host.bots.ApplyList(kit.LocalServerID, agentproto.BotListResult{})
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleButton, tx.BotsSectionTitle()); !ok {
-		t.Fatal("Bots header missing after an empty list")
-	}
-	hint, ok := tt.AccessByRole(ui.RoleButton, tx.BotsCreate())
+	row, ok := getStarted()
 	if !ok {
-		t.Fatal("empty hint missing")
+		t.Fatal("Get started row missing after an empty list")
 	}
-	saveBotsShot(tt, "bots-section-empty.png")
-	tt.ClickAt(hint.Bounds.X+hint.Bounds.W/2, hint.Bounds.Y+hint.Bounds.H/2)
+	saveBotsShot(tt, "bots-section-get-started.png")
+	tt.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
 	tt.Frame()
-	if len(host.botCalls) != 1 || host.botCalls[0] != "create" {
-		t.Fatalf("empty hint should open the create dialog, calls=%v", host.botCalls)
+	if got := strings.Join(host.botCalls, ","); got != "intro" {
+		t.Fatalf("Get started should open the introduction, calls=%q", got)
 	}
+
+	// Extra bots without an assistant still show Get started first.
+	host.bots.ApplyList(kit.LocalServerID, agentproto.BotListResult{Bots: []agentproto.BotView{
+		botView("b2", "Reviewer", "Reviews every PR", agentproto.BotStateQuiet, "", 0x5eed02, 2),
+	}})
+	tt.Frame()
+	row, ok = getStarted()
+	reviewer, ok2 := tt.AccessByRole(ui.RoleButton, "Reviewer")
+	if !ok || !ok2 || reviewer.Bounds.Y <= row.Bounds.Y {
+		t.Fatalf("Get started must lead the extra bots: get started=%v %+v reviewer=%v %+v", ok, row.Bounds, ok2, reviewer.Bounds)
+	}
+	dark = true
+	tt.Frame()
+	saveBotsShot(tt, "bots-section-get-started-dark.png")
 }

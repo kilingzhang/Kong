@@ -25,12 +25,6 @@ const (
 	BotDecidesAll     = "all"
 )
 
-// Bot templates.
-const (
-	BotTemplateBlank        = ""
-	BotTemplateChiefOfStaff = "chief_of_staff"
-)
-
 // Computed bot states, in display priority order.
 const (
 	BotStateNeedsYou = "needs_you"
@@ -145,6 +139,7 @@ type BotEventDetail struct {
 var (
 	ErrBotNotFound         = errors.New("bot not found")
 	ErrBotNameTaken        = errors.New("a bot with this name already exists")
+	ErrBotMainExists       = errors.New("this computer already has an assistant")
 	ErrBotRevisionConflict = errors.New("the file changed since it was loaded")
 )
 
@@ -159,11 +154,14 @@ func (e *BotInvalidError) Error() string {
 }
 
 // Bot is a named, long-lived agent with one permanent chat on its home host.
+// The main bot is the user's assistant; every other bot is an extra bot.
 type Bot struct {
 	ID            string           `json:"id"`
 	Name          string           `json:"name"`
 	Role          string           `json:"role,omitempty"`
 	AvatarSeed    uint64           `json:"avatar_seed"`
+	Main          bool             `json:"main,omitempty"`
+	Language      string           `json:"language,omitempty"` // UI language when created or last saved, such as "en" or "zh-Hans"
 	Profile       ExecutionProfile `json:"profile"`
 	ProjectID     string           `json:"project_id"`
 	OwnProject    bool             `json:"own_project,omitempty"`
@@ -172,9 +170,11 @@ type Bot struct {
 	DecidesFor    string           `json:"decides_for"`
 	QuietHours    BotQuietHours    `json:"quiet_hours"`
 	Enabled       bool             `json:"enabled"`
-	Template      string           `json:"template,omitempty"`
 	CreatedAt     int64            `json:"created_at"`
 	UpdatedAt     int64            `json:"updated_at"`
+	// HeartbeatTaskID names the bot's heartbeat: the interval routine that
+	// wakes it to go over what changed and its watch list.
+	HeartbeatTaskID string `json:"heartbeat_task_id,omitempty"`
 }
 
 // Clone returns a deep copy of the bot.
@@ -195,20 +195,84 @@ func DefaultBotQuietHours() BotQuietHours {
 	return BotQuietHours{Enabled: true, Start: "22:00", End: "08:00"}
 }
 
+// MaxBotRecentReports is how many reports BotView.RecentReports carries.
+const MaxBotRecentReports = 10
+
+// Heartbeat and watch list limits.
+const (
+	DefaultBotHeartbeatEveryMs = 15 * 60 * 1000 // a new heartbeat runs every 15 minutes
+	MaxBotWatchItems           = 20
+	MaxBotWatchTextRunes       = 200
+	MinBotWatchEveryMinutes    = 15
+)
+
+// BotWatchItem is one thing a bot keeps an eye on between heartbeats.
+type BotWatchItem struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	// EveryMinutes is how often the item needs an outside look, such as
+	// checking a pull request. Zero means it only concerns the user's
+	// sessions, so it is looked at when they change.
+	EveryMinutes  int   `json:"every_minutes,omitempty"`
+	AddedAtMs     int64 `json:"added_at_ms"`
+	LastCheckedMs int64 `json:"last_checked_ms,omitempty"`
+}
+
+// BotHeartbeatStatus says what the latest heartbeat did and how often the
+// full model woke today.
+type BotHeartbeatStatus struct {
+	LastAtMs    int64 `json:"last_at_ms,omitempty"`
+	LastWoke    bool  `json:"last_woke,omitempty"` // the full model ran
+	ChecksToday int   `json:"checks_today,omitempty"`
+	WakesToday  int   `json:"wakes_today,omitempty"`
+}
+
+// BotWatchAddInput adds one item to a bot's watch list. A bot without a
+// heartbeat gets one.
+type BotWatchAddInput struct {
+	ID string `json:"id"`
+	// Text says what to keep an eye on, in the user's words (1 to 200 characters).
+	Text string `json:"text"`
+	// EveryMinutes is how often the item needs an outside look: 0 to look
+	// when the user's sessions change, or 15 or more.
+	EveryMinutes int `json:"every_minutes,omitempty"`
+}
+
+// BotWatchRemoveInput removes one item from a bot's watch list.
+type BotWatchRemoveInput struct {
+	ID     string `json:"id"`
+	ItemID string `json:"item_id"`
+}
+
 // BotView is the client read model: the bot plus values the home host computes.
 type BotView struct {
 	Bot
-	State           string `json:"state"`
-	UnreadCount     int    `json:"unread_count,omitempty"`
-	AttentionCount  int    `json:"attention_count,omitempty"`
-	LatestHeadline  string `json:"latest_headline,omitempty"`
-	LatestReportAt  int64  `json:"latest_report_at,omitempty"`
-	NextRoutineAt   string `json:"next_routine_at,omitempty"`
-	RoutineCount    int    `json:"routine_count,omitempty"`
-	WorkCount       int    `json:"work_count,omitempty"`
-	UsageTokens7d   int64  `json:"usage_tokens_7d,omitempty"`
-	AlertsAvailable bool   `json:"alerts_available,omitempty"`
-	FilesRecreated  bool   `json:"files_recreated,omitempty"`
+	State              string             `json:"state"`
+	UnreadCount        int                `json:"unread_count,omitempty"`
+	AttentionCount     int                `json:"attention_count,omitempty"`
+	LatestHeadline     string             `json:"latest_headline,omitempty"`
+	LatestReportAt     int64              `json:"latest_report_at,omitempty"`
+	LatestReportStatus string             `json:"latest_report_status,omitempty"`
+	RecentReports      []BotReportSummary `json:"recent_reports,omitempty"` // newest first
+	NextRoutineAt      string             `json:"next_routine_at,omitempty"`
+	RoutineCount       int                `json:"routine_count,omitempty"`
+	WorkCount          int                `json:"work_count,omitempty"`
+	UsageTokens7d      int64              `json:"usage_tokens_7d,omitempty"`
+	AlertsAvailable    bool               `json:"alerts_available,omitempty"`
+	FilesRecreated     bool               `json:"files_recreated,omitempty"`
+	Watch              []BotWatchItem     `json:"watch,omitempty"`
+	Heartbeat          BotHeartbeatStatus `json:"heartbeat"`
+}
+
+// BotReportSummary is one report as the Activity panel lists it.
+type BotReportSummary struct {
+	ID           string `json:"id"`
+	Status       string `json:"status"`
+	Headline     string `json:"headline"`
+	RoutineTitle string `json:"routine_title,omitempty"`
+	TurnID       string `json:"turn_id,omitempty"`
+	AtMs         int64  `json:"at_ms"`
+	Unread       bool   `json:"unread,omitempty"`
 }
 
 // BotListResult is the agent.bots.list result and the agent_bots_changed payload.
@@ -223,13 +287,14 @@ type BotUpsertInput struct {
 	Name        string           `json:"name"`
 	Role        string           `json:"role,omitempty"`
 	AvatarSeed  uint64           `json:"avatar_seed,omitempty"`
+	Main        bool             `json:"main,omitempty"`     // read only on create
+	Language    string           `json:"language,omitempty"` // kept when empty
 	Profile     ExecutionProfile `json:"profile"`
 	ProjectID   string           `json:"project_id,omitempty"`
 	RuntimeMode string           `json:"runtime_mode"`
 	DecidesFor  string           `json:"decides_for"`
 	QuietHours  BotQuietHours    `json:"quiet_hours"`
 	Enabled     bool             `json:"enabled"`
-	Template    string           `json:"template,omitempty"`
 	// Confirmed must be true to raise the runtime mode of an existing bot.
 	Confirmed bool `json:"confirmed,omitempty"`
 }
@@ -260,6 +325,20 @@ type BotRevisionResult struct {
 // NormalizeBotName trims a bot name and folds inner whitespace runs to one space.
 func NormalizeBotName(raw string) string {
 	return strings.Join(strings.Fields(raw), " ")
+}
+
+// NormalizeBotLanguage keeps a short language tag such as "en" or "zh-Hans" and drops anything else.
+func NormalizeBotLanguage(raw string) string {
+	tag := strings.TrimSpace(raw)
+	if tag == "" || len(tag) > 16 {
+		return ""
+	}
+	for _, r := range tag {
+		if !(r == '-' || r == '_' || ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z') || ('0' <= r && r <= '9')) {
+			return ""
+		}
+	}
+	return tag
 }
 
 // NormalizeBotDecidesFor maps a raw coverage value to a known one; unknown values become BotDecidesNone.

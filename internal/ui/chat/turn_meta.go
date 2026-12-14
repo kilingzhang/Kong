@@ -6,6 +6,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/ui/kit"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -56,19 +57,7 @@ type AgentRollbackConfirm struct {
 }
 
 func FormatAgentSentTime(ms int64, now time.Time) string {
-	if ms <= 0 {
-		return ""
-	}
-	ts := time.UnixMilli(ms).Local()
-	now = now.Local()
-	switch {
-	case ts.Year() == now.Year() && ts.YearDay() == now.YearDay():
-		return ts.Format("15:04")
-	case ts.Year() == now.Year():
-		return ts.Format("01-02 15:04")
-	default:
-		return ts.Format("2006-01-02 15:04")
-	}
+	return kit.FormatShortTimestamp(ms, now)
 }
 
 func FormatAgentWorkDuration(ms int64) string {
@@ -120,7 +109,7 @@ func (sv *SessionView) ensureTurnMetaCache() {
 		sv.TurnCache.TurnFirstUserID = make(map[string]string, 32)
 		sv.TurnCache.TurnStartMsCache = make(map[string]int64, 32)
 		sv.TurnCache.TurnStepSumMsCache = make(map[string]int64, 32)
-		sv.TurnCache.TurnHasSteerCache = make(map[string]bool, 8)
+		sv.TurnCache.TurnRestartMsCache = make(map[string][]int64, 32)
 		sv.TurnCache.TurnRelayChainCache = make(map[string][]string, 32)
 		sv.TurnCache.TurnRealUserCache = make(map[string]bool, 32)
 	} else {
@@ -128,7 +117,7 @@ func (sv *SessionView) ensureTurnMetaCache() {
 		clear(sv.TurnCache.TurnFirstUserID)
 		clear(sv.TurnCache.TurnStartMsCache)
 		clear(sv.TurnCache.TurnStepSumMsCache)
-		clear(sv.TurnCache.TurnHasSteerCache)
+		clear(sv.TurnCache.TurnRestartMsCache)
 		clear(sv.TurnCache.TurnRelayChainCache)
 		clear(sv.TurnCache.TurnRealUserCache)
 	}
@@ -140,7 +129,8 @@ func (sv *SessionView) ensureTurnMetaCache() {
 			sv.TurnCache.TurnRelayChainCache[activeRootTurnID] = activeChain
 		}
 	}
-	for _, it := range sv.Items {
+	produced := make(map[string]bool, 8)
+	for i, it := range sv.Items {
 		if it == nil || it.TurnID == "" {
 			if it != nil && it.Kind == "user" && it.Phase != "steer" && !IsInternalSchedulerHandoffPrompt(it.Text) {
 				flushChain()
@@ -162,9 +152,6 @@ func (sv *SessionView) ensureTurnMetaCache() {
 			if _, ok := sv.TurnCache.TurnFirstUserPtr[tid]; !ok {
 				sv.TurnCache.TurnFirstUserPtr[tid] = it
 				sv.TurnCache.TurnFirstUserID[tid] = it.ID
-			}
-			if it.Phase == "steer" {
-				sv.TurnCache.TurnHasSteerCache[tid] = true
 			}
 			if it.SentAtMs > 0 {
 				if prev, ok := sv.TurnCache.TurnStartMsCache[tid]; !ok || it.SentAtMs < prev {
@@ -194,6 +181,12 @@ func (sv *SessionView) ensureTurnMetaCache() {
 		}
 		if it.DurationMs > 0 {
 			sv.TurnCache.TurnStepSumMsCache[tid] += it.DurationMs
+		}
+		if ms := agentTurnRestartMs(sv.Items, i, produced[tid]); ms > 0 {
+			sv.TurnCache.TurnRestartMsCache[tid] = append(sv.TurnCache.TurnRestartMsCache[tid], ms)
+		}
+		if agentTurnItemProduced(it) {
+			produced[tid] = true
 		}
 	}
 	flushChain()
@@ -314,6 +307,88 @@ func AgentSingleTurnWorkedMs(sv *SessionView, turnID string) int64 {
 	}
 	if liveMs := sv.Disclosures.TraceLiveElapsedMs[turnID]; liveMs > best {
 		best = liveMs
+	}
+	return best
+}
+
+// agentTurnRestartMs reports when items[i] restarted its turn's work clock,
+// by the rules that split a turn into segments; produced says whether the
+// turn had produced anything before it. A steer restarts the clock when sent,
+// but only after the turn has produced something: T3 Code
+// (MessagesTimeline.logic.ts, groupTimelineEntriesByTurn) gives a steer its
+// own "Continued for" span only then, and an earlier steer stays inside the
+// turn's own span. An answer restarts it when it finishes, since Kong also
+// splits a turn at each answer, but a progress note kept inside the work
+// (agentUnphasedNoteBeforeWork) does not.
+func agentTurnRestartMs(items []*AgentRenderItem, i int, produced bool) int64 {
+	it := items[i]
+	switch {
+	case it == nil:
+		return 0
+	case it.Kind == "user":
+		if it.Phase == "steer" && produced {
+			return it.SentAtMs
+		}
+	case it.Kind == "assistant" && it.Phase != "commentary" && it.Completed && strings.TrimSpace(it.Text) != "":
+		if i+1 < len(items) {
+			if next := items[i+1]; next != nil && next.TurnID == it.TurnID && agentUnphasedNoteBeforeWork(it, next) {
+				return 0
+			}
+		}
+		return it.CompletedAtMs
+	}
+	return 0
+}
+
+// agentTurnItemProduced reports whether an item is something its turn
+// produced, rather than a message that started or steered it.
+func agentTurnItemProduced(it *AgentRenderItem) bool {
+	return it != nil && it.Kind != "user" && !isBotRoutineStart(it)
+}
+
+// agentTurnProducedBefore reports whether the turn produced anything before
+// first, the first item of a stretch of its work.
+func agentTurnProducedBefore(sv *SessionView, turnID string, first *AgentRenderItem) bool {
+	if sv == nil || first == nil {
+		return false
+	}
+	for _, it := range sv.Items {
+		if it == first {
+			return false
+		}
+		if it != nil && it.TurnID == turnID && agentTurnItemProduced(it) {
+			return true
+		}
+	}
+	return false
+}
+
+// agentTurnRestartBeforeMs returns the latest time before atMs at which the
+// turn's work restarted, or 0 when nothing did: the work at atMs is then the
+// turn's own from its start.
+func agentTurnRestartBeforeMs(sv *SessionView, turnID string, atMs int64) int64 {
+	if sv == nil || turnID == "" || atMs <= 0 {
+		return 0
+	}
+	var best int64
+	consider := func(ms int64) {
+		if ms > 0 && ms < atMs && ms > best {
+			best = ms
+		}
+	}
+	if sv.useMetaCache() {
+		sv.ensureTurnMetaCache()
+		for _, ms := range sv.TurnCache.TurnRestartMsCache[turnID] {
+			consider(ms)
+		}
+		return best
+	}
+	produced := false
+	for i, it := range sv.Items {
+		if it != nil && it.TurnID == turnID {
+			consider(agentTurnRestartMs(sv.Items, i, produced))
+			produced = produced || agentTurnItemProduced(it)
+		}
 	}
 	return best
 }
@@ -459,25 +534,6 @@ func AgentIsMidTurnSteer(sv *SessionView, item *AgentRenderItem) bool {
 	}
 	for _, it := range sv.Items[:idx] {
 		if it != nil && it.Kind == "user" && it.TurnID == item.TurnID {
-			return true
-		}
-	}
-	return false
-}
-
-// codexTurnHasMidTurnSteer reports whether a turn carries guidance folded into
-// it. The turn's total duration then covers several user messages and must not
-// stand in for one trace segment's working time.
-func agentTurnHasMidTurnSteer(sv *SessionView, turnID string) bool {
-	if sv == nil || turnID == "" {
-		return false
-	}
-	if sv.useMetaCache() {
-		sv.ensureTurnMetaCache()
-		return sv.TurnCache.TurnHasSteerCache[turnID]
-	}
-	for _, it := range sv.Items {
-		if it != nil && it.Kind == "user" && it.TurnID == turnID && it.Phase == "steer" {
 			return true
 		}
 	}

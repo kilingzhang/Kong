@@ -84,6 +84,69 @@ func (a *Controller) releaseChatPanePinTopForSession(sessionID string) {
 	}
 }
 
+// pinnedMessageIsOld reports whether a newer prompt, such as a bot's routine
+// or a goal's next step, started the latest turn after the message the pane
+// pinned to the top. That message then belongs to an older turn and the pane
+// should follow the newest work instead.
+func pinnedMessageIsOld(turns [][]AgentTurnSegment, key string) bool {
+	if key == "" || strings.HasPrefix(key, "outbox-") || len(turns) < 2 {
+		return false
+	}
+	latestPrompted := false
+	for _, seg := range turns[len(turns)-1] {
+		if seg.UserItem == nil {
+			continue
+		}
+		if agentchat.ItemKey(seg.UserItem) == key {
+			return false
+		}
+		latestPrompted = true
+	}
+	if !latestPrompted {
+		return false
+	}
+	for i := len(turns) - 2; i >= 0; i-- {
+		for _, seg := range turns[i] {
+			if seg.UserItem != nil && agentchat.ItemKey(seg.UserItem) == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// settlePinForTurns lets the pane follow the newest work once a newer
+// prompted turn has passed the pinned message, whether the pane watched it
+// arrive or comes back to the session after it.
+func settlePinForTurns(pv *PaneView, turns [][]AgentTurnSegment) {
+	if pinnedMessageIsOld(turns, pv.ScrollAnchor.PinnedTopStageKey) {
+		releaseOldPinTop(pv)
+	}
+	if key := pv.ScrollAnchor.RestoredPinKey; key != "" {
+		pv.ScrollAnchor.RestoredPinKey = ""
+		if pinnedMessageIsOld(turns, key) {
+			followNewestTurn(pv)
+		}
+	}
+}
+
+// releaseOldPinTop drops a pin whose message a newer turn has passed. A pane
+// still following the pin follows the bottom from then on; one the user
+// scrolled away from stays where it is.
+func releaseOldPinTop(pv *PaneView) {
+	follow := pv.ScrollAnchor.PinnedTopFollow
+	clearChatPanePinTop(pv)
+	if follow {
+		followNewestTurn(pv)
+	}
+}
+
+func followNewestTurn(pv *PaneView) {
+	pv.Creating.PinnedBottom = true
+	pv.ScrollAnchor.HoldScrollFrames = 0
+	pv.Scroll.Y = math.MaxFloat32
+}
+
 type latestTurnPinStageOpts struct {
 	pv                           *PaneView
 	turn                         []AgentTurnSegment

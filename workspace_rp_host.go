@@ -125,9 +125,6 @@ func (h *workspaceHost) RenderPanelSelectionOverlay(c *ui.Context, host ui.Eleme
 func (h *workspaceHost) BotRenderPanelSurface(c *ui.Context, _ *ui.Theme, p kit.Palette, chatSessionID string, _ float32) {
 	h.a.botsUI().RenderPanelSurface(c, p, chatSessionID)
 }
-func (h *workspaceHost) BotPanelTitle(chatSessionID string) (string, bool) {
-	return h.a.botsUI().PanelTitle(chatSessionID)
-}
 func (h *workspaceHost) BotHeaderInfo(chatSessionID string) (workspace.BotHeaderInfo, bool) {
 	e, ok := h.a.bots().FindByChat(chatSessionID)
 	if !ok {
@@ -135,7 +132,7 @@ func (h *workspaceHost) BotHeaderInfo(chatSessionID string) (workspace.BotHeader
 	}
 	return workspace.BotHeaderInfo{Name: e.Name, Role: e.Role, AvatarSeed: e.AvatarSeed, Dimmed: e.Offline || !e.Enabled}, true
 }
-func (h *workspaceHost) OpenBotPage(chatSessionID string) { h.a.openBotPage(chatSessionID) }
+func (h *workspaceHost) OpenBotActivity(chatSessionID string) { h.a.openBotActivity(chatSessionID) }
 func (h *workspaceHost) BotNewChat(chatSessionID string) {
 	if e, ok := h.a.bots().FindByChat(chatSessionID); ok {
 		h.a.bots().NewChatAsync(e.ServerID, e.ID, nil)
@@ -483,14 +480,23 @@ func (h *workspaceHost) MobileBotCards() ([]kit.MobileBotCardItem, bool) {
 			HostLabel:      e.HostLabel,
 			State:          e.State,
 			LatestHeadline: e.LatestHeadline,
+			LatestStatus:   e.LatestReportStatus,
+			LatestAtMs:     e.LatestReportAt,
 			NextRoutineAt:  e.NextRoutineAt,
 			AvatarSeed:     e.AvatarSeed,
 			AttentionCount: e.AttentionCount,
 			UnreadCount:    e.UnreadCount,
 			Enabled:        e.Enabled,
 			Offline:        e.Offline,
+			Assistant:      e.Assistant,
 		})
 	}
 	return cards, len(cards) > 0 || b.AnyLoaded()
 }
 func (h *workspaceHost) MobileCreateBot() { h.a.botsUI().OpenCreate("") }
+func (h *workspaceHost) MobileRenderAssistantIntro(c *ui.Context, p kit.Palette) {
+	h.a.botsUI().RenderIntro(c, p)
+}
+func (h *workspaceHost) MobileRenderBotActivity(c *ui.Context, p kit.Palette, chatSessionID string) {
+	h.a.botsUI().RenderActivityBody(c, p, chatSessionID)
+}
