@@ -29,8 +29,8 @@ ci_go_version_from_mod() {
 ci_go_tarball_sha256() {
 	local version="$1" arch="$2"
 	case "$version:$arch" in
-	1.27.3:arm64) printf '%s\n' "dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2" ;;
-	1.27.3:amd64) printf '%s\n' "b6f8e931e4ab497fcde6da8ae4499a58f9d258e55c8a80824a516eae5950a750" ;;
+	1.27.5:arm64) printf '%s\n' "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0" ;;
+	1.27.5:amd64) printf '%s\n' "830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597" ;;
 	*) return 1 ;;
 	esac
 }

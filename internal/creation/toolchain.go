@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	DefaultGoVersion  = "1.27.3"
-	DefaultGoURL      = "https://go.dev/dl/go1.27.3.darwin-arm64.tar.gz"
-	DefaultGoSHA256   = "dd3908cf20959d798c1e06ebe5b72213f0505ce01373b40ce3110975a6cd99c2"
+	DefaultGoVersion  = "1.27.5"
+	DefaultGoURL      = "https://go.dev/dl/go1.27.5.darwin-arm64.tar.gz"
+	DefaultGoSHA256   = "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0"
 	DefaultZigVersion = "0.14.1"
 	DefaultZigURL     = "https://ziglang.org/download/0.14.1/zig-aarch64-macos-0.14.1.tar.xz"
 	DefaultZigSHA256  = "39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa"

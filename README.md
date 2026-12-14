@@ -8,7 +8,7 @@ Kong is a native macOS and iOS coding session workbench built with Go and MyGo.
   basic local build; CI uses a full Xcode installation to assert the SDK
   version. The window chrome implementation compiles against
   `NSGlassEffectView`, which requires the macOS 26 SDK.
-- Go 1.27.3, as declared in `go.mod`.
+- Go 1.27.5, as declared in `go.mod`.
 - Git and rsync.
 - A Developer ID Application certificate for signed local builds.
 - An iOS provisioning profile and Apple team ID for iOS builds.
