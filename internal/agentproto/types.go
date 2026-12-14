@@ -599,7 +599,8 @@ type Session struct {
 	BotID                 string                   `json:"bot_id,omitempty"` // the bot's chat, its decision side chats, and its work
 	ProviderThreads       []ProviderThreadBinding  `json:"provider_threads"`
 	ActiveThreadRef       string                   `json:"active_thread_ref"`
-	EarlierThreads        []ProviderThreadBinding  `json:"earlier_threads,omitempty"` // threads a bot chat's New chat set aside, oldest first; their turns stay in its timeline
+	EarlierThreads        []ProviderThreadBinding  `json:"earlier_threads,omitempty"`       // threads a bot chat's New chat set aside, oldest first; their turns stay in its timeline
+	ContextClearedAtMs    int64                    `json:"context_cleared_at_ms,omitempty"` // last clear of the model's context; no turn before it is handed to a model again
 	PendingHandoff        *PendingHandoffState     `json:"pending_handoff,omitempty"`
 	OpeningThreadReadTool *bool                    `json:"-"`
 	Schedulers            SessionSchedulers        `json:"schedulers,omitempty"`

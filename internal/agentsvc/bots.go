@@ -470,8 +470,9 @@ func (s *Service) updateBot(ctx context.Context, in agentproto.BotUpsertInput) (
 			if s.SessionHasActiveWork(chat.ID) {
 				return agentproto.BotView{}, &agentproto.BotInvalidError{Field: "project_id", Reason: "wait until the bot finishes its current turn"}
 			}
-			// The provider thread was started in the old folder, so the next turn starts fresh in the new one.
-			if _, err := s.ClearSessionContext(ctx, chat.ID); err != nil {
+			// The provider thread was started in the old folder, so the next turn opens a new one in
+			// the new folder, handed the conversation so far.
+			if _, err := s.dropProviderThreads(chat.ID, false); err != nil {
 				return agentproto.BotView{}, err
 			}
 			if _, snap, err := s.store.UpdateSession(chat.ID, func(st *agentproto.Session) { st.ProjectID = next.ProjectID }); err != nil {

@@ -590,10 +590,19 @@ func truncateRunes(text string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "..."
 }
 
-// ClearSessionContext resets a session's active provider thread and transient runtime state so
-// the next turn starts with a fresh provider context while preserving persisted history and metadata.
-// A bot chat keeps its threads as earlier threads, so its timeline still shows the old conversation.
-func (s *Service) ClearSessionContext(ctx context.Context, sessionID string) (agentproto.Session, error) {
+// ClearSessionContext clears the model's context: the next turn opens a new
+// provider thread, and no turn from before now is handed to a model again, not
+// even on a later engine switch. Persisted history and metadata stay, and a bot
+// chat keeps its threads as earlier threads, so its timeline still shows the
+// old conversation.
+func (s *Service) ClearSessionContext(_ context.Context, sessionID string) (agentproto.Session, error) {
+	return s.dropProviderThreads(sessionID, true)
+}
+
+// dropProviderThreads ends sessionID's provider threads and transient runtime
+// state so its next turn opens a new thread. Unless forget is set, that turn
+// is handed the conversation so far.
+func (s *Service) dropProviderThreads(sessionID string, forget bool) (agentproto.Session, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return agentproto.Session{}, ErrSessionNotFound
@@ -619,6 +628,10 @@ func (s *Service) ClearSessionContext(ctx context.Context, sessionID string) (ag
 		}
 		st.ActiveThreadRef = ""
 		st.ProviderThreads = []agentproto.ProviderThreadBinding{}
+		if forget {
+			st.ContextClearedAtMs = time.Now().UnixMilli()
+			st.PendingHandoff = nil
+		}
 	})
 	if err != nil {
 		return agentproto.Session{}, err

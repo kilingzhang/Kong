@@ -202,6 +202,11 @@ func (s *Service) resolveTurnHandoffAndMCP(
 	switchAtMs := time.Now().UnixMilli()
 	switchNoticeStrategy := ""
 	hasConversation := sess.HasConversationHistory()
+	if hasConversation && sess.ContextClearedAtMs > 0 && decision.Kind == TransitionCreateWithHandoff {
+		// After a clear only the turns since it count, so the first turn after it opens fresh.
+		since, _ := s.collectSessionTurnsForHandoff(ctx, sess, proj, targetEngine, false)
+		hasConversation = len(since) > 0
+	}
 	emitProviderSwitchNotice := !isScheduledOverride &&
 		decision.Kind == TransitionCreateWithHandoff &&
 		prevEngine != targetEngine &&

@@ -77,6 +77,7 @@ func TruncateWireUTF8Bytes(s string, maxBytes int) string {
 func StripInternalSessionFields(sess Session) Session {
 	out := sess
 	out.EarlierThreads = nil // only the session's own server reads them
+	out.ContextClearedAtMs = 0
 	if sess.TurnStall != nil {
 		st := *sess.TurnStall
 		if len(st.Command) > 120 {

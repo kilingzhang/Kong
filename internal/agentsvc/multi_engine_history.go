@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentproto"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -282,7 +283,8 @@ func mergeChronologicalMultiEngineTurns(buckets []multiEngineTurnBucket) []agent
 // collectSessionTurnsForHandoff gathers prior conversation turns across engines for budgeted
 // cross-agent context handoff. When returningToExisting is true and the target engine already
 // saw earlier turns, only turns strictly after the target engine's latest turn are returned
-// (matching T3 Code's delta_since_target_last_seen strategy).
+// (matching T3 Code's delta_since_target_last_seen strategy). Turns from before
+// the session's context was last cleared are never handed on.
 func (s *Service) collectSessionTurnsForHandoff(
 	ctx context.Context,
 	sess agentproto.Session,
@@ -293,6 +295,11 @@ func (s *Service) collectSessionTurnsForHandoff(
 	buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, sess, proj, false)
 	allTurns := mergeChronologicalMultiEngineTurns(buckets)
 	allTurns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", allTurns)
+	if cut := sess.ContextClearedAtMs; cut > 0 {
+		allTurns = slices.DeleteFunc(allTurns, func(t agentproto.HydrateTurn) bool {
+			return turnChronologicalTimestampMs(t, 0) < cut
+		})
+	}
 	if len(allTurns) == 0 {
 		return nil, "full_thread_summary"
 	}
