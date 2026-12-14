@@ -368,7 +368,7 @@ func (ctrl *Controller) bindUserInputOptionShortcuts(c *ui.Context, draft DraftS
 			st.qFocusIdx = idx
 			return
 		}
-		if idx == len(q.Options) && q.IsOther {
+		if idx == len(q.Options) && q.AllowsTypedAnswer() {
 			draft.setOtherSelected(q.ID, true)
 			if !multi {
 				draft.setAnswers(q.ID, nil)
@@ -380,7 +380,7 @@ func (ctrl *Controller) bindUserInputOptionShortcuts(c *ui.Context, draft DraftS
 	}
 
 	totalChoices := len(q.Options)
-	if q.IsOther {
+	if q.AllowsTypedAnswer() {
 		totalChoices++
 	}
 	focusOption := func(idx int) {

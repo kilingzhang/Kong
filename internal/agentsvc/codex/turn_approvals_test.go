@@ -1003,4 +1003,47 @@ func TestNormalizeFileChangeDiffAndLiveApprovalChanges(t *testing.T) {
 	if rem := svc.LookupLiveFileChanges(sess.ID, "turn-live-fc", "fc-live-1"); len(rem) != 0 {
 		t.Fatalf("expected liveFileChanges entry to be evicted on item/completed, got %+v", rem)
 	}
+
+	// Verify item/tool/requestUserInput always sets IsOther=true and returns custom text even when isOther=false.
+	typedCh := make(chan respRes, 1)
+	go func() {
+		r, e := tr.sendServerRequest(context.Background(), 222, "item/tool/requestUserInput", map[string]any{
+			"isBlocking": true,
+			"itemId":     "ui-closed-1",
+			"threadId":   "thr-live-fc",
+			"turnId":     "turn-live-fc",
+			"questions": []any{map[string]any{
+				"id":       "q_closed",
+				"header":   "Region",
+				"question": "Pick deployment region",
+				"isOther":  false,
+				"options": []any{
+					map[string]any{"label": "us-east", "description": "Virginia"},
+					map[string]any{"label": "eu-west", "description": "Ireland"},
+				},
+			}},
+		})
+		typedCh <- respRes{r, e}
+	}()
+	typedReq := waitForPendingReq(t, svc, sess.ID)
+	if len(typedReq.Questions) != 1 || !typedReq.Questions[0].IsOther {
+		t.Fatalf("expected Codex userInput to force IsOther=true even when wire isOther=false, got %+v", typedReq.Questions)
+	}
+	if err := svc.RespondRequest(context.Background(), sess.ID, typedReq.ID, agentproto.RequestDecision{
+		Action:  "accept",
+		Answers: map[string][]string{"q_closed": {"ap-northeast-1 custom"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	typedRes := <-typedCh
+	if typedRes.err != nil {
+		t.Fatal(typedRes.err)
+	}
+	var typedDec protocol.ToolRequestUserInputResponse
+	if err := json.Unmarshal(typedRes.resp.Result, &typedDec); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(typedDec.Answers["q_closed"].Answers, []string{"ap-northeast-1 custom"}) {
+		t.Fatalf("codex custom answer = %+v, want [ap-northeast-1 custom]", typedDec.Answers)
+	}
 }

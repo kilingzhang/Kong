@@ -455,6 +455,7 @@ func cloneAnsweredInputRecord(r agentproto.AnsweredInputRecord) agentproto.Answe
 			cp.Answers[k] = append([]string(nil), vals...)
 		}
 	}
+	cp.ExtensionOverlays = agentproto.CloneOverlayMap(r.ExtensionOverlays)
 	return cp
 }
 
@@ -490,6 +491,7 @@ func buildAnsweredInputRecord(req agentproto.PendingRequest, decision agentproto
 		AtMs:               time.Now().UnixMilli(),
 		Questions:          req.Questions,
 		Answers:            masked,
+		ExtensionOverlays:  agentproto.CloneOverlayMap(req.ExtensionOverlays),
 		HandlerAttribution: attribution,
 	}
 	return cloneAnsweredInputRecord(rec)
@@ -502,12 +504,13 @@ func buildAnsweredInputTurnItem(req agentproto.PendingRequest, rec agentproto.An
 		startedAtMs = req.CreatedAt
 	}
 	return agentproto.TurnItem{
-		ID:            agentproto.AnsweredInputTurnItemID(recCopy.ID),
-		Kind:          agentproto.TurnItemKindAnsweredInput,
-		Status:        "completed",
-		StartedAtMs:   startedAtMs,
-		CompletedAtMs: recCopy.AtMs,
-		AnsweredInput: &recCopy,
+		ID:                agentproto.AnsweredInputTurnItemID(recCopy.ID),
+		Kind:              agentproto.TurnItemKindAnsweredInput,
+		Status:            "completed",
+		StartedAtMs:       startedAtMs,
+		CompletedAtMs:     recCopy.AtMs,
+		AnsweredInput:     &recCopy,
+		ExtensionOverlays: agentproto.CloneOverlayMap(recCopy.ExtensionOverlays),
 	}
 }
 

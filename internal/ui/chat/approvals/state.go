@@ -12,14 +12,16 @@ import (
 // DraftState borrows pointers to a pane's persisted request draft fields so edits inside
 // approval and question cards update pane state in place.
 type DraftState struct {
-	QuestionIdx   *int
-	ActiveID      *string
-	ScopeSession  *bool
-	DraftAnswers  *map[string][]string
-	OtherSelected *map[string]bool
-	OtherText     *map[string]string
-	MultiSelect   *map[string]bool
-	Submitting    *bool
+	QuestionIdx       *int
+	ActiveID          *string
+	ScopeSession      *bool
+	DraftAnswers      *map[string][]string
+	OtherSelected     *map[string]bool
+	OtherText         *map[string]string
+	MultiSelect       *map[string]bool
+	Submitting        *bool
+	TranslationErrors *map[string]string
+	FailedDecisions   *map[string]agentproto.RequestDecision
 }
 
 func (d DraftState) questionIdx() int {
@@ -163,6 +165,30 @@ func (d DraftState) setMultiSelect(key string, v bool) {
 	if m != nil {
 		m[key] = v
 	}
+}
+
+func (d DraftState) translationErrorFor(reqID string) string {
+	if d.TranslationErrors == nil || *d.TranslationErrors == nil {
+		return ""
+	}
+	return strings.TrimSpace((*d.TranslationErrors)[reqID])
+}
+
+func (d DraftState) clearTranslationError(reqID string) {
+	if d.TranslationErrors != nil && *d.TranslationErrors != nil {
+		delete(*d.TranslationErrors, reqID)
+	}
+	if d.FailedDecisions != nil && *d.FailedDecisions != nil {
+		delete(*d.FailedDecisions, reqID)
+	}
+}
+
+func (d DraftState) failedDecisionFor(reqID string) (agentproto.RequestDecision, bool) {
+	if d.FailedDecisions == nil || *d.FailedDecisions == nil {
+		return agentproto.RequestDecision{}, false
+	}
+	dec, ok := (*d.FailedDecisions)[reqID]
+	return dec, ok
 }
 
 // Clear resets all draft fields to zero.
@@ -397,10 +423,10 @@ func QuestionMultiSelect(draft DraftState, q agentproto.PendingQuestion) bool {
 	return q.IsMultiSelect
 }
 
-// QuestionSelectedIndex returns the active option index (or IsOther index) for single-select navigation.
+// QuestionSelectedIndex returns the active option index (or typed-answer index) for single-select navigation.
 func QuestionSelectedIndex(draft DraftState, q agentproto.PendingQuestion) int {
 	if draft.otherSelected(q.ID) {
-		if q.IsOther {
+		if q.AllowsTypedAnswer() {
 			return len(q.Options)
 		}
 		return -1

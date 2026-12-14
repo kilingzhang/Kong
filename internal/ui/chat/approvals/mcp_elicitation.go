@@ -57,25 +57,39 @@ func (ctrl *Controller) renderUserInputBody(c *ui.Context, rc reqRenderCtx) {
 				qCol.Opacity(qAlpha)
 			}
 			qCol.Children(func() {
-				question := strings.TrimSpace(q.Question)
-				if question != "" || q.Optional {
-					ui.Row(c.Key("req-q-title-row-" + req.ID + "-" + q.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
-						if question != "" {
-							if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-								BlockID: rc.BlockID, Source: question, Style: AgentMarkdownChatStyle,
-							}); ok {
-								md.Grow(1).Shrink(1).MinWidth(0)
-							} else {
-								ui.Text(c, cleanAgentLabel(question)).FontSize(13).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
+				_, _, qPrimary, qRail := ctrl.translatedQuestionDisplay(rc.TransView, qIdx, q)
+				if qPrimary != "" || q.Optional {
+					ui.Column(c.Key("req-q-title-wrap-" + req.ID + "-" + q.ID)).FillWidth().Gap(3).MinWidth(0).Children(func() {
+						ui.Row(c.Key("req-q-title-row-" + req.ID + "-" + q.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0).Children(func() {
+							if qPrimary != "" {
+								if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+									BlockID: rc.BlockID, Source: qPrimary, Style: AgentMarkdownChatStyle,
+								}); ok {
+									md.Grow(1).Shrink(1).MinWidth(0)
+								} else {
+									ui.Text(c, cleanAgentLabel(qPrimary)).FontSize(13).FontWeight(500).TextColor(p.Text).Shrink(1).MinWidth(0)
+								}
 							}
-						}
-						if q.Optional {
-							kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
+							if q.Optional {
+								kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
+							}
+						})
+						if qRail != "" {
+							ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+								Theme:     rc.Theme,
+								Palette:   p,
+								Tones:     tones,
+								BlockID:   rc.BlockID,
+								Key:       "req-q-title-tr-" + req.ID + "-" + q.ID,
+								RailZh:    qRail,
+								Style:     AgentMarkdownChatStyle,
+								RailStyle: AgentMarkdownChatStyle,
+							})
 						}
 					})
 				}
 
-				if len(q.Options) > 0 || q.IsOther {
+				if len(q.Options) > 0 || q.AllowsTypedAnswer() {
 					ctrl.renderUserInputOptionsList(c, rc)
 				}
 
@@ -145,7 +159,8 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 	p, tones, surf, tx, draft, st, req, submitting, disableMotion :=
 		rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.Submitting, rc.DisableMotion
 	dark := c.Theme().Dark
-	q := req.Questions[draft.questionIdx()]
+	qIdx := draft.clampQuestionIdx(len(req.Questions))
+	q := req.Questions[qIdx]
 	selectedAns := draft.answersFor(q.ID)
 	otherSelected := draft.otherSelected(q.ID) || len(q.Options) == 0
 	sc := ui.Scroll(c.Key("q-opts-scroll-"+q.ID)).FillWidth().MaxHeight(200).
@@ -153,7 +168,7 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 		ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
 	sc.Children(func() {
 		ui.Column(c.Key("req-q-opts")).FillWidth().Gap(5).MinWidth(0).Children(func() {
-			renderOptionRow := func(key string, num int, title, desc string, selected bool, onPick func()) {
+			renderOptionRow := func(key string, num int, title, titleRail, desc, descRail, preview string, selected bool, onPick func()) {
 				rowBtn := ui.ButtonBase(c.Key(key)).FillWidth().
 					Padding(7, 9).Radius(8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).
 					Label(title).AccessSelected(selected).Disabled(submitting)
@@ -179,23 +194,38 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 						})
 					}
 					ui.Column(c.Key(key + "-txt")).Grow(1).Shrink(1).Gap(2).MinWidth(0).Children(func() {
-						if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-							BlockID: rc.BlockID, Source: title, Style: AgentMarkdownChatStyle,
-							Tone: p.Text, ToneOverride: true,
-						}); ok {
-							md.FillWidth().MinWidth(0)
-						} else {
-							ui.Text(c, cleanAgentLabel(title)).FontSize(12.5).FontWeight(500).TextColor(p.Text).FillWidth().MinWidth(0)
-						}
+						ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+							Theme:       rc.Theme,
+							Palette:     p,
+							Tones:       tones,
+							BlockID:     rc.BlockID,
+							Key:         key + "-title",
+							Primary:     title,
+							RailZh:      titleRail,
+							Style:       AgentMarkdownChatStyle,
+							RailStyle:   AgentMarkdownCardStyle,
+							PrimaryTone: p.Text,
+							PrimarySize: 12.5,
+							PrimaryWt:   500,
+						})
 						if strings.TrimSpace(desc) != "" {
-							if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-								BlockID: rc.BlockID, Source: strings.TrimSpace(desc), Style: AgentMarkdownCardStyle,
-								Tone: tones.Secondary, ToneOverride: true,
-							}); ok {
-								md.FillWidth().MinWidth(0)
-							} else {
-								ui.Text(c, cleanAgentLabel(desc)).FontSize(11).TextColor(tones.Secondary).FillWidth().MinWidth(0)
-							}
+							ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+								Theme:       rc.Theme,
+								Palette:     p,
+								Tones:       tones,
+								BlockID:     rc.BlockID,
+								Key:         key + "-desc",
+								Primary:     desc,
+								RailZh:      descRail,
+								Style:       AgentMarkdownCardStyle,
+								RailStyle:   AgentMarkdownCardStyle,
+								PrimaryTone: tones.Secondary,
+								PrimarySize: 11,
+							})
+						}
+						if prev := strings.TrimSpace(preview); prev != "" {
+							ui.Text(c, prev).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(11)).
+								TextColor(tones.Secondary).FillWidth().MinWidth(0)
 						}
 					})
 					if selected {
@@ -209,15 +239,8 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 				idx := i
 				choice := opt
 				isSel := !otherSelected && len(selectedAns) > 0 && selectedAns[0] == choice.Label
-				descText := strings.TrimSpace(choice.Description)
-				if prev := strings.TrimSpace(choice.Preview); prev != "" {
-					if descText != "" {
-						descText += "\n" + prev
-					} else {
-						descText = prev
-					}
-				}
-				renderOptionRow("q-opt-"+strconv.Itoa(idx), idx+1, choice.Label, descText, isSel, func() {
+				labelPrimary, labelRail, descPrimary, descRail := ctrl.translatedOptionDisplay(rc.TransView, qIdx, q, idx, choice)
+				renderOptionRow("q-opt-"+strconv.Itoa(idx), idx+1, labelPrimary, labelRail, descPrimary, descRail, choice.Preview, isSel, func() {
 					draft.setOtherSelected(q.ID, false)
 					if isSel && q.Optional {
 						draft.setAnswers(q.ID, nil)
@@ -227,8 +250,8 @@ func (ctrl *Controller) renderUserInputOptionsList(c *ui.Context, rc reqRenderCt
 				})
 			}
 
-			if q.IsOther && len(q.Options) > 0 {
-				renderOptionRow("q-other-opt", len(q.Options)+1, tx.AgentReqOtherOption(), "", otherSelected, func() {
+			if q.AllowsTypedAnswer() && len(q.Options) > 0 {
+				renderOptionRow("q-other-opt", len(q.Options)+1, tx.AgentReqOtherOption(), "", "", "", "", otherSelected, func() {
 					draft.setOtherSelected(q.ID, true)
 					draft.setAnswers(q.ID, nil)
 					st.wantFocusOther = true
@@ -576,6 +599,7 @@ func (ctrl *Controller) renderMcpElicitationCard(c *ui.Context, args mcpCardArgs
 		Deck:          st,
 		Req:           req,
 		SessionID:     sessionID,
+		TransView:     ctrl.resolveRequestTranslation(sessionID, req, !closing),
 		Submitting:    submitting,
 		DisableMotion: disableMotion,
 	}
@@ -611,8 +635,8 @@ func (ctrl *Controller) renderMcpElicitationCard(c *ui.Context, args mcpCardArgs
 				ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
 			sc.Children(func() {
 				ui.Column(c.Key("mcp-form-fields-"+req.ID)).FillWidth().Gap(12).Padding(2, 8, 4, 0).MinWidth(0).Children(func() {
-					for _, f := range req.ElicitationFields {
-						ctrl.renderMcpField(c, rc, f)
+					for fIdx, f := range req.ElicitationFields {
+						ctrl.renderMcpField(c, rc, fIdx, f)
 					}
 				})
 			})
@@ -644,6 +668,18 @@ func (ctrl *Controller) renderMcpElicitationHeader(c *ui.Context, rc reqRenderCt
 				kit.ExtensionIcon.StandardView(c, p.Accent).Shrink(0)
 				ui.Text(c, tx.AgentReqMcpTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				ctrl.renderRequestTranslationStatusPill(c, requestTranslationStatusPillOpts{
+					Palette: p,
+					Tones:   tones,
+					Tx:      tx,
+					Key:     "req-mcp-trans-" + req.ID,
+					View:    rc.TransView,
+					OnRetry: func() {
+						if prov, ok := ctrl.host.(requestTranslationProvider); ok {
+							prov.RequestPendingRequestTranslation(rc.SessionID, req, true)
+						}
+					},
+				})
 			})
 			if hasSubagent || serverName != "" || req.ForwardedToDispatcher || queueLen > 1 {
 				ui.Row(c.Key("req-mcp-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {

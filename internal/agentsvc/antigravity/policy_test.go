@@ -468,3 +468,110 @@ func mustJSONQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func TestAntigravityTypedAnswerAcrossElicitationAndInteraction(t *testing.T) {
+	// 1. Elicitation choices & multiChoice without companion fields must still allow typed answers,
+	//    while boolean remains choicesOnly.
+	rawSchema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"env":   {"type": "string", "title": "Env", "enum": ["dev", "prod"]},
+			"flags": {"type": "array", "title": "Flags", "items": {"type": "string", "enum": ["fast", "strict"]}},
+			"ok":    {"type": "boolean", "title": "Confirm"}
+		}
+	}`)
+	qs, buildContent, ok := parseAntigravityElicitationQuestions(rawSchema, "Pick")
+	if !ok || len(qs) != 3 {
+		t.Fatalf("unexpected questions: ok=%v qs=%+v", ok, qs)
+	}
+	if !qs[0].IsOther || qs[0].ChoicesOnly || !qs[1].IsOther || qs[1].ChoicesOnly {
+		t.Fatalf("expected choice/multiChoice IsOther=true without companion, got %+v", qs)
+	}
+	if qs[2].IsOther || !qs[2].ChoicesOnly {
+		t.Fatalf("expected boolean to stay ChoicesOnly=true, got %+v", qs[2])
+	}
+	content, err := buildContent(map[string][]string{
+		"env":   {"staging-canary"},
+		"flags": {"fast", "custom-flag"},
+	})
+	if err != nil {
+		t.Fatalf("buildContent custom answers failed: %v", err)
+	}
+	if content["env"] != "staging-canary" {
+		t.Fatalf("env = %#v, want staging-canary", content["env"])
+	}
+	if gotFlags, _ := content["flags"].([]string); !slices.Equal(gotFlags, []string{"fast", "custom-flag"}) {
+		t.Fatalf("flags = %#v, want [fast custom-flag]", content["flags"])
+	}
+
+	// 2. interaction_* permission card must also offer IsOther=true and accept custom typed text cleanly.
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	proj, _, err := svc.AddProject("AgyTyped", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Agy interaction custom",
+		Engine:    agentproto.EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err = svc.Store().UpdateSession(sess.ID, func(st *agentproto.Session) {
+		st.BindProviderThread(agentproto.DriverACP, "acp:antigravity", "", "agy-thr-custom", time.Now().UnixMilli())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type permRes struct {
+		resp any
+		err  error
+	}
+	resCh := make(chan permRes, 1)
+	go func() {
+		r, e := mustAgyDriver(t, svc).handleAntigravityPermissionRequest(context.Background(), agyPermissionRequest{
+			SessionID: "agy-thr-custom",
+			ToolCall: agyPermToolCall{
+				ToolCallID: "interaction_custom_1",
+				Title:      "Proceed with deployment?",
+				Kind:       "other",
+			},
+			Options: []agyPermissionOption{
+				{OptionID: "opt-yes", Name: "Yes"},
+				{OptionID: "opt-no", Name: "No"},
+			},
+		})
+		resCh <- permRes{r, e}
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	var pending agentproto.PendingRequest
+	for time.Now().Before(deadline) {
+		if reqs := svc.PendingRequests(sess.ID); len(reqs) > 0 {
+			pending = reqs[0]
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if pending.ID == "" || len(pending.Questions) != 1 || !pending.Questions[0].IsOther {
+		t.Fatalf("expected interaction_ Ask Card with IsOther=true, got %+v", pending)
+	}
+	if err := svc.RespondRequest(context.Background(), sess.ID, pending.ID, agentproto.RequestDecision{
+		Action:  "accept",
+		Answers: map[string][]string{"interaction_custom_1": {"Run dry-run check first"}},
+	}); err != nil {
+		t.Fatalf("RespondRequest custom interaction answer: %v", err)
+	}
+	got := <-resCh
+	if got.err != nil {
+		t.Fatalf("handleAntigravityPermissionRequest err: %v", got.err)
+	}
+	respMap, _ := got.resp.(map[string]any)
+	metaMap, _ := respMap["_meta"].(map[string]any)
+	ansMap, _ := metaMap["answers"].(map[string][]string)
+	if !slices.Equal(ansMap["interaction_custom_1"], []string{"Run dry-run check first"}) {
+		t.Fatalf("expected custom interaction answer forwarded in _meta.answers, got %#v", got.resp)
+	}
+}

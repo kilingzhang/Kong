@@ -132,13 +132,15 @@ func (sv *SessionView) projectAnsweredUserInputs(items []*AgentRenderItem) []*Ag
 			CompletedAtMs: atMs,
 			Completed:     true,
 			AnsweredInput: &agentproto.AnsweredInputRecord{
-				ID:        entry.Id,
-				TurnID:    rec.TurnID,
-				ItemID:    rec.ItemID,
-				AtMs:      atMs,
-				Questions: qsCopy,
-				Answers:   masked,
+				ID:                entry.Id,
+				TurnID:            rec.TurnID,
+				ItemID:            rec.ItemID,
+				AtMs:              atMs,
+				Questions:         qsCopy,
+				Answers:           masked,
+				ExtensionOverlays: agentproto.CloneOverlayMap(rec.ExtensionOverlays),
 			},
+			ExtensionOverlays: agentproto.CloneOverlayMap(rec.ExtensionOverlays),
 		}
 		out = insertProjectedAnsweredInputItem(out, synth, rec)
 	}

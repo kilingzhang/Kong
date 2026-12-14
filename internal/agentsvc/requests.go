@@ -228,6 +228,22 @@ func (s *Service) PendingRequests(sessionID string) []agentproto.PendingRequest 
 	return out
 }
 
+// LookupPendingRequest returns a cloned PendingRequest matching requestID (and sessionID if non-empty).
+func (s *Service) LookupPendingRequest(sessionID, requestID string) (agentproto.PendingRequest, bool) {
+	reqID := strings.TrimSpace(requestID)
+	sessID := strings.TrimSpace(sessionID)
+	if s == nil || reqID == "" {
+		return agentproto.PendingRequest{}, false
+	}
+	s.reqs.reqMu.Lock()
+	defer s.reqs.reqMu.Unlock()
+	entry, ok := s.reqs.pendingReqs[reqID]
+	if !ok || (sessID != "" && entry.req.SessionID != sessID) {
+		return agentproto.PendingRequest{}, false
+	}
+	return clonePendingRequest(entry.req), true
+}
+
 func (s *Service) waitPendingRequest(
 	ctx context.Context,
 	req agentproto.PendingRequest,
@@ -400,6 +416,9 @@ func (s *Service) recordAndEmitAnsweredInput(req agentproto.PendingRequest, deci
 	}
 	rec := buildAnsweredInputRecord(req, decision, attr)
 	s.recordAnsweredInput(req.SessionID, rec)
+	if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
+		s.recordAnsweredInput(req.SubagentSessionID, rec)
+	}
 	if len(rec.Questions) == 0 {
 		return
 	}

@@ -33,10 +33,12 @@ type userInputQuestionCtx struct {
 	tones         kit.AgentTones
 	tx            locales.Messages
 	blockID       string
+	sessionID     string
 	draft         DraftState
 	st            *DeckState
 	req           agentproto.PendingRequest
 	q             agentproto.PendingQuestion
+	transView     reqTranslationView
 	selected      []string
 	qIdx          int
 	qProg         float32
@@ -198,6 +200,18 @@ func (ctrl *Controller) renderUserInputCardHeader(c *ui.Context, qc *userInputQu
 		kit.InfoIcon.StandardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, tx.AgentAskingQuestions(len(req.Questions))).FontSize(14).TextColor(p.Text).
 			Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ctrl.renderRequestTranslationStatusPill(c, requestTranslationStatusPillOpts{
+			Palette: p,
+			Tones:   tones,
+			Tx:      tx,
+			Key:     "inline-q-trans-retry-" + req.ID,
+			View:    qc.transView,
+			OnRetry: func() {
+				if prov, ok := ctrl.host.(requestTranslationProvider); ok {
+					prov.RequestPendingRequestTranslation(qc.sessionID, req, true)
+				}
+			},
+		})
 		if req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != "" {
 			badgeText := subagentAttributionBadge(tx, req.SubagentTitle)
 			if req.SubagentSessionID != "" {
@@ -308,25 +322,41 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 	qProg, qSlideX, submitting, disableMotion := qc.qProg, qc.qSlideX, qc.submitting, qc.disableMotion
 	multi := QuestionMultiSelect(draft, q)
 	otherSelected := draft.otherSelected(q.ID)
-	question := strings.TrimSpace(q.Question)
-	if question != "" || q.Optional {
-		qRow := ui.Row(c.Key("inline-q-question-row-"+req.ID+"-"+q.ID)).FillWidth().
-			Padding(2, 8, 2, 8).Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0)
+	_, _, qPrimary, qRail := ctrl.translatedQuestionDisplay(qc.transView, qIdx, q)
+	if qPrimary != "" || q.Optional {
+		qWrap := ui.Column(c.Key("inline-q-question-wrap-"+req.ID+"-"+q.ID)).FillWidth().
+			Padding(2, 8, 2, 8).Gap(4).MinWidth(0)
 		if qProg < 0.999 {
-			qRow.Opacity(qProg).Translate(qSlideX, 0)
+			qWrap.Opacity(qProg).Translate(qSlideX, 0)
 		}
-		qRow.Children(func() {
-			if question != "" {
-				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-					BlockID: qc.blockID, Source: question, Style: AgentMarkdownChatStyle,
-				}); ok {
-					md.Grow(1).Shrink(1).MinWidth(0)
-				} else {
-					ui.Text(c, question).FontSize(14).TextColor(p.Text).Shrink(1).MinWidth(0)
+		qWrap.Children(func() {
+			qRow := ui.Row(c.Key("inline-q-question-row-"+req.ID+"-"+q.ID)).FillWidth().
+				Gap(6).AlignItems(ui.Center).Wrap().MinWidth(0)
+			qRow.Children(func() {
+				if qPrimary != "" {
+					if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+						BlockID: qc.blockID, Source: qPrimary, Style: AgentMarkdownChatStyle,
+					}); ok {
+						md.Grow(1).Shrink(1).MinWidth(0)
+					} else {
+						ui.Text(c, qPrimary).FontSize(14).TextColor(p.Text).Shrink(1).MinWidth(0)
+					}
 				}
-			}
-			if q.Optional {
-				kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
+				if q.Optional {
+					kit.AgentReqPillBadge(c, p.SurfaceSubtle, tones.CardBorder, tones.Secondary, tx.AgentReqOptionalBadge(), false)
+				}
+			})
+			if qRail != "" {
+				ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+					Theme:     qc.t,
+					Palette:   p,
+					Tones:     tones,
+					BlockID:   qc.blockID,
+					Key:       "inline-q-question-tr-" + req.ID + "-" + q.ID,
+					RailZh:    qRail,
+					Style:     AgentMarkdownChatStyle,
+					RailStyle: AgentMarkdownChatStyle,
+				})
 			}
 		})
 	}
@@ -339,13 +369,14 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 	for i, opt := range q.Options {
 		idx := i
 		choice := opt
+		labelPrimary, labelRail, descPrimary, descRail := ctrl.translatedOptionDisplay(qc.transView, qIdx, q, idx, choice)
 		sel := slices.Contains(selected, choice.Label)
 		if !multi {
 			sel = sel && !otherSelected
 		}
 		row := ui.ButtonBase(c.Key("inline-q-opt-"+req.ID+"-"+q.ID+"-"+strconv.Itoa(idx))).
 			FillWidth().MinHeight(rowH).Padding(6, 10, 6, 8).Radius(10).Gap(8).
-			AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(cleanAgentLabel(choice.Label)).Disabled(submitting)
+			AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(cleanAgentLabel(labelPrimary)).Disabled(submitting)
 		if row.Pressed() {
 			row.Background(p.Pressed)
 		} else if sel {
@@ -380,26 +411,36 @@ func (ctrl *Controller) renderUserInputCardOptionsList(c *ui.Context, qc *userIn
 				labelColor = p.Text
 			}
 			ui.Column(c.Key("inline-q-opt-text-" + req.ID + "-" + q.ID + "-" + strconv.Itoa(idx))).
-				Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-					BlockID: qc.blockID, Source: choice.Label, Style: AgentMarkdownChatStyle,
-					Tone: labelColor, ToneOverride: true, MaxLines: 3,
-				}); ok {
-					md.FillWidth().MinWidth(0)
-				} else {
-					ui.Text(c, choice.Label).FontSize(14).TextColor(labelColor).
-						FillWidth().MinWidth(0).MaxLines(3).Ellipsis("…")
-				}
-				if desc := strings.TrimSpace(choice.Description); desc != "" {
-					if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-						BlockID: qc.blockID, Source: desc, Style: AgentMarkdownCardStyle,
-						Tone: tones.Tertiary, ToneOverride: true, MaxLines: 2,
-					}); ok {
-						md.FillWidth().MinWidth(0)
-					} else {
-						ui.Text(c, desc).FontSize(12).TextColor(tones.Tertiary).
-							FillWidth().MinWidth(0).MaxLines(2).Ellipsis("…")
-					}
+				Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+				ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+					Theme:       qc.t,
+					Palette:     p,
+					Tones:       tones,
+					BlockID:     qc.blockID,
+					Key:         "inline-q-opt-lbl-" + req.ID + "-" + q.ID + "-" + strconv.Itoa(idx),
+					Primary:     labelPrimary,
+					RailZh:      labelRail,
+					Style:       AgentMarkdownChatStyle,
+					RailStyle:   AgentMarkdownCardStyle,
+					PrimaryTone: labelColor,
+					PrimarySize: 14,
+					MaxLines:    3,
+				})
+				if descPrimary != "" {
+					ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+						Theme:       qc.t,
+						Palette:     p,
+						Tones:       tones,
+						BlockID:     qc.blockID,
+						Key:         "inline-q-opt-desc-" + req.ID + "-" + q.ID + "-" + strconv.Itoa(idx),
+						Primary:     descPrimary,
+						RailZh:      descRail,
+						Style:       AgentMarkdownCardStyle,
+						RailStyle:   AgentMarkdownCardStyle,
+						PrimaryTone: tones.Tertiary,
+						PrimarySize: 12,
+						MaxLines:    2,
+					})
 				}
 				if prev := strings.TrimSpace(choice.Preview); prev != "" {
 					ui.Box(c).FillWidth().Padding(4, 7).Margin(2, 0, 0, 0).Radius(6).
@@ -445,7 +486,7 @@ func (ctrl *Controller) renderUserInputCardOtherField(c *ui.Context, qc *userInp
 	req, q, qProg, qSlideX, submit := qc.req, qc.q, qc.qProg, qc.qSlideX, qc.submit
 	multi := QuestionMultiSelect(draft, q)
 	otherSelected := draft.otherSelected(q.ID)
-	if q.IsOther || q.IsSecret || len(q.Options) == 0 {
+	if q.AllowsTypedAnswer() {
 		otherH := float32(28)
 		if multi {
 			otherH = 32
@@ -491,6 +532,7 @@ func (ctrl *Controller) renderUserInputCardOtherField(c *ui.Context, qc *userInp
 			}
 			in.OnChange(func() {
 				draft.setOtherText(q.ID, val)
+				draft.clearTranslationError(req.ID)
 				if strings.TrimSpace(val) != "" {
 					draft.setOtherSelected(q.ID, true)
 					if !multi {
@@ -519,6 +561,9 @@ func (ctrl *Controller) renderUserInputCardFooter(c *ui.Context, qc *userInputQu
 	req, submit := qc.req, qc.submit
 	submitting, canSubmit, lastQuestion, disableMotion := qc.submitting, qc.canSubmit, qc.lastQuestion, qc.disableMotion
 	btnH := ctrl.host.TouchControlSize(c, 28)
+	if errMsg := qc.draft.translationErrorFor(req.ID); errMsg != "" && !closing {
+		ctrl.renderUserInputTranslationErrorBanner(c, qc, errMsg)
+	}
 	footer := ui.Row(c.Key("inline-q-footer-"+req.ID)).FillWidth().Padding(4, 8, 0, 8).
 		Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().MinWidth(0)
 	footer.Children(func() {
@@ -676,9 +721,10 @@ func (ctrl *Controller) renderUserInputCard(c *ui.Context, args userInputCardArg
 	if st.qStepDir < 0 {
 		qSlideX = -qSlideX
 	}
+	transView := ctrl.resolveRequestTranslation(sessionID, req, !closing)
 	qc := &userInputQuestionCtx{
-		t: t, p: p, tones: tones, tx: tx, blockID: blockID, draft: draft, st: st,
-		req: req, q: q, selected: selected, qIdx: qIdx, qProg: qProg, qSlideX: qSlideX,
+		t: t, p: p, tones: tones, tx: tx, blockID: blockID, sessionID: sessionID, draft: draft, st: st,
+		req: req, q: q, transView: transView, selected: selected, qIdx: qIdx, qProg: qProg, qSlideX: qSlideX,
 		submit: submit, canSubmit: canSubmit, lastQuestion: lastQuestion,
 		submitting: submitting, disableMotion: disableMotion,
 	}
@@ -734,4 +780,52 @@ func (ctrl *Controller) renderUserInputCard(c *ui.Context, args userInputCardArg
 			Req:       req,
 		})
 	}
+}
+
+func (ctrl *Controller) renderUserInputTranslationErrorBanner(c *ui.Context, qc *userInputQuestionCtx, errMsg string) {
+	p, tones, tx, req, draft, st := qc.p, qc.tones, qc.tx, qc.req, qc.draft, qc.st
+	submitting := qc.submitting
+	banner := ui.Row(c.Key("inline-q-trans-err-"+req.ID)).FillWidth().Padding(6, 10).Margin(2, 8, 2, 8).
+		Radius(8).Gap(8).AlignItems(ui.Center).Wrap().MinWidth(0).
+		Background(p.Danger.Alpha(0.10)).Border(0.5, p.Danger.Alpha(0.32))
+	banner.Children(func() {
+		ui.Text(c, tx.ChatTransInputFailedFmt(errMsg)).FontSize(12).TextColor(p.Danger).
+			Grow(1).Shrink(1).MinWidth(140).MaxLines(2).Ellipsis("…")
+		ui.Row(c.Key("inline-q-trans-err-actions-" + req.ID)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			retryBtn := ui.ButtonBase(c.Key("inline-q-trans-retry-send-"+req.ID)).Height(24).Padding(0, 9).
+				Radius(6).Center().Label(tx.ChatTransRetry()).Disabled(submitting).
+				Background(p.Accent).TextColor(p.AccentOnSolid)
+			retryBtn.Children(func() {
+				ui.Text(c, tx.ChatTransRetry()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+			})
+			retryBtn.OnClick(func() {
+				ctrl.retryOrSkipRequestDecision(c, qc.sessionID, req, draft, st, false)
+			})
+
+			skipBtn := ui.ButtonBase(c.Key("inline-q-trans-skip-send-"+req.ID)).Height(24).Padding(0, 9).
+				Radius(6).Center().Label(tx.ChatTransSkipAndSend()).Disabled(submitting).
+				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder)
+			if skipBtn.Hovered() {
+				skipBtn.Background(p.Hover)
+			}
+			skipBtn.Children(func() {
+				ui.Text(c, tx.ChatTransSkipAndSend()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+			skipBtn.OnClick(func() {
+				ctrl.retryOrSkipRequestDecision(c, qc.sessionID, req, draft, st, true)
+			})
+
+			dismissBtn := ui.ButtonBase(c.Key("inline-q-trans-dismiss-"+req.ID)).Height(24).Padding(0, 8).
+				Radius(6).Center().Label(tx.AgentDismissNotice())
+			if dismissBtn.Hovered() {
+				dismissBtn.Background(p.Hover)
+			}
+			dismissBtn.Children(func() {
+				ui.Text(c, tx.AgentDismissNotice()).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
+			})
+			dismissBtn.OnClick(func() {
+				draft.clearTranslationError(req.ID)
+			})
+		})
+	})
 }

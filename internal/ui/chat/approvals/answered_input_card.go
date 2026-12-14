@@ -12,10 +12,14 @@ import (
 )
 
 type answeredCardStyle struct {
+	t           *ui.Theme
 	p           kit.Palette
 	tones       kit.AgentTones
 	tx          locales.Messages
 	blockID     string
+	reqID       string
+	rec         AnsweredUserInput
+	transView   reqTranslationView
 	dark        bool
 	monoFont    string
 	qFontSize   float32
@@ -32,8 +36,10 @@ type answeredCardStyle struct {
 }
 
 func (ctrl *Controller) buildAnsweredCardStyle(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID string) answeredCardStyle {
-	dark := c.Theme().Dark
+	theme := c.Theme()
+	dark := theme != nil && theme.Dark
 	st := answeredCardStyle{
+		t:           theme,
 		p:           p,
 		tones:       tones,
 		tx:          tx,
@@ -74,7 +80,7 @@ func answeredRecordHasAnswer(rec AnsweredUserInput) bool {
 	return false
 }
 
-func renderAnsweredInputHeader(c *ui.Context, st answeredCardStyle, id string, count int, hasAnswer bool) {
+func (ctrl *Controller) renderAnsweredInputHeader(c *ui.Context, st answeredCardStyle, id string, count int, hasAnswer bool) {
 	hdr := ui.Row(c.Key("answered-input-hdr-"+id)).FillWidth().
 		Padding(7, 13, 7, 13).Gap(6).AlignItems(ui.Center).
 		Background(st.headerBg).MinWidth(0)
@@ -86,6 +92,18 @@ func renderAnsweredInputHeader(c *ui.Context, st answeredCardStyle, id string, c
 		}
 		ui.Text(c, st.tx.AgentAskedQuestions(count)).FontSize(12).FontWeight(500).
 			TextColor(st.tones.Secondary).Grow(1).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
+		ctrl.renderRequestTranslationStatusPill(c, requestTranslationStatusPillOpts{
+			Palette: st.p,
+			Tones:   st.tones,
+			Tx:      st.tx,
+			Key:     "answered-input-trans-" + id,
+			View:    st.transView,
+			OnRetry: func() {
+				if prov, ok := ctrl.host.(requestTranslationProvider); ok && st.rec.SessionID != "" {
+					prov.RequestAnsweredInputTranslation(st.rec.SessionID, id, st.rec, true)
+				}
+			},
+		})
 		if count > 0 && hasAnswer {
 			ui.Box(c).Padding(1.5, 7).Radius(99).Shrink(0).
 				Background(st.badgeBg).Border(0.5, st.badgeBorder).Children(func() {
@@ -96,7 +114,7 @@ func renderAnsweredInputHeader(c *ui.Context, st answeredCardStyle, id string, c
 	})
 }
 
-func (ctrl *Controller) renderAnsweredInputAnswers(c *ui.Context, st answeredCardStyle, q agentproto.PendingQuestion, answers []string) {
+func (ctrl *Controller) renderAnsweredInputAnswers(c *ui.Context, st answeredCardStyle, qIdx int, q agentproto.PendingQuestion, answers []string) {
 	switch {
 	case q.IsSecret:
 		ui.Row(c).AlignSelf(ui.Start).Padding(5, 10, 5, 8).Radius(8).Gap(6).
@@ -111,7 +129,8 @@ func (ctrl *Controller) renderAnsweredInputAnswers(c *ui.Context, st answeredCar
 		})
 	default:
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().Gap(6).Children(func() {
-			for _, ans := range answers {
+			for ansIdx, ans := range answers {
+				ansPrimary, ansSub, subIsEN := ctrl.resolveAnsweredChipDisplay(st.transView, st.tx, qIdx, q, ans)
 				chip := ui.Row(c).MaxWidthPercent(100).MinWidth(0).Padding(5, 11, 5, 8).Radius(8).Gap(6).
 					AlignItems(ui.Start).Background(st.chipBg).Border(0.5, st.chipBorder)
 				if !st.dark && !kit.UsesTouchControls(c) {
@@ -121,15 +140,35 @@ func (ctrl *Controller) renderAnsweredInputAnswers(c *ui.Context, st answeredCar
 					ui.Box(c).Height(18).Center().Shrink(0).Children(func() {
 						kit.AgentCheckIcon.StandardView(c, st.p.Accent)
 					})
-					if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-						BlockID: st.blockID, Source: ans, Style: AgentMarkdownCardStyle,
-						Tone: st.p.Text, ToneOverride: true, MaxLines: 4,
-					}); ok {
-						md.Grow(1).Shrink(1).MinWidth(0)
-					} else {
-						ui.Text(c, ans).FontSize(st.ansFontSize).FontWeight(500).LineHeight(1.4).
-							TextColor(st.p.Text).Shrink(1).MinWidth(0).MaxLines(4).Ellipsis("…")
-					}
+					ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+						if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
+							BlockID: st.blockID, Source: ansPrimary, Style: AgentMarkdownCardStyle,
+							Tone: st.p.Text, ToneOverride: true, MaxLines: 4,
+						}); ok {
+							md.FillWidth().MinWidth(0)
+						} else {
+							ui.Text(c, ansPrimary).FontSize(st.ansFontSize).FontWeight(500).LineHeight(1.4).
+								TextColor(st.p.Text).Shrink(1).MinWidth(0).MaxLines(4).Ellipsis("…")
+						}
+						if ansSub != "" {
+							if subIsEN {
+								ui.Text(c, ansSub).FontSize(11.5).LineHeight(1.42).TextColor(st.tones.Tertiary).
+									FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
+							} else {
+								ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+									Theme:     st.t,
+									Palette:   st.p,
+									Tones:     st.tones,
+									BlockID:   st.blockID,
+									Key:       "answered-ans-tr-" + st.reqID + "-" + q.ID + "-" + strconv.Itoa(ansIdx),
+									RailZh:    ansSub,
+									Style:     AgentMarkdownCardStyle,
+									RailStyle: AgentMarkdownCardStyle,
+									MaxLines:  4,
+								})
+							}
+						}
+					})
 				})
 			}
 		})
@@ -152,30 +191,42 @@ func (ctrl *Controller) renderAnsweredInputEntry(c *ui.Context, st answeredCardS
 	entry := ui.Column(c.Key("answered-input-entry-"+id+"-"+strconv.Itoa(idx))).
 		FillWidth().Padding(10, 13, 11, 13).Gap(8).MinWidth(0)
 	entry.Children(func() {
-		header := strings.TrimSpace(q.Header)
-		question := strings.TrimSpace(q.Question)
+		headerPrimary, headerRail, qPrimary, qRail := ctrl.translatedQuestionDisplay(st.transView, idx, q)
+		rawHeader := strings.TrimSpace(q.Header)
+		rawQ := strings.TrimSpace(q.Question)
 		renderQText := func() {
-			if header != "" && header != question {
-				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-					BlockID: st.blockID, Source: header, Style: AgentMarkdownPreviewStyle,
-					Tone: st.tones.Tertiary, ToneOverride: true, MaxLines: 1,
-				}); ok {
-					md.FillWidth().MinWidth(0)
-				} else {
-					ui.Text(c, header).FontSize(11).FontWeight(600).TextColor(st.tones.Tertiary).
-						FillWidth().MinWidth(0).SingleLine().Ellipsis("…")
-				}
+			if headerPrimary != "" && rawHeader != rawQ {
+				ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+					Theme:       st.t,
+					Palette:     st.p,
+					Tones:       st.tones,
+					BlockID:     st.blockID,
+					Key:         "answered-hdr-" + id + "-" + strconv.Itoa(idx),
+					Primary:     headerPrimary,
+					RailZh:      headerRail,
+					Style:       AgentMarkdownPreviewStyle,
+					RailStyle:   AgentMarkdownPreviewStyle,
+					PrimaryTone: st.tones.Tertiary,
+					PrimarySize: 11,
+					PrimaryWt:   600,
+					MaxLines:    2,
+				})
 			}
-			if question != "" {
-				if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-					BlockID: st.blockID, Source: question, Style: AgentMarkdownCardStyle,
-					Tone: st.tones.Secondary, ToneOverride: true, MaxLines: 4,
-				}); ok {
-					md.FillWidth().MinWidth(0)
-				} else {
-					ui.Text(c, question).FontSize(st.qFontSize).LineHeight(1.48).TextColor(st.tones.Secondary).
-						FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
-				}
+			if qPrimary != "" {
+				ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+					Theme:       st.t,
+					Palette:     st.p,
+					Tones:       st.tones,
+					BlockID:     st.blockID,
+					Key:         "answered-q-" + id + "-" + strconv.Itoa(idx),
+					Primary:     qPrimary,
+					RailZh:      qRail,
+					Style:       AgentMarkdownCardStyle,
+					RailStyle:   AgentMarkdownCardStyle,
+					PrimaryTone: st.tones.Secondary,
+					PrimarySize: st.qFontSize,
+					MaxLines:    4,
+				})
 			}
 		}
 		if multiQ {
@@ -188,13 +239,13 @@ func (ctrl *Controller) renderAnsweredInputEntry(c *ui.Context, st answeredCardS
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(3).Children(renderQText)
 			})
 			ui.Column(c).FillWidth().MinWidth(0).Padding(0, 0, 0, 26).Gap(6).Children(func() {
-				ctrl.renderAnsweredInputAnswers(c, st, q, answers)
+				ctrl.renderAnsweredInputAnswers(c, st, idx, q, answers)
 			})
 		} else {
-			if header != "" || question != "" {
+			if headerPrimary != "" || qPrimary != "" {
 				ui.Column(c).FillWidth().MinWidth(0).Gap(3).Children(renderQText)
 			}
-			ctrl.renderAnsweredInputAnswers(c, st, q, answers)
+			ctrl.renderAnsweredInputAnswers(c, st, idx, q, answers)
 		}
 	})
 }
@@ -202,6 +253,9 @@ func (ctrl *Controller) renderAnsweredInputEntry(c *ui.Context, st answeredCardS
 // RenderAnsweredInputCard renders a single resolved user-input Q&A card inline in the timeline.
 func (ctrl *Controller) RenderAnsweredInputCard(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, blockID, id string, rec AnsweredUserInput) {
 	st := ctrl.buildAnsweredCardStyle(c, p, tones, tx, blockID)
+	st.reqID = id
+	st.rec = rec
+	st.transView = ctrl.resolveAnsweredTranslation(id, rec)
 	hasAnswer := answeredRecordHasAnswer(rec)
 	multiQ := len(rec.Questions) > 1
 	ui.Column(c.Key("answered-input-"+id)).FillWidth().MinWidth(0).Padding(4, 0, 4, 0).Children(func() {
@@ -217,7 +271,7 @@ func (ctrl *Controller) RenderAnsweredInputCard(c *ui.Context, p kit.Palette, to
 			}
 		}
 		card.Children(func() {
-			renderAnsweredInputHeader(c, st, id, len(rec.Questions), hasAnswer)
+			ctrl.renderAnsweredInputHeader(c, st, id, len(rec.Questions), hasAnswer)
 			if len(rec.Questions) > 0 {
 				ui.Box(c).Height(0.5).FillWidth().Background(st.sepCol)
 			}
@@ -238,13 +292,14 @@ func (ctrl *Controller) RenderAnsweredInputCard(c *ui.Context, p kit.Palette, to
 // rendered inline inside a turn segment. Records scoped to another unloaded or
 // truncated turn are skipped so they never stick to the bottom of the timeline.
 type AnsweredUserInputsRenderOpts struct {
-	Palette  kit.Palette
-	Tones    kit.AgentTones
-	Tx       locales.Messages
-	BlockID  string
-	Answered map[string]AnsweredUserInput
-	TurnID   string
-	Seen     map[string]bool
+	Palette   kit.Palette
+	Tones     kit.AgentTones
+	Tx        locales.Messages
+	BlockID   string
+	SessionID string
+	Answered  map[string]AnsweredUserInput
+	TurnID    string
+	Seen      map[string]bool
 }
 
 func (ctrl *Controller) RenderAnsweredUserInputs(c *ui.Context, opts AnsweredUserInputsRenderOpts) {
@@ -263,6 +318,9 @@ func (ctrl *Controller) RenderAnsweredUserInputs(c *ui.Context, opts AnsweredUse
 		}
 		if rec.TurnID != turnID {
 			continue
+		}
+		if rec.SessionID == "" && opts.SessionID != "" {
+			rec.SessionID = opts.SessionID
 		}
 		records = append(records, record{id: id, rec: rec})
 	}

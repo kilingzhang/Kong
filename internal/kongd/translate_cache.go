@@ -82,6 +82,15 @@ func translationAnalyzeChineseCacheKey(text string, learning bool) string {
 	return hashTranslationCacheParts("v1", "analyze_chinese", flag, strings.TrimSpace(text))
 }
 
+func translationAnalyzeBatchChineseCacheKey(texts []string) string {
+	parts := make([]string, 0, len(texts)+2)
+	parts = append(parts, "v1", "analyze_chinese_batch")
+	for _, t := range texts {
+		parts = append(parts, strings.TrimSpace(t))
+	}
+	return hashTranslationCacheParts(parts...)
+}
+
 func translationToEnglishCacheKey(text string, isQuote bool, contextHint string) string {
 	qFlag := "p"
 	if isQuote {
@@ -330,6 +339,66 @@ func (tp *translatePlugin) storeAnalyzeChinese(
 	})
 }
 
+func (tp *translatePlugin) lookupBatchToChinese(texts []string) ([]string, string, string, bool) {
+	if tp == nil || tp.cache == nil || len(texts) == 0 {
+		return nil, "", "", false
+	}
+	if len(texts) == 1 {
+		if strings.TrimSpace(texts[0]) == "" {
+			return []string{""}, "", "", true
+		}
+		ent, ok := tp.lookupAnalyzeChinese(texts[0], false)
+		if !ok {
+			return nil, "", "", false
+		}
+		return []string{ent.Translated}, ent.ProviderKey, ent.Model, true
+	}
+	ent, ok := tp.cache.get(tp.cacheDB(), translationAnalyzeBatchChineseCacheKey(texts))
+	if !ok || len(ent.BatchTranslated) != len(texts) {
+		return nil, "", "", false
+	}
+	for i, src := range texts {
+		if strings.TrimSpace(src) != "" && strings.TrimSpace(ent.BatchTranslated[i]) == "" {
+			return nil, "", "", false
+		}
+	}
+	return append([]string(nil), ent.BatchTranslated...), ent.ProviderKey, ent.Model, true
+}
+
+func (tp *translatePlugin) storeBatchToChinese(texts, outs []string, provKey, model string) {
+	if tp == nil || tp.cache == nil || len(texts) == 0 || len(outs) != len(texts) {
+		return
+	}
+	first := ""
+	for i, src := range texts {
+		if strings.TrimSpace(src) == "" {
+			continue
+		}
+		if strings.TrimSpace(outs[i]) == "" {
+			return
+		}
+		if first == "" {
+			first = outs[i]
+		}
+	}
+	if len(texts) == 1 {
+		if strings.TrimSpace(texts[0]) != "" && first != "" {
+			tp.storeAnalyzeChinese(texts[0], false, first, "", nil, provKey, model)
+		}
+		return
+	}
+	if first == "" {
+		return
+	}
+	tp.cache.put(tp.cacheDB(), translationAnalyzeBatchChineseCacheKey(texts), translationCacheEntry{
+		Op:              "analyze_chinese",
+		Translated:      first,
+		BatchTranslated: append([]string(nil), outs...),
+		ProviderKey:     provKey,
+		Model:           model,
+	})
+}
+
 func (tp *translatePlugin) lookupSegmentsToEnglish(segs []translate.BatchSegment, contextHint string) ([]string, string, string, bool) {
 	if tp == nil || tp.cache == nil || len(segs) == 0 {
 		return nil, "", "", false
@@ -413,6 +482,30 @@ func (tp *translatePlugin) lookupInvokeCache(in kongrpc.MeshTranslateInvokeInput
 	}
 	switch in.Op {
 	case "analyze_chinese":
+		if len(in.Batch) > 0 {
+			texts := make([]string, len(in.Batch))
+			for i, seg := range in.Batch {
+				texts[i] = seg.Text
+			}
+			outs, pk, model, ok := tp.lookupBatchToChinese(texts)
+			if !ok {
+				return kongrpc.MeshTranslateInvokeOutput{}, false
+			}
+			first := ""
+			for _, s := range outs {
+				if strings.TrimSpace(s) != "" {
+					first = s
+					break
+				}
+			}
+			return kongrpc.MeshTranslateInvokeOutput{
+				Translated:      first,
+				BatchTranslated: outs,
+				ProviderKey:     pk,
+				Model:           model,
+				Cached:          true,
+			}, true
+		}
 		ent, ok := tp.lookupAnalyzeChinese(in.Text, in.Learning)
 		if !ok {
 			return kongrpc.MeshTranslateInvokeOutput{}, false
@@ -464,6 +557,16 @@ func (tp *translatePlugin) storeInvokeCache(in kongrpc.MeshTranslateInvokeInput,
 	}
 	switch in.Op {
 	case "analyze_chinese":
+		if len(in.Batch) > 0 {
+			if len(out.BatchTranslated) == len(in.Batch) {
+				texts := make([]string, len(in.Batch))
+				for i, seg := range in.Batch {
+					texts[i] = seg.Text
+				}
+				tp.storeBatchToChinese(texts, out.BatchTranslated, out.ProviderKey, out.Model)
+			}
+			return
+		}
 		tp.storeAnalyzeChinese(in.Text, in.Learning, out.Translated, out.ReadingText, out.Phrases, out.ProviderKey, out.Model)
 	case "to_english":
 		if len(in.Batch) > 0 {

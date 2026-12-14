@@ -2,7 +2,6 @@ package chat
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
@@ -12,6 +11,7 @@ import (
 	outboxui "kong/internal/ui/chat/outbox"
 	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
+	"kong/internal/workbench"
 	"kong/locales"
 	"math"
 	"path/filepath"
@@ -21,7 +21,7 @@ import (
 )
 
 func NoteChatStreamReveal(pv *PaneView, el ui.Element) bool {
-	revealed := markdown.Revealed(el)
+	revealed := workbench.MarkdownRevealed(el)
 	if !revealed && pv != nil {
 		pv.ScrollAnchor.StreamRevealFrames = 2
 	}
@@ -598,7 +598,7 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 
 	if sv != nil {
 		a.Host.Approvals().RenderAnsweredUserInputs(c, approvalsui.AnsweredUserInputsRenderOpts{
-			Palette: p, Tones: tones, Tx: tx, BlockID: blk.ID,
+			Palette: p, Tones: tones, Tx: tx, BlockID: blk.ID, SessionID: sess.ID,
 			Answered: sv.Disclosures.AnsweredUserInputs, Seen: seenAnswered,
 		})
 	}

@@ -656,20 +656,73 @@ type approvalsHost struct {
 
 func (h *approvalsHost) Messages(c *ui.Context) locales.Messages { return h.a.tx(c) }
 func (h *approvalsHost) Viewport() kit.ViewportProfile           { return h.a.viewport }
-func (h *approvalsHost) RenderAgentMarkdown(c *ui.Context, opts approvalsui.AgentMarkdownOpts) ui.Element {
-	style := chat.AgentMarkdownChatStyle
-	switch opts.Style {
+func toChatMarkdownStyle(style approvalsui.AgentMarkdownStyle) chat.AgentMarkdownStyle {
+	switch style {
 	case approvalsui.AgentMarkdownPreviewStyle:
-		style = chat.AgentMarkdownPreviewStyle
+		return chat.AgentMarkdownPreviewStyle
 	case approvalsui.AgentMarkdownCardStyle:
-		style = chat.AgentMarkdownCardStyle
+		return chat.AgentMarkdownCardStyle
+	default:
+		return chat.AgentMarkdownChatStyle
 	}
+}
+
+func (h *approvalsHost) RenderAgentMarkdown(c *ui.Context, opts approvalsui.AgentMarkdownOpts) ui.Element {
 	return h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{
 		BlockID: opts.BlockID, Tx: h.a.tx(c),
-		Source: opts.Source, Style: style,
+		Source: opts.Source, Style: toChatMarkdownStyle(opts.Style),
 		Tone: opts.Tone, ToneOverride: opts.ToneOverride,
 		MaxLines: opts.MaxLines, Streaming: opts.Streaming,
 	})
+}
+func (h *approvalsHost) TranslationPrefsForSession(sessionID string) (bool, string) {
+	if h == nil || h.a == nil {
+		return false, ""
+	}
+	tp := h.a.translation().PrefsForSession(sessionID)
+	return tp.Enabled, tp.ReadingMode
+}
+func (h *approvalsHost) RequestPendingRequestTranslation(sessionID string, req agentproto.PendingRequest, force bool) {
+	if h == nil || h.a == nil {
+		return
+	}
+	h.a.translation().RequestPendingRequestTranslation(sessionID, req, force)
+}
+func (h *approvalsHost) RequestAnsweredInputTranslation(sessionID, requestID string, rec approvalsui.AnsweredUserInput, force bool) {
+	if h == nil || h.a == nil {
+		return
+	}
+	var atMs int64
+	if !rec.At.IsZero() {
+		atMs = rec.At.UnixMilli()
+	}
+	h.a.translation().RequestAnsweredInputTranslation(sessionID, requestID, agentproto.AnsweredInputRecord{
+		ID:        requestID,
+		TurnID:    rec.TurnID,
+		ItemID:    rec.ItemID,
+		AtMs:      atMs,
+		Questions: rec.Questions,
+		Answers:   rec.Answers,
+	}, force)
+}
+func (h *approvalsHost) RenderBilingualRailBlock(c *ui.Context, opts approvalsui.BilingualRailBlockOpts) {
+	if h == nil || h.a == nil || strings.TrimSpace(opts.ZhMarkdown) == "" {
+		return
+	}
+	tx := h.a.tx(c)
+	mdOpts := h.a.chatCtrl().AgentMarkdownOptions(
+		c, opts.Theme, nil, opts.BlockID, h.PaneProjectRoot(opts.BlockID), tx, toChatMarkdownStyle(opts.Style),
+	)
+	h.a.translation().RenderBilingualSubtextBlock(c, translationui.BilingualOpts{
+		T:          opts.Theme,
+		P:          opts.Palette,
+		Secondary:  opts.Secondary,
+		Tertiary:   opts.Tertiary,
+		CardBg:     opts.CardBg,
+		CardBorder: opts.CardBorder,
+		MdOpts:     mdOpts,
+		BlockID:    opts.BlockID,
+	}, opts.Key, opts.ZhMarkdown, opts.Streaming)
 }
 func (h *approvalsHost) Surfaces(t *ui.Theme, p kit.Palette) kit.AgentSurfaceSpec {
 	return h.a.agentSurfaces(t, p)

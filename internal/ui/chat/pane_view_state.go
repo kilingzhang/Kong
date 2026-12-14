@@ -135,11 +135,13 @@ type PaneReqDeckInputState struct {
 	ReqActiveID         string
 	reqScopeSession     bool
 	ReqDraftAnswers     map[string][]string
-	ReqOtherSelected    map[string]bool
-	ReqOtherText        map[string]string
-	ReqMultiSelect      map[string]bool
-	reqSubmitting       bool
-	ContextPopoverOpen  bool
+	ReqOtherSelected     map[string]bool
+	ReqOtherText         map[string]string
+	ReqMultiSelect       map[string]bool
+	reqSubmitting        bool
+	ReqTranslationErrors map[string]string
+	ReqFailedDecisions   map[string]agentproto.RequestDecision
+	ContextPopoverOpen   bool
 	CreationPopoverOpen bool
 	ReviewPopoverOpen   bool
 	HooksPopoverOpen    bool
@@ -156,14 +158,16 @@ func (d *PaneReqDeckInputState) ApprovalDraft() approvalsui.DraftState {
 		return approvalsui.DraftState{}
 	}
 	return approvalsui.DraftState{
-		QuestionIdx:   &d.ReqQuestionIdx,
-		ActiveID:      &d.ReqActiveID,
-		ScopeSession:  &d.reqScopeSession,
-		DraftAnswers:  &d.ReqDraftAnswers,
-		OtherSelected: &d.ReqOtherSelected,
-		OtherText:     &d.ReqOtherText,
-		MultiSelect:   &d.ReqMultiSelect,
-		Submitting:    &d.reqSubmitting,
+		QuestionIdx:       &d.ReqQuestionIdx,
+		ActiveID:          &d.ReqActiveID,
+		ScopeSession:      &d.reqScopeSession,
+		DraftAnswers:      &d.ReqDraftAnswers,
+		OtherSelected:     &d.ReqOtherSelected,
+		OtherText:         &d.ReqOtherText,
+		MultiSelect:       &d.ReqMultiSelect,
+		Submitting:        &d.reqSubmitting,
+		TranslationErrors: &d.ReqTranslationErrors,
+		FailedDecisions:   &d.ReqFailedDecisions,
 	}
 }
 
@@ -218,15 +222,18 @@ func AgentRecordAnsweredUserInput(sv *SessionView, req agentproto.PendingRequest
 	}
 	turnID := kit.FirstNonEmptyString(req.TurnID, sv.ActiveTurnID)
 	qsCopy, masked := approvalsui.MaskAnsweredUserInput(req.Questions, answers)
+	reqOverlays := agentproto.CloneOverlayMap(req.ExtensionOverlays)
 	if sv.Disclosures.AnsweredUserInputs == nil {
 		sv.Disclosures.AnsweredUserInputs = make(map[string]AgentAnsweredUserInput)
 	}
 	sv.Disclosures.AnsweredUserInputs[req.ID] = AgentAnsweredUserInput{
-		Questions: qsCopy,
-		Answers:   masked,
-		At:        now,
-		TurnID:    turnID,
-		ItemID:    req.ItemID,
+		SessionID:         req.SessionID,
+		Questions:         qsCopy,
+		Answers:           masked,
+		ExtensionOverlays: agentproto.CloneOverlayMap(reqOverlays),
+		At:                now,
+		TurnID:            turnID,
+		ItemID:            req.ItemID,
 	}
 	if len(sv.Disclosures.AnsweredUserInputs) > 64 {
 		oldestID := ""
@@ -250,12 +257,13 @@ func AgentRecordAnsweredUserInput(sv *SessionView, req agentproto.PendingRequest
 				startedAtMs = req.CreatedAt
 			}
 			recCopy := agentproto.AnsweredInputRecord{
-				ID:        req.ID,
-				TurnID:    turnID,
-				ItemID:    req.ItemID,
-				AtMs:      atMs,
-				Questions: qsCopy,
-				Answers:   masked,
+				ID:                req.ID,
+				TurnID:            turnID,
+				ItemID:            req.ItemID,
+				AtMs:              atMs,
+				Questions:         qsCopy,
+				Answers:           masked,
+				ExtensionOverlays: agentproto.CloneOverlayMap(reqOverlays),
 			}
 			if existing := sv.LookupRenderItem(turnID, itemID); existing != nil {
 				existing.Kind = agentproto.TurnItemKindAnsweredInput
@@ -263,17 +271,19 @@ func AgentRecordAnsweredUserInput(sv *SessionView, req agentproto.PendingRequest
 				existing.Completed = true
 				existing.CompletedAtMs = atMs
 				existing.AnsweredInput = agentchat.CloneAnsweredInputRecord(&recCopy)
+				existing.ExtensionOverlays = agentproto.CloneOverlayMap(reqOverlays)
 				sv.UpdatePendingBackgroundCommand(existing)
 			} else {
 				ri := &AgentRenderItem{
-					ID:            itemID,
-					TurnID:        turnID,
-					Kind:          agentproto.TurnItemKindAnsweredInput,
-					Status:        "completed",
-					StartedAtMs:   startedAtMs,
-					CompletedAtMs: atMs,
-					Completed:     true,
-					AnsweredInput: agentchat.CloneAnsweredInputRecord(&recCopy),
+					ID:                itemID,
+					TurnID:            turnID,
+					Kind:              agentproto.TurnItemKindAnsweredInput,
+					Status:            "completed",
+					StartedAtMs:       startedAtMs,
+					CompletedAtMs:     atMs,
+					Completed:         true,
+					AnsweredInput:     agentchat.CloneAnsweredInputRecord(&recCopy),
+					ExtensionOverlays: agentproto.CloneOverlayMap(reqOverlays),
 				}
 				insIdx := len(sv.Items)
 				if req.ItemID != "" {
@@ -290,6 +300,37 @@ func AgentRecordAnsweredUserInput(sv *SessionView, req agentproto.PendingRequest
 		}
 	}
 	sv.ContentSeq++
+}
+
+// RollbackAnsweredUserInput reverts an optimistic AnsweredUserInput entry and timeline card
+// when agent.request.respond fails before reaching the underlying driver.
+func RollbackAnsweredUserInput(sv *SessionView, requestID string) {
+	if sv == nil || strings.TrimSpace(requestID) == "" {
+		return
+	}
+	changed := false
+	if sv.Disclosures.AnsweredUserInputs != nil {
+		if _, ok := sv.Disclosures.AnsweredUserInputs[requestID]; ok {
+			delete(sv.Disclosures.AnsweredUserInputs, requestID)
+			changed = true
+		}
+	}
+	itemID := agentproto.AnsweredInputTurnItemID(requestID)
+	kept := sv.Items[:0]
+	for _, it := range sv.Items {
+		if it != nil && (it.ID == itemID || (it.AnsweredInput != nil && it.AnsweredInput.ID == requestID)) {
+			changed = true
+			continue
+		}
+		kept = append(kept, it)
+	}
+	if len(kept) != len(sv.Items) {
+		sv.Items = kept
+		sv.RebuildItemIndexes()
+	}
+	if changed {
+		sv.ContentSeq++
+	}
 }
 
 type paneWorktreePickerState = worktreeui.PickerState

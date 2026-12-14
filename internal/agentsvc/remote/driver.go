@@ -812,6 +812,9 @@ func (s *Session) forwardRemoteApproval(pending agentproto.PendingRequest) {
 	if strings.TrimSpace(pending.ToolArguments) != "" {
 		rawArgs = json.RawMessage(pending.ToolArguments)
 	}
+	if pending.Kind == agentproto.PendingRequestUserInput && len(pending.Questions) > 0 && len(rawArgs) == 0 {
+		rawArgs = buildRemoteUserInputArguments(pending.Questions)
+	}
 	dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
 		RequestID:     pending.ID,
 		TurnID:        pending.TurnID,
@@ -916,6 +919,43 @@ func extractServerIDFromInstance(providerInstanceID, fallback string) string {
 		return trimmed
 	}
 	return strings.TrimSpace(fallback)
+}
+
+func buildRemoteUserInputArguments(questions []agentproto.PendingQuestion) json.RawMessage {
+	type optJSON struct {
+		Label       string `json:"label"`
+		Description string `json:"description,omitempty"`
+		Preview     string `json:"preview,omitempty"`
+	}
+	type questionJSON struct {
+		ID          string    `json:"id"`
+		Header      string    `json:"header,omitempty"`
+		Question    string    `json:"question"`
+		MultiSelect bool      `json:"multiSelect,omitempty"`
+		ChoicesOnly bool      `json:"choicesOnly,omitempty"`
+		Options     []optJSON `json:"options,omitempty"`
+	}
+	out := make([]questionJSON, 0, len(questions))
+	for _, q := range questions {
+		opts := make([]optJSON, 0, len(q.Options))
+		for _, o := range q.Options {
+			opts = append(opts, optJSON{
+				Label:       o.Label,
+				Description: o.Description,
+				Preview:     o.Preview,
+			})
+		}
+		out = append(out, questionJSON{
+			ID:          q.ID,
+			Header:      q.Header,
+			Question:    q.Question,
+			MultiSelect: q.IsMultiSelect,
+			ChoicesOnly: !q.AllowsTypedAnswer(),
+			Options:     opts,
+		})
+	}
+	raw, _ := json.Marshal(map[string]any{"questions": out})
+	return raw
 }
 
 func firstNonEmpty(vals ...string) string {

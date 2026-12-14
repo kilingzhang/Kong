@@ -12,6 +12,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/genui"
 	sidebarui "kong/internal/ui/chat/sidebar"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 )
 
@@ -266,7 +267,15 @@ func (a *Controller) AgentSessionPreviewInfo(sessionID string) sidebarui.Session
 	var pendingSnippet, pendingMarkdown string
 	if sv != nil && len(sv.PendingRequests) > 0 {
 		topSum = agentproto.SummarizePendingRequestForIndex(sv.PendingRequests[0])
-		pendingSnippet, pendingMarkdown = summarizePreviewPendingRequest(sv.PendingRequests[0])
+		var enabled bool
+		var mode string
+		if a.Host != nil {
+			if tr := a.Host.Translation(); tr != nil {
+				tp := tr.PrefsForSession(sess.ID)
+				enabled, mode = tp.Enabled, tp.ReadingMode
+			}
+		}
+		pendingSnippet, pendingMarkdown = summarizePreviewPendingRequest(enabled, mode, sv.PendingRequests[0])
 	} else if ok && sess.TopPending != nil {
 		topSum = agentproto.ClonePendingRequestSummary(sess.TopPending)
 		pendingSnippet, pendingMarkdown = summarizePendingSummary(topSum)
@@ -632,17 +641,16 @@ func countPreviewFileChangeItems(sv *SessionView) int {
 	return len(seen)
 }
 
-func summarizePreviewPendingRequest(req agentproto.PendingRequest) (snippet, markdown string) {
+func summarizePreviewPendingRequest(transEnabled bool, readingMode string, req agentproto.PendingRequest) (snippet, markdown string) {
 	if cmd := collapsePreviewText(req.Command, 130); cmd != "" {
 		return "$ " + cmd, ""
 	}
-	if len(req.Questions) > 0 {
-		if raw := strings.TrimSpace(req.Questions[0].Question); raw != "" {
-			return collapsePreviewText(raw, 130), agentproto.PreviewMarkdownSource(raw)
-		}
+	qText, rText := translationui.PendingRequestDisplaySummary(transEnabled, readingMode, req)
+	if len(req.Questions) > 0 && qText != "" {
+		return collapsePreviewText(qText, 130), agentproto.PreviewMarkdownSource(qText)
 	}
-	if raw := strings.TrimSpace(req.Reason); raw != "" {
-		return collapsePreviewText(raw, 130), agentproto.PreviewMarkdownSource(raw)
+	if rText != "" {
+		return collapsePreviewText(rText, 130), agentproto.PreviewMarkdownSource(rText)
 	}
 	if req.ToolName != "" {
 		if req.ServerName != "" {

@@ -315,6 +315,140 @@ func (c *Controller) ClearCacheAsync() {
 	}()
 }
 
+type directRequestOverlayApplier interface {
+	ApplyDirectRequestOverlay(sessionID, requestID string, ov *agentproto.TurnItemOverlay)
+}
+
+type sessionRequestOverlayTarget interface {
+	ApplyRequestOverlay(requestID, pluginID string, ov *agentproto.TurnItemOverlay) bool
+}
+
+func requestFlightCacheKey(sessionID, requestID string) string {
+	return strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(requestID)
+}
+
+func (c *Controller) clearRequestFlight(sessionID, requestID string) {
+	if c == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(requestID) == "" {
+		return
+	}
+	c.Mu.Lock()
+	delete(c.InFlightRequests, requestFlightCacheKey(sessionID, requestID))
+	c.Mu.Unlock()
+}
+
+func (c *Controller) requestTranslationAsync(
+	sessionID, requestID string,
+	req *agentproto.PendingRequest,
+	answered *agentproto.AnsweredInputRecord,
+	force bool,
+) {
+	if c == nil || c.host == nil {
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	rid := strings.TrimSpace(requestID)
+	if sid == "" || rid == "" {
+		return
+	}
+	ownerSID, rawSessionID := splitServerEntityID(sid)
+	tp := c.PrefsForServer(ownerSID)
+	if !tp.Enabled {
+		return
+	}
+	flightKey := requestFlightCacheKey(sid, rid)
+	now := time.Now()
+	c.Mu.Lock()
+	if c.InFlightRequests == nil {
+		c.InFlightRequests = make(map[string]time.Time)
+	}
+	if !force {
+		if startedAt, active := c.InFlightRequests[flightKey]; active && now.Sub(startedAt) < 60*time.Second {
+			c.Mu.Unlock()
+			return
+		}
+	}
+	c.InFlightRequests[flightKey] = now
+	c.Mu.Unlock()
+
+	rpcIn := kongrpc.TranslationRetranslateRequestInput{
+		SessionID:     rawSessionID,
+		RequestID:     rid,
+		Request:       req,
+		AnsweredInput: answered,
+		Force:         force,
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		var out struct {
+			agentproto.TurnItemOverlay
+			Queued bool `json:"queued"`
+		}
+		err := c.host.CallNode(ctx, ownerSID, "plugin.translation.retranslate_request", rpcIn, &out)
+		if err != nil {
+			c.clearRequestFlight(sid, rid)
+			if force {
+				c.PostUIUpdate(func() {
+					if applier, ok := c.host.(directRequestOverlayApplier); ok {
+						applier.ApplyDirectRequestOverlay(sid, rid, &agentproto.TurnItemOverlay{
+							PluginID:    PluginID,
+							Kind:        "request_translation",
+							Status:      "error",
+							Error:       strings.TrimSpace(err.Error()),
+							UpdatedAtMs: time.Now().UnixMilli(),
+						})
+					}
+				})
+			}
+			return
+		}
+		ov := out.TurnItemOverlay
+		hasPayload := strings.TrimSpace(ov.Status) != "" ||
+			strings.TrimSpace(ov.Translated) != "" ||
+			strings.TrimSpace(ov.Reason) != "" ||
+			len(ov.Questions) > 0 ||
+			len(ov.ElicitationFields) > 0 ||
+			strings.TrimSpace(ov.Error) != ""
+		if !hasPayload {
+			if !out.Queued {
+				c.clearRequestFlight(sid, rid)
+			}
+			return
+		}
+		if ov.Status == "" {
+			ov.Status = "ready"
+		}
+		if ov.Status != "translating" {
+			c.clearRequestFlight(sid, rid)
+		}
+		c.PostUIUpdate(func() {
+			if applier, ok := c.host.(directRequestOverlayApplier); ok {
+				cp := ov
+				applier.ApplyDirectRequestOverlay(sid, rid, &cp)
+			}
+		})
+	}()
+}
+
+// RequestPendingRequestTranslation triggers server-side translation of req (questions,
+// options, elicitation fields, reason) deduplicated against in-flight requests.
+func (c *Controller) RequestPendingRequestTranslation(sessionID string, req agentproto.PendingRequest, force bool) {
+	if strings.TrimSpace(sessionID) == "" {
+		sessionID = req.SessionID
+	}
+	cp := agentproto.ClonePendingRequest(req)
+	c.requestTranslationAsync(sessionID, req.ID, &cp, nil, force)
+}
+
+// RequestAnsweredInputTranslation triggers server-side translation of an answered
+// Q&A card on demand when loaded or toggled from English-only mode.
+func (c *Controller) RequestAnsweredInputTranslation(sessionID, requestID string, rec agentproto.AnsweredInputRecord, force bool) {
+	if strings.TrimSpace(requestID) == "" {
+		requestID = rec.ID
+	}
+	c.requestTranslationAsync(sessionID, requestID, nil, &rec, force)
+}
+
 // RequestItemTranslation requests on-demand re-translation of one item from its owning server node.
 func (c *Controller) RequestItemTranslation(sessionID, _ string, itemID, fallbackText string, force bool) {
 	if c == nil || c.host == nil || sessionID == "" || strings.TrimSpace(itemID) == "" {
@@ -383,6 +517,24 @@ func (c *Controller) ApplyExtensionOverlayEvent(target SessionOverlayTarget, ev 
 		c.RecordPendingUser(ev.SessionID, "", sentClean, &origCopy, "")
 	}
 
+	reqID := strings.TrimSpace(ev.RequestID)
+	if reqID == "" {
+		if trimmed := strings.TrimPrefix(strings.TrimSpace(ev.ItemID), "answered-input:"); trimmed != "" && trimmed != strings.TrimSpace(ev.ItemID) {
+			reqID = trimmed
+		}
+	}
+	if reqID != "" && !strings.EqualFold(strings.TrimSpace(ev.Overlay.Status), "translating") {
+		c.clearRequestFlight(ev.SessionID, reqID)
+	}
+	applied := false
+	if reqID != "" {
+		if rt, ok := target.(sessionRequestOverlayTarget); ok {
+			if rt.ApplyRequestOverlay(reqID, pid, ev.Overlay) {
+				applied = true
+			}
+		}
+	}
+
 	var overlaysPtr *map[string]*agentproto.TurnItemOverlay
 	if strings.TrimSpace(ev.ItemID) != "" {
 		overlaysPtr, _ = target.FindByID(ev.ItemID)
@@ -395,31 +547,33 @@ func (c *Controller) ApplyExtensionOverlayEvent(target SessionOverlayTarget, ev 
 		rawOrig := strings.TrimSpace(ev.Overlay.OriginalText)
 		overlaysPtr, _ = target.FindAndNormalizeUser(want, rawWant, orig, rawOrig)
 	}
-	if overlaysPtr == nil {
-		return
-	}
-	if *overlaysPtr != nil {
-		if cur := (*overlaysPtr)[pid]; cur != nil && cur.UpdatedAtMs > 0 && ev.Overlay.UpdatedAtMs > 0 && cur.UpdatedAtMs > ev.Overlay.UpdatedAtMs {
-			return
-		}
-	}
-	if strings.EqualFold(strings.TrimSpace(ev.Overlay.Status), "canceled") {
+	if overlaysPtr != nil {
+		stale := false
 		if *overlaysPtr != nil {
-			delete(*overlaysPtr, pid)
-			if len(*overlaysPtr) == 0 {
-				*overlaysPtr = nil
+			if cur := (*overlaysPtr)[pid]; cur != nil && cur.UpdatedAtMs > 0 && ev.Overlay.UpdatedAtMs > 0 && cur.UpdatedAtMs > ev.Overlay.UpdatedAtMs {
+				stale = true
 			}
 		}
-		target.BumpContentSeq()
-		if c.host != nil {
-			c.host.ScheduleClientCacheSaveSession(ev.SessionID)
+		if !stale {
+			if strings.EqualFold(strings.TrimSpace(ev.Overlay.Status), "canceled") {
+				if *overlaysPtr != nil {
+					delete(*overlaysPtr, pid)
+					if len(*overlaysPtr) == 0 {
+						*overlaysPtr = nil
+					}
+				}
+			} else {
+				if *overlaysPtr == nil {
+					*overlaysPtr = make(map[string]*agentproto.TurnItemOverlay, 1)
+				}
+				(*overlaysPtr)[pid] = ev.Overlay.Clone()
+			}
+			applied = true
 		}
+	}
+	if !applied {
 		return
 	}
-	if *overlaysPtr == nil {
-		*overlaysPtr = make(map[string]*agentproto.TurnItemOverlay, 1)
-	}
-	(*overlaysPtr)[pid] = ev.Overlay.Clone()
 	target.BumpContentSeq()
 	if c.host != nil {
 		c.host.ScheduleClientCacheSaveSession(ev.SessionID)

@@ -231,8 +231,10 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 			RememberSnake      bool                        `json:"remember_for_project"`
 			RulePattern        string                      `json:"rulePattern"`
 			RulePatternSnake   string                      `json:"rule_pattern"`
-			Answers            map[string][]string         `json:"answers"`
-			HandlerAttribution string                      `json:"handlerAttribution"`
+			Answers              map[string][]string         `json:"answers"`
+			HandlerAttribution   string                      `json:"handlerAttribution"`
+			SkipTranslation      bool                        `json:"skip_translation,omitempty"`
+			SkipTranslationCamel bool                        `json:"skipTranslation,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
@@ -263,6 +265,17 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 				RulePattern:        pattern,
 				Answers:            in.Answers,
 				HandlerAttribution: in.HandlerAttribution,
+				SkipTranslation:    in.SkipTranslation || in.SkipTranslationCamel,
+			}
+		}
+		if in.SkipTranslation || in.SkipTranslationCamel {
+			dec.SkipTranslation = true
+		}
+		if s.translator != nil {
+			var tErr error
+			dec, tErr = s.translator.BeforeRequestRespond(ctx, sessID, reqID, dec)
+			if tErr != nil {
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeTranslationFailed, 502, tErr.Error())
 			}
 		}
 		if err := s.agent.RespondRequest(ctx, sessID, reqID, dec); err != nil {
@@ -465,6 +478,7 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 		if s.overlays != nil {
 			s.overlays.HydrateTurns(in.SessionID, hyd.Turns)
 		}
+		s.hydrateResultExtras(in.SessionID, &hyd)
 		return marshalResp(hyd)
 
 	case "agent.session.revert":
@@ -482,6 +496,7 @@ func (s *Server) dispatchAgentSidechatForkMethod(ctx context.Context, method str
 		if s.overlays != nil {
 			s.overlays.HydrateTurns(in.SessionID, hyd.Turns)
 		}
+		s.hydrateResultExtras(in.SessionID, &hyd)
 		return marshalResp(hyd)
 
 	case "agent.session.unarchive":

@@ -51,6 +51,31 @@ func (ctrl *Controller) UserBubbleDisplayText(item ItemSnapshot) string {
 	return citation.RestoreInPrompt(ov.OriginalText)
 }
 
+// PendingRequestDisplaySummary resolves primary display question/reason prose for compact
+// previews (sidebar triage and mobile pulse cards), honoring translation reading mode.
+func PendingRequestDisplaySummary(enabled bool, readingMode string, req agentproto.PendingRequest) (question, reason string) {
+	if len(req.Questions) > 0 {
+		question = strings.TrimSpace(req.Questions[0].Question)
+	}
+	reason = strings.TrimSpace(req.Reason)
+	if !enabled || readingMode == prefs.TranslationModeEnglish || len(req.ExtensionOverlays) == 0 {
+		return question, reason
+	}
+	ov := req.ExtensionOverlays[PluginID]
+	if ov == nil || ov.Status != "ready" {
+		return question, reason
+	}
+	if len(ov.Questions) > 0 {
+		if zh := strings.TrimSpace(ov.Questions[0].Question); zh != "" {
+			question = zh
+		}
+	}
+	if zhReason := strings.TrimSpace(ov.Reason); zhReason != "" {
+		reason = zhReason
+	}
+	return question, reason
+}
+
 func isListMarkerOnlyLine(s string) bool {
 	trimmed := strings.TrimSpace(s)
 	if trimmed == "" {

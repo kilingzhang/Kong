@@ -569,6 +569,20 @@ func mergeCompletedTurnAttachments(existing *RenderItem, ti agentproto.TurnItem)
 	if len(ti.SystemEvents) > 0 {
 		existing.SystemEvents = agentproto.ClonePendingSystemEventSlice(ti.SystemEvents)
 	}
+	if ti.AnsweredInput != nil {
+		if existing.AnsweredInput == nil {
+			existing.AnsweredInput = CloneAnsweredInputRecord(ti.AnsweredInput)
+		} else if len(ti.AnsweredInput.ExtensionOverlays) > 0 {
+			if existing.AnsweredInput.ExtensionOverlays == nil {
+				existing.AnsweredInput.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, len(ti.AnsweredInput.ExtensionOverlays))
+			}
+			for k, ov := range ti.AnsweredInput.ExtensionOverlays {
+				if ov != nil {
+					existing.AnsweredInput.ExtensionOverlays[k] = ov.Clone()
+				}
+			}
+		}
+	}
 	if len(ti.ExtensionOverlays) > 0 {
 		if existing.ExtensionOverlays == nil {
 			existing.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, len(ti.ExtensionOverlays))

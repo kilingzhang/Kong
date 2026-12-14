@@ -22,6 +22,7 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/translate"
 )
 
 func newFakeTranslationGateway(t *testing.T, modelID string) *httptest.Server {
@@ -907,5 +908,495 @@ func TestServerTranslationFailClosedQuotaPersistenceAndAttachOverlaySync(t *test
 	}
 	if !foundOvOnAttach {
 		t.Fatalf("expected attach response to carry persisted error overlay on item-fc-asst-1, got %+v", attachOut.Turns)
+	}
+}
+
+func TestRequestUserInputTranslationDedupAnsweredCarryoverAndCustomAnswer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	var (
+		gwMu            sync.Mutex
+		failNextGW      atomic.Bool
+		seenSingleTexts []string
+		seenBatchCounts []int
+		seenEnPrompts   []string
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"id": "test-tr-model"}}})
+	})
+	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		if failNextGW.Swap(false) {
+			http.Error(w, `{"error":"rate limited"}`, http.StatusTooManyRequests)
+			return
+		}
+		var req struct {
+			Stream   bool `json:"stream"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sys, user := "", ""
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				sys += m.Content
+			}
+			if m.Role == "user" {
+				user = m.Content
+			}
+		}
+		reply := `{"text":"Translated answer"}`
+		switch {
+		case strings.Contains(sys, `{"translations"`):
+			openEnd := strings.IndexByte(user, '\n')
+			closeStart := strings.LastIndexByte(user, '\n')
+			var inputs []string
+			if err := json.Unmarshal([]byte(user[openEnd+1:closeStart]), &inputs); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			gwMu.Lock()
+			seenBatchCounts = append(seenBatchCounts, len(inputs))
+			gwMu.Unlock()
+			outs := make([]string, len(inputs))
+			for i, src := range inputs {
+				switch src {
+				case "Execution policy":
+					outs[i] = "执行策略"
+				case "Should the assistant apply changes without asking?":
+					outs[i] = "助手是否应在未询问时直接修改设置？"
+				case "Only when I ask (Recommended)":
+					outs[i] = "仅在我询问时（推荐）"
+				case "Ask before editing":
+					outs[i] = "修改前先向我确认"
+				case "Yes, use judgment":
+					outs[i] = "是的，自行判断"
+				case "Token":
+					outs[i] = "令牌"
+				case "Enter API token":
+					outs[i] = "输入 API 密钥"
+				default:
+					outs[i] = "译：" + src
+				}
+			}
+			b, _ := json.Marshal(map[string]any{"translations": outs})
+			reply = string(b)
+		case strings.Contains(strings.ToLower(sys), "simplified chinese"):
+			gwMu.Lock()
+			seenSingleTexts = append(seenSingleTexts, user)
+			gwMu.Unlock()
+			b, _ := json.Marshal(map[string]string{"translation": "译：" + user})
+			reply = string(b)
+		default:
+			gwMu.Lock()
+			seenEnPrompts = append(seenEnPrompts, user)
+			gwMu.Unlock()
+			if strings.Contains(user, "仅在工作时间自动执行") {
+				reply = `{"text":"Only apply automatically during work hours"}`
+			} else if strings.Contains(user, "稍后再定") {
+				reply = `{"text":"Decide later"}`
+			}
+		}
+		if req.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			chunk, _ := json.Marshal(map[string]any{
+				"choices": []map[string]any{{"delta": map[string]any{"content": reply}}},
+			})
+			_, _ = w.Write([]byte("data: " + string(chunk) + "\n\ndata: [DONE]\n\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": reply}}},
+		})
+	})
+	gwSrv := httptest.NewServer(mux)
+	defer gwSrv.Close()
+
+	repoDir := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu             sync.Mutex
+		mockTransport  *stubCodexTransport
+		submittedResps []json.RawMessage
+	)
+	mockFactory := func(context.Context) (agentsvc.MockJSONRPCTransport, string, error) {
+		tr := &stubCodexTransport{}
+		mockTransport = tr
+		tr.onSend = func(_ context.Context, req agentsvc.MockJSONRPCRequest) (agentsvc.MockJSONRPCResponse, error) {
+			switch req.Method {
+			case "account/read":
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
+			case "model/list":
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+			case "thread/read":
+				b, _ := json.Marshal(map[string]any{"thread": map[string]any{
+					"id":            "thr-req-1",
+					"projectId":     nil,
+					"sessionId":     "ws-req-1",
+					"cliVersion":    "0.169.0",
+					"createdAt":     1700000000,
+					"cwd":           repoDir,
+					"modelProvider": "openai",
+					"preview":       "",
+					"source":        "exec",
+					"status":        map[string]any{"type": "idle"},
+					"turns":         []any{},
+					"updatedAt":     1700000000,
+					"ephemeral":     false,
+				}})
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+			case "thread/start":
+				b, _ := json.Marshal(map[string]any{
+					"approvalPolicy":    "on-request",
+					"approvalsReviewer": "user",
+					"cwd":               repoDir,
+					"model":             "gpt-5.4",
+					"modelProvider":     "openai",
+					"sandbox":           map[string]any{"type": "workspaceWrite"},
+					"thread": map[string]any{
+						"id":            "thr-req-1",
+						"projectId":     nil,
+						"sessionId":     "ws-req-1",
+						"cliVersion":    "0.169.0",
+						"createdAt":     1700000000,
+						"cwd":           repoDir,
+						"modelProvider": "openai",
+						"preview":       "",
+						"source":        "exec",
+						"status":        map[string]any{"type": "idle"},
+						"turns":         []any{},
+						"updatedAt":     1700000000,
+						"ephemeral":     false,
+					},
+				})
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+			case "turn/start":
+				b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-req-1", "status": "inProgress", "items": []any{}}})
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: b}, nil
+			default:
+				return agentsvc.MockJSONRPCResponse{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			}
+		}
+		return tr, "0.169.0", nil
+	}
+
+	stateDir := t.TempDir()
+	resolved, err := daemonctl.ResolveConfig(daemonctl.Config{
+		StateDir:   stateDir,
+		SocketPath: filepath.Join(stateDir, "s.sock"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0), WithServerDeps(ServerDeps{
+		CodexTransportFactory: mockFactory,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, stopRun := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Run(runCtx) }()
+	t.Cleanup(func() {
+		stopRun()
+		<-errCh
+	})
+	socketDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(socketDeadline) {
+		if _, statErr := os.Stat(resolved.SocketPath); statErr == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	cli, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{Config: resolved, AutoStart: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cli.Close(context.Background()) })
+
+	nc := srv.RedactedNodeConfig()
+	nc.Translation.Enabled = true
+	nc.Translation.BaseURL = gwSrv.URL + "/v1"
+	nc.Translation.Model = "test-tr-model"
+	nc.Translation.APIKey = "sk-test-req"
+	nc.Translation.Plugin.Enabled = true
+	nc.Translation.Plugin.Configured = true
+	nc.Translation.Plugin.DefaultEnabled = true
+	nc.Translation.Plugin.LearningEnabled = false
+	if err := cli.Call(ctx, "config.node.set", kongproto.NodeConfigSetInput{
+		Config: nc,
+	}, nil); err != nil {
+		t.Fatalf("config.node.set: %v", err)
+	}
+
+	var projOut struct {
+		Project agentproto.Project `json:"project"`
+	}
+	if err := cli.Call(ctx, "agent.project.add", map[string]any{"name": "reqproj", "root_path": repoDir}, &projOut); err != nil {
+		t.Fatalf("agent.project.add: %v", err)
+	}
+	var sessOut struct {
+		Session agentproto.Session `json:"session"`
+	}
+	if err := cli.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID, "engine": "codex", "title": "Req"}, &sessOut); err != nil {
+		t.Fatalf("agent.session.create: %v", err)
+	}
+	sessID := sessOut.Session.ID
+	if err := cli.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessID, "prompt": "Ask me"}, nil); err != nil {
+		t.Fatalf("agent.turn.start: %v", err)
+	}
+
+	// Open a multi-question AskUserQuestion where option 2 duplicates its label in description and q2 is secret.
+	go func() {
+		resp, err := mockTransport.sendServerRequest(ctx, 201, "item/tool/requestUserInput", map[string]any{
+			"isBlocking": true,
+			"itemId":     "ask-item-1",
+			"threadId":   "thr-req-1",
+			"turnId":     "turn-req-1",
+			"questions": []any{
+				map[string]any{
+					"id":       "q_policy",
+					"header":   "Execution policy",
+					"question": "Should the assistant apply changes without asking?",
+					"isOther":  true,
+					"options": []any{
+						map[string]any{"label": "Only when I ask (Recommended)", "description": "Ask before editing"},
+						map[string]any{"label": "Yes, use judgment", "description": "Yes, use judgment"},
+					},
+				},
+				map[string]any{
+					"id":       "q_secret",
+					"header":   "Token",
+					"question": "Enter API token",
+					"isSecret": true,
+				},
+			},
+		})
+		if err == nil {
+			mu.Lock()
+			submittedResps = append(submittedResps, resp.Result)
+			mu.Unlock()
+		}
+	}()
+
+	var openReq agentproto.PendingRequest
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var attachRes agentproto.HydrateResult
+		if err := cli.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessID, "hydrate": false}, &attachRes); err == nil {
+			if len(attachRes.PendingRequests) == 1 {
+				cand := attachRes.PendingRequests[0]
+				if ov := cand.ExtensionOverlays[kongrpc.TranslationPluginID]; ov != nil && ov.Status == "ready" {
+					openReq = cand
+					break
+				}
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if openReq.ID == "" {
+		t.Fatalf("timed out waiting for hydrated ready translation overlay on pending request")
+	}
+	ov := openReq.ExtensionOverlays[kongrpc.TranslationPluginID]
+	if len(ov.Questions) != 2 || ov.Questions[0].Question != "助手是否应在未询问时直接修改设置？" ||
+		ov.Questions[0].Options[0].Label != "仅在我询问时（推荐）" ||
+		ov.Questions[0].Options[0].Description != "修改前先向我确认" ||
+		ov.Questions[0].Options[1].Label != "是的，自行判断" ||
+		ov.Questions[0].Options[1].Description != "" || // duplicate Description intentionally omitted
+		ov.Questions[1].Header != "令牌" ||
+		ov.Questions[1].Question != "输入 API 密钥" {
+		t.Fatalf("unexpected request translation overlay: %+v", ov)
+	}
+	gwMu.Lock()
+	if len(seenBatchCounts) != 1 || seenBatchCounts[0] != 7 {
+		t.Fatalf("expected exactly 1 batch call with 7 unique segments, got %v", seenBatchCounts)
+	}
+	gwMu.Unlock()
+
+	// Verify retranslate_request RPC returns cached overlay immediately without hitting gateway again.
+	var reReqOv agentproto.TurnItemOverlay
+	if err := cli.Call(ctx, "plugin.translation.retranslate_request", kongrpc.TranslationRetranslateRequestInput{
+		SessionID: sessID,
+		RequestID: openReq.ID,
+	}, &reReqOv); err != nil {
+		t.Fatalf("retranslate_request cached failed: %v", err)
+	}
+	if reReqOv.Status != "ready" || len(reReqOv.Questions) != 2 {
+		t.Fatalf("unexpected retranslate_request cached output: %+v", reReqOv)
+	}
+
+	// Custom Chinese Other answer + Secret answer: first fail-closed on gateway 429 error.
+	failNextGW.Store(true)
+	err = cli.Call(ctx, "agent.request.respond", map[string]any{
+		"session_id": sessID,
+		"request_id": openReq.ID,
+		"decision": agentproto.RequestDecision{
+			Action: "accept",
+			Answers: map[string][]string{
+				"q_policy": {"仅在工作时间自动执行"},
+				"q_secret": {"sk-never-translate-secret"},
+			},
+			HandlerAttribution: "user",
+		},
+	}, nil)
+	var apiErr *kongproto.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != kongproto.ErrCodeTranslationFailed {
+		t.Fatalf("expected ErrCodeTranslationFailed on custom Chinese answer error, got %v", err)
+	}
+	if len(srv.agent.PendingRequests(sessID)) != 1 {
+		t.Fatal("expected failed answer translation to leave pending request open")
+	}
+
+	// Retry respond: must translate custom Chinese answer (zh->en), never send secret to gateway, and pass EN to Codex.
+	if err := cli.Call(ctx, "agent.request.respond", map[string]any{
+		"session_id": sessID,
+		"request_id": openReq.ID,
+		"decision": agentproto.RequestDecision{
+			Action: "accept",
+			Answers: map[string][]string{
+				"q_policy": {"仅在工作时间自动执行"},
+				"q_secret": {"sk-never-translate-secret"},
+			},
+			HandlerAttribution: "user",
+		},
+	}, nil); err != nil {
+		t.Fatalf("agent.request.respond retry: %v", err)
+	}
+
+	gwMu.Lock()
+	for _, p := range seenEnPrompts {
+		if strings.Contains(p, "sk-never-translate-secret") {
+			t.Fatalf("secret answer leaked to translation gateway: %q", p)
+		}
+	}
+	gwMu.Unlock()
+
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(submittedResps)
+		mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(submittedResps) != 1 || !strings.Contains(string(submittedResps[0]), "Only apply automatically during work hours") ||
+		!strings.Contains(string(submittedResps[0]), "sk-never-translate-secret") {
+		t.Fatalf("unexpected Codex tool response payload: %s", string(submittedResps[0]))
+	}
+	mu.Unlock()
+
+	// Verify HydrateAnsweredInputs preserves BOTH question translations AND AnswerOriginals/AnswerTranslated.
+	var hydOut agentproto.HydrateResult
+	if err := cli.Call(ctx, "agent.session.attach", map[string]any{"session_id": sessID, "hydrate": true}, &hydOut); err != nil {
+		t.Fatalf("hydrate after answer: %v", err)
+	}
+	if len(hydOut.AnsweredInputs) != 1 {
+		t.Fatalf("expected 1 AnsweredInputRecord, got %d", len(hydOut.AnsweredInputs))
+	}
+	ansRec := hydOut.AnsweredInputs[0]
+	ansOv := ansRec.ExtensionOverlays[kongrpc.TranslationPluginID]
+	if ansOv == nil || len(ansOv.Questions) != 2 ||
+		len(ansOv.AnswerOriginals["q_policy"]) != 1 || ansOv.AnswerOriginals["q_policy"][0] != "仅在工作时间自动执行" ||
+		len(ansOv.AnswerTranslated["q_policy"]) != 1 || ansOv.AnswerTranslated["q_policy"][0] != "Only apply automatically during work hours" {
+		t.Fatalf("expected merged request + answer translation overlay on AnsweredInput, got %+v", ansOv)
+	}
+
+	// Open second request and verify SkipTranslation bypasses custom answer translation & preset labels stay intact.
+	req2ErrCh := make(chan error, 1)
+	go func() {
+		resp, err := mockTransport.sendServerRequest(ctx, 202, "item/tool/requestUserInput", map[string]any{
+			"isBlocking": true,
+			"itemId":     "ask-item-2",
+			"threadId":   "thr-req-1",
+			"turnId":     "turn-req-1",
+			"questions": []any{
+				map[string]any{
+					"id":       "q_pick",
+					"header":   "Choice",
+					"question": "Should the assistant apply changes without asking?",
+					"isOther":  true,
+					"options": []any{
+						map[string]any{"label": "Only when I ask (Recommended)", "description": "Ask before editing"},
+					},
+				},
+			},
+		})
+		if err != nil {
+			req2ErrCh <- err
+			return
+		}
+		mu.Lock()
+		submittedResps = append(submittedResps, resp.Result)
+		mu.Unlock()
+	}()
+	deadline = time.Now().Add(3 * time.Second)
+	var req2ID string
+	for time.Now().Before(deadline) {
+		select {
+		case rErr := <-req2ErrCh:
+			t.Fatalf("second request failed before opening: %v", rErr)
+		default:
+		}
+		if reqs := srv.agent.PendingRequests(sessID); len(reqs) == 1 && reqs[0].ID != openReq.ID {
+			req2ID = reqs[0].ID
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if req2ID == "" {
+		t.Fatal("expected second request to open")
+	}
+	if err := cli.Call(ctx, "agent.request.respond", map[string]any{
+		"session_id": sessID,
+		"request_id": req2ID,
+		"decision": agentproto.RequestDecision{
+			Action:          "accept",
+			Answers:         map[string][]string{"q_pick": {"稍后再定"}},
+			SkipTranslation: true,
+		},
+	}, nil); err != nil {
+		t.Fatalf("skip_translation request respond: %v", err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(submittedResps)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(submittedResps) < 2 || !strings.Contains(string(submittedResps[1]), "稍后再定") {
+		t.Fatalf("expected raw Chinese preserved on skip_translation, got %v", submittedResps)
+	}
+	mu.Unlock()
+
+	// Verify MeshTranslateInvoke batch analyze_chinese RPC path works directly for mesh borrowing.
+	var meshBatchOut kongrpc.MeshTranslateInvokeOutput
+	if err := cli.Call(ctx, "plugin.translation.translate", kongrpc.MeshTranslateInvokeInput{
+		Op:   "analyze_chinese",
+		Text: "Yes, use judgment",
+		Batch: []translate.BatchSegment{
+			{Text: "Yes, use judgment"},
+			{Text: "Only when I ask (Recommended)"},
+		},
+	}, &meshBatchOut); err != nil {
+		t.Fatalf("batch analyze_chinese RPC: %v", err)
+	}
+	if len(meshBatchOut.BatchTranslated) != 2 || meshBatchOut.BatchTranslated[0] != "是的，自行判断" || meshBatchOut.BatchTranslated[1] != "仅在我询问时（推荐）" {
+		t.Fatalf("unexpected mesh batch analyze_chinese output: %+v", meshBatchOut)
 	}
 }

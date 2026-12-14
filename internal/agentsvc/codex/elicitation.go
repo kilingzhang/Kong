@@ -31,7 +31,7 @@ func (d *Driver) handleToolRequestUserInputHost(ctx context.Context, params prot
 			ID:       q.ID,
 			Header:   q.Header,
 			Question: q.Question,
-			IsOther:  q.IsOther,
+			IsOther:  true,
 			IsSecret: q.IsSecret,
 		}
 		if q.Options != nil {
@@ -76,17 +76,6 @@ func (d *Driver) handleToolRequestUserInputHost(ctx context.Context, params prot
 				}
 				ans[q.ID] = protocol.ToolRequestUserInputAnswer{Answers: vals}
 			}
-			recordSession := sess.ID
-			if subagent != nil && subagent.ID != "" {
-				recordSession = subagent.ID
-			}
-			d.svc.RecordAnsweredInput(recordSession, agentproto.AnsweredInputRecord{
-				ID:        req.ID,
-				TurnID:    req.TurnID,
-				ItemID:    params.ItemID,
-				Questions: questions,
-				Answers:   cloneAnswers(decision.Answers),
-			})
 			return protocol.ToolRequestUserInputResponse{Answers: ans}, "answered", nil
 		case "cancel", "decline":
 			return defaultResp, "cancelled", nil
@@ -172,15 +161,4 @@ func (d *Driver) handleMcpElicitationHost(ctx context.Context, params protocol.M
 	}
 	typed, _ := resp.(protocol.McpServerElicitationRequestResponse)
 	return typed, nil
-}
-
-func cloneAnswers(src map[string][]string) map[string][]string {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make(map[string][]string, len(src))
-	for k, v := range src {
-		out[k] = append([]string(nil), v...)
-	}
-	return out
 }

@@ -76,17 +76,11 @@ func (s *Server) registerTranslationMethods() {
 	})
 
 	s.RegisterMethod("plugin.translation.retranslate_item", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating an item requires an authenticated owner or paired device.")
-		}
-		var in kongrpc.TranslationRetranslateInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.Text) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id and text are required")
-		}
-		if ov, hit := s.translator.translateAssistantItem(in.SessionID, in.ItemID, in.Text, in.Force); hit && ov != nil {
-			return *ov, nil
-		}
-		return map[string]any{"queued": true}, nil
+		return s.handleRetranslateItem(p, payload)
+	})
+
+	s.RegisterMethod("plugin.translation.retranslate_request", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+		return s.handleRetranslateRequest(p, payload)
 	})
 
 	s.RegisterMethod("plugin.translation.cancel_item", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
@@ -232,6 +226,32 @@ func (tp *translatePlugin) executeLocal(ctx context.Context, in kongrpc.MeshTran
 		tp.storeInvokeCache(in, out)
 		return out, nil
 	case "analyze_chinese":
+		if len(in.Batch) > 0 {
+			texts := make([]string, len(in.Batch))
+			for i, seg := range in.Batch {
+				texts[i] = seg.Text
+			}
+			outs, err := cl.TranslateBatchToChinese(ctx, texts)
+			if err != nil {
+				return kongrpc.MeshTranslateInvokeOutput{}, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, err.Error())
+			}
+			first := ""
+			for _, s := range outs {
+				if strings.TrimSpace(s) != "" {
+					first = s
+					break
+				}
+			}
+			out := kongrpc.MeshTranslateInvokeOutput{
+				Translated:      first,
+				BatchTranslated: outs,
+				ProviderKey:     provKey,
+				Model:           resolvedModel,
+				ProviderNodeID:  tp.server.hostID,
+			}
+			tp.storeInvokeCache(in, out)
+			return out, nil
+		}
 		res, err := cl.AnalyzeToChineseStream(ctx, in.Text, in.Learning, nil)
 		if err != nil {
 			return kongrpc.MeshTranslateInvokeOutput{}, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 502, err.Error())
@@ -257,4 +277,74 @@ func (tp *translatePlugin) executeLocal(ctx context.Context, in kongrpc.MeshTran
 	default:
 		return kongrpc.MeshTranslateInvokeOutput{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "unsupported translation op")
 	}
+}
+
+func (s *Server) handleRetranslateItem(p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	if !canManageDevice(p) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating an item requires an authenticated owner or paired device.")
+	}
+	var in kongrpc.TranslationRetranslateInput
+	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	if in.AnsweredInput != nil {
+		if ov, hit := s.translator.translateAnsweredInput(in.SessionID, *in.AnsweredInput, in.Force); hit && ov != nil {
+			return *ov, nil
+		}
+		return map[string]any{"queued": true}, nil
+	}
+	if strings.TrimSpace(in.Text) == "" {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id and text are required")
+	}
+	if ov, hit := s.translator.translateAssistantItem(in.SessionID, in.ItemID, in.Text, in.Force); hit && ov != nil {
+		return *ov, nil
+	}
+	return map[string]any{"queued": true}, nil
+}
+
+func (s *Server) handleRetranslateRequest(p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+	if !canManageDevice(p) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating a request requires an authenticated owner or paired device.")
+	}
+	var in kongrpc.TranslationRetranslateRequestInput
+	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "session_id is required")
+	}
+	if in.AnsweredInput != nil {
+		if ov, hit := s.translator.translateAnsweredInput(in.SessionID, *in.AnsweredInput, in.Force); hit && ov != nil {
+			return *ov, nil
+		}
+		return map[string]any{"queued": true}, nil
+	}
+	var req agentproto.PendingRequest
+	var found bool
+	if reqID := strings.TrimSpace(in.RequestID); reqID != "" && s.agent != nil {
+		req, found = s.agent.LookupPendingRequest(in.SessionID, reqID)
+	}
+	if !found && in.Request != nil && strings.TrimSpace(in.Request.ID) != "" {
+		req = agentproto.ClonePendingRequest(*in.Request)
+		if strings.TrimSpace(req.SessionID) == "" {
+			req.SessionID = strings.TrimSpace(in.SessionID)
+		}
+		found = true
+	}
+	if !found && s.agent != nil {
+		if reqIDOrItem := strings.TrimSpace(in.RequestID); reqIDOrItem != "" {
+			for _, rec := range s.agent.AnsweredInputsForSession(in.SessionID) {
+				if rec.ID == reqIDOrItem {
+					if ov, hit := s.translator.translateAnsweredInput(in.SessionID, rec, in.Force); hit && ov != nil {
+						return *ov, nil
+					}
+					return map[string]any{"queued": true}, nil
+				}
+			}
+		}
+	}
+	if !found {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "pending request or answered_input is required")
+	}
+	if ov, hit := s.translator.translatePendingRequest(req, in.Force); hit && ov != nil {
+		return *ov, nil
+	}
+	return map[string]any{"queued": true}, nil
 }

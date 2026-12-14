@@ -37,10 +37,19 @@ type TranslationTestOutput struct {
 }
 
 type TranslationRetranslateInput struct {
-	SessionID string `json:"session_id"`
-	ItemID    string `json:"item_id"`
-	Text      string `json:"text,omitempty"`
-	Force     bool   `json:"force,omitempty"`
+	SessionID     string                          `json:"session_id"`
+	ItemID        string                          `json:"item_id"`
+	Text          string                          `json:"text,omitempty"`
+	AnsweredInput *agentproto.AnsweredInputRecord `json:"answered_input,omitempty"`
+	Force         bool                            `json:"force,omitempty"`
+}
+
+type TranslationRetranslateRequestInput struct {
+	SessionID     string                          `json:"session_id"`
+	RequestID     string                          `json:"request_id,omitempty"`
+	Request       *agentproto.PendingRequest      `json:"request,omitempty"`
+	AnsweredInput *agentproto.AnsweredInputRecord `json:"answered_input,omitempty"`
+	Force         bool                            `json:"force,omitempty"`
 }
 
 type TranslationCancelInput struct {

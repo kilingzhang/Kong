@@ -42,6 +42,29 @@ type agentMarkdownRenderer interface {
 	RenderAgentMarkdown(c *ui.Context, opts AgentMarkdownOpts) ui.Element
 }
 
+// BilingualRailBlockOpts configures rendering a Chinese translation Markdown block
+// prefixed with the Phrase Translate vertical accent rail inside approval/input cards.
+type BilingualRailBlockOpts struct {
+	Theme      *ui.Theme
+	Palette    kit.Palette
+	Secondary  ui.Color
+	Tertiary   ui.Color
+	CardBg     ui.Color
+	CardBorder ui.Color
+	BlockID    string
+	Key        string
+	ZhMarkdown string
+	Streaming  bool
+	Style      AgentMarkdownStyle
+}
+
+type requestTranslationProvider interface {
+	TranslationPrefsForSession(sessionID string) (enabled bool, readingMode string)
+	RequestPendingRequestTranslation(sessionID string, req agentproto.PendingRequest, force bool)
+	RequestAnsweredInputTranslation(sessionID, requestID string, rec AnsweredUserInput, force bool)
+	RenderBilingualRailBlock(c *ui.Context, opts BilingualRailBlockOpts)
+}
+
 // New constructs an approvals Controller backed by host.
 func New(host Host) *Controller {
 	return &Controller{host: host}

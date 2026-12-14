@@ -2,6 +2,7 @@ package translation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"image/png"
 	"os"
@@ -363,5 +364,123 @@ func TestTranslationSettingsAIProviderBindingAndSnapshots(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(tx.ExtTransBackendMissingWarn()) {
 		t.Fatalf("expected missing provider warning, texts=%v", tt.Texts())
+	}
+}
+
+type fakeRequestOverlayTarget struct {
+	reqOverlays  map[string]map[string]*agentproto.TurnItemOverlay
+	itemOverlays map[string]*map[string]*agentproto.TurnItemOverlay
+	bumps        int
+}
+
+func (f *fakeRequestOverlayTarget) SessionID() string { return "sess-req-1" }
+func (f *fakeRequestOverlayTarget) FindByID(itemID string) (*map[string]*agentproto.TurnItemOverlay, bool) {
+	p, ok := f.itemOverlays[itemID]
+	return p, ok
+}
+func (f *fakeRequestOverlayTarget) FindAndNormalizeUser(string, string, string, string) (*map[string]*agentproto.TurnItemOverlay, bool) {
+	return nil, false
+}
+func (f *fakeRequestOverlayTarget) BumpContentSeq() { f.bumps++ }
+func (f *fakeRequestOverlayTarget) ApplyRequestOverlay(requestID, pid string, ov *agentproto.TurnItemOverlay) bool {
+	if ov == nil {
+		return false
+	}
+	if strings.EqualFold(ov.Status, "canceled") {
+		if m := f.reqOverlays[requestID]; m != nil {
+			delete(m, pid)
+			return true
+		}
+		return false
+	}
+	if f.reqOverlays[requestID] == nil {
+		f.reqOverlays[requestID] = make(map[string]*agentproto.TurnItemOverlay)
+	}
+	f.reqOverlays[requestID][pid] = ov.Clone()
+	return true
+}
+
+func TestRequestTranslationDeduplicatesAndAppliesOverlayEvents(t *testing.T) {
+	host := newFakeTranslationHost()
+	nc := kongproto.DefaultNodeConfig(kongproto.ServerSettings{})
+	nc.Translation.Enabled = true
+	nc.Translation.Plugin.Enabled = true
+	nc.Translation.Plugin.Configured = true
+	nc.Translation.Plugin.DefaultEnabled = true
+	host.nodeCfg[localServerID] = nc
+
+	var calls int
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	host.callNodeFn = func(_ context.Context, _ string, method string, params, out any) error {
+		if method == "plugin.translation.retranslate_request" {
+			calls++
+			in := params.(kongrpc.TranslationRetranslateRequestInput)
+			if in.RequestID != "req-1" {
+				t.Fatalf("unexpected request id: %q", in.RequestID)
+			}
+			raw, _ := json.Marshal(map[string]any{"queued": true})
+			_ = json.Unmarshal(raw, out)
+			started <- struct{}{}
+			<-release
+		}
+		return nil
+	}
+	ctrl := NewController(host)
+	req := agentproto.PendingRequest{
+		ID:        "req-1",
+		SessionID: "sess-req-1",
+		Kind:      agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{{ID: "q1", Question: "Proceed?"}},
+	}
+	// Repeat calls while queued must deduplicate to a single RPC.
+	ctrl.RequestPendingRequestTranslation("sess-req-1", req, false)
+	ctrl.RequestPendingRequestTranslation("sess-req-1", req, false)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for first retranslate_request call")
+	}
+	close(release)
+	time.Sleep(20 * time.Millisecond)
+	if calls != 1 {
+		t.Fatalf("expected deduplicated 1 RPC call while in-flight, got %d", calls)
+	}
+
+	itemMap := map[string]*agentproto.TurnItemOverlay{}
+	target := &fakeRequestOverlayTarget{
+		reqOverlays:  map[string]map[string]*agentproto.TurnItemOverlay{},
+		itemOverlays: map[string]*map[string]*agentproto.TurnItemOverlay{"answered-input:req-1": &itemMap},
+	}
+	ctrl.ApplyExtensionOverlayEvent(target, agentproto.SessionEvent{
+		SessionID: "sess-req-1",
+		RequestID: "req-1",
+		ItemID:    "answered-input:req-1",
+		Type:      agentproto.SessionEventExtensionOverlay,
+		SessionEventExtensions: agentproto.SessionEventExtensions{
+			Overlay: &agentproto.TurnItemOverlay{
+				PluginID: PluginID,
+				Kind:     "request_translation",
+				Status:   "ready",
+				Questions: []agentproto.QuestionTranslation{
+					{ID: "q1", Question: "是否继续？"},
+				},
+			},
+		},
+	})
+	if target.bumps != 1 {
+		t.Fatalf("expected BumpContentSeq once, got %d", target.bumps)
+	}
+	if target.reqOverlays["req-1"][PluginID] == nil || target.reqOverlays["req-1"][PluginID].Questions[0].Question != "是否继续？" {
+		t.Fatalf("expected request overlay stored, got %+v", target.reqOverlays)
+	}
+	if itemMap[PluginID] == nil || itemMap[PluginID].Questions[0].Question != "是否继续？" {
+		t.Fatalf("expected answered-input item overlay stored, got %+v", itemMap)
+	}
+	ctrl.Mu.Lock()
+	inFlightLeft := len(ctrl.InFlightRequests)
+	ctrl.Mu.Unlock()
+	if inFlightLeft != 0 {
+		t.Fatalf("expected terminal overlay event to clear InFlightRequests, got %d", inFlightLeft)
 	}
 }

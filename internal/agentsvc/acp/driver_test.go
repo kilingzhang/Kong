@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"github.com/kilingzhang/acp-sdk-go/protocol"
 	"kong/internal/agentproto"
 	"slices"
 	"strings"
@@ -1643,5 +1644,131 @@ func TestACPResumeCrashRecoveryAndModelSwitchWarning(t *testing.T) {
 	mu.Unlock()
 	if !strings.Contains(gotWarn, "model unavailable") {
 		t.Fatalf("expected warning about refused model switch, got %q", gotWarn)
+	}
+}
+
+func TestACPElicitationAndUserInputAllowTypedAnswers(t *testing.T) {
+	// 1. Elicitation without companion `_other` must NOT mark choicesOnly=true, and accepts typed text.
+	var mu sync.Mutex
+	var elicResp map[string]any
+	elicDone := make(chan struct{})
+	var elicSeen agentsvc.ApprovalRequest
+	elicFactory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		serverIn, clientOut := io.Pipe()
+		clientIn, serverOut := io.Pipe()
+		go func() {
+			defer serverIn.Close()
+			defer serverOut.Close()
+			enc := json.NewEncoder(serverOut)
+			sc := bufio.NewScanner(serverIn)
+			for sc.Scan() {
+				var msg struct {
+					ID     json.RawMessage `json:"id,omitempty"`
+					Method string          `json:"method,omitempty"`
+					Result map[string]any  `json:"result,omitempty"`
+				}
+				if json.Unmarshal(sc.Bytes(), &msg) != nil {
+					continue
+				}
+				if msg.Method == "" && len(msg.Result) > 0 {
+					mu.Lock()
+					elicResp = msg.Result
+					mu.Unlock()
+					close(elicDone)
+					continue
+				}
+				switch msg.Method {
+				case "initialize":
+					_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}})
+				case "session/new":
+					_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"sessionId": "acp-el-1"}})
+				case "session/prompt":
+					pid := append(json.RawMessage(nil), msg.ID...)
+					go func() {
+						_ = enc.Encode(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      77,
+							"method":  "elicitation/create",
+							"params": map[string]any{
+								"sessionId":     "acp-el-1",
+								"elicitationId": "el-choice-1",
+								"message":       "Pick target",
+								"requestedSchema": map[string]any{
+									"type": "object",
+									"properties": map[string]any{
+										"env": map[string]any{"type": "string", "title": "Env", "enum": []string{"dev", "prod"}},
+									},
+								},
+							},
+						})
+						<-elicDone
+						_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": pid, "result": map[string]any{"stopReason": "end_turn"}})
+					}()
+				case "session/close":
+					_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin: clientOut, Stdout: clientIn, Stderr: io.NopCloser(strings.NewReader("")),
+			Wait: func() error { return nil },
+			Kill: func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+	drv := NewDriver(Options{TransportFactory: elicFactory})
+	defer drv.Close()
+	done := make(chan struct{})
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-acp-el", ProviderInstanceID: "acp:grok", Cwd: t.TempDir(), RuntimeMode: agentproto.RuntimeModeFullAccess,
+		OnEvent: func(ev agentproto.SessionEvent) {
+			if ev.Type == "turn_completed" {
+				close(done)
+			}
+		},
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
+			mu.Lock()
+			elicSeen = req
+			mu.Unlock()
+			return agentproto.RequestDecision{
+				Action:  "accept",
+				Answers: map[string][]string{"env": {"canary-typed"}},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "Deploy"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	<-done
+	mu.Lock()
+	rawArgs := elicSeen.Arguments
+	gotResp := elicResp
+	mu.Unlock()
+	var decoded struct {
+		Questions []struct {
+			ChoicesOnly bool `json:"choicesOnly"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(rawArgs, &decoded); err != nil || len(decoded.Questions) != 1 || decoded.Questions[0].ChoicesOnly {
+		t.Fatalf("expected ChoicesOnly=false on ACP choice elicitation, raw=%s", string(rawArgs))
+	}
+	content, _ := gotResp["content"].(map[string]any)
+	if content["env"] != "canary-typed" {
+		t.Fatalf("expected custom answer in elicitation content, got %+v", gotResp)
+	}
+
+	// 2. Permission user_input without rawInput synthesizes question args instead of leaving Questions empty.
+	synth := synthesizeACPUserInputArgs(protocol.PermissionRequest{
+		ToolCall: protocol.PermissionToolCall{ToolCallID: "tc-ask", Title: "Choose branch?", Kind: "user_input"},
+		Options: []protocol.PermissionOption{
+			{OptionID: "o1", Name: "main", Kind: "allow_once"},
+			{OptionID: "o2", Name: "dev", Kind: "allow_once"},
+		},
+	}, "Choose branch?")
+	if !strings.Contains(string(synth), `"Choose branch?"`) || !strings.Contains(string(synth), `"main"`) || !strings.Contains(string(synth), `"dev"`) {
+		t.Fatalf("unexpected synthesized ACP user_input args: %s", string(synth))
 	}
 }

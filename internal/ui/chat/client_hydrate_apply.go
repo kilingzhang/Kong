@@ -365,6 +365,15 @@ func mergePrevIntoHydratedRenderItem(ri, prev *AgentRenderItem, itemKind string)
 	}
 	if ri.AnsweredInput == nil && prev.AnsweredInput != nil {
 		ri.AnsweredInput = agentchat.CloneAnsweredInputRecord(prev.AnsweredInput)
+	} else if ri.AnsweredInput != nil && prev.AnsweredInput != nil && len(prev.AnsweredInput.ExtensionOverlays) > 0 {
+		if ri.AnsweredInput.ExtensionOverlays == nil {
+			ri.AnsweredInput.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, len(prev.AnsweredInput.ExtensionOverlays))
+		}
+		for k, ov := range prev.AnsweredInput.ExtensionOverlays {
+			if ov != nil && !gateway.TransientOverlayStatus(ov.Status) && ri.AnsweredInput.ExtensionOverlays[k] == nil {
+				ri.AnsweredInput.ExtensionOverlays[k] = ov.Clone()
+			}
+		}
 	}
 	if ri.Kind == "compaction" {
 		if ri.DetailMeta.CompactedFromTokens <= 0 && prev.DetailMeta.CompactedFromTokens > 0 {

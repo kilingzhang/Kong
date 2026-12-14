@@ -113,11 +113,13 @@ type PendingItemApproval struct {
 
 // AnsweredUserInput captures a resolved AskUserQuestion submission for timeline cards.
 type AnsweredUserInput struct {
-	Questions []agentproto.PendingQuestion
-	Answers   map[string][]string
-	At        time.Time
-	TurnID    string
-	ItemID    string
+	SessionID         string
+	Questions         []agentproto.PendingQuestion
+	Answers           map[string][]string
+	ExtensionOverlays map[string]*agentproto.TurnItemOverlay
+	At                time.Time
+	TurnID            string
+	ItemID            string
 }
 
 // TurnSegment represents one grouped segment of a conversational turn.

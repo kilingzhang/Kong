@@ -472,10 +472,16 @@ type PendingQuestion struct {
 	Header        string                  `json:"header,omitempty"`
 	Question      string                  `json:"question"`
 	IsOther       bool                    `json:"isOther,omitempty"`
+	ChoicesOnly   bool                    `json:"choicesOnly,omitempty"`
 	IsSecret      bool                    `json:"isSecret,omitempty"`
 	IsMultiSelect bool                    `json:"isMultiSelect,omitempty"`
 	Optional      bool                    `json:"optional,omitempty"`
 	Options       []PendingQuestionOption `json:"options,omitempty"`
+}
+
+// AllowsTypedAnswer reports whether the question accepts a typed custom answer alongside any options.
+func (q PendingQuestion) AllowsTypedAnswer() bool {
+	return q.IsOther || !q.ChoicesOnly || q.IsSecret || len(q.Options) == 0
 }
 
 // PermissionSummary summarizes additional permissions requested during a turn.
@@ -547,10 +553,11 @@ type PendingRequest struct {
 	ToolName               string              `json:"toolName,omitempty"`
 	ToolNamespace          string              `json:"toolNamespace,omitempty"`
 	ToolArguments          string              `json:"toolArguments,omitempty"`
-	ForwardedToDispatcher  bool                `json:"forwardedToDispatcher,omitempty"`
-	HandlerAttribution     string              `json:"handlerAttribution,omitempty"`
-	SubagentSessionID      string              `json:"subagentSessionId,omitempty"`
-	SubagentTitle          string              `json:"subagentTitle,omitempty"`
+	ForwardedToDispatcher  bool                        `json:"forwardedToDispatcher,omitempty"`
+	HandlerAttribution     string                      `json:"handlerAttribution,omitempty"`
+	SubagentSessionID      string                      `json:"subagentSessionId,omitempty"`
+	SubagentTitle          string                      `json:"subagentTitle,omitempty"`
+	ExtensionOverlays      map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
 }
 
 // RequestDecision supplies the user or dispatcher response to a PendingRequest.
@@ -561,6 +568,7 @@ type RequestDecision struct {
 	RulePattern        string              `json:"rulePattern,omitempty"`
 	Answers            map[string][]string `json:"answers,omitempty"`
 	HandlerAttribution string              `json:"handlerAttribution,omitempty"`
+	SkipTranslation    bool                `json:"skip_translation,omitempty"`
 }
 
 // Canonical multimodal media input kinds and image detail levels.
@@ -753,11 +761,12 @@ type SubagentStateMeta struct {
 
 // AnsweredInputRecord persists a completed request_user_input Q&A card across session re-hydration.
 type AnsweredInputRecord struct {
-	ID                 string              `json:"id"`
-	TurnID             string              `json:"turn_id,omitempty"`
-	ItemID             string              `json:"item_id,omitempty"`
-	AtMs               int64               `json:"at_ms,omitempty"`
-	Questions          []PendingQuestion   `json:"questions,omitempty"`
-	Answers            map[string][]string `json:"answers,omitempty"`
-	HandlerAttribution string              `json:"handler_attribution,omitempty"`
+	ID                 string                      `json:"id"`
+	TurnID             string                      `json:"turn_id,omitempty"`
+	ItemID             string                      `json:"item_id,omitempty"`
+	AtMs               int64                       `json:"at_ms,omitempty"`
+	Questions          []PendingQuestion           `json:"questions,omitempty"`
+	Answers            map[string][]string         `json:"answers,omitempty"`
+	ExtensionOverlays  map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
+	HandlerAttribution string                      `json:"handler_attribution,omitempty"`
 }

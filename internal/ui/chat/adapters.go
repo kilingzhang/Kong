@@ -533,6 +533,82 @@ func (t *SessionOverlayTarget) BumpContentSeq() {
 	}
 }
 
+func applyOverlayToMap(dst *map[string]*agentproto.TurnItemOverlay, pid string, ov *agentproto.TurnItemOverlay) bool {
+	if dst == nil || ov == nil {
+		return false
+	}
+	if *dst != nil {
+		if cur := (*dst)[pid]; cur != nil && cur.UpdatedAtMs > 0 && ov.UpdatedAtMs > 0 && cur.UpdatedAtMs > ov.UpdatedAtMs {
+			return false
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(ov.Status), "canceled") {
+		if *dst == nil || (*dst)[pid] == nil {
+			return false
+		}
+		delete(*dst, pid)
+		if len(*dst) == 0 {
+			*dst = nil
+		}
+		return true
+	}
+	if *dst == nil {
+		*dst = make(map[string]*agentproto.TurnItemOverlay, 1)
+	}
+	(*dst)[pid] = ov.Clone()
+	return true
+}
+
+// ApplyRequestExtensionOverlay applies ov under pid onto matching PendingRequests,
+// Disclosures.AnsweredUserInputs, and answered_input RenderItems in sv.
+func ApplyRequestExtensionOverlay(sv *SessionView, requestID, pid string, ov *agentproto.TurnItemOverlay) bool {
+	if sv == nil || strings.TrimSpace(requestID) == "" || ov == nil {
+		return false
+	}
+	if strings.TrimSpace(pid) == "" {
+		pid = translationui.PluginID
+	}
+	changed := false
+	for i := range sv.PendingRequests {
+		if sv.PendingRequests[i].ID == requestID {
+			if applyOverlayToMap(&sv.PendingRequests[i].ExtensionOverlays, pid, ov) {
+				changed = true
+			}
+		}
+	}
+	if sv.Disclosures.AnsweredUserInputs != nil {
+		if rec, ok := sv.Disclosures.AnsweredUserInputs[requestID]; ok {
+			if applyOverlayToMap(&rec.ExtensionOverlays, pid, ov) {
+				sv.Disclosures.AnsweredUserInputs[requestID] = rec
+				changed = true
+			}
+		}
+	}
+	ansItemID := agentproto.AnsweredInputTurnItemID(requestID)
+	for _, it := range sv.Items {
+		if it == nil || (it.ID != ansItemID && (it.AnsweredInput == nil || it.AnsweredInput.ID != requestID)) {
+			continue
+		}
+		if applyOverlayToMap(&it.ExtensionOverlays, pid, ov) {
+			changed = true
+		}
+		if it.AnsweredInput != nil {
+			if applyOverlayToMap(&it.AnsweredInput.ExtensionOverlays, pid, ov) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+// ApplyRequestOverlay updates matching pending requests and answered cards in sv.
+func (t *SessionOverlayTarget) ApplyRequestOverlay(requestID, pluginID string, ov *agentproto.TurnItemOverlay) bool {
+	if t == nil || t.Sv == nil {
+		return false
+	}
+	return ApplyRequestExtensionOverlay(t.Sv, requestID, pluginID, ov)
+}
+
 // FindAndNormalizeUser matches a user item and normalizes its displayed text when needed.
 func (t *SessionOverlayTarget) FindAndNormalizeUser(want, rawWant, orig, rawOrig string) (*map[string]*agentproto.TurnItemOverlay, bool) {
 	for i := len(t.Sv.Items) - 1; i >= 0; i-- {

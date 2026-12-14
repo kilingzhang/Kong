@@ -64,14 +64,19 @@ func (s *Server) buildAgentServiceOptions(
 			s.ReleaseWorkspaceAttachmentBySession(sessionID)
 		},
 		OnSessionEvent: func(ev agentproto.SessionEvent) {
-			if s.overlays != nil && ev.Item != nil && ev.Item.Kind == "user" {
-				tmp := []agentproto.TurnItem{*ev.Item}
-				s.overlays.HydrateTurnItems(ev.SessionID, tmp)
-				if len(tmp[0].ExtensionOverlays) > 0 {
-					ev.Item = &tmp[0]
-					if ev.Item.ID != "" {
-						if ov := ev.Item.ExtensionOverlays[kongrpc.TranslationPluginID]; ov != nil {
-							_ = s.overlays.Put(kongrpc.TranslationPluginID, ev.SessionID, ev.Item.ID, "", *ov)
+			if s.overlays != nil {
+				if ev.Type == "request_opened" && ev.Request != nil {
+					s.overlays.HydratePendingRequest(ev.SessionID, ev.Request)
+				}
+				if ev.Item != nil && (ev.Item.Kind == "user" || ev.Item.Kind == agentproto.TurnItemKindAnsweredInput) {
+					tmp := []agentproto.TurnItem{*ev.Item}
+					s.overlays.HydrateTurnItems(ev.SessionID, tmp)
+					if len(tmp[0].ExtensionOverlays) > 0 {
+						ev.Item = &tmp[0]
+						if ev.Item.ID != "" {
+							if ov := ev.Item.ExtensionOverlays[kongrpc.TranslationPluginID]; ov != nil {
+								_ = s.overlays.Put(kongrpc.TranslationPluginID, ev.SessionID, ev.Item.ID, "", *ov)
+							}
 						}
 					}
 				}

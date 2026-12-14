@@ -574,3 +574,109 @@ func (c *Client) TranslateToEnglishStream(ctx context.Context, text string, onPa
 func (c *Client) AnalyzeToChineseStream(ctx context.Context, text string, includePhrases bool, onPartial func(string)) (AnalyzeResult, error) {
 	return c.analyzeToChinese(ctx, text, includePhrases, true, onPartial)
 }
+
+// TranslateBatchToChinese translates multiple English texts into Simplified Chinese
+// in a single shared-context JSON call when len > 1, preserving Kong mask tokens and
+// deduplicating identical inputs. If the model returns an incompatible JSON shape or a
+// corrupted mask token on any element, it falls back per segment to AnalyzeToChinese.
+func (c *Client) TranslateBatchToChinese(ctx context.Context, texts []string) ([]string, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
+	out := make([]string, len(texts))
+	unique := make([]string, 0, len(texts))
+	indexByText := make(map[string]int, len(texts))
+	slotToUnique := make([]int, len(texts))
+	totalRunes := 0
+	for i, raw := range texts {
+		if strings.TrimSpace(raw) == "" {
+			slotToUnique[i] = -1
+			continue
+		}
+		if idx, exists := indexByText[raw]; exists {
+			slotToUnique[i] = idx
+			continue
+		}
+		if len([]rune(raw)) > MaxTextChars {
+			return nil, fmt.Errorf("text must be non-empty and at most %d characters", MaxTextChars)
+		}
+		totalRunes += len([]rune(raw))
+		if totalRunes > MaxTextChars {
+			return nil, fmt.Errorf("batch exceeds maximum %d characters", MaxTextChars)
+		}
+		idx := len(unique)
+		indexByText[raw] = idx
+		unique = append(unique, raw)
+		slotToUnique[i] = idx
+	}
+	if len(unique) == 0 {
+		return out, nil
+	}
+	translatedUnique := make([]string, len(unique))
+	if len(unique) == 1 {
+		res, err := c.AnalyzeToChinese(ctx, unique[0], false)
+		if err != nil {
+			return nil, err
+		}
+		translatedUnique[0] = res.Translation
+	} else {
+		prefix := newMarkerPrefix()
+		maskedSegs := make([]MaskedText, len(unique))
+		maskedInputs := make([]string, len(unique))
+		nextIdx := 0
+		for i, u := range unique {
+			m := maskIntoPrefix(prefix, nextIdx, u, maskOptions{})
+			nextIdx += len(m.Values)
+			maskedSegs[i] = m
+			maskedInputs[i] = m.Text
+		}
+		rawArray, err := json.Marshal(maskedInputs)
+		if err != nil {
+			return nil, err
+		}
+		openTag, closeTag, wrappedUser := wrapTranslationSource(MaskedText{Prefix: prefix, Text: string(rawArray)})
+		system := strings.Join([]string{
+			"You are a high-precision English-to-Simplified-Chinese technical translation engine for interactive developer UI prompts and options.",
+			sourceBoundaryRule(openTag, closeTag),
+			"Translate every string in the JSON array from English into natural, concise Simplified Chinese as a JSON object.",
+			"All entries belong to the same interactive question/approval prompt; keep terminology consistent across all entries.",
+			"Keep every Kong mask token (e.g. " + prefix + "0__) verbatim and in the right grammatical position.",
+			"Preserve line breaks, bullet lists, and Markdown emphasis, and keep technical terms clear.",
+			fmt.Sprintf("Respond strictly with a JSON object {\"translations\": [\"...\", ...]} containing exactly %d strings in the exact same order.", len(unique)),
+		}, "\n")
+		redact := make([]string, 0, len(unique)*2)
+		redact = append(redact, unique...)
+		redact = append(redact, maskedInputs...)
+		content, err := c.chatJSON(ctx, "analyze_batch", system, wrappedUser, analyzeTimeout, redact)
+		if err != nil {
+			return nil, err
+		}
+		var payload struct {
+			Translations []string `json:"translations"`
+		}
+		batchOK := parseJSONObject(content, &payload) == nil && len(payload.Translations) == len(unique)
+		for i, u := range unique {
+			if batchOK {
+				rawTr := strings.TrimSpace(stripSourceBoundaryTags(payload.Translations[i], openTag, closeTag))
+				if rawTr != "" {
+					if restored, rErr := maskedSegs[i].Restore(rawTr); rErr == nil && strings.TrimSpace(restored) != "" {
+						translatedUnique[i] = restored
+						continue
+					}
+				}
+			}
+			// Fallback per segment when batch output shape mismatches or corrupts a marker.
+			res, fErr := c.AnalyzeToChinese(ctx, u, false)
+			if fErr != nil {
+				return nil, fErr
+			}
+			translatedUnique[i] = res.Translation
+		}
+	}
+	for i, uIdx := range slotToUnique {
+		if uIdx >= 0 {
+			out[i] = translatedUnique[uIdx]
+		}
+	}
+	return out, nil
+}

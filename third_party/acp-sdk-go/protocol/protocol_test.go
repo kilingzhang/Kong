@@ -345,3 +345,44 @@ func TestToolContentAndEmptyConfigOptionChoice(t *testing.T) {
 		t.Fatalf("ExtractModels should skip empty model id, got %+v", models)
 	}
 }
+
+func TestElicitationTypedAnswersOnChoiceAndMultiChoice(t *testing.T) {
+	schema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"target": {"type": "string", "title": "Target", "enum": ["dev", "prod"]},
+			"stacks": {"type": "array", "title": "Stacks", "items": {"type": "string", "enum": ["go", "ts"]}},
+			"tags": {"type": "array", "title": "Tags", "items": {"type": "string", "enum": ["api", "ui"]}},
+			"tags_other": {"type": "string", "title": "Other tag"}
+		}
+	}`)
+	qs := BuildElicitationQuestions("elic-typed", "Choose", schema)
+	byID := make(map[string]ElicitationQuestion, len(qs))
+	for _, q := range qs {
+		byID[q.ID] = q
+	}
+	if _, folded := byID["tags_other"]; folded {
+		t.Fatalf("expected tags_other folded into multiChoice tags, got %+v", byID)
+	}
+	if !byID["tags"].AllowOther {
+		t.Fatalf("expected tags AllowOther=true with companion, got %+v", byID["tags"])
+	}
+
+	resp := BuildElicitationResponseWithSchema("accept", map[string][]string{
+		"target": {"canary-cluster"},
+		"stacks": {"go", "rust-wasm"},
+		"tags":   {"api", "cli-tool"},
+	}, schema)
+	content := resp["content"].(map[string]any)
+	if content["target"] != "canary-cluster" {
+		t.Fatalf("target custom choice = %#v, want canary-cluster", content["target"])
+	}
+	gotStacks, _ := content["stacks"].([]string)
+	if !slices.Equal(gotStacks, []string{"go", "rust-wasm"}) {
+		t.Fatalf("stacks = %#v, want [go rust-wasm]", content["stacks"])
+	}
+	gotTags, _ := content["tags"].([]string)
+	if !slices.Equal(gotTags, []string{"api"}) || content["tags_other"] != "cli-tool" {
+		t.Fatalf("tags = %#v tags_other = %#v", content["tags"], content["tags_other"])
+	}
+}

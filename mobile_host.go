@@ -13,6 +13,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	chat "kong/internal/ui/chat"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -81,6 +82,9 @@ func (h *workspaceHost) mobileFeedSignature() uint64 {
 		}
 		if sv := cc.State.Sessions[s.ID]; sv != nil {
 			mix(uint64(len(sv.PendingRequests)) ^ (sv.ContentSeq << 8))
+			if tp := h.a.translation().PrefsForSession(s.ID); tp.Enabled {
+				mixString(tp.ReadingMode)
+			}
 		}
 	}
 	return sig
@@ -110,7 +114,8 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 		hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), h.a.gwMgr().ServerLabelOrEmpty(sid))
 		engLbl := h.a.settingsCtrl().EngineDisplayLabel(tx, sess.EffectiveEngine())
 		req := sv.PendingRequests[0]
-		title, summary, cmdPreview, danger := describeMobilePendingRequest(tx, req)
+		tp := h.a.translation().PrefsForSession(sess.ID)
+		title, summary, cmdPreview, danger := describeMobilePendingRequest(tx, tp.Enabled, tp.ReadingMode, req)
 		sessTitle := chat.AgentSessionTitleText(sess.Title)
 		if strings.TrimSpace(sessTitle) == "" {
 			sessTitle = tx.AgentNewSession()
@@ -145,30 +150,29 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 	return out
 }
 
-func describeMobilePendingRequest(tx locales.Messages, req agentproto.PendingRequest) (title, summary, cmdPreview string, danger bool) {
+func describeMobilePendingRequest(tx locales.Messages, transEnabled bool, readingMode string, req agentproto.PendingRequest) (title, summary, cmdPreview string, danger bool) {
 	title = tx.AgentReqCommandTitle()
+	qSummary, rSummary := translationui.PendingRequestDisplaySummary(transEnabled, readingMode, req)
 	switch req.Kind {
 	case agentproto.PendingRequestCommandExecution:
 		title = tx.AgentReqCommandTitle()
 		cmdPreview = strings.TrimSpace(req.Command)
-		summary = strings.TrimSpace(req.Reason)
+		summary = rSummary
 		if summary == "" {
 			summary = strings.TrimSpace(req.Cwd)
 		}
 	case agentproto.PendingRequestFileChange:
 		title = tx.AgentReqFileChangeTitle()
-		summary = strings.TrimSpace(req.Reason)
+		summary = rSummary
 		if len(req.Changes) > 0 {
 			cmdPreview = strings.TrimSpace(req.Changes[0].Path)
 		}
 	case agentproto.PendingRequestPermissions:
 		title = tx.AgentReqPermissionsTitle()
-		summary = strings.TrimSpace(req.Reason)
+		summary = rSummary
 	case agentproto.PendingRequestUserInput:
 		title = tx.AgentReqUserInputTitle()
-		if len(req.Questions) > 0 {
-			summary = strings.TrimSpace(req.Questions[0].Question)
-		}
+		summary = qSummary
 	case agentproto.PendingRequestDynamicToolCall:
 		title = tx.AgentReqDynamicToolTitle()
 		cmdPreview = strings.TrimSpace(req.ToolName)

@@ -198,6 +198,17 @@ func (h *translationHost) ApplyDirectItemOverlay(sessionID, itemID string, ov *a
 		}
 	}
 }
+func (h *translationHost) ApplyDirectRequestOverlay(sessionID, requestID string, ov *agentproto.TurnItemOverlay) {
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
+	if sv == nil || ov == nil {
+		return
+	}
+	if chat.ApplyRequestExtensionOverlay(sv, requestID, translationui.PluginID, ov) {
+		sv.ContentSeq++
+		h.a.gwMgr().ScheduleClientCacheSaveSession(sessionID)
+		h.a.invalidateAllWindows()
+	}
+}
 func (h *translationHost) DeleteDirectItemOverlay(sessionID, itemID string) {
 	sv := h.a.chatCtrl().State.Sessions[sessionID]
 	if sv == nil {

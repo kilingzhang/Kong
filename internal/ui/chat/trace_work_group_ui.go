@@ -436,12 +436,22 @@ func (a *Controller) RenderAgentTimelineGroup(c *ui.Context, tc AgentTimelineTra
 			if rec.AtMs > 0 {
 				at = time.UnixMilli(rec.AtMs)
 			}
+			sessID := ""
+			if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
+				sessID = blk.SessionID
+			}
+			ovs := agentproto.CloneOverlayMap(rec.ExtensionOverlays)
+			if len(ovs) == 0 {
+				ovs = agentproto.CloneOverlayMap(g.Items[0].ExtensionOverlays)
+			}
 			a.Host.Approvals().RenderAnsweredInputCard(c, p, tones, tx, blockID, cardID, AgentAnsweredUserInput{
-				Questions: rec.Questions,
-				Answers:   rec.Answers,
-				At:        at,
-				TurnID:    kit.FirstNonEmptyString(rec.TurnID, g.Items[0].TurnID),
-				ItemID:    rec.ItemID,
+				SessionID:         sessID,
+				Questions:         rec.Questions,
+				Answers:           rec.Answers,
+				ExtensionOverlays: ovs,
+				At:                at,
+				TurnID:            kit.FirstNonEmptyString(rec.TurnID, g.Items[0].TurnID),
+				ItemID:            rec.ItemID,
 			})
 		}
 		return

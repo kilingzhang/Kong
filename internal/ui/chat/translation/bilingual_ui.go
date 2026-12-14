@@ -266,3 +266,13 @@ func (ctrl *Controller) renderBilingualPair(
 		})
 	}
 }
+
+// RenderBilingualSubtextBlock renders a Chinese translation Markdown block prefixed by
+// the Phrase Translate vertical accent rail (matching Bilingual transcript styling).
+func (ctrl *Controller) RenderBilingualSubtextBlock(c *ui.Context, opts BilingualOpts, key, zhText string, streaming bool) {
+	if c == nil || strings.TrimSpace(zhText) == "" || opts.T == nil || opts.MdOpts == nil {
+		return
+	}
+	trMdOpts := bilingualSubtextMarkdownOptions(opts)
+	ctrl.renderBilingualSubtextWithRail(c, opts, key, zhText, trMdOpts, streaming)
+}

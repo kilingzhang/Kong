@@ -252,7 +252,7 @@ func (d *Driver) handleUserInputRequest(ctx context.Context, params protocol.Too
 		return d.handleToolRequestUserInputHost(ctx, params)
 	}
 	ans := emptyAnswers(params.Questions)
-	rawQuestions, _ := json.Marshal(params.Questions)
+	rawQuestions, _ := json.Marshal(map[string]any{"questions": params.Questions})
 	dec, err := d.requestDecisionForThread(ctx, params.ThreadID, agentsvc.ApprovalRequest{
 		TurnID:      params.TurnID,
 		ItemID:      params.ItemID,

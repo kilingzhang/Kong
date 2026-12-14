@@ -111,8 +111,9 @@ func (a *Controller) applyAgentAttachResultWithOptions(sessionID string, res age
 			sv.ModelReroute = res.ModelReroute
 			changed = true
 		}
-		if !agentchat.PendingRequestsEqual(sv.PendingRequests, res.PendingRequests) {
-			sv.PendingRequests = agentchat.ClonePendingRequests(res.PendingRequests)
+		mergedReqs := mergePendingRequestsPreservingOverlays(sv.PendingRequests, res.PendingRequests, fromDiskCache)
+		if !agentchat.PendingRequestsEqual(sv.PendingRequests, mergedReqs) {
+			sv.PendingRequests = mergedReqs
 			reqChanged = true
 			changed = true
 		}
@@ -144,12 +145,19 @@ func (a *Controller) applyAgentAttachResultWithOptions(sessionID string, res age
 			}
 			if existing, ok := sv.Disclosures.AnsweredUserInputs[rec.ID]; ok && !existing.At.Before(at) {
 				updated := false
+				if existing.SessionID == "" && sessionID != "" {
+					existing.SessionID = sessionID
+					updated = true
+				}
 				if existing.TurnID == "" && rec.TurnID != "" {
 					existing.TurnID = rec.TurnID
 					updated = true
 				}
 				if existing.ItemID == "" && rec.ItemID != "" {
 					existing.ItemID = rec.ItemID
+					updated = true
+				}
+				if mergeOverlayMapInto(&existing.ExtensionOverlays, rec.ExtensionOverlays, fromDiskCache) {
 					updated = true
 				}
 				if updated {
@@ -171,12 +179,19 @@ func (a *Controller) applyAgentAttachResultWithOptions(sessionID string, res age
 				}
 				qsCopy[i] = qCopy
 			}
+			var existingOvs map[string]*agentproto.TurnItemOverlay
+			if prev, ok := sv.Disclosures.AnsweredUserInputs[rec.ID]; ok {
+				existingOvs = agentproto.CloneOverlayMap(prev.ExtensionOverlays)
+			}
+			mergeOverlayMapInto(&existingOvs, rec.ExtensionOverlays, fromDiskCache)
 			sv.Disclosures.AnsweredUserInputs[rec.ID] = AgentAnsweredUserInput{
-				Questions: qsCopy,
-				Answers:   ansCopy,
-				At:        at,
-				TurnID:    rec.TurnID,
-				ItemID:    rec.ItemID,
+				SessionID:         sessionID,
+				Questions:         qsCopy,
+				Answers:           ansCopy,
+				ExtensionOverlays: existingOvs,
+				At:                at,
+				TurnID:            rec.TurnID,
+				ItemID:            rec.ItemID,
 			}
 			reqChanged = true
 			changed = true
@@ -212,6 +227,7 @@ func (a *Controller) applyAgentRequestOpened(sv *SessionView, ev agentproto.Sess
 	for i := range sv.PendingRequests {
 		if sv.PendingRequests[i].ID == req.ID {
 			found = true
+			mergeOverlayMapInto(&req.ExtensionOverlays, sv.PendingRequests[i].ExtensionOverlays, false)
 			if !reflect.DeepEqual(sv.PendingRequests[i], req) {
 				sv.PendingRequests[i] = req
 				changed = true

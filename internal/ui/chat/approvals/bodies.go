@@ -23,6 +23,7 @@ type reqRenderCtx struct {
 	Deck          *DeckState
 	Req           agentproto.PendingRequest
 	SessionID     string
+	TransView     reqTranslationView
 	Submitting    bool
 	DisableMotion bool
 }
@@ -77,24 +78,35 @@ func (ctrl *Controller) renderAgentPillBadge(c *ui.Context, opts agentPillBadgeO
 // approval request as agent prose. Command text, paths, and JSON keep their
 // dedicated monospace renderers.
 func (ctrl *Controller) renderApprovalReason(c *ui.Context, rc reqRenderCtx, key string, size float32) {
-	reason := strings.TrimSpace(rc.Req.Reason)
-	if reason == "" {
+	reasonPrimary, reasonRail := ctrl.translatedReasonDisplay(rc.TransView, rc.Req)
+	if reasonPrimary == "" {
 		return
 	}
-	if kit.ApprovalTextNeedsSpecialRender(reason) {
+	if kit.ApprovalTextNeedsSpecialRender(reasonPrimary) {
 		kit.RenderApprovalText(c, rc.Palette, rc.Tones, rc.Tx, kit.ApprovalTextRenderOpts{
-			Key: key, Text: reason, FontSize: size, TextColor: rc.Tones.Secondary,
+			Key: key, Text: reasonPrimary, FontSize: size, TextColor: rc.Tones.Secondary,
 		}).FillWidth()
+		if reasonRail != "" {
+			ctrl.renderBilingualSubtextRail(c, translatedMarkdownBlockOpts{
+				Theme: rc.Theme, Palette: rc.Palette, Tones: rc.Tones,
+				BlockID: rc.BlockID, RailZh: reasonRail, RailStyle: AgentMarkdownCardStyle,
+			}, key+"-zh")
+		}
 		return
 	}
-	if md, ok := ctrl.renderAgentMarkdown(c, AgentMarkdownOpts{
-		BlockID: rc.BlockID, Source: reason, Style: AgentMarkdownCardStyle,
-		Tone: rc.Tones.Secondary, ToneOverride: true,
-	}); ok {
-		md.FillWidth().MinWidth(0)
-		return
-	}
-	ui.Text(c, cleanAgentLabel(reason)).FontSize(size).TextColor(rc.Tones.Secondary).FillWidth().MinWidth(0)
+	ctrl.renderTranslatedTextBlock(c, translatedMarkdownBlockOpts{
+		Theme:       rc.Theme,
+		Palette:     rc.Palette,
+		Tones:       rc.Tones,
+		BlockID:     rc.BlockID,
+		Key:         key,
+		Primary:     reasonPrimary,
+		RailZh:      reasonRail,
+		Style:       AgentMarkdownCardStyle,
+		RailStyle:   AgentMarkdownCardStyle,
+		PrimaryTone: rc.Tones.Secondary,
+		PrimarySize: size,
+	})
 }
 
 func (rc reqRenderCtx) dark() bool {
@@ -164,6 +176,17 @@ func (ctrl *Controller) renderPendingRequestCard(
 	sessionID := kit.FirstNonEmptyString(req.SessionID, rc.SessionID)
 	rc.Submitting = submitting
 	rc.SessionID = sessionID
+	rc.TransView = ctrl.resolveRequestTranslation(sessionID, req, !closing)
+
+	if req.Kind == agentproto.PendingRequestUserInput && len(req.Questions) > 0 {
+		qIdx := rc.Draft.clampQuestionIdx(len(req.Questions))
+		hdrP, hdrRail, _, _ := ctrl.translatedQuestionDisplay(rc.TransView, qIdx, req.Questions[qIdx])
+		if hdrRail != "" {
+			activeQHeader = hdrRail
+		} else {
+			activeQHeader = hdrP
+		}
+	}
 
 	card := ui.Column(c.Key("req-card-" + req.ID)).FillWidth().MinWidth(0).
 		Focusable().Role(ui.RoleRegion).Label(hdrTitle)

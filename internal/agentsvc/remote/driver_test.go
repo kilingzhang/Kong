@@ -377,3 +377,40 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 		t.Fatal("expected Alive() == false after Close")
 	}
 }
+
+func TestRemoteUserInputSynthesizesArgumentsFromQuestions(t *testing.T) {
+	raw := buildRemoteUserInputArguments([]agentproto.PendingQuestion{
+		{
+			ID:       "q1",
+			Header:   "Target",
+			Question: "Which DB?",
+			IsOther:  true,
+			Options:  []agentproto.PendingQuestionOption{{Label: "Postgres"}},
+		},
+		{
+			ID:          "q2",
+			Header:      "Confirm",
+			Question:    "Proceed?",
+			ChoicesOnly: true,
+			Options:     []agentproto.PendingQuestionOption{{Label: "Yes"}, {Label: "No"}},
+		},
+	})
+	var decoded struct {
+		Questions []struct {
+			ID          string `json:"id"`
+			ChoicesOnly bool   `json:"choicesOnly"`
+			Options     []struct {
+				Label string `json:"label"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil || len(decoded.Questions) != 2 {
+		t.Fatalf("unexpected encoded questions: %s (%v)", string(raw), err)
+	}
+	if decoded.Questions[0].ChoicesOnly || len(decoded.Questions[0].Options) != 1 {
+		t.Fatalf("q1 mismatch: %+v", decoded.Questions[0])
+	}
+	if !decoded.Questions[1].ChoicesOnly {
+		t.Fatalf("q2 expected ChoicesOnly=true: %+v", decoded.Questions[1])
+	}
+}

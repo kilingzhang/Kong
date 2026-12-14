@@ -81,6 +81,8 @@ func (pv *PaneView) clearRequestDraft() {
 	pv.ReqDeck.ReqOtherText = nil
 	pv.ReqDeck.ReqMultiSelect = nil
 	pv.ReqDeck.reqSubmitting = false
+	pv.ReqDeck.ReqTranslationErrors = nil
+	pv.ReqDeck.ReqFailedDecisions = nil
 }
 
 func (pv *PaneView) ClearDraftAll() {

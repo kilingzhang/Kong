@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
@@ -98,6 +99,7 @@ type Controller struct {
 	AutoResolvedModel   string
 	AgentsMenuOpen      bool
 	InFlightItems       map[string]bool
+	InFlightRequests    map[string]time.Time
 	PendingUserOrig     map[string]string
 	HighlightCache      map[string]HighlightCacheEntry
 	CacheState          CacheUIState

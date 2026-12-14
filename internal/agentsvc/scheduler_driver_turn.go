@@ -524,6 +524,7 @@ func parseApprovalUserQuestions(raw json.RawMessage) []agentproto.PendingQuestio
 			Question:      questionText,
 			IsMultiSelect: q.MultiSelect,
 			IsOther:       !q.ChoicesOnly,
+			ChoicesOnly:   q.ChoicesOnly,
 			Options:       opts,
 		})
 	}

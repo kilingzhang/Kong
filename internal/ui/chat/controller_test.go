@@ -13,6 +13,7 @@ import (
 	"kong/internal/client/prefs"
 	companionui "kong/internal/ui/chat/companion"
 	"kong/internal/ui/chat/gitpanel"
+	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/chat/wireinspector"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -97,6 +98,7 @@ func (h *fakeChatHost) SyncFilePreviewAfterFileChange(sessionID string, changes 
 func (h *fakeChatHost) InvalidatePreviewGitCacheForRepo(string, string) {}
 func (h *fakeChatHost) MobileRuntime() *mobileclient.Controller         { return nil }
 func (h *fakeChatHost) Companion() *companionui.Controller              { return nil }
+func (h *fakeChatHost) Translation() *translationui.Controller          { return nil }
 func (h *fakeChatHost) IsBackgrounded() bool                            { return false }
 func (h *fakeChatHost) WindowMinimized() bool                           { return false }
 func (h *fakeChatHost) WindowUnfocused() bool                           { return false }

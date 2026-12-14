@@ -214,6 +214,7 @@ var methodTable = []MethodSpec{
 	{Name: "plugin.translation.cancel_item", Lane: LaneNormal, Ordered: true, Description: "Cancel one in-flight assistant reply translation."},
 	{Name: "plugin.translation.models", Lane: LaneNormal, Idempotent: true, Description: "List available models from this node's local translation backend."},
 	{Name: "plugin.translation.retranslate_item", Lane: LaneBulk, Ordered: true, Description: "Trigger server-side retranslation for an assistant item."},
+	{Name: "plugin.translation.retranslate_request", Lane: LaneBulk, Ordered: true, Description: "Trigger server-side retranslation for a pending request or answered input card."},
 	{Name: "plugin.translation.test", Lane: LaneBulk, Description: "Test connectivity to this node's local translation backend."},
 	{Name: "plugin.translation.translate", Lane: LaneBulk, Description: "Translate or analyze text using this node's local backend, falling back to an online mesh peer."},
 	{Name: "portfwd.close", Lane: LaneNormal, Ordered: true},

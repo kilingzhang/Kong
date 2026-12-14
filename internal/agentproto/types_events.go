@@ -57,6 +57,15 @@ func AnsweredInputTurnItemID(requestID string) string {
 	return "answered-input:" + id
 }
 
+// PendingRequestOverlayItemID returns the synthetic overlay target ID for a pending request.
+func PendingRequestOverlayItemID(requestID string) string {
+	id := strings.TrimSpace(requestID)
+	if id == "" {
+		return ""
+	}
+	return "pending-request:" + id
+}
+
 // TurnItem is one rendered message, thought, tool step, notification, or scheduler_event card inside a hydrated turn.
 type TurnItem struct {
 	ID                  string                      `json:"id"`
@@ -592,6 +601,7 @@ func ClonePendingRequest(r PendingRequest) PendingRequest {
 		}
 		cp.ElicitationFields = fs
 	}
+	cp.ExtensionOverlays = CloneOverlayMap(r.ExtensionOverlays)
 	return cp
 }
 

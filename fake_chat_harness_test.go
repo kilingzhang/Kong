@@ -611,6 +611,7 @@ func (h *fakeChatHarness) handleSDKInteraction(ctx context.Context, sessID, thre
 			ID:            q.ID,
 			Header:        q.Header,
 			Question:      q.Question,
+			IsOther:       true,
 			IsMultiSelect: q.IsMultiSelect,
 		}
 		for _, opt := range q.Options {

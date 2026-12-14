@@ -119,19 +119,34 @@ func overlayTextHash(s string) string {
 
 // Put stores an overlay for (pluginID, sessionID, itemID) and flushes the plugin state atomically.
 func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov agentproto.TurnItemOverlay) error {
+	var itemIDs []string
+	if strings.TrimSpace(itemID) != "" {
+		itemIDs = []string{itemID}
+	}
+	return s.PutForItems(pluginID, sessionID, itemIDs, contentHash, ov)
+}
+
+// PutForItems persists one overlay under contentHash and binds every non-empty itemID in
+// sessionID to that same content entry in a single store write.
+func (s *OverlayStore) PutForItems(pluginID, sessionID string, itemIDs []string, contentHash string, ov agentproto.TurnItemOverlay) error {
 	if s == nil {
 		return nil
 	}
 	pid := strings.TrimSpace(pluginID)
 	sid := strings.TrimSpace(sessionID)
-	iid := strings.TrimSpace(itemID)
+	cleanedIDs := make([]string, 0, len(itemIDs))
+	for _, raw := range itemIDs {
+		if id := strings.TrimSpace(raw); id != "" {
+			cleanedIDs = append(cleanedIDs, id)
+		}
+	}
 	if !overlayScopePattern.MatchString(pid) {
 		return fmt.Errorf("invalid plugin_id %q", pluginID)
 	}
 	if sid == "" {
 		return errors.New("session_id is required")
 	}
-	if iid == "" && strings.TrimSpace(contentHash) == "" {
+	if len(cleanedIDs) == 0 && strings.TrimSpace(contentHash) == "" {
 		return errors.New("item_id or content_hash is required")
 	}
 	nowMs := time.Now().UnixMilli()
@@ -141,7 +156,11 @@ func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov a
 	}
 	hashKey := strings.TrimSpace(contentHash)
 	if hashKey == "" {
-		hashKey = overlayTextHash(sid + "\x00" + iid + "\x00" + ov.Translated + "\x00" + ov.OriginalText)
+		firstID := ""
+		if len(cleanedIDs) > 0 {
+			firstID = cleanedIDs[0]
+		}
+		hashKey = overlayTextHash(sid + "\x00" + firstID + "\x00" + ov.Translated + "\x00" + ov.OriginalText + "\x00" + ov.Reason)
 	}
 
 	s.mu.Lock()
@@ -160,11 +179,13 @@ func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov a
 		Overlay:    *ov.Clone(),
 		LastUsedMs: nowMs,
 	}
-	if iid != "" {
+	if len(cleanedIDs) > 0 {
 		if ps.Sessions[sid] == nil {
 			ps.Sessions[sid] = make(map[string]string)
 		}
-		ps.Sessions[sid][iid] = hashKey
+		for _, iid := range cleanedIDs {
+			ps.Sessions[sid][iid] = hashKey
+		}
 	}
 	if ov.Kind == "user_translation" && strings.TrimSpace(ov.Translated) != "" {
 		if ps.UserTexts[sid] == nil {
@@ -182,6 +203,40 @@ func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov a
 		return err
 	}
 	return s.writePluginFile(pid, raw, rev)
+}
+
+// LookupSessionItemOverlay looks up a session-bound overlay by ordered candidate item IDs.
+func (s *OverlayStore) LookupSessionItemOverlay(pluginID, sessionID string, candidateIDs ...string) (agentproto.TurnItemOverlay, string, bool) {
+	if s == nil {
+		return agentproto.TurnItemOverlay{}, "", false
+	}
+	pid := strings.TrimSpace(pluginID)
+	sid := strings.TrimSpace(sessionID)
+	if pid == "" || sid == "" || len(candidateIDs) == 0 {
+		return agentproto.TurnItemOverlay{}, "", false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ps := s.byPlugin[pid]
+	if ps == nil {
+		return agentproto.TurnItemOverlay{}, "", false
+	}
+	sessMap := ps.Sessions[sid]
+	if len(sessMap) == 0 {
+		return agentproto.TurnItemOverlay{}, "", false
+	}
+	for _, cid := range candidateIDs {
+		cid = strings.TrimSpace(cid)
+		if cid == "" {
+			continue
+		}
+		if h := sessMap[cid]; h != "" {
+			if ent, ok := ps.Contents[h]; ok {
+				return *ent.Overlay.Clone(), h, true
+			}
+		}
+	}
+	return agentproto.TurnItemOverlay{}, "", false
 }
 
 func (s *OverlayStore) evictLocked(ps *pluginOverlayDiskState) {
@@ -340,13 +395,26 @@ func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentproto.Tur
 				ent overlayContentEntry
 				ok  bool
 			)
-			if it.ID != "" && len(sessMap) > 0 {
-				if idHash := sessMap[it.ID]; idHash != "" {
-					if cand, found := ps.Contents[idHash]; found {
-						if it.Kind != "user" || userOverlayMatchesItemText(cand.Overlay, it.Text) {
-							hashKey = idHash
-							ent = cand
-							ok = true
+			if len(sessMap) > 0 {
+				var candidateIDs []string
+				if it.ID != "" {
+					candidateIDs = append(candidateIDs, it.ID)
+				}
+				if it.Kind == agentproto.TurnItemKindAnsweredInput && it.AnsweredInput != nil && it.AnsweredInput.ID != "" {
+					candidateIDs = append(candidateIDs,
+						agentproto.AnsweredInputTurnItemID(it.AnsweredInput.ID),
+						agentproto.PendingRequestOverlayItemID(it.AnsweredInput.ID),
+					)
+				}
+				for _, cid := range candidateIDs {
+					if idHash := sessMap[cid]; idHash != "" {
+						if cand, found := ps.Contents[idHash]; found {
+							if it.Kind != "user" || userOverlayMatchesItemText(cand.Overlay, it.Text) {
+								hashKey = idHash
+								ent = cand
+								ok = true
+								break
+							}
 						}
 					}
 				}
@@ -363,10 +431,17 @@ func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentproto.Tur
 			if !ok {
 				continue
 			}
+			ovCopy := ent.Overlay.Clone()
 			if it.ExtensionOverlays == nil {
 				it.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
 			}
-			it.ExtensionOverlays[pid] = ent.Overlay.Clone()
+			it.ExtensionOverlays[pid] = ovCopy
+			if it.Kind == agentproto.TurnItemKindAnsweredInput && it.AnsweredInput != nil {
+				if it.AnsweredInput.ExtensionOverlays == nil {
+					it.AnsweredInput.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
+				}
+				it.AnsweredInput.ExtensionOverlays[pid] = ovCopy.Clone()
+			}
 			touched = append(touched, touchedKey{pid: pid, hash: hashKey})
 		}
 	}
@@ -395,6 +470,121 @@ func (s *OverlayStore) HydrateTurns(sessionID string, turns []agentproto.Hydrate
 	for i := range turns {
 		s.HydrateTurnItems(sessionID, turns[i].Items)
 	}
+}
+
+func (s *OverlayStore) hydrateByCandidateIDs(sessionID string, count int, candidates func(i int) []string, attach func(i int, pid string, ov *agentproto.TurnItemOverlay)) {
+	if s == nil || count <= 0 {
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	type touchedKey struct {
+		pid  string
+		hash string
+	}
+	var touched []touchedKey
+
+	s.mu.RLock()
+	if len(s.byPlugin) == 0 {
+		s.mu.RUnlock()
+		return
+	}
+	for pid, ps := range s.byPlugin {
+		sessMap := ps.Sessions[sid]
+		if len(sessMap) == 0 {
+			continue
+		}
+		for i := 0; i < count; i++ {
+			for _, cid := range candidates(i) {
+				cid = strings.TrimSpace(cid)
+				if cid == "" {
+					continue
+				}
+				if h := sessMap[cid]; h != "" {
+					if ent, ok := ps.Contents[h]; ok {
+						attach(i, pid, ent.Overlay.Clone())
+						touched = append(touched, touchedKey{pid: pid, hash: h})
+						break
+					}
+				}
+			}
+		}
+	}
+	s.mu.RUnlock()
+
+	if len(touched) > 0 {
+		nowMs := time.Now().UnixMilli()
+		s.mu.Lock()
+		for _, tk := range touched {
+			if ps := s.byPlugin[tk.pid]; ps != nil {
+				if ent, ok := ps.Contents[tk.hash]; ok && nowMs > ent.LastUsedMs {
+					ent.LastUsedMs = nowMs
+					ps.Contents[tk.hash] = ent
+				}
+			}
+		}
+		s.mu.Unlock()
+	}
+}
+
+// HydratePendingRequest attaches stored display overlays onto a single PendingRequest.
+func (s *OverlayStore) HydratePendingRequest(sessionID string, req *agentproto.PendingRequest) {
+	if s == nil || req == nil {
+		return
+	}
+	s.hydrateByCandidateIDs(sessionID, 1,
+		func(_ int) []string {
+			return []string{agentproto.PendingRequestOverlayItemID(req.ID)}
+		},
+		func(_ int, pid string, ov *agentproto.TurnItemOverlay) {
+			if req.ExtensionOverlays == nil {
+				req.ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
+			}
+			req.ExtensionOverlays[pid] = ov
+		},
+	)
+}
+
+// HydratePendingRequests attaches stored display overlays onto PendingRequests in place.
+func (s *OverlayStore) HydratePendingRequests(sessionID string, reqs []agentproto.PendingRequest) {
+	if s == nil || len(reqs) == 0 {
+		return
+	}
+	s.hydrateByCandidateIDs(sessionID, len(reqs),
+		func(i int) []string {
+			return []string{agentproto.PendingRequestOverlayItemID(reqs[i].ID)}
+		},
+		func(i int, pid string, ov *agentproto.TurnItemOverlay) {
+			if reqs[i].ExtensionOverlays == nil {
+				reqs[i].ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
+			}
+			reqs[i].ExtensionOverlays[pid] = ov
+		},
+	)
+}
+
+// HydrateAnsweredInputs attaches stored display overlays onto AnsweredInputRecords in place.
+func (s *OverlayStore) HydrateAnsweredInputs(sessionID string, recs []agentproto.AnsweredInputRecord) {
+	if s == nil || len(recs) == 0 {
+		return
+	}
+	s.hydrateByCandidateIDs(sessionID, len(recs),
+		func(i int) []string {
+			return []string{
+				agentproto.AnsweredInputTurnItemID(recs[i].ID),
+				recs[i].ItemID,
+				agentproto.PendingRequestOverlayItemID(recs[i].ID),
+			}
+		},
+		func(i int, pid string, ov *agentproto.TurnItemOverlay) {
+			if recs[i].ExtensionOverlays == nil {
+				recs[i].ExtensionOverlays = make(map[string]*agentproto.TurnItemOverlay, 1)
+			}
+			recs[i].ExtensionOverlays[pid] = ov
+		},
+	)
 }
 
 // SessionMaxOverlayUpdatedAtMs returns the latest non-transient overlay

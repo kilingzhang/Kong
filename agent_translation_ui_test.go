@@ -18,6 +18,7 @@ import (
 
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"testing"
 	"time"
@@ -775,6 +776,142 @@ func TestTranslationSideOrbHiddenWhenNoMessages(t *testing.T) {
 	}
 	if !tr.SideOrbVisible(sess.ID, true, true) {
 		t.Fatal("expected SideOrbVisible true when session has messages and translation is enabled")
+	}
+}
+
+func TestTranslationUserInputBilingualAndFailClosedRollback(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
+	gw := newFakeGateway("host:tr-userinput")
+	a.setTestGateway(gw)
+	tt.SetDark(false)
+	a.prefs.Interface.Language = "zh-Hans"
+	a.motion = int(kit.MotionOff)
+	setTestTranslationEnabled(a, true)
+	setTestTranslationReadingMode(a, prefs.TranslationModeBilingual)
+
+	var (
+		mu             sync.Mutex
+		respondCalls   int
+		failFirst      = true
+		gotDecisions   []agentproto.RequestDecision
+	)
+	gw.Handle("agent.request.respond", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		var in struct {
+			Decision agentproto.RequestDecision `json:"decision"`
+		}
+		_ = json.Unmarshal(params, &in)
+		mu.Lock()
+		defer mu.Unlock()
+		respondCalls++
+		gotDecisions = append(gotDecisions, in.Decision)
+		if failFirst {
+			failFirst = false
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeTranslationFailed, 502, "gateway timeout")
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	gw.Handle("plugin.translation.retranslate_request", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return map[string]any{"queued": true}, nil
+	})
+
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	req := agentproto.PendingRequest{
+		ID:        "req-e2e-1",
+		SessionID: sess.ID,
+		TurnID:    "turn-e2e-1",
+		Kind:      agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{{
+			ID:       "q1",
+			Question: "Allow background edits without asking?",
+			IsOther:  true,
+			Options: []agentproto.PendingQuestionOption{
+				{Label: "Only when I ask", Description: "Confirms in chat first"},
+			},
+		}},
+	}
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
+		SessionID: sess.ID,
+		Type:      "request_opened",
+		Request:   &req,
+	})
+	// Deliver server-pushed request_translation overlay and verify bilingual display renders immediately.
+	a.chatCtrl().ApplyAgentSessionEvent(agentproto.SessionEvent{
+		SessionID: sess.ID,
+		RequestID: req.ID,
+		ItemID:    agentproto.AnsweredInputTurnItemID(req.ID),
+		Type:      agentproto.SessionEventExtensionOverlay,
+		SessionEventExtensions: agentproto.SessionEventExtensions{
+			Overlay: &agentproto.TurnItemOverlay{
+				PluginID: kongrpc.TranslationPluginID,
+				Kind:     "request_translation",
+				Status:   "ready",
+				Questions: []agentproto.QuestionTranslation{{
+					ID:       "q1",
+					Question: "是否允许后台直接修改？",
+					Options: []agentproto.QuestionOptionTranslation{
+						{Label: "仅在询问时", Description: "先在对话中确认"},
+					},
+				}},
+			},
+		},
+	})
+	tt.Frame()
+	if !tt.HasText("Allow background edits without asking?") || !tt.HasText("是否允许后台直接修改？") || !tt.HasText("仅在询问时") {
+		t.Fatalf("expected bilingual UserInputCard text on main harness, texts=%v", tt.Texts())
+	}
+
+	// Simulate answering with custom Chinese text where respond fails with ErrCodeTranslationFailed.
+	tx := a.msg()
+	dec := agentproto.RequestDecision{
+		Action:             "accept",
+		Answers:            map[string][]string{"q1": {"仅夜间执行"}},
+		HandlerAttribution: "user",
+	}
+	chat.AgentRecordAnsweredUserInput(sv, req, dec.Answers, time.Now())
+	a.chatCtrl().AgentRespondRequest(sess.ID, req.ID, dec)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		mu.Lock()
+		n := respondCalls
+		mu.Unlock()
+		pv := a.chatCtrl().State.Panes[blkID]
+		if n >= 1 && pv != nil && pv.ReqDeck.ReqTranslationErrors[req.ID] != "" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, stillHasOpt := sv.Disclosures.AnsweredUserInputs[req.ID]; stillHasOpt {
+		t.Fatal("expected failed AgentRespondRequest to roll back optimistic AnsweredUserInputs entry")
+	}
+	if !tt.HasText(tx.ChatTransSkipAndSend()) || !tt.HasText(tx.ChatTransRetry()) {
+		t.Fatalf("expected inline translation send error actions in UserInputCard, texts=%v", tt.Texts())
+	}
+
+	// Clicking Send Original submits with SkipTranslation=true and restores AnsweredInput card cleanly.
+	if err := tt.Click(tx.ChatTransSkipAndSend()); err != nil {
+		t.Fatalf("failed to click Send Original in docked UserInputCard: %v", err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		mu.Lock()
+		n := respondCalls
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mu.Lock()
+	if len(gotDecisions) < 2 || !gotDecisions[1].SkipTranslation || gotDecisions[1].Answers["q1"][0] != "仅夜间执行" {
+		t.Fatalf("expected second decision with SkipTranslation=true and raw Chinese answer, got %+v", gotDecisions)
+	}
+	mu.Unlock()
+	if _, recorded := sv.Disclosures.AnsweredUserInputs[req.ID]; !recorded {
+		t.Fatal("expected answered input recorded after Send Original succeeded")
 	}
 }
 

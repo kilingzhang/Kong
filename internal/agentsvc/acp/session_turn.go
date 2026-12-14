@@ -573,17 +573,7 @@ func (s *Session) handleElicitationRequest(ctx context.Context, req protocol.Eli
 	}
 
 	questions := protocol.BuildElicitationQuestions(qID, promptMsg, req.RequestedSchema)
-	// A schema choice without a free-text companion is closed: a typed answer
-	// would be dropped or fail validation.
-	type questionArg struct {
-		protocol.ElicitationQuestion
-		ChoicesOnly bool `json:"choicesOnly"`
-	}
-	args := make([]questionArg, len(questions))
-	for i, q := range questions {
-		args[i] = questionArg{ElicitationQuestion: q, ChoicesOnly: len(q.Options) > 0 && !q.AllowOther}
-	}
-	argsRaw, _ := json.Marshal(map[string]any{"questions": args})
+	argsRaw, _ := json.Marshal(map[string]any{"questions": questions})
 
 	dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
 		RequestID:   qID,
@@ -624,6 +614,10 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req protocol.Perm
 		turnID := s.activeTurnID
 		s.mu.Unlock()
 
+		args := req.ToolCall.RawInput
+		if isUserInput {
+			args = synthesizeACPUserInputArgs(req, toolName)
+		}
 		dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
 			RequestID:   req.ToolCall.ToolCallID,
 			TurnID:      turnID,
@@ -631,7 +625,7 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req protocol.Perm
 			Kind:        kind,
 			ToolName:    toolName,
 			Cwd:         s.cwd,
-			Arguments:   req.ToolCall.RawInput,
+			Arguments:   args,
 			IsUserInput: isUserInput,
 		})
 		if err != nil {
@@ -702,4 +696,52 @@ func (s *Session) handleSessionUpdate(ev protocol.SessionUpdateEvent) {
 			s.handleSessionPlanUpdate(u, turnID, nativeID)
 		}
 	}
+}
+
+func synthesizeACPUserInputArgs(req protocol.PermissionRequest, toolName string) json.RawMessage {
+	if len(req.ToolCall.RawInput) > 0 {
+		var existing struct {
+			Questions []json.RawMessage `json:"questions"`
+		}
+		if json.Unmarshal(req.ToolCall.RawInput, &existing) == nil && len(existing.Questions) > 0 {
+			return req.ToolCall.RawInput
+		}
+	}
+	type optJSON struct {
+		Label string `json:"label"`
+	}
+	var nonRejectOpts []optJSON
+	for _, opt := range req.Options {
+		kind := strings.ToLower(strings.TrimSpace(opt.Kind))
+		if kind == "reject_once" || kind == "reject_always" {
+			continue
+		}
+		lbl := strings.TrimSpace(opt.Name)
+		if lbl == "" {
+			lbl = strings.TrimSpace(opt.OptionID)
+		}
+		if lbl != "" {
+			nonRejectOpts = append(nonRejectOpts, optJSON{Label: lbl})
+		}
+	}
+	if len(nonRejectOpts) <= 1 {
+		nonRejectOpts = nil
+	}
+	qID := strings.TrimSpace(req.ToolCall.ToolCallID)
+	if qID == "" {
+		qID = "answer"
+	}
+	qText := strings.TrimSpace(toolName)
+	if qText == "" || strings.EqualFold(qText, "user_input") || strings.EqualFold(qText, "AskUserQuestion") {
+		qText = "Please enter your answer"
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"questions": []map[string]any{{
+			"id":       qID,
+			"header":   "Question",
+			"question": qText,
+			"options":  nonRejectOpts,
+		}},
+	})
+	return raw
 }

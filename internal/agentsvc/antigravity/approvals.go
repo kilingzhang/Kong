@@ -139,6 +139,7 @@ func (d *Driver) handleAntigravityInteractionPermission(ctx context.Context, ses
 			ID:       req.ToolCall.ToolCallID,
 			Header:   "Question",
 			Question: qText,
+			IsOther:  true,
 			Options:  opts,
 		}},
 	}
@@ -172,7 +173,16 @@ func (d *Driver) handleAntigravityInteractionPermission(ctx context.Context, ses
 					"outcome": map[string]any{"outcome": "selected", "optionId": id},
 				}, "answered", nil
 			}
-			return nil, "", errors.New("selected option does not match available choices")
+			// Typed custom answer outside listed options: avoid auto-selecting a fixed action button,
+			// cancel cleanly and forward user answers in `_meta.answers`.
+			ansCopy := make(map[string][]string, len(decision.Answers))
+			for k, v := range decision.Answers {
+				ansCopy[k] = append([]string(nil), v...)
+			}
+			return map[string]any{
+				"outcome": map[string]any{"outcome": "cancelled"},
+				"_meta":   map[string]any{"answers": ansCopy},
+			}, "answered", nil
 		default:
 			return nil, "", fmt.Errorf("unsupported userInput action %q", decision.Action)
 		}
@@ -579,11 +589,13 @@ func buildAntigravityElicitationQuestions(activeFields []*agyParsedFormField, by
 			}
 		}
 		qText := agentsvc.FirstNonEmptyString(pf.description, pf.title, companionQuestion, fallbackMessage, header)
+		choicesOnly := pf.kind == "boolean"
 		questions = append(questions, agentproto.PendingQuestion{
 			ID:            pf.id,
 			Header:        header,
 			Question:      qText,
-			IsOther:       pf.companionID != "" || pf.kind == "text" || pf.kind == "number" || pf.kind == "integer",
+			IsOther:       !choicesOnly,
+			ChoicesOnly:   choicesOnly,
 			IsMultiSelect: pf.kind == "multiChoice",
 			Optional:      !pf.required && pf.kind != "multiChoice",
 			Options:       pf.options,
@@ -642,7 +654,8 @@ func applyAntigravityElicitationAnswer(pf *agyParsedFormField, rawAns []string, 
 		var chosen string
 		var custom []string
 		for _, a := range rawAns {
-			if strings.TrimSpace(a) == "" {
+			trimmed := strings.TrimSpace(a)
+			if trimmed == "" {
 				continue
 			}
 			if v, ok := pf.optionVals[a]; ok {
@@ -660,7 +673,7 @@ func applyAntigravityElicitationAnswer(pf *agyParsedFormField, rawAns []string, 
 			} else if pf.companionID != "" {
 				custom = append(custom, a)
 			} else if chosen == "" {
-				return fmt.Errorf("invalid choice for %s", agentsvc.FirstNonEmptyString(pf.title, pf.id))
+				chosen = trimmed
 			}
 		}
 		if chosen == "" && len(custom) == 0 {
@@ -679,6 +692,10 @@ func applyAntigravityElicitationAnswer(pf *agyParsedFormField, rawAns []string, 
 		var selected []string
 		var custom []string
 		for _, a := range rawAns {
+			trimmed := strings.TrimSpace(a)
+			if trimmed == "" && !pf.validValues[a] {
+				continue
+			}
 			if v, ok := pf.optionVals[a]; ok {
 				if !slices.Contains(selected, v) {
 					selected = append(selected, v)
@@ -687,8 +704,10 @@ func applyAntigravityElicitationAnswer(pf *agyParsedFormField, rawAns []string, 
 				if !slices.Contains(selected, a) {
 					selected = append(selected, a)
 				}
-			} else if pf.companionID != "" && strings.TrimSpace(a) != "" {
+			} else if pf.companionID != "" && trimmed != "" {
 				custom = append(custom, a)
+			} else if trimmed != "" && !slices.Contains(selected, trimmed) {
+				selected = append(selected, trimmed)
 			}
 		}
 		if len(selected) > 0 || (pf.required && len(custom) == 0) {

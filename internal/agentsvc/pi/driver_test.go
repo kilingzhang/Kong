@@ -1353,3 +1353,114 @@ func TestPiComposePromptIncludesAttachedAndCreationBaseInstructionsOnce(t *testi
 		t.Fatalf("expected single attached workspace block with turn rule, got:\n%s", msg)
 	}
 }
+
+func TestPiSelectAllowsTypedAnswerWhileConfirmRemainsChoicesOnly(t *testing.T) {
+	runCase := func(method string, options []string, wantChoicesOnly bool, typedAns string) (bool, map[string]any) {
+		var mu sync.Mutex
+		var seenChoicesOnly bool
+		var gotResp map[string]any
+		respDone := make(chan struct{})
+
+		factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+			clientIn, serverOut := io.Pipe()
+			serverIn, clientOut := io.Pipe()
+			go func() {
+				defer serverIn.Close()
+				defer serverOut.Close()
+				enc := json.NewEncoder(serverOut)
+				sc := bufio.NewScanner(serverIn)
+				for sc.Scan() {
+					var msg map[string]any
+					if json.Unmarshal(sc.Bytes(), &msg) != nil {
+						continue
+					}
+					typ, _ := msg["type"].(string)
+					id, _ := msg["id"].(string)
+					switch typ {
+					case "get_available_models", "get_state":
+						_ = enc.Encode(map[string]any{"id": id, "type": "response", "command": typ, "success": true, "data": map[string]any{}})
+					case "extension_ui_response":
+						mu.Lock()
+						gotResp = msg
+						mu.Unlock()
+						close(respDone)
+					case "prompt":
+						_ = enc.Encode(map[string]any{"id": id, "type": "response", "command": typ, "success": true})
+						_ = enc.Encode(map[string]any{
+							"type":    "extension_ui_request",
+							"id":      "ui-" + method,
+							"method":  method,
+							"title":   "Pick",
+							"message": "Choose option",
+							"options": options,
+						})
+						go func() {
+							<-respDone
+							_ = enc.Encode(map[string]any{"type": "agent_end"})
+						}()
+					}
+				}
+			}()
+			return StdioPipes{
+				Stdin: clientOut, Stdout: clientIn, Stderr: io.NopCloser(strings.NewReader("")),
+				Wait: func() error { return nil },
+				Kill: func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+			}, nil
+		}
+
+		drv := NewDriver(Options{TransportFactory: factory})
+		defer drv.Close()
+		done := make(chan struct{})
+		sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+			SessionID: "sess-pi-" + method, Cwd: t.TempDir(),
+			OnEvent: func(ev agentproto.SessionEvent) {
+				if ev.Type == "turn_completed" {
+					close(done)
+				}
+			},
+			OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentproto.RequestDecision, error) {
+				var parsed struct {
+					Questions []struct {
+						ChoicesOnly bool `json:"choicesOnly"`
+					} `json:"questions"`
+				}
+				_ = json.Unmarshal(req.Arguments, &parsed)
+				if len(parsed.Questions) > 0 {
+					mu.Lock()
+					seenChoicesOnly = parsed.Questions[0].ChoicesOnly
+					mu.Unlock()
+				}
+				return agentproto.RequestDecision{
+					Action:  "accept",
+					Answers: map[string][]string{"ui-" + method: {typedAns}},
+				}, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("OpenSession(%s): %v", method, err)
+		}
+		if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "Go"}); err != nil {
+			t.Fatalf("StartTurn(%s): %v", method, err)
+		}
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timeout(%s)", method)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if seenChoicesOnly != wantChoicesOnly {
+			t.Fatalf("%s choicesOnly = %v, want %v", method, seenChoicesOnly, wantChoicesOnly)
+		}
+		return seenChoicesOnly, gotResp
+	}
+
+	_, selectResp := runCase("select", []string{"sqlite", "postgres"}, false, "duckdb custom")
+	if selectResp["value"] != "duckdb custom" {
+		t.Fatalf("expected Pi select to forward typed value, got %+v", selectResp)
+	}
+	_, confirmResp := runCase("confirm", nil, true, "Confirm")
+	if confirmResp["confirmed"] != true {
+		t.Fatalf("expected Pi confirm to keep boolean protocol, got %+v", confirmResp)
+	}
+}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -414,5 +415,399 @@ func TestPendingRequestSubagentBadgeShowsDisplayText(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = f.Close()
+	}
+}
+
+type reqTransTestHost struct {
+	subagentBadgeTestHost
+	enabled         bool
+	mode            string
+	retransReqs     []agentproto.PendingRequest
+	retransAnswered []string
+	responded       []agentproto.RequestDecision
+	recordedAns     []map[string][]string
+}
+
+func (h *reqTransTestHost) Messages(c *ui.Context) locales.Messages {
+	return locales.In("zh-Hans")
+}
+func (h *reqTransTestHost) MotionDisabled(*ui.Context) bool                { return true }
+func (h *reqTransTestHost) OverdriveMotion(*ui.Context) bool               { return false }
+func (h *reqTransTestHost) HD2DEnergyScale(*ui.Context) float32            { return 1 }
+func (h *reqTransTestHost) Progress(ui.Element, string, bool, *ui.Context) float32 {
+	return 1
+}
+func (h *reqTransTestHost) Viewport() kit.ViewportProfile               { return kit.ViewportProfile{} }
+func (h *reqTransTestHost) UseTouchUI(*ui.Context) bool                 { return false }
+func (h *reqTransTestHost) TouchControlSize(_ *ui.Context, m float32) float32 { return m }
+func (h *reqTransTestHost) TouchHapticSelection(*ui.Context)            {}
+func (h *reqTransTestHost) TouchHapticLight(*ui.Context)                {}
+func (h *reqTransTestHost) TouchHapticSuccess(*ui.Context)              {}
+func (h *reqTransTestHost) FolderIcon() kit.IconRef                     { return kit.FolderIcon }
+func (h *reqTransTestHost) ShieldReadIcon() kit.IconRef                 { return kit.AgentShieldReadIcon }
+func (h *reqTransTestHost) SquarePenIcon() kit.IconRef                  { return kit.AgentSquarePenIcon }
+func (h *reqTransTestHost) ToolFileIcon(s string) kit.IconRef            { return kit.ToolFileIcon(s) }
+func (h *reqTransTestHost) DeckState(_ string, _ bool) *DeckState       { return &DeckState{} }
+func (h *reqTransTestHost) IsBlockFocused(string) bool                  { return false }
+func (h *reqTransTestHost) RequestInFlight(string) bool                 { return false }
+func (h *reqTransTestHost) HasBlockingPopover(string) bool              { return false }
+func (h *reqTransTestHost) HasComposerDraftOrTrigger(string) bool       { return false }
+func (h *reqTransTestHost) PaneProjectRoot(string) string               { return "" }
+func (h *reqTransTestHost) ResolvePendingRequestFallback(_ string, r agentproto.PendingRequest) agentproto.PendingRequest {
+	return r
+}
+func (h *reqTransTestHost) OpenSubagentPane(string, string) {}
+func (h *reqTransTestHost) OpenFilePreviewFromBlock(string, string, kit.FilePreviewTarget) {
+}
+func (h *reqTransTestHost) ActionBlockedToast(string, string)         {}
+func (h *reqTransTestHost) OpenInternalBrowserURL(string, string, string) {}
+func (h *reqTransTestHost) FocusComposer(*ui.Context, string)           {}
+func (h *reqTransTestHost) RespondRequest(_, _ string, d agentproto.RequestDecision) {
+	h.responded = append(h.responded, d)
+}
+func (h *reqTransTestHost) RecordAnsweredUserInput(_ string, _ agentproto.PendingRequest, answers map[string][]string, _ time.Time) {
+	h.recordedAns = append(h.recordedAns, answers)
+}
+func (h *reqTransTestHost) TrySideChatFromOther(locales.Messages, string, string, func()) bool {
+	return false
+}
+func (h *reqTransTestHost) TranslationPrefsForSession(string) (bool, string) {
+	return h.enabled, h.mode
+}
+func (h *reqTransTestHost) RequestPendingRequestTranslation(_ string, req agentproto.PendingRequest, _ bool) {
+	h.retransReqs = append(h.retransReqs, req)
+}
+func (h *reqTransTestHost) RequestAnsweredInputTranslation(_ string, reqID string, _ AnsweredUserInput, _ bool) {
+	h.retransAnswered = append(h.retransAnswered, reqID)
+}
+func (h *reqTransTestHost) RenderBilingualRailBlock(c *ui.Context, opts BilingualRailBlockOpts) {
+	railAlpha := float32(0.24)
+	if opts.Theme != nil && opts.Theme.Dark {
+		railAlpha = 0.28
+	}
+	ui.Row(c.Key(opts.Key)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Stretch).Children(func() {
+		ui.Box(c).Width(1.5).Radius(1).Background(opts.Palette.Accent.Alpha(railAlpha)).Shrink(0)
+		ui.Text(c, opts.ZhMarkdown).FontSize(12).TextColor(opts.Secondary).FillWidth().MinWidth(0)
+	})
+}
+
+func TestUserInputCardTranslationModesPreservesKeysAndErrorRetry(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	host := &reqTransTestHost{enabled: true, mode: prefs.TranslationModeBilingual}
+	ctrl := New(host)
+
+	req := agentproto.PendingRequest{
+		ID:        "req-ui-tr-1",
+		SessionID: "sess-ui-1",
+		Kind:      agentproto.PendingRequestUserInput,
+		Questions: []agentproto.PendingQuestion{{
+			ID:       "q1",
+			Header:   "Approval",
+			Question: "May it also change your Kong setup without asking?",
+			IsOther:  true,
+			Options: []agentproto.PendingQuestionOption{
+				{Label: "Only when I ask (Recommended)", Description: "Asks in chat before editing anything.", Preview: "dry_run = true"},
+				{Label: "Yes, use judgment", Description: "Makes changes automatically."},
+			},
+		}},
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
+			translationPluginID: {
+				PluginID: translationPluginID,
+				Kind:     "request_translation",
+				Status:   "ready",
+				Questions: []agentproto.QuestionTranslation{{
+					ID:       "q1",
+					Header:   "审批",
+					Question: "在未询问你的情况下，它是否也可以修改你的 Kong 配置？",
+					Options: []agentproto.QuestionOptionTranslation{
+						{Label: "仅在我询问时（推荐）", Description: "修改任何内容前先在对话中向你确认。"},
+						{Label: "是的，自行判断", Description: "自动应用修改。"},
+					},
+				}},
+			},
+		},
+	}
+
+	qIdx := 0
+	activeID := req.ID
+	scope := false
+	submitting := false
+	answers := map[string][]string{}
+	otherSel := map[string]bool{}
+	otherText := map[string]string{}
+	var multiSel map[string]bool
+	transErrs := map[string]string{}
+	failedDecs := map[string]agentproto.RequestDecision{}
+	draft := DraftState{
+		QuestionIdx:       &qIdx,
+		ActiveID:          &activeID,
+		ScopeSession:      &scope,
+		DraftAnswers:      &answers,
+		OtherSelected:     &otherSel,
+		OtherText:         &otherText,
+		MultiSelect:       &multiSel,
+		Submitting:        &submitting,
+		TranslationErrors: &transErrs,
+		FailedDecisions:   &failedDecs,
+	}
+
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		tones := kit.AgentChatTones(0, c.Theme(), p)
+		ui.Column(c.Key("ui-tr-harness")).Fill().Padding(16).Background(p.Canvas).Children(func() {
+			ctrl.renderUserInputCard(c, userInputCardArgs{
+				t: c.Theme(), p: p, tones: tones, tx: tx,
+				blockID: "blk-1", sessionID: "sess-ui-1", draft: draft, st: &DeckState{}, req: req, disableMotion: true,
+			})
+		})
+	}, 720, 460, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester.Frame()
+
+	// Bilingual mode renders both English & Chinese for question, options, and descriptions, keeping preview verbatim.
+	for _, want := range []string{
+		"May it also change your Kong setup without asking?",
+		"在未询问你的情况下，它是否也可以修改你的 Kong 配置？",
+		"Only when I ask (Recommended)",
+		"仅在我询问时（推荐）",
+		"修改任何内容前先在对话中向你确认。",
+		"dry_run = true",
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("missing %q in bilingual UserInputCard, texts=%v", want, tester.Texts())
+		}
+	}
+	saveAnsweredCardPNG(t, os.Getenv("KONG_RENDER_DIR"), "user-input-card-bilingual.png", tester)
+
+	// Clicking option #2 in Bilingual mode selects exact English key, NOT translated Chinese text.
+	if err := tester.Click("Yes, use judgment"); err != nil {
+		t.Fatalf("failed to click second option button: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(tx.AgentSubmit()); err != nil {
+		t.Fatalf("failed to click Submit button: %v", err)
+	}
+	tester.Frame()
+	if len(host.responded) != 1 || len(host.responded[0].Answers["q1"]) != 1 || host.responded[0].Answers["q1"][0] != "Yes, use judgment" {
+		t.Fatalf("expected RespondRequest to submit exact English option key, got %+v", host.responded)
+	}
+
+	// Chinese-only mode hides English prose and displays translated Chinese.
+	host.mode = prefs.TranslationModeChinese
+	tester.Frame()
+	if !tester.HasText("仅在我询问时（推荐）") || tester.HasText("Only when I ask (Recommended)") {
+		t.Fatalf("expected Chinese-only option label without English, got %v", tester.Texts())
+	}
+
+	// Translation send error banner allows Send Original (SkipTranslation=true).
+	transErrs[req.ID] = "rate limit"
+	failedDecs[req.ID] = agentproto.RequestDecision{Action: "accept", Answers: map[string][]string{"q1": {"改用中文回答"}}, HandlerAttribution: "user"}
+	tester.Frame()
+	if !tester.HasText(tx.ChatTransInputFailedFmt("rate limit")) {
+		t.Fatalf("missing translation send error banner, got %v", tester.Texts())
+	}
+	if err := tester.Click(tx.ChatTransSkipAndSend()); err != nil {
+		t.Fatalf("failed to click Send Original button: %v", err)
+	}
+	tester.Frame()
+	if len(host.responded) != 2 || !host.responded[1].SkipTranslation || host.responded[1].Answers["q1"][0] != "改用中文回答" {
+		t.Fatalf("expected SkipTranslation=true with raw Chinese answer, got %+v", host.responded)
+	}
+
+	// AnsweredInputCard renders bilingual question + custom Chinese answer with EN subtext.
+	answeredRec := AnsweredUserInput{
+		SessionID: "sess-ui-1",
+		Questions: req.Questions,
+		Answers:   map[string][]string{"q1": {"Only apply automatically during work hours"}},
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
+			translationPluginID: {
+				PluginID:         translationPluginID,
+				Kind:             "request_translation",
+				Status:           "ready",
+				Questions:        req.ExtensionOverlays[translationPluginID].Questions,
+				AnswerOriginals:  map[string][]string{"q1": {"仅在工作时间自动执行"}},
+				AnswerTranslated: map[string][]string{"q1": {"Only apply automatically during work hours"}},
+			},
+		},
+	}
+	host.mode = prefs.TranslationModeBilingual
+	ansTester := ui.NewTesterWith(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		tones := kit.AgentChatTones(0, c.Theme(), p)
+		ui.Column(c.Key("ans-tr-harness")).Fill().Padding(16).Background(p.Canvas).Children(func() {
+			ctrl.RenderAnsweredInputCard(c, p, tones, tx, "blk-1", "ans-tr-1", answeredRec)
+		})
+	}, 620, 260, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	ansTester.Frame()
+	if !ansTester.HasText("在未询问你的情况下，它是否也可以修改你的 Kong 配置？") ||
+		!ansTester.HasText("仅在工作时间自动执行") ||
+		!ansTester.HasText("EN · Only apply automatically during work hours") {
+		t.Fatalf("unexpected AnsweredInputCard bilingual texts: %v", ansTester.Texts())
+	}
+	saveAnsweredCardPNG(t, os.Getenv("KONG_RENDER_DIR"), "answered-input-card-bilingual.png", ansTester)
+}
+
+func TestMcpElicitationTranslationPreservesValues(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	host := &reqTransTestHost{enabled: true, mode: prefs.TranslationModeBilingual}
+	ctrl := New(host)
+
+	req := agentproto.PendingRequest{
+		ID:         "req-mcp-tr-1",
+		SessionID:  "sess-mcp-1",
+		Kind:       agentproto.PendingRequestMcpElicitation,
+		ServerName: "deploy-mcp",
+		Reason:     "Choose the environment for this rollout.",
+		ElicitationFields: []agentproto.ElicitationField{{
+			Name:        "target_env",
+			Title:       "Target Environment",
+			Description: "Where should the release go?",
+			Type:        "string",
+			Required:    true,
+			Options: []agentproto.ElicitationOption{
+				{Value: "prod_us_east", Label: "Production (US East)"},
+				{Value: "staging", Label: "Staging"},
+			},
+		}},
+		ExtensionOverlays: map[string]*agentproto.TurnItemOverlay{
+			translationPluginID: {
+				PluginID: translationPluginID,
+				Kind:     "request_translation",
+				Status:   "ready",
+				Reason:   "请选择此次发布的部署环境。",
+				ElicitationFields: []agentproto.ElicitationFieldTranslation{{
+					Name:         "target_env",
+					Title:        "目标环境",
+					Description:  "版本将发布到哪里？",
+					OptionLabels: []string{"生产环境（美东）", "预发布环境"},
+				}},
+			},
+		},
+	}
+
+	qIdx := 0
+	activeID := req.ID
+	scope := false
+	submitting := false
+	answers := map[string][]string{}
+	otherSel := map[string]bool{}
+	otherText := map[string]string{}
+	var multiSel map[string]bool
+	draft := DraftState{
+		QuestionIdx:   &qIdx,
+		ActiveID:      &activeID,
+		ScopeSession:  &scope,
+		DraftAnswers:  &answers,
+		OtherSelected: &otherSel,
+		OtherText:     &otherText,
+		MultiSelect:   &multiSel,
+		Submitting:    &submitting,
+	}
+
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		tones := kit.AgentChatTones(0, c.Theme(), p)
+		ui.Column(c.Key("mcp-tr-harness")).Fill().Padding(16).Background(p.Canvas).Children(func() {
+			ctrl.renderMcpElicitationCard(c, mcpCardArgs{
+				t: c.Theme(), p: p, tones: tones, tx: tx,
+				blockID: "blk-mcp", sessionID: "sess-mcp-1", draft: draft, st: &DeckState{}, req: req, queueLen: 1, disableMotion: true,
+			})
+		})
+	}, 680, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tester.Frame()
+
+	for _, want := range []string{
+		"Choose the environment for this rollout.",
+		"请选择此次发布的部署环境。",
+		"Target Environment",
+		"目标环境",
+		"Where should the release go?",
+		"版本将发布到哪里？",
+		"Production (US East)",
+		"生产环境（美东）",
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("missing %q in bilingual MCP elicitation card, texts=%v", want, tester.Texts())
+		}
+	}
+	if err := tester.Click("Production (US East)"); err != nil {
+		t.Fatalf("failed to click translated MCP option: %v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(tx.AgentReqSubmit()); err != nil {
+		t.Fatalf("failed to submit MCP form: %v", err)
+	}
+	tester.Frame()
+	if len(host.responded) != 1 || len(host.responded[0].Answers["target_env"]) != 1 || host.responded[0].Answers["target_env"][0] != "prod_us_east" {
+		t.Fatalf("expected MCP submit to preserve option Value 'prod_us_east', got %+v", host.responded)
+	}
+}
+
+func TestUserInputCardAllowsTypedAnswerUnlessChoicesOnly(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	host := &reqTransTestHost{enabled: false}
+	ctrl := New(host)
+
+	makeTester := func(q agentproto.PendingQuestion) *ui.Tester {
+		req := agentproto.PendingRequest{
+			ID:        "req-typed-" + q.ID,
+			SessionID: "sess-1",
+			Kind:      agentproto.PendingRequestUserInput,
+			Questions: []agentproto.PendingQuestion{q},
+		}
+		qIdx := 0
+		activeID := req.ID
+		scope := false
+		submitting := false
+		answers := map[string][]string{}
+		otherSel := map[string]bool{}
+		otherText := map[string]string{}
+		var multiSel map[string]bool
+		transErrs := map[string]string{}
+		failedDecs := map[string]agentproto.RequestDecision{}
+		draft := DraftState{
+			QuestionIdx:       &qIdx,
+			ActiveID:          &activeID,
+			ScopeSession:      &scope,
+			DraftAnswers:      &answers,
+			OtherSelected:     &otherSel,
+			OtherText:         &otherText,
+			MultiSelect:       &multiSel,
+			Submitting:        &submitting,
+			TranslationErrors: &transErrs,
+			FailedDecisions:   &failedDecs,
+		}
+		tester := ui.NewTesterWith(func(c *ui.Context) {
+			p := kit.Colors(c.Theme().Dark)
+			tones := kit.AgentChatTones(0, c.Theme(), p)
+			ui.Column(c.Key("typed-harness-"+q.ID)).Fill().Padding(16).Background(p.Canvas).Children(func() {
+				ctrl.renderUserInputCard(c, userInputCardArgs{
+					t: c.Theme(), p: p, tones: tones, tx: tx,
+					blockID: "blk-typed", sessionID: "sess-1", draft: draft, st: &DeckState{}, req: req, disableMotion: true,
+				})
+			})
+		}, 680, 360, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tester.Frame()
+		return tester
+	}
+
+	// Older remote daemon question without IsOther must still show the typed-answer field.
+	compatTester := makeTester(agentproto.PendingQuestion{
+		ID:       "q_remote_old",
+		Question: "Only when I ask?",
+		Options:  []agentproto.PendingQuestionOption{{Label: "Yes"}, {Label: "No"}},
+	})
+	if _, ok := compatTester.AccessByRole(ui.RoleTextField, tx.AgentOtherAnswer()); !ok {
+		t.Fatalf("expected typed-answer field for default question without ChoicesOnly, texts=%v", compatTester.Texts())
+	}
+
+	// ChoicesOnly question (e.g. boolean / confirm) hides the typed-answer field.
+	closedTester := makeTester(agentproto.PendingQuestion{
+		ID:          "q_closed",
+		Question:    "Confirm?",
+		ChoicesOnly: true,
+		Options:     []agentproto.PendingQuestionOption{{Label: "Confirm"}, {Label: "Cancel"}},
+	})
+	if _, ok := closedTester.AccessByRole(ui.RoleTextField, tx.AgentOtherAnswer()); ok {
+		t.Fatalf("did not expect typed-answer field when ChoicesOnly=true")
 	}
 }

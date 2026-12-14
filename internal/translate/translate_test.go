@@ -736,3 +736,94 @@ func TestTranslationSourceBoundaryTagsAndStripping(t *testing.T) {
 		t.Fatalf("expected stripped translation '你好世界', got final=%q streamed=%q", res.Translation, streamed)
 	}
 }
+
+func TestTranslateBatchToChinesePreservesMasksDeduplicatesAndFallsBack(t *testing.T) {
+	batchCalls := 0
+	fallbackCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"test-model"}]}`))
+		case "/v1/chat/completions":
+			var req struct {
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			sys := req.Messages[0].Content
+			user := req.Messages[1].Content
+			if !strings.Contains(sys, "Simplified Chinese") {
+				http.Error(w, "missing target language", http.StatusBadRequest)
+				return
+			}
+			if strings.Contains(sys, `{"translations"`) {
+				batchCalls++
+				// Extract JSON array between wrapper tags.
+				openEnd := strings.IndexByte(user, '\n')
+				closeStart := strings.LastIndexByte(user, '\n')
+				var inputs []string
+				if err := json.Unmarshal([]byte(user[openEnd+1:closeStart]), &inputs); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				if len(inputs) != 2 {
+					// Verify duplicate segment was deduplicated before hitting model.
+					http.Error(w, "expected 2 deduplicated segments", http.StatusBadRequest)
+					return
+				}
+				// Intentionally translate #0 cleanly (echoing its mask) and drop #1's mask to trigger fallback on #1 only.
+				tr0 := strings.Replace(inputs[0], "Update config in", "更新配置文件", 1)
+				tr1 := "没有保留占位符"
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []map[string]any{
+						{"message": map[string]any{"content": mustJSON(map[string]any{"translations": []string{tr0, tr1}})}},
+					},
+				})
+				return
+			}
+			fallbackCalls++
+			// Single-item AnalyzeToChinese fallback for corrupted item #1.
+			openEnd := strings.IndexByte(user, '\n')
+			closeStart := strings.LastIndexByte(user, '\n')
+			body := user[openEnd+1 : closeStart]
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": mustJSON(map[string]any{"translation": "检查 " + body})}},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	cl := NewClient(Config{BaseURL: srv.URL + "/v1"}, srv.Client())
+	inputs := []string{
+		"Update config in `kong.json`",
+		"",
+		"Review `main.go` before commit",
+		"Update config in `kong.json`", // duplicate of index 0
+	}
+	got, err := cl.TranslateBatchToChinese(context.Background(), inputs)
+	if err != nil {
+		t.Fatalf("TranslateBatchToChinese: %v", err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("len=%d want 4", len(got))
+	}
+	if got[0] != "更新配置文件 `kong.json`" {
+		t.Fatalf("got[0]=%q", got[0])
+	}
+	if got[1] != "" {
+		t.Fatalf("got[1]=%q want empty", got[1])
+	}
+	if got[2] != "检查 Review `main.go` before commit" {
+		t.Fatalf("got[2]=%q", got[2])
+	}
+	if got[3] != got[0] {
+		t.Fatalf("duplicate slot got[3]=%q != got[0]=%q", got[3], got[0])
+	}
+	if batchCalls != 1 || fallbackCalls != 1 {
+		t.Fatalf("expected 1 batch call and 1 fallback call, got batch=%d fallback=%d", batchCalls, fallbackCalls)
+	}
+}

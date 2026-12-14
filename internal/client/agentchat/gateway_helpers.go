@@ -125,6 +125,7 @@ func CloneAnsweredInputRecord(rec *agentproto.AnsweredInputRecord) *agentproto.A
 			cp.Answers[k] = slices.Clone(vals)
 		}
 	}
+	cp.ExtensionOverlays = agentproto.CloneOverlayMap(rec.ExtensionOverlays)
 	return &cp
 }
 

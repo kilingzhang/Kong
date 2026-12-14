@@ -232,10 +232,10 @@ func parseElicitationSchema(schemaRaw json.RawMessage) (ordered []parsedElicitat
 		ordered = append(ordered, f)
 	}
 
-	// Fold optional `<id>__other` or `<id>_other` text companion into optional single-choice `<id>` (#43233).
+	// Fold optional `<id>__other` or `<id>_other` text companion into optional choice/multiChoice `<id>` (#43233).
 	companions = make(map[string]string)
 	for _, f := range ordered {
-		if f.kind != "choice" || f.required {
+		if (f.kind != "choice" && f.kind != "multiChoice") || f.required {
 			continue
 		}
 		for _, cand := range []string{f.id + "__other", f.id + "_other"} {
@@ -372,13 +372,29 @@ func BuildElicitationResponseWithSchema(action string, answers map[string][]stri
 			}
 		case "multiChoice":
 			selected := make([]string, 0, len(vals))
+			var custom []string
 			for _, v := range vals {
+				trimmed := strings.TrimSpace(v)
+				if trimmed == "" && !f.values[v] {
+					continue
+				}
 				if len(f.values) == 0 || f.values[v] {
-					selected = append(selected, v)
+					if !slices.Contains(selected, v) {
+						selected = append(selected, v)
+					}
+				} else if _, hasComp := companions[f.id]; hasComp {
+					custom = append(custom, trimmed)
+				} else if !slices.Contains(selected, trimmed) {
+					selected = append(selected, trimmed)
 				}
 			}
-			if len(selected) > 0 || f.required {
+			if len(selected) > 0 || (f.required && len(custom) == 0) {
 				content[f.id] = selected
+			}
+			if len(custom) > 0 {
+				if compID, ok := companions[f.id]; ok {
+					content[compID] = strings.Join(custom, "\n")
+				}
 			}
 		}
 	}

@@ -452,17 +452,38 @@ func (tp *translatePlugin) invokeBorrow(ctx context.Context, in kongrpc.MeshTran
 	return out, nil
 }
 
-// ObserveSessionEvent inspects completed assistant/commentary items directly on
-// the server so background turns produce persisted bilingual overlays even when
-// zero clients are connected.
+// ObserveSessionEvent inspects completed assistant/commentary items, newly opened
+// interactive requests, and answered input items directly on the server so background
+// turns produce persisted bilingual overlays even when zero clients are connected.
 func (tp *translatePlugin) ObserveSessionEvent(ev agentproto.SessionEvent) {
-	if tp == nil || tp.server == nil || ev.Item == nil {
+	if tp == nil || tp.server == nil {
+		return
+	}
+	if ev.Type == "request_opened" && ev.Request != nil {
+		if !tp.sessionTranslationEligible(ev.SessionID) {
+			return
+		}
+		tp.TranslatePendingRequestAsync(*ev.Request, false)
+		return
+	}
+	if ev.Item == nil {
 		return
 	}
 	if ev.Type != "item_completed" && ev.Type != "turn_item_completed" && ev.Item.Status != "completed" {
 		return
 	}
 	item := ev.Item
+	if item.Kind == agentproto.TurnItemKindAnsweredInput && item.AnsweredInput != nil {
+		if hasReadyQuestionTranslation(item.ExtensionOverlays[kongrpc.TranslationPluginID], *item.AnsweredInput) ||
+			hasReadyQuestionTranslation(item.AnsweredInput.ExtensionOverlays[kongrpc.TranslationPluginID], *item.AnsweredInput) {
+			return
+		}
+		if !tp.sessionTranslationEligible(ev.SessionID) {
+			return
+		}
+		tp.TranslateAnsweredInputAsync(ev.SessionID, *item.AnsweredInput, false)
+		return
+	}
 	if item.Kind != "assistant" && item.Kind != "commentary" {
 		return
 	}
@@ -470,19 +491,26 @@ func (tp *translatePlugin) ObserveSessionEvent(ev agentproto.SessionEvent) {
 	if text == "" || !translate.ShouldTranslateReply(text) {
 		return
 	}
+	if !tp.sessionTranslationEligible(ev.SessionID) {
+		return
+	}
+	tp.TranslateAssistantItemAsync(ev.SessionID, item.ID, text, false)
+}
+
+func (tp *translatePlugin) sessionTranslationEligible(sessionID string) bool {
+	if tp == nil || tp.server == nil {
+		return false
+	}
 	engine := ""
 	if tp.server.agent != nil {
-		if sess, _, ok := tp.server.agent.FindSession(ev.SessionID); ok {
+		if sess, _, ok := tp.server.agent.FindSession(sessionID); ok {
 			if sess.IsProviderNativeSubagent() || sess.IsSwarmChild() {
-				return
+				return false
 			}
 			engine = sess.EffectiveEngine()
 		}
 	}
-	if !tp.enabledFor(ev.SessionID, engine) {
-		return
-	}
-	tp.TranslateAssistantItemAsync(ev.SessionID, item.ID, text, false)
+	return tp.enabledFor(sessionID, engine)
 }
 
 // TranslateAssistantItemAsync runs asynchronous server-side reply translation
@@ -780,6 +808,10 @@ func (tp *translatePlugin) analyzeAssistantLocal(
 }
 
 func (tp *translatePlugin) broadcastOverlayOnly(sessionID, itemID string, ov agentproto.TurnItemOverlay) {
+	tp.broadcastRequestOverlay(sessionID, "", itemID, ov)
+}
+
+func (tp *translatePlugin) broadcastRequestOverlay(sessionID, requestID, itemID string, ov agentproto.TurnItemOverlay) {
 	if tp == nil || tp.server == nil {
 		return
 	}
@@ -788,9 +820,12 @@ func (tp *translatePlugin) broadcastOverlayOnly(sessionID, itemID string, ov age
 	// double-broadcasting full translation payloads to every node in the mesh.
 	tp.server.emitAgentSessionEvent(agentproto.SessionEvent{
 		SessionID: sessionID,
+		RequestID: requestID,
 		ItemID:    itemID,
 		Type:      agentproto.SessionEventExtensionOverlay,
-		Overlay:   ov.Clone(),
+		SessionEventExtensions: agentproto.SessionEventExtensions{
+			Overlay: ov.Clone(),
+		},
 	})
 }
 

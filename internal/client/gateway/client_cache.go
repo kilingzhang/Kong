@@ -465,21 +465,38 @@ func TransientOverlayStatus(status string) bool {
 	return strings.EqualFold(strings.TrimSpace(status), "translating")
 }
 
-// stripTransientOverlaysFromTurnItem removes transient overlays from a TurnItem
-// copy that is about to be persisted or restored from disk.
-func stripTransientOverlaysFromTurnItem(it *agentproto.TurnItem) {
-	if it == nil || len(it.ExtensionOverlays) == 0 {
-		return
+// stripTransientOverlaysFromMap removes transient overlays from a cloned or
+// mutable overlay map and reports whether any entry was removed.
+func stripTransientOverlaysFromMap(m map[string]*agentproto.TurnItemOverlay) (map[string]*agentproto.TurnItemOverlay, bool) {
+	if len(m) == 0 {
+		return m, false
 	}
-	for pid, ov := range it.ExtensionOverlays {
+	removed := false
+	for pid, ov := range m {
 		if ov == nil || !TransientOverlayStatus(ov.Status) {
 			continue
 		}
-		delete(it.ExtensionOverlays, pid)
+		delete(m, pid)
+		removed = true
 	}
-	if len(it.ExtensionOverlays) == 0 {
-		it.ExtensionOverlays = nil
+	if len(m) == 0 {
+		return nil, removed
 	}
+	return m, removed
+}
+
+// stripTransientOverlaysFromTurnItem removes transient overlays from a TurnItem
+// copy that is about to be persisted or restored from disk. Returns whether any entry was removed.
+func stripTransientOverlaysFromTurnItem(it *agentproto.TurnItem) bool {
+	if it == nil {
+		return false
+	}
+	var removedItem, removedAnswered bool
+	it.ExtensionOverlays, removedItem = stripTransientOverlaysFromMap(it.ExtensionOverlays)
+	if it.AnsweredInput != nil {
+		it.AnsweredInput.ExtensionOverlays, removedAnswered = stripTransientOverlaysFromMap(it.AnsweredInput.ExtensionOverlays)
+	}
+	return removedItem || removedAnswered
 }
 
 // sanitizeHydrateTransientOverlays drops transient overlays from a disk-cached
@@ -491,12 +508,7 @@ func sanitizeHydrateTransientOverlays(res agentproto.HydrateResult) (agentproto.
 		turn := &res.Turns[ti]
 		for ii := range turn.Items {
 			it := &turn.Items[ii]
-			if len(it.ExtensionOverlays) == 0 {
-				continue
-			}
-			before := len(it.ExtensionOverlays)
-			stripTransientOverlaysFromTurnItem(it)
-			if len(it.ExtensionOverlays) == before {
+			if !stripTransientOverlaysFromTurnItem(it) {
 				continue
 			}
 			if repair == nil {
@@ -506,6 +518,9 @@ func sanitizeHydrateTransientOverlays(res agentproto.HydrateResult) (agentproto.
 				repair[turn.TurnID] = true
 			}
 		}
+	}
+	for i := range res.AnsweredInputs {
+		res.AnsweredInputs[i].ExtensionOverlays, _ = stripTransientOverlaysFromMap(res.AnsweredInputs[i].ExtensionOverlays)
 	}
 	return res, repair
 }
@@ -694,13 +709,15 @@ func answeredInputsFromView(sv *agentchat.SessionCore) []agentproto.AnsweredInpu
 				ansCopy[k] = slices.Clone(vals)
 			}
 		}
+		ovs, _ := stripTransientOverlaysFromMap(agentproto.CloneOverlayMap(rec.ExtensionOverlays))
 		out = append(out, agentproto.AnsweredInputRecord{
-			ID:        id,
-			TurnID:    rec.TurnID,
-			ItemID:    rec.ItemID,
-			AtMs:      atMs,
-			Questions: qsCopy,
-			Answers:   ansCopy,
+			ID:                id,
+			TurnID:            rec.TurnID,
+			ItemID:            rec.ItemID,
+			AtMs:              atMs,
+			Questions:         qsCopy,
+			Answers:           ansCopy,
+			ExtensionOverlays: ovs,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
