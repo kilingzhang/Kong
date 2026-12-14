@@ -73,6 +73,9 @@ func (h *chatHost) SupportsManualCompactionForServer(serverID, engine string) bo
 func (h *chatHost) SupportsNativeReviewForServer(serverID, engine string) bool {
 	return h.a.settingsCtrl().SupportsNativeReviewForServer(serverID, engine)
 }
+func (h *chatHost) SupportsHooksForServer(serverID, engine string) bool {
+	return h.a.settingsCtrl().SupportsHooksForServer(serverID, engine)
+}
 func (h *chatHost) ModelsForEngine(serverID, engine string) []agentproto.ModelOption {
 	return h.a.settingsCtrl().ModelsForEngine(serverID, engine)
 }

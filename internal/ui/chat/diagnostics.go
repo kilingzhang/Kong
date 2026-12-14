@@ -270,7 +270,7 @@ func (a *Controller) recordAgentTurnSkippedDiag(sessionID string, sv *SessionVie
 func diagAgentRunningToolKind(kind string) bool {
 	switch kind {
 	case "command", "file_change", "mcp_tool", "web_search", "image_view",
-		"collab", "compaction", "image_gen", "sleep", "hook_prompt":
+		"collab", "compaction", "image_gen", "sleep", "hook_prompt", "hook":
 		return true
 	}
 	return false

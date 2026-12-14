@@ -249,6 +249,10 @@ func (s *Controller) SupportsNativeReviewForServer(serverID, engine string) bool
 	return s.ProviderCapabilitiesForServer(serverID, engine).SupportsNativeReview
 }
 
+func (s *Controller) SupportsHooksForServer(serverID, engine string) bool {
+	return s.ProviderCapabilitiesForServer(serverID, engine).SupportsHooks
+}
+
 func (s *Controller) AntigravitySlashCommandsForServer(serverID string) []string {
 	if st, ok := s.host.AntigravityStatusForServer(serverID); ok && st.Installed && st.Account.SignedIn && len(st.SlashCommands) > 0 {
 		return st.SlashCommands

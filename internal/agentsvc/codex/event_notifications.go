@@ -277,90 +277,10 @@ func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() 
 			})
 		}),
 		client.AddHookStartedListener(func(n protocol.HookStartedNotification) {
-			if d.svc == nil {
-				return
-			}
-			sess, _, ok := d.svc.ResolveSessionByThreadID(n.ThreadID)
-			if !ok {
-				return
-			}
-			turnID := d.svc.ResolveTurnIDForThread(sess, n.ThreadID, derefStr(n.TurnID))
-			itemID := "hook-" + strings.TrimSpace(n.Run.ID)
-			if itemID == "hook-" {
-				return
-			}
-			ti := agentproto.TurnItem{
-				ID:       itemID,
-				Kind:     "hook_prompt",
-				Source:   "hook_run",
-				ToolName: string(n.Run.EventName),
-				Query:    n.Run.SourcePath,
-				Text:     strings.TrimSpace(derefStr(n.Run.StatusMessage)),
-				Status:   "running",
-			}
-			tiCopy := ti
-			d.svc.EmitSessionEvent(agentproto.SessionEvent{
-				Type:      "item_started",
-				SessionID: sess.ID,
-				ThreadID:  sess.ActiveNativeThreadID(),
-				TurnID:    turnID,
-				ItemID:    ti.ID,
-				Status:    ti.Kind,
-				Text:      ti.Text,
-				Item:      &tiCopy,
-			})
+			d.emitHookRunEvent(n.ThreadID, n.TurnID, n.Run, false)
 		}),
 		client.AddHookCompletedListener(func(n protocol.HookCompletedNotification) {
-			if d.svc == nil {
-				return
-			}
-			sess, _, ok := d.svc.ResolveSessionByThreadID(n.ThreadID)
-			if !ok {
-				return
-			}
-			turnID := d.svc.ResolveTurnIDForThread(sess, n.ThreadID, derefStr(n.TurnID))
-			itemID := "hook-" + strings.TrimSpace(n.Run.ID)
-			if itemID == "hook-" {
-				return
-			}
-			var outLines []string
-			for _, entry := range n.Run.Entries {
-				if t := strings.TrimSpace(entry.Text); t != "" {
-					outLines = append(outLines, t)
-				}
-			}
-			var durMs int64
-			if n.Run.DurationMs != nil && *n.Run.DurationMs > 0 {
-				durMs = *n.Run.DurationMs
-			}
-			status := "completed"
-			switch strings.ToLower(string(n.Run.Status)) {
-			case "failed", "error", "blocked":
-				status = "failed"
-			}
-			ti := agentproto.TurnItem{
-				ID:         itemID,
-				Kind:       "hook_prompt",
-				Source:     "hook_run",
-				ToolName:   string(n.Run.EventName),
-				Query:      n.Run.SourcePath,
-				Text:       strings.TrimSpace(derefStr(n.Run.StatusMessage)),
-				Output:     agentsvc.TruncateHeadTailUTF8Bytes(strings.Join(outLines, "\n"), maxItemOutputBytes),
-				DurationMs: durMs,
-				Status:     status,
-			}
-			tiCopy := ti
-			d.svc.EmitSessionEvent(agentproto.SessionEvent{
-				Type:       "item_completed",
-				SessionID:  sess.ID,
-				ThreadID:   sess.ActiveNativeThreadID(),
-				TurnID:     turnID,
-				ItemID:     ti.ID,
-				Status:     ti.Kind,
-				Text:       ti.Text,
-				DurationMs: durMs,
-				Item:       &tiCopy,
-			})
+			d.emitHookRunEvent(n.ThreadID, n.TurnID, n.Run, true)
 		}),
 		client.AddConfigWarningListener(func(n protocol.ConfigWarningNotification) {
 			if d.svc == nil {
@@ -473,6 +393,88 @@ func formatWarningNotice(summary string, details *string) string {
 		return d
 	}
 	return msg
+}
+
+func hookRunStatusToItemStatus(st protocol.HookRunStatus) string {
+	switch strings.ToLower(strings.TrimSpace(string(st))) {
+	case "failed", "error", "blocked":
+		return "failed"
+	case "stopped":
+		return "interrupted"
+	case "running":
+		return "running"
+	default:
+		return "completed"
+	}
+}
+
+func hookRunToTurnItem(run protocol.HookRunSummary, completed bool) (agentproto.TurnItem, bool) {
+	itemID := "hook-" + strings.TrimSpace(run.ID)
+	if itemID == "hook-" {
+		return agentproto.TurnItem{}, false
+	}
+	source := ""
+	if run.Source != nil {
+		source = strings.TrimSpace(string(*run.Source))
+	}
+	status := "running"
+	var out string
+	var durMs int64
+	if completed {
+		status = hookRunStatusToItemStatus(run.Status)
+		if run.DurationMs != nil && *run.DurationMs > 0 {
+			durMs = *run.DurationMs
+		}
+		outLines := make([]string, 0, len(run.Entries))
+		for _, entry := range run.Entries {
+			if txt := strings.TrimSpace(entry.Text); txt != "" {
+				outLines = append(outLines, txt)
+			}
+		}
+		out = agentsvc.TruncateHeadTailUTF8Bytes(strings.Join(outLines, "\n"), maxItemOutputBytes)
+	}
+	return agentproto.TurnItem{
+		ID:         itemID,
+		Kind:       "hook",
+		Source:     source,
+		ToolName:   string(run.EventName),
+		Query:      run.SourcePath,
+		Text:       strings.TrimSpace(derefStr(run.StatusMessage)),
+		Output:     out,
+		DurationMs: durMs,
+		Status:     status,
+	}, true
+}
+
+func (d *Driver) emitHookRunEvent(threadID string, turnIDPtr *string, run protocol.HookRunSummary, completed bool) {
+	if d.svc == nil {
+		return
+	}
+	sess, _, ok := d.svc.ResolveSessionByThreadID(threadID)
+	if !ok {
+		return
+	}
+	turnID := d.svc.ResolveTurnIDForThread(sess, threadID, derefStr(turnIDPtr))
+	ti, ok := hookRunToTurnItem(run, completed)
+	if !ok {
+		return
+	}
+	evType := "item_started"
+	if completed {
+		evType = "item_completed"
+	}
+	tiCopy := ti
+	d.svc.EmitSessionEvent(agentproto.SessionEvent{
+		Type:       evType,
+		SessionID:  sess.ID,
+		ThreadID:   sess.ActiveNativeThreadID(),
+		TurnID:     turnID,
+		ItemID:     ti.ID,
+		Status:     ti.Kind,
+		Text:       ti.Text,
+		DurationMs: ti.DurationMs,
+		Item:       &tiCopy,
+	})
 }
 
 func threadUnreadPositionKey(pos protocol.OptionalNullable[protocol.ThreadUnreadPositionWrapper]) string {

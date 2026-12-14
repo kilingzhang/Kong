@@ -201,6 +201,7 @@ type SettingsHost interface {
 	SupportedRuntimeModesForServer(serverID, engine string) []string
 	SupportsManualCompactionForServer(serverID, engine string) bool
 	SupportsNativeReviewForServer(serverID, engine string) bool
+	SupportsHooksForServer(serverID, engine string) bool
 
 	ModelsForEngine(serverID, engine string) []agentproto.ModelOption
 	ModelCatalogLoadingForEngine(serverID, engine string) bool

@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/prefs"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -219,6 +220,7 @@ type Controller struct {
 	AgentRuntimeRestart    map[string]*agentRuntimeRestartUIState
 	PiProviders            map[string]*PiProviderUIState
 	CodexAuth              CodexAuthUIState
+	CodexHooks             map[string]*agentchat.HooksTargetState
 	AIProviders            AIProvidersUIState
 	RemoteDevices          map[string]*RemoteDeviceSettingsState
 	BinarySettingsScroll   ui.ScrollState

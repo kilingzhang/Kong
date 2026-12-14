@@ -598,7 +598,7 @@ func (a *Controller) agentOfferedPromptSuggestion(blk *kit.UIBlock, pv *PaneView
 	if pv.Draft != "" || agentHasSendableContent(pv) || len(sv.PendingRequests) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0 {
 		return ""
 	}
-	if pv.PickerUI.ModelPickerOpen || pv.ReqDeck.ReviewPopoverOpen || pv.ReqDeck.ContextPopoverOpen || pv.ReqDeck.CreationPopoverOpen || a.Host.TDBlockingOrMenuOpen(blk.ID) {
+	if pv.PickerUI.ModelPickerOpen || pv.ReqDeck.ReviewPopoverOpen || pv.ReqDeck.HooksPopoverOpen || pv.ReqDeck.ContextPopoverOpen || pv.ReqDeck.CreationPopoverOpen || a.Host.TDBlockingOrMenuOpen(blk.ID) {
 		return ""
 	}
 	if sv.ActiveTurnID != "" || sv.Status == "running" || sv.Interrupted || sv.Status == "interrupted" || sv.Status == "error" {

@@ -9057,5 +9057,44 @@
   "mobilePulseBotsHeading": "Bots",
   "botsRoutineBadgeUnknown": "Bot routine",
   "botsRoutineChatModelHint": "Runs on the bot chat's model.",
-  "botsRoutineEditorDesc": "Runs on a schedule. The bot reports only when something matters."
+  "botsRoutineEditorDesc": "Runs on a schedule. The bot reports only when something matters.",
+  "agentSlashHooksDesc": "Review and trust workspace hooks",
+  "agentHooksTitle": "Hooks",
+  "agentHooksDesc": "Review configured hooks, approve modified or untrusted hooks, or toggle them on and off.",
+  "agentHooksLoading": "Loading hooks…",
+  "agentHooksEmpty": "No hooks configured",
+  "agentHooksTrustAll": "Trust all",
+  "agentHooksTrustAction": "Trust",
+  "agentHooksTrusting": "Trusting…",
+  "agentHooksRefresh": "Refresh",
+  "agentHooksStatusTrusted": "Trusted",
+  "agentHooksStatusModified": "Modified",
+  "agentHooksStatusUntrusted": "Untrusted",
+  "agentHooksStatusManaged": "Managed",
+  "agentHooksDisabledBadge": "Disabled",
+  "agentHooksEnabledLabel": "Enabled",
+  "agentHooksSourceUser": "User",
+  "agentHooksSourceProject": "Project",
+  "agentHooksSourcePlugin": "Plugin",
+  "agentHooksReviewAction": "Review hooks",
+  "codexHooksHeading": "Hooks",
+  "codexHooksSummaryPending": "{pending} need approval · {total} total",
+  "@codexHooksSummaryPending": {
+    "placeholders": {
+      "pending": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "codexHooksSummaryAllTrusted": "{total} configured",
+  "@codexHooksSummaryAllTrusted": {
+    "placeholders": {
+      "total": {
+        "type": "String"
+      }
+    }
+  }
 }

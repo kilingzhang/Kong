@@ -253,7 +253,7 @@ func (a *Controller) ApplyAgentIndex(snap agentproto.IndexSnapshot) {
 			// turn_completed event (for example a server restart mid-turn).
 			agentchat.FinalizeStaleTurnItemsForSession(sv.core(), sess)
 		}
-		if sess.LastError != "" {
+		if sess.LastError != "" && !isStaleSettledReconnectError(sess.Status, sess.LastError) {
 			sv.SetTurnError(
 				sess.LastError,
 				kit.FirstNonEmptyString(strings.TrimSpace(sess.LastErrorResetAt), sv.TurnErrorResetAt),

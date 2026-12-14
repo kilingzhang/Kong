@@ -356,6 +356,17 @@ func formatAgentReconnectNotice(tx locales.Messages, sv *SessionView) (label, to
 	return tx.AgentReconnectingGeneric(), tx.AgentReconnectingDetailFmt(sv.Hydration.RetryNotice)
 }
 
+func isStaleSettledReconnectError(status, errMsg string) bool {
+	if strings.TrimSpace(errMsg) == "" {
+		return false
+	}
+	if status != "idle" && status != "completed" {
+		return false
+	}
+	_, _, _, isReconnect := agentchat.ParseReconnectProgress(errMsg)
+	return isReconnect
+}
+
 // renderAgentSessionLoading shows the first-load state while session history
 // is being hydrated.
 func (a *Controller) renderAgentSessionLoading(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, sessID string, sv *SessionView) {

@@ -74,7 +74,12 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev agentproto.Sessi
 			isRL, isTrans := classifyFaultError(ev.Error)
 			s.sched.schedMu.Lock()
 			if tr := s.sched.turnTrackBySess[sessionID]; tr != nil {
-				tr.lastError = ev.Error
+				if ev.WillRetry {
+					tr.lastRetryError = ev.Error
+				} else {
+					tr.lastError = ev.Error
+					tr.lastRetryError = ""
+				}
 				if isRL {
 					tr.isRateLimited = true
 				}
@@ -267,7 +272,11 @@ func (s *Service) finishDriverTurn(sessionID string, ev agentproto.SessionEvent)
 		}
 	}
 	if errMsg == "" && tr != nil {
-		errMsg = strings.TrimSpace(tr.lastError)
+		if tr.lastError != "" && status != "completed" {
+			errMsg = strings.TrimSpace(tr.lastError)
+		} else if status == "failed" {
+			errMsg = strings.TrimSpace(tr.lastRetryError)
+		}
 	}
 
 	sess, _, ok := s.store.FindSession(sessionID)

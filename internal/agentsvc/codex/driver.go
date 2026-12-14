@@ -52,6 +52,7 @@ var (
 	_ agentsvc.ThreadItemInjector        = (*Driver)(nil)
 	_ agentsvc.ReviewStarter             = (*Driver)(nil)
 	_ agentsvc.AuthProvider              = (*Driver)(nil)
+	_ agentsvc.HooksProvider             = (*Driver)(nil)
 )
 
 // Options configures the shared-app-server Codex ProviderDriver.

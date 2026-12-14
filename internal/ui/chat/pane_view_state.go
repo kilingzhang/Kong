@@ -142,6 +142,7 @@ type PaneReqDeckInputState struct {
 	ContextPopoverOpen  bool
 	CreationPopoverOpen bool
 	ReviewPopoverOpen   bool
+	HooksPopoverOpen    bool
 	ReviewError         string
 	reviewOpenedAt      time.Time
 	reviewTargetKind    string

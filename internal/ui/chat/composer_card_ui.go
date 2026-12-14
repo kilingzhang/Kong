@@ -2,6 +2,7 @@ package chat
 
 import (
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/client/gateway"
 	"kong/internal/client/voice"
 	voiceui "kong/internal/ui/chat/voice"
@@ -435,6 +436,15 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 					T: t, P: p, Tones: tones, M: kit.Metrics(a.Host.Density() == 1), Tx: tx, Pv: pv, Sess: sess,
 				}, card)
 			}
+		}
+		if blk != nil && a.Host.SupportsHooksForServer(effSID, effEngine) {
+			var sess agentproto.Session
+			if blk.SessionID != "" {
+				sess, _ = a.AgentFindSession(blk.SessionID)
+			}
+			a.renderAgentHooksPopover(c, AgentComposerDeckArgs{
+				T: t, P: p, Tones: tones, M: kit.Metrics(a.Host.Density() == 1), Tx: tx, Blk: blk, BlockID: blk.ID, Pv: pv, ProjectRoot: proj.RootPath, effEngine: effEngine, Sess: sess,
+			}, effSID, card)
 		}
 		if !shortKB && !fc.vpFlags.compactCapsuleInline {
 			ctxMorph := ui.Column(c.Key("composer-ctx-morph-" + blk.ID)).FillWidth()

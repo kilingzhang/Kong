@@ -31,6 +31,7 @@ func (s *Controller) agentsSettings(c *ui.Context, p kit.Palette, card ui.Color)
 	case "agent_codex":
 		s.cliRuntimeSingleSubpage(c, p, card, agentproto.EngineCodex)
 		s.codexAccountSettingsSection(c, p, card)
+		s.codexHooksSettingsSection(c, p, card)
 		s.codexAccountAdvancedSection(c, p, card)
 		return
 	case "agent_claude":

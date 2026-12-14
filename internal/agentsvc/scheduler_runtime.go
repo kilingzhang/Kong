@@ -85,6 +85,7 @@ type activeTurnTracking struct {
 	controlPayload       json.RawMessage
 	goalCompleted        bool
 	lastError            string
+	lastRetryError       string
 	isRateLimited        bool
 	isTransientFault     bool
 }

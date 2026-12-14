@@ -2,12 +2,15 @@ package settings
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -269,5 +272,218 @@ func (s *Controller) codexAccountAdvancedSection(c *ui.Context, p kit.Palette, c
 	kit.SettingsHeading(c, p, tx.SettingsAdvancedOptions())
 	kit.SettingsCard(c, card, func() {
 		s.renderAgentRuntimeRestartRow(c, p, agentproto.EngineCodex)
+	})
+}
+
+func (s *Controller) ensureCodexHooksState(serverID string, gen uint64) *agentchat.HooksTargetState {
+	if s.CodexHooks == nil {
+		s.CodexHooks = make(map[string]*agentchat.HooksTargetState)
+	}
+	sid := kit.NormalizeServerID(serverID)
+	st := s.CodexHooks[sid]
+	if st == nil {
+		st = &agentchat.HooksTargetState{ServerGen: gen}
+		s.CodexHooks[sid] = st
+		return st
+	}
+	if st.ServerGen != gen {
+		st.ServerGen = gen
+		st.Loaded = false
+		st.Loading = false
+		st.Mutating = false
+		st.Err = ""
+		st.Result = agentproto.HooksListResult{}
+	}
+	return st
+}
+
+type codexHooksRPCRequest struct {
+	serverID      string
+	method        string
+	targets       []agentproto.HookTrustTarget
+	all           bool
+	toggleKey     string
+	toggleEnabled bool
+	isList        bool
+}
+
+func (s *Controller) runCodexHooksRPCForServer(req codexHooksRPCRequest) {
+	sid := kit.NormalizeServerID(req.serverID)
+	gw := s.host.GWMgr()
+	var gen uint64
+	if gw != nil {
+		gen = gw.ServerGenFor(sid)
+	}
+	st := s.ensureCodexHooksState(sid, gen)
+	if (req.isList && st.Loading) || (!req.isList && st.Mutating) {
+		return
+	}
+	if gw == nil || !gw.HasControlBackendFor(sid) {
+		st.Err = s.host.Msg().ServerDisconnected()
+		s.host.InvalidateAllWindows()
+		return
+	}
+	if req.isList {
+		st.Loading = true
+	} else {
+		st.Mutating = true
+	}
+	st.Err = ""
+	s.host.InvalidateAllWindows()
+
+	payload := map[string]any{"driver": agentproto.EngineCodex}
+	switch req.method {
+	case "provider.hooks.trust":
+		payload["targets"] = req.targets
+		payload["all"] = req.all
+	case "provider.hooks.set_enabled":
+		payload["key"] = req.toggleKey
+		payload["enabled"] = req.toggleEnabled
+	}
+
+	gw.RunAgentRPC(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var res agentproto.HooksListResult
+		err := gw.CallServerNode(ctx, sid, req.method, payload, &res)
+		s.RunOnCodexBinaryMain(func() {
+			if gw.ServerGenFor(sid) != gen {
+				return
+			}
+			cur := s.ensureCodexHooksState(sid, gen)
+			if req.isList {
+				cur.Loading = false
+			} else {
+				cur.Mutating = false
+			}
+			if err != nil {
+				cur.Err = err.Error()
+				s.host.InvalidateAllWindows()
+				return
+			}
+			cur.Loaded = true
+			cur.Err = ""
+			cur.Result = res
+			cur.UpdatedAt = time.Now()
+			s.host.InvalidateAllWindows()
+		})
+	})
+}
+
+func (s *Controller) codexHooksSettingsSection(c *ui.Context, p kit.Palette, card ui.Color) {
+	tx := s.host.Tx(c)
+	sid := s.SettingsPreviewServerID()
+	stCodex, loadedCodex := s.host.CodexStatusForServer(sid)
+	bin := s.cliRuntimeBinarySnapshotForServer(sid, agentproto.EngineCodex).State
+	installed := stCodex.Running || strings.TrimSpace(stCodex.CodexPath) != "" || strings.TrimSpace(stCodex.ServerVersion) != "" || bin.Installed
+	hasControl := s.host.HasControlBackendFor(sid)
+	var gen uint64
+	if gw := s.host.GWMgr(); gw != nil {
+		gen = gw.ServerGenFor(sid)
+	}
+	hooksState := s.ensureCodexHooksState(sid, gen)
+	if installed && hasControl && !hooksState.Loaded && !hooksState.Loading && hooksState.Err == "" {
+		s.runCodexHooksRPCForServer(codexHooksRPCRequest{serverID: sid, method: "provider.hooks.list", isList: true})
+	}
+
+	hooks := agentchat.UniqueHooks(hooksState.Result)
+	pending := agentchat.PendingTrustTargets(hooksState.Result)
+	warnings, loadErrs := agentchat.UniqueHookWarningsAndErrors(hooksState.Result)
+	busy := hooksState.Loading || hooksState.Mutating
+
+	summary := tx.AgentHooksEmpty()
+	if (!loadedCodex && hasControl && !hooksState.Loaded) || (hooksState.Loading && !hooksState.Loaded) {
+		summary = tx.AgentHooksLoading()
+	} else if len(hooks) > 0 {
+		if len(pending) > 0 {
+			summary = tx.CodexHooksSummaryPending(strconv.Itoa(len(pending)), strconv.Itoa(len(hooks)))
+		} else {
+			summary = tx.CodexHooksSummaryAllTrusted(strconv.Itoa(len(hooks)))
+		}
+	}
+
+	kit.SettingsHeading(c, p, tx.CodexHooksHeading())
+	kit.SettingsCard(c, card, func() {
+		kit.SettingsRow(c, p, summary, tx.AgentHooksDesc(), func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+				if len(pending) > 0 {
+					label := tx.AgentHooksTrustAll()
+					if hooksState.Mutating {
+						label = tx.AgentHooksTrusting()
+					}
+					kit.SettingsPrimaryButton(c, "codex-hooks-trust-all", p, label).
+						Disabled(busy || !hasControl || !installed).
+						OnClick(func() {
+							s.runCodexHooksRPCForServer(codexHooksRPCRequest{
+								serverID: sid, method: "provider.hooks.trust", targets: pending, all: true,
+							})
+						})
+				}
+				kit.SettingsButton(c, "codex-hooks-refresh", p, tx.AgentHooksRefresh()).
+					Disabled(busy || !hasControl || !installed).
+					OnClick(func() {
+						s.runCodexHooksRPCForServer(codexHooksRPCRequest{serverID: sid, method: "provider.hooks.list", isList: true})
+					})
+			})
+		})
+
+		if errText := strings.TrimSpace(hooksState.Err); errText != "" {
+			kit.SettingsRule(c, p)
+			ui.Text(c, pathfmt.ShortenHomeInText(errText)).FontSize(11.5).TextColor(p.Danger)
+		}
+		for _, msg := range loadErrs {
+			kit.SettingsRule(c, p)
+			ui.Text(c, pathfmt.ShortenHomeInText(msg)).FontSize(11.5).TextColor(p.Danger)
+		}
+		for _, warn := range warnings {
+			kit.SettingsRule(c, p)
+			ui.Text(c, pathfmt.ShortenHomeInText(warn)).FontSize(11.5).TextColor(p.Warning)
+		}
+		for idx, hook := range hooks {
+			h := hook
+			rowKey := strconv.Itoa(idx) + "-" + h.Key
+			kit.SettingsRule(c, p)
+			badgeLbl, badgeFg, badgeBg, badgeBorder := kit.HookTrustBadgeSpec(tx, p, h.TrustStatus)
+			detail := kit.HookDetailLine(tx, "", h)
+			ui.Row(c.Key("settings-codex-hook-"+rowKey)).FillWidth().MinHeight(kit.Metrics(false).SettingsRowHeight).
+				Padding(9, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
+						ui.Text(c, h.EventName).FontSize(13).TextColor(p.Text).SingleLine()
+						kit.AgentReqPillBadge(c, badgeBg, badgeBorder, badgeFg, badgeLbl, false)
+						if !h.Enabled {
+							kit.AgentReqPillBadge(c, p.SurfaceSubtle, p.Border, p.Muted, tx.AgentHooksDisabledBadge(), false)
+						}
+					})
+					if detail != "" {
+						ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…").FillWidth().MinWidth(0)
+					}
+				})
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+					if agentchat.HookNeedsTrust(h) {
+						kit.SettingsPrimaryButton(c, "codex-hook-trust-"+rowKey, p, tx.AgentHooksTrustAction()).
+							Disabled(busy || !hasControl).
+							OnClick(func() {
+								s.runCodexHooksRPCForServer(codexHooksRPCRequest{
+									serverID: sid, method: "provider.hooks.trust",
+									targets: []agentproto.HookTrustTarget{{Key: h.Key, CurrentHash: h.CurrentHash}},
+								})
+							})
+					}
+					if !h.IsManaged {
+						enabledVal := h.Enabled
+						kit.SettingsSwitchKeyed(c.Key("codex-hook-en-"+rowKey), &enabledVal).
+							Label(tx.AgentHooksEnabledLabel()).
+							Disabled(busy || !hasControl).
+							OnChange(func() {
+								s.runCodexHooksRPCForServer(codexHooksRPCRequest{
+									serverID: sid, method: "provider.hooks.set_enabled",
+									toggleKey: h.Key, toggleEnabled: enabledVal,
+								})
+							})
+					}
+				})
+			})
+		}
 	})
 }

@@ -349,7 +349,14 @@ func agentTraceStepMonoTarget(projectRoot string, item *AgentRenderItem) (string
 	case "hook_prompt":
 		return strings.TrimSpace(item.Query), true
 	case "hook":
-		return strings.TrimSpace(item.Source), true
+		target := strings.TrimSpace(kit.FirstNonEmptyString(item.Query, item.Source))
+		if target == "hook_run" {
+			target = ""
+		}
+		if target != "" {
+			return kit.HookShortPath(projectRoot, target), true
+		}
+		return "", true
 	case "tool_output":
 		if strings.TrimSpace(item.ToolServer) != "" {
 			return strings.TrimSpace(item.ToolServer), true
@@ -559,7 +566,9 @@ func (a *Controller) PrepareAgentTraceStepCard(
 	case "review_entered", "review_exited", "hook_prompt":
 		return a.Host.ToolCards().PrepareAgentProseCard(c, tones, cardMdOpts, ToToolCardItem(item)), true
 
-	case "hook", "tool_output":
+	case "hook":
+		return a.prepareAgentHookCard(c, rc, blockID, projectRoot, item), true
+	case "tool_output":
 		return a.Host.ToolCards().PrepareGenericCard(c, tones, cardMdOpts, ToToolCardItem(item)), true
 
 	case "unknown_item":
@@ -596,5 +605,72 @@ func (a *Controller) PrepareAgentTraceStepCard(
 
 	default:
 		return toolcards.CardPrep{}, false
+	}
+}
+
+func agentHookCardNeedsTrustAction(item *AgentRenderItem) bool {
+	if item == nil || item.Kind != "hook" || item.Status != "failed" {
+		return false
+	}
+	lower := strings.ToLower(item.Output + "\n" + item.Text)
+	return strings.Contains(lower, "hook approval required") ||
+		strings.Contains(lower, "untrusted") ||
+		strings.Contains(lower, "modified")
+}
+
+func (a *Controller) prepareAgentHookCard(
+	c *ui.Context, rc AgentTraceCardRenderCtx, blockID, projectRoot string, item *AgentRenderItem,
+) toolcards.CardPrep {
+	p, tones, tx := rc.Palette, rc.Tones, rc.Tx
+	itemKey := agentchat.ItemKey(item)
+	statusText := strings.TrimSpace(item.Text)
+	outText := strings.TrimSpace(item.Output)
+	lines := kit.SplitLines(outText)
+	win := toolcards.ComputeLineWindow(len(lines), 6, 0, 1)
+	hasMore := win.HiddenCount > 0
+	canTrustAction := agentHookCardNeedsTrustAction(item) && a.agentBlockSupportsHooks(blockID)
+	if statusText == "" && outText == "" && !canTrustAction {
+		return toolcards.CardPrep{}
+	}
+	renderBody := func(fullView bool) {
+		w := win
+		if fullView {
+			w = toolcards.ComputeLineWindow(len(lines), toolcards.FullMaxHeadLines, toolcards.FullMaxTailLines, 0)
+		}
+		rPad := float32(10)
+		if fullView {
+			rPad = 12
+		}
+		ui.Column(c.Key("hook-body-"+itemKey)).Padding(7, rPad, 7, 9).Gap(5).FillWidth().MinWidth(0).Children(func() {
+			if statusText != "" && statusText != outText {
+				txt := ui.Text(c, statusText).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+				if !fullView {
+					txt.SingleLine().Ellipsis("…")
+				}
+			}
+			if len(lines) > 0 {
+				outCol := tones.Secondary
+				if item.Status == "failed" {
+					outCol = p.Danger
+				}
+				for i := 0; i < w.HeadEnd; i++ {
+					txt := ui.Text(c, lines[i]).FontSize(11.5).TextColor(outCol).FillWidth().MinWidth(0)
+					if !fullView {
+						txt.SingleLine().Ellipsis("…")
+					}
+				}
+				if w.HiddenCount > 0 {
+					ui.Text(c, "…").FontSize(11).TextColor(tones.Tertiary).SingleLine()
+				}
+			}
+			if canTrustAction {
+				a.renderAgentHookCardReviewAction(c, p, tones, tx, blockID, itemKey)
+			}
+		})
+	}
+	return toolcards.CardPrep{
+		HasMore:     hasMore,
+		HiddenLines: win.HiddenCount,
+		RenderBody:  renderBody,
 	}
 }

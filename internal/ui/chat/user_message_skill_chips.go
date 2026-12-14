@@ -475,6 +475,8 @@ func agentBuiltinSlashDesc(tx locales.Messages, cmdName string) string {
 		return tx.AgentSlashClearDesc()
 	case "review":
 		return tx.AgentSlashReviewDesc()
+	case "hooks":
+		return tx.AgentSlashHooksDesc()
 	case "fork":
 		return tx.AgentSlashForkDesc()
 	case "btw":

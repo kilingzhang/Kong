@@ -117,6 +117,8 @@ func (h *fakeChatHost) OpenInternalBrowserURL(anchorBlockID, serverID, rawURL st
 	h.openedInternal = append(h.openedInternal, [3]string{anchorBlockID, serverID, rawURL})
 	return true
 }
+func (h *fakeChatHost) SupportsHooksForServer(string, string) bool { return false }
+func (h *fakeChatHost) TouchHapticSelection(*ui.Context)           {}
 
 func TestNarrowFeaturePortsSatisfiedByHost(t *testing.T) {
 	var h Host = newFakeChatHost()

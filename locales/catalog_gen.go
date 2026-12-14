@@ -47619,3 +47619,227 @@ func BotsRoutineEditorDesc() string { return In(i18n.Locale()).BotsRoutineEditor
 func (msgs Messages) BotsRoutineEditorDesc() string {
 	return Catalog.Format(msgs.locale, "botsRoutineEditorDesc", nil)
 }
+
+// AgentSlashHooksDesc says "Review and trust workspace hooks"
+// in the language the app shows.
+func AgentSlashHooksDesc() string { return In(i18n.Locale()).AgentSlashHooksDesc() }
+
+// AgentSlashHooksDesc says "Review and trust workspace hooks"
+// in the language of msgs.
+func (msgs Messages) AgentSlashHooksDesc() string {
+	return Catalog.Format(msgs.locale, "agentSlashHooksDesc", nil)
+}
+
+// AgentHooksTitle says "Hooks"
+// in the language the app shows.
+func AgentHooksTitle() string { return In(i18n.Locale()).AgentHooksTitle() }
+
+// AgentHooksTitle says "Hooks"
+// in the language of msgs.
+func (msgs Messages) AgentHooksTitle() string {
+	return Catalog.Format(msgs.locale, "agentHooksTitle", nil)
+}
+
+// AgentHooksDesc says "Review configured hooks, approve modified or untrusted hooks, or toggle them on and off."
+// in the language the app shows.
+func AgentHooksDesc() string { return In(i18n.Locale()).AgentHooksDesc() }
+
+// AgentHooksDesc says "Review configured hooks, approve modified or untrusted hooks, or toggle them on and off."
+// in the language of msgs.
+func (msgs Messages) AgentHooksDesc() string {
+	return Catalog.Format(msgs.locale, "agentHooksDesc", nil)
+}
+
+// AgentHooksLoading says "Loading hooks…"
+// in the language the app shows.
+func AgentHooksLoading() string { return In(i18n.Locale()).AgentHooksLoading() }
+
+// AgentHooksLoading says "Loading hooks…"
+// in the language of msgs.
+func (msgs Messages) AgentHooksLoading() string {
+	return Catalog.Format(msgs.locale, "agentHooksLoading", nil)
+}
+
+// AgentHooksEmpty says "No hooks configured"
+// in the language the app shows.
+func AgentHooksEmpty() string { return In(i18n.Locale()).AgentHooksEmpty() }
+
+// AgentHooksEmpty says "No hooks configured"
+// in the language of msgs.
+func (msgs Messages) AgentHooksEmpty() string {
+	return Catalog.Format(msgs.locale, "agentHooksEmpty", nil)
+}
+
+// AgentHooksTrustAll says "Trust all"
+// in the language the app shows.
+func AgentHooksTrustAll() string { return In(i18n.Locale()).AgentHooksTrustAll() }
+
+// AgentHooksTrustAll says "Trust all"
+// in the language of msgs.
+func (msgs Messages) AgentHooksTrustAll() string {
+	return Catalog.Format(msgs.locale, "agentHooksTrustAll", nil)
+}
+
+// AgentHooksTrustAction says "Trust"
+// in the language the app shows.
+func AgentHooksTrustAction() string { return In(i18n.Locale()).AgentHooksTrustAction() }
+
+// AgentHooksTrustAction says "Trust"
+// in the language of msgs.
+func (msgs Messages) AgentHooksTrustAction() string {
+	return Catalog.Format(msgs.locale, "agentHooksTrustAction", nil)
+}
+
+// AgentHooksTrusting says "Trusting…"
+// in the language the app shows.
+func AgentHooksTrusting() string { return In(i18n.Locale()).AgentHooksTrusting() }
+
+// AgentHooksTrusting says "Trusting…"
+// in the language of msgs.
+func (msgs Messages) AgentHooksTrusting() string {
+	return Catalog.Format(msgs.locale, "agentHooksTrusting", nil)
+}
+
+// AgentHooksRefresh says "Refresh"
+// in the language the app shows.
+func AgentHooksRefresh() string { return In(i18n.Locale()).AgentHooksRefresh() }
+
+// AgentHooksRefresh says "Refresh"
+// in the language of msgs.
+func (msgs Messages) AgentHooksRefresh() string {
+	return Catalog.Format(msgs.locale, "agentHooksRefresh", nil)
+}
+
+// AgentHooksStatusTrusted says "Trusted"
+// in the language the app shows.
+func AgentHooksStatusTrusted() string { return In(i18n.Locale()).AgentHooksStatusTrusted() }
+
+// AgentHooksStatusTrusted says "Trusted"
+// in the language of msgs.
+func (msgs Messages) AgentHooksStatusTrusted() string {
+	return Catalog.Format(msgs.locale, "agentHooksStatusTrusted", nil)
+}
+
+// AgentHooksStatusModified says "Modified"
+// in the language the app shows.
+func AgentHooksStatusModified() string { return In(i18n.Locale()).AgentHooksStatusModified() }
+
+// AgentHooksStatusModified says "Modified"
+// in the language of msgs.
+func (msgs Messages) AgentHooksStatusModified() string {
+	return Catalog.Format(msgs.locale, "agentHooksStatusModified", nil)
+}
+
+// AgentHooksStatusUntrusted says "Untrusted"
+// in the language the app shows.
+func AgentHooksStatusUntrusted() string { return In(i18n.Locale()).AgentHooksStatusUntrusted() }
+
+// AgentHooksStatusUntrusted says "Untrusted"
+// in the language of msgs.
+func (msgs Messages) AgentHooksStatusUntrusted() string {
+	return Catalog.Format(msgs.locale, "agentHooksStatusUntrusted", nil)
+}
+
+// AgentHooksStatusManaged says "Managed"
+// in the language the app shows.
+func AgentHooksStatusManaged() string { return In(i18n.Locale()).AgentHooksStatusManaged() }
+
+// AgentHooksStatusManaged says "Managed"
+// in the language of msgs.
+func (msgs Messages) AgentHooksStatusManaged() string {
+	return Catalog.Format(msgs.locale, "agentHooksStatusManaged", nil)
+}
+
+// AgentHooksDisabledBadge says "Disabled"
+// in the language the app shows.
+func AgentHooksDisabledBadge() string { return In(i18n.Locale()).AgentHooksDisabledBadge() }
+
+// AgentHooksDisabledBadge says "Disabled"
+// in the language of msgs.
+func (msgs Messages) AgentHooksDisabledBadge() string {
+	return Catalog.Format(msgs.locale, "agentHooksDisabledBadge", nil)
+}
+
+// AgentHooksEnabledLabel says "Enabled"
+// in the language the app shows.
+func AgentHooksEnabledLabel() string { return In(i18n.Locale()).AgentHooksEnabledLabel() }
+
+// AgentHooksEnabledLabel says "Enabled"
+// in the language of msgs.
+func (msgs Messages) AgentHooksEnabledLabel() string {
+	return Catalog.Format(msgs.locale, "agentHooksEnabledLabel", nil)
+}
+
+// AgentHooksSourceUser says "User"
+// in the language the app shows.
+func AgentHooksSourceUser() string { return In(i18n.Locale()).AgentHooksSourceUser() }
+
+// AgentHooksSourceUser says "User"
+// in the language of msgs.
+func (msgs Messages) AgentHooksSourceUser() string {
+	return Catalog.Format(msgs.locale, "agentHooksSourceUser", nil)
+}
+
+// AgentHooksSourceProject says "Project"
+// in the language the app shows.
+func AgentHooksSourceProject() string { return In(i18n.Locale()).AgentHooksSourceProject() }
+
+// AgentHooksSourceProject says "Project"
+// in the language of msgs.
+func (msgs Messages) AgentHooksSourceProject() string {
+	return Catalog.Format(msgs.locale, "agentHooksSourceProject", nil)
+}
+
+// AgentHooksSourcePlugin says "Plugin"
+// in the language the app shows.
+func AgentHooksSourcePlugin() string { return In(i18n.Locale()).AgentHooksSourcePlugin() }
+
+// AgentHooksSourcePlugin says "Plugin"
+// in the language of msgs.
+func (msgs Messages) AgentHooksSourcePlugin() string {
+	return Catalog.Format(msgs.locale, "agentHooksSourcePlugin", nil)
+}
+
+// AgentHooksReviewAction says "Review hooks"
+// in the language the app shows.
+func AgentHooksReviewAction() string { return In(i18n.Locale()).AgentHooksReviewAction() }
+
+// AgentHooksReviewAction says "Review hooks"
+// in the language of msgs.
+func (msgs Messages) AgentHooksReviewAction() string {
+	return Catalog.Format(msgs.locale, "agentHooksReviewAction", nil)
+}
+
+// CodexHooksHeading says "Hooks"
+// in the language the app shows.
+func CodexHooksHeading() string { return In(i18n.Locale()).CodexHooksHeading() }
+
+// CodexHooksHeading says "Hooks"
+// in the language of msgs.
+func (msgs Messages) CodexHooksHeading() string {
+	return Catalog.Format(msgs.locale, "codexHooksHeading", nil)
+}
+
+// CodexHooksSummaryPending says "{pending} need approval · {total} total"
+// in the language the app shows.
+func CodexHooksSummaryPending(pending string, total string) string {
+	return In(i18n.Locale()).CodexHooksSummaryPending(pending, total)
+}
+
+// CodexHooksSummaryPending says "{pending} need approval · {total} total"
+// in the language of msgs.
+func (msgs Messages) CodexHooksSummaryPending(pending string, total string) string {
+	return Catalog.Format(msgs.locale, "codexHooksSummaryPending", map[string]any{"pending": pending, "total": total})
+}
+
+// CodexHooksSummaryAllTrusted says "{total} configured"
+// in the language the app shows.
+func CodexHooksSummaryAllTrusted(total string) string {
+	return In(i18n.Locale()).CodexHooksSummaryAllTrusted(total)
+}
+
+// CodexHooksSummaryAllTrusted says "{total} configured"
+// in the language of msgs.
+func (msgs Messages) CodexHooksSummaryAllTrusted(total string) string {
+	return Catalog.Format(msgs.locale, "codexHooksSummaryAllTrusted", map[string]any{"total": total})
+}

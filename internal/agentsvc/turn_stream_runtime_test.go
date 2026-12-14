@@ -326,3 +326,55 @@ func TestDeliverSessionEventTruncatesItemFields(t *testing.T) {
 		t.Fatal("deliverSessionEvent mutated caller TurnItem in place")
 	}
 }
+
+func TestTransientRetryErrorClearedOnCompletedTurnAndPreservedOnFailedTurn(t *testing.T) {
+	svc, _, sess := newTurnStartWatchdogService(t, t.TempDir())
+	svc.sched.schedMu.Lock()
+	svc.sched.turnTrackBySess[sess.ID] = &activeTurnTracking{turnID: "turn-retry-ok"}
+	svc.sched.schedMu.Unlock()
+
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
+		Type:      "error",
+		SessionID: sess.ID,
+		TurnID:    "turn-retry-ok",
+		Error:     "Reconnecting... 1/5",
+		WillRetry: true,
+	})
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
+		Type:      "turn_completed",
+		SessionID: sess.ID,
+		TurnID:    "turn-retry-ok",
+		Status:    "completed",
+	})
+	got, _, ok := svc.store.FindSession(sess.ID)
+	if !ok {
+		t.Fatal("session missing after completed turn")
+	}
+	if got.Status != "idle" || got.LastError != "" {
+		t.Fatalf("expected clean idle session after retry recovery, got status=%q lastError=%q", got.Status, got.LastError)
+	}
+
+	svc.sched.schedMu.Lock()
+	svc.sched.turnTrackBySess[sess.ID] = &activeTurnTracking{turnID: "turn-retry-fail"}
+	svc.sched.schedMu.Unlock()
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
+		Type:      "error",
+		SessionID: sess.ID,
+		TurnID:    "turn-retry-fail",
+		Error:     "Reconnecting... 5/5",
+		WillRetry: true,
+	})
+	svc.handleDriverSessionEvent(sess.ID, agentproto.SessionEvent{
+		Type:      "turn_completed",
+		SessionID: sess.ID,
+		TurnID:    "turn-retry-fail",
+		Status:    "failed",
+	})
+	gotFail, _, ok := svc.store.FindSession(sess.ID)
+	if !ok {
+		t.Fatal("session missing after failed turn")
+	}
+	if gotFail.Status != "error" || gotFail.LastError != "Reconnecting... 5/5" {
+		t.Fatalf("expected failed turn to retain retry error, got status=%q lastError=%q", gotFail.Status, gotFail.LastError)
+	}
+}

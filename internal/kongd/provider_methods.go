@@ -23,6 +23,8 @@ func (s *Server) dispatchProviderMethod(ctx context.Context, _ *clientState, met
 	case strings.HasPrefix(method, "provider.external_sessions."),
 		strings.HasPrefix(method, "provider.instances."):
 		return s.dispatchProviderExternalAndInstanceMethod(ctx, method, payload)
+	case strings.HasPrefix(method, "provider.hooks."):
+		return s.dispatchProviderHooksMethod(ctx, method, payload)
 	case strings.HasPrefix(method, "provider.mcp."),
 		method == "provider.task.stop":
 		return s.dispatchProviderSessionControlMethod(ctx, method, payload)
@@ -549,6 +551,81 @@ func (s *Server) dispatchProviderSessionControlMethod(ctx context.Context, metho
 			return nil, mapAgentError(err)
 		}
 		return marshalResp(map[string]any{"ok": true})
+
+	default:
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown provider method: "+method)
+	}
+}
+
+func (s *Server) dispatchProviderHooksMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
+	switch method {
+	case "provider.hooks.list":
+		var in struct {
+			Driver    string   `json:"driver"`
+			SessionID string   `json:"session_id"`
+			Cwds      []string `json:"cwds"`
+			ThreadID  string   `json:"thread_id"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		res, err := s.agent.ProviderHooksList(ctx, in.Driver, in.SessionID, in.Cwds, in.ThreadID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
+
+	case "provider.hooks.trust":
+		var in struct {
+			Driver    string                       `json:"driver"`
+			SessionID string                       `json:"session_id"`
+			Cwds      []string                     `json:"cwds"`
+			ThreadID  string                       `json:"thread_id"`
+			Targets   []agentproto.HookTrustTarget `json:"targets"`
+			Keys      []string                     `json:"keys"`
+			All       bool                         `json:"all"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		targets := in.Targets
+		if len(targets) == 0 && len(in.Keys) > 0 {
+			targets = make([]agentproto.HookTrustTarget, 0, len(in.Keys))
+			for _, k := range in.Keys {
+				if trimmed := strings.TrimSpace(k); trimmed != "" {
+					targets = append(targets, agentproto.HookTrustTarget{Key: trimmed})
+				}
+			}
+		}
+		res, err := s.agent.ProviderHooksTrust(ctx, in.Driver, in.SessionID, in.Cwds, in.ThreadID, targets, in.All)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
+
+	case "provider.hooks.set_enabled":
+		var in struct {
+			Driver    string   `json:"driver"`
+			SessionID string   `json:"session_id"`
+			Cwds      []string `json:"cwds"`
+			ThreadID  string   `json:"thread_id"`
+			Key       string   `json:"key"`
+			Enabled   bool     `json:"enabled"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		res, err := s.agent.ProviderHooksSetEnabled(ctx, in.Driver, in.SessionID, in.Cwds, in.ThreadID, in.Key, in.Enabled)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
 
 	default:
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, "unknown provider method: "+method)

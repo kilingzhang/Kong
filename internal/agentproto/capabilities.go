@@ -49,6 +49,7 @@ type ProviderCapabilities struct {
 	SupportsFastMode                  bool `json:"supports_fast_mode,omitempty"`
 	SupportsPromptUltrathink          bool `json:"supports_prompt_ultrathink,omitempty"`
 	SupportsDeveloperInstructions     bool `json:"supports_developer_instructions,omitempty"`
+	SupportsHooks                     bool `json:"supports_hooks,omitempty"`
 	PreserveBackgroundOnIdle          bool `json:"preserve_background_on_idle,omitempty"`
 }
 
@@ -153,6 +154,7 @@ func DefaultCapabilitiesForEngine(engine string) ProviderCapabilities {
 			SupportsExternalHistoryImport: true,
 			SupportsFastMode:              true,
 			SupportsDeveloperInstructions: true,
+			SupportsHooks:                 true,
 			PreserveBackgroundOnIdle:      true,
 		}
 	}

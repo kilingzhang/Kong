@@ -722,13 +722,16 @@ func (a *Controller) applyAgentTurnCompletedEvent(sv *SessionView, ev agentproto
 		sv.PromptSuggestion = nil
 	}
 	lastErr := ev.Error
-	if ev.Error != "" {
-		sv.SetTurnError(ev.Error, ev.ResetAt, ev.VerificationURL)
+	if isStaleSettledReconnectError(ev.Status, lastErr) {
+		lastErr = ""
+	}
+	if lastErr != "" {
+		sv.SetTurnError(lastErr, ev.ResetAt, ev.VerificationURL)
 		a.Host.RecordDiag("session", "turn_error", map[string]any{
 			"session_id": ev.SessionID,
 			"turn_id":    ev.TurnID,
 			"status":     ev.Status,
-			"error":      ev.Error,
+			"error":      lastErr,
 			"reset_at":   ev.ResetAt,
 		})
 	} else if ev.Status != "failed" {

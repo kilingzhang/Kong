@@ -159,6 +159,9 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 	if hasSession && a.Host.SupportsNativeReviewForServer(slashSID, effEngine) {
 		addBuiltIn(AgentSlashReview, tx.AgentSlashReviewDesc(), tx.AgentSlashReviewDesc())
 	}
+	if a.Host.SupportsHooksForServer(slashSID, effEngine) {
+		addBuiltIn(AgentSlashHooks, tx.AgentSlashHooksDesc(), tx.AgentSlashHooksDesc()+" hooks")
+	}
 	if hasSession {
 		addBuiltIn(AgentSlashFork, tx.AgentSlashForkDesc(), tx.AgentSlashForkDesc())
 	}
@@ -206,7 +209,7 @@ func (a *Controller) appendProviderSlashDefs(
 	// Keep model, effort, sandbox, and fast reserved because those controls live in the composer UI.
 	reserved := map[string]bool{
 		"compact": true, "clear": true, "new": true, "model": true, "effort": true,
-		"sandbox": true, "fast": true, "review": true, "fork": true, "btw": true,
+		"sandbox": true, "fast": true, "review": true, "hooks": true, "fork": true, "btw": true,
 		"rollback": true, "goal": true, "orchestrator": true, "orc": true, "swarm": true,
 	}
 	fallbackDesc := tx.AgySlashProviderCommandDesc()

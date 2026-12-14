@@ -267,7 +267,7 @@ func markExpandableItemDetails(items []agentproto.TurnItem) {
 			it.HasDetail = strings.TrimSpace(it.Output) != ""
 		case "collab":
 			it.HasDetail = strings.TrimSpace(it.Text) != "" || strings.TrimSpace(it.Output) != "" || len(it.Subagents) > 0
-		case "hook_prompt":
+		case "hook_prompt", "hook":
 			it.HasDetail = strings.TrimSpace(it.Text) != "" || strings.TrimSpace(it.Output) != "" || strings.TrimSpace(it.Query) != ""
 		case "plan":
 			it.HasDetail = strings.TrimSpace(it.Text) != ""

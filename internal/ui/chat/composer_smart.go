@@ -21,6 +21,7 @@ const (
 	agentSlashNew          AgentSlashCmdID = "new"
 	agentSlashClear        AgentSlashCmdID = "clear"
 	AgentSlashReview       AgentSlashCmdID = "review"
+	AgentSlashHooks        AgentSlashCmdID = "hooks"
 	AgentSlashFork         AgentSlashCmdID = "fork"
 	agentSlashBtw          AgentSlashCmdID = "btw"
 	AgentSlashRollback     AgentSlashCmdID = "rollback"
@@ -396,6 +397,11 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 			if blk != nil && blk.SessionID != "" && a.Host.SupportsNativeReviewForServer(slashSID, effEngine) {
 				a.AgentOpenReviewPopover(pv, c.Now())
 			}
+		case AgentSlashHooks:
+			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+			if blk != nil && a.Host.SupportsHooksForServer(slashSID, effEngine) {
+				a.AgentOpenHooksPopover(blk, pv)
+			}
 		case AgentSlashFork:
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 			if blk != nil && blk.SessionID != "" {
@@ -416,7 +422,7 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 	pv.TriggerUI.composerTriggerEnd = 0
 	pv.TriggerUI.composerTriggerIdx = 0
 	pv.TriggerUI.composerTriggerShown = ""
-	if !fromKey && item.SlashID != AgentSlashReview {
+	if !fromKey && item.SlashID != AgentSlashReview && item.SlashID != AgentSlashHooks {
 		pv.CompFocus.ComposerHandle.Focus(c)
 	}
 }

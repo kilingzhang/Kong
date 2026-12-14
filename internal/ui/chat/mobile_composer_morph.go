@@ -78,9 +78,10 @@ func (a *Controller) mobileComposerCompactResting(
 		return false
 	}
 	if pv.CompFocus.ComposerFocused || a.Host.Viewport().KeyboardOpen || pv.CompFocus.ComposerExpanded ||
-		pv.PickerUI.ModelPickerOpen || pv.ReqDeck.ContextPopoverOpen || pv.ReqDeck.ReviewPopoverOpen || pv.SkillCard.Open ||
+		pv.PickerUI.ModelPickerOpen || pv.ReqDeck.ContextPopoverOpen || pv.ReqDeck.ReviewPopoverOpen || pv.ReqDeck.HooksPopoverOpen || pv.SkillCard.Open ||
 		*ui.Local(c.Root(), kit.PhoneActionSheetOpenKey{Key: "attach-picker-sheet-" + blk.ID}, func() bool { return false }) ||
 		kit.PhoneSheetActive(c, "attach-picker-sheet-"+blk.ID) ||
+		kit.PhoneSheetActive(c, "hooks-sheet-"+blk.ID) ||
 		*ui.Local(c.Root(), composerPlusOpenKey{blockID: blk.ID}, func() bool { return false }) ||
 		kit.PhoneSheetActive(c, "composer-plus-sheet-"+blk.ID) ||
 		kit.PhoneSheetActive(c, "composer-skill-sheet-"+blk.ID) ||

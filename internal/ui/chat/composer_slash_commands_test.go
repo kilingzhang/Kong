@@ -31,6 +31,10 @@ func (h *slashPopupTestHost) SupportsNativeReviewForServer(string, string) bool 
 	return true
 }
 
+func (h *slashPopupTestHost) SupportsHooksForServer(string, string) bool {
+	return true
+}
+
 func (h *slashPopupTestHost) ProviderCapabilitiesForServer(string, string) agentproto.ProviderCapabilities {
 	return agentproto.ProviderCapabilities{SupportsFastMode: true}
 }
@@ -165,5 +169,28 @@ func TestBuildAgentComposerSlashHidesClaudeSkillDuplicatesAndNonUserInvocable(t 
 		if it.Title == "agent-secret" {
 			t.Fatalf("expected non-user-invocable skill excluded from $ menu: %+v", skillItems)
 		}
+	}
+
+	ctrl.State.StatCaches.SkillsByProject["proj-1\x00codex"] = []agentproto.SkillMeta{}
+	pvCodex := &PaneView{
+		PickerUI: PaneModelPickerState{EngineOverride: agentproto.EngineCodex},
+	}
+	hooksItems := ctrl.BuildAgentComposerPopupItems(AgentComposerTriggerArgs{
+		Blk:     &kit.UIBlock{ID: "blk-1", Kind: kit.BlockKindAgentChat},
+		Pv:      pvCodex,
+		Proj:    proj,
+		HasProj: true,
+		Tx:      locales.In("en"),
+		Trig:    AgentComposerTrigger{Kind: "/", Query: "hooks"},
+	})
+	foundHooks := false
+	for _, it := range hooksItems {
+		if it.SlashID == AgentSlashHooks && it.Title == "/hooks" {
+			foundHooks = true
+			break
+		}
+	}
+	if !foundHooks {
+		t.Fatalf("expected /hooks in slash popup items, got %+v", hooksItems)
 	}
 }

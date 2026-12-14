@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -79,5 +80,33 @@ func TestRenderAgentConnectionBannerUsesSingleNonDismissibleSurface(t *testing.T
 			}
 			_ = f.Close()
 		}
+	}
+}
+
+func TestSettledReconnectErrorIsSuppressedWhenIdleOrCompleted(t *testing.T) {
+	ctrl, _ := newTestChatController(newFakeChatHost())
+	sv := ctrl.State.EnsureSessionView("s-reconnect")
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Type:      "error",
+		SessionID: "s-reconnect",
+		TurnID:    "turn-1",
+		Error:     "Reconnecting... 1/5",
+		WillRetry: true,
+	})
+	if sv.Hydration.RetryNotice != "Reconnecting... 1/5" {
+		t.Fatalf("expected RetryNotice during retry, got %q", sv.Hydration.RetryNotice)
+	}
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Type:      "turn_completed",
+		SessionID: "s-reconnect",
+		TurnID:    "turn-1",
+		Status:    "completed",
+		Error:     "Reconnecting... 1/5",
+	})
+	if sv.HasVisibleTurnError() || sv.Hydration.RetryNotice != "" {
+		t.Fatalf("expected completed turn to clear stale reconnect notice/error, got turnErr=%q retry=%q", sv.TurnError, sv.Hydration.RetryNotice)
+	}
+	if !isStaleSettledReconnectError("idle", "Reconnecting... 1/5") || isStaleSettledReconnectError("error", "Reconnecting... 1/5") {
+		t.Fatalf("unexpected stale reconnect classification")
 	}
 }

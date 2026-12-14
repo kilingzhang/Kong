@@ -102,7 +102,11 @@ func (a *Controller) syncSessionMetaFromHydrate(sv *SessionView, res agentproto.
 				agentchat.ClearSessionRetry(sv.core())
 			}
 		}
-		sv.SetTurnError(res.Session.LastError, hydrateErrorResetAt(res), res.Session.LastErrorActionURL)
+		if isStaleSettledReconnectError(res.Session.Status, res.Session.LastError) {
+			sv.ClearTurnError()
+		} else {
+			sv.SetTurnError(res.Session.LastError, hydrateErrorResetAt(res), res.Session.LastErrorActionURL)
+		}
 		sv.Interrupted = res.Session.Status == "interrupted"
 	}
 	sv.TurnDiff = res.TurnDiff
@@ -453,7 +457,7 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 			sv.Interrupted = false
 		}
 		if turnIdx == len(res.Turns)-1 && res.ActiveTurnID == "" && sv.Status != "running" {
-			if t.ErrorMessage != "" {
+			if t.ErrorMessage != "" && !isStaleSettledReconnectError(t.Status, t.ErrorMessage) {
 				actionURL := ""
 				if t.ErrorMessage == res.Session.LastError {
 					actionURL = res.Session.LastErrorActionURL
@@ -463,7 +467,7 @@ func (ms *agentHydrateMergeState) mergeHydratedTurns(res agentproto.HydrateResul
 					kit.FirstNonEmptyString(strings.TrimSpace(t.ErrorResetAt), strings.TrimSpace(res.Session.LastErrorResetAt), sv.TurnErrorResetAt),
 					actionURL,
 				)
-			} else if t.Status == "completed" && res.Session.LastError == "" {
+			} else if t.Status == "completed" && (res.Session.LastError == "" || isStaleSettledReconnectError(res.Session.Status, res.Session.LastError)) {
 				sv.ClearTurnError()
 			}
 		}

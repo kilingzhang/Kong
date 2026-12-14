@@ -317,6 +317,13 @@ func (a *Controller) agentSubmitOrSteerModeWithSkip(blockID, prompt string, stee
 		a.Host.Companion().StartSideChatFromComposer(blockID, prompt, sidePrompt)
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(prompt), "/hooks") && a.agentBlockSupportsHooks(blockID) {
+		pv := a.State.EnsurePaneView(blockID)
+		pv.Draft = ""
+		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+		a.AgentOpenHooksPopover(blk, pv)
+		return
+	}
 	// Bare "/swarm" opens the Swarm Board companion split directly when already active on a bound session.
 	// All other /swarm and /orchestrator (/orc) commands forward to kongd's authoritative slash router
 	// whenever attached to a server or starting from a draft pane (so /swarm <goal> starts the Coordinator turn).
