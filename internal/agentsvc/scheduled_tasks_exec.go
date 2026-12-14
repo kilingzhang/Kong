@@ -408,7 +408,8 @@ func (s *Service) RecordScheduledTurnAttribution(sessionID, turnID, taskID strin
 	m.mu.Unlock()
 }
 
-// DecorateTurnItemAttribution stamps scheduled-task and fresh-context metadata onto a user TurnItem.
+// DecorateTurnItemAttribution stamps the starting client message id and
+// scheduled-task and fresh-context metadata onto a turn's opening user item.
 func (s *Service) DecorateTurnItemAttribution(sessionID, turnID string, item *agentproto.TurnItem) {
 	if s == nil || item == nil || item.Kind != "user" {
 		return
@@ -418,6 +419,9 @@ func (s *Service) DecorateTurnItemAttribution(sessionID, turnID string, item *ag
 	}
 	if item.Phase == "steer" || s.normalizeSubagentWakeTurnItem(sessionID, turnID, item) {
 		return
+	}
+	if cid := s.ClientMessageIDForTurn(sessionID, turnID); cid != "" {
+		item.ClientMessageID = cid
 	}
 	if s.schedTasks == nil {
 		return

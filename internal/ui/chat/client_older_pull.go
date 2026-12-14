@@ -577,6 +577,9 @@ func copyTurnItemMeta(dst *AgentRenderItem, src *agentproto.TurnItem) {
 	if src.ScheduledTaskID != "" {
 		dst.DetailMeta.ScheduledTaskID = src.ScheduledTaskID
 	}
+	if src.ClientMessageID != "" {
+		dst.ClientMessageID = src.ClientMessageID
+	}
 	if src.ScheduledTaskTitle != "" {
 		dst.DetailMeta.ScheduledTaskTitle = src.ScheduledTaskTitle
 	}

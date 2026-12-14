@@ -157,6 +157,7 @@ func (s *Service) finishTurnStart(sessionID string, p *pendingTurnStart, turnID 
 		s.ensureTurnStepTimerLocked(sessionID, time.Now())
 		if p != nil {
 			s.rememberClientTurnStartLocked(sessionID, p.clientMessageID, turnID)
+			s.rememberTurnClientMessage(sessionID, turnID, p.clientMessageID)
 		}
 	}
 	idle := len(s.turnRT.activeTurnBySession) == 0 && len(s.turnRT.startingTurnBySession) == 0
@@ -201,6 +202,7 @@ func (s *Service) onNotificationTurnStarted(sessionID, turnID string) bool {
 		s.ensureTurnStepTimerLocked(sessionID, time.Now())
 		if p != nil {
 			s.rememberClientTurnStartLocked(sessionID, p.clientMessageID, turnID)
+			s.rememberTurnClientMessage(sessionID, turnID, p.clientMessageID)
 		}
 	}
 	cancelJob := s.invalidatePromptSuggestionLocked(sessionID, true)

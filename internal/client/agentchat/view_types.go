@@ -103,6 +103,9 @@ type RenderItem struct {
 	StartedAt          time.Time
 	UIKey              string
 	Optimistic         bool
+	// ClientMessageID identifies a user message across the client's copy
+	// (optimistic bubble or outbox entry) and the server's.
+	ClientMessageID string
 }
 
 // PendingItemApproval records a locally resolved item approval waiting for reconciliation.

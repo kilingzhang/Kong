@@ -777,5 +777,6 @@ func turnItemFromRenderItem(ri *agentchat.RenderItem) agentproto.TurnItem {
 		SchedulerEvent:      agentchat.CloneSchedulerEventMeta(ri.SchedulerEvent),
 		AnsweredInput:       agentchat.CloneAnsweredInputRecord(ri.AnsweredInput),
 		ExtensionOverlays:   agentproto.CloneOverlayMap(ri.ExtensionOverlays),
+		ClientMessageID:     ri.ClientMessageID,
 	}
 }

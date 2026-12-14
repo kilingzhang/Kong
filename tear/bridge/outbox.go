@@ -156,8 +156,9 @@ func (h *obHost) DispatchEntry(entry outbox.Entry, onResult func(error)) {
 	}
 }
 
-func (h *obHost) TranslationEnabledFor(string, string) bool { return false }
-func (h *obHost) IsTranslationError(err error) bool         { return h.sendMode == "translation" }
+func (h *obHost) DeliveredClientMessage(string, string) bool { return false }
+func (h *obHost) TranslationEnabledFor(string, string) bool  { return false }
+func (h *obHost) IsTranslationError(err error) bool          { return h.sendMode == "translation" }
 func (h *obHost) FormatError(err error) string {
 	if err == nil {
 		return ""

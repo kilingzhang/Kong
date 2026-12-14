@@ -560,10 +560,18 @@ func (a *Controller) ApplyAgentUserEventItem(sv *SessionView, ev agentproto.Sess
 		}
 	}
 	evTrim := strings.TrimSpace(ev.Text)
+	evClientID := ""
+	if ev.Item != nil {
+		evClientID = ev.Item.ClientMessageID
+	}
 	for _, it := range sv.Items {
 		if !it.Optimistic || it.Kind != "user" {
 			continue
 		}
+		if agentchat.DifferentClientMessages(it.ClientMessageID, evClientID) {
+			continue
+		}
+		sameMessage := agentchat.SameClientMessage(it.ClientMessageID, evClientID)
 		if it.Phase == "steer" && ev.Phase != "" && ev.Phase != "steer" {
 			continue
 		}
@@ -574,10 +582,10 @@ func (a *Controller) ApplyAgentUserEventItem(sv *SessionView, ev agentproto.Sess
 		goalFlagMatch := strings.HasPrefix(strings.ToLower(itTrim), "/goal ") && strings.HasPrefix(strings.ToLower(evTrim), "/goal ")
 		sameTurnRootUser := it.Phase != "steer" && ev.Phase != "steer" && ev.TurnID != "" && it.TurnID == ev.TurnID
 		textMatched := agentUserItemMatchesOptimisticText(itTrim, evTrim, itemOverlays, sess)
-		if evTrim != "" && itTrim != "" && !textMatched && !goalFlagMatch && !sameTurnRootUser {
+		if !sameMessage && evTrim != "" && itTrim != "" && !textMatched && !goalFlagMatch && !sameTurnRootUser {
 			continue
 		}
-		if !((ev.TurnID != "" && it.TurnID == ev.TurnID) || it.TurnID == "" || (evTrim != "" && textMatched) || goalFlagMatch) {
+		if !sameMessage && !((ev.TurnID != "" && it.TurnID == ev.TurnID) || it.TurnID == "" || (evTrim != "" && textMatched) || goalFlagMatch) {
 			continue
 		}
 		_ = agentchat.ItemKey(it)
@@ -625,7 +633,8 @@ func (a *Controller) ApplyAgentUserEventItem(sv *SessionView, ev agentproto.Sess
 				continue
 			}
 			hasTurnItem = true
-			if it.Kind == "user" && it.Phase != "steer" && evTrim != "" && agentUserItemMatchesOptimisticText(it.Text, evTrim, itemOverlays, sess) {
+			if it.Kind == "user" && it.Phase != "steer" && !agentchat.DifferentClientMessages(it.ClientMessageID, evClientID) &&
+				(agentchat.SameClientMessage(it.ClientMessageID, evClientID) || (evTrim != "" && agentUserItemMatchesOptimisticText(it.Text, evTrim, itemOverlays, sess))) {
 				if ev.Text != "" {
 					it.Text = ev.Text
 				}

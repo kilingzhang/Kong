@@ -341,7 +341,9 @@ func (c *Controller) matchesActiveGateway(e Entry) bool {
 	return c.host.MatchesGatewayHostID(e.GatewayHostID)
 }
 
-// EntriesForSession returns queued or failed outbox items belonging to sessionID.
+// EntriesForSession returns queued or failed outbox items belonging to
+// sessionID. An entry whose message the server already holds is left out: the
+// timeline shows the server's copy, and the next drain removes the entry.
 func (c *Controller) EntriesForSession(sessionID string) []Entry {
 	if c == nil || sessionID == "" {
 		return nil
@@ -352,11 +354,45 @@ func (c *Controller) EntriesForSession(sessionID string) []Entry {
 	}
 	var out []Entry
 	for _, e := range c.entries {
-		if e.SessionID == sessionID && c.matchesActiveGateway(e) {
+		if e.SessionID == sessionID && c.matchesActiveGateway(e) && !c.delivered(e) {
 			out = append(out, e)
 		}
 	}
 	return out
+}
+
+// delivered reports whether the server's copy of e's message is in its
+// session's timeline, which settles e whatever state it is in.
+func (c *Controller) delivered(e Entry) bool {
+	return c.host != nil && e.ClientMessageID != "" && c.host.DeliveredClientMessage(e.SessionID, e.ClientMessageID)
+}
+
+// removeDelivered drops every entry whose message the server already holds.
+func (c *Controller) removeDelivered() {
+	kept := c.entries[:0]
+	var settled []string
+	for _, e := range c.entries {
+		if c.matchesActiveGateway(e) && c.delivered(e) {
+			settled = append(settled, e.SessionID)
+			if c.inFlight != nil {
+				delete(c.inFlight, e.ID)
+			}
+			continue
+		}
+		kept = append(kept, e)
+	}
+	if len(settled) == 0 {
+		return
+	}
+	c.entries = kept
+	c.save()
+	for _, sid := range settled {
+		c.host.BumpSessionContentSeq(sid)
+	}
+	c.host.InvalidateAllWindows()
+	if len(c.entries) == 0 {
+		c.cancelRetry()
+	}
 }
 
 // RemoveEntry deletes an outbox entry by ID and updates listeners.
@@ -548,6 +584,10 @@ func (c *Controller) DrainForServer(sid string) {
 		return
 	}
 	c.ensureLoaded()
+	if len(c.entries) == 0 {
+		return
+	}
+	c.removeDelivered()
 	if len(c.entries) == 0 {
 		return
 	}

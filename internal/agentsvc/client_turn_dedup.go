@@ -30,6 +30,12 @@ type clientTurnRecord struct {
 	At      time.Time
 }
 
+// turnClientMessage names the client message that started one turn.
+type turnClientMessage struct {
+	ClientMessageID string
+	At              time.Time
+}
+
 func clientTurnKey(sessionID, clientMessageID string) string {
 	return strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(clientMessageID)
 }
@@ -176,7 +182,7 @@ func (s *Service) EnqueueTurnWithClientMessageID(ctx context.Context, opts agent
 }
 
 func (s *Service) runClientTurnOnce(ctx context.Context, sessionID, clientMessageID, key string, run func() (agentproto.EnqueueTurnResult, error)) (agentproto.EnqueueTurnResult, error) {
-	if res, ok := s.ExistingClientTurn(sessionID, clientMessageID); ok {
+	if res, ok := s.replayedClientTurn(sessionID, clientMessageID); ok {
 		return res, nil
 	}
 
@@ -220,7 +226,7 @@ func (s *Service) runClientTurnOnce(ctx context.Context, sessionID, clientMessag
 		}
 		s.turnRT.runtimeMu.Unlock()
 		resolutions++
-		if res, ok := s.ExistingClientTurn(sessionID, clientMessageID); ok {
+		if res, ok := s.replayedClientTurn(sessionID, clientMessageID); ok {
 			return res, nil
 		}
 		s.turnRT.runtimeMu.Lock()
@@ -232,12 +238,23 @@ func (s *Service) runClientTurnOnce(ctx context.Context, sessionID, clientMessag
 	}
 }
 
+// replayedClientTurn returns the outcome an earlier request with the same
+// client_message_id produced, marked as a replay.
+func (s *Service) replayedClientTurn(sessionID, clientMessageID string) (agentproto.EnqueueTurnResult, bool) {
+	res, ok := s.ExistingClientTurn(sessionID, clientMessageID)
+	res.Replayed = ok
+	return res, ok
+}
+
 // waitClientTurnFlight blocks until the call that owns key finishes, so a
-// concurrent retry returns the leader's outcome instead of running again.
+// concurrent retry returns the leader's outcome, as a replay, instead of
+// running again.
 func waitClientTurnFlight(ctx context.Context, flight *clientTurnFlight) (agentproto.EnqueueTurnResult, error) {
 	select {
 	case <-flight.done:
-		return flight.res, flight.err
+		res := flight.res
+		res.Replayed = flight.err == nil
+		return res, flight.err
 	case <-ctx.Done():
 		return agentproto.EnqueueTurnResult{}, ctx.Err()
 	}
@@ -250,7 +267,7 @@ func (s *Service) startOrQueueClientTurn(ctx context.Context, sessionID, prompt 
 	}
 	defer release()
 
-	if res, ok := s.ExistingClientTurn(sessionID, opts.ClientMessageID); ok {
+	if res, ok := s.replayedClientTurn(sessionID, opts.ClientMessageID); ok {
 		return res, nil
 	}
 	sess, _, ok := s.store.FindSession(sessionID)
@@ -370,6 +387,58 @@ func (s *Service) rememberClientTurnLocked(key string, rec clientTurnRecord) {
 		}
 		delete(s.turnRT.clientTurnRecords, k)
 	}
+}
+
+// rememberTurnClientMessage records that clientMessageID started turnID. The
+// send that starts a turn owns it; a message steered into the turn later
+// keeps only its replay record.
+func (s *Service) rememberTurnClientMessage(sessionID, turnID, clientMessageID string) {
+	cid := normalizeClientMessageID(clientMessageID)
+	tid := strings.TrimSpace(turnID)
+	if s == nil || cid == "" || tid == "" {
+		return
+	}
+	now := s.NowTime()
+	key := clientTurnKey(sessionID, tid)
+	s.turnRT.turnClientMu.Lock()
+	defer s.turnRT.turnClientMu.Unlock()
+	if s.turnRT.turnClientMessages == nil {
+		s.turnRT.turnClientMessages = make(map[string]turnClientMessage)
+	}
+	if cur, ok := s.turnRT.turnClientMessages[key]; ok && now.Sub(cur.At) <= clientTurnReplayTTL {
+		return
+	}
+	s.turnRT.turnClientMessages[key] = turnClientMessage{ClientMessageID: cid, At: now}
+	if len(s.turnRT.turnClientMessages) <= clientTurnRecordCap {
+		return
+	}
+	for k, r := range s.turnRT.turnClientMessages {
+		if now.Sub(r.At) > clientTurnReplayTTL {
+			delete(s.turnRT.turnClientMessages, k)
+		}
+	}
+	for k := range s.turnRT.turnClientMessages {
+		if len(s.turnRT.turnClientMessages) <= clientTurnRecordCap {
+			break
+		}
+		delete(s.turnRT.turnClientMessages, k)
+	}
+}
+
+// ClientMessageIDForTurn returns the client_message_id of the send that
+// started turnID, or "" when no client send did or the record expired.
+func (s *Service) ClientMessageIDForTurn(sessionID, turnID string) string {
+	sid, tid := strings.TrimSpace(sessionID), strings.TrimSpace(turnID)
+	if s == nil || sid == "" || tid == "" {
+		return ""
+	}
+	s.turnRT.turnClientMu.Lock()
+	defer s.turnRT.turnClientMu.Unlock()
+	rec, ok := s.turnRT.turnClientMessages[clientTurnKey(sid, tid)]
+	if !ok || s.NowTime().Sub(rec.At) > clientTurnReplayTTL {
+		return ""
+	}
+	return rec.ClientMessageID
 }
 
 // setPendingTurnClientMessage attaches the idempotency key to the in-flight

@@ -57,8 +57,8 @@ func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first start: %v", err)
 	}
-	if first.TurnID == "" || !first.Dispatched {
-		t.Fatalf("first start did not dispatch: %+v", first)
+	if first.TurnID == "" || !first.Dispatched || first.Replayed {
+		t.Fatalf("first start did not dispatch as a new turn: %+v", first)
 	}
 
 	replay, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Keep working", agentproto.TurnOptions{
@@ -68,8 +68,8 @@ func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replay: %v", err)
 	}
-	if replay.TurnID != first.TurnID || !replay.Dispatched {
-		t.Fatalf("replay = %+v, want turn %q", replay, first.TurnID)
+	if replay.TurnID != first.TurnID || !replay.Dispatched || !replay.Replayed {
+		t.Fatalf("replay = %+v, want replayed turn %q", replay, first.TurnID)
 	}
 	if prompts := clientTurnStartedPrompts(driver); len(prompts) != 1 {
 		t.Fatalf("provider starts = %v, want one turn", prompts)
@@ -83,8 +83,8 @@ func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("busy enqueue: %v", err)
 	}
-	if busy.TurnID != "" || busy.Queued == nil || busy.Dispatched {
-		t.Fatalf("busy start = %+v, want queued turn", busy)
+	if busy.TurnID != "" || busy.Queued == nil || busy.Dispatched || busy.Replayed {
+		t.Fatalf("busy start = %+v, want newly queued turn", busy)
 	}
 	queuedID := busy.Queued.ID
 
@@ -95,8 +95,8 @@ func TestClientMessageIDReplayAndBusyQueue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("queued replay: %v", err)
 	}
-	if busyReplay.Queued == nil || busyReplay.Queued.ID != queuedID {
-		t.Fatalf("queued replay = %+v, want queue id %q", busyReplay, queuedID)
+	if busyReplay.Queued == nil || busyReplay.Queued.ID != queuedID || !busyReplay.Replayed {
+		t.Fatalf("queued replay = %+v, want replayed queue id %q", busyReplay, queuedID)
 	}
 	if queued := svc.QueuedTurns(sess.ID); len(queued) != 1 || queued[0].ClientMessageID != followUpClientID {
 		t.Fatalf("queued turns = %+v, want one turn with client id %q", queued, followUpClientID)
@@ -237,7 +237,8 @@ func TestSteerQueuedTurnUpgradesClientMessageReplay(t *testing.T) {
 	}
 }
 
-func TestClientMessageIDCoalescesConcurrentRetries(t *testing.T) {	svc, driver, sess := newClientTurnTestService(t)
+func TestClientMessageIDCoalescesConcurrentRetries(t *testing.T) {
+	svc, driver, sess := newClientTurnTestService(t)
 	ctx := context.Background()
 	const clientID = "cmid-concurrent-retry"
 
@@ -275,11 +276,15 @@ func TestClientMessageIDCoalescesConcurrentRetries(t *testing.T) {	svc, driver, 
 	close(release)
 
 	var first agentproto.EnqueueTurnResult
+	replays := 0
 	for i := 0; i < 2; i++ {
 		select {
 		case got := <-results:
 			if got.err != nil {
 				t.Fatalf("concurrent retry: %v", got.err)
+			}
+			if got.res.Replayed {
+				replays++
 			}
 			if i == 0 {
 				first = got.res
@@ -294,6 +299,9 @@ func TestClientMessageIDCoalescesConcurrentRetries(t *testing.T) {	svc, driver, 
 	}
 	if first.TurnID == "" {
 		t.Fatal("concurrent retry did not return a turn")
+	}
+	if replays != 1 {
+		t.Fatalf("replayed answers = %d, want only the waiting retry marked replayed", replays)
 	}
 	if prompts := clientTurnStartedPrompts(driver); len(prompts) != 1 {
 		t.Fatalf("provider starts = %v, want one turn", prompts)
@@ -401,5 +409,54 @@ func TestIsTurnInProgressError(t *testing.T) {
 				t.Fatalf("IsTurnInProgressError(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+// TestClientMessageIDStampsTheTurnItStarted covers the identity a client uses
+// to show one copy of a message whose send reply was lost: the opening user
+// item of the turn carries the starting client message id; steered items and
+// other turns do not.
+func TestClientMessageIDStampsTheTurnItStarted(t *testing.T) {
+	svc, _, sess := newClientTurnTestService(t)
+	ctx := context.Background()
+	const clientID = "cmid-stamped-turn"
+
+	res, err := svc.StartTurnWithClientMessageID(ctx, sess.ID, "Keep working", agentproto.TurnOptions{
+		ClientMessageID: clientID,
+		SkipTranslation: true,
+	})
+	if err != nil || res.TurnID == "" {
+		t.Fatalf("start = %+v, %v", res, err)
+	}
+	if got := svc.ClientMessageIDForTurn(sess.ID, res.TurnID); got != clientID {
+		t.Fatalf("ClientMessageIDForTurn = %q, want %q", got, clientID)
+	}
+
+	opening := agentproto.TurnItem{Kind: "user", ID: res.TurnID + "-user", Text: "Keep working"}
+	svc.DecorateTurnItemAttribution(sess.ID, res.TurnID, &opening)
+	if opening.ClientMessageID != clientID {
+		t.Fatalf("opening item client id = %q, want %q", opening.ClientMessageID, clientID)
+	}
+	steer := agentproto.TurnItem{Kind: "user", ID: "steer-1", Text: "Also check tests", Phase: "steer"}
+	svc.DecorateTurnItemAttribution(sess.ID, res.TurnID, &steer)
+	if steer.ClientMessageID != "" {
+		t.Fatalf("steered item client id = %q, want none", steer.ClientMessageID)
+	}
+	other := agentproto.TurnItem{Kind: "user", ID: "turn-other-user", Text: "Unrelated"}
+	svc.DecorateTurnItemAttribution(sess.ID, "turn-other", &other)
+	if other.ClientMessageID != "" {
+		t.Fatalf("other turn's item client id = %q, want none", other.ClientMessageID)
+	}
+
+	hydrated := agentproto.HydrateResult{
+		Session: agentproto.Session{ID: sess.ID},
+		Turns: []agentproto.HydrateTurn{{TurnID: res.TurnID, Items: []agentproto.TurnItem{
+			{Kind: "user", ID: res.TurnID + "-user", Text: "Keep working"},
+			{Kind: "user", ID: "steer-1", Text: "Also check tests", Phase: "steer"},
+		}}},
+	}
+	svc.DecorateHydrateResultAttribution(&hydrated)
+	if items := hydrated.Turns[0].Items; items[0].ClientMessageID != clientID || items[1].ClientMessageID != "" {
+		t.Fatalf("hydrated client ids = %q, %q; want %q and none", items[0].ClientMessageID, items[1].ClientMessageID, clientID)
 	}
 }

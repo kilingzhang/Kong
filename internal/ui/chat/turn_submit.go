@@ -35,6 +35,7 @@ type SubmittedTurnOutcome struct {
 	OutTurnID     string
 	Queued        *agentproto.QueuedTurn
 	QueuedTurns   []agentproto.QueuedTurn
+	Replayed      bool
 	Err           error
 }
 
@@ -65,11 +66,12 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 		req.ClientMessageID = agentproto.NewClientMessageID()
 	}
 	sv := a.State.EnsureSessionView(sessionID)
-	if sess, ok := a.AgentFindSession(sessionID); ok && sess.HasActiveWork() {
-		if req.OnStart != nil {
-			req.OnStart(context.Canceled)
-			return
-		}
+	// A caller waiting on OnStart (an outbox resend) always goes to the
+	// server, even while the session looks busy here: the busy work may be
+	// this very message, delivered by an earlier send whose reply was lost.
+	// The server answers a repeated client message id with its first outcome
+	// and queues a new message when the session is busy.
+	if sess, ok := a.AgentFindSession(sessionID); ok && sess.HasActiveWork() && req.OnStart == nil {
 		a.agentEnqueueTurnWithEngine(AgentTurnEnqueueReq{
 			BlockID: blockID, SessionID: sessionID, Prompt: prompt, Engine: engine,
 			Model: req.Model, Effort: req.Effort, sandboxMode: req.SandboxMode, ServiceTier: req.ServiceTier,
@@ -87,6 +89,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 	if optItem == nil {
 		optItem = a.NewOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
 	}
+	optItem.ClientMessageID = req.ClientMessageID
 	optID := optItem.UIKey
 	if optID == "" {
 		optID = optItem.ID
@@ -164,7 +167,7 @@ func (a *Controller) SubmitAgentTurn(req AgentTurnSubmitRequest) {
 			Req: req, Sid: sid, Sv: sv, optID: optID, Gen: gen,
 			atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
 			outSession: out.Session, OutTurnID: out.TurnID, Err: err,
-			Queued: out.Queued, QueuedTurns: out.QueuedTurns,
+			Queued: out.Queued, QueuedTurns: out.QueuedTurns, Replayed: out.Replayed,
 		}
 		a.AgentRunMain(func() {
 			a.FinishSubmittedTurnOnMain(outcome)
@@ -181,8 +184,10 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 				a.RestoreAgentTurnDraftOnError(sessionID, blockID, prompt, o.atts, o.cleanMedia, o.cleanSkills, o.cleanMentions)
 			}
 		}
+		// The view moved on, but the server's answer still decides whether the
+		// message was delivered.
 		if req.OnStart != nil {
-			req.OnStart(context.Canceled)
+			req.OnStart(o.Err)
 		}
 		return
 	}
@@ -201,6 +206,10 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 			return
 		}
 		if a.Host.Outbox().Enabled() && req.OnStart == nil && !translationui.IsSendError(o.Err) && outboxui.IsRetryableNetErr(o.Err) {
+			if submittedTurnDelivered(sv, o.optID, req.ClientMessageID) {
+				a.Host.InvalidateAllWindows()
+				return
+			}
 			removeUnacceptedOptimisticAgentItem(sv, o.optID)
 			sv.ClearTurnError()
 			sv.Status = "idle"
@@ -251,6 +260,8 @@ func (a *Controller) FinishSubmittedTurnOnMain(o SubmittedTurnOutcome) {
 			})
 			a.reconcilePaneSelectionAfterSessionUpdate(blockID, o.outSession)
 		}
+	} else if o.Replayed {
+		a.settleReplayedAgentTurn(o)
 	} else if o.OutTurnID != "" {
 		if !sv.isTurnSettled(o.OutTurnID) {
 			sv.ActiveTurnID = o.OutTurnID

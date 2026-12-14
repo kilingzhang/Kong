@@ -335,3 +335,85 @@ func TestOptimisticUserItemReconcilesCanonicalizedSessionReference(t *testing.T)
 		})
 	}
 }
+
+// TestOptimisticUserItemReconcilesByClientMessageID covers the message
+// identity: the server's copy replaces the optimistic bubble of the same send
+// even when its text differs (a translated prompt), and never the bubble of a
+// different send with the same text.
+func TestOptimisticUserItemReconcilesByClientMessageID(t *testing.T) {
+	const (
+		sessionID = "sess-client-message-id"
+		turnID    = "turn-1"
+	)
+	newCtrl := func(t *testing.T, optText, optClientID string) (*Controller, *SessionView) {
+		t.Helper()
+		fakeHost := newFakeChatHost()
+		ctrl, _ := newTestChatController(fakeHost)
+		ctrl.Host = &reconcileTestHost{fakeChatHost: fakeHost, trans: &translationui.Controller{}}
+		sv := ctrl.State.EnsureSessionView(sessionID)
+		opt := &AgentRenderItem{
+			ID: "optimistic-user-1", UIKey: "optimistic-user-1", Kind: "user", Text: optText,
+			Status: "completed", Completed: true, Optimistic: true, ClientMessageID: optClientID,
+		}
+		sv.Items = append(sv.Items, opt)
+		sv.IndexRenderItem(opt)
+		return ctrl, sv
+	}
+	userEvent := func(text, clientID string) agentproto.SessionEvent {
+		return agentproto.SessionEvent{
+			Seq: 2, SessionID: sessionID, TurnID: turnID, ItemID: "user-1", Type: "item_completed", Status: "completed", Text: text,
+			Item: &agentproto.TurnItem{ID: "user-1", Kind: "user", Text: text, Status: "completed", ClientMessageID: clientID},
+		}
+	}
+	hydrate := func(text, clientID string) agentproto.HydrateResult {
+		return agentproto.HydrateResult{
+			LastSeq: 4, ActiveTurnID: turnID,
+			Session: agentproto.Session{ID: sessionID, Status: "running"},
+			Turns: []agentproto.HydrateTurn{{TurnID: turnID, Status: "inProgress", Items: []agentproto.TurnItem{{
+				ID: "user-1", Kind: "user", Text: text, Status: "completed", ClientMessageID: clientID,
+			}}}},
+		}
+	}
+	users := func(sv *SessionView) (all, optimistic int) {
+		for _, it := range sv.Items {
+			if it != nil && it.Kind == "user" {
+				all++
+				if it.Optimistic {
+					optimistic++
+				}
+			}
+		}
+		return all, optimistic
+	}
+
+	t.Run("event with rewritten text", func(t *testing.T) {
+		ctrl, sv := newCtrl(t, "服务器保留旧对话并拼接", "cmid-a")
+		ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{Seq: 1, SessionID: sessionID, TurnID: turnID, Type: "turn_started", Status: "running"})
+		ctrl.ApplyAgentSessionEvent(userEvent("Keep old conversations on the server and join them", "cmid-a"))
+		if all, opt := users(sv); all != 1 || opt != 0 {
+			t.Fatalf("users = %d (optimistic %d), want the server's copy only", all, opt)
+		}
+	})
+	t.Run("event from another send with the same text", func(t *testing.T) {
+		ctrl, sv := newCtrl(t, "ok", "cmid-b")
+		ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{Seq: 1, SessionID: sessionID, TurnID: turnID, Type: "turn_started", Status: "running"})
+		ctrl.ApplyAgentSessionEvent(userEvent("ok", "cmid-a"))
+		if all, opt := users(sv); all != 2 || opt != 1 {
+			t.Fatalf("users = %d (optimistic %d), want the other send's bubble kept", all, opt)
+		}
+	})
+	t.Run("hydrate with rewritten text", func(t *testing.T) {
+		ctrl, sv := newCtrl(t, "服务器保留旧对话并拼接", "cmid-a")
+		ctrl.ApplyAgentHydrateResultWithOptions(hydrate("Keep old conversations on the server and join them", "cmid-a"), false, false)
+		if all, opt := users(sv); all != 1 || opt != 0 {
+			t.Fatalf("users = %d (optimistic %d), want the server's copy only", all, opt)
+		}
+	})
+	t.Run("hydrate from another send with the same text", func(t *testing.T) {
+		ctrl, sv := newCtrl(t, "ok", "cmid-b")
+		ctrl.ApplyAgentHydrateResultWithOptions(hydrate("ok", "cmid-a"), false, false)
+		if all, opt := users(sv); all != 2 || opt != 1 {
+			t.Fatalf("users = %d (optimistic %d), want the other send's bubble kept", all, opt)
+		}
+	})
+}

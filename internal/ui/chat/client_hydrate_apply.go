@@ -178,6 +178,13 @@ func (ms *agentHydrateMergeState) matchPrevItem(turnID string, it agentproto.Tur
 			if prevUsed[idx] || cand == nil || !cand.Optimistic || cand.Kind != "user" {
 				continue
 			}
+			if agentchat.DifferentClientMessages(cand.ClientMessageID, it.ClientMessageID) {
+				continue
+			}
+			if agentchat.SameClientMessage(cand.ClientMessageID, it.ClientMessageID) {
+				prevUsed[idx] = true
+				return cand
+			}
 			if cand.TurnID != "" && turnID != "" && cand.TurnID != turnID {
 				continue
 			}
@@ -271,6 +278,9 @@ func mergePrevIntoHydratedRenderItem(ri, prev *AgentRenderItem, itemKind string)
 	}
 	if prev.SentAtMs > 0 && ri.SentAtMs <= 0 && ri.Kind == "user" {
 		ri.SentAtMs = prev.SentAtMs
+	}
+	if ri.ClientMessageID == "" && ri.Kind == "user" {
+		ri.ClientMessageID = prev.ClientMessageID
 	}
 	if prev.StartedAtMs > 0 && ri.StartedAtMs <= 0 {
 		ri.StartedAtMs = prev.StartedAtMs
@@ -488,8 +498,18 @@ func (ms *agentHydrateMergeState) appendUnmatchedOptimisticUsers(activeTurnID st
 	sv, prevItems, prevUsed, items, byID, byTurnAndID := ms.Sv, ms.prevItems, ms.prevUsed, ms.items, ms.byID, ms.byTurnAndID
 	res := struct{ ActiveTurnID string }{ActiveTurnID: activeTurnID}
 	if sv.Status == "running" || res.ActiveTurnID != "" {
+		delivered := make(map[string]bool)
+		for _, it := range items {
+			if it != nil && it.Kind == "user" && !it.Optimistic && it.ClientMessageID != "" {
+				delivered[it.ClientMessageID] = true
+			}
+		}
 		for idx, prev := range prevItems {
 			if prevUsed[idx] || prev == nil || !prev.Optimistic || prev.Kind != "user" {
+				continue
+			}
+			// The server's copy of this message is already in the timeline.
+			if prev.ClientMessageID != "" && delivered[prev.ClientMessageID] {
 				continue
 			}
 			if prev.TurnID != "" && res.ActiveTurnID != "" && prev.TurnID != res.ActiveTurnID {
@@ -703,6 +723,7 @@ func AgentRenderItemFromHydrate(t agentproto.HydrateTurn, it agentproto.TurnItem
 		SessionProposal:    it.SessionProposal.Clone(),
 		AnsweredInput:      agentchat.CloneAnsweredInputRecord(it.AnsweredInput),
 		ExtensionOverlays:  agentproto.CloneOverlayMap(it.ExtensionOverlays),
+		ClientMessageID:    it.ClientMessageID,
 		DetailMeta: AgentRenderDetailMeta{
 			CompactedFromTokens: it.CompactedFromTokens,
 			CompactedToTokens:   it.CompactedToTokens,

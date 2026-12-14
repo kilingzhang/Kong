@@ -335,13 +335,17 @@ func FindExistingReconcileTurnItem(sv *SessionCore, turnID string, ti agentproto
 		if it == nil || it.Kind != "user" {
 			continue
 		}
-		if it.TurnID != turnID && !(it.Optimistic && it.TurnID == "") {
+		if DifferentClientMessages(it.ClientMessageID, ti.ClientMessageID) {
 			continue
 		}
-		if (it.Phase == "steer") != (ti.Phase == "steer") && !(it.Optimistic && ti.Phase == "") {
+		sameMessage := SameClientMessage(it.ClientMessageID, ti.ClientMessageID)
+		if !sameMessage && it.TurnID != turnID && !(it.Optimistic && it.TurnID == "") {
 			continue
 		}
-		if it.Optimistic || (tiTrim != "" && strings.TrimSpace(it.Text) == tiTrim) {
+		if !sameMessage && (it.Phase == "steer") != (ti.Phase == "steer") && !(it.Optimistic && ti.Phase == "") {
+			continue
+		}
+		if sameMessage || it.Optimistic || (tiTrim != "" && strings.TrimSpace(it.Text) == tiTrim) {
 			if it.Optimistic && ti.ID != "" && sv.LookupRenderItem(turnID, ti.ID) == nil {
 				_ = ItemKey(it)
 				sv.UnindexRenderItemID(it.TurnID, it.ID)
@@ -715,6 +719,7 @@ func insertCompletedTurnItem(sv *SessionCore, rc *reconcileTurnCtx, i int) {
 		HandlerAttribution: ti.HandlerAttribution,
 		AnsweredInput:      CloneAnsweredInputRecord(ti.AnsweredInput),
 		ExtensionOverlays:  agentproto.CloneOverlayMap(ti.ExtensionOverlays),
+		ClientMessageID:    ti.ClientMessageID,
 		DetailMeta: RenderDetailMeta{
 			CompactedFromTokens: ti.CompactedFromTokens,
 			CompactedToTokens:   ti.CompactedToTokens,

@@ -22,6 +22,33 @@ func TurnItemMapKey(turnID, itemID string) string {
 	return turnID + "\x00" + itemID
 }
 
+// SameClientMessage reports whether two client message ids name one message.
+func SameClientMessage(a, b string) bool {
+	a = strings.TrimSpace(a)
+	return a != "" && a == strings.TrimSpace(b)
+}
+
+// DifferentClientMessages reports whether two items carry different client
+// message ids, so they can never be the same message.
+func DifferentClientMessages(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	return a != "" && b != "" && a != b
+}
+
+// HasDeliveredClientMessage reports whether the server's copy of the user
+// message clientMessageID is already in sv's timeline.
+func (sv *SessionCore) HasDeliveredClientMessage(clientMessageID string) bool {
+	if sv == nil || strings.TrimSpace(clientMessageID) == "" {
+		return false
+	}
+	for _, it := range sv.Items {
+		if it != nil && it.Kind == "user" && !it.Optimistic && SameClientMessage(it.ClientMessageID, clientMessageID) {
+			return true
+		}
+	}
+	return false
+}
+
 // ItemKey returns a stable UI key for it, lazily seeding UIKey from ID when unset.
 func ItemKey(it *RenderItem) string {
 	if it == nil {

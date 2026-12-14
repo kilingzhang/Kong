@@ -176,3 +176,31 @@ func (a *Controller) AgentOpenAttachmentPicker(blockID string) {
 func (a *Controller) AgentOpenProjectPicker(targetBlockID string) {
 	a.AgentOpenProjectPickerWithDone(targetBlockID, nil)
 }
+
+// submittedTurnDelivered reports whether a send whose reply was lost still
+// reached the server: its copy of the message is already in the timeline, so
+// nothing is left to send.
+func submittedTurnDelivered(sv *SessionView, optID, clientMessageID string) bool {
+	if it := findAgentItemByOptKey(sv, optID); it != nil && !it.Optimistic {
+		return true
+	}
+	return sv.HasDeliveredClientMessage(clientMessageID)
+}
+
+// settleReplayedAgentTurn applies the server's answer to a repeated send: an
+// earlier send of this message reached the server and started its turn, and
+// the transcript already holds it, or will through events.
+func (a *Controller) settleReplayedAgentTurn(o SubmittedTurnOutcome) {
+	sv := o.Sv
+	removeUnacceptedOptimisticAgentItem(sv, o.optID)
+	status := "idle"
+	if o.outSession.HasActiveWork() {
+		status = "running"
+		if o.OutTurnID != "" && !sv.isTurnSettled(o.OutTurnID) {
+			sv.ActiveTurnID = o.OutTurnID
+		}
+	}
+	sv.Status = status
+	sv.ContentSeq++
+	a.SetAgentSessionStatus(o.Req.SessionID, status, "")
+}

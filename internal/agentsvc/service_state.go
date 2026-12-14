@@ -46,6 +46,11 @@ type turnRuntimeState struct {
 	titleAttempts           map[string]int
 	titleSeq                atomic.Uint64
 	mcpAppContext           mcpAppModelContextState
+
+	// turnClientMu guards turnClientMessages alone, so stamping an event never
+	// waits on or nests inside runtimeMu.
+	turnClientMu       sync.Mutex
+	turnClientMessages map[string]turnClientMessage
 }
 
 type lastTurnUserPrompt struct {

@@ -80,6 +80,9 @@ type Host interface {
 	InvalidateAllWindows()
 	RestoreDraftToBlock(blockID, prompt string, atts []string, media []agentproto.MediaInput, skills []agentproto.SkillInput, mentions []agentproto.MentionInput)
 	DispatchEntry(entry Entry, onResult func(error))
+	// DeliveredClientMessage reports whether the server's copy of the user
+	// message clientMessageID is already in the session's timeline.
+	DeliveredClientMessage(sessionID, clientMessageID string) bool
 	TranslationEnabledFor(sessionID, engine string) bool
 	IsTranslationError(err error) bool
 	FormatError(err error) string

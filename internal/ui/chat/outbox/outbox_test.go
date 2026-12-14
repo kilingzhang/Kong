@@ -21,6 +21,7 @@ type fakeOutboxHost struct {
 	restoredPrompt  string
 	invalidations   int
 	dispatchCalls   int
+	delivered       map[string]bool
 }
 
 func (h *fakeOutboxHost) IsDesktopPlatform() bool     { return false }
@@ -42,6 +43,9 @@ func (h *fakeOutboxHost) DispatchEntry(_ Entry, onResult func(error)) {
 	if onResult != nil {
 		onResult(nil)
 	}
+}
+func (h *fakeOutboxHost) DeliveredClientMessage(_ string, clientMessageID string) bool {
+	return h.delivered[clientMessageID]
 }
 func (h *fakeOutboxHost) TranslationEnabledFor(string, string) bool { return false }
 func (h *fakeOutboxHost) IsTranslationError(error) bool             { return false }
@@ -361,5 +365,38 @@ func TestOutboxDoesNotRetryWhileServerOffline(t *testing.T) {
 	}
 	if got := ctrl.EntriesForSession("sess-1"); len(got) != 0 {
 		t.Fatalf("expected reconnect flush to clear the entry, got %+v", got)
+	}
+}
+
+func TestOutboxSettlesEntriesTheServerAlreadyDelivered(t *testing.T) {
+	dir := t.TempDir()
+	host := &fakeOutboxHost{stateDir: dir, delivered: map[string]bool{}}
+	ctrl := NewController(host)
+	ctrl.TestRetryDelay = time.Hour
+	t.Cleanup(ctrl.cancelRetry)
+	delivered := ctrl.Enqueue(EnqueueRequest{SessionID: "sess-1", BlockID: "b-1", Prompt: "sent once", ClientMessageID: "cmid-delivered"})
+	pending := ctrl.Enqueue(EnqueueRequest{SessionID: "sess-1", BlockID: "b-1", Prompt: "still pending", ClientMessageID: "cmid-pending"})
+
+	// The timed-out send reached the server: its copy is in the timeline.
+	host.delivered["cmid-delivered"] = true
+	got := ctrl.EntriesForSession("sess-1")
+	if len(got) != 1 || got[0].ID != pending.ID {
+		t.Fatalf("visible entries = %+v, want only %q", got, pending.ID)
+	}
+
+	var sent []string
+	ctrl.TestSendHook = func(e Entry) error {
+		sent = append(sent, e.ClientMessageID)
+		return nil
+	}
+	ctrl.DrainForServer(localServerID)
+	if len(sent) != 1 || sent[0] != "cmid-pending" {
+		t.Fatalf("drain sent %v, want only the undelivered message", sent)
+	}
+	reloaded := NewController(&fakeOutboxHost{stateDir: dir})
+	for _, e := range reloaded.EntriesForSession("sess-1") {
+		if e.ID == delivered.ID {
+			t.Fatalf("delivered entry %q still stored after drain", delivered.ID)
+		}
 	}
 }

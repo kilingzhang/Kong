@@ -111,6 +111,10 @@ type TurnItem struct {
 	FreshContext        bool                        `json:"fresh_context,omitempty"`
 	DetailTruncated     bool                        `json:"detail_truncated,omitempty"`
 	HasDetail           bool                        `json:"has_detail,omitempty"`
+	// ClientMessageID is the client_message_id of the send that started this
+	// turn, on its opening user item. A client matches it to its own copy of
+	// the message (optimistic bubble or outbox entry) and shows one.
+	ClientMessageID string `json:"client_message_id,omitempty"`
 }
 
 // HydrateTurn contains one turn reconstructed from provider history.
@@ -249,6 +253,10 @@ type EnqueueTurnResult struct {
 	QueuedTurns []QueuedTurn `json:"queued_turns"`
 	Dispatched  bool         `json:"dispatched,omitempty"`
 	TurnID      string       `json:"turn_id,omitempty"`
+	// Replayed marks the outcome of an earlier request with the same
+	// client_message_id. The message already exists on the server, so the
+	// client drops its own optimistic copy instead of showing it twice.
+	Replayed bool `json:"replayed,omitempty"`
 }
 
 // SteerQueuedTurnResult reports the outcome of promoting a queued item into Turn.Steer (or starting it if idle).

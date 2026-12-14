@@ -621,6 +621,10 @@ func (h *outboxHost) DispatchEntry(entry outboxui.Entry, onResult func(error)) {
 	}
 	dispatchOutbox(entry.Prompt)
 }
+func (h *outboxHost) DeliveredClientMessage(sessionID, clientMessageID string) bool {
+	sv := h.a.chatCtrl().State.Sessions[sessionID]
+	return sv != nil && sv.HasDeliveredClientMessage(clientMessageID)
+}
 func (h *outboxHost) TranslationEnabledFor(sessionID, engine string) bool {
 	return h.a.translation().EnabledFor(sessionID, engine)
 }

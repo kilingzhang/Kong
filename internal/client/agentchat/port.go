@@ -38,6 +38,9 @@ type StartTurnResult struct {
 	Queued      *agentproto.QueuedTurn  `json:"queued,omitempty"`
 	QueuedTurns []agentproto.QueuedTurn `json:"queued_turns,omitempty"`
 	Dispatched  bool                    `json:"dispatched,omitempty"`
+	// Replayed reports that the server answered from an earlier request with
+	// the same client message id: the message is already on the server.
+	Replayed bool `json:"replayed,omitempty"`
 }
 
 // AttachRequest configures an attach/hydrate RPC against a conversation session.
