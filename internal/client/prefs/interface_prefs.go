@@ -6,8 +6,26 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
+	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
+
+const (
+	StreamRevealSoftEdge   = kongproto.StreamRevealSoftEdge
+	StreamRevealBlurIn     = kongproto.StreamRevealBlurIn
+	StreamRevealDecode     = kongproto.StreamRevealDecode
+	StreamRevealPixelTrail = kongproto.StreamRevealPixelTrail
+	StreamRevealRise       = kongproto.StreamRevealRise
+	StreamRevealOff        = kongproto.StreamRevealOff
+
+	StreamRevealUnitAuto   = kongproto.StreamRevealUnitAuto
+	StreamRevealUnitLetter = kongproto.StreamRevealUnitLetter
+	StreamRevealUnitWord   = kongproto.StreamRevealUnitWord
+	StreamRevealUnitPhrase = kongproto.StreamRevealUnitPhrase
+)
+
+func NormalizeStreamRevealEffect(v string) string { return kongproto.NormalizeStreamRevealEffect(v) }
+func NormalizeStreamRevealUnit(v string) string   { return kongproto.NormalizeStreamRevealUnit(v) }
 
 const (
 	DefaultProseLineHeight         = 1.62
@@ -33,6 +51,8 @@ type InterfacePreferences struct {
 	MobileMaterial                *int              `json:"mobileMaterial,omitempty"`
 	Density                       int               `json:"density"`
 	Motion                        int               `json:"motion"`
+	StreamRevealEffect            string            `json:"streamRevealEffect,omitempty"`
+	StreamRevealUnit              string            `json:"streamRevealUnit,omitempty"`
 	StreamHaptics                 bool              `json:"streamHaptics"`
 	FontFamily                    string            `json:"fontFamily,omitempty"`
 	MonoFontFamily                string            `json:"monoFontFamily,omitempty"`
@@ -69,6 +89,8 @@ func DefaultInterfacePreferences() InterfacePreferences {
 	return InterfacePreferences{
 		Scheme:                        0,
 		Material:                      1,
+		StreamRevealEffect:            StreamRevealSoftEdge,
+		StreamRevealUnit:              StreamRevealUnitAuto,
 		StreamHaptics:                 true,
 		FontSize:                      14,
 		LineHeight:                    DefaultProseLineHeight,
@@ -114,6 +136,8 @@ func (p *InterfacePreferences) Normalize() {
 	}
 	p.Density = max(0, min(1, p.Density))
 	p.Motion = max(0, min(3, p.Motion))
+	p.StreamRevealEffect = NormalizeStreamRevealEffect(p.StreamRevealEffect)
+	p.StreamRevealUnit = NormalizeStreamRevealUnit(p.StreamRevealUnit)
 	p.FontFamily = strings.TrimSpace(p.FontFamily)
 	p.MonoFontFamily = strings.TrimSpace(p.MonoFontFamily)
 	if p.FontSize <= 0 {

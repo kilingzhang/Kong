@@ -56,6 +56,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/transport/meshjournal": {"internal/kongproto": true, "internal/transport/meshconn": true},
 	"internal/creation":              {"internal/archlint": true, "internal/creation": true, "internal/kongproto": true, "internal/workshopslot": true},
 	"internal/remoteview":            {"internal/remoteview/mfdec": true},
+	"internal/workbench":             {"internal/streamreveal": true},
 	"internal/ui/kit":                {"resources/ui": true, "resources/appmarks": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/labelmotion": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/pathfmt": true, "internal/remoteview/mfdec": true},
 }
 
@@ -72,6 +73,7 @@ var foundationUIPkgs = map[string]bool{
 	"internal/previewfmt":       true,
 	"internal/remoteview":       true,
 	"internal/remoteview/mfdec": true,
+	"internal/streamreveal":     true,
 	"internal/testpreview":      true,
 	"internal/windowchrome":     true,
 	"internal/workbench":        true,

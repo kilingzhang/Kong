@@ -1,0 +1,464 @@
+package streamreveal
+
+import (
+	"fmt"
+	"math"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	decodeLatinRunes = "acenorsuvxz0235689=+*"
+	decodeThinRunes  = "il1!:;|."
+	decodeCJKRunes   = "光海夜灯塔船远风雨石门星月山水云火木金土声色影时空心手言行万千百"
+)
+
+var (
+	decodeLatinSlice = []rune(decodeLatinRunes)
+	decodeThinSlice  = []rune(decodeThinRunes)
+	decodeCJKSlice   = []rune(decodeCJKRunes)
+)
+
+func (r styledInlineRun) toSpan(col, bg ui.Color, shadow ui.TextShadow) ui.Span {
+	return ui.Span{
+		Text:          r.Text,
+		Font:          r.Font,
+		Size:          r.Size,
+		Weight:        r.Weight,
+		Italic:        r.Italic,
+		Color:         col,
+		Background:    bg,
+		PaddingX:      r.PaddingX,
+		Radius:        r.Radius,
+		Underline:     r.Underline,
+		Strikethrough: r.Strikethrough,
+		Shadow:        shadow,
+	}
+}
+
+type spanBuilder struct {
+	spans   []ui.Span
+	lastKey string
+	hasLast bool
+}
+
+func (sb *spanBuilder) push(r styledInlineRun, text string, col, bg ui.Color, sh ui.TextShadow, key string) {
+	if text == "" {
+		return
+	}
+	if sb.hasLast && sb.lastKey == key && len(sb.spans) > 0 {
+		last := &sb.spans[len(sb.spans)-1]
+		if last.Font == r.Font && last.Size == r.Size && last.Weight == r.Weight &&
+			last.Italic == r.Italic && last.Color == col && last.Background == bg &&
+			last.PaddingX == r.PaddingX && last.Radius == r.Radius && last.Underline == r.Underline &&
+			last.Strikethrough == r.Strikethrough {
+			last.Text += text
+			return
+		}
+	}
+	sp := r.toSpan(col, bg, sh)
+	sp.Text = text
+	sb.spans = append(sb.spans, sp)
+	sb.lastKey = key
+	sb.hasLast = true
+}
+
+func forEachRunGlyph(runs []styledInlineRun, tr *Tracker, fn func(run styledInlineRun, runeText string, r rune, runeIdx int, grp revealGroup, revealAt time.Time, glyphStart float64)) {
+	runeIdx := 0
+	for _, r := range runs {
+		rc := utf8.RuneCountInString(r.Text)
+		if rc == 0 {
+			continue
+		}
+		byteSpan := max(1, r.EndByte-r.StartByte)
+		isCodePill := r.Background.A > 0 && r.PaddingX > 0
+		var codeGrp revealGroup
+		var codeReveal time.Time
+		var codeStart float64
+		if isCodePill {
+			midByte := r.StartByte + byteSpan/2
+			codeGrp, codeReveal = tr.groupForByte(midByte)
+			codeStart = codeGrp.RuneStart
+		}
+		gPos := 0
+		for _, ch := range r.Text {
+			var grp revealGroup
+			var revealAt time.Time
+			var glyphStart float64
+			if isCodePill {
+				grp, revealAt, glyphStart = codeGrp, codeReveal, codeStart
+			} else {
+				byteOff := r.StartByte + (gPos*byteSpan)/rc
+				grp, revealAt = tr.groupForByte(byteOff)
+				glyphStart = grp.RuneStart
+				if !grp.Space && grp.RuneEnd-grp.RuneStart > 1.1 && grp.ByteEnd > grp.ByteStart {
+					frac := clamp01(float64(byteOff-grp.ByteStart) / float64(grp.ByteEnd-grp.ByteStart))
+					glyphStart = grp.RuneStart + frac*(grp.RuneEnd-grp.RuneStart)
+				}
+			}
+			fn(r, string(ch), ch, runeIdx, grp, revealAt, glyphStart)
+			runeIdx++
+			gPos++
+		}
+	}
+}
+
+func accentAt(cfg Config, t float64) ui.Color {
+	t = clamp01(t)
+	if t < 0.45 {
+		return cfg.AccentTertiary.Mix(cfg.AccentSecondary, float32(t/0.45))
+	}
+	return cfg.AccentSecondary.Mix(cfg.AccentPrimary, float32((t-0.45)/0.55))
+}
+
+func safeSpanColor(c ui.Color, alpha float32) ui.Color {
+	out := c.Alpha(alpha)
+	if out.A == 0 {
+		// ui.Span treats Color.A==0 as unset (inherit TextColor); keep A>=1 so
+		// zero-opacity reveal frames don't flash opaque text.
+		out.A = 1
+	}
+	return out
+}
+
+func renderSoftEdgeBlock(c *ui.Context, _ resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config) ui.Element {
+	var sb spanBuilder
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, _ time.Time, glyphStart float64) {
+		if unicode.IsSpace(ch) {
+			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
+			return
+		}
+		d := tr.front - glyphStart
+		if d >= softEdgeRunes*softEdgeColorSpan {
+			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
+			return
+		}
+		o := clamp01(d / softEdgeRunes)
+		t := clamp01(d / (softEdgeRunes * softEdgeColorSpan))
+		tintMix := softEdgeTintMix * (1 - t*t)
+		oQ := int(math.Round(o * 24))
+		tQ := int(math.Round(t * 28))
+		oStep := float32(oQ) / 24.0
+		tStep := float64(tQ) / 28.0
+		accent := accentAt(cfg, tStep)
+		col := safeSpanColor(r.Color.Mix(accent, float32(tintMix)), oStep)
+		bg := r.Background
+		if bg.A > 0 {
+			bg = safeSpanColor(bg, oStep)
+		}
+		sb.push(r, chStr, col, bg, ui.TextShadow{}, fmt.Sprintf("%d:%d", oQ, tQ))
+	})
+	return ui.RichText(c, sb.spans...)
+}
+
+func renderBlurInBlock(c *ui.Context, _ resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) ui.Element {
+	bDur, _, _ := tr.effectDurations(cfg)
+	var sb spanBuilder
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, _ revealGroup, revealAt time.Time, _ float64) {
+		if unicode.IsSpace(ch) || revealAt.IsZero() {
+			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
+			return
+		}
+		age := now.Sub(revealAt)
+		if age >= bDur {
+			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
+			return
+		}
+		if age < 0 {
+			age = 0
+		}
+		u := clamp01(age.Seconds() / bDur.Seconds())
+		p := easeOut(u)
+		bu := clamp01(age.Seconds() / (bDur.Seconds() * 0.60))
+		blur := float32(1-easeOut(bu)) * blurInMaxRadius
+		pQ := int(math.Round(p * 18))
+		bQ := int(math.Round(float64(blur) * 10))
+		oStep := float32(pQ) / 18.0
+		blurStep := float32(bQ) / 10.0
+
+		var col ui.Color
+		var sh ui.TextShadow
+		if blurStep > 0.08 {
+			crispFrac := float32(clamp01((u - 0.15) / 0.55))
+			col = safeSpanColor(r.Color, oStep*crispFrac)
+			sh = ui.NewTextShadow(0, 0, blurStep*2.0, safeSpanColor(r.Color, oStep*(0.92-0.30*crispFrac)))
+		} else {
+			col = safeSpanColor(r.Color, oStep)
+		}
+		bg := r.Background
+		if bg.A > 0 {
+			bg = safeSpanColor(bg, oStep)
+		}
+		sb.push(r, chStr, col, bg, sh, fmt.Sprintf("%d:%d", pQ, bQ))
+	})
+	return ui.RichText(c, sb.spans...)
+}
+
+type decodeSlot struct {
+	RuneIdx    int
+	Font       ui.Font
+	OrigRune   rune
+	GroupStart int
+	T          float64
+	Color      ui.Color
+	RevealAt   time.Time
+}
+
+func renderDecodeBlock(c *ui.Context, bs resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) ui.Element {
+	var sb spanBuilder
+	var slots []decodeSlot
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, runeIdx int, _ revealGroup, revealAt time.Time, glyphStart float64) {
+		if unicode.IsSpace(ch) {
+			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
+			return
+		}
+		d := tr.front - glyphStart
+		if d >= decodeTailRunes {
+			sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
+			return
+		}
+		t := clamp01(d / decodeTailRunes)
+		// Keep real glyph invisible in layout so character widths never jump.
+		sb.push(r, chStr, safeSpanColor(r.Color, 0), safeSpanColor(r.Background, 0), ui.TextShadow{}, fmt.Sprintf("dec:%d", runeIdx))
+		if !revealAt.IsZero() {
+			slots = append(slots, decodeSlot{
+				RuneIdx: runeIdx,
+				Font: ui.Font{
+					Family: r.Font,
+					Size:   r.Size,
+					Weight: r.Weight,
+					Italic: r.Italic,
+				},
+				OrigRune:   ch,
+				GroupStart: int(math.Round(glyphStart)),
+				T:          t,
+				Color:      r.Color,
+				RevealAt:   revealAt,
+			})
+		}
+	})
+	spans := sb.spans
+	el := ui.RichText(c, spans...)
+	if len(slots) > 0 {
+		baseFont := ui.Font{Family: bs.Font, Size: bs.BaseSize}
+		if bs.Heading {
+			baseFont.Weight = bs.StrongWeight
+		}
+		el.DrawOver(func(pt *ui.Painter, box ui.Rect) {
+			layout := shapeBlockLayout(spans, baseFont, bs.LineHeight, box.W)
+			if layout == nil {
+				return
+			}
+			lines := layout.Lines()
+			for _, sl := range slots {
+				rects := layout.SelectionRects(ui.TextInputRange{Start: sl.RuneIdx, End: sl.RuneIdx + 1})
+				if len(rects) == 0 {
+					continue
+				}
+				sr := rects[0]
+				baseline := lineBaselineForRune(lines, sl.RuneIdx, sr.Y+sr.H*0.78)
+				age := now.Sub(sl.RevealAt)
+				if age < 0 {
+					age = 0
+				}
+				step := int(age / decodeTickDur)
+				sub := decodeSubstitute(sl.OrigRune, sl.GroupStart, step)
+				subStr := string(sub)
+				gs := ui.Shape(subStr, sl.Font)
+				subW, _ := pt.MeasureText(0, ui.Span{Text: subStr, Font: sl.Font.Family, Size: sl.Font.Size, Weight: sl.Font.Weight, Italic: sl.Font.Italic})
+				alpha := float32(decodeStrength * (0.55 + 0.45*sl.T))
+				col := sl.Color.Mix(accentAt(cfg, sl.T), float32(0.75*(1.0-0.4*sl.T))).Alpha(alpha)
+				x := box.X + sr.X + (sr.W-subW)*0.5
+				y := box.Y + baseline
+				pt.Glyphs(gs, x, y, col)
+			}
+		})
+	}
+	return el
+}
+
+func renderPixelTrailBlock(c *ui.Context, bs resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) ui.Element {
+	_, _, pDur := tr.effectDurations(cfg)
+	tailLimit := 1.0 + pixelTailWidth + math.Ceil(pixelTailWidth/2.0)
+	var sb spanBuilder
+	var slots []pixelTrailSlot
+	var particles []pixelParticleSlot
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, runeIdx int, _ revealGroup, revealAt time.Time, glyphStart float64) {
+		sb.push(r, chStr, r.Color, r.Background, ui.TextShadow{}, "settled")
+		if unicode.IsSpace(ch) {
+			return
+		}
+		d := tr.front - glyphStart
+		if d < 1.0+pixelTailWidth {
+			slots = append(slots, pixelTrailSlot{RuneIdx: runeIdx, Tier: 2})
+		} else if d < tailLimit {
+			slots = append(slots, pixelTrailSlot{RuneIdx: runeIdx, Tier: 1})
+		}
+		if !revealAt.IsZero() {
+			age := now.Sub(revealAt)
+			if age >= 0 && age < pDur {
+				particles = append(particles, pixelParticleSlot{
+					RuneStart: int(math.Round(glyphStart)),
+					RuneIdx:   runeIdx,
+					Color:     r.Color.Mix(accentAt(cfg, 0.35), 0.25),
+					Progress:  age.Seconds() / pDur.Seconds(),
+				})
+			}
+		}
+	})
+	spans := sb.spans
+	el := ui.RichText(c, spans...)
+	if len(slots) > 0 || len(particles) > 0 {
+		baseFont := ui.Font{Family: bs.Font, Size: bs.BaseSize}
+		if bs.Heading {
+			baseFont.Weight = bs.StrongWeight
+		}
+		el.Effect(&pixelTrailEffect{
+			spans:     spans,
+			baseFont:  baseFont,
+			lineH:     bs.LineHeight,
+			slots:     slots,
+			particles: particles,
+		})
+	}
+	return el
+}
+
+type riseChunk struct {
+	spans []ui.Span
+	dy    float32
+}
+
+func renderRiseBlock(c *ui.Context, _ resolvedBlockStyle, runs []styledInlineRun, tr *Tracker, cfg Config, now time.Time) ui.Element {
+	_, rDur, _ := tr.effectDurations(cfg)
+	type piece struct {
+		run     styledInlineRun
+		text    string
+		bucket  string
+		dy      float32
+		col, bg ui.Color
+		shadow  ui.TextShadow
+	}
+	var pieces []piece
+	forEachRunGlyph(runs, tr, func(r styledInlineRun, chStr string, ch rune, _ int, grp revealGroup, revealAt time.Time, _ float64) {
+		if unicode.IsSpace(ch) || revealAt.IsZero() {
+			pieces = append(pieces, piece{run: r, text: chStr, bucket: "settled", col: r.Color, bg: r.Background})
+			return
+		}
+		age := now.Sub(revealAt)
+		if age >= rDur {
+			pieces = append(pieces, piece{run: r, text: chStr, bucket: "settled", col: r.Color, bg: r.Background})
+			return
+		}
+		if age < 0 {
+			age = 0
+		}
+		u := clamp01(age.Seconds() / rDur.Seconds())
+		p := easeOut(u)
+		pQ := int(math.Round(p * 18))
+		oStep := float32(pQ) / 18.0
+		dy := float32(1-oStep) * riseDist
+		blur := float32(1-oStep) * riseBlurRadius
+		var sh ui.TextShadow
+		if blur > 0.08 {
+			sh = ui.NewTextShadow(0, 0, blur*2.0, safeSpanColor(r.Color, oStep*0.72))
+		}
+		bg := r.Background
+		if bg.A > 0 {
+			bg = safeSpanColor(bg, oStep)
+		}
+		pieces = append(pieces, piece{
+			run:    r,
+			text:   chStr,
+			bucket: fmt.Sprintf("r:%d:%d", int(math.Round(grp.RuneStart)), pQ),
+			dy:     dy,
+			col:    safeSpanColor(r.Color, oStep),
+			bg:     bg,
+			shadow: sh,
+		})
+	})
+
+	var chunks []riseChunk
+	curBucket := ""
+	var curSpans spanBuilder
+	var curDy float32
+	flush := func() {
+		if len(curSpans.spans) > 0 {
+			chunks = append(chunks, riseChunk{spans: curSpans.spans, dy: curDy})
+			curSpans = spanBuilder{}
+		}
+	}
+	for _, pc := range pieces {
+		if pc.bucket != curBucket && curBucket != "" {
+			flush()
+		}
+		curBucket = pc.bucket
+		curDy = pc.dy
+		curSpans.push(pc.run, pc.text, pc.col, pc.bg, pc.shadow, pc.bucket)
+	}
+	flush()
+
+	if len(chunks) == 1 && chunks[0].dy == 0 {
+		return ui.RichText(c, chunks[0].spans...)
+	}
+	outer := ui.RichText(c)
+	outer.Children(func() {
+		for _, ch := range chunks {
+			child := ui.RichText(c, ch.spans...)
+			if ch.dy != 0 {
+				child.Translate(0, ch.dy)
+			}
+		}
+	})
+	return outer
+}
+
+func shapeBlockLayout(spans []ui.Span, baseFont ui.Font, lh, width float32) *ui.TextLayout {
+	if len(spans) == 0 || width <= 0 {
+		return nil
+	}
+	f := baseFont
+	f.LineHeight = lh
+	return ui.ShapeRichTextWith(spans, f, ui.TextShape{Width: width})
+}
+
+func lineBaselineForRune(lines []ui.TextLine, runeIdx int, fallback float32) float32 {
+	for _, ln := range lines {
+		if runeIdx >= ln.Start && runeIdx < ln.End {
+			return ln.Baseline
+		}
+	}
+	if len(lines) > 0 {
+		return lines[len(lines)-1].Baseline
+	}
+	return fallback
+}
+
+func isThinRune(r rune) bool {
+	switch r {
+	case 'i', 'j', 'l', 'f', 't', 'r', 'I', '1', '!', '.', ',', ';', ':', '\'', '’', '"', '|', '(', ')', '[', ']', '-':
+		return true
+	}
+	return false
+}
+
+func decodeSubstitute(orig rune, start, step int) rune {
+	h := hash2(start, step)
+	if isCJK(orig) {
+		return decodeCJKSlice[h%len(decodeCJKSlice)]
+	}
+	if isThinRune(orig) {
+		return decodeThinSlice[h%len(decodeThinSlice)]
+	}
+	return decodeLatinSlice[h%len(decodeLatinSlice)]
+}
+
+func hash2(a, b int) int {
+	h := uint32(a*374761393 + b*668265263)
+	h = (h ^ (h >> 13)) * 1274126177
+	h = h ^ (h >> 16)
+	return int(h & 0x7fffffff)
+}

@@ -1282,6 +1282,166 @@ func (msgs Messages) MotionOff() string {
 	return Catalog.Format(msgs.locale, "motionOff", nil)
 }
 
+// InterfaceStreamReveal says "Streaming Text Effect"
+// in the language the app shows.
+func InterfaceStreamReveal() string { return In(i18n.Locale()).InterfaceStreamReveal() }
+
+// InterfaceStreamReveal says "Streaming Text Effect"
+// in the language of msgs.
+func (msgs Messages) InterfaceStreamReveal() string {
+	return Catalog.Format(msgs.locale, "interfaceStreamReveal", nil)
+}
+
+// InterfaceStreamRevealDesc says "Choose how incoming AI text appears while streaming."
+// in the language the app shows.
+func InterfaceStreamRevealDesc() string { return In(i18n.Locale()).InterfaceStreamRevealDesc() }
+
+// InterfaceStreamRevealDesc says "Choose how incoming AI text appears while streaming."
+// in the language of msgs.
+func (msgs Messages) InterfaceStreamRevealDesc() string {
+	return Catalog.Format(msgs.locale, "interfaceStreamRevealDesc", nil)
+}
+
+// StreamRevealSoftEdge says "Soft edge"
+// in the language the app shows.
+func StreamRevealSoftEdge() string { return In(i18n.Locale()).StreamRevealSoftEdge() }
+
+// StreamRevealSoftEdge says "Soft edge"
+// in the language of msgs.
+func (msgs Messages) StreamRevealSoftEdge() string {
+	return Catalog.Format(msgs.locale, "streamRevealSoftEdge", nil)
+}
+
+// StreamRevealBlurIn says "Blur in"
+// in the language the app shows.
+func StreamRevealBlurIn() string { return In(i18n.Locale()).StreamRevealBlurIn() }
+
+// StreamRevealBlurIn says "Blur in"
+// in the language of msgs.
+func (msgs Messages) StreamRevealBlurIn() string {
+	return Catalog.Format(msgs.locale, "streamRevealBlurIn", nil)
+}
+
+// StreamRevealDecode says "Decode"
+// in the language the app shows.
+func StreamRevealDecode() string { return In(i18n.Locale()).StreamRevealDecode() }
+
+// StreamRevealDecode says "Decode"
+// in the language of msgs.
+func (msgs Messages) StreamRevealDecode() string {
+	return Catalog.Format(msgs.locale, "streamRevealDecode", nil)
+}
+
+// StreamRevealPixelTrail says "Pixel trail"
+// in the language the app shows.
+func StreamRevealPixelTrail() string { return In(i18n.Locale()).StreamRevealPixelTrail() }
+
+// StreamRevealPixelTrail says "Pixel trail"
+// in the language of msgs.
+func (msgs Messages) StreamRevealPixelTrail() string {
+	return Catalog.Format(msgs.locale, "streamRevealPixelTrail", nil)
+}
+
+// StreamRevealRise says "Rise"
+// in the language the app shows.
+func StreamRevealRise() string { return In(i18n.Locale()).StreamRevealRise() }
+
+// StreamRevealRise says "Rise"
+// in the language of msgs.
+func (msgs Messages) StreamRevealRise() string {
+	return Catalog.Format(msgs.locale, "streamRevealRise", nil)
+}
+
+// StreamRevealOff says "Off"
+// in the language the app shows.
+func StreamRevealOff() string { return In(i18n.Locale()).StreamRevealOff() }
+
+// StreamRevealOff says "Off"
+// in the language of msgs.
+func (msgs Messages) StreamRevealOff() string {
+	return Catalog.Format(msgs.locale, "streamRevealOff", nil)
+}
+
+// InterfaceStreamRevealUnit says "Reveal Chunk"
+// in the language the app shows.
+func InterfaceStreamRevealUnit() string { return In(i18n.Locale()).InterfaceStreamRevealUnit() }
+
+// InterfaceStreamRevealUnit says "Reveal Chunk"
+// in the language of msgs.
+func (msgs Messages) InterfaceStreamRevealUnit() string {
+	return Catalog.Format(msgs.locale, "interfaceStreamRevealUnit", nil)
+}
+
+// StreamRevealUnitAuto says "Auto"
+// in the language the app shows.
+func StreamRevealUnitAuto() string { return In(i18n.Locale()).StreamRevealUnitAuto() }
+
+// StreamRevealUnitAuto says "Auto"
+// in the language of msgs.
+func (msgs Messages) StreamRevealUnitAuto() string {
+	return Catalog.Format(msgs.locale, "streamRevealUnitAuto", nil)
+}
+
+// StreamRevealUnitLetter says "Letter"
+// in the language the app shows.
+func StreamRevealUnitLetter() string { return In(i18n.Locale()).StreamRevealUnitLetter() }
+
+// StreamRevealUnitLetter says "Letter"
+// in the language of msgs.
+func (msgs Messages) StreamRevealUnitLetter() string {
+	return Catalog.Format(msgs.locale, "streamRevealUnitLetter", nil)
+}
+
+// StreamRevealUnitWord says "Word"
+// in the language the app shows.
+func StreamRevealUnitWord() string { return In(i18n.Locale()).StreamRevealUnitWord() }
+
+// StreamRevealUnitWord says "Word"
+// in the language of msgs.
+func (msgs Messages) StreamRevealUnitWord() string {
+	return Catalog.Format(msgs.locale, "streamRevealUnitWord", nil)
+}
+
+// StreamRevealUnitPhrase says "Phrase"
+// in the language the app shows.
+func StreamRevealUnitPhrase() string { return In(i18n.Locale()).StreamRevealUnitPhrase() }
+
+// StreamRevealUnitPhrase says "Phrase"
+// in the language of msgs.
+func (msgs Messages) StreamRevealUnitPhrase() string {
+	return Catalog.Format(msgs.locale, "streamRevealUnitPhrase", nil)
+}
+
+// StreamRevealReplay says "Replay"
+// in the language the app shows.
+func StreamRevealReplay() string { return In(i18n.Locale()).StreamRevealReplay() }
+
+// StreamRevealReplay says "Replay"
+// in the language of msgs.
+func (msgs Messages) StreamRevealReplay() string {
+	return Catalog.Format(msgs.locale, "streamRevealReplay", nil)
+}
+
+// StreamRevealPreviewText says "Streaming **Markdown** with `code` that reads smoothly."
+// in the language the app shows.
+func StreamRevealPreviewText() string { return In(i18n.Locale()).StreamRevealPreviewText() }
+
+// StreamRevealPreviewText says "Streaming **Markdown** with `code` that reads smoothly."
+// in the language of msgs.
+func (msgs Messages) StreamRevealPreviewText() string {
+	return Catalog.Format(msgs.locale, "streamRevealPreviewText", nil)
+}
+
+// StreamRevealDisabledByMotion says "Turn Animation Style on above to preview streaming effects."
+// in the language the app shows.
+func StreamRevealDisabledByMotion() string { return In(i18n.Locale()).StreamRevealDisabledByMotion() }
+
+// StreamRevealDisabledByMotion says "Turn Animation Style on above to preview streaming effects."
+// in the language of msgs.
+func (msgs Messages) StreamRevealDisabledByMotion() string {
+	return Catalog.Format(msgs.locale, "streamRevealDisabledByMotion", nil)
+}
+
 // MenuAboutKong says "About Kong"
 // in the language the app shows.
 func MenuAboutKong() string { return In(i18n.Locale()).MenuAboutKong() }

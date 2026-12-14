@@ -20,6 +20,8 @@ func ApplyMeshInterfaceToPrefs(dst *Preferences, src kongproto.MeshInterfaceConf
 	dst.Interface.Scheme = src.Scheme
 	dst.Interface.Material = src.Material
 	dst.Interface.Motion = src.Motion
+	dst.Interface.StreamRevealEffect = src.StreamRevealEffect
+	dst.Interface.StreamRevealUnit = src.StreamRevealUnit
 	dst.Interface.FontFamily = src.FontFamily
 	dst.Interface.MonoFontFamily = src.MonoFontFamily
 	dst.Interface.FontSize = src.FontSize
@@ -119,6 +121,8 @@ func interfacePrefsToMeshConfig(src InterfacePreferences) kongproto.MeshInterfac
 		Scheme:                        src.Scheme,
 		Material:                      src.Material,
 		Motion:                        src.Motion,
+		StreamRevealEffect:            src.StreamRevealEffect,
+		StreamRevealUnit:              src.StreamRevealUnit,
 		FontFamily:                    src.FontFamily,
 		MonoFontFamily:                src.MonoFontFamily,
 		FontSize:                      src.FontSize,

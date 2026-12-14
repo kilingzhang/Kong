@@ -84,6 +84,8 @@ func normalizeMeshProfileInterfaceAndThemes(p *kongproto.MeshProfile) {
 	iface.Scheme = max(0, min(2, iface.Scheme))
 	iface.Material = max(0, min(1, iface.Material))
 	iface.Motion = max(0, min(3, iface.Motion))
+	iface.StreamRevealEffect = kongproto.NormalizeStreamRevealEffect(iface.StreamRevealEffect)
+	iface.StreamRevealUnit = kongproto.NormalizeStreamRevealUnit(iface.StreamRevealUnit)
 	iface.FontFamily = strings.TrimSpace(iface.FontFamily)
 	iface.MonoFontFamily = strings.TrimSpace(iface.MonoFontFamily)
 	if iface.FontSize <= 0 {

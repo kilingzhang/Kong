@@ -9,6 +9,7 @@ import (
 	"kong/internal/client/prefs"
 	_ "kong/internal/fdlimit"
 	"kong/internal/nodebridge"
+	"kong/internal/streamreveal"
 	"kong/internal/transport/netproxy"
 	browserui "kong/internal/ui/browser"
 	chat "kong/internal/ui/chat"
@@ -368,6 +369,7 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 	}
 	if !livePreview && a.subsystems.themes.AppliedTheme != nil && a.subsystems.themes.AppliedKey == key {
 		c.SetTheme(a.subsystems.themes.AppliedTheme)
+		streamreveal.SetContext(c, a.streamRevealConfig(c, a.subsystems.themes.AppliedPalette))
 		return a.subsystems.themes.AppliedTheme, a.subsystems.themes.AppliedPalette, a.subsystems.themes.AppliedMetrics
 	}
 	t := *cur
@@ -411,7 +413,30 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 		a.subsystems.themes.AppliedPalette = p
 		a.subsystems.themes.AppliedMetrics = m
 	}
+	streamreveal.SetContext(c, a.streamRevealConfig(c, p))
 	return resolved, p, m
+}
+
+func (a *app) streamRevealConfig(c *ui.Context, p kit.Palette) streamreveal.Config {
+	scale := float32(1.0)
+	switch kit.MotionMode(a.motion) {
+	case kit.MotionSnappy:
+		scale = 1.25
+	case kit.MotionOverdrive:
+		scale = 1.55
+	}
+	dark := c.Theme().Dark
+	primary, secondary, tertiary := kit.PixelAccents(dark, p)
+	return streamreveal.Config{
+		Effect:          a.prefs.Interface.StreamRevealEffect,
+		Unit:            a.prefs.Interface.StreamRevealUnit,
+		MotionScale:     scale,
+		DisableMotion:   a.agentMotionDisabled(c),
+		Dark:            dark,
+		AccentPrimary:   primary,
+		AccentSecondary: secondary,
+		AccentTertiary:  tertiary,
+	}
 }
 
 func (a *app) applyMainRootBackdrop(c *ui.Context, root ui.Element, t *ui.Theme, p kit.Palette) {

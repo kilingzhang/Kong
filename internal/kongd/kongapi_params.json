@@ -3606,6 +3606,12 @@
        "sidebar_session_groups_updated_at_ms": {
         "type": "integer"
        },
+       "stream_reveal_effect": {
+        "type": "string"
+       },
+       "stream_reveal_unit": {
+        "type": "string"
+       },
        "thread_details_items": {
         "additionalProperties": {
          "type": "boolean"
@@ -3858,6 +3864,12 @@
        },
        "sidebar_session_groups_updated_at_ms": {
         "type": "integer"
+       },
+       "stream_reveal_effect": {
+        "type": "string"
+       },
+       "stream_reveal_unit": {
+        "type": "string"
        },
        "thread_details_items": {
         "additionalProperties": {

@@ -1,0 +1,609 @@
+package streamreveal
+
+import (
+	"math"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	defaultBaseCPS    = 115.0
+	streamLagSec      = 0.28
+	catchUpLagSec     = 0.11
+	rateAccelHz       = 6.5
+	maxStepSec        = 0.05
+	initialStepSec    = 0.016
+	settledTailCapSec = 0.20
+	softEdgeRunes     = 18.0
+	softEdgeColorSpan = 2.4
+	softEdgeTintMix   = 0.85
+	decodeTailRunes   = 7.0
+	decodeTickDur     = 55 * time.Millisecond
+	decodeStrength    = 0.55
+	pixelTailWidth    = 8.0
+	pixelFullSize     = float32(3.0)
+	pixelHalfSize     = float32(2.0)
+	pixelToneAlpha    = float32(0.45)
+	pixelBitsPerChar  = 2
+	pixelParticleDur  = 240 * time.Millisecond
+	blurInDur         = 400 * time.Millisecond
+	blurInMaxRadius   = float32(1.5)
+	riseDur           = 500 * time.Millisecond
+	riseDist          = float32(2.0)
+	riseBlurRadius    = float32(1.0)
+	settledFadeFactor = 0.55
+)
+
+type revealToken struct {
+	ByteStart int
+	ByteEnd   int
+	RuneStart float64
+	RuneEnd   float64
+	Text      string
+	Space     bool
+}
+
+type revealGroup struct {
+	ByteStart int
+	ByteEnd   int
+	RuneStart float64
+	RuneEnd   float64
+	Text      string
+	Space     bool
+}
+
+// Tracker paces streaming Markdown input across reveal groups and tracks each
+// group's reveal timestamp for the active visual effect.
+type Tracker struct {
+	unit   string
+	effect string
+
+	src              string
+	tokens           []revealToken
+	groups           []revealGroup
+	revealAt         []time.Time
+	totalRunes       float64
+	startedStreaming bool
+	streaming        bool
+	rec              float64
+	shown            float64
+	front            float64
+	rate             float64
+	visibleGroups    int
+	lastTick         time.Time
+	settledAt        time.Time
+	settled          bool
+}
+
+// Advance updates pacing and reveal timestamps for the current frame.
+func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	unit := EffectiveUnit(cfg.Effect, cfg.Unit)
+	resetRequired := tr.unit != unit || (tr.src != "" && !strings.HasPrefix(src, tr.src) && src != tr.src)
+	if !tr.startedStreaming && streaming {
+		tr.startedStreaming = true
+	}
+
+	if !cfg.enabled() || !tr.startedStreaming {
+		tr.setInstant(src, unit, cfg.Effect, streaming, now)
+		return
+	}
+
+	if resetRequired || tr.src != src {
+		tr.rebuildTokens(src, unit, resetRequired, now)
+	}
+	tr.effect = cfg.Effect
+	tr.streaming = streaming
+
+	if tr.totalRunes == 0 {
+		tr.settled = !streaming
+		tr.shown = 0
+		tr.front = 0
+		tr.visibleGroups = len(tr.groups)
+		tr.lastTick = now
+		return
+	}
+
+	if !streaming && tr.settledAt.IsZero() {
+		tr.settledAt = now
+	} else if streaming {
+		tr.settledAt = time.Time{}
+	}
+
+	dt := initialStepSec
+	if !tr.lastTick.IsZero() {
+		dt = now.Sub(tr.lastTick).Seconds()
+		if dt < 0 {
+			dt = 0
+		} else if dt > maxStepSec {
+			dt = maxStepSec
+		}
+	}
+	tr.lastTick = now
+
+	scale := float64(max(cfg.MotionScale, 0.5))
+	baseCPS := defaultBaseCPS * scale
+	lag := streamLagSec / scale
+	if !streaming {
+		lag = catchUpLagSec / scale
+	}
+
+	tr.rec = tr.totalRunes
+	remaining := tr.rec - tr.shown
+	if remaining < 0 {
+		remaining = 0
+	}
+	target := baseCPS * 0.45
+	if !streaming {
+		target = baseCPS * 1.45
+	}
+	if lag > 0 {
+		if catchUp := remaining / lag; catchUp > target {
+			target = catchUp
+		}
+	}
+	tr.rate += (target - tr.rate) * min(1.0, dt*rateAccelHz)
+	tr.shown = min(tr.rec, tr.shown+tr.rate*dt)
+	if tr.rec-tr.shown < 0.5 {
+		tr.shown = tr.rec
+	}
+
+	vis := tr.countVisibleGroups(tr.shown)
+	for k := tr.visibleGroups; k < vis; k++ {
+		if k < len(tr.revealAt) && tr.revealAt[k].IsZero() {
+			tr.revealAt[k] = now
+		}
+	}
+	tr.visibleGroups = vis
+
+	allShown := vis >= len(tr.groups) && tr.shown >= tr.totalRunes
+	if !allShown {
+		tr.front = tr.shown
+	} else {
+		advanceRate := max(tr.rate, baseCPS)
+		if !streaming {
+			advanceRate = max(advanceRate, baseCPS*2.0)
+		}
+		tr.front += advanceRate * dt
+	}
+
+	tr.settled = allShown && tr.isEffectFinished(now, cfg)
+	if tr.settled {
+		tr.front = tr.totalRunes + 1e6
+	}
+}
+
+func (tr *Tracker) setInstant(src, unit, effect string, streaming bool, now time.Time) {
+	if tr.src != src || tr.unit != unit || len(tr.groups) == 0 && src != "" {
+		tr.rebuildTokens(src, unit, true, now)
+	}
+	tr.effect = effect
+	tr.streaming = streaming
+	tr.rec = tr.totalRunes
+	tr.shown = tr.totalRunes
+	tr.front = tr.totalRunes + 1e6
+	tr.visibleGroups = len(tr.groups)
+	for i := range tr.revealAt {
+		if tr.revealAt[i].IsZero() {
+			tr.revealAt[i] = now.Add(-2 * time.Second)
+		}
+	}
+	tr.settled = true
+	tr.lastTick = now
+}
+
+func (tr *Tracker) rebuildTokens(src, unit string, reset bool, now time.Time) {
+	oldGroups := len(tr.groups)
+	oldReveal := tr.revealAt
+	oldVisible := tr.visibleGroups
+	if reset {
+		oldGroups = 0
+		oldReveal = nil
+		oldVisible = 0
+		tr.shown = 0
+		tr.front = 0
+		tr.rate = 0
+		tr.visibleGroups = 0
+		tr.settled = false
+	}
+
+	tr.src = src
+	tr.unit = unit
+	tr.tokens = tokenizeMarkdownAware(src)
+	tr.groups = groupTokens(tr.tokens, unit)
+	if len(tr.groups) > 0 {
+		tr.totalRunes = tr.groups[len(tr.groups)-1].RuneEnd
+	} else {
+		tr.totalRunes = 0
+	}
+
+	nextReveal := make([]time.Time, len(tr.groups))
+	copyLimit := min(oldGroups, len(tr.groups))
+	for i := 0; i < copyLimit; i++ {
+		if i < len(oldReveal) {
+			nextReveal[i] = oldReveal[i]
+		}
+	}
+	if reset && tr.startedStreaming && tr.shown > 0 {
+		for i := range nextReveal {
+			nextReveal[i] = now
+		}
+	}
+	tr.revealAt = nextReveal
+	if oldVisible > len(tr.groups) {
+		tr.visibleGroups = len(tr.groups)
+	}
+}
+
+func (tr *Tracker) countVisibleGroups(shown float64) int {
+	n := 0
+	for n < len(tr.groups) && tr.groups[n].RuneEnd <= shown+1e-6 {
+		n++
+	}
+	if n == 0 && len(tr.groups) > 0 && shown > 0 {
+		// Never hold back the very first token on frame 0 once text starts arriving.
+		return 1
+	}
+	return n
+}
+
+func (tr *Tracker) shownByteEnd() int {
+	if tr.visibleGroups <= 0 || len(tr.groups) == 0 {
+		return 0
+	}
+	if tr.visibleGroups >= len(tr.groups) {
+		return len(tr.src)
+	}
+	return tr.groups[tr.visibleGroups-1].ByteEnd
+}
+
+func (tr *Tracker) Active() bool {
+	return !tr.settled
+}
+
+func (tr *Tracker) Revealing() bool {
+	return !tr.settled
+}
+
+func (tr *Tracker) effectDurations(cfg Config) (blurDur, riseDurVal, particleDur time.Duration) {
+	scale := float64(max(cfg.MotionScale, 0.5))
+	mul := 1.0 / scale
+	if !tr.streaming {
+		mul *= settledFadeFactor
+	}
+	scaleDur := func(base time.Duration) time.Duration {
+		d := time.Duration(float64(base) * mul)
+		if !tr.streaming && d > time.Duration(settledTailCapSec*float64(time.Second)) {
+			d = time.Duration(settledTailCapSec * float64(time.Second))
+		}
+		return max(d, 40*time.Millisecond)
+	}
+	return scaleDur(blurInDur), scaleDur(riseDur), scaleDur(pixelParticleDur)
+}
+
+func (tr *Tracker) isEffectFinished(now time.Time, cfg Config) bool {
+	switch cfg.Effect {
+	case EffectSoftEdge:
+		return tr.front >= tr.totalRunes+softEdgeRunes*softEdgeColorSpan
+	case EffectDecode:
+		return tr.front >= tr.totalRunes+decodeTailRunes
+	case EffectPixelTrail:
+		if tr.front < tr.totalRunes+1.0+pixelTailWidth+math.Ceil(pixelTailWidth/2.0) {
+			return false
+		}
+		_, _, pDur := tr.effectDurations(cfg)
+		return tr.allGroupsOlderThan(now, pDur)
+	case EffectBlurIn:
+		bDur, _, _ := tr.effectDurations(cfg)
+		return tr.allGroupsOlderThan(now, bDur)
+	case EffectRise:
+		_, rDur, _ := tr.effectDurations(cfg)
+		return tr.allGroupsOlderThan(now, rDur)
+	default:
+		return true
+	}
+}
+
+func (tr *Tracker) allGroupsOlderThan(now time.Time, dur time.Duration) bool {
+	for i := tr.visibleGroups - 1; i >= 0; i-- {
+		g := tr.groups[i]
+		if g.Space {
+			continue
+		}
+		t0 := tr.revealAt[i]
+		if t0.IsZero() || now.Sub(t0) < dur {
+			return false
+		}
+		// Earlier visible groups revealed at or before this one.
+		break
+	}
+	return true
+}
+
+// activeByteStart returns the earliest source byte offset still animating so
+// completely settled earlier Markdown blocks skip custom reveal work.
+func (tr *Tracker) activeByteStart(now time.Time, cfg Config) int {
+	if tr.settled || len(tr.groups) == 0 {
+		return len(tr.src)
+	}
+	shownEnd := tr.shownByteEnd()
+	switch cfg.Effect {
+	case EffectSoftEdge:
+		cutoff := tr.front - softEdgeRunes*softEdgeColorSpan
+		return tr.byteCutoffByFront(cutoff, shownEnd)
+	case EffectDecode:
+		cutoff := tr.front - decodeTailRunes
+		return tr.byteCutoffByFront(cutoff, shownEnd)
+	case EffectPixelTrail:
+		tailSpan := 1.0 + pixelTailWidth + math.Ceil(pixelTailWidth/2.0)
+		byFront := tr.byteCutoffByFront(tr.front-tailSpan, shownEnd)
+		_, _, pDur := tr.effectDurations(cfg)
+		byAge := tr.byteCutoffByAge(now, pDur, shownEnd)
+		return min(byFront, byAge)
+	case EffectBlurIn:
+		bDur, _, _ := tr.effectDurations(cfg)
+		return tr.byteCutoffByAge(now, bDur, shownEnd)
+	case EffectRise:
+		_, rDur, _ := tr.effectDurations(cfg)
+		return tr.byteCutoffByAge(now, rDur, shownEnd)
+	default:
+		return shownEnd
+	}
+}
+
+func (tr *Tracker) byteCutoffByFront(cutoff float64, maxByte int) int {
+	for i := 0; i < tr.visibleGroups; i++ {
+		g := tr.groups[i]
+		if g.RuneEnd > cutoff {
+			return min(g.ByteStart, maxByte)
+		}
+	}
+	return maxByte
+}
+
+func (tr *Tracker) byteCutoffByAge(now time.Time, dur time.Duration, maxByte int) int {
+	for i := 0; i < tr.visibleGroups; i++ {
+		g := tr.groups[i]
+		if g.Space {
+			continue
+		}
+		t0 := tr.revealAt[i]
+		if t0.IsZero() || now.Sub(t0) < dur {
+			return min(g.ByteStart, maxByte)
+		}
+	}
+	return maxByte
+}
+
+func isCJK(r rune) bool {
+	return (r >= 0x4E00 && r <= 0x9FFF) ||
+		(r >= 0x3400 && r <= 0x4DBF) ||
+		(r >= 0x3000 && r <= 0x303F) ||
+		(r >= 0x3040 && r <= 0x30FF) ||
+		(r >= 0xAC00 && r <= 0xD7AF) ||
+		(r >= 0xFF00 && r <= 0xFFEF)
+}
+
+func isLeadingMarkdownMarker(r rune) bool {
+	switch r {
+	case '*', '_', '`', '~', '#':
+		return true
+	}
+	return false
+}
+
+func isClosingCJKPunct(r rune) bool {
+	switch r {
+	case '，', '。', '、', '；', '：', '！', '？', '”', '’', '）', '》', '」', '』', '】':
+		return true
+	}
+	return false
+}
+
+func isPhraseEnd(r rune) bool {
+	switch r {
+	case ',', '.', ';', ':', '!', '?', '，', '。', '；', '：', '！', '？', '、':
+		return true
+	}
+	return false
+}
+
+// tokenizeMarkdownAware segments src into whitespace and word/character atoms
+// while tracking UTF-8 byte offsets and rune pacing weights.
+func tokenizeMarkdownAware(src string) []revealToken {
+	if src == "" {
+		return nil
+	}
+	tokens := make([]revealToken, 0, len(src)/3)
+	runePos := 0.0
+	i := 0
+	for i < len(src) {
+		r, size := utf8.DecodeRuneInString(src[i:])
+		if unicode.IsSpace(r) {
+			j := i + size
+			for j < len(src) {
+				nr, ns := utf8.DecodeRuneInString(src[j:])
+				if !unicode.IsSpace(nr) {
+					break
+				}
+				j += ns
+			}
+			// Whitespace advances gently (0.5 weight per space group or 1 per newline block)
+			// so blank lines don't stall typing cadence.
+			w := 0.45
+			tokens = append(tokens, revealToken{
+				ByteStart: i,
+				ByteEnd:   j,
+				RuneStart: runePos,
+				RuneEnd:   runePos + w,
+				Text:      src[i:j],
+				Space:     true,
+			})
+			runePos += w
+			i = j
+			continue
+		}
+		if isCJK(r) {
+			j := i + size
+			tokens = append(tokens, revealToken{
+				ByteStart: i,
+				ByteEnd:   j,
+				RuneStart: runePos,
+				RuneEnd:   runePos + 1,
+				Text:      src[i:j],
+			})
+			runePos += 1
+			i = j
+			continue
+		}
+		j := i + size
+		rc := 1.0
+		for j < len(src) {
+			nr, ns := utf8.DecodeRuneInString(src[j:])
+			if unicode.IsSpace(nr) || isCJK(nr) {
+				break
+			}
+			j += ns
+			rc += 1
+		}
+		tokens = append(tokens, revealToken{
+			ByteStart: i,
+			ByteEnd:   j,
+			RuneStart: runePos,
+			RuneEnd:   runePos + rc,
+			Text:      src[i:j],
+		})
+		runePos += rc
+		i = j
+	}
+	return tokens
+}
+
+func groupTokens(tokens []revealToken, unit string) []revealGroup {
+	if len(tokens) == 0 {
+		return nil
+	}
+	if unit == UnitLetter {
+		out := make([]revealGroup, 0, len(tokens)*2)
+		for _, tk := range tokens {
+			if tk.Space || utf8.RuneCountInString(tk.Text) <= 1 {
+				out = append(out, revealGroup(tk))
+				continue
+			}
+			// Keep leading Markdown emphasis/heading/code delimiters paired with
+			// the first content glyph so bold/code/heading openers don't stall.
+			runes := []rune(tk.Text)
+			byteOffs := make([]int, len(runes)+1)
+			pos := tk.ByteStart
+			for i, r := range runes {
+				byteOffs[i] = pos
+				pos += utf8.RuneLen(r)
+			}
+			byteOffs[len(runes)] = pos
+
+			idx := 0
+			rOff := tk.RuneStart
+			for idx < len(runes) {
+				startIdx := idx
+				for idx < len(runes)-1 && isLeadingMarkdownMarker(runes[idx]) {
+					idx++
+				}
+				idx++
+				rc := float64(idx - startIdx)
+				if startIdx != idx-1 && rc > 1 {
+					// Keep pacing weight tied to the visible glyph rather than delimiter chars.
+					rc = 1
+				}
+				out = append(out, revealGroup{
+					ByteStart: byteOffs[startIdx],
+					ByteEnd:   byteOffs[idx],
+					RuneStart: rOff,
+					RuneEnd:   rOff + rc,
+					Text:      tk.Text[byteOffs[startIdx]-tk.ByteStart : byteOffs[idx]-tk.ByteStart],
+				})
+				rOff += rc
+			}
+		}
+		return out
+	}
+
+	// Merge tokens into words (CJK sticks closing punctuation).
+	words := make([]revealGroup, 0, len(tokens))
+	for _, tk := range tokens {
+		if tk.Space {
+			words = append(words, revealGroup(tk))
+			continue
+		}
+		firstRune, _ := utf8.DecodeRuneInString(tk.Text)
+		if isClosingCJKPunct(firstRune) && len(words) > 0 && !words[len(words)-1].Space {
+			last := &words[len(words)-1]
+			last.ByteEnd = tk.ByteEnd
+			last.RuneEnd = tk.RuneEnd
+			last.Text += tk.Text
+			continue
+		}
+		words = append(words, revealGroup(tk))
+	}
+	if unit == UnitWord {
+		return words
+	}
+
+	// UnitPhrase: accumulate words until PHRASE_END punctuation, newline, or length >= 3 words with comma/break.
+	phrases := make([]revealGroup, 0, len(words)/3+1)
+	var cur *revealGroup
+	flush := func() {
+		if cur != nil {
+			phrases = append(phrases, *cur)
+			cur = nil
+		}
+	}
+	for _, w := range words {
+		if w.Space && strings.ContainsRune(w.Text, '\n') {
+			flush()
+			phrases = append(phrases, w)
+			continue
+		}
+		if cur == nil {
+			cp := w
+			cur = &cp
+		} else {
+			cur.ByteEnd = w.ByteEnd
+			cur.RuneEnd = w.RuneEnd
+			cur.Text += w.Text
+			cur.Space = cur.Space && w.Space
+		}
+		if !w.Space {
+			lastRune, _ := utf8.DecodeLastRuneInString(w.Text)
+			if isPhraseEnd(lastRune) {
+				flush()
+			}
+		}
+	}
+	flush()
+	return phrases
+}
+
+func easeOut(t float64) float64 {
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	inv := 1 - t
+	return 1 - inv*inv*inv
+}
+
+func clamp01(v float64) float64 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return v
+}

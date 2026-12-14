@@ -57,6 +57,8 @@ func propMeshProfileGen() *rapid.Generator[kongproto.MeshProfile] {
 			Language:                 rapid.SampledFrom([]string{"en", "zh-Hans"}).Draw(t, "language"),
 			Scheme:                   rapid.IntRange(-1, 3).Draw(t, "scheme"),
 			Motion:                   rapid.IntRange(0, 4).Draw(t, "motion"),
+			StreamRevealEffect:       rapid.SampledFrom([]string{"", "soft_edge", "blur", "DECODE", "pixel_trail", "rise", "off", "bogus"}).Draw(t, "streamRevealEffect"),
+			StreamRevealUnit:         rapid.SampledFrom([]string{"", "auto", "letter", "word", "phrase", "bogus"}).Draw(t, "streamRevealUnit"),
 			FontSize:                 rapid.SampledFrom([]float64{0, 11, 14, 15.4, 30}).Draw(t, "fontSize"),
 			LineHeight:               rapid.SampledFrom([]float64{0, 1.5, 1.627, 9}).Draw(t, "lineHeight"),
 			FastMode:                 rapid.Bool().Draw(t, "fast"),

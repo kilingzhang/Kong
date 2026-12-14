@@ -343,6 +343,7 @@ func (s *Controller) appearanceAdvancedSubpage(c *ui.Context, p kit.Palette, car
 				})
 			})
 		}
+		s.renderStreamRevealSettings(c, p, tx, usableW, mMotion, onChange)
 	})
 	if s.host.PlatformDesktop() {
 		kit.SettingsFootnote(c, p, tx.InterfaceGlassNote())

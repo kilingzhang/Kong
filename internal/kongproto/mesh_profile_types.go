@@ -2,7 +2,59 @@ package kongproto
 
 import (
 	"encoding/json"
+	"strings"
 )
+
+// Streaming text reveal modes and granularity units for assistant replies.
+const (
+	StreamRevealSoftEdge   = "soft_edge"
+	StreamRevealBlurIn     = "blur"
+	StreamRevealDecode     = "decode"
+	StreamRevealPixelTrail = "pixel_trail"
+	StreamRevealRise       = "rise"
+	StreamRevealOff        = "off"
+
+	StreamRevealUnitAuto   = "auto"
+	StreamRevealUnitLetter = "letter"
+	StreamRevealUnitWord   = "word"
+	StreamRevealUnitPhrase = "phrase"
+)
+
+// NormalizeStreamRevealEffect canonicalizes a streaming reveal mode string.
+func NormalizeStreamRevealEffect(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case StreamRevealBlurIn, "blur_in", "blur-in":
+		return StreamRevealBlurIn
+	case StreamRevealDecode:
+		return StreamRevealDecode
+	case StreamRevealPixelTrail, "pixel", "pixel-trail":
+		return StreamRevealPixelTrail
+	case StreamRevealRise:
+		return StreamRevealRise
+	case StreamRevealOff, "none":
+		return StreamRevealOff
+	case StreamRevealSoftEdge, "sweep", "soft-edge", "":
+		return StreamRevealSoftEdge
+	default:
+		return StreamRevealSoftEdge
+	}
+}
+
+// NormalizeStreamRevealUnit canonicalizes a streaming reveal chunk unit string.
+func NormalizeStreamRevealUnit(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case StreamRevealUnitLetter, "char":
+		return StreamRevealUnitLetter
+	case StreamRevealUnitWord:
+		return StreamRevealUnitWord
+	case StreamRevealUnitPhrase:
+		return StreamRevealUnitPhrase
+	case StreamRevealUnitAuto, "":
+		return StreamRevealUnitAuto
+	default:
+		return StreamRevealUnitAuto
+	}
+}
 
 // SidebarSessionGroupDetached marks an explicitly detached session in SidebarSessionGroups
 // so automatic parent/fork lineage no longer groups it into a parent folder.
@@ -42,14 +94,16 @@ type MeshNetworkConfig struct {
 
 //archlint:allow ARCH-STATE flat MeshProfile JSON wire and SQLite schema
 type MeshInterfaceConfig struct {
-	Language       string  `json:"language"`
-	Scheme         int     `json:"scheme"`
-	Material       int     `json:"material"`
-	Motion         int     `json:"motion"`
-	FontFamily     string  `json:"font_family,omitempty"`
-	MonoFontFamily string  `json:"mono_font_family,omitempty"`
-	FontSize       float64 `json:"font_size"`
-	LineHeight     float64 `json:"line_height"`
+	Language           string  `json:"language"`
+	Scheme             int     `json:"scheme"`
+	Material           int     `json:"material"`
+	Motion             int     `json:"motion"`
+	StreamRevealEffect string  `json:"stream_reveal_effect,omitempty"`
+	StreamRevealUnit   string  `json:"stream_reveal_unit,omitempty"`
+	FontFamily         string  `json:"font_family,omitempty"`
+	MonoFontFamily     string  `json:"mono_font_family,omitempty"`
+	FontSize           float64 `json:"font_size"`
+	LineHeight         float64 `json:"line_height"`
 	// FavoriteModels is deprecated on MeshProfile (model favorites are now strictly
 	// per-device in NodeConfig.Integrations.FavoriteModels). Retained only for
 	// legacy JSON decoding during one-time origin-host adoption and cleared during normalization.
@@ -262,6 +316,8 @@ func DefaultMeshProfile() MeshProfile {
 			Scheme:                        0,
 			Material:                      1,
 			Motion:                        0,
+			StreamRevealEffect:            StreamRevealSoftEdge,
+			StreamRevealUnit:              StreamRevealUnitAuto,
 			FontSize:                      14,
 			LineHeight:                    1.62,
 			AutoContinueRestartedSessions: true,

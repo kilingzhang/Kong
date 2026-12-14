@@ -1,0 +1,232 @@
+package streamreveal
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+func TestTrackerGroupingLatinAndCJK(t *testing.T) {
+	src := "Hello, **world**! 你好，世界。"
+	letter := groupTokens(tokenizeMarkdownAware(src), UnitLetter)
+	if len(letter) < 10 {
+		t.Fatalf("expected letter groups >= 10, got %d", len(letter))
+	}
+	// Verify concatenated group bytes cover the whole source without gaps.
+	cur := 0
+	for _, g := range letter {
+		if g.ByteStart != cur {
+			t.Fatalf("letter group gap/overlap: got start %d, want %d", g.ByteStart, cur)
+		}
+		cur = g.ByteEnd
+	}
+	if cur != len(src) {
+		t.Fatalf("letter groups ended at %d, want %d", cur, len(src))
+	}
+
+	word := groupTokens(tokenizeMarkdownAware("你好，世界"), UnitWord)
+	if len(word) != 4 {
+		t.Fatalf("expected 4 CJK word groups ([你, 好，, 世, 界]), got %d: %+v", len(word), word)
+	}
+
+	phrases := groupTokens(tokenizeMarkdownAware("First clause, second clause. 你好，世界。"), UnitPhrase)
+	if len(phrases) < 4 {
+		t.Fatalf("expected at least 4 phrase chunks, got %d: %+v", len(phrases), phrases)
+	}
+}
+
+func TestTrackerPacingAndSettlement(t *testing.T) {
+	var tr Tracker
+	t0 := time.Unix(1000, 0)
+	cfg := Config{Effect: EffectSoftEdge, MotionScale: 1.0}
+	src := "Streaming responses smoothly across multiple tokens and lines of Markdown content."
+
+	tr.Advance(src, true, t0, cfg)
+	if tr.Revealing() != true {
+		t.Fatal("expected tracker to be revealing on first streaming tick")
+	}
+	firstShown := tr.shownByteEnd()
+	if firstShown <= 0 || firstShown >= len(src) {
+		t.Fatalf("expected partial shown bytes during live stream, got %d/%d", firstShown, len(src))
+	}
+
+	// Simulate streaming frames at 16ms intervals.
+	for step := 1; step <= 45; step++ {
+		tr.Advance(src, true, t0.Add(time.Duration(step)*16*time.Millisecond), cfg)
+	}
+	midShown := tr.shownByteEnd()
+	if midShown <= firstShown {
+		t.Fatalf("expected forward progress during streaming (%d -> %d)", firstShown, midShown)
+	}
+
+	// Mark completion; catch-up should settle within 450ms for short text.
+	doneAt := t0.Add(50 * 16 * time.Millisecond)
+	settledAt := time.Duration(0)
+	for ms := 16; ms <= 600; ms += 16 {
+		tr.Advance(src, false, doneAt.Add(time.Duration(ms)*time.Millisecond), cfg)
+		if !tr.Revealing() {
+			settledAt = time.Duration(ms) * time.Millisecond
+			break
+		}
+	}
+	if tr.Revealing() {
+		t.Fatal("expected tracker to settle cleanly after completion")
+	}
+	if settledAt > 450*time.Millisecond {
+		t.Fatalf("expected short completed message to settle <= 450ms, took %v", settledAt)
+	}
+}
+
+func TestRenderAllEffectsAndReduceMotion(t *testing.T) {
+	effects := []string{
+		EffectSoftEdge,
+		EffectBlurIn,
+		EffectDecode,
+		EffectPixelTrail,
+		EffectRise,
+		EffectOff,
+	}
+	sample := "AI streaming **Markdown** with `inlineCode` and [citations](https://example.com) 中文测试，自然流畅。"
+
+	for _, eff := range effects {
+		t.Run(eff, func(t *testing.T) {
+			streaming := true
+			revealed := false
+			src := sample
+			cfg := Config{
+				Effect:          eff,
+				Unit:            UnitAuto,
+				MotionScale:     1.0,
+				AccentPrimary:   ui.RGB(48, 108, 224),
+				AccentSecondary: ui.RGB(142, 74, 212),
+				AccentTertiary:  ui.RGB(235, 104, 75),
+			}
+			tt := ui.NewTester(func(c *ui.Context) {
+				SetContext(c, cfg)
+				ui.Column(c).Fill().Background(ui.RGB(252, 252, 253)).Padding(16).Children(func() {
+					root := RenderMarkdown(c, src, &markdown.Options{}, streaming)
+					revealed = Revealed(root)
+				})
+			}, 440, 120)
+
+			// Step frames so an active mid-stream edge is visible.
+			frames := 14
+			if eff == EffectRise {
+				frames = 4
+			}
+			for i := 0; i < frames; i++ {
+				tt.Advance(16 * time.Millisecond)
+			}
+			img := tt.Image()
+			if img.Bounds().Dx() != 440 {
+				t.Fatalf("unexpected image width %d", img.Bounds().Dx())
+			}
+			midPix := append([]byte(nil), img.Pix...)
+
+			if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+				_ = os.MkdirAll(dir, 0o755)
+				outPath := filepath.Join(dir, "streamreveal_"+eff+".png")
+				f, err := os.Create(outPath)
+				if err != nil {
+					t.Fatalf("create %s: %v", outPath, err)
+				}
+				_ = png.Encode(f, img)
+				_ = f.Close()
+			}
+
+			if eff == EffectOff {
+				if !revealed {
+					t.Fatal("expected EffectOff to reveal immediately")
+				}
+				return
+			}
+			if revealed {
+				t.Fatalf("effect %s revealed prematurely during active streaming", eff)
+			}
+
+			streaming = false
+			tt.Frame()
+			for i := 0; i < 60 && !revealed; i++ {
+				tt.Advance(16 * time.Millisecond)
+			}
+			if !revealed {
+				t.Fatalf("effect %s did not settle after completion frames", eff)
+			}
+			settledImg := tt.Image()
+			if len(settledImg.Pix) != len(midPix) {
+				t.Fatal("settled image dimension changed")
+			}
+			differs := false
+			for idx := range midPix {
+				if midPix[idx] != settledImg.Pix[idx] {
+					differs = true
+					break
+				}
+			}
+			if !differs {
+				t.Fatalf("effect %s mid-stream render did not differ from settled state", eff)
+			}
+		})
+	}
+}
+
+func TestMultiBlockHeadingsQuotesListsAndDarkPalette(t *testing.T) {
+	src := "# Streaming Heading\n\nFirst settled paragraph with enough words to finish before the trailing blocks begin arriving.\n\n> Quoted insight during live output.\n\n- Bullet item one with **strong** emphasis and `code`\n- Bullet item two still revealing smoothly"
+	streaming := true
+	revealed := false
+	cfg := Config{
+		Effect:          EffectSoftEdge,
+		Unit:            UnitWord,
+		MotionScale:     1.0,
+		Dark:            true,
+		AccentPrimary:   ui.RGB(94, 156, 255),
+		AccentSecondary: ui.RGB(184, 128, 255),
+		AccentTertiary:  ui.RGB(255, 132, 92),
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		SetContext(c, cfg)
+		ui.Column(c).Fill().Background(ui.RGB(24, 25, 29)).Padding(16).Children(func() {
+			root := RenderMarkdown(c, src, &markdown.Options{
+				Theme: &markdown.Theme{
+					FontSize:       14,
+					LineHeight:     1.5,
+					Text:           ui.RGB(235, 237, 242),
+					Strong:         ui.RGB(250, 251, 255),
+					QuoteText:      ui.RGB(170, 176, 190),
+					Code:           ui.RGB(235, 237, 242),
+					CodeBackground: ui.RGBA(255, 255, 255, 22),
+					Link:           ui.RGB(94, 156, 255),
+				},
+			}, streaming)
+			revealed = Revealed(root)
+		})
+	}, 480, 260)
+
+	for i := 0; i < 22; i++ {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		_ = os.MkdirAll(dir, 0o755)
+		outPath := filepath.Join(dir, "streamreveal_dark_multiblock.png")
+		f, err := os.Create(outPath)
+		if err != nil {
+			t.Fatalf("create %s: %v", outPath, err)
+		}
+		_ = png.Encode(f, tt.Image())
+		_ = f.Close()
+	}
+
+	streaming = false
+	tt.Frame()
+	for i := 0; i < 65 && !revealed; i++ {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if !revealed {
+		t.Fatal("expected multi-block dark markdown stream to settle cleanly")
+	}
+}
