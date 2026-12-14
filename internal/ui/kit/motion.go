@@ -25,6 +25,19 @@ var (
 	MotionInstantDrag = ui.Animation{Duration: time.Nanosecond}
 )
 
+// StreamRevealMotionScale returns the gentler pacing multiplier used for
+// streaming text reveal so Snappy/Overdrive stay crisp without rushing prose.
+func StreamRevealMotionScale(mode MotionMode) float32 {
+	switch mode {
+	case MotionSnappy:
+		return 1.15
+	case MotionOverdrive:
+		return 1.28
+	default:
+		return 1.0
+	}
+}
+
 type motionContextKey struct{}
 
 type motionContextState struct {

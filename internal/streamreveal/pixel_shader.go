@@ -38,11 +38,12 @@ func sampleCell(pos vec2, cellPx float, tone float) vec4 {
 	s2 := layerSample(q + vec2(cellPx*0.25, cellPx*0.75))
 	s3 := layerSample(q + vec2(cellPx*0.75, cellPx*0.75))
 	cov := s0.a + s1.a + s2.a + s3.a
-	if cov < 0.55 {
+	if cov < 0.20 {
 		return vec4(0, 0, 0, 0)
 	}
 	rgb := (s0.rgb + s1.rgb + s2.rgb + s3.rgb) / cov
-	return vec4(rgb*tone, tone)
+	alpha := clamp(cov*1.15, 0.38, 1.0) * tone
+	return vec4(rgb*alpha, alpha)
 }
 
 func LayerEffect(pos vec2) vec4 {

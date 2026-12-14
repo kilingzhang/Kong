@@ -64,10 +64,10 @@ func TestTrackerPacingAndSettlement(t *testing.T) {
 		t.Fatalf("expected forward progress during streaming (%d -> %d)", firstShown, midShown)
 	}
 
-	// Mark completion; catch-up should settle within 450ms for short text.
+	// Mark completion; catch-up should settle within 900ms for short text.
 	doneAt := t0.Add(50 * 16 * time.Millisecond)
 	settledAt := time.Duration(0)
-	for ms := 16; ms <= 600; ms += 16 {
+	for ms := 16; ms <= 1200; ms += 16 {
 		tr.Advance(src, false, doneAt.Add(time.Duration(ms)*time.Millisecond), cfg)
 		if !tr.Revealing() {
 			settledAt = time.Duration(ms) * time.Millisecond
@@ -77,8 +77,32 @@ func TestTrackerPacingAndSettlement(t *testing.T) {
 	if tr.Revealing() {
 		t.Fatal("expected tracker to settle cleanly after completion")
 	}
-	if settledAt > 450*time.Millisecond {
-		t.Fatalf("expected short completed message to settle <= 450ms, took %v", settledAt)
+	if settledAt > 900*time.Millisecond {
+		t.Fatalf("expected short completed message to settle <= 900ms, took %v", settledAt)
+	}
+}
+
+func TestPreviewStreamSourceAndCJKPacing(t *testing.T) {
+	cfg := Config{Effect: EffectSoftEdge, Unit: UnitPhrase, MotionScale: 1.0}
+	src := "流式输出 **Markdown** 与 `代码` 片段，阅读流畅自然。"
+	part := PreviewStreamSource(src, 0.3, cfg)
+	if len(part) == 0 || len(part) >= len(src) {
+		t.Fatalf("expected non-empty proper prefix at 30%%, got %q", part)
+	}
+	if PreviewStreamSource(src, 1.0, cfg) != src {
+		t.Fatalf("expected full source at progress=1")
+	}
+
+	var enTr, zhTr Tracker
+	t0 := time.Unix(2000, 0)
+	enSrc := "Streaming smoothly across lines of Markdown prose."
+	zhSrc := "流式输出文字逐字浮现，阅读自然舒适不突兀。"
+	enTr.Advance(enSrc, true, t0, cfg)
+	zhTr.Advance(zhSrc, true, t0, cfg)
+	enTr.Advance(enSrc, true, t0.Add(300*time.Millisecond), cfg)
+	zhTr.Advance(zhSrc, true, t0.Add(300*time.Millisecond), cfg)
+	if zhTr.shown >= enTr.shown {
+		t.Fatalf("expected CJK stream pacing (%v) to advance gentler than Latin (%v)", zhTr.shown, enTr.shown)
 	}
 }
 
@@ -151,7 +175,7 @@ func TestRenderAllEffectsAndReduceMotion(t *testing.T) {
 
 			streaming = false
 			tt.Frame()
-			for i := 0; i < 60 && !revealed; i++ {
+			for i := 0; i < 120 && !revealed; i++ {
 				tt.Advance(16 * time.Millisecond)
 			}
 			if !revealed {
@@ -223,7 +247,7 @@ func TestMultiBlockHeadingsQuotesListsAndDarkPalette(t *testing.T) {
 
 	streaming = false
 	tt.Frame()
-	for i := 0; i < 65 && !revealed; i++ {
+	for i := 0; i < 120 && !revealed; i++ {
 		tt.Advance(16 * time.Millisecond)
 	}
 	if !revealed {

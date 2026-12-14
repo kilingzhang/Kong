@@ -9,31 +9,32 @@ import (
 )
 
 const (
-	defaultBaseCPS    = 115.0
-	streamLagSec      = 0.28
-	catchUpLagSec     = 0.11
-	rateAccelHz       = 6.5
+	defaultBaseCPS    = 72.0
+	streamLagSec      = 0.38
+	catchUpLagSec     = 0.10
+	rateAccelHz       = 6.0
+	catchUpAccelHz    = 14.0
 	maxStepSec        = 0.05
 	initialStepSec    = 0.016
-	settledTailCapSec = 0.20
-	softEdgeRunes     = 18.0
-	softEdgeColorSpan = 2.4
-	softEdgeTintMix   = 0.85
-	decodeTailRunes   = 7.0
+	settledTailCapSec = 0.28
+	softEdgeRunes     = 16.0
+	softEdgeColorSpan = 2.2
+	softEdgeTintMix   = 0.90
+	decodeTailRunes   = 8.0
 	decodeTickDur     = 55 * time.Millisecond
-	decodeStrength    = 0.55
-	pixelTailWidth    = 8.0
-	pixelFullSize     = float32(3.0)
+	decodeStrength    = 0.78
+	pixelTailWidth    = 9.0
+	pixelFullSize     = float32(3.5)
 	pixelHalfSize     = float32(2.0)
-	pixelToneAlpha    = float32(0.45)
+	pixelToneAlpha    = float32(0.65)
 	pixelBitsPerChar  = 2
-	pixelParticleDur  = 240 * time.Millisecond
-	blurInDur         = 400 * time.Millisecond
-	blurInMaxRadius   = float32(1.5)
+	pixelParticleDur  = 320 * time.Millisecond
+	blurInDur         = 460 * time.Millisecond
+	blurInMaxRadius   = float32(2.4)
 	riseDur           = 500 * time.Millisecond
-	riseDist          = float32(2.0)
-	riseBlurRadius    = float32(1.0)
-	settledFadeFactor = 0.55
+	riseDist          = float32(5.5)
+	riseBlurRadius    = float32(1.5)
+	settledFadeFactor = 0.65
 )
 
 type revealToken struct {
@@ -65,6 +66,7 @@ type Tracker struct {
 	groups           []revealGroup
 	revealAt         []time.Time
 	totalRunes       float64
+	cjkFrac          float64
 	startedStreaming bool
 	streaming        bool
 	rec              float64
@@ -126,10 +128,15 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 	tr.lastTick = now
 
 	scale := float64(max(cfg.MotionScale, 0.5))
-	baseCPS := defaultBaseCPS * scale
+	baseCPS := (defaultBaseCPS * scale) / (1.0 + 0.70*tr.cjkFrac)
 	lag := streamLagSec / scale
+	accel := rateAccelHz
 	if !streaming {
+		// Smoothly complete any buffered tail once the stream closes without
+		// stalling scroll-anchor settlement.
+		baseCPS = defaultBaseCPS * scale * 1.4
 		lag = catchUpLagSec / scale
+		accel = catchUpAccelHz
 	}
 
 	tr.rec = tr.totalRunes
@@ -139,14 +146,14 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 	}
 	target := baseCPS * 0.45
 	if !streaming {
-		target = baseCPS * 1.45
+		target = baseCPS * 1.65
 	}
 	if lag > 0 {
 		if catchUp := remaining / lag; catchUp > target {
 			target = catchUp
 		}
 	}
-	tr.rate += (target - tr.rate) * min(1.0, dt*rateAccelHz)
+	tr.rate += (target - tr.rate) * min(1.0, dt*accel)
 	tr.shown = min(tr.rec, tr.shown+tr.rate*dt)
 	if tr.rec-tr.shown < 0.5 {
 		tr.shown = tr.rec
@@ -166,7 +173,7 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 	} else {
 		advanceRate := max(tr.rate, baseCPS)
 		if !streaming {
-			advanceRate = max(advanceRate, baseCPS*2.0)
+			advanceRate = max(advanceRate, defaultBaseCPS*scale*3.2)
 		}
 		tr.front += advanceRate * dt
 	}
@@ -220,6 +227,7 @@ func (tr *Tracker) rebuildTokens(src, unit string, reset bool, now time.Time) {
 	} else {
 		tr.totalRunes = 0
 	}
+	tr.cjkFrac = cjkRatio(src)
 
 	nextReveal := make([]time.Time, len(tr.groups))
 	copyLimit := min(oldGroups, len(tr.groups))
@@ -606,4 +614,56 @@ func clamp01(v float64) float64 {
 		return 1
 	}
 	return v
+}
+
+func cjkRatio(src string) float64 {
+	var nonSpace, cjk int
+	for _, r := range src {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		nonSpace++
+		if isCJK(r) {
+			cjk++
+		}
+	}
+	if nonSpace == 0 {
+		return 0
+	}
+	return float64(cjk) / float64(nonSpace)
+}
+
+// PreviewStreamSource returns a token-aligned prefix of src for simulated
+// streaming previews at progress in [0, 1], respecting the active chunk unit.
+func PreviewStreamSource(src string, progress float64, cfg Config) string {
+	if src == "" || progress >= 1 {
+		return src
+	}
+	unit := EffectiveUnit(cfg.Effect, cfg.Unit)
+	groups := groupTokens(tokenizeMarkdownAware(src), unit)
+	if len(groups) == 0 {
+		return src
+	}
+	total := groups[len(groups)-1].RuneEnd
+	if total <= 0 {
+		return src
+	}
+	target := clamp01(progress) * total
+	cut := 0
+	for _, g := range groups {
+		if g.RuneEnd <= target+1e-6 || (cut == 0 && !g.Space) {
+			cut = g.ByteEnd
+			continue
+		}
+		if g.RuneEnd > target+1e-6 && cut > 0 {
+			break
+		}
+	}
+	if cut <= 0 {
+		cut = groups[0].ByteEnd
+	}
+	if cut > len(src) {
+		cut = len(src)
+	}
+	return src[:cut]
 }

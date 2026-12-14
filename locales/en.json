@@ -197,7 +197,7 @@
   "streamRevealUnitWord": "Word",
   "streamRevealUnitPhrase": "Phrase",
   "streamRevealReplay": "Replay",
-  "streamRevealPreviewText": "Streaming **Markdown** with `code` that reads smoothly.",
+  "streamRevealPreviewText": "Streaming **Markdown** with `code` spans, arriving cleanly phrase by phrase.",
   "streamRevealDisabledByMotion": "Turn Animation Style on above to preview streaming effects.",
   "menuAboutKong": "About Kong",
   "menuCheckUpdates": "Check for Updates…",

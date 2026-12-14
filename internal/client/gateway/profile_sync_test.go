@@ -580,3 +580,52 @@ func TestProfileSyncOfflineDirtyRecoveryAndNodeConfigSerialization(t *testing.T)
 		t.Fatalf("expected secrets stripped from cached NodeConfig, got %+v", cachedAI.AI)
 	}
 }
+
+func TestProfileSyncPreservesStreamRevealWhenOlderServerOmitsFields(t *testing.T) {
+	host := &fakeProfileSyncHost{
+		prefs: prefs.Default(),
+		gw: &stubGatewayClient{
+			callFn: func(_ context.Context, _ string, method string, params, out any) error {
+				if method == "config.mesh.set" {
+					req := params.(map[string]any)["profile"].(kongproto.MeshProfile)
+					// Simulate an older Kong Server that drops unknown stream reveal fields.
+					req.Interface.StreamRevealEffect = ""
+					req.Interface.StreamRevealUnit = ""
+					req.Revision++
+					*out.(*kongproto.MeshProfile) = req
+				}
+				return nil
+			},
+		},
+	}
+	ps := NewProfileSync(host)
+	initial := kongproto.DefaultMeshProfile()
+	initial.Revision = 1
+	initial.Interface.StreamRevealEffect = ""
+	initial.Interface.StreamRevealUnit = ""
+	ps.ApplyServerLive(initial)
+
+	host.prefs.Interface.StreamRevealEffect = prefs.StreamRevealDecode
+	host.prefs.Interface.StreamRevealUnit = prefs.StreamRevealUnitPhrase
+	ps.PushMeshProfileAsync()
+
+	if got := host.prefs.Interface.StreamRevealEffect; got != prefs.StreamRevealDecode {
+		t.Fatalf("older server reset StreamRevealEffect to %q, want %q", got, prefs.StreamRevealDecode)
+	}
+	if got := host.prefs.Interface.StreamRevealUnit; got != prefs.StreamRevealUnitPhrase {
+		t.Fatalf("older server reset StreamRevealUnit to %q, want %q", got, prefs.StreamRevealUnitPhrase)
+	}
+	if ps.dirty {
+		t.Fatal("expected ProfileSync not to loop dirty when only unsupported stream reveal fields were omitted")
+	}
+
+	// An authoritative newer server explicitly sending a normalized value must still apply.
+	auth := kongproto.DefaultMeshProfile()
+	auth.Revision = 5
+	auth.Interface.StreamRevealEffect = prefs.StreamRevealRise
+	auth.Interface.StreamRevealUnit = prefs.StreamRevealUnitWord
+	ps.ApplyServerLive(auth)
+	if got := host.prefs.Interface.StreamRevealEffect; got != prefs.StreamRevealRise {
+		t.Fatalf("expected authoritative server effect %q, got %q", prefs.StreamRevealRise, got)
+	}
+}

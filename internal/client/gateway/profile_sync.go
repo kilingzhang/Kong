@@ -96,14 +96,36 @@ func (s *ProfileSync) ResetOnGatewaySwitch() {
 	}
 }
 
+func preserveUnsupportedRevealFields(serverMP *kongproto.MeshProfile, local kongproto.MeshInterfaceConfig) {
+	if serverMP == nil {
+		return
+	}
+	if serverMP.Interface.StreamRevealEffect == "" && local.StreamRevealEffect != "" {
+		serverMP.Interface.StreamRevealEffect = local.StreamRevealEffect
+	}
+	if serverMP.Interface.StreamRevealUnit == "" && local.StreamRevealUnit != "" {
+		serverMP.Interface.StreamRevealUnit = local.StreamRevealUnit
+	}
+}
+
 // ApplyServerLive projects an authoritative MeshProfile pushed by the server onto
 // in-memory prefs and live UI state, reconciling pending offline edits when dirty.
 func (s *ProfileSync) ApplyServerLive(mp kongproto.MeshProfile) {
 	if s == nil || s.host == nil {
 		return
 	}
-	kongrpc.NormalizeMeshProfile(&mp)
 	s.mu.Lock()
+	var localFallback kongproto.MeshInterfaceConfig
+	if s.loaded {
+		localFallback = s.meshProfile.Interface
+	} else if p := s.host.Prefs(); p != nil {
+		localFallback = kongproto.MeshInterfaceConfig{
+			StreamRevealEffect: p.Interface.StreamRevealEffect,
+			StreamRevealUnit:   p.Interface.StreamRevealUnit,
+		}
+	}
+	preserveUnsupportedRevealFields(&mp, localFallback)
+	kongrpc.NormalizeMeshProfile(&mp)
 	prevServerBase := s.serverProfile
 	if !s.loaded || mp.Revision > s.serverProfile.Revision ||
 		(mp.Revision == s.serverProfile.Revision && !prefs.MeshProfilesVisuallyEqual(s.serverProfile, mp)) {
@@ -292,6 +314,7 @@ func (s *ProfileSync) pushMeshProfileInline(gw Client, next, reqBase kongproto.M
 	if err := gw.CallNode(ctx, "", "config.mesh.set", map[string]any{"profile": next, "base": reqBase}, &out); err != nil {
 		return
 	}
+	preserveUnsupportedRevealFields(&out, next.Interface)
 	kongrpc.NormalizeMeshProfile(&out)
 	s.mu.Lock()
 	if s.gatewayGen != gen {
@@ -347,6 +370,7 @@ func (s *ProfileSync) drainMeshProfileQueue() {
 			return
 		}
 		if err == nil {
+			preserveUnsupportedRevealFields(&out, profile.Interface)
 			kongrpc.NormalizeMeshProfile(&out)
 			if out.Revision >= s.serverProfile.Revision {
 				s.serverProfile = out

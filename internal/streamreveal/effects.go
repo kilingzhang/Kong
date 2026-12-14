@@ -94,7 +94,7 @@ func forEachRunGlyph(runs []styledInlineRun, tr *Tracker, fn func(run styledInli
 				byteOff := r.StartByte + (gPos*byteSpan)/rc
 				grp, revealAt = tr.groupForByte(byteOff)
 				glyphStart = grp.RuneStart
-				if !grp.Space && grp.RuneEnd-grp.RuneStart > 1.1 && grp.ByteEnd > grp.ByteStart {
+				if tr.unit == UnitLetter && !grp.Space && grp.RuneEnd-grp.RuneStart > 1.1 && grp.ByteEnd > grp.ByteStart {
 					frac := clamp01(float64(byteOff-grp.ByteStart) / float64(grp.ByteEnd-grp.ByteStart))
 					glyphStart = grp.RuneStart + frac*(grp.RuneEnd-grp.RuneStart)
 				}
@@ -182,9 +182,9 @@ func renderBlurInBlock(c *ui.Context, _ resolvedBlockStyle, runs []styledInlineR
 		var col ui.Color
 		var sh ui.TextShadow
 		if blurStep > 0.08 {
-			crispFrac := float32(clamp01((u - 0.15) / 0.55))
+			crispFrac := float32(clamp01((u - 0.22) / 0.55))
 			col = safeSpanColor(r.Color, oStep*crispFrac)
-			sh = ui.NewTextShadow(0, 0, blurStep*2.0, safeSpanColor(r.Color, oStep*(0.92-0.30*crispFrac)))
+			sh = ui.NewTextShadow(0, 0, blurStep*2.0, safeSpanColor(r.Color, oStep*(0.95-0.28*crispFrac)))
 		} else {
 			col = safeSpanColor(r.Color, oStep)
 		}

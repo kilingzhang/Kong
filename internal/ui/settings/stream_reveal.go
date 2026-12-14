@@ -15,8 +15,11 @@ import (
 type streamRevealPreviewKey struct{}
 
 type streamRevealPreviewState struct {
-	seq     int
-	startAt time.Time
+	autoPlayed   bool
+	initedMotion bool
+	lastMotion   int
+	seq          int
+	startAt      time.Time
 }
 
 func (s *Controller) renderStreamRevealSettings(
@@ -33,6 +36,19 @@ func (s *Controller) renderStreamRevealSettings(
 	triggerPreview := func() {
 		previewSt.seq++
 		previewSt.startAt = c.Now()
+	}
+	if !previewSt.initedMotion {
+		previewSt.initedMotion = true
+		previewSt.lastMotion = *mMotion
+	} else if previewSt.lastMotion != *mMotion {
+		previewSt.lastMotion = *mMotion
+		if !disableMotion {
+			triggerPreview()
+		}
+	}
+	if !previewSt.autoPlayed && !disableMotion && c != nil && !c.Instant() {
+		previewSt.autoPlayed = true
+		triggerPreview()
 	}
 
 	kit.SettingsRule(c, p)
@@ -142,13 +158,7 @@ func (s *Controller) renderStreamRevealPreview(
 	if th := c.Theme(); th != nil {
 		dark = th.Dark
 	}
-	scale := float32(1.0)
-	switch kit.MotionMode(motionInt) {
-	case kit.MotionSnappy:
-		scale = 1.25
-	case kit.MotionOverdrive:
-		scale = 1.55
-	}
+	scale := kit.StreamRevealMotionScale(kit.MotionMode(motionInt))
 	primary, secondary, tertiary := kit.PixelAccents(dark, p)
 	cfg := streamreveal.Config{
 		Effect:          curEffect,
@@ -161,11 +171,19 @@ func (s *Controller) renderStreamRevealPreview(
 		AccentTertiary:  tertiary,
 	}
 
+	fullText := tx.StreamRevealPreviewText()
+	previewSrc := fullText
 	streaming := false
 	if !cfg.DisableMotion && !previewSt.startAt.IsZero() {
-		if c.Now().Sub(previewSt.startAt) < 180*time.Millisecond {
+		feedDur := time.Duration(float64(1350*time.Millisecond) / float64(max(scale, 1.0)))
+		elapsed := c.Now().Sub(previewSt.startAt)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		if elapsed < feedDur {
 			streaming = true
-			c.AnimationFrame()
+			progress := 0.08 + 0.92*(elapsed.Seconds()/feedDur.Seconds())
+			previewSrc = streamreveal.PreviewStreamSource(fullText, progress, cfg)
 		}
 	}
 
@@ -194,7 +212,10 @@ func (s *Controller) renderStreamRevealPreview(
 						Link:           p.Accent,
 					},
 				}
-				streamreveal.RenderMarkdownWithConfig(c, tx.StreamRevealPreviewText(), mdOpts, streaming, cfg)
+				mdEl := streamreveal.RenderMarkdownWithConfig(c, previewSrc, mdOpts, streaming, cfg)
+				if !cfg.DisableMotion && !previewSt.startAt.IsZero() && (streaming || !streamreveal.Revealed(mdEl)) {
+					c.AnimationFrame()
+				}
 			})
 			replayBtn := ui.ButtonBase(c.Key("interface-stream-reveal-replay")).
 				Height(26).Padding(0, 10).Radius(7).Shrink(0).

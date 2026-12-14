@@ -418,13 +418,7 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, kit.Palette, kit.UIMetrics) 
 }
 
 func (a *app) streamRevealConfig(c *ui.Context, p kit.Palette) streamreveal.Config {
-	scale := float32(1.0)
-	switch kit.MotionMode(a.motion) {
-	case kit.MotionSnappy:
-		scale = 1.25
-	case kit.MotionOverdrive:
-		scale = 1.55
-	}
+	scale := kit.StreamRevealMotionScale(kit.MotionMode(a.motion))
 	dark := c.Theme().Dark
 	primary, secondary, tertiary := kit.PixelAccents(dark, p)
 	return streamreveal.Config{

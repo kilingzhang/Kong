@@ -30,10 +30,11 @@ func TestAppearanceStreamRevealSettingsAndPreview(t *testing.T) {
 
 	// Switch to Decode via chip click and verify pref persists + preview animates and settles.
 	tt.Click("Decode")
-	tt.Advance(200 * time.Millisecond)
+	tt.Advance(250 * time.Millisecond)
 	if host.prefs.Interface.StreamRevealEffect != prefs.StreamRevealDecode {
 		t.Fatalf("expected StreamRevealEffect=%q after clicking Decode, got %q", prefs.StreamRevealDecode, host.prefs.Interface.StreamRevealEffect)
 	}
+	midPix := append([]byte(nil), tt.Image().Pix...)
 
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		_ = os.MkdirAll(dir, 0o755)
@@ -47,11 +48,22 @@ func TestAppearanceStreamRevealSettingsAndPreview(t *testing.T) {
 	}
 
 	// Settle preview cleanly (zero pending animation frames at rest).
-	for i := 0; i < 60 && tt.FramePending(); i++ {
+	for i := 0; i < 200 && tt.FramePending(); i++ {
 		tt.Advance(16 * time.Millisecond)
 	}
 	if tt.FramePending() {
 		t.Fatal("expected stream reveal preview to stop requesting frames once settled")
+	}
+	settledPix := tt.Image().Pix
+	differs := false
+	for i := range midPix {
+		if midPix[i] != settledPix[i] {
+			differs = true
+			break
+		}
+	}
+	if !differs {
+		t.Fatal("expected active settings preview frame to differ visibly from settled state")
 	}
 
 	// Switch chunk unit to Phrase.

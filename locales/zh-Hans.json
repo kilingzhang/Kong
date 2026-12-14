@@ -135,7 +135,7 @@
   "streamRevealUnitWord": "逐词",
   "streamRevealUnitPhrase": "逐句",
   "streamRevealReplay": "重播",
-  "streamRevealPreviewText": "流式输出 **Markdown** 与 `代码` 片段，阅读流畅自然。",
+  "streamRevealPreviewText": "流式输出 **Markdown** 与 `代码` 片段，按词句渐进显现，阅读节奏舒适。",
   "streamRevealDisabledByMotion": "开启上方的动画风格即可启用流式文字效果。",
   "menuAboutKong": "关于 Kong",
   "menuCheckUpdates": "检查更新…",

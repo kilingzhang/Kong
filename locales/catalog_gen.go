@@ -1422,11 +1422,11 @@ func (msgs Messages) StreamRevealReplay() string {
 	return Catalog.Format(msgs.locale, "streamRevealReplay", nil)
 }
 
-// StreamRevealPreviewText says "Streaming **Markdown** with `code` that reads smoothly."
+// StreamRevealPreviewText says "Streaming **Markdown** with `code` spans, arriving cleanly phrase by phrase."
 // in the language the app shows.
 func StreamRevealPreviewText() string { return In(i18n.Locale()).StreamRevealPreviewText() }
 
-// StreamRevealPreviewText says "Streaming **Markdown** with `code` that reads smoothly."
+// StreamRevealPreviewText says "Streaming **Markdown** with `code` spans, arriving cleanly phrase by phrase."
 // in the language of msgs.
 func (msgs Messages) StreamRevealPreviewText() string {
 	return Catalog.Format(msgs.locale, "streamRevealPreviewText", nil)
