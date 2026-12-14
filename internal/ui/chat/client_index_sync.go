@@ -128,6 +128,8 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 		}
 	case "agent_scheduled_tasks_changed":
 		return a.Host.ScheduledTasks().HandleServerEvent(gateway.LocalServerID, raw)
+	case "agent_bots_changed":
+		return a.Host.Bots().HandleServerEvent(gateway.LocalServerID, raw)
 	}
 	return false
 }

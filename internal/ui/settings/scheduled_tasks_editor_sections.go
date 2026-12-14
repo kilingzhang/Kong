@@ -13,7 +13,6 @@ import (
 )
 
 func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) []agentproto.Project {
-	_, _, cardColor, searchBg, _, _, _, _ := kit.SettingsSurfacesFor(t)
 	st := &s.SchedTasks
 	d := &st.EditorUI.Draft
 	d.DevicePlacement.SelectHost(d.ServerID)
@@ -47,7 +46,7 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 				d.Model = ""
 				d.Effort = ""
 				d.ServiceTier = ""
-				st.ClosePicker()
+				st.EditorUI.Picker.Close()
 				s.host.EnsureScheduledTaskModelCatalogsAsync(d.ServerID)
 			})
 		})
@@ -99,11 +98,7 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 		_, rawPID := kit.SplitServerEntityID(proj.ID)
 		projOpts = append(projOpts, kit.SelectOption{Value: rawPID, Label: s.host.ProjectDisplayName(tx, proj)})
 	}
-	wsOpts := []kit.SelectOption{
-		{Value: agentproto.ScheduledWorkspaceWorktree, Label: tx.SchedTaskWorkspaceWorktree()},
-		{Value: agentproto.ScheduledWorkspaceRoot, Label: tx.SchedTaskWorkspaceRoot()},
-		{Value: agentproto.ScheduledWorkspaceExistingWorktree, Label: tx.SchedTaskWorkspaceExisting()},
-	}
+	wsOpts := schedEditorWorkspaceOptions(tx)
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 			s.schedEditorField(c, p, tx.SchedTaskFieldProject(), func() {
@@ -126,6 +121,24 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 		})
 	})
 
+	s.renderSchedEditorWorkspaceDetails(c, p, tx)
+	s.renderSchedEditorPromptField(c, t, p, tx)
+	return projs
+}
+
+func schedEditorWorkspaceOptions(tx locales.Messages) []kit.SelectOption {
+	return []kit.SelectOption{
+		{Value: agentproto.ScheduledWorkspaceWorktree, Label: tx.SchedTaskWorkspaceWorktree()},
+		{Value: agentproto.ScheduledWorkspaceRoot, Label: tx.SchedTaskWorkspaceRoot()},
+		{Value: agentproto.ScheduledWorkspaceExistingWorktree, Label: tx.SchedTaskWorkspaceExisting()},
+	}
+}
+
+// renderSchedEditorWorkspaceDetails asks for the base branch of a new
+// worktree or the path of an existing checkout.
+func (s *Controller) renderSchedEditorWorkspaceDetails(c *ui.Context, p kit.Palette, tx locales.Messages) {
+	st := &s.SchedTasks
+	d := &st.EditorUI.Draft
 	if d.WorkspaceMode == agentproto.ScheduledWorkspaceWorktree {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.End).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
@@ -146,7 +159,12 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 				FillWidth().Disabled(st.EditorUI.EditorSaving)
 		})
 	}
+}
 
+func (s *Controller) renderSchedEditorPromptField(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages) {
+	_, _, cardColor, searchBg, _, _, _, _ := kit.SettingsSurfacesFor(t)
+	st := &s.SchedTasks
+	d := &st.EditorUI.Draft
 	s.schedEditorField(c, p, tx.SchedTaskFieldPrompt(), func() {
 		areaBg := searchBg
 		areaBorder := t.Text.Alpha(.18)
@@ -164,8 +182,6 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 			ta.Border(1.25, t.Accent.Alpha(.65))
 		}
 	})
-
-	return projs
 }
 
 func (s *Controller) renderSchedEditorModelAndRuntimeRow(c *ui.Context, _ *ui.Theme, p kit.Palette, tx locales.Messages, projs []agentproto.Project) {
@@ -173,8 +189,8 @@ func (s *Controller) renderSchedEditorModelAndRuntimeRow(c *ui.Context, _ *ui.Th
 	d := &st.EditorUI.Draft
 	boundToExisting := d.ThreadMode != agentproto.ScheduledThreadModeNewThread && d.SessionID != ""
 	controlsDisabled := st.EditorUI.EditorSaving || boundToExisting
-	if controlsDisabled && st.EditorUI.PickerOpen {
-		st.ClosePicker()
+	if controlsDisabled && st.EditorUI.Picker.Open {
+		st.EditorUI.Picker.Close()
 	}
 	s.renderScheduledTaskModelAndRuntimeRow(c, p, tx, st, projs, controlsDisabled)
 	if boundToExisting {

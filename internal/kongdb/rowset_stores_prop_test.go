@@ -149,6 +149,123 @@ func TestProp_ScheduledTasksSaveLoadRoundTrip(t *testing.T) {
 	})
 }
 
+// TestProp_BotsSaveLoadRoundTrip: SaveBotsState replaces every bot and the bot
+// metadata atomically. Unique ids and names load back newest first (ties by id
+// in byte order) with the metadata verbatim; a save that repeats an id or a name
+// is rejected and leaves the earlier bots and metadata untouched, so a bad write
+// never loses a bot's chat link or memory meta.
+func TestProp_BotsSaveLoadRoundTrip(t *testing.T) {
+	db := openPropDB(t)
+	genBot := rapid.Custom(func(t *rapid.T) BotRow {
+		return BotRow{
+			ID:            genExactID().Draw(t, "id"),
+			Name:          genExactID().Draw(t, "name"),
+			Enabled:       rapid.Bool().Draw(t, "enabled"),
+			ChatSessionID: genEdgeText().Draw(t, "chat"),
+			ProjectID:     genEdgeText().Draw(t, "project"),
+			DataJSON:      genEdgeText().Draw(t, "data"),
+			UpdatedAtMs:   rapid.Int64Range(-2, 4).Draw(t, "updated"),
+		}
+	})
+	rapid.Check(t, func(rt *rapid.T) {
+		resetPropDB(rt, db)
+		var wantRows []BotRow
+		wantMeta := ""
+		rt.Repeat(map[string]func(*rapid.T){
+			"save": func(rt *rapid.T) {
+				rows := rapid.SliceOfN(genBot, 0, 5).Draw(rt, "bots")
+				meta := rapid.OneOf(rapid.SampledFrom([]string{"", " \n", `{"usage":{}}`, " {} "}), genEdgeText()).Draw(rt, "meta")
+				err := db.SaveBotsState(rows, meta, genStampMs().Draw(rt, "now"))
+				if hasRepeat(rows, func(r BotRow) string { return r.ID }) || hasRepeat(rows, func(r BotRow) string { return r.Name }) {
+					expectError(rt, err, "SaveBotsState with a repeated id or name")
+					return
+				}
+				expectOK(rt, err, "SaveBotsState")
+				wantRows = append([]BotRow(nil), rows...)
+				sort.Slice(wantRows, func(i, j int) bool {
+					if wantRows[i].UpdatedAtMs != wantRows[j].UpdatedAtMs {
+						return wantRows[i].UpdatedAtMs > wantRows[j].UpdatedAtMs
+					}
+					return wantRows[i].ID < wantRows[j].ID
+				})
+				wantMeta = meta
+				if strings.TrimSpace(meta) == "" {
+					wantMeta = ""
+				}
+			},
+			"": func(rt *rapid.T) {
+				got, meta, err := db.LoadBotsState()
+				expectOK(rt, err, "LoadBotsState")
+				if !sameRows(got, wantRows) || meta != wantMeta {
+					rt.Fatalf("LoadBotsState = (%+v, %q)\nwant (%+v, %q)", got, meta, wantRows, wantMeta)
+				}
+			},
+		})
+	})
+}
+
+// TestRequestDecisionsSearchCorrectAndPrune covers the decision history bots read as evidence.
+func TestRequestDecisionsSearchCorrectAndPrune(t *testing.T) {
+	db := openPropDB(t)
+	resetPropDB(t, db)
+	rows := []RequestDecisionRow{
+		{RequestID: "r1", SessionID: "s1", ProjectID: "p1", Kind: "commandExecution", Subject: "pnpm test", Action: "allow", AnsweredBy: "user", RequestedAtMs: 10, AnsweredAtMs: 11},
+		{RequestID: "r2", SessionID: "s1", ProjectID: "p1", Kind: "commandExecution", Subject: "pnpm test --watch", Action: "allow", AnsweredBy: "bot:bot_a", Reason: "allowed 23 times", RequestedAtMs: 20, AnsweredAtMs: 21},
+		{RequestID: "r3", SessionID: "s2", ProjectID: "p2", Kind: "fileChange", Subject: "README.md", Action: "deny", AnsweredBy: "rule:rule_1", RequestedAtMs: 30, AnsweredAtMs: 31},
+		{RequestID: "r4", SessionID: "s1", ProjectID: "p1", Kind: "commandExecution", Subject: "git push origin main", Action: "deny", AnsweredBy: "bot:bot_b", RequestedAtMs: 40, AnsweredAtMs: 41},
+	}
+	for _, r := range rows {
+		if err := db.InsertRequestDecision(r); err != nil {
+			t.Fatalf("InsertRequestDecision(%s): %v", r.RequestID, err)
+		}
+	}
+	ids := func(got []RequestDecisionRow) string {
+		var parts []string
+		for _, r := range got {
+			parts = append(parts, r.RequestID)
+		}
+		return strings.Join(parts, ",")
+	}
+	cases := []struct {
+		f    RequestDecisionFilter
+		want string
+	}{
+		{RequestDecisionFilter{}, "r4,r3,r2,r1"},
+		{RequestDecisionFilter{ProjectID: "p1", Kind: "commandExecution", SubjectPrefix: "pnpm test"}, "r2,r1"},
+		{RequestDecisionFilter{AnsweredByPrefix: "bot:"}, "r4,r2"},
+		{RequestDecisionFilter{AnsweredBy: "bot:bot_a"}, "r2"},
+		{RequestDecisionFilter{BeforeMs: 31}, "r2,r1"},
+		{RequestDecisionFilter{Limit: 1}, "r4"},
+		{RequestDecisionFilter{SubjectPrefix: "%"}, ""},
+	}
+	for i, c := range cases {
+		got, err := db.SearchRequestDecisions(c.f)
+		if err != nil {
+			t.Fatalf("case %d: %v", i, err)
+		}
+		if ids(got) != c.want {
+			t.Errorf("case %d: got %q, want %q", i, ids(got), c.want)
+		}
+	}
+	changed, err := db.MarkRequestDecisionCorrected("r2", 99)
+	if err != nil || !changed {
+		t.Fatalf("MarkRequestDecisionCorrected = %v, %v", changed, err)
+	}
+	if again, _ := db.MarkRequestDecisionCorrected("r2", 100); again {
+		t.Fatal("a second correction must not change the row")
+	}
+	got, ok, err := db.GetRequestDecision("r2")
+	if err != nil || !ok || got.Correction != "should_have_asked" || got.CorrectedAtMs != 99 || got.Reason != "allowed 23 times" {
+		t.Fatalf("GetRequestDecision = %+v, %v, %v", got, ok, err)
+	}
+	if err := db.PruneRequestDecisions(2, 15); err != nil {
+		t.Fatalf("PruneRequestDecisions: %v", err)
+	}
+	if all, _ := db.SearchRequestDecisions(RequestDecisionFilter{}); ids(all) != "r4,r3" {
+		t.Fatalf("after prune = %q, want r4,r3", ids(all))
+	}
+}
+
 // TestProp_WorktreeLeasesReplaceListRoundTrip: ReplaceWorktreeLeases is an
 // atomic whole-set replace. Unique ids list back oldest first (ties by id in
 // byte order); a repeated id rejects the call and keeps the earlier leases, so

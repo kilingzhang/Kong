@@ -492,7 +492,7 @@ func historyImportSelectedIDs(candidates []agentproto.ExternalThreadCandidate, s
 }
 
 func historyImportImportable(proj agentproto.Project) bool {
-	return !proj.IsCreation() && proj.ArchivedAt == nil
+	return !proj.IsSystem() && proj.ArchivedAt == nil
 }
 
 func (s *Controller) HistoryImportProjectOptions(tx locales.Messages) []kit.SelectOption {

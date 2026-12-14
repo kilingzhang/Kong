@@ -136,6 +136,7 @@ type Host interface {
 	FetchCloudMeshPeerHosts(ctx context.Context) []applecloud.CloudNodeEntry
 	SystemDeviceNameLookup() func(context.Context) string
 	HandleScheduledTasksServerEvent(sid string, data json.RawMessage) bool
+	HandleBotsServerEvent(sid string, data json.RawMessage) bool
 	SetWorktreeSetupSnapshot(qualifiedSessionID string, snap *agentproto.WorktreeSetupSnapshot)
 	InvalidateThumbFreshnessForServer(sid string)
 	HandleServerOverlayUpdatedRaw(sid string, raw json.RawMessage)

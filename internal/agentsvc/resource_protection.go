@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"kong/internal/redact"
@@ -66,16 +67,23 @@ func (s *Service) ProtectSessionResources(ctx context.Context, event resourcedia
 	return s.advanceResourceProtection(ctx, incident, actions)
 }
 
+// resourceActionsState holds the resource protection actions the server
+// installs, with the lock that guards them.
+type resourceActionsState struct {
+	mu      sync.RWMutex
+	actions ResourceProtectionActions
+}
+
 func (s *Service) setResourceActions(actions ResourceProtectionActions) {
-	s.resourceActionsMu.Lock()
-	s.resourceActions = actions
-	s.resourceActionsMu.Unlock()
+	s.resourceActions.mu.Lock()
+	s.resourceActions.actions = actions
+	s.resourceActions.mu.Unlock()
 }
 
 func (s *Service) resourceProtectionActions() ResourceProtectionActions {
-	s.resourceActionsMu.RLock()
-	defer s.resourceActionsMu.RUnlock()
-	return s.resourceActions
+	s.resourceActions.mu.RLock()
+	defer s.resourceActions.mu.RUnlock()
+	return s.resourceActions.actions
 }
 
 // RestoreSessionResourceProtection installs process callbacks and reconciles unfinished incidents.

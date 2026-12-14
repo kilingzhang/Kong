@@ -92,13 +92,14 @@ func (w *Controller) RenderPhoneNodesTab(c *ui.Context, t *ui.Theme, p kit.Palet
 			kit.RenderMobileBottomScrollEdge(c, "phone-nodes-bottom-edge", kit.PhonePageCanvas(t.Dark, p), dockFadeH, w.IsDesktopPlatform(), w.host.Material() == 0)
 		}
 
-		w.renderPhoneNodesTopBar(c, phoneNodesTopBarArgs{
+		w.renderPhoneNodesTopBar(c, phoneTabTopBarArgs{
 			t: t, p: p, tx: tx, vp: vp, topInset: topInset, rowH: rowH, disableMotion: disableMotion,
 		})
 	})
 }
 
-type phoneNodesTopBarArgs struct {
+// phoneTabTopBarArgs carries what a phone home tab's top bar needs.
+type phoneTabTopBarArgs struct {
 	t             *ui.Theme
 	p             kit.Palette
 	tx            locales.Messages
@@ -108,7 +109,7 @@ type phoneNodesTopBarArgs struct {
 	disableMotion bool
 }
 
-func (w *Controller) renderPhoneNodesTopBar(c *ui.Context, args phoneNodesTopBarArgs) {
+func (w *Controller) renderPhoneNodesTopBar(c *ui.Context, args phoneTabTopBarArgs) {
 	t, p, tx, vp := args.t, args.p, args.tx, args.vp
 	topInset, rowH, disableMotion := args.topInset, args.rowH, args.disableMotion
 	totalTopH := topInset + rowH

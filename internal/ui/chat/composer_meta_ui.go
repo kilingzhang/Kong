@@ -370,21 +370,25 @@ func (a *Controller) renderComposerMetaRightCluster(c *ui.Context, args composer
 	})
 
 	rightCluster := func() {
-		sandbox := a.AgentSandboxSelect(c.Key("composer-sandbox-"+blk.ID), t, p, tones, tx, AgentSandboxSelectProps{
-			ServerID:  args.MetaSID,
-			Engine:    args.EffEngine,
-			Cwd:       args.ProjRoot,
-			Selected:  &pv.PickerUI.SandboxOverride,
-			Effective: args.EffSandbox,
-			IconOnly:  args.CompactSideChat,
-			OnSelect: func(string) {
-				a.AgentRememberComposerSelection(blk, pv)
-				a.agentSyncSessionSelectionIfEligible(blk, pv)
-			},
-		})
-		sandbox.KeepFocus()
-		if a.Host.Viewport().DockedComposer {
-			sandbox.Shrink(1)
+		// A bot's permissions are a bot setting, raised only with a
+		// confirmation on its page, so its chat shows no permissions picker.
+		if !a.isBotChatBlock(blk) {
+			sandbox := a.AgentSandboxSelect(c.Key("composer-sandbox-"+blk.ID), t, p, tones, tx, AgentSandboxSelectProps{
+				ServerID:  args.MetaSID,
+				Engine:    args.EffEngine,
+				Cwd:       args.ProjRoot,
+				Selected:  &pv.PickerUI.SandboxOverride,
+				Effective: args.EffSandbox,
+				IconOnly:  args.CompactSideChat,
+				OnSelect: func(string) {
+					a.AgentRememberComposerSelection(blk, pv)
+					a.agentSyncSessionSelectionIfEligible(blk, pv)
+				},
+			})
+			sandbox.KeepFocus()
+			if a.Host.Viewport().DockedComposer {
+				sandbox.Shrink(1)
+			}
 		}
 		a.renderAgentContextRingControl(c, agentContextRingArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sv: sv, DisableMotion: args.DisableMotion})
 		if a.Host.Viewport().KeyboardOpen || (pv.CompFocus.ComposerFocused && (a.Host.UsesPhoneSessionRoot() || !a.Host.IsDesktopPlatform())) {
@@ -572,4 +576,13 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 			a.applyComposerSelectionReset(blk, pv)
 		},
 	})
+}
+
+// isBotChatBlock reports whether blk shows a bot's permanent chat.
+func (a *Controller) isBotChatBlock(blk *kit.UIBlock) bool {
+	if blk == nil || blk.SessionID == "" {
+		return false
+	}
+	sess, ok := a.AgentFindSession(blk.SessionID)
+	return ok && sess.IsBotChat()
 }

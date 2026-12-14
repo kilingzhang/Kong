@@ -198,6 +198,7 @@ type serviceEventCallbacks struct {
 	onProviderStatusChanged func(agentproto.ProviderStatusSnapshot)
 	onRateLimitsUpdated     func(kongproto.ProviderAccountLimits)
 	onScheduledTasksChanged func(agentproto.ScheduledTaskListResult)
+	onBotsChanged           func(agentproto.BotListResult)
 	onDraftChanged          func(agentproto.DraftEvent)
 	webhookBaseURLFn        func() string
 }

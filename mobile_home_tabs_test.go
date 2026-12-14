@@ -188,7 +188,7 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	if got := a.wsCtrl().PhoneShell.Tab; got != kit.PhoneTabPulse {
 		t.Fatalf("expected cold-start auto-seed to open Pulse tab, got %v", got)
 	}
-	for _, lbl := range []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabNodes(), tx.MobileTabUsage()} {
+	for _, lbl := range []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabNodes(), tx.MobileTabUsage()} {
 		node, ok := tt.AccessByRole(ui.RoleTab, lbl)
 		if !ok || node.Bounds.W < kit.MinTouchTarget || node.Bounds.H < kit.MinTouchTarget {
 			t.Fatalf("dock tab %q touch target invalid: found=%v bounds=%+v", lbl, ok, node.Bounds)
@@ -230,12 +230,13 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	a.prefs.Interface.Scheme = darkPrevScheme
 	tt.Frame()
 
-	// Switch dock tabs and verify unified top-bar theme/settings utilities across all 4 tabs.
+	// Switch dock tabs and verify unified top-bar theme/settings utilities across all five tabs.
 	for _, tc := range []struct {
 		lbl string
 		tab kit.PhoneRootTab
 	}{
 		{tx.MobileTabSessions(), kit.PhoneTabSessions},
+		{tx.MobileTabBots(), kit.PhoneTabBots},
 		{tx.MobileTabNodes(), kit.PhoneTabNodes},
 		{tx.MobileTabUsage(), kit.PhoneTabUsage},
 		{tx.MobileTabPulse(), kit.PhoneTabPulse},
@@ -1662,7 +1663,7 @@ func TestMobileHomeTabsUsageTabRenderingAndInteractions(t *testing.T) {
 		t.Fatal("expected leaving Usage tab to clear LimitPopoverOpen")
 	}
 
-	// Verify 4-tab English dock layout on compact 375x667 viewport.
+	// Verify the five-tab English dock layout on a compact 375x667 viewport.
 	a.prefs.Interface.Language = "en"
 	txEn := a.msg()
 	tt.SetSize(375, 667)
@@ -1673,6 +1674,7 @@ func TestMobileHomeTabsUsageTabRenderingAndInteractions(t *testing.T) {
 	tabLabels := []string{
 		txEn.MobileTabPulse(),
 		txEn.MobileTabSessions(),
+		txEn.MobileTabBots(),
 		txEn.MobileTabNodes(),
 		txEn.MobileTabUsage(),
 	}

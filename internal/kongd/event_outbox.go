@@ -35,6 +35,7 @@ var stateEvents = map[string]bool{
 	"usage_settings_changed":            true,
 	"device_state_changed":              true,
 	"agent_scheduled_tasks_changed":     true,
+	"agent_bots_changed":                true,
 	"agent_experimental_changed":        true,
 	"agent_archive_policy_changed":      true,
 	"kong_cli_changed":                  true,

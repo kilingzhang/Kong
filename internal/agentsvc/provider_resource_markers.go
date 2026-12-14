@@ -28,7 +28,7 @@ func (s *Service) AntigravityProfileRootDir() string {
 	return AntigravityProfileRootDir(s.stateDir)
 }
 
-// WriteAtomicSecretFile writes a 0600 secret/credential file atomically via temp file + rename.
+// WriteAtomicSecretFile writes a 0600 file atomically: temp file, fsync, rename. Credentials and bot files use it.
 func WriteAtomicSecretFile(path string, data []byte) error {
 	clean := filepath.Clean(path)
 	if err := os.MkdirAll(filepath.Dir(clean), 0700); err != nil {
@@ -50,6 +50,10 @@ func WriteAtomicSecretFile(path string, data []byte) error {
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		return err
 	}

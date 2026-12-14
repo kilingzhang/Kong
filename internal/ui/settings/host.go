@@ -330,6 +330,9 @@ type Host interface {
 	SetScheduledTasksError(serverID, errMsg string)
 	ScheduledTasksServerIDs() []string
 	DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session
+	// BotRoutineInfo names the bot a routine belongs to ("" when unknown) and
+	// reports whether the bot works in its own folder rather than a project.
+	BotRoutineInfo(serverID, botID string) (name string, ownFolder bool)
 	RefreshScheduledTasksAsync(serverID string)
 	UpsertScheduledTaskAsync(serverID string, input agentproto.ScheduledTaskUpsertInput, onDone func(agentproto.ScheduledTask, error))
 	SetScheduledTaskEnabledAsync(serverID, taskID string, enabled bool, onDone func(agentproto.ScheduledTask, error))

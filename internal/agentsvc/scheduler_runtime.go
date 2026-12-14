@@ -74,6 +74,7 @@ type activeTurnTracking struct {
 	isSchedulerTurn      bool
 	isScheduledOverride  bool
 	isSubagentWake       bool
+	origin               string // TurnOrigin* for the turn's first prompt
 	resourceDiagnosticID string
 	assistantText        strings.Builder
 	assistantSpans       []assistantTextSpan
@@ -309,6 +310,12 @@ func (s *Service) hasRegisteredSlashHandlers() bool {
 }
 
 func (s *Service) dispatchSlashCommand(ctx context.Context, sessionID, prompt string, hasNonText bool) (SlashCommandResult, error) {
+	// Goal, Orchestrator, and Swarm never run in a bot's chat or its decision
+	// chats: the bot schedules its own work through routines and bot work.
+	// The text reaches the bot as an ordinary message.
+	if sess, _, ok := s.store.FindSession(sessionID); ok && (sess.IsBotChat() || sess.IsBotDecisionChat()) {
+		return SlashCommandResult{}, nil
+	}
 	s.hooks.hookMu.RLock()
 	handlers := slices.Clone(s.hooks.slashHandlers)
 	s.hooks.hookMu.RUnlock()
@@ -624,6 +631,10 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 // across immediate queue drains, cross-engine steer handoffs, or scheduler post-turn
 // evaluation so the sidebar never flickers to Recents before the continuation turn starts.
 func (s *Service) beginPostTurnSettlement(cfg turnCompletionState, willDrainQueue, schedHandlesPostTurn bool) bool {
+	if s.takeBotQuietTurn(cfg.sessionID, cfg.turnID) {
+		// A bot turn that found nothing new never raises unread.
+		cfg.skipUnread = true
+	}
 	s.sched.schedMu.Lock()
 	h := s.sched.crossEngineSteerBySess[cfg.sessionID]
 	hasCrossSteer := h != nil && h.phase == crossEngineSteerStopping

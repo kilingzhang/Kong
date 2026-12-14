@@ -271,6 +271,8 @@ func RightPanelSurfaceIcon(kind string, filePath string) kit.IconRef {
 		return kit.RpSideChatIcon
 	case RPKindWire:
 		return kit.WireInspectorIcon
+	case RPKindBot:
+		return kit.BotIcon
 	default:
 		return kit.WorkspaceIcon
 	}

@@ -483,6 +483,18 @@ var (
 		)),
 	}
 
+	// BotIcon is a small robot head for bot surfaces and actions.
+	BotIcon = IconRef{
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="3" y="5" width="10" height="8" rx="2.25"/>` +
+				`<path d="M8 5V2.75"/><circle cx="8" cy="2.25" r=".6" fill="currentColor" stroke="none"/>` +
+				`<circle cx="6" cy="8.75" r=".85" fill="currentColor" stroke="none"/><circle cx="10" cy="8.75" r=".85" fill="currentColor" stroke="none"/>` +
+				`<path d="M6.5 11h3"/><path d="M1.75 8v2M14.25 8v2"/>` +
+				`</svg>`,
+		)),
+	}
+
 	// Project script 6-icon palette (play, test, lint, configure, build, debug).
 	ScriptPlayIcon = IconRef{
 		Symbol: "play",

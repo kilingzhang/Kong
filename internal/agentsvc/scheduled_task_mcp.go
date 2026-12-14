@@ -16,17 +16,6 @@ import (
 // a scheduled task above its own RuntimeMode permissions.
 var ErrScheduledTaskPermissionDenied = errors.New("scheduled task permission denied")
 
-func runtimeModeRank(mode string) int {
-	switch agentproto.NormalizeRuntimeMode(mode) {
-	case agentproto.RuntimeModeReadOnly:
-		return 0
-	case agentproto.RuntimeModeWorkspaceWrite:
-		return 1
-	default:
-		return 2 // RuntimeModeFullAccess
-	}
-}
-
 type mcpScheduledTaskSummary struct {
 	DeviceRequirements *kongproto.DeviceRequirements    `json:"device_requirements,omitempty"`
 	UserSelection      *agentproto.ExecutionProfile     `json:"user_selection,omitempty"`
@@ -79,13 +68,13 @@ func summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, includeWebhookU
 }
 
 func (s *Service) checkScheduledTaskCallerLimits(caller agentproto.Session, task agentproto.ScheduledTask) error {
-	callerRank := runtimeModeRank(caller.RuntimeMode)
-	if runtimeModeRank(task.RuntimeMode) > callerRank {
+	callerRank := agentproto.RuntimeModeRank(caller.RuntimeMode)
+	if agentproto.RuntimeModeRank(task.RuntimeMode) > callerRank {
 		return fmt.Errorf("%w: task runtime mode %q exceeds caller mode %q", ErrScheduledTaskPermissionDenied, task.RuntimeMode, caller.RuntimeMode)
 	}
 	if task.SessionID != "" {
 		if bound, _, ok := s.store.FindSession(task.SessionID); ok {
-			if runtimeModeRank(bound.RuntimeMode) > callerRank {
+			if agentproto.RuntimeModeRank(bound.RuntimeMode) > callerRank {
 				return fmt.Errorf("%w: bound session runtime mode %q exceeds caller mode %q", ErrScheduledTaskPermissionDenied, bound.RuntimeMode, caller.RuntimeMode)
 			}
 		}
@@ -304,7 +293,7 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller age
 	}
 
 	selection := caller.EffectiveUserSelection()
-	created, err := s.UpsertScheduledTask(ctx, agentproto.ScheduledTaskUpsertInput{
+	input := agentproto.ScheduledTaskUpsertInput{
 		UseDefaultDevice:   in.UseDefaultDevice,
 		DeviceRequirements: in.DeviceRequirements,
 		CommandID:          cmdID,
@@ -323,12 +312,19 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller age
 		RuntimeMode:        agentproto.NormalizeRuntimeMode(caller.RuntimeMode),
 		CreatedBy:          "agent",
 		CreationSource:     "mcp",
-	})
+	}
+	if caller.IsBotChat() {
+		// A task saved from a bot chat is that bot's routine and follows the
+		// bot's engine and model at run time.
+		input.BotID = caller.BotID
+		input.Engine, input.Model, input.ReasoningEffort, input.ServiceTier = "", "", "", ""
+	}
+	created, err := s.UpsertScheduledTask(ctx, input)
 	if err != nil {
 		return nil, err
 	}
 	// Expose webhook_url only on creation and only if caller is not read-only.
-	mayExposeWebhookURL := runtimeModeRank(caller.RuntimeMode) > runtimeModeRank(agentproto.RuntimeModeReadOnly)
+	mayExposeWebhookURL := agentproto.RuntimeModeRank(caller.RuntimeMode) > agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly)
 	return json.Marshal(summarizeScheduledTaskForMCP(created, mayExposeWebhookURL))
 }
 
@@ -432,7 +428,7 @@ func (s *Service) HandleRunScheduledTaskNowMCP(ctx context.Context, callerSessio
 		if !ok {
 			return nil, ErrSessionNotFound
 		}
-		if runtimeModeRank(c.RuntimeMode) <= runtimeModeRank(agentproto.RuntimeModeReadOnly) {
+		if agentproto.RuntimeModeRank(c.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
 			return nil, fmt.Errorf("%w: schedule_run requires workspace-write or full-access permissions", ErrScheduledTaskPermissionDenied)
 		}
 		caller = &c

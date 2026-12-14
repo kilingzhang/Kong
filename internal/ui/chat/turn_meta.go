@@ -151,6 +151,13 @@ func (sv *SessionView) ensureTurnMetaCache() {
 			continue
 		}
 		tid := it.TurnID
+		if isBotRoutineStart(it) {
+			flushChain()
+			activeRootTurnID = ""
+			activeChain = nil
+			activeSeen = nil
+			continue
+		}
 		if it.Kind == "user" {
 			if _, ok := sv.TurnCache.TurnFirstUserPtr[tid]; !ok {
 				sv.TurnCache.TurnFirstUserPtr[tid] = it
@@ -231,6 +238,10 @@ func agentRelayTurnChainFor(sv *SessionView, item *AgentRenderItem) ([]string, b
 		if it == nil {
 			continue
 		}
+		if isBotRoutineStart(it) {
+			isTrailing = false
+			break
+		}
 		if it.Kind == "user" {
 			if it.TurnID != "" && seen[it.TurnID] {
 				continue
@@ -255,6 +266,13 @@ func agentRelayTurnChainFor(sv *SessionView, item *AgentRenderItem) ([]string, b
 		}
 	}
 	return chain, isTrailing
+}
+
+// isBotRoutineStart reports the row a bot routine run opens with. The run is
+// its own turn, so it ends the user turn chain before it instead of adding
+// its hours to that turn's worked time.
+func isBotRoutineStart(it *AgentRenderItem) bool {
+	return it != nil && it.Kind == agentproto.TurnItemKindNotification && it.Source == agentproto.TurnItemSourceBotRoutine
 }
 
 func AgentTurnHasRealUser(sv *SessionView, turnID string) bool {

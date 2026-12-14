@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 5
+const CurrentSchemaVersion = 6
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -151,6 +151,50 @@ type ScheduledTaskRow struct {
 	Enabled     bool
 	DataJSON    string
 	UpdatedAtMs int64
+}
+
+// BotRow mirrors one row in bots.
+type BotRow struct {
+	ID            string
+	Name          string
+	Enabled       bool
+	ChatSessionID string
+	ProjectID     string
+	DataJSON      string
+	UpdatedAtMs   int64
+}
+
+// RequestDecisionRow mirrors one row in request_decisions.
+type RequestDecisionRow struct {
+	RequestID     string
+	SessionID     string
+	ProjectID     string
+	Kind          string
+	RiskLevel     string
+	RiskReason    string
+	Subject       string
+	Summary       string
+	Action        string
+	GrantScope    string
+	AnswersJSON   string
+	AnsweredBy    string
+	Reason        string
+	RequestedAtMs int64
+	AnsweredAtMs  int64
+	Correction    string
+	CorrectedAtMs int64
+}
+
+// RequestDecisionFilter narrows SearchRequestDecisions. Empty fields match everything.
+type RequestDecisionFilter struct {
+	ProjectID     string
+	Kind          string
+	SubjectPrefix string
+	AnsweredBy    string
+	// AnsweredByPrefix matches answered_by by prefix, such as "bot:".
+	AnsweredByPrefix string
+	BeforeMs         int64
+	Limit            int
 }
 
 // WorktreeLeaseRow mirrors one row in worktree_leases.

@@ -217,6 +217,16 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 			return fmt.Errorf("kongdb: record schema v5: %w", err)
 		}
 	}
+	if version < 6 {
+		// Bots, and the history of every answered pending request that bots
+		// read as evidence of the user's habits.
+		if _, err := tx.Exec(schemaV6BotsDDL); err != nil {
+			return fmt.Errorf("kongdb: apply schema v6: %w", err)
+		}
+		if _, err := tx.Exec(recordMigration, 6, now); err != nil {
+			return fmt.Errorf("kongdb: record schema v6: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("kongdb: commit schema: %w", err)
 	}

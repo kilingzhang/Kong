@@ -174,7 +174,8 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 			isRootPane = false
 		}
 	}
-	if isRootPane {
+	// A bot schedules its own work, so its chat offers no Goal, Orchestrator, or Swarm.
+	if isRootPane && !a.isBotChatBlock(blk) {
 		addBuiltIn(AgentSlashGoal, tx.AgentSlashGoalDesc(), tx.AgentSlashGoalDesc())
 		addBuiltIn(AgentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc()+" orc")
 		addBuiltIn(AgentSlashSwarm, tx.AgentSlashSwarmDesc(), tx.AgentSlashSwarmDesc())

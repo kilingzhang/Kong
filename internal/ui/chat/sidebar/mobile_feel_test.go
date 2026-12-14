@@ -121,8 +121,8 @@ func TestPhoneSessionsSwipeOpaqueBackingAndSegmentedFilters(t *testing.T) {
 						Palette: p, Radius: 26, Desktop: false, GlassMaterial: true,
 					})
 					dock.Children(func() {
-						labels := [4]string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabNodes(), tx.MobileTabUsage()}
-						icons := [4]kit.IconRef{kit.MobilePulseIcon, kit.MobileSessionsIcon, kit.MobileNodesIcon, kit.MobileUsageIcon}
+						labels := []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabNodes(), tx.MobileTabUsage()}
+						icons := []kit.IconRef{kit.MobilePulseIcon, kit.MobileSessionsIcon, kit.MobileBotsIcon, kit.MobileNodesIcon, kit.MobileUsageIcon}
 						for i := range labels {
 							tab := ui.Column(c).Grow(1).Height(44).Radius(22).Center().Gap(2)
 							fg := p.Text.Mix(p.Muted, 0.42)

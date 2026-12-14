@@ -24,12 +24,14 @@ func (sv *SessionView) CachedDisplayTurnsFor(activeTurnID string, resource *agen
 		sv.TurnCache.CachedTurnsLast == last &&
 		sv.TurnCache.CachedTurnsActiveID == activeTurnID &&
 		sv.TurnCache.CachedTurnsAnsweredLen == answeredLen &&
+		sv.TurnCache.CachedTurnsBotWorkSeq == sv.Disclosures.BotWorkSeq &&
 		sv.TurnCache.CachedResourceDiagnosis == diagnosis &&
 		sv.TurnCache.CachedDisplayTurns != nil {
 		return sv.TurnCache.CachedDisplayTurns
 	}
 	items := filterProviderRetryNotices(ProjectResourceDiagnosticAnswers(sv.Items, diagnosis))
 	items = sv.projectAnsweredUserInputs(items)
+	items = projectBotReports(items, sv.Disclosures.BotWork, activeTurnID)
 	turns := GroupAgentDisplayTurns(GroupAgentTurnSegments(items, activeTurnID))
 	labels := make([]string, len(turns))
 	for i, turn := range turns {
@@ -41,6 +43,7 @@ func (sv *SessionView) CachedDisplayTurnsFor(activeTurnID string, resource *agen
 	sv.TurnCache.CachedTurnsLast = last
 	sv.TurnCache.CachedTurnsActiveID = activeTurnID
 	sv.TurnCache.CachedTurnsAnsweredLen = answeredLen
+	sv.TurnCache.CachedTurnsBotWorkSeq = sv.Disclosures.BotWorkSeq
 	sv.TurnCache.CachedResourceDiagnosis = diagnosis
 	sv.TurnCache.CachedDisplayTurns = turns
 	sv.TurnCache.CachedTurnLabels = labels

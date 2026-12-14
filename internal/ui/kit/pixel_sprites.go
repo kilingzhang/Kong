@@ -122,3 +122,8 @@ func DrawHD2DShockwaveBurst(pt *ui.Painter, ox, oy, raw, scale float32, dark boo
 func RenderHD2DStaggeredText(c *ui.Context, spec pixelart.StaggeredTextSpec) {
 	pixelart.RenderStaggeredText(c, spec)
 }
+
+// RenderPixelBotAvatar draws a bot's 9x9 face from its avatar seed.
+func RenderPixelBotAvatar(c *ui.Context, seed uint64, size float32, dark bool, p Palette, dimmed bool) ui.Element {
+	return pixelart.RenderBotAvatar(c, seed, size, toPixelArtPalette(dark, p), dimmed)
+}

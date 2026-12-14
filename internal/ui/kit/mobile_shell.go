@@ -16,6 +16,9 @@ const (
 	PhoneTabPulse
 	PhoneTabNodes
 	PhoneTabUsage
+	// PhoneTabBots comes last so stored tab values keep their meaning; the
+	// dock orders tabs on its own.
+	PhoneTabBots
 )
 
 // PhoneModalKind identifies mutually exclusive phone modal sheets.
@@ -68,6 +71,24 @@ type MobileHostCardItem struct {
 	IsLocal        bool
 	RDActive       bool
 	RunningCount   int
+}
+
+// MobileBotCardItem summarizes one bot for the phone Bots tab.
+type MobileBotCardItem struct {
+	ServerID       string
+	BotID          string
+	ChatSessionID  string
+	Name           string
+	Role           string
+	HostLabel      string
+	State          string
+	LatestHeadline string
+	NextRoutineAt  string
+	AvatarSeed     uint64
+	AttentionCount int
+	UnreadCount    int
+	Enabled        bool
+	Offline        bool
 }
 
 // MobileResidentRDInfo mirrors active remote desktop residency state for workspace/nodes UI without lateral imports.
@@ -238,9 +259,10 @@ const (
 	// phone, where icons sit beside their labels as in iOS's compact tab
 	// bar so the list keeps its height.
 	PhoneDockCompactHeight float32 = 40
-	// PhoneDockCompactMaxWidth caps the landscape tab pill so four tabs
-	// do not stretch across a wide phone in landscape.
-	PhoneDockCompactMaxWidth float32 = 460
+	// PhoneDockCompactMaxWidth caps the landscape tab pill so the five tabs
+	// keep their icon beside the label without stretching across a wide
+	// phone in landscape.
+	PhoneDockCompactMaxWidth float32 = 572
 )
 
 // PhonePageCanvas returns the recessed iOS insetGrouped page backdrop behind

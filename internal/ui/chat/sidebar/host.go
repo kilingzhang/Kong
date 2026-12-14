@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -324,6 +325,12 @@ type Host interface {
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
+
+	Bots() *agentchat.BotsController
+	OpenCreateBot()
+	OpenBotPage(chatSessionID string)
+	SetBotEnabled(serverID, botID string, enabled bool)
+	ConfirmDeleteBot(serverID, botID string)
 }
 
 // Controller manages the sidebar session list, project filter, project picker, and quick palette.

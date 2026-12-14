@@ -57,40 +57,43 @@ type RenderDetailMeta struct {
 
 // RenderItem represents a single normalized timeline entry in client view state.
 type RenderItem struct {
-	ID                 string
-	TurnID             string
-	Kind               string // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
-	Phase              string
-	Source             string
-	ProcessID          string
-	Text               string
-	ThoughtSummary     string
-	ThoughtText        string
-	Command            string
-	Cwd                string
-	Output             string
-	ExitCode           *int32
-	Actions            []agentproto.CommandActionMeta
-	Changes            []agentproto.FileChangeMeta
-	ToolServer         string
-	ToolName           string
-	McpApp             *agentproto.McpAppMeta
-	Query              string
-	Status             string // "running", "completed", "interrupted", "failed", "declined"
-	StartedAtMs        int64
-	CompletedAtMs      int64
-	DurationMs         int64
-	SentAtMs           int64
-	Completed          bool
-	Background         bool
-	Attachments        []string
-	Media              []agentproto.MediaInput
-	Skills             []agentproto.SkillInput
-	Mentions           []agentproto.MentionInput
-	Citations          *agentproto.MemoryCitationMeta
-	Subagents          []agentproto.SubagentStateMeta
-	SystemEvents       []agentproto.PendingSystemEvent
-	SchedulerEvent     *agentproto.SchedulerEventMeta
+	ID             string
+	TurnID         string
+	Kind           string // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
+	Phase          string
+	Source         string
+	ProcessID      string
+	Text           string
+	ThoughtSummary string
+	ThoughtText    string
+	Command        string
+	Cwd            string
+	Output         string
+	ExitCode       *int32
+	Actions        []agentproto.CommandActionMeta
+	Changes        []agentproto.FileChangeMeta
+	ToolServer     string
+	ToolName       string
+	McpApp         *agentproto.McpAppMeta
+	Query          string
+	Status         string // "running", "completed", "interrupted", "failed", "declined"
+	StartedAtMs    int64
+	CompletedAtMs  int64
+	DurationMs     int64
+	SentAtMs       int64
+	Completed      bool
+	Background     bool
+	Attachments    []string
+	Media          []agentproto.MediaInput
+	Skills         []agentproto.SkillInput
+	Mentions       []agentproto.MentionInput
+	Citations      *agentproto.MemoryCitationMeta
+	Subagents      []agentproto.SubagentStateMeta
+	SystemEvents   []agentproto.PendingSystemEvent
+	SchedulerEvent *agentproto.SchedulerEventMeta
+	// Folded holds the rows a timeline projection merged into this one (a
+	// bot chat's run of quiet reports).
+	Folded             []*RenderItem
 	SessionProposal    *agentproto.SessionProposalMeta
 	AnsweredInput      *agentproto.AnsweredInputRecord
 	ExtensionOverlays  map[string]*agentproto.TurnItemOverlay
@@ -280,16 +283,20 @@ type SessionDisclosureCore struct {
 	SchedPromptExpanded map[string]bool
 	ToolSectionOffsets  map[string][]float32
 	DisclosureExpandSeq uint64
-	TurnStartedAtMs     map[string]int64
-	TurnDurationMs      map[string]int64
-	TurnCompletedAtMs   map[string]int64
-	TraceWasRunning     map[string]bool
-	TraceCompletedAt    map[string]time.Time
-	TraceLiveElapsedMs  map[string]int64
-	TraceAutoInherited  map[string]bool
-	CopiedItemID        string
-	CopiedToolKey       string
-	CopiedToolAt        time.Time
+	// BotWork holds the bot chat turns whose work shows under their report,
+	// and the quiet runs shown one by one. BotWorkSeq changes on every toggle.
+	BotWork            map[string]bool
+	BotWorkSeq         uint64
+	TurnStartedAtMs    map[string]int64
+	TurnDurationMs     map[string]int64
+	TurnCompletedAtMs  map[string]int64
+	TraceWasRunning    map[string]bool
+	TraceCompletedAt   map[string]time.Time
+	TraceLiveElapsedMs map[string]int64
+	TraceAutoInherited map[string]bool
+	CopiedItemID       string
+	CopiedToolKey      string
+	CopiedToolAt       time.Time
 }
 
 // SessionSavedPaneState preserves per-session pane draft/override state when detaching a pane.
@@ -356,6 +363,7 @@ type SessionTurnCache struct {
 	CachedTurnsLast         *RenderItem
 	CachedTurnsActiveID     string
 	CachedTurnsAnsweredLen  int
+	CachedTurnsBotWorkSeq   uint64
 	CachedDisplayTurns      [][]TurnSegment
 	CachedTurnLabels        []string
 	CachedTraceSeq          uint64

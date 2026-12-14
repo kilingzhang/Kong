@@ -87,7 +87,8 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	}
 	threadMode := agentproto.EffectiveScheduledTaskThreadMode(active.ThreadMode, active.SessionID)
 
-	sessionID, turnID, dispatchErr := s.dispatchScheduledTaskRun(ctx, active, threadMode, prompt)
+	sessionID, turnID, dispatchErr := s.dispatchScheduledTaskRun(ctx, active, threadMode, botRoutinePrompt(active, prompt))
+	s.recordBotRoutineDispatchFailure(active, dispatchErr)
 
 	completedAt := s.currentTime()
 	completedAtISO := agentproto.FormatScheduledISO(completedAt)

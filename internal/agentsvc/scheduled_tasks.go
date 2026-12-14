@@ -397,6 +397,10 @@ func (s *Service) notifyScheduledTasksChanged() {
 	if changed && cb != nil {
 		cb(snap)
 	}
+	if changed {
+		// Routine counts and next run times are part of the bot list.
+		s.notifyBotsChangedSoon()
+	}
 }
 
 // ListScheduledTasks returns all scheduled tasks along with the server's time zone.
@@ -453,6 +457,10 @@ func (s *Service) UpsertScheduledTask(ctx context.Context, input agentproto.Sche
 		if err := input.DeviceRequirements.Validate(); err != nil {
 			return agentproto.ScheduledTask{}, err
 		}
+	}
+	input, err := s.prepareBotRoutineUpsert(input)
+	if err != nil {
+		return agentproto.ScheduledTask{}, err
 	}
 	title := strings.TrimSpace(input.Title)
 	if title == "" {
@@ -662,8 +670,10 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		UpdatedAt:          opts.nowISO,
 		NextRunAt:          opts.nextRunISO,
 		LastRunStatus:      agentproto.ScheduledRunStatusNever,
+		BotID:              strings.TrimSpace(opts.input.BotID),
 	}
 	if opts.existing != nil {
+		task.BotID = opts.existing.BotID
 		if task.DeviceRequirements == nil {
 			task.DeviceRequirements = agentproto.CloneDeviceRequirements(opts.existing.DeviceRequirements)
 		}

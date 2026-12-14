@@ -220,6 +220,12 @@ func registerBuiltInControlTools(
 }
 
 func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMod *goal.Module, orcMod *orchestrator.Module) {
+	_ = gw.SetToolHandler(ctrlmcp.ToolBotReport, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		if err := svc.RecordBotReport(caller.SessionID, args); err != nil {
+			return nil, err
+		}
+		return json.RawMessage(`{"ok":true}`), nil
+	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolGoalComplete, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := goalMod.HandleGoalComplete(ctx, caller.SessionID, args)
 		if err == nil {
@@ -377,6 +383,7 @@ func registerScheduleTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 		Description:   "Create or partially update a scheduled task (fixed_time, once, interval, or webhook). Omit scheduled_task_id to create; pass it to update only given fields (enabled=false pauses).",
 		InputSchema:   scheduledTaskDeviceSchema(json.RawMessage(`{"type":"object","properties":{"scheduled_task_id":{"type":"string"},"project_id":{"type":"string"},"title":{"type":"string"},"prompt":{"type":"string"},"enabled":{"type":"boolean"},"bind_to_current_session":{"type":"boolean"},"fresh_session":{"type":"boolean"},"client_request_id":{"type":"string"},"schedule":{"type":"object","properties":{"type":{"type":"string","enum":["fixed_time","once","interval","webhook"]},"time_of_day":{"type":"string"},"weekdays":{"type":"array","items":{"type":"integer","minimum":0,"maximum":6}},"run_at":{"type":"string"},"every_ms":{"type":"integer","minimum":60000}},"required":["type"]}}}`)),
 		ExposeToModel: exposeScheduledTaskTools,
+		ResolveRisk:   resolveScheduleSaveRisk,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
 	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := svc.HandleScheduleTaskMCP(ctx, caller.SessionID, args)
@@ -412,6 +419,15 @@ func registerScheduleTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 		res, err := svc.HandleDeleteScheduledTaskMCP(ctx, caller.SessionID, args)
 		return res, mapSchedMCPErr(ctrlmcp.ToolScheduleDelete, err)
 	})
+}
+
+// resolveScheduleSaveRisk asks the user before a bot or its work saves a
+// scheduled task, because routines spend the user's usage while they are away.
+func resolveScheduleSaveRisk(sess *agentproto.Session, _ json.RawMessage) agentproto.CapabilityRisk {
+	if sess != nil && sess.BotID != "" {
+		return agentproto.CapabilityRiskConfirm
+	}
+	return agentproto.CapabilityRiskWrite
 }
 
 type swarmAuthAdapter struct {

@@ -202,6 +202,7 @@ type CreateSessionOptions struct {
 	Ephemeral           bool
 	WorkspaceAttachMode string
 	ScheduledTaskID     string
+	BotID               string
 }
 
 // ErrRequestNotFound indicates a referenced pending interactive request no longer exists.

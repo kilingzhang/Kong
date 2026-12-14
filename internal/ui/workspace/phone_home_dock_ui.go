@@ -6,6 +6,13 @@ import (
 	"kong/locales"
 )
 
+// phoneDockTabLayout is how every dock tab lays out at the current width.
+type phoneDockTabLayout struct {
+	minW     float32
+	compact  bool
+	iconOnly bool
+}
+
 type phoneDockTabSpec struct {
 	key   string
 	tab   kit.PhoneRootTab
@@ -14,7 +21,7 @@ type phoneDockTabSpec struct {
 	badge string
 }
 
-// RenderPhoneHomePage renders the 4-tab phone root home page with its bottom
+// RenderPhoneHomePage renders the five-tab phone root home page with its bottom
 // Liquid Glass dock, floating New Task orb, and modal task sheet.
 func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
 	tx := w.host.Tx(c)
@@ -65,6 +72,8 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 				w.RenderPhoneNodesTab(c, t, p, m, headerH)
 			case kit.PhoneTabUsage:
 				w.host.MobileRenderUsageTab(c, t, p, m, headerH)
+			case kit.PhoneTabBots:
+				w.RenderPhoneBotsTab(c, t, p, m, headerH)
 			default:
 				w.Sidebar(c, t, p, m, headerH)
 			}
@@ -100,7 +109,7 @@ func (w *Controller) renderPhoneHomeDock(
 		Height(dockH).Gap(8).AlignItems(ui.Center).ZIndex(12).PassThrough()
 	if compact {
 		// Landscape keeps the pill and orb together in the middle instead
-		// of stretching four tabs across the whole phone.
+		// of stretching the tabs across the whole phone.
 		dock.Justify(ui.Center)
 	}
 	dock.Children(func() {
@@ -117,7 +126,7 @@ func (w *Controller) renderPhoneHomeDock(
 			GlassMaterial: w.host.Material() == 0,
 		})
 
-		tabs := [4]phoneDockTabSpec{
+		tabs := []phoneDockTabSpec{
 			{
 				key:   "phone-dock-tab-pulse",
 				tab:   kit.PhoneTabPulse,
@@ -130,6 +139,12 @@ func (w *Controller) renderPhoneHomeDock(
 				tab:   kit.PhoneTabSessions,
 				label: tx.MobileTabSessions(),
 				icon:  kit.MobileSessionsIcon,
+			},
+			{
+				key:   "phone-dock-tab-bots",
+				tab:   kit.PhoneTabBots,
+				label: tx.MobileTabBots(),
+				icon:  kit.MobileBotsIcon,
 			},
 			{
 				key:   "phone-dock-tab-nodes",
@@ -151,7 +166,9 @@ func (w *Controller) renderPhoneHomeDock(
 		if compact {
 			pillW = min(pillW, kit.PhoneDockCompactMaxWidth)
 		}
-		tabW := (pillW - 8 - 3*2) / 4
+		n := float32(len(tabs))
+		gaps := (n - 1) * 2
+		tabW := (pillW - 8 - gaps) / n
 		labelSize, labelNeed := float32(10.5), float32(0)
 		if compact {
 			labelSize = 12
@@ -164,6 +181,12 @@ func (w *Controller) renderPhoneHomeDock(
 			labelNeed = max(labelNeed, lw+4)
 		}
 		iconOnly := vp.WindowW > 0 && tabW < labelNeed
+		// At a large interface scale on a small phone five 44pt tabs no
+		// longer fit, so they share the pill instead of overflowing it.
+		tabMinW := float32(kit.MinTouchTarget)
+		if vp.WindowW > 0 && tabW < tabMinW {
+			tabMinW = max(float32(28), tabW)
+		}
 
 		pill.Children(func() {
 			activeIdx := 1
@@ -177,7 +200,7 @@ func (w *Controller) renderPhoneHomeDock(
 			if measuredPillW <= 40 {
 				measuredPillW = pillW
 			}
-			slotW := max(float32(0), (measuredPillW-8-3*2)/4)
+			slotW := max(float32(0), (measuredPillW-8-gaps)/n)
 			btnH := float32(44)
 			if compact {
 				btnH = kit.PhoneDockCompactHeight - 8
@@ -209,7 +232,7 @@ func (w *Controller) renderPhoneHomeDock(
 					ZIndex(0).PassThrough().IgnoreInput(true).AccessHidden(true)
 			}
 			for _, spec := range tabs {
-				w.renderPhoneHomeDockTab(c, t, p, spec, compact, iconOnly, disableMotion)
+				w.renderPhoneHomeDockTab(c, t, p, spec, phoneDockTabLayout{minW: tabMinW, compact: compact, iconOnly: iconOnly}, disableMotion)
 			}
 		})
 
@@ -233,16 +256,16 @@ func (w *Controller) renderPhoneHomeDockTab(
 	t *ui.Theme,
 	p kit.Palette,
 	spec phoneDockTabSpec,
-	compact bool,
-	iconOnly bool,
+	layout phoneDockTabLayout,
 	disableMotion bool,
 ) {
+	minW, compact, iconOnly := layout.minW, layout.compact, layout.iconOnly
 	active := w.PhoneShell.Tab == spec.tab
 	btnH := float32(44)
 	if compact {
 		btnH = kit.PhoneDockCompactHeight - 8
 	}
-	btn := ui.ButtonBase(c.Key(spec.key)).Grow(1).MinWidth(kit.MinTouchTarget).Height(btnH).
+	btn := ui.ButtonBase(c.Key(spec.key)).Grow(1).MinWidth(minW).Height(btnH).
 		Radius(btnH / 2).Center().ZIndex(1).Role(ui.RoleTab).AccessSelected(active).Label(spec.label)
 
 	fg := p.Text.Mix(p.Muted, 0.42)
@@ -302,6 +325,8 @@ func (w *Controller) renderPhoneHomeDockTab(
 				w.host.ScrollSidebarListToTop(disableMotion)
 			case kit.PhoneTabNodes:
 				w.scrollPhoneStateToTop(&w.PhoneShell.NodesScroll, disableMotion)
+			case kit.PhoneTabBots:
+				w.scrollPhoneStateToTop(&w.PhoneShell.BotsScroll, disableMotion)
 			case kit.PhoneTabUsage:
 				w.host.MobileScrollUsageTabToTop(disableMotion)
 			}

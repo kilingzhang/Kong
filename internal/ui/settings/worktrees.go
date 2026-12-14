@@ -54,7 +54,7 @@ func (s *Controller) WorktreeScopeProjects(tx locales.Messages) []kit.SelectOpti
 	projs := make([]agentproto.Project, 0, len(raw))
 	nameCount := make(map[string]int, len(raw))
 	for _, proj := range raw {
-		if proj.IsCreation() || proj.ArchivedAt != nil {
+		if proj.IsSystem() || proj.ArchivedAt != nil {
 			continue
 		}
 		sid, _ := kit.SplitServerEntityID(proj.ID)

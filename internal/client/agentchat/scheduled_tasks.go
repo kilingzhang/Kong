@@ -330,7 +330,7 @@ func (c *ScheduledTasksController) ProjectsOnServer(serverID string) []agentprot
 	idx := c.host.IndexSnapshot()
 	out := make([]agentproto.Project, 0, len(idx.Projects))
 	for _, proj := range idx.Projects {
-		if proj.IsCreation() || proj.ArchivedAt != nil {
+		if proj.IsSystem() || proj.ArchivedAt != nil {
 			continue
 		}
 		owner, _ := c.host.SplitServerEntityID(proj.ID)

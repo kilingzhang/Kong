@@ -35,100 +35,17 @@ func (s *Controller) renderScheduledTaskModelAndRuntimeRow(
 	projs []agentproto.Project, controlsDisabled bool,
 ) {
 	d := &st.EditorUI.Draft
-	t := c.Theme()
-	secondary, tertiary := s.host.AgentChatTones(t, p)
-	_, _, _, _, _, _, segmentColor, _ := kit.SettingsSurfacesFor(t)
-	effEngine := agentproto.NormalizeEngine(d.Engine)
-	effModel := strings.TrimSpace(d.Model)
-	modelName := tx.AgentModelDefault()
-	if effModel != "" {
-		modelName = effModel
-		for _, opt := range s.ModelSelectOptionsForEngine(tx, d.ServerID, effEngine) {
-			if opt.Value == effModel {
-				modelName = opt.Label
-				break
-			}
-		}
-	} else if effEngine == agentproto.EngineAntigravity || effEngine == agentproto.EngineClaude {
-		if defMod, ok := s.ModelOptionForEngine(d.ServerID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
-			modelName = strings.TrimSpace(defMod.DisplayName)
-		}
-	}
-	recEffort := s.DefaultEffortForEngineModel(d.ServerID, effEngine, effModel)
-	shownEffort := strings.TrimSpace(d.Effort)
-	if shownEffort == "" {
-		shownEffort = recEffort
-	}
-	effortLbl := kit.AgentEffortLabel(tx, shownEffort)
-	isFast := s.ModelSupportsFastForEngine(d.ServerID, effEngine, effModel) && strings.EqualFold(strings.TrimSpace(d.ServiceTier), "fast")
-	taskCwd := scheduledTaskResolvedCwd(st, projs)
-
-	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(220).Children(func() {
-			s.schedEditorField(c, p, tx.SchedTaskFieldModel(), func() {
-				pill := kit.RenderSettingsModelEffortPill(c, t, p, tertiary, secondary, tx, kit.SettingsModelEffortPillOpts{
-					Key:         "sched-ed-model-effort",
-					Engine:      effEngine,
-					ModelName:   modelName,
-					EffortLabel: effortLbl,
-					IsFast:      isFast,
-					IsOpen:      st.EditorUI.PickerOpen,
-					Disabled:    controlsDisabled,
-					FillWidth:   true,
-				})
-				pill.OnClick(func() {
-					if controlsDisabled {
-						return
-					}
-					s.host.TouchHapticSelection(c)
-					if st.EditorUI.PickerOpen {
-						st.ClosePicker()
-					} else {
-						st.EditorUI.PickerOpen = true
-						st.EditorUI.PickerListOpen = false
-						st.EditorUI.PickerQuery = ""
-						st.EditorUI.PickerScope = effEngine
-						st.EditorUI.PickerOpenedAt = c.Now()
-						s.host.EnsureScheduledTaskModelCatalogsAsync(d.ServerID)
-					}
-				})
-				if st.EditorUI.PickerOpen && !controlsDisabled {
-					s.renderScheduledTaskModelEffortPopover(c, pill, tx, effEngine, effModel, shownEffort, isFast)
-				}
-			})
-		})
-		ui.Column(c).Shrink(0).Children(func() {
-			s.schedEditorField(c, p, tx.SchedTaskFieldRuntimeMode(), func() {
-				sandbox := s.host.RenderSandboxSelect(c, "sched-ed-runtime-mode", SandboxSelectOpts{
-					ServerID:  d.ServerID,
-					Engine:    effEngine,
-					Cwd:       taskCwd,
-					Selected:  &d.RuntimeMode,
-					Effective: d.RuntimeMode,
-				})
-				touch := kit.UsesTouchControls(c)
-				if touch {
-					sandbox.Height(34).Padding(0, 12).Radius(9).Disabled(controlsDisabled)
-					if controlsDisabled {
-						sandbox.Opacity(0.55)
-					} else if !sandbox.Pressed() && !kit.TouchHover(c, sandbox) {
-						bg := t.Text.Alpha(.06)
-						if t.Dark {
-							bg = t.Text.Alpha(.09)
-						}
-						sandbox.Background(bg)
-					}
-				} else {
-					sandbox.Height(28).Padding(0, 10).Radius(8).Border(1, t.Text.Alpha(0.12)).
-						Disabled(controlsDisabled)
-					if controlsDisabled {
-						sandbox.Opacity(0.55)
-					} else if !sandbox.Pressed() && !kit.TouchHover(c, sandbox) {
-						sandbox.Background(kit.SettingsButtonFill(t, segmentColor, false, false))
-					}
-				}
-			})
-		})
+	s.RenderModelRuntimeFields(c, p, tx, kit.ModelRuntimeFieldsOpts{
+		Key:         "sched-ed",
+		ServerID:    d.ServerID,
+		Cwd:         scheduledTaskResolvedCwd(st, projs),
+		Engine:      &d.Engine,
+		Model:       &d.Model,
+		Effort:      &d.Effort,
+		ServiceTier: &d.ServiceTier,
+		RuntimeMode: &d.RuntimeMode,
+		Picker:      &st.EditorUI.Picker,
+		Disabled:    controlsDisabled,
 	})
 }
 
@@ -143,11 +60,11 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 		if st.EditorUI.EditorSaving {
 			return
 		}
-		if st.EditorUI.PickerOpen {
-			st.ClosePicker()
+		if st.EditorUI.Picker.Open {
+			st.EditorUI.Picker.Close()
 			return
 		}
-		st.ClosePicker()
+		st.EditorUI.Picker.Close()
 		st.EditorUI.EditorOpen = false
 		st.EditorUI.EditorErr = ""
 	}
@@ -175,11 +92,18 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			ui.Column(c).FillWidth().Padding(14, 20, 10, 20).Gap(3).Shrink(0).Children(func() {
 				title := tx.SchedTaskEditorNewTitle()
-				if d.EditingID != "" {
+				switch {
+				case d.BotID != "":
+					title = s.routineEditorTitle(tx, d)
+				case d.EditingID != "":
 					title = tx.SchedTaskEditorEditTitle()
 				}
+				desc := tx.SchedTaskEditorDesc()
+				if d.BotID != "" {
+					desc = tx.BotsRoutineEditorDesc()
+				}
 				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.SchedTaskEditorDesc()).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, desc).FontSize(12).TextColor(p.Muted)
 			})
 			kit.SettingsRule(c, p)
 
@@ -191,8 +115,13 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 							ui.Text(c, st.EditorUI.EditorErr).FontSize(12).TextColor(p.Danger).Selectable()
 						})
 					}
-					projs := s.renderSchedEditorTargetAndWorkspaceFields(c, t, p, tx)
-					s.renderSchedEditorModelAndRuntimeRow(c, t, p, tx, projs)
+					if d.BotID != "" {
+						s.renderRoutineEditorFields(c, t, p, tx)
+						s.renderRoutineModelRow(c, p, tx)
+					} else {
+						projs := s.renderSchedEditorTargetAndWorkspaceFields(c, t, p, tx)
+						s.renderSchedEditorModelAndRuntimeRow(c, t, p, tx, projs)
+					}
 					kit.SettingsRule(c, p)
 					s.renderSchedEditorCadenceFields(c, p, tx)
 					kit.SettingsRule(c, p)
@@ -212,8 +141,11 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 				kit.SettingsButton(c, "sched-ed-cancel", p, tx.SchedTaskCancelAction()).
 					Disabled(st.EditorUI.EditorSaving).OnClick(cancel)
 				saveLabel := tx.SchedTaskCreateAction()
-				if d.EditingID != "" {
+				switch {
+				case d.EditingID != "":
 					saveLabel = tx.SchedTaskSaveAction()
+				case d.BotID != "":
+					saveLabel = tx.BotsAddRoutine()
 				}
 				if st.EditorUI.EditorSaving {
 					saveLabel = tx.SchedTaskSavingAction()
@@ -232,82 +164,6 @@ func (s *Controller) schedEditorField(c *ui.Context, p kit.Palette, label string
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text)
 		content()
 	})
-}
-
-func (s *Controller) renderScheduledTaskModelEffortPopover(
-	c *ui.Context, anchor ui.Element, tx locales.Messages,
-	effEngine, effModel, shownEffort string, isFast bool,
-) {
-	st := &s.SchedTasks
-	d := &st.EditorUI.Draft
-	open := st.EditorUI.PickerOpen
-	if !open {
-		return
-	}
-	s.host.RenderModelEffortPopover(c, anchor, ModelEffortPopoverOpts{
-		KeyID:           "sched-task",
-		AttachFrom:      ui.AnchorBottomStart,
-		AttachTo:        ui.AnchorTopStart,
-		ServerID:        d.ServerID,
-		Engine:          effEngine,
-		CanSwitchEngine: true,
-		Model:           effModel,
-		ShownEffort:     shownEffort,
-		FastMode:        isFast,
-		HasOverride:     d.Effort != "" || d.ServiceTier != "",
-		State: ModelEffortPickerState{
-			Open:           &open,
-			ListOpen:       &st.EditorUI.PickerListOpen,
-			Query:          &st.EditorUI.PickerQuery,
-			Scope:          &st.EditorUI.PickerScope,
-			FavOnly:        &st.EditorUI.PickerFavOnly,
-			Expanded:       &st.EditorUI.PickerExpanded,
-			OpenedAt:       &st.EditorUI.PickerOpenedAt,
-			StageChangedAt: &st.EditorUI.PickerStageChangedAt,
-		},
-		OnSelectModel: func(engine, model string, closePopover bool) {
-			normEngine := agentproto.NormalizeEngine(engine)
-			d.Engine = normEngine
-			d.Model = strings.TrimSpace(model)
-			if !s.ModelSupportsFastForEngine(d.ServerID, normEngine, d.Model) {
-				d.ServiceTier = ""
-			}
-			if d.Effort != "" {
-				valid := false
-				for _, opt := range s.EffortSelectOptionsForEngine(tx, d.ServerID, normEngine, d.Model) {
-					if opt.Value == d.Effort {
-						valid = true
-						break
-					}
-				}
-				if !valid {
-					d.Effort = ""
-				}
-			}
-			st.EditorUI.PickerListOpen = false
-			st.EditorUI.PickerQuery = ""
-			if closePopover {
-				open = false
-			}
-		},
-		OnSelectEffort: func(val string) {
-			d.Effort = strings.TrimSpace(val)
-		},
-		OnToggleFast: func(nextFast bool) {
-			if nextFast {
-				d.ServiceTier = "fast"
-			} else {
-				d.ServiceTier = ""
-			}
-		},
-		OnReset: func() {
-			d.Effort = ""
-			d.ServiceTier = ""
-		},
-	})
-	if !open {
-		st.ClosePicker()
-	}
 }
 
 func (s *Controller) renderWebhookEditorFields(c *ui.Context, p kit.Palette, tx locales.Messages, d *ScheduledTaskDraft, disabled bool) {
@@ -490,7 +346,8 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 		fail(tx.SchedTaskErrPromptRequired())
 		return
 	}
-	if strings.TrimSpace(d.ProjectID) == "" {
+	// A routine's bot supplies its folder.
+	if d.BotID == "" && strings.TrimSpace(d.ProjectID) == "" {
 		fail(tx.SchedTaskErrProjectRequired())
 		return
 	}
@@ -654,7 +511,8 @@ func (s *Controller) saveScheduledTaskUpsert(title, prompt string, ws agentproto
 	st := &s.SchedTasks
 	d := &st.EditorUI.Draft
 	input := agentproto.ScheduledTaskUpsertInput{
-		UseDefaultDevice:   d.EditingID != "" && d.DevicePlacement.Requirements == nil,
+		BotID:              d.BotID,
+		UseDefaultDevice:   (d.EditingID != "" || d.BotID != "") && d.DevicePlacement.Requirements == nil,
 		DeviceRequirements: agentproto.CloneDeviceRequirements(d.DevicePlacement.Requirements),
 		ID:                 d.EditingID,
 		RequireExisting:    d.EditingID != "",

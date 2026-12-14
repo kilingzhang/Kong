@@ -650,6 +650,11 @@ func (s *Service) runDueScheduledWork(ctx context.Context) {
 		if s.isClosed() {
 			break
 		}
+		if s.botRoutineDisabled(entry.task) {
+			// A disabled bot's routines keep their schedule and resume on time.
+			s.rescheduleMissedTask(entry.task, now, "")
+			continue
+		}
 		if agentproto.IsMissedFixedTimeRun(entry.task.Schedule, entry.dueAt, now) {
 			s.rescheduleMissedTask(entry.task, now, "Missed a scheduled run because the server was not running at that time.")
 			continue

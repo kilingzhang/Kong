@@ -131,7 +131,7 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 			return
 		}
 		sec := baseSec
-		sec.families, sec.sectionY = attention, 0
+		sec.families = attention
 		s.renderAgentAttentionShelf(c, sec)
 		return
 	case DesktopFilterRunning:
@@ -141,7 +141,7 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 			return
 		}
 		sec := baseSec
-		sec.families, sec.sectionY = running, 0
+		sec.families = running
 		s.renderDesktopRunningShelf(c, sec, "sidebar-running-filtered")
 		return
 	}
@@ -152,7 +152,7 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 			s.renderDesktopFilterEmptyState(c, baseSec)
 			return
 		}
-		curY := float32(0)
+		curY := baseSec.sectionY
 		hdrH := s.sidebarShelfHeaderHeight()
 		const shelfGap = float32(2)
 		if len(attention) > 0 {
@@ -175,7 +175,7 @@ func (s *Controller) renderDesktopSessionLists(c *ui.Context, args sidebarSessio
 		return
 	}
 
-	curY := float32(0)
+	curY := baseSec.sectionY
 	hdrH := s.sidebarShelfHeaderHeight()
 	drawerHdrH := s.h.TouchControlSize(c, RowHeight)
 	const shelfGap = float32(2)
@@ -413,7 +413,7 @@ func (s *Controller) BucketsSignature() uint64 {
 			flags |= 16
 			mix(uint64(*sess.SettledAt))
 		}
-		if sess.IsHiddenChild() {
+		if sess.IsHiddenChild() || sess.IsBotChat() {
 			flags |= 32
 		}
 		if sess.TurnStartedAt != nil {
@@ -647,6 +647,10 @@ func (s *Controller) renderSidebarListBody(c *ui.Context, a sidebarListBodyArgs)
 						t: t, p: p, sideTones: sideTones, m: m, tx: tx,
 						activeSessionID: activeSessionID, previews: &previews,
 						scrollY: scrollY, viewH: viewportH, sectionY: sectionStartY, drag: &dragFrame,
+					}
+					if bots, ok := s.botEntries(); ok {
+						s.renderBotsSection(c, baseSec, bots)
+						baseSec.sectionY += s.botsSectionHeight(c, m, bots) + listGap
 					}
 					s.renderAgentSidebarSessionLists(c, sidebarSessionListsArgs{
 						baseSec:   baseSec,

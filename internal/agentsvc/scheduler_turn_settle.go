@@ -403,6 +403,7 @@ func (s *Service) buildTurnOutcome(
 			outcome.SkipMissingReplyContinue = true
 		}
 		outcome.AssistantText = tr.assistantText.String()
+		outcome.Origin = tr.origin
 		outcome.TokensUsed = tr.tokensUsed
 		outcome.ControlSignal = tr.controlSignal
 		outcome.ControlPayload = tr.controlPayload
@@ -439,6 +440,9 @@ func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, ret
 }
 
 func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome TurnOutcome, retryPrompt string, willDrainQueue bool) {
+	// Reports and usage are recorded for every settled bot turn, even when a
+	// newer turn already started and the continuation hooks below are skipped.
+	s.handleBotTurnSettled(sessionID, outcome)
 	ctx := s.sched.schedCtx
 	if ctx == nil {
 		ctx = context.Background()

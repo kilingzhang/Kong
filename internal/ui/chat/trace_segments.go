@@ -685,7 +685,7 @@ func GroupAgentDisplayTurns(segs []AgentTurnSegment) [][]AgentTurnSegment {
 	var turns [][]AgentTurnSegment
 	var seenUserTurnIDs map[string]bool
 	for _, seg := range segs {
-		startsNewTurn := len(turns) == 0
+		startsNewTurn := len(turns) == 0 || isBotTimelineRow(seg.NotificationItem)
 		if !startsNewTurn && seg.UserItem != nil && !IsInternalSchedulerHandoffPrompt(seg.UserItem.Text) {
 			if seg.UserItem.Phase != "steer" {
 				startsNewTurn = true

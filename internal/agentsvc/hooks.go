@@ -139,6 +139,7 @@ type TurnOutcome struct {
 	IsRateLimited            bool                        `json:"is_rate_limited,omitempty"`
 	IsTransientFault         bool                        `json:"is_transient_fault,omitempty"`
 	SkipMissingReplyContinue bool                        `json:"-"`
+	Origin                   string                      `json:"origin,omitempty"` // TurnOrigin* of the turn's first prompt
 }
 
 // SettledAction describes the winning continuation, failover, or rest action from OnTurnSettled.

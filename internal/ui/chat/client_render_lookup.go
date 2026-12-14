@@ -223,22 +223,31 @@ func (a *Controller) ensureIndexDerivedCache() *indexDerivedCache {
 		return dc
 	}
 
+	// Bot folders are hidden from project lists and pickers; their sessions
+	// stay in the index and show the bot's name as their project.
 	hiddenCreation := false
+	hiddenBotFolder := false
 	userProjects := projects
 	for i := range projects {
 		if projects[i].IsCreation() && !a.creationEnabledForProject(projects[i].ID) {
 			hiddenCreation = true
-			break
+		}
+		if projects[i].IsBotWorkspace() {
+			hiddenBotFolder = true
 		}
 	}
-	if hiddenCreation {
+	if hiddenCreation || hiddenBotFolder {
 		userProjects = make([]agentproto.Project, 0, len(projects))
 		for _, proj := range projects {
+			if proj.IsBotWorkspace() {
+				continue
+			}
 			if !proj.IsCreation() || a.creationEnabledForProject(proj.ID) {
 				userProjects = append(userProjects, proj)
 			}
 		}
-	} else {
+	}
+	if !hiddenCreation {
 		for i := range sessions {
 			if sessions[i].IsCreation() && !a.creationEnabledForProject(sessions[i].ProjectID) {
 				hiddenCreation = true

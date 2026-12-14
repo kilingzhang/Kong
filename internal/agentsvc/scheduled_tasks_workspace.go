@@ -18,6 +18,7 @@ func (s *Service) createScheduledTaskSession(ctx context.Context, task agentprot
 		ReasoningEffort: task.ReasoningEffort, ServiceTier: task.ServiceTier,
 		RuntimeMode: task.RuntimeMode, ScheduledTaskID: task.ID,
 	}
+	s.botRoutineSessionOptions(task, &opts)
 	workspace := agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
 	if automaticTaskSelection(opts) {
 		strategy := agentproto.WorkspaceStrategy{Type: agentproto.WorkspaceStrategyLocal}

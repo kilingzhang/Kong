@@ -257,7 +257,7 @@ func (s *Controller) ClearTransientDialogs() {
 	s.ResetConfirm.Target = ""
 	s.Profiles.ClosePicker()
 	s.SchedTasks.FilterProjectID = ""
-	s.SchedTasks.ClosePicker()
+	s.SchedTasks.EditorUI.Picker.Close()
 	s.SchedTasks.EditorUI.EditorOpen = false
 	s.SchedTasks.EditorUI.EditorSaving = false
 	s.SchedTasks.EditorUI.EditorSaveSeq++

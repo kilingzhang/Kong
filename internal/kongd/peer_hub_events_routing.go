@@ -195,7 +195,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 		"draft_changed", "node_config_changed",
 		"device_state_changed",
 		"usage_settings_changed", "account_rate_limits_updated",
-		"agent_scheduled_tasks_changed",
+		"agent_scheduled_tasks_changed", "agent_bots_changed",
 		"worktree_setup_changed", "worktree_settings_changed",
 		"agent_experimental_changed", "agent_archive_policy_changed",
 		"session_overlay_updated", "server_settings_changed",

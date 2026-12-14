@@ -67,6 +67,9 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 				hdrPaneW = w.EstimatedCanvasWidth(c)
 			}
 		}
+		if _, isBot := w.botHeaderInfo(blk); isBot && (hdrPaneW <= 0 || hdrPaneW >= 220) {
+			w.renderBotChatHeaderActions(c, hc, actionGap)
+		}
 		w.host.ThreadDetailsRenderHeaderActions(c, TDHeaderActionsOpts{
 			Theme: t, Pal: p, Tx: tx, Layout: wl, Win: win, Blk: blk,
 			ActionTone: headerActionTone, ActionGap: actionGap, CanClosePane: canClosePane, LeafW: hdrPaneW,
@@ -159,6 +162,13 @@ func (w *Controller) appendCompactLeafOverflowActions(c *ui.Context, hc *leafHea
 		}
 	}
 	if w.NavA.CompactWorkspace {
+		if _, isBot := w.botHeaderInfo(blk); isBot {
+			sessID := blk.SessionID
+			overflow = append(overflow,
+				paneAction{label: tx.BotsNewChat(), run: func() { w.host.BotNewChat(sessID) }},
+				paneAction{label: tx.BotsPage(), run: func() { w.host.OpenBotPage(sessID) }},
+			)
+		}
 		if isRegularAgentChat {
 			if w.host.RDCanQuickOpen(blk.ID) {
 				overflow = append(overflow, paneAction{
@@ -453,4 +463,21 @@ func (w *Controller) renderCompactLeafInspectorPills(c *ui.Context, hc *leafHead
 			w.host.RDOpenForBlock(blk.ID)
 		})
 	}
+}
+
+// renderBotChatHeaderActions puts New chat and the bot page ahead of a bot
+// chat's thread actions.
+func (w *Controller) renderBotChatHeaderActions(c *ui.Context, hc *leafHeaderCtx, gap float32) {
+	p, tx, blk, tone := hc.p, hc.tx, hc.blk, hc.headerActionTone
+	sessID := blk.SessionID
+	ui.Row(c.Key("bot-hdr-actions-" + blk.ID)).Shrink(0).Gap(gap).AlignItems(ui.Center).Children(func() {
+		kit.LeafAction(c, p, tone, "bot-new-chat-"+blk.ID, kit.SquarePenIcon, tx.BotsNewChat(), func() {
+			w.TouchHapticSelection(c)
+			w.host.BotNewChat(sessID)
+		})
+		kit.LeafAction(c, p, tone, "bot-page-"+blk.ID, kit.BotIcon, tx.BotsPage(), func() {
+			w.TouchHapticSelection(c)
+			w.host.OpenBotPage(sessID)
+		})
+	})
 }

@@ -605,6 +605,8 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.renderPlatformQRScanner(c, p)
 	a.renderGlobalRemoteModals(c, p, false)
 	a.subsystems.simDevices.RenderFloatingMiniPlayer(c, t, p)
+	a.botsUI().RenderOverlays(c, p)
+	a.settingsCtrl().RenderWorkspaceOverlays(c, p)
 	a.shell().RenderFeedbackOverlay(c, p, false)
 	a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 	a.media().RenderEditorOverlayForWindow(c, t, p, false)

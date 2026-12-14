@@ -73,7 +73,7 @@ func isAutoArchiveSettledCandidate(sess agentproto.Session) bool {
 	if sess.ArchivedAt != nil || sess.SettledAt == nil || *sess.SettledAt <= 0 {
 		return false
 	}
-	if sess.IsHiddenChild() || sess.IsCreation() {
+	if sess.IsHiddenChild() || sess.IsCreation() || sess.IsBotChat() {
 		return false
 	}
 	if sess.PinnedAt != nil {

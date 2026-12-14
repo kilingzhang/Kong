@@ -898,6 +898,9 @@ func (a *Controller) renderChatPaneTurnSegments(
 			return
 		}
 		if seg.NotificationItem != nil {
+			if a.renderBotTimelineRow(c, botTimelineRowArgs{T: t, P: p, Tones: tones, Tx: tx, Sv: sv, BlockID: blk.ID, Session: sess, Item: seg.NotificationItem}) {
+				return
+			}
 			ownerSID, _ := kit.SplitServerEntityID(sess.ID)
 			targetBlockID := blk.ID
 			a.Host.Companion().RenderNotificationRow(c, companionui.NotificationRowArgs{

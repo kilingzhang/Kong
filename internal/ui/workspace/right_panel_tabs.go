@@ -82,7 +82,7 @@ func (w *Controller) syncBrowserTitle(s *RightPanelSurface) {
 func (w *Controller) tryReuseRightPanelSurface(wl *kit.WorkspaceLayout, rp *RightPanelPane, ownerChat *kit.UIBlock, args rightPanelOpenArgs) (string, bool) {
 	tx := w.host.Msg()
 	switch args.kind {
-	case RPKindFiles, RPKindDiff, RPKindPRs, RPKindWire:
+	case RPKindFiles, RPKindDiff, RPKindPRs, RPKindWire, RPKindBot:
 		for _, existing := range rp.Surfaces {
 			if existing.Kind == args.kind {
 				rp.ActiveSurfaceID = existing.ID
@@ -259,6 +259,8 @@ func (w *Controller) initNewRightPanelSurface(rp *RightPanelPane, ownerChat *kit
 		wl := w.EnsureLayout()
 		sid, root, _, _ := w.resolveRightPanelContext(wl, wl.Blocks[args.rpID], ownerChat)
 		w.ensureRightPanelPRs(args.rpID, rp, sid, root, false)
+	case RPKindBot:
+		surf.Title = tx.BotsPage()
 	case RPKindPRs:
 		surf.Title = tx.RpSurfaceLinkedPRs()
 		wl := w.EnsureLayout()

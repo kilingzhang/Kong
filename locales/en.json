@@ -8835,5 +8835,227 @@
   "workbenchNewDraftChat": "New Draft Chat",
   "workbenchRecentSessionsHeading": "Recent Chats",
   "workbenchNoMatchingSessions": "No chats in this directory yet",
-  "workbenchDiffNeedsDir": "Open a folder first to inspect Git changes"
+  "workbenchDiffNeedsDir": "Open a folder first to inspect Git changes",
+  "botsSectionTitle": "Bots",
+  "botsEmptyHint": "Bots watch your work and tell you what needs you.",
+  "botsCreate": "Create a bot",
+  "botsNewBotTooltip": "New bot",
+  "botsCreateDialogTitle": "New bot",
+  "botsCreateDialogDesc": "A bot keeps its own chat, instructions, and memory, and works while you are away.",
+  "botsTemplateChief": "Chief of staff",
+  "botsTemplateChiefDesc": "Watches all your work, briefs you each morning, and answers routine requests the way you would.",
+  "botsTemplateBlank": "Blank bot",
+  "botsTemplateBlankDesc": "Starts empty. Tell it what to watch in its instructions.",
+  "botsFieldName": "Name",
+  "botsFieldNamePlaceholder": "Chief of staff",
+  "botsFieldRole": "Role",
+  "botsFieldRolePlaceholder": "What it does, in a few words",
+  "botsFieldHome": "Runs on",
+  "botsFieldProject": "Project",
+  "botsOwnFolder": "Its own folder",
+  "botsFieldDecidesFor": "Decides for",
+  "botsDecidesForDesc": "Requests it may answer for you, based on what it has learned you allow.",
+  "botsDecidesNone": "Nobody",
+  "botsDecidesOwn": "Its own work",
+  "botsDecidesAll": "Everything",
+  "botsQuietHours": "Quiet hours",
+  "botsQuietHoursDesc": "Phone alerts wait until the window ends.",
+  "botsQuietFrom": "From",
+  "botsQuietUntil": "Until",
+  "botsEnabled": "Enabled",
+  "botsEnabledDesc": "A disabled bot skips its routines but keeps its chat.",
+  "botsStateWorking": "Working",
+  "botsStateNeedsYou": "Needs you",
+  "botsStateQuiet": "Quiet",
+  "botsStateDisabled": "Disabled",
+  "botsOffline": "Offline",
+  "botsNewChat": "New chat",
+  "botsPage": "Bot page",
+  "botsEnable": "Enable",
+  "botsDisable": "Disable",
+  "botsDelete": "Delete bot",
+  "botsDeleteConfirmTitle": "Delete {bot}?",
+  "@botsDeleteConfirmTitle": {
+    "placeholders": {
+      "bot": {
+        "type": "String"
+      }
+    }
+  },
+  "botsDeleteConfirmDesc": "Its chat, routines, memory, and instructions go away. Sessions it started stay.",
+  "botsDeleteAction": "Delete",
+  "botsCancel": "Cancel",
+  "botsCreateAction": "Create",
+  "botsCreating": "Creating…",
+  "botsSave": "Save",
+  "botsSaving": "Saving…",
+  "botsSaved": "Saved",
+  "botsNameRequired": "Give the bot a name.",
+  "botsNameTaken": "Another bot already has this name.",
+  "botsTabInstructions": "Instructions",
+  "botsTabRoutines": "Routines",
+  "botsTabMemory": "Memory",
+  "botsTabDecisions": "Decisions",
+  "botsTabWork": "Work",
+  "botsTabSettings": "Settings",
+  "botsInstructionsDesc": "The bot reads these at the start of every turn.",
+  "botsInstructionsPlaceholder": "Tell the bot what to watch, how to report, and when to stay quiet.",
+  "botsInstructionsConflictTitle": "Instructions changed elsewhere",
+  "botsInstructionsConflictDesc": "A newer version was saved while you were editing.",
+  "botsKeepMine": "Keep mine",
+  "botsLoadLatest": "Load latest",
+  "botsUnsaved": "Unsaved changes",
+  "botsFilesRecreated": "Some of this bot's files were missing and were recreated empty.",
+  "botsWorkEmpty": "Sessions this bot starts appear here.",
+  "botsAvatar": "Avatar",
+  "botsRandomize": "Randomize",
+  "botsUsage7d": "Usage, last 7 days",
+  "botsUsageTokens": "{count} tokens",
+  "@botsUsageTokens": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "botsPhoneAlerts": "Phone alerts",
+  "botsPhoneAlertsOn": "On",
+  "botsPhoneAlertsOff": "Not set up",
+  "botsRaiseRuntimeTitle": "Give {bot} more access?",
+  "@botsRaiseRuntimeTitle": {
+    "placeholders": {
+      "bot": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRaiseRuntimeDesc": "From its next turn it runs with {mode}.",
+  "@botsRaiseRuntimeDesc": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRaiseRuntimeConfirm": "Allow",
+  "botsNextRoutine": "Next routine {time}",
+  "@botsNextRoutine": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGone": "This bot is no longer available.",
+  "botsRoleTooltipLine": "Role: {role}",
+  "@botsRoleTooltipLine": {
+    "placeholders": {
+      "role": {
+        "type": "String"
+      }
+    }
+  },
+  "botsStateTooltipLine": "State: {state}",
+  "@botsStateTooltipLine": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHostTooltipLine": "Runs on {host}",
+  "@botsHostTooltipLine": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "botsPhoneEmptyTitle": "No bots yet",
+  "botsAlertsPermissionTitle": "Let bots reach you when something needs you",
+  "botsAlertsAllow": "Allow",
+  "botsAttentionCount": "{count} need you",
+  "@botsAttentionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsUnreadCount": "{count} unread",
+  "@botsUnreadCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mobileTabBots": "Bots",
+  "botsTemplateChiefRole": "Keeps watch over all your work",
+  "sysNotifBotRoutineFmt": "Routine: {title}",
+  "@sysNotifBotRoutineFmt": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "botReportShowWork": "Show work",
+  "botReportHideWork": "Hide work",
+  "botReportNeedsYou": "Needs you",
+  "botReportUpdate": "Update",
+  "botReportNothing": "Nothing new",
+  "botReportLabel": "Report",
+  "botQuietOnceFmt": "Checked {time}, nothing new",
+  "@botQuietOnceFmt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "botQuietManyFmt": "Checked {count} times, {from} to {to}, nothing new",
+  "@botQuietManyFmt": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      },
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "botQuietShowEach": "Show each",
+  "botQuietCollapse": "Collapse",
+  "botsAddRoutine": "Add routine",
+  "botsRoutinesEmpty": "No routines yet. A routine runs on a schedule and reports only when something matters.",
+  "botsRoutineInChat": "Runs in this chat",
+  "botsRoutineAsWork": "Starts new work",
+  "botsRoutineWhere": "Where it runs",
+  "botsRoutineWhereDesc": "In the chat it keeps one thread of context. As new work it starts a fresh session each time.",
+  "botsRoutineBotOff": "Bot is off",
+  "botsRoutineEditorTitle": "Routine for {bot}",
+  "@botsRoutineEditorTitle": {
+    "placeholders": {
+      "bot": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRoutineEngineHint": "Leave the model empty to use the bot's model.",
+  "botsRoutineBadge": "Routine of {bot}",
+  "@botsRoutineBadge": {
+    "placeholders": {
+      "bot": {
+        "type": "String"
+      }
+    }
+  },
+  "mobilePulseBotsHeading": "Bots",
+  "botsRoutineBadgeUnknown": "Bot routine",
+  "botsRoutineChatModelHint": "Runs on the bot chat's model.",
+  "botsRoutineEditorDesc": "Runs on a schedule. The bot reports only when something matters."
 }

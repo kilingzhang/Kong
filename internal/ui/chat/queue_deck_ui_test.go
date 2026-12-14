@@ -54,6 +54,7 @@ func (h *queueDeckTestHost) NewMarkdownImageLoader(string, *kongrpc.Client, stri
 	return nil
 }
 func (h *queueDeckTestHost) ScheduledTasks() *agentchat.ScheduledTasksController { return h.tasks }
+func (h *queueDeckTestHost) Bots() *agentchat.BotsController                     { return nil }
 func (h *queueDeckTestHost) EngineDisplayLabel(_ locales.Messages, engine string) string {
 	if engine == "" {
 		return "Codex"

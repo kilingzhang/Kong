@@ -7,6 +7,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/hostsys"
 	mobileclient "kong/internal/client/mobile"
+	botsui "kong/internal/ui/bots"
 	browserui "kong/internal/ui/browser"
 	chat "kong/internal/ui/chat"
 	approvalsui "kong/internal/ui/chat/approvals"
@@ -174,6 +175,7 @@ type appFeatureSubsystems struct {
 	pendingOpenFiles []string
 	shell            *shellui.Controller
 	sidebar          *sidebarui.Controller
+	bots             *botsui.Controller
 	gwMgr            *gateway.Manager
 	launchOpts       LaunchOptions
 }

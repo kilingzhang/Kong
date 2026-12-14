@@ -15,6 +15,7 @@ import (
 // Canonical built-in control tool names exposed by the dynamically scoped gateway.
 const (
 	ToolGoalComplete     = agentproto.CtrlMCPToolGoalComplete
+	ToolBotReport        = agentproto.CtrlMCPToolBotReport
 	ToolPlanExit         = agentproto.CtrlMCPToolPlanExit
 	ToolPlanEnter        = agentproto.CtrlMCPToolPlanEnter
 	ToolSwarmManage      = "swarm_manage"
@@ -438,6 +439,7 @@ func builtInCoreToolDecls() []ToolDecl {
 
 func allBuiltInToolDecls() []ToolDecl {
 	base := builtInCoreToolDecls()
+	base = append(base, builtInBotToolDecls()...)
 	base = append(base, builtInSessionToolDecls()...)
 	base = append(base, builtInServiceToolDecls()...)
 	base = append(base, builtInUIToolDecls()...)

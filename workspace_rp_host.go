@@ -122,6 +122,25 @@ func (h *workspaceHost) RenderPanelSelectionOverlay(c *ui.Context, host ui.Eleme
 	})
 }
 
+func (h *workspaceHost) BotRenderPanelSurface(c *ui.Context, _ *ui.Theme, p kit.Palette, chatSessionID string, _ float32) {
+	h.a.botsUI().RenderPanelSurface(c, p, chatSessionID)
+}
+func (h *workspaceHost) BotPanelTitle(chatSessionID string) (string, bool) {
+	return h.a.botsUI().PanelTitle(chatSessionID)
+}
+func (h *workspaceHost) BotHeaderInfo(chatSessionID string) (workspace.BotHeaderInfo, bool) {
+	e, ok := h.a.bots().FindByChat(chatSessionID)
+	if !ok {
+		return workspace.BotHeaderInfo{}, false
+	}
+	return workspace.BotHeaderInfo{Name: e.Name, Role: e.Role, AvatarSeed: e.AvatarSeed, Dimmed: e.Offline || !e.Enabled}, true
+}
+func (h *workspaceHost) OpenBotPage(chatSessionID string) { h.a.openBotPage(chatSessionID) }
+func (h *workspaceHost) BotNewChat(chatSessionID string) {
+	if e, ok := h.a.bots().FindByChat(chatSessionID); ok {
+		h.a.bots().NewChatAsync(e.ServerID, e.ID, nil)
+	}
+}
 func (h *workspaceHost) WireSupportsEngine(engine string) bool {
 	return wireinspector.SupportsEngine(engine)
 }
@@ -449,3 +468,29 @@ func (h *workspaceHost) RDPauseIfEmbedded(rpID, surfID string) {
 func (h *workspaceHost) RDCloseIfEmbedded(rpID, surfID string, release bool) {
 	h.a.remoteDesktop().CloseIfEmbedded(rpID, surfID, release)
 }
+
+func (h *workspaceHost) MobileBotCards() ([]kit.MobileBotCardItem, bool) {
+	b := h.a.bots()
+	entries := b.All()
+	cards := make([]kit.MobileBotCardItem, 0, len(entries))
+	for _, e := range entries {
+		cards = append(cards, kit.MobileBotCardItem{
+			ServerID:       e.ServerID,
+			BotID:          e.ID,
+			ChatSessionID:  e.ChatSessionID,
+			Name:           e.Name,
+			Role:           e.Role,
+			HostLabel:      e.HostLabel,
+			State:          e.State,
+			LatestHeadline: e.LatestHeadline,
+			NextRoutineAt:  e.NextRoutineAt,
+			AvatarSeed:     e.AvatarSeed,
+			AttentionCount: e.AttentionCount,
+			UnreadCount:    e.UnreadCount,
+			Enabled:        e.Enabled,
+			Offline:        e.Offline,
+		})
+	}
+	return cards, len(cards) > 0 || b.AnyLoaded()
+}
+func (h *workspaceHost) MobileCreateBot() { h.a.botsUI().OpenCreate("") }

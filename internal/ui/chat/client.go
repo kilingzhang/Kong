@@ -201,6 +201,7 @@ type FrontendState struct {
 	ActionNotices        map[string]AgentActionNotice
 	StateDir             string
 	ScheduledTasks       *agentchat.ScheduledTasksController
+	Bots                 *agentchat.BotsController
 	LocalOptimistic      int
 	CosmosSeedOverride   uint64
 	BinCodex             agentCodexBinUIState

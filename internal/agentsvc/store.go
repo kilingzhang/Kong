@@ -889,6 +889,7 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 		WorktreeLeaseID:   strings.TrimSpace(opts.WorktreeLeaseID),
 		WorktreePath:      strings.TrimSpace(opts.WorktreePath),
 		ScheduledTaskID:   strings.TrimSpace(opts.ScheduledTaskID),
+		BotID:             strings.TrimSpace(opts.BotID),
 		AttachedWorkspace: attachedStateFromCreateOpts(opts),
 		ProviderThreads:   []agentproto.ProviderThreadBinding{},
 		Status:            "idle",

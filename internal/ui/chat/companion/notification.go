@@ -69,6 +69,8 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 			return tx.SysNotifExtensionEventFmt(src) + " · " + title, "", detail
 		}
 		return tx.SysNotifExtensionEventFmt(src), "", detail
+	case agentproto.TurnItemSourceBotRoutine:
+		return tx.SysNotifBotRoutineFmt(title), "", ""
 	case agentproto.TurnItemSourceSchedulerRelay:
 		switch strings.ToLower(detail) {
 		case "swarm":

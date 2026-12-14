@@ -16,6 +16,12 @@ const (
 	TurnItemSourceExtensionEvent = "extension_event"
 	// TurnItemSourceSchedulerRelay identifies an internal Goal/Orchestrator/Swarm relay or continuation turn.
 	TurnItemSourceSchedulerRelay = "scheduler_relay"
+	// TurnItemSourceBotRoutine identifies a bot routine run in the bot chat.
+	TurnItemSourceBotRoutine = "bot_routine"
+	// TurnItemSourceBotDecision identifies the pending request a bot decision side chat decides.
+	TurnItemSourceBotDecision = "bot_decision"
+	// TurnItemSourceBotCorrection identifies a correction the user sent to a bot.
+	TurnItemSourceBotCorrection = "bot_correction"
 )
 
 const (

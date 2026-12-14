@@ -40,6 +40,11 @@
    - `session_start` with `wake_when_done` keeps the watcher in `Lineage.WakeParentSessionID` until the parent's wakeup turn dispatches, including across server restarts (`ReconcilePendingSessionWakes`).
 8. **Session families**:
    - Root sessions linked by `SpawnedBySessionID`, `ForkedFromID`, or `WakeParentSessionID` group under their top visible ancestor in the sidebar. Manual grouping is stored as ID overrides (`SidebarSessionGroups`) without changing lineage. Settling a parent settles its grouped active children together, with an undo toast.
+9. **Bot chats and bot work** ([bots.md](bots.md)):
+   - A bot's permanent chat is a session with `Lineage.Kind = "bot"` and `BotID`, inside the bot's own folder project (`Meta.system = "bot"`). Bot chats are hidden from session lists and family grouping, never settled or auto-archived, and run with no scheduler module attached; Goal, Orchestrator, and Swarm slash commands reach the bot as plain text.
+   - Sessions a bot chat starts get the same `BotID` and `SpawnedBySessionID` = the chat, and form their own top-level families because the hidden chat is not a family root. A fork of a bot chat is an ordinary root session in the bot's folder without `BotID`.
+   - Every turn records its origin (`user`, `scheduled`, `system`, or `decision`) from its first prompt: `decision` in a bot's decision side chat, `scheduled` for a `bot_routine` envelope, `system` for other envelopes and scheduler module turns. `TurnOutcome.Origin` carries it to settle-time handlers, and `Service.TurnOrigin` reads it for an active turn.
+   - A routine is a scheduled task with `BotID`; it keeps that bot for life, runs its prompt wrapped in a `bot_routine` system event, and is skipped by the timer while its bot is disabled. `schedule_save` from a bot chat or bot work needs confirmation, and from a bot chat it saves a routine of that bot. Automated bot turns end with the `bot_report` control tool, which only bot chats and decision side chats see.
 
 ## 3. Session Services and Idle Reclamation
 

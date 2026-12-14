@@ -34,6 +34,7 @@ const (
 	RPKindRemoteDesktop = "remote-desktop"
 	RPKindSideChat      = "side-chat"
 	RPKindWire          = "wire-inspector"
+	RPKindBot           = "bot"
 
 	MainWindowMinWidth        = 360
 	MainWindowAutoResizeFloor = 900
@@ -101,6 +102,7 @@ type PhoneShellState struct {
 	ActiveModal            kit.PhoneModalKind
 	PulseScroll            ui.ScrollState
 	NodesScroll            ui.ScrollState
+	BotsScroll             ui.ScrollState
 	NewTask                NewMobileTaskDraft
 	NewTaskBranches        NewMobileTaskBranchState
 	TabAutoSeeded          bool
@@ -145,6 +147,14 @@ type WorkspaceResizeState struct {
 	GrabOffset float32
 	LastPtrPos float32
 	LastMoveAt time.Time
+}
+
+// BotHeaderInfo is what a bot chat's pane header shows in place of the title.
+type BotHeaderInfo struct {
+	Name       string
+	Role       string
+	AvatarSeed uint64
+	Dimmed     bool
 }
 
 // RightPanelSurface represents one tab inside a RightPanelPane.
@@ -436,6 +446,15 @@ type Host interface {
 	WireSupportsEngine(engine string) bool
 	WireFetchTrace(sessionID string, force bool)
 	WireRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32)
+
+	// BotRenderPanelSurface draws the bot page of the bot whose chat is chatSessionID.
+	BotRenderPanelSurface(c *ui.Context, t *ui.Theme, p kit.Palette, chatSessionID string, paneW float32)
+	// BotPanelTitle names the bot page tab of the bot whose chat is chatSessionID.
+	BotPanelTitle(chatSessionID string) (string, bool)
+	// BotHeaderInfo describes the bot whose chat is chatSessionID, for its pane header.
+	BotHeaderInfo(chatSessionID string) (BotHeaderInfo, bool)
+	OpenBotPage(chatSessionID string)
+	BotNewChat(chatSessionID string)
 	CloseWireInspectorBlock(blk *kit.UIBlock)
 
 	TerminalRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool)
@@ -528,6 +547,10 @@ type Host interface {
 	MobileActivateUsageTab()
 	MobileDeactivateUsageTab()
 	MobileScrollUsageTabToTop(disableMotion bool)
+	// MobileBotCards lists the bots of every connected host for the phone
+	// Bots tab. loaded is false until at least one host has answered.
+	MobileBotCards() (cards []kit.MobileBotCardItem, loaded bool)
+	MobileCreateBot()
 	SessionPinned(sessionID string) bool
 	ToggleSessionPin(sessionID string)
 	SessionCopyID(sessionID string) string

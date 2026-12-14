@@ -622,6 +622,12 @@ func (h *settingsHost) SetScheduledTasksError(serverID, errMsg string) {
 	h.a.scheduledTasks().StateForServer(serverID).Err = errMsg
 }
 func (h *settingsHost) ScheduledTasksServerIDs() []string { return h.a.scheduledTasks().ServerIDs() }
+func (h *settingsHost) BotRoutineInfo(serverID, botID string) (string, bool) {
+	if e, ok := h.a.bots().Find(serverID, botID); ok {
+		return e.Name, e.OwnProject
+	}
+	return "", true
+}
 func (h *settingsHost) DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session {
 	return h.a.scheduledTasks().DestinationSessionsForProject(serverID, rawProjectID)
 }

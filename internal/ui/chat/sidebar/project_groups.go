@@ -200,7 +200,7 @@ func (s *Controller) renderDesktopProjectGroupedLists(c *ui.Context, args sideba
 		}
 	}
 
-	curY := float32(0)
+	curY := baseSec.sectionY
 	hdrH := s.h.TouchControlSize(c, RowHeight)
 	const rowGap = float32(2)
 	for i := range groups {

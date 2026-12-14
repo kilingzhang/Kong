@@ -48,6 +48,18 @@ var (
 				`</svg>`,
 		)),
 	}
+	// MobileBotsIcon has no SF Symbol counterpart, so it draws its own robot
+	// head in the dock glyphs' stroke weight.
+	MobileBotsIcon = IconRef{
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="2.6" y="5" width="10.8" height="8.4" rx="2.4"/>` +
+				`<path d="M8 5V2.9"/><circle cx="8" cy="2.3" r=".75" fill="currentColor" stroke="none"/>` +
+				`<circle cx="5.9" cy="8.7" r=".95" fill="currentColor" stroke="none"/><circle cx="10.1" cy="8.7" r=".95" fill="currentColor" stroke="none"/>` +
+				`<path d="M6.5 11.1h3"/>` +
+				`</svg>`,
+		)),
+	}
 	MobileKeyboardIcon = IconRef{
 		Symbol: "keyboard",
 		Weight: sfsymbols.Medium,

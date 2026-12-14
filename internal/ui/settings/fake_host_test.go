@@ -443,7 +443,8 @@ func (f *fakeHost) SetScheduledTasksError(serverID, errMsg string) {
 	s.Err = errMsg
 	f.schedTasks[serverID] = s
 }
-func (f *fakeHost) ScheduledTasksServerIDs() []string { return []string{f.targetID} }
+func (f *fakeHost) ScheduledTasksServerIDs() []string         { return []string{f.targetID} }
+func (f *fakeHost) BotRoutineInfo(_, _ string) (string, bool) { return "", true }
 func (f *fakeHost) DestinationSessionsForProject(_, _ string) []agentproto.Session {
 	return f.active
 }

@@ -168,6 +168,8 @@ func (h *chatHost) ScheduledTasks() *agentchat.ScheduledTasksController { return
 func (h *chatHost) Gateway() gateway.Client              { return h.a.gateway() }
 func (h *chatHost) ActiveKongdClient() *kongrpc.Client   { return h.a.activeKongdClient() }
 
+func (h *chatHost) Bots() *agentchat.BotsController { return h.a.bots() }
+
 // WorkspaceHost methods
 func (h *chatHost) EnsureLayout() *kit.WorkspaceLayout    { return h.a.wsCtrl().EnsureLayout() }
 func (h *chatHost) WorkspaceLayout() *kit.WorkspaceLayout { return h.a.layout }

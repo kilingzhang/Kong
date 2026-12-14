@@ -572,20 +572,11 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		if err != nil {
 			return agentproto.Session{}, err
 		}
-		if spawnedByID != "" && spawnedByID != sess.ID && sess.Lineage.SpawnedBySessionID == "" {
-			if updated, snap, changed, uErr := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
-				if st.Lineage.SpawnedBySessionID == spawnedByID {
-					return false
-				}
-				st.Lineage.SpawnedBySessionID = spawnedByID
-				return true
-			}); uErr == nil {
-				sess = updated
-				if changed {
-					s.notifyIndexChanged(snap)
-				}
-			}
+		callerBotID := ""
+		if caller != nil {
+			callerBotID = caller.BotID
 		}
+		sess = s.adoptForkedSession(sess, spawnedByID, callerBotID)
 		if in.UseWorktree {
 			if in.WakeWhenDone && spawnedByID != "" {
 				s.registerSessionWakeOnDone(sess.ID, spawnedByID, sess.Title)
@@ -608,6 +599,9 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			RuntimeMode:         runtimeMode,
 			WorkspaceAttachMode: strings.TrimSpace(in.WorkspaceAttach),
 			DeviceRequirements:  agentproto.CloneDeviceRequirements(in.DeviceRequirements),
+		}
+		if caller != nil {
+			createOpts.BotID = caller.BotID
 		}
 		if spawnedByID != "" {
 			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID}
@@ -969,4 +963,35 @@ func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID st
 		"deleted": deleted,
 		"count":   len(deleted),
 	})
+}
+
+// adoptForkedSession records the session that asked for a fork and, when a
+// bot asked, the bot's ID, so work a bot started stays its work. It only
+// fills what is missing.
+func (s *Service) adoptForkedSession(sess agentproto.Session, spawnedByID, callerBotID string) agentproto.Session {
+	if spawnedByID == "" || spawnedByID == sess.ID {
+		return sess
+	}
+	if sess.Lineage.SpawnedBySessionID != "" && (callerBotID == "" || sess.BotID != "") {
+		return sess
+	}
+	updated, snap, changed, err := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+		changed := false
+		if st.Lineage.SpawnedBySessionID == "" {
+			st.Lineage.SpawnedBySessionID = spawnedByID
+			changed = true
+		}
+		if callerBotID != "" && st.BotID == "" {
+			st.BotID = callerBotID
+			changed = true
+		}
+		return changed
+	})
+	if err != nil {
+		return sess
+	}
+	if changed {
+		s.notifyIndexChanged(snap)
+	}
+	return updated
 }

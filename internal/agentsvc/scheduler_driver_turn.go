@@ -182,11 +182,11 @@ func (s *Service) beginTurnTracking(
 	isSchedulerTurn, isScheduledOverride bool,
 	diagnosisIDs ...string,
 ) {
-	if !isScheduledOverride {
-		if latest, _, ok := s.store.FindSession(sessionID); ok {
-			profile = latest.EffectiveUserSelection()
-		}
+	latest, _, found := s.store.FindSession(sessionID)
+	if !isScheduledOverride && found {
+		profile = latest.EffectiveUserSelection()
 	}
+	origin := turnOriginForPrompt(latest, prompt, isSchedulerTurn)
 	s.sched.schedMu.Lock()
 	if s.sched.turnTrackBySess == nil {
 		s.sched.turnTrackBySess = make(map[string]*activeTurnTracking)
@@ -196,6 +196,7 @@ func (s *Service) beginTurnTracking(
 		activeProfile:       profile.Clone(),
 		isSchedulerTurn:     isSchedulerTurn,
 		isScheduledOverride: isScheduledOverride,
+		origin:              origin,
 		startedAt:           time.Now(),
 	}
 	if len(diagnosisIDs) > 0 {

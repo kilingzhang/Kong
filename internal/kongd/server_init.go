@@ -133,6 +133,11 @@ func (s *Server) buildAgentServiceOptions(
 			s.broadcastAllLocked("agent_scheduled_tasks_changed", res)
 			s.mu.Unlock()
 		},
+		OnBotsChanged: func(res agentproto.BotListResult) {
+			s.mu.Lock()
+			s.broadcastAllLocked("agent_bots_changed", res)
+			s.mu.Unlock()
+		},
 		OnDraftChanged: func(ev agentproto.DraftEvent) {
 			s.mu.Lock()
 			s.broadcastAllLocked("draft_changed", ev)

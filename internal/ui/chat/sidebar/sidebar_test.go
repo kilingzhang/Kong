@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
@@ -30,6 +32,8 @@ func (r testSessionDragRef) SidebarDragIdentity() (string, string) {
 
 type testHost struct {
 	Host
+	bots        *agentchat.BotsController
+	botCalls    []string
 	sessions    []agentproto.Session
 	projects    []agentproto.Project
 	offline     map[string]bool
@@ -506,6 +510,13 @@ func (h *testHost) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, opt
 func (h *testHost) BindAdaptiveSheetGesture(_ *ui.Context, _, _ ui.Element, _ kit.AdaptiveSheetGestureOpts) bool {
 	return false
 }
+func (h *testHost) Bots() *agentchat.BotsController { return h.bots }
+func (h *testHost) OpenCreateBot()                  { h.botCalls = append(h.botCalls, "create") }
+func (h *testHost) OpenBotPage(chatID string)       { h.botCalls = append(h.botCalls, "page:"+chatID) }
+func (h *testHost) SetBotEnabled(sid, botID string, enabled bool) {
+	h.botCalls = append(h.botCalls, "enabled:"+botID+":"+strconv.FormatBool(enabled))
+}
+func (h *testHost) ConfirmDeleteBot(sid, botID string) { h.botCalls = append(h.botCalls, "delete:"+botID) }
 
 func TestBucketsSplitsAndCachesSessions(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)

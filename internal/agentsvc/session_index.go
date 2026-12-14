@@ -22,6 +22,9 @@ func (s *Service) updateTurnSession(sessionID string, mutate func(*agentproto.Se
 		s.applySessionBackgroundState(&enriched, s.backgroundTaskStateForSession(sessionID))
 		if notify(enriched, revision) {
 			s.rescheduleAutoArchive()
+			if enriched.BotID != "" {
+				s.notifyBotsChangedSoon()
+			}
 			return sess, nil
 		}
 	}

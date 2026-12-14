@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
@@ -817,6 +818,9 @@ func (a *app) triggerSidebarPullRefresh() {
 		a.invalidateAllWindows()
 		return
 	}
+	for _, t := range targets {
+		a.bots().RefreshForServerAsync(t.sid)
+	}
 
 	a.gwMgr().RunAgentRPC(func() {
 		// Each device's list shows as soon as it arrives, so a slow device
@@ -858,4 +862,16 @@ func (a *app) triggerSidebarPullRefresh() {
 			a.invalidateAllWindows()
 		})
 	})
+}
+
+func (h *sidebarHost) Bots() *agentchat.BotsController { return h.a.bots() }
+func (h *sidebarHost) OpenCreateBot()                  { h.a.botsUI().OpenCreate("") }
+func (h *sidebarHost) OpenBotPage(chatSessionID string) {
+	h.a.openBotPage(chatSessionID)
+}
+func (h *sidebarHost) SetBotEnabled(serverID, botID string, enabled bool) {
+	h.a.botsUI().SetEnabled(serverID, botID, enabled)
+}
+func (h *sidebarHost) ConfirmDeleteBot(serverID, botID string) {
+	h.a.botsUI().ConfirmDelete(serverID, botID)
 }

@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -61,6 +60,7 @@ type Options struct {
 	OnKongCLIStateChanged           func(agentproto.KongCLICommandState)
 	OnRateLimitsUpdated             func(kongproto.ProviderAccountLimits)
 	OnScheduledTasksChanged         func(agentproto.ScheduledTaskListResult)
+	OnBotsChanged                   func(agentproto.BotListResult)
 	OnDraftChanged                  func(agentproto.DraftEvent)
 	WebhookBaseURLFunc              func() string
 	// ResourceEvent observes provider process and work lifecycle transitions.
@@ -143,8 +143,7 @@ type Service struct {
 	resourceEvent      func(resourcediag.Event)
 	resourceMarkers    *resourcediag.SessionMarkers
 	resourceToolHelper string
-	resourceActionsMu  sync.RWMutex
-	resourceActions    ResourceProtectionActions
+	resourceActions    resourceActionsState
 	stallMonitor       *turnStallMonitor
 	locale             func() string
 	sessionServices    *services.Manager
@@ -173,6 +172,7 @@ type Service struct {
 	archiveSweep       archiveSweepState
 	drafts             *draftStore
 	schedTasks         *scheduledTaskManager
+	bots               *botManager
 	wt                 worktreeServiceState
 	sessionSearch      sessionSearchState
 }
@@ -221,6 +221,7 @@ func New(opts Options) (*Service, error) {
 			onDraftChanged:          opts.OnDraftChanged,
 			onRateLimitsUpdated:     opts.OnRateLimitsUpdated,
 			onScheduledTasksChanged: opts.OnScheduledTasksChanged,
+			onBotsChanged:           opts.OnBotsChanged,
 			webhookBaseURLFn:        opts.WebhookBaseURLFunc,
 		},
 		envProbes: serviceProbeState{
@@ -380,6 +381,7 @@ func (svc *Service) startRuntime(opts Options, recoveredSessions []agentproto.Se
 	svc.initExperimentalConfig()
 	svc.initAutoArchivePolicy()
 	svc.initScheduledTasks()
+	svc.initBots()
 }
 
 // startSessionServices creates and reconciles the per-session service manager.

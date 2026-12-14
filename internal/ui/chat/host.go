@@ -122,6 +122,7 @@ type SubsystemHost interface {
 	MobileRuntime() *mobileclient.Controller
 	ProfileSync() *gateway.ProfileSync
 	ScheduledTasks() *agentchat.ScheduledTasksController
+	Bots() *agentchat.BotsController
 	Gateway() gateway.Client
 	ActiveKongdClient() *kongrpc.Client
 }

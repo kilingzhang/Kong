@@ -309,6 +309,9 @@ func (h *gatewayHost) PairPendingMobileURLIfAny() {
 func (h *gatewayHost) HandleScheduledTasksServerEvent(sid string, data json.RawMessage) bool {
 	return h.a.scheduledTasks().HandleServerEvent(sid, data)
 }
+func (h *gatewayHost) HandleBotsServerEvent(sid string, data json.RawMessage) bool {
+	return h.a.bots().HandleServerEvent(sid, data)
+}
 func (h *gatewayHost) SetWorktreeSetupSnapshot(qsid string, snap *agentproto.WorktreeSetupSnapshot) {
 	h.a.worktreeUI().SetSetupSnapshot(qsid, snap)
 }

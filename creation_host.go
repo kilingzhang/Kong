@@ -537,6 +537,20 @@ func (h *scheduledTasksHost) EnsureModelCatalogsAsync(sid string) {
 	}
 }
 
+// botsHost adapts the app to agentchat.BotsHost. Bots use the same host set as scheduled tasks.
+type botsHost struct {
+	scheduledTasksHost
+}
+
+func (h *botsHost) ServerLabel(sid string) string { return h.a.gwMgr().ServerLabel(sid) }
+
+func (a *app) bots() *agentchat.BotsController {
+	if a.chatCtrl().State.Bots == nil {
+		a.chatCtrl().State.Bots = agentchat.NewBotsController(&botsHost{scheduledTasksHost{a: a}})
+	}
+	return a.chatCtrl().State.Bots
+}
+
 func (a *app) scheduledTasks() *agentchat.ScheduledTasksController {
 	if a.chatCtrl().State.ScheduledTasks == nil {
 		a.chatCtrl().State.ScheduledTasks = agentchat.NewScheduledTasksController(&scheduledTasksHost{a: a})

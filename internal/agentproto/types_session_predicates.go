@@ -14,6 +14,16 @@ func (s Session) IsSideChat() bool {
 	return s.Lineage.Kind == LineageKindSideChatFleeting
 }
 
+// IsBotChat reports whether the session is a bot's single permanent chat.
+func (s Session) IsBotChat() bool {
+	return s.Lineage.Kind == LineageKindBot
+}
+
+// IsBotDecisionChat reports whether the session is a side chat in which a bot decides one pending request.
+func (s Session) IsBotDecisionChat() bool {
+	return s.BotID != "" && s.IsSideChat() && s.SideChat != nil && s.SideChat.Purpose == SideChatPurposeBotDecision
+}
+
 // IsSwarmChild reports whether the session is a child worker spawned by Swarm.
 func (s Session) IsSwarmChild() bool {
 	return s.Lineage.Kind == LineageKindSwarmChild

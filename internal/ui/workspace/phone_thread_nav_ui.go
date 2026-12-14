@@ -25,6 +25,10 @@ type phoneThreadNavMeta struct {
 	engine      string
 	engineLabel string
 	wsCount     int
+	// bot describes the bot when the thread is a bot chat, whose title
+	// shows the avatar and name and opens the bot page.
+	bot   BotHeaderInfo
+	isBot bool
 	// rowW is the nav row's inner width, which decides whether the
 	// workspace pill keeps its label or folds to an icon.
 	rowW float32
@@ -223,6 +227,14 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 	meta.engine = effEngine
 	meta.engineLabel = engineLbl
 	meta.subtitle = strings.Join(parts, " · ")
+	if bot, ok := w.botHeaderInfo(meta.chatBlk); ok {
+		// A bot chat runs in the bot's own folder, so its branch says
+		// nothing; the role names what the bot is for.
+		meta.bot, meta.isBot = bot, true
+		meta.sessTitle = bot.Name
+		meta.agentTitle = false
+		meta.subtitle = bot.Role
+	}
 	meta.wsCount = w.countPhoneWorkspaceOpenTabs(win, meta.chatBlk)
 	return meta
 }
@@ -349,12 +361,20 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 	} else if kit.TouchHover(c, titleBtn) {
 		titleBtn.Background(p.Hover)
 	}
-	canOpenDetails := w.phoneThreadDetailsBlock(meta.menuBlk) && (meta.menuBlk.SessionID != "" || meta.subtitle != "" || meta.engine != "")
+	canOpenDetails := !meta.isBot && w.phoneThreadDetailsBlock(meta.menuBlk) && (meta.menuBlk.SessionID != "" || meta.subtitle != "" || meta.engine != "")
+	if meta.isBot {
+		titleBtn.Description(meta.bot.Role).Tooltip(tx.BotsPage())
+	}
 	titleBtn.Children(func() {
 		vis := ui.Column(c).FillWidth().MinWidth(0).Gap(1).AlignItems(ui.Start).Clip()
 		kit.ApplyTouchPressScaleTarget(c, titleBtn, vis, 0.96, disableMotion)
 		vis.Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				if meta.isBot {
+					ui.Box(c).Size(18, 18).Center().Shrink(0).Margin(0, 2, 0, 0).Children(func() {
+						kit.RenderPixelBotAvatar(c, meta.bot.AvatarSeed, 16, c.Theme().Dark, p, meta.bot.Dimmed)
+					})
+				}
 				if meta.agentTitle {
 					blockID := ""
 					if meta.chatBlk != nil {
@@ -404,7 +424,10 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 	})
 	titleBtn.OnClick(func() {
 		w.TouchHapticSelection(c)
-		if canOpenDetails {
+		if meta.isBot && meta.chatBlk != nil {
+			w.BlurFocusedInputs(c)
+			w.host.OpenBotPage(meta.chatBlk.SessionID)
+		} else if canOpenDetails {
 			w.BlurFocusedInputs(c)
 			w.host.ThreadDetailsOpenWorkspacePopover(c, meta.menuBlk.ID, "")
 		} else {
@@ -588,7 +611,10 @@ func (w *Controller) buildPhoneNavOverflowActions(
 				Run:   func() { w.host.ThreadDetailsOpenWorkspacePopover(c, targetBlkID, "") },
 			})
 		}
-		if blk.SessionID != "" {
+		if _, isBot := w.botHeaderInfo(blk); isBot {
+			appendSep()
+			items = append(items, w.buildPhoneBotChatActions(c, tx, blk.SessionID)...)
+		} else if blk.SessionID != "" {
 			var threadItems []kit.ActionSheetItem
 			sess, hasSess := w.host.FindSession(blk.SessionID)
 			turnRunning := hasSess && sess.HasActiveWork()
@@ -694,7 +720,7 @@ func (w *Controller) buildPhoneNavSessionFooterActions(
 		}
 	}
 	if wl != nil && win != nil && layer != nil && blk != nil && blk.SessionID != "" {
-		if sess, hasSess := w.host.FindSession(blk.SessionID); hasSess && !sess.HasActiveWork() {
+		if sess, hasSess := w.host.FindSession(blk.SessionID); hasSess && !sess.HasActiveWork() && !sess.IsBotChat() {
 			appendSep()
 			archIc := kit.AgentArchiveIcon
 			sid := blk.SessionID
@@ -855,4 +881,29 @@ func (w *Controller) renderPhoneThreadNavRenameSheet(
 			})
 		})
 	})
+}
+
+// buildPhoneBotChatActions replaces a bot chat's thread actions: the chat is
+// permanent, so it offers the bot page and a fresh context instead of pin,
+// rename, and archive.
+func (w *Controller) buildPhoneBotChatActions(c *ui.Context, tx locales.Messages, sessionID string) []kit.ActionSheetItem {
+	pageIc, chatIc, refIc := kit.BotIcon, kit.SquarePenIcon, kit.RefreshIcon
+	items := []kit.ActionSheetItem{
+		{Label: tx.BotsPage(), Icon: &pageIc, Run: func() { w.host.OpenBotPage(sessionID) }},
+		{Label: tx.BotsNewChat(), Icon: &chatIc, Run: func() { w.host.BotNewChat(sessionID) }},
+		{Label: tx.WorkspaceForceRefreshTooltip(), Icon: &refIc, Run: func() { w.host.ForceRefreshSession(sessionID) }},
+	}
+	if copyID := w.host.SessionCopyID(sessionID); copyID != "" {
+		copyIc := kit.CopyIcon
+		svcs := c.Services()
+		items = append(items, kit.ActionSheetItem{
+			Label: tx.AgentCopySessionID(),
+			Icon:  &copyIc,
+			Run: func() {
+				svcs.WriteClipboard(copyID)
+				w.host.QueueToast("success", tx.ServerCopied(), "")
+			},
+		})
+	}
+	return items
 }

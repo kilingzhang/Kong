@@ -151,6 +151,7 @@ func (h *stubGatewayHost) SystemDeviceNameLookup() func(context.Context) string 
 }
 func (h *stubGatewayHost) PairPendingMobileURLIfAny()                                         {}
 func (h *stubGatewayHost) HandleScheduledTasksServerEvent(string, json.RawMessage) bool       { return false }
+func (h *stubGatewayHost) HandleBotsServerEvent(string, json.RawMessage) bool                 { return false }
 func (h *stubGatewayHost) SetWorktreeSetupSnapshot(string, *agentproto.WorktreeSetupSnapshot) {}
 func (h *stubGatewayHost) InvalidateThumbFreshnessForServer(string)                           {}
 func (h *stubGatewayHost) HandleServerOverlayUpdatedRaw(string, json.RawMessage)              {}

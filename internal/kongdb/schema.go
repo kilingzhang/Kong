@@ -156,3 +156,41 @@ CREATE TABLE IF NOT EXISTS translation_cache (
 CREATE INDEX IF NOT EXISTS idx_translation_cache_last_used
     ON translation_cache(last_used_at_ms ASC);
 `
+
+// schemaV6BotsDDL adds bots and request decision history.
+const schemaV6BotsDDL = `
+CREATE TABLE IF NOT EXISTS bots (
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    chat_session_id TEXT NOT NULL,
+    project_id      TEXT NOT NULL,
+    data_json       TEXT NOT NULL,
+    updated_at_ms   INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bots_name ON bots(name);
+
+CREATE TABLE IF NOT EXISTS request_decisions (
+    request_id      TEXT PRIMARY KEY,
+    session_id      TEXT NOT NULL,
+    project_id      TEXT NOT NULL DEFAULT '',
+    kind            TEXT NOT NULL,
+    risk_level      TEXT NOT NULL DEFAULT '',
+    risk_reason     TEXT NOT NULL DEFAULT '',
+    subject         TEXT NOT NULL DEFAULT '',
+    summary         TEXT NOT NULL DEFAULT '',
+    action          TEXT NOT NULL,
+    grant_scope     TEXT NOT NULL DEFAULT '',
+    answers_json    TEXT NOT NULL DEFAULT '',
+    answered_by     TEXT NOT NULL,
+    reason          TEXT NOT NULL DEFAULT '',
+    requested_at_ms INTEGER NOT NULL,
+    answered_at_ms  INTEGER NOT NULL,
+    correction      TEXT NOT NULL DEFAULT '',
+    corrected_at_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_request_decisions_lookup
+    ON request_decisions(project_id, kind, answered_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_request_decisions_by
+    ON request_decisions(answered_by, answered_at_ms DESC);
+`

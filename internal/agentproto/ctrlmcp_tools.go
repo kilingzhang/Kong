@@ -3,6 +3,7 @@ package agentproto
 // Canonical control MCP tool names that belong on the direct long-timeout Codex MCP entry (#49422).
 const (
 	CtrlMCPToolGoalComplete    = "goal_complete"
+	CtrlMCPToolBotReport       = "bot_report"
 	CtrlMCPToolPlanEnter       = "plan_enter"
 	CtrlMCPToolPlanExit        = "plan_exit"
 	CtrlMCPToolSessionHandoff  = "session_handoff"
@@ -18,6 +19,7 @@ const (
 // exposed on the direct MCP entry and excluded from deferred/code-mode buckets (#49422).
 func CtrlMCPDirectToolNames() []string {
 	return []string{
+		CtrlMCPToolBotReport,
 		CtrlMCPToolGoalComplete,
 		CtrlMCPToolPlanEnter,
 		CtrlMCPToolPlanExit,

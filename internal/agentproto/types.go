@@ -123,8 +123,11 @@ const (
 	SessionRoleCoordinator = "coordinator"
 	SessionRoleWorker      = "worker"
 	SessionRoleVerifier    = "verifier"
+	// SessionRoleBot marks a bot's own system project (Project.Meta[ProjectMetaSystemKey]).
+	SessionRoleBot = "bot"
 
 	ProjectMetaSystemKey     = "system"
+	ProjectMetaBotIDKey      = "bot_id"
 	CreationProjectName      = "Kong"
 	CreationVirtualProjectID = "__creation_kong__"
 )
@@ -135,6 +138,7 @@ const (
 	LineageKindSideChatFleeting = "sidechat_fleeting"
 	LineageKindSwarmChild       = "swarm_child"
 	LineageKindSubagent         = "subagent"
+	LineageKindBot              = "bot"
 )
 
 // Canonical RuntimeMode values persisted on Schema v2 sessions.
@@ -297,13 +301,18 @@ type SessionLineage struct {
 	ForkedFromID        string `json:"forked_from_id,omitempty"`
 	SpawnedBySessionID  string `json:"spawned_by_session_id,omitempty"`
 	WakeParentSessionID string `json:"wake_parent_session_id,omitempty"`
-	Kind                string `json:"kind"` // "root" | "sidechat_fleeting" | "swarm_child" | "subagent"
+	Kind                string `json:"kind"` // "root" | "sidechat_fleeting" | "swarm_child" | "subagent" | "bot"
 	SwarmID             string `json:"swarm_id,omitempty"`
 	Role                string `json:"role,omitempty"` // "coordinator" | "worker" | "verifier" | "creation"
 }
 
+// SideChatPurposeBotDecision marks a bot's read-only side chat that decides one pending request.
+const SideChatPurposeBotDecision = "bot_decision"
+
 // SideChatState consolidates side-chat branching and parent merge-back fields on a Session.
 type SideChatState struct {
+	Purpose                  string   `json:"purpose,omitempty"`             // "" | SideChatPurposeBotDecision
+	DecisionRequestID        string   `json:"decision_request_id,omitempty"` // the request a bot decision side chat may answer
 	ForkPending              bool     `json:"fork_pending,omitempty"`
 	ForkedFromParent         bool     `json:"forked_from_parent,omitempty"`
 	OwnTurnIDs               []string `json:"own_turn_ids,omitempty"`
@@ -512,6 +521,16 @@ func (p Project) IsCreation() bool {
 	return p.Meta != nil && p.Meta[ProjectMetaSystemKey] == SessionRoleCreation
 }
 
+// IsBotWorkspace reports whether the project is a bot's own folder, created for a bot without a project.
+func (p Project) IsBotWorkspace() bool {
+	return p.Meta != nil && p.Meta[ProjectMetaSystemKey] == SessionRoleBot
+}
+
+// IsSystem reports whether Kong created the project for an internal workflow (Creation Mode or a bot).
+func (p Project) IsSystem() bool {
+	return p.IsCreation() || p.IsBotWorkspace()
+}
+
 // SessionUnreadState tracks unread indicators, acknowledgement keys, and the last read time.
 type SessionUnreadState struct {
 	HasUnread      bool   `json:"has_unread,omitempty"`
@@ -577,6 +596,7 @@ type Session struct {
 	AttachedWorkspace     *AttachedWorkspaceState  `json:"attached_workspace,omitempty"`
 	TaskFolderRoot        string                   `json:"task_folder_root,omitempty"`
 	ScheduledTaskID       string                   `json:"scheduled_task_id,omitempty"`
+	BotID                 string                   `json:"bot_id,omitempty"` // the bot's chat, its decision side chats, and its work
 	ProviderThreads       []ProviderThreadBinding  `json:"provider_threads"`
 	ActiveThreadRef       string                   `json:"active_thread_ref"`
 	PendingHandoff        *PendingHandoffState     `json:"pending_handoff,omitempty"`

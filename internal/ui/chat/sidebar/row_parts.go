@@ -198,9 +198,17 @@ func (s *Controller) buildSidebarSessionRowElement(
 	rc.fgBacking = fgBacking
 	rc.frame = sidebarRowFrameFlags{
 		rowHovered: rowHovered,
-		showAction: hoverExtras && !turnRunning,
+		// A bot chat is never settled: it stays the bot's one conversation.
+		showAction: hoverExtras && !turnRunning && !sess.IsBotChat(),
 	}
 	s.h.AttachAdaptiveContextMenuLazy(c, p, row, "session-actions-"+keyPrefix+sess.ID, cleanAgentLabel(title), func() []kit.ActionSheetItem {
+		if sess.IsBotChat() {
+			// A bot chat lives as long as its bot: no settle, pin, fork, or archive.
+			if e, ok := s.h.Bots().FindByChat(sess.ID); ok {
+				return s.botContextMenuItems(sidebarSectionArgs{tx: rc.tx}, e)
+			}
+			return nil
+		}
 		return s.buildSidebarSessionMenuItems(c, rc)
 	})
 	dropHover := false

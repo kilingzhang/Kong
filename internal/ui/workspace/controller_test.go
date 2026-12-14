@@ -150,6 +150,13 @@ func (h *fakeWorkspaceHost) MobileFetchProjectBranches(proj agentproto.Project, 
 	}
 }
 func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string) {}
+func (h *fakeWorkspaceHost) BotHeaderInfo(string) (BotHeaderInfo, bool) {
+	return BotHeaderInfo{}, false
+}
+func (h *fakeWorkspaceHost) BotPanelTitle(string) (string, bool) { return "", false }
+func (h *fakeWorkspaceHost) MobileBotCards() ([]kit.MobileBotCardItem, bool) {
+	return nil, false
+}
 func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, bool) string {
 	return ""
 }

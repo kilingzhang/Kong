@@ -85,6 +85,19 @@ func (db *DB) LoadScheduledTasksState() ([]ScheduledTaskRow, string, error) {
 func (db *DB) SaveScheduledTasksState(_ []ScheduledTaskRow, _ string, _ int64) error {
 	return ErrUnsupported
 }
+func (db *DB) LoadBotsState() ([]BotRow, string, error)          { return nil, "", ErrUnsupported }
+func (db *DB) SaveBotsState(_ []BotRow, _ string, _ int64) error { return ErrUnsupported }
+func (db *DB) InsertRequestDecision(_ RequestDecisionRow) error  { return ErrUnsupported }
+func (db *DB) MarkRequestDecisionCorrected(_ string, _ int64) (bool, error) {
+	return false, ErrUnsupported
+}
+func (db *DB) GetRequestDecision(_ string) (RequestDecisionRow, bool, error) {
+	return RequestDecisionRow{}, false, ErrUnsupported
+}
+func (db *DB) SearchRequestDecisions(_ RequestDecisionFilter) ([]RequestDecisionRow, error) {
+	return nil, ErrUnsupported
+}
+func (db *DB) PruneRequestDecisions(_ int, _ int64) error                { return ErrUnsupported }
 func (db *DB) ListWorktreeLeases() ([]WorktreeLeaseRow, error)           { return nil, ErrUnsupported }
 func (db *DB) ReplaceWorktreeLeases(_ []WorktreeLeaseRow) error          { return ErrUnsupported }
 func (db *DB) ListLiveActivityDevices() ([]LiveActivityDeviceRow, error) { return nil, ErrUnsupported }

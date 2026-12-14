@@ -210,6 +210,7 @@ func (s *Service) notifyIndexChanged(snap agentproto.IndexSnapshot) {
 	if s.callbacks.onIndexChanged != nil {
 		s.callbacks.onIndexChanged(enriched)
 	}
+	s.notifyBotsChangedSoon()
 }
 
 func (s *Service) emitEvent(ev agentproto.SessionEvent) {
