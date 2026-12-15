@@ -1,3 +1,4 @@
+#if os(macOS)
 import EventKit
 import Foundation
 
@@ -253,3 +254,4 @@ final class RemindersApp: DeviceApp, @unchecked Sendable {
         return out
     }
 }
+#endif

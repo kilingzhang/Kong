@@ -1,10 +1,10 @@
 // Package deviceapps lets a bot use the user's own apps on the Mac, iPhone,
-// or iPad that Kong runs on: Calendar, Contacts, and Reminders, and on iPhone
-// and iPad also Location, Alarms, and Home. The system asks the user before
-// the first use of each.
+// or iPad that Kong runs on: Calendar, Contacts, and Reminders on a Mac, and
+// Health, Location, Alarms, and Home, which no Mac has, on an iPhone or iPad.
+// The system asks the user before the first use of each.
 //
 // It keeps these permissions itself because MyGo's permissionflow knows
-// neither Contacts on the Mac nor Reminders, Alarms, and Home on the iPhone.
+// neither Contacts on the Mac nor Health, Alarms, and Home on the iPhone.
 package deviceapps
 
 import "context"

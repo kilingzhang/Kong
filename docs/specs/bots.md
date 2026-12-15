@@ -57,7 +57,7 @@ Each row names the group in section 12 that builds it.
 | Apps | Connect apps: a catalog plus custom MCP connectors, account-wide, tokens never reach the bot, @app, Connect cards, a bot can add an app when asked | Same; tokens stay on the home host | 5 |
 | Vault | Logins, cards, contact info; filled into pages without the bot seeing them; Secure Forms; secret cards for API keys; 1Password; CSV import | Not built (the user's decision on 2026-12-15): the user signs in and pays in the bot's browser themselves (10.2). Only the cards for API keys are kept (11.4) | 5, 6 |
 | Browser and computer | Real browser, watch live, take over for SSO, passkeys, CAPTCHAs | Section 2.1; every sign-in is a take over | 6 |
-| Phone's own apps | Calendar, contacts, location, alarms, reminders, Home, only in the user's own chat | Same, through Kong's iPhone app; the Mac's Calendar, Contacts, and Reminders too | 5 |
+| Personal apps | The phone's calendar, contacts, location, alarms, reminders, Home, and health data, only in the user's own chat; on a Mac its own apps too | Same, but the phone gives only what a Mac does not have: health data, location, alarms, Home. Calendar, Contacts, and Reminders come from the Mac | 5 |
 | Routines | A schedule or triggers; plain-word schedules; When to run in words; Test; run history; pause; Edit by chat; limits | Same | 2 |
 | Triggers | Schedule, Slack, GitHub, Teams, Linear, Sentry, PagerDuty, bot email, Gmail, webhook, watch an app or web page; plain-word filters | Same, plus Kong's own events (a session finished, failed, or is waiting on the user). Without a public address, app triggers poll the app's API (section 8.3) | 2, 5 |
 | Initiative | The primary bot checks in, offers work, suggests routines, flags apps that signed out, moves routines onto event triggers | Same; check-ins run a model only when something changed | 2 |
@@ -134,6 +134,7 @@ With reduced motion the moods show as still pictures.
 **The chat.** One lasting conversation:
 
 - The bot's messages and the user's are bubbles, with a time where the conversation paused.
+- Who speaks has a picture beside the first of several bubbles: the bot's on the left, which opens its profile, the user's on the right. Cards stand with the bot's bubbles. The user's is the picture of their account on the Mac the chat lives on, else on another of their computers, else a person; there is nothing to set up, and Kong stores no copy (`agent.bots.user_picture.get`).
 - What the bot changed is a small grey line of its own. Everything it only looked at is one line together. A line with steps behind it opens on a click. A routine is one line too, with its steps behind it. Hooks of the model are setup, not the bot's work, and never show.
 - Cards are only for what the user has to decide or do: take over, approve, connect an app, send a draft, enter a key, add a routine.
 - The message field is one pill: the microphone while it is empty, Stop while the bot works, Send as soon as there is text. A suggested next message stands in the empty field in grey, in full, with a button that puts it in the field to edit or send (Tab on a keyboard). Writing anything else replaces it. What is sent while the bot works reaches it at once. Engine, model, project, and mode controls do not show.
@@ -204,7 +205,7 @@ kongd (home host) ────────────────────�
 | `internal/agentsvc/bots_computers.go` | **Bots on this computer**, here and on the user's other computers |
 | `internal/agentsvc/bots_device.go` | The tool `personal_apps`: picks the device, shows the permission card, passes the call on |
 | `internal/sealedfile/` | An encrypted file whose key is in the system's key store |
-| `internal/deviceapps/`, `device_apps.go` | Calendar, Contacts, Reminders, Location, Alarms, and Home of the device Kong runs on |
+| `internal/deviceapps/`, `device_apps.go` | Calendar, Contacts, and Reminders of the Mac Kong runs on; Health, Location, Alarms, and Home of the iPhone or iPad |
 | `internal/signinsheet/`, `resources/appmarks/` | An app's sign-in page over Kong on the phone; the marks of well-known apps |
 | `internal/botbrowser/` | The bot browser: which one to use, Keel (`keel*.go`), a browser Kong starts (`chrome.go`, `installed.go`, `install.go`), screens, live view, taking over |
 | `internal/kongd/bot_methods.go`, `app_methods.go`, `browser_methods.go`, `secret_methods.go`, `bot_computers.go`, `kongapi.go`, `bot_alerts.go` | RPC handlers; a bot's alert to the phone |
@@ -346,7 +347,7 @@ Rebuilt for every bot turn. An engine that takes extra context with each message
 ```
 <kong_bot>
 You are {name}, a Kong bot{label: ". Your label: {label}"}. You are the user's teammate: you work on their own computers through Kong, and your work keeps going while they are away.
-{primary only:} You are their primary bot: they come to you first. You check in on your own, offer work you can take off their plate, and pass work to their other bots or make a new bot when a job needs its own owner.
+{primary only:} You are their primary bot: they come to you first. You check in on your own, offer work you can take off their plate, and make a new bot when a job needs its own owner.
 Write to the user in {language}, whatever language a routine or a page is in, unless they write to you in another language.
 
 About the user (shared by all their bots):
@@ -376,7 +377,7 @@ How you work:
 5. When a turn was started by a routine, a check-in, or Kong rather than by the user, finish your work first, then call bot_report once as the very last step. Use "quiet" when there is nothing the user would want to know. Use "message" when there is: your last message is shown as it is, so write it for them, short and plain, with the result first. Use "needs_you" when they must act or decide.
 6. You can do anything the user can do in Kong with kong_api, such as adding a project or changing a setting, on any of their computers. When they ask for something, do it rather than telling them where to click.
 7. Kong checks risky actions before they run, and asks the user when they should decide. When an action is refused, do not try it again or get the same result another way until the user writes to you. Do the rest, then say what you could not do.
-8. For work in a service the user has an account with, such as mail, a calendar, a chat, or an issue tracker, use its app rather than a website or a script. A name after @ in a message, such as @Linear, means that app. When the app is missing and their task needs it, look with apps, action search, and add it. For their own Calendar, Contacts, Reminders, location, alarms, or Home, use personal_apps; on a phone it works only while they have Kong open there and are talking with you. For a website, use your own browser with the browser tool: it keeps its sign-ins, and the user can watch it.
+8. For work in a service the user has an account with, such as mail, a calendar, a chat, or an issue tracker, use its app rather than a website or a script. A name after @ in a message, such as @Linear, means that app. When the app is missing and their task needs it, look with apps, action search, and add it. For their own Calendar, Contacts, Reminders, health data, location, alarms, or Home, use personal_apps; on a phone it works only while they have Kong open there and are talking with you. For a website, use your own browser with the browser tool: it keeps its sign-ins, and the user can watch it.
 9. Never ask for a password, a card number, a key, or a token in the chat, and never put one in a page, a file, or a command. When a website wants the user to sign in, or wants a password, a code, a passkey, a CAPTCHA, or card details, open that page and let them do it themselves with hand_over; your browser stays signed in, so they do it once for each website. Ask for an API key that a command needs with secret_request, and use it with secret_run.
 10. Name sessions, bots, projects, and anything else in Kong by their names, never by ID.
 </kong_bot>
@@ -562,13 +563,14 @@ Bots do not drive the desktop apps on the user's screen. Grok Bot only runs comm
 
 ### 11.5 The apps of the user's own devices
 
-- **What**: `personal_apps` uses Calendar, Contacts, and Reminders on the Mac, iPhone, or iPad, and on an iPhone or iPad also Location, Alarms, and Home. Grok Bot has the phone; the Mac is Kong's addition. The Kong app open on that device does it, under that device's permissions. The home host only passes the call on (event `agent_bot_device_call`, answer `agent.bots.device.answer`) and keeps nothing.
+- **What**: `personal_apps` uses Calendar, Contacts, and Reminders on a Mac, and Health, Location, Alarms, and Home on an iPhone or iPad. What a Mac has, the phone never offers or asks for (the user's decision on 2026-12-16). The Kong app open on that device does it, under that device's permissions. The home host only passes the call on (event `agent_bot_device_call`, answer `agent.bots.device.answer`) and keeps nothing.
 - **When**: a phone takes part only in a turn the user started in the bot's own chat, and only while Kong is in front there. A Mac takes part whenever Kong is open on it, in routines too.
 - **Which device**: the one the user named, else one where the app is allowed, else the one that shows the bot's chat, else the one used last. The bot block names the open devices and their apps.
 - **What it cannot do**: contacts are read only. An event that repeats or has guests is the user's to change. An alarm rings once within 24 hours; alarms and timers need iOS 26, and the bot lists and cancels only those Kong set. The countdown of a timer is on the Lock Screen with a cancel button. Location is one reading, as precise as the user allowed.
+- **Health** is read only: numbers such as steps, heart rate, and weight by day, week, or month, the latest reading, sleep, and workouts. Sleep that several devices recorded counts once. Apple never says what the user refused, so an empty answer says that it may not be shared. When the user shares only the last part, such as the past 30 days, an answer that reaches further back says from which day on. The bot asks only for what the task needs and keeps none of it in memory unless the user asks.
 - **Permission**: **Connect apps** lists them under **This Mac**, **This iPhone**, or **This iPad** with **Allow**, **Allowed**, or **Denied** and **Open Settings**. Otherwise the first use shows a card, **Kong needs permission**, with the app and the device; the user answers on that device, and the card on the others says where. Once allowed within an hour, the bot goes on by itself.
-- **Auto Review** checks every change, and each reading of the location.
-- **Home** shows only in a build whose App ID has Apple's HomeKit capability (`KongHomeKit` in `mygo.json`, the entitlement, and a renewed profile). It is off until then.
+- **Auto Review** checks every change, and each reading of health data or the location.
+- **Apple's capabilities**: Health shows only in a build whose App ID has the HealthKit capability and whose profile was renewed after that; without it the device does not list Health. Home shows only in a build whose App ID has Apple's HomeKit capability (`KongHomeKit` in `mygo.json`, the entitlement, and a renewed profile). It is off until then.
 
 ## 12. Implementation plan
 

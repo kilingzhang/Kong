@@ -16,7 +16,7 @@ import (
 )
 
 // A bot uses the apps of the user's own devices, such as Calendar on their
-// iPhone, through personal_apps. The Kong app open there does it, under that
+// Mac or Health on their iPhone, through personal_apps. The Kong app open there does it, under that
 // device's permissions; this computer only picks the device and passes the
 // call on. A phone takes part only while the user is in a chat with the bot
 // and has Kong in front; a Mac whenever Kong is open.
@@ -71,9 +71,9 @@ func pickBotDevice(open []botPresence, botID, app, name string, userTurn bool) (
 	case name != "":
 		return p, fmt.Sprintf("No open Kong app on a device named %q has %s. Ask the user to open Kong there, or leave device out.", name, app)
 	case app == agentproto.DeviceCalendar || app == agentproto.DeviceContacts || app == agentproto.DeviceReminders:
-		return p, "None of the user's devices with Kong open has " + app + ". Ask them to open Kong on their iPhone, iPad, or Mac and then write to you again."
+		return p, "None of the user's devices with Kong open has " + app + ". Ask them to open Kong on their Mac and then try again."
 	default:
-		return p, "None of the user's devices with Kong open has " + app + ". Ask them to open Kong on their iPhone and then write to you again."
+		return p, "None of the user's devices with Kong open has " + app + ". Ask them to open Kong on their iPhone or iPad and then write to you again."
 	}
 	rank := func(p botPresence) int {
 		n := map[string]int{agentproto.DeviceAllowed: 4, agentproto.DeviceAsk: 2}[p.Apps.Access(app)]

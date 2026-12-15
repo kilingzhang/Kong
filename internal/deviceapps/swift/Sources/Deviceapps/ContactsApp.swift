@@ -1,3 +1,4 @@
+#if os(macOS)
 import Contacts
 import Foundation
 
@@ -77,3 +78,4 @@ final class ContactsApp: DeviceApp, @unchecked Sendable {
         return out
     }
 }
+#endif

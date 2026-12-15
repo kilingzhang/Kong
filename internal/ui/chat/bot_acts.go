@@ -192,7 +192,7 @@ func botAppChange(tx locales.Messages, args map[string]any) botAct {
 
 // botDeviceChange says what a bot changed in an app of the user's own device.
 func botDeviceChange(tx locales.Messages, args map[string]any, action string) (botAct, bool) {
-	if slices.Contains([]string{"", "list", "lists", "calendars", "find", "where", "status"}, action) {
+	if action == "" || agentproto.DeviceActionLooks(action) {
 		return botAct{}, false
 	}
 	in, _ := args["args"].(map[string]any)

@@ -48838,6 +48838,16 @@ func (msgs Messages) DeviceAppReminders() string {
 	return Catalog.Format(msgs.locale, "deviceAppReminders", nil)
 }
 
+// DeviceAppHealth says "Health"
+// in the language the app shows.
+func DeviceAppHealth() string { return In(i18n.Locale()).DeviceAppHealth() }
+
+// DeviceAppHealth says "Health"
+// in the language of msgs.
+func (msgs Messages) DeviceAppHealth() string {
+	return Catalog.Format(msgs.locale, "deviceAppHealth", nil)
+}
+
 // DeviceAppLocation says "Location"
 // in the language the app shows.
 func DeviceAppLocation() string { return In(i18n.Locale()).DeviceAppLocation() }
@@ -48896,6 +48906,16 @@ func DeviceAppRemindersWhy() string { return In(i18n.Locale()).DeviceAppReminder
 // in the language of msgs.
 func (msgs Messages) DeviceAppRemindersWhy() string {
 	return Catalog.Format(msgs.locale, "deviceAppRemindersWhy", nil)
+}
+
+// DeviceAppHealthWhy says "See your activity, sleep, heart rate, and workouts when you ask"
+// in the language the app shows.
+func DeviceAppHealthWhy() string { return In(i18n.Locale()).DeviceAppHealthWhy() }
+
+// DeviceAppHealthWhy says "See your activity, sleep, heart rate, and workouts when you ask"
+// in the language of msgs.
+func (msgs Messages) DeviceAppHealthWhy() string {
+	return Catalog.Format(msgs.locale, "deviceAppHealthWhy", nil)
 }
 
 // DeviceAppLocationWhy says "See where this device is when you ask"
@@ -48968,11 +48988,11 @@ func (msgs Messages) DeviceAppsNote() string {
 	return Catalog.Format(msgs.locale, "deviceAppsNote", nil)
 }
 
-// DeviceAppsNotePhone says "Your Bots can use these while you are talking with them and Kong is open here."
+// DeviceAppsNotePhone says "Your Bots can use these while you are talking with them and Kong is open here. Calendar, Contacts, and Reminders come…"
 // in the language the app shows.
 func DeviceAppsNotePhone() string { return In(i18n.Locale()).DeviceAppsNotePhone() }
 
-// DeviceAppsNotePhone says "Your Bots can use these while you are talking with them and Kong is open here."
+// DeviceAppsNotePhone says "Your Bots can use these while you are talking with them and Kong is open here. Calendar, Contacts, and Reminders come…"
 // in the language of msgs.
 func (msgs Messages) DeviceAppsNotePhone() string {
 	return Catalog.Format(msgs.locale, "deviceAppsNotePhone", nil)

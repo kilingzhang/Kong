@@ -38,6 +38,40 @@ final class DeviceappsTests: XCTestCase {
         XCTAssertEqual((page("x", items, nil, 99)["x"] as? [[String: Any]])?.count, 0)
     }
 
+    func testSleep() throws {
+        func piece(_ from: String, _ to: String, _ stage: SleepPiece.Stage, _ source: String) throws -> SleepPiece {
+            SleepPiece(start: try Moment.read(from, "from", zone: zone).date(), end: try Moment.read(to, "to", zone: zone).date(), stage: stage, source: source)
+        }
+        let watch = [
+            try piece("2027-01-30T23:10", "2027-01-31T00:40", .core, "Watch"), try piece("2027-01-31T00:40", "2027-01-31T01:20", .deep, "Watch"),
+            try piece("2027-01-31T01:20", "2027-01-31T01:30", .awake, "Watch"), try piece("2027-01-31T01:30", "2027-01-31T06:30", .core, "Watch"),
+            // A nap is a sleep of its own.
+            try piece("2027-01-31T13:00", "2027-01-31T13:30", .core, "Watch"),
+        ]
+        // The phone saw the same night without stages, and counted an hour twice.
+        let phone = [
+            try piece("2027-01-30T22:30", "2027-01-31T07:00", .inBed, "Phone"), try piece("2027-01-30T22:40", "2027-01-31T06:50", .asleep, "Phone"),
+            try piece("2027-01-31T05:00", "2027-01-31T06:00", .asleep, "Phone"),
+        ]
+        let both = SleepTime.all(phone + watch)
+        XCTAssertEqual(both.map(\.source), ["Watch", "Watch"])
+        XCTAssertEqual(both.map { $0.asleep / 60 }, [430, 30])
+        XCTAssertEqual(both[0].seconds[.deep], 40 * 60)
+        XCTAssertEqual(both[0].seconds[.awake], 10 * 60)
+        XCTAssertEqual(Moment.text(both[0].end, zone: zone), "2027-01-31T06:30:00+08:00")
+        XCTAssertEqual(SleepTime.all(phone).map { $0.asleep / 60 }, [490])
+        XCTAssertEqual(SleepTime.all([phone[0]]), [], "time in bed alone is no sleep")
+    }
+
+    /// A phone has only what a Mac does not, so nobody is asked twice.
+    func testAppsOfThisDevice() {
+        #if os(macOS)
+        XCTAssertEqual(Set(DeviceAppsService().access().keys), ["calendar", "contacts", "reminders"])
+        #else
+        XCTAssertTrue(Set(DeviceAppsService().access().keys).isDisjoint(with: ["calendar", "contacts", "reminders"]))
+        #endif
+    }
+
     func testUnknownApp() async throws {
         let s = DeviceAppsService()
         let a = try await s.run(app: "mail", action: "list", args: "{}")

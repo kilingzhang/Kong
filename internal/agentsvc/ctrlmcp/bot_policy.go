@@ -40,7 +40,7 @@ var (
 )
 
 // personal_apps uses the apps of the user's own devices.
-var schemaPersonalApps = json.RawMessage(`{"type":"object","properties":{"app":{"type":"string","enum":["calendar","contacts","reminders","location","alarms","home"]},"action":{"type":"string","description":"What to do, with its args. Times are such as 2027-01-31T09:00 in the device's time zone, days such as 2027-01-31.\ncalendar: calendars; list {from, to, query, calendar, limit}, the next 7 days by default; add {title, start, end, all_day, location, notes, url, calendar, alert_minutes}; change {id, and what changes}; delete {id}. Events that repeat or have guests are the user's to change.\ncontacts: find {query}, by name, email, phone, or company; list {offset, limit}.\nreminders: lists; list {list, query, done, due_before, limit}; add {title, due, notes, priority, list}; change {id, and what changes}; done {id, done}; delete {id}.\nlocation: where.\nalarms: list; alarm {time, title}, time as HH:MM, rings once within 24 hours; timer {seconds, title}; cancel {id}, only those you set.\nhome: list {room, query}; set {id, what, value}, where what is one of the names in list, such as on, brightness, target_temperature, lock, or door."},"args":{"type":"object","description":"The action's args."},"device":{"type":"string","description":"The device's name, when the user means a certain one. Kong picks one otherwise."}},"required":["app","action"],"additionalProperties":false}`)
+var schemaPersonalApps = json.RawMessage(`{"type":"object","properties":{"app":{"type":"string","enum":["calendar","contacts","reminders","health","location","alarms","home"]},"action":{"type":"string","description":"What to do, with its args. Times are such as 2027-01-31T09:00 in the device's time zone, days such as 2027-01-31.\ncalendar: calendars; list {from, to, query, calendar, limit}, the next 7 days by default; add {title, start, end, all_day, location, notes, url, calendar, alert_minutes}; change {id, and what changes}; delete {id}. Events that repeat or have guests are the user's to change.\ncontacts: find {query}, by name, email, phone, or company; list {offset, limit}.\nreminders: lists; list {list, query, done, due_before, limit}; add {title, due, notes, priority, list}; change {id, and what changes}; done {id, done}; delete {id}.\nhealth, read only: numbers {what, from, to, by}, the last 7 days by default, by day, week, or month; latest {what}; sleep {from, to}; workouts {from, to}. what is one or more of steps, walking_running_km, cycling_km, flights_climbed, active_kcal, exercise_minutes, heart_rate_bpm, resting_heart_rate_bpm, heart_rate_variability_ms, blood_oxygen_percent, breaths_per_minute, vo2_max, weight_kg, body_fat_percent, with commas between. Ask only for what the question needs, and keep no health data in your memory unless the user asks you to.\nlocation: where.\nalarms: list; alarm {time, title}, time as HH:MM, rings once within 24 hours; timer {seconds, title}; cancel {id}, only those you set.\nhome: list {room, query}; set {id, what, value}, where what is one of the names in list, such as on, brightness, target_temperature, lock, or door."},"args":{"type":"object","description":"The action's args."},"device":{"type":"string","description":"The device's name, when the user means a certain one. Kong picks one otherwise."}},"required":["app","action"],"additionalProperties":false}`)
 
 func builtInBotToolDecls() []ToolDecl {
 	return []ToolDecl{
@@ -48,7 +48,7 @@ func builtInBotToolDecls() []ToolDecl {
 			Name:          ToolPersonalApps,
 			Domain:        "bot",
 			Action:        "personal_apps",
-			Description:   "Use the user's own apps on their iPhone, iPad, or Mac: Calendar, Contacts, and Reminders, and on a phone also Location, Alarms, and Home. Kong must be open there. When one is not allowed yet, the user sees a card to allow it.",
+			Description:   "Use the user's own apps: Calendar, Contacts, and Reminders on their Mac; Health, Location, Alarms, and Home on their iPhone or iPad. Kong must be open there. When one is not allowed yet, the user sees a card to allow it.",
 			Risk:          agentproto.CapabilityRiskWrite,
 			CLIExposed:    false,
 			InputSchema:   schemaPersonalApps,
@@ -182,18 +182,15 @@ func botAppsRisk(_ *agentproto.Session, args json.RawMessage) agentproto.Capabil
 	return agentproto.CapabilityRiskRead
 }
 
-// personalAppsRisk is read for looking. Where the user is counts as a change,
-// so Auto Review checks it.
+// personalAppsRisk is read for looking. Where the user is and how they are
+// count as a change, so Auto Review checks each reading.
 func personalAppsRisk(_ *agentproto.Session, args json.RawMessage) agentproto.CapabilityRisk {
 	var in struct {
 		App    string `json:"app"`
 		Action string `json:"action"`
 	}
-	if json.Unmarshal(args, &in) == nil && in.App != agentproto.DeviceLocation {
-		switch in.Action {
-		case "list", "lists", "calendars", "find":
-			return agentproto.CapabilityRiskRead
-		}
+	if json.Unmarshal(args, &in) == nil && in.App != agentproto.DeviceLocation && in.App != agentproto.DeviceHealth && agentproto.DeviceActionLooks(in.Action) {
+		return agentproto.CapabilityRiskRead
 	}
 	return agentproto.CapabilityRiskWrite
 }

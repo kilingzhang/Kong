@@ -2,7 +2,6 @@ package chat
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -324,7 +323,7 @@ func controlMCPPersonalAppStepLabel(tx locales.Messages, args map[string]any, ru
 		return tx.CtrlMcpPersonalRunning(app)
 	case failed:
 		return tx.CtrlMcpPersonalFailed(app)
-	case slices.Contains([]string{"list", "lists", "calendars", "find", "where"}, action):
+	case agentproto.DeviceActionLooks(action):
 		return tx.CtrlMcpPersonalRead(app)
 	}
 	return tx.CtrlMcpPersonalChanged(app)

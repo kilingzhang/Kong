@@ -3,11 +3,13 @@ package agentproto
 import "encoding/json"
 
 // The apps of the user's own devices that bots can use through an open Kong
-// app there. Phones and tablets have all of them, Macs the first three.
+// app there: the first three on a Mac, the others on a phone or tablet. No app
+// is on both, so the user allows each only once.
 const (
 	DeviceCalendar  = "calendar"
 	DeviceContacts  = "contacts"
 	DeviceReminders = "reminders"
+	DeviceHealth    = "health"
 	DeviceLocation  = "location"
 	DeviceAlarms    = "alarms"
 	DeviceHome      = "home"
@@ -21,7 +23,7 @@ const (
 )
 
 // DeviceAppNames lists the apps in the order the user sees them.
-var DeviceAppNames = []string{DeviceCalendar, DeviceContacts, DeviceReminders, DeviceLocation, DeviceAlarms, DeviceHome}
+var DeviceAppNames = []string{DeviceCalendar, DeviceContacts, DeviceReminders, DeviceHealth, DeviceLocation, DeviceAlarms, DeviceHome}
 
 // DeviceApps says where each app of a device stands. One the device does not
 // have is empty.
@@ -29,6 +31,7 @@ type DeviceApps struct {
 	Calendar  string `json:"calendar,omitempty"`
 	Contacts  string `json:"contacts,omitempty"`
 	Reminders string `json:"reminders,omitempty"`
+	Health    string `json:"health,omitempty"`
 	Location  string `json:"location,omitempty"`
 	Alarms    string `json:"alarms,omitempty"`
 	Home      string `json:"home,omitempty"`
@@ -42,6 +45,8 @@ func (a *DeviceApps) field(app string) *string {
 		return &a.Contacts
 	case DeviceReminders:
 		return &a.Reminders
+	case DeviceHealth:
+		return &a.Health
 	case DeviceLocation:
 		return &a.Location
 	case DeviceAlarms:
@@ -58,6 +63,15 @@ func (a DeviceApps) Access(app string) string {
 		return *f
 	}
 	return ""
+}
+
+// DeviceActionLooks reports an action of personal_apps that changes nothing.
+func DeviceActionLooks(action string) bool {
+	switch action {
+	case "list", "lists", "calendars", "find", "where", "numbers", "latest", "sleep", "workouts":
+		return true
+	}
+	return false
 }
 
 // DeviceAppsOf reads what the device says about its apps.

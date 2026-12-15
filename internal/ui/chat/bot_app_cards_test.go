@@ -192,6 +192,7 @@ func TestAppStepLabels(t *testing.T) {
 		{agentproto.CtrlMCPToolSecretRun, `{"command":"x","secrets":["A_KEY","B_KEY"]}`, "", "Running a command with A_KEY, B_KEY…", true},
 		{agentproto.CtrlMCPToolSecretRun, `{"command":"x","secrets":["A_KEY"]}`, "completed", "Ran a command with A_KEY", false},
 		{agentproto.CtrlMCPToolPersonalApps, `{"app":"calendar","action":"list"}`, "completed", "Checked Calendar", false},
+		{agentproto.CtrlMCPToolPersonalApps, `{"app":"health","action":"sleep"}`, "completed", "Checked Health", false},
 		{agentproto.CtrlMCPToolPersonalApps, `{"app":"alarms","action":"timer"}`, "completed", "Made a change in Alarms", false},
 		{agentproto.CtrlMCPToolPersonalApps, `{"app":"home","action":"set"}`, "", "Using Home…", true},
 		{agentproto.CtrlMCPToolPersonalApps, `{"app":"location","action":"where"}`, "failed", "Could not use Location", false},

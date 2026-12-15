@@ -10,6 +10,8 @@ func (msgs Messages) DeviceApp(app string) string {
 		return msgs.DeviceAppContacts()
 	case "reminders":
 		return msgs.DeviceAppReminders()
+	case "health":
+		return msgs.DeviceAppHealth()
 	case "location":
 		return msgs.DeviceAppLocation()
 	case "alarms":
@@ -29,6 +31,8 @@ func (msgs Messages) DeviceAppWhy(app string) string {
 		return msgs.DeviceAppContactsWhy()
 	case "reminders":
 		return msgs.DeviceAppRemindersWhy()
+	case "health":
+		return msgs.DeviceAppHealthWhy()
 	case "location":
 		return msgs.DeviceAppLocationWhy()
 	case "alarms":

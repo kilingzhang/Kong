@@ -301,7 +301,7 @@ func TestConnectAppsAllowsThisDevicesApps(t *testing.T) {
 	tt.SetSize(390, 844)
 	tt.SetDark(true)
 	ctl.OpenApps()
-	device.access = map[string]string{"calendar": "allowed", "contacts": "denied", "reminders": "ask", "location": "ask", "alarms": "allowed", "home": "ask"}
+	device.access = map[string]string{"health": "ask", "location": "denied", "alarms": "allowed"}
 	a.bots.ReadDeviceApps()
 	frames(tt)
 	shot(tt, "bots-apps-device-phone.png")

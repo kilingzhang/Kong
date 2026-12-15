@@ -34,13 +34,14 @@ final class DeviceAppsService: Service {
     private let apps: [String: any DeviceApp]
 
     init() {
-        var apps: [String: any DeviceApp] = ["calendar": CalendarApp(), "contacts": ContactsApp(), "reminders": RemindersApp()]
+        // A phone has only what a Mac does not, so nobody is asked twice.
         #if os(iOS)
-        apps["location"] = LocationApp()
-        apps["home"] = HomeApp()
+        var apps: [String: any DeviceApp] = ["health": HealthApp(), "location": LocationApp(), "home": HomeApp()]
         if #available(iOS 26.0, *) { apps["alarms"] = AlarmsApp() }
-        #endif
         self.apps = apps
+        #else
+        apps = ["calendar": CalendarApp(), "contacts": ContactsApp(), "reminders": RemindersApp()]
+        #endif
     }
 
     func access() -> [String: String] { apps.compactMapValues { $0.access()?.rawValue } }
@@ -104,6 +105,7 @@ struct AppArgs: Decodable {
     var seconds: Int?
     var room: String?
     var what: String?
+    var by: String?
     var value: Loose?
 
     /// A value that may come as text, a number, or yes and no.
@@ -122,7 +124,7 @@ struct AppArgs: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case from, to, query, calendar, title, start, end, location, notes, url, id, list, due, done, priority, limit, offset, time, seconds, room, what, value
+        case from, to, query, calendar, title, start, end, location, notes, url, id, list, due, done, priority, limit, offset, time, seconds, room, what, by, value
         case allDay = "all_day"
         case alertMinutes = "alert_minutes"
         case dueBefore = "due_before"
