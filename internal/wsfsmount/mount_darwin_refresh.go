@@ -18,10 +18,11 @@ import (
 	"kong/internal/wsfsclient"
 )
 
-// macOS 26 gives a file system extension no way to drop what the kernel
-// cached for a file. After the host changed a file, a program could read the
-// old content for as long as the kernel kept its pages. The refresh below
-// keeps the kernel's copy in step with the host; the bridge itself is in
+// The kernel keeps what it learned about a file and does not ask again after
+// the host changed it. macOS 26 keeps the content. macOS 27 lets the extension
+// turn that off, but keeps the size, so a file that grew read cut off and one
+// that was cut short read with zeros after its end. The refresh below keeps
+// the kernel's copy in step with the host on both; the bridge itself is in
 // mount_darwin.go.
 
 // The markers of a refresh request, which KongFSFileSystem.swift knows too.
@@ -66,8 +67,8 @@ func fskitRefreshProtocol(appex string) int {
 }
 
 // fskitKernelRefresh keeps what the kernel cached for a mount in step with
-// the workspace host. macOS 26 has no call for dropping the data cached for
-// a file: the kernel drops it when a set-attributes reply reports another
+// the workspace host. macOS has no call for dropping what is cached for a
+// file: the kernel drops the data when a set-attributes reply reports another
 // modification time, and it takes a size request for the size to hold. Both
 // requests go to the extension, which answers them without sending anything
 // to the host.
@@ -86,15 +87,10 @@ type fskitKernelRefresh struct {
 	done    chan struct{}
 }
 
-// newFSKitKernelRefresh returns nil when the refresh is not needed or cannot
-// be answered: macOS 27 lets the extension keep the kernel from caching, and
-// an extension that does not declare the refresh would pass its requests to
-// the host.
+// newFSKitKernelRefresh returns nil when the refresh cannot be answered: an
+// extension that does not declare it would pass its requests to the host.
 func newFSKitKernelRefresh(mounted bool, client *wsfsclient.Client, mountRoot string, served func() []string) *fskitKernelRefresh {
 	if !mounted {
-		return nil
-	}
-	if major := macOSMajorRelease(macOSSystemVersion()); major < 0 || major >= 27 {
 		return nil
 	}
 	appex, ok := bundledFSKitAppexPath()

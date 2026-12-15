@@ -77,7 +77,7 @@ func TestParsePluginkitElection(t *testing.T) {
 			registered: true,
 		},
 		{
-			name:       "elected on a release that keeps the choice in pluginkit",
+			name:       "elected, as macOS 27 lists the module whether it is on or off",
 			out:        "+    app.kong.fskit(1.0)\t7B9C1C30-A0DA-4B24-85D2-E359DFB7D963\t2026-12-11 02:21:17 +0000\t" + testFSKitAppex + "\n",
 			registered: true,
 			elected:    true,
@@ -108,45 +108,62 @@ func TestParsePluginkitElection(t *testing.T) {
 // A user who turned the module on in System Settings kept seeing the device
 // report it as off while the report came from the pluginkit tag alone: on
 // macOS 26 a file system module is listed without any tag, so the user's
-// own record has to be read.
-func TestFSKitReportedStateReadsTheUserChoiceWithoutATag(t *testing.T) {
+// own record has to be read. On macOS 27 the tag says "+" for a module that
+// is off too, so a device reported ready while every mount failed.
+func TestFSKitReportedStateAsksWhatThePluginkitLineLeavesOpen(t *testing.T) {
 	const listed = "     app.kong.fskit((null))\t7B9C1C30\t2026-12-11 02:21:17 +0000\t" + testFSKitAppex + "\n"
 	const electedLine = "+    app.kong.fskit(1.0)\t7B9C1C30\t2026-12-11 02:21:17 +0000\t" + testFSKitAppex + "\n"
+	const ignoredLine = "-    app.kong.fskit(1.0)\t7B9C1C30\t2026-12-11 02:21:17 +0000\t" + testFSKitAppex + "\n"
 	cases := []struct {
 		name       string
 		out        string
 		choice     fskitModuleState
-		asked      bool
+		mount      fskitModuleState
+		asked      string
 		registered bool
 		want       fskitModuleState
 	}{
-		{name: "turned on", out: listed, choice: fskitModuleReady, asked: true, registered: true, want: fskitModuleReady},
-		{name: "turned off", out: listed, choice: fskitModuleOff, asked: true, registered: true, want: fskitModuleOff},
-		{name: "record unreadable", out: listed, choice: fskitModuleUnknown, asked: true, registered: true, want: fskitModuleUnknown},
-		{
-			name:       "a tag in pluginkit is read and the record is not",
-			out:        electedLine,
-			choice:     fskitModuleOff,
-			registered: true,
-			want:       fskitModuleReady,
-		},
+		{name: "turned on", out: listed, choice: fskitModuleReady, asked: "record", registered: true, want: fskitModuleReady},
+		{name: "turned off", out: listed, choice: fskitModuleOff, asked: "record", registered: true, want: fskitModuleOff},
+		{name: "record unreadable", out: listed, choice: fskitModuleUnknown, asked: "record", registered: true, want: fskitModuleUnknown},
+		{name: "elected and on", out: electedLine, choice: fskitModuleOff, mount: fskitModuleReady, asked: "mount", registered: true, want: fskitModuleReady},
+		{name: "elected and off", out: electedLine, choice: fskitModuleReady, mount: fskitModuleOff, asked: "mount", registered: true, want: fskitModuleOff},
+		{name: "not elected", out: ignoredLine, choice: fskitModuleReady, mount: fskitModuleReady, registered: true, want: fskitModuleOff},
 		{name: "not listed", out: "  (no matches)\n", choice: fskitModuleReady, registered: false, want: fskitModuleUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			asked := false
+			asked := ""
 			registered, state := fskitReportedState(tc.out, testFSKitAppex, func(id string) fskitModuleState {
-				asked = true
+				asked = "record"
 				if id != fskitBundleID {
 					t.Fatalf("user choice asked for %q, want %q", id, fskitBundleID)
 				}
 				return tc.choice
+			}, func() fskitModuleState {
+				asked = "mount"
+				return tc.mount
 			})
 			if registered != tc.registered || state != tc.want || asked != tc.asked {
-				t.Fatalf("fskitReportedState() = (%v, %v) after asking %v, want (%v, %v) after asking %v",
+				t.Fatalf("fskitReportedState() = (%v, %v) after asking %q, want (%v, %v) after asking %q",
 					registered, state, asked, tc.registered, tc.want, tc.asked)
 			}
 		})
+	}
+}
+
+// The answers are copies of what mount printed on two Macs with macOS 27.
+func TestParseFSKitMountAnswer(t *testing.T) {
+	cases := map[string]fskitModuleState{
+		"Module app.kong.fskit is disabled!\nmount: Unable to invoke task\n": fskitModuleOff,
+		"mount: Loading resource: The operation couldn’t be completed. (KongFSKitExtension.(unknown context at $104de1e04).BridgeError error 1.)\nmount: Unable to invoke task\n": fskitModuleReady,
+		"mount: Unable to invoke task\n": fskitModuleUnknown,
+		"":                               fskitModuleUnknown,
+	}
+	for out, want := range cases {
+		if got := parseFSKitMountAnswer(out); got != want {
+			t.Fatalf("parseFSKitMountAnswer(%q) = %v, want %v", out, got, want)
+		}
 	}
 }
 

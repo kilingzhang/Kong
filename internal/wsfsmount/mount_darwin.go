@@ -134,7 +134,7 @@ func (m *darwinFSKitMounter) moduleState() fskitModuleState {
 	}
 	registered, state := fskitReportedState(out, appex, func(id string) fskitModuleState {
 		return fskitUserChoice(id, fskitEnabledModulesPath())
-	})
+	}, fskitMountAnswer)
 	if !registered {
 		return fskitModuleUnknown
 	}
@@ -737,23 +737,78 @@ func parsePluginkitElection(out, appex string) (registered, elected, tagged bool
 	return registered, elected, tagged
 }
 
-// fskitReportedState reads the lines pluginkit printed for the module. A
-// line that carries a choice settles the matter. A line without one says
-// only that the system knows the extension: macOS 26 keeps the choice for
-// file system modules outside pluginkit, so the user's own record is read
-// instead. An extension pluginkit does not list is not registered.
-func fskitReportedState(out, appex string, userChoice func(id string) fskitModuleState) (registered bool, state fskitModuleState) {
+// fskitReportedState reads the lines pluginkit printed for the module. An
+// extension pluginkit does not list is not registered, and one it lists as
+// not elected is off. Neither of the other lines says that the module is on.
+// macOS 26 prints no choice for file system modules, so the user's own record
+// is read. macOS 27 prints "+" for a module whose switch is off as well, and
+// keeps that record from other programs, so the system is asked to mount.
+func fskitReportedState(out, appex string, userChoice func(id string) fskitModuleState, mountAnswer func() fskitModuleState) (registered bool, state fskitModuleState) {
 	registered, elected, tagged := parsePluginkitElection(out, appex)
-	if !registered {
+	switch {
+	case !registered:
 		return false, fskitModuleUnknown
-	}
-	if tagged {
-		if elected {
-			return true, fskitModuleReady
-		}
+	case !tagged:
+		return true, userChoice(fskitBundleIdentifier(appex))
+	case elected:
+		return true, mountAnswer()
+	default:
 		return true, fskitModuleOff
 	}
-	return true, userChoice(fskitBundleIdentifier(appex))
+}
+
+const (
+	// fskitNoWorkspaceURL is an address no workspace is served on.
+	fskitNoWorkspaceURL = "kongws://127.0.0.1:1/"
+	fskitAnswerTimeout  = 5 * time.Second
+	// fskitReadyMaxAge is how long a module found on is taken to stay on,
+	// because asking starts the extension and devices report their state often.
+	fskitReadyMaxAge = time.Minute
+)
+
+// fskitReadyUntil is when a module found on has to be asked about again. An
+// answer of off is not kept, so turning the switch on shows at once.
+var fskitReadyUntil struct {
+	sync.Mutex
+	time.Time
+}
+
+// fskitMountAnswer asks the system to mount an address that leads nowhere.
+// That never mounts anything, but the reason it fails says whether the module
+// is on.
+func fskitMountAnswer() fskitModuleState {
+	fskitReadyUntil.Lock()
+	defer fskitReadyUntil.Unlock()
+	if time.Now().Before(fskitReadyUntil.Time) {
+		return fskitModuleReady
+	}
+	dir, err := os.MkdirTemp("", "kong-fskit-")
+	if err != nil {
+		return fskitModuleUnknown
+	}
+	defer func() { _ = os.Remove(dir) }()
+	ctx, cancel := context.WithTimeout(context.Background(), fskitAnswerTimeout)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, "/sbin/mount", "-F", "-t", "kongws", "-o", "nobrowse", fskitNoWorkspaceURL, dir).CombinedOutput()
+	state := parseFSKitMountAnswer(string(out))
+	if state == fskitModuleReady {
+		fskitReadyUntil.Time = time.Now().Add(fskitReadyMaxAge)
+	}
+	return state
+}
+
+// parseFSKitMountAnswer reads why mount failed. It refuses a module that is
+// off before starting it, and gets as far as loading the address with one
+// that is on. It prints both in English whatever the language of the system.
+func parseFSKitMountAnswer(out string) fskitModuleState {
+	switch {
+	case strings.Contains(out, "is disabled!"):
+		return fskitModuleOff
+	case strings.Contains(out, "Loading resource:"):
+		return fskitModuleReady
+	default:
+		return fskitModuleUnknown
+	}
 }
 
 // fskitEnabledModulesPath is the file that lists the file system modules the
