@@ -292,7 +292,7 @@ func (w *Controller) syncWorkbenchProjectID(wb *StandaloneWorkbenchState, projec
 
 func (w *Controller) createAndActivateWorkbench(key, mode, serverID, rootPath, projectID, initialKind string) string {
 	wl := w.EnsureLayout()
-	win := wl.ActiveWindow()
+	win := wl.ShowSessions()
 	if win == nil {
 		win = wl.AddWindow(kit.BlockKindRightPanel)
 	}
@@ -382,7 +382,7 @@ func (w *Controller) ActivateWorkbench(key string) bool {
 		}
 	}
 
-	win := wl.ActiveWindow()
+	win := wl.ShowSessions()
 	if win == nil {
 		win = wl.AddWindow(kit.BlockKindRightPanel)
 	}

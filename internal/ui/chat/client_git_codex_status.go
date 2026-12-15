@@ -37,13 +37,13 @@ func (a *Controller) AgentPaneProject(blk *kit.UIBlock) (agentproto.Project, boo
 	}
 	if blk != nil {
 		if pv := a.State.Panes[blk.ID]; pv != nil && pv.TargetProjectID != "" {
-			if proj, ok := a.AgentFindProject(pv.TargetProjectID); ok && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID)) {
+			if proj, ok := a.AgentFindProject(pv.TargetProjectID); ok && a.takesNewSessions(proj) {
 				return proj, true
 			}
 		}
 		if kit.IsWorkbenchDockedChatBlock(blk) || blk.WorkbenchKey != "" || blk.WorkbenchMode != "" {
 			if blk.ProjectID != "" {
-				if proj, ok := a.AgentFindProject(blk.ProjectID); ok && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID)) {
+				if proj, ok := a.AgentFindProject(blk.ProjectID); ok && a.takesNewSessions(proj) {
 					return proj, true
 				}
 			}
@@ -56,7 +56,7 @@ func (a *Controller) AgentPaneProject(blk *kit.UIBlock) (agentproto.Project, boo
 		}
 	}
 	if a.State.SidebarSearch.SelectedProjectID != "" {
-		if proj, ok := a.AgentFindProject(a.State.SidebarSearch.SelectedProjectID); ok && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID)) {
+		if proj, ok := a.AgentFindProject(a.State.SidebarSearch.SelectedProjectID); ok && a.takesNewSessions(proj) {
 			return proj, true
 		}
 	}
@@ -76,6 +76,13 @@ func (a *Controller) AgentMatchProjectByRoot(serverID, rootPath string) (agentpr
 		}
 	}
 	return agentproto.Project{}, false
+}
+
+// takesNewSessions reports whether a new session can start in proj: in Kong's
+// Creation workspace only where that mode is on, and never in the folder the
+// bots share.
+func (a *Controller) takesNewSessions(proj agentproto.Project) bool {
+	return !proj.IsBotWorkspace() && (!proj.IsCreation() || a.creationEnabledForProject(proj.ID))
 }
 
 func (a *Controller) pinOtherUnboundPaneProjects(exceptBlockID string) {
@@ -466,7 +473,7 @@ func (a *Controller) isSideChatBlock(blk *kit.UIBlock) bool {
 
 func (a *Controller) EnsureChatTargetInActiveWindow() (*kit.WorkspaceWindow, *kit.UIBlock) {
 	wl := a.Host.EnsureLayout()
-	win := wl.ActiveWindow()
+	win := wl.ShowSessions()
 	if win == nil {
 		return nil, nil
 	}
@@ -521,7 +528,7 @@ func (a *Controller) EnsureChatTargetInActiveWindow() (*kit.WorkspaceWindow, *ki
 		}
 	}
 	if blk == nil {
-		for _, w := range wl.Windows {
+		for _, w := range wl.SessionWindows() {
 			if w == win {
 				continue
 			}
@@ -582,7 +589,7 @@ func (a *Controller) EnsureChatTargetInActiveWindow() (*kit.WorkspaceWindow, *ki
 
 func (a *Controller) workspaceChatTarget(preferredBlockID string) (*kit.WorkspaceWindow, *kit.UIBlock) {
 	wl := a.Host.EnsureLayout()
-	win := wl.ActiveWindow()
+	win := wl.ShowSessions()
 	if blk := wl.Blocks[preferredBlockID]; blk != nil && blk.Kind == kit.BlockKindAgentChat &&
 		!a.isSideChatBlock(blk) && wl.FocusWorkspaceBlock(win, blk.ID) {
 		return win, blk
@@ -619,21 +626,85 @@ func (a *Controller) BindWorkspaceSession(sessionID, preferredBlockID string) {
 	a.Host.InvalidateAllWindows()
 }
 
-func (a *Controller) BindWorkspaceChat(sessionID, preferredBlockID string) *kit.UIBlock {
+// showBotChat opens a bot's chat on the Bots side, where one block shows the
+// chat the user picked last.
+func (a *Controller) showBotChat(sessionID string) (blk *kit.UIBlock, switched bool) {
 	wl := a.Host.EnsureLayout()
-	activeWin := wl.ActiveWindow()
-	if activeWin == nil {
+	if blk = wl.ShowBots(); blk == nil {
+		return nil, false
+	}
+	if switched = blk.SessionID != sessionID; switched {
+		a.SwitchBlockSession(blk, sessionID)
+	} else {
+		wl.FocusWorkspaceBlock(wl.BotsWindow(), blk.ID)
+	}
+	return blk, switched
+}
+
+// isBotChatID reports whether a session is a bot's chat, which the list of
+// bots can tell before the session itself has arrived.
+func (a *Controller) isBotChatID(sessionID string) bool {
+	if sess, ok := a.AgentFindSession(sessionID); ok {
+		return sess.IsBotChat()
+	}
+	_, ok := a.Host.Bots().FindByChat(sessionID)
+	return ok
+}
+
+// BindWorkspaceChat shows a session in the window and returns its block: a
+// bot's chat on the Bots side, any other in the session windows.
+func (a *Controller) BindWorkspaceChat(sessionID, preferredBlockID string) *kit.UIBlock {
+	var blk *kit.UIBlock
+	var switched bool
+	if a.isBotChatID(sessionID) {
+		blk, switched = a.showBotChat(sessionID)
+	} else {
+		blk, switched = a.showSessionChat(sessionID, preferredBlockID)
+	}
+	if blk == nil {
 		return nil
+	}
+	if a.State.SidebarShelves.KeepActiveUnreadSessionID != "" && a.State.SidebarShelves.KeepActiveUnreadSessionID != sessionID {
+		a.State.SidebarShelves.KeepActiveUnreadSessionID = ""
+	}
+	if sess, ok := a.AgentFindSession(sessionID); ok {
+		if switched {
+			a.Host.RecordDiag("session", "selected", map[string]any{
+				"session_id": sess.ID,
+				"thread_id":  sess.ActiveNativeThreadID(),
+				"block_id":   blk.ID,
+				"status":     sess.Status,
+			})
+		}
+		if sess.HasUnread {
+			a.AgentMarkSessionRead(sessionID)
+		}
+		a.agentEnsureProjectRevealed(sess.ProjectID)
+		if !sess.IsBotChat() {
+			a.State.SidebarSearch.SelectedProjectID = sess.ProjectID
+			a.State.SidebarSearch.SelectedProjectAuto = false
+		}
+	}
+	return blk
+}
+
+// showSessionChat focuses the block that shows a session, or puts the session
+// into the block new chats go to.
+func (a *Controller) showSessionChat(sessionID, preferredBlockID string) (blk *kit.UIBlock, switched bool) {
+	wl := a.Host.EnsureLayout()
+	activeWin := wl.ShowSessions()
+	if activeWin == nil {
+		return nil, false
 	}
 	windows := make([]*kit.WorkspaceWindow, 0, len(wl.Windows))
 	windows = append(windows, activeWin)
-	for _, w := range wl.Windows {
+	for _, w := range wl.SessionWindows() {
 		if w != activeWin {
 			windows = append(windows, w)
 		}
 	}
 	var win, minimizedWin *kit.WorkspaceWindow
-	var blk, minimizedBlock *kit.UIBlock
+	var minimizedBlock *kit.UIBlock
 findVisible:
 	for _, w := range windows {
 		for _, l := range w.Layers {
@@ -661,34 +732,12 @@ findVisible:
 			win, blk = activeWin, restored
 		}
 	}
-	switched := blk == nil
-	if switched {
-		_, blk = a.workspaceChatTarget(preferredBlockID)
-		if blk == nil {
-			return nil
+	if switched = blk == nil; switched {
+		if _, blk = a.workspaceChatTarget(preferredBlockID); blk != nil {
+			a.SwitchBlockSession(blk, sessionID)
 		}
-		a.SwitchBlockSession(blk, sessionID)
 	} else {
 		wl.FocusWorkspaceBlock(win, blk.ID)
 	}
-	if a.State.SidebarShelves.KeepActiveUnreadSessionID != "" && a.State.SidebarShelves.KeepActiveUnreadSessionID != sessionID {
-		a.State.SidebarShelves.KeepActiveUnreadSessionID = ""
-	}
-	if sess, ok := a.AgentFindSession(sessionID); ok {
-		if switched {
-			a.Host.RecordDiag("session", "selected", map[string]any{
-				"session_id": sess.ID,
-				"thread_id":  sess.ActiveNativeThreadID(),
-				"block_id":   blk.ID,
-				"status":     sess.Status,
-			})
-		}
-		if sess.HasUnread {
-			a.AgentMarkSessionRead(sessionID)
-		}
-		a.agentEnsureProjectRevealed(sess.ProjectID)
-		a.State.SidebarSearch.SelectedProjectID = sess.ProjectID
-		a.State.SidebarSearch.SelectedProjectAuto = false
-	}
-	return blk
+	return blk, switched
 }

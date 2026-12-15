@@ -178,6 +178,11 @@ func describeMobilePendingRequest(tx locales.Messages, transEnabled bool, readin
 		cmdPreview = strings.TrimSpace(req.ToolName)
 		summary = strings.TrimSpace(req.ToolArguments)
 	}
+	if r := req.Review; r != nil {
+		title = kit.FirstNonEmptyString(r.Title, title)
+		summary = kit.FirstNonEmptyString(r.Why, summary)
+		danger = len(r.Warnings) > 0
+	}
 	lower := strings.ToLower(cmdPreview)
 	if strings.Contains(lower, "rm ") || strings.Contains(lower, "--force") ||
 		strings.Contains(lower, "reset --hard") || strings.Contains(lower, "drop ") {

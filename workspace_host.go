@@ -294,6 +294,10 @@ func (h *workspaceHost) SetProjectFilterOpen(open bool) {
 func (h *workspaceHost) AnySessionRunning() bool { return h.a.sidebarUI().AnySessionRunning() }
 
 func (h *workspaceHost) RenderSidebarBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topPad float32) {
+	if !h.a.wsCtrl().UsesPhoneSessionRoot() && h.a.wsCtrl().EnsureLayout().InBots() {
+		h.a.renderBotsSidebar(c, t, p)
+		return
+	}
 	h.a.sidebarUI().RenderBody(c, t, p, m, topPad)
 }
 
@@ -649,7 +653,6 @@ func (h *workspaceHost) TerminalStageInput(blockID, cmd string, autoRun, focus b
 }
 func (h *workspaceHost) ThreadDetailsRenderHeaderActions(c *ui.Context, opts workspace.TDHeaderActionsOpts) {
 	args := h.a.fillTDHeaderActionsArgs(opts.Layout, opts.Win, opts.Blk, threaddetailsHeaderArgs(opts.Theme, opts.Pal, opts.Tx, opts.ActionTone, opts.ActionGap, opts.CanClosePane, opts.LeafW))
-	args.ChatOnly = opts.ChatOnly
 	h.a.threadDetails().RenderHeaderActions(c, args)
 }
 func (h *workspaceHost) ThreadDetailsRenderPopoverSheet(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, blk *kit.UIBlock, anchor ui.Element) {

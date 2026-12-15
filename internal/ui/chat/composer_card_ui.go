@@ -146,8 +146,18 @@ func (a *Controller) renderComposerInputRow(
 	if fc.vpFlags.compactCapsuleInline {
 		inputRowGap = 2
 	}
+	pill := fc.look == composerLookPill
 	inputRow := ui.Row(c.Key("composer-input-row-" + blk.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(inputRowGap)
+	if pill {
+		inputRow.AlignItems(ui.End)
+	}
 	inputRow.Children(func() {
+		if pill {
+			if a.renderComposerPillVoice(c, fc) {
+				return
+			}
+			a.renderComposerAttachButton(c, fc, composerPillSize(c))
+		}
 		if fc.vpFlags.compactCapsuleInline && voiceDictating {
 			a.Host.Voice().RenderMobileDictationToolbar(c, voiceui.ToolbarArgs{Theme: t, Palette: p, Surf: surf, Tones: kit.AgentTones(tones), Tx: tx, BlockID: blk.ID, BarHeight: compactBtnSize, DisableMotion: fc.DisableMotion})
 			return
@@ -167,6 +177,8 @@ func (a *Controller) renderComposerInputRow(
 		}
 		if fc.vpFlags.compactCapsuleInline {
 			inSlot.Height(compactBtnSize)
+		} else if pill {
+			inSlot.MinHeight(composerPillSize(c)).Padding(6, 0)
 		}
 		inSlot.Children(func() {
 			inPlaceholder := fc.placeholderText
@@ -213,7 +225,7 @@ func (a *Controller) renderComposerInputRow(
 			if fc.vpFlags.compactCapsuleInline && pv.Draft == "" {
 				phSize := min(a.Host.ContentFontSize(), float32(15))
 				compactPh := fc.placeholderText
-				if fc.offeredSuggestion == "" && !a.isBotChatBlock(blk) {
+				if fc.offeredSuggestion == "" {
 					compactPh = tx.AgentComposerCompactPlaceholder()
 				}
 				ui.Row(c.Key("composer-compact-ph-" + blk.ID)).Absolute().Fill().
@@ -257,30 +269,11 @@ func (a *Controller) renderComposerInputRow(
 			})
 		})
 
-		if fc.vpFlags.compactCapsuleInline {
+		if pill {
+			a.renderComposerPillAction(c, fc, popupOpen)
+		} else if fc.vpFlags.compactCapsuleInline {
 			if voice.Supported() || a.Host.Voice().DictationSupported() {
-				voiceLbl := tx.AgentVoiceRecord()
-				if !a.Host.IsDesktopPlatform() {
-					voiceLbl = a.Host.Voice().MobileVoiceLabel(tx)
-				}
-				voiceBtn := ui.ButtonBase(c.Key("voice-btn-"+blk.ID)).
-					Size(compactBtnSize, compactBtnSize).Radius(compactBtnSize / 2).Center().Shrink(0).
-					Label(voiceLbl).Tooltip(voiceLbl)
-				if voiceBtn.Pressed() {
-					voiceBtn.Background(p.Pressed)
-				}
-				kit.ApplyTouchPressScale(c, voiceBtn, 0.92, fc.DisableMotion)
-				voiceBtn.Children(func() {
-					kit.MicIcon.StandardView(c, tones.Secondary)
-				})
-				kit.BindTouchClick(c, voiceBtn, func() {
-					a.Host.TouchHapticSelection(c)
-					if !a.Host.IsDesktopPlatform() {
-						a.Host.Voice().ToggleMobileVoice(blk.ID)
-					} else {
-						a.Host.Voice().ToggleVoiceRecord(blk.ID)
-					}
-				})
+				a.renderComposerMic(c, fc, compactBtnSize)
 			}
 			a.renderComposerPrimaryAction(c, fc, compactBtnSize, false, popupOpen)
 		}
@@ -408,12 +401,13 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		vpFlags: composerViewportFlags{
 			touchTargets: touchTargets, shortKB: shortKB, compactKB: compactKB,
 		},
-		barHeight: barHeight, iconTarget: iconTarget, availAboveKB: availAboveKB,
+		barHeight: barHeight, iconTarget: iconTarget, availAboveKB: availAboveKB, look: a.composerLookOf(blk),
 		fireSend: fireSend, fireWithMode: fireWithMode, fireAlternate: fireAlternate,
 	}
 	group.Children(func() {
 		var fileDragOver bool
-		compactResting := a.mobileComposerCompactResting(c, group, blk, pv, sv, isDraft)
+		pill := fc.look == composerLookPill
+		compactResting := !pill && a.mobileComposerCompactResting(c, group, blk, pv, sv, isDraft)
 		cardBorderW := float32(0.75)
 		cardShadowY := float32(6)
 		cardShadowBlur := float32(24)
@@ -436,7 +430,10 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		})
 		fc.composerMorph = 1
 		fc.cardRadius = 18
-		if !isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() {
+		if pill {
+			fc.cardRadius = composerPillRadius
+			card.Radius(composerPillRadius)
+		} else if !isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() {
 			fc.composerMorph = a.mobileComposerMorphProgress(c, card, compactResting, disableMotion)
 			fc.cardRadius = a.applyMobileComposerCardChrome(c, t, p, card, surf, tones, fc.composerMorph)
 		}
@@ -457,12 +454,12 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		}
 		// A bot chat is only a conversation: its model, folder, and
 		// permissions are bot settings, so it shows no context strip.
-		if botChat := a.isBotChatBlock(blk); botChat && !shortKB && !fc.vpFlags.compactCapsuleInline && a.composerShowsHideKeyboard(pv) {
+		if pill && !shortKB && a.composerShowsHideKeyboard(pv) {
 			ui.Row(c.Key("composer-bot-kb-" + blk.ID)).FillWidth().Justify(ui.End).Children(func() {
 				compactDocked := a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact()
 				a.renderComposerHideKeyboard(c, composerHideKeyboardArgs{P: p, Tones: kit.AgentTones(tones), Surf: surf, Tx: tx, Blk: blk, Height: a.composerMetaControlHeight(c), CompactDocked: compactDocked})
 			})
-		} else if !botChat && !shortKB && !fc.vpFlags.compactCapsuleInline {
+		} else if !pill && !shortKB && !fc.vpFlags.compactCapsuleInline {
 			ctxMorph := ui.Column(c.Key("composer-ctx-morph-" + blk.ID)).FillWidth()
 			if !isDraft && a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() && fc.composerMorph < 0.999 {
 				stripAlpha := max(float32(0), min(float32(1), (fc.composerMorph-0.35)/0.65))

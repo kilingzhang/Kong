@@ -221,8 +221,7 @@ func (a *Controller) renderAgentRunningActionCluster(c *ui.Context, args agentRu
 	p, tx, blk, pv, local, actionSize, hasContent, disableMotion, fireWithMode :=
 		args.P, args.Tx, args.Blk, args.Pv, args.local, args.actionSize, args.hasContent, args.DisableMotion, args.fireWithMode
 	showSendToQueue := hasContent && !pv.Creating.CreatingSession
-	botChat := a.isBotChatBlock(blk)
-	defaultSteer := a.gwMgr.DefaultFollowUpSteer() || botChat
+	defaultSteer := a.gwMgr.DefaultFollowUpSteer()
 	sendDraftWithMode := func(steerNow bool) {
 		if pv.TransUI.Busy {
 			return
@@ -275,7 +274,7 @@ func (a *Controller) renderAgentRunningActionCluster(c *ui.Context, args agentRu
 		a.renderAgentTouchRunningActions(c, args, agentRunningClusterRenderState{
 			actionSize: actionSize, scale: scale, alpha: alpha,
 			sendPressedScale: sendPressedScale, stopPressedScale: stopPressedScale,
-			showSendToQueue: showSendToQueue, defaultSteer: defaultSteer, steerOnly: botChat,
+			showSendToQueue: showSendToQueue, defaultSteer: defaultSteer,
 			primaryLabel: primaryLabel, primaryTooltip: primaryTooltip,
 		})
 		return
@@ -395,9 +394,6 @@ func (a *Controller) renderAgentTouchRunningActions(
 				a.Host.TouchHapticMedium(c)
 				sendDraftWithMode(st.defaultSteer)
 			})
-			if st.steerOnly {
-				return
-			}
 			a.Host.AttachAdaptiveContextMenuLazy(c, p, queueBtn, "composer-followup-mode-"+blk.ID, tx.AgentFollowUpMenuTitle(), func() []kit.ActionSheetItem {
 				queueItem := kit.ActionSheetItem{
 					Label:    tx.AgentQueueButton(),

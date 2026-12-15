@@ -1,5 +1,6 @@
 /**
- * Stateless APNs Live Activity Push Relay for Kong (Cloudflare Worker).
+ * Stateless APNs push relay for Kong (Cloudflare Worker): Live Activity
+ * updates and the alerts of bots.
  *
  * Security & privacy invariants:
  * - Apple's .p8 APNs signing key lives strictly in Worker secrets; it is never shipped to clients.
@@ -30,6 +31,8 @@ const IP_LIMIT_PER_MIN = 60;
 const TOKEN_LIMIT_PER_MIN = 30;
 const APNS_UPDATE_EXPIRATION_SEC = 300;
 const APNS_END_EXPIRATION_SEC = 60;
+// A phone that is off still gets a bot's alert when it comes back the same day.
+const APNS_ALERT_EXPIRATION_SEC = 24 * 60 * 60;
 const ALLOWED_PHASES = new Set([
   "waiting_for_approval",
   "waiting_for_input",
@@ -317,6 +320,104 @@ async function readBodyWithinLimit(request: Request, maxBytes: number): Promise<
   return body;
 }
 
+/** What goes to Apple, or why it does not. */
+type Push =
+  | {
+      ok: true;
+      payload: string;
+      pushType: "liveactivity" | "alert";
+      topicSuffix: string;
+      priority: "5" | "10";
+      expiration: number;
+      collapseId?: string;
+    }
+  | { ok: false; reason: string };
+
+/** A bot's message: its name, what it says, and the chat it opens. */
+function buildAlertPush(body: any, now: number): Push {
+  const title = truncate(body?.title, 96);
+  const text = truncate(body?.body, 240);
+  if (!title || !text) {
+    return { ok: false, reason: "invalid_alert" };
+  }
+  if (!isAllowedDeepLink(body?.link)) {
+    return { ok: false, reason: "invalid_deep_link" };
+  }
+  const collapseId = typeof body?.collapseId === "string" ? body.collapseId.trim() : "";
+  if (!/^[A-Za-z0-9_-]{0,64}$/.test(collapseId)) {
+    return { ok: false, reason: "invalid_collapse_id" };
+  }
+  const aps: Record<string, unknown> = { alert: { title, body: text }, sound: "default" };
+  if (collapseId) aps["thread-id"] = collapseId;
+  const message: Record<string, unknown> = { aps };
+  if (typeof body?.link === "string" && body.link.trim()) message.link = body.link.trim();
+  return {
+    ok: true,
+    payload: JSON.stringify(message),
+    pushType: "alert",
+    topicSuffix: "",
+    priority: "10",
+    expiration: Math.floor(now / 1000) + APNS_ALERT_EXPIRATION_SEC,
+    collapseId: collapseId || undefined,
+  };
+}
+
+function buildLiveActivityPush(body: any, now: number): Push {
+  const event = typeof body?.event === "string" ? body.event.trim().toLowerCase() : "";
+  if (event !== "start" && event !== "update" && event !== "end") {
+    return { ok: false, reason: "invalid_event" };
+  }
+
+  const sanitized = sanitizeContentState(body?.contentState);
+  if (!sanitized.ok) {
+    return { ok: false, reason: sanitized.reason };
+  }
+
+  const timestamp = Number(body?.timestamp) > 0 ? Math.trunc(Number(body.timestamp)) : Math.floor(now / 1000);
+  const aps: Record<string, unknown> = {
+    timestamp,
+    event,
+    "content-state": sanitized.state,
+  };
+  if (event !== "end" && Number(body?.staleDate) > 0) {
+    aps["stale-date"] = Math.trunc(Number(body.staleDate));
+  }
+  if (event === "end" && Number(body?.dismissalDate) > 0) {
+    aps["dismissal-date"] = Math.trunc(Number(body.dismissalDate));
+  }
+  if (event === "start") {
+    const attrType =
+      typeof body?.attributesType === "string" && body.attributesType.trim()
+        ? body.attributesType.trim()
+        : "KongAgentActivityAttributes";
+    if (attrType !== "KongAgentActivityAttributes") {
+      return { ok: false, reason: "unsupported_attributes_type" };
+    }
+    const label = truncate(body?.attributes?.label, 32) || "Kong";
+    aps["attributes-type"] = attrType;
+    aps["attributes"] = { label };
+    if (body?.alert && typeof body.alert === "object") {
+      const title = truncate(body.alert.title, 96);
+      const alertBody = truncate(body.alert.body, 180);
+      if (title || alertBody) {
+        aps["alert"] = { title, body: alertBody };
+      }
+    }
+  }
+  let expiration = event === "end" ? timestamp + APNS_END_EXPIRATION_SEC : timestamp + APNS_UPDATE_EXPIRATION_SEC;
+  if (event !== "end" && Number(body?.staleDate) > timestamp) {
+    expiration = Math.min(expiration, Math.trunc(Number(body.staleDate)));
+  }
+  return {
+    ok: true,
+    payload: JSON.stringify({ aps }),
+    pushType: "liveactivity",
+    topicSuffix: ".push-type.liveactivity",
+    priority: body?.priority === 5 ? "5" : "10",
+    expiration,
+  };
+}
+
 export async function handleRequest(
   request: Request,
   env: Env,
@@ -337,7 +438,8 @@ export async function handleRequest(
     return jsonResponse({ ok: true, apns: configured, bundleId, sandboxAllowed: allowSandbox }, 200);
   }
 
-  if (url.pathname !== "/v1/apns/live-activity") {
+  const isAlert = url.pathname === "/v1/apns/alert";
+  if (!isAlert && url.pathname !== "/v1/apns/live-activity") {
     return jsonResponse({ ok: false, reason: "not_found" }, 404);
   }
   if (request.method !== "POST") {
@@ -388,50 +490,11 @@ export async function handleRequest(
     return jsonResponse({ ok: false, reason: "sandbox_disabled" }, 400);
   }
 
-  const event = typeof body?.event === "string" ? body.event.trim().toLowerCase() : "";
-  if (event !== "start" && event !== "update" && event !== "end") {
-    return jsonResponse({ ok: false, reason: "invalid_event" }, 400);
+  const push = isAlert ? buildAlertPush(body, now) : buildLiveActivityPush(body, now);
+  if (!push.ok) {
+    return jsonResponse({ ok: false, reason: push.reason }, 400);
   }
-
-  const sanitized = sanitizeContentState(body?.contentState);
-  if (!sanitized.ok) {
-    return jsonResponse({ ok: false, reason: sanitized.reason }, 400);
-  }
-
-  const timestamp = Number(body?.timestamp) > 0 ? Math.trunc(Number(body.timestamp)) : Math.floor(now / 1000);
-  const aps: Record<string, unknown> = {
-    timestamp,
-    event,
-    "content-state": sanitized.state,
-  };
-  if (event !== "end" && Number(body?.staleDate) > 0) {
-    aps["stale-date"] = Math.trunc(Number(body.staleDate));
-  }
-  if (event === "end" && Number(body?.dismissalDate) > 0) {
-    aps["dismissal-date"] = Math.trunc(Number(body.dismissalDate));
-  }
-  if (event === "start") {
-    const attrType =
-      typeof body?.attributesType === "string" && body.attributesType.trim()
-        ? body.attributesType.trim()
-        : "KongAgentActivityAttributes";
-    if (attrType !== "KongAgentActivityAttributes") {
-      return jsonResponse({ ok: false, reason: "unsupported_attributes_type" }, 400);
-    }
-    const label = truncate(body?.attributes?.label, 32) || "Kong";
-    aps["attributes-type"] = attrType;
-    aps["attributes"] = { label };
-    if (body?.alert && typeof body.alert === "object") {
-      const title = truncate(body.alert.title, 96);
-      const alertBody = truncate(body.alert.body, 180);
-      if (title || alertBody) {
-        aps["alert"] = { title, body: alertBody };
-      }
-    }
-  }
-
-  const apnsPayload = JSON.stringify({ aps });
-  if (new TextEncoder().encode(apnsPayload).byteLength > MAX_PAYLOAD_BYTES) {
+  if (new TextEncoder().encode(push.payload).byteLength > MAX_PAYLOAD_BYTES) {
     return jsonResponse({ ok: false, reason: "payload_too_large" }, 400);
   }
 
@@ -449,11 +512,6 @@ export async function handleRequest(
   const prodBase = (env.APNS_PROD_BASE_URL ?? "").trim().replace(/\/+$/, "") || DEFAULT_PROD_BASE;
   const sandboxBase = (env.APNS_SANDBOX_BASE_URL ?? "").trim().replace(/\/+$/, "") || DEFAULT_SANDBOX_BASE;
   const targetUrl = `${environment === "sandbox" ? sandboxBase : prodBase}/3/device/${tokenHex}`;
-  const priority = body?.priority === 5 ? "5" : "10";
-  let expiration = event === "end" ? timestamp + APNS_END_EXPIRATION_SEC : timestamp + APNS_UPDATE_EXPIRATION_SEC;
-  if (event !== "end" && Number(body?.staleDate) > timestamp) {
-    expiration = Math.min(expiration, Math.trunc(Number(body.staleDate)));
-  }
 
   let apnsResp: Response;
   try {
@@ -461,13 +519,14 @@ export async function handleRequest(
       method: "POST",
       headers: {
         authorization: `bearer ${jwt}`,
-        "apns-push-type": "liveactivity",
-        "apns-topic": `${bundleId}.push-type.liveactivity`,
-        "apns-priority": priority,
-        "apns-expiration": String(expiration),
+        "apns-push-type": push.pushType,
+        "apns-topic": bundleId + push.topicSuffix,
+        "apns-priority": push.priority,
+        "apns-expiration": String(push.expiration),
+        ...(push.collapseId ? { "apns-collapse-id": push.collapseId } : {}),
         "content-type": "application/json",
       },
-      body: apnsPayload,
+      body: push.payload,
     });
   } catch {
     return jsonResponse({ ok: false, reason: "apns_upstream_unreachable" }, 502);

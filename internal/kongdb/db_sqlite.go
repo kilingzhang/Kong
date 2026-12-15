@@ -218,13 +218,29 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 		}
 	}
 	if version < 6 {
-		// Bots, and the history of every answered pending request that bots
-		// read as evidence of the user's habits.
+		// Bots.
 		if _, err := tx.Exec(schemaV6BotsDDL); err != nil {
 			return fmt.Errorf("kongdb: apply schema v6: %w", err)
 		}
 		if _, err := tx.Exec(recordMigration, 6, now); err != nil {
 			return fmt.Errorf("kongdb: record schema v6: %w", err)
+		}
+	}
+	if version < 7 {
+		// What each bot remembers, and the facts about the user all bots share.
+		if _, err := tx.Exec(schemaV7BotMemoryDDL); err != nil {
+			return fmt.Errorf("kongdb: apply schema v7: %w", err)
+		}
+		if _, err := tx.Exec(recordMigration, 7, now); err != nil {
+			return fmt.Errorf("kongdb: record schema v7: %w", err)
+		}
+	}
+	if version < 8 {
+		if _, err := tx.Exec(schemaV8BotRoutinesDDL); err != nil {
+			return fmt.Errorf("kongdb: apply schema v8: %w", err)
+		}
+		if _, err := tx.Exec(recordMigration, 8, now); err != nil {
+			return fmt.Errorf("kongdb: record schema v8: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {

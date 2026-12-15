@@ -18,12 +18,10 @@ const (
 	TurnItemSourceSchedulerRelay = "scheduler_relay"
 	// TurnItemSourceBotRoutine identifies a bot routine run in the bot chat.
 	TurnItemSourceBotRoutine = "bot_routine"
-	// TurnItemSourceBotHello identifies the hidden first turn in which a new assistant introduces itself.
+	// TurnItemSourceBotCheckIn identifies the primary bot's own look for work worth offering.
+	TurnItemSourceBotCheckIn = "bot_check_in"
+	// TurnItemSourceBotHello identifies the hidden first turn in which a new primary bot introduces itself.
 	TurnItemSourceBotHello = "bot_hello"
-	// TurnItemSourceBotDecision identifies the pending request a bot decision side chat decides.
-	TurnItemSourceBotDecision = "bot_decision"
-	// TurnItemSourceBotCorrection identifies a correction the user sent to a bot.
-	TurnItemSourceBotCorrection = "bot_correction"
 )
 
 const (
@@ -39,6 +37,7 @@ type SystemEventEnvelope struct {
 	Title           string
 	SourceSessionID string
 	Detail          string
+	Ref             string // what the sender tracks the turn by, such as a bot routine run's ID
 	Body            string
 }
 
@@ -78,6 +77,11 @@ func FormatSystemEventPrompt(ev SystemEventEnvelope) string {
 	if detail := sanitizeSystemEventHeader(ev.Detail); detail != "" {
 		b.WriteString("detail: ")
 		b.WriteString(detail)
+		b.WriteByte('\n')
+	}
+	if ref := sanitizeSystemEventHeader(ev.Ref); ref != "" {
+		b.WriteString("ref: ")
+		b.WriteString(ref)
 		b.WriteByte('\n')
 	}
 	b.WriteByte('\n')
@@ -229,6 +233,8 @@ func parseSystemEventStrict(raw string) (SystemEventEnvelope, bool) {
 			ev.SourceSessionID = val
 		case "detail":
 			ev.Detail = val
+		case "ref":
+			ev.Ref = val
 		default:
 			return SystemEventEnvelope{}, false
 		}

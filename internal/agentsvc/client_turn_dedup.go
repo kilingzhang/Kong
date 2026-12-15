@@ -153,12 +153,14 @@ func (s *Service) StartTurnWithClientMessageID(ctx context.Context, sessionID, p
 	if cid == "" {
 		// Older clients do not send a key. They still get the busy-to-queue
 		// behavior so a weak-network retry can never tear down a live turn.
+		s.noteReviewUserMessage(sid, prompt)
 		return s.startOrQueueClientTurn(ctx, sid, prompt, opts)
 	}
 	opts.ClientMessageID = cid
 
 	key := clientTurnKey(sid, cid)
 	return s.runClientTurnOnce(ctx, sid, cid, key, func() (agentproto.EnqueueTurnResult, error) {
+		s.noteReviewUserMessage(sid, prompt)
 		return s.startOrQueueClientTurn(ctx, sid, prompt, opts)
 	})
 }
@@ -172,11 +174,13 @@ func (s *Service) EnqueueTurnWithClientMessageID(ctx context.Context, opts agent
 	sid := strings.TrimSpace(opts.SessionID)
 	cid := normalizeClientMessageID(opts.ClientMessageID)
 	if cid == "" {
+		s.noteReviewUserMessage(sid, opts.Prompt)
 		return s.EnqueueTurn(ctx, opts)
 	}
 	opts.ClientMessageID = cid
 	key := clientTurnKey(sid, cid)
 	return s.runClientTurnOnce(ctx, sid, cid, key, func() (agentproto.EnqueueTurnResult, error) {
+		s.noteReviewUserMessage(sid, opts.Prompt)
 		return s.EnqueueTurn(ctx, opts)
 	})
 }

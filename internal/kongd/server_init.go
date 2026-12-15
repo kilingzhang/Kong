@@ -143,6 +143,22 @@ func (s *Server) buildAgentServiceOptions(
 			s.broadcastAllLocked("agent_bots_changed", res)
 			s.mu.Unlock()
 		},
+		OnBotNotice: func(n agentproto.BotNotice) {
+			s.mu.Lock()
+			s.broadcastAllLocked("agent_bot_notice", n)
+			s.mu.Unlock()
+		},
+		OnBotDeviceCall: func(call agentproto.BotDeviceCall) {
+			s.mu.Lock()
+			s.broadcastAllLocked("agent_bot_device_call", call)
+			s.mu.Unlock()
+		},
+		OnBotScreen: func(scr agentproto.BotScreen) {
+			s.mu.Lock()
+			s.broadcastAllLocked("agent_bot_screen", scr)
+			s.mu.Unlock()
+		},
+		SendBotAlert: s.sendBotAlert,
 		OnDraftChanged: func(ev agentproto.DraftEvent) {
 			s.mu.Lock()
 			s.broadcastAllLocked("draft_changed", ev)
@@ -250,6 +266,8 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 	s.translator = newTranslatePlugin(s)
 	if s.agent != nil {
 		s.agent.SetPeerSessions(s.transports.peerHub.peerSessionLists)
+		s.agent.SetBotDevices(s.transports.peerHub.botDevices)
+		s.agent.SetBotComputers(agentsvc.BotComputers{Find: s.findBotComputer, Access: s.botAccessElsewhere})
 		s.agent.SetPeerSessionSearch(s.transports.peerHub.searchSessionsOnPeers)
 		s.agent.SetWorktreeTurnDispatcher(func(ctx context.Context, sessionID, prompt string, opts agentproto.TurnOptions) error {
 			if s.translator != nil {

@@ -21,6 +21,8 @@ const (
 	RuntimeModeAuto           = "auto"
 	RuntimeModeWorkspaceWrite = "workspace-write"
 	RuntimeModeReadOnly       = "read-only"
+	// RuntimeModeReviewed asks the host before every action that is not plain reading.
+	RuntimeModeReviewed = "reviewed"
 
 	LimitSourceManagedSettings = "managed-settings"
 	LimitSourceUserSettings    = "user-settings"
@@ -37,6 +39,8 @@ func NormalizeRuntimeMode(raw string) string {
 		return RuntimeModeWorkspaceWrite
 	case RuntimeModeAuto:
 		return RuntimeModeAuto
+	case RuntimeModeReviewed:
+		return RuntimeModeReviewed
 	case RuntimeModeFullAccess, "danger-full-access", "bypasspermissions", "bypass", "":
 		return RuntimeModeFullAccess
 	default:

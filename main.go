@@ -606,7 +606,6 @@ func (a *app) renderMainGlobalOverlays(c *ui.Context, t *ui.Theme, p kit.Palette
 	a.renderGlobalRemoteModals(c, p, false)
 	a.subsystems.simDevices.RenderFloatingMiniPlayer(c, t, p)
 	a.botsUI().RenderOverlays(c, p)
-	a.settingsCtrl().RenderWorkspaceOverlays(c, p)
 	a.shell().RenderFeedbackOverlay(c, p, false)
 	a.media().RenderImagePreviewOverlayForWindow(c, t, p, false)
 	a.media().RenderEditorOverlayForWindow(c, t, p, false)
@@ -626,6 +625,8 @@ func (a *app) view(c *ui.Context) {
 	a.shell().BeginLayoutGuides()
 	t, p, m := a.applyTheme(c)
 	a.shell().ObserveRenderDiagnostics(c, t.Dark)
+	a.noteChatInFront()
+	a.noteSide()
 	desktopPlatform := a.wsCtrl().IsDesktopPlatform()
 	vp := a.wsCtrl().UpdateViewportProfile(c)
 	if a.winLifecycle.fullScreen || !desktopPlatform || vp.SafeTop > 0 || vp.SafeRight > 0 || vp.HWBottom > 0 || vp.SafeLeft > 0 {

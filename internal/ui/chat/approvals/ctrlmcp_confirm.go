@@ -18,7 +18,7 @@ func isConfirmCtrlMCPNamespace(raw string) bool {
 
 func isCanonicalConfirmControlTool(name string) bool {
 	switch name {
-	case "session_delete", "schedule_delete", "session_update", "kong_api":
+	case "session_delete", "schedule_delete", "session_update":
 		return true
 	default:
 		return false
@@ -117,8 +117,6 @@ func controlMCPConfirmationTitle(tx locales.Messages, req agentproto.PendingRequ
 		return tx.CtrlConfirmDeleteScheduleTitle(), true
 	case "session_update":
 		return tx.CtrlConfirmRaiseModeTitle(), true
-	case "kong_api":
-		return tx.CtrlConfirmKongChangeTitle(), true
 	default:
 		return "", false
 	}
@@ -146,8 +144,6 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 		isDangerAction = true
 	case "session_update":
 		confirmLabel = tx.CtrlConfirmRaiseModeButton()
-	case "kong_api":
-		confirmLabel = tx.CtrlConfirmKongChangeButton()
 	}
 
 	ui.Column(c.Key("req-ctrlmcp-body-"+req.ID)).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
@@ -201,22 +197,6 @@ func (ctrl *Controller) renderControlMCPConfirmBody(c *ui.Context, rc reqRenderC
 						Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Shrink(0).Children(func() {
 						ui.Text(c, tx.CtrlConfirmTargetModeFmt(strings.TrimSpace(mode))).
 							FontSize(11.5).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
-					})
-				})
-			}
-
-		case "kong_api":
-			// The reason above says what changes; the chip names the operation.
-			if method, _ := args["method"].(string); strings.TrimSpace(method) != "" {
-				label := strings.TrimSpace(method)
-				if host, _ := args["host"].(string); strings.TrimSpace(host) != "" {
-					label += " · " + strings.TrimSpace(host)
-				}
-				ui.Row(c.Key("ctrlmcp-kong-"+req.ID)).FillWidth().Wrap().Gap(6).Children(func() {
-					ui.Box(c).Padding(3, 8).Radius(6).
-						Background(surf.SegmentTrackBg).Border(0.5, tones.CardBorder).Shrink(0).Children(func() {
-						ui.Text(c, label).Font(monoFont).FontSize(monoSmall).FontWeight(500).
-							TextColor(tones.Secondary).SingleLine()
 					})
 				})
 			}

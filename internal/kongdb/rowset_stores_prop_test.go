@@ -204,65 +204,59 @@ func TestProp_BotsSaveLoadRoundTrip(t *testing.T) {
 	})
 }
 
-// TestRequestDecisionsSearchCorrectAndPrune covers the decision history bots read as evidence.
-func TestRequestDecisionsSearchCorrectAndPrune(t *testing.T) {
+// TestBotMemoryStore covers a bot's memory, the shared facts about the user,
+// pruning old entries of one kind, and removing a deleted bot's entries.
+func TestBotMemoryStore(t *testing.T) {
 	db := openPropDB(t)
 	resetPropDB(t, db)
-	rows := []RequestDecisionRow{
-		{RequestID: "r1", SessionID: "s1", ProjectID: "p1", Kind: "commandExecution", Subject: "pnpm test", Action: "allow", AnsweredBy: "user", RequestedAtMs: 10, AnsweredAtMs: 11},
-		{RequestID: "r2", SessionID: "s1", ProjectID: "p1", Kind: "commandExecution", Subject: "pnpm test --watch", Action: "allow", AnsweredBy: "bot:bot_a", Reason: "allowed 23 times", RequestedAtMs: 20, AnsweredAtMs: 21},
-		{RequestID: "r3", SessionID: "s2", ProjectID: "p2", Kind: "fileChange", Subject: "README.md", Action: "deny", AnsweredBy: "rule:rule_1", RequestedAtMs: 30, AnsweredAtMs: 31},
-		{RequestID: "r4", SessionID: "s1", ProjectID: "p1", Kind: "commandExecution", Subject: "git push origin main", Action: "deny", AnsweredBy: "bot:bot_b", RequestedAtMs: 40, AnsweredAtMs: 41},
+	rows := []BotMemoryRow{
+		{ID: "m1", BotID: "bot_a", SavedBy: "bot_a", Kind: "rule", Text: "Ask before email", CreatedMs: 10, UpdatedMs: 10},
+		{ID: "m2", BotID: "", SavedBy: "bot_a", Kind: "about_you", Text: "Lives in Denver", CreatedMs: 11, UpdatedMs: 11},
+		{ID: "m3", BotID: "", SavedBy: "bot_b", Kind: "about_you", Text: "Name is Sam", CreatedMs: 12, UpdatedMs: 12},
+		{ID: "m4", BotID: "bot_b", SavedBy: "bot_b", Kind: "fact", Text: "Sheet in Drive", CreatedMs: 13, UpdatedMs: 13},
+		{ID: "m5", BotID: "bot_a", SavedBy: "bot_a", Kind: "log", Text: "first", CreatedMs: 14, UpdatedMs: 14},
+		{ID: "m6", BotID: "bot_a", SavedBy: "bot_a", Kind: "log", Text: "second", CreatedMs: 15, UpdatedMs: 15},
+		{ID: "m7", BotID: "bot_a", SavedBy: "bot_a", Kind: "log", Text: "third", CreatedMs: 16, UpdatedMs: 16},
 	}
 	for _, r := range rows {
-		if err := db.InsertRequestDecision(r); err != nil {
-			t.Fatalf("InsertRequestDecision(%s): %v", r.RequestID, err)
+		if err := db.InsertBotMemory(r); err != nil {
+			t.Fatalf("InsertBotMemory(%s): %v", r.ID, err)
 		}
 	}
-	ids := func(got []RequestDecisionRow) string {
+	ids := func(got []BotMemoryRow) string {
 		var parts []string
 		for _, r := range got {
-			parts = append(parts, r.RequestID)
+			parts = append(parts, r.ID)
 		}
 		return strings.Join(parts, ",")
 	}
-	cases := []struct {
-		f    RequestDecisionFilter
-		want string
-	}{
-		{RequestDecisionFilter{}, "r4,r3,r2,r1"},
-		{RequestDecisionFilter{ProjectID: "p1", Kind: "commandExecution", SubjectPrefix: "pnpm test"}, "r2,r1"},
-		{RequestDecisionFilter{AnsweredByPrefix: "bot:"}, "r4,r2"},
-		{RequestDecisionFilter{AnsweredBy: "bot:bot_a"}, "r2"},
-		{RequestDecisionFilter{BeforeMs: 31}, "r2,r1"},
-		{RequestDecisionFilter{Limit: 1}, "r4"},
-		{RequestDecisionFilter{SubjectPrefix: "%"}, ""},
+	got, err := db.ListBotMemory("bot_a", true)
+	if err != nil || ids(got) != "m2,m3,m5,m6,m7,m1" {
+		t.Fatalf("ListBotMemory(bot_a, shared) = %q, %v", ids(got), err)
 	}
-	for i, c := range cases {
-		got, err := db.SearchRequestDecisions(c.f)
-		if err != nil {
-			t.Fatalf("case %d: %v", i, err)
-		}
-		if ids(got) != c.want {
-			t.Errorf("case %d: got %q, want %q", i, ids(got), c.want)
-		}
+	if got, _ := db.ListBotMemory("bot_a", false); ids(got) != "m5,m6,m7,m1" {
+		t.Fatalf("ListBotMemory(bot_a) = %q", ids(got))
 	}
-	changed, err := db.MarkRequestDecisionCorrected("r2", 99)
-	if err != nil || !changed {
-		t.Fatalf("MarkRequestDecisionCorrected = %v, %v", changed, err)
+	if ok, err := db.UpdateBotMemoryText("m1", "Always ask before email", 20); err != nil || !ok {
+		t.Fatalf("UpdateBotMemoryText = %v, %v", ok, err)
 	}
-	if again, _ := db.MarkRequestDecisionCorrected("r2", 100); again {
-		t.Fatal("a second correction must not change the row")
+	if ok, _ := db.UpdateBotMemoryText("missing", "x", 20); ok {
+		t.Fatal("updating a missing entry must report false")
 	}
-	got, ok, err := db.GetRequestDecision("r2")
-	if err != nil || !ok || got.Correction != "should_have_asked" || got.CorrectedAtMs != 99 || got.Reason != "allowed 23 times" {
-		t.Fatalf("GetRequestDecision = %+v, %v, %v", got, ok, err)
+	if err := db.PruneBotMemoryKind("bot_a", "log", 2); err != nil {
+		t.Fatalf("PruneBotMemoryKind: %v", err)
 	}
-	if err := db.PruneRequestDecisions(2, 15); err != nil {
-		t.Fatalf("PruneRequestDecisions: %v", err)
+	if got, _ := db.ListBotMemory("bot_a", false); ids(got) != "m6,m7,m1" || got[2].Text != "Always ask before email" || got[2].UpdatedMs != 20 {
+		t.Fatalf("after prune and update = %+v", got)
 	}
-	if all, _ := db.SearchRequestDecisions(RequestDecisionFilter{}); ids(all) != "r4,r3" {
-		t.Fatalf("after prune = %q, want r4,r3", ids(all))
+	if ok, _ := db.DeleteBotMemory("m4"); !ok {
+		t.Fatal("DeleteBotMemory(m4) must report true")
+	}
+	if err := db.DeleteBotMemoryOfBot("bot_a"); err != nil {
+		t.Fatalf("DeleteBotMemoryOfBot: %v", err)
+	}
+	if got, _ := db.ListBotMemory("bot_b", true); ids(got) != "m3" {
+		t.Fatalf("after deleting bot_a, bot_b sees %q; want only the fact bot_b saved", ids(got))
 	}
 }
 
@@ -348,4 +342,41 @@ func TestProp_LiveActivityDevicesReplaceListRoundTrip(t *testing.T) {
 			},
 		})
 	})
+}
+
+// TestBotRoutineAndMarkStores covers the routines bots run and what they last
+// saw of each session.
+func TestBotRoutineAndMarkStores(t *testing.T) {
+	db := openPropDB(t)
+	resetPropDB(t, db)
+	for _, r := range []BotRoutineRow{
+		{ID: "rt_b", BotID: "bot_a", DataJSON: `{"v":1}`, UpdatedMs: 1},
+		{ID: "rt_a", BotID: "bot_b", DataJSON: `{"v":1}`, UpdatedMs: 1},
+		{ID: "rt_b", BotID: "bot_a", DataJSON: `{"v":2}`, UpdatedMs: 2},
+	} {
+		if err := db.PutBotRoutine(r); err != nil {
+			t.Fatalf("PutBotRoutine: %v", err)
+		}
+	}
+	got, err := db.ListBotRoutines()
+	if err != nil || len(got) != 2 || got[0].ID != "rt_a" || got[1] != (BotRoutineRow{ID: "rt_b", BotID: "bot_a", DataJSON: `{"v":2}`, UpdatedMs: 2}) {
+		t.Fatalf("ListBotRoutines = %+v, %v", got, err)
+	}
+	if err := db.DeleteBotRoutine("rt_a"); err != nil {
+		t.Fatalf("DeleteBotRoutine: %v", err)
+	}
+	if got, _ := db.ListBotRoutines(); len(got) != 1 || got[0].ID != "rt_b" {
+		t.Fatalf("after delete = %+v", got)
+	}
+
+	if err := db.SaveBotSessionMarks([]BotSessionMarkRow{{SessionID: "s1", DataJSON: "{}", UpdatedMs: 1}, {SessionID: "s2", DataJSON: "{}", UpdatedMs: 1}}, nil); err != nil {
+		t.Fatalf("SaveBotSessionMarks: %v", err)
+	}
+	if err := db.SaveBotSessionMarks([]BotSessionMarkRow{{SessionID: "s2", DataJSON: `{"t":"x"}`, UpdatedMs: 5}}, []string{"s1", "s9"}); err != nil {
+		t.Fatalf("SaveBotSessionMarks: %v", err)
+	}
+	marks, err := db.ListBotSessionMarks()
+	if err != nil || len(marks) != 1 || marks[0] != (BotSessionMarkRow{SessionID: "s2", DataJSON: `{"t":"x"}`, UpdatedMs: 5}) {
+		t.Fatalf("ListBotSessionMarks = %+v, %v", marks, err)
+	}
 }

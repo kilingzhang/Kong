@@ -757,6 +757,8 @@ func (s *Service) deliverSessionEvent(ev agentproto.SessionEvent) {
 		ev.QueuedTurns = s.QueuedTurns(ev.SessionID)
 	case "system_events_updated":
 		ev.PendingSystemEvents = s.PendingSystemEvents(ev.SessionID)
+	case "compacted":
+		s.forgetBotTold(ev.SessionID)
 	}
 	if ev.Item != nil && ev.Item.Kind == "user" {
 		s.DecorateTurnItemAttribution(ev.SessionID, ev.TurnID, ev.Item)

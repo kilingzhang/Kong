@@ -123,11 +123,10 @@ const (
 	SessionRoleCoordinator = "coordinator"
 	SessionRoleWorker      = "worker"
 	SessionRoleVerifier    = "verifier"
-	// SessionRoleBot marks a bot's own system project (Project.Meta[ProjectMetaSystemKey]).
+	// SessionRoleBot marks the hidden project all bot chats live in (Project.Meta[ProjectMetaSystemKey]).
 	SessionRoleBot = "bot"
 
 	ProjectMetaSystemKey     = "system"
-	ProjectMetaBotIDKey      = "bot_id"
 	CreationProjectName      = "Kong"
 	CreationVirtualProjectID = "__creation_kong__"
 )
@@ -148,6 +147,10 @@ const (
 	RuntimeModeAuto           = "auto"
 	RuntimeModeWorkspaceWrite = "workspace-write"
 	RuntimeModeReadOnly       = "read-only"
+	// RuntimeModeReviewed is how bots work: the engine asks before it acts, and
+	// Kong's Auto Review answers. What it lets through runs without a sandbox.
+	// Kong sets it; nobody picks it.
+	RuntimeModeReviewed = "reviewed"
 
 	// CodexSandboxDangerFullAccess is the Codex wire-protocol sandbox string for RuntimeModeFullAccess.
 	CodexSandboxDangerFullAccess = "danger-full-access"
@@ -155,7 +158,7 @@ const (
 
 // NormalizeRuntimeMode maps raw or empty runtime permission strings to a canonical Schema v2 mode.
 // Empty values and legacy "danger-full-access" normalize to RuntimeModeFullAccess ("full-access"),
-// while preserving explicit "auto", "workspace-write", and "read-only" selections.
+// while preserving explicit "reviewed", "auto", "workspace-write", and "read-only" selections.
 func NormalizeRuntimeMode(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case RuntimeModeReadOnly:
@@ -164,10 +167,30 @@ func NormalizeRuntimeMode(raw string) string {
 		return RuntimeModeWorkspaceWrite
 	case RuntimeModeAuto:
 		return RuntimeModeAuto
+	case RuntimeModeReviewed:
+		return RuntimeModeReviewed
 	case RuntimeModeFullAccess, CodexSandboxDangerFullAccess, "":
 		return RuntimeModeFullAccess
 	default:
 		return RuntimeModeFullAccess
+	}
+}
+
+// RuntimeModeRank orders runtime modes from least to most permissive. A
+// session may give another one at most its own rank, so reviewed work can
+// never start work that nobody reviews.
+func RuntimeModeRank(mode string) int {
+	switch NormalizeRuntimeMode(mode) {
+	case RuntimeModeReadOnly:
+		return 0
+	case RuntimeModeWorkspaceWrite:
+		return 1
+	case RuntimeModeAuto:
+		return 2
+	case RuntimeModeReviewed:
+		return 3
+	default:
+		return 4
 	}
 }
 
@@ -178,6 +201,8 @@ func RuntimeModeToCodexPolicies(mode string) (sandboxMode, approvalPolicy string
 		return RuntimeModeReadOnly, "on-request"
 	case RuntimeModeWorkspaceWrite, RuntimeModeAuto:
 		return RuntimeModeWorkspaceWrite, "on-request"
+	case RuntimeModeReviewed:
+		return CodexSandboxDangerFullAccess, "untrusted"
 	default:
 		return CodexSandboxDangerFullAccess, "never"
 	}
@@ -306,13 +331,8 @@ type SessionLineage struct {
 	Role                string `json:"role,omitempty"` // "coordinator" | "worker" | "verifier" | "creation"
 }
 
-// SideChatPurposeBotDecision marks a bot's read-only side chat that decides one pending request.
-const SideChatPurposeBotDecision = "bot_decision"
-
 // SideChatState consolidates side-chat branching and parent merge-back fields on a Session.
 type SideChatState struct {
-	Purpose                  string   `json:"purpose,omitempty"`             // "" | SideChatPurposeBotDecision
-	DecisionRequestID        string   `json:"decision_request_id,omitempty"` // the request a bot decision side chat may answer
 	ForkPending              bool     `json:"fork_pending,omitempty"`
 	ForkedFromParent         bool     `json:"forked_from_parent,omitempty"`
 	OwnTurnIDs               []string `json:"own_turn_ids,omitempty"`
@@ -521,7 +541,7 @@ func (p Project) IsCreation() bool {
 	return p.Meta != nil && p.Meta[ProjectMetaSystemKey] == SessionRoleCreation
 }
 
-// IsBotWorkspace reports whether the project is a bot's own folder, created for a bot without a project.
+// IsBotWorkspace reports whether the project is the hidden one bot chats live in.
 func (p Project) IsBotWorkspace() bool {
 	return p.Meta != nil && p.Meta[ProjectMetaSystemKey] == SessionRoleBot
 }
@@ -596,7 +616,7 @@ type Session struct {
 	AttachedWorkspace     *AttachedWorkspaceState  `json:"attached_workspace,omitempty"`
 	TaskFolderRoot        string                   `json:"task_folder_root,omitempty"`
 	ScheduledTaskID       string                   `json:"scheduled_task_id,omitempty"`
-	BotID                 string                   `json:"bot_id,omitempty"` // the bot's chat, its decision side chats, and its work
+	BotID                 string                   `json:"bot_id,omitempty"` // the bot's chat and its work
 	ProviderThreads       []ProviderThreadBinding  `json:"provider_threads"`
 	ActiveThreadRef       string                   `json:"active_thread_ref"`
 	EarlierThreads        []ProviderThreadBinding  `json:"earlier_threads,omitempty"`       // threads a bot chat's New chat set aside, oldest first; their turns stay in its timeline

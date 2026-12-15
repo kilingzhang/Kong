@@ -3,49 +3,39 @@
 package agentsvc
 
 import (
+	"cmp"
 	"encoding/json"
 	"kong/internal/agentproto"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Report and usage retention.
-const (
-	maxBotReportRecords = 50
-	botUsageKeepDays    = 14
-)
+// botUsageKeepDays is how long usage is kept.
+const botUsageKeepDays = 31
 
-// botReportRecord is what the bot list needs from one report. The report
-// itself lives in the bot chat timeline as a scheduler event.
-type botReportRecord struct {
-	TurnID       string `json:"turn_id,omitempty"`
-	Status       string `json:"status"`
-	Headline     string `json:"headline"`
-	AtMs         int64  `json:"at_ms"`
-	RoutineID    string `json:"routine_id,omitempty"`
-	RoutineTitle string `json:"routine_title,omitempty"`
-	Read         bool   `json:"read,omitempty"`
-}
+// maxBotLatestTextRunes caps the latest message the roster shows.
+const maxBotLatestTextRunes = 200
 
-type botReportInput struct {
-	report       agentproto.BotReport
-	turnID       string
-	routineID    string
-	routineTitle string
-	raiseUnread  bool // mark the bot chat unread for the user
+// botActivity is what the roster shows of a bot's chat: its latest message
+// and what the user has not read.
+type botActivity struct {
+	Text     string `json:"text,omitempty"`
+	AtMs     int64  `json:"at_ms,omitempty"`
+	Unread   int    `json:"unread,omitempty"`
+	NeedsYou bool   `json:"needs_you,omitempty"` // an unread message waits for the user
+	// WroteAtMs is when the user last wrote to the bot. What it asked before
+	// that keeps its card, but the bot no longer waits for it.
+	WroteAtMs int64 `json:"wrote_at_ms,omitempty"`
 }
 
 // RecordBotReport validates a bot_report call and records it on the caller's
-// active turn; the report is written when the turn settles.
+// active turn; it takes effect when the turn settles.
 func (s *Service) RecordBotReport(sessionID string, args json.RawMessage) error {
-	sess, _, ok := s.store.FindSession(sessionID)
-	if !ok {
-		return ErrSessionNotFound
-	}
-	if !sess.IsBotChat() && !sess.IsBotDecisionChat() {
-		return &agentproto.BotInvalidError{Field: "session", Reason: "bot_report is only for a bot's chat"}
+	if _, err := s.botOfChat(sessionID, "bot_report"); err != nil {
+		return err
 	}
 	var r agentproto.BotReport
 	if err := json.Unmarshal(args, &r); err != nil {
@@ -61,19 +51,17 @@ func (s *Service) RecordBotReport(sessionID string, args json.RawMessage) error 
 }
 
 // BotReportOwnsUnread reports whether a settling turn leaves the chat's unread
-// state to its report. An automated turn of a bot chat or decision side chat
-// does: its settlement never touches unread, and recordBotReport raises it
-// for a report that is not "nothing". Unread then follows the reports alone,
-// whatever turns are queued or running behind this one. The hello is a plain
-// message and raises unread like a reply.
+// state to its report. An automated turn of a bot chat does: its settlement
+// never touches unread, and noteBotMessage raises it unless the turn ended
+// quietly. The hello is a plain message and raises unread like a reply.
 func BotReportOwnsUnread(sess agentproto.Session, origin string) bool {
 	return botTurnKeepsUnread(sess, origin) && origin != TurnOriginHello
 }
 
 // handleBotTurnSettled runs once for every settled turn. A turn in a session
-// heartbeats watch asks for an early heartbeat. For a session that belongs to
-// a bot it counts usage, and for an automated turn of the bot chat or a
-// decision side chat it writes the report.
+// bots watch has the engine look soon. For a session that belongs to a bot it
+// counts usage, and for a turn of the bot's chat it ends the routine runs the
+// turn carried and records what the turn said.
 func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 	if s == nil || s.bots == nil {
 		return
@@ -82,8 +70,8 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 	if !ok {
 		return
 	}
-	if heartbeatWatchesSession(sess) {
-		s.nudgeBotHeartbeats(sessionID)
+	if botWatchesSession(sess) {
+		s.noteBotSessionChange()
 	}
 	if sess.BotID == "" {
 		return
@@ -92,23 +80,64 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 	if !ok {
 		return
 	}
-	s.addBotUsage(b.ID, outcome.TokensUsed)
-	if !sess.IsBotChat() && !sess.IsBotDecisionChat() {
+	s.addBotUsage(b.ID, botUsageSource(sess, outcome.Origin), outcome.TokensUsed)
+	s.noteReviewBotReply(sess.ID, firstNonEmptyString(outcome.AssistantItemText, outcome.AssistantText))
+	if !sess.IsBotChat() {
 		return
 	}
-	if outcome.Origin == "" || outcome.Origin == TurnOriginUser || outcome.Origin == TurnOriginHello {
-		s.notifyBotsChangedSoon()
+	s.noteBotTurnEnded(sess.ID)
+	routineID, routineName := "", ""
+	if len(outcome.Refs) > 0 {
+		routineID, routineName = s.botRoutineOfRun(outcome.Refs[0])
+		status, errText := agentproto.BotRunSucceeded, ""
+		if outcome.Status != "completed" {
+			status = agentproto.BotRunFailed
+			errText = firstNonEmptyString(firstLine(outcome.ErrorText), agentproto.BotRunErrStopped)
+		}
+		s.finishBotRuns(outcome.Refs, status, errText, outcome.TurnID)
+	}
+	said := firstNonEmptyString(outcome.AssistantItemText, outcome.AssistantText)
+	switch outcome.Origin {
+	case "", TurnOriginUser:
+		s.noteUserActive()
+		s.noteBotMessage(b, botMessageNote{
+			text: firstNonEmptyString(said, firstLine(outcome.ErrorText)),
+			// The user stopped the turn, so they know.
+			tell: outcome.Status != "interrupted",
+		})
+		return
+	case TurnOriginHello:
+		s.noteBotMessage(b, botMessageNote{text: said, tell: true})
+		if outcome.Status == "completed" && s.countBotOffers(b.ID) == 0 && len(s.botRoutines(b.ID)) == 0 {
+			s.suggestMorningBrief(b)
+		}
 		return
 	}
-	in := botReportInput{report: botReportFromOutcome(outcome), turnID: outcome.TurnID}
-	in.routineID, in.routineTitle = s.scheduledTurnRoutine(sessionID, outcome.TurnID)
-	// A run the user stopped needs no unread mark to tell them.
-	in.raiseUnread = in.report.Status != agentproto.BotReportNothing && outcome.Status != "interrupted"
-	s.recordBotReport(b, in)
+	r := botReportFromOutcome(outcome)
+	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
+		Module:       agentproto.SchedulerModuleBot,
+		EventKind:    agentproto.BotEventReport,
+		Title:        firstLine(firstNonEmptyString(r.Text, said)),
+		TargetTurnID: outcome.TurnID,
+		CreatedAtMs:  s.currentTime().UnixMilli(),
+		Bot:          &agentproto.BotEventDetail{BotID: b.ID, Status: r.Status, Text: r.Text, RoutineID: routineID, RoutineName: routineName},
+	})
+	if r.Status == agentproto.BotReportQuiet {
+		s.notifyBotsChanged()
+		return
+	}
+	s.noteBotMessage(b, botMessageNote{
+		text: firstNonEmptyString(r.Text, said, firstLine(outcome.ErrorText)),
+		// A run the user stopped needs no unread mark to tell them.
+		unread:   outcome.Status != "interrupted",
+		tell:     outcome.Status != "interrupted",
+		needsYou: r.Status == agentproto.BotReportNeedsYou,
+	})
 }
 
-// botReportFromOutcome reads the turn's bot_report call, or builds the
-// fallback for an automated turn that ended without one.
+// botReportFromOutcome reads the turn's bot_report call. A turn that ended
+// without one shows its last message, except a check-in that failed or said
+// nothing, which the user never asked for.
 func botReportFromOutcome(outcome TurnOutcome) agentproto.BotReport {
 	if strings.TrimSpace(outcome.ControlSignal) == agentproto.CtrlMCPToolBotReport {
 		var r agentproto.BotReport
@@ -118,82 +147,63 @@ func botReportFromOutcome(outcome TurnOutcome) agentproto.BotReport {
 			}
 		}
 	}
-	reason := firstLine(outcome.ErrorText)
-	switch strings.TrimSpace(outcome.Status) {
-	case "failed":
-		if reason == "" {
-			reason = "unknown error"
-		}
-		return agentproto.BotReport{Status: agentproto.BotReportUpdate, Headline: agentproto.TruncateRunes("Routine failed: "+reason, agentproto.MaxBotReportHeadlineRunes)}
-	case "interrupted":
-		if reason == "" {
-			reason = "interrupted"
-		}
-		return agentproto.BotReport{Status: agentproto.BotReportUpdate, Headline: agentproto.TruncateRunes("Stopped: "+reason, agentproto.MaxBotReportHeadlineRunes)}
+	silent := strings.TrimSpace(outcome.AssistantItemText+outcome.AssistantText) == ""
+	if outcome.Origin == TurnOriginCheckIn && (outcome.Status != "completed" || silent) {
+		return agentproto.BotReport{Status: agentproto.BotReportQuiet}
 	}
-	headline := firstLine(outcome.AssistantItemText)
-	if headline == "" {
-		headline = firstLine(outcome.AssistantText)
-	}
-	if headline == "" {
-		headline = "Finished without a summary"
-	}
-	return agentproto.BotReport{Status: agentproto.BotReportUpdate, Headline: agentproto.TruncateRunes(headline, agentproto.MaxBotReportHeadlineRunes)}
+	return agentproto.BotReport{Status: agentproto.BotReportMessage}
 }
 
-// recordBotReport adds the report to the bot chat timeline and the bot's
-// report list, marks the chat unread when asked, then broadcasts the new
-// counts.
-func (s *Service) recordBotReport(b agentproto.Bot, in botReportInput) {
-	r := in.report
+// botMessageNote is what noteBotMessage records of a message.
+type botMessageNote struct {
+	text     string
+	unread   bool // mark the chat unread, when the turn's end does not
+	tell     bool // notify the user
+	needsYou bool
+}
+
+// noteBotMessage records the bot's latest message for the roster, marks the
+// chat unread and notifies the user when asked, and broadcasts.
+func (s *Service) noteBotMessage(b agentproto.Bot, n botMessageNote) {
+	n.text = plainWords(n.text)
 	nowMs := s.currentTime().UnixMilli()
-	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
-		Module:       agentproto.SchedulerModuleBot,
-		EventKind:    agentproto.BotEventReport,
-		Title:        r.Headline,
-		Detail:       r.Details,
-		TargetTurnID: in.turnID,
-		CreatedAtMs:  nowMs,
-		Bot: &agentproto.BotEventDetail{
-			BotID:        b.ID,
-			Status:       r.Status,
-			Headline:     r.Headline,
-			Details:      r.Details,
-			SessionIDs:   slices.Clone(r.SessionIDs),
-			RoutineID:    in.routineID,
-			RoutineTitle: in.routineTitle,
-		},
-	})
-	rec := botReportRecord{
-		TurnID:       in.turnID,
-		Status:       r.Status,
-		Headline:     r.Headline,
-		AtMs:         nowMs,
-		RoutineID:    in.routineID,
-		RoutineTitle: in.routineTitle,
-		Read:         r.Status == agentproto.BotReportNothing,
-	}
+	chat, _, _ := s.store.FindSession(b.ChatSessionID)
 	m := s.bots
 	m.mu.Lock()
-	if m.meta.Reports == nil {
-		m.meta.Reports = make(map[string][]botReportRecord)
+	if m.bots[b.ID] == nil {
+		m.mu.Unlock()
+		return
 	}
-	list := append(m.meta.Reports[b.ID], rec)
-	if len(list) > maxBotReportRecords {
-		list = slices.Clone(list[len(list)-maxBotReportRecords:])
+	if m.meta.Activity == nil {
+		m.meta.Activity = map[string]*botActivity{}
 	}
-	m.meta.Reports[b.ID] = list
-	if err := s.saveBotsLocked(); err != nil {
-		s.diagEvent("agent", "bots.report_save_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
+	a := m.meta.Activity[b.ID]
+	if a == nil {
+		a = &botActivity{}
+		m.meta.Activity[b.ID] = a
 	}
+	if !chat.HasUnread {
+		a.Unread, a.NeedsYou = 0, false
+	}
+	if line := firstLine(n.text); line != "" {
+		a.Text, a.AtMs = agentproto.TruncateRunes(line, maxBotLatestTextRunes), nowMs
+	}
+	if n.unread {
+		a.Unread++
+		a.NeedsYou = a.NeedsYou || n.needsYou
+	}
+	s.saveBotsNoteLocked("activity")
 	m.mu.Unlock()
-	if in.raiseUnread {
-		s.markBotChatUnread(b.ChatSessionID, "report:"+strconv.FormatInt(nowMs, 10))
+	if n.unread {
+		s.markBotChatUnread(b.ChatSessionID, "bot:"+strconv.FormatInt(nowMs, 10))
+	}
+	if n.tell {
+		s.noticeBot(b.ID, n.text, n.needsYou)
 	}
 	s.notifyBotsChanged()
 }
 
-// markBotChatUnread marks the bot chat unread for a new report, as a settled
+// markBotChatUnread marks the bot chat unread for a new message, as a settled
 // turn marks an ordinary session.
 func (s *Service) markBotChatUnread(chatID, key string) {
 	nowMs := s.currentTime().UnixMilli()
@@ -216,119 +226,121 @@ func (s *Service) markBotChatUnread(chatID, key string) {
 	}
 }
 
-// fillBotReportState computes unread, attention, the latest report, and the
-// recent reports. Reports count as read once the user has read the bot chat.
-// The latest report is the newest one, except that an unread needs-you report
-// stays the latest until the user reads it, so a later quiet check cannot
-// hide what is waiting for them.
-func (s *Service) fillBotReportState(v *agentproto.BotView, chat *agentproto.Session) {
-	m := s.bots
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	list := m.meta.Reports[v.ID]
-	chatRead := chat == nil || !chat.HasUnread
-	marked := false
-	var latest, waiting *botReportRecord
-	for i := range list {
-		r := &list[i]
-		if chatRead && !r.Read {
-			r.Read = true
-			marked = true
-		}
-		if latest == nil || r.AtMs >= latest.AtMs {
-			latest = r
-		}
-		if r.Read || r.Status == agentproto.BotReportNothing {
-			continue
-		}
-		v.UnreadCount++
-		if r.Status == agentproto.BotReportNeedsYou {
-			v.AttentionCount++
-			if waiting == nil || r.AtMs >= waiting.AtMs {
-				waiting = r
+// fillBotActivityLocked copies the latest message and what is unread into the
+// view. What the user has read once the chat is read stops counting, and a
+// request the chat waits on always counts as needing them.
+func (s *Service) fillBotActivityLocked(v *agentproto.BotView, chat *agentproto.Session) {
+	if a := s.bots.meta.Activity[v.ID]; a != nil {
+		v.LatestText, v.LatestAtMs = a.Text, a.AtMs
+		if chat != nil && chat.HasUnread {
+			v.UnreadCount = a.Unread
+			if a.NeedsYou {
+				v.AttentionCount = 1
 			}
 		}
 	}
-	if waiting != nil {
-		latest = waiting
+	if chat == nil {
+		return
 	}
-	if latest != nil {
-		v.LatestHeadline, v.LatestReportAt, v.LatestReportStatus = latest.Headline, latest.AtMs, latest.Status
+	if chat.HasUnread {
+		v.UnreadCount = max(v.UnreadCount, 1)
 	}
-	for i := len(list) - 1; i >= 0 && len(v.RecentReports) < agentproto.MaxBotRecentReports; i-- {
-		r := list[i]
-		id := r.TurnID
-		if id == "" {
-			id = "report-" + strconv.FormatInt(r.AtMs, 10)
-		}
-		v.RecentReports = append(v.RecentReports, agentproto.BotReportSummary{
-			ID:           id,
-			Status:       r.Status,
-			Headline:     r.Headline,
-			RoutineTitle: r.RoutineTitle,
-			TurnID:       r.TurnID,
-			AtMs:         r.AtMs,
-			Unread:       !r.Read && r.Status != agentproto.BotReportNothing,
-		})
-	}
-	if chat != nil && chat.HasUnread && v.UnreadCount == 0 {
-		v.UnreadCount = 1
-	}
-	if marked {
-		if err := s.saveBotsLocked(); err != nil {
-			s.diagEvent("agent", "bots.report_read_save_failed", map[string]any{"bot_id": v.ID, "error": err.Error()})
-		}
-	}
+	v.AttentionCount += chat.PendingCount
 }
 
-// addBotUsage adds a settled turn's tokens to today's bucket on the home
-// host's calendar and drops buckets older than two weeks.
-func (s *Service) addBotUsage(botID string, tokens int64) {
+func (s *Service) countBotOffers(botID string) int {
+	s.bots.mu.Lock()
+	defer s.bots.mu.Unlock()
+	return len(s.bots.meta.Offers[botID])
+}
+
+// botUsageSource says what a bot's turn counts under.
+func botUsageSource(sess agentproto.Session, origin string) string {
+	switch {
+	case !sess.IsBotChat():
+		return agentproto.BotUsageWork
+	case origin == TurnOriginRoutine:
+		return agentproto.BotUsageRoutine
+	case origin == TurnOriginCheckIn:
+		return agentproto.BotUsageCheckIn
+	}
+	return agentproto.BotUsageChat
+}
+
+// addBotUsage adds a settled turn's tokens to today's count and drops old days.
+func (s *Service) addBotUsage(botID, source string, tokens int64) {
 	if tokens <= 0 {
 		return
 	}
-	now := s.currentTime()
+	now := s.botNow()
 	day := now.Format(time.DateOnly)
 	cutoff := now.AddDate(0, 0, -botUsageKeepDays).Format(time.DateOnly)
 	m := s.bots
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.bots[botID]; !ok {
+	if m.bots[botID] == nil {
 		return
 	}
 	if m.meta.Usage == nil {
-		m.meta.Usage = make(map[string]map[string]int64)
+		m.meta.Usage = map[string]map[string]map[string]int64{}
 	}
 	days := m.meta.Usage[botID]
 	if days == nil {
-		days = make(map[string]int64)
+		days = map[string]map[string]int64{}
 		m.meta.Usage[botID] = days
 	}
-	days[day] += tokens
+	if days[day] == nil {
+		days[day] = map[string]int64{}
+	}
+	days[day][source] += tokens
 	for d := range days {
 		if d < cutoff {
 			delete(days, d)
 		}
 	}
-	if err := s.saveBotsLocked(); err != nil {
-		s.diagEvent("agent", "bots.usage_save_failed", map[string]any{"bot_id": botID, "error": err.Error()})
-	}
+	s.saveBotsNoteLocked("usage")
 }
 
-// botUsage7d sums the last seven daily buckets, today included.
-func (s *Service) botUsage7d(botID string) int64 {
-	now := s.currentTime()
-	cutoff := now.AddDate(0, 0, -6).Format(time.DateOnly)
+// BotUsage returns the tokens each bot used from each source, day by day.
+func (s *Service) BotUsage(in agentproto.BotUsageInput) agentproto.BotUsageResult {
+	days := in.Days
+	if days <= 0 {
+		days = 7
+	}
+	days = min(days, botUsageKeepDays-1)
+	now := s.botNow()
+	out := agentproto.BotUsageResult{Rows: []agentproto.BotUsageRow{}}
 	m := s.bots
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var total int64
-	for d, n := range m.meta.Usage[botID] {
-		if d >= cutoff {
-			total += n
+	for i := days - 1; i >= 0; i-- {
+		day := now.AddDate(0, 0, -i).Format(time.DateOnly)
+		out.Days = append(out.Days, day)
+		for botID, byDay := range m.meta.Usage {
+			for source, tokens := range byDay[day] {
+				out.Rows = append(out.Rows, agentproto.BotUsageRow{Day: day, BotID: botID, Source: source, Tokens: tokens})
+			}
 		}
 	}
-	return total
+	sortBotUsage(out.Rows)
+	return out
+}
+
+func sortBotUsage(rows []agentproto.BotUsageRow) {
+	slices.SortFunc(rows, func(a, b agentproto.BotUsageRow) int {
+		return cmp.Or(cmp.Compare(a.Day, b.Day), cmp.Compare(a.BotID, b.BotID), cmp.Compare(a.Source, b.Source))
+	})
+}
+
+var (
+	markdownLink = regexp.MustCompile(`!?\[([^\]\n]*)\]\([^)\s]*\)`)
+	markdownMark = regexp.MustCompile("[*][*]([^*\n]+)[*][*]|`([^`\n]+)`")
+)
+
+// plainWords takes the Markdown out of a message for the places that show it
+// as plain text: the list of bots, and notices here and on the phone.
+func plainWords(s string) string {
+	return markdownMark.ReplaceAllString(markdownLink.ReplaceAllString(s, "$1"), "$1$2")
 }
 
 // firstLine returns the first non-empty line of s, trimmed.

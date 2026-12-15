@@ -12,6 +12,10 @@ type RunOptions struct {
 	// Prompt is the user prompt text (required).
 	Prompt string
 
+	// BaseInstructions optionally replaces Codex's own system instructions, for
+	// a run that only answers and works on no code.
+	BaseInstructions *string
+
 	// Instructions optionally sets developer instructions for the thread.
 	Instructions *string
 
@@ -64,8 +68,9 @@ type RunResult struct {
 // buildThreadParams converts RunOptions into ThreadStartParams.
 func buildThreadParams(opts RunOptions) ThreadStartParams {
 	params := ThreadStartParams{
-		Cwd:       opts.Cwd,
-		Ephemeral: Ptr(true),
+		Cwd:              opts.Cwd,
+		Ephemeral:        Ptr(true),
+		BaseInstructions: opts.BaseInstructions,
 	}
 	if len(opts.Config) > 0 {
 		params.Config = append(json.RawMessage(nil), opts.Config...)

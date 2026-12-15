@@ -88,6 +88,7 @@ func (s *Server) registerSessionCapabilityHandlers() {
 		return res, mapSessionCapErr(ctrlmcp.ToolSessionDelete, err)
 	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolRemoteExec, s.handleRemoteExecCapability)
+	gw.SetToolReview(svc.ReviewBotTool)
 	s.registerKongAPITool(gw, svc)
 	s.registerAttachedWorkspaceControlHandlers(gw)
 }

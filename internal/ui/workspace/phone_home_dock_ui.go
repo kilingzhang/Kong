@@ -73,7 +73,7 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 			case kit.PhoneTabUsage:
 				w.host.MobileRenderUsageTab(c, t, p, m, headerH)
 			case kit.PhoneTabBots:
-				w.RenderPhoneBotsTab(c, t, p, m, headerH)
+				w.RenderPhoneBotsTab(c, t, p, headerH)
 			default:
 				w.Sidebar(c, t, p, m, headerH)
 			}
@@ -126,16 +126,8 @@ func (w *Controller) renderPhoneHomeDock(
 			GlassMaterial: w.host.Material() == 0,
 		})
 
-		// The Assistant tab counts reports that need the user, as the
-		// sidebar rows do.
-		botsAttention := 0
-		if cards, _ := w.host.MobileBotCards(); len(cards) > 0 {
-			for _, card := range cards {
-				if !card.Offline {
-					botsAttention += card.AttentionCount
-				}
-			}
-		}
+		// The Bots tab counts what waits for the user, as the sidebar rows do.
+		_, botsAttention := w.host.MobileWaitingBots()
 		tabs := []phoneDockTabSpec{
 			{
 				key:   "phone-dock-tab-pulse",
@@ -350,13 +342,6 @@ func (w *Controller) renderPhoneHomeDockTab(
 		}
 		w.TouchHapticSelection(c)
 		w.PhoneShell.Tab = spec.tab
-		if spec.tab == kit.PhoneTabBots {
-			// The tab opens the assistant's chat at once; going back shows
-			// its Activity and the other bots.
-			if a, ok := w.phoneAssistantCard(); ok && a.ChatSessionID != "" && !a.Offline {
-				w.host.MobileOpenSessionInThread(a.ChatSessionID)
-			}
-		}
 		if spec.tab == kit.PhoneTabUsage && prev != kit.PhoneTabUsage {
 			w.host.MobileActivateUsageTab()
 		} else if prev == kit.PhoneTabUsage && spec.tab != kit.PhoneTabUsage {

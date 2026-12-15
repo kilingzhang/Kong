@@ -689,7 +689,7 @@ func (a *Controller) firstLocalUserProject(inScope func(string) bool) (agentprot
 
 func (a *Controller) AgentDefaultProject() (agentproto.Project, bool) {
 	if lastID := a.gwMgr.RememberedNewSessionProjectID(); lastID != "" {
-		if proj, ok := a.AgentFindProject(lastID); ok && !proj.IsCreation() {
+		if proj, ok := a.AgentFindProject(lastID); ok && !proj.IsSystem() {
 			return proj, true
 		}
 	}
@@ -735,7 +735,7 @@ func (a *Controller) TriggerShortcutNewSession() {
 
 func (a *Controller) AgentPreferredNewSessionProject() (agentproto.Project, bool) {
 	inScope := func(projectID string) bool {
-		if proj, ok := a.AgentFindProject(projectID); ok && proj.IsCreation() && !a.creationEnabledForProject(projectID) {
+		if proj, ok := a.AgentFindProject(projectID); ok && !a.takesNewSessions(proj) {
 			return false
 		}
 		sid, _ := kit.SplitServerEntityID(projectID)

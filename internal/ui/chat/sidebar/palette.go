@@ -236,6 +236,7 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 		addCmd("cmd-decision-deck", tx.PaletteCmdDecisionDeck(), s.h.ShortcutDisplayFor("session.decision_deck"), func() {
 			s.OpenDecisionDeck()
 		})
+		addCmd("cmd-bot-apps", tx.BotsApps(), s.h.ShortcutDisplayFor("bots.apps"), s.h.OpenBotApps)
 		addCmd("cmd-next-attention", tx.PaletteCmdNextAttention(), s.h.ShortcutDisplayFor("session.next_attention"), func() {
 			s.h.ExecuteShortcut("session.next_attention")
 		})

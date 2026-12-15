@@ -30,7 +30,8 @@
     "play": "#5393FF",
     "circle-x": "#F43F5E",
     "sliders": "#8B5CF6",
-    "speaker": "#5393FF"
+    "speaker": "#5393FF",
+    "bot": "#8B5CF6"
   },
   "rasterRenderer": "macOS WebKit WKWebView.takeSnapshot, prohibited activation, hidden window never ordered onscreen",
   "rasterScales": {
@@ -110,6 +111,9 @@
     "settings@3x.png": "92fae70124d87309b754d1f53ead7a2d53ea6f350226e60f6339dbca5475e9b8",
     "monitor.svg": "c8aa2049de5c27d6aa1632dcec402e24575ba149b5804a17d320e5a595347926",
     "arrow-left@3x.png": "40f5f0b9548e9db64013cb351c48498753d0d4dce4eddcd3409125d006e6aa02",
-    "hammer@2x.png": "c1c1bb571fc986e40671b89a50d61558b298615d485a2d1435db4644d7ee507f"
+    "hammer@2x.png": "c1c1bb571fc986e40671b89a50d61558b298615d485a2d1435db4644d7ee507f",
+    "bot.svg": "e01f178e199dceff940371399c78841f5f45d67a1222a39b575ffe7b1c31e638",
+    "bot@2x.png": "2310074909a87e61eaaf9507214eb18eb58bdee9459b8c6b779207b7797615fb",
+    "bot@3x.png": "1786ab720899630c079ed9f065def0adeb7d2de0e25e7c259e0ed0dafd970b23"
   }
 }

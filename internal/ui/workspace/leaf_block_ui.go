@@ -67,6 +67,10 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 	showHeaderActions := (c.WindowActive() && focused) || hovered || noHover || (w.UseTouchUI(c) && isActivePane)
 
 	leaf.Children(func() {
+		if isBotPane(win, blk) {
+			w.renderBotLeaf(c, spec, blk, leafW, fadeContent)
+			return
+		}
 		isCreationPane := false
 		isSideChatPane := false
 		var companionSess agentproto.Session
@@ -96,7 +100,7 @@ func (w *Controller) RenderLeafBlock(c *ui.Context, spec leafPaneRenderSpec, blk
 				t: t, p: p, m: m, tx: tx,
 				wl: wl, win: win, layer: layer, blk: blk,
 				companionSess: companionSess,
-				h: h, shown: shown, availW: availW, leafW: leafW,
+				h:             h, shown: shown, availW: availW, leafW: leafW,
 				geo: leafHeaderGeoFlags{
 					isTiled: isTiled, isTopLeft: isTopLeft, isTopRight: isTopRight,
 					isTopRow: isTopRow, isSingleInLayer: isSingleInLayer, isActivePane: isActivePane,

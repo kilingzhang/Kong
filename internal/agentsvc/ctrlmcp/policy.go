@@ -16,7 +16,16 @@ import (
 const (
 	ToolGoalComplete     = agentproto.CtrlMCPToolGoalComplete
 	ToolBotReport        = agentproto.CtrlMCPToolBotReport
-	ToolBotWatch         = agentproto.CtrlMCPToolBotWatch
+	ToolBotOffer         = agentproto.CtrlMCPToolBotOffer
+	ToolBotRoutine       = agentproto.CtrlMCPToolBotRoutine
+	ToolBotMemory        = agentproto.CtrlMCPToolBotMemory
+	ToolBotApps          = agentproto.CtrlMCPToolBotApps
+	ToolBotAppCall       = agentproto.CtrlMCPToolBotAppCall
+	ToolSecretRequest    = agentproto.CtrlMCPToolSecretRequest
+	ToolSecretRun        = agentproto.CtrlMCPToolSecretRun
+	ToolPersonalApps     = agentproto.CtrlMCPToolPersonalApps
+	ToolBrowser          = agentproto.CtrlMCPToolBrowser
+	ToolHandOver         = agentproto.CtrlMCPToolHandOver
 	ToolKongAPI          = agentproto.CtrlMCPToolKongAPI
 	ToolPlanExit         = agentproto.CtrlMCPToolPlanExit
 	ToolPlanEnter        = agentproto.CtrlMCPToolPlanEnter
@@ -31,12 +40,12 @@ const (
 	ToolDeviceOpen       = "device_open"
 	ToolDeviceScreenshot = "device_screenshot"
 	ToolDeviceClose      = "device_close"
-	ToolRemoteExec       = "remote_exec"
+	ToolRemoteExec       = agentproto.CtrlMCPToolRemoteExec
 	ToolScheduleList     = "schedule_list"
 	ToolScheduleSave     = "schedule_save"
 	ToolScheduleRun      = "schedule_run"
 	ToolScheduleDelete   = "schedule_delete"
-	ToolServiceStart     = "service_start"
+	ToolServiceStart     = agentproto.CtrlMCPToolServiceStart
 	ToolServiceStop      = "service_stop"
 	ToolServiceList      = "service_list"
 	ToolServiceLogs      = "service_logs"
@@ -181,6 +190,10 @@ type ToolDecl struct {
 	// NoEnginePrompt marks a write tool whose only effect is on the caller's
 	// own Kong turn, so engines run it without their own approval prompt.
 	NoEnginePrompt bool
+	// NoReview marks a write tool Auto Review leaves alone in a bot's
+	// session: it only keeps the bot's own notes, or is itself a question to
+	// the user.
+	NoReview bool
 
 	// ResolveTargetCheck optionally refines TargetCheck from call arguments (for example,
 	// swarm_manage actions: status/models/add vs model/kill vs title/end).
@@ -191,43 +204,6 @@ type ToolDecl struct {
 	// DescribeForSession optionally narrows the description and JSON schema exposed to a specific
 	// session role (for example, hiding Coordinator-only swarm_manage actions from Workers).
 	DescribeForSession func(sess *agentproto.Session) (description string, inputSchema json.RawMessage)
-}
-
-// SwarmMemberInfo supplies live Swarm membership and ownership state for lock-held TargetCheck validation.
-type SwarmMemberInfo struct {
-	SwarmID         string
-	SessionID       string
-	MemberName      string
-	Role            string // "coordinator" | "worker" | "verifier"
-	SpawnedBy       string // member name of creator (e.g. "coordinator" or parent worker)
-	ParentSessionID string // session ID of creator
-	Killed          bool
-}
-
-// SwarmAuthLookup resolves live Swarm membership and ownership facts during lock-held authorization checks.
-type SwarmAuthLookup interface {
-	LookupMember(swarmID, memberName string) (SwarmMemberInfo, bool)
-	LookupSessionMember(sessionID string) (SwarmMemberInfo, bool)
-}
-
-// SwarmAuthFuncs adapts plain functions into a SwarmAuthLookup.
-type SwarmAuthFuncs struct {
-	MemberFn        func(swarmID, memberName string) (SwarmMemberInfo, bool)
-	SessionMemberFn func(sessionID string) (SwarmMemberInfo, bool)
-}
-
-func (f SwarmAuthFuncs) LookupMember(swarmID, memberName string) (SwarmMemberInfo, bool) {
-	if f.MemberFn == nil {
-		return SwarmMemberInfo{}, false
-	}
-	return f.MemberFn(swarmID, memberName)
-}
-
-func (f SwarmAuthFuncs) LookupSessionMember(sessionID string) (SwarmMemberInfo, bool) {
-	if f.SessionMemberFn == nil {
-		return SwarmMemberInfo{}, false
-	}
-	return f.SessionMemberFn(sessionID)
 }
 
 var (
@@ -293,6 +269,7 @@ func builtInCoreToolDecls() []ToolDecl {
 			InputSchema:   schemaGoalComplete,
 			ExposeToModel: exposeGoalComplete,
 			TargetCheck:   TargetCallerSelf,
+			NoReview:      true,
 		},
 		{
 			Name:          ToolPlanExit,
@@ -304,6 +281,7 @@ func builtInCoreToolDecls() []ToolDecl {
 			InputSchema:   schemaOrcExitPlanMode,
 			ExposeToModel: exposeOrcExitPlanMode,
 			TargetCheck:   TargetCallerSelf,
+			NoReview:      true,
 		},
 		{
 			Name:          ToolPlanEnter,
@@ -315,6 +293,7 @@ func builtInCoreToolDecls() []ToolDecl {
 			InputSchema:   schemaOrcEnterPlanMode,
 			ExposeToModel: exposeOrcEnterPlanMode,
 			TargetCheck:   TargetCallerSelf,
+			NoReview:      true,
 		},
 		{
 			Name:               ToolSwarmManage,
@@ -339,6 +318,7 @@ func builtInCoreToolDecls() []ToolDecl {
 			InputSchema:   schemaSwarmPostMessage,
 			ExposeToModel: exposeSwarmTool,
 			TargetCheck:   TargetSwarmMember,
+			NoReview:      true,
 		},
 		{
 			Name:          ToolSwarmBoard,
@@ -445,6 +425,7 @@ func builtInCoreToolDecls() []ToolDecl {
 func allBuiltInToolDecls() []ToolDecl {
 	base := builtInCoreToolDecls()
 	base = append(base, builtInBotToolDecls()...)
+	base = append(base, browserToolDecls()...)
 	base = append(base, builtInSessionToolDecls()...)
 	base = append(base, builtInServiceToolDecls()...)
 	base = append(base, builtInUIToolDecls()...)

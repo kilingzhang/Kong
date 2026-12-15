@@ -157,7 +157,7 @@ CREATE INDEX IF NOT EXISTS idx_translation_cache_last_used
     ON translation_cache(last_used_at_ms ASC);
 `
 
-// schemaV6BotsDDL adds bots and request decision history.
+// schemaV6BotsDDL adds bots.
 const schemaV6BotsDDL = `
 CREATE TABLE IF NOT EXISTS bots (
     id              TEXT PRIMARY KEY,
@@ -169,28 +169,37 @@ CREATE TABLE IF NOT EXISTS bots (
     updated_at_ms   INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bots_name ON bots(name);
+`
 
-CREATE TABLE IF NOT EXISTS request_decisions (
-    request_id      TEXT PRIMARY KEY,
-    session_id      TEXT NOT NULL,
-    project_id      TEXT NOT NULL DEFAULT '',
-    kind            TEXT NOT NULL,
-    risk_level      TEXT NOT NULL DEFAULT '',
-    risk_reason     TEXT NOT NULL DEFAULT '',
-    subject         TEXT NOT NULL DEFAULT '',
-    summary         TEXT NOT NULL DEFAULT '',
-    action          TEXT NOT NULL,
-    grant_scope     TEXT NOT NULL DEFAULT '',
-    answers_json    TEXT NOT NULL DEFAULT '',
-    answered_by     TEXT NOT NULL,
-    reason          TEXT NOT NULL DEFAULT '',
-    requested_at_ms INTEGER NOT NULL,
-    answered_at_ms  INTEGER NOT NULL,
-    correction      TEXT NOT NULL DEFAULT '',
-    corrected_at_ms INTEGER NOT NULL DEFAULT 0
+// schemaV7BotMemoryDDL adds bot memory and drops the request decision history
+// that the retired decision design kept and nothing ever wrote.
+const schemaV7BotMemoryDDL = `
+CREATE TABLE IF NOT EXISTS bot_memory (
+    id          TEXT PRIMARY KEY,
+    bot_id      TEXT NOT NULL,
+    saved_by    TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    created_ms  INTEGER NOT NULL,
+    updated_ms  INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_request_decisions_lookup
-    ON request_decisions(project_id, kind, answered_at_ms DESC);
-CREATE INDEX IF NOT EXISTS idx_request_decisions_by
-    ON request_decisions(answered_by, answered_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_bot_memory_bot ON bot_memory(bot_id, kind, updated_ms DESC);
+DROP TABLE IF EXISTS request_decisions;
+`
+
+// schemaV8BotRoutinesDDL adds bot routines, and what bots last saw of each
+// session, so an event that happened while Kong was off still starts them.
+const schemaV8BotRoutinesDDL = `
+CREATE TABLE IF NOT EXISTS bot_routines (
+    id         TEXT PRIMARY KEY,
+    bot_id     TEXT NOT NULL,
+    data_json  TEXT NOT NULL,
+    updated_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_routines_bot ON bot_routines(bot_id);
+CREATE TABLE IF NOT EXISTS bot_session_marks (
+    session_id TEXT PRIMARY KEY,
+    data_json  TEXT NOT NULL,
+    updated_ms INTEGER NOT NULL
+);
 `

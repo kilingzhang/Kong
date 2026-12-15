@@ -60,6 +60,8 @@ func RuntimeModeToPermissionModeWithPolicy(mode string, avail BypassAvailability
 		return "plan", false
 	case RuntimeModeWorkspaceWrite:
 		return "acceptEdits", false
+	case RuntimeModeReviewed:
+		return "default", false
 	case RuntimeModeAuto:
 		if avail.AutoDisabled {
 			return "default", false

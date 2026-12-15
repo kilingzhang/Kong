@@ -231,7 +231,7 @@ func (s *Store) loadLocked() error {
 			s.sessions[i].Lineage.SpawnedBySessionID = wakeParent
 			changed = true
 		}
-		normMode := agentproto.NormalizeRuntimeMode(s.sessions[i].RuntimeMode)
+		normMode := s.sessions[i].RuntimeModeFor("")
 		if s.sessions[i].RuntimeMode != normMode {
 			s.sessions[i].RuntimeMode = normMode
 			changed = true

@@ -4,12 +4,24 @@ package agentproto
 const (
 	CtrlMCPToolGoalComplete    = "goal_complete"
 	CtrlMCPToolBotReport       = "bot_report"
-	CtrlMCPToolBotWatch        = "bot_watch"
+	CtrlMCPToolBotMemory       = "bot_memory"
+	CtrlMCPToolBotOffer        = "bot_offer"
+	CtrlMCPToolBotApps         = "apps"
+	CtrlMCPToolBotAppCall      = "app_call"
+	CtrlMCPToolSecretRequest   = "secret_request"
+	CtrlMCPToolSecretRun       = "secret_run"
+	CtrlMCPToolPersonalApps    = "personal_apps"
+	CtrlMCPToolBrowser         = "browser"
+	CtrlMCPToolHandOver        = "hand_over"
+	CtrlMCPToolBotRoutine      = "routine"
 	CtrlMCPToolKongAPI         = "kong_api"
 	CtrlMCPToolPlanEnter       = "plan_enter"
 	CtrlMCPToolPlanExit        = "plan_exit"
 	CtrlMCPToolSessionHandoff  = "session_handoff"
 	CtrlMCPToolSessionStart    = "session_start"
+	CtrlMCPToolSessionSend     = "session_send"
+	CtrlMCPToolRemoteExec      = "remote_exec"
+	CtrlMCPToolServiceStart    = "service_start"
 	CtrlMCPToolSwarmWait       = "swarm_wait"
 	CtrlMCPToolWorktreeHandoff = "worktree_handoff"
 	CtrlMCPToolWorkspaceExec   = "workspace_exec"
@@ -17,15 +29,26 @@ const (
 	CtrlMCPToolWorkspaceGit    = "workspace_git"
 )
 
-// CtrlMCPDirectToolNames returns the sorted slice of long-blocking / delegation tools
-// exposed on the direct MCP entry and excluded from deferred/code-mode buckets (#49422).
+// CtrlMCPDirectToolNames returns the sorted slice of long-blocking / delegation tools,
+// and the bot tools a bot uses unprompted every turn, exposed on the direct MCP
+// entry and excluded from deferred/code-mode buckets (#49422).
 func CtrlMCPDirectToolNames() []string {
 	return []string{
+		CtrlMCPToolBotAppCall,
+		CtrlMCPToolBotApps,
+		CtrlMCPToolBotMemory,
+		CtrlMCPToolBotOffer,
 		CtrlMCPToolBotReport,
+		CtrlMCPToolBrowser,
 		CtrlMCPToolGoalComplete,
+		CtrlMCPToolHandOver,
 		CtrlMCPToolKongAPI,
+		CtrlMCPToolPersonalApps,
 		CtrlMCPToolPlanEnter,
 		CtrlMCPToolPlanExit,
+		CtrlMCPToolSecretRequest,
+		CtrlMCPToolSecretRun,
+		CtrlMCPToolBotRoutine,
 		CtrlMCPToolSessionHandoff,
 		CtrlMCPToolSessionStart,
 		CtrlMCPToolSwarmWait,

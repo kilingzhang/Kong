@@ -21,6 +21,9 @@ type Controller struct {
 	SelectionActions     ChatSelectionActionRegistry
 	historyPins          map[string]struct{}
 	proposalBusy         map[string]string
+	botDrafts            map[string]*botDraftEdit  // by draft ID, while the user edits them
+	botSecrets           map[string]*botSecretEdit // by request ID, while the user enters them
+	botHandoverGone      map[string]bool           // by card ID: the page is no longer open
 	lastInterruptAt      map[string]time.Time
 	lastResyncAt         map[string]time.Time
 	lastLateGitRefreshAt map[string]time.Time

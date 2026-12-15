@@ -19,33 +19,11 @@ type fileChangeDiffPreview struct {
 }
 
 func (ctrl *Controller) renderFileChangeApprovalBody(c *ui.Context, rc reqRenderCtx) {
-	dark, p, tones, req :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Req
-	previewRoot := ctrl.host.PaneProjectRoot(rc.BlockID)
-	if previewRoot == "" {
-		previewRoot = kit.FirstNonEmptyString(req.GrantRoot, req.Cwd)
-	}
-
-	monoFont := ctrl.host.MonoFontFamily()
-	monoMedium := ctrl.host.ScaledCardMonoFont(11.5)
+	p, req := rc.Palette, rc.Req
 	ui.Column(c.Key("req-fc-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
 		ctrl.renderApprovalReason(c, rc, "req-fc-reason-"+req.ID, ctrl.host.ScaledDocFont(12))
 
-		if len(req.Changes) > 0 {
-			diffPrev, hasDiffPreview := ctrl.renderFileChangeList(c, rc, previewRoot)
-			if hasDiffPreview && len(req.Changes) <= 3 {
-				ctrl.renderFileChangeMicroPreview(c, rc, diffPrev)
-			}
-		} else if strings.TrimSpace(req.GrantRoot) != "" {
-			rootRow := ui.Row(c.Key("req-fc-grant-root")).FillWidth().Padding(6, 9).Radius(7).Gap(6).AlignItems(ui.Center).
-				MinWidth(0)
-			kit.AgentTrayFieldSurface(rootRow, dark, p, tones, false, false)
-			rootRow.Children(func() {
-				ctrl.host.FolderIcon().StandardView(c, tones.Secondary).Shrink(0)
-				ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.GrantRoot))).Font(monoFont).FontSize(monoMedium).
-					TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-			})
-		}
+		ctrl.renderFileChangeDetails(c, rc)
 
 		allowSession := req.AllowSessionScope
 		if allowSession && strings.TrimSpace(req.SessionScopeWarning) != "" {
@@ -59,6 +37,34 @@ func (ctrl *Controller) renderFileChangeApprovalBody(c *ui.Context, rc reqRender
 			SessionWarning: req.SessionScopeWarning,
 		})
 	})
+}
+
+// renderFileChangeDetails lists the files a request changes, with a look at
+// the first change, or the folder it wants to write in.
+func (ctrl *Controller) renderFileChangeDetails(c *ui.Context, rc reqRenderCtx) {
+	dark, p, tones, req := rc.dark(), rc.Palette, rc.Tones, rc.Req
+	previewRoot := ctrl.host.PaneProjectRoot(rc.BlockID)
+	if previewRoot == "" {
+		previewRoot = kit.FirstNonEmptyString(req.GrantRoot, req.Cwd)
+	}
+
+	monoFont := ctrl.host.MonoFontFamily()
+	monoMedium := ctrl.host.ScaledCardMonoFont(11.5)
+	if len(req.Changes) > 0 {
+		diffPrev, hasDiffPreview := ctrl.renderFileChangeList(c, rc, previewRoot)
+		if hasDiffPreview && len(req.Changes) <= 3 {
+			ctrl.renderFileChangeMicroPreview(c, rc, diffPrev)
+		}
+	} else if strings.TrimSpace(req.GrantRoot) != "" {
+		rootRow := ui.Row(c.Key("req-fc-grant-root")).FillWidth().Padding(6, 9).Radius(7).Gap(6).AlignItems(ui.Center).
+			MinWidth(0)
+		kit.AgentTrayFieldSurface(rootRow, dark, p, tones, false, false)
+		rootRow.Children(func() {
+			ctrl.host.FolderIcon().StandardView(c, tones.Secondary).Shrink(0)
+			ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.GrantRoot))).Font(monoFont).FontSize(monoMedium).
+				TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+		})
+	}
 }
 
 func (ctrl *Controller) renderFileChangeList(c *ui.Context, rc reqRenderCtx, previewRoot string) (fileChangeDiffPreview, bool) {

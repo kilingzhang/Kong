@@ -88,6 +88,8 @@ type pendingRequestStore struct {
 	reqMu       sync.Mutex
 	reqClosed   bool
 	pendingReqs map[string]*pendingRequestEntry
+	// reviewing is what Auto Review judges right now, before any card exists.
+	reviewing map[*reviewingRequest]struct{}
 }
 
 type schedCoordinatorState struct {
@@ -204,6 +206,10 @@ type serviceEventCallbacks struct {
 	onRateLimitsUpdated     func(kongproto.ProviderAccountLimits)
 	onScheduledTasksChanged func(agentproto.ScheduledTaskListResult)
 	onBotsChanged           func(agentproto.BotListResult)
+	onBotNotice             func(agentproto.BotNotice)
+	onBotDeviceCall         func(agentproto.BotDeviceCall)
+	onBotScreen             func(agentproto.BotScreen)
+	sendBotAlert            func(context.Context, agentproto.BotNotice) (retry bool, err error)
 	onDraftChanged          func(agentproto.DraftEvent)
 	webhookBaseURLFn        func() string
 }

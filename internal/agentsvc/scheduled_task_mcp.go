@@ -69,6 +69,10 @@ func summarizeScheduledTaskForMCP(task agentproto.ScheduledTask, includeWebhookU
 
 func (s *Service) checkScheduledTaskCallerLimits(caller agentproto.Session, task agentproto.ScheduledTask) error {
 	callerRank := agentproto.RuntimeModeRank(caller.RuntimeMode)
+	if agentproto.NormalizeRuntimeMode(caller.RuntimeMode) == agentproto.RuntimeModeAuto {
+		// An auto session may already run commands without asking.
+		callerRank = agentproto.RuntimeModeRank(agentproto.RuntimeModeFullAccess)
+	}
 	if agentproto.RuntimeModeRank(task.RuntimeMode) > callerRank {
 		return fmt.Errorf("%w: task runtime mode %q exceeds caller mode %q", ErrScheduledTaskPermissionDenied, task.RuntimeMode, caller.RuntimeMode)
 	}
@@ -312,12 +316,6 @@ func (s *Service) handleCreateScheduledTaskByMCP(ctx context.Context, caller age
 		RuntimeMode:        agentproto.NormalizeRuntimeMode(caller.RuntimeMode),
 		CreatedBy:          "agent",
 		CreationSource:     "mcp",
-	}
-	if caller.IsBotChat() {
-		// A task saved from a bot chat is that bot's routine and follows the
-		// bot's engine and model at run time.
-		input.BotID = caller.BotID
-		input.Engine, input.Model, input.ReasoningEffort, input.ServiceTier = "", "", "", ""
 	}
 	created, err := s.UpsertScheduledTask(ctx, input)
 	if err != nil {

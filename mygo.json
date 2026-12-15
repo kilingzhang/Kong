@@ -23,6 +23,11 @@
       "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",
       "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes.",
       "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
+      "NSCalendarsUsageDescription": "Your Bots read and change your calendar when you ask them to.",
+      "NSCalendarsFullAccessUsageDescription": "Your Bots read and change your calendar when you ask them to.",
+      "NSRemindersUsageDescription": "Your Bots read and change your reminders when you ask them to.",
+      "NSRemindersFullAccessUsageDescription": "Your Bots read and change your reminders when you ask them to.",
+      "NSContactsUsageDescription": "Your Bots look up people in your contacts when you ask them to.",
       "NSBonjourServices": [
         "_kong._tcp"
       ],
@@ -153,6 +158,12 @@
       "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes.",
       "NSPhotoLibraryUsageDescription": "Kong uses your photo library to attach photos and videos to coding sessions.",
       "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
+      "NSCalendarsFullAccessUsageDescription": "Your Bots read and change your calendar when you ask them to.",
+      "NSRemindersFullAccessUsageDescription": "Your Bots read and change your reminders when you ask them to.",
+      "NSContactsUsageDescription": "Your Bots look up people in your contacts when you ask them to.",
+      "NSLocationWhenInUseUsageDescription": "Your Bots see where your phone is when you ask about places near you.",
+      "NSAlarmKitUsageDescription": "Your Bots set alarms and timers when you ask them to.",
+      "NSHomeKitUsageDescription": "Your Bots see and change your Home accessories when you ask them to.",
       "NSBonjourServices": [
         "_kong._tcp"
       ],

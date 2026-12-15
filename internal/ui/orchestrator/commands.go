@@ -524,7 +524,7 @@ func ResolveSchedulerEventCopy(tx locales.Messages, meta *agentproto.SchedulerEv
 	if meta.Module == agentproto.SchedulerModuleBot {
 		switch meta.EventKind {
 		case agentproto.BotEventNewChat:
-			return tx.BotsNewChat(), ""
+			return tx.BotsStartedOver(), ""
 		case agentproto.BotEventChatRecreated:
 			return tx.BotsChatRecreated(), ""
 		}

@@ -186,7 +186,7 @@ func (h *terminalHost) CloseBlock(blockID string) bool {
 }
 func (h *terminalHost) CanCloseAnyBlock() bool {
 	wl := h.a.wsCtrl().EnsureLayout()
-	return len(wl.Blocks) > 1 || len(wl.Windows) > 1
+	return len(wl.Blocks)-len(kit.LeafBlockIDsInWindow(wl.BotsWindow())) > 1 || len(wl.SessionWindows()) > 1
 }
 func (h *terminalHost) RemoveStashedPane(blockID string) {
 	_, stashKey, stash := h.a.findTerminalBlock(blockID)
@@ -512,7 +512,7 @@ func (a *app) initTerminalBlockDefaults(blk *UIBlock, anchorBlk *UIBlock) {
 
 func (a *app) openNewTerminalInWorkspace(mode, direction string) string {
 	wl := a.wsCtrl().EnsureLayout()
-	win := wl.ActiveWindow()
+	win := wl.ShowSessions()
 	var anchor *UIBlock
 	if win != nil {
 		anchor = wl.Blocks[win.FocusedBlockID]

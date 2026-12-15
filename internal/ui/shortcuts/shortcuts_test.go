@@ -45,6 +45,7 @@ func (f *fakeHost) SettleActiveOrSelectedSession() bool    { return true }
 func (f *fakeHost) JumpNextAttentionSession() bool         { return true }
 func (f *fakeHost) ToggleDecisionDeck() bool               { return true }
 func (f *fakeHost) ToggleSessionOverview()                 {}
+func (f *fakeHost) OpenBotApps()                           {}
 func (f *fakeHost) ToggleQuickPalette(_ bool)              {}
 func (f *fakeHost) ToggleScreensaver()                     {}
 func (f *fakeHost) ToggleLayoutGuides()                    {}
@@ -90,8 +91,8 @@ func (f *fakeHost) HandleFindShortcut(_ string) bool      { return false }
 
 func TestActionsCatalogAndResolution(t *testing.T) {
 	t.Parallel()
-	if len(Actions) != 66 {
-		t.Fatalf("expected 66 bundled actions, got %d", len(Actions))
+	if len(Actions) != 67 {
+		t.Fatalf("expected 67 bundled actions, got %d", len(Actions))
 	}
 	if !Supported("session.decision_deck") {
 		t.Fatal("expected session.decision_deck supported")

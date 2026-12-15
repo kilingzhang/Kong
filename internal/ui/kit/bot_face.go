@@ -1,0 +1,105 @@
+package kit
+
+import (
+	"math"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/pixelart"
+)
+
+// BotFace is a bot's character: its built-in shape or the picture the user
+// uploaded, and what it acts out.
+type BotFace struct {
+	agentproto.BotAvatar
+	// Picture is the uploaded picture, nil until it has loaded.
+	Picture []byte
+	Mood    pixelart.BotMood
+	// Since is when the mood BotDone began.
+	Since time.Time
+	// ID keeps several characters from blinking in step.
+	ID string
+	// Still draws the character without motion.
+	Still bool
+}
+
+// BotMoodOf is the mood of a bot by its state.
+func BotMoodOf(v agentproto.BotView, offline bool) pixelart.BotMood {
+	switch {
+	case offline:
+		return pixelart.BotAsleep
+	case v.NeedsUser():
+		return pixelart.BotNeedsYou
+	case v.State == agentproto.BotStateWorking:
+		return pixelart.BotWorking
+	}
+	return pixelart.BotAtRest
+}
+
+// botPictures keeps decoded pictures by content hash, nil for one that does not decode.
+var botPictures sync.Map
+
+func (f BotFace) picture() ui.ImageSource {
+	if f.Image == "" || len(f.Picture) == 0 {
+		return nil
+	}
+	if img, ok := botPictures.Load(f.Image); ok {
+		src, _ := img.(ui.ImageSource)
+		return src
+	}
+	src, err := ui.DecodeImage(f.Picture)
+	if err != nil {
+		botPictures.Store(f.Image, nil)
+		return nil
+	}
+	botPictures.Store(f.Image, src)
+	return src
+}
+
+func (f BotFace) character(c *ui.Context, size float32) pixelart.BotCharacter {
+	t := c.Theme()
+	// A bot at rest moves only in the window the user looks at, so an idle
+	// Kong draws nothing.
+	still := f.Still || MotionContextDisabled(c) || c.WindowHidden() ||
+		f.Mood == pixelart.BotAtRest && !c.WindowActive()
+	return pixelart.BotCharacter{
+		Shape: f.Shape, Color: f.Color, Picture: f.picture(), Size: size, Mood: f.Mood, Since: f.Since,
+		Seed: f.ID, Signal: Colors(t.Dark).Accent, Dark: t.Dark, Still: still,
+	}
+}
+
+// RenderBotFace draws a bot's character by itself in a size x size box.
+func RenderBotFace(c *ui.Context, f BotFace, size float32) ui.Element {
+	return pixelart.RenderBotCharacter(c, f.character(c, size))
+}
+
+// RenderBotPicture draws a bot's picture: its character on a tile of its
+// color, or the uploaded picture over the whole tile.
+func RenderBotPicture(c *ui.Context, f BotFace, side float32) ui.Element {
+	dark := c.Theme().Dark
+	tint := float32(.12)
+	if dark {
+		tint = .15
+	}
+	tile := ui.Box(c).Size(side, side).Radius(BotPictureRadius(side)).Center().Shrink(0)
+	ch := f.character(c, float32(math.Round(float64(side)*.64/9))*9)
+	if ch.Picture == nil {
+		tile.Background(pixelart.BotInk(f.Color, dark).Alpha(tint))
+	}
+	tile.Children(func() {
+		if ch.Picture != nil {
+			img := ui.Image(c, ch.Picture).Absolute().Left(0).Top(0).Size(side, side).Radius(BotPictureRadius(side)).Fit(ui.Cover)
+			if f.Mood == pixelart.BotAsleep {
+				img.Opacity(.42)
+			}
+			ch.MarksOnly = true
+		}
+		pixelart.RenderBotCharacter(c, ch)
+	})
+	return tile
+}
+
+// BotPictureRadius is the corner of a bot's picture.
+func BotPictureRadius(side float32) float32 { return float32(math.Round(float64(side) * .31)) }

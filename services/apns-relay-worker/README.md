@@ -1,10 +1,13 @@
-# Kong APNs Live Activity Relay
+# Kong APNs Relay
 
-Stateless, zero-knowledge push relay that forwards iOS ActivityKit Live Activity updates (`start`, `update`, `end`) from a user's Mac (`kongd`) to Apple APNs (`api.push.apple.com` / `api.sandbox.push.apple.com`).
+Stateless push relay between a user's computers (`kongd`) and Apple APNs (`api.push.apple.com` / `api.sandbox.push.apple.com`). It forwards two things to the iPhone:
 
-Apple's `.p8` APNs private key lives **only** on this relay server and is never shipped in client binaries or stored in git. The relay persists zero user data, prompts, or tokens.
+- `POST /v1/apns/live-activity`: ActivityKit Live Activity updates (`start`, `update`, `end`).
+- `POST /v1/apns/alert`: a bot's message as a notification (`token`, `environment`, `title`, `body`, `link`, `collapseId`). A newer alert with the same `collapseId` replaces the last one, and `link` must be a `kong://` address.
 
-Kong supports **two interchangeable relay deployments** speaking the exact same `POST /v1/apns/live-activity` protocol:
+Apple's `.p8` APNs private key lives **only** on this relay server and is never shipped in client binaries or stored in git. The relay stores and logs nothing it forwards.
+
+Kong supports **two interchangeable relay deployments** speaking the exact same protocol. Deploy the relay again after an update of its source: an older one answers `404` to alerts, and `kongd` then leaves them out.
 
 ---
 
@@ -57,4 +60,4 @@ kong relay serve \
 
 - **For all shipped builds**: bake the relay URL at build time via `-ldflags "-X kong/internal/kongd.DefaultAPNSRelayURL=https://<your-relay>/v1/apns/live-activity"` (or set `KONG_APNS_RELAY_URL` on `kongd`).
 - **Per-Mac override**: configure `apns_relay_url` (and optional `apns_relay_token`) in `kongd` Server Settings or env `KONG_APNS_RELAY_URL` / `KONG_APNS_RELAY_TOKEN`.
-- **Automatic token sync**: once iPhone pairs with Mac over Kong's existing LAN / Iroh P2P mesh, Kong iOS automatically registers both its `pushToStartToken` (iOS 17.2+ remote start) and active `activityPushToken` with `kongd`.
+- **Automatic token sync**: once iPhone pairs with Mac over Kong's existing LAN / Iroh P2P mesh, Kong iOS automatically registers its `pushToStartToken` (iOS 17.2+ remote start), its active `activityPushToken`, and, once the user allows notifications, the app's own push token with `kongd`.

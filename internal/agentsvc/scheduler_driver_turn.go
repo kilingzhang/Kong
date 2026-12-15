@@ -186,7 +186,7 @@ func (s *Service) beginTurnTracking(
 	if !isScheduledOverride && found {
 		profile = latest.EffectiveUserSelection()
 	}
-	origin := turnOriginForPrompt(latest, prompt, isSchedulerTurn)
+	direction := turnDirection{origin: turnOriginForPrompt(prompt, isSchedulerTurn), refs: turnRefsForPrompt(prompt)}
 	s.sched.schedMu.Lock()
 	if s.sched.turnTrackBySess == nil {
 		s.sched.turnTrackBySess = make(map[string]*activeTurnTracking)
@@ -196,13 +196,14 @@ func (s *Service) beginTurnTracking(
 		activeProfile:       profile.Clone(),
 		isSchedulerTurn:     isSchedulerTurn,
 		isScheduledOverride: isScheduledOverride,
-		direction:           turnDirection{origin: origin},
+		direction:           direction,
 		startedAt:           time.Now(),
 	}
 	if len(diagnosisIDs) > 0 {
 		s.sched.turnTrackBySess[sessionID].resourceDiagnosticID = diagnosisIDs[0]
 	}
 	s.sched.schedMu.Unlock()
+	s.noteBotTurnBegins(sessionID, prompt, direction.origin)
 }
 
 // setTurnTrackingSelection keeps the active turn's profile aligned with a
@@ -240,6 +241,7 @@ func (s *Service) setTurnTrackingID(sessionID, turnID string) {
 		tr.turnID = turnID
 	}
 	s.sched.schedMu.Unlock()
+	s.noteBotTurnID(sessionID, turnID)
 }
 
 func (s *Service) setTurnTrackingUserInput(

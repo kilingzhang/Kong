@@ -544,6 +544,12 @@ func ToolItemHasDetailsBelow(item *Item) bool {
 	}
 }
 
+// RanByItself reports an action Auto Review let run. Most actions of a bot
+// are, so it reads like one nobody had to approve.
+func RanByItself(outcome, attribution string) bool {
+	return attribution == agentproto.HandledByAutoReview && strings.HasPrefix(outcome, "accepted")
+}
+
 func renderToolOutcomeRow(
 	c *ui.Context, p kit.Palette, tones kit.AgentTones, ct kit.CardPalette, tx locales.Messages, item *Item,
 ) {
@@ -551,7 +557,7 @@ func renderToolOutcomeRow(
 		return
 	}
 	outcome := strings.TrimSpace(item.ApprovalOutcome)
-	if outcome == "" {
+	if outcome == "" || RanByItself(outcome, item.HandlerAttribution) {
 		return
 	}
 	var (
@@ -591,6 +597,8 @@ func renderToolOutcomeRow(
 		ic.StandardView(c, icColor).Shrink(0)
 		kit.RenderToolCardBadge(c, bg, border, fg, label, false)
 		switch item.HandlerAttribution {
+		case agentproto.HandledByAutoReview:
+			kit.RenderToolCardBadge(c, ct.BadgeBg, ct.BadgeBorder, tones.Secondary, tx.BotsReview(), false)
 		case "dispatcher":
 			kit.RenderToolCardBadge(c, p.InfoContainer, p.Info.Alpha(0.26), p.InfoOnContainer, tx.AgentReqAttrByDispatcher(), false)
 		case "user":

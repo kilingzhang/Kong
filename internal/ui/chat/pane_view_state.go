@@ -106,6 +106,7 @@ type composerTriggerMemo struct {
 	popupProjID    string
 	popupBlockID   string
 	popupEngine    string
+	popupBotsRev   uint64
 	popupModel     string
 	popupEffort    string
 	popupFileSeq   uint64

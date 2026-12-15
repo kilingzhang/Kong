@@ -87,6 +87,7 @@ type Gateway struct {
 	worktreeEligible  func(sess *agentproto.Session) bool
 	deviceEligible    func(sess *agentproto.Session) bool
 	attachedForwarder func(ctx context.Context, caller CallerIdentity, name string, args json.RawMessage) (json.RawMessage, error)
+	review            ToolReview
 
 	mu          sync.RWMutex
 	tools       map[string]*registeredTool
@@ -272,6 +273,9 @@ func (g *Gateway) RegisterTool(decl ToolDecl, handler ToolHandler) error {
 		if !decl.NoEnginePrompt {
 			decl.NoEnginePrompt = builtin.NoEnginePrompt
 		}
+		if !decl.NoReview {
+			decl.NoReview = builtin.NoReview
+		}
 	}
 	decl = normalizeToolDecl(decl)
 
@@ -331,6 +335,17 @@ func (g *Gateway) SetDeviceEligible(fn func(sess *agentproto.Session) bool) {
 func (g *Gateway) SetAttachedCapabilityForwarder(fn func(ctx context.Context, caller CallerIdentity, name string, args json.RawMessage) (json.RawMessage, error)) {
 	g.mu.Lock()
 	g.attachedForwarder = fn
+	g.mu.Unlock()
+}
+
+// ToolReview judges a bot's call of a tool before it runs, and may wait for
+// the user. An error says why the call must not run.
+type ToolReview func(ctx context.Context, sessionID, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) error
+
+// SetToolReview installs the review of the calls of bots.
+func (g *Gateway) SetToolReview(fn ToolReview) {
+	g.mu.Lock()
+	g.review = fn
 	g.mu.Unlock()
 }
 
@@ -702,6 +717,8 @@ func (g *Gateway) executeToolCall(
 	var (
 		handler ToolHandler
 		caller  CallerIdentity
+		review  ToolReview // set when Auto Review has a say in this call
+		risk    agentproto.CapabilityRisk
 	)
 
 	revalidate := func() error {
@@ -749,6 +766,10 @@ func (g *Gateway) executeToolCall(
 		entry, exists := g.tools[name]
 		gate := g.gates[sid]
 		swarmAuth := g.swarmAuth
+		review = nil
+		if liveSess.Reviewed() {
+			review = g.review
+		}
 		var decl ToolDecl
 		if exists && entry != nil {
 			decl = entry.decl
@@ -798,6 +819,10 @@ func (g *Gateway) executeToolCall(
 		if err := checkTargetAccess(effectiveCheck, name, effectiveRisk, caller, liveSess, args, swarmAuth); err != nil {
 			return err
 		}
+		risk = effectiveRisk
+		if decl.NoReview {
+			review = nil
+		}
 
 		if liveSess != nil && liveSess.HasAttachedWorkspace() && (strings.HasPrefix(name, "service_") || strings.HasPrefix(name, "device_")) {
 			g.mu.RLock()
@@ -824,18 +849,27 @@ func (g *Gateway) executeToolCall(
 	authLock := g.withAuthLock
 	g.mu.RUnlock()
 
-	if authLock != nil {
-		if err := authLock(sid, revalidate); err != nil {
-			return nil, err
+	check := func() error {
+		if authLock != nil {
+			return authLock(sid, revalidate)
 		}
-	} else {
-		if err := revalidate(); err != nil {
-			return nil, err
-		}
+		return revalidate()
+	}
+	if err := check(); err != nil {
+		return nil, err
 	}
 
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if review != nil {
+		if err := review(ctx, sid, name, risk, args); err != nil {
+			return nil, capabilityDenied(name, err.Error())
+		}
+		// The user may have taken a while, and the session may be gone.
+		if err := check(); err != nil {
+			return nil, err
+		}
 	}
 	return handler(ctx, caller, args)
 }

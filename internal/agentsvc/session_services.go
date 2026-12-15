@@ -109,6 +109,7 @@ func (s *Service) StopSessionServicesForSession(ctx context.Context, sessionID s
 // DeleteSessionServices stops and forgets every detached service owned by a
 // permanently deleted session.
 func (s *Service) DeleteSessionServices(ctx context.Context, sessionID string) {
+	s.closeBotScreen(strings.TrimSpace(sessionID))
 	if s == nil || s.sessionServices == nil {
 		return
 	}

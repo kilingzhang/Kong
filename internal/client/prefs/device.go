@@ -42,6 +42,7 @@ type DeviceInterfacePreferences struct {
 	AutoShowFloatingDevicePreview *bool   `json:"autoShowFloatingDevicePreview,omitempty"`
 	VoicePreferBuiltInMic         bool    `json:"voicePreferBuiltInMic"`
 	DefaultOpenInApp              string  `json:"defaultOpenInApp"`
+	StartSide                     string  `json:"startSide,omitempty"`
 }
 
 type DeviceUpdatePreferences struct {
@@ -103,6 +104,7 @@ func DevicePreferencesFrom(p Preferences) DevicePreferences {
 			AutoShowFloatingDevicePreview: CloneBoolPtr(p.Interface.AutoShowFloatingDevicePreview),
 			VoicePreferBuiltInMic:         p.Interface.VoicePreferBuiltInMic,
 			DefaultOpenInApp:              p.Interface.DefaultOpenInApp,
+			StartSide:                     p.Interface.StartSide,
 		},
 		Notifications: p.Notifications,
 		Shortcuts: ShortcutPreferences{
@@ -160,6 +162,7 @@ func ApplyDevicePreferences(dst *Preferences, d DevicePreferences) {
 	dst.Interface.AutoShowFloatingDevicePreview = CloneBoolPtr(d.Interface.AutoShowFloatingDevicePreview)
 	dst.Interface.VoicePreferBuiltInMic = d.Interface.VoicePreferBuiltInMic
 	dst.Interface.DefaultOpenInApp = d.Interface.DefaultOpenInApp
+	dst.Interface.StartSide = d.Interface.StartSide
 
 	dst.Notifications = d.Notifications
 	dst.Shortcuts = ShortcutPreferences{

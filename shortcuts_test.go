@@ -20,8 +20,8 @@ import (
 )
 
 func TestShortcutInventoryAndResolution(t *testing.T) {
-	if len(shortcutsui.Actions) != 66 {
-		t.Fatalf("expected 66 observed actions, got %d", len(shortcutsui.Actions))
+	if len(shortcutsui.Actions) != 67 {
+		t.Fatalf("expected 67 observed actions, got %d", len(shortcutsui.Actions))
 	}
 	p := prefs.DefaultShortcutPreferences()
 	p.Set("client.sidebar.toggle", "Command+Shift+K")

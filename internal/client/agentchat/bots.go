@@ -1,11 +1,13 @@
 package agentchat
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -27,59 +29,124 @@ type BotsHost interface {
 
 // BotServerState caches one host's bots.
 type BotServerState struct {
-	Bots      []agentproto.BotView
-	TimeZone  string
+	Bots []agentproto.BotView
+	// TimeZone is the zone routines run in; TimeZoneSetting is the user's
+	// choice, empty to follow the host.
+	TimeZone        string
+	TimeZoneSetting string
+	// Review is Auto Review as the host has it.
+	Review agentproto.BotReviewSettings
+	// Apps are what the bots there can use, by name.
+	Apps []agentproto.BotApp
+	// Secrets are the names of the secrets they can use in commands.
+	Secrets   []agentproto.BotSecret
 	Loaded    bool
 	Loading   bool
 	Err       string
 	connected bool
 }
 
-// BotEntry is one bot as clients render it: the home host's view plus where it lives.
+// BotEntry is one bot as clients render it: the home host's view plus where
+// it lives. Primary is true for one entry at most, across every host.
 type BotEntry struct {
 	agentproto.BotView
 	ServerID string
 	// HostLabel names the home host. It is empty when only one host has bots.
 	HostLabel string
-	// ChatSessionID and ProjectID are qualified with the home host.
+	// ChatSessionID is qualified with the home host.
 	ChatSessionID string
-	ProjectID     string
 	Offline       bool
-	// Assistant marks the one bot clients show as the user's assistant.
-	Assistant bool
 }
+
+// BotSection is a named group of bots in the sidebar.
+type BotSection struct {
+	Name string
+	Bots []BotEntry
+}
+
+// BotRoster is how clients list the bots: the main list with the primary bot
+// first and the pinned ones after it, the user's sections, and the hidden bots.
+type BotRoster struct {
+	Main     []BotEntry
+	Sections []BotSection
+	Hidden   []BotEntry
+}
+
+// Tiles are the bots on top of the list: the primary one and the pinned ones.
+func (r BotRoster) Tiles() []BotEntry { return r.Main[:r.tiles()] }
+
+// Rows are the bots of the main list under the tiles.
+func (r BotRoster) Rows() []BotEntry { return r.Main[r.tiles():] }
+
+func (r BotRoster) tiles() int {
+	if i := slices.IndexFunc(r.Main, func(e BotEntry) bool { return !e.Primary && !e.Pinned }); i >= 0 {
+		return i
+	}
+	return len(r.Main)
+}
+
+// BotsUsage is the usage of every connected host's bots.
+type BotsUsage struct {
+	Days []string // oldest first
+	Rows []BotsUsageRow
+}
+
+// BotsUsageRow is one bot's tokens from one source on one day.
+type BotsUsageRow struct {
+	agentproto.BotUsageRow
+	ServerID string
+}
+
+// errBotHostOffline reports a call to a computer Kong is not connected to.
+var errBotHostOffline = errors.New("this computer is not connected")
 
 // BotsController merges the bots of every connected host.
 type BotsController struct {
 	host    BotsHost
 	servers map[string]*BotServerState
 	rev     uint64
-	// all caches All() for rev, since rows and headers look bots up every frame.
-	all    []BotEntry
-	allRev uint64
-	allOK  bool
+	// all and roster are cached for rev, since rows and headers look bots up every frame.
+	all       []BotEntry
+	roster    BotRoster
+	cachedRev uint64
+	cached    bool
+	// pictures holds uploaded avatars by content hash. A nil value is on its
+	// way, or failed and is asked for again when a computer reconnects.
+	pictures map[string][]byte
+	// steppedBack names the primary bots this client asked to step back.
+	steppedBack map[string]bool
+	// review is the newest Auto Review any computer reported, or the user
+	// just set. reviewSent is the one each computer was last sent.
+	review     agentproto.BotReviewSettings
+	reviewSent map[string]int64
+	notices    botNotices
+	signIns    map[appAccountKey]*AppSignIn
+	device     botDevice
+	screens    botScreens
+
+	// OnNotice shows a bot's notification in this app, or removes it when the
+	// notice says Clear. OnChanged runs after a host's list arrived.
+	OnNotice  func(agentproto.BotNotice)
+	OnChanged func()
+	// OnSignInPage opens the page of an app's sign-in on this device. A
+	// device that can tell calls closed when the user closed the page.
+	// OnSignInDone runs when the browser came back from it.
+	OnSignInPage func(url string, closed func())
+	OnSignInDone func()
+	// OnDeviceApps runs when the user allowed or refused an app of this device.
+	OnDeviceApps func()
+	// OnBotComputer runs when what a computer keeps for bots changed, such as
+	// the browser while it is downloaded.
+	OnBotComputer func(serverID string)
 }
 
 // NewBotsController creates a BotsController backed by host.
 func NewBotsController(host BotsHost) *BotsController {
-	return &BotsController{host: host, servers: make(map[string]*BotServerState)}
-}
-
-func (c *BotsController) normSID(serverID string) string {
-	if c != nil && c.host != nil {
-		return c.host.NormalizeServerID(serverID)
-	}
-	if strings.TrimSpace(serverID) == "" {
-		return localServerID
-	}
-	return serverID
+	return &BotsController{host: host, servers: map[string]*BotServerState{}, pictures: map[string][]byte{}, steppedBack: map[string]bool{}, reviewSent: map[string]int64{}, notices: newBotNotices(), signIns: map[appAccountKey]*AppSignIn{}, screens: newBotScreens()}
 }
 
 func (c *BotsController) stateFor(serverID string) *BotServerState {
-	sid := c.normSID(serverID)
-	if c.servers == nil {
-		c.servers = make(map[string]*BotServerState)
-	}
+	sid := c.host.NormalizeServerID(serverID)
 	st := c.servers[sid]
 	if st == nil {
 		st = &BotServerState{}
@@ -89,33 +156,46 @@ func (c *BotsController) stateFor(serverID string) *BotServerState {
 }
 
 // Rev changes whenever any host's bot list changes, for render caches.
-func (c *BotsController) Rev() uint64 {
-	if c == nil {
-		return 0
-	}
-	return c.rev
-}
+func (c *BotsController) Rev() uint64 { return c.rev }
 
 // ApplyList stores a host's bot list.
 func (c *BotsController) ApplyList(serverID string, res agentproto.BotListResult) {
 	st := c.stateFor(serverID)
-	bots := make([]agentproto.BotView, len(res.Bots))
-	for i := range res.Bots {
-		bots[i] = res.Bots[i]
-		bots[i].Bot = res.Bots[i].Bot.Clone()
+	afterAway := !st.Loaded
+	if afterAway {
+		c.forgetScreens(c.host.NormalizeServerID(serverID))
 	}
-	st.Bots = bots
-	if tz := strings.TrimSpace(res.TimeZone); tz != "" {
-		st.TimeZone = tz
+	st.Bots = res.Bots
+	st.TimeZone, st.TimeZoneSetting, st.Review = res.TimeZone, res.TimeZoneSetting, res.Review
+	st.Apps, st.Secrets = sortApps(res.Apps), res.Secrets
+	if res.Review.UpdatedAtMs > c.review.UpdatedAtMs {
+		c.review = res.Review
 	}
-	st.Loaded = true
-	st.Loading = false
-	st.Err = ""
+	st.Loaded, st.Loading, st.Err = true, false, ""
 	c.rev++
+	c.keepOnePrimary()
+	c.keepReviewSame()
+	c.dropReadNotices(c.host.NormalizeServerID(serverID), afterAway)
+	if c.OnChanged != nil {
+		c.OnChanged()
+	}
 }
 
-// HandleServerEvent applies an agent_bots_changed payload.
-func (c *BotsController) HandleServerEvent(serverID string, raw json.RawMessage) bool {
+// HandleServerEvent applies a host's bot event: agent_bots_changed,
+// agent_bot_notice, agent_bot_device_call, or agent_bot_screen. It reports
+// whether something on screen may have changed.
+func (c *BotsController) HandleServerEvent(serverID, event string, raw json.RawMessage) bool {
+	switch event {
+	case "agent_bot_notice":
+		c.handleNotice(serverID, raw)
+		return false
+	case "agent_bot_device_call":
+		c.handleDeviceCall(serverID, raw)
+		return false
+	case "agent_bot_screen":
+		c.handleScreen(serverID, raw)
+		return true
+	}
 	var res agentproto.BotListResult
 	if json.Unmarshal(raw, &res) != nil {
 		return false
@@ -125,62 +205,42 @@ func (c *BotsController) HandleServerEvent(serverID string, raw json.RawMessage)
 }
 
 // RefreshForServerAsync reloads one host's bots.
-func (c *BotsController) RefreshForServerAsync(serverID string) {
-	c.RefreshThen(serverID, nil)
-}
+func (c *BotsController) RefreshForServerAsync(serverID string) { c.RefreshThen(serverID, nil) }
 
-// RefreshThen reloads one host's bots, then calls onDone, when set, with the
-// result.
+// RefreshThen reloads one host's bots, then calls onDone, when set, with the result.
 func (c *BotsController) RefreshThen(serverID string, onDone func(error)) {
-	if c == nil || c.host == nil {
-		return
+	sid := c.host.NormalizeServerID(serverID)
+	if c.host.HasControlBackendFor(sid) {
+		c.stateFor(sid).Loading = true
 	}
-	sid := c.normSID(serverID)
-	st := c.stateFor(sid)
-	if !c.host.HasControlBackendFor(sid) {
-		if onDone != nil {
-			onDone(errors.New("this computer is not connected"))
+	var res agentproto.BotListResult
+	c.call(sid, "agent.bots.list", 15*time.Second, nil, &res, func(err error) {
+		switch {
+		case err == nil:
+			c.ApplyList(sid, res)
+		case !errors.Is(err, errBotHostOffline):
+			st := c.stateFor(sid)
+			// Loaded, so the next try waits for a reconnect instead of the next frame.
+			st.Loading, st.Loaded, st.Err = false, true, err.Error()
 		}
-		return
-	}
-	st.Loading = true
-	c.host.RunAgentRPC(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		var res agentproto.BotListResult
-		err := c.host.CallServerNode(ctx, sid, "agent.bots.list", nil, &res)
-		c.host.PostUIUpdate(func() {
-			cur := c.stateFor(sid)
-			cur.Loading = false
-			if err != nil {
-				cur.Err = err.Error()
-				// Retry on the next connection change instead of on every render.
-				cur.Loaded = true
-			} else {
-				c.ApplyList(sid, res)
-			}
-			if onDone != nil {
-				onDone(err)
-			}
-			c.host.InvalidateAllWindows()
-		})
+		if onDone != nil {
+			onDone(err)
+		}
 	})
 }
 
 // syncConnections loads bots from newly connected hosts and marks dropped hosts offline.
 func (c *BotsController) syncConnections() {
-	if c == nil || c.host == nil {
-		return
-	}
 	live := make(map[string]bool)
 	for _, sid := range c.host.ServerIDs() {
-		sid = c.normSID(sid)
+		sid = c.host.NormalizeServerID(sid)
 		live[sid] = true
 		st := c.stateFor(sid)
 		if !st.connected {
-			st.connected = true
-			st.Loaded = false
+			st.connected, st.Loaded = true, false
+			delete(c.reviewSent, sid)
 			c.rev++
+			maps.DeleteFunc(c.pictures, func(_ string, data []byte) bool { return data == nil })
 		}
 		if !st.Loaded && !st.Loading {
 			c.RefreshForServerAsync(sid)
@@ -194,82 +254,130 @@ func (c *BotsController) syncConnections() {
 	}
 }
 
-// All returns every bot from every host in a stable order: the assistant
-// first, then the other bots by creation, offline hosts last. The assistant
-// is the earliest main bot on a connected host, or on any host when none is
-// connected; a second main bot is listed as an extra bot.
-func (c *BotsController) All() []BotEntry {
-	if c == nil {
-		return nil
+// primary finds the user's primary bot: the one made primary last, on a
+// connected host when there is one.
+func (c *BotsController) primary() (serverID, botID string) {
+	var best agentproto.BotView
+	bestLive := false
+	for sid, st := range c.servers {
+		for _, v := range st.Bots {
+			if !v.Primary {
+				continue
+			}
+			newer := cmp.Or(cmp.Compare(v.PrimaryAtMs, best.PrimaryAtMs), cmp.Compare(best.ID, v.ID)) > 0
+			if botID == "" || (st.connected && !bestLive) || (st.connected == bestLive && newer) {
+				serverID, botID, best, bestLive = sid, v.ID, v, st.connected
+			}
+		}
 	}
+	return serverID, botID
+}
+
+// keepOnePrimary asks other connected hosts to let go of their primary bot
+// once two have one, so only one bot checks in on the user. Every client
+// picks the same winner, the one made primary last.
+func (c *BotsController) keepOnePrimary() {
+	winner, _ := c.primary()
+	for sid, st := range c.servers {
+		if sid == winner || !st.connected {
+			continue
+		}
+		for _, v := range st.Bots {
+			if v.Primary && !c.steppedBack[v.ID] {
+				c.steppedBack[v.ID] = true
+				c.setPrimary(sid, "", nil)
+			}
+		}
+	}
+}
+
+func (c *BotsController) refreshCache() {
 	c.syncConnections()
-	if c.allOK && c.allRev == c.rev {
-		return c.all
+	if c.cached && c.cachedRev == c.rev {
+		return
 	}
+	primarySID, primaryID := c.primary()
 	hostsWithBots := 0
 	for _, st := range c.servers {
 		if len(st.Bots) > 0 {
 			hostsWithBots++
 		}
 	}
-	var out []BotEntry
+	var all []BotEntry
 	for sid, st := range c.servers {
 		for _, v := range st.Bots {
-			e := BotEntry{
-				BotView:       v,
-				ServerID:      sid,
-				ChatSessionID: c.host.QualifyServerEntityID(sid, v.ChatSessionID),
-				ProjectID:     c.host.QualifyServerEntityID(sid, v.ProjectID),
-				Offline:       !st.connected,
-			}
+			v.Primary = sid == primarySID && v.ID == primaryID
+			e := BotEntry{BotView: v, ServerID: sid, ChatSessionID: c.host.QualifyServerEntityID(sid, v.ChatSessionID), Offline: !st.connected}
 			if hostsWithBots > 1 {
 				e.HostLabel = c.host.ServerLabel(sid)
 			}
-			out = append(out, e)
+			all = append(all, e)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Offline != out[j].Offline {
-			return !out[i].Offline
-		}
-		if out[i].CreatedAt != out[j].CreatedAt {
-			return out[i].CreatedAt < out[j].CreatedAt
-		}
-		if out[i].ServerID != out[j].ServerID {
-			return out[i].ServerID < out[j].ServerID
-		}
-		return out[i].ID < out[j].ID
+	slices.SortFunc(all, func(a, b BotEntry) int {
+		return cmp.Or(
+			firstTrue(a.Primary, b.Primary), firstTrue(a.Pinned, b.Pinned),
+			cmp.Compare(a.Order, b.Order), cmp.Compare(a.CreatedAt, b.CreatedAt),
+			cmp.Compare(a.ServerID, b.ServerID), cmp.Compare(a.ID, b.ID),
+		)
 	})
-	if i := slices.IndexFunc(out, func(e BotEntry) bool { return e.Main }); i >= 0 {
-		main := out[i]
-		main.Assistant = true
-		out = append([]BotEntry{main}, slices.Delete(out, i, i+1)...)
+	var roster BotRoster
+	for _, e := range all {
+		switch {
+		case e.Hidden:
+			roster.Hidden = append(roster.Hidden, e)
+		case e.Section == "" || e.Primary || e.Pinned:
+			roster.Main = append(roster.Main, e)
+		default:
+			i := slices.IndexFunc(roster.Sections, func(s BotSection) bool { return strings.EqualFold(s.Name, e.Section) })
+			if i < 0 {
+				i = len(roster.Sections)
+				roster.Sections = append(roster.Sections, BotSection{Name: e.Section})
+			}
+			roster.Sections[i].Bots = append(roster.Sections[i].Bots, e)
+		}
 	}
-	c.all, c.allRev, c.allOK = out, c.rev, true
-	return out
+	slices.SortFunc(roster.Sections, func(a, b BotSection) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	c.all, c.roster, c.cachedRev, c.cached = all, roster, c.rev, true
 }
 
-// Assistant returns the user's assistant.
-func (c *BotsController) Assistant() (BotEntry, bool) {
-	all := c.All()
-	if len(all) > 0 && all[0].Assistant {
+// firstTrue orders true before false.
+func firstTrue(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
+}
+
+// All returns every bot of every host: the primary bot, then pinned bots,
+// then by place in the sidebar and age.
+func (c *BotsController) All() []BotEntry {
+	c.refreshCache()
+	return c.all
+}
+
+// Roster returns the bots grouped as the sidebar lists them.
+func (c *BotsController) Roster() BotRoster {
+	c.refreshCache()
+	return c.roster
+}
+
+// Primary returns the user's primary bot.
+func (c *BotsController) Primary() (BotEntry, bool) {
+	if all := c.All(); len(all) > 0 && all[0].Primary {
 		return all[0], true
 	}
 	return BotEntry{}, false
 }
 
-// Extras returns every bot except the assistant.
-func (c *BotsController) Extras() []BotEntry {
-	all := c.All()
-	if len(all) > 0 && all[0].Assistant {
-		return all[1:]
-	}
-	return all
-}
-
 // Find returns one bot.
 func (c *BotsController) Find(serverID, botID string) (BotEntry, bool) {
-	sid := c.normSID(serverID)
+	sid := c.host.NormalizeServerID(serverID)
 	for _, e := range c.All() {
 		if e.ServerID == sid && e.ID == botID {
 			return e, true
@@ -280,7 +388,7 @@ func (c *BotsController) Find(serverID, botID string) (BotEntry, bool) {
 
 // FindByChat returns the bot whose chat is the qualified session ID.
 func (c *BotsController) FindByChat(qualifiedSessionID string) (BotEntry, bool) {
-	if strings.TrimSpace(qualifiedSessionID) == "" {
+	if qualifiedSessionID == "" {
 		return BotEntry{}, false
 	}
 	for _, e := range c.All() {
@@ -291,11 +399,15 @@ func (c *BotsController) FindByChat(qualifiedSessionID string) (BotEntry, bool) 
 	return BotEntry{}, false
 }
 
+// NameTaken reports whether another bot, on any host, has this name.
+func (c *BotsController) NameTaken(name, exceptBotID string) bool {
+	name = agentproto.NormalizeBotName(name)
+	return slices.ContainsFunc(c.All(), func(e BotEntry) bool { return e.ID != exceptBotID && strings.EqualFold(e.Name, name) })
+}
+
 // AnyLoaded reports whether at least one host has answered agent.bots.list.
 func (c *BotsController) AnyLoaded() bool {
-	if c == nil {
-		return false
-	}
+	c.syncConnections()
 	for _, st := range c.servers {
 		if st.Loaded {
 			return true
@@ -305,15 +417,17 @@ func (c *BotsController) AnyLoaded() bool {
 }
 
 func (c *BotsController) call(serverID, method string, timeout time.Duration, in, out any, deliver func(error)) {
-	if c == nil || c.host == nil {
-		return
-	}
-	sid := c.normSID(serverID)
+	sid := c.host.NormalizeServerID(serverID)
 	if !c.host.HasControlBackendFor(sid) {
 		if deliver != nil {
-			deliver(errors.New("this computer is not connected"))
+			deliver(errBotHostOffline)
 		}
 		return
+	}
+	if out == nil {
+		out = &struct {
+			OK bool `json:"ok"`
+		}{}
 	}
 	c.host.RunAgentRPC(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -328,12 +442,20 @@ func (c *BotsController) call(serverID, method string, timeout time.Duration, in
 	})
 }
 
-// UpsertAsync creates or updates a bot on serverID.
-func (c *BotsController) UpsertAsync(serverID string, in agentproto.BotUpsertInput, onDone func(agentproto.BotView, error)) {
+// callView runs a call that returns the changed bot and applies it at once,
+// so the UI does not wait for the broadcast.
+func (c *BotsController) callView(serverID, method string, in any, onDone func(agentproto.BotView, error)) {
 	var out agentproto.BotView
-	c.call(serverID, "agent.bots.upsert", 60*time.Second, in, &out, func(err error) {
+	c.call(serverID, method, 60*time.Second, in, &out, func(err error) {
 		if err == nil {
-			c.mergeView(serverID, out)
+			st := c.stateFor(serverID)
+			if i := slices.IndexFunc(st.Bots, func(v agentproto.BotView) bool { return v.ID == out.ID }); i >= 0 {
+				st.Bots[i] = out
+			} else {
+				st.Bots = append(st.Bots, out)
+			}
+			c.rev++
+			c.keepOnePrimary()
 		}
 		if onDone != nil {
 			onDone(out, err)
@@ -341,35 +463,44 @@ func (c *BotsController) UpsertAsync(serverID string, in agentproto.BotUpsertInp
 	})
 }
 
-// mergeView applies one returned view immediately so the UI does not wait for the broadcast.
-func (c *BotsController) mergeView(serverID string, v agentproto.BotView) {
+// patch changes a cached bot ahead of the host's answer.
+func (c *BotsController) patch(serverID, botID string, change func(*agentproto.BotView)) {
 	st := c.stateFor(serverID)
-	for i := range st.Bots {
-		if st.Bots[i].ID == v.ID {
-			st.Bots[i] = v
-			c.rev++
-			return
-		}
+	if i := slices.IndexFunc(st.Bots, func(v agentproto.BotView) bool { return v.ID == botID }); i >= 0 {
+		change(&st.Bots[i])
+		c.rev++
 	}
-	st.Bots = append(st.Bots, v)
-	c.rev++
+}
+
+// UpsertAsync creates or updates a bot on serverID.
+func (c *BotsController) UpsertAsync(serverID string, in agentproto.BotUpsertInput, onDone func(agentproto.BotView, error)) {
+	c.callView(serverID, "agent.bots.upsert", in, onDone)
+}
+
+// SetNotificationsOffAsync turns a bot's notifications off or on. The switch
+// moves at once and goes back when the host refuses.
+func (c *BotsController) SetNotificationsOffAsync(e BotEntry, off bool, onErr func(error)) {
+	c.patch(e.ServerID, e.ID, func(v *agentproto.BotView) { v.NotificationsOff = off })
+	c.UpsertAsync(e.ServerID, agentproto.BotUpsertInput{ID: e.ID, NotificationsOff: &off}, func(_ agentproto.BotView, err error) {
+		if err != nil {
+			c.patch(e.ServerID, e.ID, func(v *agentproto.BotView) { v.NotificationsOff = !off })
+			onErr(err)
+		}
+	})
+}
+
+// DuplicateAsync copies a bot under a new name.
+func (c *BotsController) DuplicateAsync(serverID, botID, name string, onDone func(agentproto.BotView, error)) {
+	c.callView(serverID, "agent.bots.duplicate", agentproto.BotDuplicateInput{ID: botID, Name: name}, onDone)
 }
 
 // DeleteAsync deletes a bot.
 func (c *BotsController) DeleteAsync(serverID, botID string, onDone func(error)) {
-	var out struct {
-		OK bool `json:"ok"`
-	}
-	c.call(serverID, "agent.bots.delete", 60*time.Second, agentproto.BotIDInput{ID: botID}, &out, func(err error) {
+	c.call(serverID, "agent.bots.delete", 60*time.Second, agentproto.BotIDInput{ID: botID}, nil, func(err error) {
 		if err == nil {
 			st := c.stateFor(serverID)
-			for i := range st.Bots {
-				if st.Bots[i].ID == botID {
-					st.Bots = append(st.Bots[:i:i], st.Bots[i+1:]...)
-					c.rev++
-					break
-				}
-			}
+			st.Bots = slices.DeleteFunc(slices.Clone(st.Bots), func(v agentproto.BotView) bool { return v.ID == botID })
+			c.rev++
 		}
 		if onDone != nil {
 			onDone(err)
@@ -379,48 +510,394 @@ func (c *BotsController) DeleteAsync(serverID, botID string, onDone func(error))
 
 // NewChatAsync clears a bot chat's working context.
 func (c *BotsController) NewChatAsync(serverID, botID string, onDone func(error)) {
-	var out struct {
-		OK bool `json:"ok"`
-	}
-	c.call(serverID, "agent.bots.new_chat", 30*time.Second, agentproto.BotIDInput{ID: botID}, &out, onDone)
+	c.call(serverID, "agent.bots.new_chat", 30*time.Second, agentproto.BotIDInput{ID: botID}, nil, onDone)
 }
 
-// InstructionsAsync reads BOT.md.
-func (c *BotsController) InstructionsAsync(serverID, botID string, onDone func(agentproto.BotInstructionsResult, error)) {
-	var out agentproto.BotInstructionsResult
-	c.call(serverID, "agent.bots.instructions.get", 15*time.Second, agentproto.BotIDInput{ID: botID}, &out, func(err error) {
+// SetPrimaryAsync makes a bot the user's primary bot in place of the one
+// they have, on this host or another.
+func (c *BotsController) SetPrimaryAsync(serverID, botID string, onDone func(error)) {
+	home := c.host.NormalizeServerID(serverID)
+	c.setPrimary(home, botID, func(err error) {
+		if err == nil {
+			delete(c.steppedBack, botID)
+			for _, e := range slices.Clone(c.all) {
+				if e.ServerID == home || e.Offline {
+					continue
+				}
+				if st := c.servers[e.ServerID]; slices.ContainsFunc(st.Bots, func(v agentproto.BotView) bool { return v.ID == e.ID && v.Primary }) {
+					c.patch(e.ServerID, e.ID, func(v *agentproto.BotView) { v.Primary = false })
+					c.setPrimary(e.ServerID, "", nil)
+				}
+			}
+			c.RefreshForServerAsync(home)
+		}
 		if onDone != nil {
-			onDone(out, err)
+			onDone(err)
 		}
 	})
 }
 
-// SaveInstructionsAsync saves BOT.md.
-func (c *BotsController) SaveInstructionsAsync(serverID string, in agentproto.BotFileSaveInput, onDone func(agentproto.BotRevisionResult, error)) {
-	var out agentproto.BotRevisionResult
-	c.call(serverID, "agent.bots.instructions.save", 15*time.Second, in, &out, func(err error) {
+func (c *BotsController) setPrimary(serverID, botID string, onDone func(error)) {
+	c.call(serverID, "agent.bots.set_primary", 15*time.Second, agentproto.BotIDInput{ID: botID}, nil, func(err error) {
+		if err == nil {
+			c.patch(serverID, botID, func(v *agentproto.BotView) { v.Primary, v.PrimaryAtMs = true, time.Now().UnixMilli() })
+		}
 		if onDone != nil {
-			onDone(out, err)
+			onDone(err)
 		}
 	})
 }
 
-// RemoveWatchAsync removes one item from a bot's watch list.
-func (c *BotsController) RemoveWatchAsync(serverID, botID, itemID string, onDone func(error)) {
-	var out struct {
-		OK bool `json:"ok"`
+// BotPlaces says where bots sit in the sidebar, by the host they live on.
+type BotPlaces map[string][]agentproto.BotPlace
+
+func (p BotPlaces) add(e BotEntry, section string, pinned bool, order int) {
+	if !e.Offline {
+		p[e.ServerID] = append(p[e.ServerID], agentproto.BotPlace{ID: e.ID, Section: section, Pinned: pinned, Order: order})
 	}
-	c.call(serverID, "agent.bots.watch.remove", 15*time.Second, agentproto.BotWatchRemoveInput{ID: botID, ItemID: itemID}, &out, onDone)
 }
 
-// IsRevisionConflict reports whether err is a stale-revision save.
-func IsRevisionConflict(err error) bool {
-	return err != nil && strings.Contains(err.Error(), agentproto.ErrBotRevisionConflict.Error())
+func (e BotEntry) same(o BotEntry) bool { return e.ServerID == o.ServerID && e.ID == o.ID }
+
+// MoveNextTo returns the places after moved is dropped before or after
+// target. It joins target's section, and the pinned bots when it lands among them.
+func (r BotRoster) MoveNextTo(moved, target BotEntry, after bool) BotPlaces {
+	if moved.Primary || moved.Offline || moved.same(target) {
+		return nil
+	}
+	group, section := r.Main, ""
+	for _, sec := range r.Sections {
+		if slices.ContainsFunc(sec.Bots, target.same) {
+			group, section = sec.Bots, sec.Name
+		}
+	}
+	list := slices.DeleteFunc(slices.Clone(group), moved.same)
+	i := slices.IndexFunc(list, target.same)
+	if i < 0 {
+		return nil
+	}
+	// Next to the primary bot are the pinned ones.
+	pinned := target.Pinned || target.Primary
+	if after || target.Primary {
+		i++
+	}
+	list = slices.Insert(list, i, moved)
+	places := BotPlaces{}
+	for order, e := range list {
+		if e.same(moved) {
+			places.add(e, section, pinned, order)
+		} else {
+			places.add(e, e.Section, e.Pinned, order)
+		}
+	}
+	return places
 }
 
-// IsMainExists reports whether err says the host already has an assistant.
-func IsMainExists(err error) bool {
-	return err != nil && strings.Contains(err.Error(), agentproto.ErrBotMainExists.Error())
+// MoveToSection returns the place of a bot moved to the end of a section, or
+// of the main list when section is empty. It is not pinned there.
+func (r BotRoster) MoveToSection(e BotEntry, section string) BotPlaces {
+	order := 0
+	for _, o := range r.Main {
+		if section == "" {
+			order = max(order, o.Order+1)
+		}
+	}
+	for _, sec := range r.Sections {
+		if strings.EqualFold(sec.Name, section) {
+			section = sec.Name
+			for _, o := range sec.Bots {
+				order = max(order, o.Order+1)
+			}
+		}
+	}
+	places := BotPlaces{}
+	places.add(e, section, false, order)
+	return places
+}
+
+// RenameSection returns the places after a section takes another name. An
+// empty name puts its bots back in the main list.
+func (r BotRoster) RenameSection(from, to string) BotPlaces {
+	places := BotPlaces{}
+	for _, sec := range r.Sections {
+		if strings.EqualFold(sec.Name, from) {
+			for _, e := range sec.Bots {
+				places.add(e, to, e.Pinned, e.Order)
+			}
+		}
+	}
+	return places
+}
+
+// ArrangeAsync moves bots in the sidebar. The list changes at once and goes
+// back to what the host has when it refuses.
+func (c *BotsController) ArrangeAsync(places BotPlaces, onErr func(error)) {
+	for sid, list := range places {
+		for _, p := range list {
+			c.patch(sid, p.ID, func(v *agentproto.BotView) { v.Section, v.Pinned, v.Order = p.Section, p.Pinned, p.Order })
+		}
+		c.call(sid, "agent.bots.arrange", 15*time.Second, agentproto.BotArrangeInput{Bots: list}, nil, func(err error) {
+			if err == nil {
+				return
+			}
+			c.RefreshForServerAsync(sid)
+			if onErr != nil {
+				onErr(err)
+			}
+		})
+	}
+}
+
+// Picture returns a bot's uploaded picture, loading it the first time it is
+// asked for. It is nil for a built-in avatar and until the picture is here.
+func (c *BotsController) Picture(e BotEntry) []byte {
+	hash := e.Avatar.Image
+	if hash == "" {
+		return nil
+	}
+	data, known := c.pictures[hash]
+	if !known && !e.Offline {
+		c.pictures[hash] = nil
+		var out agentproto.BotAvatarImage
+		c.call(e.ServerID, "agent.bots.avatar.get", 30*time.Second, agentproto.BotIDInput{ID: e.ID}, &out, func(err error) {
+			if err == nil {
+				c.pictures[out.Hash] = out.Data
+			}
+		})
+	}
+	return data
+}
+
+// SetPictureAsync uploads a bot's picture, or goes back to its shape when data is empty.
+func (c *BotsController) SetPictureAsync(serverID, botID string, data []byte, onDone func(error)) {
+	c.callView(serverID, "agent.bots.avatar.set", agentproto.BotAvatarImage{ID: botID, Data: data}, func(v agentproto.BotView, err error) {
+		if err == nil && v.Avatar.Image != "" {
+			c.pictures[v.Avatar.Image] = data
+		}
+		if onDone != nil {
+			onDone(err)
+		}
+	})
+}
+
+// TimeZone returns the zone the user chose for routines, empty to follow the
+// computer, and the zone that gives. The primary bot's host answers for all.
+func (c *BotsController) TimeZone() (setting, zone string) {
+	sid, _ := c.primary()
+	st := c.servers[sid]
+	if st == nil {
+		for _, id := range c.host.ServerIDs() {
+			if s := c.servers[c.host.NormalizeServerID(id)]; s != nil && s.Loaded && s.TimeZone != "" {
+				st = s
+				break
+			}
+		}
+	}
+	if st == nil {
+		return "", ""
+	}
+	return st.TimeZoneSetting, st.TimeZone
+}
+
+// SetTimeZoneAsync sets the zone routines run in, on every connected host.
+func (c *BotsController) SetTimeZoneAsync(zone string, onDone func(error)) {
+	var firstErr error
+	ids := c.host.ServerIDs()
+	left := len(ids)
+	if left == 0 && onDone != nil {
+		onDone(errBotHostOffline)
+	}
+	for _, sid := range ids {
+		c.call(sid, "agent.bots.settings", 15*time.Second, agentproto.BotSettingsInput{TimeZone: &zone}, nil, func(err error) {
+			firstErr = cmp.Or(firstErr, err)
+			if err == nil {
+				c.RefreshForServerAsync(sid)
+			}
+			if left--; left == 0 && onDone != nil {
+				onDone(firstErr)
+			}
+		})
+	}
+}
+
+// Review returns Auto Review as the user set it last, on any computer.
+func (c *BotsController) Review() agentproto.BotReviewSettings {
+	c.refreshCache()
+	return c.review
+}
+
+// SetReviewAsync saves Auto Review on every connected computer. A computer
+// that is away gets it when it is back. It fails only when none took it.
+func (c *BotsController) SetReviewAsync(next agentproto.BotReviewSettings, onDone func(error)) {
+	before := c.review
+	next.UpdatedAtMs = max(time.Now().UnixMilli(), before.UpdatedAtMs+1)
+	ids := c.host.ServerIDs()
+	if len(ids) == 0 {
+		onDone(errBotHostOffline)
+		return
+	}
+	c.review = next
+	c.rev++
+	left, saved := len(ids), false
+	var firstErr error
+	for _, sid := range ids {
+		c.sendReview(sid, next, func(err error) {
+			saved, firstErr = saved || err == nil, cmp.Or(firstErr, err)
+			if left--; left > 0 {
+				return
+			}
+			if saved {
+				firstErr = nil
+			} else if c.review.UpdatedAtMs == next.UpdatedAtMs {
+				c.review = before
+				c.rev++
+			}
+			onDone(firstErr)
+		})
+	}
+}
+
+// AllowAlwaysAsync saves the rule an action offered, for the next time.
+func (c *BotsController) AllowAlwaysAsync(rule string, onDone func(error)) {
+	next, err := c.Review().WithAlwaysAllow(NewBotReviewRule(rule, agentproto.BotReviewAllow))
+	if err != nil {
+		onDone(err)
+		return
+	}
+	c.SetReviewAsync(next, onDone)
+}
+
+// NewBotReviewRule makes a rule with its own ID.
+func NewBotReviewRule(text, action string) agentproto.BotReviewRule {
+	return agentproto.BotReviewRule{ID: "rule_" + strings.ToLower(rand.Text()[:16]), Text: strings.TrimSpace(text), Action: action, CreatedAtMs: time.Now().UnixMilli()}
+}
+
+func (c *BotsController) sendReview(serverID string, set agentproto.BotReviewSettings, onDone func(error)) {
+	sid := c.host.NormalizeServerID(serverID)
+	c.reviewSent[sid] = set.UpdatedAtMs
+	var inUse agentproto.BotReviewSettings
+	c.call(sid, "agent.bots.review.save", 15*time.Second, set, &inUse, func(err error) {
+		if err != nil {
+			onDone(err)
+			return
+		}
+		c.stateFor(sid).Review = inUse
+		if inUse.UpdatedAtMs > c.review.UpdatedAtMs {
+			c.review = inUse
+			c.rev++
+		}
+		onDone(nil)
+	})
+}
+
+// keepReviewSame gives the newest Auto Review to the connected computers
+// that have an older one. Each is sent one version once.
+func (c *BotsController) keepReviewSame() {
+	for sid, st := range c.servers {
+		if st.connected && st.Loaded && st.Err == "" && st.Review.UpdatedAtMs < c.review.UpdatedAtMs && c.reviewSent[sid] != c.review.UpdatedAtMs {
+			c.sendReview(sid, c.review, func(error) {})
+		}
+	}
+}
+
+// UsageAsync collects the last days of usage from every connected host.
+func (c *BotsController) UsageAsync(days int, onDone func(BotsUsage, error)) {
+	var all BotsUsage
+	var firstErr error
+	ids := c.host.ServerIDs()
+	left := len(ids)
+	if left == 0 {
+		onDone(all, errBotHostOffline)
+	}
+	for _, sid := range ids {
+		var out agentproto.BotUsageResult
+		c.call(sid, "agent.bots.usage", 15*time.Second, agentproto.BotUsageInput{Days: days}, &out, func(err error) {
+			firstErr = cmp.Or(firstErr, err)
+			for _, day := range out.Days {
+				if !slices.Contains(all.Days, day) {
+					all.Days = append(all.Days, day)
+				}
+			}
+			for _, r := range out.Rows {
+				all.Rows = append(all.Rows, BotsUsageRow{BotUsageRow: r, ServerID: c.host.NormalizeServerID(sid)})
+			}
+			if left--; left > 0 {
+				return
+			}
+			slices.Sort(all.Days)
+			if len(all.Days) > 0 {
+				// One computer that did not answer does not hide the others.
+				firstErr = nil
+			}
+			onDone(all, firstErr)
+		})
+	}
+}
+
+// AnswerOfferAsync says yes or no to something a bot offered.
+func (c *BotsController) AnswerOfferAsync(e BotEntry, offerID string, accept bool, onDone func(error)) {
+	in := agentproto.BotOfferAnswerInput{BotID: e.ID, OfferID: offerID, Accept: accept}
+	c.call(e.ServerID, "agent.bots.offers.answer", 60*time.Second, in, nil, func(err error) {
+		if err == nil {
+			state := agentproto.BotOfferDismissed
+			if accept {
+				state = agentproto.BotOfferAccepted
+			}
+			c.patch(e.ServerID, e.ID, func(v *agentproto.BotView) {
+				v.Offers = slices.Clone(v.Offers)
+				for i := range v.Offers {
+					if v.Offers[i].ID == offerID {
+						v.Offers[i].State = state
+					}
+				}
+			})
+		}
+		if onDone != nil {
+			onDone(err)
+		}
+	})
+}
+
+// RoutineDetailAsync loads a routine with its run history and webhook.
+func (c *BotsController) RoutineDetailAsync(serverID, routineID string, onDone func(agentproto.BotRoutineDetail, error)) {
+	var out agentproto.BotRoutineDetail
+	c.call(serverID, "agent.bots.routines.get", 15*time.Second, agentproto.BotRoutineIDInput{ID: routineID}, &out, func(err error) { onDone(out, err) })
+}
+
+// EnableRoutineAsync pauses or resumes a routine. The switch moves at once
+// and goes back when the host refuses.
+func (c *BotsController) EnableRoutineAsync(e BotEntry, routineID string, enabled bool, onDone func(error)) {
+	c.patch(e.ServerID, e.ID, func(v *agentproto.BotView) {
+		v.Routines = slices.Clone(v.Routines)
+		for i := range v.Routines {
+			if v.Routines[i].ID == routineID {
+				v.Routines[i].Enabled = enabled
+			}
+		}
+	})
+	c.call(e.ServerID, "agent.bots.routines.enable", 15*time.Second, agentproto.BotRoutineEnableInput{ID: routineID, Enabled: enabled}, nil, func(err error) {
+		if err != nil {
+			c.RefreshForServerAsync(e.ServerID)
+		}
+		if onDone != nil {
+			onDone(err)
+		}
+	})
+}
+
+// TestRoutineAsync runs a routine once now.
+func (c *BotsController) TestRoutineAsync(serverID, routineID string, onDone func(error)) {
+	c.call(serverID, "agent.bots.routines.test", 60*time.Second, agentproto.BotRoutineIDInput{ID: routineID}, nil, onDone)
+}
+
+// DeleteRoutineAsync deletes a routine.
+func (c *BotsController) DeleteRoutineAsync(serverID, routineID string, onDone func(error)) {
+	c.call(serverID, "agent.bots.routines.delete", 15*time.Second, agentproto.BotRoutineIDInput{ID: routineID}, nil, onDone)
+}
+
+// IsPrimaryExists reports whether err says the host already has a primary bot.
+func IsPrimaryExists(err error) bool {
+	return err != nil && strings.Contains(err.Error(), agentproto.ErrBotPrimaryExists.Error())
 }
 
 // IsNameTaken reports whether err is a duplicate bot name.

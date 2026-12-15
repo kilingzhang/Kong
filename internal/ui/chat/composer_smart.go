@@ -47,6 +47,7 @@ type AgentComposerPopupItem struct {
 	indices       []int
 	fileHit       agentproto.FuzzyFileHit
 	skill         agentproto.SkillMeta
+	app           agentproto.BotApp // an app of the bot whose chat this is
 	SlashID       AgentSlashCmdID
 	providerSlash string
 }
@@ -253,6 +254,10 @@ func (a *Controller) syncAgentComposerTrigger(
 	if trig.Kind == "$" && projID != "" {
 		skillsLen = len(a.agentEnsureSkillsLoadedForEngine(projID, effEngine, false))
 	}
+	botsRev := uint64(0)
+	if bots := a.Host.Bots(); bots != nil && trig.Kind == "@" {
+		botsRev = bots.Rev()
+	}
 	var items []AgentComposerPopupItem
 	if memo.popupValid &&
 		memo.popupKind == trig.Kind &&
@@ -260,6 +265,7 @@ func (a *Controller) syncAgentComposerTrigger(
 		memo.popupProjID == projID &&
 		memo.popupBlockID == blkID &&
 		memo.popupEngine == effEngine &&
+		memo.popupBotsRev == botsRev &&
 		memo.popupModel == args.EffModel &&
 		memo.popupEffort == args.ShownEffort &&
 		memo.popupFileSeq == pv.TriggerUI.fileSearchSeq &&
@@ -275,6 +281,7 @@ func (a *Controller) syncAgentComposerTrigger(
 		memo.popupProjID = projID
 		memo.popupBlockID = blkID
 		memo.popupEngine = effEngine
+		memo.popupBotsRev = botsRev
 		memo.popupModel = args.EffModel
 		memo.popupEffort = args.ShownEffort
 		memo.popupFileSeq = pv.TriggerUI.fileSearchSeq
@@ -304,6 +311,10 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 		args.Blk, args.Pv, args.Proj, args.Trig, args.Item, args.fromKey
 	switch item.Kind {
 	case "@":
+		if item.app.ID != "" {
+			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: trig.Start, End: trig.End, Text: "@" + item.app.Name + " "}
+			break
+		}
 		pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
 			Start: trig.Start,
 			End:   trig.End,
@@ -537,6 +548,9 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 
 		header := tx.AgentMentionHeader()
 		emptyMsg := tx.AgentMentionEmpty()
+		if a.isBotChatBlock(blk) {
+			header, emptyMsg = tx.BotsMentionHeader(), tx.BotsMentionEmpty()
+		}
 		switch trig.Kind {
 		case "$":
 			header = tx.AgentSkillHeader()
@@ -635,39 +649,7 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 							row.ScrollIntoView()
 						}
 					}
-					row.Children(func() {
-						switch it.Kind {
-						case "@":
-							iconCol := tones.Secondary
-							if selected {
-								iconCol = p.Accent
-							}
-							AgentComposerFileIcon(it.fileHit.Path).StandardView(c, iconCol).Shrink(0)
-							renderAgentHighlightedFilePath(c, p, tones, it.Title, it.indices)
-						case "$":
-							ui.Box(c).Padding(1, 5).Radius(5).Shrink(0).
-								Background(p.Accent.Alpha(0.12)).Children(func() {
-								ui.Text(c, "$").FontSize(11).FontWeight(600).TextColor(p.Accent).SingleLine()
-							})
-							ui.Text(c, it.Title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
-							if it.nsBadge != "" && !strings.HasPrefix(strings.ToLower(it.Title), it.nsBadge+":") {
-								ui.Box(c).Padding(1, 5).Radius(4).Shrink(0).
-									Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Children(func() {
-									ui.Text(c, it.nsBadge).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
-								})
-							}
-							if it.subtitle != "" {
-								ui.Text(c, it.subtitle).FontSize(11.5).TextColor(tones.Secondary).
-									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							}
-						case "/":
-							ui.Text(c, it.Title).FontSize(12.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
-							if it.subtitle != "" {
-								ui.Text(c, it.subtitle).FontSize(11.5).TextColor(tones.Secondary).
-									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							}
-						}
-					})
+					row.Children(func() { renderComposerPopupItem(c, p, tones, it, selected) })
 					row.OnClick(func() {
 						a.Host.TouchHapticSelection(c)
 						a.acceptAgentComposerPopupItem(c, AgentComposerTriggerArgs{
@@ -686,6 +668,47 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 		pv.TriggerUI.ComposerTriggerKind = ""
 		pv.TriggerUI.composerTriggerIdx = 0
 		pv.TriggerUI.composerTriggerShown = ""
+	}
+}
+
+// renderComposerPopupItem draws what an @, $, or / popup row offers.
+func renderComposerPopupItem(c *ui.Context, p kit.Palette, tones kit.AgentTones, it AgentComposerPopupItem, selected bool) {
+	switch it.Kind {
+	case "@":
+		if it.app.ID != "" {
+			kit.RenderAppTile(c, it.app.CatalogID, it.app.Name, 20)
+			ui.Text(c, it.Title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+			ui.Text(c, it.subtitle).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			break
+		}
+		iconCol := tones.Secondary
+		if selected {
+			iconCol = p.Accent
+		}
+		AgentComposerFileIcon(it.fileHit.Path).StandardView(c, iconCol).Shrink(0)
+		renderAgentHighlightedFilePath(c, p, tones, it.Title, it.indices)
+	case "$":
+		ui.Box(c).Padding(1, 5).Radius(5).Shrink(0).
+			Background(p.Accent.Alpha(0.12)).Children(func() {
+			ui.Text(c, "$").FontSize(11).FontWeight(600).TextColor(p.Accent).SingleLine()
+		})
+		ui.Text(c, it.Title).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+		if it.nsBadge != "" && !strings.HasPrefix(strings.ToLower(it.Title), it.nsBadge+":") {
+			ui.Box(c).Padding(1, 5).Radius(4).Shrink(0).
+				Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Children(func() {
+				ui.Text(c, it.nsBadge).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
+			})
+		}
+		if it.subtitle != "" {
+			ui.Text(c, it.subtitle).FontSize(11.5).TextColor(tones.Secondary).
+				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		}
+	case "/":
+		ui.Text(c, it.Title).FontSize(12.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+		if it.subtitle != "" {
+			ui.Text(c, it.subtitle).FontSize(11.5).TextColor(tones.Secondary).
+				SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		}
 	}
 }
 

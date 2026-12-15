@@ -36,6 +36,8 @@ type LiveActivityState struct {
 	deviceID               string
 	lastPushToken          liveactivity.PushTokenEvent
 	lastStartToken         liveactivity.PushTokenEvent
+	alertToken             string // the app's own push token, for the alerts of bots
+	alertsOff              bool
 	syncedByServer         map[string]string
 	unsupportedClients     map[string]*kongrpc.Client
 	TestRegisterHook       func(serverID string, in kongrpc.LiveActivityRegisterInput) error
@@ -185,6 +187,23 @@ func (c *Controller) HandlePushTokenEvent(ev liveactivity.PushTokenEvent) {
 		return
 	}
 	c.SyncLiveActivityTokensToAllServers()
+}
+
+// SetAlertToken hands the app's own push token to the computers, so their bots
+// can alert this device. off has them forget it instead.
+func (c *Controller) SetAlertToken(token string, off bool) {
+	c.LiveActivity.mu.Lock()
+	c.LiveActivity.alertToken, c.LiveActivity.alertsOff = strings.ToLower(strings.TrimSpace(token)), off
+	c.LiveActivity.mu.Unlock()
+	c.SyncLiveActivityTokensToAllServers()
+}
+
+// SetAlertsOff stops or resumes the alerts of bots on this device.
+func (c *Controller) SetAlertsOff(off bool) {
+	c.LiveActivity.mu.Lock()
+	token := c.LiveActivity.alertToken
+	c.LiveActivity.mu.Unlock()
+	c.SetAlertToken(token, off)
 }
 
 // StopLiveActivityRuntime cancels token watchers and ends active Live Activities.

@@ -49,6 +49,7 @@ type composerRenderCtx struct {
 	iconTarget        float32
 	compactBtnSize    float32
 	availAboveKB      float32
+	look              composerLook
 	composerMorph     float32
 	cardRadius        float32
 	offeredSuggestion string
@@ -109,9 +110,12 @@ func (a *Controller) applyComposerSendFeedback(c *ui.Context, fc *composerRender
 
 func (a *Controller) renderComposerAttachButton(c *ui.Context, fc *composerRenderCtx, size float32) {
 	p, tones, surf, tx, blk, pv := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.Blk, fc.Pv
-	attachR := float32(7)
-	if fc.vpFlags.compactCapsuleInline {
+	attachR, icon := float32(7), kit.AgentPaperclipIcon
+	if fc.vpFlags.compactCapsuleInline || fc.look == composerLookPill {
 		attachR = size / 2
+	}
+	if fc.look == composerLookPill {
+		icon = kit.NewTabIcon
 	}
 	attachBtn := ui.ButtonBase(c.Key("attach-btn-"+blk.ID)).
 		Size(size, size).Radius(attachR).Center().Shrink(0).
@@ -128,7 +132,7 @@ func (a *Controller) renderComposerAttachButton(c *ui.Context, fc *composerRende
 		attachCol = p.Accent
 	}
 	attachBtn.Children(func() {
-		kit.AgentPaperclipIcon.StandardView(c, attachCol)
+		icon.StandardView(c, attachCol)
 	})
 	a.Host.BindPlatformAttachmentPicker(c, p, attachBtn, blk.ID)
 }
@@ -453,6 +457,14 @@ func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composer
 		in.Lines(1, 1).MinHeight(fc.compactBtnSize)
 		return
 	}
+	if fc.look == composerLookPill {
+		lines := 8
+		if a.Host.Viewport().KeyboardOpen && fc.availAboveKB < 370 {
+			lines = 3
+		}
+		in.Lines(1, lines)
+		return
+	}
 	if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() {
 		if pv.CompFocus.ComposerExpanded {
 			switch {
@@ -763,7 +775,9 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 
 	inputBody := ui.Column(c.Key("composer-body-"+blk.ID)).FillWidth().MinWidth(0).
 		Padding(26, 14, 22, 14).Gap(10).Role(ui.RoleNone)
-	if shortKB {
+	if fc.look == composerLookPill {
+		inputBody.Padding(composerPillPad).Gap(6)
+	} else if shortKB {
 		inputBody.Padding(6, 10, 4, 10).Gap(2)
 	} else if compactKB {
 		inputBody.Padding(8, 12, 6, 12).Gap(3)
@@ -824,7 +838,7 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 		fc.ref = ref
 		var popupOpen bool
 		popupOpen, trig, trigItems = a.renderComposerInputRow(c, fc, inputBody, card)
-		if !fc.vpFlags.compactCapsuleInline {
+		if !fc.vpFlags.compactCapsuleInline && fc.look == composerLookCard {
 			a.renderComposerToolbarRow(c, fc, popupOpen)
 		}
 	})

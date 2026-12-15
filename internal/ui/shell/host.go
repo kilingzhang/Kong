@@ -363,6 +363,8 @@ type Host interface {
 	AuxiliaryWindows() []*mygo.Window
 
 	SessionNotifyTarget(sessionID string) (title string, ok bool)
+	// UnreadBotCount counts the bots with something unread, for the Dock badge.
+	UnreadBotCount() int
 	NotificationPositionLabel(tx locales.Messages, pos int) string
 	FormatAppError(err error) string
 

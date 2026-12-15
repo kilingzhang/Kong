@@ -129,10 +129,12 @@ type SessionPaneLayout struct {
 type WorkspaceLayout struct {
 	Windows        []*WorkspaceWindow
 	ActiveWindowID string
-	Blocks         map[string]*UIBlock
-	NextID         int
-	OnCloseBlock   func(blockID string)
-	OnDeleteBlock  func(blockID string)
+	// SessionWindowID is the session window to go back to from the Bots side.
+	SessionWindowID string
+	Blocks          map[string]*UIBlock
+	NextID          int
+	OnCloseBlock    func(blockID string)
+	OnDeleteBlock   func(blockID string)
 }
 
 // NewWorkspaceLayout constructs a WorkspaceLayout seeded with one chat window.
@@ -212,14 +214,14 @@ func (wl *WorkspaceLayout) AddWindow(initialKind string) *WorkspaceWindow {
 	return win
 }
 
-// CloseWindow closes winID when multiple windows are open, cleaning up its blocks.
+// CloseWindow closes a session window when several are open, cleaning up its blocks.
 func (wl *WorkspaceLayout) CloseWindow(winID string) {
-	if len(wl.Windows) <= 1 {
+	if len(wl.SessionWindows()) <= 1 {
 		return
 	}
 	idx := -1
 	for i, w := range wl.Windows {
-		if w.ID == winID {
+		if w.ID == winID && !w.IsBots() {
 			idx = i
 			break
 		}
@@ -247,8 +249,8 @@ func (wl *WorkspaceLayout) CloseWindow(winID string) {
 		delete(wl.Blocks, bid)
 	}
 	wl.Windows = slices.Delete(wl.Windows, idx, idx+1)
-	if wl.ActiveWindowID == winID {
-		wl.ActiveWindowID = wl.Windows[min(idx, len(wl.Windows)-1)].ID
+	if left := wl.SessionWindows(); wl.ActiveWindowID == winID {
+		wl.ActiveWindowID = left[min(idx, len(left)-1)].ID
 	}
 }
 
@@ -447,7 +449,7 @@ func (wl *WorkspaceLayout) CloseBlockWithReplacement(blockID string, replaceLast
 		}
 		found = true
 		if layer.Kind == LayerKindTiled && len(ids) == 1 && len(win.Layers) == 1 {
-			if len(wl.Windows) > 1 {
+			if len(wl.SessionWindows()) > 1 && !win.IsBots() {
 				wl.CloseWindow(win.ID)
 				return true
 			}
@@ -617,4 +619,3 @@ func (wl *WorkspaceLayout) BringLayerToFront(layerID string) {
 		}
 	}
 }
-

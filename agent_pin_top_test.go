@@ -125,6 +125,20 @@ func TestSendFollowUpPinsSentMessageToTopOfViewport(t *testing.T) {
 		t.Fatalf("expected sent message still pinned near top after short reply settled, got %.1f", topOff)
 	}
 
+	// A stopped turn says so right below itself, not below the empty room that keeps the message at the top.
+	sv.Items = sv.Items[:len(sv.Items)-1]
+	sv.Interrupted = true
+	sv.ContentSeq++
+	tt.Frame()
+	tt.Frame()
+	stopped, ok := tt.Find(a.msg().AgentTurnInterrupted())
+	if !ok || stopped.Y+stopped.H > vp.Y+vp.H/2 {
+		t.Fatalf("the stopped turn's notice is at %+v (found=%v) in %+v", stopped, ok, vp)
+	}
+	sv.Items = append(sv.Items, liveAns)
+	sv.Interrupted = false
+	sv.ContentSeq++
+
 	// Streaming > 1 viewport of output keeps the sent message pinned at the top instead of scrolling it off-screen.
 	liveAns.Completed = false
 	liveAns.Status = "running"
@@ -388,4 +402,56 @@ func TestMobileOfflineOutboxPinsMessageToTopOfViewport(t *testing.T) {
 			topOff, msgRect.Y, vp.Y, pv.Scroll.Y, pv.Scroll.MaxY, pv.ScrollAnchor.PinnedTopOutboxSpacerH)
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "pin-top-mobile-outbox", tt.Tester)
+}
+
+// A message the provider refuses leaves its prompt and the error with Retry
+// in view, not an empty page with the error below it.
+func TestFailedTurnShowsItsErrorInView(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newPinTopTestHarness(t)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(kit.MotionOff)
+	a.prefs.Interface.Motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("FailedTurn", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Failed Turn Thread", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	tt := newTester(t, a)
+	tt.SetSize(1120, 760)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	blkID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	pv := a.chatCtrl().State.EnsurePaneView(blkID)
+	seedLongScrollSession(t, a, sess.ID, h.repoDir, 5)
+	tt.Frame()
+	tt.Frame()
+
+	const prompt, failure = "Please read this picture", "unexpected status 402 Payment Required"
+	for _, ev := range []agentproto.SessionEvent{
+		{Type: "queued_turn_dispatched", ItemID: "qd-1", Text: prompt},
+		{Type: "turn_started", TurnID: "t-failed"},
+		{Type: "turn_completed", TurnID: "t-failed", Status: "failed", Error: failure},
+	} {
+		ev.SessionID = sess.ID
+		a.chatCtrl().ApplyAgentSessionEvent(ev)
+		for range 3 {
+			tt.Frame()
+		}
+	}
+	vp := pv.MdLayout.ChatViewportBounds
+	msg, ok := tt.Find(prompt)
+	if !ok || msg.Y < vp.Y {
+		t.Fatalf("the prompt is out of view: %+v in %+v", msg, vp)
+	}
+	retry, ok := tt.Find(a.msg().AgentRetryAction())
+	if !ok || retry.Y+retry.H > vp.Y+vp.H {
+		t.Fatalf("the error is out of view: %+v in %+v, pin %q, bottom %v, y %.0f of %.0f", retry, vp, pv.ScrollAnchor.PinnedTopStageKey, pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+	}
 }

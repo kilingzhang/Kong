@@ -535,12 +535,6 @@ func (ctrl *Controller) RenderHeaderActions(c *ui.Context, args HeaderActionsArg
 		if args.ShowUnzoom && args.OnToggleZoom != nil {
 			renderHdrBtn("ws-hdr-unzoom-"+blk.ID, kit.UnzoomIcon, tx.LayoutUnzoom(), false, args.OnToggleZoom)
 		}
-		if args.ChatOnly {
-			if args.CanClosePane && args.OnClosePane != nil {
-				renderHdrBtn("ws-hdr-close-"+blk.ID, kit.CloseIcon, tx.LayoutClosePane(), false, args.OnClosePane)
-			}
-			return
-		}
 
 		if blk.SessionID != "" {
 			sv := ctrl.host.SessionViewInfo(blk.SessionID)
@@ -593,7 +587,7 @@ func (ctrl *Controller) RenderHeaderActions(c *ui.Context, args HeaderActionsArg
 		}
 	})
 
-	if !args.ChatOnly && !inlineMode && (st.Branch.WorkspacePopoverOpen || kit.IsPhoneWorkspace(c)) {
+	if !inlineMode && (st.Branch.WorkspacePopoverOpen || kit.IsPhoneWorkspace(c)) {
 		ctrl.renderNarrowPopover(c, ctrlArgs{t: t, p: p, tx: tx, blk: blk, st: st}, menuBtn)
 	}
 }

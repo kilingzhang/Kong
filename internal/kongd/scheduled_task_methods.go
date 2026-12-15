@@ -163,6 +163,7 @@ func writeWebhookJSON(w http.ResponseWriter, status int, outcome string, body ma
 
 // handleScheduledTaskWebhook serves /api/hooks/{hookId}/{token} for GET, POST, PUT, PATCH.
 // Authentication is performed by the constant-time URL token and optional HMAC-SHA256 signature.
+// A bot routine's address may also leave the token out and send it as a bearer token.
 func (s *Server) handleScheduledTaskWebhook(w http.ResponseWriter, r *http.Request) {
 	if s.agent == nil {
 		writeWebhookJSON(w, http.StatusInternalServerError, "error", map[string]string{"error": "internal_error"}, nil)
@@ -179,6 +180,11 @@ func (s *Server) handleScheduledTaskWebhook(w http.ResponseWriter, r *http.Reque
 
 	rest := strings.TrimPrefix(r.URL.Path, "/api/hooks/")
 	parts := strings.SplitN(rest, "/", 2)
+	if len(parts) == 1 {
+		if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			parts = append(parts, strings.TrimSpace(bearer))
+		}
+	}
 	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" || strings.Contains(parts[1], "/") {
 		writeWebhookJSON(w, http.StatusNotFound, "not_found", map[string]string{"error": "hook_not_found"}, nil)
 		return
@@ -211,17 +217,26 @@ func (s *Server) handleScheduledTaskWebhook(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
+	req := agentsvc.WebhookRequest{
+		Method:   r.Method,
+		Path:     "/api/hooks/" + url.PathEscape(hookID),
+		Query:    r.URL.RawQuery,
+		Headers:  headers,
+		BodyText: string(body),
+	}
+	if status, found := s.agent.TriggerBotWebhook(hookID, token, req); found {
+		outcome := map[int]string{http.StatusAccepted: "accepted", http.StatusUnauthorized: "unauthorized", http.StatusConflict: "paused"}[status]
+		if outcome == "" {
+			outcome = "rate_limited"
+		}
+		writeWebhookJSON(w, status, outcome, map[string]string{"outcome": outcome}, nil)
+		return
+	}
 	res, err := s.agent.TriggerScheduledTaskWebhook(r.Context(), agentsvc.WebhookTriggerRequest{
-		WebhookRequest: agentsvc.WebhookRequest{
-			Method:   r.Method,
-			Path:     "/api/hooks/" + url.PathEscape(hookID),
-			Query:    r.URL.RawQuery,
-			Headers:  headers,
-			BodyText: string(body),
-		},
-		HookID: hookID,
-		Token:  token,
-		Body:   body,
+		WebhookRequest: req,
+		HookID:         hookID,
+		Token:          token,
+		Body:           body,
 	})
 	if err != nil {
 		writeWebhookJSON(w, http.StatusInternalServerError, "error", map[string]string{"error": "internal_error"}, nil)

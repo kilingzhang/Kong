@@ -48,6 +48,8 @@ type Host interface {
 	JumpNextAttentionSession() bool
 	ToggleDecisionDeck() bool
 	ToggleSessionOverview()
+	// OpenBotApps opens Connect apps.
+	OpenBotApps()
 	ToggleQuickPalette(commandMode bool)
 	ToggleScreensaver()
 	ToggleLayoutGuides()

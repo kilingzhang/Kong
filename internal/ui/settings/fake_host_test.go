@@ -17,37 +17,44 @@ import (
 )
 
 type fakeHost struct {
-	prefs         prefs.Preferences
-	material      int
-	density       int
-	paneStyle     int
-	motion        int
-	motionSeg     int
-	sidebarWidth  float32
-	desktop       bool
-	touch         bool
-	viewport      kit.ViewportProfile
-	backOffset    ui.Point
-	errorText     string
-	targetID      string
-	remoteHosts   bool
-	localConn     bool
-	controlOK     bool
-	resourceProt  bool
-	creationOK    bool
-	projects      []agentproto.Project
-	archived      []agentproto.Session
-	active        []agentproto.Session
-	groups        map[string]string
-	wtSettings    agentproto.WorktreeSettings
-	notifPerm     string
-	notifProblem  string
-	notifErr      error
-	appIconCalled int
-	openedSession string
-	deletedIDs    []string
-	unarchivedIDs []string
-	detailScroll  ui.ScrollState
+	confirmTitle             string // the last question asked before something is deleted
+	confirmYes               func()
+	botAlerts, alertsRefused bool
+	alertSettingsOpened      int
+	prefs                    prefs.Preferences
+	material                 int
+	density                  int
+	paneStyle                int
+	motion                   int
+	motionSeg                int
+	sidebarWidth             float32
+	desktop                  bool
+	touch                    bool
+	viewport                 kit.ViewportProfile
+	backOffset               ui.Point
+	errorText                string
+	targetID                 string
+	remoteHosts              bool
+	localConn                bool
+	controlOK                bool
+	resourceProt             bool
+	creationOK               bool
+	projects                 []agentproto.Project
+	archived                 []agentproto.Session
+	active                   []agentproto.Session
+	groups                   map[string]string
+	wtSettings               agentproto.WorktreeSettings
+	notifPerm                string
+	notifProblem             string
+	notifErr                 error
+	appIconCalled            int
+	openedSession            string
+	bots                     *agentchat.BotsController
+	sentToPrimary            []string
+	introOpened              int
+	deletedIDs               []string
+	unarchivedIDs            []string
+	detailScroll             ui.ScrollState
 
 	nodeOS        string
 	nodeConfigs   map[string]kongproto.NodeConfig
@@ -163,13 +170,27 @@ func (f *fakeHost) StyleAdaptiveDialogPanel(_ *ui.Context, _ ui.Element, _ Adapt
 func (f *fakeHost) BindAdaptiveSheetGesture(_ *ui.Context, _, _ ui.Element, _ AdaptiveSheetGestureOpts) bool {
 	return false
 }
-func (f *fakeHost) InvalidateAllWindows()            {}
-func (f *fakeHost) InvalidateSettingsWindow()        {}
-func (f *fakeHost) PostHubUIUpdate(fn func())        { fn() }
-func (f *fakeHost) RefreshMain()                     {}
-func (f *fakeHost) MarkVisibleActiveSessionRead()    {}
-func (f *fakeHost) OpenSettings()                    {}
-func (f *fakeHost) CloseSettingsWindow()             {}
+func (f *fakeHost) InvalidateAllWindows()         {}
+func (f *fakeHost) InvalidateSettingsWindow()     {}
+func (f *fakeHost) PostHubUIUpdate(fn func())     { fn() }
+func (f *fakeHost) RefreshMain()                  {}
+func (f *fakeHost) MarkVisibleActiveSessionRead() {}
+func (f *fakeHost) OpenSettings()                 {}
+func (f *fakeHost) CloseSettingsWindow()          {}
+func (f *fakeHost) Bots() *agentchat.BotsController {
+	if f.bots == nil {
+		f.bots = agentchat.NewBotsController(&fakeBotsHost{})
+	}
+	return f.bots
+}
+func (f *fakeHost) SendToPrimaryBot(text string) bool {
+	f.sentToPrimary = append(f.sentToPrimary, text)
+	return true
+}
+func (f *fakeHost) MeetBot()                         { f.introOpened++ }
+func (f *fakeHost) BotAlerts() (shown, refused bool) { return f.botAlerts, f.alertsRefused }
+func (f *fakeHost) OpenBotAlertSettings()            { f.alertSettingsOpened++ }
+func (f *fakeHost) SetBotAlertsOff(off bool)         { f.prefs.Notifications.BotAlertsOff = off }
 func (f *fakeHost) ShowMainWindow()                  {}
 func (f *fakeHost) BindActivePaneToSession(_ string) {}
 func (f *fakeHost) BackOffset() *ui.Point            { return &f.backOffset }
@@ -182,20 +203,22 @@ func (f *fakeHost) OpenInternalBrowserURL(serverID, rawURL string) {
 func (f *fakeHost) RenderSettingsOverlaysExtra(_ *ui.Context, _ kit.Palette, _ bool) {}
 func (f *fakeHost) RenderStandaloneChromeOverlays(_ *ui.Context, _ *ui.Theme, _ kit.Palette) {
 }
-func (f *fakeHost) SettingsErrorText(_ locales.Messages) string                            { return f.errorText }
-func (f *fakeHost) ClearSettingsError()                                                    { f.errorText = "" }
-func (f *fakeHost) HasRemoteHosts() bool                                                   { return f.remoteHosts }
-func (f *fakeHost) HasIngressGatewayTarget() bool                                          { return false }
-func (f *fakeHost) LocalServerConnStatus() (bool, bool)                                    { return f.localConn, false }
-func (f *fakeHost) RemoteConnStatus(_ string) (bool, bool, bool)                           { return false, false, false }
-func (f *fakeHost) CategoryScrollState(_ string) *ui.ScrollState                           { return &f.detailScroll }
-func (f *fakeHost) TargetSupportsResourceProtection(_ string) bool                         { return f.resourceProt }
-func (f *fakeHost) TargetSupportsCreationMode(_ string) bool                               { return f.creationOK }
-func (f *fakeHost) RenderDevicesCategory(_ *ui.Context, _ kit.Palette, _ ui.Color)         {}
-func (f *fakeHost) DiscoverRemoteHostsAsync()                                              {}
-func (f *fakeHost) EnsureRemoteHostStatus(_ bool)                                          {}
-func (f *fakeHost) NotePairedClientConnected(_, _ string)                                  {}
-func (f *fakeHost) OpenDeviceConfirmModal(_, _, _ string, _ func())                        {}
+func (f *fakeHost) SettingsErrorText(_ locales.Messages) string                    { return f.errorText }
+func (f *fakeHost) ClearSettingsError()                                            { f.errorText = "" }
+func (f *fakeHost) HasRemoteHosts() bool                                           { return f.remoteHosts }
+func (f *fakeHost) HasIngressGatewayTarget() bool                                  { return false }
+func (f *fakeHost) LocalServerConnStatus() (bool, bool)                            { return f.localConn, false }
+func (f *fakeHost) RemoteConnStatus(_ string) (bool, bool, bool)                   { return false, false, false }
+func (f *fakeHost) CategoryScrollState(_ string) *ui.ScrollState                   { return &f.detailScroll }
+func (f *fakeHost) TargetSupportsResourceProtection(_ string) bool                 { return f.resourceProt }
+func (f *fakeHost) TargetSupportsCreationMode(_ string) bool                       { return f.creationOK }
+func (f *fakeHost) RenderDevicesCategory(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
+func (f *fakeHost) DiscoverRemoteHostsAsync()                                      {}
+func (f *fakeHost) EnsureRemoteHostStatus(_ bool)                                  {}
+func (f *fakeHost) NotePairedClientConnected(_, _ string)                          {}
+func (f *fakeHost) OpenDeviceConfirmModal(title, _, _ string, yes func()) {
+	f.confirmTitle, f.confirmYes = title, yes
+}
 func (f *fakeHost) ShowDevicePairingModal(_ string, _ kongproto.PairingInfo, _ *ui.Bitmap) {}
 func (f *fakeHost) ApplyServerMeshProfileLive(_ kongproto.MeshProfile)                     {}
 func (f *fakeHost) ApplyRemoteWorktreeSettings(_ string, _ agentproto.WorktreeSettings) {
@@ -443,8 +466,7 @@ func (f *fakeHost) SetScheduledTasksError(serverID, errMsg string) {
 	s.Err = errMsg
 	f.schedTasks[serverID] = s
 }
-func (f *fakeHost) ScheduledTasksServerIDs() []string         { return []string{f.targetID} }
-func (f *fakeHost) BotRoutineInfo(_, _ string) (string, bool) { return "", true }
+func (f *fakeHost) ScheduledTasksServerIDs() []string { return []string{f.targetID} }
 func (f *fakeHost) DestinationSessionsForProject(_, _ string) []agentproto.Session {
 	return f.active
 }

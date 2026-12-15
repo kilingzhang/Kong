@@ -270,7 +270,7 @@ func (s *Controller) archiveSettingsActions(c *ui.Context, p kit.Palette, tx loc
 	checked := allSelected
 	ui.Row(c.Key("archive-settings-actions")).FillWidth().MinHeight(30).Gap(8).
 		AlignItems(ui.Center).Margin(0, 0, 12, 0).Children(func() {
-		selectAll := archiveSettingsCheckbox(c, "archive-settings-select-all", &checked, tx.ArchiveSelectAll(), p)
+		selectAll := kit.SettingsCheckbox(c, "archive-settings-select-all", &checked, tx.ArchiveSelectAll(), p)
 		if selectAll.Changed() {
 			if checked {
 				for _, sess := range visible {
@@ -396,7 +396,7 @@ func (s *Controller) archiveSettingsRow(c *ui.Context, p kit.Palette, tx locales
 	})
 	row.Children(func() {
 		checked := s.ArchiveFilter.Selected[sess.ID]
-		box := archiveSettingsCheckbox(c, "archive-settings-check-"+sess.ID, &checked, tx.ArchiveSelectThread(titleLabel), p)
+		box := kit.SettingsCheckbox(c, "archive-settings-check-"+sess.ID, &checked, tx.ArchiveSelectThread(titleLabel), p)
 		if box.Changed() {
 			if checked {
 				s.ArchiveFilter.Selected[sess.ID] = true
@@ -456,29 +456,6 @@ func archiveSettingsEmptyCard(c *ui.Context, p kit.Palette, card ui.Color, title
 			})
 		})
 	})
-}
-
-func archiveSettingsCheckbox(c *ui.Context, key string, checked *bool, label string, p kit.Palette) ui.Element {
-	t := c.Theme()
-	box := ui.CheckboxBase(c.Key(key), checked).Label(label).Size(18, 18).Center().Shrink(0)
-	box.Children(func() {
-		fill := t.Text.Alpha(.045)
-		border := t.Text.Alpha(.22)
-		if *checked {
-			fill = p.Accent
-			border = p.Accent
-		} else if box.Hovered() {
-			fill = t.Text.Alpha(.075)
-			border = t.Text.Alpha(.42)
-		}
-		ui.Box(c).Size(16, 16).Radius(4).Center().Background(fill).Border(1, border).
-			Children(func() {
-				if *checked {
-					kit.CheckIcon.StandardView(c, p.AccentOnSolid)
-				}
-			})
-	})
-	return box
 }
 
 func archiveSettingsDangerIconButton(c *ui.Context, key string, p kit.Palette, label string, icon kit.IconRef) ui.Element {

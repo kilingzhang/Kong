@@ -26,7 +26,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 		pulseSkip[item.SessionID] = struct{}{}
 	}
 	running := w.phonePulseRunningSessions(pulseSkip)
-	bots := w.phonePulseBotCards()
+	bots, botsAttention := w.host.MobileWaitingBots()
 	unread := w.phonePulseUnreadSessions(pulseSkip)
 	if len(approvals) > pendingTotal {
 		pendingTotal = len(approvals)
@@ -68,7 +68,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 		scroll.Children(func() {
 			ui.Column(c.Key("phone-pulse-content")).FillWidth().MinWidth(0).
 				Padding(4, 14+vp.SafeRight, padBottom, 14+vp.SafeLeft).Gap(12).Children(func() {
-				if len(approvals) == 0 && len(bots) == 0 && len(unread) == 0 && len(running) == 0 {
+				if len(approvals) == 0 && bots == 0 && len(unread) == 0 && len(running) == 0 {
 					w.renderPhonePulseEmpty(c, t, p, tx, emptyMinH)
 					return
 				}
@@ -78,7 +78,7 @@ func (w *Controller) RenderPhonePulseTab(c *ui.Context, t *ui.Theme, p kit.Palet
 						w.renderPhonePulseApprovalCard(c, t, p, tx, item, disableMotion)
 					}
 				}
-				w.renderPhonePulseBots(c, t, p, tx, bots, disableMotion)
+				w.renderPhonePulseBots(c, t, p, tx, bots, botsAttention)
 				if len(unread) > 0 {
 					statusColors := kit.SidebarSessionStatusColors(t.Dark)
 					hdrRow := w.renderPhonePulseSectionHeaderTone(
@@ -175,38 +175,19 @@ type phonePulseTopBarArgs struct {
 	disableMotion bool
 }
 
-// phonePulseBotCards lists live bots with reports the user has not read,
-// the ones that need the user first. Bot chats never show as unread
-// sessions; the Bots section stands for them.
-func (w *Controller) phonePulseBotCards() []kit.MobileBotCardItem {
-	cards, _ := w.host.MobileBotCards()
-	var out []kit.MobileBotCardItem
-	for _, card := range cards {
-		if card.Offline || !card.Enabled || (card.AttentionCount == 0 && card.UnreadCount == 0) {
-			continue
-		}
-		out = append(out, card)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].AttentionCount > 0 && out[j].AttentionCount == 0 })
-	return out
-}
-
-// renderPhonePulseBots shows those bots with the Bots tab card, so a report
-// reads the same in both places and opens the bot chat.
-func (w *Controller) renderPhonePulseBots(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, bots []kit.MobileBotCardItem, disableMotion bool) {
-	if len(bots) == 0 {
+// renderPhonePulseBots shows the bots with something the user has not seen.
+// Bot chats never show as unread sessions; this section stands for them.
+func (w *Controller) renderPhonePulseBots(c *ui.Context, t *ui.Theme, p kit.Palette, tx locales.Messages, bots, attention int) {
+	if bots == 0 {
 		return
 	}
 	colors := kit.SidebarSessionStatusColors(t.Dark)
 	tone := colors.Completed
-	if bots[0].AttentionCount > 0 {
+	if attention > 0 {
 		tone = colors.Pending
 	}
-	w.renderPhonePulseSectionHeaderTone(c, p, "phone-pulse-bots-hdr", tx.MobilePulseBotsHeading(), len(bots), tone)
-	now := time.Now()
-	for _, card := range bots {
-		w.renderPhoneBotCard(c, t, p, tx, card, now, disableMotion)
-	}
+	w.renderPhonePulseSectionHeaderTone(c, p, "phone-pulse-bots-hdr", tx.MobilePulseBotsHeading(), bots, tone)
+	w.host.MobileRenderWaitingBots(c, p)
 }
 
 func (w *Controller) phonePulseUnreadSessions(skip map[string]struct{}) []agentproto.Session {

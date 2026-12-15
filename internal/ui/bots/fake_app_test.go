@@ -1,0 +1,292 @@
+package bots
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+var tx = locales.In("en")
+
+// fakeApp is the app around the bots UI and the computer the bots live on.
+type fakeApp struct {
+	Host
+	list   agentproto.BotListResult
+	detail agentproto.BotRoutineDetail
+	fail   map[string]error
+	calls  []string // method and parameters, without the lists and details it loads
+	bots   *agentchat.BotsController
+	// signing is the app sign-in under way, and redirect where it comes back to.
+	signing  agentproto.BotAppSignInInput
+	redirect string
+
+	shown    string // the chat next to the list
+	meeting  bool   // the chat without a Bot shows
+	opened   []string
+	marked   []string
+	drafts   []string
+	toasts   []string
+	asked    int
+	refused  bool
+	step     string // what a working Bot does
+	thinking bool
+	picture  []byte // what the user picks
+	menus    map[string]func() []kit.ActionSheetItem
+}
+
+func newFakeApp(bots ...agentproto.BotView) *fakeApp {
+	a := &fakeApp{list: agentproto.BotListResult{Bots: bots, TimeZone: "UTC"}, fail: map[string]error{}, menus: map[string]func() []kit.ActionSheetItem{}}
+	a.bots = agentchat.NewBotsController(a)
+	a.bots.All()
+	return a
+}
+
+func (a *fakeApp) NormalizeServerID(string) string            { return kit.LocalServerID }
+func (a *fakeApp) QualifyServerEntityID(_, raw string) string { return raw }
+func (a *fakeApp) HasControlBackendFor(string) bool           { return true }
+func (a *fakeApp) ServerIDs() []string                        { return []string{kit.LocalServerID} }
+func (a *fakeApp) ConnectedServerIDs() []string               { return a.ServerIDs() }
+func (a *fakeApp) ServerLabel(string) string                  { return "Studio" }
+func (a *fakeApp) RunAgentRPC(fn func())                      { fn() }
+func (a *fakeApp) PostUIUpdate(fn func())                     { fn() }
+func (a *fakeApp) InvalidateAllWindows()                      {}
+func (a *fakeApp) CallServerNode(_ context.Context, _, method string, params, out any) error {
+	method = strings.TrimPrefix(method, "agent.bots.")
+	if strings.HasPrefix(method, "agent.apps.") {
+		return a.callApps(strings.TrimPrefix(method, "agent."), params, out)
+	}
+	if err := a.fail[method]; err != nil {
+		return err
+	}
+	switch out := out.(type) {
+	case *agentproto.BotListResult:
+		*out = a.list
+		return nil
+	case *agentproto.BotRoutineDetail:
+		*out = a.detail
+		return nil
+	case *agentproto.BotView:
+		out.ID, out.ChatSessionID = "new", "chat-new"
+		if in, ok := params.(agentproto.BotUpsertInput); ok && in.ID == "" {
+			out.Name, out.Primary = *in.Name, in.Primary
+			a.list.Bots = append(slices.Clone(a.list.Bots), *out)
+		}
+	}
+	if method == "screens.list" {
+		return nil
+	}
+	raw, _ := json.Marshal(params)
+	a.calls = append(a.calls, method+" "+string(raw))
+	return nil
+}
+
+func (a *fakeApp) Tx(*ui.Context) locales.Messages                   { return tx }
+func (a *fakeApp) Bots() *agentchat.BotsController                   { return a.bots }
+func (a *fakeApp) Motion() int                                       { return int(kit.MotionOff) }
+func (a *fakeApp) Material() int                                     { return 1 }
+func (a *fakeApp) Viewport() kit.ViewportProfile                     { return kit.ViewportProfile{} }
+func (a *fakeApp) ShortcutDisplayFor(string) string                  { return "" }
+func (a *fakeApp) TouchControlSize(_ *ui.Context, v float32) float32 { return v }
+func (a *fakeApp) TouchHapticSelection(*ui.Context)                  {}
+func (a *fakeApp) ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, w float32) (bool, float32) {
+	if winW, winH := c.Size(); winW < 600 { // a sheet on the phone
+		backdrop.AlignItems(ui.Center).Justify(ui.End)
+		panel.Width(winW)
+		return true, winH - 160
+	}
+	backdrop.Center()
+	panel.Width(w)
+	return false, 400
+}
+func (a *fakeApp) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, o kit.AdaptiveDialogPanelOpts) {
+	panel.Radius(o.DesktopRadius).Border(1, o.BorderColor).Padding(o.TopPad, o.HorizPad, o.BottomPad, o.HorizPad)
+}
+func (a *fakeApp) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
+	return false
+}
+func (a *fakeApp) AttachAdaptiveMenuButtonLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
+	a.menus[key] = build
+}
+func (a *fakeApp) AttachAdaptiveContextMenuLazy(_ *ui.Context, _ kit.Palette, _ ui.Element, key, _ string, build func() []kit.ActionSheetItem) {
+	a.menus[key] = build
+}
+func (a *fakeApp) DefaultEngine(string) string { return agentproto.EngineCodex }
+func (a *fakeApp) MonoFontFamily() string      { return "Menlo" }
+func (a *fakeApp) UILanguage() string          { return "en" }
+func (a *fakeApp) OpenSession(id string) {
+	a.shown, a.meeting, a.opened = id, false, append(a.opened, id)
+}
+func (a *fakeApp) OpenMeeting()                       { a.shown, a.meeting, a.opened = "", true, append(a.opened, "meeting") }
+func (a *fakeApp) InMeeting() bool                    { return a.meeting }
+func (a *fakeApp) ShownChat() string                  { return a.shown }
+func (a *fakeApp) Doing(string) (string, bool)        { return a.step, a.thinking }
+func (a *fakeApp) DraftInChat(id, text string)        { a.drafts = append(a.drafts, id+": "+text) }
+func (a *fakeApp) PickPicture(onPick func([]byte))    { onPick(a.picture) }
+func (a *fakeApp) QueueToast(_, title, detail string) { a.toasts = append(a.toasts, title+": "+detail) }
+func (a *fakeApp) SetSessionUnread(id string, on bool) {
+	a.marked = append(a.marked, fmt.Sprint(id, " ", on))
+}
+func (a *fakeApp) AskForAlerts()                       { a.asked++ }
+func (a *fakeApp) AlertsRefused() bool                 { return a.refused }
+func (a *fakeApp) OpenAlertSettings()                  { a.opened = append(a.opened, "alert settings") }
+func (a *fakeApp) FormatError(err error) string        { return err.Error() }
+func (a *fakeApp) renderChat(c *ui.Context, _ float32) { ui.Text(c, "chat "+a.shown) }
+func (a *fakeApp) change(change func([]agentproto.BotView)) {
+	a.list.Bots = slices.Clone(a.list.Bots)
+	change(a.list.Bots)
+	a.bots.ApplyList(kit.LocalServerID, a.list)
+}
+
+func (a *fakeApp) takeCalls() []string {
+	calls := a.calls
+	a.calls = nil
+	return calls
+}
+
+func bot(id, name string, change func(*agentproto.BotView)) agentproto.BotView {
+	v := agentproto.BotView{Bot: agentproto.Bot{
+		ID: id, Name: name, ChatSessionID: "chat-" + id, Avatar: agentproto.BotAvatarFor(uint64(len(name)) * 13), CreatedAt: int64(id[len(id)-1]),
+	}, State: agentproto.BotStateQuiet}
+	if change != nil {
+		change(&v)
+	}
+	return v
+}
+
+func primary(v *agentproto.BotView) { v.Primary = true }
+
+// show draws the Bots side as the Mac has it: the list, the chat or the
+// meeting, the profile, and what lies over them.
+func show(t *testing.T, app *fakeApp, ctl *Controller, chatID string) *ui.Tester {
+	t.Helper()
+	app.shown, app.meeting = chatID, chatID == ""
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		ui.Row(c).Fill().Background(p.Canvas).Children(func() {
+			ui.Column(c).Width(270).FillHeight().Padding(12, 8).Background(p.Pane).Children(func() { ctl.RenderSidebar(c, p) })
+			ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
+				w, _ := c.Size()
+				ctl.RenderPane(c, p, PaneArgs{Chat: app.shown, Width: w - 270, Body: func(width float32) {
+					if app.shown == "" {
+						ctl.RenderMeeting(c, p)
+					} else {
+						app.renderChat(c, width)
+					}
+				}})
+			})
+		})
+		ctl.RenderOverlays(c, p)
+	}, 1080, 720)
+	frames(tt)
+	return tt
+}
+
+// showPhone draws the phone's Bots tab, or the Bot's chat once one is open.
+func showPhone(app *fakeApp, ctl *Controller) *ui.Tester {
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(c.Theme().Dark)
+		ui.Column(c).Fill().Background(p.Canvas).Children(func() {
+			switch {
+			case app.meeting:
+				ctl.RenderMeeting(c, p)
+			case app.shown != "":
+				ui.Row(c).FillWidth().Height(52).Children(func() { ctl.RenderPhoneHeader(c, p, app.shown) })
+				app.renderChat(c, 375)
+			default:
+				ui.Scroll(c).Fill().Children(func() { ctl.RenderPhoneHome(c, p) })
+			}
+		})
+		ctl.RenderOverlays(c, p)
+	}, 375, 780)
+	frames(tt)
+	return tt
+}
+
+func frames(tt *ui.Tester) {
+	tt.Frame()
+	tt.Frame()
+}
+
+func click(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
+	t.Helper()
+	node, ok := tt.AccessByRole(role, name)
+	if !ok {
+		t.Fatalf("%q is missing, texts=%v", name, tt.Texts())
+	}
+	tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+	frames(tt)
+}
+
+// retype puts text in place of what a field holds.
+func retype(t *testing.T, tt *ui.Tester, field, text string) {
+	t.Helper()
+	click(t, tt, ui.RoleTextField, field)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type(text)
+	frames(tt)
+}
+
+func shot(tt *ui.Tester, name string) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	if dir == "" {
+		return
+	}
+	tt.Advance(time.Second)
+	if f, err := os.Create(filepath.Join(dir, name)); err == nil {
+		_ = png.Encode(f, tt.Image())
+		_ = f.Close()
+	}
+}
+
+func labels(items []kit.ActionSheetItem) string {
+	var out []string
+	for _, it := range items {
+		if it.Separator {
+			out = append(out, "-")
+		} else {
+			out = append(out, it.Label)
+		}
+	}
+	return strings.Join(out, " | ")
+}
+
+func run(t *testing.T, items []kit.ActionSheetItem, label string) {
+	t.Helper()
+	i := slices.IndexFunc(items, func(it kit.ActionSheetItem) bool { return it.Label == label })
+	if i < 0 {
+		t.Fatalf("no %q in %s", label, labels(items))
+	}
+	items[i].Run()
+}
+
+func testPNG(w, h int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for x := range w {
+		for y := range h {
+			if x < w/4 || x >= w*3/4 {
+				img.Set(x, y, color.RGBA{R: 255, A: 255})
+			} else {
+				img.Set(x, y, color.RGBA{B: 255, A: 255})
+			}
+		}
+	}
+	var out bytes.Buffer
+	_ = png.Encode(&out, img)
+	return out.Bytes()
+}

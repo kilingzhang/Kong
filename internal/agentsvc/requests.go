@@ -69,6 +69,8 @@ func normalizeHandlerAttribution(raw string) string {
 		return "dispatcher"
 	case "rule":
 		return "rule"
+	case agentproto.HandledByAutoReview:
+		return agentproto.HandledByAutoReview
 	default:
 		return ""
 	}
@@ -260,7 +262,31 @@ func (s *Service) waitPendingRequest(
 	if req.CreatedAt == 0 {
 		req.CreatedAt = time.Now().UnixMilli()
 	}
-	if autoResp, autoOK := s.tryAutoApproveByProjectRule(req, resolve); autoOK {
+	var reviewing *reviewingRequest
+	if s.botRequestReviewed(req.SessionID) {
+		// Stopping the turn stops its review, up to the moment the card opens.
+		rctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		reviewing = &reviewingRequest{req: clonePendingRequest(req), ctx: rctx, cancel: cancel}
+		s.reqs.reqMu.Lock()
+		if s.reqs.reviewing == nil {
+			s.reqs.reviewing = map[*reviewingRequest]struct{}{}
+		}
+		s.reqs.reviewing[reviewing] = struct{}{}
+		s.reqs.reqMu.Unlock()
+		defer func() {
+			s.reqs.reqMu.Lock()
+			delete(s.reqs.reviewing, reviewing)
+			s.reqs.reqMu.Unlock()
+		}()
+		resp, answered := s.reviewBotRequest(rctx, &req, resolve)
+		switch {
+		case rctx.Err() != nil:
+			return defaultResp, nil
+		case answered:
+			return resp, nil
+		}
+	} else if autoResp, autoOK := s.tryAutoApproveByProjectRule(req, resolve); autoOK {
 		return autoResp, nil
 	}
 
@@ -277,7 +303,7 @@ func (s *Service) waitPendingRequest(
 	}
 
 	s.reqs.reqMu.Lock()
-	if s.reqs.reqClosed {
+	if s.reqs.reqClosed || (reviewing != nil && reviewing.ctx.Err() != nil) {
 		s.reqs.reqMu.Unlock()
 		if waitingSubagentID != "" {
 			s.setSubagentWaitingState(waitingSubagentID, false)
@@ -304,7 +330,9 @@ func (s *Service) waitPendingRequest(
 		Request:   &openedCopy,
 	})
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
-	s.nudgeBotHeartbeats(openedCopy.SessionID)
+	s.noteBotSessionChange()
+	s.noticeBotRequest(openedCopy)
+	defer s.expireReviewCard(openedCopy)()
 
 	select {
 	case reply := <-entry.replyCh:
@@ -359,6 +387,12 @@ func (s *Service) waitPendingRequest(
 // RespondRequest submits the user or dispatcher decision for an open PendingRequest.
 func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID string, decision agentproto.RequestDecision) error {
 	_ = ctx
+	return s.respondRequest(sessionID, requestID, decision, "")
+}
+
+// respondRequest answers an open request. ended says how an Auto Review card
+// ended when that was not the user's own answer.
+func (s *Service) respondRequest(sessionID, requestID string, decision agentproto.RequestDecision, ended string) error {
 	reqID := strings.TrimSpace(requestID)
 	if reqID == "" {
 		return agentproto.ErrRequestNotFound
@@ -371,6 +405,9 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 		s.reqs.reqMu.Unlock()
 		return agentproto.ErrRequestNotFound
 	}
+	if entry.req.Review != nil {
+		decision = reviewedDecision(decision, ended, entry.req.Review.Computer)
+	}
 	wireResp, outcome, err := entry.resolve(decision)
 	if err != nil {
 		s.reqs.reqMu.Unlock()
@@ -382,7 +419,11 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	replyCh := entry.replyCh
 	s.reqs.reqMu.Unlock()
 
-	s.maybeSaveProjectApprovalRule(req, decision)
+	if req.Review != nil {
+		s.noteReviewAnswer(req, decision, ended)
+	} else {
+		s.maybeSaveProjectApprovalRule(req, decision)
+	}
 	s.refreshSessionAwaitingInput(req.SessionID)
 	if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
 		s.refreshSessionAwaitingInput(req.SubagentSessionID)
@@ -488,6 +529,11 @@ func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool,
 		outcome = "cancelled"
 	}
 	s.reqs.reqMu.Lock()
+	for r := range s.reqs.reviewing {
+		if pred(r.req) {
+			r.cancel()
+		}
+	}
 	var cancelled []*pendingRequestEntry
 	affected := make(map[string]struct{})
 	for id, entry := range s.reqs.pendingReqs {

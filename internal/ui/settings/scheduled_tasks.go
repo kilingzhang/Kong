@@ -22,7 +22,6 @@ type WebhookFilterDraft struct {
 type ScheduledTaskDraft struct {
 	DevicePlacement   kit.DevicePlacementState
 	EditingID         string
-	BotID             string // a routine of this bot: its folder and chat are fixed
 	ServerID          string
 	Title             string
 	Prompt            string
@@ -78,10 +77,7 @@ type ScheduledTasksState struct {
 }
 
 type SchedTaskEditorModalState struct {
-	EditorOpen bool
-	// OverWorkspace draws the editor over the workspace instead of inside
-	// Settings, for routines opened from a bot page.
-	OverWorkspace bool
+	EditorOpen    bool
 	EditorSaving  bool
 	EditorSaveSeq uint64
 	EditorErr     string
@@ -240,7 +236,6 @@ func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) Schedu
 	}
 	d := ScheduledTaskDraft{
 		EditingID:         task.ID,
-		BotID:             task.BotID,
 		DevicePlacement:   kit.DevicePlacementState{Requirements: agentproto.CloneDeviceRequirements(requirements)},
 		ServerID:          kit.NormalizeServerID(serverID),
 		Title:             task.Title,
@@ -308,44 +303,24 @@ func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) Schedu
 
 func (s *Controller) OpenNewScheduledTaskEditor(serverID string) {
 	sid := kit.NormalizeServerID(serverID)
-	s.openScheduledTaskEditor(sid, newDefaultScheduledTaskDraft(s, sid), false)
+	s.openScheduledTaskEditor(sid, newDefaultScheduledTaskDraft(s, sid))
 }
 
 func (s *Controller) OpenEditScheduledTaskEditor(serverID string, task agentproto.ScheduledTask) {
 	sid := kit.NormalizeServerID(serverID)
-	s.openScheduledTaskEditor(sid, scheduledTaskToDraft(sid, task), false)
+	s.openScheduledTaskEditor(sid, scheduledTaskToDraft(sid, task))
 }
 
-// OpenRoutineEditor opens the editor over the workspace for one of a bot's
-// routines. New routines come from asking the bot.
-func (s *Controller) OpenRoutineEditor(serverID, botID string, task agentproto.ScheduledTask) {
-	sid := kit.NormalizeServerID(serverID)
-	d := scheduledTaskToDraft(sid, task)
-	d.BotID = botID
-	if _, ownFolder := s.host.BotRoutineInfo(sid, botID); ownFolder {
-		d.WorkspaceMode = agentproto.ScheduledWorkspaceRoot
-	}
-	s.openScheduledTaskEditor(sid, d, true)
-}
-
-func (s *Controller) openScheduledTaskEditor(sid string, d ScheduledTaskDraft, overWorkspace bool) {
+func (s *Controller) openScheduledTaskEditor(sid string, d ScheduledTaskDraft) {
 	st := &s.SchedTasks
 	st.EditorUI.Draft = d
 	st.EditorUI.Picker.Reset(d.Engine)
 	st.EditorUI.EditorErr = ""
 	st.EditorUI.EditorSaving = false
 	st.EditorUI.EditorScroll = ui.ScrollState{}
-	st.EditorUI.OverWorkspace = overWorkspace
 	st.EditorUI.EditorOpen = true
 	s.host.EnsureScheduledTaskModelCatalogsAsync(sid)
 	s.host.InvalidateAllWindows()
-}
-
-// RenderWorkspaceOverlays draws the routine editor when a bot page opened it.
-func (s *Controller) RenderWorkspaceOverlays(c *ui.Context, p kit.Palette) {
-	if s.SchedTasks.EditorUI.OverWorkspace {
-		s.scheduledTaskEditorDialog(c, p)
-	}
 }
 
 func (s *Controller) OpenScheduledTaskDeliveries(serverID string, task agentproto.ScheduledTask) {
@@ -595,7 +570,11 @@ func (s *Controller) renderScheduledTaskRow(
 				ui.Text(c, cleanAgentLabel(citation.PromptDisplayText(task.Title))).FontSize(13.5).FontWeight(600).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Shrink(1)
 			}
-			s.renderScheduledTaskOwnerBadge(c, p, tx, serverID, task)
+			if proj, ok := s.host.FindProject(kit.QualifyServerEntityID(serverID, task.ProjectID)); ok {
+				ui.Box(c).Padding(1, 6).Radius(5).Background(p.Text.Alpha(.06)).Shrink(0).Children(func() {
+					ui.Text(c, s.host.ProjectDisplayName(tx, proj)).FontSize(10.5).TextColor(p.Muted).SingleLine()
+				})
+			}
 			if isPhone {
 				ui.Spacer(c)
 				renderEnableSwitch()
@@ -690,27 +669,6 @@ func (s *Controller) renderScheduledTaskRow(
 	})
 }
 
-// renderScheduledTaskOwnerBadge names what a task belongs to: its bot for a
-// routine, since the bot names it better than the bot's folder, otherwise
-// its project.
-func (s *Controller) renderScheduledTaskOwnerBadge(c *ui.Context, p kit.Palette, tx locales.Messages, serverID string, task agentproto.ScheduledTask) {
-	if task.BotID != "" {
-		label := tx.BotsRoutineBadgeUnknown()
-		if name, _ := s.host.BotRoutineInfo(serverID, task.BotID); name != "" {
-			label = tx.BotsRoutineBadge(name)
-		}
-		ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(.10)).Shrink(0).Children(func() {
-			ui.Text(c, label).FontSize(10.5).TextColor(p.Accent).SingleLine()
-		})
-		return
-	}
-	if proj, ok := s.host.FindProject(kit.QualifyServerEntityID(serverID, task.ProjectID)); ok {
-		ui.Box(c).Padding(1, 6).Radius(5).Background(p.Text.Alpha(.06)).Shrink(0).Children(func() {
-			ui.Text(c, s.host.ProjectDisplayName(tx, proj)).FontSize(10.5).TextColor(p.Muted).SingleLine()
-		})
-	}
-}
-
 func (s *Controller) renderScheduledTaskPromptPreview(c *ui.Context, p kit.Palette, prompt string) {
 	prompt = strings.TrimSpace(prompt)
 	promptPreview := strings.ReplaceAll(prompt, "\n", " ")
@@ -754,9 +712,7 @@ func (s *Controller) renderScheduledRunStatusBadge(c *ui.Context, p kit.Palette,
 }
 
 func (s *Controller) scheduledTasksOverlays(c *ui.Context, p kit.Palette) {
-	if !s.SchedTasks.EditorUI.OverWorkspace {
-		s.scheduledTaskEditorDialog(c, p)
-	}
+	s.scheduledTaskEditorDialog(c, p)
 	s.scheduledTaskDeliveriesDialog(c, p)
 	s.scheduledTaskDeleteConfirmDialog(c, p)
 	s.scheduledTaskRotateConfirmDialog(c, p)

@@ -8,102 +8,181 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
-	"strings"
 )
 
 func (s *Server) dispatchBotMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if s.agent == nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, "agent service unavailable")
 	}
-	botID := func() (string, *kongproto.APIError) {
-		var in agentproto.BotIDInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return "", kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
+	bad := func(err error) (json.RawMessage, *kongproto.APIError) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+	}
+	if out, apiErr, ok := s.dispatchBotBrowserMethod(ctx, method, payload); ok {
+		return out, apiErr
+	}
+	if out, apiErr, ok := s.dispatchBotSecretMethod(ctx, method, payload); ok {
+		return out, apiErr
+	}
+	// done answers with v, or with ok when there is nothing to return.
+	done := func(v any, err error) (json.RawMessage, *kongproto.APIError) {
+		if err != nil {
+			return nil, mapBotError(err)
 		}
-		return strings.TrimSpace(in.ID), nil
+		if v == nil {
+			v = map[string]any{"ok": true}
+		}
+		return marshalResp(v)
 	}
 	switch method {
 	case "agent.bots.list":
 		return marshalResp(s.agent.ListBots())
 
 	case "agent.bots.upsert":
-		// An update starts from the bot as it is, so fields the caller leaves
-		// out keep their values.
 		var in agentproto.BotUpsertInput
-		var head agentproto.BotIDInput
-		if json.Unmarshal(payload, &head) == nil && strings.TrimSpace(head.ID) != "" {
-			in, _ = s.agent.BotUpsertBase(head.ID)
-		}
 		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
+			return bad(err)
 		}
-		view, err := s.agent.UpsertBot(ctx, in)
-		if err != nil {
-			return nil, mapBotError(err)
-		}
-		return marshalResp(view)
+		return done(s.agent.UpsertBot(ctx, in))
 
 	case "agent.bots.delete":
-		id, apiErr := botID()
-		if apiErr != nil {
-			return nil, apiErr
+		var in agentproto.BotIDInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
 		}
-		if err := s.agent.DeleteBot(ctx, id); err != nil {
-			return nil, mapBotError(err)
-		}
-		return marshalResp(map[string]any{"ok": true})
+		return done(nil, s.agent.DeleteBot(ctx, in.ID))
 
 	case "agent.bots.new_chat":
-		id, apiErr := botID()
-		if apiErr != nil {
-			return nil, apiErr
+		var in agentproto.BotIDInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
 		}
-		if err := s.agent.NewBotChat(ctx, id); err != nil {
-			return nil, mapBotError(err)
-		}
-		return marshalResp(map[string]any{"ok": true})
+		return done(nil, s.agent.NewBotChat(ctx, in.ID))
 
-	case "agent.bots.instructions.get":
-		id, apiErr := botID()
-		if apiErr != nil {
-			return nil, apiErr
+	case "agent.bots.set_primary":
+		var in agentproto.BotIDInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
 		}
-		res, err := s.agent.BotInstructions(id)
-		if err != nil {
-			return nil, mapBotError(err)
-		}
-		return marshalResp(res)
+		return done(nil, s.agent.SetPrimaryBot(in.ID))
 
-	case "agent.bots.instructions.save":
-		var in agentproto.BotFileSaveInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
+	case "agent.bots.duplicate":
+		var in agentproto.BotDuplicateInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
 		}
-		res, err := s.agent.SaveBotInstructions(in)
-		if err != nil {
-			return nil, mapBotError(err)
-		}
-		return marshalResp(res)
+		return done(s.agent.DuplicateBot(ctx, in.ID, in.Name))
 
-	case "agent.bots.watch.add":
-		var in agentproto.BotWatchAddInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id is required")
+	case "agent.bots.arrange":
+		var in agentproto.BotArrangeInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
 		}
-		if err := s.agent.AddBotWatchItem(strings.TrimSpace(in.ID), in.Text, in.EveryMinutes); err != nil {
-			return nil, mapBotError(err)
-		}
-		return marshalResp(map[string]any{"ok": true})
+		return done(nil, s.agent.ArrangeBots(in))
 
-	case "agent.bots.watch.remove":
-		var in agentproto.BotWatchRemoveInput
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" || strings.TrimSpace(in.ItemID) == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "id and item_id are required")
+	case "agent.bots.presence":
+		var in agentproto.BotPresenceInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
 		}
-		if err := s.agent.RemoveBotWatchItem(strings.TrimSpace(in.ID), in.ItemID); err != nil {
-			return nil, mapBotError(err)
+		s.agent.SetBotPresence(in)
+		return done(nil, nil)
+
+	case "agent.bots.device.answer":
+		var in agentproto.BotDeviceAnswerInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
 		}
-		return marshalResp(map[string]any{"ok": true})
+		s.agent.AnswerDeviceCall(in)
+		return done(nil, nil)
+
+	case "agent.bots.avatar.get":
+		var in agentproto.BotIDInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(s.agent.BotAvatarImage(in.ID))
+
+	case "agent.bots.avatar.set":
+		var in agentproto.BotAvatarImage
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(s.agent.SetBotAvatarImage(in.ID, in.Data))
+
+	case "agent.bots.settings":
+		var in agentproto.BotSettingsInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(nil, s.agent.SetBotSettings(in))
+
+	case "agent.bots.review.save":
+		var in agentproto.BotReviewSettings
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(s.agent.SaveBotReview(in))
+
+	case "agent.bots.usage":
+		var in agentproto.BotUsageInput
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return bad(err)
+			}
+		}
+		return marshalResp(s.agent.BotUsage(in))
+
+	case "agent.bots.offers.answer":
+		var in agentproto.BotOfferAnswerInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(nil, s.agent.AnswerBotOffer(ctx, in))
+
+	case "agent.bots.drafts.answer":
+		var in agentproto.BotDraftAnswerInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		if err := s.agent.AnswerBotDraft(ctx, in); err != nil {
+			return nil, mapAppError(err)
+		}
+		return done(nil, nil)
+
+	case "agent.bots.routines.get":
+		var in agentproto.BotRoutineIDInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(s.agent.BotRoutineDetail(in.ID))
+
+	case "agent.bots.routines.save":
+		var in agentproto.BotRoutineSaveInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(s.agent.SaveBotRoutine(ctx, in))
+
+	case "agent.bots.routines.enable":
+		var in agentproto.BotRoutineEnableInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(nil, s.agent.EnableBotRoutine(in.ID, in.Enabled))
+
+	case "agent.bots.routines.test":
+		var in agentproto.BotRoutineIDInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(nil, s.agent.TestBotRoutine(in.ID))
+
+	case "agent.bots.routines.delete":
+		var in agentproto.BotRoutineIDInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return bad(err)
+		}
+		return done(nil, s.agent.DeleteBotRoutine(in.ID))
 	}
 	return nil, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, "unknown method "+method)
 }
@@ -114,7 +193,7 @@ func mapBotError(err error) *kongproto.APIError {
 	switch {
 	case errors.Is(err, agentproto.ErrBotNotFound):
 		return kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, err.Error())
-	case errors.Is(err, agentproto.ErrBotNameTaken), errors.Is(err, agentproto.ErrBotMainExists), errors.Is(err, agentproto.ErrBotRevisionConflict):
+	case errors.Is(err, agentproto.ErrBotNameTaken), errors.Is(err, agentproto.ErrBotPrimaryExists):
 		return kongproto.NewAPIError(kongproto.ErrCodeConflict, 409, err.Error())
 	case errors.As(err, &invalid):
 		return kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())

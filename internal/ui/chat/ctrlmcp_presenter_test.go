@@ -110,6 +110,102 @@ func TestControlMCPToolStepLabelsAndActions(t *testing.T) {
 			},
 			want: tx.CtrlMcpKongApiFailedFmt("agent.bots.upsert"),
 		},
+		{
+			// A bot saves to memory on the direct entry; the step shows what it kept.
+			name: "bot_memory save",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "bot_memory",
+				Completed: true, Query: `{"action":"save","kind":"about_you","text":"Lives in  Shanghai."}`,
+				Text: `{"saved":{"id":"mem_1","kind":"about_you","text":"Lives in Shanghai."}}`,
+			},
+			want: tx.CtrlMcpBotMemorySavedFmt("Lives in Shanghai."),
+		},
+		{
+			name: "bot_memory save running",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "bot_memory",
+				Query: `{"action":"save","text":"Lives in Shanghai."}`,
+			},
+			running: true,
+			want:    tx.CtrlMcpBotMemorySaveRunning(),
+		},
+		{
+			name: "bot_memory update",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolName: "mcp__kong-ctrlmcp-direct__bot_memory",
+				Completed: true, Query: `{"action":"update","id":"mem_1","text":"Lives in Denver."}`,
+			},
+			want: tx.CtrlMcpBotMemoryUpdatedFmt("Lives in Denver."),
+		},
+		{
+			// forget names the entry from the result, since its arguments only carry the ID.
+			name: "bot_memory forget",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "bot_memory",
+				Completed: true, Query: `{"action":"forget","id":"mem_1"}`, Text: `{"forgot":{"id":"mem_1","text":"On the launch team."}}`,
+			},
+			want: tx.CtrlMcpBotMemoryForgotFmt("On the launch team."),
+		},
+		{
+			name: "bot_memory forget failed",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "bot_memory", Status: "failed",
+				Completed: true, Query: `{"action":"forget","id":"mem_1"}`,
+			},
+			want: tx.CtrlMcpBotMemoryForgetRunning(),
+		},
+		{
+			name: "bot_memory search",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "bot_memory",
+				Completed: true, Query: `{"action":"search","query":"budget"}`, Text: `{"entries":[]}`,
+			},
+			want: tx.CtrlMcpBotMemorySearchedFmt("budget"),
+		},
+		{
+			name: "bot_memory list",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "bot_memory",
+				Completed: true, Query: `{"action":"list"}`, Text: `{"entries":[]}`,
+			},
+			want: tx.CtrlMcpBotMemoryListDone(),
+		},
+		{
+			name: "routine save",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "routine",
+				Completed: true, Query: `{"action":"save","routine":{"name":"Morning brief","instruction":"x"}}`,
+				Text: `{"routines":[{"id":"rt_1","name":"Morning brief"}]}`,
+			},
+			want: tx.CtrlMcpBotRoutineSavedFmt("Morning brief"),
+		},
+		{
+			name: "routine pause",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "routine",
+				Completed: true, Query: `{"action":"pause","id":"rt_1"}`,
+				Text: `{"routines":[{"id":"rt_1","name":"Morning brief"}]}`,
+			},
+			want: tx.CtrlMcpBotRoutinePausedFmt("Morning brief"),
+		},
+		{
+			name: "routine delete",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "routine",
+				Completed: true, Query: `{"action":"delete","id":"rt_1"}`,
+				Text: `{"routines":[]}`,
+			},
+			want: tx.CtrlMcpBotRoutineDeleted(),
+		},
+		{
+			name: "routine list",
+			item: &agentchat.RenderItem{
+				Kind: "mcp_tool", ToolServer: "kong-ctrlmcp-direct", ToolName: "routine",
+				Completed: true, Query: `{"action":"list"}`,
+				Text: `{"routines":[]}`,
+			},
+			want: tx.CtrlMcpBotRoutineListDone(),
+		},
 	}
 
 	for _, tc := range cases {

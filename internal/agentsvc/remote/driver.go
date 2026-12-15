@@ -250,6 +250,12 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		remoteSessionID = createdID
 	}
 
+	if mode == agentproto.RuntimeModeReviewed {
+		if err := requireReviewedMode(ctx, client, remoteSessionID); err != nil {
+			return nil, err
+		}
+	}
+
 	instID := strings.TrimSpace(cfg.ProviderInstanceID)
 	if instID == "" {
 		instID = "remote:" + serverID
@@ -800,12 +806,37 @@ func (s *Session) handleRemoteEvent(ev agentproto.SessionEvent) {
 	}
 }
 
+// requireReviewedMode makes sure the other computer asks before it acts. An
+// older Kong takes a mode it does not know for full access.
+func requireReviewedMode(ctx context.Context, client ControlClient, remoteSessionID string) error {
+	var out struct {
+		Session agentproto.Session `json:"session"`
+	}
+	if err := client.Call(ctx, "agent.session.set_selection", map[string]any{
+		"session_id":   remoteSessionID,
+		"runtime_mode": agentproto.RuntimeModeReviewed,
+	}, &out); err != nil {
+		return fmt.Errorf("remote agent.session.set_selection: %w", err)
+	}
+	if out.Session.RuntimeMode != agentproto.RuntimeModeReviewed {
+		return errors.New("that computer runs an older Kong, which cannot check a bot's actions: update Kong there first")
+	}
+	return nil
+}
+
 func (s *Session) forwardRemoteApproval(pending agentproto.PendingRequest) {
 	parent := s.approvalCtx
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+	wait := 5 * time.Minute
+	s.mu.Lock()
+	if s.runtimeMode == agentproto.RuntimeModeReviewed {
+		// Auto Review closes a card nobody answers, and waits for a user who is there.
+		wait = 65 * time.Minute
+	}
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(parent, wait)
 	defer cancel()
 
 	var rawArgs json.RawMessage

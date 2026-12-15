@@ -34,7 +34,6 @@ const (
 	RPKindRemoteDesktop = "remote-desktop"
 	RPKindSideChat      = "side-chat"
 	RPKindWire          = "wire-inspector"
-	RPKindBot           = "bot"
 
 	MainWindowMinWidth        = 360
 	MainWindowAutoResizeFloor = 900
@@ -147,14 +146,6 @@ type WorkspaceResizeState struct {
 	GrabOffset float32
 	LastPtrPos float32
 	LastMoveAt time.Time
-}
-
-// BotHeaderInfo is what a bot chat's pane header shows in place of the title.
-type BotHeaderInfo struct {
-	Name       string
-	Role       string
-	AvatarSeed uint64
-	Dimmed     bool
 }
 
 // RightPanelSurface represents one tab inside a RightPanelPane.
@@ -291,6 +282,7 @@ type AgentHeaderContextMenuArgs struct {
 
 // Host supplies application services, persistence, and sibling UI renderers to Controller.
 type Host interface {
+	BotsHost
 	Layout() *kit.WorkspaceLayout
 	SetLayout(wl *kit.WorkspaceLayout)
 	Viewport() kit.ViewportProfile
@@ -447,12 +439,6 @@ type Host interface {
 	WireFetchTrace(sessionID string, force bool)
 	WireRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool, paneW float32)
 
-	// BotRenderPanelSurface draws the Activity panel of the bot whose chat is chatSessionID.
-	BotRenderPanelSurface(c *ui.Context, t *ui.Theme, p kit.Palette, chatSessionID string, paneW float32)
-	// BotHeaderInfo describes the bot whose chat is chatSessionID, for its pane header.
-	BotHeaderInfo(chatSessionID string) (BotHeaderInfo, bool)
-	OpenBotActivity(chatSessionID string)
-	BotNewChat(chatSessionID string)
 	CloseWireInspectorBlock(blk *kit.UIBlock)
 
 	TerminalRenderBlock(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, blk *kit.UIBlock, fadeContent bool)
@@ -545,14 +531,6 @@ type Host interface {
 	MobileActivateUsageTab()
 	MobileDeactivateUsageTab()
 	MobileScrollUsageTabToTop(disableMotion bool)
-	// MobileRenderAssistantIntro draws the introduction that starts the assistant.
-	MobileRenderAssistantIntro(c *ui.Context, p kit.Palette)
-	// MobileRenderBotActivity draws a bot's Activity sections inline.
-	MobileRenderBotActivity(c *ui.Context, p kit.Palette, chatSessionID string)
-	// MobileBotCards lists the bots of every connected host for the phone
-	// Bots tab. loaded is false until at least one host has answered.
-	MobileBotCards() (cards []kit.MobileBotCardItem, loaded bool)
-	MobileCreateBot()
 	SessionPinned(sessionID string) bool
 	ToggleSessionPin(sessionID string)
 	SessionCopyID(sessionID string) string
@@ -647,9 +625,6 @@ type TDHeaderActionsOpts struct {
 	ActionGap    float32
 	CanClosePane bool
 	LeafW        float32
-	// ChatOnly leaves out the workspace tools (refresh, workspace menu,
-	// terminal, side panel), as in a bot chat.
-	ChatOnly bool
 }
 
 type BrowserRenderOpts struct {

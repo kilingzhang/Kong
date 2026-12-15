@@ -1,0 +1,477 @@
+package chat
+
+import (
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/ui/kit"
+)
+
+// The chat with a bot reads like a messenger. This file draws its turns: what
+// the two said as bubbles, cards for what needs the user, and short lines for
+// what the bot did in between. The list around the turns, with its scrolling,
+// loading, and selection, is the one every chat has.
+
+// botChatPause is the silence after which the chat tells the time again.
+const botChatPause = 30 * time.Minute
+
+type botLineKind uint8
+
+const (
+	botLineBot   botLineKind = iota // a bubble of the bot
+	botLineUser                     // a bubble of the user
+	botLineEvent                    // a short line in the middle
+	botLineCard
+)
+
+// botLine is one thing in the chat. after and before tell draw that the same
+// speaker has a bubble right above and right under it.
+type botLine struct {
+	kind botLineKind
+	draw func(c *ui.Context, after, before bool)
+}
+
+// botTurn lays out one turn of the chat.
+type botTurn struct {
+	a     *Controller
+	rc    *chatPaneRenderCtx
+	st    *chatTurnSegState
+	lines []botLine
+	// worked is true from the first step of the turn on. What the bot says
+	// before it, such as "On it", is said to the user; later notes are work.
+	worked bool
+	// asked is true for a turn the user started.
+	asked bool
+	// routine is the line with the name of the routine that began the turn.
+	// What it looked at is behind that line.
+	routine *botAct
+}
+
+// renderBotTurn draws one turn of a bot's chat.
+func (a *Controller) renderBotTurn(c *ui.Context, rc *chatPaneRenderCtx, turn []AgentTurnSegment, st *chatTurnSegState) {
+	b := &botTurn{a: a, rc: rc, st: st}
+	if at := botTurnTime(rc.Sv, turn); at > 0 && botTimeShows(botTurnTime(rc.Sv, st.prev), at) {
+		b.lines = append(b.lines, botLine{kind: botLineEvent, draw: func(c *ui.Context, _, _ bool) { renderBotTime(c, rc, at) }})
+	}
+	for _, seg := range turn {
+		b.segment(seg)
+		*st.segIdx++
+	}
+	if st.isLatestTurn && rc.Sv.Interrupted {
+		b.event("stopped-"+rc.Sess.ID, &botAct{icon: kit.AgentStopIcon, text: rc.Tx.BotsStopped()})
+	}
+	seen := map[botLineKind]int{}
+	for i, l := range b.lines {
+		after := i > 0 && b.lines[i-1].kind == l.kind
+		before := i+1 < len(b.lines) && b.lines[i+1].kind == l.kind
+		top := kit.BotTurnGap
+		switch {
+		case i == 0:
+			top = 0
+		case after && (l.kind == botLineBot || l.kind == botLineUser):
+			top = kit.BotBubbleGap
+		}
+		// Counted by kind, a bubble stays the same one when a line for what
+		// the bot did comes in before it.
+		seen[l.kind]++
+		ui.Column(c.Key([2]int{int(l.kind), seen[l.kind]})).FillWidth().MinWidth(0).Margin(top, 0, 0, 0).Children(func() { l.draw(c, after, before) })
+	}
+}
+
+func (b *botTurn) segment(seg AgentTurnSegment) {
+	switch {
+	case seg.UserItem != nil:
+		if it := seg.UserItem; !IsInternalSchedulerHandoffPrompt(it.Text) {
+			b.asked = true
+			b.lines = append(b.lines, botLine{kind: botLineUser, draw: func(c *ui.Context, after, before bool) { b.a.renderBotUserBubble(c, b.rc, it, after, before) }})
+		}
+		return
+	case seg.CompactionItem != nil:
+		return
+	case seg.NotificationItem != nil:
+		b.notice(seg.NotificationItem)
+		return
+	}
+	ended := seg.AnswerItem != nil && agentSegmentAnswerReady(seg.AnswerItem) || !seg.IsActive
+	b.work(seg.TraceItems, ended)
+	if seg.AnswerItem != nil {
+		if agentSegmentAnswerReady(seg.AnswerItem) {
+			b.says(seg.AnswerItem)
+		} else {
+			b.rc.Pv.Creating.streamingActive = true
+		}
+	}
+}
+
+// notice draws a row the projection of the chat made.
+func (b *botTurn) notice(it *AgentRenderItem) {
+	rc := b.rc
+	args := botTimelineRowArgs{T: rc.T, P: rc.P, Tones: rc.Tones, Tx: rc.Tx, Session: rc.Sess, Item: it}
+	switch it.Source {
+	case botAutoStartSource, botLiveRunSource:
+		if name := FirstSingleLine(it.Text); name != "" {
+			b.routine = &botAct{icon: kit.ClockIcon, text: name}
+			b.event("routine-"+it.ID, b.routine)
+		}
+	case agentproto.TurnItemSourceBotHello:
+	case botReviewSource:
+		icon, outcome, rule := b.a.botReviewOutcome(args)
+		switch {
+		case outcome == "":
+		case rule != "":
+			b.card(func(c *ui.Context) { b.a.renderBotReview(c, args, outcome, rule) })
+		default:
+			b.event("review-"+it.ID, botReviewAct(args, icon, outcome))
+		}
+	default:
+		b.card(func(c *ui.Context) { b.a.renderBotTimelineRow(c, args) })
+	}
+}
+
+// work draws one stretch of work: what the bot said before it began, what it
+// changed, what is worth a look, and one line for the rest.
+func (b *botTurn) work(items []*AgentRenderItem, ended bool) {
+	var steps []*AgentRenderItem
+	flush := func(ended bool) {
+		for _, act := range botActs(b.rc.Tx, b.rc.Proj.RootPath, steps, ended) {
+			if act.quiet && b.routine != nil {
+				b.routine.steps = append(b.routine.steps, act.steps...)
+				continue
+			}
+			b.event(act.key, &act)
+		}
+		steps = nil
+	}
+	for _, it := range items {
+		switch {
+		case it == nil:
+		case botEvent(it) != "":
+			flush(true)
+			switch botEvent(it) {
+			case agentproto.BotEventNewChat:
+				b.event(agentchat.ItemKey(it), &botAct{icon: kit.RefreshIcon, text: b.rc.Tx.BotsStartedOver()})
+			case agentproto.BotEventChatRecreated:
+				b.event(agentchat.ItemKey(it), &botAct{icon: kit.RefreshIcon, text: b.rc.Tx.BotsChatRecreated()})
+			}
+		case it.Kind == agentproto.TurnItemKindAnsweredInput:
+			flush(true)
+			markAnsweredInputItemSeen(b.st.seenAnswered, it)
+			b.answered(it)
+		case botRichItem(it):
+			flush(true)
+			b.worked = true
+			b.rich(it)
+		case agentIsToolTraceItem(it):
+			b.worked = true
+			steps = append(steps, it)
+		case b.asked && !b.worked && (it.Kind == "commentary" || it.Kind == "assistant") && it.Completed && strings.TrimSpace(it.Text) != "":
+			b.says(it)
+		}
+	}
+	flush(ended)
+}
+
+func (b *botTurn) card(draw func(c *ui.Context)) {
+	b.lines = append(b.lines, botLine{kind: botLineCard, draw: func(c *ui.Context, _, _ bool) { draw(c) }})
+}
+
+func (b *botTurn) says(it *AgentRenderItem) {
+	b.lines = append(b.lines, botLine{kind: botLineBot, draw: func(c *ui.Context, after, before bool) { b.a.renderBotBubble(c, b.rc, it, after, before) }})
+}
+
+func (b *botTurn) event(key string, act *botAct) {
+	b.lines = append(b.lines, botLine{kind: botLineEvent, draw: func(c *ui.Context, _, _ bool) { b.a.renderBotAct(c, b.rc, key, *act) }})
+}
+
+// rich draws an item that shows something, such as a picture the bot made.
+func (b *botTurn) rich(it *AgentRenderItem) {
+	rc := b.rc
+	b.card(func(c *ui.Context) {
+		kind := AgentTimelineTools
+		if it.Kind == agentproto.TurnItemKindSessionProposal {
+			kind = AgentTimelineSchedulerEvent
+		}
+		b.a.RenderAgentTimelineGroup(c, AgentTimelineTraceCtx{
+			T: rc.T, P: rc.P, Tones: rc.Tones, Tx: rc.Tx, Pv: rc.Pv, BlockID: rc.Blk.ID, Sv: rc.Sv,
+			ProjectRoot: rc.Proj.RootPath, TraceKey: "bot-rich-" + agentchat.ItemKey(it),
+		}, AgentTimelineGroup{Kind: kind, Key: agentchat.ItemKey(it), Items: []*AgentRenderItem{it}}, false, false, 0)
+	})
+}
+
+// answered draws a question the bot asked and what the user chose.
+func (b *botTurn) answered(it *AgentRenderItem) {
+	if it.AnsweredInput == nil {
+		return
+	}
+	for _, q := range it.AnsweredInput.Questions {
+		key := agentchat.ItemKey(it) + ":" + q.ID
+		question, answer := strings.TrimSpace(q.Question), strings.Join(it.AnsweredInput.Answers[q.ID], ", ")
+		if q.IsSecret && answer != "" {
+			answer = "••••••"
+		}
+		plain := func(kind botLineKind, part, text string) {
+			if text == "" {
+				return
+			}
+			b.lines = append(b.lines, botLine{kind: kind, draw: func(c *ui.Context, after, before bool) {
+				mine := kind == botLineUser
+				_, tone := kit.BubbleColors(c.Theme().Dark, mine)
+				kit.RenderChatBubble(c, "bot-"+part+"-"+key, kit.ChatBubble{Mine: mine, After: after, Before: before, Glass: b.a.botChatGlass(c)}).Children(func() {
+					ui.Text(c, text).FontSize(b.a.Host.ContentFontSize()).LineHeight(b.a.Host.ProseLineHeight()).TextColor(tone).Selectable()
+				})
+			}})
+		}
+		plain(botLineBot, "asked", question)
+		plain(botLineUser, "answer", answer)
+	}
+}
+
+// renderBotBubble draws something the bot said.
+func (a *Controller) renderBotBubble(c *ui.Context, rc *chatPaneRenderCtx, it *AgentRenderItem, after, before bool) {
+	key := agentchat.ItemKey(it)
+	a.renderBubbleRow(c, rc, it, false, func() ui.Element {
+		bubble := kit.RenderChatBubble(c, "bot-says-"+key, kit.ChatBubble{After: after, Before: before, Glass: a.botChatGlass(c)}).Shrink(1)
+		if botWide(it.Text) {
+			bubble.MaxWidth(kit.BotChatColumn)
+		}
+		return bubble.Children(func() {
+			a.renderAgentAssistantItem(c, agentAssistantItemArgs{
+				T: rc.T, P: rc.P, Tones: rc.Tones, Tx: rc.Tx, Pv: rc.Pv, BlockID: rc.Blk.ID, Sv: rc.Sv, ProjectRoot: rc.Proj.RootPath, Item: it,
+			})
+		})
+	})
+}
+
+// botChatGlass reports that the window's material shows behind the chat. The
+// phone's page is solid.
+func (a *Controller) botChatGlass(c *ui.Context) bool {
+	return a.Host.Material() == 0 && !kit.IsPhoneWorkspace(c)
+}
+
+// botWide reports text with a table or a block of code, which needs the whole
+// width of the chat.
+func botWide(text string) bool {
+	return strings.Contains(text, "```") || strings.Contains(text, "\n|") || strings.HasPrefix(text, "|")
+}
+
+// renderBotUserBubble draws something the user said.
+func (a *Controller) renderBotUserBubble(c *ui.Context, rc *chatPaneRenderCtx, it *AgentRenderItem, after, before bool) {
+	key := agentchat.ItemKey(it)
+	a.renderBubbleRow(c, rc, it, true, func() ui.Element {
+		bubble := kit.RenderChatBubble(c, "user-says-"+key, kit.ChatBubble{Mine: true, After: after, Before: before}).Shrink(1)
+		return bubble.Children(func() {
+			a.darkScope(c, func(t *ui.Theme, p kit.Palette, tones kit.AgentTones) {
+				body := ui.Box(c).MinWidth(0)
+				a.renderAgentUserMessageBody(c, body, agentUserMsgBodyArgs{
+					Tones: tones, P: p, Tx: rc.Tx, Sv: rc.Sv, Pv: rc.Pv, Item: it, hideSteerBadge: true,
+					location: a.AgentMessageLocation(rc.Blk.ID, rc.Proj.RootPath),
+				})
+			})
+			if it.DetailMeta.DetailTruncated {
+				a.RenderAgentItemPullStatus(c, AgentItemPullStatusArgs{T: rc.T, P: rc.P, Tones: rc.Tones, Tx: rc.Tx, SessionID: rc.Sess.ID, Sv: rc.Sv, Item: it, Key: "user-pull-" + key})
+			}
+		})
+	})
+}
+
+// darkScope draws in the dark theme, which the user's bubbles have in both.
+func (a *Controller) darkScope(c *ui.Context, draw func(t *ui.Theme, p kit.Palette, tones kit.AgentTones)) {
+	p := a.Host.ThemePalette(true, kit.Colors(true))
+	t := kit.DarkThemeLike(c.Theme(), p)
+	_, p.Text = kit.BubbleColors(true, true)
+	t.Text = p.Text
+	ui.Themed(c, t).MinWidth(0).Background(ui.Transparent).Children(func() { draw(t, p, a.Host.AgentChatTones(t, p)) })
+}
+
+// renderBubbleRow puts a bubble on its side of the chat. Next to it a pointer
+// over it finds the time and Copy; on the phone a long press does.
+func (a *Controller) renderBubbleRow(c *ui.Context, rc *chatPaneRenderCtx, it *AgentRenderItem, mine bool, bubble func() ui.Element) {
+	key := agentchat.ItemKey(it)
+	row := ui.Row(c.Key("bubble-row-" + key)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center)
+	if mine {
+		row.Justify(ui.End)
+	}
+	text := strings.TrimSpace(it.Text)
+	if kit.UsesTouchControls(c) || kit.IsPhoneWorkspace(c) {
+		row.Children(func() {
+			el := bubble().MaxWidthPercent(84)
+			if text == "" {
+				return
+			}
+			a.Host.AttachAdaptiveContextMenuLazy(c, rc.P, el, "bubble-menu-"+key, a.bubbleTime(c, rc, it), func() []kit.ActionSheetItem {
+				icon := kit.CopyIcon
+				return []kit.ActionSheetItem{{Label: rc.Tx.AgentCopyMessage(), Icon: &icon, Run: func() { c.Services().WriteClipboard(text) }}}
+			})
+		})
+		return
+	}
+	meta := func() {
+		copied := agentItemCopyState(c, rc.Sv, key)
+		el := ui.Row(c.Key("bubble-meta-" + key)).Shrink(0).Gap(4).AlignItems(ui.Center)
+		target := float32(0)
+		if !rc.Pv.ScrollAnchor.ScrollMoving && row.Hovered() || copied {
+			target = 1
+		}
+		if vis := turnActionVisibility(el, "bubble-vis", target, a.Host.AgentMotionDisabled(c)); vis < .999 {
+			el.Opacity(vis)
+		}
+		el.Children(func() {
+			clock := func() {
+				ui.Text(c, a.bubbleTime(c, rc, it)).FontSize(11).FontFeatures("tnum").TextColor(rc.Tones.Tertiary).SingleLine()
+			}
+			if mine {
+				clock()
+			}
+			if text != "" && it.Completed {
+				renderTurnCopyButton(c, agentTurnCopyOpts{
+					Tones: rc.Tones, P: rc.P, btnKey: "bubble-copy-" + key, swapKey: "bubble-copy-swap-" + key,
+					copyLabel: rc.Tx.AgentCopyMessage(), copiedLabel: rc.Tx.AgentCopiedMessage(), textToCopy: text,
+					copied: copied, DisableMotion: a.Host.AgentMotionDisabled(c), Sv: rc.Sv, ItemID: key,
+				})
+			}
+			if !mine {
+				clock()
+			}
+		})
+	}
+	row.Children(func() {
+		if mine {
+			meta()
+		}
+		bubble()
+		if !mine {
+			meta()
+		}
+	})
+}
+
+func (a *Controller) bubbleTime(c *ui.Context, rc *chatPaneRenderCtx, it *AgentRenderItem) string {
+	ms := botItemTime(rc.Sv, it)
+	if ms <= 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).Local().Format("15:04")
+}
+
+// renderBotAct draws a short line in the middle of the chat. A line with steps
+// opens them.
+func (a *Controller) renderBotAct(c *ui.Context, rc *chatPaneRenderCtx, key string, act botAct) {
+	if act.text == "" {
+		return
+	}
+	stateKey := "bot-act:" + key
+	open := rc.Sv.Disclosures.WorkedFor[stateKey]
+	font := float32(12)
+	if kit.IsPhoneWorkspace(c) {
+		font = 13
+	}
+	ui.Column(c.Key("bot-act-" + key)).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
+		line := ui.ButtonBase(c.Key("bot-act-line")).MinHeight(font*1.4+6).Padding(2, 9).Radius(9).Gap(7).AlignItems(ui.Center).MinWidth(0).MaxWidthPercent(92).Label(act.text)
+		tone := rc.Tones.Tertiary
+		if !act.opens() {
+			line.TabStop(false).FocusRing(false).Role(ui.RoleText)
+		} else {
+			line.Expanded(open)
+			if line.Pressed() || kit.TouchHover(c, line) || open {
+				tone = rc.Tones.Secondary
+			}
+			kit.ApplyHoverColorTransition(c, line)
+			kit.BindTouchClick(c, line, func() {
+				a.Host.TouchHapticSelection(c)
+				if rc.Sv.Disclosures.WorkedFor == nil {
+					rc.Sv.Disclosures.WorkedFor = map[string]bool{}
+				}
+				rc.Sv.Disclosures.WorkedFor[stateKey] = !open
+				rc.Sv.Disclosures.DisclosureExpandSeq++
+			})
+		}
+		line.Children(func() {
+			act.icon.DrawView(c, font+1, tone, 0, true).Shrink(0)
+			ui.Text(c, act.text).FontSize(font).LineHeight(1.4).TextColor(tone).TextAlign(ui.Center).MaxLines(2).Ellipsis("…").MinWidth(0)
+		})
+		if act.opens() {
+			a.renderBotSteps(c, rc, act.steps, open, font)
+		}
+	})
+}
+
+func (a *Controller) renderBotSteps(c *ui.Context, rc *chatPaneRenderCtx, steps []string, open bool, font float32) {
+	clip := ui.Box(c.Key("bot-act-steps")).MinWidth(0).MaxWidthPercent(92)
+	target := kit.BoolToFloat(open)
+	at := target
+	if !a.Host.AgentMotionDisabled(c) {
+		at = clip.AnimateTo("open", target, kit.MotionDisclosureAnimForMode(kit.MotionContextMode(c)))
+	}
+	if at < .002 {
+		return
+	}
+	clip.Children(func() {
+		box := ui.Column(c.Key("bot-act-steps-in")).MinWidth(0).MaxWidth(420).Margin(5, 0, 4, 0).Padding(9, 13).Gap(4).Radius(12).
+			Background(rc.P.Text.Alpha(.03)).Border(1, rc.P.Border.Alpha(.7))
+		box.Children(func() {
+			for i, s := range botStepList(rc.Tx, steps) {
+				ui.Text(c.Key(i), s).FontSize(font).LineHeight(1.45).TextColor(rc.Tones.Secondary).MaxLines(2).Ellipsis("…").MinWidth(0)
+			}
+		})
+		if at < .999 {
+			clip.Height((box.LayoutBounds().H + 9) * at).ClipY().Opacity(at)
+		}
+	})
+}
+
+// renderBotTime tells the time above what was said after a pause.
+func renderBotTime(c *ui.Context, rc *chatPaneRenderCtx, ms int64) {
+	font := float32(11.5)
+	if kit.IsPhoneWorkspace(c) {
+		font = 12.5
+	}
+	ui.Row(c).FillWidth().Justify(ui.Center).Padding(16, 0, 6, 0).Children(func() {
+		ui.Text(c, kit.ChatTime(rc.Tx, time.UnixMilli(ms), c.Now())).FontSize(font).FontFeatures("tnum").TextColor(rc.Tones.Tertiary).SingleLine()
+	})
+}
+
+// botTimeShows reports whether the time stands between two turns.
+func botTimeShows(prev, at int64) bool {
+	if prev <= 0 {
+		return true
+	}
+	a, b := time.UnixMilli(prev).Local(), time.UnixMilli(at).Local()
+	return b.Sub(a) >= botChatPause || a.YearDay() != b.YearDay() || a.Year() != b.Year()
+}
+
+// botTurnTime is when a turn began, 0 when nothing in it tells.
+func botTurnTime(sv *SessionView, turn []AgentTurnSegment) int64 {
+	for _, seg := range turn {
+		for _, it := range append([]*AgentRenderItem{seg.UserItem, seg.NotificationItem, seg.AnswerItem}, seg.TraceItems...) {
+			if ms := botItemTime(sv, it); ms > 0 {
+				return ms
+			}
+		}
+	}
+	return 0
+}
+
+// botItemTime is when something was said or done.
+func botItemTime(sv *SessionView, it *AgentRenderItem) int64 {
+	if it == nil {
+		return 0
+	}
+	for _, ms := range []int64{it.SentAtMs, it.CompletedAtMs, it.StartedAtMs} {
+		if ms > 0 {
+			return ms
+		}
+	}
+	if it.SchedulerEvent != nil && it.SchedulerEvent.CreatedAtMs > 0 {
+		return it.SchedulerEvent.CreatedAtMs
+	}
+	if sv == nil || it.TurnID == "" {
+		return 0
+	}
+	if ms := sv.Disclosures.TurnStartedAtMs[it.TurnID]; ms > 0 && it.Kind != "assistant" {
+		return ms
+	}
+	return max(sv.Disclosures.TurnCompletedAtMs[it.TurnID], sv.Disclosures.TurnStartedAtMs[it.TurnID])
+}

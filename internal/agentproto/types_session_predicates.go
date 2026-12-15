@@ -19,9 +19,22 @@ func (s Session) IsBotChat() bool {
 	return s.Lineage.Kind == LineageKindBot
 }
 
-// IsBotDecisionChat reports whether the session is a side chat in which a bot decides one pending request.
-func (s Session) IsBotDecisionChat() bool {
-	return s.BotID != "" && s.IsSideChat() && s.SideChat != nil && s.SideChat.Purpose == SideChatPurposeBotDecision
+// RuntimeModeFor resolves the mode a turn asks for. A bot's own chat always
+// works under Auto Review, whatever a client sends.
+func (s Session) RuntimeModeFor(requested string) string {
+	if s.IsBotChat() {
+		return RuntimeModeReviewed
+	}
+	if strings.TrimSpace(requested) == "" {
+		requested = s.RuntimeMode
+	}
+	return NormalizeRuntimeMode(requested)
+}
+
+// Reviewed reports whether Auto Review answers for this session: it is a
+// bot's, and its engine asks before it acts.
+func (s Session) Reviewed() bool {
+	return s.BotID != "" && NormalizeRuntimeMode(s.RuntimeMode) == RuntimeModeReviewed
 }
 
 // IsSwarmChild reports whether the session is a child worker spawned by Swarm.

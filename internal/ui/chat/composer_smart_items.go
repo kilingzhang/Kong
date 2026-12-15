@@ -24,10 +24,11 @@ func (a *Controller) BuildAgentComposerPopupItems(args AgentComposerTriggerArgs)
 	q := strings.ToLower(strings.TrimSpace(args.Trig.Query))
 	switch args.Trig.Kind {
 	case "@":
+		items := a.botAppItems(args, q)
 		if !args.HasProj || args.Proj.ID == "" {
-			return nil
+			return items
 		}
-		return buildAgentComposerFileItems(args.Pv)
+		return append(items, buildAgentComposerFileItems(args.Pv)...)
 	case "$":
 		return a.buildAgentComposerSkillItems(args, q)
 	case "/":

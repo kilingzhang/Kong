@@ -28,13 +28,13 @@ func scrubMobileHomeTestEnv(t *testing.T) {
 	for _, key := range []string{
 		"KONG_SERVER_SOCK",
 		"KONG_SERVER",
-		"KONG_STATE_DIR",
 		"ANTHROPIC_AUTH_TOKEN",
 		"ANTHROPIC_BASE_URL",
 		"CLAUDE_CODE_MODEL_CATALOG",
 	} {
 		t.Setenv(key, "")
 	}
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
 }
 
 func newMobileHomeTestApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locales.Messages) {

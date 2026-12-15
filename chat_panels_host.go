@@ -821,6 +821,7 @@ func (h *approvalsHost) RecordAnsweredUserInput(sessionID string, req agentproto
 func (h *approvalsHost) OpenSubagentPane(subagentSessionID, sourceBlockID string) {
 	h.a.companion().OpenSubagentPane(subagentSessionID, sourceBlockID)
 }
+func (h *approvalsHost) OpenBotReview(ruleID string) { h.a.settingsCtrl().OpenBotReview(ruleID) }
 func (h *approvalsHost) OpenFilePreviewFromBlock(blockID, projectRoot string, target kit.FilePreviewTarget) {
 	h.a.explorer().OpenFilePreviewFromBlock(blockID, projectRoot, target)
 }

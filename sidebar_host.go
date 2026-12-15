@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/internal/ui/kit"
@@ -266,7 +265,7 @@ func (h *sidebarHost) ActiveSidebarSessionID() string {
 func (h *sidebarHost) PaletteCacheKey() (windowCount, blockCount int, activeWinID, activeBlkID, activeSessID string) {
 	wl := h.a.wsCtrl().EnsureLayout()
 	if h.a.wsCtrl().UsesPhoneSessionRoot() && h.a.wsCtrl().NavA.PhoneOnSessionList {
-		return len(wl.Windows), len(wl.Blocks), wl.ActiveWindowID, "", ""
+		return len(wl.SessionWindows()), len(wl.Blocks), wl.ActiveWindowID, "", ""
 	}
 	win := wl.ActiveWindow()
 	if win != nil {
@@ -281,14 +280,14 @@ func (h *sidebarHost) PaletteCacheKey() (windowCount, blockCount int, activeWinI
 			}
 		}
 	}
-	return len(wl.Windows), len(wl.Blocks), wl.ActiveWindowID, activeBlkID, activeSessID
+	return len(wl.SessionWindows()), len(wl.Blocks), wl.ActiveWindowID, activeBlkID, activeSessID
 }
 
 func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 	wl := h.a.wsCtrl().EnsureLayout()
 	tx := h.a.msg()
 	ws := sidebarui.PaletteWorkspaceState{
-		WindowCount:    len(wl.Windows),
+		WindowCount:    len(wl.SessionWindows()),
 		BlockCount:     len(wl.Blocks),
 		ActiveWindowID: wl.ActiveWindowID,
 	}
@@ -397,6 +396,9 @@ func (h *sidebarHost) PaletteWorkspaceState() sidebarui.PaletteWorkspaceState {
 
 func (h *sidebarHost) SplitFocusedBlock(blockID, direction string) {
 	wl := h.a.wsCtrl().EnsureLayout()
+	if wl.InBots() {
+		return
+	}
 	newID := wl.SplitBlock(blockID, direction, blockKindAgentChat)
 	if newID != "" {
 		if win := wl.ActiveWindow(); win != nil {
@@ -864,15 +866,4 @@ func (a *app) triggerSidebarPullRefresh() {
 	})
 }
 
-func (h *sidebarHost) Bots() *agentchat.BotsController { return h.a.bots() }
-func (h *sidebarHost) OpenCreateBot()                  { h.a.botsUI().OpenCreate("") }
-func (h *sidebarHost) OpenAssistantIntro()             { h.a.botsUI().OpenIntro() }
-func (h *sidebarHost) OpenBotActivity(chatSessionID string) {
-	h.a.openBotActivity(chatSessionID)
-}
-func (h *sidebarHost) SetBotEnabled(serverID, botID string, enabled bool) {
-	h.a.botsUI().SetEnabled(serverID, botID, enabled)
-}
-func (h *sidebarHost) ConfirmDeleteBot(serverID, botID string) {
-	h.a.botsUI().ConfirmDelete(serverID, botID)
-}
+func (h *sidebarHost) OpenBotApps() { h.a.openBotApps() }

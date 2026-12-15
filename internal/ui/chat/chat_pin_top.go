@@ -2,9 +2,11 @@ package chat
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 )
 
@@ -26,6 +28,12 @@ func (a *Controller) armChatPanePinTop(blockID, sessionID, itemKey string) {
 	}
 	pv := a.State.Panes[blockID]
 	if pv == nil {
+		return
+	}
+	if sess, ok := a.AgentFindSession(sessionID); ok && sess.IsBotChat() {
+		// A messenger keeps the newest at the bottom.
+		pv.Creating.PinnedBottom = true
+		pv.Scroll.Y = math.MaxFloat32
 		return
 	}
 	pv.ScrollAnchor.PinnedTopSessionID = sessionID
@@ -84,42 +92,50 @@ func (a *Controller) releaseChatPanePinTopForSession(sessionID string) {
 	}
 }
 
-// pinnedMessageIsOld reports whether a newer prompt, such as a bot's routine
-// or a goal's next step, started the latest turn after the message the pane
-// pinned to the top. That message then belongs to an older turn and the pane
-// should follow the newest work instead.
+// pinnedMessageIsOld reports whether a newer turn, such as a goal's next
+// step, started after the message the pane pinned to the top. That message
+// then belongs to an older turn and the pane should follow the newest work
+// instead.
 func pinnedMessageIsOld(turns [][]AgentTurnSegment, key string) bool {
-	if key == "" || strings.HasPrefix(key, "outbox-") || len(turns) < 2 {
+	if key == "" || strings.HasPrefix(key, "outbox-") {
 		return false
 	}
-	latestPrompted := false
-	for _, seg := range turns[len(turns)-1] {
-		if seg.UserItem == nil {
-			continue
-		}
-		if agentchat.ItemKey(seg.UserItem) == key {
-			return false
-		}
-		latestPrompted = true
-	}
-	if !latestPrompted {
-		return false
-	}
-	for i := len(turns) - 2; i >= 0; i-- {
+	newer := false
+	for i := len(turns) - 1; i >= 0; i-- {
+		starts := false
 		for _, seg := range turns[i] {
 			if seg.UserItem != nil && agentchat.ItemKey(seg.UserItem) == key {
-				return true
+				return newer
 			}
+			starts = starts || seg.UserItem != nil
+		}
+		newer = newer || starts
+	}
+	return false
+}
+
+// pinnedTurnFailed reports whether the turn of the pinned message ended in an
+// error. A session that settles a turn first, such as a bot's, is only called
+// failed in the session list, after the turn's last event.
+func pinnedTurnFailed(sv *SessionView, sess agentproto.Session, key string) bool {
+	if key == "" || sv == nil || sess.Status != "error" {
+		return false
+	}
+	for _, it := range slices.Backward(sv.Items) {
+		if it != nil && it.Kind == "user" && agentchat.ItemKey(it) == key {
+			return it.TurnID != "" && sv.TurnStatus[it.TurnID] == "failed"
 		}
 	}
 	return false
 }
 
 // settlePinForTurns lets the pane follow the newest work once a newer
-// prompted turn has passed the pinned message, whether the pane watched it
-// arrive or comes back to the session after it.
-func settlePinForTurns(pv *PaneView, turns [][]AgentTurnSegment) {
-	if pinnedMessageIsOld(turns, pv.ScrollAnchor.PinnedTopStageKey) {
+// turn has passed the pinned message, whether the pane watched it
+// arrive or comes back to the session after it. A failed turn lets go too,
+// so its error and Retry come into view.
+func settlePinForTurns(pv *PaneView, sv *SessionView, sess agentproto.Session, turns [][]AgentTurnSegment) {
+	key := pv.ScrollAnchor.PinnedTopStageKey
+	if pinnedMessageIsOld(turns, key) || pinnedTurnFailed(sv, sess, key) {
 		releaseOldPinTop(pv)
 	}
 	if key := pv.ScrollAnchor.RestoredPinKey; key != "" {

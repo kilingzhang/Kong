@@ -411,6 +411,7 @@ func (a *app) configureLifecycle() {
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		a.releaseSingleInstance()
 		a.chatCtrl().FlushComposerDraftsSync(1500 * time.Millisecond)
+		a.stopBotNotices()
 		a.remoteDesktop().CloseAll(true)
 		a.waitForScreenApps(screenAppQuitWait)
 		a.voice().CloseSpeechRuntime()
@@ -540,6 +541,11 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			a.handleOpenFile(path)
 		})
 	})
+	mygo.App.OnNotificationClick(func(id string) {
+		mygo.RunOnMain(func() {
+			a.handleNotificationClick(id)
+		})
+	})
 	if !opts.Canary {
 		for _, p := range parseOpenPathArgs(args) {
 			a.handleOpenFile(p)
@@ -569,7 +575,10 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			} else {
 				a.mobileRuntime().StartKeepAliveRuntime()
 				a.mobileRuntime().StartLiveActivityRuntime()
+				a.startPhoneAlerts()
 			}
+			a.startBotNotices()
+			a.openLastSide()
 		}
 		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.shell().Onboarding.Open || a.shell().Screensaver.Open || len(a.subsystems.pendingOpenFiles) > 0 {
 			a.wsCtrl().OpenMainWindow()

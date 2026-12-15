@@ -123,6 +123,16 @@ type SubsystemHost interface {
 	ProfileSync() *gateway.ProfileSync
 	ScheduledTasks() *agentchat.ScheduledTasksController
 	Bots() *agentchat.BotsController
+	// ConnectBotApp signs in to an app of a computer's bots, or opens its page
+	// when the user has to enter something first. OpenBotApp opens that page.
+	ConnectBotApp(serverID, appID, accountID string)
+	OpenBotApp(serverID, appID string)
+	// OpenBotScreen lets the user work in the page a bot has open.
+	OpenBotScreen(chatSessionID, screenSessionID string)
+	// BotFace is how a bot looks now, and ShowBotProfile opens the side with
+	// its screen, its routines, and its settings.
+	BotFace(c *ui.Context, e agentchat.BotEntry) kit.BotFace
+	ShowBotProfile()
 	Gateway() gateway.Client
 	ActiveKongdClient() *kongrpc.Client
 }

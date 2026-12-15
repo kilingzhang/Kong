@@ -38,7 +38,6 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 	if !showHeaderActions && !wsPopoverOpen {
 		return
 	}
-	_, isBotChat := w.botHeaderInfo(blk)
 	actionGap := float32(6)
 	if leafW > 0 && leafW < 280 {
 		actionGap = 2
@@ -59,7 +58,7 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 		return
 	}
 	if isRegularAgentChat && !w.NavA.CompactWorkspace {
-		canClosePane := !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1)
+		canClosePane := !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.SessionWindows()) <= 1)
 		hdrPaneW := leafW
 		if isTiled {
 			if availW > 0 {
@@ -68,13 +67,9 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 				hdrPaneW = w.EstimatedCanvasWidth(c)
 			}
 		}
-		if isBotChat && (hdrPaneW <= 0 || hdrPaneW >= 220) {
-			w.renderBotChatHeaderActions(c, hc, actionGap)
-		}
 		w.host.ThreadDetailsRenderHeaderActions(c, TDHeaderActionsOpts{
 			Theme: t, Pal: p, Tx: tx, Layout: wl, Win: win, Blk: blk,
 			ActionTone: headerActionTone, ActionGap: actionGap, CanClosePane: canClosePane, LeafW: hdrPaneW,
-			ChatOnly: isBotChat,
 		})
 		return
 	}
@@ -120,10 +115,10 @@ func (w *Controller) renderLeafHeaderRightChrome(c *ui.Context, hdr ui.Element, 
 				}
 				return overflowItems
 			})
-			if isRegularAgentChat && !isBotChat {
+			if isRegularAgentChat {
 				w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, blk, btn)
 			}
-		} else if isRegularAgentChat && !isBotChat {
+		} else if isRegularAgentChat {
 			w.host.ThreadDetailsRenderPopoverSheet(c, t, p, tx, blk, hdr)
 		}
 	} else {
@@ -164,16 +159,7 @@ func (w *Controller) appendCompactLeafOverflowActions(c *ui.Context, hc *leafHea
 		}
 	}
 	if w.NavA.CompactWorkspace {
-		_, isBot := w.botHeaderInfo(blk)
-		if isBot {
-			sessID := blk.SessionID
-			overflow = append(overflow,
-				paneAction{label: tx.BotsNewChat(), run: func() { w.host.BotNewChat(sessID) }},
-				paneAction{label: tx.BotsActivity(), run: func() { w.host.OpenBotActivity(sessID) }},
-			)
-		}
-		// A bot chat is only a conversation, without workspace tools.
-		if isRegularAgentChat && !isBot {
+		if isRegularAgentChat {
 			if w.host.RDCanQuickOpen(blk.ID) {
 				overflow = append(overflow, paneAction{
 					label: w.host.RDTooltipForBlock(tx, blk.ID),
@@ -244,7 +230,7 @@ func (w *Controller) renderLeafPaneActionItems(
 				wl.ToggleZoom(blk.ID)
 			})
 		}
-		if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
+		if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.SessionWindows()) <= 1) {
 			addAction(headerActionTone, "close-"+blk.ID, kit.CloseIcon, tx.LayoutClosePane(), func() {
 				wl.CloseBlock(blk.ID)
 				w.host.SyncAgentAttachments()
@@ -293,7 +279,7 @@ func (w *Controller) renderLeafPaneActionItems(
 			wl.ToggleZoom(blk.ID)
 		})
 	}
-	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
+	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.SessionWindows()) <= 1) {
 		addAction(headerActionTone, "close-"+blk.ID, kit.CloseIcon, tx.LayoutClosePane(), func() {
 			if blk.Kind == kit.BlockKindSwarmBoard {
 				w.host.CloseSwarmBoardBlock(blk)
@@ -467,21 +453,4 @@ func (w *Controller) renderCompactLeafInspectorPills(c *ui.Context, hc *leafHead
 			w.host.RDOpenForBlock(blk.ID)
 		})
 	}
-}
-
-// renderBotChatHeaderActions puts New chat and the bot page ahead of a bot
-// chat's thread actions.
-func (w *Controller) renderBotChatHeaderActions(c *ui.Context, hc *leafHeaderCtx, gap float32) {
-	p, tx, blk, tone := hc.p, hc.tx, hc.blk, hc.headerActionTone
-	sessID := blk.SessionID
-	ui.Row(c.Key("bot-hdr-actions-" + blk.ID)).Shrink(0).Gap(gap).AlignItems(ui.Center).Children(func() {
-		kit.LeafAction(c, p, tone, "bot-new-chat-"+blk.ID, kit.SquarePenIcon, tx.BotsNewChat(), func() {
-			w.TouchHapticSelection(c)
-			w.host.BotNewChat(sessID)
-		})
-		kit.LeafAction(c, p, tone, "bot-page-"+blk.ID, kit.BotIcon, tx.BotsActivity(), func() {
-			w.TouchHapticSelection(c)
-			w.host.OpenBotActivity(sessID)
-		})
-	})
 }

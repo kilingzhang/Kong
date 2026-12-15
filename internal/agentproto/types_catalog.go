@@ -553,6 +553,8 @@ type PendingRequest struct {
 	ToolName               string              `json:"toolName,omitempty"`
 	ToolNamespace          string              `json:"toolNamespace,omitempty"`
 	ToolArguments          string              `json:"toolArguments,omitempty"`
+	// Review is set on a request of a bot that Auto Review leaves to the user.
+	Review                 *RequestReview              `json:"review,omitempty"`
 	ForwardedToDispatcher  bool                        `json:"forwardedToDispatcher,omitempty"`
 	HandlerAttribution     string                      `json:"handlerAttribution,omitempty"`
 	SubagentSessionID      string                      `json:"subagentSessionId,omitempty"`
@@ -566,6 +568,11 @@ type RequestDecision struct {
 	GrantScope         string              `json:"grantScope,omitempty"`
 	RememberForProject bool                `json:"rememberForProject,omitempty"`
 	RulePattern        string              `json:"rulePattern,omitempty"`
+	// AlwaysAllow saves the rule an Auto Review card offers, along with
+	// accepting, or opens the computer the card is about to bots.
+	AlwaysAllow bool `json:"alwaysAllow,omitempty"`
+	// NeverAllow closes the computer the card is about to bots, along with declining.
+	NeverAllow         bool                `json:"neverAllow,omitempty"`
 	Answers            map[string][]string `json:"answers,omitempty"`
 	HandlerAttribution string              `json:"handlerAttribution,omitempty"`
 	SkipTranslation    bool                `json:"skip_translation,omitempty"`

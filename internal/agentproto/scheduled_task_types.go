@@ -185,9 +185,6 @@ type ScheduledTask struct {
 	LastRunError       string                         `json:"last_run_error,omitempty"`
 	RunCount           int                            `json:"run_count"`
 	Webhook            *ScheduledTaskWebhookEndpoint  `json:"webhook,omitempty"`
-	// BotID makes the task a routine of that bot: it runs in the bot's folder,
-	// either in the bot chat (continue) or as bot work (new_thread).
-	BotID string `json:"bot_id,omitempty"`
 }
 
 // ScheduledTaskListResult is returned by list and broadcast on changes.
@@ -220,8 +217,6 @@ type ScheduledTaskUpsertInput struct {
 	RuntimeMode        string                         `json:"runtime_mode,omitempty"`
 	CreatedBy          string                         `json:"created_by,omitempty"`
 	CreationSource     string                         `json:"creation_source,omitempty"`
-	// BotID makes a new task a routine of that bot. A task's bot never changes.
-	BotID string `json:"bot_id,omitempty"`
 }
 
 // ScheduledTaskSetEnabledInput toggles a task's enabled state.

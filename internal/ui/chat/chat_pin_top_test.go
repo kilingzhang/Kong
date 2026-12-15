@@ -2,7 +2,10 @@ package chat
 
 import (
 	"math"
+	"slices"
 	"testing"
+
+	"kong/internal/agentproto"
 )
 
 func TestPinnedMessageGivesWayToANewerPromptedTurn(t *testing.T) {
@@ -11,7 +14,7 @@ func TestPinnedMessageGivesWayToANewerPromptedTurn(t *testing.T) {
 	}
 	answer := AgentTurnSegment{AnswerItem: &AgentRenderItem{ID: "a", Kind: "assistant"}}
 	mine := [][]AgentTurnSegment{{user("u1"), answer}, {user("u2"), answer}}
-	routineAfter := append(mine, []AgentTurnSegment{user("routine"), answer})
+	routineAfter := slices.Concat(mine, [][]AgentTurnSegment{{user("goal step"), answer}})
 	for _, c := range []struct {
 		name  string
 		turns [][]AgentTurnSegment
@@ -19,8 +22,8 @@ func TestPinnedMessageGivesWayToANewerPromptedTurn(t *testing.T) {
 		want  bool
 	}{
 		{"the pinned message starts the latest turn", mine, "u2", false},
-		{"a routine started a turn after the pinned message", routineAfter, "u2", true},
-		{"a reply with no new prompt keeps the pin", append(mine, []AgentTurnSegment{answer}), "u2", false},
+		{"a goal's next step started a turn after the pinned message", routineAfter, "u2", true},
+		{"a reply with no new prompt keeps the pin", slices.Concat(mine, [][]AgentTurnSegment{{answer}}), "u2", false},
 		{"a message still in the outbox keeps the pin", routineAfter, "outbox-u3", false},
 		{"no pin", routineAfter, "", false},
 	} {
@@ -66,12 +69,12 @@ func TestReturningPaneKeepsThePinnedMessage(t *testing.T) {
 		return AgentTurnSegment{UserItem: &AgentRenderItem{ID: key, Kind: "user"}}
 	}
 	same := [][]AgentTurnSegment{{user("u1")}, {user("u2")}}
-	settlePinForTurns(back, same)
+	settlePinForTurns(back, nil, agentproto.Session{}, same)
 	if back.Creating.PinnedBottom || back.Scroll.Y != 300 || back.ScrollAnchor.RestoredPinKey != "" {
 		t.Fatalf("nothing new arrived, so the pane should open where it was: bottom=%v y=%v", back.Creating.PinnedBottom, back.Scroll.Y)
 	}
 	restoreAgentPaneDraftFromSession(back, sv)
-	settlePinForTurns(back, append(same, []AgentTurnSegment{user("routine")}))
+	settlePinForTurns(back, nil, agentproto.Session{}, append(same, []AgentTurnSegment{user("goal step")}))
 	if !back.Creating.PinnedBottom || back.Scroll.Y != math.MaxFloat32 {
 		t.Fatalf("a report that arrived while away should open at the bottom: bottom=%v y=%v", back.Creating.PinnedBottom, back.Scroll.Y)
 	}

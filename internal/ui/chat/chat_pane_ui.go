@@ -71,7 +71,7 @@ func (a *Controller) RenderAgentChatBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 			return
 		}
 
-		colMaxW := a.Host.AgentChatColumnMaxWidth(paneW)
+		colMaxW := a.chatColumnMaxWidth(sess, paneW)
 		sidePad := float32(16)
 		lane := a.Host.ResolveTDChatLane(c, blk, paneW, sidePad, colMaxW)
 		rf := &pv.MdLayout.ResizeFreeze

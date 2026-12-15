@@ -17,9 +17,9 @@ import (
 	"kong/internal/kongrpc"
 )
 
-// A bot on one computer sees the sessions on the user's other computers in
-// its heartbeat and its session list, and reads them where they live. Other
-// sessions keep to their own computer.
+// A bot on one computer hears about the sessions on the user's other
+// computers, lists them, and reads them where they live. Other sessions keep
+// to their own computer.
 func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -64,11 +64,8 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	bot, err := srvA.agent.UpsertBot(ctx, agentproto.BotUpsertInput{
-		Name: "Watcher", Profile: agentproto.NewUserSelectionProfile(agentproto.EngineFake, "", "", ""),
-		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite, DecidesFor: agentproto.BotDecidesOwnWork,
-		QuietHours: agentproto.DefaultBotQuietHours(), Enabled: true,
-	})
+	name, engine := "Watcher", agentproto.NewUserSelectionProfile(agentproto.EngineFake, "", "", "")
+	bot, err := srvA.agent.UpsertBot(ctx, agentproto.BotUpsertInput{Name: &name, Profile: &engine})
 	if err != nil {
 		t.Fatalf("UpsertBot: %v", err)
 	}
@@ -84,13 +81,18 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 		t.Fatal("B has no name")
 	}
 
-	// The heartbeat's source.
+	// What bots watch: B's sessions with their projects, and both computers.
 	var heard bool
 	for _, peer := range srvA.transports.peerHub.peerSessionLists() {
-		heard = heard || (peer.Name == nameB && slices.ContainsFunc(peer.Sessions, func(s agentproto.Session) bool { return s.ID == sessB.ID }))
+		heard = heard || (peer.Name == nameB && slices.ContainsFunc(peer.Sessions, func(s agentproto.Session) bool { return s.ID == sessB.ID }) &&
+			slices.ContainsFunc(peer.Projects, func(p agentproto.Project) bool { return p.ID == projB.ID }))
 	}
 	if !heard {
-		t.Fatalf("heartbeat sessions miss B's session: %+v", srvA.transports.peerHub.peerSessionLists())
+		t.Fatalf("watched sessions miss B's session: %+v", srvA.transports.peerHub.peerSessionLists())
+	}
+	devices := srvA.transports.peerHub.botDevices()
+	if len(devices) != 2 || !devices[0].Self || devices[0].Name == "" || devices[1].Name != nameB || !devices[1].Online {
+		t.Fatalf("devices = %+v, want this computer and B online", devices)
 	}
 
 	// The bot's session list, with the computer each session is on.
@@ -186,25 +188,22 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 	}
 }
 
-// Only a session that starts waiting on the user, or waits on a new
-// request, wakes the heartbeat early.
-func TestNewlyWaitingSessions(t *testing.T) {
-	waiting := func(id, req string) agentproto.Session {
-		return agentproto.Session{ID: id, PendingCount: 1, TopPending: &agentproto.PendingRequestSummary{ID: req}}
-	}
-	before := agentproto.IndexSnapshot{Sessions: []agentproto.Session{waiting("a", "r1"), {ID: "b"}, waiting("c", "r3")}}
-	delta := agentproto.IndexDelta{UpsertedSessions: []agentproto.Session{
-		waiting("a", "r1"),        // same request
-		waiting("b", "r2"),        // started waiting
-		waiting("c", "r4"),        // a new request
-		{ID: "d", Title: "quiet"}, // not waiting
-		waiting("e", "r5"),        // new and waiting
-	}}
-	var got []string
-	for _, s := range newlyWaitingSessions(before, delta) {
-		got = append(got, s.ID)
-	}
-	if !slices.Equal(got, []string{"b", "c", "e"}) {
-		t.Fatalf("newly waiting = %v, want b c e", got)
+// Only a session that is not at work has news for bots.
+func TestSettlesSession(t *testing.T) {
+	running := agentproto.Session{ID: "a", Status: "running"}
+	waiting := agentproto.Session{ID: "b", Status: "running", PendingCount: 1}
+	for _, tc := range []struct {
+		name string
+		up   []agentproto.Session
+		want bool
+	}{
+		{"nothing", nil, false},
+		{"at work", []agentproto.Session{running}, false},
+		{"waiting on the user", []agentproto.Session{running, waiting}, true},
+		{"done", []agentproto.Session{{ID: "c", Status: "idle"}}, true},
+	} {
+		if got := settlesSession(agentproto.IndexDelta{UpsertedSessions: tc.up}); got != tc.want {
+			t.Errorf("%s: settlesSession = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

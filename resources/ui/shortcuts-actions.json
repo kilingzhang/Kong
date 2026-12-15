@@ -161,6 +161,13 @@
     "default": "ctrl+cmd+m"
   },
   {
+    "id": "bots.apps",
+    "category": "Session",
+    "title": "Connect Apps",
+    "description": "give your Bots mail, calendar, issues, and other apps",
+    "default": "cmd+shift+m"
+  },
+  {
     "id": "client.tab.new",
     "category": "Tab",
     "title": "New Tab",

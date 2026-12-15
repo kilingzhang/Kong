@@ -547,7 +547,11 @@ func (h *botsHost) ServerLabel(sid string) string { return h.a.gwMgr().ServerLab
 
 func (a *app) bots() *agentchat.BotsController {
 	if a.chatCtrl().State.Bots == nil {
-		a.chatCtrl().State.Bots = agentchat.NewBotsController(&botsHost{scheduledTasksHost{a: a}})
+		bots := agentchat.NewBotsController(&botsHost{scheduledTasksHost{a: a}})
+		bots.OnNotice, bots.OnChanged, bots.OnDeviceApps = a.showBotNotice, a.botListChanged, a.reportBotPresence
+		bots.OnSignInPage, bots.OnSignInDone = a.openAppSignIn, a.closeAppSignIn
+		bots.OnBotComputer = func(sid string) { a.settingsCtrl().BotComputerChanged(sid) }
+		a.chatCtrl().State.Bots = bots
 	}
 	return a.chatCtrl().State.Bots
 }

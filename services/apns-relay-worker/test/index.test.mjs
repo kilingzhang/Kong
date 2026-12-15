@@ -286,3 +286,54 @@ test("rejects oversized request bodies before buffering them", async () => {
   assert.equal(streamedResp.status, 413);
   assert.deepEqual(await streamedResp.json(), { ok: false, reason: "request_too_large" });
 });
+
+test("a bot's alert goes to the app itself, replaces the bot's last one, and opens its chat", async () => {
+  resetRelayCachesForTests();
+  const { pem } = await generateTestKeyPair();
+  const env = { APNS_PRIVATE_KEY_P8: pem, APNS_KEY_ID: "KEY1234567", APNS_TEAM_ID: "TEAM123456" };
+  const now = 1763800000_000;
+  let sent;
+  const post = (body) =>
+    handleRequest(
+      new Request("https://relay.example/v1/apns/alert", { method: "POST", body: JSON.stringify(body) }),
+      env,
+      {
+        nowMs: () => now,
+        fetchImpl: async (url, init) => {
+          sent = { url, headers: init.headers, body: JSON.parse(init.body) };
+          return new Response("", { status: 200, headers: { "apns-id": "id-1" } });
+        },
+      },
+    );
+  const alert = {
+    token: "ab".repeat(32),
+    title: "Scout",
+    body: "The build failed. Want me to fix it?",
+    link: "kong://session/%40home%2Fsess-1",
+    collapseId: "bot_1a2b",
+  };
+
+  const ok = await post(alert);
+  assert.equal(ok.status, 200);
+  assert.equal(sent.url, `https://api.push.apple.com/3/device/${alert.token}`);
+  assert.equal(sent.headers["apns-push-type"], "alert");
+  assert.equal(sent.headers["apns-topic"], "app.kong");
+  assert.equal(sent.headers["apns-collapse-id"], "bot_1a2b");
+  assert.equal(sent.headers["apns-expiration"], String(now / 1000 + 86400));
+  assert.deepEqual(sent.body, {
+    aps: { alert: { title: "Scout", body: alert.body }, sound: "default", "thread-id": "bot_1a2b" },
+    link: alert.link,
+  });
+
+  for (const [change, reason] of [
+    [{ body: " " }, "invalid_alert"],
+    [{ title: "" }, "invalid_alert"],
+    [{ link: "https://example.com" }, "invalid_deep_link"],
+    [{ collapseId: "two words" }, "invalid_collapse_id"],
+    [{ token: "nope" }, "invalid_token"],
+  ]) {
+    const refused = await post({ ...alert, ...change });
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json()).reason, reason);
+  }
+});

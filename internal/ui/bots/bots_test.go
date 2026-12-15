@@ -1,0 +1,492 @@
+package bots
+
+import (
+	"bytes"
+	"errors"
+	"image/png"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/pixelart"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+func TestMenuItems(t *testing.T) {
+	app := newFakeApp(
+		bot("b1", "Assistant", primary),
+		bot("b2", "Reviewer", func(v *agentproto.BotView) { v.Section = "Work" }),
+		bot("b3", "Triage", func(v *agentproto.BotView) { v.Pinned = true }),
+		bot("b4", "Archivist", func(v *agentproto.BotView) { v.Hidden = true }),
+		bot("b5", "Scout", func(v *agentproto.BotView) { v.Hidden, v.UnreadCount, v.AttentionCount, v.LatestAtMs = true, 1, 1, 5 }),
+		bot("b6", "Reader", func(v *agentproto.BotView) { v.Hidden, v.LatestAtMs = true, 5 }),
+	)
+	ctl := New(app)
+	find := func(id string) agentchat.BotEntry {
+		e, _ := app.bots.Find(kit.LocalServerID, id)
+		return e
+	}
+	const always = "Edit name and picture | Start over | Duplicate"
+	for id, want := range map[string]string{
+		"b1": always + " | - | Choose another main Bot | Delete",
+		"b2": "Pin to top | - | " + always + " | Move out of Work | Move to new section | - | Hide | Delete",
+		"b3": "Unpin | - | " + always + " | Move to Work | Move to new section | - | Hide | Delete",
+		"b4": always + " | - | Unhide | Delete",
+		"b5": "Mark as Read | - | " + always + " | - | Unhide | Delete",
+		"b6": "Mark as unread | - | " + always + " | - | Unhide | Delete",
+	} {
+		if got := labels(ctl.MenuItems(tx, find(id))); got != want {
+			t.Errorf("menu of %s = %s\nwant %s", id, got, want)
+		}
+	}
+
+	run(t, ctl.MenuItems(tx, find("b5")), tx.AgentMarkSessionRead())
+	run(t, ctl.MenuItems(tx, find("b6")), tx.BotsMarkUnread())
+	if !slices.Equal(app.marked, []string{"chat-b5 false", "chat-b6 true"}) {
+		t.Fatalf("marked = %q", app.marked)
+	}
+	run(t, ctl.MenuItems(tx, find("b3")), tx.BotsUnpin())
+	run(t, ctl.MenuItems(tx, find("b3")), tx.BotsMoveTo("Work"))
+	run(t, ctl.MenuItems(tx, find("b1")), tx.BotsDuplicate())
+	run(t, ctl.sectionMenuItems(tx, "Work"), tx.BotsSectionRemove())
+	calls := strings.Join(app.takeCalls(), "\n")
+	for _, want := range []string{`upsert {"id":"b3","pinned":false}`, `duplicate {"id":"b1","name":"Assistant copy"}`, `"section":"Work"`} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("calls miss %s:\n%s", want, calls)
+		}
+	}
+	if len(app.toasts) != 0 {
+		t.Fatalf("toasts=%q", app.toasts)
+	}
+}
+
+// The list reads like a messenger: the main Bot and the pinned ones on top,
+// then what each of the others said last.
+func TestRosterListsAndOpensBots(t *testing.T) {
+	app := newFakeApp(
+		bot("b1", "Assistant", primary),
+		bot("b2", "Reviewer", func(v *agentproto.BotView) { v.LatestText, v.UnreadCount = "Two findings in the login page.", 1 }),
+		bot("b3", "Triage", func(v *agentproto.BotView) { v.Pinned, v.AttentionCount = true, 1 }),
+		bot("b4", "Scout", func(v *agentproto.BotView) { v.State = agentproto.BotStateWorking }),
+		bot("b5", "Archivist", func(v *agentproto.BotView) { v.Hidden, v.LatestText = true, "Nothing to file." }),
+	)
+	app.step = "Reads the news"
+	ctl := New(app)
+	tt := show(t, app, ctl, "chat-b1")
+	for _, want := range []string{"Two findings in the login page.", "Reads the news", tx.BotsStateNeedsYou()} {
+		if !tt.HasText(want) {
+			t.Errorf("%q is missing, texts=%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("Archivist") {
+		t.Error("a hidden Bot shows in the list")
+	}
+	click(t, tt, ui.RoleButton, tx.BotsHidden())
+	if !tt.HasText("Nothing to file.") {
+		t.Errorf("the hidden Bots did not open, texts=%v", tt.Texts())
+	}
+	click(t, tt, ui.RoleButton, "Reviewer")
+	if app.shown != "chat-b2" || !tt.HasText("chat chat-b2") {
+		t.Fatalf("shown = %q", app.shown)
+	}
+
+	// Enter opens the first Bot found.
+	click(t, tt, ui.RoleTextField, tx.BotsSearch())
+	tt.Type("sco")
+	frames(tt)
+	if tt.HasText("Two findings in the login page.") || !tt.HasText("Scout") {
+		t.Fatalf("texts = %v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	frames(tt)
+	if app.shown != "chat-b4" || ctl.roster.query != "" {
+		t.Fatalf("shown = %q, query = %q", app.shown, ctl.roster.query)
+	}
+}
+
+// The first Bot asks for its name and its look in its own chat.
+func TestMeetingTheMainBot(t *testing.T) {
+	app := newFakeApp()
+	ctl := New(app)
+	tt := show(t, app, ctl, "")
+	for _, want := range []string{tx.BotsMeetMainHello(), tx.BotsMeetMainAsk(), tx.BotsSayHello()} {
+		if want != tx.BotsSayHello() && !tt.HasText(want) {
+			t.Fatalf("%q is missing, texts=%v", want, tt.Texts())
+		}
+	}
+	if app.calls != nil {
+		t.Fatalf("nothing is made before the user agrees, calls=%q", app.calls)
+	}
+	shot(tt, "bots-meet-main.png")
+	retype(t, tt, tx.BotsFieldName(), "Momo")
+	click(t, tt, ui.RoleRadio, tx.BotsShapeName("owl"))
+	if app.fail["upsert"] = errors.New("the computer is asleep"); true {
+		click(t, tt, ui.RoleButton, tx.BotsMeetDone())
+	}
+	if !tt.HasText("the computer is asleep") || !app.meeting {
+		t.Fatalf("a failure should stay in the meeting, texts=%v", tt.Texts())
+	}
+	delete(app.fail, "upsert")
+	click(t, tt, ui.RoleButton, tx.BotsMeetDone())
+	calls := app.takeCalls()
+	if len(calls) != 1 || !strings.Contains(calls[0], `"name":"Momo"`) || !strings.Contains(calls[0], `"shape":"owl"`) || !strings.Contains(calls[0], `"primary":true`) {
+		t.Fatalf("calls = %q", calls)
+	}
+	if app.shown != "chat-new" || ctl.meet != nil || ctl.Meeting() {
+		t.Fatalf("shown = %q, meeting = %v", app.shown, ctl.meet)
+	}
+}
+
+// Another Bot starts the same way, waits in the list, and can be dropped.
+func TestMeetingAnotherBot(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", primary))
+	ctl := New(app)
+	tt := show(t, app, ctl, "chat-b1")
+	click(t, tt, ui.RoleButton, tx.BotsNewBot())
+	if !app.meeting || !tt.HasText(tx.BotsMeetHello()) || !tt.HasText(tx.BotsSayHello()) {
+		t.Fatalf("meeting = %v, texts=%v", app.meeting, tt.Texts())
+	}
+	click(t, tt, ui.RoleButton, tx.BotsMeetDone())
+	if !tt.HasText(tx.BotsNameRequired()) {
+		t.Fatalf("a Bot needs a name, texts=%v", tt.Texts())
+	}
+	retype(t, tt, tx.BotsFieldName(), "assistant")
+	click(t, tt, ui.RoleButton, tx.BotsMeetDone())
+	if !tt.HasText(tx.BotsNameTaken()) || len(app.calls) != 0 {
+		t.Fatalf("a taken name should be refused, texts=%v calls=%q", tt.Texts(), app.calls)
+	}
+
+	// It waits while the user looks at another chat.
+	click(t, tt, ui.RoleButton, "Assistant")
+	if app.meeting || !tt.HasText(tx.BotsSayHello()) {
+		t.Fatalf("meeting = %v, texts=%v", app.meeting, tt.Texts())
+	}
+	click(t, tt, ui.RoleButton, "assistant")
+	retype(t, tt, tx.BotsFieldName(), "Scout")
+	if tt.HasText(tx.BotsNameTaken()) {
+		t.Fatal("a new name should clear the error")
+	}
+	app.picture = testPNG(20, 20)
+	click(t, tt, ui.RoleButton, tx.BotsPictureUpload())
+	shot(tt, "bots-meet-picture.png")
+	click(t, tt, ui.RoleButton, tx.BotsMeetDone())
+	calls := app.takeCalls()
+	if len(calls) != 2 || !strings.Contains(calls[0], `"name":"Scout"`) || strings.Contains(calls[0], `"primary":true`) || !strings.HasPrefix(calls[1], `avatar.set {"id":"new"`) {
+		t.Fatalf("calls = %.300q", calls)
+	}
+	if app.shown != "chat-new" {
+		t.Fatalf("the new Bot's chat should open, shown=%q", app.shown)
+	}
+
+	click(t, tt, ui.RoleButton, tx.BotsNewBot())
+	run(t, app.menus["bots-meet-menu"](), tx.BotsMeetDrop())
+	frames(tt)
+	if app.shown != "chat-b1" || ctl.meet != nil || tt.HasText(tx.BotsSayHello()) {
+		t.Fatalf("shown = %q, meeting = %v", app.shown, ctl.meet)
+	}
+}
+
+func TestProfileEditsTheLook(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", primary), bot("b2", "Reviewer", nil))
+	ctl := New(app)
+	tt := show(t, app, ctl, "chat-b2")
+	click(t, tt, ui.RoleButton, "Reviewer") // the row, or the name above the chat
+	if !ctl.profileOpen {
+		ctl.SetProfileOpen(true)
+		frames(tt)
+	}
+	shot(tt, "bots-profile.png")
+	run(t, app.menus["bot-profile-menu-"+kit.LocalServerID+"/b2"](), tx.BotsEditLook())
+	frames(tt)
+	shot(tt, "bots-profile-edit.png")
+
+	// Nothing changes until the user saves.
+	retype(t, tt, tx.BotsFieldName(), "Nobody")
+	click(t, tt, ui.RoleButton, tx.BotsCancel())
+	if calls := app.takeCalls(); len(calls) != 0 || tt.HasText("Nobody") {
+		t.Fatalf("calls = %q", calls)
+	}
+	click(t, tt, ui.RoleButton, tx.BotsEditLook())
+	retype(t, tt, tx.BotsFieldName(), " assistant ")
+	click(t, tt, ui.RoleButton, tx.BotsSave())
+	if !tt.HasText(tx.BotsNameTaken()) || len(app.calls) != 0 {
+		t.Fatalf("a taken name should be refused, texts=%v calls=%q", tt.Texts(), app.calls)
+	}
+	retype(t, tt, tx.BotsFieldName(), "Reviewer")
+	retype(t, tt, tx.BotsFieldJob(), "Reviews every PR")
+	click(t, tt, ui.RoleRadio, tx.BotsShapeName("owl"))
+	click(t, tt, ui.RoleButton, tx.BotsSave())
+	calls := app.takeCalls()
+	if len(calls) != 1 || !strings.HasPrefix(calls[0], `upsert {"id":"b2"`) || !strings.Contains(calls[0], `"label":"Reviews every PR"`) ||
+		!strings.Contains(calls[0], `"shape":"owl"`) || strings.Contains(calls[0], `"name"`) {
+		t.Fatalf("calls = %q", calls)
+	}
+
+	click(t, tt, ui.RoleButton, tx.BotsEditLook())
+	app.picture = []byte("not a picture")
+	click(t, tt, ui.RoleButton, tx.BotsPictureUpload())
+	if len(app.toasts) != 1 || !strings.Contains(app.toasts[0], tx.BotsPictureUnreadable()) {
+		t.Fatalf("toasts = %q", app.toasts)
+	}
+	app.picture = testPNG(40, 20)
+	click(t, tt, ui.RoleButton, tx.BotsPictureUpload())
+	click(t, tt, ui.RoleButton, tx.BotsSave())
+	if calls := app.takeCalls(); len(calls) != 1 || !strings.HasPrefix(calls[0], `avatar.set {"id":"b2"`) {
+		t.Fatalf("calls = %.200q", calls)
+	}
+	if ctl.page(app.bots.All()[1]).edit != nil {
+		t.Fatal("the fields stay open after saving")
+	}
+}
+
+func TestStartOverAndDeleteAskFirst(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", primary), bot("b2", "Reviewer", nil))
+	ctl := New(app)
+	tt := show(t, app, ctl, "chat-b1")
+	menu := app.menus["bots-menu-"+kit.LocalServerID+"/b2"]
+	run(t, menu(), tx.BotsStartOver())
+	frames(tt)
+	if !tt.HasText(tx.BotsStartOverTitle("Reviewer")) || len(app.calls) != 0 {
+		t.Fatalf("starting over should ask first, texts=%v", tt.Texts())
+	}
+	shot(tt, "bots-start-over.png")
+	click(t, tt, ui.RoleButton, tx.BotsStartOver())
+	if calls := app.takeCalls(); !slices.Equal(calls, []string{`new_chat {"id":"b2"}`}) || app.shown != "chat-b2" || ctl.confirm.open {
+		t.Fatalf("calls = %q, shown = %q", calls, app.shown)
+	}
+
+	run(t, menu(), tx.BotsDelete())
+	frames(tt)
+	if !tt.HasText(tx.BotsDeleteConfirmTitle("Reviewer")) {
+		t.Fatalf("delete should ask first, texts=%v", tt.Texts())
+	}
+	shot(tt, "bots-delete.png")
+	click(t, tt, ui.RoleButton, tx.BotsDeleteAction())
+	if calls := app.takeCalls(); !slices.Equal(calls, []string{`delete {"id":"b2"}`}) || ctl.confirm.open {
+		t.Fatalf("calls = %q, asking = %v", calls, ctl.confirm.open)
+	}
+	if app.shown != "chat-b1" {
+		t.Fatalf("the main Bot's chat should take the place of the deleted one, shown %q", app.shown)
+	}
+}
+
+// TestAvatarPicture keeps the middle of a wide picture.
+func TestAvatarPicture(t *testing.T) {
+	out, err := avatarPicture(testPNG(400, 200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(out))
+	if err != nil || img.Bounds().Dx() != avatarSide || img.Bounds().Dy() != avatarSide {
+		t.Fatalf("picture = %v %v", img, err)
+	}
+	for _, x := range []int{4, avatarSide / 2, avatarSide - 5} {
+		if r, _, b, _ := img.At(x, 100).RGBA(); r > 0x1000 || b < 0xf000 {
+			t.Fatalf("x=%d shows the cut-off side", x)
+		}
+	}
+	if _, err := avatarPicture([]byte("no")); err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+func TestChooseAndReplaceTheMainBot(t *testing.T) {
+	app := newFakeApp(bot("b1", "Reviewer", func(v *agentproto.BotView) { v.Label = "Reviews every PR" }), bot("b2", "Triage", nil))
+	ctl := New(app)
+	tt := show(t, app, ctl, "")
+	click(t, tt, ui.RoleButton, tx.BotsIntroChoose())
+	if !tt.HasText(tx.BotsPrimaryChooseTitle()) {
+		t.Fatalf("texts=%v", tt.Texts())
+	}
+	click(t, tt, ui.RoleRadio, "Triage")
+	shot(tt, "bots-choose-primary.png")
+	app.fail["set_primary"] = errors.New("the computer is asleep")
+	click(t, tt, ui.RoleButton, tx.BotsConfirm())
+	if !ctl.choose.open || !tt.HasText("the computer is asleep") {
+		t.Fatalf("a failure should stay in the dialog, texts=%v", tt.Texts())
+	}
+	delete(app.fail, "set_primary")
+	click(t, tt, ui.RoleButton, tx.BotsConfirm())
+	if calls := app.takeCalls(); ctl.choose.open || !slices.Equal(calls, []string{`set_primary {"id":"b2"}`}) || app.shown != "chat-b2" {
+		t.Fatalf("open=%v calls=%q shown=%q", ctl.choose.open, calls, app.shown)
+	}
+
+	app.change(func(list []agentproto.BotView) { list[1].Primary = true })
+	ctl.OpenChooseMain()
+	frames(tt)
+	if !tt.HasText(tx.BotsPrimaryReplaceDesc("Triage")) {
+		t.Fatalf("texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleRadio, "Triage"); ok {
+		t.Fatal("the current main Bot is not a choice")
+	}
+}
+
+func TestRoutinePage(t *testing.T) {
+	ms := time.Now().UnixMilli()
+	hook := agentproto.BotRoutineView{BotRoutine: agentproto.BotRoutine{
+		ID: "rt_1", BotID: "b1", Name: "Deploy watch", Enabled: true, Instruction: "Read the deploy result and tell me when it failed.",
+		Triggers: []agentproto.BotTrigger{{Type: agentproto.BotTriggerWebhook, Filter: "production only"}},
+	}}
+	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) { v.Primary, v.Routines = true, []agentproto.BotRoutineView{hook} }))
+	app.detail = agentproto.BotRoutineDetail{BotRoutineView: hook, Webhook: &agentproto.BotWebhook{URL: "https://studio.example/hooks/bots/rt_1", Key: "k-123"},
+		Runs: []agentproto.BotRoutineRun{
+			{ID: "run_2", Status: agentproto.BotRunRunning, Cause: agentproto.BotRunTest, StartedAtMs: ms},
+			{ID: "run_1", Status: agentproto.BotRunFailed, Cause: agentproto.BotTriggerWebhook, Error: "Codex is signed out.", StartedAtMs: ms - 60_000},
+		}}
+	ctl := New(app)
+	tt := show(t, app, ctl, "chat-b1")
+	click(t, tt, ui.RoleButton, tx.BotsScreen())
+	click(t, tt, ui.RoleButton, "Deploy watch")
+	for _, want := range []string{hook.Instruction, tx.BotsWhenWebhook() + " · " + tx.BotsWhenFilter("production only"), "Authorization: Bearer k-123", tx.BotsRunCause("webhook"), "Codex is signed out."} {
+		if !tt.HasText(want) {
+			t.Fatalf("%q is missing, texts=%v", want, tt.Texts())
+		}
+	}
+	shot(tt, "bots-routine-webhook.png")
+	click(t, tt, ui.RoleButton, tx.BotsCopyItem(tx.BotsWebhookAddress()))
+	if tt.Clipboard() != "https://studio.example/hooks/bots/rt_1" {
+		t.Fatalf("clipboard = %q", tt.Clipboard())
+	}
+
+	click(t, tt, ui.RoleButton, tx.BotsRoutineTest())
+	click(t, tt, ui.RoleButton, tx.BotsRoutinePause())
+	click(t, tt, ui.RoleButton, tx.BotsRoutineEdit())
+	if calls := app.takeCalls(); !slices.Equal(calls, []string{`routines.test {"id":"rt_1"}`, `routines.enable {"id":"rt_1","enabled":false}`}) {
+		t.Fatalf("calls = %q", calls)
+	}
+	if !slices.Equal(app.drafts, []string{"chat-b1: " + tx.BotsRoutineEditDraft("Deploy watch")}) || !tt.HasText(tx.BotsRoutineResume()) {
+		t.Fatalf("drafts = %q, texts=%v", app.drafts, tt.Texts())
+	}
+
+	click(t, tt, ui.RoleButton, tx.BotsRoutineDelete())
+	click(t, tt, ui.RoleButton, tx.BotsDeleteAction())
+	if calls := app.takeCalls(); !slices.Equal(calls, []string{`routines.delete {"id":"rt_1"}`}) || ctl.pages[kit.LocalServerID+"/b1"].routineID != "" {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
+// The profile says when routines run next, and switches them without leaving.
+func TestProfileListsRoutines(t *testing.T) {
+	daily := agentproto.BotRoutineView{BotRoutine: agentproto.BotRoutine{
+		ID: "rt_1", BotID: "b1", Name: "Morning brief", Enabled: true, Instruction: "Sum up my day.",
+		Triggers: []agentproto.BotTrigger{{Type: agentproto.BotTriggerSchedule, EveryMinutes: 30}},
+	}}
+	broken := daily
+	broken.ID, broken.Name, broken.LastRun = "rt_2", "Rent reminder", &agentproto.BotRoutineRun{Status: agentproto.BotRunFailed, Error: agentproto.BotRunErrLimit}
+	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) { v.Primary, v.Routines = true, []agentproto.BotRoutineView{daily, broken} }))
+	ctl := New(app)
+	ctl.SetProfileOpen(true)
+	tt := show(t, app, ctl, "chat-b1")
+	if !tt.HasText(tx.BotsMainRole()) || !tt.HasText(kit.BotRoutineWhen(tx, daily.BotRoutine, "UTC")) || !tt.HasText(tx.BotsRunErrorLimit()) {
+		t.Fatalf("texts=%v", tt.Texts())
+	}
+	run(t, app.menus["bot-routine-menu-rt_1"](), tx.BotsRoutinePause())
+	frames(tt)
+	if calls := app.takeCalls(); !slices.Equal(calls, []string{`routines.enable {"id":"rt_1","enabled":false}`}) || !tt.HasText(tx.BotsRoutinePaused()) {
+		t.Fatalf("calls = %q, texts=%v", calls, tt.Texts())
+	}
+
+	// Next time it opens on the Bot, not on a routine looked at earlier.
+	click(t, tt, ui.RoleButton, "Morning brief")
+	click(t, tt, ui.RoleButton, tx.BotsProfileClose())
+	if ctl.profileOpen {
+		t.Fatal("the profile stays open")
+	}
+	click(t, tt, ui.RoleButton, tx.BotsScreen())
+	if !tt.HasText("Rent reminder") {
+		t.Fatalf("texts=%v", tt.Texts())
+	}
+}
+
+// On the phone the list is the screen, and the profile a page over the chat.
+func TestPhoneListAndProfile(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) { v.Primary, v.AttentionCount = true, 1 }),
+		bot("b2", "Reviewer", func(v *agentproto.BotView) { v.LatestText = "Two findings in the login page." }))
+	ctl := New(app)
+	tt := showPhone(app, ctl)
+	if !tt.HasText("Two findings in the login page.") || !tt.HasText(tx.BotsStateNeedsYou()) || app.asked == 0 {
+		t.Fatalf("asked=%d texts=%v", app.asked, tt.Texts())
+	}
+	click(t, tt, ui.RoleButton, "Reviewer")
+	click(t, tt, ui.RoleButton, "Reviewer")
+	if app.shown != "chat-b2" || !ctl.profileOpen || !tt.HasText(tx.BotsNotifications()) {
+		t.Fatalf("shown=%q open=%v texts=%v", app.shown, ctl.profileOpen, tt.Texts())
+	}
+	click(t, tt, ui.RoleButton, tx.BotsProfileClose())
+	if ctl.profileOpen || tt.HasText(tx.BotsNotifications()) {
+		t.Fatal("the profile stays open")
+	}
+}
+
+func TestWaitingBots(t *testing.T) {
+	app := newFakeApp(
+		bot("b1", "Assistant", func(v *agentproto.BotView) { v.Primary, v.UnreadCount = true, 3 }),
+		bot("b2", "Triage", func(v *agentproto.BotView) { v.AttentionCount = 2 }),
+		bot("b3", "Reviewer", nil),
+	)
+	if n, attention := New(app).Waiting(); n != 2 || attention != 1 {
+		t.Fatalf("waiting = %d bots, %d need the user", n, attention)
+	}
+	if list := waiting(app.bots.All()); list[0].Name != "Triage" || list[1].Name != "Assistant" {
+		t.Fatalf("first is %q", list[0].Name)
+	}
+}
+
+func TestWebhookSaysWhenOnlyTheLocalNetworkReachesIt(t *testing.T) {
+	for address, public := range map[string]bool{
+		"":                                  false,
+		"http://localhost:3425/api/hooks/a": false,
+		"http://127.0.0.1:3425/api/hooks/a": false,
+		"http://192.168.1.8:3425/api/hooks": false,
+		"http://100.90.1.2:3425/api/hooks":  false,
+		"http://[fd00::1]:3425/api/hooks":   false,
+		"http://8.8.8.8/api/hooks/a":        true,
+		"https://studio.example/api/hooks":  true,
+	} {
+		if got := publicAddress(address); got != public {
+			t.Errorf("publicAddress(%q) = %v, want %v", address, got, public)
+		}
+	}
+}
+
+// Every avatar name the app stores has its own drawing or ink.
+func TestEveryAvatarNameIsDrawn(t *testing.T) {
+	for _, shape := range agentproto.BotAvatarShapes {
+		if !pixelart.HasBotShape(shape) {
+			t.Errorf("no drawing for %q", shape)
+		}
+	}
+	inks := map[ui.Color]string{}
+	for _, color := range agentproto.BotAvatarColors {
+		ink := pixelart.BotInk(color, false)
+		if other := inks[ink]; other != "" {
+			t.Errorf("%q and %q share an ink", other, color)
+		}
+		inks[ink] = color
+	}
+}
+
+// Kong's own reasons come in the app's language, what an engine said stays as it is.
+func TestRunErrorIsInTheAppsLanguage(t *testing.T) {
+	tx := locales.In("zh-Hans")
+	for _, text := range []string{
+		agentproto.BotRunErrLimit, agentproto.BotRunErrRestart, agentproto.BotRunErrStopped,
+		agentproto.BotRunErrMissed, agentproto.BotRunErrEngine, agentproto.BotRunErrPassed,
+	} {
+		if got := runError(tx, text); got == text || got == "" {
+			t.Errorf("%q = %q, want it in Chinese", text, got)
+		}
+		if got := runError(locales.In("en"), text); got != text {
+			t.Errorf("%q = %q in English", text, got)
+		}
+	}
+	if got := runError(tx, "402 Payment Required"); got != "402 Payment Required" {
+		t.Errorf("an engine's words became %q", got)
+	}
+}

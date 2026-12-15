@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"kong/internal/agentproto"
@@ -239,12 +240,13 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 		if len(res) == 0 {
 			res = json.RawMessage(`{}`)
 		}
-		content := buildMCPCallContent(callParams.Name, res)
-		writeJSONRPCResult(w, req.ID, mcpCallToolResult{
-			Content:           content,
-			StructuredContent: res,
-			IsError:           false,
-		})
+		out := mcpCallToolResult{Content: buildMCPCallContent(callParams.Name, res), StructuredContent: res}
+		if callParams.Name == ToolBrowser || slices.ContainsFunc(out.Content, func(b mcpContentBlock) bool { return b.Type == "image" }) {
+			// Codex gives a model the structured form instead of the blocks,
+			// which would turn a picture into text.
+			out.StructuredContent = nil
+		}
+		writeJSONRPCResult(w, req.ID, out)
 
 	default:
 		writeJSONRPCError(w, req.ID, -32601, fmt.Sprintf("method %q not found", req.Method))
@@ -252,6 +254,19 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 }
 
 func buildMCPCallContent(toolName string, res json.RawMessage) []mcpContentBlock {
+	if toolName == ToolBrowser {
+		var page struct {
+			Text    string `json:"text"`
+			Picture string `json:"picture"`
+		}
+		if json.Unmarshal(res, &page) == nil && page.Text != "" {
+			content := []mcpContentBlock{{Type: "text", Text: page.Text}}
+			if page.Picture != "" {
+				content = append(content, mcpContentBlock{Type: "image", MimeType: "image/jpeg", Data: page.Picture})
+			}
+			return content
+		}
+	}
 	if toolName == ToolDeviceScreenshot {
 		var shot struct {
 			Device     json.RawMessage `json:"device"`

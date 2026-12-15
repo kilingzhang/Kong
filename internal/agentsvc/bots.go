@@ -6,8 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"kong/internal/agentproto"
+	"kong/internal/agentsvc/apphub"
+	"kong/internal/agentsvc/botsecrets"
 	"kong/internal/kongdb"
 	"math/rand/v2"
 	"slices"
@@ -15,54 +16,93 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 )
 
 // botNotifyDelay coalesces bot list broadcasts caused by bursts of session updates.
 const botNotifyDelay = 150 * time.Millisecond
 
-// botManager owns the bots of this host. Bot chats, routines, and decisions are
-// ordinary sessions and scheduled tasks; the manager only keeps the bot records
-// and the per-bot meta (reports, usage, alerts) that spans sessions.
+// botRuntimeMode is how bot chats run: the engine asks, and Auto Review answers.
+const botRuntimeMode = agentproto.RuntimeModeReviewed
+
+// botsProjectName names the hidden project all bot chats live in.
+const botsProjectName = "Bots"
+
+// botManager owns the bots of this host: their records, their routines, and
+// what spans their sessions (latest messages, offers, usage, the check-in).
+// A bot's chat is an ordinary session.
 type botManager struct {
 	mu sync.Mutex
-	// lifeMu keeps giving a bot its heartbeat routine from interleaving with
-	// another such call or with deleting the bot. Taken before mu and the
-	// scheduled task store.
+	// lifeMu keeps creating, changing, and deleting bots from interleaving. Taken before mu.
 	lifeMu            sync.Mutex
 	bots              map[string]*agentproto.Bot
+	routines          map[string]*botRoutineRecord
 	meta              botsMetaDoc
 	files             *botFiles
-	filesRecreated    map[string]bool
+	engine            botEngine
+	review            botReviewState
+	apps              *apphub.Hub
+	secrets           *botsecrets.Store
+	browser           *botBrowserState
+	presence          map[string]botPresence // open apps by client ID
+	told              map[string]botTold     // by chat
+	deviceCalls       map[string]chan agentproto.BotDeviceAnswerInput
 	lastBroadcastJSON string
 	notifyTimer       *time.Timer
-	nudgeTimer        *time.Timer // an early heartbeat waiting for a burst of session events to end
 	peerSessions      func() []PeerSessions
 	peerSearch        func(ctx context.Context, args json.RawMessage) []PeerSearch
+	devices           func() []BotDevice
+	computers         BotComputers
 	closed            bool
+	ctx               context.Context // ends when Kong closes, and everything bots do with it
+	cancel            context.CancelFunc
+	wg                sync.WaitGroup // runs, checks, and the engine loop
 }
 
 // botsMetaDoc is persisted as the bots_meta config value.
 type botsMetaDoc struct {
-	Reports    map[string][]botReportRecord  `json:"reports,omitempty"`
-	Usage      map[string]map[string]int64   `json:"usage,omitempty"` // bot ID -> "YYYY-MM-DD" -> tokens
-	Alerts     []botAlertRecord              `json:"alerts,omitempty"`
-	Heartbeats map[string]*botHeartbeatState `json:"heartbeats,omitempty"` // bot ID -> watch list and what the last heartbeat saw
+	TimeZone string                           `json:"time_zone,omitempty"` // the user's choice; empty follows this computer
+	Activity map[string]*botActivity          `json:"activity,omitempty"`  // by bot ID
+	Offers   map[string][]agentproto.BotOffer `json:"offers,omitempty"`    // by bot ID, oldest first
+	Drafts   map[string][]*botDraft           `json:"drafts,omitempty"`    // by bot ID, oldest first
+	// SecretAsks are the cards that ask for a secret, by bot ID, oldest first.
+	SecretAsks map[string][]agentproto.BotSecretAsk `json:"secret_asks,omitempty"`
+	AppWaits   []botAppWait                         `json:"app_waits,omitempty"`
+	DeviceAsks []botDeviceAsk                       `json:"device_asks,omitempty"`
+	// Handovers are the steps bots asked the user to do in their browser, oldest first.
+	Handovers []*botHandover `json:"handovers,omitempty"`
+	// Notices is what the user was told and has not seen, by bot ID.
+	Notices map[string]*botNotice `json:"notices,omitempty"`
+	// Usage is bot ID -> "YYYY-MM-DD" -> source -> tokens.
+	Usage   map[string]map[string]map[string]int64 `json:"usage_by_source,omitempty"`
+	CheckIn botCheckInState                        `json:"check_in,omitzero"`
+	// OwnTurns are the turns under way that bots started themselves, by chat.
+	OwnTurns map[string]*botOwnTurn       `json:"own_turns,omitempty"`
+	Review   agentproto.BotReviewSettings `json:"review,omitzero"`
+	// Access is how bots may use this computer, empty until the user chose.
+	Access string `json:"access,omitempty"`
 }
 
 func newBotManager(stateDir string) *botManager {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &botManager{
-		bots:           make(map[string]*agentproto.Bot),
-		files:          newBotFiles(stateDir),
-		filesRecreated: make(map[string]bool),
+		ctx:      ctx,
+		cancel:   cancel,
+		bots:     make(map[string]*agentproto.Bot),
+		routines: make(map[string]*botRoutineRecord),
+		told:     make(map[string]botTold),
+		files:    newBotFiles(stateDir),
 	}
 }
 
-// initBots loads bots and repairs anything lost while the server was down:
-// missing files are recreated empty, and a missing chat or own folder is recreated.
+// initBots loads bots and their routines, moves what an older Kong saved to
+// today's shape, repairs anything lost while the server was down, and starts
+// the routine engine.
 func (s *Service) initBots() {
 	m := newBotManager(s.stateDir)
 	s.bots = m
+	s.openBotApps()
+	s.openBotSecrets()
+	s.openBotBrowser("")
 	if s.db == nil {
 		return
 	}
@@ -71,18 +111,25 @@ func (s *Service) initBots() {
 		s.diagEvent("agent", "bots.load_failed", map[string]any{"error": err.Error()})
 		return
 	}
+	var old []oldBot
 	for _, row := range rows {
 		var b agentproto.Bot
 		if json.Unmarshal([]byte(row.DataJSON), &b) != nil || !isSafeBotID(b.ID) {
 			continue
 		}
-		cp := b
-		m.bots[b.ID] = &cp
+		if o, ok := parseOldBot(row.DataJSON, &b); ok {
+			old = append(old, o)
+		}
+		m.bots[b.ID] = &b
 	}
 	if strings.TrimSpace(metaJSON) != "" {
 		_ = json.Unmarshal([]byte(metaJSON), &m.meta)
 	}
+	s.findCutBotTurns()
+	s.loadBotRoutines()
 	s.recoverBots()
+	s.moveOldBots(old, metaJSON)
+	s.startBotEngine()
 }
 
 func (s *Service) closeBots() {
@@ -96,51 +143,40 @@ func (s *Service) closeBots() {
 		m.notifyTimer.Stop()
 		m.notifyTimer = nil
 	}
-	if m.nudgeTimer != nil {
-		m.nudgeTimer.Stop()
-		m.nudgeTimer = nil
-	}
 	m.mu.Unlock()
+	m.cancel()
+	m.apps.Close()
+	m.browser.close()
+	m.wg.Wait()
 }
 
+// recoverBots recreates a lost bot chat and puts every chat in the shared bots project.
 func (s *Service) recoverBots() {
 	m := s.bots
 	m.mu.Lock()
-	ids := make([]string, 0, len(m.bots))
-	for id := range m.bots {
-		ids = append(ids, id)
+	bots := make([]agentproto.Bot, 0, len(m.bots))
+	for _, b := range m.bots {
+		bots = append(bots, *b)
 	}
 	m.mu.Unlock()
-	sort.Strings(ids)
+	sort.Slice(bots, func(i, j int) bool { return bots[i].ID < bots[j].ID })
 	changed := false
-	for _, id := range ids {
-		m.mu.Lock()
-		b := m.bots[id].Clone()
-		m.mu.Unlock()
-		recreated, err := m.files.ensure(b.ID, botBlankInstructions(b.Name), b.OwnProject)
-		if err != nil {
-			s.diagEvent("agent", "bots.files_repair_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
-		}
-		if recreated {
-			m.mu.Lock()
-			m.filesRecreated[b.ID] = true
-			m.mu.Unlock()
-		}
-		next, repaired, err := s.repairBotSessionAndProject(context.Background(), b)
+	for _, b := range bots {
+		s.moveBotFilesIntoMemory(b)
+		chatID, err := s.repairBotChat(context.Background(), b)
 		if err != nil {
 			s.diagEvent("agent", "bots.chat_repair_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
 			continue
 		}
-		if repaired {
+		if chatID != b.ChatSessionID {
 			m.mu.Lock()
 			if cur := m.bots[b.ID]; cur != nil {
-				*cur = next
+				cur.ChatSessionID = chatID
 			}
 			m.mu.Unlock()
 			changed = true
 		}
 	}
-	s.archiveInterruptedDecisionChats()
 	if changed {
 		m.mu.Lock()
 		_ = s.saveBotsLocked()
@@ -148,137 +184,101 @@ func (s *Service) recoverBots() {
 	}
 }
 
-// repairBotSessionAndProject recreates a lost own folder project and a lost bot chat.
-func (s *Service) repairBotSessionAndProject(ctx context.Context, b agentproto.Bot) (agentproto.Bot, bool, error) {
-	repaired := false
-	if _, ok := s.store.FindProject(b.ProjectID); !ok {
-		proj, err := s.ensureBotOwnProject(b.ID, b.Name)
-		if err != nil {
-			return b, false, err
-		}
-		b.ProjectID = proj.ID
-		b.OwnProject = true
-		repaired = true
+// repairBotChat returns the bot's chat, creating it again when it is lost and
+// moving it to the shared bots project when it is elsewhere.
+func (s *Service) repairBotChat(ctx context.Context, b agentproto.Bot) (string, error) {
+	proj, err := s.ensureBotsProject()
+	if err != nil {
+		return "", err
 	}
 	if sess, _, ok := s.store.FindSession(b.ChatSessionID); ok && sess.IsBotChat() && sess.BotID == b.ID {
-		if sess.ProjectID != b.ProjectID {
-			if _, _, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) { st.ProjectID = b.ProjectID }); err != nil {
-				return b, repaired, err
-			}
+		if sess.ProjectID == proj.ID {
+			return sess.ID, nil
 		}
-		return b, repaired, nil
+		// The engine's thread was started in the old folder, so the next turn
+		// opens a new one in the shared folder, handed the conversation so far.
+		if _, err := s.dropProviderThreads(sess.ID, false); err != nil {
+			return "", err
+		}
+		_, _, err := s.store.UpdateSession(sess.ID, func(st *agentproto.Session) { st.ProjectID = proj.ID })
+		return sess.ID, err
 	}
-	chat, err := s.createBotChat(ctx, b)
+	chat, err := s.createBotChat(ctx, b, s.defaultBotProfile())
 	if err != nil {
-		return b, repaired, err
+		return "", err
 	}
-	b.ChatSessionID = chat.ID
 	s.EmitSchedulerEvent(chat.ID, agentproto.SchedulerEventMeta{
 		Module:    agentproto.SchedulerModuleBot,
 		EventKind: agentproto.BotEventChatRecreated,
 		Title:     "This chat was recreated after its session was lost",
 	})
-	return b, true, nil
+	return chat.ID, nil
 }
 
-// ensureBotOwnProject creates or reuses the hidden project rooted at the bot's workspace folder.
-func (s *Service) ensureBotOwnProject(botID, name string) (agentproto.Project, error) {
-	root, err := s.bots.files.workspacePath(botID)
+// ensureBotsProject creates or finds the hidden project rooted at the folder all bots share.
+func (s *Service) ensureBotsProject() (agentproto.Project, error) {
+	root, err := s.bots.files.ensureWorkspace()
 	if err != nil {
 		return agentproto.Project{}, err
 	}
-	if _, err := s.bots.files.ensure(botID, botBlankInstructions(name), true); err != nil {
-		return agentproto.Project{}, err
-	}
-	proj, snap, _, err := s.store.addProjectWithMeta(name, root, map[string]string{
+	proj, snap, created, err := s.store.addProjectWithMeta(botsProjectName, root, map[string]string{
 		agentproto.ProjectMetaSystemKey: agentproto.SessionRoleBot,
-		agentproto.ProjectMetaBotIDKey:  botID,
 	})
 	if err != nil {
 		return agentproto.Project{}, err
 	}
-	s.notifyIndexChanged(snap)
+	if created {
+		s.notifyIndexChanged(snap)
+	}
 	return proj, nil
 }
 
-func (s *Service) createBotChat(ctx context.Context, b agentproto.Bot) (agentproto.Session, error) {
-	profile := agentproto.NormalizeExecutionProfile(b.Profile.Clone())
+func (s *Service) createBotChat(ctx context.Context, b agentproto.Bot, profile agentproto.ExecutionProfile) (agentproto.Session, error) {
+	proj, err := s.ensureBotsProject()
+	if err != nil {
+		return agentproto.Session{}, err
+	}
+	profile = agentproto.NormalizeExecutionProfile(profile.Clone())
 	sess, _, err := s.CreateSessionWithContext(ctx, agentproto.CreateSessionOptions{
-		ProjectID:     b.ProjectID,
+		ProjectID:     proj.ID,
 		Title:         b.Name,
 		UserSelection: &profile,
-		RuntimeMode:   b.RuntimeMode,
+		RuntimeMode:   botRuntimeMode,
 		Lineage:       &agentproto.SessionLineage{Kind: agentproto.LineageKindBot},
 		BotID:         b.ID,
 	})
 	return sess, err
 }
 
-func newBotID() string {
+// defaultBotProfile is what a bot chat runs on when nothing else says: the
+// primary bot's engine, or the first one this computer has, Codex first.
+func (s *Service) defaultBotProfile() agentproto.ExecutionProfile {
+	if b, ok := s.primaryBot(); ok {
+		if chat, _, found := s.store.FindSession(b.ChatSessionID); found {
+			return chat.EffectiveUserSelection()
+		}
+	}
+	ctx, cancel := context.WithTimeout(s.bots.ctx, 5*time.Second)
+	defer cancel()
+	for _, engine := range []string{agentproto.EngineCodex, agentproto.EngineClaude, agentproto.EngineAntigravity} {
+		p := agentproto.NewUserSelectionProfile(engine, "", "", "")
+		if _, ok := s.DriverForProfile(p); !ok {
+			continue
+		}
+		if st, err := s.ProviderBinaryStatus(ctx, engine); err == nil && st.Installed {
+			return p
+		}
+	}
+	return agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "", "", "")
+}
+
+func newBotRandomID(prefix string, n int) string {
 	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-	buf := make([]byte, 12)
+	buf := make([]byte, n)
 	for i := range buf {
 		buf[i] = alphabet[rand.IntN(len(alphabet))]
 	}
-	return agentproto.BotIDPrefix + string(buf)
-}
-
-func newBotAvatarSeed() uint64 {
-	for {
-		if seed := rand.Uint64(); seed != 0 {
-			return seed
-		}
-	}
-}
-
-func botBlankInstructions(name string) string {
-	return "# " + name + "\n\nDescribe this bot's job here.\n"
-}
-
-// botInput is a validated BotUpsertInput.
-type botInput struct {
-	name        string
-	role        string
-	runtimeMode string
-	decidesFor  string
-	quietHours  agentproto.BotQuietHours
-	profile     agentproto.ExecutionProfile
-}
-
-func (s *Service) validateBotInput(in agentproto.BotUpsertInput, selfID string) (botInput, error) {
-	name, err := agentproto.ValidateBotName(in.Name)
-	if err != nil {
-		return botInput{}, err
-	}
-	role, err := agentproto.ValidateBotRole(in.Role)
-	if err != nil {
-		return botInput{}, err
-	}
-	quiet, err := agentproto.ValidateBotQuietHours(in.QuietHours)
-	if err != nil {
-		return botInput{}, err
-	}
-	profile := agentproto.NormalizeExecutionProfile(in.Profile.Clone())
-	if _, ok := s.DriverForProfile(profile); !ok {
-		return botInput{}, &agentproto.BotInvalidError{Field: "profile", Reason: "this agent is not available on this computer"}
-	}
-	m := s.bots
-	m.mu.Lock()
-	for id, b := range m.bots {
-		if id != selfID && strings.EqualFold(b.Name, name) {
-			m.mu.Unlock()
-			return botInput{}, agentproto.ErrBotNameTaken
-		}
-	}
-	m.mu.Unlock()
-	return botInput{
-		name:        name,
-		role:        role,
-		runtimeMode: agentproto.NormalizeRuntimeMode(in.RuntimeMode),
-		decidesFor:  agentproto.NormalizeBotDecidesFor(in.DecidesFor),
-		quietHours:  quiet,
-		profile:     profile,
-	}, nil
+	return prefix + string(buf)
 }
 
 // UpsertBot creates a bot when in.ID is empty and updates it otherwise.
@@ -286,267 +286,343 @@ func (s *Service) UpsertBot(ctx context.Context, in agentproto.BotUpsertInput) (
 	if s == nil || s.bots == nil {
 		return agentproto.BotView{}, errors.New("bots are not available")
 	}
+	s.bots.lifeMu.Lock()
+	defer s.bots.lifeMu.Unlock()
 	if strings.TrimSpace(in.ID) == "" {
 		return s.createBot(ctx, in)
 	}
 	return s.updateBot(ctx, in)
 }
 
-func (s *Service) createBot(ctx context.Context, in agentproto.BotUpsertInput) (agentproto.BotView, error) {
-	v, err := s.validateBotInput(in, "")
-	if err != nil {
-		return agentproto.BotView{}, err
-	}
-	if in.Main && s.hasMainBot() {
-		return agentproto.BotView{}, agentproto.ErrBotMainExists
-	}
-	nowMs := s.currentTime().UnixMilli()
-	b := agentproto.Bot{
-		ID:          newBotID(),
-		Name:        v.name,
-		Role:        v.role,
-		AvatarSeed:  in.AvatarSeed,
-		Main:        in.Main,
-		Language:    agentproto.NormalizeBotLanguage(in.Language),
-		Profile:     v.profile,
-		RuntimeMode: v.runtimeMode,
-		DecidesFor:  v.decidesFor,
-		QuietHours:  v.quietHours,
-		Enabled:     true,
-		CreatedAt:   nowMs,
-		UpdatedAt:   nowMs,
-	}
-	if b.AvatarSeed == 0 {
-		b.AvatarSeed = newBotAvatarSeed()
-	}
-	projectID := strings.TrimSpace(in.ProjectID)
-	if projectID != "" {
-		proj, ok := s.store.FindProject(projectID)
-		if !ok || proj.IsSystem() {
-			return agentproto.BotView{}, &agentproto.BotInvalidError{Field: "project_id", Reason: "project not found"}
-		}
-	}
-
-	m := s.bots
-	instructions := botBlankInstructions(b.Name)
-	if b.Main {
-		instructions = assistantInstructions(b.Name)
-	}
-	if err := m.files.create(b.ID, instructions, projectID == ""); err != nil {
-		return agentproto.BotView{}, fmt.Errorf("create bot files: %w", err)
-	}
-	rollback := func() {
-		if b.ChatSessionID != "" {
-			_, _ = s.DeleteSession(context.Background(), b.ChatSessionID)
-		}
-		if b.OwnProject && b.ProjectID != "" {
-			_, _ = s.RemoveProject(b.ProjectID)
-		}
-		_ = m.files.remove(b.ID)
-	}
-	if projectID == "" {
-		proj, err := s.ensureBotOwnProject(b.ID, b.Name)
+// applyBotInput copies the fields in names onto b, checked.
+func (s *Service) applyBotInput(b *agentproto.Bot, in agentproto.BotUpsertInput) error {
+	if in.Name != nil {
+		name, err := agentproto.ValidateBotName(*in.Name)
 		if err != nil {
-			rollback()
-			return agentproto.BotView{}, err
+			return err
 		}
-		b.ProjectID = proj.ID
-		b.OwnProject = true
-	} else {
-		b.ProjectID = projectID
+		if s.botNameTaken(name, b.ID) {
+			return agentproto.ErrBotNameTaken
+		}
+		b.Name = name
 	}
-	chat, err := s.createBotChat(ctx, b)
-	if err != nil {
-		rollback()
-		return agentproto.BotView{}, err
+	if in.Label != nil {
+		label, err := agentproto.ValidateBotLabel(*in.Label)
+		if err != nil {
+			return err
+		}
+		b.Label = label
 	}
-	b.ChatSessionID = chat.ID
-
-	m.mu.Lock()
-	if b.Main && m.hasMainLocked() {
-		m.mu.Unlock()
-		rollback()
-		return agentproto.BotView{}, agentproto.ErrBotMainExists
+	if in.Section != nil {
+		section, err := agentproto.ValidateBotSection(*in.Section)
+		if err != nil {
+			return err
+		}
+		b.Section = section
 	}
-	m.bots[b.ID] = &b
-	if err := s.saveBotsLocked(); err != nil {
-		delete(m.bots, b.ID)
-		m.mu.Unlock()
-		rollback()
-		return agentproto.BotView{}, err
+	if in.Avatar != nil {
+		// The picture itself changes only through agent.bots.avatar.set.
+		next := agentproto.NormalizeBotAvatar(*in.Avatar)
+		b.Avatar.Shape = firstNonEmptyString(next.Shape, b.Avatar.Shape)
+		b.Avatar.Color = firstNonEmptyString(next.Color, b.Avatar.Color)
 	}
-	m.mu.Unlock()
-
-	if b.Main {
-		if err := s.createAssistantRoutines(b); err != nil {
-			s.diagEvent("agent", "bots.assistant_routines_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
+	if in.Language != nil {
+		if lang := agentproto.NormalizeBotLanguage(*in.Language); lang != "" {
+			b.Language = lang
 		}
 	}
-	s.notifyBotsChanged()
-	return s.botView(b.ID)
+	if in.CheckIn != nil {
+		c, err := agentproto.ValidateBotCheckIn(*in.CheckIn)
+		if err != nil {
+			return err
+		}
+		b.CheckIn = c
+	}
+	if in.Pinned != nil {
+		b.Pinned = *in.Pinned
+	}
+	if in.Hidden != nil {
+		b.Hidden = *in.Hidden
+	}
+	if in.Order != nil {
+		b.Order = *in.Order
+	}
+	if in.DraftsOff != nil {
+		b.DraftsOff = *in.DraftsOff
+	}
+	if in.NotificationsOff != nil {
+		b.NotificationsOff = *in.NotificationsOff
+	}
+	return nil
 }
 
-// hasMainBot reports whether this host already has an assistant.
-func (s *Service) hasMainBot() bool {
+func (s *Service) botNameTaken(name, selfID string) bool {
 	m := s.bots
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.hasMainLocked()
-}
-
-func (m *botManager) hasMainLocked() bool {
-	for _, b := range m.bots {
-		if b.Main {
+	for id, b := range m.bots {
+		if id != selfID && strings.EqualFold(b.Name, name) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s *Service) updateBot(ctx context.Context, in agentproto.BotUpsertInput) (agentproto.BotView, error) {
-	m := s.bots
-	m.mu.Lock()
-	cur, ok := m.bots[strings.TrimSpace(in.ID)]
-	if !ok {
-		m.mu.Unlock()
-		return agentproto.BotView{}, agentproto.ErrBotNotFound
+func (s *Service) checkBotProfile(p agentproto.ExecutionProfile) (agentproto.ExecutionProfile, error) {
+	p = agentproto.NormalizeExecutionProfile(p.Clone())
+	if _, ok := s.DriverForProfile(p); !ok {
+		return p, &agentproto.BotInvalidError{Field: "profile", Reason: "this agent is not available on this computer"}
 	}
-	prev := cur.Clone()
-	m.mu.Unlock()
+	return p, nil
+}
 
-	v, err := s.validateBotInput(in, prev.ID)
-	if err != nil {
+func (s *Service) createBot(ctx context.Context, in agentproto.BotUpsertInput) (agentproto.BotView, error) {
+	if in.Primary {
+		if _, ok := s.primaryBot(); ok {
+			return agentproto.BotView{}, agentproto.ErrBotPrimaryExists
+		}
+	}
+	nowMs := s.currentTime().UnixMilli()
+	b := agentproto.Bot{
+		ID:        newBotRandomID(agentproto.BotIDPrefix, 12),
+		Avatar:    agentproto.BotAvatarFor(rand.Uint64()),
+		Primary:   in.Primary,
+		CreatedAt: nowMs,
+		UpdatedAt: nowMs,
+	}
+	if b.Primary {
+		b.PrimaryAtMs = nowMs
+	}
+	if in.Name == nil {
+		in.Name = new(string)
+	}
+	if err := s.applyBotInput(&b, in); err != nil {
 		return agentproto.BotView{}, err
 	}
-	chat, _, chatOK := s.store.FindSession(prev.ChatSessionID)
-	currentMode := prev.RuntimeMode
-	if chatOK {
-		currentMode = chat.RuntimeMode
-	}
-	if agentproto.RuntimeModeRank(v.runtimeMode) > agentproto.RuntimeModeRank(currentMode) && !in.Confirmed {
-		return agentproto.BotView{}, &agentproto.BotInvalidError{Field: "runtime_mode", Reason: "raising the runtime mode needs confirmation"}
-	}
-
-	next := prev.Clone()
-	next.Name = v.name
-	next.Role = v.role
-	if in.AvatarSeed != 0 {
-		next.AvatarSeed = in.AvatarSeed
-	}
-	if lang := agentproto.NormalizeBotLanguage(in.Language); lang != "" {
-		next.Language = lang
-	}
-	next.Profile = v.profile
-	next.RuntimeMode = v.runtimeMode
-	next.DecidesFor = v.decidesFor
-	next.QuietHours = v.quietHours
-	next.Enabled = in.Enabled
-	next.UpdatedAt = s.currentTime().UnixMilli()
-
-	// Project: an empty project ID means the bot's own folder.
-	wantProject := strings.TrimSpace(in.ProjectID)
-	oldOwnProjectID := ""
-	if wantProject == "" && !prev.OwnProject {
-		proj, err := s.ensureBotOwnProject(prev.ID, next.Name)
+	profile := s.defaultBotProfile()
+	if in.Profile != nil {
+		p, err := s.checkBotProfile(*in.Profile)
 		if err != nil {
 			return agentproto.BotView{}, err
 		}
-		next.ProjectID = proj.ID
-		next.OwnProject = true
-	} else if wantProject != "" && wantProject != prev.ProjectID {
-		proj, ok := s.store.FindProject(wantProject)
-		if !ok || proj.IsSystem() {
-			return agentproto.BotView{}, &agentproto.BotInvalidError{Field: "project_id", Reason: "project not found"}
-		}
-		if prev.OwnProject {
-			oldOwnProjectID = prev.ProjectID
-		}
-		next.ProjectID = wantProject
-		next.OwnProject = false
+		profile = p
 	}
-
-	if chatOK {
-		if next.ProjectID != chat.ProjectID {
-			if s.SessionHasActiveWork(chat.ID) {
-				return agentproto.BotView{}, &agentproto.BotInvalidError{Field: "project_id", Reason: "wait until the bot finishes its current turn"}
-			}
-			// The provider thread was started in the old folder, so the next turn opens a new one in
-			// the new folder, handed the conversation so far.
-			if _, err := s.dropProviderThreads(chat.ID, false); err != nil {
-				return agentproto.BotView{}, err
-			}
-			if _, snap, err := s.store.UpdateSession(chat.ID, func(st *agentproto.Session) { st.ProjectID = next.ProjectID }); err != nil {
-				return agentproto.BotView{}, err
-			} else {
-				s.notifyIndexChanged(snap)
-			}
-		}
-		if next.Name != prev.Name {
-			if _, _, err := s.RenameSession(ctx, chat.ID, next.Name); err != nil {
-				return agentproto.BotView{}, err
-			}
-		}
-		if !botProfilesEqual(next.Profile, chat.EffectiveUserSelection()) || next.RuntimeMode != chat.RuntimeMode {
-			upd := agentproto.SessionSelectionUpdate{
-				Engine:             agentproto.EngineForProfile(next.Profile),
-				ProviderInstanceID: next.Profile.ProviderInstanceID,
-				Model:              next.Profile.Model,
-				Effort:             next.Profile.Effort,
-				ServiceTier:        next.Profile.ServiceTier,
-				RuntimeMode:        next.RuntimeMode,
-			}
-			if _, _, err := s.SetSessionSelectionFull(chat.ID, upd); err != nil {
-				return agentproto.BotView{}, err
-			}
-		}
-	}
-	if next.OwnProject && next.Name != prev.Name {
-		if _, err := s.ensureBotOwnProject(next.ID, next.Name); err != nil {
-			s.diagEvent("agent", "bots.project_rename_failed", map[string]any{"bot_id": next.ID, "error": err.Error()})
-		}
-	}
-
-	m.mu.Lock()
-	if cur, ok := m.bots[next.ID]; ok {
-		*cur = next
-	}
-	err = s.saveBotsLocked()
-	m.mu.Unlock()
+	chat, err := s.createBotChat(ctx, b, profile)
 	if err != nil {
 		return agentproto.BotView{}, err
 	}
-	if oldOwnProjectID != "" {
-		s.removeBotOwnProjectIfEmpty(oldOwnProjectID, next.ChatSessionID)
+	b.ChatSessionID = chat.ID
+	m := s.bots
+	m.mu.Lock()
+	m.bots[b.ID] = &b
+	if err := s.saveBotsLocked(); err != nil {
+		delete(m.bots, b.ID)
+		m.mu.Unlock()
+		_, _ = s.DeleteSession(context.Background(), chat.ID)
+		return agentproto.BotView{}, err
 	}
-	if next.Enabled != prev.Enabled {
-		s.notifyScheduledTasksChanged()
+	m.mu.Unlock()
+	if b.Primary {
+		s.startPrimaryBot(b)
 	}
+	s.wakeBotEngine()
+	s.notifyBotsChanged()
+	return s.botView(b.ID)
+}
+
+func (s *Service) updateBot(ctx context.Context, in agentproto.BotUpsertInput) (agentproto.BotView, error) {
+	prev, ok := s.Bot(in.ID)
+	if !ok {
+		return agentproto.BotView{}, agentproto.ErrBotNotFound
+	}
+	next := prev
+	if err := s.applyBotInput(&next, in); err != nil {
+		return agentproto.BotView{}, err
+	}
+	chat, _, chatOK := s.store.FindSession(prev.ChatSessionID)
+	if chatOK && next.Name != prev.Name {
+		if _, _, err := s.RenameSession(ctx, chat.ID, next.Name); err != nil {
+			return agentproto.BotView{}, err
+		}
+	}
+	if chatOK && in.Profile != nil {
+		p, err := s.checkBotProfile(*in.Profile)
+		if err != nil {
+			return agentproto.BotView{}, err
+		}
+		if _, _, err := s.SetSessionSelectionFull(chat.ID, agentproto.SessionSelectionUpdate{
+			Engine:             agentproto.EngineForProfile(p),
+			ProviderInstanceID: p.ProviderInstanceID,
+			Model:              p.Model,
+			Effort:             p.Effort,
+			ServiceTier:        p.ServiceTier,
+			RuntimeMode:        chat.RuntimeMode,
+		}); err != nil {
+			return agentproto.BotView{}, err
+		}
+	}
+	next.UpdatedAt = s.currentTime().UnixMilli()
+	if err := s.storeBot(next); err != nil {
+		return agentproto.BotView{}, err
+	}
+	s.wakeBotEngine()
 	s.notifyBotsChanged()
 	return s.botView(next.ID)
 }
 
-// removeBotOwnProjectIfEmpty drops a bot's old own folder project once nothing but the chat used it.
-func (s *Service) removeBotOwnProjectIfEmpty(projectID, chatSessionID string) {
-	for _, sess := range s.store.Snapshot().Sessions {
-		if sess.ProjectID == projectID && sess.ArchivedAt == nil && sess.ID != chatSessionID {
-			return
+// storeBot replaces a bot's record and saves it.
+func (s *Service) storeBot(next agentproto.Bot) error {
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.bots[next.ID]
+	if !ok {
+		return agentproto.ErrBotNotFound
+	}
+	prev := *cur
+	*cur = next
+	if err := s.saveBotsLocked(); err != nil {
+		*cur = prev
+		return err
+	}
+	return nil
+}
+
+// SetPrimaryBot makes a bot the primary one in place of the current one. An
+// empty ID only clears this computer's primary bot, for when the user picks
+// one on another computer.
+func (s *Service) SetPrimaryBot(botID string) error {
+	m := s.bots
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	botID = strings.TrimSpace(botID)
+	m.mu.Lock()
+	if _, ok := m.bots[botID]; botID != "" && !ok {
+		m.mu.Unlock()
+		return agentproto.ErrBotNotFound
+	}
+	for id, b := range m.bots {
+		b.Primary, b.PrimaryAtMs = false, 0
+		if id == botID {
+			b.Primary, b.PrimaryAtMs = true, s.currentTime().UnixMilli()
 		}
 	}
-	if _, err := s.RemoveProject(projectID); err != nil {
-		s.diagEvent("agent", "bots.project_remove_failed", map[string]any{"project_id": projectID, "error": err.Error()})
+	// A new primary bot starts by taking stock, not with what its predecessor had coming.
+	m.meta.CheckIn = botCheckInState{}
+	err := s.saveBotsLocked()
+	m.mu.Unlock()
+	s.wakeBotEngine()
+	s.notifyBotsChanged()
+	return err
+}
+
+// ArrangeBots sets the section and order of several bots at once, after a drag.
+func (s *Service) ArrangeBots(in agentproto.BotArrangeInput) error {
+	m := s.bots
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	places := make([]agentproto.BotPlace, 0, len(in.Bots))
+	for _, p := range in.Bots {
+		section, err := agentproto.ValidateBotSection(p.Section)
+		if err != nil {
+			return err
+		}
+		p.Section = section
+		places = append(places, p)
 	}
+	m.mu.Lock()
+	for _, p := range places {
+		if b := m.bots[p.ID]; b != nil {
+			b.Section, b.Pinned, b.Order = p.Section, p.Pinned, p.Order
+		}
+	}
+	err := s.saveBotsLocked()
+	m.mu.Unlock()
+	s.notifyBotsChanged()
+	return err
 }
 
-func botProfilesEqual(a, b agentproto.ExecutionProfile) bool {
-	a, b = agentproto.NormalizeExecutionProfile(a), agentproto.NormalizeExecutionProfile(b)
-	return agentproto.EngineForProfile(a) == agentproto.EngineForProfile(b) &&
-		a.ProviderInstanceID == b.ProviderInstanceID &&
-		a.Model == b.Model && a.Effort == b.Effort && a.ServiceTier == b.ServiceTier
+// DuplicateBot copies a bot's label, picture, engine, and routines into a new
+// bot under name. Its chat, memory, and files start empty, and the copied
+// routines start paused until the user has said what the copy is for.
+func (s *Service) DuplicateBot(ctx context.Context, botID, name string) (agentproto.BotView, error) {
+	src, ok := s.Bot(botID)
+	if !ok {
+		return agentproto.BotView{}, agentproto.ErrBotNotFound
+	}
+	in := agentproto.BotUpsertInput{Name: &name, Label: &src.Label, Avatar: &src.Avatar, Language: &src.Language, Section: &src.Section, Pinned: &src.Pinned}
+	if chat, _, found := s.store.FindSession(src.ChatSessionID); found {
+		p := chat.EffectiveUserSelection()
+		in.Profile = &p
+	}
+	view, err := s.UpsertBot(ctx, in)
+	if err != nil {
+		return view, err
+	}
+	if src.Avatar.Image != "" {
+		if data, err := s.bots.files.loadAvatar(src.ID); err == nil {
+			_, _ = s.SetBotAvatarImage(view.ID, data)
+		}
+	}
+	for _, r := range s.botRoutines(src.ID) {
+		off := false
+		if _, err := s.SaveBotRoutine(ctx, agentproto.BotRoutineSaveInput{BotID: view.ID, Name: &r.Name, Instruction: &r.Instruction, Triggers: r.Triggers, Enabled: &off}); err != nil {
+			s.diagEvent("agent", "bots.duplicate_routine_failed", map[string]any{"bot_id": view.ID, "error": err.Error()})
+		}
+	}
+	return s.botView(view.ID)
 }
 
-// DeleteBot removes a bot completely. Its chat is archived, its work stays as
-// ordinary sessions, and decision history rows stay because they describe the
-// user's sessions.
+// SetBotAvatarImage stores an uploaded picture; empty data goes back to the shape.
+func (s *Service) SetBotAvatarImage(botID string, data []byte) (agentproto.BotView, error) {
+	m := s.bots
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	b, ok := s.Bot(botID)
+	if !ok {
+		return agentproto.BotView{}, agentproto.ErrBotNotFound
+	}
+	if len(data) == 0 {
+		if err := m.files.removeAvatar(b.ID); err != nil {
+			return agentproto.BotView{}, err
+		}
+		b.Avatar.Image = ""
+	} else {
+		hash, err := m.files.saveAvatar(b.ID, data)
+		if err != nil {
+			return agentproto.BotView{}, err
+		}
+		b.Avatar.Image = hash
+	}
+	b.UpdatedAt = s.currentTime().UnixMilli()
+	if err := s.storeBot(b); err != nil {
+		return agentproto.BotView{}, err
+	}
+	s.notifyBotsChanged()
+	return s.botView(b.ID)
+}
+
+// BotAvatarImage returns a bot's uploaded picture.
+func (s *Service) BotAvatarImage(botID string) (agentproto.BotAvatarImage, error) {
+	b, ok := s.Bot(botID)
+	if !ok {
+		return agentproto.BotAvatarImage{}, agentproto.ErrBotNotFound
+	}
+	out := agentproto.BotAvatarImage{ID: b.ID, Hash: b.Avatar.Image}
+	if b.Avatar.Image == "" {
+		return out, nil
+	}
+	data, err := s.bots.files.loadAvatar(b.ID)
+	if err != nil {
+		return out, err
+	}
+	out.Data = data
+	return out, nil
+}
+
+// DeleteBot removes a bot completely, with its memory, its routines, and the
+// facts about the user it saved for every bot. Its chat is archived and its
+// work stays as ordinary sessions.
 func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	if s == nil || s.bots == nil {
 		return agentproto.ErrBotNotFound
@@ -554,42 +630,36 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	m := s.bots
 	m.lifeMu.Lock()
 	defer m.lifeMu.Unlock()
-	m.mu.Lock()
-	cur, ok := m.bots[strings.TrimSpace(botID)]
+	b, ok := s.Bot(botID)
 	if !ok {
-		m.mu.Unlock()
 		return agentproto.ErrBotNotFound
 	}
-	b := cur.Clone()
-	m.mu.Unlock()
-
-	s.cancelBotDecisions(b.ID)
-	s.DeleteScheduledTasksForBot(b.ID)
-	s.dropBotAlerts(ctx, b.ID)
-
 	if _, _, ok := s.store.FindSession(b.ChatSessionID); ok {
 		if _, err := s.ArchiveSession(ctx, b.ChatSessionID); err != nil && !errors.Is(err, ErrSessionNotFound) {
 			return err
 		}
 	}
 	s.clearBotIDOnSessions(b.ID)
-	for _, proj := range s.store.Snapshot().Projects {
-		if proj.ArchivedAt == nil && proj.Meta[agentproto.ProjectMetaBotIDKey] == b.ID {
-			if _, err := s.RemoveProject(proj.ID); err != nil && !errors.Is(err, ErrProjectNotFound) {
-				return err
-			}
-		}
-	}
 	if err := m.files.remove(b.ID); err != nil {
 		s.diagEvent("agent", "bots.files_remove_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
 	}
+	s.deleteBotMemory(b.ID)
+	s.clearBotNotice(b.ID)
 
 	m.mu.Lock()
+	for id, r := range m.routines {
+		if r.Routine.BotID == b.ID {
+			s.dropBotRoutineLocked(id)
+		}
+	}
 	delete(m.bots, b.ID)
-	delete(m.filesRecreated, b.ID)
-	delete(m.meta.Reports, b.ID)
+	delete(m.meta.Activity, b.ID)
+	delete(m.meta.Offers, b.ID)
 	delete(m.meta.Usage, b.ID)
-	delete(m.meta.Heartbeats, b.ID)
+	delete(m.meta.Notices, b.ID)
+	if b.Primary {
+		m.meta.CheckIn = botCheckInState{}
+	}
 	err := s.saveBotsLocked()
 	m.mu.Unlock()
 	s.notifyBotsChanged()
@@ -629,41 +699,49 @@ func (s *Service) NewBotChat(ctx context.Context, botID string) error {
 		return err
 	}
 	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
-		Module:       agentproto.SchedulerModuleBot,
-		EventKind:    agentproto.BotEventNewChat,
-		Title:        "New chat",
-		TargetTurnID: "",
+		Module:    agentproto.SchedulerModuleBot,
+		EventKind: agentproto.BotEventNewChat,
+		Title:     "New chat",
 	})
 	return nil
 }
 
-// BotUpsertBase returns the input that saves the bot as it is. An update
-// decoded on top of it changes only the fields the caller names, so a call
-// that only renames a bot leaves it enabled and its quiet hours as they were.
-func (s *Service) BotUpsertBase(botID string) (agentproto.BotUpsertInput, bool) {
-	b, ok := s.Bot(botID)
-	if !ok {
-		return agentproto.BotUpsertInput{}, false
+// SetBotSettings changes what all bots of this computer share.
+func (s *Service) SetBotSettings(in agentproto.BotSettingsInput) error {
+	if in.TimeZone == nil {
+		return nil
 	}
-	in := agentproto.BotUpsertInput{
-		ID:          b.ID,
-		Name:        b.Name,
-		Role:        b.Role,
-		AvatarSeed:  b.AvatarSeed,
-		Language:    b.Language,
-		Profile:     b.Profile.Clone(),
-		RuntimeMode: b.RuntimeMode,
-		DecidesFor:  b.DecidesFor,
-		QuietHours:  b.QuietHours,
-		Enabled:     b.Enabled,
+	zone := strings.TrimSpace(*in.TimeZone)
+	if zone != "" {
+		if _, err := time.LoadLocation(zone); err != nil || zone == "Local" {
+			return &agentproto.BotInvalidError{Field: "time_zone", Reason: "unknown time zone"}
+		}
 	}
-	if !b.OwnProject {
-		in.ProjectID = b.ProjectID // empty means the bot's own folder
+	m := s.bots
+	m.mu.Lock()
+	m.meta.TimeZone = zone
+	s.rescheduleBotRoutinesLocked()
+	err := s.saveBotsLocked()
+	m.mu.Unlock()
+	s.wakeBotEngine()
+	s.notifyBotsChanged()
+	return err
+}
+
+// botLocationLocked is the time zone bots keep time in. Callers hold m.mu.
+func (s *Service) botLocationLocked() *time.Location {
+	if zone := s.bots.meta.TimeZone; zone != "" {
+		if loc, err := time.LoadLocation(zone); err == nil {
+			return loc
+		}
 	}
-	if chat, _, ok := s.store.FindSession(b.ChatSessionID); ok {
-		in.RuntimeMode = chat.RuntimeMode // what a raise is measured against
-	}
-	return in, true
+	return s.currentTime().Location()
+}
+
+func (s *Service) botNow() time.Time {
+	s.bots.mu.Lock()
+	defer s.bots.mu.Unlock()
+	return s.currentTime().In(s.botLocationLocked())
 }
 
 // Bot returns one bot record.
@@ -678,115 +756,69 @@ func (s *Service) Bot(botID string) (agentproto.Bot, bool) {
 	if !ok {
 		return agentproto.Bot{}, false
 	}
-	return b.Clone(), true
+	return *b, true
 }
 
-// IsAssistantChat reports whether a session is the assistant's own chat. Only
-// that chat may do everything the user can do in Kong (kong_api): not an extra
-// bot, not a decision side chat, and not the work the assistant starts.
-func (s *Service) IsAssistantChat(sess *agentproto.Session) bool {
-	if sess == nil || !sess.IsBotChat() {
-		return false
+// primaryBot returns this computer's primary bot.
+func (s *Service) primaryBot() (agentproto.Bot, bool) {
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, b := range m.bots {
+		if b.Primary {
+			return *b, true
+		}
 	}
-	b, ok := s.Bot(sess.BotID)
-	return ok && b.Main && b.ChatSessionID == sess.ID
-}
-
-// BotForSession returns the bot a session belongs to: its chat, a decision side chat, or bot work.
-func (s *Service) BotForSession(sessionID string) (agentproto.Bot, bool) {
-	sess, _, ok := s.store.FindSessionAny(strings.TrimSpace(sessionID))
-	if !ok || sess.BotID == "" {
-		return agentproto.Bot{}, false
-	}
-	return s.Bot(sess.BotID)
-}
-
-// BotInstructions reads BOT.md.
-func (s *Service) BotInstructions(botID string) (agentproto.BotInstructionsResult, error) {
-	b, ok := s.Bot(botID)
-	if !ok {
-		return agentproto.BotInstructionsResult{}, agentproto.ErrBotNotFound
-	}
-	path, err := s.bots.files.instructionsPath(b.ID)
-	if err != nil {
-		return agentproto.BotInstructionsResult{}, err
-	}
-	text, rev, err := s.bots.files.read(b.ID, path)
-	if err != nil {
-		return agentproto.BotInstructionsResult{}, err
-	}
-	return agentproto.BotInstructionsResult{Text: text, Revision: rev}, nil
-}
-
-// SaveBotInstructions replaces BOT.md when the base revision is current. Only the Kong UI calls it.
-func (s *Service) SaveBotInstructions(in agentproto.BotFileSaveInput) (agentproto.BotRevisionResult, error) {
-	b, ok := s.Bot(in.ID)
-	if !ok {
-		return agentproto.BotRevisionResult{}, agentproto.ErrBotNotFound
-	}
-	if len(in.Text) > agentproto.MaxBotInstructionsBytes {
-		return agentproto.BotRevisionResult{}, &agentproto.BotInvalidError{Field: "text", Reason: fmt.Sprintf("at most %d KB", agentproto.MaxBotInstructionsBytes/1024)}
-	}
-	if !utf8.ValidString(in.Text) {
-		return agentproto.BotRevisionResult{}, &agentproto.BotInvalidError{Field: "text", Reason: "not valid text"}
-	}
-	path, err := s.bots.files.instructionsPath(b.ID)
-	if err != nil {
-		return agentproto.BotRevisionResult{}, err
-	}
-	_, rev, err := s.bots.files.write(b.ID, path, in.Text, in.BaseRevision)
-	if err != nil {
-		return agentproto.BotRevisionResult{Revision: rev}, err
-	}
-	s.bots.mu.Lock()
-	delete(s.bots.filesRecreated, b.ID)
-	s.bots.mu.Unlock()
-	s.notifyBotsChanged()
-	return agentproto.BotRevisionResult{Revision: rev}, nil
+	return agentproto.Bot{}, false
 }
 
 // ListBots returns every bot with its computed state.
 func (s *Service) ListBots() agentproto.BotListResult {
-	out := agentproto.BotListResult{Bots: []agentproto.BotView{}, TimeZone: agentproto.ServerLocalTimeZoneName()}
+	out := agentproto.BotListResult{Bots: []agentproto.BotView{}, TimeZone: agentproto.ServerLocalTimeZoneName(), Review: s.BotReview()}
 	if s == nil || s.bots == nil {
 		return out
 	}
+	out.Apps, out.Secrets = s.bots.apps.Known(), s.bots.secrets.Known()
 	m := s.bots
 	m.mu.Lock()
+	if m.meta.TimeZone != "" {
+		out.TimeZone, out.TimeZoneSetting = m.meta.TimeZone, m.meta.TimeZone
+	}
 	if len(m.bots) == 0 {
 		m.mu.Unlock()
 		return out
 	}
 	bots := make([]agentproto.Bot, 0, len(m.bots))
 	for _, b := range m.bots {
-		bots = append(bots, b.Clone())
+		bots = append(bots, *b)
 	}
 	m.mu.Unlock()
 	snap := s.Index()
-	views := make([]agentproto.BotView, 0, len(bots))
 	for _, b := range bots {
-		views = append(views, s.composeBotView(b, snap))
+		out.Bots = append(out.Bots, s.composeBotView(b, snap))
 	}
-	sort.SliceStable(views, func(i, j int) bool {
-		if views[i].CreatedAt != views[j].CreatedAt {
-			return views[i].CreatedAt < views[j].CreatedAt
+	sort.SliceStable(out.Bots, func(i, j int) bool {
+		a, b := out.Bots[i], out.Bots[j]
+		switch {
+		case a.Order != b.Order:
+			return a.Order < b.Order
+		case a.CreatedAt != b.CreatedAt:
+			return a.CreatedAt < b.CreatedAt
 		}
-		return views[i].ID < views[j].ID
+		return a.ID < b.ID
 	})
-	out.Bots = views
 	return out
 }
 
 func (s *Service) botView(botID string) (agentproto.BotView, error) {
-	for _, v := range s.ListBots().Bots {
-		if v.ID == botID {
-			return v, nil
-		}
+	b, ok := s.Bot(botID)
+	if !ok {
+		return agentproto.BotView{}, agentproto.ErrBotNotFound
 	}
-	return agentproto.BotView{}, agentproto.ErrBotNotFound
+	return s.composeBotView(b, s.Index()), nil
 }
 
-// composeBotView fills the values the home host computes from sessions, routines, reports, and usage.
+// composeBotView fills the values the home host computes from sessions, routines, messages, and offers.
 func (s *Service) composeBotView(b agentproto.Bot, snap agentproto.IndexSnapshot) agentproto.BotView {
 	v := agentproto.BotView{Bot: b, State: agentproto.BotStateQuiet}
 	var chat *agentproto.Session
@@ -798,33 +830,28 @@ func (s *Service) composeBotView(b agentproto.Bot, snap agentproto.IndexSnapshot
 		}
 		if sess.ID == b.ChatSessionID {
 			chat = sess
-		} else if !sess.IsSideChat() {
-			v.WorkCount++
 		}
-		if sess.HasActiveWork() {
-			working = true
-		}
+		working = working || sess.HasActiveWork()
 	}
 	if chat != nil {
-		// The chat is the single source of truth for the bot's engine and runtime mode:
-		// a change in the chat's model picker is a change to the bot.
 		v.Profile = chat.EffectiveUserSelection()
-		v.RuntimeMode = agentproto.NormalizeRuntimeMode(chat.RuntimeMode)
 	}
-	m := s.bots
-	m.mu.Lock()
-	v.FilesRecreated = m.filesRecreated[b.ID]
-	m.mu.Unlock()
-	s.fillBotReportState(&v, chat)
-	s.fillBotRoutineState(&v)
-	s.fillBotHeartbeatState(&v)
-	v.UsageTokens7d = s.botUsage7d(b.ID)
-	v.AlertsAvailable = s.botAlertsAvailable()
+	s.bots.mu.Lock()
+	s.fillBotActivityLocked(&v, chat)
+	v.Routines = s.botRoutineViewsLocked(b.ID)
+	v.Offers = slices.Clone(s.bots.meta.Offers[b.ID])
+	waits := s.botWaitsForUserLocked(b.ID)
+	if b.Primary {
+		v.CheckedInAtMs = s.bots.meta.CheckIn.LastAtMs
+	}
+	s.bots.mu.Unlock()
 	switch {
 	case v.AttentionCount > 0:
 		v.State = agentproto.BotStateNeedsYou
 	case working:
 		v.State = agentproto.BotStateWorking
+	case waits:
+		v.State = agentproto.BotStateNeedsYou
 	}
 	return v
 }
@@ -834,7 +861,6 @@ func (s *Service) saveBotsLocked() error {
 		return nil
 	}
 	m := s.bots
-	nowMs := s.currentTime().UnixMilli()
 	rows := make([]kongdb.BotRow, 0, len(m.bots))
 	ids := make([]string, 0, len(m.bots))
 	for id := range m.bots {
@@ -847,25 +873,24 @@ func (s *Service) saveBotsLocked() error {
 		if err != nil {
 			return err
 		}
-		rows = append(rows, kongdb.BotRow{
-			ID:            b.ID,
-			Name:          b.Name,
-			Enabled:       b.Enabled,
-			ChatSessionID: b.ChatSessionID,
-			ProjectID:     b.ProjectID,
-			DataJSON:      string(raw),
-			UpdatedAtMs:   b.UpdatedAt,
-		})
+		rows = append(rows, kongdb.BotRow{ID: b.ID, Name: b.Name, Enabled: true, ChatSessionID: b.ChatSessionID, DataJSON: string(raw), UpdatedAtMs: b.UpdatedAt})
 	}
-	metaJSON := ""
-	if len(m.meta.Reports) > 0 || len(m.meta.Usage) > 0 || len(m.meta.Alerts) > 0 || len(m.meta.Heartbeats) > 0 {
-		raw, err := json.Marshal(m.meta)
-		if err != nil {
-			return err
-		}
-		metaJSON = string(raw)
+	raw, err := json.Marshal(m.meta)
+	if err != nil {
+		return err
 	}
-	return s.db.SaveBotsState(rows, metaJSON, nowMs)
+	metaJSON := string(raw)
+	if metaJSON == "{}" {
+		metaJSON = ""
+	}
+	return s.db.SaveBotsState(rows, metaJSON, s.currentTime().UnixMilli())
+}
+
+// saveBotsNoteLocked saves after a change that has no caller to report an error to.
+func (s *Service) saveBotsNoteLocked(what string) {
+	if err := s.saveBotsLocked(); err != nil {
+		s.diagEvent("agent", "bots.save_failed", map[string]any{"what": what, "error": err.Error()})
+	}
 }
 
 // notifyBotsChanged broadcasts the bot list when it differs from the last broadcast.
@@ -874,6 +899,7 @@ func (s *Service) notifyBotsChanged() {
 		return
 	}
 	snap := s.ListBots()
+	s.clearReadBotNotices(snap.Bots)
 	raw, _ := json.Marshal(snap)
 	m := s.bots
 	m.mu.Lock()

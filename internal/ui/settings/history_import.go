@@ -222,7 +222,7 @@ func (s *Controller) historyImportActionsBar(c *ui.Context, args historyImportAc
 		AlignItems(ui.Center).Margin(0, 0, 10, 0).Children(func() {
 		switch {
 		case len(filtered) > 0:
-			selectAll := archiveSettingsCheckbox(c, "history-import-select-all", &checked, tx.HistoryImportSelectAll(), p)
+			selectAll := kit.SettingsCheckbox(c, "history-import-select-all", &checked, tx.HistoryImportSelectAll(), p)
 			if st.Pending {
 				selectAll.Disabled(true).Opacity(0.5)
 			} else if selectAll.Changed() {
@@ -394,7 +394,7 @@ func (s *Controller) historyImportCandidateRow(
 
 	ui.Row(c.Key("history-import-row-"+cand.ThreadID)).FillWidth().MinHeight(52).
 		Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		box := archiveSettingsCheckbox(c, "history-import-check-"+cand.ThreadID, &checked, tx.HistoryImportSelectSession(titleLabel), p)
+		box := kit.SettingsCheckbox(c, "history-import-check-"+cand.ThreadID, &checked, tx.HistoryImportSelectSession(titleLabel), p)
 		if st.Pending {
 			box.Disabled(true).Opacity(0.5)
 		} else if box.Changed() {

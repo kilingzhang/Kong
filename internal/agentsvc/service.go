@@ -61,8 +61,18 @@ type Options struct {
 	OnRateLimitsUpdated             func(kongproto.ProviderAccountLimits)
 	OnScheduledTasksChanged         func(agentproto.ScheduledTaskListResult)
 	OnBotsChanged                   func(agentproto.BotListResult)
-	OnDraftChanged                  func(agentproto.DraftEvent)
-	WebhookBaseURLFunc              func() string
+	// OnBotNotice tells open apps to show or take back a bot's notice.
+	OnBotNotice func(agentproto.BotNotice)
+	// OnBotDeviceCall asks an open app to use one of its device's own apps.
+	OnBotDeviceCall func(agentproto.BotDeviceCall)
+	// OnBotScreen says that a bot's screen in its browser changed, or, for one
+	// without a session, what this computer keeps for bots.
+	OnBotScreen func(agentproto.BotScreen)
+	// SendBotAlert puts a bot's notice on the user's phone, in place of the
+	// bot's last one. retry says a failure may pass.
+	SendBotAlert       func(context.Context, agentproto.BotNotice) (retry bool, err error)
+	OnDraftChanged     func(agentproto.DraftEvent)
+	WebhookBaseURLFunc func() string
 	// ResourceEvent observes provider process and work lifecycle transitions.
 	// The callback should return promptly.
 	ResourceEvent   func(resourcediag.Event)
@@ -222,6 +232,10 @@ func New(opts Options) (*Service, error) {
 			onRateLimitsUpdated:     opts.OnRateLimitsUpdated,
 			onScheduledTasksChanged: opts.OnScheduledTasksChanged,
 			onBotsChanged:           opts.OnBotsChanged,
+			onBotNotice:             opts.OnBotNotice,
+			onBotDeviceCall:         opts.OnBotDeviceCall,
+			onBotScreen:             opts.OnBotScreen,
+			sendBotAlert:            opts.SendBotAlert,
 			webhookBaseURLFn:        opts.WebhookBaseURLFunc,
 		},
 		envProbes: serviceProbeState{

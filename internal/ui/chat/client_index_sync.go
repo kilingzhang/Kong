@@ -128,8 +128,8 @@ func (a *Controller) HandleAgentServerEvent(evType string, raw json.RawMessage) 
 		}
 	case "agent_scheduled_tasks_changed":
 		return a.Host.ScheduledTasks().HandleServerEvent(gateway.LocalServerID, raw)
-	case "agent_bots_changed":
-		return a.Host.Bots().HandleServerEvent(gateway.LocalServerID, raw)
+	case "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen":
+		return a.Host.Bots().HandleServerEvent(gateway.LocalServerID, evType, raw)
 	}
 	return false
 }
@@ -326,6 +326,15 @@ func (a *Controller) isActiveSessionVisibleForAutoRead() bool {
 		}
 	}
 	return true
+}
+
+// VisibleChatID is the chat the user has in front of them, empty when Kong is
+// not in front or something covers it.
+func (a *Controller) VisibleChatID() string {
+	if !a.isActiveSessionVisibleForAutoRead() {
+		return ""
+	}
+	return a.ActiveSidebarSessionID(nil)
 }
 
 func (a *Controller) MarkVisibleActiveSessionRead() {

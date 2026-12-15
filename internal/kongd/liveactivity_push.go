@@ -40,6 +40,7 @@ type liveActivityDeviceRecord struct {
 	ActivityID       string `json:"activity_id,omitempty"`
 	PushToken        string `json:"push_token,omitempty"`
 	PushToStartToken string `json:"push_to_start_token,omitempty"`
+	AlertToken       string `json:"alert_token,omitempty"`
 	Environment      string `json:"environment,omitempty"`
 	Locale           string `json:"locale,omitempty"`
 	RelayURL         string `json:"relay_url,omitempty"`
@@ -61,6 +62,11 @@ type liveActivityDeviceRecord struct {
 	remoteStartSent      bool
 	retryAttempt         int
 	nextRetryAt          time.Time
+}
+
+// hasToken reports whether anything can still be pushed to the device.
+func (rec *liveActivityDeviceRecord) hasToken() bool {
+	return rec.PushToken != "" || rec.PushToStartToken != "" || rec.AlertToken != ""
 }
 
 type liveActivityPusher struct {
@@ -133,7 +139,7 @@ func (p *liveActivityPusher) loadLocked() {
 		if strings.TrimSpace(rec.DeviceID) == "" {
 			rec.DeviceID = strings.TrimSpace(r.DeviceID)
 		}
-		if rec.DeviceID == "" || (rec.PushToken == "" && rec.PushToStartToken == "") {
+		if rec.DeviceID == "" || !rec.hasToken() {
 			continue
 		}
 		cp := rec
@@ -150,7 +156,7 @@ func (p *liveActivityPusher) saveLocked() {
 	rows := make([]kongdb.LiveActivityDeviceRow, 0, len(p.devices))
 	nowMs := p.nowFn().UnixMilli()
 	for _, rec := range p.devices {
-		if rec.PushToken == "" && rec.PushToStartToken == "" {
+		if !rec.hasToken() {
 			continue
 		}
 		raw, err := json.Marshal(rec)
@@ -280,8 +286,12 @@ func (p *liveActivityPusher) Register(in kongrpc.LiveActivityRegisterInput) erro
 	if err != nil {
 		return fmt.Errorf("push_to_start_token: %w", err)
 	}
-	if pushTok == "" && startTok == "" {
-		return fmt.Errorf("push_token or push_to_start_token is required")
+	alertTok, err := normalizeLiveActivityHexToken(in.AlertToken)
+	if err != nil {
+		return fmt.Errorf("alert_token: %w", err)
+	}
+	if pushTok == "" && startTok == "" && alertTok == "" && !in.AlertsOff {
+		return fmt.Errorf("push_token, push_to_start_token, or alert_token is required")
 	}
 	env := strings.ToLower(strings.TrimSpace(in.Environment))
 	if env == "" {
@@ -322,6 +332,9 @@ func (p *liveActivityPusher) Register(in kongrpc.LiveActivityRegisterInput) erro
 		}
 		rec.PushToStartToken = startTok
 	}
+	if alertTok != "" || in.AlertsOff {
+		rec.AlertToken = alertTok
+	}
 	rec.Environment = env
 	if loc := strings.TrimSpace(in.Locale); loc != "" {
 		if rec.Locale != loc {
@@ -352,6 +365,9 @@ func (p *liveActivityPusher) Register(in kongrpc.LiveActivityRegisterInput) erro
 		rec.lastContentHash = ""
 	}
 	rec.UpdatedAtUnix = p.nowFn().Unix()
+	if !rec.hasToken() {
+		delete(p.devices, deviceID)
+	}
 	p.saveLocked()
 	hasSnap := p.hasSnap
 	p.mu.Unlock()
@@ -391,7 +407,7 @@ func (p *liveActivityPusher) Unregister(in kongrpc.LiveActivityUnregisterInput) 
 		rec.PushToStartToken = ""
 		rec.remoteStartSent = false
 	}
-	if rec.PushToken == "" && rec.PushToStartToken == "" {
+	if !rec.hasToken() {
 		delete(p.devices, deviceID)
 	}
 	p.saveLocked()

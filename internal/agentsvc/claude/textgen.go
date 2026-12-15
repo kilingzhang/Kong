@@ -193,9 +193,9 @@ func (d *Driver) GenerateText(ctx context.Context, req agentproto.ProviderTextGe
 		schemaJSON = claudeTextGenSchemaForKind(kind)
 	}
 
-	// Isolate title generation in an empty temp dir so project CLAUDE.md never pollutes titles.
+	// Titles and reviews run in an empty temp dir, so no project's CLAUDE.md has a say in them.
 	effCwd := strings.TrimSpace(req.Cwd)
-	if kind == agentproto.ClaudeTextGenKindTitle && !req.AllowGitInspect {
+	if (kind == agentproto.ClaudeTextGenKindTitle || kind == agentproto.TextGenKindReview) && !req.AllowGitInspect {
 		if tmpDir, tErr := os.MkdirTemp("", "kong-claude-title-*"); tErr == nil {
 			effCwd = tmpDir
 			defer os.RemoveAll(tmpDir)

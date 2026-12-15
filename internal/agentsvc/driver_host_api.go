@@ -8,6 +8,7 @@ import (
 	"errors"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
+	"slices"
 	"strings"
 	"time"
 )
@@ -500,6 +501,14 @@ func (s *Service) OverlaySchedulerEventsOnPage(sessionID string, turns []agentpr
 	return overlaySchedulerEventsOnPage(s.loadPersistedSchedulerEvents(sessionID), turns, page)
 }
 
+// HasSchedulerEventSince reports whether a scheduler event was recorded for a
+// session at or after a time.
+func (s *Service) HasSchedulerEventSince(sessionID string, sinceMs int64) bool {
+	return slices.ContainsFunc(s.loadPersistedSchedulerEvents(sessionID), func(rec persistedSchedulerEvent) bool {
+		return rec.Meta.CreatedAtMs >= sinceMs
+	})
+}
+
 // InvalidateSkillsCache clears cached skill catalogs across sessions.
 func (s *Service) InvalidateSkillsCache() {
 	s.invalidateSkillsCache()
@@ -658,7 +667,6 @@ func (s *Service) HydrateWithoutProviderHistory(res agentproto.HydrateResult) ag
 func (s *Service) PendingCountForSession(sessionID string) int {
 	return s.pendingCountForSession(sessionID)
 }
-
 
 func FilterSideChatTurns(turns []agentproto.HydrateTurn, sess agentproto.Session) []agentproto.HydrateTurn {
 	return filterSideChatTurns(turns, sess)

@@ -49,17 +49,10 @@ func startKongAPITestServer(t *testing.T) (*Server, context.Context) {
 	return srv, ctx
 }
 
-func kongAPITestBot(t *testing.T, srv *Server, ctx context.Context, name string, main bool) agentproto.BotView {
+func kongAPITestBot(t *testing.T, srv *Server, ctx context.Context, name string, primary bool) agentproto.BotView {
 	t.Helper()
-	view, err := srv.agent.UpsertBot(ctx, agentproto.BotUpsertInput{
-		Name:        name,
-		Main:        main,
-		Profile:     agentproto.NewUserSelectionProfile(agentproto.EngineFake, "", "", ""),
-		RuntimeMode: agentproto.RuntimeModeFullAccess,
-		DecidesFor:  agentproto.BotDecidesOwnWork,
-		QuietHours:  agentproto.DefaultBotQuietHours(),
-		Enabled:     true,
-	})
+	p := agentproto.NewUserSelectionProfile(agentproto.EngineFake, "", "", "")
+	view, err := srv.agent.UpsertBot(ctx, agentproto.BotUpsertInput{Name: &name, Primary: primary, Profile: &p})
 	if err != nil {
 		t.Fatalf("UpsertBot %s: %v", name, err)
 	}
@@ -79,44 +72,43 @@ func kongAPICallJSON(t *testing.T, srv *Server, ctx context.Context, sessionID, 
 	return out, nil
 }
 
-// TestKongAPIOnlyForTheAssistant checks that kong_api belongs to the
-// assistant's own chat: not an extra bot, and not an ordinary session.
-func TestKongAPIOnlyForTheAssistant(t *testing.T) {
+// TestKongAPIOnlyInABotsChat checks that kong_api belongs to the bots' own
+// chats: every bot's, but no ordinary session and not the work a bot starts.
+func TestKongAPIOnlyInABotsChat(t *testing.T) {
 	srv, ctx := startKongAPITestServer(t)
-	assistant := kongAPITestBot(t, srv, ctx, "Assistant", true)
-	extra := kongAPITestBot(t, srv, ctx, "Scout", false)
-
+	primary := kongAPITestBot(t, srv, ctx, "Assistant", true)
+	other := kongAPITestBot(t, srv, ctx, "Scout", false)
+	proj, _, err := srv.agent.AddProject("Kong", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, _, err := srv.agent.CreateSessionWithOptions(agentproto.CreateSessionOptions{ProjectID: proj.ID, Title: "Work", BotID: other.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name string
 		sid  string
 		want bool
 	}{
-		{"assistant chat", assistant.ChatSessionID, true},
-		{"extra bot chat", extra.ChatSessionID, false},
+		{"the primary bot", primary.ChatSessionID, true},
+		{"another bot", other.ChatSessionID, true},
+		{"work a bot started", work.ID, false},
 	} {
-		sess, _, ok := srv.agent.FindSessionAny(tc.sid)
-		if !ok {
-			t.Fatalf("%s: no session %q", tc.name, tc.sid)
+		_, err := kongAPICallJSON(t, srv, ctx, tc.sid, `{"action":"find","query":"bot"}`)
+		if (err == nil) != tc.want {
+			t.Errorf("%s reached kong_api: %v, want %v", tc.name, err == nil, tc.want)
 		}
-		if got := srv.agent.IsAssistantChat(&sess); got != tc.want {
-			t.Errorf("%s: IsAssistantChat = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-	if srv.agent.IsAssistantChat(nil) || srv.agent.IsAssistantChat(&agentproto.Session{ID: "plain"}) {
-		t.Error("only a bot chat can be the assistant's")
-	}
-	if _, err := kongAPICallJSON(t, srv, ctx, extra.ChatSessionID, `{"action":"find","query":"bot"}`); err == nil || !strings.Contains(err.Error(), "only for the user's assistant") {
-		t.Fatalf("an extra bot reached kong_api: %v", err)
 	}
 }
 
-// TestKongAPIFindDescribeAndCall walks the assistant through finding an
-// operation, reading its parameters, and running it: looking never asks,
-// and a change nobody asked for in this turn waits for the user's OK.
+// TestKongAPIFindDescribeAndCall walks a bot through finding an operation,
+// reading its parameters, and running it. Auto Review has its say before the
+// call gets here.
 func TestKongAPIFindDescribeAndCall(t *testing.T) {
 	srv, ctx := startKongAPITestServer(t)
-	assistant := kongAPITestBot(t, srv, ctx, "Assistant", true)
-	sid := assistant.ChatSessionID
+	primary := kongAPITestBot(t, srv, ctx, "Assistant", true)
+	sid := primary.ChatSessionID
 
 	found, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"find","query":"create bot"}`)
 	if err != nil {
@@ -150,61 +142,13 @@ func TestKongAPIFindDescribeAndCall(t *testing.T) {
 	if err != nil || list["changes"] != false || !strings.Contains(mustJSON(t, list), `"name":"Assistant"`) {
 		t.Fatalf("call agent.bots.list = %v, %v", list, err)
 	}
-	if reqs := srv.agent.PendingRequests(sid); len(reqs) != 0 {
-		t.Fatalf("looking asked the user: %+v", reqs)
-	}
-
-	// A change outside a turn the user directs waits for the user.
-	create := `{"action":"call","method":"agent.bots.upsert","why":"Make a bot that watches CI","params":{"name":"CI Watcher","enabled":true,"runtime_mode":"full-access","decides_for":"own_work","profile":{"engine":"fake"}}}`
-	decide := func(action string) (map[string]any, error) {
-		type result struct {
-			out map[string]any
-			err error
-		}
-		done := make(chan result, 1)
-		go func() {
-			out, err := kongAPICallJSON(t, srv, ctx, sid, create)
-			done <- result{out, err}
-		}()
-		var req agentproto.PendingRequest
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			if reqs := srv.agent.PendingRequests(sid); len(reqs) == 1 {
-				req = reqs[0]
-				break
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if req.ID == "" {
-			t.Fatal("a change nobody asked for did not ask the user")
-		}
-		if req.ToolName != ctrlmcp.ToolKongAPI || req.Reason != "Make a bot that watches CI" || !strings.Contains(req.ToolArguments, `"method":"agent.bots.upsert"`) {
-			t.Fatalf("confirmation = %+v", req)
-		}
-		if err := srv.agent.RespondRequest(ctx, sid, req.ID, agentproto.RequestDecision{Action: action}); err != nil {
-			t.Fatalf("respond %s: %v", action, err)
-		}
-		select {
-		case r := <-done:
-			return r.out, r.err
-		case <-time.After(5 * time.Second):
-			t.Fatal("the call did not finish after the user answered")
-		}
-		return nil, nil
-	}
-	if _, err := decide("decline"); err == nil || !strings.Contains(err.Error(), "declined") {
-		t.Fatalf("declined change = %v", err)
-	}
-	if len(srv.agent.ListBots().Bots) != 1 {
-		t.Fatalf("a declined change made a bot: %+v", srv.agent.ListBots().Bots)
-	}
-	out, err := decide("accept")
+	out, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"call","method":"agent.bots.upsert","why":"Make a bot that watches CI","params":{"name":"CI Watcher","label":"Watches CI","profile":{"engine":"fake"}}}`)
 	if err != nil || out["changes"] != true {
-		t.Fatalf("accepted change = %v, %v", out, err)
+		t.Fatalf("making a bot = %v, %v", out, err)
 	}
 	bots := srv.agent.ListBots().Bots
-	if len(bots) != 2 || bots[1].Name != "CI Watcher" || bots[1].Main {
-		t.Fatalf("bots after the assistant made one = %+v", bots)
+	if len(bots) != 2 || bots[1].Name != "CI Watcher" || bots[1].Primary {
+		t.Fatalf("bots after the primary bot made one = %+v", bots)
 	}
 
 	if _, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"call","method":"agent.bots.list","host":"nowhere"}`); err == nil {
@@ -212,9 +156,10 @@ func TestKongAPIFindDescribeAndCall(t *testing.T) {
 	}
 }
 
-// TestKongAPILimits checks what kong_api keeps from the assistant: probes
-// that send a saved key somewhere count as changes, wiring and stopping Kong
-// are refused, and a runtime mode below full access allows looking only.
+// TestKongAPILimits checks what kong_api keeps from a bot: probes that send a
+// saved key somewhere count as changes; wiring, stopping Kong, accepting an
+// offer, and changing Auto Review are refused; and no bot answers or writes as
+// the user in a bot's session.
 func TestKongAPILimits(t *testing.T) {
 	for method, want := range map[string]bool{
 		"ai.provider.test": true, "ai.provider.models": true, "ai.systemone.test": true,
@@ -225,59 +170,88 @@ func TestKongAPILimits(t *testing.T) {
 		}
 	}
 	srv, ctx := startKongAPITestServer(t)
-	assistant := kongAPITestBot(t, srv, ctx, "Assistant", true)
-	sid := assistant.ChatSessionID
-	for _, method := range []string{"workspace.capability", "server.stop"} {
+	primary := kongAPITestBot(t, srv, ctx, "Assistant", true)
+	sid := primary.ChatSessionID
+	for _, method := range []string{"workspace.capability", "server.stop", "agent.bots.offers.answer", "agent.bots.review.save", "agent.bots.drafts.answer", "agent.bots.computer.access",
+		"agent.bots.screens.take", "agent.bots.screens.input",
+		"agent.apps.sign_in.start", "agent.bots.secrets.save", "agent.bots.secrets.remove"} {
 		if _, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"call","method":"`+method+`"}`); err == nil || !strings.Contains(err.Error(), "wiring") {
 			t.Errorf("call %s = %v, want it refused", method, err)
 		}
 	}
 
-	in, _ := srv.agent.BotUpsertBase(assistant.ID)
-	in.RuntimeMode = agentproto.RuntimeModeReadOnly
-	if _, err := srv.agent.UpsertBot(ctx, in); err != nil {
-		t.Fatalf("lowering the runtime mode: %v", err)
+	for value, refused := range map[string]bool{"true": true, "false": false} {
+		_, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"call","method":"agent.bots.upsert","params":{"id":"`+primary.ID+`","Drafts_Off":`+value+`}}`)
+		if got := err != nil && strings.Contains(err.Error(), "only the user"); got != refused {
+			t.Errorf("drafts_off %s = %v, refused should be %v", value, err, refused)
+		}
 	}
-	if _, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"call","method":"agent.bots.list"}`); err != nil {
-		t.Fatalf("looking at read-only: %v", err)
+
+	proj, _, err := srv.agent.AddProject("Kong", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"call","method":"agent.bots.upsert","params":{"name":"Scout"}}`); err == nil || !strings.Contains(err.Error(), "full access") {
-		t.Fatalf("a change at read-only = %v, want it refused", err)
+	own, _, err := srv.agent.CreateSession(proj.ID, "The user's own", "", "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if reqs := srv.agent.PendingRequests(sid); len(reqs) != 0 {
-		t.Fatalf("a refused change asked the user: %+v", reqs)
+	for _, tc := range []struct {
+		name, args string
+		refused    bool
+	}{
+		{"its own chat", `"params":{"session_id":"` + sid + `","request_id":"r"}`, true},
+		{"its own chat, spelled another way", `"params":{"sessionId":"` + sid + `","request_id":"r"}`, true},
+		{"an unknown session", `"params":{"session_id":"sess_gone","request_id":"r"}`, true},
+		{"another computer", `"host":"studio","params":{"session_id":"` + own.ID + `","request_id":"r"}`, true},
+		{"the user's own session", `"params":{"session_id":"` + own.ID + `","request_id":"r"}`, false},
+	} {
+		for method := range kongAPIForUser {
+			_, err := kongAPICallJSON(t, srv, ctx, sid, `{"action":"call","method":"`+method+`",`+tc.args+`}`)
+			if got := err != nil && strings.Contains(err.Error(), "only the user"); got != tc.refused {
+				t.Errorf("%s in %s = %v, refused should be %v", method, tc.name, err, tc.refused)
+			}
+		}
 	}
 }
 
-// TestBotUpdateKeepsFieldsLeftOut checks that agent.bots.upsert with an id
-// changes only the fields it names, so renaming a bot keeps it paused or
-// running, its quiet hours, and its project.
-func TestBotUpdateKeepsFieldsLeftOut(t *testing.T) {
+// TestToolReviewWiring checks that Auto Review judges a bot's call of a Kong
+// tool before the tool runs.
+func TestToolReviewWiring(t *testing.T) {
 	srv, ctx := startKongAPITestServer(t)
-	scout := kongAPITestBot(t, srv, ctx, "Scout", false)
-	in, _ := srv.agent.BotUpsertBase(scout.ID)
-	in.Enabled = false
-	in.QuietHours = agentproto.BotQuietHours{Enabled: true, Start: "21:00", End: "07:30"}
-	in.Role = "Watches CI"
-	if _, err := srv.agent.UpsertBot(ctx, in); err != nil {
-		t.Fatalf("UpsertBot: %v", err)
+	sid := kongAPITestBot(t, srv, ctx, "Assistant", true).ChatSessionID
+	gw := srv.agent.Gateway()
+	call := func(args string) error {
+		_, err := gw.CallTool(ctx, sid, ctrlmcp.ToolKongAPI, json.RawMessage(args))
+		return err
 	}
-	before, _ := srv.agent.Bot(scout.ID)
-	if _, apiErr := srv.dispatchBotMethod(ctx, "agent.bots.upsert", json.RawMessage(`{"id":"`+scout.ID+`","name":"CI Guard"}`)); apiErr != nil {
-		t.Fatalf("rename: %v", apiErr)
+	if err := call(`{"action":"call","method":"agent.bots.list"}`); err != nil || len(srv.agent.PendingRequests(sid)) != 0 {
+		t.Fatalf("looking = %v, with %d cards", err, len(srv.agent.PendingRequests(sid)))
 	}
-	after, _ := srv.agent.Bot(scout.ID)
-	if after.Name != "CI Guard" || after.Enabled || after.QuietHours != before.QuietHours || after.Role != "Watches CI" ||
-		after.ProjectID != before.ProjectID || after.RuntimeMode != before.RuntimeMode || after.Profile.ProviderInstanceID != before.Profile.ProviderInstanceID {
-		t.Fatalf("after a rename: %+v, want only the name changed from %+v", after, before)
+	// No model can judge here, so the user is asked.
+	done := make(chan error, 1)
+	go func() {
+		done <- call(`{"action":"call","method":"agent.bots.upsert","why":"Make a bot that watches CI","params":{"name":"CI Watcher","profile":{"engine":"fake"}}}`)
+	}()
+	var req agentproto.PendingRequest
+	for deadline := time.Now().Add(5 * time.Second); req.ID == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if reqs := srv.agent.PendingRequests(sid); len(reqs) == 1 {
+			req = reqs[0]
+		}
 	}
-	// A field it names does change, the rest of a nested one stays.
-	if _, apiErr := srv.dispatchBotMethod(ctx, "agent.bots.upsert", json.RawMessage(`{"id":"`+scout.ID+`","enabled":true,"quiet_hours":{"start":"23:00"}}`)); apiErr != nil {
-		t.Fatalf("update: %v", apiErr)
+	if req.Review == nil || req.ToolName != ctrlmcp.ToolKongAPI || !strings.Contains(req.ToolArguments, "agent.bots.upsert") {
+		t.Fatalf("card = %+v", req)
 	}
-	after, _ = srv.agent.Bot(scout.ID)
-	if !after.Enabled || after.QuietHours != (agentproto.BotQuietHours{Enabled: true, Start: "23:00", End: "07:30"}) {
-		t.Fatalf("after enabling: %+v", after)
+	if len(srv.agent.ListBots().Bots) != 1 {
+		t.Fatal("the change ran before the answer")
+	}
+	if err := srv.agent.RespondRequest(ctx, sid, req.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "The user said no") {
+		t.Fatalf("the bot was told %v", err)
+	}
+	if len(srv.agent.ListBots().Bots) != 1 {
+		t.Fatal("a refused change ran")
 	}
 }
 
@@ -288,4 +262,21 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// TestFindBotComputer checks how a bot's words for a computer become the one
+// its card names.
+func TestFindBotComputer(t *testing.T) {
+	srv, ctx := startKongAPITestServer(t)
+	for _, host := range []string{"", "local", srv.hostID} {
+		if c, err := srv.findBotComputer(host); err != nil || !c.Here || c.Name == "" {
+			t.Errorf("%q = %+v, %v", host, c, err)
+		}
+	}
+	if c, err := srv.findBotComputer("no-such-computer"); err == nil {
+		t.Errorf("an unknown computer = %+v", c)
+	}
+	if _, err := srv.botAccessElsewhere(ctx, "no-such-computer", ""); err == nil {
+		t.Error("an unknown computer lets bots in")
+	}
 }

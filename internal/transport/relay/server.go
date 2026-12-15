@@ -6,7 +6,7 @@ import (
 )
 
 // Server is the push relay (`kong relay serve`): a health check and the APNs
-// Live Activity forwarder. Device traffic never passes through it; devices
+// forwarder of Live Activities and bot alerts. Device traffic never passes through it; devices
 // relay over the deployed Iroh relays.
 type Server struct {
 	apns *APNSRelay
@@ -17,19 +17,23 @@ func NewServer(apns *APNSRelay) *Server {
 	return &Server{apns: apns}
 }
 
-// Handler serves /healthz and /v1/apns/live-activity.
+// Handler serves /healthz, /v1/apns/live-activity, and /v1/apns/alert.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"ok":true,"apns":%t}`+"\n", s.apns != nil)
 	})
-	mux.HandleFunc("/v1/apns/live-activity", func(w http.ResponseWriter, r *http.Request) {
-		if s.apns == nil {
-			writeAPNSJSON(w, http.StatusServiceUnavailable, APNSLiveActivityResponse{OK: false, Reason: "apns_not_configured"})
-			return
+	push := func(serve func(*APNSRelay, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if s.apns == nil {
+				writeAPNSJSON(w, http.StatusServiceUnavailable, APNSResponse{OK: false, Reason: "apns_not_configured"})
+				return
+			}
+			serve(s.apns, w, r)
 		}
-		s.apns.ServeHTTP(w, r)
-	})
+	}
+	mux.HandleFunc("/v1/apns/live-activity", push((*APNSRelay).ServeLiveActivity))
+	mux.HandleFunc("/v1/apns/alert", push((*APNSRelay).ServeAlert))
 	return mux
 }

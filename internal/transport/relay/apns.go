@@ -35,9 +35,12 @@ const (
 	apnsTokenRateLimitPerMin    = 30
 	apnsUpdateExpirationSeconds = 300
 	apnsEndExpirationSeconds    = 60
+	// apnsAlertExpirationSeconds has a phone that is off still get a bot's
+	// alert when it comes back the same day.
+	apnsAlertExpirationSeconds = 24 * 60 * 60
 )
 
-// APNSConfig configures the stateless APNs Live Activity push relay.
+// APNSConfig configures the stateless APNs push relay.
 // The .p8 private key stays exclusively on the relay server and is never shipped to clients.
 type APNSConfig struct {
 	KeyID          string
@@ -104,8 +107,20 @@ type APNSLiveActivityRequest struct {
 	ContentState   APNSLiveActivityContentState `json:"contentState"`
 }
 
-// APNSLiveActivityResponse is the shared response returned by both relay implementations.
-type APNSLiveActivityResponse struct {
+// APNSAlertRequest is a bot's message for a phone, accepted by both relays at
+// POST /v1/apns/alert.
+type APNSAlertRequest struct {
+	Token       string `json:"token"`                 // the app's own push token
+	Environment string `json:"environment,omitempty"` // "production" (default) or "sandbox"
+	Title       string `json:"title"`
+	Body        string `json:"body"`
+	Link        string `json:"link,omitempty"` // the kong:// chat a tap opens
+	// CollapseID names what a newer alert replaces, such as the bot's ID.
+	CollapseID string `json:"collapseId,omitempty"`
+}
+
+// APNSResponse is what both relays answer.
+type APNSResponse struct {
 	OK           bool   `json:"ok"`
 	APNSID       string `json:"apnsId,omitempty"`
 	APNSStatus   int    `json:"apnsStatus,omitempty"`
@@ -158,12 +173,11 @@ func (l *slidingWindowLimiter) Allow(key string, now time.Time) bool {
 	return true
 }
 
-// APNSRelay is a stateless HTTP/2 APNs Live Activity forwarder.
+// APNSRelay is a stateless HTTP/2 forwarder of Live Activity updates and bot alerts to APNs.
 type APNSRelay struct {
 	keyID          string
 	teamID         string
 	bundleID       string
-	topic          string
 	privateKey     *ecdsa.PrivateKey
 	allowSandbox   bool
 	authToken      string
@@ -181,7 +195,7 @@ type APNSRelay struct {
 	tokenLimiter *slidingWindowLimiter
 }
 
-// NewAPNSRelay validates the Apple .p8 P-256 signing key and creates a stateless APNs Live Activity relay.
+// NewAPNSRelay validates the Apple .p8 P-256 signing key and creates a stateless APNs relay.
 func NewAPNSRelay(cfg APNSConfig) (*APNSRelay, error) {
 	keyID := strings.TrimSpace(cfg.KeyID)
 	teamID := strings.TrimSpace(cfg.TeamID)
@@ -228,7 +242,6 @@ func NewAPNSRelay(cfg APNSConfig) (*APNSRelay, error) {
 		keyID:          keyID,
 		teamID:         teamID,
 		bundleID:       bundleID,
-		topic:          bundleID + ".push-type.liveactivity",
 		privateKey:     priv,
 		allowSandbox:   cfg.AllowSandbox,
 		authToken:      strings.TrimSpace(cfg.AuthToken),
@@ -307,73 +320,135 @@ func (a *APNSRelay) authorize(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(a.authToken)) == 1
 }
 
-// ServeHTTP handles POST /v1/apns/live-activity requests.
-func (a *APNSRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// apnsPush is one checked message for Apple.
+type apnsPush struct {
+	token, env string
+	body       []byte
+	pushType   string
+	topic      string
+	collapseID string
+	priority   int
+	expiration int64
+}
+
+// ServeLiveActivity handles POST /v1/apns/live-activity requests.
+func (a *APNSRelay) ServeLiveActivity(w http.ResponseWriter, r *http.Request) {
+	var req APNSLiveActivityRequest
+	a.serve(w, r, &req, func(now time.Time) (apnsPush, error) { return a.liveActivityPush(&req, now) })
+}
+
+// ServeAlert handles POST /v1/apns/alert requests.
+func (a *APNSRelay) ServeAlert(w http.ResponseWriter, r *http.Request) {
+	var req APNSAlertRequest
+	a.serve(w, r, &req, func(now time.Time) (apnsPush, error) { return a.alertPush(&req, now) })
+}
+
+func (a *APNSRelay) serve(w http.ResponseWriter, r *http.Request, req any, build func(time.Time) (apnsPush, error)) {
 	if r.Method != http.MethodPost {
-		writeAPNSJSON(w, http.StatusMethodNotAllowed, APNSLiveActivityResponse{OK: false, Reason: "method_not_allowed"})
+		writeAPNSJSON(w, http.StatusMethodNotAllowed, APNSResponse{OK: false, Reason: "method_not_allowed"})
 		return
 	}
 	if !a.authorize(r) {
-		writeAPNSJSON(w, http.StatusUnauthorized, APNSLiveActivityResponse{OK: false, Reason: "unauthorized"})
+		writeAPNSJSON(w, http.StatusUnauthorized, APNSResponse{OK: false, Reason: "unauthorized"})
 		return
 	}
 	now := a.nowFn()
 	if !a.ipLimiter.Allow(clientIPKey(r), now) {
-		writeAPNSJSON(w, http.StatusTooManyRequests, APNSLiveActivityResponse{OK: false, Reason: "rate_limited_ip"})
+		writeAPNSJSON(w, http.StatusTooManyRequests, APNSResponse{OK: false, Reason: "rate_limited_ip"})
 		return
 	}
-
-	r.Body = http.MaxBytesReader(w, r.Body, apnsMaxRequestBytes)
-	var req APNSLiveActivityRequest
-	dec := json.NewDecoder(r.Body)
-	if err := dec.Decode(&req); err != nil {
-		writeAPNSJSON(w, http.StatusBadRequest, APNSLiveActivityResponse{OK: false, Reason: "invalid_json"})
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, apnsMaxRequestBytes)).Decode(req); err != nil {
+		writeAPNSJSON(w, http.StatusBadRequest, APNSResponse{OK: false, Reason: "invalid_json"})
 		return
 	}
-
-	tokenHex, env, apnsBody, priority, expiration, err := a.buildAndValidateAPNSPayload(&req, now)
+	push, err := build(now)
 	if err != nil {
-		writeAPNSJSON(w, http.StatusBadRequest, APNSLiveActivityResponse{OK: false, Reason: err.Error()})
+		writeAPNSJSON(w, http.StatusBadRequest, APNSResponse{OK: false, Reason: err.Error()})
 		return
 	}
-	if !a.tokenLimiter.Allow(tokenHex, now) {
-		writeAPNSJSON(w, http.StatusTooManyRequests, APNSLiveActivityResponse{OK: false, Reason: "rate_limited_token"})
+	if !a.tokenLimiter.Allow(push.token, now) {
+		writeAPNSJSON(w, http.StatusTooManyRequests, APNSResponse{OK: false, Reason: "rate_limited_token"})
 		return
 	}
-
-	resp, statusCode := a.forwardWithExpiration(r.Context(), tokenHex, env, apnsBody, priority, expiration, now)
+	resp, statusCode := a.forward(r.Context(), push, now)
 	writeAPNSJSON(w, statusCode, resp)
 }
 
-func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, now time.Time) (string, string, []byte, int, int64, error) {
-	token := strings.ToLower(strings.TrimSpace(req.Token))
-	if !isValidHexToken(token) {
-		return "", "", nil, 0, 0, errors.New("invalid_token")
+// target checks where a push goes: the token and Apple's environment.
+func (a *APNSRelay) target(token, environment string) (tokenHex, env string, err error) {
+	tokenHex = strings.ToLower(strings.TrimSpace(token))
+	if !isValidHexToken(tokenHex) {
+		return "", "", errors.New("invalid_token")
 	}
-	env := strings.ToLower(strings.TrimSpace(req.Environment))
-	if env == "" {
-		env = "production"
-	}
-	switch env {
-	case "production":
+	switch env = strings.ToLower(strings.TrimSpace(environment)); env {
+	case "", "production":
+		return tokenHex, "production", nil
 	case "sandbox":
 		if !a.allowSandbox {
-			return "", "", nil, 0, 0, errors.New("sandbox_disabled")
+			return "", "", errors.New("sandbox_disabled")
 		}
-	default:
-		return "", "", nil, 0, 0, errors.New("invalid_environment")
+		return tokenHex, env, nil
+	}
+	return "", "", errors.New("invalid_environment")
+}
+
+func (a *APNSRelay) alertPush(req *APNSAlertRequest, now time.Time) (apnsPush, error) {
+	token, env, err := a.target(req.Token, req.Environment)
+	if err != nil {
+		return apnsPush{}, err
+	}
+	title := truncateRunes(strings.TrimSpace(req.Title), 96)
+	text := truncateRunes(strings.TrimSpace(req.Body), 240)
+	if title == "" || text == "" {
+		return apnsPush{}, errors.New("invalid_alert")
+	}
+	link, collapseID := strings.TrimSpace(req.Link), strings.TrimSpace(req.CollapseID)
+	if !isAllowedKongDeepLink(link) {
+		return apnsPush{}, errors.New("invalid_deep_link")
+	}
+	if !isValidCollapseID(collapseID) {
+		return apnsPush{}, errors.New("invalid_collapse_id")
+	}
+	aps := map[string]any{"alert": map[string]string{"title": title, "body": text}, "sound": "default"}
+	if collapseID != "" {
+		aps["thread-id"] = collapseID
+	}
+	message := map[string]any{"aps": aps}
+	if link != "" {
+		message["link"] = link
+	}
+	body, err := json.Marshal(message)
+	if err != nil {
+		return apnsPush{}, errors.New("marshal_failed")
+	}
+	return apnsPush{
+		token: token, env: env, body: body, pushType: "alert", topic: a.bundleID, collapseID: collapseID,
+		priority: 10, expiration: now.Unix() + apnsAlertExpirationSeconds,
+	}, nil
+}
+
+func isValidCollapseID(id string) bool {
+	return len(id) <= 64 && !strings.ContainsFunc(id, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+	})
+}
+
+func (a *APNSRelay) liveActivityPush(req *APNSLiveActivityRequest, now time.Time) (apnsPush, error) {
+	token, env, err := a.target(req.Token, req.Environment)
+	if err != nil {
+		return apnsPush{}, err
 	}
 
 	event := strings.ToLower(strings.TrimSpace(req.Event))
 	switch event {
 	case "start", "update", "end":
 	default:
-		return "", "", nil, 0, 0, errors.New("invalid_event")
+		return apnsPush{}, errors.New("invalid_event")
 	}
 
 	state, err := sanitizeAPNSContentState(req.ContentState)
 	if err != nil {
-		return "", "", nil, 0, 0, err
+		return apnsPush{}, err
 	}
 
 	ts := req.Timestamp
@@ -397,7 +472,7 @@ func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, no
 			attrType = "KongAgentActivityAttributes"
 		}
 		if attrType != "KongAgentActivityAttributes" {
-			return "", "", nil, 0, 0, errors.New("unsupported_attributes_type")
+			return apnsPush{}, errors.New("unsupported_attributes_type")
 		}
 		label := "Kong"
 		if req.Attributes != nil && strings.TrimSpace(req.Attributes["label"]) != "" {
@@ -415,10 +490,10 @@ func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, no
 
 	body, err := json.Marshal(map[string]any{"aps": aps})
 	if err != nil {
-		return "", "", nil, 0, 0, errors.New("marshal_failed")
+		return apnsPush{}, errors.New("marshal_failed")
 	}
 	if len(body) > apnsMaxPayloadBytes {
-		return "", "", nil, 0, 0, errors.New("payload_too_large")
+		return apnsPush{}, errors.New("payload_too_large")
 	}
 
 	priority := 10
@@ -434,45 +509,48 @@ func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, no
 	} else if req.StaleDate > ts && req.StaleDate < expiration {
 		expiration = req.StaleDate
 	}
-	return token, env, body, priority, expiration, nil
+	return apnsPush{
+		token: token, env: env, body: body, pushType: "liveactivity", topic: a.bundleID + ".push-type.liveactivity",
+		priority: priority, expiration: expiration,
+	}, nil
 }
 
-func (a *APNSRelay) forwardWithExpiration(ctx context.Context, tokenHex, env string, body []byte, priority int, expiration int64, now time.Time) (APNSLiveActivityResponse, int) {
+func (a *APNSRelay) forward(ctx context.Context, push apnsPush, now time.Time) (APNSResponse, int) {
 	jwt, err := a.providerJWT(now)
 	if err != nil {
 		a.logger.Printf("apns relay jwt error: %v", err)
-		return APNSLiveActivityResponse{OK: false, Reason: "jwt_sign_failed"}, http.StatusInternalServerError
+		return APNSResponse{OK: false, Reason: "jwt_sign_failed"}, http.StatusInternalServerError
 	}
 	baseURL := a.prodBaseURL
-	if env == "sandbox" {
+	if push.env == "sandbox" {
 		baseURL = a.sandboxBaseURL
 	}
-	endpoint := baseURL + "/3/device/" + tokenHex
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	endpoint := baseURL + "/3/device/" + push.token
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(push.body))
 	if err != nil {
-		return APNSLiveActivityResponse{OK: false, Reason: "request_build_failed"}, http.StatusInternalServerError
-	}
-	if expiration < 0 {
-		expiration = 0
+		return APNSResponse{OK: false, Reason: "request_build_failed"}, http.StatusInternalServerError
 	}
 	httpReq.Header.Set("authorization", "bearer "+jwt)
-	httpReq.Header.Set("apns-push-type", "liveactivity")
-	httpReq.Header.Set("apns-topic", a.topic)
-	httpReq.Header.Set("apns-priority", fmt.Sprintf("%d", priority))
-	httpReq.Header.Set("apns-expiration", fmt.Sprintf("%d", expiration))
+	httpReq.Header.Set("apns-push-type", push.pushType)
+	httpReq.Header.Set("apns-topic", push.topic)
+	httpReq.Header.Set("apns-priority", fmt.Sprintf("%d", push.priority))
+	httpReq.Header.Set("apns-expiration", fmt.Sprintf("%d", max(push.expiration, 0)))
+	if push.collapseID != "" {
+		httpReq.Header.Set("apns-collapse-id", push.collapseID)
+	}
 	httpReq.Header.Set("content-type", "application/json")
 
 	resp, err := a.client.Do(httpReq)
 	if err != nil {
 		a.logger.Printf("apns upstream error: %v", err)
-		return APNSLiveActivityResponse{OK: false, Reason: "apns_upstream_unreachable"}, http.StatusBadGateway
+		return APNSResponse{OK: false, Reason: "apns_upstream_unreachable"}, http.StatusBadGateway
 	}
 	defer resp.Body.Close()
 
 	apnsID := strings.TrimSpace(resp.Header.Get("apns-id"))
 	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode == http.StatusOK {
-		return APNSLiveActivityResponse{
+		return APNSResponse{
 			OK:         true,
 			APNSID:     apnsID,
 			APNSStatus: resp.StatusCode,
@@ -499,7 +577,7 @@ func (a *APNSRelay) forwardWithExpiration(ctx context.Context, tokenHex, env str
 	} else if resp.StatusCode >= 400 && resp.StatusCode < 500 {
 		outStatus = http.StatusBadRequest
 	}
-	return APNSLiveActivityResponse{
+	return APNSResponse{
 		OK:           false,
 		APNSID:       apnsID,
 		APNSStatus:   resp.StatusCode,
@@ -614,7 +692,7 @@ func clientIPKey(r *http.Request) string {
 	return strings.TrimSpace(r.RemoteAddr)
 }
 
-func writeAPNSJSON(w http.ResponseWriter, status int, v APNSLiveActivityResponse) {
+func writeAPNSJSON(w http.ResponseWriter, status int, v APNSResponse) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
