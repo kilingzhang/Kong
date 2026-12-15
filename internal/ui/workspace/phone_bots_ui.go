@@ -5,8 +5,8 @@ import (
 	"kong/internal/ui/kit"
 )
 
-// RenderPhoneBotsTab renders the phone Bots tab: its top bar with New Bot,
-// and the list of bots, which the bots UI draws.
+// RenderPhoneBotsTab renders the phone Bots tab: its top bar and the list of
+// bots, which the bots UI draws. New Bot is the orb of the dock.
 func (w *Controller) RenderPhoneBotsTab(c *ui.Context, t *ui.Theme, p kit.Palette, barHeight float32) {
 	vp := w.host.Viewport()
 	hwBottom, kbOpen := kit.PhoneBottomInsets(c, vp)
@@ -77,15 +77,7 @@ func (w *Controller) renderPhoneBotsTopBar(c *ui.Context, args phoneTabTopBarArg
 		ui.Spacer(c)
 		ui.Row(c.Key("phone-bots-top-actions")).Gap(kit.PhoneTopBarActionGap).
 			Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {
-			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-bots", disableMotion, kit.PhoneTopBarUtilityItem{
-				Key:   "phone-bots-new",
-				Label: tx.BotsNewBot(),
-				Icon:  kit.AddIcon,
-				OnClick: func() {
-					w.TouchHapticSelection(c)
-					w.host.MobileMeetBot()
-				},
-			})
+			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-bots", disableMotion)
 		})
 		if scrolled {
 			kit.PhoneHomeTopBarScrollHairline(c, "phone-bots-topbar-hairline", p)

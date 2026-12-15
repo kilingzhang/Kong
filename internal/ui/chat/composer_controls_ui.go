@@ -243,10 +243,12 @@ func (a *Controller) renderComposerTouchPlusButton(c *ui.Context, fc *composerRe
 	}
 }
 
-func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRenderCtx, actionHeight float32) {
-	p, tones, surf, tx, blk, pv, sv := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.Blk, fc.Pv, fc.Sv
+// renderComposerSuggestionAccept draws the button that takes the suggestion
+// into the field. It is hitHeight tall for a finger, and looks as tall as
+// chipHeight.
+func (a *Controller) renderComposerSuggestionAccept(c *ui.Context, fc *composerRenderCtx, chipHeight, hitHeight float32) {
+	p, tones, surf, tx, blk, pv := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.Blk, fc.Pv
 	touchSug := kit.UsesTouchControls(c)
-	pillH := float32(22)
 	pillPadX := float32(7)
 	pillRadius := float32(6)
 	pillFontSize := float32(11)
@@ -254,32 +256,36 @@ func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRe
 	pillBorder := tones.CardBorder
 	pillTextCol := tones.Secondary
 	if touchSug {
-		pillH = max(26, min(actionHeight-4, float32(30)))
 		pillPadX = 10
-		pillRadius = pillH / 2
+		pillRadius = chipHeight / 2
 		pillFontSize = 12
 		pillBg = p.Accent.Alpha(0.11)
 		pillBorder = p.Accent.Alpha(0.24)
 		pillTextCol = p.Accent
 	}
-	acceptBtn := ui.ButtonBase(c.Key("composer-accept-suggestion-"+blk.ID)).
-		Height(pillH).Padding(0, pillPadX).Radius(pillRadius).Center().Shrink(0).
-		Border(0.75, pillBorder).Background(pillBg).
-		Label(tx.AgentPromptSuggestionAcceptAction()).
-		Tooltip(tx.AgentPromptSuggestionAcceptHint())
-	if acceptBtn.Pressed() {
-		acceptBtn.Background(p.Pressed)
-	} else if kit.TouchHover(c, acceptBtn) {
-		acceptBtn.Background(surf.RowHover)
+	acceptBtn := ui.ButtonBase(c.Key("composer-accept-suggestion-" + blk.ID)).
+		Height(max(chipHeight, hitHeight)).Radius(pillRadius).Center().Shrink(0).
+		Label(tx.AgentPromptSuggestionAcceptAction())
+	if !touchSug {
+		acceptBtn.Tooltip(tx.AgentPromptSuggestionAcceptHint())
 	}
-	kit.ApplyHoverColorTransition(c, acceptBtn)
+	if acceptBtn.Pressed() {
+		pillBg = p.Pressed
+	} else if kit.TouchHover(c, acceptBtn) {
+		pillBg = surf.RowHover
+	}
 	kit.ApplyTouchPressScale(c, acceptBtn, 0.96, fc.DisableMotion)
 	acceptBtn.Children(func() {
-		pillLabel := tx.AgentPromptSuggestionTabPill()
-		if touchSug {
-			pillLabel = tx.AgentPromptSuggestionTouchPill()
-		}
-		ui.Text(c, pillLabel).FontSize(pillFontSize).FontWeight(500).TextColor(pillTextCol).SingleLine()
+		chip := ui.Row(c.Key("chip")).Height(chipHeight).Padding(0, pillPadX).Radius(pillRadius).Center().Shrink(0).
+			Border(0.75, pillBorder).Background(pillBg)
+		kit.ApplyHoverColorTransition(c, chip)
+		chip.Children(func() {
+			pillLabel := tx.AgentPromptSuggestionTabPill()
+			if touchSug {
+				pillLabel = tx.AgentPromptSuggestionTouchPill()
+			}
+			ui.Text(c, pillLabel).FontSize(pillFontSize).FontWeight(500).TextColor(pillTextCol).SingleLine()
+		})
 	})
 	suggested := fc.offeredSuggestion
 	kit.BindTouchClick(c, acceptBtn, func() {
@@ -288,7 +294,22 @@ func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRe
 		pv.CompFocus.ComposerHandle.Focus(c)
 		a.Host.InvalidateAllWindows()
 	})
-	if touchSug && sv != nil && sv.PromptSuggestion != nil && blk != nil && blk.SessionID != "" {
+}
+
+// composerSuggestionChipHeight is how tall the suggestion buttons look next to
+// buttons of actionHeight.
+func composerSuggestionChipHeight(c *ui.Context, actionHeight float32) float32 {
+	if kit.UsesTouchControls(c) {
+		return max(26, min(actionHeight-4, float32(30)))
+	}
+	return 22
+}
+
+func (a *Controller) renderComposerSuggestionChips(c *ui.Context, fc *composerRenderCtx, actionHeight float32) {
+	p, tones, surf, tx, blk, sv := fc.P, fc.Tones, fc.Surf, fc.Tx, fc.Blk, fc.Sv
+	pillH := composerSuggestionChipHeight(c, actionHeight)
+	a.renderComposerSuggestionAccept(c, fc, pillH, pillH)
+	if kit.UsesTouchControls(c) && sv != nil && sv.PromptSuggestion != nil && blk != nil && blk.SessionID != "" {
 		sessID := blk.SessionID
 		turnID := sv.PromptSuggestion.TurnID
 		dismissBtn := ui.ButtonBase(c.Key("composer-dismiss-suggestion-"+blk.ID)).
@@ -462,7 +483,12 @@ func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composer
 		if a.Host.Viewport().KeyboardOpen && fc.availAboveKB < 370 {
 			lines = 3
 		}
-		in.Lines(1, lines)
+		shown := 1
+		if fc.offeredSuggestion != "" && pv.Draft == "" {
+			_, line := c.MeasureText(0, ui.Span{Text: "A", Size: a.Host.ContentFontSize()})
+			shown = max(1, min(lines, int(math.Round(float64(a.composerSuggestionHeight(c, fc, inSlot)/line)))))
+		}
+		in.Lines(shown, lines)
 		return
 	}
 	if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompactOrShort() {
@@ -495,30 +521,7 @@ func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composer
 				baseMinH, maxLines = 28, 5
 			}
 			if fc.offeredSuggestion != "" && pv.Draft == "" {
-				estW := inSlot.LayoutBounds().W
-				if estW < 120 {
-					winW, _ := c.Size()
-					estW = max(200, winW-48)
-				}
-				type composerPhMeasureKey struct{ blockID string }
-				type composerPhMeasureCache struct {
-					text     string
-					wBucket  int
-					fontSize float32
-					h        float32
-				}
-				fontSz := a.Host.ContentFontSize()
-				wBucket := int(estW + 0.5)
-				phCache := ui.Local(c.Root(), composerPhMeasureKey{blockID: fc.Blk.ID}, func() composerPhMeasureCache {
-					return composerPhMeasureCache{}
-				})
-				if phCache.text != fc.offeredSuggestion || phCache.wBucket != wBucket || phCache.fontSize != fontSz {
-					_, phCache.h = c.MeasureText(estW, ui.Span{Text: fc.offeredSuggestion, Size: fontSz})
-					phCache.text = fc.offeredSuggestion
-					phCache.wBucket = wBucket
-					phCache.fontSize = fontSz
-				}
-				phH := phCache.h
+				phH := a.composerSuggestionHeight(c, fc, inSlot)
 				maxPhH := float32(66)
 				if fc.vpFlags.shortKB || a.Host.Viewport().KeyboardOpen {
 					maxPhH = 50
@@ -530,6 +533,33 @@ func (a *Controller) configureComposerTextAreaSizing(c *ui.Context, fc *composer
 		return
 	}
 	in.Lines(1, 8).MinHeight(kit.WorkspaceControlSize(c, 34))
+}
+
+// composerSuggestionHeight is how tall the offered suggestion is in the field.
+func (a *Controller) composerSuggestionHeight(c *ui.Context, fc *composerRenderCtx, inSlot ui.Element) float32 {
+	estW := inSlot.LayoutBounds().W
+	if estW < 120 {
+		winW, _ := c.Size()
+		estW = max(200, winW-48)
+	}
+	type measureKey struct{ blockID string }
+	type measured struct {
+		text     string
+		wBucket  int
+		fontSize float32
+		h        float32
+	}
+	fontSz := a.Host.ContentFontSize()
+	wBucket := int(estW + 0.5)
+	m := ui.Local(c.Root(), measureKey{blockID: fc.Blk.ID}, func() measured { return measured{} })
+	if m.text != fc.offeredSuggestion || m.wBucket != wBucket || m.fontSize != fontSz {
+		if m.text != fc.offeredSuggestion {
+			c.AnimationFrame() // its button takes room from the field in this frame
+		}
+		_, h := c.MeasureText(estW, ui.Span{Text: fc.offeredSuggestion, Size: fontSz})
+		*m = measured{text: fc.offeredSuggestion, wBucket: wBucket, fontSize: fontSz, h: h}
+	}
+	return m.h
 }
 
 func (a *Controller) applyComposerPointerAndFocusGlow(c *ui.Context, fc *composerRenderCtx, inputBody, card, in ui.Element) {

@@ -10,8 +10,7 @@ import (
 
 type phoneBotsTestHost struct {
 	*fakeWorkspaceHost
-	tx  locales.Messages
-	met int
+	tx locales.Messages
 	// sides are the turns between Bots and Sessions, waiting marks a Bot that
 	// has something for the user.
 	sides   []bool
@@ -21,15 +20,14 @@ type phoneBotsTestHost struct {
 func (h *phoneBotsTestHost) Tx(*ui.Context) locales.Messages { return h.tx }
 func (h *phoneBotsTestHost) AnySessionRunning() bool         { return false }
 func (h *phoneBotsTestHost) Material() int                   { return 1 }
-func (h *phoneBotsTestHost) MobileMeetBot()                  { h.met++ }
 func (h *phoneBotsTestHost) ShowSide(bots bool)              { h.sides = append(h.sides, bots) }
 func (h *phoneBotsTestHost) BotsWaiting() bool               { return h.waiting }
 func (h *phoneBotsTestHost) MobileRenderBots(c *ui.Context, _ kit.Palette) {
 	ui.Text(c, "bot list stand-in")
 }
 
-// TestPhoneBotsTabFrame covers what the tab adds around the bot list: its
-// title and New Bot above it.
+// TestPhoneBotsTabFrame covers what the tab adds around the bot list: the same
+// top bar as the other tabs. New Bot is the orb of the dock.
 func TestPhoneBotsTabFrame(t *testing.T) {
 	tx := locales.In("en")
 	host := &phoneBotsTestHost{fakeWorkspaceHost: newFakeWorkspaceHost(), tx: tx}
@@ -53,14 +51,12 @@ func TestPhoneBotsTabFrame(t *testing.T) {
 	tt.Frame()
 
 	list, ok := tt.Find("bot list stand-in")
-	add, ok2 := tt.AccessByRole(ui.RoleButton, tx.BotsNewBot())
-	if !ok || !ok2 || list.Y < add.Bounds.Y+add.Bounds.H || add.Bounds.Y < 59 {
-		t.Fatalf("the list starts under the top bar: list=%+v new bot=%+v texts=%v", list, add.Bounds, tt.Texts())
+	bar, ok2 := tt.AccessByRole(ui.RoleButton, tx.SidebarOpenSettings())
+	if !ok || !ok2 || list.Y < bar.Bounds.Y+bar.Bounds.H || bar.Bounds.Y < 59 {
+		t.Fatalf("the list starts under the top bar: list=%+v settings=%+v texts=%v", list, bar.Bounds, tt.Texts())
 	}
-	tt.ClickAt(add.Bounds.X+add.Bounds.W/2, add.Bounds.Y+add.Bounds.H/2)
-	tt.Frame()
-	if host.met != 1 {
-		t.Fatalf("New Bot should start a meeting, got %d calls", host.met)
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.BotsNewBot()); ok {
+		t.Fatal("the top bar has no second New Bot")
 	}
 }
 

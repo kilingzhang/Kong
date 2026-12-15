@@ -71,6 +71,11 @@ func (a *Controller) renderComposerPillAction(c *ui.Context, fc *composerRenderC
 		})
 		return
 	}
+	// Writing anything else replaces the suggestion, so it needs no button to
+	// put it away.
+	if fc.offeredSuggestion != "" && !popupOpen {
+		a.renderComposerSuggestionAccept(c, fc, composerSuggestionChipHeight(c, size), size)
+	}
 	// A turn that failed has its own Retry in the chat.
 	if speaks := voice.Supported() || a.Host.Voice().DictationSupported(); speaks && !writes {
 		a.renderComposerMic(c, fc, size)

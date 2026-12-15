@@ -75,6 +75,10 @@ func botActs(tx locales.Messages, projectRoot string, items []*AgentRenderItem, 
 	return slices.Insert(out, at, act)
 }
 
+// isBotHook reports a hook of the model the bot runs on. It is setup and
+// nothing the bot did, so the chat passes over it.
+func isBotHook(it *AgentRenderItem) bool { return it.Kind == "hook" || it.Kind == "hook_prompt" }
+
 // isBotCardStep reports a step whose outcome the chat shows as a card, so a
 // line would only repeat it.
 func isBotCardStep(it *AgentRenderItem) bool {
@@ -332,6 +336,7 @@ func botPresence(tx locales.Messages, projectRoot string, sv *SessionView) (BotP
 			return BotThinks, ""
 		case it.Kind == "assistant" && agentTurnItemRunning(it) && strings.TrimSpace(it.Text) != "" && it.Phase != "commentary":
 			return BotWrites, ""
+		case isBotHook(it):
 		case agentIsToolTraceItem(it) && !isBotCardStep(it):
 			kind := BotWorks
 			if botLooks(it) {

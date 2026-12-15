@@ -363,3 +363,15 @@ func TestBotReviewRows(t *testing.T) {
 		shot("-dark")
 	}
 }
+
+// TestBotPresencePassesOverHooks keeps a running hook of the model from
+// reading as the bot's own work.
+func TestBotPresencePassesOverHooks(t *testing.T) {
+	sv := &SessionView{ActiveTurnID: "t1", Items: []*AgentRenderItem{
+		userSays("t1", "Are you there?"),
+		{ID: "h1", TurnID: "t1", Kind: "hook", Status: "in_progress", ToolName: "sessionStart"},
+	}}
+	if doing, step := botPresence(locales.In("en"), "", sv); doing != BotThinks || step != "" {
+		t.Fatalf("presence = %v %q, want only thinking", doing, step)
+	}
+}

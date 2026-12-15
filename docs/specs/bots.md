@@ -114,7 +114,7 @@ Each row names the group in section 12 that builds it.
 
 A bot is a contact the user writes to, not a kind of session. The interface follows from that.
 
-**Its own place.** The sidebar starts with a switch, **Bots** and **Sessions**. Each side keeps its own window content: splits, tabs, and workbenches exist only in Sessions, and Kong returns to what was open on a side. Kong starts on the side the user left. A dot on the switch says that a bot has something for the user. The phone has a Bots tab.
+**Its own place.** The sidebar starts with a switch, **Bots** and **Sessions**. Each side keeps its own window content: splits, tabs, and workbenches exist only in Sessions, and Kong returns to what was open on a side. Kong starts on the side the user left. A dot on the switch says that a bot has something for the user. The phone has a Bots tab. It looks like the other tabs: the round **+** beside them makes a new bot there and a task elsewhere, so nothing moves from tab to tab.
 
 **The list.** The main Bot and the pinned bots are tiles with large characters on top; the others are rows with name, time, and one line: what the bot does now, what it needs, or the last thing it said. Sections, hidden bots, search, and Apps are around them. A bot's menu pins it, marks it read or unread, changes its name and picture, moves it to a section, duplicates, hides, starts over, and deletes.
 
@@ -134,9 +134,9 @@ With reduced motion the moods show as still pictures.
 **The chat.** One lasting conversation:
 
 - The bot's messages and the user's are bubbles, with a time where the conversation paused.
-- What the bot changed is a small grey line of its own. Everything it only looked at is one line together. A line with steps behind it opens on a click. A routine is one line too, with its steps behind it.
+- What the bot changed is a small grey line of its own. Everything it only looked at is one line together. A line with steps behind it opens on a click. A routine is one line too, with its steps behind it. Hooks of the model are setup, not the bot's work, and never show.
 - Cards are only for what the user has to decide or do: take over, approve, connect an app, send a draft, enter a key, add a routine.
-- The message field is one pill: the microphone while it is empty, Stop while the bot works, Send as soon as there is text. What is sent while the bot works reaches it at once. Engine, model, project, and mode controls do not show.
+- The message field is one pill: the microphone while it is empty, Stop while the bot works, Send as soon as there is text. A suggested next message stands in the empty field in grey, in full, with a button that puts it in the field to edit or send (Tab on a keyboard). Writing anything else replaces it. What is sent while the bot works reaches it at once. Engine, model, project, and mode controls do not show.
 - **Start over**, in the bot's menu, asks first and then empties the bot's working context. Messages, memory, and routines stay.
 
 **Its computer stays in the background**, in three steps: an icon above the chat lights up while the bot uses its browser; the profile shows the screen small; a click grows it to the full view over the window, to look closely or to take over with **Take control** and **Hand back**. Esc closes it. Only the user opens it.

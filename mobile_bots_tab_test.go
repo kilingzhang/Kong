@@ -119,7 +119,6 @@ func TestMobileDockDropsLabelsTogetherWithFiveTabs(t *testing.T) {
 	a.prefs.Interface.Language = "en"
 	tx := a.msg()
 	a.wsCtrl().PhoneShell.TabAutoSeeded = true
-	// The Bots tab hides the New Task orb, so measure on Sessions.
 	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
 	labels := []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabNodes(), tx.MobileTabUsage()}
 

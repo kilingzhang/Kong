@@ -147,7 +147,7 @@ func (b *botTurn) work(items []*AgentRenderItem, ended bool) {
 	}
 	for _, it := range items {
 		switch {
-		case it == nil:
+		case it == nil, isBotHook(it):
 		case botEvent(it) != "":
 			flush(true)
 			switch botEvent(it) {
