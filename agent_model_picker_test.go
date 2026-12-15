@@ -893,6 +893,11 @@ func TestAgentModelPickerRailIconsAligned(t *testing.T) {
 	}
 	a.chatCtrl().ApplyAgentIndex(snap)
 	a.chatCtrl().BindActivePaneToSession(unstarted.ID)
+	// The rail lists Antigravity only where it is installed.
+	a.chatCtrl().ApplyAntigravityStatus(localServerID, agentproto.AntigravityStatus{
+		Installed: true,
+		Account:   agentproto.AccountStatus{SignedIn: true},
+	})
 
 	a.toggleFavoriteEngineModel(agentproto.EngineCodex, "gpt-5.4")
 	openPickerScope(t, a, tt, blkID, chat.ComposerScopeFavorites)
