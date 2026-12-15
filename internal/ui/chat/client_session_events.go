@@ -171,6 +171,8 @@ func (a *Controller) applyAgentImmediateControlEvent(sv *SessionView, ev agentpr
 		return true
 	case "scheduler_event":
 		a.ApplyAgentSchedulerEvent(sv, ev)
+		// No end of a turn saves what comes between two turns.
+		a.gwMgr.ScheduleClientCacheSaveSession(ev.SessionID)
 		return true
 	case agentproto.SessionEventSessionProposal:
 		applySessionProposalEvent(sv, ev)

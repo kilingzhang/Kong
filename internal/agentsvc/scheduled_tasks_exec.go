@@ -65,21 +65,6 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 		}
 	}
 
-	// A heartbeat wakes its bot only when something changed that matters.
-	var heartbeat *botHeartbeatPlan
-	if promptOverride == "" && s.isBotHeartbeat(active) {
-		plan := s.planBotHeartbeat(ctx, active, trigger == "manual")
-		if !plan.wake {
-			s.finishBotHeartbeat(plan, false)
-			if trigger == "scheduled" {
-				s.rescheduleMissedTask(active, startedAt, "")
-			}
-			return active, "", nil
-		}
-		promptOverride = plan.prompt
-		heartbeat = &plan
-	}
-
 	// Mark running.
 	m.mu.Lock()
 	rec, ok = m.tasks[active.ID]
@@ -102,11 +87,7 @@ func (s *Service) executeScheduledTask(ctx context.Context, snapshot agentproto.
 	}
 	threadMode := agentproto.EffectiveScheduledTaskThreadMode(active.ThreadMode, active.SessionID)
 
-	sessionID, turnID, dispatchErr := s.dispatchScheduledTaskRun(ctx, active, threadMode, botRoutinePrompt(active, prompt))
-	s.recordBotRoutineDispatchFailure(active, dispatchErr)
-	if heartbeat != nil {
-		s.finishBotHeartbeat(*heartbeat, dispatchErr == nil)
-	}
+	sessionID, turnID, dispatchErr := s.dispatchScheduledTaskRun(ctx, active, threadMode, prompt)
 
 	completedAt := s.currentTime()
 	completedAtISO := agentproto.FormatScheduledISO(completedAt)

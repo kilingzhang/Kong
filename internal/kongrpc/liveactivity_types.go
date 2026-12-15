@@ -8,20 +8,25 @@ package kongrpc
 // or at runtime via KONG_APNS_RELAY_URL / ServerSettings.APNSRelayURL.
 var DefaultAPNSRelayURL = "https://kong-apns-relay.kylecianchi.workers.dev/v1/apns/live-activity"
 
-// LiveActivityRegisterInput registers an iOS device's ActivityKit push tokens
-// with kongd over Kong's existing authenticated LAN/Iroh P2P mesh.
+// LiveActivityRegisterInput registers an iOS device's push tokens, for Live
+// Activities and bot alerts, with kongd over Kong's existing authenticated
+// LAN/Iroh P2P mesh.
 type LiveActivityRegisterInput struct {
 	DeviceID         string `json:"device_id"`
 	ActivityID       string `json:"activity_id,omitempty"`
 	PushToken        string `json:"push_token,omitempty"`
 	PushToStartToken string `json:"push_to_start_token,omitempty"`
-	Environment      string `json:"environment,omitempty"` // "production" or "sandbox"
-	Locale           string `json:"locale,omitempty"`      // "en" or "zh-Hans"
-	RelayURL         string `json:"relay_url,omitempty"`
-	RelayToken       string `json:"relay_token,omitempty"`
-	ServerID         string `json:"server_id,omitempty"`  // Client's qualified server ID for deep links
-	HostLabel        string `json:"host_label,omitempty"` // Human-readable host name for multi-host headers
-	MultiHost        bool   `json:"multi_host,omitempty"` // True when mobile connects to >1 host (suppresses destructive APNs end)
+	// AlertToken is the app's own push token, for the alerts of bots.
+	AlertToken string `json:"alert_token,omitempty"`
+	// AlertsOff forgets that token: the user wants no alerts on this device.
+	AlertsOff   bool   `json:"alerts_off,omitempty"`
+	Environment string `json:"environment,omitempty"` // "production" or "sandbox"
+	Locale      string `json:"locale,omitempty"`      // "en" or "zh-Hans"
+	RelayURL    string `json:"relay_url,omitempty"`
+	RelayToken  string `json:"relay_token,omitempty"`
+	ServerID    string `json:"server_id,omitempty"`  // Client's qualified server ID for deep links
+	HostLabel   string `json:"host_label,omitempty"` // Human-readable host name for multi-host headers
+	MultiHost   bool   `json:"multi_host,omitempty"` // True when mobile connects to >1 host (suppresses destructive APNs end)
 }
 
 // LiveActivityUnregisterInput removes an ended activity token (or entire device)

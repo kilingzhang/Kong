@@ -451,7 +451,7 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 				return exists
 			}
 		}
-		for _, tok := range agentScanInlineMentionTokens(draft, projectRoot, args.Pv.Mentions, fileExists) {
+		for _, tok := range agentScanInlineMentionTokens(draft, projectRoot, a.withBotApps(args.Blk, args.Pv.Mentions), fileExists) {
 			if args.Trig.Kind == "@" && args.Trig.Start == tok.Start && tok.End == len(runes) {
 				continue
 			}

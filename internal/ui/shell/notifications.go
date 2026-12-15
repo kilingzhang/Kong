@@ -13,6 +13,7 @@ import (
 	"kong/internal/client/prefs"
 	"kong/internal/notices"
 	"kong/internal/pathfmt"
+	"kong/internal/ui/kit"
 )
 
 // ActivityEvent is the common input for process, agent and terminal activity.
@@ -26,6 +27,9 @@ type ActivityEvent struct {
 	Persist                 bool
 	KeepUntilCleared        bool
 	HideClose               bool
+	// Bot marks a bot's message: it is also told while no window is open, and
+	// the Dock badge counts its bot instead of it.
+	Bot bool
 }
 
 type NotificationRuntime struct {
@@ -65,6 +69,14 @@ func (ctl *Controller) notificationAuthorization() (string, error) {
 		return "", err
 	}
 	return s.Authorization(context.Background())
+}
+
+func (ctl *Controller) requestNotificationAuthorization() (string, error) {
+	s, err := ctl.notificationService()
+	if err != nil {
+		return "", err
+	}
+	return s.RequestAuthorization(context.Background())
 }
 
 func (ctl *Controller) sendSystemNotification(opts mygo.NotificationOptions) error {
@@ -146,7 +158,9 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 			ctl.Notices.EventUntil[e.ID] = deadline
 		}
 	}
-	if p.Tabs && s.Tabs && !sameActiveEvent {
+	// A bot's message shows once: the system's notice is enough.
+	bySystem := e.Bot && kit.PlatformDesktop && p.System && s.System && (runtime.GOOS != "darwin" || ctl.Notices.Permission == "authorized")
+	if p.Tabs && s.Tabs && !sameActiveEvent && !bySystem {
 		prev := ctl.Notices.Toast
 		sameActiveToast := e.ID != "" && prev != nil && prev.ID == e.ID && ctl.Notices.PreviewPos < 0 && !time.Now().After(ctl.Notices.Until)
 		cp := e
@@ -180,14 +194,15 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 	if win != nil {
 		mygo.App.SetBadgeCount(count)
 	}
-	if !inAppOnly && !sameActiveEvent && prefs.NotificationSoundsSupported() && p.SoundEnabled(s) && (win != nil || ctl.Notices.Service != nil) {
+	reachable := win != nil || e.Bot && mygo.App.IsReady()
+	if !inAppOnly && !sameActiveEvent && prefs.NotificationSoundsSupported() && p.SoundEnabled(s) && (reachable || ctl.Notices.Service != nil) {
 		if svc, err := ctl.notificationService(); err == nil {
 			if err = svc.Play(s.SoundName, p.Volume); err != nil {
 				ctl.Notices.Problem = err.Error()
 			}
 		}
 	}
-	if win == nil {
+	if !reachable {
 		return
 	}
 	if !inAppOnly && !sameActiveEvent && p.System && s.System {
@@ -196,10 +211,17 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 	ctl.host.RefreshMain()
 }
 
+// SystemNotificationID is the system's ID for an activity's notification.
+func SystemNotificationID(activityID string) string { return "kong-activity-" + activityID }
+
 func (ctl *Controller) dispatchSystemNotificationAsync(e ActivityEvent) {
 	go func() {
 		if runtime.GOOS == "darwin" {
 			state, authErr := ctl.notificationAuthorization()
+			if e.Bot && authErr == nil && state == "not-determined" {
+				// The first message of a bot is the moment to ask.
+				state, authErr = ctl.requestNotificationAuthorization()
+			}
 			if authErr != nil {
 				mygo.RunOnMain(func() {
 					ctl.Notices.Permission = ""
@@ -217,7 +239,7 @@ func (ctl *Controller) dispatchSystemNotificationAsync(e ActivityEvent) {
 				return
 			}
 		}
-		err := mygo.NewNotification(mygo.NotificationOptions{ID: "kong-activity-" + e.ID, Title: e.Title, Body: e.Body, Silent: true}).Show()
+		err := mygo.NewNotification(mygo.NotificationOptions{ID: SystemNotificationID(e.ID), Title: e.Title, Body: e.Body, Silent: true}).Show()
 		mygo.RunOnMain(func() {
 			if err != nil && !notificationPermissionDenied(err) {
 				ctl.Notices.Problem = err.Error()
@@ -264,13 +286,24 @@ func (ctl *Controller) notificationDockCountLocked() int {
 	if !p.Dock {
 		return 0
 	}
-	count := 0
+	count := ctl.host.UnreadBotCount()
 	for _, e := range ctl.Notices.Events {
-		if s := p.Status(e.Status); s != nil && s.Enabled && s.Dock {
+		if s := p.Status(e.Status); !e.Bot && s != nil && s.Enabled && s.Dock {
 			count++
 		}
 	}
 	return count
+}
+
+// SyncBadge puts the current count on the Dock badge.
+func (ctl *Controller) SyncBadge() {
+	if !mygo.App.IsReady() {
+		return
+	}
+	ctl.Notices.Mu.Lock()
+	count := ctl.notificationDockCountLocked()
+	ctl.Notices.Mu.Unlock()
+	mygo.App.SetBadgeCount(count)
 }
 
 func (ctl *Controller) expireActivity(id string, deadline time.Time) {

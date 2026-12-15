@@ -31,7 +31,10 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		"device_list", "device_open", "device_screenshot", "device_close",
 		"swarm_manage", "swarm_post", "swarm_board", "swarm_wait",
 		"render_html", "render_ui", "preview_html",
-		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_watch", "kong_api":
+		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_offer", "bot_memory", "routine", "kong_api",
+		agentproto.CtrlMCPToolBotApps, agentproto.CtrlMCPToolBotAppCall,
+		agentproto.CtrlMCPToolSecretRequest, agentproto.CtrlMCPToolSecretRun,
+		agentproto.CtrlMCPToolPersonalApps, agentproto.CtrlMCPToolBrowser, agentproto.CtrlMCPToolHandOver:
 		return name, true
 	default:
 		return "", false
@@ -167,8 +170,23 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 	if label, ok := controlMCPAgentStepLabel(tx, name, running); ok {
 		return label, true
 	}
-	if name == "bot_watch" {
-		return controlMCPBotWatchStepLabel(tx, args, running), true
+	if name == "routine" {
+		return controlMCPBotRoutineStepLabel(tx, args, out, running, item.Status == "failed" || item.Status == "declined"), true
+	}
+	if name == "bot_memory" {
+		return controlMCPBotMemoryStepLabel(tx, args, out, running || item.Status == "failed" || item.Status == "declined"), true
+	}
+	if name == agentproto.CtrlMCPToolBotApps || name == agentproto.CtrlMCPToolBotAppCall {
+		return controlMCPBotAppStepLabel(tx, name, args, running, item.Status == "failed" || item.Status == "declined"), true
+	}
+	if name == agentproto.CtrlMCPToolSecretRequest || name == agentproto.CtrlMCPToolSecretRun {
+		return controlMCPSecretStepLabel(tx, name, args, running, item.Status == "failed" || item.Status == "declined"), true
+	}
+	if name == agentproto.CtrlMCPToolPersonalApps {
+		return controlMCPPersonalAppStepLabel(tx, args, running, item.Status == "failed" || item.Status == "declined"), true
+	}
+	if label, ok := controlMCPBrowserStepLabel(tx, name, args, running, item.Status == "failed" || item.Status == "declined"); ok {
+		return label, true
 	}
 	if name == "kong_api" {
 		return controlMCPKongAPIStepLabel(tx, args, running, item.Status == "failed" || item.Status == "declined"), true
@@ -198,17 +216,196 @@ func controlMCPKongAPIStepLabel(tx locales.Messages, args map[string]any, runnin
 	return tx.CtrlMcpKongApiReadFmt(method)
 }
 
-// controlMCPBotWatchStepLabel says whether bot_watch read or changed the watch list.
-func controlMCPBotWatchStepLabel(tx locales.Messages, args map[string]any, running bool) string {
-	switch action := jsonMapString(args, "action"); {
-	case (action == "" || action == "list") && running:
-		return tx.CtrlMcpBotWatchListRunning()
-	case action == "" || action == "list":
-		return tx.CtrlMcpBotWatchListDone()
-	case running:
-		return tx.CtrlMcpBotWatchRunning()
+// controlMCPBotMemoryStepLabel says what a bot did with its memory, with the
+// entry's words when it saved, corrected, or forgot one. A call that has not
+// finished, or failed, reads as what it was trying to do.
+func controlMCPBotMemoryStepLabel(tx locales.Messages, args, out map[string]any, unfinished bool) string {
+	entry := func(key string) string {
+		if m, ok := out[key].(map[string]any); ok {
+			return strings.Join(strings.Fields(jsonMapString(m, "text")), " ")
+		}
+		return ""
 	}
-	return tx.CtrlMcpBotWatchDone()
+	argText := strings.Join(strings.Fields(jsonMapString(args, "text")), " ")
+	switch jsonMapString(args, "action") {
+	case "save":
+		if text := kit.FirstNonEmptyString(entry("saved"), argText); !unfinished && text != "" {
+			return tx.CtrlMcpBotMemorySavedFmt(text)
+		}
+		return tx.CtrlMcpBotMemorySaveRunning()
+	case "update":
+		if text := kit.FirstNonEmptyString(entry("updated"), argText); !unfinished && text != "" {
+			return tx.CtrlMcpBotMemoryUpdatedFmt(text)
+		}
+		return tx.CtrlMcpBotMemoryUpdateRunning()
+	case "forget":
+		if unfinished {
+			return tx.CtrlMcpBotMemoryForgetRunning()
+		}
+		if text := entry("forgot"); text != "" {
+			return tx.CtrlMcpBotMemoryForgotFmt(text)
+		}
+		return tx.CtrlMcpBotMemoryForgot()
+	case "search":
+		if query := strings.TrimSpace(jsonMapString(args, "query")); !unfinished && query != "" {
+			return tx.CtrlMcpBotMemorySearchedFmt(query)
+		}
+		return tx.CtrlMcpBotMemorySearchRunning()
+	}
+	if unfinished {
+		return tx.CtrlMcpBotMemoryListRunning()
+	}
+	return tx.CtrlMcpBotMemoryListDone()
+}
+
+// controlMCPBotAppStepLabel says what a bot did with the user's apps, such as
+// "Linear: create issue".
+func controlMCPBotAppStepLabel(tx locales.Messages, name string, args map[string]any, running, failed bool) string {
+	app := jsonMapString(args, "app")
+	if custom, ok := args["custom"].(map[string]any); ok && app == "" {
+		app = jsonMapString(custom, "name")
+	}
+	if name == agentproto.CtrlMCPToolBotAppCall {
+		call := app + ": " + strings.Join(strings.FieldsFunc(jsonMapString(args, "tool"), func(r rune) bool { return r == '_' || r == '-' }), " ")
+		switch {
+		case running:
+			return tx.CtrlMcpBotAppRunningFmt(call)
+		case failed:
+			return tx.CtrlMcpBotAppFailedFmt(call)
+		}
+		return call
+	}
+	switch action := jsonMapString(args, "action"); {
+	case app == "" || action == "search" || action == "list":
+		return tx.CtrlMcpBotAppsLook()
+	case action == "add" && !running && !failed:
+		return tx.CtrlMcpBotAppAddedFmt(app)
+	case action == "add":
+		return tx.CtrlMcpBotAppAddFmt(app)
+	case action == "connect":
+		return tx.CtrlMcpBotAppConnectFmt(app)
+	case action == "remove" && !running && !failed:
+		return tx.CtrlMcpBotAppRemovedFmt(app)
+	case action == "remove":
+		return tx.CtrlMcpBotAppRemoveFmt(app)
+	}
+	return tx.CtrlMcpBotAppToolsFmt(app)
+}
+
+// controlMCPSecretStepLabel says which API key a bot asked for or used in
+// a command. Values are never part of a call.
+func controlMCPSecretStepLabel(tx locales.Messages, name string, args map[string]any, running, failed bool) string {
+	if name == agentproto.CtrlMCPToolSecretRequest {
+		return tx.CtrlMcpSecretAsk(jsonMapString(args, "name"))
+	}
+	var names []string
+	list, _ := args["secrets"].([]any)
+	for _, v := range list {
+		if s, ok := v.(string); ok {
+			names = append(names, s)
+		}
+	}
+	with := strings.Join(names, ", ")
+	switch {
+	case running:
+		return tx.CtrlMcpSecretRunning(with)
+	case failed:
+		return tx.CtrlMcpSecretRunFailed(with)
+	}
+	return tx.CtrlMcpSecretRan(with)
+}
+
+// controlMCPPersonalAppStepLabel says which of the user's own apps a bot used.
+func controlMCPPersonalAppStepLabel(tx locales.Messages, args map[string]any, running, failed bool) string {
+	app := tx.DeviceApp(jsonMapString(args, "app"))
+	switch action := jsonMapString(args, "action"); {
+	case running:
+		return tx.CtrlMcpPersonalRunning(app)
+	case failed:
+		return tx.CtrlMcpPersonalFailed(app)
+	case agentproto.DeviceActionLooks(action):
+		return tx.CtrlMcpPersonalRead(app)
+	}
+	return tx.CtrlMcpPersonalChanged(app)
+}
+
+// controlMCPBrowserStepLabel says what a bot did in its browser, or asked the user for there.
+func controlMCPBrowserStepLabel(tx locales.Messages, name string, args map[string]any, running, failed bool) (string, bool) {
+	action := jsonMapString(args, "action")
+	switch name {
+	case agentproto.CtrlMCPToolHandOver:
+		return tx.CtrlMcpHandOver(), true
+	case agentproto.CtrlMCPToolBrowser:
+	default:
+		return "", false
+	}
+	site := ""
+	if action == "open" {
+		site = agentproto.SiteName(jsonMapString(args, "address"))
+	}
+	switch {
+	case failed:
+		return tx.CtrlMcpBrowserFailed(), true
+	case running && site != "":
+		return tx.CtrlMcpBrowserOpening(site), true
+	case running:
+		return tx.CtrlMcpBrowserRunning(), true
+	case site != "":
+		return tx.CtrlMcpBrowserOpened(site), true
+	}
+	switch action {
+	case "look":
+		return tx.CtrlMcpBrowserLook(), true
+	case "read":
+		return tx.CtrlMcpBrowserRead(), true
+	case "click":
+		return tx.CtrlMcpBrowserClick(), true
+	case "type", "select":
+		return tx.CtrlMcpBrowserType(), true
+	case "upload":
+		return tx.CtrlMcpBrowserUpload(), true
+	}
+	return tx.CtrlMcpBrowserUsed(), true
+}
+
+// controlMCPBotRoutineStepLabel says what a bot did with its routines, with
+// the routine's name when it saved, paused, resumed, or tested one.
+func controlMCPBotRoutineStepLabel(tx locales.Messages, args, out map[string]any, running, failed bool) string {
+	action := jsonMapString(args, "action")
+	switch {
+	case action == "list" && running:
+		return tx.CtrlMcpBotRoutineListRunning()
+	case action == "list":
+		return tx.CtrlMcpBotRoutineListDone()
+	case running || failed:
+		return tx.CtrlMcpBotRoutineRunning()
+	case action == "delete":
+		return tx.CtrlMcpBotRoutineDeleted()
+	}
+	id, name := jsonMapString(args, "id"), ""
+	if r, ok := args["routine"].(map[string]any); ok {
+		name = jsonMapString(r, "name")
+	}
+	list, _ := out["routines"].([]any)
+	for _, v := range list {
+		if r, ok := v.(map[string]any); ok && name == "" && id != "" && jsonMapString(r, "id") == id {
+			name = jsonMapString(r, "name")
+		}
+	}
+	if name == "" {
+		return tx.CtrlMcpBotRoutineDone()
+	}
+	switch action {
+	case "save":
+		return tx.CtrlMcpBotRoutineSavedFmt(name)
+	case "pause":
+		return tx.CtrlMcpBotRoutinePausedFmt(name)
+	case "resume":
+		return tx.CtrlMcpBotRoutineResumedFmt(name)
+	case "test":
+		return tx.CtrlMcpBotRoutineTestedFmt(name)
+	}
+	return tx.CtrlMcpBotRoutineDone()
 }
 
 func controlMCPSessionStepLabel(tx locales.Messages, name string, args, out map[string]any, running bool) (string, bool) {

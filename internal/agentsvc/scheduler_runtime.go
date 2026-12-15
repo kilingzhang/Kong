@@ -95,7 +95,8 @@ type activeTurnTracking struct {
 // turnDirection records who directs a turn: what started it, and whether
 // the user has since steered a message into it.
 type turnDirection struct {
-	origin      string // TurnOrigin* for the turn's first prompt
+	origin      string   // TurnOrigin* for the turn's first prompt
+	refs        []string // what the events that started it are tracked by
 	userSteered bool
 }
 
@@ -320,10 +321,10 @@ func (s *Service) hasRegisteredSlashHandlers() bool {
 }
 
 func (s *Service) dispatchSlashCommand(ctx context.Context, sessionID, prompt string, hasNonText bool) (SlashCommandResult, error) {
-	// Goal, Orchestrator, and Swarm never run in a bot's chat or its decision
-	// chats: the bot schedules its own work through routines and bot work.
+	// Goal, Orchestrator, and Swarm never run in a bot's chat: the bot
+	// schedules its own work through routines and bot work.
 	// The text reaches the bot as an ordinary message.
-	if sess, _, ok := s.store.FindSession(sessionID); ok && (sess.IsBotChat() || sess.IsBotDecisionChat()) {
+	if sess, _, ok := s.store.FindSession(sessionID); ok && sess.IsBotChat() {
 		return SlashCommandResult{}, nil
 	}
 	s.hooks.hookMu.RLock()

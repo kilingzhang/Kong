@@ -247,8 +247,6 @@ type HeaderActionsArgs struct {
 	OnClosePane          func()
 	ShowUnzoom           bool
 	OnToggleZoom         func()
-	// ChatOnly keeps only unzoom and close, for a chat with no workspace.
-	ChatOnly bool
 }
 
 // ResidentOverlayArgs configures the resident inline thread-details card and modal layer.

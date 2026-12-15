@@ -211,7 +211,7 @@ func (p *liveActivityPusher) dispatchJob(ctx context.Context, job liveActivityDi
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	var out relay.APNSLiveActivityResponse
+	var out relay.APNSResponse
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode == http.StatusOK && out.OK {
 		p.handleJobSuccess(job)
@@ -221,10 +221,7 @@ func (p *liveActivityPusher) dispatchJob(ctx context.Context, job liveActivityDi
 	if resp.StatusCode == http.StatusGone || out.Unregistered {
 		p.evictDeadToken(job.deviceID, job.tokenKind, job.req.Token)
 	} else {
-		retryable := resp.StatusCode == http.StatusTooManyRequests ||
-			resp.StatusCode == http.StatusRequestTimeout ||
-			resp.StatusCode >= 500
-		p.handleJobFailure(job, retryable)
+		p.handleJobFailure(job, relayMayRecover(resp.StatusCode))
 	}
 	errMsg := out.Reason
 	if errMsg == "" {
@@ -332,6 +329,20 @@ func (p *liveActivityPusher) recordPushOutcome(_ string, errMsg string) {
 	p.mu.Unlock()
 }
 
+// relayMayRecover reports whether the same push could get through later.
+func relayMayRecover(status int) bool {
+	return status == http.StatusTooManyRequests || status == http.StatusRequestTimeout || status >= 500
+}
+
+// sessionDeepLink is the link that opens a session on the phone, which knows
+// this computer as serverID.
+func sessionDeepLink(serverID, sessionID string) string {
+	if serverID != "" && !strings.EqualFold(serverID, "local") && !strings.EqualFold(serverID, "self") && !strings.HasPrefix(sessionID, "@") {
+		sessionID = "@" + serverID + "/" + sessionID
+	}
+	return "kong://session/" + url.PathEscape(sessionID)
+}
+
 func (p *liveActivityPusher) evictDeadToken(deviceID, tokenKind, deadToken string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -340,6 +351,10 @@ func (p *liveActivityPusher) evictDeadToken(deviceID, tokenKind, deadToken strin
 		return
 	}
 	switch tokenKind {
+	case "alert":
+		if rec.AlertToken == deadToken {
+			rec.AlertToken = ""
+		}
 	case "start":
 		if rec.PushToStartToken == deadToken {
 			rec.PushToStartToken = ""
@@ -358,7 +373,7 @@ func (p *liveActivityPusher) evictDeadToken(deviceID, tokenKind, deadToken strin
 	rec.retryAttempt = 0
 	rec.nextRetryAt = time.Time{}
 	rec.lastFailedHash = ""
-	if rec.PushToken == "" && rec.PushToStartToken == "" {
+	if !rec.hasToken() {
 		delete(p.devices, deviceID)
 	}
 	p.saveLocked()
@@ -504,20 +519,13 @@ func (p *liveActivityPusher) computeContentState(
 		if title == "" {
 			title = str.untitled
 		}
-		deepLinkID := cand.sess.ID
-		if rec.ServerID != "" &&
-			!strings.EqualFold(rec.ServerID, "local") &&
-			!strings.EqualFold(rec.ServerID, "self") &&
-			!strings.HasPrefix(deepLinkID, "@") {
-			deepLinkID = "@" + rec.ServerID + "/" + deepLinkID
-		}
 		rows = append(rows, relay.APNSLiveActivityRow{
 			SessionID:   cand.sess.ID,
 			Title:       title,
 			Project:     projNames[cand.sess.ProjectID],
 			Phase:       cand.phase,
 			StatusLabel: shortLabel(cand.phase),
-			DeepLink:    "kong://session/" + url.PathEscape(deepLinkID),
+			DeepLink:    sessionDeepLink(rec.ServerID, cand.sess.ID),
 		})
 	}
 

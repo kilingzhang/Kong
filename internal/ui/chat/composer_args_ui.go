@@ -174,7 +174,6 @@ type agentRunningClusterRenderState struct {
 	stopPressedScale float32
 	showSendToQueue  bool
 	defaultSteer     bool
-	steerOnly        bool // a bot chat offers no queue
 	primaryLabel     string
 	primaryTooltip   string
 }

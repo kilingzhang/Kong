@@ -145,6 +145,10 @@ func (ctrl *Controller) renderPendingRequestCard(
 	case agentproto.PendingRequestDynamicToolCall:
 		hdrTitle = tx.AgentReqDynamicToolTitle()
 	}
+	review := IsReviewCard(req)
+	if review && strings.TrimSpace(req.Review.Title) != "" {
+		hdrTitle = strings.TrimSpace(req.Review.Title)
+	}
 
 	trayBg := p.Text.Alpha(0.024)
 	if t.Dark {
@@ -176,7 +180,7 @@ func (ctrl *Controller) renderPendingRequestCard(
 	sessionID := kit.FirstNonEmptyString(req.SessionID, rc.SessionID)
 	rc.Submitting = submitting
 	rc.SessionID = sessionID
-	rc.TransView = ctrl.resolveRequestTranslation(sessionID, req, !closing)
+	rc.TransView = ctrl.resolveRequestTranslation(sessionID, req, !closing && !review)
 
 	if req.Kind == agentproto.PendingRequestUserInput && len(req.Questions) > 0 {
 		qIdx := rc.Draft.clampQuestionIdx(len(req.Questions))
@@ -200,12 +204,17 @@ func (ctrl *Controller) renderPendingRequestCard(
 		hdr.Children(func() {
 			ui.Row(c.Key("req-card-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
 				kit.RenderPixelPendingBeacon(c, 14, t.Dark, p)
-				ui.Text(c, hdrTitle).FontSize(12.5).FontWeight(600).TextColor(p.Text.Alpha(0.90)).
-					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				title := ui.Text(c, hdrTitle).FontSize(12.5).FontWeight(600).TextColor(p.Text.Alpha(0.90)).
+					Ellipsis("…").MinWidth(0).Shrink(1)
+				if review {
+					title.MaxLines(3)
+				} else {
+					title.SingleLine()
+				}
 			})
 			hasSubagent := req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != ""
 			hasBadges := hasSubagent ||
-				(req.Kind == agentproto.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "") ||
+				(req.Kind == agentproto.PendingRequestDynamicToolCall && !review && strings.TrimSpace(req.ToolNamespace) != "") ||
 				activeQHeader != "" || req.ForwardedToDispatcher || showQStep || queueLen > 1
 			if hasBadges {
 				ui.Row(c.Key("req-card-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
@@ -232,7 +241,7 @@ func (ctrl *Controller) renderPendingRequestCard(
 							})
 						}
 					}
-					if req.Kind == agentproto.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "" {
+					if req.Kind == agentproto.PendingRequestDynamicToolCall && !review && strings.TrimSpace(req.ToolNamespace) != "" {
 						kit.AgentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, req.ToolNamespace, false)
 					}
 					if activeQHeader != "" {
@@ -255,20 +264,20 @@ func (ctrl *Controller) renderPendingRequestCard(
 			}
 		})
 
-		switch req.Kind {
-		case agentproto.PendingRequestCommandExecution:
+		switch {
+		case review:
+			ctrl.renderReviewBody(c, rc)
+		case isControlMCPConfirmation(req):
+			ctrl.renderControlMCPConfirmBody(c, rc)
+		case req.Kind == agentproto.PendingRequestCommandExecution:
 			ctrl.renderCommandApprovalBody(c, rc)
-		case agentproto.PendingRequestFileChange:
+		case req.Kind == agentproto.PendingRequestFileChange:
 			ctrl.renderFileChangeApprovalBody(c, rc)
-		case agentproto.PendingRequestPermissions:
-			if isControlMCPConfirmation(req) {
-				ctrl.renderControlMCPConfirmBody(c, rc)
-			} else {
-				ctrl.renderPermissionsApprovalBody(c, rc)
-			}
-		case agentproto.PendingRequestUserInput:
+		case req.Kind == agentproto.PendingRequestPermissions:
+			ctrl.renderPermissionsApprovalBody(c, rc)
+		case req.Kind == agentproto.PendingRequestUserInput:
 			ctrl.renderUserInputBody(c, rc)
-		case agentproto.PendingRequestDynamicToolCall:
+		case req.Kind == agentproto.PendingRequestDynamicToolCall:
 			ctrl.renderDynamicToolCallBody(c, rc)
 		}
 
@@ -277,59 +286,13 @@ func (ctrl *Controller) renderPendingRequestCard(
 }
 
 func (ctrl *Controller) renderCommandApprovalBody(c *ui.Context, rc reqRenderCtx) {
-	dark, p, tones, tx, st, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Deck, rc.Req
+	dark, p, tones, tx, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Req
 	monoFont := ctrl.host.MonoFontFamily()
-	monoSmall := ctrl.host.ScaledCardMonoFont(10.5)
 	monoReg := ctrl.host.ScaledCardMonoFont(11)
-	monoCode := ctrl.host.ScaledCardMonoFont(12)
 	ui.Column(c.Key("req-cmd-body")).FillWidth().Padding(5, 14, 10, 14).Gap(7).MinWidth(0).Children(func() {
 		ctrl.renderApprovalReason(c, rc, "req-cmd-reason-"+req.ID, ctrl.host.ScaledDocFont(12))
 
-		if strings.TrimSpace(req.Cwd) != "" || req.NetworkHost != "" || req.NetworkProtocol != "" {
-			ui.Row(c.Key("req-cmd-meta")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				if strings.TrimSpace(req.Cwd) != "" {
-					cwdRow := ui.Row(c.Key("req-cmd-cwd")).Padding(3, 7).Radius(5).Gap(5).AlignItems(ui.Center).
-						MaxWidthPercent(100).MinWidth(0)
-					kit.AgentTrayFieldSurface(cwdRow, dark, p, tones, false, false)
-					cwdRow.Children(func() {
-						ctrl.host.FolderIcon().StandardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.Cwd))).Font(monoFont).FontSize(monoReg).
-							TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
-					})
-				}
-				if req.NetworkHost != "" || req.NetworkProtocol != "" {
-					netLabel := req.NetworkHost
-					if req.NetworkProtocol != "" && req.NetworkHost != "" {
-						netLabel = req.NetworkProtocol + " · " + req.NetworkHost
-					} else if req.NetworkProtocol != "" {
-						netLabel = req.NetworkProtocol
-					}
-					ui.Row(c.Key("req-cmd-net")).Padding(3, 7).Radius(5).Gap(4).AlignItems(ui.Center).
-						Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0).Children(func() {
-						kit.GlobeIcon.StandardView(c, p.AccentOnContainer).Shrink(0)
-						ui.Text(c, netLabel).Font(monoFont).FontSize(monoSmall).FontWeight(500).
-							TextColor(p.AccentOnContainer).SingleLine()
-					})
-				}
-			})
-		}
-
-		cmdText := strings.TrimSpace(req.Command)
-		if cmdText != "" {
-			sc := ui.Scroll(c.Key("cmd-scroll-"+req.ID)).FillWidth().MaxHeight(108).
-				TrackScroll(st.scrollForCommand(req.ID)).ScrollbarAxes(false, true).
-				ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
-			kit.AgentPixelBracketSurface(sc, dark, p, tones, false)
-			sc.Children(func() {
-				ui.Row(c).FillWidth().Padding(8, 10).Gap(7).AlignItems(ui.Start).MinWidth(0).Children(func() {
-					ui.Text(c, "$").Font(monoFont).FontSize(monoCode).FontWeight(700).
-						TextColor(p.Accent).SingleLine().Shrink(0)
-					kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-						Key: "req-cmd-text-" + req.ID, Text: cmdText, Font: monoFont, FontSize: monoCode, TextColor: p.Text,
-					})
-				})
-			})
-		}
+		ctrl.renderCommandDetails(c, rc)
 
 		hasExecRule := req.AllowSessionScope && len(req.ExecpolicyAmendment) > 0
 		hasNetRule := req.AllowSessionScope && !hasExecRule && req.NetworkPolicyAmendment != nil && strings.TrimSpace(req.NetworkPolicyAmendment.Host) != ""
@@ -370,6 +333,60 @@ func (ctrl *Controller) renderCommandApprovalBody(c *ui.Context, rc reqRenderCtx
 			RuleAction:     ruleAction,
 		})
 	})
+}
+
+// renderCommandDetails shows where a command runs and the command itself.
+func (ctrl *Controller) renderCommandDetails(c *ui.Context, rc reqRenderCtx) {
+	dark, p, tones, tx, st, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Deck, rc.Req
+	monoFont := ctrl.host.MonoFontFamily()
+	monoSmall := ctrl.host.ScaledCardMonoFont(10.5)
+	monoReg := ctrl.host.ScaledCardMonoFont(11)
+	monoCode := ctrl.host.ScaledCardMonoFont(12)
+	if strings.TrimSpace(req.Cwd) != "" || req.NetworkHost != "" || req.NetworkProtocol != "" {
+		ui.Row(c.Key("req-cmd-meta")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+			if strings.TrimSpace(req.Cwd) != "" {
+				cwdRow := ui.Row(c.Key("req-cmd-cwd")).Padding(3, 7).Radius(5).Gap(5).AlignItems(ui.Center).
+					MaxWidthPercent(100).MinWidth(0)
+				kit.AgentTrayFieldSurface(cwdRow, dark, p, tones, false, false)
+				cwdRow.Children(func() {
+					ctrl.host.FolderIcon().StandardView(c, tones.Secondary).Shrink(0)
+					ui.Text(c, pathfmt.ShortenHome(strings.TrimSpace(req.Cwd))).Font(monoFont).FontSize(monoReg).
+						TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				})
+			}
+			if req.NetworkHost != "" || req.NetworkProtocol != "" {
+				netLabel := req.NetworkHost
+				if req.NetworkProtocol != "" && req.NetworkHost != "" {
+					netLabel = req.NetworkProtocol + " · " + req.NetworkHost
+				} else if req.NetworkProtocol != "" {
+					netLabel = req.NetworkProtocol
+				}
+				ui.Row(c.Key("req-cmd-net")).Padding(3, 7).Radius(5).Gap(4).AlignItems(ui.Center).
+					Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0).Children(func() {
+					kit.GlobeIcon.StandardView(c, p.AccentOnContainer).Shrink(0)
+					ui.Text(c, netLabel).Font(monoFont).FontSize(monoSmall).FontWeight(500).
+						TextColor(p.AccentOnContainer).SingleLine()
+				})
+			}
+		})
+	}
+
+	cmdText := strings.TrimSpace(req.Command)
+	if cmdText != "" {
+		sc := ui.Scroll(c.Key("cmd-scroll-"+req.ID)).FillWidth().MaxHeight(108).
+			TrackScroll(st.scrollForCommand(req.ID)).ScrollbarAxes(false, true).
+			ScrollbarStyle(kit.AgentReqScrollbarStyle(tones)).MinWidth(0)
+		kit.AgentPixelBracketSurface(sc, dark, p, tones, false)
+		sc.Children(func() {
+			ui.Row(c).FillWidth().Padding(8, 10).Gap(7).AlignItems(ui.Start).MinWidth(0).Children(func() {
+				ui.Text(c, "$").Font(monoFont).FontSize(monoCode).FontWeight(700).
+					TextColor(p.Accent).SingleLine().Shrink(0)
+				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
+					Key: "req-cmd-text-" + req.ID, Text: cmdText, Font: monoFont, FontSize: monoCode, TextColor: p.Text,
+				})
+			})
+		})
+	}
 }
 
 func renderSessionScopeWarningRow(c *ui.Context, p kit.Palette, key, warning string) {
@@ -474,9 +491,9 @@ func (ctrl *Controller) renderApproveDeclineFooter(c *ui.Context, rc reqRenderCt
 	})
 }
 
-func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRenderCtx) {
-	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
-		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
+// renderPermissionDetails shows the folders, hosts and system rights a request wants.
+func (ctrl *Controller) renderPermissionDetails(c *ui.Context, rc reqRenderCtx) {
+	p, tones, surf, req := rc.Palette, rc.Tones, rc.Surface, rc.Req
 	renderPermChip := func(key string, ic kit.IconRef, icCol, bg, border, fg ui.Color, text string, mono bool) {
 		box := ui.Row(c.Key(key)).Padding(3, 8).Radius(6).Gap(5).AlignItems(ui.Center).
 			Background(bg).MaxWidthPercent(100).MinWidth(0)
@@ -492,29 +509,34 @@ func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRende
 			}
 		})
 	}
+	if req.Permissions != nil {
+		pm := req.Permissions
+		if len(pm.ReadRoots) > 0 || len(pm.WriteRoots) > 0 || len(pm.NetworkHosts) > 0 || len(pm.MacOSSummary) > 0 {
+			ui.Row(c.Key("req-perm-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				for i, root := range pm.ReadRoots {
+					renderPermChip("perm-r-"+strconv.Itoa(i), kit.FileDocIcon, p.InfoOnContainer, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, pathfmt.ShortenHome(root), true)
+				}
+				for i, root := range pm.WriteRoots {
+					renderPermChip("perm-w-"+strconv.Itoa(i), kit.DiffIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.26), p.AccentOnContainer, pathfmt.ShortenHome(root), true)
+				}
+				for i, host := range pm.NetworkHosts {
+					renderPermChip("perm-n-"+strconv.Itoa(i), kit.GlobeIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer, host, true)
+				}
+				for i, note := range pm.MacOSSummary {
+					renderPermChip("perm-m-"+strconv.Itoa(i), kit.InfoIcon, tones.Secondary, surf.SegmentTrackBg, tones.CardBorder, p.Text, note, false)
+				}
+			})
+		}
+	}
+}
 
+func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRenderCtx) {
+	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
+		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
 	ui.Column(c.Key("req-perm-body")).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
 		ctrl.renderApprovalReason(c, rc, "req-perm-reason-"+req.ID, 12)
 
-		if req.Permissions != nil {
-			pm := req.Permissions
-			if len(pm.ReadRoots) > 0 || len(pm.WriteRoots) > 0 || len(pm.NetworkHosts) > 0 || len(pm.MacOSSummary) > 0 {
-				ui.Row(c.Key("req-perm-chips")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-					for i, root := range pm.ReadRoots {
-						renderPermChip("perm-r-"+strconv.Itoa(i), kit.FileDocIcon, p.InfoOnContainer, p.InfoContainer, p.Info.Alpha(0.28), p.InfoOnContainer, pathfmt.ShortenHome(root), true)
-					}
-					for i, root := range pm.WriteRoots {
-						renderPermChip("perm-w-"+strconv.Itoa(i), kit.DiffIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.26), p.AccentOnContainer, pathfmt.ShortenHome(root), true)
-					}
-					for i, host := range pm.NetworkHosts {
-						renderPermChip("perm-n-"+strconv.Itoa(i), kit.GlobeIcon, p.AccentOnContainer, p.AccentContainer, p.Accent.Alpha(0.28), p.AccentOnContainer, host, true)
-					}
-					for i, note := range pm.MacOSSummary {
-						renderPermChip("perm-m-"+strconv.Itoa(i), kit.InfoIcon, tones.Secondary, surf.SegmentTrackBg, tones.CardBorder, p.Text, note, false)
-					}
-				})
-			}
-		}
+		ctrl.renderPermissionDetails(c, rc)
 
 		ui.Row(c.Key("req-perm-footer")).FillWidth().Margin(3, 0, 0, 0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
 			decBtn := kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
@@ -631,6 +653,21 @@ func (ctrl *Controller) renderPermissionsApprovalBody(c *ui.Context, rc reqRende
 	})
 }
 
+// renderToolArguments shows what a tool call gets.
+func (ctrl *Controller) renderToolArguments(c *ui.Context, rc reqRenderCtx) {
+	dark, p, tones, tx, req := rc.dark(), rc.Palette, rc.Tones, rc.Tx, rc.Req
+	monoFont := ctrl.host.MonoFontFamily()
+	if argsText := strings.TrimSpace(req.ToolArguments); argsText != "" {
+		argsBox := ui.Box(c.Key("req-dyntool-args-"+req.ID)).FillWidth().Padding(7, 10)
+		kit.AgentPixelBracketSurface(argsBox, dark, p, tones, false)
+		argsBox.Children(func() {
+			kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
+				Key: "req-dyntool-args-text-" + req.ID, Text: argsText, Font: monoFont, FontSize: 11.5, TextColor: tones.Secondary,
+			}).FillWidth()
+		})
+	}
+}
+
 func (ctrl *Controller) renderDynamicToolCallBody(c *ui.Context, rc reqRenderCtx) {
 	dark, p, tones, surf, tx, draft, st, req, sessionID, submitting, disableMotion :=
 		rc.dark(), rc.Palette, rc.Tones, rc.Surface, rc.Tx, rc.Draft, rc.Deck, rc.Req, rc.SessionID, rc.Submitting, rc.DisableMotion
@@ -644,15 +681,7 @@ func (ctrl *Controller) renderDynamicToolCallBody(c *ui.Context, rc reqRenderCtx
 			})
 		}
 		ctrl.renderApprovalReason(c, rc, "req-dyntool-reason-"+req.ID, 12)
-		if argsText := strings.TrimSpace(req.ToolArguments); argsText != "" {
-			argsBox := ui.Box(c.Key("req-dyntool-args-"+req.ID)).FillWidth().Padding(7, 10)
-			kit.AgentPixelBracketSurface(argsBox, dark, p, tones, false)
-			argsBox.Children(func() {
-				kit.RenderApprovalText(c, p, tones, tx, kit.ApprovalTextRenderOpts{
-					Key: "req-dyntool-args-text-" + req.ID, Text: argsText, Font: monoFont, FontSize: 11.5, TextColor: tones.Secondary,
-				}).FillWidth()
-			})
-		}
+		ctrl.renderToolArguments(c, rc)
 
 		if isToolPermission {
 			if req.AllowSessionScope && strings.TrimSpace(req.SessionScopeWarning) != "" {

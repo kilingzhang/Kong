@@ -276,5 +276,13 @@ func (a *app) agentPickImages(blockID string, camera bool) {
 	}()
 }
 
+// pickBotPicture asks for one picture from the phone's library.
+func (a *app) pickBotPicture(onPick func(data []byte)) {
+	go func() {
+		paths, err := imagepicker.Pick(context.Background(), imagepicker.Options{Kind: imagepicker.Images, Limit: 1})
+		a.usePickedPicture(paths, err, onPick)
+	}()
+}
+
 // runScreenApp is a desktop's (screen_app.go): a phone has one app, one screen.
 func runScreenApp() int { return 1 }

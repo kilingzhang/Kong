@@ -189,6 +189,8 @@ func (w *Controller) Sidebar(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UI
 		topPadding := float32(2)
 		if phoneRoot {
 			topPadding = 0
+		} else {
+			w.renderSideSwitch(c, p)
 		}
 		w.host.RenderSidebarBody(c, t, p, m, topPadding)
 		// The reference app separates the glass sidebar from the pane with a one point line

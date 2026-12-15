@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"kong/internal/agentproto"
 	"strings"
@@ -414,7 +415,7 @@ func (s *Service) buildTurnOutcome(
 			outcome.SkipMissingReplyContinue = true
 		}
 		outcome.AssistantText = tr.assistantText.String()
-		outcome.Origin = tr.direction.origin
+		outcome.Origin, outcome.Refs = tr.direction.origin, tr.direction.refs
 		outcome.TokensUsed = tr.tokensUsed
 		outcome.ControlSignal = tr.controlSignal
 		outcome.ControlPayload = tr.controlPayload
@@ -485,7 +486,10 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		}
 		willDrainQueue = updatedDrain
 	}
-	if !strings.EqualFold(strings.TrimSpace(outcome.Status), "completed") || turnHasUserVisibleReply(outcome) {
+	// A message that came while the turn was settling was queued, because the
+	// session still counted as running. It goes next.
+	willDrainQueue = willDrainQueue || outcome.completed() && s.hasQueuedTurns(sessionID)
+	if !outcome.completed() || turnHasUserVisibleReply(outcome) {
 		s.resetMissingReplyContinues(sessionID)
 	} else if s.tryRunMissingReplyContinue(ctx, sess, settledEpoch, outcome, willDrainQueue) {
 		return
@@ -502,11 +506,10 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 			sess = latestSess
 		}
 		threadID := sess.ActiveNativeThreadID()
-		completedOK := strings.EqualFold(strings.TrimSpace(outcome.Status), "completed")
-		if !sess.IsSubagent() && (completedOK || outcome.Status == "failed") && outcome.TurnID != "" && !willDrainQueue {
+		if !sess.IsSubagent() && (outcome.completed() || outcome.Status == "failed") && outcome.TurnID != "" && !willDrainQueue {
 			s.sched.triage.updateTurnTriageOnSettled(sess, settledEpoch, outcome)
 		}
-		if !sess.IsSubagent() && completedOK && outcome.TurnID != "" {
+		if !sess.IsSubagent() && outcome.completed() && outcome.TurnID != "" {
 			nativeTitleSample := s.maybeGenerateSessionTitle(sess, threadID, outcome.TurnID, outcome, willDrainQueue)
 			if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
 				s.invalidatePromptSuggestion(sessionID)
@@ -516,10 +519,8 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 				s.drainNextQueuedTurn(sessionID)
 				return
 			}
-			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
-			s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.AssistantText)
-			if len(restoreItems) > 0 {
-				go s.restoreCompactedDeveloperContext(sessionID, threadID, restoreItems)
+			if s.releaseSettledTurn(sessionID, threadID, settledEpoch, outcome, restoreItems) {
+				return
 			}
 			if !willDrainQueue {
 				driverSuggested := s.emitPendingDriverPromptSuggestion(sessionID, outcome.TurnID, threadID) ||
@@ -536,11 +537,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 			return
 		}
 		s.invalidatePromptSuggestion(sessionID)
-		if len(restoreItems) > 0 {
-			go s.restoreCompactedDeveloperContext(sessionID, threadID, restoreItems)
-		}
-		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
-		s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.AssistantText)
+		s.releaseSettledTurn(sessionID, threadID, settledEpoch, outcome, restoreItems)
 		return
 	}
 	if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
@@ -555,6 +552,29 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 	}
 	s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 	s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.AssistantText)
+}
+
+func (o TurnOutcome) completed() bool {
+	return strings.EqualFold(strings.TrimSpace(o.Status), "completed")
+}
+
+// releaseSettledTurn makes the session idle after a turn. A message queued
+// just before that found the session still running, so the queue is looked at
+// once more; it reports whether such a message now starts the next turn.
+func (s *Service) releaseSettledTurn(sessionID, threadID string, epoch uint64, outcome TurnOutcome, restore []json.RawMessage) bool {
+	s.releaseHeldTurnCompletion(sessionID, epoch, true, "", "")
+	if outcome.completed() && s.hasQueuedTurns(sessionID) {
+		if len(restore) > 0 {
+			s.restoreCompactedDeveloperContext(sessionID, threadID, restore)
+		}
+		s.drainNextQueuedTurn(sessionID)
+		return true
+	}
+	s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.AssistantText)
+	if len(restore) > 0 {
+		go s.restoreCompactedDeveloperContext(sessionID, threadID, restore)
+	}
+	return false
 }
 
 func moduleEmitsOwnSettledEvent(module string) bool {

@@ -11,6 +11,59 @@
   "properties": {},
   "type": "object"
  },
+ "agent.bots.arrange": {
+  "properties": {
+   "bots": {
+    "items": {
+     "properties": {
+      "id": {
+       "type": "string"
+      },
+      "order": {
+       "type": "integer"
+      },
+      "pinned": {
+       "type": "boolean"
+      },
+      "section": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.avatar.get": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.avatar.set": {
+  "properties": {
+   "data": {
+    "description": "PNG or JPEG",
+    "type": "string"
+   },
+   "hash": {
+    "type": "string"
+   },
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.computer.get": {
+  "properties": {},
+  "type": "object"
+ },
+ "agent.bots.computer.reset": {},
  "agent.bots.delete": {
   "properties": {
    "id": {
@@ -19,23 +72,12 @@
   },
   "type": "object"
  },
- "agent.bots.instructions.get": {
+ "agent.bots.duplicate": {
   "properties": {
    "id": {
     "type": "string"
-   }
-  },
-  "type": "object"
- },
- "agent.bots.instructions.save": {
-  "properties": {
-   "base_revision": {
-    "type": "integer"
    },
-   "id": {
-    "type": "string"
-   },
-   "text": {
+   "name": {
     "type": "string"
    }
   },
@@ -53,16 +95,36 @@
   },
   "type": "object"
  },
- "agent.bots.upsert": {
+ "agent.bots.routines.delete": {
   "properties": {
-   "avatar_seed": {
-    "type": "integer"
-   },
-   "confirmed": {
-    "description": "Confirmed must be true to raise the runtime mode of an existing bot.",
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.routines.enable": {
+  "properties": {
+   "enabled": {
     "type": "boolean"
    },
-   "decides_for": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.routines.get": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.routines.save": {
+  "properties": {
+   "bot_id": {
     "type": "string"
    },
    "enabled": {
@@ -71,18 +133,194 @@
    "id": {
     "type": "string"
    },
-   "language": {
-    "description": "kept when empty",
+   "instruction": {
     "type": "string"
-   },
-   "main": {
-    "description": "read only on create",
-    "type": "boolean"
    },
    "name": {
     "type": "string"
    },
+   "triggers": {
+    "items": {
+     "properties": {
+      "app": {
+       "description": "App, AppAccount, AppTool, and AppInput are the call that asks an app, with a tool that only reads.",
+       "type": "string"
+      },
+      "app_account": {
+       "type": "string"
+      },
+      "app_input": {
+       "additionalProperties": {},
+       "type": "object"
+      },
+      "app_tool": {
+       "type": "string"
+      },
+      "command": {
+       "description": "Watch: a command, a web page, or an app's answer whose text is compared. Pattern is a regular expression that keeps only the parts worth comparing.",
+       "type": "string"
+      },
+      "device": {
+       "description": "computer name",
+       "type": "string"
+      },
+      "events": {
+       "description": "Kong event: which events, narrowed by session, project, or device name.",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "every_minutes": {
+       "description": "Schedule: exactly one of EveryMinutes, TimeOfDay, and RunAt. Watch: EveryMinutes is the pace of the checks.",
+       "type": "integer"
+      },
+      "filter": {
+       "description": "Filter narrows an event or a change in plain words, such as \"a customer complaint\".",
+       "type": "string"
+      },
+      "id": {
+       "type": "string"
+      },
+      "in_browser": {
+       "description": "InBrowser reads URL in the bots' browser, with its sign-ins.",
+       "type": "boolean"
+      },
+      "pattern": {
+       "type": "string"
+      },
+      "project": {
+       "description": "project ID or name",
+       "type": "string"
+      },
+      "run_at": {
+       "description": "RFC3339, once",
+       "type": "string"
+      },
+      "session": {
+       "description": "session ID or title",
+       "type": "string"
+      },
+      "time_of_day": {
+       "description": "\"HH:MM\" in the bots' time zone",
+       "type": "string"
+      },
+      "type": {
+       "description": "schedule | kong_event | webhook | watch",
+       "type": "string"
+      },
+      "url": {
+       "type": "string"
+      },
+      "weekdays": {
+       "description": "0=Sunday..6=Saturday; empty is every day",
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.routines.test": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.screens.list": {},
+ "agent.bots.set_primary": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.settings": {
+  "properties": {
+   "time_zone": {
+    "description": "TimeZone is an IANA name such as \"Europe/Paris\", or empty to follow this computer.",
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.bots.upsert": {
+  "properties": {
+   "avatar": {
+    "properties": {
+     "color": {
+      "type": "string"
+     },
+     "image": {
+      "description": "Image is the content hash of the uploaded picture; agent.bots.avatar.get returns its bytes.",
+      "type": "string"
+     },
+     "shape": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "check_in": {
+    "properties": {
+     "every_minutes": {
+      "description": "how often Kong looks at what changed, without a model",
+      "type": "integer"
+     },
+     "full_hours": {
+      "description": "how often the bot takes a full look around",
+      "type": "integer"
+     },
+     "off": {
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "drafts_off": {
+    "description": "DraftsOff true stops drafts for mail and messages the user asks for. Only the user may change it.",
+    "type": "boolean"
+   },
+   "hidden": {
+    "type": "boolean"
+   },
+   "id": {
+    "type": "string"
+   },
+   "label": {
+    "type": "string"
+   },
+   "language": {
+    "type": "string"
+   },
+   "name": {
+    "type": "string"
+   },
+   "notifications_off": {
+    "description": "NotificationsOff true stops the bot's notifications on every device.",
+    "type": "boolean"
+   },
+   "order": {
+    "type": "integer"
+   },
+   "pinned": {
+    "type": "boolean"
+   },
+   "primary": {
+    "description": "Primary is read on create only; agent.bots.set_primary changes it later.",
+    "type": "boolean"
+   },
    "profile": {
+    "description": "Profile is the engine, model, and effort of the bot's chat. A new bot without one starts on the primary bot's, or on the first installed engine.",
     "properties": {
      "ai_proxy": {
       "description": "Tier 1 remote model inference bridge",
@@ -205,59 +443,22 @@
     },
     "type": "object"
    },
-   "project_id": {
-    "type": "string"
-   },
-   "quiet_hours": {
-    "properties": {
-     "enabled": {
-      "type": "boolean"
-     },
-     "end": {
-      "description": "\"08:00\"; Start > End spans midnight",
-      "type": "string"
-     },
-     "start": {
-      "description": "\"22:00\"",
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "role": {
-    "type": "string"
-   },
-   "runtime_mode": {
+   "section": {
     "type": "string"
    }
   },
   "type": "object"
  },
- "agent.bots.watch.add": {
+ "agent.bots.usage": {
   "properties": {
-   "every_minutes": {
-    "description": "EveryMinutes is how often the item needs an outside look: 0 to look when the user's sessions change, or 15 or more.",
+   "days": {
     "type": "integer"
-   },
-   "id": {
-    "type": "string"
-   },
-   "text": {
-    "description": "Text says what to keep an eye on, in the user's words (1 to 200 characters).",
-    "type": "string"
    }
   },
   "type": "object"
  },
- "agent.bots.watch.remove": {
-  "properties": {
-   "id": {
-    "type": "string"
-   },
-   "item_id": {
-    "type": "string"
-   }
-  },
+ "agent.bots.user_picture.get": {
+  "properties": {},
   "type": "object"
  },
  "agent.experimental.configure": {
@@ -861,6 +1062,10 @@
      "action": {
       "type": "string"
      },
+     "alwaysAllow": {
+      "description": "AlwaysAllow saves the rule an Auto Review card offers, along with accepting, or opens the computer the card is about to bots.",
+      "type": "boolean"
+     },
      "answers": {
       "additionalProperties": {
        "items": {
@@ -875,6 +1080,10 @@
      },
      "handlerAttribution": {
       "type": "string"
+     },
+     "neverAllow": {
+      "description": "NeverAllow closes the computer the card is about to bots, along with declining.",
+      "type": "boolean"
      },
      "rememberForProject": {
       "type": "boolean"
@@ -992,10 +1201,6 @@
  },
  "agent.scheduled_tasks.upsert": {
   "properties": {
-   "bot_id": {
-    "description": "BotID makes a new task a routine of that bot. A task's bot never changes.",
-    "type": "string"
-   },
    "command_id": {
     "type": "string"
    },
@@ -7144,6 +7349,57 @@
      },
      "reason": {
       "type": "string"
+     },
+     "review": {
+      "description": "Review is set on a request of a bot that Auto Review leaves to the user.",
+      "properties": {
+       "ask_rule": {
+        "type": "string"
+       },
+       "ask_rule_id": {
+        "description": "AskRuleID and AskRule are the Ask first rule that stopped the action.",
+        "type": "string"
+       },
+       "computer": {
+        "description": "Computer is set on a card that asks whether bots may use a computer.",
+        "properties": {
+         "here": {
+          "description": "the computer the bot lives on",
+          "type": "boolean"
+         },
+         "id": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "expires_at_ms": {
+        "description": "ExpiresAtMs is when the card closes by itself, 0 for never.",
+        "type": "integer"
+       },
+       "rule": {
+        "description": "Rule is what Always allow saves. Empty when there is no rule to offer.",
+        "type": "string"
+       },
+       "title": {
+        "description": "what the bot wants to do, in the user's language",
+        "type": "string"
+       },
+       "warnings": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "why": {
+        "description": "why it asks",
+        "type": "string"
+       }
+      },
+      "type": "object"
      },
      "serverName": {
       "type": "string"

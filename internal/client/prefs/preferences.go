@@ -78,6 +78,7 @@ func DifferFromDefaults(p Preferences) bool {
 	p.Themes.DeletedIDs = nil
 	p.Interface.OnboardingCompleted = false
 	p.Interface.SidebarSessionGroups = nil
+	p.Interface.StartSide = ""
 	p.Updates.SkippedVersion = ""
 	p.Updates.LastCheckedAt = ""
 	p.Composer.LastProjectID = ""

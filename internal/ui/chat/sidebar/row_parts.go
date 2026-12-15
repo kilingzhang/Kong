@@ -204,9 +204,6 @@ func (s *Controller) buildSidebarSessionRowElement(
 	s.h.AttachAdaptiveContextMenuLazy(c, p, row, "session-actions-"+keyPrefix+sess.ID, cleanAgentLabel(title), func() []kit.ActionSheetItem {
 		if sess.IsBotChat() {
 			// A bot chat lives as long as its bot: no settle, pin, fork, or archive.
-			if e, ok := s.h.Bots().FindByChat(sess.ID); ok {
-				return s.botContextMenuItems(sidebarSectionArgs{tx: rc.tx}, e)
-			}
 			return nil
 		}
 		return s.buildSidebarSessionMenuItems(c, rc)
@@ -220,7 +217,7 @@ func (s *Controller) buildSidebarSessionRowElement(
 		if active && !phoneRoot {
 			selBg := ui.Box(c.Key("sidebar-active-glide-" + keyPrefix + sess.ID)).
 				Absolute().Fill().ZIndex(-1).Radius(rc.sessRadius).IgnoreInput(true)
-			s.paintDesktopActiveRowSurface(rc, selBg)
+			kit.PaintSidebarSelection(rc.t, rc.p, rc.flags.glass, selBg)
 			kit.ApplySharedSelectionMatch(c, selBg, sidebarSelectionMatchKey{})
 		}
 		openSession := func() {
@@ -583,33 +580,6 @@ func (s *Controller) styleSidebarRowSurface(c *ui.Context, el ui.Element, rc *si
 	if !phoneRoot && fgBacking.A == 0 {
 		kit.ApplyHoverColorTransition(c, el)
 	}
-}
-
-func (s *Controller) paintDesktopActiveRowSurface(rc *sidebarRowRenderCtx, el ui.Element) {
-	t, p := rc.t, rc.p
-	if rc.flags.glass {
-		el.Border(kit.SelectionRimWidth(t.Dark), ui.Color{}).
-			LinearGradient(kit.SelectionCapsule(t.Dark)).
-			BorderLinearGradient(kit.SelectionRim(t.Dark))
-		return
-	}
-	var cardBg, cardBorder ui.Color
-	if !t.Dark {
-		cardBg = p.SurfaceRaised
-		if cardBg.A == 0 || p.Canvas != ui.Hex("#f6f7fb") {
-			cardBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.90)
-			cardBg.A = 255
-		}
-		cardBorder = p.Text.Alpha(0.06)
-		el.Shadow(0, 1, 3, 0, ui.RGBA(15, 18, 30, 0.055))
-	} else {
-		cardBg = p.Text.Alpha(0.11)
-		if p.Canvas == ui.Hex("#10131e") {
-			cardBg = ui.Hex("#23293e")
-		}
-		cardBorder = p.Text.Alpha(0.07)
-	}
-	el.Background(cardBg).Border(1, cardBorder)
 }
 
 func (s *Controller) renderFullSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, checkout kit.SessionCheckoutDisplay, openSession func()) ui.Element {

@@ -19,7 +19,6 @@ import (
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
 	companionui "kong/internal/ui/chat/companion"
-	translationui "kong/internal/ui/chat/translation"
 	creationui "kong/internal/ui/creation"
 	"kong/internal/ui/kit"
 	orchestratorui "kong/internal/ui/orchestrator"
@@ -557,7 +556,11 @@ func (h *botsHost) ServerLabel(sid string) string { return h.a.gwMgr().ServerLab
 
 func (a *app) bots() *agentchat.BotsController {
 	if a.chatCtrl().State.Bots == nil {
-		a.chatCtrl().State.Bots = agentchat.NewBotsController(&botsHost{scheduledTasksHost{a: a}})
+		bots := agentchat.NewBotsController(&botsHost{scheduledTasksHost{a: a}})
+		bots.OnNotice, bots.OnChanged, bots.OnDeviceApps = a.showBotNotice, a.botListChanged, a.reportBotPresence
+		bots.OnSignInPage, bots.OnSignInDone = a.openAppSignIn, a.closeAppSignIn
+		bots.OnBotComputer = func(sid string) { a.settingsCtrl().BotComputerChanged(sid) }
+		a.chatCtrl().State.Bots = bots
 	}
 	return a.chatCtrl().State.Bots
 }
@@ -976,23 +979,4 @@ func (h *companionHost) UnbindDraftSideChatIfMatching(blockID, sessionID string)
 func (h *companionHost) DiagEnabled() bool { return h.a.shell().DiagEnabled() }
 func (h *companionHost) RecordDiag(category, event string, fields map[string]any) {
 	h.a.shell().RecordDiag(category, event, fields)
-}
-func (h *companionHost) TranslationInheritSessionOverride(fromSessionID, toSessionID string) {
-	h.a.translation().InheritSessionOverride(fromSessionID, toSessionID)
-}
-func (h *companionHost) TranslationEnabledFor(sessionID, engine string) bool {
-	return h.a.translation().EnabledFor(sessionID, engine)
-}
-func (h *companionHost) TranslationRunBeforeSend(ctx context.Context, serverID, sessionID, engine, prompt string) (string, *agentproto.TurnItemOverlay, string, error) {
-	res, err := h.a.translation().RunBeforeSend(ctx, translationui.BeforeSendInput{
-		ServerID: serverID, SessionID: sessionID, Engine: engine, Prompt: prompt,
-	})
-	return res.SentPrompt, res.UserOverlay, res.ExtraContext, err
-}
-func (h *companionHost) TranslationPostUIUpdate(fn func()) { h.a.translation().PostUIUpdate(fn) }
-func (h *companionHost) TranslationRecordPendingUser(sessionID, blockID, sentPrompt string, userOverlay *agentproto.TurnItemOverlay, extraContext string) {
-	h.a.translation().RecordPendingUser(sessionID, blockID, sentPrompt, userOverlay, extraContext)
-}
-func (h *companionHost) TranslationUserOriginalPromptForSent(sessionID, blockID, prompt string) string {
-	return h.a.translation().UserOriginalPromptForSent(sessionID, blockID, prompt)
 }

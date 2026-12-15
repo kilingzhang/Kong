@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 6
+const CurrentSchemaVersion = 8
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -164,37 +164,31 @@ type BotRow struct {
 	UpdatedAtMs   int64
 }
 
-// RequestDecisionRow mirrors one row in request_decisions.
-type RequestDecisionRow struct {
-	RequestID     string
-	SessionID     string
-	ProjectID     string
-	Kind          string
-	RiskLevel     string
-	RiskReason    string
-	Subject       string
-	Summary       string
-	Action        string
-	GrantScope    string
-	AnswersJSON   string
-	AnsweredBy    string
-	Reason        string
-	RequestedAtMs int64
-	AnsweredAtMs  int64
-	Correction    string
-	CorrectedAtMs int64
+// BotMemoryRow mirrors one row in bot_memory. BotID is empty for the facts
+// about the user that all bots share; SavedBy names the bot that saved it.
+type BotMemoryRow struct {
+	ID        string
+	BotID     string
+	SavedBy   string
+	Kind      string
+	Text      string
+	CreatedMs int64
+	UpdatedMs int64
 }
 
-// RequestDecisionFilter narrows SearchRequestDecisions. Empty fields match everything.
-type RequestDecisionFilter struct {
-	ProjectID     string
-	Kind          string
-	SubjectPrefix string
-	AnsweredBy    string
-	// AnsweredByPrefix matches answered_by by prefix, such as "bot:".
-	AnsweredByPrefix string
-	BeforeMs         int64
-	Limit            int
+// BotRoutineRow mirrors one row in bot_routines.
+type BotRoutineRow struct {
+	ID        string
+	BotID     string
+	DataJSON  string
+	UpdatedMs int64
+}
+
+// BotSessionMarkRow mirrors one row in bot_session_marks: what bots last saw of a session.
+type BotSessionMarkRow struct {
+	SessionID string
+	DataJSON  string
+	UpdatedMs int64
 }
 
 // WorktreeLeaseRow mirrors one row in worktree_leases.

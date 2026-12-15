@@ -21,9 +21,9 @@ import (
 	"kong/internal/pathfmt"
 )
 
-// Bot heartbeats watch the user's sessions on every computer. The peer hub
-// already keeps each linked computer's session list current, so it hands
-// those lists to the agent service instead of anyone asking the computers.
+// Bots watch the user's sessions on every computer. The peer hub already
+// keeps each linked computer's session list current, so it hands those lists
+// to the agent service instead of anyone asking the computers.
 
 // otherComputer is one of the user's other computers as this server holds
 // it: its name, its client (nil while not connected), and its sessions.
@@ -32,6 +32,7 @@ type otherComputer struct {
 	name     string
 	cli      *kongrpc.Client
 	sessions []agentproto.Session
+	projects []agentproto.Project
 }
 
 // otherComputers lists the user's other computers whose session list this
@@ -64,6 +65,7 @@ func (h *peerHub) otherComputers() []otherComputer {
 			hostID:   firstNonEmptyString(p.hostID, p.record.ID),
 			name:     pathfmt.DisplayHostLabel(firstNonEmptyString(p.label, p.record.Label)),
 			sessions: slices.Clone(p.idx.agentIndex.Sessions),
+			projects: slices.Clone(p.idx.agentIndex.Projects),
 		}
 		if p.online {
 			c.cli = p.client
@@ -80,7 +82,7 @@ func (h *peerHub) otherComputers() []otherComputer {
 func (h *peerHub) peerSessionLists() []agentsvc.PeerSessions {
 	var out []agentsvc.PeerSessions
 	for _, c := range h.otherComputers() {
-		out = append(out, agentsvc.PeerSessions{HostID: c.hostID, Name: c.name, Sessions: c.sessions})
+		out = append(out, agentsvc.PeerSessions{HostID: c.hostID, Name: c.name, Sessions: c.sessions, Projects: c.projects})
 	}
 	return out
 }
@@ -123,27 +125,28 @@ func (h *peerHub) searchSessionsOnPeers(ctx context.Context, args json.RawMessag
 	return out
 }
 
-// newlyWaitingSessions lists the sessions delta shows starting to wait on the
-// user: waiting now, and not on the same request in before.
-func newlyWaitingSessions(before agentproto.IndexSnapshot, delta agentproto.IndexDelta) []agentproto.Session {
-	var out []agentproto.Session
-	for _, sess := range delta.UpsertedSessions {
-		if sess.PendingCount <= 0 {
-			continue
-		}
-		i := slices.IndexFunc(before.Sessions, func(old agentproto.Session) bool { return old.ID == sess.ID })
-		if i < 0 || before.Sessions[i].PendingCount <= 0 || topPendingID(before.Sessions[i]) != topPendingID(sess) {
-			out = append(out, sess)
-		}
-	}
-	return out
+// settlesSession reports whether delta shows a session that finished, failed,
+// or waits on the user, which bots want to hear about. A session at work says
+// nothing yet.
+func settlesSession(delta agentproto.IndexDelta) bool {
+	return slices.ContainsFunc(delta.UpsertedSessions, func(sess agentproto.Session) bool {
+		return sess.PendingCount > 0 || !sess.HasActiveWork()
+	})
 }
 
-func topPendingID(sess agentproto.Session) string {
-	if sess.TopPending == nil {
-		return ""
+// botDevices lists the user's computers for bots, this one included.
+func (h *peerHub) botDevices() []agentsvc.BotDevice {
+	if h == nil || h.server == nil {
+		return nil
 	}
-	return sess.TopPending.ID
+	h.server.mu.Lock()
+	self := agentsvc.BotDevice{HostID: h.server.hostID, Name: h.server.currentHostLabelLocked(), Online: true, Self: true}
+	h.server.mu.Unlock()
+	out := []agentsvc.BotDevice{self}
+	for _, c := range h.otherComputers() {
+		out = append(out, agentsvc.BotDevice{HostID: c.hostID, Name: c.name, Online: c.cli != nil})
+	}
+	return out
 }
 
 // sessionPeer finds the computer that holds sessionID among the user's other

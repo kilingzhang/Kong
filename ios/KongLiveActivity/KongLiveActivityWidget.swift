@@ -6,6 +6,9 @@ import WidgetKit
 struct KongLiveActivityBundle: WidgetBundle {
     var body: some Widget {
         KongAgentLiveActivityWidget()
+        if #available(iOS 26.0, *) {
+            KongTimerActivityWidget()
+        }
     }
 }
 

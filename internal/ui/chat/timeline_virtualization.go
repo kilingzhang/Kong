@@ -19,6 +19,7 @@ type displayTurnLoopState struct {
 	collapseTop           float32
 	collapseBot           float32
 	estY                  float32
+	gap                   float32
 	keepEdges             int
 	totalTurns            int
 	canCollapse           bool
@@ -69,6 +70,7 @@ type seedTurnHeightOpts struct {
 	overscan     float32
 	keepEdges    int
 	seenKeys     map[string]int
+	gap          float32
 }
 
 func seedEstimatedTurnHeights(o seedTurnHeightOpts) (seeded bool, seededScrollY float32) {
@@ -108,7 +110,7 @@ func seedEstimatedTurnHeights(o seedTurnHeightOpts) (seeded bool, seededScrollY 
 		estHeights[i] = eh
 		totalH += eh
 		if i > 0 {
-			totalH += 26
+			totalH += o.gap
 		}
 	}
 	estMaxY := max(float32(0), totalH+o.bottomPad-o.viewH)
@@ -134,7 +136,7 @@ func seedEstimatedTurnHeights(o seedTurnHeightOpts) (seeded bool, seededScrollY 
 		} else if pv.MdLayout.turnVirtState[k] == turnVirtCollapsed {
 			pv.MdLayout.turnVirtState[k] = turnVirtLiveUnmeasured
 		}
-		curY += eh + 26
+		curY += eh + o.gap
 	}
 	return true, seededScrollY
 }
@@ -190,7 +192,7 @@ func recordLiveDisplayTurnHeight(
 		pv.MdLayout.turnHeightSegCounts[key] = segCount
 		pv.MdLayout.turnVirtState[key] = turnVirtLiveUnmeasured
 		if prevH := pv.MdLayout.TurnHeights[key]; prevH > 0 {
-			st.estY += prevH + 26
+			st.estY += prevH + st.gap
 		} else {
 			st.estYValid = false
 		}
@@ -204,9 +206,9 @@ func recordLiveDisplayTurnHeight(
 		pv.MdLayout.turnHeightSegCounts[key] = segCount
 		pv.MdLayout.turnVirtState[key] = turnVirtLiveUnmeasured
 		if bH > 0 {
-			st.estY += bH + 26
+			st.estY += bH + st.gap
 		} else if prevH := pv.MdLayout.TurnHeights[key]; prevH > 0 {
-			st.estY += prevH + 26
+			st.estY += prevH + st.gap
 		} else {
 			st.estYValid = false
 		}
@@ -216,10 +218,10 @@ func recordLiveDisplayTurnHeight(
 		pv.MdLayout.TurnHeights[key] = bH
 		pv.MdLayout.turnHeightSegCounts[key] = segCount
 		pv.MdLayout.turnVirtState[key] = turnVirtLiveMeasured
-		st.estY += bH + 26
+		st.estY += bH + st.gap
 	} else if prevH := pv.MdLayout.TurnHeights[key]; prevH > 0 {
 		pv.MdLayout.turnVirtState[key] = turnVirtLiveUnmeasured
-		st.estY += prevH + 26
+		st.estY += prevH + st.gap
 	} else {
 		pv.MdLayout.turnVirtState[key] = turnVirtLiveUnmeasured
 		st.estYValid = false

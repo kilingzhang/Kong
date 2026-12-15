@@ -414,7 +414,10 @@ func (s *Controller) renderAgentSettledDrawer(c *ui.Context, sec sidebarSectionA
 	})
 }
 
-func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages) {
+// RenderFooter draws the sidebar's last row. left has its start, nil for the
+// appearance switch and Open folder.
+func (s *Controller) RenderFooter(c *ui.Context, t *ui.Theme, p kit.Palette, left func()) {
+	tx := s.h.Tx(c)
 	phoneRoot := s.h.UsesPhoneSessionRoot()
 	buttonSize := kit.WorkspaceControlSize(c, 32)
 	btnRadius := float32(8)
@@ -444,6 +447,10 @@ func (s *Controller) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p kit.
 		}
 		leftRow := ui.Row(c.Key("sidebar-footer-left")).Grow(1).MinWidth(buttonSize).Gap(4).AlignItems(ui.Center)
 		leftRow.Children(func() {
+			if left != nil {
+				left()
+				return
+			}
 			appBtn := ui.ButtonBase(c.Key("sidebar-theme-toggle")).Size(buttonSize, buttonSize).Radius(btnRadius).Center().
 				Label(tx.SidebarToggleAppearance()).Tooltip(tx.SidebarToggleAppearance())
 			if appBtn.Pressed() {

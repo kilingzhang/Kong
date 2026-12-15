@@ -6,8 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -80,16 +83,13 @@ func TestBotRPCRoundTrip(t *testing.T) {
 		t.Fatalf("initial list = %+v", list)
 	}
 
+	var own agentproto.BotAvatarImage // the account running the test may have one
+	if err := cl.Call(ctx, "agent.bots.user_picture.get", nil, &own); err != nil || (own.Hash == "") != (len(own.Data) == 0) {
+		t.Fatalf("agent.bots.user_picture.get: %d bytes, hash %q, %v", len(own.Data), own.Hash, err)
+	}
+
 	var bot agentproto.BotView
-	if err := cl.Call(ctx, "agent.bots.upsert", agentproto.BotUpsertInput{
-		Name:        "Scout",
-		Role:        "Watches CI",
-		Profile:     agentproto.NewUserSelectionProfile(agentproto.EngineFake, "", "", ""),
-		RuntimeMode: agentproto.RuntimeModeWorkspaceWrite,
-		DecidesFor:  agentproto.BotDecidesOwnWork,
-		QuietHours:  agentproto.DefaultBotQuietHours(),
-		Enabled:     true,
-	}, &bot); err != nil {
+	if err := cl.Call(ctx, "agent.bots.upsert", map[string]any{"name": "Scout", "label": "Watches CI", "profile": map[string]any{"engine": agentproto.EngineFake}}, &bot); err != nil {
 		t.Fatalf("agent.bots.upsert: %v", err)
 	}
 	if bot.ID == "" || bot.ChatSessionID == "" || bot.State != agentproto.BotStateQuiet {
@@ -122,49 +122,82 @@ func TestBotRPCRoundTrip(t *testing.T) {
 		}
 	}
 	var dup agentproto.BotView
-	expectCode(cl.Call(ctx, "agent.bots.upsert", agentproto.BotUpsertInput{
-		Name: "scout", Profile: agentproto.NewUserSelectionProfile(agentproto.EngineFake, "", "", ""), Enabled: true,
-	}, &dup), 409)
-
-	var instr agentproto.BotInstructionsResult
-	if err := cl.Call(ctx, "agent.bots.instructions.get", agentproto.BotIDInput{ID: bot.ID}, &instr); err != nil || instr.Revision != 1 {
-		t.Fatalf("instructions.get = %+v, %v", instr, err)
+	expectCode(cl.Call(ctx, "agent.bots.upsert", map[string]any{"name": "scout"}, &dup), 409)
+	// An update changes only what it names.
+	if err := cl.Call(ctx, "agent.bots.upsert", map[string]any{"id": bot.ID, "name": "CI Guard", "pinned": true}, &dup); err != nil || dup.Name != "CI Guard" || dup.Label != "Watches CI" || !dup.Pinned {
+		t.Fatalf("rename = %+v, %v", dup.Bot, err)
 	}
-	var rev agentproto.BotRevisionResult
-	if err := cl.Call(ctx, "agent.bots.instructions.save", agentproto.BotFileSaveInput{ID: bot.ID, Text: "# Scout\n\nWatch CI.", BaseRevision: 1}, &rev); err != nil || rev.Revision != 2 {
-		t.Fatalf("instructions.save = %+v, %v", rev, err)
-	}
-	expectCode(cl.Call(ctx, "agent.bots.instructions.save", agentproto.BotFileSaveInput{ID: bot.ID, Text: "stale", BaseRevision: 1}, &rev), 409)
 
 	var ok struct {
 		OK bool `json:"ok"`
 	}
-	// The user, or the assistant for them, adds a watch item, which gives the
-	// bot its heartbeat; then removes it.
-	expectCode(cl.Call(ctx, "agent.bots.watch.add", agentproto.BotWatchAddInput{Text: "CI on main turns red"}, &ok), 400)
-	expectCode(cl.Call(ctx, "agent.bots.watch.add", agentproto.BotWatchAddInput{ID: "bot_missing", Text: "CI on main turns red"}, &ok), 404)
-	expectCode(cl.Call(ctx, "agent.bots.watch.add", agentproto.BotWatchAddInput{ID: bot.ID, Text: "CI on main turns red", EveryMinutes: 5}, &ok), 400)
-	if err := cl.Call(ctx, "agent.bots.watch.add", agentproto.BotWatchAddInput{ID: bot.ID, Text: "CI on main turns red", EveryMinutes: 60}, &ok); err != nil || !ok.OK {
-		t.Fatalf("watch.add = %+v, %v", ok, err)
+	call := func(method string, in, out any) {
+		t.Helper()
+		ok.OK = false
+		if out == nil {
+			out = &ok
+		}
+		if err := cl.Call(ctx, method, in, out); err != nil || out == any(&ok) && !ok.OK {
+			t.Fatalf("%s = %+v, %v", method, out, err)
+		}
 	}
-	var watched agentproto.BotListResult
-	if err := cl.Call(ctx, "agent.bots.list", nil, &watched); err != nil || len(watched.Bots) != 1 || len(watched.Bots[0].Watch) != 1 || watched.Bots[0].HeartbeatTaskID == "" {
-		t.Fatalf("list after watch.add = %+v, %v; want the item and a heartbeat", watched, err)
+	// A routine: made, read with its webhook, paused, and deleted.
+	var routine agentproto.BotRoutineView
+	expectCode(cl.Call(ctx, "agent.bots.routines.save", map[string]any{"bot_id": "bot_missing", "name": "x"}, &routine), 404)
+	expectCode(cl.Call(ctx, "agent.bots.routines.save", map[string]any{"bot_id": bot.ID, "name": "Deploys", "instruction": "Look.", "triggers": []any{map[string]any{"type": "schedule", "every_minutes": 1}}}, &routine), 400)
+	call("agent.bots.routines.save", map[string]any{"bot_id": bot.ID, "name": "Deploys", "instruction": "Look.", "triggers": []any{map[string]any{"type": "webhook"}}}, &routine)
+	var detail agentproto.BotRoutineDetail
+	call("agent.bots.routines.get", agentproto.BotRoutineIDInput{ID: routine.ID}, &detail)
+	if detail.Webhook == nil || detail.Webhook.Key == "" || !detail.Enabled {
+		t.Fatalf("routine = %+v", detail)
 	}
-	if w := watched.Bots[0].Watch[0]; w.Text != "CI on main turns red" || w.EveryMinutes != 60 {
-		t.Fatalf("watch item = %+v", w)
+	// Another service starts it with the key as a bearer token.
+	post := func(key string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, detail.Webhook.Path, strings.NewReader(`{"deploy":"done"}`))
+		req.Header.Set("Authorization", "Bearer "+key)
+		rec := httptest.NewRecorder()
+		srv.handleScheduledTaskWebhook(rec, req)
+		if rec.Code != want {
+			t.Fatalf("webhook = %d %s, want %d", rec.Code, rec.Body, want)
+		}
 	}
-	itemID := watched.Bots[0].Watch[0].ID
-	expectCode(cl.Call(ctx, "agent.bots.watch.remove", agentproto.BotWatchRemoveInput{ID: bot.ID}, &ok), 400)
-	expectCode(cl.Call(ctx, "agent.bots.watch.remove", agentproto.BotWatchRemoveInput{ID: "bot_missing", ItemID: itemID}, &ok), 404)
-	if err := cl.Call(ctx, "agent.bots.watch.remove", agentproto.BotWatchRemoveInput{ID: bot.ID, ItemID: itemID}, &ok); err != nil || !ok.OK {
-		t.Fatalf("watch.remove = %+v, %v", ok, err)
-	}
-	expectCode(cl.Call(ctx, "agent.bots.watch.remove", agentproto.BotWatchRemoveInput{ID: bot.ID, ItemID: itemID}, &ok), 400)
-	waitFor("watch removal broadcast", func(evs []agentproto.BotListResult) bool {
+	post("wrong", 401)
+	post(detail.Webhook.Key, 202)
+	call("agent.bots.routines.enable", agentproto.BotRoutineEnableInput{ID: routine.ID}, nil)
+	post(detail.Webhook.Key, 409)
+	waitFor("the paused routine", func(evs []agentproto.BotListResult) bool {
 		last := evs[len(evs)-1]
-		return len(last.Bots) == 1 && len(last.Bots[0].Watch) == 0 && last.Bots[0].HeartbeatTaskID != ""
+		return len(last.Bots) == 1 && len(last.Bots[0].Routines) == 1 && !last.Bots[0].Routines[0].Enabled
 	})
+	call("agent.bots.routines.delete", agentproto.BotRoutineIDInput{ID: routine.ID}, nil)
+	expectCode(cl.Call(ctx, "agent.bots.routines.test", agentproto.BotRoutineIDInput{ID: routine.ID}, &ok), 400)
+	expectCode(cl.Call(ctx, "agent.bots.offers.answer", agentproto.BotOfferAnswerInput{BotID: bot.ID, OfferID: "offer_gone", Accept: true}, &ok), 400)
+
+	call("agent.bots.set_primary", agentproto.BotIDInput{ID: bot.ID}, nil)
+	call("agent.bots.settings", map[string]any{"time_zone": "Europe/Paris"}, nil)
+	expectCode(cl.Call(ctx, "agent.bots.settings", map[string]any{"time_zone": "Mars"}, &ok), 400)
+	review := agentproto.BotReviewSettings{UpdatedAtMs: 5, Rules: []agentproto.BotReviewRule{{ID: "r1", Text: "Deleting mail", Action: agentproto.BotReviewAskFirst}}}
+	var inUse agentproto.BotReviewSettings
+	call("agent.bots.review.save", review, &inUse)
+	call("agent.bots.review.save", agentproto.BotReviewSettings{Off: true, UpdatedAtMs: 4}, &inUse)
+	if inUse.Off || len(inUse.Rules) != 1 {
+		t.Fatalf("an older copy won: %+v", inUse)
+	}
+	expectCode(cl.Call(ctx, "agent.bots.review.save", agentproto.BotReviewSettings{UpdatedAtMs: 6, Rules: []agentproto.BotReviewRule{{ID: "r1", Action: "sometimes"}}}, &ok), 400)
+	call("agent.bots.arrange", agentproto.BotArrangeInput{Bots: []agentproto.BotPlace{{ID: bot.ID, Section: "Work", Order: 3}}}, nil)
+	call("agent.bots.list", nil, &list)
+	if len(list.Review.Rules) != 1 || list.TimeZone != "Europe/Paris" || !list.Bots[0].Primary || list.Bots[0].Section != "Work" {
+		t.Fatalf("list = %+v", list)
+	}
+	var usage agentproto.BotUsageResult
+	call("agent.bots.usage", nil, &usage)
+	if len(usage.Days) != 7 || usage.Rows == nil {
+		t.Fatalf("usage = %+v", usage)
+	}
+	var copied agentproto.BotView
+	call("agent.bots.duplicate", agentproto.BotDuplicateInput{ID: bot.ID, Name: "Scout copy"}, &copied)
+	call("agent.bots.delete", agentproto.BotIDInput{ID: copied.ID}, nil)
 
 	if err := cl.Call(ctx, "agent.bots.new_chat", agentproto.BotIDInput{ID: bot.ID}, &ok); err != nil || !ok.OK {
 		t.Fatalf("new_chat = %+v, %v", ok, err)
@@ -176,32 +209,5 @@ func TestBotRPCRoundTrip(t *testing.T) {
 		return len(evs) > 0 && len(evs[len(evs)-1].Bots) == 0
 	})
 	expectCode(cl.Call(ctx, "agent.bots.delete", agentproto.BotIDInput{ID: bot.ID}, &ok), 404)
-	expectCode(cl.Call(ctx, "agent.bots.instructions.get", agentproto.BotIDInput{}, &instr), 400)
-}
-
-// TestScheduleSaveRiskConfirmsForBotsUnlessTheUserAsked checks that a bot
-// chat or its work must ask before saving a scheduled task, except in a bot
-// chat turn the user directs, while other sessions save as before.
-func TestScheduleSaveRiskConfirmsForBotsUnlessTheUserAsked(t *testing.T) {
-	chat := &agentproto.Session{ID: "chat", BotID: "b1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}}
-	work := &agentproto.Session{ID: "work", BotID: "b1"}
-	cases := []struct {
-		name     string
-		sess     *agentproto.Session
-		directed bool
-		want     agentproto.CapabilityRisk
-	}{
-		{"no session", nil, false, agentproto.CapabilityRiskWrite},
-		{"ordinary session", &agentproto.Session{ID: "s1"}, true, agentproto.CapabilityRiskWrite},
-		{"bot chat, user turn", chat, true, agentproto.CapabilityRiskWrite},
-		{"bot chat, routine turn", chat, false, agentproto.CapabilityRiskConfirm},
-		{"bot work, user turn", work, true, agentproto.CapabilityRiskConfirm},
-	}
-	for _, tc := range cases {
-		directed := tc.directed
-		risk := scheduleSaveRisk(func(string) bool { return directed })
-		if got := risk(tc.sess, nil); got != tc.want {
-			t.Errorf("%s: risk = %q, want %q", tc.name, got, tc.want)
-		}
-	}
+	expectCode(cl.Call(ctx, "agent.bots.new_chat", agentproto.BotIDInput{}, &ok), 404)
 }

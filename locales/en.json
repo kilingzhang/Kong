@@ -7614,6 +7614,7 @@
   "shortcutAction_session_switch": "Change Session…",
   "shortcutAction_session_pin": "Pin or Unpin Session",
   "shortcutAction_session_overview": "Session Overview",
+  "shortcutAction_bots_apps": "Connect Apps",
   "shortcutAction_client_tab_new": "New Tab",
   "shortcutAction_client_tab_close": "Close Tab",
   "shortcutAction_client_tab_close_others": "Close Other Tabs",
@@ -8862,25 +8863,19 @@
   "workbenchRecentSessionsHeading": "Recent Chats",
   "workbenchNoMatchingSessions": "No chats in this directory yet",
   "workbenchDiffNeedsDir": "Open a folder first to inspect Git changes",
-  "botsCreateDialogTitle": "New bot",
-  "botsCreateDialogDesc": "An extra bot for a separate job. It has its own chat and starts with no routines.",
   "botsFieldName": "Name",
-  "botsFieldNamePlaceholder": "Reviewer",
-  "botsFieldRole": "Role",
-  "botsFieldRolePlaceholder": "What it does, in a few words",
   "botsFieldHome": "Runs on",
-  "botsFieldProject": "Project",
-  "botsOwnFolder": "Its own folder",
-  "botsQuietHours": "Quiet hours",
-  "botsQuietHoursDesc": "The heartbeat pauses during this window.",
-  "botsQuietFrom": "From",
-  "botsQuietUntil": "Until",
   "botsStateWorking": "Working",
+  "botsNotifications": "Notifications",
+  "botsNotificationsNote": "Get notified when this Bot finishes or is waiting for you",
+  "botsNotificationsOff": "Notifications are off",
+  "botsNotificationsOffNote": "Allow notifications for Kong in Settings to hear from your Bots here.",
+  "botsNotificationsOpenSettings": "Open Settings",
+  "botsNotificationsAllNote": "Let your Bots notify you on this phone",
+  "botsOpenChat": "Open chat",
   "botsStateNeedsYou": "Needs you",
-  "botsStateQuiet": "Quiet",
   "botsOffline": "Offline",
-  "botsNewChat": "New chat",
-  "botsDelete": "Delete bot",
+  "botsDelete": "Delete",
   "botsDeleteConfirmTitle": "Delete {bot}?",
   "@botsDeleteConfirmTitle": {
     "placeholders": {
@@ -8889,27 +8884,41 @@
       }
     }
   },
-  "botsDeleteConfirmDesc": "Its chat, routines, memory, and instructions go away. Sessions it started stay.",
+  "botsDeleteConfirmDesc": "Its routines and memory are deleted, and its chat is archived. This can't be undone.",
   "botsDeleteAction": "Delete",
   "botsCancel": "Cancel",
-  "botsCreateAction": "Create",
-  "botsCreating": "Creating…",
   "botsSave": "Save",
-  "botsSaving": "Saving…",
-  "botsSaved": "Saved",
-  "botsNameRequired": "Give the bot a name.",
-  "botsNameTaken": "Another bot already has this name.",
-  "botsInstructionsDesc": "The bot reads these at the start of every turn. Telling it in the chat works too.",
-  "botsInstructionsPlaceholder": "Tell the bot what to watch, how to report, and when to stay quiet.",
-  "botsInstructionsConflictTitle": "Instructions changed elsewhere",
-  "botsInstructionsConflictDesc": "A newer version was saved while you were editing.",
-  "botsKeepMine": "Keep mine",
-  "botsLoadLatest": "Load latest",
-  "botsUnsaved": "Unsaved changes",
-  "botsFilesRecreated": "Some of this bot's files were missing and were recreated empty.",
-  "botsAvatar": "Avatar",
-  "botsRandomize": "Randomize",
-  "botsUsage7d": "Usage, last 7 days",
+  "catBots": "Bots",
+  "searchKeywordsBots": "bots assistant memory import remember timezone time zone routines usage tokens computer browser secrets api keys",
+  "botsSettingsImportHeading": "Import",
+  "botsImportMemoryTitle": "Import memory",
+  "botsImportMemoryDesc": "Bring your preferences and context over from another AI assistant.",
+  "botsImportMemoryNeedsAssistant": "Set up your main Bot first. Imported memory goes to it.",
+  "botsImportMemoryStart": "Start import",
+  "botsImportMemorySetUp": "Set up main Bot",
+  "botsImportMemoryStepCopy": "1. Copy this prompt into a chat with your other assistant.",
+  "botsImportMemoryCopy": "Copy",
+  "botsImportMemoryCopied": "Copied",
+  "botsImportMemoryStepPaste": "2. Paste its answer here.",
+  "botsImportMemoryPlaceholder": "Paste the answer",
+  "botsImportMemoryFootnote": "{name} gets the answer in its chat and saves what is worth keeping.",
+  "botsImportMemoryAdd": "Add to memory",
+  "botsImportMemoryCancel": "Cancel",
+  "botsImportMemoryPrompt": "I'm bringing what you know about me to my assistant in Kong. List every memory you have about me and every lasting preference or instruction I've given you. Write one item per line in plain sentences, and add the date when you know it. Cover my name, where I live and work, how I like answers written, the projects I'm working on, and the tools and services I use. Leave nothing out, and don't add anything you aren't sure of. Don't include passwords, card numbers, or other secrets.",
+  "botsImportMemoryMessage": "Add this to your memory:\n\n{text}",
+  "ctrlMcpBotMemorySaveRunning": "Saving to memory",
+  "ctrlMcpBotMemorySavedFmt": "Remembered: {text}",
+  "ctrlMcpBotMemoryUpdateRunning": "Updating memory",
+  "ctrlMcpBotMemoryUpdatedFmt": "Updated memory: {text}",
+  "ctrlMcpBotMemoryForgetRunning": "Forgetting",
+  "ctrlMcpBotMemoryForgotFmt": "Forgot: {text}",
+  "ctrlMcpBotMemoryForgot": "Forgot a memory",
+  "ctrlMcpBotMemoryListRunning": "Looking at memory",
+  "ctrlMcpBotMemoryListDone": "Looked at memory",
+  "ctrlMcpBotMemorySearchRunning": "Searching memory",
+  "ctrlMcpBotMemorySearchedFmt": "Searched memory for {query}",
+  "botsNameRequired": "Give the Bot a name.",
+  "botsNameTaken": "Another Bot already has this name.",
   "botsUsageTokens": "{count} tokens",
   "@botsUsageTokens": {
     "placeholders": {
@@ -8918,61 +8927,12 @@
       }
     }
   },
-  "botsRaiseRuntimeTitle": "Give {bot} more access?",
-  "@botsRaiseRuntimeTitle": {
-    "placeholders": {
-      "bot": {
-        "type": "String"
-      }
-    }
-  },
-  "botsRaiseRuntimeDesc": "From its next turn it runs with {mode}.",
-  "@botsRaiseRuntimeDesc": {
-    "placeholders": {
-      "mode": {
-        "type": "String"
-      }
-    }
-  },
-  "botsRaiseRuntimeConfirm": "Allow",
-  "botsNextRoutine": "Next routine {time}",
-  "@botsNextRoutine": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "botsGone": "This bot is no longer available.",
-  "botsRoleTooltipLine": "Role: {role}",
-  "@botsRoleTooltipLine": {
-    "placeholders": {
-      "role": {
-        "type": "String"
-      }
-    }
-  },
-  "botsStateTooltipLine": "State: {state}",
-  "@botsStateTooltipLine": {
-    "placeholders": {
-      "state": {
-        "type": "String"
-      }
-    }
-  },
+  "botsGone": "This Bot is no longer available.",
   "botsHostTooltipLine": "Runs on {host}",
   "@botsHostTooltipLine": {
     "placeholders": {
       "host": {
         "type": "String"
-      }
-    }
-  },
-  "botsAttentionCount": "{count} need you",
-  "@botsAttentionCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
       }
     }
   },
@@ -8984,7 +8944,7 @@
       }
     }
   },
-  "mobileTabBots": "Assistant",
+  "mobileTabBots": "Bots",
   "sysNotifBotRoutineFmt": "Routine: {title}",
   "@sysNotifBotRoutineFmt": {
     "placeholders": {
@@ -8993,61 +8953,9 @@
       }
     }
   },
-  "botReportShowWork": "Show work",
-  "botReportHideWork": "Hide work",
-  "botReportNeedsYou": "Needs you",
-  "botReportUpdate": "Update",
-  "botReportNothing": "Nothing new",
-  "botQuietOnceFmt": "Checked {time}, nothing new",
-  "@botQuietOnceFmt": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "botQuietManyFmt": "Checked {count} times, {from} to {to}, nothing new",
-  "@botQuietManyFmt": {
-    "placeholders": {
-      "count": {
-        "type": "String"
-      },
-      "from": {
-        "type": "String"
-      },
-      "to": {
-        "type": "String"
-      }
-    }
-  },
-  "botQuietShowEach": "Show each",
-  "botQuietCollapse": "Collapse",
-  "botsRoutinesEmpty": "No routines yet. Ask {bot} to check something on a schedule.",
-  "botsRoutineInChat": "Runs in this chat",
-  "botsRoutineAsWork": "Starts new work",
-  "botsRoutineWhere": "Where it runs",
-  "botsRoutineWhereDesc": "In the chat it keeps one thread of context. As new work it starts a fresh session each time.",
-  "botsRoutineEditorTitle": "Routine for {bot}",
-  "@botsRoutineEditorTitle": {
-    "placeholders": {
-      "bot": {
-        "type": "String"
-      }
-    }
-  },
-  "botsRoutineEngineHint": "Leave the model empty to use the bot's model.",
-  "botsRoutineBadge": "Routine of {bot}",
-  "@botsRoutineBadge": {
-    "placeholders": {
-      "bot": {
-        "type": "String"
-      }
-    }
-  },
+  "botsRoutinesEmpty": "Ask {name} to do something regularly, and it shows here.",
+  "@botsRoutinesEmpty": {"placeholders": {"name": {"type": "String"}}},
   "mobilePulseBotsHeading": "Bots",
-  "botsRoutineBadgeUnknown": "Bot routine",
-  "botsRoutineChatModelHint": "Runs on the bot chat's model.",
-  "botsRoutineEditorDesc": "Runs on a schedule. The bot reports only when something matters.",
   "agentSlashHooksDesc": "Review and trust workspace hooks",
   "agentHooksTitle": "Hooks",
   "agentHooksDesc": "Review configured hooks, approve modified or untrusted hooks, or toggle them on and off.",
@@ -9087,21 +8995,14 @@
       }
     }
   },
-  "ctrlMcpBotWatchListRunning": "Checking the watch list",
-  "ctrlMcpBotWatchListDone": "Checked the watch list",
-  "ctrlMcpBotWatchRunning": "Updating the watch list",
-  "ctrlMcpBotWatchDone": "Updated the watch list",
   "ctrlMcpKongApiFindRunning": "Looking up what Kong can do",
   "ctrlMcpKongApiFindDone": "Looked up what Kong can do",
   "ctrlMcpKongApiCallRunningFmt": "Working in Kong: {method}",
   "ctrlMcpKongApiReadFmt": "Read from Kong: {method}",
   "ctrlMcpKongApiChangedFmt": "Changed in Kong: {method}",
   "ctrlMcpKongApiFailedFmt": "Tried in Kong: {method}",
-  "ctrlConfirmKongChangeTitle": "Allow this change in Kong?",
-  "ctrlConfirmKongChangeButton": "Allow",
   "botsChatRecreated": "This chat was recreated after its session was lost.",
-  "botsOtherBots": "Other bots",
-  "botsMessagePlaceholder": "Message {bot}…",
+  "botsMessagePlaceholder": "Message {bot}",
   "@botsMessagePlaceholder": {
     "placeholders": {
       "bot": {
@@ -9110,73 +9011,8 @@
     }
   },
   "botsAssistantName": "Assistant",
-  "botsAssistantGetStarted": "Get started",
-  "botsStatePaused": "Paused",
-  "botsCheckedNothing": "Checked {time}, nothing new",
-  "botsNothingNew": "Nothing new",
-  "@botsCheckedNothing": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "botsActivity": "Activity",
-  "botsPause": "Pause",
-  "botsPauseDesc": "Paused bots skip their routines. The chat still answers.",
-  "botsResume": "Resume",
-  "botsNewBot": "New bot",
-  "botsIntroTitle": "Your assistant",
-  "botsIntroWatch": "Watches all your sessions on every computer",
-  "botsIntroBrief": "Briefs you at 8:30 every morning",
-  "botsIntroNeedsYou": "Tells you when something needs you",
-  "botsIntroStart": "Start",
-  "botsIntroStarting": "Starting…",
-  "botsIntroNoComputer": "Connect a computer to start your assistant.",
-  "botsIntroFootnote": "Runs on {host} with {engine}. Change anything later by asking it.",
-  "@botsIntroFootnote": {
-    "placeholders": {
-      "host": {
-        "type": "String"
-      },
-      "engine": {
-        "type": "String"
-      }
-    }
-  },
-  "botsIntroFootnoteHost": "Runs with {engine}. Change anything later by asking it.",
-  "@botsIntroFootnoteHost": {
-    "placeholders": {
-      "engine": {
-        "type": "String"
-      }
-    }
-  },
-  "botsSettings": "Settings",
-  "botsActivityNeedsYou": "Needs you",
-  "botsActivityRunning": "Running",
-  "botsActivityScheduled": "Scheduled",
-  "botsActivityDone": "Done",
-  "botsActivityAskToSchedule": "Ask {bot} to add or change a schedule.",
-  "@botsActivityAskToSchedule": {
-    "placeholders": {
-      "bot": {
-        "type": "String"
-      }
-    }
-  },
-  "botsWorkingInChat": "Working in the chat",
-  "botsRoutineActions": "More actions for {title}",
-  "@botsRoutineActions": {
-    "placeholders": {
-      "title": {
-        "type": "String"
-      }
-    }
-  },
-  "botsSettingsBrief": "Morning brief",
-  "botsSettingsBriefDesc": "What needs you, what finished, and what is still running.",
-  "botsSettingsAdvanced": "Advanced",
+  "botsNewBot": "New Bot",
+  "botsIntroNoComputer": "Connect a computer to create a Bot.",
   "botsEveryHours": "{count, plural, one {Every hour} other {Every # hours}}",
   "@botsEveryHours": {
     "placeholders": {
@@ -9193,91 +9029,715 @@
       }
     }
   },
-  "botsInstructions": "Instructions",
-  "botsSaveInstructions": "Save instructions",
-  "botsRoutineBriefTitle": "Morning brief",
-  "botsLiveReading": "{count, plural, one {Reading # session} other {Reading # sessions}}",
-  "@botsLiveReading": {
+  "botsSuggestNeedsMe": "What needs me today?",
+  "botsBriefOfferTitle": "A morning brief every day at 8:30",
+  "botsBriefOfferDetail": "What needs you, what finished, and what is still running, in a few lines.",
+  "botsBriefName": "Morning brief",
+  "botsOfferAcceptMessage": "Yes, please do this: {title}",
+  "@botsOfferAcceptMessage": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "botsReviewUnchecked": "Auto Review could not check this, so it asks you.",
+  "botsReview": "Auto-review",
+  "botsReviewDesc": "Checks what your Bots are about to do. Most of it runs by itself. What needs your OK shows a card in the chat.",
+  "botsReviewOffDesc": "Your Bots act without a check. Your custom rules are kept and not used.",
+  "botsReviewRules": "Custom rules",
+  "botsReviewRulesNote": "Ask first always stops a matching action and asks you. Allow automatically lets it run unless the check finds another reason to stop. When both match, your Bots ask first.",
+  "botsReviewRulesEmpty": "No rules yet. Describe one action in plain words, like “send an email”.",
+  "botsReviewRuleWhen": "When a Bot wants to:",
+  "botsReviewRuleHint": "reply to emails for me",
+  "botsReviewRuleThen": "It should:",
+  "botsReviewAllowRule": "Allow automatically",
+  "botsReviewAskRule": "Ask first",
+  "botsReviewRuleAdd": "Add rule",
+  "botsReviewRuleSave": "Save rule",
+  "botsReviewRuleCancel": "Cancel",
+  "botsReviewRuleEdit": "Edit rule",
+  "botsReviewRuleDelete": "Delete rule",
+  "botsReviewRulesFull": "You can have up to {count} rules of each kind. Delete one first.",
+  "@botsReviewRulesFull": {"placeholders": {"count": {"type": "int"}}},
+  "botsReviewAllow": "Allow",
+  "botsReviewAlwaysAllow": "Always allow",
+  "botsReviewDeny": "Deny",
+  "botsReviewSkip": "Skip",
+  "botsReviewNotNow": "Not now",
+  "botsStep": "What",
+  "botsStepClick": "Click {name}",
+  "@botsStepClick": {"placeholders": {"name": {"type": "String"}}},
+  "botsStepType": "Type into {name} and press Enter",
+  "@botsStepType": {"placeholders": {"name": {"type": "String"}}},
+  "botsStepKey": "Press {key} on {name}",
+  "@botsStepKey": {"placeholders": {"key": {"type": "String"}, "name": {"type": "String"}}},
+  "botsStepUpload": "Hand files to the page",
+  "botsStepAgree": "Say yes to the page's question",
+  "botsStepOpen": "Open this address",
+  "botsStepPage": "Page",
+  "botsStepAsks": "The page asks",
+  "botsStepText": "Text",
+  "botsStepForm": "Sends",
+  "botsStepFiles": "Files",
+  "botsStepSendsTo": "Sends to",
+  "botsStepLeadsTo": "Leads to",
+  "botsStepAround": "Next to it",
+  "botsReviewManage": "Manage settings",
+  "botsReviewCannotUndo": "This can't be undone",
+  "botsReviewSecurity": "This changes sign-in or security settings",
+  "botsReviewSharesData": "This shares your data outside this chat",
+  "botsReviewStoppedByRule": "Your rule: {rule}",
+  "@botsReviewStoppedByRule": {"placeholders": {"rule": {"type": "String"}}},
+  "botsReviewAlwaysSaves": "Always allow saves this rule: {rule}",
+  "@botsReviewAlwaysSaves": {"placeholders": {"rule": {"type": "String"}}},
+  "botsReviewClosesAt": "Closes at {time} if you don't answer",
+  "@botsReviewClosesAt": {"placeholders": {"time": {"type": "String"}}},
+  "botsReviewAllowedOnce": "Allowed once",
+  "botsReviewSaved": "Saved to custom rules",
+  "botsReviewDenied": "Denied",
+  "botsReviewExpired": "Expired. The Bot didn't do this.",
+  "botsReviewBlocked": "Stopped by Auto-review",
+  "botsReviewAllowNext": "Always allow next time",
+  "botsAppConnectNote": "{name} needs you to sign in",
+  "@botsAppConnectNote": {"placeholders": {"name": {"type": "String"}}},
+  "botsAppAddCommand": "Add {name}, an app that runs a program on this computer",
+  "@botsAppAddCommand": {"placeholders": {"name": {"type": "String"}}},
+  "botsAppAddCommandWhy": "The program starts whenever a Bot uses the app, and can do what you can do on this computer.",
+  "botsAppAddPrivate": "Add {name}, an app in your own network",
+  "@botsAppAddPrivate": {"placeholders": {"name": {"type": "String"}}},
+  "botsAppAddPrivateWhy": "Its address is only reachable from your computers, so Bots would get into your private network through it.",
+  "botsDraftFileChanged": "{name} changed since the Bot wrote this. Nothing was sent. Look at it again, then send.",
+  "@botsDraftFileChanged": {"placeholders": {"name": {"type": "String"}}},
+  "botsComputer": "Computer",
+  "botsComputerOpen": "Open the screen",
+  "botsComputerTake": "Take control",
+  "botsComputerDone": "I'm done",
+  "botsComputerYours": "You have control.",
+  "botsComputerYoursNote": "{name} waits until you hand back.",
+  "@botsComputerYoursNote": {"placeholders": {"name": {"type": "String"}}},
+  "botsComputerElsewhere": "You have control in {browser}.",
+  "@botsComputerElsewhere": {"placeholders": {"browser": {"type": "String"}}},
+  "botsComputerElsewhereNote": "Finish there, then hand back.",
+  "botsComputerWhich": "Choose what to watch",
+  "botsComputerChat": "Chat",
+  "botsComputerWork": "Other work",
+  "botsComputerAddress": "Website address",
+  "botsComputerLoadingPicture": "Connecting to the screen…",
+  "botsComputerAsks": "The page asks",
+  "botsComputerAnswer": "Answer",
+  "botsComputerKeyboard": "Keyboard",
+  "botsComputerStage": "Page in the Bot's browser",
+  "botsComputerDesc": "How your Bots may use each computer, their browser, shared files and API keys",
+  "botsComputerAsk": "Allow your Bots to work on {computer}?",
+  "@botsComputerAsk": {"placeholders": {"computer": {"type": "String"}}},
+  "botsComputerAskHere": "Allow your Bots to make this change on this computer?",
+  "botsComputerOpened": "Bots can now work on {computer} by themselves",
+  "@botsComputerOpened": {"placeholders": {"computer": {"type": "String"}}},
+  "botsComputerClosed": "Bots no longer work on {computer}",
+  "@botsComputerClosed": {"placeholders": {"computer": {"type": "String"}}},
+  "botsComputerAskNote": "You can change this any time in Settings, Bots, Computer.",
+  "botsReviewNever": "Never",
+  "botsReviewDenyOnce": "Deny once",
+  "botsAccess": "Bots on this computer",
+  "botsAccessFree": "Bot computer",
+  "botsAccessAsk": "Ask every time",
+  "botsAccessNever": "Never allow",
+  "botsAccessFreeNote": "Your Bots work here by themselves. Auto-review checks what they do.",
+  "botsAccessAskNote": "Your Bots ask before they work on this computer.",
+  "botsAccessAskHomeNote": "Your Bots live here. They ask before they change anything outside their own folder.",
+  "botsAccessNeverNote": "Your Bots don't work on this computer.",
+  "botsAccessNeverHomeNote": "Your Bots live here. They can still chat, browse and use apps, but they change nothing outside their own folder.",
+  "botsComputerKeeps": "What Bots keep here",
+  "botsComputerKeepsNote": "All Bots on this computer share one browser and one folder.",
+  "botsBrowser": "Bot browser",
+  "botsBrowserNone": "Downloaded the first time a Bot opens a website, about 200 MB",
+  "botsBrowserInstalling": "Downloading: {done} of {total}",
+  "@botsBrowserInstalling": {"placeholders": {"done": {"type": "String"}, "total": {"type": "String"}}},
+  "botsBrowserProblem": "Could not be downloaded: {reason}",
+  "@botsBrowserProblem": {"placeholders": {"reason": {"type": "String"}}},
+  "botsBrowserInfo": "{browser}. Sign-ins and history take {size}.",
+  "@botsBrowserInfo": {"placeholders": {"browser": {"type": "String"}, "size": {"type": "String"}}},
+  "botsBrowserShared": "{browser}, your own browser. Bots work in their own Spaces there, with your sign-ins.",
+  "@botsBrowserShared": {"placeholders": {"browser": {"type": "String"}}},
+  "botsBrowserReady": "{browser}. Opens in the background when a Bot needs it.",
+  "@botsBrowserReady": {"placeholders": {"browser": {"type": "String"}}},
+  "botsBrowserReset": "Reset Bot browser",
+  "botsBrowserResetTitle": "Reset the Bot browser?",
+  "botsBrowserResetNote": "Your Bots are signed out of every website on this computer, and their history is deleted. This can't be undone.",
+  "botsBrowserResetYes": "Reset",
+  "botsFolder": "Bots folder",
+  "botsFolderClear": "Clear Bots folder",
+  "botsFolderClearTitle": "Delete everything in the Bots folder?",
+  "botsFolderClearNote": "Files your Bots made or downloaded there are deleted. Files in your projects stay. This can't be undone.",
+  "botsFolderClearYes": "Delete files",
+  "botsHandoverTake": "Take over",
+  "botsHandoverTitle": "Your turn",
+  "botsHandoverTitleOn": "Your turn on {site}",
+  "@botsHandoverTitleOn": {"placeholders": {"site": {"type": "String"}}},
+  "botsHandoverNotNow": "Not now",
+  "botsHandoverDone": "You did this step",
+  "botsHandoverClosed": "Skipped",
+  "botsHandoverGone": "The page is no longer open. Ask your Bot to open it again.",
+  "ctrlMcpBrowserOpening": "Opening {site}…",
+  "@ctrlMcpBrowserOpening": {"placeholders": {"site": {"type": "String"}}},
+  "ctrlMcpBrowserOpened": "Opened {site}",
+  "@ctrlMcpBrowserOpened": {"placeholders": {"site": {"type": "String"}}},
+  "ctrlMcpBrowserLook": "Looked at the page",
+  "ctrlMcpBrowserRead": "Read the page",
+  "ctrlMcpBrowserClick": "Clicked in the page",
+  "ctrlMcpBrowserType": "Typed in the page",
+  "ctrlMcpBrowserUpload": "Added a file to the page",
+  "ctrlMcpBrowserUsed": "Used the browser",
+  "ctrlMcpBrowserRunning": "Using the browser…",
+  "ctrlMcpBrowserFailed": "Could not use the browser",
+  "ctrlMcpHandOver": "Asked you to take over",
+  "botsHandoverDoneMessage": "I am done in your browser. Please go on.",
+  "deviceAppCalendar": "Calendar",
+  "deviceAppContacts": "Contacts",
+  "deviceAppReminders": "Reminders",
+  "deviceAppHealth": "Health",
+  "deviceAppLocation": "Location",
+  "deviceAppAlarms": "Alarms",
+  "deviceAppHome": "Home",
+  "deviceAppCalendarWhy": "Read your events, and add, change, or delete them",
+  "deviceAppContactsWhy": "Look people up. Your Bots never change a contact.",
+  "deviceAppRemindersWhy": "Read your reminders, and add, change, or check them off",
+  "deviceAppHealthWhy": "See your activity, sleep, heart rate, and workouts when you ask",
+  "deviceAppLocationWhy": "See where this device is when you ask",
+  "deviceAppAlarmsWhy": "Set an alarm for the next 24 hours, or start a timer",
+  "deviceAppHomeWhy": "See and change lights, locks, thermostats, and more",
+  "deviceThisMac": "This Mac",
+  "deviceThisIphone": "This iPhone",
+  "deviceThisIpad": "This iPad",
+  "deviceAppsNote": "Your Bots can use these while Kong is open on this Mac.",
+  "deviceAppsNotePhone": "Your Bots can use these while you are talking with them and Kong is open here. Calendar, Contacts, and Reminders come from your Mac.",
+  "deviceAllow": "Allow",
+  "deviceAllowed": "Allowed",
+  "deviceDenied": "Denied",
+  "deviceOpenSettings": "Open Settings",
+  "botsDeviceAllowedMessage": "I allowed {app} on {device}. Go on.",
+  "@botsDeviceAllowedMessage": {"placeholders": {"app": {"type": "String"}, "device": {"type": "String"}}},
+  "botsDeviceNeeds": "Kong needs permission",
+  "botsDeviceApp": "{app} on {device}",
+  "@botsDeviceApp": {"placeholders": {"app": {"type": "String"}, "device": {"type": "String"}}},
+  "botsDeviceElsewhere": "Answer on {device}.",
+  "@botsDeviceElsewhere": {"placeholders": {"device": {"type": "String"}}},
+  "botsDeviceWasDenied": "It is turned off in this device’s settings. Turn it on there, and your Bot goes on.",
+  "ctrlMcpPersonalRead": "Checked {app}",
+  "@ctrlMcpPersonalRead": {"placeholders": {"app": {"type": "String"}}},
+  "ctrlMcpPersonalChanged": "Made a change in {app}",
+  "@ctrlMcpPersonalChanged": {"placeholders": {"app": {"type": "String"}}},
+  "ctrlMcpPersonalRunning": "Using {app}…",
+  "@ctrlMcpPersonalRunning": {"placeholders": {"app": {"type": "String"}}},
+  "ctrlMcpPersonalFailed": "Could not use {app}",
+  "@ctrlMcpPersonalFailed": {"placeholders": {"app": {"type": "String"}}},
+  "botsKeySaving": "Saving…",
+  "botsKeyCancel": "Cancel",
+  "botsKeyRemove": "Remove",
+  "botsKeyRemoveTitle": "Remove {name}?",
+  "@botsKeyRemoveTitle": {"placeholders": {"name": {"type": "String"}}},
+  "botsKeys": "API keys",
+  "botsKeysNote": "For commands your Bots run. Kept on this computer only. A Bot sees the name and the description, never the key.",
+  "botsKeysEmpty": "No keys yet. A Bot asks for one when a task needs it.",
+  "botsKeyAdd": "Add key",
+  "botsKeyName": "Environment variable",
+  "botsKeyDescription": "Description",
+  "botsKeyValue": "Key",
+  "botsKeySave": "Save key",
+  "botsKeyReplace": "Replace",
+  "botsKeyReplaceValue": "Replace key",
+  "botsKeyNameBad": "Use a name such as LINEAR_API_KEY.",
+  "botsKeyRemoveNote": "Your Bots can no longer use it in commands.",
+  "botsSecretAsk": "{name} needs an API key or another secret to go on",
+  "@botsSecretAsk": {"placeholders": {"name": {"type": "String"}}},
+  "botsSecretWhere": "Where to get it",
+  "botsSecretSave": "Save securely",
+  "botsSecretSaved": "Saved securely and kept private",
+  "botsSecretFooter": "Stored securely, never shown to your Bot",
+  "botsSecretFailed": "The secret was not saved. Try again.",
+  "ctrlMcpSecretAsk": "Asked you for {name}",
+  "@ctrlMcpSecretAsk": {"placeholders": {"name": {"type": "String"}}},
+  "ctrlMcpSecretRunning": "Running a command with {name}…",
+  "@ctrlMcpSecretRunning": {"placeholders": {"name": {"type": "String"}}},
+  "ctrlMcpSecretRan": "Ran a command with {name}",
+  "@ctrlMcpSecretRan": {"placeholders": {"name": {"type": "String"}}},
+  "ctrlMcpSecretRunFailed": "A command with {name} did not run",
+  "@ctrlMcpSecretRunFailed": {"placeholders": {"name": {"type": "String"}}},
+  "botsAppConnectedMessage": "I connected {name}. Please go on.",
+  "@botsAppConnectedMessage": {"placeholders": {"name": {"type": "String"}}},
+  "botsSecretSavedMessage": "I saved {name}. Please go on.",
+  "@botsSecretSavedMessage": {"placeholders": {"name": {"type": "String"}}},
+  "botsSecretAskNote": "I need {name} to go on",
+  "@botsSecretAskNote": {"placeholders": {"name": {"type": "String"}}},
+  "botsMentionHeader": "Apps and files",
+  "botsMentionEmpty": "Nothing matches",
+  "botsAppsRemoved": "This app was removed",
+  "botsAppsConnectWhy": "{bot} needs you to sign in",
+  "@botsAppsConnectWhy": {"placeholders": {"bot": {"type": "String"}}},
+  "botsDraftNeedsApproval": "Needs approval",
+  "botsDraftDisable": "Disable drafts for {bot}",
+  "@botsDraftDisable": {"placeholders": {"bot": {"type": "String"}}},
+  "botsDraftChoiceFailed": "Couldn't save. Try again.",
+  "botsDraftTo": "To",
+  "botsDraftToName": "To {name}",
+  "@botsDraftToName": {"placeholders": {"name": {"type": "String"}}},
+  "botsDraftCc": "Cc",
+  "botsDraftBcc": "Bcc",
+  "botsDraftSubject": "Subject",
+  "botsDraftText": "Text",
+  "botsDraftReplies": "A reply to the people in the conversation",
+  "botsDraftSend": "Send",
+  "botsDraftSendMessage": "Send message",
+  "botsDraftSending": "Sending…",
+  "botsDraftRetry": "Retry",
+  "botsDraftDiscard": "Discard",
+  "botsDraftSent": "Sent",
+  "botsDraftSentTo": "Sent to {name}",
+  "@botsDraftSentTo": {"placeholders": {"name": {"type": "String"}}},
+  "botsDraftDiscarded": "Discarded",
+  "botsApps": "Connect apps",
+  "botsAppsDesc": "The Bots on {computer} can use these apps.",
+  "@botsAppsDesc": {"placeholders": {"computer": {"type": "String"}}},
+  "botsAppsSearch": "Search apps",
+  "botsAppsInstalled": "Installed",
+  "botsAppsAll": "Apps",
+  "botsAppsRegistry": "From the public MCP registry",
+  "botsAppsRegistryFailed": "The public registry does not answer right now, so this is only Kong's own list.",
+  "botsAppsNone": "No app matches. If you know its address, add it as a custom connector.",
+  "botsAppsSearching": "Searching…",
+  "botsAppsReady": "Connected",
+  "botsAppsNeedsAuth": "Needs auth",
+  "botsAppsFailed": "Disconnected",
+  "botsAppsConnecting": "Connecting…",
+  "botsAppsInBrowser": "Finish in your browser",
+  "botsAppsConnect": "Connect",
+  "botsAppsAuthenticate": "Authenticate",
+  "botsAppsReopen": "Reopen",
+  "botsAppsTryAgain": "Try again",
+  "botsAppsSignInFailed": "Could not connect {app}",
+  "@botsAppsSignInFailed": {"placeholders": {"app": {"type": "String"}}},
+  "botsAppsPageDone": "{app} is connected",
+  "@botsAppsPageDone": {"placeholders": {"app": {"type": "String"}}},
+  "botsAppsPageFailed": "{app} is not connected",
+  "@botsAppsPageFailed": {"placeholders": {"app": {"type": "String"}}},
+  "botsAppsPageClose": "You can close this page and go back to Kong.",
+  "botsAppsAccounts": "Accounts",
+  "botsAppsAccount": "Account {number}",
+  "@botsAppsAccount": {"placeholders": {"number": {"type": "int"}}},
+  "botsAppsAddAccount": "Add another account",
+  "botsAppsAccountLabel": "Label, such as Work",
+  "botsAppsAccountRename": "Rename account",
+  "botsAppsAccountAgain": "Sign in again",
+  "botsAppsAccountRemove": "Remove account",
+  "botsAppsAccountRemoveDesc": "Bots can no longer use this account, and Kong forgets its sign-in.",
+  "botsAppsMore": "More actions for {name}",
+  "@botsAppsMore": {"placeholders": {"name": {"type": "String"}}},
+  "botsAppsTools": "Tools",
+  "botsAppsToolsNone": "This app offers no tools.",
+  "botsAppsToolReads": "Only reads",
+  "botsAppsWebsite": "Website",
+  "botsAppsRemove": "Remove app",
+  "botsAppsRemoveTitle": "Remove {app}?",
+  "@botsAppsRemoveTitle": {"placeholders": {"app": {"type": "String"}}},
+  "botsAppsRemoveDesc": "Bots can no longer use it, and Kong forgets its sign-ins.",
+  "botsAppsPublisher": "Published by {publisher}. Kong has not checked this app.",
+  "@botsAppsPublisher": {"placeholders": {"publisher": {"type": "String"}}},
+  "botsAppsClientWhy": "{app} lets in only clients registered with it. Register one there with this redirect address, then enter its details.",
+  "@botsAppsClientWhy": {"placeholders": {"app": {"type": "String"}}},
+  "botsAppsRedirect": "Redirect address",
+  "botsAppsClientId": "Client ID",
+  "botsAppsClientSecret": "Client secret",
+  "botsAppsTokenWhy": "Create an access token on the {app} website and paste it here.",
+  "@botsAppsTokenWhy": {"placeholders": {"app": {"type": "String"}}},
+  "botsAppsToken": "Access token",
+  "botsAppsSetup": "Show how",
+  "botsAppsUseToken": "Use an access token",
+  "botsAppsUseClient": "Use a client ID",
+  "botsAppsCustom": "Add a custom connector",
+  "botsAppsCustomDesc": "Any MCP server works: on the internet, in your network, or a program on {computer}.",
+  "@botsAppsCustomDesc": {"placeholders": {"computer": {"type": "String"}}},
+  "botsAppsName": "Name",
+  "botsAppsType": "Type",
+  "botsAppsTypeRemote": "Remote HTTPS",
+  "botsAppsTypeCommand": "Command",
+  "botsAppsServerUrl": "Server URL",
+  "botsAppsHeaders": "HTTP headers (optional)",
+  "botsAppsHeaderName": "Header name",
+  "botsAppsHeaderValue": "Value",
+  "botsAppsHeaderAdd": "Add header",
+  "botsAppsHeaderRemove": "Remove header",
+  "botsAppsClientOptional": "OAuth client (optional)",
+  "botsAppsCommand": "Command",
+  "botsAppsArguments": "Arguments, one per line",
+  "botsAppsAdd": "Add",
+  "botsAppsAdding": "Adding…",
+  "botsTitle": "Bots",
+  "botsToday": "Today",
+  "dateLanguage": "en",
+  "@dateLanguage": {
+    "description": "The tag of this language, for weekdays and months. Do not translate it into words."
+  },
+  "botsYesterday": "Yesterday",
+  "botsTomorrow": "Tomorrow",
+  "botsSideSessions": "Sessions",
+  "botsSideLabel": "Bots or Sessions",
+  "botsSideNew": "A Bot has something for you",
+  "botsSearch": "Search Bots",
+  "botsSearchClear": "Clear search",
+  "botsSearchEmpty": "No Bot found",
+  "botsSayHello": "Say hello",
+  "botsAppsShort": "Apps",
+  "botsAppsHint": "Such as Notion, Linear, or your calendar",
+  "botsMainRole": "Your main Bot",
+  "botsProfileOpen": "About {name}",
+  "@botsProfileOpen": {"placeholders": {"name": {"type": "String"}}},
+  "botsProfileClose": "Close",
+  "botsEditLook": "Edit name and picture",
+  "botsFieldJob": "What it is for",
+  "botsPictureOther": "Use another picture",
+  "botsMeetMainHello": "Hi, I’m your Assistant.",
+  "botsMeetMainAsk": "What should I look like, and what do you want to call me?",
+  "botsMeetHello": "Hi, I’m new here.",
+  "botsMeetAsk": "What should I look like, and what’s my name?",
+  "botsMeetDone": "Looks good",
+  "botsMeetSaving": "One moment…",
+  "botsMeetDrop": "Discard",
+  "botsMeetDoneHello": "{name} it is. What’s my job?",
+  "@botsMeetDoneHello": {"placeholders": {"name": {"type": "String"}}},
+  "botsStartOver": "Start over",
+  "botsStartOverTitle": "Start over with {name}?",
+  "@botsStartOverTitle": {"placeholders": {"name": {"type": "String"}}},
+  "botsStartOverDesc": "It forgets what you are talking about now. It keeps its memory and its routines, and your messages stay here.",
+  "botsStartedOver": "You started over. Memory and routines stay.",
+  "botsStopped": "Stopped",
+  "botsDidEmail": "Sent an email",
+  "botsDidEmailTo": "Sent an email to {who}",
+  "@botsDidEmailTo": {"placeholders": {"who": {"type": "String"}}},
+  "botsDidMessageTo": "Sent a message to {who}",
+  "@botsDidMessageTo": {"placeholders": {"who": {"type": "String"}}},
+  "botsDidEvent": "Added “{what}” to your calendar",
+  "@botsDidEvent": {"placeholders": {"what": {"type": "String"}}},
+  "botsDidReminder": "Set a reminder: {what}",
+  "@botsDidReminder": {"placeholders": {"what": {"type": "String"}}},
+  "botsDidSetting": "Changed something in Kong",
+  "botsDidSite": "Looked at {site}",
+  "@botsDidSite": {"placeholders": {"site": {"type": "String"}}},
+  "botsDidSites": "Looked at {count} websites",
+  "@botsDidSites": {"placeholders": {"count": {"type": "int"}}},
+  "botsDidSearch": "Searched the web",
+  "botsDidRead": "Looked at a web page",
+  "botsDidApps": "Looked in {apps}",
+  "@botsDidApps": {"placeholders": {"apps": {"type": "String"}}},
+  "botsDidFiles": "{count, plural, one {Changed # file} other {Changed # files}}",
+  "@botsDidFiles": {"placeholders": {"count": {"type": "int"}}},
+  "botsDidWork": "Worked on the computer",
+  "botsDidSteps": "{count, plural, one {Took # step} other {Took # steps}}",
+  "@botsDidSteps": {"placeholders": {"count": {"type": "int"}}},
+  "botsDidMore": "And {count} more",
+  "@botsDidMore": {"placeholders": {"count": {"type": "String"}}},
+  "botsPresenceThinking": "Thinking",
+  "botsPresenceLooking": "Looking",
+  "botsLookingAt": "Looking at {site}",
+  "@botsLookingAt": {"placeholders": {"site": {"type": "String"}}},
+  "botsPresenceWorking": "Working",
+  "botsPresenceWaiting": "Waiting for you",
+  "botsHostAsleep": "{host} is offline",
+  "@botsHostAsleep": {"placeholders": {"host": {"type": "String"}}},
+  "botsScreen": "Screen",
+  "botsScreenNone": "No page open",
+  "botsScreenPlace": "{browser}, on {computer}",
+  "@botsScreenPlace": {"placeholders": {"browser": {"type": "String"}, "computer": {"type": "String"}}},
+  "botsScreenClose": "Back to the chat",
+  "botsComputerHandBack": "Hand back",
+  "botsHidden": "Hidden",
+  "botsRename": "Rename Bot",
+  "botsPin": "Pin to top",
+  "botsMarkUnread": "Mark as unread",
+  "botsUnpin": "Unpin",
+  "botsMoveTo": "Move to {section}",
+  "@botsMoveTo": {
+    "placeholders": {
+      "section": {
+        "type": "String"
+      }
+    }
+  },
+  "botsMoveOut": "Move out of {section}",
+  "@botsMoveOut": {
+    "placeholders": {
+      "section": {
+        "type": "String"
+      }
+    }
+  },
+  "botsMoveToNewSection": "Move to new section",
+  "botsSectionRename": "Rename section",
+  "botsSectionRemove": "Remove section",
+  "botsSectionName": "Section name",
+  "botsHide": "Hide",
+  "botsShow": "Unhide",
+  "botsDuplicate": "Duplicate",
+  "botsCopyName": "{name} copy",
+  "@botsCopyName": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsMoreActions": "More actions for {name}",
+  "@botsMoreActions": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsReplacePrimary": "Choose another main Bot",
+  "botsConfirm": "Confirm",
+  "botsBack": "Back",
+  "botsIntroChoose": "Choose an existing Bot",
+  "botsPrimaryChooseTitle": "Choose your main Bot",
+  "botsPrimaryReplaceTitle": "Choose another main Bot",
+  "botsPrimaryReplaceDesc": "{name} keeps its chat, memory, and routines, and stops checking in.",
+  "@botsPrimaryReplaceDesc": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsShape": "Shape",
+  "botsColor": "Color",
+  "botsShapeName": "{shape, select, robot {Robot} cat {Cat} ghost {Ghost} sprout {Sprout} rocket {Rocket} bear {Bear} fox {Fox} owl {Owl} alien {Alien} mushroom {Mushroom} octopus {Octopus} other {Star}}",
+  "@botsShapeName": {
+    "placeholders": {
+      "shape": {
+        "type": "String"
+      }
+    }
+  },
+  "botsColorName": "{color, select, blue {Blue} violet {Violet} pink {Pink} red {Red} orange {Orange} amber {Amber} green {Green} teal {Teal} cyan {Cyan} other {Slate}}",
+  "@botsColorName": {
+    "placeholders": {
+      "color": {
+        "type": "String"
+      }
+    }
+  },
+  "botsPictureUpload": "Use my own picture",
+  "botsPictureFailed": "Couldn't use this picture",
+  "botsPictureUnreadable": "Choose a PNG or JPEG picture.",
+  "botsRoutines": "Routines",
+  "botsRoutineMoreTriggers": "{when} and {count} more",
+  "@botsRoutineMoreTriggers": {
+    "placeholders": {
+      "when": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsRoutinePaused": "Paused",
+  "botsRoutineNext": "Next run {time}",
+  "@botsRoutineNext": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRoutineInstruction": "Instruction",
+  "botsRoutineWhen": "When to run",
+  "botsRoutinePause": "Pause",
+  "botsRoutineResume": "Resume",
+  "botsRoutineTest": "Test",
+  "botsRoutineTestFailed": "Couldn't start a test run",
+  "botsRoutineEdit": "Edit",
+  "botsRoutineEditDraft": "Edit your routine: {name} ",
+  "@botsRoutineEditDraft": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRoutineDelete": "Delete routine",
+  "botsRoutineDeleteTitle": "Delete {name}?",
+  "@botsRoutineDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRoutineDeleteDesc": "It won't run again. This can't be undone.",
+  "botsRoutineGone": "This routine was deleted.",
+  "botsWebhook": "Webhook",
+  "botsWebhookDesc": "Another service starts this routine by sending a POST request here. The Bot treats what it sends as outside text.",
+  "botsWebhookAddress": "Address",
+  "botsWebhookKey": "Key",
+  "botsWebhookHeader": "Header",
+  "botsWebhookUnreachable": "Only this computer's network can reach this address.",
+  "botsCopyItem": "Copy {item}",
+  "@botsCopyItem": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      }
+    }
+  },
+  "botsCopied": "Copied",
+  "botsRuns": "Run history",
+  "botsRunsEmpty": "No runs yet",
+  "botsRunRunning": "Running",
+  "botsRunSucceeded": "Succeeded",
+  "botsRunFailed": "Failed",
+  "botsRunCause": "{cause, select, schedule {On schedule} kong_event {Kong event} webhook {Webhook} watch {Change found} other {Test}}",
+  "@botsRunCause": {
+    "placeholders": {
+      "cause": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRunErrorLimit": "Routine run limit reached",
+  "botsRunErrorRestart": "Kong stopped during this run",
+  "botsRunErrorStopped": "The run was stopped",
+  "botsRunErrorMissed": "Missed: Kong was not running at the time",
+  "botsRunErrorEngine": "The engine could not start",
+  "botsRunErrorPassed": "The bot's chat moved on before this run started",
+  "botsWhenEvent": "{event, select, session_finished {When a session finishes} session_failed {When a session fails} session_waiting {When a session waits for you} device_online {When a computer comes online} other {When a computer goes offline}}",
+  "@botsWhenEvent": {
+    "placeholders": {
+      "event": {
+        "type": "String"
+      }
+    }
+  },
+  "botsWhenSession": "only {session}",
+  "@botsWhenSession": {
+    "placeholders": {
+      "session": {
+        "type": "String"
+      }
+    }
+  },
+  "botsWhenProject": "in {project}",
+  "@botsWhenProject": {
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "botsWhenDevice": "on {device}",
+  "@botsWhenDevice": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "botsWhenFilter": "if it is about: {filter}",
+  "@botsWhenFilter": {
+    "placeholders": {
+      "filter": {
+        "type": "String"
+      }
+    }
+  },
+  "botsWhenWebhook": "When another service calls its webhook",
+  "botsWhenPage": "When {page} changes",
+  "@botsWhenPage": {
+    "placeholders": {
+      "page": {
+        "type": "String"
+      }
+    }
+  },
+  "botsWhenCommand": "When the output of {command} changes",
+  "@botsWhenCommand": {
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "botsWhenApp": "When something changes in {app}",
+  "@botsWhenApp": {"placeholders": {"app": {"type": "String"}}},
+  "botsOfferYes": "Yes",
+  "botsOfferNo": "No thanks",
+  "botsOfferRoutine": "Suggested routine",
+  "botsOfferAdd": "Add",
+  "botsOfferDismiss": "Dismiss",
+  "botsOfferSaidYes": "You said yes",
+  "botsOfferSaidNo": "You said no thanks",
+  "botsOfferAdded": "Added",
+  "botsOfferDismissed": "Dismissed",
+  "botsSuggestBrief": "Every weekday at 8:30, tell me what changed",
+  "botsSuggestFailures": "Tell me when a session fails, and why",
+  "botsSettingsHeading": "Bot",
+  "botsTimeZone": "Timezone",
+  "botsTimeZoneDesc": "Routines use it for their schedules.",
+  "botsTimeZoneAuto": "Auto-detect ({zone})",
+  "@botsTimeZoneAuto": {
+    "placeholders": {
+      "zone": {
+        "type": "String"
+      }
+    }
+  },
+  "botsTimeZoneAutoUnknown": "Auto-detect",
+  "botsUsage": "Usage",
+  "botsUsageByBot": "By Bot",
+  "botsUsageBySource": "By source",
+  "botsUsageDays": "{count} days",
+  "@botsUsageDays": {
     "placeholders": {
       "count": {
         "type": "int"
       }
     }
   },
-  "botsLiveCommand": "Running a command",
-  "botsLiveReporting": "Writing the report",
-  "botsLiveThinking": "Thinking",
-  "botsLiveWorking": "Working",
-  "botsEmptyChatHint": "Ask me anything about your work, or tell me how you like things done.",
-  "botsSuggestNeedsMe": "What needs me today?",
-  "botsSuggestCI": "Check CI every hour",
-  "botsSuggestTests": "Running tests doesn't need my approval",
-  "@botsRoutinesEmpty": {
+  "botsUsageSource": "{source, select, chat {Chat} routine {Routines} check_in {Check-ins} other {Work it started}}",
+  "@botsUsageSource": {
     "placeholders": {
-      "bot": {
+      "source": {
         "type": "String"
       }
     }
   },
-  "botsRoutineHeartbeatTitle": "Heartbeat",
-  "botsHeartbeat": "Heartbeat",
-  "botsSettingsHeartbeatDesc": "Kong checks what changed for free and wakes the bot only when it matters.",
-  "botsIntervalScheduleLabel": "{schedule}, not during quiet hours",
-  "@botsIntervalScheduleLabel": {
-    "placeholders": {
-      "schedule": {
-        "type": "String"
-      }
-    }
-  },
-  "botsHeartbeatNever": "No heartbeat yet",
-  "botsHeartbeatLastQuiet": "Checked {time}, nothing new",
-  "@botsHeartbeatLastQuiet": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "botsHeartbeatLastWoke": "Woke {bot} {time}",
-  "@botsHeartbeatLastWoke": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      },
-      "bot": {
-        "type": "String"
-      }
-    }
-  },
-  "botsHeartbeatToday": "Today: {checks, plural, one {# check} other {# checks}}, {wakes, plural, =0 {the model stayed off} one {the model ran once} other {the model ran # times}}",
-  "@botsHeartbeatToday": {
-    "placeholders": {
-      "checks": {
-        "type": "int"
-      },
-      "wakes": {
-        "type": "int"
-      }
-    }
-  },
-  "botsWatching": "Watching",
-  "botsWatchEmpty": "Nothing on the watch list. Ask {bot} to keep an eye on something.",
-  "@botsWatchEmpty": {
-    "placeholders": {
-      "bot": {
-        "type": "String"
-      }
-    }
-  },
-  "botsWatchOnChange": "When sessions change",
-  "botsWatchRemove": "Stop watching",
-  "botsWatchRemoveItem": "Stop watching: {item}",
-  "@botsWatchRemoveItem": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      }
-    }
-  }
+  "botsUsageEmpty": "No usage in these days",
+  "botsUsageDeleted": "Deleted Bot",
+  "botsUsageFailed": "Couldn't load usage",
+  "ctrlMcpBotRoutineListRunning": "Checking routines",
+  "ctrlMcpBotRoutineListDone": "Checked routines",
+  "ctrlMcpBotRoutineRunning": "Updating a routine",
+  "ctrlMcpBotRoutineDone": "Updated a routine",
+  "ctrlMcpBotAppsLook": "Looked through apps",
+  "ctrlMcpBotAppAddFmt": "Add {app}",
+  "@ctrlMcpBotAppAddFmt": {"placeholders": {"app": {"type": "String"}}},
+  "ctrlMcpBotAppAddedFmt": "Added {app}",
+  "@ctrlMcpBotAppAddedFmt": {"placeholders": {"app": {"type": "String"}}},
+  "ctrlMcpBotAppRemoveFmt": "Remove {app}",
+  "@ctrlMcpBotAppRemoveFmt": {"placeholders": {"app": {"type": "String"}}},
+  "ctrlMcpBotAppRemovedFmt": "Removed {app}",
+  "@ctrlMcpBotAppRemovedFmt": {"placeholders": {"app": {"type": "String"}}},
+  "ctrlMcpBotAppConnectFmt": "Asked you to connect {app}",
+  "@ctrlMcpBotAppConnectFmt": {"placeholders": {"app": {"type": "String"}}},
+  "ctrlMcpBotAppToolsFmt": "Looked up what {app} can do",
+  "@ctrlMcpBotAppToolsFmt": {"placeholders": {"app": {"type": "String"}}},
+  "ctrlMcpBotAppRunningFmt": "{call}…",
+  "@ctrlMcpBotAppRunningFmt": {"placeholders": {"call": {"type": "String"}}},
+  "ctrlMcpBotAppFailedFmt": "{call} failed",
+  "@ctrlMcpBotAppFailedFmt": {"placeholders": {"call": {"type": "String"}}},
+  "ctrlMcpBotRoutineSavedFmt": "Saved routine: {name}",
+  "ctrlMcpBotRoutinePausedFmt": "Paused routine: {name}",
+  "ctrlMcpBotRoutineResumedFmt": "Resumed routine: {name}",
+  "ctrlMcpBotRoutineTestedFmt": "Started a test run: {name}",
+  "ctrlMcpBotRoutineDeleted": "Deleted a routine"
 }

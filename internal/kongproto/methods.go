@@ -180,7 +180,7 @@ var methodReadVerbs = map[string]bool{
 	"wire_trace_turn": true, "listening_ports": true, "git_branches": true, "git_info": true,
 	"git_prs": true, "git_summary": true, "git_diff": true, "runtime_mode_limits": true,
 	"discover": true, "screenshot": true, "state": true, "check_updates": true,
-	"logs": true, "snapshot": true, "modes": true, "nodes": true,
+	"logs": true, "snapshot": true, "modes": true, "nodes": true, "usage": true,
 }
 
 // MethodChanges reports whether a method changes anything, judged by its

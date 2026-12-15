@@ -169,6 +169,17 @@ func (h *chatHost) Gateway() gateway.Client              { return h.a.gateway() 
 func (h *chatHost) ActiveKongdClient() *kongrpc.Client   { return h.a.activeKongdClient() }
 
 func (h *chatHost) Bots() *agentchat.BotsController { return h.a.bots() }
+func (h *chatHost) ConnectBotApp(serverID, appID, accountID string) {
+	h.a.botsUI().ConnectApp(h.a.msg(), serverID, appID, accountID)
+}
+func (h *chatHost) OpenBotApp(serverID, appID string) { h.a.botsUI().OpenApp(serverID, appID) }
+func (h *chatHost) BotFace(c *ui.Context, e agentchat.BotEntry) kit.BotFace {
+	return h.a.botsUI().Face(c, e)
+}
+func (h *chatHost) ShowBotProfile() { h.a.botsUI().SetProfileOpen(true) }
+func (h *chatHost) OpenBotScreen(chatSessionID, screenSessionID string) {
+	h.a.botsUI().OpenScreen(chatSessionID, screenSessionID, true)
+}
 
 // WorkspaceHost methods
 func (h *chatHost) EnsureLayout() *kit.WorkspaceLayout    { return h.a.wsCtrl().EnsureLayout() }

@@ -156,15 +156,15 @@ func (h *fakeWorkspaceHost) MobileFetchProjectBranches(proj agentproto.Project, 
 		onDone(h.projectBranches[proj.ID], nil)
 	}
 }
-func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string) {}
-func (h *fakeWorkspaceHost) BotHeaderInfo(string) (BotHeaderInfo, bool) {
-	return BotHeaderInfo{}, false
-}
-func (h *fakeWorkspaceHost) MobileRenderAssistantIntro(*ui.Context, kit.Palette)      {}
-func (h *fakeWorkspaceHost) MobileRenderBotActivity(*ui.Context, kit.Palette, string) {}
-func (h *fakeWorkspaceHost) MobileBotCards() ([]kit.MobileBotCardItem, bool) {
-	return nil, false
-}
+func (h *fakeWorkspaceHost) MobileOpenSessionInThread(string)                      {}
+func (h *fakeWorkspaceHost) ShowSide(bool)                                         {}
+func (h *fakeWorkspaceHost) BotsWaiting() bool                                     { return false }
+func (h *fakeWorkspaceHost) RenderBotPane(*ui.Context, kit.Palette, BotPaneArgs)   {}
+func (h *fakeWorkspaceHost) RenderBotPhoneHeader(*ui.Context, kit.Palette, string) {}
+func (h *fakeWorkspaceHost) MobileRenderBots(*ui.Context, kit.Palette)             {}
+func (h *fakeWorkspaceHost) MobileMeetBot()                                        {}
+func (h *fakeWorkspaceHost) MobileWaitingBots() (int, int)                         { return 0, 0 }
+func (h *fakeWorkspaceHost) MobileRenderWaitingBots(*ui.Context, kit.Palette)      {}
 func (h *fakeWorkspaceHost) MobileCreateCrossDeviceSession(string, string, bool) string {
 	return ""
 }

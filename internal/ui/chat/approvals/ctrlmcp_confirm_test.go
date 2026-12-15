@@ -54,15 +54,6 @@ func TestControlMCPSemanticConfirmationCards(t *testing.T) {
 			Reason:        `Raise permission mode on session "Build Pipeline" (workspace-write -> full-access)`,
 			ToolArguments: `{"session_id":"sess-build","runtime_mode":"full-access"}`,
 		},
-		{
-			ID:            "req-kong-1",
-			Kind:          agentproto.PendingRequestPermissions,
-			SessionID:     "sess-root",
-			ServerName:    "kong-ctrlmcp",
-			ToolName:      "kong_api",
-			Reason:        "Make a bot that watches CI",
-			ToolArguments: `{"method":"agent.bots.upsert","params":{"name":"CI Watcher"},"host":"studio"}`,
-		},
 	}
 
 	tester := ui.NewTester(func(c *ui.Context) {
@@ -94,11 +85,6 @@ func TestControlMCPSemanticConfirmationCards(t *testing.T) {
 		t.Fatalf("missing raise mode title, got %v", tester.Texts())
 	}
 
-	// The assistant's change in Kong names what it changes and where.
-	if !tester.HasText(tx.CtrlConfirmKongChangeTitle()) || !tester.HasText("Make a bot that watches CI") || !tester.HasText("agent.bots.upsert · studio") {
-		t.Fatalf("missing the Kong change card, got %v", tester.Texts())
-	}
-
 	if err := tester.Click(tx.CtrlConfirmDeleteSessionsButton()); err != nil {
 		t.Fatalf("click confirm delete failed: %v", err)
 	}
@@ -111,13 +97,6 @@ func TestControlMCPSemanticConfirmationCards(t *testing.T) {
 	}
 	if host.lastReqID != "req-mode-1" || host.lastAction != "accept" {
 		t.Fatalf("expected accept on req-mode-1, got (%q, %q)", host.lastReqID, host.lastAction)
-	}
-
-	if err := tester.Click(tx.CtrlConfirmKongChangeButton()); err != nil {
-		t.Fatalf("click allow Kong change failed: %v", err)
-	}
-	if host.lastReqID != "req-kong-1" || host.lastAction != "accept" {
-		t.Fatalf("expected accept on req-kong-1, got (%q, %q)", host.lastReqID, host.lastAction)
 	}
 
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {

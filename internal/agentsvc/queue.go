@@ -290,6 +290,11 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts agentproto.StartTurnOpti
 	if s.queue.queuedBySession == nil {
 		s.queue.queuedBySession = make(map[string][]agentproto.QueuedTurn)
 	}
+	// Read again under the lock: a turn that ends meanwhile looks at the queue
+	// once more after it made the session idle (see releaseSettledTurn).
+	if latest, _, found := s.store.FindSession(sessionID); found {
+		sess = latest
+	}
 	hasExistingQueue := len(s.queue.queuedBySession[sessionID]) > 0 || len(s.queue.pendingSysEvents[sessionID]) > 0 || s.queue.drainingBySession[sessionID]
 	if !hasExistingQueue && !s.isSessionBusyForQueue(sessionID, sess) && s.resourceTurnAllowed(sessionID, "") {
 		s.queue.queueMu.Unlock()

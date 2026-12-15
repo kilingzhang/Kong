@@ -295,7 +295,7 @@ func (w *Controller) AttachAgentHeaderContextMenu(c *ui.Context, hdr ui.Element,
 			Run:   func() { wl.ToggleZoom(blk.ID) },
 		})
 	}
-	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
+	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.SessionWindows()) <= 1) {
 		closeIc := kit.CloseIcon
 		items = append(items, kit.ActionSheetItem{
 			Label:       tx.LayoutClosePane(),

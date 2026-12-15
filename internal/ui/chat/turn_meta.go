@@ -141,7 +141,7 @@ func (sv *SessionView) ensureTurnMetaCache() {
 			continue
 		}
 		tid := it.TurnID
-		if isBotRoutineStart(it) {
+		if isBotAutoStart(it) {
 			flushChain()
 			activeRootTurnID = ""
 			activeChain = nil
@@ -231,7 +231,7 @@ func agentRelayTurnChainFor(sv *SessionView, item *AgentRenderItem) ([]string, b
 		if it == nil {
 			continue
 		}
-		if isBotRoutineStart(it) {
+		if isBotAutoStart(it) {
 			isTrailing = false
 			break
 		}
@@ -261,11 +261,12 @@ func agentRelayTurnChainFor(sv *SessionView, item *AgentRenderItem) ([]string, b
 	return chain, isTrailing
 }
 
-// isBotRoutineStart reports the row a bot routine run opens with. The run is
-// its own turn, so it ends the user turn chain before it instead of adding
-// its hours to that turn's worked time.
-func isBotRoutineStart(it *AgentRenderItem) bool {
-	return it != nil && it.Kind == agentproto.TurnItemKindNotification && it.Source == agentproto.TurnItemSourceBotRoutine
+// isBotAutoStart reports what opens a turn a bot started on its own, for a
+// routine or a check-in. It is its own turn, so it ends the user turn chain
+// before it instead of adding its hours to that turn's worked time.
+func isBotAutoStart(it *AgentRenderItem) bool {
+	return it != nil && it.Kind == agentproto.TurnItemKindNotification &&
+		(it.Source == agentproto.TurnItemSourceBotRoutine || it.Source == agentproto.TurnItemSourceBotCheckIn)
 }
 
 func AgentTurnHasRealUser(sv *SessionView, turnID string) bool {
@@ -343,7 +344,7 @@ func agentTurnRestartMs(items []*AgentRenderItem, i int, produced bool) int64 {
 // agentTurnItemProduced reports whether an item is something its turn
 // produced, rather than a message that started or steered it.
 func agentTurnItemProduced(it *AgentRenderItem) bool {
-	return it != nil && it.Kind != "user" && !isBotRoutineStart(it)
+	return it != nil && it.Kind != "user" && !isBotAutoStart(it)
 }
 
 // agentTurnProducedBefore reports whether the turn produced anything before

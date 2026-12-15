@@ -588,6 +588,47 @@ func SettingsTextField(c *ui.Context, key string, value *string, label, placehol
 	return in
 }
 
+// SettingsCheckbox is a small check box without text.
+func SettingsCheckbox(c *ui.Context, key string, checked *bool, label string, p Palette) ui.Element {
+	t := c.Theme()
+	box := ui.CheckboxBase(c.Key(key), checked).Label(label).Size(18, 18).Center().Shrink(0)
+	box.Children(func() {
+		fill := t.Text.Alpha(.045)
+		border := t.Text.Alpha(.22)
+		if *checked {
+			fill = p.Accent
+			border = p.Accent
+		} else if box.Hovered() {
+			fill = t.Text.Alpha(.075)
+			border = t.Text.Alpha(.42)
+		}
+		ui.Box(c).Size(16, 16).Radius(4).Center().Background(fill).Border(1, border).
+			Children(func() {
+				if *checked {
+					CheckIcon.StandardView(c, p.AccentOnSolid)
+				}
+			})
+	})
+	return box
+}
+
+// SettingsTextArea is a field of several lines that grows with its text up to maxH.
+func SettingsTextArea(c *ui.Context, key string, value *string, label string, minH, maxH float32) ui.Element {
+	t := c.Theme()
+	_, _, cardColor, bg, _, _, _, _ := SettingsSurfacesFor(t)
+	border := t.Text.Alpha(.18)
+	if !t.Dark {
+		bg, border = cardColor.Mix(t.Text, .028), t.Text.Alpha(.20)
+	}
+	in := ui.TextArea(c.Key(key), value).Label(label).FillWidth().MinHeight(minH).MaxHeight(maxH).Padding(8, 11).Radius(7).
+		FontSize(12.5).LineHeight(1.5).Background(bg).Border(1, border)
+	if in.Focused() {
+		in.Border(1.25, t.Accent.Alpha(.65))
+	}
+	ApplyHoverColorTransition(c, in)
+	return in
+}
+
 func BoolToFloat(v bool) float32 {
 	if v {
 		return 1

@@ -1,6 +1,6 @@
 # KongLiveActivity (iOS WidgetKit Extension)
 
-This directory contains the iOS WidgetKit Live Activity extension rendering real-time Kong agent progress on the Lock Screen and Dynamic Island.
+This directory contains the iOS WidgetKit Live Activity extension rendering real-time Kong agent progress on the Lock Screen and Dynamic Island. On iOS 26 it also renders the countdown of a timer a Bot set (`KongTimerActivity.swift`), which AlarmKit requires; its Cancel button is the link `kong://alarm/cancel?id=<alarm-id>`.
 
 ## Bundle Identifier & Provisioning Profiles (Configured)
 
@@ -10,7 +10,7 @@ This directory contains the iOS WidgetKit Live Activity extension rendering real
 - Host `Info.plist` keys (configured in `mygo.json`):
   - `NSSupportsLiveActivities = true`
   - `NSSupportsLiveActivitiesFrequentUpdates = true`
-- Deep link scheme: `kong://session/<session-id>` (handled by `handleOpenURL` in `mesh_nodes_remote_ui.go`).
+- Deep links: `kong://session/<session-id>` and `kong://alarm/cancel?id=<alarm-id>` (handled by `handleOpenURL` in `devices_host.go`).
 
 ## Automated Build & Embedding
 

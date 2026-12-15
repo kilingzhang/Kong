@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +33,7 @@ type testHost struct {
 	Host
 	bots        *agentchat.BotsController
 	botCalls    []string
+	botPlaces   agentchat.BotPlaces
 	sessions    []agentproto.Session
 	projects    []agentproto.Project
 	offline     map[string]bool
@@ -518,17 +518,16 @@ func (h *testHost) BindAdaptiveSheetGesture(_ *ui.Context, _, _ ui.Element, _ ki
 	return false
 }
 func (h *testHost) Bots() *agentchat.BotsController { return h.bots }
-func (h *testHost) OpenAssistantIntro()             { h.botCalls = append(h.botCalls, "intro") }
+func (h *testHost) OpenBotIntro()                   { h.botCalls = append(h.botCalls, "intro") }
 func (h *testHost) OpenCreateBot()                  { h.botCalls = append(h.botCalls, "create") }
-func (h *testHost) OpenBotActivity(chatID string) {
-	h.botCalls = append(h.botCalls, "activity:"+chatID)
+func (h *testHost) BotMenuItems(_ agentchat.BotEntry, rename func()) []kit.ActionSheetItem {
+	return []kit.ActionSheetItem{{Label: "Rename Bot", Run: rename}}
 }
-func (h *testHost) SetBotEnabled(sid, botID string, enabled bool) {
-	h.botCalls = append(h.botCalls, "enabled:"+botID+":"+strconv.FormatBool(enabled))
+func (h *testHost) BotSectionMenuItems(string) []kit.ActionSheetItem { return nil }
+func (h *testHost) RenameBot(e agentchat.BotEntry, name string) {
+	h.botCalls = append(h.botCalls, "rename:"+e.ID+":"+name)
 }
-func (h *testHost) ConfirmDeleteBot(sid, botID string) {
-	h.botCalls = append(h.botCalls, "delete:"+botID)
-}
+func (h *testHost) ArrangeBots(places agentchat.BotPlaces) { h.botPlaces = places }
 
 func TestBucketsSplitsAndCachesSessions(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)

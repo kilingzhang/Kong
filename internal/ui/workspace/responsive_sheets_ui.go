@@ -99,6 +99,11 @@ func (w *Controller) RenderPhoneRootNavigationStack(c *ui.Context, bar ui.TitleB
 		// At rest on Level 0 (Session List root page): zero workspace rendering overhead.
 		if w.NavA.PhoneOnSessionList && !nav.animating {
 			w.NavB.PhoneRootPopOffset = ui.Point{}
+			if w.PhoneShell.Tab != kit.PhoneTabBots {
+				// What the other tabs open belongs to the sessions, also after
+				// the user came back from a bot's chat.
+				w.EnsureLayout().ShowSessions()
+			}
 			w.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0)
 			return
 		}

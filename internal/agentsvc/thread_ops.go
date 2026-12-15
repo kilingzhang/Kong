@@ -475,7 +475,7 @@ func (s *Service) SetSessionSelectionFull(sessionID string, upd agentproto.Sessi
 			changedAny = true
 		}
 		if nextRuntime := strings.TrimSpace(upd.RuntimeMode); nextRuntime != "" {
-			nextRuntime = agentproto.NormalizeRuntimeMode(nextRuntime)
+			nextRuntime = st.RuntimeModeFor(nextRuntime)
 			if st.RuntimeMode != nextRuntime {
 				st.RuntimeMode = nextRuntime
 				changedAny = true

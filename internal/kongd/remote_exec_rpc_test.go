@@ -94,6 +94,12 @@ func TestRemoteExecRPCAccessAndTrust(t *testing.T) {
 	if apiErr := remoteExecRPC(ctx, meshCli, remoteTrustMethod, map[string]any{"host": "hostid:caller-device"}, &trustOut); apiErr == nil || apiErr.Status != 403 {
 		t.Fatalf("a remote caller must not be able to trust devices here, got %+v", apiErr)
 	}
+	// Opening this computer to bots is for those who may run commands here.
+	var bots agentproto.BotComputerAccess
+	const botAccess = "agent.bots.computer.access"
+	if apiErr := remoteExecRPC(ctx, meshCli, botAccess, agentproto.BotComputerAccessInput{Access: agentproto.BotsFree}, &bots); apiErr == nil || apiErr.Status != 403 {
+		t.Fatalf("expected 403 for bots from an untrusted mesh peer, got %+v", apiErr)
+	}
 
 	// 2. The local user trusts the peer by its label; the id is what gets stored.
 	trustOut = remoteTrustOutput{}
@@ -121,6 +127,13 @@ func TestRemoteExecRPCAccessAndTrust(t *testing.T) {
 	var toolOut kongproto.RemoteExecOutput
 	if err := json.Unmarshal(invoked.Result, &toolOut); err != nil || toolOut.Stdout != "via-tool\n" {
 		t.Fatalf("unexpected remote_exec tool result: %s (%v)", string(invoked.Result), err)
+	}
+
+	if apiErr := remoteExecRPC(ctx, meshCli, botAccess, agentproto.BotComputerAccessInput{}, &bots); apiErr != nil || bots.Access != agentproto.BotsAsk || bots.Home {
+		t.Fatalf("a computer without bots answers %+v, %v", bots, apiErr)
+	}
+	if apiErr := remoteExecRPC(ctx, meshCli, botAccess, agentproto.BotComputerAccessInput{Access: agentproto.BotsFree}, &bots); apiErr != nil || bots.Access != agentproto.BotsFree {
+		t.Fatalf("a trusted peer opening this computer to bots: %+v, %v", bots, apiErr)
 	}
 
 	// 4. Revoking trust closes the door again.

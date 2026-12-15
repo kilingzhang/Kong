@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,13 +29,13 @@ func scrubMobileHomeTestEnv(t *testing.T) {
 	for _, key := range []string{
 		"KONG_SERVER_SOCK",
 		"KONG_SERVER",
-		"KONG_STATE_DIR",
 		"ANTHROPIC_AUTH_TOKEN",
 		"ANTHROPIC_BASE_URL",
 		"CLAUDE_CODE_MODEL_CATALOG",
 	} {
 		t.Setenv(key, "")
 	}
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
 }
 
 func newMobileHomeTestApp(t *testing.T) (*app, *FakeGateway, *ui.Tester, locales.Messages) {
@@ -230,6 +231,26 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 	a.prefs.Interface.Scheme = darkPrevScheme
 	tt.Frame()
 
+	// The dock keeps its places from tab to tab, with one button for something
+	// new beside the tabs.
+	dockPlaces := func() []ui.Rect {
+		orb := tx.MobileNewTaskOrb()
+		if a.wsCtrl().PhoneShell.Tab == kit.PhoneTabBots {
+			orb = tx.BotsNewBot()
+		}
+		var out []ui.Rect
+		for _, lbl := range []string{tx.MobileTabPulse(), tx.MobileTabSessions(), tx.MobileTabBots(), tx.MobileTabNodes(), tx.MobileTabUsage()} {
+			tab, _ := tt.AccessByRole(ui.RoleTab, lbl)
+			out = append(out, tab.Bounds)
+		}
+		btn, ok := tt.AccessByRole(ui.RoleButton, orb)
+		if !ok {
+			t.Fatalf("missing %q beside the tabs", orb)
+		}
+		return append(out, btn.Bounds)
+	}
+	places := dockPlaces()
+
 	// Switch dock tabs and verify unified top-bar theme/settings utilities across all five tabs.
 	for _, tc := range []struct {
 		lbl string
@@ -250,6 +271,9 @@ func TestMobileHomeTabsDockSwitchingAndPulseActions(t *testing.T) {
 		}
 		if _, ok := tt.AccessByRole(ui.RoleButton, tx.SidebarOpenSettings()); !ok {
 			t.Fatalf("expected unified settings button on %q tab", tc.lbl)
+		}
+		if got := dockPlaces(); !slices.Equal(got, places) {
+			t.Fatalf("the dock moved on the %q tab: %+v, was %+v", tc.lbl, got, places)
 		}
 	}
 

@@ -65,12 +65,6 @@ func (w *Controller) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanel
 			w.renderRightPanelSinglePRSurface(c, rc, activeSurf)
 		case RPKindPRs:
 			w.renderRightPanelLinkedPRsSurface(c, rc)
-		case RPKindBot:
-			chatID := ""
-			if ownerChat != nil {
-				chatID = ownerChat.SessionID
-			}
-			w.host.BotRenderPanelSurface(c, t, p, chatID, contentPaneW)
 		case RPKindDevice:
 			anchorID := blk.ID
 			threadID := ""

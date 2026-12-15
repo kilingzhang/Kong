@@ -3,37 +3,30 @@
 package agentsvc
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"image"
+	_ "image/jpeg" // uploaded pictures may be JPEG
+	_ "image/png"  // or PNG
 	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 )
 
-// Bot files live under <StateDir>/bots/<bot-id>/:
-//
-//	BOT.md, BOT.md.rev           instructions, written only by the user
-//	memory/MEMORY.md, .rev       curated memory
-//	memory/notes/YYYY-MM-DD.md   daily notes
-//	memory/.history/             earlier MEMORY.md versions
-//	workspace/                   working folder for a bot without a project
+// Bot files live under <StateDir>/bots/. All bots share one working folder,
+// workspace/; a bot's own folder, named by its ID, holds its picture. Memory
+// and routines live in kong.db.
 const (
-	botInstructionsFile = "BOT.md"
-	botMemoryDir        = "memory"
-	botMemoryFile       = "MEMORY.md"
-	botNotesDir         = "notes"
-	botHistoryDir       = ".history"
-	botWorkspaceDir     = "workspace"
-	botRevSuffix        = ".rev"
+	botWorkspaceDir = "workspace"
+	botAvatarFile   = "avatar.png"
 )
 
-// botFiles serializes file writes per bot and resolves paths.
+// botFiles resolves and manages the bots folder.
 type botFiles struct {
-	root  string // <StateDir>/bots
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	root string // <StateDir>/bots
 }
 
 func newBotFiles(stateDir string) *botFiles {
@@ -41,25 +34,7 @@ func newBotFiles(stateDir string) *botFiles {
 	if strings.TrimSpace(stateDir) != "" {
 		root = filepath.Join(stateDir, "bots")
 	}
-	return &botFiles{root: root, locks: make(map[string]*sync.Mutex)}
-}
-
-func (f *botFiles) lock(botID string) func() {
-	f.mu.Lock()
-	l := f.locks[botID]
-	if l == nil {
-		l = &sync.Mutex{}
-		f.locks[botID] = l
-	}
-	f.mu.Unlock()
-	l.Lock()
-	return l.Unlock
-}
-
-func (f *botFiles) forget(botID string) {
-	f.mu.Lock()
-	delete(f.locks, botID)
-	f.mu.Unlock()
+	return &botFiles{root: root}
 }
 
 func (f *botFiles) dir(botID string) (string, error) {
@@ -72,28 +47,13 @@ func (f *botFiles) dir(botID string) (string, error) {
 	return filepath.Join(f.root, botID), nil
 }
 
-func (f *botFiles) instructionsPath(botID string) (string, error) {
-	d, err := f.dir(botID)
-	if err != nil {
-		return "", err
+// ensureWorkspace returns the folder all bots share, creating it.
+func (f *botFiles) ensureWorkspace() (string, error) {
+	if f == nil || f.root == "" {
+		return "", errors.New("bots need a state folder")
 	}
-	return filepath.Join(d, botInstructionsFile), nil
-}
-
-func (f *botFiles) memoryPath(botID string) (string, error) {
-	d, err := f.dir(botID)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(d, botMemoryDir, botMemoryFile), nil
-}
-
-func (f *botFiles) workspacePath(botID string) (string, error) {
-	d, err := f.dir(botID)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(d, botWorkspaceDir), nil
+	d := filepath.Join(f.root, botWorkspaceDir)
+	return d, os.MkdirAll(d, 0o700)
 }
 
 // isSafeBotID keeps bot IDs to the generated alphabet so they never escape the bots folder.
@@ -109,127 +69,60 @@ func isSafeBotID(id string) bool {
 	return true
 }
 
-// create makes the bot folder with its starting files. It fails if the folder exists.
-func (f *botFiles) create(botID, instructions string, withWorkspace bool) error {
-	d, err := f.dir(botID)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(f.root, 0o700); err != nil {
-		return err
-	}
-	if err := os.Mkdir(d, 0o700); err != nil {
-		return err
-	}
-	_, err = f.ensure(botID, instructions, withWorkspace)
-	return err
-}
-
-// ensure creates any missing bot file or folder. It reports whether something was missing.
-func (f *botFiles) ensure(botID, instructions string, withWorkspace bool) (bool, error) {
-	d, err := f.dir(botID)
-	if err != nil {
-		return false, err
-	}
-	unlock := f.lock(botID)
-	defer unlock()
-	recreated := false
-	dirs := []string{d, filepath.Join(d, botMemoryDir), filepath.Join(d, botMemoryDir, botNotesDir), filepath.Join(d, botMemoryDir, botHistoryDir)}
-	if withWorkspace {
-		dirs = append(dirs, filepath.Join(d, botWorkspaceDir))
-	}
-	for _, dir := range dirs {
-		if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
-			recreated = true
-		}
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return recreated, err
-		}
-	}
-	for _, file := range []struct {
-		path string
-		text string
-	}{
-		{filepath.Join(d, botInstructionsFile), instructions},
-		{filepath.Join(d, botMemoryDir, botMemoryFile), ""},
-	} {
-		if _, statErr := os.Stat(file.path); errors.Is(statErr, os.ErrNotExist) {
-			recreated = true
-			if err := WriteAtomicSecretFile(file.path, []byte(file.text)); err != nil {
-				return recreated, err
-			}
-			if err := WriteAtomicSecretFile(file.path+botRevSuffix, []byte("1")); err != nil {
-				return recreated, err
-			}
-		}
-	}
-	return recreated, nil
-}
-
 func (f *botFiles) remove(botID string) error {
 	d, err := f.dir(botID)
 	if err != nil {
 		return err
 	}
-	unlock := f.lock(botID)
-	err = os.RemoveAll(d)
-	unlock()
-	f.forget(botID)
-	return err
+	return os.RemoveAll(d)
 }
 
-// read returns a bot file's text and revision. A missing file reads as empty at revision 0.
-func (f *botFiles) read(botID, path string) (string, int64, error) {
-	unlock := f.lock(botID)
-	defer unlock()
-	return readRevisionedFile(path)
-}
-
-// write replaces a bot file when baseRevision is current (or negative to skip the check).
-// It returns the previous text and the new revision.
-func (f *botFiles) write(botID, path, text string, baseRevision int64) (string, int64, error) {
-	unlock := f.lock(botID)
-	defer unlock()
-	return writeRevisionedFileLocked(path, text, baseRevision)
-}
-
-func readRevisionedFile(path string) (string, int64, error) {
-	raw, err := os.ReadFile(path)
+// saveAvatar stores an uploaded picture and returns its content hash.
+func (f *botFiles) saveAvatar(botID string, data []byte) (string, error) {
+	d, err := f.dir(botID)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", 0, nil
-		}
-		return "", 0, err
+		return "", err
 	}
-	return string(raw), readRevision(path), nil
+	if len(data) > agentproto.MaxBotAvatarImageBytes {
+		return "", &agentproto.BotInvalidError{Field: "avatar", Reason: "the picture is too large"}
+	}
+	if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err != nil {
+		return "", &agentproto.BotInvalidError{Field: "avatar", Reason: "use a PNG or JPEG picture"}
+	}
+	if err := os.MkdirAll(d, 0o700); err != nil {
+		return "", err
+	}
+	tmp := filepath.Join(d, botAvatarFile+".tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, filepath.Join(d, botAvatarFile)); err != nil {
+		return "", err
+	}
+	return pictureHash(data), nil
 }
 
-func writeRevisionedFileLocked(path, text string, baseRevision int64) (string, int64, error) {
-	prev, rev, err := readRevisionedFile(path)
-	if err != nil {
-		return "", 0, err
-	}
-	if baseRevision >= 0 && baseRevision != rev {
-		return prev, rev, agentproto.ErrBotRevisionConflict
-	}
-	if err := WriteAtomicSecretFile(path, []byte(text)); err != nil {
-		return prev, rev, err
-	}
-	next := rev + 1
-	if err := WriteAtomicSecretFile(path+botRevSuffix, []byte(strconv.FormatInt(next, 10))); err != nil {
-		return prev, rev, err
-	}
-	return prev, next, nil
+// pictureHash names a picture by its content.
+func pictureHash(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8])
 }
 
-func readRevision(path string) int64 {
-	raw, err := os.ReadFile(path + botRevSuffix)
+func (f *botFiles) loadAvatar(botID string) ([]byte, error) {
+	d, err := f.dir(botID)
 	if err != nil {
-		return 0
+		return nil, err
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
-	if err != nil || n < 0 {
-		return 0
+	return os.ReadFile(filepath.Join(d, botAvatarFile))
+}
+
+func (f *botFiles) removeAvatar(botID string) error {
+	d, err := f.dir(botID)
+	if err != nil {
+		return err
 	}
-	return n
+	if err := os.Remove(filepath.Join(d, botAvatarFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }

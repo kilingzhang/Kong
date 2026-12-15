@@ -88,6 +88,7 @@ func (h *shortcutsHost) ToggleDecisionDeck() bool {
 	return true
 }
 func (h *shortcutsHost) ToggleSessionOverview()      { h.a.ToggleSessionOverview() }
+func (h *shortcutsHost) OpenBotApps()                { h.a.openBotApps() }
 func (h *shortcutsHost) ToggleQuickPalette(cmd bool) { h.a.sidebarUI().ToggleQuickPalette(cmd) }
 func (h *shortcutsHost) ToggleScreensaver()          { h.a.shell().ToggleScreensaver() }
 func (h *shortcutsHost) ToggleLayoutGuides()         { h.a.shell().ToggleLayoutGuides() }
@@ -180,7 +181,7 @@ func (h *shortcutsHost) TabNew() bool {
 
 func (h *shortcutsHost) TabClose() bool {
 	wl := h.a.wsCtrl().EnsureLayout()
-	if len(wl.Windows) <= 1 {
+	if wl.InBots() || len(wl.SessionWindows()) <= 1 {
 		return false
 	}
 	if win := wl.ActiveWindow(); win != nil {
@@ -194,11 +195,11 @@ func (h *shortcutsHost) TabClose() bool {
 func (h *shortcutsHost) TabCloseOthers() bool {
 	wl := h.a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	if win == nil || len(wl.Windows) <= 1 {
+	if win == nil || win.IsBots() || len(wl.SessionWindows()) <= 1 {
 		return false
 	}
 	var closeIDs []string
-	for _, w := range wl.Windows {
+	for _, w := range wl.SessionWindows() {
 		if w.ID != win.ID {
 			closeIDs = append(closeIDs, w.ID)
 		}
@@ -213,16 +214,14 @@ func (h *shortcutsHost) TabCloseOthers() bool {
 
 func (h *shortcutsHost) CycleWorkspaceTab(delta int) bool {
 	wl := h.a.wsCtrl().EnsureLayout()
-	if len(wl.Windows) <= 1 {
+	wins := wl.SessionWindows()
+	if wl.InBots() || len(wins) <= 1 {
 		return false
 	}
-	idx := slices.IndexFunc(wl.Windows, func(w *WorkspaceWindow) bool { return w.ID == wl.ActiveWindowID })
-	if idx < 0 {
-		idx = 0
-	}
-	next := (idx + delta + len(wl.Windows)) % len(wl.Windows)
-	wl.ActiveWindowID = wl.Windows[next].ID
-	if blk := wl.Blocks[wl.Windows[next].FocusedBlockID]; blk != nil && blk.Kind == blockKindTerminal {
+	idx := max(0, slices.IndexFunc(wins, func(w *WorkspaceWindow) bool { return w.ID == wl.ActiveWindowID }))
+	next := (idx + delta + len(wins)) % len(wins)
+	wl.ActiveWindowID = wins[next].ID
+	if blk := wl.Blocks[wins[next].FocusedBlockID]; blk != nil && blk.Kind == blockKindTerminal {
 		h.a.term.MarkPendingFocus(blk.ID, true)
 	}
 	h.a.chatCtrl().RecordWorkspaceNav()
@@ -233,7 +232,7 @@ func (h *shortcutsHost) SplitPane(side string) bool {
 	a := h.a
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
-	if win == nil {
+	if win == nil || win.IsBots() {
 		return false
 	}
 	anchor := wl.Blocks[win.FocusedBlockID]
@@ -271,6 +270,9 @@ func (h *shortcutsHost) FloatFocusedPane() bool {
 	a := h.a
 	wl := a.wsCtrl().EnsureLayout()
 	win := wl.ActiveWindow()
+	if win.IsBots() {
+		return false
+	}
 	var anchor *UIBlock
 	if win != nil {
 		anchor = wl.Blocks[win.FocusedBlockID]
@@ -292,7 +294,7 @@ func (h *shortcutsHost) FloatFocusedPane() bool {
 func (h *shortcutsHost) NewFloatingPane() {
 	a := h.a
 	wl := a.wsCtrl().EnsureLayout()
-	win := wl.ActiveWindow()
+	win := wl.ShowSessions()
 	kind := blockKindAgentChat
 	if win != nil {
 		if anchor := wl.Blocks[win.FocusedBlockID]; anchor != nil && anchor.Kind == blockKindTerminal {
@@ -324,12 +326,16 @@ func (h *shortcutsHost) ZoomFocusedPane() bool {
 }
 func (h *shortcutsHost) ToggleTerminalSplit() bool {
 	win := h.a.wsCtrl().EnsureLayout().ActiveWindow()
-	return win != nil && h.a.wsCtrl().ToggleWorkspaceTerminalSplit(win.FocusedBlockID)
+	return win != nil && !win.IsBots() && h.a.wsCtrl().ToggleWorkspaceTerminalSplit(win.FocusedBlockID)
 }
 func (h *shortcutsHost) ToggleRightPanel() bool {
 	win := h.a.wsCtrl().EnsureLayout().ActiveWindow()
 	if win == nil {
 		return false
+	}
+	if blk := h.a.wsCtrl().EnsureLayout().BotChatBlock(); win.IsBots() && (blk == nil || h.a.wsCtrl().FindOwnedRightPanelBlock(win, blk) == nil) {
+		// Beside a Bot's chat is its profile. The panel shows only with a file in it.
+		return h.a.botsUI().ToggleProfile()
 	}
 	h.a.wsCtrl().ToggleWorkspaceRightPanel(win.FocusedBlockID)
 	return true

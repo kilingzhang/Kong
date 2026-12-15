@@ -179,6 +179,22 @@ func (h *settingsHost) ShowMainWindow() {
 		h.a.win.Focus()
 	}
 }
+func (h *settingsHost) Bots() *agentchat.BotsController { return h.a.bots() }
+func (h *settingsHost) SendToPrimaryBot(text string) bool {
+	e, ok := h.a.bots().Primary()
+	if !ok || e.Offline {
+		return false
+	}
+	h.a.openBotChat(e.ChatSessionID)
+	h.a.chatCtrl().AgentQuickSendTurn(e.ChatSessionID, text, "", "")
+	return true
+}
+func (h *settingsHost) MeetBot() { h.a.botsUI().MeetNew() }
+func (h *settingsHost) BotAlerts() (shown, refused bool) {
+	return h.a.showsPhoneAlerts(), h.a.phoneAlertsRefused()
+}
+func (h *settingsHost) OpenBotAlertSettings()    { h.a.openPhoneAlertSettings() }
+func (h *settingsHost) SetBotAlertsOff(off bool) { h.a.setPhoneAlertsOff(off) }
 func (h *settingsHost) QueueToast(kind, title, body string) {
 	h.a.shell().QueueToast(kind, title, body)
 }
@@ -622,12 +638,6 @@ func (h *settingsHost) SetScheduledTasksError(serverID, errMsg string) {
 	h.a.scheduledTasks().StateForServer(serverID).Err = errMsg
 }
 func (h *settingsHost) ScheduledTasksServerIDs() []string { return h.a.scheduledTasks().ServerIDs() }
-func (h *settingsHost) BotRoutineInfo(serverID, botID string) (string, bool) {
-	if e, ok := h.a.bots().Find(serverID, botID); ok {
-		return e.Name, e.OwnProject
-	}
-	return "", true
-}
 func (h *settingsHost) DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session {
 	return h.a.scheduledTasks().DestinationSessionsForProject(serverID, rawProjectID)
 }

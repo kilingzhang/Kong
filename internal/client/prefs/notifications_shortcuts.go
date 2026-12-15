@@ -30,6 +30,8 @@ type NotificationPreferences struct {
 	Blocked           StatusNotificationPreferences `json:"blocked"`
 	Error             StatusNotificationPreferences `json:"error"`
 	Done              StatusNotificationPreferences `json:"done"`
+	// BotAlertsOff keeps every bot's alerts off this phone.
+	BotAlertsOff bool `json:"botAlertsOff,omitempty"`
 }
 
 func DefaultNotificationPreferences() NotificationPreferences {

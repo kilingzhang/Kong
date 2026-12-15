@@ -229,6 +229,7 @@ func (s *Controller) collectQuickPaletteCommands(c *ui.Context, pc paletteBuildC
 			})
 		}
 	}
+	addCmd("cmd-bot-apps", tx.BotsApps(), s.h.ShortcutDisplayFor("bots.apps"), s.h.OpenBotApps)
 	if !s.h.UsesPhoneSessionRoot() {
 		addCmd("cmd-toggle-sidebar", tx.PaletteCmdToggleSidebar(), s.h.ShortcutDisplayFor("client.sidebar.toggle"), func() {
 			s.h.ToggleSidebar()

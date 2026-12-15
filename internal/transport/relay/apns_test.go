@@ -234,7 +234,7 @@ func TestAPNSRelayForwardingJWTCacheAndValidation(t *testing.T) {
 	if rec.Code != http.StatusGone {
 		t.Fatalf("expected 410 Gone for Unregistered token, got %d body=%s", rec.Code, rec.Body.String())
 	}
-	var out APNSLiveActivityResponse
+	var out APNSResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	if !out.Unregistered || out.Reason != "Unregistered" {
 		t.Fatalf("expected unregistered=true reason=Unregistered, got %+v", out)
@@ -270,5 +270,71 @@ func TestAPNSRelayForwardingJWTCacheAndValidation(t *testing.T) {
 	wantEndExp := "1763802820" // (1763800000 + 46*60) + 60
 	if gotExpiration != wantEndExp {
 		t.Fatalf("expected end event expiration=%s, got %q", wantEndExp, gotExpiration)
+	}
+}
+
+func TestAlertGoesToTheAppAndReplacesTheBotsLastOne(t *testing.T) {
+	_, p8 := generateTestP8Key(t)
+	now := time.Unix(1763800000, 0)
+	var header http.Header
+	var path string
+	var body map[string]any
+	apple := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header, path, body = r.Header, r.URL.Path, nil
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}))
+	defer apple.Close()
+	apns, err := NewAPNSRelay(APNSConfig{
+		KeyID: "ABC123KEY", TeamID: "TEAM123456", PrivateKeyPEM: p8,
+		ProdBaseURL: apple.URL, HTTPClient: apple.Client(), Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(req APNSAlertRequest) (int, APNSResponse) {
+		raw, _ := json.Marshal(req)
+		rec := httptest.NewRecorder()
+		NewServer(apns).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/apns/alert", bytes.NewReader(raw)))
+		var out APNSResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+	alert := APNSAlertRequest{
+		Token: strings.Repeat("ab", 32), Title: "Scout", Body: "The build failed. Want me to fix it?",
+		Link: "kong://session/%40home%2Fsess-1", CollapseID: "bot_1a2b",
+	}
+	if code, out := post(alert); code != http.StatusOK || !out.OK {
+		t.Fatalf("alert = %d %+v", code, out)
+	}
+	if path != "/3/device/"+alert.Token {
+		t.Errorf("path = %s", path)
+	}
+	for name, want := range map[string]string{
+		"apns-push-type": "alert", "apns-topic": "app.kong", "apns-collapse-id": "bot_1a2b",
+		"apns-priority": "10", "apns-expiration": "1763886400",
+	} {
+		if got := header.Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	aps, _ := body["aps"].(map[string]any)
+	shown, _ := aps["alert"].(map[string]any)
+	if shown["title"] != "Scout" || shown["body"] != alert.Body || aps["thread-id"] != "bot_1a2b" || body["link"] != alert.Link {
+		t.Errorf("body = %v", body)
+	}
+
+	for reason, change := range map[string]func(*APNSAlertRequest){
+		"invalid_token":       func(r *APNSAlertRequest) { r.Token = "nope" },
+		"invalid_alert":       func(r *APNSAlertRequest) { r.Body = " " },
+		"invalid_deep_link":   func(r *APNSAlertRequest) { r.Link = "https://example.com" },
+		"invalid_collapse_id": func(r *APNSAlertRequest) { r.CollapseID = "two words" },
+		"sandbox_disabled":    func(r *APNSAlertRequest) { r.Environment = "sandbox" },
+		"invalid_environment": func(r *APNSAlertRequest) { r.Environment = "moon" },
+	} {
+		bad := alert
+		change(&bad)
+		if code, out := post(bad); code != http.StatusBadRequest || out.Reason != reason {
+			t.Errorf("%s: got %d %+v", reason, code, out)
+		}
 	}
 }

@@ -23,10 +23,17 @@ func (ctrl *Controller) RenderItems(c *ui.Context, t *ui.Theme, opts RenderOpts)
 	disableMotion := ctrl.host.MotionDisabled(c)
 	for _, entry := range entries {
 		item := entry
-		ui.Column(c.Key("outbox-item-" + item.ID)).FillWidth().AlignItems(ui.End).Gap(5).Children(func() {
-			ctrl.renderBubble(c, t, opts, item)
-			ctrl.renderMeta(c, t, opts, item, disableMotion)
-		})
+		message := func() {
+			ui.Column(c.Key("outbox-item-" + item.ID)).FillWidth().AlignItems(ui.End).Gap(5).Children(func() {
+				ctrl.renderBubble(c, t, opts, item)
+				ctrl.renderMeta(c, t, opts, item, disableMotion)
+			})
+		}
+		if opts.RenderSpeaker == nil {
+			message()
+			continue
+		}
+		ui.Box(c.Key("outbox-speaker-" + item.ID)).FillWidth().Children(func() { opts.RenderSpeaker(c, message) })
 	}
 }
 

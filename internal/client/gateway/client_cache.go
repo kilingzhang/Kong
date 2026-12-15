@@ -632,8 +632,21 @@ func (g *Manager) DeleteSessionFromClientCache(sessionID string) {
 func buildCachedHydrateResultFromView(sv *agentchat.SessionCore, sess agentproto.Session) agentproto.HydrateResult {
 	var turns []agentproto.HydrateTurn
 	byTurn := make(map[string]int)
+	var early []agentproto.TurnItem // events before the first turn
 	for _, ri := range sv.Items {
-		if ri == nil || ri.Optimistic || strings.TrimSpace(ri.TurnID) == "" {
+		if ri == nil || ri.Optimistic {
+			continue
+		}
+		if strings.TrimSpace(ri.TurnID) == "" {
+			// What happened between two turns, such as an answered card, joins
+			// the turn before it.
+			switch item := turnItemFromRenderItem(ri); {
+			case ri.Kind != "scheduler_event":
+			case len(turns) == 0:
+				early = append(early, item)
+			default:
+				turns[len(turns)-1].Items = append(turns[len(turns)-1].Items, item)
+			}
 			continue
 		}
 		idx, ok := byTurn[ri.TurnID]
@@ -656,6 +669,7 @@ func buildCachedHydrateResultFromView(sv *agentchat.SessionCore, sess agentproto
 				CompletedAtMs: sv.Disclosures.TurnCompletedAtMs[ri.TurnID],
 				DurationMs:    sv.Disclosures.TurnDurationMs[ri.TurnID],
 			}
+			t.Items, early = early, nil
 			idx = len(turns)
 			byTurn[ri.TurnID] = idx
 			turns = append(turns, t)

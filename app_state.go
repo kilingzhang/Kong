@@ -176,6 +176,8 @@ type appFeatureSubsystems struct {
 	shell            *shellui.Controller
 	sidebar          *sidebarui.Controller
 	bots             *botsui.Controller
+	botNotices       botNoticeState
+	phoneAlerts      phoneAlertState
 	gwMgr            *gateway.Manager
 	launchOpts       LaunchOptions
 }

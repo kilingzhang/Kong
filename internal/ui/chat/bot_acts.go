@@ -1,0 +1,396 @@
+package chat
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
+	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
+	"kong/locales"
+)
+
+// A bot's work shows in its chat as short lines. What it changed in the user's
+// world has a line of its own, such as "Sent an email to Mira". Everything it
+// only looked at or worked through is one line, and a click lists the steps.
+
+// botAct is one such line.
+type botAct struct {
+	key  string
+	icon kit.IconRef
+	text string
+	// steps are the single steps behind the line, for a click.
+	steps []string
+	// quiet is true for work that changed nothing.
+	quiet bool
+}
+
+// opens reports whether a click shows more than the line says.
+func (act botAct) opens() bool {
+	return len(act.steps) > 1 || len(act.steps) == 1 && act.steps[0] != act.text
+}
+
+// botQuiet collects the steps that need no line of their own.
+type botQuiet struct {
+	key            string
+	sites          []string
+	apps           []string
+	files          map[string]bool
+	steps          []string
+	searched, read bool
+	commands       int
+}
+
+// botActs turns the work of one stretch into its lines, in order. The line for
+// quiet work stands where that work began. While the stretch goes on, only the
+// finished changes show.
+func botActs(tx locales.Messages, projectRoot string, items []*AgentRenderItem, ended bool) []botAct {
+	var out []botAct
+	quiet, at := botQuiet{}, -1
+	for _, it := range items {
+		if it == nil || !agentIsToolTraceItem(it) || isBotCardStep(it) || botRichItem(it) {
+			continue
+		}
+		failed := it.Status == "failed" || it.Status == "declined"
+		if agentTurnItemRunning(it) && !ended {
+			continue
+		}
+		if act, ok := botChange(tx, it); ok && !failed {
+			act.key = agentchat.ItemKey(it)
+			out = append(out, act)
+			continue
+		}
+		if at < 0 {
+			at, quiet.key = len(out), agentchat.ItemKey(it)
+		}
+		quiet.add(tx, projectRoot, it)
+	}
+	if at < 0 || !ended {
+		return out
+	}
+	act := botAct{key: quiet.key, steps: quiet.steps, quiet: true}
+	act.icon, act.text = quiet.line(tx)
+	return slices.Insert(out, at, act)
+}
+
+// isBotHook reports a hook of the model the bot runs on. It is setup and
+// nothing the bot did, so the chat passes over it.
+func isBotHook(it *AgentRenderItem) bool { return it.Kind == "hook" || it.Kind == "hook_prompt" }
+
+// isBotCardStep reports a step whose outcome the chat shows as a card, so a
+// line would only repeat it.
+func isBotCardStep(it *AgentRenderItem) bool {
+	if it.Kind != "mcp_tool" {
+		return false
+	}
+	name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName)
+	return ok && (name == agentproto.CtrlMCPToolHandOver || name == agentproto.CtrlMCPToolSecretRequest || isBotChatTool(it))
+}
+
+// botRichItem reports an item with something to look at, such as a picture the
+// bot made. It shows as itself.
+func botRichItem(it *AgentRenderItem) bool {
+	if it == nil {
+		return false
+	}
+	switch it.Kind {
+	case "image_gen":
+		return it.Completed && it.Status != "failed"
+	case agentproto.TurnItemKindSessionProposal:
+		return it.SessionProposal != nil
+	}
+	return agentMcpAppItem(it) != nil
+}
+
+// botChange is the line for a step that changed something for the user.
+func botChange(tx locales.Messages, it *AgentRenderItem) (botAct, bool) {
+	if it.Kind != "mcp_tool" {
+		return botAct{}, false
+	}
+	name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName)
+	if !ok {
+		return botAct{}, false
+	}
+	args := parseControlMCPJSONMap(it.Query)
+	action := jsonMapString(args, "action")
+	label := func(icon kit.IconRef) (botAct, bool) {
+		text, ok := ControlMCPToolStepLabel(tx, it, false)
+		return botAct{icon: icon, text: text}, ok && text != ""
+	}
+	switch name {
+	case agentproto.CtrlMCPToolBotMemory:
+		if slices.Contains([]string{"save", "update", "forget"}, action) {
+			return label(kit.BrainIcon)
+		}
+	case agentproto.CtrlMCPToolBotRoutine:
+		if slices.Contains([]string{"save", "pause", "resume", "delete"}, action) {
+			return label(kit.ClockIcon)
+		}
+	case agentproto.CtrlMCPToolBotApps:
+		if action == "add" || action == "remove" {
+			return label(kit.AppsIcon)
+		}
+	case agentproto.CtrlMCPToolBotAppCall:
+		if !readsOnly(jsonMapString(args, "tool")) {
+			return botAppChange(tx, args), true
+		}
+	case agentproto.CtrlMCPToolPersonalApps:
+		return botDeviceChange(tx, args, action)
+	case "session_start", "session_send":
+		return label(kit.MessageIcon)
+	case "kong_api":
+		if method := jsonMapString(args, "method"); action == "call" && kongproto.MethodChanges(method) {
+			return botAct{icon: kit.SettingsIcon, text: tx.BotsDidSetting()}, true
+		}
+	}
+	return botAct{}, false
+}
+
+// readsOnly tells by its name whether an app's tool only reads. Apps name
+// their tools after what they do, such as list_events or create_issue.
+func readsOnly(tool string) bool {
+	words := strings.FieldsFunc(strings.ToLower(tool), func(r rune) bool { return r == '_' || r == '-' || r == '.' || r == ' ' || r == '/' })
+	for _, w := range words {
+		switch w {
+		case "get", "list", "search", "read", "find", "fetch", "query", "describe", "show", "check", "lookup", "count", "view", "retrieve", "whoami":
+			return true
+		case "create", "send", "update", "add", "delete", "remove", "write", "post", "reply", "set", "move", "edit", "draft", "archive", "upload":
+			return false
+		}
+	}
+	return false
+}
+
+// botAppChange says what a bot did in an app, in the user's words for mail and
+// calendars and with the app's own words otherwise.
+func botAppChange(tx locales.Messages, args map[string]any) botAct {
+	in, _ := args["arguments"].(map[string]any)
+	tool, app := strings.ToLower(jsonMapString(args, "tool")), jsonMapString(args, "app")
+	has := func(words ...string) bool {
+		return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(tool, w) })
+	}
+	mail := strings.Contains(strings.ToLower(app), "mail") || has("mail")
+	switch {
+	case mail && has("send", "reply"):
+		if who := kit.FirstNonEmptyString(jsonMapString(args, "recipient_name"), firstOf(in, "to", "recipient", "recipients")); who != "" {
+			return botAct{icon: kit.MailIcon, text: tx.BotsDidEmailTo(who)}
+		}
+		return botAct{icon: kit.MailIcon, text: tx.BotsDidEmail()}
+	case has("event") && has("create", "add", "insert", "quick"):
+		if what := firstOf(in, "summary", "title", "name", "text"); what != "" {
+			return botAct{icon: kit.CalendarIcon, text: tx.BotsDidEvent(what)}
+		}
+	case has("message") && has("send", "post", "reply"):
+		if who := kit.FirstNonEmptyString(jsonMapString(args, "recipient_name"), firstOf(in, "channel", "to", "recipient")); who != "" {
+			return botAct{icon: kit.MessageIcon, text: tx.BotsDidMessageTo(who)}
+		}
+	}
+	return botAct{icon: kit.AppsIcon, text: controlMCPBotAppStepLabel(tx, agentproto.CtrlMCPToolBotAppCall, args, false, false)}
+}
+
+// botDeviceChange says what a bot changed in an app of the user's own device.
+func botDeviceChange(tx locales.Messages, args map[string]any, action string) (botAct, bool) {
+	if action == "" || agentproto.DeviceActionLooks(action) {
+		return botAct{}, false
+	}
+	in, _ := args["args"].(map[string]any)
+	what := firstOf(in, "title", "name", "label")
+	app := jsonMapString(args, "app")
+	switch {
+	case what == "":
+	case action == "add" && app == "calendar", action == "create" && app == "calendar":
+		return botAct{icon: kit.CalendarIcon, text: tx.BotsDidEvent(what)}, true
+	case action == "add" && app == "reminders", action == "create" && app == "reminders":
+		return botAct{icon: kit.ClockIcon, text: tx.BotsDidReminder(what)}, true
+	}
+	icon := kit.AppsIcon
+	switch app {
+	case "calendar":
+		icon = kit.CalendarIcon
+	case "reminders", "alarms":
+		icon = kit.ClockIcon
+	}
+	return botAct{icon: icon, text: controlMCPPersonalAppStepLabel(tx, args, false, false)}, true
+}
+
+// firstOf returns the first of the named inputs as text: a value, or the
+// values of a list.
+func firstOf(in map[string]any, keys ...string) string {
+	for _, k := range keys {
+		switch v := in[k].(type) {
+		case string:
+			if s := strings.Join(strings.Fields(v), " "); s != "" {
+				return s
+			}
+		case []any:
+			var names []string
+			for _, x := range v {
+				if s, ok := x.(string); ok && strings.TrimSpace(s) != "" {
+					names = append(names, strings.TrimSpace(s))
+				}
+			}
+			if len(names) > 0 {
+				return strings.Join(names, ", ")
+			}
+		}
+	}
+	return ""
+}
+
+func (q *botQuiet) add(tx locales.Messages, projectRoot string, it *AgentRenderItem) {
+	if label := strings.TrimSpace(AgentToolStepLabel(tx, projectRoot, it)); label != "" {
+		if n := len(q.steps); n == 0 || q.steps[n-1] != label {
+			q.steps = append(q.steps, label)
+		}
+	}
+	switch it.Kind {
+	case "command":
+		q.commands++
+	case "file_change":
+		if q.files == nil {
+			q.files = map[string]bool{}
+		}
+		for _, ch := range it.Changes {
+			q.files[ch.Path] = true
+		}
+	case "web_search":
+		q.searched = true
+	case "mcp_tool":
+		name, ok := NormalizeControlMCPToolName(it.ToolServer, it.ToolName)
+		if !ok {
+			return
+		}
+		args := parseControlMCPJSONMap(it.Query)
+		switch name {
+		case agentproto.CtrlMCPToolBrowser:
+			q.read = true
+			if site := agentproto.SiteName(jsonMapString(args, "address")); site != "" && !slices.Contains(q.sites, site) {
+				q.sites = append(q.sites, site)
+			}
+		case agentproto.CtrlMCPToolBotAppCall:
+			q.useApp(jsonMapString(args, "app"))
+		case agentproto.CtrlMCPToolPersonalApps:
+			q.useApp(tx.DeviceApp(jsonMapString(args, "app")))
+		}
+	}
+}
+
+func (q *botQuiet) useApp(name string) {
+	if name != "" && !slices.Contains(q.apps, name) {
+		q.apps = append(q.apps, name)
+	}
+}
+
+// line sums the quiet work up in a few words: what the user would ask about
+// first.
+func (q *botQuiet) line(tx locales.Messages) (kit.IconRef, string) {
+	switch {
+	case len(q.sites) == 1:
+		return kit.EyeIcon, tx.BotsDidSite(q.sites[0])
+	case len(q.sites) > 1:
+		return kit.EyeIcon, tx.BotsDidSites(len(q.sites))
+	case q.searched:
+		return kit.EyeIcon, tx.BotsDidSearch()
+	case q.read:
+		return kit.EyeIcon, tx.BotsDidRead()
+	case len(q.apps) > 0:
+		return kit.EyeIcon, tx.BotsDidApps(strings.Join(q.apps, ", "))
+	case len(q.files) > 0:
+		return kit.ScreenIcon, tx.BotsDidFiles(len(q.files))
+	case q.commands > 0:
+		return kit.ScreenIcon, tx.BotsDidWork()
+	}
+	if len(q.steps) == 1 {
+		return kit.EyeIcon, q.steps[0]
+	}
+	return kit.EyeIcon, tx.BotsDidSteps(len(q.steps))
+}
+
+// BotPresence is what a bot is at right now, as its chat tells in one word.
+type BotPresence uint8
+
+const (
+	BotIdle BotPresence = iota
+	BotThinks
+	BotLooks
+	BotWorks
+	// BotWrites is a bot whose answer is already growing in the chat.
+	BotWrites
+)
+
+// botPresence reads from the running turn what the bot does, and its current
+// step in a few words.
+func botPresence(tx locales.Messages, projectRoot string, sv *SessionView) (BotPresence, string) {
+	if sv == nil || sv.ActiveTurnID == "" {
+		return BotIdle, ""
+	}
+	for i := len(sv.Items) - 1; i >= 0; i-- {
+		it := sv.Items[i]
+		if it == nil || it.TurnID != sv.ActiveTurnID {
+			continue
+		}
+		switch {
+		case it.Kind == "user", it.Kind == "thought" && agentTurnItemRunning(it), it.Kind == agentproto.TurnItemKindNotification:
+			return BotThinks, ""
+		case it.Kind == "assistant" && agentTurnItemRunning(it) && strings.TrimSpace(it.Text) != "" && it.Phase != "commentary":
+			return BotWrites, ""
+		case isBotHook(it):
+		case agentIsToolTraceItem(it) && !isBotCardStep(it):
+			kind := BotWorks
+			if botLooks(it) {
+				kind = BotLooks
+			}
+			if name, _ := NormalizeControlMCPToolName(it.ToolServer, it.ToolName); kind == BotLooks && it.Kind == "mcp_tool" && name == agentproto.CtrlMCPToolBrowser {
+				// The line in the chat says what it looked at once it is done.
+				if site := agentproto.SiteName(jsonMapString(parseControlMCPJSONMap(it.Query), "address")); site != "" {
+					return kind, tx.BotsLookingAt(site)
+				}
+				return kind, tx.BotsPresenceLooking()
+			}
+			if what, _ := agentCommandStepTarget(projectRoot, it); it.Kind == "command" && what == "command" {
+				return kind, "" // a command line tells the user nothing
+			}
+			return kind, strings.TrimSpace(AgentToolStepLabel(tx, projectRoot, it))
+		}
+	}
+	return BotThinks, ""
+}
+
+// botLooks reports a step that only looks at something.
+func botLooks(it *AgentRenderItem) bool {
+	switch it.Kind {
+	case "web_search", "image_view":
+		return true
+	case "mcp_tool":
+		name, _ := NormalizeControlMCPToolName(it.ToolServer, it.ToolName)
+		args := parseControlMCPJSONMap(it.Query)
+		switch name {
+		case agentproto.CtrlMCPToolBrowser:
+			return !slices.Contains([]string{"type", "select", "upload"}, jsonMapString(args, "action"))
+		case agentproto.CtrlMCPToolBotAppCall:
+			return readsOnly(jsonMapString(args, "tool"))
+		}
+		return name == agentproto.CtrlMCPToolBotApps || strings.HasSuffix(name, "_search") || strings.HasSuffix(name, "_read")
+	}
+	return false
+}
+
+// BotDoing says what a bot does in its chat right now, in a few words, and
+// whether it only thinks. Both are empty for a chat this app has not loaded.
+func (a *Controller) BotDoing(tx locales.Messages, chatSessionID string) (step string, thinking bool) {
+	sv := a.State.Sessions[chatSessionID]
+	doing, step := botPresence(tx, a.agentBlockProjectRoot("", chatSessionID), sv)
+	return step, doing == BotThinks
+}
+
+// botStepsShown caps the steps a line lists.
+const botStepsShown = 24
+
+func botStepList(tx locales.Messages, steps []string) []string {
+	if len(steps) <= botStepsShown {
+		return steps
+	}
+	return append(slices.Clone(steps[:botStepsShown]), tx.BotsDidMore(strconv.Itoa(len(steps)-botStepsShown)))
+}

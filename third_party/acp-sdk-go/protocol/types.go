@@ -22,9 +22,11 @@ const (
 	RuntimeModeReadOnly       = "read-only"
 	RuntimeModeWorkspaceWrite = "workspace-write"
 	RuntimeModeAuto           = "auto"
+	// RuntimeModeReviewed asks the host before every action that is not plain reading.
+	RuntimeModeReviewed = "reviewed"
 )
 
-// NormalizeRuntimeMode maps canonical or alias runtime modes to one of Kong's 4 canonical modes.
+// NormalizeRuntimeMode maps canonical or alias runtime modes to one of Kong's canonical modes.
 func NormalizeRuntimeMode(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case RuntimeModeReadOnly, "read_only", "readonly":
@@ -33,6 +35,8 @@ func NormalizeRuntimeMode(raw string) string {
 		return RuntimeModeWorkspaceWrite
 	case RuntimeModeAuto:
 		return RuntimeModeAuto
+	case RuntimeModeReviewed:
+		return RuntimeModeReviewed
 	case RuntimeModeFullAccess, "full_access", "danger-full-access", "":
 		return RuntimeModeFullAccess
 	default:
@@ -292,6 +296,8 @@ func PickModeForRuntime(available []string, runtimeMode string) string {
 		prefs = []string{"yolo", "full-access", "full_access", "always-approve", "always_approve", "bypasspermissions", "bypass", "agent", "code"}
 	case RuntimeModeReadOnly:
 		prefs = []string{"plan", "ask", "read-only", "read_only", "readonly"}
+	case RuntimeModeReviewed:
+		prefs = []string{"default", "normal", "agent", "code"}
 	default:
 		prefs = []string{"workspace-write", "workspace_write", "default", "normal", "edit"}
 	}

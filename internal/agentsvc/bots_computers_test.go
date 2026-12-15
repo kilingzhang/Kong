@@ -1,0 +1,233 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"kong/internal/agentproto"
+	"kong/internal/agentsvc/autoreview"
+)
+
+// otherComputers is a laptop and an old computer next to the bots' own.
+type otherComputers struct {
+	mu     sync.Mutex
+	access map[string]string
+	saves  []string
+}
+
+func (o *otherComputers) install(s *Service) {
+	s.SetBotComputers(BotComputers{
+		Find: func(host string) (agentproto.ReviewComputer, error) {
+			switch strings.ToLower(host) {
+			case "", "local", "home":
+				return agentproto.ReviewComputer{ID: "home", Name: "Studio", Here: true}, nil
+			case "laptop", "sam's laptop":
+				return agentproto.ReviewComputer{ID: "laptop", Name: "Sam's laptop"}, nil
+			}
+			return agentproto.ReviewComputer{}, errors.New("no such computer")
+		},
+		Access: func(_ context.Context, id, set string) (string, error) {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if set != "" {
+				o.saves = append(o.saves, id+"="+set)
+				o.access[id] = set
+			}
+			return o.access[id], nil
+		},
+	})
+}
+
+func (o *otherComputers) set(id, access string) {
+	o.mu.Lock()
+	o.access[id] = access
+	o.mu.Unlock()
+}
+
+func (o *otherComputers) saved() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return strings.Join(o.saves, " ")
+}
+
+// tool calls one of Kong's own tools as the bot and returns what it hears.
+func (e *reviewEnv) tool(name string, risk agentproto.CapabilityRisk, args string) <-chan error {
+	out := make(chan error, 1)
+	go func() {
+		out <- e.svc.ReviewBotTool(context.Background(), e.bot.ChatSessionID, name, risk, json.RawMessage(args))
+	}()
+	return out
+}
+
+func TestBotsAskBeforeAnotherComputer(t *testing.T) {
+	e := newReviewEnv(t)
+	laptop := &otherComputers{access: map[string]string{"laptop": agentproto.BotsAsk}}
+	laptop.install(e.svc)
+	end := e.begin(t, "check the disk of my laptop")
+	defer end()
+	answer := func(d agentproto.RequestDecision) {
+		t.Helper()
+		card := e.card(t)
+		if card.Review.Computer == nil || card.Review.Computer.Name != "Sam's laptop" || !strings.Contains(card.Review.Title, "Sam's laptop") {
+			t.Fatalf("the card: %+v", card.Review)
+		}
+		if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Looking at files there asks too, and the reviewer has no say.
+	done := e.tool("remote_exec", agentproto.CapabilityRiskWrite, `{"host":"Sam's laptop","command":["df","-h"]}`)
+	answer(agentproto.RequestDecision{Action: "accept"})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.reviews()); n != 0 {
+		t.Fatalf("the reviewer was asked %d times", n)
+	}
+	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewAllowed || row.Computer != nil {
+		t.Fatalf("row %+v", row)
+	}
+
+	// Reading a file through kong_api is work there, listing sessions is not.
+	if err := <-e.tool("kong_api", agentproto.CapabilityRiskRead, `{"action":"call","method":"agent.session.list","host":"laptop"}`); err != nil {
+		t.Fatal(err)
+	}
+	done = e.tool("kong_api", agentproto.CapabilityRiskRead, `{"action":"call","method":"fs.read","host":"laptop","params":{"path":"/etc/hosts"}}`)
+	answer(agentproto.RequestDecision{Action: "decline"})
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "said no") {
+		t.Fatalf("heard %v", err)
+	}
+
+	// Always allow opens the computer, and the reviewer takes over.
+	done = e.tool("session_start", agentproto.CapabilityRiskWrite, `{"server_id":"laptop","prompt":"fix the build"}`)
+	answer(agentproto.RequestDecision{Action: "accept", AlwaysAllow: true})
+	if err := <-done; err != nil || laptop.saved() != "laptop=free" {
+		t.Fatalf("err %v, saved %q", err, laptop.saved())
+	}
+	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewSaved || row.Computer == nil || row.Computer.Name != "Sam's laptop" {
+		t.Fatalf("row %+v", row)
+	}
+	if err := <-e.tool("session_start", agentproto.CapabilityRiskWrite, `{"server_id":"laptop","prompt":"run the tests"}`); err != nil || len(e.reviews()) != 1 {
+		t.Fatalf("err %v, %d reviews", err, len(e.reviews()))
+	}
+
+	// Never closes it, without another card.
+	laptop.set("laptop", agentproto.BotsAsk)
+	done = e.tool("remote_exec", agentproto.CapabilityRiskWrite, `{"host":"laptop","command":["uptime"]}`)
+	answer(agentproto.RequestDecision{Action: "decline", NeverAllow: true})
+	if err := <-done; err == nil || laptop.saved() != "laptop=free laptop=never" {
+		t.Fatalf("err %v, saved %q", err, laptop.saved())
+	}
+	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewDenied || row.Computer == nil || row.Computer.Name != "Sam's laptop" {
+		t.Fatalf("row %+v", row)
+	}
+	if err := <-e.tool("remote_exec", agentproto.CapabilityRiskWrite, `{"host":"laptop","command":["date"]}`); err == nil || !strings.Contains(err.Error(), "does not let Bots use Sam's laptop") {
+		t.Fatalf("heard %v", err)
+	}
+	// A computer nobody knows is the tool's to complain about.
+	if err := <-e.tool("remote_exec", agentproto.CapabilityRiskWrite, `{"host":"fridge","command":["date"]}`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBotsOnTheirOwnComputer(t *testing.T) {
+	e := newReviewEnv(t)
+	(&otherComputers{}).install(e.svc)
+	if got := e.svc.BotComputerAccess(); got.Access != agentproto.BotsFree || !got.Home {
+		t.Fatalf("a computer with bots starts as %+v", got)
+	}
+	if _, err := e.svc.SetBotComputerAccess("sometimes"); err == nil {
+		t.Fatal("an unknown setting was kept")
+	}
+	set := func(access string) {
+		t.Helper()
+		if got, err := e.svc.SetBotComputerAccess(access); err != nil || got.Access != access {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+	set(agentproto.BotsAsk)
+	end := e.begin(t, "tidy up")
+	defer end()
+	files := func(path string) agentproto.PendingRequest {
+		return agentproto.PendingRequest{Kind: agentproto.PendingRequestFileChange, SessionID: e.bot.ChatSessionID, TurnID: e.svc.activeTurn(e.bot.ChatSessionID),
+			Changes: []agentproto.FileChangeSummary{{Path: path, Kind: "add", Diff: "+x"}}}
+	}
+	shared, err := e.svc.bots.files.ensureWorkspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, yours := filepath.Join(shared, "notes.md"), filepath.Join(string(filepath.Separator), "home-of-sam", "notes.md")
+
+	// Looking and the bots' own folder never ask.
+	for _, req := range []agentproto.PendingRequest{e.command("ls -la"), files(mine)} {
+		if d := answerOf(t, e.ask(req)); d.Action != "accept" {
+			t.Fatalf("%+v: %+v", req, d)
+		}
+	}
+	for _, req := range []agentproto.PendingRequest{e.command("npm install"), files(yours)} {
+		ch := e.ask(req)
+		card := e.card(t)
+		if card.Review.Computer == nil || !card.Review.Computer.Here {
+			t.Fatalf("the card: %+v", card.Review)
+		}
+		if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, agentproto.RequestDecision{Action: "accept"}); err != nil {
+			t.Fatal(err)
+		}
+		if d := answerOf(t, ch); d.Action != "accept" {
+			t.Fatalf("%+v", d)
+		}
+	}
+	if len(e.reviews()) != 0 {
+		t.Fatal("the reviewer was asked")
+	}
+	// A service runs here, a change to Kong does not.
+	done := e.tool("service_start", agentproto.CapabilityRiskWrite, `{"name":"web","command":["npm","run","dev"]}`)
+	card := e.card(t)
+	if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, agentproto.RequestDecision{Action: "accept"}); err != nil || <-done != nil {
+		t.Fatal("the service did not start")
+	}
+	if err := <-e.tool("kong_api", agentproto.CapabilityRiskWrite, `{"action":"call","method":"agent.bots.upsert","params":{}}`); err != nil || len(e.reviews()) != 1 {
+		t.Fatalf("err %v, %d reviews", err, len(e.reviews()))
+	}
+
+	set(agentproto.BotsNever)
+	if d := answerOf(t, e.ask(e.command("npm install left-pad"))); d.Action != "decline" || !strings.Contains(strings.Join(d.Answers["reason"], ""), "does not let Bots change anything") {
+		t.Fatalf("%+v", d)
+	}
+	if d := answerOf(t, e.ask(files(mine))); d.Action != "accept" {
+		t.Fatalf("their own folder: %+v", d)
+	}
+	set(agentproto.BotsFree)
+	if d := answerOf(t, e.ask(e.command("npm install left-pad"))); d.Action != "accept" || len(e.reviews()) != 2 {
+		t.Fatalf("%+v, %d reviews", d, len(e.reviews()))
+	}
+}
+
+// A session a bot started on another computer was allowed when it started.
+// From then on only a no stops it.
+func TestBotWorkOnAnotherComputer(t *testing.T) {
+	e := newReviewEnv(t)
+	laptop := &otherComputers{access: map[string]string{"laptop": agentproto.BotsAsk}}
+	laptop.install(e.svc)
+	sess, proj, _ := e.svc.store.FindSession(e.bot.ChatSessionID)
+	sess.UserSelection.ServerID = "laptop"
+	check := func(cmd string) (*agentproto.ReviewComputer, error) {
+		a, _ := autoreview.FromRequest(e.command(cmd))
+		return e.svc.sessionComputer(context.Background(), sess, proj, a)
+	}
+	if ask, err := check("npm test"); ask != nil || err != nil {
+		t.Fatalf("%+v %v", ask, err)
+	}
+	laptop.set("laptop", agentproto.BotsNever)
+	if _, err := check("ls"); err == nil {
+		t.Fatal("looking there still works")
+	}
+}

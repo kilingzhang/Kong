@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
@@ -21,9 +22,10 @@ import (
 
 type hydratePageTransport struct {
 	mockTransport
-	turnIDs    []string
-	turnsCalls []protocol.ThreadTurnsListParams
-	itemCalls  atomic.Int64
+	turnIDs     []string
+	completedAt int64 // of every turn, in seconds
+	turnsCalls  []protocol.ThreadTurnsListParams
+	itemCalls   atomic.Int64
 }
 
 func (h *hydratePageTransport) handle(_ context.Context, req protocol.Request) (protocol.Response, error) {
@@ -62,7 +64,7 @@ func (h *hydratePageTransport) handle(_ context.Context, req protocol.Request) (
 		data := make([]any, 0, end-start)
 		for _, id := range h.turnIDs[start:end] {
 			data = append(data, map[string]any{
-				"id": id, "status": "completed", "itemsView": "notLoaded", "items": []any{},
+				"id": id, "status": "completed", "completedAt": h.completedAt, "itemsView": "notLoaded", "items": []any{},
 			})
 		}
 		resp := map[string]any{"data": data}
@@ -115,6 +117,30 @@ func newHydratePageService(t *testing.T, tr *hydratePageTransport) (*agentsvc.Se
 	t.Cleanup(func() { _ = svc.Close() })
 	proc, _, _, _ := drv.ensureProcess(context.Background())
 	return svc, drv, proc
+}
+
+// A card answered after the last turn changes nothing in the thread, so a
+// client that knows every turn still gets the last one again.
+func TestHydratePaginatedTurnsSendsTheTurnBeforeALateEventAgain(t *testing.T) {
+	now := time.Now()
+	tr := &hydratePageTransport{turnIDs: []string{"turn-2", "turn-1"}, completedAt: now.Add(-time.Minute).Unix()}
+	svc, drv, proc := newHydratePageService(t, tr)
+	known := []agentproto.KnownTurnFingerprint{{TurnID: "turn-1", Status: "completed", ItemCount: 2}, {TurnID: "turn-2", Status: "completed", ItemCount: 2}}
+	load := func() (int, int) {
+		turns, _, _, prefix := drv.hydratePaginatedTurnsWithKnown(context.Background(), proc, agentproto.Session{ID: "s-late"}, "thr-late", known)
+		return len(turns), prefix
+	}
+	event := func(at time.Time) {
+		svc.EmitSchedulerEvent("s-late", agentproto.SchedulerEventMeta{Module: agentproto.SchedulerModuleBot, EventKind: agentproto.BotEventHandover, Title: "Sign in", CreatedAtMs: at.UnixMilli()})
+	}
+	event(now.Add(-time.Hour))
+	if turns, prefix := load(); turns != 0 || prefix != 2 {
+		t.Fatalf("with nothing new: %d turns, prefix %d", turns, prefix)
+	}
+	event(now)
+	if turns, prefix := load(); turns != 1 || prefix != 1 {
+		t.Fatalf("with a late event: %d turns, prefix %d", turns, prefix)
+	}
 }
 
 func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {

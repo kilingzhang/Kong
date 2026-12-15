@@ -84,16 +84,7 @@ func (w *Controller) RenderLeafHeaderArea(c *ui.Context, hc *leafHeaderCtx) {
 
 	includesSidebarToggle := blk.ID == w.NavA.CompactTogglePane
 	bar := c.TitleBar()
-	controlInset := float32(116)
-	if !w.IsDesktopPlatform() {
-		controlInset = w.TouchControlSize(c, 28) + 8
-	} else if w.host.FullScreen() {
-		controlInset = 40
-	} else if bar.Left > 0 {
-		controlInset = max(controlInset, max(float32(bar.Left)+8, 84)+36)
-	} else if bar.Right > 0 {
-		controlInset = 88
-	}
+	controlInset := w.titleBarInset(c)
 	left := float32(14)
 	if !isTiled {
 		left = 10
@@ -300,8 +291,6 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 			}
 		} else if hc.mode.isDockedWBChat {
 			w.renderDockedWorkbenchChatHeaderTitle(c, hc, proj, hasProj)
-		} else if bot, isBot := w.botHeaderInfo(blk); isBot {
-			w.renderBotChatHeaderTitle(c, hc, bot)
 		} else if blk.Kind == kit.BlockKindAgentChat && hasProj {
 			showBadge := leafW <= 0 || leafW >= 95
 			showName := !(w.NavA.PhoneWorkspace || (leafW > 0 && (leafW < 180 || (showHeaderActions && leafW < 280) || (isCreationPane && creationW > 0 && creationW < 460))))
@@ -436,40 +425,5 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				})
 			}
 		}
-	})
-}
-
-func (w *Controller) botHeaderInfo(blk *kit.UIBlock) (BotHeaderInfo, bool) {
-	if blk == nil || blk.Kind != kit.BlockKindAgentChat || blk.SessionID == "" {
-		return BotHeaderInfo{}, false
-	}
-	return w.host.BotHeaderInfo(blk.SessionID)
-}
-
-// renderBotChatHeaderTitle shows the bot's avatar, name, and role in place of
-// the project and session crumbs. Pressing it opens the bot page.
-func (w *Controller) renderBotChatHeaderTitle(c *ui.Context, hc *leafHeaderCtx, bot BotHeaderInfo) {
-	t, p, m, tx := hc.t, hc.p, hc.m, hc.tx
-	blk := hc.blk
-	btn := ui.ButtonBase(c.Key("hdr-bot-"+blk.ID)).Height(kit.WorkspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(6).
-		AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(bot.Name).Description(bot.Role).Tooltip(tx.BotsActivity())
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if kit.TouchHover(c, btn) {
-		btn.Background(p.Hover)
-	}
-	kit.ApplyTouchPressScale(c, btn, 0.96, kit.MotionDisabled(w.host.Motion(), c))
-	showRole := bot.Role != "" && !w.NavA.PhoneWorkspace && (hc.leafW <= 0 || hc.leafW >= 320)
-	btn.Children(func() {
-		kit.RenderPixelBotAvatar(c, bot.AvatarSeed, 18, t.Dark, p, bot.Dimmed)
-		ui.Text(c, bot.Name).FontSize(m.FontSize).FontWeight(500).TextColor(hc.hdrTextColor).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-		if showRole {
-			ui.Text(c, bot.Role).FontSize(m.FontSize).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
-		}
-	})
-	sessID := blk.SessionID
-	btn.OnClick(func() {
-		w.TouchHapticSelection(c)
-		w.host.OpenBotActivity(sessID)
 	})
 }

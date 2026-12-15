@@ -11,26 +11,28 @@ import (
 	"kong/internal/agentproto"
 )
 
-// A heartbeat watches the user's sessions on every computer. Each Kong server
-// keeps a live copy of the session list of every other computer it links to
-// (kongd's peer hub), so the bot's home server compares those sessions too,
-// at no cost to the other computers. A computer that is not connected keeps
-// the list it last sent, so its sessions do not look new when it comes back.
+// Bots watch the user's sessions on every computer. Each Kong server keeps a
+// live copy of the session list of every other computer it links to (kongd's
+// peer hub), so the bot's home server compares those sessions too, at no cost
+// to the other computers. A computer that is not connected keeps the list it
+// last sent, so its sessions do not look new when it comes back.
 
 // PeerSessions is another of the user's computers and its sessions.
 type PeerSessions struct {
 	HostID   string
 	Name     string
 	Sessions []agentproto.Session
+	Projects []agentproto.Project
 }
 
-// computerSession is a session and the computer it is on, empty for this one.
+// computerSession is a session, its project's name, and the computer it is on, empty for this one.
 type computerSession struct {
 	agentproto.Session
 	computer string
+	project  string
 }
 
-// SetPeerSessions gives heartbeats the user's other computers to watch.
+// SetPeerSessions gives bots the user's other computers to watch.
 func (s *Service) SetPeerSessions(fn func() []PeerSessions) {
 	m := s.bots
 	m.mu.Lock()
@@ -38,16 +40,42 @@ func (s *Service) SetPeerSessions(fn func() []PeerSessions) {
 	m.mu.Unlock()
 }
 
-// heartbeatSessions lists the sessions heartbeats watch: this computer's,
-// then those on the user's other computers.
-func (s *Service) heartbeatSessions() []computerSession {
+// watchedSessions lists the sessions bots watch: this computer's, then those
+// on the user's other computers.
+func (s *Service) watchedSessions() []computerSession {
 	var out []computerSession
-	for _, sess := range s.Index().Sessions {
-		if heartbeatWatchesSession(sess) {
-			out = append(out, computerSession{Session: sess})
+	snap := s.Index()
+	names := botProjectNames(snap.Projects)
+	for _, sess := range snap.Sessions {
+		if botWatchesSession(sess) {
+			out = append(out, computerSession{Session: sess, project: names[sess.ProjectID]})
 		}
 	}
-	return append(out, s.peerComputerSessions(out, heartbeatWatchesSession)...)
+	return append(out, s.peerComputerSessions(out, botWatchesSession)...)
+}
+
+func botProjectNames(projects []agentproto.Project) map[string]string {
+	names := make(map[string]string, len(projects))
+	for _, p := range projects {
+		names[p.ID] = p.Name
+	}
+	return names
+}
+
+// thisComputerName is how the user knows the computer this server runs on.
+func (s *Service) thisComputerName() string {
+	m := s.bots
+	m.mu.Lock()
+	devices := m.devices
+	m.mu.Unlock()
+	if devices != nil {
+		for _, d := range devices() {
+			if d.Self {
+				return d.Name
+			}
+		}
+	}
+	return ""
 }
 
 // peerComputerSessions lists the sessions keep accepts on the user's other
@@ -67,12 +95,13 @@ func (s *Service) peerComputerSessions(have []computerSession, keep func(agentpr
 	var out []computerSession
 	for _, peer := range peers() {
 		name := firstNonEmptyString(strings.TrimSpace(peer.Name), peer.HostID)
+		projects := botProjectNames(peer.Projects)
 		for _, sess := range peer.Sessions {
 			if seen[sess.ID] || !keep(sess) {
 				continue
 			}
 			seen[sess.ID] = true
-			out = append(out, computerSession{Session: sess, computer: name})
+			out = append(out, computerSession{Session: sess, computer: name, project: projects[sess.ProjectID]})
 		}
 	}
 	return out
@@ -151,23 +180,15 @@ func mergePeerSearchHits(hits []sessionSearchHit, peers []PeerSearch, limit int)
 	return hits, unsearched
 }
 
-// botSeesEveryComputer reports whether caller is a bot's chat or decision
-// chat, whose session tools reach every project on every computer.
-func botSeesEveryComputer(caller agentproto.Session) bool {
-	return caller.IsBotChat() || caller.IsBotDecisionChat()
+// NotePeerSessionsChanged has bots look at the sessions soon, after another
+// computer sent changes to its own.
+func (s *Service) NotePeerSessionsChanged() {
+	s.noteBotSessionChange()
 }
 
-// NotePeerSessionWaiting asks for an early heartbeat after a session on
-// another computer started waiting on the user, as one here does.
-func (s *Service) NotePeerSessionWaiting(sess agentproto.Session) {
-	if heartbeatWatchesSession(sess) {
-		s.requestBotHeartbeatNudge()
-	}
-}
-
-// SessionSeesEveryComputer reports whether sessionID is a bot's chat or
-// decision chat, whose session tools reach the user's other computers.
+// SessionSeesEveryComputer reports whether sessionID is a bot's chat, whose
+// session tools reach every project on every one of the user's computers.
 func (s *Service) SessionSeesEveryComputer(sessionID string) bool {
 	caller, _, ok := s.store.FindSessionAny(strings.TrimSpace(sessionID))
-	return ok && botSeesEveryComputer(caller)
+	return ok && caller.IsBotChat()
 }

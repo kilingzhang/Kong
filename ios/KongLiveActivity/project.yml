@@ -13,12 +13,15 @@ targets:
     sources:
       - path: KongAgentActivityAttributes.swift
       - path: KongLiveActivityWidget.swift
+      - path: KongTimerActivity.swift
     entitlements:
       path: Entitlements.plist
     dependencies:
       - sdk: WidgetKit.framework
       - sdk: ActivityKit.framework
       - sdk: SwiftUI.framework
+      - sdk: AlarmKit.framework
+        weak: true
     settings:
       base:
         INFOPLIST_FILE: Info.plist

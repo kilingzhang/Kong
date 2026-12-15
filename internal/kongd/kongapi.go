@@ -18,13 +18,10 @@ import (
 	"kong/internal/kongproto"
 )
 
-// kong_api is the assistant's way to do anything the user can do in the
-// Kong app. It follows OpenClaw's owner-only `openclaw` tool, one tool that
-// covers the whole control plane (config, agents, models, channels, restart)
-// for the owner's main agent while sub-agents never get it
-// (src/agents/tools/openclaw-delegate-tool.ts, src/security/dangerous-tools.ts).
+// kong_api is a bot's way to do anything the user can do in the Kong app.
 // Kong's control plane is its RPC method table, so the tool finds, describes,
-// and calls those methods, on this computer or another of the user's.
+// and calls those methods, on this computer or another of the user's. Auto
+// Review checks every change before it gets here.
 
 // kongAPIParamsJSON holds each callable method's parameters as JSON Schema,
 // generated from the handlers' source by TestKongAPIParamsAreCurrent.
@@ -41,9 +38,12 @@ const kongAPIResultLimit = 48 << 10
 // tickets for live connections, and calls forwarded for an attached
 // workspace. The wsfs file-sync protocol is wiring too. server.stop is left
 // out as well: a stopped Kong stays stopped until someone at that computer
-// opens it again. kong_api never calls them.
+// opens it again. Answering an offer, changing Auto Review, and saying how bots
+// may use a computer are the user's alone, and so are sending a draft, taking
+// over a bot's browser, and saving a key. kong_api never calls them.
 func kongAPIPlumbing(method string) bool {
-	return kongAPIWiring[method] || strings.HasPrefix(method, "wsfs.")
+	// Apps have a tool of their own, which never takes a key.
+	return kongAPIWiring[method] || strings.HasPrefix(method, "wsfs.") || strings.HasPrefix(method, "agent.apps.")
 }
 
 var kongAPIWiring = map[string]bool{
@@ -60,7 +60,18 @@ var kongAPIWiring = map[string]bool{
 	"terminal.ticket": true, "portfwd.ticket": true, "remotehost.ticket": true,
 	"workspace.loopback_ticket": true, "device.hub_ticket": true,
 	"remotehost.capture.start": true, "remotehost.capture.stop": true,
-	"workspace.capability": true, "server.stop": true,
+	"workspace.capability": true, "server.stop": true, "agent.bots.offers.answer": true,
+	"agent.bots.presence": true, "agent.bots.review.save": true, "agent.bots.drafts.answer": true,
+	"agent.bots.device.answer": true, "agent.bots.computer.access": true,
+	"agent.bots.secrets.save": true, "agent.bots.secrets.remove": true, "agent.bots.screens.frame": true,
+	"agent.bots.screens.input": true, "agent.bots.screens.take": true,
+}
+
+// kongAPIForUser names the methods that answer or write as the user. Aimed
+// at a session Auto Review watches, they would let a bot allow its own
+// actions or put words in the user's mouth.
+var kongAPIForUser = map[string]bool{
+	"agent.request.respond": true, "agent.turn.start": true, "agent.turn.enqueue": true, "agent.turn.steer": true,
 }
 
 // kongAPICallableMethods lists the declared methods kong_api may call.
@@ -89,14 +100,14 @@ var schemaKongAPI = json.RawMessage(`{"type":"object","properties":{` +
 	`"method":{"type":"string","description":"For describe and call: the operation, such as agent.bots.upsert."},` +
 	`"params":{"type":"object","description":"For call: the operation's parameters, as describe shows them."},` +
 	`"host":{"type":"string","description":"For call: the computer to run it on, by name or ID. Leave it out for this computer."},` +
-	`"why":{"type":"string","maxLength":200,"description":"For call: one line for the user saying what this changes. Kong shows it when it asks them first."}` +
+	`"why":{"type":"string","maxLength":200,"description":"For call: one line saying what this changes and why."}` +
 	`},"required":["action"],"additionalProperties":false}`)
 
-const kongAPIDescription = "Do anything the user can do in the Kong app, on this computer or another of theirs: bots (including new ones), projects, sessions, scheduled tasks, settings, providers and models, devices, the network, and updates. " +
+const kongAPIDescription = "Do anything the user can do in the Kong app, on this computer or another of theirs: bots (including new ones, and other bots' routines), projects, sessions, scheduled tasks, settings, providers and models, devices, the network, and updates. " +
 	"Find the operation, describe it to see its parameters, then call it. Prefer your other tools when one fits. " +
-	"Looking is free. A change in a turn the user did not start waits for the user's OK, so give a one-line why."
+	"Looking is free. Kong may ask the user before a change, so give a one-line why."
 
-// registerKongAPITool offers kong_api to the assistant's chat only.
+// registerKongAPITool offers kong_api in every bot's own chat, but not in the work a bot starts.
 func (s *Server) registerKongAPITool(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 	_ = gw.RegisterTool(ctrlmcp.ToolDecl{
 		Name:          ctrlmcp.ToolKongAPI,
@@ -106,11 +117,10 @@ func (s *Server) registerKongAPITool(gw *ctrlmcp.Gateway, svc *agentsvc.Service)
 		Risk:          agentproto.CapabilityRiskWrite,
 		CLIExposed:    false,
 		InputSchema:   schemaKongAPI,
-		ExposeToModel: func(sess *agentproto.Session) bool { return svc.IsAssistantChat(sess) },
+		ExposeToModel: func(sess *agentproto.Session) bool { return sess != nil && sess.IsBotChat() },
 		ResolveRisk:   kongAPIRisk,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
-		// Kong asks the user itself before a change nobody asked for; an
-		// engine prompt on top would ask twice, or stall a heartbeat.
+		// Auto Review checks each change, so an engine prompt would ask twice.
 		NoEnginePrompt: true,
 	}, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return s.handleKongAPI(ctx, svc, caller.SessionID, args)
@@ -131,8 +141,8 @@ func (s *Server) handleKongAPI(ctx context.Context, svc *agentsvc.Service, sessi
 	// The gateway checks exposure, but a call can reach a handler another
 	// way, so the handler checks the caller again.
 	sess, _, ok := svc.FindSessionAny(sessionID)
-	if !ok || !svc.IsAssistantChat(&sess) {
-		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "kong_api is only for the user's assistant")
+	if !ok || !sess.IsBotChat() {
+		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "kong_api is only for a bot's own chat")
 	}
 	var in kongAPIArgs
 	if err := json.Unmarshal(args, &in); err != nil {
@@ -144,7 +154,7 @@ func (s *Server) handleKongAPI(ctx context.Context, svc *agentsvc.Service, sessi
 	case "describe":
 		return s.kongAPIDescribe(strings.TrimSpace(in.Method))
 	case "call":
-		return s.kongAPICall(ctx, svc, sess, in)
+		return s.kongAPICall(ctx, svc, in)
 	}
 	return nil, kongAPIError("bad_request", "action must be find, describe, or call")
 }
@@ -246,8 +256,7 @@ func (s *Server) kongAPIDescribe(method string) (json.RawMessage, error) {
 	return json.Marshal(out)
 }
 
-func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, sess agentproto.Session, in kongAPIArgs) (json.RawMessage, error) {
-	sessionID := sess.ID
+func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, in kongAPIArgs) (json.RawMessage, error) {
 	method := strings.TrimSpace(in.Method)
 	if _, err := kongAPICallable(method); err != nil {
 		return nil, err
@@ -256,33 +265,17 @@ func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, sess ag
 	if len(params) == 0 || string(params) == "null" {
 		params = json.RawMessage(`{}`)
 	}
-	changes := kongproto.MethodChanges(method)
-	if changes && agentproto.NormalizeRuntimeMode(sess.RuntimeMode) != agentproto.RuntimeModeFullAccess {
-		// The runtime mode is the limit the user set for the assistant, and
-		// changes to Kong reach past any workspace.
-		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "changes in Kong need full access; the user can raise it in the assistant's settings under Advanced")
+	if kongAPIForUser[method] && !mayActForUser(svc, params, in.Host) {
+		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "only the user can answer or write there")
 	}
-	if changes && !svc.TurnUserDirected(sessionID) {
-		// The user did not ask in this turn: they decide on the change.
-		why := strings.TrimSpace(in.Why)
-		if why == "" {
-			spec, _ := kongproto.LookupMethod(method)
-			why = kongAPIFirstNonEmpty(spec.Description, method)
-		}
-		summary, _ := json.Marshal(map[string]any{"method": method, "params": params, "host": in.Host})
-		approved, err := svc.RequestCapabilityConfirmation(ctx, sessionID, ctrlmcp.ToolKongAPI, why, string(summary))
-		if err != nil {
-			return nil, err
-		}
-		if !approved {
-			return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "the user declined this change")
-		}
+	if method == "agent.bots.upsert" && turnsDraftsOff(params) {
+		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "only the user can turn drafts off, in the menu of a draft")
 	}
 	raw, err := s.kongAPIRun(ctx, method, params, in.Host)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"method": method, "changes": changes}
+	out := map[string]any{"method": method, "changes": kongproto.MethodChanges(method)}
 	if len(raw) > kongAPIResultLimit {
 		out["result_truncated"] = true
 		out["result_preview"] = string(raw[:kongAPIResultLimit])
@@ -290,6 +283,29 @@ func (s *Server) kongAPICall(ctx context.Context, svc *agentsvc.Service, sess ag
 		out["result"] = raw
 	}
 	return json.Marshal(out)
+}
+
+// turnsDraftsOff reports whether a change to a bot would let it send without a draft.
+func turnsDraftsOff(params json.RawMessage) bool {
+	var in agentproto.BotUpsertInput
+	return json.Unmarshal(params, &in) == nil && in.DraftsOff != nil && *in.DraftsOff
+}
+
+// mayActForUser reports whether a bot may answer or write as the user in the
+// session that params name: one on this computer that is no bot's.
+func mayActForUser(svc *agentsvc.Service, params json.RawMessage, host string) bool {
+	var in struct {
+		SessionID string `json:"session_id"`
+		Camel     string `json:"sessionId"`
+	}
+	if strings.TrimSpace(host) != "" || json.Unmarshal(params, &in) != nil {
+		return false
+	}
+	if in.SessionID != "" && in.Camel != "" && in.SessionID != in.Camel {
+		return false
+	}
+	sess, _, ok := svc.FindSessionAny(kongAPIFirstNonEmpty(in.SessionID, in.Camel))
+	return ok && sess.BotID == ""
 }
 
 // kongAPIRun runs one method on this computer, as the user at its desktop
@@ -313,7 +329,7 @@ func (s *Server) kongAPIRun(ctx context.Context, method string, params json.RawM
 	}
 	uid := os.Getuid()
 	p := kongproto.Principal{Kind: kongproto.PrincipalKindLocal, Transport: "unix", Path: "unix", Display: "Assistant", UID: &uid}
-	caller := newClientState("assistant-"+randomHex(6), p, nil, nil)
+	caller := newClientState("bot-"+randomHex(6), p, nil, nil)
 	// Drop whatever the call attached the throwaway client to.
 	defer s.releaseClient(caller, nil)
 	out, apiErr := s.kongAPIDispatch(ctx, caller, p, method, params)

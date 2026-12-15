@@ -220,6 +220,18 @@ type Host interface {
 	OpenSettings()
 	CloseSettingsWindow()
 	ShowMainWindow()
+	Bots() *agentchat.BotsController
+	// SendToPrimaryBot sends text to the primary bot's chat as the user's
+	// message and shows that chat. It reports whether it sent.
+	SendToPrimaryBot(text string) bool
+	// MeetBot opens the chat of a new bot, which the user names and dresses there.
+	MeetBot()
+	// BotAlerts says whether this is a phone bots can alert, and whether the
+	// system keeps those alerts from it.
+	BotAlerts() (shown, refused bool)
+	OpenBotAlertSettings()
+	// SetBotAlertsOff stops or resumes the alerts of every bot on this phone.
+	SetBotAlertsOff(off bool)
 	BindActivePaneToSession(sessionID string)
 	BackOffset() *ui.Point
 	QueueToast(kind, title, body string)
@@ -330,9 +342,6 @@ type Host interface {
 	SetScheduledTasksError(serverID, errMsg string)
 	ScheduledTasksServerIDs() []string
 	DestinationSessionsForProject(serverID, rawProjectID string) []agentproto.Session
-	// BotRoutineInfo names the bot a routine belongs to ("" when unknown) and
-	// reports whether the bot works in its own folder rather than a project.
-	BotRoutineInfo(serverID, botID string) (name string, ownFolder bool)
 	RefreshScheduledTasksAsync(serverID string)
 	UpsertScheduledTaskAsync(serverID string, input agentproto.ScheduledTaskUpsertInput, onDone func(agentproto.ScheduledTask, error))
 	SetScheduledTaskEnabledAsync(serverID, taskID string, enabled bool, onDone func(agentproto.ScheduledTask, error))

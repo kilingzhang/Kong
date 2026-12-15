@@ -3,7 +3,9 @@ package mobile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -233,6 +235,24 @@ func TestLiveActivityTokenSyncAndUnregister(t *testing.T) {
 	})
 	if unregs != 1 {
 		t.Fatalf("expected unregister on inactive empty token, got %d", unregs)
+	}
+}
+
+// Turning alerts off has the computers forget the phone's token. Turning them
+// on again hands it back.
+func TestAlertTokenFollowsTheSwitch(t *testing.T) {
+	ctrl := NewController(&fakeMobileHost{stateDir: t.TempDir(), mesh: MeshSnapshot{ServerConnected: true}})
+	var regs []string
+	ctrl.LiveActivity.TestRegisterHook = func(_ string, in kongrpc.LiveActivityRegisterInput) error {
+		regs = append(regs, fmt.Sprintf("%s off=%v", in.AlertToken, in.AlertsOff))
+		return nil
+	}
+	ctrl.SetAlertsOff(true) // nothing is registered yet, so there is nothing to forget
+	ctrl.SetAlertToken("ABCD", true)
+	ctrl.SetAlertsOff(false)
+	ctrl.SyncLiveActivityTokensToAllServers()
+	if want := []string{" off=true", "abcd off=false"}; !slices.Equal(regs, want) {
+		t.Fatalf("registrations = %q, want %q", regs, want)
 	}
 }
 

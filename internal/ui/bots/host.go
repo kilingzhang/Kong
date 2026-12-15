@@ -1,14 +1,13 @@
-// Package bots renders the assistant's introduction, the Activity panel with
-// its settings, the extra bot dialog, and the bot confirmations.
+// Package bots draws the Bots side of the app: the list of the user's Bots,
+// the meeting with a new one, a Bot's profile with its screen and routines, the
+// full view of that screen, and the apps Bots use. The chats themselves are
+// drawn by the chat package.
 package bots
 
 import (
-	"math/rand/v2"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -20,276 +19,122 @@ type Host interface {
 	Bots() *agentchat.BotsController
 	Motion() int
 	Material() int
-	UseTouchUI(c *ui.Context) bool
+	Viewport() kit.ViewportProfile
+	ShortcutDisplayFor(id string) string
 	TouchControlSize(c *ui.Context, desktop float32) float32
 	TouchHapticSelection(c *ui.Context)
-	MonoFontFamily() string
 	ConfigureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element, maxDesktopW float32) (bool, float32)
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
+	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
 	// AttachAdaptiveMenuButtonLazy gives btn a popup menu on desktop and an action sheet on the phone.
 	AttachAdaptiveMenuButtonLazy(c *ui.Context, p kit.Palette, btn ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
-	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
-	// RenderModelRuntimeFields draws the shared Model and Runtime mode fields.
-	RenderModelRuntimeFields(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts)
+	// AttachAdaptiveContextMenuLazy opens the same menus on a right click or a long press.
+	AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette, el ui.Element, key, title string, buildItems func() []kit.ActionSheetItem)
 	// ConnectedServerIDs lists hosts a bot can live on, the local host first.
 	ConnectedServerIDs() []string
 	ServerLabel(serverID string) string
 	// DefaultEngine is the engine a new session on serverID starts with.
 	DefaultEngine(serverID string) string
-	EngineLabel(tx locales.Messages, engine string) string
+	MonoFontFamily() string
 	// UILanguage is the app's current language tag, such as "en" or "zh-Hans".
 	UILanguage() string
-	// UserProjectsOnServer lists a host's user projects with qualified IDs.
-	UserProjectsOnServer(serverID string) []agentproto.Project
-	// OpenSession shows a session: in the current pane on desktop, full screen on the phone.
+	// OpenSession shows a Bot's chat, full screen on the phone.
 	OpenSession(qualifiedSessionID string)
-	// SessionHasActiveWork reports whether a session, by qualified ID, is
-	// running a turn or about to.
-	SessionHasActiveWork(qualifiedSessionID string) bool
-	// BotChatLiveLabel is what the bot chat's live row says while a routine
-	// runs there; ok is false otherwise.
-	BotChatLiveLabel(tx locales.Messages, qualifiedSessionID string) (label string, ok bool)
-	// BotWorkSessions lists sessions with this BotID, newest first, with qualified IDs.
-	BotWorkSessions(serverID, botID string) []agentproto.Session
-	SessionTitleText(title string) string
-	// SessionMeta names where a session runs: its project and engine.
-	SessionMeta(tx locales.Messages, sess agentproto.Session) string
+	// OpenMeeting shows the chat without a Bot, where a Bot to be says hello.
+	OpenMeeting()
+	// InMeeting reports whether that shows now.
+	InMeeting() bool
+	// ShownChat is the Bot's chat the user looks at, "" for none.
+	ShownChat() string
+	// Doing says what a Bot does in its chat right now, in a few words, and
+	// whether it only thinks.
+	Doing(chatSessionID string) (step string, thinking bool)
+	// DraftInChat opens a chat with text in its composer, ready to finish and send.
+	DraftInChat(chatSessionID, text string)
+	// PickPicture asks the user for one image file and returns its bytes.
+	PickPicture(onPick func(data []byte))
 	QueueToast(kind, title, detail string)
+	// SetSessionUnread marks a chat read or unread by hand.
+	SetSessionUnread(qualifiedSessionID string, unread bool)
+	// AskForAlerts asks, once, to let bots alert this phone. The desktop asks
+	// when a bot first has something to say.
+	AskForAlerts()
+	// AlertsRefused says that the system keeps bots' alerts from this phone,
+	// which OpenAlertSettings can change.
+	AlertsRefused() bool
+	OpenAlertSettings()
 	FormatError(err error) string
-	// BotRoutines lists the bot's routines from the scheduled task cache,
-	// oldest first, and the host's time zone for their schedules.
-	BotRoutines(serverID, botID string) (tasks []agentproto.ScheduledTask, timeZone string)
-	// OpenRoutineEditor opens the scheduled task editor for one of the bot's
-	// routines over the workspace.
-	OpenRoutineEditor(serverID, botID string, task agentproto.ScheduledTask)
-	UpsertRoutineAsync(serverID string, in agentproto.ScheduledTaskUpsertInput, onDone func(error))
-	SetRoutineEnabledAsync(serverID, taskID string, enabled bool, onDone func(error))
-	RunRoutineNowAsync(serverID, taskID string, onDone func(error))
-	DeleteRoutineAsync(serverID, taskID string, onDone func(error))
 }
 
-// Controller owns the bot dialogs and the per-bot Activity state.
+// Controller owns what the Bots side shows beside the chats.
 type Controller struct {
-	host   Host
-	Intro  IntroState
-	Create CreateState
-	Delete DeleteState
-	Raise  RaiseState
-	pages  map[string]*PageState
+	host Host
+	// roster is the list of Bots, and moods what each of them acts out.
+	roster rosterState
+	moods  map[string]*moodState
+	// meet is a Bot the user is about to get.
+	meet       *meeting
+	meetScroll ui.ScrollState
+	// profileOpen shows the profile beside the chats. pages keep what each
+	// Bot's shows.
+	profileOpen bool
+	pages       map[string]*pageState
+	// screen is the full view of a Bot's screen, previewBox the small one it
+	// grows out of, and bitmaps the pictures in both.
+	screen     screenView
+	previewBox ui.Handle
+	bitmaps    map[string]*screenBitmap
+
+	choose  chooseState
+	confirm confirmState
+	prompt  promptState
+	apps    appsState
+	// copied is the value a Copy button took last.
+	copied   string
+	copiedAt time.Time
 }
 
 // New creates the bots UI controller.
-func New(h Host) *Controller {
-	return &Controller{host: h, pages: map[string]*PageState{}}
-}
+func New(h Host) *Controller { return &Controller{host: h, pages: map[string]*pageState{}} }
 
-// DeleteState is the delete confirmation.
-type DeleteState struct {
-	Open     bool
-	ServerID string
-	BotID    string
-	Name     string
-	Deleting bool
-}
-
-// RaiseState confirms giving an existing bot a broader runtime mode.
-type RaiseState struct {
-	Open     bool
-	ServerID string
-	Input    agentproto.BotUpsertInput
-	onDone   func(error)
-}
-
-// Activity panel views.
-const (
-	ViewActivity = "activity"
-	ViewSettings = "settings"
-)
-
-// PageState is one bot's Activity panel: which view shows, and its editors.
-type PageState struct {
-	View         string
-	AdvancedOpen bool
-	Instr        InstructionsState
-	Routines     RoutinesState
-	Settings     SettingsDraft
-	Scroll       ui.ScrollState
-}
-
-// InstructionsState edits BOT.md under Advanced.
-type InstructionsState struct {
-	Loaded   bool
-	Loading  bool
-	Text     string
-	Base     string
-	Revision int64
-	Saving   bool
-	Err      string
-	Conflict bool
-	SavedAt  time.Time
-}
-
-// Dirty reports unsaved edits.
-func (s *InstructionsState) Dirty() bool { return s.Loaded && s.Text != s.Base }
-
-// RoutinesState tracks routine rows waiting on the host and the delete
-// confirmation.
-type RoutinesState struct {
-	Busy        map[string]bool
-	DeleteOpen  bool
-	DeleteID    string
-	DeleteTitle string
-	Deleting    bool
-}
-
-func (st *RoutinesState) setBusy(taskID string, busy bool) {
-	if st.Busy == nil {
-		st.Busy = make(map[string]bool)
-	}
-	if busy {
-		st.Busy[taskID] = true
-	} else {
-		delete(st.Busy, taskID)
-	}
-}
-
-func pageKey(serverID, botID string) string { return serverID + "/" + botID }
-
-func (ctl *Controller) page(e agentchat.BotEntry) *PageState {
-	k := pageKey(e.ServerID, e.ID)
-	st := ctl.pages[k]
-	if st == nil {
-		st = &PageState{View: ViewActivity}
-		ctl.pages[k] = st
-	}
-	return st
-}
-
-// ShowActivity resets a bot's panel to its Activity view, so opening it from
-// the chat header or a menu never lands on a settings page left open earlier.
-func (ctl *Controller) ShowActivity(chatSessionID string) {
-	e, ok := ctl.host.Bots().FindByChat(chatSessionID)
-	if !ok {
-		return
-	}
-	st := ctl.page(e)
-	st.View = ViewActivity
-	st.Scroll = ui.ScrollState{}
-}
-
-// newAvatarSeed picks a non-zero seed; zero asks the server to pick.
-func newAvatarSeed() uint64 {
-	for {
-		if v := rand.Uint64(); v != 0 {
-			return v
-		}
-	}
-}
-
-func runtimeModeLabel(tx locales.Messages, mode string) string {
-	switch agentproto.NormalizeRuntimeMode(mode) {
-	case agentproto.RuntimeModeReadOnly:
-		return tx.AgentSandboxReadOnly()
-	case agentproto.RuntimeModeAuto:
-		return tx.AgentSandboxAuto()
-	case agentproto.RuntimeModeFullAccess:
-		return tx.AgentSandboxFullAccess()
-	}
-	return tx.AgentSandboxWorkspaceWrite()
-}
-
-// projectOptions lists "Its own folder" and the host's user projects with raw IDs.
-func (ctl *Controller) projectOptions(tx locales.Messages, serverID string) []kit.SelectOption {
-	opts := []kit.SelectOption{{Value: "", Label: tx.BotsOwnFolder()}}
-	for _, proj := range ctl.host.UserProjectsOnServer(serverID) {
-		_, raw := kit.SplitServerEntityID(proj.ID)
-		opts = append(opts, kit.SelectOption{Value: raw, Label: kit.ProjectDisplayName(tx, proj)})
-	}
-	return opts
-}
-
-// entryInput is the bot's current settings as an update, for one-field changes.
-func entryInput(e agentchat.BotEntry) agentproto.BotUpsertInput {
-	projectID := ""
-	if !e.OwnProject {
-		_, projectID = kit.SplitServerEntityID(e.ProjectID)
-	}
-	return agentproto.BotUpsertInput{
-		ID:          e.ID,
-		Name:        e.Name,
-		Role:        e.Role,
-		AvatarSeed:  e.AvatarSeed,
-		Profile:     agentproto.NormalizeExecutionProfile(e.Profile),
-		ProjectID:   projectID,
-		RuntimeMode: agentproto.NormalizeRuntimeMode(e.RuntimeMode),
-		DecidesFor:  e.DecidesFor,
-		QuietHours:  e.QuietHours,
-		Enabled:     e.Enabled,
-	}
-}
-
-// SetEnabled pauses or resumes a bot.
-func (ctl *Controller) SetEnabled(serverID, botID string, enabled bool) {
-	e, ok := ctl.host.Bots().Find(serverID, botID)
-	if !ok {
-		return
-	}
-	in := entryInput(e)
-	in.Enabled = enabled
-	ctl.host.Bots().UpsertAsync(e.ServerID, in, func(_ agentproto.BotView, err error) {
-		if err != nil {
-			ctl.host.QueueToast("error", e.Name, ctl.host.FormatError(err))
-		}
-	})
-}
-
-// save sends an update and asks first when it raises the runtime mode.
-func (ctl *Controller) save(e agentchat.BotEntry, in agentproto.BotUpsertInput, onDone func(error)) {
-	if agentproto.RuntimeModeRank(in.RuntimeMode) > agentproto.RuntimeModeRank(e.RuntimeMode) && !in.Confirmed {
-		ctl.Raise = RaiseState{Open: true, ServerID: e.ServerID, Input: in, onDone: onDone}
-		return
-	}
-	ctl.host.Bots().UpsertAsync(e.ServerID, in, func(_ agentproto.BotView, err error) {
-		if onDone != nil {
-			onDone(err)
-		}
-	})
-}
-
-// RenderOverlays draws the introduction, extra bot, delete, and runtime mode dialogs.
+// RenderOverlays draws what lies over the window: the full view of a screen,
+// and whichever dialog is open.
 func (ctl *Controller) RenderOverlays(c *ui.Context, p kit.Palette) {
-	if ctl.Intro.Open {
-		ctl.renderIntroDialog(c, p)
+	if kit.IsPhoneWorkspace(c) {
+		ctl.renderPhoneProfile(c, p)
 	}
-	if ctl.Create.Open {
-		ctl.renderCreateDialog(c, p)
+	if ctl.screen.open {
+		ctl.renderScreen(c, p)
 	}
-	if ctl.Delete.Open {
-		ctl.renderDeleteDialog(c, p)
+	if ctl.choose.open {
+		ctl.renderChoose(c, p)
 	}
-	if ctl.Raise.Open {
-		ctl.renderRaiseDialog(c, p)
+	if ctl.apps.open {
+		ctl.renderApps(c, p)
+	}
+	if ctl.prompt.open {
+		ctl.renderPrompt(c, p)
+	}
+	if ctl.confirm.open {
+		ctl.renderConfirm(c, p)
 	}
 }
 
-func dialogChrome(t *ui.Theme) (scrim, shadow, border float32) {
-	scrim, shadow, border = .30, .26, .12
-	if t.Dark {
-		scrim, shadow, border = .58, .54, .16
+// glass reports that the window's material shows behind the chats. The phone's
+// pages are solid.
+func (ctl *Controller) glass(c *ui.Context) bool {
+	return ctl.host.Material() == 0 && !kit.IsPhoneWorkspace(c)
+}
+
+// botError puts a failed save in the user's words.
+func (ctl *Controller) botError(tx locales.Messages, err error) string {
+	if agentchat.IsNameTaken(err) {
+		return tx.BotsNameTaken()
 	}
-	return
+	return ctl.host.FormatError(err)
 }
 
-func formField(c *ui.Context, p kit.Palette, label string, content func()) {
-	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text)
-		content()
-	})
+// toastError says that something about a bot failed.
+func (ctl *Controller) toastError(title string, err error) {
+	ctl.host.QueueToast("error", title, ctl.host.FormatError(err))
 }
-
-func formNote(c *ui.Context, p kit.Palette, text string) {
-	ui.Text(c, text).FontSize(11.5).TextColor(p.Muted)
-}
-
-// normalizedName trims a typed name the way the server does.
-func normalizedName(s string) string { return agentproto.NormalizeBotName(strings.TrimSpace(s)) }

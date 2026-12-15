@@ -30,11 +30,9 @@ func (h *peerHub) handlePeerAgentIndexDelta(p *peerEntry, data json.RawMessage) 
 	}
 	var resyncCli *kongrpc.Client
 	var appliedDelta bool
-	var waiting []agentproto.Session
 	p.mu.Lock()
 	if p.idx.hasIndex {
 		if applied, ok := agentproto.ApplyIndexDelta(p.idx.agentIndex, delta); ok {
-			waiting = newlyWaitingSessions(p.idx.agentIndex, delta)
 			p.idx.agentIndex = applied
 			if delta.Revision <= p.idx.deltaRing.latestRev && agentproto.IndexDeltaHasChanges(delta) {
 				p.idx.deltaRing.reset(0)
@@ -54,10 +52,8 @@ func (h *peerHub) handlePeerAgentIndexDelta(p *peerEntry, data json.RawMessage) 
 	if appliedDelta {
 		h.schedulePeerIndexCacheSave(p)
 	}
-	if h.server != nil && h.server.agent != nil {
-		for _, sess := range waiting {
-			h.server.agent.NotePeerSessionWaiting(sess)
-		}
+	if h.server != nil && h.server.agent != nil && settlesSession(delta) {
+		h.server.agent.NotePeerSessionsChanged()
 	}
 	if resyncCli != nil {
 		go h.resyncPeerAgentIndex(p, resyncCli)
@@ -202,7 +198,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 		"draft_changed", "node_config_changed",
 		"device_state_changed",
 		"usage_settings_changed", "account_rate_limits_updated",
-		"agent_scheduled_tasks_changed", "agent_bots_changed",
+		"agent_scheduled_tasks_changed", "agent_bots_changed", "agent_bot_notice", "agent_bot_device_call", "agent_bot_screen",
 		"worktree_setup_changed", "worktree_settings_changed",
 		"agent_experimental_changed", "agent_archive_policy_changed",
 		"session_overlay_updated", "server_settings_changed",

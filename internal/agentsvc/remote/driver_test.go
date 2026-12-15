@@ -409,3 +409,32 @@ func TestRemoteUserInputSynthesizesArgumentsFromQuestions(t *testing.T) {
 		t.Fatalf("q2 expected ChoicesOnly=true: %+v", decoded.Questions[1])
 	}
 }
+
+// reviewedModeClient is another computer's Kong, which may be too old to know
+// the mode a bot's work runs in.
+type reviewedModeClient struct {
+	*fakeControlClient
+	knows bool
+}
+
+func (c reviewedModeClient) Call(ctx context.Context, method string, params, result any) error {
+	if method != "agent.session.set_selection" {
+		return c.fakeControlClient.Call(ctx, method, params, result)
+	}
+	mode := agentproto.RuntimeModeFullAccess
+	if c.knows {
+		mode = agentproto.RuntimeModeReviewed
+	}
+	raw, _ := json.Marshal(map[string]any{"session": agentproto.Session{ID: "rsess-101", RuntimeMode: mode}})
+	return json.Unmarshal(raw, result)
+}
+
+func TestReviewedModeNeedsAKongThatKnowsIt(t *testing.T) {
+	for _, knows := range []bool{true, false} {
+		client := reviewedModeClient{newFakeControlClient(), knows}
+		err := requireReviewedMode(context.Background(), client, "rsess-101")
+		if (err == nil) != knows {
+			t.Errorf("a Kong that knows the mode (%v) = %v", knows, err)
+		}
+	}
+}

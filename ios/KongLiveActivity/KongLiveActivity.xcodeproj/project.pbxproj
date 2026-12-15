@@ -10,15 +10,19 @@
 		55C5DE542A056FB2CADDDFEB /* KongLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F6F3BC80CAA4BCD1DE9C8D0 /* KongLiveActivityWidget.swift */; };
 		5A5AE9649DAEE25AE7A8DD75 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F3A8443CCEF16E0845F568CB /* SwiftUI.framework */; };
 		71A0195EC60E7F7EAF4E45B2 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 08ECF16C2EA0823D4D8889C3 /* WidgetKit.framework */; };
+		84418CBF3C0955E00E1C897F /* AlarmKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BC3F7A92FE3547E6C237646F /* AlarmKit.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
 		B786B0F676629766C6CCA6DF /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C7F630BC7231F449326AE2F /* ActivityKit.framework */; };
 		BB7E92BBF79B7D15A691E450 /* KongAgentActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 177D51233BB5314092596D9D /* KongAgentActivityAttributes.swift */; };
+		C7639F0546C584677EA9951F /* KongTimerActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66BF2689E398D023260089DE /* KongTimerActivity.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		08ECF16C2EA0823D4D8889C3 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		0F6F3BC80CAA4BCD1DE9C8D0 /* KongLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KongLiveActivityWidget.swift; sourceTree = "<group>"; };
 		177D51233BB5314092596D9D /* KongAgentActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KongAgentActivityAttributes.swift; sourceTree = "<group>"; };
+		66BF2689E398D023260089DE /* KongTimerActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KongTimerActivity.swift; sourceTree = "<group>"; };
 		7C7F630BC7231F449326AE2F /* ActivityKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ActivityKit.framework; path = System/Library/Frameworks/ActivityKit.framework; sourceTree = SDKROOT; };
+		BC3F7A92FE3547E6C237646F /* AlarmKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AlarmKit.framework; path = System/Library/Frameworks/AlarmKit.framework; sourceTree = SDKROOT; };
 		DEF33BB19774B6442DD2FA32 /* KongLiveActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KongLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F3A8443CCEF16E0845F568CB /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
@@ -31,6 +35,7 @@
 				71A0195EC60E7F7EAF4E45B2 /* WidgetKit.framework in Frameworks */,
 				B786B0F676629766C6CCA6DF /* ActivityKit.framework in Frameworks */,
 				5A5AE9649DAEE25AE7A8DD75 /* SwiftUI.framework in Frameworks */,
+				84418CBF3C0955E00E1C897F /* AlarmKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -42,6 +47,7 @@
 			children = (
 				177D51233BB5314092596D9D /* KongAgentActivityAttributes.swift */,
 				0F6F3BC80CAA4BCD1DE9C8D0 /* KongLiveActivityWidget.swift */,
+				66BF2689E398D023260089DE /* KongTimerActivity.swift */,
 				3BD625E24B1EBA886FA68DED /* Frameworks */,
 				4C12F1B5C8E51B0CA085E0C8 /* Products */,
 			);
@@ -51,6 +57,7 @@
 			isa = PBXGroup;
 			children = (
 				7C7F630BC7231F449326AE2F /* ActivityKit.framework */,
+				BC3F7A92FE3547E6C237646F /* AlarmKit.framework */,
 				F3A8443CCEF16E0845F568CB /* SwiftUI.framework */,
 				08ECF16C2EA0823D4D8889C3 /* WidgetKit.framework */,
 			);
@@ -126,6 +133,7 @@
 			files = (
 				BB7E92BBF79B7D15A691E450 /* KongAgentActivityAttributes.swift in Sources */,
 				55C5DE542A056FB2CADDDFEB /* KongLiveActivityWidget.swift in Sources */,
+				C7639F0546C584677EA9951F /* KongTimerActivity.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

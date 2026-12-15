@@ -73,27 +73,6 @@ type MobileHostCardItem struct {
 	RunningCount   int
 }
 
-// MobileBotCardItem summarizes one bot for the phone Assistant tab and Pulse.
-type MobileBotCardItem struct {
-	ServerID       string
-	BotID          string
-	ChatSessionID  string
-	Name           string
-	Role           string
-	HostLabel      string
-	State          string
-	LatestHeadline string
-	LatestStatus   string
-	LatestAtMs     int64
-	NextRoutineAt  string
-	AvatarSeed     uint64
-	AttentionCount int
-	UnreadCount    int
-	Enabled        bool
-	Offline        bool
-	Assistant      bool
-}
-
 // MobileResidentRDInfo mirrors active remote desktop residency state for workspace/nodes UI without lateral imports.
 type MobileResidentRDInfo struct {
 	Key              string

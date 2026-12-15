@@ -363,3 +363,41 @@ func AgentCardColors(material int, t *ui.Theme, p Palette, tones AgentTones, pan
 		HunkBg:      p.Info.Alpha(0.055),
 	}
 }
+
+// PaintSidebarSelection gives the sidebar's chosen row its raised surface.
+func PaintSidebarSelection(t *ui.Theme, p Palette, glass bool, el ui.Element) {
+	if glass {
+		el.Border(SelectionRimWidth(t.Dark), ui.Color{}).LinearGradient(SelectionCapsule(t.Dark)).BorderLinearGradient(SelectionRim(t.Dark))
+		return
+	}
+	var bg, border ui.Color
+	if !t.Dark {
+		bg = p.SurfaceRaised
+		if bg.A == 0 || p.Canvas != ui.Hex("#f6f7fb") {
+			bg = p.Canvas.Mix(ui.Hex("#ffffff"), .90)
+			bg.A = 255
+		}
+		border = p.Text.Alpha(.06)
+		el.Shadow(0, 1, 3, 0, ui.RGBA(15, 18, 30, .055))
+	} else {
+		bg = p.Text.Alpha(.11)
+		if p.Canvas == ui.Hex("#10131e") {
+			bg = ui.Hex("#23293e")
+		}
+		border = p.Text.Alpha(.07)
+	}
+	el.Background(bg).Border(1, border)
+}
+
+// SidebarRowHover is the surface of a sidebar row under the pointer.
+func SidebarRowHover(t *ui.Theme, p Palette, glass bool) ui.Color {
+	switch {
+	case !t.Dark && glass:
+		return ui.RGBA(255, 255, 255, .62)
+	case !t.Dark:
+		return p.SurfaceRaised.Alpha(.68)
+	case glass:
+		return ui.RGBA(255, 255, 255, .08)
+	}
+	return p.Text.Alpha(.08)
+}

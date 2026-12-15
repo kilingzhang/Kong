@@ -513,6 +513,10 @@ func (a *app) handleOpenURL(rawURL string) {
 		a.handleOpenFile(p)
 		return
 	}
+	if id, ok := timerCancelID(rawURL); ok {
+		cancelTimer(id)
+		return
+	}
 	if a.mobileRuntime().HandleSessionDeepLink(rawURL) {
 		return
 	}

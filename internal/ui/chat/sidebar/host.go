@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/agentchat"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -327,14 +326,8 @@ type Host interface {
 	StyleAdaptiveDialogPanel(c *ui.Context, panel ui.Element, opts kit.AdaptiveDialogPanelOpts)
 	BindAdaptiveSheetGesture(c *ui.Context, backdrop, panel ui.Element, opts kit.AdaptiveSheetGestureOpts) bool
 
-	Bots() *agentchat.BotsController
-	// OpenAssistantIntro shows the introduction that starts the assistant.
-	OpenAssistantIntro()
-	// OpenCreateBot opens the dialog for an extra bot.
-	OpenCreateBot()
-	OpenBotActivity(chatSessionID string)
-	SetBotEnabled(serverID, botID string, enabled bool)
-	ConfirmDeleteBot(serverID, botID string)
+	// OpenBotApps opens the apps Bots use.
+	OpenBotApps()
 }
 
 // Controller manages the sidebar session list, project filter, project picker, and quick palette.

@@ -22,7 +22,8 @@ type Category struct {
 var Categories = []Category{
 	{ID: "general", GapBefore: false},
 	{ID: "appearance", GapBefore: false},
-	{ID: "agents", GapBefore: true},
+	{ID: "bots", GapBefore: true},
+	{ID: "agents", GapBefore: false},
 	{ID: "sessions", GapBefore: false},
 	{ID: "scheduled_tasks", GapBefore: false},
 	{ID: "tools", GapBefore: false},
@@ -49,6 +50,8 @@ func categoryTitle(tx locales.Messages, id string) string {
 		return tx.CatDevices()
 	case "general":
 		return tx.CatGeneral()
+	case "bots":
+		return tx.CatBots()
 	case "appearance":
 		return tx.CatAppearance()
 	case "agents":
@@ -72,6 +75,8 @@ func categoryKeywords(tx locales.Messages, id string) string {
 		return tx.SearchKeywordsDevices()
 	case "general":
 		return tx.SearchKeywordsGeneral()
+	case "bots":
+		return tx.SearchKeywordsBots()
 	case "appearance":
 		return tx.SearchKeywordsAppearance()
 	case "agents":
@@ -116,6 +121,8 @@ func (s *Controller) isNodeScopedPage(catID, subpage string) bool {
 		// A phone lists its own permissions, so it offers no computer to pick:
 		// its "local" target is the computer it is connected to.
 		return subpage == "permissions" && s.host.PlatformDesktop()
+	case "bots":
+		return subpage == botsComputerPage
 	case "sessions":
 		return subpage == ResourceProtectionPage || subpage == "import_history" || subpage == "worktrees" || subpage == "archive"
 	default:
@@ -218,6 +225,7 @@ type Controller struct {
 	ThemeEditor            ThemeEditorState
 	Profiles               ExecutionProfilesState
 	SchedTasks             ScheduledTasksState
+	Bots                   BotsSettingsState
 	CLIRuntimes            CLIRuntimesUIState
 	AgentRuntimeRestart    map[string]*agentRuntimeRestartUIState
 	PiProviders            map[string]*PiProviderUIState
@@ -252,6 +260,7 @@ func New(host Host) *Controller {
 }
 
 func (s *Controller) ClearTransientDialogs() {
+	s.Bots.Keys = botKeysState{}
 	s.ArchiveFilter.Query = ""
 	s.ArchiveFilter.Selected = map[string]bool{}
 	s.ArchiveFilter.DeleteOpen = false
@@ -414,6 +423,8 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.AiProvidersTitle()
 	case "agent_systemone":
 		return tx.SystemOneTitle()
+	case botsComputerPage:
+		return tx.BotsComputer()
 	case "archive":
 		return tx.CatArchive()
 	case "import_history":
@@ -525,6 +536,7 @@ func (s *Controller) renderOverlays(c *ui.Context, p kit.Palette) {
 	s.resetConfirmation(c, p)
 	s.archiveDeleteConfirmation(c, p)
 	s.archiveRestoreConfirmation(c, p)
+	s.importMemoryDialog(c, p)
 }
 
 func (s *Controller) RenderAdvancedSubpageRow(c *ui.Context, p kit.Palette, card ui.Color, key, subpage, hint string) {
@@ -557,6 +569,8 @@ func (s *Controller) RenderBody(c *ui.Context, p kit.Palette, card ui.Color) {
 		s.generalSettings(c, p, card)
 	case "appearance":
 		s.appearanceSettings(c, p, card)
+	case "bots":
+		s.botsSettings(c, p, card)
 	case "agents":
 		s.agentsSettings(c, p, card)
 	case "sessions":

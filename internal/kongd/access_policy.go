@@ -179,7 +179,8 @@ func (s *Server) allowsRemoteExec(p kongproto.Principal) bool {
 }
 
 // agentMethodsRequiringRemoteExec lists the agent RPCs that create work,
-// start or steer turns, or answer approvals. They can run commands on this
+// start or steer turns, answer approvals, or open this computer to bots.
+// They can run commands on this
 // computer, so a caller reaches them only as the local owner or with the Run
 // Commands grant; an anonymous listener never does.
 var agentMethodsRequiringRemoteExec = map[string]bool{
@@ -189,6 +190,8 @@ var agentMethodsRequiringRemoteExec = map[string]bool{
 	"agent.turn.enqueue":    true,
 	"agent.turn.steer":      true,
 	"agent.request.respond": true,
+
+	"agent.bots.computer.access": true,
 }
 
 func (s *Server) remoteExecAllowedForCredential(id string) bool {

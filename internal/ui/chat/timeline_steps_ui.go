@@ -419,7 +419,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 		proj, hasProj = a.AgentPaneProject(blk)
 	}
 
-	colMaxW := a.Host.AgentChatColumnMaxWidth(paneW)
+	colMaxW := a.chatColumnMaxWidth(sess, paneW)
 	sidePad := float32(16)
 	padTop := float32(8)
 	padBot := float32(12)
@@ -448,7 +448,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 	wrap := ui.Row(c.Key("composer-wrap-"+blk.ID)).Justify(ui.Center).Padding(padTop, sidePad+lane.InsetEnd, padBot, sidePad+lane.InsetStart).FillWidth().MinWidth(0).Shrink(0).PassThrough()
 	if !a.Host.Viewport().DockedComposer {
 		wrap.ZIndex(20)
-	} else if !a.Host.Viewport().IsCompactOrShort() {
+	} else if !a.Host.Viewport().IsCompactOrShort() && !sess.IsBotChat() {
 		wrap.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 0.5}, tones.CardBorder.Alpha(0.55), 0)
 		})

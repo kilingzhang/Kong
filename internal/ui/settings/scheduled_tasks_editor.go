@@ -33,7 +33,7 @@ func scheduledTaskResolvedCwd(st *ScheduledTasksState, projs []agentproto.Projec
 // scheduledTaskAgentServerID returns the computer that runs the task's agent,
 // whose agents and models the editor offers.
 func (s *Controller) scheduledTaskAgentServerID(d *ScheduledTaskDraft) string {
-	if gw, target := s.host.GWMgr(), d.DevicePlacement.Target(); gw != nil && target != "" && d.BotID == "" {
+	if gw, target := s.host.GWMgr(), d.DevicePlacement.Target(); gw != nil && target != "" {
 		return gw.ServerIDForDevice(target)
 	}
 	return kit.NormalizeServerID(d.ServerID)
@@ -133,18 +133,11 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			ui.Column(c).FillWidth().Padding(14, 20, 10, 20).Gap(3).Shrink(0).Children(func() {
 				title := tx.SchedTaskEditorNewTitle()
-				switch {
-				case d.BotID != "":
-					title = s.routineEditorTitle(tx, d)
-				case d.EditingID != "":
+				if d.EditingID != "" {
 					title = tx.SchedTaskEditorEditTitle()
 				}
-				desc := tx.SchedTaskEditorDesc()
-				if d.BotID != "" {
-					desc = tx.BotsRoutineEditorDesc()
-				}
 				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, desc).FontSize(12).TextColor(p.Muted)
+				ui.Text(c, tx.SchedTaskEditorDesc()).FontSize(12).TextColor(p.Muted)
 			})
 			kit.SettingsRule(c, p)
 
@@ -156,13 +149,8 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 							ui.Text(c, st.EditorUI.EditorErr).FontSize(12).TextColor(p.Danger).Selectable()
 						})
 					}
-					if d.BotID != "" {
-						s.renderRoutineEditorFields(c, t, p, tx)
-						s.renderRoutineModelRow(c, p, tx)
-					} else {
-						projs := s.renderSchedEditorTargetAndWorkspaceFields(c, t, p, tx)
-						s.renderSchedEditorModelAndRuntimeRow(c, t, p, tx, projs)
-					}
+					projs := s.renderSchedEditorTargetAndWorkspaceFields(c, t, p, tx)
+					s.renderSchedEditorModelAndRuntimeRow(c, t, p, tx, projs)
 					kit.SettingsRule(c, p)
 					s.renderSchedEditorCadenceFields(c, p, tx)
 					kit.SettingsRule(c, p)
@@ -384,8 +372,7 @@ func (s *Controller) submitScheduledTaskEditor(tx locales.Messages) {
 		fail(tx.SchedTaskErrPromptRequired())
 		return
 	}
-	// A routine's bot supplies its folder.
-	if d.BotID == "" && strings.TrimSpace(d.ProjectID) == "" {
+	if strings.TrimSpace(d.ProjectID) == "" {
 		fail(tx.SchedTaskErrProjectRequired())
 		return
 	}
@@ -549,8 +536,7 @@ func (s *Controller) saveScheduledTaskUpsert(title, prompt string, ws agentproto
 	st := &s.SchedTasks
 	d := &st.EditorUI.Draft
 	input := agentproto.ScheduledTaskUpsertInput{
-		BotID:              d.BotID,
-		UseDefaultDevice:   (d.EditingID != "" || d.BotID != "") && d.DevicePlacement.Requirements == nil && d.DevicePlacement.Target() == "",
+		UseDefaultDevice:   d.EditingID != "" && d.DevicePlacement.Requirements == nil && d.DevicePlacement.Target() == "",
 		DeviceRequirements: agentproto.CloneDeviceRequirements(d.DevicePlacement.Requirements),
 		UserSelection:      scheduledTaskDeviceSelection(d),
 		ID:                 d.EditingID,

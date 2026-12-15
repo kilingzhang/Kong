@@ -14,7 +14,7 @@ const (
 	ToolSessionSearch  = "session_search"
 	ToolSessionTargets = "session_targets"
 	ToolSessionStart   = agentproto.CtrlMCPToolSessionStart
-	ToolSessionSend    = "session_send"
+	ToolSessionSend    = agentproto.CtrlMCPToolSessionSend
 	ToolSessionHandoff = agentproto.CtrlMCPToolSessionHandoff
 	ToolSessionUpdate  = "session_update"
 	ToolSessionDelete  = "session_delete"
@@ -51,19 +51,6 @@ func exposeSessionReadCapability(sess *agentproto.Session) bool {
 	return exposeRootSessionCapability(sess) || sess.IsSideChat() || isSwarmActive(sess) || exposeThreadRead(sess)
 }
 
-func sessionRuntimeModeRank(mode string) int {
-	switch agentproto.NormalizeRuntimeMode(mode) {
-	case agentproto.RuntimeModeReadOnly:
-		return 0
-	case agentproto.RuntimeModeWorkspaceWrite:
-		return 1
-	case agentproto.RuntimeModeAuto:
-		return 2
-	default:
-		return 3 // full-access
-	}
-}
-
 func resolveSessionUpdateRisk(liveSess *agentproto.Session, rawArgs json.RawMessage) agentproto.CapabilityRisk {
 	return resolveSessionUpdateRiskWithLookup(liveSess, rawArgs, nil)
 }
@@ -89,12 +76,12 @@ func resolveSessionUpdateRiskWithLookup(callerSess *agentproto.Session, rawArgs 
 		}
 	}
 	if targetSess == nil {
-		if sessionRuntimeModeRank(wantMode) > sessionRuntimeModeRank(agentproto.RuntimeModeReadOnly) {
+		if agentproto.RuntimeModeRank(wantMode) > agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
 			return agentproto.CapabilityRiskConfirm
 		}
 		return agentproto.CapabilityRiskWrite
 	}
-	if sessionRuntimeModeRank(wantMode) > sessionRuntimeModeRank(targetSess.RuntimeMode) {
+	if agentproto.RuntimeModeRank(wantMode) > agentproto.RuntimeModeRank(targetSess.RuntimeMode) {
 		return agentproto.CapabilityRiskConfirm
 	}
 	return agentproto.CapabilityRiskWrite

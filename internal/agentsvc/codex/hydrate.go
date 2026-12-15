@@ -472,6 +472,15 @@ func (d *Driver) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appse
 	}
 	truncated := !exhausted || stopped
 	matchedKnown := matchPaginatedKnownTurnPrefix(newestFirst, known)
+	if matchedKnown > 0 {
+		// An event after the newest turn the client holds, such as an answered
+		// card, shows in that turn, and the thread does not know of it. So the
+		// turn goes out again.
+		done := newestFirst[len(newestFirst)-matchedKnown].CompletedAt
+		if done != nil && d.svc.HasSchedulerEventSince(sess.ID, *done*1000) {
+			matchedKnown--
+		}
+	}
 	loadLimit := len(newestFirst) - matchedKnown
 	if matchedKnown > 0 && loadLimit == 0 {
 		return nil, truncated, newestFirst[0].ID, matchedKnown

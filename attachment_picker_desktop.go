@@ -43,3 +43,16 @@ func (a *app) feedbackPickImages(_ bool) {
 		a.shell().AddFeedbackAttachments(paths...)
 	})
 }
+
+// pickBotPicture asks for one picture from this computer.
+func (a *app) pickBotPicture(onPick func(data []byte)) {
+	title := a.msg().BotsPictureUpload()
+	options := mygo.OpenDialogOptions{
+		Parent: a.win, Title: title,
+		Filters: []mygo.FileFilter{{Name: title, Extensions: []string{"png", "jpg", "jpeg"}}},
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(options)
+		a.usePickedPicture(paths, err, onPick)
+	}()
+}

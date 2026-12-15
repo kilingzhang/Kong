@@ -140,6 +140,7 @@ type TurnOutcome struct {
 	IsTransientFault         bool                        `json:"is_transient_fault,omitempty"`
 	SkipMissingReplyContinue bool                        `json:"-"`
 	Origin                   string                      `json:"origin,omitempty"` // TurnOrigin* of the turn's first prompt
+	Refs                     []string                    `json:"refs,omitempty"`   // what the events that started the turn are tracked by
 }
 
 // SettledAction describes the winning continuation, failover, or rest action from OnTurnSettled.

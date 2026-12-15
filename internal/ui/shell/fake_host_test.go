@@ -12,6 +12,7 @@ import (
 )
 
 type fakeHost struct {
+	unreadBots int
 	prefs         prefs.Preferences
 	desktop       bool
 	touchUI       bool
@@ -157,6 +158,7 @@ func (f *fakeHost) RunOnMain(fn func())                     { fn() }
 func (f *fakeHost) RunHubUIUpdate(fn func())                { fn() }
 func (f *fakeHost) PaperclipIcon() kit.IconRef              { return kit.FileDocIcon }
 func (f *fakeHost) SessionNotifyTarget(string) (string, bool) { return "", false }
+func (f *fakeHost) UnreadBotCount() int                     { return f.unreadBots }
 func (f *fakeHost) NotificationPositionLabel(tx locales.Messages, pos int) string {
 	return ""
 }

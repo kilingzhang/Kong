@@ -177,6 +177,9 @@ func sandboxModeLabel(tx locales.Messages, options []kit.SelectOption, eff strin
 
 func (a *Controller) AgentSandboxSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages, props AgentSandboxSelectProps) ui.Element {
 	eff := agentproto.NormalizeRuntimeMode(props.Effective)
+	if eff == agentproto.RuntimeModeReviewed {
+		return a.autoReviewButton(c, p, tones, tx, props)
+	}
 	options, disabledMap := a.SandboxModesAndLimitsFor(tx, props.ServerID, props.Engine, props.Cwd, eff)
 	surf := a.Host.AgentSurfaces(t, p)
 	shownLabel := sandboxModeLabel(tx, options, eff)
@@ -277,6 +280,33 @@ func (a *Controller) AgentSandboxSelect(c *ui.Context, t *ui.Theme, p kit.Palett
 				}
 			})
 		}
+	})
+	return b
+}
+
+// autoReviewButton stands where other sessions pick their access. A bot works
+// under Auto Review, which is the same for all of them and set in Settings.
+func (a *Controller) autoReviewButton(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, props AgentSandboxSelectProps) ui.Element {
+	label, icon, color := tx.BotsReview(), kit.AgentShieldWriteIcon, tones.Secondary
+	if a.Host.Bots().Review().Off {
+		label, icon, color = tx.AgentSandboxFullAccess(), kit.AgentShieldFullIcon, p.Warning
+	}
+	b := ui.ButtonBase(c).Height(a.composerMetaControlHeight(c)).Padding(0, 7).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(0).
+		Label(label).Tooltip(tx.BotsReviewManage())
+	if b.Pressed() {
+		b.Background(p.Pressed)
+	} else if kit.TouchHover(c, b) {
+		b.Background(p.Hover)
+	}
+	b.Children(func() {
+		icon.StandardView(c, color).Shrink(0)
+		if !props.IconOnly {
+			ui.Text(c, label).FontSize(12).TextColor(tones.Secondary).SingleLine()
+		}
+	})
+	b.OnClick(func() {
+		a.Host.TouchHapticSelection(c)
+		a.Host.OpenSettingsCategory("bots")
 	})
 	return b
 }

@@ -86,13 +86,13 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 		}
 	}
 
-	// A bot chat or decision side chat carries the bot's identity, instructions, and memory on every turn.
+	// A bot chat carries the bot's identity, instructions, and memory on every turn.
 	if blk, ok := s.botTurnBlock(sess); ok {
 		plan.AppendContext = append(plan.AppendContext, blk)
 	}
 
 	// Resolve effective profile & RuntimeMode while strictly separating UserSelection / persisted RuntimeMode from TurnOverride.
-	persistedRuntime := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	persistedRuntime := sess.RuntimeModeFor(opts.RuntimeMode)
 	effRuntime := persistedRuntime
 	if strings.TrimSpace(plan.RuntimeModeOverride) != "" {
 		effRuntime = agentproto.NormalizeRuntimeMode(plan.RuntimeModeOverride)
@@ -615,7 +615,16 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 		switch s {
 		case "goal_complete",
 			"bot_report",
-			"bot_watch",
+			"bot_offer",
+			"routine",
+			"bot_memory",
+			"apps",
+			"app_call",
+			"secret_request",
+			"secret_run",
+			"personal_apps",
+			"browser",
+			"hand_over",
 			"kong_api",
 			"plan_exit",
 			"plan_enter",

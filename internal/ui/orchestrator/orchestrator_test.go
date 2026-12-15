@@ -147,7 +147,7 @@ func TestBotChatEventsReadInTheUsersLanguage(t *testing.T) {
 	for _, c := range []struct {
 		kind, stored, want string
 	}{
-		{agentproto.BotEventNewChat, "New chat", tx.BotsNewChat()},
+		{agentproto.BotEventNewChat, "New chat", tx.BotsStartedOver()},
 		{agentproto.BotEventChatRecreated, "This chat was recreated after its session was lost", tx.BotsChatRecreated()},
 	} {
 		title, detail := ResolveSchedulerEventCopy(tx, &agentproto.SchedulerEventMeta{

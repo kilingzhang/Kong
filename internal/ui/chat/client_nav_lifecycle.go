@@ -22,6 +22,9 @@ func (a *Controller) CurrentWorkspaceNavEntry() (WorkspaceNavEntry, bool) {
 	if win == nil {
 		return WorkspaceNavEntry{}, false
 	}
+	if chat := wl.BotChatBlock(); win.IsBots() && (chat == nil || chat.SessionID == "") {
+		return WorkspaceNavEntry{}, false // a new bot that is not made yet
+	}
 	blk := wl.Blocks[win.FocusedBlockID]
 	if blk != nil && blk.Kind == kit.BlockKindRightPanel {
 		if sub := a.Host.ActiveRightPanelSubBlock(blk); sub != nil && (sub.Kind == kit.BlockKindFilePreview || (sub.Kind == kit.BlockKindAgentChat && sub.SessionID != "")) {
@@ -210,7 +213,7 @@ func (a *Controller) ApplyNavEntry(e WorkspaceNavEntry) {
 	wl := a.Host.EnsureLayout()
 	if e.WindowID != "" {
 		for _, w := range wl.Windows {
-			if w.ID == e.WindowID {
+			if w.ID == e.WindowID && !w.IsBots() {
 				wl.ActiveWindowID = w.ID
 				break
 			}
@@ -359,6 +362,9 @@ func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
 	a.agentEnsureProjectRevealed(projectID)
 
 	wl := a.Host.EnsureLayout()
+	if wl.WindowContainingBlock(bindBlockID).IsBots() {
+		bindBlockID = "" // a session never takes the place of a bot's chat
+	}
 	var win *kit.WorkspaceWindow
 	var blk *kit.UIBlock
 	if bindBlockID != "" {

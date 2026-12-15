@@ -293,3 +293,23 @@ func (h *translationHost) IsSpeakingText(text string) bool  { return h.a.voice()
 func (h *translationHost) ToggleSpeakText(c *ui.Context, text, lang string) {
 	h.a.voice().ToggleSpeakText(c, text, lang)
 }
+
+func (h *companionHost) TranslationInheritSessionOverride(fromSessionID, toSessionID string) {
+	h.a.translation().InheritSessionOverride(fromSessionID, toSessionID)
+}
+func (h *companionHost) TranslationEnabledFor(sessionID, engine string) bool {
+	return h.a.translation().EnabledFor(sessionID, engine)
+}
+func (h *companionHost) TranslationRunBeforeSend(ctx context.Context, serverID, sessionID, engine, prompt string) (string, *agentproto.TurnItemOverlay, string, error) {
+	res, err := h.a.translation().RunBeforeSend(ctx, translationui.BeforeSendInput{
+		ServerID: serverID, SessionID: sessionID, Engine: engine, Prompt: prompt,
+	})
+	return res.SentPrompt, res.UserOverlay, res.ExtraContext, err
+}
+func (h *companionHost) TranslationPostUIUpdate(fn func()) { h.a.translation().PostUIUpdate(fn) }
+func (h *companionHost) TranslationRecordPendingUser(sessionID, blockID, sentPrompt string, userOverlay *agentproto.TurnItemOverlay, extraContext string) {
+	h.a.translation().RecordPendingUser(sessionID, blockID, sentPrompt, userOverlay, extraContext)
+}
+func (h *companionHost) TranslationUserOriginalPromptForSent(sessionID, blockID, prompt string) string {
+	return h.a.translation().UserOriginalPromptForSent(sessionID, blockID, prompt)
+}

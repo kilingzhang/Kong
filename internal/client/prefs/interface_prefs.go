@@ -58,6 +58,8 @@ type InterfacePreferences struct {
 	ThreadDetailsItems            map[string]bool   `json:"threadDetailsItems,omitempty"`
 	PreferredScriptByProject      map[string]string `json:"preferredScriptByProject,omitempty"`
 	SidebarSessionGroups          map[string]string `json:"sidebarSessionGroups,omitempty"`
+	// StartSide is the side of the app the user was on last, which opens first.
+	StartSide string `json:"startSide,omitempty"`
 }
 
 func DefaultInterfacePreferences() InterfacePreferences {

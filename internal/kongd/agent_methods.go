@@ -43,6 +43,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 	if strings.HasPrefix(method, "agent.bots.") {
 		return s.dispatchBotMethod(ctx, method, payload)
 	}
+	if strings.HasPrefix(method, "agent.apps.") {
+		return s.dispatchAppMethod(ctx, method, payload)
+	}
 	if strings.HasPrefix(method, "agent.worktree.") {
 		return s.dispatchWorktreeAgentMethod(ctx, method, payload)
 	}

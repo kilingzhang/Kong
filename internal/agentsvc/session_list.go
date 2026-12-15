@@ -51,7 +51,7 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 	everyComputer := false
 	caller, _, hasCaller := s.store.FindSessionAny(strings.TrimSpace(callerSessionID))
 	if hasCaller {
-		everyComputer = botSeesEveryComputer(caller)
+		everyComputer = caller.IsBotChat()
 	}
 	projectFilter := strings.TrimSpace(in.ProjectID)
 	if projectFilter == "*" {

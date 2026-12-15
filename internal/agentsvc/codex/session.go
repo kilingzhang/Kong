@@ -330,7 +330,9 @@ func (s *Session) prepareHostThread(rpcCtx context.Context, opts prepareHostThre
 		IsSchedulerTurn:     opts.req.IsSchedulerTurn,
 	}
 	devInstr, hasScheduled := s.driver.svc.ComposeCodexDeveloperInstructions(sess, proj, plan, opts.req.Profile)
-	keepExistingDevInstr := !hasScheduled && hasActiveSchedulerReusingDevInstr(sess)
+	// A bot hears what changed in its block with each message, so a new block
+	// is no reason to load its conversation again.
+	keepExistingDevInstr := sess.IsBotChat() || !hasScheduled && hasActiveSchedulerReusingDevInstr(sess)
 	threadID, resolvedModel, resolvedEffort, err := s.driver.ensureThreadForSessionWithMCP(rpcCtx, codexThreadEnsureParams{
 		proc:                 opts.proc,
 		sess:                 sess,
@@ -648,9 +650,12 @@ func (s *Session) Close() error {
 func ProtocolPoliciesForRuntimeMode(mode string) (protocol.SandboxMode, protocol.SandboxPolicy, protocol.AskForApproval) {
 	sandboxStr, approvalStr := agentproto.RuntimeModeToCodexPolicies(mode)
 	var approval protocol.AskForApproval
-	if approvalStr == "never" {
+	switch approvalStr {
+	case "never":
 		approval = protocol.AskForApproval(protocol.ApprovalPolicyNever)
-	} else {
+	case "untrusted":
+		approval = protocol.AskForApproval(protocol.ApprovalPolicyUntrusted)
+	default:
 		approval = protocol.AskForApproval(protocol.ApprovalPolicyOnRequest)
 	}
 	switch sandboxStr {

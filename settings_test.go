@@ -7,6 +7,7 @@ import (
 	"kong/internal/client/prefs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -339,13 +340,13 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 	}
 }
 
-func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
+func TestSettingsTabOrderSearchAndUnifiedAdvanced(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(kit.MotionOff)
 	tx := locales.In("en")
 
-	wantIDs := []string{"general", "appearance", "agents", "sessions", "scheduled_tasks", "tools", "devices", "advanced"}
+	wantIDs := []string{"general", "appearance", "bots", "agents", "sessions", "scheduled_tasks", "tools", "devices", "advanced"}
 	if len(settingsui.Categories) != len(wantIDs) {
 		t.Fatalf("expected %d settings categories, got %d", len(wantIDs), len(settingsui.Categories))
 	}
@@ -354,8 +355,14 @@ func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
 			t.Fatalf("settingsui.Categories[%d].ID = %q, want %q", i, settingsui.Categories[i].ID, id)
 		}
 	}
-	if !settingsui.Categories[2].GapBefore || !settingsui.Categories[6].GapBefore {
-		t.Fatalf("expected 3 sidebar groups breaking at agents (2) and devices (6)")
+	var groups []string
+	for _, category := range settingsui.Categories {
+		if category.GapBefore {
+			groups = append(groups, category.ID)
+		}
+	}
+	if strings.Join(groups, " ") != "bots devices" {
+		t.Fatalf("expected 3 sidebar groups breaking at bots and devices, got breaks at %v", groups)
 	}
 
 	searchCases := []struct {
@@ -367,6 +374,8 @@ func TestSettingsReorganizedEightTabIAAndUnifiedAdvanced(t *testing.T) {
 		{"快捷键", "general", "zh-Hans"},
 		{"typography", "appearance", "en"},
 		{"字体", "appearance", "zh-Hans"},
+		{"memory", "bots", "en"},
+		{"记忆", "bots", "zh-Hans"},
 		{"codex", "agents", "en"},
 		{"worktree", "sessions", "en"},
 		{"资源保护", "sessions", "zh-Hans"},

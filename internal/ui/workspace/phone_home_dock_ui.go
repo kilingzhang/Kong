@@ -22,7 +22,7 @@ type phoneDockTabSpec struct {
 }
 
 // RenderPhoneHomePage renders the five-tab phone root home page with its bottom
-// Liquid Glass dock, floating New Task orb, and modal task sheet.
+// Liquid Glass dock, floating orb for something new, and modal task sheet.
 func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, barHeight float32) ui.Element {
 	tx := w.host.Tx(c)
 	vp := w.host.Viewport()
@@ -73,7 +73,7 @@ func (w *Controller) RenderPhoneHomePage(c *ui.Context, t *ui.Theme, p kit.Palet
 			case kit.PhoneTabUsage:
 				w.host.MobileRenderUsageTab(c, t, p, m, headerH)
 			case kit.PhoneTabBots:
-				w.RenderPhoneBotsTab(c, t, p, m, headerH)
+				w.RenderPhoneBotsTab(c, t, p, headerH)
 			default:
 				w.Sidebar(c, t, p, m, headerH)
 			}
@@ -126,16 +126,8 @@ func (w *Controller) renderPhoneHomeDock(
 			GlassMaterial: w.host.Material() == 0,
 		})
 
-		// The Assistant tab counts reports that need the user, as the
-		// sidebar rows do.
-		botsAttention := 0
-		if cards, _ := w.host.MobileBotCards(); len(cards) > 0 {
-			for _, card := range cards {
-				if !card.Offline {
-					botsAttention += card.AttentionCount
-				}
-			}
-		}
+		// The Bots tab counts what waits for the user, as the sidebar rows do.
+		_, botsAttention := w.host.MobileWaitingBots()
 		tabs := []phoneDockTabSpec{
 			{
 				key:   "phone-dock-tab-pulse",
@@ -247,10 +239,12 @@ func (w *Controller) renderPhoneHomeDock(
 			}
 		})
 
-		// The Assistant tab's own composer is its entry point, so it has no
-		// second New Task button.
-		if w.PhoneShell.Tab != kit.PhoneTabBots {
-			w.renderPhoneNewTaskOrb(c, p, tx, dockH, disableMotion)
+		// Every tab has the orb, so the dock stays as it is from tab to tab.
+		// On Bots it makes a bot, elsewhere a task.
+		if w.PhoneShell.Tab == kit.PhoneTabBots {
+			w.renderPhoneDockOrb(c, p, dockH, disableMotion, tx.BotsNewBot(), w.host.MobileMeetBot)
+		} else {
+			w.renderPhoneDockOrb(c, p, dockH, disableMotion, tx.MobileNewTaskOrb(), w.openPhoneNewTask)
 		}
 	})
 }
@@ -350,13 +344,6 @@ func (w *Controller) renderPhoneHomeDockTab(
 		}
 		w.TouchHapticSelection(c)
 		w.PhoneShell.Tab = spec.tab
-		if spec.tab == kit.PhoneTabBots {
-			// The tab opens the assistant's chat at once; going back shows
-			// its Activity and the other bots.
-			if a, ok := w.phoneAssistantCard(); ok && a.ChatSessionID != "" && !a.Offline {
-				w.host.MobileOpenSessionInThread(a.ChatSessionID)
-			}
-		}
 		if spec.tab == kit.PhoneTabUsage && prev != kit.PhoneTabUsage {
 			w.host.MobileActivateUsageTab()
 		} else if prev == kit.PhoneTabUsage && spec.tab != kit.PhoneTabUsage {
@@ -365,9 +352,9 @@ func (w *Controller) renderPhoneHomeDockTab(
 	})
 }
 
-func (w *Controller) renderPhoneNewTaskOrb(c *ui.Context, p kit.Palette, tx locales.Messages, size float32, disableMotion bool) {
-	label := tx.MobileNewTaskOrb()
-	orb := ui.ButtonBase(c.Key("phone-dock-new-task-orb")).Size(size, size).Shrink(0).
+// renderPhoneDockOrb draws the round button beside the tabs.
+func (w *Controller) renderPhoneDockOrb(c *ui.Context, p kit.Palette, size float32, disableMotion bool, label string, run func()) {
+	orb := ui.ButtonBase(c.Key("phone-dock-orb")).Size(size, size).Shrink(0).
 		Radius(size / 2).Center().Label(label).Tooltip(label)
 
 	topCol := p.Accent.Mix(ui.Hex("#ffffff"), 0.16)
@@ -403,13 +390,17 @@ func (w *Controller) renderPhoneNewTaskOrb(c *ui.Context, p kit.Palette, tx loca
 	kit.BindTouchClick(c, orb, func() {
 		w.BlurFocusedInputs(c)
 		w.TouchHapticSelection(c)
-		w.PhoneShell.NewTaskProjectExpanded = false
-		w.PhoneShell.NewTaskBranches.Expanded = false
-		w.PhoneShell.NewTaskBranches.FilterActive = false
-		w.PhoneShell.NewTaskBranches.Loaded = false
-		w.PhoneShell.ActiveModal = kit.PhoneModalNewTask
-		if w.PhoneShell.NewTask.ProjectID != "" {
-			w.host.MobileEnsureEnginesForProject(w.PhoneShell.NewTask.ProjectID)
-		}
+		run()
 	})
+}
+
+func (w *Controller) openPhoneNewTask() {
+	w.PhoneShell.NewTaskProjectExpanded = false
+	w.PhoneShell.NewTaskBranches.Expanded = false
+	w.PhoneShell.NewTaskBranches.FilterActive = false
+	w.PhoneShell.NewTaskBranches.Loaded = false
+	w.PhoneShell.ActiveModal = kit.PhoneModalNewTask
+	if w.PhoneShell.NewTask.ProjectID != "" {
+		w.host.MobileEnsureEnginesForProject(w.PhoneShell.NewTask.ProjectID)
+	}
 }

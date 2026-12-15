@@ -31,6 +31,11 @@ type pkgRole struct {
 var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/aiprovider":            {"internal/kongproto": true},
 	"internal/genui":                 {"internal/agentsvc/mcpapp": true},
+	"internal/agentsvc/autoreview":   {"internal/agentproto": true},
+	"internal/agentsvc/apphub":       {"internal/agentproto": true, "internal/sealedfile": true},
+	"internal/agentsvc/botsecrets":   {"internal/agentproto": true, "internal/sealedfile": true},
+	"internal/sealedfile":            {"internal/pathfmt": true},
+	"internal/botbrowser":            {"internal/binmgr": true},
 	"internal/agentproto":            {"internal/kongproto": true, "internal/resourcediag": true},
 	"internal/citation":              {"internal/promptref": true},
 	"internal/pixelart":              {"internal/cosmos": true},
@@ -51,7 +56,7 @@ var foundationAllowedEdges = map[string]map[string]bool{
 	"internal/transport/meshjournal": {"internal/kongproto": true, "internal/transport/meshconn": true},
 	"internal/creation":              {"internal/archlint": true, "internal/creation": true, "internal/kongproto": true, "internal/workshopslot": true},
 	"internal/remoteview":            {"internal/remoteview/mfdec": true},
-	"internal/ui/kit":                {"resources/ui": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/labelmotion": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/pathfmt": true, "internal/remoteview/mfdec": true},
+	"internal/ui/kit":                {"resources/ui": true, "resources/appmarks": true, "resources/kubai": true, "resources/brand": true, "locales": true, "internal/pixelart": true, "internal/cosmos": true, "internal/labelmotion": true, "internal/kongproto": true, "internal/agentproto": true, "internal/previewfmt": true, "internal/pathfmt": true, "internal/remoteview/mfdec": true},
 }
 
 var foundationZeroLeaves = map[string]bool{
@@ -73,39 +78,47 @@ var foundationUIPkgs = map[string]bool{
 }
 
 var foundationInfraPkgs = map[string]bool{
-	"internal/agentsvc/mcpapp": true,
-	"internal/agentproto":      true,
-	"internal/aiprovider":      true,
-	"internal/applecloud":      true,
-	"internal/archlint":        true,
-	"internal/binmgr":          true,
-	"internal/citation":        true,
-	"internal/configmeta":      true,
-	"internal/customizations":  true,
-	"internal/daemonctl":       true,
-	"internal/fdlimit":         true,
-	"internal/genui":           true,
-	"internal/ioskeyboard":     true,
-	"internal/irohp2p":         true,
-	"internal/kongdb":          true,
-	"internal/liveactivity":    true,
-	"internal/mobilekeepalive": true,
-	"internal/mobilevoice":     true,
-	"internal/notices":         true,
-	"internal/pathfmt":         true,
-	"internal/promptref":       true,
-	"internal/protowire":       true,
-	"internal/redact":          true,
-	"internal/resourcediag":    true,
-	"internal/sessionsearch":   true,
-	"internal/speech":          true,
-	"internal/sqlitero":        true,
-	"internal/testrpc":         true,
-	"internal/translate":       true,
-	"internal/workshopslot":    true,
-	"internal/wsfs":            true,
-	"internal/wsfsclient":      true,
-	"internal/wsfsmount":       true,
+	"internal/agentsvc/autoreview": true,
+	"internal/agentsvc/apphub":     true,
+	"internal/agentsvc/botsecrets": true,
+	"internal/botbrowser":          true,
+	"internal/deviceapps":          true,
+	"internal/sealedfile":          true,
+	"internal/signinsheet":         true,
+	"internal/agentsvc/mcpapp":     true,
+	"internal/agentproto":          true,
+	"internal/aiprovider":          true,
+	"internal/applecloud":          true,
+	"internal/archlint":            true,
+	"internal/binmgr":              true,
+	"internal/citation":            true,
+	"internal/configmeta":          true,
+	"internal/customizations":      true,
+	"internal/daemonctl":           true,
+	"internal/fdlimit":             true,
+	"internal/genui":               true,
+	"internal/ioskeyboard":         true,
+	"internal/irohp2p":             true,
+	"internal/kongdb":              true,
+	"internal/liveactivity":        true,
+	"internal/mobilekeepalive":     true,
+	"internal/mobilevoice":         true,
+	"internal/notices":             true,
+	"internal/pathfmt":             true,
+	"internal/promptref":           true,
+	"internal/protowire":           true,
+	"internal/redact":              true,
+	"internal/resourcediag":        true,
+	"internal/sessionsearch":       true,
+	"internal/speech":              true,
+	"internal/sqlitero":            true,
+	"internal/squarepic":           true,
+	"internal/testrpc":             true,
+	"internal/translate":           true,
+	"internal/workshopslot":        true,
+	"internal/wsfs":                true,
+	"internal/wsfsclient":          true,
+	"internal/wsfsmount":           true,
 }
 
 var domainPkgs = map[string]bool{
@@ -159,6 +172,7 @@ func IsServerDomainPackage(pkgRel string) bool {
 		"internal/mobilekeepalive",
 		"internal/mobilevoice",
 		"internal/notices",
+		"internal/signinsheet",
 		"internal/speech":
 		return false
 	}
@@ -176,7 +190,7 @@ func classifyPackage(pkgRel string) (pkgRole, bool) {
 	switch {
 	case pkgRel == ".":
 		return pkgRole{layer: layerEntry, name: "L4 UI Entrypoint (main)"}, true
-	case pkgRel == "resources" || pkgRel == "resources/ui" || pkgRel == "resources/kubai" || pkgRel == "resources/brand":
+	case pkgRel == "resources" || pkgRel == "resources/ui" || pkgRel == "resources/kubai" || pkgRel == "resources/brand" || pkgRel == "resources/appmarks":
 		return pkgRole{layer: layerFoundation, name: "L0 UI Asset Catalog", zeroKong: true, uiOnly: true}, true
 	case pkgRel == "internal/ui/kit":
 		return pkgRole{layer: layerFoundation, name: "L0 UI Kit", uiOnly: true}, true

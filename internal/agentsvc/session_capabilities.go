@@ -14,19 +14,6 @@ import (
 	"unicode/utf8"
 )
 
-func sessionRankFull(mode string) int {
-	switch agentproto.NormalizeRuntimeMode(mode) {
-	case agentproto.RuntimeModeReadOnly:
-		return 0
-	case agentproto.RuntimeModeWorkspaceWrite:
-		return 1
-	case agentproto.RuntimeModeAuto:
-		return 2
-	default:
-		return 3
-	}
-}
-
 func (s *Service) resolveCallerAndTarget(callerSessionID, requestedTarget string) (caller *agentproto.Session, targetID string, err error) {
 	cid := strings.TrimSpace(callerSessionID)
 	if cid != "" {
@@ -318,14 +305,14 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 
 	if in.Proposal || in.Offer {
 		if caller != nil {
-			if sessionRankFull(caller.RuntimeMode) > sessionRankFull(agentproto.RuntimeModeReadOnly) {
-				if strings.TrimSpace(in.RuntimeMode) != "" && sessionRankFull(in.RuntimeMode) > sessionRankFull(caller.RuntimeMode) {
+			if agentproto.RuntimeModeRank(caller.RuntimeMode) > agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
+				if strings.TrimSpace(in.RuntimeMode) != "" && agentproto.RuntimeModeRank(in.RuntimeMode) > agentproto.RuntimeModeRank(caller.RuntimeMode) {
 					return nil, fmt.Errorf("%w: requested runtime_mode %q exceeds caller mode %q", ErrCapabilityDenied, in.RuntimeMode, caller.RuntimeMode)
 				}
 			} else {
 				if strings.TrimSpace(in.RuntimeMode) == "" {
 					in.RuntimeMode = agentproto.RuntimeModeWorkspaceWrite
-				} else if sessionRankFull(in.RuntimeMode) > sessionRankFull(agentproto.RuntimeModeWorkspaceWrite) {
+				} else if agentproto.RuntimeModeRank(in.RuntimeMode) > agentproto.RuntimeModeRank(agentproto.RuntimeModeWorkspaceWrite) {
 					return nil, fmt.Errorf("%w: requested runtime_mode %q exceeds proposal limit for read-only mode", ErrCapabilityDenied, in.RuntimeMode)
 				}
 			}
@@ -383,10 +370,10 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 }
 
 func enforceWriteModeForStart(caller agentproto.Session, requestedMode string) error {
-	if sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
+	if agentproto.RuntimeModeRank(caller.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
 		return fmt.Errorf("%w: cannot start sessions from a read-only session", ErrCapabilityDenied)
 	}
-	if strings.TrimSpace(requestedMode) != "" && sessionRankFull(requestedMode) > sessionRankFull(caller.RuntimeMode) {
+	if strings.TrimSpace(requestedMode) != "" && agentproto.RuntimeModeRank(requestedMode) > agentproto.RuntimeModeRank(caller.RuntimeMode) {
 		return fmt.Errorf("%w: requested runtime_mode %q exceeds caller mode %q", ErrCapabilityDenied, requestedMode, caller.RuntimeMode)
 	}
 	return nil
@@ -572,7 +559,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 	if err != nil {
 		return nil, err
 	}
-	if caller != nil && sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
+	if caller != nil && agentproto.RuntimeModeRank(caller.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
 		return nil, fmt.Errorf("%w: session_send is not permitted in read-only mode", ErrCapabilityDenied)
 	}
 	action := strings.ToLower(strings.TrimSpace(in.Action))
@@ -664,9 +651,9 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 	if !ok {
 		return nil, ErrSessionNotFound
 	}
-	if caller != nil && sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
+	if caller != nil && agentproto.RuntimeModeRank(caller.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
 		isElevatingMode := callerSessionID != "" && in.RuntimeMode != nil &&
-			sessionRankFull(agentproto.NormalizeRuntimeMode(*in.RuntimeMode)) > sessionRankFull(target.RuntimeMode)
+			agentproto.RuntimeModeRank(agentproto.NormalizeRuntimeMode(*in.RuntimeMode)) > agentproto.RuntimeModeRank(target.RuntimeMode)
 		if !isElevatingMode {
 			return nil, fmt.Errorf("%w: session_update is not permitted in read-only mode", ErrCapabilityDenied)
 		}
@@ -674,7 +661,7 @@ func (s *Service) HandleSessionUpdateMCP(ctx context.Context, callerSessionID st
 
 	if in.RuntimeMode != nil {
 		wantMode := agentproto.NormalizeRuntimeMode(*in.RuntimeMode)
-		if sessionRankFull(wantMode) > sessionRankFull(target.RuntimeMode) {
+		if agentproto.RuntimeModeRank(wantMode) > agentproto.RuntimeModeRank(target.RuntimeMode) {
 			approved, cErr := s.RequestCapabilityConfirmation(
 				ctx,
 				callerSessionID,
@@ -800,7 +787,7 @@ func (s *Service) HandleSessionDeleteMCP(ctx context.Context, callerSessionID st
 		if !ok {
 			return nil, ErrSessionNotFound
 		}
-		if sessionRankFull(caller.RuntimeMode) <= sessionRankFull(agentproto.RuntimeModeReadOnly) {
+		if agentproto.RuntimeModeRank(caller.RuntimeMode) <= agentproto.RuntimeModeRank(agentproto.RuntimeModeReadOnly) {
 			return nil, fmt.Errorf("%w: session_delete is not permitted in read-only mode", ErrCapabilityDenied)
 		}
 	}

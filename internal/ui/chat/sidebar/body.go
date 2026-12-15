@@ -12,7 +12,6 @@ import (
 
 func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit.UIMetrics, topPadding float32) {
 	tx := s.h.Tx(c)
-	tones := kit.AgentChatTones(s.h.Material(), t, p)
 	sideTones := kit.AgentSidebarTextTones(t, p)
 	activeSessionID := s.h.ActiveSidebarSessionID()
 
@@ -48,20 +47,13 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 		}
 
 		if !hasProjects {
-			// The assistant needs no project, so its row shows on a fresh
-			// install too.
-			if rows, ok := s.botRowsForList(); ok {
-				s.renderBotsSection(c, sidebarSectionArgs{
-					t: t, p: p, sideTones: sideTones, m: m, tx: tx, activeSessionID: activeSessionID,
-				}, rows)
-			}
 			ui.Column(c.Key("sidebar-no-projects")).Grow(1).Padding(6, 10).Children(func() {
 				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
 			})
 			if !s.h.PhoneBottomDockActive() {
 				s.renderSidebarWorkbenchStrip(c, t, p, m, tx)
 				s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
-				s.renderAgentSidebarFooter(c, t, p, tones, tx)
+				s.RenderFooter(c, t, p, nil)
 			}
 			return
 		}
@@ -71,7 +63,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 			if !s.h.PhoneBottomDockActive() {
 				s.renderSidebarWorkbenchStrip(c, t, p, m, tx)
 				s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
-				s.renderAgentSidebarFooter(c, t, p, tones, tx)
+				s.RenderFooter(c, t, p, nil)
 			}
 			return
 		}
@@ -109,7 +101,7 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 		if !s.h.PhoneBottomDockActive() {
 			s.renderSidebarWorkbenchStrip(c, t, p, m, tx)
 			s.renderSidebarRemoteDesktopStrip(c, t, p, m, tx)
-			s.renderAgentSidebarFooter(c, t, p, tones, tx)
+			s.RenderFooter(c, t, p, nil)
 		}
 	})
 }
@@ -654,10 +646,6 @@ func (s *Controller) renderSidebarListBody(c *ui.Context, a sidebarListBodyArgs)
 						t: t, p: p, sideTones: sideTones, m: m, tx: tx,
 						activeSessionID: activeSessionID, previews: &previews,
 						scrollY: scrollY, viewH: viewportH, sectionY: sectionStartY, drag: &dragFrame,
-					}
-					if rows, ok := s.botRowsForList(); ok {
-						s.renderBotsSection(c, baseSec, rows)
-						baseSec.sectionY += s.botsSectionHeight(c, m, rows) + listGap
 					}
 					s.renderAgentSidebarSessionLists(c, sidebarSessionListsArgs{
 						baseSec:   baseSec,

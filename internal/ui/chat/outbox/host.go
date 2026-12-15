@@ -66,6 +66,8 @@ type RenderOpts struct {
 	// RenderBody draws the full user bubble body (inline chips, citation cards,
 	// and deduplicated media). When set and returning true, fallback chips are skipped.
 	RenderBody func(c *ui.Context, body ui.Element, item Entry) bool
+	// RenderSpeaker, when set, puts the message next to the picture of the user.
+	RenderSpeaker func(c *ui.Context, message func())
 }
 
 // Host provides platform, draft-restore, dispatch, and styling hooks for outbox items.

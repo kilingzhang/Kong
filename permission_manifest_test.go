@@ -48,6 +48,9 @@ func TestPermissionPrivacyDeclarationsStayComplete(t *testing.T) {
 	requireStrings("macOS", cfg.MacOS.InfoPlist,
 		"NSMicrophoneUsageDescription",
 		"NSLocalNetworkUsageDescription",
+		"NSCalendarsFullAccessUsageDescription",
+		"NSRemindersFullAccessUsageDescription",
+		"NSContactsUsageDescription",
 	)
 	requireBonjour("macOS", cfg.MacOS.InfoPlist)
 	requireStrings("iOS", cfg.IOS.InfoPlist,
@@ -55,6 +58,10 @@ func TestPermissionPrivacyDeclarationsStayComplete(t *testing.T) {
 		"NSCameraUsageDescription",
 		"NSPhotoLibraryUsageDescription",
 		"NSLocalNetworkUsageDescription",
+		"NSHealthShareUsageDescription",
+		"NSLocationWhenInUseUsageDescription",
+		"NSAlarmKitUsageDescription",
+		"NSHomeKitUsageDescription",
 	)
 	requireBonjour("iOS", cfg.IOS.InfoPlist)
 }

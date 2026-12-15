@@ -1,6 +1,7 @@
 package agentproto
 
 import (
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -242,6 +243,8 @@ func classifyCommandApprovalRisk(rawCommand string) (ApprovalRiskLevel, string, 
 	}
 
 	prefix, hasShellChain, isArbitraryEval := extractCommandRulePrefix(normalized)
+	// A line break separates commands as much as a semicolon does.
+	hasShellChain = hasShellChain || strings.ContainsAny(strings.TrimSpace(rawCommand), "\r\n")
 	if hasShellChain || isArbitraryEval {
 		return ApprovalRiskMedium, RiskReasonLocalCommand, "", false
 	}
@@ -258,6 +261,9 @@ func classifyCommandApprovalRisk(rawCommand string) (ApprovalRiskLevel, string, 
 		"jq", "echo",
 	} {
 		if lowPrefix == ro || strings.HasPrefix(lowPrefix, ro+" ") {
+			if !readOnlyInvocation(normalized, ro) {
+				return ApprovalRiskMedium, RiskReasonLocalCommand, "", false
+			}
 			return ApprovalRiskLow, RiskReasonReadOnly, rulePattern, true
 		}
 	}
@@ -275,8 +281,49 @@ func classifyCommandApprovalRisk(rawCommand string) (ApprovalRiskLevel, string, 
 	return ApprovalRiskMedium, RiskReasonLocalCommand, rulePattern, true
 }
 
+// readOnlyInvocation reports whether a command that reads by its name also
+// only reads the way it is called: a variable set before it can make it run
+// something else, and a few of them have flags that write or run.
+func readOnlyInvocation(normalized, command string) bool {
+	tokens := strings.Fields(normalized)
+	if len(tokens) == 0 || tokens[0] == "env" || strings.Contains(tokens[0], "=") {
+		return false
+	}
+	if dir, _ := path.Split(tokens[0]); dir != "" && !slices.Contains(systemCommandDirs, dir) {
+		// A file called ls can be anything.
+		return false
+	}
+	var flags []string
+	switch command {
+	case "find":
+		flags = []string{"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"}
+	case "fd":
+		flags = []string{"-x", "-X", "--exec", "--exec-batch"}
+	case "rg":
+		flags = []string{"--pre"}
+	case "git branch":
+		flags = []string{"-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u", "--delete", "--move", "--copy", "--force", "--set-upstream-to", "--unset-upstream", "--edit-description"}
+	case "git diff", "git log", "git show":
+		flags = []string{"--output", "--ext-diff"}
+	}
+	for _, tok := range tokens[1:] {
+		name, _, _ := strings.Cut(tok, "=")
+		if slices.Contains(flags, name) {
+			return false
+		}
+	}
+	if command == "git branch" && !slices.Contains(tokens, "--list") && !slices.Contains(tokens, "-l") {
+		// With a name it makes a branch.
+		return !slices.ContainsFunc(tokens[2:], func(tok string) bool { return !strings.HasPrefix(tok, "-") })
+	}
+	return true
+}
+
+// systemCommandDirs hold the system's own commands.
+var systemCommandDirs = []string{"/bin/", "/usr/bin/", "/usr/local/bin/", "/opt/homebrew/bin/"}
+
 func extractCommandRulePrefix(normalized string) (prefix string, hasShellChain, isArbitraryEval bool) {
-	for _, op := range []string{"&&", "||", ";", "|", "$(", "`", ">", "<"} {
+	for _, op := range []string{"&", "||", ";", "|", "$(", "`", ">", "<"} {
 		if strings.Contains(normalized, op) {
 			return "", true, false
 		}
@@ -401,6 +448,16 @@ func SummarizePendingRequestForIndex(req PendingRequest) *PendingRequestSummary 
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" && len(req.Questions) > 0 {
 		reason = strings.TrimSpace(req.Questions[0].Question)
+	}
+	if r := req.Review; r != nil {
+		// Project rules do not count for what Auto Review left to the user.
+		pattern, canRemember = "", false
+		if what := strings.TrimSpace(r.Title); what != "" {
+			reason = what
+		}
+		if len(r.Warnings) > 0 {
+			level = ApprovalRiskHigh
+		}
 	}
 	return ProjectPendingSummaryForWire(&PendingRequestSummary{
 		ID:              req.ID,

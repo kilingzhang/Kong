@@ -16,6 +16,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 	"kong/internal/ui/chat"
+	settingsui "kong/internal/ui/settings"
 )
 
 const (
@@ -302,9 +303,10 @@ func TestSkillMenuOffersWhatThePickedDeviceHas(t *testing.T) {
 func TestScheduledTaskEditorOffersTheModelsOfThePickedDevice(t *testing.T) {
 	d := newDevicePair(t)
 	settings := d.a.settingsCtrl()
+	settings.Window.InWindowOpen = true
+	settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
 	settings.OpenNewScheduledTaskEditor(localServerID)
 	editor := &settings.SchedTasks.EditorUI
-	editor.OverWorkspace = true
 	editor.Draft.Engine, editor.Draft.Model = agentproto.EngineCodex, "deepseek-v4.1-flash"
 	lists := func(want, not string) {
 		t.Helper()

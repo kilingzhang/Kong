@@ -60,6 +60,17 @@ var (
 				`</svg>`,
 		)),
 	}
+	// AppsIcon is four tiles, for the apps bots use.
+	AppsIcon = IconRef{
+		Symbol: "square.grid.2x2",
+		Weight: sfsymbols.Medium,
+		SVG: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">` +
+				`<rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1.3"/><rect x="9" y="2.4" width="4.6" height="4.6" rx="1.3"/>` +
+				`<rect x="2.4" y="9" width="4.6" height="4.6" rx="1.3"/><rect x="9" y="9" width="4.6" height="4.6" rx="1.3"/>` +
+				`</svg>`,
+		)),
+	}
 	MobileKeyboardIcon = IconRef{
 		Symbol: "keyboard",
 		Weight: sfsymbols.Medium,

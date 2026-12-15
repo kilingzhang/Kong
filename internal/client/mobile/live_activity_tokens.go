@@ -133,6 +133,7 @@ func (c *Controller) buildRegisterInputForServer(serverID string, mesh MeshSnaps
 	c.LiveActivity.mu.Lock()
 	upd := c.LiveActivity.lastPushToken
 	start := c.LiveActivity.lastStartToken
+	alertTok, alertsOff := c.LiveActivity.alertToken, c.LiveActivity.alertsOff
 	c.LiveActivity.mu.Unlock()
 
 	pushTok, actID := "", ""
@@ -144,8 +145,11 @@ func (c *Controller) buildRegisterInputForServer(serverID string, mesh MeshSnaps
 	if start.Active && strings.TrimSpace(start.TokenHex) != "" {
 		startTok = strings.ToLower(strings.TrimSpace(start.TokenHex))
 	}
-	if pushTok == "" && startTok == "" {
+	if pushTok == "" && startTok == "" && alertTok == "" {
 		return kongrpc.LiveActivityRegisterInput{}, "", false
+	}
+	if alertsOff {
+		alertTok = ""
 	}
 	env := firstNonEmptyString(upd.Environment, start.Environment, "production")
 	relayURL := firstNonEmptyString(os.Getenv("KONG_APNS_RELAY_URL"), kongrpc.DefaultAPNSRelayURL)
@@ -174,6 +178,8 @@ func (c *Controller) buildRegisterInputForServer(serverID string, mesh MeshSnaps
 		ActivityID:       actID,
 		PushToken:        pushTok,
 		PushToStartToken: startTok,
+		AlertToken:       alertTok,
+		AlertsOff:        alertsOff,
 		Environment:      env,
 		Locale:           c.LocaleTag(),
 		RelayURL:         relayURL,
@@ -188,6 +194,8 @@ func (c *Controller) buildRegisterInputForServer(serverID string, mesh MeshSnaps
 		in.ActivityID,
 		in.PushToken,
 		in.PushToStartToken,
+		in.AlertToken,
+		strconv.FormatBool(in.AlertsOff),
 		in.Environment,
 		in.Locale,
 		in.RelayURL,

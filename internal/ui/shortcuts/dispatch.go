@@ -111,6 +111,8 @@ func (s *Controller) executeClientControl(id string) (bool, bool) {
 		return s.host.ToggleDecisionDeck(), true
 	case "session.overview":
 		s.host.ToggleSessionOverview()
+	case "bots.apps":
+		s.host.OpenBotApps()
 	case "session.switch":
 		s.host.ToggleQuickPalette(false)
 	case "client.palette.toggle":

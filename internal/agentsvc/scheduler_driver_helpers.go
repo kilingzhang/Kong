@@ -284,7 +284,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	turnStartedAt := s.resolveTurnStartedAt(sessionID, opts.IsSchedulerTurn, nowMs)
 	nativeThreadID := strings.TrimSpace(managed.ps.NativeThreadID())
 
-	keepUnread := botTurnKeepsUnread(sess, turnOriginForPrompt(sess, prompt, opts.IsSchedulerTurn))
+	keepUnread := botTurnKeepsUnread(sess, turnOriginForPrompt(prompt, opts.IsSchedulerTurn))
 	updated, uErr := s.updateTurnSession(sessionID, func(st *agentproto.Session) {
 		if nativeThreadID != "" {
 			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, nativeThreadID, nowMs)
@@ -337,6 +337,7 @@ func (s *Service) persistAndDispatchDriverTurn(
 	}
 	turnID, startErr := s.startProviderTurnBounded(ctx, sessionID, managed.ps, turnReq)
 	if startErr != nil {
+		s.forgetBotTold(sessionID)
 		if IsTurnInProgressError(startErr) {
 			s.abandonTurnStart(sessionID, pending)
 			return agentproto.Session{}, "", startErr
@@ -401,10 +402,15 @@ func (s *Service) buildProviderTurnRequest(
 	var userTurnCtx []string
 	if caps.SupportsDeveloperInstructions {
 		appendCtx = slices.Clone(plan.AppendContext)
-		if strings.TrimSpace(prep.restartNote) != "" {
-			appendCtx = append([]string{strings.TrimSpace(prep.restartNote)}, appendCtx...)
-		}
 		userTurnCtx = slices.Clone(plan.UserTurnContext)
+		// The engine reads developer instructions only when a conversation
+		// begins, so news for this turn goes with the message.
+		if note := strings.TrimSpace(prep.restartNote); note != "" {
+			userTurnCtx = append([]string{note}, userTurnCtx...)
+		}
+		if news := s.botNewsForTurn(sess, plan.AppendContext); news != "" {
+			userTurnCtx = append(userTurnCtx, news)
+		}
 		// MCP App cards contribute untrusted user-turn context until they
 		// clear it or the session starts a fresh context.
 		userTurnCtx = append(userTurnCtx, s.mcpAppModelContextNotes(sess.ID)...)

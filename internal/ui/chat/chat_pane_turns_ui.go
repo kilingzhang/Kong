@@ -8,13 +8,13 @@ import (
 	"kong/internal/pathfmt"
 	approvalsui "kong/internal/ui/chat/approvals"
 	companionui "kong/internal/ui/chat/companion"
-	outboxui "kong/internal/ui/chat/outbox"
 	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
 	"kong/internal/workbench"
 	"kong/locales"
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,6 +69,7 @@ type chatTurnSegState struct {
 	pinStageFrom             int
 	pinStageMinH             float32
 	segIdx                   *int
+	prev                     []AgentTurnSegment
 	seenTraceKeys            map[string]int
 	seenAnswered             map[string]bool
 	lastAssistantInterrupted *bool
@@ -375,7 +376,11 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 					rowJustify = ui.Start
 				}
 			}
-			ui.Row(c).FillWidth().Justify(rowJustify).Padding(18, sidePad+lane.InsetEnd, bottomPad, sidePad+lane.InsetStart).Children(func() {
+			row := ui.Row(c).FillWidth().Justify(rowJustify).Padding(18, sidePad+lane.InsetEnd, bottomPad, sidePad+lane.InsetStart)
+			if sess.IsBotChat() {
+				row.MinHeight(pv.MdLayout.ChatViewportBounds.H).AlignItems(ui.End)
+			}
+			row.Children(func() {
 				var chatCol ui.Element
 				if frozen {
 					chatCol = ui.Column(c.Key("chat-col-" + blk.ID)).Width(pv.MdLayout.ResizeFreeze.frozenColW).Shrink(0).Gap(14).Selectable()
@@ -392,7 +397,9 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 				})
 			})
 		})
-		if a.Host.Viewport().DockedComposer {
+		if sess.IsBotChat() {
+			a.renderBotChatEdges(c, rc)
+		} else if a.Host.Viewport().DockedComposer {
 			kit.RenderMobileTopScrollEdge(c, "chat-top-edge-"+blk.ID, p.Canvas, 18, a.Host.IsDesktopPlatform(), a.Host.Material() == 0)
 		}
 		followStream := pv.ScrollAnchor.StreamRevealFrames > 0
@@ -544,6 +551,8 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 	}
 	if sv.Truncated {
 		a.renderAgentHistoryEarlierControl(c, sess.ID, sv, tones, p, tx)
+	} else if sess.IsBotChat() {
+		a.renderBotFirstWords(c, rc)
 	}
 	wtSetupSnap := a.Host.WorktreeUI().SetupSnapshot(sess.ID)
 	if wtSetupSnap != nil {
@@ -557,9 +566,7 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 			a.renderAgentSessionLoading(c, p, tones, tx, sess.ID, sv)
 		} else if sess.IsSideChat() {
 			a.renderSideChatEmptyState(c, p, tones, tx, sess, blk, pv)
-		} else if sess.IsBotChat() {
-			a.renderBotChatSuggestions(c, p, kit.AgentTones(tones), botChatSuggestionsArgs{Session: sess, View: sv, Block: blk, Pane: pv, Empty: true})
-		} else {
+		} else if !sess.IsBotChat() {
 			emptyLabel := tx.AgentEmptySessionReady()
 			if sess.IsSubagent() {
 				emptyLabel = tx.AgentSubagentRunsOnItsOwn()
@@ -578,11 +585,10 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 				ui.Text(c, emptyLabel).FontSize(13.5).TextColor(tones.Secondary).TextAlign(ui.Center)
 			})
 		}
-	} else if len(sv.Items) == 0 && !sv.HasVisibleTurnError() && sv.Hydration.RetryNotice == "" && !hasMobileOutbox {
+	} else if len(sv.Items) == 0 && !sess.IsBotChat() && !sv.HasVisibleTurnError() && sv.Hydration.RetryNotice == "" && !hasMobileOutbox {
 		ui.Text(c, tx.AgentEmptySessionReady()).FontSize(13).TextColor(tones.Secondary)
 	}
 
-	lastAssistantInterrupted := false
 	if pv.MdLayout.seenAnswered == nil {
 		pv.MdLayout.seenAnswered = make(map[string]bool, 8)
 	} else {
@@ -596,10 +602,7 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 		}
 	}
 	displayTurns := sv.CachedDisplayTurnsFor(effectiveActiveTurnID, sess.ResourceProtection)
-	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered, &lastAssistantInterrupted)
-	if sess.IsBotChat() && len(sv.Items) > 0 && effectiveActiveTurnID == "" {
-		a.renderBotChatSuggestions(c, p, kit.AgentTones(tones), botChatSuggestionsArgs{Session: sess, View: sv, Block: blk, Pane: pv, Empty: false})
-	}
+	a.renderChatPaneDisplayTurns(c, rc, displayTurns, effectiveActiveTurnID, seenAnswered)
 
 	if sv != nil {
 		a.Host.Approvals().RenderAnsweredUserInputs(c, approvalsui.AnsweredUserInputsRenderOpts{
@@ -607,44 +610,13 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 			Answered: sv.Disclosures.AnsweredUserInputs, Seen: seenAnswered,
 		})
 	}
-	a.Host.Outbox().RenderItems(c, t, outboxui.RenderOpts{
-		Palette:        p,
-		SecondaryColor: tones.Secondary,
-		Tx:             tx,
-		BlockID:        blk.ID,
-		SessionID:      sess.ID,
-		RenderMarkdown: func(mc *ui.Context, src string, tone ui.Color) ui.Element {
-			return a.RenderAgentMarkdown(mc, AgentMarkdownRenderOpts{
-				BlockID: blk.ID, ProjectRoot: a.agentBlockProjectRoot(blk.ID, sess.ID), Tx: tx,
-				Source: src, Style: AgentMarkdownUserStyle, Tone: tone,
-			})
-		},
-		RenderBody: func(bc *ui.Context, body ui.Element, item outboxui.Entry) bool {
-			if pv != nil && pv.ScrollAnchor.PinnedTopStageKey == "outbox-"+item.ID {
-				body.Bind(&pv.ScrollAnchor.PinnedTopMsgHandle)
-			}
-			root := a.agentBlockProjectRoot(blk.ID, sess.ID)
-			a.renderAgentUserMessageBody(bc, body, agentUserMsgBodyArgs{
-				Tones: tones, P: p, Tx: tx, Sv: sv, Pv: pv,
-				location: a.AgentMessageLocation(blk.ID, root),
-				Item: &AgentRenderItem{
-					ID:          item.ID,
-					UIKey:       "outbox-" + item.ID,
-					Kind:        "user",
-					Text:        item.Prompt,
-					Attachments: item.Attachments,
-					Media:       item.Media,
-					Skills:      item.Skills,
-					Mentions:    item.Mentions,
-				},
-			})
-			return true
-		},
-	})
+	a.Host.Outbox().RenderItems(c, t, a.unsentMessageOpts(rc))
 	a.renderAgentSessionNoticesBar(c, p, tones, surf, tx, sv, sess)
 	a.Host.Companion().RenderSideChatWaitingBanner(c, p, tx, blk.ID, sess)
 
-	if sv.Interrupted && !lastAssistantInterrupted {
+	if sess.IsBotChat() {
+		a.renderBotChatEnd(c, rc)
+	} else if sv.Interrupted && len(displayTurns) == 0 {
 		renderAgentSystemNotice(c, "turn-interrupted-"+sess.ID, tx.AgentTurnInterrupted(), tones)
 	}
 	a.renderAgentTurnErrorBanner(c, tones, p, tx, blk, sess.ID, sv)
@@ -661,12 +633,16 @@ func (a *Controller) renderChatPaneTranscriptBody(c *ui.Context, rc *chatPaneRen
 func (a *Controller) renderChatPaneDisplayTurns(
 	c *ui.Context, rc *chatPaneRenderCtx,
 	displayTurns [][]AgentTurnSegment, effectiveActiveTurnID string,
-	seenAnswered map[string]bool, lastInterruptedPtr *bool,
+	seenAnswered map[string]bool,
 ) {
 	blk, pv, sv, sess := rc.Blk, rc.Pv, rc.Sv, rc.Sess
 	bottomPad := rc.bottomPad
-	lastAssistantInterrupted := *lastInterruptedPtr
-	settlePinForTurns(pv, displayTurns)
+	turnGap, segmentGap := float32(26), float32(10)
+	if sess.IsBotChat() {
+		turnGap, segmentGap = kit.BotTurnGap, 0
+	}
+	lastAssistantInterrupted := false
+	settlePinForTurns(pv, sv, sess, displayTurns)
 	if pv.MdLayout.turnElementKeys == nil {
 		pv.MdLayout.turnElementKeys = make(map[uint64]string, len(displayTurns))
 	} else {
@@ -711,7 +687,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			seededInitial, seededY = seedEstimatedTurnHeights(seedTurnHeightOpts{
 				pv: pv, sv: sv, displayTurns: displayTurns,
 				colW: rc.ColMaxW, viewH: viewH, bottomPad: bottomPad,
-				overscan: overscan, keepEdges: keepEdges, seenKeys: seenTurnKeys,
+				overscan: overscan, keepEdges: keepEdges, seenKeys: seenTurnKeys, gap: turnGap,
 			})
 			if seededInitial {
 				effectiveScrollY = seededY
@@ -741,6 +717,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			canCollapse:           canVirt && (pv.ScrollAnchor.LastMaxY > 0 || seededInitial),
 			deferLiveCollapse:     deferLiveCollapse,
 			deferTrailingCollapse: contentChanged,
+			gap:                   turnGap,
 			estYValid:             true,
 		}
 		computeMinimap := pv != nil && !a.Host.UseTouchUI(c)
@@ -752,7 +729,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 		if sv.RenderEpoch > 0 {
 			turnsKey += "-" + strconv.FormatUint(sv.RenderEpoch, 10)
 		}
-		ui.Column(c.Key(turnsKey)).FillWidth().MinWidth(0).Gap(26).Children(func() {
+		ui.Column(c.Key(turnsKey)).FillWidth().MinWidth(0).Gap(turnGap).Children(func() {
 			for turnIdx, turn := range displayTurns {
 				turnGroupKey := agentDisplayTurnKey(turn, turnIdx)
 				if count := seenTurnKeys[turnGroupKey]; count > 0 {
@@ -776,7 +753,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 					}
 					pv.MdLayout.turnVirtState[turnGroupKey] = turnVirtCollapsed
 					agentAdvanceCollapsedTurnBookkeeping(sv, turn, seenTraceKeys, &segIdx, seenAnswered)
-					loopSt.estY += cachedH + 26
+					loopSt.estY += cachedH + turnGap
 					continue
 				}
 				isLatestTurn := turnIdx == len(displayTurns)-1
@@ -786,31 +763,26 @@ func (a *Controller) renderChatPaneDisplayTurns(
 				if latestTurnActive {
 					terminalAnswerKey = ""
 				}
-				latestTurnHasCompletedAnswer := false
-				if latestTurnActive {
-					for _, s := range turn {
-						if s.AnswerItem != nil && s.AnswerItem.Completed && s.AnswerItem.Status != "running" {
-							latestTurnHasCompletedAnswer = true
-							break
-						}
-					}
-				}
-				turnCol := ui.Column(c.Key("turn-grp-" + turnGroupKey)).FillWidth().MinWidth(0).Gap(10)
+				turnCol := ui.Column(c.Key("turn-grp-" + turnGroupKey)).FillWidth().MinWidth(0).Gap(segmentGap)
 				pv.MdLayout.turnElementKeys[turnCol.ID()] = turnGroupKey
 				pinStageFrom, stageH := resolveLatestTurnPinStage(latestTurnPinStageOpts{
 					pv:                           pv,
 					turn:                         turn,
 					turnIdx:                      turnIdx,
 					turnCount:                    len(displayTurns),
-					isLatestTurn:                 isLatestTurn,
+					isLatestTurn:                 isLatestTurn && !sess.IsBotChat(),
 					latestTurnActive:             latestTurnActive,
-					latestTurnHasCompletedAnswer: latestTurnHasCompletedAnswer,
+					latestTurnHasCompletedAnswer: latestTurnActive && turnHasCompletedAnswer(turn),
 					bottomPad:                    bottomPad,
 				})
 				if pinStageFrom == 0 && stageH > 0 {
 					turnCol.MinHeight(stageH)
 				}
 				turnHovered := !pv.ScrollAnchor.ScrollMoving && !pv.MdLayout.ResizeFreeze.frozen && turnCol.Hovered()
+				var prevTurn []AgentTurnSegment
+				if turnIdx > 0 {
+					prevTurn = displayTurns[turnIdx-1]
+				}
 				turnCol.Children(func() {
 					a.renderChatPaneTurnSegments(c, rc, turn, &chatTurnSegState{
 						effectiveActiveTurnID:    effectiveActiveTurnID,
@@ -823,6 +795,7 @@ func (a *Controller) renderChatPaneDisplayTurns(
 						pinStageFrom:             pinStageFrom,
 						pinStageMinH:             stageH,
 						segIdx:                   &segIdx,
+						prev:                     prevTurn,
 						seenTraceKeys:            seenTraceKeys,
 						seenAnswered:             seenAnswered,
 						lastAssistantInterrupted: &lastAssistantInterrupted,
@@ -832,13 +805,15 @@ func (a *Controller) renderChatPaneDisplayTurns(
 			}
 		})
 	}
-
-	*lastInterruptedPtr = lastAssistantInterrupted
 }
 
 func (a *Controller) renderChatPaneTurnSegments(
 	c *ui.Context, rc *chatPaneRenderCtx, turn []AgentTurnSegment, st *chatTurnSegState,
 ) {
+	if rc.Sess.IsBotChat() {
+		a.renderBotTurn(c, rc, turn, st)
+		return
+	}
 	t, p, tones, tx := rc.T, rc.P, rc.Tones, rc.Tx
 	blk, pv, sv, sess, proj := rc.Blk, rc.Pv, rc.Sv, rc.Sess, rc.Proj
 	paneW := rc.PaneW
@@ -859,9 +834,6 @@ func (a *Controller) renderChatPaneTurnSegments(
 			lastTracePos = pos
 		}
 	}
-	// A running bot routine shows one live row; the turn's empty trace
-	// would add a second Working line under it until Show work opens it.
-	botLiveFolded := len(turn) > 0 && turn[0].NotificationItem != nil && turn[0].NotificationItem.Source == botLiveRunSource
 	turnSettledWithoutReply := !st.latestTurnActive && !turnHasReplyItem &&
 		!(st.isLatestTurn && (sv.Interrupted || sv.TurnError != "" || sv.Status == "interrupted" || sv.Status == "error" || sv.Status == "running"))
 	renderSeg := func(pos int, seg AgentTurnSegment) {
@@ -907,9 +879,6 @@ func (a *Controller) renderChatPaneTurnSegments(
 			return
 		}
 		if seg.NotificationItem != nil {
-			if a.renderBotTimelineRow(c, botTimelineRowArgs{T: t, P: p, Tones: tones, Tx: tx, Sv: sv, BlockID: blk.ID, Session: sess, Item: seg.NotificationItem}) {
-				return
-			}
 			ownerSID, _ := kit.SplitServerEntityID(sess.ID)
 			targetBlockID := blk.ID
 			a.Host.Companion().RenderNotificationRow(c, companionui.NotificationRowArgs{
@@ -919,9 +888,6 @@ func (a *Controller) renderChatPaneTurnSegments(
 					a.BindWorkspaceSession(kit.QualifyServerEntityID(ownerSID, targetSessionID), targetBlockID)
 				},
 			})
-			return
-		}
-		if botLiveFolded && len(seg.TraceItems) == 0 && seg.AnswerItem == nil {
 			return
 		}
 		traceKey := agentAllocateTraceKey(seg, curIdx, seenTraceKeys)
@@ -971,6 +937,11 @@ func (a *Controller) renderChatPaneTurnSegments(
 			}
 		})
 	}
+	renderStopped := func() { // below the turn itself, not below the room kept for a pinned message
+		if isLatestTurn && sv.Interrupted && !lastAssistantInterrupted {
+			renderAgentSystemNotice(c, "turn-interrupted-"+sess.ID, tx.AgentTurnInterrupted(), tones)
+		}
+	}
 	if st.pinStageFrom > 0 && st.pinStageMinH > 0 {
 		for pos := 0; pos < st.pinStageFrom; pos++ {
 			renderSeg(pos, turn[pos])
@@ -979,12 +950,20 @@ func (a *Controller) renderChatPaneTurnSegments(
 			for pos := st.pinStageFrom; pos < len(turn); pos++ {
 				renderSeg(pos, turn[pos])
 			}
+			renderStopped()
 		})
 	} else {
 		for pos, seg := range turn {
 			renderSeg(pos, seg)
 		}
+		renderStopped()
 	}
 	*st.segIdx = segIdx
 	*st.lastAssistantInterrupted = lastAssistantInterrupted
+}
+
+func turnHasCompletedAnswer(turn []AgentTurnSegment) bool {
+	return slices.ContainsFunc(turn, func(s AgentTurnSegment) bool {
+		return s.AnswerItem != nil && s.AnswerItem.Completed && s.AnswerItem.Status != "running"
+	})
 }
