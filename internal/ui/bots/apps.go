@@ -63,14 +63,26 @@ type appForm struct {
 }
 
 // OpenApps opens Connect apps for the computer the primary Bot lives on.
-func (ctl *Controller) OpenApps() {
-	sid := ""
+func (ctl *Controller) OpenApps() { ctl.openAppsOf(ctl.appsHome()) }
+
+// appsHome is the computer whose apps Connect apps starts with.
+func (ctl *Controller) appsHome() string {
 	if e, ok := ctl.host.Bots().Primary(); ok && !e.Offline {
-		sid = e.ServerID
-	} else if ids := ctl.appHosts(); len(ids) > 0 {
-		sid = ids[0]
+		return e.ServerID
 	}
-	ctl.openAppsOf(sid)
+	if ids := ctl.appHosts(); len(ids) > 0 {
+		return ids[0]
+	}
+	return ""
+}
+
+// appNames are the apps that are added there.
+func (ctl *Controller) appNames() []string {
+	var names []string
+	for _, a := range ctl.host.Bots().Apps(ctl.appsHome()) {
+		names = append(names, a.Name)
+	}
+	return names
 }
 
 func (ctl *Controller) openAppsOf(serverID string) {

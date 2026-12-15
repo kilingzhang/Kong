@@ -362,6 +362,9 @@ func (a *Controller) AgentCreateSession(projectID, bindBlockID string) {
 	a.agentEnsureProjectRevealed(projectID)
 
 	wl := a.Host.EnsureLayout()
+	if wl.WindowContainingBlock(bindBlockID).IsBots() {
+		bindBlockID = "" // a session never takes the place of a bot's chat
+	}
 	var win *kit.WorkspaceWindow
 	var blk *kit.UIBlock
 	if bindBlockID != "" {

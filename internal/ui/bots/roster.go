@@ -76,7 +76,37 @@ func (ctl *Controller) RenderPhoneHome(c *ui.Context, p kit.Palette) {
 			r.renderSearch(c)
 		}
 	}
-	ui.Column(c.Key("phone-bots")).FillWidth().Gap(2).Children(func() { r.renderList(c) })
+	ui.Column(c.Key("phone-bots")).FillWidth().Gap(2).Children(func() {
+		r.renderList(c)
+		if b := ctl.host.Bots(); len(b.All()) > 0 && strings.TrimSpace(ctl.roster.query) == "" {
+			r.renderAppsRow(c)
+		}
+	})
+}
+
+// renderAppsRow opens Connect apps from the end of the phone's list. The Mac
+// has RenderAppsButton for it.
+func (r *roster) renderAppsRow(c *ui.Context) {
+	row := ui.ButtonBase(c.Key("bots-apps-row")).Row().FillWidth().MinWidth(0).MinHeight(r.size.row).Radius(13).Padding(8, r.size.rowPad).Gap(r.size.rowGap).
+		AlignItems(ui.Center).Shrink(0).Label(r.tx.BotsApps())
+	r.paint(c, row, false)
+	line := r.tx.BotsAppsHint()
+	if have := r.ctl.appNames(); len(have) > 0 {
+		line = strings.Join(have, ", ")
+	}
+	row.Description(line)
+	row.Children(func() {
+		side := r.size.rowPicture
+		ui.Box(c).Size(side, side).Radius(side * .3).Center().Shrink(0).Background(r.p.Text.Alpha(.055)).Children(func() {
+			kit.AppsIcon.DrawView(c, 20, r.p.Muted, 0, true)
+		})
+		r.renderRowText(c, rowText{name: r.tx.BotsApps(), nameTone: r.p.Text, line: line})
+		kit.WSChevronRightIcon.DrawView(c, 12, r.p.Muted.Alpha(.7), 0, true).Shrink(0)
+	})
+	kit.BindTouchClick(c, row, func() {
+		r.ctl.host.TouchHapticSelection(c)
+		r.ctl.OpenApps()
+	})
 }
 
 // waiting keeps the Bots that have something new or need the user. Those that

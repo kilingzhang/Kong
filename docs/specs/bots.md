@@ -114,7 +114,7 @@ Each row names the group in section 12 that builds it.
 
 A bot is a contact the user writes to, not a kind of session. The interface follows from that.
 
-**Its own place.** The sidebar starts with a switch, **Bots** and **Sessions**. Each side keeps its own window content: splits, tabs, and workbenches exist only in Sessions, and Kong returns to what was open on a side. Kong starts on the side the user left. A dot on the switch says that a bot has something for the user. The phone has a Bots tab. It looks like the other tabs: the round **+** beside them makes a new bot there and a task elsewhere, so nothing moves from tab to tab.
+**Its own place.** The sidebar starts with a switch, **Bots** and **Sessions**. Each side keeps its own window content: splits, tabs, and workbenches exist only in Sessions, and Kong returns to what was open on a side. A session never opens on the Bots side: starting one turns to Sessions, and on the phone so does every home tab but Bots. Kong starts on the side the user left. A dot on the switch says that a bot has something for the user. The phone has a Bots tab. It looks like the other tabs: the round **+** beside them makes a new bot there and a task elsewhere, so nothing moves from tab to tab.
 
 **The list.** The main Bot and the pinned bots are tiles with large characters on top; the others are rows with name, time, and one line: what the bot does now, what it needs, or the last thing it said. Sections, hidden bots, search, and Apps are around them. A bot's menu pins it, marks it read or unread, changes its name and picture, moves it to a section, duplicates, hides, starts over, and deletes.
 

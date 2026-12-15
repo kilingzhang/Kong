@@ -710,8 +710,7 @@ func (h *workspaceHost) MobileCreateCrossDeviceSession(projectID, branch string,
 			projID = projs[0].ID
 		}
 	}
-	wl := wsCtrl.EnsureLayout()
-	win := wl.ActiveWindow()
+	win := wsCtrl.EnsureLayout().ShowSessions()
 	var targetID string
 	if chatBlk := chatCtrl.PrimaryChatBlockInWindow(win); chatBlk != nil {
 		targetID = chatBlk.ID

@@ -6098,6 +6098,7 @@
   "botsSearchEmpty": "没有找到 Bot",
   "botsSayHello": "打个招呼",
   "botsAppsShort": "应用",
+  "botsAppsHint": "例如 Notion、Linear 或你的日历",
   "botsMainRole": "你的主 Bot",
   "botsProfileOpen": "关于{name}",
   "botsProfileClose": "关闭",

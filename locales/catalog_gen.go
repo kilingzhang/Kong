@@ -50418,6 +50418,16 @@ func (msgs Messages) BotsAppsShort() string {
 	return Catalog.Format(msgs.locale, "botsAppsShort", nil)
 }
 
+// BotsAppsHint says "Such as Notion, Linear, or your calendar"
+// in the language the app shows.
+func BotsAppsHint() string { return In(i18n.Locale()).BotsAppsHint() }
+
+// BotsAppsHint says "Such as Notion, Linear, or your calendar"
+// in the language of msgs.
+func (msgs Messages) BotsAppsHint() string {
+	return Catalog.Format(msgs.locale, "botsAppsHint", nil)
+}
+
 // BotsMainRole says "Your main Bot"
 // in the language the app shows.
 func BotsMainRole() string { return In(i18n.Locale()).BotsMainRole() }
