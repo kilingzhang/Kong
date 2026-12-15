@@ -44,6 +44,10 @@ type BotServerState struct {
 	Loading   bool
 	Err       string
 	connected bool
+	// userPicture is the picture of the user's account there, kept while the
+	// computer is away. userKnown says that it has answered.
+	userPicture          agentproto.BotAvatarImage
+	userAsked, userKnown bool
 }
 
 // BotEntry is one bot as clients render it: the home host's view plus where
@@ -237,7 +241,7 @@ func (c *BotsController) syncConnections() {
 		live[sid] = true
 		st := c.stateFor(sid)
 		if !st.connected {
-			st.connected, st.Loaded = true, false
+			st.connected, st.Loaded, st.userAsked = true, false, false
 			delete(c.reviewSent, sid)
 			c.rev++
 			maps.DeleteFunc(c.pictures, func(_ string, data []byte) bool { return data == nil })

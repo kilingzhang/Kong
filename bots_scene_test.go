@@ -3,8 +3,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"testing"
 	"time"
 
@@ -146,6 +150,28 @@ func (s *botsScene) paid() []agentproto.HydrateTurn {
 	}})
 }
 
+// serveUserPicture gives the user's account a picture: a pale moon on blue.
+func serveUserPicture(t *testing.T, gw *FakeGateway) {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 230, 230))
+	for y := range 230 {
+		for x := range 230 {
+			tone := color.RGBA{R: 38, G: 62, B: 110, A: 255}
+			if dx, dy := x-115, y-115; dx*dx+dy*dy < 84*84 {
+				tone = color.RGBA{R: 214, G: 232, B: 240, A: 255}
+			}
+			img.Set(x, y, tone)
+		}
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+	gw.Handle("agent.bots.user_picture.get", func(context.Context, string, json.RawMessage) (any, error) {
+		return agentproto.BotAvatarImage{Hash: "moon", Data: data.Bytes()}, nil
+	})
+}
+
 func newBotsScene(t *testing.T, w, h int, change func(*agentproto.BotView)) *botsScene {
 	t.Helper()
 	a, gw, tt, _ := newBotsDesktopTestApp(t)
@@ -153,6 +179,7 @@ func newBotsScene(t *testing.T, w, h int, change func(*agentproto.BotView)) *bot
 	tt.SetScale(1.5)
 	now := time.Now()
 	s := &botsScene{a: a, gw: gw, tt: tt, day: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)}
+	serveUserPicture(t, gw)
 	seedPhoneBots(a, gw, s.team(change)...)
 	return s
 }
@@ -225,6 +252,7 @@ func newPhoneBotsScene(t *testing.T, change func(*agentproto.BotView)) *botsScen
 	a, gw, tt, _ := newMobileHomeTestApp(t)
 	now := time.Now()
 	s := &botsScene{a: a, gw: gw, tt: tt, day: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)}
+	serveUserPicture(t, gw)
 	seedPhoneBots(a, gw, s.team(change)...)
 	openPhoneBotsTab(t, a, tt)
 	return s

@@ -280,8 +280,9 @@ type BotIDInput struct {
 	ID string `json:"id"`
 }
 
-// BotAvatarImage is an uploaded picture: agent.bots.avatar.set input and
-// agent.bots.avatar.get result. Empty Data on set removes the picture.
+// BotAvatarImage is a picture: agent.bots.avatar.set input, and the result of
+// agent.bots.avatar.get and, for the user's own, agent.bots.user_picture.get.
+// Empty Data on set removes the picture; in a result there is none.
 type BotAvatarImage struct {
 	ID   string `json:"id,omitempty"`
 	Hash string `json:"hash,omitempty"`

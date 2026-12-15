@@ -64,6 +64,7 @@ func (a *Controller) renderBotTurn(c *ui.Context, rc *chatPaneRenderCtx, turn []
 		b.event("stopped-"+rc.Sess.ID, &botAct{icon: kit.AgentStopIcon, text: rc.Tx.BotsStopped()})
 	}
 	seen := map[botLineKind]int{}
+	spoke := botSpokeLast(st.prev) // who said the line above
 	for i, l := range b.lines {
 		after := i > 0 && b.lines[i-1].kind == l.kind
 		before := i+1 < len(b.lines) && b.lines[i+1].kind == l.kind
@@ -77,8 +78,65 @@ func (a *Controller) renderBotTurn(c *ui.Context, rc *chatPaneRenderCtx, turn []
 		// Counted by kind, a bubble stays the same one when a line for what
 		// the bot did comes in before it.
 		seen[l.kind]++
-		ui.Column(c.Key([2]int{int(l.kind), seen[l.kind]})).FillWidth().MinWidth(0).Margin(top, 0, 0, 0).Children(func() { l.draw(c, after, before) })
+		speaker := l.kind
+		if speaker == botLineCard {
+			speaker = botLineBot
+		}
+		first := speaker != spoke
+		spoke = speaker
+		ui.Column(c.Key([2]int{int(l.kind), seen[l.kind]})).FillWidth().MinWidth(0).Margin(top, 0, 0, 0).Children(func() {
+			if speaker == botLineEvent {
+				l.draw(c, after, before)
+				return
+			}
+			a.renderBotSpeaker(c, rc, speaker == botLineUser, first, func() { l.draw(c, after, before) })
+		})
 	}
+}
+
+// botSpokeLast is who said the last thing in a turn: the bot, also with a card,
+// the user, or neither.
+func botSpokeLast(turn []AgentTurnSegment) botLineKind {
+	if len(turn) == 0 {
+		return botLineEvent
+	}
+	switch seg := turn[len(turn)-1]; {
+	case seg.UserItem != nil && !IsInternalSchedulerHandoffPrompt(seg.UserItem.Text):
+		return botLineUser
+	case seg.AnswerItem != nil && agentSegmentAnswerReady(seg.AnswerItem):
+		return botLineBot
+	case isBotTimelineRow(seg.NotificationItem) && seg.NotificationItem.Source != botAutoStartSource && seg.NotificationItem.Source != botLiveRunSource:
+		return botLineBot
+	}
+	return botLineEvent
+}
+
+// renderBotSpeaker draws what the bot or the user says next to their picture,
+// which only the first of several things said in one go has. The bot's picture
+// opens its profile.
+func (a *Controller) renderBotSpeaker(c *ui.Context, rc *chatPaneRenderCtx, mine, first bool, says func()) {
+	if !first {
+		kit.RenderSpeaker(c, mine, nil, says)
+		return
+	}
+	e, ok := a.Host.Bots().FindByChat(rc.Sess.ID)
+	kit.RenderSpeaker(c, mine, func() {
+		switch {
+		case mine:
+			pic, known := a.Host.Bots().UserPicture(kit.AgentSessionServerID(rc.Sess))
+			kit.RenderUserPicture(c, kit.UserPicture{BotAvatarImage: pic, Loading: !known}, kit.SpeakerSide)
+		case ok:
+			open := ui.ButtonBase(c.Key("bot-picture")).Size(kit.SpeakerSide, kit.SpeakerSide).Radius(kit.BotPictureRadius(kit.SpeakerSide)).
+				TabStop(false).Label(rc.Tx.BotsProfileOpen(e.Name))
+			// Only the bot at the end of the chat moves.
+			face := kit.BotFace{BotAvatar: e.Avatar, Picture: a.Host.Bots().Picture(e), ID: e.ID, Still: true}
+			open.Children(func() { kit.RenderBotPicture(c, face, kit.SpeakerSide) })
+			kit.BindTouchClick(c, open, func() {
+				a.Host.TouchHapticSelection(c)
+				a.Host.ShowBotProfile()
+			})
+		}
+	}, says)
 }
 
 func (b *botTurn) segment(seg AgentTurnSegment) {
@@ -297,7 +355,7 @@ func (a *Controller) renderBubbleRow(c *ui.Context, rc *chatPaneRenderCtx, it *A
 	text := strings.TrimSpace(it.Text)
 	if kit.UsesTouchControls(c) || kit.IsPhoneWorkspace(c) {
 		row.Children(func() {
-			el := bubble().MaxWidthPercent(84)
+			el := bubble().MaxWidthPercent(96)
 			if text == "" {
 				return
 			}

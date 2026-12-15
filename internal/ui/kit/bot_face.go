@@ -41,20 +41,23 @@ func BotMoodOf(v agentproto.BotView, offline bool) pixelart.BotMood {
 // botPictures keeps decoded pictures by content hash, nil for one that does not decode.
 var botPictures sync.Map
 
-func (f BotFace) picture() ui.ImageSource {
-	if f.Image == "" || len(f.Picture) == 0 {
+func (f BotFace) picture() ui.ImageSource { return decodedPicture(f.Image, f.Picture) }
+
+// decodedPicture is nil for a picture that has not loaded or does not decode.
+func decodedPicture(hash string, data []byte) ui.ImageSource {
+	if hash == "" || len(data) == 0 {
 		return nil
 	}
-	if img, ok := botPictures.Load(f.Image); ok {
+	if img, ok := botPictures.Load(hash); ok {
 		src, _ := img.(ui.ImageSource)
 		return src
 	}
-	src, err := ui.DecodeImage(f.Picture)
+	src, err := ui.DecodeImage(data)
 	if err != nil {
-		botPictures.Store(f.Image, nil)
+		botPictures.Store(hash, nil)
 		return nil
 	}
-	botPictures.Store(f.Image, src)
+	botPictures.Store(hash, src)
 	return src
 }
 
@@ -97,6 +100,30 @@ func RenderBotPicture(c *ui.Context, f BotFace, side float32) ui.Element {
 			ch.MarksOnly = true
 		}
 		pixelart.RenderBotCharacter(c, ch)
+	})
+	return tile
+}
+
+// UserPicture is how the user looks next to what they write to a bot.
+type UserPicture struct {
+	agentproto.BotAvatarImage
+	// Loading leaves the tile empty until it is known what to show.
+	Loading bool
+}
+
+// RenderUserPicture draws the user's picture on a tile like a bot's, or a
+// person when their account has none.
+func RenderUserPicture(c *ui.Context, u UserPicture, side float32) ui.Element {
+	p := Colors(c.Theme().Dark)
+	tile := ui.Box(c).Size(side, side).Radius(BotPictureRadius(side)).Center().Shrink(0).Background(p.Text.Alpha(.08))
+	tile.Children(func() {
+		if img := decodedPicture(u.Hash, u.Data); img != nil {
+			ui.Image(c, img).Absolute().Left(0).Top(0).Size(side, side).Radius(BotPictureRadius(side)).Fit(ui.Cover)
+			// A pale picture keeps its edge on a pale page.
+			tile.DrawOver(func(pt *ui.Painter, r ui.Rect) { pt.Stroke(r, p.Text.Alpha(.1), BotPictureRadius(side), .75) })
+		} else if !u.Loading {
+			PersonIcon.DrawView(c, side*.56, p.Muted, 0, true)
+		}
 	})
 	return tile
 }

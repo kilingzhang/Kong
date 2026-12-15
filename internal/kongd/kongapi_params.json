@@ -457,6 +457,10 @@
   },
   "type": "object"
  },
+ "agent.bots.user_picture.get": {
+  "properties": {},
+  "type": "object"
+ },
  "agent.experimental.configure": {
   "properties": {
    "prompt_suggestions": {

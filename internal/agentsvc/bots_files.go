@@ -99,8 +99,13 @@ func (f *botFiles) saveAvatar(botID string, data []byte) (string, error) {
 	if err := os.Rename(tmp, filepath.Join(d, botAvatarFile)); err != nil {
 		return "", err
 	}
+	return pictureHash(data), nil
+}
+
+// pictureHash names a picture by its content.
+func pictureHash(data []byte) string {
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:8]), nil
+	return hex.EncodeToString(sum[:8])
 }
 
 func (f *botFiles) loadAvatar(botID string) ([]byte, error) {

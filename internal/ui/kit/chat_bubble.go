@@ -15,6 +15,10 @@ const (
 	// BotBubbleGap separates bubbles said in one go, BotTurnGap two speakers.
 	BotBubbleGap = float32(3)
 	BotTurnGap   = float32(10)
+	// SpeakerSide is the picture of who speaks, as high as a bubble of one
+	// line, and SpeakerGap keeps it off the bubble.
+	SpeakerSide = float32(36)
+	SpeakerGap  = float32(8)
 
 	bubbleRadius = float32(19)
 	bubbleInner  = float32(7)
@@ -61,6 +65,28 @@ func RenderChatBubble(c *ui.Context, key any, b ChatBubble) ui.Element {
 		return el.AlignSelf(ui.End).Radius(bubbleRadius, above, below, bubbleRadius)
 	}
 	return el.AlignSelf(ui.Start).Radius(above, bubbleRadius, bubbleRadius, below)
+}
+
+// RenderSpeaker puts body next to the place for the picture of who speaks: on
+// the left for the bot, on the right for the user. The place stays empty when
+// picture is nil, so that everything one speaker says lines up.
+func RenderSpeaker(c *ui.Context, mine bool, picture, body func()) {
+	ui.Row(c).FillWidth().MinWidth(0).Gap(SpeakerGap).AlignItems(ui.Start).Children(func() {
+		place := func() {
+			ui.Box(c.Key("speaker")).Size(SpeakerSide, SpeakerSide).Shrink(0).Children(func() {
+				if picture != nil {
+					picture()
+				}
+			})
+		}
+		if !mine {
+			place()
+		}
+		ui.Column(c.Key("says")).Grow(1).Basis(0).MinWidth(0).Children(body)
+		if mine {
+			place()
+		}
+	})
 }
 
 // PaintUserBubble gives el, which stands alone, the look of what the user said.

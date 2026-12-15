@@ -112,6 +112,7 @@ var foundationInfraPkgs = map[string]bool{
 	"internal/sessionsearch":       true,
 	"internal/speech":              true,
 	"internal/sqlitero":            true,
+	"internal/squarepic":           true,
 	"internal/testrpc":             true,
 	"internal/translate":           true,
 	"internal/workshopslot":        true,

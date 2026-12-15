@@ -21,6 +21,8 @@ type botsTestHost struct {
 	lists map[string]agentproto.BotListResult
 	calls []string
 	fail  string // a method that fails
+	// userPictures are the pictures of the user's accounts, by computer.
+	userPictures map[string]string
 }
 
 func (h *botsTestHost) NormalizeServerID(id string) string {
@@ -78,8 +80,11 @@ func (h *botsTestHost) CallServerNode(_ context.Context, sid, method string, par
 	case agentproto.BotUsageInput:
 		*out.(*agentproto.BotUsageResult) = agentproto.BotUsageResult{Days: []string{"2026-12-14", "2026-12-15"}, Rows: []agentproto.BotUsageRow{{Day: "2026-12-15", BotID: "b-" + sid, Source: agentproto.BotUsageChat, Tokens: 10}}}
 	}
-	if method == "agent.bots.list" {
+	switch method {
+	case "agent.bots.list":
 		*out.(*agentproto.BotListResult) = list
+	case "agent.bots.user_picture.get":
+		*out.(*agentproto.BotAvatarImage) = agentproto.BotAvatarImage{Hash: h.userPictures[sid], Data: []byte(h.userPictures[sid])}
 	}
 	return nil
 }
@@ -302,5 +307,36 @@ func TestAutoReviewIsTheSameOnEveryComputer(t *testing.T) {
 	c.SetReviewAsync(set, func(err error) { failed = err })
 	if failed == nil || c.Review().Off {
 		t.Fatalf("err = %v, off = %v", failed, c.Review().Off)
+	}
+}
+
+// TestUserPicture takes the picture of the computer the chat lives on, then
+// another computer's, and asks each once until it reconnects.
+func TestUserPicture(t *testing.T) {
+	h := &botsTestHost{hosts: []string{localServerID, "dev"}, lists: map[string]agentproto.BotListResult{}, userPictures: map[string]string{localServerID: "me"}}
+	c := NewBotsController(h)
+	for range 3 {
+		if pic, known := c.UserPicture("dev"); !known || string(pic.Data) != "me" {
+			t.Fatalf("picture = %q, known = %v, want the other computer's", pic.Data, known)
+		}
+	}
+	if want := []string{"dev user_picture.get null", localServerID + " user_picture.get null"}; !slices.Equal(h.calls, want) {
+		t.Fatalf("calls = %q, want %q", h.calls, want)
+	}
+
+	// dev went away and came back with a picture of its own.
+	h.hosts, h.calls = []string{localServerID}, nil
+	if pic, known := c.UserPicture("dev"); !known || string(pic.Data) != "me" || len(h.calls) != 0 {
+		t.Fatalf("picture = %q, known = %v, calls = %q while dev is away", pic.Data, known, h.calls)
+	}
+	h.hosts, h.userPictures["dev"] = []string{localServerID, "dev"}, "dev me"
+	if pic, known := c.UserPicture("dev"); !known || string(pic.Data) != "dev me" {
+		t.Fatalf("picture = %q, known = %v, want the chat's own computer's", pic.Data, known)
+	}
+
+	// Without any picture a person stands in, and Kong knows that at once.
+	h = &botsTestHost{hosts: []string{localServerID}, lists: map[string]agentproto.BotListResult{}, fail: "agent.bots.user_picture.get"}
+	if pic, known := NewBotsController(h).UserPicture(localServerID); !known || len(pic.Data) != 0 {
+		t.Fatalf("picture = %q, known = %v, want none", pic.Data, known)
 	}
 }

@@ -146,9 +146,14 @@ func (ctl *Controller) RenderMeeting(c *ui.Context, p kit.Palette) {
 				if m.main {
 					hello, ask = tx.BotsMeetMainHello(), tx.BotsMeetMainAsk()
 				}
-				ctl.say(c, "hello", hello, false, true)
-				ctl.say(c, "ask", ask, true, false)
-				ctl.renderMeetCard(c, p, tx, m, phone)
+				// The picture beside what it says follows what the user picks.
+				face := m.face(ctl, c)
+				face.Still = true
+				kit.RenderSpeaker(c, false, func() { kit.RenderBotPicture(c, face, kit.SpeakerSide) }, func() {
+					ctl.say(c, "hello", hello, false, true)
+					ctl.say(c, "ask", ask, true, false)
+					ctl.renderMeetCard(c, p, tx, m, phone)
+				})
 			})
 		})
 	})
@@ -172,7 +177,7 @@ func (ctl *Controller) renderMeetCard(c *ui.Context, p kit.Palette, tx locales.M
 	width := float32(301)
 	if phone {
 		winW, _ := c.Size()
-		width = min(width, winW-60)
+		width = min(width, winW-60-kit.SpeakerSide-kit.SpeakerGap)
 	}
 	kit.RenderBotCard(c, "bots-meet-card").Margin(8, 0, 0, 0).Padding(20, 16, 18, 16).Gap(14).AlignItems(ui.Center).Children(func() {
 		ctl.renderLook(c, p, tx, lookEditor{key: "bots-meet-look", look: &m.look, width: width, disabled: m.saving, err: &m.err, submit: func() { ctl.finishMeeting(tx) }})

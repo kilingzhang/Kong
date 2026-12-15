@@ -83,6 +83,11 @@ func TestBotRPCRoundTrip(t *testing.T) {
 		t.Fatalf("initial list = %+v", list)
 	}
 
+	var own agentproto.BotAvatarImage // the account running the test may have one
+	if err := cl.Call(ctx, "agent.bots.user_picture.get", nil, &own); err != nil || (own.Hash == "") != (len(own.Data) == 0) {
+		t.Fatalf("agent.bots.user_picture.get: %d bytes, hash %q, %v", len(own.Data), own.Hash, err)
+	}
+
 	var bot agentproto.BotView
 	if err := cl.Call(ctx, "agent.bots.upsert", map[string]any{"name": "Scout", "label": "Watches CI", "profile": map[string]any{"engine": agentproto.EngineFake}}, &bot); err != nil {
 		t.Fatalf("agent.bots.upsert: %v", err)

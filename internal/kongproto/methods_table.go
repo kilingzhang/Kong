@@ -80,6 +80,7 @@ var methodTable = []MethodSpec{
 	{Name: "agent.bots.settings", Lane: LaneNormal, Description: "Change what all bots on this computer share: the time zone their routines keep."},
 	{Name: "agent.bots.upsert", Lane: LaneNormal, Description: "Create or update a bot. An update changes only the fields it names. check_in paces the primary bot's own check-ins."},
 	{Name: "agent.bots.usage", Lane: LaneNormal, Idempotent: true, Description: "Tokens each bot used per day, by source: chat, routines, check-ins, and the sessions it started."},
+	{Name: "agent.bots.user_picture.get", Lane: LaneNormal, Idempotent: true, Description: "For apps: get the picture of the user's account on this computer."},
 	{Name: "agent.scheduled_tasks.delete", Lane: LaneNormal, Description: "Delete a scheduled task and its webhook history."},
 	{Name: "agent.scheduled_tasks.list", Lane: LaneNormal, Idempotent: true, Description: "List scheduled tasks and the server's local time zone."},
 	{Name: "agent.scheduled_tasks.rotate_webhook_token", Lane: LaneNormal, Description: "Rotate the bearer token for a webhook scheduled task."},

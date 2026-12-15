@@ -11,7 +11,12 @@ import (
 func (a *Controller) unsentMessageOpts(rc *chatPaneRenderCtx) outboxui.RenderOpts {
 	blk, sess, pv := rc.Blk, rc.Sess, rc.Pv
 	root := a.agentBlockProjectRoot(blk.ID, sess.ID)
+	var speaker func(c *ui.Context, message func())
+	if sess.IsBotChat() {
+		speaker = func(c *ui.Context, message func()) { a.renderBotSpeaker(c, rc, true, true, message) }
+	}
 	return outboxui.RenderOpts{
+		RenderSpeaker:  speaker,
 		Palette:        rc.P,
 		SecondaryColor: rc.Tones.Secondary,
 		Tx:             rc.Tx,

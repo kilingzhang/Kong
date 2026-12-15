@@ -107,7 +107,7 @@ func (a *Controller) renderBotPresence(c *ui.Context, rc *chatPaneRenderCtx) {
 	face.Mood, face.Since = st.mood, time.Time{}
 	hovered := kit.TouchHover(c, row)
 	row.Children(func() {
-		kit.RenderBotFace(c, face, 36)
+		kit.RenderBotFace(c, face, kit.SpeakerSide)
 		text := st.word
 		if hovered && step != "" && st.mood != pixelart.BotNeedsYou {
 			text = step
@@ -134,9 +134,11 @@ func (a *Controller) renderBotFirstWords(c *ui.Context, rc *chatPaneRenderCtx) {
 	if i := slices.IndexFunc(rc.Sv.Items, func(it *AgentRenderItem) bool { return it != nil }); i >= 0 && rc.Sv.Items[i].Kind != "user" {
 		return
 	}
-	a.renderBotBubble(c, rc, &AgentRenderItem{
-		ID: "bot-first-words-" + rc.Sess.ID, Kind: "assistant", Text: rc.Tx.BotsMeetDoneHello(e.Name), Status: "completed", Completed: true,
-	}, false, false)
+	a.renderBotSpeaker(c, rc, false, true, func() {
+		a.renderBotBubble(c, rc, &AgentRenderItem{
+			ID: "bot-first-words-" + rc.Sess.ID, Kind: "assistant", Text: rc.Tx.BotsMeetDoneHello(e.Name), Status: "completed", Completed: true,
+		}, false, false)
+	})
 }
 
 func botChatSuggestions(tx locales.Messages) []string {
@@ -167,7 +169,7 @@ func (a *Controller) renderBotSuggestions(c *ui.Context, rc *chatPaneRenderCtx) 
 	if rc.Sv.ActiveTurnID != "" || rc.Sess.HasActiveWork() || rc.flags.hasMobileOutbox || botChatPastFirstRun(rc.Sv) || !sideChatComposerEmpty(rc.Pv) {
 		return
 	}
-	row := ui.Row(c.Key("bot-chat-suggestions-"+rc.Sess.ID)).FillWidth().Wrap().Gap(7).Margin(kit.BotTurnGap, 0, 0, 0)
+	row := ui.Row(c.Key("bot-chat-suggestions-"+rc.Sess.ID)).FillWidth().Wrap().Gap(7).Padding(kit.BotTurnGap, 0, 0, kit.SpeakerSide+kit.SpeakerGap)
 	kit.FadeIn(c, row, a.Host.AgentMotionDisabled(c))
 	row.Children(func() {
 		for i, text := range botChatSuggestions(rc.Tx) {

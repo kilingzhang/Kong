@@ -109,6 +109,9 @@ func (s *Server) dispatchBotMethod(ctx context.Context, method string, payload j
 		}
 		return done(s.agent.SetBotAvatarImage(in.ID, in.Data))
 
+	case "agent.bots.user_picture.get":
+		return marshalResp(s.agent.UserPicture(ctx))
+
 	case "agent.bots.settings":
 		var in agentproto.BotSettingsInput
 		if err := json.Unmarshal(payload, &in); err != nil {

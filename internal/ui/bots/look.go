@@ -1,43 +1,19 @@
 package bots
 
 import (
-	"bytes"
 	"crypto/sha256"
-	"errors"
 	"fmt"
-	"image"
-	_ "image/jpeg" // pictures the user uploads
-	"image/png"
 
 	"github.com/egoist/mygo/ui"
-	"golang.org/x/image/draw"
 	"kong/internal/agentproto"
 	"kong/internal/pixelart"
+	"kong/internal/squarepic"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
 
 // avatarSide is the size an uploaded picture is scaled to, in pixels.
 const avatarSide = 256
-
-// avatarPicture cuts an uploaded picture to a square PNG small enough to send.
-func avatarPicture(data []byte) ([]byte, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	b := src.Bounds()
-	side := min(b.Dx(), b.Dy())
-	if side == 0 {
-		return nil, errors.New("empty picture")
-	}
-	x, y := b.Min.X+(b.Dx()-side)/2, b.Min.Y+(b.Dy()-side)/2
-	dst := image.NewRGBA(image.Rect(0, 0, avatarSide, avatarSide))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), src, image.Rect(x, y, x+side, y+side), draw.Src, nil)
-	var out bytes.Buffer
-	err = png.Encode(&out, dst)
-	return out.Bytes(), err
-}
 
 // look is how a Bot looks and what it is called, while the user picks.
 type look struct {
@@ -194,7 +170,7 @@ func (ctl *Controller) renderOwnPicture(c *ui.Context, p kit.Palette, tx locales
 	btn.Children(func() { ui.Text(c, label).FontSize(12.5).TextColor(tone).SingleLine() })
 	btn.OnClick(func() {
 		ctl.host.PickPicture(func(data []byte) {
-			pic, err := avatarPicture(data)
+			pic, err := squarepic.Make(data, avatarSide)
 			if err != nil {
 				ctl.host.QueueToast("error", tx.BotsPictureFailed(), tx.BotsPictureUnreadable())
 				return

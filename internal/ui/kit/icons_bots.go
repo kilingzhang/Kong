@@ -21,3 +21,6 @@ var (
 	BrainIcon    = botIcon("brain", `<path d="M8 3.200v9.600M8 4a2 2 0 0 0-3.800.6A2.200 2.200 0 0 0 3 8.200a2.300 2.300 0 0 0 1.700 3.400A1.900 1.900 0 0 0 8 12M8 4a2 2 0 0 1 3.800.6A2.200 2.200 0 0 1 13 8.200a2.300 2.300 0 0 1-1.700 3.400A1.900 1.900 0 0 1 8 12"/>`)
 	ScreenIcon   = WSRemoteDesktopIcon
 )
+
+// PersonIcon stands for the user where their account has no picture.
+var PersonIcon = botIcon("person.fill", `<g fill="currentColor" stroke="none"><circle cx="8" cy="5.3" r="3"/><path d="M2.4 13.4c0-2.700 2.500-4.300 5.600-4.300s5.600 1.600 5.600 4.300c0 .5-.4.8-.9.8H3.300c-.5 0-.9-.3-.9-.8z"/></g>`)

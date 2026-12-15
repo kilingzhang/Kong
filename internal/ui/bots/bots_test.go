@@ -1,9 +1,7 @@
 package bots
 
 import (
-	"bytes"
 	"errors"
-	"image/png"
 	"slices"
 	"strings"
 	"testing"
@@ -272,26 +270,6 @@ func TestStartOverAndDeleteAskFirst(t *testing.T) {
 	}
 	if app.shown != "chat-b1" {
 		t.Fatalf("the main Bot's chat should take the place of the deleted one, shown %q", app.shown)
-	}
-}
-
-// TestAvatarPicture keeps the middle of a wide picture.
-func TestAvatarPicture(t *testing.T) {
-	out, err := avatarPicture(testPNG(400, 200))
-	if err != nil {
-		t.Fatal(err)
-	}
-	img, err := png.Decode(bytes.NewReader(out))
-	if err != nil || img.Bounds().Dx() != avatarSide || img.Bounds().Dy() != avatarSide {
-		t.Fatalf("picture = %v %v", img, err)
-	}
-	for _, x := range []int{4, avatarSide / 2, avatarSide - 5} {
-		if r, _, b, _ := img.At(x, 100).RGBA(); r > 0x1000 || b < 0xf000 {
-			t.Fatalf("x=%d shows the cut-off side", x)
-		}
-	}
-	if _, err := avatarPicture([]byte("no")); err == nil {
-		t.Fatal("expected an error")
 	}
 }
 
