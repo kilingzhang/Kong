@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -230,8 +231,9 @@ func (m *darwinFSKitMounter) Mount(ctx context.Context, client *wsfsclient.Clien
 		mounted = true
 	}
 
-	refresh := newFSKitKernelRefresh(mounted, client, targetPath, bridge.servedFiles)
+	refresh := newFSKitKernelRefresh(mounted, client, targetPath, bridge.servedFiles, &bridge.kinds)
 	if refresh != nil {
+		bridge.refresh.Store(refresh)
 		client.SetOnInvalidate(refresh.hostChanged)
 		refresh.start()
 	}
@@ -330,6 +332,10 @@ type fskitSocketBridge struct {
 	client   *wsfsclient.Client
 	listener net.Listener
 	token    string
+	// refresh is set once the workspace is mounted.
+	refresh    atomic.Pointer[fskitKernelRefresh]
+	companions fskitCompanions
+	kinds      fskitKinds
 
 	mu       sync.Mutex
 	closed   bool
@@ -408,12 +414,22 @@ func (b *fskitSocketBridge) handleConn(conn net.Conn) {
 }
 
 func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fskitBridgeResp {
+	if resp, ok := b.answerRefresh(ctx, req); ok {
+		return resp
+	}
+	if resp, ok := b.companions.answer(&req); ok {
+		return resp
+	}
 	switch req.Op {
 	case "stat":
 		st, err := b.client.Stat(ctx, req.Path)
 		if err != nil {
+			if wsfsclient.ClassifyError(err) == wsfsclient.ErrorKindNotFound {
+				b.kinds.note(req.Path, fskitKindMissing)
+			}
 			return fskitFailure(err)
 		}
+		b.kinds.note(req.Path, st.Kind)
 		return fskitBridgeResp{OK: true, Stat: &st}
 	case "readdir":
 		return b.readdirPage(ctx, req)
@@ -425,7 +441,10 @@ func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fs
 		if err != nil {
 			return fskitFailure(err)
 		}
-		return fskitBridgeResp{OK: true, DataB64: base64.StdEncoding.EncodeToString(data)}
+		if b.readsOldSize(ctx, req) {
+			return fskitBridgeResp{OK: false, Error: "the file changed on the workspace host", Errno: "ESTALE"}
+		}
+		return fskitReadResp(data)
 	case "write":
 		b.noteServed(req.Path)
 		raw, err := base64.StdEncoding.DecodeString(req.DataB64)
@@ -438,6 +457,9 @@ func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fs
 		}
 		if err := b.client.FlushWriteBuffer(ctx, wb); err != nil {
 			return fskitFailure(err)
+		}
+		if req.Create {
+			b.kinds.created(req.Path, kongproto.WSFSKindFile)
 		}
 		return fskitBridgeResp{OK: true}
 	case "truncate":
@@ -456,11 +478,13 @@ func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fs
 		if err := b.client.Mkdir(ctx, req.Path, mode, false); err != nil {
 			return fskitFailure(err)
 		}
+		b.kinds.created(req.Path, kongproto.WSFSKindDir)
 		return fskitBridgeResp{OK: true}
 	case "symlink":
 		if _, err := b.client.Symlink(ctx, req.Path, req.Target); err != nil {
 			return fskitFailure(err)
 		}
+		b.kinds.created(req.Path, kongproto.WSFSKindSymlink)
 		return fskitBridgeResp{OK: true}
 	case "setattr":
 		if _, err := b.client.SetAttr(ctx, req.Path, wsfsclient.SetAttrRequest{
@@ -475,15 +499,23 @@ func (b *fskitSocketBridge) dispatch(ctx context.Context, req fskitBridgeReq) fs
 		if err := b.client.Rename(ctx, req.Path, req.NewPath, true); err != nil {
 			return fskitFailure(err)
 		}
+		b.companions.follow(req)
+		b.kinds.moved(req.Path, req.NewPath)
 		return fskitBridgeResp{OK: true}
 	case "remove":
 		if err := b.client.Remove(ctx, req.Path, req.Recursive); err != nil {
 			return fskitFailure(err)
 		}
+		b.companions.follow(req)
+		b.kinds.drop(req.Path)
 		return fskitBridgeResp{OK: true}
 	default:
 		return fskitBridgeResp{OK: false, Error: fmt.Sprintf("unsupported op %q", req.Op), Errno: "ENOTSUP"}
 	}
+}
+
+func fskitReadResp(data []byte) fskitBridgeResp {
+	return fskitBridgeResp{OK: true, DataB64: base64.StdEncoding.EncodeToString(data)}
 }
 
 // fskitFailure carries the reason a workspace operation failed and the errno

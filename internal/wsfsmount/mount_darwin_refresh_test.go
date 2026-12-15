@@ -42,6 +42,7 @@ func TestFSKitKernelRefreshQueuesReportedAndServedPaths(t *testing.T) {
 	served := []string{"repo/read.txt", "repo/other.txt"}
 	r := &fskitKernelRefresh{
 		servedFiles: func() []string { return served },
+		kinds:       &fskitKinds{},
 		pending:     make(map[string]struct{}),
 		wake:        make(chan struct{}, 1),
 	}
@@ -88,7 +89,9 @@ func TestFSKitKernelRefreshPokesFilesOnly(t *testing.T) {
 	}
 	kinds := map[string]string{"repo/a.txt": "file", "repo/dir": "dir"}
 	r := &fskitKernelRefresh{
-		mountRoot: root,
+		mountRoot:  root,
+		correcting: make(map[string]*fskitCorrection),
+		kinds:      &fskitKinds{byPath: map[string]string{"repo/a.txt": "file", "repo/dir": "dir", "repo/gone.txt": "file"}},
 		stat: func(_ context.Context, virtualPath string) (kongproto.WSFSStat, error) {
 			kind, ok := kinds[virtualPath]
 			if !ok {
@@ -114,6 +117,169 @@ func TestFSKitKernelRefreshPokesFilesOnly(t *testing.T) {
 	}
 	if !info.ModTime().Equal(past) {
 		t.Fatalf("the directory was touched: modification time %v", info.ModTime())
+	}
+}
+
+// newAnsweringRefresh returns a bridge with a refresh whose host has the given
+// paths, by kind.
+func newAnsweringRefresh(t *testing.T, host map[string]string) (*fskitSocketBridge, *fskitKernelRefresh) {
+	t.Helper()
+	r := &fskitKernelRefresh{
+		mountRoot:  t.TempDir(),
+		correcting: make(map[string]*fskitCorrection),
+		kinds:      &fskitKinds{},
+		stop:       make(chan struct{}),
+		stat: func(_ context.Context, virtualPath string) (kongproto.WSFSStat, error) {
+			kind, ok := host[virtualPath]
+			if !ok {
+				return kongproto.WSFSStat{}, errors.New("no such file")
+			}
+			return kongproto.WSFSStat{Kind: kind}, nil
+		},
+	}
+	b := &fskitSocketBridge{}
+	b.refresh.Store(r)
+	return b, r
+}
+
+// While the kernel forgets a name, the bridge answers it in place of the host.
+func TestFSKitBridgeLetsTheKernelForgetADeletedFile(t *testing.T) {
+	host := map[string]string{}
+	b, r := newAnsweringRefresh(t, host)
+	ctx := context.Background()
+	ask := func(op string) (fskitBridgeResp, bool) {
+		return b.answerRefresh(ctx, fskitBridgeReq{Op: op, Path: "a.txt"})
+	}
+	if _, answered := ask("remove"); answered {
+		t.Fatal("a program's own removal must reach the host")
+	}
+	gone := fskitCorrection{gone: true, stat: kongproto.WSFSStat{Kind: kongproto.WSFSKindFile, Mode: 0o444}}
+	_ = r.correct("a.txt", gone, func() error {
+		// A kernel without the name takes the first answer, so nothing that
+		// is not there is shown to it.
+		for range fskitGoneQuestions {
+			if _, answered := ask("stat"); answered {
+				t.Fatal("the deleted file was shown at once")
+			}
+		}
+		if resp, answered := ask("stat"); !answered || !resp.OK || resp.Stat.Mode&0o200 == 0 {
+			t.Fatalf("a kernel that goes on asking got %+v, %v, want a file it may remove", resp, answered)
+		}
+		if resp, answered := ask("remove"); !answered || !resp.OK {
+			t.Fatalf("the removal got %+v, %v", resp, answered)
+		}
+		if _, answered := ask("stat"); answered {
+			t.Fatal("the file was shown again after it was removed")
+		}
+		return nil
+	})
+	// A program created the file again in the meantime.
+	_ = r.correct("a.txt", gone, func() error {
+		host["a.txt"] = kongproto.WSFSKindFile
+		if resp, answered := ask("remove"); !answered || resp.OK || resp.Errno != "EBUSY" {
+			t.Fatalf("removing a file that is there again got %+v, %v", resp, answered)
+		}
+		return nil
+	})
+	if _, answered := ask("remove"); answered {
+		t.Fatal("a program's own removal must reach the host again")
+	}
+}
+
+func TestFSKitBridgeAnswersThatAMissingNameIsTaken(t *testing.T) {
+	b, r := newAnsweringRefresh(t, nil)
+	ctx := context.Background()
+	_ = r.correct("new.txt", fskitCorrection{lookAgain: true}, func() error {
+		if resp, answered := b.answerRefresh(ctx, fskitBridgeReq{Op: "mkdir", Path: "new.txt"}); !answered || resp.Errno != "EEXIST" {
+			t.Fatalf("the request got %+v, %v, want that the name is taken", resp, answered)
+		}
+		if _, answered := b.answerRefresh(ctx, fskitBridgeReq{Op: "stat", Path: "new.txt"}); answered {
+			t.Fatal("what is there now must come from the host")
+		}
+		return nil
+	})
+	if _, answered := b.answerRefresh(ctx, fskitBridgeReq{Op: "mkdir", Path: "new.txt"}); answered {
+		t.Fatal("a program's own folder must reach the host")
+	}
+}
+
+func TestFSKitKernelRefreshForgetsTheTopmostFolder(t *testing.T) {
+	_, r := newAnsweringRefresh(t, map[string]string{"src": "dir", ".build": "dir"})
+	got := r.topmostGone(context.Background(), []string{
+		".build/out/sub/a.txt", "src/a.txt", ".build/out/b.txt", "gone.txt", "src/ab.txt", ".build/out",
+	})
+	slices.Sort(got)
+	if want := []string{".build/out", "gone.txt", "src/a.txt", "src/ab.txt"}; !slices.Equal(got, want) {
+		t.Fatalf("forgets %v, want %v", got, want)
+	}
+}
+
+func TestFSKitKernelRefreshLooksForMissingNamesAfterMissedChanges(t *testing.T) {
+	_, r := newAnsweringRefresh(t, nil)
+	r.servedFiles = func() []string { return []string{"read.txt"} }
+	r.pending = make(map[string]struct{})
+	r.wake = make(chan struct{}, 1)
+	r.kinds.note("out/a", fskitKindMissing)
+	r.kinds.note("out/b", kongproto.WSFSKindFile)
+	r.hostChanged(nil)
+	if got := r.take(); !slices.Equal(got, []string{"out/a", "read.txt"}) {
+		t.Fatalf("queued %v, want the served file and the missing name", got)
+	}
+}
+
+// A checkout changes many files nobody has looked at through the mount, and the
+// corrections that matter must not wait for them.
+func TestFSKitKernelRefreshSkipsWhatTheKernelNeverAskedFor(t *testing.T) {
+	_, r := newAnsweringRefresh(t, nil)
+	r.stat = func(_ context.Context, virtualPath string) (kongproto.WSFSStat, error) {
+		t.Errorf("the host was asked about %s", virtualPath)
+		return kongproto.WSFSStat{}, errors.New("no such file")
+	}
+	r.refreshAll(context.Background(), []string{"never/asked.txt", "never"})
+}
+
+func TestFSKitKindsFollowWhatTheKernelWasTold(t *testing.T) {
+	var k fskitKinds
+	want := func(virtualPath, kind string) {
+		t.Helper()
+		if got, sure := k.of(virtualPath); got != kind || !sure {
+			t.Fatalf("%s is remembered as %q (sure %v), want %q", virtualPath, got, sure, kind)
+		}
+	}
+	k.note("out", kongproto.WSFSKindDir)
+	k.note("out/a", fskitKindMissing)
+	k.note("out/b", fskitKindMissing)
+	k.note("out/b", kongproto.WSFSKindFile)
+	k.note("out/b", kongproto.WSFSKindSymlink)
+	want("out/b", kongproto.WSFSKindFile)
+	want("never", "")
+
+	k.note("new/stale", kongproto.WSFSKindFile)
+	k.note("new", kongproto.WSFSKindDir)
+	k.moved("out", "new")
+	want("new", kongproto.WSFSKindDir)
+	want("new/b", kongproto.WSFSKindFile)
+	for _, gone := range []string{"new/a", "new/stale", "out", "out/b"} {
+		want(gone, "")
+	}
+
+	k.created("new", kongproto.WSFSKindFile)
+	want("new", kongproto.WSFSKindFile)
+	want("new/b", "")
+	k.dropMissing("new")
+	want("new", kongproto.WSFSKindFile)
+	k.drop("new")
+	want("new", "")
+
+	k.note("folder", kongproto.WSFSKindDir)
+	for i := range fskitKindLimit {
+		k.note("f"+strconv.Itoa(i), kongproto.WSFSKindFile)
+	}
+	if kind, _ := k.of("folder"); len(k.byPath) > fskitKindLimit || kind != kongproto.WSFSKindDir {
+		t.Fatalf("remembers %d paths, the folder as %q", len(k.byPath), kind)
+	}
+	if _, sure := k.of("f0"); sure {
+		t.Fatal("a path the list dropped counts as one the kernel never asked for")
 	}
 }
 

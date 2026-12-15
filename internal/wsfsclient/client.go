@@ -4,10 +4,9 @@ package wsfsclient
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,7 +22,6 @@ const (
 	// osMountRPCTimeout gives a mounted file's reads and writes room on a
 	// slow link: one request carries up to 4 MiB.
 	osMountRPCTimeout         = 30 * time.Second
-	maxCoalesceBufferBytes    = 512 << 10 // 512 KiB per open write handle before auto-flush
 	scanStormOpsPerSecondCap  = 1200
 	scanStormWarnThreshold    = 600
 	defaultLeaseRenewInterval = 90 * time.Second
@@ -52,24 +50,6 @@ type Options struct {
 	OnWarning     func(msg string)
 	OnInvalidate  func(paths []string)
 	OnRevoked     func()
-}
-
-type writeSegment struct {
-	offset int64
-	data   []byte
-}
-
-// WriteBuffer holds pending coalesced writes for one open file handle.
-type WriteBuffer struct {
-	mu        sync.Mutex
-	rootAlias string
-	path      string
-	mode      *uint32
-	truncate  bool
-	create    bool
-	exclusive bool
-	segments  []writeSegment
-	totalSize int
 }
 
 // leaseRenewal makes one lease renewal run at a time. lastAt is when the
@@ -378,9 +358,6 @@ func (c *Client) Stat(ctx context.Context, mountRelPath string) (kongproto.WSFSS
 		}
 		return kongproto.WSFSStat{Name: VirtualExtraDir, Kind: kongproto.WSFSKindDir, Mode: 0555, ReadOnly: true}, nil
 	}
-	// The copy that ran out of time is compared with the host's answer
-	// below, to tell the mount of a change that no report announced.
-	stale, wasMissing, hadStale := c.cache.StaleStat(rootAlias, relPath)
 	if st, neg, ok := c.cache.GetStat(rootAlias, relPath); ok {
 		if neg {
 			return kongproto.WSFSStat{}, fmt.Errorf("not found (cached)")
@@ -402,16 +379,39 @@ func (c *Client) Stat(ctx context.Context, mountRelPath string) (kongproto.WSFSS
 	}, &out)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "not_found") || strings.Contains(strings.ToLower(err.Error()), "no such file") {
-			c.cache.PutStatUnlessChanged(since, rootAlias, relPath, kongproto.WSFSStat{}, true)
+			c.reportChanged(c.cache.ObserveStat(rootAlias, relPath, kongproto.WSFSStat{}, true, since), mountRelPath)
 		}
 		return kongproto.WSFSStat{}, err
 	}
 	c.observeGen(out.WorkspaceGen)
-	c.cache.PutStatUnlessChanged(since, rootAlias, relPath, out.Stat, false)
-	if hadStale && !wasMissing && !sameFileState(stale, out.Stat) {
+	c.reportChanged(c.cache.ObserveStat(rootAlias, relPath, out.Stat, false, since), mountRelPath)
+	return out.Stat, nil
+}
+
+// recheckMissing asks the host again about a path that a failed request found
+// missing, and about the folders above it, as far as the cache has them. Every
+// further try of a program would otherwise fail the same way for as long as
+// those copies live.
+func (c *Client) recheckMissing(ctx context.Context, err error, mountRelPath string) {
+	if err == nil || ClassifyError(err) != ErrorKindNotFound {
+		return
+	}
+	for p := path.Clean(mountRelPath); p != "." && p != "/"; p = path.Dir(p) {
+		rootAlias, relPath, _ := ParseVirtualPath(p)
+		if !c.cache.ExpireStat(rootAlias, relPath) {
+			continue
+		}
+		if _, err := c.Stat(ctx, p); err == nil {
+			return
+		}
+	}
+}
+
+// reportChanged tells the mount of a change the cache found by itself.
+func (c *Client) reportChanged(changed bool, mountRelPath string) {
+	if changed {
 		c.reportInvalidated([]string{mountRelPath})
 	}
-	return out.Stat, nil
 }
 
 // ReaddirPlus lists all directory entries with stats in minimal RTTs and seeds stat cache.
@@ -474,9 +474,19 @@ func (c *Client) ReaddirPlus(ctx context.Context, mountRelPath string) ([]kongpr
 	slices.SortFunc(all, func(a, b kongproto.WSFSDirEntry) int {
 		return strings.Compare(a.Name, b.Name)
 	})
-	c.cache.PutDir(rootAlias, relPath, all, since)
+	if changed := c.cache.PutDir(rootAlias, relPath, all, since); len(changed) > 0 {
+		for i, name := range changed {
+			changed[i] = path.Join(mountRelPath, name)
+		}
+		c.reportInvalidated(changed)
+	}
 	return all, nil
 }
+
+// maxReadAttempts bounds how often a read starts over because the host changed
+// the file under it. A file that changes all the time, such as a log, is then
+// returned as it was read, which is what a local disk does.
+const maxReadAttempts = 3
 
 // ReadAt reads length bytes starting at offset. Files larger than 4 MiB bypass
 // the memory LRU via `wsfs.read_bulk` to prevent evicting working-set source files.
@@ -488,38 +498,48 @@ func (c *Client) ReadAt(ctx context.Context, mountRelPath string, offset int64, 
 	if special == "no_index" {
 		return []byte{}, true, nil
 	}
-
-	st, statErr := c.Stat(ctx, mountRelPath)
-	if statErr == nil && (st.OnDemandOnly || st.Size > kongproto.WSFSDefaultCacheBypassBytes) {
-		var out kongproto.WSFSReadOutput
-		err := c.callRPC(ctx, "wsfs.read_bulk", kongproto.WSFSReadInput{
-			WSFSAuth:  c.auth(),
-			RootAlias: rootAlias,
-			Path:      relPath,
-			Offset:    offset,
-			Length:    length,
-		}, &out)
-		if err != nil {
-			return nil, false, err
+	for attempt := 1; ; attempt++ {
+		st, statErr := c.Stat(ctx, mountRelPath)
+		if statErr == nil && (st.OnDemandOnly || st.Size > kongproto.WSFSDefaultCacheBypassBytes) {
+			since := c.cache.Clock()
+			var out kongproto.WSFSReadOutput
+			err := c.callRPC(ctx, "wsfs.read_bulk", kongproto.WSFSReadInput{
+				WSFSAuth:  c.auth(),
+				RootAlias: rootAlias,
+				Path:      relPath,
+				Offset:    offset,
+				Length:    length,
+			}, &out)
+			if err != nil {
+				c.recheckMissing(ctx, err, mountRelPath)
+				return nil, false, err
+			}
+			c.observeGen(out.WorkspaceGen)
+			c.reportChanged(c.cache.ObserveStat(rootAlias, relPath, out.Stat, false, since), mountRelPath)
+			return out.Data, out.EOF, nil
 		}
-		c.observeGen(out.WorkspaceGen)
-		return out.Data, out.EOF, nil
+		if statErr == nil && offset >= st.Size {
+			return []byte{}, true, nil
+		}
+		data, eof, mixed, err := c.readPages(ctx, mountRelPath, offset, length)
+		if err != nil || !mixed || attempt == maxReadAttempts {
+			return data, eof, err
+		}
 	}
+}
 
-	if statErr == nil && offset >= st.Size {
-		return []byte{}, true, nil
-	}
-
-	var result []byte
+// readPages reads a range page by page, from the cache where it can. It
+// returns mixed when the pages came from different versions of the file.
+func (c *Client) readPages(ctx context.Context, mountRelPath string, offset int64, length int) (result []byte, eof, mixed bool, err error) {
+	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
+	var first fileVersion
 	cur := offset
 	remaining := length
-	eofReached := false
-	since := c.cache.Clock()
-
 	for remaining > 0 {
 		pageIdx := cur / DefaultPageBytes
 		pageOff := int(cur % DefaultPageBytes)
-		pageData, ok := c.cache.GetPage(rootAlias, relPath, pageIdx)
+		since := c.cache.Clock()
+		pageData, version, ok := c.cache.GetPage(rootAlias, relPath, pageIdx)
 		if !ok {
 			var out kongproto.WSFSReadOutput
 			err := c.callRPC(ctx, "wsfs.read", kongproto.WSFSReadInput{
@@ -530,19 +550,20 @@ func (c *Client) ReadAt(ctx context.Context, mountRelPath string, offset int64, 
 				Length:    DefaultPageBytes,
 			}, &out)
 			if err != nil {
-				return nil, false, err
+				c.recheckMissing(ctx, err, mountRelPath)
+				return nil, false, false, err
 			}
 			c.observeGen(out.WorkspaceGen)
-			c.cache.PutStatUnlessChanged(since, rootAlias, relPath, out.Stat, false)
-			pageData = out.Data
-			if out.Stat.Size <= kongproto.WSFSDefaultCacheBypassBytes {
-				c.cache.PutPage(rootAlias, relPath, pageIdx, pageData, out.WorkspaceGen, since)
-			}
-			eofReached = out.EOF
+			c.reportChanged(c.cache.PutPage(rootAlias, relPath, pageIdx, out.Data, out.Stat, since), mountRelPath)
+			pageData, version = out.Data, versionOf(out.Stat)
+			eof = out.EOF
 		}
+		if cur == offset {
+			first = version
+		}
+		mixed = mixed || version != first
 		if pageOff >= len(pageData) {
-			eofReached = true
-			break
+			return result, true, mixed, nil
 		}
 		avail := len(pageData) - pageOff
 		take := min(remaining, avail)
@@ -550,197 +571,10 @@ func (c *Client) ReadAt(ctx context.Context, mountRelPath string, offset int64, 
 		cur += int64(take)
 		remaining -= take
 		if take < DefaultPageBytes-pageOff || len(pageData) < DefaultPageBytes {
-			eofReached = true
-			break
+			return result, true, mixed, nil
 		}
 	}
-	return result, eofReached, nil
-}
-
-// NewWriteBuffer starts a coalesced write buffer for one open file handle.
-func (c *Client) NewWriteBuffer(mountRelPath string, create, truncate, exclusive bool, mode *uint32) *WriteBuffer {
-	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
-	return &WriteBuffer{
-		rootAlias: rootAlias,
-		path:      relPath,
-		mode:      mode,
-		create:    create,
-		truncate:  truncate,
-		exclusive: exclusive,
-	}
-}
-
-// PendingExtent is the end of the range of the writes staged in wb that were
-// not sent yet, or 0 when none are left.
-func (wb *WriteBuffer) PendingExtent() int64 {
-	wb.mu.Lock()
-	defer wb.mu.Unlock()
-	var end int64
-	for _, seg := range wb.segments {
-		end = max(end, seg.offset+int64(len(seg.data)))
-	}
-	return end
-}
-
-// StageWrite appends a write chunk into wb and flushes immediately if exceeding 512 KiB.
-func (c *Client) StageWrite(ctx context.Context, wb *WriteBuffer, offset int64, data []byte) error {
-	if wb == nil {
-		return nil
-	}
-	cp := make([]byte, len(data))
-	copy(cp, data)
-
-	wb.mu.Lock()
-	wb.segments = append(wb.segments, writeSegment{offset: offset, data: cp})
-	wb.totalSize += len(cp)
-	needFlush := wb.totalSize >= maxCoalesceBufferBytes
-	wb.mu.Unlock()
-
-	if needFlush {
-		return c.FlushWriteBuffer(ctx, wb)
-	}
-	return nil
-}
-
-// FlushWriteBuffer writes all coalesced segments synchronously to Host A,
-// updating maxWriteSeq and invalidating local cache for the written path.
-func (c *Client) FlushWriteBuffer(ctx context.Context, wb *WriteBuffer) error {
-	if wb == nil {
-		return nil
-	}
-	wb.mu.Lock()
-	pending := wb.segments
-	create := wb.create
-	truncate := wb.truncate
-	exclusive := wb.exclusive
-	mode := wb.mode
-	wb.segments = nil
-	wb.totalSize = 0
-	wb.create = false
-	wb.truncate = false
-	wb.exclusive = false
-	wb.mu.Unlock()
-
-	if len(pending) == 0 && !create && !truncate {
-		return nil
-	}
-	// keep puts back what was not written, so that a later flush sends it
-	// again, or tells the program about the failure at its own close or
-	// flush. Dropping it would lose data the program was told was written.
-	keep := func(remaining []writeSegment, first bool) {
-		wb.mu.Lock()
-		// Segments staged while this flush was running come after the ones
-		// it could not send.
-		wb.segments = append(remaining, wb.segments...)
-		for _, seg := range remaining {
-			wb.totalSize += len(seg.data)
-		}
-		if first {
-			wb.create = wb.create || create
-			wb.truncate = wb.truncate || truncate
-			wb.exclusive = wb.exclusive || exclusive
-			if wb.mode == nil {
-				wb.mode = mode
-			}
-		}
-		wb.mu.Unlock()
-	}
-	if len(pending) == 0 {
-		if err := c.writeChunkWithIdem(ctx, writeChunkRequest{
-			rootAlias: wb.rootAlias,
-			relPath:   wb.path,
-			create:    create,
-			truncate:  truncate,
-			exclusive: exclusive,
-			mode:      mode,
-		}); err != nil {
-			keep(nil, true)
-			return err
-		}
-		return nil
-	}
-	coalesced := coalesceContiguousSegments(pending)
-	for i, seg := range coalesced {
-		isFirst := i == 0
-		if err := c.writeChunkWithIdem(ctx, writeChunkRequest{
-			rootAlias: wb.rootAlias,
-			relPath:   wb.path,
-			offset:    seg.offset,
-			data:      seg.data,
-			create:    isFirst && create,
-			truncate:  isFirst && truncate,
-			exclusive: isFirst && exclusive,
-			mode:      mode,
-		}); err != nil {
-			keep(coalesced[i:], isFirst)
-			return err
-		}
-	}
-	return nil
-}
-
-func coalesceContiguousSegments(segs []writeSegment) []writeSegment {
-	if len(segs) <= 1 {
-		return segs
-	}
-	var out []writeSegment
-	cur := writeSegment{
-		offset: segs[0].offset,
-		data:   append([]byte(nil), segs[0].data...),
-	}
-	for _, next := range segs[1:] {
-		if cur.offset+int64(len(cur.data)) == next.offset {
-			cur.data = append(cur.data, next.data...)
-		} else {
-			out = append(out, cur)
-			cur = writeSegment{
-				offset: next.offset,
-				data:   append([]byte(nil), next.data...),
-			}
-		}
-	}
-	out = append(out, cur)
-	return out
-}
-
-type writeChunkRequest struct {
-	rootAlias string
-	relPath   string
-	offset    int64
-	data      []byte
-	create    bool
-	truncate  bool
-	exclusive bool
-	mode      *uint32
-}
-
-func (c *Client) writeChunkWithIdem(ctx context.Context, req writeChunkRequest) error {
-	var rawID [8]byte
-	_, _ = rand.Read(rawID[:])
-	idemKey := hex.EncodeToString(rawID[:])
-
-	var out kongproto.WSFSWriteOutput
-	err := c.callRPC(ctx, "wsfs.write", kongproto.WSFSWriteInput{
-		WSFSAuth:       c.auth(),
-		RootAlias:      req.rootAlias,
-		Path:           req.relPath,
-		Offset:         req.offset,
-		Data:           req.data,
-		Create:         req.create,
-		Truncate:       req.truncate,
-		Exclusive:      req.exclusive,
-		Mode:           req.mode,
-		IdempotencyKey: idemKey,
-		DeferSync:      c.osMount.Load(),
-	}, &out)
-	if err != nil {
-		return err
-	}
-	c.recordWriteSeq(out.WriteSeq)
-	c.observeGen(out.WorkspaceGen)
-	c.cache.InvalidatePath(req.rootAlias, req.relPath)
-	c.cache.PutStat(req.rootAlias, req.relPath, out.Stat, false)
-	return nil
+	return result, eof, mixed, nil
 }
 
 // Truncate sets file size on Host A synchronously.
@@ -756,6 +590,7 @@ func (c *Client) Truncate(ctx context.Context, mountRelPath string, size int64) 
 		DeferSync:    c.osMount.Load(),
 	}, &out)
 	if err != nil {
+		c.recheckMissing(ctx, err, mountRelPath)
 		return err
 	}
 	c.recordWriteSeq(out.WriteSeq)
@@ -777,6 +612,7 @@ func (c *Client) Mkdir(ctx context.Context, mountRelPath string, mode uint32, al
 		All:       all,
 	}, &out)
 	if err != nil {
+		c.recheckMissing(ctx, err, mountRelPath)
 		return err
 	}
 	c.recordWriteSeq(out.WriteSeq)
@@ -802,6 +638,7 @@ func (c *Client) Rename(ctx context.Context, oldMountRel, newMountRel string, re
 		Replace:   replace,
 	}, &out)
 	if err != nil {
+		c.recheckMissing(ctx, err, oldMountRel)
 		return err
 	}
 	c.recordWriteSeq(out.WriteSeq)
@@ -823,6 +660,7 @@ func (c *Client) Remove(ctx context.Context, mountRelPath string, recursive bool
 		Recursive: recursive,
 	}, &out)
 	if err != nil {
+		c.recheckMissing(ctx, err, mountRelPath)
 		return err
 	}
 	c.recordWriteSeq(out.WriteSeq)
@@ -845,6 +683,7 @@ func (c *Client) Symlink(ctx context.Context, mountRelPath, target string) (kong
 		Target:    target,
 	}, &out)
 	if err != nil {
+		c.recheckMissing(ctx, err, mountRelPath)
 		return kongproto.WSFSStat{}, err
 	}
 	c.recordWriteSeq(out.WriteSeq)
@@ -888,6 +727,7 @@ func (c *Client) SetAttr(ctx context.Context, mountRelPath string, req SetAttrRe
 		return st, statErr
 	}
 	if err != nil {
+		c.recheckMissing(ctx, err, mountRelPath)
 		return kongproto.WSFSStat{}, err
 	}
 	c.recordWriteSeq(out.WriteSeq)
@@ -922,10 +762,11 @@ func (c *Client) InvalidatePaths(paths []string) {
 	c.reportInvalidated(paths)
 }
 
-// sameFileState says whether two stats describe a file the same way, as far
-// as a copy kept for it would show: by kind, size and modification time.
-func sameFileState(a, b kongproto.WSFSStat) bool {
-	return a.Kind == b.Kind && a.Size == b.Size && a.ModTimeUnixMs == b.ModTimeUnixMs
+// ForgetBelow drops the cached copies of a folder and everything below it,
+// for a mount whose system has forgotten them as well.
+func (c *Client) ForgetBelow(mountRelPath string) {
+	rootAlias, relPath, _ := ParseVirtualPath(mountRelPath)
+	c.cache.InvalidateTree(rootAlias, relPath)
 }
 
 // reportInvalidated tells the mount of changed paths. No paths means every

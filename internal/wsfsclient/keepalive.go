@@ -161,9 +161,12 @@ func (c *Client) handleChangeEvent(ev kongproto.WSFSChangeEvent) {
 			c.reportInvalidated(nil)
 			return
 		}
-		// Self-echo suppression: our own Write/Mkdir/Rename/Remove already
-		// updated and invalidated our cache synchronously.
-		if ev.OriginAttachmentID == c.att.AttachmentID && ev.OriginWriteSeq > 0 && ev.OriginWriteSeq <= c.maxWriteSeq.Load() {
+		// This client's own change, which the mount made itself. The reply
+		// to the request updates the cache, and on a slow link the report
+		// arrives before that reply. Taking it for a change of the host
+		// would correct the mount to the size the file had in the middle of
+		// a program's writes.
+		if ev.OriginAttachmentID == c.att.AttachmentID && ev.OriginWriteSeq > 0 {
 			return
 		}
 		if len(ev.ChangedPaths) > 0 {

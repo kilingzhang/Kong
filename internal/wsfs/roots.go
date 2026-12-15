@@ -60,6 +60,7 @@ type Lease struct {
 	extraRoots    map[string]mountedExtraRoot
 	wildcardRoot  *kongproto.ExtraRoot
 	watcher       *leaseWatcher
+	readOnly      readOnlyCreated
 	// awake is set while a turn runs; releaseSleep lets the computer sleep again.
 	awake        bool
 	releaseSleep func()

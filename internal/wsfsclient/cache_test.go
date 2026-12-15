@@ -215,26 +215,26 @@ func TestCacheKeepsOutWhatArrivedAfterAnInvalidation(t *testing.T) {
 func TestCacheInvalidatePathsDropsThePagesBelowAReportedDirectory(t *testing.T) {
 	t.Parallel()
 	c := NewCache(1 << 20)
-	c.PutPage("", "src/lib/a.go", 0, []byte("a"), 1, 0)
-	c.PutPage("", "src/lib/b.go", 0, []byte("b"), 1, 0)
-	c.PutPage("", "src/main.go", 0, []byte("m"), 1, 0)
-	c.PutPage("", "doc/readme.md", 0, []byte("r"), 1, 0)
+	c.PutPage("", "src/lib/a.go", 0, []byte("a"), kongproto.WSFSStat{}, 0)
+	c.PutPage("", "src/lib/b.go", 0, []byte("b"), kongproto.WSFSStat{}, 0)
+	c.PutPage("", "src/main.go", 0, []byte("m"), kongproto.WSFSStat{}, 0)
+	c.PutPage("", "doc/readme.md", 0, []byte("r"), kongproto.WSFSStat{}, 0)
 	c.PutDir("", "src", []kongproto.WSFSDirEntry{
 		{Name: "lib", Stat: dirStat("lib")},
 		{Name: "main.go", Stat: fileStat("main.go", 1)},
 	}, 0)
 
 	c.InvalidatePaths([]string{"src/lib", "src/main.go"})
-	if _, ok := c.GetPage("", "src/lib/a.go", 0); ok {
+	if _, _, ok := c.GetPage("", "src/lib/a.go", 0); ok {
 		t.Fatal("a page below a reported directory must be dropped")
 	}
-	if _, ok := c.GetPage("", "src/lib/b.go", 0); ok {
+	if _, _, ok := c.GetPage("", "src/lib/b.go", 0); ok {
 		t.Fatal("a page below a reported directory must be dropped")
 	}
-	if _, ok := c.GetPage("", "src/main.go", 0); ok {
+	if _, _, ok := c.GetPage("", "src/main.go", 0); ok {
 		t.Fatal("the page of a reported file must be dropped")
 	}
-	if _, ok := c.GetPage("", "doc/readme.md", 0); !ok {
+	if _, _, ok := c.GetPage("", "doc/readme.md", 0); !ok {
 		t.Fatal("a page nowhere near the reported paths must be kept")
 	}
 	if _, ok := c.GetDir("", "src"); ok {
@@ -255,7 +255,7 @@ func TestCacheIndexesSurviveMixedOperations(t *testing.T) {
 			}, 0)
 		}
 		for page := 0; page < 3; page++ {
-			c.PutPage("", name, int64(page), []byte(strings.Repeat("x", 1000)), 1, 0)
+			c.PutPage("", name, int64(page), []byte(strings.Repeat("x", 1000)), kongproto.WSFSStat{}, 0)
 		}
 		c.GetStat("", name)
 		switch round % 4 {
@@ -278,7 +278,7 @@ func TestCacheIndexesSurviveMixedOperations(t *testing.T) {
 func TestCacheClearKeepsNothingAndCountsOn(t *testing.T) {
 	t.Parallel()
 	c := NewCache(1 << 20)
-	c.PutPage("", "a", 0, []byte("a"), 1, 0)
+	c.PutPage("", "a", 0, []byte("a"), kongproto.WSFSStat{}, 0)
 	before := c.Clock()
 	c.Clear()
 	if got := c.BytesUsed(); got != 0 {
@@ -286,8 +286,8 @@ func TestCacheClearKeepsNothingAndCountsOn(t *testing.T) {
 	}
 	// Clear is an invalidation too: what was requested before it does
 	// not belong in the cache afterwards.
-	c.PutPage("", "a", 0, []byte("b"), 1, before)
-	if _, ok := c.GetPage("", "a", 0); ok {
+	c.PutPage("", "a", 0, []byte("b"), kongproto.WSFSStat{}, before)
+	if _, _, ok := c.GetPage("", "a", 0); ok {
 		t.Fatal("a page requested before Clear must not be stored")
 	}
 	checkCacheIndexes(t, c)
@@ -297,7 +297,7 @@ func TestCacheEntriesExpire(t *testing.T) {
 	c := NewCache(1 << 20)
 	c.SetTTLs(20*time.Millisecond, 20*time.Millisecond)
 	c.PutStat("", "gone", fileStat("g", 1), false)
-	c.PutPage("", "gone", 0, []byte("a"), 1, 0)
+	c.PutPage("", "gone", 0, []byte("a"), kongproto.WSFSStat{}, 0)
 	if _, _, ok := c.GetStat("", "gone"); !ok {
 		t.Fatal("stat must be fresh right after it was stored")
 	}
@@ -305,7 +305,7 @@ func TestCacheEntriesExpire(t *testing.T) {
 	if _, _, ok := c.GetStat("", "gone"); ok {
 		t.Fatal("an expired stat must not be served")
 	}
-	if _, ok := c.GetPage("", "gone", 0); ok {
+	if _, _, ok := c.GetPage("", "gone", 0); ok {
 		t.Fatal("an expired page must not be served")
 	}
 	if got := c.BytesUsed(); got != 0 {

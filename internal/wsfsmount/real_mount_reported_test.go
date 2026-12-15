@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +80,82 @@ func runRealMountReportedChanges(t *testing.T, mounter wsfsmount.Mounter) {
 		m.fatal("%d changes reported by the host took %s in total. Without the reports the sequence takes %s, so the mount is not told of changes",
 			len(changes), elapsed.Round(time.Millisecond), ageAloneNeeds)
 	}
+}
+
+// unreportedChangeLimit is how long a change that nothing reports may stay
+// hidden: one lifetime of the cached copy, and one more for the kernel to
+// drop what it holds and for the program to read again.
+const unreportedChangeLimit = 2 * cachedCopyLifetime
+
+// runRealMountUnreportedChanges changes a file in a folder the host does not
+// watch, while a program keeps reading it through the mount, which is what a
+// build does. No report names these changes, so the mount has to notice each
+// one on its own. The file spans several cached pages, so that a page left
+// over from an earlier version shows.
+func runRealMountUnreportedChanges(t *testing.T, mounter wsfsmount.Mounter) {
+	t.Helper()
+	_, m := mountRealWorkspaceReporting(t, mounter)
+	if err := os.MkdirAll(m.host(".build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	body := func(version byte, size int) string {
+		line := strings.Repeat(string(version), 63) + "\n"
+		return strings.Repeat(line, size/len(line)+1)[:size]
+	}
+	changes := []struct {
+		name string
+		body string
+		save func(hostPath, body string) error
+	}{
+		{"created", body('a', 456_000), writeHostFile},
+		{"grown", body('a', 456_000) + body('b', 114_000), writeHostFile},
+		{"cut short", body('c', 76_000), writeHostFile},
+		{"rewritten, same length", body('d', 76_000), writeHostFile},
+		{"replaced by a rename", body('e', 342_000), replaceHostFile},
+	}
+	const name = ".build/output.txt"
+	for i, change := range changes {
+		if err := change.save(m.host(name), change.body); err != nil {
+			m.fatal("%s %s on the host: %v", change.name, name, err)
+		}
+		written := time.Now()
+		for {
+			got, err := os.ReadFile(m.at(name))
+			if err == nil && string(got) == change.body {
+				break
+			}
+			if time.Since(written) > unreportedChangeLimit {
+				m.fatal("change %d (%s) is hidden after %s: read %s, want %s, error %v", i+1, change.name,
+					unreportedChangeLimit, versionsIn(got), versionsIn([]byte(change.body)), err)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Logf("unreported change %d of %d (%s) showed after %s", i+1, len(changes), change.name,
+			time.Since(written).Round(time.Millisecond))
+		// The reader goes on, so that its copy is in use when the next
+		// change arrives.
+		for until := time.Now().Add(cachedCopyLifetime + time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+			if got, err := os.ReadFile(m.at(name)); err != nil || string(got) != change.body {
+				m.fatal("change %d (%s) was shown and then lost: read %s, error %v", i+1, change.name, versionsIn(got), err)
+			}
+		}
+	}
+}
+
+// versionsIn describes the content runRealMountUnreportedChanges writes: the
+// letter of each version it finds, with the number of bytes it covers.
+func versionsIn(content []byte) string {
+	var parts []string
+	for start := 0; start < len(content); {
+		end := start
+		for end < len(content) && (content[end] == content[start] || content[end] == '\n') {
+			end++
+		}
+		parts = append(parts, fmt.Sprintf("%q x%d", content[start], end-start))
+		start = end
+	}
+	return fmt.Sprintf("%d bytes [%s]", len(content), strings.Join(parts, " "))
 }
 
 func writeHostFile(hostPath, body string) error {

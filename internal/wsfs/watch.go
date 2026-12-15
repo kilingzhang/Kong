@@ -4,6 +4,7 @@ package wsfs
 
 import (
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +30,28 @@ type selfEchoEntry struct {
 	originAttachmentID string
 	originWriteSeq     uint64
 	expiresAt          time.Time
+	// left is what the change left behind. Another program can change or
+	// delete the file right after, and that is not an echo.
+	left pathState
+}
+
+// pathState tells what is at a path. The zero value is nothing.
+type pathState struct {
+	mode    fs.FileMode
+	size    int64
+	modTime int64
+}
+
+func (lw *leaseWatcher) stateAt(rel string) pathState {
+	info, err := os.Lstat(filepath.Join(lw.rootPath, filepath.FromSlash(rel)))
+	if err != nil {
+		return pathState{}
+	}
+	if info.IsDir() {
+		// What happens inside a folder changes its size and date.
+		return pathState{mode: fs.ModeDir}
+	}
+	return pathState{mode: info.Mode(), size: info.Size(), modTime: info.ModTime().UnixNano()}
 }
 
 type leaseWatcher struct {
@@ -44,6 +67,8 @@ type leaseWatcher struct {
 	mu            sync.Mutex
 	closed        bool
 	watchedDirs   map[string]struct{}
+	files         watchedFiles
+	missing       missingNames
 	subs          map[uint64]chan kongproto.WSFSChangeEvent
 	nextSubID     uint64
 	selfEchoByRel map[string]selfEchoEntry
@@ -70,6 +95,8 @@ func newLeaseWatcher(attachmentID, rootPath string, initialDirs []string) (*leas
 		rootPath:      rootPath,
 		watcher:       w,
 		watchedDirs:   make(map[string]struct{}),
+		files:         newWatchedFiles(),
+		missing:       missingNames{byFolder: make(map[string]*missingFolder)},
 		subs:          make(map[uint64]chan kongproto.WSFSChangeEvent),
 		selfEchoByRel: make(map[string]selfEchoEntry),
 		pendingPaths:  make(map[string]struct{}),
@@ -127,6 +154,7 @@ func (lw *leaseWatcher) recordSelfWrite(relPath string, writeSeq uint64) {
 	if norm == "" {
 		return
 	}
+	left := lw.stateAt(norm)
 	now := time.Now()
 	lw.mu.Lock()
 	if len(lw.selfEchoByRel) > maxSelfEchoTracked {
@@ -140,6 +168,7 @@ func (lw *leaseWatcher) recordSelfWrite(relPath string, writeSeq uint64) {
 		originAttachmentID: lw.attachmentID,
 		originWriteSeq:     writeSeq,
 		expiresAt:          now.Add(selfEchoWindow),
+		left:               left,
 	}
 	if lw.captureActive && lw.capturePaths != nil {
 		lw.capturePaths[norm] = struct{}{}
@@ -264,6 +293,12 @@ func (lw *leaseWatcher) handleFSEvent(ev fsnotify.Event) {
 	if ev.Op&fsnotify.Create != 0 {
 		_ = lw.addDirTree(ev.Name)
 	}
+	lw.noteFileEvent(ev)
+	lw.noteChange(relSlash)
+}
+
+// noteChange adds a path to the changes that are reported next.
+func (lw *leaseWatcher) noteChange(relSlash string) {
 	now := time.Now()
 	var originID string
 	var originSeq uint64
@@ -343,9 +378,11 @@ func (lw *leaseWatcher) flushPending() {
 	now := time.Now()
 	selfPaths := make([]string, 0, len(paths))
 	otherPaths := make([]string, 0, len(paths))
-	lw.mu.Lock()
 	for _, p := range paths {
-		if se, ok := lw.selfEchoByRel[p]; ok && now.Before(se.expiresAt) {
+		lw.mu.Lock()
+		se, ok := lw.selfEchoByRel[p]
+		lw.mu.Unlock()
+		if ok && now.Before(se.expiresAt) && lw.stateAt(p) == se.left {
 			selfPaths = append(selfPaths, p)
 			if originID == "" {
 				originID = se.originAttachmentID
@@ -357,7 +394,6 @@ func (lw *leaseWatcher) flushPending() {
 			otherPaths = append(otherPaths, p)
 		}
 	}
-	lw.mu.Unlock()
 	if len(otherPaths) > 0 {
 		lw.broadcast(kongproto.WSFSChangeEvent{
 			Type:         "changes",
@@ -392,6 +428,7 @@ func (lw *leaseWatcher) notifyMutation(relPath string, writeSeq uint64) uint64 {
 		norm = "."
 	}
 	lw.recordSelfWrite(norm, writeSeq)
+	lw.dropMissing(norm)
 	lw.broadcast(kongproto.WSFSChangeEvent{
 		Type:               "changes",
 		AttachmentID:       lw.attachmentID,
@@ -425,6 +462,9 @@ func (lw *leaseWatcher) close(revoked bool) {
 		return
 	}
 	lw.closed = true
+	if lw.missing.timer != nil {
+		lw.missing.timer.Stop()
+	}
 	for id, ch := range lw.subs {
 		delete(lw.subs, id)
 		close(ch)

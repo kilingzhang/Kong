@@ -50,11 +50,23 @@ type dirCacheEntry struct {
 	order     *list.Element
 }
 
+// fileVersion tells one version of a file from another.
+type fileVersion struct {
+	kind          string
+	size          int64
+	modTimeUnixMs int64
+}
+
+func versionOf(st kongproto.WSFSStat) fileVersion {
+	return fileVersion{kind: st.Kind, size: st.Size, modTimeUnixMs: st.ModTimeUnixMs}
+}
+
 type pageCacheEntry struct {
 	path      pathKey
 	pageIndex int64
 	data      []byte
-	gen       uint64
+	// version is the version of the file the page was read from.
+	version   fileVersion
 	expiresAt time.Time
 }
 
@@ -145,25 +157,29 @@ func (c *Cache) GetStat(rootAlias, p string) (stat kongproto.WSFSStat, negative 
 	if !found {
 		return kongproto.WSFSStat{}, false, false
 	}
+	// An entry that ran out of time stays: the host's next answer is compared
+	// with it, which finds a change that no report announced.
 	if now.After(ent.expiresAt) {
-		c.removeStatLocked(k)
 		return kongproto.WSFSStat{}, false, false
 	}
 	c.statsLRU.MoveToFront(ent.order)
 	return ent.stat, ent.negative, true
 }
 
-// StaleStat returns what a stat entry that ran out of time still holds. A
-// caller about to ask the host again uses it to tell that the answer differs.
-func (c *Cache) StaleStat(rootAlias, p string) (stat kongproto.WSFSStat, negative bool, ok bool) {
+// ExpireStat ends the life of a cached stat, so that the host is asked next. The
+// entry itself stays for the comparison with the answer. It returns false when
+// the cache did not have the file.
+func (c *Cache) ExpireStat(rootAlias, p string) bool {
 	k := normCacheKey(rootAlias, p)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ent, found := c.stats[k]
-	if !found || !time.Now().After(ent.expiresAt) {
-		return kongproto.WSFSStat{}, false, false
+	if !found || ent.negative {
+		return false
 	}
-	return ent.stat, ent.negative, true
+	ent.expiresAt = time.Time{}
+	c.stats[k] = ent
+	return true
 }
 
 // removeStatLocked forgets one stat entry. The caller holds the lock.
@@ -210,7 +226,7 @@ func (c *Cache) trimDirsLocked(keep pathKey) {
 
 // PutStat caches one stat response (and negative=true for ENOENT caching).
 func (c *Cache) PutStat(rootAlias, p string, stat kongproto.WSFSStat, negative bool) {
-	c.PutStatUnlessChanged(0, rootAlias, p, stat, negative)
+	c.ObserveStat(rootAlias, p, stat, negative, 0)
 }
 
 // Clock returns how many invalidations the cache has seen so far.
@@ -220,9 +236,11 @@ func (c *Cache) Clock() uint64 {
 	return c.clock
 }
 
-// PutStatUnlessChanged does what PutStat does when nothing was invalidated
-// since the caller read Clock. It returns whether the stat was stored.
-func (c *Cache) PutStatUnlessChanged(since uint64, rootAlias, p string, stat kongproto.WSFSStat, negative bool) bool {
+// ObserveStat stores what the host answered about p, unless something was
+// invalidated since the caller read Clock: the answer may then be older than
+// that change. It returns whether the host changed p since the client last
+// saw it, in which case the copies of the earlier version are gone.
+func (c *Cache) ObserveStat(rootAlias, p string, stat kongproto.WSFSStat, negative bool, since uint64) (changed bool) {
 	k := normCacheKey(rootAlias, p)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -233,24 +251,33 @@ func (c *Cache) PutStatUnlessChanged(since uint64, rootAlias, p string, stat kon
 	if negative {
 		ttl = c.negTTL
 	}
-	c.storeStatLocked(k, stat, negative, time.Now().Add(ttl))
+	changed = c.storeStatLocked(k, stat, negative, time.Now().Add(ttl))
 	c.trimStatsLocked()
-	return true
+	return changed
 }
 
-// storeStatLocked adds or refreshes one stat entry. The caller holds the
-// lock.
-func (c *Cache) storeStatLocked(k pathKey, stat kongproto.WSFSStat, negative bool, expiresAt time.Time) {
+// storeStatLocked adds or refreshes one stat entry and returns whether it
+// replaces another version of the file. Every stat the host sends comes
+// through here, so a change that no report announced is found whichever
+// request brings the news. The caller holds the lock.
+func (c *Cache) storeStatLocked(k pathKey, stat kongproto.WSFSStat, negative bool, expiresAt time.Time) (changed bool) {
 	ent, found := c.stats[k]
 	if found {
+		changed = !ent.negative && (negative || versionOf(ent.stat) != versionOf(stat))
 		c.statsLRU.MoveToFront(ent.order)
 	} else {
 		ent.order = c.statsLRU.PushFront(k)
+	}
+	if changed {
+		c.clock++
+		c.dropPagesLocked(k)
+		c.removeDirLocked(k)
 	}
 	ent.stat = stat
 	ent.negative = negative
 	ent.expiresAt = expiresAt
 	c.stats[k] = ent
+	return changed
 }
 
 // GetDir returns cached readdir_plus entries when still fresh.
@@ -277,17 +304,18 @@ func (c *Cache) GetDir(rootAlias, p string) ([]kongproto.WSFSDirEntry, bool) {
 // It stores nothing when something was invalidated since the caller read
 // Clock: the listing was then already out of date when it arrived, and
 // storing it would hide a file the program just created for as long as the
-// entry lives.
-func (c *Cache) PutDir(rootAlias, dirPath string, entries []kongproto.WSFSDirEntry, since uint64) {
+// entry lives. It returns the names of the entries the host changed or created
+// since the client last asked for them.
+func (c *Cache) PutDir(rootAlias, dirPath string, entries []kongproto.WSFSDirEntry, since uint64) (changed []string) {
 	dk := normCacheKey(rootAlias, dirPath)
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if since != 0 && c.clock != since {
-		return
+		return nil
 	}
 	if len(entries) > maxCachedDirListing {
-		return
+		return nil
 	}
 	cp := make([]kongproto.WSFSDirEntry, len(entries))
 	copy(cp, entries)
@@ -311,12 +339,18 @@ func (c *Cache) PutDir(rootAlias, dirPath string, entries []kongproto.WSFSDirEnt
 		if dk.path != "." {
 			child = dk.path + "/" + de.Name
 		}
-		c.storeStatLocked(pathKey{rootAlias: dk.rootAlias, path: child}, de.Stat, false, expiresAt)
+		key := pathKey{rootAlias: dk.rootAlias, path: child}
+		// The system of the mount may still hold that this one is missing.
+		appeared := c.stats[key].negative
+		if c.storeStatLocked(key, de.Stat, false, expiresAt) || appeared {
+			changed = append(changed, de.Name)
+		}
 		if len(c.stats) > maxStatEntries {
 			c.trimStatsLocked()
 		}
 	}
 	c.trimDirsLocked(dk)
+	return changed
 }
 
 // DirGen identifies the listing snapshot a cached directory read serves. It
@@ -335,24 +369,25 @@ func (c *Cache) DirGen(rootAlias, p string) uint64 {
 	return ent.gen
 }
 
-// GetPage retrieves a cached 64 KiB page slice.
-func (c *Cache) GetPage(rootAlias, p string, pageIdx int64) ([]byte, bool) {
+// GetPage retrieves a cached 64 KiB page slice and the version of the file it
+// was read from.
+func (c *Cache) GetPage(rootAlias, p string, pageIdx int64) ([]byte, fileVersion, bool) {
 	k := normCacheKey(rootAlias, p)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	elem, ok := c.pages[k][pageIdx]
 	if !ok {
-		return nil, false
+		return nil, fileVersion{}, false
 	}
 	ent := elem.Value.(*pageCacheEntry)
 	if c.pageTTL > 0 && time.Now().After(ent.expiresAt) {
 		c.dropPageLocked(elem)
-		return nil, false
+		return nil, fileVersion{}, false
 	}
 	c.pageLRU.MoveToFront(elem)
 	out := make([]byte, len(ent.data))
 	copy(out, ent.data)
-	return out, true
+	return out, ent.version, true
 }
 
 // dropPageLocked removes one page and gives its memory back. The caller
@@ -387,13 +422,11 @@ func (c *Cache) SetTTLs(meta, page time.Duration) {
 	c.mu.Unlock()
 }
 
-// PutPage inserts a 64 KiB page into the bounded memory LRU, evicting oldest
-// entries. Like PutDir it keeps the page out when the cache changed since
-// the caller read Clock, which means a write replaced the file meanwhile.
-func (c *Cache) PutPage(rootAlias, p string, pageIdx int64, data []byte, gen uint64, since uint64) {
-	if int64(len(data)) > c.maxBytes {
-		return
-	}
+// PutPage stores one 64 KiB page and the stat that came with it, evicting the
+// oldest pages. Like ObserveStat it keeps both out when the cache changed
+// since the caller read Clock, and returns whether the host changed the file.
+// The pages of a file over the bypass size are not kept.
+func (c *Cache) PutPage(rootAlias, p string, pageIdx int64, data []byte, stat kongproto.WSFSStat, since uint64) (changed bool) {
 	pk := normCacheKey(rootAlias, p)
 	cp := make([]byte, len(data))
 	copy(cp, data)
@@ -401,7 +434,12 @@ func (c *Cache) PutPage(rootAlias, p string, pageIdx int64, data []byte, gen uin
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if since != 0 && c.clock != since {
-		return
+		return false
+	}
+	changed = c.storeStatLocked(pk, stat, false, time.Now().Add(c.metaTTL))
+	c.trimStatsLocked()
+	if int64(len(data)) > c.maxBytes || stat.Size > kongproto.WSFSDefaultCacheBypassBytes {
+		return changed
 	}
 	expiresAt := time.Time{}
 	if c.pageTTL > 0 {
@@ -411,12 +449,12 @@ func (c *Cache) PutPage(rootAlias, p string, pageIdx int64, data []byte, gen uin
 		old := existing.Value.(*pageCacheEntry)
 		c.curBytes -= int64(len(old.data))
 		old.data = cp
-		old.gen = gen
+		old.version = versionOf(stat)
 		old.expiresAt = expiresAt
 		c.curBytes += int64(len(cp))
 		c.pageLRU.MoveToFront(existing)
 	} else {
-		elem := c.pageLRU.PushFront(&pageCacheEntry{path: pk, pageIndex: pageIdx, data: cp, gen: gen, expiresAt: expiresAt})
+		elem := c.pageLRU.PushFront(&pageCacheEntry{path: pk, pageIndex: pageIdx, data: cp, version: versionOf(stat), expiresAt: expiresAt})
 		pages := c.pages[pk]
 		if pages == nil {
 			pages = make(map[int64]*list.Element)
@@ -428,6 +466,7 @@ func (c *Cache) PutPage(rootAlias, p string, pageIdx int64, data []byte, gen uin
 	for c.curBytes > c.maxBytes && c.pageLRU.Len() > 0 {
 		c.dropPageLocked(c.pageLRU.Back())
 	}
+	return changed
 }
 
 // InvalidatePath drops the stat and the listing of p, the listing of the

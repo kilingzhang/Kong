@@ -41,6 +41,15 @@ func TestRealFSKitReportedChanges(t *testing.T) {
 	runRealMountReportedChanges(t, mounter)
 }
 
+func TestRealFSKitUnreportedChanges(t *testing.T) {
+	if os.Getenv("KONG_REAL_FSKIT_MOUNT") != "1" {
+		t.Skip("set KONG_REAL_FSKIT_MOUNT=1 on a Mac with KongFSKitExtension enabled")
+	}
+	mounter := wsfsmount.NewMounter(t.TempDir())
+	requireRealMounter(t, mounter, "FSKit")
+	runRealMountUnreportedChanges(t, mounter)
+}
+
 // TestRealFSKitOpenSetup needs what TestRealFSKitMount needs, and also
 // KONG_REAL_FSKIT_OPEN_SETUP=1, because it changes the machine: it takes the
 // extension out of pluginkit and opens System Settings the way the app's

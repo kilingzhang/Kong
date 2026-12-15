@@ -4,6 +4,7 @@ package wsfs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -89,6 +90,9 @@ func (s *LeaseStore) Stat(in kongproto.WSFSStatInput) (kongproto.WSFSStatOutput,
 		}
 	} else {
 		info, err = t.root.Lstat(t.rel)
+		if err == nil && lease.watchHanded(t, info) || errors.Is(err, fs.ErrNotExist) && lease.watchAsked(t) {
+			info, err = t.root.Lstat(t.rel)
+		}
 		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
 			symTarget, _ = t.root.Readlink(t.rel)
 		}
@@ -173,6 +177,13 @@ func (s *LeaseStore) ReaddirPlus(in kongproto.WSFSReaddirPlusInput) (kongproto.W
 			}
 		} else {
 			info, err = t.root.Lstat(entryRel)
+			if err == nil && len(dirEntries) <= maxWatchedListing {
+				entry := t
+				entry.rel = entryRel
+				if lease.watchHanded(entry, info) {
+					info, err = t.root.Lstat(entryRel)
+				}
+			}
 			if err == nil && info.Mode()&fs.ModeSymlink != 0 {
 				symTarget, _ = t.root.Readlink(entryRel)
 			}
@@ -286,6 +297,7 @@ func (s *LeaseStore) Read(in kongproto.WSFSReadInput, bulk bool) (kongproto.WSFS
 	if info.IsDir() {
 		return kongproto.WSFSReadOutput{}, fmt.Errorf("cannot read directory %q as file", t.rel)
 	}
+	lease.watchHanded(t, info)
 
 	buf := make([]byte, reqLen)
 	n, rErr := f.ReadAt(buf, in.Offset)
@@ -360,14 +372,12 @@ func (s *LeaseStore) Write(in kongproto.WSFSWriteInput) (kongproto.WSFSWriteOutp
 		}
 	}
 
-	var f *os.File
-	if t.isWildcard {
-		f, err = os.OpenFile(t.absHostPath, flags, perm)
-	} else {
-		f, err = t.root.OpenFile(t.rel, flags, perm)
-	}
+	f, err := lease.openForWrite(t, flags, perm)
 	if err != nil {
 		return kongproto.WSFSWriteOutput{}, err
+	}
+	if info, err := f.Stat(); err == nil {
+		lease.watchHanded(t, info)
 	}
 
 	var written int
@@ -499,6 +509,7 @@ func (s *LeaseStore) Rename(in kongproto.WSFSRenameInput) (kongproto.WSFSRenameO
 	if err != nil {
 		return kongproto.WSFSRenameOutput{}, err
 	}
+	lease.readOnly.moved(oldT.absHostPath, newT.absHostPath)
 	_, _ = lease.bumpWrite(oldT.rel)
 	seq, gen := lease.bumpWrite(newT.rel)
 	return kongproto.WSFSRenameOutput{
@@ -610,14 +621,10 @@ func (s *LeaseStore) SetAttr(in kongproto.WSFSSetAttrInput) (kongproto.WSFSSetAt
 	if info.Mode()&fs.ModeSymlink == 0 {
 		if in.Mode != nil {
 			perm := fs.FileMode(*in.Mode).Perm()
-			if t.isWildcard {
-				err = os.Chmod(t.absHostPath, perm)
-			} else {
-				err = t.root.Chmod(t.rel, perm)
-			}
-			if err != nil {
+			if err := t.chmod(perm); err != nil {
 				return kongproto.WSFSSetAttrOutput{}, err
 			}
+			lease.readOnly.forget(t.absHostPath)
 		}
 		if in.AccessTimeUnixMs != nil || in.ModTimeUnixMs != nil {
 			// A time the request leaves out keeps its current value.
