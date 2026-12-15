@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/locales"
@@ -129,7 +128,9 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 		a.RenderAgentNoticeBanner(c, p, "creation-disabled-"+proj.ID, "info", tx.CreationModeDisabled())
 		return
 	}
+	projSID := a.paneProjectServerID(blk)
 	if !hasSession {
+		pv.DevicePlacement.SelectHost(projSID)
 		a.ensurePaneComposerDraftRestored(blk, pv, proj.ID)
 		a.syncDraftComposerSelection(blk, pv, proj.ID)
 	} else if strings.TrimSpace(sess.EffectiveUserSelection().Model) == "" && strings.TrimSpace(sess.EffectiveUserSelection().Effort) == "" &&
@@ -139,10 +140,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 		a.syncEmptySessionComposerSelection(blk, pv, proj.ID)
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
-	paneSID := a.Host.BlockWorkspaceServerID(blk)
-	if proj.ID != "" && (blk == nil || blk.SessionID == "" || paneSID == gateway.LocalServerID) {
-		paneSID, _ = kit.SplitServerEntityID(proj.ID)
-	}
+	execSID := a.paneExecutionServerID(blk, pv)
 	effModel := pv.PickerUI.ModelOverride
 	if effModel == "" && hasSession && effEngine == sess.EffectiveUserSelectionEngine() {
 		effModel = sess.EffectiveUserSelection().Model
@@ -153,7 +151,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 	}
 	shownEffort := effEffort
 	if shownEffort == "" {
-		shownEffort = a.Host.DefaultEffortForEngineModel(paneSID, effEngine, effModel)
+		shownEffort = a.Host.DefaultEffortForEngineModel(execSID, effEngine, effModel)
 	}
 	effSandbox := pv.PickerUI.SandboxOverride
 	if effSandbox == "" {
@@ -218,7 +216,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 
 		ui.Column(c.Key("new-sess-center-" + blk.ID)).FillWidth().MaxWidth(a.Host.AgentNewSessionMaxWidth(paneW)).MinWidth(0).Gap(13).AlignItems(ui.Center).
 			HandleInput(func(ui.InputEvent) bool { return false }).Children(func() {
-			a.renderRuntimeSetupBanners(c, p, tones, tx, blk, effEngine, paneSID)
+			a.renderRuntimeSetupBanners(c, p, tones, tx, blk, effEngine, execSID)
 
 			// Hero Title
 			ui.Column(c.Key("new-sess-hero-" + blk.ID)).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
@@ -229,20 +227,13 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 				})
 			})
 
-			a.renderAgentConnectionNotice(c, p, tx, paneSID, nil, false)
+			a.renderAgentConnectionNotice(c, p, tx, projSID, nil, false)
 			if pv != nil && !hasSession {
-				effSID := paneSID
-				if !a.Host.IsDesktopPlatform() && (effSID == "" || effSID == kit.LocalServerID) {
-					if projSID, _ := kit.SplitServerEntityID(proj.ID); projSID != "" && projSID != kit.LocalServerID {
-						effSID = projSID
-					}
-				}
-				pv.DevicePlacement.SelectHost(effSID)
 				hostLabel := ""
-				if effSID != "" && effSID != kit.LocalServerID {
-					hostLabel = kit.FirstDisplayHostLabel(a.gwMgr.ServerLabelOrEmpty(effSID))
+				if projSID != kit.LocalServerID {
+					hostLabel = kit.FirstDisplayHostLabel(a.gwMgr.ServerLabelOrEmpty(projSID))
 				}
-				if hostLabel == "" && !a.Host.IsDesktopPlatform() && (effSID == "" || effSID == kit.LocalServerID) {
+				if hostLabel == "" && !a.Host.IsDesktopPlatform() && projSID == kit.LocalServerID {
 					hostLabel = kit.FirstDisplayHostLabel(a.gwMgr.ServerLabelOrEmpty(kit.LocalServerID))
 				}
 				localHostID := ""

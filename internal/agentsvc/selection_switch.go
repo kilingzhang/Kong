@@ -140,7 +140,8 @@ func (s *Service) resolveProviderTurnModel(
 	explicit bool,
 ) (string, bool, error) {
 	model := strings.TrimSpace(profile.Model)
-	if model != "" {
+	if model != "" || isRemoteTargetServerID(profile.ServerID) {
+		// Another computer knows the default of its own agents.
 		return model, explicit, nil
 	}
 	resolved, err := ResolveDefaultModelForProvider(ctx, drv, profile.ProviderInstanceID)

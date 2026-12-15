@@ -75,13 +75,31 @@ func (g *Manager) ConnectServerLabel() string {
 	return g.IngressGatewayDisplayLabel()
 }
 
-func (g *Manager) serverLabelLocked(sid string) string {
-	type candidate struct {
-		key  string
-		node *MeshNodeState
-		rank int
+// ServerIDForDevice returns the ID this client keeps a device under, given the
+// host ID on its device card. Both IDs name the same device, but only the
+// returned one finds its projects, agents, and models here.
+func (g *Manager) ServerIDForDevice(hostID string) string {
+	sid := g.EventServerID(hostID)
+	if sid == LocalServerID {
+		return sid
 	}
-	matches := make([]candidate, 0, 4)
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	if matches := g.matchingNodesLocked(sid); len(matches) > 0 {
+		return matches[0].key
+	}
+	return sid
+}
+
+type meshNodeMatch struct {
+	key  string
+	node *MeshNodeState
+	rank int
+}
+
+// matchingNodesLocked returns the nodes sid names, the closest match first.
+func (g *Manager) matchingNodesLocked(sid string) []meshNodeMatch {
+	matches := make([]meshNodeMatch, 0, 4)
 	for id, node := range g.rt.Nodes {
 		if node == nil {
 			continue
@@ -90,7 +108,7 @@ func (g *Manager) serverLabelLocked(sid string) string {
 		if rank == 0 {
 			continue
 		}
-		matches = append(matches, candidate{key: id, node: node, rank: rank})
+		matches = append(matches, meshNodeMatch{key: id, node: node, rank: rank})
 	}
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].rank != matches[j].rank {
@@ -98,7 +116,11 @@ func (g *Manager) serverLabelLocked(sid string) string {
 		}
 		return meshNodeCandidateLess(matches[i].key, matches[i].node, matches[j].key, matches[j].node)
 	})
-	for _, match := range matches {
+	return matches
+}
+
+func (g *Manager) serverLabelLocked(sid string) string {
+	for _, match := range g.matchingNodesLocked(sid) {
 		if lbl := meshNodeDisplayLabel(match.node); lbl != "" {
 			return lbl
 		}

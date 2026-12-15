@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"kong/internal/client/gateway"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
@@ -61,7 +60,7 @@ func (a *Controller) buildAgentComposerSkillItems(args AgentComposerTriggerArgs,
 	if !hasProj || proj.ID == "" {
 		return nil
 	}
-	skills := a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false)
+	skills := a.paneSkills(blk, pv, proj.ID, a.effectivePaneEngine(blk, pv))
 	type rankedSkillItem struct {
 		tier int
 		Item AgentComposerPopupItem
@@ -136,10 +135,7 @@ func (a *Controller) buildAgentComposerSkillItems(args AgentComposerTriggerArgs,
 func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs, q string) []AgentComposerPopupItem {
 	blk, pv, proj, hasProj, tx :=
 		args.Blk, args.Pv, args.Proj, args.HasProj, args.Tx
-	slashSID := a.Host.BlockWorkspaceServerID(blk)
-	if slashSID == gateway.LocalServerID && hasProj && proj.ID != "" {
-		slashSID, _ = kit.SplitServerEntityID(proj.ID)
-	}
+	slashSID := a.paneExecutionServerID(blk, pv)
 	effEngine := a.effectivePaneEngine(blk, pv)
 	blkID := ""
 	if blk != nil {
@@ -152,15 +148,15 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 		defs = append(defs, agentSlashDef{Id: id, desc: desc, searchDesc: searchDesc})
 	}
 	hasSession := blk != nil && strings.TrimSpace(blk.SessionID) != ""
-	if hasSession && a.Host.SupportsManualCompactionForServer(slashSID, effEngine) {
+	if hasSession && a.paneSupports(blk, pv, effEngine, a.Host.SupportsManualCompactionForServer) {
 		addBuiltIn(AgentSlashCompact, tx.AgentSlashCompactDesc(), tx.AgentSlashCompactDesc())
 	}
 	addBuiltIn(agentSlashNew, tx.AgentSlashNewDesc(), tx.AgentSlashNewDesc())
 	addBuiltIn(agentSlashClear, tx.AgentSlashClearDesc(), tx.AgentSlashClearDesc())
-	if hasSession && a.Host.SupportsNativeReviewForServer(slashSID, effEngine) {
+	if hasSession && a.paneSupports(blk, pv, effEngine, a.Host.SupportsNativeReviewForServer) {
 		addBuiltIn(AgentSlashReview, tx.AgentSlashReviewDesc(), tx.AgentSlashReviewDesc())
 	}
-	if a.Host.SupportsHooksForServer(slashSID, effEngine) {
+	if a.paneSupports(blk, pv, effEngine, a.Host.SupportsHooksForServer) {
 		addBuiltIn(AgentSlashHooks, tx.AgentSlashHooksDesc(), tx.AgentSlashHooksDesc()+" hooks")
 	}
 	if hasSession {
@@ -186,7 +182,7 @@ func (a *Controller) buildAgentComposerSlashItems(args AgentComposerTriggerArgs,
 	}
 	var projSkills []agentproto.SkillMeta
 	if hasProj && proj.ID != "" {
-		projSkills = a.agentEnsureSkillsLoadedForEngine(proj.ID, effEngine, false)
+		projSkills = a.paneSkills(blk, pv, proj.ID, effEngine)
 	}
 	defs = a.appendProviderSlashDefs(defs, slashSID, effEngine, projSkills, tx)
 	if blk != nil && blk.SessionID != "" {

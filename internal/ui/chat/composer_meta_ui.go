@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/gateway"
 	"kong/internal/pixelart"
 	worktreeui "kong/internal/ui/chat/worktree"
 	"kong/internal/ui/kit"
@@ -303,13 +302,15 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 		}
 		rightMeta.Children(func() {
 			effEngine := a.effectivePaneEngine(blk, pv)
-			metaSID := a.Host.BlockWorkspaceServerID(blk)
-			if proj.ID != "" && (blk == nil || blk.SessionID == "" || metaSID == gateway.LocalServerID) {
-				metaSID, _ = kit.SplitServerEntityID(proj.ID)
+			metaSID := a.paneExecutionServerID(blk, pv)
+			projRoot := proj.RootPath
+			if a.paneTargetHostID(blk, pv) != "" {
+				// The path means nothing on the computer that runs the agent.
+				projRoot = ""
 			}
 			a.renderComposerMetaRightCluster(c, composerMetaRightArgs{
 				T: t, P: p, Tones: tones, Surf: surf, Tx: tx,
-				Blk: blk, Pv: pv, Sv: sv, ProjRoot: proj.RootPath,
+				Blk: blk, Pv: pv, Sv: sv, ProjRoot: projRoot,
 				MetaSID: metaSID, EffEngine: effEngine, EffModel: effModel,
 				ShownEffort: shownEffort, EffSandbox: effSandbox,
 				MetaCtrlH: metaCtrlH, IsFast: isFast,
@@ -466,10 +467,7 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 		args.T, args.P, args.Tones, args.Tx, args.Blk, args.Pv, args.EffModel, args.ShownEffort
 	effEngine := a.effectivePaneEngine(blk, pv)
 	canSwitchEngine := a.CanSwitchPaneEngine(blk)
-	popSID := a.Host.BlockWorkspaceServerID(blk)
-	if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" && (blk == nil || blk.SessionID == "" || popSID == gateway.LocalServerID) {
-		popSID, _ = kit.SplitServerEntityID(proj.ID)
-	}
+	popSID := a.paneExecutionServerID(blk, pv)
 	var sv *SessionView
 	if blk != nil && blk.SessionID != "" {
 		sv = a.State.Sessions[blk.SessionID]

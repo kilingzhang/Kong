@@ -100,8 +100,7 @@ func (a *Controller) agentBlockSupportsHooks(blockID string) bool {
 		return false
 	}
 	pv := a.State.Panes[blockID]
-	sid, engine, _, _, _ := a.agentBlockHooksTarget(blk, pv)
-	return a.Host.SupportsHooksForServer(sid, engine)
+	return a.paneSupports(blk, pv, a.effectivePaneEngine(blk, pv), a.Host.SupportsHooksForServer)
 }
 
 func agentHooksCacheKey(sid, engine, cwd string) string {

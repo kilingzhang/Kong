@@ -60,24 +60,6 @@ func (s *Store) CreateEphemeralAttachedSession(opts agentproto.CreateSessionOpti
 		}
 	}
 
-	var sel agentproto.ExecutionProfile
-	if opts.UserSelection != nil {
-		sel = agentproto.NormalizeExecutionProfile(*opts.UserSelection)
-	} else {
-		sel = agentproto.NewUserSelectionProfile(opts.Engine, opts.Model, opts.ReasoningEffort, opts.ServiceTier)
-		if strings.TrimSpace(opts.ContextWindow) != "" {
-			sel.ContextWindow = strings.TrimSpace(opts.ContextWindow)
-		}
-		if opts.AlwaysThinking != nil {
-			v := *opts.AlwaysThinking
-			sel.AlwaysThinking = &v
-		}
-		if opts.Ultracode {
-			sel.Ultracode = true
-		}
-		sel = agentproto.NormalizeExecutionProfile(sel)
-	}
-
 	mode := agentproto.NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, opts.AttachedWorkspace.RuntimeMode))
 	sess := agentproto.Session{
 		ID:              sessID,
@@ -85,7 +67,7 @@ func (s *Store) CreateEphemeralAttachedSession(opts agentproto.CreateSessionOpti
 		Title:           firstNonEmptyString(strings.TrimSpace(opts.Title), repoName),
 		TitleAuto:       opts.TitleAuto,
 		Lineage:         lineage,
-		UserSelection:   sel,
+		UserSelection:   opts.Selection(),
 		RuntimeMode:     mode,
 		ProviderThreads: []agentproto.ProviderThreadBinding{},
 		Status:          "idle",

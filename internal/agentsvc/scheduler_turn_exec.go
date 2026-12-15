@@ -261,7 +261,9 @@ func (s *Service) resolveTurnHandoffAndMCP(
 				switchNoticeStrategy = "deferred_slash"
 			} else {
 				hb, strat := s.buildSwitchHandoffWithStrategy(ctx, switchHandoffInput{
-					sess: sess, proj: proj, cwd: cwd, userPrompt: prompt, opts: opts, decision: decision, allowThreadReadHint: targetNeedsThreadRead,
+					sess: sess, proj: proj, cwd: cwd, userPrompt: prompt, opts: opts, decision: decision,
+					// The sessions of this computer cannot be read from another one.
+					allowThreadReadHint: targetNeedsThreadRead && !isRemoteTargetServerID(effProfile.ServerID),
 				})
 				handoff = &hb
 				switchNoticeStrategy = strat
@@ -415,6 +417,11 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	if !opts.IsSchedulerTurn {
 		opts.Skills = s.ResolveInlinePromptSkills(cwd, prompt, opts.Skills)
 	}
+	var err error
+	if opts.Media, opts.Mentions, err = s.receiveAttachedInputs(sess, cwd, opts.Media, opts.Mentions); err != nil {
+		s.diagOperationFailure("turn.start_failed", "attached_inputs", sess, err)
+		return agentproto.Session{}, "", err
+	}
 
 	setup, err := s.prepareTurnPlanAndProfile(ctx, sess, proj, opts)
 	if err != nil {
@@ -424,6 +431,10 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		return setup.abortedSess, "", nil
 	}
 	sess, proj, cwd = setup.sess, setup.proj, setup.cwd
+	if sess, err = s.attachSessionWorkspace(ctx, sess, proj, cwd, setup.effProfile, setup.effRuntime); err != nil {
+		s.releaseTurnSlot(sessionID)
+		return s.handleSynchronousStartError(ctx, sessionID, prompt, setup.effProfile, opts.IsSchedulerTurn, setup.isScheduledOverride, err)
+	}
 
 	// Evaluate 4-state ProviderSwitchService transition against live session state.
 	liveSnap := s.liveSessionSnapshot(sessionID, sess)
@@ -741,6 +752,7 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 	managed := s.providers.providerSessions[sessionID]
 	var (
 		ps             ProviderSession
+		driverName     string
 		model          string
 		effort         string
 		serviceTier    string
@@ -750,6 +762,7 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 	)
 	if managed != nil {
 		ps = managed.ps
+		driverName = managed.driverName
 		model = managed.model
 		effort = managed.effort
 		serviceTier = managed.serviceTier
@@ -761,7 +774,7 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess agentproto.Session)
 	if ps != nil && ps.Alive() {
 		return LiveSessionSnapshot{
 			Active:             true,
-			Driver:             ps.Driver(),
+			Driver:             firstNonEmptyString(driverName, ps.Driver()),
 			ProviderInstanceID: ps.ProviderInstanceID(),
 			ServerID:           ps.ServerID(),
 			NativeThreadID:     ps.NativeThreadID(),

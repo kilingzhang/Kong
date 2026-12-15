@@ -89,6 +89,16 @@ func (p *RemoteDesktopPreferences) RemoveQuickInput(id string) bool {
 	return removed
 }
 
+// ComposerSelectionKey names the composer selection remembered for a project.
+// Every device has its own agents and models, so a project whose agent runs on
+// another device remembers one selection for each of them.
+func ComposerSelectionKey(projectID, deviceID string) string {
+	if projectID == "" || deviceID == "" {
+		return projectID
+	}
+	return projectID + "#" + deviceID
+}
+
 // LookupProjectSelection resolves remembered composer selections for projectID,
 // falling back across qualified remote IDs and matching local host IDs for MeshProfile continuity.
 func (p *ComposerPreferences) LookupProjectSelection(
@@ -113,7 +123,8 @@ func (p *ComposerPreferences) LookupProjectSelection(
 	// that node remotely qualifies it as `@<peer>/<rawID>` (and vice versa).
 	sid, rawID := splitEntityID(pid)
 	if sid != localServerID && rawID != "" {
-		conflictsLocal := hasLocalProject != nil && hasLocalProject(rawID)
+		rawProjectID, _, _ := strings.Cut(rawID, "#")
+		conflictsLocal := hasLocalProject != nil && hasLocalProject(rawProjectID)
 		if !conflictsLocal {
 			if sel, ok := p.Projects[rawID]; ok {
 				return sel.Clone(), true

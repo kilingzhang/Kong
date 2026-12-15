@@ -56,11 +56,11 @@ func (a *Controller) agentUserMessageLeadingCommand(blockID string, pv *PaneView
 	if !ok {
 		return ""
 	}
-	_, proj, hasProj, serverID, engine := a.agentUserBlockContext(blockID, pv)
+	blk, proj, hasProj, serverID, engine := a.agentUserBlockContext(blockID, pv)
 	known := a.agentComposerCommandKnown(name, serverID, engine)
 	if !known && hasProj && strings.TrimSpace(proj.ID) != "" && strings.Contains(name, ":") {
 		bare := strings.TrimPrefix(name, "agents-skills:")
-		for _, sk := range a.agentEnsureSkillsLoadedForEngine(proj.ID, engine, false) {
+		for _, sk := range a.paneSkills(blk, pv, proj.ID, engine) {
 			skLower := strings.ToLower(strings.TrimSpace(sk.Name))
 			if skLower == name || strings.TrimPrefix(skLower, "agents-skills:") == bare {
 				known = true
@@ -197,7 +197,7 @@ func (a *Controller) configureAgentUserMessageSkillChips(args userMessageInlineC
 		if tok.Kind == markdown.TokenSkill {
 			switch {
 			case strings.HasPrefix(tok.Raw, "$"):
-				a.agentOpenUserMessageSkill(c, blk, proj, engine, tok)
+				a.agentOpenUserMessageSkill(c, blk, args.Pv, proj, engine, tok)
 			case strings.HasPrefix(tok.Raw, "@"):
 				a.agentOpenUserMessageMention(c, args.BlockID, effectiveRoot, serverID, tok)
 			case strings.HasPrefix(tok.Raw, "/"):
@@ -214,7 +214,7 @@ func (a *Controller) configureAgentUserMessageSkillChips(args userMessageInlineC
 		if tok.Kind == markdown.TokenSkill {
 			switch {
 			case strings.HasPrefix(tok.Raw, "$"):
-				return a.agentUserMessageSkillTip(c, args.Pv, proj, engine, tok)
+				return a.agentUserMessageSkillTip(c, blk, args.Pv, proj, engine, tok)
 			case strings.HasPrefix(tok.Raw, "@"):
 				return a.agentUserMessageMentionTip(c, effectiveRoot, tok)
 			case strings.HasPrefix(tok.Raw, "/"):
@@ -235,7 +235,7 @@ func (a *Controller) setUserMessageInlineChipFunc(args userMessageInlineChipArgs
 	if opts == nil {
 		return
 	}
-	_, proj, hasProj, serverID, engine := a.agentUserBlockContext(blockID, pv)
+	blk, proj, hasProj, serverID, engine := a.agentUserBlockContext(blockID, pv)
 	effectiveRoot := projectRoot
 	if effectiveRoot == "" && hasProj {
 		effectiveRoot = proj.RootPath
@@ -301,7 +301,7 @@ func (a *Controller) setUserMessageInlineChipFunc(args userMessageInlineChipArgs
 		if strings.ContainsRune(text, '$') {
 			var skills []agentproto.SkillMeta
 			if hasProj && strings.TrimSpace(proj.ID) != "" {
-				skills = a.agentEnsureSkillsLoadedForEngine(proj.ID, engine, false)
+				skills = a.paneSkills(blk, pv, proj.ID, engine)
 			}
 			skills = agentMergeSkillCatalogWithInputs(skills, itemSkills)
 			if tokens := agentchat.ScanSkillTokens(text, skills); len(tokens) > 0 {
@@ -522,10 +522,10 @@ func (a *Controller) agentTokenTooltipCard(c *ui.Context, title, subtitle string
 
 // agentUserMessageSkill finds the skill a chip names, by the path the token
 // carried, else by its name.
-func (a *Controller) agentUserMessageSkill(projID, engine string, tok markdown.InlineToken, extra ...agentproto.SkillInput) (agentproto.SkillMeta, bool) {
+func (a *Controller) agentUserMessageSkill(blk *kit.UIBlock, pv *PaneView, projID, engine string, tok markdown.InlineToken, extra ...agentproto.SkillInput) (agentproto.SkillMeta, bool) {
 	var skills []agentproto.SkillMeta
 	if strings.TrimSpace(projID) != "" {
-		skills = a.agentEnsureSkillsLoadedForEngine(projID, engine, false)
+		skills = a.paneSkills(blk, pv, projID, engine)
 	}
 	skills = agentMergeSkillCatalogWithInputs(skills, extra)
 	path := strings.TrimSpace(tok.Dest)
@@ -549,9 +549,9 @@ func (a *Controller) agentUserMessageSkill(projID, engine string, tok markdown.I
 }
 
 func (a *Controller) agentOpenUserMessageSkill(
-	c *ui.Context, blk *kit.UIBlock, proj agentproto.Project, engine string, tok markdown.InlineToken,
+	c *ui.Context, blk *kit.UIBlock, pv *PaneView, proj agentproto.Project, engine string, tok markdown.InlineToken,
 ) {
-	sk, ok := a.agentUserMessageSkill(proj.ID, engine, tok)
+	sk, ok := a.agentUserMessageSkill(blk, pv, proj.ID, engine, tok)
 	path := strings.TrimSpace(tok.Dest)
 	if ok && strings.TrimSpace(sk.Path) != "" {
 		path = sk.Path
@@ -565,13 +565,13 @@ func (a *Controller) agentOpenUserMessageSkill(
 }
 
 func (a *Controller) agentUserMessageSkillTip(
-	c *ui.Context, pv *PaneView, proj agentproto.Project, engine string, tok markdown.InlineToken,
+	c *ui.Context, blk *kit.UIBlock, pv *PaneView, proj agentproto.Project, engine string, tok markdown.InlineToken,
 ) func(tip ui.Element) {
 	var extra []agentproto.SkillInput
 	if pv != nil {
 		extra = pv.MdLayout.userChipSkills
 	}
-	sk, ok := a.agentUserMessageSkill(proj.ID, engine, tok, extra...)
+	sk, ok := a.agentUserMessageSkill(blk, pv, proj.ID, engine, tok, extra...)
 	if !ok {
 		return nil
 	}

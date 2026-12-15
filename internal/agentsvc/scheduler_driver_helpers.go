@@ -51,14 +51,6 @@ func (s *Service) acquireManagedProviderSession(
 			_ = existing.ps.Close()
 		}
 		detached := &atomic.Bool{}
-		attWire := sess.AttachedWorkspace.ToWire()
-		remoteEphemeral := sess.IsEphemeral()
-		if !localProvider {
-			if leased := s.ensureHostAttachmentLease(ctx, sess, in.proj, effRuntime); leased != nil {
-				attWire = leased.Clone()
-				remoteEphemeral = true
-			}
-		}
 		cfg := ProviderSessionConfig{
 			SessionID:            sessionID,
 			ProviderInstanceID:   effProfile.ProviderInstanceID,
@@ -71,8 +63,8 @@ func (s *Service) acquireManagedProviderSession(
 			MCPBearerToken:       mcpToken,
 			DynamicTools:         slices.Clone(visibleTools),
 			ExtraEnv:             s.resolveSessionExtraEnv(ctx, sess, effProfile),
-			AttachedWorkspace:    attWire,
-			Ephemeral:            remoteEphemeral,
+			AttachedWorkspace:    sess.AttachedWorkspace.ToWire(),
+			Ephemeral:            sess.IsEphemeral(),
 			DelegatedTaskWillWake: func() bool {
 				return s.sessionHasDelegatedWake(sessionID)
 			},
@@ -118,7 +110,7 @@ func (s *Service) acquireManagedProviderSession(
 		}
 		return &managedProviderSession{
 			ps:             ps,
-			driverName:     strings.ToLower(strings.TrimSpace(drv.Name())),
+			driverName:     agentproto.NormalizeExecutionProfile(effProfile).Driver,
 			providerInstID: effProfile.ProviderInstanceID,
 			serverID:       effProfile.ServerID,
 			cwd:            cwd,

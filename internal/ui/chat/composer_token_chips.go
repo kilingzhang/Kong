@@ -419,7 +419,7 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 	if strings.Contains(draft, "$") {
 		var skills []agentproto.SkillMeta
 		if args.HasProj && args.Proj.ID != "" {
-			skills = a.agentEnsureSkillsLoadedForEngine(args.Proj.ID, engine, false)
+			skills = a.paneSkills(args.Blk, args.Pv, args.Proj.ID, engine)
 		}
 		skills = agentMergeSkillCatalogWithInputs(skills, args.Pv.SelectedSkills)
 		for _, tok := range agentchat.ScanSkillTokens(draft, skills) {
@@ -466,7 +466,7 @@ func (a *Controller) agentComposerTokenChipRanges(draft string, args agentCompos
 			})
 		}
 	}
-	if chip, ok := a.agentComposerCommandChip(draft, serverID, engine); ok && chip.Start >= 0 && chip.End <= len(runes) && chip.Start < chip.End {
+	if chip, ok := a.agentComposerCommandChip(draft, a.paneExecutionServerID(args.Blk, args.Pv), engine); ok && chip.Start >= 0 && chip.End <= len(runes) && chip.Start < chip.End {
 		chip.Text = string(runes[chip.Start:chip.End])
 		chip.Kind = composerChipCommand
 		chips = append(chips, chip)

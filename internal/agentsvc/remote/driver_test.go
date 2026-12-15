@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 )
 
 type recordedRPCCall struct {
@@ -25,6 +26,8 @@ type fakeControlClient struct {
 	subs    map[string]func(agentproto.SessionEvent)
 	closed  bool
 	respond chan map[string]any
+	// shared is the workspace of the last session that was created.
+	shared *kongproto.WorkspaceAttachment
 }
 
 func newFakeControlClient() *fakeControlClient {
@@ -32,6 +35,12 @@ func newFakeControlClient() *fakeControlClient {
 		subs:    make(map[string]func(agentproto.SessionEvent)),
 		respond: make(chan map[string]any, 4),
 	}
+}
+
+func (f *fakeControlClient) sharedWorkspace() *kongproto.WorkspaceAttachment {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.shared.Clone()
 }
 
 func (f *fakeControlClient) Call(_ context.Context, method string, params any, result any) error {
@@ -51,12 +60,20 @@ func (f *fakeControlClient) Call(_ context.Context, method string, params any, r
 			"project": agentproto.Project{ID: "rproj-1", Name: "repo", RootPath: "/srv/repo"},
 		}
 	case "agent.session.create":
+		var in struct {
+			AttachedWorkspace *kongproto.WorkspaceAttachment `json:"attached_workspace"`
+		}
+		raw, _ := json.Marshal(params)
+		_ = json.Unmarshal(raw, &in)
+		f.mu.Lock()
+		f.shared = in.AttachedWorkspace
+		f.mu.Unlock()
 		resp = map[string]any{
 			"session": agentproto.Session{ID: "rsess-101", ProjectID: "rproj-1"},
 		}
 	case "agent.session.attach":
 		resp = agentproto.HydrateResult{
-			Session:  agentproto.Session{ID: "rsess-101"},
+			Session:  agentproto.Session{ID: "rsess-101", AttachedWorkspace: &agentproto.AttachedWorkspaceState{Attachment: f.sharedWorkspace()}},
 			TurnDiff: "--- a/init.go\n+++ b/init.go\n",
 		}
 	case "agent.session.fork":
@@ -72,19 +89,6 @@ func (f *fakeControlClient) Call(_ context.Context, method string, params any, r
 	case "agent.request.respond":
 		f.respond <- paramMap
 		resp = map[string]any{"ok": true}
-	case "provider.status":
-		resp = agentproto.BuildCodexProviderStatusSnapshot(agentproto.DaemonStatus{
-			Running: true,
-			Models: []agentproto.ModelOption{
-				{ID: "gpt-5.4", Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true},
-			},
-		})
-	case "agent.skills.list":
-		resp = map[string]any{
-			"skills": []agentproto.SkillMeta{
-				{Name: "deploy-check", Description: "Verify remote build", Path: "/srv/repo/.agents/skills/deploy-check/SKILL.md", Enabled: true},
-			},
-		}
 	default:
 		return errors.New("unexpected RPC method: " + method)
 	}
@@ -99,7 +103,7 @@ func (f *fakeControlClient) Call(_ context.Context, method string, params any, r
 	return nil
 }
 
-func (f *fakeControlClient) SubscribeSessionEvents(remoteSessionID string, handler func(agentproto.SessionEvent)) func() {
+func (f *fakeControlClient) FollowSession(remoteSessionID string, handler func(agentproto.SessionEvent), _ func(string, bool)) func() {
 	f.mu.Lock()
 	f.subs[remoteSessionID] = handler
 	f.mu.Unlock()
@@ -131,7 +135,6 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 	var dialedServer string
 
 	drv := NewDriver(Options{
-		DefaultServerID: "host:linux-gpu",
 		Dial: func(_ context.Context, serverID string) (ControlClient, error) {
 			dialedServer = serverID
 			return fakeClient, nil
@@ -212,8 +215,8 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 		t.Fatalf("remote client_message_id = %v, want cmid-remote-turn", remoteClientMessageID)
 	}
 
-	// An authoritative empty model must switch to the provider default instead
-	// of inheriting the live session's previous model.
+	// An authoritative empty model must reach the other computer as it is, which
+	// knows the default, instead of inheriting the live session's previous model.
 	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
 		SessionID:  "local-sess-1",
 		Prompt:     "Switch to the provider default",
@@ -232,11 +235,11 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 		}
 	}
 	fakeClient.mu.Unlock()
-	if forcedModel != "gpt-5.4" || forcedFlag != true {
-		t.Fatalf("force-default payload = (model=%v, force_model=%v), want (gpt-5.4, true)", forcedModel, forcedFlag)
+	if forcedModel != nil || forcedFlag != true {
+		t.Fatalf("force-default payload = (model=%v, force_model=%v), want (none, true)", forcedModel, forcedFlag)
 	}
-	if got := sess.CurrentModel(); got != "gpt-5.4" {
-		t.Fatalf("CurrentModel after force default = %q, want gpt-5.4", got)
+	if got := sess.CurrentModel(); got != "" {
+		t.Fatalf("CurrentModel after force default = %q, want none", got)
 	}
 
 	// Stream structured timeline events, unified diff, file changes, token usage, and an interactive question!
@@ -318,7 +321,7 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// Exercise SteerTurn, InterruptTurn, ForkSession, ListModels, ListSkills, and Close.
+	// Exercise SteerTurn, InterruptTurn, ForkSession, and Close.
 	if _, steered, err := sess.SteerTurn(context.Background(), agentsvc.ProviderTurnRequest{
 		Prompt:      "Also profile memory",
 		Model:       "gpt-5.4-mini",
@@ -361,14 +364,6 @@ func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
 	forkedID, err := sess.ForkSession(context.Background(), agentsvc.ProviderForkOptions{LastTurnID: "rturn-1"})
 	if err != nil || forkedID != "rsess-fork-202" {
 		t.Fatalf("ForkSession = (%q, %v), want rsess-fork-202", forkedID, err)
-	}
-	models, err := drv.ListModels(context.Background(), "remote:host:linux-gpu")
-	if err != nil || len(models) != 1 || models[0].Model != "gpt-5.4" {
-		t.Fatalf("ListModels = (%+v, %v)", models, err)
-	}
-	skills, err := drv.ListSkills(context.Background(), "/srv/repo")
-	if err != nil || len(skills) != 1 || skills[0].Name != "deploy-check" {
-		t.Fatalf("ListSkills = (%+v, %v)", skills, err)
 	}
 	if err := sess.Close(); err != nil {
 		t.Fatalf("Close: %v", err)

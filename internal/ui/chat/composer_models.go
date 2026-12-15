@@ -77,13 +77,7 @@ func (a *Controller) effectivePaneEngine(blk *kit.UIBlock, pv *PaneView) string 
 	if pv != nil && strings.TrimSpace(pv.PickerUI.EngineOverride) != "" {
 		return agentproto.NormalizeEngine(pv.PickerUI.EngineOverride)
 	}
-	sid := a.Host.BlockWorkspaceServerID(blk)
-	if blk == nil || blk.SessionID == "" || sid == gateway.LocalServerID {
-		if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" {
-			sid, _ = kit.SplitServerEntityID(proj.ID)
-		}
-	}
-	return a.DefaultEngineForServer(sid)
+	return a.DefaultEngineForServer(a.paneExecutionServerID(blk, pv))
 }
 
 // DefaultEngineForServer is the engine a new session on a host starts with:
@@ -247,8 +241,11 @@ func (a *Controller) AgentSessionSelectionDisplay(tx locales.Messages, sess agen
 		}
 	}
 	sid := kit.AgentSessionServerID(sess)
-	if sid == gateway.LocalServerID && blk != nil && a != nil && a.Host != nil {
-		sid = a.Host.BlockWorkspaceServerID(blk)
+	if a != nil && a.Host != nil {
+		sid = a.sessionExecutionServerID(sess)
+		if sid == gateway.LocalServerID && blk != nil {
+			sid = a.paneExecutionServerID(blk, a.State.Panes[blk.ID])
+		}
 	}
 	modelLabel := a.agentComposerModelDisplayLabel(tx, sid, effEngine, effModel)
 	shownEffort := effEffort

@@ -335,6 +335,15 @@ func (h *peerHub) reattachPeerSubscriptions(ctx context.Context, p *peerEntry, c
 		}
 	}
 	h.mu.RUnlock()
+	for _, f := range h.sessionFollowers(recID, "") {
+		var seq uint64
+		if upgraded {
+			h.mu.RLock()
+			seq = h.remoteSubLastSeq[peerRemoteAttachKey{nodeID: recID, sessionID: f.sessionID}]
+			h.mu.RUnlock()
+		}
+		go h.reattachFollowedSession(ctx, cli, f, seq)
+	}
 	if len(targets) == 0 {
 		return
 	}

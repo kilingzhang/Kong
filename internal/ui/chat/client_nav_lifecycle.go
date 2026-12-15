@@ -296,11 +296,11 @@ func derivePromptSessionTitle(prompt string) string {
 // agentPromptTitleText removes the $skill tokens a user wrote from the
 // prompt a placeholder session title is derived from: the title names the
 // task, not the skill that was attached to it.
-func (a *Controller) agentPromptTitleText(prompt, projectID, engine string) string {
+func (a *Controller) agentPromptTitleText(blk *kit.UIBlock, pv *PaneView, prompt, projectID, engine string) string {
 	if a == nil || prompt == "" || !strings.ContainsRune(prompt, '$') {
 		return prompt
 	}
-	tokens := agentchat.ScanSkillTokens(prompt, a.agentEnsureSkillsLoadedForEngine(projectID, engine, false))
+	tokens := agentchat.ScanSkillTokens(prompt, a.paneSkills(blk, pv, projectID, engine))
 	if len(tokens) == 0 {
 		return prompt
 	}
@@ -815,7 +815,7 @@ func (a *Controller) agentInterruptTurn(sessionID string) {
 	var remoteBgTaskIDs []string
 	var remoteBgDriver string
 	if !escalateForce && sid != gateway.LocalServerID && rawSessionID != "" {
-		if hasSess && sess.BackgroundTaskCount > 0 &&
+		if hasSess && sess.BackgroundTaskCount > 0 && a.sessionTargetServerID(sess) == "" &&
 			a.Host.ProviderCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask {
 			if sv == nil || sv.ActiveTurnID == "" {
 				remoteBgTaskIDs = claudeSettledBgTaskStopIDs(sv)

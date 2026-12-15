@@ -14,13 +14,7 @@ import (
 var ErrTaskDeviceUnavailable = errors.New("task device unavailable")
 
 func (s *Service) selectSessionDevice(ctx context.Context, opts agentproto.CreateSessionOptions, project agentproto.Project) (agentproto.CreateSessionOptions, error) {
-	profile := agentproto.NewUserSelectionProfile(opts.Engine, opts.Model, opts.ReasoningEffort, opts.ServiceTier)
-	profile.ContextWindow = opts.ContextWindow
-	profile.AlwaysThinking = opts.AlwaysThinking
-	profile.Ultracode = opts.Ultracode
-	if opts.UserSelection != nil {
-		profile = opts.UserSelection.Clone()
-	}
+	profile := opts.Selection()
 	requirements := opts.DeviceRequirements
 	if requirements == nil {
 		requirements = profile.DeviceRequirements

@@ -120,7 +120,7 @@ func TestWSFSAndWorkspaceRPCsOverMeshLink(t *testing.T) {
 	}
 	_ = json.Unmarshal(sessOut, &createdSess)
 
-	lease, err := srvA.CreateWorkspaceAttachmentLease(wsfs.CreateLeaseOptions{
+	lease, err := srvA.SessionWorkspaceLease(wsfs.CreateLeaseOptions{
 		SessionID:   createdSess.Session.ID,
 		RepoName:    "repo",
 		RootPath:    repoDir,
@@ -130,7 +130,7 @@ func TestWSFSAndWorkspaceRPCsOverMeshLink(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("CreateWorkspaceAttachmentLease: %v", err)
+		t.Fatalf("SessionWorkspaceLease: %v", err)
 	}
 	auth := kongproto.WSFSAuth{
 		AttachmentID:    lease.Attachment.AttachmentID,

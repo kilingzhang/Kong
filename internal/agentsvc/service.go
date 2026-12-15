@@ -231,6 +231,7 @@ func New(opts Options) (*Service, error) {
 			purePATHOnly:                    opts.PurePATHOnly || os.Getenv("KONG_CODEX_PURE_PATH") == "1",
 		},
 	}
+	svc.removeLeftAttachedMedia()
 	svc.initRuntimeState(opts)
 	svc.initSessionSearch()
 	svc.startRuntime(opts, recoveredSessions)

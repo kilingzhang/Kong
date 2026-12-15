@@ -164,7 +164,7 @@ func TestAttachedWorkspaceEndToEndExtraRootsSwarmAndZeroPersistence(t *testing.T
 		t.Fatal("remote driver not registered")
 	}
 	// Trigger OpenSession exactly as AcquireManagedProviderSession does: create Host A lease first.
-	lease, err := srvA.CreateWorkspaceAttachmentLease(wsfs.CreateLeaseOptions{
+	lease, err := srvA.SessionWorkspaceLease(wsfs.CreateLeaseOptions{
 		HostDeviceKey: srvA.hostID,
 		SessionID:     hostSess.ID,
 		RepoName:      "MyGame",
@@ -173,7 +173,7 @@ func TestAttachedWorkspaceEndToEndExtraRootsSwarmAndZeroPersistence(t *testing.T
 		ExtraRoots:    updatedProj.Project.ExtraRoots,
 	})
 	if err != nil {
-		t.Fatalf("CreateWorkspaceAttachmentLease: %v", err)
+		t.Fatalf("SessionWorkspaceLease: %v", err)
 	}
 
 	ps, err := remoteDrv.OpenSession(ctx, agentsvc.ProviderSessionConfig{

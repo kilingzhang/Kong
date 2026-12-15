@@ -321,8 +321,8 @@ func (s *Server) dispatchAgentTurnControlMethod(ctx context.Context, method stri
 		if projID == "" {
 			projID = strings.TrimSpace(in.ProjectIDCamel)
 		}
-		if projID == "" {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id is required")
+		if projID == "" && strings.TrimSpace(in.Engine) == "" {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "project_id or engine is required")
 		}
 		skills, err := s.agent.ListSkillsForEngine(ctx, projID, in.Engine, in.ForceReload || in.ForceReloadCamel)
 		if err != nil {

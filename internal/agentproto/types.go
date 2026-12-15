@@ -789,6 +789,19 @@ func (s Session) DistinctProviderEngines() []string {
 	return out
 }
 
+// ForgetProviderThread drops a native provider thread that no longer exists.
+func (s *Session) ForgetProviderThread(nativeThreadID string) {
+	s.ProviderThreads = slices.DeleteFunc(s.ProviderThreads, func(pt ProviderThreadBinding) bool {
+		if pt.NativeThreadID != nativeThreadID {
+			return false
+		}
+		if pt.Ref == s.ActiveThreadRef {
+			s.ActiveThreadRef = ""
+		}
+		return true
+	})
+}
+
 // BindProviderThread idempotently records or activates a native provider thread on s.
 func (s *Session) BindProviderThread(driver, instanceID, serverID, nativeThreadID string, createdAt int64) ProviderThreadBinding {
 	nativeThreadID = strings.TrimSpace(nativeThreadID)

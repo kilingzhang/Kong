@@ -328,10 +328,10 @@ func (a *Controller) renderClaudeComposerBanner(
 			a.RenderAgentNoticeBanner(c, p, "claude-send-blocked-"+sid, "warning", reason)
 			return
 		}
-		if blk.SessionID != "" && a.renderClaudeMCPAuthBanners(c, p, tx, sid, blkKey, blk.SessionID) {
+		if blk.SessionID != "" && a.renderClaudeMCPAuthBanners(c, p, tx, a.paneProjectServerID(blk), blkKey, blk.SessionID) {
 			return
 		}
-		if blk.SessionID != "" && st.Config.IdleCompactionMode != agentproto.ClaudeIdleCompactionNever {
+		if blk.SessionID != "" && a.paneTargetServerID(blk, pv) == "" && st.Config.IdleCompactionMode != agentproto.ClaudeIdleCompactionNever {
 			a.renderClaudeStaleCompactionBanner(c, p, tx, blkKey, blk.SessionID, st)
 		}
 	}
@@ -622,7 +622,7 @@ func (a *Controller) renderRuntimeSetupBanners(
 		if blk.ID != "" {
 			blkKey = blk.ID
 		}
-		if a.renderClaudeMCPAuthBanners(c, p, tx, sid, blkKey, blk.SessionID) {
+		if a.renderClaudeMCPAuthBanners(c, p, tx, a.paneProjectServerID(blk), blkKey, blk.SessionID) {
 			return
 		}
 	}

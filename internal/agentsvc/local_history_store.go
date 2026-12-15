@@ -16,6 +16,9 @@ const (
 	LocalHistoryNamespaceClaude      = "claude"
 	LocalHistoryNamespaceACP         = "acp"
 	LocalHistoryNamespaceFake        = "fake"
+	// LocalHistoryNamespaceRemoteCodex holds the Codex turns that ran on
+	// another computer. The Codex here has no thread for them.
+	LocalHistoryNamespaceRemoteCodex = "codex-remote"
 )
 
 // PersistedSessionHistory is the unified SQLite-backed history record shared by every
@@ -142,8 +145,25 @@ func (s *Service) localHistoryNamespaceForSession(sess agentproto.Session) (stri
 		return LocalHistoryNamespaceFake, true
 	case s.isGenericACPSession(sess):
 		return LocalHistoryNamespaceACP, true
+	case isRemoteTargetServerID(sess.UserSelection.ServerID):
+		return LocalHistoryNamespaceRemoteCodex, true
 	default:
 		return "", false
+	}
+}
+
+// remoteHistoryNamespace is where this computer keeps the turns engine ran on
+// another computer.
+func remoteHistoryNamespace(engine string) string {
+	switch agentproto.NormalizeEngine(engine) {
+	case agentproto.EngineClaude:
+		return LocalHistoryNamespaceClaude
+	case agentproto.EngineFake:
+		return LocalHistoryNamespaceFake
+	case agentproto.EngineCodex:
+		return LocalHistoryNamespaceRemoteCodex
+	default:
+		return LocalHistoryNamespaceACP
 	}
 }
 

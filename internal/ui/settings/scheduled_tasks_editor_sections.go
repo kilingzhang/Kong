@@ -23,6 +23,7 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 	kit.RenderDevicePlacement(c, "sched-ed-placement", p, tx, &d.DevicePlacement, kit.DevicePlacementOptions{
 		HostLabel: hostLabel, Cards: s.host.GWMgr().DeviceNodeCards, Disabled: st.EditorUI.EditorSaving,
 	})
+	s.syncScheduledTaskModelDevice(d)
 	serverIDs := s.host.ScheduledTasksServerIDs()
 	if curSID := kit.NormalizeServerID(d.ServerID); curSID != "" && !slices.Contains(serverIDs, curSID) {
 		serverIDs = append(serverIDs, curSID)

@@ -17,7 +17,13 @@ import (
 type AttachedWorkspaceHooks struct {
 	AttachLease func(ctx context.Context, sessionID, runtimeMode, workRoot, repoName string, extraRoots []kongproto.ExtraRoot) (*kongproto.WorkspaceAttachment, error)
 	Mount       func(ctx context.Context, att kongproto.WorkspaceAttachment) (mountRoot string, err error)
-	Unmount     func(sessionID string)
+	// TurnEnded tells the lease of sessionID that its turn is over. A session
+	// without a lease is ignored.
+	TurnEnded func(sessionID string)
+	// Unmount lets go of the mount a closed session worked on.
+	Unmount func(sessionID string)
+	// Release removes a mount no session uses.
+	Release func(attachmentID string)
 }
 
 // SetAttachedWorkspaceHooks installs the workspace attachment lease and mount callbacks.
@@ -54,8 +60,8 @@ func (s *Service) createEphemeralAttachedSession(ctx context.Context, opts agent
 	}
 	sess, snap, err := s.store.CreateEphemeralAttachedSession(opts, mountRoot)
 	if err != nil {
-		if h.Unmount != nil {
-			h.Unmount(sess.ID)
+		if h.Release != nil {
+			h.Release(opts.AttachedWorkspace.AttachmentID)
 		}
 		return agentproto.Session{}, agentproto.IndexSnapshot{}, err
 	}
@@ -100,53 +106,98 @@ func attachedStateFromCreateOpts(opts agentproto.CreateSessionOptions) *agentpro
 	return nil
 }
 
-func (s *Service) ensureHostAttachmentLease(ctx context.Context, sess agentproto.Session, proj agentproto.Project, runtimeMode string) *kongproto.WorkspaceAttachment {
-	if s == nil {
-		return nil
+// AttachedSessionChecker is implemented by the driver that runs sessions on
+// other computers.
+type AttachedSessionChecker interface {
+	// AttachedSessionReady reports whether serverID still has the session and
+	// works on the workspace of attachmentID.
+	AttachedSessionReady(ctx context.Context, serverID, nativeThreadID, attachmentID string) (bool, error)
+}
+
+// attachSessionWorkspace shares the project with the computer that runs the
+// turn, and returns the session with its lease.
+//
+// The turn fails when the project cannot be shared: the agent must never end up
+// in a folder of its own. A remote session that no longer works on the shared
+// project is forgotten, so the turn opens a new one that is told what came
+// before.
+func (s *Service) attachSessionWorkspace(ctx context.Context, sess agentproto.Session, proj agentproto.Project, cwd string, profile agentproto.ExecutionProfile, runtimeMode string) (agentproto.Session, error) {
+	if !isRemoteTargetServerID(profile.ServerID) {
+		return sess, nil
 	}
-	if !isRemoteTargetServerID(sess.UserSelection.ServerID) {
-		return nil
-	}
-	mode := ""
-	if sess.AttachedWorkspace != nil {
+	mode := strings.TrimSpace(profile.WorkspaceAttachMode)
+	if sess.AttachedWorkspace != nil && sess.AttachedWorkspace.Mode != "" {
 		mode = sess.AttachedWorkspace.Mode
 	}
-	if mode == "" {
-		mode = strings.TrimSpace(sess.UserSelection.WorkspaceAttachMode)
-	}
-	if mode == "" {
-		mode = kongproto.WorkspaceAttachModeAttach
-	}
-	if mode != kongproto.WorkspaceAttachModeAttach {
-		return nil
-	}
-	workRoot := firstNonEmptyString(strings.TrimSpace(sess.WorktreePath), strings.TrimSpace(proj.RootPath))
-	if workRoot == "" {
-		return nil
+	if mode == kongproto.WorkspaceAttachModeRemoteNative {
+		return sess, nil
 	}
 	h := s.attachedHooks()
 	if h.AttachLease == nil {
-		return nil
+		return sess, fmt.Errorf("%s: this computer cannot share its projects", kongproto.ErrCodeMountUnavailable)
 	}
-	att, err := h.AttachLease(ctx, sess.ID, runtimeMode, workRoot, firstNonEmptyString(strings.TrimSpace(proj.Name), filepath.Base(workRoot)), proj.ExtraRoots)
-	if err != nil || att == nil {
-		return nil
+	att, err := h.AttachLease(ctx, sess.ID, runtimeMode, cwd, firstNonEmptyString(strings.TrimSpace(proj.Name), filepath.Base(cwd)), proj.ExtraRoots)
+	if err != nil {
+		return sess, fmt.Errorf("share the project with the other computer: %w", err)
 	}
-	_, _, _, _ = s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
+	lost, err := s.lostAttachedThread(ctx, sess, profile, att.AttachmentID)
+	if err != nil {
+		return sess, err
+	}
+	if lost != "" {
+		s.closeLiveProviderSession(sess.ID)
+	}
+	updated, _, _, err := s.store.UpdateSessionAny(sess.ID, false, func(st *agentproto.Session) bool {
 		st.AttachedWorkspace = &agentproto.AttachedWorkspaceState{
 			Mode:       kongproto.WorkspaceAttachModeAttach,
-			Ephemeral:  st.IsEphemeral(),
-			Attachment: att.Clone(),
+			Attachment: att,
+		}
+		if lost != "" {
+			st.ForgetProviderThread(lost)
 		}
 		return true
 	})
-	return att
+	if err != nil {
+		return sess, err
+	}
+	return updated, nil
+}
+
+// lostAttachedThread returns the remote session profile would go on with when
+// that session cannot work on the workspace of attachmentID any more: its
+// computer restarted, or this one did and the lease is a new one.
+func (s *Service) lostAttachedThread(ctx context.Context, sess agentproto.Session, profile agentproto.ExecutionProfile, attachmentID string) (string, error) {
+	profile = agentproto.NormalizeExecutionProfile(profile)
+	thread, ok := sess.NativeThreadIDForInstance(profile.Driver, profile.ProviderInstanceID, profile.ServerID)
+	if !ok {
+		return "", nil
+	}
+	drv, ok := s.DriverForProfile(profile)
+	if !ok {
+		return "", nil
+	}
+	checker, ok := drv.(AttachedSessionChecker)
+	if !ok {
+		return "", nil
+	}
+	ready, err := checker.AttachedSessionReady(ctx, profile.ServerID, thread.NativeThreadID, attachmentID)
+	if err != nil || ready {
+		return "", err
+	}
+	return thread.NativeThreadID, nil
+}
+
+func (s *Service) attachedTurnEnded(sessionID string) {
+	if h := s.attachedHooks(); h.TurnEnded != nil && !s.HasActiveTurn(sessionID) {
+		h.TurnEnded(sessionID)
+	}
 }
 
 func (s *Service) cleanupAttachedWorkspaceSession(sessionID string) {
 	if h := s.attachedHooks(); h.Unmount != nil {
 		h.Unmount(sessionID)
 	}
+	s.removeAttachedMedia(sessionID)
 }
 
 // SetProjectExtraRoots updates a project's configured extra_roots and notifies subscribers.

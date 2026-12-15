@@ -286,6 +286,10 @@ type uiContinuityPaneDraft struct {
 	EffortOverride  string `json:"effort_override,omitempty"`
 	SandboxOverride string `json:"sandbox_override,omitempty"`
 	TargetProjectID string `json:"target_project_id,omitempty"`
+	// DeviceID is the computer picked to run the agent, which the overrides
+	// were chosen for.
+	DeviceID            string `json:"device_id,omitempty"`
+	WorkspaceAttachMode string `json:"workspace_attach_mode,omitempty"`
 }
 
 type uiContinuitySnapshot struct {
@@ -314,7 +318,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 		if pv == nil {
 			continue
 		}
-		if pv.Draft == "" && pv.PickerUI.ModelOverride == "" && pv.PickerUI.EffortOverride == "" && pv.PickerUI.SandboxOverride == "" && pv.TargetProjectID == "" {
+		if pv.Draft == "" && pv.PickerUI.ModelOverride == "" && pv.PickerUI.EffortOverride == "" && pv.PickerUI.SandboxOverride == "" && pv.TargetProjectID == "" && pv.DevicePlacement.Target() == "" {
 			continue
 		}
 		var sessID string
@@ -328,6 +332,9 @@ func (a *app) saveCreationUISnapshot(path string) error {
 			EffortOverride:  pv.PickerUI.EffortOverride,
 			SandboxOverride: pv.PickerUI.SandboxOverride,
 			TargetProjectID: pv.TargetProjectID,
+
+			DeviceID:            pv.DevicePlacement.Target(),
+			WorkspaceAttachMode: pv.DevicePlacement.WorkspaceAttachMode,
 		}
 	}
 	snap := uiContinuitySnapshot{
@@ -416,6 +423,9 @@ func (a *app) restoreCreationUISnapshot(path string) {
 		pv.PickerUI.SandboxOverride = d.SandboxOverride
 		pv.TargetProjectID = d.TargetProjectID
 		if d.SessionID == "" {
+			pv.DevicePlacement.TargetServerID = d.DeviceID
+			pv.DevicePlacement.WorkspaceAttachMode = d.WorkspaceAttachMode
+			pv.ComposerSelDevice = d.DeviceID
 			pv.ComposerSelProject = d.TargetProjectID
 			if pv.ComposerSelProject == "" {
 				if blk := a.wsCtrl().EnsureLayout().Blocks[blockID]; blk != nil {

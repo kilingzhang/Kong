@@ -75,7 +75,7 @@ func TestTaskDeviceSelectionAcrossPairedServers(t *testing.T) {
 	}{
 		{"default", nil, pathfmt.LocalServerID},
 		{"both devices idle", &kongproto.DeviceRequirements{}, pathfmt.LocalServerID},
-		{"worker labels and disk space", &kongproto.DeviceRequirements{Labels: []string{"IOS", "构建"}, MinFreeDiskBytes: 1}, peerID},
+		{"worker labels and disk space", &kongproto.DeviceRequirements{Labels: []string{"IOS", "构建"}, MinFreeDiskBytes: 1}, workerCard.HostID},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			got, err := create(test.req)

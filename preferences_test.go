@@ -531,7 +531,10 @@ func TestRemoteDeviceModelCatalogsRecoverFromFailureAndRestoreCrossDeviceSelecti
 		t.Fatalf("expected remote codex models loaded on project select, got %+v", cxMods)
 	}
 	// Remote Codex validation uses the remote node's catalog (not local daemon).
-	if got := a.chatCtrl().AgentValidComposerModelForServer(remoteNodeID, "gpt-remote-only"); got != "gpt-remote-only" {
+	a.setComposerSelectionForProject(remoteProjID, "codex", "gpt-remote-only", "")
+	blkPV := a.chatCtrl().State.EnsurePaneView(blkID)
+	a.chatCtrl().ApplyComposerSelectionFromProject(blkPV, remoteProjID)
+	if got := blkPV.PickerUI.ModelOverride; got != "gpt-remote-only" {
 		t.Fatalf("expected remote Codex model validation to keep gpt-remote-only, got %q", got)
 	}
 

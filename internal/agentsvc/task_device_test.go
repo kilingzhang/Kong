@@ -369,3 +369,60 @@ func TestTaskDeviceScheduledExplicitAndExistingSession(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduledTaskDeviceChoiceReplacesTheEarlierOne(t *testing.T) {
+	service := newCheckoutTestService(t)
+	project, _, err := service.AddProject("task", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := agentproto.ScheduledTaskUpsertInput{
+		Title: "device", Prompt: "work", ProjectID: project.ID, Engine: agentproto.EngineCodex, Model: "gpt-there",
+		Schedule:          agentproto.ScheduledTaskUpsertSchedule{Type: agentproto.ScheduleTypeInterval, EveryMs: 60000},
+		WorkspaceStrategy: agentproto.ScheduledTaskWorkspaceStrategy{Type: agentproto.ScheduledWorkspaceRoot},
+	}
+	save := func(change func(in *agentproto.ScheduledTaskUpsertInput)) agentproto.ScheduledTask {
+		t.Helper()
+		in := input
+		change(&in)
+		task, err := service.UpsertScheduledTask(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.ID = task.ID
+		return task
+	}
+	device := func(task agentproto.ScheduledTask) string {
+		if task.UserSelection == nil {
+			return ""
+		}
+		return task.UserSelection.ServerID
+	}
+	pick := func(in *agentproto.ScheduledTaskUpsertInput) {
+		in.UserSelection = &agentproto.ExecutionProfile{ServerID: "peer-picked", WorkspaceAttachMode: kongproto.WorkspaceAttachModeAttach}
+	}
+	if task := save(func(in *agentproto.ScheduledTaskUpsertInput) {
+		in.DeviceRequirements = &kongproto.DeviceRequirements{OS: "linux"}
+	}); task.DeviceRequirements == nil {
+		t.Fatalf("requirements not saved: %+v", task)
+	}
+	if task := save(pick); device(task) != "peer-picked" || task.DeviceRequirements != nil {
+		t.Fatalf("picking a device kept the requirements: %+v", task)
+	}
+	if task := save(func(*agentproto.ScheduledTaskUpsertInput) {}); device(task) != "peer-picked" {
+		t.Fatalf("an edit that does not name a device lost it: %+v", task)
+	}
+	session, err := service.createScheduledTaskSession(context.Background(), service.ListScheduledTasks().Tasks[0], project)
+	if err != nil || session.UserSelection.ServerID != "peer-picked" || session.UserSelection.Model != "gpt-there" {
+		t.Fatalf("the task's session runs on %+v, %v", session.UserSelection, err)
+	}
+	if task := save(func(in *agentproto.ScheduledTaskUpsertInput) {
+		in.DeviceRequirements = &kongproto.DeviceRequirements{OS: "linux"}
+	}); device(task) != "" || task.DeviceRequirements == nil {
+		t.Fatalf("requirements kept the picked device: %+v", task)
+	}
+	save(pick)
+	if task := save(func(in *agentproto.ScheduledTaskUpsertInput) { in.UseDefaultDevice = true }); device(task) != "" || task.DeviceRequirements != nil {
+		t.Fatalf("the default device kept the earlier choice: %+v", task)
+	}
+}

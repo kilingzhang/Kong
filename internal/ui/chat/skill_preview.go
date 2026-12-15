@@ -137,7 +137,7 @@ func (a *Controller) renderAgentComposerSkillPreview(c *ui.Context, in, inputBod
 	}
 	var skills []agentproto.SkillMeta
 	if hasProj && proj.ID != "" {
-		skills = a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false)
+		skills = a.paneSkills(blk, pv, proj.ID, a.effectivePaneEngine(blk, pv))
 	}
 	skills = agentMergeSkillCatalogWithInputs(skills, pv.SelectedSkills)
 	tokens := agentchat.ScanSkillTokens(pv.Draft, skills)

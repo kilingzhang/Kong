@@ -810,14 +810,8 @@ func (s *Server) AgentService() *agentsvc.Service {
 func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remote.ControlClient, error) {
 	want := strings.TrimSpace(serverID)
 	if s.transports.peerHub != nil {
-		if cli, ok := s.transports.peerHub.PeerClient(want); ok && cli != nil {
-			adapter := &remoteControlClientAdapter{
-				client:   cli,
-				borrowed: true,
-				subs:     make(map[uint64]remoteEventSub),
-			}
-			adapter.unsubObs = s.transports.peerHub.SubscribePeerSessionEvents(want, adapter.dispatch)
-			return adapter, nil
+		if _, ok := s.transports.peerHub.PeerClient(want); ok {
+			return &peerControlClient{hub: s.transports.peerHub, nodeID: want}, nil
 		}
 	}
 	if s.transports.hosts == nil {
@@ -882,18 +876,40 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 	return adapter, nil
 }
 
+// peerControlClient reaches a linked computer over the hub. The hub replaces
+// its connection whenever the link comes back, so every call asks for the
+// current one.
+type peerControlClient struct {
+	hub    *peerHub
+	nodeID string
+}
+
+func (c *peerControlClient) Call(ctx context.Context, method string, params any, result any) error {
+	cli, ok := c.hub.PeerClient(c.nodeID)
+	if !ok {
+		return kongproto.ErrLinkLost("the computer that runs the agent is offline")
+	}
+	return cli.Call(ctx, method, params, result)
+}
+
+func (c *peerControlClient) FollowSession(remoteSessionID string, onEvent func(agentproto.SessionEvent), onBack func(turnID string, caughtUp bool)) func() {
+	return c.hub.FollowPeerSession(c.nodeID, remoteSessionID, onEvent, onBack)
+}
+
+func (c *peerControlClient) Close(context.Context) error { return nil }
+
 type remoteEventSub struct {
 	sessionID string
 	handler   func(agentproto.SessionEvent)
 }
 
+// remoteControlClientAdapter owns a connection to a computer the hub is not
+// linked to.
 type remoteControlClientAdapter struct {
-	client   *kongrpc.Client
-	borrowed bool
-	unsubObs func()
-	mu       sync.RWMutex
-	nextID   uint64
-	subs     map[uint64]remoteEventSub
+	client *kongrpc.Client
+	mu     sync.RWMutex
+	nextID uint64
+	subs   map[uint64]remoteEventSub
 }
 
 func (a *remoteControlClientAdapter) Call(ctx context.Context, method string, params any, result any) error {
@@ -901,10 +917,7 @@ func (a *remoteControlClientAdapter) Call(ctx context.Context, method string, pa
 	return err
 }
 
-func (a *remoteControlClientAdapter) SubscribeSessionEvents(remoteSessionID string, handler func(agentproto.SessionEvent)) func() {
-	if handler == nil {
-		return func() {}
-	}
+func (a *remoteControlClientAdapter) FollowSession(remoteSessionID string, handler func(agentproto.SessionEvent), _ func(turnID string, caughtUp bool)) func() {
 	a.mu.Lock()
 	a.nextID++
 	id := a.nextID
@@ -921,13 +934,7 @@ func (a *remoteControlClientAdapter) SubscribeSessionEvents(remoteSessionID stri
 }
 
 func (a *remoteControlClientAdapter) Close(ctx context.Context) error {
-	if a.unsubObs != nil {
-		a.unsubObs()
-		a.unsubObs = nil
-	}
-	if !a.borrowed && a.client != nil {
-		a.client.Close(ctx)
-	}
+	a.client.Close(ctx)
 	return nil
 }
 

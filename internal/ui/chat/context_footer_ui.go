@@ -96,8 +96,7 @@ func computeAgentContextFooterScope(loc *agentContextPopoverLocal, tu *agentprot
 func (a *Controller) renderAgentContextCompactAction(c *ui.Context, args agentContextFooterArgs, fullWidth bool) {
 	p, tones, tx, blk, pv, sv := args.P, args.Tones, args.Tx, args.Blk, args.Pv, args.Sv
 	effEngine, sheet, disableMotion := args.effEngine, args.sheet, args.DisableMotion
-	footerSID := a.Host.BlockWorkspaceServerID(blk)
-	if !a.Host.SupportsManualCompactionForServer(footerSID, effEngine) {
+	if !a.paneSupports(blk, pv, effEngine, a.Host.SupportsManualCompactionForServer) {
 		return
 	}
 	compacting := sv.IsCompacting()

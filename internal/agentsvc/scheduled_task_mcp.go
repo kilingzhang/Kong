@@ -212,7 +212,6 @@ func (s *Service) handleUpdateScheduledTaskByMCP(ctx context.Context, caller age
 	updated, err := s.UpsertScheduledTask(ctx, agentproto.ScheduledTaskUpsertInput{
 		UseDefaultDevice:   in.UseDefaultDevice,
 		DeviceRequirements: in.DeviceRequirements,
-		UserSelection:      existing.UserSelection,
 		ID:                 existing.ID,
 		RequireExisting:    true,
 		Title:              title,

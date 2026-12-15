@@ -103,36 +103,40 @@ type PaneView struct {
 	UltracodeOverride        *bool
 	ProviderInstanceOverride string
 	ComposerSelProject       string
-	ComposerSelApplied       prefs.ComposerProjectSelection
-	TargetProjectID          string
-	ProjectPickerVal         string
-	Cosmos                   cosmos.DirectorState
-	EmptyFluid               kit.PixelFluidState
-	CompFocus                paneComposerFocusState
-	TransUI                  translationui.PaneState
-	PendingOrchestrationID   string
-	LastSendAt               time.Time
-	turnMinimapY             []float32
-	turnMinimapLabels        []string
-	lastRenderedEffort       string
-	prevRenderedEffort       string
-	lastRenderedEffortSess   string
-	lastRenderedEffortLoc    string
-	effortChangedAt          time.Time
-	EffortSlider             AgentEffortSliderState
-	Attachments              []string
-	Media                    []agentproto.MediaInput
-	TriggerUI                paneTriggerSearchState
-	SelectedSkills           []agentproto.SkillInput
-	Mentions                 []agentproto.MentionInput
-	SkillCard                AgentSkillCardState
-	ReqDeck                  PaneReqDeckInputState
-	WtPicker                 paneWorktreePickerState
-	MdLayout                 paneMarkdownLayoutCache
-	Citations                paneCitationState
-	ItemReveal               paneItemRevealState
-	ComposerChips            paneComposerChipState
-	ComposerTyping           paneComposerTypingState
+	ComposerSelDevice        string
+	// composerSelCarried is set while the picked device runs its agent for
+	// the project for the first time and the user has chosen nothing for it.
+	composerSelCarried     bool
+	ComposerSelApplied     prefs.ComposerProjectSelection
+	TargetProjectID        string
+	ProjectPickerVal       string
+	Cosmos                 cosmos.DirectorState
+	EmptyFluid             kit.PixelFluidState
+	CompFocus              paneComposerFocusState
+	TransUI                translationui.PaneState
+	PendingOrchestrationID string
+	LastSendAt             time.Time
+	turnMinimapY           []float32
+	turnMinimapLabels      []string
+	lastRenderedEffort     string
+	prevRenderedEffort     string
+	lastRenderedEffortSess string
+	lastRenderedEffortLoc  string
+	effortChangedAt        time.Time
+	EffortSlider           AgentEffortSliderState
+	Attachments            []string
+	Media                  []agentproto.MediaInput
+	TriggerUI              paneTriggerSearchState
+	SelectedSkills         []agentproto.SkillInput
+	Mentions               []agentproto.MentionInput
+	SkillCard              AgentSkillCardState
+	ReqDeck                PaneReqDeckInputState
+	WtPicker               paneWorktreePickerState
+	MdLayout               paneMarkdownLayoutCache
+	Citations              paneCitationState
+	ItemReveal             paneItemRevealState
+	ComposerChips          paneComposerChipState
+	ComposerTyping         paneComposerTypingState
 }
 
 type AgentGitBranchEntry struct {

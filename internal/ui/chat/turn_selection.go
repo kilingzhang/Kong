@@ -236,12 +236,7 @@ func (a *Controller) agentResolveServiceTierForSelection(blk *kit.UIBlock, engin
 	}
 	sid := gateway.LocalServerID
 	if blk != nil {
-		sid = a.Host.BlockWorkspaceServerID(blk)
-		if sid == gateway.LocalServerID {
-			if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" {
-				sid, _ = kit.SplitServerEntityID(proj.ID)
-			}
-		}
+		sid = a.paneExecutionServerID(blk, pv)
 	}
 	if !a.Host.ProviderCapabilitiesForServer(sid, engine).SupportsFastMode {
 		return ""

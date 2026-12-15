@@ -22,12 +22,12 @@ func TestAgentPromptTitleText(t *testing.T) {
 		{name: "keeps a skill-less prompt", in: "plan the deck", want: "plan the deck"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ctrl.agentPromptTitleText(tc.in, "proj-1", ""); got != tc.want {
+			if got := ctrl.agentPromptTitleText(nil, nil, tc.in, "proj-1", ""); got != tc.want {
 				t.Fatalf("agentPromptTitleText(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}
-	if got := ctrl.agentPromptTitleText("$slides", "proj-1", ""); got != "" {
+	if got := ctrl.agentPromptTitleText(nil, nil, "$slides", "proj-1", ""); got != "" {
 		t.Fatalf("a prompt that is only a skill token gave %q", got)
 	}
 }

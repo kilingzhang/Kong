@@ -3,7 +3,6 @@ package chat
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/gateway"
 	"kong/internal/client/voice"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
@@ -297,12 +296,12 @@ func (a *Controller) renderAgentComposerSessionPopovers(c *ui.Context, card ui.E
 	if deck.Blk.SessionID != "" {
 		sess, found = a.AgentFindSession(deck.Blk.SessionID)
 	}
-	if !isDraft && found && a.Host.SupportsNativeReviewForServer(effSID, sess.EffectiveEngine()) {
+	if !isDraft && found && a.paneSupports(deck.Blk, deck.Pv, sess.EffectiveEngine(), a.Host.SupportsNativeReviewForServer) {
 		a.renderAgentReviewPopover(c, AgentComposerDeckArgs{
 			T: deck.T, P: deck.P, Tones: deck.Tones, M: deck.M, Tx: deck.Tx, Pv: deck.Pv, Sess: sess,
 		}, card)
 	}
-	if a.Host.SupportsHooksForServer(effSID, deck.effEngine) {
+	if a.paneSupports(deck.Blk, deck.Pv, deck.effEngine, a.Host.SupportsHooksForServer) {
 		deck.Sess = sess
 		a.renderAgentHooksPopover(c, deck, effSID, card)
 	}
@@ -387,10 +386,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 	}
 	a.Host.Approvals().DrawSparkBurst(c, t, p, blk.ID, group, disableMotion)
 	effEngine := a.effectivePaneEngine(blk, pv)
-	effSID := a.Host.BlockWorkspaceServerID(blk)
-	if proj.ID != "" && (blk == nil || blk.SessionID == "" || effSID == gateway.LocalServerID) {
-		effSID, _ = kit.SplitServerEntityID(proj.ID)
-	}
+	effSID := a.paneExecutionServerID(blk, pv)
 	effCaps := a.Host.ProviderCapabilitiesForServer(effSID, effEngine)
 	ultraPromptMode := "none"
 	ultraActive := false

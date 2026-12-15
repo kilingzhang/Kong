@@ -497,6 +497,9 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 			a.EnsureModelCatalogsForServerAsync(sid)
 		}
 	}
+	if target := a.paneTargetServerID(blk, pv); target != "" {
+		a.EnsureModelCatalogsForServerAsync(target)
+	}
 	if sessionID == "" {
 		if prevOwnerKey != nextOwnerKey || prevSessionID != sessionID || (draftProjectID != "" && pv.TargetProjectID != draftProjectID) {
 			pv.PickerUI.ModelPickerScope = ""

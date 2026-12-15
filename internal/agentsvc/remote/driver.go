@@ -3,33 +3,36 @@
 package remote
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"kong/internal/agentproto"
-	"mime"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 )
 
 var (
 	_ agentsvc.ProviderDriver  = (*Driver)(nil)
 	_ agentsvc.ProviderSession = (*Session)(nil)
+
+	_ agentsvc.AttachedSessionChecker = (*Driver)(nil)
 )
 
 // ControlClient abstracts a paired remote `kong.control.v1` connection (e.g. an adapter
 // around `*kongd.Client` or a deterministic in-memory test double).
 type ControlClient interface {
 	Call(ctx context.Context, method string, params any, result any) error
-	SubscribeSessionEvents(remoteSessionID string, handler func(agentproto.SessionEvent)) (unsubscribe func())
+	// FollowSession passes on the events of one remote session until stop is
+	// called. onBack runs when the link came back after it was lost: turnID is
+	// the turn the remote session runs now, empty for none, and caughtUp tells
+	// that every event sent in between follows.
+	FollowSession(remoteSessionID string, onEvent func(agentproto.SessionEvent), onBack func(turnID string, caughtUp bool)) (stop func())
 	Close(ctx context.Context) error
 }
 
@@ -38,29 +41,31 @@ type ClientDialer func(ctx context.Context, serverID string) (ControlClient, err
 
 // Options configures the remote multi-host ProviderDriver.
 type Options struct {
-	Dial            ClientDialer
-	DefaultServerID string
+	Dial ClientDialer
 }
 
 // Driver implements agentsvc.ProviderDriver by delegating sessions targeting a remote ServerID
 // to the paired remote `kongd` over `kong.control.v1` with structured timeline & diff streaming.
 type Driver struct {
-	dial            ClientDialer
-	defaultServerID string
+	dial ClientDialer
 
 	mu       sync.Mutex
 	closed   bool
 	clients  map[string]ControlClient
 	sessions map[*Session]struct{}
+	// detaching holds the remote sessions a closed Session is letting go of.
+	detaching map[remoteSessionKey]chan struct{}
 }
+
+type remoteSessionKey struct{ serverID, sessionID string }
 
 // NewDriver constructs a remote kong.control.v1 ProviderDriver.
 func NewDriver(opts Options) *Driver {
 	return &Driver{
-		dial:            opts.Dial,
-		defaultServerID: strings.TrimSpace(opts.DefaultServerID),
-		clients:         make(map[string]ControlClient),
-		sessions:        make(map[*Session]struct{}),
+		dial:      opts.Dial,
+		clients:   make(map[string]ControlClient),
+		sessions:  make(map[*Session]struct{}),
+		detaching: make(map[remoteSessionKey]chan struct{}),
 	}
 }
 
@@ -134,54 +139,38 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	effort := strings.TrimSpace(cfg.Profile.Effort)
 	serviceTier := strings.TrimSpace(cfg.Profile.ServiceTier)
 	cwd := strings.TrimSpace(cfg.Cwd)
-	engine := agentproto.EngineForProfile(cfg.Profile)
 
 	createFreshRemote := func() (string, error) {
+		params := map[string]any{
+			"user_selection": runnerSelection(cfg.Profile),
+			"runtime_mode":   mode,
+			"attach":         true,
+		}
+		if cfg.AttachedWorkspace != nil {
+			params["attached_workspace"] = cfg.AttachedWorkspace
+			params["ephemeral"] = true
+		} else {
+			if cwd == "" {
+				return "", errors.New("remote OpenSession requires cwd for new remote session")
+			}
+			var projResp struct {
+				Project agentproto.Project `json:"project"`
+			}
+			if err := client.Call(ctx, "agent.project.add", map[string]any{
+				"name":      filepath.Base(cwd),
+				"root_path": cwd,
+			}, &projResp); err != nil {
+				return "", fmt.Errorf("remote agent.project.add (%s): %w", serverID, err)
+			}
+			if strings.TrimSpace(projResp.Project.ID) == "" {
+				return "", fmt.Errorf("remote agent.project.add (%s) returned empty project id", serverID)
+			}
+			params["project_id"] = projResp.Project.ID
+		}
 		var createResp struct {
 			Session agentproto.Session `json:"session"`
 		}
-		if cfg.AttachedWorkspace != nil {
-			if err := client.Call(ctx, "agent.session.create", map[string]any{
-				"attached_workspace": cfg.AttachedWorkspace,
-				"ephemeral":          true,
-				"model":              model,
-				"reasoning_effort":   effort,
-				"runtime_mode":       mode,
-				"engine":             engine,
-				"attach":             true,
-			}, &createResp); err != nil {
-				return "", fmt.Errorf("remote attached agent.session.create (%s): %w", serverID, err)
-			}
-			sid := strings.TrimSpace(createResp.Session.ID)
-			if sid == "" {
-				return "", fmt.Errorf("remote attached agent.session.create (%s) returned empty session id", serverID)
-			}
-			return sid, nil
-		}
-		if cwd == "" {
-			return "", errors.New("remote OpenSession requires cwd for new remote session")
-		}
-		var projResp struct {
-			Project agentproto.Project `json:"project"`
-		}
-		if err := client.Call(ctx, "agent.project.add", map[string]any{
-			"name":      filepath.Base(cwd),
-			"root_path": cwd,
-		}, &projResp); err != nil {
-			return "", fmt.Errorf("remote agent.project.add (%s): %w", serverID, err)
-		}
-		if strings.TrimSpace(projResp.Project.ID) == "" {
-			return "", fmt.Errorf("remote agent.project.add (%s) returned empty project id", serverID)
-		}
-
-		if err := client.Call(ctx, "agent.session.create", map[string]any{
-			"project_id":       projResp.Project.ID,
-			"model":            model,
-			"reasoning_effort": effort,
-			"runtime_mode":     mode,
-			"engine":           engine,
-			"attach":           true,
-		}, &createResp); err != nil {
+		if err := client.Call(ctx, "agent.session.create", params, &createResp); err != nil {
 			return "", fmt.Errorf("remote agent.session.create (%s): %w", serverID, err)
 		}
 		sid := strings.TrimSpace(createResp.Session.ID)
@@ -213,34 +202,19 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		if remoteSessionID == "" {
 			return nil, fmt.Errorf("remote agent.session.fork (%s) returned empty session id", serverID)
 		}
-		var attachResp agentproto.HydrateResult
-		if err := client.Call(ctx, "agent.session.attach", map[string]any{
-			"session_id": remoteSessionID,
-			"hydrate":    false,
-		}, &attachResp); err != nil {
-			return nil, fmt.Errorf("remote agent.session.attach (%s): %w", serverID, err)
+		attached, err := d.attach(ctx, client, remoteSessionKey{serverID: serverID, sessionID: remoteSessionID})
+		if err != nil {
+			return nil, err
 		}
-		initialDiff = attachResp.TurnDiff
+		initialDiff = attached.TurnDiff
 
 	case strings.TrimSpace(cfg.ResumeNativeThreadID) != "":
 		remoteSessionID = strings.TrimSpace(cfg.ResumeNativeThreadID)
-		var attachResp agentproto.HydrateResult
-		if err := client.Call(ctx, "agent.session.attach", map[string]any{
-			"session_id": remoteSessionID,
-			"hydrate":    false,
-		}, &attachResp); err != nil {
-			if cfg.AttachedWorkspace != nil && strings.Contains(strings.ToLower(err.Error()), "not found") {
-				rebuiltID, cErr := createFreshRemote()
-				if cErr != nil {
-					return nil, cErr
-				}
-				remoteSessionID = rebuiltID
-			} else {
-				return nil, fmt.Errorf("remote agent.session.attach (%s): %w", serverID, err)
-			}
-		} else {
-			initialDiff = attachResp.TurnDiff
+		attached, err := d.attach(ctx, client, remoteSessionKey{serverID: serverID, sessionID: remoteSessionID})
+		if err != nil {
+			return nil, err
 		}
+		initialDiff = attached.TurnDiff
 
 	default:
 		createdID, cErr := createFreshRemote()
@@ -268,6 +242,9 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		model:              model,
 		effort:             effort,
 		serviceTier:        serviceTier,
+		contextWindow:      strings.TrimSpace(cfg.Profile.ContextWindow),
+		alwaysThinking:     cfg.Profile.AlwaysThinking,
+		ultracode:          cfg.Profile.Ultracode,
 		mcpEndpointURL:     strings.TrimSpace(cfg.MCPEndpointURL),
 		mcpBearerToken:     strings.TrimSpace(cfg.MCPBearerToken),
 		attachedWorkspace:  cfg.AttachedWorkspace != nil,
@@ -279,7 +256,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		approvalCtx:        approvalCtx,
 		approvalCancel:     approvalCancel,
 	}
-	s.unsubscribe = client.SubscribeSessionEvents(remoteSessionID, s.handleRemoteEvent)
+	s.unsubscribe = client.FollowSession(remoteSessionID, s.handleRemoteEvent, s.handleLinkBack)
 
 	d.mu.Lock()
 	d.sessions[s] = struct{}{}
@@ -287,61 +264,85 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	return s, nil
 }
 
-// ListModels queries the paired remote host's model catalog via `provider.status`.
-func (d *Driver) ListModels(ctx context.Context, providerInstanceID string) ([]agentproto.ModelOption, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	serverID := extractServerIDFromInstance(providerInstanceID, d.defaultServerID)
-	if serverID == "" {
-		return nil, agentsvc.ErrUnsupportedCapability
-	}
-	client, err := d.clientForServer(ctx, serverID)
-	if err != nil {
-		return nil, err
-	}
-	var st agentproto.ProviderStatusSnapshot
-	if err := client.Call(ctx, "provider.status", map[string]any{
-		"driver": agentproto.EngineCodex,
-	}, &st); err != nil {
-		return nil, err
-	}
-	if len(st.Models) == 0 {
-		return nil, agentsvc.ErrUnsupportedCapability
-	}
-	return append([]agentproto.ModelOption(nil), st.Models...), nil
-}
+// detachTimeout bounds how long a session may wait for an earlier detach.
+const detachTimeout = 5 * time.Second
 
-// ListSkills queries the remote host's skills for cwd via `agent.skills.list`.
-func (d *Driver) ListSkills(ctx context.Context, cwd string) ([]agentproto.SkillMeta, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	serverID := d.defaultServerID
-	if serverID == "" {
+// detach tells the remote computer that nobody follows the session any more.
+// Closing does not wait for the link, but attaching again does: a detach that
+// arrives after the attach would cut the new session off from its events.
+func (d *Driver) detach(client ControlClient, key remoteSessionKey) {
+	done := make(chan struct{})
+	d.mu.Lock()
+	d.detaching[key] = done
+	d.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), detachTimeout)
+		defer cancel()
+		_ = client.Call(ctx, "agent.session.detach", map[string]any{"session_id": key.sessionID}, nil)
 		d.mu.Lock()
-		for srv := range d.clients {
-			serverID = srv
-			break
+		if d.detaching[key] == done {
+			delete(d.detaching, key)
 		}
 		d.mu.Unlock()
+		close(done)
+	}()
+}
+
+// attach subscribes to a session of a remote computer and returns its state.
+func (d *Driver) attach(ctx context.Context, client ControlClient, key remoteSessionKey) (agentproto.HydrateResult, error) {
+	d.mu.Lock()
+	detaching := d.detaching[key]
+	d.mu.Unlock()
+	if detaching != nil {
+		select {
+		case <-detaching:
+		case <-ctx.Done():
+			return agentproto.HydrateResult{}, ctx.Err()
+		}
 	}
-	if serverID == "" {
-		return nil, agentsvc.ErrUnsupportedCapability
+	var res agentproto.HydrateResult
+	if err := client.Call(ctx, "agent.session.attach", map[string]any{"session_id": key.sessionID, "hydrate": false}, &res); err != nil {
+		return agentproto.HydrateResult{}, fmt.Errorf("remote agent.session.attach (%s): %w", key.serverID, err)
 	}
+	return res, nil
+}
+
+// AttachedSessionReady implements agentsvc.AttachedSessionChecker.
+func (d *Driver) AttachedSessionReady(ctx context.Context, serverID, nativeThreadID, attachmentID string) (bool, error) {
 	client, err := d.clientForServer(ctx, serverID)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	var resp struct {
-		Skills []agentproto.SkillMeta `json:"skills"`
+	res, err := d.attach(ctx, client, remoteSessionKey{serverID: strings.TrimSpace(serverID), sessionID: nativeThreadID})
+	if apiErr, ok := kongproto.AsAPIError(err); ok && apiErr.Code == kongproto.ErrCodeNotFound {
+		return false, nil
 	}
-	if err := client.Call(ctx, "agent.skills.list", map[string]any{
-		"cwd": strings.TrimSpace(cwd),
-	}, &resp); err != nil {
-		return nil, err
+	if err != nil {
+		return false, err
 	}
-	return resp.Skills, nil
+	att := res.Session.AttachedWorkspace.ToWire()
+	return att != nil && att.AttachmentID == attachmentID, nil
+}
+
+// runnerSelection is profile as the computer that runs the agent stores it:
+// the same choice, without the part that named that computer.
+func runnerSelection(profile agentproto.ExecutionProfile) agentproto.ExecutionProfile {
+	sel := profile.Clone()
+	sel.ServerID = ""
+	sel.WorkspaceAttachMode = ""
+	sel.DeviceRequirements = nil
+	return sel
+}
+
+// ListModels implements agentsvc.ProviderDriver. Which models another computer
+// has is asked from that computer: one remote driver serves them all.
+func (d *Driver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {
+	return nil, agentsvc.ErrUnsupportedCapability
+}
+
+// ListSkills implements agentsvc.ProviderDriver, like ListModels.
+func (d *Driver) ListSkills(context.Context, string) ([]agentproto.SkillMeta, error) {
+	return nil, agentsvc.ErrUnsupportedCapability
 }
 
 // Close closes all remote sessions and underlying paired ControlClients.
@@ -396,16 +397,25 @@ type Session struct {
 	model             string
 	effort            string
 	serviceTier       string
+	contextWindow     string
+	alwaysThinking    *bool
+	ultracode         bool
 	mcpEndpointURL    string
 	mcpBearerToken    string
 	attachedWorkspace bool
 	latestTurnDiff    string
 	touchedFiles      map[string]bool
 	alive             bool
-	unsubscribe       func()
-	approvalWG        sync.WaitGroup
-	approvalCtx       context.Context
-	approvalCancel    context.CancelFunc
+	activeTurnID      string
+	// endedTurnID is the last turn that ended here. Its late events are
+	// dropped when it ended without the remote session.
+	endedTurnID    string
+	endedLocally   bool
+	stopOnReturn   bool
+	unsubscribe    func()
+	approvalWG     sync.WaitGroup
+	approvalCtx    context.Context
+	approvalCancel context.CancelFunc
 }
 
 func (s *Session) Driver() string             { return agentproto.DriverRemote }
@@ -459,6 +469,23 @@ func (s *Session) SwitchModelInSession(_ context.Context, model, effort, service
 	return nil
 }
 
+// SwitchSelectionInSession makes the following remote turns run with profile.
+func (s *Session) SwitchSelectionInSession(_ context.Context, profile agentproto.ExecutionProfile, runtimeMode string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.alive {
+		return errors.New("remote session closed")
+	}
+	s.model = strings.TrimSpace(profile.Model)
+	s.effort = strings.TrimSpace(profile.Effort)
+	s.serviceTier = strings.TrimSpace(profile.ServiceTier)
+	s.contextWindow = strings.TrimSpace(profile.ContextWindow)
+	s.alwaysThinking = profile.Clone().AlwaysThinking
+	s.ultracode = profile.Ultracode
+	s.runtimeMode = agentproto.NormalizeRuntimeMode(runtimeMode)
+	return nil
+}
+
 // AttachMCP records the MCP endpoint configuration associated with this remote delegation.
 func (s *Session) AttachMCP(_ context.Context, endpointURL, bearerToken string) error {
 	s.mu.Lock()
@@ -471,68 +498,83 @@ func (s *Session) AttachMCP(_ context.Context, endpointURL, bearerToken string) 
 	return nil
 }
 
+// turnOptions applies req to the session and returns the request the remote
+// computer gets. The settings of a turn, steered ones included, stay for the
+// turns that follow.
+func (s *Session) turnOptions(req agentsvc.ProviderTurnRequest) (agentproto.StartTurnOptions, error) {
+	media, attachments := req.Media, req.Attachments
+	skills, mentions := req.Skills, req.Mentions
+	if s.attachedWorkspace {
+		// The files live on this computer only.
+		var err error
+		if media, err = attachedMedia(s.cwd, req.Media); err != nil {
+			return agentproto.StartTurnOptions{}, err
+		}
+		attachments, skills, mentions = nil, attachedSkills(req.Skills), attachedMentions(s.cwd, req.Mentions)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.alive {
+		return agentproto.StartTurnOptions{}, errors.New("remote session closed")
+	}
+	if s.model = firstNonEmpty(req.Model, s.model); req.ForceModel {
+		// An empty model is the default of the computer that runs the agent.
+		s.model = strings.TrimSpace(req.Model)
+	}
+	s.effort = firstNonEmpty(req.Effort, s.effort)
+	s.serviceTier = firstNonEmpty(req.ServiceTier, s.serviceTier)
+	s.contextWindow = firstNonEmpty(req.ContextWindow, s.contextWindow)
+	if req.AlwaysThinking != nil {
+		s.alwaysThinking = req.AlwaysThinking
+	}
+	s.ultracode = s.ultracode || req.Ultracode
+	if m := strings.TrimSpace(req.RuntimeMode); m != "" {
+		s.runtimeMode = agentproto.NormalizeRuntimeMode(m)
+	}
+	return agentproto.StartTurnOptions{
+		SessionID:       s.remoteSessionID,
+		Prompt:          buildRemotePrompt(req),
+		ClientMessageID: req.ClientMessageID,
+		Model:           s.model,
+		ForceModel:      req.ForceModel,
+		ReasoningEffort: s.effort,
+		RuntimeMode:     s.runtimeMode,
+		ServiceTier:     s.serviceTier,
+		ContextWindow:   s.contextWindow,
+		AlwaysThinking:  s.alwaysThinking,
+		Ultracode:       s.ultracode,
+		Attachments:     attachments,
+		Media:           media,
+		Skills:          skills,
+		Mentions:        mentions,
+		// The prompt was translated here when the user wants that.
+		SkipTranslation: true,
+	}, nil
+}
+
 // StartTurn dispatches `agent.turn.start` to the paired remote `kongd` host.
 func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
-		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
-		if resolveErr != nil {
-			return "", resolveErr
-		}
-		req.Model = resolved
+	opts, err := s.turnOptions(req)
+	if err != nil {
+		return "", err
 	}
-	s.mu.Lock()
-	if !s.alive {
-		s.mu.Unlock()
-		return "", errors.New("remote session closed")
-	}
-	effModel := firstNonEmpty(req.Model, s.model)
-	effEffort := firstNonEmpty(req.Effort, s.effort)
-	effTier := firstNonEmpty(req.ServiceTier, s.serviceTier)
-	effMode := s.runtimeMode
-	if m := strings.TrimSpace(req.RuntimeMode); m != "" {
-		effMode = agentproto.NormalizeRuntimeMode(m)
-		s.runtimeMode = effMode
-	}
-	if effModel != "" {
-		s.model = effModel
-	}
-	if effEffort != "" {
-		s.effort = effEffort
-	}
-	if effTier != "" {
-		s.serviceTier = effTier
-	}
-	remoteID := s.remoteSessionID
-	s.mu.Unlock()
-
 	var resp struct {
 		TurnID string `json:"turn_id"`
 	}
-	media := req.Media
-	if s.attachedWorkspace {
-		media = prepareAttachedMedia(req.Media)
-	}
-	err := s.client.Call(ctx, "agent.turn.start", map[string]any{
-		"session_id":        remoteID,
-		"prompt":            buildRemotePrompt(req),
-		"client_message_id": req.ClientMessageID,
-		"model":             effModel,
-		"force_model":       req.ForceModel,
-		"reasoning_effort":  effEffort,
-		"runtime_mode":      effMode,
-		"service_tier":      effTier,
-		"attachments":       req.Attachments,
-		"media":             media,
-		"skills":            req.Skills,
-		"mentions":          req.Mentions,
-	}, &resp)
-	if err != nil {
+	if err := s.client.Call(ctx, "agent.turn.start", opts, &resp); err != nil {
 		return "", fmt.Errorf("remote agent.turn.start (%s): %w", s.serverID, err)
 	}
-	return strings.TrimSpace(resp.TurnID), nil
+	turnID := strings.TrimSpace(resp.TurnID)
+	s.mu.Lock()
+	if s.endedTurnID != turnID {
+		s.activeTurnID = turnID
+	}
+	s.mu.Unlock()
+	return turnID, nil
 }
 
 // SteerTurn dispatches `agent.turn.steer` to the paired remote `kongd` host.
@@ -540,58 +582,15 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if req.ForceModel && strings.TrimSpace(req.Model) == "" {
-		resolved, resolveErr := agentsvc.ResolveDefaultModelForProvider(ctx, s.driver, s.providerInstanceID)
-		if resolveErr != nil {
-			return "", false, resolveErr
-		}
-		req.Model = resolved
+	opts, err := s.turnOptions(req)
+	if err != nil {
+		return "", false, err
 	}
-	s.mu.Lock()
-	if !s.alive {
-		s.mu.Unlock()
-		return "", false, errors.New("remote session closed")
-	}
-	effModel := firstNonEmpty(req.Model, s.model)
-	effEffort := firstNonEmpty(req.Effort, s.effort)
-	effTier := firstNonEmpty(req.ServiceTier, s.serviceTier)
-	effMode := s.runtimeMode
-	if m := strings.TrimSpace(req.RuntimeMode); m != "" {
-		effMode = agentproto.NormalizeRuntimeMode(m)
-		s.runtimeMode = effMode
-	}
-	// A steer that changes model, effort, tier, or mode keeps those settings for
-	// the turns that follow, matching StartTurn.
-	if effModel != "" {
-		s.model = effModel
-	}
-	if effEffort != "" {
-		s.effort = effEffort
-	}
-	if effTier != "" {
-		s.serviceTier = effTier
-	}
-	remoteID := s.remoteSessionID
-	s.mu.Unlock()
-
 	var resp struct {
 		TurnID  string `json:"turn_id"`
 		Steered bool   `json:"steered"`
 	}
-	err := s.client.Call(ctx, "agent.turn.steer", agentproto.StartTurnOptions{
-		SessionID:       remoteID,
-		Prompt:          buildRemotePrompt(req),
-		Model:           effModel,
-		ForceModel:      req.ForceModel,
-		ReasoningEffort: effEffort,
-		RuntimeMode:     effMode,
-		ServiceTier:     effTier,
-		Attachments:     req.Attachments,
-		Media:           req.Media,
-		Skills:          req.Skills,
-		Mentions:        req.Mentions,
-	}, &resp)
-	if err != nil {
+	if err := s.client.Call(ctx, "agent.turn.steer", opts, &resp); err != nil {
 		return "", false, fmt.Errorf("remote agent.turn.steer (%s): %w", s.serverID, err)
 	}
 	return strings.TrimSpace(resp.TurnID), resp.Steered, nil
@@ -610,9 +609,19 @@ func (s *Session) InterruptTurn(ctx context.Context, _ string) error {
 	remoteID := s.remoteSessionID
 	s.mu.Unlock()
 
-	return s.client.Call(ctx, "agent.turn.interrupt", map[string]any{
+	err := s.client.Call(ctx, "agent.turn.interrupt", map[string]any{
 		"session_id": remoteID,
 	}, nil)
+	if !kongproto.IsLinkLost(err) {
+		return err
+	}
+	// Stop works while the other computer is away: the turn ends here now and
+	// there once it is back.
+	s.mu.Lock()
+	s.stopOnReturn = true
+	s.mu.Unlock()
+	s.endTurnHere("interrupted", "")
+	return nil
 }
 
 // ForkSession invokes `agent.session.fork` on the paired remote `kongd` host.
@@ -679,17 +688,14 @@ func (s *Session) Close() error {
 	delete(s.driver.sessions, s)
 	s.driver.mu.Unlock()
 
-	// Detaching is a courtesy: the remote drops a gone subscriber anyway, so
-	// closing does not wait for the link.
-	go func(c ControlClient) {
-		_ = c.Call(context.Background(), "agent.session.detach", map[string]any{
-			"session_id": remoteID,
-		}, nil)
-	}(s.client)
+	s.driver.detach(s.client, remoteSessionKey{serverID: s.serverID, sessionID: remoteID})
 	return nil
 }
 
 func (s *Session) handleRemoteEvent(ev agentproto.SessionEvent) {
+	if !s.admitEvent(ev) {
+		return
+	}
 	// Remap remote session ID into the local Kong session timeline while preserving remote ThreadID.
 	if s.sessionID != "" {
 		ev.SessionID = s.sessionID
@@ -858,111 +864,4 @@ func (s *Session) recordTouchedFiles(changes []agentproto.FileChangeMeta) {
 		}
 	}
 	s.mu.Unlock()
-}
-
-func buildRemotePrompt(req agentsvc.ProviderTurnRequest) string {
-	var buf bytes.Buffer
-	if req.Handoff != nil {
-		buf.WriteString(agentsvc.FormatHandoffContext(*req.Handoff))
-		buf.WriteString("\n\n")
-	}
-	for _, extra := range req.AppendContext {
-		if trimmed := strings.TrimSpace(extra); trimmed != "" {
-			if !strings.Contains(trimmed, "<kong_scheduler_context>") {
-				buf.WriteString("<kong_scheduler_context>\n")
-				buf.WriteString(trimmed)
-				buf.WriteString("\n</kong_scheduler_context>\n\n")
-			} else {
-				buf.WriteString(trimmed)
-				buf.WriteString("\n\n")
-			}
-		}
-	}
-	buf.WriteString(req.Prompt)
-	return buf.String()
-}
-
-func prepareAttachedMedia(media []agentproto.MediaInput) []agentproto.MediaInput {
-	if len(media) == 0 {
-		return nil
-	}
-	out := make([]agentproto.MediaInput, 0, len(media))
-	for _, m := range media {
-		if m.URL == "" && strings.TrimSpace(m.Path) != "" {
-			if info, err := os.Stat(m.Path); err == nil && info.Mode().IsRegular() && info.Size() <= 4<<20 {
-				if raw, rErr := os.ReadFile(m.Path); rErr == nil {
-					mt := strings.TrimSpace(m.MimeType)
-					if mt == "" {
-						mt = mime.TypeByExtension(filepath.Ext(m.Path))
-					}
-					if mt == "" {
-						mt = "application/octet-stream"
-					}
-					m.URL = "data:" + mt + ";base64," + base64.StdEncoding.EncodeToString(raw)
-					m.Path = ""
-				}
-			}
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
-func extractServerIDFromInstance(providerInstanceID, fallback string) string {
-	trimmed := strings.TrimSpace(providerInstanceID)
-	if strings.HasPrefix(strings.ToLower(trimmed), "remote:") {
-		if rest := strings.TrimSpace(trimmed[len("remote:"):]); rest != "" {
-			return rest
-		}
-	}
-	if trimmed != "" && !strings.EqualFold(trimmed, "local") && !strings.Contains(trimmed, ":") {
-		return trimmed
-	}
-	return strings.TrimSpace(fallback)
-}
-
-func buildRemoteUserInputArguments(questions []agentproto.PendingQuestion) json.RawMessage {
-	type optJSON struct {
-		Label       string `json:"label"`
-		Description string `json:"description,omitempty"`
-		Preview     string `json:"preview,omitempty"`
-	}
-	type questionJSON struct {
-		ID          string    `json:"id"`
-		Header      string    `json:"header,omitempty"`
-		Question    string    `json:"question"`
-		MultiSelect bool      `json:"multiSelect,omitempty"`
-		ChoicesOnly bool      `json:"choicesOnly,omitempty"`
-		Options     []optJSON `json:"options,omitempty"`
-	}
-	out := make([]questionJSON, 0, len(questions))
-	for _, q := range questions {
-		opts := make([]optJSON, 0, len(q.Options))
-		for _, o := range q.Options {
-			opts = append(opts, optJSON{
-				Label:       o.Label,
-				Description: o.Description,
-				Preview:     o.Preview,
-			})
-		}
-		out = append(out, questionJSON{
-			ID:          q.ID,
-			Header:      q.Header,
-			Question:    q.Question,
-			MultiSelect: q.IsMultiSelect,
-			ChoicesOnly: !q.AllowsTypedAnswer(),
-			Options:     opts,
-		})
-	}
-	raw, _ := json.Marshal(map[string]any{"questions": out})
-	return raw
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
 }

@@ -29,6 +29,14 @@ func TestTaskDeviceSelectionReachesRemoteDriverAcrossTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer service.Close()
+	service.SetAttachedWorkspaceHooks(agentsvc.AttachedWorkspaceHooks{
+		AttachLease: func(_ context.Context, sessionID, runtimeMode, workRoot, _ string, _ []kongproto.ExtraRoot) (*kongproto.WorkspaceAttachment, error) {
+			if workRoot != root {
+				t.Errorf("shared %q, want %q", workRoot, root)
+			}
+			return &kongproto.WorkspaceAttachment{AttachmentID: "att-1", SessionID: sessionID, RuntimeMode: runtimeMode}, nil
+		},
+	})
 	dialed := ""
 	service.RegisterDriver(NewDriver(Options{Dial: func(_ context.Context, serverID string) (ControlClient, error) { dialed = serverID; return client, nil }}))
 	project, _, err := service.AddProject("task", root)
@@ -80,13 +88,15 @@ func TestTaskDeviceSelectionReachesRemoteDriverAcrossTurns(t *testing.T) {
 	for _, call := range client.calls {
 		switch call.Method {
 		case "agent.project.add":
-			if call.Params["root_path"] != root {
-				t.Fatalf("remote project root=%v", call.Params["root_path"])
-			}
+			t.Fatal("a shared project was added on the other computer")
 		case "agent.session.create":
 			creates++
 			if call.Params["runtime_mode"] != agentproto.RuntimeModeWorkspaceWrite {
 				t.Fatal("remote create lost runtime mode")
+			}
+			sel, _ := call.Params["user_selection"].(map[string]any)
+			if sel["model"] != "gpt-test" || sel["provider_instance_id"] != "codex:default" || sel["server_id"] != nil || sel["device_requirements"] != nil {
+				t.Fatalf("remote create selection=%+v", sel)
 			}
 		case "agent.turn.start":
 			starts++

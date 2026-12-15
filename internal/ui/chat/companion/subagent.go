@@ -793,6 +793,7 @@ func (ctrl *Controller) resolveSubagentRowView(c *ui.Context, args SubagentRowAr
 	if stopSID == ctrl.host.LocalServerID() && sess != nil && sess.ProjectID != "" {
 		stopSID, _ = ctrl.host.SplitServerEntityID(sess.ProjectID)
 	}
+	runsElsewhere := sess != nil && kit.SessionTargetServerID(*sess) != ""
 	stopHint := tx.AgentSubagentStopHint()
 	if isWorkflow {
 		stopHint = tx.AgentWorkflowStopHint()
@@ -805,7 +806,7 @@ func (ctrl *Controller) resolveSubagentRowView(c *ui.Context, args SubagentRowAr
 		wfSummary:  WorkflowProgressSummary(tx, EffectiveSubagentWorkflow(meta, sess)),
 		stopTaskID: stopTaskID, stopHint: stopHint, confirmKey: blockID + ":subagent:" + stopTaskID,
 		rowKey: firstNonEmptyString(it.ID, targetID, "item"), active: active, canOpen: targetID != "",
-		isWorkflow: isWorkflow, showStopAction: active && stopTaskID != "" && ctrl.host.SupportsStopTask(stopSID, rowEngine),
+		isWorkflow: isWorkflow, showStopAction: active && stopTaskID != "" && !runsElsewhere && ctrl.host.SupportsStopTask(stopSID, rowEngine),
 	}
 }
 

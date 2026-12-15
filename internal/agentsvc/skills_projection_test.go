@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
@@ -159,4 +160,25 @@ func TestUniversalAgentsSkillsDiscoveryAndClaudePluginView(t *testing.T) {
 		t.Fatalf("shadowed native Claude skill must not be duplicated into agents view, err=%v", err)
 	}
 
+}
+
+func TestListSkillsForEngineWithoutAProjectListsPersonalSkills(t *testing.T) {
+	homeDir, repoDir := t.TempDir(), t.TempDir()
+	writeSkillMD(t, filepath.Join(homeDir, ".agents", "skills"), "mine", "mine", "Personal skill")
+	writeSkillMD(t, filepath.Join(repoDir, ".agents", "skills"), "theirs", "theirs", "Project skill")
+	svc, err := New(Options{StateDir: t.TempDir(), KongCLIHomeDir: homeDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	if _, _, err := svc.AddProject("Repo", repoDir); err != nil {
+		t.Fatal(err)
+	}
+	skills, err := svc.ListSkillsForEngine(context.Background(), "", agentproto.EngineFake, false)
+	if err != nil || len(skills) != 1 || skills[0].Name != "mine" {
+		t.Fatalf("got %+v, %v", skills, err)
+	}
+	if _, err := svc.ListSkillsForEngine(context.Background(), "", "", false); !errors.Is(err, ErrProjectNotFound) {
+		t.Fatalf("a list for no agent and no project gave %v", err)
+	}
 }

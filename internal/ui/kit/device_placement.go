@@ -36,8 +36,27 @@ func (state *DevicePlacementState) SelectHost(serverID string) {
 	state.hostID = serverID
 }
 
+// Target returns the device picked to run the agent. It is empty while the
+// project's own computer runs it, and while Kong picks one by requirements.
+func (state *DevicePlacementState) Target() string {
+	if state.Requirements != nil {
+		return ""
+	}
+	return strings.TrimSpace(state.TargetServerID)
+}
+
+// SessionTargetServerID returns the device a session was created to run its
+// agent on, or "" when the computer that holds the session runs it.
+func SessionTargetServerID(session agentproto.Session) string {
+	serverID := strings.TrimSpace(session.UserSelection.ServerID)
+	if strings.EqualFold(serverID, LocalServerID) || strings.EqualFold(serverID, "self") {
+		return ""
+	}
+	return serverID
+}
+
 func ExecutionDeviceServerID(session agentproto.Session) string {
-	if serverID := strings.TrimSpace(session.UserSelection.ServerID); serverID != "" && serverID != LocalServerID {
+	if serverID := SessionTargetServerID(session); serverID != "" {
 		return serverID
 	}
 	serverID, _ := SplitServerEntityID(session.ID)

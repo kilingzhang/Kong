@@ -64,7 +64,10 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 		if _, proj, okProj := s.store.FindSession(opts.SessionID); okProj {
 			cwd := s.resolveSessionCwd(sess, proj)
 			opts.Skills = s.ResolveInlinePromptSkills(cwd, opts.Prompt, opts.Skills)
-			cleanSkills = normalizeSkillInputs(opts.Skills)
+			var err error
+			if opts.Media, opts.Mentions, err = s.receiveAttachedInputs(sess, cwd, opts.Media, opts.Mentions); err != nil {
+				return agentproto.Session{}, "", false, err
+			}
 		}
 	}
 	steerOpts := opts
@@ -440,14 +443,19 @@ func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload 
 
 // ListSkillsForEngine returns skills actually available to `engine` in `projectID`
 // (or the legacy cross-engine union when `engine == ""`), backed by a cache keyed by `(rootPath, engine)`.
+// Without a project it returns the personal skills of this computer, which an agent that works on
+// the project of another computer has too.
 func (s *Service) ListSkillsForEngine(ctx context.Context, projectID, engine string, forceReload bool) ([]agentproto.SkillMeta, error) {
-	proj, ok := s.store.FindProject(projectID)
-	if !ok {
-		return nil, ErrProjectNotFound
-	}
 	normEng := ""
 	if strings.TrimSpace(engine) != "" {
 		normEng = agentproto.NormalizeEngine(engine)
+	}
+	proj := agentproto.Project{RootPath: s.userHomeDir()}
+	if projectID != "" || normEng == "" {
+		var ok bool
+		if proj, ok = s.store.FindProject(projectID); !ok {
+			return nil, ErrProjectNotFound
+		}
 	}
 	cacheKey := filepath.Clean(proj.RootPath)
 	if normEng != "" {

@@ -67,6 +67,15 @@ func (s *Service) ForkSession(ctx context.Context, opts agentproto.ForkSessionOp
 	return agentproto.Session{}, agentproto.IndexSnapshot{}, ErrUnsupportedCapability
 }
 
+func (s *Service) rollbackDriver(sess agentproto.Session) (SessionRollbackDriver, bool) {
+	drv, ok := s.DriverForProfile(sess.UserSelection)
+	if !ok || drv == nil {
+		return nil, false
+	}
+	rb, ok := drv.(SessionRollbackDriver)
+	return rb, ok
+}
+
 // RollbackSession rolls back a thread by numTurns turns and returns the rehydrated session snapshot.
 func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurns uint32) (agentproto.HydrateResult, error) {
 	if numTurns == 0 {
@@ -82,20 +91,10 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	)
 	if len(sess.DistinctProviderEngines()) > 1 {
 		res, err = s.rollbackMultiEngineSession(ctx, sess, proj, numTurns)
-	} else if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
-		if rb, ok := drv.(SessionRollbackDriver); ok {
-			res, err = rb.RollbackSession(ctx, sess, proj, numTurns)
-		} else if sess.EffectiveEngine() == agentproto.EngineFake {
-			res, err = s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, numTurns)
-		} else if s.isGenericACPSession(sess) {
-			res, err = s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, numTurns)
-		} else {
-			return agentproto.HydrateResult{}, ErrUnsupportedCapability
-		}
-	} else if sess.EffectiveEngine() == agentproto.EngineFake {
-		res, err = s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, numTurns)
-	} else if s.isGenericACPSession(sess) {
-		res, err = s.RollbackLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, numTurns)
+	} else if rb, ok := s.rollbackDriver(sess); ok {
+		res, err = rb.RollbackSession(ctx, sess, proj, numTurns)
+	} else if ns, ok := s.localHistoryNamespaceForSession(sess); ok {
+		res, err = s.RollbackLocalHistorySession(ctx, sess, ns, numTurns)
 	} else {
 		return agentproto.HydrateResult{}, ErrUnsupportedCapability
 	}
@@ -121,20 +120,10 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	)
 	if len(sess.DistinctProviderEngines()) > 1 {
 		res, err = s.revertMultiEngineSession(ctx, sess, proj, cleanTurn)
-	} else if drv, ok := s.DriverForProfile(sess.UserSelection); ok && drv != nil {
-		if rb, ok := drv.(SessionRollbackDriver); ok {
-			res, err = rb.RevertSession(ctx, sess, proj, cleanTurn)
-		} else if sess.EffectiveEngine() == agentproto.EngineFake {
-			res, err = s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, "Fake Agent", cleanTurn)
-		} else if s.isGenericACPSession(sess) {
-			res, err = s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, "ACP", cleanTurn)
-		} else {
-			return agentproto.HydrateResult{}, ErrUnsupportedCapability
-		}
-	} else if sess.EffectiveEngine() == agentproto.EngineFake {
-		res, err = s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceFake, "Fake Agent", cleanTurn)
-	} else if s.isGenericACPSession(sess) {
-		res, err = s.RevertLocalHistorySession(ctx, sess, LocalHistoryNamespaceACP, "ACP", cleanTurn)
+	} else if rb, ok := s.rollbackDriver(sess); ok {
+		res, err = rb.RevertSession(ctx, sess, proj, cleanTurn)
+	} else if ns, ok := s.localHistoryNamespaceForSession(sess); ok {
+		res, err = s.RevertLocalHistorySession(ctx, sess, ns, sess.EffectiveEngine(), cleanTurn)
 	} else {
 		return agentproto.HydrateResult{}, ErrUnsupportedCapability
 	}
@@ -341,6 +330,8 @@ func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string
 	deletedACP := false
 	for _, eng := range engines {
 		switch {
+		case isRemoteTargetServerID(sess.UserSelection.ServerID):
+			s.deleteLocalHistory(remoteHistoryNamespace(eng), sess.ID)
 		case eng == agentproto.EngineAntigravity:
 			s.deleteLocalHistory(LocalHistoryNamespaceAntigravity, sess.ID)
 		case eng == agentproto.EngineClaude:

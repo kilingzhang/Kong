@@ -406,3 +406,52 @@ func TestWSFSGitPathInAnotherCase(t *testing.T) {
 		t.Fatalf("Read(.GIT/config) of a separate directory: %q err=%v", out.Data, err)
 	}
 }
+
+func TestSessionLeaseStaysWhileItSharesTheSameDirectories(t *testing.T) {
+	store := NewLeaseStore()
+	store.SetDisableSleepLock(true)
+	defer store.CloseAll()
+	root, sdk := t.TempDir(), t.TempDir()
+	lease := func(mode string, extra ...kongproto.ExtraRoot) *Lease {
+		t.Helper()
+		l, err := store.SessionLease(CreateLeaseOptions{SessionID: "s", RootPath: root, RuntimeMode: mode, ExtraRoots: extra})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	write := func(l *Lease) error {
+		att := l.Wire()
+		_, err := store.Write(kongproto.WSFSWriteInput{
+			WSFSAuth: kongproto.WSFSAuth{AttachmentID: att.AttachmentID, CapabilityToken: att.CapabilityToken},
+			Path:     "a.txt", Data: []byte("x"), Create: true,
+		})
+		return err
+	}
+
+	first := lease(agentproto.RuntimeModeReadOnly)
+	if err := write(first); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("a read-only session wrote: %v", err)
+	}
+	if next := lease(agentproto.RuntimeModeWorkspaceWrite); next != first {
+		t.Fatal("a changed access mode replaced the lease")
+	}
+	if err := write(first); err != nil {
+		t.Fatalf("the lease kept the old access mode: %v", err)
+	}
+
+	dir := kongproto.ExtraRoot{Alias: "sdk", Scope: kongproto.ExtraRootScopeDir, HostPath: sdk, ReadOnly: true}
+	second := lease(agentproto.RuntimeModeWorkspaceWrite, dir)
+	if second == first {
+		t.Fatal("a newly shared directory did not reach the lease")
+	}
+	if err := write(first); err == nil {
+		t.Fatal("the replaced lease still works")
+	}
+	if again := lease(agentproto.RuntimeModeWorkspaceWrite, dir); again != second {
+		t.Fatal("the same directories replaced the lease")
+	}
+	if all := lease(agentproto.RuntimeModeWorkspaceWrite, dir, kongproto.ExtraRoot{Scope: kongproto.ExtraRootScopeAll, ReadOnly: true}); all == second {
+		t.Fatal("sharing every directory did not reach the lease")
+	}
+}

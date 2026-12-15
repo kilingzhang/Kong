@@ -502,11 +502,7 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			createOpts.Lineage = &lin
 		}
 		if sid := strings.TrimSpace(in.ServerID); sid != "" {
-			createOpts.UserSelection = &agentproto.ExecutionProfile{
-				ServerID: sid,
-				Model:    model,
-				Effort:   effort,
-			}
+			createOpts.UserSelection = &agentproto.ExecutionProfile{ServerID: sid}
 		}
 		if in.UseWorktree {
 			launched, _, lErr := s.LaunchSessionWithWorkspace(ctx, agentproto.LaunchSessionWithWorkspaceOptions{

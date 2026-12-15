@@ -4,13 +4,16 @@ package kongd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
+	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
 	"kong/internal/wsfsclient"
 	"kong/internal/wsfsmount"
@@ -63,7 +66,11 @@ func (m *runnerMountManager) mount(ctx context.Context, att kongproto.WorkspaceA
 		Attachment: att,
 		Transport:  tr,
 		OnRevoked: func() {
-			m.unmountByAtt(att.AttachmentID, true)
+			// The workspace is gone for good, and so is every session on it.
+			sessions := m.unmountByAtt(att.AttachmentID, true)
+			if m.srv != nil {
+				m.srv.deleteRevokedSessions(sessions)
+			}
 		},
 	})
 	handle, err := m.mounter.Mount(ctx, vc, att.RepoName)
@@ -77,21 +84,27 @@ func (m *runnerMountManager) mount(ctx context.Context, att kongproto.WorkspaceA
 	return handle.MountRoot, nil
 }
 
-func (m *runnerMountManager) unmountByAtt(attID string, force bool) {
+// unmountByAtt removes a mount and returns the sessions that worked on it.
+func (m *runnerMountManager) unmountByAtt(attID string, force bool) []string {
 	m.mu.Lock()
 	handle := m.byAttID[attID]
 	delete(m.byAttID, attID)
+	var sessions []string
 	for sid, id := range m.bySess {
 		if id == attID {
 			delete(m.bySess, sid)
+			sessions = append(sessions, sid)
 		}
 	}
 	m.mu.Unlock()
 	if handle != nil {
 		_ = handle.Unmount(force)
 	}
+	return sessions
 }
 
+// unmountBySession lets go of the mount of a closed session. Sessions of one
+// attachment share its mount, so it stays while another one works on it.
 func (m *runnerMountManager) unmountBySession(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if m == nil || sid == "" {
@@ -101,9 +114,23 @@ func (m *runnerMountManager) unmountBySession(sessionID string) {
 	attID := m.bySess[sid]
 	delete(m.bySess, sid)
 	m.mu.Unlock()
-	if attID != "" {
-		m.unmountByAtt(attID, false)
+	m.releaseUnused(attID)
+}
+
+// releaseUnused removes the mount of attID unless a session works on it.
+func (m *runnerMountManager) releaseUnused(attID string) {
+	if m == nil || attID == "" {
+		return
 	}
+	m.mu.Lock()
+	for _, id := range m.bySess {
+		if id == attID {
+			m.mu.Unlock()
+			return
+		}
+	}
+	m.mu.Unlock()
+	m.unmountByAtt(attID, false)
 }
 
 func (m *runnerMountManager) clientForAtt(attID string) *wsfsclient.Client {
@@ -150,6 +177,21 @@ func (s *Server) unmountRunnerAttachedWorkspace(sessionID string) {
 		return
 	}
 	s.transports.wsfsMounts.unmountBySession(sessionID)
+}
+
+// deleteRevokedSessions ends the sessions whose workspace the host took back.
+// They live in memory only and have nothing left to work on.
+func (s *Server) deleteRevokedSessions(sessionIDs []string) {
+	if s.agent == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, sid := range sessionIDs {
+		if _, err := s.agent.DeleteSession(ctx, sid); err != nil && !errors.Is(err, agentsvc.ErrSessionNotFound) {
+			logServerDiagnostic(s.logger, "attached_workspace", "session_cleanup_failed", map[string]any{"session_id": sid, "error": err.Error()})
+		}
+	}
 }
 
 func (s *Server) runnerWSFSClient(attID string) *wsfsclient.Client {

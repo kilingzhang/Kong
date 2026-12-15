@@ -66,7 +66,7 @@ func (s *Server) selectTaskDevice(ctx context.Context, requirements kongproto.De
 }
 
 type taskDevicePeer struct {
-	id     string
+	id     string // the device's host ID, which every computer knows it by
 	client *kongrpc.Client
 }
 
@@ -81,7 +81,7 @@ func (h *peerHub) taskDevicePeers(requirements kongproto.DeviceRequirements) []t
 		p.mu.RLock()
 		if p.online && p.client != nil && !p.closed && !p.record.Disabled && !p.authFailed && !p.caps.selfLoop &&
 			!p.presence.dormant && p.presence.state != kongproto.NodePresenceRestarting && p.caps.card != nil && requirements.MatchesCard(*p.caps.card) {
-			peers = append(peers, taskDevicePeer{id: id, client: p.client})
+			peers = append(peers, taskDevicePeer{id: pathfmt.FirstNonEmptyString(p.hostID, id), client: p.client})
 		}
 		p.mu.RUnlock()
 	}

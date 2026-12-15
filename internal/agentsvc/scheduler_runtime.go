@@ -23,7 +23,9 @@ const (
 )
 
 type managedProviderSession struct {
-	ps             ProviderSession
+	ps ProviderSession
+	// driverName is the driver of the agent that runs, also when the agent runs
+	// on another computer and ps only passes its turns on.
 	driverName     string
 	providerInstID string
 	serverID       string
@@ -429,6 +431,7 @@ func (s *Service) releaseTurnSlot(sessionID string) {
 	s.sched.schedMu.Lock()
 	delete(s.sched.turnActiveBySess, sessionID)
 	s.sched.schedMu.Unlock()
+	s.attachedTurnEnded(sessionID)
 	s.rescheduleAutoArchive()
 }
 
@@ -438,6 +441,7 @@ func (s *Service) releaseTurnSlotIfEpoch(sessionID string, epoch uint64) {
 		delete(s.sched.turnActiveBySess, sessionID)
 	}
 	s.sched.schedMu.Unlock()
+	s.attachedTurnEnded(sessionID)
 	s.rescheduleAutoArchive()
 }
 
@@ -454,6 +458,7 @@ func (s *Service) clearTurnSlotState(sessionID string) {
 		h.markSettled()
 	}
 	s.sched.schedMu.Unlock()
+	s.attachedTurnEnded(sessionID)
 }
 
 type crossEngineSteerPhase uint8

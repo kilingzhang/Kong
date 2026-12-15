@@ -152,10 +152,10 @@ func (a *Controller) agentUnmatchedUserSkills(mc userMessageBodyRenderCtx) []age
 	if item == nil || len(item.Skills) == 0 || !strings.ContainsRune(item.Text, '$') {
 		return nil
 	}
-	_, proj, hasProj, _, engine := a.agentUserBlockContext(mc.location.BlockID, mc.pv)
+	blk, proj, hasProj, _, engine := a.agentUserBlockContext(mc.location.BlockID, mc.pv)
 	var catalog []agentproto.SkillMeta
 	if hasProj && strings.TrimSpace(proj.ID) != "" {
-		catalog = a.agentEnsureSkillsLoadedForEngine(proj.ID, engine, false)
+		catalog = a.paneSkills(blk, mc.pv, proj.ID, engine)
 	}
 	catalog = agentMergeSkillCatalogWithInputs(catalog, item.Skills)
 	tokens := agentchat.ScanSkillTokens(item.Text, catalog)

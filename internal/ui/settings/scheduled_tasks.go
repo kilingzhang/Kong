@@ -20,7 +20,9 @@ type WebhookFilterDraft struct {
 }
 
 type ScheduledTaskDraft struct {
-	DevicePlacement   kit.DevicePlacementState
+	DevicePlacement kit.DevicePlacementState
+	// modelDevice is the picked device that Model and Effort were chosen for.
+	modelDevice       string
 	EditingID         string
 	BotID             string // a routine of this bot: its folder and chat are fixed
 	ServerID          string
@@ -195,6 +197,20 @@ func newDefaultScheduledTaskDraft(s *Controller, serverID string) ScheduledTaskD
 	}
 }
 
+// scheduledTaskPlacement returns where a saved task runs its agent.
+func scheduledTaskPlacement(task agentproto.ScheduledTask) kit.DevicePlacementState {
+	requirements := task.DeviceRequirements
+	if requirements == nil && task.UserSelection != nil {
+		requirements = task.UserSelection.DeviceRequirements
+	}
+	placement := kit.DevicePlacementState{Requirements: agentproto.CloneDeviceRequirements(requirements)}
+	if requirements == nil && task.UserSelection != nil {
+		placement.TargetServerID = kit.SessionTargetServerID(agentproto.Session{UserSelection: *task.UserSelection})
+		placement.WorkspaceAttachMode = task.UserSelection.WorkspaceAttachMode
+	}
+	return placement
+}
+
 func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) ScheduledTaskDraft {
 	weekdays := map[int]bool{}
 	normDays := agentproto.NormalizeWeekdays(task.Schedule.Weekdays)
@@ -234,14 +250,12 @@ func scheduledTaskToDraft(serverID string, task agentproto.ScheduledTask) Schedu
 	}
 
 	ws := agentproto.NormalizeScheduledTaskWorkspaceStrategy(task.WorkspaceStrategy)
-	requirements := task.DeviceRequirements
-	if requirements == nil && task.UserSelection != nil {
-		requirements = task.UserSelection.DeviceRequirements
-	}
+	placement := scheduledTaskPlacement(task)
 	d := ScheduledTaskDraft{
 		EditingID:         task.ID,
 		BotID:             task.BotID,
-		DevicePlacement:   kit.DevicePlacementState{Requirements: agentproto.CloneDeviceRequirements(requirements)},
+		DevicePlacement:   placement,
+		modelDevice:       placement.Target(),
 		ServerID:          kit.NormalizeServerID(serverID),
 		Title:             task.Title,
 		Prompt:            task.Prompt,
@@ -337,7 +351,7 @@ func (s *Controller) openScheduledTaskEditor(sid string, d ScheduledTaskDraft, o
 	st.EditorUI.EditorScroll = ui.ScrollState{}
 	st.EditorUI.OverWorkspace = overWorkspace
 	st.EditorUI.EditorOpen = true
-	s.host.EnsureScheduledTaskModelCatalogsAsync(sid)
+	s.host.EnsureScheduledTaskModelCatalogsAsync(s.scheduledTaskAgentServerID(&d))
 	s.host.InvalidateAllWindows()
 }
 
@@ -603,9 +617,12 @@ func (s *Controller) renderScheduledTaskRow(
 		})
 
 		s.renderScheduledTaskPromptPreview(c, p, citation.PromptDisplayText(task.Prompt))
-		if task.DeviceRequirements != nil {
+		placement := scheduledTaskPlacement(task)
+		if picked := placement.Target(); picked != "" || task.DeviceRequirements != nil {
 			deviceLabel := tx.DevicePlacementAutomatic()
-			if task.SessionID != "" {
+			if picked != "" {
+				deviceLabel = s.SettingsTargetLabel(tx, s.host.GWMgr().ServerIDForDevice(picked))
+			} else if task.SessionID != "" {
 				if session, ok := s.host.FindSessionAny(kit.QualifyServerEntityID(serverID, task.SessionID)); ok {
 					deviceLabel = s.SettingsTargetLabel(tx, kit.ExecutionDeviceServerID(session))
 				}

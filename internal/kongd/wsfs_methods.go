@@ -47,15 +47,16 @@ func (m *wsfsModule) Close() error {
 	return nil
 }
 
-// CreateWorkspaceAttachmentLease authorizes one Host workspace directory/worktree for a remote session.
-func (s *Server) CreateWorkspaceAttachmentLease(opts wsfs.CreateLeaseOptions) (*wsfs.Lease, error) {
+// SessionWorkspaceLease authorizes one Host workspace directory/worktree for a
+// remote session, which keeps its lease between turns.
+func (s *Server) SessionWorkspaceLease(opts wsfs.CreateLeaseOptions) (*wsfs.Lease, error) {
 	if s == nil || s.transports.wsfs == nil || s.transports.wsfs.store == nil {
 		return nil, errors.New("wsfs store unavailable")
 	}
 	if strings.TrimSpace(opts.HostDeviceKey) == "" {
 		opts.HostDeviceKey = s.hostID
 	}
-	return s.transports.wsfs.store.CreateLease(opts)
+	return s.transports.wsfs.store.SessionLease(opts)
 }
 
 // ReleaseWorkspaceAttachmentBySession revokes any host lease bound to sessionID.

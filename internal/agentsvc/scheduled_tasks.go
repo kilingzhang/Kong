@@ -691,11 +691,17 @@ func buildScheduledTaskFromUpsert(opts scheduledTaskBuildOpts) agentproto.Schedu
 		}
 	}
 	task = task.Clone()
-	if opts.input.UseDefaultDevice {
+	// A task runs on the project's computer, on one the user picked, or on one
+	// that meets its requirements. The newest choice replaces the earlier one.
+	fixed := opts.input.UserSelection != nil && isRemoteTargetServerID(opts.input.UserSelection.ServerID)
+	if opts.input.UseDefaultDevice || fixed && opts.input.DeviceRequirements == nil {
 		task.DeviceRequirements = nil
 		if task.UserSelection != nil {
 			task.UserSelection.DeviceRequirements = nil
 		}
+	}
+	if task.UserSelection != nil && (opts.input.UseDefaultDevice || opts.input.DeviceRequirements != nil && !fixed) {
+		task.UserSelection.ServerID, task.UserSelection.WorkspaceAttachMode = "", ""
 	}
 	return task
 }

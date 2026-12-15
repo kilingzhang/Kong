@@ -155,7 +155,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 		var sev agentproto.SessionEvent
 		if json.Unmarshal(ev.Data, &sev) == nil && sev.SessionID != "" {
 			h.recordRemoteSubSeq(nodeID, sev.SessionID, sev.Seq)
-			h.notifySessionObservers(nodeID, sev)
+			h.notifySessionFollowers(nodeID, sev)
 			h.forwardRemoteSessionEvent(nodeID, sev.SessionID, ev.Type, ev.Data)
 			return
 		}
@@ -169,7 +169,7 @@ func (h *peerHub) handlePeerEvent(p *peerEntry, ev kongrpc.SequencedEvent) {
 					continue
 				}
 				h.recordRemoteSubSeq(nodeID, sev.SessionID, sev.Seq)
-				h.notifySessionObservers(nodeID, sev)
+				h.notifySessionFollowers(nodeID, sev)
 				if _, ok := bySession[sev.SessionID]; !ok {
 					order = append(order, sev.SessionID)
 				}
@@ -653,58 +653,78 @@ func (h *peerHub) PeerProxyTransport(nodeID string) (*kongrpc.Client, *http.Tran
 	return cli, peer.proxyTransport.Get(cli, 8, 32), true
 }
 
-// SubscribePeerSessionEvents registers an internal observer for session events
-// received from a direct peer over its live PeerHub connection.
-func (h *peerHub) SubscribePeerSessionEvents(nodeID string, handler func(agentproto.SessionEvent)) func() {
-	if h == nil || handler == nil {
-		return func() {}
-	}
-	peer := h.resolveDirectPeer(nodeID)
+// peerSessionFollower is this server's own interest in one session of a peer:
+// the session an agent runs in there for a session here.
+type peerSessionFollower struct {
+	sessionID string
+	onEvent   func(agentproto.SessionEvent)
+	onBack    func(turnID string, caughtUp bool)
+}
+
+// FollowPeerSession passes the events of one session on nodeID to onEvent until
+// the returned func is called. The hub attaches the session again whenever the
+// peer is back, and then calls onBack with the turn that runs there, empty for
+// none, and whether every event sent in between follows.
+func (h *peerHub) FollowPeerSession(nodeID, sessionID string, onEvent func(agentproto.SessionEvent), onBack func(turnID string, caughtUp bool)) func() {
 	key := strings.TrimSpace(nodeID)
-	if peer != nil {
+	if peer := h.resolveDirectPeer(nodeID); peer != nil {
 		key = peer.record.ID
 	}
-	if key == "" {
-		return func() {}
-	}
+	f := &peerSessionFollower{sessionID: strings.TrimSpace(sessionID), onEvent: onEvent, onBack: onBack}
 	h.mu.Lock()
 	h.nextObserverID++
-	obsID := h.nextObserverID
-	if h.sessionObs == nil {
-		h.sessionObs = make(map[string]map[uint64]func(agentproto.SessionEvent))
+	id := h.nextObserverID
+	if h.followers[key] == nil {
+		h.followers[key] = make(map[uint64]*peerSessionFollower)
 	}
-	if h.sessionObs[key] == nil {
-		h.sessionObs[key] = make(map[uint64]func(agentproto.SessionEvent))
-	}
-	h.sessionObs[key][obsID] = handler
+	h.followers[key][id] = f
 	h.mu.Unlock()
 	return func() {
 		h.mu.Lock()
-		if m := h.sessionObs[key]; m != nil {
-			delete(m, obsID)
-			if len(m) == 0 {
-				delete(h.sessionObs, key)
-			}
+		delete(h.followers[key], id)
+		if len(h.followers[key]) == 0 {
+			delete(h.followers, key)
 		}
 		h.mu.Unlock()
 	}
 }
 
-func (h *peerHub) notifySessionObservers(nodeID string, sev agentproto.SessionEvent) {
+// sessionFollowers returns the followers of one session, or of every session
+// on nodeID when sessionID is empty.
+func (h *peerHub) sessionFollowers(nodeID, sessionID string) []*peerSessionFollower {
 	h.mu.RLock()
-	m := h.sessionObs[nodeID]
-	if len(m) == 0 {
-		h.mu.RUnlock()
-		return
+	defer h.mu.RUnlock()
+	var out []*peerSessionFollower
+	for _, f := range h.followers[nodeID] {
+		if sessionID == "" || f.sessionID == sessionID {
+			out = append(out, f)
+		}
 	}
-	cbs := make([]func(agentproto.SessionEvent), 0, len(m))
-	for _, fn := range m {
-		cbs = append(cbs, fn)
+	return out
+}
+
+func (h *peerHub) notifySessionFollowers(nodeID string, sev agentproto.SessionEvent) {
+	for _, f := range h.sessionFollowers(nodeID, sev.SessionID) {
+		f.onEvent(sev)
 	}
-	h.mu.RUnlock()
-	for _, fn := range cbs {
-		fn(sev)
+}
+
+// reattachFollowedSession picks one followed session up on a new connection.
+func (h *peerHub) reattachFollowedSession(ctx context.Context, cli *kongrpc.Client, f *peerSessionFollower, afterSeq uint64) {
+	params := map[string]any{"session_id": f.sessionID, "hydrate": false}
+	if afterSeq > 0 {
+		params["after_seq"] = afterSeq
+		params["batch_replay"] = true
 	}
+	var res agentproto.HydrateResult
+	if err := cli.CallForwarded(ctx, "agent.session.attach", params, &res); err != nil {
+		if apiErr, ok := kongproto.AsAPIError(err); !ok || apiErr.Code != kongproto.ErrCodeNotFound {
+			// The connection went away again; the next one asks anew.
+			return
+		}
+		res = agentproto.HydrateResult{}
+	}
+	f.onBack(res.ActiveTurnID, res.Replayed)
 }
 
 // FindTranslationBorrowPeer returns an online direct peer advertising a ready

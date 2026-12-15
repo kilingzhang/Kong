@@ -859,24 +859,6 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 		}
 	}
 
-	var sel agentproto.ExecutionProfile
-	if opts.UserSelection != nil {
-		sel = agentproto.NormalizeExecutionProfile(*opts.UserSelection)
-	} else {
-		sel = agentproto.NewUserSelectionProfile(opts.Engine, opts.Model, opts.ReasoningEffort, opts.ServiceTier)
-		if strings.TrimSpace(opts.ContextWindow) != "" {
-			sel.ContextWindow = strings.TrimSpace(opts.ContextWindow)
-		}
-		if opts.AlwaysThinking != nil {
-			v := *opts.AlwaysThinking
-			sel.AlwaysThinking = &v
-		}
-		if opts.Ultracode {
-			sel.Ultracode = true
-		}
-		sel = agentproto.NormalizeExecutionProfile(sel)
-	}
-
 	nowMs := s.now().UnixMilli()
 	sess := agentproto.Session{
 		ID:                newID("sess"),
@@ -884,7 +866,7 @@ func (s *Store) CreateSessionWithOptions(opts agentproto.CreateSessionOptions) (
 		Title:             strings.TrimSpace(opts.Title),
 		TitleAuto:         opts.TitleAuto && strings.TrimSpace(opts.Title) != "",
 		Lineage:           lineage,
-		UserSelection:     sel,
+		UserSelection:     opts.Selection(),
 		RuntimeMode:       agentproto.NormalizeRuntimeMode(opts.RuntimeMode),
 		WorktreeLeaseID:   strings.TrimSpace(opts.WorktreeLeaseID),
 		WorktreePath:      strings.TrimSpace(opts.WorktreePath),

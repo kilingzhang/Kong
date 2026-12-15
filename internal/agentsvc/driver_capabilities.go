@@ -268,6 +268,9 @@ func (s *Service) loadPersistedHistory(ctx context.Context, sess agentproto.Sess
 
 func (s *Service) loadPersistedHistoryForEngine(ctx context.Context, engine string, sess agentproto.Session, proj agentproto.Project, opts HistoryLoadOptions) (HistorySnapshot, bool, error) {
 	eng := agentproto.NormalizeEngine(engine)
+	if isRemoteTargetServerID(sess.UserSelection.ServerID) {
+		return s.loadLocalHistorySnapshot(remoteHistoryNamespace(eng), sess, eng), true, nil
+	}
 	if drv, ok := s.DriverForEngine(eng); ok && drv != nil {
 		if hp, ok := drv.(HistoryProvider); ok {
 			snap, err := hp.LoadPersistedTurns(ctx, sess, proj, opts)

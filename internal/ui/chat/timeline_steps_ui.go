@@ -4,7 +4,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/gateway"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -30,11 +29,11 @@ func (a *Controller) agentCanStopBackgroundTask(blockID string) bool {
 	if !ok {
 		return false
 	}
-	sid := a.Host.BlockWorkspaceServerID(blk)
-	if sid == gateway.LocalServerID && sess.ProjectID != "" {
-		sid, _ = kit.SplitServerEntityID(sess.ProjectID)
-	}
-	return a.Host.ProviderCapabilitiesForServer(sid, sess.EffectiveEngine()).SupportsStopTask
+	return a.paneSupports(blk, nil, sess.EffectiveEngine(), a.supportsStopTask)
+}
+
+func (a *Controller) supportsStopTask(serverID, engine string) bool {
+	return a.Host.ProviderCapabilitiesForServer(serverID, engine).SupportsStopTask
 }
 
 // agentStopTaskConfirming tracks the inline two-step stop confirmation window
@@ -394,10 +393,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 	}
 	running := sess.HasActiveWork()
 	effEngine := a.effectivePaneEngine(blk, pv)
-	sessSID, _ := kit.SplitServerEntityID(sess.ID)
-	if sessSID == gateway.LocalServerID {
-		sessSID = a.Host.BlockWorkspaceServerID(blk)
-	}
+	execSID := a.paneExecutionServerID(blk, pv)
 	effModel := pv.PickerUI.ModelOverride
 	if effModel == "" && effEngine == sess.EffectiveUserSelectionEngine() {
 		effModel = sess.EffectiveUserSelection().Model
@@ -408,7 +404,7 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 	}
 	shownEffort := effEffort
 	if shownEffort == "" {
-		shownEffort = a.Host.DefaultEffortForEngineModel(sessSID, effEngine, effModel)
+		shownEffort = a.Host.DefaultEffortForEngineModel(execSID, effEngine, effModel)
 	}
 	effSandbox := pv.PickerUI.SandboxOverride
 	if effSandbox == "" {
@@ -473,14 +469,14 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 			// Setup banners block the next send, so they sit just above the input
 			// where the user reads and acts, instead of at the top of a long
 			// transcript that scrolls out of view while the session is active.
-			a.renderRuntimeSetupBanners(c, p, tones, tx, blk, effEngine, sessSID)
+			a.renderRuntimeSetupBanners(c, p, tones, tx, blk, effEngine, execSID)
 			if blk != nil && pv != nil {
 				a.Host.Translation().RenderComposerErrorBar(c, translationui.ComposerErrorBarOpts{
 					Palette: p, Secondary: tones.Secondary, CardBorder: tones.CardBorder, Tx: tx,
 					BlockID: blk.ID, SessionID: blk.SessionID, Draft: pv.Draft, Pane: &pv.TransUI,
 				})
 			}
-			a.renderAgentConnectionNotice(c, p, tx, sessSID, sv, pv.hostStripVisible)
+			a.renderAgentConnectionNotice(c, p, tx, a.paneProjectServerID(blk), sv, pv.hostStripVisible)
 			if sess.ID != "" {
 				bCtx := agentComposerBannerCtx{T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Sess: sess, AvailW: lane.Width, Pv: pv, Sv: sv}
 				if sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {

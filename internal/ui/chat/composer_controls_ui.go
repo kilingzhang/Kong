@@ -3,7 +3,6 @@ package chat
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/gateway"
 	companionui "kong/internal/ui/chat/companion"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
@@ -326,10 +325,7 @@ func (a *Controller) renderComposerPrimaryAction(c *ui.Context, fc *composerRend
 		canResume, resumeTurn, _ = a.AgentSessionResumeState(blk, sv)
 	}
 	composerEngine := a.effectivePaneEngine(blk, pv)
-	composerSID := a.Host.BlockWorkspaceServerID(blk)
-	if composerSID == gateway.LocalServerID && fc.HasProj && fc.Proj.ID != "" {
-		composerSID, _ = kit.SplitServerEntityID(fc.Proj.ID)
-	}
+	composerSID := a.paneExecutionServerID(blk, pv)
 	sendBlockReason := a.Host.AntigravitySendBlockReason(tx, composerSID, composerEngine, fc.EffModel)
 	_, isSideChatDraft := companionui.ParseSideChatCommand(pv.Draft)
 	blockedByProvider := sendBlockReason != "" && !isSideChatDraft
@@ -695,10 +691,7 @@ func (a *Controller) handleComposerTextKey(
 		return true
 	}
 	composerEngine := a.effectivePaneEngine(blk, pv)
-	composerSID := a.Host.BlockWorkspaceServerID(blk)
-	if composerSID == gateway.LocalServerID && fc.HasProj && fc.Proj.ID != "" {
-		composerSID, _ = kit.SplitServerEntityID(fc.Proj.ID)
-	}
+	composerSID := a.paneExecutionServerID(blk, pv)
 	composerSendBlockReason := a.Host.AntigravitySendBlockReason(tx, composerSID, composerEngine, fc.EffModel)
 	if AgentComposerAlternateSubmitKey(k, fc.vpFlags.touchTargets) {
 		if fc.hasPendingReq {

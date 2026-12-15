@@ -205,6 +205,51 @@ type CreateSessionOptions struct {
 	BotID               string
 }
 
+// Selection returns the one execution profile a new session starts with.
+//
+// UserSelection wins field by field. The top-level choices fill whatever it
+// leaves blank, so a caller that only names a device there still gets the agent
+// and model it asked for. Choices made for another agent or model never leak in.
+func (o CreateSessionOptions) Selection() ExecutionProfile {
+	asked := NewUserSelectionProfile(o.Engine, o.Model, o.ReasoningEffort, o.ServiceTier)
+	asked.ContextWindow = strings.TrimSpace(o.ContextWindow)
+	asked.Ultracode = o.Ultracode
+	if o.AlwaysThinking != nil {
+		v := *o.AlwaysThinking
+		asked.AlwaysThinking = &v
+	}
+	if o.UserSelection == nil {
+		return NormalizeExecutionProfile(asked)
+	}
+	sel := o.UserSelection.Clone()
+	if strings.TrimSpace(sel.Driver) == "" && strings.TrimSpace(sel.ProviderInstanceID) == "" {
+		sel.Driver, sel.ProviderInstanceID = asked.Driver, asked.ProviderInstanceID
+	}
+	sel = NormalizeExecutionProfile(sel)
+	if strings.TrimSpace(o.Engine) != "" && EngineForProfile(sel) != EngineForProfile(asked) {
+		return sel
+	}
+	if sel.Model == "" {
+		sel.Model = asked.Model
+	} else if asked.Model != "" && asked.Model != sel.Model {
+		return sel
+	}
+	if sel.Effort == "" {
+		sel.Effort = asked.Effort
+	}
+	if sel.ServiceTier == "" {
+		sel.ServiceTier = asked.ServiceTier
+	}
+	if sel.ContextWindow == "" {
+		sel.ContextWindow = asked.ContextWindow
+	}
+	if sel.AlwaysThinking == nil {
+		sel.AlwaysThinking = asked.AlwaysThinking
+	}
+	sel.Ultracode = sel.Ultracode || asked.Ultracode
+	return sel
+}
+
 // ErrRequestNotFound indicates a referenced pending interactive request no longer exists.
 var ErrRequestNotFound = errors.New("pending request not found")
 

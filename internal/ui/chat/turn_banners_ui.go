@@ -537,16 +537,6 @@ func claudeCountdownTickInterval(rem time.Duration) time.Duration {
 	return 15 * time.Second
 }
 
-func (a *Controller) claudePoolServerID(blk *kit.UIBlock) string {
-	sid := a.Host.BlockWorkspaceServerID(blk)
-	if sid == gateway.LocalServerID {
-		if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" {
-			sid, _ = kit.SplitServerEntityID(proj.ID)
-		}
-	}
-	return pathfmt.NormalizeServerID(sid)
-}
-
 func isClaudeRateLimitTurnError(msg string) bool {
 	lower := strings.ToLower(strings.TrimSpace(msg))
 	if lower == "" {
@@ -576,7 +566,7 @@ func (a *Controller) claudePoolCooldownResetAt(blk *kit.UIBlock, pv *PaneView, n
 	if a.effectivePaneEngine(blk, pv) != agentproto.EngineClaude {
 		return time.Time{}, "", false
 	}
-	sid := a.claudePoolServerID(blk)
+	sid := a.paneExecutionServerID(blk, pv)
 	snap, has := a.Host.UsageLimitSnapshot(sid)
 	if !has || len(snap.Accounts) == 0 {
 		return time.Time{}, "", false
@@ -630,7 +620,7 @@ func (a *Controller) RenderAgentClaudePoolCooldownBanner(c *ui.Context, tones ki
 	resetAt, _, ok := a.claudePoolCooldownResetAt(blk, pv, now)
 	if !ok {
 		if a.effectivePaneEngine(blk, pv) == agentproto.EngineClaude && sv != nil && sv.HasVisibleTurnError() && isClaudeRateLimitTurnError(sv.TurnError) {
-			a.Host.EnsureUsageLimitsForServer(a.claudePoolServerID(blk))
+			a.Host.EnsureUsageLimitsForServer(a.paneExecutionServerID(blk, pv))
 		}
 		return
 	}

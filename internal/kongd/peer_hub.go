@@ -156,7 +156,7 @@ type peerHub struct {
 	clientRemoteSub  map[*clientState]map[peerRemoteAttachKey]struct{}
 	remoteSubLastSeq map[peerRemoteAttachKey]uint64
 	nextObserverID   uint64
-	sessionObs       map[string]map[uint64]func(agentproto.SessionEvent)
+	followers        map[string]map[uint64]*peerSessionFollower
 	broadcast        meshBroadcastState
 }
 
@@ -167,7 +167,7 @@ func newPeerHub(s *Server) *peerHub {
 		remoteSubs:       make(map[peerRemoteAttachKey]map[*clientState]struct{}),
 		clientRemoteSub:  make(map[*clientState]map[peerRemoteAttachKey]struct{}),
 		remoteSubLastSeq: make(map[peerRemoteAttachKey]uint64),
-		sessionObs:       make(map[string]map[uint64]func(agentproto.SessionEvent)),
+		followers:        make(map[string]map[uint64]*peerSessionFollower),
 	}
 }
 

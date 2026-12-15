@@ -555,12 +555,7 @@ func (a *Controller) renderAgentComposerVoiceAndModalityNotices(
 	}
 
 	modEngine := a.effectivePaneEngine(blk, pv)
-	modSID := a.Host.BlockWorkspaceServerID(blk)
-	if modSID == gateway.LocalServerID {
-		if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" {
-			modSID, _ = kit.SplitServerEntityID(proj.ID)
-		}
-	}
+	modSID := a.paneExecutionServerID(blk, pv)
 	if unsup := a.AgentDraftUnsupportedModalityForEngine(modSID, modEngine, pv, effModel); unsup != "" {
 		modWord := tx.AgentModalityImageWord()
 		warnIcon := kit.AgentVisionIcon

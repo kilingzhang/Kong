@@ -33,14 +33,7 @@ func (a *Controller) agentResolvePaneClaudeExtras(blk *kit.UIBlock, pv *PaneView
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
 	baseSelection := sess.EffectiveUserSelection()
-	sid := a.Host.BlockWorkspaceServerID(blk)
-	if sid == gateway.LocalServerID && hasSession && sess.ProjectID != "" {
-		sid, _ = kit.SplitServerEntityID(sess.ProjectID)
-	} else if sid == gateway.LocalServerID {
-		if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" {
-			sid, _ = kit.SplitServerEntityID(proj.ID)
-		}
-	}
+	sid := a.paneExecutionServerID(blk, pv)
 	caps := a.Host.ProviderCapabilitiesForServer(sid, effEngine)
 	effModel, _, _, _ := a.AgentResolvePaneTurnOptions(blk, pv)
 	modOpt, hasMod := a.Host.ModelOptionForEngine(sid, effEngine, effModel)
@@ -105,7 +98,7 @@ func (a *Controller) agentSyncSessionSelectionWithEngine(blk *kit.UIBlock, pv *P
 	model, effort, sandbox, serviceTier := a.AgentResolvePaneTurnOptions(blk, pv)
 	ctxWin, alwaysThink, ultra, instID := a.agentResolvePaneClaudeExtras(blk, pv)
 	var ultraPtr *bool
-	sid := a.Host.BlockWorkspaceServerID(blk)
+	sid := a.paneExecutionServerID(blk, pv)
 	modOpt, hasMod := a.Host.ModelOptionForEngine(sid, effEngine, model)
 	if a.Host.ProviderCapabilitiesForServer(sid, effEngine).SupportsPromptUltrathink || (hasMod && modOpt.SupportsUltracodeMode()) {
 		u := ultra
@@ -535,12 +528,7 @@ func (a *Controller) AgentSubmitPrompt(blockID, prompt string, skipTranslation b
 	effEngine := a.effectivePaneEngine(blk, pv)
 	model, effort, sandbox, serviceTier := a.AgentResolvePaneTurnOptions(blk, pv)
 	if _, isSideChat := companionui.ParseSideChatCommand(prompt); !isSideChat {
-		sid := a.Host.BlockWorkspaceServerID(blk)
-		if sid == gateway.LocalServerID {
-			if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" {
-				sid, _ = kit.SplitServerEntityID(proj.ID)
-			}
-		}
+		sid := a.paneExecutionServerID(blk, pv)
 		if reason := a.Host.AntigravitySendBlockReason(a.Host.Msg(), sid, effEngine, model); reason != "" {
 			a.Host.QueueToast("warning", reason, "")
 			return

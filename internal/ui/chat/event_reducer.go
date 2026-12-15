@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"kong/internal/agentproto"
 	"kong/internal/citation"
-	"kong/internal/client/gateway"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"net/url"
@@ -723,23 +722,8 @@ func (a *Controller) AgentResolveSubmissionSkills(blk *kit.UIBlock, pv *PaneView
 	if !ok || proj.ID == "" {
 		return out
 	}
-	catalog := a.agentEnsureSkillsLoadedForEngine(proj.ID, a.effectivePaneEngine(blk, pv), false)
+	catalog := a.paneSkills(blk, pv, proj.ID, a.effectivePaneEngine(blk, pv))
 	return AgentMergeTypedSkills(prompt, catalog, out)
-}
-
-func (a *Controller) agentIsSkillsLoading(projectID, engine string) bool {
-	if a == nil || projectID == "" || a.State.StatCaches.SkillsLoading == nil {
-		return false
-	}
-	normEngine := strings.TrimSpace(engine)
-	if normEngine != "" {
-		normEngine = agentproto.NormalizeEngine(normEngine)
-	}
-	cacheKey := projectID
-	if normEngine != "" {
-		cacheKey = projectID + "\x00" + normEngine
-	}
-	return a.State.StatCaches.SkillsLoading[cacheKey]
 }
 
 // AgentMergeTypedFileMentions adds @relative/path tokens that resolve to real
@@ -966,14 +950,7 @@ func (a *Controller) AgentResolvePaneTurnOptions(blk *kit.UIBlock, pv *PaneView)
 		}
 	}
 	if pv != nil {
-		sid := a.Host.BlockWorkspaceServerID(blk)
-		if sid == gateway.LocalServerID && hasSession && sess.ProjectID != "" {
-			sid, _ = kit.SplitServerEntityID(sess.ProjectID)
-		} else if sid == gateway.LocalServerID {
-			if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" {
-				sid, _ = kit.SplitServerEntityID(proj.ID)
-			}
-		}
+		sid := a.paneExecutionServerID(blk, pv)
 		if a.Host.ProviderCapabilitiesForServer(sid, effEngine).SupportsFastMode {
 			if a.AgentPaneFastMode(pv) && a.Host.ModelSupportsFastForEngine(sid, effEngine, model) {
 				serviceTier = "fast"

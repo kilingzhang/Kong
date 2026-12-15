@@ -165,7 +165,7 @@ func (a *Controller) HasOpenPaneForServer(serverID string) bool {
 		if blk == nil || blk.Kind != kit.BlockKindAgentChat {
 			continue
 		}
-		if a.Host.BlockWorkspaceServerID(blk) == sid {
+		if a.Host.BlockWorkspaceServerID(blk) == sid || a.paneTargetServerID(blk, a.State.Panes[blk.ID]) == sid {
 			return true
 		}
 		if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" {
@@ -196,6 +196,7 @@ func (a *Controller) ensureModelCatalogsForOpenPanes() {
 				continue
 			}
 			checkSID(a.Host.BlockWorkspaceServerID(blk))
+			checkSID(a.paneTargetServerID(blk, a.State.Panes[blk.ID]))
 			if proj, ok := a.AgentPaneProject(blk); ok && proj.ID != "" {
 				psid, _ := kit.SplitServerEntityID(proj.ID)
 				checkSID(psid)

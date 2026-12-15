@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/wsfs"
@@ -48,7 +47,7 @@ func (s *Server) authorizeWorkspaceAction(ctx context.Context, p kongproto.Princ
 	if err != nil {
 		return nil, mapWSFSError(err)
 	}
-	if requireWrite && lease.Attachment.RuntimeMode == agentproto.RuntimeModeReadOnly {
+	if requireWrite && lease.ReadOnly() {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "workspace lease is read-only")
 	}
 	return lease, nil

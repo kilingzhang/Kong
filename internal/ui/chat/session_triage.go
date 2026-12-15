@@ -501,7 +501,7 @@ func (a *Controller) AgentRetrySession(sessionID, engine, model, prompt string) 
 
 // AgentAlternateModelsForSession returns up to 6 distinct alternate engine/model choices for session retry.
 func (a *Controller) AgentAlternateModelsForSession(sess agentproto.Session) []sidebarui.RetryModelOption {
-	sid := kit.AgentSessionServerID(sess)
+	sid := a.sessionExecutionServerID(sess)
 	tx := a.Host.Msg()
 	curEng := sess.EffectiveUserSelectionEngine()
 	curModel := strings.TrimSpace(sess.EffectiveUserSelection().Model)

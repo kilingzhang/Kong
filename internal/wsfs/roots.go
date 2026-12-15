@@ -50,6 +50,9 @@ type mountedExtraRoot struct {
 }
 
 // Lease represents an active Workspace Host authorization bound to a session.
+//
+// The access mode and the expiration in Attachment change while the lease
+// lives; read them through Wire and ReadOnly.
 type Lease struct {
 	Attachment    kongproto.WorkspaceAttachment
 	RootPath      string
@@ -57,7 +60,9 @@ type Lease struct {
 	extraRoots    map[string]mountedExtraRoot
 	wildcardRoot  *kongproto.ExtraRoot
 	watcher       *leaseWatcher
-	releaseSleep  func()
+	// awake is set while a turn runs; releaseSleep lets the computer sleep again.
+	awake        bool
+	releaseSleep func()
 
 	mu          sync.Mutex
 	writeSeq    uint64
@@ -93,6 +98,135 @@ func (s *LeaseStore) SetDisableSleepLock(disable bool) {
 	s.mu.Unlock()
 }
 
+// SessionLease returns the lease of opts.SessionID.
+//
+// A session keeps one lease for as long as it shares the same directories: the
+// agent runner stays mounted on it between turns, so replacing it would pull
+// the workspace away from a live agent. The access mode follows opts. A lease
+// is created when the session has none or shares other directories now.
+func (s *LeaseStore) SessionLease(opts CreateLeaseOptions) (*Lease, error) {
+	lease, ok := s.LookupBySession(opts.SessionID)
+	if !ok || !lease.reuse(opts, s.leaseTTL()) {
+		var err error
+		if lease, err = s.CreateLease(opts); err != nil {
+			return nil, err
+		}
+	}
+	s.mu.RLock()
+	lock := !s.disableLock
+	s.mu.RUnlock()
+	lease.keepAwake(lock)
+	return lease, nil
+}
+
+// TurnEnded lets this computer sleep again once no session with a lease runs a
+// turn. The lease stays for the next turn.
+func (s *LeaseStore) TurnEnded(sessionID string) {
+	if lease, ok := s.LookupBySession(sessionID); ok {
+		lease.letSleep()
+	}
+}
+
+// keepAwake keeps this computer awake until letSleep. Without lock it is only
+// noted.
+func (l *Lease) keepAwake(lock bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.released || l.awake {
+		return
+	}
+	l.awake = true
+	if lock {
+		l.releaseSleep = acquireHostSleepLock("Kong remote agent session " + l.Attachment.SessionID)
+	}
+}
+
+func (l *Lease) letSleep() {
+	l.mu.Lock()
+	release := l.releaseSleep
+	l.awake, l.releaseSleep = false, nil
+	l.mu.Unlock()
+	if release != nil {
+		release()
+	}
+}
+
+// KeepsAwake reports whether the lease keeps this computer awake.
+func (l *Lease) KeepsAwake() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.awake
+}
+
+func (s *LeaseStore) leaseTTL() time.Duration {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ttl
+}
+
+// reuse takes the access mode of opts and extends the lease when it shares
+// exactly the directories opts names.
+func (l *Lease) reuse(opts CreateLeaseOptions, ttl time.Duration) bool {
+	if resolvedDir(opts.RootPath) != l.RootPath || !l.sharesExtraRoots(opts.ExtraRoots) {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.released {
+		return false
+	}
+	l.expiresAt = time.Now().Add(ttl)
+	l.Attachment.ExpiresAtUnixMs = l.expiresAt.UnixMilli()
+	l.Attachment.RuntimeMode = agentproto.NormalizeRuntimeMode(opts.RuntimeMode)
+	l.Attachment.InitialGen = l.watcher.currentGen()
+	return true
+}
+
+func (l *Lease) sharesExtraRoots(want []kongproto.ExtraRoot) bool {
+	dirs, wildcard := 0, false
+	for _, er := range want {
+		if strings.TrimSpace(er.Scope) == kongproto.ExtraRootScopeAll {
+			if l.wildcardRoot == nil || l.wildcardRoot.ReadOnly != er.ReadOnly {
+				return false
+			}
+			wildcard = true
+			continue
+		}
+		have, ok := l.extraRoots[strings.TrimSpace(er.Alias)]
+		if !ok || have.cfg.ReadOnly != er.ReadOnly || have.cfg.HostPath != resolvedDir(er.HostPath) {
+			return false
+		}
+		dirs++
+	}
+	return dirs == len(l.extraRoots) && wildcard == (l.wildcardRoot != nil)
+}
+
+// resolvedDir is the form a lease keeps its directories in.
+func resolvedDir(dir string) string {
+	dir = filepath.Clean(strings.TrimSpace(dir))
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	return dir
+}
+
+// Wire returns the lease record as the agent runner receives it.
+func (l *Lease) Wire() *kongproto.WorkspaceAttachment {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.Attachment.Clone()
+}
+
+// ReadOnly reports whether the session may only read right now.
+func (l *Lease) ReadOnly() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.Attachment.RuntimeMode == agentproto.RuntimeModeReadOnly
+}
+
 // CreateLease authorizes RootPath + validated ExtraRoots for a single session.
 func (s *LeaseStore) CreateLease(opts CreateLeaseOptions) (*Lease, error) {
 	rootPath := filepath.Clean(strings.TrimSpace(opts.RootPath))
@@ -103,12 +237,7 @@ func (s *LeaseStore) CreateLease(opts CreateLeaseOptions) (*Lease, error) {
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("workspace root %q is unavailable: %w", rootPath, err)
 	}
-	if abs, err := filepath.Abs(rootPath); err == nil {
-		rootPath = abs
-	}
-	if realRoot, err := filepath.EvalSymlinks(rootPath); err == nil {
-		rootPath = realRoot
-	}
+	rootPath = resolvedDir(rootPath)
 
 	wsRoot, err := os.OpenRoot(rootPath)
 	if err != nil {
@@ -161,9 +290,7 @@ func (s *LeaseStore) CreateLease(opts CreateLeaseOptions) (*Lease, error) {
 		if alias == "" || hostDir == "" {
 			continue
 		}
-		if realDir, err := filepath.EvalSymlinks(hostDir); err == nil {
-			hostDir = realDir
-		}
+		hostDir = resolvedDir(hostDir)
 		r, err := os.OpenRoot(hostDir)
 		if err != nil {
 			cleanupExtras()
@@ -188,9 +315,7 @@ func (s *LeaseStore) CreateLease(opts CreateLeaseOptions) (*Lease, error) {
 
 	ttl := opts.TTL
 	if ttl <= 0 {
-		s.mu.RLock()
-		ttl = s.ttl
-		s.mu.RUnlock()
+		ttl = s.leaseTTL()
 	}
 	expiresAt := time.Now().Add(ttl)
 
@@ -200,15 +325,6 @@ func (s *LeaseStore) CreateLease(opts CreateLeaseOptions) (*Lease, error) {
 	}
 	mode := agentproto.NormalizeRuntimeMode(opts.RuntimeMode)
 	hostShell := detectHostShell()
-
-	s.mu.RLock()
-	disableLock := s.disableLock
-	s.mu.RUnlock()
-
-	var relSleep func()
-	if !disableLock {
-		relSleep = acquireHostSleepLock("Kong remote agent session " + opts.SessionID)
-	}
 
 	lease := &Lease{
 		Attachment: kongproto.WorkspaceAttachment{
@@ -231,7 +347,6 @@ func (s *LeaseStore) CreateLease(opts CreateLeaseOptions) (*Lease, error) {
 		extraRoots:    extraMap,
 		wildcardRoot:  wildcard,
 		watcher:       watcher,
-		releaseSleep:  relSleep,
 		idempKeys:     make(map[string]kongproto.WSFSWriteOutput),
 		expiresAt:     expiresAt,
 	}
@@ -407,9 +522,7 @@ func (l *Lease) close() {
 	if l.watcher != nil {
 		l.watcher.close(true)
 	}
-	if l.releaseSleep != nil {
-		l.releaseSleep()
-	}
+	l.letSleep()
 	if l.workspaceRoot != nil {
 		_ = l.workspaceRoot.Close()
 	}
@@ -448,7 +561,7 @@ func normalizeRelativeWSPath(raw string) (string, error) {
 }
 
 func (l *Lease) resolveTarget(rootAlias, rawPath string, write bool) (resolvedTarget, error) {
-	sessionRO := l.Attachment.RuntimeMode == agentproto.RuntimeModeReadOnly
+	sessionRO := l.ReadOnly()
 	alias := strings.TrimSpace(rootAlias)
 	rel, err := normalizeRelativeWSPath(rawPath)
 	if err != nil {

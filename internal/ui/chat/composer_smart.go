@@ -3,7 +3,6 @@ package chat
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/client/gateway"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
@@ -251,7 +250,7 @@ func (a *Controller) syncAgentComposerTrigger(
 	effEngine := a.effectivePaneEngine(blk, pv)
 	skillsLen := 0
 	if trig.Kind == "$" && projID != "" {
-		skillsLen = len(a.agentEnsureSkillsLoadedForEngine(projID, effEngine, false))
+		skillsLen = len(a.paneSkills(blk, pv, projID, effEngine))
 	}
 	var items []AgentComposerPopupItem
 	if memo.popupValid &&
@@ -339,10 +338,6 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 			Text:  text,
 		}
 	case "/":
-		slashSID := a.Host.BlockWorkspaceServerID(blk)
-		if slashSID == gateway.LocalServerID && proj.ID != "" {
-			slashSID, _ = kit.SplitServerEntityID(proj.ID)
-		}
 		effEngine := a.effectivePaneEngine(blk, pv)
 		if item.providerSlash != "" {
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{
@@ -381,7 +376,7 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 			pv.CompFocus.ComposerHandle.Focus(c)
 		case AgentSlashCompact:
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk.SessionID != "" && a.Host.SupportsManualCompactionForServer(slashSID, effEngine) {
+			if blk.SessionID != "" && a.paneSupports(blk, pv, effEngine, a.Host.SupportsManualCompactionForServer) {
 				a.agentCompactSession(blk.SessionID)
 			}
 		case agentSlashNew:
@@ -394,12 +389,12 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 			a.ClearPersistedComposerDraftForPane(blk, pv)
 		case AgentSlashReview:
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk != nil && blk.SessionID != "" && a.Host.SupportsNativeReviewForServer(slashSID, effEngine) {
+			if blk != nil && blk.SessionID != "" && a.paneSupports(blk, pv, effEngine, a.Host.SupportsNativeReviewForServer) {
 				a.AgentOpenReviewPopover(pv, c.Now())
 			}
 		case AgentSlashHooks:
 			pv.TriggerUI.PendingTextReplace = &AgentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk != nil && a.Host.SupportsHooksForServer(slashSID, effEngine) {
+			if blk != nil && a.paneSupports(blk, pv, effEngine, a.Host.SupportsHooksForServer) {
 				a.AgentOpenHooksPopover(blk, pv)
 			}
 		case AgentSlashFork:
@@ -576,7 +571,7 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 				})
 				return
 			}
-			if trig.Kind == "$" && proj.ID != "" && a.agentIsSkillsLoading(proj.ID, a.effectivePaneEngine(blk, pv)) {
+			if trig.Kind == "$" && proj.ID != "" && a.paneSkillsLoading(blk, pv, proj.ID, a.effectivePaneEngine(blk, pv)) {
 				ui.Row(c.Key("composer-trigger-skill-loading-"+blk.ID)).FillWidth().Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 					kit.RenderPixelOrbitSpinner(c, 12, t.Dark, p, a.Host.AgentMotionDisabled(c))
 					ui.Text(c, tx.AgentSkillHeader()).FontSize(12).TextColor(tones.Secondary).SingleLine()
@@ -613,7 +608,7 @@ func (a *Controller) renderAgentComposerTriggerPopup(c *ui.Context, card ui.Elem
 					}
 					row := ui.ButtonBase(c.Key("composer-trigger-row-"+it.Key+"-"+strconv.Itoa(i))).
 						FillWidth().MinHeight(minRowH).Padding(5, 10).Radius(8).Gap(8).
-						AlignItems(ui.Center).MinWidth(0).
+						AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).
 						Label(it.Title).AccessSelected(selected)
 					if row.Pressed() {
 						row.Background(p.Pressed)

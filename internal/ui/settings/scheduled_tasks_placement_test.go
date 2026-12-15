@@ -64,3 +64,37 @@ func TestScheduledTaskDevicePlacementDefaultsToExistingHost(t *testing.T) {
 		t.Fatal("new task must default to the existing host")
 	}
 }
+
+func TestScheduledTaskKeepsThePickedDevice(t *testing.T) {
+	const device = "hostid:d3a49483b041a1963293253f83f9bd99"
+	host := &placementSettingsHost{fakeHost: newFakeHost()}
+	controller := New(host)
+	draft := &controller.SchedTasks.EditorUI.Draft
+	*draft = scheduledTaskToDraft(kit.LocalServerID, agentproto.ScheduledTask{ID: "task", ProjectID: "project", Model: "gpt-here", ReasoningEffort: "high"})
+	save := func() {
+		controller.saveScheduledTaskUpsert("Task", "Prompt", agentproto.ScheduledTaskWorkspaceStrategy{}, agentproto.ScheduledTaskUpsertSchedule{})
+	}
+
+	draft.DevicePlacement.TargetServerID = device
+	controller.syncScheduledTaskModelDevice(draft)
+	if draft.Model != "" || draft.Effort != "" {
+		t.Fatalf("the model of this computer stayed chosen for another one: %+v", draft)
+	}
+	draft.Model = "gpt-there"
+	save()
+	sel := host.input.UserSelection
+	if sel == nil || sel.ServerID != device || sel.WorkspaceAttachMode != kongproto.WorkspaceAttachModeAttach || host.input.UseDefaultDevice {
+		t.Fatalf("the picked device was not saved: %+v", host.input)
+	}
+
+	*draft = scheduledTaskToDraft(kit.LocalServerID, agentproto.ScheduledTask{ID: "task", ProjectID: "project", Model: "gpt-there", UserSelection: sel})
+	controller.syncScheduledTaskModelDevice(draft)
+	if draft.DevicePlacement.Target() != device || draft.Model != "gpt-there" {
+		t.Fatalf("editing the task lost its device or model: %+v", draft)
+	}
+	draft.DevicePlacement.TargetServerID = ""
+	save()
+	if host.input.UserSelection != nil || !host.input.UseDefaultDevice {
+		t.Fatalf("the task did not return to the project's computer: %+v", host.input)
+	}
+}

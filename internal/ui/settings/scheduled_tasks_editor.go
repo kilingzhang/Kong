@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -29,16 +30,56 @@ func scheduledTaskResolvedCwd(st *ScheduledTasksState, projs []agentproto.Projec
 	return taskCwd
 }
 
+// scheduledTaskAgentServerID returns the computer that runs the task's agent,
+// whose agents and models the editor offers.
+func (s *Controller) scheduledTaskAgentServerID(d *ScheduledTaskDraft) string {
+	if gw, target := s.host.GWMgr(), d.DevicePlacement.Target(); gw != nil && target != "" && d.BotID == "" {
+		return gw.ServerIDForDevice(target)
+	}
+	return kit.NormalizeServerID(d.ServerID)
+}
+
+// syncScheduledTaskModelDevice starts over with the models of a newly picked
+// device: it may not have the one that was chosen.
+func (s *Controller) syncScheduledTaskModelDevice(d *ScheduledTaskDraft) {
+	target := d.DevicePlacement.Target()
+	if target == d.modelDevice {
+		return
+	}
+	d.modelDevice = target
+	d.Model, d.Effort, d.ServiceTier = "", "", ""
+	s.SchedTasks.EditorUI.Picker.Close()
+	s.host.EnsureScheduledTaskModelCatalogsAsync(s.scheduledTaskAgentServerID(d))
+}
+
+// scheduledTaskDeviceSelection names the device picked for the task.
+func scheduledTaskDeviceSelection(d *ScheduledTaskDraft) *agentproto.ExecutionProfile {
+	target := d.DevicePlacement.Target()
+	if target == "" {
+		return nil
+	}
+	mode := d.DevicePlacement.WorkspaceAttachMode
+	if mode == "" {
+		mode = kongproto.WorkspaceAttachModeAttach
+	}
+	return &agentproto.ExecutionProfile{ServerID: target, WorkspaceAttachMode: mode}
+}
+
 func (s *Controller) renderScheduledTaskModelAndRuntimeRow(
 	c *ui.Context, p kit.Palette, tx locales.Messages,
 	st *ScheduledTasksState,
 	projs []agentproto.Project, controlsDisabled bool,
 ) {
 	d := &st.EditorUI.Draft
+	serverID, cwd := s.scheduledTaskAgentServerID(d), scheduledTaskResolvedCwd(st, projs)
+	if serverID != kit.NormalizeServerID(d.ServerID) {
+		// The folder is on the project's computer.
+		cwd = ""
+	}
 	s.RenderModelRuntimeFields(c, p, tx, kit.ModelRuntimeFieldsOpts{
 		Key:         "sched-ed",
-		ServerID:    d.ServerID,
-		Cwd:         scheduledTaskResolvedCwd(st, projs),
+		ServerID:    serverID,
+		Cwd:         cwd,
 		Engine:      &d.Engine,
 		Model:       &d.Model,
 		Effort:      &d.Effort,
@@ -509,8 +550,9 @@ func (s *Controller) saveScheduledTaskUpsert(title, prompt string, ws agentproto
 	d := &st.EditorUI.Draft
 	input := agentproto.ScheduledTaskUpsertInput{
 		BotID:              d.BotID,
-		UseDefaultDevice:   (d.EditingID != "" || d.BotID != "") && d.DevicePlacement.Requirements == nil,
+		UseDefaultDevice:   (d.EditingID != "" || d.BotID != "") && d.DevicePlacement.Requirements == nil && d.DevicePlacement.Target() == "",
 		DeviceRequirements: agentproto.CloneDeviceRequirements(d.DevicePlacement.Requirements),
+		UserSelection:      scheduledTaskDeviceSelection(d),
 		ID:                 d.EditingID,
 		RequireExisting:    d.EditingID != "",
 		Title:              title,

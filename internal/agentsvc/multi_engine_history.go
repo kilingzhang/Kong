@@ -572,6 +572,8 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess agentproto.Se
 
 	for _, eng := range rw.engines {
 		switch {
+		case isRemoteTargetServerID(sess.UserSelection.ServerID):
+			s.rewindRemoteHistoryForCut(sess, eng, rw)
 		case eng == agentproto.EngineAntigravity:
 			s.rewindAntigravityHistoryForCut(sess, rw)
 		case eng == agentproto.EngineClaude:
@@ -589,6 +591,26 @@ func (s *Service) applyMultiEngineRewind(ctx context.Context, sess agentproto.Se
 
 	s.prunePersistedSchedulerEvents(sess.ID, rw.droppedTurnIDs, rw.cutTsMs)
 	return s.commitMultiEngineRewindState(ctx, sess, keptTurns, rw)
+}
+
+// rewindRemoteHistoryForCut drops the turns engine ran on another computer.
+// The session there keeps them, so the next turn opens a new one.
+func (s *Service) rewindRemoteHistoryForCut(sess agentproto.Session, eng string, rw *multiEngineRewindState) {
+	ns := remoteHistoryNamespace(eng)
+	if ns == LocalHistoryNamespaceACP {
+		if rw.trimmedACP {
+			return
+		}
+		rw.trimmedACP = true
+	}
+	if !s.rewindLocalNamespaceHistoryForCut(sess, ns, eng, rw) {
+		return
+	}
+	for _, other := range rw.engines {
+		if remoteHistoryNamespace(other) == ns {
+			rw.dropEngineBindings[other] = true
+		}
+	}
 }
 
 func (s *Service) rewindAntigravityHistoryForCut(sess agentproto.Session, rw *multiEngineRewindState) {

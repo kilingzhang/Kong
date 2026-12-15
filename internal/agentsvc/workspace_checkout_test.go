@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,6 +75,11 @@ func newCheckoutTestService(t *testing.T) *Service {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = service.Close() })
+	service.SetAttachedWorkspaceHooks(AttachedWorkspaceHooks{
+		AttachLease: func(_ context.Context, sessionID, runtimeMode, _, _ string, _ []kongproto.ExtraRoot) (*kongproto.WorkspaceAttachment, error) {
+			return &kongproto.WorkspaceAttachment{AttachmentID: "att-" + sessionID, SessionID: sessionID, RuntimeMode: runtimeMode}, nil
+		},
+	})
 	return service
 }
 

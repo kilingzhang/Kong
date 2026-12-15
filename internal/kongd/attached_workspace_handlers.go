@@ -17,7 +17,7 @@ import (
 func (s *Server) buildAttachedWorkspaceHooks() agentsvc.AttachedWorkspaceHooks {
 	return agentsvc.AttachedWorkspaceHooks{
 		AttachLease: func(_ context.Context, sessionID, runtimeMode, workRoot, repoName string, extraRoots []kongproto.ExtraRoot) (*kongproto.WorkspaceAttachment, error) {
-			lease, err := s.CreateWorkspaceAttachmentLease(wsfs.CreateLeaseOptions{
+			lease, err := s.SessionWorkspaceLease(wsfs.CreateLeaseOptions{
 				HostDeviceKey: s.hostID,
 				SessionID:     sessionID,
 				RepoName:      repoName,
@@ -28,13 +28,23 @@ func (s *Server) buildAttachedWorkspaceHooks() agentsvc.AttachedWorkspaceHooks {
 			if err != nil {
 				return nil, err
 			}
-			return lease.Attachment.Clone(), nil
+			return lease.Wire(), nil
 		},
 		Mount: func(ctx context.Context, att kongproto.WorkspaceAttachment) (string, error) {
 			return s.mountRunnerAttachedWorkspace(ctx, att)
 		},
+		TurnEnded: func(sessionID string) {
+			if s.transports.wsfs != nil {
+				s.transports.wsfs.store.TurnEnded(sessionID)
+			}
+		},
 		Unmount: func(sessionID string) {
 			s.unmountRunnerAttachedWorkspace(sessionID)
+		},
+		Release: func(attachmentID string) {
+			if s.transports.wsfsMounts != nil {
+				s.transports.wsfsMounts.releaseUnused(attachmentID)
+			}
 		},
 	}
 }

@@ -289,6 +289,7 @@ type createSessionTurnPlan struct {
 	deviceRequirements  *kongproto.DeviceRequirements
 	targetServerID      string
 	workspaceAttachMode string
+	providerInstanceID  string
 	req                 AgentTurnSubmitRequest
 	sid                 string
 	gen                 uint64
@@ -349,7 +350,7 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 		effEngine = a.effectivePaneEngine(blk, pv)
 	}
 	delete(a.State.CollapsedProjects, projectID)
-	initTitle := derivePromptSessionTitle(a.agentPromptTitleText(trimmed, projectID, effEngine))
+	initTitle := derivePromptSessionTitle(a.agentPromptTitleText(blk, pv, trimmed, projectID, effEngine))
 	if initTitle == "" {
 		initTitle = AgentOptimisticMediaLabel("", cleanMedia, atts)
 	}
@@ -372,12 +373,13 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	}
 
 	var (
-		ctxWindow      string
-		alwaysThinking *bool
-		ultracode      bool
+		ctxWindow          string
+		alwaysThinking     *bool
+		ultracode          bool
+		providerInstanceID string
 	)
 	if blk := a.Host.EnsureLayout().Blocks[blockID]; blk != nil {
-		ctxWindow, alwaysThinking, ultracode, _ = a.agentResolvePaneClaudeExtras(blk, pv)
+		ctxWindow, alwaysThinking, ultracode, providerInstanceID = a.agentResolvePaneClaudeExtras(blk, pv)
 	}
 	sid, _ := kit.SplitServerEntityID(projectID)
 
@@ -428,14 +430,14 @@ func (a *Controller) CreateAndSubmitAgentTurn(req AgentTurnSubmitRequest) {
 	plan := createSessionTurnPlan{
 		req: req, sid: sid, gen: a.gwMgr.ServerGenFor(sid), effEngine: effEngine, initTitle: initTitle,
 		providerPrompt: citation.ExpandForProvider(a.CanonicalizeSessionReferences(prompt)),
-		ctxWindow:      ctxWindow, AlwaysThinking: alwaysThinking, Ultracode: ultracode,
+		ctxWindow:      ctxWindow, AlwaysThinking: alwaysThinking, Ultracode: ultracode, providerInstanceID: providerInstanceID,
 		atomicInitialTurn: pendingOrch != OrchestrationIDOrchestrator, launchStrategy: launchStrategy,
 		atts: atts, cleanMedia: cleanMedia, cleanSkills: cleanSkills, cleanMentions: cleanMentions,
 		clearCreatingPane: clearCreatingPane, restoreOnError: restoreOnError,
 	}
 	if pv != nil {
 		plan.deviceRequirements = agentproto.CloneDeviceRequirements(pv.DevicePlacement.Requirements)
-		plan.targetServerID = strings.TrimSpace(pv.DevicePlacement.TargetServerID)
+		plan.targetServerID = pv.DevicePlacement.Target()
 		plan.workspaceAttachMode = strings.TrimSpace(pv.DevicePlacement.WorkspaceAttachMode)
 	}
 	a.gwMgr.RunAgentRPC(func() {
@@ -471,17 +473,21 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		if plan.deviceRequirements != nil {
 			params["device_requirements"] = plan.deviceRequirements
 		}
+		selection := map[string]any{}
+		if plan.providerInstanceID != "" {
+			selection["provider_instance_id"] = plan.providerInstanceID
+		}
 		if plan.targetServerID != "" {
 			attachMode := plan.workspaceAttachMode
 			if attachMode == "" {
 				attachMode = kongproto.WorkspaceAttachModeAttach
 			}
 			params["workspace_attach_mode"] = attachMode
-			params["user_selection"] = map[string]any{
-				"engine":                plan.effEngine,
-				"server_id":             plan.targetServerID,
-				"workspace_attach_mode": attachMode,
-			}
+			selection["server_id"] = plan.targetServerID
+			selection["workspace_attach_mode"] = attachMode
+		}
+		if len(selection) > 0 {
+			params["user_selection"] = selection
 		}
 		if plan.launchStrategy != nil {
 			params["workspace_strategy"] = plan.launchStrategy
@@ -840,80 +846,4 @@ func (a *Controller) agentSearchFilesAsync(blockID, projectID, query string) {
 		return
 	}
 	dispatch()
-}
-
-func (a *Controller) agentEnsureSkillsLoadedForEngine(projectID, engine string, force bool) []agentproto.SkillMeta {
-	if projectID == "" {
-		return nil
-	}
-	if a.State.StatCaches.SkillsByProject == nil {
-		a.State.StatCaches.SkillsByProject = make(map[string][]agentproto.SkillMeta)
-	}
-	if a.State.StatCaches.SkillsLoading == nil {
-		a.State.StatCaches.SkillsLoading = make(map[string]bool)
-	}
-	normEngine := strings.TrimSpace(engine)
-	if normEngine != "" {
-		normEngine = agentproto.NormalizeEngine(normEngine)
-	}
-	cacheKey := projectID
-	if normEngine != "" {
-		cacheKey = projectID + "\x00" + normEngine
-	}
-	cached, ok := a.State.StatCaches.SkillsByProject[cacheKey]
-	if ok && !force {
-		return cached
-	}
-	// Fall back to project-level union cache (e.g. seeded in tests) while engine-specific RPC loads.
-	if !ok && normEngine != "" {
-		if baseCached, baseOK := a.State.StatCaches.SkillsByProject[projectID]; baseOK && !force {
-			cached = baseCached
-		}
-	}
-	if a.State.StatCaches.SkillsLoading[cacheKey] {
-		return cached
-	}
-	a.State.StatCaches.SkillsLoading[cacheKey] = true
-
-	sid, _ := kit.SplitServerEntityID(projectID)
-	applyResult := func(skills []agentproto.SkillMeta, err error) {
-		delete(a.State.StatCaches.SkillsLoading, cacheKey)
-		if err == nil {
-			if skills == nil {
-				skills = []agentproto.SkillMeta{}
-			}
-			a.State.StatCaches.SkillsByProject[cacheKey] = append([]agentproto.SkillMeta(nil), skills...)
-		}
-		a.Host.InvalidateAllWindows()
-	}
-
-	if a.gwMgr == nil {
-		delete(a.State.StatCaches.SkillsLoading, cacheKey)
-		return cached
-	}
-	gen := a.gwMgr.ServerGenFor(sid)
-	a.gwMgr.RunAgentRPC(func() {
-		ctx := context.Background()
-		var out struct {
-			Skills []agentproto.SkillMeta `json:"skills"`
-		}
-		reqPayload := map[string]any{
-			"project_id":   projectID,
-			"force_reload": force,
-		}
-		if normEngine != "" {
-			reqPayload["engine"] = normEngine
-		}
-		_, err := a.gwMgr.CallAgentRPC(ctx, sid, "agent.skills.list", reqPayload, &out)
-		a.AgentRunMain(func() {
-			if a.gwMgr.ServerGenFor(sid) != gen {
-				return
-			}
-			applyResult(out.Skills, err)
-		})
-	})
-	if got, gotOK := a.State.StatCaches.SkillsByProject[cacheKey]; gotOK {
-		return got
-	}
-	return cached
 }
