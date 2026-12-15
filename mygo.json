@@ -1,7 +1,7 @@
 {
   "name": "Kong",
   "identifier": "app.kong",
-  "version": "0.2.68-beta.3",
+  "version": "0.2.68-beta.4",
   "out": "build",
   "urlSchemes": [
     "kong"
@@ -142,7 +142,7 @@
     "team": "SD58V5WA54",
     "distribution": "app-store",
     "provisioningProfile": "Kong TestFlight",
-    "buildNumber": "87",
+    "buildNumber": "88",
     "infoPlist": {
       "CFBundleShortVersionString": "0.2.68",
       "NSAppTransportSecurity": {
