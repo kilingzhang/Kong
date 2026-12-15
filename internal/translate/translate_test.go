@@ -417,6 +417,23 @@ func TestParseJSONObjectSingleLineFenceAndUTF8SafeDetail(t *testing.T) {
 	}
 }
 
+func TestParseJSONObjectAcceptsRawLineBreaksInsideStrings(t *testing.T) {
+	var out struct {
+		Translation string `json:"translation"`
+	}
+	raw := "{\"translation\":\"### Title\n\n1. **One** says \\\"hi\\\"\n2. Two\\tend\"}"
+	if err := parseJSONObject(raw, &out); err != nil {
+		t.Fatalf("expected raw line breaks inside a string to be repaired, got %v", err)
+	}
+	want := "### Title\n\n1. **One** says \"hi\"\n2. Two\tend"
+	if out.Translation != want {
+		t.Fatalf("got %q, want %q", out.Translation, want)
+	}
+	if err := parseJSONObject("{\"translation\":\"unterminated\n", &out); err == nil {
+		t.Fatal("expected truncated JSON to stay invalid")
+	}
+}
+
 func TestExtractJSONStringFieldPartialAndRestorePartial(t *testing.T) {
 	val, done, ok := extractJSONStringFieldPartial("```json\n{\"translation\":\"资源超限\\n1. \\u5185\\u5b58\\u98d9\\u5347", "translation")
 	if !ok || done {

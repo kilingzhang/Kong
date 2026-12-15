@@ -587,9 +587,55 @@ func parseJSONObject(content string, dst any) error {
 		raw = strings.TrimSpace(m[1])
 	}
 	if err := json.Unmarshal([]byte(raw), dst); err != nil {
-		return errors.New("translation service returned invalid JSON")
+		// Some models put real line breaks inside the JSON string instead of \n,
+		// which strict JSON rejects. Escape them and try once more.
+		if repairErr := json.Unmarshal([]byte(escapeRawControlsInStrings(raw)), dst); repairErr != nil {
+			return errors.New("translation service returned invalid JSON")
+		}
 	}
 	return nil
+}
+
+// escapeRawControlsInStrings escapes unescaped control characters (line breaks,
+// tabs) that appear inside JSON string literals. Text outside strings and
+// already-escaped sequences are left untouched.
+func escapeRawControlsInStrings(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw) + 16)
+	inString, escaped := false, false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch {
+		case escaped:
+			escaped = false
+			b.WriteByte(c)
+		case !inString:
+			if c == '"' {
+				inString = true
+			}
+			b.WriteByte(c)
+		case c == '\\':
+			escaped = true
+			b.WriteByte(c)
+		case c == '"':
+			inString = false
+			b.WriteByte(c)
+		case c < 0x20:
+			switch c {
+			case '\n':
+				b.WriteString(`\n`)
+			case '\r':
+				b.WriteString(`\r`)
+			case '\t':
+				b.WriteString(`\t`)
+			default:
+				fmt.Fprintf(&b, `\u%04x`, c)
+			}
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 var reBearer = regexp.MustCompile(`(?i)Bearer\s+\S+`)
