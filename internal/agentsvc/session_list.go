@@ -82,7 +82,7 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 		linkedSet = sessionsLinkedFamily(snap.Sessions, linkedAnchor)
 	}
 	listed := func(sess agentproto.Session) bool {
-		if sess.IsHiddenChild() {
+		if sess.IsHiddenChild() || sess.IsRunnerCopy() {
 			return false
 		}
 		if (sess.ArchivedAt != nil || sess.Status == "archived") && !in.IncludeArchived {

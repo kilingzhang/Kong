@@ -147,7 +147,7 @@ func (s *Service) HandleSessionSearchMCP(ctx context.Context, callerSessionID st
 
 	hits := make([]sessionSearchHit, 0, limit)
 	for _, sess := range sessions {
-		if sess.IsHiddenChild() {
+		if sess.IsHiddenChild() || sess.IsRunnerCopy() {
 			continue
 		}
 		if projectFilter != "" && sess.ProjectID != projectFilter {

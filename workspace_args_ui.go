@@ -608,3 +608,7 @@ func (h *toolCardsHost) OpenSwarmBoardAtSeq(blockID string, seq int64) {
 		h.a.chatCtrl().SwarmBoardJumpToSeq(blk.SessionID, seq)
 	}
 }
+
+func (h *threadDetailsHost) SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices {
+	return h.a.chatCtrl().SessionDevices(tx, sess)
+}

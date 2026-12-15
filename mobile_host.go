@@ -887,3 +887,7 @@ func (h *remoteDesktopHost) SendSnapshotToActiveSession(pngBytes []byte, windowT
 	h.a.invalidateAllWindows()
 	return true
 }
+
+func (h *workspaceHost) SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices {
+	return h.a.chatCtrl().SessionDevices(tx, sess)
+}

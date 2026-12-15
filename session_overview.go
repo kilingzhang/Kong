@@ -152,6 +152,10 @@ func (a *app) sessionOverviewCard(tx locales.Messages, sess agentproto.Session, 
 	}
 	serverID, _ := kit.SplitServerEntityID(sess.ID)
 	host := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), a.gwMgr().ServerLabel(serverID))
+	devices := a.chatCtrl().SessionDevices(tx, sess)
+	if devices.Sent() {
+		host = ""
+	}
 	engine := a.chatCtrl().Host.EngineDisplayLabel(tx, sess.ActiveEngine())
 	pending := sess.PendingCount
 	if sv != nil && len(sv.PendingRequests) > pending {
@@ -176,6 +180,7 @@ func (a *app) sessionOverviewCard(tx locales.Messages, sess agentproto.Session, 
 		Title:           title,
 		Project:         project,
 		Host:            host,
+		Devices:         devices,
 		Engine:          engine,
 		StatusLabel:     statusLabel,
 		StatusKind:      statusKind,

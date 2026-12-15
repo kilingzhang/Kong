@@ -131,6 +131,13 @@ func (h *fakeWorkspaceHost) MobileVisibleSessions() []agentproto.Session        
 func (h *fakeWorkspaceHost) MobileRefreshControl() *ui.RefreshState                   { return &h.refreshControl }
 func (h *fakeWorkspaceHost) MobileTriggerRefresh()                                    { h.refreshTriggered++ }
 func (h *fakeWorkspaceHost) MobileServerLabel(serverID string) string                 { return serverID }
+func (h *fakeWorkspaceHost) SessionDevices(_ locales.Messages, sess agentproto.Session) kit.SessionDevices {
+	serverID := kit.AgentSessionServerID(sess)
+	if serverID == kit.LocalServerID {
+		return kit.SessionDevices{}
+	}
+	return kit.SessionDevices{Files: h.MobileServerLabel(serverID)}
+}
 func (h *fakeWorkspaceHost) MobileEngineDisplayLabel(_ locales.Messages, engine string) string {
 	return engine
 }

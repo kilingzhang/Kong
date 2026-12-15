@@ -876,3 +876,7 @@ func (h *sidebarHost) SetBotEnabled(serverID, botID string, enabled bool) {
 func (h *sidebarHost) ConfirmDeleteBot(serverID, botID string) {
 	h.a.botsUI().ConfirmDelete(serverID, botID)
 }
+
+func (h *sidebarHost) SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices {
+	return h.a.chatCtrl().SessionDevices(tx, sess)
+}

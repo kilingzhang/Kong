@@ -226,6 +226,13 @@ func (h *testHost) BuildSessionReference(sess agentproto.Session, _ string) any 
 func (h *testHost) HasRemoteHosts() bool          { return h.hasRemoteHosts }
 func (h *testHost) HasIngressGatewayTarget() bool { return false }
 func (h *testHost) RemoteHosts() []RemoteHostInfo { return nil }
+func (h *testHost) SessionDevices(_ locales.Messages, sess agentproto.Session) kit.SessionDevices {
+	if sid := kit.AgentSessionServerID(sess); sid != kit.LocalServerID {
+		return kit.SessionDevices{Files: h.ServerLabel(sid)}
+	}
+	return kit.SessionDevices{}
+}
+
 func (h *testHost) ServerLabel(id string) string {
 	if h.serverLabels != nil {
 		if lbl, ok := h.serverLabels[id]; ok {

@@ -351,7 +351,7 @@ func (s *Store) saveLocked() error {
 
 	projRows := make([]kongdb.ProjectRow, 0, len(s.projects))
 	for i, p := range s.projects {
-		if IsEphemeralProjectID(p.ID) {
+		if agentproto.IsEphemeralProjectID(p.ID) {
 			continue
 		}
 		raw, err := json.Marshal(p)

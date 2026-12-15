@@ -104,11 +104,6 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 	if hasProj {
 		projText = kit.ProjectDisplayName(tx, proj)
 	}
-	sid := kit.AgentSessionServerID(sess)
-	hostLabel := ""
-	if sid != kit.LocalServerID {
-		hostLabel = s.h.ServerLabel(sid)
-	}
 	if title == "" {
 		title = tx.AgentUntitledSession()
 	}
@@ -134,7 +129,7 @@ func (s *Controller) renderAgentSessionRow(c *ui.Context, spec agentSidebarSessi
 		surf: surf, sideTones: sideTones, statusColors: statusColors,
 		sess: sess, proj: proj, previews: previews,
 		keyPrefix: keyPrefix, title: title, projLabel: projLabel, projText: projText,
-		hostLabel: hostLabel, statusLabel: statusLabel, statusTip: statusTip,
+		devices: s.h.SessionDevices(tx, sess), statusLabel: statusLabel, statusTip: statusTip,
 		actionLabel: actionLabel, actionIcon: actionIcon, statusTone: statusTone,
 		sessRowH: sessRowH, sessRadius: sessRadius, monogramSize: monogramSize, monogramRadius: monogramRadius,
 		titleLineH: titleLineH, metaLineH: metaLineH, pinW: pinH, pinH: pinH,

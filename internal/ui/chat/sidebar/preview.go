@@ -141,7 +141,7 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 	cardMaxWidth := max(HoverCardMinWidth, min(HoverCardMaxWidth, max(rightRoom, leftRoom)))
 
 	meta := s.hoverCardSessionMeta(tx, sess)
-	title, proj, hasProj, checkout, effEngine, engineLabel, modelLabel, hostLabel := meta.title, meta.proj, meta.hasProj, meta.checkout, meta.effEngine, meta.engineLabel, meta.modelLabel, meta.hostLabel
+	title, proj, hasProj, checkout, effEngine, engineLabel, modelLabel := meta.title, meta.proj, meta.hasProj, meta.checkout, meta.effEngine, meta.engineLabel, meta.modelLabel
 	projectName := tx.AgentProjectFolder()
 	projectBadge := ""
 	if hasProj {
@@ -231,12 +231,10 @@ func (s *Controller) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p k
 						ui.Text(c, modelLabel).FontSize(11.5).TextColor(sideTones.Meta).
 							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 					})
-					if hostLabel != "" {
-						ui.Row(c).MinWidth(0).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-							kit.SidebarMachineIcon.StandardView(c, sideTones.Meta).Shrink(0)
-							ui.Text(c, kit.DisplayHostLabel(hostLabel)).FontSize(11.5).TextColor(sideTones.Meta).
-								SingleLine().Ellipsis("…").MinWidth(0)
-						})
+					if meta.devices.Files != "" {
+						kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
+							Devices: meta.devices, Dark: t.Dark, FontSize: 11.5, Color: sideTones.Meta, NameMaxWidth: 120,
+						}).Shrink(0)
 					}
 				})
 			})
@@ -279,7 +277,7 @@ type hoverCardMeta struct {
 	effEngine    string
 	engineLabel  string
 	modelLabel   string
-	hostLabel    string
+	devices      kit.SessionDevices
 	orchestrator bool
 }
 
@@ -296,14 +294,11 @@ func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.S
 		title = tx.AgentUntitledSession()
 	}
 	proj, hasProj := s.h.FindProject(sess.ProjectID)
-	hostLabel := ""
-	if sid := kit.AgentSessionServerID(sess); sid != kit.LocalServerID {
-		hostLabel = s.h.ServerLabel(sid)
-	} else if s.h.HasRemoteHosts() {
+	devices := s.h.SessionDevices(tx, sess)
+	if devices.Files == "" && s.h.HasRemoteHosts() {
+		devices.Files = tx.HostLocalLabel()
 		if !s.h.IsDesktopPlatform() {
-			hostLabel = s.h.ServerLabel(kit.LocalServerID)
-		} else {
-			hostLabel = tx.HostLocalLabel()
+			devices.Files = kit.DisplayHostLabel(s.h.ServerLabel(kit.LocalServerID))
 		}
 	}
 	projBranch := ""
@@ -339,7 +334,7 @@ func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.S
 		effEngine:    effEngine,
 		engineLabel:  engineLabel,
 		modelLabel:   modelLabel,
-		hostLabel:    hostLabel,
+		devices:      devices,
 		orchestrator: sel.Orchestrator,
 	}
 }

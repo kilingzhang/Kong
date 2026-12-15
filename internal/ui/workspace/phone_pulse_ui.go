@@ -726,7 +726,7 @@ func (w *Controller) renderPhonePulseSessionRow(c *ui.Context, args phonePulseSe
 	btn := ui.ButtonBase(c.Key(args.keyPrefix + sess.ID)).FillWidth().MinHeight(56).
 		Radius(kit.PhoneCardRadius).AlignItems(ui.Stretch).Label(label)
 
-	projName, hostLabel := w.phonePulseSessionMeta(tx, sess)
+	projName, devices := w.phonePulseSessionMeta(tx, sess)
 	checkout := w.phonePulseSessionCheckout(sess)
 	effEngine := sess.EffectiveEngine()
 	titleSize := max(14.5, m.FontSize+1)
@@ -762,7 +762,7 @@ func (w *Controller) renderPhonePulseSessionRow(c *ui.Context, args phonePulseSe
 				})
 				w.renderPhonePulseSessionMetaRow(c, phonePulseMetaRowArgs{
 					t: t, p: p, tx: tx,
-					projName: projName, checkout: checkout, hostLabel: hostLabel, effEngine: effEngine,
+					projName: projName, checkout: checkout, devices: devices, effEngine: effEngine,
 				})
 			})
 		})
@@ -781,7 +781,7 @@ type phonePulseMetaRowArgs struct {
 	tx        locales.Messages
 	projName  string
 	checkout  kit.SessionCheckoutDisplay
-	hostLabel string
+	devices   kit.SessionDevices
 	effEngine string
 }
 
@@ -791,7 +791,7 @@ func (w *Controller) renderPhonePulseSessionMetaRow(c *ui.Context, args phonePul
 		pulseMetaFontSize float32 = 12
 	)
 	t, p, tx := args.t, args.p, args.tx
-	projName, checkout, hostLabel, effEngine := args.projName, args.checkout, args.hostLabel, args.effEngine
+	projName, checkout, devices, effEngine := args.projName, args.checkout, args.devices, args.effEngine
 	hasCheckout := checkout.Label != "" || checkout.IsWorktree
 	needSep := false
 	addSep := func() {
@@ -803,15 +803,22 @@ func (w *Controller) renderPhonePulseSessionMetaRow(c *ui.Context, args phonePul
 			SingleLine().Shrink(0).Translate(0, -0.75)
 	}
 	ui.Row(c).FillWidth().Height(pulseMetaLineH).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(13, pulseMetaLineH).Center().Shrink(0).Children(func() {
-			kit.EngineBrandIcon(effEngine).DrawView(
-				c, kit.EngineBrandOpticalSize(effEngine, 10.5), kit.EngineBrandColor(effEngine, t.Dark, p.Muted, false, false), 0, false,
-			).Translate(0, 0.75)
-		})
-		if hostLabel != "" {
+		if devices.Sent() {
 			addSep()
-			ui.Text(c, hostLabel).FontSize(pulseMetaFontSize).TextColor(p.Muted).
-				SingleLine().Ellipsis("…").MaxWidth(96).Shrink(0).MinWidth(0).Translate(0, -0.75)
+			kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
+				Devices: devices, Dark: t.Dark, FontSize: pulseMetaFontSize - 0.5, Color: p.Muted, NameMaxWidth: 80, TextOffsetY: -0.5,
+			}).Shrink(0)
+		} else {
+			ui.Box(c).Size(13, pulseMetaLineH).Center().Shrink(0).Children(func() {
+				kit.EngineBrandIcon(effEngine).DrawView(
+					c, kit.EngineBrandOpticalSize(effEngine, 10.5), kit.EngineBrandColor(effEngine, t.Dark, p.Muted, false, false), 0, false,
+				).Translate(0, 0.75)
+			})
+			if devices.Files != "" {
+				addSep()
+				ui.Text(c, devices.Files).FontSize(pulseMetaFontSize).TextColor(p.Muted).
+					SingleLine().Ellipsis("…").MaxWidth(96).Shrink(0).MinWidth(0).Translate(0, -0.75)
+			}
 		}
 		if projName != "" {
 			addSep()
@@ -820,6 +827,9 @@ func (w *Controller) renderPhonePulseSessionMetaRow(c *ui.Context, args phonePul
 			if hasCheckout {
 				// Keep short project names intact while letting long branch names truncate first.
 				projTxt.MaxWidth(116).Shrink(0)
+				if devices.Sent() {
+					projTxt.Shrink(1) // Both computers leave less room.
+				}
 			} else {
 				projTxt.Shrink(1)
 			}
@@ -836,6 +846,9 @@ func (w *Controller) renderPhonePulseSessionMetaRow(c *ui.Context, args phonePul
 			addSep()
 			brTxt := ui.Text(c, checkout.Label).FontSize(pulseMetaFontSize).TextColor(p.Muted).
 				SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).Translate(0, -0.75)
+			if devices.Sent() {
+				brTxt.MinWidth(32).Shrink(8)
+			}
 			if tip := kit.SessionCheckoutTooltip(tx, checkout); tip != "" {
 				brTxt.Tooltip(tip)
 			}
@@ -853,15 +866,12 @@ func (w *Controller) phonePulseSessionCheckout(sess agentproto.Session) kit.Sess
 	return kit.ResolveSessionCheckoutDisplay(sess, projBranch)
 }
 
-func (w *Controller) phonePulseSessionMeta(tx locales.Messages, sess agentproto.Session) (projName, hostLabel string) {
-	sid := kit.AgentSessionServerID(sess)
-	if sid != kit.LocalServerID {
-		hostLabel = kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
-	}
+func (w *Controller) phonePulseSessionMeta(tx locales.Messages, sess agentproto.Session) (projName string, devices kit.SessionDevices) {
+	devices = w.host.SessionDevices(tx, sess)
 	if proj, ok := w.host.FindProject(sess.ProjectID); ok {
 		projName = kit.ProjectDisplayName(tx, proj)
 	}
-	return projName, hostLabel
+	return projName, devices
 }
 
 func (w *Controller) renderPhonePulseUnreadRow(

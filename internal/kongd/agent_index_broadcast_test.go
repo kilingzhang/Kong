@@ -138,3 +138,41 @@ func BenchmarkAgentIndexBroadcast(b *testing.B) {
 		}
 	}
 }
+
+// A computer that only runs the agent of another computer's session keeps a
+// copy of that session. Its news must not reach any list.
+func TestAgentIndexKeepsRunnerCopiesToItself(t *testing.T) {
+	server := &Server{}
+	copied := agentproto.Session{ID: "copy", ProjectID: agentproto.EphemeralProjectPrefix + "copy", UpdatedAt: 3, Status: "idle"}
+	subagent := agentproto.Session{ID: "copy-subagent", ProjectID: copied.ProjectID, UpdatedAt: 2, Status: "idle"}
+	snap := agentproto.IndexSnapshot{
+		Revision: 10,
+		Projects: []agentproto.Project{{ID: "project"}, {ID: copied.ProjectID}},
+		Sessions: []agentproto.Session{copied, subagent, {ID: "own", ProjectID: "project", UpdatedAt: 1, Status: "idle"}},
+	}
+	server.publishAgentIndex(snap)
+	conn := newTestConn("delta", kongproto.Principal{}, nil, kongproto.FeatureAgentIndexDelta)
+	server.clients = map[string]*clientState{"delta": conn.cl}
+
+	listed := server.agentSubState.lastWireIndex
+	if len(listed.Projects) != 1 || len(listed.Sessions) != 1 || listed.Sessions[0].ID != "own" {
+		t.Fatalf("the list shows a runner copy: %+v", listed)
+	}
+	if len(snap.Sessions) != 3 || snap.Sessions[0].ID != "copy" || len(snap.Projects) != 2 {
+		t.Fatalf("leaving the copies out changed the caller's snapshot: %+v", snap)
+	}
+	copied.Status = "running"
+	if !server.publishAgentSessionIndex(copied, 11) || conn.queued() != 0 {
+		t.Fatal("a change of a runner copy must advance the revision without an event")
+	}
+	own := snap.Sessions[2]
+	own.Status = "running"
+	if !server.publishAgentSessionIndex(own, 12) || conn.queued() != 1 {
+		t.Fatal("the next change of an own session must go out as one row")
+	}
+	var delta agentproto.IndexDelta
+	readAgentIndexEvent(t, conn, "agent_index_delta", &delta)
+	if delta.BaseRevision != 11 || delta.Revision != 12 || len(delta.UpsertedSessions) != 1 || delta.UpsertedSessions[0].ID != "own" {
+		t.Fatalf("wrong delta after a runner copy changed: %+v", delta)
+	}
+}

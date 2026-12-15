@@ -362,6 +362,10 @@ type composerMetaRightArgs struct {
 func (a *Controller) renderComposerMetaRightCluster(c *ui.Context, args composerMetaRightArgs) {
 	t, p, tones, surf, tx := args.T, args.P, args.Tones, args.Surf, args.Tx
 	blk, pv, sv := args.Blk, args.Pv, args.Sv
+	if !args.CompactDocked {
+		// A phone names the computers in the title bar of the session.
+		a.renderComposerAgentDevice(c, args)
+	}
 	a.renderComposerModelEffortControl(c, composerModelEffortControlArgs{
 		T: t, P: p, Tones: tones, Surf: surf, Tx: tx,
 		Blk: blk, Pv: pv, Sv: sv, metaSID: args.MetaSID,

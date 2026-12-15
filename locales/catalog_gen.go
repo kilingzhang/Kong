@@ -24522,6 +24522,30 @@ func (msgs Messages) SidebarMachineScope(machine string) string {
 	return Catalog.Format(msgs.locale, "sidebarMachineScope", map[string]any{"machine": machine})
 }
 
+// SessionDevicesTooltip says "{engine} runs on {agent} and works on the files on {files}."
+// in the language the app shows.
+func SessionDevicesTooltip(engine string, agent string, files string) string {
+	return In(i18n.Locale()).SessionDevicesTooltip(engine, agent, files)
+}
+
+// SessionDevicesTooltip says "{engine} runs on {agent} and works on the files on {files}."
+// in the language of msgs.
+func (msgs Messages) SessionDevicesTooltip(engine string, agent string, files string) string {
+	return Catalog.Format(msgs.locale, "sessionDevicesTooltip", map[string]any{"engine": engine, "agent": agent, "files": files})
+}
+
+// SessionDevicesOwnCopy says "{engine} runs on {agent} and works on the copy of the project there."
+// in the language the app shows.
+func SessionDevicesOwnCopy(engine string, agent string) string {
+	return In(i18n.Locale()).SessionDevicesOwnCopy(engine, agent)
+}
+
+// SessionDevicesOwnCopy says "{engine} runs on {agent} and works on the copy of the project there."
+// in the language of msgs.
+func (msgs Messages) SessionDevicesOwnCopy(engine string, agent string) string {
+	return Catalog.Format(msgs.locale, "sessionDevicesOwnCopy", map[string]any{"engine": engine, "agent": agent})
+}
+
 // SidebarMachineFilterActive says "Filtered by machine: {machine}"
 // in the language the app shows.
 func SidebarMachineFilterActive(machine string) string {

@@ -76,6 +76,7 @@ type Host interface {
 	CanOpenInLocalHostShell(sid string) bool
 	HasRemoteHosts() bool
 	ServerLabel(sid string) string
+	SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices
 	LocalServerID() string
 	NormalizeServerID(sid string) string
 	SplitServerEntityID(id string) (sid, rawID string)

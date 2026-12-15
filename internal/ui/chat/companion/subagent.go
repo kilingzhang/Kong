@@ -793,7 +793,7 @@ func (ctrl *Controller) resolveSubagentRowView(c *ui.Context, args SubagentRowAr
 	if stopSID == ctrl.host.LocalServerID() && sess != nil && sess.ProjectID != "" {
 		stopSID, _ = ctrl.host.SplitServerEntityID(sess.ProjectID)
 	}
-	runsElsewhere := sess != nil && kit.SessionTargetServerID(*sess) != ""
+	runsElsewhere := sess != nil && sess.TargetServerID() != ""
 	stopHint := tx.AgentSubagentStopHint()
 	if isWorkflow {
 		stopHint = tx.AgentWorkflowStopHint()

@@ -3280,6 +3280,8 @@
   "sidebarMachines": "机器",
   "sidebarAllMachines": "全部机器",
   "sidebarMachineScope": "机器：{machine}",
+  "sessionDevicesTooltip": "{engine} 运行在 {agent}，处理的是 {files} 上的文件。",
+  "sessionDevicesOwnCopy": "{engine} 运行在 {agent}，使用的是那台设备上的项目副本。",
   "sidebarMachineFilterActive": "按机器筛选：{machine}",
   "sidebarMachineFilterMulti": "已按 {count} 台机器筛选",
   "sidebarFilterMachineCount": "{count} 台机器",

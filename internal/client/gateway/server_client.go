@@ -633,11 +633,15 @@ func (g *Manager) RestartServerAsync() {
 	g.StopServerAsync()
 }
 
+// RunningSessionCount counts the busy sessions this computer holds, and those of
+// other computers whose agent runs here.
 func (g *Manager) RunningSessionCount() int {
 	n := 0
 	for _, s := range g.host.IndexSessions() {
 		if sid, _ := pathfmt.SplitServerEntityID(s.ID); sid != LocalServerID {
-			continue
+			if target := s.TargetServerID(); target == "" || g.ServerIDForDevice(target) != LocalServerID {
+				continue
+			}
 		}
 		if agentproto.SessionHasActiveWork(s) || s.PinnedByService {
 			n++
@@ -646,9 +650,9 @@ func (g *Manager) RunningSessionCount() int {
 	return n
 }
 
-// localServerActiveTurns returns the number of local sessions that a local
-// Kong Server stop/restart would interrupt: running turns, background work,
-// and sessions pinned by an unmanaged service in the provider process tree.
+// LocalServerActiveTurns returns the number of sessions that a local Kong
+// Server stop/restart would interrupt: running turns, background work, and
+// sessions pinned by an unmanaged service in the provider process tree.
 // Detached session services survive the restart and do not block it.
 func (g *Manager) LocalServerActiveTurns() int {
 	return max(g.RunningSessionCount(), g.srv.Status.ActiveTurns)

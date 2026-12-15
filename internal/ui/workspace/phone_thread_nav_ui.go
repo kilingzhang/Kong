@@ -13,15 +13,17 @@ import (
 )
 
 type phoneThreadNavMeta struct {
-	tiledLayer  *kit.WindowLayer
-	menuLayer   *kit.WindowLayer
-	chatBlk     *kit.UIBlock
-	menuBlk     *kit.UIBlock
-	tiledIDs    []string
-	sessTitle   string
-	sess        agentproto.Session
-	agentTitle  bool
-	subtitle    string
+	tiledLayer *kit.WindowLayer
+	menuLayer  *kit.WindowLayer
+	chatBlk    *kit.UIBlock
+	menuBlk    *kit.UIBlock
+	tiledIDs   []string
+	sessTitle  string
+	sess       agentproto.Session
+	agentTitle bool
+	subtitle   string
+	// devices are the computers of a session that was sent to another one.
+	devices     kit.SessionDevices
 	engine      string
 	engineLabel string
 	wsCount     int
@@ -167,6 +169,11 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 		}
 	}
 	hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
+	if hasSess {
+		if devices := w.host.SessionDevices(tx, sess); devices.Sent() {
+			meta.devices, hostLbl = devices, ""
+		}
+	}
 
 	var gitSum kongrpc.FSGitSummaryOutput
 	gitErr := ""
@@ -235,6 +242,7 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 		meta.agentTitle = false
 		meta.subtitle = bot.Role
 		meta.engine, meta.engineLabel = "", ""
+		meta.devices = kit.SessionDevices{}
 	}
 	meta.wsCount = w.countPhoneWorkspaceOpenTabs(win, meta.chatBlk)
 	return meta
@@ -400,8 +408,16 @@ func (w *Controller) renderPhoneThreadNavTitleButton(
 				}
 			})
 			if meta.engine != "" || meta.subtitle != "" {
-				ui.Row(c).FillWidth().Height(16).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
-					if meta.engine != "" {
+				subtitleH := float32(16)
+				if meta.devices.Sent() {
+					subtitleH = 17 // the height of the capsule
+				}
+				ui.Row(c).FillWidth().Height(subtitleH).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+					if meta.devices.Sent() {
+						kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
+							Devices: meta.devices, Dark: c.Theme().Dark, FontSize: 11, Color: p.Muted, NameMaxWidth: 80, TextOffsetY: -0.5,
+						}).Shrink(0)
+					} else if meta.engine != "" {
 						ui.Box(c).Size(12, 16).Center().Shrink(0).Children(func() {
 							icon := kit.EngineBrandIcon(meta.engine).DrawView(
 								c,
@@ -467,6 +483,10 @@ func (w *Controller) renderPhoneThreadNavRightControls(
 	labelW, _ := c.MeasureText(0, ui.Span{Text: wsLabel, Size: 12.5, Weight: 600})
 	titleW, _ := c.MeasureText(0, ui.Span{Text: cleanAgentLabel(meta.sessTitle), Size: 14.5, Weight: 600})
 	subW, _ := c.MeasureText(0, ui.Span{Text: meta.subtitle, Size: 11})
+	if meta.devices.Sent() {
+		namesW, _ := c.MeasureText(0, ui.Span{Text: meta.devices.Agent + meta.devices.Files, Size: 11})
+		subW += namesW + 54 // both icons, the padding of both parts, the gap
+	}
 	titleNeed := max(titleW+14, subW) + 12 // chevron + gap, button padding
 	sideW := w.TouchControlSize(c, 32) + w.TouchControlSize(c, 30) + 3*4
 	iconOnly := meta.rowW > 0 && meta.rowW-sideW-(labelW+22) < min(titleNeed, phoneNavMinTitleW)

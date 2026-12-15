@@ -23,6 +23,12 @@ func (ctrl *Controller) renderRunContextRow(c *ui.Context, args ctrlArgs) {
 	} else {
 		envLabel = ctrl.host.ServerLabel(sid)
 	}
+	var devices kit.SessionDevices
+	if sess, ok := ctrl.host.FindSession(blk.SessionID); ok {
+		if devices = ctrl.host.SessionDevices(tx, sess); devices.Sent() {
+			envLabel = devices.Tooltip(tx)
+		}
+	}
 	menuOpen := st.MenusA.EnvMenuOpen
 	envBtn := ui.ButtonBase(c.Key("ws-row-env-" + blk.ID)).FillWidth().Label(envLabel)
 	if hasProj && root != "" {
@@ -31,7 +37,13 @@ func (ctrl *Controller) renderRunContextRow(c *ui.Context, args ctrlArgs) {
 	ctrl.styleRow(c, envBtn, p, surf, menuOpen, false)
 	envBtn.Children(func() {
 		kit.WSDeviceIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, envLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		if devices.Sent() {
+			kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
+				Devices: devices, Dark: args.t.Dark, FontSize: 12.5, Color: p.Text, NameMaxWidth: 110,
+			}).Grow(1)
+		} else {
+			ui.Text(c, envLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		}
 		ctrl.host.FolderIcon().StandardView(c, tones.Tertiary).Shrink(0)
 		kit.WSChevronDownIcon.StandardView(c, tones.Tertiary).Shrink(0)
 	})

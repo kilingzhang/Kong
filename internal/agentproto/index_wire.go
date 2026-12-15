@@ -205,8 +205,10 @@ func ProjectSessionForWire(sess Session) Session {
 }
 
 // ProjectIndexForWire returns a slim, wire-safe copy of snap suitable for
-// server.bootstrap, agent.index.list, mutation responses, and index events.
+// server.bootstrap, agent.index.list, mutation responses, and index events. It
+// leaves out the copies of sessions that live on another computer.
 func ProjectIndexForWire(snap IndexSnapshot) IndexSnapshot {
+	snap = withoutRunnerCopies(snap)
 	out := IndexSnapshot{
 		Revision: snap.Revision,
 	}

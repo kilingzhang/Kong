@@ -205,7 +205,7 @@ func scheduledTaskPlacement(task agentproto.ScheduledTask) kit.DevicePlacementSt
 	}
 	placement := kit.DevicePlacementState{Requirements: agentproto.CloneDeviceRequirements(requirements)}
 	if requirements == nil && task.UserSelection != nil {
-		placement.TargetServerID = kit.SessionTargetServerID(agentproto.Session{UserSelection: *task.UserSelection})
+		placement.TargetServerID = agentproto.Session{UserSelection: *task.UserSelection}.TargetServerID()
 		placement.WorkspaceAttachMode = task.UserSelection.WorkspaceAttachMode
 	}
 	return placement

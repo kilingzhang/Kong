@@ -5107,6 +5107,31 @@
       }
     }
   },
+  "sessionDevicesTooltip": "{engine} runs on {agent} and works on the files on {files}.",
+  "@sessionDevicesTooltip": {
+    "placeholders": {
+      "engine": {
+        "type": "String"
+      },
+      "agent": {
+        "type": "String"
+      },
+      "files": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionDevicesOwnCopy": "{engine} runs on {agent} and works on the copy of the project there.",
+  "@sessionDevicesOwnCopy": {
+    "placeholders": {
+      "engine": {
+        "type": "String"
+      },
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "sidebarMachineFilterActive": "Filtered by machine: {machine}",
   "@sidebarMachineFilterActive": {
     "placeholders": {

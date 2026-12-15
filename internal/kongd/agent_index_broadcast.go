@@ -69,6 +69,11 @@ func (s *Server) broadcastAgentSessionIndexLocked(sess agentproto.Session, revis
 	if revision != state.lastWireMaxRev+1 || sess.ArchivedAt != nil {
 		return agentproto.IndexSnapshot{}, false
 	}
+	if sess.IsRunnerCopy() {
+		state.advanceAgentIndexNoOp(revision)
+		state.lastWireIndex.Revision = revision
+		return agentproto.IndexSnapshot{}, true
+	}
 	previous := state.lastWireIndex
 	for i := range previous.Sessions {
 		old := &previous.Sessions[i]

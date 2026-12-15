@@ -37,6 +37,12 @@ type devicePair struct {
 
 func newDevicePair(t *testing.T, sessions ...agentproto.Session) *devicePair {
 	t.Helper()
+	return newDevicePairWith(t, nil, sessions...)
+}
+
+// newDevicePairWith is newDevicePair with more computers linked to the Mac.
+func newDevicePairWith(t *testing.T, others []kongrpc.MeshNodeSummary, sessions ...agentproto.Session) *devicePair {
+	t.Helper()
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	efforts := []string{"low", "medium", "high"}
 	codex := map[bool]agentproto.DaemonStatus{
@@ -89,9 +95,9 @@ func newDevicePair(t *testing.T, sessions ...agentproto.Session) *devicePair {
 		Projects: []agentproto.Project{{ID: deviceTestProj, Name: "Kong", RootPath: "/Users/someone/Kong"}},
 		Sessions: sessions,
 	}
-	gw.bootstrap.MeshNodes = []kongrpc.MeshNodeSummary{{
+	gw.bootstrap.MeshNodes = append([]kongrpc.MeshNodeSummary{{
 		ID: deviceTestNodeID, HostID: deviceTestHostID, Label: "build-box", Online: true, NodeCard: &card,
-	}}
+	}}, others...)
 
 	a := newApp()
 	a.prefs.Interface.Language = "en"

@@ -12,10 +12,13 @@ import (
 
 // SessionCard is the immutable presentation snapshot for one session.
 type SessionCard struct {
-	ID              string
-	Title           string
-	Project         string
+	ID      string
+	Title   string
+	Project string
+	// Host is the computer of a session that stays on one; Devices are those of
+	// a session that was sent to another one.
 	Host            string
+	Devices         kit.SessionDevices
 	Engine          string
 	StatusLabel     string
 	StatusKind      StatusKind
@@ -606,7 +609,7 @@ func renderCardHeader(c *ui.Context, args RenderArgs, card SessionCard, statusCo
 	if card.Host != "" {
 		meta = append(meta, card.Host)
 	}
-	if card.Engine != "" {
+	if card.Engine != "" && !card.Devices.Sent() {
 		meta = append(meta, card.Engine)
 	}
 	extra := card.BackgroundLabel
@@ -635,7 +638,14 @@ func renderCardHeader(c *ui.Context, args RenderArgs, card SessionCard, statusCo
 				statusTag(c, statusColor, card.StatusLabel)
 			})
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				if len(meta) > 0 {
+				if card.Devices.Sent() {
+					ui.Text(c, strings.Join(meta, " · ")).Shrink(1).MinWidth(0).
+						FontSize(9.6).TextColor(tones.Tertiary).SingleLine().TruncateMiddle()
+					kit.RenderSessionDevices(c, args.Messages, kit.SessionDevicesOpts{
+						Devices: card.Devices, Dark: args.Theme.Dark, FontSize: 9.6, Color: tones.Tertiary, NameMaxWidth: 80,
+					}).Shrink(0)
+					ui.Spacer(c)
+				} else if len(meta) > 0 {
 					ui.Text(c, strings.Join(meta, " · ")).
 						Grow(1).Shrink(1).MinWidth(0).
 						FontSize(9.6).TextColor(tones.Tertiary).

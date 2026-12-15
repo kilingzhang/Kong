@@ -28,7 +28,7 @@ func (s *Controller) compactRowButtonBase(
 func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) ui.Element {
 	t, p, m, tx := rc.t, rc.p, rc.m, rc.tx
 	sess := rc.sess
-	keyPrefix, title, projLabel, projText, hostLabel := rc.keyPrefix, rc.title, rc.projLabel, rc.projText, rc.hostLabel
+	keyPrefix, title, projLabel := rc.keyPrefix, rc.title, rc.projLabel
 	statusTip, statusTone := rc.statusTip, rc.statusTone
 	sessRowH, monogramSize, monogramRadius, pinW, pinH, reopenSize := rc.sessRowH, rc.monogramSize, rc.monogramRadius, rc.pinW, rc.pinH, rc.reopenSize
 	sideTones, labelColor, titleWeight := rc.sideTones, rc.labelColor, rc.titleWeight
@@ -38,13 +38,12 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 
 	btn := s.compactRowButtonBase(c, row, rc, openSession)
 	btn.FillWidth().Shrink(0).MinWidth(0).Padding(0, 8, 0, 8).
-		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(compactRowTooltip(projText, rc.searchSubtitle))
+		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(compactRowTooltip(rc))
 	showReopen := rowHovered || btn.Focused() || s.h.UseTouchUI(c)
 	metaFontSize := max(float32(11), m.FontSize-2)
-	compactHostLabel := ""
-	if hostLabel != "" && len(s.search.MachineFilterIDs) != 1 {
-		compactHostLabel = hostLabel
-	}
+	// With one machine picked as the filter, only a session sent elsewhere has
+	// something to add.
+	showDevices := rc.devices.Files != "" && (rc.devices.Sent() || len(s.search.MachineFilterIDs) != 1)
 	tsMs := max(sess.UpdatedAt, sess.CreatedAt)
 	age := ""
 	if !s.h.UseTouchUI(c) {
@@ -81,12 +80,16 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 						kit.AgentForkIcon.StandardView(c, forkTone)
 					})
 				}
-				if displayHost := kit.DisplayHostLabel(compactHostLabel); displayHost != "" {
-					ui.Row(c).MaxWidth(84).MinWidth(0).Shrink(0).
-						AlignItems(ui.Center).Tooltip(tx.SidebarMachineScope(displayHost)).Children(func() {
-						ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
-							TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0)
-					})
+				if showDevices {
+					if rc.devices.Sent() {
+						renderCompactRowAgentDevice(c, rc, metaFontSize)
+					} else {
+						ui.Row(c).MaxWidth(84).MinWidth(0).Shrink(0).
+							AlignItems(ui.Center).Tooltip(rc.devices.Tooltip(tx)).Children(func() {
+							ui.Text(c, rc.devices.Files).FontSize(metaFontSize).FontWeight(400).
+								TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0)
+						})
+					}
 					if age != "" {
 						sepEl = ui.Text(c, "·").FontSize(metaFontSize).FontWeight(400).
 							TextColor(sideTones.Meta.Alpha(0.55)).SingleLine().Shrink(0)
@@ -133,7 +136,7 @@ func (s *Controller) renderCompactSidebarSessionRow(c *ui.Context, row ui.Elemen
 func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.Element, rc *sidebarRowRenderCtx, openSession func()) ui.Element {
 	t, p, m := rc.t, rc.p, rc.m
 	sess := rc.sess
-	keyPrefix, title, projLabel, projText := rc.keyPrefix, rc.title, rc.projLabel, rc.projText
+	keyPrefix, title, projLabel := rc.keyPrefix, rc.title, rc.projLabel
 	statusTip, statusTone := rc.statusTip, rc.statusTone
 	monogramSize, monogramRadius, pinW, pinH := rc.monogramSize, rc.monogramRadius, rc.pinW, rc.pinH
 	sideTones, labelColor, titleWeight := rc.sideTones, rc.labelColor, rc.titleWeight
@@ -154,7 +157,7 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 
 	btn := s.compactRowButtonBase(c, row, rc, openSession)
 	btn.FillWidth().Shrink(0).MinWidth(0).Padding(rowPadV, padRight, rowPadV, rowPadH).
-		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(compactRowTooltip(projText, rc.searchSubtitle))
+		Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(compactRowTooltip(rc))
 
 	var pinSlot ui.Element
 	btn.Children(func() {
@@ -184,6 +187,8 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
 			if rc.pendingCount > 0 {
 				s.renderSidebarPendingBadge(c, rc, 4, 2.5, 8)
+			} else if rc.devices.Sent() {
+				renderCompactRowAgentDevice(c, rc, metaFontSize)
 			}
 			if !activelyRunning {
 				s.renderSidebarRowStatusBadge(c, rc, metaFontSize)
@@ -213,10 +218,24 @@ func (s *Controller) renderCompactActiveSidebarSessionRow(c *ui.Context, row ui.
 	return btn
 }
 
-func compactRowTooltip(project, subtitle string) string {
-	subtitle = strings.TrimSpace(subtitle)
-	if subtitle != "" {
+func compactRowTooltip(rc *sidebarRowRenderCtx) string {
+	if subtitle := strings.TrimSpace(rc.searchSubtitle); subtitle != "" {
 		return subtitle
 	}
-	return project
+	if rc.devices.Sent() {
+		return rc.projText + " · " + rc.devices.Tooltip(rc.tx)
+	}
+	if rc.devices.Files != "" {
+		return rc.projText + " · " + rc.devices.Files
+	}
+	return rc.projText
+}
+
+// renderCompactRowAgentDevice names the computer a session was sent to. One line
+// has no room for the computer with the files, which the tooltip adds.
+func renderCompactRowAgentDevice(c *ui.Context, rc *sidebarRowRenderCtx, fontSize float32) {
+	kit.RenderSessionDevices(c, rc.tx, kit.SessionDevicesOpts{
+		Devices: rc.devices, Dark: rc.t.Dark, FontSize: fontSize, Color: rc.sideTones.Meta,
+		NameMaxWidth: 64, AgentOnly: true,
+	}).Shrink(0)
 }

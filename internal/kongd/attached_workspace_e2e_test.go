@@ -197,8 +197,14 @@ func TestAttachedWorkspaceEndToEndExtraRootsSwarmAndZeroPersistence(t *testing.T
 	if !found || !runnerSess.IsEphemeral() || !runnerSess.HasAttachedWorkspace() {
 		t.Fatalf("expected ephemeral attached session on Runner B, got found=%v sess=%+v", found, runnerSess)
 	}
-	if !agentsvc.IsEphemeralProjectID(runnerProj.ID) {
+	if !agentproto.IsEphemeralProjectID(runnerProj.ID) {
 		t.Fatalf("expected ephemeral project ID on Runner B, got %q", runnerProj.ID)
+	}
+
+	for _, listed := range agentproto.ProjectIndexForWire(srvB.agent.Index()).Sessions {
+		if listed.ID == remoteSessID {
+			t.Fatal("Runner B lists its copy of the session next to the session itself")
+		}
 	}
 
 	// Runner B's kong.db must have ZERO persisted projects or sessions for this attached run.

@@ -236,6 +236,7 @@ type Host interface {
 	LocalServerConnected() bool
 	LocalServerConnecting() bool
 	ServerLabel(serverID string) string
+	SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices
 	RemoteHosts() []RemoteHostInfo
 	IsRemoteHostConfirmedOffline(serverID string) bool
 

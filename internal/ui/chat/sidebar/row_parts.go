@@ -57,7 +57,7 @@ type sidebarRowRenderCtx struct {
 	title            string
 	projLabel        string
 	projText         string
-	hostLabel        string
+	devices          kit.SessionDevices
 	statusLabel      string
 	statusTip        string
 	actionLabel      string
@@ -751,7 +751,7 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 ) {
 	t, p, tx := rc.t, rc.p, rc.tx
 	sess := rc.sess
-	keyPrefix, projText, hostLabel := rc.keyPrefix, rc.projText, rc.hostLabel
+	keyPrefix, projText := rc.keyPrefix, rc.projText
 	metaLineH, pinW := rc.metaLineH, rc.pinW
 	sideTones := rc.sideTones
 	pendingCount := rc.pendingCount
@@ -790,8 +790,14 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 
 	meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(metaLineH).
 		Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
+	// Two computers take up much of a narrow row. The branch gives way first,
+	// then the project.
+	projShrink, checkoutShrink := float32(0), float32(1)
+	if rc.devices.Sent() {
+		projShrink, checkoutShrink = 1, 8
+	}
 	meta.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
+		ui.Row(c).Grow(1).Shrink(20).MinWidth(0).Height(metaLineH).Clip().AlignItems(ui.Center).Gap(5).Children(func() {
 			if subtitle := strings.TrimSpace(rc.searchSubtitle); subtitle != "" {
 				monogram(rc.monogramSize, rc.monogramRadius, func() float32 {
 					if phoneRoot {
@@ -820,8 +826,8 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
 					Translate(0, -0.75)
 				if hasCheckout {
-					projTxt.MaxWidth(116).Shrink(0)
-					checkoutTag(1)
+					projTxt.MaxWidth(116).Shrink(projShrink)
+					checkoutTag(checkoutShrink)
 				} else {
 					projTxt.Shrink(1)
 				}
@@ -830,19 +836,21 @@ func (s *Controller) renderFullSidebarSessionRowMeta(
 		if pendingCount > 0 {
 			s.renderSidebarPendingBadge(c, rc, 5, 3, 9)
 		}
-		if displayHost := kit.DisplayHostLabel(hostLabel); displayHost != "" {
-			hostMaxW := float32(128)
-			if pendingCount > 0 {
-				hostMaxW = 76
+		if rc.devices.Files != "" {
+			nameMaxW, devicesShrink := float32(112), float32(0)
+			if rc.devices.Sent() {
+				nameMaxW = 76
+			} else if pendingCount > 0 {
+				nameMaxW, devicesShrink = 60, 1
 			}
-			ui.Row(c).Shrink(0).MaxWidth(hostMaxW).AlignItems(ui.Center).Gap(2).
-				Tooltip(tx.SidebarMachineScope(displayHost)).Children(func() {
-				kit.SidebarMachineIcon.StandardView(c, sideTones.Meta).Shrink(0).
-					Label(tx.SidebarMachineScope(displayHost)).Translate(0, 0.25)
-				ui.Text(c, displayHost).FontSize(metaFontSize).FontWeight(400).
-					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0).
-					Translate(0, -0.75)
-			})
+			kit.RenderSessionDevices(c, tx, kit.SessionDevicesOpts{
+				Devices: rc.devices, Dark: t.Dark, FontSize: metaFontSize, Color: sideTones.Meta, NameMaxWidth: nameMaxW, TextOffsetY: -0.75,
+				// One whole name next to the pending badge says more than two cut ones.
+				AgentOnly: pendingCount > 0,
+			}).Shrink(devicesShrink)
+		}
+		if rc.devices.Sent() {
+			return // The capsule shows the agent's logo.
 		}
 		brandCol := EngineBrandColor(effEngine, t.Dark, sideTones.Meta, active || rowHovered, false)
 		ui.Box(c).Size(pinW, metaLineH).Center().Shrink(0).Children(func() {

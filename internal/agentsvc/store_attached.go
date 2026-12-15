@@ -14,14 +14,6 @@ import (
 	"kong/internal/kongproto"
 )
 
-const ephemeralProjectPrefix = "proj-ephemeral-"
-
-// IsEphemeralProjectID reports whether projectID is a Runner-side transient
-// in-memory project created solely for an attached remote workspace session.
-func IsEphemeralProjectID(projectID string) bool {
-	return strings.HasPrefix(strings.TrimSpace(projectID), ephemeralProjectPrefix)
-}
-
 // CreateEphemeralAttachedSession creates a strictly in-memory project and
 // session bound to mountPath on Runner B without persisting to kong.db.
 func (s *Store) CreateEphemeralAttachedSession(opts agentproto.CreateSessionOptions, mountPath string) (agentproto.Session, agentproto.IndexSnapshot, error) {
@@ -38,7 +30,7 @@ func (s *Store) CreateEphemeralAttachedSession(opts agentproto.CreateSessionOpti
 
 	nowMs := s.now().UnixMilli()
 	sessID := newID("sess")
-	projID := ephemeralProjectPrefix + sessID
+	projID := agentproto.EphemeralProjectPrefix + sessID
 	repoName := firstNonEmptyString(strings.TrimSpace(opts.AttachedWorkspace.RepoName), filepath.Base(cleanMount))
 
 	proj := agentproto.Project{
@@ -85,7 +77,7 @@ func (s *Store) CreateEphemeralAttachedSession(opts agentproto.CreateSessionOpti
 }
 
 func (s *Store) pruneEphemeralProjectLocked(projectID string) {
-	if !IsEphemeralProjectID(projectID) {
+	if !agentproto.IsEphemeralProjectID(projectID) {
 		return
 	}
 	for i := range s.sessions {

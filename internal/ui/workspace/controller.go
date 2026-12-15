@@ -533,6 +533,7 @@ type Host interface {
 	MobileRefreshControl() *ui.RefreshState
 	MobileTriggerRefresh()
 	MobileServerLabel(serverID string) string
+	SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices
 	MobileEngineDisplayLabel(tx locales.Messages, engine string) string
 	MobileEnsureEnginesForProject(projectID string)
 	MobileProjectBranch(proj agentproto.Project) (string, bool)

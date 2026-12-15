@@ -380,7 +380,7 @@ func sessionSearchMetas(snap agentproto.IndexSnapshot, scope agentproto.SessionS
 	seen := make(map[string]bool)
 	out := make([]sessionsearch.Meta, 0, len(snap.Sessions)+len(snap.ArchivedSessions))
 	appendSession := func(sess agentproto.Session) {
-		if sess.ID == "" || seen[sess.ID] || sess.IsHiddenChild() {
+		if sess.ID == "" || seen[sess.ID] || sess.IsHiddenChild() || sess.IsRunnerCopy() {
 			return
 		}
 		if len(allow) > 0 && !allow[sess.ID] {

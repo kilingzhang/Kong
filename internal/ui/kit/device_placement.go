@@ -45,18 +45,8 @@ func (state *DevicePlacementState) Target() string {
 	return strings.TrimSpace(state.TargetServerID)
 }
 
-// SessionTargetServerID returns the device a session was created to run its
-// agent on, or "" when the computer that holds the session runs it.
-func SessionTargetServerID(session agentproto.Session) string {
-	serverID := strings.TrimSpace(session.UserSelection.ServerID)
-	if strings.EqualFold(serverID, LocalServerID) || strings.EqualFold(serverID, "self") {
-		return ""
-	}
-	return serverID
-}
-
 func ExecutionDeviceServerID(session agentproto.Session) string {
-	if serverID := SessionTargetServerID(session); serverID != "" {
+	if serverID := session.TargetServerID(); serverID != "" {
 		return serverID
 	}
 	serverID, _ := SplitServerEntityID(session.ID)

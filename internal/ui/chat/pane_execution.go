@@ -5,6 +5,7 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 // paneProjectServerID returns the computer that holds the pane's project and
@@ -45,7 +46,7 @@ func (a *Controller) paneTargetHostID(blk *kit.UIBlock, pv *PaneView) string {
 		}
 		if sessionID != "" {
 			sess, _ := a.AgentFindSession(sessionID)
-			return kit.SessionTargetServerID(sess)
+			return sess.TargetServerID()
 		}
 	}
 	if pv == nil {
@@ -56,7 +57,7 @@ func (a *Controller) paneTargetHostID(blk *kit.UIBlock, pv *PaneView) string {
 
 // sessionTargetServerID is paneTargetServerID for a session without a pane.
 func (a *Controller) sessionTargetServerID(sess agentproto.Session) string {
-	return a.targetServerID(kit.SessionTargetServerID(sess))
+	return a.targetServerID(sess.TargetServerID())
 }
 
 func (a *Controller) sessionExecutionServerID(sess agentproto.Session) string {
@@ -64,6 +65,35 @@ func (a *Controller) sessionExecutionServerID(sess agentproto.Session) string {
 		return target
 	}
 	return kit.AgentSessionServerID(sess)
+}
+
+// SessionDevices names the computers a session works on, for every place that
+// tells sessions apart.
+func (a *Controller) SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices {
+	filesID, agentID := kit.AgentSessionServerID(sess), a.sessionTargetServerID(sess)
+	if agentID == filesID {
+		agentID = ""
+	}
+	if agentID == "" && filesID == gateway.LocalServerID {
+		return kit.SessionDevices{}
+	}
+	name := func(serverID string) string {
+		unnamed := tx.DevicesPairedUnnamed()
+		if serverID == gateway.LocalServerID {
+			unnamed = tx.DevicePlacementThisDevice()
+		}
+		return kit.FirstDisplayHostLabelOr(unnamed, a.gwMgr.ServerLabelOrEmpty(serverID))
+	}
+	devices := kit.SessionDevices{Files: name(filesID)}
+	if agentID != "" {
+		devices.Agent = name(agentID)
+		devices.Engine = a.AgentSessionEffectiveEngine(sess)
+		devices.EngineLabel = a.Host.EngineDisplayLabel(tx, devices.Engine)
+		if sess.UsesRunnersOwnCopy() {
+			devices.Files = devices.Agent
+		}
+	}
+	return devices
 }
 
 // targetServerID finds the computer a device's host ID names.
