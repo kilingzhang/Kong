@@ -59,6 +59,7 @@ func TestPermissionPrivacyDeclarationsStayComplete(t *testing.T) {
 		"NSPhotoLibraryUsageDescription",
 		"NSLocalNetworkUsageDescription",
 		"NSHealthShareUsageDescription",
+		"NSHealthUpdateUsageDescription", // Apple asks it of every app with HealthKit; Kong never writes
 		"NSLocationWhenInUseUsageDescription",
 		"NSAlarmKitUsageDescription",
 		"NSHomeKitUsageDescription",
