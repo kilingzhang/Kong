@@ -521,8 +521,6 @@ if isinstance(environment, dict):
         data.pop("LSEnvironment", None)
 if not data.get("NSMicrophoneUsageDescription"):
     data["NSMicrophoneUsageDescription"] = "Kong uses your microphone to record voice messages in coding sessions."
-if not data.get("NSCameraUsageDescription"):
-    data["NSCameraUsageDescription"] = "Kong uses your camera to scan server pairing QR codes."
 if not data.get("NSLocalNetworkUsageDescription"):
     data["NSLocalNetworkUsageDescription"] = "Kong finds your own Macs on the local network to share terminals, files and the desktop."
 bonjour = data.get("NSBonjourServices")
@@ -892,10 +890,6 @@ if ! /usr/bin/plutil -extract NSBonjourServices json -o - "$MAIN_PLIST" | grep -
 fi
 if ! /usr/bin/plutil -extract NSMicrophoneUsageDescription raw -o - "$MAIN_PLIST" | grep -q .; then
   echo "error: Kong.app does not explain microphone access" >&2
-  exit 1
-fi
-if ! /usr/bin/plutil -extract NSCameraUsageDescription raw -o - "$MAIN_PLIST" | grep -q .; then
-  echo "error: Kong.app does not explain camera access" >&2
   exit 1
 fi
 /usr/bin/codesign --verify --deep --strict "$HELPER_APP"

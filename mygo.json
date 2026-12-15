@@ -21,7 +21,6 @@
     "icon": "script/icons/AppIcon.car",
     "infoPlist": {
       "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",
-      "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes.",
       "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
       "NSBonjourServices": [
         "_kong._tcp"

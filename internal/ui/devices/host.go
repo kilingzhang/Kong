@@ -361,11 +361,15 @@ type TailscaleSignInState struct {
 
 // RemoteHostUIState holds local macOS host TCC permissions & unlock settings state.
 type RemoteHostUIState struct {
-	Loaded          bool
-	Loading         bool
-	Status          kongproto.RemoteHostStatus
-	LastErr         string
-	BusyPerm        string
+	Loaded   bool
+	Loading  bool
+	Status   kongproto.RemoteHostStatus
+	LastErr  string
+	BusyPerm string
+	// FailedPerm is the permission whose last action did nothing, and PermErr
+	// why.
+	FailedPerm      string
+	PermErr         string
 	UnlockBusy      bool
 	UnlockEditing   bool
 	UnlockPassDraft string

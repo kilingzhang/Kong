@@ -5,12 +5,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo"
 	"kong/internal/kongproto"
+	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 )
 
 // remotePermissionActions records, per device and permission row, why the
@@ -74,9 +75,54 @@ func (h *settingsHost) SystemPermissionsForTarget(targetServerID string) setting
 	return h.localSystemPermissionsSnapshot()
 }
 
+// serverPermissionEntry is the state of a permission that Kong Server holds
+// for this Mac. macOS grants it to the program that uses it, and only the
+// server captures the screen and sends input. ok is false while the server has
+// not said, and where the permission does not exist.
+func serverPermissionEntry(st devicesui.RemoteHostUIState, permID string) (ent shellui.PermissionEntry, ok bool) {
+	if !st.Loaded || !strings.EqualFold(st.Status.Platform, "darwin") {
+		return ent, false
+	}
+	state := st.Status.ScreenRecording
+	if permID == string(kongproto.RemoteHostPermissionAccessibility) {
+		state = st.Status.Accessibility
+	}
+	ent = shellui.PermissionEntry{ID: permID, Busy: strings.HasPrefix(st.BusyPerm, permID+":")}
+	switch state {
+	case kongproto.RemoteHostPermissionGranted:
+		ent.State = settingsui.SystemPermStateGranted
+		return ent, true
+	case kongproto.RemoteHostPermissionDenied:
+		ent.State = settingsui.SystemPermStateDenied
+	case kongproto.RemoteHostPermissionUnknown:
+		ent.State = settingsui.SystemPermStateNotDetermined
+	default:
+		return ent, false
+	}
+	if st.FailedPerm == permID {
+		ent.Err = st.PermErr
+	}
+	return ent, true
+}
+
 func (h *settingsHost) localSystemPermissionsSnapshot() settingsui.SystemPermissionsSnapshot {
 	raw, loading := h.a.shell().LocalPermissions()
-	needsRestart := h.a.subsystems.devices.RemoteHost.Status.NeedsRestart
+	var server devicesui.RemoteHostUIState
+	// On a phone, and on a computer that works through another one, the
+	// "local" server is that other machine. Its grants are not this device's.
+	if h.a.gwMgr().CanOpenInLocalHostShell(kit.LocalServerID) {
+		devices := h.a.subsystems.devices
+		if devices.RemoteHost.LastErr == "" {
+			devices.EnsureRemoteHostStatus(false)
+		}
+		server = devices.RemoteHost
+		loading = loading || server.Loading
+		for _, permID := range []string{"screen_recording", "accessibility"} {
+			if ent, ok := serverPermissionEntry(server, permID); ok {
+				raw[permID] = ent
+			}
+		}
+	}
 
 	ordered := []struct {
 		id    string
@@ -106,10 +152,11 @@ func (h *settingsHost) localSystemPermissionsSnapshot() settingsui.SystemPermiss
 		item := settingsui.SystemPermissionItem{
 			ID:           spec.id,
 			Group:        spec.group,
+			OS:           runtime.GOOS,
 			DetailCode:   ent.DetailCode,
 			State:        ent.State,
 			Action:       action,
-			NeedsRestart: spec.id == "screen_recording" && needsRestart,
+			NeedsRestart: spec.id == "screen_recording" && server.Status.NeedsRestart,
 			Busy:         ent.Busy,
 			Err:          ent.Err,
 		}
@@ -180,37 +227,30 @@ func (h *settingsHost) remoteSystemPermissionsSnapshot(target string) settingsui
 			Action:     act,
 		})
 	}
-	if strings.EqualFold(card.Capabilities.OS, "darwin") || card.Capabilities.SupportsRemoteDesktop {
-		srState := settingsui.SystemPermStateDenied
-		srAct := settingsui.SystemPermActionGuide
-		if card.Capabilities.ScreenCaptureReady {
-			srState = settingsui.SystemPermStateGranted
-			srAct = settingsui.SystemPermActionOpenSettings
-		} else {
-			pending++
+	if strings.EqualFold(card.Capabilities.OS, "darwin") {
+		// Only macOS has these two, and its Kong Server lets nobody but the
+		// person at that Mac allow them.
+		for _, perm := range []struct {
+			id    string
+			ready bool
+		}{
+			{id: "screen_recording", ready: card.Capabilities.ScreenCaptureReady},
+			{id: "accessibility", ready: card.Capabilities.AccessibilityReady},
+		} {
+			item := settingsui.SystemPermissionItem{
+				ID:     perm.id,
+				Group:  settingsui.SystemPermGroupRemote,
+				OS:     card.Capabilities.OS,
+				State:  settingsui.SystemPermStateGranted,
+				Action: settingsui.SystemPermActionNone,
+			}
+			if !perm.ready {
+				item.State = settingsui.SystemPermStateDenied
+				item.Action = settingsui.SystemPermActionOnDevice
+				pending++
+			}
+			items = append(items, item)
 		}
-		items = append(items, settingsui.SystemPermissionItem{
-			ID:     "screen_recording",
-			Group:  settingsui.SystemPermGroupRemote,
-			OS:     card.Capabilities.OS,
-			State:  srState,
-			Action: srAct,
-		})
-		axState := settingsui.SystemPermStateDenied
-		axAct := settingsui.SystemPermActionGuide
-		if card.Capabilities.AccessibilityReady {
-			axState = settingsui.SystemPermStateGranted
-			axAct = settingsui.SystemPermActionOpenSettings
-		} else {
-			pending++
-		}
-		items = append(items, settingsui.SystemPermissionItem{
-			ID:     "accessibility",
-			Group:  settingsui.SystemPermGroupRemote,
-			OS:     card.Capabilities.OS,
-			State:  axState,
-			Action: axAct,
-		})
 	}
 	for index := range items {
 		reason, running := h.remotePerms.outcome(target, items[index].ID)
@@ -240,20 +280,29 @@ func (h *settingsHost) RefreshSystemPermissionsAsync(targetServerID string) {
 func (h *settingsHost) TriggerSystemPermission(targetServerID, permID, action string) {
 	target := kit.NormalizeServerID(targetServerID)
 	if target == kit.LocalServerID {
-		h.a.shell().TriggerLocalPermission(permID, action)
+		switch permID {
+		case "screen_recording", "accessibility":
+			mode := action
+			if action == settingsui.SystemPermActionOpenSettings {
+				mode = "settings"
+			}
+			h.a.subsystems.devices.RemoteHostPermissionAction(permID, mode)
+		default:
+			h.a.shell().TriggerLocalPermission(permID, action)
+		}
+		return
+	}
+	if permID != "fskit" {
+		// Everything else is allowed at the device itself.
 		return
 	}
 	h.remotePerms.start(target, permID)
 	h.InvalidateSettingsWindow()
 	go func() {
-		wait := 20 * time.Second
-		if permID == "fskit" {
-			// The device may be holding a system prompt for the user.
-			wait = kongproto.WSFSOpenSettingsBudget
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		// The device may be holding a system prompt for the user.
+		ctx, cancel := context.WithTimeout(context.Background(), kongproto.WSFSOpenSettingsBudget)
 		defer cancel()
-		reason := h.runRemotePermissionAction(ctx, target, permID, action)
+		reason := h.openRemoteMountSettings(ctx, target)
 		mygo.RunOnMain(func() {
 			h.a.gwMgr().RefreshServerStatus()
 			h.remotePerms.finish(target, permID, reason)
@@ -262,22 +311,10 @@ func (h *settingsHost) TriggerSystemPermission(targetServerID, permID, action st
 	}()
 }
 
-// runRemotePermissionAction runs one action on a device and reports why it
-// did nothing, in words for the user. An empty result means it ran.
-func (h *settingsHost) runRemotePermissionAction(ctx context.Context, target, permID, action string) string {
-	switch permID {
-	case "fskit":
-		var out kongproto.WSFSOpenSettingsOutput
-		err := h.a.gwMgr().CallServerNode(ctx, target, "wsfs.open_settings", nil, &out)
-		return kit.MountSetupResultText(h.a.msg(), h.a.gwMgr().ServerLabelOrEmpty(target), err, out)
-	case "screen_recording", "accessibility":
-		method := "remotehost.guide"
-		if action == settingsui.SystemPermActionOpenSettings {
-			method = "remotehost.open_settings"
-		}
-		if err := h.a.gwMgr().CallServerNode(ctx, target, method, map[string]any{"permission": permID}, nil); err != nil {
-			return err.Error()
-		}
-	}
-	return ""
+// openRemoteMountSettings opens the mount setup on a device and reports why it
+// did nothing, in words for the user. An empty result means it opened.
+func (h *settingsHost) openRemoteMountSettings(ctx context.Context, target string) string {
+	var out kongproto.WSFSOpenSettingsOutput
+	err := h.a.gwMgr().CallServerNode(ctx, target, "wsfs.open_settings", nil, &out)
+	return kit.MountSetupResultText(h.a.msg(), h.a.gwMgr().ServerLabelOrEmpty(target), err, out)
 }

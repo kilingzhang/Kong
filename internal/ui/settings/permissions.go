@@ -30,7 +30,10 @@ const (
 	SystemPermActionGuide        = "guide"
 	SystemPermActionOpenSettings = "open_settings"
 	SystemPermActionInstall      = "install"
-	SystemPermActionNone         = "none"
+	// SystemPermActionOnDevice is for what only the person at that device can
+	// allow: its Kong Server refuses to start it for another device.
+	SystemPermActionOnDevice = "on_device"
+	SystemPermActionNone     = "none"
 )
 
 // SystemPermissionItem describes one OS permission row displayed on the
@@ -65,14 +68,22 @@ func (s *Controller) generalPermissionsSummaryCard(c *ui.Context, p kit.Palette,
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsDrillRow(c, "general-permissions-row", p, tx.PermTitle(), tx.PermRowDesc(), summary, func() {
 			s.NavigateSubpage("permissions")
-			s.host.RefreshSystemPermissionsAsync(s.EffectiveSettingsTarget())
+			s.host.RefreshSystemPermissionsAsync(s.permissionsTarget())
 		})
 	})
 }
 
+// permissionsTarget is the device whose permissions the page lists.
+func (s *Controller) permissionsTarget() string {
+	if !s.isNodeScopedPage("general", "permissions") {
+		return kit.LocalServerID
+	}
+	return kit.NormalizeServerID(s.EffectiveSettingsTarget())
+}
+
 func (s *Controller) generalPermissionsSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := s.host.Tx(c)
-	target := kit.NormalizeServerID(s.EffectiveSettingsTarget())
+	target := s.permissionsTarget()
 	snap := s.host.SystemPermissionsForTarget(target)
 
 	// Summary + refresh bar cleanly aligned to SettingsHeadingRow conventions.
@@ -91,7 +102,7 @@ func (s *Controller) generalPermissionsSubpage(c *ui.Context, p kit.Palette, car
 	if !snap.IsRemote {
 		s.renderPermissionGroupCard(c, permissionGroupCardOpts{
 			p: p, card: card, tx: tx, target: target, snap: snap,
-			group: SystemPermGroupMedia, heading: tx.PermGroupMedia(), first: false,
+			group: SystemPermGroupMedia, heading: permissionMediaHeading(tx, snap), first: false,
 		})
 		s.renderPermissionGroupCard(c, permissionGroupCardOpts{
 			p: p, card: card, tx: tx, target: target, snap: snap,
@@ -111,6 +122,17 @@ func permissionsSummary(tx locales.Messages, snap SystemPermissionsSnapshot) str
 	default:
 		return tx.PermSummaryAllReady()
 	}
+}
+
+// permissionMediaHeading names the group by what it holds: a computer asks for
+// the microphone only.
+func permissionMediaHeading(tx locales.Messages, snap SystemPermissionsSnapshot) string {
+	for _, item := range snap.Items {
+		if item.ID == "camera" {
+			return tx.PermGroupMedia()
+		}
+	}
+	return tx.PermMicTitle()
 }
 
 type permissionGroupCardOpts struct {
@@ -189,6 +211,12 @@ func (s *Controller) renderPermissionActionButton(
 	// A missing component cannot be enabled or requested; the one thing that
 	// helps is installing it, and only where Kong ships the installer.
 	if item.State == SystemPermStateMissing && item.Action != SystemPermActionInstall {
+		return
+	}
+	if item.Action == SystemPermActionOnDevice {
+		if dev := strings.TrimSpace(snap.TargetLabel); dev != "" {
+			ui.Text(c, tx.SettingsTargetLocalMacOnly(dev)).FontSize(11.5).TextColor(p.Muted)
+		}
 		return
 	}
 	label := permissionActionLabel(tx, snap, item)
@@ -275,12 +303,15 @@ func permissionCopy(tx locales.Messages, item SystemPermissionItem) (string, str
 	case "screen_recording":
 		desc := tx.PermScreenRecDesc()
 		if item.NeedsRestart {
-			desc = tx.RemoteDesktopNeedsRestart()
+			desc = tx.RemoteHostNeedsRestart()
 		}
 		return tx.PermScreenRecTitle(), desc
 	case "accessibility":
 		return tx.PermAccessTitle(), tx.PermAccessDesc()
 	case "local_network":
+		if strings.EqualFold(item.OS, "darwin") {
+			return tx.PermLocalNetTitle(), tx.PermLocalNetDescMac()
+		}
 		return tx.PermLocalNetTitle(), tx.PermLocalNetDesc()
 	case "microphone":
 		return tx.PermMicTitle(), tx.PermMicDesc()

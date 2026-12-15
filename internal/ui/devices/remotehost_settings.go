@@ -62,6 +62,7 @@ func (d *Controller) RemoteHostPermissionAction(perm, mode string) {
 	st.BusyPerm = perm + ":" + mode
 	busyPerm := st.BusyPerm
 	st.LastErr = ""
+	st.FailedPerm, st.PermErr = "", ""
 	gen := d.host.LocalServerSnapshot().Gen
 	d.host.InvalidateAllWindows()
 	method := "remotehost.request"
@@ -86,6 +87,7 @@ func (d *Controller) RemoteHostPermissionAction(perm, mode string) {
 			st.BusyPerm = ""
 			if err != nil {
 				st.LastErr = err.Error()
+				st.FailedPerm, st.PermErr = perm, err.Error()
 			}
 			d.EnsureRemoteHostStatus(true)
 			d.host.InvalidateAllWindows()

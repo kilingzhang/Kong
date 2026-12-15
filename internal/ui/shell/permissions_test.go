@@ -46,7 +46,7 @@ func TestPermissionFlowStatusMappingAndProbe(t *testing.T) {
 	if _, ok := perms["microphone"]; !ok {
 		t.Fatalf("expected microphone entry in LocalPermissions, got %+v", perms)
 	}
-	if _, ok := perms["camera"]; !ok {
-		t.Fatalf("expected camera entry in LocalPermissions, got %+v", perms)
+	if _, ok := perms["camera"]; ok {
+		t.Fatalf("a computer has no use for the camera, so it must not ask for it: %+v", perms)
 	}
 }

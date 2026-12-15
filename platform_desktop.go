@@ -69,6 +69,7 @@ func (a *app) openSettings() {
 		switch settingsui.Categories[a.settings.Nav.Selected].ID {
 		case "general":
 			a.shell().RefreshNotificationPermission()
+			a.subsystems.devices.EnsureRemoteHostStatus(true)
 		case "devices":
 			a.subsystems.devices.EnsureRemoteHostStatus(true)
 		}

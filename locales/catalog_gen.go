@@ -244,11 +244,11 @@ func (msgs Messages) DevicePlacementThisDevice() string {
 	return Catalog.Format(msgs.locale, "devicePlacementThisDevice", nil)
 }
 
-// DevicePlacementSubtitle says "Choose where the Agent runs. Project files stay on this Mac."
+// DevicePlacementSubtitle says "Choose where the Agent runs. Project files stay on the device they are on now."
 // in the language the app shows.
 func DevicePlacementSubtitle() string { return In(i18n.Locale()).DevicePlacementSubtitle() }
 
-// DevicePlacementSubtitle says "Choose where the Agent runs. Project files stay on this Mac."
+// DevicePlacementSubtitle says "Choose where the Agent runs. Project files stay on the device they are on now."
 // in the language of msgs.
 func (msgs Messages) DevicePlacementSubtitle() string {
 	return Catalog.Format(msgs.locale, "devicePlacementSubtitle", nil)
@@ -296,11 +296,11 @@ func (msgs Messages) DevicePlacementNoRemoteDevices() string {
 	return Catalog.Format(msgs.locale, "devicePlacementNoRemoteDevices", nil)
 }
 
-// DevicePlacementLocalHint says "Run on this Mac"
+// DevicePlacementLocalHint says "Run on this device"
 // in the language the app shows.
 func DevicePlacementLocalHint() string { return In(i18n.Locale()).DevicePlacementLocalHint() }
 
-// DevicePlacementLocalHint says "Run on this Mac"
+// DevicePlacementLocalHint says "Run on this device"
 // in the language of msgs.
 func (msgs Messages) DevicePlacementLocalHint() string {
 	return Catalog.Format(msgs.locale, "devicePlacementLocalHint", nil)
@@ -758,11 +758,11 @@ func (msgs Messages) PermFSKitTitle() string {
 	return Catalog.Format(msgs.locale, "permFSKitTitle", nil)
 }
 
-// PermFSKitDescMac says "Lets remote devices read and edit local projects without copying code (KongFSKitExtension)"
+// PermFSKitDescMac says "Lets agents on this device work on projects stored on your other devices without copying the code (Kong Remote Worksp…"
 // in the language the app shows.
 func PermFSKitDescMac() string { return In(i18n.Locale()).PermFSKitDescMac() }
 
-// PermFSKitDescMac says "Lets remote devices read and edit local projects without copying code (KongFSKitExtension)"
+// PermFSKitDescMac says "Lets agents on this device work on projects stored on your other devices without copying the code (Kong Remote Worksp…"
 // in the language of msgs.
 func (msgs Messages) PermFSKitDescMac() string {
 	return Catalog.Format(msgs.locale, "permFSKitDescMac", nil)
@@ -788,11 +788,11 @@ func (msgs Messages) PermFSKitDescMacOff() string {
 	return Catalog.Format(msgs.locale, "permFSKitDescMacOff", nil)
 }
 
-// PermFSKitDescWin says "Lets remote devices mount local projects via WinFsp without syncing code"
+// PermFSKitDescWin says "Lets agents on this device work on projects stored on your other devices through WinFsp, without copying the code"
 // in the language the app shows.
 func PermFSKitDescWin() string { return In(i18n.Locale()).PermFSKitDescWin() }
 
-// PermFSKitDescWin says "Lets remote devices mount local projects via WinFsp without syncing code"
+// PermFSKitDescWin says "Lets agents on this device work on projects stored on your other devices through WinFsp, without copying the code"
 // in the language of msgs.
 func (msgs Messages) PermFSKitDescWin() string {
 	return Catalog.Format(msgs.locale, "permFSKitDescWin", nil)
@@ -808,11 +808,11 @@ func (msgs Messages) PermFSKitDescWinMissing() string {
 	return Catalog.Format(msgs.locale, "permFSKitDescWinMissing", nil)
 }
 
-// PermFSKitDescLinux says "Lets remote devices mount local projects via FUSE3 (/dev/fuse)"
+// PermFSKitDescLinux says "Lets agents on this device work on projects stored on your other devices through FUSE3 (/dev/fuse), without copying t…"
 // in the language the app shows.
 func PermFSKitDescLinux() string { return In(i18n.Locale()).PermFSKitDescLinux() }
 
-// PermFSKitDescLinux says "Lets remote devices mount local projects via FUSE3 (/dev/fuse)"
+// PermFSKitDescLinux says "Lets agents on this device work on projects stored on your other devices through FUSE3 (/dev/fuse), without copying t…"
 // in the language of msgs.
 func (msgs Messages) PermFSKitDescLinux() string {
 	return Catalog.Format(msgs.locale, "permFSKitDescLinux", nil)
@@ -838,11 +838,11 @@ func (msgs Messages) PermScreenRecTitle() string {
 	return Catalog.Format(msgs.locale, "permScreenRecTitle", nil)
 }
 
-// PermScreenRecDesc says "Lets paired devices view this Mac's screen in Remote Desktop"
+// PermScreenRecDesc says "Lets Kong Server show this Mac's screen to your paired devices in Remote Desktop"
 // in the language the app shows.
 func PermScreenRecDesc() string { return In(i18n.Locale()).PermScreenRecDesc() }
 
-// PermScreenRecDesc says "Lets paired devices view this Mac's screen in Remote Desktop"
+// PermScreenRecDesc says "Lets Kong Server show this Mac's screen to your paired devices in Remote Desktop"
 // in the language of msgs.
 func (msgs Messages) PermScreenRecDesc() string {
 	return Catalog.Format(msgs.locale, "permScreenRecDesc", nil)
@@ -858,11 +858,11 @@ func (msgs Messages) PermAccessTitle() string {
 	return Catalog.Format(msgs.locale, "permAccessTitle", nil)
 }
 
-// PermAccessDesc says "Lets Remote Desktop control mouse and keyboard input on this Mac"
+// PermAccessDesc says "Lets Kong Server use this Mac's mouse and keyboard for Remote Desktop"
 // in the language the app shows.
 func PermAccessDesc() string { return In(i18n.Locale()).PermAccessDesc() }
 
-// PermAccessDesc says "Lets Remote Desktop control mouse and keyboard input on this Mac"
+// PermAccessDesc says "Lets Kong Server use this Mac's mouse and keyboard for Remote Desktop"
 // in the language of msgs.
 func (msgs Messages) PermAccessDesc() string {
 	return Catalog.Format(msgs.locale, "permAccessDesc", nil)
@@ -878,14 +878,24 @@ func (msgs Messages) PermLocalNetTitle() string {
 	return Catalog.Format(msgs.locale, "permLocalNetTitle", nil)
 }
 
-// PermLocalNetDesc says "Discovers your paired devices on LAN (triggered by macOS on first scan)"
+// PermLocalNetDesc says "Lets Kong find your other devices on the local network. The system asks the first time Kong looks."
 // in the language the app shows.
 func PermLocalNetDesc() string { return In(i18n.Locale()).PermLocalNetDesc() }
 
-// PermLocalNetDesc says "Discovers your paired devices on LAN (triggered by macOS on first scan)"
+// PermLocalNetDesc says "Lets Kong find your other devices on the local network. The system asks the first time Kong looks."
 // in the language of msgs.
 func (msgs Messages) PermLocalNetDesc() string {
 	return Catalog.Format(msgs.locale, "permLocalNetDesc", nil)
+}
+
+// PermLocalNetDescMac says "Lets Kong Server find your other devices on the local network. macOS asks the first time it looks."
+// in the language the app shows.
+func PermLocalNetDescMac() string { return In(i18n.Locale()).PermLocalNetDescMac() }
+
+// PermLocalNetDescMac says "Lets Kong Server find your other devices on the local network. macOS asks the first time it looks."
+// in the language of msgs.
+func (msgs Messages) PermLocalNetDescMac() string {
+	return Catalog.Format(msgs.locale, "permLocalNetDescMac", nil)
 }
 
 // PermMicTitle says "Microphone"
@@ -27878,11 +27888,11 @@ func (msgs Messages) RemoteDesktopPermissionTitle() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopPermissionTitle", nil)
 }
 
-// RemoteDesktopPermissionDetail says "Allow Kong to record the screen and control input on that computer, then try again."
+// RemoteDesktopPermissionDetail says "On that computer, open Kong Settings > General > System Permissions and allow Kong Server to record the screen and co…"
 // in the language the app shows.
 func RemoteDesktopPermissionDetail() string { return In(i18n.Locale()).RemoteDesktopPermissionDetail() }
 
-// RemoteDesktopPermissionDetail says "Allow Kong to record the screen and control input on that computer, then try again."
+// RemoteDesktopPermissionDetail says "On that computer, open Kong Settings > General > System Permissions and allow Kong Server to record the screen and co…"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopPermissionDetail() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopPermissionDetail", nil)
@@ -29216,13 +29226,13 @@ func (msgs Messages) RemoteDesktopSwitching() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopSwitching", nil)
 }
 
-// RemoteDesktopAccessibilityNeeded says "Allow Kong to control input on that computer."
+// RemoteDesktopAccessibilityNeeded says "Allow Kong Server to control input on that computer."
 // in the language the app shows.
 func RemoteDesktopAccessibilityNeeded() string {
 	return In(i18n.Locale()).RemoteDesktopAccessibilityNeeded()
 }
 
-// RemoteDesktopAccessibilityNeeded says "Allow Kong to control input on that computer."
+// RemoteDesktopAccessibilityNeeded says "Allow Kong Server to control input on that computer."
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopAccessibilityNeeded() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopAccessibilityNeeded", nil)
@@ -30208,13 +30218,13 @@ func (msgs Messages) RemoteDesktopAppNoticeVirtualDisplayFailed() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeVirtualDisplayFailed", nil)
 }
 
-// RemoteDesktopAppNoticeAccessibility says "Allow Kong to control input on that computer to arrange and control windows."
+// RemoteDesktopAppNoticeAccessibility says "Allow Kong Server to control input on that computer to arrange and control windows."
 // in the language the app shows.
 func RemoteDesktopAppNoticeAccessibility() string {
 	return In(i18n.Locale()).RemoteDesktopAppNoticeAccessibility()
 }
 
-// RemoteDesktopAppNoticeAccessibility says "Allow Kong to control input on that computer to arrange and control windows."
+// RemoteDesktopAppNoticeAccessibility says "Allow Kong Server to control input on that computer to arrange and control windows."
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopAppNoticeAccessibility() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeAccessibility", nil)

@@ -10,9 +10,10 @@ import (
 
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"kong/internal/kongproto"
+	"kong/internal/ui/kit"
 )
 
-// PermissionEntry describes the live state of one local OS permission.
+// PermissionEntry describes the live state of one OS permission on this device.
 type PermissionEntry struct {
 	ID         string
 	State      string // "granted" | "not_determined" | "denied" | "on_demand" | "unsupported"
@@ -22,7 +23,9 @@ type PermissionEntry struct {
 }
 
 // PermissionRuntime holds cached passive permission probes and active request
-// / System Settings guide workflows for the local client app.
+// / System Settings guide workflows for the permissions this app uses itself.
+// Screen Recording and Accessibility are not among them: Kong Server captures
+// the screen and sends input, so it checks and guides both (remotehost.status).
 type PermissionRuntime struct {
 	Mu       sync.Mutex
 	Inited   bool
@@ -104,16 +107,21 @@ func (ctl *Controller) probeLocalPermissionEntries() map[string]PermissionEntry 
 	out := make(map[string]PermissionEntry, 8)
 	out["fskit"] = probeLocalWorkspaceMountPermission()
 
-	if runtime.GOOS == "darwin" {
-		out["screen_recording"] = checkPermissionFlowEntry("screen_recording", permissionflow.ScreenRecording)
-		out["accessibility"] = checkPermissionFlowEntry("accessibility", permissionflow.Accessibility)
-	}
 	if runtime.GOOS == "darwin" || runtime.GOOS == "ios" {
 		out["local_network"] = PermissionEntry{ID: "local_network", State: "on_demand"}
 	}
 	out["microphone"] = checkPermissionFlowEntry("microphone", permissionflow.Microphone)
-	out["camera"] = checkPermissionFlowEntry("camera", permissionflow.Camera)
+	if !kit.PlatformDesktop {
+		// Only the phone app scans codes and takes photos. A computer has no
+		// use for the camera, and the signed Mac app could not be granted it.
+		out["camera"] = checkPermissionFlowEntry("camera", permissionflow.Camera)
+	}
 
+	if runtime.GOOS == "ios" {
+		// The notices service exists on the Mac only.
+		out["notifications"] = checkPermissionFlowEntry("notifications", permissionflow.Notifications)
+		return out
+	}
 	notifState, _, notifErr := ctl.NotificationPermission()
 	out["notifications"] = normalizeNotificationPermissionEntry(notifState, notifErr)
 	return out
@@ -144,7 +152,7 @@ func permissionFlowStatusString(st permissionflow.Status) string {
 }
 
 func normalizeNotificationPermissionEntry(state string, err error) PermissionEntry {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "ios" {
+	if runtime.GOOS != "darwin" {
 		return PermissionEntry{ID: "notifications", State: "unsupported"}
 	}
 	ent := PermissionEntry{ID: "notifications"}
@@ -193,11 +201,13 @@ func (ctl *Controller) TriggerLocalPermission(id, action string) {
 		ctl.triggerLocalFSKitAction()
 		return
 	case "local_network":
-		ctl.openLocalSystemSettingsPane("local_network", "local-network")
+		ctl.openLocalNetworkSettings()
 		return
 	case "notifications":
-		ctl.triggerLocalNotificationPermission(action)
-		return
+		if runtime.GOOS != "ios" {
+			ctl.triggerLocalNotificationPermission(action)
+			return
+		}
 	}
 	pf, ok := mapPermissionFlowTarget(id)
 	if !ok {
@@ -227,36 +237,41 @@ func (ctl *Controller) TriggerLocalPermission(id, action string) {
 
 func mapPermissionFlowTarget(id string) (permissionflow.Permission, bool) {
 	switch id {
-	case "screen_recording":
-		return permissionflow.ScreenRecording, true
-	case "accessibility":
-		return permissionflow.Accessibility, true
 	case "microphone":
 		return permissionflow.Microphone, true
 	case "camera":
 		return permissionflow.Camera, true
+	case "notifications":
+		return permissionflow.Notifications, true
 	default:
 		return "", false
 	}
 }
 
-func (ctl *Controller) openLocalSystemSettingsPane(id, pane string) {
+func (ctl *Controller) openLocalNetworkSettings() {
+	const id = "local_network"
 	ctl.setPermissionBusy(id, true, "")
 	go func() {
-		var err error
-		if svc, sErr := ctl.notificationService(); sErr == nil && svc != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			err = svc.OpenSystemSettingsPane(ctx, pane)
-			cancel()
-		} else {
-			err = sErr
-		}
 		errMsg := ""
-		if err != nil {
+		if err := ctl.openLocalNetworkSettingsPage(); err != nil {
 			errMsg = err.Error()
 		}
 		ctl.setPermissionBusy(id, false, errMsg)
 	}()
+}
+
+func (ctl *Controller) openLocalNetworkSettingsPage() error {
+	if runtime.GOOS == "ios" {
+		// iOS keeps every switch of an app, this one included, on one page.
+		return permissionflow.OpenSettings(permissionflow.Notifications)
+	}
+	svc, err := ctl.notificationService()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return svc.OpenSystemSettingsPane(ctx, "local-network")
 }
 
 func (ctl *Controller) triggerLocalNotificationPermission(action string) {

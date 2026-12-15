@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -243,5 +244,105 @@ func TestPermissionCopyNamesTheSwitchOnlyWhileOff(t *testing.T) {
 	linux.OS = "linux"
 	if _, desc := permissionCopy(tx, linux); desc != tx.PermFSKitDescLinux() {
 		t.Fatalf("Linux without a working mount is described by %q", desc)
+	}
+}
+
+// Kong Server refuses to ask for the screen and input permissions for another
+// device, so a paired Mac must not offer a button that can only fail.
+func TestPairedMacNamesTheDeviceInsteadOfOfferingAButton(t *testing.T) {
+	tx := locales.In("en")
+	p := kit.Colors(false)
+	ctrl := New(&permFakeHost{
+		fakeHost: newFakeHost(),
+		tx:       tx,
+		snap: SystemPermissionsSnapshot{
+			TargetServerID: "host:mac-mini", TargetLabel: "Mac mini", IsRemote: true, PendingCount: 1,
+			Items: []SystemPermissionItem{
+				{ID: "screen_recording", Group: SystemPermGroupRemote, OS: "darwin", State: SystemPermStateDenied, Action: SystemPermActionOnDevice},
+				{ID: "accessibility", Group: SystemPermGroupRemote, OS: "darwin", State: SystemPermStateGranted, Action: SystemPermActionNone},
+			},
+		},
+		onTrigger: func(target, permID, action string) { t.Errorf("asked %s for %s (%s)", target, permID, action) },
+	})
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		ui.Column(c).FillWidth().Padding(20).Children(func() {
+			ctrl.generalPermissionsSubpage(c, p, p.SurfaceRaised)
+		})
+	}, 820, 400, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	if !tester.HasText(tx.SettingsTargetLocalMacOnly("Mac mini")) {
+		t.Fatalf("the row must say where to allow it; texts=%v", tester.Texts())
+	}
+	for _, label := range []string{tx.PermActionGuide(), tx.PermActionRequest(), tx.PermActionOpenSettings()} {
+		if slices.Contains(tester.Texts(), label) {
+			t.Fatalf("a paired Mac offers %q, which its server refuses; texts=%v", label, tester.Texts())
+		}
+	}
+}
+
+// The "local" target of a phone is the computer it is connected to, so a phone
+// that lists its own permissions must not file them under a computer's name.
+func TestPhoneListsItsOwnPermissionsOnly(t *testing.T) {
+	host := newFakeHost()
+	ctrl := New(host)
+	ctrl.Scope.TargetServerID = "host:mac-mini"
+	if got := ctrl.permissionsTarget(); got != "host:mac-mini" || !ctrl.isNodeScopedPage("general", "permissions") {
+		t.Fatalf("a computer shows the device picked in the header, got %q", got)
+	}
+	host.desktop = false
+	if got := ctrl.permissionsTarget(); got != kit.LocalServerID || ctrl.isNodeScopedPage("general", "permissions") {
+		t.Fatalf("a phone shows its own permissions and no device to pick, got %q", got)
+	}
+	if !ctrl.isNodeScopedPage("devices", "") {
+		t.Fatal("a phone still picks a device on the Devices page")
+	}
+}
+
+func TestPermissionCopyNamesTheProgramThatHoldsTheGrant(t *testing.T) {
+	for _, locale := range []string{"en", "zh-Hans"} {
+		tx := locales.In(locale)
+		for _, id := range []string{"screen_recording", "accessibility", "local_network"} {
+			if _, desc := permissionCopy(tx, SystemPermissionItem{ID: id, OS: "darwin"}); !strings.Contains(desc, "Kong Server") {
+				t.Errorf("%s: macOS lists %s under Kong Server, the row says %q", locale, id, desc)
+			}
+		}
+		if _, desc := permissionCopy(tx, SystemPermissionItem{ID: "local_network", OS: "ios"}); strings.Contains(desc, "Kong Server") {
+			t.Errorf("%s: a phone has no Kong Server, the row says %q", locale, desc)
+		}
+		for name, text := range map[string]string{
+			"permission stage": tx.RemoteDesktopPermissionDetail(),
+			"control detail":   tx.RemoteDesktopAccessibilityNeeded(),
+			"app notice":       tx.RemoteDesktopAppNoticeAccessibility(),
+		} {
+			if !strings.Contains(text, "Kong Server") {
+				t.Errorf("%s: the remote desktop %s asks to allow the wrong program: %q", locale, name, text)
+			}
+		}
+	}
+}
+
+func TestWindowsSharedDesktopPageShowsNoMacOnlySettings(t *testing.T) {
+	tx := locales.In("en")
+	autoUnlock := locales.Catalog.Format("en", "remoteHostAutoUnlock", nil)
+	render := func(platform string) *ui.Tester {
+		host := newFakeHost()
+		ctrl := New(&permFakeHost{fakeHost: host, tx: tx})
+		ctrl.RemoteDeviceSettings("host:pc").RemoteHost = kongproto.RemoteHostStatus{
+			Platform:        platform,
+			ScreenRecording: kongproto.RemoteHostPermissionGranted, Accessibility: kongproto.RemoteHostPermissionGranted,
+		}
+		p := kit.Colors(false)
+		return ui.NewTesterWith(func(c *ui.Context) {
+			ui.Column(c).FillWidth().Padding(20).Children(func() {
+				ctrl.RenderRemoteNodeSharedDesktopSubpage(c, p, p.SurfaceRaised, "host:pc")
+			})
+		}, 820, 700, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	}
+	mac := render("darwin")
+	if !mac.HasText(autoUnlock) || !mac.HasText(tx.SettingsTargetLocalMacOnlyHint()) {
+		t.Fatalf("a Mac shows auto-unlock and where to approve it; texts=%v", mac.Texts())
+	}
+	pc := render("windows")
+	if pc.HasText(autoUnlock) || pc.HasText(tx.SettingsTargetLocalMacOnlyHint()) {
+		t.Fatalf("a Windows PC shows settings only a Mac has; texts=%v", pc.Texts())
 	}
 }

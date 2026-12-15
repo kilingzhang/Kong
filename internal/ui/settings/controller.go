@@ -106,14 +106,16 @@ func categoryIcon(c *ui.Context, category Category, size float32) {
 	ui.Image(c, kit.KubaiIcon(category.ID)).Size(size, size).Shrink(0)
 }
 
-// IsNodeScopedPage reports whether the active settings page configures
+// isNodeScopedPage reports whether the active settings page configures
 // node-scoped backend/device state rather than purely local client preferences.
-func IsNodeScopedPage(catID, subpage string) bool {
+func (s *Controller) isNodeScopedPage(catID, subpage string) bool {
 	switch catID {
 	case "devices", "agents", "scheduled_tasks", "tools", "advanced":
 		return true
 	case "general":
-		return subpage == "permissions"
+		// A phone lists its own permissions, so it offers no computer to pick:
+		// its "local" target is the computer it is connected to.
+		return subpage == "permissions" && s.host.PlatformDesktop()
 	case "sessions":
 		return subpage == ResourceProtectionPage || subpage == "import_history" || subpage == "worktrees" || subpage == "archive"
 	default:

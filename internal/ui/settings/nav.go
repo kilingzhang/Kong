@@ -572,7 +572,7 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 			ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 		}
 		ui.Box(c).Grow(1)
-		if IsNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && len(s.SettingsDeviceTargets(tx)) > 1 {
+		if s.isNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && len(s.SettingsDeviceTargets(tx)) > 1 {
 			s.RenderSettingsTargetHeaderPill(c, p, tx)
 		}
 		if Categories[s.Nav.Selected].ID == "general" && s.Nav.Subpage == "shortcuts" {
@@ -788,7 +788,7 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 			ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(17).FontWeight(600).
 				TextColor(p.Text).SingleLine().Ellipsis("…")
 		}
-		if opts.stacked && !s.Nav.ShowCategories && IsNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && len(s.SettingsDeviceTargets(tx)) > 1 {
+		if opts.stacked && !s.Nav.ShowCategories && s.isNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && len(s.SettingsDeviceTargets(tx)) > 1 {
 			s.RenderSettingsTargetHeaderPill(c, p, tx)
 		} else {
 			kit.SettingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {

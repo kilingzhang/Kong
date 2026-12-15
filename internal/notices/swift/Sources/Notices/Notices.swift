@@ -41,7 +41,6 @@ final class NativeService: Service {
         case "local-network":
             candidates = [
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
-                "x-apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork",
             ]
         default:
             candidates = [

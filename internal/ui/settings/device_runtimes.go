@@ -632,7 +632,7 @@ func (s *Controller) RenderSettingsTargetBanner(c *ui.Context, p kit.Palette, ca
 	if s.Nav.Selected >= 0 && s.Nav.Selected < len(Categories) {
 		catID = Categories[s.Nav.Selected].ID
 	}
-	if !IsNodeScopedPage(catID, s.Nav.Subpage) {
+	if !s.isNodeScopedPage(catID, s.Nav.Subpage) {
 		return
 	}
 	target := s.EffectiveSettingsTarget()
@@ -697,6 +697,8 @@ func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.P
 	}
 	disabled := !connected || st.FormState.Busy
 	devLabel := s.SettingsTargetLabel(tx, serverID)
+	// Auto-unlock and the approvals the footnote explains exist on a Mac only.
+	isWindowsHost := strings.EqualFold(strings.TrimSpace(st.RemoteHost.Platform), "windows")
 
 	kit.SettingsHeading(c, p, tx.SettingsRemoteSharingHeading(devLabel), true)
 	kit.SettingsCard(c, card, func() {
@@ -745,25 +747,27 @@ func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.P
 				})
 		})
 		kit.SettingsRule(c, p)
-		autoUnlock := st.RemoteHost.AutoUnlockEnabled
-		autoUnlockDetail := rhText("AutoUnlockDetail")
-		if st.RemoteHost.AutoUnlockPasswordSet {
-			if st.RemoteHost.AutoUnlockEnabled {
-				autoUnlockDetail = rhText("AutoUnlockReady")
+		if !isWindowsHost {
+			autoUnlock := st.RemoteHost.AutoUnlockEnabled
+			autoUnlockDetail := rhText("AutoUnlockDetail")
+			if st.RemoteHost.AutoUnlockPasswordSet {
+				if st.RemoteHost.AutoUnlockEnabled {
+					autoUnlockDetail = rhText("AutoUnlockReady")
+				}
+			} else {
+				autoUnlockDetail = tx.SettingsTargetLocalMacOnly(devLabel)
 			}
-		} else {
-			autoUnlockDetail = tx.SettingsTargetLocalMacOnly(devLabel)
+			kit.SettingsRow(c, p, rhText("AutoUnlock"), autoUnlockDetail, func() {
+				kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-unlock-"+serverID), &autoUnlock).
+					Label(rhText("AutoUnlock")).
+					Disabled(disabled || st.RemoteHostBusy || !st.RemoteHost.AutoUnlockPasswordSet).
+					OnChange(func() {
+						v := autoUnlock
+						s.RemoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &v})
+					})
+			})
+			kit.SettingsRule(c, p)
 		}
-		kit.SettingsRow(c, p, rhText("AutoUnlock"), autoUnlockDetail, func() {
-			kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-unlock-"+serverID), &autoUnlock).
-				Label(rhText("AutoUnlock")).
-				Disabled(disabled || st.RemoteHostBusy || !st.RemoteHost.AutoUnlockPasswordSet).
-				OnChange(func() {
-					v := autoUnlock
-					s.RemoteServerConfigureUnlock(serverID, kongproto.RemoteHostUnlockConfig{AutoUnlockEnabled: &v})
-				})
-		})
-		kit.SettingsRule(c, p)
 		autoLock := st.RemoteHost.AutoLockOnDisconnect
 		kit.SettingsRow(c, p, rhText("AutoLockOnDisconnect"), rhText("AutoLockOnDisconnectDetail"), func() {
 			kit.SettingsSwitchKeyed(c.Key("remote-rh-auto-lock-"+serverID), &autoLock).
@@ -782,5 +786,7 @@ func (s *Controller) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.P
 			})
 		}
 	})
-	kit.SettingsFootnote(c, p, tx.SettingsTargetLocalMacOnlyHint())
+	if !isWindowsHost {
+		kit.SettingsFootnote(c, p, tx.SettingsTargetLocalMacOnlyHint())
+	}
 }

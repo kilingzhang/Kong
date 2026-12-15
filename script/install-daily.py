@@ -82,8 +82,6 @@ def verify_candidate(bundle, installed_info, needs_profile):
         raise RuntimeError("Expected a complete, non-E2E Kong bundle from build-creation-bundle.sh")
     if not str(info.get("NSMicrophoneUsageDescription", "")).strip():
         raise RuntimeError("The candidate Kong.app does not explain microphone access")
-    if not str(info.get("NSCameraUsageDescription", "")).strip():
-        raise RuntimeError("The candidate Kong.app does not explain camera access")
     if not str(info.get("NSLocalNetworkUsageDescription", "")).strip():
         raise RuntimeError("The candidate Kong.app does not explain local network access")
     if "_kong._tcp" not in info.get("NSBonjourServices", []):
