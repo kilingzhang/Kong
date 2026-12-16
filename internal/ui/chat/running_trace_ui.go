@@ -666,7 +666,7 @@ func (a *Controller) renderFocusedTraceMainRow(c *ui.Context, o focusedTraceMain
 	sessionID := a.agentBlockSessionID(blockID)
 	ui.Row(c.Key("timeline-row-wrap-" + ephemeralKey)).FillWidth().MinWidth(0).Children(func() {
 		ephRow := ui.ButtonBase(c.Key("timeline-row-"+ephemeralKey)).Grow(1).MinWidth(0).
-			MinHeight(kit.WorkspaceControlSize(c, 26)).
+			MinHeight(kit.TraceRowSize(c, 26)).
 			Padding(2, 6, 2, 4).Margin(0, -6, 0, -4).Radius(7).Gap(4).
 			AlignItems(ui.Center).Justify(ui.Start).Label(accessLabel)
 		TrackAgentDisclosureAnchor(pv, "timeline-row:"+ephemeralKey, ephRow)
@@ -922,7 +922,7 @@ func (a *Controller) renderAgentFocusedUpdatesGroup(
 	ui.Column(c.Key("timeline-group-" + updatesKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		var updatesProg float32
 		ui.Row(c.Key("timeline-row-wrap-" + updatesKey)).FillWidth().MinWidth(0).Children(func() {
-			row := ui.ButtonBase(c.Key("timeline-row-"+updatesKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
+			row := ui.ButtonBase(c.Key("timeline-row-"+updatesKey)).MaxWidthPercent(100).MinHeight(kit.TraceRowSize(c, 26)).
 				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				MinWidth(0).Shrink(1).Label(updatesLabel)
 			TrackAgentDisclosureAnchor(pv, "timeline-row:"+updatesKey, row)

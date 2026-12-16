@@ -126,7 +126,7 @@ func (a *Controller) renderAgentThoughtDisclosure(
 	ui.Column(c.Key("timeline-group-" + stateKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		var rowProg float32
 		ui.Row(c.Key("timeline-row-wrap-" + stateKey)).FillWidth().MinWidth(0).Children(func() {
-			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
+			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(kit.TraceRowSize(c, 26)).
 				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				MinWidth(0).Shrink(1).Label(label)
 			TrackAgentDisclosureAnchor(pv, "thought:"+stateKey, row)
@@ -545,7 +545,7 @@ func (a *Controller) renderAgentTimelineToolsGroup(c *ui.Context, tc AgentTimeli
 	ui.Column(c.Key("timeline-group-" + stateKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
 		var rowProg float32
 		ui.Row(c.Key("timeline-row-wrap-" + stateKey)).FillWidth().MinWidth(0).Children(func() {
-			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
+			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(kit.TraceRowSize(c, 26)).
 				Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 				MinWidth(0).Shrink(1).Label(accessLabel)
 			TrackAgentDisclosureAnchor(pv, "group:"+stateKey, row)

@@ -390,15 +390,15 @@ func (a *Controller) renderAgentTraceToolStepHeader(c *ui.Context, args AgentTra
 	declined := item.Status == "declined" || item.Status == "interrupted"
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	stepFont := a.Host.ScaledDocFont(13.5)
-	minHeight := kit.WorkspaceControlSize(c, 26)
+	minHeight := kit.TraceRowSize(c, 26)
 	padY, padL, padR, marginL, marginR := float32(3), float32(6), float32(8), float32(-6), float32(0)
 	if args.focusedGutter {
 		stepFont = max(12.0, a.Host.ScaledDocFont(12.5))
-		minHeight = kit.WorkspaceControlSize(c, 24)
+		minHeight = kit.TraceRowSize(c, 24)
 		padY, padL, padR, marginL, marginR = 2, 4, 6, -4, -6
 	} else if args.drawerCompact {
 		stepFont = max(12.0, a.Host.ScaledDocFont(12.5))
-		minHeight = kit.WorkspaceControlSize(c, 23)
+		minHeight = kit.TraceRowSize(c, 23)
 		padY, padL, padR, marginL, marginR = 2, 6, 6, -6, -6
 	}
 	confirmKey := blockID + ":cmd:" + item.ID

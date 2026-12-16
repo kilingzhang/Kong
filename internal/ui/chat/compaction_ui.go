@@ -204,7 +204,7 @@ func (a *Controller) renderAgentInlineCompactionRow(c *ui.Context, tc AgentTimel
 		textColor = tc.P.Danger
 	}
 	ui.Row(c.Key("compaction-inline-" + key)).FillWidth().MinWidth(0).
-		MinHeight(kit.WorkspaceControlSize(c, 22)).Padding(2, 0, 2, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+		MinHeight(kit.TraceRowSize(c, 22)).Padding(2, 0, 2, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 		drawCompactIcon := func(iconSize float32) {
 			switch {
 			case running:

@@ -372,7 +372,7 @@ func (a *Controller) renderRunningTurnTrace(
 		if a.prefs.Developer.ExpandDetailedSteps {
 			liveCol = kit.AgentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+				MinHeight(kit.TraceRowSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 				RenderAgentTimelineLoader(c, kit.FirstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
 				labelmotion.RenderMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol,
 					kit.AgentShimmerStyle(t.Dark, p, liveCol, true, disableMotion)).Shrink(1)
@@ -383,7 +383,7 @@ func (a *Controller) renderRunningTurnTrace(
 		shimmerStyle.Weight = 500
 		ui.Row(c.Key("trace-live-wrap-" + traceKey)).FillWidth().MinWidth(0).Children(func() {
 			ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).Grow(1).
-				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(2, 6, 2, 4).Margin(0, -6, 0, -4).Radius(7).Gap(4).AlignItems(ui.Center).Children(func() {
+				MinHeight(kit.TraceRowSize(c, 26)).Padding(2, 6, 2, 4).Margin(0, -6, 0, -4).Radius(7).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderAgentTimelineGutterLoader(c, kit.FirstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
 				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
 					labelmotion.RenderMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, liveCol, shimmerStyle).Shrink(1)
@@ -421,7 +421,7 @@ func (a *Controller) renderRunningTurnTrace(
 		if !slices.ContainsFunc(groups, func(g AgentTimelineGroup) bool { return g.Running }) {
 			workCol := kit.AgentTraceLabelColor(t.Dark, p, false)
 			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
-				MinHeight(kit.WorkspaceControlSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
+				MinHeight(kit.TraceRowSize(c, 26)).Padding(3, 0, 3, 0).Gap(4).AlignItems(ui.Center).Children(func() {
 				RenderAgentTimelineLoader(c, kit.FirstNonEmptyString(sessionID, a.agentBlockSessionID(blockID)), traceFont, t.Dark, p, disableMotion)
 				labelmotion.RenderMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, workCol,
 					kit.AgentShimmerStyle(t.Dark, p, workCol, true, disableMotion)).Shrink(1)
@@ -581,7 +581,7 @@ func (a *Controller) renderWorkedForDisclosure(
 				accessLabel += " " + compactionSuffix
 			}
 			ui.Row(c.Key("worked-for-wrap-" + traceKey)).FillWidth().MinWidth(0).Children(func() {
-				row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).MaxWidthPercent(100).MinHeight(kit.WorkspaceControlSize(c, 26)).
+				row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).MaxWidthPercent(100).MinHeight(kit.TraceRowSize(c, 26)).
 					Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
 					MinWidth(0).Shrink(1).Label(accessLabel)
 				TrackAgentDisclosureAnchor(pv, "worked:"+traceKey, row)

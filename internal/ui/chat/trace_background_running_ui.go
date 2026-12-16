@@ -31,11 +31,11 @@ func (a *Controller) renderAgentBackgroundRunningSection(
 
 	disableMotion := a.Host.AgentMotionDisabled(c)
 	traceFont := a.Host.ScaledDocFont(13.5)
-	minHeight := kit.WorkspaceControlSize(c, 26)
+	minHeight := kit.TraceRowSize(c, 26)
 	padY, padL, padR, marginL, marginR := float32(3), float32(6), float32(8), float32(-6), float32(0)
 	if focusedGutter {
 		traceFont = max(12.0, a.Host.ScaledDocFont(12.5))
-		minHeight = kit.WorkspaceControlSize(c, 24)
+		minHeight = kit.TraceRowSize(c, 24)
 		padY, padL, padR, marginL, marginR = 2, 4, 6, -4, -6
 	}
 	gs := sv.TimelineGroupState(stateKey)

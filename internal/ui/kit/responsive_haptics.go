@@ -152,6 +152,20 @@ func WorkspaceControlSize(c *ui.Context, standard float32) float32 {
 	return standard
 }
 
+// TraceRowTouchHeight is the minimum height of a row in the work timeline
+// (steps, thoughts, compaction) on touch screens. These rows stack in a dense
+// list, so the full MinTouchTarget would leave gaps wider than the text.
+const TraceRowTouchHeight = 32
+
+// TraceRowSize is WorkspaceControlSize for timeline rows: touch screens get
+// TraceRowTouchHeight instead of MinTouchTarget.
+func TraceRowSize(c *ui.Context, standard float32) float32 {
+	if UsesTouchControls(c) {
+		return max(standard, TraceRowTouchHeight)
+	}
+	return standard
+}
+
 const (
 	GestureSheetDismissDist     = float32(110)
 	GestureSheetExpandThreshold = float32(44)
