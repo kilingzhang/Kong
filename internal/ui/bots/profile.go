@@ -15,8 +15,13 @@ import (
 // screen, its routines, and whether it may notify. On the Mac it is a column
 // next to the chat, on the phone a page from below.
 
-// ProfileWidth is the width of the profile next to a chat.
-const ProfileWidth = float32(290)
+const (
+	// ProfileWidth is the width of the profile next to a chat.
+	ProfileWidth = float32(290)
+	// routineWidth is its width with a routine, which has more to read and to
+	// write.
+	routineWidth = float32(400)
+)
 
 // pageState is what one Bot's profile shows: the Bot, or one of its routines.
 type pageState struct {
@@ -25,7 +30,12 @@ type pageState struct {
 	saving    bool
 	editErr   string
 	scroll    ui.ScrollState
+	view      ui.Rect  // where the page shows, as of the last frame
 	testing   []string // routines whose test run is starting
+	// drafts are the routines the user is changing, and wholeText unfolds a
+	// long instruction.
+	drafts    map[string]*routineEdit
+	wholeText bool
 
 	detail        agentproto.BotRoutineDetail
 	detailFor     string // what detail was loaded for
@@ -34,7 +44,7 @@ type pageState struct {
 
 // showRoutine switches between the Bot and one of its routines.
 func (st *pageState) showRoutine(id string) {
-	st.routineID, st.detail, st.detailFor, st.scroll = id, agentproto.BotRoutineDetail{}, "", ui.ScrollState{}
+	st.routineID, st.detail, st.detailFor, st.scroll, st.wholeText = id, agentproto.BotRoutineDetail{}, "", ui.ScrollState{}, false
 }
 
 func pageKey(e agentchat.BotEntry) string { return e.ServerID + "/" + e.ID }
@@ -42,7 +52,7 @@ func pageKey(e agentchat.BotEntry) string { return e.ServerID + "/" + e.ID }
 func (ctl *Controller) page(e agentchat.BotEntry) *pageState {
 	st := ctl.pages[pageKey(e)]
 	if st == nil {
-		st = &pageState{}
+		st = &pageState{drafts: map[string]*routineEdit{}}
 		ctl.pages[pageKey(e)] = st
 	}
 	return st
@@ -106,13 +116,22 @@ func (ctl *Controller) RenderProfile(c *ui.Context, p kit.Palette, chatSessionID
 	if kit.IsPhoneWorkspace(c) {
 		width, _ = c.Size()
 	}
-	ui.Box(c.Key("bot-profile-" + pageKey(e))).Fill().Children(func() {
-		ui.Scroll(c.Key("bot-profile-body-" + st.routineID)).TrackScroll(&st.scroll).Fill().Children(func() {
-			ui.Column(c).FillWidth().Padding(12, 16, 24, 16).Children(func() {
+	draft := st.drafts[st.routineID]
+	ui.Column(c.Key("bot-profile-" + pageKey(e))).Fill().Children(func() {
+		top := float32(12)
+		if st.routineID != "" {
+			top = 4
+			ctl.renderRoutineBar(c, p, tx, e, st)
+		}
+		body := ui.Scroll(c.Key("bot-profile-body-" + st.routineID)).TrackScroll(&st.scroll).FillWidth().Grow(1).MinHeight(0)
+		st.view = body.LayoutBounds()
+		body.Children(func() {
+			ui.Column(c).FillWidth().Padding(top, 16, 24, 16).Children(func() {
 				switch {
+				case draft != nil:
+					ctl.renderRoutineEdit(c, p, tx, e, st, draft)
 				case st.routineID != "":
-					ui.Column(c).FillWidth().Padding(2, 64, 0, 0).Children(func() { ctl.renderRoutineHead(c, p, tx, e, st) })
-					ui.Column(c).FillWidth().Gap(18).Padding(14, 0, 0, 0).Children(func() { ctl.renderRoutinePage(c, p, tx, e, st) })
+					ui.Column(c).FillWidth().Gap(20).Children(func() { ctl.renderRoutinePage(c, p, tx, e, st) })
 				case st.edit != nil:
 					ctl.renderEditLook(c, p, tx, e, st, width-32)
 				default:
@@ -123,6 +142,9 @@ func (ctl *Controller) RenderProfile(c *ui.Context, p kit.Palette, chatSessionID
 				}
 			})
 		})
+		if draft != nil {
+			ctl.renderRoutineSave(c, p, tx, e, st, draft)
+		}
 		ctl.renderProfileButtons(c, p, tx, e, st)
 	})
 }
@@ -130,9 +152,16 @@ func (ctl *Controller) RenderProfile(c *ui.Context, p kit.Palette, chatSessionID
 // renderProfileButtons puts the menu and the close button over the corner.
 func (ctl *Controller) renderProfileButtons(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
 	ui.Row(c.Key("bot-profile-buttons")).Absolute().Top(10).Right(10).Gap(2).Children(func() {
-		if st.edit == nil && st.routineID == "" {
-			more := ctl.quietButton(c, p, "bot-profile-more", tx.BotsMoreActions(e.Name), kit.RDMoreIcon)
-			ctl.host.AttachAdaptiveMenuButtonLazy(c, p, more, "bot-profile-menu-"+pageKey(e), e.Name, func() []kit.ActionSheetItem { return ctl.MenuItems(tx, e) })
+		name, items := e.Name, func() []kit.ActionSheetItem { return ctl.MenuItems(tx, e) }
+		i := st.openRoutine(e)
+		gone := st.routineID != "" && i < 0 // the Bot's menu would look like the routine's
+		if i >= 0 {
+			r := e.Routines[i]
+			name, items = r.Name, func() []kit.ActionSheetItem { return ctl.routineMenuItems(tx, e, r) }
+		}
+		if st.edit == nil && st.drafts[st.routineID] == nil && !gone {
+			more := ctl.quietButton(c, p, "bot-profile-more", tx.BotsMoreActions(name), kit.RDMoreIcon)
+			ctl.host.AttachAdaptiveMenuButtonLazy(c, p, more, "bot-profile-menu-"+pageKey(e)+st.routineID, name, items)
 		}
 		ctl.quietButton(c, p, "bot-profile-close", tx.BotsProfileClose(), kit.CloseIcon).OnClick(func() {
 			ctl.host.TouchHapticSelection(c)
@@ -297,7 +326,7 @@ func (ctl *Controller) renderPreview(c *ui.Context, p kit.Palette, tx locales.Me
 	ui.Column(c.Key("bot-screen")).FillWidth().Padding(16, 0, 0, 0).Gap(7).Children(func() {
 		sectionTitle(c, p, tx.BotsScreen(), place)
 		card := ui.ButtonBase(c.Key("bot-screen-open")).Bind(&ctl.previewBox).FillWidth().AspectRatio(1.6).Radius(13).Clip().Center().
-			Background(p.SurfaceSubtle).Label(tx.BotsComputerOpen()).Disabled(!open)
+			Background(p.Text.Alpha(.03)).Label(tx.BotsComputerOpen()).Disabled(!open)
 		if !open {
 			card.DimDisabled(false).Border(1, p.Border).Children(func() {
 				ui.Column(c).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -330,7 +359,7 @@ func (ctl *Controller) renderPreview(c *ui.Context, p kit.Palette, tx locales.Me
 
 // renderRoutines lists what the Bot does by itself, and when it does it next.
 func (ctl *Controller) renderRoutines(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry, st *pageState) {
-	_, zone := ctl.host.Bots().TimeZone()
+	zone := ctl.zone(c.Now())
 	ui.Column(c.Key("bot-routines")).FillWidth().Padding(20, 0, 0, 0).Gap(3).Children(func() {
 		sectionTitle(c, p, tx.BotsRoutines(), "")
 		if len(e.Routines) == 0 {

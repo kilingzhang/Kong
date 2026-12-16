@@ -361,7 +361,8 @@ func (v *computerView) renderPhoneBar(c *ui.Context) {
 	sg := v.sg
 	bottom, keyboard := kit.PhoneBottomInsets(c, v.ctl.host.Viewport())
 	if keyboard {
-		bottom = 0
+		// The view lies over the whole window, so it makes room for the keyboard itself.
+		_, _, bottom, _ = c.SafeArea()
 	}
 	v.hairline(c)
 	ui.Row(c.Key("bot-screen-phone-bar")).FillWidth().Padding(8, 14, 8+bottom, 14).Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {

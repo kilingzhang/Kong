@@ -92,7 +92,7 @@ func (r *roster) renderAppsRow(c *ui.Context) {
 	r.paint(c, row, false)
 	line := r.tx.BotsAppsHint()
 	if have := r.ctl.appNames(); len(have) > 0 {
-		line = strings.Join(have, ", ")
+		line = strings.Join(have, r.tx.ListSeparator())
 	}
 	row.Description(line)
 	row.Children(func() {

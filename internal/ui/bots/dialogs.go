@@ -33,7 +33,7 @@ func (ctl *Controller) dialog(c *ui.Context, spec dialogSpec) {
 		sheet, maxH := ctl.host.ConfigureAdaptiveDialog(c, backdrop, panel, spec.width)
 		panel.Column().Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadow)).Gap(16).Clip()
 		ctl.host.StyleAdaptiveDialogPanel(c, panel, kit.AdaptiveDialogPanelOpts{
-			Sheet: sheet, BorderColor: t.Text.Alpha(border), DesktopRadius: 12, TopPad: 20, HorizPad: 20, BottomPad: 18,
+			Sheet: sheet, BorderColor: t.Text.Alpha(border), DesktopRadius: 12, TopPad: 20, HorizPad: 20, BottomPad: dialogBottomPad,
 		})
 		if ctl.host.BindAdaptiveSheetGesture(c, backdrop, panel, kit.AdaptiveSheetGestureOpts{
 			Key: spec.key, Sheet: sheet, Open: spec.open, OnDismiss: spec.close, BaseAlpha: scrim, BorderColor: t.Text.Alpha(border),
@@ -49,6 +49,18 @@ func (ctl *Controller) dialog(c *ui.Context, spec dialogSpec) {
 			spec.body(maxH)
 		})
 	})
+}
+
+const dialogBottomPad = 18
+
+// dialogFoot is the room between a dialog's content and its lower edge. A
+// phone's sheet adds the room for the home indicator.
+func dialogFoot(c *ui.Context) float32 {
+	_, _, bottom, _ := c.SafeArea()
+	if bottom >= kit.KeyboardIMEThreshold {
+		bottom = 0 // the sheet stands on the keyboard
+	}
+	return dialogBottomPad + bottom
 }
 
 func dialogTitle(c *ui.Context, p kit.Palette, title, desc string) {

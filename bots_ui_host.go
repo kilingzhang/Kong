@@ -2,7 +2,7 @@ package main
 
 import (
 	"cmp"
-	"math"
+	"errors"
 	"slices"
 	"strings"
 
@@ -111,30 +111,21 @@ func (h *botsUIHost) ConnectedServerIDs() []string {
 	}
 	return ids
 }
-func (h *botsUIHost) ServerLabel(serverID string) string { return h.a.gwMgr().ServerLabel(serverID) }
-func (h *botsUIHost) OpenSession(sessionID string)       { h.a.openBotChat(sessionID) }
+func (h *botsUIHost) ServerLabel(serverID string) string {
+	label := h.a.gwMgr().ServerLabelOrEmpty(serverID)
+	if label == "" && kit.NormalizeServerID(serverID) == localServerID {
+		return h.a.msg().BotsYourComputer() // not connected yet, so its name is unknown
+	}
+	return kit.FirstNonEmptyString(label, h.a.gwMgr().ServerLabel(serverID))
+}
+func (h *botsUIHost) OpenSession(sessionID string) { h.a.openBotChat(sessionID) }
 
-// DraftInChat leaves the bot's details on the phone, where they cover the
-// chat: opening the chat puts it in front again.
-func (h *botsUIHost) DraftInChat(chatSessionID, text string) {
-	ws := h.a.wsCtrl()
-	ws.NavA.CompactSidebarOpen = false
-	ws.EnterPhoneThreadView()
-	blk := h.a.chatCtrl().BindWorkspaceChat(chatSessionID, "")
-	if blk == nil {
-		return
+func (h *botsUIHost) RenderMarkdown(c *ui.Context, source string) {
+	style := chat.AgentMarkdownCardStyle
+	if kit.IsPhoneWorkspace(c) {
+		style = chat.AgentMarkdownChatStyle
 	}
-	pv := h.a.chatCtrl().State.EnsurePaneView(blk.ID)
-	if draft := strings.TrimRight(pv.Draft, " \n"); strings.HasSuffix(draft, strings.TrimSpace(text)) {
-		text = pv.Draft
-	} else if draft != "" {
-		text = draft + "\n\n" + text
-	}
-	// The composer makes the edit itself, which leaves the caret after it.
-	pv.TriggerUI.PendingTextReplace = &chat.AgentPendingReplace{Start: 0, End: math.MaxInt, Text: text}
-	pv.CompFocus.ComposerFocused = true
-	pv.CompFocus.ComposerFocusBind = true
-	h.a.invalidateAllWindows()
+	h.a.chatCtrl().RenderAgentMarkdown(c, chat.AgentMarkdownRenderOpts{Source: source, Style: style, Tx: h.a.tx(c)})
 }
 func (h *botsUIHost) PickPicture(onPick func(data []byte)) { h.a.pickBotPicture(onPick) }
 func (h *botsUIHost) QueueToast(kind, title, detail string) {
@@ -146,4 +137,12 @@ func (h *botsUIHost) SetSessionUnread(sessionID string, unread bool) {
 func (h *botsUIHost) AskForAlerts()                { h.a.askForPhoneAlerts() }
 func (h *botsUIHost) AlertsRefused() bool          { return h.a.phoneAlertsRefused() }
 func (h *botsUIHost) OpenAlertSettings()           { h.a.openPhoneAlertSettings() }
-func (h *botsUIHost) FormatError(err error) string { return h.a.gwMgr().FormatAppError(err) }
+func (h *botsUIHost) FormatError(err error) string { return h.a.formatBotError(err) }
+
+// formatBotError says in the user's language what went wrong with a Bot.
+func (a *app) formatBotError(err error) string {
+	if errors.Is(err, agentchat.ErrBotHostOffline) {
+		return a.msg().BotsComputerOffline()
+	}
+	return a.gwMgr().FormatAppError(err)
+}

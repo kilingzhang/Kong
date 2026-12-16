@@ -40,7 +40,6 @@ type fakeApp struct {
 	meeting  bool   // the chat without a Bot shows
 	opened   []string
 	marked   []string
-	drafts   []string
 	toasts   []string
 	asked    int
 	refused  bool
@@ -88,6 +87,8 @@ func (a *fakeApp) CallServerNode(_ context.Context, _, method string, params, ou
 			out.Name, out.Primary = *in.Name, in.Primary
 			a.list.Bots = append(slices.Clone(a.list.Bots), *out)
 		}
+	case *agentproto.BotRoutineView:
+		*out = a.savedRoutine(params.(agentproto.BotRoutineSaveInput))
 	}
 	if method == "screens.list" {
 		return nil
@@ -95,6 +96,27 @@ func (a *fakeApp) CallServerNode(_ context.Context, _, method string, params, ou
 	raw, _ := json.Marshal(params)
 	a.calls = append(a.calls, method+" "+string(raw))
 	return nil
+}
+
+// savedRoutine is the routine in names, with what in changes.
+func (a *fakeApp) savedRoutine(in agentproto.BotRoutineSaveInput) (r agentproto.BotRoutineView) {
+	for _, e := range a.bots.All() {
+		for _, have := range e.Routines {
+			if have.ID == in.ID {
+				r = have
+			}
+		}
+	}
+	if in.Name != nil {
+		r.Name = *in.Name
+	}
+	if in.Instruction != nil {
+		r.Instruction = *in.Instruction
+	}
+	if in.Triggers != nil {
+		r.Triggers = in.Triggers
+	}
+	return r
 }
 
 func (a *fakeApp) Tx(*ui.Context) locales.Messages                   { return tx }
@@ -137,11 +159,13 @@ func (a *fakeApp) UILanguage() string     { return "en" }
 func (a *fakeApp) OpenSession(id string) {
 	a.shown, a.meeting, a.opened = id, false, append(a.opened, id)
 }
-func (a *fakeApp) OpenMeeting()                       { a.shown, a.meeting, a.opened = "", true, append(a.opened, "meeting") }
-func (a *fakeApp) InMeeting() bool                    { return a.meeting }
-func (a *fakeApp) ShownChat() string                  { return a.shown }
-func (a *fakeApp) Doing(string) (string, bool)        { return a.step, a.thinking }
-func (a *fakeApp) DraftInChat(id, text string)        { a.drafts = append(a.drafts, id+": "+text) }
+func (a *fakeApp) OpenMeeting()                { a.shown, a.meeting, a.opened = "", true, append(a.opened, "meeting") }
+func (a *fakeApp) InMeeting() bool             { return a.meeting }
+func (a *fakeApp) ShownChat() string           { return a.shown }
+func (a *fakeApp) Doing(string) (string, bool) { return a.step, a.thinking }
+func (a *fakeApp) RenderMarkdown(c *ui.Context, text string) {
+	ui.Text(c, text).FontSize(13).LineHeight(1.5)
+}
 func (a *fakeApp) PickPicture(onPick func([]byte))    { onPick(a.picture) }
 func (a *fakeApp) QueueToast(_, title, detail string) { a.toasts = append(a.toasts, title+": "+detail) }
 func (a *fakeApp) SetSessionUnread(id string, on bool) {

@@ -101,8 +101,8 @@ type BotsUsageRow struct {
 	ServerID string
 }
 
-// errBotHostOffline reports a call to a computer Kong is not connected to.
-var errBotHostOffline = errors.New("this computer is not connected")
+// ErrBotHostOffline reports a call to a computer Kong is not connected to.
+var ErrBotHostOffline = errors.New("this computer is not connected")
 
 // BotsController merges the bots of every connected host.
 type BotsController struct {
@@ -222,7 +222,7 @@ func (c *BotsController) RefreshThen(serverID string, onDone func(error)) {
 		switch {
 		case err == nil:
 			c.ApplyList(sid, res)
-		case !errors.Is(err, errBotHostOffline):
+		case !errors.Is(err, ErrBotHostOffline):
 			st := c.stateFor(sid)
 			// Loaded, so the next try waits for a reconnect instead of the next frame.
 			st.Loading, st.Loaded, st.Err = false, true, err.Error()
@@ -424,7 +424,7 @@ func (c *BotsController) call(serverID, method string, timeout time.Duration, in
 	sid := c.host.NormalizeServerID(serverID)
 	if !c.host.HasControlBackendFor(sid) {
 		if deliver != nil {
-			deliver(errBotHostOffline)
+			deliver(ErrBotHostOffline)
 		}
 		return
 	}
@@ -709,7 +709,7 @@ func (c *BotsController) SetTimeZoneAsync(zone string, onDone func(error)) {
 	ids := c.host.ServerIDs()
 	left := len(ids)
 	if left == 0 && onDone != nil {
-		onDone(errBotHostOffline)
+		onDone(ErrBotHostOffline)
 	}
 	for _, sid := range ids {
 		c.call(sid, "agent.bots.settings", 15*time.Second, agentproto.BotSettingsInput{TimeZone: &zone}, nil, func(err error) {
@@ -737,7 +737,7 @@ func (c *BotsController) SetReviewAsync(next agentproto.BotReviewSettings, onDon
 	next.UpdatedAtMs = max(time.Now().UnixMilli(), before.UpdatedAtMs+1)
 	ids := c.host.ServerIDs()
 	if len(ids) == 0 {
-		onDone(errBotHostOffline)
+		onDone(ErrBotHostOffline)
 		return
 	}
 	c.review = next
@@ -811,7 +811,7 @@ func (c *BotsController) UsageAsync(days int, onDone func(BotsUsage, error)) {
 	ids := c.host.ServerIDs()
 	left := len(ids)
 	if left == 0 {
-		onDone(all, errBotHostOffline)
+		onDone(all, ErrBotHostOffline)
 	}
 	for _, sid := range ids {
 		var out agentproto.BotUsageResult
@@ -886,6 +886,25 @@ func (c *BotsController) EnableRoutineAsync(e BotEntry, routineID string, enable
 		if onDone != nil {
 			onDone(err)
 		}
+	})
+}
+
+// SaveRoutineAsync changes a routine. A changed watch runs once before the
+// host takes it, so the answer can take a while.
+func (c *BotsController) SaveRoutineAsync(e BotEntry, in agentproto.BotRoutineSaveInput, onDone func(error)) {
+	var saved agentproto.BotRoutineView
+	c.call(e.ServerID, "agent.bots.routines.save", 90*time.Second, in, &saved, func(err error) {
+		if err == nil {
+			c.patch(e.ServerID, e.ID, func(v *agentproto.BotView) {
+				v.Routines = slices.Clone(v.Routines)
+				for i := range v.Routines {
+					if v.Routines[i].ID == saved.ID {
+						v.Routines[i] = saved
+					}
+				}
+			})
+		}
+		onDone(err)
 	})
 }
 

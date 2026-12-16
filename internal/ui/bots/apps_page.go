@@ -13,7 +13,7 @@ import (
 // renderAppEntry is the page of an app that is not added yet.
 func (ctl *Controller) renderAppEntry(c *ui.Context, p kit.Palette, tx locales.Messages, e agentproto.BotAppEntry) {
 	st := &ctl.apps
-	ctl.appAbout(c, p, tx, e.Description, e.Website, e.Publisher)
+	ctl.appAbout(c, p, tx, tx.AppAbout(e.ID, e.Description), e.Website, e.Publisher)
 	in := agentproto.BotAppAddInput{CatalogID: e.ID, Name: e.Name}
 	ready := true
 	if e.Auth == agentproto.BotAppAuthClientID || e.Auth == agentproto.BotAppAuthToken {
@@ -97,7 +97,7 @@ func (ctl *Controller) renderApp(c *ui.Context, p kit.Palette, tx locales.Messag
 	if a.CatalogID != "" && entry.ID == "" && st.catalog[st.serverID] != nil {
 		publisher, _, _ = strings.Cut(a.CatalogID, "/")
 	}
-	ctl.appAbout(c, p, tx, a.Description, entry.Website, publisher)
+	ctl.appAbout(c, p, tx, tx.AppAbout(a.CatalogID, a.Description), entry.Website, publisher)
 	if a.CatalogID == "" {
 		address := a.URL
 		if a.Type == agentproto.BotAppCommand {
@@ -273,7 +273,7 @@ func (ctl *Controller) accountMenu(tx locales.Messages, sid string, a agentproto
 		items = append(items, kit.ActionSheetItem{Label: tx.BotsAppsUseClient(), Run: func() { ctl.apps.form = appForm{account: acc.ID, useClient: true} }})
 	}
 	return append(items, kit.ActionSheetItem{Separator: true}, kit.ActionSheetItem{Label: tx.BotsAppsAccountRemove(), Destructive: true, Run: func() {
-		ctl.confirm = confirmState{open: true, title: tx.BotsAppsRemoveTitle(accountName(tx, a, i)), desc: tx.BotsAppsAccountRemoveDesc(), label: tx.BotsAppsAccountRemove(), run: func(closeDialog func()) {
+		ctl.confirm = confirmState{open: true, title: tx.BotsAppsRemoveTitle(accountName(tx, a, i)), desc: tx.BotsAppsAccountRemoveDesc(), label: tx.BotsAppsAccountRemove(), danger: true, run: func(closeDialog func()) {
 			b.RemoveAppAccountAsync(sid, agentproto.BotAppAccountInput{AppID: a.ID, AccountID: acc.ID}, func(next agentproto.BotApp, err error) {
 				closeDialog()
 				done(next, err)
@@ -325,14 +325,14 @@ func (ctl *Controller) appMenu(c *ui.Context, p kit.Palette, tx locales.Messages
 	more := kit.SettingsIconButton(c, "bots-app-more", p, tx.BotsAppsMore(a.Name), kit.RDMoreIcon).Tooltip(tx.BotsAppsMore(a.Name))
 	ctl.host.AttachAdaptiveMenuButtonLazy(c, p, more, "bots-app-menu-"+a.ID, a.Name, func() []kit.ActionSheetItem {
 		return []kit.ActionSheetItem{
-			{Label: tx.BotsRename(), Run: func() {
-				ctl.prompt = promptState{open: true, title: tx.BotsRename(), label: tx.BotsAppsName(), value: a.Name, limit: agentproto.MaxBotNameRunes, save: func(name string) {
+			{Label: tx.BotsAppsRename(), Run: func() {
+				ctl.prompt = promptState{open: true, title: tx.BotsAppsRename(), label: tx.BotsAppsName(), value: a.Name, limit: agentproto.MaxBotNameRunes, save: func(name string) {
 					ctl.host.Bots().UpdateAppAsync(sid, agentproto.BotAppUpdateInput{ID: a.ID, Name: &name}, func(_ agentproto.BotApp, err error) { ctl.appFailed(tx, a.Name, err) })
 				}}
 			}},
 			{Separator: true},
 			{Label: tx.BotsAppsRemove(), Destructive: true, Run: func() {
-				ctl.confirm = confirmState{open: true, title: tx.BotsAppsRemoveTitle(a.Name), desc: tx.BotsAppsRemoveDesc(), label: tx.BotsAppsRemove(), run: func(closeDialog func()) {
+				ctl.confirm = confirmState{open: true, title: tx.BotsAppsRemoveTitle(a.Name), desc: tx.BotsAppsRemoveDesc(), label: tx.BotsAppsRemove(), danger: true, run: func(closeDialog func()) {
 					ctl.host.Bots().RemoveAppAsync(sid, a.ID, func(err error) {
 						closeDialog()
 						ctl.appFailed(tx, a.Name, err)

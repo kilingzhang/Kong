@@ -339,16 +339,16 @@ func TestRoutinePage(t *testing.T) {
 	}
 
 	click(t, tt, ui.RoleButton, tx.BotsRoutineTest())
-	click(t, tt, ui.RoleButton, tx.BotsRoutinePause())
-	click(t, tt, ui.RoleButton, tx.BotsRoutineEdit())
+	click(t, tt, ui.RoleSwitch, tx.BotsRoutineOn())
 	if calls := app.takeCalls(); !slices.Equal(calls, []string{`routines.test {"id":"rt_1"}`, `routines.enable {"id":"rt_1","enabled":false}`}) {
 		t.Fatalf("calls = %q", calls)
 	}
-	if !slices.Equal(app.drafts, []string{"chat-b1: " + tx.BotsRoutineEditDraft("Deploy watch")}) || !tt.HasText(tx.BotsRoutineResume()) {
-		t.Fatalf("drafts = %q, texts=%v", app.drafts, tt.Texts())
+	if !tt.HasText(tx.BotsRoutinePaused()) {
+		t.Fatalf("the page should say that it is paused, texts=%v", tt.Texts())
 	}
 
-	click(t, tt, ui.RoleButton, tx.BotsRoutineDelete())
+	run(t, app.menus["bot-profile-menu-"+kit.LocalServerID+"/b1rt_1"](), tx.BotsRoutineDelete())
+	frames(tt)
 	click(t, tt, ui.RoleButton, tx.BotsDeleteAction())
 	if calls := app.takeCalls(); !slices.Equal(calls, []string{`routines.delete {"id":"rt_1"}`}) || ctl.pages[kit.LocalServerID+"/b1"].routineID != "" {
 		t.Fatalf("calls = %q", calls)

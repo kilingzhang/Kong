@@ -53,8 +53,8 @@ type Host interface {
 	// Doing says what a Bot does in its chat right now, in a few words, and
 	// whether it only thinks.
 	Doing(chatSessionID string) (step string, thinking bool)
-	// DraftInChat opens a chat with text in its composer, ready to finish and send.
-	DraftInChat(chatSessionID, text string)
+	// RenderMarkdown draws text the way the chats show it.
+	RenderMarkdown(c *ui.Context, source string)
 	// PickPicture asks the user for one image file and returns its bytes.
 	PickPicture(onPick func(data []byte))
 	QueueToast(kind, title, detail string)

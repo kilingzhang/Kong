@@ -232,28 +232,33 @@ func (ctl *Controller) renderApps(c *ui.Context, p kit.Palette) {
 		default:
 			ctl.renderAppsTop(c, p, tx)
 		}
-		dialogError(c, p, "bots-apps-err", st.err)
-		// One height for every part keeps the dialog still while moving through it.
+		// One height for every part, with or without an error, keeps the dialog
+		// still while moving through it.
 		_, winH := c.Size()
 		h := max(240, min(520, winH-220))
 		if st.view == appsList {
 			h -= 62 // its top is taller by this much
 		}
 		h = min(maxH, h)
-		ui.Scroll(c.Key("bots-apps-scroll-"+st.view+st.appID)).TrackScroll(&st.scroll).Height(h).AlignSelf(ui.Stretch).Margin(0, -14).Children(func() {
-			// The area reaches into the dialog's margins: a row's highlight and
-			// the scrollbar have their place there, beside the text.
-			ui.Column(c).FillWidth().MinWidth(0).Gap(18).Padding(0, 14, 6, 14).Children(func() {
-				switch st.view {
-				case appsApp:
-					ctl.renderApp(c, p, tx, a)
-				case appsEntry:
-					ctl.renderAppEntry(c, p, tx, st.entry)
-				case appsCustom:
-					ctl.renderCustomApp(c, p, tx)
-				default:
-					ctl.renderAppsList(c, p, tx)
-				}
+		// The area reaches into the dialog's margins: a row's highlight and the
+		// scrollbar have their place there, beside the text, and the list runs
+		// on to the dialog's lower edge.
+		foot := dialogFoot(c)
+		ui.Column(c.Key("bots-apps-body")).Height(h+foot).FillWidth().MinWidth(0).Margin(0, 0, -foot, 0).Gap(14).Children(func() {
+			dialogError(c, p, "bots-apps-err", st.err)
+			ui.Scroll(c.Key("bots-apps-scroll-"+st.view+st.appID)).TrackScroll(&st.scroll).Grow(1).MinHeight(0).AlignSelf(ui.Stretch).Margin(0, -14).Children(func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(18).Padding(0, 14, 6+foot, 14).Children(func() {
+					switch st.view {
+					case appsApp:
+						ctl.renderApp(c, p, tx, a)
+					case appsEntry:
+						ctl.renderAppEntry(c, p, tx, st.entry)
+					case appsCustom:
+						ctl.renderCustomApp(c, p, tx)
+					default:
+						ctl.renderAppsList(c, p, tx)
+					}
+				})
 			})
 		})
 	}})
@@ -331,9 +336,9 @@ func (ctl *Controller) renderAppsList(c *ui.Context, p kit.Palette, tx locales.M
 	added := func(e agentproto.BotAppEntry) bool {
 		return slices.ContainsFunc(installed, func(a agentproto.BotApp) bool { return a.CatalogID == e.ID })
 	}
-	shown := slices.DeleteFunc(slices.Clone(installed), func(a agentproto.BotApp) bool { return !matches(a.Name, a.Description) })
+	shown := slices.DeleteFunc(slices.Clone(installed), func(a agentproto.BotApp) bool { return !matches(a.Name, tx.AppAbout(a.CatalogID, a.Description)) })
 	own := slices.DeleteFunc(slices.Clone(st.catalog[st.serverID]), func(e agentproto.BotAppEntry) bool {
-		return added(e) || !matches(e.ID, e.Name, e.Description)
+		return added(e) || !matches(e.ID, e.Name, e.Description, tx.AppAbout(e.ID, ""))
 	})
 	var more []agentproto.BotAppEntry
 	if query != "" {
@@ -411,8 +416,8 @@ func (ctl *Controller) renderInstalledRow(c *ui.Context, p kit.Palette, tx local
 		kit.RenderAppTile(c, a.CatalogID, a.Name, 32)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, a.Name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-			if a.Description != "" {
-				ui.Text(c, a.Description).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			if about := tx.AppAbout(a.CatalogID, a.Description); about != "" {
+				ui.Text(c, about).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…")
 			}
 		})
 		renderAppState(c, state, tone)
@@ -466,12 +471,13 @@ func (ctl *Controller) renderEntries(c *ui.Context, p kit.Palette, entries []age
 }
 
 func (ctl *Controller) renderEntry(c *ui.Context, p kit.Palette, e agentproto.BotAppEntry) {
-	row := appRow(c, p, "bots-app-entry-"+e.ID, e.Name, e.Description).Grow(1).Basis(0)
+	about := ctl.host.Tx(c).AppAbout(e.ID, e.Description)
+	row := appRow(c, p, "bots-app-entry-"+e.ID, e.Name, about).Grow(1).Basis(0)
 	row.Children(func() {
 		kit.RenderAppTile(c, e.ID, e.Name, 32)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, e.Name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-			sub := e.Description
+			sub := about
 			if e.Publisher != "" {
 				sub = e.Publisher + " · " + sub
 			}

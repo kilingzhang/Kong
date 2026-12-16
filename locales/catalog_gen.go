@@ -9886,11 +9886,11 @@ func (msgs Messages) AgentReqUserInputTitle() string {
 	return Catalog.Format(msgs.locale, "agentReqUserInputTitle", nil)
 }
 
-// AgentReqMcpTitle says "MCP input request"
+// AgentReqMcpTitle says "Details needed"
 // in the language the app shows.
 func AgentReqMcpTitle() string { return In(i18n.Locale()).AgentReqMcpTitle() }
 
-// AgentReqMcpTitle says "MCP input request"
+// AgentReqMcpTitle says "Details needed"
 // in the language of msgs.
 func (msgs Messages) AgentReqMcpTitle() string {
 	return Catalog.Format(msgs.locale, "agentReqMcpTitle", nil)
@@ -34138,6 +34138,16 @@ func (msgs Messages) SchedTaskLabelDaysAtFmt(days string, time_ string) string {
 	return Catalog.Format(msgs.locale, "schedTaskLabelDaysAtFmt", map[string]any{"days": days, "time": time_})
 }
 
+// ListSeparator says ", "
+// in the language the app shows.
+func ListSeparator() string { return In(i18n.Locale()).ListSeparator() }
+
+// ListSeparator says ", "
+// in the language of msgs.
+func (msgs Messages) ListSeparator() string {
+	return Catalog.Format(msgs.locale, "listSeparator", nil)
+}
+
 // SchedTaskWeekdayMo says "Mo"
 // in the language the app shows.
 func SchedTaskWeekdayMo() string { return In(i18n.Locale()).SchedTaskWeekdayMo() }
@@ -50248,6 +50258,32 @@ func (msgs Messages) BotsAppsWebsite() string {
 	return Catalog.Format(msgs.locale, "botsAppsWebsite", nil)
 }
 
+// BotsAppsAbout says "{app, select, other {}}"
+// in the language the app shows.
+//
+// What an app of Kong's own list does, by its ID. English comes with the
+// list itself, so it has no cases here.
+func BotsAppsAbout(app string) string { return In(i18n.Locale()).BotsAppsAbout(app) }
+
+// BotsAppsAbout says "{app, select, other {}}"
+// in the language of msgs.
+//
+// What an app of Kong's own list does, by its ID. English comes with the
+// list itself, so it has no cases here.
+func (msgs Messages) BotsAppsAbout(app string) string {
+	return Catalog.Format(msgs.locale, "botsAppsAbout", map[string]any{"app": app})
+}
+
+// BotsAppsRename says "Rename app"
+// in the language the app shows.
+func BotsAppsRename() string { return In(i18n.Locale()).BotsAppsRename() }
+
+// BotsAppsRename says "Rename app"
+// in the language of msgs.
+func (msgs Messages) BotsAppsRename() string {
+	return Catalog.Format(msgs.locale, "botsAppsRename", nil)
+}
+
 // BotsAppsRemove says "Remove app"
 // in the language the app shows.
 func BotsAppsRemove() string { return In(i18n.Locale()).BotsAppsRemove() }
@@ -51108,6 +51144,26 @@ func (msgs Messages) BotsPresenceWaiting() string {
 	return Catalog.Format(msgs.locale, "botsPresenceWaiting", nil)
 }
 
+// BotsComputerOffline says "This computer is offline."
+// in the language the app shows.
+func BotsComputerOffline() string { return In(i18n.Locale()).BotsComputerOffline() }
+
+// BotsComputerOffline says "This computer is offline."
+// in the language of msgs.
+func (msgs Messages) BotsComputerOffline() string {
+	return Catalog.Format(msgs.locale, "botsComputerOffline", nil)
+}
+
+// BotsYourComputer says "Your computer"
+// in the language the app shows.
+func BotsYourComputer() string { return In(i18n.Locale()).BotsYourComputer() }
+
+// BotsYourComputer says "Your computer"
+// in the language of msgs.
+func (msgs Messages) BotsYourComputer() string {
+	return Catalog.Format(msgs.locale, "botsYourComputer", nil)
+}
+
 // BotsHostAsleep says "{host} is offline"
 // in the language the app shows.
 func BotsHostAsleep(host string) string { return In(i18n.Locale()).BotsHostAsleep(host) }
@@ -51178,16 +51234,6 @@ func BotsHidden() string { return In(i18n.Locale()).BotsHidden() }
 // in the language of msgs.
 func (msgs Messages) BotsHidden() string {
 	return Catalog.Format(msgs.locale, "botsHidden", nil)
-}
-
-// BotsRename says "Rename Bot"
-// in the language the app shows.
-func BotsRename() string { return In(i18n.Locale()).BotsRename() }
-
-// BotsRename says "Rename Bot"
-// in the language of msgs.
-func (msgs Messages) BotsRename() string {
-	return Catalog.Format(msgs.locale, "botsRename", nil)
 }
 
 // BotsPin says "Pin to top"
@@ -51504,11 +51550,11 @@ func (msgs Messages) BotsRoutinePaused() string {
 	return Catalog.Format(msgs.locale, "botsRoutinePaused", nil)
 }
 
-// BotsRoutineNext says "Next run {time}"
+// BotsRoutineNext says "Next run: {time}"
 // in the language the app shows.
 func BotsRoutineNext(time_ string) string { return In(i18n.Locale()).BotsRoutineNext(time_) }
 
-// BotsRoutineNext says "Next run {time}"
+// BotsRoutineNext says "Next run: {time}"
 // in the language of msgs.
 func (msgs Messages) BotsRoutineNext(time_ string) string {
 	return Catalog.Format(msgs.locale, "botsRoutineNext", map[string]any{"time": time_})
@@ -51584,14 +51630,254 @@ func (msgs Messages) BotsRoutineEdit() string {
 	return Catalog.Format(msgs.locale, "botsRoutineEdit", nil)
 }
 
-// BotsRoutineEditDraft says "Edit your routine: {name} "
+// BotsRoutineEditTitle says "Edit routine"
 // in the language the app shows.
-func BotsRoutineEditDraft(name string) string { return In(i18n.Locale()).BotsRoutineEditDraft(name) }
+func BotsRoutineEditTitle() string { return In(i18n.Locale()).BotsRoutineEditTitle() }
 
-// BotsRoutineEditDraft says "Edit your routine: {name} "
+// BotsRoutineEditTitle says "Edit routine"
 // in the language of msgs.
-func (msgs Messages) BotsRoutineEditDraft(name string) string {
-	return Catalog.Format(msgs.locale, "botsRoutineEditDraft", map[string]any{"name": name})
+func (msgs Messages) BotsRoutineEditTitle() string {
+	return Catalog.Format(msgs.locale, "botsRoutineEditTitle", nil)
+}
+
+// BotsRoutineOn says "Runs on its own"
+// in the language the app shows.
+func BotsRoutineOn() string { return In(i18n.Locale()).BotsRoutineOn() }
+
+// BotsRoutineOn says "Runs on its own"
+// in the language of msgs.
+func (msgs Messages) BotsRoutineOn() string {
+	return Catalog.Format(msgs.locale, "botsRoutineOn", nil)
+}
+
+// BotsRoutineInstructionHint says "What the Bot should do each time"
+// in the language the app shows.
+func BotsRoutineInstructionHint() string { return In(i18n.Locale()).BotsRoutineInstructionHint() }
+
+// BotsRoutineInstructionHint says "What the Bot should do each time"
+// in the language of msgs.
+func (msgs Messages) BotsRoutineInstructionHint() string {
+	return Catalog.Format(msgs.locale, "botsRoutineInstructionHint", nil)
+}
+
+// BotsRoutineNeedsName says "Give the routine a name."
+// in the language the app shows.
+func BotsRoutineNeedsName() string { return In(i18n.Locale()).BotsRoutineNeedsName() }
+
+// BotsRoutineNeedsName says "Give the routine a name."
+// in the language of msgs.
+func (msgs Messages) BotsRoutineNeedsName() string {
+	return Catalog.Format(msgs.locale, "botsRoutineNeedsName", nil)
+}
+
+// BotsRoutineNeedsInstruction says "Say what the Bot should do."
+// in the language the app shows.
+func BotsRoutineNeedsInstruction() string { return In(i18n.Locale()).BotsRoutineNeedsInstruction() }
+
+// BotsRoutineNeedsInstruction says "Say what the Bot should do."
+// in the language of msgs.
+func (msgs Messages) BotsRoutineNeedsInstruction() string {
+	return Catalog.Format(msgs.locale, "botsRoutineNeedsInstruction", nil)
+}
+
+// BotsRoutineTooLong says "The instruction is too long. Shorten it a little."
+// in the language the app shows.
+func BotsRoutineTooLong() string { return In(i18n.Locale()).BotsRoutineTooLong() }
+
+// BotsRoutineTooLong says "The instruction is too long. Shorten it a little."
+// in the language of msgs.
+func (msgs Messages) BotsRoutineTooLong() string {
+	return Catalog.Format(msgs.locale, "botsRoutineTooLong", nil)
+}
+
+// BotsRoutinePast says "Choose a time in the future."
+// in the language the app shows.
+func BotsRoutinePast() string { return In(i18n.Locale()).BotsRoutinePast() }
+
+// BotsRoutinePast says "Choose a time in the future."
+// in the language of msgs.
+func (msgs Messages) BotsRoutinePast() string {
+	return Catalog.Format(msgs.locale, "botsRoutinePast", nil)
+}
+
+// BotsRoutineNeedsEvent says "Choose at least one event."
+// in the language the app shows.
+func BotsRoutineNeedsEvent() string { return In(i18n.Locale()).BotsRoutineNeedsEvent() }
+
+// BotsRoutineNeedsEvent says "Choose at least one event."
+// in the language of msgs.
+func (msgs Messages) BotsRoutineNeedsEvent() string {
+	return Catalog.Format(msgs.locale, "botsRoutineNeedsEvent", nil)
+}
+
+// BotsRoutineNeedsSource says "Enter the address of the web page."
+// in the language the app shows.
+func BotsRoutineNeedsSource() string { return In(i18n.Locale()).BotsRoutineNeedsSource() }
+
+// BotsRoutineNeedsSource says "Enter the address of the web page."
+// in the language of msgs.
+func (msgs Messages) BotsRoutineNeedsSource() string {
+	return Catalog.Format(msgs.locale, "botsRoutineNeedsSource", nil)
+}
+
+// BotsRoutineTooOften says "Leave at least {minutes} minutes between runs."
+// in the language the app shows.
+func BotsRoutineTooOften(minutes int) string { return In(i18n.Locale()).BotsRoutineTooOften(minutes) }
+
+// BotsRoutineTooOften says "Leave at least {minutes} minutes between runs."
+// in the language of msgs.
+func (msgs Messages) BotsRoutineTooOften(minutes int) string {
+	return Catalog.Format(msgs.locale, "botsRoutineTooOften", map[string]any{"minutes": minutes})
+}
+
+// BotsRoutineDiscardTitle says "Discard your changes?"
+// in the language the app shows.
+func BotsRoutineDiscardTitle() string { return In(i18n.Locale()).BotsRoutineDiscardTitle() }
+
+// BotsRoutineDiscardTitle says "Discard your changes?"
+// in the language of msgs.
+func (msgs Messages) BotsRoutineDiscardTitle() string {
+	return Catalog.Format(msgs.locale, "botsRoutineDiscardTitle", nil)
+}
+
+// BotsRoutineDiscardDesc says "What you changed in this routine is lost."
+// in the language the app shows.
+func BotsRoutineDiscardDesc() string { return In(i18n.Locale()).BotsRoutineDiscardDesc() }
+
+// BotsRoutineDiscardDesc says "What you changed in this routine is lost."
+// in the language of msgs.
+func (msgs Messages) BotsRoutineDiscardDesc() string {
+	return Catalog.Format(msgs.locale, "botsRoutineDiscardDesc", nil)
+}
+
+// BotsRoutineDiscard says "Discard"
+// in the language the app shows.
+func BotsRoutineDiscard() string { return In(i18n.Locale()).BotsRoutineDiscard() }
+
+// BotsRoutineDiscard says "Discard"
+// in the language of msgs.
+func (msgs Messages) BotsRoutineDiscard() string {
+	return Catalog.Format(msgs.locale, "botsRoutineDiscard", nil)
+}
+
+// BotsTriggerSchedule says "On a schedule"
+// in the language the app shows.
+func BotsTriggerSchedule() string { return In(i18n.Locale()).BotsTriggerSchedule() }
+
+// BotsTriggerSchedule says "On a schedule"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerSchedule() string {
+	return Catalog.Format(msgs.locale, "botsTriggerSchedule", nil)
+}
+
+// BotsTriggerEvent says "When something happens in Kong"
+// in the language the app shows.
+func BotsTriggerEvent() string { return In(i18n.Locale()).BotsTriggerEvent() }
+
+// BotsTriggerEvent says "When something happens in Kong"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerEvent() string {
+	return Catalog.Format(msgs.locale, "botsTriggerEvent", nil)
+}
+
+// BotsTriggerPage says "When a web page changes"
+// in the language the app shows.
+func BotsTriggerPage() string { return In(i18n.Locale()).BotsTriggerPage() }
+
+// BotsTriggerPage says "When a web page changes"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerPage() string {
+	return Catalog.Format(msgs.locale, "botsTriggerPage", nil)
+}
+
+// BotsTriggerCommand says "When a command's output changes"
+// in the language the app shows.
+func BotsTriggerCommand() string { return In(i18n.Locale()).BotsTriggerCommand() }
+
+// BotsTriggerCommand says "When a command's output changes"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerCommand() string {
+	return Catalog.Format(msgs.locale, "botsTriggerCommand", nil)
+}
+
+// BotsTriggerCommandField says "Command"
+// in the language the app shows.
+func BotsTriggerCommandField() string { return In(i18n.Locale()).BotsTriggerCommandField() }
+
+// BotsTriggerCommandField says "Command"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerCommandField() string {
+	return Catalog.Format(msgs.locale, "botsTriggerCommandField", nil)
+}
+
+// BotsTriggerAdd says "Add another"
+// in the language the app shows.
+func BotsTriggerAdd() string { return In(i18n.Locale()).BotsTriggerAdd() }
+
+// BotsTriggerAdd says "Add another"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerAdd() string {
+	return Catalog.Format(msgs.locale, "botsTriggerAdd", nil)
+}
+
+// BotsTriggerRemove says "Remove: {trigger}"
+// in the language the app shows.
+func BotsTriggerRemove(trigger string) string { return In(i18n.Locale()).BotsTriggerRemove(trigger) }
+
+// BotsTriggerRemove says "Remove: {trigger}"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerRemove(trigger string) string {
+	return Catalog.Format(msgs.locale, "botsTriggerRemove", map[string]any{"trigger": trigger})
+}
+
+// BotsTriggerEvery says "Every"
+// in the language the app shows.
+func BotsTriggerEvery() string { return In(i18n.Locale()).BotsTriggerEvery() }
+
+// BotsTriggerEvery says "Every"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerEvery() string {
+	return Catalog.Format(msgs.locale, "botsTriggerEvery", nil)
+}
+
+// BotsUnitMinutes says "minutes"
+// in the language the app shows.
+func BotsUnitMinutes() string { return In(i18n.Locale()).BotsUnitMinutes() }
+
+// BotsUnitMinutes says "minutes"
+// in the language of msgs.
+func (msgs Messages) BotsUnitMinutes() string {
+	return Catalog.Format(msgs.locale, "botsUnitMinutes", nil)
+}
+
+// BotsUnitHours says "hours"
+// in the language the app shows.
+func BotsUnitHours() string { return In(i18n.Locale()).BotsUnitHours() }
+
+// BotsUnitHours says "hours"
+// in the language of msgs.
+func (msgs Messages) BotsUnitHours() string {
+	return Catalog.Format(msgs.locale, "botsUnitHours", nil)
+}
+
+// BotsTriggerFilter says "Only if it is about"
+// in the language the app shows.
+func BotsTriggerFilter() string { return In(i18n.Locale()).BotsTriggerFilter() }
+
+// BotsTriggerFilter says "Only if it is about"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerFilter() string {
+	return Catalog.Format(msgs.locale, "botsTriggerFilter", nil)
+}
+
+// BotsTriggerFilterNone says "Anything"
+// in the language the app shows.
+func BotsTriggerFilterNone() string { return In(i18n.Locale()).BotsTriggerFilterNone() }
+
+// BotsTriggerFilterNone says "Anything"
+// in the language of msgs.
+func (msgs Messages) BotsTriggerFilterNone() string {
+	return Catalog.Format(msgs.locale, "botsTriggerFilterNone", nil)
 }
 
 // BotsRoutineDelete says "Delete routine"

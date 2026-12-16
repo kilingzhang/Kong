@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"kong/internal/agentproto"
 	"kong/locales"
 )
@@ -30,7 +31,9 @@ func ExecutionProfileSlotTitle(tx locales.Messages, id string) string {
 	}
 }
 
-func scheduledTaskWeekdayLabel(tx locales.Messages, day int) string {
+// ScheduledTaskWeekdayLabel is the shortest name of a day of the week, 0 for
+// Sunday.
+func ScheduledTaskWeekdayLabel(tx locales.Messages, day int) string {
 	switch day {
 	case 0:
 		return tx.SchedTaskWeekdaySu()
@@ -106,11 +109,14 @@ func FormatScheduledTaskScheduleLabel(tx locales.Messages, sched agentproto.Sche
 		if len(days) == 5 && slices.Equal(days, []int{1, 2, 3, 4, 5}) {
 			return tx.SchedTaskLabelWeekdaysAtFmt(timeStr)
 		}
-		parts := make([]string, 0, len(days))
-		for _, d := range days {
-			parts = append(parts, scheduledTaskWeekdayLabel(tx, d))
+		// Monday first, as the picker has them.
+		names, parts := i18n.Weekdays(dateLanguage(tx), i18n.Abbreviated, true), make([]string, 0, len(days))
+		for i := range 7 {
+			if d := (i + 1) % 7; slices.Contains(days, d) {
+				parts = append(parts, names[d])
+			}
 		}
-		return tx.SchedTaskLabelDaysAtFmt(strings.Join(parts, ", "), timeStr)
+		return tx.SchedTaskLabelDaysAtFmt(strings.Join(parts, tx.ListSeparator()), timeStr)
 	}
 }
 

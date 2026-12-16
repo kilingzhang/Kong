@@ -44,9 +44,13 @@ func (ctl *Controller) RenderPane(c *ui.Context, p kit.Palette, args PaneArgs) {
 		open = row.AnimateTo("profile", target, kit.MotionNavPushAnimForMode(kit.MotionContextMode(c)))
 	}
 	beside := args.Width <= 0 || args.Width >= chatBeside+ProfileWidth
+	width := ctl.profileWidth(args, beside)
+	if !still {
+		width = row.AnimateTo("profile-width", width, kit.MotionNavPushAnimForMode(kit.MotionContextMode(c)))
+	}
 	chatW := args.Width
 	if beside {
-		chatW = max(0, args.Width-ProfileWidth*open)
+		chatW = max(0, args.Width-width*open)
 	}
 	row.Children(func() {
 		ui.Column(c.Key("bot-pane-chat")).Grow(1).MinWidth(0).MinHeight(0).FillHeight().Children(func() {
@@ -61,18 +65,35 @@ func (ctl *Controller) RenderPane(c *ui.Context, p kit.Palette, args PaneArgs) {
 			side.Background(p.Canvas)
 		}
 		if beside {
-			side.Width(ProfileWidth * open).FillHeight()
+			side.Width(width * open).FillHeight()
 		} else {
-			side.Absolute().Top(0).Bottom(0).Right(0).Width(ProfileWidth).ZIndex(8).Translate(ProfileWidth*(1-open), 0).
+			side.Absolute().Top(0).Bottom(0).Right(0).Width(width).ZIndex(8).Translate(width*(1-open), 0).
 				Shadow(-6, 0, 24, 0, ui.RGBA(10, 12, 24, .16))
 		}
 		side.Children(func() {
-			ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(ProfileWidth).Children(func() {
+			ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(width).Children(func() {
 				ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Width(1).Background(p.Border)
 				ctl.RenderProfile(c, p, args.Chat)
 			})
 		})
 	})
+}
+
+// profileWidth is how wide the profile is: wider with a routine, as far as the
+// window has the room.
+func (ctl *Controller) profileWidth(args PaneArgs, beside bool) float32 {
+	e, ok := ctl.host.Bots().FindByChat(args.Chat)
+	if !ok || ctl.page(e).routineID == "" {
+		return ProfileWidth
+	}
+	room := args.Width - 48
+	if beside {
+		room = args.Width - chatBeside
+	}
+	if args.Width <= 0 {
+		room = routineWidth
+	}
+	return min(routineWidth, max(ProfileWidth, room))
 }
 
 func (ctl *Controller) renderHeader(c *ui.Context, p kit.Palette, args PaneArgs) {
@@ -208,7 +229,8 @@ func (ctl *Controller) renderPhoneProfile(c *ui.Context, p kit.Palette) {
 			return
 		}
 		vp := ctl.host.Viewport()
-		page.Modal().Background(p.Canvas).Translate(0, winH*(1-at)).Padding(kit.PhoneTopSafeInset(vp, kit.PlatformDesktop), vp.SafeRight, 0, vp.SafeLeft)
+		// The page itself takes the focus, so no field brings up the keyboard.
+		page.Modal().TabStop(false).FocusRing(false).Background(p.Canvas).Translate(0, winH*(1-at)).Padding(kit.PhoneTopSafeInset(vp, kit.PlatformDesktop), vp.SafeRight, 0, vp.SafeLeft)
 		page.Children(func() {
 			c.OnWindowShortcut(0, ui.KeyEscape, func() { ctl.SetProfileOpen(false) })
 			ui.Box(c).Grow(1).FillWidth().FillHeight().Children(func() { ctl.RenderProfile(c, p, chat) })

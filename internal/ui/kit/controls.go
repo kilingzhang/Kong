@@ -544,36 +544,41 @@ func SettingsIconButton(c *ui.Context, key string, p Palette, label string, icon
 	return b
 }
 
+// SettingsFieldColors are the fill and the border of a text field.
+func SettingsFieldColors(c *ui.Context) (fill, border ui.Color, width float32) {
+	t := c.Theme()
+	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
+		if t.Dark {
+			return t.Text.Alpha(.065), t.Text.Alpha(.14), .5
+		}
+		return t.Text.Alpha(.042), t.Text.Alpha(.11), .5
+	}
+	_, _, card, search, _, _, _, _ := SettingsSurfacesFor(t)
+	if t.Dark {
+		return search, t.Text.Alpha(.18), 1
+	}
+	return card.Mix(t.Text, .028), t.Text.Alpha(.20), 1
+}
+
+// settingsField gives a text field its look, the same for one line and for
+// several.
+func settingsField(c *ui.Context, field ui.Element) ui.Element {
+	fill, border, width := SettingsFieldColors(c)
+	radius, size := float32(7), float32(12.5)
+	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
+		radius, size = 9, 13.5
+	}
+	return field.Background(fill).Border(width, border).Radius(radius).FontSize(size)
+}
+
 func SettingsTextField(c *ui.Context, key string, value *string, label, placeholder string, width float32) ui.Element {
 	t := c.Theme()
-	_, _, cardColor, searchBg, _, _, _, _ := SettingsSurfacesFor(t)
-	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
-	fieldBg := searchBg
-	borderW := float32(1)
-	borderCol := t.Text.Alpha(.18)
-	if !t.Dark {
-		fieldBg = cardColor.Mix(t.Text, .028)
-		borderCol = t.Text.Alpha(.20)
-	}
 	h := WorkspaceControlSize(c, 28)
-	r := float32(7)
-	fontSize := float32(12.5)
-	if touch {
+	if UsesTouchControls(c) || IsPhoneWorkspace(c) {
 		h = 36
-		r = 9
-		fontSize = 13.5
-		borderW = 0.5
-		if t.Dark {
-			fieldBg = t.Text.Alpha(.065)
-			borderCol = t.Text.Alpha(.14)
-		} else {
-			fieldBg = t.Text.Alpha(.042)
-			borderCol = t.Text.Alpha(.11)
-		}
 	}
-	in := ui.TextInput(c.Key(key), value).Label(label).Placeholder(placeholder).
-		Height(h).Padding(0, 11).Radius(r).FontSize(fontSize).
-		Background(fieldBg).Border(borderW, borderCol).Shrink(1)
+	in := settingsField(c, ui.TextInput(c.Key(key), value)).Label(label).Placeholder(placeholder).
+		Height(h).Padding(0, 11).Shrink(1)
 	if in.Focused() {
 		in.Border(1.25, t.Accent.Alpha(.65))
 	}
@@ -615,13 +620,7 @@ func SettingsCheckbox(c *ui.Context, key string, checked *bool, label string, p 
 // SettingsTextArea is a field of several lines that grows with its text up to maxH.
 func SettingsTextArea(c *ui.Context, key string, value *string, label string, minH, maxH float32) ui.Element {
 	t := c.Theme()
-	_, _, cardColor, bg, _, _, _, _ := SettingsSurfacesFor(t)
-	border := t.Text.Alpha(.18)
-	if !t.Dark {
-		bg, border = cardColor.Mix(t.Text, .028), t.Text.Alpha(.20)
-	}
-	in := ui.TextArea(c.Key(key), value).Label(label).FillWidth().MinHeight(minH).MaxHeight(maxH).Padding(8, 11).Radius(7).
-		FontSize(12.5).LineHeight(1.5).Background(bg).Border(1, border)
+	in := settingsField(c, ui.TextArea(c.Key(key), value)).Label(label).FillWidth().MinHeight(minH).MaxHeight(maxH).Padding(8, 11).LineHeight(1.5)
 	if in.Focused() {
 		in.Border(1.25, t.Accent.Alpha(.65))
 	}

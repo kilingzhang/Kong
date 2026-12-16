@@ -162,7 +162,7 @@ func (ctl *Controller) routineMenuItems(tx locales.Messages, e agentchat.BotEntr
 	return []kit.ActionSheetItem{
 		{Label: toggle, Disabled: e.Offline, Run: func() { ctl.enableRoutine(e, r, !r.Enabled) }},
 		{Label: tx.BotsRoutineTest(), Disabled: e.Offline || r.Running, Run: func() { ctl.testRoutine(tx, e, r) }},
-		{Label: tx.BotsRoutineEdit(), Disabled: e.Offline, Run: func() { ctl.host.DraftInChat(e.ChatSessionID, tx.BotsRoutineEditDraft(r.Name)) }},
+		{Label: tx.BotsRoutineEdit(), Disabled: e.Offline, Run: func() { ctl.editRoutine(e, r) }},
 		{Separator: true},
 		{Label: tx.BotsRoutineDelete(), Destructive: true, Disabled: e.Offline, Run: func() { ctl.askDeleteRoutine(tx, e, r) }},
 	}
@@ -200,7 +200,9 @@ func (ctl *Controller) askDeleteRoutine(tx locales.Messages, e agentchat.BotEntr
 					ctl.toastError(r.Name, err)
 					return
 				}
-				if st := ctl.page(e); st.routineID == r.ID {
+				st := ctl.page(e)
+				delete(st.drafts, r.ID)
+				if st.routineID == r.ID {
 					st.showRoutine("")
 				}
 			})

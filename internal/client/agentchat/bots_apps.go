@@ -179,7 +179,7 @@ var ErrAppSignInCancelled = errors.New("sign-in cancelled")
 func (c *BotsController) SignInAppAsync(serverID string, in agentproto.BotAppSignInInput, words SignInWords, onDone func(error)) {
 	sid := c.host.NormalizeServerID(serverID)
 	if !c.host.HasControlBackendFor(sid) {
-		onDone(errBotHostOffline)
+		onDone(ErrBotHostOffline)
 		return
 	}
 	key := appAccountKey{sid, in.AppID, in.AccountID}

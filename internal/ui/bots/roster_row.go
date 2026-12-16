@@ -25,8 +25,9 @@ func (r *roster) paint(c *ui.Context, el ui.Element, chosen bool) {
 	kit.ApplyTouchPressScale(c, el, .98, kit.MotionDisabled(r.ctl.host.Motion(), c))
 }
 
+// tooltip is what the row itself does not say, if there is anything.
 func (r *roster) tooltip(e agentchat.BotEntry) string {
-	lines := []string{e.Name}
+	var lines []string
 	if e.Label != "" {
 		lines = append(lines, e.Label)
 	}
@@ -57,8 +58,8 @@ func (r *roster) spoken(e agentchat.BotEntry) string {
 // entry makes el the way into a Bot's chat, with its menu and its dragging.
 func (r *roster) entry(c *ui.Context, el ui.Element, e agentchat.BotEntry, group []agentchat.BotEntry, across bool) {
 	el.Label(e.Name).Description(r.spoken(e)).AccessSelected(r.shown == e.ChatSessionID && !r.phone)
-	if !r.phone {
-		el.Tooltip(r.tooltip(e))
+	if tip := r.tooltip(e); tip != "" && !r.phone {
+		el.Tooltip(e.Name + "\n" + tip)
 	}
 	kit.BindTouchClick(c, el, func() {
 		r.ctl.host.TouchHapticSelection(c)
@@ -124,12 +125,12 @@ func (r *roster) renderRow(c *ui.Context, e agentchat.BotEntry, group []agentcha
 	r.entry(c, row, e, group, false)
 	row.Children(func() {
 		kit.RenderBotPicture(c, r.ctl.Face(c, e), r.size.rowPicture)
-		name, needs, unread := r.p.Text, !e.Offline && e.NeedsUser(), !e.Offline && e.UnreadCount > 0
+		name, host, needs, unread := r.p.Text, e.HostLabel, !e.Offline && e.NeedsUser(), !e.Offline && e.UnreadCount > 0
 		if e.Offline {
-			name = r.p.Muted
+			name, host = r.p.Muted, "" // the line below names the computer
 		}
 		r.renderRowText(c, rowText{
-			name: e.Name, nameTone: name, host: e.HostLabel, time: kit.ChatListTime(r.tx, e.LatestAtMs, c.Now()),
+			name: e.Name, nameTone: name, host: host, time: kit.ChatListTime(r.tx, e.LatestAtMs, c.Now()),
 			line: r.ctl.statusLine(r.tx, e), needs: needs, unread: unread,
 		})
 	})
@@ -147,7 +148,8 @@ func (r *roster) renderRowText(c *ui.Context, t rowText) {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, t.name).FontSize(r.size.name).FontWeight(600).TextColor(t.nameTone).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			if t.host != "" {
-				ui.Text(c, t.host).FontSize(r.size.time).TextColor(r.p.Tertiary).SingleLine().Ellipsis("…").Shrink(3).MinWidth(0)
+				// The name of the Bot keeps its room as long as it can.
+				ui.Text(c, t.host).FontSize(r.size.time).TextColor(r.p.Tertiary).SingleLine().Ellipsis("…").Shrink(1000).MinWidth(0)
 			}
 			ui.Spacer(c)
 			if t.time != "" {

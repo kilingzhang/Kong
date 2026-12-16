@@ -123,7 +123,7 @@ func (s *Controller) scheduledTaskEditorDialog(c *ui.Context, p kit.Palette) {
 		sheet, maxBodyH := s.host.ConfigureAdaptiveDialog(c, backdrop, panel, 580)
 		panel.Column().Background(popupColor).
 			Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(0).Clip()
-		s.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha)})
+		s.host.StyleAdaptiveDialogPanel(c, panel, AdaptiveDialogPanelOpts{Sheet: sheet, BorderColor: t.Text.Alpha(borderAlpha), DesktopRadius: 10})
 		if !sheet {
 			_, winH := c.Size()
 			maxBodyH = max(float32(220), min(float32(430), winH-170))

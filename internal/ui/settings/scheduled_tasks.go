@@ -112,29 +112,6 @@ type SchedTaskDeliveriesModalState struct {
 	DeliveriesDetailScroll    ui.ScrollState
 }
 
-var scheduledTaskWeekdayOrder = []int{1, 2, 3, 4, 5, 6, 0}
-
-func scheduledTaskWeekdayLabel(tx locales.Messages, day int) string {
-	switch day {
-	case 0:
-		return tx.SchedTaskWeekdaySu()
-	case 1:
-		return tx.SchedTaskWeekdayMo()
-	case 2:
-		return tx.SchedTaskWeekdayTu()
-	case 3:
-		return tx.SchedTaskWeekdayWe()
-	case 4:
-		return tx.SchedTaskWeekdayTh()
-	case 5:
-		return tx.SchedTaskWeekdayFr()
-	case 6:
-		return tx.SchedTaskWeekdaySa()
-	default:
-		return ""
-	}
-}
-
 func scheduleModeIndex(scheduleType string) int {
 	switch scheduleType {
 	case agentproto.ScheduleTypeOnce:

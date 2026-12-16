@@ -1880,7 +1880,7 @@
   "agentReqFileChangeTitle": "File change approval",
   "agentReqPermissionsTitle": "Permissions request",
   "agentReqUserInputTitle": "Question from Agent",
-  "agentReqMcpTitle": "MCP input request",
+  "agentReqMcpTitle": "Details needed",
   "agentReqQueueBadge": "{current} of {total}",
   "@agentReqQueueBadge": {
     "placeholders": {
@@ -6648,6 +6648,7 @@
       }
     }
   },
+  "listSeparator": ", ",
   "schedTaskWeekdayMo": "Mo",
   "schedTaskWeekdayTu": "Tu",
   "schedTaskWeekdayWe": "We",
@@ -9361,6 +9362,16 @@
   "botsAppsToolsNone": "This app offers no tools.",
   "botsAppsToolReads": "Only reads",
   "botsAppsWebsite": "Website",
+  "botsAppsAbout": "{app, select, other {}}",
+  "@botsAppsAbout": {
+    "description": "What an app of Kong's own list does, by its ID. English comes with the list itself, so it has no cases here.",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "botsAppsRename": "Rename app",
   "botsAppsRemove": "Remove app",
   "botsAppsRemoveTitle": "Remove {app}?",
   "@botsAppsRemoveTitle": {"placeholders": {"app": {"type": "String"}}},
@@ -9469,6 +9480,8 @@
   "@botsLookingAt": {"placeholders": {"site": {"type": "String"}}},
   "botsPresenceWorking": "Working",
   "botsPresenceWaiting": "Waiting for you",
+  "botsComputerOffline": "This computer is offline.",
+  "botsYourComputer": "Your computer",
   "botsHostAsleep": "{host} is offline",
   "@botsHostAsleep": {"placeholders": {"host": {"type": "String"}}},
   "botsScreen": "Screen",
@@ -9478,7 +9491,6 @@
   "botsScreenClose": "Back to the chat",
   "botsComputerHandBack": "Hand back",
   "botsHidden": "Hidden",
-  "botsRename": "Rename Bot",
   "botsPin": "Pin to top",
   "botsMarkUnread": "Mark as unread",
   "botsUnpin": "Unpin",
@@ -9569,7 +9581,7 @@
     }
   },
   "botsRoutinePaused": "Paused",
-  "botsRoutineNext": "Next run {time}",
+  "botsRoutineNext": "Next run: {time}",
   "@botsRoutineNext": {
     "placeholders": {
       "time": {
@@ -9584,14 +9596,45 @@
   "botsRoutineTest": "Test",
   "botsRoutineTestFailed": "Couldn't start a test run",
   "botsRoutineEdit": "Edit",
-  "botsRoutineEditDraft": "Edit your routine: {name} ",
-  "@botsRoutineEditDraft": {
+  "botsRoutineEditTitle": "Edit routine",
+  "botsRoutineOn": "Runs on its own",
+  "botsRoutineInstructionHint": "What the Bot should do each time",
+  "botsRoutineNeedsName": "Give the routine a name.",
+  "botsRoutineNeedsInstruction": "Say what the Bot should do.",
+  "botsRoutineTooLong": "The instruction is too long. Shorten it a little.",
+  "botsRoutinePast": "Choose a time in the future.",
+  "botsRoutineNeedsEvent": "Choose at least one event.",
+  "botsRoutineNeedsSource": "Enter the address of the web page.",
+  "botsRoutineTooOften": "Leave at least {minutes} minutes between runs.",
+  "@botsRoutineTooOften": {
     "placeholders": {
-      "name": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "botsRoutineDiscardTitle": "Discard your changes?",
+  "botsRoutineDiscardDesc": "What you changed in this routine is lost.",
+  "botsRoutineDiscard": "Discard",
+  "botsTriggerSchedule": "On a schedule",
+  "botsTriggerEvent": "When something happens in Kong",
+  "botsTriggerPage": "When a web page changes",
+  "botsTriggerCommand": "When a command's output changes",
+  "botsTriggerCommandField": "Command",
+  "botsTriggerAdd": "Add another",
+  "botsTriggerRemove": "Remove: {trigger}",
+  "@botsTriggerRemove": {
+    "placeholders": {
+      "trigger": {
         "type": "String"
       }
     }
   },
+  "botsTriggerEvery": "Every",
+  "botsUnitMinutes": "minutes",
+  "botsUnitHours": "hours",
+  "botsTriggerFilter": "Only if it is about",
+  "botsTriggerFilterNone": "Anything",
   "botsRoutineDelete": "Delete routine",
   "botsRoutineDeleteTitle": "Delete {name}?",
   "@botsRoutineDeleteTitle": {

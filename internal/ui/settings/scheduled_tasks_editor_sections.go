@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -235,65 +234,7 @@ func (s *Controller) renderSchedEditorCadenceFields(c *ui.Context, p kit.Palette
 				if tzLabel != "" {
 					ui.Text(c, tzLabel).FontSize(11.5).TextColor(p.Muted)
 				}
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					for _, day := range scheduledTaskWeekdayOrder {
-						day := day
-						active := d.Weekdays[day]
-						lbl := scheduledTaskWeekdayLabel(tx, day)
-						daySize := float32(30)
-						dayH := float32(26)
-						dayR := float32(6)
-						touch := kit.UsesTouchControls(c)
-						if touch {
-							daySize = 34
-							dayH = 32
-							dayR = 8
-						}
-						dayBtn := ui.ButtonBase(c.Key(fmt.Sprintf("sched-ed-day-%d", day))).
-							Label(lbl).Size(daySize, dayH).Radius(dayR).Center().Disabled(st.EditorUI.EditorSaving)
-						if active {
-							dayBtn.Background(p.Accent)
-						} else if kit.TouchHover(c, dayBtn) {
-							dayBtn.Background(p.Hover)
-						} else {
-							dayBtn.Background(p.Text.Alpha(.06))
-						}
-						if !touch {
-							if active {
-								dayBtn.Border(1, p.Accent)
-							} else {
-								dayBtn.Border(1, p.Text.Alpha(.12))
-							}
-						}
-						kit.ApplyTouchPressScale(c, dayBtn, 0.93, s.host.MotionDisabled(c))
-						dayBtn.Children(func() {
-							fg := p.Text
-							if active {
-								fg = p.AccentOnSolid
-							}
-							ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(fg)
-						})
-						dayBtn.OnClick(func() {
-							if d.Weekdays == nil {
-								d.Weekdays = map[int]bool{}
-							}
-							if d.Weekdays[day] {
-								count := 0
-								for _, on := range d.Weekdays {
-									if on {
-										count++
-									}
-								}
-								if count <= 1 {
-									return
-								}
-								delete(d.Weekdays, day)
-							} else {
-								d.Weekdays[day] = true
-							}
-						})
-					}
-				})
+				kit.WeekdayPicker(c, "sched-ed-days", p, tx, d.Weekdays, st.EditorUI.EditorSaving)
 			})
 
 		case 1:
