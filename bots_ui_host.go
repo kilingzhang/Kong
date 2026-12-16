@@ -78,6 +78,12 @@ func (h *botsUIHost) AttachAdaptiveContextMenuLazy(c *ui.Context, p kit.Palette,
 func (h *botsUIHost) DefaultEngine(serverID string) string {
 	return h.a.chatCtrl().DefaultEngineForServer(normalizeServerID(serverID))
 }
+func (h *botsUIHost) LoadAgents(serverID string) {
+	h.a.scheduledTasks().EnsureModelCatalogsAsync(normalizeServerID(serverID))
+}
+func (h *botsUIHost) RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts) {
+	h.a.settingsCtrl().RenderModelRuntimeFields(c, p, h.a.tx(c), o)
+}
 func (h *botsUIHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 func (h *botsUIHost) UILanguage() string     { return h.a.currentLocale() }
 

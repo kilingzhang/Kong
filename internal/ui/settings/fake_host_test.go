@@ -21,6 +21,7 @@ type fakeHost struct {
 	confirmYes               func()
 	botAlerts, alertsRefused bool
 	alertSettingsOpened      int
+	modelPopover             *ModelEffortPopoverOpts // the last one drawn
 	prefs                    prefs.Preferences
 	material                 int
 	density                  int
@@ -430,7 +431,9 @@ func (f *fakeHost) OpenThemeEditorWindow(_ func(*ui.Context), _ func(w *mygo.Win
 func (f *fakeHost) AgentChatTones(_ *ui.Theme, p kit.Palette) (ui.Color, ui.Color) {
 	return p.Muted, p.Tertiary
 }
-func (f *fakeHost) RenderModelEffortPopover(_ *ui.Context, _ ui.Element, _ ModelEffortPopoverOpts) {}
+func (f *fakeHost) RenderModelEffortPopover(_ *ui.Context, _ ui.Element, opts ModelEffortPopoverOpts) {
+	f.modelPopover = &opts
+}
 func (f *fakeHost) RenderSandboxSelect(c *ui.Context, key string, _ SandboxSelectOpts) ui.Element {
 	return ui.Box(c.Key(key))
 }

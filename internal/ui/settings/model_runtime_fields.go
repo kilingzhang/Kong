@@ -10,7 +10,7 @@ import (
 )
 
 // RenderModelRuntimeFields draws the Model and Runtime mode fields that the
-// scheduled task editor and the bot forms share.
+// scheduled task editor and a Bot's dialog share.
 func (s *Controller) RenderModelRuntimeFields(c *ui.Context, p kit.Palette, tx locales.Messages, o kit.ModelRuntimeFieldsOpts) {
 	t := c.Theme()
 	secondary, tertiary := s.host.AgentChatTones(t, p)
@@ -43,9 +43,13 @@ func (s *Controller) RenderModelRuntimeFields(c *ui.Context, p kit.Palette, tx l
 	effortLbl := kit.AgentEffortLabel(tx, shownEffort)
 	isFast := s.ModelSupportsFastForEngine(o.ServerID, effEngine, effModel) && strings.EqualFold(strings.TrimSpace(*o.ServiceTier), "fast")
 
+	label := tx.SchedTaskFieldModel()
+	if o.NameAgent {
+		label = s.EngineDisplayLabel(tx, effEngine)
+	}
 	ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(220).Children(func() {
-			s.schedEditorField(c, p, tx.SchedTaskFieldModel(), func() {
+			s.schedEditorField(c, p, label, func() {
 				pill := kit.RenderSettingsModelEffortPill(c, t, p, tertiary, secondary, tx, kit.SettingsModelEffortPillOpts{
 					Key:         o.Key + "-model-effort",
 					Engine:      effEngine,
@@ -125,7 +129,6 @@ func (s *Controller) renderModelRuntimePopover(
 ) {
 	effEngine, effModel, shownEffort, isFast := shown.engine, shown.model, shown.effort, shown.fast
 	pk := o.Picker
-	open := pk.Open
 	s.host.RenderModelEffortPopover(c, anchor, ModelEffortPopoverOpts{
 		KeyID:           o.Key,
 		AttachFrom:      ui.AnchorBottomStart,
@@ -138,7 +141,7 @@ func (s *Controller) renderModelRuntimePopover(
 		FastMode:        isFast,
 		HasOverride:     *o.Effort != "" || *o.ServiceTier != "",
 		State: ModelEffortPickerState{
-			Open:           &open,
+			Open:           &pk.Open, // clicks run after this frame, so no copy
 			ListOpen:       &pk.ListOpen,
 			Query:          &pk.Query,
 			Scope:          &pk.Scope,
@@ -169,7 +172,7 @@ func (s *Controller) renderModelRuntimePopover(
 			pk.ListOpen = false
 			pk.Query = ""
 			if closePopover {
-				open = false
+				pk.Open = false
 			}
 		},
 		OnSelectEffort: func(val string) {
@@ -187,7 +190,7 @@ func (s *Controller) renderModelRuntimePopover(
 			*o.ServiceTier = ""
 		},
 	})
-	if !open {
+	if !pk.Open {
 		pk.Close()
 	}
 }

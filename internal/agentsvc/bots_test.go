@@ -24,6 +24,12 @@ import (
 type botTestDriver struct{}
 
 func (botTestDriver) Name() string { return agentproto.DriverCodex }
+
+// otherBotTestDriver is a second agent on the same computer.
+type otherBotTestDriver struct{ botTestDriver }
+
+func (otherBotTestDriver) Name() string { return agentproto.DriverFake }
+
 func (botTestDriver) OpenSession(context.Context, ProviderSessionConfig) (ProviderSession, error) {
 	return nil, errors.New("bot test driver does not run turns")
 }
@@ -213,6 +219,30 @@ func TestBotUpdateChangesOnlyWhatItNames(t *testing.T) {
 	p := agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "gpt-6", "high", "")
 	if got = update(agentproto.BotUpsertInput{Profile: &p}); got.Profile.Model != "gpt-6" || got.Profile.Effort != "high" {
 		t.Fatalf("profile = %+v, want the new model on the chat", got.Profile)
+	}
+	// Another agent waits for the next message once the chat has begun.
+	svc.RegisterDriver(otherBotTestDriver{})
+	if _, _, _, err := svc.store.UpdateSessionAny(view.ChatSessionID, false, func(st *agentproto.Session) bool { st.MessageCount = 4; return true }); err != nil {
+		t.Fatal(err)
+	}
+	p = agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "gpt-6", "high", "fast")
+	if got = update(agentproto.BotUpsertInput{Profile: &p}); got.Profile.ServiceTier != "fast" {
+		t.Fatalf("profile = %+v, want fast mode", got.Profile)
+	}
+	p = agentproto.NewUserSelectionProfile(agentproto.EngineCodex, "", "", "default")
+	if got = update(agentproto.BotUpsertInput{Profile: &p}); got.Profile.ServiceTier == "fast" || got.Profile.Model != "" || got.Profile.Effort != "" {
+		t.Fatalf("profile = %+v, want the defaults again", got.Profile)
+	}
+	p = agentproto.NewUserSelectionProfile(agentproto.EngineFake, "fake-1", "", "default")
+	if got = update(agentproto.BotUpsertInput{Profile: &p}); agentproto.EngineForProfile(got.Profile) != agentproto.EngineFake || got.Profile.Model != "fake-1" {
+		t.Fatalf("profile = %+v, want the other agent", got.Profile)
+	}
+	if chat, _, _ := svc.FindSession(view.ChatSessionID); chat.PendingSelection == nil || chat.MessageCount != 4 {
+		t.Fatalf("the chat should go on with the other agent: %+v", chat.PendingSelection)
+	}
+	p = agentproto.NewUserSelectionProfile(agentproto.EngineKimi, "", "", "")
+	if _, err := svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: view.ID, Profile: &p}); err == nil {
+		t.Fatal("an agent this computer does not have was taken")
 	}
 	if _, err := svc.UpsertBot(context.Background(), agentproto.BotUpsertInput{ID: "bot_gone", Name: ptr("X")}); !errors.Is(err, agentproto.ErrBotNotFound) {
 		t.Fatalf("updating a missing bot = %v", err)

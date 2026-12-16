@@ -50578,6 +50578,26 @@ func (msgs Messages) BotsEditLook() string {
 	return Catalog.Format(msgs.locale, "botsEditLook", nil)
 }
 
+// BotsAgent says "Agent and model"
+// in the language the app shows.
+func BotsAgent() string { return In(i18n.Locale()).BotsAgent() }
+
+// BotsAgent says "Agent and model"
+// in the language of msgs.
+func (msgs Messages) BotsAgent() string {
+	return Catalog.Format(msgs.locale, "botsAgent", nil)
+}
+
+// BotsAgentDesc says "What {name} runs on. A change starts with its next message. Its chat, memory, and routines stay."
+// in the language the app shows.
+func BotsAgentDesc(name string) string { return In(i18n.Locale()).BotsAgentDesc(name) }
+
+// BotsAgentDesc says "What {name} runs on. A change starts with its next message. Its chat, memory, and routines stay."
+// in the language of msgs.
+func (msgs Messages) BotsAgentDesc(name string) string {
+	return Catalog.Format(msgs.locale, "botsAgentDesc", map[string]any{"name": name})
+}
+
 // BotsFieldJob says "What it is for"
 // in the language the app shows.
 func BotsFieldJob() string { return In(i18n.Locale()).BotsFieldJob() }

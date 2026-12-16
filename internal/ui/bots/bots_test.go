@@ -1,6 +1,7 @@
 package bots
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -29,7 +30,7 @@ func TestMenuItems(t *testing.T) {
 		e, _ := app.bots.Find(kit.LocalServerID, id)
 		return e
 	}
-	const always = "Edit name and picture | Start over | Duplicate"
+	const always = "Edit name and picture | Agent and model | Start over | Duplicate"
 	for id, want := range map[string]string{
 		"b1": always + " | - | Choose another main Bot | Delete",
 		"b2": "Pin to top | - | " + always + " | Move out of Work | Move to new section | - | Hide | Delete",
@@ -384,6 +385,81 @@ func TestProfileListsRoutines(t *testing.T) {
 	click(t, tt, ui.RoleButton, tx.BotsScreen())
 	if !tt.HasText("Rent reminder") {
 		t.Fatalf("texts=%v", tt.Texts())
+	}
+}
+
+// The menu changes what a Bot runs on. The profile does not show it.
+func TestChangeTheAgent(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) {
+		v.Primary = true
+		v.Profile = agentproto.ExecutionProfile{Driver: agentproto.DriverCodex, ProviderInstanceID: "codex:work", Model: "gpt-6", ServiceTier: "fast"}
+	}))
+	ctl := New(app)
+	ctl.SetProfileOpen(true)
+	tt := show(t, app, ctl, "chat-b1")
+	if tt.HasText("gpt-6") || tt.HasText(tx.BotsAgent()) {
+		t.Fatalf("the profile shows the agent, texts=%v", tt.Texts())
+	}
+	open := func() {
+		t.Helper()
+		run(t, app.menus["bot-profile-menu-"+kit.LocalServerID+"/b1"](), tx.BotsAgent())
+		frames(tt)
+		if !tt.HasText(tx.BotsAgentDesc("Assistant")) {
+			t.Fatalf("the dialog did not open, texts=%v", tt.Texts())
+		}
+	}
+	saved := func() agentproto.ExecutionProfile {
+		t.Helper()
+		click(t, tt, ui.RoleButton, tx.BotsSave())
+		calls := app.takeCalls()
+		if len(calls) != 1 || !strings.HasPrefix(calls[0], "upsert ") {
+			t.Fatalf("calls = %q", calls)
+		}
+		var in agentproto.BotUpsertInput
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(calls[0], "upsert ")), &in); err != nil || in.ID != "b1" || in.Profile == nil {
+			t.Fatalf("input = %+v, %v", in, err)
+		}
+		return *in.Profile
+	}
+
+	// The same agent keeps its account, and fast mode turns off.
+	open()
+	if *app.agent.Engine != agentproto.EngineCodex || *app.agent.Model != "gpt-6" || *app.agent.ServiceTier != "fast" || app.agent.RuntimeMode != nil {
+		t.Fatalf("field = %+v", app.agent)
+	}
+	*app.agent.Model, *app.agent.Effort, *app.agent.ServiceTier = "", "high", ""
+	if p := saved(); p.ProviderInstanceID != "codex:work" || p.Model != "" || p.Effort != "high" || p.ServiceTier != "default" {
+		t.Fatalf("profile = %+v", p)
+	}
+	if ctl.agent.open {
+		t.Fatal("the dialog stays open")
+	}
+
+	// A failure stays in the dialog.
+	open()
+	*app.agent.Engine, *app.agent.Model = agentproto.EngineGrok, ""
+	app.fail["upsert"] = errors.New("this agent is not available")
+	click(t, tt, ui.RoleButton, tx.BotsSave())
+	if !tt.HasText("this agent is not available") {
+		t.Fatalf("texts=%v", tt.Texts())
+	}
+	delete(app.fail, "upsert")
+	if p := saved(); p.Driver != agentproto.DriverACP || p.ProviderInstanceID != "acp:grok" {
+		t.Fatalf("profile = %+v", p)
+	}
+
+	// Escape closes the list of models before the dialog.
+	open()
+	ctl.agent.picker.Open = true
+	tt.Key(0, ui.KeyEscape)
+	frames(tt)
+	if !ctl.agent.open || ctl.agent.picker.Open {
+		t.Fatal("Escape should close only the list")
+	}
+	tt.Key(0, ui.KeyEscape)
+	frames(tt)
+	if ctl.agent.open || len(app.takeCalls()) != 0 {
+		t.Fatal("Escape should close the dialog and save nothing")
 	}
 }
 

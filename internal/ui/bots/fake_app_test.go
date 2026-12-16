@@ -48,6 +48,7 @@ type fakeApp struct {
 	thinking bool
 	picture  []byte // what the user picks
 	menus    map[string]func() []kit.ActionSheetItem
+	agent    kit.ModelRuntimeFieldsOpts // the field in the Agent and model dialog
 }
 
 func newFakeApp(bots ...agentproto.BotView) *fakeApp {
@@ -127,8 +128,12 @@ func (a *fakeApp) AttachAdaptiveContextMenuLazy(_ *ui.Context, _ kit.Palette, _ 
 	a.menus[key] = build
 }
 func (a *fakeApp) DefaultEngine(string) string { return agentproto.EngineCodex }
-func (a *fakeApp) MonoFontFamily() string      { return "Menlo" }
-func (a *fakeApp) UILanguage() string          { return "en" }
+func (a *fakeApp) LoadAgents(string)           {}
+func (a *fakeApp) RenderAgentFields(_ *ui.Context, _ kit.Palette, o kit.ModelRuntimeFieldsOpts) {
+	a.agent = o
+}
+func (a *fakeApp) MonoFontFamily() string { return "Menlo" }
+func (a *fakeApp) UILanguage() string     { return "en" }
 func (a *fakeApp) OpenSession(id string) {
 	a.shown, a.meeting, a.opened = id, false, append(a.opened, id)
 }

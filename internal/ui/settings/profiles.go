@@ -18,6 +18,7 @@ type ExecutionProfilesState struct {
 
 	// Shared Model·Effort·Fast·Agent popover state (one open at a time across rows).
 	PickerOpenID         string
+	PickerOpen           bool // cleared by the popover; PickerOpenID follows
 	PickerOpenedAt       time.Time
 	PickerStageChangedAt time.Time
 	PickerListOpen       bool
@@ -29,6 +30,7 @@ type ExecutionProfilesState struct {
 
 func (ps *ExecutionProfilesState) ClosePicker() {
 	ps.PickerOpenID = ""
+	ps.PickerOpen = false
 	ps.PickerListOpen = false
 	ps.PickerQuery = ""
 	ps.PickerExpanded = false
@@ -374,6 +376,7 @@ func (s *Controller) renderProfileModelEffortPill(
 			ps.ClosePicker()
 		} else {
 			ps.PickerOpenID = keyID
+			ps.PickerOpen = true
 			ps.PickerOpenedAt = c.Now()
 			ps.PickerListOpen = false
 			ps.PickerQuery = ""
@@ -392,8 +395,11 @@ func (s *Controller) renderProfileModelEffortPopover(
 	keyID string, prof agentproto.ExecutionProfile,
 ) {
 	ps := &s.Profiles
-	open := ps.PickerOpenID == keyID
-	if !open {
+	if ps.PickerOpenID != keyID {
+		return
+	}
+	if !ps.PickerOpen {
+		ps.ClosePicker()
 		return
 	}
 
@@ -422,7 +428,7 @@ func (s *Controller) renderProfileModelEffortPopover(
 		ProviderInstanceID:          prof.ProviderInstanceID,
 		HasOverride:                 !strings.EqualFold(shownEffort, recEffort) || prof.ContextWindow != "" || prof.AlwaysThinking != nil || prof.Ultracode,
 		State: ModelEffortPickerState{
-			Open:           &open,
+			Open:           &ps.PickerOpen,
 			ListOpen:       &ps.PickerListOpen,
 			Query:          &ps.PickerQuery,
 			Scope:          &ps.PickerScope,
@@ -453,7 +459,7 @@ func (s *Controller) renderProfileModelEffortPopover(
 			ps.PickerListOpen = false
 			ps.PickerQuery = ""
 			if closePopover {
-				open = false
+				ps.PickerOpen = false
 			}
 		},
 		OnSelectEffort: func(val string) {
@@ -499,7 +505,7 @@ func (s *Controller) renderProfileModelEffortPopover(
 			s.upsertProfileImmediateFor(previewSID, next)
 		},
 	})
-	if !open {
+	if !ps.PickerOpen {
 		ps.ClosePicker()
 	}
 }

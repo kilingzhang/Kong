@@ -35,6 +35,10 @@ type Host interface {
 	ServerLabel(serverID string) string
 	// DefaultEngine is the engine a new session on serverID starts with.
 	DefaultEngine(serverID string) string
+	// LoadAgents gets the agents and models serverID has, for RenderAgentFields,
+	// which draws the field that picks one of them.
+	LoadAgents(serverID string)
+	RenderAgentFields(c *ui.Context, p kit.Palette, o kit.ModelRuntimeFieldsOpts)
 	MonoFontFamily() string
 	// UILanguage is the app's current language tag, such as "en" or "zh-Hans".
 	UILanguage() string
@@ -86,6 +90,7 @@ type Controller struct {
 	bitmaps    map[string]*screenBitmap
 
 	choose  chooseState
+	agent   agentState
 	confirm confirmState
 	prompt  promptState
 	apps    appsState
@@ -108,6 +113,9 @@ func (ctl *Controller) RenderOverlays(c *ui.Context, p kit.Palette) {
 	}
 	if ctl.choose.open {
 		ctl.renderChoose(c, p)
+	}
+	if ctl.agent.open {
+		ctl.renderAgent(c, p)
 	}
 	if ctl.apps.open {
 		ctl.renderApps(c, p)

@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,6 +225,77 @@ func (s *botsScene) screen(scr agentproto.BotScreen) {
 	})
 }
 
+// agent moves the main Bot from Codex to another agent and model.
+func (s *botsScene) agent(t *testing.T, name string) {
+	t.Helper()
+	tx := s.a.msg()
+	medium := " · " + kit.AgentEffortLabel(tx, "medium")
+	s.a.chatCtrl().State.ProviderStat.Daemon.Models = []agentproto.ModelOption{
+		{Model: "gpt-6", DisplayName: "GPT-6", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
+	}
+	s.a.chatCtrl().ApplyAntigravityStatus(localServerID, agentproto.AntigravityStatus{Installed: true, Account: agentproto.AccountStatus{SignedIn: true}, Models: []agentproto.ModelOption{
+		{Model: "gemini-4-neon", DisplayName: "Gemini 4 Neon", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
+		{Model: "gemini-4-argon", DisplayName: "Gemini 4 Argon", DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium"}},
+	}})
+	var saved agentproto.BotUpsertInput
+	s.gw.Handle("agent.bots.upsert", func(_ context.Context, _ string, params json.RawMessage) (any, error) {
+		return agentproto.BotView{}, json.Unmarshal(params, &saved)
+	})
+	e, _ := s.a.bots().Primary()
+	s.a.botsUI().OpenAgent(e)
+	s.frames(3)
+	if !s.tt.HasText(tx.BotsAgentDesc(e.Name)) || !s.tt.HasText(tx.ComposerEngineCodex()) {
+		t.Fatalf("the dialog should say what the Bot runs on: %v", s.tt.Texts())
+	}
+	s.shot(t, name)
+	clickNamed(t, s.tt, ui.RoleButton, tx.AgentModelDefault()+medium)
+	s.frames(4)
+	if _, ok := s.tt.AccessByRole(ui.RoleButton, tx.ComposerEngineAntigravity()); !ok { // the Mac lists agents one step further in
+		clickNamed(t, s.tt, ui.RoleButton, tx.AgentModelDefault())
+		s.frames(4)
+	}
+	clickNamed(t, s.tt, ui.RoleButton, tx.ComposerEngineAntigravity())
+	s.frames(4)
+	s.shot(t, name+"-open")
+	clickNamed(t, s.tt, ui.RoleOption, "Gemini 4 Argon")
+	s.frames(4)
+	// On the phone a pick closes the list, and so does Done. The Mac keeps it
+	// open for the effort until Escape. The dialog stays in either case.
+	listOpen := func() bool {
+		s.frames(4)
+		_, open := s.tt.AccessByRole(ui.RoleSlider, tx.AgentEffortGroupLabel())
+		if !s.tt.HasText(tx.BotsAgentDesc(e.Name)) {
+			t.Fatalf("the dialog closed with the list: %v", s.tt.Texts())
+		}
+		return open
+	}
+	if strings.HasPrefix(name, "phone") {
+		if listOpen() {
+			t.Fatal("a pick should close the list")
+		}
+		clickNamed(t, s.tt, ui.RoleButton, "Gemini 4 Argon"+medium)
+		s.frames(4)
+		clickNamed(t, s.tt, ui.RoleButton, tx.AgentImageEditorDone())
+	} else {
+		s.tt.Key(0, ui.KeyEscape)
+	}
+	if listOpen() {
+		t.Fatal("the list stays open")
+	}
+	s.shot(t, name+"-picked")
+	if !s.tt.HasText(tx.ComposerEngineAntigravity()) {
+		t.Fatalf("the dialog should name the new agent: %v", s.tt.Texts())
+	}
+	clickNamed(t, s.tt, ui.RoleButton, tx.BotsSave())
+	s.frames(4)
+	if saved.ID != e.ID || saved.Profile == nil || saved.Profile.ProviderInstanceID != "acp:antigravity" || saved.Profile.Model != "gemini-4-argon" {
+		t.Fatalf("saved %+v", saved)
+	}
+	if s.tt.HasText(tx.BotsAgentDesc(e.Name)) {
+		t.Fatal("the dialog stays open")
+	}
+}
+
 func (s *botsScene) frames(n int) {
 	for range n {
 		s.tt.Frame()
@@ -268,6 +340,12 @@ func TestBotsScenes(t *testing.T) {
 			s.waits(question)
 			s.shot(t, name)
 		}
+	})
+	t.Run("agent", func(t *testing.T) {
+		s := newBotsScene(t, 1060, 640, nil)
+		openDesktopBotChat(s.a, s.gw, s.tt, "", s.morning()...)
+		s.a.botsUI().SetProfileOpen(true)
+		s.agent(t, "07-agent")
 	})
 	t.Run("back", func(t *testing.T) {
 		s := newBotsScene(t, 1060, 640, nil)
@@ -329,6 +407,11 @@ func TestPhoneBotsScenes(t *testing.T) {
 			s.waits(question)
 			s.shot(t, name)
 		}
+	})
+	t.Run("agent", func(t *testing.T) {
+		s := newPhoneBotsScene(t, nil)
+		openDesktopBotChat(s.a, s.gw, s.tt, "", s.morning()...)
+		s.agent(t, "phone-7-agent")
 	})
 	t.Run("meet", func(t *testing.T) {
 		a, gw, tt, _ := newMobileHomeTestApp(t)

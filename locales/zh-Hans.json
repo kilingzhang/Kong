@@ -6113,6 +6113,8 @@
   "botsProfileOpen": "关于{name}",
   "botsProfileClose": "关闭",
   "botsEditLook": "修改名称和头像",
+  "botsAgent": "智能体和模型",
+  "botsAgentDesc": "{name}运行在哪个智能体和模型上。更改从它的下一条消息开始生效，聊天、记忆和例行任务都会保留。",
   "botsFieldJob": "它负责什么",
   "botsPictureOther": "换一张图片",
   "botsMeetMainHello": "你好，我是你的助理。",

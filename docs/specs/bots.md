@@ -33,7 +33,7 @@ Grok Bot documentation at docs.x.ai, read on 2026-12-15 (Grok Bot desktop 1.11.2
 | Execution on your local computer: Ask every time (default), Always allow, Never allow | Every device has a **Bots on this computer** setting: **Bot computer** (bots work freely, the default on every device since 2026-12-16), **Ask every time**, or **Never allow** (10.3) |
 | Route traffic through your desktop | Not needed: a bot computer already browses from the user's own connection |
 | Update, recover, reset the computer | **Reset bot browser** (clears the bots' own profile on one device; never the user's Keel) and **Clear bots folder**; the device itself is the user's |
-| Grok picks the model; no picker | Bots use Kong's default engine and model (Settings, AI). No per-bot picker; asking a bot in chat changes its engine, and a bot may start its own work on another engine when the task suits it |
+| Grok picks the model; no picker | A new bot uses Kong's default engine and model (Settings, AI). **Agent and model** in the bot's menu changes them, as does asking the bot in chat; the chat and the profile do not show them (3.1). A bot may start its own work on another engine when the task suits it |
 | Weekly usage limits and billing | The user's own engine plans. Kong records usage by bot and by source and shows it under Settings, Bots, Usage; the cheap check before every check-in and watch keeps it low |
 
 ### 2.2 Everything else, feature by feature
@@ -45,7 +45,7 @@ Each row names the group in section 12 that builds it.
 | Bots | Durable teammates with a name, a label, a picture, a job, one conversation, and working context | Same | 2 |
 | Primary bot | One primary bot, marked with a star; checks in on its own and coordinates other bots; replaceable | Same, called the **main Bot** in the app and shown first in the list instead of with a star. Its default name is the localized "Assistant" (the user's choice on 2026-12-14) | 2 |
 | Creating | **+** or Cmd+N; name, shape, color; Create opens the chat; the job goes in the first message | **+** opens the new bot's chat at once. It says hello there and asks for its name and look; the job goes in the first message (3.1) | 2 |
-| Configuring | By talking. Personal bots have no description and no settings page; details hold name, label, picture | Same. Per-bot settings, BOT.md, model, permission and project pickers are deleted | 1, 2 |
+| Configuring | By talking. Personal bots have no description and no settings page; details hold name, label, picture | Same, apart from **Agent and model** in the menu. Per-bot settings, BOT.md, permission and project pickers are deleted | 1, 2 |
 | Roster | Pin, sections, hide from sidebar (keeps working), Hidden Bots, rename inline, duplicate, delete | Same | 2 |
 | Memory | Per bot: preferences, rules, facts, dated work log. A few facts about the user are shared by all bots. The bot decides what to save; no memory screen; see, correct, and forget by asking; reset keeps memory; import from another assistant | Same | 1 |
 | Conversation | One chat per bot; reset starts it over and keeps memory | Same (**Start over**) | built |
@@ -146,6 +146,8 @@ With reduced motion the moods show as still pictures.
 **Its computer stays in the background**, in three steps: an icon above the chat lights up while the bot uses its browser; the profile shows the screen small; a click grows it to the full view over the window, to look closely or to take over with **Take control** and **Hand back**. Esc closes it. Only the user opens it.
 
 **The profile** beside the chat holds the bot's name, label, and picture, its screen, its routines with their runs, and its notifications. It slides in next to the chat, over it in a narrow window, and from below on the phone.
+
+**What a bot runs on** is a setting underneath, not part of the conversation. **Agent and model** in the bot's menu opens it: the agent, its model and effort, saved together. A change starts with the bot's next message. The same agent keeps its account.
 
 **Meeting a bot.** A new bot's chat opens at once. The bot says hello and asks for its name and look in the chat; **Looks good** creates it, and it goes on by itself with its first message. Until then no computer knows about it. The first one the user meets is the main Bot, a violet cat named "Assistant" unless they change it. Any later bot first asks for its job.
 
