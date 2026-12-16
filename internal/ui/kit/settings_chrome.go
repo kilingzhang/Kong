@@ -351,8 +351,14 @@ func RenderSettingsModelEffortPill(
 	}
 
 	_, _, _, _, _, _, segmentColor, _ := SettingsSurfacesFor(t)
+	// A finger gets the same box as the other selects on a phone.
+	touch := UsesTouchControls(c) || IsPhoneWorkspace(c)
+	height, radius := float32(28), float32(8)
+	if touch {
+		height, radius = 34, 9
+	}
 	pill := ui.ButtonBase(c.Key(opts.Key)).
-		Height(28).Padding(0, 8, 0, 10).Radius(8).Gap(6).
+		Height(height).Padding(0, 8, 0, 10).Radius(radius).Gap(6).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).
 		Label(combinedLabel).AccessSelected(opts.IsOpen).Disabled(opts.Disabled)
 	if opts.FillWidth {
@@ -373,10 +379,13 @@ func RenderSettingsModelEffortPill(
 	}
 
 	fill := SettingsButtonFill(t, segmentColor, !opts.Disabled && pill.Hovered(), !opts.Disabled && pill.Pressed())
+	if touch {
+		fill = mobileSoftNeutralFill(t, TouchHover(c, pill), pill.Pressed())
+	}
 	if opts.IsOpen && !opts.Disabled {
 		fill = p.Accent.Alpha(0.10)
 		pill.Border(1, p.Accent.Alpha(0.40))
-	} else {
+	} else if !touch {
 		pill.Border(1, t.Text.Alpha(0.12))
 	}
 	pill.Background(fill).Children(func() {
@@ -397,6 +406,10 @@ func RenderSettingsModelEffortPill(
 				AgentBoltIcon.StandardView(c, p.Accent).Shrink(0)
 			}
 		})
+		if touch {
+			ChevronUpDown.StandardView(c, t.TextMuted).Shrink(0)
+			return
+		}
 		ui.Box(c).Size(16, 16).Radius(4).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
 			ChevronUpDown.StandardView(c, t.TextMuted)
 		})

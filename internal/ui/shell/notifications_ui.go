@@ -72,13 +72,12 @@ func (ctl *Controller) NotificationOverlay(c *ui.Context, p kit.Palette) {
 		title = tx.NotifPreviewTitle()
 		body = ctl.host.NotificationPositionLabel(tx, previewPos)
 	}
-	pos := ctl.host.Prefs().Notifications.Position
 	disableMotion := ctl.host.MotionDisabled(c)
 	vp := ctl.host.Viewport()
 	if vp.WindowW == 0 {
 		vp = ctl.host.UpdateViewportProfile(c)
 	}
-	topPad := max(float32(16), vp.SafeTop+8)
+	pos, topPad := ctl.noticePlace(vp)
 	rightPad := max(float32(16), vp.SafeRight+8)
 	bottomPad := max(float32(16), vp.SafeBottom+8)
 	leftPad := max(float32(16), vp.SafeLeft+8)
@@ -98,6 +97,10 @@ func (ctl *Controller) NotificationOverlay(c *ui.Context, p kit.Palette) {
 	case 2:
 		overlay.AlignItems(ui.End)
 	}
+	var lead func(*ui.Context)
+	if ev.Face != nil {
+		lead = func(c *ui.Context) { kit.RenderBotFace(c, *ev.Face, kit.PillIndicatorSize).Shrink(0) }
+	}
 	overlay.Children(func() {
 		var needHoldTimer bool
 		kit.RenderPillToastCard(c, kit.PillToastCardArgs{
@@ -114,6 +117,8 @@ func (ctl *Controller) NotificationOverlay(c *ui.Context, p kit.Palette) {
 				OnAction:         ev.OnAction,
 				KeepOpenOnAction: ev.KeepOpenOnAction,
 				HideClose:        ev.HideClose,
+				Lead:             lead,
+				Open:             ev.Bot,
 				OnClose: func() {
 					ctl.Notices.Mu.Lock()
 					ctl.Notices.Toast = nil

@@ -28,9 +28,16 @@ type ActivityEvent struct {
 	KeepUntilCleared        bool
 	HideClose               bool
 	// Bot marks a bot's message: it is also told while no window is open, and
-	// the Dock badge counts its bot instead of it.
-	Bot bool
+	// the Dock badge counts its bot instead of it. Face is the bot's, and the
+	// notice shows the whole message at once.
+	Bot  bool
+	Face *kit.BotFace
 }
+
+const (
+	noticeTime    = 4 * time.Second
+	botNoticeTime = 8 * time.Second // a message takes longer to read
+)
 
 type NotificationRuntime struct {
 	Mu                     sync.Mutex
@@ -137,7 +144,7 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 	now := time.Now()
 	var deadline time.Time
 	if !inAppOnly && !e.Persist && !e.KeepUntilCleared {
-		deadline = now.Add(4 * time.Second)
+		deadline = now.Add(noticeTime)
 	}
 	ctl.Notices.Mu.Lock()
 	if ctl.Notices.Events == nil {
@@ -173,20 +180,28 @@ func (ctl *Controller) HandleActivity(e ActivityEvent) {
 		ctl.Notices.PreviewPos = -1
 		if !sameActiveToast {
 			ctl.Notices.InstanceSeq++
-			ctl.Notices.Expanded = false
+			ctl.Notices.Expanded = e.Bot
 			ctl.Notices.ShownAt = time.Time{}
 			ctl.Notices.PendingReveal = true
 		}
-		if e.Persist {
+		switch {
+		case e.Persist:
 			ctl.Notices.Until = now.Add(24 * time.Hour)
-		} else {
-			ctl.Notices.Until = now.Add(4 * time.Second)
+		case e.Bot:
+			ctl.Notices.Until = now.Add(botNoticeTime)
+		default:
+			ctl.Notices.Until = now.Add(noticeTime)
 		}
 	}
+	// The event of a bot stays, so its notice needs a push to go away.
+	passes := e.Bot && !e.Persist && ctl.Notices.Toast != nil && ctl.Notices.Toast.ID == e.ID
 	count := ctl.notificationDockCountLocked()
 	ctl.Notices.Mu.Unlock()
+	if passes {
+		time.AfterFunc(botNoticeTime, func() { mygo.RunOnMain(ctl.host.RefreshMain) })
+	}
 	if !deadline.IsZero() {
-		time.AfterFunc(4*time.Second, func() {
+		time.AfterFunc(noticeTime, func() {
 			mygo.RunOnMain(func() { ctl.expireActivity(e.ID, deadline) })
 		})
 	}

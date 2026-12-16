@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
@@ -61,7 +62,7 @@ func (s *Controller) readBotComputer(target string) {
 		}
 		st.loading, st.loaded, st.err = false, true, ""
 		if err != nil {
-			st.err = err.Error()
+			st.err = s.host.FormatBotError(err)
 		} else if !st.busy {
 			st.info = info
 		}
@@ -79,12 +80,15 @@ func (s *Controller) botComputerSettings(c *ui.Context, p kit.Palette, card ui.C
 	st := &s.Bots.Computer
 	kit.SettingsHeading(c, p, tx.BotsComputer(), true)
 	if !st.loaded || st.err != "" {
-		text, tone := tx.ExplorerLoading(), p.Muted
-		if st.err != "" {
-			text, tone = st.err, p.Danger
-		}
 		kit.SettingsCard(c, card, func() {
-			ui.Text(c, text).FontSize(12.5).LineHeight(1.45).TextColor(tone).Padding(12, 0)
+			if st.err == "" {
+				ui.Text(c, tx.ExplorerLoading()).FontSize(12.5).LineHeight(1.45).TextColor(p.Muted).Padding(12, 0)
+				return
+			}
+			ui.Row(c).FillWidth().MinWidth(0).Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, st.err).FontSize(12.5).LineHeight(1.45).TextColor(p.Danger).Grow(1).MinWidth(0)
+				kit.SettingsButton(c, "bots-computer-again", p, tx.BotsAppsTryAgain()).Disabled(st.loading).OnClick(func() { s.readBotComputer(target) })
+			})
 		})
 		return
 	}
@@ -158,7 +162,7 @@ func (s *Controller) setBotAccess(tx locales.Messages, target, access string) {
 			}
 		}
 		if err != nil {
-			s.host.QueueToast("error", tx.BotsAccess(), err.Error())
+			s.host.QueueToast("error", tx.BotsAccess(), s.host.FormatBotError(err))
 		}
 	})
 }
@@ -169,7 +173,7 @@ func (s *Controller) botBrowserRow(c *ui.Context, p kit.Palette, tx locales.Mess
 	desc := tx.BotsBrowserNone()
 	switch {
 	case info.InstallTotal > 0:
-		desc = tx.BotsBrowserInstalling(kit.FormatBytesIEC(uint64(info.InstallDone)), kit.FormatBytesIEC(uint64(info.InstallTotal)))
+		desc = tx.BotsBrowserInstalling(botsSize(info.InstallDone), botsSize(info.InstallTotal))
 	case info.InstallProblem != "" && info.Browser == "":
 		desc = tx.BotsBrowserProblem(info.InstallProblem)
 	case info.BrowserShared:
@@ -177,7 +181,7 @@ func (s *Controller) botBrowserRow(c *ui.Context, p kit.Palette, tx locales.Mess
 	case info.Browser != "" && info.BrowserBytes == 0:
 		desc = tx.BotsBrowserReady(info.Browser)
 	case info.Browser != "":
-		desc = tx.BotsBrowserInfo(info.Browser, kit.FormatBytesIEC(uint64(info.BrowserBytes)))
+		desc = tx.BotsBrowserInfo(info.Browser, botsSize(info.BrowserBytes))
 	}
 	kit.SettingsRow(c, p, tx.BotsBrowser(), desc, func() {
 		if info.BrowserBytes == 0 {
@@ -193,7 +197,7 @@ func (s *Controller) botBrowserRow(c *ui.Context, p kit.Palette, tx locales.Mess
 
 func (s *Controller) botFolderRow(c *ui.Context, p kit.Palette, tx locales.Messages, target string) {
 	st := &s.Bots.Computer
-	desc := st.info.Folder + " · " + kit.FormatBytesIEC(uint64(st.info.FolderBytes))
+	desc := st.info.Folder + " · " + botsSize(st.info.FolderBytes)
 	kit.SettingsRow(c, p, tx.BotsFolder(), desc, func() {
 		if st.info.FolderBytes == 0 {
 			return
@@ -218,7 +222,20 @@ func (s *Controller) resetBotComputer(what, target string, in agentproto.BotComp
 			}
 		}
 		if err != nil {
-			s.host.QueueToast("error", what, err.Error())
+			s.host.QueueToast("error", what, s.host.FormatBotError(err))
 		}
 	})
+}
+
+// botsSize is a rough size, such as "84 MB": the tenths of a megabyte say
+// nothing to the user here.
+func botsSize(n int64) string {
+	const mb = 1 << 20
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= mb:
+		return fmt.Sprintf("%.0f MB", float64(n)/mb)
+	}
+	return kit.FormatByteSize(n)
 }

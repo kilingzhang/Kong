@@ -258,10 +258,16 @@ func (b *botTurn) rich(it *AgentRenderItem) {
 		line, kind = botLineCard, AgentTimelineSchedulerEvent
 	}
 	b.lines = append(b.lines, botLine{kind: line, draw: func(c *ui.Context, _, _ bool) {
-		b.a.RenderAgentTimelineGroup(c, AgentTimelineTraceCtx{
-			T: rc.T, P: rc.P, Tones: rc.Tones, Tx: rc.Tx, Pv: rc.Pv, BlockID: rc.Blk.ID, Sv: rc.Sv,
-			ProjectRoot: rc.Proj.RootPath, TraceKey: "bot-rich-" + agentchat.ItemKey(it),
-		}, AgentTimelineGroup{Kind: kind, Key: agentchat.ItemKey(it), Items: []*AgentRenderItem{it}}, false, false, 0)
+		box := ui.Column(c).FillWidth().MinWidth(0)
+		if line == botLineCard { // as wide as the other cards, and where they stand
+			box.MaxWidth(kit.BotCardWidth).AlignSelf(ui.End)
+		}
+		box.Children(func() {
+			b.a.RenderAgentTimelineGroup(c, AgentTimelineTraceCtx{
+				T: rc.T, P: rc.P, Tones: rc.Tones, Tx: rc.Tx, Pv: rc.Pv, BlockID: rc.Blk.ID, Sv: rc.Sv,
+				ProjectRoot: rc.Proj.RootPath, TraceKey: "bot-rich-" + agentchat.ItemKey(it),
+			}, AgentTimelineGroup{Kind: kind, Key: agentchat.ItemKey(it), Items: []*AgentRenderItem{it}}, false, false, 0)
+		})
 	}})
 }
 

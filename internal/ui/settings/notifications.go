@@ -213,8 +213,11 @@ func (s *Controller) generalNotificationsMainSection(c *ui.Context, p kit.Palett
 		}
 		kit.SettingsRule(c, p)
 		posSummary := NotificationPositionLabel(tx, n.Position)
-		if !n.Tabs {
+		switch {
+		case !n.Tabs:
 			posSummary = tx.MotionOff()
+		case kit.IsPhoneWorkspace(c):
+			posSummary = ""
 		}
 		kit.SettingsDrillRow(c, "general-notif-triggers-row", p, tx.GeneralNotifTriggersTitle(), tx.GeneralNotifTriggersHint(), posSummary, func() {
 			s.NavigateSubpage("notifications")
@@ -319,56 +322,59 @@ func (s *Controller) generalNotificationsSubpage(c *ui.Context, p kit.Palette, c
 
 	kit.SettingsHeading(c, p, tx.NotifInAppHeading(), true)
 	kit.SettingsCard(c, card, func() {
-		posLabel := NotificationPositionLabel(tx, n.Position)
-		positionDetail := tx.NotifDisplayedAt(posLabel)
-		if !n.Tabs {
-			positionDetail = tx.NotifChannelNeedsInApp()
-		}
-		kit.SettingsRow(c, p, tx.NotifPosition(), positionDetail, func() {
-			touch := kit.UsesTouchControls(c)
-			gridW, gridH, cellW, cellH, cellR := float32(118), float32(74), float32(31), float32(18), float32(4)
-			if touch {
-				gridW, gridH, cellW, cellH, cellR = 160, 88, 44, 32, 7
+		// On a phone they always stand below the top bar.
+		if !kit.IsPhoneWorkspace(c) {
+			posLabel := NotificationPositionLabel(tx, n.Position)
+			positionDetail := tx.NotifDisplayedAt(posLabel)
+			if !n.Tabs {
+				positionDetail = tx.NotifChannelNeedsInApp()
 			}
-			gridBox := ui.Column(c).Width(gridW).Height(gridH).Padding(6).Radius(10).Background(trackColor).Justify(ui.SpaceBetween)
-			if !touch {
-				gridBox.Border(1, t.Text.Alpha(.14))
-			}
-			gridBox.Children(func() {
-				for row := 0; row < 2; row++ {
-					ui.Row(c).Gap(6).Children(func() {
-						for col := 0; col < 3; col++ {
-							i := row*3 + col
-							label := NotificationPositionLabel(tx, i)
-							b := ui.ButtonBase(c.Key("notif-pos-" + string(rune('0'+i)))).Label(label).Width(cellW).Height(cellH).Radius(cellR).Center().Disabled(!n.Tabs)
-							if i == n.Position {
-								b.Background(p.Accent)
-								b.Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
-							} else {
-								cellBg := segmentColor
-								if b.Pressed() {
-									cellBg = cellBg.Mix(t.Text, .14)
-								} else if kit.TouchHover(c, b) {
-									cellBg = cellBg.Mix(t.Text, .08)
-								}
-								b.Background(cellBg)
-								if !touch {
-									b.Border(1, t.Text.Alpha(.12))
-								}
-							}
-							kit.ApplyTouchPressScale(c, b, 0.92, s.host.MotionDisabled(c))
-							b.OnClick(func() {
-								s.host.TouchHapticSelection(c)
-								n.Position = i
-								commitNotif()
-								s.host.SetNotificationPositionPreview(i, tx.NotifPreviewTitle(), label)
-							})
-						}
-					})
+			kit.SettingsRow(c, p, tx.NotifPosition(), positionDetail, func() {
+				touch := kit.UsesTouchControls(c)
+				gridW, gridH, cellW, cellH, cellR := float32(118), float32(74), float32(31), float32(18), float32(4)
+				if touch {
+					gridW, gridH, cellW, cellH, cellR = 160, 88, 44, 32, 7
 				}
+				gridBox := ui.Column(c).Width(gridW).Height(gridH).Padding(6).Radius(10).Background(trackColor).Justify(ui.SpaceBetween)
+				if !touch {
+					gridBox.Border(1, t.Text.Alpha(.14))
+				}
+				gridBox.Children(func() {
+					for row := 0; row < 2; row++ {
+						ui.Row(c).Gap(6).Children(func() {
+							for col := 0; col < 3; col++ {
+								i := row*3 + col
+								label := NotificationPositionLabel(tx, i)
+								b := ui.ButtonBase(c.Key("notif-pos-" + string(rune('0'+i)))).Label(label).Width(cellW).Height(cellH).Radius(cellR).Center().Disabled(!n.Tabs)
+								if i == n.Position {
+									b.Background(p.Accent)
+									b.Children(func() { kit.CheckIcon.StandardView(c, p.AccentOnSolid) })
+								} else {
+									cellBg := segmentColor
+									if b.Pressed() {
+										cellBg = cellBg.Mix(t.Text, .14)
+									} else if kit.TouchHover(c, b) {
+										cellBg = cellBg.Mix(t.Text, .08)
+									}
+									b.Background(cellBg)
+									if !touch {
+										b.Border(1, t.Text.Alpha(.12))
+									}
+								}
+								kit.ApplyTouchPressScale(c, b, 0.92, s.host.MotionDisabled(c))
+								b.OnClick(func() {
+									s.host.TouchHapticSelection(c)
+									n.Position = i
+									commitNotif()
+									s.host.SetNotificationPositionPreview(i, tx.NotifPreviewTitle(), label)
+								})
+							}
+						})
+					}
+				})
 			})
-		})
-		kit.SettingsRule(c, p)
+			kit.SettingsRule(c, p)
+		}
 		kit.SettingsRow(c, p, tx.NotifShowInTabs(), "", func() {
 			kit.SettingsSwitch(c.Key("notif-tabs"), &n.Tabs).Label(tx.NotifShowInTabs()).OnChange(commitNotif)
 		})

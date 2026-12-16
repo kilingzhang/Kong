@@ -348,7 +348,7 @@ func (a *Controller) botAppItems(args AgentComposerTriggerArgs, q string) []Agen
 		if !strings.Contains(strings.ToLower(app.Name+" "+app.CatalogID), q) {
 			continue
 		}
-		sub := app.Description
+		sub := args.Tx.AppAbout(app.CatalogID, app.Description)
 		if app.State() == agentproto.BotAppNeedsAuth {
 			sub = args.Tx.BotsAppsNeedsAuth()
 		}

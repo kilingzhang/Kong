@@ -452,7 +452,22 @@ func (a *Controller) AgentFindSession(sessionID string) (agentproto.Session, boo
 	if sess, ok := a.findSessionSearchResult(sessionID); ok {
 		return sess, true
 	}
-	return agentproto.Session{}, false
+	return a.botChatStandIn(sessionID)
+}
+
+// botChatStandIn is a bot's chat before its session has arrived, or while its
+// computer is offline. The list of bots knows enough to show an empty chat with
+// the bot, which is never the start page of a new session.
+func (a *Controller) botChatStandIn(sessionID string) (agentproto.Session, bool) {
+	bots := a.Host.Bots()
+	if bots == nil {
+		return agentproto.Session{}, false
+	}
+	e, ok := bots.FindByChat(sessionID)
+	if !ok {
+		return agentproto.Session{}, false
+	}
+	return agentproto.Session{ID: sessionID, Title: e.Name, Status: "idle", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}}, true
 }
 
 func (a *Controller) SetAgentSessionStatus(sessionID, status, lastError string) {

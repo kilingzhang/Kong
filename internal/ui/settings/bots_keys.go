@@ -54,7 +54,7 @@ func (s *Controller) renderBotKeys(c *ui.Context, p kit.Palette, card ui.Color, 
 					s.host.OpenDeviceConfirmModal(tx.BotsKeyRemoveTitle(x.Name), tx.BotsKeyRemoveNote(), tx.BotsKeyRemove(), func() {
 						b.RemoveSecretAsync(target, x.Name, func(err error) {
 							if err != nil {
-								s.host.QueueToast("error", tx.BotsKeys(), err.Error())
+								s.host.QueueToast("error", tx.BotsKeys(), s.host.FormatBotError(err))
 							}
 						})
 					})
@@ -89,7 +89,7 @@ func (s *Controller) renderBotKeyForm(c *ui.Context, p kit.Palette, tx locales.M
 		s.host.Bots().SaveSecretAsync(target, agentproto.BotSecretSaveInput{Name: name, Value: &f.value, Description: &f.description}, func(err error) {
 			st.busy = false
 			if err != nil {
-				f.err = err.Error()
+				f.err = s.host.FormatBotError(err)
 			} else if st.form == f {
 				st.form = nil
 			}

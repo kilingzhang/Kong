@@ -125,6 +125,9 @@ func (a *app) showBotNotice(n agentproto.BotNotice) {
 	if ev.Body == "" {
 		ev.Body = tx.BotsStateNeedsYou()
 	}
+	if e, ok := a.bots().FindByChat(n.ChatSessionID); ok {
+		ev.Face = &kit.BotFace{BotAvatar: e.Avatar, Picture: a.bots().Picture(e), ID: e.ID, Mood: kit.BotMoodOf(e.BotView, e.Offline), Still: true}
+	}
 	// A newer message of the same bot is told again.
 	a.shell().ClearActivityIfPresent(id)
 	a.shell().HandleActivity(ev)

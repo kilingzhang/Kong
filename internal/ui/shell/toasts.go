@@ -119,28 +119,30 @@ func (ctl *Controller) flushQueuedToasts(c *ui.Context) {
 	}
 }
 
+// noticePlace is where messages of the app stand, and their room at the top.
+// The user picks one of six places, from the top left to the bottom right. A
+// phone has the dock, the composer, and the home indicator at the bottom, so
+// there they stand below the top bar.
+func (ctl *Controller) noticePlace(vp kit.ViewportProfile) (pos int, topPad float32) {
+	topPad = max(float32(16), vp.SafeTop+8)
+	if vp.IsCompact() {
+		return 1, max(topPad, kit.PhoneTopSafeInset(vp, ctl.host.IsDesktopPlatform())+kit.PhoneTopBarRowHeight+4)
+	}
+	return ctl.host.Prefs().Notifications.Position, topPad
+}
+
 // RenderWindowPillToasts replaces MyGo's default rectangular window toast viewport
 // with the Lenso Pill Toast component for all c.Toast / c.ToastAction calls.
 func (ctl *Controller) RenderWindowPillToasts(c *ui.Context, p kit.Palette) {
 	ctl.flushQueuedToasts(c)
 	tx := ctl.host.Messages(c)
-	pos := ctl.host.Prefs().Notifications.Position
 	disableMotion := ctl.host.MotionDisabled(c)
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		vp := ctl.host.Viewport()
 		if vp.WindowW == 0 {
 			vp = ctl.host.UpdateViewportProfile(c)
 		}
-		if vp.IsCompact() {
-			// Compact phones dock the composer and Home Indicator along the bottom edge,
-			// so anchor pill toasts cleanly below the top Dynamic Island safe area.
-			pos = 1
-		}
-		topPad := max(float32(16), vp.SafeTop+8)
-		if vp.IsCompact() {
-			// Clear the 44pt phone top bar so banners do not collide with the page title.
-			topPad = max(topPad, kit.PhoneTopSafeInset(vp, ctl.host.IsDesktopPlatform())+kit.PhoneTopBarRowHeight+4)
-		}
+		pos, topPad := ctl.noticePlace(vp)
 		rightPad := max(float32(16), vp.SafeRight+8)
 		bottomPad := max(float32(16), vp.SafeBottom+8)
 		leftPad := max(float32(16), vp.SafeLeft+8)

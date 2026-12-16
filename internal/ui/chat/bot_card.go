@@ -45,7 +45,11 @@ func (a *Controller) renderBotCard(c *ui.Context, args botTimelineRowArgs, card 
 	el.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(11).AlignItems(ui.Center).Hidden(card.title == "").Children(func() {
 			if card.lead != nil {
-				card.lead()
+				lead := ui.Box(c).Shrink(0)
+				if card.text != "" {
+					lead.AlignSelf(ui.Start) // beside the title, however long the text is
+				}
+				lead.Children(card.lead)
 			}
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				if card.over != "" {

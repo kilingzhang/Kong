@@ -50,7 +50,7 @@ func (s *Controller) OpenBotReview(ruleID string) {
 func (s *Controller) saveBotReview(tx locales.Messages, next agentproto.BotReviewSettings) {
 	s.host.Bots().SetReviewAsync(next, func(err error) {
 		if err != nil {
-			s.host.QueueToast("error", tx.BotsReview(), err.Error())
+			s.host.QueueToast("error", tx.BotsReview(), s.host.FormatBotError(err))
 		}
 	})
 }
@@ -136,7 +136,7 @@ func (s *Controller) botRuleForm(c *ui.Context, p kit.Palette, tx locales.Messag
 	_, _, _, motion, _ := s.host.AppearanceMirrors()
 	ui.Column(c.Key(key)).FillWidth().Padding(12, 0).Gap(10).Children(func() {
 		ui.Text(c, tx.BotsReviewRuleWhen()).FontSize(12.5).TextColor(p.Text)
-		field := botsTextArea(c, p, key+"-text", &d.Text, tx.BotsReviewRuleWhen(), tx.BotsReviewRuleHint()).MinHeight(58).MaxHeight(160).MaxLength(agentproto.MaxBotReviewRuleRunes)
+		field := kit.SettingsTextArea(c, key+"-text", &d.Text, tx.BotsReviewRuleWhen(), 58, 160).Placeholder(tx.BotsReviewRuleHint()).MaxLength(agentproto.MaxBotReviewRuleRunes)
 		field.OnTextKey(func(k ui.TextKey) bool {
 			switch {
 			case k.Key == ui.KeyEnter && k.Mods&ui.Cmd != 0:

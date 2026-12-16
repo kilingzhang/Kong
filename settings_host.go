@@ -193,8 +193,9 @@ func (h *settingsHost) MeetBot() { h.a.botsUI().MeetNew() }
 func (h *settingsHost) BotAlerts() (shown, refused bool) {
 	return h.a.showsPhoneAlerts(), h.a.phoneAlertsRefused()
 }
-func (h *settingsHost) OpenBotAlertSettings()    { h.a.openPhoneAlertSettings() }
-func (h *settingsHost) SetBotAlertsOff(off bool) { h.a.setPhoneAlertsOff(off) }
+func (h *settingsHost) FormatBotError(err error) string { return h.a.formatBotError(err) }
+func (h *settingsHost) OpenBotAlertSettings()           { h.a.openPhoneAlertSettings() }
+func (h *settingsHost) SetBotAlertsOff(off bool)        { h.a.setPhoneAlertsOff(off) }
 func (h *settingsHost) QueueToast(kind, title, body string) {
 	h.a.shell().QueueToast(kind, title, body)
 }

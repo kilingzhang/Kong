@@ -12,7 +12,9 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/apphub"
 	"kong/internal/client/prefs"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
+	"kong/locales"
 )
 
 // servesNewBots lets the fake server make Bots, and returns what was asked.
@@ -205,6 +207,12 @@ func TestPhoneConnectApps(t *testing.T) {
 		t.Fatalf("an app's page should have Connect; texts=%v", tt.Texts())
 	}
 	snapshotBothSchemes(t, a, tt, "scene-phone-13-app")
+
+	for _, e := range apphub.Catalog() {
+		if locales.In("zh-Hans").AppAbout(e.ID, "") == "" {
+			t.Errorf("%s is described in English only", e.Name)
+		}
+	}
 }
 
 // TestPhoneNewSessionAfterABotsChat starts a session from the phone's home
@@ -271,5 +279,22 @@ func TestPhoneNewSessionAfterABotsChat(t *testing.T) {
 	settle()
 	if wl.InBots() {
 		t.Fatal("the Sessions tab should leave the Bots side")
+	}
+}
+
+// TestOfflineBotsChat: a Bot whose computer is off still opens as a chat with
+// the Bot. Its session never arrived, and the start page of a new session must
+// not stand in for it.
+func TestOfflineBotsChat(t *testing.T) {
+	s := newBotsScene(t, 1180, 760, nil)
+	a, tx := s.a, s.a.msg()
+	a.gwMgr().ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{{
+		ID: "studio", HostID: "studio", Label: "Studio", Card: &kongproto.NodeCard{HostID: "studio", Label: "Studio"},
+	}}})
+	a.bots().ApplyList("studio", agentproto.BotListResult{Bots: []agentproto.BotView{testBot("s1", "Gardener", 1, nil)}})
+	a.openBotChat(kit.QualifyServerEntityID("studio", "chat-s1"))
+	s.frames(8)
+	if !s.tt.HasText(tx.BotsMessagePlaceholder("Gardener")) || s.tt.HasText(tx.AgentEmptySessionReady()) {
+		t.Fatalf("a Bot on an offline computer should show its own chat; texts=%v", s.tt.Texts())
 	}
 }

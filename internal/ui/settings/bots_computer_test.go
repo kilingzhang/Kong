@@ -103,7 +103,7 @@ func TestBotComputerPage(t *testing.T) {
 		t.Run(lang, func(t *testing.T) {
 			tx := locales.In(lang)
 			host, ch, s, tt := newComputerTest(t, lang)
-			for _, want := range []string{tx.BotsAccess(), tx.BotsAccessFreeNote(), tx.BotsBrowserInfo("Google Chrome", "84.00 MB"), tx.BotsFolder()} {
+			for _, want := range []string{tx.BotsAccess(), tx.BotsAccessFreeNote(), tx.BotsBrowserInfo("Google Chrome", "84 MB"), tx.BotsFolder()} {
 				if !tt.HasText(want) {
 					t.Errorf("missing %q in %v", want, tt.Texts())
 				}
@@ -150,12 +150,12 @@ func TestBotComputerPage(t *testing.T) {
 			ch.info.Browser, ch.info.InstallDone, ch.info.InstallTotal = "", 40<<20, 160<<20
 			s.BotComputerChanged("some-other-computer")
 			tt.Frame()
-			if tt.HasText(tx.BotsBrowserInstalling("40.00 MB", "160.00 MB")) {
+			if tt.HasText(tx.BotsBrowserInstalling("40 MB", "160 MB")) {
 				t.Error("another computer's change was read here")
 			}
 			s.BotComputerChanged(s.Bots.Computer.target)
 			tt.Frame()
-			if !tt.HasText(tx.BotsBrowserInstalling("40.00 MB", "160.00 MB")) {
+			if !tt.HasText(tx.BotsBrowserInstalling("40 MB", "160 MB")) {
 				t.Errorf("no download in %v", tt.Texts())
 			}
 

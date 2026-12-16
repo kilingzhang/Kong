@@ -96,7 +96,7 @@ func TestBotAsksInTheChat(t *testing.T) {
 			}{
 				{command, []string{"Push 3 commits", "A push to main publishes it.", "git push origin main", tx.BotsReviewCannotUndo(), tx.BotsReviewSharesData(), tx.BotsReviewAlwaysSaves("Push to the main branch")},
 					map[string]agentproto.RequestDecision{tx.AgentReqAllowOnce(): yes, tx.BotsReviewAlwaysAllow(): always, tx.BotsReviewSkip(): no}},
-				{mail, []string{"gmail · send_email", "Receipt", tx.BotsReviewStoppedByRule("send any email")},
+				{mail, []string{"gmail · Send email", "Receipt", tx.BotsReviewStoppedByRule("send any email")},
 					map[string]agentproto.RequestDecision{tx.BotsReviewAllow(): yes, tx.BotsReviewNotNow(): no}},
 				{computer, []string{tx.BotsComputerAsk("Sam's laptop"), tx.BotsComputerAskNote()},
 					map[string]agentproto.RequestDecision{tx.AgentReqAllowOnce(): yes, tx.BotsReviewAlwaysAllow(): always, tx.BotsReviewDenyOnce(): no, tx.BotsReviewNever(): never}},

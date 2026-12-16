@@ -20,6 +20,11 @@ type PillToastModel struct {
 	KeepOpenOnAction bool
 	HideClose        bool
 	OnClose          func()
+	// Lead is drawn in place of the glyph of the status.
+	Lead func(c *ui.Context)
+	// Open says that the card shows its whole text from the start. Such a card
+	// goes away by itself, while one the user opened stays.
+	Open bool
 }
 
 // PillToastCardArgs configures geometry, motion, and state for RenderPillToastCard.
@@ -219,7 +224,7 @@ func RenderPillToastCard(c *ui.Context, args PillToastCardArgs) {
 		card.Opacity(max(0.25, 1-min(1, absDragY/64)*0.75))
 	}
 
-	held := card.Hovered() || card.FocusWithin() || isExpanded
+	held := card.Hovered() || card.FocusWithin() || isExpanded && !m.Open
 	if onHoverOrFocus != nil {
 		onHoverOrFocus(held)
 	}
@@ -273,7 +278,9 @@ func renderPillToastCardBody(c *ui.Context, args PillToastCardArgs, spec pillToa
 	hasClose := !m.HideClose
 	ui.Row(c).Height(PillMinHeight).FillWidth().Padding(PillPadBlock, spec.padEnd, PillPadBlock, PillPadStart).
 		Gap(PillGap).AlignItems(ui.Center).Children(func() {
-		if tone.Progress {
+		if m.Lead != nil {
+			m.Lead(c)
+		} else if tone.Progress {
 			pctVal := float32(0)
 			if m.Progress != nil {
 				pctVal = float32(*m.Progress)

@@ -2,10 +2,14 @@ package approvals
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -49,9 +53,14 @@ func (ctrl *Controller) RenderRequestDetails(c *ui.Context, args DeckRenderArgs,
 func (ctrl *Controller) renderReviewDetails(c *ui.Context, rc reqRenderCtx) {
 	req := rc.Req
 	step, inPage := browserStep(req)
+	command, rest, runs := remoteCommand(req)
 	switch {
 	case inPage:
 		ctrl.renderBrowserStep(c, rc, step)
+	case runs:
+		rc.Req = command
+		ctrl.renderCommandDetails(c, rc)
+		ctrl.renderInputRows(c, rc, rest)
 	case req.Kind == agentproto.PendingRequestCommandExecution:
 		ctrl.renderCommandDetails(c, rc)
 	case req.Kind == agentproto.PendingRequestFileChange:
@@ -62,11 +71,11 @@ func (ctrl *Controller) renderReviewDetails(c *ui.Context, rc reqRenderCtx) {
 	default:
 		ui.Row(c.Key("req-review-tool-" + req.ID)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			kit.ExtensionIcon.StandardView(c, rc.Tones.Secondary).Shrink(0)
-			name := req.ToolName
+			name := plainName(req.ToolName)
 			if server := strings.TrimSpace(req.ServerName); server != "" && !isConfirmCtrlMCPNamespace(server) && server != name {
 				name = strings.TrimSuffix(server+" · "+name, " · ")
 			}
-			ui.Text(c, name).Font(ctrl.host.MonoFontFamily()).FontSize(ctrl.host.ScaledCardMonoFont(12)).FontWeight(500).TextColor(rc.Palette.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			ui.Text(c, name).FontSize(ctrl.host.ScaledDocFont(12.5)).FontWeight(500).TextColor(rc.Palette.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 		})
 		ctrl.renderReviewScroll(c, rc, func() { ctrl.renderReviewInputs(c, rc) })
 	}
@@ -75,6 +84,63 @@ func (ctrl *Controller) renderReviewDetails(c *ui.Context, rc reqRenderCtx) {
 func (ctrl *Controller) renderReviewScroll(c *ui.Context, rc reqRenderCtx, content func()) {
 	ui.Scroll(c.Key("req-review-args-"+rc.Req.ID)).FillWidth().MaxHeight(160).MinWidth(0).TrackScroll(rc.Deck.scrollForCommand(rc.Req.ID)).
 		ScrollbarAxes(false, true).ScrollbarStyle(kit.AgentReqScrollbarStyle(rc.Tones)).Children(content)
+}
+
+// plainName writes the name of a tool or of an input as words: "send_email"
+// and "sendEmail" are "Send email".
+func plainName(name string) string {
+	var words []rune
+	for _, r := range name {
+		switch last := len(words) - 1; {
+		case r == '_' || r == '-':
+			r = ' '
+		case last >= 0 && unicode.IsUpper(r) && unicode.IsLower(words[last]):
+			words, r = append(words, ' '), unicode.ToLower(r)
+		}
+		words = append(words, r)
+	}
+	plain := strings.Join(strings.Fields(string(words)), " ")
+	if plain == "" {
+		return name
+	}
+	first, size := utf8.DecodeRuneInString(plain)
+	return string(unicode.ToUpper(first)) + plain[size:]
+}
+
+// remoteCommand reads a command a bot wants to run on another computer. The
+// card shows it as any other command, with the rest of its inputs below.
+func remoteCommand(req agentproto.PendingRequest) (command agentproto.PendingRequest, rest []reviewInput, ok bool) {
+	if req.ToolName != "remote_exec" || !isConfirmCtrlMCPNamespace(req.ServerName) {
+		return req, nil, false
+	}
+	var in kongproto.RemoteExecInput
+	if json.Unmarshal([]byte(req.ToolArguments), &in) != nil || len(in.Command) == 0 {
+		return req, nil, false
+	}
+	inputs, ok := reviewInputs(req.ToolArguments)
+	if !ok {
+		return req, nil, false
+	}
+	words := make([]string, len(in.Command))
+	for i, word := range in.Command {
+		words[i] = word
+		if len(in.Command) > 1 && (word == "" || strings.ContainsAny(word, " \t\n\"'`$&|;<>()*?[]#~\\")) {
+			words[i] = "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+		}
+	}
+	req.Command, req.Cwd = strings.Join(words, " "), in.Cwd
+	for _, x := range inputs {
+		switch x.name {
+		case "command", "cwd", "timeout_ms", "max_output_bytes":
+			continue
+		case "host":
+			if req.Review != nil && req.Review.Computer != nil {
+				continue // the card's title names the computer
+			}
+		}
+		rest = append(rest, x)
+	}
+	return req, rest, true
 }
 
 // reviewInput is one thing a tool call gets.
@@ -100,6 +166,11 @@ func reviewInputs(raw string) (out []reviewInput, ok bool) {
 		if strings.HasPrefix(in.value, `"`) && json.Unmarshal(value, &in.value) != nil {
 			return nil, false
 		}
+		var list []string
+		if strings.HasPrefix(in.value, "[") && json.Unmarshal(value, &list) == nil && len(list) > 0 &&
+			!slices.ContainsFunc(list, func(s string) bool { return strings.TrimSpace(s) == "" || strings.Contains(s, "\n") }) {
+			in.value = strings.Join(list, "\n") // one a line, so none passes for two
+		}
 		out = append(out, in)
 	}
 	if _, err := dec.Token(); err != nil || dec.More() {
@@ -115,9 +186,17 @@ func (ctrl *Controller) renderReviewInputs(c *ui.Context, rc reqRenderCtx) {
 		ctrl.renderToolArguments(c, rc)
 		return
 	}
-	if len(inputs) > 0 {
-		ctrl.renderReviewRows(c, rc, inputs, ctrl.host.MonoFontFamily(), ctrl.host.ScaledCardMonoFont(11.5))
+	ctrl.renderInputRows(c, rc, inputs)
+}
+
+func (ctrl *Controller) renderInputRows(c *ui.Context, rc reqRenderCtx, inputs []reviewInput) {
+	if len(inputs) == 0 {
+		return
 	}
+	for i := range inputs {
+		inputs[i].name = plainName(inputs[i].name)
+	}
+	ctrl.renderReviewRows(c, rc, inputs, "", ctrl.host.ScaledDocFont(12))
 }
 
 // renderReviewRows shows names and values. Each name has its own column, so a

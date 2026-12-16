@@ -23,14 +23,40 @@ func (*reviewCardHost) PaneProjectRoot(string) string                     { retu
 func (*reviewCardHost) TouchControlSize(_ *ui.Context, v float32) float32 { return v }
 
 func TestReviewInputs(t *testing.T) {
-	got, ok := reviewInputs(`{"to":["a@b.c"],"body":"Hi\nsubject: x","n":3,"o":{"k":"v"},"z":null}`)
-	want := []reviewInput{{"to", `["a@b.c"]`}, {"body", "Hi\nsubject: x"}, {"n", "3"}, {"o", `{"k":"v"}`}, {"z", "null"}}
+	got, ok := reviewInputs(`{"to":["a@b.c","d@e.f"],"tags":["x\ny"],"body":"Hi\nsubject: x","n":3,"o":{"k":"v"},"z":null}`)
+	want := []reviewInput{{"to", "a@b.c\nd@e.f"}, {"tags", `["x\ny"]`}, {"body", "Hi\nsubject: x"}, {"n", "3"}, {"o", `{"k":"v"}`}, {"z", "null"}}
 	if !ok || !slices.Equal(got, want) {
 		t.Fatalf("inputs = %+v, %v", got, ok)
 	}
 	for _, raw := range []string{"", "plain words", `["a"]`, `{"a":1`, `{"a":1} {"b":2}`} {
 		if got, ok := reviewInputs(raw); ok {
 			t.Errorf("%q gives %+v, want it shown as it is", raw, got)
+		}
+	}
+}
+
+func TestPlainName(t *testing.T) {
+	for name, want := range map[string]string{"send_email": "Send email", "htmlBody": "Html body", "to": "To", "create-page": "Create page", "_": "_", "URL": "URL"} {
+		if got := plainName(name); got != want {
+			t.Errorf("%q reads %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestRemoteCommand shows a command for another computer as one command.
+func TestRemoteCommand(t *testing.T) {
+	req := agentproto.PendingRequest{ServerName: "kong-ctrlmcp", ToolName: "remote_exec", ToolArguments: `{"host":"laptop","command":["rm","-r","old notes","it's"],"cwd":"/tmp","timeout_ms":9,"stdin":"y"}`}
+	got, rest, ok := remoteCommand(req)
+	if !ok || got.Command != `rm -r 'old notes' 'it'\''s'` || got.Cwd != "/tmp" || !slices.Equal(rest, []reviewInput{{"host", "laptop"}, {"stdin", "y"}}) {
+		t.Fatalf("command = %q in %q, rest %+v, %v", got.Command, got.Cwd, rest, ok)
+	}
+	req.Review = &agentproto.RequestReview{Computer: &agentproto.ReviewComputer{ID: "laptop"}}
+	if _, rest, _ := remoteCommand(req); len(rest) != 1 {
+		t.Fatalf("the computer is in the title already: %+v", rest)
+	}
+	for _, other := range []agentproto.PendingRequest{{ServerName: "Gmail", ToolName: "remote_exec", ToolArguments: req.ToolArguments}, {ServerName: "kong-ctrlmcp", ToolName: "remote_exec", ToolArguments: `{"command":"df"}`}} {
+		if _, _, ok := remoteCommand(other); ok {
+			t.Errorf("%+v reads as a command", other)
 		}
 	}
 }

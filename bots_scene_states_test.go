@@ -122,6 +122,14 @@ func TestBotsScreenScenes(t *testing.T) {
 		s.a.botsUI().OpenScreen("chat-b1", "chat-b1", false)
 		s.settle()
 		s.shot(t, "phone-8-take")
+		// The keyboard takes the lower part of the screen, not the buttons.
+		const keyboard = 336
+		s.tt.SetInsets(59, 0, keyboard, 0)
+		s.frames(4)
+		if b, ok := s.tt.AccessByRole(ui.RoleButton, s.a.msg().BotsComputerKeyboard()); !ok || b.Bounds.Y+b.Bounds.H > 844-keyboard {
+			t.Fatalf("the buttons are under the keyboard: %+v", b.Bounds)
+		}
+		s.shot(t, "phone-8-keyboard")
 	})
 }
 

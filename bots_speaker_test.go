@@ -107,3 +107,22 @@ func TestBotChatKeepsWhatTheBotMadeOnItsSide(t *testing.T) {
 		})
 	}
 }
+
+// TestBotChatPutsAProposedSessionOnTheUsersSide has the card for a session the
+// Bot proposes where every other card for the user to answer stands.
+func TestBotChatPutsAProposedSessionOnTheUsersSide(t *testing.T) {
+	s := newBotsScene(t, 1180, 760, nil)
+	openDesktopBotChat(s.a, s.gw, s.tt, "", agentproto.HydrateTurn{TurnID: "t1", Status: "completed", Items: []agentproto.TurnItem{
+		userWrites("t1-user", "The release script fails again.", s.at(9, 0)),
+		botSays("t1-last", "I would fix this in a session of its own.", s.at(9, 1)),
+		{ID: "t1-proposal", Kind: agentproto.TurnItemKindSessionProposal, Status: "completed", CompletedAtMs: s.at(9, 1), SessionProposal: &agentproto.SessionProposalMeta{
+			ProposalID: "p1", Status: agentproto.SessionProposalPending, Title: "Fix the release script", TLDR: "Read the notes first.",
+		}},
+	}})
+	s.shot(t, "19-proposal")
+	said, ok := s.tt.Find("I would fix this in a session of its own.")
+	card, shown := s.tt.Find("Fix the release script")
+	if !ok || !shown || card.X < said.X+100 {
+		t.Errorf("the card starts at %v (shown=%v), what the Bot says at %v", card.X, shown, said.X)
+	}
+}

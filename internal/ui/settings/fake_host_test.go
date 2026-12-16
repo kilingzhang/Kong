@@ -189,6 +189,7 @@ func (f *fakeHost) SendToPrimaryBot(text string) bool {
 	return true
 }
 func (f *fakeHost) MeetBot()                         { f.introOpened++ }
+func (f *fakeHost) FormatBotError(err error) string { return err.Error() }
 func (f *fakeHost) BotAlerts() (shown, refused bool) { return f.botAlerts, f.alertsRefused }
 func (f *fakeHost) OpenBotAlertSettings()            { f.alertSettingsOpened++ }
 func (f *fakeHost) SetBotAlertsOff(off bool)         { f.prefs.Notifications.BotAlertsOff = off }

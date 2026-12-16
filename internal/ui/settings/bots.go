@@ -47,7 +47,7 @@ func (s *Controller) botsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 			if picked != setting {
 				b.SetTimeZoneAsync(picked, func(err error) {
 					if err != nil {
-						s.host.QueueToast("error", tx.BotsTimeZone(), err.Error())
+						s.host.QueueToast("error", tx.BotsTimeZone(), s.host.FormatBotError(err))
 					}
 				})
 			}
@@ -157,14 +157,14 @@ func (s *Controller) importMemoryDialog(c *ui.Context, p kit.Palette) {
 			return
 		}
 		btnH := s.host.TouchControlSize(c, 30)
-		areaBg, areaBorder := botsTextAreaColors(t)
+		fill, border, width := kit.SettingsFieldColors(c)
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 			ui.Text(c, tx.BotsImportMemoryTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				ui.Text(c, tx.BotsImportMemoryStepCopy()).FontSize(12.5).TextColor(p.Text)
 				ui.Column(c.Key("bots-import-memory-prompt")).FillWidth().Gap(8).Padding(10, 12).Radius(8).
-					Background(areaBg).Border(1, areaBorder).Children(func() {
+					Background(fill).Border(width, border).Children(func() {
 					ui.Text(c, tx.BotsImportMemoryPrompt()).FontSize(12).LineHeight(1.45).TextColor(p.Text).Selectable()
 					ui.Row(c).FillWidth().Children(func() {
 						ui.Box(c).Grow(1)
@@ -182,8 +182,8 @@ func (s *Controller) importMemoryDialog(c *ui.Context, p kit.Palette) {
 			})
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				ui.Text(c, tx.BotsImportMemoryStepPaste()).FontSize(12.5).TextColor(p.Text)
-				botsTextArea(c, p, "bots-import-memory-answer", &st.ImportAnswer, tx.BotsImportMemoryStepPaste(), tx.BotsImportMemoryPlaceholder()).
-					MinHeight(120).MaxHeight(220)
+				kit.SettingsTextArea(c, "bots-import-memory-answer", &st.ImportAnswer, tx.BotsImportMemoryStepPaste(), 120, 220).
+					Placeholder(tx.BotsImportMemoryPlaceholder())
 				if hasPrimary {
 					ui.Text(c, tx.BotsImportMemoryFootnote(primary.Name)).FontSize(11.5).TextColor(p.Muted)
 				}
@@ -195,24 +195,4 @@ func (s *Controller) importMemoryDialog(c *ui.Context, p kit.Palette) {
 			})
 		})
 	})
-}
-
-func botsTextAreaColors(t *ui.Theme) (fill, border ui.Color) {
-	_, _, cardColor, searchBg, _, _, _, _ := kit.SettingsSurfacesFor(t)
-	if t.Dark {
-		return searchBg, t.Text.Alpha(.18)
-	}
-	return cardColor.Mix(t.Text, .028), t.Text.Alpha(.20)
-}
-
-// botsTextArea is a text field of several lines on the Bots page.
-func botsTextArea(c *ui.Context, p kit.Palette, key string, value *string, label, placeholder string) ui.Element {
-	t := c.Theme()
-	fill, border := botsTextAreaColors(t)
-	ta := ui.TextAreaBase(c.Key(key), value).Label(label).Placeholder(placeholder).
-		FillWidth().Padding(8, 10).Radius(8).FontSize(12.5).TextColor(p.Text).Background(fill).Border(1, border)
-	if ta.Focused() {
-		ta.Border(1.25, t.Accent.Alpha(.65))
-	}
-	return ta
 }

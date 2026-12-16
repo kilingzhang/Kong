@@ -229,6 +229,8 @@ type Host interface {
 	// BotAlerts says whether this is a phone bots can alert, and whether the
 	// system keeps those alerts from it.
 	BotAlerts() (shown, refused bool)
+	// FormatBotError says in the user's language what went wrong with the Bots.
+	FormatBotError(err error) string
 	OpenBotAlertSettings()
 	// SetBotAlertsOff stops or resumes the alerts of every bot on this phone.
 	SetBotAlertsOff(off bool)

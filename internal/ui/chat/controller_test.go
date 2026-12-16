@@ -70,6 +70,7 @@ func (h *fakeChatHost) InvalidateAllWindows()                 { h.invalidated++ 
 func (h *fakeChatHost) PreferencesChanged()                   { h.prefsChanged++ }
 func (h *fakeChatHost) DiagEnabled() bool                     { return h.diagEnabled }
 func (h *fakeChatHost) Msg() locales.Messages                 { return locales.In("en") }
+func (h *fakeChatHost) Bots() *agentchat.BotsController       { return nil }
 func (h *fakeChatHost) Tx(*ui.Context) locales.Messages       { return locales.In("en") }
 func (h *fakeChatHost) EnsureLayout() *kit.WorkspaceLayout    { return h.layout }
 func (h *fakeChatHost) WorkspaceLayout() *kit.WorkspaceLayout { return h.layout }

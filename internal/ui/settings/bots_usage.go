@@ -162,7 +162,7 @@ func (s *Controller) renderBotsUsage(c *ui.Context, p kit.Palette, card ui.Color
 	anim := kit.MotionControlAnim(kit.MotionMode(*mMotion))
 	kit.SettingsHeading(c, p, tx.BotsUsage(), false)
 	kit.SettingsCard(c, card, func() {
-		ui.Column(c.Key("bots-usage")).FillWidth().Padding(12, 14).Gap(14).Children(func() {
+		ui.Column(c.Key("bots-usage")).FillWidth().Padding(12, 0).Gap(14).Children(func() {
 			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 				by := kit.SegmentedControlBase(c, "bots-usage-by", anim, 10, false, &st.BySource, tx.BotsUsageByBot(), tx.BotsUsageBySource()).Label(tx.BotsUsage())
 				if !kit.IsPhoneWorkspace(c) {
@@ -181,9 +181,15 @@ func (s *Controller) renderBotsUsage(c *ui.Context, p kit.Palette, card ui.Color
 				if st.failed {
 					note = tx.BotsUsageFailed()
 				}
-				ui.Box(c.Key("bots-usage-empty")).FillWidth().Height(96).Center().Busy(st.loading != 0).Children(func() {
+				ui.Column(c.Key("bots-usage-empty")).FillWidth().Height(96).Center().Gap(10).Busy(st.loading != 0).Children(func() {
 					if st.loaded != 0 {
 						ui.Text(c, note).FontSize(12.5).TextColor(p.Muted)
+					}
+					if st.failed {
+						kit.SettingsButton(c, "bots-usage-again", p, tx.BotsAppsTryAgain()).Disabled(st.loading != 0).OnClick(func() {
+							st.at = time.Time{}
+							s.loadBotsUsage(days)
+						})
 					}
 				})
 				return

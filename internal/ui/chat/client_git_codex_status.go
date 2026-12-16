@@ -641,14 +641,10 @@ func (a *Controller) showBotChat(sessionID string) (blk *kit.UIBlock, switched b
 	return blk, switched
 }
 
-// isBotChatID reports whether a session is a bot's chat, which the list of
-// bots can tell before the session itself has arrived.
+// isBotChatID reports whether a session is a bot's chat.
 func (a *Controller) isBotChatID(sessionID string) bool {
-	if sess, ok := a.AgentFindSession(sessionID); ok {
-		return sess.IsBotChat()
-	}
-	_, ok := a.Host.Bots().FindByChat(sessionID)
-	return ok
+	sess, ok := a.AgentFindSession(sessionID)
+	return ok && sess.IsBotChat()
 }
 
 // BindWorkspaceChat shows a session in the window and returns its block: a
