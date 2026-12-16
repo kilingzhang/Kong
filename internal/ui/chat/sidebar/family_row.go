@@ -23,21 +23,19 @@ type agentSidebarFamilyCardSpec struct {
 	drag            *sidebarDragFrame
 }
 
-func familyCardChromeColors(t *ui.Theme, p kit.Palette, glass bool) (bg, border, div, rail ui.Color) {
+func familyCardChromeColors(t *ui.Theme, p kit.Palette, glass bool) (bg, border, div ui.Color) {
 	if !t.Dark {
 		div = p.Text.Alpha(0.06)
-		rail = p.Text.Alpha(0.11)
 		if glass {
-			return ui.RGBA(255, 255, 255, 0.36), p.Text.Alpha(0.08), div, rail
+			return ui.RGBA(255, 255, 255, 0.36), p.Text.Alpha(0.08), div
 		}
-		return p.Text.Alpha(0.028), p.Border.Alpha(0.75), div, rail
+		return p.Text.Alpha(0.028), p.Border.Alpha(0.75), div
 	}
 	div = ui.RGBA(255, 255, 255, 0.07)
-	rail = ui.RGBA(255, 255, 255, 0.14)
 	if glass {
-		return ui.RGBA(255, 255, 255, 0.04), ui.RGBA(255, 255, 255, 0.09), div, rail
+		return ui.RGBA(255, 255, 255, 0.04), ui.RGBA(255, 255, 255, 0.09), div
 	}
-	return p.Text.Alpha(0.04), p.Border.Alpha(0.70), div, rail
+	return p.Text.Alpha(0.04), p.Border.Alpha(0.70), div
 }
 
 func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSidebarFamilyCardSpec) {
@@ -64,7 +62,7 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 	}
 
 	glass := s.h.Material() == 0
-	cardBg, cardBorder, divColor, railColor := familyCardChromeColors(t, p, glass)
+	cardBg, cardBorder, divColor := familyCardChromeColors(t, p, glass)
 	if phoneRoot {
 		cardBg, cardBorder = kit.PhoneCardSurface(t.Dark, p)
 	}
@@ -105,21 +103,14 @@ func (s *Controller) renderAgentSessionFamilyCard(c *ui.Context, spec agentSideb
 		s.renderFamilyToggleBar(c, spec, summary, expanded, prog, dropHover)
 
 		if expanded || prog > 0.005 {
-			indentLeft := float32(10)
-			if phoneRoot {
-				indentLeft = 12
-			}
 			visibleChildren, foldedQuiet := s.splitFamilyVisibleChildren(fam, spec.activeSessionID)
 			clip := ui.Column(c.Key(keyPrefix + "fam-children-" + parent.ID)).FillWidth().MinWidth(0).Shrink(0)
 			var content ui.Element
 			clip.Children(func() {
 				content = ui.Column(c.Key(keyPrefix+"fam-content-"+parent.ID)).
 					FillWidth().MinWidth(0).
-					Padding(childTopPad, 0, 0, indentLeft).Shrink(0)
+					Padding(childTopPad, 0, 0, 0).Shrink(0)
 				content.Children(func() {
-					ui.Box(c.Key(keyPrefix + "fam-rail-" + parent.ID)).
-						Absolute().Left(4.5).Top(childTopPad + 4).Bottom(6).
-						Width(1.5).Radius(1).Background(railColor).IgnoreInput(true)
 					ui.Column(c.Key(keyPrefix + "fam-rows-" + parent.ID)).
 						FillWidth().MinWidth(0).Gap(childGap).Shrink(0).Children(func() {
 						for i := range visibleChildren {
