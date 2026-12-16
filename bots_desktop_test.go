@@ -249,6 +249,12 @@ func TestDesktopBotChatSuggestions(t *testing.T) {
 	if tt.HasText(tx.AgentEmptySessionReady()) {
 		t.Fatalf("a bot chat must not show the plain empty label; texts=%v", tt.Texts())
 	}
+	// They are the user's to say, so they stand on the user's side.
+	field, _ := tt.AccessByRole(ui.RoleTextField, tx.BotsMessagePlaceholder(testAssistant().Name))
+	last, _ := tt.AccessByRole(ui.RoleButton, tx.BotsSuggestFailures())
+	if right := field.Bounds.X + field.Bounds.W; last.Bounds.X+last.Bounds.W < right-120 {
+		t.Errorf("the suggestions end at %v, the field at %v", last.Bounds.X+last.Bounds.W, right)
+	}
 	snapshotBothSchemes(t, a, tt, "desktop-bot-chat-empty")
 	clickNamed(t, tt, ui.RoleButton, tx.BotsSuggestNeedsMe())
 	for range 4 {

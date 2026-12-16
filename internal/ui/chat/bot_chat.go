@@ -78,24 +78,24 @@ func (a *Controller) renderBotTurn(c *ui.Context, rc *chatPaneRenderCtx, turn []
 		// Counted by kind, a bubble stays the same one when a line for what
 		// the bot did comes in before it.
 		seen[l.kind]++
-		speaker := l.kind
-		if speaker == botLineCard {
-			speaker = botLineBot
-		}
-		first := speaker != spoke
-		spoke = speaker
+		first := l.kind != spoke
+		spoke = l.kind
 		ui.Column(c.Key([2]int{int(l.kind), seen[l.kind]})).FillWidth().MinWidth(0).Margin(top, 0, 0, 0).Children(func() {
-			if speaker == botLineEvent {
-				l.draw(c, after, before)
-				return
+			says := func() { l.draw(c, after, before) }
+			switch l.kind {
+			case botLineEvent:
+				says()
+			case botLineCard: // for the user to answer, though nothing they said
+				kit.RenderSpeaker(c, true, nil, says)
+			default:
+				a.renderBotSpeaker(c, rc, l.kind == botLineUser, first, says)
 			}
-			a.renderBotSpeaker(c, rc, speaker == botLineUser, first, func() { l.draw(c, after, before) })
 		})
 	}
 }
 
-// botSpokeLast is who said the last thing in a turn: the bot, also with a card,
-// the user, or neither.
+// botSpokeLast is who said the last thing in a turn: the bot, the user, or
+// neither, with a card or a line for what happened.
 func botSpokeLast(turn []AgentTurnSegment) botLineKind {
 	if len(turn) == 0 {
 		return botLineEvent
@@ -106,7 +106,7 @@ func botSpokeLast(turn []AgentTurnSegment) botLineKind {
 	case seg.AnswerItem != nil && agentSegmentAnswerReady(seg.AnswerItem):
 		return botLineBot
 	case isBotTimelineRow(seg.NotificationItem) && seg.NotificationItem.Source != botAutoStartSource && seg.NotificationItem.Source != botLiveRunSource:
-		return botLineBot
+		return botLineCard
 	}
 	return botLineEvent
 }

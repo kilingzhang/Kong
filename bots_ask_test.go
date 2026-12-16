@@ -84,6 +84,11 @@ func TestBotAsksInTheChat(t *testing.T) {
 			deletes := agentproto.PendingRequest{ID: "del", Kind: agentproto.PendingRequestPermissions, ServerName: "kong-ctrlmcp", ToolNamespace: "kong-ctrlmcp", ToolName: "session_delete", ToolArguments: `{"session_ids":["sess-1"]}`}
 			s.asks(command, computer)
 			s.shot(t, "asks-"+name)
+			// A card is for the user to decide, so it stands on their side.
+			said, _ := s.tt.Find("Good morning. Two things need you today.")
+			if card, ok := s.tt.Find("Push 3 commits"); !ok || name == "mac" && card.X < said.X+100 {
+				t.Fatalf("the card starts at %v, what the Bot says at %v", card.X, said.X)
+			}
 			for _, step := range []struct {
 				card    agentproto.PendingRequest
 				shows   []string

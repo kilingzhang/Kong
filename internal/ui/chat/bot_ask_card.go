@@ -26,7 +26,7 @@ func (a *Controller) renderBotAsks(c *ui.Context, rc *chatPaneRenderCtx) {
 		}
 		form = form || isForm
 		ui.Column(c.Key("bot-ask-"+req.ID)).FillWidth().MinWidth(0).Margin(kit.BotTurnGap, 0, 0, 0).Children(func() {
-			kit.RenderSpeaker(c, false, nil, func() {
+			kit.RenderSpeaker(c, true, nil, func() {
 				switch {
 				case isForm:
 					args := deck

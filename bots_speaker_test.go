@@ -63,7 +63,7 @@ func TestBotChatShowsWhoSpeaks(t *testing.T) {
 			}
 		})
 	}
-	// A card right under what the Bot says belongs to it.
+	// A card is nothing anybody said, so it has no picture.
 	s := newBotsScene(t, 1060, 1200, nil)
 	openDesktopBotChat(s.a, s.gw, s.tt, "", s.pays(agentproto.BotAskDone)...)
 	s.frames(6)

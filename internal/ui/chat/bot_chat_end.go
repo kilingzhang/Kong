@@ -162,7 +162,8 @@ func botChatPastFirstRun(sv *SessionView) bool {
 }
 
 // renderBotSuggestions offers things to say under the main bot's hello until
-// the user first writes. They wait while it works, as a click would steer it.
+// the user first writes, on their side, as they are theirs to say. They wait
+// while it works, as a click would steer it.
 func (a *Controller) renderBotSuggestions(c *ui.Context, rc *chatPaneRenderCtx) {
 	if e, ok := a.Host.Bots().FindByChat(rc.Sess.ID); !ok || !e.Primary {
 		return
@@ -170,7 +171,7 @@ func (a *Controller) renderBotSuggestions(c *ui.Context, rc *chatPaneRenderCtx) 
 	if len(rc.Sv.PendingRequests) > 0 || rc.Sv.ActiveTurnID != "" || rc.Sess.HasActiveWork() || rc.flags.hasMobileOutbox || botChatPastFirstRun(rc.Sv) || !sideChatComposerEmpty(rc.Pv) {
 		return
 	}
-	row := ui.Row(c.Key("bot-chat-suggestions-"+rc.Sess.ID)).FillWidth().Wrap().Gap(7).Padding(kit.BotTurnGap, 0, 0, kit.SpeakerSide+kit.SpeakerGap)
+	row := ui.Row(c.Key("bot-chat-suggestions-"+rc.Sess.ID)).FillWidth().Wrap().Gap(7).Justify(ui.End).Padding(kit.BotTurnGap, kit.SpeakerSide+kit.SpeakerGap, 0, 0)
 	kit.FadeIn(c, row, a.Host.AgentMotionDisabled(c))
 	row.Children(func() {
 		for i, text := range botChatSuggestions(rc.Tx) {

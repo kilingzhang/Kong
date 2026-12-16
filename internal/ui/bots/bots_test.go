@@ -120,6 +120,11 @@ func TestMeetingTheMainBot(t *testing.T) {
 	if app.calls != nil {
 		t.Fatalf("nothing is made before the user agrees, calls=%q", app.calls)
 	}
+	// What the user fills in stands on their side.
+	said, _ := tt.Find(tx.BotsMeetMainAsk())
+	if name, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsFieldName()); !ok || name.Bounds.X < said.X+100 {
+		t.Errorf("the card starts at %v, what the Bot says at %v", name.Bounds.X, said.X)
+	}
 	shot(tt, "bots-meet-main.png")
 	retype(t, tt, tx.BotsFieldName(), "Momo")
 	click(t, tt, ui.RoleRadio, tx.BotsShapeName("owl"))
