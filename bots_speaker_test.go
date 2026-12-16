@@ -71,3 +71,39 @@ func TestBotChatShowsWhoSpeaks(t *testing.T) {
 		t.Errorf("the Bot spoke five times, the last time with a card, and has %d pictures", got)
 	}
 }
+
+// TestBotChatKeepsWhatTheBotMadeOnItsSide draws a picture the Bot made in a
+// turn that began on another agent: the picture stands with what the Bot says,
+// and the chat does not mention the agent.
+func TestBotChatKeepsWhatTheBotMadeOnItsSide(t *testing.T) {
+	for name, open := range map[string]func(t *testing.T) *botsScene{
+		"mac":   func(t *testing.T) *botsScene { return newBotsScene(t, 1060, 900, nil) },
+		"phone": func(t *testing.T) *botsScene { return newPhoneBotsScene(t, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			openDesktopBotChat(s.a, s.gw, s.tt, "", agentproto.HydrateTurn{TurnID: "t1", Status: "completed", Items: []agentproto.TurnItem{
+				userWrites("t1-user", "Draw me the lighthouse.", s.at(9, 0)),
+				{ID: "t1-switch", Kind: "scheduler_event", Status: "completed", SchedulerEvent: &agentproto.SchedulerEventMeta{
+					Module: "switch", EventKind: agentproto.EventKindProviderSwitch, FromPhase: agentproto.EngineCodex, ToPhase: agentproto.EnginePi, CreatedAtMs: s.at(9, 0),
+				}},
+				{ID: "t1-img", Kind: "image_gen", Output: "Generated lighthouse.png", Status: "completed", CompletedAtMs: s.at(9, 1)},
+				botSays("t1-last", "Here it is, at dusk.", s.at(9, 1)),
+			}})
+			s.shot(t, "16-made-"+name)
+			said, ok := s.tt.Find("Here it is, at dusk.")
+			made, shown := s.tt.Find(s.a.msg().AgentStepImageGenDone())
+			if !ok || !shown || made.X > said.X || made.X < said.X-20 { // a bubble insets its text
+				t.Errorf("the picture starts at %v (shown=%v), what the Bot says at %v", made.X, shown, said.X)
+			}
+			if got := len(botPictures(s)); got != 1 {
+				t.Errorf("the Bot made a picture and spoke in one go, and has %d pictures", got)
+			}
+			for _, agent := range []string{s.a.msg().ComposerEngineCodex(), s.a.msg().ComposerEnginePi()} {
+				if s.tt.HasText(agent) {
+					t.Errorf("the chat mentions %s: %v", agent, s.tt.Texts())
+				}
+			}
+		})
+	}
+}

@@ -24,7 +24,8 @@ const (
 	botLineBot   botLineKind = iota // a bubble of the bot
 	botLineUser                     // a bubble of the user
 	botLineEvent                    // a short line in the middle
-	botLineCard
+	botLineCard                     // something for the user to answer
+	botLineMade                     // something the bot made to look at
 )
 
 // botLine is one thing in the chat. after and before tell draw that the same
@@ -78,17 +79,21 @@ func (a *Controller) renderBotTurn(c *ui.Context, rc *chatPaneRenderCtx, turn []
 		// Counted by kind, a bubble stays the same one when a line for what
 		// the bot did comes in before it.
 		seen[l.kind]++
-		first := l.kind != spoke
-		spoke = l.kind
+		speaker := l.kind
+		if speaker == botLineMade {
+			speaker = botLineBot
+		}
+		first := speaker != spoke
+		spoke = speaker
 		ui.Column(c.Key([2]int{int(l.kind), seen[l.kind]})).FillWidth().MinWidth(0).Margin(top, 0, 0, 0).Children(func() {
 			says := func() { l.draw(c, after, before) }
-			switch l.kind {
+			switch speaker {
 			case botLineEvent:
 				says()
 			case botLineCard: // for the user to answer, though nothing they said
 				kit.RenderSpeaker(c, true, nil, says)
 			default:
-				a.renderBotSpeaker(c, rc, l.kind == botLineUser, first, says)
+				a.renderBotSpeaker(c, rc, speaker == botLineUser, first, says)
 			}
 		})
 	}
@@ -244,19 +249,20 @@ func (b *botTurn) event(key string, act *botAct) {
 	b.lines = append(b.lines, botLine{kind: botLineEvent, draw: func(c *ui.Context, _, _ bool) { b.a.renderBotAct(c, b.rc, key, *act) }})
 }
 
-// rich draws an item that shows something, such as a picture the bot made.
+// rich draws an item that shows something: a picture or a view the bot made,
+// or a session it proposes, which is for the user to answer.
 func (b *botTurn) rich(it *AgentRenderItem) {
 	rc := b.rc
-	b.card(func(c *ui.Context) {
-		kind := AgentTimelineTools
-		if it.Kind == agentproto.TurnItemKindSessionProposal {
-			kind = AgentTimelineSchedulerEvent
-		}
+	line, kind := botLineMade, AgentTimelineTools
+	if it.Kind == agentproto.TurnItemKindSessionProposal {
+		line, kind = botLineCard, AgentTimelineSchedulerEvent
+	}
+	b.lines = append(b.lines, botLine{kind: line, draw: func(c *ui.Context, _, _ bool) {
 		b.a.RenderAgentTimelineGroup(c, AgentTimelineTraceCtx{
 			T: rc.T, P: rc.P, Tones: rc.Tones, Tx: rc.Tx, Pv: rc.Pv, BlockID: rc.Blk.ID, Sv: rc.Sv,
 			ProjectRoot: rc.Proj.RootPath, TraceKey: "bot-rich-" + agentchat.ItemKey(it),
 		}, AgentTimelineGroup{Kind: kind, Key: agentchat.ItemKey(it), Items: []*AgentRenderItem{it}}, false, false, 0)
-	})
+	}})
 }
 
 // answered draws a question the bot asked and what the user chose.
