@@ -17,6 +17,8 @@ type requestReply struct {
 	outcome string
 }
 
+// pendingRequestEntry is an open request. A turn waits on replyCh, except for
+// a parked one: there the bot goes on, and bots_asks.go keeps the request.
 type pendingRequestEntry struct {
 	req        agentproto.PendingRequest
 	replyCh    chan requestReply
@@ -127,6 +129,19 @@ func (s *Service) pendingCountForSession(sessionID string) int {
 	return s.pendingCountsForSession(sessionID).total
 }
 
+// WaitsOnUser reports whether a turn of the session is held up until the user
+// answers. A bot's card holds nothing up.
+func (s *Service) WaitsOnUser(sessionID string) bool {
+	s.reqs.reqMu.Lock()
+	defer s.reqs.reqMu.Unlock()
+	for _, entry := range s.reqs.pendingReqs {
+		if !entry.req.Parked && entry.req.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) pendingCountsForSession(sessionID string) sessionPendingCounts {
 	var count sessionPendingCounts
 	if sessionID == "" {
@@ -208,7 +223,7 @@ func (s *Service) enrichIndexSessions(sessions []agentproto.Session) {
 	}
 }
 
-// PendingRequests returns a snapshot of currently active blocking requests for sessionID.
+// PendingRequests returns a snapshot of the open requests of sessionID.
 func (s *Service) PendingRequests(sessionID string) []agentproto.PendingRequest {
 	s.reqs.reqMu.Lock()
 	defer s.reqs.reqMu.Unlock()
@@ -262,31 +277,10 @@ func (s *Service) waitPendingRequest(
 	if req.CreatedAt == 0 {
 		req.CreatedAt = time.Now().UnixMilli()
 	}
-	var reviewing *reviewingRequest
 	if s.botRequestReviewed(req.SessionID) {
-		// Stopping the turn stops its review, up to the moment the card opens.
-		rctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		reviewing = &reviewingRequest{req: clonePendingRequest(req), ctx: rctx, cancel: cancel}
-		s.reqs.reqMu.Lock()
-		if s.reqs.reviewing == nil {
-			s.reqs.reviewing = map[*reviewingRequest]struct{}{}
-		}
-		s.reqs.reviewing[reviewing] = struct{}{}
-		s.reqs.reqMu.Unlock()
-		defer func() {
-			s.reqs.reqMu.Lock()
-			delete(s.reqs.reviewing, reviewing)
-			s.reqs.reqMu.Unlock()
-		}()
-		resp, answered := s.reviewBotRequest(rctx, &req, resolve)
-		switch {
-		case rctx.Err() != nil:
-			return defaultResp, nil
-		case answered:
-			return resp, nil
-		}
-	} else if autoResp, autoOK := s.tryAutoApproveByProjectRule(req, resolve); autoOK {
+		return s.answerForBot(ctx, req, defaultResp, resolve)
+	}
+	if autoResp, autoOK := s.tryAutoApproveByProjectRule(req, resolve); autoOK {
 		return autoResp, nil
 	}
 
@@ -303,7 +297,7 @@ func (s *Service) waitPendingRequest(
 	}
 
 	s.reqs.reqMu.Lock()
-	if s.reqs.reqClosed || (reviewing != nil && reviewing.ctx.Err() != nil) {
+	if s.reqs.reqClosed {
 		s.reqs.reqMu.Unlock()
 		if waitingSubagentID != "" {
 			s.setSubagentWaitingState(waitingSubagentID, false)
@@ -331,8 +325,6 @@ func (s *Service) waitPendingRequest(
 	})
 	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
 	s.noteBotSessionChange()
-	s.noticeBotRequest(openedCopy)
-	defer s.expireReviewCard(openedCopy)()
 
 	select {
 	case reply := <-entry.replyCh:
@@ -387,12 +379,6 @@ func (s *Service) waitPendingRequest(
 // RespondRequest submits the user or dispatcher decision for an open PendingRequest.
 func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID string, decision agentproto.RequestDecision) error {
 	_ = ctx
-	return s.respondRequest(sessionID, requestID, decision, "")
-}
-
-// respondRequest answers an open request. ended says how an Auto Review card
-// ended when that was not the user's own answer.
-func (s *Service) respondRequest(sessionID, requestID string, decision agentproto.RequestDecision, ended string) error {
 	reqID := strings.TrimSpace(requestID)
 	if reqID == "" {
 		return agentproto.ErrRequestNotFound
@@ -405,8 +391,9 @@ func (s *Service) respondRequest(sessionID, requestID string, decision agentprot
 		s.reqs.reqMu.Unlock()
 		return agentproto.ErrRequestNotFound
 	}
-	if entry.req.Review != nil {
-		decision = reviewedDecision(decision, ended, entry.req.Review.Computer)
+	if entry.req.Parked {
+		s.reqs.reqMu.Unlock()
+		return s.answerBotAsk(reqID, decision, "", "")
 	}
 	wireResp, outcome, err := entry.resolve(decision)
 	if err != nil {
@@ -419,11 +406,7 @@ func (s *Service) respondRequest(sessionID, requestID string, decision agentprot
 	replyCh := entry.replyCh
 	s.reqs.reqMu.Unlock()
 
-	if req.Review != nil {
-		s.noteReviewAnswer(req, decision, ended)
-	} else {
-		s.maybeSaveProjectApprovalRule(req, decision)
-	}
+	s.maybeSaveProjectApprovalRule(req, decision)
 	s.refreshSessionAwaitingInput(req.SessionID)
 	if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
 		s.refreshSessionAwaitingInput(req.SubagentSessionID)
@@ -524,6 +507,8 @@ func (s *Service) cancelPendingRequestsForSessionSet(sessionIDs map[string]struc
 	})
 }
 
+// cancelPendingWhere ends the requests that match, because what waited on
+// them ended. A bot's card stays: nothing waits on it.
 func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool, pred func(agentproto.PendingRequest) bool) {
 	if outcome == "" {
 		outcome = "cancelled"
@@ -537,7 +522,7 @@ func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool,
 	var cancelled []*pendingRequestEntry
 	affected := make(map[string]struct{})
 	for id, entry := range s.reqs.pendingReqs {
-		if pred(entry.req) {
+		if !entry.req.Parked && pred(entry.req) {
 			delete(s.reqs.pendingReqs, id)
 			entry.cancel()
 			cancelled = append(cancelled, entry)
@@ -592,5 +577,5 @@ func (s *Service) setSessionAwaitingInput(sessionID string, awaiting bool) {
 }
 
 func (s *Service) refreshSessionAwaitingInput(sessionID string) {
-	s.setSessionAwaitingInput(sessionID, s.pendingCountForSession(sessionID) > 0)
+	s.setSessionAwaitingInput(sessionID, s.WaitsOnUser(sessionID))
 }

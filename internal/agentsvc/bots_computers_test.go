@@ -72,21 +72,22 @@ func TestBotsAskBeforeAnotherComputer(t *testing.T) {
 	laptop.install(e.svc)
 	end := e.begin(t, "check the disk of my laptop")
 	defer end()
-	answer := func(d agentproto.RequestDecision) {
+	// asks has the bot try something that needs an answer, and try it again after d.
+	asks := func(d agentproto.RequestDecision, tool string, risk agentproto.CapabilityRisk, args string) error {
 		t.Helper()
+		if err := <-e.tool(tool, risk, args); err == nil || err.Error() != askedForOK {
+			t.Fatalf("heard %v", err)
+		}
 		card := e.card(t)
 		if card.Review.Computer == nil || card.Review.Computer.Name != "Sam's laptop" || !strings.Contains(card.Review.Title, "Sam's laptop") {
 			t.Fatalf("the card: %+v", card.Review)
 		}
-		if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, d); err != nil {
-			t.Fatal(err)
-		}
+		e.answer(t, card, d)
+		return <-e.tool(tool, risk, args)
 	}
 
 	// Looking at files there asks too, and the reviewer has no say.
-	done := e.tool("remote_exec", agentproto.CapabilityRiskWrite, `{"host":"Sam's laptop","command":["df","-h"]}`)
-	answer(agentproto.RequestDecision{Action: "accept"})
-	if err := <-done; err != nil {
+	if err := asks(agentproto.RequestDecision{Action: "accept"}, "remote_exec", agentproto.CapabilityRiskWrite, `{"host":"Sam's laptop","command":["df","-h"]}`); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(e.reviews()); n != 0 {
@@ -100,16 +101,12 @@ func TestBotsAskBeforeAnotherComputer(t *testing.T) {
 	if err := <-e.tool("kong_api", agentproto.CapabilityRiskRead, `{"action":"call","method":"agent.session.list","host":"laptop"}`); err != nil {
 		t.Fatal(err)
 	}
-	done = e.tool("kong_api", agentproto.CapabilityRiskRead, `{"action":"call","method":"fs.read","host":"laptop","params":{"path":"/etc/hosts"}}`)
-	answer(agentproto.RequestDecision{Action: "decline"})
-	if err := <-done; err == nil || !strings.Contains(err.Error(), "said no") {
+	if err := asks(agentproto.RequestDecision{Action: "decline"}, "kong_api", agentproto.CapabilityRiskRead, `{"action":"call","method":"fs.read","host":"laptop","params":{"path":"/etc/hosts"}}`); err == nil || err.Error() != reviewSaidNo {
 		t.Fatalf("heard %v", err)
 	}
 
 	// Always allow opens the computer, and the reviewer takes over.
-	done = e.tool("session_start", agentproto.CapabilityRiskWrite, `{"server_id":"laptop","prompt":"fix the build"}`)
-	answer(agentproto.RequestDecision{Action: "accept", AlwaysAllow: true})
-	if err := <-done; err != nil || laptop.saved() != "laptop=free" {
+	if err := asks(agentproto.RequestDecision{Action: "accept", AlwaysAllow: true}, "session_start", agentproto.CapabilityRiskWrite, `{"server_id":"laptop","prompt":"fix the build"}`); err != nil || laptop.saved() != "laptop=free" {
 		t.Fatalf("err %v, saved %q", err, laptop.saved())
 	}
 	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewSaved || row.Computer == nil || row.Computer.Name != "Sam's laptop" {
@@ -121,9 +118,7 @@ func TestBotsAskBeforeAnotherComputer(t *testing.T) {
 
 	// Never closes it, without another card.
 	laptop.set("laptop", agentproto.BotsAsk)
-	done = e.tool("remote_exec", agentproto.CapabilityRiskWrite, `{"host":"laptop","command":["uptime"]}`)
-	answer(agentproto.RequestDecision{Action: "decline", NeverAllow: true})
-	if err := <-done; err == nil || laptop.saved() != "laptop=free laptop=never" {
+	if err := asks(agentproto.RequestDecision{Action: "decline", NeverAllow: true}, "remote_exec", agentproto.CapabilityRiskWrite, `{"host":"laptop","command":["uptime"]}`); err == nil || laptop.saved() != "laptop=free laptop=never" {
 		t.Fatalf("err %v, saved %q", err, laptop.saved())
 	}
 	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewDenied || row.Computer == nil || row.Computer.Name != "Sam's laptop" {
@@ -173,15 +168,13 @@ func TestBotsOnTheirOwnComputer(t *testing.T) {
 		}
 	}
 	for _, req := range []agentproto.PendingRequest{e.command("npm install"), files(yours)} {
-		ch := e.ask(req)
+		answerOf(t, e.ask(req))
 		card := e.card(t)
 		if card.Review.Computer == nil || !card.Review.Computer.Here {
 			t.Fatalf("the card: %+v", card.Review)
 		}
-		if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, agentproto.RequestDecision{Action: "accept"}); err != nil {
-			t.Fatal(err)
-		}
-		if d := answerOf(t, ch); d.Action != "accept" {
+		e.answer(t, card, agentproto.RequestDecision{Action: "accept"})
+		if d := answerOf(t, e.ask(req)); d.Action != "accept" {
 			t.Fatalf("%+v", d)
 		}
 	}
@@ -189,10 +182,15 @@ func TestBotsOnTheirOwnComputer(t *testing.T) {
 		t.Fatal("the reviewer was asked")
 	}
 	// A service runs here, a change to Kong does not.
-	done := e.tool("service_start", agentproto.CapabilityRiskWrite, `{"name":"web","command":["npm","run","dev"]}`)
-	card := e.card(t)
-	if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, agentproto.RequestDecision{Action: "accept"}); err != nil || <-done != nil {
-		t.Fatal("the service did not start")
+	start := func() error {
+		return <-e.tool("service_start", agentproto.CapabilityRiskWrite, `{"name":"web","command":["npm","run","dev"]}`)
+	}
+	if err := start(); err == nil || err.Error() != askedForOK {
+		t.Fatalf("heard %v", err)
+	}
+	e.answer(t, e.card(t), agentproto.RequestDecision{Action: "accept"})
+	if err := start(); err != nil {
+		t.Fatalf("the service did not start: %v", err)
 	}
 	if err := <-e.tool("kong_api", agentproto.CapabilityRiskWrite, `{"action":"call","method":"agent.bots.upsert","params":{}}`); err != nil || len(e.reviews()) != 1 {
 		t.Fatalf("err %v, %d reviews", err, len(e.reviews()))

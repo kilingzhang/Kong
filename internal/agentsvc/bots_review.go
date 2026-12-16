@@ -39,10 +39,8 @@ var kongToolServers = []string{kongToolServer, "kong-ctrlmcp-direct", "kong"}
 
 // What the bot hears when an action did not run.
 const (
-	reviewSaidNo   = "The user said no to this. Do not try it again, in this or another way, until they write to you."
-	reviewNoAnswer = "The user did not answer in time, so this did not run. Do not try it again until they write to you. Finish what you can without it, and say what is left."
-	reviewMovedOn  = "The user wrote something new, or changed Auto Review, instead of answering, so this did not run. Read their message first."
-	reviewStopped  = "Auto Review, Kong's safety check, stopped this. Do not try to get around it. Finish what you can without it, and tell the user what you could not do and why. Its reason: "
+	reviewSaidNo  = "The user said no to this. Do not try it again, in this or another way, until they write to you."
+	reviewStopped = "Auto Review, Kong's safety check, stopped this. Do not try to get around it. Finish what you can without it, and tell the user what you could not do and why. Its reason: "
 )
 
 // botReviewState is what Auto Review remembers while Kong runs, by session.
@@ -51,27 +49,17 @@ type botReviewState struct {
 	sessions map[string]*reviewedSession
 	// ask overrides the reviewer models in tests.
 	ask func(ctx context.Context, prompt string) (string, error)
-	// wait overrides how long an unattended card stays open in tests.
-	wait time.Duration
 }
 
 type reviewedSession struct {
 	messages []autoreview.Message          // what the user and the bot wrote, oldest first
 	verdicts map[string]autoreview.Verdict // run and block, by action key, until the user writes
-	denied   map[string]deniedAction       // by action key, until the user writes
-}
-
-// deniedAction is something a card did not allow.
-type deniedAction struct {
-	what string
-	// turnID limits it to one turn: nobody answered, so the next run may ask again.
-	turnID string
+	denied   map[string]string             // what the user said no to, by action key, until they write
 }
 
 // reviewingRequest is an approval Auto Review judges right now.
 type reviewingRequest struct {
 	req    agentproto.PendingRequest
-	ctx    context.Context
 	cancel context.CancelFunc
 }
 
@@ -81,7 +69,7 @@ func (r *botReviewState) session(id string) *reviewedSession {
 	}
 	st := r.sessions[id]
 	if st == nil {
-		st = &reviewedSession{verdicts: map[string]autoreview.Verdict{}, denied: map[string]deniedAction{}}
+		st = &reviewedSession{verdicts: map[string]autoreview.Verdict{}, denied: map[string]string{}}
 		r.sessions[id] = st
 	}
 	return st
@@ -137,9 +125,6 @@ func (s *Service) SaveBotReview(next agentproto.BotReviewSettings) (agentproto.B
 	if err := s.storeBotReview(func(agentproto.BotReviewSettings) (agentproto.BotReviewSettings, error) { return next, nil }); err != nil {
 		return before, err
 	}
-	if !before.LoosensOnly(next) {
-		s.closeReviewCards("", agentproto.BotReviewClosed)
-	}
 	return next, nil
 }
 
@@ -179,9 +164,10 @@ func (s *Service) allowFromNowOn(text string) error {
 }
 
 // noteReviewUserMessage records the user's own words in a bot's session. They
-// settle what was open: a plain yes allows the one card that waits, anything
-// else closes every card, and what the user said no to may be asked again.
-func (s *Service) noteReviewUserMessage(sessionID, prompt string) {
+// can answer an open card, and what the user said no to may be asked again.
+// A message Kong wrote because they answered a card, as its ID says, does
+// neither.
+func (s *Service) noteReviewUserMessage(sessionID, prompt, messageID string) {
 	if s == nil || s.bots == nil {
 		return
 	}
@@ -192,22 +178,31 @@ func (s *Service) noteReviewUserMessage(sessionID, prompt string) {
 	if evs, isEvent := agentproto.ParseSystemEventPrompts(prompt); isEvent && len(evs) > 0 {
 		return
 	}
-	s.noteUserWrote(sess.BotID)
+	// Kong writes for them what they did on a card, partly in the bot's words.
+	card := agentproto.IsBotAskID(messageID)
+	from := autoreview.FromUser
+	if card {
+		from = autoreview.FromEvent
+	}
+	fromCard := card || strings.HasPrefix(messageID, agentproto.BotAnswerIDPrefix)
+	if !fromCard {
+		s.noteUserWrote(sess.BotID)
+	}
 	text := strings.TrimSpace(citation.PromptDisplayText(agentproto.StripConversationContext(prompt, sess)))
 	r := &s.bots.review
 	r.mu.Lock()
 	st := r.session(sess.ID)
 	if text != "" {
-		st.note(autoreview.Message{From: autoreview.FromUser, Text: text})
+		st.note(autoreview.Message{From: from, Text: text})
 	}
 	clear(st.verdicts)
-	clear(st.denied)
-	r.mu.Unlock()
-	if cards := s.openReviewCards(sess.ID); len(cards) == 1 && saysYes(text) {
-		_ = s.respondRequest(sess.ID, cards[0].ID, agentproto.RequestDecision{Action: "accept", HandlerAttribution: "user"}, "")
-		return
+	if !fromCard {
+		clear(st.denied)
 	}
-	s.closeReviewCards(sess.ID, agentproto.BotReviewClosed)
+	r.mu.Unlock()
+	if !fromCard {
+		s.answerCardsInWords(sess.ID, text)
+	}
 }
 
 // noteReviewBotReply keeps what a bot wrote, which tells the reviewer what
@@ -230,34 +225,24 @@ var yesWords = map[string]bool{
 	"批准": true, "确认": true, "没问题": true, "去吧": true, "做吧": true, "可以的": true, "好的去吧": true,
 }
 
+// noWords are the messages that answer an open card with Deny.
+var noWords = map[string]bool{
+	"no": true, "no thanks": true, "n": true, "nope": true, "nah": true, "don't": true, "dont": true, "do not": true,
+	"don't do it": true, "deny": true, "denied": true, "reject": true, "not now": true, "skip": true, "skip it": true,
+	"不": true, "不行": true, "不要": true, "不用": true, "不用了": true, "不可以": true, "不同意": true, "不允许": true,
+	"别": true, "别做": true, "拒绝": true, "算了": true, "先不要": true, "先不用": true, "跳过": true,
+}
+
 // saysYes reports whether a whole message means yes.
-func saysYes(text string) bool {
-	plain := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return strings.ContainsRune(" \t\r\n.,!~。，！～、", r) })
-	return yesWords[strings.Join(plain, " ")] || yesWords[strings.Join(plain, "")]
-}
+func saysYes(text string) bool { return isOneOf(yesWords, text) }
 
-// openReviewCards lists the cards that wait for the user, in one session or in all.
-func (s *Service) openReviewCards(sessionID string) []agentproto.PendingRequest {
-	return slices.DeleteFunc(s.PendingRequests(sessionID), func(r agentproto.PendingRequest) bool { return r.Review == nil })
-}
+// saysNo reports whether a whole message means no.
+func saysNo(text string) bool { return isOneOf(noWords, text) }
 
-// closeReviewCards ends open cards without an answer. The bot is told no.
-func (s *Service) closeReviewCards(sessionID, ended string) {
-	for _, r := range s.openReviewCards(sessionID) {
-		_ = s.respondRequest(r.SessionID, r.ID, agentproto.RequestDecision{Action: "decline"}, ended)
-	}
-}
-
-// expireReviewCard closes a card by itself when it is time. The returned
-// function stops the clock.
-func (s *Service) expireReviewCard(req agentproto.PendingRequest) (stop func()) {
-	if req.Review == nil || req.Review.ExpiresAtMs == 0 {
-		return func() {}
-	}
-	t := time.AfterFunc(time.Duration(req.Review.ExpiresAtMs-req.CreatedAt)*time.Millisecond, func() {
-		_ = s.respondRequest(req.SessionID, req.ID, agentproto.RequestDecision{Action: "decline"}, agentproto.BotReviewExpired)
-	})
-	return func() { t.Stop() }
+func isOneOf(words map[string]bool, text string) bool {
+	text = strings.ReplaceAll(strings.ToLower(text), "’", "'")
+	plain := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune(" \t\r\n.,!~。，！～、", r) })
+	return words[strings.Join(plain, " ")] || words[strings.Join(plain, "")]
 }
 
 // reviewBotRequest answers a bot's approval request, or leaves it to the
@@ -280,17 +265,33 @@ func (s *Service) reviewBotRequest(ctx context.Context, req *agentproto.PendingR
 	if !ok {
 		return nil, false
 	}
+	refuse := func(why string) (any, bool) { return s.refuseBot(sess, *req, resolve, why) }
+	// What the user allowed on a card runs now, once.
+	allowed := func() (any, bool) {
+		d, ok := s.takeBotOK(sess.ID, botAskKey(*req))
+		if !ok {
+			return nil, false
+		}
+		out, _, err := resolve(d)
+		return out, err == nil
+	}
 	a, ok := autoreview.FromRequest(*req)
 	if !ok {
-		return nil, false
+		return allowed()
 	}
 	// A card allows one action. What an engine offers beyond that would pass
 	// the next ones by the reviewer.
 	req.AllowSessionScope, req.ExecpolicyAmendment, req.NetworkPolicyAmendment = false, nil, nil
 	set := s.BotReview()
 	if ofKong && !fromGateway {
-		// Kong's own tool wants the user's word whatever Auto Review says.
-		s.leaveToUser(req, autoreview.Verdict{Decision: autoreview.Ask, Why: req.Reason})
+		// With Auto Review on, this tool always wants the user's word.
+		if out, ok := allowed(); ok {
+			return out, true
+		}
+		if !set.On || s.onlyOwnWork(sess, req.ToolName, json.RawMessage(req.ToolArguments)) {
+			return run()
+		}
+		leaveToUser(req, autoreview.Verdict{Decision: autoreview.Ask, Why: req.Reason})
 		return nil, false
 	}
 	must := fromGateway && req.Review.Must
@@ -299,35 +300,35 @@ func (s *Service) reviewBotRequest(ctx context.Context, req *agentproto.PendingR
 	if !fromGateway && a.Kind != autoreview.KindTool {
 		c, err := s.sessionComputer(ctx, sess, proj, a)
 		if err != nil {
-			return answer(agentproto.RequestDecision{Action: "decline", Answers: reviewReason(err.Error())})
+			return refuse(err.Error())
 		}
 		if c != nil {
 			req.Review, must = s.askComputer(sess.ID, *c), true
 		}
 	}
-	if !must && (set.Off || a.Harmless(set)) {
+	if out, ok := allowed(); ok {
+		return out, true
+	}
+	if !must && (!set.On || a.Harmless(set)) {
 		return run()
 	}
 	ask := autoreview.Verdict{Decision: autoreview.Ask}
 	if must {
 		ask.Title, ask.Why = req.Review.Title, req.Review.Why
 	}
-	key := a.Key()
+	key := botAskKey(*req)
 	r := &s.bots.review
 	r.mu.Lock()
 	st := r.session(sess.ID)
 	v, known := st.verdicts[key]
-	no, refused := st.denied[key]
+	_, refused := st.denied[key]
 	r.mu.Unlock()
-	if refused && no.turnID == "" {
-		return answer(agentproto.RequestDecision{Action: "decline", Answers: reviewReason(reviewSaidNo)})
-	}
-	if refused && no.turnID == req.TurnID {
-		return answer(agentproto.RequestDecision{Action: "decline", Answers: reviewReason(reviewNoAnswer)})
+	if refused {
+		return refuse(reviewSaidNo)
 	}
 	if must {
 		computer := req.Review.Computer
-		s.leaveToUser(req, ask)
+		leaveToUser(req, ask)
 		req.Review.Computer = computer
 		return nil, false
 	}
@@ -349,24 +350,15 @@ func (s *Service) reviewBotRequest(ctx context.Context, req *agentproto.PendingR
 		if !known {
 			s.recordReview(sess, *req, agentproto.BotReviewRecord{Outcome: agentproto.BotReviewBlocked, Title: v.Title, Detail: reviewDetail(a, *req), Why: v.Why})
 		}
-		return answer(agentproto.RequestDecision{Action: "decline", Answers: reviewReason(reviewStopped + firstNonEmptyString(v.Why, v.Title))})
+		return refuse(reviewStopped + firstNonEmptyString(v.Why, v.Title))
 	}
-	s.leaveToUser(req, v)
+	leaveToUser(req, v)
 	return nil, false
 }
 
 // leaveToUser puts the reviewer's words on a request before its card opens.
-func (s *Service) leaveToUser(req *agentproto.PendingRequest, v autoreview.Verdict) {
+func leaveToUser(req *agentproto.PendingRequest, v autoreview.Verdict) {
 	req.Review = &agentproto.RequestReview{Title: v.Title, Why: v.Why, Warnings: v.Warnings, Rule: v.Rule, AskRuleID: v.AskRuleID, AskRule: v.AskRule}
-	if s.TurnUserDirected(req.SessionID) {
-		return
-	}
-	wait := s.bots.review.wait
-	if wait == 0 {
-		wait = agentproto.BotReviewWaitMinutes * time.Minute
-	}
-	req.CreatedAt = time.Now().UnixMilli()
-	req.Review.ExpiresAtMs = req.CreatedAt + wait.Milliseconds()
 }
 
 func reviewReason(text string) map[string][]string { return map[string][]string{"reason": {text}} }
@@ -450,6 +442,11 @@ func (s *Service) reviewContext(sess agentproto.Session) autoreview.Context {
 		turn, prompt = tr.direction, tr.prompt
 	}
 	s.sched.schedMu.Unlock()
+	for _, other := range s.store.Snapshot().Sessions {
+		if other.BotID != "" && other.BotID == sess.BotID && !other.IsBotChat() && other.ArchivedAt == nil {
+			c.OwnWork = append(c.OwnWork, other.ID+" "+other.Title)
+		}
+	}
 	if len(turn.refs) > 0 {
 		c.Routine = s.botRoutineInstruction(turn.refs[0])
 	}
@@ -467,10 +464,8 @@ func (s *Service) reviewContext(sess agentproto.Session) autoreview.Context {
 		c.Messages = append(c.Messages, autoreview.Message{From: autoreview.FromUser, Text: agentproto.StripConversationContext(prompt, sess)})
 	}
 	c.Messages = append(c.Messages, st.messages...)
-	for _, no := range st.denied {
-		if no.turnID == "" {
-			c.Denied = append(c.Denied, no.what)
-		}
+	for _, what := range st.denied {
+		c.Denied = append(c.Denied, what)
 	}
 	r.mu.Unlock()
 	slices.Sort(c.Denied)
@@ -548,11 +543,8 @@ func (s *Service) reviewers(sess agentproto.Session) []reviewer {
 
 // noteReviewAnswer keeps how a card ended. ended is set when it closed
 // without the user's answer.
-func (s *Service) noteReviewAnswer(req agentproto.PendingRequest, d agentproto.RequestDecision, ended string) {
-	sess, _, ok := s.store.FindSession(req.SessionID)
-	if !ok {
-		return
-	}
+func (s *Service) noteReviewAnswer(ask botAsk, d agentproto.RequestDecision, ended string) {
+	req := ask.Req
 	a, _ := autoreview.FromRequest(req)
 	rec := agentproto.BotReviewRecord{Outcome: ended, Title: req.Review.Title, Detail: reviewDetail(a, req), Why: req.Review.Why}
 	switch {
@@ -576,17 +568,15 @@ func (s *Service) noteReviewAnswer(req agentproto.PendingRequest, d agentproto.R
 			}
 		}
 	}
-	if rec.Outcome == agentproto.BotReviewDenied || rec.Outcome == agentproto.BotReviewExpired {
-		no := deniedAction{what: firstNonEmptyString(rec.Detail, req.Review.Title, a.Detail())}
-		if rec.Outcome == agentproto.BotReviewExpired {
-			no.turnID = req.TurnID
-		}
+	if rec.Outcome == agentproto.BotReviewDenied {
 		r := &s.bots.review
 		r.mu.Lock()
-		r.session(sess.ID).denied[a.Key()] = no
+		r.session(ask.WorkID).denied[ask.Key] = firstNonEmptyString(rec.Detail, req.Review.Title, a.Detail())
 		r.mu.Unlock()
 	}
-	s.recordReview(sess, req, rec)
+	if chat, _, ok := s.store.FindSession(req.SessionID); ok {
+		s.recordReview(chat, req, rec)
+	}
 }
 
 // recordReview adds a row to the chat the action was for.
@@ -631,38 +621,20 @@ func acceptsRequest(d agentproto.RequestDecision) bool {
 	return true
 }
 
-// reviewedDecision narrows an answer to what a review card can say: this
-// once, or no. A no also tells the bot why, where the engine can pass it on.
-func reviewedDecision(d agentproto.RequestDecision, ended string, computer *agentproto.ReviewComputer) agentproto.RequestDecision {
-	if acceptsRequest(d) {
-		d.Action = "accept"
-	} else {
-		reason := reviewSaidNo
-		switch {
-		case ended == agentproto.BotReviewExpired:
-			reason = reviewNoAnswer
-		case ended == agentproto.BotReviewClosed:
-			reason = reviewMovedOn
-		case d.NeverAllow && computer != nil:
-			reason = errBotsNever(*computer).Error()
-		}
-		if !strings.EqualFold(strings.TrimSpace(d.Action), "cancel") {
-			d.Action = "decline"
-		}
-		d.Answers = reviewReason(reason)
-	}
-	d.GrantScope, d.RememberForProject, d.RulePattern = "", false, ""
-	return d
-}
-
 // ReviewBotTool has Auto Review judge a call of one of Kong's own tools
 // before it runs, and returns why it may not.
 func (s *Service) ReviewBotTool(ctx context.Context, sessionID, tool string, risk agentproto.CapabilityRisk, args json.RawMessage) error {
+	if err := s.tooLongForChat(sessionID, tool, args); err != nil {
+		return err
+	}
 	if !s.botRequestReviewed(sessionID) || risk == agentproto.CapabilityRiskConfirm {
 		// A tool that always wants the user's word asks for it itself.
 		return nil
 	}
 	set := s.BotReview()
+	if sess, _, ok := s.store.FindSession(sessionID); ok && s.onlyOwnWork(sess, tool, args) {
+		return nil
+	}
 	a := autoreview.Action{Kind: autoreview.KindTool, Tool: tool, Reads: risk == agentproto.CapabilityRiskRead || commandReads(args)}
 	req := agentproto.PendingRequest{ToolName: tool, ServerName: kongToolServer, ToolArguments: string(args)}
 	computer, err := s.toolComputer(ctx, tool, risk, args)
@@ -702,7 +674,8 @@ func (s *Service) ReviewBotTool(ctx context.Context, sessionID, tool string, ris
 		}
 	}
 	if req.Review == nil {
-		if set.Off || a.Harmless(set) {
+		if !set.On || a.Harmless(set) {
+			s.takeBotOK(sessionID, botAskKey(req)) // it needs none any more
 			return nil
 		}
 		req.Review = &agentproto.RequestReview{}

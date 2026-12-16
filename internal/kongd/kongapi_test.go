@@ -219,6 +219,9 @@ func TestKongAPILimits(t *testing.T) {
 func TestToolReviewWiring(t *testing.T) {
 	srv, ctx := startKongAPITestServer(t)
 	sid := kongAPITestBot(t, srv, ctx, "Assistant", true).ChatSessionID
+	if _, err := srv.agent.SaveBotReview(agentproto.BotReviewSettings{On: true, UpdatedAtMs: 5}); err != nil {
+		t.Fatal(err)
+	}
 	gw := srv.agent.Gateway()
 	call := func(args string) error {
 		_, err := gw.CallTool(ctx, sid, ctrlmcp.ToolKongAPI, json.RawMessage(args))
@@ -227,17 +230,18 @@ func TestToolReviewWiring(t *testing.T) {
 	if err := call(`{"action":"call","method":"agent.bots.list"}`); err != nil || len(srv.agent.PendingRequests(sid)) != 0 {
 		t.Fatalf("looking = %v, with %d cards", err, len(srv.agent.PendingRequests(sid)))
 	}
-	// No model can judge here, so the user is asked.
-	done := make(chan error, 1)
-	go func() {
-		done <- call(`{"action":"call","method":"agent.bots.upsert","why":"Make a bot that watches CI","params":{"name":"CI Watcher","profile":{"engine":"fake"}}}`)
-	}()
-	var req agentproto.PendingRequest
-	for deadline := time.Now().Add(5 * time.Second); req.ID == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if reqs := srv.agent.PendingRequests(sid); len(reqs) == 1 {
-			req = reqs[0]
-		}
+	// No model can judge here, so the user is asked, and the bot goes on without.
+	change := func(why string) error {
+		return call(`{"action":"call","method":"agent.bots.upsert","why":"` + why + `","params":{"name":"CI Watcher","profile":{"engine":"fake"}}}`)
 	}
+	if err := change("Make a bot that watches CI"); err == nil || !strings.Contains(err.Error(), "needs the user's OK") {
+		t.Fatalf("the bot was told %v", err)
+	}
+	reqs := srv.agent.PendingRequests(sid)
+	if len(reqs) != 1 {
+		t.Fatalf("%d cards", len(reqs))
+	}
+	req := reqs[0]
 	if req.Review == nil || req.ToolName != ctrlmcp.ToolKongAPI || !strings.Contains(req.ToolArguments, "agent.bots.upsert") {
 		t.Fatalf("card = %+v", req)
 	}
@@ -247,7 +251,7 @@ func TestToolReviewWiring(t *testing.T) {
 	if err := srv.agent.RespondRequest(ctx, sid, req.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err == nil || !strings.Contains(err.Error(), "The user said no") {
+	if err := change("They will want it"); err == nil || !strings.Contains(err.Error(), "The user said no") {
 		t.Fatalf("the bot was told %v", err)
 	}
 	if len(srv.agent.ListBots().Bots) != 1 {

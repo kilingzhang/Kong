@@ -716,7 +716,7 @@ func (s *Service) DismissPendingRequest(sessionID, requestID string) {
 	if reqID == "" {
 		return
 	}
-	for _, cand := range []string{reqID, "mcp-elicitation:" + reqID, "user-dialog:" + reqID} {
+	for _, cand := range []string{reqID, "mcp-elicitation:" + reqID, EngineDialogPrefix + reqID} {
 		_ = s.RespondRequest(context.Background(), sessionID, cand, agentproto.RequestDecision{Action: "cancel"})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +37,7 @@ type botScriptDriver struct {
 	steps   []botTurnStep
 	prompts []string
 	notes   string // what came to the bot alone with the last message
+	steers  []string
 	seq     int
 	stops   int // how often a turn was told to stop
 }
@@ -102,7 +104,27 @@ func (s *botScriptSession) ForkSession(context.Context, ProviderForkOptions) (st
 }
 func (s *botScriptSession) Close() error { return nil }
 func (s *botScriptSession) SteerTurn(_ context.Context, req ProviderTurnRequest) (string, bool, error) {
+	s.driver.mu.Lock()
+	s.driver.steers = append(s.driver.steers, strings.Join(append(slices.Clone(req.UserTurnContext), req.Prompt), "\n"))
+	s.driver.mu.Unlock()
 	return req.TurnIDHint, true, nil
+}
+
+// heard waits until the running turn was told something.
+func (d *botScriptDriver) heard(t *testing.T, want string) {
+	t.Helper()
+	botWait(t, "the bot to hear "+want, func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return strings.Contains(strings.Join(d.steers, "\n"), want)
+	})
+}
+
+// told is what came to the bot alone with the last message.
+func (d *botScriptDriver) told() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.notes
 }
 
 func (s *botScriptSession) StartTurn(_ context.Context, req ProviderTurnRequest) (string, error) {

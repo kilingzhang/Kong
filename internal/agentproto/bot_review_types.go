@@ -18,8 +18,6 @@ const (
 	MaxBotReviewRules = 20
 	// MaxBotReviewRuleRunes caps one rule.
 	MaxBotReviewRuleRunes = 1000
-	// BotReviewWaitMinutes is how long a card waits that work the user did not start raised.
-	BotReviewWaitMinutes = 30
 )
 
 // Warnings an approval card can carry.
@@ -42,8 +40,11 @@ const (
 	BotReviewSaved   = "saved" // allowed, and a rule allows the next one
 	BotReviewDenied  = "denied"
 	BotReviewExpired = "expired" // nobody answered, so the bot did not do it
-	BotReviewClosed  = "closed"  // the user wrote something new, or changed Auto Review
+	BotReviewClosed  = "closed"  // the work that wanted it will not go on
 	BotReviewBlocked = "blocked" // Auto Review stopped it without asking
+	// BotReviewAnswered is a question the user answered in the chat for work
+	// the bot does elsewhere.
+	BotReviewAnswered = "answered"
 )
 
 // BotReviewRule is one custom rule in the user's own words.
@@ -54,10 +55,11 @@ type BotReviewRule struct {
 	CreatedAtMs int64  `json:"created_at_ms,omitempty"`
 }
 
-// BotReviewSettings is Auto Review as the user set it. All the user's
+// BotReviewSettings is Auto Review as the user set it. It is off until the
+// user turns it on: bots do their work without asking. All the user's
 // computers keep the same one: the newest wins.
 type BotReviewSettings struct {
-	Off         bool            `json:"off,omitempty"`
+	On          bool            `json:"on,omitempty"`
 	Rules       []BotReviewRule `json:"rules,omitempty"` // oldest first; kept, and not used, while off
 	UpdatedAtMs int64           `json:"updated_at_ms,omitempty"`
 }
@@ -71,19 +73,6 @@ func (s BotReviewSettings) RulesFor(action string) []BotReviewRule {
 		}
 	}
 	return out
-}
-
-// LoosensOnly reports whether next differs from s only in Allow rules it adds.
-func (s BotReviewSettings) LoosensOnly(next BotReviewSettings) bool {
-	if s.Off != next.Off {
-		return false
-	}
-	for _, r := range s.Rules {
-		if have, ok := next.Rule(r.ID); !ok || have.Text != r.Text || have.Action != r.Action {
-			return false
-		}
-	}
-	return len(next.RulesFor(BotReviewAskFirst)) == len(s.RulesFor(BotReviewAskFirst))
 }
 
 // Rule finds a rule by its ID.
@@ -183,8 +172,6 @@ type RequestReview struct {
 	// AskRuleID and AskRule are the Ask first rule that stopped the action.
 	AskRuleID string `json:"ask_rule_id,omitempty"`
 	AskRule   string `json:"ask_rule,omitempty"`
-	// ExpiresAtMs is when the card closes by itself, 0 for never.
-	ExpiresAtMs int64 `json:"expires_at_ms,omitempty"`
 	// Must asks the user whatever Auto Review would say, also when it is off.
 	Must bool `json:"-"`
 	// Computer is set on a card that asks whether bots may use a computer.

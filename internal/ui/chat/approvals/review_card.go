@@ -3,7 +3,6 @@ package approvals
 import (
 	"encoding/json"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
@@ -11,35 +10,8 @@ import (
 	"kong/locales"
 )
 
-// IsReviewCard reports a request Auto Review left to the user. Kong's own
-// confirmations keep their cards.
-func IsReviewCard(req agentproto.PendingRequest) bool {
-	return req.Review != nil && !isControlMCPConfirmation(req)
-}
-
-// ReviewLabels are the words on a review card's two answers.
-func ReviewLabels(tx locales.Messages, req agentproto.PendingRequest) (allow, deny string) {
-	allow, deny = tx.BotsReviewAllow(), tx.BotsReviewDeny()
-	r := req.Review
-	if r == nil {
-		return allow, deny
-	}
-	if r.Rule != "" || r.Computer != nil {
-		allow = tx.AgentReqAllowOnce()
-	}
-	switch {
-	case r.Computer != nil:
-		deny = tx.BotsReviewDenyOnce()
-	case r.AskRule != "":
-		deny = tx.BotsReviewNotNow()
-	case req.Kind == agentproto.PendingRequestCommandExecution:
-		deny = tx.BotsReviewSkip()
-	}
-	return allow, deny
-}
-
-// ReviewWarning says what to look out for.
-func ReviewWarning(tx locales.Messages, warning string) string {
+// reviewWarning says what to look out for.
+func reviewWarning(tx locales.Messages, warning string) string {
 	switch warning {
 	case agentproto.BotReviewCannotUndo:
 		return tx.BotsReviewCannotUndo()
@@ -51,38 +23,26 @@ func ReviewWarning(tx locales.Messages, warning string) string {
 	return ""
 }
 
-// renderReviewBody shows what a bot wants to do, why it asks, and the answers.
-func (ctrl *Controller) renderReviewBody(c *ui.Context, rc reqRenderCtx) {
-	p, tones, tx, req, r := rc.Palette, rc.Tones, rc.Tx, rc.Req, rc.Req.Review
-	note := func(key, text string) {
-		if text != "" {
-			ui.Text(c.Key(key), text).FontSize(ctrl.host.ScaledDocFont(11.5)).LineHeight(1.4).TextColor(tones.Tertiary).FillWidth().MinWidth(0).Selectable()
+// RenderRequestDetails shows the action a bot asks about with everything it
+// gets, and what to look out for. Its card is in the bot's chat.
+func (ctrl *Controller) RenderRequestDetails(c *ui.Context, args DeckRenderArgs, req agentproto.PendingRequest) {
+	st := ctrl.host.DeckState(args.BlockID, true)
+	if st == nil {
+		return
+	}
+	rc := reqRenderCtx{
+		Theme: args.Theme, Palette: args.Palette, Tones: args.Tones, Surface: ctrl.host.Surfaces(args.Theme, args.Palette), Tx: args.Tx,
+		BlockID: args.BlockID, Draft: args.Draft, Deck: st, Req: req, SessionID: args.SessionID, DisableMotion: args.DisableMotion,
+	}
+	ctrl.renderReviewDetails(c, rc)
+	if req.Review == nil {
+		return
+	}
+	for _, w := range req.Review.Warnings {
+		if text := reviewWarning(args.Tx, w); text != "" {
+			renderSessionScopeWarningRow(c, args.Palette, "req-review-"+w+"-"+req.ID, text)
 		}
 	}
-	ui.Column(c.Key("req-review-body-"+req.ID)).FillWidth().Padding(5, 14, 10, 14).Gap(8).MinWidth(0).Children(func() {
-		why := strings.TrimSpace(kit.FirstNonEmptyString(r.Why, req.Reason))
-		if why != "" {
-			ui.Text(c.Key("req-review-why-"+req.ID), why).FontSize(ctrl.host.ScaledDocFont(12.5)).LineHeight(1.45).TextColor(tones.Secondary).FillWidth().MinWidth(0).Selectable()
-		}
-		ctrl.renderReviewDetails(c, rc)
-		for _, w := range r.Warnings {
-			if text := ReviewWarning(tx, w); text != "" {
-				renderSessionScopeWarningRow(c, p, "req-review-"+w+"-"+req.ID, text)
-			}
-		}
-		switch {
-		case r.Computer != nil:
-			note("req-review-computer-"+req.ID, tx.BotsComputerAskNote())
-		case r.AskRule != "":
-			note("req-review-ask-"+req.ID, tx.BotsReviewStoppedByRule(r.AskRule))
-		case r.Rule != "":
-			note("req-review-rule-"+req.ID, tx.BotsReviewAlwaysSaves(r.Rule))
-		}
-		if r.ExpiresAtMs > 0 {
-			note("req-review-closes-"+req.ID, tx.BotsReviewClosesAt(time.UnixMilli(r.ExpiresAtMs).Format("15:04")))
-		}
-		ctrl.renderReviewAnswers(c, rc)
-	})
 }
 
 // renderReviewDetails shows the action itself with everything it gets.
@@ -182,67 +142,5 @@ func (ctrl *Controller) renderReviewRows(c *ui.Context, rc reqRenderCtx, inputs 
 				ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Children(func() { text("req-review-value", in.value, p.Text) })
 			})
 		}
-	})
-}
-
-func (ctrl *Controller) renderReviewAnswers(c *ui.Context, rc reqRenderCtx) {
-	p, tones, tx, st, req := rc.Palette, rc.Tones, rc.Tx, rc.Deck, rc.Req
-	r := req.Review
-	dark := rc.dark()
-	allow, deny := ReviewLabels(tx, req)
-	button := func(key, label string, primary, danger bool, onClick func()) ui.Element {
-		return kit.AgentReqActionButton(c, kit.AgentReqButtonOpts{
-			Palette: p, Tones: tones, Surface: rc.Surface, Key: key + "-" + req.ID, Label: label,
-			Primary: primary, Danger: danger, Disabled: rc.Submitting, DisableMotion: rc.DisableMotion, OnClick: onClick,
-		})
-	}
-	answer := func(d agentproto.RequestDecision) func() {
-		return func() {
-			if d.Action == "accept" {
-				st.triggerBurst(c, rc.DisableMotion)
-			}
-			d.HandlerAttribution = "user"
-			ctrl.host.RespondRequest(rc.SessionID, req.ID, d)
-		}
-	}
-	plain := func(key, label string, onClick func()) {
-		button(key, label, false, false, onClick).Children(func() {
-			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
-		})
-	}
-	ui.Row(c.Key("req-review-actions-"+req.ID)).FillWidth().Margin(3, 0, 0, 0).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-		no := button("req-review-deny", deny, false, true, answer(agentproto.RequestDecision{Action: "decline"})).Margin(0, 0, 0, -7)
-		no.Children(func() {
-			fg := tones.Secondary
-			if !rc.Submitting && (no.Hovered() || no.Pressed()) {
-				fg = p.DangerOnContainer
-			}
-			ui.Text(c, deny).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
-			kit.AgentRenderKeycap(c, dark, p, tones, "Esc", false)
-		})
-		ui.Box(c).Grow(1).MinWidth(4)
-		ui.Row(c.Key("req-review-yes-" + req.ID)).Wrap().Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).Children(func() {
-			switch {
-			case r.Computer != nil:
-				plain("req-review-never", tx.BotsReviewNever(), answer(agentproto.RequestDecision{Action: "decline", NeverAllow: true}))
-			case r.AskRule != "":
-				plain("req-review-edit-rule", tx.BotsReviewRuleEdit(), func() { ctrl.host.OpenBotReview(r.AskRuleID) })
-			case req.Kind == agentproto.PendingRequestCommandExecution:
-				plain("req-review-manage", tx.BotsReviewManage(), func() { ctrl.host.OpenBotReview("") })
-			}
-			if r.Rule != "" || r.Computer != nil {
-				plain("req-review-always", tx.BotsReviewAlwaysAllow(), answer(agentproto.RequestDecision{Action: "accept", AlwaysAllow: true}))
-			}
-			yes := button("req-review-allow", allow, true, false, answer(agentproto.RequestDecision{Action: "accept"}))
-			yes.Draw(func(_ *ui.Painter, b ui.Rect) {
-				if st != nil && !st.approvalAnim.animatingOut {
-					st.primaryBtnBounds = b
-				}
-			})
-			yes.Children(func() {
-				ui.Text(c, allow).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
-				kit.AgentRenderKeycap(c, dark, p, tones, "↩", true)
-			})
-		})
 	})
 }

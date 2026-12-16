@@ -82,6 +82,8 @@ func (a *Controller) botReviewOutcome(args botTimelineRowArgs) (icon kit.IconRef
 		return kit.CloseIcon, tx.BotsReviewExpired(), rec.Rule
 	case agentproto.BotReviewBlocked:
 		return kit.AgentShieldWriteIcon, tx.BotsReviewBlocked(), ""
+	case agentproto.BotReviewAnswered:
+		return kit.CheckIcon, FirstSingleLine(rec.Detail), ""
 	}
 	return kit.IconRef{}, "", ""
 }
@@ -96,7 +98,7 @@ func botReviewAct(args botTimelineRowArgs, icon kit.IconRef, outcome string) *bo
 		act.text = title + " · " + outcome
 	}
 	for _, s := range []string{strings.TrimSpace(rec.Detail), strings.TrimSpace(rec.Why)} {
-		if s != "" && s != title {
+		if s != "" && s != title && s != outcome {
 			act.steps = append(act.steps, s)
 		}
 	}

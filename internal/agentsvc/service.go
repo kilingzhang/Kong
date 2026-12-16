@@ -431,6 +431,7 @@ func (svc *Service) startSessionServices(opts Options) error {
 				return true
 			})
 		},
+		OnEnded:     svc.noteScriptEnded,
 		KeepOnClose: true,
 	})
 	if err != nil {

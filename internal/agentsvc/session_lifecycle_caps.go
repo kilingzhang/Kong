@@ -431,7 +431,7 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 		return
 	}
 	normStatus := normalizeWakeStatus(status)
-	if normStatus == "completed" && (s.hasActiveOrStartingTurn(cid) || s.hasHeldTurnCompletion(cid) || s.hasBackgroundWorkForSession(cid, time.Now())) {
+	if normStatus == "completed" && (s.hasActiveOrStartingTurn(cid) || s.hasHeldTurnCompletion(cid) || s.hasBackgroundWorkForSession(cid, time.Now()) || s.botWorkWaits(cid)) {
 		return
 	}
 	target, claimed := s.claimSessionWakeTarget(cid)
@@ -496,6 +496,11 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 func (s *Service) ReconcilePendingSessionWakes() {
 	if s == nil || s.store == nil || s.closed.Load() {
 		return
+	}
+	if s.sessionServices != nil {
+		for _, svc := range s.sessionServices.EndedWhileAway() {
+			s.noteScriptEnded(svc)
+		}
 	}
 	snap := s.store.Snapshot()
 	ps := s.proposalStore()

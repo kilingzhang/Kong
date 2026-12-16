@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"kong/internal/client/agentchat"
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -102,7 +103,7 @@ func (a *Controller) mobileComposerCompactResting(
 	if a.Host.Voice().VoiceIsRecording(blk.ID) {
 		return keepExpanded()
 	}
-	if sv != nil && (len(sv.PendingRequests) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0) {
+	if sv != nil && (agentchat.HoldsUpTurn(sv.PendingRequests) || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0) {
 		return keepExpanded()
 	}
 	if pv.TriggerUI.ComposerTriggerKind != "" {

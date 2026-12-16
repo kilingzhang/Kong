@@ -817,6 +817,9 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess agentproto.
 		ExtraContext:    opts.ExtraContext,
 		UserTurnContext: s.mcpAppModelContextNotes(sess.ID),
 	}
+	if sess.IsBotChat() {
+		req.UserTurnContext = append(req.UserTurnContext, botSteerNote)
+	}
 	turnID, steered, err := ps.SteerTurn(ctx, req)
 	if err != nil {
 		return agentproto.Session{}, "", false, true, err

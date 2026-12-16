@@ -423,7 +423,7 @@ func (s *Service) maybeWakeIdleParentForSubagent(childSess agentproto.Session, o
 	if s.isAncestorTurnInterrupted(childSM.ParentThreadID, childSM.ParentTurn) {
 		return
 	}
-	if s.isSessionBusyForQueue(rootParent.ID, rootParent) || s.hasQueuedTurns(rootParent.ID) || len(s.PendingRequests(rootParent.ID)) > 0 {
+	if s.isSessionBusyForQueue(rootParent.ID, rootParent) || s.hasQueuedTurns(rootParent.ID) || s.WaitsOnUser(rootParent.ID) {
 		return
 	}
 	wakeKey := interruptedTurnKey(firstNonEmptyString(childSM.ParentTurn, childSess.Lineage.ParentSessionID), childTID)
@@ -509,7 +509,7 @@ func (s *Service) runSubagentIdleParentWake(wakeKey string, reservedTS int64, pa
 			s.releaseSubagentWakeKey(wakeKey, reservedTS)
 			return
 		}
-		if s.isSessionBusyForQueue(latest.ID, latest) || s.hasQueuedTurns(latest.ID) || len(s.PendingRequests(latest.ID)) > 0 {
+		if s.isSessionBusyForQueue(latest.ID, latest) || s.hasQueuedTurns(latest.ID) || s.WaitsOnUser(latest.ID) {
 			s.releaseSubagentWakeKey(wakeKey, reservedTS)
 			return
 		}

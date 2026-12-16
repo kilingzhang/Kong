@@ -582,22 +582,28 @@ func orchestratorExecuteSteerDirective(sess agentproto.Session, userPrompt strin
 // 2-failure escalation or 30-step cadence) into a currently running turn without emitting a
 // visible user chat bubble. The underlying RPC is dispatched asynchronously on schedWG so
 // calling this from notification/step observers never blocks or deadlocks the provider reader.
-func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text string) error {
+func (s *Service) InjectInternalSteer(_ context.Context, sessionID, text string) error {
+	_, err := s.sendInternalSteer(sessionID, text)
+	return err
+}
+
+// sendInternalSteer is InjectInternalSteer for a caller that waits until the
+// note has arrived: sent is closed then. It is nil when nothing is sent.
+func (s *Service) sendInternalSteer(sessionID, text string) (sent <-chan struct{}, err error) {
 	if !s.resourceTurnAllowed(sessionID, "") {
-		return agentproto.ErrResourcePaused
+		return nil, agentproto.ErrResourcePaused
 	}
-	_ = ctx
 	trimmed := strings.TrimSpace(text)
 	if sessionID == "" || trimmed == "" {
-		return nil
+		return nil, nil
 	}
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok || sess.Status != "running" {
-		return nil
+		return nil, nil
 	}
 	expectedTurnID := s.activeTurn(sessionID)
 	if expectedTurnID == "" {
-		return nil
+		return nil, nil
 	}
 
 	wireText := schedulerContextOpenTag + "\n" + trimmed + "\n" + schedulerContextCloseTag
@@ -625,13 +631,15 @@ func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text strin
 			caps = CapabilitiesForDriver(drv)
 		}
 		if !caps.SupportsNonDestructiveSteer {
-			return nil
+			return nil, nil
 		}
 		runCtx := s.serviceRunCtx()
 		runtimeMode := agentproto.NormalizeRuntimeMode(sess.RuntimeMode)
+		done := make(chan struct{})
 		s.sched.schedWG.Add(1)
 		go func() {
 			defer s.sched.schedWG.Done()
+			defer close(done)
 			rpcCtx, cancel := context.WithTimeout(runCtx, turnRPCWaitTimeout)
 			defer cancel()
 			_, _, _ = ps.SteerTurn(rpcCtx, ProviderTurnRequest{
@@ -645,7 +653,7 @@ func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text strin
 				RuntimeMode: runtimeMode,
 			})
 		}()
-		return nil
+		return done, nil
 	}
-	return nil
+	return nil, nil
 }

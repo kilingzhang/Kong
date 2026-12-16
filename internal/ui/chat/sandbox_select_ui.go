@@ -288,7 +288,7 @@ func (a *Controller) AgentSandboxSelect(c *ui.Context, t *ui.Theme, p kit.Palett
 // under Auto Review, which is the same for all of them and set in Settings.
 func (a *Controller) autoReviewButton(c *ui.Context, p kit.Palette, tones kit.AgentTones, tx locales.Messages, props AgentSandboxSelectProps) ui.Element {
 	label, icon, color := tx.BotsReview(), kit.AgentShieldWriteIcon, tones.Secondary
-	if a.Host.Bots().Review().Off {
+	if !a.Host.Bots().Review().On {
 		label, icon, color = tx.AgentSandboxFullAccess(), kit.AgentShieldFullIcon, p.Warning
 	}
 	b := ui.ButtonBase(c).Height(a.composerMetaControlHeight(c)).Padding(0, 7).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(0).

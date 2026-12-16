@@ -165,12 +165,17 @@ func (s *Service) RequestCapabilityConfirmation(ctx context.Context, callerSessi
 		switch strings.ToLower(strings.TrimSpace(dec.Action)) {
 		case "accept", "acceptforsession", "allow", "approve", "approved":
 			return true, "approved", nil
-		default:
-			return false, "declined", nil
 		}
+		if why := strings.Join(dec.Answers["reason"], "\n"); why != "" {
+			return errors.New(why), "declined", nil
+		}
+		return false, "declined", nil
 	})
 	if err != nil {
 		return false, err
+	}
+	if why, ok := resp.(error); ok {
+		return false, why
 	}
 	approved, _ := resp.(bool)
 	return approved, nil

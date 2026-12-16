@@ -27,7 +27,7 @@ func (s *Server) findBotComputer(host string) (agentproto.ReviewComputer, error)
 
 // botAccessElsewhere asks another of the user's computers how bots may use
 // it, and changes that first when set is not empty. A Kong too old to have
-// the setting asks every time.
+// the setting lets them work, as one that was never asked does.
 func (s *Server) botAccessElsewhere(ctx context.Context, id, set string) (string, error) {
 	cli, err := s.dialRemoteAgentHost(ctx, id)
 	if err != nil {
@@ -38,7 +38,7 @@ func (s *Server) botAccessElsewhere(ctx context.Context, id, set string) (string
 	err = cli.Call(ctx, "agent.bots.computer.access", agentproto.BotComputerAccessInput{Access: set}, &out)
 	var apiErr *kongproto.APIError
 	if set == "" && errors.As(err, &apiErr) && (apiErr.Code == kongproto.ErrCodeUnsupportedByPeer || apiErr.Code == kongproto.ErrCodeMethodNotFound) {
-		return agentproto.BotsAsk, nil
+		return agentproto.BotsFree, nil
 	}
 	return out.Access, err
 }

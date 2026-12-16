@@ -43,7 +43,7 @@ type indexDerivedCache struct {
 	projLastID          string
 	archFirstID         string
 	archLastID          string
-	hasHiddenCreation   bool
+	hasHiddenSessions   bool
 	userProjects        []agentproto.Project
 	visibleSessions     []agentproto.Session
 	visibleArchived     []agentproto.Session

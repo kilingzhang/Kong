@@ -314,7 +314,7 @@ func oldTaskRoutine(task agentproto.ScheduledTask, b oldBot, project string) (bo
 		if project != "" {
 			where = fmt.Sprintf(" in the project %q", project)
 		}
-		instruction = fmt.Sprintf("Start a session%s with session_start and wake_when_done, give it this job, and tell the user the result when it is done:\n\n%s", where, task.Prompt)
+		instruction = fmt.Sprintf("Start a session%s with session_start, give it this job, and tell the user the result when it is done:\n\n%s", where, task.Prompt)
 	}
 	r, err := agentproto.ValidateBotRoutine(agentproto.BotRoutine{
 		ID: task.ID, BotID: b.ID, Enabled: task.Enabled && b.Enabled,

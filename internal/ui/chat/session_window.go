@@ -240,7 +240,7 @@ func (a *Controller) collectPendingMetaDesired(paneDesired map[string]struct{}) 
 	}
 	var pending map[string]struct{}
 	for _, sess := range a.State.Index.Sessions {
-		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() || sess.PendingCount <= 0 {
+		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() || a.hiddenSession(sess) || sess.PendingCount <= 0 {
 			continue
 		}
 		if _, inPane := paneDesired[sess.ID]; inPane {

@@ -46,7 +46,7 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts agentproto.StartTu
 	if sess.ResourcePaused() {
 		return sess, "", false, agentproto.ErrResourcePaused
 	}
-	s.noteReviewUserMessage(sess.ID, opts.Prompt)
+	s.noteReviewUserMessage(sess.ID, opts.Prompt, opts.ClientMessageID)
 	target := steerTargetSelection(sess, opts)
 	live := s.liveProviderSelection(sess)
 	liveEngine := sess.EffectiveEngine()

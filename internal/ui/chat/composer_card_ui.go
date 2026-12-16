@@ -3,6 +3,7 @@ package chat
 import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
+	"kong/internal/client/agentchat"
 	"kong/internal/client/voice"
 	voiceui "kong/internal/ui/chat/voice"
 	"kong/internal/ui/kit"
@@ -347,7 +348,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 	fireAlternate := func(text string) {
 		fireWithMode(text, !a.gwMgr.DefaultFollowUpSteer())
 	}
-	hasPendingReq := sv != nil && len(sv.PendingRequests) > 0
+	hasPendingReq := sv != nil && agentchat.HoldsUpTurn(sv.PendingRequests)
 	if !isDraft && !hasPendingReq && !a.State.PaletteNav.PaletteOpen && !c.FocusTakesText() &&
 		blk != nil && sv != nil && len(sv.Sched.QueuedTurns) > 0 {
 		if win := a.Host.EnsureLayout().ActiveWindow(); win != nil && win.FocusedBlockID == blk.ID {
@@ -363,7 +364,7 @@ func (a *Controller) RenderAgentUnifiedComposer(c *ui.Context, args AgentUnified
 		groupGap = 6
 	}
 	group := ui.Column(c.Key("composer-group-" + blk.ID)).FillWidth().Gap(groupGap).MinWidth(0)
-	if sv != nil && len(sv.PendingRequests) > 0 {
+	if hasPendingReq {
 		group.Draw(func(_ *ui.Painter, r ui.Rect) {
 			if st := GetAgentDeckUIState(a, blk.ID, false); st != nil {
 				if d := st.dockedCardBounds; d.W > 0 && d.H > 0 {

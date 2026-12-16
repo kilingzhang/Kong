@@ -449,7 +449,7 @@ func (a *Controller) agentSteerFirstQueuedTurn(blockID string) bool {
 	if sv == nil || len(sv.Sched.QueuedTurns) == 0 {
 		return false
 	}
-	if sv.Hydration.Hydrating || sv.RewindInFlight > 0 || len(sv.PendingRequests) > 0 {
+	if sv.Hydration.Hydrating || sv.RewindInFlight > 0 || agentchat.HoldsUpTurn(sv.PendingRequests) {
 		return false
 	}
 	if sess, ok := a.AgentFindSession(blk.SessionID); ok && sess.IsProviderNativeSubagent() {
@@ -750,7 +750,7 @@ func (a *Controller) AgentSessionResumeState(blk *kit.UIBlock, sv *SessionView) 
 	if sess.HasActiveWork() || (sv != nil && (sv.Status == "running" || sv.ActiveTurnID != "")) {
 		return false, false, false
 	}
-	if sv != nil && len(sv.PendingRequests) > 0 {
+	if sv != nil && agentchat.HoldsUpTurn(sv.PendingRequests) {
 		return false, false, false
 	}
 	status := sess.Status

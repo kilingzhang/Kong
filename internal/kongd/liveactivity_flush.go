@@ -577,7 +577,7 @@ func (p *liveActivityPusher) computeContentState(
 
 func (p *liveActivityPusher) collectLiveActivityCandidates(snap agentproto.IndexSnapshot) (cands []liveActivityCandidate, activeCount, attentionCount int) {
 	for _, sess := range snap.Sessions {
-		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
+		if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.BotID != "" {
 			continue
 		}
 		hasApproval := sess.PendingApprovalCount > 0

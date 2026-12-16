@@ -15,6 +15,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentproto"
+	"kong/internal/ui/chat"
+	"kong/internal/ui/kit"
 )
 
 // botsScene is a day with a few Bots, as the pictures of the Bots side show it.
@@ -107,6 +109,37 @@ func (s *botsScene) morning() []agentproto.HydrateTurn {
 			botSays("t2-last", "Both done. I'll nudge you Thursday morning.", s.at(8, 42)),
 		}},
 	}
+}
+
+// waits opens the chat of a Bot that has ended its turn with a card open: an
+// action that needs an OK, or a question.
+func (s *botsScene) waits(question bool) {
+	said := "The notes are sorted and the draft for Mira is done. Sending it waits for your OK."
+	card := agentproto.PendingRequest{ID: "ok_1", Kind: agentproto.PendingRequestDynamicToolCall, ServerName: "Gmail", ToolName: "send_email",
+		ToolArguments: `{"to":["mira@example.com"],"subject":"Saturday","body":"Saturday at 3 works. I'll bring the keys."}`,
+		Review:        &agentproto.RequestReview{Title: "Email Mira about Saturday", Why: "One of your rules asks for your OK before any email.", AskRuleID: "r1", AskRule: "send any email"}}
+	if question {
+		said = "The notes are sorted. For the draft to Mira I need to know one thing."
+		card = agentproto.PendingRequest{ID: "ok_2", Kind: agentproto.PendingRequestUserInput, Questions: []agentproto.PendingQuestion{{
+			ID: "q", Header: "Saturday", Question: "When should you meet Mira?", Options: []agentproto.PendingQuestionOption{{Label: "At 3"}, {Label: "At 5"}},
+		}}}
+	}
+	openDesktopBotChat(s.a, s.gw, s.tt, "", append(s.morning(), agentproto.HydrateTurn{TurnID: "t3", Status: "completed", Items: []agentproto.TurnItem{
+		userWrites("t3-user", "Sort my notes and answer Mira", s.at(10, 12)),
+		botSays("t3-last", said, s.at(10, 14)),
+	}})...)
+	s.asks(card)
+}
+
+// asks has the Bot of the open chat wait for the user.
+func (s *botsScene) asks(cards ...agentproto.PendingRequest) *chat.SessionView {
+	sv := s.a.chatCtrl().State.EnsureSessionView(kit.QualifyServerEntityID(localServerID, "chat-b1"))
+	for i := range cards {
+		cards[i].SessionID, cards[i].Parked = "chat-b1", true
+	}
+	sv.PendingRequests = cards
+	s.frames(6)
+	return sv
 }
 
 // search is the errand after it, as it looks while the Bot works.
@@ -229,6 +262,13 @@ func TestBotsScenes(t *testing.T) {
 		openDesktopBotChat(s.a, s.gw, s.tt, "", s.pays(agentproto.BotAskOpen)...)
 		s.shot(t, "04-need")
 	})
+	t.Run("waits", func(t *testing.T) {
+		for name, question := range map[string]bool{"04-ok": false, "04-question": true} {
+			s := newBotsScene(t, 1060, 640, needs)
+			s.waits(question)
+			s.shot(t, name)
+		}
+	})
 	t.Run("back", func(t *testing.T) {
 		s := newBotsScene(t, 1060, 640, nil)
 		openDesktopBotChat(s.a, s.gw, s.tt, "", s.paid()...)
@@ -282,6 +322,13 @@ func TestPhoneBotsScenes(t *testing.T) {
 		s := newPhoneBotsScene(t, needs)
 		openDesktopBotChat(s.a, s.gw, s.tt, "", s.pays(agentproto.BotAskOpen)...)
 		s.shot(t, "phone-4-need")
+	})
+	t.Run("waits", func(t *testing.T) {
+		for name, question := range map[string]bool{"phone-4-ok": false, "phone-4-question": true} {
+			s := newPhoneBotsScene(t, needs)
+			s.waits(question)
+			s.shot(t, name)
+		}
 	})
 	t.Run("meet", func(t *testing.T) {
 		a, gw, tt, _ := newMobileHomeTestApp(t)

@@ -69,7 +69,7 @@ func (s *Service) beginBotRunLocked(r *botRoutineRecord, causes []botRunCause) e
 	m := s.bots
 	now := s.currentTime()
 	run := agentproto.BotRoutineRun{ID: newBotRandomID("run_", 10), Cause: causes[0].kind, Status: agentproto.BotRunRunning, StartedAtMs: now.UnixMilli()}
-	if !m.engine.takeRunSlot(r.Routine.ID, now) {
+	if !m.engine.takeRunSlot(r.Routine.ID, agentproto.MaxBotRoutineRunsPerHour, now) {
 		run.Status, run.Error, run.FinishedAtMs = agentproto.BotRunFailed, agentproto.BotRunErrLimit, run.StartedAtMs
 	}
 	r.Runs = append(r.Runs, run)

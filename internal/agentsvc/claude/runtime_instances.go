@@ -590,7 +590,7 @@ func (d *Driver) scheduleClaudeIdleCompactionTimer(sessionID string) {
 	if sess.IsProviderNativeSubagent() || sess.IsSideChat() || sess.IsSwarmChild() || sess.Lineage.Kind == agentproto.LineageKindSubagent {
 		return
 	}
-	if d.svc.PendingCountForSession(sid) > 0 || (sess.SideChat != nil && sess.SideChat.MergeBackPending) {
+	if d.svc.WaitsOnUser(sid) || (sess.SideChat != nil && sess.SideChat.MergeBackPending) {
 		return
 	}
 	instID := sess.UserSelection.ProviderInstanceID
@@ -635,7 +635,7 @@ func (d *Driver) scheduleClaudeIdleCompactionTimer(sessionID string) {
 		d.rt.mu.Unlock()
 		cur, _, found := d.svc.FindSession(sid)
 		if !found || cur.EffectiveEngine() != agentproto.EngineClaude || cur.ArchivedAt != nil || cur.SettledAt != nil || cur.Status == "running" ||
-			d.svc.IsTurnActive(sid) || d.svc.PendingCountForSession(sid) > 0 ||
+			d.svc.IsTurnActive(sid) || d.svc.WaitsOnUser(sid) ||
 			(cur.SideChat != nil && cur.SideChat.MergeBackPending) ||
 			d.svc.HasBackgroundWorkForSession(sid, time.Now()) || cur.UpdatedAt != expectedUpdatedAt {
 			return

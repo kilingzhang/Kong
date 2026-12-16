@@ -27,7 +27,7 @@ func (a *Controller) sessionOverviewDesired() map[string]struct{} {
 	}
 	var desired map[string]struct{}
 	for _, sess := range a.State.Index.Sessions {
-		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() ||
+		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() || a.hiddenSession(sess) ||
 			IsUntouchedEmptySession(sess) {
 			continue
 		}

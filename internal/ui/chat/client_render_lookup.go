@@ -223,8 +223,8 @@ func (a *Controller) ensureIndexDerivedCache() *indexDerivedCache {
 		return dc
 	}
 
-	// Bot folders are hidden from project lists and pickers; their sessions
-	// stay in the index and show the bot's name as their project.
+	// Bot folders are hidden from project lists and pickers. Bots' sessions stay
+	// in the index, and no list of sessions shows them.
 	hiddenCreation := false
 	hiddenBotFolder := false
 	userProjects := projects
@@ -247,34 +247,22 @@ func (a *Controller) ensureIndexDerivedCache() *indexDerivedCache {
 			}
 		}
 	}
-	if !hiddenCreation {
-		for i := range sessions {
-			if sessions[i].IsCreation() && !a.creationEnabledForProject(sessions[i].ProjectID) {
-				hiddenCreation = true
-				break
-			}
-		}
-		if !hiddenCreation {
-			for i := range archived {
-				if archived[i].IsCreation() && !a.creationEnabledForProject(archived[i].ProjectID) {
-					hiddenCreation = true
-					break
-				}
-			}
-		}
+	hides := func(sess agentproto.Session) bool {
+		return sess.BotID != "" || sess.IsCreation() && !a.creationEnabledForProject(sess.ProjectID)
 	}
+	hidden := hiddenCreation || slices.ContainsFunc(sessions, hides) || slices.ContainsFunc(archived, hides)
 
 	var visibleSessions, visibleArchived []agentproto.Session
-	if hiddenCreation {
+	if hidden {
 		visibleSessions = make([]agentproto.Session, 0, len(sessions))
 		for _, sess := range sessions {
-			if !a.creationHiddenSession(sess) {
+			if !a.hiddenSession(sess) {
 				visibleSessions = append(visibleSessions, sess)
 			}
 		}
 		visibleArchived = make([]agentproto.Session, 0, len(archived))
 		for _, sess := range archived {
-			if !a.creationHiddenSession(sess) {
+			if !a.hiddenSession(sess) {
 				visibleArchived = append(visibleArchived, sess)
 			}
 		}
@@ -294,7 +282,7 @@ func (a *Controller) ensureIndexDerivedCache() *indexDerivedCache {
 		projLastID:        pLast,
 		archFirstID:       aFirst,
 		archLastID:        aLast,
-		hasHiddenCreation: hiddenCreation,
+		hasHiddenSessions: hidden,
 		userProjects:      userProjects,
 		visibleSessions:   visibleSessions,
 		visibleArchived:   visibleArchived,
@@ -316,9 +304,13 @@ func (a *Controller) AgentUserProjects() []agentproto.Project {
 	return dc.userProjects
 }
 
-// creationHiddenSession reports whether a session belongs to Creation Mode while
-// the owning node has the feature off. History stays intact; lists just omit it.
-func (a *Controller) creationHiddenSession(sess agentproto.Session) bool {
+// hiddenSession reports whether lists leave a session out: a bot's, whose chat
+// is on the Bots side and whose work is its own to manage, and one of Creation
+// Mode while the owning node has the feature off. History stays intact.
+func (a *Controller) hiddenSession(sess agentproto.Session) bool {
+	if sess.BotID != "" {
+		return true
+	}
 	if a.creationEnabledForProject(sess.ProjectID) {
 		return false
 	}
@@ -334,7 +326,7 @@ func (a *Controller) AgentVisibleSessions() []agentproto.Session {
 	if dc == nil {
 		return nil
 	}
-	if dc.hasHiddenCreation {
+	if dc.hasHiddenSessions {
 		return dc.visibleSessions
 	}
 	return a.State.Index.Sessions
@@ -345,7 +337,7 @@ func (a *Controller) AgentVisibleArchivedSessions() []agentproto.Session {
 	if dc == nil {
 		return nil
 	}
-	if dc.hasHiddenCreation {
+	if dc.hasHiddenSessions {
 		return dc.visibleArchived
 	}
 	return a.State.Index.ArchivedSessions

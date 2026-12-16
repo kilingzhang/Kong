@@ -5,7 +5,7 @@ import "slices"
 // How bots may use a computer. Every computer keeps its own setting, and
 // the computer a bot lives on looks it up before the bot works there.
 const (
-	BotsFree  = "free"  // a bot computer: they work there by themselves, and Auto Review applies
+	BotsFree  = "free"  // a bot computer: they work there by themselves, which is the default
 	BotsAsk   = "ask"   // they ask each time
 	BotsNever = "never" // they do not work there
 )
@@ -18,8 +18,7 @@ func ValidBotsAccess(access string) bool {
 // BotComputerAccess is how bots may use this computer.
 type BotComputerAccess struct {
 	Access string `json:"access"`
-	// Home says bots live on this computer. It is a bot computer until the
-	// user says otherwise; any other computer asks.
+	// Home says bots live on this computer.
 	Home bool `json:"home,omitempty"`
 }
 

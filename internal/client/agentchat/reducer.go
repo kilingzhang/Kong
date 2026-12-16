@@ -2,6 +2,7 @@ package agentchat
 
 import (
 	"kong/internal/agentproto"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,12 @@ func CountPendingApprovals(reqs []agentproto.PendingRequest) int {
 		}
 	}
 	return n
+}
+
+// HoldsUpTurn reports whether a turn cannot go on until one of the requests
+// is answered. A bot's card holds nothing up.
+func HoldsUpTurn(reqs []agentproto.PendingRequest) bool {
+	return slices.ContainsFunc(reqs, func(r agentproto.PendingRequest) bool { return !r.Parked })
 }
 
 // SortPendingRequests orders pending requests deterministically by creation

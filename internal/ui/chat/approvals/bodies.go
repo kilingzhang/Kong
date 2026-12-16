@@ -122,6 +122,24 @@ type approveDeclineOpts struct {
 	RuleAction     string
 }
 
+// RequestTitle is what a request is about in a few words.
+func RequestTitle(tx locales.Messages, req agentproto.PendingRequest) string {
+	if title, ok := controlMCPConfirmationTitle(tx, req); ok {
+		return title
+	}
+	switch req.Kind {
+	case agentproto.PendingRequestFileChange:
+		return tx.AgentReqFileChangeTitle()
+	case agentproto.PendingRequestPermissions:
+		return tx.AgentReqPermissionsTitle()
+	case agentproto.PendingRequestUserInput:
+		return tx.AgentReqUserInputTitle()
+	case agentproto.PendingRequestDynamicToolCall:
+		return tx.AgentReqDynamicToolTitle()
+	}
+	return tx.AgentReqCommandTitle()
+}
+
 func (ctrl *Controller) renderPendingRequestCard(
 	c *ui.Context, rc reqRenderCtx, queueLen int, closing bool,
 ) {
@@ -129,26 +147,7 @@ func (ctrl *Controller) renderPendingRequestCard(
 	surf := ctrl.host.Surfaces(t, p)
 	rc.Surface = surf
 
-	hdrTitle := tx.AgentReqCommandTitle()
-	switch req.Kind {
-	case agentproto.PendingRequestCommandExecution:
-		hdrTitle = tx.AgentReqCommandTitle()
-	case agentproto.PendingRequestFileChange:
-		hdrTitle = tx.AgentReqFileChangeTitle()
-	case agentproto.PendingRequestPermissions:
-		hdrTitle = tx.AgentReqPermissionsTitle()
-		if title, ok := controlMCPConfirmationTitle(tx, req); ok {
-			hdrTitle = title
-		}
-	case agentproto.PendingRequestUserInput:
-		hdrTitle = tx.AgentReqUserInputTitle()
-	case agentproto.PendingRequestDynamicToolCall:
-		hdrTitle = tx.AgentReqDynamicToolTitle()
-	}
-	review := IsReviewCard(req)
-	if review && strings.TrimSpace(req.Review.Title) != "" {
-		hdrTitle = strings.TrimSpace(req.Review.Title)
-	}
+	hdrTitle := RequestTitle(tx, req)
 
 	trayBg := p.Text.Alpha(0.024)
 	if t.Dark {
@@ -180,7 +179,7 @@ func (ctrl *Controller) renderPendingRequestCard(
 	sessionID := kit.FirstNonEmptyString(req.SessionID, rc.SessionID)
 	rc.Submitting = submitting
 	rc.SessionID = sessionID
-	rc.TransView = ctrl.resolveRequestTranslation(sessionID, req, !closing && !review)
+	rc.TransView = ctrl.resolveRequestTranslation(sessionID, req, !closing)
 
 	if req.Kind == agentproto.PendingRequestUserInput && len(req.Questions) > 0 {
 		qIdx := rc.Draft.clampQuestionIdx(len(req.Questions))
@@ -204,17 +203,12 @@ func (ctrl *Controller) renderPendingRequestCard(
 		hdr.Children(func() {
 			ui.Row(c.Key("req-card-title-" + req.ID)).Gap(7).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(120).Children(func() {
 				kit.RenderPixelPendingBeacon(c, 14, t.Dark, p)
-				title := ui.Text(c, hdrTitle).FontSize(12.5).FontWeight(600).TextColor(p.Text.Alpha(0.90)).
-					Ellipsis("…").MinWidth(0).Shrink(1)
-				if review {
-					title.MaxLines(3)
-				} else {
-					title.SingleLine()
-				}
+				ui.Text(c, hdrTitle).FontSize(12.5).FontWeight(600).TextColor(p.Text.Alpha(0.90)).
+					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 			hasSubagent := req.SubagentSessionID != "" || strings.TrimSpace(req.SubagentTitle) != ""
 			hasBadges := hasSubagent ||
-				(req.Kind == agentproto.PendingRequestDynamicToolCall && !review && strings.TrimSpace(req.ToolNamespace) != "") ||
+				(req.Kind == agentproto.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "") ||
 				activeQHeader != "" || req.ForwardedToDispatcher || showQStep || queueLen > 1
 			if hasBadges {
 				ui.Row(c.Key("req-card-badges-" + req.ID)).Gap(6).AlignItems(ui.Center).Wrap().Shrink(0).Children(func() {
@@ -241,7 +235,7 @@ func (ctrl *Controller) renderPendingRequestCard(
 							})
 						}
 					}
-					if req.Kind == agentproto.PendingRequestDynamicToolCall && !review && strings.TrimSpace(req.ToolNamespace) != "" {
+					if req.Kind == agentproto.PendingRequestDynamicToolCall && strings.TrimSpace(req.ToolNamespace) != "" {
 						kit.AgentReqPillBadge(c, surf.SegmentTrackBg, tones.CardBorder, tones.Secondary, req.ToolNamespace, false)
 					}
 					if activeQHeader != "" {
@@ -265,8 +259,6 @@ func (ctrl *Controller) renderPendingRequestCard(
 		})
 
 		switch {
-		case review:
-			ctrl.renderReviewBody(c, rc)
 		case isControlMCPConfirmation(req):
 			ctrl.renderControlMCPConfirmBody(c, rc)
 		case req.Kind == agentproto.PendingRequestCommandExecution:

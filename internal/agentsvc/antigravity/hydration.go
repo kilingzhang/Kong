@@ -91,7 +91,7 @@ func (d *Driver) interruptAntigravityTurn(ctx context.Context, sess agentproto.S
 }
 
 func (d *Driver) steerAntigravityTurn(ctx context.Context, sess agentproto.Session, opts agentproto.StartTurnOptions) (agentproto.Session, string, bool, error) {
-	if d.svc.PendingCountForSession(sess.ID) > 0 {
+	if d.svc.WaitsOnUser(sess.ID) {
 		return agentproto.Session{}, "", false, errors.New("cannot steer while waiting for a permission or question answer; answer it or stop the turn first")
 	}
 	threadID := sess.ActiveNativeThreadID()

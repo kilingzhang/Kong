@@ -572,7 +572,7 @@ func (a *Controller) agentEnsureProjectRevealed(projectID string) {
 func (a *Controller) AgentPinnedSessions(serverID string) []agentproto.Session {
 	var list []agentproto.Session
 	for _, s := range a.State.Index.Sessions {
-		if s.PinnedAt == nil || a.creationHiddenSession(s) {
+		if s.PinnedAt == nil || a.hiddenSession(s) {
 			continue
 		}
 		if sid, _ := kit.SplitServerEntityID(s.ID); sid == serverID {

@@ -118,8 +118,6 @@ type Host interface {
 	RespondRequest(sessionID, requestID string, decision agentproto.RequestDecision)
 	RecordAnsweredUserInput(sessionID string, req agentproto.PendingRequest, answers map[string][]string, now time.Time)
 	OpenSubagentPane(subagentSessionID, sourceBlockID string)
-	// OpenBotReview opens Auto-review in Settings, at the rule with ruleID when it names one.
-	OpenBotReview(ruleID string)
 	OpenFilePreviewFromBlock(blockID, projectRoot string, target kit.FilePreviewTarget)
 	ActionBlockedToast(action, detail string)
 	OpenInternalBrowserURL(blockID, sessionID, rawURL string)

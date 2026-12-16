@@ -83,7 +83,7 @@ func (a *Controller) rankedAttentionSessions() []agentproto.Session {
 	var ranked []rankedSess
 	for _, sess := range a.State.Index.Sessions {
 		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() ||
-			a.creationHiddenSession(sess) || IsUntouchedEmptySession(sess) || !a.AgentIsSessionInScope(sess) {
+			a.hiddenSession(sess) || IsUntouchedEmptySession(sess) || !a.AgentIsSessionInScope(sess) {
 			continue
 		}
 		if r, ok := a.attentionRank(sess); ok {
@@ -123,7 +123,7 @@ func (a *Controller) nextTriageTargetAfterSettle(skipIDs []string) string {
 	var fallback []agentproto.Session
 	for _, sess := range a.State.Index.Sessions {
 		if skip[sess.ID] || sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() ||
-			a.creationHiddenSession(sess) || IsUntouchedEmptySession(sess) || !a.AgentIsSessionInScope(sess) {
+			a.hiddenSession(sess) || IsUntouchedEmptySession(sess) || !a.AgentIsSessionInScope(sess) {
 			continue
 		}
 		fallback = append(fallback, sess)

@@ -249,6 +249,7 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	if callerSessionID != "" && err != nil {
 		return nil, err
 	}
+	in.WakeWhenDone = in.WakeWhenDone || caller != nil && caller.IsBotChat()
 	if pid := strings.TrimSpace(in.ProposalID); pid != "" {
 		meta, ok := s.LookupSessionProposal(pid)
 		if !ok {
@@ -440,6 +441,9 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			}
 			srcID = caller.ID
 		}
+		if src, _, ok := s.store.FindSession(srcID); ok && src.IsBotChat() {
+			return agentproto.Session{}, errForkedBot
+		}
 		sess, _, err = s.ForkSession(ctx, agentproto.ForkSessionOptions{
 			SessionID:       srcID,
 			Title:           strings.TrimSpace(in.Title),
@@ -566,13 +570,21 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 	if action == "" {
 		action = "message"
 	}
+	ownWork := s.isOwnBotWork(caller, targetID)
 	switch action {
 	case "stop":
+		if ownWork {
+			s.consumeSessionWakeWatcher(targetID, caller.ID) // it knows
+		}
 		if err := s.InterruptTurn(ctx, targetID); err != nil {
 			return nil, err
 		}
 		return json.Marshal(map[string]any{"session_id": targetID, "action": "stop", "ok": true})
 	case "message":
+		if ownWork {
+			s.registerSessionWakeOnDone(targetID, caller.ID, "")
+			s.dropWorkQuestions(targetID)
+		}
 		return s.deliverSessionSendMessage(ctx, caller, targetID, in.Prompt, in.Priority)
 	default:
 		return nil, fmt.Errorf("unsupported session_send action %q (expected message or stop)", action)
@@ -602,6 +614,9 @@ func (s *Service) HandleSessionHandoffMCP(ctx context.Context, callerSessionID s
 	}
 	if callerSessionID == "" && ctxMode == "fork" {
 		ctxMode = "fresh"
+	}
+	if caller, _, ok := s.store.FindSession(strings.TrimSpace(callerSessionID)); ok && caller.IsBotChat() {
+		ctxMode, in.WakeWhenDone = "fresh", true
 	}
 	prompt := fmt.Sprintf("Handoff from previous session:\n\n%s", strings.TrimSpace(in.RemainingPlan))
 	created, err := s.executeSessionStart(ctx, callerSessionID, sessionStartMCPInput{

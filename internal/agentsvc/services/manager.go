@@ -46,6 +46,8 @@ type Options struct {
 	EnvForSession func(sessionID string) []string
 	Diag          func(category, event string, fields map[string]any)
 	OnChanged     func(sessionID string, services []agentproto.SessionService)
+	// OnEnded hears of a service that ended by itself after Start had returned.
+	OnEnded func(agentproto.SessionService)
 	// KeepOnClose leaves service processes running when the manager closes so a
 	// Kong restart can adopt them. Tests normally set this to false.
 	KeepOnClose bool
@@ -59,6 +61,8 @@ type managedService struct {
 	stopping bool
 	adopted  bool
 	removed  bool
+	// up is set once whoever started it heard that it runs.
+	up       bool
 	pollStop chan struct{}
 }
 
@@ -73,6 +77,7 @@ type Manager struct {
 	closed       bool
 	now          func() time.Time
 	state        *serviceStore
+	endedAway    []agentproto.SessionService // ended while Kong was not running
 }
 
 // NewManager loads persisted service records and adopts processes that are
@@ -106,7 +111,7 @@ func NewManager(opts Options) (*Manager, error) {
 			m.index(&managedService{svc: record})
 			continue
 		}
-		ms := &managedService{svc: record, adopted: true}
+		ms := &managedService{svc: record, adopted: true, up: true}
 		if processAliveAt(record.PID, record.ProcStartedAtMicros) {
 			ms.svc.State = agentproto.SessionServiceRunning
 			ms.done = make(chan struct{})
@@ -120,6 +125,7 @@ func NewManager(opts Options) (*Manager, error) {
 			ms.svc.UpdatedAtMs = ms.svc.StoppedAtMs
 			_ = m.state.save(ms.svc)
 			m.index(ms)
+			m.endedAway = append(m.endedAway, ms.svc)
 		}
 		changed[record.SessionID] = true
 	}
@@ -286,7 +292,7 @@ func (m *Manager) Start(ctx context.Context, sessionID, projectID, defaultCwd st
 	case <-time.After(deadline):
 	}
 
-	result := agentproto.SessionServiceStartResult{Service: m.snapshot(id)}
+	result := agentproto.SessionServiceStartResult{Service: m.handOver(ms)}
 	if req.Port > 0 {
 		result.PortOpen = probeTCP(req.Port, 500*time.Millisecond)
 	} else if detected := m.detectPort(id); detected > 0 {
@@ -538,10 +544,34 @@ func (m *Manager) wait(ms *managedService) {
 		m.mu.Unlock()
 		return
 	}
-	record := ms.svc
+	record, alone, closed := ms.svc, ms.up && !ms.stopping, m.closed
 	m.mu.Unlock()
+	if alone && closed {
+		return // its record still says it runs, so the next start reports it
+	}
 	_ = m.state.save(record)
 	m.notify(record.SessionID)
+	if alone && m.opts.OnEnded != nil {
+		m.opts.OnEnded(record)
+	}
+}
+
+// handOver is what Start answers with. From here on, whoever started a service
+// that runs hears of its end through OnEnded.
+func (m *Manager) handOver(ms *managedService) agentproto.SessionService {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ms.up = serviceIsLive(ms.svc.State)
+	return ms.svc
+}
+
+// EndedWhileAway returns once what ended while Kong was not running.
+func (m *Manager) EndedWhileAway() []agentproto.SessionService {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := m.endedAway
+	m.endedAway = nil
+	return out
 }
 
 func (m *Manager) waitForAdoptedExit(pid int, startedAtMicros int64, done <-chan struct{}) {
@@ -574,7 +604,13 @@ func (m *Manager) pollAdopted(ms *managedService) {
 			if processAliveAt(ms.svc.PID, ms.svc.ProcStartedAtMicros) {
 				continue
 			}
+			m.mu.Lock()
+			alone := serviceIsLive(ms.svc.State) && !ms.stopping && !ms.removed && !m.closed
+			m.mu.Unlock()
 			m.markStopped(ms.svc.ID, nil, "")
+			if alone && m.opts.OnEnded != nil {
+				m.opts.OnEnded(m.snapshot(ms.svc.ID))
+			}
 			return
 		}
 	}

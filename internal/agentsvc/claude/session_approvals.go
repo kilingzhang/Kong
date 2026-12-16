@@ -32,15 +32,15 @@ func (s *Session) evaluateUserDialog(ctx context.Context, turnID, requestID stri
 			"choicesOnly": true,
 			"options": []map[string]any{
 				{"label": "Compact and continue", "description": "Summarize history first, then send your message"},
-				{"label": "Keep full history", "description": "Continue without compacting this time"},
+				{"label": agentsvc.KeepFullHistory, "description": "Continue without compacting this time"},
 				{"label": "Don't ask again", "description": "Keep full history and skip future resume compaction prompts"},
 			},
 		}},
 	})
 	dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
-		RequestID:      "user-dialog:" + requestID,
+		RequestID:      agentsvc.EngineDialogPrefix + requestID,
 		TurnID:         turnID,
-		ItemID:         "user-dialog:" + requestID,
+		ItemID:         agentsvc.EngineDialogPrefix + requestID,
 		Kind:           agentproto.PendingRequestUserInput,
 		ToolName:       "AskUserQuestion",
 		Cwd:            s.cwd,

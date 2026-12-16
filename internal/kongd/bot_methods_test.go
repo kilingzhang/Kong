@@ -180,8 +180,8 @@ func TestBotRPCRoundTrip(t *testing.T) {
 	review := agentproto.BotReviewSettings{UpdatedAtMs: 5, Rules: []agentproto.BotReviewRule{{ID: "r1", Text: "Deleting mail", Action: agentproto.BotReviewAskFirst}}}
 	var inUse agentproto.BotReviewSettings
 	call("agent.bots.review.save", review, &inUse)
-	call("agent.bots.review.save", agentproto.BotReviewSettings{Off: true, UpdatedAtMs: 4}, &inUse)
-	if inUse.Off || len(inUse.Rules) != 1 {
+	call("agent.bots.review.save", agentproto.BotReviewSettings{On: true, UpdatedAtMs: 4}, &inUse)
+	if inUse.On || len(inUse.Rules) != 1 {
 		t.Fatalf("an older copy won: %+v", inUse)
 	}
 	expectCode(cl.Call(ctx, "agent.bots.review.save", agentproto.BotReviewSettings{UpdatedAtMs: 6, Rules: []agentproto.BotReviewRule{{ID: "r1", Action: "sometimes"}}}, &ok), 400)

@@ -382,8 +382,8 @@ func (h *shellHost) MonoFontFamily() string { return h.a.monoFontFamily() }
 
 func (h *shellHost) SessionNotifyTarget(sessionID string) (string, bool) {
 	sess, ok := h.a.chatCtrl().AgentFindSession(sessionID)
-	// A bot works on its own schedule, so only its messages notify (bot_notices.go).
-	if !ok || sess.IsHiddenChild() || sess.IsBotChat() {
+	// A bot works on its own, so only its messages notify (bot_notices.go).
+	if !ok || sess.IsHiddenChild() || sess.BotID != "" {
 		return "", false
 	}
 	body := strings.TrimSpace(agentproto.CleanSubagentResultPreview(chat.AgentSessionTitleText(sess.Title), 0))

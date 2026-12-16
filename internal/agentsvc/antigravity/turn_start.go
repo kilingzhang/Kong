@@ -234,7 +234,7 @@ func newAntigravityPromptCancelFunc(
 }
 
 func (d *Driver) steerAntigravityTurnNonDestructive(ctx context.Context, sess agentproto.Session, ts *agyActiveTurnState, opts agentproto.StartTurnOptions) (agentproto.Session, string, error) {
-	if d.svc.PendingCountForSession(sess.ID) > 0 {
+	if d.svc.WaitsOnUser(sess.ID) {
 		return agentproto.Session{}, "", errors.New("cannot steer while waiting for a permission or question answer; answer it or stop the turn first")
 	}
 	cleanAttachments, cleanMedia := agentsvc.NormalizeMediaAndAttachments(opts.Attachments, opts.Media)
@@ -378,7 +378,7 @@ func (d *Driver) runAntigravityPromptGoroutine(
 					// Match T3 Code promptInactivityPaused: pause watchdog while waiting on
 					// approvals/elicitations, any open foreground tool/subagent, or a finite
 					// non-daemon background tool still executing inside this open session/prompt.
-					if d.svc.PendingCountForSession(ts.sessionID) > 0 || ts.hasOpenForegroundTools() || ts.hasOpenActiveBackgroundTools(time.Now()) {
+					if d.svc.WaitsOnUser(ts.sessionID) || ts.hasOpenForegroundTools() || ts.hasOpenActiveBackgroundTools(time.Now()) {
 						ts.touchActivity()
 						continue
 					}

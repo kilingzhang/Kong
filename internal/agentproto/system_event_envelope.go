@@ -16,6 +16,8 @@ const (
 	TurnItemSourceExtensionEvent = "extension_event"
 	// TurnItemSourceSchedulerRelay identifies an internal Goal/Orchestrator/Swarm relay or continuation turn.
 	TurnItemSourceSchedulerRelay = "scheduler_relay"
+	// TurnItemSourceScriptEnded identifies the end of a command that a bot left running.
+	TurnItemSourceScriptEnded = "script_ended"
 	// TurnItemSourceBotRoutine identifies a bot routine run in the bot chat.
 	TurnItemSourceBotRoutine = "bot_routine"
 	// TurnItemSourceBotCheckIn identifies the primary bot's own look for work worth offering.

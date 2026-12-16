@@ -115,11 +115,16 @@ const (
 	BotSecretIDPrefix   = "secret_"
 	BotDeviceIDPrefix   = "device_"
 	BotConnectIDPrefix  = "connect_"
+	BotOKIDPrefix       = "ok_"
 )
+
+// BotAnswerIDPrefix begins the id of a message with what the user answered to
+// a bot's question on a card. The chat shows it as any message of theirs.
+const BotAnswerIDPrefix = "answer_"
 
 // IsBotAskID reports the id of something a bot asked the user for.
 func IsBotAskID(id string) bool {
-	for _, prefix := range []string{BotHandoverIDPrefix, BotSecretIDPrefix, BotDeviceIDPrefix, BotConnectIDPrefix} {
+	for _, prefix := range []string{BotHandoverIDPrefix, BotSecretIDPrefix, BotDeviceIDPrefix, BotConnectIDPrefix, BotOKIDPrefix} {
 		if strings.HasPrefix(id, prefix) {
 			return true
 		}

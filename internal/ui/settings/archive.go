@@ -39,7 +39,7 @@ func (s *Controller) archiveSettingsSessions() []agentproto.Session {
 	_, archived, _ := s.host.ArchivedSessionsIndex()
 	out := make([]agentproto.Session, 0, len(archived))
 	for _, sess := range archived {
-		if sess.IsHiddenChild() {
+		if sess.IsHiddenChild() || sess.BotID != "" { // a bot looks after its own
 			continue
 		}
 		if filterRemote || filterLocal {

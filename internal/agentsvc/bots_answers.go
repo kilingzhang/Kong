@@ -1,0 +1,317 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"kong/internal/agentproto"
+	"kong/locales"
+)
+
+// What happens once the user answers a card of a bot (bots_asks.go): the bot
+// hears of it in the turn under way, or in one that starts now.
+
+// answerBotAsk takes the user's answer on a card and lets the bot go on with
+// it. ended says how the card ended when that was not their answer. writing
+// is the session in which a message of theirs is about to reach the bot.
+func (s *Service) answerBotAsk(id string, d agentproto.RequestDecision, ended, writing string) error {
+	m := s.bots
+	yes := ended == "" && acceptsRequest(d)
+	m.mu.Lock()
+	i := slices.IndexFunc(m.meta.Asks, func(a botAsk) bool { return a.Req.ID == id && a.open() })
+	if i < 0 {
+		m.mu.Unlock()
+		s.hideBotAsk(id, agentproto.BotReviewClosed)
+		return agentproto.ErrRequestNotFound
+	}
+	ask := m.meta.Asks[i]
+	ask.Answer = &agentproto.RequestDecision{Action: "decline"}
+	if yes {
+		ask.Answer = &agentproto.RequestDecision{Action: "accept", Answers: d.Answers, HandlerAttribution: "user"}
+	}
+	ask.AnsweredMs, ask.Ended = s.currentTime().UnixMilli(), ended
+	// An answer in words reaches the bot as a message. Of a no, the chat's
+	// next turn hears.
+	inWords := yes && ask.Req.Kind == agentproto.PendingRequestUserInput
+	if inWords || ended == agentproto.BotReviewClosed {
+		m.meta.Asks = slices.Delete(m.meta.Asks, i, i+1)
+	} else {
+		m.meta.Asks[i] = ask
+	}
+	s.saveBotsNoteLocked("ask")
+	m.mu.Unlock()
+
+	outcome := firstNonEmptyString(ended, agentproto.BotReviewDenied)
+	if yes {
+		outcome = agentproto.BotReviewAllowed
+	}
+	s.hideBotAsk(id, outcome)
+	if ask.Req.Review != nil {
+		s.noteReviewAnswer(ask, d, ended)
+	}
+	s.notifyIndexChanged(s.store.BumpRuntimeRevisionSnapshot())
+	s.noteBotSessionChange()
+	switch {
+	case inWords:
+		s.sayBotAnswer(ask)
+	case yes:
+		s.goOnWithOK(ask, writing)
+	case ended == "" && s.isTurnActive(ask.WorkID):
+		said := reviewSaidNo
+		if ask.Req.Review == nil {
+			said = skippedCard
+		}
+		s.tellRunningTurn(ask.WorkID, said+"\nThis is about: "+ask.text())
+	case ended != agentproto.BotReviewClosed && ask.WorkID != ask.Req.SessionID:
+		// The work ended long ago and only this kept it open.
+		s.triggerSessionWakeOnDone(ask.WorkID, "completed", "")
+	}
+	return nil
+}
+
+// botWorkWaits reports whether a session has a card open, or is about to go
+// on with what the user allowed, so it is not done yet.
+func (s *Service) botWorkWaits(sessionID string) bool {
+	m := s.bots
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.ContainsFunc(m.meta.Asks, func(a botAsk) bool { return a.WorkID == sessionID && (a.open() || a.allowed()) })
+}
+
+// sayBotAnswer hands the bot what the user answered to its questions, as
+// their message.
+func (s *Service) sayBotAnswer(ask botAsk) {
+	text := botAnswerText(ask.Req.Questions, ask.Answer.Answers)
+	if text == "" {
+		return
+	}
+	if ask.WorkID != ask.Req.SessionID {
+		// The message shows in the other session, so the chat keeps a line.
+		if chat, _, ok := s.store.FindSession(ask.Req.SessionID); ok {
+			s.recordReview(chat, ask.Req, agentproto.BotReviewRecord{Outcome: agentproto.BotReviewAnswered, Title: botRequestText(ask.Req), Detail: text})
+		}
+	}
+	s.startFromUser(ask.WorkID, text, newBotRandomID(agentproto.BotAnswerIDPrefix, 12), nil)
+}
+
+// botAnswerText is an answer as the user would write it: what they picked,
+// after the question when there were several.
+func botAnswerText(questions []agentproto.PendingQuestion, answers map[string][]string) string {
+	var parts []string
+	for _, q := range questions {
+		answer := strings.TrimSpace(strings.Join(answers[q.ID], ", "))
+		if answer == "" {
+			continue
+		}
+		if len(questions) > 1 {
+			answer = strings.TrimSpace(firstNonEmptyString(q.Question, q.Header)) + "\n" + answer
+		}
+		parts = append(parts, answer)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// goOnWithOK tells the bot that it may do what it asked for.
+func (s *Service) goOnWithOK(ask botAsk, writing string) {
+	if s.hasActiveOrStartingTurn(ask.WorkID) {
+		// When this turn does not get to it, its end starts another.
+		s.tellRunningTurn(ask.WorkID, "The user has just allowed this, once. Do it now, exactly as it was:\n"+ask.text())
+		return
+	}
+	if writing == ask.WorkID {
+		return // their message starts the turn
+	}
+	s.startAllowed(ask.WorkID)
+}
+
+// startAllowed starts a turn for what the user allowed in a session and no
+// turn knows of yet. One such turn is on its way at a time: its end starts
+// the next.
+func (s *Service) startAllowed(sessionID string) {
+	m := s.bots
+	var asks []botAsk
+	lang := ""
+	m.mu.Lock()
+	if slices.ContainsFunc(m.meta.Asks, func(a botAsk) bool { return a.WorkID == sessionID && a.allowed() && a.Told }) {
+		m.mu.Unlock()
+		return
+	}
+	for i := range m.meta.Asks {
+		a := &m.meta.Asks[i]
+		if a.WorkID != sessionID || !a.allowed() {
+			continue
+		}
+		a.Told = true
+		asks = append(asks, *a)
+		if b := m.bots[a.BotID]; b != nil {
+			lang = b.Language
+		}
+	}
+	if len(asks) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	s.saveBotsNoteLocked("ask")
+	m.mu.Unlock()
+	tx := locales.In(lang)
+	var parts []string
+	for _, a := range asks {
+		if a.Req.Review == nil {
+			parts = append(parts, tx.BotsFormDoneMessage(firstNonEmptyString(a.Req.ServerName, a.text())))
+		} else {
+			parts = append(parts, tx.BotsReviewAllowedMessage(a.text()))
+		}
+	}
+	s.startFromUser(sessionID, strings.Join(parts, "\n\n"), newBotRandomID(agentproto.BotOKIDPrefix, 12), func() {
+		// Nothing started, so the next turn of the session hears of them.
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for i := range m.meta.Asks {
+			if slices.ContainsFunc(asks, func(a botAsk) bool { return a.Req.ID == m.meta.Asks[i].Req.ID }) {
+				m.meta.Asks[i].Told = false
+			}
+		}
+		s.saveBotsNoteLocked("ask")
+	})
+}
+
+// startFromUser starts a turn with what the user decided on a card.
+func (s *Service) startFromUser(sessionID, text, messageID string, failed func()) {
+	m := s.bots
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	m.wg.Add(1)
+	m.mu.Unlock()
+	go func() {
+		defer m.wg.Done()
+		ctx, cancel := context.WithTimeout(m.ctx, scheduledTaskDispatchTimeout)
+		defer cancel()
+		if _, err := s.StartTurnWithClientMessageID(ctx, sessionID, text, agentproto.TurnOptions{ClientMessageID: messageID}); err != nil {
+			s.diagEvent("agent", "bots.go_on_failed", map[string]any{"session_id": sessionID, "error": err.Error()})
+			if failed != nil {
+				failed()
+			}
+		}
+	}()
+}
+
+// takeBotOK uses up what the user allowed once.
+func (s *Service) takeBotOK(sessionID, key string) (agentproto.RequestDecision, bool) {
+	m := s.bots
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := slices.IndexFunc(m.meta.Asks, func(a botAsk) bool { return a.WorkID == sessionID && a.Key == key && a.allowed() })
+	if i < 0 {
+		return agentproto.RequestDecision{}, false
+	}
+	d := *m.meta.Asks[i].Answer
+	m.meta.Asks = slices.Delete(m.meta.Asks, i, i+1)
+	s.saveBotsNoteLocked("ask")
+	return d, true
+}
+
+// tendAnswersAfterTurn forgets the answers that the turn which just ended
+// knew of, and starts another for what was allowed meanwhile. Of a no to its
+// other work the chat is the one to know.
+func (s *Service) tendAnswersAfterTurn(sessionID string, stopped bool) {
+	s.closeBotAsks("", func(a botAsk) bool {
+		return !a.open() && a.Told && (a.WorkID == sessionID || a.Req.SessionID == sessionID && !a.allowed())
+	})
+	if !stopped {
+		s.startAllowed(sessionID)
+	}
+}
+
+// answerCardsInWords lets a message of the user answer what is open: a plain
+// yes or no settles the one action that waits, and whatever they write takes
+// the place of an answer to a question.
+func (s *Service) answerCardsInWords(sessionID, text string) {
+	m := s.bots
+	var actions, questions []string
+	m.mu.Lock()
+	for _, a := range m.meta.Asks {
+		switch {
+		case !a.open() || a.Req.SessionID != sessionID && a.WorkID != sessionID:
+		case a.Req.Review != nil:
+			actions = append(actions, a.Req.ID)
+		case a.WorkID == sessionID && a.Req.Kind == agentproto.PendingRequestUserInput:
+			questions = append(questions, a.Req.ID)
+		}
+	}
+	m.mu.Unlock()
+	if len(actions) == 1 && len(questions) == 0 {
+		switch {
+		case saysYes(text):
+			_ = s.answerBotAsk(actions[0], agentproto.RequestDecision{Action: "accept"}, "", sessionID)
+		case saysNo(text):
+			_ = s.answerBotAsk(actions[0], agentproto.RequestDecision{Action: "decline"}, "", sessionID)
+		}
+	}
+	for _, id := range questions {
+		_ = s.answerBotAsk(id, agentproto.RequestDecision{Action: "decline"}, agentproto.BotReviewClosed, sessionID)
+	}
+}
+
+// dropWorkQuestions takes away what a piece of work asks the user once the bot
+// tells it how to go on, with what they wrote in the chat or by itself.
+func (s *Service) dropWorkQuestions(workID string) {
+	s.closeBotAsks(agentproto.BotReviewClosed, func(a botAsk) bool {
+		return a.open() && a.WorkID == workID && a.Req.Kind == agentproto.PendingRequestUserInput
+	})
+}
+
+// botAskLines lists for the chat's next turn what waits for the user, and
+// what they decided since the last one.
+func (s *Service) botAskLines(b agentproto.Bot) (waiting, decided []string) {
+	m := s.bots
+	var asks []botAsk
+	m.mu.Lock()
+	told := false
+	for i := range m.meta.Asks {
+		a := &m.meta.Asks[i]
+		if a.BotID != b.ID || a.allowed() && a.WorkID != b.ChatSessionID {
+			continue // other work goes on with its yes by itself
+		}
+		asks = append(asks, *a)
+		if !a.open() && !a.Told {
+			a.Told, told = true, true
+		}
+	}
+	if told {
+		s.saveBotsNoteLocked("ask")
+	}
+	m.mu.Unlock()
+	for _, a := range asks {
+		line := "- " + strings.ReplaceAll(a.text(), "\n", "\n  ")
+		if a.WorkID != b.ChatSessionID {
+			if sess, _, ok := s.store.FindSession(a.WorkID); ok {
+				line += "\n  (for your work \"" + sess.Title + "\")"
+				if a.open() && a.Req.Kind == agentproto.PendingRequestUserInput {
+					line += "\n  When the user answers it in this chat, or you know the answer, pass it on with session_send to " + a.WorkID + "."
+				}
+			}
+		}
+		switch {
+		case a.open():
+			waiting = append(waiting, line)
+		case a.allowed():
+			decided = append(decided, line+"\n  Allowed once and not done yet. Do it now, exactly as it was.")
+		case a.Ended == agentproto.BotReviewExpired:
+			decided = append(decided, line+"\n  They did not answer in time, so it is not done.")
+		case a.Req.Kind == agentproto.PendingRequestUserInput:
+			decided = append(decided, line+"\n  They skipped the question.")
+		default:
+			decided = append(decided, line+"\n  They said no.")
+		}
+	}
+	return waiting, decided
+}

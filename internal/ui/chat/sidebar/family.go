@@ -185,8 +185,7 @@ func (s *Controller) ShelfFamilyBucketsFull() (working, pinned, recents, schedul
 	for i := range allSessions {
 		sess := &allSessions[i]
 		allByID[sess.ID] = sess
-		// Bot chats live in the Bots section, so session lists never show them.
-		if sess.IsHiddenChild() || sess.IsBotChat() || s.h.IsUntouchedEmptySession(*sess) || !s.h.IsSessionInScope(*sess) {
+		if sess.IsHiddenChild() || s.h.IsUntouchedEmptySession(*sess) || !s.h.IsSessionInScope(*sess) {
 			continue
 		}
 		if sess.SettledAt != nil {

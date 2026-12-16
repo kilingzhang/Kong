@@ -239,6 +239,7 @@ func historicalMessageFromItem(sessionID, turnID, turnStatus string, itemIdx int
 		case agentproto.TurnItemSourceSessionHandoff,
 			agentproto.TurnItemSourceSessionMessage,
 			agentproto.TurnItemSourceSessionWake,
+			agentproto.TurnItemSourceScriptEnded,
 			agentproto.TurnItemSourceExtensionEvent:
 			role = "user"
 			text = formatSystemEventForHistory(item.Text, item.Output)

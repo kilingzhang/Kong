@@ -129,11 +129,11 @@ func TestRemoteExecRPCAccessAndTrust(t *testing.T) {
 		t.Fatalf("unexpected remote_exec tool result: %s (%v)", string(invoked.Result), err)
 	}
 
-	if apiErr := remoteExecRPC(ctx, meshCli, botAccess, agentproto.BotComputerAccessInput{}, &bots); apiErr != nil || bots.Access != agentproto.BotsAsk || bots.Home {
+	if apiErr := remoteExecRPC(ctx, meshCli, botAccess, agentproto.BotComputerAccessInput{}, &bots); apiErr != nil || bots.Access != agentproto.BotsFree || bots.Home {
 		t.Fatalf("a computer without bots answers %+v, %v", bots, apiErr)
 	}
-	if apiErr := remoteExecRPC(ctx, meshCli, botAccess, agentproto.BotComputerAccessInput{Access: agentproto.BotsFree}, &bots); apiErr != nil || bots.Access != agentproto.BotsFree {
-		t.Fatalf("a trusted peer opening this computer to bots: %+v, %v", bots, apiErr)
+	if apiErr := remoteExecRPC(ctx, meshCli, botAccess, agentproto.BotComputerAccessInput{Access: agentproto.BotsNever}, &bots); apiErr != nil || bots.Access != agentproto.BotsNever {
+		t.Fatalf("a trusted peer closing this computer to bots: %+v, %v", bots, apiErr)
 	}
 
 	// 4. Revoking trust closes the door again.

@@ -672,6 +672,69 @@ func TestManagerConcurrentStartStop(t *testing.T) {
 	}
 }
 
+// TestManagerReportsWhatEndedByItself: a command that ends on its own is
+// reported once, one that was stopped or that ended before Start returned is not,
+// and one that ended while nobody looked is found by the next manager.
+func TestManagerReportsWhatEndedByItself(t *testing.T) {
+	dir := t.TempDir()
+	ended := make(chan agentproto.SessionService, 8)
+	open := func() *Manager {
+		t.Helper()
+		mgr, err := NewManager(Options{
+			StateDir:      dir,
+			EnvForSession: func(string) []string { return os.Environ() },
+			KeepOnClose:   true,
+			OnEnded:       func(svc agentproto.SessionService) { ended <- svc },
+		})
+		if err != nil {
+			t.Fatalf("NewManager: %v", err)
+		}
+		return mgr
+	}
+	start := func(mgr *Manager, name, command string) agentproto.SessionService {
+		t.Helper()
+		res, err := mgr.Start(context.Background(), testSessionID, "proj", t.TempDir(), agentproto.SessionServiceStartRequest{Name: name, Command: command, WaitMs: 200})
+		if err != nil {
+			t.Fatalf("Start(%s): %v", name, err)
+		}
+		return res.Service
+	}
+	mgr := open()
+	_, _ = mgr.Start(context.Background(), testSessionID, "proj", t.TempDir(), agentproto.SessionServiceStartRequest{Name: "quick", Command: "true", WaitMs: 2000})
+	stopped := start(mgr, "stopped", "sleep 30")
+	if _, err := mgr.Stop(context.Background(), testSessionID, stopped.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	start(mgr, "backup", "sleep 0.6; exit 3")
+	select {
+	case svc := <-ended:
+		if svc.Name != "backup" || svc.ExitCode == nil || *svc.ExitCode != 3 {
+			t.Fatalf("reported %q with exit code %v, want only backup with 3", svc.Name, svc.ExitCode)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a command that ended was not reported")
+	}
+
+	start(mgr, "away", "sleep 1")
+	if err := mgr.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	next := open()
+	away := next.EndedWhileAway()
+	if len(away) != 1 || away[0].Name != "away" {
+		t.Fatalf("ended while away = %+v, want only the one that ran when Kong closed", away)
+	}
+	if again := next.EndedWhileAway(); len(again) != 0 {
+		t.Fatalf("reported again: %+v", again)
+	}
+	select {
+	case svc := <-ended:
+		t.Fatalf("reported twice: %+v", svc)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestProcessAliveAtMatchesStartTime(t *testing.T) {
 	pid := os.Getpid()
 	started := processStartedAtMicros(pid)

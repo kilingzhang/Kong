@@ -792,7 +792,9 @@ func (a *Controller) renderAgentUnifiedComposerCardContents(
 		EffModel: effModel, ShownEffort: shownEffort,
 		Running: running, DisableMotion: disableMotion,
 	}
-	a.Host.Approvals().RenderPendingRequestDeck(c, a.approvalDeckArgs(deckArgs))
+	if !a.isBotChatBlock(blk) { // a bot asks in the chat
+		a.Host.Approvals().RenderPendingRequestDeck(c, a.approvalDeckArgs(deckArgs))
+	}
 	a.renderAgentPendingSystemEventsDeck(c, deckArgs)
 	a.renderAgentQueuedTurnsDeck(c, deckArgs)
 

@@ -412,7 +412,7 @@ func (s *Controller) BucketsSignature() uint64 {
 			flags |= 16
 			mix(uint64(*sess.SettledAt))
 		}
-		if sess.IsHiddenChild() || sess.IsBotChat() {
+		if sess.IsHiddenChild() {
 			flags |= 32
 		}
 		if sess.TurnStartedAt != nil {

@@ -85,7 +85,7 @@ func (a *Controller) AgentMatchingSessions(query string) []agentproto.Session {
 		indexSessions = append(append([]agentproto.Session(nil), indexSessions...), a.State.Index.ArchivedSessions...)
 	}
 	for _, sess := range indexSessions {
-		if sess.IsHiddenChild() || a.creationHiddenSession(sess) {
+		if sess.IsHiddenChild() || a.hiddenSession(sess) {
 			continue
 		}
 		if !agentproto.SessionInSearchScope(sess, scope) {

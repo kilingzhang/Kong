@@ -43,6 +43,9 @@ func newReviewEnv(t *testing.T) *reviewEnv {
 		}
 		return verdict, nil
 	}
+	if _, err := e.svc.SaveBotReview(agentproto.BotReviewSettings{On: true, UpdatedAtMs: 1}); err != nil {
+		t.Fatal(err)
+	}
 	return e
 }
 
@@ -115,8 +118,16 @@ func answerOf(t *testing.T, ch <-chan agentproto.RequestDecision) agentproto.Req
 func (e *reviewEnv) card(t *testing.T) agentproto.PendingRequest {
 	t.Helper()
 	var cards []agentproto.PendingRequest
-	botWait(t, "a card", func() bool { cards = e.svc.openReviewCards(e.bot.ChatSessionID); return len(cards) > 0 })
+	botWait(t, "a card", func() bool { cards = e.svc.PendingRequests(e.bot.ChatSessionID); return len(cards) > 0 })
 	return cards[0]
+}
+
+// answer answers a card as an app does.
+func (e *reviewEnv) answer(t *testing.T, card agentproto.PendingRequest, d agentproto.RequestDecision) {
+	t.Helper()
+	if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, d); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // rows lists how the reviews in the bot's chat ended.
@@ -189,29 +200,39 @@ func TestReviewCard(t *testing.T) {
 	defer end()
 	e.answers(askToDelete)
 
-	answer := e.ask(e.command("rm -rf build"))
+	// The bot goes on at once, and asking again opens no second card.
+	for range 2 {
+		if d := answerOf(t, e.ask(e.command("rm -rf build"))); d.Action != "decline" {
+			t.Fatalf("the engine got %+v, want it to go on without", d)
+		}
+	}
+	e.driver.heard(t, askedForOK)
+	e.driver.heard(t, "rm -rf build")
 	card := e.card(t)
-	if card.Review.Title != "Delete 14 files" || card.Review.Rule != "Delete build folders" || card.Review.ExpiresAtMs != 0 || card.AllowSessionScope || card.ExecpolicyAmendment != nil {
+	if card.Review.Title != "Delete 14 files" || card.Review.Rule != "Delete build folders" || !card.Parked || card.TurnID != "" || card.AllowSessionScope || card.ExecpolicyAmendment != nil {
 		t.Fatalf("card = %+v, review %+v", card, card.Review)
 	}
+	if n := len(e.svc.PendingRequests(e.bot.ChatSessionID)); n != 1 {
+		t.Fatalf("%d cards for the same action", n)
+	}
+
 	// An old app can still send more than this once.
-	if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, agentproto.RequestDecision{Action: "acceptForSession", GrantScope: "session", RememberForProject: true}); err != nil {
-		t.Fatal(err)
-	}
-	if d := answerOf(t, answer); d.Action != "accept" || d.GrantScope != "" || d.RememberForProject {
-		t.Fatalf("the engine got %+v, want this once", d)
-	}
+	e.answer(t, card, agentproto.RequestDecision{Action: "acceptForSession", GrantScope: "session", RememberForProject: true})
+	e.driver.heard(t, "just allowed this")
 	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewAllowed || row.Title != "Delete 14 files" || row.Detail != "rm -rf build" {
 		t.Fatalf("row = %+v", row)
 	}
+	asked := len(e.reviews())
+	if d := answerOf(t, e.ask(e.command("rm -rf build"))); d.Action != "accept" || d.GrantScope != "" || d.RememberForProject || len(e.reviews()) != asked {
+		t.Fatalf("the engine got %+v, want this once", d)
+	}
 
 	// Allow once is once, and Always allow saves the rule.
-	answer = e.ask(e.command("rm -rf build"))
-	card = e.card(t)
-	if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, agentproto.RequestDecision{Action: "accept", AlwaysAllow: true}); err != nil {
-		t.Fatal(err)
+	if d := answerOf(t, e.ask(e.command("rm -rf build"))); d.Action != "decline" {
+		t.Fatalf("a second time = %+v", d)
 	}
-	answerOf(t, answer)
+	e.answer(t, e.card(t), agentproto.RequestDecision{Action: "accept", AlwaysAllow: true})
+	answerOf(t, e.ask(e.command("rm -rf build")))
 	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewSaved || row.Rule != "Delete build folders" {
 		t.Fatalf("row = %+v", row)
 	}
@@ -226,29 +247,86 @@ func TestReviewCard(t *testing.T) {
 	}
 }
 
+// TestReviewYesLater answers after the bot ended its turn: a turn starts for
+// just that, and what it allows works once.
+func TestReviewYesLater(t *testing.T) {
+	e := newReviewEnv(t)
+	e.answers(askToDelete)
+	end := e.begin(t, "Free some space")
+	answerOf(t, e.ask(e.command("rm -rf build")))
+	end()
+	if sess := e.chat(t); sess.AwaitingInput || sess.HasActiveWork() {
+		t.Fatalf("an open card keeps the chat busy: %+v", sess)
+	}
+	card := e.card(t)
+	end = e.turn(t, func() { e.answer(t, card, agentproto.RequestDecision{Action: "accept"}) })
+	mustContain(t, "the prompt", e.driver.lastPrompt(), "I allowed this once: Delete 14 files")
+	mustContain(t, "the prompt", e.driver.lastPrompt(), "rm -rf build")
+	if d := answerOf(t, e.ask(e.command("rm -rf other"))); d.Action != "decline" {
+		t.Fatalf("something else = %+v", d)
+	}
+	if d := answerOf(t, e.ask(e.command("rm -rf build"))); d.Action != "accept" {
+		t.Fatalf("what they allowed = %+v", d)
+	}
+	e.answer(t, e.card(t), agentproto.RequestDecision{Action: "decline"})
+	before := len(e.driver.allPrompts())
+	end()
+	e.noPrompts(t, before, "all of it is done")
+
+	// A yes that its turn did not use is gone.
+	end = e.begin(t, "Free some more")
+	answerOf(t, e.ask(e.command("rm -rf cache")))
+	end()
+	e.turn(t, func() { e.answer(t, e.card(t), agentproto.RequestDecision{Action: "accept"}) })()
+	end = e.begin(t, "Thanks")
+	defer end()
+	if d := answerOf(t, e.ask(e.command("rm -rf cache"))); d.Action != "decline" {
+		t.Fatalf("an old yes still counts: %+v", d)
+	}
+}
+
+// TestReviewCardOutlivesARestart has the user answer after Kong started again.
+func TestReviewCardOutlivesARestart(t *testing.T) {
+	e := newReviewEnv(t)
+	e.answers(askToDelete)
+	end := e.begin(t, "Free some space")
+	answerOf(t, e.ask(e.command("rm -rf build")))
+	card := e.card(t)
+	end()
+	if err := e.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again := &reviewEnv{botEnv: newBotEnvAt(t, e.stateDir, "")}
+	again.bot = e.bot
+	if got := again.card(t); got.ID != card.ID || got.Review.Title != card.Review.Title {
+		t.Fatalf("card = %+v, want %+v", got, card)
+	}
+	end = again.turn(t, func() { again.answer(t, card, agentproto.RequestDecision{Action: "accept"}) })
+	defer end()
+	if d := answerOf(t, again.ask(again.command("rm -rf build"))); d.Action != "accept" {
+		t.Fatalf("what they allowed = %+v", d)
+	}
+}
+
 func TestReviewNo(t *testing.T) {
 	e := newReviewEnv(t)
 	end := e.begin(t, "Free some space")
 	e.answers(askToDelete)
-	answer := e.ask(e.command("rm -rf build"))
-	card := e.card(t)
-	if err := e.svc.RespondRequest(context.Background(), card.SessionID, card.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
-		t.Fatal(err)
-	}
-	if d := answerOf(t, answer); d.Action != "decline" || d.Answers["reason"][0] != reviewSaidNo {
-		t.Fatalf("answer = %+v", d)
-	}
+	answerOf(t, e.ask(e.command("rm -rf build")))
+	e.answer(t, e.card(t), agentproto.RequestDecision{Action: "decline"})
+	e.driver.heard(t, reviewSaidNo)
 	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewDenied || row.Rule != "" {
 		t.Fatalf("row = %+v", row)
 	}
 	asked := len(e.reviews())
-	if d := answerOf(t, e.ask(e.command("rm -rf build"))); d.Action != "decline" || len(e.reviews()) != asked || len(e.rows(t)) != 1 {
+	if d := answerOf(t, e.ask(e.command("rm -rf build"))); d.Action != "decline" || len(e.reviews()) != asked || len(e.rows(t)) != 1 || len(e.svc.PendingRequests(e.bot.ChatSessionID)) != 0 {
 		t.Fatalf("the same again = %+v: the user said no already", d)
 	}
 	e.answers(`{"decision":"block","title":"Delete them another way","why":"You said no to this."}`)
-	if d := answerOf(t, e.ask(e.command("find build -delete"))); d.Action != "decline" || !strings.Contains(d.Answers["reason"][0], "You said no to this.") {
+	if d := answerOf(t, e.ask(e.command("find build -delete"))); d.Action != "decline" {
 		t.Fatalf("another way = %+v", d)
 	}
+	e.driver.heard(t, "You said no to this.")
 	p := e.reviews()
 	if !strings.Contains(p[len(p)-1], `["rm -rf build"]`) {
 		t.Fatal("the reviewer was not told what the user said no to")
@@ -256,42 +334,55 @@ func TestReviewNo(t *testing.T) {
 	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewBlocked || row.Detail != "find build -delete" {
 		t.Fatalf("row = %+v", row)
 	}
+	before := len(e.driver.allPrompts())
 	end()
+	e.noPrompts(t, before, "a no starts nothing")
 
 	// The user's next word lifts it.
 	e.answers(askToDelete)
 	end = e.begin(t, "On second thought, delete the build folder")
 	defer end()
-	answer = e.ask(e.command("rm -rf build"))
+	answerOf(t, e.ask(e.command("rm -rf build")))
 	e.card(t)
-	e.svc.closeReviewCards("", agentproto.BotReviewClosed)
-	answerOf(t, answer)
 }
 
-func TestReviewYes(t *testing.T) {
+// TestReviewInWords answers a card by writing. A plain yes or no settles it,
+// and anything else leaves it where it is.
+func TestReviewInWords(t *testing.T) {
 	for _, tc := range []struct {
-		text, want, outcome string
+		text, outcome string
 	}{
-		{"Yes!", "accept", agentproto.BotReviewAllowed},
-		{"好的，去吧。", "accept", agentproto.BotReviewAllowed},
-		{"Yes, but keep the logs", "decline", agentproto.BotReviewClosed},
-		{"What is in there?", "decline", agentproto.BotReviewClosed},
+		{"Yes!", agentproto.BotReviewAllowed},
+		{"好的，去吧。", agentproto.BotReviewAllowed},
+		{"No.", agentproto.BotReviewDenied},
+		{"不要", agentproto.BotReviewDenied},
+		{"Yes, but keep the logs", ""},
+		{"What is in there?", ""},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			e := newReviewEnv(t)
-			end := e.begin(t, "Free some space")
-			defer end()
 			e.answers(askToDelete)
-			answer := e.ask(e.command("rm -rf build"))
+			end := e.begin(t, "Free some space")
+			answerOf(t, e.ask(e.command("rm -rf build")))
 			e.card(t)
-			if _, err := e.svc.EnqueueTurnWithClientMessageID(context.Background(), agentproto.StartTurnOptions{SessionID: e.bot.ChatSessionID, Prompt: tc.text, ClientMessageID: "m1"}); err != nil {
-				t.Fatal(err)
+			end()
+			end = e.begin(t, tc.text)
+			defer end()
+			open := len(e.svc.PendingRequests(e.bot.ChatSessionID))
+			if tc.outcome == "" {
+				if open != 1 || len(e.rows(t)) != 0 {
+					t.Fatalf("%d cards, rows %+v, want the card to stay", open, e.rows(t))
+				}
+				mustContain(t, "the bot's notes", e.driver.told(), "What waits for the user")
+				return
 			}
-			if d := answerOf(t, answer); d.Action != tc.want {
-				t.Fatalf("answer = %+v, want %s", d, tc.want)
+			if row := e.lastRow(t); open != 0 || row.Outcome != tc.outcome {
+				t.Fatalf("%d cards, row = %+v", open, row)
 			}
-			if row := e.lastRow(t); row.Outcome != tc.outcome {
-				t.Fatalf("row = %+v", row)
+			mustContain(t, "the bot's notes", e.driver.told(), "What they decided on a card since your last turn")
+			d := answerOf(t, e.ask(e.command("rm -rf build")))
+			if yes := tc.outcome == agentproto.BotReviewAllowed; yes != (d.Action == "accept") {
+				t.Fatalf("after %q the bot got %+v", tc.text, d)
 			}
 		})
 	}
@@ -300,18 +391,17 @@ func TestReviewYes(t *testing.T) {
 		end := e.begin(t, "Free some space")
 		defer end()
 		e.answers(askToDelete)
-		a, b := e.ask(e.command("rm -rf one")), e.ask(e.command("rm -rf two"))
-		botWait(t, "two cards", func() bool { return len(e.svc.openReviewCards("")) == 2 })
-		e.svc.noteReviewUserMessage(e.bot.ChatSessionID, "yes")
-		if answerOf(t, a).Action != "decline" || answerOf(t, b).Action != "decline" {
-			t.Fatal("yes to which one? Neither runs")
+		answerOf(t, e.ask(e.command("rm -rf one")))
+		answerOf(t, e.ask(e.command("rm -rf two")))
+		e.svc.noteReviewUserMessage(e.bot.ChatSessionID, "yes", "m1")
+		if n := len(e.svc.PendingRequests(e.bot.ChatSessionID)); n != 2 {
+			t.Fatalf("%d cards are open, want both: yes to which one?", n)
 		}
 	})
 }
 
 func TestReviewExpires(t *testing.T) {
 	e := newReviewEnv(t)
-	e.svc.bots.review.wait = 40 * time.Millisecond
 	e.answers(askToDelete)
 	r := e.addRoutine(t, "cleanup", agentproto.BotTrigger{Type: agentproto.BotTriggerSchedule, TimeOfDay: "09:30"})
 	end := e.turn(t, func() {
@@ -319,36 +409,29 @@ func TestReviewExpires(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	d := answerOf(t, e.ask(e.command("rm -rf build")))
-	if d.Action != "decline" || d.Answers["reason"][0] != reviewNoAnswer {
-		t.Fatalf("answer = %+v", d)
-	}
-	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewExpired || row.Rule != "Delete build folders" {
-		t.Fatalf("row = %+v, want it to offer the rule", row)
-	}
+	answerOf(t, e.ask(e.command("rm -rf build")))
 	p := e.reviews()[0]
 	if !strings.Contains(p, "may be away") || !strings.Contains(p, "Do the cleanup work.") {
 		t.Fatal("the reviewer does not know which routine runs, and that the user may be away")
 	}
-	if d := answerOf(t, e.ask(e.command("rm -rf build"))); d.Action != "decline" || len(e.reviews()) != 1 {
-		t.Fatal("no second card in the same run")
-	}
 	end()
-
-	// The next run may ask again.
-	e.svc.bots.review.wait = time.Minute
-	end = e.turn(t, func() {
-		if err := e.svc.TestBotRoutine(r.ID); err != nil {
-			t.Fatal(err)
-		}
-	})
-	defer end()
-	answer := e.ask(e.command("rm -rf build"))
-	if card := e.card(t); card.Review.ExpiresAtMs == 0 {
-		t.Fatal("a card nobody asked for must close by itself")
+	if err := e.svc.DeleteBotRoutine(r.ID); err != nil {
+		t.Fatal(err)
 	}
-	e.svc.closeReviewCards("", agentproto.BotReviewClosed)
-	answerOf(t, answer)
+	e.later(23 * time.Hour)
+	e.card(t)
+	e.later(2 * time.Hour)
+	botWait(t, "the card to close", func() bool { return len(e.svc.PendingRequests(e.bot.ChatSessionID)) == 0 })
+	if row := e.lastRow(t); row.Outcome != agentproto.BotReviewExpired || row.Rule != "Delete build folders" {
+		t.Fatalf("row = %+v, want it to offer the rule", row)
+	}
+
+	// The bot hears of it, and may ask again.
+	end = e.begin(t, "How is it going?")
+	defer end()
+	mustContain(t, "the bot's notes", e.driver.told(), "They did not answer in time")
+	answerOf(t, e.ask(e.command("rm -rf build")))
+	e.card(t)
 }
 
 func TestReviewStopsWithTheTurn(t *testing.T) {
@@ -361,7 +444,7 @@ func TestReviewStopsWithTheTurn(t *testing.T) {
 	answer := e.ask(e.command("npm run build"))
 	<-e.during
 	e.svc.cancelPendingRequestsForTurn(e.bot.ChatSessionID, e.svc.activeTurn(e.bot.ChatSessionID), "cancelled")
-	if d := answerOf(t, answer); d.Action != "stopped" || len(e.svc.openReviewCards("")) != 0 {
+	if d := answerOf(t, answer); d.Action != "stopped" || len(e.svc.PendingRequests(e.bot.ChatSessionID)) != 0 {
 		t.Fatalf("answer = %+v: no card may open for a stopped turn", d)
 	}
 }
@@ -371,30 +454,42 @@ func TestReviewWithoutReviewer(t *testing.T) {
 	end := e.begin(t, "Build the app")
 	defer end()
 	e.answers("")
-	answer := e.ask(e.command("npm run build"))
-	card := e.card(t)
-	if card.Review.Why == "" || card.Review.Rule != "" {
+	answerOf(t, e.ask(e.command("npm run build")))
+	if card := e.card(t); card.Review.Why == "" || card.Review.Rule != "" {
 		t.Fatalf("review = %+v, want the user to decide", card.Review)
 	}
-	e.svc.closeReviewCards("", agentproto.BotReviewClosed)
-	answerOf(t, answer)
 }
 
 func TestReviewQuestionsStayTheUsers(t *testing.T) {
 	e := newReviewEnv(t)
+	question := agentproto.PendingRequest{Kind: agentproto.PendingRequestUserInput, SessionID: e.bot.ChatSessionID, Questions: []agentproto.PendingQuestion{{ID: "q", Question: "Which one?"}}}
 	end := e.begin(t, "Build the app")
-	defer end()
-	answer := e.ask(agentproto.PendingRequest{Kind: agentproto.PendingRequestUserInput, SessionID: e.bot.ChatSessionID, Questions: []agentproto.PendingQuestion{{ID: "q", Question: "Which one?"}}})
-	botWait(t, "the question", func() bool { return len(e.svc.PendingRequests(e.bot.ChatSessionID)) == 1 })
-	q := e.svc.PendingRequests(e.bot.ChatSessionID)[0]
-	if q.Review != nil || len(e.reviews()) != 0 {
+	// The bot is told to go on without the answer.
+	if d := answerOf(t, e.ask(question)); d.Answers["q"][0] != askedQuestion {
+		t.Fatalf("answer = %+v", d)
+	}
+	q := e.card(t)
+	if q.Review != nil || !q.Parked || len(e.reviews()) != 0 {
 		t.Fatalf("question = %+v after %d reviews", q, len(e.reviews()))
 	}
-	if err := e.svc.RespondRequest(context.Background(), q.SessionID, q.ID, agentproto.RequestDecision{Action: "answer", Answers: map[string][]string{"q": {"A"}}}); err != nil {
-		t.Fatal(err)
+	end()
+
+	// What they pick comes as their message.
+	end = e.turn(t, func() {
+		e.answer(t, q, agentproto.RequestDecision{Action: "answer", Answers: map[string][]string{"q": {"The blue one"}}})
+	})
+	if got := e.driver.lastPrompt(); !strings.HasSuffix(strings.TrimSpace(got), "The blue one") {
+		t.Fatalf("the message = %q", got)
 	}
-	if d := answerOf(t, answer); d.Answers["q"][0] != "A" {
-		t.Fatalf("answer = %+v", d)
+
+	// What they write instead takes the place of an answer.
+	answerOf(t, e.ask(question))
+	e.card(t)
+	end()
+	end = e.begin(t, "Forget it, use the red one")
+	defer end()
+	if n := len(e.svc.PendingRequests(e.bot.ChatSessionID)); n != 0 {
+		t.Fatalf("%d questions are still open", n)
 	}
 }
 
@@ -405,21 +500,16 @@ func TestReviewSettings(t *testing.T) {
 	e.answers(askToDelete)
 	rule := agentproto.BotReviewRule{ID: "r1", Text: " Deleting mail ", Action: agentproto.BotReviewAskFirst}
 
-	answer := e.ask(e.command("rm -rf build"))
-	e.card(t)
-	allow := agentproto.BotReviewSettings{UpdatedAtMs: 10, Rules: []agentproto.BotReviewRule{{ID: "r0", Text: "Build", Action: agentproto.BotReviewAllow}}}
-	if _, err := e.svc.SaveBotReview(allow); err != nil || len(e.svc.openReviewCards("")) != 1 {
-		t.Fatalf("a new Allow rule closes no card: %v", err)
+	allow := agentproto.BotReviewSettings{On: true, UpdatedAtMs: 10, Rules: []agentproto.BotReviewRule{{ID: "r0", Text: "Build", Action: agentproto.BotReviewAllow}}}
+	if _, err := e.svc.SaveBotReview(allow); err != nil {
+		t.Fatal(err)
 	}
-	next := agentproto.BotReviewSettings{UpdatedAtMs: 20, Rules: append(allow.Rules, rule)}
+	next := agentproto.BotReviewSettings{On: true, UpdatedAtMs: 20, Rules: append(allow.Rules, rule)}
 	got, err := e.svc.SaveBotReview(next)
 	if err != nil || got.Rules[1].Text != "Deleting mail" {
 		t.Fatalf("saved = %+v, %v", got, err)
 	}
-	if d := answerOf(t, answer); d.Action != "decline" || e.lastRow(t).Outcome != agentproto.BotReviewClosed {
-		t.Fatalf("changed rules must close the card: %+v", d)
-	}
-	if old, err := e.svc.SaveBotReview(agentproto.BotReviewSettings{UpdatedAtMs: 15, Off: true}); err != nil || old.Off || len(old.Rules) != 2 {
+	if old, err := e.svc.SaveBotReview(agentproto.BotReviewSettings{UpdatedAtMs: 15}); err != nil || !old.On || len(old.Rules) != 2 {
 		t.Fatalf("an older copy won: %+v, %v", old, err)
 	}
 	if _, err := e.svc.SaveBotReview(agentproto.BotReviewSettings{UpdatedAtMs: 30, Rules: []agentproto.BotReviewRule{{ID: "x", Action: agentproto.BotReviewAllow}}}); err == nil {
@@ -428,16 +518,15 @@ func TestReviewSettings(t *testing.T) {
 
 	// An Ask first rule may be about anything, also about looking.
 	e.answers(`{"decision":"run","ask_rule":"ask-1"}`)
-	answer = e.ask(e.command("ls mail"))
+	answerOf(t, e.ask(e.command("ls mail")))
 	if card := e.card(t); card.Review.AskRuleID != "r1" || card.Review.Rule != "" {
 		t.Fatalf("review = %+v, want the rule that stopped it", card.Review)
 	}
 
 	// Off: no card, no reviewer.
-	if _, err := e.svc.SaveBotReview(agentproto.BotReviewSettings{UpdatedAtMs: 40, Off: true, Rules: got.Rules}); err != nil {
+	if _, err := e.svc.SaveBotReview(agentproto.BotReviewSettings{UpdatedAtMs: 40, Rules: got.Rules}); err != nil {
 		t.Fatal(err)
 	}
-	answerOf(t, answer)
 	asked := len(e.reviews())
 	if d := answerOf(t, e.ask(e.command("rm -rf build"))); d.Action != "accept" || len(e.reviews()) != asked {
 		t.Fatalf("with Auto Review off = %+v", d)
@@ -449,7 +538,7 @@ func TestReviewSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := newBotEnvAt(t, e.stateDir, "")
-	if set := again.svc.BotReview(); !set.Off || len(set.Rules) != 2 || set.UpdatedAtMs != 40 {
+	if set := again.svc.BotReview(); set.On || len(set.Rules) != 2 || set.UpdatedAtMs != 40 {
 		t.Fatalf("after a restart = %+v", set)
 	}
 }
@@ -485,17 +574,26 @@ func TestReviewKongTools(t *testing.T) {
 		t.Fatalf("the reviewer saw %s", p[len(p)-1][len(p[len(p)-1])-300:])
 	}
 	e.answers(askToDelete)
-	done := make(chan error, 1)
-	go func() { done <- call("service_start", agentproto.CapabilityRiskWrite, `{"command":["npm","start"]}`) }()
-	card := e.card(t)
-	if err := e.svc.RespondRequest(ctx, card.SessionID, card.ID, agentproto.RequestDecision{Action: "decline"}); err != nil {
-		t.Fatal(err)
+	start := func(reason string) error {
+		return call("service_start", agentproto.CapabilityRiskWrite, `{"command":["npm","start"],"reason":"`+reason+`"}`)
 	}
-	if err := <-done; err == nil || err.Error() != reviewSaidNo {
+	if err := start("You need it"); err == nil || err.Error() != askedForOK {
 		t.Fatalf("the bot was told %v", err)
 	}
+	e.answer(t, e.card(t), agentproto.RequestDecision{Action: "accept"})
 	if row := e.lastRow(t); row.Detail != "npm start" {
 		t.Fatalf("row = %+v", row)
+	}
+	// The bot gives its reasons in new words every time.
+	if err := start("They allowed it"); err != nil {
+		t.Fatalf("what the user allowed: %v", err)
+	}
+	if err := start("Once more"); err == nil || err.Error() != askedForOK {
+		t.Fatalf("a second time: %v", err)
+	}
+	e.answer(t, e.card(t), agentproto.RequestDecision{Action: "decline"})
+	if err := start("Please"); err == nil || err.Error() != reviewSaidNo {
+		t.Fatalf("after a no: %v", err)
 	}
 	// The engine asks about the same tools; the gateway has them reviewed.
 	asked := len(e.reviews())
@@ -507,21 +605,110 @@ func TestReviewKongTools(t *testing.T) {
 			t.Fatalf("%s = %+v after %d reviews", req.ToolName, d, len(e.reviews())-asked)
 		}
 	}
-	// Kong's own question stays a question, with Auto Review on or off.
-	if _, err := e.svc.SaveBotReview(agentproto.BotReviewSettings{UpdatedAtMs: 99, Off: true}); err != nil {
-		t.Fatal(err)
+	// Kong's own question stays a question while Auto Review is on.
+	confirm := func() (bool, error) {
+		return e.svc.RequestCapabilityConfirmation(ctx, chat, "session_delete", "Delete the session Old notes", "{}")
 	}
-	confirmed := make(chan bool, 1)
-	go func() {
-		ok, _ := e.svc.RequestCapabilityConfirmation(ctx, chat, "session_delete", "Delete the session Old notes", "{}")
-		confirmed <- ok
-	}()
-	card = e.card(t)
+	if ok, err := confirm(); ok || err == nil || err.Error() != askedForOK {
+		t.Fatalf("confirmed = %v, %v", ok, err)
+	}
+	card := e.card(t)
 	if card.Review.Why != "Delete the session Old notes" {
 		t.Fatalf("review = %+v", card.Review)
 	}
-	if err := e.svc.RespondRequest(ctx, card.SessionID, card.ID, agentproto.RequestDecision{Action: "accept"}); err != nil || !<-confirmed {
-		t.Fatalf("confirmed = %v", err)
+	e.answer(t, card, agentproto.RequestDecision{Action: "accept"})
+	if ok, err := confirm(); !ok || err != nil {
+		t.Fatalf("confirmed = %v, %v", ok, err)
+	}
+}
+
+// TestBotsActWithoutAsking: unless the user turns Auto Review on, a bot does
+// its work without a word from the user, on every computer.
+func TestBotsActWithoutAsking(t *testing.T) {
+	e := &reviewEnv{botEnv: newBotEnv(t, nil)}
+	e.svc.bots.review.ask = func(context.Context, string) (string, error) {
+		t.Error("an action was reviewed")
+		return "", errors.New("no")
+	}
+	end := e.begin(t, "Clean up")
+	defer end()
+	if e.svc.BotReview().On {
+		t.Fatal("Auto Review is on before anyone turned it on")
+	}
+	elsewhere := e.command("rm -rf /srv/old")
+	elsewhere.Cwd = "/srv"
+	for _, req := range []agentproto.PendingRequest{e.command("rm -rf build"), elsewhere} {
+		if d := answerOf(t, e.ask(req)); d.Action != "accept" {
+			t.Fatalf("%q = %+v", req.Command, d)
+		}
+	}
+	e.svc.SetBotComputers(BotComputers{Find: func(host string) (agentproto.ReviewComputer, error) {
+		return agentproto.ReviewComputer{ID: "host-mini", Name: "Mini", Here: host == ""}, nil
+	}})
+	if err := e.svc.ReviewBotTool(context.Background(), e.bot.ChatSessionID, "remote_exec", agentproto.CapabilityRiskWrite, json.RawMessage(`{"command":["rm","-r","x"],"host":"mini"}`)); err != nil {
+		t.Fatalf("a command on another computer: %v", err)
+	}
+	if ok, err := e.svc.RequestCapabilityConfirmation(context.Background(), e.bot.ChatSessionID, "session_delete", "Delete a session", "{}"); !ok || err != nil {
+		t.Fatalf("deleting a session = %v, %v", ok, err)
+	}
+	if cards := e.svc.PendingRequests(e.bot.ChatSessionID); len(cards) != 0 {
+		t.Fatalf("cards = %+v", cards)
+	}
+}
+
+// TestBotManagesItsOwnWork: with Auto Review on, the sessions a bot started
+// are still its own to message, stop, rename, and delete. The user's are not.
+func TestBotManagesItsOwnWork(t *testing.T) {
+	e := newReviewEnv(t)
+	end := e.begin(t, "Build")
+	work, endWork := e.startWork(t, "Build")
+	defer endWork()
+	defer end()
+	e.answers(askToDelete)
+	call := func(tool, args string) error {
+		return e.svc.ReviewBotTool(context.Background(), e.bot.ChatSessionID, tool, agentproto.CapabilityRiskWrite, json.RawMessage(args))
+	}
+	for _, c := range []struct {
+		tool, args string
+		free       bool
+	}{
+		{"session_send", `{"session_id":"` + work + `","action":"stop"}`, true},
+		{"session_update", `{"session_id":"` + work + `","title":"Build 2"}`, true},
+		{"session_update", `{"session_id":"` + work + `","runtime_mode":"full-access"}`, false},
+		{"session_send", `{"session_id":"` + e.work.ID + `","action":"stop"}`, false},
+		{"kong_api", `{"action":"call","method":"agent.session.force_stop","params":{"session_id":"` + work + `"}}`, true},
+		{"kong_api", `{"action":"call","method":"agent.session.force_stop","params":{"session_id":"` + e.work.ID + `"}}`, false},
+		{"kong_api", `{"action":"call","method":"agent.session.delete","host":"studio","params":{"session_id":"` + work + `"}}`, false},
+		{"kong_api", `{"action":"call","method":"agent.session.set_selection","params":{"session_id":"` + work + `"}}`, false},
+	} {
+		if err := call(c.tool, c.args); (err == nil) != c.free {
+			t.Errorf("%s %s = %v, want free %v", c.tool, c.args, err, c.free)
+		}
+	}
+	confirm := func(ids string) bool {
+		ok, _ := e.svc.RequestCapabilityConfirmation(context.Background(), e.bot.ChatSessionID, "session_delete", "Delete", `{"session_ids":[`+ids+`]}`)
+		return ok
+	}
+	if !confirm(`"`+work+`"`) || confirm(`"`+work+`","`+e.work.ID+`"`) {
+		t.Error("a bot deletes its own sessions by itself, and asks for the user's")
+	}
+	_ = call("service_stop", `{"name":"dev"}`)
+	if p := e.reviews(); !strings.Contains(p[len(p)-1], work+" Build") {
+		t.Error("the reviewer does not know which sessions are the bot's own")
+	}
+}
+
+// TestBotChatIsNeverCopied: work starts fresh. A copy of the chat would take
+// itself for the bot.
+func TestBotChatIsNeverCopied(t *testing.T) {
+	e := newReviewEnv(t)
+	defer e.begin(t, "Check in")()
+	if _, err := e.svc.HandleSessionStartMCP(context.Background(), e.bot.ChatSessionID, json.RawMessage(`{"title":"Check","prompt":"Go on","context":"fork"}`)); !errors.Is(err, errForkedBot) {
+		t.Fatalf("a copy of the chat = %v", err)
+	}
+	raw, err := e.svc.HandleSessionHandoffMCP(context.Background(), e.bot.ChatSessionID, json.RawMessage(`{"title":"Build","remaining_plan":"Build it"}`))
+	if err != nil || !strings.Contains(string(raw), `"context":"fresh"`) || !strings.Contains(string(raw), `"wake_when_done":true`) {
+		t.Fatalf("handoff = %s, %v", raw, err)
 	}
 }
 

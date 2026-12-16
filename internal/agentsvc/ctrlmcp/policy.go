@@ -487,7 +487,7 @@ func builtInServiceToolDecls() []ToolDecl {
 			Name:          ToolServiceStart,
 			Domain:        "service",
 			Action:        "start",
-			Description:   "Start a long-running process (dev server, watcher, database, worker) that must survive the agent going idle. Detached services are owned by the session and are not killed when the provider process is reclaimed. Use this instead of a raw background shell command for anything that should keep running across turns.",
+			Description:   "Start a long-running process (dev server, watcher, database, worker) that must survive the agent going idle. Detached services are owned by the session and are not killed when the provider process is reclaimed. Use this instead of a raw background shell command for anything that should keep running across turns. A bot also starts a long command that ends by itself this way: Kong wakes it when the command ends.",
 			Risk:          agentproto.CapabilityRiskWrite,
 			CLIExposed:    true,
 			InputSchema:   schemaServiceStart,

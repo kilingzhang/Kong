@@ -7263,6 +7263,10 @@
      "networkProtocol": {
       "type": "string"
      },
+     "parked": {
+      "description": "Parked is set on a request of a bot, which goes on without the answer. The answer starts it again.",
+      "type": "boolean"
+     },
      "permissions": {
       "properties": {
        "macosSummary": {
@@ -7375,10 +7379,6 @@
          }
         },
         "type": "object"
-       },
-       "expires_at_ms": {
-        "description": "ExpiresAtMs is when the card closes by itself, 0 for never.",
-        "type": "integer"
        },
        "rule": {
         "description": "Rule is what Always allow saves. Empty when there is no rule to offer.",

@@ -41916,6 +41916,30 @@ func (msgs Messages) ProxyManualSave() string {
 	return Catalog.Format(msgs.locale, "proxyManualSave", nil)
 }
 
+// SysNotifScriptDoneFmt says "“{title}” finished"
+// in the language the app shows.
+func SysNotifScriptDoneFmt(title string) string {
+	return In(i18n.Locale()).SysNotifScriptDoneFmt(title)
+}
+
+// SysNotifScriptDoneFmt says "“{title}” finished"
+// in the language of msgs.
+func (msgs Messages) SysNotifScriptDoneFmt(title string) string {
+	return Catalog.Format(msgs.locale, "sysNotifScriptDoneFmt", map[string]any{"title": title})
+}
+
+// SysNotifScriptFailedFmt says "“{title}” failed"
+// in the language the app shows.
+func SysNotifScriptFailedFmt(title string) string {
+	return In(i18n.Locale()).SysNotifScriptFailedFmt(title)
+}
+
+// SysNotifScriptFailedFmt says "“{title}” failed"
+// in the language of msgs.
+func (msgs Messages) SysNotifScriptFailedFmt(title string) string {
+	return Catalog.Format(msgs.locale, "sysNotifScriptFailedFmt", map[string]any{"title": title})
+}
+
 // SysNotifSessionWakeDoneFmt says "Session “{title}” completed"
 // in the language the app shows.
 func SysNotifSessionWakeDoneFmt(title string) string {
@@ -47570,21 +47594,21 @@ func (msgs Messages) BotsReview() string {
 	return Catalog.Format(msgs.locale, "botsReview", nil)
 }
 
-// BotsReviewDesc says "Checks what your Bots are about to do. Most of it runs by itself. What needs your OK shows a card in the chat."
+// BotsReviewDesc says "Your Bots are checked before they act. Most of it runs by itself, and they ask you in the chat about the rest."
 // in the language the app shows.
 func BotsReviewDesc() string { return In(i18n.Locale()).BotsReviewDesc() }
 
-// BotsReviewDesc says "Checks what your Bots are about to do. Most of it runs by itself. What needs your OK shows a card in the chat."
+// BotsReviewDesc says "Your Bots are checked before they act. Most of it runs by itself, and they ask you in the chat about the rest."
 // in the language of msgs.
 func (msgs Messages) BotsReviewDesc() string {
 	return Catalog.Format(msgs.locale, "botsReviewDesc", nil)
 }
 
-// BotsReviewOffDesc says "Your Bots act without a check. Your custom rules are kept and not used."
+// BotsReviewOffDesc says "Your Bots act on their own, without asking. Turn this on to have them checked first."
 // in the language the app shows.
 func BotsReviewOffDesc() string { return In(i18n.Locale()).BotsReviewOffDesc() }
 
-// BotsReviewOffDesc says "Your Bots act without a check. Your custom rules are kept and not used."
+// BotsReviewOffDesc says "Your Bots act on their own, without asking. Turn this on to have them checked first."
 // in the language of msgs.
 func (msgs Messages) BotsReviewOffDesc() string {
 	return Catalog.Format(msgs.locale, "botsReviewOffDesc", nil)
@@ -47728,6 +47752,26 @@ func BotsReviewRulesFull(count int) string { return In(i18n.Locale()).BotsReview
 // in the language of msgs.
 func (msgs Messages) BotsReviewRulesFull(count int) string {
 	return Catalog.Format(msgs.locale, "botsReviewRulesFull", map[string]any{"count": count})
+}
+
+// BotsAskWrite says "Write your answer below"
+// in the language the app shows.
+func BotsAskWrite() string { return In(i18n.Locale()).BotsAskWrite() }
+
+// BotsAskWrite says "Write your answer below"
+// in the language of msgs.
+func (msgs Messages) BotsAskWrite() string {
+	return Catalog.Format(msgs.locale, "botsAskWrite", nil)
+}
+
+// BotsAskWriteInstead says "Or write your own answer below"
+// in the language the app shows.
+func BotsAskWriteInstead() string { return In(i18n.Locale()).BotsAskWriteInstead() }
+
+// BotsAskWriteInstead says "Or write your own answer below"
+// in the language of msgs.
+func (msgs Messages) BotsAskWriteInstead() string {
+	return Catalog.Format(msgs.locale, "botsAskWriteInstead", nil)
 }
 
 // BotsReviewAllow says "Allow"
@@ -47992,14 +48036,26 @@ func (msgs Messages) BotsReviewAlwaysSaves(rule string) string {
 	return Catalog.Format(msgs.locale, "botsReviewAlwaysSaves", map[string]any{"rule": rule})
 }
 
-// BotsReviewClosesAt says "Closes at {time} if you don't answer"
+// BotsReviewAllowedMessage says "I allowed this once: {what}\n\nDo it now, exactly as it was, then go on with what was left."
 // in the language the app shows.
-func BotsReviewClosesAt(time_ string) string { return In(i18n.Locale()).BotsReviewClosesAt(time_) }
+func BotsReviewAllowedMessage(what string) string {
+	return In(i18n.Locale()).BotsReviewAllowedMessage(what)
+}
 
-// BotsReviewClosesAt says "Closes at {time} if you don't answer"
+// BotsReviewAllowedMessage says "I allowed this once: {what}\n\nDo it now, exactly as it was, then go on with what was left."
 // in the language of msgs.
-func (msgs Messages) BotsReviewClosesAt(time_ string) string {
-	return Catalog.Format(msgs.locale, "botsReviewClosesAt", map[string]any{"time": time_})
+func (msgs Messages) BotsReviewAllowedMessage(what string) string {
+	return Catalog.Format(msgs.locale, "botsReviewAllowedMessage", map[string]any{"what": what})
+}
+
+// BotsFormDoneMessage says "I filled in what {name} asked for. Do that step again and go on."
+// in the language the app shows.
+func BotsFormDoneMessage(name string) string { return In(i18n.Locale()).BotsFormDoneMessage(name) }
+
+// BotsFormDoneMessage says "I filled in what {name} asked for. Do that step again and go on."
+// in the language of msgs.
+func (msgs Messages) BotsFormDoneMessage(name string) string {
+	return Catalog.Format(msgs.locale, "botsFormDoneMessage", map[string]any{"name": name})
 }
 
 // BotsReviewAllowedOnce says "Allowed once"
@@ -48418,11 +48474,11 @@ func (msgs Messages) BotsAccessNever() string {
 	return Catalog.Format(msgs.locale, "botsAccessNever", nil)
 }
 
-// BotsAccessFreeNote says "Your Bots work here by themselves. Auto-review checks what they do."
+// BotsAccessFreeNote says "Your Bots work here by themselves."
 // in the language the app shows.
 func BotsAccessFreeNote() string { return In(i18n.Locale()).BotsAccessFreeNote() }
 
-// BotsAccessFreeNote says "Your Bots work here by themselves. Auto-review checks what they do."
+// BotsAccessFreeNote says "Your Bots work here by themselves."
 // in the language of msgs.
 func (msgs Messages) BotsAccessFreeNote() string {
 	return Catalog.Format(msgs.locale, "botsAccessFreeNote", nil)

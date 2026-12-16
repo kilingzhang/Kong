@@ -278,8 +278,9 @@ func TestBotsUsageChart(t *testing.T) {
 	}
 }
 
-// TestCustomRules walks Auto-review on the Bots page: add a rule, change it,
-// delete it, and switch the whole thing off, which hides the rules and keeps them.
+// TestCustomRules walks Auto-review on the Bots page: switch it on, which shows
+// the rules, add one, change it, delete it, and switch the whole thing off,
+// which hides the rules and keeps them.
 func TestCustomRules(t *testing.T) {
 	for _, lang := range []string{"en", "zh-Hans"} {
 		host := newFakeHost()
@@ -308,6 +309,13 @@ func TestCustomRules(t *testing.T) {
 				out = append(out, r.Action+":"+r.Text)
 			}
 			return strings.Join(out, " | ")
+		}
+		if bh.list.Review.On || tt.HasText(tx.BotsReviewRulesNote()) || !tt.HasText(tx.BotsReviewOffDesc()) {
+			t.Fatalf("bots act without asking until the user wants a check: texts=%v", tt.Texts())
+		}
+		click(tx.BotsReview())
+		if !bh.list.Review.On || !tt.HasText(tx.BotsReviewRulesNote()) {
+			t.Fatalf("switched on: %+v, texts=%v", bh.list.Review, tt.Texts())
 		}
 		saveSettingsShot(tt, "bots-review-rules-"+lang+".png")
 		tt.SetSize(390, 1000)
@@ -357,7 +365,7 @@ func TestCustomRules(t *testing.T) {
 		}
 
 		click(tx.BotsReview())
-		if got := bh.list.Review; !got.Off || len(got.Rules) != 2 || tt.HasText(tx.BotsReviewRulesNote()) || !tt.HasText(tx.BotsReviewOffDesc()) {
+		if got := bh.list.Review; got.On || len(got.Rules) != 2 || tt.HasText(tx.BotsReviewRulesNote()) || !tt.HasText(tx.BotsReviewOffDesc()) {
 			t.Fatalf("switched off: %+v, texts=%v", got, tt.Texts())
 		}
 		saveSettingsShot(tt, "bots-review-off-"+lang+".png")

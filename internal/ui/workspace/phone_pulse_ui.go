@@ -194,7 +194,7 @@ func (w *Controller) phonePulseUnreadSessions(skip map[string]struct{}) []agentp
 	visible := w.host.MobileVisibleSessions()
 	var unread []agentproto.Session
 	for _, sess := range visible {
-		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() || sess.IsBotChat() {
+		if sess.ArchivedAt != nil || sess.SettledAt != nil || sess.IsHiddenChild() {
 			continue
 		}
 		if !sess.HasUnread || sess.HasActiveWork() || sess.Status == "running" {

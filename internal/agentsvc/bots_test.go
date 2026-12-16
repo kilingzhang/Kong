@@ -459,7 +459,7 @@ func TestBotBlockLanguageAndPrimary(t *testing.T) {
 	if strings.Contains(got, "Write to the user in") || strings.Contains(got, "primary bot") {
 		t.Fatalf("another bot is told about things that are not its own:\n%s", got)
 	}
-	mustContain(t, "every bot's block", got, "You can do anything the user can do in Kong with kong_api", "When an action is refused, do not try it again")
+	mustContain(t, "every bot's block", got, "You can do anything the user can do in Kong with kong_api", "never wait for the user.", "do not try it again or get the same result another way")
 }
 
 func TestTurnOriginAndRefsForPrompt(t *testing.T) {

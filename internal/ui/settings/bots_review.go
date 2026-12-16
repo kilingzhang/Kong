@@ -60,13 +60,13 @@ func (s *Controller) botReviewRow(c *ui.Context, p kit.Palette, tx locales.Messa
 	b := s.host.Bots()
 	set := b.Review()
 	desc := tx.BotsReviewDesc()
-	if set.Off {
+	if !set.On {
 		desc = tx.BotsReviewOffDesc()
 	}
 	kit.SettingsRow(c, p, tx.BotsReview(), desc, func() {
-		on := !set.Off
+		on := set.On
 		kit.SettingsSwitchKeyed(c.Key("bots-review"), &on).Label(tx.BotsReview()).Disabled(!b.AnyLoaded()).OnChange(func() {
-			set.Off = !on
+			set.On = on
 			s.saveBotReview(tx, set)
 		})
 	})
@@ -77,7 +77,7 @@ func (s *Controller) botReviewRow(c *ui.Context, p kit.Palette, tx locales.Messa
 func (s *Controller) renderBotReviewRules(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {
 	b := s.host.Bots()
 	set := b.Review()
-	if set.Off || !b.AnyLoaded() {
+	if !set.On || !b.AnyLoaded() {
 		return
 	}
 	st := &s.Bots.Review

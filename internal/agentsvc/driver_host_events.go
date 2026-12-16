@@ -115,14 +115,13 @@ func (s *Service) codexWorkSessionIDs(now time.Time) []string {
 		return nil
 	}
 	active := s.activeSessionIDs(now)
-	counts, _ := s.pendingCountsBySession()
 	snap := s.store.Snapshot()
 	ids := make([]string, 0, 4)
 	for _, sess := range snap.Sessions {
 		if sess.ArchivedAt != nil || sess.ActiveEngine() != agentproto.EngineCodex {
 			continue
 		}
-		if sess.Status == "running" || s.isTurnActive(sess.ID) || counts[sess.ID].total > 0 {
+		if sess.Status == "running" || s.isTurnActive(sess.ID) || s.WaitsOnUser(sess.ID) {
 			ids = append(ids, sess.ID)
 			continue
 		}

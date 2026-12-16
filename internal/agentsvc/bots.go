@@ -70,6 +70,9 @@ type botsMetaDoc struct {
 	DeviceAsks []botDeviceAsk                       `json:"device_asks,omitempty"`
 	// Handovers are the steps bots asked the user to do in their browser, oldest first.
 	Handovers []*botHandover `json:"handovers,omitempty"`
+	// Asks are the approvals and questions that wait for the user, and the
+	// answers bots have not heard of yet, oldest first.
+	Asks []botAsk `json:"asks,omitempty"`
 	// Notices is what the user was told and has not seen, by bot ID.
 	Notices map[string]*botNotice `json:"notices,omitempty"`
 	// Usage is bot ID -> "YYYY-MM-DD" -> source -> tokens.
@@ -129,6 +132,7 @@ func (s *Service) initBots() {
 	s.loadBotRoutines()
 	s.recoverBots()
 	s.moveOldBots(old, metaJSON)
+	s.restoreBotAsks()
 	s.startBotEngine()
 }
 
@@ -644,6 +648,7 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 		s.diagEvent("agent", "bots.files_remove_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
 	}
 	s.deleteBotMemory(b.ID)
+	s.closeBotAsks(agentproto.BotReviewClosed, func(a botAsk) bool { return a.BotID == b.ID })
 	s.clearBotNotice(b.ID)
 
 	m.mu.Lock()
@@ -698,6 +703,7 @@ func (s *Service) NewBotChat(ctx context.Context, botID string) error {
 	if _, err := s.ClearSessionContext(ctx, b.ChatSessionID); err != nil {
 		return err
 	}
+	s.closeBotAsks(agentproto.BotReviewClosed, func(a botAsk) bool { return a.WorkID == b.ChatSessionID })
 	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
 		Module:    agentproto.SchedulerModuleBot,
 		EventKind: agentproto.BotEventNewChat,

@@ -42,7 +42,7 @@ func (a *Controller) renderBotCard(c *ui.Context, args botTimelineRowArgs, card 
 	el := kit.RenderBotCard(c, card.key).Padding(13, 15, 14, 15).Gap(11)
 	kit.FadeIn(c, el, a.Host.AgentMotionDisabled(c) || args.Item.SchedulerEvent == nil || !a.botCardIsNew(c, args.Item.SchedulerEvent.CreatedAtMs))
 	el.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Gap(11).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(11).AlignItems(ui.Center).Hidden(card.title == "").Children(func() {
 			if card.lead != nil {
 				card.lead()
 			}
@@ -73,7 +73,7 @@ func (a *Controller) renderBotCard(c *ui.Context, args botTimelineRowArgs, card 
 			}
 			botCardLine(c, icon, card.ended, size, tone)
 		case card.buttons != nil:
-			ui.Row(c.Key("buttons")).Gap(8).Wrap().AlignItems(ui.Center).Children(card.buttons)
+			ui.Row(c.Key("buttons")).FillWidth().MinWidth(0).Gap(8).Wrap().AlignItems(ui.Center).Children(card.buttons)
 		}
 		if card.note != "" {
 			botCardLine(c, card.noteIcon, card.note, size-1, tones.Tertiary)
@@ -83,7 +83,9 @@ func (a *Controller) renderBotCard(c *ui.Context, args botTimelineRowArgs, card 
 
 func botCardLine(c *ui.Context, icon kit.IconRef, text string, size float32, tone ui.Color) {
 	ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-		icon.DrawView(c, size-1, tone, 0, true).Shrink(0)
+		if icon != (kit.IconRef{}) {
+			icon.DrawView(c, size-1, tone, 0, true).Shrink(0)
+		}
 		ui.Text(c, text).FontSize(size).LineHeight(1.35).TextColor(tone).MinWidth(0).Shrink(1)
 	})
 }

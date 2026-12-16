@@ -11,8 +11,8 @@ import (
 	"kong/locales"
 )
 
-// The end of a bot's chat: the bot itself while it is busy or waits for the
-// user, and a few things to say in a chat that has just begun.
+// The end of a bot's chat: what it wants from the user, the bot itself while it
+// is busy or waits for them, and a few things to say in a chat that has just begun.
 
 // botWordStays is how long a word about what the bot does stays at least, so
 // quick steps do not make it flicker.
@@ -47,6 +47,7 @@ func (a *Controller) renderBotChatEnd(c *ui.Context, rc *chatPaneRenderCtx) {
 	if rc.Sv.Hydration.Hydrating && !rc.Sv.Hydration.Hydrated && len(rc.Sv.Items) == 0 {
 		return
 	}
+	a.renderBotAsks(c, rc)
 	a.renderBotPresence(c, rc)
 	a.renderBotSuggestions(c, rc)
 }
@@ -55,7 +56,7 @@ func (a *Controller) renderBotChatEnd(c *ui.Context, rc *chatPaneRenderCtx) {
 // the bot rests or its answer is already growing.
 func botWord(tx locales.Messages, doing BotPresence, busy, waits bool) (string, pixelart.BotMood) {
 	switch {
-	case waits:
+	case waits && !busy && doing == BotIdle:
 		return tx.BotsPresenceWaiting(), pixelart.BotNeedsYou
 	case doing == BotWrites:
 		return "", pixelart.BotAtRest
@@ -166,7 +167,7 @@ func (a *Controller) renderBotSuggestions(c *ui.Context, rc *chatPaneRenderCtx) 
 	if e, ok := a.Host.Bots().FindByChat(rc.Sess.ID); !ok || !e.Primary {
 		return
 	}
-	if rc.Sv.ActiveTurnID != "" || rc.Sess.HasActiveWork() || rc.flags.hasMobileOutbox || botChatPastFirstRun(rc.Sv) || !sideChatComposerEmpty(rc.Pv) {
+	if len(rc.Sv.PendingRequests) > 0 || rc.Sv.ActiveTurnID != "" || rc.Sess.HasActiveWork() || rc.flags.hasMobileOutbox || botChatPastFirstRun(rc.Sv) || !sideChatComposerEmpty(rc.Pv) {
 		return
 	}
 	row := ui.Row(c.Key("bot-chat-suggestions-"+rc.Sess.ID)).FillWidth().Wrap().Gap(7).Padding(kit.BotTurnGap, 0, 0, kit.SpeakerSide+kit.SpeakerGap)

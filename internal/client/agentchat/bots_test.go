@@ -302,11 +302,11 @@ func TestAutoReviewIsTheSameOnEveryComputer(t *testing.T) {
 	// What no computer took is not shown as set.
 	h.fail = "agent.bots.review.save"
 	set := c.Review()
-	set.Off = true
+	set.On = true
 	var failed error
 	c.SetReviewAsync(set, func(err error) { failed = err })
-	if failed == nil || c.Review().Off {
-		t.Fatalf("err = %v, off = %v", failed, c.Review().Off)
+	if failed == nil || c.Review().On {
+		t.Fatalf("err = %v, on = %v", failed, c.Review().On)
 	}
 }
 

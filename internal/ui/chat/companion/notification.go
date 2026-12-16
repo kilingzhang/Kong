@@ -57,6 +57,11 @@ func SystemEventNotificationLabel(tx locales.Messages, it *RenderItem) (label, b
 			return tx.SysNotifSessionWakeFailedFmt(subject), "", detail
 		}
 		return tx.SysNotifSessionWakeDoneFmt(subject), "", detail
+	case agentproto.TurnItemSourceScriptEnded:
+		if status == agentproto.SubagentStatusFailed {
+			return tx.SysNotifScriptFailedFmt(title), "", ""
+		}
+		return tx.SysNotifScriptDoneFmt(title), "", ""
 	case agentproto.TurnItemSourceSessionHandoff:
 		subject := firstNonEmptyString(detail, title, strings.TrimSpace(it.Query))
 		return tx.SysNotifSessionHandoffFmt(subject), "", title

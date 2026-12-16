@@ -590,7 +590,7 @@ func (m *turnStallMonitor) evaluateSessionSnapshot(snap stallEvalSnapshot, now t
 		out.untrack = true
 		return out
 	}
-	if s.pendingCountForSession(snap.sessionID) > 0 {
+	if s.WaitsOnUser(snap.sessionID) {
 		out.pauseClock = true
 		return out
 	}

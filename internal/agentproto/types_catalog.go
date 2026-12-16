@@ -555,7 +555,10 @@ type PendingRequest struct {
 	ToolArguments          string              `json:"toolArguments,omitempty"`
 	// Review is set on a request of a bot that Auto Review leaves to the user.
 	Review                 *RequestReview              `json:"review,omitempty"`
-	ForwardedToDispatcher  bool                        `json:"forwardedToDispatcher,omitempty"`
+	// Parked is set on a request of a bot, which goes on without the answer.
+	// The answer starts it again.
+	Parked                 bool                        `json:"parked,omitempty"`
+	ForwardedToDispatcher bool                        `json:"forwardedToDispatcher,omitempty"`
 	HandlerAttribution     string                      `json:"handlerAttribution,omitempty"`
 	SubagentSessionID      string                      `json:"subagentSessionId,omitempty"`
 	SubagentTitle          string                      `json:"subagentTitle,omitempty"`

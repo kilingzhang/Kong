@@ -25,7 +25,8 @@ const botObserveDelay = 2 * time.Second
 
 // botEngine is the loop's state. Its fields belong to botManager.mu, apart from tickMu.
 type botEngine struct {
-	tickMu sync.Mutex // one look at a time
+	tickMu sync.Mutex             // one look at a time
+	busy   map[string]botBusyTurn // by chat; belongs to tickMu
 	wake   chan struct{}
 
 	observeAt time.Time // when to look at the sessions next; zero for every look
@@ -33,6 +34,9 @@ type botEngine struct {
 	devices   map[string]*botDeviceState
 	runTimes  []botRunTime // the last hour's runs, oldest first
 	checking  map[string]bool
+	// allowed lists sessions with something the user allowed that no turn
+	// knows of yet, from before a restart.
+	allowed []string
 	// cut holds the turns a restart cut off until the first look. It is the
 	// map of the saved state, so a chat the user writes in first drops out.
 	cut map[string]*botOwnTurn
@@ -43,8 +47,9 @@ type botRunTime struct {
 	at        time.Time
 }
 
-// takeRunSlot counts a run against the hourly limits. Callers hold m.mu.
-func (e *botEngine) takeRunSlot(routineID string, now time.Time) bool {
+// takeRunSlot counts a run against the hourly limits: that of all runs, and
+// limit for this one. Callers hold m.mu.
+func (e *botEngine) takeRunSlot(routineID string, limit int, now time.Time) bool {
 	kept := e.runTimes[:0]
 	mine := 0
 	for _, r := range e.runTimes {
@@ -56,7 +61,7 @@ func (e *botEngine) takeRunSlot(routineID string, now time.Time) bool {
 		}
 	}
 	e.runTimes = kept
-	if len(kept) >= agentproto.MaxBotRunsPerHour || mine >= agentproto.MaxBotRoutineRunsPerHour {
+	if len(kept) >= agentproto.MaxBotRunsPerHour || mine >= limit {
 		return false
 	}
 	e.runTimes = append(e.runTimes, botRunTime{routineID, now})
@@ -132,7 +137,11 @@ func (s *Service) tickBots(now time.Time) time.Time {
 	if m.closed || len(m.bots) == 0 {
 		// Nobody is looking, so the first bot starts by taking stock.
 		m.engine.sessions.known = false
+		closed := m.closed
 		m.mu.Unlock()
+		if !closed {
+			s.tendBotAsks(now) // work here can belong to a bot on another computer
+		}
 		return now.Add(botEngineMaxSleep)
 	}
 	// A change was just noted: its burst is looked at once it is over.
@@ -142,6 +151,7 @@ func (s *Service) tickBots(now time.Time) time.Time {
 	}
 	m.mu.Unlock()
 
+	s.tendBotAsks(now)
 	s.goOnWithCutTurns()
 	if observe {
 		events := s.observeBotSessions(now)
@@ -153,7 +163,7 @@ func (s *Service) tickBots(now time.Time) time.Time {
 	s.tendBotRuns(now)
 	s.sendDueBotAlerts(now)
 
-	next := now.Add(botEngineMaxSleep)
+	next := now.Add(s.tendBusyChats())
 	sooner := func(at time.Time) {
 		if !at.IsZero() && at.Before(next) {
 			next = at

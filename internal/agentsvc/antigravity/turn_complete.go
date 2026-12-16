@@ -551,7 +551,7 @@ func (d *Driver) runAntigravityOutOfTurnMonitor(
 	defer outCancel()
 
 	nextDelay := func() time.Duration {
-		if d.svc.PendingCountForSession(ts.sessionID) > 0 {
+		if d.svc.WaitsOnUser(ts.sessionID) {
 			return agyOutOfTurnBusyRecheckInterval
 		}
 		ts.mu.Lock()
@@ -613,7 +613,7 @@ func (d *Driver) runAntigravityOutOfTurnMonitor(
 			resetTimer(nextDelay())
 
 		case <-timer.C:
-			if d.svc.PendingCountForSession(ts.sessionID) > 0 {
+			if d.svc.WaitsOnUser(ts.sessionID) {
 				ts.touchActivity()
 				resetTimer(agyOutOfTurnBusyRecheckInterval)
 				continue
@@ -655,7 +655,7 @@ func (d *Driver) runAntigravityOutOfTurnMonitor(
 			if client != nil {
 				client.FlushNotifs()
 			}
-			if ts.hasOpenForegroundTools() || d.svc.PendingCountForSession(ts.sessionID) > 0 {
+			if ts.hasOpenForegroundTools() || d.svc.WaitsOnUser(ts.sessionID) {
 				resetTimer(nextDelay())
 				continue
 			}

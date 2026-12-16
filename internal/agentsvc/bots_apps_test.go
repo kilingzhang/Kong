@@ -183,7 +183,7 @@ func TestBotAddsProgramsOnlyWithTheUser(t *testing.T) {
 	e := newAppEnv(t)
 	defer e.begin(t, "Add my notes server")()
 	if err := e.svc.storeBotReview(func(s agentproto.BotReviewSettings) (agentproto.BotReviewSettings, error) {
-		s.Off = true
+		s.On = true
 		return s, nil
 	}); err != nil {
 		t.Fatal(err)

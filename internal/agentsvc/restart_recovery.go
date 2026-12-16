@@ -290,7 +290,7 @@ func (s *Service) ResumeRestartedSessions(ctx context.Context) int {
 		if !sessionEligibleForServerRestartContinue(sess) {
 			continue
 		}
-		if s.hasQueuedTurns(sess.ID) || s.hasPendingRequests(sess.ID) {
+		if s.hasQueuedTurns(sess.ID) || s.WaitsOnUser(sess.ID) {
 			continue
 		}
 		candidates = append(candidates, sess)
@@ -330,10 +330,6 @@ func sessionEligibleForServerRestartContinue(sess agentproto.Session) bool {
 		}
 	}
 	return true
-}
-
-func (s *Service) hasPendingRequests(sessionID string) bool {
-	return len(s.PendingRequests(sessionID)) > 0
 }
 
 func (s *Service) resetRestartContinuationOnManualTurn(sessionID string) {

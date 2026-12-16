@@ -57,30 +57,6 @@ func TestBotReviewRules(t *testing.T) {
 	}
 }
 
-func TestBotReviewLoosensOnly(t *testing.T) {
-	ask := BotReviewRule{ID: "1", Text: "x", Action: BotReviewAskFirst}
-	allow := BotReviewRule{ID: "2", Text: "y", Action: BotReviewAllow}
-	edited := allow
-	edited.Text = "z"
-	set := func(rules ...BotReviewRule) BotReviewSettings { return BotReviewSettings{Rules: rules} }
-	for _, tc := range []struct {
-		name     string
-		from, to BotReviewSettings
-		want     bool
-	}{
-		{"nothing", set(ask), set(ask), true},
-		{"one more Allow", set(ask), set(ask, allow), true},
-		{"one more Ask first", set(allow), set(allow, ask), false},
-		{"an edit", set(allow), set(edited), false},
-		{"one less", set(ask, allow), set(allow), false},
-		{"off", set(ask), BotReviewSettings{Off: true, Rules: []BotReviewRule{ask}}, false},
-	} {
-		if got := tc.from.LoosensOnly(tc.to); got != tc.want {
-			t.Errorf("%s = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 func TestBotChatsAreAlwaysReviewed(t *testing.T) {
 	chat := Session{BotID: "bot_1", Lineage: SessionLineage{Kind: LineageKindBot}, RuntimeMode: RuntimeModeReviewed}
 	work := Session{BotID: "bot_1", RuntimeMode: RuntimeModeReviewed}

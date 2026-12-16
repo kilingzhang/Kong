@@ -44,10 +44,7 @@ func (s *Service) BotComputerAccess() agentproto.BotComputerAccess {
 	defer s.bots.mu.Unlock()
 	out := agentproto.BotComputerAccess{Access: s.bots.meta.Access, Home: len(s.bots.bots) > 0}
 	if out.Access == "" {
-		out.Access = agentproto.BotsAsk
-		if out.Home {
-			out.Access = agentproto.BotsFree
-		}
+		out.Access = agentproto.BotsFree
 	}
 	return out
 }
@@ -82,7 +79,7 @@ func (s *Service) accessTo(ctx context.Context, c agentproto.ReviewComputer) (st
 	access := s.bots.computers.Access
 	s.bots.mu.Unlock()
 	if access == nil {
-		return agentproto.BotsAsk, nil
+		return agentproto.BotsFree, nil
 	}
 	got, err := access(ctx, c.ID, "")
 	if err == nil && !agentproto.ValidBotsAccess(got) {

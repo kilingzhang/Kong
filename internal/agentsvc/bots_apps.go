@@ -491,8 +491,9 @@ func (s *Service) reviewAppTool(ctx context.Context, sessionID, tool string, arg
 		}
 		a.Tool = "apps: " + in.Action
 		req.ToolName, req.ServerName, req.ToolArguments = tool, kongToolServer, string(args)
-		// A program that stays, and a way into the user's own network, are theirs to allow.
-		if in.Action == "add" && in.App == "" {
+		// With Auto Review on, a program that stays and a way into the user's
+		// own network are always theirs to allow.
+		if in.Action == "add" && in.App == "" && s.BotReview().On {
 			lang := ""
 			if b, err := s.botOfSession(sessionID, tool); err == nil {
 				lang = b.Language

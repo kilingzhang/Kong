@@ -465,7 +465,9 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 			if sess.ID != "" {
 				sv = a.State.EnsureSessionView(sess.ID)
 			}
-			a.Host.Approvals().RenderDockedUserInput(c, a.approvalDeckArgs(AgentComposerDeckArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sv: sv}))
+			if !sess.IsBotChat() { // a bot asks in the chat
+				a.Host.Approvals().RenderDockedUserInput(c, a.approvalDeckArgs(AgentComposerDeckArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Sv: sv}))
+			}
 			// Setup banners block the next send, so they sit just above the input
 			// where the user reads and acts, instead of at the top of a long
 			// transcript that scrolls out of view while the session is active.
