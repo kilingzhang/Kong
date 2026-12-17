@@ -32,20 +32,52 @@ func (d *Driver) ListHooks(ctx context.Context, cwds []string, threadID string) 
 }
 
 func (d *Driver) listHooksWithClient(ctx context.Context, client hooksProtocolClient, cwds []string, threadID string) (agentproto.HooksListResult, error) {
-	rpcCtx, cancel := context.WithTimeout(ctx, hooksRPCTimeout)
-	defer cancel()
-
-	params := protocol.HooksListParams{
-		Cwds: d.resolveHookQueryCwds(cwds),
-	}
-	if tid := strings.TrimSpace(threadID); tid != "" {
-		params.ThreadID = &tid
-	}
-	resp, err := client.HooksList(rpcCtx, params)
+	resp, err := d.queryHooksList(ctx, client, cwds, threadID)
 	if err != nil {
 		return agentproto.HooksListResult{}, err
 	}
 	return convertProtocolHooksList(resp), nil
+}
+
+// queryHooksList enforces Codex's hooks/list mutual-exclusion rule: threadId and
+// cwds cannot be sent together. It uses threadId when the thread is loaded (or
+// when no cwds exist) and falls back to cwds when the thread is unloaded.
+func (d *Driver) queryHooksList(ctx context.Context, client hooksProtocolClient, cwds []string, threadID string) (protocol.HooksListResponse, error) {
+	var resolvedCwds []string
+	if d != nil {
+		resolvedCwds = d.resolveHookQueryCwds(cwds)
+	}
+	tid := strings.TrimSpace(threadID)
+
+	useThread := tid != "" && ((d != nil && d.IsThreadLoaded(tid)) || len(resolvedCwds) == 0)
+	if useThread {
+		rpcCtx, cancel := context.WithTimeout(ctx, hooksRPCTimeout)
+		resp, err := client.HooksList(rpcCtx, protocol.HooksListParams{ThreadID: &tid})
+		cancel()
+		if err == nil {
+			return resp, nil
+		}
+		if !isHookThreadUnavailableError(err) || len(resolvedCwds) == 0 {
+			return protocol.HooksListResponse{}, err
+		}
+		if d != nil {
+			d.unmarkThreadLoaded(tid)
+		}
+	}
+
+	rpcCtx, cancel := context.WithTimeout(ctx, hooksRPCTimeout)
+	defer cancel()
+	return client.HooksList(rpcCtx, protocol.HooksListParams{Cwds: resolvedCwds})
+}
+
+func isHookThreadUnavailableError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "thread not found") ||
+		strings.Contains(msg, "not loaded") ||
+		strings.Contains(msg, "invalid thread id")
 }
 
 // ListHooksWithProcess exposes client RPC cleanly using *protocol.Client.
@@ -77,15 +109,7 @@ func (d *Driver) TrustHooks(ctx context.Context, cwds []string, threadID string,
 }
 
 func (d *Driver) trustHooksWithClient(ctx context.Context, client hooksProtocolClient, cwds []string, threadID string, targets []agentproto.HookTrustTarget, all bool) (agentproto.HooksListResult, error) {
-	resolvedCwds := d.resolveHookQueryCwds(cwds)
-	listParams := protocol.HooksListParams{Cwds: resolvedCwds}
-	if tid := strings.TrimSpace(threadID); tid != "" {
-		listParams.ThreadID = &tid
-	}
-	rpcCtx, cancel := context.WithTimeout(ctx, hooksRPCTimeout)
-	defer cancel()
-
-	current, err := client.HooksList(rpcCtx, listParams)
+	current, err := d.queryHooksList(ctx, client, cwds, threadID)
 	if err != nil {
 		return agentproto.HooksListResult{}, err
 	}
@@ -207,22 +231,28 @@ func (d *Driver) resolveHookQueryCwds(cwds []string) []string {
 	if len(out) > 0 || d == nil || d.svc == nil {
 		return out
 	}
-	for _, proj := range d.svc.StoreSnapshot().Projects {
-		root := strings.TrimSpace(proj.RootPath)
-		if root == "" {
-			continue
-		}
-		clean := filepath.Clean(root)
-		if seen[clean] {
-			continue
-		}
-		if info, err := os.Stat(clean); err != nil || !info.IsDir() {
-			continue
-		}
-		seen[clean] = true
-		out = append(out, clean)
-		if len(out) >= maxTrackedHookProjectN {
-			break
+	projects := d.svc.StoreSnapshot().Projects
+	for _, wantSystem := range []bool{false, true} {
+		for _, proj := range projects {
+			if proj.IsSystem() != wantSystem {
+				continue
+			}
+			root := strings.TrimSpace(proj.RootPath)
+			if root == "" {
+				continue
+			}
+			clean := filepath.Clean(root)
+			if seen[clean] {
+				continue
+			}
+			if info, err := os.Stat(clean); err != nil || !info.IsDir() {
+				continue
+			}
+			seen[clean] = true
+			out = append(out, clean)
+			if len(out) >= maxTrackedHookProjectN {
+				return out
+			}
 		}
 	}
 	return out

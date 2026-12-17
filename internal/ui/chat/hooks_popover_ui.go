@@ -67,23 +67,30 @@ func (a *Controller) agentBlockHooksTarget(blk *kit.UIBlock, pv *PaneView) (sid,
 		}
 		cwd = strings.TrimSpace(proj.RootPath)
 	}
+	sid = pathfmt.NormalizeServerID(sid)
+	engine = a.effectivePaneEngine(blk, pv)
 	if blk.SessionID != "" {
 		entSID, raw := kit.SplitServerEntityID(blk.SessionID)
 		if entSID != gateway.LocalServerID && sid == gateway.LocalServerID {
-			sid = entSID
+			sid = pathfmt.NormalizeServerID(entSID)
 		}
 		rawSessionID = raw
 		if sess, ok := a.AgentFindSession(blk.SessionID); ok {
-			threadID = strings.TrimSpace(sess.ActiveNativeThreadID())
-			if cwd == "" && sess.ProjectID != "" {
+			if engine != "" {
+				threadID = strings.TrimSpace(sess.NativeThreadIDForEngine(engine))
+			}
+			if threadID == "" && (engine == "" || strings.EqualFold(engine, sess.ActiveEngine())) {
+				threadID = strings.TrimSpace(sess.ActiveNativeThreadID())
+			}
+			if wt := strings.TrimSpace(sess.WorktreePath); wt != "" {
+				cwd = wt
+			} else if cwd == "" && sess.ProjectID != "" {
 				if proj, ok := a.AgentFindProject(sess.ProjectID); ok {
 					cwd = strings.TrimSpace(proj.RootPath)
 				}
 			}
 		}
 	}
-	sid = pathfmt.NormalizeServerID(sid)
-	engine = a.effectivePaneEngine(blk, pv)
 	return sid, engine, rawSessionID, cwd, threadID
 }
 
@@ -291,17 +298,19 @@ func (a *Controller) renderAgentHooksPopover(
 		if a.gwMgr != nil {
 			gen = a.gwMgr.ServerGenFor(sid)
 		}
-		st := a.ensureHooksTargetState(agentHooksCacheKey(sid, engine, cwd), gen)
-		if !st.Loaded && !st.Loading && st.Err == "" {
-			a.agentRefreshHooksForPane(blk, pv)
-		}
-
 		baseReq := agentHooksRPCRequest{
 			serverID:     sid,
 			engine:       engine,
 			rawSessionID: rawSessionID,
 			cwd:          cwd,
 			threadID:     threadID,
+		}
+		st := a.ensureHooksTargetState(agentHooksCacheKey(sid, engine, cwd), gen)
+		if !st.Loaded && !st.Loading && st.Err == "" {
+			listReq := baseReq
+			listReq.method = "provider.hooks.list"
+			listReq.isList = true
+			a.agentRunHooksRPC(listReq)
 		}
 		hooks := agentchat.UniqueHooks(st.Result)
 		pendingTargets := agentchat.PendingTrustTargets(st.Result)

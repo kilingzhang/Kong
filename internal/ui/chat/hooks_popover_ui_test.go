@@ -310,3 +310,41 @@ func TestDesktopHooksPopoverRenders11HooksScrollableAndStates(t *testing.T) {
 		t.Fatalf("expected loading message, texts=%v", tt.Texts())
 	}
 }
+
+func TestAgentBlockHooksTargetUsesEngineThreadAndWorktreeCwd(t *testing.T) {
+	host := &slashPopupTestHost{fakeChatHost: newFakeChatHost()}
+	ctrl, _ := newTestChatController(host.fakeChatHost)
+	ctrl.Host = host
+	blk := &kit.UIBlock{
+		ID:        "blk-hook-target",
+		Kind:      kit.BlockKindAgentChat,
+		SessionID: "@host-a/sess-1",
+	}
+	host.layout.Blocks[blk.ID] = blk
+	ctrl.State.Index = agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{
+			{ID: "@host-a/proj-1", Name: "Repo", RootPath: "/srv/repo"},
+		},
+		Sessions: []agentproto.Session{
+			{
+				ID:           "@host-a/sess-1",
+				ProjectID:    "@host-a/proj-1",
+				WorktreePath: "/srv/repo-wt",
+				UserSelection: agentproto.ExecutionProfile{
+					Driver: agentproto.DriverClaude,
+				},
+				ProviderThreads: []agentproto.ProviderThreadBinding{
+					{Ref: "pt-1", Driver: agentproto.DriverClaude, NativeThreadID: "claude-thr-1"},
+				},
+				ActiveThreadRef: "pt-1",
+			},
+		},
+	}
+
+	pv := ctrl.State.EnsurePaneView(blk.ID)
+	pv.PickerUI.EngineOverride = agentproto.EngineCodex
+	sid, engine, rawSessionID, cwd, threadID := ctrl.agentBlockHooksTarget(blk, pv)
+	if sid != "host-a" || engine != agentproto.EngineCodex || rawSessionID != "sess-1" || cwd != "/srv/repo-wt" || threadID != "" {
+		t.Fatalf("got (%q, %q, %q, %q, %q), want (host-a, codex, sess-1, /srv/repo-wt, \"\")", sid, engine, rawSessionID, cwd, threadID)
+	}
+}
