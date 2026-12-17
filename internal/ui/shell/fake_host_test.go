@@ -51,6 +51,7 @@ type fakeHost struct {
 		key  ui.Key
 	}
 	residentRD    []TrayRemoteDesktopItem
+	stateDir      string
 	triageItems   []TrayTriageItem
 	triageTotal   int
 	triageActions []TrayTriageAction
@@ -205,7 +206,7 @@ func (f *fakeHost) UpdaterMarkdownTones(_ *ui.Theme, p kit.Palette) MarkdownTone
 func (f *fakeHost) TrayServerSnapshot() TrayServerSnapshot { return f.serverSnap }
 func (f *fakeHost) LaunchEnv() LaunchEnvSnapshot           { return f.launchEnv }
 func (f *fakeHost) RenderEnv() RenderEnvSnapshot           { return f.renderEnv }
-func (f *fakeHost) ServerStateDir() string                 { return "" }
+func (f *fakeHost) ServerStateDir() string                 { return f.stateDir }
 func (f *fakeHost) RecoverAfterUIUpdateDrop(uint64)        {}
 func (f *fakeHost) ShowDevicesSettings()                   {}
 func (f *fakeHost) CreateServerPairing()                   {}

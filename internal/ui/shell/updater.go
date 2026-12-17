@@ -110,7 +110,12 @@ type UpdaterState struct {
 	Gen              uint64
 	OpCancel         context.CancelFunc
 	Timer            *time.Timer
+	RestartTimer     *time.Timer
 	ResumeOff        func()
+	LockOff          func()
+	ScreenLocked     bool
+	IdleTime         func() time.Duration // nil asks the system
+	FailedVersion    string
 	LastCheck        time.Time
 	StartupCheck     bool
 	MdOptsLight      *markdown.Options
@@ -169,6 +174,7 @@ func (ctl *Controller) StartUpdaterRuntime() {
 			})
 		})
 	}
+	ctl.watchScreenLock()
 	ctl.Updater.StartupCheck = true
 	ctl.rescheduleAutoUpdateTimer()
 }
@@ -184,9 +190,17 @@ func (ctl *Controller) StopUpdaterRuntime() {
 		ctl.Updater.OpCancel()
 		ctl.Updater.OpCancel = nil
 	}
+	if ctl.Updater.RestartTimer != nil {
+		ctl.Updater.RestartTimer.Stop()
+		ctl.Updater.RestartTimer = nil
+	}
 	if ctl.Updater.ResumeOff != nil {
 		ctl.Updater.ResumeOff()
 		ctl.Updater.ResumeOff = nil
+	}
+	if ctl.Updater.LockOff != nil {
+		ctl.Updater.LockOff()
+		ctl.Updater.LockOff = nil
 	}
 }
 
@@ -486,11 +500,9 @@ func (ctl *Controller) downloadAndStageUpdate() {
 			ctl.Updater.StagedVersion = cand.Version
 			ctl.Updater.ProgressPct = 100
 			ctl.refreshUpdaterChrome()
-			if ctl.Updater.ApplyWhenIdle && !ctl.host.HasActiveLocalAgentTurn() {
-				ctl.relaunchForUpdate()
-				return
+			if !ctl.applyStagedUpdate() {
+				ctl.postUpdatePillForPhase()
 			}
-			ctl.postUpdatePillForPhase()
 		})
 	}()
 }
@@ -502,6 +514,7 @@ func (ctl *Controller) relaunchForUpdate() {
 		return
 	}
 	ctl.host.FlushComposerDraftsNow()
+	ctl.saveUpdateReturn()
 	ctl.StopUpdaterRuntime()
 	ctl.host.AllowQuitBeforeRelaunch()
 	ctl.updateBackend().Relaunch()
@@ -534,11 +547,10 @@ func (ctl *Controller) AcceptOrInstallUpdate(parent *mygo.Window) {
 func (ctl *Controller) AcceptUpdateWhenIdle(parent *mygo.Window) {
 	switch ctl.Updater.Phase {
 	case UpdatePhaseReady:
-		if !ctl.host.HasActiveLocalAgentTurn() {
-			ctl.relaunchForUpdate()
+		ctl.Updater.ApplyWhenIdle = true
+		if ctl.applyStagedUpdate() {
 			return
 		}
-		ctl.Updater.ApplyWhenIdle = true
 		ctl.refreshUpdaterChrome()
 		ctl.postUpdatePillForPhase()
 	case UpdatePhaseAvailable:

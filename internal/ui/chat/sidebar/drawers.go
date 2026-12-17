@@ -415,7 +415,8 @@ func (s *Controller) renderAgentSettledDrawer(c *ui.Context, sec sidebarSectionA
 }
 
 // RenderFooter draws the sidebar's last row. left has its start, nil for the
-// appearance switch and Open folder.
+// appearance switch and Open folder. The buttons get narrower when the sidebar
+// has no room for all of them, so that none covers another.
 func (s *Controller) RenderFooter(c *ui.Context, t *ui.Theme, p kit.Palette, left func()) {
 	tx := s.h.Tx(c)
 	phoneRoot := s.h.UsesPhoneSessionRoot()
@@ -429,7 +430,11 @@ func (s *Controller) RenderFooter(c *ui.Context, t *ui.Theme, p kit.Palette, lef
 		padTop = 7
 	}
 	disableMotion := kit.MotionDisabled(s.h.Motion(), c)
-	footer := ui.Row(c.Key("sidebar-footer")).Height(barH).Shrink(0).Padding(padTop, 0, 5, 0).
+	gap := float32(4)
+	if phoneRoot {
+		gap = 8
+	}
+	footer := ui.Row(c.Key("sidebar-footer")).Height(barH).Shrink(0).Padding(padTop, 0, 5, 0).Gap(gap).
 		AlignItems(ui.Center)
 	footerIconTone := func(active bool) ui.Color {
 		if phoneRoot {
@@ -445,13 +450,10 @@ func (s *Controller) RenderFooter(c *ui.Context, t *ui.Theme, p kit.Palette, lef
 			ui.Box(c.Key("phone-root-footer-hairline")).Absolute().Left(-14).Right(-14).Top(0).Height(0.5).
 				Background(p.Border.Alpha(0.65)).IgnoreInput(true)
 		}
-		leftRow := ui.Row(c.Key("sidebar-footer-left")).Grow(1).MinWidth(buttonSize).Gap(4).AlignItems(ui.Center)
-		leftRow.Children(func() {
-			if left != nil {
-				left()
-				return
-			}
-			appBtn := ui.ButtonBase(c.Key("sidebar-theme-toggle")).Size(buttonSize, buttonSize).Radius(btnRadius).Center().
+		if left != nil {
+			left()
+		} else {
+			appBtn := ui.ButtonBase(c.Key("sidebar-theme-toggle")).Size(buttonSize, buttonSize).MinWidth(0).Shrink(1).Radius(btnRadius).Center().
 				Label(tx.SidebarToggleAppearance()).Tooltip(tx.SidebarToggleAppearance())
 			if appBtn.Pressed() {
 				appBtn.Background(p.Pressed)
@@ -477,105 +479,99 @@ func (s *Controller) RenderFooter(c *ui.Context, t *ui.Theme, p kit.Palette, lef
 			})
 
 			s.renderSidebarOpenFolderButton(c, p, tx, buttonSize, btnRadius, disableMotion, footerIconTone)
+		}
+		ui.Spacer(c)
+
+		if s.h.IsDesktopPlatform() {
+			s.h.DrainCreationMain()
+			if !phoneRoot {
+				s.h.RenderSidebarUpdateButton(c, t, p, tx)
+			}
+		}
+
+		feedbackOpen, hasPendingCrash := s.h.FeedbackState()
+		fbLabel := tx.SidebarSendFeedback()
+		if hasPendingCrash {
+			fbLabel = tx.FeedbackSidebarCrashTooltip()
+		}
+		fbBtn := ui.ButtonBase(c.Key("sidebar-feedback-btn")).Size(buttonSize, buttonSize).MinWidth(0).Shrink(1).Radius(btnRadius).Center().
+			Label(fbLabel).Tooltip(fbLabel)
+		if fbBtn.Pressed() || feedbackOpen {
+			fbBtn.Background(p.Pressed)
+		} else if kit.TouchHover(c, fbBtn) {
+			fbBtn.Background(p.Hover)
+		}
+		kit.ApplyTouchPressScale(c, fbBtn, 0.92, disableMotion)
+		fbBtn.Children(func() {
+			kit.FeedbackIcon.StandardView(c, footerIconTone(kit.TouchHover(c, fbBtn) || fbBtn.Pressed() || feedbackOpen))
+			if hasPendingCrash {
+				ui.Box(c.Key("sidebar-feedback-crash-dot")).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).
+					Background(p.Warning).IgnoreInput(true)
+			}
+		})
+		kit.BindTouchClick(c, fbBtn, func() {
+			s.h.TouchHapticSelection(c)
+			s.h.SetCompactSidebarOpen(false)
+			s.h.OpenFeedbackDialog(hasPendingCrash)
 		})
 
-		actionGap := float32(4)
-		if phoneRoot {
-			actionGap = 8
-		}
-		desktop := s.h.IsDesktopPlatform()
-		ui.Row(c.Key("sidebar-footer-right")).MinWidth(0).Gap(actionGap).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			if desktop {
-				s.h.DrainCreationMain()
-				if !phoneRoot {
-					s.h.RenderSidebarUpdateButton(c, t, p, tx)
-				}
+		if connInd := s.h.ConnectionsMonitorIndicator(); connInd.Visible {
+			connBtn := ui.ButtonBase(c.Key("sidebar-connections-btn")).Size(buttonSize, buttonSize).MinWidth(0).Shrink(1).Radius(btnRadius).Center().
+				Label(tx.SidebarOpenConnections()).Tooltip(tx.SidebarOpenConnections())
+			if connBtn.Pressed() || connInd.Open {
+				connBtn.Background(p.Pressed)
+			} else if kit.TouchHover(c, connBtn) {
+				connBtn.Background(p.Hover)
 			}
-
-			feedbackOpen, hasPendingCrash := s.h.FeedbackState()
-			fbLabel := tx.SidebarSendFeedback()
-			if hasPendingCrash {
-				fbLabel = tx.FeedbackSidebarCrashTooltip()
-			}
-			fbBtn := ui.ButtonBase(c.Key("sidebar-feedback-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
-				Label(fbLabel).Tooltip(fbLabel)
-			if fbBtn.Pressed() || feedbackOpen {
-				fbBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, fbBtn) {
-				fbBtn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, fbBtn, 0.92, disableMotion)
-			fbBtn.Children(func() {
-				kit.FeedbackIcon.StandardView(c, footerIconTone(kit.TouchHover(c, fbBtn) || fbBtn.Pressed() || feedbackOpen))
-				if hasPendingCrash {
-					ui.Box(c.Key("sidebar-feedback-crash-dot")).Absolute().Top(5).Right(5).Size(6, 6).Radius(3).
-						Background(p.Warning).IgnoreInput(true)
-				}
-			})
-			kit.BindTouchClick(c, fbBtn, func() {
-				s.h.TouchHapticSelection(c)
-				s.h.SetCompactSidebarOpen(false)
-				s.h.OpenFeedbackDialog(hasPendingCrash)
-			})
-
-			if connInd := s.h.ConnectionsMonitorIndicator(); connInd.Visible {
-				connBtn := ui.ButtonBase(c.Key("sidebar-connections-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
-					Label(tx.SidebarOpenConnections()).Tooltip(tx.SidebarOpenConnections())
-				if connBtn.Pressed() || connInd.Open {
-					connBtn.Background(p.Pressed)
-				} else if kit.TouchHover(c, connBtn) {
-					connBtn.Background(p.Hover)
-				}
-				kit.ApplyTouchPressScale(c, connBtn, 0.92, disableMotion)
-				connBtn.Children(func() {
-					kit.NetworkLinksIcon.StandardView(c, footerIconTone(kit.TouchHover(c, connBtn) || connBtn.Pressed() || connInd.Open))
-					if connInd.AnyRelay || connInd.AnyOnline {
-						dotColor := p.Success
-						if connInd.AnyRelay {
-							dotColor = p.Warning
-						}
-						ui.Box(c.Key("sidebar-connections-dot")).Absolute().Bottom(5).Right(5).Size(6, 6).Radius(3).
-							Background(dotColor).IgnoreInput(true)
+			kit.ApplyTouchPressScale(c, connBtn, 0.92, disableMotion)
+			connBtn.Children(func() {
+				kit.NetworkLinksIcon.StandardView(c, footerIconTone(kit.TouchHover(c, connBtn) || connBtn.Pressed() || connInd.Open))
+				if connInd.AnyRelay || connInd.AnyOnline {
+					dotColor := p.Success
+					if connInd.AnyRelay {
+						dotColor = p.Warning
 					}
-				})
-				kit.BindTouchClick(c, connBtn, func() {
-					s.h.TouchHapticSelection(c)
-					s.h.OpenConnectionsMonitor()
-				})
-			}
-
-			usageBtn := ui.ButtonBase(c.Key("sidebar-usage-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
-				Label(tx.SidebarOpenUsage()).Tooltip(tx.SidebarOpenUsage())
-			if usageBtn.Pressed() || s.h.UsageOpen() {
-				usageBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, usageBtn) {
-				usageBtn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, usageBtn, 0.92, disableMotion)
-			usageBtn.Children(func() {
-				kit.UsageIcon.StandardView(c, footerIconTone(kit.TouchHover(c, usageBtn) || usageBtn.Pressed() || s.h.UsageOpen()))
+					ui.Box(c.Key("sidebar-connections-dot")).Absolute().Bottom(5).Right(5).Size(6, 6).Radius(3).
+						Background(dotColor).IgnoreInput(true)
+				}
 			})
-			kit.BindTouchClick(c, usageBtn, func() {
+			kit.BindTouchClick(c, connBtn, func() {
 				s.h.TouchHapticSelection(c)
-				s.h.OpenUsageModal()
+				s.h.OpenConnectionsMonitor()
 			})
+		}
 
-			cfgBtn := ui.ButtonBase(c.Key("sidebar-settings-btn")).Size(buttonSize, buttonSize).Shrink(0).Radius(btnRadius).Center().
-				Label(tx.SidebarOpenSettings()).Tooltip(tx.SidebarOpenSettings())
-			if cfgBtn.Pressed() {
-				cfgBtn.Background(p.Pressed)
-			} else if kit.TouchHover(c, cfgBtn) {
-				cfgBtn.Background(p.Hover)
-			}
-			kit.ApplyTouchPressScale(c, cfgBtn, 0.92, disableMotion)
-			cfgBtn.Children(func() {
-				kit.SettingsIcon.StandardView(c, footerIconTone(kit.TouchHover(c, cfgBtn) || cfgBtn.Pressed()))
-			})
-			kit.BindTouchClick(c, cfgBtn, func() {
-				s.h.TouchHapticSelection(c)
-				s.h.SetCompactSidebarOpen(false)
-				s.h.OpenSettings()
-			})
+		usageBtn := ui.ButtonBase(c.Key("sidebar-usage-btn")).Size(buttonSize, buttonSize).MinWidth(0).Shrink(1).Radius(btnRadius).Center().
+			Label(tx.SidebarOpenUsage()).Tooltip(tx.SidebarOpenUsage())
+		if usageBtn.Pressed() || s.h.UsageOpen() {
+			usageBtn.Background(p.Pressed)
+		} else if kit.TouchHover(c, usageBtn) {
+			usageBtn.Background(p.Hover)
+		}
+		kit.ApplyTouchPressScale(c, usageBtn, 0.92, disableMotion)
+		usageBtn.Children(func() {
+			kit.UsageIcon.StandardView(c, footerIconTone(kit.TouchHover(c, usageBtn) || usageBtn.Pressed() || s.h.UsageOpen()))
+		})
+		kit.BindTouchClick(c, usageBtn, func() {
+			s.h.TouchHapticSelection(c)
+			s.h.OpenUsageModal()
+		})
+
+		cfgBtn := ui.ButtonBase(c.Key("sidebar-settings-btn")).Size(buttonSize, buttonSize).MinWidth(0).Shrink(1).Radius(btnRadius).Center().
+			Label(tx.SidebarOpenSettings()).Tooltip(tx.SidebarOpenSettings())
+		if cfgBtn.Pressed() {
+			cfgBtn.Background(p.Pressed)
+		} else if kit.TouchHover(c, cfgBtn) {
+			cfgBtn.Background(p.Hover)
+		}
+		kit.ApplyTouchPressScale(c, cfgBtn, 0.92, disableMotion)
+		cfgBtn.Children(func() {
+			kit.SettingsIcon.StandardView(c, footerIconTone(kit.TouchHover(c, cfgBtn) || cfgBtn.Pressed()))
+		})
+		kit.BindTouchClick(c, cfgBtn, func() {
+			s.h.TouchHapticSelection(c)
+			s.h.SetCompactSidebarOpen(false)
+			s.h.OpenSettings()
 		})
 	})
 }

@@ -143,7 +143,7 @@ func (s *Controller) renderSidebarOpenFolderButton(
 	if !s.h.IsDesktopPlatform() || s.h.UseTouchUI(c) {
 		return
 	}
-	openFolderBtn := ui.ButtonBase(c.Key("sidebar-open-folder")).Size(buttonSize, buttonSize).Radius(btnRadius).Center().
+	openFolderBtn := ui.ButtonBase(c.Key("sidebar-open-folder")).Size(buttonSize, buttonSize).MinWidth(0).Shrink(1).Radius(btnRadius).Center().
 		Label(tx.WorkbenchOpenFolder()).Tooltip(tx.WorkbenchOpenFolderTooltip())
 	if openFolderBtn.Pressed() {
 		openFolderBtn.Background(p.Pressed)

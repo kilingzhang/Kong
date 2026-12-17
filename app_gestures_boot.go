@@ -580,7 +580,16 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			a.startBotNotices()
 			a.openLastSide()
 		}
-		if !kit.PlatformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.shell().Onboarding.Open || a.shell().Screensaver.Open || len(a.subsystems.pendingOpenFiles) > 0 {
+		showWindow := a.prefs.Interface.ShowOnLaunch
+		if kit.PlatformDesktop && !opts.Canary {
+			if back, updated := a.shell().TakeUpdateReturn(); updated {
+				showWindow = back.Window
+				if back.Screensaver {
+					a.shell().StartScreensaver()
+				}
+			}
+		}
+		if !kit.PlatformDesktop || opts.Canary || showWindow || a.shell().Onboarding.Open || a.shell().Screensaver.Open || len(a.subsystems.pendingOpenFiles) > 0 {
 			a.wsCtrl().OpenMainWindow()
 		} else {
 			a.backgrounded = a.shell().AppIcon.Tray != nil

@@ -20,22 +20,11 @@ func (ctl *Controller) ShowUpdateStatus() {
 	ctl.postUpdatePillForPhase()
 }
 
-// MaybeApplyUpdateWhenIdle relaunches an armed update once every coding
-// session leaves the running/compacting state.
-func (ctl *Controller) MaybeApplyUpdateWhenIdle() {
-	if !ctl.Updater.ApplyWhenIdle || ctl.Updater.Phase != UpdatePhaseReady {
-		return
-	}
-	if ctl.host.HasActiveLocalAgentTurn() {
-		return
-	}
-	ctl.relaunchForUpdate()
-}
-
 func (ctl *Controller) UpdatePreferencesChanged() {
 	ctl.host.Prefs().Updates.Normalize()
 	ctl.host.PreferencesChanged()
 	ctl.rescheduleAutoUpdateTimer()
+	ctl.MaybeApplyUpdateWhenIdle()
 	ctl.refreshUpdaterChrome()
 }
 
@@ -167,8 +156,11 @@ func (ctl *Controller) postUpdatePillForPhase() {
 			ver = ctl.Updater.AvailableVersion
 		}
 		body := tx.UpdatesPillReadyBody()
-		if ctl.Updater.ApplyWhenIdle {
+		switch {
+		case ctl.Updater.ApplyWhenIdle:
 			body = tx.UpdatesPillIdleArmed()
+		case ctl.installsWhileAway():
+			body = tx.UpdatesPillAway()
 		}
 		ctl.HandleActivity(ActivityEvent{
 			ID:          UpdatePillID,
@@ -177,7 +169,7 @@ func (ctl *Controller) postUpdatePillForPhase() {
 			Status:      "success",
 			ActionLabel: tx.UpdatesActionRelaunch(),
 			OnAction:    ctl.relaunchForUpdate,
-			Persist:     true,
+			Persist:     !ctl.Updater.ApplyWhenIdle && !ctl.installsWhileAway(),
 		})
 	case UpdatePhaseError:
 		switch ctl.Updater.ErrKind {
@@ -241,8 +233,11 @@ func (ctl *Controller) UpdateStatusDetail(tx locales.Messages) string {
 		if ver == "" {
 			ver = ctl.Updater.AvailableVersion
 		}
-		if ctl.Updater.ApplyWhenIdle {
+		switch {
+		case ctl.Updater.ApplyWhenIdle:
 			return tx.UpdatesStatusReadyIdle(ver)
+		case ctl.installsWhileAway():
+			return tx.UpdatesStatusReadyAway(ver)
 		}
 		return tx.UpdatesStatusReady(ver)
 	case UpdatePhaseError:
@@ -538,15 +533,15 @@ func (ctl *Controller) RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p k
 		if ver == "" {
 			ver = strings.TrimSpace(ctl.Updater.AvailableVersion)
 		}
-		if ctl.Updater.ApplyWhenIdle {
+		label = tx.SidebarUpdateReady(ver)
+		onClick = ctl.relaunchForUpdate
+		switch {
+		case ctl.Updater.ApplyWhenIdle:
 			label = tx.SidebarUpdateReadyIdle(ver)
-			onClick = ctl.relaunchForUpdate
-		} else if ctl.host.HasActiveLocalAgentTurn() {
-			label = tx.SidebarUpdateReady(ver)
+		case ctl.host.HasActiveLocalAgentTurn():
 			onClick = func() { ctl.AcceptUpdateWhenIdle(ctl.focusedOrMainWindow()) }
-		} else {
-			label = tx.SidebarUpdateReady(ver)
-			onClick = ctl.relaunchForUpdate
+		case ctl.installsWhileAway():
+			label = tx.SidebarUpdateReadyAway(ver)
 		}
 	case UpdatePhaseError:
 		if ctl.Updater.ErrKind != UpdateErrInstall || ctl.Updater.Candidate == nil {
@@ -563,7 +558,7 @@ func (ctl *Controller) RenderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p k
 	}
 
 	disableMotion := ctl.host.MotionDisabled(c)
-	btn := ui.ButtonBase(c.Key("sidebar-update-btn")).Size(32, 32).Radius(8).Center().
+	btn := ui.ButtonBase(c.Key("sidebar-update-btn")).Size(32, 32).MinWidth(0).Shrink(1).Radius(8).Center().
 		Label(label).Tooltip(label)
 	if !disableMotion {
 		btn.Transition(ui.ElementTransition{

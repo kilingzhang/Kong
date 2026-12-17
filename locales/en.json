@@ -2681,6 +2681,14 @@
       }
     }
   },
+  "updatesStatusReadyAway": "Kong {version} is ready and installs by itself while you're away",
+  "@updatesStatusReadyAway": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
   "updatesStatusDevDisabled": "Automatic updates are only available in packaged Kong.app builds",
   "updatesStatusErrorCheck": "Could not check for updates: {detail}",
   "@updatesStatusErrorCheck": {
@@ -2723,8 +2731,8 @@
     }
   },
   "updatesAutoLabel": "Automatic updates",
-  "updatesAutoDesc": "Choose how Kong checks for and downloads new releases from GitHub.",
-  "updatesAutoDownload": "Automatically download updates",
+  "updatesAutoDesc": "Automatic installation restarts Kong only while you're away and nothing is running.",
+  "updatesAutoDownload": "Install automatically",
   "updatesAutoNotify": "Check and notify me",
   "updatesAutoManual": "Check manually",
   "updatesChannelLabel": "Update channel",
@@ -2778,6 +2786,7 @@
   },
   "updatesPillReadyBody": "Your coding sessions won't be lost",
   "updatesPillIdleArmed": "Update armed for idle restart",
+  "updatesPillAway": "Installs by itself while you're away",
   "updatesPillErrorTitle": "Update failed",
   "updatesPillDevTitle": "Updates unavailable in preview build",
   "sidebarUpdateAvailable": "Kong {version} available — Click to download",
@@ -2809,6 +2818,14 @@
   },
   "sidebarUpdateReadyIdle": "Kong {version} ready (will restart when idle) — Click to restart now",
   "@sidebarUpdateReadyIdle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarUpdateReadyAway": "Kong {version} ready (installs while you're away). Click to restart now",
+  "@sidebarUpdateReadyAway": {
     "placeholders": {
       "version": {
         "type": "String"

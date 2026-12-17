@@ -13220,6 +13220,18 @@ func (msgs Messages) UpdatesStatusReadyIdle(version string) string {
 	return Catalog.Format(msgs.locale, "updatesStatusReadyIdle", map[string]any{"version": version})
 }
 
+// UpdatesStatusReadyAway says "Kong {version} is ready and installs by itself while you're away"
+// in the language the app shows.
+func UpdatesStatusReadyAway(version string) string {
+	return In(i18n.Locale()).UpdatesStatusReadyAway(version)
+}
+
+// UpdatesStatusReadyAway says "Kong {version} is ready and installs by itself while you're away"
+// in the language of msgs.
+func (msgs Messages) UpdatesStatusReadyAway(version string) string {
+	return Catalog.Format(msgs.locale, "updatesStatusReadyAway", map[string]any{"version": version})
+}
+
 // UpdatesStatusDevDisabled says "Automatic updates are only available in packaged Kong.app builds"
 // in the language the app shows.
 func UpdatesStatusDevDisabled() string { return In(i18n.Locale()).UpdatesStatusDevDisabled() }
@@ -13368,21 +13380,21 @@ func (msgs Messages) UpdatesAutoLabel() string {
 	return Catalog.Format(msgs.locale, "updatesAutoLabel", nil)
 }
 
-// UpdatesAutoDesc says "Choose how Kong checks for and downloads new releases from GitHub."
+// UpdatesAutoDesc says "Automatic installation restarts Kong only while you're away and nothing is running."
 // in the language the app shows.
 func UpdatesAutoDesc() string { return In(i18n.Locale()).UpdatesAutoDesc() }
 
-// UpdatesAutoDesc says "Choose how Kong checks for and downloads new releases from GitHub."
+// UpdatesAutoDesc says "Automatic installation restarts Kong only while you're away and nothing is running."
 // in the language of msgs.
 func (msgs Messages) UpdatesAutoDesc() string {
 	return Catalog.Format(msgs.locale, "updatesAutoDesc", nil)
 }
 
-// UpdatesAutoDownload says "Automatically download updates"
+// UpdatesAutoDownload says "Install automatically"
 // in the language the app shows.
 func UpdatesAutoDownload() string { return In(i18n.Locale()).UpdatesAutoDownload() }
 
-// UpdatesAutoDownload says "Automatically download updates"
+// UpdatesAutoDownload says "Install automatically"
 // in the language of msgs.
 func (msgs Messages) UpdatesAutoDownload() string {
 	return Catalog.Format(msgs.locale, "updatesAutoDownload", nil)
@@ -13576,6 +13588,16 @@ func (msgs Messages) UpdatesPillIdleArmed() string {
 	return Catalog.Format(msgs.locale, "updatesPillIdleArmed", nil)
 }
 
+// UpdatesPillAway says "Installs by itself while you're away"
+// in the language the app shows.
+func UpdatesPillAway() string { return In(i18n.Locale()).UpdatesPillAway() }
+
+// UpdatesPillAway says "Installs by itself while you're away"
+// in the language of msgs.
+func (msgs Messages) UpdatesPillAway() string {
+	return Catalog.Format(msgs.locale, "updatesPillAway", nil)
+}
+
 // UpdatesPillErrorTitle says "Update failed"
 // in the language the app shows.
 func UpdatesPillErrorTitle() string { return In(i18n.Locale()).UpdatesPillErrorTitle() }
@@ -13640,6 +13662,18 @@ func SidebarUpdateReadyIdle(version string) string {
 // in the language of msgs.
 func (msgs Messages) SidebarUpdateReadyIdle(version string) string {
 	return Catalog.Format(msgs.locale, "sidebarUpdateReadyIdle", map[string]any{"version": version})
+}
+
+// SidebarUpdateReadyAway says "Kong {version} ready (installs while you're away). Click to restart now"
+// in the language the app shows.
+func SidebarUpdateReadyAway(version string) string {
+	return In(i18n.Locale()).SidebarUpdateReadyAway(version)
+}
+
+// SidebarUpdateReadyAway says "Kong {version} ready (installs while you're away). Click to restart now"
+// in the language of msgs.
+func (msgs Messages) SidebarUpdateReadyAway(version string) string {
+	return Catalog.Format(msgs.locale, "sidebarUpdateReadyAway", map[string]any{"version": version})
 }
 
 // SidebarUpdateRetry says "Kong {version} download failed — Click to retry"
