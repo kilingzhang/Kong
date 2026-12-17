@@ -129,6 +129,11 @@ TRANSIENT_NETWORK = (
     "unexpected EOF",
 )
 ASC_ATTEMPTS = 4
+# A new build can be listed as VALID while adding it to a group still says
+# there is no such build (two releases, 2026-12-16 and 2026-12-17).
+BUILD_NOT_READY = "There is no resource of type 'builds'"
+BUILD_WAIT_ATTEMPTS = 10
+BUILD_WAIT_SECONDS = 30
 
 
 def asc(*args, retry=True):
@@ -399,12 +404,25 @@ def group_contains_build(app_id, group_id, internal, build_id):
     )
 
 
+def add_to_group(app_id, group_id, internal, build_id):
+    """Put the build in the group and report whether it is there now. A build
+    just listed as VALID may not be there yet for this call, so wait for it."""
+    for attempt in range(1, BUILD_WAIT_ATTEMPTS + 1):
+        if group_contains_build(app_id, group_id, internal, build_id):
+            return True
+        try:
+            asc("builds", "add-groups", "--build-id", build_id, "--group", group_id)
+        except ReleaseError as error:
+            if attempt == BUILD_WAIT_ATTEMPTS or BUILD_NOT_READY not in str(error):
+                raise
+            print("==> App Store Connect cannot share the build yet; waiting", flush=True)
+            time.sleep(BUILD_WAIT_SECONDS)
+            continue
+        return group_contains_build(app_id, group_id, internal, build_id)
+
+
 def verify_distribution(app_id, group_id, group_name, internal, version, build_number, build_id):
-    member = group_contains_build(app_id, group_id, internal, build_id)
-    if not member:
-        asc("builds", "add-groups", "--build-id", build_id, "--group", group_id)
-        member = group_contains_build(app_id, group_id, internal, build_id)
-    if not member:
+    if not add_to_group(app_id, group_id, internal, build_id):
         raise ReleaseError(f"The build is not a member of TestFlight group {group_name!r}.")
 
     if internal:
