@@ -213,7 +213,9 @@ func (s *Controller) buildSidebarSessionRowElement(
 			selBg := ui.Box(c.Key("sidebar-active-glide-" + keyPrefix + sess.ID)).
 				Absolute().Fill().ZIndex(-1).Radius(rc.sessRadius).IgnoreInput(true)
 			kit.PaintSidebarSelection(rc.t, rc.p, rc.flags.glass, selBg)
-			kit.ApplySharedSelectionMatch(c, selBg, sidebarSelectionMatchKey{})
+			if !strings.HasPrefix(keyPrefix, "work-sess-") || s.shelves.WorkingExpanded {
+				kit.ApplySharedSelectionMatch(c, selBg, sidebarSelectionMatchKey{})
+			}
 		}
 		openSession := func() {
 			if suppressClick != nil && suppressClick() {

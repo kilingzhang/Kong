@@ -353,7 +353,7 @@ func (s *Controller) SplitRecentsFamiliesByAge(now time.Time, recents []SessionF
 }
 
 // liftedFamilyKey identifies the drawer view KeepActiveFamilyOutOfFoldedDrawers
-// cached: the buckets it was built from and the family it moved.
+// cached: the buckets it was built from and the family it surfaced.
 type liftedFamilyKey struct {
 	sig       uint64
 	ageMinute int64
@@ -363,12 +363,14 @@ type liftedFamilyKey struct {
 
 // KeepActiveFamilyOutOfFoldedDrawers keeps the open thread in view. When its
 // family would sit in the folded Working or Older drawer, as a new task does
-// the moment it starts running, the family moves to the top of Recents and
-// stays there while the thread is open, even after that drawer unfolds. A
-// thread opened from inside an unfolded drawer stays where it was clicked.
-// KeepActiveSidebarRecentFamilies then returns a moved family to its earlier
-// Recents position, if it had one. The inputs are cached buckets and are left
-// untouched.
+// the moment it starts running, the family also appears at the top of Recents
+// while Working is folded without removing it from Working; once Working
+// unfolds it displays solely inside Working. An Older family moves into Recents
+// and stays there while open even after Older unfolds. A thread opened from
+// inside an unfolded drawer stays where it was clicked.
+// KeepActiveSidebarRecentFamilies then returns a surfaced family to its
+// earlier Recents position, if it had one. The inputs are cached buckets and
+// are left untouched.
 func (s *Controller) KeepActiveFamilyOutOfFoldedDrawers(activeID string, working, recents, older []SessionFamily) ([]SessionFamily, []SessionFamily, []SessionFamily) {
 	sh := s.shelves
 	if activeID == "" {
@@ -377,53 +379,57 @@ func (s *Controller) KeepActiveFamilyOutOfFoldedDrawers(activeID string, working
 	}
 	holds := func(fam SessionFamily) bool { return familyContainsSession(fam, activeID) }
 	famID, fromOlder := "", false
+	var lifted SessionFamily
 	if i := slices.IndexFunc(working, holds); i >= 0 {
 		famID = working[i].Parent.ID
+		lifted = working[i]
 	} else if i := slices.IndexFunc(older, holds); i >= 0 {
 		famID, fromOlder = older[i].Parent.ID, true
+		lifted = older[i]
 	} else {
 		if i := slices.IndexFunc(recents, holds); i < 0 || recents[i].Parent.ID != sh.LiftedFamilyID {
 			sh.LiftedFamilyID = ""
 		}
 		return working, recents, older
 	}
-	folded := !sh.WorkingExpanded
 	if fromOlder {
-		folded = !sh.OlderExpanded
-	}
-	if !folded && sh.LiftedFamilyID != famID {
+		if sh.OlderExpanded && sh.LiftedFamilyID != famID {
+			sh.LiftedFamilyID = ""
+			return working, recents, older
+		}
+		sh.LiftedFamilyID = famID
+	} else {
+		// Keep Working complete: only surface the open running thread in Recents
+		// while Working is folded, and let unfolding show it inside Working.
 		sh.LiftedFamilyID = ""
-		return working, recents, older
+		if sh.WorkingExpanded {
+			return working, recents, older
+		}
 	}
-	sh.LiftedFamilyID = famID
 
 	cache := &sh.SidebarBucketsCache
 	key := liftedFamilyKey{sig: cache.Sig, ageMinute: cache.AgeMinute, familyID: famID, fromOlder: fromOlder}
-	if cache.LiftKey == key {
+	if cache.Valid && cache.LiftKey == key {
 		return cache.LiftWorking, cache.LiftRecents, cache.LiftOlder
 	}
-	from := working
+	outOlder := older
 	if fromOlder {
-		from = older
-	}
-	var lifted SessionFamily
-	rest := make([]SessionFamily, 0, len(from)-1)
-	for i := range from {
-		if from[i].Parent.ID == famID {
-			lifted = from[i]
-		} else {
-			rest = append(rest, from[i])
+		outOlder = make([]SessionFamily, 0, len(older)-1)
+		for i := range older {
+			if older[i].Parent.ID != famID {
+				outOlder = append(outOlder, older[i])
+			}
 		}
 	}
 	liftedRecents := make([]SessionFamily, 0, len(recents)+1)
 	liftedRecents = append(append(liftedRecents, lifted), recents...)
-	cache.LiftKey, cache.LiftRecents = key, liftedRecents
-	if fromOlder {
-		cache.LiftWorking, cache.LiftOlder = working, rest
-	} else {
-		cache.LiftWorking, cache.LiftOlder = rest, older
+	if cache.Valid {
+		cache.LiftKey = key
+		cache.LiftWorking = working
+		cache.LiftRecents = liftedRecents
+		cache.LiftOlder = outOlder
 	}
-	return cache.LiftWorking, cache.LiftRecents, cache.LiftOlder
+	return working, liftedRecents, outOlder
 }
 
 // KeepActiveSidebarRecentFamilies keeps the active family anchored in place while still in Recents.

@@ -259,6 +259,9 @@ func (h *sidebarHost) RemoteHosts() []sidebarui.RemoteHostInfo {
 }
 
 func (h *sidebarHost) ActiveSidebarSessionID() string {
+	if h.a.wsCtrl().UsesPhoneSessionRoot() {
+		return ""
+	}
 	return h.a.chatCtrl().ActiveSidebarSessionID(h.a.wsCtrl().EnsureLayout())
 }
 

@@ -19,6 +19,9 @@ func (s *Controller) RenderBody(c *ui.Context, t *ui.Theme, p kit.Palette, m kit
 	s.shelves.HoveredProjectID = ""
 
 	phoneRoot := s.h.UsesPhoneSessionRoot()
+	if phoneRoot {
+		activeSessionID = ""
+	}
 	searching := strings.TrimSpace(*s.searchQuery) != ""
 	hasProjects := s.h.HasRemoteHosts() || len(s.h.IndexProjects()) > 0
 	// On phone outside active search, keep Search + Filter glass capsules inside

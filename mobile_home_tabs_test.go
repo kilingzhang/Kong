@@ -2123,3 +2123,56 @@ func TestMobileHomePulseLayoutAlignmentAndLongTitleTruncation(t *testing.T) {
 		t.Fatalf("expected row 2 order device -> project -> branch, got host=%+v proj=%+v branch=%+v", hostGame, projVoice, branchDev)
 	}
 }
+
+func TestMobileSessionsWorkingKeepsReturnedRunningSessionInWorkingDrawer(t *testing.T) {
+	a, _, tt, tx := newMobileHomeTestApp(t)
+	nowMs := time.Now().UnixMilli()
+	t38s := nowMs - 38*1000
+	t32m := nowMs - 32*60*1000
+
+	a.wsCtrl().PhoneShell.Tab = kit.PhoneTabSessions
+	a.wsCtrl().PhoneShell.TabAutoSeeded = true
+	a.gwMgr().RecordLocalAgentIndex(agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{
+			{ID: "proj-kong", Name: "Kong", RootPath: "/tmp/kong"},
+		},
+		Sessions: []agentproto.Session{
+			{ID: "sess-rec-0", ProjectID: "proj-kong", Title: "Cloudflare Invoices", Status: "idle", UpdatedAt: nowMs - 31*60*1000},
+			{ID: "sess-rec-1", ProjectID: "proj-kong", Title: "Kong Bots vs Grok", Status: "idle", UpdatedAt: nowMs - 40*60*1000},
+			{ID: "sess-run-2", ProjectID: "proj-kong", Title: "Pull Latest Code", Status: "running", TurnStartedAt: &t32m, UpdatedAt: nowMs - 1000},
+		},
+	})
+	tt.Frame()
+
+	// Open row 2 in Recents (records SidebarRecentPosition=1), start it running, then return to list.
+	clickAccessCenter(t, tt, ui.RoleButton, "Kong Bots vs Grok")
+	if a.wsCtrl().NavA.PhoneOnSessionList {
+		t.Fatal("expected tapping session row to navigate into thread view")
+	}
+	a.chatCtrl().SetAgentSessionStatus("sess-rec-1", "running", "")
+	idx := a.chatCtrl().State.Index
+	for i := range idx.Sessions {
+		if idx.Sessions[i].ID == "sess-rec-1" {
+			idx.Sessions[i].TurnStartedAt = &t38s
+		}
+	}
+	a.chatCtrl().ApplyAgentIndex(idx)
+	a.wsCtrl().ReturnToPhoneSessionList(nil)
+	tt.Frame()
+
+	if tt.HasText("Kong Bots vs Grok") {
+		t.Fatalf("returned running session must stay inside collapsed Working drawer, not Recents; texts=%v", tt.Texts())
+	}
+	if got := (&sidebarHost{a: a}).ActiveSidebarSessionID(); got != "" {
+		t.Fatalf("expected phone session list ActiveSidebarSessionID empty, got %q", got)
+	}
+	clickAccessCenter(t, tt, ui.RoleButton, tx.SidebarWorkingShelf())
+	workHdr, okWork := tt.Find(tx.SidebarWorkingShelf())
+	run1Rect, okRun1 := tt.Find("Kong Bots vs Grok")
+	run2Rect, okRun2 := tt.Find("Pull Latest Code")
+	if !okWork || !okRun1 || !okRun2 || run1Rect.Y <= workHdr.Y || run2Rect.Y <= workHdr.Y {
+		t.Fatalf("expected both running sessions under Working header (work=%.1f run1=%.1f run2=%.1f ok=%v,%v,%v)",
+			workHdr.Y, run1Rect.Y, run2Rect.Y, okWork, okRun1, okRun2)
+	}
+}
