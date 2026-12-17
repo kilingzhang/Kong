@@ -35,7 +35,7 @@ func propDataTables() []string {
 		"node_identity", "peer_nodes", "paired_devices", "configs", "projects", "sessions",
 		"execution_profiles", "drafts", "turn_overlays", "engine_session_states",
 		"scheduled_tasks", "worktree_leases", "liveactivity_devices", "translation_cache",
-		"bots", "bot_memory", "bot_routines", "bot_session_marks",
+		"bots", "bot_routines", "bot_session_marks",
 	}
 }
 

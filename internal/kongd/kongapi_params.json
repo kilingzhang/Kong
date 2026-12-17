@@ -273,11 +273,11 @@
    "check_in": {
     "properties": {
      "every_minutes": {
-      "description": "how often Kong looks at what changed, without a model",
+      "description": "how often it looks by day whether to wake",
       "type": "integer"
      },
-     "full_hours": {
-      "description": "how often the bot takes a full look around",
+     "idle_minutes": {
+      "description": "IdleMinutes is how long it may stay asleep while nothing new happened in the user's sessions. At or under EveryMinutes it wakes at every look. Only the primary bot hears about sessions, so for any other this is how often it wakes.",
       "type": "integer"
      },
      "off": {

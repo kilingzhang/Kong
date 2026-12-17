@@ -117,7 +117,7 @@ func (s *Server) registerKongAPITool(gw *ctrlmcp.Gateway, svc *agentsvc.Service)
 		Risk:          agentproto.CapabilityRiskWrite,
 		CLIExposed:    false,
 		InputSchema:   schemaKongAPI,
-		ExposeToModel: func(sess *agentproto.Session) bool { return sess != nil && sess.IsBotChat() },
+		ExposeToModel: func(sess *agentproto.Session) bool { return sess != nil && sess.ActsAsBot() },
 		ResolveRisk:   kongAPIRisk,
 		TargetCheck:   ctrlmcp.TargetCallerSelf,
 		// Auto Review checks each change, so an engine prompt would ask twice.
@@ -141,7 +141,7 @@ func (s *Server) handleKongAPI(ctx context.Context, svc *agentsvc.Service, sessi
 	// The gateway checks exposure, but a call can reach a handler another
 	// way, so the handler checks the caller again.
 	sess, _, ok := svc.FindSessionAny(sessionID)
-	if !ok || !sess.IsBotChat() {
+	if !ok || !sess.ActsAsBot() {
 		return nil, kongAPIError(ctrlmcp.ErrCodeCapabilityDenied, "kong_api is only for a bot's own chat")
 	}
 	var in kongAPIArgs

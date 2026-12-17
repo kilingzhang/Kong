@@ -171,19 +171,10 @@ CREATE TABLE IF NOT EXISTS bots (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bots_name ON bots(name);
 `
 
-// schemaV7BotMemoryDDL adds bot memory and drops the request decision history
-// that the retired decision design kept and nothing ever wrote.
-const schemaV7BotMemoryDDL = `
-CREATE TABLE IF NOT EXISTS bot_memory (
-    id          TEXT PRIMARY KEY,
-    bot_id      TEXT NOT NULL,
-    saved_by    TEXT NOT NULL,
-    kind        TEXT NOT NULL,
-    text        TEXT NOT NULL,
-    created_ms  INTEGER NOT NULL,
-    updated_ms  INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_bot_memory_bot ON bot_memory(bot_id, kind, updated_ms DESC);
+// schemaV7DDL drops the request decision history that the retired decision
+// design kept and nothing ever wrote. It once also made bot_memory, which
+// bots now keep in files; DropOldBotMemory removes it where it exists.
+const schemaV7DDL = `
 DROP TABLE IF EXISTS request_decisions;
 `
 

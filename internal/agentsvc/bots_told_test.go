@@ -30,13 +30,11 @@ func TestBotHearsWhatChangedInItsBlock(t *testing.T) {
 	}
 
 	env.clock.Advance(2 * time.Hour)
-	told([]string{"<kong_bot_update>", "Now: Monday 2026-12-14 11:00"}, []string{"How you work", "Your rules"})
+	told([]string{"<kong_bot_update>", "Now: Monday 2026-12-14 11:00"}, []string{"How you work", "# SOUL.md"})
 
-	if _, err := env.svc.HandleBotMemory(env.bot.ChatSessionID, []byte(`{"action":"save","kind":"rule","text":"Never book before ten."}`)); err != nil {
-		t.Fatal(err)
-	}
+	writeBotFile(t, env.svc, env.bot.ID, agentproto.BotFileAgents, "# AGENTS.md\n\n- Never book before ten.\n")
 	r := env.addRoutine(t, "Brief", agentproto.BotTrigger{Type: agentproto.BotTriggerSchedule, TimeOfDay: "08:00"})
-	told([]string{"Your rules:\n", "Never book before ten.", "Your routines", "Brief"}, []string{"How you work", "What you know", "No longer there"})
+	told([]string{"# AGENTS.md\n", "Never book before ten.", "Your routines", "Brief"}, []string{"How you work", "# SOUL.md", "No longer there"})
 	told(nil, []string{"Never book", "Brief"})
 
 	if err := env.svc.DeleteBotRoutine(r.ID); err != nil {

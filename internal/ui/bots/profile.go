@@ -1,6 +1,7 @@
 package bots
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -138,6 +139,7 @@ func (ctl *Controller) RenderProfile(c *ui.Context, p kit.Palette, chatSessionID
 					ctl.renderIdentity(c, p, tx, e)
 					ctl.renderPreview(c, p, tx, e)
 					ctl.renderRoutines(c, p, tx, e, st)
+					ctl.renderFiles(c, p, tx, e)
 					ctl.renderNotifications(c, p, tx, e)
 				}
 			})
@@ -459,6 +461,90 @@ func runError(tx locales.Messages, text string) string {
 		return tx.BotsRunErrorPassed()
 	}
 	return text
+}
+
+// renderFiles lists the Bot's files, which are who it is and what it
+// remembers. Each opens beside the chat, where the user can edit it.
+func (ctl *Controller) renderFiles(c *ui.Context, p kit.Palette, tx locales.Messages, e agentchat.BotEntry) {
+	var files, days []string
+	for _, name := range e.Files {
+		if strings.HasPrefix(name, agentproto.BotNotesDir+"/") {
+			days = append(days, name)
+		} else {
+			files = append(files, name)
+		}
+	}
+	if len(e.Files) == 0 {
+		return
+	}
+	// On the phone the profile covers the chat, and so the file.
+	phone := kit.IsPhoneWorkspace(c)
+	open := func(name string) {
+		if phone {
+			ctl.SetProfileOpen(false)
+		}
+		ctl.host.OpenFile(e.ServerID, e.Folder, name)
+	}
+	ui.Column(c.Key("bot-files")).FillWidth().Padding(20, 0, 0, 0).Gap(1).Children(func() {
+		sectionTitle(c, p, tx.BotsFiles(), "")
+		for _, name := range files {
+			row := ctl.fileRow(c, p, "bot-file-"+name, fileTitle(tx, name), name).Disabled(e.Offline)
+			kit.BindTouchClick(c, row, func() {
+				ctl.host.TouchHapticSelection(c)
+				open(name)
+			})
+		}
+		if len(days) > 0 {
+			row := ctl.fileRow(c, p, "bot-file-notes", tx.BotsFileNotes(), agentproto.BotNotesDir+"/").Disabled(e.Offline)
+			ctl.host.AttachAdaptiveMenuButtonLazy(c, p, row, "bot-file-notes-"+pageKey(e), tx.BotsFileNotes(), func() []kit.ActionSheetItem {
+				var items []kit.ActionSheetItem
+				for _, name := range days {
+					day := strings.TrimSuffix(strings.TrimPrefix(name, agentproto.BotNotesDir+"/"), ".md")
+					items = append(items, kit.ActionSheetItem{Label: day, Run: func() { open(name) }})
+				}
+				return items
+			})
+		}
+	})
+}
+
+// fileRow is one file of a Bot: what it holds, and what it is called.
+func (ctl *Controller) fileRow(c *ui.Context, p kit.Palette, key, title, name string) ui.Element {
+	row := ui.ButtonBase(c.Key(key)).Row().FillWidth().MinWidth(0).MinHeight(ctl.host.TouchControlSize(c, 32)).
+		Radius(10).Padding(4, 4).Gap(10).AlignItems(ui.Center).Label(title).Description(name)
+	if row.Pressed() {
+		row.Background(p.Pressed)
+	} else if kit.TouchHover(c, row) {
+		row.Background(p.Hover)
+	}
+	kit.ApplyHoverColorTransition(c, row)
+	row.Children(func() {
+		kit.FileDocIcon.DrawView(c, 15, p.Tertiary, 0, true).Shrink(0)
+		ui.Text(c, title).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+		ui.Text(c, name).FontSize(11.5).Font(ctl.host.MonoFontFamily()).TextColor(p.Tertiary).SingleLine().Shrink(0)
+	})
+	return row
+}
+
+// fileTitle says in the user's words what one of a Bot's files holds.
+func fileTitle(tx locales.Messages, name string) string {
+	switch name {
+	case agentproto.BotFileAgents:
+		return tx.BotsFileAgents()
+	case agentproto.BotFileSoul:
+		return tx.BotsFileSoul()
+	case agentproto.BotFileIdentity:
+		return tx.BotsFileIdentity()
+	case agentproto.BotFileUser:
+		return tx.BotsFileUser()
+	case agentproto.BotFileMemory:
+		return tx.BotsFileMemory()
+	case agentproto.BotFileHeartbeat:
+		return tx.BotsFileHeartbeat()
+	case agentproto.BotFileBootstrap:
+		return tx.BotsFileBootstrap()
+	}
+	return name
 }
 
 // renderNotifications is the switch for a Bot's notifications.

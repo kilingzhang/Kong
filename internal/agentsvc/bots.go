@@ -76,8 +76,9 @@ type botsMetaDoc struct {
 	// Notices is what the user was told and has not seen, by bot ID.
 	Notices map[string]*botNotice `json:"notices,omitempty"`
 	// Usage is bot ID -> "YYYY-MM-DD" -> source -> tokens.
-	Usage   map[string]map[string]map[string]int64 `json:"usage_by_source,omitempty"`
-	CheckIn botCheckInState                        `json:"check_in,omitzero"`
+	Usage map[string]map[string]map[string]int64 `json:"usage_by_source,omitempty"`
+	// CheckIns is each bot's check-ins, by bot ID.
+	CheckIns map[string]*botCheckInState `json:"check_ins,omitempty"`
 	// OwnTurns are the turns under way that bots started themselves, by chat.
 	OwnTurns map[string]*botOwnTurn       `json:"own_turns,omitempty"`
 	Review   agentproto.BotReviewSettings `json:"review,omitzero"`
@@ -164,9 +165,18 @@ func (s *Service) recoverBots() {
 	}
 	m.mu.Unlock()
 	sort.Slice(bots, func(i, j int) bool { return bots[i].ID < bots[j].ID })
+	for _, b := range bots {
+		if !s.bots.files.has(b.ID, agentproto.BotFileAgents, agentproto.BotFileSoul, agentproto.BotFileIdentity) {
+			s.seedBotHome(b, false)
+		}
+		s.moveOldBotFiles(b)
+	}
+	s.moveOldBotMemory(bots)
 	changed := false
 	for _, b := range bots {
-		s.moveBotFilesIntoMemory(b)
+		if b.Primary {
+			s.seedBotHeartbeat(b)
+		}
 		chatID, err := s.repairBotChat(context.Background(), b)
 		if err != nil {
 			s.diagEvent("agent", "bots.chat_repair_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
@@ -426,7 +436,9 @@ func (s *Service) createBot(ctx context.Context, in agentproto.BotUpsertInput) (
 		return agentproto.BotView{}, err
 	}
 	m.mu.Unlock()
+	s.seedBotHome(b, true)
 	if b.Primary {
+		s.seedBotHeartbeat(b)
 		s.startPrimaryBot(b)
 	}
 	s.wakeBotEngine()
@@ -468,6 +480,9 @@ func (s *Service) updateBot(ctx context.Context, in agentproto.BotUpsertInput) (
 	next.UpdatedAt = s.currentTime().UnixMilli()
 	if err := s.storeBot(next); err != nil {
 		return agentproto.BotView{}, err
+	}
+	if next.Name != prev.Name {
+		s.renameBotIdentity(next.ID, next.Name)
 	}
 	s.wakeBotEngine()
 	s.notifyBotsChanged()
@@ -512,9 +527,19 @@ func (s *Service) SetPrimaryBot(botID string) error {
 		}
 	}
 	// A new primary bot starts by taking stock, not with what its predecessor had coming.
-	m.meta.CheckIn = botCheckInState{}
+	for _, st := range m.meta.CheckIns {
+		st.Events, st.UrgentMs, st.NewsMs = nil, 0, 0
+	}
+	var primary agentproto.Bot
+	if b := m.bots[botID]; b != nil {
+		primary = *b
+		m.checkInStateLocked(botID).LastAtMs = 0
+	}
 	err := s.saveBotsLocked()
 	m.mu.Unlock()
+	if primary.ID != "" {
+		s.seedBotHeartbeat(primary)
+	}
 	s.wakeBotEngine()
 	s.notifyBotsChanged()
 	return err
@@ -624,9 +649,8 @@ func (s *Service) BotAvatarImage(botID string) (agentproto.BotAvatarImage, error
 	return out, nil
 }
 
-// DeleteBot removes a bot completely, with its memory, its routines, and the
-// facts about the user it saved for every bot. Its chat is archived and its
-// work stays as ordinary sessions.
+// DeleteBot removes a bot completely, with its files and its routines. Its
+// chat is archived and its work stays as ordinary sessions.
 func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	if s == nil || s.bots == nil {
 		return agentproto.ErrBotNotFound
@@ -643,11 +667,11 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 			return err
 		}
 	}
+	s.deleteCheckInSessions(ctx, b.ID)
 	s.clearBotIDOnSessions(b.ID)
 	if err := m.files.remove(b.ID); err != nil {
 		s.diagEvent("agent", "bots.files_remove_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})
 	}
-	s.deleteBotMemory(b.ID)
 	s.closeBotAsks(agentproto.BotReviewClosed, func(a botAsk) bool { return a.BotID == b.ID })
 	s.clearBotNotice(b.ID)
 
@@ -662,9 +686,7 @@ func (s *Service) DeleteBot(ctx context.Context, botID string) error {
 	delete(m.meta.Offers, b.ID)
 	delete(m.meta.Usage, b.ID)
 	delete(m.meta.Notices, b.ID)
-	if b.Primary {
-		m.meta.CheckIn = botCheckInState{}
-	}
+	delete(m.meta.CheckIns, b.ID)
 	err := s.saveBotsLocked()
 	m.mu.Unlock()
 	s.notifyBotsChanged()
@@ -847,10 +869,11 @@ func (s *Service) composeBotView(b agentproto.Bot, snap agentproto.IndexSnapshot
 	v.Routines = s.botRoutineViewsLocked(b.ID)
 	v.Offers = slices.Clone(s.bots.meta.Offers[b.ID])
 	waits := s.botWaitsForUserLocked(b.ID)
-	if b.Primary {
-		v.CheckedInAtMs = s.bots.meta.CheckIn.LastAtMs
+	if st := s.bots.meta.CheckIns[b.ID]; st != nil {
+		v.CheckedInAtMs = st.LastWokeMs
 	}
 	s.bots.mu.Unlock()
+	v.Folder, v.Files = s.bots.files.list(b.ID)
 	switch {
 	case v.AttentionCount > 0:
 		v.State = agentproto.BotStateNeedsYou

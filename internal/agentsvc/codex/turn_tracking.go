@@ -50,6 +50,7 @@ type codexTurnTracker struct {
 	knownTurns         map[string][]string
 	rollbackAnchors    map[string]codexRollbackAnchor
 	unknownCommands    map[string]map[string]agentproto.TurnItem
+	leftRunning        map[string]bool // commands that outlived a completed turn
 	deniedRationales   map[string]string
 	pinnedStdioMcp     map[string][]string
 	startingMcpServers map[string]map[string]bool
@@ -465,6 +466,26 @@ func (t *codexTurnTracker) takeUnknownCommand(threadID, itemID string) (agentpro
 	return item, ok
 }
 
+// leaveRunning notes a command that goes on after its turn completed.
+func (t *codexTurnTracker) leaveRunning(threadID, itemID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.leftRunning == nil {
+		t.leftRunning = make(map[string]bool)
+	}
+	t.leftRunning[codexTurnTrackKey(threadID, itemID)] = true
+}
+
+// takeLeftRunning reports, once, that a command had outlived its turn.
+func (t *codexTurnTracker) takeLeftRunning(threadID, itemID string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	key := codexTurnTrackKey(threadID, itemID)
+	left := t.leftRunning[key]
+	delete(t.leftRunning, key)
+	return left
+}
+
 func (t *codexTurnTracker) recordDeniedRationale(threadID, itemID, rationale string) {
 	tid := strings.TrimSpace(threadID)
 	id := strings.TrimSpace(itemID)
@@ -659,6 +680,7 @@ func (t *codexTurnTracker) drainOnDaemonExit() (map[string][]codexDrainedTurnIte
 	}
 	t.turns = nil
 	t.unknownCommands = nil
+	t.leftRunning = nil
 	t.startingMcpServers = nil
 	return openByThread, unknownCmdsByThread
 }

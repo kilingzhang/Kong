@@ -21,10 +21,15 @@ func (a *Controller) renderBotOffer(c *ui.Context, args botTimelineRowArgs) {
 		yes, no, saidYes, saidNo = tx.BotsOfferAdd(), tx.BotsOfferDismiss(), tx.BotsOfferAdded(), tx.BotsOfferDismissed()
 		_, zone := bots.TimeZone()
 		card.over = tx.BotsOfferRoutine()
-		if when := kit.BotRoutineWhen(tx, *o.Routine, zone); when != "" {
-			card.over += " · " + when
+		// Add takes the routine as it is, so everything that starts it and all
+		// it does stand on the card.
+		for _, t := range o.Routine.Triggers {
+			card.over += " · " + kit.BotTriggerWhen(tx, t, zone)
 		}
-		card.text = kit.FirstNonEmptyString(o.Detail, o.Routine.Instruction)
+		if card.text = o.Routine.Instruction; o.Detail != "" && o.Detail != card.text {
+			card.text = o.Detail + "\n\n" + card.text
+		}
+		card.whole = true
 	}
 	answer := func(accept bool) func() {
 		return func() {

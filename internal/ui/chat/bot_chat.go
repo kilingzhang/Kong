@@ -49,11 +49,16 @@ type botTurn struct {
 	// routine is the line with the name of the routine that began the turn.
 	// What it looked at is behind that line.
 	routine *botAct
+	// folder holds the bot's own files.
+	folder string
 }
 
 // renderBotTurn draws one turn of a bot's chat.
 func (a *Controller) renderBotTurn(c *ui.Context, rc *chatPaneRenderCtx, turn []AgentTurnSegment, st *chatTurnSegState) {
 	b := &botTurn{a: a, rc: rc, st: st}
+	if e, ok := a.Host.Bots().FindByChat(rc.Sess.ID); ok {
+		b.folder = e.Folder
+	}
 	if at := botTurnTime(rc.Sv, turn); at > 0 && botTimeShows(botTurnTime(rc.Sv, st.prev), at) {
 		b.lines = append(b.lines, botLine{kind: botLineEvent, draw: func(c *ui.Context, _, _ bool) { renderBotTime(c, rc, at) }})
 	}
@@ -197,7 +202,7 @@ func (b *botTurn) notice(it *AgentRenderItem) {
 func (b *botTurn) work(items []*AgentRenderItem, ended bool) {
 	var steps []*AgentRenderItem
 	flush := func(ended bool) {
-		for _, act := range botActs(b.rc.Tx, b.rc.Proj.RootPath, steps, ended) {
+		for _, act := range botActs(b.rc.Tx, b.rc.Proj.RootPath, b.folder, steps, ended) {
 			if act.quiet && b.routine != nil {
 				b.routine.steps = append(b.routine.steps, act.steps...)
 				continue

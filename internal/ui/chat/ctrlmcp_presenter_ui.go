@@ -31,7 +31,7 @@ func canonicalControlMCPToolName(name string) (string, bool) {
 		"device_list", "device_open", "device_screenshot", "device_close",
 		"swarm_manage", "swarm_post", "swarm_board", "swarm_wait",
 		"render_html", "render_ui", "preview_html",
-		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_offer", "bot_memory", "routine", "kong_api",
+		"plan_exit", "plan_enter", "goal_complete", "bot_report", "bot_offer", "routine", "kong_api",
 		agentproto.CtrlMCPToolBotApps, agentproto.CtrlMCPToolBotAppCall,
 		agentproto.CtrlMCPToolSecretRequest, agentproto.CtrlMCPToolSecretRun,
 		agentproto.CtrlMCPToolPersonalApps, agentproto.CtrlMCPToolBrowser, agentproto.CtrlMCPToolHandOver:
@@ -173,9 +173,6 @@ func ControlMCPToolStepLabel(tx locales.Messages, item *AgentRenderItem, running
 	if name == "routine" {
 		return controlMCPBotRoutineStepLabel(tx, args, out, running, item.Status == "failed" || item.Status == "declined"), true
 	}
-	if name == "bot_memory" {
-		return controlMCPBotMemoryStepLabel(tx, args, out, running || item.Status == "failed" || item.Status == "declined"), true
-	}
 	if name == agentproto.CtrlMCPToolBotApps || name == agentproto.CtrlMCPToolBotAppCall {
 		return controlMCPBotAppStepLabel(tx, name, args, running, item.Status == "failed" || item.Status == "declined"), true
 	}
@@ -214,48 +211,6 @@ func controlMCPKongAPIStepLabel(tx locales.Messages, args map[string]any, runnin
 		return tx.CtrlMcpKongApiChangedFmt(method)
 	}
 	return tx.CtrlMcpKongApiReadFmt(method)
-}
-
-// controlMCPBotMemoryStepLabel says what a bot did with its memory, with the
-// entry's words when it saved, corrected, or forgot one. A call that has not
-// finished, or failed, reads as what it was trying to do.
-func controlMCPBotMemoryStepLabel(tx locales.Messages, args, out map[string]any, unfinished bool) string {
-	entry := func(key string) string {
-		if m, ok := out[key].(map[string]any); ok {
-			return strings.Join(strings.Fields(jsonMapString(m, "text")), " ")
-		}
-		return ""
-	}
-	argText := strings.Join(strings.Fields(jsonMapString(args, "text")), " ")
-	switch jsonMapString(args, "action") {
-	case "save":
-		if text := kit.FirstNonEmptyString(entry("saved"), argText); !unfinished && text != "" {
-			return tx.CtrlMcpBotMemorySavedFmt(text)
-		}
-		return tx.CtrlMcpBotMemorySaveRunning()
-	case "update":
-		if text := kit.FirstNonEmptyString(entry("updated"), argText); !unfinished && text != "" {
-			return tx.CtrlMcpBotMemoryUpdatedFmt(text)
-		}
-		return tx.CtrlMcpBotMemoryUpdateRunning()
-	case "forget":
-		if unfinished {
-			return tx.CtrlMcpBotMemoryForgetRunning()
-		}
-		if text := entry("forgot"); text != "" {
-			return tx.CtrlMcpBotMemoryForgotFmt(text)
-		}
-		return tx.CtrlMcpBotMemoryForgot()
-	case "search":
-		if query := strings.TrimSpace(jsonMapString(args, "query")); !unfinished && query != "" {
-			return tx.CtrlMcpBotMemorySearchedFmt(query)
-		}
-		return tx.CtrlMcpBotMemorySearchRunning()
-	}
-	if unfinished {
-		return tx.CtrlMcpBotMemoryListRunning()
-	}
-	return tx.CtrlMcpBotMemoryListDone()
 }
 
 // controlMCPBotAppStepLabel says what a bot did with the user's apps, such as

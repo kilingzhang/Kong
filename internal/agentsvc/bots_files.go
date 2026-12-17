@@ -13,12 +13,13 @@ import (
 	"kong/internal/agentproto"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 // Bot files live under <StateDir>/bots/. All bots share one working folder,
-// workspace/; a bot's own folder, named by its ID, holds its picture. Memory
-// and routines live in kong.db.
+// workspace/; a bot's own folder, named by its ID, holds its picture and the
+// files that are the bot (bots_home.go). Routines live in kong.db.
 const (
 	botWorkspaceDir = "workspace"
 	botAvatarFile   = "avatar.png"
@@ -67,6 +68,18 @@ func isSafeBotID(id string) bool {
 		}
 	}
 	return true
+}
+
+// has reports whether a bot has any of the named files.
+func (f *botFiles) has(botID string, names ...string) bool {
+	return slices.ContainsFunc(names, func(name string) bool {
+		path, err := f.path(botID, name)
+		if err != nil {
+			return false
+		}
+		_, err = os.Stat(path)
+		return err == nil
+	})
 }
 
 func (f *botFiles) remove(botID string) error {

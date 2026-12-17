@@ -532,7 +532,7 @@ func (s *Service) botOfChat(sessionID, tool string) (agentproto.Bot, error) {
 	if !ok {
 		return agentproto.Bot{}, ErrSessionNotFound
 	}
-	if !sess.IsBotChat() {
+	if !sess.ActsAsBot() {
 		return agentproto.Bot{}, &agentproto.BotInvalidError{Field: "session", Reason: tool + " is only for a bot's chat"}
 	}
 	b, ok := s.Bot(sess.BotID)

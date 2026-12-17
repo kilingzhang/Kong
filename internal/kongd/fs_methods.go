@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
@@ -58,13 +59,6 @@ func resolveFSPath(raw string) (string, string, error) {
 	return filepath.Clean(p), home, nil
 }
 
-// resolveFSPathForCaller resolves a path named through the file API on behalf
-// of p. The local owner may name any path. Anyone else may reach only the
-// folders of the daemon's state directory that hold what the user made in
-// Kong. The rest of the directory is this computer's alone: kong.db there
-// holds its device key and a token for every other computer, which would let
-// that caller act as this one everywhere, whatever permissions the owner
-// gave it.
 // authorizeFSRead requires the Run Commands grant for the file API's read
 // methods. Pairing admits a device to this computer; reading files on it is
 // the same trust as running commands there, and a device the owner restricted
@@ -73,12 +67,20 @@ func (s *Server) authorizeFSRead(p kongproto.Principal) *kongproto.APIError {
 	return s.authorizeRemoteExec(p)
 }
 
+// resolveFSPathForCaller resolves a path named through the file API on behalf
+// of p. The local owner may name any path. Anyone else may reach only the
+// folders of the daemon's state directory that hold what the user made in
+// Kong. The rest of the directory is this computer's alone: kong.db there
+// holds its device key and a token for every other computer, which would let
+// that caller act as this one everywhere, whatever permissions the owner
+// gave it. The exception is a Bot's own notes, for a caller that may run
+// commands here.
 func (s *Server) resolveFSPathForCaller(p kongproto.Principal, raw string) (string, string, *kongproto.APIError) {
 	target, home, err := resolveFSPath(raw)
 	if err != nil {
 		return "", home, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	if !isPrincipalLocal(p) && s.fsPathInStateDir(target) {
+	if !isPrincipalLocal(p) && s.fsPathInStateDir(target) && !(s.allows(p, capRemoteExec) && s.fsPathIsBotFile(target)) {
 		return "", home, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Kong's own files stay on this computer and are not available to other devices.")
 	}
 	return target, home, nil
@@ -133,6 +135,21 @@ func (s *Server) fsPathInStateDir(path string) bool {
 		return true
 	}
 	return inside(fsResolveSymlinks(path))
+}
+
+// fsPathIsBotFile reports whether path is one of the Markdown files a Bot
+// keeps. The user opens and edits them from the Bot's page on every device. A
+// link that leads anywhere else is not one.
+func (s *Server) fsPathIsBotFile(path string) bool {
+	is := func(target string) bool {
+		dir, name := filepath.Dir(target), filepath.Base(target)
+		if filepath.Base(dir) == agentproto.BotNotesDir {
+			dir, name = filepath.Dir(dir), agentproto.BotNotesDir+"/"+name
+		}
+		bots := filepath.Dir(dir)
+		return agentproto.IsBotFile(filepath.Base(dir), name) && filepath.Base(bots) == "bots" && s.fsDirIsStateDir(filepath.Dir(bots))
+	}
+	return is(path) && is(fsResolveSymlinks(path))
 }
 
 // fsStateStat returns the identity of the daemon's state directory.

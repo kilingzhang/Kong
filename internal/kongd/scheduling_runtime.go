@@ -253,9 +253,6 @@ func registerGoalAndPlanTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service, goalMo
 	_ = gw.SetToolHandler(ctrlmcp.ToolSecretRun, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		return svc.HandleSecretRun(ctx, caller.SessionID, args)
 	})
-	_ = gw.SetToolHandler(ctrlmcp.ToolBotMemory, func(_ context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
-		return svc.HandleBotMemory(caller.SessionID, args)
-	})
 	_ = gw.SetToolHandler(ctrlmcp.ToolGoalComplete, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
 		res, err := goalMod.HandleGoalComplete(ctx, caller.SessionID, args)
 		if err == nil {
@@ -377,7 +374,7 @@ func registerServiceTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 func registerScheduleTools(gw *ctrlmcp.Gateway, svc *agentsvc.Service) {
 	exposeScheduledTaskTools := func(sess *agentproto.Session) bool {
 		// A bot's chat has routines of its own (the routine tool) instead.
-		return sess != nil && !sess.IsBotChat() && !sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
+		return sess != nil && !sess.ActsAsBot() && !sess.IsHiddenChild() && strings.TrimSpace(sess.Lineage.ParentSessionID) == ""
 	}
 	mapSchedMCPErr := func(toolName string, err error) error {
 		if errors.Is(err, agentsvc.ErrScheduledTaskPermissionDenied) {

@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -318,7 +317,7 @@ func TestBotsArrangeDuplicateAndPicture(t *testing.T) {
 		t.Fatalf("SetBotAvatarImage = %+v, %v", withPicture.Avatar, err)
 	}
 
-	saveMemory(t, svc, env.bot.ChatSessionID, "rule", "Never touch main.")
+	writeBotFile(t, svc, env.bot.ID, agentproto.BotFileMemory, "- Never touch main.\n")
 	env.addRoutine(t, "Morning brief", schedule(agentproto.BotTrigger{TimeOfDay: "08:30"}))
 	env.addRoutine(t, "Deploy hook", agentproto.BotTrigger{Type: agentproto.BotTriggerWebhook})
 	copied, err := svc.DuplicateBot(context.Background(), env.bot.ID, "Watcher copy")
@@ -336,8 +335,8 @@ func TestBotsArrangeDuplicateAndPicture(t *testing.T) {
 	if img, err := svc.BotAvatarImage(copied.ID); err != nil || !bytes.Equal(img.Data, buf.Bytes()) {
 		t.Fatalf("the copy has no picture: %v", err)
 	}
-	if rows, _ := svc.db.ListBotMemory(copied.ID, false); len(rows) != 0 {
-		t.Fatalf("the copy took the memory: %+v", rows)
+	if got := botFile(svc, copied.ID, agentproto.BotFileMemory); strings.Contains(got, "Never touch main.") {
+		t.Fatalf("the copy took the memory: %q", got)
 	}
 	if got, err := svc.SetBotAvatarImage(env.bot.ID, nil); err != nil || got.Avatar.Image != "" || got.Avatar.Shape == "" {
 		t.Fatalf("removing the picture = %+v, %v", got.Avatar, err)
@@ -357,7 +356,6 @@ func TestBotDeleteRemovesEverythingAndKeepsWork(t *testing.T) {
 		t.Fatalf("create work: %v", err)
 	}
 	env.addRoutine(t, "Morning brief", schedule(agentproto.BotTrigger{TimeOfDay: "08:30"}))
-	saveMemory(t, svc, env.bot.ChatSessionID, "fact", "CI runs on GitHub.")
 	if err := svc.DeleteBot(context.Background(), env.bot.ID); err != nil {
 		t.Fatalf("DeleteBot: %v", err)
 	}
@@ -370,8 +368,8 @@ func TestBotDeleteRemovesEverythingAndKeepsWork(t *testing.T) {
 	if rows, _ := svc.db.ListBotRoutines(); len(rows) != 0 {
 		t.Fatalf("routines left: %+v", rows)
 	}
-	if rows, _ := svc.db.ListBotMemory(env.bot.ID, false); len(rows) != 0 {
-		t.Fatalf("memory left: %+v", rows)
+	if _, names := svc.bots.files.list(env.bot.ID); len(names) != 0 {
+		t.Fatalf("files left: %v", names)
 	}
 	if kept, _, ok := svc.FindSession(work.ID); !ok || kept.BotID != "" {
 		t.Fatalf("bot work should stay as an ordinary session: %+v, %v", kept, ok)
@@ -388,7 +386,7 @@ func TestBotsReloadAndRecoverMissingChatAndFolder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpsertBot: %v", err)
 	}
-	saveMemory(t, env.svc, view.ChatSessionID, "rule", "Watch CI.")
+	writeBotFile(t, env.svc, view.ID, agentproto.BotFileAgents, "- Watch CI.\n")
 	if err := env.svc.SetBotSettings(agentproto.BotSettingsInput{TimeZone: ptr("Europe/Paris")}); err != nil {
 		t.Fatalf("SetBotSettings: %v", err)
 	}
@@ -420,8 +418,8 @@ func TestBotsReloadAndRecoverMissingChatAndFolder(t *testing.T) {
 	if list := env2.svc.ListBots(); list.TimeZone != "Europe/Paris" || list.TimeZoneSetting != "Europe/Paris" {
 		t.Fatalf("time zone = %q (%q), want the user's choice kept", list.TimeZone, list.TimeZoneSetting)
 	}
-	// Memory is not in the chat, so a new chat keeps it.
-	if blk, _ := env2.svc.botTurnBlock(chat); !strings.Contains(blk, "- Watch CI. (mem_") {
+	// The files are not in the chat, so a new chat keeps them.
+	if blk, _ := env2.svc.botTurnBlock(chat); !strings.Contains(blk, "- Watch CI.") {
 		t.Fatalf("memory lost across the reload:\n%s", blk)
 	}
 }
@@ -437,13 +435,10 @@ func TestBotTurnBlockCarriesWhatTheBotKnows(t *testing.T) {
 	if !ok || !strings.HasPrefix(blk, "<kong_bot>\nYou are Watcher, a Kong bot. Your label: Keeps an eye on releases.") {
 		t.Fatalf("block = %q", blk)
 	}
-	mustContain(t, "an empty memory", blk, "Your rules:\n(none yet)", "What you know:\n(nothing yet)", "Now: Monday 2026-12-14 09:00, time zone ")
+	mustContain(t, "a new bot's block", blk, "Your files are in ", "Now: Monday 2026-12-14 09:00, time zone ")
 	if strings.Contains(blk, "Your routines") || strings.Contains(blk, "What you offered lately") {
 		t.Fatalf("block lists routines or offers it does not have:\n%s", blk)
 	}
-	saveMemory(t, svc, chat.ID, "rule", "Only ever touch the release branch.")
-	saveMemory(t, svc, chat.ID, "about_you", "Lives in Shanghai.")
-	saveMemory(t, svc, chat.ID, "log", "Checked the 0.2.68 release.")
 	r := env.addRoutine(t, "Morning brief", schedule(agentproto.BotTrigger{TimeOfDay: "08:30"}))
 	if err := svc.EnableBotRoutine(r.ID, false); err != nil {
 		t.Fatalf("EnableBotRoutine: %v", err)
@@ -453,22 +448,9 @@ func TestBotTurnBlockCarriesWhatTheBotKnows(t *testing.T) {
 	}
 	blk, _ = svc.botTurnBlock(chat)
 	mustContain(t, "the block", blk,
-		"Your rules:\n- Only ever touch the release branch. (mem_",
-		"About the user (shared by all their bots):\n- Lives in Shanghai. (mem_",
-		"Your recent work (oldest first):\n- 2026-12-14: Checked the 0.2.68 release.",
 		"- Morning brief ("+r.ID+"), paused",
 		"- Tidy the changelog (waiting for their answer)",
 	)
-	// More facts than the block carries: the oldest are left out and the
-	// bot is told how to find them.
-	for i := range 200 {
-		saveMemory(t, svc, chat.ID, "fact", fmt.Sprintf("Fact number %d about the release pipeline.", i))
-	}
-	blk, _ = svc.botTurnBlock(chat)
-	if !strings.Contains(blk, "older entries are not shown here; find them with bot_memory search.") ||
-		!strings.Contains(blk, "Fact number 199 ") || strings.Contains(blk, "Fact number 0 ") {
-		t.Fatalf("facts past the cap should drop oldest first with a note:\n%s", blk)
-	}
 	work := chat
 	work.Lineage = agentproto.SessionLineage{Kind: agentproto.LineageKindRoot}
 	if _, ok := svc.botTurnBlock(work); ok {
@@ -483,7 +465,7 @@ func TestBotBlockLanguageAndPrimary(t *testing.T) {
 		"Write to the user in Simplified Chinese, whatever language a routine or a page is in, unless they write to you in another language.",
 		"You are the user's primary bot", "make the new bot with kong_api",
 		`Use "needs_you" when they must act or decide.`, "call bot_report once as the very last step",
-		"suggest it with bot_offer and wait for their answer",
+		"Be proactive.", "offer it with bot_offer and wait for their answer",
 	)
 	got = composeBotBlock(agentproto.Bot{Name: "Scout"}, botBlockInput{})
 	if strings.Contains(got, "Write to the user in") || strings.Contains(got, "primary bot") {

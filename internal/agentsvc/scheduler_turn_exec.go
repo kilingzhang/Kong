@@ -86,8 +86,11 @@ func (s *Service) prepareTurnPlanAndProfile(ctx context.Context, sess agentproto
 		}
 	}
 
-	// A bot chat carries the bot's identity, instructions, and memory on every turn.
+	// A bot's chat carries who the bot is and its files on every turn, and a
+	// session it started carries its AGENTS.md.
 	if blk, ok := s.botTurnBlock(sess); ok {
+		plan.AppendContext = append(plan.AppendContext, blk)
+	} else if blk, ok := s.botWorkBlock(sess); ok {
 		plan.AppendContext = append(plan.AppendContext, blk)
 	}
 
@@ -617,7 +620,6 @@ func BuiltInControlToolBaseName(raw string) (string, bool) {
 			"bot_report",
 			"bot_offer",
 			"routine",
-			"bot_memory",
 			"apps",
 			"app_call",
 			"secret_request",

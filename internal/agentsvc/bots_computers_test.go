@@ -192,6 +192,15 @@ func TestBotsOnTheirOwnComputer(t *testing.T) {
 	if err := start(); err != nil {
 		t.Fatalf("the service did not start: %v", err)
 	}
+	// So does a command that a routine's watch would run later by itself.
+	watch := `"triggers":[{"type":"watch","command":"npm install left-pad"}]`
+	save := func() error {
+		return <-e.tool("routine", agentproto.CapabilityRiskWrite, `{"action":"save","routine":{"name":"w","instruction":"x",`+watch+`}}`)
+	}
+	if err := save(); err == nil || err.Error() != askedForOK {
+		t.Fatalf("heard %v", err)
+	}
+	e.answer(t, e.card(t), agentproto.RequestDecision{Action: "decline"})
 	if err := <-e.tool("kong_api", agentproto.CapabilityRiskWrite, `{"action":"call","method":"agent.bots.upsert","params":{}}`); err != nil || len(e.reviews()) != 1 {
 		t.Fatalf("err %v, %d reviews", err, len(e.reviews()))
 	}
@@ -202,6 +211,23 @@ func TestBotsOnTheirOwnComputer(t *testing.T) {
 	}
 	if d := answerOf(t, e.ask(files(mine))); d.Action != "accept" {
 		t.Fatalf("their own folder: %+v", d)
+	}
+	// Saying yes to an offer does not get such a command past a no.
+	if err := save(); err == nil || !strings.Contains(err.Error(), "does not let Bots change anything") {
+		t.Fatalf("heard %v", err)
+	}
+	if err := offer(e.svc, e.bot.ChatSessionID, `{"kind":"routine","title":"Keep it fresh","routine":{"name":"w","instruction":"x",`+watch+`}}`); err != nil {
+		t.Fatalf("bot_offer: %v", err)
+	}
+	offered := e.view(t, e.bot.ID).Offers
+	if err := e.svc.AnswerBotOffer(context.Background(), agentproto.BotOfferAnswerInput{BotID: e.bot.ID, OfferID: offered[len(offered)-1].ID, Accept: true}); err == nil {
+		t.Fatal("the offer's command was saved")
+	}
+	if _, err := e.svc.runBotWatchCommand(context.Background(), "npm install left-pad"); err == nil {
+		t.Fatal("a command that changes things ran unasked")
+	}
+	if _, err := e.svc.runBotWatchCommand(context.Background(), "ls"); err != nil {
+		t.Fatalf("a command that only looks: %v", err)
 	}
 	set(agentproto.BotsFree)
 	if d := answerOf(t, e.ask(e.command("npm install left-pad"))); d.Action != "accept" || len(e.reviews()) != 2 {

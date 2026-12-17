@@ -309,6 +309,9 @@ func TestWave2CodexRuntimeWiring(t *testing.T) {
 	if _, tracked := drv.turnTrack.takeUnknownCommand("thr-m2", "cmd-live"); !tracked {
 		t.Fatal("expected cmd-live tracked for late item/completed")
 	}
+	if !drv.turnTrack.takeLeftRunning("thr-m2", "cmd-live") || drv.turnTrack.takeLeftRunning("thr-m2", "cmd-exited") {
+		t.Fatal("expected only cmd-live marked as left running")
+	}
 }
 
 func TestItemFormatDeliveryBase64AndQuotedPatchPath(t *testing.T) {

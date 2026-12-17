@@ -236,22 +236,25 @@ type BotOfferAnswerInput struct {
 
 // Check-in pace.
 const (
-	DefaultBotCheckInMinutes   = 15
-	DefaultBotCheckInFullHours = 3
-	MinBotCheckInMinutes       = 5
-	MaxBotCheckInMinutes       = 24 * 60
-	MaxBotCheckInFullHours     = 7 * 24
+	DefaultBotCheckInMinutes     = 30
+	DefaultBotCheckInIdleMinutes = 120
+	MinBotCheckInMinutes         = 5
+	MaxBotCheckInMinutes         = 24 * 60
 )
 
-// BotCheckIn is how often the primary bot looks for work on its own. Zero
-// values mean the defaults.
+// BotCheckIn is how often a bot wakes on its own to go through its
+// HEARTBEAT.md. Zero values mean the defaults.
 type BotCheckIn struct {
 	Off          bool `json:"off,omitempty"`
-	EveryMinutes int  `json:"every_minutes,omitempty"` // how often Kong looks at what changed, without a model
-	FullHours    int  `json:"full_hours,omitempty"`    // how often the bot takes a full look around
+	EveryMinutes int  `json:"every_minutes,omitempty"` // how often it looks by day whether to wake
+	// IdleMinutes is how long it may stay asleep while nothing new happened in
+	// the user's sessions. At or under EveryMinutes it wakes at every look.
+	// Only the primary bot hears about sessions, so for any other this is how
+	// often it wakes.
+	IdleMinutes int `json:"idle_minutes,omitempty"`
 }
 
-// Every is the time between looks at what changed.
+// Every is the time between looks.
 func (c BotCheckIn) Every() time.Duration {
 	if c.EveryMinutes > 0 {
 		return time.Duration(c.EveryMinutes) * time.Minute
@@ -259,21 +262,24 @@ func (c BotCheckIn) Every() time.Duration {
 	return DefaultBotCheckInMinutes * time.Minute
 }
 
-// Full is the time between full check-ins.
-func (c BotCheckIn) Full() time.Duration {
-	if c.FullHours > 0 {
-		return time.Duration(c.FullHours) * time.Hour
+// Idle is the longest the bot sleeps between two wake-ups by day.
+func (c BotCheckIn) Idle() time.Duration {
+	idle := time.Duration(DefaultBotCheckInIdleMinutes) * time.Minute
+	if c.IdleMinutes > 0 {
+		idle = time.Duration(c.IdleMinutes) * time.Minute
 	}
-	return DefaultBotCheckInFullHours * time.Hour
+	return max(idle, c.Every())
 }
 
 // ValidateBotCheckIn checks the pace.
 func ValidateBotCheckIn(c BotCheckIn) (BotCheckIn, error) {
-	if c.EveryMinutes != 0 && (c.EveryMinutes < MinBotCheckInMinutes || c.EveryMinutes > MaxBotCheckInMinutes) {
-		return c, &BotInvalidError{Field: "check_in.every_minutes", Reason: fmt.Sprintf("use %d to %d, or 0 for the default", MinBotCheckInMinutes, MaxBotCheckInMinutes)}
-	}
-	if c.FullHours < 0 || c.FullHours > MaxBotCheckInFullHours {
-		return c, &BotInvalidError{Field: "check_in.full_hours", Reason: fmt.Sprintf("use 1 to %d, or 0 for the default", MaxBotCheckInFullHours)}
+	for _, f := range []struct {
+		name    string
+		minutes int
+	}{{"check_in.every_minutes", c.EveryMinutes}, {"check_in.idle_minutes", c.IdleMinutes}} {
+		if f.minutes != 0 && (f.minutes < MinBotCheckInMinutes || f.minutes > MaxBotCheckInMinutes) {
+			return c, &BotInvalidError{Field: f.name, Reason: fmt.Sprintf("use %d to %d, or 0 for the default", MinBotCheckInMinutes, MaxBotCheckInMinutes)}
+		}
 	}
 	return c, nil
 }

@@ -96,6 +96,13 @@ func (a *app) shownBotBlock() (*kit.UIBlock, bool) {
 	return blk, blk != nil
 }
 
+// OpenFile shows a Bot's file as a Right Panel tab of its chat.
+func (h *botsUIHost) OpenFile(serverID, folder, name string) {
+	if blk, shown := h.a.shownBotBlock(); shown {
+		h.a.explorer().OpenFilePreviewFromBlock(blk.ID, folder, kit.FilePreviewTarget{ServerID: serverID, Path: kit.JoinRemoteOrLocalPath(folder, name)})
+	}
+}
+
 func (h *botsUIHost) Doing(chatSessionID string) (step string, thinking bool) {
 	return h.a.chatCtrl().BotDoing(h.a.msg(), chatSessionID)
 }

@@ -40,10 +40,14 @@ type botScriptDriver struct {
 	steers  []string
 	seq     int
 	stops   int // how often a turn was told to stop
+	opened  []ProviderSessionConfig
 }
 
 func (d *botScriptDriver) Name() string { return agentproto.DriverCodex }
 func (d *botScriptDriver) OpenSession(_ context.Context, cfg ProviderSessionConfig) (ProviderSession, error) {
+	d.mu.Lock()
+	d.opened = append(d.opened, cfg)
+	d.mu.Unlock()
 	return &botScriptSession{driver: d, cfg: cfg}, nil
 }
 func (d *botScriptDriver) ListModels(context.Context, string) ([]agentproto.ModelOption, error) {

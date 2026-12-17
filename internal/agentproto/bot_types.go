@@ -3,6 +3,7 @@ package agentproto
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -211,6 +212,11 @@ type BotView struct {
 	Routines       []BotRoutineView `json:"routines,omitempty"`
 	Offers         []BotOffer       `json:"offers,omitempty"` // newest last, answered ones included
 	CheckedInAtMs  int64            `json:"checked_in_at_ms,omitempty"`
+	// Folder is where the bot's files are on its computer, and Files are the
+	// ones there now, by name, then its last days of notes, newest first, as
+	// "memory/YYYY-MM-DD.md".
+	Folder string   `json:"folder,omitempty"`
+	Files  []string `json:"files,omitempty"`
 }
 
 // NeedsUser reports whether the bot waits for the user: something it asked is
@@ -372,69 +378,27 @@ func validateBotLine(field, raw string, limit int) (string, error) {
 	return line, nil
 }
 
-// Memory kinds. About-you facts are shared by all the user's bots; the others
-// belong to the bot that saved them.
+// A bot's files, in its own folder. They are what it is and what it remembers:
+// the bot keeps them, and the user can read and edit them.
 const (
-	BotMemoryRule       = "rule"
-	BotMemoryPreference = "preference"
-	BotMemoryFact       = "fact"
-	BotMemoryAboutYou   = "about_you"
-	BotMemoryLog        = "log"
+	BotFileAgents    = "AGENTS.md"    // how it works, and the user's rules
+	BotFileSoul      = "SOUL.md"      // character, tone, and limits
+	BotFileIdentity  = "IDENTITY.md"  // name and vibe
+	BotFileUser      = "USER.md"      // about the user
+	BotFileMemory    = "MEMORY.md"    // lasting facts and decisions
+	BotFileHeartbeat = "HEARTBEAT.md" // what it checks when it wakes on its own
+	BotFileBootstrap = "BOOTSTRAP.md" // a new bot's first steps, deleted when done
+	// BotNotesDir holds one file of notes a day, "YYYY-MM-DD.md".
+	BotNotesDir = "memory"
 )
 
-// Memory limits.
-const (
-	// MaxBotMemoryTextBytes caps one entry.
-	MaxBotMemoryTextBytes = 1024
-	// MaxBotMemoryEntries caps a bot's rules, preferences, and facts together,
-	// and the shared about-you facts.
-	MaxBotMemoryEntries = 300
-	// MaxBotMemoryLogEntries is how many work log entries a bot keeps; older ones drop.
-	MaxBotMemoryLogEntries = 500
-	// MaxBotMemorySearchHits caps one search.
-	MaxBotMemorySearchHits = 20
-	// BotMemoryIDPrefix starts every memory entry ID.
-	BotMemoryIDPrefix = "mem_"
-)
+// BotFileNames lists a bot's files in the order it reads them and the user sees them.
+var BotFileNames = []string{BotFileAgents, BotFileSoul, BotFileIdentity, BotFileUser, BotFileMemory, BotFileHeartbeat, BotFileBootstrap}
 
-// BotMemoryEntry is one thing a bot remembers.
-type BotMemoryEntry struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
-	Text string `json:"text"`
-	// SavedBy names the bot that saved a shared about-you fact, when another bot did.
-	SavedBy   string `json:"saved_by,omitempty"`
-	CreatedMs int64  `json:"created_ms"`
-	UpdatedMs int64  `json:"updated_ms"`
-}
+var botNoteName = regexp.MustCompile(`^` + BotNotesDir + `/\d{4}-\d{2}-\d{2}\.md$`)
 
-// BotMemoryArgs is a bot_memory call.
-type BotMemoryArgs struct {
-	// Action is save, update, forget, list, or search.
-	Action string `json:"action"`
-	// Kind is rule, preference, fact, about_you, or log. Save defaults to fact; list may filter by it.
-	Kind  string `json:"kind,omitempty"`
-	Text  string `json:"text,omitempty"`
-	ID    string `json:"id,omitempty"`
-	Query string `json:"query,omitempty"`
-}
-
-// NormalizeBotMemoryKind maps a raw kind to a known one.
-func NormalizeBotMemoryKind(raw string) (string, bool) {
-	switch k := strings.ToLower(strings.TrimSpace(raw)); k {
-	case BotMemoryRule, BotMemoryPreference, BotMemoryFact, BotMemoryAboutYou, BotMemoryLog:
-		return k, true
-	case "rules":
-		return BotMemoryRule, true
-	case "preferences":
-		return BotMemoryPreference, true
-	case "facts":
-		return BotMemoryFact, true
-	case "logs", "work_log", "work log":
-		return BotMemoryLog, true
-	case "about-you", "aboutyou", "about you", "about_user", "user":
-		return BotMemoryAboutYou, true
-	default:
-		return "", false
-	}
+// IsBotFile reports whether name, spelled as BotView.Files spells it, is one
+// of the files the bot with this ID keeps.
+func IsBotFile(botID, name string) bool {
+	return strings.HasPrefix(botID, BotIDPrefix) && (slices.Contains(BotFileNames, name) || botNoteName.MatchString(name))
 }

@@ -85,14 +85,10 @@ func (db *DB) LoadScheduledTasksState() ([]ScheduledTaskRow, string, error) {
 func (db *DB) SaveScheduledTasksState(_ []ScheduledTaskRow, _ string, _ int64) error {
 	return ErrUnsupported
 }
-func (db *DB) LoadBotsState() ([]BotRow, string, error)               { return nil, "", ErrUnsupported }
-func (db *DB) SaveBotsState(_ []BotRow, _ string, _ int64) error      { return ErrUnsupported }
-func (db *DB) ListBotMemory(_ string, _ bool) ([]BotMemoryRow, error) { return nil, ErrUnsupported }
-func (db *DB) InsertBotMemory(_ BotMemoryRow) error                   { return ErrUnsupported }
-func (db *DB) UpdateBotMemoryText(_, _ string, _ int64) (bool, error) { return false, ErrUnsupported }
-func (db *DB) DeleteBotMemory(_ string) (bool, error)                 { return false, ErrUnsupported }
-func (db *DB) DeleteBotMemoryOfBot(_ string) error                    { return ErrUnsupported }
-func (db *DB) PruneBotMemoryKind(_, _ string, _ int) error            { return ErrUnsupported }
+func (db *DB) LoadBotsState() ([]BotRow, string, error)          { return nil, "", ErrUnsupported }
+func (db *DB) SaveBotsState(_ []BotRow, _ string, _ int64) error { return ErrUnsupported }
+func (db *DB) OldBotMemory() ([]BotMemoryRow, error)             { return nil, ErrUnsupported }
+func (db *DB) DropOldBotMemory() error                           { return ErrUnsupported }
 
 func (db *DB) ListBotRoutines() ([]BotRoutineRow, error)                   { return nil, ErrUnsupported }
 func (db *DB) PutBotRoutine(_ BotRoutineRow) error                         { return ErrUnsupported }

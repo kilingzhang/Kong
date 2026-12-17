@@ -89,7 +89,7 @@ func (s *Service) SetBotDevices(fn func() []BotDevice) {
 // botWatchesSession reports whether a session's changes are events: every
 // live session the user sees, but not bot chats or hidden children.
 func botWatchesSession(sess agentproto.Session) bool {
-	return sess.ArchivedAt == nil && !sess.IsBotChat() && !sess.IsHiddenChild() && !sess.IsCreation()
+	return sess.ArchivedAt == nil && !sess.ActsAsBot() && !sess.IsHiddenChild() && !sess.IsCreation()
 }
 
 func (s *Service) loadBotSessionMarks() {

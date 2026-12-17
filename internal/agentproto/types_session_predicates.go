@@ -19,10 +19,21 @@ func (s Session) IsBotChat() bool {
 	return s.Lineage.Kind == LineageKindBot
 }
 
-// RuntimeModeFor resolves the mode a turn asks for. A bot's own chat always
-// works under Auto Review, whatever a client sends.
+// IsBotCheckIn reports whether the session is where a primary bot wakes on its own.
+func (s Session) IsBotCheckIn() bool {
+	return s.Lineage.Kind == LineageKindBotCheckIn
+}
+
+// ActsAsBot reports whether the bot itself runs in the session: its chat, or
+// where it wakes on its own. The work it starts does not.
+func (s Session) ActsAsBot() bool {
+	return s.IsBotChat() || s.IsBotCheckIn()
+}
+
+// RuntimeModeFor resolves the mode a turn asks for. A bot itself always works
+// under Auto Review, whatever a client sends.
 func (s Session) RuntimeModeFor(requested string) string {
-	if s.IsBotChat() {
+	if s.ActsAsBot() {
 		return RuntimeModeReviewed
 	}
 	if strings.TrimSpace(requested) == "" {

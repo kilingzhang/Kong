@@ -269,16 +269,17 @@ func (s *Service) dropWorkQuestions(workID string) {
 	})
 }
 
-// botAskLines lists for the chat's next turn what waits for the user, and
-// what they decided since the last one.
-func (s *Service) botAskLines(b agentproto.Bot) (waiting, decided []string) {
+// botAskLines lists for a bot's next turn what waits for the user, and, in its
+// chat, what they decided since the last one. Elsewhere the decisions stay
+// untold, so the chat still hears of them.
+func (s *Service) botAskLines(b agentproto.Bot, chat bool) (waiting, decided []string) {
 	m := s.bots
 	var asks []botAsk
 	m.mu.Lock()
 	told := false
 	for i := range m.meta.Asks {
 		a := &m.meta.Asks[i]
-		if a.BotID != b.ID || a.allowed() && a.WorkID != b.ChatSessionID {
+		if a.BotID != b.ID || a.allowed() && a.WorkID != b.ChatSessionID || !chat && !a.open() {
 			continue // other work goes on with its yes by itself
 		}
 		asks = append(asks, *a)

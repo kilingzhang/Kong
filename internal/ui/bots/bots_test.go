@@ -31,9 +31,9 @@ func TestMenuItems(t *testing.T) {
 		e, _ := app.bots.Find(kit.LocalServerID, id)
 		return e
 	}
-	const always = "Edit name and picture | Agent and model | Start over | Duplicate"
+	const always = "Edit name and picture | Agent and model | Check-ins | Start over | Duplicate"
 	for id, want := range map[string]string{
-		"b1": always + " | - | Choose another main Bot | Delete",
+		"b1": "Edit name and picture | Agent and model | Check-ins | Start over | Duplicate | - | Choose another main Bot | Delete",
 		"b2": "Pin to top | - | " + always + " | Move out of Work | Move to new section | - | Hide | Delete",
 		"b3": "Unpin | - | " + always + " | Move to Work | Move to new section | - | Hide | Delete",
 		"b4": always + " | - | Unhide | Delete",
@@ -388,7 +388,125 @@ func TestProfileListsRoutines(t *testing.T) {
 	}
 }
 
+// Each Bot keeps its own files; the profile opens them, and on the phone it
+// gets out of the way of the file.
+func TestProfileOpensTheFiles(t *testing.T) {
+	filed := func(v *agentproto.BotView) {
+		v.Folder = "/bots/b1"
+		v.Files = []string{agentproto.BotFileSoul, agentproto.BotFileUser, agentproto.BotFileHeartbeat, "memory/2026-12-17.md", "memory/2026-12-16.md"}
+	}
+	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) { v.Primary = true; filed(v) }))
+	ctl := New(app)
+	ctl.SetProfileOpen(true)
+	tt := show(t, app, ctl, "chat-b1")
+	for _, want := range []string{tx.BotsFiles(), tx.BotsFileSoul(), tx.BotsFileUser(), tx.BotsFileHeartbeat(), tx.BotsFileNotes()} {
+		if !tt.HasText(want) {
+			t.Fatalf("%q is missing, texts=%v", want, tt.Texts())
+		}
+	}
+	if tt.HasText(tx.BotsFileAgents()) || tt.HasText("2026-12-16") {
+		t.Fatalf("a file that is not there, or a day, has a row of its own: %v", tt.Texts())
+	}
+	click(t, tt, ui.RoleButton, tx.BotsFileUser())
+	run(t, app.menus["bot-file-notes-"+kit.LocalServerID+"/b1"](), "2026-12-16")
+	want := []string{"/bots/b1 USER.md", "/bots/b1 memory/2026-12-16.md"}
+	if !slices.Equal(app.files, want) || !ctl.profileOpen {
+		t.Fatalf("opened %q, profile = %v", app.files, ctl.profileOpen)
+	}
+
+	phone := newFakeApp(bot("b1", "Assistant", filed))
+	pctl := New(phone)
+	phone.shown = "chat-b1"
+	pctl.SetProfileOpen(true)
+	pt := showPhone(phone, pctl)
+	click(t, pt, ui.RoleButton, tx.BotsFileUser())
+	if !slices.Equal(phone.files, []string{"/bots/b1 USER.md"}) || pctl.profileOpen {
+		t.Fatalf("opened %q, profile = %v", phone.files, pctl.profileOpen)
+	}
+}
+
+// A Bot that hears nothing of the sessions has only its pace to set.
+func TestChangeCheckInsOfAnotherBot(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", primary), bot("b2", "Reviewer", nil))
+	ctl := New(app)
+	ctl.SetProfileOpen(true)
+	tt := show(t, app, ctl, "chat-b2")
+	run(t, app.menus["bot-profile-menu-"+kit.LocalServerID+"/b2"](), tx.BotsCheckIns())
+	frames(tt)
+	if ctl.checkIn.every != "120" || !tt.HasText(tx.BotsCheckInsDesc("Reviewer")) || tt.HasText(tx.BotsCheckInsIdle()) {
+		t.Fatalf("state = %+v, texts=%v", ctl.checkIn, tt.Texts())
+	}
+	ctl.checkIn.every = "240"
+	frames(tt)
+	click(t, tt, ui.RoleButton, tx.BotsSave())
+	calls := app.takeCalls()
+	if len(calls) != 1 || !strings.HasPrefix(calls[0], "upsert ") {
+		t.Fatalf("calls = %q", calls)
+	}
+	var in agentproto.BotUpsertInput
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(calls[0], "upsert ")), &in); err != nil || in.ID != "b2" || in.CheckIn == nil {
+		t.Fatalf("input = %+v, %v", in, err)
+	}
+	if c := *in.CheckIn; c.Off || c.EveryMinutes != 240 || c.IdleMinutes != 240 {
+		t.Fatalf("saved %+v", c)
+	}
+}
+
 // The menu changes what a Bot runs on. The profile does not show it.
+func TestChangeCheckIns(t *testing.T) {
+	app := newFakeApp(bot("b1", "Assistant", primary))
+	ctl := New(app)
+	ctl.SetProfileOpen(true)
+	tt := show(t, app, ctl, "chat-b1")
+	open := func() {
+		t.Helper()
+		run(t, app.menus["bot-profile-menu-"+kit.LocalServerID+"/b1"](), tx.BotsCheckIns())
+		frames(tt)
+		if !tt.HasText(tx.BotsCheckInsDesc("Assistant")) {
+			t.Fatalf("the dialog did not open, texts=%v", tt.Texts())
+		}
+	}
+	saved := func() agentproto.BotCheckIn {
+		t.Helper()
+		click(t, tt, ui.RoleButton, tx.BotsSave())
+		calls := app.takeCalls()
+		if len(calls) != 1 || !strings.HasPrefix(calls[0], "upsert ") {
+			t.Fatalf("calls = %q", calls)
+		}
+		var in agentproto.BotUpsertInput
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(calls[0], "upsert ")), &in); err != nil || in.ID != "b1" || in.CheckIn == nil {
+			t.Fatalf("input = %+v, %v", in, err)
+		}
+		return *in.CheckIn
+	}
+
+	// The defaults: a look every half hour, two hours at most without one.
+	open()
+	if ctl.checkIn.every != "30" || ctl.checkIn.idle != "120" || !tt.HasText(tx.BotsEveryMinutes(30)) || !tt.HasText(tx.BotsEveryHours(2)) {
+		t.Fatalf("state = %+v, texts=%v", ctl.checkIn, tt.Texts())
+	}
+	ctl.checkIn.every, ctl.checkIn.idle = "60", checkInAlways
+	if c := saved(); c.Off || c.EveryMinutes != 60 || c.IdleMinutes != agentproto.MinBotCheckInMinutes {
+		t.Fatalf("saved %+v", c)
+	}
+
+	// A sleep no longer than the pace is every time.
+	open()
+	ctl.checkIn.every = "240"
+	frames(tt)
+	if ctl.checkIn.idle != checkInAlways {
+		t.Fatalf("idle = %q", ctl.checkIn.idle)
+	}
+	ctl.checkIn.every = checkInNever
+	frames(tt)
+	if tt.HasText(tx.BotsCheckInsIdle()) {
+		t.Fatal("a Bot that never looks has no sleep to set")
+	}
+	if c := saved(); !c.Off {
+		t.Fatalf("saved %+v", c)
+	}
+}
+
 func TestChangeTheAgent(t *testing.T) {
 	app := newFakeApp(bot("b1", "Assistant", func(v *agentproto.BotView) {
 		v.Primary = true

@@ -80,24 +80,19 @@ func (db *DB) SaveBotsState(rows []BotRow, metaJSON string, updatedAtMs int64) e
 	})
 }
 
-// --- 9c. Bot memory ---
+// --- 9c. Old bot memory ---
 
-const botMemorySelect = `SELECT id, bot_id, saved_by, kind, text, created_ms, updated_ms FROM bot_memory`
-
-// ListBotMemory returns a bot's memory, with the shared facts about the user
-// when withShared is set, oldest first within each kind and in saved order
-// within one millisecond.
-func (db *DB) ListBotMemory(botID string, withShared bool) ([]BotMemoryRow, error) {
+// OldBotMemory returns what bots kept here before their memory moved into
+// files, oldest first. There is none once DropOldBotMemory ran.
+func (db *DB) OldBotMemory() ([]BotMemoryRow, error) {
 	if db == nil || db.core == nil {
 		return nil, errors.New("kongdb: nil database handle")
 	}
-	q := botMemorySelect + ` WHERE bot_id = ?`
-	args := []any{botID}
-	if withShared {
-		q += ` OR bot_id = ''`
+	var table int
+	if err := db.core.sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'bot_memory'`).Scan(&table); err != nil || table == 0 {
+		return nil, err
 	}
-	q += ` ORDER BY kind ASC, created_ms ASC, rowid ASC`
-	rows, err := db.core.sqlDB.Query(q, args...)
+	rows, err := db.core.sqlDB.Query(`SELECT id, bot_id, saved_by, kind, text, created_ms, updated_ms FROM bot_memory ORDER BY created_ms ASC, rowid ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -113,64 +108,10 @@ func (db *DB) ListBotMemory(botID string, withShared bool) ([]BotMemoryRow, erro
 	return out, rows.Err()
 }
 
-// InsertBotMemory adds one entry.
-func (db *DB) InsertBotMemory(r BotMemoryRow) error {
+// DropOldBotMemory removes the old memory table.
+func (db *DB) DropOldBotMemory() error {
 	return db.withWriteTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`
-			INSERT INTO bot_memory (id, bot_id, saved_by, kind, text, created_ms, updated_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-		`, r.ID, r.BotID, r.SavedBy, r.Kind, r.Text, r.CreatedMs, r.UpdatedMs)
-		return err
-	})
-}
-
-// UpdateBotMemoryText changes one entry's text. It reports whether the entry exists.
-func (db *DB) UpdateBotMemoryText(id, text string, updatedMs int64) (bool, error) {
-	changed := false
-	err := db.withWriteTx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`UPDATE bot_memory SET text = ?, updated_ms = ? WHERE id = ?`, text, updatedMs, id)
-		if err != nil {
-			return err
-		}
-		n, _ := res.RowsAffected()
-		changed = n > 0
-		return nil
-	})
-	return changed, err
-}
-
-// DeleteBotMemory removes one entry. It reports whether the entry existed.
-func (db *DB) DeleteBotMemory(id string) (bool, error) {
-	changed := false
-	err := db.withWriteTx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`DELETE FROM bot_memory WHERE id = ?`, id)
-		if err != nil {
-			return err
-		}
-		n, _ := res.RowsAffected()
-		changed = n > 0
-		return nil
-	})
-	return changed, err
-}
-
-// DeleteBotMemoryOfBot removes a deleted bot's memory and the shared facts it saved.
-func (db *DB) DeleteBotMemoryOfBot(botID string) error {
-	return db.withWriteTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`DELETE FROM bot_memory WHERE bot_id = ? OR (bot_id = '' AND saved_by = ?)`, botID, botID)
-		return err
-	})
-}
-
-// PruneBotMemoryKind keeps a bot's newest keep entries of one kind.
-func (db *DB) PruneBotMemoryKind(botID, kind string, keep int) error {
-	return db.withWriteTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`
-			DELETE FROM bot_memory WHERE bot_id = ? AND kind = ? AND id NOT IN (
-				SELECT id FROM bot_memory WHERE bot_id = ? AND kind = ?
-				ORDER BY created_ms DESC, rowid DESC LIMIT ?
-			)
-		`, botID, kind, botID, kind, keep)
+		_, err := tx.Exec(`DROP TABLE IF EXISTS bot_memory`)
 		return err
 	})
 }

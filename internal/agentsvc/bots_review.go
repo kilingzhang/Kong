@@ -380,9 +380,14 @@ func fromKongTools(req agentproto.PendingRequest) bool {
 }
 
 // botFolders are where a bot may change files without asking: the folder all
-// bots share, what the session works in, and the temporary folders.
+// bots share, its own with its files, what the session works in, and the
+// temporary folders.
 func (s *Service) botFolders(sess agentproto.Session, proj agentproto.Project) []string {
-	return append(s.ownBotFolders(), s.resolveSessionCwd(sess, proj))
+	out := append(s.ownBotFolders(), s.resolveSessionCwd(sess, proj))
+	if dir, err := s.bots.files.dir(sess.BotID); err == nil && sess.ActsAsBot() {
+		out = append(out, dir)
+	}
+	return out
 }
 
 // ownBotFolders are the ones that hold nothing of the user's.
@@ -443,7 +448,7 @@ func (s *Service) reviewContext(sess agentproto.Session) autoreview.Context {
 	}
 	s.sched.schedMu.Unlock()
 	for _, other := range s.store.Snapshot().Sessions {
-		if other.BotID != "" && other.BotID == sess.BotID && !other.IsBotChat() && other.ArchivedAt == nil {
+		if other.BotID != "" && other.BotID == sess.BotID && !other.ActsAsBot() && other.ArchivedAt == nil {
 			c.OwnWork = append(c.OwnWork, other.ID+" "+other.Title)
 		}
 	}
@@ -711,9 +716,11 @@ func commandReads(args json.RawMessage) bool {
 		return false
 	}
 	line, ok := commandLine(in.Command)
-	if !ok || len(in.Argv) > 0 {
-		return false
-	}
+	return ok && len(in.Argv) == 0 && lineReads(line)
+}
+
+// lineReads reports a shell command that only looks.
+func lineReads(line string) bool {
 	a, ok := autoreview.FromRequest(agentproto.PendingRequest{Kind: agentproto.PendingRequestCommandExecution, Command: line})
 	return ok && a.Reads
 }

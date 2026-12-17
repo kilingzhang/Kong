@@ -1,0 +1,49 @@
+package chat
+
+import (
+	"testing"
+
+	"kong/internal/agentproto"
+	"kong/locales"
+)
+
+// Writing to its own files takes one line, however often it happens. Other
+// files are quiet work, and so is everything without a folder to tell by.
+func TestBotActsNoteTheBotsOwnFiles(t *testing.T) {
+	tx := locales.In("en")
+	wrote := func(id string, paths ...string) *AgentRenderItem {
+		it := &AgentRenderItem{ID: id, Kind: "file_change", Status: "completed", Completed: true}
+		for _, p := range paths {
+			it.Changes = append(it.Changes, agentproto.FileChangeMeta{Path: p, Kind: "update"})
+		}
+		return it
+	}
+	lines := func(folder string, items ...*AgentRenderItem) (out []string) {
+		for _, act := range botActs(tx, "/bots/workspace", folder, items, true) {
+			out = append(out, act.text)
+		}
+		return out
+	}
+
+	got := lines(`C:\state\bots\b1`, wrote("1", `C:\state\bots\b1\USER.md`), wrote("2", `C:\state\bots\b1\memory\2026-12-17.md`))
+	if len(got) != 1 || got[0] != tx.BotsDidNote() {
+		t.Fatalf("own files: %q", got)
+	}
+	got = lines("/state/bots/b1", wrote("1", "/state/bots/b1/MEMORY.md"), wrote("2", "/state/bots/b10/MEMORY.md", "/bots/workspace/list.md"))
+	if len(got) != 2 || got[0] != tx.BotsDidNote() || got[1] != tx.BotsDidFiles(2) {
+		t.Fatalf("mixed files: %q", got)
+	}
+	if got = lines("", wrote("1", "/state/bots/b1/USER.md")); len(got) != 1 || got[0] != tx.BotsDidFiles(1) {
+		t.Fatalf("no folder: %q", got)
+	}
+	ran := func(id, command string) *AgentRenderItem {
+		return &AgentRenderItem{ID: id, Kind: "command", Command: command, Status: "completed", Completed: true}
+	}
+	if got = lines("/state/bots/b1", ran("1", `cat "/state/bots/b1/USER.md"`)); len(got) != 0 {
+		t.Fatalf("reading its own files: %q", got)
+	}
+	got = lines("/state/bots/b1", ran("1", "ls /state/bots/b1/memory"), ran("2", "go test ./..."))
+	if len(got) != 1 || got[0] != tx.BotsDidWork() {
+		t.Fatalf("its own files and real work: %q", got)
+	}
+}

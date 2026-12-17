@@ -216,6 +216,11 @@ func (s *Service) botShell(ctx context.Context, command string) (*exec.Cmd, erro
 }
 
 func (s *Service) runBotWatchCommand(ctx context.Context, command string) (string, error) {
+	// A watch runs without a reviewer, so where bots may change nothing only a
+	// command that looks runs, however its routine was saved.
+	if s.BotComputerAccess().Access == agentproto.BotsNever && !lineReads(command) {
+		return "", errors.New("Bots may not change anything on this computer, so this command does not run. Watch with a command that only reads")
+	}
 	cmd, err := s.botShell(ctx, command)
 	if err != nil {
 		return "", err

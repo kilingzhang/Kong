@@ -55,6 +55,9 @@ type Host interface {
 	Doing(chatSessionID string) (step string, thinking bool)
 	// RenderMarkdown draws text the way the chats show it.
 	RenderMarkdown(c *ui.Context, source string)
+	// OpenFile shows a Bot's file beside its chat, where the user can edit it.
+	// folder is the Bot's, on serverID.
+	OpenFile(serverID, folder, name string)
 	// PickPicture asks the user for one image file and returns its bytes.
 	PickPicture(onPick func(data []byte))
 	QueueToast(kind, title, detail string)
@@ -91,6 +94,7 @@ type Controller struct {
 
 	choose  chooseState
 	agent   agentState
+	checkIn checkInState
 	confirm confirmState
 	prompt  promptState
 	apps    appsState
@@ -116,6 +120,9 @@ func (ctl *Controller) RenderOverlays(c *ui.Context, p kit.Palette) {
 	}
 	if ctl.agent.open {
 		ctl.renderAgent(c, p)
+	}
+	if ctl.checkIn.open {
+		ctl.renderCheckIn(c, p)
 	}
 	if ctl.apps.open {
 		ctl.renderApps(c, p)

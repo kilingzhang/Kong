@@ -17,6 +17,7 @@ type botCard struct {
 	title  string
 	beside func()
 	text   string
+	whole  bool // the text is what the user says yes to, so none of it is cut
 	// body has the fields of a card the user fills in.
 	body    func()
 	problem string
@@ -56,7 +57,11 @@ func (a *Controller) renderBotCard(c *ui.Context, args botTimelineRowArgs, card 
 				}
 				ui.Text(c, card.title).FontSize(size + 1).FontWeight(600).LineHeight(1.35).TextColor(p.Text).MaxLines(3).Ellipsis("…").Selectable()
 				if card.text != "" {
-					ui.Text(c, card.text).FontSize(size).LineHeight(1.45).TextColor(tones.Secondary).MaxLines(8).Ellipsis("…").Selectable()
+					lines := 8
+					if card.whole {
+						lines = 0 // no limit
+					}
+					ui.Text(c, card.text).FontSize(size).LineHeight(1.45).TextColor(tones.Secondary).MaxLines(lines).Ellipsis("…").Selectable()
 				}
 			})
 			if card.beside != nil {

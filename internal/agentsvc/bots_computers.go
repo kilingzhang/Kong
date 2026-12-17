@@ -193,6 +193,11 @@ func runsHere(tool string, args json.RawMessage) bool {
 	switch tool {
 	case agentproto.CtrlMCPToolRemoteExec, agentproto.CtrlMCPToolServiceStart, agentproto.CtrlMCPToolSecretRun:
 		return true
+	case agentproto.CtrlMCPToolBotRoutine:
+		// A watch's command runs unattended later, with no reviewer then.
+		var in botRoutineToolArgs
+		return json.Unmarshal(args, &in) == nil && in.Action == "save" && in.Routine != nil &&
+			slices.ContainsFunc(in.Routine.Triggers, func(t agentproto.BotTrigger) bool { return t.Command != "" && !lineReads(t.Command) })
 	case agentproto.CtrlMCPToolKongAPI:
 		var in struct {
 			Method string `json:"method"`
@@ -213,7 +218,7 @@ func (s *Service) sessionComputer(ctx context.Context, sess agentproto.Session, 
 	}
 	if c.Here {
 		own := s.ownBotFolders()
-		if sess.IsBotChat() {
+		if sess.ActsAsBot() {
 			own = s.botFolders(sess, proj)
 		}
 		cwd := firstNonEmptyString(a.Cwd, s.resolveSessionCwd(sess, proj))

@@ -45,10 +45,11 @@ type botQuiet struct {
 
 // botActs turns the work of one stretch into its lines, in order. The line for
 // quiet work stands where that work began. While the stretch goes on, only the
-// finished changes show.
-func botActs(tx locales.Messages, projectRoot string, items []*AgentRenderItem, ended bool) []botAct {
+// finished changes show. botFolder holds the files the bot remembers in, and
+// writing to them takes one line however often it happens.
+func botActs(tx locales.Messages, projectRoot, botFolder string, items []*AgentRenderItem, ended bool) []botAct {
 	var out []botAct
-	quiet, at := botQuiet{}, -1
+	quiet, at, noted := botQuiet{}, -1, false
 	for _, it := range items {
 		if it == nil || !agentIsToolTraceItem(it) || isBotCardStep(it) || botRichItem(it) {
 			continue
@@ -57,9 +58,19 @@ func botActs(tx locales.Messages, projectRoot string, items []*AgentRenderItem, 
 		if agentTurnItemRunning(it) && !ended {
 			continue
 		}
+		if botNotes(it, botFolder) && !failed {
+			if !noted {
+				noted = true
+				out = append(out, botAct{key: agentchat.ItemKey(it), icon: kit.BrainIcon, text: tx.BotsDidNote()})
+			}
+			continue
+		}
 		if act, ok := botChange(tx, it); ok && !failed {
 			act.key = agentchat.ItemKey(it)
 			out = append(out, act)
+			continue
+		}
+		if botOwnCommand(it, botFolder) {
 			continue
 		}
 		if at < 0 {
@@ -104,6 +115,25 @@ func botRichItem(it *AgentRenderItem) bool {
 	return agentMcpAppItem(it) != nil
 }
 
+// botNotes reports a step that wrote only in the bot's own folder.
+func botNotes(it *AgentRenderItem, botFolder string) bool {
+	if it.Kind != "file_change" || botFolder == "" || len(it.Changes) == 0 {
+		return false
+	}
+	inside := slashed(botFolder) + "/"
+	return !slices.ContainsFunc(it.Changes, func(ch agentproto.FileChangeMeta) bool {
+		return !strings.HasPrefix(slashed(ch.Path), inside)
+	})
+}
+
+// botOwnCommand reports a command on the bot's own files, such as reading what
+// it remembers. That is no work to tell the user about.
+func botOwnCommand(it *AgentRenderItem, botFolder string) bool {
+	return it.Kind == "command" && botFolder != "" && strings.Contains(slashed(it.Command), slashed(botFolder))
+}
+
+func slashed(path string) string { return strings.ReplaceAll(path, `\`, "/") }
+
 // botChange is the line for a step that changed something for the user.
 func botChange(tx locales.Messages, it *AgentRenderItem) (botAct, bool) {
 	if it.Kind != "mcp_tool" {
@@ -120,10 +150,6 @@ func botChange(tx locales.Messages, it *AgentRenderItem) (botAct, bool) {
 		return botAct{icon: icon, text: text}, ok && text != ""
 	}
 	switch name {
-	case agentproto.CtrlMCPToolBotMemory:
-		if slices.Contains([]string{"save", "update", "forget"}, action) {
-			return label(kit.BrainIcon)
-		}
 	case agentproto.CtrlMCPToolBotRoutine:
 		if slices.Contains([]string{"save", "pause", "resume", "delete"}, action) {
 			return label(kit.ClockIcon)

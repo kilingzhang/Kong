@@ -18,7 +18,6 @@ const (
 	ToolBotReport        = agentproto.CtrlMCPToolBotReport
 	ToolBotOffer         = agentproto.CtrlMCPToolBotOffer
 	ToolBotRoutine       = agentproto.CtrlMCPToolBotRoutine
-	ToolBotMemory        = agentproto.CtrlMCPToolBotMemory
 	ToolBotApps          = agentproto.CtrlMCPToolBotApps
 	ToolBotAppCall       = agentproto.CtrlMCPToolBotAppCall
 	ToolSecretRequest    = agentproto.CtrlMCPToolSecretRequest

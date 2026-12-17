@@ -138,6 +138,8 @@ const (
 	LineageKindSwarmChild       = "swarm_child"
 	LineageKindSubagent         = "subagent"
 	LineageKindBot              = "bot"
+	// LineageKindBotCheckIn is where the primary bot wakes on its own, apart from its chat.
+	LineageKindBotCheckIn = "bot_check_in"
 )
 
 // Canonical RuntimeMode values persisted on Schema v2 sessions.

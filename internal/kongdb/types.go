@@ -164,8 +164,8 @@ type BotRow struct {
 	UpdatedAtMs   int64
 }
 
-// BotMemoryRow mirrors one row in bot_memory. BotID is empty for the facts
-// about the user that all bots share; SavedBy names the bot that saved it.
+// BotMemoryRow mirrors one row of the old bot_memory table. BotID is empty for
+// the facts about the user that all bots shared.
 type BotMemoryRow struct {
 	ID        string
 	BotID     string

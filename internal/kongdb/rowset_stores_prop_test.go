@@ -3,6 +3,7 @@
 package kongdb
 
 import (
+	"database/sql"
 	"reflect"
 	"sort"
 	"strings"
@@ -204,59 +205,37 @@ func TestProp_BotsSaveLoadRoundTrip(t *testing.T) {
 	})
 }
 
-// TestBotMemoryStore covers a bot's memory, the shared facts about the user,
-// pruning old entries of one kind, and removing a deleted bot's entries.
-func TestBotMemoryStore(t *testing.T) {
+// TestOldBotMemoryIsReadOnceAndDropped: a database that still has the old
+// memory table gives its rows oldest first, and after the drop has none. A new
+// database never has the table.
+func TestOldBotMemoryIsReadOnceAndDropped(t *testing.T) {
 	db := openPropDB(t)
-	resetPropDB(t, db)
-	rows := []BotMemoryRow{
-		{ID: "m1", BotID: "bot_a", SavedBy: "bot_a", Kind: "rule", Text: "Ask before email", CreatedMs: 10, UpdatedMs: 10},
-		{ID: "m2", BotID: "", SavedBy: "bot_a", Kind: "about_you", Text: "Lives in Denver", CreatedMs: 11, UpdatedMs: 11},
-		{ID: "m3", BotID: "", SavedBy: "bot_b", Kind: "about_you", Text: "Name is Sam", CreatedMs: 12, UpdatedMs: 12},
-		{ID: "m4", BotID: "bot_b", SavedBy: "bot_b", Kind: "fact", Text: "Sheet in Drive", CreatedMs: 13, UpdatedMs: 13},
-		{ID: "m5", BotID: "bot_a", SavedBy: "bot_a", Kind: "log", Text: "first", CreatedMs: 14, UpdatedMs: 14},
-		{ID: "m6", BotID: "bot_a", SavedBy: "bot_a", Kind: "log", Text: "second", CreatedMs: 15, UpdatedMs: 15},
-		{ID: "m7", BotID: "bot_a", SavedBy: "bot_a", Kind: "log", Text: "third", CreatedMs: 16, UpdatedMs: 16},
+	if got, err := db.OldBotMemory(); err != nil || got != nil {
+		t.Fatalf("a new database has old memory: %+v, %v", got, err)
 	}
-	for _, r := range rows {
-		if err := db.InsertBotMemory(r); err != nil {
-			t.Fatalf("InsertBotMemory(%s): %v", r.ID, err)
+	err := db.withWriteTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE bot_memory (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, saved_by TEXT NOT NULL,
+			kind TEXT NOT NULL, text TEXT NOT NULL, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO bot_memory VALUES ('m2', '', 'bot_a', 'about_you', 'Lives in Denver', 11, 11),
+			('m1', 'bot_a', 'bot_a', 'rule', 'Ask before email', 10, 10)`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.OldBotMemory()
+	if err != nil || len(got) != 2 || got[0].ID != "m1" || got[1].Text != "Lives in Denver" {
+		t.Fatalf("OldBotMemory = %+v, %v", got, err)
+	}
+	for range 2 { // dropping what is gone is fine
+		if err := db.DropOldBotMemory(); err != nil {
+			t.Fatal(err)
 		}
 	}
-	ids := func(got []BotMemoryRow) string {
-		var parts []string
-		for _, r := range got {
-			parts = append(parts, r.ID)
-		}
-		return strings.Join(parts, ",")
-	}
-	got, err := db.ListBotMemory("bot_a", true)
-	if err != nil || ids(got) != "m2,m3,m5,m6,m7,m1" {
-		t.Fatalf("ListBotMemory(bot_a, shared) = %q, %v", ids(got), err)
-	}
-	if got, _ := db.ListBotMemory("bot_a", false); ids(got) != "m5,m6,m7,m1" {
-		t.Fatalf("ListBotMemory(bot_a) = %q", ids(got))
-	}
-	if ok, err := db.UpdateBotMemoryText("m1", "Always ask before email", 20); err != nil || !ok {
-		t.Fatalf("UpdateBotMemoryText = %v, %v", ok, err)
-	}
-	if ok, _ := db.UpdateBotMemoryText("missing", "x", 20); ok {
-		t.Fatal("updating a missing entry must report false")
-	}
-	if err := db.PruneBotMemoryKind("bot_a", "log", 2); err != nil {
-		t.Fatalf("PruneBotMemoryKind: %v", err)
-	}
-	if got, _ := db.ListBotMemory("bot_a", false); ids(got) != "m6,m7,m1" || got[2].Text != "Always ask before email" || got[2].UpdatedMs != 20 {
-		t.Fatalf("after prune and update = %+v", got)
-	}
-	if ok, _ := db.DeleteBotMemory("m4"); !ok {
-		t.Fatal("DeleteBotMemory(m4) must report true")
-	}
-	if err := db.DeleteBotMemoryOfBot("bot_a"); err != nil {
-		t.Fatalf("DeleteBotMemoryOfBot: %v", err)
-	}
-	if got, _ := db.ListBotMemory("bot_b", true); ids(got) != "m3" {
-		t.Fatalf("after deleting bot_a, bot_b sees %q; want only the fact bot_b saved", ids(got))
+	if got, err := db.OldBotMemory(); err != nil || got != nil {
+		t.Fatalf("after the drop: %+v, %v", got, err)
 	}
 }
 

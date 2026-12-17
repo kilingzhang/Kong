@@ -51,7 +51,7 @@ func (d *Driver) onTurnCompleted(n protocol.TurnCompletedNotification) {
 	}
 	var cancelledCmds []agentproto.TurnItem
 	if len(settled.openCommands) > 0 {
-		cancelledCmds = d.settleOpenCommandsOnTurnEnd(sess.ID, n.ThreadID, n.Turn.ID, settled.openCommands)
+		cancelledCmds = d.settleOpenCommandsOnTurnEnd(sess.ID, n.ThreadID, n.Turn.ID, settled.openCommands, n.Turn.Status == protocol.TurnStatusCompleted)
 	}
 	durMs := derefInt64Ptr(n.Turn.DurationMs)
 	errMsg := ""
@@ -254,7 +254,7 @@ func (d *Driver) collectCompletedTurnItems(sess agentproto.Session, n protocol.T
 	return nil
 }
 
-func (d *Driver) settleOpenCommandsOnTurnEnd(sessionID, threadID, turnID string, cmds []agentproto.TurnItem) []agentproto.TurnItem {
+func (d *Driver) settleOpenCommandsOnTurnEnd(sessionID, threadID, turnID string, cmds []agentproto.TurnItem, completed bool) []agentproto.TurnItem {
 	if d == nil || len(cmds) == 0 {
 		return nil
 	}
@@ -304,6 +304,10 @@ func (d *Driver) settleOpenCommandsOnTurnEnd(sessionID, threadID, turnID string,
 		}
 		if stillRunning {
 			d.turnTrack.trackUnknownCommand(threadID, cmd)
+			// A turn the user stopped is not one to report back on.
+			if completed {
+				d.turnTrack.leaveRunning(threadID, cmd.ID)
+			}
 			continue
 		}
 		cmdCopy := cmd

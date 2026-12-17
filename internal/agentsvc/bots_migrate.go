@@ -133,8 +133,7 @@ func (s *Service) moveOldWatchItem(b agentproto.Bot, o oldBot, w oldWatchItem) {
 func (s *Service) moveOldBotProject(b agentproto.Bot, o oldBot) error {
 	if !o.OwnProject {
 		if p, ok := s.store.FindProject(o.ProjectID); ok && !p.IsSystem() {
-			_, err := s.saveBotMemory(b, agentproto.BotMemoryFact, fmt.Sprintf("The user had me work in the project %q, at %s.", p.Name, p.RootPath))
-			return err
+			return s.addBotLines(b.ID, agentproto.BotFileMemory, "", []string{fmt.Sprintf("The user had me work in the project %q, at %s.", p.Name, p.RootPath)})
 		}
 		return nil
 	}

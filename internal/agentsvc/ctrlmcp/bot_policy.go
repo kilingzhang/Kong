@@ -23,10 +23,6 @@ var schemaBotRoutine = json.RawMessage(`{"type":"object","properties":{"action":
 // bot_offer proposes work or a routine the user did not ask for.
 var schemaBotOffer = json.RawMessage(`{"type":"object","properties":{"kind":{"type":"string","enum":["work","routine"],"description":"work: something you could do for them now. routine: something you could do regularly or when something happens."},"title":{"type":"string","maxLength":120,"description":"What you offer, in one line, in their language."},"detail":{"type":"string","maxLength":600,"description":"Why now, and what they get, in a sentence or two."},"routine":` + botRoutineSchema + `},"required":["kind","title"],"additionalProperties":false}`)
 
-// bot_memory keeps the bot's memory: rules, preferences, facts, facts about
-// the user that all bots share, and a work log.
-var schemaBotMemory = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["save","update","forget","list","search"],"description":"save: keep something new. update: correct an entry. forget: remove an entry. list: show what you remember. search: find entries, including older ones your instructions leave out."},"kind":{"type":"string","enum":["rule","preference","fact","about_you","log"],"description":"For save, and to narrow list. rule: how you must work. preference: how the user likes things. fact: anything else your work needs. about_you: a fact about the user that all their bots should know. log: what you did, after finishing a piece of work. Defaults to fact."},"text":{"type":"string","minLength":1,"maxLength":1024,"description":"For save and update: one thing to remember, in a short plain sentence."},"id":{"type":"string","description":"For update and forget: the entry's ID, shown after it in your instructions or in list and search results."},"query":{"type":"string","description":"For search: words the entry must all contain."}},"required":["action"],"additionalProperties":false}`)
-
 // apps finds, adds, and describes the apps of the user's bots; app_call uses one.
 var (
 	schemaBotApps    = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["list","search","tools","add","connect","remove"],"description":"list: the apps you can use now. search: find apps to add. tools: what an app can do, with the inputs of each tool. add: add one the user asked for. connect: show the user the card to sign in. remove: take an app away, with its sign-ins, when the user asks."},"app":{"type":"string","description":"The app's name; for add, its catalog_id from a search."},"account":{"type":"string","description":"The label of one of the app's accounts, when it has several."},"query":{"type":"string","description":"search: a service or a kind of work, in English, such as calendar."},"tool":{"type":"string","description":"tools: a tool's name, or words to narrow the list."},"custom":{"type":"object","properties":{"name":{"type":"string","maxLength":60},"type":{"type":"string","enum":["remote","command"]},"url":{"type":"string","description":"remote: the https address of the MCP server."},"command":{"type":"string","description":"command: the program that starts the MCP server on this computer."},"args":{"type":"array","items":{"type":"string"}}},"additionalProperties":false,"description":"add: an MCP server that is not in the catalog. Never put keys in it; the user enters them on the app's page."}},"required":["action"],"additionalProperties":false}`)
@@ -113,20 +109,6 @@ func builtInBotToolDecls() []ToolDecl {
 			NoEnginePrompt: true,
 		},
 		{
-			Name:          ToolBotMemory,
-			Domain:        "bot",
-			Action:        "memory",
-			Description:   "Remember things across chats: save, correct, forget, list, or search your memory. What you save is in your instructions from the next turn on, even after New chat.",
-			Risk:          agentproto.CapabilityRiskWrite,
-			CLIExposed:    false,
-			InputSchema:   schemaBotMemory,
-			ExposeToModel: exposeInBotChat,
-			TargetCheck:   TargetCallerSelf,
-			// Memory only belongs to the bot; a prompt would stall a routine until someone answers.
-			NoEnginePrompt: true,
-			NoReview:       true,
-		},
-		{
 			Name:          ToolBotReport,
 			Domain:        "bot",
 			Action:        "report",
@@ -209,7 +191,7 @@ func botRoutineRisk(_ *agentproto.Session, args json.RawMessage) agentproto.Capa
 // exposeInBotSession offers a tool in a bot's chat and in the work it started.
 func exposeInBotSession(sess *agentproto.Session) bool { return sess != nil && sess.BotID != "" }
 
-// exposeInBotChat offers a tool in a bot's chat only.
+// exposeInBotChat offers a tool to the bot itself, not to the work it starts.
 func exposeInBotChat(sess *agentproto.Session) bool {
-	return sess != nil && sess.IsBotChat()
+	return sess != nil && sess.ActsAsBot()
 }

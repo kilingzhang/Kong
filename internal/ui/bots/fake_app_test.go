@@ -45,7 +45,8 @@ type fakeApp struct {
 	refused  bool
 	step     string // what a working Bot does
 	thinking bool
-	picture  []byte // what the user picks
+	picture  []byte   // what the user picks
+	files    []string // the Bot files opened, as "folder name"
 	menus    map[string]func() []kit.ActionSheetItem
 	agent    kit.ModelRuntimeFieldsOpts // the field in the Agent and model dialog
 }
@@ -159,7 +160,10 @@ func (a *fakeApp) UILanguage() string     { return "en" }
 func (a *fakeApp) OpenSession(id string) {
 	a.shown, a.meeting, a.opened = id, false, append(a.opened, id)
 }
-func (a *fakeApp) OpenMeeting()                { a.shown, a.meeting, a.opened = "", true, append(a.opened, "meeting") }
+func (a *fakeApp) OpenMeeting() { a.shown, a.meeting, a.opened = "", true, append(a.opened, "meeting") }
+func (a *fakeApp) OpenFile(_, folder, name string) {
+	a.files = append(a.files, folder+" "+name)
+}
 func (a *fakeApp) InMeeting() bool             { return a.meeting }
 func (a *fakeApp) ShownChat() string           { return a.shown }
 func (a *fakeApp) Doing(string) (string, bool) { return a.step, a.thinking }

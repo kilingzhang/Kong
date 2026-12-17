@@ -47,11 +47,11 @@ func (s *Service) HandleSessionListMCP(_ context.Context, callerSessionID string
 			return nil, fmt.Errorf("invalid session_list arguments: %w", err)
 		}
 	}
-	// A bot's chat lists every project on every computer by default.
+	// A bot lists every project on every computer by default.
 	everyComputer := false
 	caller, _, hasCaller := s.store.FindSessionAny(strings.TrimSpace(callerSessionID))
 	if hasCaller {
-		everyComputer = caller.IsBotChat()
+		everyComputer = caller.ActsAsBot()
 	}
 	projectFilter := strings.TrimSpace(in.ProjectID)
 	if projectFilter == "*" {

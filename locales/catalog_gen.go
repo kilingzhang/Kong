@@ -47144,124 +47144,6 @@ func (msgs Messages) BotsImportMemoryMessage(text string) string {
 	return Catalog.Format(msgs.locale, "botsImportMemoryMessage", map[string]any{"text": text})
 }
 
-// CtrlMcpBotMemorySaveRunning says "Saving to memory"
-// in the language the app shows.
-func CtrlMcpBotMemorySaveRunning() string { return In(i18n.Locale()).CtrlMcpBotMemorySaveRunning() }
-
-// CtrlMcpBotMemorySaveRunning says "Saving to memory"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemorySaveRunning() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemorySaveRunning", nil)
-}
-
-// CtrlMcpBotMemorySavedFmt says "Remembered: {text}"
-// in the language the app shows.
-func CtrlMcpBotMemorySavedFmt(text string) string {
-	return In(i18n.Locale()).CtrlMcpBotMemorySavedFmt(text)
-}
-
-// CtrlMcpBotMemorySavedFmt says "Remembered: {text}"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemorySavedFmt(text string) string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemorySavedFmt", map[string]any{"text": text})
-}
-
-// CtrlMcpBotMemoryUpdateRunning says "Updating memory"
-// in the language the app shows.
-func CtrlMcpBotMemoryUpdateRunning() string { return In(i18n.Locale()).CtrlMcpBotMemoryUpdateRunning() }
-
-// CtrlMcpBotMemoryUpdateRunning says "Updating memory"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemoryUpdateRunning() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemoryUpdateRunning", nil)
-}
-
-// CtrlMcpBotMemoryUpdatedFmt says "Updated memory: {text}"
-// in the language the app shows.
-func CtrlMcpBotMemoryUpdatedFmt(text string) string {
-	return In(i18n.Locale()).CtrlMcpBotMemoryUpdatedFmt(text)
-}
-
-// CtrlMcpBotMemoryUpdatedFmt says "Updated memory: {text}"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemoryUpdatedFmt(text string) string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemoryUpdatedFmt", map[string]any{"text": text})
-}
-
-// CtrlMcpBotMemoryForgetRunning says "Forgetting"
-// in the language the app shows.
-func CtrlMcpBotMemoryForgetRunning() string { return In(i18n.Locale()).CtrlMcpBotMemoryForgetRunning() }
-
-// CtrlMcpBotMemoryForgetRunning says "Forgetting"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemoryForgetRunning() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemoryForgetRunning", nil)
-}
-
-// CtrlMcpBotMemoryForgotFmt says "Forgot: {text}"
-// in the language the app shows.
-func CtrlMcpBotMemoryForgotFmt(text string) string {
-	return In(i18n.Locale()).CtrlMcpBotMemoryForgotFmt(text)
-}
-
-// CtrlMcpBotMemoryForgotFmt says "Forgot: {text}"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemoryForgotFmt(text string) string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemoryForgotFmt", map[string]any{"text": text})
-}
-
-// CtrlMcpBotMemoryForgot says "Forgot a memory"
-// in the language the app shows.
-func CtrlMcpBotMemoryForgot() string { return In(i18n.Locale()).CtrlMcpBotMemoryForgot() }
-
-// CtrlMcpBotMemoryForgot says "Forgot a memory"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemoryForgot() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemoryForgot", nil)
-}
-
-// CtrlMcpBotMemoryListRunning says "Looking at memory"
-// in the language the app shows.
-func CtrlMcpBotMemoryListRunning() string { return In(i18n.Locale()).CtrlMcpBotMemoryListRunning() }
-
-// CtrlMcpBotMemoryListRunning says "Looking at memory"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemoryListRunning() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemoryListRunning", nil)
-}
-
-// CtrlMcpBotMemoryListDone says "Looked at memory"
-// in the language the app shows.
-func CtrlMcpBotMemoryListDone() string { return In(i18n.Locale()).CtrlMcpBotMemoryListDone() }
-
-// CtrlMcpBotMemoryListDone says "Looked at memory"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemoryListDone() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemoryListDone", nil)
-}
-
-// CtrlMcpBotMemorySearchRunning says "Searching memory"
-// in the language the app shows.
-func CtrlMcpBotMemorySearchRunning() string { return In(i18n.Locale()).CtrlMcpBotMemorySearchRunning() }
-
-// CtrlMcpBotMemorySearchRunning says "Searching memory"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemorySearchRunning() string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemorySearchRunning", nil)
-}
-
-// CtrlMcpBotMemorySearchedFmt says "Searched memory for {query}"
-// in the language the app shows.
-func CtrlMcpBotMemorySearchedFmt(query string) string {
-	return In(i18n.Locale()).CtrlMcpBotMemorySearchedFmt(query)
-}
-
-// CtrlMcpBotMemorySearchedFmt says "Searched memory for {query}"
-// in the language of msgs.
-func (msgs Messages) CtrlMcpBotMemorySearchedFmt(query string) string {
-	return Catalog.Format(msgs.locale, "ctrlMcpBotMemorySearchedFmt", map[string]any{"query": query})
-}
-
 // BotsNameRequired says "Give the Bot a name."
 // in the language the app shows.
 func BotsNameRequired() string { return In(i18n.Locale()).BotsNameRequired() }
@@ -50828,6 +50710,156 @@ func (msgs Messages) BotsAgentDesc(name string) string {
 	return Catalog.Format(msgs.locale, "botsAgentDesc", map[string]any{"name": name})
 }
 
+// BotsCheckIns says "Check-ins"
+// in the language the app shows.
+func BotsCheckIns() string { return In(i18n.Locale()).BotsCheckIns() }
+
+// BotsCheckIns says "Check-ins"
+// in the language of msgs.
+func (msgs Messages) BotsCheckIns() string {
+	return Catalog.Format(msgs.locale, "botsCheckIns", nil)
+}
+
+// BotsCheckInsDesc says "{name} goes through its HEARTBEAT.md on its own between 8:00 and 22:00. With nothing listed there, it does not wake o…"
+// in the language the app shows.
+func BotsCheckInsDesc(name string) string { return In(i18n.Locale()).BotsCheckInsDesc(name) }
+
+// BotsCheckInsDesc says "{name} goes through its HEARTBEAT.md on its own between 8:00 and 22:00. With nothing listed there, it does not wake o…"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsDesc(name string) string {
+	return Catalog.Format(msgs.locale, "botsCheckInsDesc", map[string]any{"name": name})
+}
+
+// BotsCheckInsEvery says "Look around"
+// in the language the app shows.
+func BotsCheckInsEvery() string { return In(i18n.Locale()).BotsCheckInsEvery() }
+
+// BotsCheckInsEvery says "Look around"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsEvery() string {
+	return Catalog.Format(msgs.locale, "botsCheckInsEvery", nil)
+}
+
+// BotsCheckInsNever says "Never"
+// in the language the app shows.
+func BotsCheckInsNever() string { return In(i18n.Locale()).BotsCheckInsNever() }
+
+// BotsCheckInsNever says "Never"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsNever() string {
+	return Catalog.Format(msgs.locale, "botsCheckInsNever", nil)
+}
+
+// BotsCheckInsIdle says "If nothing happened, still look"
+// in the language the app shows.
+func BotsCheckInsIdle() string { return In(i18n.Locale()).BotsCheckInsIdle() }
+
+// BotsCheckInsIdle says "If nothing happened, still look"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsIdle() string {
+	return Catalog.Format(msgs.locale, "botsCheckInsIdle", nil)
+}
+
+// BotsCheckInsIdleAlways says "Every time"
+// in the language the app shows.
+func BotsCheckInsIdleAlways() string { return In(i18n.Locale()).BotsCheckInsIdleAlways() }
+
+// BotsCheckInsIdleAlways says "Every time"
+// in the language of msgs.
+func (msgs Messages) BotsCheckInsIdleAlways() string {
+	return Catalog.Format(msgs.locale, "botsCheckInsIdleAlways", nil)
+}
+
+// BotsFiles says "Files"
+// in the language the app shows.
+func BotsFiles() string { return In(i18n.Locale()).BotsFiles() }
+
+// BotsFiles says "Files"
+// in the language of msgs.
+func (msgs Messages) BotsFiles() string {
+	return Catalog.Format(msgs.locale, "botsFiles", nil)
+}
+
+// BotsFileAgents says "Rules"
+// in the language the app shows.
+func BotsFileAgents() string { return In(i18n.Locale()).BotsFileAgents() }
+
+// BotsFileAgents says "Rules"
+// in the language of msgs.
+func (msgs Messages) BotsFileAgents() string {
+	return Catalog.Format(msgs.locale, "botsFileAgents", nil)
+}
+
+// BotsFileSoul says "Character"
+// in the language the app shows.
+func BotsFileSoul() string { return In(i18n.Locale()).BotsFileSoul() }
+
+// BotsFileSoul says "Character"
+// in the language of msgs.
+func (msgs Messages) BotsFileSoul() string {
+	return Catalog.Format(msgs.locale, "botsFileSoul", nil)
+}
+
+// BotsFileIdentity says "Name and vibe"
+// in the language the app shows.
+func BotsFileIdentity() string { return In(i18n.Locale()).BotsFileIdentity() }
+
+// BotsFileIdentity says "Name and vibe"
+// in the language of msgs.
+func (msgs Messages) BotsFileIdentity() string {
+	return Catalog.Format(msgs.locale, "botsFileIdentity", nil)
+}
+
+// BotsFileUser says "About you"
+// in the language the app shows.
+func BotsFileUser() string { return In(i18n.Locale()).BotsFileUser() }
+
+// BotsFileUser says "About you"
+// in the language of msgs.
+func (msgs Messages) BotsFileUser() string {
+	return Catalog.Format(msgs.locale, "botsFileUser", nil)
+}
+
+// BotsFileMemory says "Memory"
+// in the language the app shows.
+func BotsFileMemory() string { return In(i18n.Locale()).BotsFileMemory() }
+
+// BotsFileMemory says "Memory"
+// in the language of msgs.
+func (msgs Messages) BotsFileMemory() string {
+	return Catalog.Format(msgs.locale, "botsFileMemory", nil)
+}
+
+// BotsFileHeartbeat says "When it wakes"
+// in the language the app shows.
+func BotsFileHeartbeat() string { return In(i18n.Locale()).BotsFileHeartbeat() }
+
+// BotsFileHeartbeat says "When it wakes"
+// in the language of msgs.
+func (msgs Messages) BotsFileHeartbeat() string {
+	return Catalog.Format(msgs.locale, "botsFileHeartbeat", nil)
+}
+
+// BotsFileBootstrap says "First steps"
+// in the language the app shows.
+func BotsFileBootstrap() string { return In(i18n.Locale()).BotsFileBootstrap() }
+
+// BotsFileBootstrap says "First steps"
+// in the language of msgs.
+func (msgs Messages) BotsFileBootstrap() string {
+	return Catalog.Format(msgs.locale, "botsFileBootstrap", nil)
+}
+
+// BotsFileNotes says "Daily notes"
+// in the language the app shows.
+func BotsFileNotes() string { return In(i18n.Locale()).BotsFileNotes() }
+
+// BotsFileNotes says "Daily notes"
+// in the language of msgs.
+func (msgs Messages) BotsFileNotes() string {
+	return Catalog.Format(msgs.locale, "botsFileNotes", nil)
+}
+
 // BotsFieldJob says "What it is for"
 // in the language the app shows.
 func BotsFieldJob() string { return In(i18n.Locale()).BotsFieldJob() }
@@ -51086,6 +51118,16 @@ func BotsDidApps(apps string) string { return In(i18n.Locale()).BotsDidApps(apps
 // in the language of msgs.
 func (msgs Messages) BotsDidApps(apps string) string {
 	return Catalog.Format(msgs.locale, "botsDidApps", map[string]any{"apps": apps})
+}
+
+// BotsDidNote says "Noted it down"
+// in the language the app shows.
+func BotsDidNote() string { return In(i18n.Locale()).BotsDidNote() }
+
+// BotsDidNote says "Noted it down"
+// in the language of msgs.
+func (msgs Messages) BotsDidNote() string {
+	return Catalog.Format(msgs.locale, "botsDidNote", nil)
 }
 
 // BotsDidFiles says "{count, plural, one {Changed # file} other {Changed # files}}"

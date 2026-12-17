@@ -387,3 +387,51 @@ func TestFileSearchSkipsKongsOwnFolderForOtherDevices(t *testing.T) {
 		t.Fatal("the local owner must find a file of the state directory from above")
 	}
 }
+
+// TestFileAPIOpensABotsNotesToADeviceThatRunsCommands: the Bot's page on a
+// phone or another Mac opens and edits them. Nothing else in the folder opens,
+// and a link among them opens nothing.
+func TestFileAPIOpensABotsNotesToADeviceThatRunsCommands(t *testing.T) {
+	srv := managementServer(t)
+	bot := filepath.Join(srv.cfg.StateDir, "bots", "bot_abc")
+	user := writeTestFile(t, filepath.Join(bot, "USER.md"), "likes short answers")
+	note := writeTestFile(t, filepath.Join(bot, "memory", "2026-12-17.md"), "sorted the receipts")
+	_, full := execPairedCaller(t, srv)
+	_, restricted := zeroGrantPairedCaller(t, srv)
+
+	for _, path := range []string{user, note} {
+		for _, call := range []struct {
+			method string
+			input  any
+		}{
+			{"fs.stat", kongrpc.FSStatInput{Path: path}},
+			{"fs.read", kongrpc.FSReadInput{Path: path}},
+			{"fs.write", kongrpc.FSWriteInput{Path: path, Content: "edited on the phone"}},
+		} {
+			if _, apiErr := fsRPC(t, srv, full, call.method, call.input); apiErr != nil {
+				t.Fatalf("%s %s: %v", call.method, path, apiErr)
+			}
+		}
+		if _, apiErr := fsRPC(t, srv, restricted, "fs.read", kongrpc.FSReadInput{Path: path}); apiErr == nil || apiErr.Status != http.StatusForbidden {
+			t.Fatalf("a device without grants read %s: %v", path, apiErr)
+		}
+	}
+
+	link := filepath.Join(bot, "SOUL.md")
+	if err := os.Symlink(filepath.Join(srv.cfg.StateDir, kongdb.FileName), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		link,
+		filepath.Join(bot, "avatar.png"),
+		filepath.Join(bot, "memory", "key.md"),
+		filepath.Join(bot, "other", "USER.md"),
+		filepath.Join(srv.cfg.StateDir, "bots", "workspace", "USER.md"),
+		filepath.Join(srv.cfg.StateDir, "device", "USER.md"),
+		bot,
+	} {
+		if _, apiErr := fsRPC(t, srv, full, "fs.read", kongrpc.FSReadInput{Path: path}); apiErr == nil || apiErr.Status != http.StatusForbidden {
+			t.Fatalf("read %s: %v, want 403", path, apiErr)
+		}
+	}
+}

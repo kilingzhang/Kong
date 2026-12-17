@@ -728,6 +728,9 @@ func (d *Driver) onItemCompleted(n protocol.ItemCompletedNotification) {
 	d.turnTrack.onLiveItemCompleted(n.ThreadID, n.TurnID, ti)
 	if ti.Kind == "command" {
 		d.turnTrack.takeUnknownCommand(n.ThreadID, ti.ID)
+		if d.turnTrack.takeLeftRunning(n.ThreadID, ti.ID) {
+			d.svc.NoteCommandEndedAfterTurn(sess.ID, ti)
+		}
 	}
 	d.emitStepForSession(sess.ID, n.ThreadID, n.TurnID, ti)
 	tiCopy := ti

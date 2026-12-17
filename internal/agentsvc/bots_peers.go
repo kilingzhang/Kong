@@ -186,9 +186,9 @@ func (s *Service) NotePeerSessionsChanged() {
 	s.noteBotSessionChange()
 }
 
-// SessionSeesEveryComputer reports whether sessionID is a bot's chat, whose
+// SessionSeesEveryComputer reports whether sessionID is a bot itself, whose
 // session tools reach every project on every one of the user's computers.
 func (s *Service) SessionSeesEveryComputer(sessionID string) bool {
 	caller, _, ok := s.store.FindSessionAny(strings.TrimSpace(sessionID))
-	return ok && caller.IsBotChat()
+	return ok && caller.ActsAsBot()
 }

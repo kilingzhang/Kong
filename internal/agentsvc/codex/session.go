@@ -332,7 +332,7 @@ func (s *Session) prepareHostThread(rpcCtx context.Context, opts prepareHostThre
 	devInstr, hasScheduled := s.driver.svc.ComposeCodexDeveloperInstructions(sess, proj, plan, opts.req.Profile)
 	// A bot hears what changed in its block with each message, so a new block
 	// is no reason to load its conversation again.
-	keepExistingDevInstr := sess.IsBotChat() || !hasScheduled && hasActiveSchedulerReusingDevInstr(sess)
+	keepExistingDevInstr := sess.ActsAsBot() || !hasScheduled && hasActiveSchedulerReusingDevInstr(sess)
 	threadID, resolvedModel, resolvedEffort, err := s.driver.ensureThreadForSessionWithMCP(rpcCtx, codexThreadEnsureParams{
 		proc:                 opts.proc,
 		sess:                 sess,

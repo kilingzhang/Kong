@@ -227,8 +227,7 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 		}
 	}
 	if version < 7 {
-		// What each bot remembers, and the facts about the user all bots share.
-		if _, err := tx.Exec(schemaV7BotMemoryDDL); err != nil {
+		if _, err := tx.Exec(schemaV7DDL); err != nil {
 			return fmt.Errorf("kongdb: apply schema v7: %w", err)
 		}
 		if _, err := tx.Exec(recordMigration, 7, now); err != nil {

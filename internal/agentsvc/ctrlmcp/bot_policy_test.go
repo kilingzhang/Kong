@@ -18,7 +18,7 @@ func TestBotToolsOnlyInTheBotChat(t *testing.T) {
 	chat := agentproto.Session{ID: "chat", BotID: "b1", Lineage: agentproto.SessionLineage{Kind: agentproto.LineageKindBot}}
 	work := agentproto.Session{ID: "work", BotID: "b1"}
 	plain := agentproto.Session{ID: "plain"}
-	for name, action := range map[string]string{ToolBotMemory: "memory", ToolBotReport: "report", ToolBotRoutine: "routine", ToolBotOffer: "offer"} {
+	for name, action := range map[string]string{ToolBotReport: "report", ToolBotRoutine: "routine", ToolBotOffer: "offer"} {
 		decl, ok := builtInDeclByName(name)
 		if !ok {
 			t.Fatalf("%s is not a built-in tool", name)

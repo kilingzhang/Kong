@@ -249,7 +249,15 @@ func (s *Service) HandleSessionStartMCP(ctx context.Context, callerSessionID str
 	if callerSessionID != "" && err != nil {
 		return nil, err
 	}
-	in.WakeWhenDone = in.WakeWhenDone || caller != nil && caller.IsBotChat()
+	in.WakeWhenDone = in.WakeWhenDone || caller != nil && caller.ActsAsBot()
+	if caller != nil && caller.BotID != "" {
+		// A bot's work is reviewed like the bot itself, so it picks no other
+		// mode, and it offers work with bot_offer rather than a proposal.
+		if in.Proposal || in.Offer || strings.TrimSpace(in.ProposalID) != "" {
+			return nil, fmt.Errorf("%w: a bot offers work with bot_offer, and starts it without proposal fields", ErrCapabilityDenied)
+		}
+		in.RuntimeMode = ""
+	}
 	if pid := strings.TrimSpace(in.ProposalID); pid != "" {
 		meta, ok := s.LookupSessionProposal(pid)
 		if !ok {
@@ -386,7 +394,7 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 	if spawnedByID != "" {
 		if c, _, ok := s.store.FindSessionAny(spawnedByID); ok {
 			caller = &c
-			spawnedByID = strings.TrimSpace(c.ID)
+			spawnedByID = s.wakeHome(c)
 		}
 	}
 	projectID := strings.TrimSpace(in.ProjectID)
@@ -441,7 +449,7 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			}
 			srcID = caller.ID
 		}
-		if src, _, ok := s.store.FindSession(srcID); ok && src.IsBotChat() {
+		if src, _, ok := s.store.FindSession(srcID); ok && src.ActsAsBot() {
 			return agentproto.Session{}, errForkedBot
 		}
 		sess, _, err = s.ForkSession(ctx, agentproto.ForkSessionOptions{
@@ -574,7 +582,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 	switch action {
 	case "stop":
 		if ownWork {
-			s.consumeSessionWakeWatcher(targetID, caller.ID) // it knows
+			s.consumeSessionWakeWatcher(targetID, s.wakeHome(*caller)) // it knows
 		}
 		if err := s.InterruptTurn(ctx, targetID); err != nil {
 			return nil, err
@@ -582,7 +590,7 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 		return json.Marshal(map[string]any{"session_id": targetID, "action": "stop", "ok": true})
 	case "message":
 		if ownWork {
-			s.registerSessionWakeOnDone(targetID, caller.ID, "")
+			s.registerSessionWakeOnDone(targetID, s.wakeHome(*caller), "")
 			s.dropWorkQuestions(targetID)
 		}
 		return s.deliverSessionSendMessage(ctx, caller, targetID, in.Prompt, in.Priority)
@@ -615,7 +623,7 @@ func (s *Service) HandleSessionHandoffMCP(ctx context.Context, callerSessionID s
 	if callerSessionID == "" && ctxMode == "fork" {
 		ctxMode = "fresh"
 	}
-	if caller, _, ok := s.store.FindSession(strings.TrimSpace(callerSessionID)); ok && caller.IsBotChat() {
+	if caller, _, ok := s.store.FindSession(strings.TrimSpace(callerSessionID)); ok && caller.ActsAsBot() {
 		ctxMode, in.WakeWhenDone = "fresh", true
 	}
 	prompt := fmt.Sprintf("Handoff from previous session:\n\n%s", strings.TrimSpace(in.RemainingPlan))

@@ -157,9 +157,8 @@ func TestOldBotsMoveToTodaysShape(t *testing.T) {
 				t.Fatalf("session %s is in %+v, %v", id, p, ok)
 			}
 		}
-		memory, _ := svc.db.ListBotMemory(bots[2].id, false)
-		if len(memory) != 1 || !strings.Contains(memory[0].Text, `the project "Kong"`) {
-			t.Fatalf("helper's memory = %+v, want where it worked", memory)
+		if memory := botFile(svc, bots[2].id, agentproto.BotFileMemory); strings.Count(memory, `the project "Kong"`) != 1 {
+			t.Fatalf("helper's memory = %q, want where it worked, once", memory)
 		}
 		saved, metaJSON, _ := svc.db.LoadBotsState()
 		for _, r := range saved {

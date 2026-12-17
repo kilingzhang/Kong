@@ -10,8 +10,9 @@ import (
 )
 
 // Codex reads the bot block as instructions of the conversation, once, when
-// it begins. What changes later, such as a memory, an app, or the time, goes
-// to the bot in front of the next message.
+// it begins. What changes later, such as a file, an app, or the time, goes
+// to the bot in front of the next message. A day's notes are not sent again:
+// the bot writes them.
 
 const (
 	botBlockOpen  = "<kong_bot>\n"
@@ -50,13 +51,14 @@ func botBlockChanges(old, now []string) string {
 	var changed, gone []string
 	titles := map[string]bool{}
 	for i, part := range now {
-		titles[botBlockPartTitle(i, part)] = true
-		if !slices.Contains(old, part) {
+		title := botBlockPartTitle(i, part)
+		titles[title] = true
+		if !slices.Contains(old, part) && !isBotNotesPart(title) {
 			changed = append(changed, strings.TrimSpace(part))
 		}
 	}
 	for i, part := range old {
-		if title := botBlockPartTitle(i, part); !titles[title] {
+		if title := botBlockPartTitle(i, part); !titles[title] && !isBotNotesPart(title) {
 			gone = append(gone, "- "+title)
 		}
 	}

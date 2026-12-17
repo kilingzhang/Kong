@@ -83,6 +83,10 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 		return
 	}
 	s.addBotUsage(b.ID, botUsageSource(sess, outcome.Origin), outcome.TokensUsed)
+	if sess.IsBotCheckIn() {
+		s.sayFromCheckIn(b, outcome)
+		return
+	}
 	if !sess.IsBotChat() {
 		return
 	}
@@ -100,7 +104,6 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 	said := firstNonEmptyString(outcome.AssistantItemText, outcome.AssistantText)
 	switch outcome.Origin {
 	case "", TurnOriginUser:
-		s.noteUserActive()
 		s.noteBotMessage(b, botMessageNote{
 			text: firstNonEmptyString(said, firstLine(outcome.ErrorText)),
 			// The user stopped the turn, so they know.
@@ -114,7 +117,7 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 		}
 		return
 	}
-	r := botReportFromOutcome(outcome)
+	r := botReportFromOutcome(outcome, false)
 	s.EmitSchedulerEvent(b.ChatSessionID, agentproto.SchedulerEventMeta{
 		Module:       agentproto.SchedulerModuleBot,
 		EventKind:    agentproto.BotEventReport,
@@ -139,7 +142,7 @@ func (s *Service) handleBotTurnSettled(sessionID string, outcome TurnOutcome) {
 // botReportFromOutcome reads the turn's bot_report call. A turn that ended
 // without one shows its last message, except a check-in that failed or said
 // nothing, which the user never asked for.
-func botReportFromOutcome(outcome TurnOutcome) agentproto.BotReport {
+func botReportFromOutcome(outcome TurnOutcome, checkIn bool) agentproto.BotReport {
 	if strings.TrimSpace(outcome.ControlSignal) == agentproto.CtrlMCPToolBotReport {
 		var r agentproto.BotReport
 		if json.Unmarshal(outcome.ControlPayload, &r) == nil {
@@ -149,7 +152,7 @@ func botReportFromOutcome(outcome TurnOutcome) agentproto.BotReport {
 		}
 	}
 	silent := strings.TrimSpace(outcome.AssistantItemText+outcome.AssistantText) == ""
-	if outcome.Origin == TurnOriginCheckIn && (outcome.Status != "completed" || silent) {
+	if checkIn && (outcome.Status != "completed" || silent) {
 		return agentproto.BotReport{Status: agentproto.BotReportQuiet}
 	}
 	return agentproto.BotReport{Status: agentproto.BotReportMessage}
@@ -258,12 +261,12 @@ func (s *Service) countBotOffers(botID string) int {
 // botUsageSource says what a bot's turn counts under.
 func botUsageSource(sess agentproto.Session, origin string) string {
 	switch {
+	case sess.IsBotCheckIn():
+		return agentproto.BotUsageCheckIn
 	case !sess.IsBotChat():
 		return agentproto.BotUsageWork
 	case origin == TurnOriginRoutine:
 		return agentproto.BotUsageRoutine
-	case origin == TurnOriginCheckIn:
-		return agentproto.BotUsageCheckIn
 	}
 	return agentproto.BotUsageChat
 }
