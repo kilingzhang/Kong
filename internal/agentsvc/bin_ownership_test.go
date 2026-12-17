@@ -291,6 +291,11 @@ func TestWithAdaptiveCommandEnvBindsPairedNodeAndFallsBack(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX node toolchain fixture")
 	}
+	// A variable missing from the command's environment is read from the
+	// process, so clear the ones that would point at this machine's Node.
+	for _, key := range []string{"NVM_DIR", "FNM_DIR", "MISE_DATA_DIR", "NODENV_ROOT", "ASDF_DATA_DIR"} {
+		t.Setenv(key, "")
+	}
 	root := t.TempDir()
 	if resolvedRoot, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolvedRoot
