@@ -130,6 +130,15 @@ private func detectAPNSEnvironment() -> String {
     #endif
 }
 
+private func isLiveActivityState(_ state: ActivityState) -> Bool {
+    switch state {
+    case .active, .stale:
+        return true
+    default:
+        return false
+    }
+}
+
 final class IOSLiveActivityService: Service, @unchecked Sendable {
     private let lock = NSLock()
     private let apnsEnv: String
@@ -138,15 +147,23 @@ final class IOSLiveActivityService: Service, @unchecked Sendable {
     private var tokenTask: Task<Void, Never>?
     private var startTokenTask: Task<Void, Never>?
     private var activityUpdatesTask: Task<Void, Never>?
+    private var pendingOpTask: Task<Void, Never>?
     private var continuations: [UUID: AsyncThrowingStream<PushTokenEvent, Error>.Continuation] = [:]
     private var lastUpdateTokenEvent: PushTokenEvent?
     private var lastStartTokenEvent: PushTokenEvent?
 
     init() {
         self.apnsEnv = detectAPNSEnvironment()
-        if let existing = Activity<KongAgentActivityAttributes>.activities.first(where: { $0.activityState == .active }) {
-            currentActivity = existing
-            observePushTokens(for: existing)
+        let (primary, duplicates) = lock.withLock {
+            pickPrimaryAndDuplicatesLocked()
+        }
+        if let primary {
+            observePushTokens(for: primary)
+        }
+        if !duplicates.isEmpty {
+            enqueueActivityOp { [weak self] in
+                await self?.endActivitiesImmediately(duplicates)
+            }
         }
         observePushToStartTokens()
         observeIncomingActivities()
@@ -202,31 +219,55 @@ final class IOSLiveActivityService: Service, @unchecked Sendable {
         let staleDate: Date? = snap.phase == "completed" ? nil : Date().addingTimeInterval(1800)
         let content = ActivityContent(state: state, staleDate: staleDate)
 
-        let existing: Activity<KongAgentActivityAttributes>? = lock.withLock {
-            if let cur = currentActivity, cur.activityState == .active {
-                return cur
+        if snap.phase == "completed" {
+            let (primary, duplicates): (Activity<KongAgentActivityAttributes>?, [Activity<KongAgentActivityAttributes>]) = lock.withLock {
+                let picked = pickPrimaryAndDuplicatesLocked()
+                currentActivity = nil
+                tokenTask?.cancel()
+                tokenTask = nil
+                lastUpdateTokenEvent = nil
+                return picked
             }
-            if let found = Activity<KongAgentActivityAttributes>.activities.first(where: { $0.activityState == .active }) {
-                currentActivity = found
-                return found
+            guard primary != nil || !duplicates.isEmpty else {
+                return
             }
-            currentActivity = nil
-            return nil
-        }
-
-        if let activity = existing {
-            Task {
-                if snap.phase == "completed" {
+            let env = apnsEnv
+            enqueueActivityOp { [weak self] in
+                await self?.endActivitiesImmediately(duplicates)
+                if let primary {
                     let dismissAt = Date().addingTimeInterval(8)
-                    await activity.end(content, dismissalPolicy: .after(dismissAt))
-                } else {
-                    await activity.update(content)
+                    await primary.end(content, dismissalPolicy: .after(dismissAt))
+                    self?.broadcastToken(PushTokenEvent(
+                        kind: "update",
+                        activityID: primary.id,
+                        tokenHex: "",
+                        environment: env,
+                        active: false
+                    ))
                 }
             }
             return
         }
 
-        if snap.phase == "completed" {
+        let lingeringEnded = Activity<KongAgentActivityAttributes>.activities.filter { $0.activityState == .ended }
+
+        let adoption: (primary: Activity<KongAgentActivityAttributes>?, duplicates: [Activity<KongAgentActivityAttributes>], needsObserve: Bool) = lock.withLock {
+            let hadID = currentActivity?.id
+            let hadTask = tokenTask != nil
+            let picked = pickPrimaryAndDuplicatesLocked()
+            let needsObserve = picked.primary != nil && (picked.primary?.id != hadID || !hadTask)
+            return (picked.primary, picked.duplicates, needsObserve)
+        }
+
+        if let activity = adoption.primary {
+            if adoption.needsObserve {
+                observePushTokens(for: activity)
+            }
+            let toDismiss = adoption.duplicates + lingeringEnded
+            enqueueActivityOp { [weak self] in
+                await self?.endActivitiesImmediately(toDismiss)
+                await activity.update(content)
+            }
             return
         }
 
@@ -251,6 +292,11 @@ final class IOSLiveActivityService: Service, @unchecked Sendable {
                 currentActivity = created
             }
             observePushTokens(for: created)
+            if !lingeringEnded.isEmpty {
+                enqueueActivityOp { [weak self] in
+                    await self?.endActivitiesImmediately(lingeringEnded)
+                }
+            }
         } catch {
             liveLog.error("request Live Activity failed: \(error.localizedDescription, privacy: .public)")
             throw error
@@ -258,25 +304,26 @@ final class IOSLiveActivityService: Service, @unchecked Sendable {
     }
 
     func end() throws {
-        let activity: Activity<KongAgentActivityAttributes>? = lock.withLock {
-            let cur = currentActivity ?? Activity<KongAgentActivityAttributes>.activities.first
+        let targets: [Activity<KongAgentActivityAttributes>] = lock.withLock {
+            var seen = Set<String>()
+            var out: [Activity<KongAgentActivityAttributes>] = []
+            for act in Activity<KongAgentActivityAttributes>.activities where isLiveActivityState(act.activityState) {
+                if seen.insert(act.id).inserted {
+                    out.append(act)
+                }
+            }
+            if let cur = currentActivity, isLiveActivityState(cur.activityState), seen.insert(cur.id).inserted {
+                out.append(cur)
+            }
             currentActivity = nil
             tokenTask?.cancel()
             tokenTask = nil
-            return cur
+            lastUpdateTokenEvent = nil
+            return out
         }
-        guard let activity = activity else { return }
-        let activityID = activity.id
-        let env = apnsEnv
-        Task {
-            await activity.end(nil, dismissalPolicy: .immediate)
-            self.broadcastToken(PushTokenEvent(
-                kind: "update",
-                activityID: activityID,
-                tokenHex: "",
-                environment: env,
-                active: false
-            ))
+        guard !targets.isEmpty else { return }
+        enqueueActivityOp { [weak self] in
+            await self?.endActivitiesImmediately(targets)
         }
     }
 
@@ -316,12 +363,70 @@ final class IOSLiveActivityService: Service, @unchecked Sendable {
             startTokenTask = nil
             activityUpdatesTask?.cancel()
             activityUpdatesTask = nil
+            pendingOpTask?.cancel()
+            pendingOpTask = nil
             let all = Array(continuations.values)
             continuations.removeAll()
             return all
         }
         for c in targets {
             c.finish()
+        }
+    }
+
+    private func pickPrimaryAndDuplicatesLocked() -> (primary: Activity<KongAgentActivityAttributes>?, duplicates: [Activity<KongAgentActivityAttributes>]) {
+        var live: [Activity<KongAgentActivityAttributes>] = []
+        var seen = Set<String>()
+        for act in Activity<KongAgentActivityAttributes>.activities where isLiveActivityState(act.activityState) {
+            if seen.insert(act.id).inserted {
+                live.append(act)
+            }
+        }
+        if let cur = currentActivity, isLiveActivityState(cur.activityState), seen.insert(cur.id).inserted {
+            live.append(cur)
+        }
+        guard !live.isEmpty else {
+            currentActivity = nil
+            return (nil, [])
+        }
+        let primary: Activity<KongAgentActivityAttributes>
+        if let cur = currentActivity, cur.activityState == .active, live.contains(where: { $0.id == cur.id }) {
+            primary = cur
+        } else if let active = live.first(where: { $0.activityState == .active }) {
+            primary = active
+        } else if let cur = currentActivity, live.contains(where: { $0.id == cur.id }) {
+            primary = cur
+        } else {
+            primary = live[0]
+        }
+        currentActivity = primary
+        let duplicates = live.filter { $0.id != primary.id }
+        return (primary, duplicates)
+    }
+
+    private func enqueueActivityOp(_ op: @escaping @Sendable () async -> Void) {
+        lock.withLock {
+            if closed { return }
+            let prev = pendingOpTask
+            pendingOpTask = Task {
+                await prev?.value
+                await op()
+            }
+        }
+    }
+
+    private func endActivitiesImmediately(_ activities: [Activity<KongAgentActivityAttributes>]) async {
+        guard !activities.isEmpty else { return }
+        let env = apnsEnv
+        for act in activities {
+            await act.end(nil, dismissalPolicy: .immediate)
+            broadcastToken(PushTokenEvent(
+                kind: "update",
+                activityID: act.id,
+                tokenHex: "",
+                environment: env,
+                active: false
+            ))
         }
     }
 
@@ -353,11 +458,30 @@ final class IOSLiveActivityService: Service, @unchecked Sendable {
         let task = Task { [weak self] in
             for await activity in Activity<KongAgentActivityAttributes>.activityUpdates {
                 guard let self = self, !Task.isCancelled else { break }
-                if activity.activityState == .active {
-                    self.lock.withLock {
-                        self.currentActivity = activity
+                guard isLiveActivityState(activity.activityState) else { continue }
+                let (adopted, duplicates): (Activity<KongAgentActivityAttributes>?, [Activity<KongAgentActivityAttributes>]) = self.lock.withLock {
+                    if self.currentActivity?.id == activity.id {
+                        let dups = Activity<KongAgentActivityAttributes>.activities.filter {
+                            isLiveActivityState($0.activityState) && $0.id != activity.id
+                        }
+                        return (nil, dups)
                     }
-                    self.observePushTokens(for: activity)
+                    if activity.activityState == .active || self.currentActivity.map({ !isLiveActivityState($0.activityState) }) ?? true {
+                        self.currentActivity = activity
+                        let dups = Activity<KongAgentActivityAttributes>.activities.filter {
+                            isLiveActivityState($0.activityState) && $0.id != activity.id
+                        }
+                        return (activity, dups)
+                    }
+                    return (nil, [activity])
+                }
+                if let adopted {
+                    self.observePushTokens(for: adopted)
+                }
+                if !duplicates.isEmpty {
+                    self.enqueueActivityOp { [weak self] in
+                        await self?.endActivitiesImmediately(duplicates)
+                    }
                 }
             }
         }
@@ -371,16 +495,41 @@ final class IOSLiveActivityService: Service, @unchecked Sendable {
         let activityID = activity.id
         let env = apnsEnv
         let task = Task { [weak self] in
-            for await tokenData in activity.pushTokenUpdates {
-                guard let self = self, !Task.isCancelled else { break }
-                let hex = tokenData.map { String(format: "%02x", $0) }.joined()
-                self.broadcastToken(PushTokenEvent(
-                    kind: "update",
-                    activityID: activityID,
-                    tokenHex: hex,
-                    environment: env,
-                    active: !hex.isEmpty
-                ))
+            await withTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    for await tokenData in activity.pushTokenUpdates {
+                        guard let self = self, !Task.isCancelled else { return false }
+                        let hex = tokenData.map { String(format: "%02x", $0) }.joined()
+                        self.broadcastToken(PushTokenEvent(
+                            kind: "update",
+                            activityID: activityID,
+                            tokenHex: hex,
+                            environment: env,
+                            active: !hex.isEmpty
+                        ))
+                    }
+                    guard let self = self, !Task.isCancelled else { return false }
+                    let st = activity.activityState
+                    if st == .ended || st == .dismissed {
+                        self.markActivityEnded(activityID: activityID, env: env)
+                        return true
+                    }
+                    return false
+                }
+                group.addTask {
+                    for await state in activity.activityStateUpdates {
+                        guard let self = self, !Task.isCancelled else { return false }
+                        if state == .ended || state == .dismissed {
+                            self.markActivityEnded(activityID: activityID, env: env)
+                            return true
+                        }
+                    }
+                    return false
+                }
+                for await ended in group where ended {
+                    group.cancelAll()
+                    break
+                }
             }
         }
         lock.withLock {
@@ -389,12 +538,37 @@ final class IOSLiveActivityService: Service, @unchecked Sendable {
         }
     }
 
+    private func markActivityEnded(activityID: String, env: String) {
+        let shouldBroadcast: Bool = lock.withLock {
+            let wasCurrent = currentActivity?.id == activityID
+            if wasCurrent {
+                currentActivity = nil
+            }
+            let hadCached = lastUpdateTokenEvent?.activityID == activityID
+            if hadCached {
+                lastUpdateTokenEvent = nil
+            }
+            return wasCurrent || hadCached
+        }
+        if shouldBroadcast {
+            broadcastToken(PushTokenEvent(
+                kind: "update",
+                activityID: activityID,
+                tokenHex: "",
+                environment: env,
+                active: false
+            ))
+        }
+    }
+
     private func broadcastToken(_ ev: PushTokenEvent) {
         let targets: [AsyncThrowingStream<PushTokenEvent, Error>.Continuation] = lock.withLock {
             if ev.kind == "start" {
                 lastStartTokenEvent = ev
-            } else {
+            } else if ev.active && !ev.tokenHex.isEmpty {
                 lastUpdateTokenEvent = ev
+            } else if lastUpdateTokenEvent?.activityID == ev.activityID || ev.activityID.isEmpty {
+                lastUpdateTokenEvent = nil
             }
             return Array(continuations.values)
         }

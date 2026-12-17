@@ -21,6 +21,8 @@ import (
 // LiveActivityMaxRows caps how many active sessions appear in a single Live Activity snapshot.
 const LiveActivityMaxRows = 5
 
+const liveActivityStaleRefreshWindow = 15 * time.Minute
+
 // LiveActivityState stores ActivityKit backend handles, snapshots, APNs tokens,
 // and deep-link routing state.
 type LiveActivityState struct {
@@ -171,6 +173,15 @@ func (c *Controller) HandlePushTokenEvent(ev liveactivity.PushTokenEvent) {
 	if kind == "start" {
 		c.LiveActivity.lastStartToken = ev
 	} else {
+		if !ev.Active && ev.TokenHex == "" {
+			curID := strings.TrimSpace(c.LiveActivity.lastPushToken.ActivityID)
+			evID := strings.TrimSpace(ev.ActivityID)
+			if curID != "" && evID != "" && curID != evID {
+				// Ending an older duplicate activity must not clear the newer active activity's token.
+				c.LiveActivity.mu.Unlock()
+				return
+			}
+		}
 		c.LiveActivity.lastPushToken = ev
 	}
 	c.LiveActivity.mu.Unlock()
@@ -460,7 +471,11 @@ func (c *Controller) SyncLiveActivity() {
 	snap := c.computeLiveActivitySnapshot(time.Now())
 
 	c.LiveActivity.mu.Lock()
-	if c.LiveActivity.hasLastSnap && liveActivitySnapshotVisibleEqual(c.LiveActivity.lastSnap, snap) {
+	staleRefreshDue := c.LiveActivity.hasLastSnap &&
+		snap.Phase != "idle" &&
+		snap.Phase != "completed" &&
+		snap.UpdatedAtUnix-c.LiveActivity.lastSnap.UpdatedAtUnix >= int64(liveActivityStaleRefreshWindow/time.Second)
+	if c.LiveActivity.hasLastSnap && liveActivitySnapshotVisibleEqual(c.LiveActivity.lastSnap, snap) && !staleRefreshDue {
 		c.LiveActivity.mu.Unlock()
 		return
 	}

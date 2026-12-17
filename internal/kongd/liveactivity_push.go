@@ -21,10 +21,12 @@ import (
 )
 
 const (
-	liveActivityMaxRows         = 5
-	liveActivityDebounceWindow  = 800 * time.Millisecond
-	liveActivityStaleTTLSeconds = 1800
-	liveActivityDismissDelaySec = 8
+	liveActivityMaxRows           = 5
+	liveActivityDebounceWindow    = 800 * time.Millisecond
+	liveActivityStaleTTLSeconds   = 1800
+	liveActivityStaleRefreshSec   = 900
+	liveActivityRemoteStartTTLSec = 8 * 3600
+	liveActivityDismissDelaySec   = 8
 )
 
 var defaultLiveActivityRetryBackoffs = []time.Duration{
@@ -46,20 +48,21 @@ type liveActivityDeviceRecord struct {
 	RelayURL         string `json:"relay_url,omitempty"`
 	RelayToken       string `json:"relay_token,omitempty"`
 	ServerID         string `json:"server_id,omitempty"`
-	HostLabel        string `json:"host_label,omitempty"`
-	MultiHost        bool   `json:"multi_host,omitempty"`
-	UpdatedAtUnix    int64  `json:"updated_at_unix"`
+	HostLabel             string `json:"host_label,omitempty"`
+	MultiHost             bool   `json:"multi_host,omitempty"`
+	UpdatedAtUnix         int64  `json:"updated_at_unix"`
+	RemoteStartSentAtUnix int64  `json:"remote_start_sent_at_unix,omitempty"`
 
 	// Ephemeral runtime dirty-check and retry state (not persisted).
 	lastContentHash      string
 	lastFailedHash       string
+	lastUpdatePushUnix   int64
 	hadActiveOrAttention bool
 	ending               bool
 	lastHeadline         string
 	lastSessionID        string
 	lastDeepLink         string
 	lastPhase            string
-	remoteStartSent      bool
 	retryAttempt         int
 	nextRetryAt          time.Time
 }
@@ -316,17 +319,18 @@ func (p *liveActivityPusher) Register(in kongrpc.LiveActivityRegisterInput) erro
 		if rec.PushToken != pushTok {
 			rec.lastContentHash = ""
 			rec.lastFailedHash = ""
+			rec.lastUpdatePushUnix = 0
 			rec.retryAttempt = 0
 			rec.nextRetryAt = time.Time{}
 			rec.ending = false
 		}
 		rec.PushToken = pushTok
 		rec.ActivityID = strings.TrimSpace(in.ActivityID)
-		rec.remoteStartSent = false
+		rec.RemoteStartSentAtUnix = 0
 	}
 	if startTok != "" {
 		if rec.PushToStartToken != startTok {
-			rec.remoteStartSent = false
+			rec.RemoteStartSentAtUnix = 0
 			rec.retryAttempt = 0
 			rec.nextRetryAt = time.Time{}
 		}
@@ -395,6 +399,8 @@ func (p *liveActivityPusher) Unregister(in kongrpc.LiveActivityUnregisterInput) 
 	if actID == "" || rec.ActivityID == "" || rec.ActivityID == actID {
 		rec.PushToken = ""
 		rec.ActivityID = ""
+		rec.RemoteStartSentAtUnix = 0
+		rec.lastUpdatePushUnix = 0
 		rec.lastContentHash = ""
 		rec.lastFailedHash = ""
 		rec.hadActiveOrAttention = false
@@ -405,7 +411,7 @@ func (p *liveActivityPusher) Unregister(in kongrpc.LiveActivityUnregisterInput) 
 	}
 	if in.ClearStartToken {
 		rec.PushToStartToken = ""
-		rec.remoteStartSent = false
+		rec.RemoteStartSentAtUnix = 0
 	}
 	if !rec.hasToken() {
 		delete(p.devices, deviceID)

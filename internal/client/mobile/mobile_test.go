@@ -305,3 +305,78 @@ func TestLiveActivityRetriesFailedUpdate(t *testing.T) {
 		t.Fatalf("successful update should be deduped, got %d attempts", len(fakeLA.updates))
 	}
 }
+
+func TestLiveActivityIgnoresStaleInactiveEventForDifferentActivityID(t *testing.T) {
+	host := &fakeMobileHost{
+		stateDir: t.TempDir(),
+		mesh: MeshSnapshot{
+			ServerConnected: true,
+		},
+	}
+	ctrl := NewController(host)
+	var regs []kongrpc.LiveActivityRegisterInput
+	var unregs []kongrpc.LiveActivityUnregisterInput
+	ctrl.LiveActivity.TestRegisterHook = func(_ string, in kongrpc.LiveActivityRegisterInput) error {
+		regs = append(regs, in)
+		return nil
+	}
+	ctrl.LiveActivity.TestUnregisterHook = func(_ string, in kongrpc.LiveActivityUnregisterInput) error {
+		unregs = append(unregs, in)
+		return nil
+	}
+
+	ctrl.HandlePushTokenEvent(liveactivity.PushTokenEvent{
+		Kind:        "update",
+		ActivityID:  "act-new",
+		TokenHex:    "deadbeef",
+		Environment: "production",
+		Active:      true,
+	})
+	if len(regs) != 1 || regs[0].ActivityID != "act-new" {
+		t.Fatalf("expected act-new registration, got %+v", regs)
+	}
+
+	// Duplicate cleanup for an older activity must not clear act-new or unregister it.
+	ctrl.HandlePushTokenEvent(liveactivity.PushTokenEvent{
+		Kind:       "update",
+		ActivityID: "act-old",
+		Active:     false,
+	})
+	if len(unregs) != 0 {
+		t.Fatalf("expected older duplicate end event not to unregister act-new, got %+v", unregs)
+	}
+	ctrl.LiveActivity.mu.Lock()
+	gotID := ctrl.LiveActivity.lastPushToken.ActivityID
+	gotActive := ctrl.LiveActivity.lastPushToken.Active
+	ctrl.LiveActivity.mu.Unlock()
+	if gotID != "act-new" || !gotActive {
+		t.Fatalf("expected lastPushToken kept for act-new, got id=%q active=%v", gotID, gotActive)
+	}
+}
+
+func TestLiveActivityRefreshesActiveSnapshotAfterStaleWindow(t *testing.T) {
+	host := &fakeMobileHost{
+		stateDir: t.TempDir(),
+		sessions: []SessionActivityInfo{
+			{ID: "sess-run", Title: "Long running turn", Status: "running", UpdatedAtMs: 100},
+		},
+	}
+	fakeLA := &fakeLiveActivityService{}
+	ctrl := NewController(host)
+	ctrl.LiveActivity.Backend = fakeLA
+
+	ctrl.SyncLiveActivity()
+	ctrl.SyncLiveActivity()
+	if len(fakeLA.updates) != 1 {
+		t.Fatalf("expected 1 update after immediate dedup, got %d", len(fakeLA.updates))
+	}
+
+	ctrl.LiveActivity.mu.Lock()
+	ctrl.LiveActivity.lastSnap.UpdatedAtUnix -= int64(liveActivityStaleRefreshWindow/time.Second) + 60
+	ctrl.LiveActivity.mu.Unlock()
+
+	ctrl.SyncLiveActivity()
+	if len(fakeLA.updates) != 2 {
+		t.Fatalf("expected active snapshot refresh after stale window, got %d updates", len(fakeLA.updates))
+	}
+}

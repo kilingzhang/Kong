@@ -33,6 +33,7 @@ func (p *liveActivityPusher) flush() {
 	var (
 		jobs          []liveActivityDispatchJob
 		nextRetryWait time.Duration
+		needSave      bool
 	)
 
 	for _, rec := range p.devices {
@@ -58,7 +59,6 @@ func (p *liveActivityPusher) flush() {
 		}
 
 		if !hasActive {
-			rec.remoteStartSent = false
 			if rec.PushToken != "" && rec.hadActiveOrAttention && !rec.ending {
 				if rec.lastContentHash == hash {
 					continue
@@ -69,6 +69,8 @@ func (p *liveActivityPusher) flush() {
 					// In multi-host setups, keep the shared Live Activity alive so
 					// other hosts with active sessions are not dismissed; push a
 					// completed snapshot for this host instead of event="end".
+					// Leave StaleDate unset so an idle completed card does not flip
+					// into "Out of date" 30 minutes later.
 					jobs = append(jobs, liveActivityDispatchJob{
 						deviceID:     rec.DeviceID,
 						tokenKind:    "update",
@@ -81,7 +83,6 @@ func (p *liveActivityPusher) flush() {
 							Environment:  rec.Environment,
 							Event:        "update",
 							Timestamp:    now.Unix(),
-							StaleDate:    now.Unix() + liveActivityStaleTTLSeconds,
 							Priority:     10,
 							ContentState: state,
 						},
@@ -117,10 +118,12 @@ func (p *liveActivityPusher) flush() {
 
 		rec.ending = false
 		if rec.PushToken != "" {
-			if rec.lastContentHash == hash {
+			staleRefreshDue := rec.lastUpdatePushUnix > 0 && now.Unix()-rec.lastUpdatePushUnix >= liveActivityStaleRefreshSec
+			if rec.lastContentHash == hash && !staleRefreshDue {
 				continue
 			}
 			rec.lastContentHash = hash
+			rec.lastUpdatePushUnix = now.Unix()
 			rec.hadActiveOrAttention = true
 			rec.lastHeadline = state.Headline
 			rec.lastSessionID = state.SessionID
@@ -145,8 +148,10 @@ func (p *liveActivityPusher) flush() {
 			continue
 		}
 
-		if rec.PushToStartToken != "" && !rec.remoteStartSent {
-			rec.remoteStartSent = true
+		remoteStartAllowed := rec.RemoteStartSentAtUnix <= 0 || now.Unix()-rec.RemoteStartSentAtUnix >= liveActivityRemoteStartTTLSec
+		if rec.PushToStartToken != "" && remoteStartAllowed {
+			rec.RemoteStartSentAtUnix = now.Unix()
+			needSave = true
 			rec.lastContentHash = hash
 			rec.hadActiveOrAttention = true
 			rec.lastHeadline = state.Headline
@@ -176,6 +181,9 @@ func (p *liveActivityPusher) flush() {
 				},
 			})
 		}
+	}
+	if needSave {
+		p.saveLocked()
 	}
 	if nextRetryWait > 0 {
 		p.scheduleRetryLocked(nextRetryWait)
@@ -248,6 +256,8 @@ func (p *liveActivityPusher) handleJobSuccess(job liveActivityDispatchJob) {
 			// Clear ended activity token; keep PushToStartToken for future sessions.
 			rec.PushToken = ""
 			rec.ActivityID = ""
+			rec.RemoteStartSentAtUnix = 0
+			rec.lastUpdatePushUnix = 0
 			p.saveLocked()
 		}
 	}
@@ -267,7 +277,10 @@ func (p *liveActivityPusher) handleJobFailure(job liveActivityDispatchJob, retry
 		rec.lastContentHash = ""
 	}
 	if job.tokenKind == "start" && rec.PushToStartToken == job.req.Token {
-		rec.remoteStartSent = false
+		rec.RemoteStartSentAtUnix = 0
+		p.saveLocked()
+	} else if job.tokenKind != "start" && rec.PushToken == job.req.Token {
+		rec.lastUpdatePushUnix = 0
 	}
 	if job.isCompletion {
 		rec.ending = false
@@ -358,12 +371,14 @@ func (p *liveActivityPusher) evictDeadToken(deviceID, tokenKind, deadToken strin
 	case "start":
 		if rec.PushToStartToken == deadToken {
 			rec.PushToStartToken = ""
-			rec.remoteStartSent = false
+			rec.RemoteStartSentAtUnix = 0
 		}
 	default:
 		if rec.PushToken == deadToken {
 			rec.PushToken = ""
 			rec.ActivityID = ""
+			rec.RemoteStartSentAtUnix = 0
+			rec.lastUpdatePushUnix = 0
 			rec.lastContentHash = ""
 			rec.hadActiveOrAttention = false
 			rec.lastPhase = ""
