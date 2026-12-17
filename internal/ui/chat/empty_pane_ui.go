@@ -8,118 +8,11 @@ import (
 	"kong/internal/pathfmt"
 	sidebarui "kong/internal/ui/chat/sidebar"
 	"kong/locales"
-	"math"
-	"strconv"
 	"strings"
 
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 )
-
-func (a *Controller) renderAgentTurnMinimap(c *ui.Context, args agentTurnMinimapArgs) {
-	p, tx, blockID, pv, colMaxW, lane :=
-		args.P, args.Tx, args.BlockID, args.Pv, args.ColMaxW, args.lane
-	if pv == nil || a.Host.UseTouchUI(c) {
-		return
-	}
-	n := len(pv.turnMinimapY)
-	if n < 2 {
-		return
-	}
-	viewW := pv.MdLayout.ChatViewportBounds.W
-	if viewW <= 0 || viewW < colMaxW+44 {
-		return
-	}
-	// Keep the dot rail close to the reading column instead of floating at a
-	// fixed fraction of the empty margin, so it reads as part of the page.
-	colLeft := (viewW - colMaxW) / 2
-	if lane.OffCenter() {
-		if lane.Left < 28 {
-			return
-		}
-		colLeft = lane.Left
-	}
-	gutterLeft := max(float32(10), colLeft-22)
-	viewH := pv.MdLayout.ChatViewportBounds.H
-	if viewH <= 0 {
-		viewH = 720
-	}
-
-	probeY := pv.Scroll.Y + viewH*0.26
-	activeIdx := 0
-	for i, ty := range pv.turnMinimapY {
-		if ty <= probeY+8 {
-			activeIdx = i
-		} else {
-			break
-		}
-	}
-	if pv.Creating.PinnedBottom || (pv.Scroll.MaxY > 0 && pv.Scroll.Y >= pv.Scroll.MaxY-2) {
-		activeIdx = n - 1
-	}
-
-	// Sample evenly if there are many turns so the left-edge dot rail stays calm.
-	const maxDots = 20
-	var idxBuf [maxDots]int
-	indices := idxBuf[:0]
-	if n <= maxDots {
-		for i := 0; i < n; i++ {
-			indices = append(indices, i)
-		}
-	} else {
-		for k := 0; k < maxDots; k++ {
-			idx := int(math.Round(float64(k) * float64(n-1) / float64(maxDots-1)))
-			if len(indices) == 0 || indices[len(indices)-1] != idx {
-				indices = append(indices, idx)
-			}
-		}
-	}
-
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	glideAnim := a.Host.AgentScrollGlideAnim()
-	ui.Column(c.Key("turn-minimap-"+blockID)).
-		Absolute().Left(gutterLeft).TopPercent(48).TranslatePercent(0, -50).ZIndex(6).
-		Gap(3).AlignItems(ui.Center).Children(func() {
-		for slot, idx := range indices {
-			isActive := idx == activeIdx
-			if n > maxDots && !isActive && slot < len(indices)-1 {
-				isActive = activeIdx >= idx && activeIdx < indices[slot+1]
-			}
-			tip := ""
-			if idx < len(pv.turnMinimapLabels) {
-				tip = pv.turnMinimapLabels[idx]
-			}
-			if tip == "" {
-				tip = tx.AgentTurnJumpTooltip(idx + 1)
-			}
-			dotBtn := ui.ButtonBase(c.Key("turn-dot-"+blockID+"-"+strconv.Itoa(idx))).
-				Size(12, 8).Center().Radius(4).Label(tip).Tooltip(tip)
-			dotCol := p.Text.Alpha(0.26)
-			dotSize := float32(3.8)
-			if isActive {
-				dotCol = p.Text.Alpha(0.86)
-				dotSize = 4.5
-			} else if dotBtn.Hovered() || dotBtn.Pressed() {
-				dotCol = p.Text.Alpha(0.56)
-				dotSize = 4.5
-			}
-			dotBtn.Children(func() {
-				ui.Box(c).Size(dotSize, dotSize).Radius(dotSize / 2).Background(dotCol)
-			})
-			targetY := max(float32(0), pv.turnMinimapY[idx]-18)
-			dotBtn.OnClick(func() {
-				pv.ScrollAnchor.PinnedTopFollow = false
-				pv.Creating.PinnedBottom = false
-				pv.ScrollAnchor.HoldScrollFrames = 0
-				if disableMotion {
-					pv.Scroll.Y = targetY
-				} else {
-					pv.Scroll.ScrollTo(0, targetY, glideAnim)
-				}
-			})
-		}
-	})
-}
 
 func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessionPaneArgs) {
 	t, p, tones, tx, blk, pv, proj, sess, hasSession, paneW :=

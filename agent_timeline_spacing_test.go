@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -81,4 +82,187 @@ func TestAgentRunningTimelineSpacingSnapshots(t *testing.T) {
 	sv.ContentSeq++
 	tt.Frame()
 	saveSnapshot(t, tt, "spacing-settled-answer")
+}
+
+func TestAgentTurnMinimapClearanceSnapshot(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.ContentMaxWidth = 1040
+	a.motion = int(kit.MotionOff)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Minimap", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Minimap Clearance", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	tt := newTester(t, a)
+	tt.SetSize(1480, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.wsCtrl().ToggleSidebar()
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Hydration.Hydrated = true
+	sv.Status = "idle"
+	now := tt.Now().UnixMilli()
+	exitCode := int32(1)
+	// Short 2-turn conversation that fits on one screen must not show inert dots.
+	sv.Items = []*chat.AgentRenderItem{
+		{ID: "u-short-1", TurnID: "ts-1", Kind: "user", Completed: true, Status: "completed", Text: "检查订阅白名单提交", SentAtMs: now - 300_000},
+		{ID: "a-short-1", TurnID: "ts-1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "已核对提交。"},
+		{ID: "u-short-2", TurnID: "ts-2", Kind: "user", Completed: true, Status: "completed", Text: "确认，立即提交", SentAtMs: now - 200_000},
+		{ID: "a-short-2", TurnID: "ts-2", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "已完成本地提交。"},
+	}
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+	tt.Frame()
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "检查订阅白名单提交"); ok {
+		t.Fatal("expected turn minimap hidden when a short conversation fits without scrolling")
+	}
+
+	// Scrollable multi-turn conversation (natural overflow > 40pt).
+	var items []*chat.AgentRenderItem
+	for i := 1; i <= 7; i++ {
+		tid := fmt.Sprintf("t-%d", i)
+		items = append(items,
+			&chat.AgentRenderItem{
+				ID: fmt.Sprintf("u-%d", i), TurnID: tid, Kind: "user", Completed: true, Status: "completed",
+				Text: fmt.Sprintf("第 %d 轮：核查实时群消息监听逻辑", i), SentAtMs: now - int64(8-i)*60_000,
+			},
+			&chat.AgentRenderItem{
+				ID: fmt.Sprintf("a-%d", i), TurnID: tid, Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+				Text: fmt.Sprintf("已完成第 %d 轮排查：\n\n- 检查了建群回调与白名单订阅时序\n- 确认重连后不会丢弃未读事件", i),
+			},
+		)
+	}
+	items = append(items,
+		&chat.AgentRenderItem{ID: "u-last", TurnID: "t-last", Kind: "user", Completed: true, Status: "completed", Text: "推送到远端", SentAtMs: now - 10_000},
+		&chat.AgentRenderItem{ID: "cmd-last", TurnID: "t-last", Kind: "command", Completed: true, Status: "failed", ExitCode: &exitCode, DurationMs: 1200, Command: "git push origin develop"},
+		&chat.AgentRenderItem{
+			ID: "a-last", TurnID: "t-last", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "已提交并推送到 `origin/develop`。\n\n- 远端提交：`516a6d377` feat(popo): #174104\n- 只提交了本次 6 个相关文件\n\n如果还需要调整，请告诉我。",
+		},
+	)
+	sv.Items = items
+	sv.RebuildItemIndexes()
+	sv.ContentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	firstLabel := "第 1 轮：核查实时群消息监听逻辑"
+	lastLabel := "推送到远端"
+	dot1, ok1 := tt.AccessByRole(ui.RoleButton, firstLabel)
+	dotLast, okLast := tt.AccessByRole(ui.RoleButton, lastLabel)
+	if !ok1 || !okLast {
+		t.Fatalf("expected turn minimap dots in wide scrollable chat, ok1=%v okLast=%v", ok1, okLast)
+	}
+	if dotLast.Bounds.X != dot1.Bounds.X {
+		t.Fatalf("expected vertically aligned minimap dots, dot1.X=%.1f dotLast.X=%.1f", dot1.Bounds.X, dotLast.Bounds.X)
+	}
+	colR, okCol := tt.Find("如果还需要调整，请告诉我。")
+	if !okCol {
+		t.Fatalf("expected final answer text bounds, texts=%v", tt.Texts())
+	}
+	// colLeft for 1480w / 1040colMaxW = 220 -> dot center = 72 (148pt clear of colLeft).
+	dotCenterX := dot1.Bounds.X + dot1.Bounds.W/2
+	if gap := colR.X - dotCenterX; gap < 140 || gap > 156 {
+		t.Fatalf("expected minimap dot center ~148pt left of column (colX=%.1f dotCenter=%.1f gap=%.1f)", colR.X, dotCenterX, gap)
+	}
+	saveSnapshot(t, tt, "turn-minimap-wide-1480")
+
+	// Wide window with docked sidebar open (1560w - 288 sidebar = 1272 paneW, colLeft=116):
+	// rail anchors near the outer edge at 20pt from sidebar (~96pt from column).
+	tt.SetSize(1560, 900)
+	a.wsCtrl().ToggleSidebar()
+	tt.Frame()
+	tt.Frame()
+	wideSideDot1, okWideSide1 := tt.AccessByRole(ui.RoleButton, firstLabel)
+	wideSideColR, okWideSideCol := tt.Find("如果还需要调整，请告诉我。")
+	if !okWideSide1 || !okWideSideCol {
+		t.Fatalf("expected minimap dot visible with sidebar open at 1560w, okDot=%v okCol=%v", okWideSide1, okWideSideCol)
+	}
+	if gap := wideSideColR.X - (wideSideDot1.Bounds.X + wideSideDot1.Bounds.W/2); gap < 88 || gap > 106 {
+		t.Fatalf("expected sidebar-open minimap dot ~96pt left of column (colX=%.1f dot=%+v gap=%.1f)", wideSideColR.X, wideSideDot1.Bounds, gap)
+	}
+	saveSnapshot(t, tt, "turn-minimap-sidebar-1560")
+
+	// Dark theme rail hover capsule check.
+	a.prefs.Interface.Scheme = 2
+	tt.SetDark(true)
+	tt.Move(wideSideDot1.Bounds.X+wideSideDot1.Bounds.W/2, wideSideDot1.Bounds.Y+wideSideDot1.Bounds.H/2)
+	tt.Frame()
+	saveSnapshot(t, tt, "turn-minimap-dark-hover")
+	a.prefs.Interface.Scheme = 1
+	tt.SetDark(false)
+	tt.Move(800, 100)
+	tt.Frame()
+
+	// Small desktop window (700x800, narrower than colMaxW=1040): compact quiet rail
+	// inside the 34pt margin, waking up with hover capsule and click-to-jump.
+	a.wsCtrl().ToggleSidebar()
+	tt.SetSize(700, 800)
+	tt.Frame()
+	tt.Frame()
+	smallDot1, okSmall1 := tt.AccessByRole(ui.RoleButton, firstLabel)
+	smallColR, okSmallCol := tt.Find("如果还需要调整，请告诉我。")
+	if !okSmall1 || !okSmallCol {
+		t.Fatalf("expected minimap dot visible in 700px small window, okDot=%v okCol=%v", okSmall1, okSmallCol)
+	}
+	smallCenterX := smallDot1.Bounds.X + smallDot1.Bounds.W/2
+	if smallDot1.Bounds.X < 2 || smallCenterX >= smallColR.X-16 {
+		t.Fatalf("expected small-window minimap dot cleanly inside free left gutter (dot=%+v colX=%.1f)", smallDot1.Bounds, smallColR.X)
+	}
+	saveSnapshot(t, tt, "turn-minimap-small-700")
+
+	tt.Move(smallCenterX, smallDot1.Bounds.Y+smallDot1.Bounds.H/2)
+	tt.Frame()
+	saveSnapshot(t, tt, "turn-minimap-small-700-hover")
+
+	pv := a.chatCtrl().State.EnsurePaneView(a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID)
+	beforeY := pv.Scroll.Y
+	tt.ClickAt(smallCenterX, smallDot1.Bounds.Y+smallDot1.Bounds.H/2)
+	tt.Frame()
+	if pv.Scroll.Y >= beforeY {
+		t.Fatalf("expected clicking first dot in 700px small window to scroll up from %.1f, got %.1f", beforeY, pv.Scroll.Y)
+	}
+
+	// Narrow desktop window with docked sidebar open (760w - 288 sidebar = 472 paneW).
+	tt.Move(500, 100)
+	tt.SetSize(760, 800)
+	a.wsCtrl().ToggleSidebar()
+	tt.Frame()
+	tt.Frame()
+	sidebarDot1, okSide1 := tt.AccessByRole(ui.RoleButton, firstLabel)
+	sidebarColR, okSideCol := tt.Find("如果还需要调整，请告诉我。")
+	if !okSide1 || !okSideCol {
+		t.Fatalf("expected minimap dot visible with sidebar open at 760w, okDot=%v okCol=%v", okSide1, okSideCol)
+	}
+	if sidebarDot1.Bounds.X+sidebarDot1.Bounds.W >= sidebarColR.X {
+		t.Fatalf("expected sidebar-open minimap dot left of column (dot=%+v colX=%.1f)", sidebarDot1.Bounds, sidebarColR.X)
+	}
+	saveSnapshot(t, tt, "turn-minimap-sidebar-760")
+
+	// Short viewport (1200x360) keeps rail comfortably inside viewport bounds.
+	a.wsCtrl().ToggleSidebar()
+	tt.SetSize(1200, 360)
+	tt.Frame()
+	tt.Frame()
+	shortDot1, okShort1 := tt.AccessByRole(ui.RoleButton, firstLabel)
+	shortDotLast, okShortLast := tt.AccessByRole(ui.RoleButton, lastLabel)
+	if !okShort1 || !okShortLast {
+		t.Fatalf("expected minimap visible in short 360pt window, ok1=%v okLast=%v", okShort1, okShortLast)
+	}
+	if shortDot1.Bounds.Y < 40 || shortDotLast.Bounds.Y+shortDotLast.Bounds.H > 320 {
+		t.Fatalf("expected short-window minimap rail vertically clear of top/bottom chrome: top=%.1f bot=%.1f",
+			shortDot1.Bounds.Y, shortDotLast.Bounds.Y+shortDotLast.Bounds.H)
+	}
+	saveSnapshot(t, tt, "turn-minimap-short-360")
 }
