@@ -1,7 +1,6 @@
 package kit
 
 import (
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -43,7 +42,7 @@ type fileBadgeSpec struct {
 }
 
 func fileLinkBadgeSpec(path string, dark bool, p Palette) fileBadgeSpec {
-	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(path)))
+	ext := strings.ToLower(RemotePathExt(path))
 	pick := func(lightHex, darkHex string) ui.Color {
 		if dark {
 			return ui.Hex(darkHex)
@@ -155,14 +154,14 @@ func FileTreeIconSpec(path string, isDir, isOpen, dark bool, p Palette) (IconRef
 		return ic, pick("#4f74b3", "#7aa2f7").Mix(p.Accent, 0.22)
 	}
 	ic := FilePreviewIconForPath(path)
-	base := strings.ToLower(filepath.Base(strings.TrimSpace(path)))
+	base := strings.ToLower(RemotePathBase(path))
 	switch base {
 	case "skill.md":
 		return ic, p.Accent
 	case "agents.md", "agent.md", "claude.md", "gemini.md":
 		return ic, pick("#7c3aed", "#a78bfa")
 	}
-	ext := strings.ToLower(filepath.Ext(base))
+	ext := strings.ToLower(RemotePathExt(base))
 	switch {
 	case IsImageFileExt(path):
 		return ic, pick("#059669", "#34d399")

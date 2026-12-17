@@ -229,7 +229,10 @@ func (f *fakeHost) ProxyNodeFile(_ context.Context, w http.ResponseWriter, r *ht
 	http.NotFound(w, r)
 	return nil
 }
-func (f *fakeHost) CachedFileExists(p string) bool             { return kit.FileExistsOnDisk(p) }
+func (f *fakeHost) CachedFileExists(p string) bool { return kit.FileExistsOnDisk(p) }
+func (f *fakeHost) CachedFileExistsForServer(_ string, p string) (bool, bool) {
+	return kit.FileExistsOnDisk(p), false
+}
 func (f *fakeHost) EvictCodeLinkStatCache(string, string) bool { return false }
 func (f *fakeHost) InvalidateCodeLinkCachesForServer(string)   {}
 func (f *fakeHost) CacheRemoteAudioPath(string, string)        {}

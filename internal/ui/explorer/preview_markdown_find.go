@@ -8,7 +8,6 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -126,7 +125,7 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 		},
 	}
 	ex.host.ConfigureMarkdownCodeBlock(opts, blockID)
-	baseDir := filepath.Dir(fp.path)
+	baseDir := kit.RemotePathDir(fp.path)
 	rootForRel := fp.projectRoot
 	if baseDir != "" {
 		rootForRel = baseDir
@@ -144,10 +143,13 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 		opts.Anchor = fp.mdView.mdAnchor
 		opts.AnchorVersion = fp.mdView.mdAnchorVer
 	}
-	var existsCheck func(string) bool
-	if !remoteFS {
-		existsCheck = ex.host.CachedFileExists
-	}
+	fp.configureMarkdownPreviewLinks(ex, blockID, rootForRel, remoteFS, services, opts)
+	return opts
+}
+
+func (fp *filePreviewPane) configureMarkdownPreviewLinks(
+	ex *Controller, blockID, rootForRel string, remoteFS bool, services ui.Services, opts *markdown.Options,
+) {
 	if fp.mdView.mdCodeLinkRoot != rootForRel ||
 		fp.mdView.mdCodeLinkProjRoot != fp.projectRoot ||
 		fp.mdView.mdCodeLinkServerID != fp.serverID ||
@@ -160,13 +162,31 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 		fp.mdView.mdCodeLinkRemoteFS = remoteFS
 		fp.mdView.mdCodeLinkLoadGen = fp.loadGen
 	}
+	checkExists := func(path string) (exists, pending bool) {
+		if remoteFS {
+			return ex.host.CachedFileExistsForServer(fp.serverID, path)
+		}
+		return ex.host.CachedFileExists(path), false
+	}
 	opts.CodeLink = func(code string) (string, bool) {
 		if cached, hit := fp.mdView.mdCodeLinkCache[code]; hit {
 			return cached.url, cached.ok
 		}
-		target, ok := kit.ResolveInlineCodeFileTarget(code, rootForRel, existsCheck)
+		target, ok := kit.ResolveInlineCodeFileTarget(code, rootForRel, nil)
 		if !ok && fp.projectRoot != "" && fp.projectRoot != rootForRel {
-			target, ok = kit.ResolveInlineCodeFileTarget(code, fp.projectRoot, existsCheck)
+			target, ok = kit.ResolveInlineCodeFileTarget(code, fp.projectRoot, nil)
+		}
+		var pending bool
+		if ok {
+			ok, pending = checkExists(target.Path)
+			if !ok && !pending && fp.projectRoot != "" && fp.projectRoot != rootForRel {
+				if alt, altOK := kit.ResolveInlineCodeFileTarget(code, fp.projectRoot, nil); altOK {
+					altExists, altPending := checkExists(alt.Path)
+					if altExists || altPending {
+						target, ok, pending = alt, altExists, altPending
+					}
+				}
+			}
 		}
 		urlStr := ""
 		if ok {
@@ -175,7 +195,7 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 		if fp.mdView.mdCodeLinkCache == nil {
 			fp.mdView.mdCodeLinkCache = make(map[string]filePreviewCodeLinkEntry, 64)
 		}
-		if len(fp.mdView.mdCodeLinkCache) < mdCodeLinkCacheMaxEntries {
+		if len(fp.mdView.mdCodeLinkCache) < mdCodeLinkCacheMaxEntries && !pending {
 			fp.mdView.mdCodeLinkCache[code] = filePreviewCodeLinkEntry{url: urlStr, ok: ok}
 		}
 		return urlStr, ok
@@ -191,9 +211,14 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 			return
 		}
 		target, ok := kit.ParseFilePreviewTarget(dest, rootForRel)
-		if ok && !remoteFS && !kit.FileExistsOnDisk(target.Path) && fp.projectRoot != "" && fp.projectRoot != rootForRel {
-			if alt, aok := kit.ParseFilePreviewTarget(dest, fp.projectRoot); aok && kit.FileExistsOnDisk(alt.Path) {
-				target = alt
+		if ok && fp.projectRoot != "" && fp.projectRoot != rootForRel {
+			exists, pending := checkExists(target.Path)
+			if !pending && !exists {
+				if alt, aok := kit.ParseFilePreviewTarget(dest, fp.projectRoot); aok {
+					if altExists, altPending := checkExists(alt.Path); altExists || (remoteFS && altPending) {
+						target = alt
+					}
+				}
 			}
 		}
 		if ok {
@@ -210,7 +235,6 @@ func (fp *filePreviewPane) markdownViewOptionsFor(c *ui.Context, t *ui.Theme, ex
 			go func() { _ = mygo.Shell.OpenExternal(target) }()
 		}
 	}
-	return opts
 }
 
 // ============================================================================

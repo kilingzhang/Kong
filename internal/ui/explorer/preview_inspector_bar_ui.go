@@ -557,6 +557,12 @@ func (ex *Controller) renderFilePreviewInspectorActions(c *ui.Context, args file
 			}
 			if st.onDisk && !fp.edit.editing && fp.turnDiffSessionID == "" {
 				overflowItems = append(overflowItems, fpMenuItem{label: tx.FilePreviewReload(), run: func() { fp.reloadDiskData(ex) }})
+				if !args.inlineMode {
+					overflowItems = append(overflowItems, fpMenuItem{
+						label: tx.FilePreviewRevealInFiles(),
+						run:   func() { ex.host.RevealFileInExplorer(hostID, fp.projectRoot, fp.path, fp.serverID) },
+					})
+				}
 			}
 			if fp.diskHasReadableText() && fp.edState.Buffer != nil {
 				overflowItems = append(overflowItems, fpMenuItem{

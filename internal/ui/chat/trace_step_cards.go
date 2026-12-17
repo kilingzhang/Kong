@@ -3,7 +3,6 @@ package chat
 import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -470,8 +469,8 @@ func (a *Controller) PrepareAgentTraceStepCard(
 		if rawPath == "" && len(item.Media) > 0 {
 			rawPath = strings.TrimSpace(item.Media[0].Path)
 		}
-		if rawPath != "" && !filepath.IsAbs(rawPath) && projectRoot != "" {
-			rawPath = filepath.Join(projectRoot, rawPath)
+		if rawPath != "" && !kit.IsAnyOSAbsPath(rawPath) && projectRoot != "" {
+			rawPath = kit.JoinRemoteOrLocalPath(projectRoot, rawPath)
 		}
 		tgt, canOpen := kit.ParseFilePreviewTarget(rawPath, projectRoot)
 		var thumb *AgentThumbEntry

@@ -5,7 +5,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/citation"
 	"kong/internal/ui/kit"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -393,9 +392,9 @@ func (w *Controller) ShowBrowserTab(blockID string, match func(page any) bool) b
 
 // ShowOpenFileTab switches to the Right Panel tab already showing target's file.
 func (w *Controller) ShowOpenFileTab(rpID, projectRoot string, target kit.FilePreviewTarget) bool {
-	path := strings.TrimSpace(target.Path)
+	path := kit.CleanRemoteOrLocalPath(target.Path)
 	tab := w.showTab(rpID, func(s *RightPanelSurface) bool {
-		return s.Kind == RPKindFile && s.FilePath == path && s.SubBlockID != ""
+		return s.Kind == RPKindFile && kit.CleanRemoteOrLocalPath(s.FilePath) == path && s.SubBlockID != ""
 	})
 	if tab == nil {
 		return false
@@ -414,7 +413,7 @@ func (w *Controller) SyncRightPanelFileTab(subBlockID, path string) {
 	for _, s := range rp.Surfaces {
 		if s.Kind == RPKindFile && s.SubBlockID == subBlockID {
 			s.FilePath = path
-			s.Title = filepath.Base(path)
+			s.Title = kit.RemotePathBase(path)
 		}
 	}
 }
@@ -449,7 +448,7 @@ func (w *Controller) OpenFileInRightPanel(rpID string, projectRoot string, targe
 	surf := &RightPanelSurface{
 		ID:         fmt.Sprintf("rps-%d", rp.NextSurfSeq),
 		Kind:       RPKindFile,
-		Title:      filepath.Base(cleanPath),
+		Title:      kit.RemotePathBase(cleanPath),
 		SubBlockID: subBlk.ID,
 		FilePath:   cleanPath,
 	}

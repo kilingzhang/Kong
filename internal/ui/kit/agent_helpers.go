@@ -1,7 +1,6 @@
 package kit
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,7 +46,7 @@ func ProjectDisplayName(tx locales.Messages, proj agentproto.Project) string {
 		return name
 	}
 	if proj.RootPath != "" {
-		return filepath.Base(proj.RootPath)
+		return RemotePathBase(proj.RootPath)
 	}
 	return tx.AgentProjectFolder()
 }

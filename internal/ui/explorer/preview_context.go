@@ -49,7 +49,7 @@ var agentContextRefPattern = regexp.MustCompile(`(?:^|[\s(\[{])@([~./A-Za-z0-9_-
 var skillRefPattern = regexp.MustCompile(`(?:^|[\s` + "`" + `"'\\(])((?:references|scripts|assets)/[A-Za-z0-9_./-]+)`)
 
 func isAgentInstructionFile(path string) bool {
-	switch strings.ToLower(filepath.Base(path)) {
+	switch strings.ToLower(kit.RemotePathBase(path)) {
 	case "agents.md", "agent.md", "claude.md", "gemini.md":
 		return true
 	}
@@ -72,9 +72,15 @@ func parseAgentContextPreviewFS(pfs previewfs.FS, path, text string) *agentConte
 		if p == "" || depth > 5 || len(ctx.Files) >= agentContextMaxFiles {
 			return
 		}
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			return
+		abs := ""
+		if tgt, ok := kit.ParseFilePreviewTargetWithExists(p, "", nil); ok {
+			abs = tgt.Path
+		} else {
+			var err error
+			abs, err = filepath.Abs(p)
+			if err != nil {
+				return
+			}
 		}
 		if seen[abs] {
 			return
@@ -92,13 +98,15 @@ func parseAgentContextPreviewFS(pfs previewfs.FS, path, text string) *agentConte
 			body = string(data)
 		}
 		seen[abs] = true
-		display := filepath.ToSlash(filepath.Base(abs))
+		display := strings.ReplaceAll(kit.RemotePathBase(abs), "\\", "/")
 		if !root {
-			if rel, err := filepath.Rel(filepath.Dir(path), abs); err == nil {
+			if rel, ok := previewfs.RemoteRelativeSlashPath(kit.RemotePathDir(path), abs); ok {
+				display = rel
+			} else if rel, err := filepath.Rel(kit.RemotePathDir(path), abs); err == nil {
 				display = filepath.ToSlash(rel)
 			}
 		} else {
-			display = filepath.ToSlash(filepath.Base(path))
+			display = strings.ReplaceAll(kit.RemotePathBase(path), "\\", "/")
 		}
 		entry := agentContextFile{
 			Path:        abs,
@@ -118,7 +126,7 @@ func parseAgentContextPreviewFS(pfs previewfs.FS, path, text string) *agentConte
 			headingLabel[key] = strings.TrimSpace(h)
 		}
 		for _, ref := range collectAgentRefs(body) {
-			resolved := resolveAgentRefFS(pfs, filepath.Dir(abs), ref)
+			resolved := resolveAgentRefFS(pfs, kit.RemotePathDir(abs), ref)
 			if resolved == "" {
 				if !containsString(ctx.Missing, ref) {
 					ctx.Missing = append(ctx.Missing, ref)
@@ -153,7 +161,7 @@ func collectAgentRefs(text string) []string {
 			continue
 		}
 		if !strings.Contains(ref, "/") && !isTokenizablePreviewPath(ref) &&
-			!strings.EqualFold(filepath.Ext(ref), ".mdc") {
+			!strings.EqualFold(kit.RemotePathExt(ref), ".mdc") {
 			continue
 		}
 		if !containsString(out, ref) {
@@ -164,11 +172,17 @@ func collectAgentRefs(text string) []string {
 }
 
 func resolveAgentRefFS(pfs previewfs.FS, dir, ref string) string {
-	p := kit.ExpandHomePath(ref)
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(dir, filepath.FromSlash(p))
+	var p string
+	if tgt, ok := kit.ParseFilePreviewTargetWithExists(ref, "", nil); ok {
+		p = tgt.Path
+	} else {
+		expanded := kit.ExpandHomePath(ref)
+		if expanded != ref {
+			p = kit.CleanRemoteOrLocalPath(expanded)
+		} else {
+			p = kit.CleanRemoteOrLocalPath(previewfs.JoinRemotePath(dir, strings.TrimSpace(ref)))
+		}
 	}
-	p = filepath.Clean(p)
 	info, err := pfs.Stat(p)
 	if err != nil || !info.Exists || info.IsDir || info.Size > agentContextMaxBytes {
 		return ""
@@ -203,12 +217,12 @@ func containsString(list []string, want string) bool {
 // scanSkillPackage lists the files that make up a skill directory and
 // finds resources the SKILL.md names but that are not there.
 func scanSkillPackage(pfs previewfs.FS, skillPath, body string) (resources []skillResource, missing []string, totalTokens int) {
-	root := filepath.Dir(skillPath)
+	root := kit.RemotePathDir(skillPath)
 	existing := make(map[string]bool)
 	referenced := make(map[string]bool)
 	for _, m := range skillRefPattern.FindAllStringSubmatch(body, -1) {
 		if len(m) >= 2 {
-			referenced[filepath.ToSlash(strings.TrimRight(m[1], ".,;:!?)]}\"'"))] = true
+			referenced[strings.ReplaceAll(strings.TrimRight(m[1], ".,;:!?)]}\"'"), "\\", "/")] = true
 		}
 	}
 
@@ -230,7 +244,7 @@ func scanSkillPackage(pfs previewfs.FS, skillPath, body string) (resources []ski
 			if strings.HasPrefix(name, ".") {
 				continue
 			}
-			abs := filepath.Join(dir, name)
+			abs := previewfs.JoinRemotePath(dir, name)
 			if entry.IsSymlink {
 				continue
 			}
@@ -238,11 +252,10 @@ func scanSkillPackage(pfs previewfs.FS, skillPath, body string) (resources []ski
 				walk(abs, depth+1)
 				continue
 			}
-			rel, err := filepath.Rel(root, abs)
-			if err != nil {
+			rel, ok := previewfs.RemoteRelativeSlashPath(root, abs)
+			if !ok {
 				continue
 			}
-			rel = filepath.ToSlash(rel)
 			if rel == "SKILL.md" {
 				continue
 			}
@@ -286,7 +299,7 @@ func scanSkillPackage(pfs previewfs.FS, skillPath, body string) (resources []ski
 		// skipped may still exist. Ask the filesystem before calling the
 		// reference missing, so a failed listing never turns into a warning
 		// about a file that is actually there.
-		if info, err := pfs.Stat(filepath.Join(root, filepath.FromSlash(ref))); err == nil && info.Exists {
+		if info, err := pfs.Stat(kit.CleanRemoteOrLocalPath(previewfs.JoinRemotePath(root, ref))); err == nil && info.Exists {
 			continue
 		}
 		missing = append(missing, ref)
@@ -303,7 +316,7 @@ func scanSkillPackage(pfs previewfs.FS, skillPath, body string) (resources []ski
 }
 
 func isTokenizablePreviewPath(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(kit.RemotePathExt(path)) {
 	case ".md", ".markdown", ".mdx", ".txt", ".go", ".py", ".js", ".ts", ".tsx", ".jsx",
 		".swift", ".rs", ".zig", ".sh", ".bash", ".zsh", ".json", ".jsonl", ".yaml", ".yml",
 		".toml", ".csv", ".html", ".css", ".sql":

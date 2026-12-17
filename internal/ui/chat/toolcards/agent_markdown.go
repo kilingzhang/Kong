@@ -370,6 +370,7 @@ func cloneMarkdownOptions(opts *markdown.Options) *markdown.Options {
 		LinkMenu:       opts.LinkMenu,
 		OnLink:         opts.OnLink,
 		LinkIcon:       opts.LinkIcon,
+		LinkColor:      opts.LinkColor,
 		Anchor:         opts.Anchor,
 		AnchorVersion:  opts.AnchorVersion,
 		AnchorBlock:    opts.AnchorBlock,

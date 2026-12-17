@@ -1,6 +1,7 @@
 package citation
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,8 @@ func TestFileCitationRoundTrip(t *testing.T) {
 		{"folder", "ui/", Citation{Version: Version, Path: "/repo/ui/"}},
 		{"lines", "main.go:3-5", Citation{Version: Version, Path: "/repo/main.go", StartLine: 3, EndLine: 5, Text: excerpt}},
 		{"one line", "a b (1).go:7", Citation{Version: Version, Path: "/repo/a b (1).go", StartLine: 7, EndLine: 7}},
+		{"windows file lines", "a.py:3-5", Citation{Version: Version, Path: `F:\Game\g0\docs\a.py`, StartLine: 3, EndLine: 5, Text: excerpt}},
+		{"windows folder", "docs/", Citation{Version: Version, Path: `F:\Game\g0\docs\`}},
 		{"diff excerpt", "main.go · if a < b && c > d { return \"…", Citation{Version: Version, Path: "/repo/main.go", Text: excerpt, Diff: true}},
 		{"other machine", "main.go · x", Citation{Version: Version, Path: "/repo/main.go", Text: "x", EnvironmentID: "studio"}},
 	} {
@@ -31,8 +34,12 @@ func TestFileCitationRoundTrip(t *testing.T) {
 			if strings.ContainsAny(matches[0].Source, "$@\n") {
 				t.Fatalf("link leaks raw content: %s", matches[0].Source)
 			}
+			wantPathJSON, err := json.Marshal(tc.cit.Path)
+			if err != nil {
+				t.Fatalf("marshal path: %v", err)
+			}
 			sent := ExpandForProvider(draft)
-			if !strings.HasPrefix(sent, "look at [attached-file-1] please") || !strings.Contains(sent, tc.cit.Path) {
+			if !strings.HasPrefix(sent, "look at [attached-file-1] please") || !strings.Contains(sent, string(wantPathJSON)) {
 				t.Fatalf("provider prompt = %s", sent)
 			}
 			if strings.Count(sent, ProviderTagClosed) != 1 || strings.Contains(sent, "environmentId\": \"\"") {

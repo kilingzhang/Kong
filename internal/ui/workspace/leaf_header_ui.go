@@ -7,7 +7,6 @@ import (
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -271,7 +270,7 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 			if cwdShort := pathfmt.ShortenHome(liveCwd); cwdShort != "" && !pathfmt.TitleShowsCwd(termTitle, liveCwd) && (leafW <= 0 || leafW >= 240) {
 				shownCwd := cwdShort
 				if w.NavA.PhoneWorkspace {
-					if base := filepath.Base(liveCwd); base != "" && base != "." && base != "/" {
+					if base := kit.RemotePathBase(liveCwd); base != "" && base != "." && base != "/" {
 						shownCwd = base
 					}
 				}

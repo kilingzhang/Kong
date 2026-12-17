@@ -2,7 +2,6 @@ package terminal
 
 import (
 	"context"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -41,12 +40,12 @@ func (ctrl *Controller) BlockTitle(tx locales.Messages, meta BlockMeta) string {
 		}
 		if cwd := FormatShortCwd(ctrl.LiveCwd(meta.BlockID, meta.Cwd)); cwd != "" {
 			if dir := strings.TrimSpace(info.Cwd); dir != "" {
-				return filepath.Base(dir)
+				return kit.RemotePathBase(dir)
 			}
 			if dir := strings.TrimSpace(info.InitialCwd); dir != "" {
-				return filepath.Base(dir)
+				return kit.RemotePathBase(dir)
 			}
-			if base := filepath.Base(cwd); base != "" {
+			if base := kit.RemotePathBase(cwd); base != "" {
 				return base
 			}
 		}
@@ -57,7 +56,7 @@ func (ctrl *Controller) BlockTitle(tx locales.Messages, meta BlockMeta) string {
 		}
 	}
 	if cwd := strings.TrimSpace(meta.Cwd); cwd != "" {
-		return filepath.Base(cwd)
+		return kit.RemotePathBase(cwd)
 	}
 	return tx.TerminalPaneTitle()
 }

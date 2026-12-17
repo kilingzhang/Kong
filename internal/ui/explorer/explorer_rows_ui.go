@@ -1,7 +1,6 @@
 package explorer
 
 import (
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -354,8 +353,8 @@ func (ex *Controller) renderExplorerSearchResults(c *ui.Context, rc *explorerRen
 			ui.Column(row.Context).Grow(1).MinWidth(0).Children(func() {
 				ui.Text(row.Context, entry.Name).Font(ex.host.UIFontFamily()).FontSize(12).FontWeight(500).
 					TextColor(tone).SingleLine().Ellipsis("…")
-				relDir := filepath.ToSlash(filepath.Dir(entry.RelPath))
-				if relDir == "." {
+				relDir := strings.ReplaceAll(kit.RemotePathDir(entry.RelPath), "\\", "/")
+				if relDir == "." || relDir == "/" {
 					relDir = ""
 				}
 				if relDir != "" {

@@ -3,7 +3,6 @@ package worktree
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -96,7 +95,7 @@ func (ctrl *Controller) RenderComposerReposControl(c *ui.Context, vc PopoverCtrl
 			ql := strings.ToLower(strings.TrimSpace(ps.ReposQuery))
 			for _, repoPath := range proj.TrackedRepos {
 				rp := repoPath
-				name := filepath.Base(rp)
+				name := kit.RemotePathBase(rp)
 				if ql != "" && !strings.Contains(strings.ToLower(name), ql) && !strings.Contains(strings.ToLower(rp), ql) {
 					continue
 				}
@@ -152,7 +151,7 @@ func (ctrl *Controller) RenderRepoSwitcher(c *ui.Context, vc PopoverCtrlArgs) {
 		ui.Text(c, tx.WtRepoSwitcherLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(0, 4, 0, 0)
 		for _, rp := range repoPaths {
 			target := rp
-			name := filepath.Base(target)
+			name := kit.RemotePathBase(target)
 			sel := ps.ActiveRepoPath == target
 			btn := ui.ButtonBase(c.Key("wt-repo-sw-"+blockID+"-"+name)).
 				Height(24).Padding(0, 8).Radius(6).AlignItems(ui.Center).

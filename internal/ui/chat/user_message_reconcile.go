@@ -3,10 +3,10 @@ package chat
 import (
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"strings"
 
 	"kong/internal/citation"
+	"kong/internal/ui/kit"
 )
 
 // agentUserTextForOptimisticMatch normalizes attachment citations before comparing
@@ -37,7 +37,7 @@ func agentMediaCitationMatchKey(c citation.Citation) string {
 	name := strings.TrimSpace(c.Name)
 	if name == "" {
 		if c.Path != "" {
-			name = filepath.Base(c.Path)
+			name = kit.RemotePathBase(c.Path)
 		} else if c.MediaURL != "" {
 			name = pathBaseFromURL(c.MediaURL)
 		}
@@ -62,9 +62,9 @@ func agentMediaCitationMatchKey(c citation.Citation) string {
 func pathBaseFromURL(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u == nil {
-		return filepath.Base(raw)
+		return kit.RemotePathBase(raw)
 	}
-	base := filepath.Base(u.Path)
+	base := kit.RemotePathBase(u.Path)
 	if base == "." || base == "/" {
 		return ""
 	}

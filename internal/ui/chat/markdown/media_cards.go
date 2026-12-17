@@ -2,7 +2,6 @@ package markdown
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -53,7 +52,7 @@ func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCar
 	if thumb != nil && thumb.OK && thumb.Src != nil {
 		label := item.alt
 		if label == "" {
-			label = filepath.Base(item.rawDest)
+			label = kit.RemotePathBase(item.rawDest)
 		}
 		w, h := ui.ImageSize(thumb.Src)
 		maxW, maxH := ctl.inlineImageBounds(mc)
@@ -87,7 +86,7 @@ func (ctl *Controller) renderInlineImageCard(mc *ui.Context, args inlineMediaCar
 	}
 	label := item.alt
 	if label == "" {
-		label = filepath.Base(item.rawDest)
+		label = kit.RemotePathBase(item.rawDest)
 	}
 	isLoading := thumb != nil && thumb.Loading
 	ph := ui.Row(mc.Key("md-img-ph-"+cardKey)).Padding(6, 10).Radius(6).Gap(6).AlignItems(ui.Center).
@@ -518,12 +517,12 @@ func (ctl *Controller) renderIdleVideoCard(c *ui.Context, m inlineVideoCardMeta)
 func (ctl *Controller) renderInlineVideoCard(c *ui.Context, args inlineMediaCardArgs) {
 	t, p, tones, tx, serverID, blockID, baseDir, remoteFS, cardKey, item :=
 		args.t, args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.remoteFS, args.cardKey, args.item
-	fileName := filepath.Base(item.resolved)
+	fileName := kit.RemotePathBase(item.resolved)
 	title := item.alt
 	if title == "" {
 		title = fileName
 	}
-	extBadge := strings.ToUpper(strings.TrimPrefix(filepath.Ext(item.resolved), "."))
+	extBadge := strings.ToUpper(strings.TrimPrefix(kit.RemotePathExt(item.resolved), "."))
 	if extBadge == "" {
 		extBadge = "VIDEO"
 	}
@@ -577,7 +576,7 @@ func (ctl *Controller) renderInlineAudioCard(c *ui.Context, args inlineMediaCard
 	p, tones, tx, serverID, blockID, baseDir, remoteFS, cardKey, item :=
 		args.p, args.tones, args.tx, args.serverID, args.blockID, args.baseDir, args.remoteFS, args.cardKey, args.item
 	isDataURI := len(item.resolved) >= 11 && strings.EqualFold(item.resolved[:11], "data:audio/")
-	fileName := filepath.Base(item.resolved)
+	fileName := kit.RemotePathBase(item.resolved)
 	if isDataURI {
 		fileName = "audio"
 	}

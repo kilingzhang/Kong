@@ -279,7 +279,7 @@ func (ctrl *Controller) readCachedThumbCandidates(sid string, candidates []strin
 				found:      true,
 				isPreview:  true,
 				remotePath: pth,
-				ext:        filepath.Ext(pth),
+				ext:        kit.RemotePathExt(pth),
 				data:       cached,
 				totalSize:  int64(len(cached)),
 				hash:       sha256.Sum256(cached),
@@ -311,7 +311,7 @@ func (ctrl *Controller) readThumbCandidates(sid string, remoteFS, allowLocalFall
 					found:      true,
 					isPreview:  res.IsPreview,
 					remotePath: pth,
-					ext:        filepath.Ext(pth),
+					ext:        kit.RemotePathExt(pth),
 					data:       res.Data,
 					totalSize:  res.TotalSize,
 					origW:      res.OrigW,
@@ -339,7 +339,7 @@ func (ctrl *Controller) readThumbCandidates(sid string, remoteFS, allowLocalFall
 			}
 			return thumbReadResult{
 				found:     true,
-				ext:       filepath.Ext(pth),
+				ext:       kit.RemotePathExt(pth),
 				data:      data,
 				totalSize: info.Size(),
 				hash:      sha256.Sum256(data),

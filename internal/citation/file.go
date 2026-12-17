@@ -79,14 +79,30 @@ func (c Citation) fileValid() bool {
 	return c.StartLine > 0 && c.EndLine >= c.StartLine
 }
 
+// citationPathBase returns the last segment across both POSIX and Windows
+// separators so remote Windows citations shorten cleanly on macOS/iOS clients.
+func citationPathBase(p string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(p), `/\`)
+	if trimmed == "" {
+		return ""
+	}
+	if idx := strings.LastIndexAny(trimmed, `/\`); idx >= 0 {
+		return trimmed[idx+1:]
+	}
+	return trimmed
+}
+
 // fileLabel names the file, then the lines or, for an excerpt without line
 // numbers, how it begins.
 func fileLabel(c Citation) string {
 	name := strings.TrimSpace(c.Name)
 	if name == "" {
 		if c.Path != "" {
-			name = filepath.Base(c.Path)
-			if strings.HasSuffix(c.Path, "/") {
+			name = citationPathBase(c.Path)
+			if name == "" {
+				name = strings.TrimSpace(c.Path)
+			}
+			if strings.HasSuffix(c.Path, "/") || strings.HasSuffix(c.Path, `\`) {
 				name += "/"
 			}
 		} else if c.MediaURL != "" {

@@ -2,7 +2,6 @@ package worktree
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -168,7 +167,7 @@ func SidebarSessionLabel(sess agentproto.Session) string {
 	if wt == "" {
 		return ""
 	}
-	base := filepath.Base(wt)
+	base := kit.RemotePathBase(wt)
 	br := strings.TrimSpace(sess.Branch)
 	if br != "" {
 		return base + " · " + br

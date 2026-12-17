@@ -2,7 +2,6 @@ package toolcards
 
 import (
 	"hash/fnv"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -391,7 +390,7 @@ func parseFileChangesSinglePass(item *Item, projectRoot string) cachedFileChange
 			hasHunks: hasHunks,
 			target:   tgt,
 			canOpen:  canOpen,
-			lang:     editor.LanguageFor(filepath.Base(rawPath)),
+			lang:     editor.LanguageFor(kit.RemotePathBase(rawPath)),
 		}
 		totalRows += len(rows)
 	}

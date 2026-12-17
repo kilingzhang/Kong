@@ -13,7 +13,6 @@ import (
 	"kong/internal/ui/kit"
 	"math"
 	"net/url"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -140,7 +139,7 @@ func readCSVLimited(text string, delim rune, maxRows, maxCols int) (rows [][]str
 // field count across the first lines. It reads outside quotes so values
 // that contain delimiters do not skew the sample.
 func sniffCSVDelimiter(text, path string) rune {
-	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
+	switch strings.ToLower(kit.RemotePathExt(path)) {
 	case ".tsv", ".tab":
 		return '\t'
 	}

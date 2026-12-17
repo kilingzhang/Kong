@@ -13,7 +13,6 @@ import (
 	"kong/internal/workbench"
 	"kong/locales"
 	"math"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,7 +124,7 @@ func (a *Controller) resolveChatPaneSessionOrEmpty(c *ui.Context, rc *chatPaneRe
 				root = "~"
 			}
 			virtProj := agentproto.Project{
-				Name:     filepath.Base(root),
+				Name:     kit.RemotePathBase(root),
 				RootPath: root,
 			}
 			if virtProj.Name == "" || virtProj.Name == "." || virtProj.Name == "/" || root == "~" {

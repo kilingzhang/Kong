@@ -88,7 +88,7 @@ func ReadActionMeta(projectRoot string, item *Item, act *agentproto.CommandActio
 		cmd = strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	}
 	rel = kit.FirstNonEmptyString(kit.RelPath(projectRoot, rawPath), fallbackName, firstSingleLine(cmd))
-	lang = editor.LanguageFor(filepath.Base(kit.FirstNonEmptyString(rawPath, rel)))
+	lang = editor.LanguageFor(kit.RemotePathBase(kit.FirstNonEmptyString(rawPath, rel)))
 	if lang != nil {
 		langName = lang.Name
 	}
@@ -307,8 +307,8 @@ func (ctrl *Controller) prepareListFilesCard(c *ui.Context, args cardPrepArgs) C
 		renderEntry := func(idx int, entry string) {
 			isDir := strings.HasSuffix(entry, "/")
 			candPath := entry
-			if baseRaw != "" && !filepath.IsAbs(entry) && !strings.HasPrefix(entry, relDir+"/") {
-				candPath = filepath.Join(baseRaw, strings.TrimSuffix(entry, "/"))
+			if baseRaw != "" && !kit.IsAnyOSAbsPath(entry) && !strings.HasPrefix(entry, relDir+"/") {
+				candPath = kit.JoinRemoteOrLocalPath(baseRaw, strings.TrimSuffix(entry, "/"))
 			}
 			tgt, canOpen := ctrl.resolveClickableFile(blockID, projectRoot, strings.TrimSuffix(candPath, "/"), 0)
 			if isDir {

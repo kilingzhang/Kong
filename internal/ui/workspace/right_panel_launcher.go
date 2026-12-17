@@ -8,7 +8,6 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/locales"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -281,7 +280,7 @@ func (w *Controller) ensureRightPanelPRs(rpID string, rp *RightPanelPane, server
 		return
 	}
 	sid := kit.NormalizeServerID(serverID)
-	cleanRoot := filepath.Clean(rootPath)
+	cleanRoot := kit.CleanRemoteOrLocalPath(rootPath)
 	if !force && rp.PRLoaded && rp.PRServerID == sid && rp.PRRootPath == cleanRoot && time.Since(rp.PRFetchedAt) < 20*time.Second {
 		return
 	}

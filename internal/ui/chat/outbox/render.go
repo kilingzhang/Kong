@@ -2,7 +2,6 @@ package outbox
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -81,7 +80,7 @@ func (ctrl *Controller) renderAttachmentChips(c *ui.Context, t *ui.Theme, opts R
 			}
 			label := strings.TrimSpace(m.Name)
 			if label == "" {
-				label = filepath.Base(strings.TrimSpace(m.Path))
+				label = kit.RemotePathBase(m.Path)
 			}
 			if label == "" {
 				label = "media"
@@ -112,7 +111,7 @@ func (ctrl *Controller) renderAttachmentChips(c *ui.Context, t *ui.Theme, opts R
 			if _, covered := seenPaths[clean]; covered {
 				continue
 			}
-			label := filepath.Base(clean)
+			label := kit.RemotePathBase(clean)
 			if label == "" || label == "." {
 				label = clean
 			}

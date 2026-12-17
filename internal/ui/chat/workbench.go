@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -183,7 +182,7 @@ func (a *Controller) registerWorkbenchProjectAndSubmit(blk *kit.UIBlock, pv *Pan
 			}
 		}
 		cleanRoot := kit.CleanWorkbenchRoot(sid, resolvedRoot)
-		name := filepath.Base(cleanRoot)
+		name := kit.RemotePathBase(cleanRoot)
 		if name == "" || name == "." || name == "/" {
 			name = cleanRoot
 		}

@@ -1,7 +1,6 @@
 package toolcards
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -358,7 +357,7 @@ func extractSearchFileFromStage(stage string) string {
 	if i >= len(words) {
 		return ""
 	}
-	bin := filepath.Base(words[i])
+	bin := strings.TrimSuffix(strings.ToLower(kit.RemotePathBase(words[i])), ".exe")
 	if bin == "git" && i+1 < len(words) && words[i+1] == "grep" {
 		bin = "grep"
 		i += 2
@@ -426,7 +425,7 @@ func extractSearchFileFromStage(stage string) string {
 		return ""
 	}
 	cand := paths[0]
-	if filepath.Ext(cand) == "" || strings.ContainsAny(cand, "*?[]") {
+	if kit.RemotePathExt(cand) == "" || strings.ContainsAny(cand, "*?[]") {
 		return ""
 	}
 	return cand
@@ -445,7 +444,7 @@ func extractSearchDefaultFiles(cmd string, actions []agentproto.CommandActionMet
 	var actFiles []string
 	for _, act := range actions {
 		if act.Kind == "search" {
-			if p := strings.TrimSpace(act.Path); p != "" && filepath.Ext(p) != "" {
+			if p := strings.TrimSpace(act.Path); p != "" && kit.RemotePathExt(p) != "" {
 				actFiles = append(actFiles, p)
 			}
 		}
@@ -593,7 +592,7 @@ func (ctrl *Controller) prepareSearchCard(c *ui.Context, args cardPrepArgs) Card
 	cmd := strings.TrimSpace(agentproto.UnwrapShellCommand(item.Command))
 	defaultFiles := extractSearchDefaultFiles(cmd, item.Actions)
 	if len(defaultFiles) == 0 && act != nil && strings.TrimSpace(act.Path) != "" {
-		if ext := filepath.Ext(strings.TrimSpace(act.Path)); ext != "" {
+		if ext := kit.RemotePathExt(act.Path); ext != "" {
 			defaultFiles = []string{strings.TrimSpace(act.Path)}
 		}
 	}

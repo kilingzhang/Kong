@@ -10,7 +10,6 @@ import (
 	outboxui "kong/internal/ui/chat/outbox"
 	"kong/internal/ui/kit"
 	"math"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -261,7 +260,7 @@ func AgentOptimisticMediaLabel(trimmed string, media []agentproto.MediaInput, at
 		for _, m := range media {
 			label := strings.TrimSpace(m.Name)
 			if label == "" && m.Path != "" {
-				label = filepath.Base(m.Path)
+				label = kit.RemotePathBase(m.Path)
 			}
 			if label == "" && m.URL != "" {
 				label = agentMediaURLDisplayName(m.URL)
@@ -280,7 +279,7 @@ func AgentOptimisticMediaLabel(trimmed string, media []agentproto.MediaInput, at
 	if len(atts) > 0 {
 		names := make([]string, 0, len(atts))
 		for _, p := range atts {
-			names = append(names, filepath.Base(p))
+			names = append(names, kit.RemotePathBase(p))
 		}
 		return strings.Join(names, ", ")
 	}

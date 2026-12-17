@@ -1,7 +1,6 @@
 package sidebar
 
 import (
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -602,7 +601,7 @@ func (s *Controller) collectQuickPaletteProjects(pc paletteBuildCtx) []PaletteEn
 		projID := proj.ID
 		sub := pathfmt.ShortenHome(proj.RootPath)
 		if sub == "" {
-			sub = filepath.Base(proj.RootPath)
+			sub = kit.RemotePathBase(proj.RootPath)
 		}
 		projTitle := kit.ProjectDisplayName(tx, proj)
 		shownSub := ""

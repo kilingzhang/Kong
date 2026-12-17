@@ -2,7 +2,6 @@ package worktree
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -29,13 +28,13 @@ func (ctrl *Controller) SessionNeedsOrphanConfirm(sessionID string) bool {
 	if resolved.Cleanup.WorktreeOnDelete {
 		return false
 	}
-	wtClean := filepath.Clean(strings.TrimSpace(sess.WorktreePath))
+	wtClean := kit.CleanRemoteOrLocalPath(sess.WorktreePath)
 	active, archived := ctrl.host.AllSessions()
 	for _, s := range active {
 		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
 			continue
 		}
-		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
+		if kit.CleanRemoteOrLocalPath(s.WorktreePath) == wtClean {
 			return false
 		}
 	}
@@ -43,7 +42,7 @@ func (ctrl *Controller) SessionNeedsOrphanConfirm(sessionID string) bool {
 		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
 			continue
 		}
-		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
+		if kit.CleanRemoteOrLocalPath(s.WorktreePath) == wtClean {
 			return false
 		}
 	}
@@ -80,7 +79,7 @@ func (ctrl *Controller) orphanWorktreesForArchiveBatch(targetIDs []string) []Orp
 		if s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" || batchSet[s.ID] {
 			continue
 		}
-		outsideWT[filepath.Clean(strings.TrimSpace(s.WorktreePath))] = true
+		outsideWT[kit.CleanRemoteOrLocalPath(s.WorktreePath)] = true
 	}
 	seenWT := make(map[string]bool)
 	var out []OrphanWorktreeTarget
@@ -96,7 +95,7 @@ func (ctrl *Controller) orphanWorktreesForArchiveBatch(targetIDs []string) []Orp
 		if resolved.Cleanup.WorktreeOnDelete {
 			continue
 		}
-		wtClean := filepath.Clean(strings.TrimSpace(sess.WorktreePath))
+		wtClean := kit.CleanRemoteOrLocalPath(sess.WorktreePath)
 		if seenWT[wtClean] || outsideWT[wtClean] {
 			continue
 		}

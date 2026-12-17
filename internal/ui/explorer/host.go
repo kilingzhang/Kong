@@ -121,6 +121,7 @@ type FilesystemPort interface {
 	RemoteMediaStreamURL(serverID, path string) string
 	ProxyNodeFile(ctx context.Context, w http.ResponseWriter, r *http.Request, serverID, remotePath string) error
 	CachedFileExists(absPath string) bool
+	CachedFileExistsForServer(serverID, absPath string) (bool, bool)
 	EvictCodeLinkStatCache(serverID, absPath string) bool
 	InvalidateCodeLinkCachesForServer(serverID string)
 	CacheRemoteAudioPath(key, localPath string)

@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -135,7 +136,7 @@ func ResolveMediaCandidates(rawURL, baseDir string, remoteFS bool, matchExt func
 		return nil
 	}
 	resolveOne := func(rawPath string) string {
-		p := filepath.FromSlash(strings.TrimSpace(rawPath))
+		p := strings.TrimSpace(rawPath)
 		if p == "" {
 			return ""
 		}
@@ -145,7 +146,7 @@ func ResolveMediaCandidates(rawURL, baseDir string, remoteFS bool, matchExt func
 				if suffix == "" {
 					return ""
 				}
-				return "~/" + filepath.ToSlash(filepath.Clean(suffix))
+				return "~/" + path.Clean(strings.ReplaceAll(suffix, "\\", "/"))
 			}
 			p = kit.ExpandHomePath(p)
 		} else if !remoteFS {
@@ -154,35 +155,15 @@ func ResolveMediaCandidates(rawURL, baseDir string, remoteFS bool, matchExt func
 		if p == "" {
 			return ""
 		}
-		if filepath.IsAbs(p) {
-			return filepath.Clean(p)
-		}
-		if strings.TrimSpace(baseDir) != "" {
-			return filepath.Clean(filepath.Join(baseDir, p))
-		}
-		return ""
+		return kit.JoinRemoteOrLocalPath(baseDir, p)
 	}
 
 	var rawCandidates []string
 	if len(trimmed) >= 5 && strings.EqualFold(trimmed[:5], "file:") {
-		u, err := url.Parse(trimmed)
-		if err != nil {
+		if tgt, ok := kit.ParseFilePreviewTargetWithExists(trimmed, baseDir, nil); ok {
+			rawCandidates = append(rawCandidates, tgt.Path)
+		} else {
 			return nil
-		}
-		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
-			return nil
-		}
-		p := u.Path
-		if p == "" {
-			p = u.Opaque
-			if strings.Contains(p, "%") {
-				if unescaped, uerr := url.PathUnescape(p); uerr == nil && unescaped != "" {
-					p = unescaped
-				}
-			}
-		}
-		if p != "" {
-			rawCandidates = append(rawCandidates, p)
 		}
 	} else {
 		if kit.HasNonFileURLScheme(trimmed) || strings.HasPrefix(trimmed, "//") {

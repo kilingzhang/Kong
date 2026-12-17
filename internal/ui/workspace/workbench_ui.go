@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -128,7 +127,7 @@ func (w *Controller) renderDockedWorkbenchChatHeaderTitle(c *ui.Context, hc *lea
 		ui.Text(c, hostName).FontSize(m.FontSize).TextColor(p.Muted).SingleLine().MaxWidth(96).Ellipsis("…")
 		ui.Text(c, "/").FontSize(m.FontSize).TextColor(p.Tertiary).SingleLine().Shrink(0)
 	} else if strings.TrimSpace(blk.ExplorerRoot) != "" {
-		dirName := filepath.Base(blk.ExplorerRoot)
+		dirName := kit.RemotePathBase(blk.ExplorerRoot)
 		if dirName == "" || dirName == "." || dirName == "/" {
 			dirName = blk.ExplorerRoot
 		}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -37,19 +36,19 @@ func GitSummaryCacheKey(serverID, rootPath, baseRef string) string {
 	if base == "" {
 		base = "HEAD"
 	}
-	return kit.QualifyServerEntityID(sid, filepath.Clean(rootPath)) + "::" + base
+	return kit.QualifyServerEntityID(sid, kit.CleanRemoteOrLocalPath(rootPath)) + "::" + base
 }
 
 func (a *Controller) invalidateGitSummaryCache(serverID, rootPath string) {
 	if a == nil || a.State.StatCaches.GitSummaryCache == nil {
 		return
 	}
-	clean := strings.TrimSpace(rootPath)
+	clean := kit.CleanRemoteOrLocalPath(rootPath)
 	if clean == "" {
 		clear(a.State.StatCaches.GitSummaryCache)
 		return
 	}
-	prefix := kit.QualifyServerEntityID(pathfmt.NormalizeServerID(serverID), filepath.Clean(clean)) + "::"
+	prefix := kit.QualifyServerEntityID(pathfmt.NormalizeServerID(serverID), clean) + "::"
 	for k := range a.State.StatCaches.GitSummaryCache {
 		if strings.HasPrefix(k, prefix) {
 			delete(a.State.StatCaches.GitSummaryCache, k)
@@ -62,9 +61,9 @@ func (a *Controller) InvalidateGitStateForRepo(serverID, rootPath string) {
 		return
 	}
 	sid := pathfmt.NormalizeServerID(serverID)
-	clean := strings.TrimSpace(rootPath)
+	clean := kit.CleanRemoteOrLocalPath(rootPath)
 	if clean != "" && a.State.StatCaches.GitBranchCache != nil {
-		delete(a.State.StatCaches.GitBranchCache, kit.QualifyServerEntityID(sid, filepath.Clean(clean)))
+		delete(a.State.StatCaches.GitBranchCache, kit.QualifyServerEntityID(sid, clean))
 		a.State.StatCaches.GitBranchCacheRev++
 	}
 	a.invalidateGitSummaryCache(sid, clean)
@@ -87,7 +86,7 @@ func (a *Controller) refreshGitStateAfterTurn(sessionID string) {
 	}
 	sid, _ := kit.SplitServerEntityID(proj.ID)
 	sid = pathfmt.NormalizeServerID(sid)
-	cleanRoot := filepath.Clean(proj.RootPath)
+	cleanRoot := kit.CleanRemoteOrLocalPath(proj.RootPath)
 
 	a.invalidateGitSummaryCache(sid, cleanRoot)
 	if a.State.StatCaches.GitBranchCache != nil {
@@ -107,7 +106,7 @@ func (a *Controller) refreshGitStateAfterTurn(sessionID string) {
 				continue
 			}
 			bSID, bRoot, _, _ := a.Host.AgentBlockEffectiveServerAndRoot(blk)
-			if bSID == sid && bRoot != "" && filepath.Clean(bRoot) == cleanRoot {
+			if bSID == sid && bRoot != "" && kit.CleanRemoteOrLocalPath(bRoot) == cleanRoot {
 				a.AgentGitSummaryForServer(bSID, bRoot, "HEAD", true)
 			}
 		}
@@ -229,7 +228,7 @@ func (a *Controller) AgentGitSummaryForServer(serverID, rootPath, baseRef string
 					if a.State.StatCaches.GitBranchCache == nil {
 						a.State.StatCaches.GitBranchCache = make(map[string]*AgentGitBranchEntry)
 					}
-					a.State.StatCaches.GitBranchCache[kit.QualifyServerEntityID(sid, filepath.Clean(cleanRoot))] = &AgentGitBranchEntry{
+					a.State.StatCaches.GitBranchCache[kit.QualifyServerEntityID(sid, kit.CleanRemoteOrLocalPath(cleanRoot))] = &AgentGitBranchEntry{
 						Branch:      out.Branch,
 						IsRepo:      out.IsRepo,
 						CheckedAt:   doneAt,

@@ -3,7 +3,6 @@ package explorer
 import (
 	"fmt"
 	"kong/internal/ui/kit"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
@@ -65,7 +64,7 @@ func (ex *Controller) filePreviewContextText(fp *filePreviewPane) string {
 	if text == "" {
 		return fp.path
 	}
-	lang := strings.TrimPrefix(strings.ToLower(filepath.Ext(fp.path)), ".")
+	lang := strings.TrimPrefix(strings.ToLower(kit.RemotePathExt(fp.path)), ".")
 	switch lang {
 	case "markdown":
 		lang = "md"

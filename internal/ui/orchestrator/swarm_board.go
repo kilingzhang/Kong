@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +53,7 @@ func ExtractSwarmScreenshots(messages []agentproto.SwarmBoardMessage) []SwarmScr
 		seen[key] = true
 		capText := strings.TrimSpace(caption)
 		if capText == "" {
-			capText = filepath.Base(p)
+			capText = kit.RemotePathBase(p)
 		}
 		out = append(out, SwarmScreenshotEntry{
 			Seq:     seq,

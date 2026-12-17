@@ -1,7 +1,6 @@
 package explorer
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
@@ -138,7 +137,7 @@ func parseMarkdownFrontMatter(path, text string) *markdownFrontMatter {
 
 	fm := parseFrontMatterLines(lines[1:end])
 	fm.Body = strings.TrimLeft(strings.Join(lines[end+1:], "\n"), "\n")
-	fm.IsSkill = strings.EqualFold(filepath.Base(path), "SKILL.md")
+	fm.IsSkill = strings.EqualFold(kit.RemotePathBase(path), "SKILL.md")
 	fm.Name = strings.TrimSpace(fm.field("name"))
 	fm.Description = strings.TrimSpace(fm.field("description"))
 	fm.WhenToUse = strings.TrimSpace(fm.field("when_to_use"))
@@ -151,7 +150,7 @@ func parseMarkdownFrontMatter(path, text string) *markdownFrontMatter {
 		fm.Title = fm.Name
 	}
 	if fm.Title == "" {
-		fm.Title = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		fm.Title = strings.TrimSuffix(kit.RemotePathBase(path), kit.RemotePathExt(path))
 	}
 	return fm
 }

@@ -1,7 +1,6 @@
 package toolcards
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -137,7 +136,7 @@ func (ctrl *Controller) drawSearchRow(c *ui.Context, rc searchRenderCtx, o searc
 	}
 	var lang *editor.Language
 	if row.file != "" {
-		lang = editor.LanguageFor(filepath.Base(row.file))
+		lang = editor.LanguageFor(kit.RemotePathBase(row.file))
 	}
 	spans, _ := kit.TokenizeLine(lang, rc.edTheme, 0, strings.TrimRight(row.code, "\r"), p.Text)
 	tgt, canJump := ctrl.resolveClickableFile(rc.blockID, rc.projectRoot, row.file, row.line)

@@ -7,7 +7,6 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/pathfmt"
 	"path"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -274,7 +273,7 @@ func (a *Controller) RenderAgentMemoryFile(c *ui.Context, args AgentMemoryFileAr
 			anchor := ui.Local(excerpt, "markdown-anchor", func() agentMemoryMarkdownAnchor { return agentMemoryMarkdownAnchor{} })
 			services := c.Services()
 			excerpt.Children(func() {
-				opts := a.AgentMarkdownOptions(c, t, nil, blockID, filepath.Dir(source.Path), tx, agentMarkdownExcerptStyle)
+				opts := a.AgentMarkdownOptions(c, t, nil, blockID, kit.RemotePathDir(source.Path), tx, agentMarkdownExcerptStyle)
 				opts.Anchor, opts.AnchorVersion = anchor.slug, anchor.version
 				open := opts.OnLink
 				opts.OnLink = func(dest string) {

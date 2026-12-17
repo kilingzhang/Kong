@@ -10,7 +10,6 @@ import (
 	"kong/internal/client/previewfs"
 	"kong/internal/previewfmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +26,7 @@ func (ex *Controller) loadGitFileInfoForServer(serverID, targetPath string, modT
 	if targetPath == "" {
 		return previewfs.GitFileInfo{}
 	}
-	key := kit.QualifyServerEntityID(serverID, filepath.Clean(targetPath))
+	key := kit.QualifyServerEntityID(serverID, kit.CleanRemoteOrLocalPath(targetPath))
 	return previewfs.LoadGitFileInfo(filePreviewGitCache, ex.host.PreviewNodeCaller(serverID), key, targetPath, modTime)
 }
 
@@ -43,7 +42,7 @@ func (ex *Controller) InvalidatePreviewGitCacheForRepo(serverID, repoRoot string
 	if root == "" {
 		return
 	}
-	key := kit.QualifyServerEntityID(serverID, filepath.Clean(root))
+	key := kit.QualifyServerEntityID(serverID, kit.CleanRemoteOrLocalPath(root))
 	filePreviewGitCache.InvalidatePrefix(key)
 }
 
@@ -190,7 +189,7 @@ func (ex *Controller) loadRemoteMediaPreviewData(parentCtx context.Context, serv
 		}
 		var src ui.ImageSource
 		var err error
-		if strings.EqualFold(filepath.Ext(path), ".svg") {
+		if strings.EqualFold(kit.RemotePathExt(path), ".svg") {
 			src, err = ui.ParseSVG(data)
 		} else {
 			src, err = ui.DecodeBitmap(data)
@@ -360,7 +359,7 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 			return fileLoadResult{kind: fileKindError, errText: err.Error()}
 		}
 		var src ui.ImageSource
-		if strings.EqualFold(filepath.Ext(path), ".svg") {
+		if strings.EqualFold(kit.RemotePathExt(path), ".svg") {
 			src, err = ui.ParseSVG(data)
 		} else {
 			src, err = ui.DecodeBitmap(data)
@@ -635,7 +634,7 @@ func (fp *filePreviewPane) applyLoadResult(ex *Controller, res fileLoadResult) {
 	}
 	fp.textContent = res.text
 	buf := editor.NewBuffer(res.text)
-	lang := editor.LanguageForText(filepath.Base(fp.path), res.text)
+	lang := editor.LanguageForText(kit.RemotePathBase(fp.path), res.text)
 	buf.SetLanguage(lang)
 	if lang != nil {
 		fp.langName = lang.Name

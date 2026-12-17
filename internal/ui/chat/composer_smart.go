@@ -6,7 +6,6 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -165,7 +164,7 @@ func AgentComposerFileIcon(path string) kit.IconRef {
 	if agentIsImagePath(path) {
 		return kit.FileImageIcon
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(kit.RemotePathExt(path)) {
 	case ".go", ".ts", ".tsx", ".js", ".jsx", ".rs", ".py", ".rb", ".swift", ".c", ".cc", ".cpp", ".h", ".java", ".kt", ".json", ".yaml", ".yml", ".toml", ".sh", ".zsh", ".sql", ".css", ".html":
 		return kit.FileCodeIcon
 	default:
@@ -320,8 +319,8 @@ func (a *Controller) acceptAgentComposerPopupItem(c *ui.Context, args AgentCompo
 			Text:  "@" + item.fileHit.Path + " ",
 		}
 		mentionPath := item.fileHit.Path
-		if !filepath.IsAbs(mentionPath) && item.fileHit.Root != "" {
-			mentionPath = filepath.Join(item.fileHit.Root, mentionPath)
+		if !kit.IsAnyOSAbsPath(mentionPath) && item.fileHit.Root != "" {
+			mentionPath = kit.JoinRemoteOrLocalPath(item.fileHit.Root, mentionPath)
 		}
 		dup := false
 		for _, m := range pv.Mentions {
@@ -708,7 +707,7 @@ func renderComposerPopupItem(c *ui.Context, p kit.Palette, tones kit.AgentTones,
 }
 
 func agentIsImagePath(p string) bool {
-	return agentproto.IsImageAttachmentExt(p) || strings.EqualFold(filepath.Ext(strings.TrimSpace(p)), ".svg")
+	return agentproto.IsImageAttachmentExt(p) || strings.EqualFold(kit.RemotePathExt(p), ".svg")
 }
 
 func agentIsRasterImagePath(p string) bool {

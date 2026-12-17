@@ -223,16 +223,20 @@ func rewriteMarkdownFileLinksInLine(line string, inCodeTicks, openBrackets *int)
 				open := i + 2
 				closeIdx := findMatchingParen(line, open)
 				if closeIdx >= 0 {
-					destPart, titlePart, ok := splitUnbracketedMarkdownFileDest(line[open:closeIdx])
+					destPart, titlePart, angleBracket, ok := rewriteUnbracketedMarkdownFileDest(line[open:closeIdx])
 					if ok {
 						if !changed {
 							b.Grow(len(line) + 8)
 							changed = true
 						}
 						b.WriteString(line[lastCopied:open])
-						b.WriteByte('<')
+						if angleBracket {
+							b.WriteByte('<')
+						}
 						b.WriteString(destPart)
-						b.WriteByte('>')
+						if angleBracket {
+							b.WriteByte('>')
+						}
 						b.WriteString(titlePart)
 						lastCopied = closeIdx
 						i = closeIdx + 1
@@ -283,14 +287,14 @@ func findMatchingParen(s string, start int) int {
 	return -1
 }
 
-func splitUnbracketedMarkdownFileDest(inner string) (destPart, titlePart string, ok bool) {
+func rewriteUnbracketedMarkdownFileDest(inner string) (destPart, titlePart string, angleBracket, ok bool) {
 	rest := strings.TrimLeft(inner, " \t")
 	if rest == "" || strings.HasPrefix(rest, "<") {
-		return "", "", false
+		return "", "", false, false
 	}
 	trimmed := strings.TrimRight(rest, " \t")
 	if trimmed == "" {
-		return "", "", false
+		return "", "", false, false
 	}
 
 	dest := trimmed
@@ -302,13 +306,22 @@ func splitUnbracketedMarkdownFileDest(inner string) (destPart, titlePart string,
 		}
 	}
 
-	if dest == "" || !strings.ContainsAny(dest, " \t") || strings.ContainsAny(dest, "<>\r\n") {
-		return "", "", false
+	if dest == "" || strings.ContainsAny(dest, "<>\r\n") || !isMarkdownFilePathDestination(dest) {
+		return "", "", false, false
 	}
-	if !isMarkdownFilePathDestination(dest) {
-		return "", "", false
+	hasSpace := strings.ContainsAny(dest, " \t")
+	slashableWin := isWindowsSlashablePath(dest)
+	needsPunctProtect := strings.ContainsRune(dest, '\\') && (slashableWin || strings.HasPrefix(dest, `\\`)) && hasEscapedMarkdownPunct(dest)
+	if !hasSpace && !needsPunctProtect {
+		return "", "", false, false
 	}
-	return dest, title, true
+	out := dest
+	if slashableWin {
+		out = strings.ReplaceAll(out, `\`, "/")
+	} else if strings.HasPrefix(out, `\\`) {
+		out = escapeMarkdownBackslashes(out)
+	}
+	return out, title, hasSpace, true
 }
 
 func findTrailingLinkTitleStart(s string, quote byte) int {
@@ -338,11 +351,53 @@ func findTrailingLinkTitleStart(s string, quote byte) int {
 	return -1
 }
 
+func isWindowsDriveDest(dest string) bool {
+	if len(dest) < 3 {
+		return false
+	}
+	c := dest[0]
+	return ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && dest[1] == ':' && (dest[2] == '\\' || dest[2] == '/')
+}
+
+func isWindowsSlashablePath(dest string) bool {
+	return isWindowsDriveDest(dest) ||
+		strings.HasPrefix(dest, `~\`) ||
+		strings.HasPrefix(dest, `.\`) ||
+		strings.HasPrefix(dest, `..\`)
+}
+
+func isCommonMarkEscapable(b byte) bool {
+	return (b >= '!' && b <= '/') || (b >= ':' && b <= '@') || (b >= '[' && b <= '`') || (b >= '{' && b <= '~')
+}
+
+func hasEscapedMarkdownPunct(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] == '\\' && isCommonMarkEscapable(s[i+1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func escapeMarkdownBackslashes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && isCommonMarkEscapable(s[i+1]) {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
 func isMarkdownFilePathDestination(dest string) bool {
 	if strings.HasPrefix(dest, "/") ||
 		strings.HasPrefix(dest, "~/") ||
 		strings.HasPrefix(dest, "./") ||
-		strings.HasPrefix(dest, "../") {
+		strings.HasPrefix(dest, "../") ||
+		isWindowsSlashablePath(dest) ||
+		strings.HasPrefix(dest, `\\`) {
 		return true
 	}
 	if len(dest) >= 5 && strings.EqualFold(dest[:5], "file:") {
@@ -806,8 +861,4 @@ func maxBacktickRun(s string) int {
 		i++
 	}
 	return best
-}
-
-func isCommonMarkEscapable(c byte) bool {
-	return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~')
 }

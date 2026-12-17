@@ -1,7 +1,6 @@
 package explorer
 
 import (
-	"path/filepath"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -30,7 +29,7 @@ func (ex *Controller) renderConfigPreviewView(c *ui.Context, p kit.Palette, tx l
 		if data != nil && data.Err != "" {
 			body = data.Err
 		}
-		ex.renderEmptyCard(c, p, tx, kit.ConfigIcon, filepath.Base(path), body, nil)
+		ex.renderEmptyCard(c, p, tx, kit.ConfigIcon, kit.RemotePathBase(path), body, nil)
 		return
 	}
 	if state.Expanded == nil {

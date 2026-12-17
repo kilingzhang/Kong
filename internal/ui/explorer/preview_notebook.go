@@ -1,7 +1,6 @@
 package explorer
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -49,10 +48,11 @@ func (ex *Controller) renderNotebookPreviewView(c *ui.Context, args notebookPrev
 	}
 	// Keep notebook options independent of the pane's standalone Markdown state.
 	remoteFS := ex.host.UsesGatewayFS(serverID)
+	nbDir := kit.RemotePathDir(path)
 	options := markdown.Options{ShareSelection: false, Theme: &markdown.Theme{
 		Font: ex.host.UIFontFamily(), CodeFont: ex.host.MonoFontFamily(), FontSize: ex.host.ContentFontSize(), LineHeight: ex.host.ProseLineHeight(),
-	}, LoadImage: ex.host.NewMarkdownImageLoader(serverID, filepath.Dir(path), remoteFS)}
-	ex.host.ConfigureMarkdownMediaBlock(&options, serverID, blockID, filepath.Dir(path), remoteFS)
+	}, LoadImage: ex.host.NewMarkdownImageLoader(serverID, nbDir, remoteFS)}
+	ex.host.ConfigureMarkdownMediaBlock(&options, serverID, blockID, nbDir, remoteFS)
 	nbServices := c.Services()
 	ex.host.ConfigureMarkdownRichTokens(&options, func() ui.Services { return nbServices }, func() locales.Messages { return tx }, t.Dark, p)
 	ui.Column(c.Key("fp-notebook-" + blockID)).Fill().MinHeight(0).MinWidth(0).Children(func() {

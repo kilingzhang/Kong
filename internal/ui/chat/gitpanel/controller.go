@@ -1,7 +1,6 @@
 package gitpanel
 
 import (
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -211,12 +210,12 @@ func (c *Controller) InvalidateRepo(serverID, rootPath string) {
 		return
 	}
 	normSID := c.host.NormalizeServerID(serverID)
-	clean := strings.TrimSpace(rootPath)
+	clean := kit.CleanRemoteOrLocalPath(rootPath)
 	for blockID, gp := range c.panes {
 		if gp == nil {
 			continue
 		}
-		if c.host.NormalizeServerID(gp.ServerID) == normSID && (clean == "" || filepath.Clean(gp.RootPath) == filepath.Clean(clean)) {
+		if c.host.NormalizeServerID(gp.ServerID) == normSID && (clean == "" || kit.CleanRemoteOrLocalPath(gp.RootPath) == clean) {
 			gp.FileDiffs = make(map[string]*FileDiffCache)
 			c.RefreshPane(blockID, true)
 		}

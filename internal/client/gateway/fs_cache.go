@@ -112,7 +112,7 @@ func (g *Manager) AgentCachedFileExistsForServer(serverID, absPath string) (exis
 			return entry.Exists, true
 		}
 		if !entry.NextCheckAt.IsZero() && now.Before(entry.NextCheckAt) {
-			return entry.Exists, false
+			return entry.Exists, !entry.Loaded
 		}
 		if entry.Loaded && entry.NextCheckAt.IsZero() {
 			return entry.Exists, false

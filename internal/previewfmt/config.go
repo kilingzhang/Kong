@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -50,7 +49,7 @@ func ParseConfig(text, path string) *ConfigData {
 	d := &ConfigData{Raw: text}
 	var root ConfigNode
 	var err error
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(pathExt(path)) {
 	case ".yaml", ".yml":
 		d.Format = "YAML"
 		dec := yaml.NewDecoder(strings.NewReader(text))

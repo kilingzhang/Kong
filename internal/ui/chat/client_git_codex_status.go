@@ -227,7 +227,7 @@ func (a *Controller) AgentCachedGitBranchForProject(proj agentproto.Project) (st
 	if a.State.StatCaches.GitBranchCache == nil {
 		return "", false
 	}
-	if entry := a.State.StatCaches.GitBranchCache[kit.QualifyServerEntityID(normSID, cleanRoot)]; entry != nil {
+	if entry := a.State.StatCaches.GitBranchCache[kit.QualifyServerEntityID(normSID, kit.CleanRemoteOrLocalPath(cleanRoot))]; entry != nil {
 		return entry.Branch, entry.IsRepo
 	}
 	return "", false
@@ -240,7 +240,7 @@ func (a *Controller) agentGitBranchForServer(serverID, rootPath string) (string,
 	}
 	sid := pathfmt.NormalizeServerID(serverID)
 	remoteFS := a.gwMgr.UsesGatewayFS(sid)
-	cacheKey := kit.QualifyServerEntityID(sid, cleanRoot)
+	cacheKey := kit.QualifyServerEntityID(sid, kit.CleanRemoteOrLocalPath(cleanRoot))
 	if a.State.StatCaches.GitBranchCache == nil {
 		a.State.StatCaches.GitBranchCache = make(map[string]*AgentGitBranchEntry)
 	}

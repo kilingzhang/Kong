@@ -3,7 +3,6 @@ package wireinspector
 import (
 	"fmt"
 	"math"
-	"path/filepath"
 
 	"github.com/egoist/mygo/ui"
 
@@ -174,7 +173,7 @@ func (c *Controller) renderTelemetryUtilityRow(ctx *ui.Context, args telemetryCa
 			}
 			if copyVal != "" {
 				ctx.Services().WriteClipboard(copyVal)
-				c.host.QueueToast("info", tx.WireInspectorCopied(), filepath.Base(copyVal))
+				c.host.QueueToast("info", tx.WireInspectorCopied(), kit.RemotePathBase(copyVal))
 			}
 		})
 

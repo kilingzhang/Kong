@@ -1,7 +1,6 @@
 package explorer
 
 import (
-	"path/filepath"
 	"sort"
 
 	"github.com/egoist/mygo/ui"
@@ -59,7 +58,7 @@ type diffHighlights struct {
 
 func (h *diffHighlights) prepare(path string, rows []kit.DiffRow, t *ui.Theme, p kit.Palette, tones kit.PreviewTones) {
 	if h.hunks == nil {
-		h.lang = editor.LanguageFor(filepath.Base(path))
+		h.lang = editor.LanguageFor(kit.RemotePathBase(path))
 		h.hunks = append(h.hunks, diffLexHunk{})
 		for i, row := range rows {
 			if row.Kind == "hunk" {

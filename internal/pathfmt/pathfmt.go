@@ -70,6 +70,25 @@ func ReplaceHomeInText(s, home string) string {
 	return s
 }
 
+// crossOSPathBase returns the trailing path segment across both POSIX and Windows separators.
+func crossOSPathBase(p string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(p), `/\`)
+	if trimmed == "" {
+		return ""
+	}
+	if idx := strings.LastIndexAny(trimmed, `/\`); idx >= 0 {
+		return trimmed[idx+1:]
+	}
+	return trimmed
+}
+
+func isWindowsStylePath(p string) bool {
+	if len(p) >= 2 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) && p[1] == ':' {
+		return true
+	}
+	return strings.HasPrefix(p, `\\`) || (!strings.HasPrefix(p, "/") && strings.ContainsRune(p, '\\'))
+}
+
 // TitleShowsCwd reports whether a terminal title already exposes the working
 // directory, so callers can skip a duplicate cwd badge. Shell prompt titles look
 // like "user@host:~/project", "user@host:/srv/app", or "user@host:~". A bare
@@ -81,6 +100,8 @@ func TitleShowsCwd(title, cwd string) bool {
 		return false
 	}
 	if idx := strings.LastIndex(title, ":"); idx >= 0 && idx < len(title)-1 {
+		// Preserve "F:\..." / "F:/..." when it isn't a "user@host:..." separator;
+		// for "user@host:F:\dir" or "F:\dir", after-colon still ends at "\dir".
 		title = title[idx+1:]
 	}
 	title = strings.TrimRight(title, `/\`)
@@ -93,7 +114,15 @@ func TitleShowsCwd(title, cwd string) bool {
 	if !strings.ContainsAny(title, `/\`) {
 		return false
 	}
-	return filepath.Base(title) == filepath.Base(filepath.Clean(cwd))
+	tb := crossOSPathBase(title)
+	cb := crossOSPathBase(cwd)
+	if tb == "" || cb == "" {
+		return false
+	}
+	if isWindowsStylePath(cwd) {
+		return strings.EqualFold(tb, cb)
+	}
+	return tb == cb
 }
 
 // isHomePathEnd reports whether position end in s terminates a home-path match.

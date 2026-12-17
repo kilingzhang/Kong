@@ -3,7 +3,6 @@ package explorer
 import (
 	"fmt"
 	"math"
-	"path/filepath"
 
 	"github.com/egoist/mygo/ui"
 
@@ -88,7 +87,7 @@ func (ex *Controller) renderFilePreviewImageBody(c *ui.Context, p kit.Palette, b
 				if src == nil {
 					return
 				}
-				name := filepath.Base(fp.path)
+				name := kit.RemotePathBase(fp.path)
 				width, height, size := fp.mediaView.imgW, fp.mediaView.imgH, fp.fileSize
 				gifData := fp.mediaView.imgGIF
 				card := ui.ButtonBase(c.Key("fp-img-open-"+fp.blockID)).Size(drawW, drawH).
@@ -174,7 +173,7 @@ func (ex *Controller) renderImagePreviewControlsBar(c *ui.Context, p kit.Palette
 			}
 			openFull.Children(func() { kit.ZoomIcon.StandardView(c, p.Muted) })
 			openFull.OnClick(func() {
-				ex.host.OpenImagePreview(filepath.Base(fp.path), fp.mediaView.imgSrc, fp.mediaView.imgW, fp.mediaView.imgH, fp.fileSize, fp.mediaView.imgGIF)
+				ex.host.OpenImagePreview(kit.RemotePathBase(fp.path), fp.mediaView.imgSrc, fp.mediaView.imgW, fp.mediaView.imgH, fp.fileSize, fp.mediaView.imgGIF)
 			})
 		}
 	})

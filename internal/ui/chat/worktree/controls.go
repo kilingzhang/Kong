@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -17,7 +16,7 @@ func (ctrl *Controller) renderLockedWorktreeChip(c *ui.Context, args ControlsArg
 		wtBranch = currentBranch
 	}
 	if wtBranch == "" {
-		wtBranch = filepath.Base(boundSess.WorktreePath)
+		wtBranch = kit.RemotePathBase(boundSess.WorktreePath)
 	}
 	pillLabel := tx.WtModeExistingFmt(wtBranch)
 	lockedBtn := ui.ButtonBase(c.Key("composer-wt-locked-"+blockID)).
@@ -117,7 +116,7 @@ func (ctrl *Controller) renderWorktreeModePopover(c *ui.Context, modeBtn ui.Elem
 		if hasPrev {
 			br := prevWT.Branch
 			if br == "" {
-				br = filepath.Base(prevWT.Path)
+				br = kit.RemotePathBase(prevWT.Path)
 			}
 			renderOpt("wt-opt-prev-"+blockID, tx.WtModePreviousFmt(br), strat.Type == agentproto.WorkspaceStrategyExistingWorktree && strat.WorktreePath == prevWT.Path, func() {
 				ps.Mode = agentproto.WorkspaceStrategyExistingWorktree
@@ -270,7 +269,7 @@ func (ctrl *Controller) RenderComposerControls(c *ui.Context, args ControlsArgs)
 		modeAccent = true
 		br := strat.Branch
 		if br == "" {
-			br = filepath.Base(strat.WorktreePath)
+			br = kit.RemotePathBase(strat.WorktreePath)
 		}
 		modeLabel = tx.WtModeExistingFmt(br)
 	}

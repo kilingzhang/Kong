@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -94,15 +93,15 @@ func (a *Controller) renderUnmatchedUserMessageChips(c *ui.Context, mc userMessa
 
 func agentMentionChipLabel(m agentproto.MentionInput, projectRoot string) string {
 	name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(m.Name), "@"))
-	if name != "" && !filepath.IsAbs(name) {
+	if name != "" && !kit.IsAnyOSAbsPath(name) {
 		return "@" + name
 	}
 	path := strings.TrimSpace(m.Path)
 	if path != "" && !strings.Contains(path, "://") {
 		if rel := kit.RelPath(projectRoot, path); rel != "" {
-			return "@" + filepath.ToSlash(rel)
+			return "@" + strings.ReplaceAll(rel, "\\", "/")
 		}
-		return "@" + filepath.Base(path)
+		return "@" + kit.RemotePathBase(path)
 	}
 	if name != "" {
 		return "@" + name

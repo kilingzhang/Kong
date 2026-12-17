@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/locales"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -418,7 +417,7 @@ func (ex *Controller) renderFilePreviewVideoView(c *ui.Context, args filePreview
 			}
 		}
 	}
-	displayName := filepath.Base(fp.path)
+	displayName := kit.RemotePathBase(fp.path)
 	if player == nil {
 		if fp.mediaView.videoErr == "" && ex.host.RuntimeReady() && fp.videoSourcePath() != "" {
 			c.After(filePreviewVideoPollDelay)
@@ -542,9 +541,10 @@ func (ex *Controller) renderFilePreviewDocView(c *ui.Context, t *ui.Theme, p kit
 }
 
 func (ex *Controller) renderFilePreviewDocUnavailable(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	desc := fmt.Sprintf("%s (%s)", filepath.Base(fp.path), kit.FormatByteSize(fp.fileSize))
+	baseName := kit.RemotePathBase(fp.path)
+	desc := fmt.Sprintf("%s (%s)", baseName, kit.FormatByteSize(fp.fileSize))
 	if fp.richView.docErr != "" {
-		desc = fmt.Sprintf("%s (%s)\n\n%s", filepath.Base(fp.path), kit.FormatByteSize(fp.fileSize), pathfmt.ShortenHomeInText(fp.richView.docErr))
+		desc = fmt.Sprintf("%s (%s)\n\n%s", baseName, kit.FormatByteSize(fp.fileSize), pathfmt.ShortenHomeInText(fp.richView.docErr))
 	}
 	icon := kit.FileHTMLIcon
 	if fp.kind == fileKindPDF {

@@ -10,7 +10,6 @@ import (
 	"kong/internal/workbench"
 	"kong/locales"
 	"math"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -142,7 +141,7 @@ func agentMediaMatchesMention(media agentproto.MediaInput, mentions []agentproto
 				return true
 			}
 			if !strings.Contains(mediaPath, "://") && !strings.Contains(mentionPath, "://") &&
-				filepath.Clean(mediaPath) == filepath.Clean(mentionPath) {
+				kit.CleanRemoteOrLocalPath(mediaPath) == kit.CleanRemoteOrLocalPath(mentionPath) {
 				return true
 			}
 			continue

@@ -2,7 +2,6 @@ package chat
 
 import (
 	"context"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -115,7 +114,7 @@ func RenderSessionProposalCard(c *ui.Context, opts SessionProposalCardOpts) {
 				metaChips = append(metaChips, label)
 			}
 			if root := strings.TrimSpace(prop.ProjectRoot); root != "" {
-				metaChips = append(metaChips, filepath.Base(root))
+				metaChips = append(metaChips, kit.RemotePathBase(root))
 			}
 			if srv := strings.TrimSpace(prop.ServerID); srv != "" {
 				metaChips = append(metaChips, srv)

@@ -640,7 +640,7 @@ func (a *Controller) AgentSessionMatchesQuery(sess agentproto.Session, proj agen
 		strings.Contains(strings.ToLower(sess.ID), q) ||
 		strings.Contains(strings.ToLower(sess.ActiveNativeThreadID()), q) ||
 		strings.Contains(strings.ToLower(proj.Name), q) ||
-		strings.Contains(strings.ToLower(filepath.Base(proj.RootPath)), q) ||
+		strings.Contains(strings.ToLower(kit.RemotePathBase(proj.RootPath)), q) ||
 		strings.Contains(strings.ToLower(kit.ProjectDisplayName(a.Host.Msg(), proj)), q) {
 		return true
 	}

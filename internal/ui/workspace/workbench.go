@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -52,8 +51,8 @@ func (w *Controller) WorkbenchTitle(wb *StandaloneWorkbenchState) string {
 	if clean == "" || clean == "~" {
 		return clean
 	}
-	base := filepath.Base(clean)
-	if base == "" || base == "." || base == string(filepath.Separator) {
+	base := kit.RemotePathBase(clean)
+	if base == "" || base == "." || base == "/" || base == `\` {
 		return clean
 	}
 	return base

@@ -70,7 +70,14 @@ func (t FilePreviewTarget) FormatPathWithLine() string {
 func EncodeFilePreviewURL(t FilePreviewTarget) string {
 	u := &url.URL{
 		Scheme: "file",
-		Path:   t.Path,
+	}
+	switch {
+	case isWindowsDriveAbs(t.Path):
+		u.Path = "/" + strings.ReplaceAll(t.Path, "\\", "/")
+	case isWindowsUNCAbs(t.Path):
+		u.Path = "/" + t.Path[:2] + strings.ReplaceAll(t.Path[2:], "\\", "/")
+	default:
+		u.Path = t.Path
 	}
 	if t.Line > 0 {
 		switch {
@@ -99,47 +106,11 @@ func ParseFilePreviewTargetWithExists(raw, projectRoot string, existsFn func(str
 	var line, endLine, col int
 
 	if len(s) >= 5 && strings.EqualFold(s[:5], "file:") {
-		u, err := url.Parse(s)
-		if err != nil {
+		parsed, l, el, c, ok := parseFilePreviewURL(s, projectRoot, existsFn)
+		if !ok {
 			return FilePreviewTarget{}, false
 		}
-		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
-			return FilePreviewTarget{}, false
-		}
-		candidate = u.Path
-		if candidate == "" {
-			candidate = u.Opaque
-			if strings.Contains(candidate, "%") {
-				if unescaped, uerr := url.PathUnescape(candidate); uerr == nil && unescaped != "" {
-					candidate = unescaped
-				}
-			}
-		}
-		if candidate == "" {
-			return FilePreviewTarget{}, false
-		}
-		if u.Fragment != "" {
-			line, endLine, col = parseLineFragment(u.Fragment)
-		}
-		if line == 0 && u.RawQuery != "" {
-			q := u.Query()
-			if l, ok := ParsePositiveInt(q.Get("line")); ok {
-				line = l
-				if el, ok := ParsePositiveInt(q.Get("end_line")); ok && el >= line {
-					endLine = el
-				}
-				if c, ok := ParsePositiveInt(q.Get("col")); ok {
-					col = c
-				}
-			}
-		}
-		if line == 0 {
-			if stripped, sl, sel, sc, ok := splitPathLineSuffix(candidate); ok {
-				if existsFn == nil || !existsFn(candidate) {
-					candidate, line, endLine, col = stripped, sl, sel, sc
-				}
-			}
-		}
+		candidate, line, endLine, col = parsed, l, el, c
 	} else {
 		if HasNonFileURLScheme(s) {
 			return FilePreviewTarget{}, false
@@ -180,6 +151,111 @@ func ParseFilePreviewTargetWithExists(raw, projectRoot string, existsFn func(str
 	}, true
 }
 
+func parseFilePreviewURL(s, projectRoot string, existsFn func(string) bool) (candidate string, line, endLine, col int, ok bool) {
+	u, err := url.Parse(s)
+	if err != nil {
+		normalized, okNorm := normalizeMalformedWindowsFileURL(s)
+		if !okNorm {
+			return "", 0, 0, 0, false
+		}
+		u, err = url.Parse(normalized)
+		if err != nil {
+			return "", 0, 0, 0, false
+		}
+	}
+	if u.Host != "" {
+		switch {
+		case strings.EqualFold(u.Host, "localhost"):
+		case isWindowsDriveRoot(u.Host):
+			candidate = u.Host + u.Path
+		case matchesUNCProjectHost(projectRoot, u.Host):
+			candidate = "//" + u.Host + u.Path
+		default:
+			return "", 0, 0, 0, false
+		}
+	}
+	if candidate == "" {
+		candidate = u.Path
+		if candidate == "" {
+			candidate = u.Opaque
+			if strings.Contains(candidate, "%") {
+				if unescaped, uerr := url.PathUnescape(candidate); uerr == nil && unescaped != "" {
+					candidate = unescaped
+				}
+			}
+		}
+		if len(candidate) >= 4 && candidate[0] == '/' && (isWindowsDriveAbs(candidate[1:]) || isWindowsUNCAbs(candidate[1:])) {
+			candidate = candidate[1:]
+		}
+	}
+	if candidate == "" {
+		return "", 0, 0, 0, false
+	}
+	if u.Fragment != "" {
+		line, endLine, col = parseLineFragment(u.Fragment)
+	}
+	if line == 0 && u.RawQuery != "" {
+		q := u.Query()
+		if l, ok := ParsePositiveInt(q.Get("line")); ok {
+			line = l
+			if el, ok := ParsePositiveInt(q.Get("end_line")); ok && el >= line {
+				endLine = el
+			}
+			if c, ok := ParsePositiveInt(q.Get("col")); ok {
+				col = c
+			}
+		}
+	}
+	if line == 0 {
+		if stripped, sl, sel, sc, ok := splitPathLineSuffix(candidate); ok {
+			if existsFn == nil || !existsFn(candidate) {
+				candidate, line, endLine, col = stripped, sl, sel, sc
+			}
+		}
+	}
+	return candidate, line, endLine, col, true
+}
+
+// normalizeMalformedWindowsFileURL repairs legacy or unescaped Windows file://
+// URLs such as "file://F:%5CGame%5Cg0/a.py" or "file://F:\Game\g0\a b.py"
+// that url.Parse rejects because the drive colon sits in the authority slot.
+func normalizeMalformedWindowsFileURL(s string) (string, bool) {
+	if len(s) < 7 || !strings.EqualFold(s[:5], "file:") || !strings.HasPrefix(s[5:], "//") {
+		return "", false
+	}
+	rest := s[7:]
+	frag := ""
+	if hash := strings.IndexByte(rest, '#'); hash >= 0 {
+		frag = rest[hash:]
+		rest = rest[:hash]
+	}
+	query := ""
+	if q := strings.IndexByte(rest, '?'); q >= 0 {
+		query = rest[q:]
+		rest = rest[:q]
+	}
+	body := strings.TrimPrefix(rest, "/")
+	if len(body) < 3 || !isASCIIAlpha(body[0]) || body[1] != ':' {
+		return "", false
+	}
+	afterColon := body[2:]
+	if !(afterColon[0] == '/' || afterColon[0] == '\\' ||
+		len(afterColon) >= 3 && (strings.EqualFold(afterColon[:3], "%5C") || strings.EqualFold(afterColon[:3], "%2F"))) {
+		return "", false
+	}
+	replacer := strings.NewReplacer("%5C", "/", "%5c", "/", "\\", "/", " ", "%20")
+	return "file:///" + replacer.Replace(body) + query + frag, true
+}
+
+func matchesUNCProjectHost(projectRoot, host string) bool {
+	if host == "" || !isWindowsUNCAbs(strings.TrimSpace(projectRoot)) {
+		return false
+	}
+	rest := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(projectRoot), "\\", "/"), "//")
+	rootHost, _, _ := strings.Cut(rest, "/")
+	return rootHost != "" && strings.EqualFold(rootHost, host)
+}
+
 func MakeFileChangePreviewTarget(ch agentproto.FileChangeMeta, projectRoot string) (FilePreviewTarget, bool) {
 	rawPath := FirstNonEmptyString(ch.Path, ch.MovePath)
 	tgt, ok := ParseFilePreviewTarget(rawPath, projectRoot)
@@ -211,8 +287,8 @@ func ResolveInlineCodeFileTarget(code, projectRoot string, existsFn func(string)
 	if !ok {
 		return FilePreviewTarget{}, false
 	}
-	base := filepath.Base(target.Path)
-	if !strings.Contains(trimmed, "/") && !strings.Contains(base, ".") && !isKnownExtensionlessFilename(base) {
+	base := RemotePathBase(target.Path)
+	if !strings.ContainsAny(trimmed, "/\\") && !strings.Contains(base, ".") && !isKnownExtensionlessFilename(base) {
 		return FilePreviewTarget{}, false
 	}
 	if existsFn != nil && !existsFn(target.Path) {
@@ -333,18 +409,6 @@ func ParsePositiveInt(s string) (int, bool) {
 	return v, true
 }
 
-func ExpandHomePath(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			if p == "~" {
-				return home
-			}
-			return filepath.Join(home, p[2:])
-		}
-	}
-	return p
-}
-
 func unescapePreviewPathCandidate(candidate, projectRoot string) string {
 	if !strings.Contains(candidate, "%") {
 		return candidate
@@ -370,16 +434,41 @@ func unescapePreviewPathCandidate(candidate, projectRoot string) string {
 }
 
 func resolvePreviewFSPath(candidate, projectRoot string) (string, bool) {
-	p := ExpandHomePath(filepath.FromSlash(candidate))
-	if filepath.IsAbs(p) {
-		return filepath.Clean(p), true
-	}
-	if strings.TrimSpace(projectRoot) == "" {
+	p := strings.TrimSpace(candidate)
+	if p == "" {
 		return "", false
 	}
-	root := filepath.Clean(projectRoot)
-	joined := filepath.Clean(filepath.Join(root, p))
-	rel, err := filepath.Rel(root, joined)
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		expanded := ExpandHomePath(p)
+		if expanded != p || p == "~" {
+			return CleanRemoteOrLocalPath(expanded), true
+		}
+		return "", false
+	}
+	if isAnyOSAbsPath(p) {
+		return CleanRemoteOrLocalPath(p), true
+	}
+	root := strings.TrimSpace(projectRoot)
+	if root == "" {
+		return "", false
+	}
+	joined := JoinRemoteOrLocalPath(root, p)
+	if isWindowsDriveAbs(root) || isWindowsUNCAbs(root) {
+		cleanRoot := cleanWindowsPath(root)
+		if rel, ok := windowsRelIfInside(cleanRoot, joined); !ok || rel == ".." || strings.HasPrefix(rel, "../") {
+			return "", false
+		}
+		return joined, true
+	}
+	if strings.HasPrefix(root, "/") && filepath.Separator != '/' {
+		cleanRoot := CleanRemoteOrLocalPath(root)
+		if rel, ok := posixRelIfInside(cleanRoot, joined); !ok || rel == ".." || strings.HasPrefix(rel, "../") {
+			return "", false
+		}
+		return joined, true
+	}
+	nativeRoot := filepath.Clean(root)
+	rel, err := filepath.Rel(nativeRoot, joined)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
 	}
@@ -391,7 +480,7 @@ func FileExistsOnDisk(path string) bool {
 }
 
 func IsImageFileExt(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(RemotePathExt(path)) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".svg":
 		return true
 	}
@@ -399,7 +488,7 @@ func IsImageFileExt(path string) bool {
 }
 
 func IsMarkdownFileExt(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(RemotePathExt(path)) {
 	case ".md", ".markdown", ".mdx":
 		return true
 	}
@@ -407,7 +496,7 @@ func IsMarkdownFileExt(path string) bool {
 }
 
 func IsVideoPreviewExt(path string) bool {
-	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
+	switch strings.ToLower(RemotePathExt(path)) {
 	case ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpg", ".mpeg", ".3gp", ".ogv", ".m2ts":
 		return true
 	default:
@@ -419,7 +508,7 @@ func IsAudioPreviewExt(path string) bool {
 	if IsVideoPreviewExt(path) {
 		return false
 	}
-	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
+	switch strings.ToLower(RemotePathExt(path)) {
 	case ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".flac", ".opus", ".aiff", ".aif", ".wma", ".mpga":
 		return true
 	}
@@ -427,7 +516,7 @@ func IsAudioPreviewExt(path string) bool {
 }
 
 func IsCSVPreviewExt(path string) bool {
-	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
+	switch strings.ToLower(RemotePathExt(path)) {
 	case ".csv", ".tsv", ".tab":
 		return true
 	default:
@@ -436,7 +525,7 @@ func IsCSVPreviewExt(path string) bool {
 }
 
 func IsHTMLPreviewExt(path string) bool {
-	switch strings.ToLower(filepath.Ext(strings.TrimSpace(path))) {
+	switch strings.ToLower(RemotePathExt(path)) {
 	case ".html", ".htm", ".xhtml":
 		return true
 	default:
@@ -445,14 +534,15 @@ func IsHTMLPreviewExt(path string) bool {
 }
 
 func IsPDFPreviewExt(path string) bool {
-	return strings.EqualFold(filepath.Ext(strings.TrimSpace(path)), ".pdf")
+	return strings.EqualFold(RemotePathExt(path), ".pdf")
 }
 
 func FilePreviewIconForPath(path string) IconRef {
 	if path == "" {
 		return FileDocIcon
 	}
-	if strings.EqualFold(filepath.Base(path), "SKILL.md") {
+	base := RemotePathBase(path)
+	if strings.EqualFold(base, "SKILL.md") {
 		return SkillIcon
 	}
 	switch {
@@ -480,7 +570,7 @@ func FilePreviewIconForPath(path string) IconRef {
 		return EnvIcon
 	case previewfmt.IsConfigExt(path), previewfmt.IsPlistPath(path):
 		return ConfigIcon
-	case !IsMarkdownFileExt(path) && editor.LanguageFor(filepath.Base(path)) != nil:
+	case !IsMarkdownFileExt(path) && editor.LanguageFor(base) != nil:
 		return FileCodeIcon
 	}
 	return FileDocIcon
@@ -532,143 +622,6 @@ func FormatRelativeAge(tx locales.Messages, now time.Time, tsMs int64) string {
 		return tx.SidebarRelativeHours(strconv.Itoa(int(d.Hours())))
 	}
 	return tx.SidebarRelativeDays(strconv.Itoa(int(d.Hours() / 24)))
-}
-
-func relIfInside(root, target string) (string, bool) {
-	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return filepath.ToSlash(rel), true
-}
-
-func RelPath(projectRoot, target string) string {
-	target = strings.TrimSpace(target)
-	if target == "" {
-		return ""
-	}
-	cleanTarget := filepath.Clean(target)
-	if projectRoot != "" && filepath.IsAbs(cleanTarget) {
-		cleanRoot := filepath.Clean(projectRoot)
-		if rel, ok := relIfInside(cleanRoot, cleanTarget); ok {
-			return rel
-		}
-		normPrivate := func(p string) string {
-			if strings.HasPrefix(p, "/private/") {
-				return strings.TrimPrefix(p, "/private")
-			}
-			return p
-		}
-		if rel, ok := relIfInside(normPrivate(cleanRoot), normPrivate(cleanTarget)); ok {
-			return rel
-		}
-		if rr, err := filepath.EvalSymlinks(cleanRoot); err == nil {
-			if rt, err := filepath.EvalSymlinks(cleanTarget); err == nil {
-				if rel, ok := relIfInside(filepath.Clean(rr), filepath.Clean(rt)); ok {
-					return rel
-				}
-			} else if rdir, err := filepath.EvalSymlinks(filepath.Dir(cleanTarget)); err == nil {
-				joined := filepath.Join(rdir, filepath.Base(cleanTarget))
-				if rel, ok := relIfInside(filepath.Clean(rr), filepath.Clean(joined)); ok {
-					return rel
-				}
-			}
-		}
-	}
-	return pathfmt.ShortenHome(filepath.ToSlash(cleanTarget))
-}
-
-func relPathWithinBase(baseDir, targetPath string) (string, bool) {
-	if baseDir == "" || targetPath == "" {
-		return "", false
-	}
-	relWithin := func(root, target string) (string, bool) {
-		rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return "", false
-		}
-		return filepath.ToSlash(rel), true
-	}
-	if rel, ok := relWithin(baseDir, targetPath); ok {
-		return rel, true
-	}
-	resolvedBase, errBase := filepath.EvalSymlinks(baseDir)
-	resolvedTarget, errTarget := filepath.EvalSymlinks(targetPath)
-	if errBase == nil && errTarget == nil {
-		return relWithin(resolvedBase, resolvedTarget)
-	}
-	return "", false
-}
-
-func FilePreviewCrumbSegments(path, projectRoot string) (labels, dirs []string) {
-	if path == "" {
-		return nil, nil
-	}
-	dirAbs := filepath.Clean(filepath.Dir(path))
-	if rel, ok := relPathWithinBase(projectRoot, path); ok {
-		relDir := filepath.ToSlash(filepath.Dir(rel))
-		if relDir == "." || relDir == "/" || relDir == "" {
-			return nil, nil
-		}
-		var parts []string
-		for _, part := range strings.Split(relDir, "/") {
-			if part != "" {
-				parts = append(parts, part)
-			}
-		}
-		if len(parts) == 0 {
-			return nil, nil
-		}
-		dirs = make([]string, len(parts))
-		cur := dirAbs
-		for i := len(parts) - 1; i >= 0; i-- {
-			dirs[i] = cur
-			cur = filepath.Dir(cur)
-		}
-		return parts, dirs
-	}
-	display := filepath.ToSlash(pathfmt.ShortenHome(dirAbs))
-	if display == "" || display == "." || display == "/" {
-		return nil, nil
-	}
-	rooted := strings.HasPrefix(display, "/")
-	cur := ""
-	for _, part := range strings.Split(strings.Trim(display, "/"), "/") {
-		if part == "" {
-			continue
-		}
-		if cur == "" {
-			cur = part
-		} else {
-			cur += "/" + part
-		}
-		abs := cur
-		if rooted {
-			abs = "/" + cur
-		}
-		labels = append(labels, part)
-		dirs = append(dirs, filepath.FromSlash(ExpandHomePath(abs)))
-	}
-	return labels, dirs
-}
-
-func SplitDisplayPath(absPath, projectRoot string) (dirPart, basePart string) {
-	if absPath == "" {
-		return "", ""
-	}
-	basePart = filepath.Base(absPath)
-	display := absPath
-	if rel, ok := relPathWithinBase(projectRoot, absPath); ok {
-		display = rel
-	}
-	if display == absPath {
-		display = pathfmt.ShortenHome(absPath)
-	}
-	dir := filepath.ToSlash(filepath.Dir(display))
-	if dir == "." || dir == "/" {
-		dir = ""
-	}
-	return dir, basePart
 }
 
 func FitMediaBoxSize(naturalW, naturalH, maxW, maxH float32) (float32, float32) {

@@ -5,7 +5,6 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/ui/kit"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -166,7 +165,7 @@ func (ctrl *Controller) renderBranchLocalSection(
 		item := lists.localList[i]
 		isCur := item.Current || item.Name == sum.Branch
 		hasOtherWT := strings.TrimSpace(item.WorktreePath) != "" &&
-			filepath.Clean(strings.TrimSpace(item.WorktreePath)) != filepath.Clean(strings.TrimSpace(root))
+			kit.CleanRemoteOrLocalPath(item.WorktreePath) != kit.CleanRemoteOrLocalPath(root)
 		row := ui.ButtonBase(c.Key("ws-br-loc-"+blk.ID+"-"+strconv.Itoa(i))).
 			FillWidth().Height(branchRowH).Padding(0, 8).Radius(6).Gap(6).AlignItems(ui.Center).
 			Label(item.Name)

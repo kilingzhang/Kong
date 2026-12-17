@@ -4,7 +4,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/ui/kit"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -41,7 +40,7 @@ func buildAgentComposerFileItems(pv *PaneView) []AgentComposerPopupItem {
 	items := make([]AgentComposerPopupItem, 0, len(pv.TriggerUI.fileHits))
 	for _, hit := range pv.TriggerUI.fileHits {
 		sub := ""
-		if dir := filepath.Dir(hit.Path); dir != "." && dir != "" && dir != hit.Path {
+		if dir := kit.RemotePathDir(hit.Path); dir != "." && dir != "" && dir != hit.Path {
 			sub = hit.FileName
 		}
 		items = append(items, AgentComposerPopupItem{

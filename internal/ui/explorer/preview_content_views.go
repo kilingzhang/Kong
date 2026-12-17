@@ -8,7 +8,6 @@ import (
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"math"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -219,7 +218,7 @@ func (ex *Controller) renderFilePreviewDiffView(c *ui.Context, args filePreviewV
 			relMove := kit.FirstNonEmptyString(kit.RelPath(fp.projectRoot, fp.diffView.diffMovePath), fp.diffView.diffMovePath)
 			body = "→ " + relMove
 		}
-		ex.renderEmptyCard(c, p, tx, kit.DiffIcon, filepath.Base(fp.displayPath(tx)), body, nil)
+		ex.renderEmptyCard(c, p, tx, kit.DiffIcon, kit.RemotePathBase(fp.displayPath(tx)), body, nil)
 		return
 	}
 
@@ -475,7 +474,7 @@ func (ex *Controller) renderFilePreviewAudioView(c *ui.Context, p kit.Palette, t
 						kit.AudioWaveIcon.StandardView(c, p.AccentOnContainer)
 					})
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, filepath.Base(fp.path)).FontSize(14).FontWeight(600).
+					ui.Text(c, kit.RemotePathBase(fp.path)).FontSize(14).FontWeight(600).
 						TextColor(p.Text).SingleLine().Ellipsis("…")
 					ui.Text(c, tx.AgentAudioPreviewSubtitle()).FontSize(11.5).
 						TextColor(p.Muted).SingleLine().Ellipsis("…")
@@ -623,7 +622,7 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 	langText := fp.langName
 	if fp.kind == fileKindCSV {
 		langText = "CSV"
-		if strings.EqualFold(filepath.Ext(fp.path), ".tsv") || strings.EqualFold(filepath.Ext(fp.path), ".tab") {
+		if strings.EqualFold(kit.RemotePathExt(fp.path), ".tsv") || strings.EqualFold(kit.RemotePathExt(fp.path), ".tab") {
 			langText = "TSV"
 		}
 	}
@@ -655,7 +654,7 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 		}
 	}
 	if langText == "" && fp.kind == fileKindImage {
-		if ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), "."); ext != "" {
+		if ext := strings.TrimPrefix(strings.ToUpper(kit.RemotePathExt(fp.path)), "."); ext != "" {
 			langText = ext
 		}
 	}
@@ -717,7 +716,7 @@ func (ex *Controller) renderFilePreviewStatusFooter(c *ui.Context, p kit.Palette
 func (ex *Controller) renderFilePreviewDiffFooter(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	langText := fp.langName
 	if langText == "" {
-		if l := editor.LanguageFor(filepath.Base(fp.path)); l != nil {
+		if l := editor.LanguageFor(kit.RemotePathBase(fp.path)); l != nil {
 			langText = l.Name
 		} else {
 			langText = tx.FilePreviewPlainText()
@@ -762,7 +761,7 @@ func (ex *Controller) renderFilePreviewAudioFooter(c *ui.Context, p kit.Palette,
 	meta := ex.host.ProbeAudioMeta(fp.mediaSourcePath())
 	if meta.Format != "" {
 		langText = strings.ToUpper(meta.Format)
-	} else if ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), "."); ext != "" {
+	} else if ext := strings.TrimPrefix(strings.ToUpper(kit.RemotePathExt(fp.path)), "."); ext != "" {
 		langText = ext
 	}
 	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
@@ -789,7 +788,7 @@ func (ex *Controller) renderFilePreviewAudioFooter(c *ui.Context, p kit.Palette,
 }
 
 func (ex *Controller) renderFilePreviewVideoFooter(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
-	ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), ".")
+	ext := strings.TrimPrefix(strings.ToUpper(kit.RemotePathExt(fp.path)), ".")
 	if ext == "" {
 		ext = tx.FilePreviewVideoTitle()
 	}
@@ -817,7 +816,7 @@ func (ex *Controller) renderFilePreviewVideoFooter(c *ui.Context, p kit.Palette,
 
 func (ex *Controller) renderFilePreviewCSVFooter(c *ui.Context, p kit.Palette, tx locales.Messages, blockID string, fp *filePreviewPane) {
 	label := "CSV"
-	if fp.richView.csvData.Delimiter == '\t' || strings.EqualFold(filepath.Ext(fp.path), ".tsv") || strings.EqualFold(filepath.Ext(fp.path), ".tab") {
+	if fp.richView.csvData.Delimiter == '\t' || strings.EqualFold(kit.RemotePathExt(fp.path), ".tsv") || strings.EqualFold(kit.RemotePathExt(fp.path), ".tab") {
 		label = "TSV"
 	}
 	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)

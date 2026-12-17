@@ -30,6 +30,17 @@ func TestRenderAgentMarkdownElementRendersMarkdownAndKeepsTheme(t *testing.T) {
 	if themeBefore != themeAfter {
 		t.Fatalf("tone override mutated shared Markdown theme: before=%v after=%v", themeBefore, themeAfter)
 	}
+	srcOpts := &markdown.Options{
+		Theme:     markdown.DefaultTheme(&ui.Theme{}),
+		LinkColor: func(string) (ui.Color, bool) { return ui.RGB(10, 20, 30), true },
+	}
+	cloned := CloneMarkdownOptions(srcOpts)
+	if cloned.LinkColor == nil {
+		t.Fatal("CloneMarkdownOptions dropped LinkColor")
+	}
+	if c, ok := cloned.LinkColor("file:///a.go"); !ok || c != ui.RGB(10, 20, 30) {
+		t.Fatalf("cloned LinkColor = (%+v, %v)", c, ok)
+	}
 	for _, raw := range []string{"**Bold token**", "`code token`", "- item token"} {
 		if tester.HasText(raw) {
 			t.Fatalf("raw Markdown %q still shows; texts=%v", raw, tester.Texts())

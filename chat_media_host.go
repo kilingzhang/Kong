@@ -6,7 +6,6 @@ import (
 	"errors"
 	chat "kong/internal/ui/chat"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -151,7 +150,7 @@ func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInpu
 	if m.Path != "" {
 		if a.isClientLocalAttachmentPath(m.Path) {
 			if data, err := os.ReadFile(m.Path); err == nil && len(data) > 0 {
-				return data, filepath.Ext(m.Path), nil
+				return data, kit.RemotePathExt(m.Path), nil
 			}
 		}
 		sid := normalizeServerID(serverID)
@@ -159,14 +158,14 @@ func (a *app) readImageEditorSourceBytes(serverID string, m agentproto.MediaInpu
 			ctx := context.Background()
 			data, _, truncated, err := a.gwMgr().ReadNodeFileBytes(ctx, sid, m.Path, kit.FilePreviewMaxImageSize)
 			if err == nil && !truncated && len(data) > 0 {
-				return data, filepath.Ext(m.Path), nil
+				return data, kit.RemotePathExt(m.Path), nil
 			}
 		}
 		data, err := os.ReadFile(m.Path)
 		if err != nil {
 			return nil, "", err
 		}
-		return data, filepath.Ext(m.Path), nil
+		return data, kit.RemotePathExt(m.Path), nil
 	}
 	return nil, "", errors.New("unsupported image source")
 }
@@ -205,10 +204,10 @@ func (a *app) agentReplaceMediaImage(
 		prev = pv.Media[idx]
 		displayName = strings.TrimSpace(prev.Name)
 		if displayName == "" && prev.Path != "" {
-			displayName = filepath.Base(prev.Path)
+			displayName = kit.RemotePathBase(prev.Path)
 		}
 		if displayName == "" {
-			displayName = filepath.Base(savedPath)
+			displayName = kit.RemotePathBase(savedPath)
 		}
 	} else {
 		var ok bool
@@ -326,7 +325,7 @@ func (a *app) openImagePreviewFromThumb(label string, thumb *chat.AgentThumbEntr
 				if err != nil || ctx.Err() != nil || len(res.Data) == 0 || res.Truncated || res.TotalSize > kit.FilePreviewMaxImageSize {
 					return nil, 0, nil
 				}
-				src, err := decodeMarkdownImageBytes(filepath.Ext(remotePath), res.Data)
+				src, err := decodeMarkdownImageBytes(kit.RemotePathExt(remotePath), res.Data)
 				if err != nil {
 					return nil, 0, nil
 				}
@@ -470,7 +469,7 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Clien
 			for _, pth := range candidates {
 				data, totalSize, truncated, _, err := a.toolCards().ReadNodeImageBytes(sid, pth, kit.FilePreviewMaxImageSize)
 				if err == nil && !truncated && totalSize <= kit.FilePreviewMaxImageSize && len(data) > 0 {
-					return decodeMarkdownImageBytes(filepath.Ext(pth), data)
+					return decodeMarkdownImageBytes(kit.RemotePathExt(pth), data)
 				}
 			}
 			return nil, os.ErrNotExist
@@ -484,7 +483,7 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongrpc.Clien
 			if err != nil {
 				continue
 			}
-			return decodeMarkdownImageBytes(filepath.Ext(pth), data)
+			return decodeMarkdownImageBytes(kit.RemotePathExt(pth), data)
 		}
 		return nil, os.ErrNotExist
 	}
@@ -618,7 +617,7 @@ func (h *voiceHost) CollectContextualTerms(blockID string) []string {
 				}
 			}
 			if hasSlash {
-				add(filepath.Base(clean))
+				add(kit.RemotePathBase(clean))
 				continue
 			}
 			if hasDot || hasUnderscore || hasInnerUpper {
@@ -630,7 +629,7 @@ func (h *voiceHost) CollectContextualTerms(blockID string) []string {
 		if proj, ok := h.a.chatCtrl().AgentPaneProject(blk); ok {
 			add(proj.Name)
 			if proj.RootPath != "" {
-				add(filepath.Base(proj.RootPath))
+				add(kit.RemotePathBase(proj.RootPath))
 			}
 			if branch, isRepo := h.a.chatCtrl().AgentGitBranchForProject(proj); isRepo {
 				add(branch)
@@ -646,11 +645,11 @@ func (h *voiceHost) CollectContextualTerms(blockID string) []string {
 		for _, m := range pv.Mentions {
 			add(m.Name)
 			if m.Path != "" {
-				add(filepath.Base(m.Path))
+				add(kit.RemotePathBase(m.Path))
 			}
 		}
 		for _, att := range pv.Attachments {
-			add(filepath.Base(att))
+			add(kit.RemotePathBase(att))
 		}
 		for _, sk := range pv.SelectedSkills {
 			add(sk.Name)
@@ -678,7 +677,7 @@ func (h *voiceHost) AttachRecordedAudio(blockID, path string, durMs int64) {
 	h.a.chatCtrl().AgentAttachMedia(blockID, agentproto.MediaInput{
 		Kind:       agentproto.MediaKindLocalAudio,
 		Path:       path,
-		Name:       filepath.Base(path),
+		Name:       kit.RemotePathBase(path),
 		DurationMs: durMs,
 		MimeType:   "audio/wav",
 	})

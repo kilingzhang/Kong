@@ -1,7 +1,6 @@
 package toolcards
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -62,8 +61,9 @@ func (ctrl *Controller) toolOutputMedia(output, baseDir string, remote bool) []t
 	var files []toolFileMedia
 	for line := range strings.Lines(output) {
 		path := strings.TrimSpace(line)
-		if path == "" || (strings.ContainsAny(path, " \t") && !filepath.IsAbs(path) &&
+		if path == "" || (strings.ContainsAny(path, " \t") && !kit.IsAnyOSAbsPath(path) &&
 			!strings.HasPrefix(path, "./") && !strings.HasPrefix(path, "~/") &&
+			!strings.HasPrefix(path, `.\`) && !strings.HasPrefix(path, `~\`) &&
 			!strings.HasPrefix(strings.ToLower(path), "file:")) {
 			continue
 		}
@@ -127,7 +127,7 @@ func (ctrl *Controller) renderToolOutputMedia(c *ui.Context, card ui.Element, ar
 			for i, media := range state.files {
 				ctrl.renderToolFileMedia(c, toolMediaArgs{
 					p: p, tones: tones, tx: tx, serverID: sid, blockID: blockID, baseDir: baseDir,
-					key: key + "-output-" + strconv.Itoa(i), label: filepath.Base(media.path), media: media,
+					key: key + "-output-" + strconv.Itoa(i), label: kit.RemotePathBase(media.path), media: media,
 				})
 			}
 		})

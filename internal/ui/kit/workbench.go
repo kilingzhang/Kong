@@ -1,7 +1,6 @@
 package kit
 
 import (
-	"path"
 	"path/filepath"
 	"strings"
 )
@@ -20,15 +19,7 @@ func CleanWorkbenchRoot(serverID, rootPath string) string {
 	if NormalizeServerID(serverID) == LocalServerID {
 		return filepath.Clean(trimmed)
 	}
-	if len(trimmed) >= 2 && trimmed[1] == ':' {
-		// Windows remote paths may use drive letters and backslashes.
-		cleaned := strings.TrimRight(trimmed, "/\\")
-		if len(cleaned) == 2 {
-			return cleaned + trimmed[2:3]
-		}
-		return cleaned
-	}
-	return path.Clean(trimmed)
+	return CleanRemoteOrLocalPath(trimmed)
 }
 
 // WorkbenchKeyForDir returns the canonical identity key for a directory workbench.

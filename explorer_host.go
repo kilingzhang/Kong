@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -120,6 +119,10 @@ func (h *explorerHost) ProxyNodeFile(ctx context.Context, w http.ResponseWriter,
 
 func (h *explorerHost) CachedFileExists(absPath string) bool {
 	return h.a.gwMgr().AgentCachedFileExists(absPath)
+}
+
+func (h *explorerHost) CachedFileExistsForServer(serverID, absPath string) (bool, bool) {
+	return h.a.gwMgr().AgentCachedFileExistsForServer(serverID, absPath)
 }
 
 func (h *explorerHost) EvictCodeLinkStatCache(serverID, absPath string) bool {
@@ -247,7 +250,7 @@ func (h *explorerHost) OpenRightPanelExplorer(sourceBlockID, rootOverride, serve
 		return "", false
 	}
 	if root := strings.TrimSpace(rootOverride); root != "" {
-		cleanRoot := filepath.Clean(root)
+		cleanRoot := kit.CleanRemoteOrLocalPath(root)
 		blk.ServerID = normalizeServerID(serverID)
 		blk.ProjectID = ""
 		blk.SessionID = ""
@@ -359,20 +362,14 @@ func (h *explorerHost) SetExplorerSelectedPath(blockID, path string) {
 }
 
 func pathWithinExplorerRoot(root, target string) bool {
-	if strings.TrimSpace(root) == "" || strings.TrimSpace(target) == "" {
-		return false
-	}
-	cleanRoot := filepath.Clean(root)
-	cleanTarget := filepath.Clean(target)
-	rel, err := filepath.Rel(cleanRoot, cleanTarget)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return kit.PathWithinBase(root, target)
 }
 
 func (h *explorerHost) RevealFileInExplorer(sourceBlockID, projectRoot, targetPath, serverID string) {
 	if strings.TrimSpace(targetPath) == "" {
 		return
 	}
-	targetClean := filepath.Clean(targetPath)
+	targetClean := kit.CleanRemoteOrLocalPath(targetPath)
 	if src := h.blockByID(sourceBlockID); src != nil && src.Kind == blockKindExplorer {
 		curRoot := h.a.explorer().ExplorerRoot(src.ID)
 		if pathWithinExplorerRoot(curRoot, targetClean) {
@@ -410,9 +407,9 @@ func (h *explorerHost) RevealFileInExplorer(sourceBlockID, projectRoot, targetPa
 	case pathWithinExplorerRoot(anchorRoot, targetClean):
 		rootOverride = ""
 	case pathWithinExplorerRoot(projectRoot, targetClean):
-		rootOverride = filepath.Clean(projectRoot)
+		rootOverride = kit.CleanRemoteOrLocalPath(projectRoot)
 	default:
-		rootOverride = filepath.Dir(targetClean)
+		rootOverride = kit.RemotePathDir(targetClean)
 	}
 	expID, ok := h.OpenRightPanelExplorer(sourceBlockID, rootOverride, serverID)
 	if !ok || expID == "" {

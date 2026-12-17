@@ -3,7 +3,6 @@ package explorer
 import (
 	"context"
 	"hash/fnv"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -433,7 +432,7 @@ func (ep *explorerPane) ensureGitInfo(ex *Controller, root string, force bool) {
 			files := make(map[string]string, len(out.Files))
 			dirtyDirs := make(map[string]bool, len(out.Files)*2)
 			for rel, rawSt := range out.Files {
-				normRel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "./")
+				normRel := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"), "./")
 				st := normalizeExplorerGitStatus(rawSt)
 				if normRel == "" || st == "" {
 					continue
@@ -549,8 +548,8 @@ func sortExplorerEntries(entries []explorerEntry, mode explorerSortMode) []explo
 			}
 		case sortTypeAsc:
 			if !a.IsDir && !b.IsDir {
-				ea := strings.ToLower(filepath.Ext(a.Name))
-				eb := strings.ToLower(filepath.Ext(b.Name))
+				ea := strings.ToLower(kit.RemotePathExt(a.Name))
+				eb := strings.ToLower(kit.RemotePathExt(b.Name))
 				if ea != eb {
 					return ea < eb
 				}
@@ -673,38 +672,11 @@ func explorerSortLabel(tx locales.Messages, mode explorerSortMode) string {
 }
 
 func explorerCleanPath(raw string) string {
-	p := strings.TrimSpace(raw)
-	if p == "" {
-		return ""
-	}
-	if strings.Contains(p, "\\") && !strings.Contains(p, "/") {
-		return p
-	}
-	return filepath.Clean(p)
+	return kit.CleanRemoteOrLocalPath(raw)
 }
 
 func explorerParentDir(raw string) string {
-	p := strings.TrimSpace(raw)
-	if p == "" {
-		return ""
-	}
-	if strings.Contains(p, "\\") && !strings.Contains(p, "/") {
-		trimmed := strings.TrimRight(p, "\\")
-		idx := strings.LastIndexByte(trimmed, '\\')
-		if idx < 0 {
-			return ""
-		}
-		if idx == 2 && len(trimmed) >= 2 && trimmed[1] == ':' {
-			return trimmed[:3]
-		}
-		return trimmed[:idx]
-	}
-	clean := filepath.Clean(p)
-	parent := filepath.Dir(clean)
-	if parent == clean {
-		return ""
-	}
-	return parent
+	return kit.RemotePathDir(raw)
 }
 
 func (ex *Controller) explorerServerID(blk *BlockRef) string {
@@ -789,7 +761,7 @@ func (ex *Controller) syncExplorersAfterFileChange(sessionID string, changes []a
 					continue
 				}
 				p := raw
-				if !filepath.IsAbs(p) && sessionRoot != "" {
+				if !kit.IsAnyOSAbsPath(p) && sessionRoot != "" {
 					p = previewfs.JoinRemotePath(sessionRoot, p)
 				}
 				if _, ok := previewfs.RemoteRelativeSlashPath(root, p); !ok {
@@ -909,9 +881,18 @@ func (ex *Controller) revealPathInExplorer(blockID, targetPath string) {
 		return
 	}
 	ep := ex.ensureExplorerPane(blockID)
+	sid := ex.explorerServerID(&blk)
 	root := ex.explorerRoot(&blk)
 	if root == "" {
 		return
+	}
+	prevRoot, prevSID := ep.root, ep.serverID
+	if prevRoot != root || prevSID != sid {
+		ep.serverID = sid
+		ep.reset(root)
+		if prevRoot != "" || blk.ExplorerExpanded == nil {
+			blk.ExplorerExpanded = make(map[string]bool)
+		}
 	}
 	cleanTarget := explorerCleanPath(targetPath)
 	relSlash, ok := previewfs.RemoteRelativeSlashPath(root, cleanTarget)

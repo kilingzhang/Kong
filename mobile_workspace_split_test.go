@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongrpc"
 	browserui "kong/internal/ui/browser"
+	"kong/internal/ui/chat"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/workspace"
 )
@@ -658,5 +660,233 @@ func TestMobileOverflowSwitchesAndClosesSyncedSecondaryPanes(t *testing.T) {
 	}
 	if win.FocusedBlockID != chatBlk.ID {
 		t.Fatalf("expected focus to return to primary chat %q, got %q", chatBlk.ID, win.FocusedBlockID)
+	}
+}
+
+func TestPhoneTapWindowsRemoteInlineCodeFileOpensPreview(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	a, svc, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	t.Cleanup(a.term.Shutdown)
+	gw := a.setTestAgentService(svc)
+
+	winRoot := `F:\Game\g0`
+	winPy := `F:\Game\g0\docs\04-production\assets\xuanyuan-masterplan-8tiles\process_banana_textures.py`
+	remoteSID := "host:win-magic"
+	gw.bootstrap.MeshNodes = append(gw.bootstrap.MeshNodes, kongrpc.MeshNodeSummary{
+		ID:        remoteSID,
+		HostID:    "hostid:win-magic",
+		Label:     "07-magic",
+		Online:    true,
+		LinkState: "up",
+	})
+	a.gwMgr().ApplyBootstrapSnapshot(gw.bootstrap)
+
+	var mu sync.Mutex
+	var statPaths, readPaths []string
+	gw.HandleNode(remoteSID, "fs.stat", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in kongrpc.FSStatInput
+		_ = json.Unmarshal(raw, &in)
+		mu.Lock()
+		statPaths = append(statPaths, in.Path)
+		mu.Unlock()
+		if strings.EqualFold(in.Path, winPy) {
+			return kongrpc.FSStatOutput{
+				Path:   winPy,
+				Name:   "process_banana_textures.py",
+				Exists: true,
+				Kind:   "file",
+				Size:   24,
+			}, nil
+		}
+		return kongrpc.FSStatOutput{Path: in.Path, Exists: false, Kind: "missing"}, nil
+	})
+	gw.HandleNode(remoteSID, "fs.read", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in kongrpc.FSReadInput
+		_ = json.Unmarshal(raw, &in)
+		mu.Lock()
+		readPaths = append(readPaths, in.Path)
+		mu.Unlock()
+		if strings.EqualFold(in.Path, winPy) {
+			return kongrpc.FSReadOutput{Path: winPy, Content: "def main():\n    pass\n", Size: 21, EOF: true}, nil
+		}
+		return kongrpc.FSReadOutput{Path: in.Path, EOF: true}, nil
+	})
+	gw.HandleNode(remoteSID, "fs.list", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		var in kongrpc.FSListInput
+		_ = json.Unmarshal(raw, &in)
+		return kongrpc.FSListOutput{
+			Path: in.Path,
+			Entries: []kongrpc.FSEntry{
+				{Name: "process_banana_textures.py", Path: winPy, Size: 21},
+			},
+		}, nil
+	})
+	gw.HandleNode(remoteSID, "fs.git_info", func(_ context.Context, _ string, raw json.RawMessage) (any, error) {
+		return kongrpc.FSGitInfoOutput{}, nil
+	})
+
+	sessID := kit.QualifyServerEntityID(remoteSID, "sess-g0")
+	a.gwMgr().RecordServerAgentIndex(remoteSID, agentproto.IndexSnapshot{
+		Projects: []agentproto.Project{{ID: "proj-g0", Name: "g0", RootPath: winRoot}},
+		Sessions: []agentproto.Session{{
+			ID:        "sess-g0",
+			ProjectID: "proj-g0",
+			Title:     "Remote Windows session",
+			Status:    "idle",
+			Branch:    "main",
+		}},
+	})
+	sv := a.chatCtrl().State.EnsureSessionView(sessID)
+	sv.Hydration.Hydrated = true
+	sv.Items = []*chat.AgentRenderItem{{
+		ID:        "u-win-1",
+		TurnID:    "t-win-1",
+		Kind:      "user",
+		Completed: true,
+		Status:    "completed",
+		Text:      "show files",
+	}, {
+		ID:        "a-win-1",
+		TurnID:    "t-win-1",
+		Kind:      "assistant",
+		Phase:     "final_answer",
+		Completed: true,
+		Status:    "completed",
+		Text:      "脚本 `docs/04-production/assets/xuanyuan-masterplan-8tiles/process_banana_textures.py:1` 与不存在的 `xuanyuan_cinematic_after_canal_market.png`。",
+	}}
+	sv.ContentSeq++
+
+	a.chatCtrl().BindActivePaneToSession(sessID)
+	win := a.wsCtrl().EnsureLayout().ActiveWindow()
+	chatID := win.FocusedBlockID
+
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		renderWT2PhoneHarness(a, c)
+	}, 390, 844, ui.TesterOptions{
+		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
+	})
+	tt.Frame()
+	pv := a.chatCtrl().State.EnsurePaneView(chatID)
+	var dest string
+	var codeLinkOK bool
+	statDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(statDeadline) {
+		tt.Frame()
+		if opts := pv.MdLayout.MdOptsDark; opts != nil && opts.CodeLink != nil {
+			dest, codeLinkOK = opts.CodeLink("docs/04-production/assets/xuanyuan-masterplan-8tiles/process_banana_textures.py:1")
+			if codeLinkOK {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for range 2 {
+		tt.Frame()
+	}
+
+	opts := pv.MdLayout.MdOptsDark
+	if opts == nil || opts.CodeLink == nil || opts.LinkColor == nil {
+		t.Fatalf("expected dark markdown options with CodeLink and LinkColor")
+	}
+	if !codeLinkOK || !strings.HasPrefix(dest, "file:///F:/") {
+		mu.Lock()
+		gotStats := append([]string(nil), statPaths...)
+		mu.Unlock()
+		t.Fatalf("CodeLink = (%q, %v), want file:///F:/... URL (statPaths=%v)", dest, codeLinkOK, gotStats)
+	}
+	if missingURL, missingOK := opts.CodeLink("xuanyuan_cinematic_after_canal_market.png"); missingOK {
+		t.Fatalf("expected non-existent relative path to stay plain code, got (%q, %v)", missingURL, missingOK)
+	}
+	pal := a.themePalette(true, kit.Colors(true))
+	if col, has := opts.LinkColor(dest); !has || col != pal.Text.Alpha(0.92) {
+		t.Fatalf("LinkColor(%q) = (%+v, %v), want calm ink color %+v", dest, col, has, pal.Text.Alpha(0.92))
+	}
+
+	linkText := "docs/04-production/assets/xuanyuan-masterplan-8tiles/process_banana_textures.py:1"
+	if err := tt.Click(linkText); err != nil {
+		t.Fatalf("tap remote Windows code link %q: %v (texts=%v)", linkText, err, tt.Texts())
+	}
+	wl := a.wsCtrl().EnsureLayout()
+	findFileTab := func() *workspace.RightPanelSurface {
+		rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, wl.Blocks[chatID])
+		if rpBlk == nil {
+			return nil
+		}
+		for _, s := range a.wsCtrl().EnsureRightPanelPane(rpBlk.ID).Surfaces {
+			if s.Kind == workspace.RPKindFile {
+				return s
+			}
+		}
+		return nil
+	}
+	readDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(readDeadline) {
+		tt.Frame()
+		if tab := findFileTab(); tab != nil && tab.SubBlockID != "" {
+			if snap, ok := a.explorer().PreviewSnapshot(tab.SubBlockID); ok && !snap.Loading && snap.FileSize == 21 {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	tt.Frame()
+
+	mu.Lock()
+	gotStats := append([]string(nil), statPaths...)
+	gotReads := append([]string(nil), readPaths...)
+	mu.Unlock()
+	rpBlk := a.wsCtrl().FindOwnedRightPanelBlock(win, wl.Blocks[chatID])
+	if rpBlk == nil {
+		t.Fatalf("expected phone tap on Windows inline code link to open a right panel owned by %q (statPaths=%v readPaths=%v)", chatID, gotStats, gotReads)
+	}
+	rp := a.wsCtrl().EnsureRightPanelPane(rpBlk.ID)
+	fileTab := findFileTab()
+	if fileTab == nil {
+		t.Fatalf("expected RPKindFile tab opened in right panel after tapping Windows path, surfaces=%+v statPaths=%v", rp.Surfaces, gotStats)
+	}
+	if fileTab.Title != "process_banana_textures.py" {
+		t.Fatalf("tab title = %q, want process_banana_textures.py", fileTab.Title)
+	}
+	if fileTab.FilePath != winPy {
+		t.Fatalf("tab path = %q, want %q", fileTab.FilePath, winPy)
+	}
+	if len(gotReads) == 0 || !strings.EqualFold(gotReads[len(gotReads)-1], winPy) {
+		t.Fatalf("expected fs.read on %q, got readPaths=%v", winPy, gotReads)
+	}
+	snap, ok := a.explorer().PreviewSnapshot(fileTab.SubBlockID)
+	if !ok || snap.ErrText != "" || snap.Path != winPy || snap.TargetLine != 1 || snap.LineCount != 3 || snap.FileSize != 21 {
+		t.Fatalf("unexpected preview snapshot: ok=%v snap=%+v", ok, snap)
+	}
+	if !tt.HasText("docs/04-production/assets/xuanyuan-masterplan-8tiles") || !tt.HasText("L1") || !tt.HasText("Code editor") {
+		t.Fatalf("expected remote Windows crumb, target line badge, and code editor rendered in preview, texts=%v", tt.Texts())
+	}
+
+	if err := tt.Click("More actions"); err != nil {
+		t.Fatalf("tap More actions on Windows preview: %v (texts=%v)", err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click("Reveal in Files"); err != nil {
+		t.Fatalf("tap Reveal in Files on Windows preview: %v (texts=%v)", err, tt.Texts())
+	}
+	for range 4 {
+		tt.Frame()
+	}
+	var filesTab *workspace.RightPanelSurface
+	for _, s := range a.wsCtrl().EnsureRightPanelPane(rpBlk.ID).Surfaces {
+		if s.Kind == workspace.RPKindFiles {
+			filesTab = s
+			break
+		}
+	}
+	if filesTab == nil || filesTab.SubBlockID == "" {
+		t.Fatalf("expected RPKindFiles surface opened after Reveal in Files, surfaces=%+v", a.wsCtrl().EnsureRightPanelPane(rpBlk.ID).Surfaces)
+	}
+	expBlk := a.wsCtrl().EnsureLayout().Blocks[filesTab.SubBlockID]
+	if expBlk == nil || !strings.EqualFold(expBlk.ExplorerSelectedPath, winPy) {
+		t.Fatalf("expected ExplorerSelectedPath = %q, blk=%+v", winPy, expBlk)
+	}
+	if !expBlk.ExplorerExpanded[`F:\Game\g0\docs`] {
+		t.Fatalf("expected ExplorerExpanded to expand F:\\Game\\g0\\docs, got %+v", expBlk.ExplorerExpanded)
 	}
 }

@@ -42,12 +42,15 @@ func (ex *Controller) renderExplorerBlock(c *ui.Context, t *ui.Theme, p kit.Pale
 	canRevealInShell := ex.host.CanOpenInLocalHostShell(sid)
 	root := ex.explorerRoot(blk)
 	ep := ex.ensureExplorerPane(blk.ID)
+	hadRoot := ep.root != ""
 	if root != ep.root || ep.serverID != sid {
 		ep.serverID = sid
 		ep.reset(root)
 		ex.destroyFilePreviewPane(inlinePreviewBlockID(blk.ID))
-		blk.ExplorerExpanded = make(map[string]bool)
-		ex.host.SetExplorerExpanded(blk.ID, blk.ExplorerExpanded)
+		if hadRoot || blk.ExplorerExpanded == nil {
+			blk.ExplorerExpanded = make(map[string]bool)
+			ex.host.SetExplorerExpanded(blk.ID, blk.ExplorerExpanded)
+		}
 	}
 	ex.host.SetExplorerServerID(blk.ID, sid)
 	if root == "" {

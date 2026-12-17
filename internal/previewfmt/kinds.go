@@ -1,12 +1,25 @@
 package previewfmt
 
-import (
-	"path/filepath"
-	"strings"
-)
+import "strings"
+
+func pathBase(p string) string {
+	clean := strings.TrimRight(strings.TrimSpace(p), "/\\")
+	if idx := strings.LastIndexAny(clean, "/\\"); idx >= 0 {
+		return clean[idx+1:]
+	}
+	return clean
+}
+
+func pathExt(p string) string {
+	base := pathBase(p)
+	if dot := strings.LastIndexByte(base, '.'); dot >= 0 {
+		return base[dot:]
+	}
+	return ""
+}
 
 func IsJSONLExt(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(pathExt(path)) {
 	case ".jsonl", ".ndjson":
 		return true
 	}
@@ -14,11 +27,11 @@ func IsJSONLExt(path string) bool {
 }
 
 func IsNotebookExt(path string) bool {
-	return strings.EqualFold(filepath.Ext(path), ".ipynb")
+	return strings.EqualFold(pathExt(path), ".ipynb")
 }
 
 func IsPatchExt(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(pathExt(path)) {
 	case ".diff", ".patch", ".rej":
 		return true
 	}
@@ -26,7 +39,7 @@ func IsPatchExt(path string) bool {
 }
 
 func IsSQLitePath(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(pathExt(path)) {
 	case ".db", ".sqlite", ".sqlite3", ".db3":
 		return true
 	}
@@ -34,7 +47,7 @@ func IsSQLitePath(path string) bool {
 }
 
 func IsPlistPath(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(pathExt(path)) {
 	case ".plist", ".entitlements":
 		return true
 	}
@@ -42,7 +55,7 @@ func IsPlistPath(path string) bool {
 }
 
 func IsConfigExt(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
+	switch strings.ToLower(pathExt(path)) {
 	case ".json", ".jsonc", ".yaml", ".yml", ".toml":
 		return true
 	}
@@ -50,7 +63,7 @@ func IsConfigExt(path string) bool {
 }
 
 func IsEnvPath(path string) bool {
-	base := strings.ToLower(filepath.Base(path))
+	base := strings.ToLower(pathBase(path))
 	if base == ".env" || strings.HasPrefix(base, ".env.") {
 		return true
 	}

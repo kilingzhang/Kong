@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -72,8 +71,8 @@ func (s *Controller) WorktreeScopeProjects(tx locales.Messages) []kit.SelectOpti
 	for _, proj := range projs {
 		label := s.host.ProjectDisplayName(tx, proj)
 		if nameCount[label] > 1 && strings.TrimSpace(proj.RootPath) != "" {
-			parent := filepath.Base(filepath.Dir(filepath.Clean(proj.RootPath)))
-			if parent != "" && parent != "." && parent != string(filepath.Separator) {
+			parent := kit.RemotePathBase(kit.RemotePathDir(proj.RootPath))
+			if parent != "" && parent != "." && parent != "/" && parent != `\` {
 				label = parent + "/" + label
 			}
 		}

@@ -1413,3 +1413,61 @@ func TestCloseClientCacheFlushesPendingSessionSave(t *testing.T) {
 		t.Fatalf("cached entry = %+v, want the pending view", entry)
 	}
 }
+
+func TestAgentCachedFileExistsTransientBackoffRemainsPendingUntilLoaded(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: false}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{},
+		Prefs: &p,
+		Host:  host,
+	})
+
+	var failStat = true
+	var statCalls int
+	cli := &stubGatewayClient{
+		hostID:    "hostid:gw",
+		connected: true,
+		callFn: func(_ context.Context, nodeID, method string, _ any, out any) error {
+			if method == "fs.stat" {
+				statCalls++
+				if failStat {
+					return kongproto.NewAPIError(kongproto.ErrCodeDeadlineExceeded, 504, "timeout")
+				}
+				*out.(*kongrpc.FSStatOutput) = kongrpc.FSStatOutput{Exists: true, Kind: "file"}
+			}
+			return nil
+		},
+	}
+	mgr.ApplyConnectedGateway(cli, kongrpc.BootstrapOutput{
+		ServerStatus: kongproto.ServerStatus{HostID: "hostid:gw", InstanceID: "inst-gw"},
+	}, "gw", "WinPC", "relay", 40)
+
+	target := `F:\Game\g0\docs\process_banana_textures.py`
+	// First call: transient timeout during sync check in test mode.
+	exists, pending := mgr.AgentCachedFileExistsForServer(gateway.LocalServerID, target)
+	if exists || pending {
+		// In non-runtime test mode run() completes synchronously on the first call,
+		// recording FailCount=1 and Loaded=false; the key check is the backoff call below.
+	}
+	if statCalls != 1 {
+		t.Fatalf("statCalls after first probe = %d, want 1", statCalls)
+	}
+
+	// Second call within the 15s backoff window must report pending=true so
+	// callers do not permanently cache Ok=false before a real stat succeeds.
+	exists, pending = mgr.AgentCachedFileExistsForServer(gateway.LocalServerID, target)
+	if exists || !pending {
+		t.Fatalf("during transient backoff got (exists=%v, pending=%v), want (false, true)", exists, pending)
+	}
+
+	// Evict and allow recovery: stat now resolves and caches exists=true, pending=false.
+	failStat = false
+	mgr.EvictCodeLinkStatCache(gateway.LocalServerID, target)
+	exists, pending = mgr.AgentCachedFileExistsForServer(gateway.LocalServerID, target)
+	if !exists || pending {
+		t.Fatalf("after recovery got (exists=%v, pending=%v), want (true, false)", exists, pending)
+	}
+}

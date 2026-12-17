@@ -12,7 +12,6 @@ import (
 	"kong/locales"
 	"math"
 	"net/url"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -94,7 +93,7 @@ func AgentMediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string 
 	switch m.Kind {
 	case agentproto.MediaKindLocalImage, agentproto.MediaKindImage:
 		if m.Path != "" {
-			base := filepath.Base(m.Path)
+			base := kit.RemotePathBase(m.Path)
 			if strings.HasPrefix(base, "paste-") || strings.HasPrefix(base, "pasted-") {
 				return tx.AgentPastedImageLabel()
 			}
@@ -110,7 +109,7 @@ func AgentMediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string 
 
 	case agentproto.MediaKindLocalAudio, agentproto.MediaKindAudio:
 		if m.Path != "" {
-			base := filepath.Base(m.Path)
+			base := kit.RemotePathBase(m.Path)
 			if strings.HasPrefix(base, "voice-") {
 				return tx.AgentVoiceNoteLabel()
 			}
@@ -129,7 +128,7 @@ func AgentMediaDisplayName(tx locales.Messages, m agentproto.MediaInput) string 
 
 	default:
 		src := AgentMediaItemSource(m)
-		return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), filepath.Base(src), src)
+		return kit.FirstNonEmptyString(strings.TrimSpace(m.Name), kit.RemotePathBase(src), src)
 	}
 }
 

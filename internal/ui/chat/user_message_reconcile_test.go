@@ -417,3 +417,55 @@ func TestOptimisticUserItemReconcilesByClientMessageID(t *testing.T) {
 		}
 	})
 }
+
+func TestOptimisticUserItemReconcilesWindowsRemoteAttachmentRewrite(t *testing.T) {
+	const (
+		sessionID = "sess-win-reconcile"
+		turnID    = "turn-1"
+		itemID    = "user-win-1"
+	)
+	localCit := citation.Citation{
+		Version:   citation.Version,
+		Path:      "/private/var/mobile/tmp/shot.png",
+		MediaKind: agentproto.MediaKindLocalImage,
+		Detail:    agentproto.ImageDetailAuto,
+	}
+	remoteCit := citation.Citation{
+		Version:   citation.Version,
+		Path:      `C:\Users\dev\.kong\uploads\shot.png`,
+		MediaKind: agentproto.MediaKindLocalImage,
+		Detail:    agentproto.ImageDetailAuto,
+	}
+	localPrompt := citation.Serialize(localCit) + " check this"
+	remotePrompt := citation.Serialize(remoteCit) + " check this"
+
+	fakeHost := newFakeChatHost()
+	ctrl, _ := newTestChatController(fakeHost)
+	ctrl.Host = &reconcileTestHost{fakeChatHost: fakeHost, trans: &translationui.Controller{}}
+	sv := ctrl.State.EnsureSessionView(sessionID)
+	opt := ctrl.NewOptimisticAgentUserItem(localPrompt, "check this", nil, []agentproto.MediaInput{{
+		Kind: agentproto.MediaKindLocalImage,
+		Path: "/private/var/mobile/tmp/shot.png",
+	}}, nil, nil)
+	sv.Items = append(sv.Items, opt)
+	sv.IndexRenderItem(opt)
+
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq: 1, SessionID: sessionID, TurnID: turnID, Type: "turn_started", Status: "running",
+	})
+	ctrl.ApplyAgentSessionEvent(agentproto.SessionEvent{
+		Seq: 2, SessionID: sessionID, TurnID: turnID, ItemID: itemID, Type: "item_completed",
+		Status: "completed", Text: remotePrompt,
+		Item: &agentproto.TurnItem{ID: itemID, Kind: "user", Text: remotePrompt, Status: "completed"},
+	})
+
+	var users []*AgentRenderItem
+	for _, it := range sv.Items {
+		if it != nil && it.Kind == "user" {
+			users = append(users, it)
+		}
+	}
+	if len(users) != 1 || users[0].Optimistic {
+		t.Fatalf("expected Windows remote echo to reconcile into 1 non-optimistic user bubble, got %d: %+v", len(users), users)
+	}
+}

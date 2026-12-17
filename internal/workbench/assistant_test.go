@@ -88,6 +88,26 @@ func TestNormalizeMarkdownFileDestinations(t *testing.T) {
 			in:   "> > ```\n> > [doc](/Users/dev/Application Support/readme.md)\n> > ```",
 			want: "> > ```\n> > [doc](/Users/dev/Application Support/readme.md)\n> > ```",
 		},
+		{
+			name: "windows drive paths with spaces normalized to slashes and angle brackets",
+			in:   "Open [script](F:\\Game\\g0\\my file.py) and ![shot](F:\\Game\\g0\\my shots\\shot (1).png \"preview\")",
+			want: "Open [script](<F:/Game/g0/my file.py>) and ![shot](<F:/Game/g0/my shots/shot (1).png> \"preview\")",
+		},
+		{
+			name: "windows drive path with underscore protected from markdown unescape",
+			in:   "Open [script](F:\\Game\\g0\\_assets\\a.py)",
+			want: "Open [script](F:/Game/g0/_assets/a.py)",
+		},
+		{
+			name: "windows relative and home paths with spaces",
+			in:   "[rel](.\\my dir\\a.py) and ![home](~\\My Shots\\a.png)",
+			want: "[rel](<./my dir/a.py>) and ![home](<~/My Shots/a.png>)",
+		},
+		{
+			name: "windows unc path with spaces and escaped backslashes",
+			in:   `[unc](\\server\share\my doc.md)`,
+			want: `[unc](<\\\server\share\my doc.md>)`,
+		},
 	}
 
 	for _, tc := range tests {
@@ -97,6 +117,16 @@ func TestNormalizeMarkdownFileDestinations(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("windows unc destination round-trips through markdown parser", func(t *testing.T) {
+		norm := NormalizeMarkdownFileDestinations(`[unc](\\server\share\_dir\my doc.md)`)
+		d := parser.New(parser.Default)
+		d.Set(norm)
+		in := d.Inlines(1)
+		if len(in) == 0 || in[0].Kind != parser.Link || in[0].Dest != `\\server\share\_dir\my doc.md` {
+			t.Fatalf("parsed UNC dest = %+v (norm=%q)", in, norm)
+		}
+	})
 }
 
 func TestNormalizeMarkdownEscapedCodeSpans(t *testing.T) {

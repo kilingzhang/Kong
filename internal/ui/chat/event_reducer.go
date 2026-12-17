@@ -7,7 +7,6 @@ import (
 	translationui "kong/internal/ui/chat/translation"
 	"kong/internal/ui/kit"
 	"net/url"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -687,7 +686,7 @@ func AgentMergeTypedSkills(prompt string, catalog []agentproto.SkillMeta, select
 	}
 	seen := make(map[string]bool, len(out))
 	for _, sk := range out {
-		key := strings.ToLower(strings.TrimSpace(sk.Name)) + "\x00" + filepath.Clean(strings.TrimSpace(sk.Path))
+		key := strings.ToLower(strings.TrimSpace(sk.Name)) + "\x00" + kit.CleanRemoteOrLocalPath(sk.Path)
 		seen[key] = true
 	}
 	for _, tok := range tokens {
@@ -698,7 +697,7 @@ func AgentMergeTypedSkills(prompt string, catalog []agentproto.SkillMeta, select
 		}
 		cleanPath := ""
 		if pth != "" {
-			cleanPath = filepath.Clean(pth)
+			cleanPath = kit.CleanRemoteOrLocalPath(pth)
 		}
 		key := strings.ToLower(name) + "\x00" + cleanPath
 		if seen[key] {
@@ -738,11 +737,11 @@ func AgentMergeTypedFileMentions(prompt, projectRoot string, mentions []agentpro
 	seen := make(map[string]struct{}, len(out))
 	for _, m := range out {
 		if m.Path != "" {
-			seen[filepath.Clean(m.Path)] = struct{}{}
+			seen[kit.CleanRemoteOrLocalPath(m.Path)] = struct{}{}
 		}
 	}
 	for _, tok := range agentScanInlineMentionTokens(prompt, projectRoot, nil, kit.FileExistsOnDisk) {
-		cleanPath := filepath.Clean(tok.Mention.Path)
+		cleanPath := kit.CleanRemoteOrLocalPath(tok.Mention.Path)
 		if cleanPath == "" {
 			continue
 		}
@@ -792,7 +791,7 @@ func agentScanInlineMentionTokens(
 		addCand(m.Path)
 		if projectRoot != "" && m.Path != "" && !strings.Contains(m.Path, "://") {
 			if rel := kit.RelPath(projectRoot, m.Path); rel != "" {
-				addCand(filepath.ToSlash(rel))
+				addCand(strings.ReplaceAll(rel, "\\", "/"))
 			}
 		}
 	}
@@ -859,8 +858,8 @@ func agentScanInlineMentionTokens(
 				Start: i,
 				End:   tokEnd,
 				Mention: agentproto.MentionInput{
-					Name: filepath.ToSlash(candidate),
-					Path: filepath.Clean(target.Path),
+					Name: strings.ReplaceAll(candidate, "\\", "/"),
+					Path: kit.CleanRemoteOrLocalPath(target.Path),
 				},
 				MatchIdx: -1,
 			})
