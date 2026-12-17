@@ -601,6 +601,8 @@ func (a *Controller) BindActivePaneToSession(sessionID string) {
 	a.BindWorkspaceSession(sessionID, "")
 }
 
+// BindWorkspaceSession opens a session the user picked, at its newest turn,
+// also when a pane already shows it.
 func (a *Controller) BindWorkspaceSession(sessionID, preferredBlockID string) {
 	if sess, ok := a.AgentFindSession(sessionID); ok && sess.IsHiddenChild() {
 		rootID := a.Host.Companion().RootCompanionParentID(sess.ID)
@@ -617,7 +619,9 @@ func (a *Controller) BindWorkspaceSession(sessionID, preferredBlockID string) {
 		} else {
 			return
 		}
-	} else if a.BindWorkspaceChat(sessionID, preferredBlockID) == nil {
+	} else if blk := a.BindWorkspaceChat(sessionID, preferredBlockID); blk != nil {
+		openAtNewestTurn(a.State.EnsurePaneView(blk.ID))
+	} else {
 		return
 	}
 	a.Host.EnterPhoneThreadView()

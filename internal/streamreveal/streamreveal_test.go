@@ -82,6 +82,29 @@ func TestTrackerPacingAndSettlement(t *testing.T) {
 	}
 }
 
+// A reply that was already half written when the reader opens it stands there
+// at once; what comes after it types itself in.
+func TestTrackerShowsWrittenTextAtOnce(t *testing.T) {
+	var tr Tracker
+	t0 := time.Unix(1000, 0)
+	cfg := Config{Effect: EffectSoftEdge, MotionScale: 1.0}
+	written := "A long reply that was already here before the reader opened the session."
+
+	tr.Show(written, true, t0, cfg)
+	for step := 1; step <= 3; step++ {
+		if tr.Revealing() || tr.shownByteEnd() != len(written) {
+			t.Fatalf("frame %d shows %d of %d bytes, revealing=%v", step, tr.shownByteEnd(), len(written), tr.Revealing())
+		}
+		tr.Advance(written, true, t0.Add(time.Duration(step)*16*time.Millisecond), cfg)
+	}
+
+	more := written + " And this sentence comes in while they read it."
+	tr.Advance(more, true, t0.Add(80*time.Millisecond), cfg)
+	if shown := tr.shownByteEnd(); !tr.Revealing() || shown < len(written) || shown >= len(more) {
+		t.Fatalf("new words show %d of %d bytes (%d were there), revealing=%v", shown, len(more), len(written), tr.Revealing())
+	}
+}
+
 func TestPreviewStreamSourceAndCJKPacing(t *testing.T) {
 	cfg := Config{Effect: EffectSoftEdge, Unit: UnitPhrase, MotionScale: 1.0}
 	src := "流式输出 **Markdown** 与 `代码` 片段，阅读流畅自然。"

@@ -41,9 +41,6 @@ type paneScrollAnchorState struct {
 	PinnedTopJustArmed       bool
 	PinnedTopOutboxSpacerH   float32
 	PinnedTopMsgHandle       ui.Handle
-	// RestoredPinKey is the pinned message saved with the session's pane,
-	// checked once against the turns when the pane shows the session again.
-	RestoredPinKey string
 }
 
 type paneCreatingSessionState struct {
@@ -387,6 +384,7 @@ type paneMarkdownLayoutCache struct {
 	ChatColHandle         ui.Handle
 	ChatColID             uint64
 	HasChatSelection      bool
+	textWasWritten        bool
 	chatSelectionText     string
 	TurnHeights           map[string]float32
 	turnHeightSegCounts   map[string]int

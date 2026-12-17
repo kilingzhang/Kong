@@ -4,8 +4,6 @@ import (
 	"math"
 	"slices"
 	"testing"
-
-	"kong/internal/agentproto"
 )
 
 func TestPinnedMessageGivesWayToANewerPromptedTurn(t *testing.T) {
@@ -46,42 +44,5 @@ func TestPinnedMessageGivesWayToANewerPromptedTurn(t *testing.T) {
 	releaseOldPinTop(scrolledAway)
 	if scrolledAway.ScrollAnchor.PinnedTopStageKey != "" || scrolledAway.Creating.PinnedBottom || scrolledAway.Scroll.Y != 120 {
 		t.Fatalf("a pane the user scrolled should stay put, got bottom=%v y=%v", scrolledAway.Creating.PinnedBottom, scrolledAway.Scroll.Y)
-	}
-}
-
-func TestReturningPaneKeepsThePinnedMessage(t *testing.T) {
-	pv := &PaneView{}
-	pv.ScrollAnchor.PinnedTopStageKey = "u2"
-	pv.ScrollAnchor.PinnedTopFollow = true
-	pv.Scroll.Y = 300
-	sv := &SessionView{}
-	ApplyAgentPaneDraftToSession(sv, pv)
-	if sv.SavedPane.SavedPinnedTopKey != "u2" {
-		t.Fatalf("saved pin = %q, want u2", sv.SavedPane.SavedPinnedTopKey)
-	}
-	back := &PaneView{}
-	restoreAgentPaneDraftFromSession(back, sv)
-	if back.ScrollAnchor.RestoredPinKey != "u2" || back.Scroll.Y != 300 {
-		t.Fatalf("restored pin = %q y=%v", back.ScrollAnchor.RestoredPinKey, back.Scroll.Y)
-	}
-
-	user := func(key string) AgentTurnSegment {
-		return AgentTurnSegment{UserItem: &AgentRenderItem{ID: key, Kind: "user"}}
-	}
-	same := [][]AgentTurnSegment{{user("u1")}, {user("u2")}}
-	settlePinForTurns(back, nil, agentproto.Session{}, same)
-	if back.Creating.PinnedBottom || back.Scroll.Y != 300 || back.ScrollAnchor.RestoredPinKey != "" {
-		t.Fatalf("nothing new arrived, so the pane should open where it was: bottom=%v y=%v", back.Creating.PinnedBottom, back.Scroll.Y)
-	}
-	restoreAgentPaneDraftFromSession(back, sv)
-	settlePinForTurns(back, nil, agentproto.Session{}, append(same, []AgentTurnSegment{user("goal step")}))
-	if !back.Creating.PinnedBottom || back.Scroll.Y != math.MaxFloat32 {
-		t.Fatalf("a report that arrived while away should open at the bottom: bottom=%v y=%v", back.Creating.PinnedBottom, back.Scroll.Y)
-	}
-
-	pv.ScrollAnchor.PinnedTopFollow = false
-	ApplyAgentPaneDraftToSession(sv, pv)
-	if sv.SavedPane.SavedPinnedTopKey != "" {
-		t.Fatalf("a pane scrolled away from its pin saved %q", sv.SavedPane.SavedPinnedTopKey)
 	}
 }

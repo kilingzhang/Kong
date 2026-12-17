@@ -536,8 +536,8 @@ func TestFocusedExpandLiftsRunningCardAboveHistory(t *testing.T) {
 	if mainBtn.Bounds.Y <= viewport.Y+inset {
 		t.Fatalf("precondition: running card should sit below the reveal inset before expanding, y=%.1f insetY=%.1f", mainBtn.Bounds.Y, viewport.Y+inset)
 	}
-	if !pv.Creating.PinnedBottom || pv.Scroll.Y < pv.Scroll.MaxY-2 {
-		t.Fatalf("expected long running turn pinned to bottom, pinned=%v y=%.1f maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+	if !keepsUp(pv) || pv.Scroll.Y < pv.Scroll.MaxY-2 {
+		t.Fatalf("expected the pane to stay with the long running turn, y=%.1f maxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	// Expanding opens the history below the running card and lifts the card to the

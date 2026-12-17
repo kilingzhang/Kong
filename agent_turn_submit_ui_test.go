@@ -1092,8 +1092,8 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
-		t.Fatalf("expected mouse wheel up to unpin cleanly, pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+	if keepsUp(pv) || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
+		t.Fatalf("expected mouse wheel up to unpin cleanly, keepsUp=%v Y=%.1f MaxY=%.1f", keepsUp(pv), pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	h.tr.emitNotify(context.Background(), "item/reasoning/summaryTextDelta", map[string]any{
@@ -1104,14 +1104,14 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 		"delta":        " and continuing unpinned stream",
 	})
 	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
-	if pv.Creating.PinnedBottom {
+	if keepsUp(pv) {
 		t.Fatal("streaming delta snapped unpinned user scroll back to bottom")
 	}
 
 	tt.Wheel(midX, midY, 0, pv.Scroll.MaxY+400)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if !pv.Creating.PinnedBottom {
+	if !keepsUp(pv) {
 		t.Fatalf("expected scrolling back to bottom via wheel to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
@@ -1121,13 +1121,13 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	}
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
-		t.Fatalf("expected small-step trackpad swipes up to unpin, pinned=%v Y=%.1f MaxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+	if keepsUp(pv) || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
+		t.Fatalf("expected small-step trackpad swipes up to unpin, keepsUp=%v Y=%.1f MaxY=%.1f", keepsUp(pv), pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	tt.Scroll(midX, midY, 0, pv.Scroll.MaxY+400)
 	tt.Frame()
-	if !pv.Creating.PinnedBottom {
+	if !keepsUp(pv) {
 		t.Fatalf("expected trackpad scroll to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
@@ -1145,8 +1145,8 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	tt.Release(trackX, thumbStartY-120)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if pv.Creating.PinnedBottom || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
-		t.Fatalf("expected scrollbar thumb drag up to unpin, pinned=%v Y=%.1f MaxY=%.1f (trackX=%.1f thumbY=%.1f)", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY, trackX, thumbStartY)
+	if keepsUp(pv) || pv.Scroll.Y >= pv.Scroll.MaxY-5 {
+		t.Fatalf("expected scrollbar thumb drag up to unpin, keepsUp=%v Y=%.1f MaxY=%.1f (trackX=%.1f thumbY=%.1f)", keepsUp(pv), pv.Scroll.Y, pv.Scroll.MaxY, trackX, thumbStartY)
 	}
 
 	tt.Move(trackX, thumbStartY-120)
@@ -1158,7 +1158,7 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	tt.Release(trackX, viewport.Y+viewport.H)
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
-	if !pv.Creating.PinnedBottom {
+	if !keepsUp(pv) {
 		t.Fatalf("expected dragging scrollbar back to bottom to re-pin, Y=%.1f MaxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 }

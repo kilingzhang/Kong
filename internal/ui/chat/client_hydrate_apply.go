@@ -624,6 +624,9 @@ func (a *Controller) ApplyAgentHydrateResultWithOptions(res agentproto.HydrateRe
 		a.resetSessionPaneRenderCaches(res.Session.ID)
 	}
 	sv.ContentSeq++
+	if !wasHydrated || fromDiskCache || diskOverwrite {
+		sv.Hydration.LoadedContentSeq = sv.ContentSeq
+	}
 	if !fromDiskCache {
 		sv.historyRetention.source = sessionHistoryLive
 		if behindLiveSeq {

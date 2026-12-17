@@ -184,6 +184,13 @@ func (tr *Tracker) Advance(src string, streaming bool, now time.Time, cfg Config
 	}
 }
 
+// Show puts all of src in place at once, so that a later Advance reveals only
+// the text that came after it.
+func (tr *Tracker) Show(src string, streaming bool, now time.Time, cfg Config) {
+	tr.startedStreaming = tr.startedStreaming || streaming
+	tr.setInstant(src, EffectiveUnit(cfg.Effect, cfg.Unit), cfg.Effect, streaming, now)
+}
+
 func (tr *Tracker) setInstant(src, unit, effect string, streaming bool, now time.Time) {
 	if tr.src != src || tr.unit != unit || len(tr.groups) == 0 && src != "" {
 		tr.rebuildTokens(src, unit, true, now)

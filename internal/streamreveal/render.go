@@ -20,6 +20,11 @@ type RevealHostState struct {
 	wrappedOpts markdown.Options
 }
 
+// AlreadyWritten is the Reveal for a view that opens on a reply still being
+// written: the text it has stands there at once, and only what comes after it
+// types itself in.
+var AlreadyWritten = &markdown.Reveal{Unit: markdown.AtOnce}
+
 // RenderMarkdown renders Markdown text using Kong's active streaming reveal
 // effect from c's root context when streaming (or finishing a streaming tail)
 // and returns an element compatible with Revealed.
@@ -130,7 +135,11 @@ func RenderMarkdownWithConfig(c *ui.Context, src string, opts *markdown.Options,
 	st := ui.Local(host, revealStateKey{}, func() RevealHostState { return RevealHostState{initialized: true} })
 	st.initialized = true
 	st.lastCfg = cfg
-	st.tracker.Advance(src, streaming, now, cfg)
+	if opts.Reveal == AlreadyWritten {
+		st.tracker.Show(src, streaming, now, cfg)
+	} else {
+		st.tracker.Advance(src, streaming, now, cfg)
+	}
 
 	wrapped := &st.wrappedOpts
 	copyMarkdownOptionsFields(wrapped, opts)

@@ -81,10 +81,7 @@ func (a *Controller) releaseChatPanePinTopForSession(sessionID string) {
 		if pv == nil || (pv.ScrollAnchor.PinnedTopStageKey == "" && pv.ScrollAnchor.PinnedTopSessionID == "") {
 			continue
 		}
-		clearChatPanePinTop(pv)
-		pv.Creating.PinnedBottom = true
-		pv.ScrollAnchor.HoldScrollFrames = 0
-		pv.Scroll.Y = math.MaxFloat32
+		openAtNewestTurn(pv)
 		changed = true
 	}
 	if changed {
@@ -114,6 +111,20 @@ func pinnedMessageIsOld(turns [][]AgentTurnSegment, key string) bool {
 	return false
 }
 
+// pinnedMessageIsGone reports whether the timeline no longer has the pinned
+// message, such as one the user rolled back. A message in the outbox is not
+// part of the turns yet.
+func pinnedMessageIsGone(turns [][]AgentTurnSegment, key string) bool {
+	if key == "" || strings.HasPrefix(key, "outbox-") {
+		return false
+	}
+	return !slices.ContainsFunc(turns, func(turn []AgentTurnSegment) bool {
+		return slices.ContainsFunc(turn, func(seg AgentTurnSegment) bool {
+			return seg.UserItem != nil && agentchat.ItemKey(seg.UserItem) == key
+		})
+	})
+}
+
 // pinnedTurnFailed reports whether the turn of the pinned message ended in an
 // error. A session that settles a turn first, such as a bot's, is only called
 // failed in the session list, after the turn's last event.
@@ -130,20 +141,47 @@ func pinnedTurnFailed(sv *SessionView, sess agentproto.Session, key string) bool
 }
 
 // settlePinForTurns lets the pane follow the newest work once a newer
-// turn has passed the pinned message, whether the pane watched it
-// arrive or comes back to the session after it. A failed turn lets go too,
-// so its error and Retry come into view.
+// turn has passed the pinned message, or the message is gone from the
+// timeline. A failed turn lets go too, so its error and Retry come into view.
 func settlePinForTurns(pv *PaneView, sv *SessionView, sess agentproto.Session, turns [][]AgentTurnSegment) {
 	key := pv.ScrollAnchor.PinnedTopStageKey
-	if pinnedMessageIsOld(turns, key) || pinnedTurnFailed(sv, sess, key) {
+	gone := !pv.ScrollAnchor.PinnedTopJustArmed && pinnedMessageIsGone(turns, key)
+	if gone || pinnedMessageIsOld(turns, key) || pinnedTurnFailed(sv, sess, key) {
 		releaseOldPinTop(pv)
 	}
-	if key := pv.ScrollAnchor.RestoredPinKey; key != "" {
-		pv.ScrollAnchor.RestoredPinKey = ""
-		if pinnedMessageIsOld(turns, key) {
-			followNewestTurn(pv)
+}
+
+// holdNewestMessage makes the newest message of the turn being worked on the
+// one the pane keeps at the top, wherever it was sent from, so the answer grows
+// below a message that stands still. A pane the user scrolled away from stays
+// where it is.
+func holdNewestMessage(pv *PaneView, sessionID, workingTurnID string, turn []AgentTurnSegment) {
+	held := pv.ScrollAnchor.PinnedTopStageKey
+	if workingTurnID == "" || pv.ScrollAnchor.PinnedTopJustArmed || strings.HasPrefix(held, "outbox-") {
+		return
+	}
+	newest := ""
+	for _, seg := range turn {
+		if isPinnableMessage(seg.UserItem) && seg.UserItem.TurnID == workingTurnID {
+			newest = agentchat.ItemKey(seg.UserItem)
 		}
 	}
+	if newest == "" || newest == held {
+		return
+	}
+	follow := pv.ScrollAnchor.PinnedTopFollow
+	clearChatPanePinTop(pv)
+	pv.ScrollAnchor.PinnedTopSessionID = sessionID
+	pv.ScrollAnchor.PinnedTopStageKey = newest
+	if follow {
+		followNewestTurn(pv)
+	}
+}
+
+// isPinnableMessage reports whether an item is a message the timeline draws as
+// one, not a script or a handoff Kong wrote for the agent.
+func isPinnableMessage(it *AgentRenderItem) bool {
+	return it != nil && it.Source != "workflow_script" && !IsInternalSchedulerHandoffPrompt(it.Text)
 }
 
 // releaseOldPinTop drops a pin whose message a newer turn has passed. A pane
@@ -157,6 +195,13 @@ func releaseOldPinTop(pv *PaneView) {
 	}
 }
 
+// openAtNewestTurn forgets where the reader was in the pane and shows the
+// newest turn, the place every session opens at.
+func openAtNewestTurn(pv *PaneView) {
+	clearChatPanePinTop(pv)
+	followNewestTurn(pv)
+}
+
 func followNewestTurn(pv *PaneView) {
 	pv.Creating.PinnedBottom = true
 	pv.ScrollAnchor.HoldScrollFrames = 0
@@ -164,36 +209,30 @@ func followNewestTurn(pv *PaneView) {
 }
 
 type latestTurnPinStageOpts struct {
-	pv                           *PaneView
-	turn                         []AgentTurnSegment
-	turnIdx                      int
-	turnCount                    int
-	isLatestTurn                 bool
-	latestTurnActive             bool
-	latestTurnHasCompletedAnswer bool
-	bottomPad                    float32
+	pv           *PaneView
+	turn         []AgentTurnSegment
+	turnIdx      int
+	isLatestTurn bool
+	bottomPad    float32
 }
 
+// resolveLatestTurnPinStage returns where the held message stands in the
+// latest turn, and the height that gives it room to stay at the top while
+// little stands below it.
 func resolveLatestTurnPinStage(o latestTurnPinStageOpts) (pinStageFrom int, stageH float32) {
 	pinStageFrom = -1
-	if !o.isLatestTurn || o.pv == nil {
+	if !o.isLatestTurn || o.pv == nil || o.pv.ScrollAnchor.PinnedTopStageKey == "" {
 		return pinStageFrom, 0
 	}
 	vh := o.pv.MdLayout.ChatViewportBounds.H
 	if vh <= 0 {
 		vh = o.pv.ScrollAnchor.LastViewportH
 	}
-	if o.pv.ScrollAnchor.PinnedTopStageKey != "" {
-		for idx, seg := range o.turn {
-			if seg.UserItem != nil && seg.UserItem.Source != "workflow_script" && !IsInternalSchedulerHandoffPrompt(seg.UserItem.Text) {
-				if agentchat.ItemKey(seg.UserItem) == o.pv.ScrollAnchor.PinnedTopStageKey {
-					pinStageFrom = idx
-					break
-				}
-			}
+	for idx, seg := range o.turn {
+		if isPinnableMessage(seg.UserItem) && agentchat.ItemKey(seg.UserItem) == o.pv.ScrollAnchor.PinnedTopStageKey {
+			pinStageFrom = idx
+			break
 		}
-	} else if o.latestTurnActive && !o.latestTurnHasCompletedAnswer && o.turnCount >= 2 {
-		pinStageFrom = 0
 	}
 	if pinStageFrom < 0 {
 		return pinStageFrom, 0
@@ -230,16 +269,13 @@ func (a *Controller) applyChatPanePinTopAnchor(c *ui.Context, pv *PaneView, rc *
 	} else if pv.ScrollAnchor.PinnedTopOutboxSpacerH != 0 {
 		pv.ScrollAnchor.PinnedTopOutboxSpacerH = 0
 	}
-	if !pv.ScrollAnchor.PinnedTopFollow {
-		return
-	}
 	justArmed := pv.ScrollAnchor.PinnedTopJustArmed
 	pv.ScrollAnchor.PinnedTopJustArmed = false
-	if !justArmed && (pv.Scroll.Active() || rc.flags.holdingDisclosure) {
+	if !justArmed && pv.Scroll.Active() {
 		pv.ScrollAnchor.PinnedTopFollow = false
 		return
 	}
-	if pv.MdLayout.ResizeFreeze.frozen || pv.MdLayout.HasChatSelection {
+	if pv.MdLayout.HasChatSelection {
 		return
 	}
 	msgOffsetInCol := max(float32(0), pinMsgRect.Y-chatColRect.Y)
@@ -247,7 +283,17 @@ func (a *Controller) applyChatPanePinTopAnchor(c *ui.Context, pv *PaneView, rc *
 	if msgOffsetInCol > 0.5 {
 		topInset = 8
 	}
-	targetY := max(float32(0), min(pv.Scroll.MaxY, msgOffsetInCol+(18-topInset)))
+	topY := msgOffsetInCol + (18 - topInset)
+	targetY := max(float32(0), min(pv.Scroll.MaxY, topY))
+	if !pv.ScrollAnchor.PinnedTopFollow {
+		// At the bottom with all of the turn in view the message stands at the
+		// top already: hold it there before the answer outgrows the view.
+		if !pv.Creating.PinnedBottom || rc.flags.holdingDisclosure || math.Abs(float64(pv.Scroll.MaxY-topY)) > 1 {
+			return
+		}
+		pv.ScrollAnchor.PinnedTopFollow = true
+		pv.Creating.PinnedBottom = false
+	}
 	if math.Abs(float64(pv.Scroll.Y-targetY)) > 0.5 {
 		pv.Scroll.Y = targetY
 		pv.ScrollAnchor.LastMaxY = pv.Scroll.MaxY

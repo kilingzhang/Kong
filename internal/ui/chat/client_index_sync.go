@@ -7,7 +7,6 @@ import (
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
 	"kong/internal/ui/kit"
-	"math"
 	"slices"
 	"strings"
 )
@@ -524,11 +523,8 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 		pv.ResetComposerTransientState()
 		a.Host.ResetTDTransientState(blk.ID)
 		pv.ClearDraftAll()
-		clearChatPanePinTop(pv)
-		pv.Creating.PinnedBottom = true
-		pv.ScrollAnchor.HoldScrollFrames = 0
+		openAtNewestTurn(pv)
 		pv.ScrollAnchor.DisclosureAnimating = false
-		pv.Scroll.Y = math.MaxFloat32
 		targetProjID := a.agentDraftProjectIDForPane(blk, pv, draftProjectID)
 		a.restorePersistedUnboundDraftToPane(targetProjID, pv)
 		if !isCompanion && prevOwnerKey != nextOwnerKey {
@@ -549,7 +545,7 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 		pv.PickerUI.ModelPickerQuery = ""
 		sv := a.State.EnsureSessionView(sessionID)
 		pv.ScrollAnchor.LastDisclosureSeq = sv.Disclosures.DisclosureExpandSeq
-		pv.ScrollAnchor.HoldScrollFrames = 0
+		openAtNewestTurn(pv)
 		pv.ScrollAnchor.DisclosureAnimating = false
 		pv.ResetComposerTransientState()
 		a.Host.ResetTDTransientState(blk.ID)
@@ -557,13 +553,9 @@ func (a *Controller) SwitchBlockSessionWithDraftProject(blk *kit.UIBlock, sessio
 			a.restorePersistedSessionDraftToView(sessionID, sv)
 		}
 		if sv.SavedPane.HasSavedPaneState {
-			clearChatPanePinTop(pv)
 			restoreAgentPaneDraftFromSession(pv, sv)
 		} else {
 			pv.ClearDraftAll()
-			clearChatPanePinTop(pv)
-			pv.Creating.PinnedBottom = true
-			pv.Scroll.Y = math.MaxFloat32
 		}
 		sessKey := agentchat.SessionDraftKey(sessionID)
 		pv.Citations.draftRestoredKey = sessKey

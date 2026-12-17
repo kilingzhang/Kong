@@ -121,7 +121,7 @@ func TestDetachedSessionHistoryBudgetKeepsRecentAndPreservesSessionState(t *test
 	old.TurnDiff = "settled diff"
 	old.LastSeq = 99
 	old.Hydration.NeedsHydrate = true
-	old.SavedPane = agentchat.SessionSavedPaneState{SavedDraft: "unfinished draft", HasSavedPaneState: true, SavedPinnedBottom: true}
+	old.SavedPane = agentchat.SessionSavedPaneState{SavedDraft: "unfinished draft", HasSavedPaneState: true}
 	old.Disclosures.ExpandedTools["tool"] = true
 	old.TimelineGroups = map[string]*AgentTimelineGroupState{"manual": {Override: -1}, "automatic": {}}
 
@@ -152,7 +152,6 @@ func TestDetachedSessionHistoryPinsWorkspaceAndNonRecoverableViews(t *testing.T)
 	background := add("background")
 	optimistic := add("optimistic")
 	pulling := add("pulling")
-	anchored := add("anchored")
 	offline := add("@offline/cold")
 	diskOnly := add("disk-only")
 	paged := add("paged")
@@ -171,7 +170,6 @@ func TestDetachedSessionHistoryPinsWorkspaceAndNonRecoverableViews(t *testing.T)
 	}
 	optimistic.Items[0].Optimistic = true
 	pulling.OlderPull.ActiveItemPulls = 1
-	anchored.SavedPane = agentchat.SessionSavedPaneState{HasSavedPaneState: true, SavedScrollY: 2048, SavedPinnedBottom: false}
 	diskOnly.historyRetention.source = sessionHistoryDiskOnly // pin even if a live event already cleared DiskCacheOnly
 	unconfirmed.historyRetention.unconfirmedDetach = a.gwMgr.ServerGenFor(gateway.LocalServerID) + 1
 	// Run the real page merge rather than setting the retention flag directly.
@@ -182,13 +180,13 @@ func TestDetachedSessionHistoryPinsWorkspaceAndNonRecoverableViews(t *testing.T)
 		t.Fatal("fixture did not page in the older turn")
 	}
 	a.pruneDetachedSessionHistory(0)
-	for _, view := range []*SessionView{visible, companion, selected, attached, busy, background, optimistic, pulling, anchored, offline, diskOnly, paged, unconfirmed} {
+	for _, view := range []*SessionView{visible, companion, selected, attached, busy, background, optimistic, pulling, offline, diskOnly, paged, unconfirmed} {
 		if len(view.Items) == 0 || !view.Hydration.Hydrated {
-			t.Fatal("evicted a pinned, active, in-flight, anchored, or offline history")
+			t.Fatal("evicted a pinned, active, in-flight, or offline history")
 		}
 	}
-	if len(eligible.Items) != 0 || paged.Items[0].ID != "first" || anchored.SavedPane.SavedScrollY != 2048 {
-		t.Fatal("expected eligible history to evict without dropping older turns or the saved scroll position")
+	if len(eligible.Items) != 0 || paged.Items[0].ID != "first" {
+		t.Fatal("expected eligible history to evict without dropping older turns")
 	}
 }
 
@@ -215,7 +213,7 @@ func TestDetachedSessionHistoryWaitsForDetachAndReopensFromStaleDisk(t *testing.
 		view.IndexRenderItem(it)
 	}
 	view.LastSeq = 10
-	view.SavedPane = agentchat.SessionSavedPaneState{SavedDraft: "continue later", HasSavedPaneState: true, SavedPinnedBottom: true}
+	view.SavedPane = agentchat.SessionSavedPaneState{SavedDraft: "continue later", HasSavedPaneState: true}
 	view.Disclosures.ExpandedTools["tool"] = true
 	store := &historyTestStore{writes: make(chan clientcache.CachedSessionHydrate, 2), snapshot: clientcache.CachedSessionHydrate{
 		SessionID: "cold", InstanceID: "epoch", LastSeq: 9, Hydrate: historyTestResult("stale disk reply", 9),

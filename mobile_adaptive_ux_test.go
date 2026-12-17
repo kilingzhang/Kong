@@ -504,8 +504,8 @@ func TestMobileStreamingInputUX(t *testing.T) {
 			if pv.ComposerH >= tallComposerH {
 				t.Fatalf("expected composerH to shrink after deleting lines: before=%.1f after=%.1f", tallComposerH, pv.ComposerH)
 			}
-			if !pv.Creating.PinnedBottom {
-				t.Fatal("expected streaming timeline to remain pinnedBottom after composer shrank")
+			if !keepsUp(pv) {
+				t.Fatal("expected the timeline to stay with the streaming turn after the composer shrank")
 			}
 
 			stopInfo, okStop := tt.AccessByRole(ui.RoleButton, tx.AgentStop())

@@ -27,8 +27,6 @@ type PaneDraft struct {
 	AlwaysThinkingOverride   *bool
 	UltracodeOverride        *bool
 	ProviderInstanceOverride string
-	ScrollY                  float32
-	PinnedBottom             bool
 	Attachments              []string
 	Media                    []agentproto.MediaInput
 	SelectedSkills           []agentproto.SkillInput
@@ -247,6 +245,9 @@ type SessionHydrateState struct {
 	AttachOp       uint64
 	AttachSeq      uint64
 	SessionHydrateFlags
+	// LoadedContentSeq is the ContentSeq at which history last came into a
+	// view that had none of its own yet.
+	LoadedContentSeq    uint64
 	RepairTurns         map[string]bool
 	DetachTimer         *time.Timer
 	AttachDebounceTimer *time.Timer
@@ -308,9 +309,6 @@ type SessionSavedPaneState struct {
 	SavedAlwaysThinkingOverride   *bool
 	SavedUltracodeOverride        *bool
 	SavedProviderInstanceOverride string
-	SavedScrollY                  float32
-	SavedPinnedBottom             bool
-	SavedPinnedTopKey             string // message pinned to the top when the pane left
 	SavedAttachments              []string
 	SavedMedia                    []agentproto.MediaInput
 	SavedSelectedSkills           []agentproto.SkillInput

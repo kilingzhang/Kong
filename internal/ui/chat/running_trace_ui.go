@@ -229,10 +229,7 @@ func (a *Controller) renderAgentQuietThoughtMarkdown(
 		opts.Theme = &quiet
 	}
 	if streaming {
-		opts.Reveal = agentStreamReveal
-		if a.Host.AgentMotionDisabled(c) {
-			opts.Reveal = agentInstantReveal
-		}
+		opts.Reveal = a.streamReveal(c, tc.Pv)
 	}
 	type thoughtPart struct {
 		item *AgentRenderItem

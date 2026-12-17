@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui/markdown"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
@@ -894,15 +893,3 @@ func (a *Controller) agentExtendTurnStall(sessionID string) {
 		})
 	})
 }
-
-var (
-	agentStreamReveal = &markdown.Reveal{
-		Unit:    markdown.ByWord,
-		CatchUp: 150 * time.Millisecond,
-		Fade:    140 * time.Millisecond,
-	}
-	agentInstantReveal = &markdown.Reveal{
-		Unit: markdown.AtOnce,
-		Fade: -1,
-	}
-)

@@ -1217,8 +1217,8 @@ func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
 	if pv.Scroll.MaxY <= 1 {
 		t.Fatalf("expected Turn 2+ viewport stage anchoring to create scrollable headroom, maxY=%.1f", pv.Scroll.MaxY)
 	}
-	if !pv.Creating.PinnedBottom || pv.Scroll.Y < pv.Scroll.MaxY-2 {
-		t.Fatalf("expected Turn 2 auto-followed to bottom stage, pinned=%v y=%.1f maxY=%.1f", pv.Creating.PinnedBottom, pv.Scroll.Y, pv.Scroll.MaxY)
+	if !pv.ScrollAnchor.PinnedTopFollow || pv.Scroll.Y < pv.Scroll.MaxY-2 {
+		t.Fatalf("expected Turn 2's message held at the top of its stage, y=%.1f maxY=%.1f", pv.Scroll.Y, pv.Scroll.MaxY)
 	}
 
 	// Expand Turn 2's history below the single Working row: still only one Working row, with Ran pwd below it.

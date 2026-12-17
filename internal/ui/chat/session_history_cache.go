@@ -98,9 +98,8 @@ func (sv *SessionView) canEvictDetachedHistory() bool {
 		len(sv.PendingRequests) > 0 || len(sv.PendingItemApprovals) > 0 || len(sv.Sched.QueuedTurns) > 0 || len(sv.Sched.PendingSystemEvents) > 0 || len(sv.Sched.QueueOpInFlight) > 0 {
 		return false
 	}
-	// Scroll restoration uses absolute pixels; a recent-window hydrate cannot
-	// reconstruct an older page or promise the same off-bottom anchor.
-	return !sv.historyRetention.paged && (!sv.SavedPane.HasSavedPaneState || sv.SavedPane.SavedPinnedBottom)
+	// A recent-window hydrate cannot reconstruct an older page the user loaded.
+	return !sv.historyRetention.paged
 }
 
 func (sv *SessionView) detachedHistoryWeight() int64 {

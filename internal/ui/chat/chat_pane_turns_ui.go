@@ -13,7 +13,6 @@ import (
 	"kong/internal/workbench"
 	"kong/locales"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -184,6 +183,7 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 			}
 		}
 	}
+	pv.MdLayout.textWasWritten = sessionChanged || sv.Hydration.LoadedContentSeq > pv.ScrollAnchor.LastContentSeq
 	prevScrollY := pv.Scroll.Y
 	prevMaxY := pv.ScrollAnchor.LastMaxY
 	scrollMovedByUser := false
@@ -200,7 +200,7 @@ func (a *Controller) syncChatPaneScrollLock(c *ui.Context, rc *chatPaneRenderCtx
 	if holdingDisclosure && a.Host.AgentMotionDisabled(c) {
 		c.After(time.Millisecond)
 	}
-	if pv.ScrollAnchor.PinnedTopFollow && !pv.ScrollAnchor.PinnedTopJustArmed && (pv.Scroll.Active() || scrollMovedByUser || holdingDisclosure) {
+	if pv.ScrollAnchor.PinnedTopFollow && !pv.ScrollAnchor.PinnedTopJustArmed && (pv.Scroll.Active() || scrollMovedByUser) {
 		pv.ScrollAnchor.PinnedTopFollow = false
 	}
 	maxYGrewWhilePinned := !pv.ScrollAnchor.PinnedTopFollow && !holdingDisclosure && pv.Creating.PinnedBottom && pv.Scroll.MaxY > prevMaxY && pv.Scroll.Y >= prevMaxY-1 && pv.Scroll.Y < pv.Scroll.MaxY-1
@@ -292,7 +292,7 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 		panAccX   float32
 		panAccY   float32
 	}
-	touchActive := false
+	touchActive, touchPanning := false, false
 	if pv != nil {
 		pv.MdLayout.ChatViewportBounds = timelineWrap.Bounds()
 		clear(pv.Citations.CitationMessageIDs)
@@ -339,7 +339,8 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 					panRem = 180*time.Millisecond - el
 				}
 			}
-			touchActive = panSt.panDown || panRem > 0
+			touchPanning = panRem > 0
+			touchActive = panSt.panDown || touchPanning
 			if touchActive && panRem > 0 && followBottom {
 				c.After(panRem)
 			}
@@ -347,7 +348,7 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 	}
 	timelineWrap.Children(func() {
 		rc.pinOutboxSpacerUsed = 0
-		if pv.ScrollAnchor.PinnedTopFollow && !pv.ScrollAnchor.PinnedTopJustArmed && touchActive {
+		if pv.ScrollAnchor.PinnedTopFollow && !pv.ScrollAnchor.PinnedTopJustArmed && touchPanning {
 			pv.ScrollAnchor.PinnedTopFollow = false
 		}
 		scroll := ui.Scroll(c.Key("chat-scroll-" + blk.ID)).Fill().TrackScroll(&pv.Scroll)
@@ -379,12 +380,16 @@ func (a *Controller) renderChatPaneTimelineViewport(c *ui.Context, rc *chatPaneR
 			if sess.IsBotChat() {
 				row.MinHeight(pv.MdLayout.ChatViewportBounds.H).AlignItems(ui.End)
 			}
+			gap := float32(14)
+			if sess.IsBotChat() {
+				gap = kit.BotTurnGap // what stands after the turns is part of the same chat
+			}
 			row.Children(func() {
 				var chatCol ui.Element
 				if frozen {
-					chatCol = ui.Column(c.Key("chat-col-" + blk.ID)).Width(pv.MdLayout.ResizeFreeze.frozenColW).Shrink(0).Gap(14).Selectable()
+					chatCol = ui.Column(c.Key("chat-col-" + blk.ID)).Width(pv.MdLayout.ResizeFreeze.frozenColW).Shrink(0).Gap(gap).Selectable()
 				} else {
-					chatCol = ui.Column(c.Key("chat-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Gap(14).Selectable()
+					chatCol = ui.Column(c.Key("chat-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Gap(gap).Selectable()
 				}
 				if pv != nil {
 					chatCol.Bind(&pv.MdLayout.ChatColHandle)
@@ -446,7 +451,7 @@ func (a *Controller) bindChatPaneScrollViewport(c *ui.Context, scroll ui.Element
 				pv.CompFocus.touchFocusTracked = true
 			} else if pv.Scroll.Scrolling() {
 				pv.CompFocus.touchFocusAnchorY = pv.Scroll.Y
-			} else if pv.Creating.PinnedBottom || pv.Scroll.MaxY < prevMaxY-0.5 {
+			} else if pv.Creating.PinnedBottom || pv.ScrollAnchor.PinnedTopFollow || pv.Scroll.MaxY < prevMaxY-0.5 {
 				// Shrinking the composer (e.g. deleting draft lines or collapsing
 				// the queue deck) reduces scroll.MaxY and clamps scroll.Y downward.
 				// Re-anchor instead of treating that layout clamp as a scroll-up blur.
@@ -642,6 +647,9 @@ func (a *Controller) renderChatPaneDisplayTurns(
 	}
 	lastAssistantInterrupted := false
 	settlePinForTurns(pv, sv, sess, displayTurns)
+	if n := len(displayTurns); n > 0 && !sess.IsBotChat() {
+		holdNewestMessage(pv, sess.ID, sv.ActiveTurnID, displayTurns[n-1])
+	}
 	if pv.MdLayout.turnElementKeys == nil {
 		pv.MdLayout.turnElementKeys = make(map[uint64]string, len(displayTurns))
 	} else {
@@ -765,14 +773,11 @@ func (a *Controller) renderChatPaneDisplayTurns(
 				turnCol := ui.Column(c.Key("turn-grp-" + turnGroupKey)).FillWidth().MinWidth(0).Gap(segmentGap)
 				pv.MdLayout.turnElementKeys[turnCol.ID()] = turnGroupKey
 				pinStageFrom, stageH := resolveLatestTurnPinStage(latestTurnPinStageOpts{
-					pv:                           pv,
-					turn:                         turn,
-					turnIdx:                      turnIdx,
-					turnCount:                    len(displayTurns),
-					isLatestTurn:                 isLatestTurn && !sess.IsBotChat(),
-					latestTurnActive:             latestTurnActive,
-					latestTurnHasCompletedAnswer: latestTurnActive && turnHasCompletedAnswer(turn),
-					bottomPad:                    bottomPad,
+					pv:           pv,
+					turn:         turn,
+					turnIdx:      turnIdx,
+					isLatestTurn: isLatestTurn && !sess.IsBotChat(),
+					bottomPad:    bottomPad,
 				})
 				if pinStageFrom == 0 && stageH > 0 {
 					turnCol.MinHeight(stageH)
@@ -959,10 +964,4 @@ func (a *Controller) renderChatPaneTurnSegments(
 	}
 	*st.segIdx = segIdx
 	*st.lastAssistantInterrupted = lastAssistantInterrupted
-}
-
-func turnHasCompletedAnswer(turn []AgentTurnSegment) bool {
-	return slices.ContainsFunc(turn, func(s AgentTurnSegment) bool {
-		return s.AnswerItem != nil && s.AnswerItem.Completed && s.AnswerItem.Status != "running"
-	})
 }

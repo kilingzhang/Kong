@@ -11,6 +11,7 @@ import (
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
+	"kong/internal/streamreveal"
 	"kong/internal/ui/kit"
 	"kong/locales"
 	"net/url"
@@ -188,6 +189,31 @@ const AgentMarkdownUserStyle = agentMarkdownUserStyle
 // secondary prose inside cards, popovers, and approval surfaces.
 const AgentMarkdownCardStyle = agentMarkdownCardStyle
 
+var (
+	agentStreamReveal = &markdown.Reveal{
+		Unit:    markdown.ByWord,
+		CatchUp: 150 * time.Millisecond,
+		Fade:    140 * time.Millisecond,
+	}
+	agentInstantReveal = &markdown.Reveal{
+		Unit: markdown.AtOnce,
+		Fade: -1,
+	}
+)
+
+// streamReveal says how text an agent is writing comes in. What was written
+// before the pane opened the session stands there at once, and only what comes
+// after it types itself in.
+func (a *Controller) streamReveal(c *ui.Context, pv *PaneView) *markdown.Reveal {
+	switch {
+	case a.Host.AgentMotionDisabled(c):
+		return agentInstantReveal
+	case pv != nil && pv.MdLayout.textWasWritten:
+		return streamreveal.AlreadyWritten
+	}
+	return agentStreamReveal
+}
+
 func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneView, blockID, projectRoot string, tx locales.Messages, style AgentMarkdownStyle) *markdown.Options {
 	p := a.Host.ThemePalette(t.Dark, kit.Colors(t.Dark))
 	tones := a.Host.AgentChatTones(t, p)
@@ -235,10 +261,9 @@ func (a *Controller) AgentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *PaneVi
 	if !compact {
 		opts.WrapCode = compactViewport || userBubble
 	}
-	if compact || userBubble || a.Host.AgentMotionDisabled(c) {
-		opts.Reveal = agentInstantReveal
-	} else {
-		opts.Reveal = agentStreamReveal
+	opts.Reveal = agentInstantReveal
+	if !compact && !userBubble {
+		opts.Reveal = a.streamReveal(c, pv)
 	}
 	if cachedKey != nil && *cachedKey == key && opts.Theme != nil {
 		return opts
