@@ -175,7 +175,7 @@ func DetectPackageManagerOwnership(spec PackageOwnershipSpec) PackageOwnershipRe
 	}
 	// npm global (`<prefix>/lib/node_modules/<pkg>/...` or `<prefix>/node_modules/<pkg>/...`)
 	if npmPrefix != "" && pkg != "" {
-		npmBin := findCommandNearOrPath(filepath.Join(npmPrefix, "bin", "npm"), "npm", spec.MergedPath)
+		npmBin := findCommandNearDirs([]string{filepath.Join(npmPrefix, "bin"), npmPrefix}, "", "npm", spec.MergedPath)
 		args := []string{"install", "-g", "--prefix", npmPrefix}
 		if spec.NPMAllowScripts {
 			args = append(args, "--allow-scripts="+pkg)

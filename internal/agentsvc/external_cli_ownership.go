@@ -55,7 +55,7 @@ func (s *Service) resolveExternalCLICandidate(
 		if r, rErr := filepath.EvalSymlinks(absPath); rErr == nil {
 			realPath = filepath.Clean(r)
 		}
-		runEnv := prependPackageEnvDirs(baseEnv, absPath, realPath)
+		runEnv := s.adaptivePackageEnv(baseEnv, absPath, realPath)
 		sv, probeOK := s.probeExternalCLIVersionCached(ctx, absPath, realPath, runEnv)
 		if !probeOK || !sv.Known {
 			return extResolvedCandidate{
@@ -86,7 +86,7 @@ func (s *Service) resolveExternalCLICandidate(
 			if r, rErr := filepath.EvalSymlinks(absCand); rErr == nil {
 				realCand = filepath.Clean(r)
 			}
-			runEnv := prependPackageEnvDirs(baseEnv, absCand, realCand)
+			runEnv := s.adaptivePackageEnv(baseEnv, absCand, realCand)
 			sv, probeOK := s.probeExternalCLIVersionCached(ctx, absCand, realCand, runEnv)
 			if !probeOK || !sv.Known {
 				continue
@@ -319,31 +319,10 @@ func classifyExternalCLIPkgManagerOrBrew(cand *extResolvedCandidate, in extCLIOw
 }
 
 func detectExactNPMGlobalPrefix(realPath, packageName string) string {
-	if packageName == "" {
+	if strings.TrimSpace(packageName) == "" {
 		return ""
 	}
-	slashReal := filepath.ToSlash(realPath)
-	normReal := strings.ToLower(slashReal)
-	pkgLower := strings.ToLower(packageName)
-	for _, infix := range []string{"/lib/node_modules/", "/node_modules/"} {
-		seg := infix + pkgLower + "/"
-		idx := strings.LastIndex(normReal, seg)
-		if idx < 0 {
-			continue
-		}
-		before := normReal[:idx]
-		if strings.Contains(before, "/node_modules/") {
-			continue
-		}
-		if strings.Contains(before, "/mise/installs/") && !strings.Contains(before, "/mise/installs/node/") {
-			continue
-		}
-		if idx == 0 {
-			return "/"
-		}
-		return slashReal[:idx]
-	}
-	return ""
+	return extractNPMGlobalPrefix(realPath, packageName)
 }
 
 func extractOpenCodeNativeHome(paths ...string) string {

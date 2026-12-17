@@ -674,7 +674,8 @@ func (s *Service) StartManagedProviderBinaryUpdate(ctx context.Context) (agentpr
 		s.codex.bin.mu.Unlock()
 
 		s.maybeBroadcastBinaryState(st)
-		go s.runPackageUpdateWorker(opCtx, opID, active.UpdateBin, updateArgs, updateCmd, baseEnv)
+		runEnv := s.adaptivePackageEnv(baseEnv, active.UpdateBin, active.ExecutablePath, active.RealPath)
+		go s.runPackageUpdateWorker(opCtx, opID, active.UpdateBin, updateArgs, updateCmd, runEnv, active.ExecutablePath)
 		return st, nil
 	}
 

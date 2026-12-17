@@ -697,7 +697,7 @@ func (d *Driver) startBinaryUpdate(ctx context.Context) (agentproto.ProviderBina
 	if active.Valid && active.Source != agentproto.BinarySourceManaged && active.Source != agentproto.BinarySourceSystem && active.Source != agentproto.BinarySourceCustom &&
 		active.UpdateBin != "" && len(active.UpdateArgs) > 0 {
 		updateArgs, updateCmd := agentsvc.PinPnpmLatestVersion(active.Source, d.agy.bin.cachedLatest, active.UpdateArgs, active.UpdateCommand)
-		return d.startAntigravityCommandUpdateLocked(ctx, active.UpdateBin, updateArgs, updateCmd, baseEnv)
+		return d.startAntigravityCommandUpdateLocked(ctx, active.UpdateBin, updateArgs, updateCmd, agentsvc.WithAdaptiveCommandEnv(baseEnv, active.UpdateBin, active.ExecutablePath, active.RealPath))
 	}
 
 	// 2. Adopted standalone PATH binary (e.g. ~/.local/bin/agy): update that single file in place.

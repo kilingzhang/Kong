@@ -7,6 +7,7 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/binmgr"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -62,6 +63,10 @@ func ReplaceOrSetEnv(env []string, key, value string) []string {
 
 func PrependPathToEnv(baseEnv []string, dirs ...string) []string {
 	return prependPathToEnv(baseEnv, dirs...)
+}
+
+func WithAdaptiveCommandEnv(baseEnv []string, paths ...string) []string {
+	return withAdaptiveCommandEnv(baseEnv, os.Getenv("KONG_CODEX_PURE_PATH") != "1", paths...)
 }
 
 func SplitPathList(pathVal string) []string { return splitPathList(pathVal) }

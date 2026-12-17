@@ -6,6 +6,9 @@ import (
 	"context"
 	"errors"
 	"kong/internal/agentproto"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -226,5 +229,132 @@ func TestBinaryOpTrackerLifecycle(t *testing.T) {
 	tracker.ResetFailedToIdle()
 	if tracker.Phase != agentproto.BinaryPhaseIdle || tracker.ErrorKind != "" {
 		t.Fatalf("ResetFailedToIdle state = %+v", tracker)
+	}
+}
+
+func TestMergedPathEnvDiscoversNvmAndFnmToolchains(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX node toolchain fixture")
+	}
+	home := t.TempDir()
+
+	// Create nvm versions (v20.11.0 and v22.22.2) with alias/default = 22.
+	nvmDir := filepath.Join(home, ".nvm")
+	for _, ver := range []string{"v20.11.0", "v22.22.2"} {
+		binDir := filepath.Join(nvmDir, "versions", "node", ver, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(binDir, "node"), []byte("#!/bin/sh\necho "+ver+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(nvmDir, "alias"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nvmDir, "alias", "default"), []byte("22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create fnm default node.
+	fnmBin := filepath.Join(home, ".local", "share", "fnm", "aliases", "default", "bin")
+	if err := os.MkdirAll(fnmBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fnmBin, "node"), []byte("#!/bin/sh\necho fnm\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mergedPath, _ := buildMergedPathEnv(
+		context.Background(),
+		func(string) string { return "" },
+		func() []string { return []string{"PATH=/usr/bin:/bin", "HOME=" + home} },
+		func() (string, error) { return home, nil },
+		nil,
+	)
+
+	dirs := splitPathList(mergedPath)
+	nvm22Bin := filepath.Join(nvmDir, "versions", "node", "v22.22.2", "bin")
+	nvm20Bin := filepath.Join(nvmDir, "versions", "node", "v20.11.0", "bin")
+	idx22 := slices.Index(dirs, nvm22Bin)
+	idx20 := slices.Index(dirs, nvm20Bin)
+	idxFnm := slices.Index(dirs, fnmBin)
+	if idx22 < 0 || idx20 < 0 || idxFnm < 0 {
+		t.Fatalf("expected nvm & fnm bins in mergedPath %q (idx22=%d idx20=%d idxFnm=%d)", mergedPath, idx22, idx20, idxFnm)
+	}
+	if idx22 > idx20 {
+		t.Fatalf("expected nvm alias/default v22.22.2 before v20.11.0: %v", dirs)
+	}
+}
+
+func TestWithAdaptiveCommandEnvBindsPairedNodeAndFallsBack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX node toolchain fixture")
+	}
+	root := t.TempDir()
+	if resolvedRoot, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolvedRoot
+	}
+	home := filepath.Join(root, "home")
+	nvmBin := filepath.Join(home, ".nvm", "versions", "node", "v22.22.2", "bin")
+	brewBin := filepath.Join(root, "homebrew", "bin")
+	pkgBinDir := filepath.Join(root, "homebrew", "lib", "node_modules", "@openai", "codex", "bin")
+	localBin := filepath.Join(home, ".local", "bin")
+	customPrefixBin := filepath.Join(home, ".npm-global", "bin")
+	for _, d := range []string{nvmBin, brewBin, pkgBinDir, localBin, customPrefixBin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(nvmBin, "node"), []byte("#!/bin/sh\necho nvm-22\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(brewBin, "node"), []byte("#!/bin/sh\necho brew-26\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	npmBin := filepath.Join(brewBin, "npm")
+	if err := os.WriteFile(npmBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexJS := filepath.Join(pkgBinDir, "codex.js")
+	if err := os.WriteFile(codexJS, []byte("#!/usr/bin/env node\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symlinkCodex := filepath.Join(localBin, "codex")
+	if err := os.Symlink(codexJS, symlinkCodex); err != nil {
+		t.Fatal(err)
+	}
+	customPrefixCodex := filepath.Join(customPrefixBin, "codex")
+	if err := os.WriteFile(customPrefixCodex, []byte("#!/usr/bin/env node\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Running brew/bin/npm when PATH puts nvm before brew must prioritize brew/bin/node.
+	envWithNvmFirst := []string{"HOME=" + home, "PATH=" + nvmBin + ":" + brewBin + ":/usr/bin"}
+	npmEnv := withAdaptiveCommandEnv(envWithNvmFirst, false, npmBin)
+	gotNode, err := findBinaryInPath(lookupEnvValue(npmEnv, "PATH"), "node")
+	if err != nil || gotNode != filepath.Join(brewBin, "node") {
+		t.Fatalf("npm node = %q (err=%v), want %q", gotNode, err, filepath.Join(brewBin, "node"))
+	}
+
+	// 2. Symlink in ~/.local/bin -> homebrew/lib/node_modules/@openai/codex/bin/codex.js must prioritize homebrew/bin/node.
+	symlinkEnv := withAdaptiveCommandEnv(envWithNvmFirst, false, symlinkCodex, codexJS)
+	gotNode, err = findBinaryInPath(lookupEnvValue(symlinkEnv, "PATH"), "node")
+	if err != nil || gotNode != filepath.Join(brewBin, "node") {
+		t.Fatalf("symlink codex node = %q (err=%v), want %q", gotNode, err, filepath.Join(brewBin, "node"))
+	}
+
+	// 3. Stripped PATH without any node must fall back to discovered nvm node when host fallback is enabled.
+	strippedEnv := []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	fallbackEnv := withAdaptiveCommandEnv(strippedEnv, true, customPrefixCodex)
+	gotNode, err = findBinaryInPath(lookupEnvValue(fallbackEnv, "PATH"), "node")
+	if err != nil || gotNode != filepath.Join(nvmBin, "node") {
+		t.Fatalf("fallback node = %q (err=%v), want %q", gotNode, err, filepath.Join(nvmBin, "node"))
+	}
+
+	// 4. With allowHostFallback=false (purePATHOnly), stripped PATH must NOT pull in host/nvm node for unrelated prefix.
+	pureEnv := withAdaptiveCommandEnv(strippedEnv, false, customPrefixCodex)
+	if gotPureNode, pErr := findBinaryInPath(lookupEnvValue(pureEnv, "PATH"), "node"); pErr == nil {
+		t.Fatalf("expected no fallback node when allowHostFallback=false, got %q", gotPureNode)
 	}
 }

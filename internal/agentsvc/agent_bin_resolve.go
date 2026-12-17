@@ -44,7 +44,7 @@ func (s *Service) resolveRuntimeEnvironment(ctx context.Context) (string, []stri
 		}
 		return "", baseEnv, errors.New("codex CLI binary not found")
 	}
-	env := prependPackageEnvDirs(baseEnv, active.ExecutablePath, active.RealPath)
+	env := s.adaptivePackageEnv(baseEnv, active.ExecutablePath, active.RealPath)
 	return active.ExecutablePath, env, nil
 }
 
@@ -150,7 +150,7 @@ func (s *Service) resolveManagedCandidate(ctx context.Context, baseEnv []string,
 	if !isExecutableRegularFile(binPath) {
 		return resolvedCandidate{}
 	}
-	runEnv := prependPackageEnvDirs(baseEnv, binPath)
+	runEnv := s.adaptivePackageEnv(baseEnv, binPath)
 	probe, ok := s.probeBinaryCached(ctx, binPath, runEnv, runHelp)
 	if !ok || !probe.Version.Known {
 		return resolvedCandidate{}
@@ -199,7 +199,7 @@ func (s *Service) resolveLocalCandidate(ctx context.Context, mergedPath string, 
 			if absManaged != "" && (isPathInsideDir(absCand, absManaged) || (realManaged != "" && isPathInsideDir(realCand, realManaged))) {
 				continue
 			}
-			runEnv := prependPackageEnvDirs(baseEnv, absCand, realCand)
+			runEnv := s.adaptivePackageEnv(baseEnv, absCand, realCand)
 			probe, ok := s.probeBinaryCached(ctx, absCand, runEnv, runHelp)
 			if !ok || !probe.Version.Known {
 				continue
@@ -241,12 +241,16 @@ func (s *Service) customCandidate(ctx context.Context, rawPath string, baseEnv [
 			ErrorDetail:    fmt.Sprintf("Custom Codex executable not found or not executable: %s", trimmed),
 		}
 	}
-	runEnv := prependPackageEnvDirs(baseEnv, absPath)
+	realPath := absPath
+	if r, rErr := filepath.EvalSymlinks(absPath); rErr == nil {
+		realPath = filepath.Clean(r)
+	}
+	runEnv := s.adaptivePackageEnv(baseEnv, absPath, realPath)
 	probe, ok := s.probeBinaryCached(ctx, absPath, runEnv, runHelp)
 	if !ok || !probe.Version.Known {
 		return resolvedCandidate{
 			ExecutablePath: absPath,
-			RealPath:       probe.RealPath,
+			RealPath:       realPath,
 			ErrorKind:      "custom_path_invalid",
 			ErrorDetail:    fmt.Sprintf("Custom executable did not report a valid Codex version: %s", trimmed),
 		}
@@ -287,19 +291,37 @@ func pickActiveCandidate(cfg agentproto.ProviderBinaryConfig, managed, local, cu
 	}
 }
 
-// ProbeCodexCLI runs `<binPath> --version` once with a short timeout to determine the CLI semver.
-func ProbeCodexCLI(ctx context.Context, binPath string, env []string) agentproto.Semver {
-	cleanPath := strings.TrimSpace(binPath)
-	if cleanPath == "" {
-		return agentproto.Semver{}
+const (
+	codexVersionProbeTimeout = 10 * time.Second
+	codexVerifyProbeTimeout  = 15 * time.Second
+)
+
+func defaultCodexProbeTimeout() time.Duration {
+	if runtime.GOOS == "windows" {
+		return 15 * time.Second
 	}
+	return codexVersionProbeTimeout
+}
+
+func truncateProbeOutput(raw string) string {
+	cleaned := cleanTerminalProgressLine(raw)
+	if cleaned == "" {
+		return ""
+	}
+	return cleaned
+}
+
+func runCodexProbeCmd(ctx context.Context, binPath string, args, env []string, timeout time.Duration) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	if timeout <= 0 {
+		timeout = defaultCodexProbeTimeout()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(probeCtx, cleanPath, "--version")
+	cmd := exec.CommandContext(probeCtx, binPath, args...)
 	HideCmdWindow(cmd)
 	if len(env) > 0 {
 		cmd.Env = env
@@ -307,10 +329,42 @@ func ProbeCodexCLI(ctx context.Context, binPath string, env []string) agentproto
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	if err := cmd.Run(); err != nil {
-		return agentproto.Semver{}
+	err := cmd.Run()
+	if err != nil {
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			return out.String(), fmt.Errorf("%s timed out after %s", strings.Join(args, " "), timeout.Round(time.Second))
+		}
+		if detail := truncateProbeOutput(out.String()); detail != "" {
+			return out.String(), fmt.Errorf("%s failed (%v: %s)", strings.Join(args, " "), err, detail)
+		}
+		return out.String(), fmt.Errorf("%s failed (%v)", strings.Join(args, " "), err)
 	}
-	return agentproto.ParseCodexServerVersion("", out.String())
+	return out.String(), nil
+}
+
+func probeCodexVersion(ctx context.Context, binPath string, env []string, timeout time.Duration) (agentproto.Semver, error) {
+	cleanPath := strings.TrimSpace(binPath)
+	if cleanPath == "" {
+		return agentproto.Semver{}, errors.New("empty Codex binary path")
+	}
+	out, err := runCodexProbeCmd(ctx, cleanPath, []string{"--version"}, env, timeout)
+	if err != nil {
+		return agentproto.Semver{}, err
+	}
+	sv := agentproto.ParseCodexServerVersion("", out)
+	if !sv.Known {
+		if detail := truncateProbeOutput(out); detail != "" {
+			return agentproto.Semver{}, fmt.Errorf("--version returned unrecognized output (%s)", detail)
+		}
+		return agentproto.Semver{}, errors.New("--version returned no recognizable version")
+	}
+	return sv, nil
+}
+
+// ProbeCodexCLI runs `<binPath> --version` once with a bounded timeout to determine the CLI semver.
+func ProbeCodexCLI(ctx context.Context, binPath string, env []string) agentproto.Semver {
+	sv, _ := probeCodexVersion(ctx, binPath, env, defaultCodexProbeTimeout())
+	return sv
 }
 
 func (s *Service) probeBinaryVersionCached(ctx context.Context, binPath string, env []string) agentproto.Semver {
@@ -319,9 +373,14 @@ func (s *Service) probeBinaryVersionCached(ctx context.Context, binPath string, 
 }
 
 func (s *Service) probeBinaryCached(ctx context.Context, binPath string, env []string, runHelp bool) (cachedBinaryProbe, bool) {
+	probe, ok, _ := s.probeBinaryCachedDetailed(ctx, binPath, env, runHelp, defaultCodexProbeTimeout())
+	return probe, ok
+}
+
+func (s *Service) probeBinaryCachedDetailed(ctx context.Context, binPath string, env []string, runHelp bool, timeout time.Duration) (cachedBinaryProbe, bool, error) {
 	info, err := os.Stat(binPath)
 	if err != nil || info.IsDir() {
-		return cachedBinaryProbe{}, false
+		return cachedBinaryProbe{}, false, err
 	}
 	realPath := filepath.Clean(binPath)
 	if r, rErr := filepath.EvalSymlinks(binPath); rErr == nil {
@@ -332,18 +391,23 @@ func (s *Service) probeBinaryCached(ctx context.Context, binPath string, env []s
 	s.codex.bin.probeMu.Lock()
 	cached, ok := s.codex.bin.probeCache[key]
 	s.codex.bin.probeMu.Unlock()
-	if ok && (!runHelp || cached.HelpChecked) {
-		return cached, cached.Version.Known
+	if ok && cached.Version.Known && (!runHelp || (cached.HelpChecked && cached.HelpOK)) {
+		return cached, true, nil
 	}
 
 	sv := cached.Version
-	if !ok {
-		sv = ProbeCodexCLI(ctx, binPath, env)
+	if !ok || !sv.Known {
+		var verErr error
+		sv, verErr = probeCodexVersion(ctx, binPath, env, timeout)
+		if !sv.Known {
+			return cachedBinaryProbe{RealPath: realPath}, false, verErr
+		}
 	}
 	helpChecked := cached.HelpChecked
 	helpOK := cached.HelpOK
-	if sv.Known && runHelp && !helpChecked {
-		helpOK = probeAppServerHelp(ctx, binPath, env)
+	var helpErr error
+	if runHelp && (!helpChecked || !helpOK) {
+		helpOK, helpErr = probeAppServerHelpWithDetail(ctx, binPath, env, timeout)
 		helpChecked = true
 	}
 
@@ -355,28 +419,22 @@ func (s *Service) probeBinaryCached(ctx context.Context, binPath string, env []s
 		HelpChecked: helpChecked,
 	}
 
-	s.codex.bin.probeMu.Lock()
-	if len(s.codex.bin.probeCache) > 64 {
-		clear(s.codex.bin.probeCache)
+	// Never cache transient probe failures (e.g. cold Gatekeeper scan timeouts or missing optional deps).
+	if !runHelp || helpOK {
+		s.codex.bin.probeMu.Lock()
+		if len(s.codex.bin.probeCache) > 64 {
+			clear(s.codex.bin.probeCache)
+		}
+		s.codex.bin.probeCache[key] = entry
+		s.codex.bin.probeMu.Unlock()
 	}
-	s.codex.bin.probeCache[key] = entry
-	s.codex.bin.probeMu.Unlock()
 
-	return entry, sv.Known
+	return entry, sv.Known, helpErr
 }
 
-func probeAppServerHelp(ctx context.Context, binPath string, env []string) bool {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(probeCtx, binPath, "app-server", "--help")
-	hideCmdWindow(cmd)
-	if len(env) > 0 {
-		cmd.Env = env
-	}
-	return cmd.Run() == nil
+func probeAppServerHelpWithDetail(ctx context.Context, binPath string, env []string, timeout time.Duration) (bool, error) {
+	_, err := runCodexProbeCmd(ctx, binPath, []string{"app-server", "--help"}, env, timeout)
+	return err == nil, err
 }
 
 func (s *Service) invalidateProbeCacheUnder(root string) {
@@ -422,8 +480,24 @@ func detectBinaryOwnership(resolvedPath, realPath string, env []string, mergedPa
 }
 
 func findCommandNearOrPath(preferred, name, mergedPath string) string {
+	return findCommandNearDirs([]string{filepath.Dir(preferred)}, preferred, name, mergedPath)
+}
+
+func findCommandNearDirs(dirs []string, preferred, name, mergedPath string) string {
 	if preferred != "" && isExecutableRegularFile(preferred) {
 		return preferred
+	}
+	exeNames := binaryCandidateNames(name)
+	for _, dir := range dirs {
+		if strings.TrimSpace(dir) == "" || dir == "." {
+			continue
+		}
+		for _, exe := range exeNames {
+			cand := filepath.Join(dir, exe)
+			if isExecutableRegularFile(cand) {
+				return cand
+			}
+		}
 	}
 	if p, err := findBinaryInPath(mergedPath, name); err == nil {
 		return p
@@ -706,27 +780,9 @@ func (s *Service) maybeRecycleDeferredDaemonAsync() {
 	}()
 }
 
-func prependPackageEnvDirs(baseEnv []string, paths ...string) []string {
-	var extra []string
-	for _, p := range paths {
-		clean := strings.TrimSpace(p)
-		if clean == "" {
-			continue
-		}
-		binDir := filepath.Dir(clean)
-		if info, err := os.Stat(binDir); err == nil && info.IsDir() {
-			extra = append(extra, binDir)
-		}
-		pkgRoot := filepath.Dir(binDir)
-		codexPathDir := filepath.Join(pkgRoot, "codex-path")
-		if info, err := os.Stat(codexPathDir); err == nil && info.IsDir() {
-			extra = append(extra, codexPathDir)
-		}
-	}
-	if len(extra) == 0 {
-		return baseEnv
-	}
-	return prependPathToEnv(baseEnv, extra...)
+func (s *Service) adaptivePackageEnv(baseEnv []string, paths ...string) []string {
+	allowHostFallback := s == nil || !s.envProbes.purePATHOnly
+	return withAdaptiveCommandEnv(baseEnv, allowHostFallback, paths...)
 }
 
 func isExecutableRegularFile(path string) bool {

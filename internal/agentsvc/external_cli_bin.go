@@ -19,7 +19,7 @@ const (
 	defaultClaudeReleasesURL = "https://downloads.claude.ai/claude-code-releases"
 
 	externalCLIUpdateTimeout    = 30 * time.Minute
-	externalCLIProbeTimeout     = 5 * time.Second
+	externalCLIProbeTimeout     = 10 * time.Second
 	externalCLIMaxPersistedKeys = 128
 )
 
@@ -529,7 +529,7 @@ func (s *Service) StartExternalCLIBinaryInstall(ctx context.Context, driver stri
 
 	s.maybeBroadcastExternalCLIState(st)
 	go s.runExternalCLIWorker(opCtx, externalCLIWorkerSpec{
-		drv: drv, opID: opID, binPath: binPath, args: args, desc: desc, env: runEnv, requireInstalledAfter: true,
+		drv: drv, opID: opID, binPath: binPath, args: args, desc: desc, env: s.adaptivePackageEnv(runEnv, binPath), requireInstalledAfter: true,
 	})
 	return st, nil
 }
@@ -575,6 +575,7 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 	if len(cand.UpdateEnv) > 0 {
 		runEnv = cand.UpdateEnv
 	}
+	runEnv = s.adaptivePackageEnv(runEnv, cand.UpdateBin, cand.ExecutablePath, cand.RealPath)
 	go s.runExternalCLIWorker(opCtx, externalCLIWorkerSpec{
 		drv: drv, opID: opID, binPath: cand.UpdateBin, args: updateArgs, desc: updateCmd, env: runEnv,
 	})
@@ -653,8 +654,12 @@ func (s *Service) runExternalCLIWorker(opCtx context.Context, spec externalCLIWo
 				return
 			}
 			cand := s.resolveExternalCLICandidate(bgCtx, drv, rt.Config, baseEnv, mergedPath)
-			if requireInstalledAfter && !cand.Valid {
-				rt.Op.Fail("verify_failed", fmt.Sprintf("%s finished, but the CLI executable was not found on PATH.", desc))
+			if !cand.Valid {
+				msg := fmt.Sprintf("%s finished, but the CLI executable could not be verified on PATH.", desc)
+				if requireInstalledAfter {
+					msg = fmt.Sprintf("%s finished, but the CLI executable was not found on PATH.", desc)
+				}
+				rt.Op.Fail("verify_failed", msg)
 				st := s.buildExternalCLIStateLocked(bgCtx, drv, baseEnv, mergedPath)
 				s.extCLI.mu.Unlock()
 				s.maybeBroadcastExternalCLIState(st)

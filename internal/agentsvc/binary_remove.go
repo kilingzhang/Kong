@@ -154,11 +154,16 @@ func npmRemovalPlan(npmBin, pkg, realPath string, env []string, mergedPath strin
 	if pkg == "" {
 		return binaryRemovalPlan{}
 	}
+	prefix := detectExactNPMGlobalPrefix(realPath, pkg)
 	if strings.TrimSpace(npmBin) == "" {
-		npmBin = findCommandNearOrPath("", "npm", mergedPath)
+		var nearDirs []string
+		if prefix != "" {
+			nearDirs = []string{filepath.Join(prefix, "bin"), prefix}
+		}
+		npmBin = findCommandNearDirs(nearDirs, "", "npm", mergedPath)
 	}
 	args := []string{"uninstall", "-g"}
-	if prefix := detectExactNPMGlobalPrefix(realPath, pkg); prefix != "" {
+	if prefix != "" {
 		args = append(args, "--prefix", prefix)
 	}
 	args = append(args, pkg)
@@ -397,11 +402,11 @@ func executeBinaryRemovalPlan(ctx context.Context, plan binaryRemovalPlan, baseE
 		defer cancel()
 		cmd := exec.CommandContext(runCtx, plan.Bin, plan.Args...)
 		hideCmdWindow(cmd)
+		cmdEnv := baseEnv
 		if len(plan.Env) > 0 {
-			cmd.Env = plan.Env
-		} else {
-			cmd.Env = baseEnv
+			cmdEnv = plan.Env
 		}
+		cmd.Env = withAdaptiveCommandEnv(cmdEnv, os.Getenv("KONG_CODEX_PURE_PATH") != "1", plan.Bin)
 		cmd.Stdin = nil
 		out, err := cmd.CombinedOutput()
 		if err != nil {

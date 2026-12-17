@@ -217,6 +217,7 @@ func (s *Service) runPackageUpdateWorker(
 	args []string,
 	desc string,
 	env []string,
+	expectedBinPath string,
 ) {
 	RunPackageUpdateOp(PackageUpdateRunSpec{
 		Ctx:     opCtx,
@@ -237,11 +238,61 @@ func (s *Service) runPackageUpdateWorker(
 		OnSuccess: func() {
 			// Clear cached probes so the upgraded binary version is re-read cleanly.
 			s.invalidateAllProbeCache()
-			_, _, _ = s.resolveAndSyncDaemonWithForce(context.Background(), true)
+			bgCtx := context.Background()
+			baseEnv, mergedPath := s.buildBaseEnvironment(bgCtx)
+
+			var verifyErr error
+			if expectedBinPath != "" && isExecutableRegularFile(expectedBinPath) {
+				realExpected := expectedBinPath
+				if r, rErr := filepath.EvalSymlinks(expectedBinPath); rErr == nil {
+					realExpected = filepath.Clean(r)
+				}
+				probeEnv := s.adaptivePackageEnv(baseEnv, expectedBinPath, realExpected)
+				if _, err := probeCodexVersion(bgCtx, expectedBinPath, probeEnv, defaultCodexProbeTimeout()); err != nil {
+					verifyErr = err
+				}
+			}
+
+			s.codex.bin.mu.Lock()
+			if s.codex.bin.op.OperationID != opID || s.codex.bin.op.Phase == agentproto.BinaryPhaseCancelled {
+				s.codex.bin.mu.Unlock()
+				return
+			}
+			cfg := s.codex.bin.cfg
+			s.codex.bin.mu.Unlock()
+
+			if verifyErr == nil {
+				managedCand := s.resolveManagedCandidate(bgCtx, baseEnv, false)
+				localCand := s.resolveLocalCandidate(bgCtx, mergedPath, baseEnv, false)
+				customCand := s.customCandidate(bgCtx, cfg.CustomBinaryPath, baseEnv, false)
+				active := pickActiveCandidate(cfg, managedCand, localCand, customCand)
+				if !active.Valid {
+					if active.ErrorDetail != "" {
+						verifyErr = errors.New(active.ErrorDetail)
+					} else {
+						verifyErr = errors.New("Codex CLI executable could not be verified on PATH")
+					}
+				}
+			}
+
+			if verifyErr != nil {
+				s.codex.bin.mu.Lock()
+				if s.codex.bin.op.OperationID == opID && s.codex.bin.op.Phase != agentproto.BinaryPhaseCancelled {
+					s.codex.bin.op.Fail("verify_failed", fmt.Sprintf("%s finished, but Codex failed self-check: %v", desc, verifyErr))
+					st := s.buildBinaryStateLocked(bgCtx)
+					s.codex.bin.mu.Unlock()
+					s.maybeBroadcastBinaryState(st)
+					return
+				}
+				s.codex.bin.mu.Unlock()
+				return
+			}
+
+			_, _, _ = s.resolveAndSyncDaemonWithForce(bgCtx, true)
 
 			s.codex.bin.mu.Lock()
 			if s.codex.bin.op.FinishSuccess(opID, 0) {
-				st := s.buildBinaryStateLocked(context.Background())
+				st := s.buildBinaryStateLocked(bgCtx)
 				s.codex.bin.mu.Unlock()
 				s.maybeBroadcastBinaryState(st)
 				return
@@ -722,10 +773,14 @@ func (s *Service) verifyUnpackedPackage(
 	}
 
 	binPath := filepath.Join(pkgDir, "bin", exeName)
-	runEnv := prependPackageEnvDirs(env, binPath)
-	probe, ok := s.probeBinaryCached(ctx, binPath, runEnv, true)
+	runEnv := s.adaptivePackageEnv(env, binPath)
+	probe, ok, probeErr := s.probeBinaryCachedDetailed(ctx, binPath, runEnv, true, codexVerifyProbeTimeout)
 	if !ok || !probe.Version.Known || !probe.HelpOK {
-		return resolvedCandidate{}, newBinaryOpError("verify_failed", "The downloaded Codex runtime failed self-check (--version / app-server --help).", nil)
+		detail := "The downloaded Codex runtime failed self-check (--version / app-server --help)."
+		if probeErr != nil {
+			detail = fmt.Sprintf("The downloaded Codex runtime failed self-check (--version / app-server --help): %v", probeErr)
+		}
+		return resolvedCandidate{}, newBinaryOpError("verify_failed", detail, probeErr)
 	}
 	if probe.Version.Raw != expectedVersion {
 		return resolvedCandidate{}, newBinaryOpError("verify_failed", fmt.Sprintf("Downloaded Codex reported version %s instead of %s.", probe.Version.Raw, expectedVersion), nil)
