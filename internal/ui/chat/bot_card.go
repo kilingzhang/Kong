@@ -6,8 +6,7 @@ import (
 )
 
 // botCard is a card in a bot's chat: what it is about, what the user can do,
-// and how it ended. A card stays small: a title, a line, two buttons. It is for
-// the user to decide, so it stands on their side.
+// and how it ended. A card stays small: a title, a line, two buttons.
 type botCard struct {
 	key string
 	// lead is the picture before the title, such as the app's.
@@ -40,7 +39,7 @@ func (a *Controller) cardText(c *ui.Context) float32 {
 
 func (a *Controller) renderBotCard(c *ui.Context, args botTimelineRowArgs, card botCard) {
 	p, tones, size := args.P, args.Tones, a.cardText(c)
-	el := kit.RenderBotCard(c, card.key).AlignSelf(ui.End).Padding(13, 15, 14, 15).Gap(11)
+	el := kit.RenderBotCard(c, card.key).Padding(13, 15, 14, 15).Gap(11)
 	kit.FadeIn(c, el, a.Host.AgentMotionDisabled(c) || args.Item.SchedulerEvent == nil || !a.botCardIsNew(c, args.Item.SchedulerEvent.CreatedAtMs))
 	el.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(11).AlignItems(ui.Center).Hidden(card.title == "").Children(func() {

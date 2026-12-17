@@ -138,7 +138,7 @@ func (ctl *Controller) RenderMeeting(c *ui.Context, p kit.Palette) {
 	ui.Scroll(c.Key("bots-meet")).TrackScroll(&ctl.meetScroll).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		side := float32(22)
 		if phone {
-			side = 14
+			side = 16 // as in the chat it becomes
 		}
 		ui.Row(c).FillWidth().MinHeight(max(0, minH)).Justify(ui.Center).AlignItems(ui.End).Padding(20, side, 26, side).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(kit.BotChatColumn).MinWidth(0).Children(func() {
@@ -153,8 +153,7 @@ func (ctl *Controller) RenderMeeting(c *ui.Context, p kit.Palette) {
 					ctl.say(c, "hello", hello, false, true)
 					ctl.say(c, "ask", ask, true, false)
 				})
-				// The user fills in the card, so it stands on their side.
-				kit.RenderSpeaker(c, true, nil, func() { ctl.renderMeetCard(c, p, tx, m, phone) })
+				ctl.renderMeetCard(c, p, tx, m, phone)
 			})
 		})
 	})
@@ -178,9 +177,9 @@ func (ctl *Controller) renderMeetCard(c *ui.Context, p kit.Palette, tx locales.M
 	width := float32(301)
 	if phone {
 		winW, _ := c.Size()
-		width = min(width, winW-60-kit.SpeakerSide-kit.SpeakerGap)
+		width = min(width, winW-60)
 	}
-	kit.RenderBotCard(c, "bots-meet-card").AlignSelf(ui.End).Margin(kit.BotTurnGap, 0, 0, 0).Padding(20, 16, 18, 16).Gap(14).AlignItems(ui.Center).Children(func() {
+	kit.RenderBotCard(c, "bots-meet-card").Margin(kit.BotTurnGap, 0, 0, 0).Padding(20, 16, 18, 16).Gap(14).AlignItems(ui.Center).Children(func() {
 		ctl.renderLook(c, p, tx, lookEditor{key: "bots-meet-look", look: &m.look, width: width, disabled: m.saving, err: &m.err, submit: func() { ctl.finishMeeting(tx) }})
 		ids := ctl.host.ConnectedServerIDs()
 		if len(ids) > 1 {

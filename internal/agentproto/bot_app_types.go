@@ -261,7 +261,7 @@ var ErrBotAppNotFound = errors.New("app not found")
 type BotAppNeedsSignInError struct{ AppID, AccountID, Name string }
 
 func (e *BotAppNeedsSignInError) Error() string {
-	return e.Name + " needs the user to sign in. Show them the Connect card with the apps tool, action connect, then end your turn."
+	return e.Name + " needs the user to sign in. Show them the Connect card with the apps tool, action connect, and go on with what does not need it."
 }
 
 // FindBotApp returns the app a bot or the user names: by ID, catalog ID, or name.

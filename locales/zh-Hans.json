@@ -6168,7 +6168,7 @@
   "botsPresenceLooking": "在看",
   "botsLookingAt": "正在看 {site}",
   "botsPresenceWorking": "在做",
-  "botsPresenceWaiting": "在等你",
+  "botsPresenceNoRush": "你有空再处理",
   "botsComputerOffline": "这台电脑已离线。",
   "botsYourComputer": "你的电脑",
   "botsHostAsleep": "{host} 已离线",

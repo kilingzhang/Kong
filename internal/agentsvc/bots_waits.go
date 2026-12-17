@@ -11,18 +11,22 @@ import (
 	"kong/locales"
 )
 
-// A bot that asked the user for something ends its turn, and goes on by
-// itself once it has it: an app that works, a secret, a device's apps, or a
-// step the user did in its browser.
+// A bot that needs the user for something shows a card and works on without
+// it. Once it has it, it goes on by itself: an app that works, a secret, a
+// device's apps, or a step the user did in its browser.
 
 // botWaitKeep is how long that holds. Later the user says what they want.
 const botWaitKeep = 24 * time.Hour
+
+// workOnWithout is what the bot hears with each such card.
+const workOnWithout = "Do not wait for it. Do everything that does not depend on it, then end your turn and say in a sentence what waits for them. Kong tells you when they have done it, and you go on then."
 
 // botAppWait is a Connect card a bot waits on.
 type botAppWait struct {
 	ID        string `json:"id"`
 	BotID     string `json:"bot_id"`
 	AppID     string `json:"app_id"`
+	Name      string `json:"name"`
 	AccountID string `json:"account_id,omitempty"`
 	AtMs      int64  `json:"at_ms"`
 }
@@ -30,24 +34,43 @@ type botAppWait struct {
 // maxBotAppWaits caps the Connect cards bots wait on together.
 const maxBotAppWaits = 50
 
+// openCardsLocked lists what waits for the user on cards a bot showed since
+// then, as the bot is told of it: a step in its browser, an app to connect, a
+// key, or a device's app.
+func (s *Service) openCardsLocked(botID string, since int64) (lines []string) {
+	meta := &s.bots.meta
+	for _, h := range meta.Handovers {
+		if h.BotID == botID && h.State == agentproto.BotAskOpen && h.CreatedAtMs >= since {
+			lines = append(lines, "- A step in your browser, on "+h.Site+": "+h.Reason)
+		}
+	}
+	for _, w := range meta.AppWaits {
+		if w.BotID == botID && w.AtMs >= since {
+			lines = append(lines, "- Signing in to "+w.Name)
+		}
+	}
+	for _, a := range meta.SecretAsks[botID] {
+		if !a.Saved && a.CreatedAtMs >= since {
+			lines = append(lines, "- The secret "+a.Name)
+		}
+	}
+	for _, a := range meta.DeviceAsks {
+		if a.BotID == botID && a.CreatedAtMs >= since {
+			lines = append(lines, "- Allowing "+a.App+" on "+a.Device)
+		}
+	}
+	return lines
+}
+
 // botWaitsForUserLocked reports whether a card in the bot's chat waits for the
-// user: a step in its browser, an app to connect, a key, a device's app, or a
-// draft. It stops waiting once the user writes about something else.
+// user. It stops waiting once the user writes about something else.
 func (s *Service) botWaitsForUserLocked(botID string) bool {
 	meta := &s.bots.meta
 	since := s.currentTime().Add(-botWaitKeep).UnixMilli()
 	if a := meta.Activity[botID]; a != nil {
 		since = max(since, a.WroteAtMs)
 	}
-	return slices.ContainsFunc(meta.Handovers, func(h *botHandover) bool {
-		return h.BotID == botID && h.State == agentproto.BotAskOpen && h.CreatedAtMs >= since
-	}) || slices.ContainsFunc(meta.AppWaits, func(w botAppWait) bool {
-		return w.BotID == botID && w.AtMs >= since
-	}) || slices.ContainsFunc(meta.SecretAsks[botID], func(a agentproto.BotSecretAsk) bool {
-		return !a.Saved && a.CreatedAtMs >= since
-	}) || slices.ContainsFunc(meta.DeviceAsks, func(a botDeviceAsk) bool {
-		return a.BotID == botID && !a.Allowed && a.CreatedAtMs >= since
-	}) || slices.ContainsFunc(meta.Drafts[botID], func(d *botDraft) bool {
+	return len(s.openCardsLocked(botID, since)) > 0 || slices.ContainsFunc(meta.Drafts[botID], func(d *botDraft) bool {
 		return d.Draft.State == agentproto.BotDraftOpen && d.CreatedAtMs >= since
 	})
 }
@@ -69,12 +92,12 @@ func (s *Service) noteUserWrote(botID string) {
 	s.saveBotsNoteLocked("wrote")
 }
 
-func (s *Service) waitForApp(b agentproto.Bot, appID, accountID string) {
+func (s *Service) waitForApp(b agentproto.Bot, a agentproto.BotApp, accountID string) {
 	m := s.bots
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	list := slices.DeleteFunc(slices.Clone(m.meta.AppWaits), func(w botAppWait) bool { return w.BotID == b.ID && w.AppID == appID })
-	list = append(list, botAppWait{ID: newBotRandomID(agentproto.BotConnectIDPrefix, 10), BotID: b.ID, AppID: appID, AccountID: accountID, AtMs: s.currentTime().UnixMilli()})
+	list := slices.DeleteFunc(slices.Clone(m.meta.AppWaits), func(w botAppWait) bool { return w.BotID == b.ID && w.AppID == a.ID })
+	list = append(list, botAppWait{ID: newBotRandomID(agentproto.BotConnectIDPrefix, 10), BotID: b.ID, AppID: a.ID, Name: a.Name, AccountID: accountID, AtMs: s.currentTime().UnixMilli()})
 	m.meta.AppWaits = list[max(0, len(list)-maxBotAppWaits):]
 	_ = s.saveBotsLocked()
 }
@@ -113,6 +136,12 @@ func (s *Service) botGoesOn(ctx context.Context, b agentproto.Bot, id string, as
 func (s *Service) botGoesOnIn(ctx context.Context, b agentproto.Bot, sessionID, id string, askedMs int64, text string) {
 	if s.currentTime().UnixMilli()-askedMs > botWaitKeep.Milliseconds() {
 		return
+	}
+	if s.activeTurn(sessionID) != "" {
+		// What is under way hears of it at once, as of any message of the user.
+		if _, _, _, err := s.SteerTurnDetailed(ctx, agentproto.StartTurnOptions{SessionID: sessionID, Prompt: text, ClientMessageID: id, SkipTranslation: true}); err == nil {
+			return
+		}
 	}
 	if _, err := s.StartTurnWithClientMessageID(ctx, sessionID, text, agentproto.TurnOptions{ClientMessageID: id}); err != nil {
 		s.diagEvent("agent", "bots.go_on_failed", map[string]any{"bot_id": b.ID, "error": err.Error()})

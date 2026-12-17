@@ -66,7 +66,7 @@ func (s *Service) HandleHandOver(sessionID string, raw json.RawMessage) (json.Ra
 	if !s.TurnUserDirected(b.ChatSessionID) {
 		s.noteBotMessage(b, botMessageNote{text: reason, unread: true, tell: true})
 	}
-	return json.Marshal(map[string]any{"state": "waiting", "note": "The user sees a card with Take over below your message. Say in a sentence what they should do, then end your turn. You go on when they are done."})
+	return json.Marshal(map[string]any{"state": "waiting", "note": "The user sees a card with Take over below your message. Leave your browser on that page for them. " + workOnWithout})
 }
 
 func (s *Service) emitHandover(b agentproto.Bot, h agentproto.BotHandover) {

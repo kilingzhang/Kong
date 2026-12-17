@@ -88,10 +88,8 @@ func (a *Controller) renderBotTurn(c *ui.Context, rc *chatPaneRenderCtx, turn []
 		ui.Column(c.Key([2]int{int(l.kind), seen[l.kind]})).FillWidth().MinWidth(0).Margin(top, 0, 0, 0).Children(func() {
 			says := func() { l.draw(c, after, before) }
 			switch speaker {
-			case botLineEvent:
+			case botLineEvent, botLineCard:
 				says()
-			case botLineCard: // for the user to answer, though nothing they said
-				kit.RenderSpeaker(c, true, nil, says)
 			default:
 				a.renderBotSpeaker(c, rc, speaker == botLineUser, first, says)
 			}
@@ -260,7 +258,7 @@ func (b *botTurn) rich(it *AgentRenderItem) {
 	b.lines = append(b.lines, botLine{kind: line, draw: func(c *ui.Context, _, _ bool) {
 		box := ui.Column(c).FillWidth().MinWidth(0)
 		if line == botLineCard { // as wide as the other cards, and where they stand
-			box.MaxWidth(kit.BotCardWidth).AlignSelf(ui.End)
+			box.MaxWidth(kit.BotCardWidth).AlignSelf(ui.Center)
 		}
 		box.Children(func() {
 			b.a.RenderAgentTimelineGroup(c, AgentTimelineTraceCtx{
@@ -278,7 +276,7 @@ func (b *botTurn) answered(it *AgentRenderItem) {
 	}
 	for _, q := range it.AnsweredInput.Questions {
 		key := agentchat.ItemKey(it) + ":" + q.ID
-		question, answer := strings.TrimSpace(q.Question), strings.Join(it.AnsweredInput.Answers[q.ID], ", ")
+		question, answer := strings.TrimSpace(q.Question), strings.Join(it.AnsweredInput.Answers[q.ID], b.rc.Tx.ListSeparator())
 		if q.IsSecret && answer != "" {
 			answer = "••••••"
 		}

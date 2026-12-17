@@ -40,6 +40,9 @@ const (
 	botScreenNews = 150 * time.Millisecond
 	// longAddress is from where on an address could carry the user's data out.
 	longAddress = 400
+
+	// userHasBrowser is what a step hears while the user is in control.
+	userHasBrowser = "The user has taken over your browser. Do everything that does not need it, then end your turn. They tell you when they are done."
 )
 
 // botBrowserState is the browser with what Kong knows about it.
@@ -301,7 +304,7 @@ func (s *Service) HandleBrowser(ctx context.Context, sessionID string, raw json.
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, botbrowser.ErrUserHasIt) {
-			msg = "The user has taken over your browser. End your turn; they tell you when they are done."
+			msg = userHasBrowser
 		}
 		if note := strings.TrimSpace(res.Text); note != "" {
 			msg += "\n" + note
@@ -359,7 +362,7 @@ func (s *Service) reviewBrowserStep(ctx context.Context, sessionID string, raw j
 		return nil, false, nil // the tool says that no page is open
 	}
 	if scr.State().User {
-		return nil, false, errors.New("The user has taken over your browser. End your turn; they tell you when they are done.")
+		return nil, false, errors.New(userHasBrowser)
 	}
 	at := botbrowser.Target{Ref: in.Ref, X: in.X, Y: in.Y}
 	harmless := func(botbrowser.Element) bool { return false }

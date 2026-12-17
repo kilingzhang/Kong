@@ -296,7 +296,7 @@ func (q *botQuiet) line(tx locales.Messages) (kit.IconRef, string) {
 	case q.read:
 		return kit.EyeIcon, tx.BotsDidRead()
 	case len(q.apps) > 0:
-		return kit.EyeIcon, tx.BotsDidApps(strings.Join(q.apps, ", "))
+		return kit.EyeIcon, tx.BotsDidApps(strings.Join(q.apps, tx.ListSeparator()))
 	case len(q.files) > 0:
 		return kit.ScreenIcon, tx.BotsDidFiles(len(q.files))
 	case q.commands > 0:

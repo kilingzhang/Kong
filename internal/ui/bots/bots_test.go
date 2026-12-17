@@ -3,6 +3,7 @@ package bots
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -121,10 +122,9 @@ func TestMeetingTheMainBot(t *testing.T) {
 	if app.calls != nil {
 		t.Fatalf("nothing is made before the user agrees, calls=%q", app.calls)
 	}
-	// What the user fills in stands on their side.
-	said, _ := tt.Find(tx.BotsMeetMainAsk())
-	if name, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsFieldName()); !ok || name.Bounds.X < said.X+100 {
-		t.Errorf("the card starts at %v, what the Bot says at %v", name.Bounds.X, said.X)
+	// The card stands in the middle of the chat, which begins after the sidebar.
+	if name, ok := tt.AccessByRole(ui.RoleTextField, tx.BotsFieldName()); !ok || math.Abs(float64(name.Bounds.X+name.Bounds.W/2-(270+1080)/2)) > 1 {
+		t.Errorf("the card for the name and the look is not in the middle: %v", name.Bounds)
 	}
 	shot(tt, "bots-meet-main.png")
 	retype(t, tt, tx.BotsFieldName(), "Momo")

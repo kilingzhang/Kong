@@ -767,9 +767,13 @@ func findSchedulerEventTargetTurn(turns []agentproto.HydrateTurn, rec persistedS
 			}
 		}
 		// Prefer a turn whose [StartedAtMs, CompletedAtMs] window contains evTS.
+		// One that was cut off has no end; it was over when the next began.
 		for i := range turns {
 			st := turns[i].StartedAtMs
 			ed := turns[i].CompletedAtMs
+			if ed == 0 && i+1 < len(turns) {
+				ed = turns[i+1].StartedAtMs
+			}
 			if st > 0 && evTS >= st-2000 && (ed == 0 || evTS <= ed+2000) {
 				return i
 			}

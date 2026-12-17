@@ -174,14 +174,32 @@ func (ctl *Controller) renderScreenButton(c *ui.Context, p kit.Palette, chatSess
 	if !known {
 		return
 	}
-	tx := ctl.host.Tx(c)
-	side := ctl.host.TouchControlSize(c, 32)
-	btn := ui.ButtonBase(c.Key("bot-screen-button")).Size(side, side).Radius(9).Center().Shrink(0).Label(tx.BotsScreen())
+	tx, still := ctl.host.Tx(c), kit.MotionDisabled(ctl.host.Motion(), c)
 	tone, tip := p.Muted, tx.BotsScreen()
-	if scr, ok := ctl.usedScreen(e); ok {
+	scr, used := ctl.usedScreen(e)
+	if used {
 		tone = pixelart.BotInk(e.Avatar.Color, c.Theme().Dark)
 		tip = kit.FirstNonEmptyString(ctl.screenPlace(tx, e, scr), tip)
-	} else if btn.Pressed() || kit.TouchHover(c, btn) {
+	}
+	toggle := func() {
+		ctl.host.TouchHapticSelection(c)
+		ctl.SetProfileOpen(!ctl.profileOpen)
+	}
+	if kit.IsPhoneWorkspace(c) { // round, like the back button across from it
+		kit.PhoneTopBarIconButton(c, kit.PhoneTopBarIconButtonOpts{
+			Key: "bot-screen-button", Label: tx.BotsScreen(), Tooltip: tip, Palette: p, DisableMotion: still, OnClick: toggle,
+			RenderIcon: func(fg ui.Color) {
+				if used {
+					fg = tone
+				}
+				kit.ScreenIcon.StandardView(c, fg)
+			},
+		})
+		return
+	}
+	side := ctl.host.TouchControlSize(c, 32)
+	btn := ui.ButtonBase(c.Key("bot-screen-button")).Size(side, side).Radius(9).Center().Shrink(0).Label(tx.BotsScreen())
+	if !used && (btn.Pressed() || kit.TouchHover(c, btn)) {
 		tone = p.Text
 	}
 	switch {
@@ -192,12 +210,9 @@ func (ctl *Controller) renderScreenButton(c *ui.Context, p kit.Palette, chatSess
 	}
 	btn.Tooltip(tip)
 	kit.ApplyHoverColorTransition(c, btn)
-	kit.ApplyTouchPressScale(c, btn, .92, kit.MotionDisabled(ctl.host.Motion(), c))
+	kit.ApplyTouchPressScale(c, btn, .92, still)
 	btn.Children(func() { kit.ScreenIcon.StandardView(c, tone) })
-	kit.BindTouchClick(c, btn, func() {
-		ctl.host.TouchHapticSelection(c)
-		ctl.SetProfileOpen(!ctl.profileOpen)
-	})
+	kit.BindTouchClick(c, btn, toggle)
 }
 
 // usedScreen is the screen a Bot, or the user in its place, works on now.

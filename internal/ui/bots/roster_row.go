@@ -52,7 +52,7 @@ func (r *roster) spoken(e agentchat.BotEntry) string {
 	if line := r.ctl.statusLine(r.tx, e); line != "" && !slices.Contains(parts, line) {
 		parts = append(parts, line)
 	}
-	return strings.Join(parts, ", ")
+	return strings.Join(parts, r.tx.ListSeparator())
 }
 
 // entry makes el the way into a Bot's chat, with its menu and its dragging.

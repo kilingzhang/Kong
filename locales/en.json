@@ -9479,7 +9479,7 @@
   "botsLookingAt": "Looking at {site}",
   "@botsLookingAt": {"placeholders": {"site": {"type": "String"}}},
   "botsPresenceWorking": "Working",
-  "botsPresenceWaiting": "Waiting for you",
+  "botsPresenceNoRush": "Whenever you have a moment",
   "botsComputerOffline": "This computer is offline.",
   "botsYourComputer": "Your computer",
   "botsHostAsleep": "{host} is offline",

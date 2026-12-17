@@ -338,11 +338,11 @@ func (s *Service) connectOrReady(b agentproto.Bot, a agentproto.BotApp, accountI
 			CreatedAtMs: s.currentTime().UnixMilli(),
 			Bot:         &agentproto.BotEventDetail{BotID: b.ID, Connect: &agentproto.BotConnectCard{AppID: a.ID, AccountID: accountID, Name: a.Name, CatalogID: a.CatalogID}},
 		})
-		s.waitForApp(b, a.ID, accountID)
+		s.waitForApp(b, a, accountID)
 		if !s.TurnUserDirected(b.ChatSessionID) {
 			s.noteBotMessage(b, botMessageNote{text: locales.In(b.Language).BotsAppConnectNote(a.Name), unread: true, tell: true})
 		}
-		out["note"] = "The user sees a Connect card below your message. Say in a sentence what you will do once they signed in, then end your turn. You go on when they have."
+		out["note"] = "The user sees a Connect card below your message, to sign in. " + workOnWithout
 	}
 	return json.Marshal(out)
 }
@@ -402,7 +402,7 @@ func (s *Service) HandleBotAppCall(ctx context.Context, sessionID string, raw js
 		if err := s.addBotDraft(b, c); err != nil {
 			return nil, err
 		}
-		return json.Marshal(map[string]any{"state": "draft", "note": "Not sent. The user sees it as a draft below your message, can change it, and sends or discards it. Do not send it another way. You hear what they did with their next message."})
+		return json.Marshal(map[string]any{"state": "draft", "note": "Not sent. The user sees it as a draft below your message, can change it, and sends or discards it. Do not send it another way, and go on with everything else. You hear what they did with their next message."})
 	}
 	inputs, _, err := s.fillInFiles(c.Arguments)
 	if err != nil {

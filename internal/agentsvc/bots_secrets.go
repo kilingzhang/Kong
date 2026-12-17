@@ -102,13 +102,13 @@ func (s *Service) HandleSecretRequest(sessionID string, raw json.RawMessage) (js
 		return nil, err
 	}
 	if waiting {
-		return json.Marshal(map[string]any{"state": "waiting", "note": "The card is in your chat already. End your turn; you go on when the user has saved it."})
+		return json.Marshal(map[string]any{"state": "waiting", "note": "The card is in your chat already. " + workOnWithout})
 	}
 	s.emitSecretAsk(b, ask)
 	if !s.TurnUserDirected(b.ChatSessionID) {
 		s.noteBotMessage(b, botMessageNote{text: locales.In(b.Language).BotsSecretAskNote(ask.Name), unread: true, tell: true})
 	}
-	return json.Marshal(map[string]any{"state": "waiting", "note": "The user sees a card below your message to enter it. Say in a sentence where they find the key and what you will do with it, then end your turn. You go on when they have saved it."})
+	return json.Marshal(map[string]any{"state": "waiting", "note": "The user sees a card below your message to enter it. Tell them where they find it. " + workOnWithout})
 }
 
 func (s *Service) emitSecretAsk(b agentproto.Bot, ask agentproto.BotSecretAsk) {

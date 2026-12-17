@@ -12,7 +12,7 @@ import (
 )
 
 // The end of a bot's chat: what it wants from the user, the bot itself while it
-// is busy or waits for them, and a few things to say in a chat that has just begun.
+// is busy or has something for them, and a few things to say in a chat that has just begun.
 
 // botWordStays is how long a word about what the bot does stays at least, so
 // quick steps do not make it flicker.
@@ -57,7 +57,7 @@ func (a *Controller) renderBotChatEnd(c *ui.Context, rc *chatPaneRenderCtx) {
 func botWord(tx locales.Messages, doing BotPresence, busy, waits bool) (string, pixelart.BotMood) {
 	switch {
 	case waits && !busy && doing == BotIdle:
-		return tx.BotsPresenceWaiting(), pixelart.BotNeedsYou
+		return tx.BotsPresenceNoRush(), pixelart.BotNeedsYou
 	case doing == BotWrites:
 		return "", pixelart.BotAtRest
 	case doing == BotLooks:
@@ -88,7 +88,7 @@ func (a *Controller) renderBotPresence(c *ui.Context, rc *chatPaneRenderCtx) {
 	if mood == pixelart.BotNeedsYou {
 		gap = 15 // the mark stands beside the face
 	}
-	row := ui.ButtonBase(c.Key("bot-presence-"+rc.Blk.ID)).Margin(kit.BotTurnGap, 0, 0, 0).Padding(2, 10, 2, 0).Radius(12).Gap(gap).
+	row := ui.ButtonBase(c.Key("bot-presence-"+rc.Blk.ID)).Padding(7, 10, 2, 0).Radius(12).Gap(gap).
 		AlignItems(ui.Center).AlignSelf(ui.Start).MinWidth(0).MaxWidthPercent(100).Shrink(0).Label(word).Tooltip(rc.Tx.BotsProfileOpen(e.Name))
 	type shown struct {
 		word  string
@@ -162,8 +162,7 @@ func botChatPastFirstRun(sv *SessionView) bool {
 }
 
 // renderBotSuggestions offers things to say under the main bot's hello until
-// the user first writes, on their side, as they are theirs to say. They wait
-// while it works, as a click would steer it.
+// the user first writes. They wait while it works, as a click would steer it.
 func (a *Controller) renderBotSuggestions(c *ui.Context, rc *chatPaneRenderCtx) {
 	if e, ok := a.Host.Bots().FindByChat(rc.Sess.ID); !ok || !e.Primary {
 		return
@@ -171,7 +170,7 @@ func (a *Controller) renderBotSuggestions(c *ui.Context, rc *chatPaneRenderCtx) 
 	if len(rc.Sv.PendingRequests) > 0 || rc.Sv.ActiveTurnID != "" || rc.Sess.HasActiveWork() || rc.flags.hasMobileOutbox || botChatPastFirstRun(rc.Sv) || !sideChatComposerEmpty(rc.Pv) {
 		return
 	}
-	row := ui.Row(c.Key("bot-chat-suggestions-"+rc.Sess.ID)).FillWidth().Wrap().Gap(7).Justify(ui.End).Padding(kit.BotTurnGap, kit.SpeakerSide+kit.SpeakerGap, 0, 0)
+	row := ui.Row(c.Key("bot-chat-suggestions-"+rc.Sess.ID)).FillWidth().Wrap().Gap(7).Justify(ui.Center).Padding(4, 0, 0, 0)
 	kit.FadeIn(c, row, a.Host.AgentMotionDisabled(c))
 	row.Children(func() {
 		for i, text := range botChatSuggestions(rc.Tx) {

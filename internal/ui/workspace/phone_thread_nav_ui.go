@@ -76,8 +76,9 @@ func (w *Controller) RenderPhoneThreadNavBar(c *ui.Context, bar ui.TitleBar, t *
 	navRow := ui.Row(c.Key("phone-thread-nav-bar")).FillWidth().Height(navH).Shrink(0).
 		Padding(topInset, rightPad, 0, leftPad).Gap(6).AlignItems(ui.Center)
 	if win.IsBots() {
-		// The chat's own color, so the name floats over what is said.
-		navRow.Background(p.Canvas)
+		// The chat's own color, so the name floats over what is said, and above
+		// the chat, which would cut off the shadows of the buttons.
+		navRow.Background(p.Canvas).ZIndex(1)
 	} else {
 		kit.ApplyMobileTopBarFrostedGlass(c, navRow, kit.PhonePageCanvas(t.Dark, p), w.IsDesktopPlatform(), kit.MobileGlassContextActive(c))
 	}

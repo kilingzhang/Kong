@@ -111,3 +111,14 @@ func TestEventOlderThanEveryTurnStandsAtItsTime(t *testing.T) {
 		t.Fatalf("got %v, want the event before the turns, not in the newest one", got)
 	}
 }
+
+// A turn that Kong's end cut off has no end of its own. What happens days
+// later is not part of it.
+func TestEventAfterACutOffTurnStaysWhereItHappened(t *testing.T) {
+	turns := []agentproto.HydrateTurn{pageTestTurn("cut", 1_000, 0), pageTestTurn("t9", 9_000, 9_900), pageTestTurn("t20", 20_000, 21_000)}
+	got := pageTestLayout(overlaySchedulerEventRecords([]persistedSchedulerEvent{pageTestEvent("in-cut", "", 4_000), pageTestEvent("allowed", "", 20_500)}, turns))
+	want := [][]string{{"cut", "in-cut"}, {"t9"}, {"t20", "allowed"}}
+	if !sameLayout(got, want) {
+		t.Errorf("got %v\nwant %v", got, want)
+	}
+}

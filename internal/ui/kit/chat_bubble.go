@@ -3,7 +3,8 @@ package kit
 import "github.com/egoist/mygo/ui"
 
 // The chat with a bot looks like a messenger: what the bot says on the left,
-// what the user says on the right, short lines for what happened in between.
+// what the user says on the right, and in the middle what nobody said: short
+// lines for what happened, and the cards the user answers.
 
 const (
 	// BotChatColumn is the width of the chat with a bot.
@@ -96,6 +97,7 @@ func PaintUserBubble(c *ui.Context, el ui.Element) {
 }
 
 // RenderBotCard is a raised card in the chat, for what needs more than words.
+// It stands in the middle of the chat, as wide as the chat on the phone.
 func RenderBotCard(c *ui.Context, key any) ui.Element {
 	t := c.Theme()
 	p := Colors(t.Dark)
@@ -103,7 +105,7 @@ func RenderBotCard(c *ui.Context, key any) ui.Element {
 	if t.Dark {
 		shadow = ui.RGBA(0, 0, 0, .22)
 	}
-	return ui.Column(c.Key(key)).FillWidth().MaxWidth(BotCardWidth).MinWidth(0).Radius(17).
+	return ui.Column(c.Key(key)).FillWidth().MaxWidth(BotCardWidth).AlignSelf(ui.Center).MinWidth(0).Radius(17).
 		Background(p.SurfaceRaised).Border(1, p.Border).Shadow(0, 3, 12, 0, shadow).Clip()
 }
 

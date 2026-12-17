@@ -23,9 +23,7 @@ import (
 
 const (
 	botDeviceCallWait = 40 * time.Second
-	// botDeviceAskKeep is how long after its card a bot still goes on by itself.
-	botDeviceAskKeep = time.Hour
-	maxBotDeviceAsks = 20
+	maxBotDeviceAsks  = 20
 	// maxBotDeviceResult caps what a device's answer adds to the bot's context.
 	maxBotDeviceResult = 48 << 10
 )
@@ -173,7 +171,7 @@ func (s *Service) askForDeviceApp(b agentproto.Bot, p botPresence, app string) (
 	m.mu.Lock()
 	shown := false
 	list := slices.DeleteFunc(slices.Clone(m.meta.DeviceAsks), func(a botDeviceAsk) bool {
-		if now-a.CreatedAtMs > botDeviceAskKeep.Milliseconds() {
+		if now-a.CreatedAtMs > botWaitKeep.Milliseconds() {
 			return true
 		}
 		shown = shown || a.BotID == b.ID && a.App == app && a.ClientID == p.ClientID
@@ -188,7 +186,7 @@ func (s *Service) askForDeviceApp(b agentproto.Bot, p botPresence, app string) (
 	if !shown {
 		s.emitDeviceAsk(b, ask.BotDeviceAsk)
 	}
-	return json.Marshal(map[string]any{"state": "waiting", "device": p.Device, "note": "The user has not allowed this yet. They see a card below your message, to allow it on that device. Say so in a sentence, then end your turn. You go on when they have."})
+	return json.Marshal(map[string]any{"state": "waiting", "device": p.Device, "note": "The user has not allowed this yet. They see a card below your message, to allow it on that device. " + workOnWithout})
 }
 
 func (s *Service) emitDeviceAsk(b agentproto.Bot, ask agentproto.BotDeviceAsk) {
@@ -231,10 +229,8 @@ func (s *Service) deviceAppsAllowed(p agentproto.BotPresenceInput) {
 		}
 		a.Allowed = true
 		s.emitDeviceAsk(b, a.BotDeviceAsk)
-		if s.currentTime().UnixMilli()-a.CreatedAtMs <= botDeviceAskKeep.Milliseconds() {
-			tx := locales.In(b.Language)
-			s.botGoesOn(ctx, b, a.ID, a.CreatedAtMs, tx.BotsDeviceAllowedMessage(tx.DeviceApp(a.App), a.Device))
-		}
+		tx := locales.In(b.Language)
+		s.botGoesOn(ctx, b, a.ID, a.CreatedAtMs, tx.BotsDeviceAllowedMessage(tx.DeviceApp(a.App), a.Device))
 	}
 }
 

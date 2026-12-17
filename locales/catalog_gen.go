@@ -51134,14 +51134,14 @@ func (msgs Messages) BotsPresenceWorking() string {
 	return Catalog.Format(msgs.locale, "botsPresenceWorking", nil)
 }
 
-// BotsPresenceWaiting says "Waiting for you"
+// BotsPresenceNoRush says "Whenever you have a moment"
 // in the language the app shows.
-func BotsPresenceWaiting() string { return In(i18n.Locale()).BotsPresenceWaiting() }
+func BotsPresenceNoRush() string { return In(i18n.Locale()).BotsPresenceNoRush() }
 
-// BotsPresenceWaiting says "Waiting for you"
+// BotsPresenceNoRush says "Whenever you have a moment"
 // in the language of msgs.
-func (msgs Messages) BotsPresenceWaiting() string {
-	return Catalog.Format(msgs.locale, "botsPresenceWaiting", nil)
+func (msgs Messages) BotsPresenceNoRush() string {
+	return Catalog.Format(msgs.locale, "botsPresenceNoRush", nil)
 }
 
 // BotsComputerOffline says "This computer is offline."
