@@ -27,6 +27,7 @@ type mockACPPeer struct {
 	loadHandler       func(peer *mockACPPeerConn, sessionID string)
 	authHandler       func(peer *mockACPPeerConn, methodID string, spec agentproto.AntigravitySpawnSpec) error
 	authResult        map[string]any
+	quotaResult       any
 	initCapabilities  map[string]any
 	models            []agyConfigChoice
 	effortsByModel    map[string][]agyConfigChoice
@@ -491,6 +492,16 @@ func (c *mockACPPeerConn) dispatch(_ context.Context, id *int64, method string, 
 			}
 		}
 		reply(map[string]any{"stopReason": stopReason}, nil)
+
+	case antigravityQuotaMethod:
+		c.peer.mu.Lock()
+		qr := c.peer.quotaResult
+		c.peer.mu.Unlock()
+		if qr == nil {
+			reply(nil, &agyRPCError{Code: -32601, Message: "method not found"})
+			return
+		}
+		reply(qr, nil)
 	}
 }
 

@@ -15,49 +15,163 @@ type limitWinKeyEntry struct {
 	label string
 }
 
-func deduplicateHostLimitAccounts(raw []HostLimitAccount) (map[ProviderKind][]HostLimitAccount, map[ProviderKind][]string, map[ProviderKind][]string, map[string]string) {
-	resolveKey := newAccountKeyResolver(raw)
+type mergedLimitEntry struct {
+	dedupKey       string
+	primary        HostLimitAccount
+	primaryTS      int64
+	serverLabels   []string
+	serverIDSeen   map[string]bool
+	planType       string
+	planTS         int64
+	hasPlan        bool
+	resetCredits   *ResetCredits
+	resetCreditsTS int64
+	resetServerID  string
+	resetAcctKey   string
+	hubRedeem      *HostLimitAccount
+	hubRedeemTS    int64
+	credits        *AccountCredits
+	creditsTS      int64
+	email          string
+	workspaceID    string
+	workspaceName  string
+	authMode       string
+	sourceLabel    string
+	redeemable     bool
+	subSharing     bool
+}
 
-	type mergedLimitEntry struct {
-		dedupKey       string
-		primary        HostLimitAccount
-		primaryTS      int64
-		serverLabels   []string
-		serverIDSeen   map[string]bool
-		planType       string
-		planTS         int64
-		hasPlan        bool
-		resetCredits   *ResetCredits
-		resetCreditsTS int64
-		resetServerID  string
-		resetAcctKey   string
-		hubRedeem      *HostLimitAccount
-		hubRedeemTS    int64
-		credits        *AccountCredits
-		creditsTS      int64
-		email          string
-		workspaceID    string
-		workspaceName  string
-		authMode       string
-		sourceLabel    string
-		redeemable     bool
-		subSharing     bool
+func (e *mergedLimitEntry) absorb(item HostLimitAccount, ts int64) {
+	if ts > e.primaryTS {
+		e.primary = item
+		e.primaryTS = ts
 	}
 
+	// Track all native hosts where this account is signed in (matching T3 Code environments[]).
+	if item.Account.SourceID == "" {
+		if !e.serverIDSeen[item.ServerID] {
+			e.serverIDSeen[item.ServerID] = true
+			if lbl := strings.TrimSpace(item.ServerLabel); lbl != "" {
+				e.serverLabels = append(e.serverLabels, lbl)
+			}
+		}
+	} else if e.sourceLabel == "" && strings.TrimSpace(item.Account.SourceLabel) != "" {
+		e.sourceLabel = strings.TrimSpace(item.Account.SourceLabel)
+	}
+
+	// Prefer hub redemption to clear routing cooldown too; displayed balance still follows freshest read.
+	if item.Account.SourceID != "" && item.Account.Redeemable {
+		if e.hubRedeem == nil || ts > e.hubRedeemTS {
+			cp := item
+			e.hubRedeem = &cp
+			e.hubRedeemTS = ts
+		}
+	}
+	if item.Account.ResetCredits != nil {
+		if e.resetCredits == nil || ts > e.resetCreditsTS {
+			e.resetCredits = item.Account.ResetCredits
+			e.resetCreditsTS = ts
+			e.resetServerID = item.ServerID
+			e.resetAcctKey = item.Account.AccountKey
+		}
+	}
+	if item.Account.Credits != nil {
+		if e.credits == nil || ts > e.creditsTS {
+			e.credits = item.Account.Credits
+			e.creditsTS = ts
+		}
+	}
+	if pt := strings.TrimSpace(item.Account.PlanType); pt != "" {
+		if !e.hasPlan || ts > e.planTS {
+			e.planType = pt
+			e.planTS = ts
+			e.hasPlan = true
+		}
+	}
+	if e.email == "" && strings.TrimSpace(item.Account.Email) != "" {
+		e.email = strings.TrimSpace(item.Account.Email)
+	}
+	if e.workspaceID == "" && strings.TrimSpace(item.Account.WorkspaceID) != "" {
+		e.workspaceID = strings.TrimSpace(item.Account.WorkspaceID)
+	}
+	if e.workspaceName == "" && strings.TrimSpace(item.Account.WorkspaceName) != "" {
+		e.workspaceName = strings.TrimSpace(item.Account.WorkspaceName)
+	}
+	if e.authMode == "" && strings.TrimSpace(item.Account.AuthMode) != "" {
+		e.authMode = strings.TrimSpace(item.Account.AuthMode)
+	}
+	e.redeemable = e.redeemable || item.Account.Redeemable
+	e.subSharing = e.subSharing || item.Account.SubscriptionSharing
+}
+
+func (e *mergedLimitEntry) buildAccount() HostLimitAccount {
+	merged := e.primary
+	merged.ServerLabels = append([]string(nil), e.serverLabels...)
+	merged.Account.Email = e.email
+	merged.Account.WorkspaceID = e.workspaceID
+	merged.Account.WorkspaceName = e.workspaceName
+	if merged.Account.AuthMode == "" {
+		merged.Account.AuthMode = e.authMode
+	}
+	if e.hasPlan {
+		merged.Account.PlanType = e.planType
+	}
+	merged.Account.ResetCredits = e.resetCredits
+	merged.Account.Credits = e.credits
+	merged.Account.SubscriptionSharing = e.subSharing
+	merged.Account.Redeemable = e.redeemable
+
+	// Native host label takes precedence over hub-only "Via" label when signed in natively.
+	if len(e.serverLabels) > 0 {
+		merged.Account.SourceLabel = ""
+	} else {
+		merged.Account.SourceLabel = e.sourceLabel
+	}
+
+	// Route reset-credit redemption to hub when available, else to the host that supplied ResetCredits.
+	if e.hubRedeem != nil {
+		merged.RedeemServerID = e.hubRedeem.ServerID
+		merged.Account.SourceID = e.hubRedeem.Account.SourceID
+		merged.Account.SourceEndpoint = e.hubRedeem.Account.SourceEndpoint
+		merged.Account.HubAccountID = e.hubRedeem.Account.HubAccountID
+		merged.Account.Redeemable = true
+	} else if e.resetServerID != "" {
+		merged.RedeemServerID = e.resetServerID
+		if merged.Account.SourceID == "" && e.resetAcctKey != "" && merged.Account.AccountKey == "" {
+			merged.Account.AccountKey = e.resetAcctKey
+		}
+	} else {
+		merged.RedeemServerID = merged.ServerID
+	}
+	return merged
+}
+
+func deduplicateHostLimitAccounts(raw []HostLimitAccount) (map[ProviderKind][]HostLimitAccount, map[ProviderKind][]string, map[ProviderKind][]string, map[string]string) {
+	normRaw := make([]HostLimitAccount, len(raw))
+	for i, item := range raw {
+		item.Account = normalizeProviderAccountLimitForPool(item.Account)
+		normRaw[i] = item
+	}
+	resolvedKeys := resolveHostLimitAccountKeys(normRaw)
+
 	dedupedMap := make(map[string]*mergedLimitEntry)
-	dedupOrder := make([]string, 0, len(raw))
+	dedupOrder := make([]string, 0, len(normRaw))
 	errorsByDriver := make(map[ProviderKind][]string)
 	authByDriver := make(map[ProviderKind][]string)
-	var failedItems []HostLimitAccount
+	type indexedFailedItem struct {
+		idx  int
+		item HostLimitAccount
+	}
+	var failedItems []indexedFailedItem
 
-	for _, item := range raw {
+	for i, item := range normRaw {
 		if item.Account.UnavailableReason != "" && len(item.Account.Windows) == 0 && !item.Account.ZeroSpendCap && !HasDisplayableCredits(item.Account.Credits) {
 			if item.Account.Message != "" || item.Account.UnavailableReason == UnavailableReasonAuthRequired {
-				failedItems = append(failedItems, item)
+				failedItems = append(failedItems, indexedFailedItem{idx: i, item: item})
 			}
 			continue
 		}
-		k := resolveKey(item)
+		k := resolvedKeys[i]
 		ts := ParseTimeMs(item.Account.CheckedAt)
 		entry, exists := dedupedMap[k]
 		if !exists {
@@ -69,70 +183,13 @@ func deduplicateHostLimitAccounts(raw []HostLimitAccount) (map[ProviderKind][]Ho
 			}
 			dedupedMap[k] = entry
 			dedupOrder = append(dedupOrder, k)
-		} else if ts > entry.primaryTS {
-			entry.primary = item
-			entry.primaryTS = ts
 		}
-
-		// Track all native hosts where this account is signed in (matching T3 Code environments[]).
-		if item.Account.SourceID == "" {
-			if !entry.serverIDSeen[item.ServerID] {
-				entry.serverIDSeen[item.ServerID] = true
-				if lbl := strings.TrimSpace(item.ServerLabel); lbl != "" {
-					entry.serverLabels = append(entry.serverLabels, lbl)
-				}
-			}
-		} else if entry.sourceLabel == "" && strings.TrimSpace(item.Account.SourceLabel) != "" {
-			entry.sourceLabel = strings.TrimSpace(item.Account.SourceLabel)
-		}
-
-		// Prefer hub redemption to clear routing cooldown too; displayed balance still follows freshest read.
-		if item.Account.SourceID != "" && item.Account.Redeemable {
-			if entry.hubRedeem == nil || ts > entry.hubRedeemTS {
-				cp := item
-				entry.hubRedeem = &cp
-				entry.hubRedeemTS = ts
-			}
-		}
-		if item.Account.ResetCredits != nil {
-			if entry.resetCredits == nil || ts > entry.resetCreditsTS {
-				entry.resetCredits = item.Account.ResetCredits
-				entry.resetCreditsTS = ts
-				entry.resetServerID = item.ServerID
-				entry.resetAcctKey = item.Account.AccountKey
-			}
-		}
-		if item.Account.Credits != nil {
-			if entry.credits == nil || ts > entry.creditsTS {
-				entry.credits = item.Account.Credits
-				entry.creditsTS = ts
-			}
-		}
-		if pt := strings.TrimSpace(item.Account.PlanType); pt != "" {
-			if !entry.hasPlan || ts > entry.planTS {
-				entry.planType = pt
-				entry.planTS = ts
-				entry.hasPlan = true
-			}
-		}
-		if entry.email == "" && strings.TrimSpace(item.Account.Email) != "" {
-			entry.email = strings.TrimSpace(item.Account.Email)
-		}
-		if entry.workspaceID == "" && strings.TrimSpace(item.Account.WorkspaceID) != "" {
-			entry.workspaceID = strings.TrimSpace(item.Account.WorkspaceID)
-		}
-		if entry.workspaceName == "" && strings.TrimSpace(item.Account.WorkspaceName) != "" {
-			entry.workspaceName = strings.TrimSpace(item.Account.WorkspaceName)
-		}
-		if entry.authMode == "" && strings.TrimSpace(item.Account.AuthMode) != "" {
-			entry.authMode = strings.TrimSpace(item.Account.AuthMode)
-		}
-		entry.redeemable = entry.redeemable || item.Account.Redeemable
-		entry.subSharing = entry.subSharing || item.Account.SubscriptionSharing
+		entry.absorb(item, ts)
 	}
 
-	for _, item := range failedItems {
-		k := resolveKey(item)
+	for _, failed := range failedItems {
+		item := failed.item
+		k := resolvedKeys[failed.idx]
 		if _, satisfied := dedupedMap[k]; satisfied {
 			continue
 		}
@@ -147,45 +204,7 @@ func deduplicateHostLimitAccounts(raw []HostLimitAccount) (map[ProviderKind][]Ho
 	dedupKeyByHost := make(map[string]string, len(dedupedMap))
 	for _, k := range dedupOrder {
 		e := dedupedMap[k]
-		merged := e.primary
-		merged.ServerLabels = append([]string(nil), e.serverLabels...)
-		merged.Account.Email = e.email
-		merged.Account.WorkspaceID = e.workspaceID
-		merged.Account.WorkspaceName = e.workspaceName
-		if merged.Account.AuthMode == "" {
-			merged.Account.AuthMode = e.authMode
-		}
-		if e.hasPlan {
-			merged.Account.PlanType = e.planType
-		}
-		merged.Account.ResetCredits = e.resetCredits
-		merged.Account.Credits = e.credits
-		merged.Account.SubscriptionSharing = e.subSharing
-		merged.Account.Redeemable = e.redeemable
-
-		// Native host label takes precedence over hub-only "Via" label when signed in natively.
-		if len(e.serverLabels) > 0 {
-			merged.Account.SourceLabel = ""
-		} else {
-			merged.Account.SourceLabel = e.sourceLabel
-		}
-
-		// Route reset-credit redemption to hub when available, else to the host that supplied ResetCredits.
-		if e.hubRedeem != nil {
-			merged.RedeemServerID = e.hubRedeem.ServerID
-			merged.Account.SourceID = e.hubRedeem.Account.SourceID
-			merged.Account.SourceEndpoint = e.hubRedeem.Account.SourceEndpoint
-			merged.Account.HubAccountID = e.hubRedeem.Account.HubAccountID
-			merged.Account.Redeemable = true
-		} else if e.resetServerID != "" {
-			merged.RedeemServerID = e.resetServerID
-			if merged.Account.SourceID == "" && e.resetAcctKey != "" && merged.Account.AccountKey == "" {
-				merged.Account.AccountKey = e.resetAcctKey
-			}
-		} else {
-			merged.RedeemServerID = merged.ServerID
-		}
-
+		merged := e.buildAccount()
 		dedupKeyByHost[merged.ServerID+"|"+merged.Account.AccountKey+"|"+string(merged.Account.Driver)] = e.dedupKey
 		byDriver[merged.Account.Driver] = append(byDriver[merged.Account.Driver], merged)
 	}

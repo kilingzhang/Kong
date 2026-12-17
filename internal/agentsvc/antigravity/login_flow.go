@@ -586,7 +586,10 @@ func (d *Driver) refreshModels(ctx context.Context) (agentproto.AntigravityStatu
 
 	models, slash, probeSessID := d.discoverModelsOnDisposableClient(refreshCtx, client, probeCwd)
 	if client.SupportsQuota() && isAntigravitySubscriptionMethod(authCfg.Method) {
-		if lim, ok := d.probeAntigravityQuotaViaClient(refreshCtx, client, authCfg.Method, authRes.TierName(), true); ok {
+		d.agy.rt.mu.Lock()
+		email, planType := d.antigravityQuotaIdentityLocked(authRes.TierName())
+		d.agy.rt.mu.Unlock()
+		if lim, ok := d.probeAntigravityQuotaViaClient(refreshCtx, client, authCfg.Method, email, planType, true); ok {
 			d.recordCachedAntigravityQuota(lim)
 		}
 	}

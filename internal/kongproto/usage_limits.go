@@ -267,9 +267,62 @@ func ComputePace(usedPercent float64, windowDurationMins int64, resetsAt string,
 	}
 }
 
+// ValidEmailAddress returns raw trimmed if it looks like an email address, or "".
+func ValidEmailAddress(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return ""
+	}
+	at := strings.IndexByte(s, '@')
+	if at <= 0 || at == len(s)-1 {
+		return ""
+	}
+	if strings.IndexByte(s[at+1:], '@') >= 0 {
+		return ""
+	}
+	return s
+}
+
+// AntigravityPlanLabel returns raw trimmed if it represents a subscription tier/plan label
+// rather than an email address or generic account placeholder.
+func AntigravityPlanLabel(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || ValidEmailAddress(trimmed) != "" {
+		return ""
+	}
+	switch strings.ToLower(trimmed) {
+	case "google account", "gemini enterprise", "gemini api key", "google cloud api key":
+		return ""
+	default:
+		return trimmed
+	}
+}
+
+// normalizeProviderAccountLimitForPool strips non-email display labels (such as Antigravity
+// tier names like "Google AI Ultra") from Email and promotes tier names to PlanType when unset.
+func normalizeProviderAccountLimitForPool(acct ProviderAccountLimits) ProviderAccountLimits {
+	if acct.Driver != ProviderAntigravity {
+		return acct
+	}
+	email := strings.TrimSpace(acct.Email)
+	if email != "" && ValidEmailAddress(email) == "" {
+		if strings.TrimSpace(acct.PlanType) == "" {
+			if plan := AntigravityPlanLabel(email); plan != "" {
+				acct.PlanType = plan
+			}
+		}
+		acct.Email = ""
+	} else {
+		acct.Email = email
+	}
+	return acct
+}
+
 func isGenericFallbackAccountKey(key string) bool {
 	switch strings.ToLower(strings.TrimSpace(key)) {
-	case "", "codex-default", "claude-default", "claude:default", "default":
+	case "", "codex-default", "claude-default", "claude:default", "default",
+		"antigravity-oauth-personal", "antigravity-oauth-business",
+		"antigravity-gemini-api-key", "antigravity-agent-platform", "antigravity-default":
 		return true
 	default:
 		return false
@@ -314,10 +367,57 @@ func hubIdentity(serverID, sourceID, endpoint string) string {
 	return serverID + ":" + sourceID
 }
 
-// newAccountKeyResolver builds a T3 Code-aligned two-pass identity resolver across all raw reports
-// (including unreadable logins) so single-workspace accounts merge cleanly while multi-workspace
-// accounts under the same email stay distinct.
-func newAccountKeyResolver(raw []HostLimitAccount) func(HostLimitAccount) string {
+func antigravityWindowsMatchAccount(a, b ProviderAccountLimits) bool {
+	if a.Driver != ProviderAntigravity || b.Driver != ProviderAntigravity {
+		return false
+	}
+	if amA, amB := strings.TrimSpace(a.AuthMode), strings.TrimSpace(b.AuthMode); amA != "" && amB != "" && !strings.EqualFold(amA, amB) {
+		return false
+	}
+	if ptA, ptB := strings.TrimSpace(a.PlanType), strings.TrimSpace(b.PlanType); ptA != "" && ptB != "" && !strings.EqualFold(ptA, ptB) {
+		return false
+	}
+	if len(a.Windows) == 0 || len(b.Windows) == 0 {
+		return false
+	}
+	bByID := make(map[string]LimitWindow, len(b.Windows))
+	for _, w := range b.Windows {
+		if w.ID != "" {
+			bByID[w.ID] = w
+		}
+	}
+	activeResetMatches := 0
+	for _, wa := range a.Windows {
+		wb, ok := bByID[wa.ID]
+		if !ok {
+			continue
+		}
+		if wa.Kind != wb.Kind {
+			return false
+		}
+		raMs := ParseTimeMs(wa.ResetsAt)
+		rbMs := ParseTimeMs(wb.ResetsAt)
+		if raMs > 0 && rbMs > 0 {
+			diff := raMs - rbMs
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 60_000 {
+				return false
+			}
+			if wa.UsedPercent > 0 && wb.UsedPercent > 0 && diff <= 5_000 {
+				activeResetMatches++
+			}
+		}
+	}
+	return activeResetMatches > 0
+}
+
+// resolveHostLimitAccountKeys builds a T3 Code-aligned multi-pass identity resolver across all
+// normalized raw reports (including unreadable logins) so single-workspace accounts merge cleanly,
+// multi-workspace accounts under the same email stay distinct, and email-less Antigravity reports
+// merge when their active quota reset windows unambiguously identify the same account.
+func resolveHostLimitAccountKeys(raw []HostLimitAccount) []string {
 	workspacesByBase := make(map[string]map[string]struct{})
 	for _, item := range raw {
 		base := baseAccountKey(item.Account)
@@ -329,7 +429,7 @@ func newAccountKeyResolver(raw []HostLimitAccount) func(HostLimitAccount) string
 			workspacesByBase[base][ws] = struct{}{}
 		}
 	}
-	return func(item HostLimitAccount) string {
+	directKey := func(item HostLimitAccount) string {
 		if base := baseAccountKey(item.Account); base != "" {
 			ws := strings.ToLower(strings.TrimSpace(item.Account.WorkspaceID))
 			if ws != "" {
@@ -363,6 +463,83 @@ func newAccountKeyResolver(raw []HostLimitAccount) func(HostLimitAccount) string
 		}
 		return string(item.Account.Driver) + ":host:" + item.ServerID + ":" + key
 	}
+
+	keys := make([]string, len(raw))
+	var identifiedAgy []int
+	var anonAgy []int
+	for i, item := range raw {
+		keys[i] = directKey(item)
+		if item.Account.Driver != ProviderAntigravity || item.Account.SourceID != "" || len(item.Account.Windows) == 0 {
+			continue
+		}
+		if baseAccountKey(item.Account) != "" {
+			identifiedAgy = append(identifiedAgy, i)
+		} else if isGenericFallbackAccountKey(item.Account.AccountKey) {
+			anonAgy = append(anonAgy, i)
+		}
+	}
+
+	if len(anonAgy) == 0 {
+		return keys
+	}
+
+	var unmatchedAnon []int
+	for _, i := range anonAgy {
+		matchedKeys := make(map[string]struct{})
+		for _, j := range identifiedAgy {
+			if antigravityWindowsMatchAccount(raw[i].Account, raw[j].Account) {
+				matchedKeys[keys[j]] = struct{}{}
+			}
+		}
+		if len(matchedKeys) == 1 {
+			for only := range matchedKeys {
+				keys[i] = only
+			}
+			continue
+		}
+		if len(matchedKeys) == 0 {
+			unmatchedAnon = append(unmatchedAnon, i)
+		}
+	}
+
+	if len(unmatchedAnon) > 1 {
+		sort.SliceStable(unmatchedAnon, func(a, b int) bool {
+			return keys[unmatchedAnon[a]] < keys[unmatchedAnon[b]]
+		})
+		type anonCluster struct {
+			key     string
+			members []int
+		}
+		var clusters []anonCluster
+		for _, idx := range unmatchedAnon {
+			matchClusterIdx := -1
+			ambiguous := false
+			for ci := range clusters {
+				allMatch := true
+				for _, mIdx := range clusters[ci].members {
+					if !antigravityWindowsMatchAccount(raw[idx].Account, raw[mIdx].Account) {
+						allMatch = false
+						break
+					}
+				}
+				if allMatch {
+					if matchClusterIdx >= 0 {
+						ambiguous = true
+						break
+					}
+					matchClusterIdx = ci
+				}
+			}
+			if ambiguous || matchClusterIdx < 0 {
+				clusters = append(clusters, anonCluster{key: keys[idx], members: []int{idx}})
+				continue
+			}
+			clusters[matchClusterIdx].members = append(clusters[matchClusterIdx].members, idx)
+			keys[idx] = clusters[matchClusterIdx].key
+		}
+	}
+
+	return keys
 }
 
 func planCapacityWeight(driver ProviderKind, planType string, kind LimitWindowKind) (float64, bool) {
@@ -703,7 +880,8 @@ func isStaleProviderAccountLimit(cur, next ProviderAccountLimits) bool {
 }
 
 func mergeProviderAccountLimitMeta(prev, next ProviderAccountLimits) ProviderAccountLimits {
-	out := CloneProviderAccountLimit(next)
+	prev = normalizeProviderAccountLimitForPool(prev)
+	out := normalizeProviderAccountLimitForPool(CloneProviderAccountLimit(next))
 	if out.ResetCredits == nil && prev.ResetCredits != nil {
 		cp := *prev.ResetCredits
 		if len(prev.ResetCredits.Options) > 0 {
@@ -756,6 +934,7 @@ func UpsertProviderAccountLimit(accounts []ProviderAccountLimits, acct ProviderA
 	if acct.Driver == "" {
 		return accounts, false
 	}
+	acct = normalizeProviderAccountLimitForPool(acct)
 	wsCompatible := func(aWS, bWS string) bool {
 		aWS = strings.TrimSpace(aWS)
 		bWS = strings.TrimSpace(bWS)
@@ -766,7 +945,7 @@ func UpsertProviderAccountLimit(accounts []ProviderAccountLimits, acct ProviderA
 			strings.TrimSpace(cur.HubAccountID) == strings.TrimSpace(next.HubAccountID)
 	}
 	for i := range accounts {
-		cur := accounts[i]
+		cur := normalizeProviderAccountLimitForPool(accounts[i])
 		if cur.Driver != acct.Driver || !wsCompatible(cur.WorkspaceID, acct.WorkspaceID) || !sameSource(cur, acct) {
 			continue
 		}

@@ -544,4 +544,194 @@ func TestUpsertAndCloneProviderAccountLimits(t *testing.T) {
 	if res, ok := UpsertProviderAccountLimit(nil, ProviderAccountLimits{Driver: ProviderCodex, AccountKey: "codex-default"}); ok || len(res) != 0 {
 		t.Fatalf("expected bare codex-default without existing account to be skipped, ok=%v res=%+v", ok, res)
 	}
+
+	// Antigravity legacy non-email label ("Google AI Ultra") is promoted to PlanType without clobbering real email.
+	agyEmail := ProviderAccountLimits{
+		Driver:     ProviderAntigravity,
+		AccountKey: "antigravity-oauth-personal",
+		Email:      "hedev@gmail.com",
+		AuthMode:   "oauth-personal",
+		CheckedAt:  baseTS.Format(time.RFC3339),
+		Windows:    []LimitWindow{{ID: "gemini-5h", UsedPercent: 10}},
+	}
+	agyTierOnly := ProviderAccountLimits{
+		Driver:     ProviderAntigravity,
+		AccountKey: "antigravity-oauth-personal",
+		Email:      "Google AI Ultra",
+		AuthMode:   "oauth-personal",
+		CheckedAt:  baseTS.Add(time.Minute).Format(time.RFC3339),
+		Windows:    []LimitWindow{{ID: "gemini-5h", UsedPercent: 15}},
+	}
+	agyList, _ := UpsertProviderAccountLimit(nil, agyEmail)
+	agyList, updated = UpsertProviderAccountLimit(agyList, agyTierOnly)
+	if !updated || len(agyList) != 1 {
+		t.Fatalf("expected Antigravity upsert merge, updated=%v len=%d", updated, len(agyList))
+	}
+	if agyList[0].Email != "hedev@gmail.com" || agyList[0].PlanType != "Google AI Ultra" || agyList[0].Windows[0].UsedPercent != 15 {
+		t.Fatalf("expected email preserved and tier moved to PlanType, got %+v", agyList[0])
+	}
+}
+
+func TestCollectLimitPoolsAntigravityDedup(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 22, 0, 0, time.UTC)
+	r5h := now.Add(35 * time.Minute).Format(time.RFC3339)
+	rWeek := now.Add(3*24*time.Hour + 9*time.Hour).Format(time.RFC3339)
+	r3pWeek := now.Add(24 * time.Hour).Format(time.RFC3339)
+
+	makeWindows := func(g5hUsed float64, g5hReset string) []LimitWindow {
+		return []LimitWindow{
+			{ID: "gemini-5h", Kind: LimitWindowSession, Label: "Gemini · 5-hour", UsedPercent: g5hUsed, WindowDurationMins: 300, ResetsAt: g5hReset},
+			{ID: "gemini-weekly", Kind: LimitWindowWeekly, Label: "Gemini · Weekly", UsedPercent: 54, WindowDurationMins: 10080, ResetsAt: rWeek},
+			{ID: "3p-5h", Kind: LimitWindowSession, Label: "Claude & GPT (shared) · 5-hour", UsedPercent: 0, WindowDurationMins: 300},
+			{ID: "3p-weekly", Kind: LimitWindowWeekly, Label: "Claude & GPT (shared) · Weekly", UsedPercent: 68, WindowDurationMins: 10080, ResetsAt: r3pWeek},
+		}
+	}
+
+	t.Run("merges email account with legacy Google AI Ultra or email-less keychain host sharing active resets", func(t *testing.T) {
+		raw := []HostLimitAccount{
+			{
+				ServerID:    "mac",
+				ServerLabel: "MacBook",
+				Account: ProviderAccountLimits{
+					Driver:     ProviderAntigravity,
+					AccountKey: "antigravity-oauth-personal",
+					Email:      "Google AI Ultra",
+					AuthMode:   "oauth-personal",
+					CheckedAt:  now.Format(time.RFC3339),
+					Windows:    makeWindows(10, r5h),
+				},
+			},
+			{
+				ServerID:    "linux",
+				ServerLabel: "Linux",
+				Account: ProviderAccountLimits{
+					Driver:     ProviderAntigravity,
+					AccountKey: "antigravity-oauth-personal",
+					Email:      "hedev@gmail.com",
+					AuthMode:   "oauth-personal",
+					CheckedAt:  now.Add(-30 * time.Second).Format(time.RFC3339),
+					Windows:    makeWindows(10, r5h),
+				},
+			},
+		}
+		pools := CollectLimitPools(raw, now)
+		if len(pools) != 1 || len(pools[0].Accounts) != 1 {
+			t.Fatalf("expected 1 merged Antigravity account, got %+v", pools)
+		}
+		seg := pools[0].Windows[0].Segments[0]
+		if seg.Email != "hedev@gmail.com" || seg.PlanType != "Google AI Ultra" {
+			t.Fatalf("expected Email=hedev@gmail.com and PlanType='Google AI Ultra', got %+v", seg)
+		}
+		if got := strings.Join(seg.ServerLabels, ", "); got != "MacBook, Linux" {
+			t.Fatalf("ServerLabels = %q, want %q", got, "MacBook, Linux")
+		}
+	})
+
+	t.Run("merges two email-less keychain hosts with matching active windows and keeps distinct accounts separate", func(t *testing.T) {
+		rOther5h := now.Add(2 * time.Hour).Format(time.RFC3339)
+		rOtherWeek := now.Add(5 * 24 * time.Hour).Format(time.RFC3339)
+		raw := []HostLimitAccount{
+			{
+				ServerID:    "mac-1",
+				ServerLabel: "Mac 1",
+				Account: ProviderAccountLimits{
+					Driver:     ProviderAntigravity,
+					AccountKey: "antigravity-oauth-personal",
+					PlanType:   "Google AI Ultra",
+					AuthMode:   "oauth-personal",
+					CheckedAt:  now.Format(time.RFC3339),
+					Windows:    makeWindows(10, r5h),
+				},
+			},
+			{
+				ServerID:    "mac-2",
+				ServerLabel: "Mac 2",
+				Account: ProviderAccountLimits{
+					Driver:     ProviderAntigravity,
+					AccountKey: "antigravity-oauth-personal",
+					PlanType:   "Google AI Ultra",
+					AuthMode:   "oauth-personal",
+					CheckedAt:  now.Add(2 * time.Second).Format(time.RFC3339),
+					Windows:    makeWindows(10, r5h),
+				},
+			},
+			{
+				ServerID:    "mac-3",
+				ServerLabel: "Mac 3",
+				Account: ProviderAccountLimits{
+					Driver:     ProviderAntigravity,
+					AccountKey: "antigravity-oauth-personal",
+					PlanType:   "Google AI Ultra",
+					AuthMode:   "oauth-personal",
+					CheckedAt:  now.Format(time.RFC3339),
+					Windows: []LimitWindow{
+						{ID: "gemini-5h", Kind: LimitWindowSession, Label: "Gemini · 5-hour", UsedPercent: 40, WindowDurationMins: 300, ResetsAt: rOther5h},
+						{ID: "gemini-weekly", Kind: LimitWindowWeekly, Label: "Gemini · Weekly", UsedPercent: 20, WindowDurationMins: 10080, ResetsAt: rOtherWeek},
+					},
+				},
+			},
+		}
+		pools := CollectLimitPools(raw, now)
+		if len(pools) != 1 || len(pools[0].Accounts) != 2 {
+			t.Fatalf("expected 2 Antigravity accounts (mac-1+mac-2 merged, mac-3 distinct), got %+v", pools)
+		}
+	})
+
+	t.Run("does not blindly merge untouched 100%% anonymous Antigravity accounts or distinct emails", func(t *testing.T) {
+		idleWin := []LimitWindow{
+			{ID: "gemini-5h", Kind: LimitWindowSession, Label: "Gemini · 5-hour", UsedPercent: 0, WindowDurationMins: 300},
+		}
+		raw := []HostLimitAccount{
+			{
+				ServerID:    "host-a",
+				ServerLabel: "Host A",
+				Account: ProviderAccountLimits{
+					Driver:     ProviderAntigravity,
+					AccountKey: "antigravity-oauth-personal",
+					AuthMode:   "oauth-personal",
+					CheckedAt:  now.Format(time.RFC3339),
+					Windows:    idleWin,
+				},
+			},
+			{
+				ServerID:    "host-b",
+				ServerLabel: "Host B",
+				Account: ProviderAccountLimits{
+					Driver:     ProviderAntigravity,
+					AccountKey: "antigravity-oauth-personal",
+					AuthMode:   "oauth-personal",
+					CheckedAt:  now.Format(time.RFC3339),
+					Windows:    idleWin,
+				},
+			},
+			{
+				ServerID:    "host-c",
+				ServerLabel: "Host C",
+				Account: ProviderAccountLimits{
+					Driver:     ProviderAntigravity,
+					AccountKey: "antigravity-oauth-personal",
+					Email:      "alice@gmail.com",
+					AuthMode:   "oauth-personal",
+					CheckedAt:  now.Format(time.RFC3339),
+					Windows:    makeWindows(10, r5h),
+				},
+			},
+			{
+				ServerID:    "host-d",
+				ServerLabel: "Host D",
+				Account: ProviderAccountLimits{
+					Driver:     ProviderAntigravity,
+					AccountKey: "antigravity-oauth-personal",
+					Email:      "bob@gmail.com",
+					AuthMode:   "oauth-personal",
+					CheckedAt:  now.Format(time.RFC3339),
+					Windows:    makeWindows(10, r5h),
+				},
+			},
+		}
+		pools := CollectLimitPools(raw, now)
+		if len(pools) != 1 || len(pools[0].Accounts) != 4 {
+			t.Fatalf("expected 4 distinct accounts (2 untouched anonymous + 2 distinct emails), got %d: %+v", len(pools[0].Accounts), pools[0].Accounts)
+		}
+	})
 }

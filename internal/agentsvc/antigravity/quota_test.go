@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
@@ -58,9 +59,12 @@ func TestAntigravityACPQuotaParsingAndLiveProbe(t *testing.T) {
 		},
 	}
 
-	got := parseAntigravityACPQuotaResponse(resp, agentproto.AntigravityAuthOAuthPersonal, "dev@example.com", now)
+	got := parseAntigravityACPQuotaResponse(resp, agentproto.AntigravityAuthOAuthPersonal, "dev@example.com", "Google AI Ultra", now)
 	if got.Driver != kongproto.ProviderAntigravity || got.UnavailableReason != "" {
 		t.Fatalf("unexpected quota snapshot header: %+v", got)
+	}
+	if got.Email != "dev@example.com" || got.PlanType != "Google AI Ultra" {
+		t.Fatalf("expected Email=dev@example.com and PlanType='Google AI Ultra', got %+v", got)
 	}
 	if len(got.Windows) != 3 {
 		t.Fatalf("expected 3 enabled windows, got %d (%+v)", len(got.Windows), got.Windows)
@@ -75,9 +79,91 @@ func TestAntigravityACPQuotaParsingAndLiveProbe(t *testing.T) {
 		t.Fatalf("expected near-exhausted positive remaining fraction < 100%%, got %+v", got.Windows[2])
 	}
 
-	unsup := parseAntigravityACPQuotaResponse(agyACPQuotaResponse{Supported: false}, agentproto.AntigravityAuthOAuthPersonal, "", now)
+	nonEmail := parseAntigravityACPQuotaResponse(resp, agentproto.AntigravityAuthOAuthPersonal, "Google AI Ultra", "Google AI Ultra", now)
+	if nonEmail.Email != "" || nonEmail.PlanType != "Google AI Ultra" {
+		t.Fatalf("expected non-email label excluded from Email and kept in PlanType, got %+v", nonEmail)
+	}
+
+	unsup := parseAntigravityACPQuotaResponse(agyACPQuotaResponse{Supported: false}, agentproto.AntigravityAuthOAuthPersonal, "", "", now)
 	if unsup.UnavailableReason != "unsupported" {
 		t.Fatalf("expected unsupported reason, got %+v", unsup)
+	}
+}
+
+func TestAntigravityQuotaIdentityAndRefreshModelsPreservesEmail(t *testing.T) {
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	peer.initCapabilities = map[string]any{
+		"_meta": map[string]any{
+			"antigravity": map[string]any{"quota": true},
+		},
+	}
+	peer.authResult = map[string]any{
+		"_meta": map[string]any{
+			"antigravity": map[string]any{
+				"tier": map[string]any{
+					"id":   "ultra",
+					"name": "Google AI Ultra",
+				},
+			},
+		},
+	}
+	rem := 0.9
+	peer.quotaResult = agyACPQuotaResponse{
+		Supported: true,
+		Groups: []agyACPQuotaGroup{{
+			DisplayName: "Gemini",
+			Buckets: []agyACPQuotaBucket{{
+				BucketID:          "gemini-5h",
+				Window:            "5h",
+				RemainingFraction: &rem,
+				ResetTime:         time.Now().Add(35 * time.Minute).UTC().Format(time.RFC3339),
+			}},
+		}},
+	}
+
+	svc, stateDir := setupIsolatedAntigravityService(t, peer, nil)
+	drv := mustAgyDriver(t, svc)
+
+	// 1. Keychain-style login without token file: TierName populates PlanType, Email stays empty.
+	if _, err := drv.startLogin(ctx); err != nil {
+		t.Fatalf("startLogin: %v", err)
+	}
+	if _, err := drv.refreshModels(ctx); err != nil {
+		t.Fatalf("refreshModels (keyring): %v", err)
+	}
+	cached := drv.CachedUsageLimits()
+	if len(cached) != 1 {
+		t.Fatalf("expected 1 cached quota entry, got %+v", cached)
+	}
+	if cached[0].Email != "" || cached[0].PlanType != "Google AI Ultra" {
+		t.Fatalf("expected keyring refreshModels Email='' PlanType='Google AI Ultra', got %+v", cached[0])
+	}
+
+	// 2. When antigravity-oauth-token carries id_token_email (or JWT id_token), refreshModels and ProbeUsageLimits preserve email + PlanType.
+	acpDir := filepath.Join(stateDir, "providers", "antigravity", "default", "antigravity-acp")
+	if err := os.MkdirAll(acpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	jwtPayload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"hedev@gmail.com"}`))
+	oauthTok := `{"access_token":"tok","id_token":"hdr.` + jwtPayload + `.sig"}`
+	if err := os.WriteFile(filepath.Join(acpDir, "antigravity-oauth-token"), []byte(oauthTok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := drv.antigravityStatus(ctx)
+	if st.Account.AccountLabel != "hedev@gmail.com" {
+		t.Fatalf("expected AccountLabel from antigravity-oauth-token JWT, got %+v", st.Account)
+	}
+	if _, err := drv.refreshModels(ctx); err != nil {
+		t.Fatalf("refreshModels (oauth-token): %v", err)
+	}
+	cached = drv.CachedUsageLimits()
+	if len(cached) != 1 || cached[0].Email != "hedev@gmail.com" || cached[0].PlanType != "Google AI Ultra" {
+		t.Fatalf("expected refreshModels to preserve email and PlanType, got %+v", cached)
+	}
+	probed := drv.ProbeUsageLimits(ctx, true)
+	if len(probed) != 1 || probed[0].Email != "hedev@gmail.com" || probed[0].PlanType != "Google AI Ultra" {
+		t.Fatalf("expected ProbeUsageLimits to preserve email and PlanType, got %+v", probed)
 	}
 }
 

@@ -4,9 +4,11 @@ package antigravity
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc"
+	"kong/internal/kongproto"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -137,6 +139,47 @@ func (d *Driver) saveAntigravityModelsCacheLocked(serverVer string) {
 	_ = d.svc.WriteConfigJSON(antigravityModelsCacheKey, rec)
 }
 
+func decodeAntigravityJWTClaimsEmail(idToken string) string {
+	parts := strings.Split(strings.TrimSpace(idToken), ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	seg := strings.TrimRight(parts[1], "=")
+	if seg == "" {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(seg)
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Email string `json:"email"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	return kongproto.ValidEmailAddress(claims.Email)
+}
+
+func extractAntigravityTokenEmail(raw []byte) string {
+	var doc struct {
+		Email        string `json:"email"`
+		AccountEmail string `json:"account_email"`
+		IDTokenEmail string `json:"id_token_email"`
+		UserEmail    string `json:"user_email"`
+		IDToken      string `json:"id_token"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return ""
+	}
+	for _, cand := range []string{doc.Email, doc.AccountEmail, doc.IDTokenEmail, doc.UserEmail} {
+		if email := kongproto.ValidEmailAddress(cand); email != "" {
+			return email
+		}
+	}
+	return decodeAntigravityJWTClaimsEmail(doc.IDToken)
+}
+
 func hasValidAntigravityTokenFile(path string) (bool, string) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -146,8 +189,6 @@ func hasValidAntigravityTokenFile(path string) (bool, string) {
 		ClientID     string `json:"client_id"`
 		ClientSecret string `json:"client_secret"`
 		RefreshToken string `json:"refresh_token"`
-		Email        string `json:"email"`
-		AccountEmail string `json:"account_email"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return false, ""
@@ -157,8 +198,7 @@ func hasValidAntigravityTokenFile(path string) (bool, string) {
 		strings.TrimSpace(doc.RefreshToken) == "" {
 		return false, ""
 	}
-	label := agentsvc.FirstNonEmptyString(doc.Email, doc.AccountEmail)
-	return true, label
+	return true, extractAntigravityTokenEmail(raw)
 }
 
 func retireAntigravityTempLeftovers(tempRoot string) {
@@ -561,9 +601,13 @@ func (d *Driver) computeAntigravityAccountLocked() agentproto.AccountStatus {
 			// Read only Kong's own profile token files; never copy external tokens.
 			tokenPath := filepath.Join(acpDir, "acp_token.json")
 			hasOwnTokenFile, tokenLabel = hasValidAntigravityTokenFile(tokenPath)
-			if !hasOwnTokenFile {
-				if st, err := os.Stat(filepath.Join(acpDir, "antigravity-oauth-token")); err == nil && !st.IsDir() && st.Size() > 0 {
-					hasOwnTokenFile = true
+			oauthPath := filepath.Join(acpDir, "antigravity-oauth-token")
+			if st, err := os.Stat(oauthPath); err == nil && !st.IsDir() && st.Size() > 0 {
+				hasOwnTokenFile = true
+				if tokenLabel == "" && st.Size() <= 256*1024 {
+					if raw, rErr := os.ReadFile(oauthPath); rErr == nil {
+						tokenLabel = extractAntigravityTokenEmail(raw)
+					}
 				}
 			}
 		}

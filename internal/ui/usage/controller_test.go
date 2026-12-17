@@ -113,6 +113,19 @@ func TestLocalFallbackAndAntigravityLabels(t *testing.T) {
 	if got := usageFormatPlanLabel("oauth-business"); got != "Google Cloud" {
 		t.Fatalf("usageFormatPlanLabel(oauth-business) = %q", got)
 	}
+	ctrl := New(newFakeHost())
+	if got := ctrl.segmentDisplayName(kongproto.PoolSegment{
+		ServerLabel:  "MacBook",
+		ServerLabels: []string{"MacBook", "Studio"},
+	}); got != "MacBook, Studio" {
+		t.Fatalf("segmentDisplayName(merged anonymous) = %q, want %q", got, "MacBook, Studio")
+	}
+	if got := ctrl.segmentDisplayName(kongproto.PoolSegment{
+		ServerLabel: "MacBook",
+		Email:       "hedev@gmail.com",
+	}); got != "he***@gmail.com" {
+		t.Fatalf("segmentDisplayName(email) = %q, want %q", got, "he***@gmail.com")
+	}
 }
 
 func TestProviderLabelsAndCursorWindowDetails(t *testing.T) {

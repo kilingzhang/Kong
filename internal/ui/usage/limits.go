@@ -492,6 +492,9 @@ func segmentKey(prov kongproto.ProviderKind, poolKey string, seg kongproto.PoolS
 
 func (u *Controller) segmentDisplayName(seg kongproto.PoolSegment) string {
 	if seg.Email == "" {
+		if len(seg.ServerLabels) > 0 {
+			return strings.Join(seg.ServerLabels, ", ")
+		}
 		return seg.ServerLabel
 	}
 	if u.RevealedEmails[seg.Email] {

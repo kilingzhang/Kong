@@ -514,12 +514,12 @@ func (d *Driver) dispatchAntigravityPostTurn(args antigravityPostTurnArgs) {
 		go func(c *agyACPClient) {
 			d.agy.rt.mu.Lock()
 			method := d.agy.auth.persisted.Method
-			acct := d.computeAntigravityAccountLocked()
+			email, planType := d.antigravityQuotaIdentityLocked("")
 			d.agy.rt.mu.Unlock()
 			if !isAntigravitySubscriptionMethod(method) {
 				return
 			}
-			if lim, ok := d.probeAntigravityQuotaViaClient(context.Background(), c, method, acct.AccountLabel, false); ok {
+			if lim, ok := d.probeAntigravityQuotaViaClient(context.Background(), c, method, email, planType, false); ok {
 				d.recordCachedAntigravityQuota(lim)
 			}
 		}(ts.client)

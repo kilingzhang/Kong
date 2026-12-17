@@ -209,7 +209,17 @@ func normalizeAntigravityBucketResetTime(resetRaw string, remaining float64, des
 	return iso
 }
 
-func parseAntigravityACPQuotaResponse(resp agyACPQuotaResponse, method, accountLabel string, now time.Time) kongproto.ProviderAccountLimits {
+func (d *Driver) antigravityQuotaIdentityLocked(extraTierName string) (email, planType string) {
+	acct := d.computeAntigravityAccountLocked()
+	email = kongproto.ValidEmailAddress(acct.AccountLabel)
+	planType = agentsvc.FirstNonEmptyString(
+		strings.TrimSpace(extraTierName),
+		kongproto.AntigravityPlanLabel(d.agy.auth.persisted.AccountLabel),
+	)
+	return email, planType
+}
+
+func parseAntigravityACPQuotaResponse(resp agyACPQuotaResponse, method, accountEmail, planType string, now time.Time) kongproto.ProviderAccountLimits {
 	checkedAt := now.UTC().Format(time.RFC3339)
 	refMs := now.UTC().UnixMilli()
 	if iso, ms, ok := parsePositiveQuotaISO(resp.CheckedAt); ok {
@@ -219,7 +229,8 @@ func parseAntigravityACPQuotaResponse(resp agyACPQuotaResponse, method, accountL
 	base := kongproto.ProviderAccountLimits{
 		Driver:     kongproto.ProviderAntigravity,
 		AccountKey: "antigravity-" + agentproto.NormalizeAntigravityAuthMethod(method),
-		Email:      strings.TrimSpace(accountLabel),
+		Email:      kongproto.ValidEmailAddress(accountEmail),
+		PlanType:   strings.TrimSpace(planType),
 		AuthMode:   agentproto.NormalizeAntigravityAuthMethod(method),
 		CheckedAt:  checkedAt,
 	}
@@ -543,6 +554,7 @@ func (d *Driver) ProbeUsageLimits(ctx context.Context, refresh bool) []kongproto
 	d.agy.rt.mu.Lock()
 	authCfg := d.agy.auth.persisted
 	acct := d.computeAntigravityAccountLocked()
+	email, planType := d.antigravityQuotaIdentityLocked("")
 	activeClient := d.agy.rt.client
 	if activeClient == nil {
 		activeClient = d.agy.rt.restrictedClient
@@ -568,7 +580,7 @@ func (d *Driver) ProbeUsageLimits(ctx context.Context, refresh bool) []kongproto
 
 	// 1. Prefer ACP `_antigravity/quota` on an already-running client when advertised (#45176).
 	if activeClient != nil && activeClient.SupportsQuota() {
-		if lim, ok := d.probeAntigravityQuotaViaClient(ctx, activeClient, authCfg.Method, acct.AccountLabel, refresh); ok {
+		if lim, ok := d.probeAntigravityQuotaViaClient(ctx, activeClient, authCfg.Method, email, planType, refresh); ok {
 			d.recordCachedAntigravityQuota(lim)
 			return []kongproto.ProviderAccountLimits{lim}
 		}
@@ -578,14 +590,14 @@ func (d *Driver) ProbeUsageLimits(ctx context.Context, refresh bool) []kongproto
 	if hasConnFactory || strings.EqualFold(strings.TrimSpace(os.Getenv("ANTIGRAVITY_USAGE_LIMITS_DISABLE")), "1") {
 		return d.CachedUsageLimits()
 	}
-	if lim, ok := d.probeAntigravityQuotaViaCLI(ctx, authCfg, acct.AccountLabel, refresh); ok {
+	if lim, ok := d.probeAntigravityQuotaViaCLI(ctx, authCfg, email, planType, refresh); ok {
 		d.recordCachedAntigravityQuota(lim)
 		return []kongproto.ProviderAccountLimits{lim}
 	}
 	return d.CachedUsageLimits()
 }
 
-func (d *Driver) probeAntigravityQuotaViaClient(ctx context.Context, client *agyACPClient, method, accountLabel string, refresh bool) (kongproto.ProviderAccountLimits, bool) {
+func (d *Driver) probeAntigravityQuotaViaClient(ctx context.Context, client *agyACPClient, method, accountEmail, planType string, refresh bool) (kongproto.ProviderAccountLimits, bool) {
 	if client == nil || !client.SupportsQuota() {
 		return kongproto.ProviderAccountLimits{}, false
 	}
@@ -599,17 +611,18 @@ func (d *Driver) probeAntigravityQuotaViaClient(ctx context.Context, client *agy
 		return kongproto.ProviderAccountLimits{
 			Driver:            kongproto.ProviderAntigravity,
 			AccountKey:        "antigravity-" + agentproto.NormalizeAntigravityAuthMethod(method),
-			Email:             strings.TrimSpace(accountLabel),
+			Email:             kongproto.ValidEmailAddress(accountEmail),
+			PlanType:          strings.TrimSpace(planType),
 			AuthMode:          agentproto.NormalizeAntigravityAuthMethod(method),
 			CheckedAt:         time.Now().UTC().Format(time.RFC3339),
 			UnavailableReason: "probeFailed",
 			Message:           "Could not read Antigravity limits. Refresh limits to retry.",
 		}, true
 	}
-	return parseAntigravityACPQuotaResponse(resp, method, accountLabel, time.Now()), true
+	return parseAntigravityACPQuotaResponse(resp, method, accountEmail, planType, time.Now()), true
 }
 
-func (d *Driver) probeAntigravityQuotaViaCLI(ctx context.Context, authCfg persistedAntigravityAuth, accountLabel string, refresh bool) (kongproto.ProviderAccountLimits, bool) {
+func (d *Driver) probeAntigravityQuotaViaCLI(ctx context.Context, authCfg persistedAntigravityAuth, accountEmail, planType string, refresh bool) (kongproto.ProviderAccountLimits, bool) {
 	binState := d.binaryStatus(ctx)
 	if !binState.Installed || binState.Compatibility == "legacy" || strings.TrimSpace(binState.ExecutablePath) == "" {
 		return kongproto.ProviderAccountLimits{}, false
@@ -661,7 +674,8 @@ func (d *Driver) probeAntigravityQuotaViaCLI(ctx context.Context, authCfg persis
 	return kongproto.ProviderAccountLimits{
 		Driver:     kongproto.ProviderAntigravity,
 		AccountKey: "antigravity-" + method,
-		Email:      strings.TrimSpace(accountLabel),
+		Email:      kongproto.ValidEmailAddress(accountEmail),
+		PlanType:   strings.TrimSpace(planType),
 		AuthMode:   method,
 		CheckedAt:  now.UTC().Format(time.RFC3339),
 		Windows:    windows,
