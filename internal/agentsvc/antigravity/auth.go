@@ -276,20 +276,12 @@ func (d *Driver) prepareAntigravitySpawnSpecWithSlot(exePath string, baseEnv []s
 	// Merge only Kong-owned keys (`auth`, `gcp`) into settings.json so user-managed rules
 	// (such as permissions.allow/ask/deny) survive across launches.
 	writeAntigravityProfileSettings(filepath.Join(baseACPDir, "settings.json"), method, auth.GCPProject, auth.GCPLocation)
-	if acpDir != baseACPDir {
-		// Isolate jetbox_summaries_store per permission class while sharing auth files,
-		// conversations/, and brain/ with the canonical antigravity-acp directory.
-		reconcileAntigravitySkillLink(filepath.Join(baseACPDir, "conversations"), filepath.Join(acpDir, "conversations"))
-		reconcileAntigravitySkillLink(filepath.Join(baseACPDir, "brain"), filepath.Join(acpDir, "brain"))
-		for _, name := range []string{"settings.json", "acp_token.json", "antigravity-oauth-token"} {
-			linkOrCopyAntigravityAuthFile(filepath.Join(baseACPDir, name), filepath.Join(acpDir, name))
-		}
-	}
 
-	// Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills/plugins from ~/.gemini
-	// and project universal ~/.agents/skills + active Kong extension skills via config/skills.json.
-	homeDir := d.svc.UserHomeDir()
-	if homeDir != "" && !d.svc.PurePATHOnly() {
+	// Private GEMINI_HOME isolates credentials and hooks; link/sync global skills, plugins,
+	// plugin enablement flags, MCP server config, and MCP OAuth tokens from ~/.gemini before
+	// copying/linking shared files into restricted app-data slots.
+	// Note: UserHomeDir() already returns "" in PurePATHOnly/mock test mode unless KongCLIHomeDir is explicitly set.
+	if homeDir := d.svc.UserHomeDir(); homeDir != "" {
 		userGemini := filepath.Join(homeDir, ".gemini")
 		reconcileAntigravitySkillLink(
 			filepath.Join(userGemini, "config", "skills"),
@@ -303,8 +295,23 @@ func (d *Driver) prepareAntigravitySpawnSpecWithSlot(exePath string, baseEnv []s
 			filepath.Join(userGemini, "antigravity-cli", "skills"),
 			filepath.Join(profileDir, "antigravity-cli", "skills"),
 		)
+		reconcileAntigravityUserMCPProfile(userGemini, profileDir, baseACPDir)
 	}
 	d.svc.SyncAntigravitySkillConfig(true)
+
+	if acpDir != baseACPDir {
+		// Isolate jetbox_summaries_store per permission class while sharing auth/MCP token files,
+		// conversations/, and brain/ with the canonical antigravity-acp directory.
+		reconcileAntigravitySkillLink(filepath.Join(baseACPDir, "conversations"), filepath.Join(acpDir, "conversations"))
+		reconcileAntigravitySkillLink(filepath.Join(baseACPDir, "brain"), filepath.Join(acpDir, "brain"))
+		for _, name := range []string{"settings.json", "acp_token.json", "antigravity-oauth-token"} {
+			linkOrCopyAntigravityAuthFile(filepath.Join(baseACPDir, name), filepath.Join(acpDir, name))
+		}
+		syncAntigravityMCPOAuthTokens(
+			filepath.Join(baseACPDir, "mcp_oauth_tokens.json"),
+			filepath.Join(acpDir, "mcp_oauth_tokens.json"),
+		)
+	}
 
 	browserScript, err := writeAntigravityBrowserCaptureScript(runTmpDir)
 	if err != nil {

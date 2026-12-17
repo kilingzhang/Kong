@@ -725,7 +725,7 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	//    - Turn 4 after compaction_update(completed) re-delivers both; duplicate compactionId does not re-trigger
 	//    - Turn 5 mode switch to read-only re-delivers Read-only instructions
 	//    - Conversational session sends HTTP MCP server; disposable RefreshAntigravityModels sends mcpServers=[]
-	//    - Global ~/.gemini/config/mcp_config.json is never linked into private GEMINI_HOME
+	//    - Disposable helper stays isolated (no default-helper/config/mcp_config.json); conversational profile syncs ~/.gemini/config/mcp_config.json
 	peer := newMockACPPeer(t)
 	peer.initCapabilities = map[string]any{
 		"mcpCapabilities": map[string]any{"http": true},
@@ -800,9 +800,12 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 		t.Fatalf("disposable refresh must omit _meta.systemPrompt, got %+v", dispReq["_meta"])
 	}
 
-	// Verify ~/.gemini/config/mcp_config.json was NOT linked into Kong's private GEMINI_HOME.
+	// Disposable model refresh runs inside default-helper and must keep its config directory isolated.
+	if _, err := os.Lstat(filepath.Join(stateDir, "providers", "antigravity", "default-helper", "config", "mcp_config.json")); err == nil {
+		t.Fatal("expected disposable helper profile to isolate global mcp_config.json")
+	}
 	if _, err := os.Lstat(filepath.Join(stateDir, "providers", "antigravity", "default", "config", "mcp_config.json")); err == nil {
-		t.Fatal("expected private GEMINI_HOME to isolate global mcp_config.json")
+		t.Fatal("expected no conversational mcp_config.json before a conversational launch")
 	}
 
 	repoDir := t.TempDir()
@@ -895,6 +898,11 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	firstMCP, _ := convMCP[0].(map[string]any)
 	if firstMCP["type"] != "http" || firstMCP["url"] != "http://127.0.0.1:41234/mcp" {
 		t.Fatalf("expected HTTP MCP server entry, got %+v", firstMCP)
+	}
+	// Verify conversational profile synced ~/.gemini/config/mcp_config.json into default/config/.
+	profileMCPRaw, err := os.ReadFile(filepath.Join(stateDir, "providers", "antigravity", "default", "config", "mcp_config.json"))
+	if err != nil || !strings.Contains(string(profileMCPRaw), `"should-stay-isolated"`) {
+		t.Fatalf("expected conversational profile mcp_config.json to match global config, raw=%q err=%v", string(profileMCPRaw), err)
 	}
 	// Verify hydrated user item keeps raw prompt text without XML wrappers.
 	hyd, err := svc.HydrateSession(ctx, sess.ID)
