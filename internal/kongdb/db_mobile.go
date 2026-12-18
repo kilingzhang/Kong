@@ -48,6 +48,8 @@ func (db *DB) DeletePeerNodesBySource(_ string) (int64, error) { return 0, ErrUn
 func (db *DB) SetPeerNodeAuthFailure(_ string, _ bool, _ string, _ int64) error {
 	return ErrUnsupported
 }
+func (db *DB) ListDevices() ([]DeviceRow, error)                 { return nil, ErrUnsupported }
+func (db *DB) SaveDevices(_ []DeviceRow) error                   { return ErrUnsupported }
 func (db *DB) ListPairedDevices() ([]PairedDeviceRow, error)     { return nil, ErrUnsupported }
 func (db *DB) UpsertPairedDevice(_ PairedDeviceRow) error        { return ErrUnsupported }
 func (db *DB) ReplacePairedDevices(_ []PairedDeviceRow) error    { return ErrUnsupported }

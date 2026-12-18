@@ -6,7 +6,7 @@ import "errors"
 const FileName = "kong.db"
 
 // CurrentSchemaVersion is the active kong.db schema migration version.
-const CurrentSchemaVersion = 8
+const CurrentSchemaVersion = 9
 
 // ErrUnsupported indicates SQLite server storage is unavailable on mobile client builds.
 var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
@@ -36,6 +36,19 @@ type PeerNodeRow struct {
 	AuthError    string
 	CreatedAtMs  int64
 	UpdatedAtMs  int64
+}
+
+// DeviceRow mirrors one row in devices: one entry of the user's devices list.
+// See kongproto.DeviceEntry for the merge rules.
+type DeviceRow struct {
+	Key       string
+	Name      string
+	Kind      string
+	InfoAtMs  int64
+	Removed   bool
+	AddedVia  string
+	StateAtMs int64
+	ChangedBy string
 }
 
 // PairedDeviceRow mirrors one row in paired_devices.

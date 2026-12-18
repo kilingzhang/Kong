@@ -194,3 +194,17 @@ CREATE TABLE IF NOT EXISTS bot_session_marks (
     updated_ms INTEGER NOT NULL
 );
 `
+
+// schemaV9DevicesDDL adds the user's devices list. See docs/specs/devices.md.
+const schemaV9DevicesDDL = `
+CREATE TABLE IF NOT EXISTS devices (
+    device_key  TEXT PRIMARY KEY,
+    name        TEXT NOT NULL DEFAULT '',
+    kind        TEXT NOT NULL DEFAULT '',
+    info_at_ms  INTEGER NOT NULL DEFAULT 0,
+    removed     INTEGER NOT NULL DEFAULT 0,
+    added_via   TEXT NOT NULL DEFAULT '',
+    state_at_ms INTEGER NOT NULL,
+    changed_by  TEXT NOT NULL DEFAULT ''
+);
+`

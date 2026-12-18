@@ -67,7 +67,7 @@ func isCLIGroup(cmd string) bool {
 		return true
 	}
 	switch cmd {
-	case "server", "api", "mcp", "hosts", "mesh", "relay", "inspect", "remote", "creation", "update", "state", "__internal":
+	case "server", "api", "mcp", "hosts", "devices", "mesh", "relay", "inspect", "remote", "creation", "update", "state", "__internal":
 		return true
 	default:
 		return false
@@ -109,6 +109,8 @@ func Run(args []string) (bool, int) {
 		return true, dispatchCapabilityDomainGroup(target, rest[0], rest[1:])
 	case "hosts":
 		return true, dispatchHostsGroup(target, rest[1:])
+	case "devices":
+		return true, dispatchDevicesGroup(target, rest[1:])
 	case "mesh":
 		return true, dispatchMeshGroup(target, rest[1:])
 	case "relay":

@@ -259,6 +259,7 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 			return nil
 		}, nil),
 		newRemoteExecModule(s),
+		newDevicesModule(s),
 	} {
 		_ = s.RegisterModule(mod)
 	}

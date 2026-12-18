@@ -40,7 +40,8 @@ const kongAPIResultLimit = 48 << 10
 // out as well: a stopped Kong stays stopped until someone at that computer
 // opens it again. Answering an offer, changing Auto Review, and saying how bots
 // may use a computer are the user's alone, and so are sending a draft, taking
-// over a bot's browser, and saving a key. kong_api never calls them.
+// over a bot's browser, saving a key, and removing one of the user's devices.
+// kong_api never calls them.
 func kongAPIPlumbing(method string) bool {
 	// Apps have a tool of their own, which never takes a key.
 	return kongAPIWiring[method] || strings.HasPrefix(method, "wsfs.") || strings.HasPrefix(method, "agent.apps.")
@@ -55,7 +56,7 @@ var kongAPIWiring = map[string]bool{
 	"agent.swarm.board.delta": true,
 	"provider.auth.callback":  true, "provider.mcp.oauth_callback": true,
 	"mesh.journal.upload": true, "mesh.links.journal": true, "mesh.peers.reconcile": true,
-	"mesh.profile.sync": true, "mesh.translate.invoke": true, "p2p.probe": true,
+	"mesh.profile.sync": true, "devices.sync": true, "devices.remove": true, "mesh.translate.invoke": true, "p2p.probe": true,
 	"liveactivity.register": true, "liveactivity.unregister": true,
 	"terminal.ticket": true, "portfwd.ticket": true, "remotehost.ticket": true,
 	"workspace.loopback_ticket": true, "device.hub_ticket": true,

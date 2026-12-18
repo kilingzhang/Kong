@@ -690,6 +690,7 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 		}
 	}
 	go h.syncMeshProfileWithPeer(parent, peerSyncID, sess.cli)
+	go h.syncDevicesWithPeer(parent, sess.cli)
 	if bootCard != nil && h.server.transports.hosts != nil {
 		cardCopy := *bootCard
 		go func() {
