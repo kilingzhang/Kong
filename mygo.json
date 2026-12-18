@@ -1,7 +1,7 @@
 {
   "name": "Kong",
   "identifier": "app.kong",
-  "version": "0.2.68",
+  "version": "0.2.69-beta.1",
   "out": "build",
   "urlSchemes": [
     "kong"
@@ -145,9 +145,9 @@
     "team": "SD58V5WA54",
     "distribution": "app-store",
     "provisioningProfile": "Kong TestFlight",
-    "buildNumber": "93",
+    "buildNumber": "94",
     "infoPlist": {
-      "CFBundleShortVersionString": "0.2.68",
+      "CFBundleShortVersionString": "0.2.69",
       "NSAppTransportSecurity": {
         "NSAllowsArbitraryLoadsInWebContent": true
       },

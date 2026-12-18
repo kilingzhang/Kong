@@ -145,7 +145,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Entitlements.plist;
-				CURRENT_PROJECT_VERSION = 93;
+				CURRENT_PROJECT_VERSION = 94;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = SD58V5WA54;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -156,7 +156,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.68;
+				MARKETING_VERSION = 0.2.69;
 				PRODUCT_BUNDLE_IDENTIFIER = app.kong.liveactivity;
 				PRODUCT_NAME = KongLiveActivity;
 				SDKROOT = iphoneos;
@@ -292,7 +292,7 @@
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = Entitlements.plist;
-				CURRENT_PROJECT_VERSION = 93;
+				CURRENT_PROJECT_VERSION = 94;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = SD58V5WA54;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -303,7 +303,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.2.68;
+				MARKETING_VERSION = 0.2.69;
 				PRODUCT_BUNDLE_IDENTIFIER = app.kong.liveactivity;
 				PRODUCT_NAME = KongLiveActivity;
 				SDKROOT = iphoneos;
