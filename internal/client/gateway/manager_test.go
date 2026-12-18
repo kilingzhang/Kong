@@ -1516,3 +1516,35 @@ func TestRemovedHostRecordLeavesNoStaleNodeBehind(t *testing.T) {
 		t.Fatalf("projects after removal = %d (%+v), want 1", got, host.appliedIndex.Projects)
 	}
 }
+
+// A late event for a computer that was removed must not bring it back: its
+// projects stay out of the list and the next mesh list drops the node.
+func TestLateEventForRemovedComputerLeavesNoGhostNode(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: true}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  host,
+	})
+
+	kept := kongproto.HostRecord{ID: "host:peer-b4e7c9111111", HostID: "hostid:b4e7c9111111", Label: "office-mac"}
+	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{kept}})
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{ID: kept.ID, HostID: kept.HostID, Label: kept.Label, Online: true}})
+
+	const removedID = "host:manual-office-mac"
+	mgr.RecordServerAgentIndex(removedID, agentproto.IndexSnapshot{
+		Revision: 1,
+		Projects: []agentproto.Project{{ID: "proj-dev", Name: "project-dev", RootPath: "/work/dev"}},
+	})
+	if got := len(host.appliedIndex.Projects); got != 0 {
+		t.Fatalf("projects of a removed computer came back: %+v", host.appliedIndex.Projects)
+	}
+
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{{ID: kept.ID, HostID: kept.HostID, Label: kept.Label, Online: true}})
+	if _, ok := rt.Nodes[removedID]; ok {
+		t.Fatalf("the ghost node of %s survived the next mesh list", removedID)
+	}
+}

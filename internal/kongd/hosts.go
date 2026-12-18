@@ -573,9 +573,16 @@ func (hs *hostStore) put(in kongproto.HostRecord, includeSecrets bool) (kongprot
 				break
 			}
 		}
-	} else if trimmedHostID != "" {
+	} else if trimmedHostID != "" || recordDeviceKey(in) != "" {
+		// Without an ID the record is matched to the computer it describes: by
+		// host ID, or by device key when a computer is added by its address
+		// alone. An SSH record is another road and is not matched by key.
+		inKey := recordDeviceKey(in)
 		for _, ex := range existingRecords {
-			if ex.HostID == trimmedHostID {
+			sameHost := trimmedHostID != "" && ex.HostID == trimmedHostID
+			sameKey := inKey != "" && recordDeviceKey(ex) == inKey &&
+				recordSSHEndpoint(in) == "" && peerSourceForHostRecord(ex) != "ssh"
+			if sameHost || sameKey {
 				in = mergeMatchedHostRecord(in, ex, true)
 				if strings.TrimSpace(ex.Label) != "" {
 					in.Label = ex.Label

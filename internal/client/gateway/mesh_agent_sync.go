@@ -750,6 +750,12 @@ func (g *Manager) RebuildMergedAgentIndex() {
 		if st == nil || st.Summary.IsIngress || seenHost[id] || st.Record.Disabled {
 			continue
 		}
+		// Once the server's mesh list is known, a node it does not list is a
+		// computer that was removed; a late event for it must not bring its
+		// projects back. Before that, cached nodes stand in for the list.
+		if g.rt.MeshSnapshotApplied && !st.InMesh {
+			continue
+		}
 		meshIDs = append(meshIDs, id)
 	}
 	slices.Sort(meshIDs)

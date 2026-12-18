@@ -115,3 +115,33 @@ func TestReconcileICloudPeersLeavesSSHRecordsApart(t *testing.T) {
 		t.Fatalf("hosts = %+v, want the SSH record and the iCloud record", list.Hosts)
 	}
 }
+
+// A computer added by its device address alone, without a host ID, is the
+// computer already saved under that device key.
+func TestPutHostByDeviceKeyReusesTheSavedRecord(t *testing.T) {
+	hs := newHostStore(t.TempDir())
+	_, ep := testKeyEndpoint("c3")
+	saved, _, _, err := hs.put(kongproto.HostRecord{
+		ID: "host:a", HostID: sameMachineHostID, Label: "office-mac", Endpoints: []string{ep},
+		Token: "icloud-token", Source: "icloud", RegistryManaged: true,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	again, list, _, err := hs.put(kongproto.HostRecord{Label: "office-mac again", Endpoints: []string{ep}, Token: "new-token"}, true)
+	if err != nil {
+		t.Fatalf("put by device key: %v", err)
+	}
+	if len(list.Hosts) != 1 || again.ID != saved.ID || again.Label != "office-mac" {
+		t.Fatalf("hosts = %+v, want the saved record reused with its name", list.Hosts)
+	}
+	if again.HostID != sameMachineHostID {
+		t.Fatalf("host ID = %q, want %q kept", again.HostID, sameMachineHostID)
+	}
+
+	// An SSH address on the same machine is another road and stays apart.
+	if _, list, _, err := hs.put(kongproto.HostRecord{Label: "office-mac ssh", Endpoints: []string{"ssh://dev@office-mac.local"}}, true); err != nil || len(list.Hosts) != 2 {
+		t.Fatalf("after an SSH address: err=%v hosts=%+v, want 2", err, list.Hosts)
+	}
+}
