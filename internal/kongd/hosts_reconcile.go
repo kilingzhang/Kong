@@ -65,6 +65,27 @@ func (hs *hostStore) applyNodeCard(card kongproto.NodeCard) (bool, kongproto.Hos
 	}
 }
 
+// indexOfSameMachineRecord returns the index of the record that already stands
+// for the machine with this host ID or device key, or -1. A machine with an SSH
+// endpoint is reached another way too, so its record stays apart.
+func indexOfSameMachineRecord(records []kongproto.HostRecord, hostID, deviceKey string) int {
+	for i, r := range records {
+		if peerSourceForHostRecord(r) == "ssh" {
+			continue
+		}
+		if rid := strings.TrimSpace(r.HostID); rid != "" {
+			if strings.EqualFold(rid, strings.TrimSpace(hostID)) {
+				return i
+			}
+			continue
+		}
+		if deviceKey != "" && recordDeviceKey(r) == deviceKey {
+			return i
+		}
+	}
+	return -1
+}
+
 func uniqueICloudPeerLabel(desired string, hostID string, existing []kongproto.HostRecord, skipID string) string {
 	base := strings.TrimSpace(desired)
 	if base == "" || strings.EqualFold(base, "local") {
@@ -145,6 +166,15 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			continue
 		}
 		prev, hadPrev := existingICloudByHost[strings.ToLower(card.HostID)]
+		// A computer is listed once. When it was paired by hand (or came from
+		// the tailnet) before iCloud introduced it, that record takes over, so
+		// its ID, name, and settings stay as they were. A computer that was
+		// already saved twice becomes one record here.
+		adopted := false
+		if i := indexOfSameMachineRecord(kept, card.HostID, key); i >= 0 {
+			prev, hadPrev, adopted = kept[i], true, true
+			kept = slices.Delete(kept, i, i+1)
+		}
 		id := "host:peer-" + strings.TrimPrefix(card.HostID, "hostid:")
 		if hadPrev && prev.ID != "" {
 			id = prev.ID
@@ -166,6 +196,9 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		}
 		label := uniqueICloudPeerLabel(desiredLabel, card.HostID, kept, id)
 		token := strings.TrimSpace(entry.AccessToken)
+		if adopted && token == "" && sameIdentity {
+			token = prev.Token
+		}
 
 		authFailed := false
 		authErr := ""

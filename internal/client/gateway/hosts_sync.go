@@ -97,8 +97,10 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 	if g.rt.Nodes == nil {
 		g.rt.Nodes = make(map[string]*MeshNodeState, len(nodes))
 	}
-	for _, st := range g.rt.Nodes {
+	leftMesh := make(map[string]bool, len(g.rt.Nodes))
+	for id, st := range g.rt.Nodes {
 		if st != nil {
+			leftMesh[id] = st.InMesh
 			st.InMesh = false
 		}
 	}
@@ -228,7 +230,10 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 	}
 	var pruned []string
 	for id, st := range g.rt.Nodes {
-		if st == nil || (!st.InMesh && !hostKeep[id] && !st.Connected) {
+		// A computer the server stopped listing (its record was removed) is
+		// gone even if it was online a moment ago; any other node that is
+		// merely connected is kept.
+		if st == nil || (!st.InMesh && !hostKeep[id] && (!st.Connected || leftMesh[id])) {
 			delete(g.rt.Nodes, id)
 			pruned = append(pruned, id)
 		}

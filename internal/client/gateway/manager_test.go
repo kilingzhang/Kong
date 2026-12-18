@@ -64,6 +64,7 @@ type stubGatewayHost struct {
 	sessions         map[string]agentproto.Session
 	invalidateCt     int
 	refreshCt        int
+	appliedIndex     agentproto.IndexSnapshot
 	reattachCalls    []stubReattachCall
 	pruneStaleCalls  int
 	syncAttachCalls  int
@@ -190,7 +191,7 @@ func (h *stubGatewayHost) FindProject(id string) (agentproto.Project, bool) {
 	}
 	return agentproto.Project{}, false
 }
-func (h *stubGatewayHost) ApplyAgentIndex(agentproto.IndexSnapshot)       {}
+func (h *stubGatewayHost) ApplyAgentIndex(snap agentproto.IndexSnapshot)  { h.appliedIndex = snap }
 func (h *stubGatewayHost) ApplyAgentSessionEvent(agentproto.SessionEvent) {}
 func (h *stubGatewayHost) ApplyAgentReplayedEvents([]agentproto.SessionEvent) (bool, bool) {
 	return false, false
@@ -1469,5 +1470,49 @@ func TestAgentCachedFileExistsTransientBackoffRemainsPendingUntilLoaded(t *testi
 	exists, pending = mgr.AgentCachedFileExistsForServer(gateway.LocalServerID, target)
 	if !exists || pending {
 		t.Fatalf("after recovery got (exists=%v, pending=%v), want (true, false)", exists, pending)
+	}
+}
+
+// Removing one of two records of the same machine must leave that machine
+// listed once, with each of its projects shown once.
+func TestRemovedHostRecordLeavesNoStaleNodeBehind(t *testing.T) {
+	rt := gateway.NewRuntime()
+	p := prefs.Default()
+	host := &stubGatewayHost{desktop: true}
+	mgr := gateway.NewManager(gateway.ManagerConfig{
+		RT:    &rt,
+		Srv:   &gateway.ServerRuntime{Status: kongproto.ServerStatus{HostID: "hostid:self"}},
+		Prefs: &p,
+		Host:  host,
+	})
+
+	const machineID = "hostid:b4e7c9111111"
+	manual := kongproto.HostRecord{ID: "host:manual-office-mac", HostID: machineID, Label: "office-mac"}
+	auto := kongproto.HostRecord{ID: "host:peer-b4e7c9111111", HostID: machineID, Label: "office-mac (b4e7c9)", Source: "icloud"}
+	summary := func(rec kongproto.HostRecord) kongrpc.MeshNodeSummary {
+		return kongrpc.MeshNodeSummary{
+			ID: rec.ID, HostID: rec.HostID, Label: rec.Label, Online: true, InstanceID: "inst-" + rec.ID,
+			AgentIndex: agentproto.IndexSnapshot{
+				Revision: 1,
+				Projects: []agentproto.Project{{ID: "proj-dev", Name: "project-dev", RootPath: "/work/dev"}},
+			},
+		}
+	}
+
+	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{auto, manual}})
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{summary(manual), summary(auto)})
+
+	// The user removes the manually paired record.
+	mgr.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: []kongproto.HostRecord{auto}})
+	mgr.ApplyMeshNodesSnapshot([]kongrpc.MeshNodeSummary{summary(auto)})
+
+	if _, ok := rt.Nodes[manual.ID]; ok {
+		t.Fatalf("the removed record %s still has a node", manual.ID)
+	}
+	if got := mgr.RemoteHostsSnapshot(); len(got) != 1 || got[0].ID != auto.ID {
+		t.Fatalf("machines after removal = %+v, want only %s", got, auto.ID)
+	}
+	if got := len(host.appliedIndex.Projects); got != 1 {
+		t.Fatalf("projects after removal = %d (%+v), want 1", got, host.appliedIndex.Projects)
 	}
 }
