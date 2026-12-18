@@ -45,6 +45,21 @@ func TestPermissionPrivacyDeclarationsStayComplete(t *testing.T) {
 		}
 	}
 
+	// The built-in browser opens any http:// page, so web views are exempt
+	// from App Transport Security while the rest of the app is not.
+	requireWebContentHTTP := func(platform string, values map[string]any) {
+		t.Helper()
+		ats, _ := values["NSAppTransportSecurity"].(map[string]any)
+		if allowed, _ := ats["NSAllowsArbitraryLoadsInWebContent"].(bool); !allowed {
+			t.Errorf("%s Info.plist must set NSAppTransportSecurity.NSAllowsArbitraryLoadsInWebContent", platform)
+		}
+		if _, ok := ats["NSAllowsArbitraryLoads"]; ok {
+			t.Errorf("%s Info.plist must not lift App Transport Security outside web views", platform)
+		}
+	}
+	requireWebContentHTTP("macOS", cfg.MacOS.InfoPlist)
+	requireWebContentHTTP("iOS", cfg.IOS.InfoPlist)
+
 	requireStrings("macOS", cfg.MacOS.InfoPlist,
 		"NSMicrophoneUsageDescription",
 		"NSLocalNetworkUsageDescription",

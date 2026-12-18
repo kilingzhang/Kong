@@ -20,6 +20,9 @@
     "entitlements": "cmd/kong-host/entitlements.plist",
     "icon": "script/icons/AppIcon.car",
     "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSAllowsArbitraryLoadsInWebContent": true
+      },
       "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",
       "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
       "NSCalendarsUsageDescription": "Your Bots read and change your calendar when you ask them to.",
@@ -146,11 +149,7 @@
     "infoPlist": {
       "CFBundleShortVersionString": "0.2.68",
       "NSAppTransportSecurity": {
-        "NSExceptionDomains": {
-          "127.0.0.1": {
-            "NSExceptionAllowsInsecureHTTPLoads": true
-          }
-        }
+        "NSAllowsArbitraryLoadsInWebContent": true
       },
       "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",
       "NSSpeechRecognitionUsageDescription": "Kong uses on-device speech recognition to dictate prompts into coding sessions.",
