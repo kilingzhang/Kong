@@ -17,6 +17,7 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 
 ## Proposals
 
+- [devices.md](devices.md): your devices as one list with one rule (full access or removed), added by iCloud or Tailscale account or one code, and the Devices settings rebuilt around it
 - [bots.md](bots.md): Grok Bot on the user's own devices: durable bots with memory, routines and triggers, check-ins, Auto Review, apps, a bot browser, and phone notifications
 - [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls, on the generative UI card host
 - [remote-attached-workspaces.md](remote-attached-workspaces.md): keep project code on the host machine while running agents on paired devices over an in-memory virtual mount and host-side execution
