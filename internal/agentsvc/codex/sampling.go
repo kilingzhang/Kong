@@ -132,18 +132,23 @@ func (d *Driver) LatestCompletedTurnID(ctx context.Context, sess agentproto.Sess
 	if d.ProtocolProfile().UsePaginatedHydration {
 		desc := protocol.SortDirectionDesc
 		notLoaded := protocol.TurnItemsViewNotLoaded
-		if resp, err := proc.Client.Thread.TurnsList(rpcCtx, protocol.ThreadTurnsListParams{
+		resp, err := proc.Client.Thread.TurnsList(rpcCtx, protocol.ThreadTurnsListParams{
 			ThreadID:      threadID,
 			ItemsView:     &notLoaded,
 			Limit:         protocol.Ptr(uint32(10)),
 			SortDirection: &desc,
-		}); err == nil {
+		})
+		if err == nil {
 			for _, t := range resp.Data {
 				if t.Status != protocol.TurnStatusInProgress && strings.TrimSpace(t.ID) != "" {
 					return strings.TrimSpace(t.ID), nil
 				}
 			}
 			return "", nil
+		}
+		// Only a thread that cannot be paged may be read whole.
+		if !d.threadReadsFullHistory(rpcCtx, proc, threadID) {
+			return "", err
 		}
 	}
 	readResp, err := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{

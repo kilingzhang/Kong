@@ -64,7 +64,8 @@ func (d *Driver) ForkSession(
 		if lastTurn := strings.TrimSpace(opts.LastTurnID); lastTurn != "" {
 			params.LastTurnID = protocol.Ptr(lastTurn)
 		}
-		if opts.ExcludeTurns {
+		// Only the new thread ID, name, and model are used from the response.
+		if opts.ExcludeTurns || d.ProtocolProfile().UsePaginatedHydration {
 			params.ExcludeTurns = protocol.Ptr(true)
 		}
 		if instr, _ := d.svc.ComposeCodexDeveloperInstructions(sess, proj, agentsvc.TurnPlan{}, nativeSel); instr != "" {

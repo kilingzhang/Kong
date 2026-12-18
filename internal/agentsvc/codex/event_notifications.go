@@ -121,6 +121,9 @@ func (d *Driver) attachReviewListeners(client *protocol.Client) []func() {
 			if n.ThreadID == nil || strings.TrimSpace(*n.ThreadID) == "" || d.svc == nil {
 				return
 			}
+			if d.noteFullHistoryDeprecation(n.Message, *n.ThreadID) {
+				return
+			}
 			sess, _, ok := d.svc.FindSessionByThreadID(*n.ThreadID)
 			if !ok || !d.svc.AppendSessionWarning(sess.ID, n.Message) {
 				return
@@ -294,7 +297,7 @@ func (d *Driver) attachHookAndNoticeListeners(client *protocol.Client) []func() 
 			if d.svc == nil {
 				return
 			}
-			if msg := formatWarningNotice(n.Summary, n.Details); msg != "" {
+			if msg := formatWarningNotice(n.Summary, n.Details); msg != "" && !d.noteFullHistoryDeprecation(msg, "") {
 				d.svc.BroadcastGlobalWarning("warning", msg)
 			}
 		}),
@@ -382,6 +385,17 @@ func (d *Driver) attachLegacyListeners(client *protocol.Client) []func() {
 			}
 		}),
 	}
+}
+
+// noteFullHistoryDeprecation records Codex's full-history deprecation notice in
+// the diagnostics and reports whether msg was one. It is a message to Kong's
+// developers about how Kong reads history, so the user never sees it.
+func (d *Driver) noteFullHistoryDeprecation(msg, threadID string) bool {
+	if !strings.Contains(msg, "Full-history hydration is deprecated") {
+		return false
+	}
+	d.svc.DiagEvent("agent", "codex.full_history_deprecated", map[string]any{"thread_id": threadID, "message": msg})
+	return true
 }
 
 func formatWarningNotice(summary string, details *string) string {

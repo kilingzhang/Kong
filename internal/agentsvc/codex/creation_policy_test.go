@@ -87,6 +87,7 @@ func TestCodexForkUsesCentralizedDeveloperInstructions(t *testing.T) {
 		t.Run(role, func(t *testing.T) {
 			repoDir := t.TempDir()
 			var gotInstructions string
+			var gotExcludeTurns bool
 			forkCalls := 0
 			transport := &mockTransport{}
 			m2BaseTransportHandlers(repoDir, transport, func(_ context.Context, req protocol.Request) (protocol.Response, bool, error) {
@@ -95,11 +96,13 @@ func TestCodexForkUsesCentralizedDeveloperInstructions(t *testing.T) {
 				}
 				var params struct {
 					DeveloperInstructions string `json:"developerInstructions"`
+					ExcludeTurns          *bool  `json:"excludeTurns"`
 				}
 				if err := json.Unmarshal(req.Params, &params); err != nil {
 					return protocol.Response{}, true, err
 				}
 				gotInstructions = params.DeveloperInstructions
+				gotExcludeTurns = params.ExcludeTurns != nil && *params.ExcludeTurns
 				forkCalls++
 				result, err := json.Marshal(map[string]any{
 					"approvalPolicy": "on-request", "approvalsReviewer": "user", "cwd": repoDir,
@@ -133,6 +136,9 @@ func TestCodexForkUsesCentralizedDeveloperInstructions(t *testing.T) {
 			}
 			if strings.Contains(gotInstructions, "Creation Mode engineering agent") != (role != "regular") {
 				t.Fatalf("unexpected creation instruction scope: %q", gotInstructions)
+			}
+			if !gotExcludeTurns {
+				t.Fatal("fork asked for the whole history; it only needs the new thread ID")
 			}
 		})
 	}

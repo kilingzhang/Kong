@@ -616,6 +616,10 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	if cfgJSON := agentsvc.CodexResumeEffortConfig(s.driver.effectiveCodexEffort(forkSel.Model, forkSel.Effort)); len(cfgJSON) > 0 {
 		params.Config = cfgJSON
 	}
+	// Only the new thread ID is used, so skip the full-history payload.
+	if s.driver.ProtocolProfile().UsePaginatedHydration {
+		params.ExcludeTurns = protocol.Ptr(true)
+	}
 	resp, err := withAppServerDeadline(s.driver, ctx, proc, "thread/fork", func(rpcCtx context.Context) (protocol.ThreadForkResponse, error) {
 		return proc.Client.Thread.Fork(rpcCtx, params)
 	})

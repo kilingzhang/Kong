@@ -490,6 +490,9 @@ func (d *Driver) openStandaloneNativeThread(
 		if cfgJSON := agentsvc.BuildCodexThreadConfigWithShellEnv(effort, cfg.MCPEndpointURL, cfg.MCPBearerToken, cfg.ExtraEnv); len(cfgJSON) > 0 {
 			forkParams.Config = cfgJSON
 		}
+		if d.ProtocolProfile().UsePaginatedHydration {
+			forkParams.ExcludeTurns = protocol.Ptr(true)
+		}
 		resp, fErr := withAppServerDeadline(d, rpcCtx, proc, "thread/fork", func(ctx context.Context) (protocol.ThreadForkResponse, error) {
 			return proc.Client.Thread.Fork(ctx, forkParams)
 		})

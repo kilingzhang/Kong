@@ -241,7 +241,9 @@ func (d *Driver) singleTurnInThread(
 			}}
 		}
 	}
-	if len(rawTurns) == 0 {
+	// A turn that is not in this thread has no items to page. Only a thread that
+	// cannot be paged, or a lookup by item alone, falls back to the full history.
+	if len(rawTurns) == 0 && (cleanTurnID == "" || d.threadReadsFullHistory(rpcCtx, proc, threadID)) {
 		if fullResp, fErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
 			ThreadID:     threadID,
 			IncludeTurns: protocol.Ptr(true),
@@ -330,6 +332,18 @@ func walkOlderTurnPages(ctx context.Context, proc *appserver.Process, threadID, 
 		cursor = *resp.NextCursor
 	}
 	return pages, -1, -1, nil
+}
+
+// threadReadsFullHistory reports whether threadID can only be read whole: the
+// server predates paginated hydration, or the thread is ephemeral or legacy and
+// has no pages to list. Codex deprecates full-history reads of paginated
+// threads, so callers page those and use this only for their fallback.
+func (d *Driver) threadReadsFullHistory(ctx context.Context, proc *appserver.Process, threadID string) bool {
+	if !d.ProtocolProfile().UsePaginatedHydration {
+		return true
+	}
+	resp, err := proc.Client.Thread.Read(ctx, protocol.ThreadReadParams{ThreadID: threadID})
+	return err == nil && (resp.Thread.Ephemeral || resp.Thread.HistoryMode == protocol.ThreadHistoryModeLegacy)
 }
 
 // ensureHistoryThread makes threadID readable, one of sess's Codex threads,
