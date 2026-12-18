@@ -894,22 +894,22 @@ if ! /usr/bin/plutil -extract NSMicrophoneUsageDescription raw -o - "$MAIN_PLIST
 fi
 /usr/bin/codesign --verify --deep --strict "$HELPER_APP"
 HELPER_CODESIGN_INFO="$(/usr/bin/codesign -dv --verbose=4 "$HELPER_APP" 2>&1)"
-if ! printf '%s\n' "$HELPER_CODESIGN_INFO" | grep -q "Identifier=app.kong.server"; then
+if ! grep -q "Identifier=app.kong.server" <<<"$HELPER_CODESIGN_INFO"; then
   echo "error: nested Kong Server.app has the wrong code identifier:" >&2
   printf '%s\n' "$HELPER_CODESIGN_INFO" >&2
   exit 1
 fi
-if ! printf '%s\n' "$HELPER_CODESIGN_INFO" | grep -q "Authority=Developer ID Application: "; then
+if ! grep -q "Authority=Developer ID Application: " <<<"$HELPER_CODESIGN_INFO"; then
   echo "error: nested Kong Server.app is not signed with Developer ID:" >&2
   printf '%s\n' "$HELPER_CODESIGN_INFO" >&2
   exit 1
 fi
-if ! printf '%s\n' "$HELPER_CODESIGN_INFO" | grep -q "TeamIdentifier=$SIGN_TEAM_ID"; then
+if ! grep -q "TeamIdentifier=$SIGN_TEAM_ID" <<<"$HELPER_CODESIGN_INFO"; then
   echo "error: nested Kong Server.app has the wrong TeamIdentifier:" >&2
   printf '%s\n' "$HELPER_CODESIGN_INFO" >&2
   exit 1
 fi
-if printf '%s\n' "$HELPER_CODESIGN_INFO" | grep -q "Signature=adhoc"; then
+if grep -q "Signature=adhoc" <<<"$HELPER_CODESIGN_INFO"; then
   echo "error: nested Kong Server.app must not use an ad-hoc signature" >&2
   exit 1
 fi
@@ -920,7 +920,7 @@ for key in \
   com.apple.developer.icloud-container-identifiers \
   keychain-access-groups
 do
-  if ! printf '%s\n' "$HELPER_ENTITLEMENTS" | grep -q "$key"; then
+  if ! grep -q "$key" <<<"$HELPER_ENTITLEMENTS"; then
     echo "error: nested Kong Server.app is missing iCloud entitlement $key" >&2
     exit 1
   fi

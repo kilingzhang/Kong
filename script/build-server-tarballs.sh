@@ -337,19 +337,19 @@ PY
         "TeamIdentifier=$SIGN_TEAM_ID" \
         "Authority=Developer ID Application: "
       do
-        if ! printf '%s\n' "$helper_codesign_info" | grep -Fq "$want"; then
+        if ! grep -Fq "$want" <<<"$helper_codesign_info"; then
           echo "error: signed Kong Server.app is missing $want" >&2
           printf '%s\n' "$helper_codesign_info" >&2
           exit 1
         fi
       done
-      if ! printf '%s\n' "$helper_codesign_info" | grep -Eq 'flags=0x[0-9a-fA-F]+\(runtime\)'; then
+      if ! grep -Eq 'flags=0x[0-9a-fA-F]+\(runtime\)' <<<"$helper_codesign_info"; then
         echo "error: signed Kong Server.app is missing the hardened runtime flag" >&2
         printf '%s\n' "$helper_codesign_info" >&2
         exit 1
       fi
-      if ! printf '%s\n' "$helper_codesign_info" | grep -q '^Timestamp=' ||
-         printf '%s\n' "$helper_codesign_info" | grep -q '^Timestamp=none'; then
+      if ! grep -q '^Timestamp=' <<<"$helper_codesign_info" ||
+         grep -q '^Timestamp=none' <<<"$helper_codesign_info"; then
         echo "error: signed Kong Server.app is missing a trusted timestamp" >&2
         printf '%s\n' "$helper_codesign_info" >&2
         exit 1
@@ -361,7 +361,7 @@ PY
         com.apple.developer.icloud-container-identifiers \
         keychain-access-groups
       do
-        if ! printf '%s\n' "$helper_entitlements_effective" | grep -q "$key"; then
+        if ! grep -q "$key" <<<"$helper_entitlements_effective"; then
           echo "error: signed Kong Server.app is missing iCloud entitlement $key" >&2
           exit 1
         fi
