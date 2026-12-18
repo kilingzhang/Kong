@@ -15086,6 +15086,26 @@ func (msgs Messages) AgentCitationSave() string {
 	return Catalog.Format(msgs.locale, "agentCitationSave", nil)
 }
 
+// AgentCitationQuickYes says "Yes"
+// in the language the app shows.
+func AgentCitationQuickYes() string { return In(i18n.Locale()).AgentCitationQuickYes() }
+
+// AgentCitationQuickYes says "Yes"
+// in the language of msgs.
+func (msgs Messages) AgentCitationQuickYes() string {
+	return Catalog.Format(msgs.locale, "agentCitationQuickYes", nil)
+}
+
+// AgentCitationQuickNo says "No"
+// in the language the app shows.
+func AgentCitationQuickNo() string { return In(i18n.Locale()).AgentCitationQuickNo() }
+
+// AgentCitationQuickNo says "No"
+// in the language of msgs.
+func (msgs Messages) AgentCitationQuickNo() string {
+	return Catalog.Format(msgs.locale, "agentCitationQuickNo", nil)
+}
+
 // AgentReviewTitle says "Code Review"
 // in the language the app shows.
 func AgentReviewTitle() string { return In(i18n.Locale()).AgentReviewTitle() }

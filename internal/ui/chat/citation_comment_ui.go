@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -122,6 +123,7 @@ func (a *Controller) renderAgentCitationCommentBody(
 			ui.Image(c, kit.CitationQuoteSVG).Size(iconSz, iconSz).Shrink(0).TextColor(p.Accent)
 		}
 		ui.Text(c, title).FontSize(titleSize).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
+		a.renderAgentCitationQuickAnswers(c, args, touch, onSend)
 	})
 	if isDialog && quotePreview != "" {
 		ui.Row(c.Key("citation-comment-quote-"+blk.ID)).FillWidth().Padding(8, 10).Radius(9).
@@ -219,6 +221,47 @@ func (a *Controller) renderAgentCitationCommentBody(
 			a.Host.TouchHapticSuccess(c)
 			a.finishAgentCitationComment(c, pv, citationCommentSave, true, onSend)
 		})
+	})
+}
+
+// renderAgentCitationQuickAnswers shows one-click Yes and No answers while the
+// draft is empty or already one of them, so typed text is never replaced.
+func (a *Controller) renderAgentCitationQuickAnswers(c *ui.Context, args AgentComposerDeckArgs, touch bool, onSend func(string)) {
+	t, p, tones, tx, blk, pv := args.T, args.P, args.Tones, args.Tx, args.Blk, args.Pv
+	state := pv.Citations.CitationComment
+	answers := []string{tx.AgentCitationQuickYes(), tx.AgentCitationQuickNo()}
+	draft := strings.TrimSpace(state.Draft)
+	if draft != "" && !strings.EqualFold(draft, answers[0]) && !strings.EqualFold(draft, answers[1]) {
+		return
+	}
+	disableMotion := a.Host.AgentMotionDisabled(c)
+	h, padX, radius, fontSize, minW, gap := float32(22), float32(9), float32(6), float32(11.5), float32(0), float32(4)
+	if touch {
+		h, padX, radius, fontSize, minW, gap = 32, 14, 9, 14, 52, 6
+	}
+	ui.Row(c).Gap(gap).AlignItems(ui.Center).Shrink(0).Children(func() {
+		for i, answer := range answers {
+			selected := strings.EqualFold(draft, answer)
+			btn := ui.ButtonBase(c.Key("citation-comment-quick-" + blk.ID + "-" + strconv.Itoa(i))).
+				Height(h).MinWidth(minW).Padding(0, padX).Radius(radius).Center().Shrink(0).
+				Label(answer)
+			ink := p.Text
+			if selected {
+				ink = p.Accent
+				btn.Background(p.Accent.Alpha(kit.MapBoolFloat(btn.Pressed(), 0.2, 0.12))).Border(0.5, p.Accent.Alpha(0.45))
+			} else {
+				kit.AgentTrayFieldSurface(btn, t.Dark, p, tones, kit.TouchHover(c, btn), btn.Pressed())
+			}
+			kit.ApplyTouchPressScale(c, btn, 0.95, disableMotion)
+			btn.Children(func() {
+				ui.Text(c, answer).FontSize(fontSize).FontWeight(500).TextColor(ink).SingleLine()
+			})
+			btn.OnClick(func() {
+				a.Host.TouchHapticSuccess(c)
+				state.Draft = answer
+				a.finishAgentCitationComment(c, pv, citationCommentSave, true, onSend)
+			})
+		}
 	})
 }
 

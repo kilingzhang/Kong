@@ -755,6 +755,8 @@
   "agentCitationCommentTooLong": "批注过长",
   "agentCitationCancel": "取消",
   "agentCitationSave": "保存",
+  "agentCitationQuickYes": "是",
+  "agentCitationQuickNo": "否",
   "agentCopiedMessage": "已复制",
   "agentCopyCommand": "复制命令",
   "agentCopyOutput": "复制输出",

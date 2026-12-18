@@ -239,6 +239,85 @@ func TestAgentCitationCommentEditing(t *testing.T) {
 	}
 }
 
+func TestAgentCitationCommentQuickAnswers(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("kong-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Quick answers", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.chatCtrl().ApplyAgentIndex(snap)
+	tt := newTester(t, a)
+	if os.Getenv("KONG_RENDER_DIR") != "" {
+		tt.SetScale(2)
+	}
+	a.chatCtrl().BindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	sv := a.chatCtrl().State.EnsureSessionView(sess.ID)
+	sv.Items = []*chat.AgentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Plan the rollout."},
+		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "Should idle pods also skip build tasks entirely?"},
+	}
+	sv.ContentSeq++
+	tt.Frame()
+
+	blockID := a.wsCtrl().EnsureLayout().ActiveWindow().FocusedBlockID
+	pv := a.chatCtrl().State.Panes[blockID]
+	cit := citation.Citation{
+		Version: citation.Version, EnvironmentID: localServerID, ThreadID: sess.ID, MessageID: "a1",
+		Text: "Should idle pods also skip build tasks entirely?", Start: 0, End: 48,
+	}
+	pv.Draft = citation.Serialize(cit) + " "
+	pv.OpenNewAgentCitationComment(cit, 0, 0, citation.RuneLen(pv.Draft), ui.Rect{X: 40, Y: 120, W: 220, H: 20}, "")
+	tt.Frame()
+	tt.Frame()
+
+	tx := a.msg()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentCitationQuickYes()); !ok {
+		t.Fatal("empty comment editor must offer the Yes quick answer")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentCitationQuickNo()); !ok {
+		t.Fatal("empty comment editor must offer the No quick answer")
+	}
+	saveCitationSnapshot(t, tt, "quick-answers")
+
+	tt.Type("Only on weekends")
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentCitationQuickYes()); ok {
+		t.Fatal("quick answers must hide once the comment has other text, so a click cannot replace it")
+	}
+	for range len("Only on weekends") {
+		tt.Key(0, ui.KeyBackspace)
+	}
+	tt.Frame()
+
+	click(t, tt, tx.AgentCitationQuickNo())
+	tt.Frame()
+	if pv.Citations.CitationComment != nil || !strings.Contains(pv.Draft, "comment=No") {
+		t.Fatalf("No quick answer did not save and close: %q", pv.Draft)
+	}
+
+	click(t, tt, tx.AgentCitationEditComment())
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentCitationQuickYes()); !ok {
+		t.Fatal("editing a quick-answer comment must still offer the quick answers")
+	}
+	saveCitationSnapshot(t, tt, "quick-answers-selected")
+	click(t, tt, tx.AgentCitationQuickYes())
+	tt.Frame()
+	if pv.Citations.CitationComment != nil || !strings.Contains(pv.Draft, "comment=Yes") || strings.Contains(pv.Draft, "comment=No") {
+		t.Fatalf("Yes quick answer did not replace the earlier answer: %q", pv.Draft)
+	}
+}
+
 func TestAgentCitationCommentMobileSheet(t *testing.T) {
 	for _, tc := range []struct {
 		name string

@@ -3036,6 +3036,8 @@
   "agentCitationCommentTooLong": "Comment is too long",
   "agentCitationCancel": "Cancel",
   "agentCitationSave": "Save",
+  "agentCitationQuickYes": "Yes",
+  "agentCitationQuickNo": "No",
   "agentReviewTitle": "Code Review",
   "agentReviewUncommitted": "Uncommitted",
   "agentReviewBaseBranch": "Base branch",
