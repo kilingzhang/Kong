@@ -133,8 +133,8 @@ func (h *stubGatewayHost) ApplyUsageRateLimitsEvent(sid string, lim kongproto.Pr
 	}{sid: sid, lim: lim})
 }
 func (h *stubGatewayHost) HandleDeviceStateChangedEvent(string, json.RawMessage)      {}
-func (h *stubGatewayHost) NotePairedClientConnected(string, string)                   {}
-func (h *stubGatewayHost) StopPairCountdownLocked()                                   {}
+func (h *stubGatewayHost) NoteDeviceJoined(string, kongproto.DeviceEntry)             {}
+func (h *stubGatewayHost) CloseAddDeviceLocked()                                      {}
 func (h *stubGatewayHost) AdoptServerIrohRelaysIfPrefsEmpty(kongproto.ServerSettings) {}
 func (h *stubGatewayHost) SyncTailscaleStatus(kongproto.ServerStatus, bool)           {}
 func (h *stubGatewayHost) SyncPersonalIrohRelaysToServer()                            {}
@@ -150,7 +150,7 @@ func (h *stubGatewayHost) SystemDeviceNameLookup() func(context.Context) string 
 	name := h.systemDeviceName
 	return func(context.Context) string { return name }
 }
-func (h *stubGatewayHost) PairPendingMobileURLIfAny()                                         {}
+func (h *stubGatewayHost) JoinPendingMobileLinkIfAny()                                        {}
 func (h *stubGatewayHost) HandleScheduledTasksServerEvent(string, json.RawMessage) bool       { return false }
 func (h *stubGatewayHost) HandleBotsServerEvent(string, string, json.RawMessage) bool         { return false }
 func (h *stubGatewayHost) SetWorktreeSetupSnapshot(string, *agentproto.WorktreeSetupSnapshot) {}

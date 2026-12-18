@@ -145,7 +145,7 @@ func (s *Server) registerResourceProtectionMethods() {
 	}
 	register := func(name string, h func(context.Context, json.RawMessage) (any, *kongproto.APIError)) {
 		s.RegisterMethod("resource.protection."+name, func(ctx context.Context, p kongproto.Principal, in json.RawMessage) (any, *kongproto.APIError) {
-			if !canManageDevice(p) {
+			if !isYourDevice(p) {
 				return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Resource protection requires a local owner or paired device.")
 			}
 			return h(ctx, in)

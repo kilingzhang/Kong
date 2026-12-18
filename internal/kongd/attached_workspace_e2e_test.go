@@ -80,21 +80,14 @@ func TestAttachedWorkspaceEndToEndExtraRootsSwarmAndZeroPersistence(t *testing.T
 	unixA := connectUnix(dirA)
 	unixB := connectUnix(dirB)
 
-	tokAforB, _, err := unixA.MintPairedClient(ctx, "Runner B")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tokBforA, _, err := unixB.MintPairedClient(ctx, "Host A")
-	if err != nil {
-		t.Fatal(err)
-	}
+	makeTestDevices(t, srvA, srvB)
 	if _, err := unixA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{ID: "host:runner-b", Label: "Runner B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB, Token: tokBforA},
+		Host: kongproto.HostRecord{ID: "host:runner-b", Label: "Runner B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := unixB.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-		Host: kongproto.HostRecord{ID: cardA.HostID, Label: "Host A", Endpoints: []string{deviceEndpoint(cardA)}, Card: &cardA, Token: tokAforB},
+		Host: kongproto.HostRecord{ID: cardA.HostID, Label: "Host A", Endpoints: []string{deviceEndpoint(cardA)}, Card: &cardA},
 	}); err != nil {
 		t.Fatal(err)
 	}

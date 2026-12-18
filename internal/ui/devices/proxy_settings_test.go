@@ -37,6 +37,8 @@ func TestDeviceProxySettingsCardModesAndManualSave(t *testing.T) {
 		Source:   "system",
 		ProxyURL: "http://127.0.0.1:7890",
 	}
+	// The proxy lives under Devices > Advanced.
+	host.subpage = "network_advanced"
 	ctrl := New(host)
 	tx := host.Msg()
 
@@ -46,7 +48,7 @@ func TestDeviceProxySettingsCardModesAndManualSave(t *testing.T) {
 		ui.Scroll(c.Key("dev-proxy-test-scroll")).Fill().Children(func() {
 			ctrl.RenderDevicesSettings(c, p, card)
 		})
-	}, 720, 800)
+	}, 720, 1600)
 	tt.Frame()
 
 	if !tt.HasText(tx.ProxySettingsTitle()) || !tt.HasText(tx.ProxyStatusEnabled()) || !tt.HasText(tx.ProxyStatusUsingFmt("http://127.0.0.1:7890")) {

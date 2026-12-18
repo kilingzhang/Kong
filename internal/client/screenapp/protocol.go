@@ -57,10 +57,9 @@ type EventKind string
 
 const (
 	// EventReady says the window is up and the app may be brought forward.
-	EventReady      EventKind = "ready"
-	EventReport     EventKind = "report"
-	EventPairedHost EventKind = "paired_host"
-	EventHostPrefs  EventKind = "host_prefs"
+	EventReady     EventKind = "ready"
+	EventReport    EventKind = "report"
+	EventHostPrefs EventKind = "host_prefs"
 	// EventPrefs carries Remote Desktop options changed in the screen app.
 	EventPrefs EventKind = "prefs"
 	// EventDock asks the main app to take the screen into its side panel.

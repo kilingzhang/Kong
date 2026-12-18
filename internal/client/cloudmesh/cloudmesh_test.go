@@ -6,6 +6,7 @@ import (
 	"errors"
 	"iter"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ type fakePeerBackend struct {
 	status   applecloud.AccountStatus
 	entries  []applecloud.CloudNodeEntry
 	fetchErr error
+	put      []applecloud.CloudNodeEntry
 }
 
 func (b *fakePeerBackend) Status(context.Context) (applecloud.AccountStatus, error) {
@@ -33,6 +35,10 @@ func (b *fakePeerBackend) FetchNodeCards(context.Context, string, bool) ([]apple
 		return nil, b.fetchErr
 	}
 	return b.entries, nil
+}
+func (b *fakePeerBackend) PutNodeCard(_ context.Context, entry applecloud.CloudNodeEntry) error {
+	b.put = append(b.put, entry)
+	return nil
 }
 func (b *fakePeerBackend) WatchNetwork(context.Context) iter.Seq2[string, error] {
 	return func(func(string, error) bool) {}
@@ -85,7 +91,6 @@ func TestFetchPeerHostsPopulatesRegistryAndStore(t *testing.T) {
 		entries: []applecloud.CloudNodeEntry{{
 			HostID:       "hostid:peer-1",
 			NodeCardJSON: string(rawCard),
-			AccessToken:  "tok-123",
 		}},
 	}
 
@@ -172,6 +177,9 @@ func (b *flakyPeerBackend) DeviceName(context.Context) (string, error) { return 
 func (b *flakyPeerBackend) FetchNodeCards(context.Context, string, bool) ([]applecloud.CloudNodeEntry, error) {
 	return nil, nil
 }
+func (b *flakyPeerBackend) PutNodeCard(context.Context, applecloud.CloudNodeEntry) error {
+	return nil
+}
 func (b *flakyPeerBackend) WatchNetwork(context.Context) iter.Seq2[string, error] {
 	return func(func(string, error) bool) {}
 }
@@ -189,7 +197,6 @@ func TestFetchPeerHostsMigratesLegacyAccountScopeWithoutWipingStore(t *testing.T
 		Label:     "Work Mac",
 		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(testPeerKey1)},
 		Source:    "icloud",
-		Token:     "tok-123",
 	}); err != nil {
 		t.Fatalf("seed bootstrap store: %v", err)
 	}
@@ -215,9 +222,7 @@ func TestFetchPeerHostsMigratesLegacyAccountScopeWithoutWipingStore(t *testing.T
 
 type noopCloudSecrets struct{}
 
-func (noopCloudSecrets) Get(string) ([]byte, error) { return nil, nil }
-func (noopCloudSecrets) Set(string, []byte) error   { return nil }
-func (noopCloudSecrets) Delete(string) error        { return nil }
+func (noopCloudSecrets) Delete(string) error { return nil }
 
 func TestFetchPeerHostsSeedsRegistryFromBootstrapStoreOnError(t *testing.T) {
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap.json"), noopCloudSecrets{})
@@ -227,18 +232,17 @@ func TestFetchPeerHostsSeedsRegistryFromBootstrapStoreOnError(t *testing.T) {
 		Label:     "Studio Mac",
 		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(testPeerKey1)},
 		Source:    "icloud",
-		Token:     "tok-cached",
 	}); err != nil {
 		t.Fatalf("seed icloud gateway: %v", err)
 	}
 	if err := store.Put(gateway.BootstrapGateway{
 		ID:        "paired:hostid:peer-2",
 		HostID:    "hostid:peer-2",
-		Label:     "Paired Mac",
+		Label:     "Mac added with a code",
 		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(testPeerKey2)},
-		Source:    "paired",
+		Source:    "code",
 	}); err != nil {
-		t.Fatalf("seed paired gateway: %v", err)
+		t.Fatalf("seed code gateway: %v", err)
 	}
 
 	ctrl := NewController(&fakeCloudHost{store: store})
@@ -252,7 +256,46 @@ func TestFetchPeerHostsSeedsRegistryFromBootstrapStoreOnError(t *testing.T) {
 		t.Fatalf("expected nil return on FetchNodeCards error, got %+v", got)
 	}
 	reg := ctrl.RegistrySnapshot()
-	if len(reg) != 1 || reg[0].HostID != "hostid:peer-1" || reg[0].Token != "tok-cached" {
+	if len(reg) != 1 || reg[0].HostID != "hostid:peer-1" {
 		t.Fatalf("expected cached icloud bootstrap entry in Registry fallback, got %+v", reg)
+	}
+}
+
+// A phone publishes its card to the account's zone once, so the account's
+// computers add it; phones in the zone are not gateways.
+func TestPhonePublishesItsCardAndSkipsPhones(t *testing.T) {
+	gateway.EnsureClientIrohIdentity(t.TempDir())
+	key := gateway.ClientDeviceKey()
+	if key == "" {
+		t.Fatal("no client device key")
+	}
+	otherPhone, _ := json.Marshal(kongproto.NodeCard{
+		HostID:   "hostid:ipad",
+		Label:    "iPad",
+		Platform: "ios",
+		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: testPeerKey2}},
+	}.Normalized())
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), "bootstrap.json"), noopCloudSecrets{})
+	backend := &fakePeerBackend{
+		status:  applecloud.AccountStatus{State: "available", AccountScope: "ck-acct-1"},
+		entries: []applecloud.CloudNodeEntry{{HostID: "hostid:ipad", NodeCardJSON: string(otherPhone)}},
+	}
+	ctrl := NewController(&fakeCloudHost{store: store})
+	ctrl.Backend = backend
+
+	_ = ctrl.FetchPeerHosts(context.Background())
+	_ = ctrl.FetchPeerHosts(context.Background())
+	if len(backend.put) != 1 {
+		t.Fatalf("published %d times, want once", len(backend.put))
+	}
+	var card kongproto.NodeCard
+	if err := json.Unmarshal([]byte(backend.put[0].NodeCardJSON), &card); err != nil {
+		t.Fatal(err)
+	}
+	if card.DeviceKey() != key || card.Platform != kongproto.PlatformSlugForGOOS(runtime.GOOS) || card.HostID != backend.put[0].HostID || card.Label != "Test Mac" {
+		t.Fatalf("published card = %+v", card)
+	}
+	if len(store.List()) != 0 || len(ctrl.RegistrySnapshot()) != 0 {
+		t.Fatalf("a phone became a gateway: %+v", store.List())
 	}
 }

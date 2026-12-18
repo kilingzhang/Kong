@@ -123,12 +123,11 @@ func (m *RemoteHostManager) screenSharingEnabledCached() bool {
 
 // ConfigureUnlock updates auto-unlock, auto-lock-on-disconnect, and keep-awake
 // settings, and optionally stores or clears the Mac login password in Keychain.
-// Both the local Kong.app UI and paired devices with HostDesktopControl
-// permission may configure it (aligned with UU Remote's Security menu);
-// view-only or unpaired callers are rejected. Passwords stay strictly inside
+// The local Kong.app UI and every one of the user's devices may configure it
+// (aligned with UU Remote's Security menu); other callers are rejected. Passwords stay strictly inside
 // this Mac's Keychain and are never written to remotehost.json or audit logs.
 func (m *RemoteHostManager) ConfigureUnlock(ctx context.Context, subj remoteHostSubject, cfg kongproto.RemoteHostUnlockConfig) (kongproto.RemoteHostStatus, error) {
-	if subj.isPairedDevice() {
+	if subj.isDevice() {
 		if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
 			return kongproto.RemoteHostStatus{}, err
 		}
@@ -193,7 +192,7 @@ func (m *RemoteHostManager) ConfigureUnlock(ctx context.Context, subj remoteHost
 	enableSystemUnlock := subj.isLocal() && m.settings.AutoUnlockEnabled && cfg.Password != nil && *cfg.Password != "" && !daemonctl.IsTestProcess() && strings.TrimSpace(m.unlockState.unlockRFBAddr) == ""
 	err := m.saveSettingsLocked()
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "unlock.configure", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID, Result: "ok",
+		Event: "unlock.configure", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey, Result: "ok",
 	})
 	m.mu.Unlock()
 	if err != nil {
@@ -318,7 +317,7 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 			m.unlockState.unlockLastFailAt = time.Time{}
 			saveOnSuccess()
 			m.audit.Write(kongproto.RemoteHostAuditRecord{
-				Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+				Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 				Result: "ok", Detail: "rfb_ard",
 			})
 			return kongproto.RemoteHostUnlockResult{Unlocked: true, Method: "rfb_ard"}, nil
@@ -341,7 +340,7 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 				m.unlockState.unlockLastFailAt = time.Time{}
 				saveOnSuccess()
 				m.audit.Write(kongproto.RemoteHostAuditRecord{
-					Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+					Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 					Result: "ok", Detail: "native_hid",
 				})
 				return kongproto.RemoteHostUnlockResult{Unlocked: true, Method: "native_hid"}, nil
@@ -361,7 +360,7 @@ func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj r
 	m.unlockState.unlockLastFailAt = m.now()
 	m.unlockState.unlockLastFail = detail
 	record := kongproto.RemoteHostAuditRecord{
-		Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+		Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 		Result: "failed", Detail: detail,
 	}
 	if lastErr != nil {
@@ -403,7 +402,7 @@ func (m *RemoteHostManager) LockScreen(ctx context.Context, subj remoteHostSubje
 		return asAPIError(err)
 	}
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "remotehost.lock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID, Result: "ok",
+		Event: "remotehost.lock", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey, Result: "ok",
 	})
 	return nil
 }
@@ -421,7 +420,7 @@ func (m *RemoteHostManager) maybeAutoLockOnDisconnect(wasRemote bool) {
 		return
 	}
 	for _, s := range m.sessions {
-		if s.state == remoteHostStateConnected && s.viewer != nil && s.owner.isPairedDevice() {
+		if s.state == remoteHostStateConnected && s.viewer != nil && s.owner.isDevice() {
 			m.mu.Unlock()
 			return
 		}

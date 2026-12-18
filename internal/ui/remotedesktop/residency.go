@@ -305,8 +305,8 @@ func (r *Controller) scheduleSessionReconnect(st *remoteDesktopState, err error)
 		switch {
 		case errors.Is(err, errRemoteDesktopNoEncryptedRoute):
 			phase = remoteDesktopNeedsEncryption
-		case errors.Is(err, errRemoteDesktopNeedsPairing), phase == remoteDesktopError && remoteDesktopLooksUnauthorized(err):
-			phase = remoteDesktopNeedsPairing
+		case remoteDesktopIsNotYours(err):
+			phase = remoteDesktopNotYours
 		}
 		st.switching = false
 		st.phase = phase
@@ -648,8 +648,8 @@ func remoteDesktopLooksPermanentError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, errRemoteDesktopNoEncryptedRoute) || errors.Is(err, errRemoteDesktopNeedsPairing) {
+	if errors.Is(err, errRemoteDesktopNoEncryptedRoute) {
 		return true
 	}
-	return remoteDesktopErrorIsTerminal(err) || remoteDesktopLooksUnauthorized(err)
+	return remoteDesktopErrorIsTerminal(err) || remoteDesktopIsNotYours(err)
 }

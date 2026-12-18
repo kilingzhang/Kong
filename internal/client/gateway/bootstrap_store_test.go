@@ -17,13 +17,6 @@ type memBootstrapSecrets struct {
 	data map[string][]byte
 }
 
-func (m *memBootstrapSecrets) Get(account string) ([]byte, error) {
-	if v, ok := m.data[account]; ok {
-		return append([]byte(nil), v...), nil
-	}
-	return nil, os.ErrNotExist
-}
-
 func (m *memBootstrapSecrets) Set(account string, value []byte) error {
 	if m.data == nil {
 		m.data = make(map[string][]byte)
@@ -37,7 +30,7 @@ func (m *memBootstrapSecrets) Delete(account string) error {
 	return nil
 }
 
-func TestBootstrapStoreKeychainSeparationAndLegacyMigration(t *testing.T) {
+func TestBootstrapStoreLegacyMigrationKeepsNoToken(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "hosts.json"), []byte(`{
 		"hosts": [{
@@ -78,8 +71,8 @@ func TestBootstrapStoreKeychainSeparationAndLegacyMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "secret-bearer-token-123") {
-		t.Fatalf("bearer token leaked into bootstrap_gateways.json: %s", string(raw))
+	if strings.Contains(string(raw), "secret-bearer-token-123") || len(secrets.data) != 0 {
+		t.Fatalf("a bearer token was kept: %s, keychain %v", string(raw), secrets.data)
 	}
 
 	store2 := gateway.NewBootstrapGatewayStore(storePath, secrets)
@@ -93,7 +86,7 @@ func TestBootstrapStoreKeychainSeparationAndLegacyMigration(t *testing.T) {
 		t.Fatalf("expected sole gateway pinned as selected_gateway_id, got %q", store2.SelectedGatewayID())
 	}
 	list := store2.List()
-	if len(list) != 1 || list[0].Token != "secret-bearer-token-123" ||
+	if len(list) != 1 || list[0].Source != "code" ||
 		len(list[0].Endpoints) != 1 || list[0].Endpoints[0] != "p2p://"+strings.Repeat("9a", 32) {
 		t.Fatalf("unexpected reloaded gateways (a host without a device key cannot be reached): %+v", list)
 	}
@@ -105,8 +98,8 @@ func TestBootstrapStoreKeychainSeparationAndLegacyMigration(t *testing.T) {
 func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHost(t *testing.T) {
 	ctx := context.Background()
 	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), &memBootstrapSecrets{})
-	_ = store.Put(gateway.BootstrapGateway{ID: "gw-a", Label: "Selected Mac A", Endpoints: []string{testDeviceEP("a1")}, Token: "tok-a"})
-	_ = store.Put(gateway.BootstrapGateway{ID: "gw-b", Label: "Other Mac B", Endpoints: []string{testDeviceEP("b2")}, Token: "tok-b"})
+	_ = store.Put(gateway.BootstrapGateway{ID: "gw-a", Label: "Selected Mac A", Endpoints: []string{testDeviceEP("a1")}})
+	_ = store.Put(gateway.BootstrapGateway{ID: "gw-b", Label: "Other Mac B", Endpoints: []string{testDeviceEP("b2")}})
 	_ = store.SetSelectedGatewayID("gw-a")
 
 	for i := 0; i < 3; i++ {
@@ -125,8 +118,9 @@ func testDeviceEP(seed string) string {
 	return kongproto.FormatIrohP2PEndpoint(strings.Repeat(seed, 32))
 }
 
-// A store written before gateways were reached by device key moves each
-// gateway to its device endpoint and deletes its Kong relay secret.
+// A store written before gateways were reached by device key alone moves
+// each gateway to its device endpoint and deletes its Kong relay secret and
+// its bearer token.
 func TestBootstrapStoreMigratesToDeviceEndpoints(t *testing.T) {
 	key := strings.Repeat("c3", 32)
 	path := filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName)
@@ -152,14 +146,14 @@ func TestBootstrapStoreMigratesToDeviceEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := store.List()
-	if len(list) != 1 || len(list[0].Endpoints) != 1 || list[0].Endpoints[0] != kongproto.FormatIrohP2PEndpoint(key) || list[0].Token != "tok-a" {
+	if len(list) != 1 || len(list[0].Endpoints) != 1 || list[0].Endpoints[0] != kongproto.FormatIrohP2PEndpoint(key) {
 		t.Fatalf("migrated gateways = %+v", list)
 	}
-	if _, err := secrets.Get("gw-a:relay"); err == nil {
-		t.Fatal("the Kong relay secret survived the migration")
+	if len(secrets.data) != 0 {
+		t.Fatalf("secrets survived the migration: %v", secrets.data)
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(raw), `"version": 3`) && !strings.Contains(string(raw), `"version":3`) {
+	if err != nil || !strings.Contains(string(raw), `"version": 4`) {
 		t.Fatalf("migrated store was not saved at the new version: %s (%v)", raw, err)
 	}
 }
@@ -176,7 +170,6 @@ func TestBootstrapStorePutPreservesMetadataAndCanonicalizesHostIDSelection(t *te
 		Endpoints:     []string{testDeviceEP("d4")},
 		Preferred:     true,
 		LastConnected: 1_700_000_123_000,
-		Token:         "tok-1",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -203,12 +196,6 @@ func TestBootstrapStorePutPreservesMetadataAndCanonicalizesHostIDSelection(t *te
 	got := list[0]
 	if got.Label != "Mac Studio" || !got.Preferred || got.LastConnected != 1_700_000_123_000 {
 		t.Fatalf("Put clobbered existing metadata: %+v", got)
-	}
-	if got.Token != "tok-1" {
-		t.Fatalf("Put lost the token across ID change: %q", got.Token)
-	}
-	if rawTok, err := secrets.Get("icloud:hostid:studio"); err != nil || string(rawTok) != "tok-1" {
-		t.Fatalf("expected the token moved to the new ID, got %q err=%v", string(rawTok), err)
 	}
 }
 
@@ -332,7 +319,6 @@ func TestResolveSelectedBootstrapGatewayPrunesStaleICloudOnLiveSnapshotOnly(t *t
 		Label:     "Keep Mac",
 		Endpoints: []string{testDeviceEP("a1")},
 		Source:    "icloud",
-		Token:     "tok-keep",
 	})
 	_ = store.Put(gateway.BootstrapGateway{
 		ID:        "icloud:hostid:stale",
@@ -340,15 +326,13 @@ func TestResolveSelectedBootstrapGatewayPrunesStaleICloudOnLiveSnapshotOnly(t *t
 		Label:     "Removed Mac",
 		Endpoints: []string{testDeviceEP("b2")},
 		Source:    "icloud",
-		Token:     "tok-stale",
 	})
 	_ = store.Put(gateway.BootstrapGateway{
 		ID:        "paired:hostid:manual",
 		HostID:    "hostid:manual",
 		Label:     "Paired Mac",
 		Endpoints: []string{testDeviceEP("c3")},
-		Source:    "paired",
-		Token:     "tok-paired",
+		Source:    "code",
 	})
 	_ = store.SetSelectedGatewayID("icloud:hostid:stale")
 
@@ -378,7 +362,6 @@ func TestResolveSelectedBootstrapGatewayPrunesStaleICloudOnLiveSnapshotOnly(t *t
 		return []applecloud.CloudNodeEntry{{
 			HostID:       "hostid:keep",
 			NodeCardJSON: string(cardBytes),
-			AccessToken:  "tok-keep-fresh",
 		}}
 	})
 	if !ok || sel.ID == "icloud:hostid:stale" {
@@ -390,51 +373,27 @@ func TestResolveSelectedBootstrapGatewayPrunesStaleICloudOnLiveSnapshotOnly(t *t
 		}
 	}
 	if len(store.List()) != 2 {
-		t.Fatalf("expected live iCloud + paired gateways kept (2 total), got %+v", store.List())
-	}
-	if _, err := secrets.Get("icloud:hostid:stale"); err == nil {
-		t.Fatal("expected removed iCloud gateway secret to be deleted from keychain")
+		t.Fatalf("expected live iCloud + code gateways kept (2 total), got %+v", store.List())
 	}
 }
 
-func TestBootstrapStoreHostIDChangeMovesKeychainToken(t *testing.T) {
-	dir := t.TempDir()
-	secrets := &memBootstrapSecrets{}
-	store := gateway.NewBootstrapGatewayStore(filepath.Join(dir, gateway.BootstrapGatewaysFileName), secrets)
-
-	if err := store.Put(gateway.BootstrapGateway{
-		ID:        "host:old-id",
-		HostID:    "hostid:home",
-		Label:     "Home Mac",
-		Source:    "paired",
-		Token:     "tok-old-account",
-		Endpoints: []string{"https://192.168.1.10:8421"},
-	}); err != nil {
+// Phones and tablets of the account publish their cards to the zone so the
+// computers add them; they are not gateways.
+func TestResolveSelectedBootstrapGatewaySkipsPhonesInTheZone(t *testing.T) {
+	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), &memBootstrapSecrets{})
+	phone, err := json.Marshal(kongproto.NodeCard{
+		Version:  1,
+		HostID:   "hostid:phone",
+		Label:    "iPhone",
+		Platform: "ios",
+		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("d4", 32)}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Put(gateway.BootstrapGateway{
-		ID:        "host:new-id",
-		HostID:    "hostid:home",
-		Endpoints: []string{"https://192.168.1.10:8421"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	list := store.List()
-	if len(list) != 1 || list[0].ID != "host:new-id" {
-		t.Fatalf("rename should replace the entry, got %+v", list)
-	}
-	if raw, err := secrets.Get("host:new-id"); err != nil || string(raw) != "tok-old-account" {
-		t.Fatalf("token not moved to new account: raw=%q err=%v", raw, err)
-	}
-	if _, err := secrets.Get("host:old-id"); err == nil {
-		t.Fatal("old Keychain account still exists after host ID change")
-	}
-	if err := store.Load(); err != nil {
-		t.Fatal(err)
-	}
-	list = store.List()
-	if len(list) != 1 || list[0].Token != "tok-old-account" {
-		t.Fatalf("reloaded entry lost the token: %+v", list)
+	if sel, ok := gateway.ResolveSelectedBootstrapGateway(context.Background(), store, func(context.Context) []applecloud.CloudNodeEntry {
+		return []applecloud.CloudNodeEntry{{HostID: "hostid:phone", NodeCardJSON: string(phone)}}
+	}); ok || len(store.List()) != 0 {
+		t.Fatalf("a phone became a gateway: %+v, %+v", sel, store.List())
 	}
 }

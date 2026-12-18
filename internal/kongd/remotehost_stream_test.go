@@ -63,7 +63,6 @@ func TestRemoteHostNextStreamConfigIgnoresJPEG(t *testing.T) {
 
 func TestRemoteHostEncoderRefsSurvivePendingSessionClose(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	opts := kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}, Mode: kongproto.RemoteHostCaptureLive, Codec: kongproto.RemoteHostCodecH264}
 	attached := mustStart(t, env.mgr, a, opts)

@@ -153,7 +153,6 @@ func TestRemoteHostPrivacyRecoveryFirstGuardFailure(t *testing.T) {
 		},
 		indicator: &fakeIndicator{},
 		clock:     newFakeClock(),
-		devices:   map[string]kongproto.PairedClientSummary{},
 	}
 	pBackend := &privacyFakeBackend{fakeRemoteHostBackend: env.backend, mode: kongproto.RemoteHostPrivacyOff}
 	mgr, err := NewRemoteHostManager(RemoteHostManagerOptions{
@@ -168,7 +167,6 @@ func TestRemoteHostPrivacyRecoveryFirstGuardFailure(t *testing.T) {
 			Permissions: fakePermissionChecker{granted: true},
 		},
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		DeviceLookup:    func(string) (kongproto.PairedClientSummary, bool) { return kongproto.PairedClientSummary{}, false },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +199,6 @@ func TestRemoteHostPrivacyAuthzAndLeaseConflict(t *testing.T) {
 		},
 		indicator: &fakeIndicator{},
 		clock:     newFakeClock(),
-		devices:   map[string]kongproto.PairedClientSummary{},
 	}
 	pBackend := &privacyFakeBackend{fakeRemoteHostBackend: env.backend, mode: kongproto.RemoteHostPrivacyOff}
 	mgr, err := NewRemoteHostManager(RemoteHostManagerOptions{
@@ -216,19 +213,12 @@ func TestRemoteHostPrivacyAuthzAndLeaseConflict(t *testing.T) {
 			Permissions: fakePermissionChecker{granted: true},
 		},
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		DeviceLookup: func(id string) (kongproto.PairedClientSummary, bool) {
-			c, ok := env.devices[id]
-			return c, ok
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(mgr.Close)
 
-	env.addDevice("viewer-1", "iPad Viewer", true, false)
-	env.addDevice("ctrl-1", "MacBook Ctrl", true, true)
-	env.addDevice("ctrl-2", "iPhone Ctrl", true, true)
 	viewer := env.desktop(mgr, "viewer-1")
 	ctrl1 := env.desktop(mgr, "ctrl-1")
 	ctrl2 := env.desktop(mgr, "ctrl-2")
@@ -238,13 +228,7 @@ func TestRemoteHostPrivacyAuthzAndLeaseConflict(t *testing.T) {
 		t.Fatal("unverified caller must be rejected on privacy status")
 	}
 	if _, err := mgr.PrivacyStatus(viewer); err != nil {
-		t.Fatalf("paired viewer must be allowed on privacy status: %v", err)
-	}
-	if _, err := mgr.SetPrivacyMode(context.Background(), viewer, kongproto.RemoteHostPrivacyCurtain, nil); err == nil {
-		t.Fatal("view-only device must not toggle privacy mode")
-	}
-	if _, err := mgr.SetHostAudioMute(context.Background(), viewer, true, nil); err == nil {
-		t.Fatal("view-only device must not toggle host audio mute")
+		t.Fatalf("one of your devices must be allowed on privacy status: %v", err)
 	}
 
 	sid1 := attachTestPrivacyViewer(t, mgr, ctrl1)
@@ -304,7 +288,6 @@ func TestRemoteHostPrivacyMultiViewerRefcountEscapeAndLock(t *testing.T) {
 		},
 		indicator: &fakeIndicator{},
 		clock:     newFakeClock(),
-		devices:   map[string]kongproto.PairedClientSummary{},
 	}
 	pBackend := &privacyFakeBackend{fakeRemoteHostBackend: env.backend, mode: kongproto.RemoteHostPrivacyOff}
 	mgr, err := NewRemoteHostManager(RemoteHostManagerOptions{
@@ -319,10 +302,6 @@ func TestRemoteHostPrivacyMultiViewerRefcountEscapeAndLock(t *testing.T) {
 			Permissions: fakePermissionChecker{granted: true},
 		},
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		DeviceLookup: func(id string) (kongproto.PairedClientSummary, bool) {
-			c, ok := env.devices[id]
-			return c, ok
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -338,8 +317,6 @@ func TestRemoteHostPrivacyMultiViewerRefcountEscapeAndLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	env.addDevice("ctrl-a", "A", true, true)
-	env.addDevice("ctrl-b", "B", true, true)
 	subjA := env.desktop(mgr, "ctrl-a")
 	subjB := env.desktop(mgr, "ctrl-b")
 
@@ -406,7 +383,6 @@ func TestRemoteHostControlSupersedesSameSubjectAndRejectsOtherPeer(t *testing.T)
 		},
 		indicator: &fakeIndicator{},
 		clock:     newFakeClock(),
-		devices:   map[string]kongproto.PairedClientSummary{},
 	}
 	mgr, err := NewRemoteHostManager(RemoteHostManagerOptions{
 		StateDir:  t.TempDir(),
@@ -420,18 +396,12 @@ func TestRemoteHostControlSupersedesSameSubjectAndRejectsOtherPeer(t *testing.T)
 			Permissions: fakePermissionChecker{granted: true},
 		},
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		DeviceLookup: func(id string) (kongproto.PairedClientSummary, bool) {
-			c, ok := env.devices[id]
-			return c, ok
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(mgr.Close)
 
-	env.addDevice("ctrl-a", "iPhone A", true, true)
-	env.addDevice("ctrl-b", "iPhone B", true, true)
 	subjA := env.desktop(mgr, "ctrl-a")
 	subjB := env.desktop(mgr, "ctrl-b")
 

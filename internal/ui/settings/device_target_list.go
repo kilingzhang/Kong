@@ -300,7 +300,7 @@ func (l *settingsTargetList) nodeTargetLabel(n kongrpc.MeshNodeSummary, rec kong
 	if l.gw != nil {
 		values = append(values, l.gw.ServerLabelOrEmpty(n.ID), l.gw.ServerLabelOrEmpty(n.HostID))
 	}
-	fallback := l.tx.DevicesPairedUnnamed()
+	fallback := l.tx.DevicesUnnamed()
 	if n.IsIngress {
 		fallback = l.tx.GatewayIngressTitle()
 	}
@@ -312,7 +312,7 @@ func (l *settingsTargetList) hostTargetLabel(rec kongproto.HostRecord) string {
 	if l.gw != nil {
 		values = append(values, l.gw.ServerLabelOrEmpty(rec.ID), l.gw.ServerLabelOrEmpty(rec.HostID))
 	}
-	return kit.FirstDisplayHostLabelOr(l.tx.DevicesPairedUnnamed(), values...)
+	return kit.FirstDisplayHostLabelOr(l.tx.DevicesUnnamed(), values...)
 }
 
 func hostRecordLabelValues(rec kongproto.HostRecord) []string {
@@ -503,8 +503,8 @@ func (s *Controller) SettingsTargetLabel(tx locales.Messages, targetID string) s
 				}
 			}
 			values = append(values, gw.ServerLabelOrEmpty(targetID))
-			return kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), values...)
+			return kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), values...)
 		}
-		return kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), s.host.ServerLabel(targetID))
+		return kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), s.host.ServerLabel(targetID))
 	}
 }

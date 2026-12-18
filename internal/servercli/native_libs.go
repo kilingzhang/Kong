@@ -50,13 +50,6 @@ func ensureBundledNativeLib(envName, darwinLib, winLib string) {
 	}
 }
 
-// ensureBundledIrohLib pins MYGO_NATIVE_IROHP2P to the enclosing app bundle's
-// libIrohp2p.dylib when running from Contents/Helpers/kong (outside Contents/MacOS)
-// so standalone CLI invocations on any machine find the signed library cleanly.
-func ensureBundledIrohLib() {
-	ensureBundledNativeLib("MYGO_NATIVE_IROHP2P", "libIrohp2p.dylib", "Irohp2p.dll")
-}
-
 // ensureBundledWinHostLib pins MYGO_NATIVE_WINHOST to Winhost.dll adjacent to
 // Kong.exe or kong.exe on Windows.
 func ensureBundledWinHostLib() {

@@ -59,28 +59,19 @@ func resolveFSPath(raw string) (string, string, error) {
 	return filepath.Clean(p), home, nil
 }
 
-// authorizeFSRead requires the Run Commands grant for the file API's read
-// methods. Pairing admits a device to this computer; reading files on it is
-// the same trust as running commands there, and a device the owner restricted
-// must reach neither.
-func (s *Server) authorizeFSRead(p kongproto.Principal) *kongproto.APIError {
-	return s.authorizeRemoteExec(p)
-}
-
 // resolveFSPathForCaller resolves a path named through the file API on behalf
 // of p. The local owner may name any path. Anyone else may reach only the
 // folders of the daemon's state directory that hold what the user made in
 // Kong. The rest of the directory is this computer's alone: kong.db there
 // holds its device key and a token for every other computer, which would let
-// that caller act as this one everywhere, whatever permissions the owner
-// gave it. The exception is a Bot's own notes, for a caller that may run
-// commands here.
+// that caller act as this one everywhere. The exception is a Bot's own
+// notes, for one of the user's devices.
 func (s *Server) resolveFSPathForCaller(p kongproto.Principal, raw string) (string, string, *kongproto.APIError) {
 	target, home, err := resolveFSPath(raw)
 	if err != nil {
 		return "", home, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	if !isPrincipalLocal(p) && s.fsPathInStateDir(target) && !(s.allows(p, capRemoteExec) && s.fsPathIsBotFile(target)) {
+	if !isPrincipalLocal(p) && s.fsPathInStateDir(target) && !(isYourDevice(p) && s.fsPathIsBotFile(target)) {
 		return "", home, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Kong's own files stay on this computer and are not available to other devices.")
 	}
 	return target, home, nil
@@ -89,9 +80,9 @@ func (s *Server) resolveFSPathForCaller(p kongproto.Principal, raw string) (stri
 // fsSharedStateEntries are the top-level folders of the daemon's state
 // directory that hold what the user made in Kong: attachments, pasted
 // images, cards, session worktrees, swarm boards and Creation projects.
-// Paired devices upload to them and read them back through the app, so they
-// stay open to other devices. Every other entry of the directory belongs to
-// this computer alone.
+// The user's other devices upload to them and read them back through the
+// app, so they stay open to those devices. Every other entry of the
+// directory belongs to this computer alone.
 var fsSharedStateEntries = map[string]bool{
 	"attachments":             true,
 	"cards":                   true,
@@ -375,7 +366,7 @@ func (s *Server) registerFSMethods() {
 }
 
 func (s *Server) handleFSList(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if apiErr := s.authorizeFSRead(p); apiErr != nil {
+	if apiErr := yourDeviceRequired(p); apiErr != nil {
 		return nil, apiErr
 	}
 	var in kongrpc.FSListInput
@@ -469,7 +460,7 @@ func (s *Server) handleFSList(_ context.Context, p kongproto.Principal, payload 
 }
 
 func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if apiErr := s.authorizeFSRead(p); apiErr != nil {
+	if apiErr := yourDeviceRequired(p); apiErr != nil {
 		return nil, apiErr
 	}
 	var in kongrpc.FSStatInput
@@ -540,7 +531,7 @@ func (s *Server) handleFSStat(_ context.Context, p kongproto.Principal, payload 
 }
 
 func (s *Server) handleFSRead(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if apiErr := s.authorizeFSRead(p); apiErr != nil {
+	if apiErr := yourDeviceRequired(p); apiErr != nil {
 		return nil, apiErr
 	}
 	var in kongrpc.FSReadInput

@@ -1,8 +1,15 @@
 package kongproto
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/url"
 	"sort"
 	"strings"
+	"time"
 )
 
 // How a device came into the user's devices list. See docs/specs/devices.md.
@@ -18,6 +25,7 @@ const (
 // Devices list methods and events.
 const (
 	DevicesListMethod    = "devices.list"
+	DevicesAddMethod     = "devices.add"
 	DevicesSyncMethod    = "devices.sync"
 	DevicesRemoveMethod  = "devices.remove"
 	DevicesRenameMethod  = "devices.rename"
@@ -171,6 +179,13 @@ type DevicesSyncInput struct {
 	Devices []DeviceEntry `json:"devices"`
 }
 
+// DevicesAddInput adds back a device the user's iCloud or Tailscale account
+// vouches for; it needs no code (docs/specs/devices.md 2.4). Device is its
+// device key.
+type DevicesAddInput struct {
+	Device string `json:"device"`
+}
+
 // DevicesRemoveInput removes one device from the user's devices. Device is a
 // device key or a name.
 type DevicesRemoveInput struct {
@@ -187,4 +202,206 @@ type DevicesRenameInput struct {
 type DevicesChangeOutput struct {
 	Device DeviceEntry       `json:"device"`
 	List   DevicesListOutput `json:"list"`
+}
+
+// Joining the user's devices (docs/specs/devices.md 2.3).
+const (
+	DevicesCodeMethod       = "devices.code"
+	DevicesCodeCancelMethod = "devices.code.cancel"
+	DevicesJoinMethod       = "devices.join"
+	// DevicesJoinPath is where a device that is not yet one of the user's
+	// devices presents a code or a link secret, over its link.
+	DevicesJoinPath = "/api/devices/join"
+	// JoinLinkVersion is the format of a kong://join link.
+	JoinLinkVersion = 1
+)
+
+// JoinLink is what a kong://join?b=... link and its QR code carry: the card
+// of the device that made it (its key and roads) and a one-time secret.
+type JoinLink struct {
+	Version int       `json:"v"`
+	Card    *NodeCard `json:"card"`
+	Secret  string    `json:"sec"`
+}
+
+// DevicesCode is an open invitation to join the user's devices: a 6-digit
+// code for nearby devices and a link for any other.
+type DevicesCode struct {
+	Code      string    `json:"code"`
+	Link      string    `json:"link"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// DevicesJoinRequest is the body a joining device posts to DevicesJoinPath.
+// Exactly one of Code and Secret is set. Card names the joining device's
+// roads so the user's devices can reach it; a phone sends its key only.
+type DevicesJoinRequest struct {
+	Code   string    `json:"code,omitempty"`
+	Secret string    `json:"secret,omitempty"`
+	Name   string    `json:"name,omitempty"`
+	Kind   string    `json:"kind,omitempty"`
+	Card   *NodeCard `json:"card,omitempty"`
+}
+
+// DevicesJoinResult is the answer to a join: the list with the new device in
+// it, and the cards of the user's devices the answering device knows, so the
+// new one can reach them.
+type DevicesJoinResult struct {
+	List  DevicesListOutput `json:"list"`
+	Cards []NodeCard        `json:"cards,omitempty"`
+}
+
+// DevicesJoinInput asks this device to join the user's devices of another
+// one: with a link, or with the card of a nearby device and its code.
+type DevicesJoinInput struct {
+	Link string    `json:"link,omitempty"`
+	Card *NodeCard `json:"card,omitempty"`
+	Code string    `json:"code,omitempty"`
+}
+
+// IsPhoneDeviceKind reports whether a device kind is a phone or tablet: such
+// a device reaches the computers, and nothing dials it.
+func IsPhoneDeviceKind(kind string) bool {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "ios", "ipados", "android":
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidJoinCode reports whether s is a 6-digit code.
+func ValidJoinCode(s string) bool {
+	if len(s) != 6 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidJoinSecret reports whether s is a link secret: 64 lower-case hex
+// characters.
+func ValidJoinSecret(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// joinLinkCard keeps the part of a card a link carries: identity and roads.
+func joinLinkCard(c NodeCard) (NodeCard, bool) {
+	nc := c.Normalized()
+	if nc.DeviceKey() == "" {
+		return NodeCard{}, false
+	}
+	return NodeCard{Version: nc.Version, HostID: nc.HostID, Label: nc.Label, Platform: nc.Platform, Channels: nc.Channels}, true
+}
+
+// EncodeJoinLink writes a join link as kong://join?b=<base64url JSON>.
+func EncodeJoinLink(l JoinLink) (string, error) {
+	if l.Card == nil || !ValidJoinSecret(l.Secret) {
+		return "", ErrInvalidJoinLink
+	}
+	card, ok := joinLinkCard(*l.Card)
+	if !ok {
+		return "", ErrInvalidJoinLink
+	}
+	l.Version = JoinLinkVersion
+	l.Card = &card
+	raw, err := json.Marshal(l)
+	if err != nil {
+		return "", err
+	}
+	return "kong://join?b=" + base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// ErrInvalidJoinLink is returned for text that is not a join link.
+var ErrInvalidJoinLink = errors.New("that is not a Kong link to add a device")
+
+// ParseJoinLink reads a kong://join link, or the bare payload after b=.
+func ParseJoinLink(raw string) (JoinLink, error) {
+	s := strings.TrimSpace(raw)
+	payload := s
+	if strings.HasPrefix(strings.ToLower(s), "kong://") {
+		u, err := url.Parse(s)
+		if err != nil || !strings.EqualFold(u.Host, "join") {
+			return JoinLink{}, ErrInvalidJoinLink
+		}
+		payload = strings.TrimSpace(u.Query().Get("b"))
+	}
+	if payload == "" {
+		return JoinLink{}, ErrInvalidJoinLink
+	}
+	data, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(payload, "="))
+	if err != nil {
+		return JoinLink{}, ErrInvalidJoinLink
+	}
+	var l JoinLink
+	if err := json.Unmarshal(data, &l); err != nil || l.Version != JoinLinkVersion || l.Card == nil || !ValidJoinSecret(l.Secret) {
+		return JoinLink{}, ErrInvalidJoinLink
+	}
+	card, ok := joinLinkCard(*l.Card)
+	if !ok {
+		return JoinLink{}, ErrInvalidJoinLink
+	}
+	l.Card = &card
+	return l, nil
+}
+
+// DevicesJoinedEvent tells the app that a device joined with this device's
+// code; its payload is the new device's DeviceEntry.
+const DevicesJoinedEvent = "devices_joined"
+
+// Resolve returns the device to ask and the request to send it: from a link,
+// or from a nearby device's card and its 6-digit code.
+func (in DevicesJoinInput) Resolve() (NodeCard, DevicesJoinRequest, error) {
+	if link := strings.TrimSpace(in.Link); link != "" {
+		l, err := ParseJoinLink(link)
+		if err != nil {
+			return NodeCard{}, DevicesJoinRequest{}, err
+		}
+		return *l.Card, DevicesJoinRequest{Secret: l.Secret}, nil
+	}
+	code := strings.TrimSpace(in.Code)
+	if in.Card == nil || in.Card.Normalized().DeviceKey() == "" {
+		return NodeCard{}, DevicesJoinRequest{}, errors.New("choose the device to join")
+	}
+	if !ValidJoinCode(code) {
+		return NodeCard{}, DevicesJoinRequest{}, errors.New("enter the 6-digit code shown on the other device")
+	}
+	return in.Card.Normalized(), DevicesJoinRequest{Code: code}, nil
+}
+
+// IsGenericDeviceName reports whether name is a placeholder rather than a
+// device's own name: empty, the app's name, or the name of one of Kong's
+// command-line clients.
+func IsGenericDeviceName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "kong", "kong.app", "kong desktop", "kong mobile", "localhost",
+		"kong-cli", "kong-update", "kong-stop", "kong-activation", "kongd-remote-driver":
+		return true
+	default:
+		return false
+	}
+}
+
+// DeviceKeyFromSecretHex returns the device key of an Iroh secret key: the
+// Ed25519 public key of its seed, lower-case hex. It is "" for a malformed
+// secret.
+func DeviceKeyFromSecretHex(secretHex string) string {
+	seed, err := hex.DecodeString(strings.TrimSpace(secretHex))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return ""
+	}
+	return hex.EncodeToString(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
 }

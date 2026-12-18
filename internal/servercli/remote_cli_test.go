@@ -188,7 +188,7 @@ func TestClassifyRemoteCLIExitCode(t *testing.T) {
 		{name: "generic", err: errors.New("boom"), want: remoteExitError},
 		{name: "invalid target", err: fmt.Errorf("wrap: %w", portfwd.ErrInvalidTarget), isPortForward: true, want: remoteExitUsage},
 		{name: "unauthorized refused", err: &kongproto.APIError{Code: kongproto.ErrCodeRefused, Message: "paired identity required"}, want: remoteExitUnauthorized},
-		{name: "unauthorized identity", err: &kongproto.APIError{Code: kongproto.ErrCodeDesktopIdentityRequired, Message: "pair first"}, want: remoteExitUnauthorized},
+		{name: "unauthorized identity", err: &kongproto.APIError{Code: kongproto.ErrCodeNotInDevices, Message: "pair first"}, want: remoteExitUnauthorized},
 		{name: "offline refused", err: syscall.ECONNREFUSED, want: remoteExitOffline},
 		{name: "offline unavailable", err: &kongproto.APIError{Code: kongproto.ErrCodeClientUnavailable, Message: "node offline"}, want: remoteExitOffline},
 		{name: "unsupported backend", err: &kongproto.APIError{Code: kongproto.ErrCodeRemoteHostUnsupported, Message: "unsupported"}, want: remoteExitUnsupported},

@@ -41,8 +41,6 @@ func mustStart(t *testing.T, m *RemoteHostManager, subj remoteHostSubject, opts 
 
 func TestRemoteHostTicketSingleUseAndBoundToDevice(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
-	env.addDevice("dd_b", "MacBook", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	b := env.desktop(env.mgr, "dd_b")
 
@@ -63,7 +61,6 @@ func TestRemoteHostTicketSingleUseAndBoundToDevice(t *testing.T) {
 
 func TestRemoteHostTicketExpiryAndPendingTimeout(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 
@@ -73,55 +70,27 @@ func TestRemoteHostTicketExpiryAndPendingTimeout(t *testing.T) {
 	}
 }
 
-func TestRemoteHostPermissionChangeInvalidatesTicketAndStopsStream(t *testing.T) {
+func TestRemoteHostRemovedDeviceLosesTicketsAndStreams(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	viewer := newViewer(env.mgr, res.SessionID, a)
 	if err := env.mgr.AttachViewer(viewer); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
-	env.mgr.ApplyDeviceChange("dd_a", false, false)
+	env.mgr.RevokeDevice("dd_a")
 	if err := env.mgr.ConsumeTicket(res.SessionID, res.Ticket, a); err == nil {
-		t.Fatal("revoking view must invalidate outstanding tickets")
+		t.Fatal("removing the device must invalidate its outstanding tickets")
 	}
 	select {
 	case <-viewer.closed:
 	default:
-		t.Fatal("revoking view must close the media connection")
+		t.Fatal("removing the device must close its media connection")
 	}
-}
-
-func TestRemoteHostControlChangesReleaseOnlyControl(t *testing.T) {
-	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
-	a := env.desktop(env.mgr, "dd_a")
-	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
-	viewer := newViewer(env.mgr, res.SessionID, a)
-	if err := env.mgr.AttachViewer(viewer); err != nil {
-		t.Fatal(err)
-	}
-	leaseID, _, err := env.mgr.ControlAcquire(context.Background(), a, res.SessionID)
-	if err != nil {
-		t.Fatalf("control.acquire: %v", err)
-	}
-	env.devices["dd_a"] = kongproto.PairedClientSummary{ID: "dd_a", Label: "iPad", Purpose: kongproto.PairingPurposeGeneral, HostScreenView: true, HostDesktopControl: false, AuthzVersion: 4}
-	env.mgr.ApplyDeviceChange("dd_a", true, false)
-	if _, _, err := env.mgr.ControlAcquire(context.Background(), a, res.SessionID); err == nil {
-		t.Fatal("control must be revoked")
-	}
-	select {
-	case <-viewer.closed:
-		t.Fatal("removing control alone must keep the viewer connected")
-	default:
-	}
-	_ = leaseID
 }
 
 func TestRemoteHostWindowSessionIsReadOnly(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "window", WindowID: 9}})
 	viewer := newViewer(env.mgr, res.SessionID, a)
@@ -185,7 +154,6 @@ func TestRemoteHostUnsignedHelperIsUnavailable(t *testing.T) {
 					Permissions:  fakePermissionChecker{granted: true},
 				},
 				LocalUIVerifier: fakeLocalUIVerifier{},
-				DeviceLookup:    func(string) (kongproto.PairedClientSummary, bool) { return kongproto.PairedClientSummary{}, false },
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -225,8 +193,6 @@ func TestRemoteHostUnsignedHelperIsUnavailable(t *testing.T) {
 
 func TestRemoteHostSingleControllerAcrossDevices(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
-	env.addDevice("dd_b", "MacBook", true, true)
 	a := env.desktop(env.mgr, "dd_a")
 	b := env.desktop(env.mgr, "dd_b")
 	ra := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
@@ -259,7 +225,6 @@ func TestRemoteHostControlLockSpansStateDirs(t *testing.T) {
 		t.Fatal("test endpoints must use different StateDirs")
 	}
 	attach := func(env *remoteHostTestEnv) (remoteHostSubject, string) {
-		env.addDevice("dd_a", "iPad", true, true)
 		a := env.desktop(env.mgr, "dd_a")
 		res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 		if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, a)); err != nil {
@@ -281,7 +246,6 @@ func TestRemoteHostControlLockSpansStateDirs(t *testing.T) {
 
 func TestRemoteHostIndicatorFailureDoesNotInterruptRemoteSession(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
 	env.indicator.fail = true
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
@@ -312,7 +276,6 @@ func TestRemoteHostIndicatorFailureDoesNotInterruptRemoteSession(t *testing.T) {
 
 func TestRemoteHostScreenLockAndSecureInputNeverInterruptSessionOrControl(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	viewer := newViewer(env.mgr, res.SessionID, a)
@@ -354,7 +317,6 @@ func TestRemoteHostScreenLockAndSecureInputNeverInterruptSessionOrControl(t *tes
 
 func TestRemoteHostEncoderReuseAndTeardown(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	opts := kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}, Mode: kongproto.RemoteHostCaptureLive, Codec: kongproto.RemoteHostCodecH264}
 	r1 := mustStart(t, env.mgr, a, opts)
@@ -401,7 +363,6 @@ func TestRemoteHostEncoderReuseAndTeardown(t *testing.T) {
 
 func TestRemoteHostReconnectGrace(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	viewer := newViewer(env.mgr, res.SessionID, a)
@@ -427,7 +388,6 @@ func TestRemoteHostReconnectGrace(t *testing.T) {
 
 func TestRemoteHostSubjectLimits(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	for i := 0; i < remoteHostMaxPerSubject; i++ {
 		mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
@@ -441,7 +401,6 @@ func TestRemoteHostSubjectLimits(t *testing.T) {
 
 func TestRemoteHostInputValidationAndRelease(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, a)); err != nil {
@@ -488,7 +447,6 @@ func TestRemoteHostSettingsPersistWithPrivateMode(t *testing.T) {
 		StateDir: dir, ServerDir: dir, ServerUI: true,
 		Env:             kongproto.RemoteHostEnvironment{Clock: env.clock.Now, Indicator: env.indicator, Backend: env.backend, Permissions: fakePermissionChecker{granted: true}, ScreenLocked: func() bool { return false }, SecureInput: func() bool { return false }},
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		DeviceLookup:    func(string) (kongproto.PairedClientSummary, bool) { return kongproto.PairedClientSummary{}, false },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -529,16 +487,13 @@ func TestRemoteHostLocalViewPolicy(t *testing.T) {
 	}
 }
 
-func TestRemoteHostDevicePermissionMatrix(t *testing.T) {
+func TestRemoteHostYourDevicesMayDoEverythingButTheLocalUsersPart(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_view", "Viewer", true, false)
-	env.addDevice("dd_control", "Controller", true, true)
-	view := env.desktop(env.mgr, "dd_view")
-	control := env.desktop(env.mgr, "dd_control")
+	device := env.desktop(env.mgr, "dd_device")
 	unverified := env.mgr.Subject(kongproto.Principal{Kind: "peer", Transport: "internal", Path: "internal"})
 
-	if _, err := env.mgr.Displays(context.Background(), view); err != nil {
-		t.Fatalf("viewer should enumerate displays: %v", err)
+	if _, err := env.mgr.Displays(context.Background(), device); err != nil {
+		t.Fatalf("one of your devices should enumerate displays: %v", err)
 	}
 	if _, err := env.mgr.Displays(context.Background(), unverified); err == nil {
 		t.Fatal("an unverified peer must not enumerate displays")
@@ -546,22 +501,20 @@ func TestRemoteHostDevicePermissionMatrix(t *testing.T) {
 	if err := env.mgr.OpenPermissionSettings(unverified, kongproto.RemoteHostPermissionScreenRecording); err == nil {
 		t.Fatal("no remote or unverified caller may open permission settings")
 	}
-	if err := env.mgr.OpenPermissionSettings(view, kongproto.RemoteHostPermissionScreenRecording); err == nil {
-		t.Fatal("a desktop device may not trigger TCC")
+	if err := env.mgr.OpenPermissionSettings(device, kongproto.RemoteHostPermissionScreenRecording); err == nil {
+		t.Fatal("another device may not trigger the operating system's privacy prompts")
 	}
-	res := mustStart(t, env.mgr, view, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
-	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, view)); err != nil {
+	res := mustStart(t, env.mgr, device, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
+	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, device)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := env.mgr.ControlAcquire(context.Background(), view, res.SessionID); err == nil {
-		t.Fatal("view-only device must not get a control lease")
+	if _, _, err := env.mgr.ControlAcquire(context.Background(), device, res.SessionID); err != nil {
+		t.Fatalf("one of your devices gets control without a further grant: %v", err)
 	}
-	_ = control
 }
 
 func TestRemoteHostAuditRecordsDoNotCarrySecrets(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	env.mgr.Audit(kongproto.RemoteHostAuditRecord{Event: "test", PrincipalKind: a.kind, SessionID: res.SessionID, Result: "ok"})
@@ -853,52 +806,16 @@ func TestRemoteHostWireRoundTripAndReassembly(t *testing.T) {
 	}
 }
 
-func TestRemoteHostDesktopCredentialLookupRequired(t *testing.T) {
+func TestRemoteHostRefusesCallersThatAreNotYourDevices(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	p := kongproto.Principal{Kind: "paired_bearer", Transport: "tsnet", PairedClientID: "dd_missing"}
-	subj := env.mgr.Subject(p)
-	if _, err := env.mgr.Displays(context.Background(), subj); err == nil {
-		t.Fatal("a paired device with no stored credential must be rejected")
-	}
-}
-
-func TestPairedDeviceDesktopPermissionsDefaultOnAndToggle(t *testing.T) {
-	p := newPairingService(t.TempDir())
-	info, err := p.create(testPairingCard("Kong"), fullDeviceGrants())
-	if err != nil {
-		t.Fatal(err)
-	}
-	tok, summary, _, err := p.exchangeSummary(info.Bundle.Token, "iPad", nil, "")
-	if err != nil {
-		t.Fatalf("exchange: %v", err)
-	}
-	if summary.ID == "" || !summary.HostScreenView || !summary.HostDesktopControl {
-		t.Fatalf("paired credentials start with both desktop permissions on: %+v", summary)
-	}
-	if _, ok := p.authenticateInfo(tok); !ok {
-		t.Fatal("the stored credential must authenticate")
-	}
-
-	updated, found, err := p.setDesktopPermissions(summary.ID, false, true)
-	if err != nil || !found {
-		t.Fatalf("set permissions: %v %v", found, err)
-	}
-	if !updated.HostScreenView || !updated.HostDesktopControl {
-		t.Fatal("enabling control must also enable viewing")
-	}
-	updated, found, err = p.setDesktopPermissions(summary.ID, false, false)
-	if err != nil || !found {
-		t.Fatalf("set permissions: %v %v", found, err)
-	}
-	if updated.HostScreenView || updated.HostDesktopControl {
-		t.Fatal("disabling viewing must clear control")
+	p := kongproto.Principal{Kind: "anonymous", Admission: kongproto.AdmissionAnonymous, Transport: "link", DeviceKey: testDeviceKey(0x51)}
+	if _, err := env.mgr.Displays(context.Background(), env.mgr.Subject(p)); err == nil {
+		t.Fatal("a device that is not one of your devices must be refused")
 	}
 }
 
 func TestRemoteHostStopAllScope(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
-	env.addDevice("dd_b", "Mac", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	b := env.desktop(env.mgr, "dd_b")
 	mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
@@ -922,7 +839,6 @@ func TestRemoteHostStopAllScope(t *testing.T) {
 
 func TestRemoteHostAuthorizePermissionRequiresLocalUI(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	_, err := env.mgr.AuthorizePermission(context.Background(), a, kongproto.RemoteHostPermissionScreenRecording)
 	apiErr, _ := err.(*kongproto.APIError)
@@ -940,7 +856,6 @@ func TestRemoteHostAuthorizePermissionRequiresLocalUI(t *testing.T) {
 
 func TestRemoteHostLiveSessionDoesNotExpireWhileConnected(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	viewer := newViewer(env.mgr, res.SessionID, a)
@@ -966,23 +881,6 @@ func TestRemoteHostLiveSessionDoesNotExpireWhileConnected(t *testing.T) {
 	}
 	if _, _, err := env.mgr.IssueTicket(a, res.SessionID); err == nil {
 		t.Fatal("expired sessions cannot be re-ticketed")
-	}
-}
-
-func TestRemoteHostRevokePairedClient(t *testing.T) {
-	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, false)
-	a := env.desktop(env.mgr, "dd_a")
-	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
-	viewer := newViewer(env.mgr, res.SessionID, a)
-	if err := env.mgr.AttachViewer(viewer); err != nil {
-		t.Fatal(err)
-	}
-	env.mgr.RevokePairedClient("dd_a")
-	select {
-	case <-viewer.closed:
-	default:
-		t.Fatal("revoking the paired client must close its streams")
 	}
 }
 
@@ -1019,7 +917,6 @@ func TestRemoteHostUnsupportedBackendReturnsUnsupported(t *testing.T) {
 // viewer leaves. Only the UI layer can withdraw it.
 func TestRemoteHostIndicatorReadyOutlivesSessions(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
 	local := env.localUI(env.mgr)
 	desktop := env.desktop(env.mgr, "dd_a")
 
@@ -1058,7 +955,6 @@ func TestRemoteHostIndicatorReadyOutlivesSessions(t *testing.T) {
 // reconnecting session after its grace window.
 func TestRemoteHostLiveSessionAndLeaseNeverExpireWhileConnected(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
 	desktop := env.desktop(env.mgr, "dd_a")
 
 	res := mustStart(t, env.mgr, desktop, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
@@ -1097,29 +993,15 @@ func TestRemoteHostLiveSessionAndLeaseNeverExpireWhileConnected(t *testing.T) {
 	viewer.Close("test")
 }
 
-func TestRemoteHostStatusReportsPermissionsForPairedCallers(t *testing.T) {
+func TestRemoteHostStatusReportsControlForYourDevices(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_icloud_1234", "iCloud Mesh", true, false)
-	env.addDevice("dd_off", "View Off", false, false)
-
-	desktop := env.desktop(env.mgr, "dd_icloud_1234")
-	if st := env.mgr.Status(desktop); st.DesktopDeviceID != "dd_icloud_1234" || !st.RemoteScreenView || st.RemoteDesktopControl {
-		t.Fatalf("paired caller status = %+v", st)
+	device := env.desktop(env.mgr, "dd_device")
+	if st := env.mgr.Status(device); !st.RemoteDesktopControl {
+		t.Fatalf("status for one of your devices = %+v", st)
 	}
-	viewOff := env.desktop(env.mgr, "dd_off")
-	if err := env.mgr.authz.Authorize(viewOff, remoteHostActionStatus); err != nil {
-		t.Fatalf("paired caller with view off must still read remotehost.status: %v", err)
-	}
-	if st := env.mgr.Status(viewOff); st.DesktopDeviceID != "dd_off" || st.RemoteScreenView || st.RemoteDesktopControl {
-		t.Fatalf("view-off paired caller status = %+v", st)
-	}
-	if err := env.mgr.authz.Authorize(viewOff, remoteHostActionEnumerate); err == nil || err.Code != kongproto.ErrCodeRemoteDisabled {
-		t.Fatalf("view-off paired caller must be blocked from displays: %v", err)
-	}
-
 	unverified := env.mgr.Subject(kongproto.Principal{Kind: "peer", Transport: "internal"})
-	if st := env.mgr.Status(unverified); st.DesktopDeviceID != "" || st.RemoteScreenView || st.RemoteDesktopControl {
-		t.Fatalf("unverified caller status leaked permissions: %+v", st)
+	if st := env.mgr.Status(unverified); st.RemoteDesktopControl {
+		t.Fatalf("unverified caller status claims control: %+v", st)
 	}
 }
 
@@ -1515,13 +1397,6 @@ func TestRemoteHostChroma444KeyAndVirtualDisplayLifecycle(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
 	vb := &fakeVirtualDisplayBackend{fakeRemoteHostBackend: env.backend}
 	env.mgr.env.Backend = vb
-	env.addDevice("dd_view_only", "Viewer", true, false)
-	env.addDevice("dd_ctrl", "Controller", true, true)
-
-	viewOnly := env.desktop(env.mgr, "dd_view_only")
-	if _, err := env.mgr.EnsureVirtualDisplay(context.Background(), viewOnly, 800, 1200, true); err == nil {
-		t.Fatal("view-only device must not create a virtual display")
-	}
 
 	ctrl := env.desktop(env.mgr, "dd_ctrl")
 	disp, err := env.mgr.EnsureVirtualDisplay(context.Background(), ctrl, 800, 1200, true)
@@ -1588,7 +1463,6 @@ func TestRemoteHostRunCaptureAutoRestartsOnTransientError(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
 	flaky := &flakyCaptureBackend{fakeRemoteHostBackend: env.backend}
 	env.mgr.env.Backend = flaky
-	env.addDevice("dd_a", "iPad", true, true)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{
 		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1},
@@ -1638,7 +1512,6 @@ func TestRemoteHostRunCaptureStopsAfterRepeatedTargetNotFound(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
 	notFound := &alwaysNotFoundCaptureBackend{fakeRemoteHostBackend: env.backend}
 	env.mgr.env.Backend = notFound
-	env.addDevice("dd_a", "iPad", true, true)
 	a := env.desktop(env.mgr, "dd_a")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{
 		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 144},

@@ -170,34 +170,22 @@ func propDiscoveredHostGen() *rapid.Generator[DiscoveredHost] {
 			IrohEndpointID:  key,
 			IrohDirectAddrs: rapid.SliceOfN(rapid.SampledFrom([]string{"203.0.113.7:1", " 203.0.113.8:1"}), 0, 2).Draw(t, "addrs"),
 			Source:          rapid.SampledFrom([]string{"icloud", "ICloud ", "tailscale", "lan", "lan", ""}).Draw(t, "source"),
-			RequiresPairing: rapid.Bool().Draw(t, "pairing"),
-			Token:           rapid.SampledFrom([]string{"", "tok-1", "tok-2"}).Draw(t, "token"),
-			RecordID:        rapid.SampledFrom([]string{"", "rec-1"}).Draw(t, "record"),
 		}
 	})
 }
 
 // Merging discovery sources is a function of its inputs (the same call always
 // returns the same list in the same order), never lists this device or a saved
-// host, lists each host once, loses no endpoint, and attaches an iCloud
-// credential (token or record id) only to a host iCloud vouched for with a
-// device key.
+// host, lists each host once, and loses no endpoint.
 func TestProp_DiscoveredHostMerge(t *testing.T) {
 	saved := []HostRecord{{HostID: "hostid:saved", Endpoints: []string{"ssh://saved"}}}
 	rapid.Check(t, func(t *rapid.T) {
 		lists := rapid.SliceOfN(rapid.SliceOfN(propDiscoveredHostGen(), 0, 5), 1, 3).Draw(t, "lists")
 		out := MergeAndFilterDiscoveredHosts("hostid:self", saved, lists...)
 		first := propJSON(t, out)
-		secrets := func(hosts []DiscoveredHost) []string {
-			var s []string
-			for _, h := range hosts {
-				s = append(s, h.HostID+"|"+h.Token+"|"+h.RecordID)
-			}
-			return s
-		}
 		for i := 0; i < 6; i++ {
 			again := MergeAndFilterDiscoveredHosts("hostid:self", saved, lists...)
-			if propJSON(t, again) != first || !slices.Equal(secrets(again), secrets(out)) {
+			if propJSON(t, again) != first {
 				t.Fatalf("the same inputs merged differently:\n %s\n %s", first, propJSON(t, again))
 			}
 		}
@@ -215,17 +203,9 @@ func TestProp_DiscoveredHostMerge(t *testing.T) {
 			} else if slices.Contains(h.Endpoints, "ssh://saved") {
 				t.Fatalf("host without an id reuses the saved endpoint")
 			}
-			if h.Token != "" || h.RecordID != "" {
-				if h.Source != "icloud" || h.HostID == "" || !IsIrohEndpointID(h.IrohEndpointID) {
-					t.Fatalf("iCloud credential attached to an unvouched host: %+v", h)
-				}
-			}
 			if i > 0 {
 				prev := out[i-1]
-				if prev.RequiresPairing && !h.RequiresPairing {
-					t.Fatalf("host needing pairing sorted before a ready one at %d", i)
-				}
-				if prev.RequiresPairing == h.RequiresPairing && prev.Label > h.Label {
+				if prev.Label > h.Label {
 					t.Fatalf("labels out of order at %d: %q > %q", i, prev.Label, h.Label)
 				}
 			}
@@ -353,12 +333,12 @@ func TestProp_SupersededSelfCardNeverClaimsLiveForeignDevice(t *testing.T) {
 	})
 }
 
-// Domain: the 15 fields of ServerSettings. Changing any single field makes two
+// Domain: the 13 fields of ServerSettings. Changing any single field makes two
 // otherwise equal settings unequal, so a settings change is never mistaken for
 // "nothing to save"; nil and empty relay lists stay equal.
 func TestProof_ServerSettingsEqualCoversEveryField(t *testing.T) {
 	typ := reflect.TypeOf(ServerSettings{})
-	if typ.NumField() != 15 {
+	if typ.NumField() != 13 {
 		t.Fatalf("ServerSettings has %d fields; update this proof's stated domain", typ.NumField())
 	}
 	for i := 0; i < typ.NumField(); i++ {
@@ -389,7 +369,7 @@ func TestProof_ServerSettingsEqualCoversEveryField(t *testing.T) {
 }
 
 // Domain: every ErrCode* constant declared in remotehost_types.go, read from
-// the source so a newly added code is covered automatically (17 today). Each
+// the source so a newly added code is covered automatically (16 today). Each
 // has its own HTTP status instead of falling through to the generic 400, and
 // the API error built from it carries the same code and status.
 func TestProof_RemoteHostErrorStatusCoversEveryDeclaredCode(t *testing.T) {
@@ -417,7 +397,7 @@ func TestProof_RemoteHostErrorStatusCoversEveryDeclaredCode(t *testing.T) {
 		}
 		return true
 	})
-	if len(codes) < 17 {
+	if len(codes) < 16 {
 		t.Fatalf("found only %d remote host error codes: %v", len(codes), codes)
 	}
 	seenValues := map[string]string{}
@@ -536,14 +516,12 @@ func TestProp_RemoteExecResolveBounds(t *testing.T) {
 func TestProp_Regression_TiedDiscoveredHostsKeepOneOrder(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		n := rapid.IntRange(2, 6).Draw(t, "n")
-		pairing := rapid.Bool().Draw(t, "pairing")
 		hosts := make([]DiscoveredHost, n)
 		for i := range hosts {
 			hosts[i] = DiscoveredHost{
-				Label:           "Mac",
-				Endpoints:       []string{fmt.Sprintf("ssh://mac-%d", i+1)},
-				Source:          "lan",
-				RequiresPairing: pairing,
+				Label:     "Mac",
+				Endpoints: []string{fmt.Sprintf("ssh://mac-%d", i+1)},
+				Source:    "lan",
 			}
 		}
 		first := propJSON(t, MergeAndFilterDiscoveredHosts("", nil, hosts))

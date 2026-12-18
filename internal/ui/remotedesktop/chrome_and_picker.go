@@ -323,7 +323,7 @@ func (r *Controller) remoteDesktopRetryConnectSessionWithEndpoint(st *remoteDesk
 }
 
 // ---------------------------------------------------------------------------
-// Host Picker Dialog (for Local Sessions with Multiple Paired Macs)
+// Host Picker Dialog (for Local Sessions with Multiple Macs)
 // ---------------------------------------------------------------------------
 
 func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette) {
@@ -381,7 +381,7 @@ func (r *Controller) remoteDesktopHostPickerDialog(c *ui.Context, p kit.Palette)
 						conn, _ := r.host.HostConnSnapshot(hostRec.ID)
 						label := remoteDesktopRecordDisplayLabel(hostRec)
 						if label == "" {
-							label = tx.DevicesPairedUnnamed()
+							label = tx.DevicesUnnamed()
 						}
 						sub := kit.TransportBadgeText(tx, conn.LinkPath)
 						if sub == "" {

@@ -133,8 +133,8 @@ func (f *fakeHost) ReadyEnvStatus() ReadyEnvSnapshot              { return f.env
 func (f *fakeHost) ReadyProject(locales.Messages) ReadyProjectSnapshot { return f.proj }
 func (f *fakeHost) MobileReadyStatus() MobileReadySnapshot        { return f.mobileReady }
 func (f *fakeHost) OpenMobileQRScanner()                          {}
-func (f *fakeHost) PairRemoteHostFromClipboard(string)            {}
-func (f *fakeHost) OpenAddRemoteHostModal()                       {}
+func (f *fakeHost) JoinWithLink(string)                           {}
+func (f *fakeHost) OpenJoinDevices()                              {}
 func (f *fakeHost) OpenProjectPicker(string)                      {}
 func (f *fakeHost) AddProjectFromDir(string)                      {}
 func (f *fakeHost) OpenProjectPickerWithDone(func())              {}
@@ -209,7 +209,7 @@ func (f *fakeHost) RenderEnv() RenderEnvSnapshot           { return f.renderEnv 
 func (f *fakeHost) ServerStateDir() string                 { return f.stateDir }
 func (f *fakeHost) RecoverAfterUIUpdateDrop(uint64)        {}
 func (f *fakeHost) ShowDevicesSettings()                   {}
-func (f *fakeHost) CreateServerPairing()                   {}
+func (f *fakeHost) OpenAddDevice()                         {}
 func (f *fakeHost) ConnectServerAsync()                    {}
 func (f *fakeHost) ConfirmStopServer()                       {}
 func (f *fakeHost) ConfirmRestartServer()                    {}

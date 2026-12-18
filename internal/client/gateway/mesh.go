@@ -31,8 +31,9 @@ type ServerConnState struct {
 	Connecting bool
 	Connected  bool
 	Installing bool
-	AuthFailed bool
-	AuthErr    string
+	// Refused is set while the computer refuses this device: it does not
+	// count it among the user's devices. LastErr holds its words.
+	Refused bool
 	// LinkState is the state of the link to the computer ("up",
 	// "connecting", "restarting", "update_required", "down"); LinkPath is
 	// the path its traffic takes ("lan", "direct", "tailnet", "relay", "ssh", or
@@ -75,7 +76,6 @@ type RemoteHostStore interface {
 	PutHost(context.Context, kongproto.HostRecord) (kongproto.HostsPutOutput, error)
 	ListHosts(context.Context) (kongproto.HostsListOutput, error)
 	RemoveHost(context.Context, string, string) (kongproto.HostsRemoveOutput, error)
-	PairHost(context.Context, kongproto.HostsPairInput) (kongproto.HostsPutOutput, error)
 	DiscoverHosts(context.Context) (kongproto.HostsDiscoverOutput, error)
 }
 
@@ -430,7 +430,7 @@ func (g *Manager) LocalDeviceName() string {
 
 // RemoteClientLabelLookup captures UI state for a background pairing or connection.
 func (g *Manager) RemoteClientLabelLookup() func(context.Context) string {
-	if label := strings.TrimSpace(pathfmt.DisplayHostLabel(g.prefs.Server.ClientLabel)); !kongproto.IsGenericPairedClientLabel(label) {
+	if label := strings.TrimSpace(pathfmt.DisplayHostLabel(g.prefs.Server.ClientLabel)); !kongproto.IsGenericDeviceName(label) {
 		return func(context.Context) string { return label }
 	}
 	lookup := g.host.SystemDeviceNameLookup()
@@ -440,7 +440,7 @@ func (g *Manager) RemoteClientLabelLookup() func(context.Context) string {
 			nameCtx, cancel := context.WithTimeout(ctx, time.Second)
 			name := strings.TrimSpace(pathfmt.DisplayHostLabel(lookup(nameCtx)))
 			cancel()
-			if !kongproto.IsGenericPairedClientLabel(name) {
+			if !kongproto.IsGenericDeviceName(name) {
 				return name
 			}
 		}
@@ -450,7 +450,7 @@ func (g *Manager) RemoteClientLabelLookup() func(context.Context) string {
 		hostname, _ := os.Hostname()
 		label := strings.TrimSuffix(strings.TrimSpace(hostname), ".local")
 		label = pathfmt.DisplayHostLabel(label)
-		if kongproto.IsGenericPairedClientLabel(label) {
+		if kongproto.IsGenericDeviceName(label) {
 			return ""
 		}
 		return label
@@ -463,31 +463,7 @@ func (g *Manager) RunHubUIUpdate(fn func()) {
 
 func (g *Manager) ApplyHostsListOutput(out kongproto.HostsListOutput) {
 	g.rt.Mu.Lock()
-	// Keep cached tokens when an incoming hosts_changed broadcast redacts
-	// them, so this app's own sessions with those computers keep working.
-	prevByID := make(map[string]kongproto.HostRecord, len(g.rt.Hosts))
-	prevByHostID := make(map[string]kongproto.HostRecord, len(g.rt.Hosts))
-	for _, prev := range g.rt.Hosts {
-		if id := strings.ToLower(strings.TrimSpace(prev.ID)); id != "" {
-			prevByID[id] = prev
-		}
-		if hid := strings.ToLower(strings.TrimSpace(prev.HostID)); hid != "" {
-			prevByHostID[hid] = prev
-		}
-	}
 	merged := slices.Clone(out.Hosts)
-	for i := range merged {
-		h := &merged[i]
-		prev, ok := prevByID[strings.ToLower(strings.TrimSpace(h.ID))]
-		if !ok && strings.TrimSpace(h.HostID) != "" {
-			prev, ok = prevByHostID[strings.ToLower(strings.TrimSpace(h.HostID))]
-		}
-		if ok {
-			if strings.TrimSpace(h.Token) == "" && strings.TrimSpace(prev.Token) != "" {
-				h.Token = prev.Token
-			}
-		}
-	}
 	g.rt.Hosts = merged
 	g.rt.HostsHash = out.Hash
 	g.rt.HostsDiags = slices.Clone(out.Diagnostics)
@@ -565,7 +541,7 @@ func (g *Manager) WakeIdleRemoteHostConnect(serverID string) {
 	const minIdleProbeInterval = 10 * time.Second
 	g.rt.Mu.Lock()
 	st := g.rt.Nodes[sid]
-	if st == nil || st.Record.Disabled || st.Connected || st.Connecting || st.AuthFailed {
+	if st == nil || st.Record.Disabled || st.Connected || st.Connecting || st.Refused {
 		g.rt.Mu.Unlock()
 		return
 	}

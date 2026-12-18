@@ -57,8 +57,10 @@ const (
 const (
 	AdmissionPeerCredentials = "peer_credentials"
 	AdmissionTailscale       = "tailscale"
-	AdmissionPairedBearer    = "paired_bearer"
-	AdmissionAnonymous       = "anonymous"
+	// AdmissionDevice is one of the user's devices, admitted by its device
+	// key (docs/specs/devices.md).
+	AdmissionDevice    = "device"
+	AdmissionAnonymous = "anonymous"
 )
 
 // WebSocket status codes aligned with Kong's control & data connection specification.

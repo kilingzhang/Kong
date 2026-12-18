@@ -439,8 +439,6 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.CatTerminal()
 	case "shared_desktop":
 		return tx.RemoteDesktopTitle()
-	case "paired_devices":
-		return tx.ServerPairedDevices()
 	case "creative_workshop":
 		return tx.CreationSubpageWorkshop()
 	case ResourceProtectionPage:

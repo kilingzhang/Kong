@@ -166,7 +166,6 @@ type remoteHostTestEnv struct {
 	backend   *fakeRemoteHostBackend
 	indicator *fakeIndicator
 	clock     *fakeClock
-	devices   map[string]kongproto.PairedClientSummary
 	secure    bool
 	locked    bool
 }
@@ -179,7 +178,7 @@ func newRemoteHostTestEnv(t *testing.T, granted bool) *remoteHostTestEnv {
 		windows:  []kongproto.RemoteHostWindow{{ID: 9, PID: 77, AppName: "Notes", BundleID: "com.apple.Notes", IsOnScreen: true}},
 	}
 	indicator := &fakeIndicator{}
-	env := &remoteHostTestEnv{backend: backend, indicator: indicator, clock: clock, devices: map[string]kongproto.PairedClientSummary{}}
+	env := &remoteHostTestEnv{backend: backend, indicator: indicator, clock: clock}
 	env.mgr = newRemoteHostTestManager(t, env, granted)
 	return env
 }
@@ -200,10 +199,6 @@ func newRemoteHostTestManager(t *testing.T, env *remoteHostTestEnv, granted bool
 			Permissions:  fakePermissionChecker{granted: granted},
 		},
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		DeviceLookup: func(id string) (kongproto.PairedClientSummary, bool) {
-			c, ok := env.devices[id]
-			return c, ok
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -220,15 +215,9 @@ func (e *remoteHostTestEnv) localUI(m *RemoteHostManager) remoteHostSubject {
 	return m.Subject(kongproto.Principal{Kind: "peer", Admission: kongproto.AdmissionPeerCredentials, Transport: "unix", Path: "unix", UID: intPtr(501), PID: intPtr(4242)})
 }
 
-func (e *remoteHostTestEnv) desktop(m *RemoteHostManager, deviceID string) remoteHostSubject {
-	return m.Subject(kongproto.Principal{Kind: "paired_bearer", Admission: kongproto.AdmissionPairedBearer, Transport: "tsnet", Path: "tailscale", PairedClientID: deviceID})
-}
-
-func (e *remoteHostTestEnv) addDevice(deviceID, label string, view, control bool) {
-	e.devices[deviceID] = kongproto.PairedClientSummary{
-		ID: deviceID, Label: label, Purpose: kongproto.PairingPurposeGeneral,
-		HostScreenView: view, HostDesktopControl: control, AuthzVersion: 3,
-	}
+// desktop is one of the user's devices, named by its device key.
+func (e *remoteHostTestEnv) desktop(m *RemoteHostManager, deviceKey string) remoteHostSubject {
+	return m.Subject(deviceTestPrincipal(deviceKey))
 }
 
 func intPtr(v int) *int { return &v }

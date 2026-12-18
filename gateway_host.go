@@ -259,10 +259,10 @@ func (h *gatewayHost) ApplyUsageRateLimitsEvent(sid string, lim kongproto.Provid
 func (h *gatewayHost) HandleDeviceStateChangedEvent(sid string, data json.RawMessage) {
 	h.a.subsystems.simDevices.HandleStateChangedEvent(sid, data)
 }
-func (h *gatewayHost) NotePairedClientConnected(sid, label string) {
-	h.a.subsystems.devices.NotePairedClientConnected(sid, label)
+func (h *gatewayHost) NoteDeviceJoined(sid string, entry kongproto.DeviceEntry) {
+	h.a.subsystems.devices.NoteDeviceJoined(sid, entry)
 }
-func (h *gatewayHost) StopPairCountdownLocked() { h.a.subsystems.devices.StopPairCountdownLocked() }
+func (h *gatewayHost) CloseAddDeviceLocked() { h.a.subsystems.devices.DropAddDeviceCode() }
 func (h *gatewayHost) AdoptServerIrohRelaysIfPrefsEmpty(s kongproto.ServerSettings) {
 	h.a.subsystems.devices.AdoptServerIrohRelaysIfPrefsEmpty(s)
 }
@@ -300,10 +300,10 @@ func (h *gatewayHost) SystemDeviceNameLookup() func(context.Context) string {
 		return ""
 	}
 }
-func (h *gatewayHost) PairPendingMobileURLIfAny() {
+func (h *gatewayHost) JoinPendingMobileLinkIfAny() {
 	if pending := h.a.subsystems.pendingOpenURL; pending != "" {
 		h.a.subsystems.pendingOpenURL = ""
-		h.a.subsystems.devices.PairRemoteHostFromInput(pending)
+		h.a.subsystems.devices.JoinWithLink(pending)
 	}
 }
 func (h *gatewayHost) HandleScheduledTasksServerEvent(sid string, data json.RawMessage) bool {

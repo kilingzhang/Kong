@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
@@ -252,14 +251,12 @@ func (r *Controller) appleShareRelay(rec kongproto.HostRecord) func(context.Cont
 			return r.openRelay(ctx, rec)
 		}
 		rec := r.enrichRemoteDesktopHostRecord(rec)
-		device, _ := gateway.PairingDeviceProof(kongproto.PairingProofConnection, rec.Token)
 		client, err := dialRemoteDesktopControl(ctx, remoteDesktopDialOptions{
 			Record:          rec,
 			PrimaryEndpoint: r.desktopEndpointFor(rec),
 			StateDir:        r.host.StateDir(),
 			ViaServer:       r.host.IsDesktopPlatform(),
 			ClientLabel:     r.host.ClientLabelLookup()(ctx),
-			PairingDevice:   device,
 		})
 		if err != nil {
 			return nil, err
@@ -811,7 +808,6 @@ func (r *Controller) attachAppleShareSession(ctx context.Context, gen uint64, se
 			Platform:             "darwin",
 			ScreenCaptureReady:   true,
 			AccessibilityReady:   true,
-			RemoteScreenView:     true,
 			RemoteDesktopControl: true,
 		}
 		if !cur.decoder.userViewOnly {

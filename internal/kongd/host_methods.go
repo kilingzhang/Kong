@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"strings"
 	"sync"
 	"time"
@@ -16,10 +15,6 @@ const (
 	hostDiscoveryLANBudget       = 1500 * time.Millisecond
 	hostDiscoveryTailscaleBudget = 6500 * time.Millisecond
 )
-
-func canMutateHosts(p kongproto.Principal) bool {
-	return canManageDevice(p)
-}
 
 func filterSelfHostRecords(records []kongproto.HostRecord, selfHostID string) []kongproto.HostRecord {
 	selfID := strings.TrimSpace(selfHostID)
@@ -41,7 +36,7 @@ func filterSelfHostRecords(records []kongproto.HostRecord, selfHostID string) []
 
 func (s *Server) broadcastHostsChanged(listOut kongproto.HostsListOutput) {
 	publicList := kongproto.HostsListOutput{
-		Hosts:       redactHostsForCaller(filterSelfHostRecords(listOut.Hosts, s.hostID), false),
+		Hosts:       cloneHostRecords(filterSelfHostRecords(listOut.Hosts, s.hostID)),
 		Hash:        listOut.Hash,
 		Diagnostics: listOut.Diagnostics,
 	}
@@ -55,7 +50,7 @@ func (s *Server) broadcastHostsChanged(listOut kongproto.HostsListOutput) {
 
 func (s *Server) registerHostMethods() {
 	s.RegisterMethod("hosts.list", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-		out, err := s.transports.hosts.list(sameUserManagement(p))
+		out, err := s.transports.hosts.list()
 		if err != nil {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeInternal, 500, err.Error())
 		}
@@ -64,21 +59,13 @@ func (s *Server) registerHostMethods() {
 	})
 	s.RegisterMethod("hosts.put", s.handleHostsPut)
 	s.RegisterMethod("hosts.remove", s.handleHostsRemove)
-	s.RegisterMethod("hosts.pair", s.handleHostsPair)
-	s.RegisterMethod("hosts.auto_pair", s.handleHostsAutoPair)
 	s.RegisterMethod("hosts.discover", s.handleHostsDiscover)
 }
 
 func (s *Server) saveHostRecordAndBroadcast(p kongproto.Principal, record kongproto.HostRecord) (kongproto.HostsPutOutput, *kongproto.APIError) {
-	saved, listOut, changed, err := s.transports.hosts.put(record, sameUserManagement(p))
+	saved, listOut, changed, err := s.transports.hosts.put(record)
 	if err != nil {
 		return kongproto.HostsPutOutput{}, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-	}
-	if saved.HostID != "" {
-		s.clearTailscaleOptOut(saved.HostID)
-		if s.clearICloudOptOut(saved.HostID) && peerSourceForHostRecord(saved) == "icloud" {
-			s.wakeICloudMesh()
-		}
 	}
 	if changed {
 		s.broadcastHostsChanged(listOut)
@@ -92,8 +79,8 @@ func (s *Server) saveHostRecordAndBroadcast(p kongproto.Principal, record kongpr
 }
 
 func (s *Server) handleHostsPut(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canMutateHosts(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Modifying the host directory requires a local owner or paired device.")
+	if !isYourDevice(p) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Only your devices can change the host directory.")
 	}
 	var wrapper kongproto.HostsPutInput
 	var record kongproto.HostRecord
@@ -105,28 +92,28 @@ func (s *Server) handleHostsPut(_ context.Context, p kongproto.Principal, payloa
 	if hid := strings.TrimSpace(record.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "cannot add the local server as a remote host")
 	}
-	return s.saveHostRecordAndBroadcast(p, record)
+	out, apiErr := s.saveHostRecordAndBroadcast(p, record)
+	if apiErr == nil {
+		s.renameFromHostRecord(out.Host)
+	}
+	return out, apiErr
 }
 
 func (s *Server) handleHostsRemove(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canMutateHosts(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Modifying the host directory requires a local owner or paired device.")
+	if !isYourDevice(p) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Only your devices can change the host directory.")
 	}
 	var in kongproto.HostsRemoveInput
 	if err := json.Unmarshal(payload, &in); err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid hosts.remove payload")
 	}
-	var removedTailscaleHostID string
 	var removedICloudHostID string
 	var removedICloudOnline bool
-	if before, lErr := s.transports.hosts.list(false); lErr == nil {
+	if before, lErr := s.transports.hosts.list(); lErr == nil {
 		id := strings.TrimSpace(in.ID)
 		label := strings.TrimSpace(in.Label)
 		for _, rec := range before.Hosts {
 			if (id != "" && rec.ID == id) || (label != "" && strings.EqualFold(rec.Label, label)) {
-				if strings.EqualFold(strings.TrimSpace(rec.Source), "tailscale") && strings.TrimSpace(rec.HostID) != "" {
-					removedTailscaleHostID = strings.TrimSpace(rec.HostID)
-				}
 				if peerSourceForHostRecord(rec) == "icloud" && strings.TrimSpace(rec.HostID) != "" {
 					removedICloudHostID = strings.TrimSpace(rec.HostID)
 					if s.transports.peerHub != nil {
@@ -139,18 +126,14 @@ func (s *Server) handleHostsRemove(_ context.Context, p kongproto.Principal, pay
 			}
 		}
 	}
-	removed, listOut, changed, err := s.transports.hosts.remove(in.ID, in.Label, sameUserManagement(p))
+	removed, listOut, changed, err := s.transports.hosts.remove(in.ID, in.Label)
 	if err != nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
 	}
-	if removed && removedTailscaleHostID != "" {
-		s.addTailscaleOptOut(removedTailscaleHostID)
-	}
-	if removed && removedICloudHostID != "" {
-		s.addICloudOptOut(removedICloudHostID)
-		if !removedICloudOnline {
-			s.deleteICloudNodeCardAsync(removedICloudHostID)
-		}
+	// A computer that is gone for good leaves its card in the iCloud zone;
+	// removing its offline record clears that too.
+	if removed && removedICloudHostID != "" && !removedICloudOnline {
+		s.deleteICloudNodeCardAsync(removedICloudHostID)
 	}
 	if changed {
 		s.broadcastHostsChanged(listOut)
@@ -162,104 +145,9 @@ func (s *Server) handleHostsRemove(_ context.Context, p kongproto.Principal, pay
 	}, nil
 }
 
-func (s *Server) handleHostsPair(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canMutateHosts(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Pairing a host requires a local owner or paired device.")
-	}
-	var in kongproto.HostsPairInput
-	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid hosts.pair payload")
-	}
-	s.mu.Lock()
-	defaultLabel := s.currentHostLabelLocked()
-	s.mu.Unlock()
-
-	rec, err := kongrpc.ExecuteHostsPairInput(ctx, in, defaultLabel, s.pairingLink)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-	}
-	if hid := strings.TrimSpace(rec.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "cannot pair the local server with itself")
-	}
-	return s.saveHostRecordAndBroadcast(p, rec)
-}
-
-func (s *Server) handleHostsAutoPair(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	// This computer asks for itself, with the credential it already holds on
-	// the host. A paired device must ask the host on its own link, so it
-	// cannot borrow this computer's credential for a host it was never paired
-	// with.
-	if !isPrincipalLocal(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Automatic pairing requires the local owner.")
-	}
-	var in kongproto.HostsAutoPairInput
-	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid hosts.auto_pair payload")
-	}
-	want := strings.TrimSpace(in.HostID)
-	wantKey := ""
-	if in.Card != nil {
-		wantKey = in.Card.DeviceKey()
-	}
-	var rec kongproto.HostRecord
-	if out, err := s.transports.hosts.list(true); err == nil {
-		for _, candidate := range out.Hosts {
-			key := kongproto.NodeCardFromHostRecord(candidate).DeviceKey()
-			if (want != "" && (strings.EqualFold(candidate.HostID, want) || strings.EqualFold(candidate.ID, want))) ||
-				(wantKey != "" && key != "" && strings.EqualFold(key, wantKey)) {
-				rec = candidate
-				break
-			}
-		}
-	}
-	if rec.Card == nil && in.Card != nil {
-		rec.Card = in.Card
-	}
-	card := kongproto.NodeCardFromHostRecord(rec)
-	if card.DeviceKey() == "" {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "The host has no device key yet.")
-	}
-	if hid := strings.TrimSpace(rec.HostID); hid != "" && s.hostID != "" && strings.EqualFold(hid, strings.TrimSpace(s.hostID)) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "cannot pair the local server with itself")
-	}
-	label := strings.TrimSpace(in.Label)
-	if label == "" {
-		label = strings.TrimSpace(p.Display)
-	}
-	if label == "" {
-		s.mu.Lock()
-		label = s.currentHostLabelLocked()
-		s.mu.Unlock()
-	}
-	if strings.TrimSpace(rec.Token) == "" {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "This computer holds no credential for that host yet. Pair with it first.")
-	}
-	paired, err := kongrpc.AutoPairRemoteDesktop(ctx, card, label, rec.Token, in.Device, s.pairingLink)
-	if err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-	}
-	paired.ID = rec.ID
-	if strings.TrimSpace(paired.Source) == "" {
-		paired.Source = rec.Source
-	}
-	if paired.Source == "" {
-		paired.Source = "paired"
-	}
-	if rec.RegistryManaged {
-		paired.RegistryManaged = true
-	}
-	saved, apiErr := s.saveHostRecordAndBroadcast(p, paired)
-	if apiErr != nil {
-		return nil, apiErr
-	}
-	// The caller may be a paired phone whose host records are redacted. Return
-	// the credential this request minted separately so it can use it.
-	return kongproto.HostsAutoPairOutput{Host: saved.Host, Token: paired.Token}, nil
-}
-
 func (s *Server) handleHostsDiscover(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-	if !canMutateHosts(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Discovering hosts requires a local owner or paired device.")
+	if !isYourDevice(p) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Only your devices can discover hosts.")
 	}
 	lanCtx, cancelLAN := context.WithTimeout(ctx, hostDiscoveryLANBudget)
 	defer cancelLAN()
@@ -286,13 +174,46 @@ func (s *Server) handleHostsDiscover(ctx context.Context, p kongproto.Principal,
 	}()
 	wg.Wait()
 
+	// Nearby is every Kong device found that is not one of the user's
+	// devices, the ones the user removed included (docs/specs/devices.md
+	// 3.1). A removed device the account still shows is offered back.
+	list := s.devicesList()
 	var saved []kongproto.HostRecord
-	if listed, err := s.transports.hosts.list(sameUserManagement(p)); err == nil {
-		saved = listed.Hosts
+	var removed []kongproto.DiscoveredHost
+	if listed, err := s.transports.hosts.list(); err == nil {
+		for _, rec := range listed.Hosts {
+			card := kongproto.NodeCardFromHostRecord(rec)
+			key := card.DeviceKey()
+			switch {
+			case key == "" || list.listed(key):
+				saved = append(saved, rec)
+			case list.isVouched(key):
+				source := "icloud"
+				if strings.EqualFold(strings.TrimSpace(rec.Source), "tailscale") {
+					source = "tailscale"
+				}
+				removed = append(removed, kongproto.DiscoveredHost{
+					HostID:          rec.HostID,
+					Label:           rec.Label,
+					Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
+					IrohEndpointID:  key,
+					IrohRelayURLs:   card.Channels.P2P.RelayURLs,
+					IrohDirectAddrs: card.Channels.P2P.DirectAddrs,
+					Source:          source,
+					Card:            &card,
+				})
+			}
+		}
 	}
-	hosts := kongproto.MergeAndFilterDiscoveredHosts(s.hostID, saved, tsList, lanList)
-	if hosts == nil {
-		hosts = []kongproto.DiscoveredHost{}
+	merged := kongproto.MergeAndFilterDiscoveredHosts(s.hostID, saved, tsList, lanList, removed)
+	hosts := make([]kongproto.DiscoveredHost, 0, len(merged))
+	for _, h := range merged {
+		key := h.LinkCard().DeviceKey()
+		if key != "" && list.listed(key) {
+			continue
+		}
+		h.Vouched = key != "" && list.isVouched(key)
+		hosts = append(hosts, h)
 	}
 	return kongproto.HostsDiscoverOutput{Hosts: hosts}, nil
 }

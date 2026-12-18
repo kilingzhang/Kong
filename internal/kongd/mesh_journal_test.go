@@ -38,7 +38,7 @@ func TestMeshJournalHoldsTheEvidence(t *testing.T) {
 	srv.recordFlood("keymac", kongrpc.FloodRecord{At: now, Method: "fs.list", Rejected: 101})
 	srv.recordRequest("keymac", kongrpc.RequestRecord{At: now, Method: "fs.list", Lane: kongproto.LaneNormal, Took: 10 * time.Second, Deadline: 10 * time.Second, Outcome: kongproto.ErrCodeDeadlineExceeded, Path: "relay"})
 
-	phone := kongproto.Principal{Kind: "paired_bearer", PairedClientID: "phone-1", Transport: "link", RemoteAddr: "p2p://" + phoneKey}
+	phone := deviceTestPrincipal(phoneKey)
 	upload := kongproto.MeshJournalUploadInput{Journal: kongproto.MeshJournal{
 		Device: "somebody-else", Label: "iPhone", Kind: "phone",
 		Requests: []kongproto.RequestJournalEntry{{AtMs: now.UnixMilli(), Device: "keystudio", Method: "session.list", Lane: "normal", DurationMs: 4200, Outcome: "ok", Path: "tailnet"}},
@@ -91,27 +91,22 @@ func TestMeshJournalHoldsTheEvidence(t *testing.T) {
 	}
 }
 
-// TestPairedPhoneOnALinkIsKnownByItsLink checks that a phone that signs in
-// with its paired token on its link keeps the link's p2p://<key> address, so
-// its journal upload is taken and the link statistics can find its link.
-func TestPairedPhoneOnALinkIsKnownByItsLink(t *testing.T) {
+// A phone that is one of the user's devices keeps its link's p2p://<key>
+// address, so its journal upload is taken and the link statistics can find
+// its link.
+func TestYourPhoneOnALinkIsKnownByItsLink(t *testing.T) {
 	s := managementServer(t)
 	const phoneKey = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+	s.devicesList().add(phoneKey, "iPhone", "ios", kongproto.DeviceAddedICloud)
 	h := s.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
-		return kongproto.Principal{
+		return s.linkPrincipal(kongproto.Principal{
 			Kind: "anonymous", Admission: kongproto.AdmissionAnonymous,
 			Transport: "link", Path: "lan", Display: "lan", RemoteAddr: "p2p://" + phoneKey,
-		}, nil
+		}, phoneKey), nil
 	})
-	pair, _ := s.transports.pairing.create(testPairingCard("Phone"), fullDeviceGrants())
-	token, err := s.transports.pairing.exchange(pair.Bundle.Token, "iPhone")
-	if err != nil {
-		t.Fatal(err)
-	}
 	body, _ := json.Marshal(kongproto.MeshJournalUploadInput{Journal: kongproto.MeshJournal{Label: "iPhone", Kind: "phone"}})
 	r := httptest.NewRequest("POST", kongproto.RPCPathPrefix+"mesh.journal.upload", bytes.NewReader(body))
 	r.RemoteAddr = phoneKey // what the link listener reports: the bare key
-	r.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusOK {

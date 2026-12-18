@@ -35,10 +35,6 @@ func (s *stubRemoteHostStore) PutHost(_ context.Context, host kongproto.HostReco
 	return kongproto.HostsPutOutput{Host: host, Hosts: slices.Clone(s.hosts), Hash: "h2", Changed: true}, nil
 }
 
-func (s *stubRemoteHostStore) PairHost(context.Context, kongproto.HostsPairInput) (kongproto.HostsPutOutput, error) {
-	return kongproto.HostsPutOutput{}, nil
-}
-
 func (s *stubRemoteHostStore) RemoveHost(context.Context, string, string) (kongproto.HostsRemoveOutput, error) {
 	return kongproto.HostsRemoveOutput{}, nil
 }
@@ -156,7 +152,7 @@ func TestDiscoverRemoteHostsLocalTimeoutRendersLocalizedMessage(t *testing.T) {
 	}
 }
 
-func TestControllerConfirmationAndPairingDialog(t *testing.T) {
+func TestControllerConfirmationAndAddDeviceSheet(t *testing.T) {
 	h := newFakeHost()
 	d := New(h)
 
@@ -179,29 +175,85 @@ func TestControllerConfirmationAndPairingDialog(t *testing.T) {
 		t.Fatalf("expected confirmation action to run and modal close: called=%v open=%v", called, d.ConfirmModal.ConfirmOpen)
 	}
 
-	code, err := qrcode.New("kong://pair?b=unit", qrcode.Medium)
+	code, err := qrcode.New("kong://join?b=unit", qrcode.Medium)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.ShowPairingModal(localServerID, kongproto.PairingInfo{
-		Code:      "kong://pair?b=unit",
-		PIN:       "654321",
-		ExpiresAt: time.Now().Add(3 * time.Minute),
-	}, ui.NewBitmap(code.Image(256)))
-	defer d.StopPairCountdownLocked()
-
-	ttPair := ui.NewTester(func(c *ui.Context) {
+	d.AddDevice = AddDeviceState{
+		Open: true,
+		Code: kongproto.DevicesCode{Code: "654321", Link: "kong://join?b=unit", ExpiresAt: time.Now().Add(3 * time.Minute)},
+		QR:   ui.NewBitmap(code.Image(256)),
+	}
+	ttAdd := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
 		ui.Column(c).Fill()
-		d.RenderPairingDialog(c, p)
-	}, 640, 640)
-	if !ttPair.HasText("654 321") {
-		t.Fatalf("expected PIN in pairing dialog, got %v", ttPair.Texts())
+		d.RenderAddDeviceSheet(c, p)
+	}, 640, 720)
+	tx := h.Msg()
+	if !ttAdd.HasText("654 321") || !ttAdd.HasText(tx.DevicesAddDeviceAccountHint()) {
+		t.Fatalf("expected the code and the account line in the Add device sheet, got %v", ttAdd.Texts())
 	}
-	d.NotePairedClientConnected(localServerID, "iPad Pro")
-	ttPair.Frame()
-	if !ttPair.HasText("iPad Pro") {
-		t.Fatalf("expected paired confirmation for iPad Pro, got %v", ttPair.Texts())
+	d.NoteDeviceJoined(localServerID, kongproto.DeviceEntry{Name: "iPad Pro"})
+	ttAdd.Frame()
+	if !ttAdd.HasText(tx.DevicesAddedTitle("iPad Pro")) {
+		t.Fatalf("expected the sheet to say the iPad Pro was added, got %v", ttAdd.Texts())
+	}
+	if err := ttAdd.Click(tx.DevicesDone()); err != nil {
+		t.Fatal(err)
+	}
+	if d.AddDevice.Open {
+		t.Fatal("expected Done to close the Add device sheet")
+	}
+}
+
+// A phone that opens a join link before it has a gateway store keeps the
+// link and joins once the store is ready.
+func TestPhoneJoinLinkWaitsForGatewayStore(t *testing.T) {
+	h := newFakeHost()
+	h.desktop = false
+	h.bootstrapStore = nil
+	d := New(h)
+	link, err := kongproto.EncodeJoinLink(kongproto.JoinLink{
+		Card: &kongproto.NodeCard{Label: "Mac Studio", Channels: kongproto.NodeChannelManifest{
+			P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("5a", 32)},
+		}},
+		Secret: strings.Repeat("ab", 32),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.JoinWithLink(link)
+	if h.pendingOpenURL != link {
+		t.Fatalf("pendingOpenURL = %q, want the join link", h.pendingOpenURL)
+	}
+
+	d.JoinWithLink("not a link")
+	if h.lastToastBody != h.Msg().DevicesJoinNoLink() {
+		t.Fatalf("expected the no-link message for text that is not a link, got %q", h.lastToastBody)
+	}
+}
+
+// A computer that refuses this device says so in its row, with Add device.
+func TestRefusingComputerRowSaysItIsNotYoursYet(t *testing.T) {
+	h := newFakeHost()
+	h.remoteHosts = []kongproto.HostRecord{{ID: "game", HostID: "host:game", Label: "game"}}
+	h.remoteConns["game"] = RemoteConnInfo{Refused: true}
+	d := New(h)
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := kit.Colors(false)
+		ui.Column(c).Fill().Children(func() {
+			d.RenderRemoteHostsSettings(c, p, ui.Hex("#ffffff"))
+		})
+	}, 820, 480)
+	tx := h.Msg()
+	if !tt.HasText(tx.DevicesStatusNotYours()) {
+		t.Fatalf("expected the not-yours status, got %v", tt.Texts())
+	}
+	if err := tt.Click(tx.DevicesAddDevice()); err != nil {
+		t.Fatal(err)
+	}
+	if !d.AddDevice.Open || d.AddDevice.ForDevice != "game" {
+		t.Fatalf("expected Add device to open for game, got %+v", d.AddDevice)
 	}
 }
 
@@ -356,11 +408,11 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 		t.Fatal(err)
 	}
 	if err := store.Put(gateway.BootstrapGateway{
-		ID:        "paired:mini",
+		ID:        "code:mini",
 		HostID:    "mini",
 		Label:     "Mac Mini",
 		Endpoints: []string{"https://192.168.1.51:8421"},
-		Source:    "paired",
+		Source:    "code",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -394,8 +446,8 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 	if !tt.HasText("Mac Studio") || !tt.HasText("Mac Mini") {
 		t.Fatalf("expected saved bootstrap gateways in UI, got %v", tt.Texts())
 	}
-	if tt.HasText(tx.RemoteEmptyTitle()) {
-		t.Fatalf("expected saved bootstrap gateways instead of empty title %q, got %v", tx.RemoteEmptyTitle(), tt.Texts())
+	if tt.HasText(tx.DevicesEmptyTitle()) {
+		t.Fatalf("expected saved bootstrap gateways instead of empty title %q, got %v", tx.DevicesEmptyTitle(), tt.Texts())
 	}
 	if !tt.HasText(tx.RemoteRetry()) {
 		t.Fatalf("expected Retry button when dormant/offline, got %v", tt.Texts())
@@ -412,8 +464,8 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 	if err := ttList.Click(tx.GatewayIngressSwitch()); err != nil {
 		t.Fatalf("click Switch on Mac Mini row: %v", err)
 	}
-	if len(h.switchGatewayIDs) != 1 || h.switchGatewayIDs[0] != "paired:mini" {
-		t.Fatalf("switchGatewayIDs = %v, want [paired:mini]", h.switchGatewayIDs)
+	if len(h.switchGatewayIDs) != 1 || h.switchGatewayIDs[0] != "code:mini" {
+		t.Fatalf("switchGatewayIDs = %v, want [code:mini]", h.switchGatewayIDs)
 	}
 	if err := ttList.Click(tx.RemoteRetry()); err != nil {
 		t.Fatalf("click Retry on Mac Studio row: %v", err)
@@ -441,8 +493,8 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 	if ttEmpty.HasText("Local") {
 		t.Fatalf("empty mobile devices settings unexpectedly displayed Local: %v", ttEmpty.Texts())
 	}
-	if !ttEmpty.HasText(tx.RemoteEmptyTitle()) {
-		t.Fatalf("expected empty title %q when BootstrapStore is empty, got %v", tx.RemoteEmptyTitle(), ttEmpty.Texts())
+	if !ttEmpty.HasText(tx.DevicesEmptyTitle()) {
+		t.Fatalf("expected empty title %q when BootstrapStore is empty, got %v", tx.DevicesEmptyTitle(), ttEmpty.Texts())
 	}
 }
 
@@ -498,10 +550,6 @@ func TestMobileDevicesSettingsCompactLayoutAndActionSheets(t *testing.T) {
 	h.remoteConns["dev-remote"] = RemoteConnInfo{Connected: true, LinkPath: "direct", RTTMs: 85}
 	h.remoteConns["build-pc"] = RemoteConnInfo{Connected: true, LinkPath: "lan", RTTMs: 8}
 	h.remoteConns["game"] = RemoteConnInfo{Connected: true, LinkPath: "direct", RTTMs: 66}
-	h.ingressClients = []kongproto.PairedClientSummary{
-		{ID: "c1", Label: "iPhone"},
-		{ID: "c2", Label: "iPad"},
-	}
 
 	d := New(h)
 	tx := h.Msg()
@@ -523,7 +571,6 @@ func TestMobileDevicesSettingsCompactLayoutAndActionSheets(t *testing.T) {
 		"dev-remote",
 		"build-pc",
 		"game",
-		tx.ProxyStatusUsingFmt("http://127.0.0.1:7890"),
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing mobile devices text %q; texts=%v", want, tt.Texts())
@@ -578,4 +625,11 @@ func TestMobileDevicesSettingsCompactLayoutAndActionSheets(t *testing.T) {
 	renderTheme = ui.DarkTheme()
 	tt.Frame()
 	saveSnapshot("mobile-devices-settings-dark")
+
+	// The proxy is under Advanced.
+	h.subpage = "network_advanced"
+	tt.Frame()
+	if !tt.HasText(tx.ProxyStatusUsingFmt("http://127.0.0.1:7890")) {
+		t.Fatalf("missing proxy status under Advanced; texts=%v", tt.Texts())
+	}
 }

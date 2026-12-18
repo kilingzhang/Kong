@@ -192,7 +192,7 @@ func (g *Manager) IngressGatewayCandidates(tx locales.Messages) []IngressGateway
 				}
 				opts = append(opts, IngressGatewayOption{
 					ID:    bootstrap.ID,
-					Label: pathfmt.FirstNonEmptyString(bootstrapGatewayDisplayLabel(bootstrap), g.host.Msg().DevicesPairedUnnamed()),
+					Label: pathfmt.FirstNonEmptyString(bootstrapGatewayDisplayLabel(bootstrap), g.host.Msg().DevicesUnnamed()),
 				})
 			}
 		}
@@ -217,7 +217,7 @@ func (g *Manager) IngressGatewayCandidates(tx locales.Messages) []IngressGateway
 			}
 			opts = append(opts, IngressGatewayOption{
 				ID:       bootstrap.ID,
-				Label:    pathfmt.FirstNonEmptyString(bootstrapGatewayDisplayLabel(bootstrap), g.host.Msg().DevicesPairedUnnamed()),
+				Label:    pathfmt.FirstNonEmptyString(bootstrapGatewayDisplayLabel(bootstrap), g.host.Msg().DevicesUnnamed()),
 				Subtitle: sub,
 				Active:   isActive,
 			})
@@ -289,7 +289,6 @@ func linkedBootstrapGateway(rec kongproto.HostRecord) (BootstrapGateway, bool) {
 		IrohRelayURLs:   append([]string(nil), rec.IrohRelayURLs...),
 		IrohDirectAddrs: append([]string(nil), rec.IrohDirectAddrs...),
 		Card:            rec.Card,
-		Token:           rec.Token,
 	}, true
 }
 

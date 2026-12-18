@@ -3,12 +3,10 @@ package remotedesktop
 import (
 	"context"
 	"errors"
-	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/remoteview"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -250,34 +248,14 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 	if primaryEndpoint == "" {
 		primaryEndpoint = r.desktopEndpointFor(rec)
 	}
-	if strings.TrimSpace(rec.Token) == "" && !r.host.IsDesktopPlatform() {
-		// Peer hosts from hosts.list arrive without tokens on mobile; refresh
-		// same-account iCloud Mesh NodeCards once before prompting for a PIN.
-		syncCtx, syncCancel := context.WithTimeout(context.Background(), 6*time.Second)
-		r.host.FetchICloudPeerHosts(syncCtx)
-		syncCancel()
-		rec = r.enrichRemoteDesktopHostRecord(rec)
-	}
-	hadToken := strings.TrimSpace(rec.Token) != ""
-	if strings.TrimSpace(rec.Token) == "" {
-		// A host pairs this device over its device link only when the device
-		// already holds a credential there, or reaches it through the owner's
-		// iCloud account. A computer that holds nothing there, a Windows
-		// machine without that account included, pairs once by code or PIN.
-		if autoRec, ok := r.remoteDesktopAutoPair(rec); ok {
-			rec = autoRec
-		}
-	}
 	ctx := context.Background()
 	dial := func() (*kongrpc.Client, error) {
-		device, _ := gateway.PairingDeviceProof(kongproto.PairingProofConnection, rec.Token)
 		return dialRemoteDesktopControl(ctx, remoteDesktopDialOptions{
 			Record:          rec,
 			PrimaryEndpoint: primaryEndpoint,
 			StateDir:        stateDir,
 			ViaServer:       r.host.IsDesktopPlatform(),
 			ClientLabel:     clientLabel(ctx),
-			PairingDevice:   device,
 		})
 	}
 	client, err := dial()
@@ -288,15 +266,10 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 				st.residency.reconnecting = false
 				st.phase = remoteDesktopNeedsEncryption
 			})
-		case errors.Is(dialErr, errRemoteDesktopNeedsPairing):
+		case kongrpc.IsNotInDevices(dialErr):
 			r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 				st.residency.reconnecting = false
-				st.phase = remoteDesktopNeedsPairing
-			})
-		case remoteDesktopCredentialRejected(dialErr):
-			r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-				st.residency.reconnecting = false
-				st.phase = remoteDesktopNeedsPairing
+				st.phase = remoteDesktopNotYours
 			})
 		case dialErr != nil:
 			r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
@@ -307,54 +280,21 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 		}
 		return true
 	}
-	triedAutoPair := false
-	var (
-		status     kongproto.RemoteHostStatus
-		displays   []kongproto.RemoteHostDisplay
-		failPhase  remoteDesktopPhase
-		failDetail string
-		ok         bool
-	)
-	for {
-		if err != nil && !triedAutoPair {
-			if autoRec, repaired := r.remoteDesktopRepairCredential(rec, hadToken, triedAutoPair, err); repaired {
-				rec = autoRec
-				hadToken = true
-				triedAutoPair = true
-				client, err = dial()
-				continue
-			}
-		}
-		if err != nil {
-			handleDialFailure(err)
-			return
-		}
-		if !client.SupportsFeature(kongproto.FeatureRemoteHostV1) {
-			client.Close(context.Background())
-			r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-				st.residency.reconnecting = false
-				st.phase = remoteDesktopUnsupported
-			})
-			return
-		}
-		probeCtx, probeCancel := context.WithTimeout(context.Background(), 12*time.Second)
-		status, displays, failPhase, failDetail, ok = remoteDesktopProbeHostCapabilities(probeCtx, client)
-		probeCancel()
-		if !ok && failPhase == remoteDesktopNeedsPairing && !triedAutoPair {
-			// The credential reached the host but could not prove this
-			// physical device, which is how a shared iCloud credential and a
-			// revoked device token behave. Replace it once over the link.
-			client.Close(context.Background())
-			if autoRec, repaired := r.remoteDesktopAutoPair(rec); repaired {
-				rec = autoRec
-				hadToken = true
-				triedAutoPair = true
-				client, err = dial()
-				continue
-			}
-		}
-		break
+	if err != nil {
+		handleDialFailure(err)
+		return
 	}
+	if !client.SupportsFeature(kongproto.FeatureRemoteHostV1) {
+		client.Close(context.Background())
+		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			st.residency.reconnecting = false
+			st.phase = remoteDesktopUnsupported
+		})
+		return
+	}
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 12*time.Second)
+	status, displays, failPhase, failDetail, ok := remoteDesktopProbeHostCapabilities(probeCtx, client)
+	probeCancel()
 	if !ok {
 		client.Close(context.Background())
 		r.remoteDesktopApply(gen, func(st *remoteDesktopState) {
@@ -392,61 +332,10 @@ func (r *Controller) remoteDesktopConnectAsync(gen uint64, primaryEndpoint strin
 	r.remoteDesktopApplyConnectedHostState(gen, client, status, displays, windows.Windows, defaultTarget)
 }
 
-// remoteDesktopRepairCredential replaces a saved token the host refused. A
-// desktop host has the same device-link membership as a phone, so the repair
-// must not depend on which platform is viewing.
-func (r *Controller) remoteDesktopRepairCredential(rec kongproto.HostRecord, hadToken, triedAuto bool, err error) (kongproto.HostRecord, bool) {
-	if triedAuto || !hadToken || !remoteDesktopCredentialRejected(err) {
-		return rec, false
-	}
-	return r.remoteDesktopAutoPair(rec)
-}
-
-// remoteDesktopAutoPair asks the host for a credential over the current Kong
-// device link, presenting the credential this device already holds on the
-// host when it has one. It is used both for a fresh record and for a saved
-// token that the host no longer accepts.
-func (r *Controller) remoteDesktopAutoPair(rec kongproto.HostRecord) (kongproto.HostRecord, bool) {
-	autoCtx, autoCancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer autoCancel()
-	autoRec, ok := r.host.EnsureRemoteDesktopAutoPair(autoCtx, rec)
-	if !ok {
-		return rec, false
-	}
-	r.persistRemoteDesktopPairedHost(autoRec)
-	return autoRec, true
-}
-
-func remoteDesktopLooksUnauthorized(err error) bool {
-	if err == nil {
-		return false
-	}
-	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "401") || strings.Contains(text, "403") ||
-		strings.Contains(text, "pair this client") || strings.Contains(text, "unauthorized")
-}
-
-// remoteDesktopCredentialRejected reports a saved credential the host refused,
-// rather than a reachable host with sharing turned off (403). Only the former
-// is worth replacing by asking the host again.
-func remoteDesktopCredentialRejected(err error) bool {
-	if err == nil {
-		return false
-	}
-	var apiErr *kongproto.APIError
-	if errors.As(err, &apiErr) {
-		switch apiErr.Code {
-		case kongproto.ErrCodeDesktopIdentityRequired, kongproto.ErrCodeInvalidTicket:
-			return true
-		case kongproto.ErrCodeRemoteDisabled, kongproto.ErrCodePermissionRequired,
-			kongproto.ErrCodePermissionDenied, kongproto.ErrCodePermissionNeedsRestart,
-			kongproto.ErrCodeRemoteHostUnsupported:
-			return false
-		}
-	}
-	text := strings.ToLower(err.Error())
-	return strings.Contains(text, "401") || strings.Contains(text, "unauthorized") ||
-		strings.Contains(text, "pair this client")
+// remoteDesktopIsNotYours reports a computer refusing this device because it
+// does not count it among the user's devices.
+func remoteDesktopIsNotYours(err error) bool {
+	return kongrpc.IsNotInDevices(err)
 }
 
 const (
@@ -925,7 +814,7 @@ func remoteDesktopErrorIsTerminal(err error) bool {
 		switch apiErr.Code {
 		case kongproto.ErrCodePermissionRequired, kongproto.ErrCodePermissionDenied,
 			kongproto.ErrCodePermissionNeedsRestart, kongproto.ErrCodeRemoteDisabled,
-			kongproto.ErrCodeDesktopIdentityRequired, kongproto.ErrCodeRemoteHostUnsupported:
+			kongproto.ErrCodeNotInDevices, kongproto.ErrCodeRemoteHostUnsupported:
 			return true
 		}
 	}

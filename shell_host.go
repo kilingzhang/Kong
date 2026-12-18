@@ -267,10 +267,10 @@ func (h *shellHost) MobileReadyStatus() shellui.MobileReadySnapshot {
 }
 
 func (h *shellHost) OpenMobileQRScanner() { h.a.openMobileQRScanner() }
-func (h *shellHost) PairRemoteHostFromClipboard(text string) {
-	h.a.subsystems.devices.PairRemoteHostFromInput(text)
+func (h *shellHost) JoinWithLink(text string) {
+	h.a.subsystems.devices.JoinWithLink(text)
 }
-func (h *shellHost) OpenAddRemoteHostModal() { h.a.subsystems.devices.OpenAddRemoteHostModal() }
+func (h *shellHost) OpenJoinDevices() { h.a.subsystems.devices.OpenJoin(kongproto.DiscoveredHost{}) }
 func (h *shellHost) OpenProjectPicker(targetBlockID string) {
 	h.a.chatCtrl().AgentOpenProjectPicker(targetBlockID)
 }
@@ -424,8 +424,10 @@ func (h *shellHost) ActiveProjectRedactions() []shellui.ProjectRedaction {
 	return projects
 }
 
-func (a *app) canPairServer() bool {
-	if a == nil || !a.server.Connected || !a.server.Status.Running || a.server.Connecting || a.server.Ops.Busy || a.server.Ops.Stopping {
+// canAddDevice reports whether this computer's server can make a code for
+// Add device.
+func (a *app) canAddDevice() bool {
+	if a == nil || !a.wsCtrl().IsDesktopPlatform() || !a.server.Connected || !a.server.Status.Running || a.server.Connecting || a.server.Ops.Busy || a.server.Ops.Stopping {
 		return false
 	}
 	n := a.server.Status.Network
@@ -455,7 +457,7 @@ func (h *shellHost) TrayServerSnapshot() shellui.TrayServerSnapshot {
 	return shellui.TrayServerSnapshot{
 		Connected:      a.server.Connected,
 		Running:        a.server.Status.Running,
-		CanPairServer:  a.canPairServer(),
+		CanAddDevice:   a.canAddDevice(),
 		UpdatePending:  a.shell().ServerUpdate.UpdatePending,
 		Transition:     transition,
 		IsLocalUnix:    a.gwMgr().CanOpenInLocalHostShell(localServerID),
@@ -490,7 +492,7 @@ func (h *shellHost) RecoverAfterUIUpdateDrop(dropped uint64) {
 	h.a.gwMgr().RecoverAfterUIUpdateDrop(dropped)
 }
 func (h *shellHost) ShowDevicesSettings()  { h.a.showDevicesSettings() }
-func (h *shellHost) CreateServerPairing()  { h.a.subsystems.devices.CreateServerPairing() }
+func (h *shellHost) OpenAddDevice()        { h.a.subsystems.devices.OpenAddDevice("") }
 func (h *shellHost) ConnectServerAsync()   { h.a.gwMgr().ConnectServerAsync() }
 func (h *shellHost) ConfirmStopServer()    { h.a.gwMgr().ConfirmStopServer() }
 func (h *shellHost) ConfirmRestartServer() { h.a.gwMgr().ConfirmRestartServer() }

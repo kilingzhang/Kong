@@ -95,7 +95,7 @@ func TestBrowseThroughAnotherComputer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{})
-	_, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, _, cardB := startLinkedTestServer(t, daemonctl.Config{})
 	connectUnix := func(dir string) *kongrpc.Client {
 		sock := filepath.Join(dir, "s.sock")
 		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
@@ -108,14 +108,11 @@ func TestBrowseThroughAnotherComputer(t *testing.T) {
 		t.Cleanup(func() { cli.Close(context.Background()) })
 		return cli
 	}
-	app, onB := connectUnix(dirA), connectUnix(dirB)
-	token, _, err := onB.MintPairedClient(ctx, "Server A")
-	if err != nil {
-		t.Fatal(err)
-	}
+	app := connectUnix(dirA)
+	makeTestDevices(t, srvA, srvB)
 	if _, err := app.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: kongproto.HostRecord{
 		ID: "host:node-b", Label: "Node B", Endpoints: []string{deviceEndpoint(cardB)},
-		Card: &cardB, Token: token,
+		Card: &cardB,
 	}}); err != nil {
 		t.Fatal(err)
 	}

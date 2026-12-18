@@ -45,7 +45,7 @@ type DraftDeleteOutput struct {
 
 func (s *Server) registerDraftMethods() {
 	s.RegisterMethod("draft.list", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
 		}
 		if s.agent == nil {
@@ -55,7 +55,7 @@ func (s *Server) registerDraftMethods() {
 	})
 
 	s.RegisterMethod("draft.get", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
 		}
 		var in DraftGetInput
@@ -77,7 +77,7 @@ func (s *Server) registerDraftMethods() {
 	})
 
 	s.RegisterMethod("draft.put", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating drafts requires an authenticated owner or paired device.")
 		}
 		var in DraftPutInput
@@ -95,7 +95,7 @@ func (s *Server) registerDraftMethods() {
 	})
 
 	s.RegisterMethod("draft.delete", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Deleting drafts requires an authenticated owner or paired device.")
 		}
 		var in DraftDeleteInput

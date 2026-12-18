@@ -13,7 +13,7 @@ import (
 
 func (s *Server) registerCapabilityMethods() {
 	s.RegisterMethod("capability.list", func(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(principal) {
+		if !isYourDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Capability listing requires authentication.")
 		}
 		if s.sched == nil || s.sched.Gateway == nil {
@@ -29,7 +29,7 @@ func (s *Server) registerCapabilityMethods() {
 	})
 
 	s.RegisterMethod("capability.invoke", func(ctx context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(principal) {
+		if !isYourDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Capability invocation requires authentication.")
 		}
 		if s.sched == nil || s.sched.Gateway == nil {
@@ -44,9 +44,7 @@ func (s *Server) registerCapabilityMethods() {
 		// remote_exec runs a command on this device for a local target without
 		// going through the remote.exec RPC, so the device-side rule applies here.
 		if isRemoteExecInvoke(req) {
-			apiErr := s.authorizeRemoteExec(principal)
-			if apiErr != nil {
-				s.auditRemoteExecDenied(principal)
+			if apiErr := yourDeviceRequired(principal); apiErr != nil {
 				return nil, apiErr
 			}
 			ctx = context.WithValue(ctx, remoteExecPrincipalKey{}, principal)

@@ -398,7 +398,9 @@ func TestRemoteDesktopEmbeddedStageToolbarAndPopOut(t *testing.T) {
 	}
 }
 
-func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testing.T) {
+// A computer that does not count this phone among the user's devices says
+// so in one sentence, with no code fields, and the stage still closes.
+func TestRemoteDesktopMobileNotYoursStageClosable(t *testing.T) {
 	r, h := newTestController(t)
 	h.lang = "zh-Hans"
 	h.desktop = false
@@ -407,7 +409,7 @@ func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testi
 	st.open = true
 	st.gen = 1
 	st.label = "Mac Studio"
-	st.phase = remoteDesktopNeedsPairing
+	st.phase = remoteDesktopNotYours
 	st.softKB.modifiers = map[string]bool{}
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
@@ -422,33 +424,19 @@ func TestRemoteDesktopMobilePairingStageClosableAndNoTextInputAutoFocus(t *testi
 		t.Fatalf("expected phone viewport to default to App Mode, got viewMode=%q", st.appLib.viewMode)
 	}
 	tx := h.Msg()
-	pinLabel := tx.RemoteDesktopPairingPIN()
-	codeLabel := tx.RemoteDesktopPairingCode()
-	if tt.Focused(pinLabel) || tt.Focused(codeLabel) {
-		t.Fatal("pairing modal auto-focused a TextInput on open, which triggers iOS keyboard bounce loops")
+	if !tt.HasText(tx.DevicesNotYoursFmt("Mac Studio")) || !tt.HasText(tx.RemoteDesktopNotYoursDetail()) {
+		t.Fatalf("expected the not-yours notice, got %v", tt.Texts())
 	}
-
-	tt.Click(pinLabel)
-	tt.Frame()
-	if !tt.Focused(pinLabel) {
-		t.Fatal("expected tapping PIN input to focus it")
-	}
-	tt.ClickAt(20, 760)
-	tt.Frame()
-	if tt.Focused(pinLabel) || tt.Focused(codeLabel) {
-		t.Fatal("tapping outside the pairing card bounced focus back into a TextInput")
-	}
-
-	saveRemoteHostSnapshot(t, tt, "mobile-remote-desktop-pairing-light")
+	saveRemoteHostSnapshot(t, tt, "mobile-remote-desktop-not-yours-light")
 
 	tt.Click("关闭")
 	tt.Frame()
 	if r.IsOpen() {
-		t.Fatal("expected Close button in mobile App Mode pairing stage to dismiss Remote Desktop")
+		t.Fatal("expected Close in the mobile App Mode notice to dismiss Remote Desktop")
 	}
 }
 
-func TestRemoteDesktopWindowsPairingUsesComputerCopy(t *testing.T) {
+func TestRemoteDesktopWindowsNotYoursOffersNoAppleShare(t *testing.T) {
 	r, h := newTestController(t)
 	h.lang = "zh-Hans"
 	h.desktop = false
@@ -466,7 +454,7 @@ func TestRemoteDesktopWindowsPairingUsesComputerCopy(t *testing.T) {
 	st.recordID = "rec-win"
 	st.hostID = "host-win"
 	st.label = "build-pc"
-	st.phase = remoteDesktopNeedsPairing
+	st.phase = remoteDesktopNotYours
 
 	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(func(c *ui.Context) {
@@ -477,8 +465,8 @@ func TestRemoteDesktopWindowsPairingUsesComputerCopy(t *testing.T) {
 	tt.Frame()
 
 	tx := h.Msg()
-	if !tt.HasText(tx.RemoteDesktopPairingDetail()) {
-		t.Fatalf("expected generic pairing detail, got %v", tt.Texts())
+	if !tt.HasText(tx.RemoteDesktopNotYoursDetail()) {
+		t.Fatalf("expected the not-yours detail, got %v", tt.Texts())
 	}
 	if tt.HasText(tx.RemoteDesktopTryAppleShare()) {
 		t.Fatalf("did not expect Apple Screen Sharing action for a Windows host, got %v", tt.Texts())

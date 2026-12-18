@@ -18,7 +18,6 @@ func TestRemoteDesktopEndpointsAreDeviceLinkThenSSH(t *testing.T) {
 	rec := kongproto.HostRecord{
 		ID:    "host:mac-studio",
 		Label: "Mac Studio",
-		Token: "tok-secret",
 		Endpoints: []string{
 			"https://192.168.1.50:48800", // not a way to reach a device
 			deviceEP,
@@ -40,69 +39,29 @@ func TestRemoteDesktopEndpointsAreDeviceLinkThenSSH(t *testing.T) {
 		t.Fatalf("card-only endpoints = %v, want [%s]", got, deviceEP)
 	}
 
-	// Dialing fails at once with a typed error when there is no way in or no token.
+	// Dialing fails at once with a typed error when there is no way in.
 	_, err := dialRemoteDesktopControl(context.Background(), remoteDesktopDialOptions{
-		Record: kongproto.HostRecord{Endpoints: []string{"https://192.168.1.50:48800"}, Token: "tok"},
+		Record: kongproto.HostRecord{Endpoints: []string{"https://192.168.1.50:48800"}},
 	})
 	if !errors.Is(err, errRemoteDesktopNoEncryptedRoute) {
 		t.Fatalf("expected errRemoteDesktopNoEncryptedRoute, got %v", err)
 	}
-	_, err = dialRemoteDesktopControl(context.Background(), remoteDesktopDialOptions{
-		Record: kongproto.HostRecord{Endpoints: []string{deviceEP}},
-	})
-	if !errors.Is(err, errRemoteDesktopNeedsPairing) {
-		t.Fatalf("expected errRemoteDesktopNeedsPairing, got %v", err)
-	}
 }
 
-func TestRemoteDesktopCredentialRejectedOnlyForStaleIdentity(t *testing.T) {
-	for _, code := range []string{kongproto.ErrCodeDesktopIdentityRequired, kongproto.ErrCodeInvalidTicket} {
-		if !remoteDesktopCredentialRejected(&kongproto.APIError{Code: code}) {
-			t.Fatalf("code %q must trigger zero-pair replacement", code)
+// A computer that does not count this device among the user's devices
+// shows that, with no pairing step, and the session does not keep retrying.
+func TestRemoteDesktopNotYoursIsItsOwnState(t *testing.T) {
+	notYours := &kongproto.APIError{Code: kongproto.ErrCodeNotInDevices, Message: "game isn't one of your devices yet."}
+	if phase, _ := remoteDesktopPhaseForError(notYours); phase != remoteDesktopNotYours {
+		t.Fatalf("phase = %v, want remoteDesktopNotYours", phase)
+	}
+	if !remoteDesktopIsNotYours(notYours) || !remoteDesktopLooksPermanentError(notYours) {
+		t.Fatal("a not_in_devices refusal must be final")
+	}
+	for _, code := range []string{kongproto.ErrCodeRemoteDisabled, kongproto.ErrCodeInvalidTicket, kongproto.ErrCodePermissionRequired} {
+		if remoteDesktopIsNotYours(&kongproto.APIError{Code: code}) {
+			t.Fatalf("code %q is not a membership refusal", code)
 		}
-	}
-	for _, code := range []string{kongproto.ErrCodeRemoteDisabled, kongproto.ErrCodePermissionRequired, kongproto.ErrCodePermissionDenied} {
-		if remoteDesktopCredentialRejected(&kongproto.APIError{Code: code}) {
-			t.Fatalf("code %q must not replace the credential", code)
-		}
-	}
-	for _, err := range []error{errors.New("unauthorized"), errors.New("401 Unauthorized"), errors.New("Pair this client before connecting.")} {
-		if !remoteDesktopCredentialRejected(err) {
-			t.Fatalf("%v must trigger zero-pair replacement", err)
-		}
-	}
-}
-
-func TestRemoteDesktopStaleTokenRepairRunsOnDesktopHost(t *testing.T) {
-	r, h := newTestController(t)
-	h.desktop = true
-	calls := 0
-	h.autoPair = func(rec kongproto.HostRecord) (kongproto.HostRecord, bool) {
-		calls++
-		rec.Token = "fresh-token"
-		return rec, true
-	}
-	stale := &kongproto.APIError{Code: kongproto.ErrCodeDesktopIdentityRequired}
-	rec := kongproto.HostRecord{HostID: "host-1", Token: "stale-" + "token"}
-
-	got, repaired := r.remoteDesktopRepairCredential(rec, true, false, stale)
-	if !repaired || got.Token != "fresh-token" {
-		t.Fatalf("desktop stale-token repair = (%+v, %v), want fresh credential", got, repaired)
-	}
-	if calls != 1 || len(h.persisted) != 1 || h.persisted[0].Token != "fresh-token" {
-		t.Fatalf("desktop repair calls=%d persisted=%+v, want one persisted token", calls, h.persisted)
-	}
-	if _, repaired := r.remoteDesktopRepairCredential(rec, true, true, stale); repaired {
-		t.Fatal("a second repair in one connection must not run")
-	}
-	if _, repaired := r.remoteDesktopRepairCredential(rec, false, false, stale); repaired {
-		t.Fatal("a connection without a saved token must not auto-repair")
-	}
-	if _, repaired := r.remoteDesktopRepairCredential(rec, true, false, &kongproto.APIError{Code: kongproto.ErrCodeRemoteDisabled}); repaired {
-		t.Fatal("a disabled host must not be mistaken for a stale token")
-	}
-	if calls != 1 {
-		t.Fatalf("repair calls = %d, want 1", calls)
 	}
 }
 
@@ -118,7 +77,6 @@ func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
 		HostID:    "host-mac-studio",
 		Label:     "Mac Studio",
 		Endpoints: []string{deviceEP},
-		Token:     "tok-mobile",
 	}); err != nil {
 		t.Fatalf("store.Put: %v", err)
 	}
@@ -132,7 +90,7 @@ func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
 		t.Fatal("expected single-Mac mobile client to allow quick-opening Remote Desktop for ingress gateway")
 	}
 	rec, ok := r.SessionHost("blk-local")
-	if !ok || rec.HostID != "host-mac-studio" || rec.Token != "tok-mobile" || !slices.Equal(rec.Endpoints, []string{deviceEP}) {
+	if !ok || rec.HostID != "host-mac-studio" || !slices.Equal(rec.Endpoints, []string{deviceEP}) {
 		t.Fatalf("unexpected ingress Remote Desktop host: ok=%v rec=%+v", ok, rec)
 	}
 	hosts := r.EnabledHosts()
@@ -147,7 +105,7 @@ func TestMobileIngressRemoteDesktopHostResolution(t *testing.T) {
 	}
 }
 
-func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreservesTokens(t *testing.T) {
+func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreAndCloudRegistry(t *testing.T) {
 	r, h := newTestController(t)
 	h.desktop = false
 	peerKey := strings.Repeat("2c", 32)
@@ -160,7 +118,6 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(peerKey)},
 		IrohRelayURLs:   []string{"https://relay.example.com/"},
 		IrohDirectAddrs: []string{"192.168.1.60:51820"},
-		Token:           "tok-icloud-peer",
 		Source:          "icloud",
 	}); err != nil {
 		t.Fatalf("store.Put: %v", err)
@@ -171,14 +128,12 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 			HostID:    "host-peer-mac",
 			Label:     "Peer Mac",
 			Endpoints: []string{kongproto.FormatIrohP2PEndpoint(peerKey)},
-			Token:     "", // redacted by remote hosts.list
 		},
 		{
 			ID:        "peer-id-2",
 			HostID:    "host-cloud-only",
 			Label:     "Cloud Mac",
 			Endpoints: []string{kongproto.FormatIrohP2PEndpoint(cloudKey)},
-			Token:     "",
 		},
 	}
 	h.enrichment = HostEnrichmentSnapshot{
@@ -190,7 +145,6 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 				Label:         "Cloud Mac",
 				Endpoints:     []string{kongproto.FormatIrohP2PEndpoint(cloudKey)},
 				IrohRelayURLs: []string{"https://relay.example.com/"},
-				Token:         "tok-cloud-registry",
 				Card: kongproto.NodeCard{HostID: "host-cloud-only", Channels: kongproto.NodeChannelManifest{
 					P2P: kongproto.P2PChannelInfo{EndpointID: cloudKey, DirectAddrs: []string{"192.168.1.61:51820"}},
 				}},
@@ -204,15 +158,15 @@ func TestEnrichRemoteDesktopHostRecordMergesBootstrapStoreCloudRegistryAndPreser
 	if !ok || rec.ID != "peer-id-1" {
 		t.Fatalf("expected SessionHost to match peer-id-1, ok=%v rec=%+v", ok, rec)
 	}
-	if rec.Token != "tok-icloud-peer" || !slices.Equal(rec.IrohRelayURLs, []string{"https://relay.example.com/"}) || !slices.Equal(rec.IrohDirectAddrs, []string{"192.168.1.60:51820"}) {
-		t.Fatalf("expected bootstrapStore credentials and roads merged into peer record, got %+v", rec)
+	if !slices.Equal(rec.IrohRelayURLs, []string{"https://relay.example.com/"}) || !slices.Equal(rec.IrohDirectAddrs, []string{"192.168.1.60:51820"}) {
+		t.Fatalf("expected bootstrapStore roads merged into peer record, got %+v", rec)
 	}
 
 	rec2, ok := r.SessionHost("blk-peer-2")
 	if !ok || rec2.ID != "peer-id-2" {
 		t.Fatalf("expected SessionHost to match peer-id-2, ok=%v rec=%+v", ok, rec2)
 	}
-	if rec2.Token != "tok-cloud-registry" || rec2.Card == nil || rec2.Card.DeviceKey() != cloudKey {
-		t.Fatalf("expected cloudRegistry credentials and card merged into peer record, got %+v", rec2)
+	if rec2.Card == nil || rec2.Card.DeviceKey() != cloudKey {
+		t.Fatalf("expected cloudRegistry card merged into peer record, got %+v", rec2)
 	}
 }

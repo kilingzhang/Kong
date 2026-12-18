@@ -513,7 +513,7 @@ func (m *RemoteHostManager) SetPrivacyMode(
 	state, err := ps.applyLocked(ctx, stateDir, pb, prov, normMode, ps.hostMuted)
 	if err != nil {
 		m.audit.Write(kongproto.RemoteHostAuditRecord{
-			Event: "privacy.set", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+			Event: "privacy.set", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 			Target: string(normMode), Result: "error", Detail: err.Error(),
 		})
 		return state, err
@@ -527,7 +527,7 @@ func (m *RemoteHostManager) SetPrivacyMode(
 		m.mu.Unlock()
 	}
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "privacy.set", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+		Event: "privacy.set", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 		Target: string(normMode), Result: "ok",
 	})
 	return state, nil
@@ -572,7 +572,7 @@ func (m *RemoteHostManager) SetHostAudioMute(
 	}
 	if err != nil {
 		m.audit.Write(kongproto.RemoteHostAuditRecord{
-			Event: "audio.host_mute", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+			Event: "audio.host_mute", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 			Target: target, Result: "error", Detail: err.Error(),
 		})
 		return state, err
@@ -586,7 +586,7 @@ func (m *RemoteHostManager) SetHostAudioMute(
 		m.mu.Unlock()
 	}
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "audio.host_mute", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+		Event: "audio.host_mute", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 		Target: target, Result: "ok",
 	})
 	return state, nil

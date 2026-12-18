@@ -128,20 +128,24 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	_, cliA, _ := startBridgeTestKongd(t, true)
 	_, cliB, devB := startBridgeTestKongd(t, true)
 
-	tokBforA, _, err := cliB.MintPairedClient(ctx, "Ingress A")
-	if err != nil {
-		t.Fatalf("mint token on B: %v", err)
-	}
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
 			ID:              "host:target-b",
 			Label:           "Target B",
 			Endpoints:       []string{devB.endpoint},
 			IrohDirectAddrs: devB.directAddrs,
-			Token:           tokBforA,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)
+	}
+	// A and B become one another's devices: B shows a code, A joins with
+	// its link.
+	codeB, err := cliB.DevicesCode(ctx)
+	if err != nil {
+		t.Fatalf("devices code on B: %v", err)
+	}
+	if _, err := cliA.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: codeB.Link}); err != nil {
+		t.Fatalf("A joins B: %v", err)
 	}
 
 	// Wait until target-b is online in A's mesh.

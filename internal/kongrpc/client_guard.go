@@ -8,6 +8,7 @@ import (
 
 	"kong/internal/kongproto"
 	"kong/internal/transport/meshconn"
+	"strings"
 )
 
 // The client owns every limit on what it puts on the wire: the lane limits
@@ -421,4 +422,13 @@ func (c *Client) shared(ctx context.Context, key string, timing *RequestTiming, 
 		}
 		return nil, contextError(ctx)
 	}
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return ""
 }

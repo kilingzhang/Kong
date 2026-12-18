@@ -90,10 +90,7 @@ func TestAIProxyPathAndTargetValidation(t *testing.T) {
 		t.Fatalf("config.node.set: %v", err)
 	}
 	mod := srv.transports.aiProxy
-	extPrincipal := kongproto.Principal{
-		Kind:           kongproto.PrincipalKindExternal,
-		PairedClientID: "peer-1",
-	}
+	extPrincipal := deviceTestPrincipal(testDeviceKey(0x42))
 	if _, apiErr := mod.resolveAIProxyTarget(extPrincipal, kongproto.AIProxyStreamInput{ProviderID: "private-prov"}); apiErr == nil || apiErr.Status != 403 {
 		t.Fatalf("expected 403 for non-borrowable provider, got %+v", apiErr)
 	}
@@ -177,17 +174,13 @@ func TestAIProxyMeshSSEStreamingAndSecretIsolation(t *testing.T) {
 	unixA := connectUnix(dirA)
 	unixB := connectUnix(dirB)
 
-	tokBforA, _, err := unixB.MintPairedClient(ctx, "Server A")
-	if err != nil {
-		t.Fatal(err)
-	}
+	makeTestDevices(t, srvA, srvB)
 	if _, err := unixA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
 			ID:        "host:node-b",
 			Label:     "Node B",
 			Endpoints: []string{deviceEndpoint(cardB)},
 			Card:      &cardB,
-			Token:     tokBforA,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)

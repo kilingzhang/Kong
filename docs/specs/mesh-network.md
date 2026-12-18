@@ -60,9 +60,9 @@ Root cause in one sentence: each layer turned "slow" into "failed", and the laye
 ### 3.2 Identity and introduction
 
 - A device is identified by its device key (the Ed25519 key that is also its Iroh endpoint ID). Host IDs derived from a route, such as a tailnet name, are retired.
-- Introduction channels exchange signed device descriptors (key, name, kind, build, relay hint) and nothing else: the iCloud registry, QR or PIN pairing, LAN discovery, and tailnet membership. Trust policy is unchanged: same iCloud account is trusted automatically, everything else as it is today.
+- Introduction channels exchange signed device descriptors (key, name, kind, build, relay hint) and nothing else: the iCloud registry, a join code or link, LAN discovery, and tailnet membership. Which devices are the user's, and what they may do, is [devices.md](devices.md).
 - Tailscale introduces devices and is also one of the roads the link can take (3.4). It is never a second connection.
-- A device has one host record, however many channels introduced it. A device paired by hand and later introduced by iCloud (or the tailnet) stays one record: the existing record keeps its ID, name, and settings and becomes iCloud-managed, so removing it stays removed. A store that already holds the device twice is merged on the next iCloud sync. A computer added by its device address alone is matched to the saved record by device key. A record reached over SSH is another road to the device and stays apart. Once the server's mesh list is known, a client drops every node that the list and the host records do not name, even one that was online a moment before or that a late event created, so a removed computer's projects and sessions do not stay in the list.
+- A device has one host record, however many channels introduced it. A device added with a code and later introduced by iCloud (or the tailnet) stays one record: the existing record keeps its ID, name, and settings and becomes iCloud-managed, so removing it stays removed. A store that already holds the device twice is merged on the next iCloud sync. A computer added by its device address alone is matched to the saved record by device key. A record reached over SSH is another road to the device and stays apart. Once the server's mesh list is known, a client drops every node that the list and the host records do not name, even one that was online a moment before or that a late event created, so a removed computer's projects and sessions do not stay in the list.
 
 ### 3.3 Link
 
@@ -285,7 +285,7 @@ Second round (0.2.61), from the second audit. Same rules: one branch, one commit
 
 ## 9. Non-Goals
 
-- Trust policy: who may pair, and what a paired device may do, is unchanged.
+- Who is one of the user's devices, and what it may do: [devices.md](devices.md).
 - Agent turns surviving a server restart belongs to `internal/agentsvc`.
 - App freezes, memory pressure, and low disk space are separate work; this spec only guarantees that the network does not cause them and is not blamed for them.
 - No routing through a third device. Every pair links directly or through a relay.

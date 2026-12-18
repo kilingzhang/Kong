@@ -78,7 +78,7 @@ func (a *Controller) SessionDevices(tx locales.Messages, sess agentproto.Session
 		return kit.SessionDevices{}
 	}
 	name := func(serverID string) string {
-		unnamed := tx.DevicesPairedUnnamed()
+		unnamed := tx.DevicesUnnamed()
 		if serverID == gateway.LocalServerID {
 			unnamed = tx.DevicePlacementThisDevice()
 		}

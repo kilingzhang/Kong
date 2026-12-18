@@ -27,28 +27,23 @@ func NormalizeRemoteDesktopMode(m RemoteDesktopMode) RemoteDesktopMode {
 
 // HostRecord describes a configured remote Kong host in the server-authoritative overlay directory.
 type HostRecord struct {
-	ID                             string            `json:"id"`
-	Label                          string            `json:"label"`
-	Endpoints                      []string          `json:"endpoints"`
-	HostID                         string            `json:"host_id,omitempty"`
-	Icon                           string            `json:"icon,omitempty"`
-	SSHAgent                       string            `json:"ssh_agent,omitempty"`
-	Token                          string            `json:"token,omitempty"`
-	IrohRelayURLs                  []string          `json:"iroh_relay_urls,omitempty"`
-	IrohDirectAddrs                []string          `json:"iroh_direct_addrs,omitempty"`
-	Disabled                       bool              `json:"disabled,omitempty"`
-	AuthFailed                     bool              `json:"auth_failed,omitempty"`
-	AuthError                      string            `json:"auth_error,omitempty"`
-	Card                           *NodeCard         `json:"card,omitempty"`
-	Source                         string            `json:"source,omitempty"`
-	UpdatedAt                      string            `json:"updated_at,omitempty"`
-	RegistryManaged                bool              `json:"registry_managed,omitempty"`
-	RegistryAccount                string            `json:"registry_account,omitempty"`
-	RegistryCredentialVersion      string            `json:"registry_credential_version,omitempty"`
-	RegistryCredentialIssuedAtUnix int64             `json:"registry_credential_issued_at_unix,omitempty"`
-	RemoteDesktopMode              RemoteDesktopMode `json:"remote_desktop_mode,omitempty"`
-	AppleShareAddr                 string            `json:"apple_share_addr,omitempty"`
-	AppleShareUser                 string            `json:"apple_share_user,omitempty"`
+	ID                string            `json:"id"`
+	Label             string            `json:"label"`
+	Endpoints         []string          `json:"endpoints"`
+	HostID            string            `json:"host_id,omitempty"`
+	Icon              string            `json:"icon,omitempty"`
+	SSHAgent          string            `json:"ssh_agent,omitempty"`
+	IrohRelayURLs     []string          `json:"iroh_relay_urls,omitempty"`
+	IrohDirectAddrs   []string          `json:"iroh_direct_addrs,omitempty"`
+	Disabled          bool              `json:"disabled,omitempty"`
+	Card              *NodeCard         `json:"card,omitempty"`
+	Source            string            `json:"source,omitempty"`
+	UpdatedAt         string            `json:"updated_at,omitempty"`
+	RegistryManaged   bool              `json:"registry_managed,omitempty"`
+	RegistryAccount   string            `json:"registry_account,omitempty"`
+	RemoteDesktopMode RemoteDesktopMode `json:"remote_desktop_mode,omitempty"`
+	AppleShareAddr    string            `json:"apple_share_addr,omitempty"`
+	AppleShareUser    string            `json:"apple_share_user,omitempty"`
 }
 
 type HostsListOutput struct {

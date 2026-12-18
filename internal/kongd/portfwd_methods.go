@@ -284,8 +284,8 @@ func (s *Server) portfwdState() *portfwdModule {
 }
 
 func portfwdPrincipalKey(p kongproto.Principal) string {
-	if id := strings.TrimSpace(p.PairedClientID); id != "" {
-		return "paired:" + id
+	if key := principalDeviceKey(p); key != "" {
+		return "device:" + key
 	}
 	if isPrincipalLocal(p) {
 		if p.UID != nil {
@@ -310,18 +310,18 @@ func (s *Server) auditPortfwd(event string, p kongproto.Principal, streamID, tar
 		return
 	}
 	s.remoteHost.Audit(kongproto.RemoteHostAuditRecord{
-		Event:           event,
-		PrincipalKind:   p.Kind,
-		DesktopDeviceID: p.PairedClientID,
-		SessionID:       streamID,
-		Target:          target,
-		Result:          result,
-		Detail:          detail,
+		Event:         event,
+		PrincipalKind: p.Kind,
+		DeviceKey:     principalDeviceKey(p),
+		SessionID:     streamID,
+		Target:        target,
+		Result:        result,
+		Detail:        detail,
 	})
 }
 
 func (s *Server) portfwdTicket(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canManageDevice(p) {
+	if !isYourDevice(p) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Issuing a port forward ticket requires an authenticated owner or paired device.")
 	}
 	var in struct {
@@ -359,14 +359,14 @@ func (s *Server) portfwdTicket(_ context.Context, p kongproto.Principal, payload
 }
 
 func (s *Server) portfwdList(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-	if !canManageDevice(p) {
+	if !isYourDevice(p) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing port forwards requires an authenticated owner or paired device.")
 	}
 	return s.portfwdState().listeners.List(), nil
 }
 
 func (s *Server) portfwdOpen(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canManageDevice(p) {
+	if !isYourDevice(p) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Opening a port forward requires an authenticated owner or paired device.")
 	}
 	var spec kongproto.PortForwardSpec
@@ -405,7 +405,7 @@ func (s *Server) portfwdOpen(_ context.Context, p kongproto.Principal, payload j
 }
 
 func (s *Server) portfwdClose(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canManageDevice(p) {
+	if !isYourDevice(p) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Closing a port forward requires an authenticated owner or paired device.")
 	}
 	var in struct {
@@ -429,7 +429,7 @@ func (s *Server) handlePortfwdTunnelHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	p := principalFromContext(r.Context())
-	if !s.checkAdmission(p) || !canManageDevice(p) {
+	if !isYourDevice(p) {
 		http.Error(w, "forbidden portfwd caller", http.StatusForbidden)
 		return
 	}

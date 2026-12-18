@@ -441,25 +441,20 @@ func (g *Manager) handleGatewaySequencedEventOnMain(ev kongrpc.SequencedEvent) {
 		} else {
 			g.SyncRemoteHostsFromLocalServer()
 		}
-	case "paired_device_connections_changed":
-		g.RefreshIngressPairedClientsAsync()
-		return
-	case "pairing_changed", "paired_client_changed":
-		g.RefreshIngressPairedClientsAsync()
-		var pEv struct {
-			PairedClient kongproto.PairedClientSummary `json:"paired_client"`
+	case kongproto.DevicesChangedEvent:
+		var out kongproto.DevicesListOutput
+		if json.Unmarshal(ev.Data, &out) == nil && out.Self != "" {
+			g.ApplyDevicesChanged(out)
+		} else {
+			g.RefreshDevicesAsync()
 		}
-		if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
-			strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
-			!pEv.PairedClient.IsSharedICloud() {
-			lbl := hostDisplayName(pEv.PairedClient.Label)
-			if lbl == "" {
-				lbl = g.host.Msg().DevicesPairedUnnamedMobile()
-			}
-			g.host.NotePairedClientConnected(LocalServerID, lbl)
-		}
-		g.RefreshServerStatus()
 		g.SyncRemoteHostsFromLocalServer()
+	case kongproto.DevicesJoinedEvent:
+		var entry kongproto.DeviceEntry
+		if json.Unmarshal(ev.Data, &entry) == nil && entry.Valid() {
+			g.host.NoteDeviceJoined(LocalServerID, entry)
+		}
+		g.RefreshDevicesAsync()
 	case "usage_settings_changed":
 		var st kongproto.UsageSettings
 		if json.Unmarshal(ev.Data, &st) == nil {

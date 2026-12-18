@@ -3,12 +3,9 @@ package settings
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/skip2/go-qrcode"
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -50,25 +47,6 @@ func (s *Controller) HandleRemoteDeviceSettingsEvent(serverID string, ev kongrpc
 	case "server_settings_changed", "network_changed":
 		if st.SrvConn.StatusLoaded {
 			s.RefreshRemoteDeviceStatusAsync(serverID, true)
-		}
-		return true
-	case "paired_device_connections_changed":
-		if st.SrvConn.PairedLoaded || st.SrvConn.PairedLoading {
-			s.RefreshRemoteDevicePairedClientsAsync(serverID, true)
-		}
-		return false
-	case "pairing_changed", "paired_client_changed":
-		var pEv struct {
-			PairedClient kongproto.PairedClientSummary `json:"paired_client"`
-		}
-		if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
-			strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
-			!strings.EqualFold(strings.TrimSpace(pEv.PairedClient.Label), "iCloud Mesh") {
-			lbl := kit.FirstDisplayHostLabelOr(s.host.Msg().DevicesPairedUnnamedMobile(), pEv.PairedClient.Label)
-			s.host.NotePairedClientConnected(serverID, lbl)
-		}
-		if st.SrvConn.PairedLoaded {
-			s.RefreshRemoteDevicePairedClientsAsync(serverID, true)
 		}
 		return true
 	case "provider_binary_changed":
@@ -236,13 +214,6 @@ func (s *Controller) RemoteServerSubmitTailnetSignIn(serverID, normHost, normTag
 	next.AdvertiseTags = normTags
 	next.ControlURL = normControl
 	next.AuthKey = authKey
-	if normTags != "" {
-		next.RestrictAccount = false
-		next.AllowTailnetMembers = true
-	} else if !next.AllowTailnetMembers {
-		next.RestrictAccount = true
-		next.AllowTailnetMembers = false
-	}
 	persistedDraft := next
 	persistedDraft.AuthKey = ""
 	st.FormState.Draft = persistedDraft
@@ -386,134 +357,6 @@ func (s *Controller) RemoteServerLogoutTailscale(serverID string, confirmed bool
 				st.FormState.LastErrScope = kit.ServerErrScopeTailscale
 			} else if stErr == nil {
 				s.AcceptRemoteDeviceStatus(serverID, latest)
-			}
-			s.host.InvalidateAllWindows()
-		})
-	}()
-}
-
-func (s *Controller) RemoteServerCreatePairing(serverID string) {
-	gw := s.host.GWMgr()
-	st := s.RemoteDeviceSettings(serverID)
-	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) || st.FormState.Busy {
-		return
-	}
-	st.FormState.Busy = true
-	st.LastErr = ""
-	st.FormState.LastErrScope = kit.ServerErrScopeServer
-	gen := gw.ServerGenFor(serverID)
-	s.host.InvalidateAllWindows()
-	go func() {
-		ctx := context.Background()
-		var pair kongproto.PairingInfo
-		err := gw.CallServerNode(ctx, serverID, "management.pairing.create", nil, &pair)
-		var bitmap *ui.Bitmap
-		if err == nil {
-			if code, qErr := qrcode.New(pair.Code, qrcode.Medium); qErr == nil {
-				bitmap = ui.NewBitmap(code.Image(448))
-			} else {
-				err = qErr
-			}
-		}
-		gw.RunServerMain(func() {
-			if gw.ServerGenFor(serverID) != gen {
-				st.FormState.Busy = false
-				s.host.InvalidateAllWindows()
-				return
-			}
-			st.FormState.Busy = false
-			if err != nil {
-				st.LastErr = err.Error()
-				st.FormState.LastErrScope = kit.ServerErrScopeServer
-				s.host.InvalidateAllWindows()
-				return
-			}
-			s.host.ShowDevicePairingModal(serverID, pair, bitmap)
-		})
-	}()
-}
-
-func (s *Controller) RemoteServerRevokePairedClient(serverID, pairedID string, confirmed bool) {
-	gw := s.host.GWMgr()
-	st := s.RemoteDeviceSettings(serverID)
-	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) || st.FormState.Busy {
-		return
-	}
-	isSelf := st.Status.You != nil && strings.TrimSpace(st.Status.You.PairedClientID) == strings.TrimSpace(pairedID)
-	if isSelf && !confirmed {
-		tx := s.host.Msg()
-		s.confirmRemoteDisconnectAction(serverID, "", tx.SettingsRemoteRevokeSelfDetail(gw.ServerLabel(serverID)), func() {
-			s.RemoteServerRevokePairedClient(serverID, pairedID, true)
-		})
-		return
-	}
-	st.FormState.Busy = true
-	st.LastErr = ""
-	gen := gw.ServerGenFor(serverID)
-	s.host.InvalidateAllWindows()
-	go func() {
-		ctx := context.Background()
-		var out struct {
-			Revoked bool                            `json:"revoked"`
-			Clients []kongproto.PairedClientSummary `json:"clients"`
-		}
-		err := gw.CallServerNode(ctx, serverID, "management.pairing.revoke", map[string]string{"id": pairedID}, &out)
-		gw.RunServerMain(func() {
-			if gw.ServerGenFor(serverID) != gen {
-				st.FormState.Busy = false
-				s.host.InvalidateAllWindows()
-				return
-			}
-			st.FormState.Busy = false
-			if err != nil {
-				st.LastErr = err.Error()
-				st.FormState.LastErrScope = kit.ServerErrScopeServer
-			} else {
-				st.SrvConn.PairedClients = out.Clients
-				st.SrvConn.PairedLoaded = true
-			}
-			s.host.InvalidateAllWindows()
-		})
-	}()
-}
-
-func (s *Controller) RemoteServerSetDevicePermissions(serverID, clientID string, view, control bool) {
-	gw := s.host.GWMgr()
-	st := s.RemoteDeviceSettings(serverID)
-	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) || st.FormState.Busy {
-		return
-	}
-	st.FormState.Busy = true
-	st.LastErr = ""
-	gen := gw.ServerGenFor(serverID)
-	s.host.InvalidateAllWindows()
-	go func() {
-		ctx := context.Background()
-		err := gw.CallServerNode(ctx, serverID, "remotehost.device.set_permissions", map[string]any{
-			"client_id":            clientID,
-			"host_screen_view":     view,
-			"host_desktop_control": control,
-		}, nil)
-		var listOut struct {
-			Clients []kongproto.PairedClientSummary `json:"clients"`
-		}
-		var listErr error
-		if err == nil {
-			listErr = gw.CallServerNode(ctx, serverID, "management.pairing.list", nil, &listOut)
-		}
-		gw.RunServerMain(func() {
-			if gw.ServerGenFor(serverID) != gen {
-				st.FormState.Busy = false
-				s.host.InvalidateAllWindows()
-				return
-			}
-			st.FormState.Busy = false
-			if err != nil {
-				st.LastErr = err.Error()
-				st.FormState.LastErrScope = kit.ServerErrScopeServer
-			} else if listErr == nil {
-				st.SrvConn.PairedClients = listOut.Clients
-				st.SrvConn.PairedLoaded = true
 			}
 			s.host.InvalidateAllWindows()
 		})

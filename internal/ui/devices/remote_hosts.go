@@ -58,13 +58,13 @@ func (d *Controller) resolveRemoteHostRowStatus(
 			statusLabel = tx.RemotePingFailed()
 		default:
 			statusLabel = kit.LinkQualityText(tx, conn.RTTMs, conn.LinkLossPermille)
+			if road := kit.TransportBadgeText(tx, conn.LinkPath); road != "" {
+				statusLabel = road + " · " + statusLabel
+			}
 		}
-	case hostRec.AuthFailed || conn.AuthFailed:
+	case conn.Refused:
 		dotColor = p.Danger
-		statusLabel = kit.FirstNonEmptyString(hostRec.AuthError, conn.AuthErr, tx.RemoteStatusAuthFailed())
-	case hostRec.Source == "icloud" && strings.TrimSpace(hostRec.Token) == "":
-		dotColor = p.Warning
-		statusLabel = tx.RemoteStatusWaitingKeychain()
+		statusLabel = tx.DevicesStatusNotYours()
 	}
 	if conn.Pinging {
 		pulsing = true
@@ -98,67 +98,31 @@ func (d *Controller) renderRemoteHostsHeaderAndActions(
 	tx locales.Messages,
 	hostCount int,
 ) {
-	st := &d.RemoteHosts
-	renderScanButton := func() {
-		if d.HasVisibleDiscoveredHostsSection() {
-			return
-		}
-		scanLabel := tx.DiscoverRefresh()
-		if st.Disc.DiscoverLoading {
-			scanLabel = tx.DiscoverScanning()
-		}
-		kit.SettingsButton(c, "discover-scan-btn", p, scanLabel).
-			MinHeight(kit.WorkspaceControlSize(c, 28)).
-			Disabled(st.Disc.DiscoverLoading || d.host.RemoteHostStore() == nil).
-			OnClick(d.DiscoverRemoteHostsAsync)
+	if !d.host.IsDesktopPlatform() {
+		d.renderMobileRemoteHostsHeaderAndActions(c, p, tx, hostCount)
+		return
 	}
 	supportsSSH := d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget())
 	hasTargetBackend := d.host.HasControlBackendFor(d.host.EffectiveSettingsTarget())
-	canPairOrAdd := d.host.RemoteHostStore() != nil || !d.host.IsDesktopPlatform()
-	renderMyDevicesActions := func() {
-		services := c.Services()
-		renderScanButton()
+	kit.SettingsHeadingRow(c, p, tx.DevicesYourDevicesHeading(), func() {
+		ui.Box(c).Grow(1)
+		if hostCount == 0 {
+			return
+		}
 		if supportsSSH {
 			kit.SettingsButton(c, "remote-ssh-import-btn", p, tx.RemoteImportConfig()).
 				MinHeight(kit.WorkspaceControlSize(c, 30)).
 				Disabled(!hasTargetBackend).
 				OnClick(d.OpenSSHConfigImportModal)
 		}
-		kit.SettingsButton(c, "remote-paste-pairing-hdr", p, tx.RemotePastePairing()).
+		kit.SettingsButton(c, "devices-join-hdr", p, tx.DevicesJoinWithCode()).
 			MinHeight(kit.WorkspaceControlSize(c, 30)).
-			Disabled(!canPairOrAdd).
-			OnClick(func() {
-				d.PairRemoteHostFromInput(services.ReadClipboard())
-			})
-		if !d.host.IsDesktopPlatform() {
-			kit.SettingsButton(c, "remote-scan-qr-hdr", p, tx.RemoteScanQR()).
-				MinHeight(kit.WorkspaceControlSize(c, 30)).
-				Disabled(!canPairOrAdd).
-				OnClick(d.host.OpenMobileQRScanner)
-		}
-		kit.SettingsPrimaryButton(c, "remote-add-host-btn", p, tx.RemoteAddHost()).
+			OnClick(func() { d.OpenJoin(kongproto.DiscoveredHost{}) })
+		kit.SettingsButton(c, "remote-connections-monitor-btn", p, tx.ConnMonitorButton()).
 			MinHeight(kit.WorkspaceControlSize(c, 30)).
-			Disabled(!canPairOrAdd).
-			OnClick(d.OpenAddRemoteHostModal)
-		if hostCount > 0 {
-			kit.SettingsButton(c, "remote-connections-monitor-btn", p, tx.ConnMonitorButton()).
-				MinHeight(kit.WorkspaceControlSize(c, 30)).
-				Tooltip(tx.ConnMonitorOpenTooltip()).
-				OnClick(func() { d.OpenConnectionsMonitorInSettings("") })
-		}
-	}
-	if d.host.IsDesktopPlatform() {
-		kit.SettingsHeadingRow(c, p, tx.MyDevicesHeading(), func() {
-			ui.Box(c).Grow(1)
-			if hostCount == 0 {
-				renderScanButton()
-			} else {
-				renderMyDevicesActions()
-			}
-		})
-		return
-	}
-	d.renderMobileRemoteHostsHeaderAndActions(c, p, tx, hostCount)
+			Tooltip(tx.ConnMonitorOpenTooltip()).
+			OnClick(func() { d.OpenConnectionsMonitorInSettings("") })
+	})
 }
 
 func (d *Controller) renderMobileRemoteHostsHeaderAndActions(
@@ -170,27 +134,12 @@ func (d *Controller) renderMobileRemoteHostsHeaderAndActions(
 	st := &d.RemoteHosts
 	supportsSSH := d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget())
 	hasTargetBackend := d.host.HasControlBackendFor(d.host.EffectiveSettingsTarget())
-	canPairOrAdd := d.host.RemoteHostStore() != nil || !d.host.IsDesktopPlatform()
 	addMenuOpen := ui.Local(c.Root(), "remote-mobile-add-menu-open", func() bool { return false })
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(c.Theme())
 	services := c.Services()
-	kit.SettingsHeadingRow(c, p, tx.MyDevicesHeading(), func() {
+	kit.SettingsHeadingRow(c, p, tx.DevicesYourDevicesHeading(), func() {
 		ui.Box(c).Grow(1)
 		if hostCount == 0 {
-			if !d.HasVisibleDiscoveredHostsSection() {
-				scanLabel := tx.DiscoverRefresh()
-				if st.Disc.DiscoverLoading {
-					scanLabel = tx.DiscoverScanning()
-				}
-				renderMobileCompactGhostAction(c, mobileCompactActionOpts{
-					key:      "discover-scan-btn",
-					p:        p,
-					label:    scanLabel,
-					accent:   true,
-					disabled: st.Disc.DiscoverLoading || d.host.RemoteHostStore() == nil,
-					onClick:  d.DiscoverRemoteHostsAsync,
-				})
-			}
 			return
 		}
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -212,7 +161,7 @@ func (d *Controller) renderMobileRemoteHostsHeaderAndActions(
 			})
 
 			addBtn := ui.ButtonBase(c.Key("remote-add-host-btn")).MinHeight(32).Padding(0, 8).Radius(8).
-				Gap(4).Center().Shrink(0).Label(tx.RemoteAddHost()).Disabled(!canPairOrAdd)
+				Gap(4).Center().Shrink(0).Label(tx.DevicesAddDevice())
 			if addBtn.Pressed() {
 				addBtn.Background(p.Accent.Alpha(0.14))
 			} else if kit.TouchHover(c, addBtn) {
@@ -221,7 +170,7 @@ func (d *Controller) renderMobileRemoteHostsHeaderAndActions(
 			kit.ApplyTouchPressScale(c, addBtn, 0.94, d.host.MotionDisabled(c))
 			addBtn.Children(func() {
 				kit.AddIcon.DrawView(c, 13.5, p.Accent, 0, true)
-				ui.Text(c, tx.RemoteAddHost()).FontSize(13).FontWeight(600).TextColor(p.Accent).SingleLine()
+				ui.Text(c, tx.DevicesAddDevice()).FontSize(13).FontWeight(600).TextColor(p.Accent).SingleLine()
 			})
 			addBtn.OnClick(func() {
 				d.host.TouchHapticSelection(c)
@@ -231,7 +180,7 @@ func (d *Controller) renderMobileRemoteHostsHeaderAndActions(
 			kit.PhonePopoverOrSheet(c, addBtn, kit.PhonePopoverSheetOpts{
 				Key:              "remote-mobile-add-sheet",
 				Open:             addMenuOpen,
-				Title:            tx.RemoteAddHost(),
+				Title:            tx.DevicesAddDevice(),
 				SheetBg:          popupColor,
 				BorderCol:        p.Border,
 				DragHeaderHeight: 52,
@@ -240,32 +189,37 @@ func (d *Controller) renderMobileRemoteHostsHeaderAndActions(
 					panel.Width(240).Padding(8).Radius(10).Background(popupColor).Border(1, c.Theme().Text.Alpha(0.12))
 				}
 				ui.Column(c).FillWidth().Padding(2, 4, 8, 4).Gap(2).Children(func() {
-					ui.Text(c, tx.RemoteAddHost()).FontSize(15).FontWeight(600).TextColor(p.Text).Padding(2, 8, 8, 8).SingleLine()
+					ui.Text(c, tx.DevicesAddDevice()).FontSize(15).FontWeight(600).TextColor(p.Text).Padding(2, 8, 8, 8).SingleLine()
 					renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
 						key: "remote-sheet-scan-qr", p: p, icon: kit.RDCameraIcon, label: tx.RemoteScanQR(),
-						disabled: !canPairOrAdd,
 						onClick: func() {
 							*addMenuOpen = false
 							d.host.OpenMobileQRScanner()
 						},
 					})
 					renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
-						key: "remote-sheet-paste-pair", p: p, icon: kit.RDClipboardIcon, label: tx.RemotePastePairing(),
-						disabled: !canPairOrAdd,
+						key: "remote-sheet-enter-code", p: p, icon: kit.WSEditIcon, label: tx.DevicesJoinEnterCode(),
 						onClick: func() {
 							*addMenuOpen = false
-							d.PairRemoteHostFromInput(services.ReadClipboard())
+							d.OpenJoin(kongproto.DiscoveredHost{})
 						},
 					})
 					renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
-						key: "remote-sheet-add-manual", p: p, icon: kit.AddIcon, label: tx.RemoteAddHost(),
-						disabled: !canPairOrAdd,
+						key: "remote-sheet-paste-link", p: p, icon: kit.RDClipboardIcon, label: tx.DevicesJoinPasteLink(),
 						onClick: func() {
 							*addMenuOpen = false
-							d.OpenAddRemoteHostModal()
+							d.JoinWithLink(services.ReadClipboard())
 						},
 					})
 					if supportsSSH {
+						renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
+							key: "remote-sheet-add-manual", p: p, icon: kit.AddIcon, label: tx.DevicesAddDeviceSSH(),
+							disabled: d.host.RemoteHostStore() == nil,
+							onClick: func() {
+								*addMenuOpen = false
+								d.OpenAddRemoteHostModal()
+							},
+						})
 						renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
 							key: "remote-sheet-import-ssh", p: p, icon: kit.FolderIcon, label: tx.RemoteImportConfig(),
 							disabled: !hasTargetBackend,
@@ -407,53 +361,39 @@ func renderMobileSheetActionRow(c *ui.Context, o mobileSheetActionRowOpts) {
 	}
 }
 
+// renderRemoteHostsEmptyCard is Your devices before there are others: how
+// devices come in, and the two ways to add one with a code.
 func (d *Controller) renderRemoteHostsEmptyCard(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	supportsSSH := d.host.TargetSupportsSSHOutbound(d.host.EffectiveSettingsTarget())
-	hasTargetBackend := d.host.HasControlBackendFor(d.host.EffectiveSettingsTarget())
-	canPairOrAdd := d.host.RemoteHostStore() != nil || !d.host.IsDesktopPlatform()
 	ui.Column(c).FillWidth().Padding(16, 4).Gap(10).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, tx.RemoteEmptyTitle()).FontSize(13).FontWeight(500).TextColor(p.Text)
-		if d.host.IsDesktopPlatform() {
-			ui.Text(c, tx.RemoteEmptyDetail()).FontSize(12).TextColor(p.Muted)
-		}
+		ui.Text(c, tx.DevicesEmptyTitle()).FontSize(13).FontWeight(500).TextColor(p.Text)
+		ui.Text(c, tx.DevicesEmptyDetail()).FontSize(12).TextColor(p.Muted)
 		services := c.Services()
+		joinNoTarget := func() { d.OpenJoin(kongproto.DiscoveredHost{}) }
 		if !d.host.IsDesktopPlatform() {
 			btnH := d.host.TouchControlSize(c, 40)
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				kit.SettingsPrimaryButton(c, "remote-empty-scan", p, tx.RemoteScanQR()).
-					FillWidth().MinHeight(btnH).
-					Disabled(!canPairOrAdd).OnClick(d.host.OpenMobileQRScanner)
+					FillWidth().MinHeight(btnH).OnClick(d.host.OpenMobileQRScanner)
 				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					kit.SettingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
-						Grow(1).MinWidth(0).MinHeight(btnH).
-						Disabled(!canPairOrAdd).OnClick(func() {
-						d.PairRemoteHostFromInput(services.ReadClipboard())
+					kit.SettingsButton(c, "remote-empty-code", p, tx.DevicesJoinEnterCode()).
+						Grow(1).MinWidth(0).MinHeight(btnH).OnClick(joinNoTarget)
+					kit.SettingsButton(c, "remote-empty-paste", p, tx.DevicesJoinPasteLink()).
+						Grow(1).MinWidth(0).MinHeight(btnH).OnClick(func() {
+						d.JoinWithLink(services.ReadClipboard())
 					})
-					kit.SettingsButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
-						Grow(1).MinWidth(0).MinHeight(btnH).
-						Disabled(!canPairOrAdd).OnClick(d.OpenAddRemoteHostModal)
 				})
-				if supportsSSH {
-					kit.SettingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
-						FillWidth().MinHeight(btnH).
-						Disabled(!hasTargetBackend).OnClick(d.OpenSSHConfigImportModal)
-				}
 			})
 			return
 		}
 		ui.Row(c).Wrap().Gap(8).Children(func() {
-			kit.SettingsPrimaryButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
-				MinHeight(kit.WorkspaceControlSize(c, 30)).
-				Disabled(d.host.RemoteHostStore() == nil).OnClick(d.OpenAddRemoteHostModal)
-			kit.SettingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
-				MinHeight(kit.WorkspaceControlSize(c, 30)).
-				Disabled(d.host.RemoteHostStore() == nil).OnClick(func() {
-				d.PairRemoteHostFromInput(services.ReadClipboard())
-			})
-			if supportsSSH {
-				kit.SettingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
-					Disabled(!hasTargetBackend).OnClick(d.OpenSSHConfigImportModal)
+			if d.host.CanAddDevice() {
+				kit.SettingsPrimaryButton(c, "remote-empty-add", p, tx.DevicesAddDevice()).
+					MinHeight(kit.WorkspaceControlSize(c, 30)).
+					OnClick(func() { d.OpenAddDevice("") })
 			}
+			kit.SettingsButton(c, "remote-empty-join", p, tx.DevicesJoinWithCode()).
+				MinHeight(kit.WorkspaceControlSize(c, 30)).
+				OnClick(joinNoTarget)
 		})
 	})
 }
@@ -471,13 +411,19 @@ func (d *Controller) renderRemoteHostRow(
 	}
 	t := c.Theme()
 	tx := d.host.Tx(c)
+	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	conn, _ := d.host.RemoteConnSnapshot(hostRec.ID)
 	meta := d.resolveRemoteHostRowStatus(tx, p, hostRec, conn)
+	hostDisplay := kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(hostRec), tx.DevicesUnnamed())
+	menuOpen := ui.Local(c.Root(), "remote-host-menu-"+hostRec.ID, func() bool { return false })
+	statusCol := p.Muted
+	if meta.dotColor == p.Danger {
+		statusCol = p.Danger
+	}
 
 	ui.Column(c.Key("remote-host-row-"+hostRec.ID)).FillWidth().Padding(10, 0).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				hostDisplay := kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(hostRec), tx.DevicesPairedUnnamed())
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, hostDisplay).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
 					if d.host.IsCurrentSettingsDevice(hostRec) {
@@ -485,36 +431,7 @@ func (d *Controller) renderRemoteHostRow(
 							ui.Text(c, tx.RemoteHostCurrentNodeBadge()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
 						})
 					}
-					if srcLabel := hostSourceBadgeText(tx, hostRec); srcLabel != "" {
-						ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
-							ui.Text(c, srcLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
-						})
-					}
-					if tkBadge := kit.TransportBadgeText(tx, conn.LinkPath); tkBadge != "" {
-						isRelay := kit.IsRelayPath(conn.LinkPath)
-						bg, bd, fg := trackColor, t.Text.Alpha(.09), p.Muted
-						if conn.Connected {
-							if isRelay {
-								bg, bd, fg = p.WarningContainer, p.Warning.Alpha(.24), p.WarningOnContainer
-							} else {
-								bg, bd, fg = p.SuccessContainer, p.Success.Alpha(.24), p.SuccessOnContainer
-							}
-						}
-						btn := ui.ButtonBase(c.Key("remote-host-conn-"+hostRec.ID)).
-							Height(18).Padding(0, 6).Radius(5).
-							Background(bg).Border(1, bd).Center().
-							Label(tkBadge + " · " + tx.ConnMonitorButton()).
-							Tooltip(tx.ConnMonitorOpenTooltip()).
-							OnClick(func() { d.OpenConnectionsMonitorInSettings(hostRec.ID) })
-						if btn.Hovered() {
-							btn.Background(t.Text.Alpha(.12))
-						}
-						btn.Children(func() {
-							ui.Text(c, tkBadge).FontSize(10.5).FontWeight(550).TextColor(fg).SingleLine()
-						})
-					}
 				})
-
 				epText := ""
 				for _, ep := range hostRec.Endpoints {
 					if strings.HasPrefix(strings.TrimSpace(ep), "ssh://") {
@@ -526,7 +443,7 @@ func (d *Controller) renderRemoteHostRow(
 				if meta.statusLabel != "" {
 					metaParts = append(metaParts, meta.statusLabel)
 				}
-				if epText != "" {
+				if epText != "" && !conn.Connected {
 					metaParts = append(metaParts, epText)
 				}
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
@@ -536,7 +453,7 @@ func (d *Controller) renderRemoteHostRow(
 						label: hostDisplay + " · " + meta.dotTip, tooltip: meta.dotTip, onClick: meta.dotClick,
 					})
 					metaTxt := ui.Text(c, strings.Join(metaParts, " · ")).
-						FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Ellipsis("…")
+						FontSize(11.5).FontFeatures("tnum").TextColor(statusCol).SingleLine().Ellipsis("…")
 					if epText != "" {
 						metaTxt.Tooltip(epText)
 					}
@@ -544,18 +461,15 @@ func (d *Controller) renderRemoteHostRow(
 			})
 
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if conn.Installing {
-					kit.SettingsPrimaryButton(c, "remote-install-"+hostRec.ID, p, tx.RemoteInstallServer()).
-						Disabled(conn.Installing).
-						OnClick(func() { d.host.InstallRemoteServerOverSSH(hostRec.ID, nil) })
-				}
-				if conn.Connected {
-					kit.SettingsButton(c, "remote-configure-"+hostRec.ID, p, tx.SettingsRemoteConfigureAction()).
-						Tooltip(tx.SettingsRemoteConfigureAction()).
-						OnClick(func() { d.host.OpenDeviceSettingsForHost(hostRec.ID, "devices") })
-					kit.SettingsButton(c, "remote-wb-"+hostRec.ID, p, tx.WorkbenchOpenHere()).
-						Tooltip(tx.WorkbenchOpenHere()).
-						OnClick(func() { d.host.OpenHostWorkbench(hostRec.ID, "") })
+				switch {
+				case conn.Refused:
+					if d.host.CanAddDevice() {
+						kit.SettingsPrimaryButton(c, "remote-add-back-"+hostRec.ID, p, tx.DevicesAddDevice()).
+							OnClick(func() { d.OpenAddDevice(hostDisplay) })
+					}
+				case conn.Installing:
+					kit.SettingsPrimaryButton(c, "remote-install-"+hostRec.ID, p, tx.RemoteInstallServer()).Disabled(true)
+				case conn.Connected:
 					kit.SettingsIconButton(c, "remote-open-folder-"+hostRec.ID, p, tx.RemoteOpenFolder(), kit.FolderIcon).
 						Tooltip(tx.RemoteOpenFolder()).
 						OnClick(func() {
@@ -568,40 +482,32 @@ func (d *Controller) renderRemoteHostRow(
 							Tooltip(tx.RemoteDesktopOpen()).
 							OnClick(func() { d.host.OpenRemoteDesktopForHost(hostRec) })
 					}
-				}
-				switch {
+					kit.SettingsButton(c, "remote-configure-"+hostRec.ID, p, tx.SettingsRemoteConfigureAction()).
+						Tooltip(tx.SettingsRemoteConfigureAction()).
+						OnClick(func() { d.host.OpenDeviceSettingsForHost(hostRec.ID, "devices") })
 				case hostRec.Disabled:
 					kit.SettingsButton(c, "remote-enable-"+hostRec.ID, p, tx.RemoteConnect()).
 						OnClick(func() { d.host.ToggleRemoteHostDisabled(hostRec, false) })
-				case conn.Connected || conn.Connecting:
-					kit.SettingsButton(c, "remote-disconnect-"+hostRec.ID, p, tx.RemoteDisconnect()).
-						OnClick(func() { d.host.ToggleRemoteHostDisabled(hostRec, true) })
-				default:
+				case !conn.Connecting:
 					kit.SettingsButton(c, "remote-retry-"+hostRec.ID, p, tx.RemoteRetry()).
 						OnClick(func() { d.host.RetryRemoteHostAsync(hostRec.ID) })
 				}
-				if !hostRec.RegistryManaged {
-					kit.SettingsButton(c, "remote-edit-"+hostRec.ID, p, tx.RemoteEdit()).
-						OnClick(func() { d.OpenEditRemoteHostModal(hostRec) })
-				}
-				kit.SettingsDangerButton(c, "remote-remove-"+hostRec.ID, p, tx.RemoteRemove()).
-					OnClick(func() {
-						d.ConfirmModal.ConfirmTitle = tx.RemoteRemoveConfirmTitle(kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(hostRec), tx.DevicesPairedUnnamed()))
-						d.ConfirmModal.ConfirmDetail = tx.RemoteRemoveConfirmDetail()
-						d.ConfirmModal.ConfirmLabel = tx.RemoteRemove()
-						d.ConfirmModal.ConfirmAction = func() { d.host.RemoveRemoteHostAsync(hostRec) }
-						d.ConfirmModal.ConfirmOpen = true
-						d.host.InvalidateAllWindows()
-					})
+				moreBtn := kit.SettingsIconButton(c, "remote-host-more-"+hostRec.ID, p, hostDisplay+" · "+tx.FilePreviewMoreActions(), kit.RDMoreIcon).
+					Tooltip(tx.FilePreviewMoreActions()).
+					OnClick(func() { *menuOpen = !*menuOpen })
+				d.renderRemoteHostActionSheet(c, moreBtn, mobileHostActionSheetArgs{
+					p:           p,
+					tx:          tx,
+					popupColor:  popupColor,
+					hostRec:     hostRec,
+					conn:        conn,
+					meta:        meta,
+					hostDisplay: hostDisplay,
+					statusCol:   statusCol,
+					menuOpen:    menuOpen,
+				})
 			})
 		})
-
-		if conn.LastErr != "" && !hostRec.Disabled && (hostRec.AuthFailed || conn.AuthFailed) {
-			kit.ServerErrorRow(c, "remote-host-err-"+hostRec.ID, p, tx, conn.LastErr, func() {
-				d.host.ClearRemoteNodeErr(hostRec.ID)
-				d.host.InvalidateAllWindows()
-			})
-		}
 	})
 }
 
@@ -615,16 +521,10 @@ func (d *Controller) renderMobileRemoteHostRow(
 	_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
 	conn, _ := d.host.RemoteConnSnapshot(hostRec.ID)
 	meta := d.resolveRemoteHostRowStatus(tx, p, hostRec, conn)
-	hostDisplay := kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(hostRec), tx.DevicesPairedUnnamed())
+	hostDisplay := kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(hostRec), tx.DevicesUnnamed())
 	menuOpen := ui.Local(c.Root(), "remote-host-mobile-menu-"+hostRec.ID, func() bool { return false })
 
-	subParts := make([]string, 0, 3)
-	if srcLabel := hostSourceBadgeText(tx, hostRec); srcLabel != "" {
-		subParts = append(subParts, srcLabel)
-	}
-	if tkBadge := kit.TransportBadgeText(tx, conn.LinkPath); tkBadge != "" {
-		subParts = append(subParts, tkBadge)
-	}
+	subParts := make([]string, 0, 2)
 	for _, ep := range hostRec.Endpoints {
 		if trimmed := strings.TrimSpace(ep); strings.HasPrefix(trimmed, "ssh://") {
 			subParts = append(subParts, trimmed)
@@ -697,7 +597,7 @@ func (d *Controller) renderMobileRemoteHostRow(
 				*menuOpen = !*menuOpen
 			})
 
-			d.renderMobileRemoteHostActionSheet(c, moreBtn, mobileHostActionSheetArgs{
+			d.renderRemoteHostActionSheet(c, moreBtn, mobileHostActionSheetArgs{
 				p:           p,
 				tx:          tx,
 				popupColor:  popupColor,
@@ -709,13 +609,6 @@ func (d *Controller) renderMobileRemoteHostRow(
 				menuOpen:    menuOpen,
 			})
 		})
-
-		if conn.LastErr != "" && !hostRec.Disabled && (hostRec.AuthFailed || conn.AuthFailed) {
-			kit.ServerErrorRow(c, "remote-host-err-"+hostRec.ID, p, tx, conn.LastErr, func() {
-				d.host.ClearRemoteNodeErr(hostRec.ID)
-				d.host.InvalidateAllWindows()
-			})
-		}
 	})
 }
 
@@ -731,7 +624,7 @@ type mobileHostActionSheetArgs struct {
 	menuOpen    *bool
 }
 
-func (d *Controller) renderMobileRemoteHostActionSheet(c *ui.Context, anchor ui.Element, a mobileHostActionSheetArgs) {
+func (d *Controller) renderRemoteHostActionSheet(c *ui.Context, anchor ui.Element, a mobileHostActionSheetArgs) {
 	t := c.Theme()
 	p, tx, hostRec, conn, meta := a.p, a.tx, a.hostRec, a.conn, a.meta
 	hostDisplay, statusCol, menuOpen := a.hostDisplay, a.statusCol, a.menuOpen
@@ -754,6 +647,16 @@ func (d *Controller) renderMobileRemoteHostActionSheet(c *ui.Context, anchor ui.
 					ui.Text(c, meta.statusLabel).FontSize(12).FontFeatures("tnum").TextColor(statusCol).SingleLine().Shrink(0)
 				}
 			})
+			if conn.Refused && d.host.CanAddDevice() {
+				renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
+					key: "remote-sheet-add-device-" + hostRec.ID, p: p, icon: kit.AddIcon,
+					label: tx.DevicesAddDevice(),
+					onClick: func() {
+						*menuOpen = false
+						d.OpenAddDevice(hostDisplay)
+					},
+				})
+			}
 			if conn.Installing {
 				renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
 					key: "remote-sheet-install-" + hostRec.ID, p: p, icon: kit.SettingsIcon,
@@ -846,17 +749,16 @@ func (d *Controller) renderMobileRemoteHostActionSheet(c *ui.Context, anchor ui.
 				})
 			}
 			kit.SettingsRule(c, p)
+			removeLabel := tx.DevicesRemoveFromYourDevices()
+			if kongproto.NodeCardFromHostRecord(hostRec).DeviceKey() == "" {
+				removeLabel = tx.RemoteRemove()
+			}
 			renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
 				key: "remote-sheet-remove-" + hostRec.ID, p: p, icon: kit.WSTrashIcon,
-				label: tx.RemoteRemove(), danger: true,
+				label: removeLabel, danger: true,
 				onClick: func() {
 					*menuOpen = false
-					d.ConfirmModal.ConfirmTitle = tx.RemoteRemoveConfirmTitle(hostDisplay)
-					d.ConfirmModal.ConfirmDetail = tx.RemoteRemoveConfirmDetail()
-					d.ConfirmModal.ConfirmLabel = tx.RemoteRemove()
-					d.ConfirmModal.ConfirmAction = func() { d.host.RemoveRemoteHostAsync(hostRec) }
-					d.ConfirmModal.ConfirmOpen = true
-					d.host.InvalidateAllWindows()
+					d.confirmRemoveRecord(hostRec, hostDisplay)
 				},
 			})
 		})

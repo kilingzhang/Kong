@@ -32,9 +32,8 @@ func (db *DB) DeleteConfig(_ string) error { return ErrUnsupported }
 func (db *DB) GetNodeIdentity() (NodeIdentity, bool, error) {
 	return NodeIdentity{}, false, ErrUnsupported
 }
-func (db *DB) UpsertNodeIdentity(_ NodeIdentity) error        { return ErrUnsupported }
-func (db *DB) UpdateICloudBinding(_, _ string, _ int64) error { return ErrUnsupported }
-func (db *DB) ListPeerNodes() ([]PeerNodeRow, error)          { return nil, ErrUnsupported }
+func (db *DB) UpsertNodeIdentity(_ NodeIdentity) error { return ErrUnsupported }
+func (db *DB) ListPeerNodes() ([]PeerNodeRow, error)   { return nil, ErrUnsupported }
 func (db *DB) GetPeerNode(_ string) (PeerNodeRow, bool, error) {
 	return PeerNodeRow{}, false, ErrUnsupported
 }
@@ -45,18 +44,10 @@ func (db *DB) UpsertPeerNode(_ PeerNodeRow) error              { return ErrUnsup
 func (db *DB) ReplacePeerNodes(_ []PeerNodeRow) error          { return ErrUnsupported }
 func (db *DB) DeletePeerNode(_ string) (bool, error)           { return false, ErrUnsupported }
 func (db *DB) DeletePeerNodesBySource(_ string) (int64, error) { return 0, ErrUnsupported }
-func (db *DB) SetPeerNodeAuthFailure(_ string, _ bool, _ string, _ int64) error {
-	return ErrUnsupported
-}
-func (db *DB) ListDevices() ([]DeviceRow, error)                 { return nil, ErrUnsupported }
-func (db *DB) SaveDevices(_ []DeviceRow) error                   { return ErrUnsupported }
-func (db *DB) ListPairedDevices() ([]PairedDeviceRow, error)     { return nil, ErrUnsupported }
-func (db *DB) UpsertPairedDevice(_ PairedDeviceRow) error        { return ErrUnsupported }
-func (db *DB) ReplacePairedDevices(_ []PairedDeviceRow) error    { return ErrUnsupported }
-func (db *DB) DeletePairedDevice(_ string) (bool, error)         { return false, ErrUnsupported }
-func (db *DB) DeletePairedDevicesByKind(_ string) (int64, error) { return 0, ErrUnsupported }
-func (db *DB) LoadAgentStore() (AgentStoreState, error)          { return AgentStoreState{}, ErrUnsupported }
-func (db *DB) SaveAgentStore(_ AgentStoreState) error            { return ErrUnsupported }
+func (db *DB) ListDevices() ([]DeviceRow, error)               { return nil, ErrUnsupported }
+func (db *DB) SaveDevices(_ []DeviceRow) error                 { return ErrUnsupported }
+func (db *DB) LoadAgentStore() (AgentStoreState, error)        { return AgentStoreState{}, ErrUnsupported }
+func (db *DB) SaveAgentStore(_ AgentStoreState) error          { return ErrUnsupported }
 func (db *DB) SaveAgentSession(_ SessionRow, _ AgentStoreMeta, _ int64, _ bool) error {
 	return ErrUnsupported
 }

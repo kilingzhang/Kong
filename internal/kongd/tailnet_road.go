@@ -20,6 +20,7 @@ import (
 
 	"kong/internal/irohp2p"
 	"kong/internal/kongproto"
+	"kong/internal/pathfmt"
 
 	"tailscale.com/tsnet"
 )
@@ -29,18 +30,19 @@ import (
 //
 //   - the tailnet path of the link (UDP): the device's one QUIC connection,
 //     carried across the tailnet; and
-//   - the introduction service (TCP, plain HTTP inside WireGuard): another
-//     tailnet device reads this device's card, which carries its device key,
-//     and asks for a token. Callers are identified by Tailscale WhoIs and
-//     admitted by the same rules as before.
+//   - the introduction service (TCP, plain HTTP inside WireGuard): two
+//     tailnet devices swap cards, which carry their device keys. Callers are
+//     identified by Tailscale WhoIs; a caller Tailscale shows to be the
+//     user's (tailnetCallerIsYours) joins the user's devices on both sides
+//     in that one exchange, so a tailnet whose rules let only one side open
+//     connections still joins both.
 //
 // No session traffic runs over the introduction service.
 
 const (
-	tailnetIntroCardPath  = "/v1/tailnet/card"
-	tailnetIntroTokenPath = "/v1/tailnet/token"
-	tailnetIntroTimeout   = 3 * time.Second
-	tailnetIntroMaxBody   = 1 << 20
+	tailnetIntroCardPath = "/v1/tailnet/card"
+	tailnetIntroTimeout  = 3 * time.Second
+	tailnetIntroMaxBody  = 1 << 20
 )
 
 type tailnetRoad struct {
@@ -282,100 +284,54 @@ func (g *tailnetGateway) fromLink() {
 	}
 }
 
-// tailnetTokenRequest asks another device on the tailnet for a token.
-type tailnetTokenRequest struct {
-	HostID string `json:"host_id"`
-	Label  string `json:"label,omitempty"`
-}
-
-type tailnetTokenResponse struct {
-	Token string `json:"token"`
-}
-
 func (s *Server) tailnetIntroHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+tailnetIntroCardPath, s.handleTailnetCard)
-	mux.HandleFunc("POST "+tailnetIntroTokenPath, s.handleTailnetToken)
+	mux.HandleFunc("POST "+tailnetIntroCardPath, s.handleTailnetCard)
 	return mux
 }
 
-// tailnetCaller admits a caller on the introduction service: a tailnet
-// device this server would trust under its account settings.
-func (s *Server) tailnetCaller(w http.ResponseWriter, r *http.Request) (kongproto.Principal, bool) {
+// handleTailnetCard swaps cards with a tailnet device Tailscale shows to be
+// the user's: the caller joins the user's devices here, and gets this
+// device's card to do the same on its side.
+func (s *Server) handleTailnetCard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	p, err := s.transports.tailnet.Authorize(r.Context(), r.RemoteAddr)
 	if err != nil || p.Admission != kongproto.AdmissionTailscale {
-		http.Error(w, "This tailnet device is not admitted.", http.StatusForbidden)
-		return p, false
-	}
-	return p, true
-}
-
-func (s *Server) handleTailnetCard(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.tailnetCaller(w, r); !ok {
+		http.Error(w, "This tailnet device is not one of your devices.", http.StatusForbidden)
 		return
 	}
-	s.mu.Lock()
-	card := s.currentNodeCardLocked()
-	s.mu.Unlock()
-	// A device that looks for this one and is not known here yet is met in
-	// return.
-	s.meetTailnetDevice(r.URL.Query().Get("host_id"))
-	writeJSON(w, http.StatusOK, card)
-}
-
-func (s *Server) handleTailnetToken(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.tailnetCaller(w, r)
-	if !ok {
-		return
-	}
-	var in tailnetTokenRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, tailnetIntroMaxBody)).Decode(&in); err != nil {
+	var caller kongproto.NodeCard
+	if err := json.NewDecoder(io.LimitReader(r.Body, tailnetIntroMaxBody)).Decode(&caller); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	peerHostID := strings.TrimSpace(in.HostID)
-	if peerHostID == "" || strings.EqualFold(peerHostID, strings.TrimSpace(s.hostID)) {
-		http.Error(w, "host_id is required and cannot be this device.", http.StatusBadRequest)
-		return
-	}
-	if s.transports.pairing == nil {
-		http.Error(w, "Pairing service is unavailable.", http.StatusInternalServerError)
-		return
-	}
-	label := firstNonEmptyString(in.Label, p.TailnetNode, p.TailnetLogin, peerHostID)
-	tok, summary, err := s.transports.pairing.ensureTailscalePeerToken(peerHostID, label)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	summary.RemoteExec = s.remoteExecAllowedForCredential(summary.ID)
+	caller = caller.Normalized()
 	s.mu.Lock()
-	s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": summary})
+	card := s.currentNodeCardLocked()
 	s.mu.Unlock()
-	writeJSON(w, http.StatusOK, tailnetTokenResponse{Token: tok})
+	if h, ok := tailnetDiscoveredHost(caller, firstNonEmptyString(p.TailnetNode, p.TailnetLogin), s.hostID); ok {
+		s.addTailnetDevices([]kongproto.DiscoveredHost{h})
+	}
+	writeJSON(w, http.StatusOK, card)
 }
 
-// meetTailnetDevice runs the tailnet introduction now when a device this
-// server does not know yet introduced itself.
-func (s *Server) meetTailnetDevice(hostID string) {
-	hostID = strings.TrimSpace(hostID)
-	if hostID == "" || strings.EqualFold(hostID, strings.TrimSpace(s.hostID)) {
-		return
+// tailnetDiscoveredHost turns a card a tailnet device sent into what the
+// host store keeps of it, unless it is this device's or has no device key.
+func tailnetDiscoveredHost(card kongproto.NodeCard, label, selfHostID string) (kongproto.DiscoveredHost, bool) {
+	key := card.DeviceKey()
+	if card.HostID == "" || strings.EqualFold(card.HostID, strings.TrimSpace(selfHostID)) || key == "" {
+		return kongproto.DiscoveredHost{}, false
 	}
-	if s.tailscaleOptOutSet()[strings.ToLower(hostID)] {
-		return
-	}
-	if s.transports.hosts != nil {
-		if out, err := s.transports.hosts.list(false); err == nil {
-			for _, rec := range out.Hosts {
-				if strings.EqualFold(strings.TrimSpace(rec.HostID), hostID) {
-					return
-				}
-			}
-		}
-	}
-	s.wakeTailscaleAutoMesh()
+	return kongproto.DiscoveredHost{
+		HostID:          card.HostID,
+		Label:           firstNonEmptyString(pathfmt.DisplayHostLabel(card.Label), pathfmt.DisplayHostLabel(label), card.HostID),
+		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
+		IrohEndpointID:  key,
+		IrohRelayURLs:   card.Channels.P2P.RelayURLs,
+		IrohDirectAddrs: card.Channels.P2P.DirectAddrs,
+		Source:          "tailscale",
+		Card:            &card,
+	}, true
 }
 
 // tailnetIntroClient reaches other devices' introduction services, through
@@ -389,15 +345,20 @@ func tailnetIntroClient(node *tsnet.Server) (*http.Client, func()) {
 	return &http.Client{Transport: tr, Timeout: tailnetIntroTimeout}, tr.CloseIdleConnections
 }
 
-// fetchTailnetCard reads the card of the device at one of its tailnet road
-// addresses, trying them in order.
-func fetchTailnetCard(ctx context.Context, hc *http.Client, addrs []string, selfHostID string) (kongproto.NodeCard, error) {
+// swapTailnetCards sends this device's card to the device at one of its
+// tailnet road addresses and reads its card back, trying them in order.
+func swapTailnetCards(ctx context.Context, hc *http.Client, addrs []string, self kongproto.NodeCard) (kongproto.NodeCard, error) {
+	body, err := json.Marshal(self)
+	if err != nil {
+		return kongproto.NodeCard{}, err
+	}
 	var lastErr error = errors.New("no tailnet address")
 	for _, a := range addrs {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+a+tailnetIntroCardPath+"?host_id="+selfHostID, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+a+tailnetIntroCardPath, bytes.NewReader(body))
 		if err != nil {
 			return kongproto.NodeCard{}, err
 		}
+		req.Header.Set("Content-Type", "application/json")
 		var card kongproto.NodeCard
 		if lastErr = doTailnetIntro(hc, req, &card); lastErr == nil {
 			return card.Normalized(), nil
@@ -407,31 +368,6 @@ func fetchTailnetCard(ctx context.Context, hc *http.Client, addrs []string, self
 		}
 	}
 	return kongproto.NodeCard{}, lastErr
-}
-
-// fetchTailnetToken asks the device at one of its tailnet road addresses for
-// a token, trying them in order.
-func fetchTailnetToken(ctx context.Context, hc *http.Client, addrs []string, self tailnetTokenRequest) (string, error) {
-	body, _ := json.Marshal(self)
-	var lastErr error = errors.New("no tailnet address")
-	for _, a := range addrs {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+a+tailnetIntroTokenPath, bytes.NewReader(body))
-		if err != nil {
-			return "", err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		var out tailnetTokenResponse
-		if lastErr = doTailnetIntro(hc, req, &out); lastErr == nil {
-			if strings.TrimSpace(out.Token) == "" {
-				return "", errors.New("the device returned no token")
-			}
-			return out.Token, nil
-		}
-		if ctx.Err() != nil {
-			break
-		}
-	}
-	return "", lastErr
 }
 
 func doTailnetIntro(hc *http.Client, req *http.Request, out any) error {

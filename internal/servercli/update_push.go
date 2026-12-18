@@ -303,7 +303,7 @@ func resolvePushTargetSelectors(stateDir string, explicit []string, localHostID 
 		}
 		return out, nil
 	}
-	records, err := kongd.LoadEffectiveHostRecords(stateDir, false)
+	records, err := kongd.LoadEffectiveHostRecords(stateDir)
 	if err != nil {
 		return nil, fmt.Errorf("load host records: %w", err)
 	}

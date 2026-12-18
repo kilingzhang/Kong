@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"kong/internal/daemonctl"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/pathfmt"
 	"kong/internal/transport/meshconn"
 	"kong/internal/transport/portfwd"
@@ -168,7 +167,6 @@ func (s *Server) buildServerHTTPHandler() http.Handler {
 	mux.HandleFunc("/api/status", s.handleHTTPStatus)
 	mux.HandleFunc("/api/help", s.handleHTTPHelp)
 	mux.HandleFunc("/llms.txt", s.handleHTTPLLMsTxt)
-	mux.HandleFunc("/api/pair/exchange", s.handlePairExchange)
 	mux.HandleFunc("/api/fs/upload", s.handleFSUploadBinary)
 	mux.HandleFunc("/api/fs/download", s.handleFSDownloadBinary)
 	mux.HandleFunc("/api/fs/image", s.handleFSImagePreview)
@@ -179,7 +177,7 @@ func (s *Server) buildServerHTTPHandler() http.Handler {
 	mux.HandleFunc("/api/mesh/node/", s.handleMeshNodeProxyHTTP)
 	mux.HandleFunc("/", http.NotFound)
 	s.registerManagementRoutes(mux)
-	return s.withBearerUpgrade(mux)
+	return mux
 }
 
 func (s *Server) bindServerListeners(ctx context.Context, wrappedMux http.Handler) ([]serverBoundListener, error) {
@@ -363,9 +361,6 @@ func (s *Server) shutdownServerSubsystems(
 	if s.overlays != nil {
 		_ = s.overlays.Close()
 	}
-	if s.transports.pairing != nil && s.transports.pairing.db != nil {
-		_ = s.transports.pairing.db.Close()
-	}
 	if s.db != nil {
 		_ = s.db.Close()
 	}
@@ -405,37 +400,6 @@ func listenPrivateUnixSocket(sockPath string) (net.Listener, error) {
 		}
 	}
 	return ln, nil
-}
-
-func (s *Server) withBearerUpgrade(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p := principalFromContext(r.Context())
-		if p.Kind == "anonymous" && s.transports.pairing != nil {
-			if tok, fromCookie := extractBearerOrSessionCookie(r); tok != "" {
-				if !fromCookie || r.Method == http.MethodGet || r.Method == http.MethodHead || kongrpc.CheckRequestOrigin(r, s.cfg.WebSocketOriginPatterns) {
-					if cred, ok := s.transports.pairing.markAuthenticated(tok); ok {
-						disp := cred.Label
-						if disp == "" {
-							disp = "paired:" + cred.ID[:8]
-						}
-						p = kongproto.Principal{
-							Kind:           kongproto.PrincipalKindExternal,
-							Admission:      kongproto.AdmissionPairedBearer,
-							Transport:      p.Transport,
-							Path:           p.Path,
-							Display:        disp,
-							RemoteAddr:     firstNonEmptyString(p.RemoteAddr, r.RemoteAddr),
-							PairedClientID: cred.ID,
-						}
-						ctx := context.WithValue(r.Context(), ctxKeyPrincipal{}, p)
-						ctx = context.WithValue(ctx, principalKey{}, cred.ID)
-						r = r.WithContext(ctx)
-					}
-				}
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 func (s *Server) triggerShutdown() {
@@ -538,10 +502,6 @@ func (s *Server) signalReady() {
 	}
 }
 
-func (s *Server) checkAdmission(p kongproto.Principal) bool {
-	return s.allows(p, capConnect)
-}
-
 func (s *Server) samePrincipalIdentity(a, b kongproto.Principal) bool {
 	if a.Kind == "" || a.Kind != b.Kind {
 		return false
@@ -549,21 +509,19 @@ func (s *Server) samePrincipalIdentity(a, b kongproto.Principal) bool {
 	switch a.Kind {
 	case "peer", kongproto.PrincipalKindLocal:
 		return a.UID != nil && b.UID != nil && *a.UID == *b.UID && a.Transport == b.Transport
-	case kongproto.PrincipalKindExternal, "paired_bearer", "tailscale_owner", "tailscale_identified":
-		if a.PairedClientID != "" || b.PairedClientID != "" {
-			return a.PairedClientID != "" && a.PairedClientID == b.PairedClientID
+	case kongproto.PrincipalKindExternal:
+		if a.DeviceKey != "" || b.DeviceKey != "" {
+			return a.DeviceKey != "" && strings.EqualFold(a.DeviceKey, b.DeviceKey)
 		}
-		if (a.TailnetUserID == 0 && a.TailnetLogin == "") ||
-			(b.TailnetUserID == 0 && b.TailnetLogin == "") {
+		// A tagged tailnet node has no person behind it: it is known by
+		// its node alone.
+		if (a.TailnetUserID == 0 && a.TailnetLogin == "") || (b.TailnetUserID == 0 && b.TailnetLogin == "") {
 			return a.TailnetNode != "" && a.TailnetNode == b.TailnetNode
 		}
 		if a.TailnetUserID != 0 && b.TailnetUserID != 0 {
 			return a.TailnetUserID == b.TailnetUserID
 		}
-		if a.TailnetLogin != "" || b.TailnetLogin != "" {
-			return a.TailnetLogin != "" && a.TailnetLogin == b.TailnetLogin
-		}
-		return a.TailnetNode != "" && a.TailnetNode == b.TailnetNode
+		return a.TailnetLogin != "" && strings.EqualFold(a.TailnetLogin, b.TailnetLogin)
 	case "anonymous":
 		return s.cfg.AllowAnonymous
 	default:

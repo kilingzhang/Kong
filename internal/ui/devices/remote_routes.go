@@ -96,11 +96,6 @@ func (d *Controller) renderRemoteHostAuthSection(c *ui.Context, p kit.Palette, t
 		})
 	}
 
-	ui.Column(c).FillWidth().Gap(5).Children(func() {
-		ui.Text(c, tx.RemoteFieldToken()).FontSize(12).FontWeight(500).TextColor(p.Text)
-		kit.SettingsTextField(c, "remote-editor-token", &st.DraftToken, tx.RemoteFieldToken(), tx.RemoteFieldTokenPlaceholder(), 0).
-			FillWidth().Password()
-	})
 	d.renderRemoteHostAppleShareSection(c, p, tx, st)
 }
 
@@ -177,9 +172,9 @@ func (d *Controller) RenderRemoteHostEditorDialog(c *ui.Context, p kit.Palette) 
 						st.EditorOpen = false
 						d.host.OpenMobileQRScanner()
 					})
-					kit.SettingsButton(c, "remote-editor-paste-pair", p, tx.RemotePastePairing()).
+					kit.SettingsButton(c, "remote-editor-paste-link", p, tx.DevicesJoinPasteLink()).
 						Grow(1).MinWidth(0).MinHeight(d.host.TouchControlSize(c, 38)).OnClick(func() {
-						d.PairRemoteHostFromInput(services.ReadClipboard())
+						d.JoinWithLink(services.ReadClipboard())
 					})
 				})
 			}

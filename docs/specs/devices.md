@@ -1,6 +1,6 @@
 # Devices: One List, One Rule
 
-- **Status**: Proposal (2026-12-19). Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout. Not built.
+- **Status**: Built on `main` (2026-12-19): Groups 1 to 4 and the phone parts of Group 5 that share the desktop code. Not released; the real-device acceptance of section 8 is open. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
 - **Domain**: Which devices are the user's, how a device is added and removed, what a device may do on another, and how the Devices settings present it on macOS, Windows, and iOS.
 - **Product link**: "another device you own" in [PRODUCT.md](../../PRODUCT.md): tasks run on any of the user's devices, and coordinating several Macs and phones must not feel disjointed.
 - **Related Specs**: [mesh-network.md](mesh-network.md) (identity, links, roads), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) (section 5 is replaced by this spec), [mobile-experience.md](mobile-experience.md), [bots.md](bots.md)
@@ -45,33 +45,39 @@ The confusion is structural. Who a device is, which road it took, and what it ma
 - When a device in the list adds or removes a device, it sends the change to every device in the list it can reach. Whenever a link between two of your devices comes up, they exchange their lists, so a device that was off catches up.
 - Each entry carries its device key, name, kind, how it was added, and its latest change: added or removed, the time, and the key of the device that made it. Two copies merge entry by entry, and the newest change wins; equal times are broken by the larger device key. The merge gives the same list in any order, any number of times.
 - A removal stays in the list as a removed entry, so a device that missed the removal does not bring the device back when it next syncs.
+- A device added by its account (2.3) or carried over by the upgrade (section 5) gets the oldest change time there is (1 ms). A change a person makes is always newer, so an account never brings back a device someone removed, and every device can repeat the same account add on every sync without changing anything.
 - Any device in the list may add or remove devices. This grants nothing new: under the rule it could already run any command on any of your devices.
+- Signing in to another iCloud or Tailscale account keeps the list. The new account only adds devices; removing one is the user's choice.
 
 ### 2.3 Adding a device
 
 All three ways end in the same state: the new device is in the list on every one of your devices.
 
-1. **Same iCloud account: automatic.** Each Apple device publishes its device key to the account's private CloudKit zone. Every device of the account adds the keys it finds there. Nobody types anything. This replaces the shared iCloud credential.
-2. **Same Tailscale account: automatic.** A device whose Tailscale node belongs to the same Tailscale login as this device's node is added. Tailscale has already proven both are the user's. A tagged node carries no login; it is added by itself when every person on the tailnet is the user (the tailnet's member list holds one login), because joining a tailnet only the user controls is the check. In a tailnet shared with other people, a tagged node is added with a code.
-3. **Anything else: one code, once.** Add device on any of your devices shows a 6-digit code and a QR code, valid for 10 minutes and five wrong tries. On the new device the user picks that device from **Nearby** and types the code, or scans the QR code, or pastes the link it carries. The 6-digit code works only over a LAN or tailnet link (six digits alone cannot find a device across the internet, and are brute-forceable there); the QR code and the link carry the device key and its relays, and work over any road. Showing the code is the consent of one side, entering it the consent of the other.
+1. **Same iCloud account: automatic.** Each Apple device publishes its card, which carries its device key, to the account's private CloudKit zone; phones publish theirs too, so the computers list them. Every device of the account adds the keys it finds there. Nobody types anything. This replaces the shared iCloud credential.
+2. **Same Tailscale account: automatic.** A device whose Tailscale node belongs to the same Tailscale login as this device's node is added. Tailscale has already proven both are the user's. A tagged node carries no login; it is added by itself when every person on the tailnet is the user (the tailnet's member list holds one login), because joining a tailnet only the user controls is the check. In a tailnet shared with other people, a tagged node is added with a code. A node shared into the tailnet from another one is never added by its account.
+3. **Anything else: one code, once.** Add device on any of your devices shows a 6-digit code and a QR code, valid for 10 minutes and five wrong tries. On the new device the user picks that device from **Nearby** and types the code, or scans the QR code, or pastes the link it carries. The 6-digit code works only over a LAN or tailnet link (six digits alone cannot find a device across the internet, and are brute-forceable there); the QR code and the link carry the device key and its relays, and work over any road. Showing the code is the consent of one side, entering it the consent of the other. A join swaps cards both ways: the new device receives the list and the cards of the computers in it, and the device that showed the code keeps the new device's card, so each reaches the other at once. A device can only join as itself: the key it joins with is the key its link verified.
 
 A computer reachable only over SSH, without Kong, is added with **Set up over SSH**: Kong installs itself there and joins with a code made for that run. The SSH login is the consent.
 
-When a device in the list picks a not-yet-added device in **Nearby** and chooses Add, the other device shows a prompt: "Add this computer to {device}'s devices? Enter the code shown on {device}." The same code sheet opens on the first device.
+When a device in the list picks a not-yet-added device in **Nearby** and chooses Add, the Add device sheet opens naming that device ("Open Kong on {device}, choose Join with a Code, and enter this code."). Nothing is sent to the other device: a device not in the list is not let in, not even to show a prompt.
+
+Phones join the computers. A phone has no server of its own; it presents the code or link to a computer over its link and dials the computers from then on. Nothing dials a phone.
 
 ### 2.4 Removing a device
 
 - Remove is on the device's page and in `kong devices remove`. Within 5 s every one of your devices it can reach closes that device's link, ends its Remote Desktop streams, and refuses it.
-- The removed device clears its list and shows "Removed from your devices". To come back it is added again.
-- A removed iCloud or Tailscale-account device is not added back automatically: its removed entry, and a removed record in the CloudKit zone, stop that. It appears under **Nearby** with **Add back**, which needs no code because the account still proves it.
+- The removed device learns of its removal from the list it syncs, refuses every other device, and shows "Removed from your devices" with **Join with a Code…**. It keeps its copy of the list and keeps trying the devices in it, so it learns at once when one of them adds it back.
+- A removed iCloud or Tailscale-account device is not added back automatically: its removed entry is newer than any account add (2.2), so the zone needs no removed records. It appears under **Nearby** with **Add back**, which needs no code because the account still shows it. A device accepts Add back (`devices.add`) only for a device its own iCloud or Tailscale view shows.
 - A device that is reinstalled has a new device key and is a new device. The old entry shows Offline until it is removed.
 
 ### 2.5 Identity on every request
 
 - Every request between devices arrives over the link (mesh-network.md: QUIC is the only device-to-device transport), and the link has already verified the caller's device key. Access is one question: is that key in this device's list. No bearer token travels between devices, there is nothing to refresh, and the "re-pair required" state is gone.
-- A request forwarded through one of your devices carries the original caller's key; the forwarding device is in the list and vouches for it, and the target checks that key.
-- A browser reaching Kong through Tailscale Serve has no device key. It is admitted when its Tailscale login is the login of this device's node, and refused otherwise.
-- The local user on the same computer is admitted as today.
+- A request forwarded through one of your devices runs on the target as the forwarding device. The forwarding device admitted the original caller under the same rule and against the same list, forwards one hop only, and never forwards a method that needs the person at that computer; the target checks the forwarding device's key.
+- A browser reaching Kong through Tailscale Serve has no device key. It is admitted when its Tailscale login is the login of this device's node, or the one person on a tailnet whose only person is the user (the rule of 2.3), and refused otherwise.
+- The local user on the same computer is admitted as today. Joining (`devices.join`) starts only from the device that joins; showing a code (`devices.code`) is for the person at that device and your devices.
+- The peer hub dials only devices in the list. A refusal is not remembered: a device that was refused tries again on its normal schedule, so adding it anywhere takes effect without a restart.
+- The command line on a computer reaches another of your devices through this computer's own server and link (`-S <device>`), so its requests carry this computer's device key.
 
 ### 2.6 Known limit
 
@@ -84,14 +90,14 @@ Words the interface uses: **your devices**, **Add device**, **Nearby**, **Remove
 ### 3.1 Devices page (Settings > Devices)
 
 ```
-This Mac                                          [ Add device ]
+This Mac                                          [ Add Device… ]
 ● Connected · v0.2.69
 
-Your devices
-  game          ● Connected · LAN · 3 ms                       ›
-  studio-mac    ● Connected · Relay · 160 ms                   ›
-  tower-pc      ● Connected · Tailscale · 72 ms                ›
-  iPhone        ○ Offline · last seen 2 hours ago              ›
+Your devices              [ Import SSH Config ] [ Join with a Code… ] [ Connections ]
+  game          ● Connected · LAN · 3 ms                       [ … ]
+  studio-mac    ● Connected · Relay · 160 ms                   [ … ]
+  tower-pc      ● Connected · Tailscale · 72 ms                [ … ]
+  iPhone        iPhone · On your iCloud account                [ Remove ]
 
 Nearby
   office-mac    On this network                       [ Add ]
@@ -100,13 +106,16 @@ Sharing this Mac                                               ›
 Advanced                                                       ›
 ```
 
-- One row per device, whatever introduced it. The status line is the device's link state from mesh-network.md, its road, and its delay. A device that cannot be used shows why in one plain sentence and, where there is one, one button: **Update** for Needs update, **Wake** when the device supports wake-up.
+- One row per device, whatever introduced it. The status line is the device's link state from mesh-network.md, its road, and its delay. A device that cannot be used shows why in one plain sentence and, where there is one, one button: **Update** for Needs update, **Wake** when the device supports wake-up. A computer that refuses this one says "Not one of your devices yet" with **Add Device…**.
+- A device that nothing dials, such as a phone, shows its kind and how it was added instead of a link state.
 - **Nearby** lists Kong devices found on the LAN, on the tailnet, or in the iCloud zone that are not in the list, removed ones included. It is hidden when empty.
 - **Sharing this Mac** holds the Remote Desktop host settings that exist today (privacy permissions, sharing status and Stop sharing, keep awake, automatic unlock, lock on disconnect). Only the Mac that shares shows it.
 
 ### 3.2 A device's page
 
-Name (renamable), status with its sentence, how it was added (one line: "On your iCloud account", "On your Tailscale account", or "Added with a code on {date}"), labels for task placement (today's device attributes), **Open Remote Desktop**, **Connection** (the connection monitor for this pair: road, delay, loss), and **Remove from your devices**.
+Name, status with its sentence, how it was added (one line: "On your iCloud account", "On your Tailscale account", or "Added with a code on {date}"), labels for task placement (today's device attributes), **Open Remote Desktop**, **Connection** (the connection monitor for this pair: road, delay, loss), and **Remove from your devices**.
+
+A device has one name. Naming a computer in its editor renames it in the list, and a rename made on any device, or with `kong devices rename`, relabels the computer on every device that keeps it. An SSH road keeps its own label.
 
 ### 3.3 Add device sheet
 
@@ -118,8 +127,8 @@ Name (renamable), status with its sentence, how it was added (one line: "On your
 
 ### 3.4 Joining from the new device
 
-- A device with an empty list (first run, or after removal) shows **Join your devices** in onboarding and on its Devices page: **Nearby** devices to pick, a code field, **Scan QR code** on a phone, and **Paste link**.
-- The prompt of 2.3 (asked to join by a nearby device) uses the same code field.
+- **Join with a Code…** sits on the Devices page of every device, and onboarding offers **Enter Code** and **Paste Link**. The Join sheet lists **Nearby** devices to pick, a code field, and **Paste Link**; a phone adds **Scan QR Code**. A removed device shows the same button in its banner.
+- Opening a join link (`kong://join/…`) from anywhere opens the same sheet and joins at once.
 
 ### 3.5 Refusals
 
@@ -127,12 +136,12 @@ A device that is not in the list is refused with the typed error `not_in_devices
 
 ### 3.6 Advanced
 
-Everything below is kept and moved off the main page:
+Everything below is kept and moved off the main page, in this order:
 
-- **Kong Server**: status, version and the version after restart, Start, Stop, Restart, update.
+- **Kong Server**: status, Start, Stop, Restart. The main page keeps the version, update rows, and Start when the server is down.
 - **iCloud**: status and Sync now.
-- **Tailscale**: on or off, sign in and out, hostname, Serve, control server.
-- **Relays**, **Proxy**, **Private discovery**, **This device's address** (copy), **Network check** (the probe and the small-MTU warning).
+- **Tailscale**: on or off, sign in and out, hostname, Serve, control server, and the small-MTU warning.
+- **Relays**, **Private discovery**, **This device's address** (copy), **Network check**, then **Proxy**, and on a phone the background keep-alive.
 
 ### 3.7 Phone
 
@@ -141,14 +150,15 @@ The same structure: This iPhone, Your devices, Nearby, Add device (**Scan QR cod
 ### 3.8 Command line
 
 ```
-kong devices                          your devices with status
+kong devices [--all]                  your devices (--all adds removed ones)
 kong devices add                      show a code and a link
+kong devices add <device>             add back a device your account shows
 kong devices join <code|link> [--via <device>]
 kong devices remove <device>
 kong devices rename <device> <name>
 ```
 
-`kong remote trust`, `kong remote untrust`, and `kong hosts add|remove|check` are deleted; `kong hosts list` becomes `kong devices`. `-S <host>` keeps naming a device.
+`join` runs on the device that joins: a link works alone, a code needs the nearby device that shows it (`--via` names it when more than one is nearby). `kong remote trust`, `kong remote untrust`, and the whole `kong hosts` group are deleted. `-S <device>` keeps naming a device and reaches it through this computer's server (2.5).
 
 ## 4. Code ownership
 
@@ -156,9 +166,9 @@ kong devices rename <device> <name>
 | --- | --- |
 | The list, merge, sync between devices, `devices.*` RPCs and events | new `internal/kongd/devices_*.go` |
 | Storage and the upgrade migration | `internal/kongdb` |
-| The one access rule | `internal/kongd/access_policy.go` |
+| The one access rule | `internal/kongd/devices_access.go`, held by `devices_access_scan_test.go` |
 | Codes, QR, links, SSH set-up join | `internal/kongd/devices_join.go`, replacing `pairing.go` and `pairing_remote_serve.go` |
-| iCloud: device keys and removed records in the zone | `internal/kongd/mesh_registry.go`, `mesh_icloud_credentials.go` (renamed for what it keeps), `internal/applecloud` |
+| iCloud: device cards in the zone | `internal/kongd/mesh_registry.go`, `mesh_icloud.go`, `internal/applecloud` |
 | Tailscale: same-login and tagged-node introduction | `internal/kongd/tailnet_mesh.go`, `tailnet_peers.go` |
 | Devices page, device page, Add device sheet, join | `internal/ui/devices/` |
 | Remote Desktop without its pairing stage | `internal/ui/remotedesktop/` |
@@ -167,9 +177,9 @@ kong devices rename <device> <name>
 
 ## 5. Data model and upgrade
 
-- One table, `devices`: `device_key` (primary), `name`, `kind`, `added_via` (`icloud`, `tailscale`, `code`, `ssh`, `upgrade`), `state` (`added`, `removed`), `changed_at`, `changed_by`. Host records keep roads, labels, and SSH settings, keyed by device key, and hold no token.
-- The upgrade runs once, at the first start of the new build, in one migration:
-  - A device becomes a member when it holds a credential here with any grant on, or is an iCloud device of this account.
+- One table, `devices`: `device_key` (primary), `name`, `kind`, `added_via` (`self`, `icloud`, `tailscale`, `code`, `ssh`, `upgrade`), `state` (`added`, `removed`), `changed_at`, `changed_by`. Host records keep roads, labels, and SSH settings, keyed by device key, and hold no token.
+- The upgrade runs once, at the first start of the new build, in one migration, and stamps what it carries over with the oldest change time (2.2):
+  - A device becomes a member when it holds a credential here with any grant on, is an iCloud device of this account, or this computer held a working credential for it.
   - A `tailscale` credential with no grant does not make a member: that device shows in **Nearby**, unless 2.3 adds it by its account.
   - Then the old tables and settings are dropped (section 7).
 - After the upgrade the lists of all of the user's devices merge (2.2). A device that was paired with one computer becomes a member of all of them. This is the intended result, and the release notes say so.
@@ -182,7 +192,7 @@ All groups land on `main` as separate commits and ship in one release. No releas
    - **Scope**: `devices` table, merge, removed entries, sync on link up and on change, `devices.list|add|remove|rename|sync` RPCs and events, the upgrade migration, `kong devices` list, remove, and rename.
    - **Invariant**: Any sequence of changes delivered in any order, any number of times, gives every device the same list; a removed entry is never overwritten by an older added one.
 2. **[Access: One rule]**
-   - **Scope**: `allows` becomes "local, or device key in the list" for every capability; forwarded requests carry the original key; Tailscale Serve admits only the same login; `not_in_devices` errors. Deletes the grants, the grant ceiling, `capDesktopView`, `capDesktopControl`, `capRemoteExec`, `capAutoPairDesktop`, `capManageDevice`, `agentMethodsRequiringRemoteExec`, the `remote_exec` file-read rule, the trust list, `remote.trust`, and `kong remote trust|untrust`.
+   - **Scope**: `allows` becomes "local, or device key in the list" for every capability; forwarded requests run as the forwarding device (2.5); Tailscale Serve admits only the user's login (2.5); `not_in_devices` errors. Deletes the grants, the grant ceiling, `capDesktopView`, `capDesktopControl`, `capRemoteExec`, `capAutoPairDesktop`, `capManageDevice`, `agentMethodsRequiringRemoteExec`, the `remote_exec` file-read rule, the trust list, `remote.trust`, and `kong remote trust|untrust`.
    - **Invariant**: No access decision reads a credential kind, a grant, a road, or a Tailscale identity, except the 6-digit code's LAN-or-tailnet rule and the Serve login check (both enforced by a test that scans `internal/kongd`).
 3. **[Adding: Automatic by account, one code otherwise]**
    - **Scope**: iCloud device keys and removed records in the zone; same-login and tagged-node Tailscale introduction; code, QR, and link join; the join prompt; Set up over SSH; `kong devices add|join`. Deletes the shared iCloud credential, `/api/pair/auto`, `hosts.auto_pair`, pairing sponsors, `ensureTailscalePeerToken`, `ensureTailnetTokens` and `RequestToken`, the separate pairing proof key, desktop-purpose credentials, and the iCloud and Tailscale opt-out sets (removed entries replace them).
@@ -209,8 +219,10 @@ All groups land on `main` as separate commits and ship in one release. No releas
 | iCloud and Tailscale opt-out sets | Removed entries |
 | Remote Desktop "Desktop sharing access" PIN and code | Nothing; a device in the list is let in |
 | Paired Devices page, the three switches, the Pair with PIN modal | Device page, Add device sheet |
-| `RestrictAccount` and `AllowTailnetMembers` | Fixed rule: Serve admits the same login only |
-| `kong hosts add|remove|check`, `kong hosts list` | `kong devices` |
+| `RestrictAccount` and `AllowTailnetMembers` | Fixed rule: Serve admits the user's login only (2.5) |
+| `kong hosts` (every subcommand) | `kong devices` |
+| `desktop_identity_required` | `not_in_devices` |
+| Remote Desktop's own auto-pairing, stored desktop tokens, and the screen app's paired-host event | Nothing; the link's device key |
 | Locale keys of every removed text | Deleted in the same commits |
 
 ## 8. Hard invariants and acceptance
@@ -251,6 +263,10 @@ As in mesh-network.md section 8: the release is pushed to every device over the 
 - A device is checked once, when it joins, and never again (the user, 2026-12-19). On a tailnet whose only person is the user, joining the tailnet is that check, tagged nodes included; on a shared tailnet it is not.
 - No owner signing key for now (2.6).
 - Single cutover, no compatibility period: the owner asks for the final design without transitional stages (2026-12-08).
+- Groups 2, 3, and 4 land as one commit: the old settings and Remote Desktop screens call the pairing RPCs Groups 2 and 3 delete, so no smaller step compiles (built 2026-12-19).
+- Nearby **Add** opens the Add device sheet naming that device; nothing is pushed to a device that is not in the list (2.3).
+- Account adds and the upgrade use the oldest change time instead of removed records in the CloudKit zone (2.2, 2.4).
+- A device has one name, shared by the list and the saved computer (3.2).
 
 ### 11.2 Needs the owner
 

@@ -20,7 +20,9 @@ import (
 // the ingress waits for the link and opens the session on it. The session's
 // events stream reopens by itself after a drop; the ingress opens a new
 // session only when the computer refuses it or loses its state and cannot be
-// fetched again. It never moves to another computer on its own.
+// fetched again. A computer that does not count the phone among the user's
+// devices refuses it until it does: the ingress asks again on the session
+// schedule. It never moves to another computer on its own.
 type mobileIngress struct {
 	g     *Manager
 	store *BootstrapGatewayStore
@@ -32,7 +34,6 @@ type mobileIngress struct {
 
 	mu        sync.Mutex
 	gw        BootstrapGateway
-	paused    bool // the computer refused the credential: wait for a new one or a retry
 	connected bool
 	shown     ingressState
 }
@@ -50,11 +51,12 @@ const (
 	// ingressRetrying: the link is up but the session failed; it is opened
 	// again on the session schedule.
 	ingressRetrying
-	// ingressAuthFailed: the computer refused the credential.
-	ingressAuthFailed
+	// ingressRefused: the computer does not count this phone among the
+	// user's devices yet.
+	ingressRefused
 )
 
-func newMobileIngress(g *Manager, store *BootstrapGatewayStore, gw BootstrapGateway, label func(context.Context) string, paused bool) *mobileIngress {
+func newMobileIngress(g *Manager, store *BootstrapGatewayStore, gw BootstrapGateway, label func(context.Context) string) *mobileIngress {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &mobileIngress{
 		g:      g,
@@ -64,7 +66,6 @@ func newMobileIngress(g *Manager, store *BootstrapGatewayStore, gw BootstrapGate
 		cancel: cancel,
 		wake:   make(chan struct{}, 1),
 		gw:     gw,
-		paused: paused,
 	}
 }
 
@@ -85,13 +86,9 @@ func (m *mobileIngress) isConnected() bool {
 	return m.connected
 }
 
-// kick redials the link and retries the session at once; a manual retry also
-// lifts a refused credential.
-func (m *mobileIngress) kick(manual bool) {
+// kick redials the link and retries the session at once.
+func (m *mobileIngress) kick() {
 	m.mu.Lock()
-	if manual {
-		m.paused = false
-	}
 	key, _ := bootstrapGatewayKey(m.gw)
 	m.mu.Unlock()
 	if key != "" {
@@ -103,20 +100,12 @@ func (m *mobileIngress) kick(manual bool) {
 	}
 }
 
-// update takes the gateway's latest roads and credential. A new credential
-// lifts a refusal unless the store still marks it refused.
+// update takes the gateway's latest roads.
 func (m *mobileIngress) update(gw BootstrapGateway) {
 	m.mu.Lock()
-	tokenChanged := gw.Token != "" && gw.Token != m.gw.Token
 	m.gw = gw
-	if tokenChanged && !gw.AuthFailed {
-		m.paused = false
-	}
 	m.mu.Unlock()
 	go m.pin()
-	if tokenChanged {
-		m.kick(false)
-	}
 }
 
 // pin keeps the link to the selected computer up, on its latest roads.
@@ -138,10 +127,10 @@ func (m *mobileIngress) run() {
 	attempt := 0
 	for ctx.Err() == nil {
 		m.mu.Lock()
-		gw, paused := m.gw, m.paused
+		gw := m.gw
 		m.mu.Unlock()
 		key, ok := bootstrapGatewayKey(gw)
-		if paused || !ok {
+		if !ok {
 			if !m.waitWake(ctx, 0) {
 				return
 			}
@@ -158,14 +147,10 @@ func (m *mobileIngress) run() {
 				return
 			}
 			if kongrpc.IsAuthRejection(err) {
-				if m.refreshCredential(ctx, gw) {
-					attempt = 0
-					continue
-				}
-				m.authRejected(gw, err)
-				continue
+				m.show(ingressRefused, err.Error())
+			} else {
+				m.show(ingressRetrying, err.Error())
 			}
-			m.show(ingressRetrying, err.Error())
 			if !m.waitWake(ctx, meshconn.SessionRetryDelay(attempt)) {
 				return
 			}
@@ -188,9 +173,7 @@ func (m *mobileIngress) run() {
 		}
 		m.g.onMobileIngressLost(lostErr)
 		if kongrpc.IsAuthRejection(lostErr) {
-			if !m.refreshCredential(ctx, gw) {
-				m.authRejected(gw, lostErr)
-			}
+			m.show(ingressRefused, lostErr.Error())
 		}
 	}
 }
@@ -279,11 +262,6 @@ func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key strin
 	needLegacyPrefs := g.rt.NeedLegacyDevicePreferences
 	g.rt.Mu.RUnlock()
 	knownInst := strings.TrimSpace(g.srv.Status.InstanceID)
-	var device *kongproto.PairingDeviceProof
-	if gw.Source != "icloud" {
-		// A manually paired credential is bound to this app when it connects.
-		device, _ = PairingDeviceProof(kongproto.PairingProofConnection, gw.Token)
-	}
 	var dialed atomic.Pointer[kongrpc.Client]
 	ended := make(chan error, 1)
 	end := func(err error) {
@@ -295,9 +273,7 @@ func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key strin
 	cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Endpoint:        kongproto.FormatIrohP2PEndpoint(key),
 		Link:            link,
-		BearerToken:     gw.Token,
 		ClientLabel:     m.label(ctx),
-		PairingDevice:   device,
 		AgentIndexDelta: true,
 		Bootstrap: kongrpc.ClientBootstrapOptions{
 			OmitArchived:                true,
@@ -372,37 +348,12 @@ func (m *mobileIngress) open(ctx context.Context, gw BootstrapGateway, key strin
 	return sess, boot, ended, nil
 }
 
-// refreshCredential looks for a newer credential for the gateway (iCloud
-// hands out a new one when the computer rotates it).
-func (m *mobileIngress) refreshCredential(ctx context.Context, gw BootstrapGateway) bool {
-	rCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	refreshed, ok := ResolveSelectedBootstrapGateway(rCtx, m.store, m.g.host.FetchCloudMeshPeerHosts)
-	if !ok || !strings.EqualFold(refreshed.ID, gw.ID) || refreshed.Token == "" || refreshed.Token == gw.Token {
-		return false
-	}
-	m.mu.Lock()
-	m.gw = refreshed
-	m.mu.Unlock()
-	return true
-}
-
-func (m *mobileIngress) authRejected(gw BootstrapGateway, err error) {
-	m.store.SetAuthFailure(gw.ID, true, err.Error())
-	m.mu.Lock()
-	m.paused = true
-	m.mu.Unlock()
-	m.show(ingressAuthFailed, err.Error())
-}
-
 func (m *mobileIngress) onConnected(sess Client, boot kongrpc.BootstrapOutput, gw BootstrapGateway, link meshconn.Link) {
 	m.mu.Lock()
 	m.connected = true
 	m.shown = ingressNone
 	m.mu.Unlock()
 	updated := gw
-	updated.AuthFailed = false
-	updated.AuthError = ""
 	updated.LastConnected = time.Now().UnixMilli()
 	_ = m.store.Put(updated)
 	var route string
@@ -431,7 +382,7 @@ func (m *mobileIngress) onConnected(sess Client, boot kongrpc.BootstrapOutput, g
 // show posts an ingress state to the UI when it changed.
 func (m *mobileIngress) show(state ingressState, errText string) {
 	m.mu.Lock()
-	if m.shown == state && state != ingressRetrying && state != ingressAuthFailed {
+	if m.shown == state && state != ingressRetrying && state != ingressRefused {
 		m.mu.Unlock()
 		return
 	}
@@ -456,7 +407,7 @@ func (m *mobileIngress) show(state ingressState, errText string) {
 		case ingressRetrying:
 			g.rt.Switching = false
 			g.srv.LastErr = errText
-		case ingressAuthFailed:
+		case ingressRefused:
 			g.rt.Switching = false
 			g.rt.SwitchErr = errText
 			g.srv.LastErr = errText
@@ -466,7 +417,7 @@ func (m *mobileIngress) show(state ingressState, errText string) {
 			prevSwitchErr != g.rt.SwitchErr ||
 			prevLastErr != g.srv.LastErr
 		g.rt.Mu.Unlock()
-		if state == ingressUnreachable || state == ingressAuthFailed {
+		if state == ingressUnreachable || state == ingressRefused {
 			g.host.SyncKeepAlive()
 		}
 		if changed {

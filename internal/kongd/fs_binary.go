@@ -159,7 +159,7 @@ func (s *Server) handleFSDownloadBinary(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	p := principalFromContext(r.Context())
-	if apiErr := s.authorizeFSRead(p); apiErr != nil {
+	if apiErr := yourDeviceRequired(p); apiErr != nil {
 		http.Error(w, apiErr.Message, apiErr.Status)
 		return
 	}

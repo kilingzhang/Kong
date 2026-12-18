@@ -73,7 +73,6 @@ func (d *Controller) OpenAddRemoteHostModal() {
 	} else {
 		st.DraftEndpoints = []string{"https://"}
 	}
-	st.DraftToken = ""
 	st.DraftAgentChoice = ""
 	st.DraftCustomSock = ""
 	st.DraftDisabled = false
@@ -82,86 +81,6 @@ func (d *Controller) OpenAddRemoteHostModal() {
 	st.EditorErr = ""
 	d.ensureRemoteSSHProbeLoaded(true)
 	d.host.InvalidateAllWindows()
-}
-
-// PairRemoteHostFromInput parses a pairing URL or code and pairs the target host.
-func (d *Controller) PairRemoteHostFromInput(raw string) {
-	bundle, err := kongrpc.ParsePairingCode(raw)
-	if err != nil {
-		st := &d.RemoteHosts
-		msg := d.host.Msg().RemoteClipboardNoPairing()
-		if st.EditorOpen {
-			st.EditorErr = msg
-			d.host.InvalidateAllWindows()
-		} else {
-			d.host.ActionBlockedToast(d.host.Msg().RemotePastePairing(), msg)
-		}
-		return
-	}
-	if !d.host.IsDesktopPlatform() {
-		// A code scanned by the phone pairs the phone, not its current gateway.
-		if store := d.host.BootstrapStore(); store != nil {
-			d.pairMobileGateway(store, bundle)
-		} else {
-			d.host.SetPendingOpenURL(raw)
-		}
-		return
-	}
-	store := d.host.RemoteHostStore()
-	if store == nil {
-		d.host.SetPendingOpenURL(raw)
-		return
-	}
-	clientLabel := d.host.RemoteClientLabelLookup()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		proof, err := gateway.PairingDeviceProof(kongproto.PairingProofExchange, bundle.Token)
-		var out kongproto.HostsPutOutput
-		if err == nil {
-			out, err = store.PairHost(ctx, kongproto.HostsPairInput{Code: raw, Label: clientLabel(ctx), Device: proof})
-		}
-		d.host.RunHubUIUpdate(func() {
-			if err != nil {
-				d.host.ActionBlockedToast(d.host.Msg().RemotePastePairing(), err.Error())
-				return
-			}
-			d.host.ApplyHostsListOutput(kongproto.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
-		})
-	}()
-}
-
-func (d *Controller) pairMobileGateway(store *gateway.BootstrapGatewayStore, bundle kongproto.PairingBundle) {
-	clientLabel := d.host.RemoteClientLabelLookup()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		proof, err := gateway.PairingDeviceProof(kongproto.PairingProofExchange, bundle.Token)
-		var gwID string
-		if err == nil {
-			var rec kongproto.HostRecord
-			rec, err = kongrpc.ExchangePairingBundle(ctx, bundle, clientLabel(ctx), proof)
-			if err == nil {
-				gwID, err = saveMobilePairedGateway(store, rec)
-			}
-		}
-		d.host.RunHubUIUpdate(func() {
-			if err != nil {
-				d.host.ActionBlockedToast(d.host.Msg().RemotePastePairing(), err.Error())
-				return
-			}
-			d.host.SwitchIngressGatewayAsync(gwID)
-		})
-	}()
-}
-
-func saveMobilePairedGateway(store *gateway.BootstrapGatewayStore, rec kongproto.HostRecord) (string, error) {
-	gwID := kit.FirstNonEmptyString(rec.ID, rec.HostID)
-	return gwID, store.Put(gateway.BootstrapGateway{
-		ID: gwID, HostID: rec.HostID, Label: kit.HostRecordDisplayLabel(rec), Endpoints: rec.Endpoints,
-		IrohRelayURLs: rec.IrohRelayURLs, IrohDirectAddrs: rec.IrohDirectAddrs, Card: rec.Card,
-		Source: "paired", Preferred: true, Token: rec.Token,
-	})
 }
 
 // OpenEditRemoteHostModal populates and opens the host editor dialog for rec.
@@ -175,7 +94,6 @@ func (d *Controller) OpenEditRemoteHostModal(rec kongproto.HostRecord) {
 	} else {
 		st.DraftEndpoints = []string{""}
 	}
-	st.DraftToken = rec.Token
 	st.DraftDisabled = rec.Disabled
 	st.AppleShare = RemoteHostAppleShareDraft{
 		Mode: kongproto.NormalizeRemoteDesktopMode(rec.RemoteDesktopMode),
@@ -236,7 +154,6 @@ func (d *Controller) SaveRemoteHostDraft() {
 		Label:             strings.TrimSpace(st.DraftLabel),
 		Endpoints:         endpoints,
 		SSHAgent:          sshAgentVal,
-		Token:             strings.TrimSpace(st.DraftToken),
 		Disabled:          st.DraftDisabled,
 		RemoteDesktopMode: kongproto.NormalizeRemoteDesktopMode(st.AppleShare.Mode),
 		AppleShareAddr:    strings.TrimSpace(st.AppleShare.Addr),
@@ -267,7 +184,6 @@ func (d *Controller) SaveRemoteHostDraft() {
 			ID:                gwID,
 			Label:             gwLabel,
 			Endpoints:         append([]string(nil), rec.Endpoints...),
-			Token:             rec.Token,
 			Source:            "manual",
 			RemoteDesktopMode: rec.RemoteDesktopMode,
 			AppleShareAddr:    rec.AppleShareAddr,
@@ -299,8 +215,6 @@ func (d *Controller) SaveRemoteHostDraft() {
 				switch {
 				case errors.Is(err, kongproto.ErrInvalidRemoteEndpoint):
 					st.EditorErr = d.host.Msg().RemoteMobileInvalidEndpoint()
-				case errors.Is(err, kongrpc.ErrPairingRejected):
-					st.EditorErr = d.host.Msg().RemoteMobilePairingRejected()
 				default:
 					st.EditorErr = err.Error()
 				}
@@ -575,7 +489,7 @@ func (d *Controller) DiscoverRemoteHostsWithStore(store RemoteHostStore) {
 			selfHostID := strings.TrimSpace(d.host.LocalServerSnapshot().Status.HostID)
 			hosts := kongproto.MergeDiscoveredHosts(
 				selfHostID,
-				d.host.RemoteHostsSnapshot(),
+				d.memberHostRecords(),
 				st.Disc.LocalDiscovered,
 				d.host.CloudRegistryDiscoveredHosts(),
 			)
@@ -664,6 +578,27 @@ func (d *Controller) DiscoverRemoteHostsWithStore(store RemoteHostStore) {
 	}()
 }
 
+// memberHostRecords returns the saved computers that are the user's
+// devices, and those reached only over SSH. Discovery hides them; any other
+// device found is nearby.
+func (d *Controller) memberHostRecords() []kongproto.HostRecord {
+	list := d.host.Devices()
+	members := make(map[string]bool, len(list.Devices))
+	for _, e := range list.Devices {
+		if !e.Removed {
+			members[e.Key] = true
+		}
+	}
+	var out []kongproto.HostRecord
+	for _, rec := range d.host.RemoteHostsSnapshot() {
+		key := kongproto.NodeCardFromHostRecord(rec).DeviceKey()
+		if key == "" || members[key] {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
 func (d *Controller) removeDiscoveredHost(item kongproto.DiscoveredHost) {
 	st := &d.RemoteHosts
 	matches := func(cand kongproto.DiscoveredHost) bool {
@@ -686,15 +621,4 @@ func (d *Controller) removeDiscoveredHost(item kongproto.DiscoveredHost) {
 		keptLocal = append(keptLocal, cand)
 	}
 	st.Disc.LocalDiscovered = keptLocal
-}
-
-// OpenPINPairModal opens the 6-digit PIN pairing dialog for target.
-func (d *Controller) OpenPINPairModal(target kongproto.DiscoveredHost) {
-	st := &d.RemoteHosts
-	st.PinCloud.PinModalTarget = target
-	st.PinCloud.PinModalInput = ""
-	st.PinCloud.PinModalErr = ""
-	st.PinCloud.PinModalSaving = false
-	st.PinCloud.PinModalOpen = true
-	d.host.InvalidateAllWindows()
 }

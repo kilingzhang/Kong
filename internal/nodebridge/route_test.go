@@ -29,14 +29,17 @@ func routeThroughB(t *testing.T) *nodebridge.Route {
 	defer cancel()
 	_, cliA, _ := startBridgeTestKongd(t, true)
 	_, cliB, devB := startBridgeTestKongd(t, true)
-	token, _, err := cliB.MintPairedClient(ctx, "Ingress A")
+	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: kongproto.HostRecord{
+		ID: "host:target-b", Label: "Target B", Endpoints: []string{devB.endpoint},
+		IrohDirectAddrs: devB.directAddrs,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	codeB, err := cliB.DevicesCode(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: kongproto.HostRecord{
-		ID: "host:target-b", Label: "Target B", Endpoints: []string{devB.endpoint},
-		IrohDirectAddrs: devB.directAddrs, Token: token,
-	}}); err != nil {
+	if _, err := cliA.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: codeB.Link}); err != nil {
 		t.Fatal(err)
 	}
 	route, err := nodebridge.NewRoute(func() *kongrpc.Client { return cliA }, "host:target-b")

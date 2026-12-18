@@ -262,7 +262,7 @@ func (s *Server) handleServerBootstrap(ctx context.Context, caller *clientState,
 	var hosts []kongproto.HostRecord
 	if !in.Lite {
 		if !isMeshPeer && s.transports.hosts != nil {
-			if hOut, hErr := s.transports.hosts.list(sameUserManagement(p)); hErr == nil {
+			if hOut, hErr := s.transports.hosts.list(); hErr == nil {
 				hosts = filterSelfHostRecords(hOut.Hosts, s.hostID)
 			}
 		}
@@ -444,11 +444,6 @@ func (s *Server) servedMethods() []kongproto.MethodSpec {
 func (s *Server) dispatchMethod(ctx context.Context, caller *clientState, p kongproto.Principal, method string, payload json.RawMessage) (json.RawMessage, *kongproto.APIError) {
 	if _, declared := kongproto.LookupMethod(method); !declared {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
-	}
-	if agentMethodsRequiringRemoteExec[method] {
-		if apiErr := s.authorizeRemoteExec(p); apiErr != nil {
-			return nil, apiErr
-		}
 	}
 	h := s.handlerFor(method)
 	if h == nil {

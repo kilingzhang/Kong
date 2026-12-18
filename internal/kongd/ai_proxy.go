@@ -332,7 +332,7 @@ func (m *aiProxyModule) serveLoopbackHTTP(w http.ResponseWriter, r *http.Request
 }
 
 func (m *aiProxyModule) handleJSONRPCFallback(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canManageDevice(p) {
+	if !isYourDevice(p) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "AI proxy streaming requires an authenticated owner or paired device.")
 	}
 	var in kongproto.AIProxyStreamInput
@@ -363,7 +363,7 @@ func (m *aiProxyModule) handleJSONRPCFallback(ctx context.Context, p kongproto.P
 }
 
 func (s *Server) handleAIProxyStreamRPC(ctx context.Context, w http.ResponseWriter, p kongproto.Principal, payload json.RawMessage) {
-	if !canManageDevice(p) {
+	if !isYourDevice(p) {
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "AI proxy streaming requires an authenticated owner or paired device."))
 		return
 	}

@@ -4166,9 +4166,6 @@
        "advertise_tags": {
         "type": "string"
        },
-       "allow_tailnet_members": {
-        "type": "boolean"
-       },
        "apns_relay_token": {
         "type": "string"
        },
@@ -4215,9 +4212,6 @@
          "type": "object"
         },
         "type": "array"
-       },
-       "restrict_account": {
-        "type": "boolean"
        },
        "serve": {
         "type": "boolean"
@@ -5347,452 +5341,12 @@
   },
   "type": "object"
  },
- "hosts.auto_pair": {
-  "properties": {
-   "card": {
-    "properties": {
-     "capabilities": {
-      "properties": {
-       "accessibility_ready": {
-        "type": "boolean"
-       },
-       "arch": {
-        "type": "string"
-       },
-       "attached_workspace_status": {
-        "type": "string"
-       },
-       "features": {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       "hostname": {
-        "type": "string"
-       },
-       "os": {
-        "type": "string"
-       },
-       "remote_desktop_enabled": {
-        "type": "boolean"
-       },
-       "screen_capture_ready": {
-        "type": "boolean"
-       },
-       "supports_attached_workspace": {
-        "type": "boolean"
-       },
-       "supports_creation_mode": {
-        "type": "boolean"
-       },
-       "supports_kong_cli": {
-        "type": "boolean"
-       },
-       "supports_remote_desktop": {
-        "type": "boolean"
-       },
-       "supports_resource_protection": {
-        "type": "boolean"
-       },
-       "supports_ssh_outbound": {
-        "type": "boolean"
-       },
-       "supports_tailscale": {
-        "type": "boolean"
-       }
-      },
-      "type": "object"
-     },
-     "channels": {
-      "properties": {
-       "p2p": {
-        "properties": {
-         "direct_addrs": {
-          "items": {
-           "type": "string"
-          },
-          "type": "array"
-         },
-         "endpoint_id": {
-          "type": "string"
-         },
-         "relay_url": {
-          "description": "RelayURL is the home relay alone, the only relay a device before 0.2.61 reads. Normalized keeps it equal to the first of RelayURLs, and fills RelayURLs from it for a card from such a device. Delete it once no device before 0.2.61 is left.",
-          "type": "string"
-         },
-         "relay_urls": {
-          "description": "RelayURLs are the relays the device holds, its home relay first; a link opens a path through each.",
-          "items": {
-           "type": "string"
-          },
-          "type": "array"
-         }
-        },
-        "type": "object"
-       },
-       "tailscale": {
-        "properties": {
-         "addrs": {
-          "description": "Addrs are the tailnet road's addresses (\"ip:7843\"): the link's tailnet path and the introduction service.",
-          "items": {
-           "type": "string"
-          },
-          "type": "array"
-         },
-         "dns_name": {
-          "type": "string"
-         }
-        },
-        "type": "object"
-       }
-      },
-      "type": "object"
-     },
-     "hardware": {
-      "properties": {
-       "chip": {
-        "type": "string"
-       },
-       "cpu_cores": {
-        "type": "integer"
-       },
-       "gpu": {
-        "type": "string"
-       },
-       "memory_bytes": {
-        "type": "integer"
-       },
-       "model": {
-        "type": "string"
-       }
-      },
-      "type": "object"
-     },
-     "host_id": {
-      "type": "string"
-     },
-     "label": {
-      "type": "string"
-     },
-     "labels": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
-     "machine_slot": {
-      "type": "string"
-     },
-     "platform": {
-      "type": "string"
-     },
-     "presence": {
-      "properties": {
-       "epoch": {
-        "type": "string"
-       },
-       "heartbeat_at_ms": {
-        "type": "integer"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "state": {
-        "enum": [
-         "",
-         "online",
-         "restarting",
-         "sleeping",
-         "stopped",
-         "offline"
-        ],
-        "type": "string"
-       },
-       "state_changed_ms": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
-     },
-     "updated_at_ms": {
-      "type": "integer"
-     },
-     "version": {
-      "type": "integer"
-     },
-     "wol_targets": {
-      "items": {
-       "properties": {
-        "broadcast": {
-         "type": "string"
-        },
-        "interface": {
-         "type": "string"
-        },
-        "mac": {
-         "type": "string"
-        }
-       },
-       "type": "object"
-      },
-      "type": "array"
-     }
-    },
-    "type": "object"
-   },
-   "device": {
-    "properties": {
-     "public_key": {
-      "type": "string"
-     },
-     "signature": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "host_id": {
-    "type": "string"
-   },
-   "label": {
-    "type": "string"
-   }
-  },
-  "type": "object"
- },
  "hosts.discover": {
   "properties": {},
   "type": "object"
  },
  "hosts.list": {
   "properties": {},
-  "type": "object"
- },
- "hosts.pair": {
-  "properties": {
-   "card": {
-    "properties": {
-     "capabilities": {
-      "properties": {
-       "accessibility_ready": {
-        "type": "boolean"
-       },
-       "arch": {
-        "type": "string"
-       },
-       "attached_workspace_status": {
-        "type": "string"
-       },
-       "features": {
-        "items": {
-         "type": "string"
-        },
-        "type": "array"
-       },
-       "hostname": {
-        "type": "string"
-       },
-       "os": {
-        "type": "string"
-       },
-       "remote_desktop_enabled": {
-        "type": "boolean"
-       },
-       "screen_capture_ready": {
-        "type": "boolean"
-       },
-       "supports_attached_workspace": {
-        "type": "boolean"
-       },
-       "supports_creation_mode": {
-        "type": "boolean"
-       },
-       "supports_kong_cli": {
-        "type": "boolean"
-       },
-       "supports_remote_desktop": {
-        "type": "boolean"
-       },
-       "supports_resource_protection": {
-        "type": "boolean"
-       },
-       "supports_ssh_outbound": {
-        "type": "boolean"
-       },
-       "supports_tailscale": {
-        "type": "boolean"
-       }
-      },
-      "type": "object"
-     },
-     "channels": {
-      "properties": {
-       "p2p": {
-        "properties": {
-         "direct_addrs": {
-          "items": {
-           "type": "string"
-          },
-          "type": "array"
-         },
-         "endpoint_id": {
-          "type": "string"
-         },
-         "relay_url": {
-          "description": "RelayURL is the home relay alone, the only relay a device before 0.2.61 reads. Normalized keeps it equal to the first of RelayURLs, and fills RelayURLs from it for a card from such a device. Delete it once no device before 0.2.61 is left.",
-          "type": "string"
-         },
-         "relay_urls": {
-          "description": "RelayURLs are the relays the device holds, its home relay first; a link opens a path through each.",
-          "items": {
-           "type": "string"
-          },
-          "type": "array"
-         }
-        },
-        "type": "object"
-       },
-       "tailscale": {
-        "properties": {
-         "addrs": {
-          "description": "Addrs are the tailnet road's addresses (\"ip:7843\"): the link's tailnet path and the introduction service.",
-          "items": {
-           "type": "string"
-          },
-          "type": "array"
-         },
-         "dns_name": {
-          "type": "string"
-         }
-        },
-        "type": "object"
-       }
-      },
-      "type": "object"
-     },
-     "hardware": {
-      "properties": {
-       "chip": {
-        "type": "string"
-       },
-       "cpu_cores": {
-        "type": "integer"
-       },
-       "gpu": {
-        "type": "string"
-       },
-       "memory_bytes": {
-        "type": "integer"
-       },
-       "model": {
-        "type": "string"
-       }
-      },
-      "type": "object"
-     },
-     "host_id": {
-      "type": "string"
-     },
-     "label": {
-      "type": "string"
-     },
-     "labels": {
-      "items": {
-       "type": "string"
-      },
-      "type": "array"
-     },
-     "machine_slot": {
-      "type": "string"
-     },
-     "platform": {
-      "type": "string"
-     },
-     "presence": {
-      "properties": {
-       "epoch": {
-        "type": "string"
-       },
-       "heartbeat_at_ms": {
-        "type": "integer"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "state": {
-        "enum": [
-         "",
-         "online",
-         "restarting",
-         "sleeping",
-         "stopped",
-         "offline"
-        ],
-        "type": "string"
-       },
-       "state_changed_ms": {
-        "type": "integer"
-       }
-      },
-      "type": "object"
-     },
-     "updated_at_ms": {
-      "type": "integer"
-     },
-     "version": {
-      "type": "integer"
-     },
-     "wol_targets": {
-      "items": {
-       "properties": {
-        "broadcast": {
-         "type": "string"
-        },
-        "interface": {
-         "type": "string"
-        },
-        "mac": {
-         "type": "string"
-        }
-       },
-       "type": "object"
-      },
-      "type": "array"
-     }
-    },
-    "type": "object"
-   },
-   "code": {
-    "type": "string"
-   },
-   "device": {
-    "properties": {
-     "public_key": {
-      "type": "string"
-     },
-     "signature": {
-      "type": "string"
-     }
-    },
-    "type": "object"
-   },
-   "host_id": {
-    "type": "string"
-   },
-   "label": {
-    "type": "string"
-   },
-   "pin": {
-    "type": "string"
-   },
-   "registry_managed": {
-    "type": "boolean"
-   },
-   "source": {
-    "type": "string"
-   }
-  },
   "type": "object"
  },
  "hosts.put": {
@@ -5802,12 +5356,6 @@
    },
    "apple_share_user": {
     "type": "string"
-   },
-   "auth_error": {
-    "type": "string"
-   },
-   "auth_failed": {
-    "type": "boolean"
    },
    "card": {
     "properties": {
@@ -6017,12 +5565,6 @@
      },
      "apple_share_user": {
       "type": "string"
-     },
-     "auth_error": {
-      "type": "string"
-     },
-     "auth_failed": {
-      "type": "boolean"
      },
      "card": {
       "properties": {
@@ -6252,12 +5794,6 @@
      "registry_account": {
       "type": "string"
      },
-     "registry_credential_issued_at_unix": {
-      "type": "integer"
-     },
-     "registry_credential_version": {
-      "type": "string"
-     },
      "registry_managed": {
       "type": "boolean"
      },
@@ -6273,9 +5809,6 @@
       "type": "string"
      },
      "ssh_agent": {
-      "type": "string"
-     },
-     "token": {
       "type": "string"
      },
      "updated_at": {
@@ -6311,12 +5844,6 @@
    "registry_account": {
     "type": "string"
    },
-   "registry_credential_issued_at_unix": {
-    "type": "integer"
-   },
-   "registry_credential_version": {
-    "type": "string"
-   },
    "registry_managed": {
     "type": "boolean"
    },
@@ -6332,9 +5859,6 @@
     "type": "string"
    },
    "ssh_agent": {
-    "type": "string"
-   },
-   "token": {
     "type": "string"
    },
    "updated_at": {
@@ -6387,30 +5911,6 @@
   "type": "object"
  },
  "management.network.rename": {
-  "properties": {},
-  "type": "object"
- },
- "management.pairing.cancel": {
-  "properties": {},
-  "type": "object"
- },
- "management.pairing.create": {
-  "properties": {},
-  "type": "object"
- },
- "management.pairing.list": {
-  "properties": {},
-  "type": "object"
- },
- "management.pairing.mint": {
-  "properties": {},
-  "type": "object"
- },
- "management.pairing.revoke": {
-  "properties": {},
-  "type": "object"
- },
- "management.pairing.update": {
   "properties": {},
   "type": "object"
  },
@@ -7998,20 +7498,6 @@
   },
   "type": "object"
  },
- "remote.trust": {
-  "properties": {
-   "host": {
-    "type": "string"
-   },
-   "list": {
-    "type": "boolean"
-   },
-   "trusted": {
-    "type": "boolean"
-   }
-  },
-  "type": "object"
- },
  "remotehost.app.open": {
   "properties": {
    "bundle_id": {
@@ -8072,23 +7558,6 @@
    },
    "session_id": {
     "type": "string"
-   }
-  },
-  "type": "object"
- },
- "remotehost.device.set_permissions": {
-  "properties": {
-   "client_id": {
-    "type": "string"
-   },
-   "desktop_device_id": {
-    "type": "string"
-   },
-   "host_desktop_control": {
-    "type": "boolean"
-   },
-   "host_screen_view": {
-    "type": "boolean"
    }
   },
   "type": "object"

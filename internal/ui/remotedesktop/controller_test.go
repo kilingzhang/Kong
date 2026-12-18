@@ -53,9 +53,9 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 			expect: []string{"Desktop sharing is off for this device", "In Kong Settings on that computer"},
 		},
 		{
-			name:   "desktop pairing required",
-			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopNeedsPairing },
-			expect: []string{"Desktop sharing access", "6-digit PIN", "Full pairing code", "Authorize"},
+			name:   "not one of your devices",
+			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopNotYours },
+			expect: []string{"Studio Mac isn't one of your devices yet.", "Add one of them to the other with a code from Add Device"},
 		},
 		{
 			name: "display can take control",

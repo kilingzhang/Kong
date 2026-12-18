@@ -99,7 +99,7 @@ func (h *devicesHost) TargetSupportsTailscale(serverID string) bool {
 func (h *devicesHost) CanOpenInLocalHostShell(serverID string) bool {
 	return h.a.gwMgr().CanOpenInLocalHostShell(serverID)
 }
-func (h *devicesHost) CanPairServer() bool { return h.a.canPairServer() }
+func (h *devicesHost) CanAddDevice() bool { return h.a.canAddDevice() }
 func (h *devicesHost) HasControlBackendFor(serverID string) bool {
 	return h.a.gwMgr().HasControlBackendFor(serverID)
 }
@@ -236,16 +236,8 @@ func (h *devicesHost) IngressGatewayCandidates(tx locales.Messages) []devicesui.
 	}
 	return out
 }
-func (h *devicesHost) IngressPairedClients() []kongproto.PairedClientSummary {
-	h.a.gw.Mu.RLock()
-	defer h.a.gw.Mu.RUnlock()
-	return append([]kongproto.PairedClientSummary(nil), h.a.gw.PairedClients...)
-}
-func (h *devicesHost) SetIngressPairedClients(clients []kongproto.PairedClientSummary) {
-	h.a.gw.Mu.Lock()
-	h.a.gw.PairedClients = clients
-	h.a.gw.Mu.Unlock()
-}
+func (h *devicesHost) Devices() kongproto.DevicesListOutput { return h.a.gwMgr().DevicesSnapshot() }
+func (h *devicesHost) RefreshDevicesAsync()                 { h.a.gwMgr().RefreshDevicesAsync() }
 func (h *devicesHost) IngressSwitchState() (bool, bool, string) {
 	h.a.gw.Mu.RLock()
 	defer h.a.gw.Mu.RUnlock()
@@ -343,7 +335,6 @@ func (h *devicesHost) CloudRegistrySnapshot() []devicesui.CloudRegistryHost {
 			Endpoints:       item.Endpoints,
 			IrohRelayURLs:   item.IrohRelayURLs,
 			IrohDirectAddrs: item.IrohDirectAddrs,
-			Token:           item.Token,
 			Card:            item.Card,
 		}
 	}
@@ -387,7 +378,6 @@ func (h *devicesHost) RemoteDeviceSnapshot(serverID string) (devicesui.RemoteDev
 		ServerID:       st.ServerID,
 		Status:         st.Status,
 		Draft:          st.FormState.Draft,
-		PairedClients:  append([]kongproto.PairedClientSummary(nil), st.SrvConn.PairedClients...),
 		LastErr:        st.LastErr,
 		LastErrScope:   st.FormState.LastErrScope,
 		Busy:           st.FormState.Busy,
@@ -415,20 +405,8 @@ func (h *devicesHost) ApplyRemoteServerSettings(serverID string, next kongproto.
 func (h *devicesHost) RefreshRemoteDeviceStatusAsync(serverID string, force bool) {
 	h.a.settingsCtrl().RefreshRemoteDeviceStatusAsync(serverID, force)
 }
-func (h *devicesHost) RefreshRemoteDevicePairedClientsAsync(serverID string, force bool) {
-	h.a.settingsCtrl().RefreshRemoteDevicePairedClientsAsync(serverID, force)
-}
 func (h *devicesHost) RefreshRemoteDeviceHostStatusAsync(serverID string, force bool) {
 	h.a.settingsCtrl().RefreshRemoteDeviceHostStatusAsync(serverID, force)
-}
-func (h *devicesHost) RefreshIngressPairedClientsAsync() {
-	h.a.gwMgr().RefreshIngressPairedClientsAsync()
-}
-func (h *devicesHost) RemoteServerCreatePairing(serverID string) {
-	h.a.settingsCtrl().RemoteServerCreatePairing(serverID)
-}
-func (h *devicesHost) RemoteServerRevokePairedClient(serverID, pairedID string, confirmed bool) {
-	h.a.settingsCtrl().RemoteServerRevokePairedClient(serverID, pairedID, confirmed)
 }
 func (h *devicesHost) RemoteServerSubmitTailnetSignIn(serverID, normHost, normTags, normControl, authKey string) {
 	h.a.settingsCtrl().RemoteServerSubmitTailnetSignIn(serverID, normHost, normTags, normControl, authKey)
@@ -441,9 +419,6 @@ func (h *devicesHost) RemoteServerLogoutTailscale(serverID string, confirmed boo
 }
 func (h *devicesHost) RemoteServerProbeP2P(serverID string) {
 	h.a.settingsCtrl().RemoteServerProbeP2P(serverID)
-}
-func (h *devicesHost) RemoteServerSetDevicePermissions(serverID, clientID string, view, control bool) {
-	h.a.settingsCtrl().RemoteServerSetDevicePermissions(serverID, clientID, view, control)
 }
 func (h *devicesHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	h.a.remoteDesktop().OpenHost(rec)
@@ -465,9 +440,8 @@ func toDevicesConnInfo(c serverConnState) devicesui.RemoteConnInfo {
 		Connecting:       c.Connecting,
 		Connected:        c.Connected,
 		Installing:       c.Installing,
-		AuthFailed:       c.AuthFailed,
+		Refused:          c.Refused,
 		Pinging:          c.Pinging,
-		AuthErr:          c.AuthErr,
 		LinkState:        c.LinkState,
 		LinkPath:         c.LinkPath,
 		LinkLossPermille: c.LinkLossPermille,
@@ -520,14 +494,14 @@ func (a *app) handleOpenURL(rawURL string) {
 	if a.mobileRuntime().HandleSessionDeepLink(rawURL) {
 		return
 	}
-	if _, err := kongrpc.ParsePairingCode(rawURL); err != nil {
+	if _, err := kongproto.ParseJoinLink(rawURL); err != nil {
 		return
 	}
 	if !a.winLifecycle.runtimeReady || (a.wsCtrl().IsDesktopPlatform() && a.gwMgr().RemoteHostStore() == nil) {
 		a.subsystems.pendingOpenURL = rawURL
 		return
 	}
-	a.subsystems.devices.PairRemoteHostFromInput(rawURL)
+	a.subsystems.devices.JoinWithLink(rawURL)
 }
 
 func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool) {
@@ -559,7 +533,7 @@ func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bo
 
 	var candidates []gateway.BootstrapGateway
 	for _, h := range a.cloudMesh().RegistrySnapshot() {
-		if strings.TrimSpace(h.Token) == "" || h.Card.DeviceKey() == "" || isCurrent("icloud:"+h.HostID, h.HostID) {
+		if h.Card.DeviceKey() == "" || kongproto.IsPhoneDeviceKind(h.Card.Platform) || isCurrent("icloud:"+h.HostID, h.HostID) {
 			continue
 		}
 		effState, _, _ := h.Card.EffectivePresence(now)
@@ -576,7 +550,6 @@ func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bo
 			IrohDirectAddrs: append([]string(nil), h.IrohDirectAddrs...),
 			Card:            &cardCopy,
 			Source:          "icloud",
-			Token:           h.Token,
 		})
 	}
 	if len(candidates) == 0 && store != nil {

@@ -302,8 +302,8 @@ func (r *Controller) renderRDMiniStatus(c *ui.Context, ch rdChromePalette, tx lo
 		default:
 			message = tx.RemoteDesktopStageConnecting()
 		}
-	case remoteDesktopNeedsPairing:
-		message = tx.RemoteDesktopPairingTitle()
+	case remoteDesktopNotYours:
+		message, retry = tx.DevicesNotYoursFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), st.label)), r.remoteDesktopRetryConnect
 	case remoteDesktopAppleShareAuth:
 		message = tx.RemoteDesktopAppleShareAuthTitle()
 	case remoteDesktopUnsupported:

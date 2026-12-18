@@ -15,6 +15,5 @@ type tailnetBackend interface {
 	Close()
 	Authorize(context.Context, string) (kongproto.Principal, error)
 	DiscoverPeers(context.Context) ([]kongproto.DiscoveredHost, error)
-	RequestToken(ctx context.Context, addrs []string) (string, error)
 	RefreshAddresses() error
 }

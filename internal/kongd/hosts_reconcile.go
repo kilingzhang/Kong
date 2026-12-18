@@ -56,11 +56,11 @@ func (hs *hostStore) applyNodeCard(card kongproto.NodeCard) (bool, kongproto.Hos
 	if err := hs.saveRecordsLocked(records); err != nil {
 		return false, kongproto.HostsListOutput{}
 	}
-	publicHash := computeHostsHash(redactHostsForCaller(records, false))
+	publicHash := computeHostsHash(cloneHostRecords(records))
 	changed := publicHash != hs.lastHash
 	hs.lastHash = publicHash
 	return changed, kongproto.HostsListOutput{
-		Hosts: redactHostsForCaller(records, false),
+		Hosts: cloneHostRecords(records),
 		Hash:  publicHash,
 	}
 }
@@ -119,7 +119,9 @@ func uniqueICloudPeerLabel(desired string, hostID string, existing []kongproto.H
 	return fmt.Sprintf("%s (%s)", base, randomHex(4))
 }
 
-func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, selfHostID string, optedOut map[string]bool) (bool, kongproto.HostsListOutput) {
+// reconcileICloudPeers keeps one record for every computer of this iCloud
+// account. Phones and tablets get none: they dial the computers.
+func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, selfHostID string) (bool, kongproto.HostsListOutput) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
@@ -150,9 +152,6 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		if hid == "" || hidLower == selfLower {
 			continue
 		}
-		if optedOut != nil && optedOut[hidLower] {
-			continue
-		}
 		var card kongproto.NodeCard
 		if err := json.Unmarshal([]byte(entry.NodeCardJSON), &card); err != nil {
 			continue
@@ -162,7 +161,7 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		}
 		card = card.Normalized()
 		key := card.DeviceKey()
-		if key == "" {
+		if key == "" || kongproto.IsPhoneDeviceKind(card.Platform) {
 			continue
 		}
 		prev, hadPrev := existingICloudByHost[strings.ToLower(card.HostID)]
@@ -170,9 +169,8 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		// the tailnet) before iCloud introduced it, that record takes over, so
 		// its ID, name, and settings stay as they were. A computer that was
 		// already saved twice becomes one record here.
-		adopted := false
 		if i := indexOfSameMachineRecord(kept, card.HostID, key); i >= 0 {
-			prev, hadPrev, adopted = kept[i], true, true
+			prev, hadPrev = kept[i], true
 			kept = slices.Delete(kept, i, i+1)
 		}
 		id := "host:peer-" + strings.TrimPrefix(card.HostID, "hostid:")
@@ -195,17 +193,6 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			}
 		}
 		label := uniqueICloudPeerLabel(desiredLabel, card.HostID, kept, id)
-		token := strings.TrimSpace(entry.AccessToken)
-		if adopted && token == "" && sameIdentity {
-			token = prev.Token
-		}
-
-		authFailed := false
-		authErr := ""
-		if sameIdentity && prev.AuthFailed && prev.Token == token {
-			authFailed = true
-			authErr = prev.AuthError
-		}
 		cardCopy := card
 		rec := kongproto.HostRecord{
 			ID:              id,
@@ -214,10 +201,7 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
 			IrohRelayURLs:   slices.Clone(card.Channels.P2P.RelayURLs),
 			IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
-			Token:           token,
 			Disabled:        hadPrev && prev.Disabled,
-			AuthFailed:      authFailed,
-			AuthError:       authErr,
 			Card:            &cardCopy,
 			Source:          "icloud",
 			RegistryManaged: true,
@@ -231,8 +215,6 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 			rec.AppleShareUser = prev.AppleShareUser
 			if sameIdentity {
 				rec.RegistryAccount = prev.RegistryAccount
-				rec.RegistryCredentialVersion = prev.RegistryCredentialVersion
-				rec.RegistryCredentialIssuedAtUnix = prev.RegistryCredentialIssuedAtUnix
 			}
 		}
 		kept = append(kept, rec)
@@ -252,19 +234,19 @@ func (hs *hostStore) reconcileICloudPeers(entries []applecloud.CloudNodeEntry, s
 		if icloudHeartbeatAdvanced(existingICloudByHost, kept) {
 			_ = hs.saveRecordsLocked(kept)
 		}
-		publicHash := computeHostsHash(redactHostsForCaller(kept, false))
+		publicHash := computeHostsHash(cloneHostRecords(kept))
 		return false, kongproto.HostsListOutput{
-			Hosts: redactHostsForCaller(kept, false),
+			Hosts: cloneHostRecords(kept),
 			Hash:  publicHash,
 		}
 	}
 	if err := hs.saveRecordsLocked(kept); err != nil {
 		return false, kongproto.HostsListOutput{}
 	}
-	publicHash := computeHostsHash(redactHostsForCaller(kept, false))
+	publicHash := computeHostsHash(cloneHostRecords(kept))
 	hs.lastHash = publicHash
 	return true, kongproto.HostsListOutput{
-		Hosts: redactHostsForCaller(kept, false),
+		Hosts: cloneHostRecords(kept),
 		Hash:  publicHash,
 	}
 }
@@ -290,18 +272,14 @@ func icloudHeartbeatAdvanced(prevByHost map[string]kongproto.HostRecord, next []
 	return false
 }
 
-func (hs *hostStore) clearICloudPeers() (bool, kongproto.HostsListOutput) {
-	return hs.reconcileICloudPeers(nil, "", nil)
-}
-
 func isTailscaleAutoMeshRecord(r kongproto.HostRecord) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Source), "tailscale") && r.RegistryManaged
 }
 
-// reconcileTailscalePeers saves the devices the tailnet introduced: each
-// with its device key and the card it introduced itself with. Tokens are
-// fetched afterwards (ensureTailnetTokens); a record keeps its token.
-func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHost, selfHostID string, optedOut map[string]bool) (bool, kongproto.HostsListOutput) {
+// reconcileTailscalePeers keeps a record for every Kong computer the tailnet
+// shows, with its device key and the card it introduced itself with.
+// Whether it is one of the user's devices is the devices list's decision.
+func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHost, selfHostID string) (bool, kongproto.HostsListOutput) {
 	if len(discovered) == 0 {
 		return false, kongproto.HostsListOutput{}
 	}
@@ -331,9 +309,6 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 		if hid == "" || hidLower == selfLower || raw.Card == nil || !kongproto.IsIrohEndpointID(key) {
 			continue
 		}
-		if optedOut != nil && optedOut[hidLower] {
-			continue
-		}
 		card := raw.Card.Normalized()
 		if card.HostID == "" {
 			card.HostID = hid
@@ -355,12 +330,6 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 			next.Card = &card
 			next.Source = "tailscale"
 			next.RegistryManaged = true
-			if recordDeviceKey(prev) != key {
-				// Another installation on that machine: its token is not ours.
-				next.Token = ""
-				next.AuthFailed = false
-				next.AuthError = ""
-			}
 			if computeHostsHash([]kongproto.HostRecord{next}) != computeHostsHash([]kongproto.HostRecord{prev}) {
 				next.UpdatedAt = nowRFC
 			}
@@ -396,60 +365,57 @@ func (hs *hostStore) reconcileTailscalePeers(discovered []kongproto.DiscoveredHo
 
 	nextAllHash := computeHostsHash(existing)
 	if nextAllHash == prevAllHash {
-		publicHash := computeHostsHash(redactHostsForCaller(existing, false))
+		publicHash := computeHostsHash(cloneHostRecords(existing))
 		return false, kongproto.HostsListOutput{
-			Hosts: redactHostsForCaller(existing, false),
+			Hosts: cloneHostRecords(existing),
 			Hash:  publicHash,
 		}
 	}
 	if err := hs.saveRecordsLocked(existing); err != nil {
 		return false, kongproto.HostsListOutput{}
 	}
-	publicHash := computeHostsHash(redactHostsForCaller(existing, false))
+	publicHash := computeHostsHash(cloneHostRecords(existing))
 	hs.lastHash = publicHash
 	return true, kongproto.HostsListOutput{
-		Hosts: redactHostsForCaller(existing, false),
+		Hosts: cloneHostRecords(existing),
 		Hash:  publicHash,
 	}
 }
 
-// applyTailnetToken stores the token a tailnet device issued to this server.
-func (hs *hostStore) applyTailnetToken(hostID, token string) (bool, kongproto.HostsListOutput) {
-	hid := strings.TrimSpace(hostID)
-	tok := strings.TrimSpace(token)
-	if hid == "" || tok == "" {
+// relabelDevice gives the records of a device of the user's devices the
+// name the list holds for it, so a rename on any device shows on every one.
+// An SSH record is another road to a computer and keeps its own label.
+func (hs *hostStore) relabelDevice(key, name string) (bool, kongproto.HostsListOutput) {
+	key = strings.ToLower(strings.TrimSpace(key))
+	name = strings.TrimSpace(name)
+	if key == "" || name == "" {
 		return false, kongproto.HostsListOutput{}
 	}
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
-	records, err := hs.loadRecordsLocked()
+	existing, err := hs.loadRecordsLocked()
 	if err != nil {
 		return false, kongproto.HostsListOutput{}
 	}
-	idx := -1
-	for i, r := range records {
-		if strings.EqualFold(strings.TrimSpace(r.HostID), hid) && strings.EqualFold(strings.TrimSpace(r.Source), "tailscale") {
-			idx = i
-			break
+	changed := false
+	for i, r := range existing {
+		if recordDeviceKey(r) != key || peerSourceForHostRecord(r) == "ssh" || r.Label == name {
+			continue
 		}
+		r.Label = name
+		if err := hs.upsertRecordLocked(r); err != nil {
+			return false, kongproto.HostsListOutput{}
+		}
+		existing[i] = r
+		changed = true
 	}
-	if idx < 0 {
+	if !changed {
 		return false, kongproto.HostsListOutput{}
 	}
-	rec := records[idx]
-	rec.Token = tok
-	rec.AuthFailed = false
-	rec.AuthError = ""
-	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	records[idx] = rec
-	if err := hs.saveRecordsLocked(records); err != nil {
-		return false, kongproto.HostsListOutput{}
-	}
-	publicHash := computeHostsHash(redactHostsForCaller(records, false))
-	changed := publicHash != hs.lastHash
+	publicHash := computeHostsHash(cloneHostRecords(existing))
 	hs.lastHash = publicHash
-	return changed, kongproto.HostsListOutput{
-		Hosts: redactHostsForCaller(records, false),
+	return true, kongproto.HostsListOutput{
+		Hosts: cloneHostRecords(existing),
 		Hash:  publicHash,
 	}
 }
@@ -466,31 +432,31 @@ func (hs *hostStore) clearTailscalePeers() (bool, kongproto.HostsListOutput) {
 
 	kept := make([]kongproto.HostRecord, 0, len(existing))
 	for _, r := range existing {
-		if isTailscaleAutoMeshRecord(r) && strings.TrimSpace(r.Token) == "" {
+		if isTailscaleAutoMeshRecord(r) {
 			continue
 		}
 		kept = append(kept, r)
 	}
 	nextAllHash := computeHostsHash(kept)
 	if nextAllHash == prevAllHash {
-		publicHash := computeHostsHash(redactHostsForCaller(kept, false))
+		publicHash := computeHostsHash(cloneHostRecords(kept))
 		return false, kongproto.HostsListOutput{
-			Hosts: redactHostsForCaller(kept, false),
+			Hosts: cloneHostRecords(kept),
 			Hash:  publicHash,
 		}
 	}
 	if err := hs.saveRecordsLocked(kept); err != nil {
 		return false, kongproto.HostsListOutput{}
 	}
-	publicHash := computeHostsHash(redactHostsForCaller(kept, false))
+	publicHash := computeHostsHash(cloneHostRecords(kept))
 	hs.lastHash = publicHash
 	return true, kongproto.HostsListOutput{
-		Hosts: redactHostsForCaller(kept, false),
+		Hosts: cloneHostRecords(kept),
 		Hash:  publicHash,
 	}
 }
 
-func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, kongproto.HostsListOutput, bool, error) {
+func (hs *hostStore) remove(id, label string) (bool, kongproto.HostsListOutput, bool, error) {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
@@ -514,9 +480,9 @@ func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, kongpr
 		}
 	}
 	if target == nil {
-		publicHash := computeHostsHash(redactHostsForCaller(records, false))
+		publicHash := computeHostsHash(cloneHostRecords(records))
 		return false, kongproto.HostsListOutput{
-			Hosts: redactHostsForCaller(records, includeSecrets),
+			Hosts: cloneHostRecords(records),
 			Hash:  publicHash,
 		}, false, nil
 	}
@@ -534,12 +500,12 @@ func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, kongpr
 		return false, kongproto.HostsListOutput{}, false, err
 	}
 
-	publicHash := computeHostsHash(redactHostsForCaller(nextRecords, false))
+	publicHash := computeHostsHash(cloneHostRecords(nextRecords))
 	changed := publicHash != hs.lastHash
 	hs.lastHash = publicHash
 
 	return true, kongproto.HostsListOutput{
-		Hosts: redactHostsForCaller(nextRecords, includeSecrets),
+		Hosts: cloneHostRecords(nextRecords),
 		Hash:  publicHash,
 	}, changed, nil
 }
@@ -547,12 +513,12 @@ func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, kongpr
 // PutHostRecordInStateDir inserts or updates a HostRecord in <StateDir>/kong.db.
 func PutHostRecordInStateDir(stateDir string, rec kongproto.HostRecord) (kongproto.HostRecord, error) {
 	hs := newHostStore(stateDir)
-	saved, _, _, err := hs.put(rec, true)
+	saved, _, _, err := hs.put(rec)
 	return saved, err
 }
 
 // LoadEffectiveHostRecords loads host records from <StateDir>/kong.db.
-func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]kongproto.HostRecord, error) {
+func LoadEffectiveHostRecords(stateDir string) ([]kongproto.HostRecord, error) {
 	if stateDir == "" {
 		var err error
 		stateDir, err = pathfmt.DefaultStateDir()
@@ -561,7 +527,7 @@ func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]kongproto
 		}
 	}
 	hs := newHostStore(stateDir)
-	out, err := hs.list(includeSecrets)
+	out, err := hs.list()
 	if err != nil {
 		return nil, err
 	}
@@ -589,7 +555,7 @@ func LookupHostRecord(stateDir, selector string) (kongproto.HostRecord, bool, er
 		}
 	}
 	hs := newHostStore(stateDir)
-	out, err := hs.list(true)
+	out, err := hs.list()
 	if err != nil {
 		return kongproto.HostRecord{}, false, err
 	}
@@ -605,7 +571,6 @@ func LookupHostRecord(stateDir, selector string) (kongproto.HostRecord, bool, er
 // HostCandidate describes one resolved endpoint for a host selector.
 type HostCandidate struct {
 	Endpoint string
-	Token    string
 	SSHAgent string
 	HostID   string
 	// Card gives the roads to the host's device link.
@@ -647,7 +612,6 @@ func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 	for _, ep := range endpoints {
 		out = append(out, HostCandidate{
 			Endpoint: ep,
-			Token:    h.Token,
 			SSHAgent: h.SSHAgent,
 			HostID:   h.HostID,
 			Card:     &card,
@@ -658,10 +622,10 @@ func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 
 // ResolveHostSelector resolves a CLI `-S <label|endpoint>` or `KONG_SERVER` selector
 // against `<StateDir>/kong.db` when it is not already an explicit scheme URL.
-func ResolveHostSelector(stateDir, selector string) (endpoint string, token string, sshAgent string, err error) {
+func ResolveHostSelector(stateDir, selector string) (endpoint string, sshAgent string, err error) {
 	candidates, err := ResolveHostCandidates(stateDir, selector)
 	if err != nil || len(candidates) == 0 {
-		return "", "", "", err
+		return "", "", err
 	}
-	return candidates[0].Endpoint, candidates[0].Token, candidates[0].SSHAgent, nil
+	return candidates[0].Endpoint, candidates[0].SSHAgent, nil
 }

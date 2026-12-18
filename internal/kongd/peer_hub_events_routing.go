@@ -472,9 +472,7 @@ func (s *Server) IsLocalNodeID(nodeID string) bool {
 
 func isPrincipalLocalOnlyMethod(method string) bool {
 	m := strings.TrimSpace(method)
-	if m == "server.stop" ||
-		m == "management.pairing.mint" ||
-		m == "management.pairing.update" {
+	if m == "server.stop" {
 		return true
 	}
 	if strings.HasPrefix(m, "creation.") {
@@ -868,8 +866,7 @@ func (h *peerHub) meshNodesSnapshot(includeSelfLocalFlag, includeHeavyData, incl
 			PresenceReason:       p.presence.reason,
 			LastSeenAtMs:         p.presence.lastSeenMs,
 			Dormant:              p.presence.dormant,
-			AuthFailed:           p.authFailed,
-			AuthError:            p.authError,
+			Refused:              p.refused,
 			LastError:            p.lastError,
 			Endpoints:            slices.Clone(p.record.Endpoints),
 			IrohRelayURLs:        slices.Clone(p.record.IrohRelayURLs),
@@ -902,7 +899,7 @@ func (h *peerHub) pruneSelfHostRecords(ids []string) {
 	var lastList kongproto.HostsListOutput
 	anyChanged := false
 	for _, id := range ids {
-		removed, listOut, changed, err := h.server.transports.hosts.remove(id, "", true)
+		removed, listOut, changed, err := h.server.transports.hosts.remove(id, "")
 		if err == nil && removed && changed {
 			lastList = listOut
 			anyChanged = true

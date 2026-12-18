@@ -43,12 +43,9 @@ func TestTaskDeviceSelectionAcrossPairedServers(t *testing.T) {
 		t.Fatalf("worker did not report its normalized labels and hardware: %+v", card)
 	}
 	const peerID = "host:build-worker"
-	credential, _, err := workerClient.MintPairedClient(ctx, "placement test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = localClient.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: kongproto.HostRecord{
-		ID: peerID, Label: "Build worker", Endpoints: []string{deviceEndpoint(workerCard)}, Card: &workerCard, Token: credential,
+	makeTestDevices(t, local, worker)
+	_, err := localClient.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: kongproto.HostRecord{
+		ID: peerID, Label: "Build worker", Endpoints: []string{deviceEndpoint(workerCard)}, Card: &workerCard,
 	}})
 	if err != nil {
 		t.Fatal(err)

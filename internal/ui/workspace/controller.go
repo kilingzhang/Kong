@@ -512,7 +512,7 @@ type Host interface {
 	MobileOpenRemoteDesktopHost(hostID string, viewMode string)
 	MobileToggleRemoteDesktopPiP(sessionKey string)
 	MobileDisconnectRemoteDesktop(sessionKey string)
-	MobileOpenPairHostEntry()
+	MobileOpenJoinEntry()
 	MobileOpenConnectionsMonitor()
 	MobileUserProjects() []agentproto.Project
 	MobileVisibleSessions() []agentproto.Session

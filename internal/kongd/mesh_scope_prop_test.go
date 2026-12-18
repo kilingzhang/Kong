@@ -138,20 +138,17 @@ func (b *propMeshBackend) FetchNodeCards(context.Context, string, bool) ([]apple
 // propRegistrarModel is what an observer who knows the true account identity
 // expects the registrar to remember.
 type propRegistrarModel struct {
-	hasAccount       bool
-	account          int
-	heldLegacy       bool // the remembered scope string is the legacy form
-	signedOutRevoked bool
-	published        bool
-	lastSig          string
+	hasAccount bool
+	account    int
+	heldLegacy bool // the remembered scope string is the legacy form
+	published  bool
 }
 
 type propRegistrarHarness struct {
-	reg        *meshRegistrar
-	backend    *propMeshBackend
-	events     []string
-	revokeFail bool
-	model      propRegistrarModel
+	reg     *meshRegistrar
+	backend *propMeshBackend
+	events  []string
+	model   propRegistrarModel
 }
 
 func newPropRegistrarHarness() *propRegistrarHarness {
@@ -160,18 +157,11 @@ func newPropRegistrarHarness() *propRegistrarHarness {
 	h.reg = newMeshRegistrar(
 		h.backend,
 		"hostid:self",
-		func(_ context.Context, scope string) (applecloud.CloudNodeEntry, string, error) {
-			h.events = append(h.events, "build:"+scope)
-			return applecloud.CloudNodeEntry{HostID: "hostid:self", NodeCardJSON: "{}"}, "sig:" + scope, nil
+		func(context.Context) (applecloud.CloudNodeEntry, string, error) {
+			h.events = append(h.events, "build")
+			return applecloud.CloudNodeEntry{HostID: "hostid:self", NodeCardJSON: "{}"}, "sig", nil
 		},
 		nil,
-		func(_ context.Context, next string) error {
-			h.events = append(h.events, "revoke:"+next)
-			if h.revokeFail {
-				return errors.New("revoke failed")
-			}
-			return nil
-		},
 	)
 	// A frozen clock keeps the heartbeat republish out of the picture.
 	frozen := time.Unix(1_700_000_000, 0)
@@ -192,7 +182,6 @@ func (h *propRegistrarHarness) count(prefix string) int {
 func (h *propRegistrarHarness) observeAvailable(t *rapid.T) {
 	account := rapid.IntRange(1, 3).Draw(t, "account")
 	form := propScopeForm(rapid.IntRange(0, 2).Draw(t, "form"))
-	h.revokeFail = rapid.IntRange(0, 5).Draw(t, "revoke_fails") == 0
 
 	status := applecloud.AccountStatus{State: "available"}
 	switch form {
@@ -204,86 +193,46 @@ func (h *propRegistrarHarness) observeAvailable(t *rapid.T) {
 	case propScopeFormLegacyOnly:
 		status.AccountScope = propAccountLegacyScope(account)
 	}
-	reported := status.AccountScope
 	status.AccountScope = propPadScope(t, status.AccountScope, "scope")
 	h.backend.status, h.backend.statusErr = status, nil
 
 	m := h.model
 	// The registrar can prove "same account" only when the remembered string
-	// reappears in the status; every other case must fail closed.
+	// reappears in the status; every other case counts as another account.
 	provablySame := m.hasAccount && m.account == account &&
 		((!m.heldLegacy && form != propScopeFormLegacyOnly) ||
 			(m.heldLegacy && form != propScopeFormCurrentOnly))
-	wantRevoke := m.hasAccount && !provablySame
-	if m.hasAccount && m.account != account && !wantRevoke {
-		t.Fatalf("model bug: account switch must always demand a revoke")
+	if m.hasAccount && m.account != account && provablySame {
+		t.Fatalf("model bug: an account switch can never look like the same account")
 	}
 
 	h.events = h.events[:0]
-	err, _ := h.reg.syncOnce(context.Background(), false)
-
-	if got := h.count("revoke:"); wantRevoke != (got == 1) || got > 1 {
-		t.Fatalf("held account=%d(legacy=%v, has=%v) observed account=%d form=%d: revoke calls=%d want revoke=%v (events %v)",
-			m.account, m.heldLegacy, m.hasAccount, account, form, got, wantRevoke, h.events)
-	}
-	if wantRevoke && h.revokeFail {
-		if err == nil {
-			t.Fatalf("a failed revoke must surface as an error")
-		}
-		if h.count("build:") != 0 || h.count("put:") != 0 {
-			t.Fatalf("published under the new account although revoking the old one failed: %v", h.events)
-		}
-		return // nothing may change: the next cycle has to revoke again
-	}
-	if err != nil {
+	if err, _ := h.reg.syncOnce(context.Background(), false); err != nil {
 		t.Fatalf("syncOnce: %v", err)
 	}
-	if wantRevoke {
-		if h.events[0] != "revoke:"+reported {
-			t.Fatalf("revoke must come first and name the new scope %q: %v", reported, h.events)
-		}
-		m.published, m.lastSig = false, ""
+	if h.count("build") != 1 {
+		t.Fatalf("node card must be built exactly once: %v", h.events)
 	}
-	if h.count("build:"+reported) != 1 || h.count("build:") != 1 {
-		t.Fatalf("node card must be built exactly once for the reported scope %q: %v", reported, h.events)
-	}
-	wantPut := !m.published || m.lastSig != "sig:"+reported
+	wantPut := !m.published || !provablySame
 	if wantPut != (h.count("put:") == 1) {
-		t.Fatalf("publish mismatch: want put=%v, events %v", wantPut, h.events)
+		t.Fatalf("held account=%d(legacy=%v, has=%v) observed account=%d form=%d: want put=%v, events %v",
+			m.account, m.heldLegacy, m.hasAccount, account, form, wantPut, h.events)
 	}
 	h.model = propRegistrarModel{
-		hasAccount: true, account: account, heldLegacy: form == propScopeFormLegacyOnly,
-		published: true, lastSig: "sig:" + reported,
+		hasAccount: true, account: account, heldLegacy: form == propScopeFormLegacyOnly, published: true,
 	}
 }
 
 func (h *propRegistrarHarness) observeSignedOut(t *rapid.T) {
-	h.revokeFail = rapid.IntRange(0, 5).Draw(t, "revoke_fails") == 0
 	h.backend.status, h.backend.statusErr = applecloud.AccountStatus{State: "signed_out"}, nil
-	wantRevoke := !h.model.signedOutRevoked
-
 	h.events = h.events[:0]
-	err, _ := h.reg.syncOnce(context.Background(), false)
-
-	if got := h.count("revoke:"); wantRevoke != (got == 1) || got > 1 {
-		t.Fatalf("signed out: revoke calls=%d want revoke=%v (events %v)", got, wantRevoke, h.events)
-	}
-	if h.count("build:") != 0 || h.count("put:") != 0 {
-		t.Fatalf("signed out: nothing may be published: %v", h.events)
-	}
-	if wantRevoke && h.revokeFail {
-		if err == nil {
-			t.Fatalf("a failed revoke must surface as an error")
-		}
-		return
-	}
-	if err != nil {
+	if err, _ := h.reg.syncOnce(context.Background(), false); err != nil {
 		t.Fatalf("syncOnce: %v", err)
 	}
-	if wantRevoke && h.events[0] != "revoke:" {
-		t.Fatalf("sign-out revoke must carry an empty next scope: %v", h.events)
+	if len(h.events) != 0 {
+		t.Fatalf("signed out: nothing may be built or published: %v", h.events)
 	}
-	h.model = propRegistrarModel{signedOutRevoked: true}
+	h.model = propRegistrarModel{}
 }
 
 func (h *propRegistrarHarness) observeUnusable(t *rapid.T) {
@@ -298,7 +247,7 @@ func (h *propRegistrarHarness) observeUnusable(t *rapid.T) {
 	h.events = h.events[:0]
 	err, retry := h.reg.syncOnce(context.Background(), false)
 	if len(h.events) != 0 {
-		t.Fatalf("status %q must not revoke, build or publish: %v", kind, h.events)
+		t.Fatalf("status %q must not build or publish: %v", kind, h.events)
 	}
 	if wantErr := kind == "error" || kind == "blank_scope"; wantErr != (err != nil) {
 		t.Fatalf("status %q: err=%v", kind, err)
@@ -310,12 +259,11 @@ func (h *propRegistrarHarness) observeUnusable(t *rapid.T) {
 	// forget which account it last published for.
 }
 
-// State machine over iCloud account observations. Rules: the paired-device
-// credential is revoked exactly when the Apple Account really changed (or on
-// the first sign-out), never when the same account merely changes scope form
-// (617a889e), a failed revoke blocks publishing and is retried, and outages
-// neither revoke nor forget the remembered account.
-func TestProp_MeshRegistrarRevokesExactlyOnAccountChange(t *testing.T) {
+// State machine over iCloud account observations. Rules: the card is
+// published again exactly when the Apple Account really changed (or after a
+// sign-out), never when the same account merely changes scope form
+// (617a889e), and outages neither publish nor forget the account.
+func TestProp_MeshRegistrarRepublishesExactlyOnAccountChange(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		h := newPropRegistrarHarness()
 		t.Repeat(map[string]func(*rapid.T){

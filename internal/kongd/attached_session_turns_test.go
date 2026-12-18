@@ -132,19 +132,16 @@ func newAttachedPairRunning(t *testing.T, ctx context.Context, engine string) at
 		return cli
 	}
 	hostRPC, runnerRPC := connect(hostDir), connect(runnerDir)
-	link := func(from, to *kongrpc.Client, card kongproto.NodeCard) {
-		token, _, err := to.MintPairedClient(ctx, card.HostID)
-		if err != nil {
-			t.Fatal(err)
-		}
+	makeTestDevices(t, host, runner)
+	link := func(from *kongrpc.Client, card kongproto.NodeCard) {
 		if _, err := from.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
-			Host: kongproto.HostRecord{ID: card.HostID, Label: card.HostID, Endpoints: []string{deviceEndpoint(card)}, Card: &card, Token: token},
+			Host: kongproto.HostRecord{ID: card.HostID, Label: card.HostID, Endpoints: []string{deviceEndpoint(card)}, Card: &card},
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	link(hostRPC, runnerRPC, runnerCard)
-	link(runnerRPC, hostRPC, hostCard)
+	link(hostRPC, runnerCard)
+	link(runnerRPC, hostCard)
 	eventually(t, "the two servers to link", func() bool {
 		_, there := host.transports.peerHub.PeerClient(runnerCard.HostID)
 		_, back := runner.transports.peerHub.PeerClient(hostCard.HostID)
@@ -163,7 +160,7 @@ func newAttachedPairRunning(t *testing.T, ctx context.Context, engine string) at
 				callInto(t, ctx, hostRPC, "hosts.remove", kongproto.HostsRemoveInput{ID: h.ID}, nil)
 			}
 		},
-		link: func() { link(hostRPC, runnerRPC, runnerCard) },
+		link: func() { link(hostRPC, runnerCard) },
 	}
 }
 

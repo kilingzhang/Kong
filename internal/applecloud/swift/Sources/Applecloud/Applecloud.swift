@@ -31,7 +31,6 @@ private let ckKindNodeCard = "node_card"
 struct CachedMeshNodeRecord: Codable, Sendable, Equatable {
     var hostID: String
     var nodeCardJSON: String
-    var accessToken: String
     var updatedAtMs: Int64
 }
 
@@ -44,7 +43,7 @@ enum CloudKitMeshFetchError: Error, Sendable {
 }
 
 private struct CloudKitMeshCacheSnapshot: Codable, Sendable {
-    static let currentVersion = 3
+    static let currentVersion = 4
 
     var version: Int
     var accountScope: String
@@ -287,7 +286,6 @@ func decodeMeshNodeRecord(_ record: CKRecord) -> CachedMeshNodeRecord? {
         decoded.hostID = fallbackHostID
     }
     decoded.nodeCardJSON = decoded.nodeCardJSON.trimmingCharacters(in: .whitespacesAndNewlines)
-    decoded.accessToken = decoded.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !decoded.hostID.isEmpty, !decoded.nodeCardJSON.isEmpty else { return nil }
     return decoded
 }
@@ -564,7 +562,6 @@ final class AppleCloudService: Service {
         let item = CachedMeshNodeRecord(
             hostID: hostID,
             nodeCardJSON: cardJSON,
-            accessToken: entry.accessToken.trimmingCharacters(in: .whitespacesAndNewlines),
             updatedAtMs: entry.updatedAtMs
         )
         try await CloudKitMeshStore.shared.putNode(item, accountScope: scope)
@@ -591,7 +588,6 @@ final class AppleCloudService: Service {
             out.append(CloudNodeEntry(
                 hostID: item.hostID,
                 nodeCardJSON: item.nodeCardJSON,
-                accessToken: item.accessToken,
                 updatedAtMs: item.updatedAtMs
             ))
         }
@@ -1298,7 +1294,7 @@ private func defaultAccountScopeCacheURL() -> URL? {
 // Keeps the CloudKit user-record scope stable across transient CloudKit outages.
 // Never returns the raw ubiquity token hash as `accountScope`: mixing two
 // different hash spaces for the same Apple Account would look like an account
-// switch and trigger credential revocation and peer deletion.
+// switch and make the device forget the account's zone.
 actor AccountScopeCache {
     static let shared = AccountScopeCache(
         cacheURL: defaultAccountScopeCacheURL(),

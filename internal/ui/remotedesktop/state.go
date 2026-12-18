@@ -18,7 +18,6 @@ type rdConnTargetState struct {
 	embeddedRPBlockID   string
 	embeddedSurfaceID   string
 	barScroll           ui.ScrollState
-	pairingBusy         bool
 }
 
 type rdDecoderSurfaceState struct {

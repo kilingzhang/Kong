@@ -8,6 +8,7 @@ import (
 	"kong/internal/pathfmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,9 +59,10 @@ type Runtime struct {
 	LocalAgentIndex             agentproto.IndexSnapshot
 	ArchivedLoaded              map[string]bool
 	ArchivedLoading             map[string]bool
-	PairedClients               []kongproto.PairedClientSummary
-	PairedFetchSeq              uint64
-	BootstrapStore              *BootstrapGatewayStore
+	// Devices is the connected server's copy of the user's devices list.
+	Devices         kongproto.DevicesListOutput
+	DevicesFetchSeq uint64
+	BootstrapStore  *BootstrapGatewayStore
 	// MobileIngress keeps the phone's session with its selected computer.
 	MobileIngress    *mobileIngress
 	IngressGatewayID string
@@ -328,7 +330,7 @@ func (g *Manager) ApplyConnectedGateway(gw Client, boot kongrpc.BootstrapOutput,
 	} else if len(boot.MeshNodes) == 0 {
 		g.SyncRemoteHostsFromLocalServer()
 	}
-	g.RefreshIngressPairedClientsAsync()
+	g.RefreshDevicesAsync()
 	g.FlushServerEdits()
 	g.profileSync().FlushPending()
 	g.host.OnGatewayConnectedFlush()
@@ -375,7 +377,7 @@ func (g *Manager) ApplyResetBootstrap(boot kongrpc.BootstrapOutput) {
 		}
 		g.host.SyncLiveActivityTokensToAllServers()
 	}
-	g.RefreshIngressPairedClientsAsync()
+	g.RefreshDevicesAsync()
 	g.FlushServerEdits()
 	g.profileSync().FlushPending()
 	g.host.OnGatewayConnectedFlush()
@@ -383,38 +385,62 @@ func (g *Manager) ApplyResetBootstrap(boot kongrpc.BootstrapOutput) {
 	g.host.InvalidateAllWindows()
 }
 
-func (g *Manager) RefreshIngressPairedClientsAsync() {
+// RefreshDevicesAsync fetches the connected server's devices list.
+func (g *Manager) RefreshDevicesAsync() {
 	if g == nil || !g.HasControlBackendFor(LocalServerID) {
 		return
 	}
 	gen := g.srv.Gen
 	g.rt.Mu.Lock()
-	g.rt.PairedFetchSeq++
-	seq := g.rt.PairedFetchSeq
+	g.rt.DevicesFetchSeq++
+	seq := g.rt.DevicesFetchSeq
 	g.rt.Mu.Unlock()
 	go func() {
-		ctx := context.Background()
-		var out struct {
-			Clients []kongproto.PairedClientSummary `json:"clients"`
-		}
-		if err := g.CallServerNode(ctx, LocalServerID, "management.pairing.list", nil, &out); err != nil {
+		var out kongproto.DevicesListOutput
+		if err := g.CallServerNode(context.Background(), LocalServerID, kongproto.DevicesListMethod, nil, &out); err != nil {
 			return
 		}
-		g.RunHubUIUpdate(func() {
-			if g.srv.Gen != gen {
-				return
-			}
-			g.rt.Mu.Lock()
-			changed := g.rt.PairedFetchSeq == seq && !reflect.DeepEqual(g.rt.PairedClients, out.Clients)
-			if changed {
-				g.rt.PairedClients = out.Clients
-			}
-			g.rt.Mu.Unlock()
-			if changed {
-				g.host.InvalidateAllWindows()
-			}
-		})
+		g.RunHubUIUpdate(func() { g.applyDevicesList(gen, seq, out) })
 	}()
+}
+
+// ApplyDevicesChanged takes the list a devices_changed event carries.
+func (g *Manager) ApplyDevicesChanged(out kongproto.DevicesListOutput) {
+	if g == nil {
+		return
+	}
+	g.rt.Mu.Lock()
+	g.rt.DevicesFetchSeq++
+	seq := g.rt.DevicesFetchSeq
+	g.rt.Mu.Unlock()
+	g.applyDevicesList(g.srv.Gen, seq, out)
+}
+
+func (g *Manager) applyDevicesList(gen, seq uint64, out kongproto.DevicesListOutput) {
+	if g.srv.Gen != gen {
+		return
+	}
+	g.rt.Mu.Lock()
+	changed := g.rt.DevicesFetchSeq == seq && !reflect.DeepEqual(g.rt.Devices, out)
+	if changed {
+		g.rt.Devices = out
+	}
+	g.rt.Mu.Unlock()
+	if changed {
+		g.host.InvalidateAllWindows()
+	}
+}
+
+// DevicesSnapshot returns a copy of the connected server's devices list.
+func (g *Manager) DevicesSnapshot() kongproto.DevicesListOutput {
+	if g == nil || g.rt == nil {
+		return kongproto.DevicesListOutput{}
+	}
+	g.rt.Mu.RLock()
+	defer g.rt.Mu.RUnlock()
+	out := g.rt.Devices
+	out.Devices = slices.Clone(out.Devices)
+	return out
 }
 
 func (g *Manager) BootstrapStore() *BootstrapGatewayStore {

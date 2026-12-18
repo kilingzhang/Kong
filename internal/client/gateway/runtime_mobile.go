@@ -35,7 +35,7 @@ func (g *Manager) StartServerRuntime() {
 	g.InitClientCache()
 	g.host.MaybeOpenOnboardingAfterBootstrap(true)
 	g.StartMobileIngress(false)
-	g.host.PairPendingMobileURLIfAny()
+	g.host.JoinPendingMobileLinkIfAny()
 }
 
 func (g *Manager) resolveMobileBootstrapGateway(ctx context.Context, store *BootstrapGatewayStore) (BootstrapGateway, bool) {
@@ -161,13 +161,12 @@ func (g *Manager) StartMobileIngress(manualRetry bool) {
 					})
 					return
 				}
-				prev.kick(true)
+				prev.kick()
 			}
 			return
 		}
 		switchedGateway := prev != nil
-		paused := gw.AuthFailed && !manualRetry
-		ing := newMobileIngress(g, store, gw, clientLabel, paused)
+		ing := newMobileIngress(g, store, gw, clientLabel)
 		g.rt.MobileIngress = ing
 		g.rt.IngressGatewayID = gw.ID
 		g.rt.Mu.Unlock()
@@ -176,7 +175,7 @@ func (g *Manager) StartMobileIngress(manualRetry bool) {
 		}
 
 		pres := bootstrapGatewayPresence(gw)
-		g.prepareMobileIngressConnectOnMain(gw, switchedGateway, !paused && !pres.Dormant, pres)
+		g.prepareMobileIngressConnectOnMain(gw, switchedGateway, !pres.Dormant, pres)
 		ing.start()
 	}()
 }
@@ -207,11 +206,11 @@ func (g *Manager) ProbeMobileIngressIfOffline() {
 		g.TriggerMobileAutoConnectIfNeeded()
 		return
 	}
-	ing.kick(false)
+	ing.kick()
 }
 
 // UpdateMobileIngressFromBootstrapStore hands the selected computer's latest
-// roads and credential to the ingress.
+// roads to the ingress.
 func (g *Manager) UpdateMobileIngressFromBootstrapStore() {
 	if g == nil || g.host.IsAllowQuit() {
 		return

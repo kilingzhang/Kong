@@ -125,32 +125,6 @@ func (d *Controller) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit
 			})
 		}
 
-		kit.SettingsRule(c, p)
-		tagged := len(n.Tags) > 0 || (!n.SignedIn && strings.TrimSpace(m.draft.AdvertiseTags) != "")
-		restrictVal := !tagged && (m.draft.RestrictAccount || !m.draft.AllowTailnetMembers)
-		var restrictDetail string
-		switch {
-		case tagged:
-			restrictDetail = text("TaggedAccount")
-		case restrictVal && n.SignedIn && n.LoginName != "" && n.LoginName != "tagged-devices":
-			restrictDetail = tx.ServerRestrictVerifyLoginFmt(n.LoginName)
-		case restrictVal:
-			restrictDetail = tx.ServerRestrictVerifyOwner()
-		default:
-			restrictDetail = tx.ServerRestrictAccountDetail()
-		}
-		kit.SettingsRow(c, p, text("RestrictAccount"), restrictDetail, func() {
-			kit.SettingsSwitchKeyed(c.Key("server-restrict-"+m.serverID), &restrictVal).
-				Label(text("RestrictAccount")).
-				Disabled(m.disabled || tagged).
-				OnChange(func() {
-					next := m.draft
-					next.RestrictAccount = restrictVal
-					next.AllowTailnetMembers = !restrictVal
-					m.onApplySettings(next)
-				})
-		})
-
 		if showBuiltInFields {
 			kit.SettingsRule(c, p)
 			d.tailscaleNodeTagsSection(c, p, tx, trackColor, m)
@@ -172,7 +146,7 @@ func (d *Controller) renderNodeNetworkTailscaleAdvancedCard(c *ui.Context, p kit
 	})
 }
 
-func (d *Controller) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.Color, m deviceNodeView) {
+func (d *Controller) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.Color, first *bool, m deviceNodeView) {
 	t := c.Theme()
 	tx := d.host.Tx(c)
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
@@ -180,7 +154,7 @@ func (d *Controller) nodeNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, ca
 	n := m.status.Network
 	tailscaleOn := d.host.TargetSupportsTailscale(m.serverID) && m.draft.TailscaleEnabled && m.draft.TailscaleMode != "off"
 
-	kit.SettingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
+	kit.SettingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), takeFirstHeading(first))
 	kit.SettingsCard(c, card, func() {
 		linkDetail := tx.ServerDeviceLinkDetail()
 		if m.connected {

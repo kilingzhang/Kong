@@ -95,8 +95,8 @@ func (r *Controller) renderDesktopMainStage(c *ui.Context, p kit.Palette, ch rdC
 		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopPermissionTitle(), tx.RemoteDesktopNeedsRestart(), r.remoteDesktopRetryConnect, closePanel)
 	case remoteDesktopRemoteDisabled:
 		r.renderRDNoticeStage(c, ch, tx, tx.RemoteDesktopRemoteDisabledTitle(), tx.RemoteDesktopRemoteDisabledDetail(), r.remoteDesktopRetryConnect, closePanel)
-	case remoteDesktopNeedsPairing:
-		r.renderRDPairingStage(c, ch, tx, closePanel)
+	case remoteDesktopNotYours:
+		r.renderRDNoticeStage(c, ch, tx, tx.DevicesNotYoursFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), st.label)), tx.RemoteDesktopNotYoursDetail(), r.remoteDesktopRetryConnect, closePanel)
 	case remoteDesktopAppleShareAuth:
 		r.renderRDAppleShareAuthStage(c, p, ch, tx, closePanel)
 	case remoteDesktopError:

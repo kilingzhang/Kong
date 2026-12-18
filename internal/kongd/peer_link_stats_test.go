@@ -14,29 +14,25 @@ import (
 	"kong/internal/kongrpc"
 )
 
-// linkTestServers saves each server in the other's registry with a token the
-// other minted, the way paired devices hold each other.
-func linkTestServers(t *testing.T, ctx context.Context, cliA, cliB *kongrpc.Client, cardA, cardB kongproto.NodeCard) {
+// linkTestServers makes the two servers each other's devices and saves
+// each in the other's registry, the way a code join leaves them.
+func linkTestServers(t *testing.T, ctx context.Context, srvA, srvB *Server, cliA, cliB *kongrpc.Client, cardA, cardB kongproto.NodeCard) {
 	t.Helper()
-	save := func(local, mintOn *kongrpc.Client, id, label string, card kongproto.NodeCard) {
-		tok, _, err := mintOn.MintPairedClient(ctx, "Mesh Peer "+label)
-		if err != nil {
-			t.Fatalf("mint token for %s: %v", label, err)
-		}
+	makeTestDevices(t, srvA, srvB)
+	save := func(local *kongrpc.Client, id, label string, card kongproto.NodeCard) {
 		c := card
 		if _, err := local.PutHost(ctx, kongproto.HostRecord{
 			ID:        id,
 			Label:     label,
 			HostID:    card.HostID,
 			Endpoints: []string{kongproto.FormatIrohP2PEndpoint(card.DeviceKey())},
-			Token:     tok,
 			Card:      &c,
 		}); err != nil {
 			t.Fatalf("save %s: %v", label, err)
 		}
 	}
-	save(cliA, cliB, "host:node-b", "Mac B", cardB)
-	save(cliB, cliA, "host:node-a", "Mac A", cardA)
+	save(cliA, "host:node-b", "Mac B", cardB)
+	save(cliB, "host:node-a", "Mac A", cardA)
 }
 
 func dialLocalControl(t *testing.T, ctx context.Context, dir string) *kongrpc.Client {
@@ -60,12 +56,12 @@ func dialLocalControl(t *testing.T, ctx context.Context, dir string) *kongrpc.Cl
 // is not listed again as an app.
 func TestCollectMeshLinksStatsReportsOneLinkPerDevice(t *testing.T) {
 	srvA, dirA, cardA := startLinkedTestServer(t, daemonctl.Config{})
-	_, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cliA := dialLocalControl(t, ctx, dirA)
 	cliB := dialLocalControl(t, ctx, dirB)
-	linkTestServers(t, ctx, cliA, cliB, cardA, cardB)
+	linkTestServers(t, ctx, srvA, srvB, cliA, cliB, cardA, cardB)
 
 	var last kongrpc.MeshLinksStatsOutput
 	deadline := time.Now().Add(20 * time.Second)

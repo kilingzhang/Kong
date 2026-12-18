@@ -124,7 +124,7 @@ func (h *fakeWorkspaceHost) MobileResidentRemoteDesktops() []kit.MobileResidentR
 func (h *fakeWorkspaceHost) MobileOpenRemoteDesktopHost(string, string)               {}
 func (h *fakeWorkspaceHost) MobileToggleRemoteDesktopPiP(string)                      {}
 func (h *fakeWorkspaceHost) MobileDisconnectRemoteDesktop(string)                     {}
-func (h *fakeWorkspaceHost) MobileOpenPairHostEntry()                                 {}
+func (h *fakeWorkspaceHost) MobileOpenJoinEntry()                                     {}
 func (h *fakeWorkspaceHost) MobileOpenConnectionsMonitor()                            {}
 func (h *fakeWorkspaceHost) MobileUserProjects() []agentproto.Project                 { return h.projectsList }
 func (h *fakeWorkspaceHost) MobileVisibleSessions() []agentproto.Session              { return nil }

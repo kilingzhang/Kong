@@ -82,8 +82,8 @@ func TestHostDiscoveryPrincipalAuthorization(t *testing.T) {
 		wantErr   bool
 	}{
 		{
-			name:      "external_paired_bearer",
-			principal: kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, Transport: "lan", PairedClientID: "c1"},
+			name:      "your_device",
+			principal: deviceTestPrincipal(testDeviceKey(0x44)),
 		},
 		{
 			name:      "external_tailscale",
@@ -167,5 +167,53 @@ func TestMDNSBuildResponsePacksGreedyIDADirectAddrs(t *testing.T) {
 	}
 	if !strings.Contains(ida, "203.0.113.01:51820") || strings.Contains(ida, "203.0.113.12:51820") {
 		t.Fatalf("unexpected packed ida contents: %q", ida)
+	}
+}
+
+// Nearby is every device found that is not one of the user's devices; a
+// removed device the account still shows is offered back without a code.
+func TestHostDiscoveryShowsNearbyDevicesNotInTheList(t *testing.T) {
+	s := managementServer(t)
+	member := testTailnetPeer("hostid:member", "game", "a1", "100.64.0.11")
+	stranger := testTailnetPeer("hostid:stranger", "office-mac", "a2", "100.64.0.12")
+	s.transports.tailnet.(*fakeTailnet).discoverPeers = func(context.Context) ([]kongproto.DiscoveredHost, error) {
+		return []kongproto.DiscoveredHost{member, stranger}, nil
+	}
+	list := s.devicesList()
+	list.add(member.IrohEndpointID, "game", "macos", kongproto.DeviceAddedCode)
+
+	removedKey := strings.Repeat("a3", 32)
+	removedCard := kongproto.NodeCard{Version: kongproto.NodeCardVersion, HostID: "hostid:removed", Label: "studio",
+		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: removedKey}}}
+	list.addByAccount(removedKey, "studio", "macos", kongproto.DeviceAddedICloud)
+	if _, err := list.remove(removedKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.transports.hosts.put(kongproto.HostRecord{
+		ID: "icloud:hostid:removed", HostID: "hostid:removed", Label: "studio", Source: "icloud", RegistryManaged: true,
+		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(removedKey)}, Card: &removedCard,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	s.mu.Lock()
+	discover := s.goMethods["hosts.discover"].handler
+	s.mu.Unlock()
+	out, apiErr := discover(context.Background(), localTestPrincipal(), nil)
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	byHost := map[string]kongproto.DiscoveredHost{}
+	for _, h := range out.(kongproto.HostsDiscoverOutput).Hosts {
+		byHost[h.HostID] = h
+	}
+	if _, ok := byHost["hostid:member"]; ok {
+		t.Fatal("one of the user's devices is listed as nearby")
+	}
+	if h, ok := byHost["hostid:stranger"]; !ok || h.Vouched {
+		t.Fatalf("a device that needs a code = %+v (found %v)", h, ok)
+	}
+	if h, ok := byHost["hostid:removed"]; !ok || !h.Vouched || h.Source != "icloud" {
+		t.Fatalf("a removed iCloud device = %+v (found %v)", h, ok)
 	}
 }

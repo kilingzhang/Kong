@@ -5,7 +5,6 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"net/netip"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -54,9 +53,8 @@ func TestReconcileTailscalePeersKeepsICloudRecordsAndTakesNewCards(t *testing.T)
 	entries := []applecloud.CloudNodeEntry{{
 		HostID:       icloudCard.HostID,
 		NodeCardJSON: string(icloudCardBytes),
-		AccessToken:  "icloud-secret-token",
 	}}
-	if changed, _ := s.transports.hosts.reconcileICloudPeers(entries, s.hostID, nil); !changed {
+	if changed, _ := s.transports.hosts.reconcileICloudPeers(entries, s.hostID); !changed {
 		t.Fatal("expected initial iCloud peer sync to report changed=true")
 	}
 
@@ -67,16 +65,16 @@ func TestReconcileTailscalePeersKeepsICloudRecordsAndTakesNewCards(t *testing.T)
 		// A device whose card names no device key cannot be reached.
 		{HostID: "hostid:keyless", Label: "keyless", Source: "tailscale", Card: &kongproto.NodeCard{HostID: "hostid:keyless"}},
 	}
-	if changed, _ := s.transports.hosts.reconcileTailscalePeers(discovered, s.hostID, nil); !changed {
+	if changed, _ := s.transports.hosts.reconcileTailscalePeers(discovered, s.hostID); !changed {
 		t.Fatal("expected reconcileTailscalePeers to add dev-magic")
 	}
 	// Another iCloud sync leaves the tailnet device alone.
-	if changed, _ := s.transports.hosts.reconcileICloudPeers(entries, s.hostID, nil); changed {
+	if changed, _ := s.transports.hosts.reconcileICloudPeers(entries, s.hostID); changed {
 		t.Fatal("expected a repeated iCloud sync to leave the tailnet peer untouched")
 	}
 
 	byHost := func() map[string]kongproto.HostRecord {
-		listed, err := s.transports.hosts.list(true)
+		listed, err := s.transports.hosts.list()
 		if err != nil {
 			t.Fatalf("hosts.list: %v", err)
 		}
@@ -97,7 +95,7 @@ func TestReconcileTailscalePeersKeepsICloudRecordsAndTakesNewCards(t *testing.T)
 	if !slices.Equal(gotMagic.Endpoints, []string{kongproto.FormatIrohP2PEndpoint(magic.IrohEndpointID)}) {
 		t.Fatalf("dev-magic endpoints = %v, want only its device endpoint", gotMagic.Endpoints)
 	}
-	if remote := hosts["hostid:dev-remote"]; remote.Source != "icloud" || remote.Token != "icloud-secret-token" {
+	if remote := hosts["hostid:dev-remote"]; remote.Source != "icloud" {
 		t.Fatalf("the iCloud record changed: %+v", remote)
 	}
 
@@ -115,7 +113,7 @@ func TestReconcileTailscalePeersKeepsICloudRecordsAndTakesNewCards(t *testing.T)
 		t.Fatalf("dev-magic endpoints after applyNodeCard = %v", gotMagic.Endpoints)
 	}
 
-	// Clearing tailnet peers drops only tokenless tailnet records.
+	// Clearing tailnet peers drops only the tailnet's records.
 	if cleared, _ := s.transports.hosts.clearTailscalePeers(); !cleared {
 		t.Fatal("expected clearTailscalePeers to remove dev-magic")
 	}
@@ -124,28 +122,24 @@ func TestReconcileTailscalePeersKeepsICloudRecordsAndTakesNewCards(t *testing.T)
 	}
 }
 
-// A device reinstalled on the same machine has a new key; the token the old
-// installation issued is not kept for it.
-func TestReconcileTailscalePeersDropsTokenWhenDeviceKeyChanges(t *testing.T) {
+// A device reinstalled on the same machine has a new key; its record follows
+// the new key.
+func TestReconcileTailscalePeersFollowsANewDeviceKey(t *testing.T) {
 	s := managementServer(t)
 	peer := testTailnetPeer("hostid:dev-magic", "kong-build-pc", "d9", "100.64.0.5")
-	s.transports.hosts.reconcileTailscalePeers([]kongproto.DiscoveredHost{peer}, s.hostID, nil)
-	s.transports.hosts.applyTailnetToken(peer.HostID, "tok-old")
-	// The same card again keeps the token.
-	s.transports.hosts.reconcileTailscalePeers([]kongproto.DiscoveredHost{peer}, s.hostID, nil)
-	if listed, _ := s.transports.hosts.list(true); len(listed.Hosts) != 1 || listed.Hosts[0].Token != "tok-old" {
-		t.Fatalf("after the same card = %+v, want the token kept", listed.Hosts)
-	}
+	s.transports.hosts.reconcileTailscalePeers([]kongproto.DiscoveredHost{peer}, s.hostID)
 	reinstalled := testTailnetPeer("hostid:dev-magic", "kong-build-pc", "e1", "100.64.0.5")
-	s.transports.hosts.reconcileTailscalePeers([]kongproto.DiscoveredHost{reinstalled}, s.hostID, nil)
-	listed, _ := s.transports.hosts.list(true)
-	if len(listed.Hosts) != 1 || listed.Hosts[0].Token != "" ||
-		listed.Hosts[0].Endpoints[0] != kongproto.FormatIrohP2PEndpoint(reinstalled.IrohEndpointID) {
-		t.Fatalf("after a key change = %+v, want the new key and no token", listed.Hosts)
+	s.transports.hosts.reconcileTailscalePeers([]kongproto.DiscoveredHost{reinstalled}, s.hostID)
+	listed, _ := s.transports.hosts.list()
+	if len(listed.Hosts) != 1 || listed.Hosts[0].Endpoints[0] != kongproto.FormatIrohP2PEndpoint(reinstalled.IrohEndpointID) {
+		t.Fatalf("after a key change = %+v, want the new key", listed.Hosts)
 	}
 }
 
-func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
+// A device Tailscale shows to be the user's joins the user's devices once.
+// Removing it sticks: the next tailnet sync does not add it again, and only
+// adding it on purpose brings it back.
+func TestTailscaleIntroductionAddsOnceAndRemovalSticks(t *testing.T) {
 	s := managementServer(t)
 	s.mu.Lock()
 	s.network.State = "connected"
@@ -158,11 +152,6 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 		calls.Add(1)
 		return []kongproto.DiscoveredHost{peer}, nil
 	}
-	var asked []string
-	fake.requestToken = func(_ context.Context, addrs []string) (string, error) {
-		asked = addrs
-		return "ts-tok", nil
-	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -174,47 +163,30 @@ func TestTailscaleAutoMeshSyncAndOptOutLifecycle(t *testing.T) {
 	if calls.Load() == 0 {
 		t.Fatal("expected DiscoverPeers to run on tailscale auto-mesh sync")
 	}
-	wantAddr := netip.AddrPortFrom(netip.MustParseAddr("100.64.0.5"), kongproto.TailnetLinkPort).String()
-	if !slices.Equal(asked, []string{wantAddr}) {
-		t.Fatalf("token asked at %v, want %v", asked, []string{wantAddr})
-	}
-	listed, err := s.transports.hosts.list(true)
+	listed, err := s.transports.hosts.list()
 	if err != nil {
 		t.Fatalf("hosts.list: %v", err)
 	}
-	if len(listed.Hosts) != 1 || listed.Hosts[0].HostID != "hostid:dev-magic" || listed.Hosts[0].Token != "ts-tok" {
-		t.Fatalf("expected dev-magic auto-meshed with its token, got %+v", listed.Hosts)
+	if len(listed.Hosts) != 1 || listed.Hosts[0].HostID != "hostid:dev-magic" {
+		t.Fatalf("expected a record for dev-magic, got %+v", listed.Hosts)
+	}
+	entry, member := s.devicesList().member(peer.IrohEndpointID)
+	if !member || entry.AddedVia != kongproto.DeviceAddedTailscale {
+		t.Fatalf("dev-magic entry = %+v member=%v, want added by its Tailscale account", entry, member)
 	}
 
-	// Removing the tailnet peer via hosts.remove opts it out of future syncs.
-	s.mu.Lock()
-	removeFn := s.goMethods["hosts.remove"].handler
-	putFn := s.goMethods["hosts.put"].handler
-	s.mu.Unlock()
-	rmPayload, _ := json.Marshal(kongproto.HostsRemoveInput{ID: listed.Hosts[0].ID})
-	if _, apiErr := removeFn(ctx, kongproto.Principal{Kind: "internal", Transport: "internal"}, rmPayload); apiErr != nil {
-		t.Fatalf("hosts.remove: %v", apiErr)
+	if _, err := s.devicesList().remove(peer.IrohEndpointID); err != nil {
+		t.Fatalf("remove: %v", err)
 	}
 	if err := s.syncTailscaleAutoMeshNow(ctx); err != nil {
 		t.Fatalf("syncTailscaleAutoMeshNow after remove: %v", err)
 	}
-	listed, _ = s.transports.hosts.list(false)
-	if len(listed.Hosts) != 0 {
-		t.Fatalf("opted-out Tailscale peer should not be silently re-added: %+v", listed.Hosts)
+	if _, member := s.devicesList().member(peer.IrohEndpointID); member {
+		t.Fatal("a removed tailnet device came back by itself")
 	}
 
-	// Adding it again by hand clears the opt-out.
-	putPayload, _ := json.Marshal(kongproto.HostsPutInput{Host: kongproto.HostRecord{
-		HostID:          "hostid:dev-magic",
-		Label:           "kong-build-pc",
-		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(peer.IrohEndpointID)},
-		Source:          "tailscale",
-		RegistryManaged: true,
-	}})
-	if _, apiErr := putFn(ctx, kongproto.Principal{Kind: "internal", Transport: "internal"}, putPayload); apiErr != nil {
-		t.Fatalf("hosts.put: %v", apiErr)
-	}
-	if optOut := s.tailscaleOptOutSet(); optOut["hostid:dev-magic"] {
-		t.Fatalf("expected hosts.put to clear opt-out, got %+v", optOut)
+	s.devicesList().add(peer.IrohEndpointID, "kong-build-pc", "windows", kongproto.DeviceAddedTailscale)
+	if _, member := s.devicesList().member(peer.IrohEndpointID); !member {
+		t.Fatal("adding the device back on purpose must bring it back")
 	}
 }

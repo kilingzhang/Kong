@@ -37,7 +37,7 @@ func (w *Controller) renderRightPanelActiveSurface(c *ui.Context, rc *rightPanel
 			}
 			hostLbl := ""
 			if sid != "" && sid != kit.LocalServerID {
-				hostLbl = kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
+				hostLbl = kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), w.host.MobileServerLabel(sid))
 			}
 			activeSurf.Page = w.host.BrowserRenderPanel(c, activeSurf.Page, BrowserRenderOpts{
 				Theme: t, Pal: p, Tones: tones, Surf: surf, Tx: tx,

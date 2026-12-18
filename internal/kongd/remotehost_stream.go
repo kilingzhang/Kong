@@ -673,7 +673,7 @@ func (v *remoteHostViewer) readLoop() {
 // transient per-event input rejections, which must never tear down the video stream.
 func remoteHostInputErrorIsFatal(code string) bool {
 	switch code {
-	case kongproto.ErrCodeRemoteDisabled, kongproto.ErrCodeDesktopIdentityRequired, kongproto.ErrCodeSessionExpired, kongproto.ErrCodeInvalidTicket:
+	case kongproto.ErrCodeRemoteDisabled, kongproto.ErrCodeNotInDevices, kongproto.ErrCodeSessionExpired, kongproto.ErrCodeInvalidTicket:
 		return true
 	default:
 		return false

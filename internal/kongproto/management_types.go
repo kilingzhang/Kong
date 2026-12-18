@@ -16,8 +16,6 @@ type ServerSettings struct {
 	TailscaleEnabled           bool              `json:"tailscale_enabled"`
 	TailscaleMode              string            `json:"tailscale_mode,omitempty"` // "auto" (default), "tsnet", "tailscaled", "off"
 	Serve                      bool              `json:"serve"`
-	RestrictAccount            bool              `json:"restrict_account"`
-	AllowTailnetMembers        bool              `json:"allow_tailnet_members,omitempty"`
 	Hostname                   string            `json:"hostname"`
 	ControlURL                 string            `json:"control_url"`
 	AdvertiseTags              string            `json:"advertise_tags,omitempty"`
@@ -36,8 +34,6 @@ func (a ServerSettings) Equal(b ServerSettings) bool {
 		a.TailscaleEnabled == b.TailscaleEnabled &&
 		a.TailscaleMode == b.TailscaleMode &&
 		a.Serve == b.Serve &&
-		a.RestrictAccount == b.RestrictAccount &&
-		a.AllowTailnetMembers == b.AllowTailnetMembers &&
 		a.Hostname == b.Hostname &&
 		a.ControlURL == b.ControlURL &&
 		a.AdvertiseTags == b.AdvertiseTags &&

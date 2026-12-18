@@ -59,7 +59,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 		hostLabel  string
 		pres       PresenceView
 		connecting bool
-		authFailed bool
+		refused bool
 		isIngress  bool
 	)
 	if ownerSID == "" || ownerSID == localServerID {
@@ -78,25 +78,25 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 		}
 		hostLabel = kit.DisplayHostLabel(d.host.ServerLabel(ownerSID))
 		connecting = conn.Connecting
-		authFailed = conn.AuthFailed || conn.Record.AuthFailed
+		refused = conn.Refused
 		pres = conn.Presence
 	}
 	if hostLabel == "" {
-		hostLabel = opts.Tx.DevicesPairedUnnamed()
+		hostLabel = opts.Tx.DevicesUnnamed()
 	}
-	if connecting && !authFailed && pres.State != kongproto.NodePresenceRestarting {
+	if connecting && !refused && pres.State != kongproto.NodePresenceRestarting {
 		return false
 	}
 
 	tx, p := opts.Tx, opts.Palette
 	glyphKind := "warning"
-	if authFailed {
+	if refused {
 		glyphKind = "error"
 	}
 	var bannerText string
 	switch {
-	case authFailed:
-		bannerText = tx.ChatHostOfflineBannerFmt(hostLabel)
+	case refused:
+		bannerText = tx.DevicesNotYoursFmt(hostLabel)
 	case pres.State == kongproto.NodePresenceRestarting:
 		bannerText = tx.ChatHostRestartingBannerFmt(hostLabel)
 	case pres.State == kongproto.NodePresenceStopped:
@@ -122,13 +122,13 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 			cardLabel = altGW.Card.Label
 			cardHostname = altGW.Card.Capabilities.Hostname
 		}
-		switchLabel = tx.MobileSwitchOnlineGatewayFmt(kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), altGW.Label, cardLabel, cardHostname))
+		switchLabel = tx.MobileSwitchOnlineGatewayFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), altGW.Label, cardLabel, cardHostname))
 	}
 
 	key := "chat-host-offline-strip-" + opts.BlockID
 	disableMotion := d.host.MotionDisabled(c)
 	noticeTone := kit.NoticeToneWarning
-	if authFailed {
+	if refused {
 		noticeTone = kit.NoticeToneDanger
 	}
 	onSwitch := func() {
@@ -153,7 +153,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 				opts:          opts,
 				bannerText:    bannerText,
 				glyphKind:     glyphKind,
-				authFailed:    authFailed,
+				refused:    refused,
 				noticeTone:    noticeTone,
 				hasAlt:        hasAlt,
 				canCheck:      canCheck,
@@ -177,11 +177,11 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 		})
 		box.Children(func() {
 			glyphTone := kit.ResolvePillTone("warning", p)
-			if authFailed {
+			if refused {
 				glyphTone = kit.ResolvePillTone("error", p)
 			}
 			kit.RenderPillStatusGlyph(c, key+"-glyph", glyphKind, glyphTone.IndicatorColor, c.Theme().Dark, p, disableMotion)
-			renderOfflineBannerText(c, p, bannerText, style.Text, authFailed, true)
+			renderOfflineBannerText(c, p, bannerText, style.Text, refused, true)
 			if hasAlt {
 				kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
 					Palette:       p,
@@ -214,7 +214,7 @@ type compactOfflineStripArgs struct {
 	opts          OfflineStripOpts
 	bannerText    string
 	glyphKind     string
-	authFailed    bool
+	refused    bool
 	noticeTone    kit.NoticeTone
 	hasAlt        bool
 	canCheck      bool
@@ -237,10 +237,10 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 	}
 
 	applySurface := func(box ui.Element) ui.Color {
-		if !a.authFailed && kit.ApplyMobileControlGlass(c, box, p, kit.MobileControlGlassOpts{Radius: radius, Interactive: false, Pressed: false, IsDesktop: d.host.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
+		if !a.refused && kit.ApplyMobileControlGlass(c, box, p, kit.MobileControlGlassOpts{Radius: radius, Interactive: false, Pressed: false, IsDesktop: d.host.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
 			return p.Text
 		}
-		if !a.authFailed {
+		if !a.refused {
 			bg, border := kit.PhoneCardSurface(dark, p)
 			if !dark {
 				border = p.Border.Alpha(0.75)
@@ -268,7 +268,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 		textCol := applySurface(box)
 		box.Children(func() {
 			kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
-			renderOfflineBannerText(c, p, a.bannerText, textCol, a.authFailed, true)
+			renderOfflineBannerText(c, p, a.bannerText, textCol, a.refused, true)
 			if a.hasAlt {
 				renderCompactOfflineAction(c, p, compactOfflineActionOpts{
 					key: a.key + "-switch", label: a.switchLabel, accent: true, disableMotion: a.disableMotion, onClick: a.onSwitch,
@@ -288,7 +288,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 	box.Children(func() {
 		ui.Row(c.Key(a.key+"-top")).FillWidth().Padding(0, 2, 0, 0).Gap(3).AlignItems(ui.Center).Children(func() {
 			kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
-			renderOfflineBannerText(c, p, a.bannerText, textCol, a.authFailed, true)
+			renderOfflineBannerText(c, p, a.bannerText, textCol, a.refused, true)
 		})
 		ui.Row(c.Key(a.key + "-actions")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			renderCompactOfflineAction(c, p, compactOfflineActionOpts{
@@ -301,9 +301,9 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 	})
 }
 
-func renderOfflineBannerText(c *ui.Context, p kit.Palette, text string, primaryCol ui.Color, authFailed, singleLine bool) {
+func renderOfflineBannerText(c *ui.Context, p kit.Palette, text string, primaryCol ui.Color, refused, singleLine bool) {
 	head, tail, hasSplit := cutOfflineBannerParts(text)
-	if !hasSplit || authFailed {
+	if !hasSplit || refused {
 		el := ui.Text(c, text).FontSize(12.5).FontWeight(500).TextColor(primaryCol).Grow(1).MinWidth(0)
 		if singleLine {
 			el.SingleLine().Ellipsis("…")

@@ -258,12 +258,8 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 		return cli
 	}
 	cliA := connectLocal(srvA)
-	cliB := connectLocal(srvB)
 
-	tokB, _, err := cliB.MintPairedClient(ctx, "Server A")
-	if err != nil {
-		t.Fatalf("mint token on B: %v", err)
-	}
+	makeTestDevices(t, srvA, srvB)
 
 	staleTS := time.Now().Add(-30 * time.Minute).UnixMilli()
 	staleCard := kongproto.NodeCard{
@@ -288,8 +284,8 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 			Label:     "Paired Mac B",
 			Source:    "paired",
 			Endpoints: []string{deviceEndpoint(cardB)},
-			Token:     tokB,
-			Card:      &staleCard,
+
+			Card: &staleCard,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put paired-b: %v", err)
@@ -321,6 +317,7 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 	// An explicitly stopped non-iCloud peer shows as stopped and dormant; its
 	// link keeps retrying on the registry schedule.
 	stoppedKey := testDeviceKey(0x5c)
+	srvA.devicesList().add(stoppedKey, "Stopped Mac C", "macos", kongproto.DeviceAddedCode)
 	stoppedTS := time.Now().UnixMilli()
 	stoppedEP := kongproto.FormatIrohP2PEndpoint(stoppedKey)
 	stoppedCard := kongproto.NodeCard{
@@ -343,8 +340,8 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 			Label:     "Stopped Mac C",
 			Source:    "paired",
 			Endpoints: []string{stoppedEP},
-			Token:     "tok-unused",
-			Card:      &stoppedCard,
+
+			Card: &stoppedCard,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put paired-stopped: %v", err)

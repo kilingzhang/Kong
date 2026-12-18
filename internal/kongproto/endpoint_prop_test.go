@@ -1,13 +1,10 @@
 package kongproto
 
 import (
-	"crypto/ed25519"
-	"encoding/base64"
 	"fmt"
 	"net/url"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -127,90 +124,6 @@ func FuzzParseDeviceEndpoint(f *testing.F) {
 		if FormatIrohP2PEndpoint(got) != "p2p://"+got {
 			t.Fatalf("device key %q does not format back", got)
 		}
-	})
-}
-
-// A pairing proof names its device key only for the purpose and challenge it
-// was signed for. Any other purpose, challenge, key or signature yields no key.
-func TestProp_PairingDeviceProofBindsPurposeChallengeAndKey(t *testing.T) {
-	purposes := []PairingProofPurpose{PairingProofExchange, PairingProofConnection}
-	rapid.Check(t, func(t *rapid.T) {
-		seed := rapid.SliceOfN(rapid.Byte(), ed25519.SeedSize, ed25519.SeedSize).Draw(t, "seed")
-		key := ed25519.NewKeyFromSeed(seed)
-		purpose := rapid.SampledFrom(purposes).Draw(t, "purpose")
-		challenge := rapid.StringMatching(`[A-Za-z0-9_\-]{1,40}`).Draw(t, "challenge")
-		pad := propPadGen().Draw(t, "pad")
-
-		proof := SignPairingDevice(key, purpose, pad+challenge+pad)
-		if proof == nil {
-			t.Fatalf("SignPairingDevice(%q) returned nil", challenge)
-		}
-		wantKey := base64.RawURLEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
-		if got := proof.VerifiedKey(purpose, challenge); got != wantKey {
-			t.Fatalf("VerifiedKey = %q, want %q", got, wantKey)
-		}
-
-		parsed := ParsePairingDeviceHeader(proof.HeaderValue())
-		if parsed == nil || parsed.VerifiedKey(purpose, challenge) != wantKey {
-			t.Fatalf("proof did not survive the header round trip: %+v", parsed)
-		}
-		if parsed.HeaderValue() != proof.HeaderValue() {
-			t.Fatal("header value is not stable across a round trip")
-		}
-
-		for _, other := range purposes {
-			if other != purpose && proof.VerifiedKey(other, challenge) != "" {
-				t.Fatalf("proof for %q verified for purpose %q", purpose, other)
-			}
-		}
-		otherChallenge := rapid.StringMatching(`[A-Za-z0-9_\-]{1,40}`).Draw(t, "otherChallenge")
-		if otherChallenge != challenge && proof.VerifiedKey(purpose, otherChallenge) != "" {
-			t.Fatalf("proof for challenge %q verified for %q", challenge, otherChallenge)
-		}
-		if proof.VerifiedKey(purpose, "") != "" || proof.VerifiedKey(purpose, " \t") != "" {
-			t.Fatal("proof verified for an empty challenge")
-		}
-
-		flip := rapid.IntRange(0, ed25519.PublicKeySize+ed25519.SignatureSize-1).Draw(t, "flip")
-		bit := byte(1) << rapid.IntRange(0, 7).Draw(t, "bit")
-		tampered := &PairingDeviceProof{PublicKey: slices.Clone(proof.PublicKey), Signature: slices.Clone(proof.Signature)}
-		if flip < ed25519.PublicKeySize {
-			tampered.PublicKey[flip] ^= bit
-		} else {
-			tampered.Signature[flip-ed25519.PublicKeySize] ^= bit
-		}
-		if got := tampered.VerifiedKey(purpose, challenge); got != "" {
-			t.Fatalf("tampered proof (byte %d) still verified as %q", flip, got)
-		}
-		if SignPairingDevice(key, purpose, pad) != nil || SignPairingDevice(key[:31], purpose, challenge) != nil {
-			t.Fatal("signing must refuse an empty challenge or a short key")
-		}
-	})
-}
-
-// Header values come straight from an HTTP request. Parsing never panics and
-// yields a proof only for exactly 96 bytes of unpadded base64url, which then
-// re-encodes to the same header.
-func FuzzParsePairingDeviceHeader(f *testing.F) {
-	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	f.Add(SignPairingDevice(key, PairingProofExchange, "challenge").HeaderValue())
-	f.Add("")
-	f.Add(strings.Repeat("A", 128))
-	f.Add(strings.Repeat("A", 127) + "=")
-	f.Add(strings.Repeat("A", 126) + "\r\n")
-	f.Add(strings.Repeat("+", 128))
-	f.Fuzz(func(t *testing.T, value string) {
-		proof := ParsePairingDeviceHeader(value)
-		if proof == nil {
-			return
-		}
-		if len(proof.PublicKey) != ed25519.PublicKeySize || len(proof.Signature) != ed25519.SignatureSize {
-			t.Fatalf("parsed proof has sizes %d/%d", len(proof.PublicKey), len(proof.Signature))
-		}
-		if proof.HeaderValue() != value {
-			t.Fatalf("header %q re-encodes to %q", value, proof.HeaderValue())
-		}
-		_ = proof.VerifiedKey(PairingProofConnection, "challenge")
 	})
 }
 

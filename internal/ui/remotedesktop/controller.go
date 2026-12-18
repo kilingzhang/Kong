@@ -61,7 +61,9 @@ const (
 	remoteDesktopNeedsEncryption
 	remoteDesktopPermissionNeeded
 	remoteDesktopNeedsRestart
-	remoteDesktopNeedsPairing
+	// remoteDesktopNotYours: the computer does not count this device among
+	// the user's devices.
+	remoteDesktopNotYours
 	remoteDesktopRemoteDisabled
 	remoteDesktopAppleShareAuth
 	remoteDesktopError
@@ -122,8 +124,6 @@ type remoteDesktopState struct {
 	leaseID        string
 	codec          kongproto.RemoteHostCodec
 	quality        string
-	pin            string
-	code           string
 	busy           bool
 	leaseInput     rdLeaseInputState
 	errText        string
@@ -355,8 +355,8 @@ func remoteDesktopPhaseForError(err error) (remoteDesktopPhase, string) {
 			return remoteDesktopNeedsRestart, apiErr.Message
 		case kongproto.ErrCodeRemoteDisabled:
 			return remoteDesktopRemoteDisabled, apiErr.Message
-		case kongproto.ErrCodeDesktopIdentityRequired, kongproto.ErrCodeInvalidTicket:
-			return remoteDesktopNeedsPairing, apiErr.Message
+		case kongproto.ErrCodeNotInDevices:
+			return remoteDesktopNotYours, apiErr.Message
 		}
 	}
 	return remoteDesktopError, err.Error()

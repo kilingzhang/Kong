@@ -105,7 +105,7 @@ type ExplorerPort interface {
 type DevicesPort interface {
 	RenderChatHostOfflineStrip(c *ui.Context, opts ChatHostOfflineStripOpts) bool
 	OpenRemoteFolderPicker(serverID string, onPick func(chosenSID, chosenPath string))
-	PairRemoteHostFromInput(raw string)
+	JoinWithLink(raw string)
 	AddRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	OpenRemoteProjectPicker(serverID, bindBlockID string)
 }

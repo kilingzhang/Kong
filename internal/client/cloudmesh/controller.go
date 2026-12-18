@@ -39,6 +39,9 @@ type Controller struct {
 	LastErr         string
 	LastRawEntries  int
 	Registry        []CloudRegistryHost
+	// published is the phone's card as last written to the zone, by
+	// account scope.
+	published string
 }
 
 // NewController constructs a cloudmesh Controller backed by host.
@@ -90,8 +93,10 @@ func (c *Controller) EnsureService() PeerDiscoveryBackend {
 	return c.Backend
 }
 
-// FetchPeerHosts reads KongMeshZone NodeCard entries and updates mobile bootstrap gateways.
-// On desktop, kongd itself manages KongMeshZone publishing and peer_nodes synchronization in kong.db.
+// FetchPeerHosts reads KongMeshZone NodeCard entries and updates mobile
+// bootstrap gateways. A phone also publishes its own card there, so the
+// account's computers add it to the user's devices (docs/specs/devices.md
+// 2.3). On desktop, kongd itself publishes and adds the account's devices.
 func (c *Controller) FetchPeerHosts(ctx context.Context) []applecloud.CloudNodeEntry {
 	svc := c.EnsureService()
 	if svc == nil || c.host == nil {
@@ -134,6 +139,8 @@ func (c *Controller) FetchPeerHosts(ctx context.Context) []applecloud.CloudNodeE
 	var localSelfCard *kongproto.NodeCard
 	if c.host.IsDesktopPlatform() {
 		localHID, localSelfCard = c.host.LocalHostNodeCard()
+	} else {
+		localHID = c.publishPhoneCard(ctx, svc, nextScope)
 	}
 	entries, err := svc.FetchNodeCards(ctx, localHID, false)
 	if err != nil {
@@ -151,7 +158,7 @@ func (c *Controller) FetchPeerHosts(ctx context.Context) []applecloud.CloudNodeE
 	c.LastRawEntries = len(entries)
 	c.Mu.Unlock()
 
-	reg, validEntries := c.ingestPeerEntries(store, localSelfCard, entries)
+	reg, validEntries := ingestPeerEntries(store, localSelfCard, entries)
 	c.Mu.Lock()
 	c.LastErr = ""
 	c.LastSyncAt = time.Now()
@@ -195,57 +202,69 @@ func cloudRegistryFromBootstrapStore(store *gateway.BootstrapGatewayStore, local
 			Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
 			IrohRelayURLs:   slices.Clone(card.Channels.P2P.RelayURLs),
 			IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
-			Token:           gw.Token,
 			Card:            card,
 		})
 	}
 	return out
 }
 
-func (c *Controller) ingestPeerEntries(
+// publishPhoneCard writes the phone's card to the account's zone when it is
+// not there yet, and returns the phone's host ID.
+func (c *Controller) publishPhoneCard(ctx context.Context, svc PeerDiscoveryBackend, scope string) string {
+	name, _ := svc.DeviceName(ctx)
+	card, ok := gateway.ClientNodeCard(name)
+	if !ok || scope == "" {
+		return ""
+	}
+	raw, err := json.Marshal(card)
+	if err != nil {
+		return card.HostID
+	}
+	digest := scope + "|" + string(raw)
+	c.Mu.Lock()
+	done := c.published == digest
+	c.Mu.Unlock()
+	if done {
+		return card.HostID
+	}
+	if err := svc.PutNodeCard(ctx, applecloud.CloudNodeEntry{
+		HostID:       card.HostID,
+		NodeCardJSON: string(raw),
+		UpdatedAtMs:  time.Now().UnixMilli(),
+	}); err != nil {
+		return card.HostID
+	}
+	c.Mu.Lock()
+	c.published = digest
+	c.Mu.Unlock()
+	return card.HostID
+}
+
+// ingestPeerEntries keeps the account's computers as gateways and in the
+// registry. Phones and tablets in the zone are neither.
+func ingestPeerEntries(
 	store *gateway.BootstrapGatewayStore, localSelfCard *kongproto.NodeCard, entries []applecloud.CloudNodeEntry,
 ) ([]CloudRegistryHost, []applecloud.CloudNodeEntry) {
 	reg := make([]CloudRegistryHost, 0, len(entries))
 	validEntries := make([]applecloud.CloudNodeEntry, 0, len(entries))
 	for _, entry := range entries {
-		var card kongproto.NodeCard
-		if err := json.Unmarshal([]byte(entry.NodeCardJSON), &card); err != nil {
+		gw, ok := gateway.ICloudBootstrapGateway(entry)
+		if !ok {
 			continue
 		}
-		if card.HostID == "" {
-			card.HostID = strings.TrimSpace(entry.HostID)
-		}
-		card = card.Normalized()
-		key := card.DeviceKey()
-		if card.HostID == "" || key == "" {
-			continue
-		}
+		card := *gw.Card
 		if localSelfCard != nil && kongproto.IsSupersededSelfNodeCard(*localSelfCard, card, entry.UpdatedAtMs) {
 			continue
 		}
-		eps := []string{kongproto.FormatIrohP2PEndpoint(key)}
-		tok := strings.TrimSpace(entry.AccessToken)
-		if store != nil && tok != "" {
-			cardCopy := card
-			_ = store.Put(gateway.BootstrapGateway{
-				ID:              "icloud:" + card.HostID,
-				HostID:          card.HostID,
-				Label:           pathfmt.DisplayHostLabel(card.Label),
-				Endpoints:       eps,
-				IrohRelayURLs:   slices.Clone(card.Channels.P2P.RelayURLs),
-				IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
-				Card:            &cardCopy,
-				Source:          "icloud",
-				Token:           tok,
-			})
+		if store != nil {
+			_ = store.Put(gw)
 		}
 		reg = append(reg, CloudRegistryHost{
-			HostID:          card.HostID,
-			Label:           pathfmt.DisplayHostLabel(card.Label),
-			Endpoints:       eps,
-			IrohRelayURLs:   slices.Clone(card.Channels.P2P.RelayURLs),
-			IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
-			Token:           tok,
+			HostID:          gw.HostID,
+			Label:           gw.Label,
+			Endpoints:       slices.Clone(gw.Endpoints),
+			IrohRelayURLs:   slices.Clone(gw.IrohRelayURLs),
+			IrohDirectAddrs: slices.Clone(gw.IrohDirectAddrs),
 			Card:            card,
 		})
 		validEntries = append(validEntries, entry)
@@ -444,12 +463,7 @@ func (c *Controller) triggerSync(attempt int) {
 		} else {
 			entries := c.FetchPeerHosts(ctx)
 			entryCount = len(entries)
-			for _, entry := range entries {
-				if strings.TrimSpace(entry.AccessToken) != "" {
-					hasReadyPeer = true
-					break
-				}
-			}
+			hasReadyPeer = entryCount > 0
 		}
 		cancel()
 		st, _, _, lastErr := c.StatusSnapshot()

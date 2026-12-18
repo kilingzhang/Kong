@@ -112,13 +112,13 @@ func TestDeviceLabelsPersistRestartNoopAndLegacyConfig(t *testing.T) {
 func assertDeviceInventoryMeshPublication(t *testing.T, server *Server, want kongproto.NodeCard) {
 	t.Helper()
 	zone := newInMemoryMeshZone()
-	registrar := newMeshRegistrar(zone.client("inventory-test"), server.hostID, func(context.Context, string) (applecloud.CloudNodeEntry, string, error) {
+	registrar := newMeshRegistrar(zone.client("inventory-test"), server.hostID, func(context.Context) (applecloud.CloudNodeEntry, string, error) {
 		server.mu.Lock()
 		card := server.currentNodeCardLocked()
 		server.mu.Unlock()
 		raw, err := json.Marshal(card)
 		return applecloud.CloudNodeEntry{HostID: card.HostID, NodeCardJSON: string(raw), UpdatedAtMs: card.UpdatedAtMs}, card.ContentDigest(), err
-	}, nil, nil)
+	}, nil)
 	if err, _ := registrar.syncOnce(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestDeviceInventoryRPCPermissionsAndValidation(t *testing.T) {
 			t.Fatalf("accepted invalid labels %s: %v", payload, apiErr)
 		}
 	}
-	paired := kongproto.Principal{Kind: kongproto.PrincipalKindExternal, PairedClientID: "paired-device"}
+	paired := deviceTestPrincipal(testDeviceKey(0x43))
 	if _, apiErr := server.goMethods["mesh.device.labels.set"].handler(context.Background(), paired, json.RawMessage(`{"labels":[]}`)); apiErr != nil {
 		t.Fatal(apiErr)
 	}

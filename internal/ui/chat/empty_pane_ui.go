@@ -412,10 +412,10 @@ func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs
 						qrBtn := kit.SettingsButton(c, "empty-scan-qr-"+blk.ID, p, tx.RemoteScanQR()).
 							Height(btnH).Padding(0, 14).Radius(10).
 							OnClick(a.Host.OpenMobileQRScanner)
-						pasteBtn := kit.SettingsButton(c, "empty-paste-pair-"+blk.ID, p, tx.RemotePastePairing()).
+						pasteBtn := kit.SettingsButton(c, "empty-paste-link-"+blk.ID, p, tx.DevicesJoinPasteLink()).
 							Height(btnH).Padding(0, 14).Radius(10).
 							OnClick(func() {
-								a.Host.PairRemoteHostFromInput(services.ReadClipboard())
+								a.Host.JoinWithLink(services.ReadClipboard())
 							})
 						if narrowBtn {
 							qrBtn.FillWidth()

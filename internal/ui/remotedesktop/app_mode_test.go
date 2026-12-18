@@ -889,7 +889,7 @@ func TestRemoteDesktopDisplaySelection(t *testing.T) {
 	r.remoteDesktopApplyConnectedHostState(
 		1,
 		cli,
-		kongproto.RemoteHostStatus{RemoteScreenView: true, RemoteDesktopControl: true, AccessibilityReady: true},
+		kongproto.RemoteHostStatus{RemoteDesktopControl: true, AccessibilityReady: true},
 		displays,
 		nil,
 		kongproto.RemoteHostTarget{Kind: "display", DisplayID: 26},
@@ -1091,7 +1091,6 @@ func TestRemoteDesktopTargetNotFoundRecoverRemapsLiveDisplay(t *testing.T) {
 			switch req.Method {
 			case "remotehost.status":
 				payload = kongproto.RemoteHostStatus{
-					RemoteScreenView:     true,
 					RemoteDesktopControl: true,
 					AccessibilityReady:   true,
 					ScreenRecording:      kongproto.RemoteHostPermissionGranted,

@@ -59,7 +59,6 @@ func (b *blockingReleaseBackend) resetCalls() {
 
 func TestRemoteHostNextLeaseWaitsForPreviousNativeRelease(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_a", "iPad", true, true)
 	backend := &blockingReleaseBackend{
 		fakeRemoteHostBackend: env.backend,
 		started:               make(chan struct{}),
@@ -133,7 +132,6 @@ func TestRemoteHostNextLeaseWaitsForPreviousNativeRelease(t *testing.T) {
 
 func TestRemoteHostRawKeyCodeAndPreciseScrollInput(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_raw", "Mac", true, true)
 	a := env.desktop(env.mgr, "dd_raw")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, a)); err != nil {
@@ -178,7 +176,6 @@ func TestRemoteHostRawKeyCodeAndPreciseScrollInput(t *testing.T) {
 
 func TestRemoteHostControlReleaseIdempotentAfterRelease(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_idem", "Mac", true, true)
 	a := env.desktop(env.mgr, "dd_idem")
 	b := env.desktop(env.mgr, "dd_other")
 	res := mustStart(t, env.mgr, a, kongproto.RemoteHostCaptureOptions{Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1}})
@@ -221,7 +218,6 @@ func (f *fakeAppsRemoteHostBackend) RestoreWindows(context.Context) error { retu
 
 func TestRemoteHostSendInputFastMouseMoveUsesFastPathAndClampsCoords(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dev-fast", "Trackpad", true, true)
 	subj := env.desktop(env.mgr, "dev-fast")
 	res, err := env.mgr.StartCapture(context.Background(), subj, kongproto.RemoteHostCaptureOptions{
 		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1},
@@ -264,7 +260,6 @@ func TestRemoteHostSendInputFastMouseMoveUsesFastPathAndClampsCoords(t *testing.
 
 func TestRemoteHostFastMouseMoveCoalescesPendingPositions(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dev-coalesce", "Trackpad", true, true)
 	subj := env.desktop(env.mgr, "dev-coalesce")
 	res, err := env.mgr.StartCapture(context.Background(), subj, kongproto.RemoteHostCaptureOptions{
 		Target: kongproto.RemoteHostTarget{Kind: "display", DisplayID: 1},

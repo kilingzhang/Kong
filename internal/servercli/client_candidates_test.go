@@ -3,7 +3,6 @@
 package servercli
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -13,10 +12,10 @@ import (
 	"kong/internal/kongproto"
 )
 
-// A saved host is reached by its device key, with the roads of its card
-// (tailnet and relay) and its paired token, and by SSH when it has an SSH
-// endpoint.
-func TestResolveClientCandidatesReachesDeviceByKeyWithCard(t *testing.T) {
+// Another of your devices is reached through this computer's server, which
+// links to it with this computer's key; a server reached only by SSH is
+// reached by SSH.
+func TestResolveClientCandidatesReachesDeviceThroughThisServer(t *testing.T) {
 	stateDir := t.TempDir()
 	key := strings.Repeat("a1", 32)
 	card := kongproto.NodeCard{
@@ -32,7 +31,6 @@ func TestResolveClientCandidatesReachesDeviceByKeyWithCard(t *testing.T) {
 		ID:        "host:peer",
 		Label:     "peer",
 		HostID:    card.HostID,
-		Token:     "paired-token",
 		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(key), "ssh://dev@peer"},
 		Card:      &card,
 	}); err != nil {
@@ -43,15 +41,16 @@ func TestResolveClientCandidatesReachesDeviceByKeyWithCard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveClientCandidates: %v", err)
 	}
-	if len(candidates) != 2 || candidates[0].Endpoint != kongproto.FormatIrohP2PEndpoint(key) || candidates[1].Endpoint != "ssh://dev@peer" {
-		t.Fatalf("candidates = %+v, want the device endpoint then SSH", candidates)
+	if len(candidates) != 2 || candidates[1].Endpoint != "ssh://dev@peer" {
+		t.Fatalf("candidates = %+v, want this server then SSH", candidates)
 	}
 	c := candidates[0]
-	if c.BearerToken != "paired-token" || c.Card == nil || c.Card.DeviceKey() != key {
-		t.Fatalf("device candidate = %+v, want the paired token and card", c)
+	local, err := daemonctl.ResolveConfig(daemonctl.Config{StateDir: stateDir, StageBin: true})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Contains(c.Card.Channels.Tailscale.Addrs, "100.64.0.9:7843") || !slices.Equal(c.Card.Channels.P2P.RelayURLs, []string{"https://relay.example"}) {
-		t.Fatalf("device candidate lost the card's roads: %+v", c.Card.Channels)
+	if c.Endpoint != local.Endpoint || c.Node != "host:peer" || c.Link != nil {
+		t.Fatalf("device candidate = %+v, want this server with node host:peer", c)
 	}
 }
 
@@ -111,7 +110,10 @@ func TestResolveClientCandidatesMatchesRemoteAndLocalHostID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveClientCandidates(remote %q): %v", remoteHostID, err)
 	}
-	if len(byHostID) != 1 || len(byLabel) != 1 || byHostID[0].Endpoint != deviceEP || byLabel[0].Endpoint != deviceEP {
+	// The device is reached through this computer's server either way.
+	if len(byHostID) != 1 || len(byLabel) != 1 ||
+		byHostID[0].Endpoint != resolvedLocal.Endpoint || byHostID[0].Node != "host:peer" ||
+		byLabel[0].Endpoint != byHostID[0].Endpoint || byLabel[0].Node != byHostID[0].Node {
 		t.Fatalf("remote HostID candidates = %+v, want match with %+v", byHostID, byLabel)
 	}
 }

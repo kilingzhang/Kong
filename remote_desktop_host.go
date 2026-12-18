@@ -12,7 +12,6 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 	"kong/internal/ui/remotedesktop"
 	"kong/locales"
@@ -51,84 +50,6 @@ func (h *remoteDesktopHost) ClientLabelLookup() func(context.Context) string {
 	return h.a.gwMgr().RemoteClientLabelLookup()
 }
 
-func (h *remoteDesktopHost) FetchICloudPeerHosts(ctx context.Context) {
-	_ = h.a.cloudMesh().FetchPeerHosts(ctx)
-}
-
-// EnsureRemoteDesktopAutoPair gets a desktop credential from a host over the
-// device link. A phone first asks the computer it is connected to, which owns
-// a link and a credential for the host. A computer asks its own server. When
-// neither has a credential for the host, the phone dials the host itself
-// with what it holds there. The host pairs only for a caller that already
-// holds a credential on it; a device that holds none is refused and pairs by
-// code or PIN instead.
-func (h *remoteDesktopHost) EnsureRemoteDesktopAutoPair(ctx context.Context, rec kongproto.HostRecord) (kongproto.HostRecord, bool) {
-	card := kongproto.NodeCardFromHostRecord(rec)
-	if card.DeviceKey() == "" {
-		return rec, false
-	}
-	label := strings.TrimSpace(h.ClientLabelLookup()(ctx))
-	var proof *kongproto.PairingDeviceProof
-	targetHostID := strings.TrimSpace(card.HostID)
-	if targetHostID == "" {
-		targetHostID = strings.TrimSpace(rec.HostID)
-	}
-	if targetHostID != "" {
-		proof, _ = gateway.PairingDeviceProof(kongproto.PairingProofExchange, targetHostID)
-	}
-	merge := func(saved kongproto.HostRecord, token string) (kongproto.HostRecord, bool) {
-		token = strings.TrimSpace(token)
-		if token == "" {
-			return rec, false
-		}
-		out := rec
-		if saved.HostID != "" {
-			out.HostID = saved.HostID
-		}
-		if saved.Card != nil {
-			out.Card = saved.Card
-		}
-		if len(out.Endpoints) == 0 {
-			out.Endpoints = slices.Clone(saved.Endpoints)
-		}
-		if len(out.IrohRelayURLs) == 0 {
-			out.IrohRelayURLs = slices.Clone(saved.IrohRelayURLs)
-		}
-		if len(out.IrohDirectAddrs) == 0 {
-			out.IrohDirectAddrs = slices.Clone(saved.IrohDirectAddrs)
-		}
-		out.Token = token
-		h.PersistPairedHost(out)
-		return out, true
-	}
-	if gw := h.a.gateway(); gw != nil {
-		var out kongproto.HostsAutoPairOutput
-		err := gw.CallNode(ctx, "", "hosts.auto_pair", kongproto.HostsAutoPairInput{
-			HostID: rec.HostID,
-			Card:   rec.Card,
-			Label:  label,
-			Device: proof,
-		}, &out)
-		if err == nil {
-			token := strings.TrimSpace(out.Token)
-			if token == "" {
-				token = strings.TrimSpace(out.Host.Token)
-			}
-			if merged, ok := merge(out.Host, token); ok {
-				return merged, true
-			}
-		}
-		if h.a.wsCtrl().IsDesktopPlatform() {
-			return rec, false
-		}
-	}
-	paired, err := kongrpc.AutoPairRemoteDesktop(ctx, card, label, rec.Token, proof)
-	if err != nil {
-		return rec, false
-	}
-	return merge(paired, paired.Token)
-}
-
 func (h *remoteDesktopHost) IngressHostSnapshot() remotedesktop.IngressHostSnapshot {
 	h.a.gw.Mu.RLock()
 	store := h.a.gw.BootstrapStore
@@ -162,7 +83,6 @@ func (h *remoteDesktopHost) HostEnrichmentSnapshot() remotedesktop.HostEnrichmen
 			Endpoints:       e.Endpoints,
 			IrohRelayURLs:   e.IrohRelayURLs,
 			IrohDirectAddrs: e.IrohDirectAddrs,
-			Token:           e.Token,
 			Card:            e.Card,
 		}
 	}
@@ -170,57 +90,6 @@ func (h *remoteDesktopHost) HostEnrichmentSnapshot() remotedesktop.HostEnrichmen
 		Store:         store,
 		GatewayHosts:  hostsCopy,
 		CloudRegistry: cloudEntries,
-	}
-}
-
-func (h *remoteDesktopHost) PersistPairedHost(rec kongproto.HostRecord) {
-	if h.a == nil || strings.TrimSpace(rec.Token) == "" {
-		return
-	}
-	h.a.gw.Mu.Lock()
-	store := h.a.gw.BootstrapStore
-	for i := range h.a.gw.Hosts {
-		cur := &h.a.gw.Hosts[i]
-		if (rec.HostID != "" && strings.EqualFold(cur.HostID, rec.HostID)) ||
-			(rec.ID != "" && strings.EqualFold(cur.ID, rec.ID)) {
-			cur.Token = strings.TrimSpace(rec.Token)
-		}
-	}
-	h.a.gw.Mu.Unlock()
-
-	if store != nil {
-		gwID := kit.FirstNonEmptyString(strings.TrimSpace(rec.ID), strings.TrimSpace(rec.HostID))
-		if gwID != "" {
-			_ = store.Put(gateway.BootstrapGateway{
-				ID:              gwID,
-				HostID:          strings.TrimSpace(rec.HostID),
-				Label:           kit.HostRecordDisplayLabel(rec),
-				Endpoints:       slices.Clone(rec.Endpoints),
-				IrohRelayURLs:   slices.Clone(rec.IrohRelayURLs),
-				IrohDirectAddrs: slices.Clone(rec.IrohDirectAddrs),
-				Card:            rec.Card,
-				Source:          kit.FirstNonEmptyString(strings.TrimSpace(rec.Source), "paired"),
-				Token:           strings.TrimSpace(rec.Token),
-			})
-		}
-		return
-	}
-	if gw := h.a.gateway(); gw != nil {
-		saveRec := rec
-		saveRec.Token = strings.TrimSpace(rec.Token)
-		mgr := h.a.gwMgr()
-		go func() {
-			ctx := context.Background()
-			var out kongproto.HostsPutOutput
-			if err := gw.CallNode(ctx, "", "hosts.put", kongproto.HostsPutInput{Host: saveRec}, &out); err == nil && (len(out.Hosts) > 0 || out.Hash != "") && mgr != nil {
-				mgr.RunHubUIUpdate(func() {
-					mgr.ApplyHostsListOutput(kongproto.HostsListOutput{
-						Hosts: out.Hosts,
-						Hash:  out.Hash,
-					})
-				})
-			}
-		}()
 	}
 }
 

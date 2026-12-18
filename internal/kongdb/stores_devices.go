@@ -133,13 +133,19 @@ func (r upgradeHostRecord) deviceKey() string {
 	return ""
 }
 
+// upgradeAddedAtMs is the change time of an entry the upgrade carries over.
+// It is older than any change a person makes, so a removal made on another
+// device wins over it, and the same carry-over on several devices merges to
+// one entry.
+const upgradeAddedAtMs = 1
+
 // migrateDevicesListTx fills the user's devices list once, from what the
 // credential model held: a device is one of the user's devices when it holds
 // a credential here with any grant on, or is a device of this computer's
 // iCloud account, or when this computer holds a working credential for it.
 // A Tailscale-introduced device without a grant is not one; the tailnet adds
 // it again by its account when it qualifies.
-func migrateDevicesListTx(tx *sql.Tx, nowMs int64) error {
+func migrateDevicesListTx(tx *sql.Tx, hasPaired bool) error {
 	entries := map[string]DeviceRow{}
 	add := func(key, name, kind string) {
 		if !isDeviceKey(key) {
@@ -147,7 +153,7 @@ func migrateDevicesListTx(tx *sql.Tx, nowMs int64) error {
 		}
 		e, ok := entries[key]
 		if !ok {
-			e = DeviceRow{Key: key, AddedVia: "upgrade", StateAtMs: nowMs}
+			e = DeviceRow{Key: key, AddedVia: "upgrade", StateAtMs: upgradeAddedAtMs}
 		}
 		if e.Name == "" && !genericPairedLabel(name) {
 			e.Name = strings.TrimSpace(name)
@@ -156,29 +162,31 @@ func migrateDevicesListTx(tx *sql.Tx, nowMs int64) error {
 			e.Kind = strings.ToLower(strings.TrimSpace(kind))
 		}
 		if e.Name != "" || e.Kind != "" {
-			e.InfoAtMs = nowMs
+			e.InfoAtMs = upgradeAddedAtMs
 		}
 		entries[key] = e
 	}
 
-	paired, err := tx.Query(`
-		SELECT link_endpoint, label FROM paired_devices
-		WHERE link_endpoint != ''
-		  AND (screen_view != 0 OR desktop_control != 0 OR remote_exec != 0 OR kind = 'icloud')
-	`)
-	if err != nil {
-		return err
-	}
-	for paired.Next() {
-		var endpoint, label string
-		if err := paired.Scan(&endpoint, &label); err != nil {
-			paired.Close()
+	if hasPaired {
+		paired, err := tx.Query(`
+			SELECT link_endpoint, label FROM paired_devices
+			WHERE link_endpoint != ''
+			  AND (screen_view != 0 OR desktop_control != 0 OR remote_exec != 0 OR kind = 'icloud')
+		`)
+		if err != nil {
 			return err
 		}
-		add(strings.ToLower(strings.TrimSpace(endpoint)), label, "")
-	}
-	if err := paired.Close(); err != nil {
-		return err
+		for paired.Next() {
+			var endpoint, label string
+			if err := paired.Scan(&endpoint, &label); err != nil {
+				paired.Close()
+				return err
+			}
+			add(strings.ToLower(strings.TrimSpace(endpoint)), label, "")
+		}
+		if err := paired.Close(); err != nil {
+			return err
+		}
 	}
 
 	peers, err := tx.Query(`

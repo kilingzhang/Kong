@@ -23,7 +23,7 @@ import (
 
 // An app can open several clients to the same host. This value lets the
 // host show the running app once in its device list.
-var pairedAppInstanceID = sync.OnceValue(rand.Text)
+var appInstanceID = sync.OnceValue(rand.Text)
 
 // eventsOpenTimeout bounds opening the events stream until its welcome.
 const eventsOpenTimeout = 10 * time.Second
@@ -191,9 +191,8 @@ func (c *Client) eventsOpenBody() ([]byte, error) {
 			Actions:       opts.Actions,
 		},
 	}
-	if kind == "app" && opts.BearerToken != "" {
-		open.Info.AppInstanceID = pairedAppInstanceID()
-		open.PairingDevice = opts.PairingDevice
+	if kind == "app" {
+		open.Info.AppInstanceID = appInstanceID()
 	}
 	return json.Marshal(open)
 }

@@ -68,7 +68,7 @@ func (ctl *Controller) TrayMenu() *mygo.Menu {
 	submenu := []*mygo.MenuItem{
 		{ID: "tray-local-endpoint", Label: localLabel, Disabled: localEndpoint == "", ToolTip: pathfmt.ShortenHome(localEndpoint), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(localEndpoint) }},
 		{ID: "tray-remote-address", Label: remoteLabel, Disabled: address == "", ToolTip: m.ServerRemoteAddress(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.Clipboard.WriteText(address) }},
-		{ID: "tray-pair", Label: m.ServerPair() + "…", Disabled: !snap.CanPairServer, Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.ShowDevicesSettings(); ctl.host.CreateServerPairing() }},
+		{ID: "tray-add-device", Label: m.DevicesAddDevice(), Disabled: !snap.CanAddDevice, Click: func(*mygo.MenuItem, *mygo.Window) { ctl.host.ShowDevicesSettings(); ctl.host.OpenAddDevice() }},
 		mygo.Separator(),
 		action,
 	}

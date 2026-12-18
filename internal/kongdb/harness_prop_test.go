@@ -32,7 +32,7 @@ func openPropDB(t *testing.T) *DB {
 // propDataTables lists every table that holds store rows (all but schema_migrations).
 func propDataTables() []string {
 	return []string{
-		"node_identity", "peer_nodes", "paired_devices", "configs", "projects", "sessions",
+		"node_identity", "peer_nodes", "configs", "projects", "sessions",
 		"execution_profiles", "drafts", "turn_overlays", "engine_session_states",
 		"scheduled_tasks", "worktree_leases", "liveactivity_devices", "translation_cache",
 		"bots", "bot_routines", "bot_session_marks", "devices",

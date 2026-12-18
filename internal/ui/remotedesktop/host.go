@@ -35,7 +35,6 @@ type CloudHostEntry struct {
 	Endpoints       []string
 	IrohRelayURLs   []string
 	IrohDirectAddrs []string
-	Token           string
 	Card            kongproto.NodeCard
 }
 
@@ -92,11 +91,8 @@ type HostTransportPort interface {
 	RemoteHostsSnapshot() []kongproto.HostRecord
 	HostConnSnapshot(hostID string) (HostConnInfo, bool)
 	ClientLabelLookup() func(context.Context) string
-	FetchICloudPeerHosts(ctx context.Context)
-	EnsureRemoteDesktopAutoPair(ctx context.Context, rec kongproto.HostRecord) (kongproto.HostRecord, bool)
 	IngressHostSnapshot() IngressHostSnapshot
 	HostEnrichmentSnapshot() HostEnrichmentSnapshot
-	PersistPairedHost(rec kongproto.HostRecord)
 	AppleSharePassword(hostKey string) string
 	SaveAppleSharePassword(hostKey, password string) error
 	DeleteAppleSharePassword(hostKey string) error

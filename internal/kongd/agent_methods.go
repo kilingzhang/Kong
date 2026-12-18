@@ -112,7 +112,7 @@ func (s *Server) dispatchAgentConfigProjectMethod(ctx context.Context, principal
 		return marshalResp(s.agent.ExperimentalStatus())
 
 	case "agent.experimental.configure":
-		if !canManageDevice(principal) {
+		if !isYourDevice(principal) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "agent.experimental.configure requires a local owner or paired device.")
 		}
 		var in agentproto.ExperimentalConfig

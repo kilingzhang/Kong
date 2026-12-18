@@ -145,6 +145,8 @@ func (c *inMemoryMeshClient) WatchNetwork(ctx context.Context) iter.Seq2[string,
 	}
 }
 
+// Two computers on one Apple Account become each other's devices by
+// themselves, and leaving the account keeps them.
 func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	zone := newInMemoryMeshZone()
 	clientA := zone.client("apple-acct-1")
@@ -236,6 +238,15 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 		t.Fatalf("expected Server A to auto-discover and connect to Server B via KongMeshZone")
 	}
 
+	// Each server added the other to the user's devices by the account. (The
+	// entry may since carry the other device's own stamp: once linked, the
+	// two lists merge.)
+	for _, pair := range []struct{ on, of *Server }{{srvA, srvB}, {srvB, srvA}} {
+		if _, member := pair.on.devicesList().member(pair.of.selfDeviceKey()); !member {
+			t.Fatalf("%s does not hold %s", pair.on.hostID, pair.of.hostID)
+		}
+	}
+
 	// Verify kong.db peer_nodes on Server A has source='icloud' with canonical NodeCard JSON.
 	rowsA, err := srvA.db.ListPeerNodes()
 	if err != nil {
@@ -245,7 +256,7 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	for _, row := range rowsA {
 		if row.HostID == srvB.hostID {
 			icloudRowFound = true
-			if row.Source != "icloud" || row.AccessToken == "" {
+			if row.Source != "icloud" {
 				t.Fatalf("unexpected icloud peer row: %+v", row)
 			}
 			var saved hostRecordEnvelopeForTest
@@ -258,32 +269,10 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 		t.Fatalf("missing Server B row in Server A peer_nodes: %+v", rowsA)
 	}
 
-	// Verify shared iCloud credential keeps its "iCloud Mesh" label even after Server B connects as a mesh peer.
-	pairedClientsA, err := cliA.ListPairedClients(ctx)
-	if err != nil {
-		t.Fatalf("ListPairedClients A: %v", err)
-	}
-	var foundSharedICloud bool
-	for _, pc := range pairedClientsA {
-		if pc.Kind == "icloud" && pc.IsSharedICloud() {
-			foundSharedICloud = true
-			if pc.Label != "iCloud Mesh" {
-				t.Fatalf("shared iCloud credential label overwritten by mesh peer: got %q, want %q", pc.Label, "iCloud Mesh")
-			}
-		}
-	}
-	if !foundSharedICloud {
-		t.Fatalf("missing shared iCloud credential in ListPairedClients A: %+v", pairedClientsA)
-	}
-
-	// Record A's old iCloud token, then switch A to a different Apple Account ("apple-acct-2"):
-	// old token must be revoked and B must be purged from A's peer_nodes while linux-dev SSH host remains!
-	idRowBefore, ok, _ := srvA.db.GetNodeIdentity()
-	if !ok || idRowBefore.ICloudAccountScope != "apple-acct-1" || idRowBefore.ICloudTokenID == "" {
-		t.Fatalf("unexpected node_identity before switch: %+v", idRowBefore)
-	}
-	oldTokenID := idRowBefore.ICloudTokenID
-
+	// Switching A to another Apple Account publishes A's card in the new
+	// account's zone and follows that zone's records (the linux-dev SSH host
+	// stays), but the devices the old account added stay in the list:
+	// joining was their check.
 	clientA.setStatus(applecloud.AccountStatus{
 		State:        "available",
 		ContainerID:  "iCloud.app.kong",
@@ -292,8 +281,11 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
 		t.Fatalf("syncNow after account switch: %v", err)
 	}
-	if _, stillExists := srvA.transports.pairing.pairedCredentialByID(oldTokenID); stillExists {
-		t.Fatalf("expected previous iCloud token %s to be revoked on account switch", oldTokenID)
+	zone.mu.Lock()
+	_, publishedInNewZone := zone.byScope["apple-acct-2"][srvA.hostID]
+	zone.mu.Unlock()
+	if !publishedInNewZone {
+		t.Fatal("A's card was not published in the new account's zone")
 	}
 	hostsAfterSwitch, err := cliA.ListHosts(ctx)
 	if err != nil {
@@ -302,10 +294,11 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	if len(hostsAfterSwitch.Hosts) != 1 || hostsAfterSwitch.Hosts[0].Label != "linux-dev" {
 		t.Fatalf("expected only linux-dev SSH host to remain after switching Apple ID, got %+v", hostsAfterSwitch.Hosts)
 	}
+	if _, member := srvA.devicesList().member(srvB.selfDeviceKey()); !member {
+		t.Fatal("switching the Apple Account removed a device from the list")
+	}
 
-	// Sign out completely on A: new account's token is also revoked and node_identity iCloud fields are cleared.
-	idRowAcct2, _, _ := srvA.db.GetNodeIdentity()
-	acct2TokenID := idRowAcct2.ICloudTokenID
+	// Signing out of iCloud keeps the list too.
 	clientA.setStatus(applecloud.AccountStatus{
 		State:       "signed_out",
 		ContainerID: "iCloud.app.kong",
@@ -313,12 +306,8 @@ func TestMeshRegistryAutoMeshTwoServersAccountSwitchAndSignOut(t *testing.T) {
 	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
 		t.Fatalf("syncNow after sign-out: %v", err)
 	}
-	if _, stillExists := srvA.transports.pairing.pairedCredentialByID(acct2TokenID); stillExists {
-		t.Fatalf("expected acct2 iCloud token %s to be revoked on sign-out", acct2TokenID)
-	}
-	idRowSignedOut, _, _ := srvA.db.GetNodeIdentity()
-	if idRowSignedOut.ICloudAccountScope != "" || idRowSignedOut.ICloudTokenID != "" {
-		t.Fatalf("expected node_identity iCloud fields cleared on sign-out, got %+v", idRowSignedOut)
+	if _, member := srvA.devicesList().member(srvB.selfDeviceKey()); !member {
+		t.Fatal("signing out of iCloud removed a device from the list")
 	}
 }
 
@@ -433,7 +422,7 @@ func TestIsSupersededSelfNodeCard(t *testing.T) {
 	}
 }
 
-func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testing.T) {
+func TestMeshRegistryPrunesSupersededSelfRecordAndRemovalSticks(t *testing.T) {
 	zone := newInMemoryMeshZone()
 	clientA := zone.client("apple-acct-1")
 	clientB := zone.client("apple-acct-1")
@@ -460,7 +449,6 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	_ = clientA.PutNodeCard(ctx, applecloud.CloudNodeEntry{
 		HostID:       staleSelfID,
 		NodeCardJSON: string(staleSelfBytes),
-		AccessToken:  "stale-self-token",
 		UpdatedAtMs:  staleSelfCard.UpdatedAtMs,
 	})
 
@@ -478,7 +466,6 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	_ = clientA.PutNodeCard(ctx, applecloud.CloudNodeEntry{
 		HostID:       offlinePeerID,
 		NodeCardJSON: string(offlinePeerBytes),
-		AccessToken:  "retired-token",
 		UpdatedAtMs:  offlinePeerCard.UpdatedAtMs,
 	})
 
@@ -584,43 +571,27 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 		t.Fatalf("expected superseded self record %s to be deleted from CloudKit zone", staleSelfID)
 	}
 
-	// 1. Removing the ONLINE iCloud peer (srvB) opts it out locally so syncNow does NOT re-add it,
-	//    while leaving srvB's live CloudKit record intact for other devices.
-	if _, err := cliA.RemoveHost(ctx, recB.ID, ""); err != nil {
-		t.Fatalf("RemoveHost online srvB: %v", err)
+	// 1. Removing srvB from the devices sticks: the next iCloud sync does not
+	// add it again, and its live CloudKit record stays for other devices.
+	if _, err := cliA.DevicesRemove(ctx, srvB.selfDeviceKey()); err != nil {
+		t.Fatalf("DevicesRemove srvB: %v", err)
 	}
 	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
-		t.Fatalf("syncNow after removing online srvB: %v", err)
+		t.Fatalf("syncNow after removing srvB: %v", err)
 	}
-	hostsAfterRemoveB, err := cliA.ListHosts(ctx)
-	if err != nil {
-		t.Fatalf("ListHosts after removing srvB: %v", err)
-	}
-	for _, h := range hostsAfterRemoveB.Hosts {
-		if h.HostID == srvB.hostID {
-			t.Fatalf("expected removed online iCloud peer %s to stay opted out after syncNow", srvB.hostID)
-		}
+	if _, member := srvA.devicesList().member(srvB.selfDeviceKey()); member {
+		t.Fatal("the iCloud sync added a removed device again")
 	}
 	zone.mu.Lock()
 	_, srvBStillInCloud := zone.byScope["apple-acct-1"][srvB.hostID]
 	zone.mu.Unlock()
 	if !srvBStillInCloud {
-		t.Fatalf("expected removing online peer %s to keep its live CloudKit record", srvB.hostID)
+		t.Fatalf("expected removing %s to keep its live CloudKit record", srvB.hostID)
 	}
-
-	// Re-adding srvB via hosts.put clears opt-out so iCloud sync restores it cleanly.
-	if _, err := cliA.PutHost(ctx, kongproto.HostRecord{
-		HostID:          srvB.hostID,
-		Label:           recB.Label,
-		Endpoints:       recB.Endpoints,
-		Card:            recB.Card,
-		Source:          "icloud",
-		RegistryManaged: true,
-	}); err != nil {
-		t.Fatalf("PutHost re-add srvB: %v", err)
-	}
-	if optOut := srvA.icloudOptOutSet(); optOut[strings.ToLower(srvB.hostID)] {
-		t.Fatalf("expected hosts.put to clear iCloud opt-out for %s", srvB.hostID)
+	// Adding it on purpose brings it back.
+	srvA.devicesList().add(srvB.selfDeviceKey(), recB.Label, "macos", kongproto.DeviceAddedCode)
+	if _, member := srvA.devicesList().member(srvB.selfDeviceKey()); !member {
+		t.Fatal("adding a removed device on purpose did not bring it back")
 	}
 
 	// 2. Removing the OFFLINE/stale iCloud peer opts it out locally AND deletes its CloudKit record.
@@ -657,7 +628,10 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRespectsRemoveOptOut(t *testin
 	}
 }
 
-func TestLegacyUbiquityAccountScopeMigratesWithoutRevokingToken(t *testing.T) {
+// The upgrade from the legacy ubiquity scope to the CloudKit scope of the
+// same Apple Account is no account switch: the account's devices and their
+// records stay.
+func TestLegacyUbiquityAccountScopeKeepsTheAccountsDevices(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -684,34 +658,13 @@ func TestLegacyUbiquityAccountScopeMigratesWithoutRevokingToken(t *testing.T) {
 	cliA, _ := waitConnectLocal(t, ctx, srvA.cfg.StateDir, srvA.cfg.Endpoint)
 	defer cliA.Close(ctx)
 
-	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
-		t.Fatalf("initial syncNow: %v", err)
-	}
-	idBefore, ok, err := srvA.db.GetNodeIdentity()
-	if err != nil || !ok || idBefore.ICloudAccountScope != "legacy-ubiq-1" || idBefore.ICloudTokenID == "" {
-		t.Fatalf("unexpected initial node_identity: %+v (err=%v)", idBefore, err)
-	}
-	oldTokenID := idBefore.ICloudTokenID
-
-	// Seed an existing iCloud peer record as if synced before upgrade.
-	if _, _, _, err := srvA.transports.hosts.put(kongproto.HostRecord{
-		HostID:          "hostid:peer-remote",
-		Label:           "kong-dev-remote",
-		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("aa", 32))},
-		Token:           "peer-tok-1",
-		Source:          "icloud",
-		RegistryManaged: true,
-	}, true); err != nil {
-		t.Fatalf("seed icloud peer: %v", err)
-	}
-	// The same account's registry lists that peer under either scope, so a
-	// background sync after the upgrade keeps it rather than removing a peer
-	// the new scope seems not to know.
+	// The same account's registry lists a peer under either scope.
+	peerKey := strings.Repeat("aa", 32)
 	peerCard, err := json.Marshal(kongproto.NodeCard{
 		Version:  kongproto.NodeCardVersion,
 		HostID:   "hostid:peer-remote",
 		Label:    "kong-dev-remote",
-		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("aa", 32)}},
+		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: peerKey}},
 	}.Normalized())
 	if err != nil {
 		t.Fatal(err)
@@ -721,9 +674,15 @@ func TestLegacyUbiquityAccountScopeMigratesWithoutRevokingToken(t *testing.T) {
 		if zone.byScope[scope] == nil {
 			zone.byScope[scope] = make(map[string]applecloud.CloudNodeEntry)
 		}
-		zone.byScope[scope]["hostid:peer-remote"] = applecloud.CloudNodeEntry{HostID: "hostid:peer-remote", NodeCardJSON: string(peerCard), AccessToken: "peer-tok-1"}
+		zone.byScope[scope]["hostid:peer-remote"] = applecloud.CloudNodeEntry{HostID: "hostid:peer-remote", NodeCardJSON: string(peerCard)}
 	}
 	zone.mu.Unlock()
+	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
+		t.Fatalf("initial syncNow: %v", err)
+	}
+	if _, member := srvA.devicesList().member(peerKey); !member {
+		t.Fatal("the account's device was not added")
+	}
 
 	// Simulate upgrade to CloudKit user-record scope for the same Apple Account.
 	clientA.setStatus(applecloud.AccountStatus{
@@ -732,23 +691,13 @@ func TestLegacyUbiquityAccountScopeMigratesWithoutRevokingToken(t *testing.T) {
 		AccountScope:       "ck-acct-1",
 		LegacyAccountScope: "legacy-ubiq-1",
 	})
-
-	tok, summary, changed, err := srvA.ensureICloudMeshCredential(ctx, "iCloud Mesh", "", "ck-acct-1")
-	if err != nil {
-		t.Fatalf("ensureICloudMeshCredential after scope upgrade: %v", err)
+	if err := srvA.meshSync.meshRegistrar.syncNow(ctx); err != nil {
+		t.Fatalf("syncNow after scope upgrade: %v", err)
 	}
-	if tok == "" || changed || summary.ID != oldTokenID {
-		t.Fatalf("expected existing iCloud token %s preserved without rotation, got id=%s changed=%v", oldTokenID, summary.ID, changed)
+	if _, member := srvA.devicesList().member(peerKey); !member {
+		t.Fatal("the scope upgrade removed the account's device")
 	}
-	if _, stillExists := srvA.transports.pairing.pairedCredentialByID(oldTokenID); !stillExists {
-		t.Fatalf("expected previous iCloud token %s NOT to be revoked on legacy scope upgrade", oldTokenID)
-	}
-	idAfter, ok, err := srvA.db.GetNodeIdentity()
-	if err != nil || !ok || idAfter.ICloudAccountScope != "ck-acct-1" || idAfter.ICloudTokenID != oldTokenID {
-		t.Fatalf("expected node_identity upgraded in place to ck-acct-1 keeping token %s, got %+v (err=%v)", oldTokenID, idAfter, err)
-	}
-	listOut, err := srvA.transports.hosts.list(true)
-	if err != nil || len(listOut.Hosts) != 1 || listOut.Hosts[0].Token != "peer-tok-1" {
-		t.Fatalf("expected existing iCloud peer preserved on legacy scope upgrade, got %+v (err=%v)", listOut.Hosts, err)
+	if hostRecordFor(srvA, "hostid:peer-remote") == "" {
+		t.Fatal("the scope upgrade dropped the account's device record")
 	}
 }

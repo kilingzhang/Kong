@@ -15,7 +15,6 @@ type networkTransportRuntime struct {
 	links           *linkService
 	liveActivity    *liveActivityPusher
 	mdns            *mdnsResponder
-	pairing         *pairingService
 	hosts           *hostStore
 	peerHub         *peerHub
 	deviceTickets   *deviceHubTicketStore
@@ -28,15 +27,6 @@ type networkTransportRuntime struct {
 	wsfsMounts      *runnerMountManager
 }
 
-type meshOptOutState struct {
-	icloudOptOutMu     sync.Mutex
-	icloudOptOutLoaded bool
-	icloudOptOut       map[string]bool
-	tsOptOutMu         sync.Mutex
-	tsOptOutLoaded     bool
-	tsOptOut           map[string]bool
-}
-
 type meshSyncState struct {
 	device                  deviceInventoryState
 	meshBackend             meshRegistrarBackend
@@ -46,7 +36,6 @@ type meshSyncState struct {
 	lastSentNodeCardDigest  string
 	lastNodeCardUpdatedMs   int64
 	lastNodeCardHeartbeatMs int64
-	meshSecretMu            sync.Mutex
 }
 
 type configDocStore struct {

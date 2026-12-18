@@ -72,10 +72,6 @@ func dispatchRemoteGroupWithIO(target cliTarget, args []string, out, errOut io.W
 		return remoteWakeCommand(target, rest, out, errOut)
 	case "exec":
 		return remoteExecCommand(target, rest, os.Stdin, out, errOut)
-	case "trust":
-		return remoteTrustCommand(target, rest, true, out, errOut)
-	case "untrust":
-		return remoteTrustCommand(target, rest, false, out, errOut)
 	default:
 		fmt.Fprintf(errOut, "unknown remote subcommand %q\n", args[0])
 		printRemoteUsage(errOut)
@@ -89,8 +85,6 @@ func printRemoteUsage(w io.Writer) {
 	fmt.Fprintln(w, "  kong [-S <host>] remote port-forward <[localHost:]localPort:[targetHost:]targetPort> [--node ID] [--idle-timeout 10m] [--json]")
 	fmt.Fprintln(w, "  kong [-S <host>] remote wake <node_id_or_label> [--json]")
 	fmt.Fprintln(w, "  kong [-S <host>] remote exec [--server <device>] [options] [--] <command...>")
-	fmt.Fprintln(w, "  kong [-S <host>] remote trust [--list] [<device>] [--json]")
-	fmt.Fprintln(w, "  kong [-S <host>] remote untrust <device> [--json]")
 }
 
 func remoteStatusCommand(target cliTarget, args []string, out, errOut io.Writer) int {
@@ -411,7 +405,7 @@ func classifyRemoteAPIError(apiErr *kongproto.APIError, isPortForward bool) (int
 		kongproto.ErrCodeTargetNotFound:
 		return remoteExitOffline, true
 	case kongproto.ErrCodeRefused,
-		kongproto.ErrCodeDesktopIdentityRequired,
+		kongproto.ErrCodeNotInDevices,
 		kongproto.ErrCodeRemoteDisabled,
 		kongproto.ErrCodeLocalActionRequired,
 		kongproto.ErrCodeInvalidTicket:
@@ -474,7 +468,7 @@ func isOptionalPrivacyStatusError(err error) bool {
 		return false
 	}
 	switch apiErr.Code {
-	case kongproto.ErrCodeDesktopIdentityRequired,
+	case kongproto.ErrCodeNotInDevices,
 		kongproto.ErrCodeRemoteHostUnsupported,
 		kongproto.ErrCodeUnsupportedByPeer,
 		kongproto.ErrCodeNotSupported:

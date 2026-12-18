@@ -99,7 +99,7 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 	if resolved == "" {
 		resolved = DisplayHostLabel(options.HostLabel)
 	}
-	if strings.EqualFold(resolved, tx.DevicesPairedUnnamed()) || strings.EqualFold(resolved, tx.GatewayIngressTitle()) {
+	if strings.EqualFold(resolved, tx.DevicesUnnamed()) || strings.EqualFold(resolved, tx.GatewayIngressTitle()) {
 		resolved = ""
 	}
 	if resolved != "" {
@@ -405,7 +405,7 @@ func renderDevicePlacementWarning(c *ui.Context, key string, p Palette, tx local
 			if state.setupBusy {
 				waitingFor := devName
 				if waitingFor == "" {
-					waitingFor = tx.DevicesPairedUnnamed()
+					waitingFor = tx.DevicesUnnamed()
 				}
 				ui.Text(c.Key(key+"-setup-waiting"), tx.DevicePlacementSetupWaitingFmt(waitingFor)).FontSize(11.5).TextColor(p.Warning)
 			}
@@ -422,7 +422,7 @@ func renderDevicePlacementWarning(c *ui.Context, key string, p Palette, tx local
 // system prompt down on purpose.
 func MountSetupResultText(tx locales.Messages, device string, err error, out kongproto.WSFSOpenSettingsOutput) string {
 	if device == "" {
-		device = tx.DevicesPairedUnnamed()
+		device = tx.DevicesUnnamed()
 	}
 	switch {
 	case err != nil:

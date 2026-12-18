@@ -204,29 +204,32 @@ func (a *Controller) renderAgentConnectionNotice(c *ui.Context, p kit.Palette, t
 	}
 	key := "chat-connection-notice-" + serverID
 	if serverID != gateway.LocalServerID {
-		hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), a.gwMgr.ServerLabel(serverID))
+		hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ServerLabel(serverID))
 		conn, ok := a.gwMgr.RemoteConnSnapshot(serverID)
 		if !ok {
 			a.renderAgentConnectionBanner(c, p, key, tx.RemoteHostNotConnected(hostLabel), "", false)
 			return
 		}
 		switch {
+		case conn.Refused:
+			a.renderAgentConnectionBanner(c, p, key, tx.DevicesNotYoursFmt(hostLabel), "", true)
+			return
 		case conn.Connected:
 			// The host is reachable; a provider retry may still be active below.
 		case conn.Connecting:
-			a.renderAgentConnectionBanner(c, p, key, tx.ChatHostConnectingBannerFmt(hostLabel), "", conn.AuthFailed)
+			a.renderAgentConnectionBanner(c, p, key, tx.ChatHostConnectingBannerFmt(hostLabel), "", false)
 			return
 		case conn.Record.Disabled:
 			return
 		default:
-			a.renderAgentConnectionBanner(c, p, key, tx.RemoteHostNotConnected(hostLabel), "", conn.AuthFailed)
+			a.renderAgentConnectionBanner(c, p, key, tx.RemoteHostNotConnected(hostLabel), "", false)
 			return
 		}
 	} else if a.gwMgr.ServerConnectionLost() {
 		a.renderAgentConnectionBanner(c, p, key, tx.AgentReconnectingGeneric(), "", false)
 		return
 	} else if a.gwMgr.ServerConnecting() {
-		hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), a.gwMgr.ConnectServerLabel())
+		hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr.ConnectServerLabel())
 		a.renderAgentConnectionBanner(c, p, key, tx.ChatHostConnectingBannerFmt(hostLabel), "", false)
 		return
 	}

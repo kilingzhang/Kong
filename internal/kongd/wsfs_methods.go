@@ -102,7 +102,7 @@ func (s *Server) registerWSFSMethods() {
 // error the caller sees.
 func wsfsMethod[In any, Out any](s *Server, call func(store *wsfs.LeaseStore, in In) (Out, error)) MethodHandler {
 	return func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -123,7 +123,7 @@ func wsfsMethod[In any, Out any](s *Server, call func(store *wsfs.LeaseStore, in
 
 func (s *Server) registerWSFSReadMethods() {
 	s.RegisterMethod("wsfs.stat", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -142,7 +142,7 @@ func (s *Server) registerWSFSReadMethods() {
 	})
 
 	s.RegisterMethod("wsfs.readdir_plus", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -161,7 +161,7 @@ func (s *Server) registerWSFSReadMethods() {
 	})
 
 	s.RegisterMethod("wsfs.read", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -180,7 +180,7 @@ func (s *Server) registerWSFSReadMethods() {
 	})
 
 	s.RegisterMethod("wsfs.read_bulk", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -202,7 +202,7 @@ func (s *Server) registerWSFSReadMethods() {
 func (s *Server) registerWSFSWriteAndLeaseMethods() {
 
 	s.RegisterMethod("wsfs.write", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -221,7 +221,7 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 	})
 
 	s.RegisterMethod("wsfs.mkdir", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -240,7 +240,7 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 	})
 
 	s.RegisterMethod("wsfs.rename", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -259,7 +259,7 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 	})
 
 	s.RegisterMethod("wsfs.remove", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -290,7 +290,7 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 	}))
 
 	s.RegisterMethod("wsfs.lease.renew", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -309,7 +309,7 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 	})
 
 	s.RegisterMethod("wsfs.lease.release", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs requires an authenticated owner or paired device")
 		}
 		store, apiErr := s.wsfsStore()
@@ -330,7 +330,7 @@ func (s *Server) registerWSFSWriteAndLeaseMethods() {
 	})
 
 	s.RegisterMethod("wsfs.open_settings", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs.open_settings requires an authenticated owner or paired device")
 		}
 		opened := false
@@ -376,7 +376,7 @@ func (s *Server) handleWSFSChangesHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principalFromContext(r.Context())
-	if !s.checkAdmission(p) || !canManageDevice(p) {
+	if !isYourDevice(p) {
 		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "wsfs changes stream requires authenticated owner or paired device"))
 		return
 	}

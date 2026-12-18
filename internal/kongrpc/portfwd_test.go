@@ -50,7 +50,6 @@ func TestOpenPortForwardTunnelDirectAndMeshRoutes(t *testing.T) {
 	cli := &Client{
 		endpoint: "http://" + addr,
 		opts: ClientOptions{
-			BearerToken: "secret-tok",
 			CustomDial: func(ctx context.Context) (net.Conn, error) {
 				gotLane.Store(int64(meshconn.LaneFrom(ctx)))
 				return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", addr)
@@ -82,7 +81,7 @@ func TestOpenPortForwardTunnelDirectAndMeshRoutes(t *testing.T) {
 		t.Fatalf("stream lane = %d, want %d", gotLane.Load(), kongproto.LaneInteractive)
 	}
 	seenMu.Lock()
-	if seenPath != "/api/portfwd/tunnel" || seenTicket != "tkt-1" || seenHost != "127.0.0.1" || seenPort != "5432" || seenAuth != "Bearer secret-tok" {
+	if seenPath != "/api/portfwd/tunnel" || seenTicket != "tkt-1" || seenHost != "127.0.0.1" || seenPort != "5432" || seenAuth != "" {
 		seenMu.Unlock()
 		t.Fatalf("unexpected direct request metadata: path=%q ticket=%q host=%q port=%q auth=%q", seenPath, seenTicket, seenHost, seenPort, seenAuth)
 	}

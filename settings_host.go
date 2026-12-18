@@ -210,8 +210,8 @@ func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette,
 	target := a.settingsCtrl().EffectiveSettingsTarget()
 	a.subsystems.devices.RenderConfirmation(c, p)
 	a.shell().RenderServerUpdateOverlay(c, p)
-	a.subsystems.devices.RenderPairingDialog(c, p)
-	a.subsystems.devices.RenderPINPairingDialog(c, p)
+	a.subsystems.devices.RenderAddDeviceSheet(c, p)
+	a.subsystems.devices.RenderJoinSheet(c, p)
 	if a.gwMgr().TargetSupportsSSHOutbound(target) {
 		a.subsystems.devices.RenderRemoteSSHImportDialog(c, p)
 	}
@@ -272,14 +272,8 @@ func (h *settingsHost) DiscoverRemoteHostsAsync() {
 func (h *settingsHost) EnsureRemoteHostStatus(force bool) {
 	h.a.subsystems.devices.EnsureRemoteHostStatus(force)
 }
-func (h *settingsHost) NotePairedClientConnected(serverID, label string) {
-	h.a.subsystems.devices.NotePairedClientConnected(serverID, label)
-}
 func (h *settingsHost) OpenDeviceConfirmModal(title, detail, confirm string, onConfirm func()) {
 	h.a.subsystems.devices.OpenConfirmModal(title, detail, confirm, onConfirm)
-}
-func (h *settingsHost) ShowDevicePairingModal(serverID string, pair kongproto.PairingInfo, bitmap *ui.Bitmap) {
-	h.a.subsystems.devices.ShowPairingModal(serverID, pair, bitmap)
 }
 func (h *settingsHost) ApplyServerMeshProfileLive(mp kongproto.MeshProfile) {
 	h.a.applyServerMeshProfileLive(mp)

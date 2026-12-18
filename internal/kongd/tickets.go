@@ -103,14 +103,13 @@ func (ts *dataTicketStore) pruneLocked(now time.Time) {
 	}
 }
 
-// hostStreamTicket is a one-use media ticket bound to one viewer session, the
-// subject that created it and that device's current authorization version.
+// hostStreamTicket is a one-use media ticket bound to one viewer session and
+// the subject that created it.
 type hostStreamTicket struct {
-	sessionID    string
-	ownerKey     string
-	deviceID     string
-	authzVersion int
-	expiresAt    time.Time
+	sessionID string
+	ownerKey  string
+	deviceKey string
+	expiresAt time.Time
 }
 
 // hostStreamTicketStore issues remoteHost media tickets. Terminal tickets keep
@@ -126,7 +125,7 @@ func newHostStreamTicketStore() *hostStreamTicketStore {
 
 // issue creates a fresh ticket and invalidates unspent tickets for the same
 // session, so reissuing cannot extend an old window.
-func (ts *hostStreamTicketStore) issue(sessionID, ownerKey, deviceID string, authzVersion int, now time.Time, ttl time.Duration) string {
+func (ts *hostStreamTicketStore) issue(sessionID, ownerKey, deviceKey string, now time.Time, ttl time.Duration) string {
 	if sessionID == "" || ownerKey == "" {
 		return ""
 	}
@@ -136,18 +135,17 @@ func (ts *hostStreamTicketStore) issue(sessionID, ownerKey, deviceID string, aut
 	ts.invalidateSessionLocked(sessionID)
 	ts.pruneLocked(now)
 	ts.tickets[tok] = hostStreamTicket{
-		sessionID:    sessionID,
-		ownerKey:     ownerKey,
-		deviceID:     deviceID,
-		authzVersion: authzVersion,
-		expiresAt:    now.Add(ttl),
+		sessionID: sessionID,
+		ownerKey:  ownerKey,
+		deviceKey: deviceKey,
+		expiresAt: now.Add(ttl),
 	}
 	return tok
 }
 
 // consume atomically validates the ticket against the current subject and
 // returns false without consuming when the binding does not match.
-func (ts *hostStreamTicketStore) consume(tok, sessionID, ownerKey, deviceID string, authzVersion int, now time.Time) bool {
+func (ts *hostStreamTicketStore) consume(tok, sessionID, ownerKey, deviceKey string, now time.Time) bool {
 	if tok == "" || sessionID == "" {
 		return false
 	}
@@ -158,8 +156,7 @@ func (ts *hostStreamTicketStore) consume(tok, sessionID, ownerKey, deviceID stri
 		return false
 	}
 	if entry.sessionID != sessionID || entry.ownerKey != ownerKey ||
-		entry.deviceID != deviceID || entry.authzVersion != authzVersion ||
-		!now.Before(entry.expiresAt) {
+		entry.deviceKey != deviceKey || !now.Before(entry.expiresAt) {
 		return false
 	}
 	delete(ts.tickets, tok)
@@ -180,14 +177,14 @@ func (ts *hostStreamTicketStore) invalidateSessionLocked(sessionID string) {
 	}
 }
 
-func (ts *hostStreamTicketStore) invalidateDevice(deviceID string) {
-	if deviceID == "" {
+func (ts *hostStreamTicketStore) invalidateDevice(deviceKey string) {
+	if deviceKey == "" {
 		return
 	}
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	for k, v := range ts.tickets {
-		if v.deviceID == deviceID {
+		if v.deviceKey == deviceKey {
 			delete(ts.tickets, k)
 		}
 	}

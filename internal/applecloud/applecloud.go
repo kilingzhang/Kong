@@ -20,12 +20,12 @@ type AccountStatus struct {
 	Detail             string
 }
 
-// CloudNodeEntry represents one row in the KongMesh CloudKit zone (recordName = HostID),
-// carrying the plaintext NodeCard JSON and CloudKit encryptedValues credentials.
+// CloudNodeEntry is one row in the KongMesh CloudKit zone (recordName =
+// HostID): a device's NodeCard JSON, which names its device key. Devices of
+// the account add each other by these keys (docs/specs/devices.md 2.3).
 type CloudNodeEntry struct {
 	HostID       string
 	NodeCardJSON string
-	AccessToken  string
 	UpdatedAtMs  int64
 }
 

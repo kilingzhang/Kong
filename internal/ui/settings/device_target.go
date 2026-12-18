@@ -2,7 +2,6 @@ package settings
 
 import (
 	"context"
-	"reflect"
 	"runtime"
 	"strings"
 	"time"
@@ -51,10 +50,6 @@ type RemoteDevFormState struct {
 type RemoteDevServerConnState struct {
 	StatusLoaded      bool
 	StatusLoading     bool
-	PairedLoaded      bool
-	PairedLoading     bool
-	PairedFetchSeq    uint64
-	PairedClients     []kongproto.PairedClientSummary
 	RemoteHostLoaded  bool
 	RemoteHostLoading bool
 	RemoteHostErr     string
@@ -230,7 +225,7 @@ func (s *Controller) RefreshActiveSettingsTargetData(force bool) {
 			switch catID {
 			case "devices":
 				s.host.DiscoverRemoteHostsAsync()
-				gw.RefreshIngressPairedClientsAsync()
+				gw.RefreshDevicesAsync()
 				if gw.TargetSupportsRemoteDesktop(kit.LocalServerID) {
 					s.host.EnsureRemoteHostStatus(force)
 				}
@@ -255,7 +250,6 @@ func (s *Controller) RefreshActiveSettingsTargetData(force bool) {
 	switch catID {
 	case "devices":
 		s.RefreshRemoteDeviceStatusAsync(sid, force)
-		s.RefreshRemoteDevicePairedClientsAsync(sid, force)
 		s.RefreshRemoteDeviceHostStatusAsync(sid, force)
 	case "agents":
 		s.RefreshRemoteDeviceIntegrationsAsync(sid, force)
@@ -335,42 +329,6 @@ func (s *Controller) AcceptRemoteDeviceStatus(serverID string, status kongproto.
 		}
 		rt.GW.Mu.Unlock()
 	}
-}
-
-func (s *Controller) RefreshRemoteDevicePairedClientsAsync(serverID string, force bool) {
-	gw := s.host.GWMgr()
-	st := s.RemoteDeviceSettings(serverID)
-	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) {
-		return
-	}
-	if !force && (st.SrvConn.PairedLoading || st.SrvConn.PairedLoaded) {
-		return
-	}
-	gen := gw.ServerGenFor(serverID)
-	st.SrvConn.PairedLoading = true
-	st.SrvConn.PairedFetchSeq++
-	seq := st.SrvConn.PairedFetchSeq
-	go func() {
-		ctx := context.Background()
-		var out struct {
-			Clients []kongproto.PairedClientSummary `json:"clients"`
-		}
-		err := gw.CallServerNode(ctx, serverID, "management.pairing.list", nil, &out)
-		gw.RunServerMain(func() {
-			if st.SrvConn.PairedFetchSeq != seq {
-				return
-			}
-			st.SrvConn.PairedLoading = false
-			if err != nil || gw.ServerGenFor(serverID) != gen {
-				return
-			}
-			st.SrvConn.PairedLoaded = true
-			if !reflect.DeepEqual(st.SrvConn.PairedClients, out.Clients) {
-				st.SrvConn.PairedClients = out.Clients
-				s.host.InvalidateAllWindows()
-			}
-		})
-	}()
 }
 
 func (s *Controller) RefreshRemoteDeviceHostStatusAsync(serverID string, force bool) {

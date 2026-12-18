@@ -166,7 +166,7 @@ func (r *meshRegistrar) publishOnly(ctx context.Context) error {
 	if status.State != "available" || status.AccountScope == "" {
 		return nil
 	}
-	entry, publishSig, err := r.buildEntry(ctx, status.AccountScope)
+	entry, publishSig, err := r.buildEntry(ctx)
 	if err != nil {
 		return err
 	}
@@ -192,7 +192,7 @@ func (r *meshRegistrar) stopWithPresence() {
 	}
 	pubCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	if entry, _, err := r.buildEntry(pubCtx, r.accountScope); err == nil {
+	if entry, _, err := r.buildEntry(pubCtx); err == nil {
 		_ = r.backend.PutNodeCard(pubCtx, entry)
 	}
 }

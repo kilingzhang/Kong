@@ -8,7 +8,6 @@ import (
 	"errors"
 	"iter"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
@@ -32,9 +31,8 @@ type meshRegistrarBackend interface {
 type meshRegistrar struct {
 	backend          meshRegistrarBackend
 	hostID           string
-	buildEntry       func(context.Context, string) (applecloud.CloudNodeEntry, string, error)
+	buildEntry       func(context.Context) (applecloud.CloudNodeEntry, string, error)
 	applyRemotePeers func([]applecloud.CloudNodeEntry)
-	revokeForAccount func(context.Context, string) error
 	onNetworkChanged func()
 	onSystemSleep    func()
 	onSystemWake     func()
@@ -54,12 +52,12 @@ type meshRegistrar struct {
 	published        bool
 	lastPublishedSig string
 	lastPublishedAt  time.Time
-	accountScope     string
-	signedOutRevoked bool
-	lastErr          string
-	retryAttempt     int
-	retryTimer       *time.Timer
-	retryC           <-chan time.Time
+	// accountScope is the Apple Account the card was last published under.
+	accountScope string
+	lastErr      string
+	retryAttempt int
+	retryTimer   *time.Timer
+	retryC       <-chan time.Time
 }
 
 // defaultMeshOpTimeout bounds one registrar cycle. A cold CloudKit cache replays
@@ -88,16 +86,14 @@ func defaultMeshRetryBackoff(attempt int) time.Duration {
 func newMeshRegistrar(
 	backend meshRegistrarBackend,
 	hostID string,
-	buildEntry func(context.Context, string) (applecloud.CloudNodeEntry, string, error),
+	buildEntry func(context.Context) (applecloud.CloudNodeEntry, string, error),
 	applyRemotePeers func([]applecloud.CloudNodeEntry),
-	revokeForAccount func(context.Context, string) error,
 ) *meshRegistrar {
 	return &meshRegistrar{
 		backend:          backend,
 		hostID:           strings.TrimSpace(hostID),
 		buildEntry:       buildEntry,
 		applyRemotePeers: applyRemotePeers,
-		revokeForAccount: revokeForAccount,
 		now:              time.Now,
 		heartbeat:        applecloud.HostHeartbeatInterval,
 		opTimeout:        defaultMeshOpTimeout,
@@ -342,18 +338,7 @@ func (r *meshRegistrar) syncOnce(ctx context.Context, forceFetch bool) (error, b
 	}
 	if status.State != "available" {
 		if status.State == "signed_out" {
-			if !r.signedOutRevoked {
-				if r.revokeForAccount != nil {
-					if rErr := r.revokeForAccount(ctx, ""); rErr != nil {
-						r.reportError("revokeSignedOut", rErr)
-						return rErr, true
-					}
-				}
-				r.accountScope = ""
-				r.lastPublishedSig = ""
-				r.published = false
-				r.signedOutRevoked = true
-			}
+			r.forgetAccount()
 			return nil, false
 		}
 		return nil, status.State == "temporarily_unavailable"
@@ -364,20 +349,13 @@ func (r *meshRegistrar) syncOnce(ctx context.Context, forceFetch bool) (error, b
 	if scope == "" {
 		return errors.New("iCloud account scope is unavailable"), true
 	}
-	r.signedOutRevoked = false
 	if r.accountScope != "" && !isSameAppleCloudAccount(r.accountScope, scope, legacyScope) {
-		if r.revokeForAccount != nil {
-			if rErr := r.revokeForAccount(ctx, scope); rErr != nil {
-				r.reportError("revokeAccountSwitch", rErr)
-				return rErr, true
-			}
-		}
-		r.accountScope = ""
-		r.lastPublishedSig = ""
-		r.published = false
+		// Another Apple Account: publish the card in its zone. The devices
+		// the old account added stay in the list; joining was their check.
+		r.forgetAccount()
 	}
 
-	entry, publishSig, err := r.buildEntry(ctx, scope)
+	entry, publishSig, err := r.buildEntry(ctx)
 	if err != nil {
 		r.reportError("buildEntry", err)
 		return err, true
@@ -407,6 +385,14 @@ func (r *meshRegistrar) syncOnce(ctx context.Context, forceFetch bool) (error, b
 	}
 	r.lastErr = ""
 	return nil, false
+}
+
+// forgetAccount drops what the registrar remembers of the account it last
+// published under, so the card is published again in the next one.
+func (r *meshRegistrar) forgetAccount() {
+	r.accountScope = ""
+	r.lastPublishedSig = ""
+	r.published = false
 }
 
 func (r *meshRegistrar) pruneSupersededSelfEntries(
@@ -505,7 +491,6 @@ func (s *Server) startMeshRegistrar(ctx context.Context) {
 		s.hostID,
 		s.buildCloudNodeEntry,
 		s.applyICloudRemotePeers,
-		s.revokeMeshCredentialForAccount,
 	)
 	registrar.onNetworkChanged = s.onOSNetworkChanged
 	registrar.onSystemSleep = func() { s.SetPowerSleeping(true) }
@@ -533,16 +518,10 @@ func (s *Server) stopMeshRegistrar() {
 	}
 }
 
-func (s *Server) buildCloudNodeEntry(ctx context.Context, accountScope string) (applecloud.CloudNodeEntry, string, error) {
-	token, _, changed, err := s.ensureICloudMeshCredential(ctx, "iCloud Mesh", "", accountScope)
-	if err != nil {
-		return applecloud.CloudNodeEntry{}, "", err
-	}
-	if changed {
-		s.mu.Lock()
-		s.broadcastAllLocked("pairing_changed", nil)
-		s.mu.Unlock()
-	}
+// buildCloudNodeEntry is the card this device publishes in the account's
+// zone. Its device key is how the account's other devices add it to the
+// user's devices (docs/specs/devices.md 2.3).
+func (s *Server) buildCloudNodeEntry(context.Context) (applecloud.CloudNodeEntry, string, error) {
 	s.mu.Lock()
 	card := s.currentNodeCardLocked()
 	s.mu.Unlock()
@@ -558,61 +537,26 @@ func (s *Server) buildCloudNodeEntry(ctx context.Context, accountScope string) (
 	entry := applecloud.CloudNodeEntry{
 		HostID:       s.hostID,
 		NodeCardJSON: string(cardBytes),
-		AccessToken:  token,
 		UpdatedAtMs:  updatedMs,
 	}
-	sig := card.ContentDigest() + "|" + secretHash(token)
-	return entry, sig, nil
+	return entry, card.ContentDigest(), nil
 }
 
-const icloudAutoMeshConfigKey = "icloud_mesh_opt_out"
-
+// applyICloudRemotePeers adds the account's devices to the user's devices
+// and keeps a record of how to reach each computer among them. A device
+// removed from the list stays removed: the account adds a device only once.
 func (s *Server) applyICloudRemotePeers(entries []applecloud.CloudNodeEntry) {
 	if s == nil || s.transports.hosts == nil {
 		return
 	}
-	optedOut := s.icloudOptOutSet()
-	changed, listOut := s.transports.hosts.reconcileICloudPeers(entries, s.hostID, optedOut)
+	list := s.devicesList()
+	for _, card := range icloudEntryCards(entries) {
+		list.addByAccount(card.DeviceKey(), card.Label, card.Platform, kongproto.DeviceAddedICloud)
+	}
+	changed, listOut := s.transports.hosts.reconcileICloudPeers(entries, s.hostID)
 	if changed {
 		s.broadcastHostsChanged(listOut)
 	} else if len(entries) > 0 && s.transports.peerHub != nil {
 		go s.transports.peerHub.Reconcile()
 	}
-}
-
-func (s *Server) loadICloudOptOutsLocked() {
-	if s.meshOptOut.icloudOptOutLoaded {
-		return
-	}
-	s.meshOptOut.icloudOptOutLoaded = true
-	if s.meshOptOut.icloudOptOut == nil {
-		s.meshOptOut.icloudOptOut = make(map[string]bool)
-	}
-	if s.db == nil {
-		return
-	}
-	var ids []string
-	if _, ok, err := s.db.GetConfigJSON(icloudAutoMeshConfigKey, &ids); err == nil && ok {
-		for _, id := range ids {
-			if norm := strings.ToLower(strings.TrimSpace(id)); norm != "" {
-				s.meshOptOut.icloudOptOut[norm] = true
-			}
-		}
-	}
-}
-
-func (s *Server) persistICloudOptOutsLocked() {
-	if s.db == nil {
-		return
-	}
-	if len(s.meshOptOut.icloudOptOut) == 0 {
-		_ = s.db.DeleteConfig(icloudAutoMeshConfigKey)
-		return
-	}
-	ids := make([]string, 0, len(s.meshOptOut.icloudOptOut))
-	for id := range s.meshOptOut.icloudOptOut {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	_ = s.db.PutConfigJSON(icloudAutoMeshConfigKey, 1, s.hostID, time.Now().UnixMilli(), ids)
 }

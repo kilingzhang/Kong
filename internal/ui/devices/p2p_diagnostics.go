@@ -345,7 +345,7 @@ func (d *Controller) formatP2PDiagnosticsReport(probe p2p.ProbeResult) string {
 		}
 		peerPub, peerFake := kongproto.ClassifyIrohDirectAddrs(rec.IrohDirectAddrs)
 		line := fmt.Sprintf("  - %s: state=%s rtt=%dms relay=%s peer_public=%d peer_fake_ip=%t disconnects=%d",
-			kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(rec), d.host.Msg().DevicesPairedUnnamed()), state, conn.RTTMs, p2pRelayHostLabels(rec.IrohRelayURLs), len(peerPub), peerFake, conn.DisconnectCount)
+			kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(rec), d.host.Msg().DevicesUnnamed()), state, conn.RTTMs, p2pRelayHostLabels(rec.IrohRelayURLs), len(peerPub), peerFake, conn.DisconnectCount)
 		if conn.LastDisconnectReason != "" {
 			line += fmt.Sprintf(" last_disconnect=%q", conn.LastDisconnectReason)
 		} else if conn.LastErr != "" {
@@ -604,7 +604,7 @@ func (d *Controller) renderP2PDiagPeersSection(c *ui.Context, dc p2pDiagDialogCt
 				probingPeer := d.P2PDiag.RemoteP2PProbing[hostID]
 				ui.Column(c.Key("p2p-diag-peer-" + rec.ID)).FillWidth().Gap(2).Children(func() {
 					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(rec), tx.DevicesPairedUnnamed())).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+						ui.Text(c, kit.FirstNonEmptyString(kit.HostRecordDisplayLabel(rec), tx.DevicesUnnamed())).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 						ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(pathColor.Alpha(.15)).Center().Shrink(0).Children(func() {
 							ui.Text(c, pathLbl).FontSize(10.5).FontWeight(600).TextColor(pathColor).SingleLine()
 						})
@@ -692,7 +692,7 @@ func (d *Controller) RenderP2PDiagnosticsDialog(c *ui.Context, p kit.Palette) {
 						d.host.InvalidateAllWindows()
 					})
 				ui.Box(c).Grow(1)
-				kit.SettingsPrimaryButton(c, "p2p-diag-close", p, tx.PairModalDone()).OnClick(dismiss)
+				kit.SettingsPrimaryButton(c, "p2p-diag-close", p, tx.DevicesDone()).OnClick(dismiss)
 			})
 		})
 	})

@@ -259,15 +259,15 @@ func (ctl *Controller) traySubmenuActions(tx locales.Messages) []trayMenuItemSpe
 			},
 		},
 		{
-			key:          "tray-sub-pair",
-			label:        tx.ServerPair() + "…",
+			key:          "tray-sub-add-device",
+			label:        tx.DevicesAddDevice(),
 			height:       trayActionRowHeight,
-			disabled:     !snap.CanPairServer,
+			disabled:     !snap.CanAddDevice,
 			dividerAfter: 4,
 			activate: func(ui.Services) {
 				ctl.CloseTrayPanel()
 				ctl.host.ShowDevicesSettings()
-				ctl.host.CreateServerPairing()
+				ctl.host.OpenAddDevice()
 			},
 		},
 		{
@@ -347,7 +347,7 @@ func (ctl *Controller) traySubmenuItems(c *ui.Context, _ *ui.Theme, p kit.Palett
 		})
 	}
 	items[2].render = func(b ui.Element, _ bool, _, _ float32, fg, muted, _, _ ui.Color) {
-		trayActionContent(c, b, tx.ServerPair()+"…", "", fg, muted)
+		trayActionContent(c, b, tx.DevicesAddDevice(), "", fg, muted)
 	}
 	items[3].render = func(b ui.Element, _ bool, selAmt, _ float32, fg, muted, _, _ ui.Color) {
 		labelColor := fg

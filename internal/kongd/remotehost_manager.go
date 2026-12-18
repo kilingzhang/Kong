@@ -170,7 +170,6 @@ func NewRemoteHostManager(opts RemoteHostManagerOptions) (*RemoteHostManager, er
 		encoders:     make(map[string]*remoteHostEncoder),
 		leases:       make(map[string]*remoteHostLease),
 		tickets:      newHostStreamTicketStore(),
-		deviceLookup: opts.DeviceLookup,
 		trustPerm: remoteHostTrustPermState{
 			permFlowing: make(map[kongproto.RemoteHostPermission]bool),
 		},
@@ -341,50 +340,18 @@ func (m *RemoteHostManager) saveSettingsLocked() error {
 	return db.PutConfigJSON(remoteHostConfigKey, 1, "", m.now().UnixMilli(), m.settings)
 }
 
-// deviceCredential resolves the current desktop credential for a device.
-func (m *RemoteHostManager) deviceCredential(deviceID string) (kongproto.PairedClientSummary, bool) {
-	if m.deviceLookup == nil {
-		return kongproto.PairedClientSummary{}, false
-	}
-	return m.deviceLookup(deviceID)
-}
-
-// RevokePairedClient closes every session and ticket that belonged to a paired
-// client record. It runs after the credential is removed from disk.
-func (m *RemoteHostManager) RevokePairedClient(pairedID string) {
-	pairedID = strings.TrimSpace(pairedID)
-	if pairedID == "" {
+// RevokeDevice closes every session and ticket of a device that was removed
+// from the user's devices.
+func (m *RemoteHostManager) RevokeDevice(deviceKey string) {
+	deviceKey = strings.TrimSpace(deviceKey)
+	if deviceKey == "" {
 		return
 	}
+	m.tickets.invalidateDevice(deviceKey)
 	m.mu.Lock()
 	for _, s := range m.sessions {
-		if s.owner.pairedClientID == pairedID {
+		if s.owner.deviceKey == deviceKey {
 			m.closeSessionLocked(s, "revoked")
-		}
-	}
-	m.mu.Unlock()
-	m.postStateChange()
-}
-
-// ApplyDeviceChange enforces an authorization change immediately. Losing view
-// closes streams; losing control alone releases the lease and keeps viewing.
-func (m *RemoteHostManager) ApplyDeviceChange(deviceID string, screenView, desktopControl bool) {
-	deviceID = strings.TrimSpace(deviceID)
-	if deviceID == "" {
-		return
-	}
-	m.tickets.invalidateDevice(deviceID)
-	m.mu.Lock()
-	for _, s := range m.sessions {
-		if s.owner.pairedClientID != deviceID {
-			continue
-		}
-		if !screenView {
-			m.closeSessionLocked(s, "revoked")
-			continue
-		}
-		if !desktopControl {
-			m.releaseLeaseForSessionLocked(s, "revoked")
 		}
 	}
 	m.mu.Unlock()
@@ -439,13 +406,7 @@ func (m *RemoteHostManager) Status(subj remoteHostSubject) kongproto.RemoteHostS
 		st.GuideAvailable = false
 	}
 
-	if subj.isPairedDevice() {
-		if cred, ok := m.deviceCredential(subj.pairedClientID); ok {
-			st.DesktopDeviceID = cred.ID
-			st.RemoteScreenView = cred.HostScreenView
-			st.RemoteDesktopControl = cred.HostDesktopControl
-		}
-	}
+	st.RemoteDesktopControl = subj.isLocal() || subj.isDevice()
 	m.mu.Lock()
 	m.pruneSessionsLocked()
 	st.IndicatorReady = m.indState.indicatorReady
@@ -458,7 +419,7 @@ func (m *RemoteHostManager) Status(subj remoteHostSubject) kongproto.RemoteHostS
 		}
 	}
 	m.mu.Unlock()
-	if subj.isLocal() || subj.isPairedDevice() || st.AutoUnlockEnabled {
+	if subj.isLocal() || subj.isDevice() || st.AutoUnlockEnabled {
 		st.AutoUnlockPasswordSet = m.hasUnlockPassword()
 		st.ScreenSharingEnabled = m.screenSharingEnabledCached()
 		st.PreLoginInstalled = isPreLoginAgentInstalled()

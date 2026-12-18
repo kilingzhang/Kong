@@ -164,9 +164,19 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 	if err := tx.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
 		return fmt.Errorf("kongdb: check schema version: %w", err)
 	}
+	// Schema v9 dropped paired_devices. A database made before it still has
+	// the table, and the steps up to v9 that changed it run on it; a new one
+	// never had it.
+	var pairedTables int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'paired_devices'`).Scan(&pairedTables); err != nil {
+		return fmt.Errorf("kongdb: check paired_devices: %w", err)
+	}
+	hasPaired := pairedTables > 0
 	if version < 2 {
-		if _, err := tx.Exec(`ALTER TABLE paired_devices ADD COLUMN pairing_device_key TEXT NOT NULL DEFAULT ''`); err != nil {
-			return fmt.Errorf("kongdb: apply schema v2: %w", err)
+		if hasPaired {
+			if _, err := tx.Exec(`ALTER TABLE paired_devices ADD COLUMN pairing_device_key TEXT NOT NULL DEFAULT ''`); err != nil {
+				return fmt.Errorf("kongdb: apply schema v2: %w", err)
+			}
 		}
 		if _, err := tx.Exec(recordMigration, 2, now); err != nil {
 			return fmt.Errorf("kongdb: record schema v2: %w", err)
@@ -193,14 +203,16 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 		// Command execution used to be derived from the credential kind. Keep
 		// it as an explicit per-device grant so every paired device has the
 		// same three switches and the owner's choice survives re-pairing.
-		if _, err := tx.Exec(`ALTER TABLE paired_devices ADD COLUMN remote_exec INTEGER NOT NULL DEFAULT 1`); err != nil {
-			return fmt.Errorf("kongdb: apply schema v4: %w", err)
-		}
-		// Tailscale mesh credentials historically required `kong remote trust`
-		// before running commands. Preserve that state for existing devices;
-		// the owner can enable it from the same switch as any other device.
-		if _, err := tx.Exec(`UPDATE paired_devices SET remote_exec = 0 WHERE pairing_device_key LIKE 'ts-mesh:%'`); err != nil {
-			return fmt.Errorf("kongdb: apply schema v4 tailscale defaults: %w", err)
+		if hasPaired {
+			if _, err := tx.Exec(`ALTER TABLE paired_devices ADD COLUMN remote_exec INTEGER NOT NULL DEFAULT 1`); err != nil {
+				return fmt.Errorf("kongdb: apply schema v4: %w", err)
+			}
+			// Tailscale mesh credentials historically required `kong remote
+			// trust` before running commands. Preserve that state for existing
+			// devices.
+			if _, err := tx.Exec(`UPDATE paired_devices SET remote_exec = 0 WHERE pairing_device_key LIKE 'ts-mesh:%'`); err != nil {
+				return fmt.Errorf("kongdb: apply schema v4 tailscale defaults: %w", err)
+			}
 		}
 		if _, err := tx.Exec(recordMigration, 4, now); err != nil {
 			return fmt.Errorf("kongdb: record schema v4: %w", err)
@@ -210,8 +222,10 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 		// A device is known by its pairing key and by the link endpoint it
 		// speaks from. The endpoint lets a device that stops presenting its
 		// key keep the permissions the owner already set for it.
-		if _, err := tx.Exec(`ALTER TABLE paired_devices ADD COLUMN link_endpoint TEXT NOT NULL DEFAULT ''`); err != nil {
-			return fmt.Errorf("kongdb: apply schema v5: %w", err)
+		if hasPaired {
+			if _, err := tx.Exec(`ALTER TABLE paired_devices ADD COLUMN link_endpoint TEXT NOT NULL DEFAULT ''`); err != nil {
+				return fmt.Errorf("kongdb: apply schema v5: %w", err)
+			}
 		}
 		if _, err := tx.Exec(recordMigration, 5, now); err != nil {
 			return fmt.Errorf("kongdb: record schema v5: %w", err)
@@ -246,8 +260,25 @@ func initConnectionPragmasAndSchema(sqlDB *sql.DB) error {
 		if _, err := tx.Exec(schemaV9DevicesDDL); err != nil {
 			return fmt.Errorf("kongdb: apply schema v9: %w", err)
 		}
-		if err := migrateDevicesListTx(tx, now); err != nil {
+		if err := migrateDevicesListTx(tx, hasPaired); err != nil {
 			return fmt.Errorf("kongdb: apply schema v9 devices: %w", err)
+		}
+		// The list replaces the credential model: pairing credentials, their
+		// grants, tokens held for other devices, the shared iCloud
+		// credential, the command trust list and the opt-out sets
+		// (docs/specs/devices.md 7).
+		for _, stmt := range []string{
+			`DROP TABLE IF EXISTS paired_devices`,
+			`ALTER TABLE peer_nodes DROP COLUMN access_token`,
+			`ALTER TABLE peer_nodes DROP COLUMN auth_failed`,
+			`ALTER TABLE peer_nodes DROP COLUMN auth_error`,
+			`ALTER TABLE node_identity DROP COLUMN icloud_token_id`,
+			`ALTER TABLE node_identity DROP COLUMN icloud_account_scope`,
+			`DELETE FROM configs WHERE key IN ('remote_exec_trusted_hosts', 'icloud_mesh_opt_out', 'tailscale_mesh_opt_out')`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return fmt.Errorf("kongdb: apply schema v9 cleanup: %w", err)
+			}
 		}
 		if _, err := tx.Exec(recordMigration, 9, now); err != nil {
 			return fmt.Errorf("kongdb: record schema v9: %w", err)

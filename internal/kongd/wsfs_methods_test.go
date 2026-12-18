@@ -68,17 +68,13 @@ func TestWSFSAndWorkspaceRPCsOverMeshLink(t *testing.T) {
 	unixA := connectUnix(dirA)
 	unixB := connectUnix(dirB)
 
-	tokAforB, _, err := unixA.MintPairedClient(ctx, "Runner B")
-	if err != nil {
-		t.Fatal(err)
-	}
+	makeTestDevices(t, srvA, srvB)
 	if _, err := unixB.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
 			ID:        "host:node-a",
 			Label:     "Host A",
 			Endpoints: []string{deviceEndpoint(cardA)},
 			Card:      &cardA,
-			Token:     tokAforB,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put A on B: %v", err)

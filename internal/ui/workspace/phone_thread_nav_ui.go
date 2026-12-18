@@ -186,7 +186,7 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 			sid = s
 		}
 	}
-	hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), w.host.MobileServerLabel(sid))
+	hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), w.host.MobileServerLabel(sid))
 	if hasSess {
 		if devices := w.host.SessionDevices(tx, sess); devices.Sent() {
 			meta.devices, hostLbl = devices, ""

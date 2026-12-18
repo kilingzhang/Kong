@@ -204,28 +204,30 @@ type Server struct {
 	logger               *log.Logger
 	tickets              *dataTicketStore
 	meshSync             meshSyncState
-	meshOptOut           meshOptOutState
 	mu                   sync.Mutex
 	configGen            uint64
 	goMethods            map[string]goMethodEntry
 	modules              []ServerModule
-	listeners            []kongproto.ListenerInfo
-	clients              map[string]*clientState
-	pendingPerforms      map[string]pendingPerformEntry
-	agentSubState        agentSubscriptionState
-	agent                *agentsvc.Service
-	sched                *SchedulingRuntime
-	usage                *usagesvc.Service
-	accountLimits        []kongproto.ProviderAccountLimits
-	terms                *termsvc.Service
-	devices              *devicesvc.Service
-	docs                 configDocStore
-	meshProfile          kongproto.MeshProfile
-	nodeConfig           kongproto.NodeConfig
-	creation             creationRuntime
-	lifecycle            serverLifecycleState
-	evidence             meshEvidence
-	deps                 ServerDeps
+	// yourDevices is this device's copy of the user's devices list; see
+	// devicesList.
+	yourDevices     yourDevicesSlot
+	listeners       []kongproto.ListenerInfo
+	clients         map[string]*clientState
+	pendingPerforms map[string]pendingPerformEntry
+	agentSubState   agentSubscriptionState
+	agent           *agentsvc.Service
+	sched           *SchedulingRuntime
+	usage           *usagesvc.Service
+	accountLimits   []kongproto.ProviderAccountLimits
+	terms           *termsvc.Service
+	devices         *devicesvc.Service
+	docs            configDocStore
+	meshProfile     kongproto.MeshProfile
+	nodeConfig      kongproto.NodeConfig
+	creation        creationRuntime
+	lifecycle       serverLifecycleState
+	evidence        meshEvidence
+	deps            ServerDeps
 }
 
 // ServerDeps supplies server-only provider factories and native remote-host

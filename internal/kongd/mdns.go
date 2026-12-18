@@ -435,7 +435,6 @@ func aggregateDiscoveredLANHosts(
 				IrohEndpointID:  iid,
 				IrohDirectAddrs: ida,
 				Source:          "lan",
-				RequiresPairing: true,
 			}
 			byKey[key] = rec
 		} else {

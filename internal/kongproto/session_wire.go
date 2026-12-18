@@ -106,10 +106,9 @@ type EventsOpen struct {
 	// open.
 	Cursor uint64 `json:"cursor,omitempty"`
 	// Epoch is the welcome epoch the cursor belongs to.
-	Epoch         string              `json:"epoch,omitempty"`
-	Info          *ClientSelfInfo     `json:"info,omitempty"`
-	Features      []string            `json:"features,omitempty"`
-	PairingDevice *PairingDeviceProof `json:"pairing_device,omitempty"`
+	Epoch    string          `json:"epoch,omitempty"`
+	Info     *ClientSelfInfo `json:"info,omitempty"`
+	Features []string        `json:"features,omitempty"`
 }
 
 // EventsWelcome is the first frame of an events stream.

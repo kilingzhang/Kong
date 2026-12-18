@@ -90,7 +90,7 @@ func (d *Controller) renderConnMonitorHeader(c *ui.Context, p kit.Palette, tx lo
 				d.CloseConnectionsMonitor()
 				d.OpenP2PDiagnostics()
 			})
-		kit.SettingsPrimaryButton(c, "conn-monitor-done", p, tx.PairModalDone()).
+		kit.SettingsPrimaryButton(c, "conn-monitor-done", p, tx.DevicesDone()).
 			OnClick(dismiss)
 	})
 }
@@ -195,7 +195,7 @@ func (d *Controller) renderConnIngressCard(c *ui.Context, p kit.Palette, tx loca
 		d.ConnMonitor.Snapshot.IngressLabel,
 	)
 	if label == "" {
-		label = tx.DevicesPairedUnnamed()
+		label = tx.DevicesUnnamed()
 	}
 	rate := d.ConnMonitor.Rates.Latest("ingress")
 	pts := d.ConnMonitor.Rates.History("ingress")

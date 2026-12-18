@@ -79,7 +79,7 @@ func (h *peerHub) taskDevicePeers(requirements kongproto.DeviceRequirements) []t
 	var peers []taskDevicePeer
 	for id, p := range h.peers {
 		p.mu.RLock()
-		if p.online && p.client != nil && !p.closed && !p.record.Disabled && !p.authFailed && !p.caps.selfLoop &&
+		if p.online && p.client != nil && !p.closed && !p.record.Disabled && !p.caps.selfLoop &&
 			!p.presence.dormant && p.presence.state != kongproto.NodePresenceRestarting && p.caps.card != nil && requirements.MatchesCard(*p.caps.card) {
 			peers = append(peers, taskDevicePeer{id: pathfmt.FirstNonEmptyString(p.hostID, id), client: p.client})
 		}

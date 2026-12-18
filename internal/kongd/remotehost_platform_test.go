@@ -70,7 +70,6 @@ func TestRemoteHostWindowsPlatformTrusted(t *testing.T) {
 			Permissions:  fakePermissionChecker{granted: true},
 		},
 		LocalUIVerifier: fakeLocalUIVerifier{},
-		DeviceLookup:    func(string) (kongproto.PairedClientSummary, bool) { return kongproto.PairedClientSummary{}, false },
 	})
 	if err != nil {
 		t.Fatal(err)

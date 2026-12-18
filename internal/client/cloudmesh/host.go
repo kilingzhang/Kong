@@ -31,17 +31,17 @@ type PeerDiscoveryBackend interface {
 	Status(ctx context.Context) (applecloud.AccountStatus, error)
 	DeviceName(ctx context.Context) (string, error)
 	FetchNodeCards(ctx context.Context, excludeHostID string, forceRefresh bool) ([]applecloud.CloudNodeEntry, error)
+	PutNodeCard(ctx context.Context, entry applecloud.CloudNodeEntry) error
 	WatchNetwork(ctx context.Context) iter.Seq2[string, error]
 }
 
-// CloudRegistryHost represents a verified peer node discovered via iCloud.
+// CloudRegistryHost is a computer of this iCloud account, found in its zone.
 type CloudRegistryHost struct {
 	HostID          string
 	Label           string
 	Endpoints       []string
 	IrohRelayURLs   []string
 	IrohDirectAddrs []string
-	Token           string
 	Card            kongproto.NodeCard
 }
 

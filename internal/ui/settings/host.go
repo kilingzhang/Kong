@@ -256,9 +256,7 @@ type Host interface {
 	RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color)
 	DiscoverRemoteHostsAsync()
 	EnsureRemoteHostStatus(force bool)
-	NotePairedClientConnected(serverID, label string)
 	OpenDeviceConfirmModal(title, detail, confirm string, onConfirm func())
-	ShowDevicePairingModal(serverID string, pair kongproto.PairingInfo, bitmap *ui.Bitmap)
 	ApplyServerMeshProfileLive(mp kongproto.MeshProfile)
 	ApplyRemoteWorktreeSettings(serverID string, settings agentproto.WorktreeSettings)
 

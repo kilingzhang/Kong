@@ -15,6 +15,7 @@ import (
 	"kong/internal/kongproto"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/net/tstun"
 )
 
@@ -181,18 +182,8 @@ func AuthorizeHostTailscaledTCP(ctx context.Context, s *Server, remoteAddr strin
 	if err != nil {
 		return kongproto.Principal{}, errors.New("Cannot verify tailnet identity.")
 	}
-	s.mu.Lock()
-	restrict := s.settings.RestrictAccount
-	allowMembers := s.settings.AllowTailnetMembers
-	s.mu.Unlock()
-
-	st, err := lc.StatusWithoutPeers(ctx)
-	if err != nil || st == nil || st.Self == nil {
-		if restrict {
-			return kongproto.Principal{}, errors.New("Cannot verify server identity.")
-		}
-	}
-	return classifyTailscaleCaller(who, st, remoteAddr, "tailnet", "tailnet", restrict, allowMembers)
+	st, _ := lc.Status(ctx)
+	return classifyTailscaleCaller(who, st, remoteAddr, "tailnet", "tailnet"), nil
 }
 
 // AuthorizeTailnetServeUnix authenticates a request arriving over a `0600`
@@ -211,66 +202,7 @@ func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, 
 		display = "anonymous"
 	}
 
-	if login == "" {
-		return kongproto.Principal{
-			Kind:       "anonymous",
-			Admission:  kongproto.AdmissionAnonymous,
-			Transport:  "tailnet-serve",
-			Path:       "tailnet-serve",
-			Display:    display,
-			RemoteAddr: r.RemoteAddr,
-		}, nil
-	}
-
-	s.mu.Lock()
-	restrict := s.settings.RestrictAccount
-	allowMembers := s.settings.AllowTailnetMembers
-	ownerLogin := s.network.LoginName
-	serverTagged := len(s.network.Tags) > 0
-	s.mu.Unlock()
-
-	lc := newHostTailscaleClient(s.cfg.TailscaledSocket)
-	if st, err := lc.StatusWithoutPeers(ctx); err == nil && st != nil && st.Self != nil {
-		if u, ok := st.User[st.Self.UserID]; ok && u.LoginName != "" {
-			ownerLogin = u.LoginName
-		}
-		if st.Self.Tags != nil && st.Self.Tags.Len() > 0 {
-			serverTagged = true
-		}
-	}
-
-	if !serverTagged && ownerLogin != "" && strings.EqualFold(login, ownerLogin) {
-		return kongproto.Principal{
-			Kind:         kongproto.PrincipalKindExternal,
-			Admission:    kongproto.AdmissionTailscale,
-			Transport:    "tailnet-serve",
-			Path:         "tailnet-serve",
-			Display:      display,
-			RemoteAddr:   r.RemoteAddr,
-			TailnetLogin: login,
-		}, nil
-	}
-
-	if restrict && !serverTagged {
-		if ownerLogin == "" {
-			return kongproto.Principal{}, errors.New("Cannot verify server identity.")
-		}
-		return kongproto.Principal{}, errors.New("This client belongs to another account.")
-	}
-
-	if allowMembers {
-		return kongproto.Principal{
-			Kind:         kongproto.PrincipalKindExternal,
-			Admission:    kongproto.AdmissionTailscale,
-			Transport:    "tailnet-serve",
-			Path:         "tailnet-serve",
-			Display:      display,
-			RemoteAddr:   r.RemoteAddr,
-			TailnetLogin: login,
-		}, nil
-	}
-
-	return kongproto.Principal{
+	anonymous := kongproto.Principal{
 		Kind:         "anonymous",
 		Admission:    kongproto.AdmissionAnonymous,
 		Transport:    "tailnet-serve",
@@ -278,5 +210,33 @@ func AuthorizeTailnetServeUnix(ctx context.Context, s *Server, r *http.Request, 
 		Display:      display,
 		RemoteAddr:   r.RemoteAddr,
 		TailnetLogin: login,
-	}, nil
+	}
+	if login == "" {
+		return anonymous, nil
+	}
+	st, err := newHostTailscaleClient(s.cfg.TailscaledSocket).Status(ctx)
+	if err != nil || !tailnetLoginIsYours(st, login) {
+		return anonymous, nil
+	}
+	admitted := anonymous
+	admitted.Kind = kongproto.PrincipalKindExternal
+	admitted.Admission = kongproto.AdmissionTailscale
+	return admitted, nil
+}
+
+// tailnetLoginIsYours reports whether a person reaching Kong through
+// Tailscale Serve is the user: the person this node belongs to, or the one
+// person on a tailnet where every device that belongs to a person belongs
+// to them (tailnetIsYours).
+func tailnetLoginIsYours(st *ipnstate.Status, login string) bool {
+	login = strings.TrimSpace(login)
+	if st == nil || st.Self == nil || login == "" {
+		return false
+	}
+	for id := range tailnetPersonIDs(st) {
+		if u, ok := st.User[id]; ok && strings.EqualFold(u.LoginName, login) {
+			return tailnetIsYours(st, id, false, false)
+		}
+	}
+	return false
 }

@@ -368,7 +368,7 @@ func (m *RemoteHostManager) ControlAcquire(ctx context.Context, subj remoteHostS
 	m.leases[lease.id] = lease
 	sess.leaseID = lease.id
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "control.acquire", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+		Event: "control.acquire", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 		SessionID: sessionID, Target: sess.target.Key(), Result: "ok",
 	})
 	leaseID := lease.id
@@ -413,13 +413,7 @@ func (m *RemoteHostManager) releaseLeaseForSessionLocked(sess *remoteHostSession
 }
 
 func sameRemoteSubject(a, b remoteHostSubject) bool {
-	if a.key != "" && a.key == b.key {
-		return true
-	}
-	if a.pairedClientID != "" && a.pairedClientID == b.pairedClientID {
-		return true
-	}
-	return false
+	return a.key != "" && a.key == b.key
 }
 
 func (m *RemoteHostManager) supersedeSameSubjectLeasesLocked(subj remoteHostSubject, keepSessionID string) {
@@ -449,7 +443,7 @@ func (m *RemoteHostManager) releaseLeaseLocked(lease *remoteHostLease, reason st
 		m.leaseFile = nil
 	}
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "control.release", PrincipalKind: lease.subject.kind, DesktopDeviceID: lease.subject.pairedClientID,
+		Event: "control.release", PrincipalKind: lease.subject.kind, DeviceKey: lease.subject.deviceKey,
 		SessionID: lease.sessionID, Result: reason,
 	})
 	if notifyViewer != nil {
@@ -692,7 +686,7 @@ func (m *RemoteHostManager) Busy() (streams int, leases int) {
 // any other subject.
 func (m *RemoteHostManager) StopAll(subj remoteHostSubject) error {
 	if subj.kind == remoteHostSubjectUnverified {
-		return kongproto.RemoteHostAPIError(kongproto.ErrCodeDesktopIdentityRequired, "A verified identity is required.")
+		return kongproto.RemoteHostAPIError(kongproto.ErrCodeNotInDevices, "Only your devices can use this screen.")
 	}
 	isGlobal := subj.kind == remoteHostSubjectLocalUI
 	m.mu.Lock()

@@ -26,7 +26,11 @@ import (
 	"tailscale.com/types/key"
 )
 
-func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
+// A device on the user's tailnet joins the user's devices by itself: the
+// server swaps cards with it (waiting for a slow answer), adds it to the list
+// and keeps a record to reach it by, while a device of another person and an
+// offline one stay out. Discovery then offers only what is not saved yet.
+func TestTailnetDevicesJoinByThemselves(t *testing.T) {
 	// 1. A tailnet device whose introduction service answers slowly with its
 	// card. Every tailnet address this test's server dials lands here.
 	peerKey := strings.Repeat("6b", 32)
@@ -38,11 +42,16 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	}
 	var askedBy atomic.Value
 	delayedPeer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != tailnetIntroCardPath {
+		if r.URL.Path != tailnetIntroCardPath || r.Method != http.MethodPost {
 			http.NotFound(w, r)
 			return
 		}
-		askedBy.Store(r.URL.Query().Get("host_id"))
+		var caller kongproto.NodeCard
+		if err := json.NewDecoder(r.Body).Decode(&caller); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		askedBy.Store(caller.HostID)
 		select {
 		case <-time.After(900 * time.Millisecond):
 		case <-r.Context().Done():
@@ -153,9 +162,6 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 			return (&net.Dialer{}).DialContext(ctx, network, peerAddr)
 		},
 	}}
-	// Keep background adoption from saving the peer: discovery hides saved
-	// devices, so a retry after a slow first pass could never find it.
-	srv.addTailscaleOptOut(peerCard.HostID)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
@@ -181,53 +187,37 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 		t.Fatalf("expected the tailnet road on the Tailscale IP, got %v", st.Network.TailscaleAddresses)
 	}
 
-	// Discover both Tailscale same-account peer AND LAN mDNS host. The peer
-	// answers only after 900 ms, so finding it shows discovery waits for it.
-	// A starved machine can lose the tailscaled status read inside one
-	// discovery pass, so retry within a bounded budget; each successful pass
-	// still has to find the delayed peer to return two hosts.
+	// The background sync swaps cards with the slow peer and adds it.
+	waitFor(t, 20*time.Second, "the tailnet peer joins the devices", func() bool {
+		e, member := srv.devicesList().member(peerKey)
+		return member && e.AddedVia == kongproto.DeviceAddedTailscale && hostRecordFor(srv, peerCard.HostID) != ""
+	})
+	if got, _ := askedBy.Load().(string); got != st.HostID {
+		t.Fatalf("the card sent to the peer named %q, want this server (%q)", got, st.HostID)
+	}
+	if devices := srv.devicesList().snapshot().Devices; len(devices) != 2 {
+		t.Fatalf("devices = %+v, want this one and the tailnet peer only", devices)
+	}
+
+	// Discovery offers the LAN host; the tailnet peer is saved already. A
+	// starved machine can lose the mDNS answer inside one pass, so retry
+	// within a bounded budget.
 	var disc kongproto.HostsDiscoverOutput
 	discoverDeadline := time.Now().Add(20 * time.Second)
 	for {
 		disc, err = localCli.DiscoverHosts(ctx)
-		if err == nil && len(disc.Hosts) == 2 {
+		if err == nil && len(disc.Hosts) == 1 {
 			break
 		}
 		if time.Now().After(discoverDeadline) {
 			if err != nil {
 				t.Fatalf("DiscoverHosts: %v", err)
 			}
-			t.Fatalf("expected 2 discovered hosts (1 tailscale + 1 lan), got %+v", disc.Hosts)
+			t.Fatalf("expected only the LAN host, got %+v", disc.Hosts)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	byID := make(map[string]kongproto.DiscoveredHost, len(disc.Hosts))
-	for _, d := range disc.Hosts {
-		byID[d.HostID] = d
-	}
-	if tsHost, ok := byID[peerCard.HostID]; !ok || tsHost.Source != "tailscale" || tsHost.RequiresPairing || tsHost.IrohEndpointID != peerKey {
-		t.Fatalf("expected the tailnet peer by its card without pairing required, got %+v", byID[peerCard.HostID])
-	}
-	if got, _ := askedBy.Load().(string); got != st.HostID {
-		t.Fatalf("the card request named %q, want this server (%q)", got, st.HostID)
-	}
-	if lanHost, ok := byID["lan-only-host"]; !ok || lanHost.Source != "lan" || !lanHost.RequiresPairing {
-		t.Fatalf("expected lan-only-host via mDNS with pairing required, got %+v", byID["lan-only-host"])
-	}
-
-	// Saving the Tailscale host filters it out from subsequent DiscoverHosts results!
-	if _, err := localCli.PutHost(ctx, kongproto.HostRecord{
-		HostID:    peerCard.HostID,
-		Label:     "Peer Mac",
-		Endpoints: []string{kongproto.FormatIrohP2PEndpoint(peerKey)},
-	}); err != nil {
-		t.Fatalf("PutHost: %v", err)
-	}
-	disc2, err := localCli.DiscoverHosts(ctx)
-	if err != nil {
-		t.Fatalf("DiscoverHosts after save: %v", err)
-	}
-	if len(disc2.Hosts) != 1 || disc2.Hosts[0].HostID != "lan-only-host" {
-		t.Fatalf("expected saved host to be filtered out, leaving only lan-only-host, got %+v", disc2.Hosts)
+	if lanHost := disc.Hosts[0]; lanHost.HostID != "lan-only-host" || lanHost.Source != "lan" {
+		t.Fatalf("expected lan-only-host via mDNS, got %+v", lanHost)
 	}
 }

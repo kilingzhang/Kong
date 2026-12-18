@@ -290,8 +290,8 @@ func (h *chatHost) RenderChatHostOfflineStrip(c *ui.Context, opts chat.ChatHostO
 func (h *chatHost) OpenRemoteFolderPicker(serverID string, onPick func(chosenSID, chosenPath string)) {
 	h.a.subsystems.devices.OpenRemoteFolderPicker(serverID, onPick)
 }
-func (h *chatHost) PairRemoteHostFromInput(raw string) {
-	h.a.subsystems.devices.PairRemoteHostFromInput(raw)
+func (h *chatHost) JoinWithLink(raw string) {
+	h.a.subsystems.devices.JoinWithLink(raw)
 }
 func (h *chatHost) AddRemoteProjectForBlock(serverID, remotePath, bindBlockID string) {
 	h.a.addRemoteProjectForBlock(serverID, remotePath, bindBlockID)

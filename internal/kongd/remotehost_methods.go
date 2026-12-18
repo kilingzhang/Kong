@@ -55,7 +55,6 @@ func (s *Server) registerRemoteHostMethods() {
 	register("remotehost.prelogin.install", s.remoteHostPreLoginInstall)
 	register("remotehost.prelogin.uninstall", s.remoteHostPreLoginUninstall)
 	register("remotehost.screen_sharing.open", s.remoteHostScreenSharingOpen)
-	register("remotehost.device.set_permissions", s.remoteHostDeviceSetPermissions)
 	register("remotehost.stop_all", s.remoteHostStopAll)
 	register("remotehost.audit.list", s.remoteHostAuditList)
 	register("remotehost.privacy.status", s.remoteHostPrivacyStatus)
@@ -570,49 +569,6 @@ func (s *Server) remoteHostSettingsSet(_ context.Context, p kongproto.Principal,
 	return s.remoteHost.Settings(), nil
 }
 
-func (s *Server) remoteHostDeviceSetPermissions(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	var in struct {
-		ClientID           string `json:"client_id"`
-		DesktopDeviceID    string `json:"desktop_device_id"`
-		HostScreenView     bool   `json:"host_screen_view"`
-		HostDesktopControl bool   `json:"host_desktop_control"`
-	}
-	if err := json.Unmarshal(payload, &in); err != nil {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-	}
-	id := strings.TrimSpace(in.ClientID)
-	if id == "" {
-		id = strings.TrimSpace(in.DesktopDeviceID)
-	}
-	return s.setDesktopDevicePermissions(p, id, in.HostScreenView, in.HostDesktopControl)
-}
-
-func (s *Server) setDesktopDevicePermissions(p kongproto.Principal, deviceID string, screenView, desktopControl bool) (kongproto.PairedClientSummary, *kongproto.APIError) {
-	if s.remoteHost == nil {
-		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeRemoteHostUnsupported, "Host desktop capabilities are not available on this server.")
-	}
-	subj := s.remoteHostSubjectOf(p)
-	if subj.kind != remoteHostSubjectLocalUI && !isPrincipalLocal(p) {
-		// A device that lost a grant must never be able to restore it. View,
-		// control and command execution are the owner's decision on the host,
-		// so every surface writes them through the same local-only rule.
-		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeLocalActionRequired, "Change device permissions on the computer running Kong.")
-	}
-	cred, ok := s.remoteHost.deviceCredential(deviceID)
-	if !ok {
-		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "Paired device not found.")
-	}
-	summary, found, err := s.transports.pairing.setDesktopPermissions(cred.ID, screenView, desktopControl)
-	if err != nil {
-		return kongproto.PairedClientSummary{}, asAPIError(err)
-	}
-	if !found {
-		return kongproto.PairedClientSummary{}, kongproto.RemoteHostAPIError(kongproto.ErrCodeTargetNotFound, "Paired device not found.")
-	}
-	s.applyDesktopPermissionChange(summary)
-	return summary, nil
-}
-
 func (s *Server) remoteHostStopAll(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	if err := s.remoteHost.StopAll(s.remoteHostSubjectOf(p)); err != nil {
 		return nil, asAPIError(err)
@@ -693,18 +649,6 @@ func (s *Server) remoteHostAuditList(_ context.Context, p kongproto.Principal, p
 		recs = []kongproto.RemoteHostAuditRecord{}
 	}
 	return map[string]any{"records": recs}, nil
-}
-
-// applyDesktopPermissionChange is the single enforcement path after an
-// authorization change, whether it came from HTTP or RPC.
-func (s *Server) applyDesktopPermissionChange(summary kongproto.PairedClientSummary) {
-	if s.remoteHost == nil {
-		return
-	}
-	s.remoteHost.ApplyDeviceChange(summary.ID, summary.HostScreenView, summary.HostDesktopControl)
-	s.mu.Lock()
-	s.broadcastAllLocked("paired_client_changed", summary)
-	s.mu.Unlock()
 }
 
 // RemoteHostStopAll is the local emergency stop entry. It needs no RPC: the

@@ -17,17 +17,17 @@ import (
 )
 
 type inboundConnSnapshot struct {
-	clientID       string
-	pairedClientID string
-	appInstanceID  string
-	kind           string
-	label          string
-	platform       string
-	transport      string
-	remoteAddr     string
-	tailnetLogin   string
-	connectedAt    time.Time
-	matched        bool
+	clientID      string
+	deviceKey     string
+	appInstanceID string
+	kind          string
+	label         string
+	platform      string
+	transport     string
+	remoteAddr    string
+	tailnetLogin  string
+	connectedAt   time.Time
+	matched       bool
 }
 
 func (s *Server) snapshotInboundControlConns() (hostID, hostLabel string, conns []inboundConnSnapshot) {
@@ -51,16 +51,16 @@ func (s *Server) snapshotInboundControlConns() (hostID, hostLabel string, conns 
 			appInst = strings.TrimSpace(cl.Info.AppInstanceID)
 		}
 		conns = append(conns, inboundConnSnapshot{
-			clientID:       cl.ID,
-			pairedClientID: strings.TrimSpace(cl.Principal.PairedClientID),
-			appInstanceID:  appInst,
-			kind:           kind,
-			label:          label,
-			platform:       platform,
-			transport:      tr,
-			remoteAddr:     strings.TrimSpace(cl.Principal.RemoteAddr),
-			tailnetLogin:   strings.TrimSpace(cl.Principal.TailnetLogin),
-			connectedAt:    cl.connectedAt,
+			clientID:      cl.ID,
+			deviceKey:     principalDeviceKey(cl.Principal),
+			appInstanceID: appInst,
+			kind:          kind,
+			label:         label,
+			platform:      platform,
+			transport:     tr,
+			remoteAddr:    strings.TrimSpace(cl.Principal.RemoteAddr),
+			tailnetLogin:  strings.TrimSpace(cl.Principal.TailnetLogin),
+			connectedAt:   cl.connectedAt,
 		})
 	}
 	s.mu.Unlock()
@@ -235,7 +235,7 @@ func (s *Server) appendInboundClients(peers []kongrpc.MeshPeerLinkStats, inbound
 		if in.matched || strings.EqualFold(in.kind, "mesh_peer") {
 			continue
 		}
-		dedupKey := firstNonEmptyString(in.appInstanceID, in.pairedClientID, in.clientID)
+		dedupKey := firstNonEmptyString(in.appInstanceID, in.deviceKey, in.clientID)
 		if _, exists := byKey[dedupKey]; exists {
 			continue
 		}

@@ -36,13 +36,12 @@ func remoteDesktopProbeHostCapabilities(ctx context.Context, client *kongrpc.Cli
 		phase, detail := remoteDesktopPhaseForError(statusErr)
 		return status, nil, phase, detail, false
 	}
-	if status.DesktopDeviceID == "" && !status.RemoteScreenView {
-		if displaysErr != nil {
-			phase, detail := remoteDesktopPhaseForError(displaysErr)
-			return status, nil, phase, detail, false
-		}
-	} else if !status.RemoteScreenView {
-		return status, nil, remoteDesktopRemoteDisabled, "", false
+	if displaysErr != nil {
+		phase, detail := remoteDesktopPhaseForError(displaysErr)
+		return status, nil, phase, detail, false
+	}
+	if !status.RemoteDesktopControl {
+		return status, nil, remoteDesktopNotYours, "", false
 	}
 	if status.NeedsRestart {
 		return status, nil, remoteDesktopNeedsRestart, "", false

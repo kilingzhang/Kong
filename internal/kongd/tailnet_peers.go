@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"kong/internal/kongproto"
-	"kong/internal/pathfmt"
 	"net/netip"
 	"sort"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/client/tailscale/apitype"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"time"
 )
@@ -193,8 +193,9 @@ func (t *tailnetService) RefreshAddresses() error {
 	return nil
 }
 
-// DiscoverPeers reads the card of every tailnet device this server would
-// trust, from its introduction service. A card carries the device key.
+// DiscoverPeers swaps cards with every tailnet device Tailscale shows to be
+// the user's, through its introduction service. A card carries the device
+// key.
 func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongproto.DiscoveredHost, error) {
 	t.mu.Lock()
 	lc := t.client
@@ -208,14 +209,13 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongproto.Discove
 	if err != nil || st == nil || st.Self == nil || st.BackendState != "Running" {
 		return nil, nil
 	}
-	restrict, allowMembers := t.effectiveAccessSettings()
 	type peerTarget struct {
 		label string
 		addrs []string
 	}
 	var targets []peerTarget
 	for _, peer := range st.Peer {
-		if !peerEligibleForTailnetDiscovery(st.Self, peer, restrict, allowMembers) {
+		if !tailnetPeerIsYours(st, peer) {
 			continue
 		}
 		addrs := tailnetLinkAddrs(peer.TailscaleIPs)
@@ -241,10 +241,10 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongproto.Discove
 		defer done()
 	}
 
-	selfHostID := ""
-	if t.owner != nil {
-		selfHostID = t.owner.hostID
-	}
+	t.owner.mu.Lock()
+	self := t.owner.currentNodeCardLocked()
+	selfHostID := t.owner.hostID
+	t.owner.mu.Unlock()
 	results := make([]*kongproto.DiscoveredHost, len(targets))
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
@@ -258,24 +258,12 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongproto.Discove
 				return
 			}
 			defer func() { <-sem }()
-			card, err := fetchTailnetCard(ctx, hc, pt.addrs, selfHostID)
+			card, err := swapTailnetCards(ctx, hc, pt.addrs, self)
 			if err != nil {
 				return
 			}
-			key := strings.ToLower(strings.TrimSpace(card.Channels.P2P.EndpointID))
-			if card.HostID == "" || strings.EqualFold(card.HostID, selfHostID) || !kongproto.IsIrohEndpointID(key) {
-				return
-			}
-			lbl := firstNonEmptyString(pathfmt.DisplayHostLabel(card.Label), pathfmt.DisplayHostLabel(pt.label), card.HostID)
-			results[idx] = &kongproto.DiscoveredHost{
-				HostID:          card.HostID,
-				Label:           lbl,
-				Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
-				IrohEndpointID:  key,
-				IrohRelayURLs:   card.Channels.P2P.RelayURLs,
-				IrohDirectAddrs: card.Channels.P2P.DirectAddrs,
-				Source:          "tailscale",
-				Card:            &card,
+			if h, ok := tailnetDiscoveredHost(card, pt.label, selfHostID); ok {
+				results[idx] = &h
 			}
 		}(i, tgt)
 	}
@@ -294,24 +282,6 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]kongproto.Discove
 		return out[i].HostID < out[j].HostID
 	})
 	return out, nil
-}
-
-// RequestToken asks the device at one of its tailnet road addresses for a
-// token this server presents to it.
-func (t *tailnetService) RequestToken(ctx context.Context, addrs []string) (string, error) {
-	t.mu.Lock()
-	node := t.node
-	hc := t.introClient
-	t.mu.Unlock()
-	if hc == nil {
-		var done func()
-		hc, done = tailnetIntroClient(node)
-		defer done()
-	}
-	t.owner.mu.Lock()
-	self := tailnetTokenRequest{HostID: t.owner.hostID, Label: t.owner.currentHostLabelLocked()}
-	t.owner.mu.Unlock()
-	return fetchTailnetToken(ctx, hc, addrs, self)
 }
 
 func (t *tailnetService) Login(ctx context.Context) (string, error) {
@@ -359,7 +329,6 @@ func (t *tailnetService) Logout(ctx context.Context) error {
 	t.publish(kongproto.NetworkStatus{State: "signed-out"})
 	t.mu.Unlock()
 	if owner != nil {
-		owner.resetTailscaleOptOuts()
 		if owner.transports.hosts != nil {
 			if changed, listOut := owner.transports.hosts.clearTailscalePeers(); changed {
 				owner.broadcastHostsChanged(listOut)
@@ -384,82 +353,43 @@ func (t *tailnetService) Authorize(ctx context.Context, remote string) (kongprot
 	if lc == nil {
 		return kongproto.Principal{}, errors.New("Tailnet is unavailable.")
 	}
-	restrict, allowMembers := t.effectiveAccessSettings()
 	who, err := lc.WhoIs(ctx, remote)
 	if err != nil {
 		return kongproto.Principal{}, errors.New("Cannot verify tailnet identity.")
 	}
-	st, err := lc.StatusWithoutPeers(ctx)
-	if err != nil || st == nil || st.Self == nil {
-		if restrict {
-			return kongproto.Principal{}, errors.New("Cannot verify server identity.")
-		}
-	}
-	return classifyTailscaleCaller(who, st, remote, "tsnet", "tailscale", restrict, allowMembers)
+	st, _ := lc.Status(ctx)
+	return classifyTailscaleCaller(who, st, remote, "tsnet", "tailscale"), nil
 }
 
-func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, remote, transport, pathName string, restrict, allowMembers bool) (kongproto.Principal, error) {
+// classifyTailscaleCaller admits a tailnet caller Tailscale shows to be the
+// user's (tailnetIsYours) and leaves any other one anonymous.
+func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, remote, transport, pathName string) kongproto.Principal {
 	var loginName, nodeName string
-	var userID int64
+	var userID tailcfg.UserID
+	tagged, sharee := false, false
 	if who != nil && who.UserProfile != nil {
 		loginName = who.UserProfile.LoginName
-		userID = int64(who.UserProfile.ID)
+		userID = who.UserProfile.ID
 	}
 	if who != nil && who.Node != nil {
 		nodeName = strings.TrimSuffix(who.Node.Name, ".")
 		if nodeName == "" {
 			nodeName = strings.TrimSuffix(who.Node.ComputedName, ".")
 		}
+		tagged = len(who.Node.Tags) > 0
+		sharee = !who.Node.Sharer.IsZero()
+		if !tagged {
+			userID = who.Node.User
+		}
 	}
-	// Tagged devices are authorized by device, not by the account that owns
-	// the tag. Drop the shared account identity so every tagged node keeps a
-	// distinct principal.
-	if who != nil && who.Node != nil && len(who.Node.Tags) > 0 {
+	// A tagged node has no person behind it: it is known by its node, and
+	// every tagged node keeps a distinct principal.
+	if tagged {
 		loginName = ""
 		userID = 0
 	}
-	display := loginName
-	if display == "" {
-		display = nodeName
-	}
-	if display == "" {
-		display = "tailscale"
-	}
-
-	serverTagged := st != nil && st.Self != nil && st.Self.Tags != nil && st.Self.Tags.Len() > 0
-	if !serverTagged && st != nil && st.Self != nil && authorizeAccount(who, st) == nil {
-		return kongproto.Principal{
-			Kind:          kongproto.PrincipalKindExternal,
-			Admission:     kongproto.AdmissionTailscale,
-			Transport:     transport,
-			Path:          pathName,
-			Display:       display,
-			RemoteAddr:    remote,
-			TailnetLogin:  loginName,
-			TailnetUserID: userID,
-			TailnetNode:   nodeName,
-		}, nil
-	}
-
-	if restrict && !serverTagged {
-		return kongproto.Principal{}, authorizeAccount(who, st)
-	}
-
-	if allowMembers && who != nil && who.Node != nil {
-		return kongproto.Principal{
-			Kind:          kongproto.PrincipalKindExternal,
-			Admission:     kongproto.AdmissionTailscale,
-			Transport:     transport,
-			Path:          pathName,
-			Display:       display,
-			RemoteAddr:    remote,
-			TailnetLogin:  loginName,
-			TailnetUserID: userID,
-			TailnetNode:   nodeName,
-		}, nil
-	}
-
-	return kongproto.Principal{
+	display := firstNonEmptyString(loginName, nodeName, "tailscale")
+	p := kongproto.Principal{
 		Kind:          "anonymous",
 		Admission:     kongproto.AdmissionAnonymous,
 		Transport:     transport,
@@ -467,20 +397,12 @@ func classifyTailscaleCaller(who *apitype.WhoIsResponse, st *ipnstate.Status, re
 		Display:       display,
 		RemoteAddr:    remote,
 		TailnetLogin:  loginName,
-		TailnetUserID: userID,
+		TailnetUserID: int64(userID),
 		TailnetNode:   nodeName,
-	}, nil
-}
-
-func authorizeAccount(who *apitype.WhoIsResponse, st *ipnstate.Status) error {
-	if st == nil || st.Self == nil {
-		return errors.New("Cannot verify server identity.")
 	}
-	if who == nil || who.Node == nil || who.UserProfile == nil || st.Self.UserID == 0 || who.UserProfile.ID != st.Self.UserID || who.Node.User != st.Self.UserID || len(who.Node.Tags) > 0 {
-		return errors.New("This client belongs to another account.")
+	if who != nil && who.Node != nil && tailnetIsYours(st, userID, tagged, sharee) {
+		p.Kind = kongproto.PrincipalKindExternal
+		p.Admission = kongproto.AdmissionTailscale
 	}
-	if st.Self.Tags != nil && st.Self.Tags.Len() > 0 {
-		return errors.New("Account restriction is unavailable for tagged servers.")
-	}
-	return nil
+	return p
 }

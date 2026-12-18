@@ -40,22 +40,6 @@ CREATE TABLE IF NOT EXISTS peer_nodes (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_peer_nodes_host_id
     ON peer_nodes(host_id) WHERE host_id != '';
 
-CREATE TABLE IF NOT EXISTS paired_devices (
-    id              TEXT PRIMARY KEY,
-    token_sha256    TEXT NOT NULL UNIQUE,
-    token_plaintext TEXT NOT NULL DEFAULT '',
-    kind            TEXT NOT NULL CHECK (kind IN ('icloud', 'paired')),
-    device_id       TEXT NOT NULL DEFAULT '',
-    label           TEXT NOT NULL,
-    screen_view     INTEGER NOT NULL DEFAULT 0,
-    desktop_control INTEGER NOT NULL DEFAULT 0,
-    authz_version   INTEGER NOT NULL DEFAULT 1,
-    created_at_ms   INTEGER NOT NULL,
-    last_seen_at_ms INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_paired_devices_device_id
-    ON paired_devices(device_id) WHERE device_id != '';
-
 CREATE TABLE IF NOT EXISTS configs (
     key            TEXT PRIMARY KEY,
     revision       INTEGER NOT NULL DEFAULT 1,

@@ -16,11 +16,12 @@ type DiscoveredHost struct {
 	IrohRelayURLs   []string `json:"iroh_relay_urls,omitempty"`
 	IrohDirectAddrs []string `json:"iroh_direct_addrs,omitempty"`
 	Source          string   `json:"source"` // "icloud" | "tailscale" | "lan"
-	RequiresPairing bool     `json:"requires_pairing"`
-	Token           string   `json:"-"`
-	RecordID        string   `json:"-"`
 	// Card is the card the device introduced itself with, when it did.
 	Card *NodeCard `json:"card,omitempty"`
+	// Vouched is set when the user's iCloud or Tailscale account shows the
+	// device: it was removed from the user's devices and comes back with
+	// devices.add, without a code.
+	Vouched bool `json:"vouched,omitempty"`
 }
 
 // LinkCard is the card to reach the discovered device by: the one it
@@ -76,16 +77,6 @@ func normalizeDiscoveredHost(host DiscoveredHost) DiscoveredHost {
 	host.IrohEndpointID = strings.ToLower(strings.TrimSpace(host.IrohEndpointID))
 	host.IrohRelayURLs = UniqueTrimmedStrings(host.IrohRelayURLs)
 	host.IrohDirectAddrs = UniqueTrimmedStrings(host.IrohDirectAddrs)
-	token := strings.TrimSpace(host.Token)
-	recordID := strings.TrimSpace(host.RecordID)
-	host.Token = ""
-	host.RecordID = ""
-	// Only an iCloud entry with a device key carries its credential along.
-	if host.Source != "icloud" || strings.TrimSpace(host.HostID) == "" || !IsIrohEndpointID(host.IrohEndpointID) {
-		return host
-	}
-	host.Token = token
-	host.RecordID = recordID
 	return host
 }
 
@@ -146,10 +137,8 @@ func MergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 			// ahead of network transports in the displayed endpoint list.
 			existingPriority := discoverySourcePriority(existing.Source)
 			incomingPriority := discoverySourcePriority(d.Source)
-			if incomingPriority > existingPriority ||
-				(incomingPriority == existingPriority && existing.RequiresPairing && !d.RequiresPairing) {
+			if incomingPriority > existingPriority {
 				existing.Source = d.Source
-				existing.RequiresPairing = d.RequiresPairing
 			}
 			if incomingPriority > existingPriority ||
 				(incomingPriority == existingPriority && d.Source == "icloud") {
@@ -176,17 +165,9 @@ func MergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 					existing.Card = d.Card
 				}
 			}
+			existing.Vouched = existing.Vouched || d.Vouched
 			for _, addr := range d.IrohDirectAddrs {
 				existing.IrohDirectAddrs = AppendUniqueString(existing.IrohDirectAddrs, addr)
-			}
-			if d.Source == "icloud" && incomingPriority >= existingPriority {
-				existing.Token = d.Token
-				if d.RecordID != "" {
-					existing.RecordID = d.RecordID
-				}
-			} else if incomingPriority > existingPriority {
-				existing.Token = ""
-				existing.RecordID = ""
 			}
 			var combined []string
 			if d.Source == "lan" {
@@ -213,9 +194,6 @@ func MergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 	}
 	sort.Slice(keys, func(i, j int) bool {
 		a, b := byKey[keys[i]], byKey[keys[j]]
-		if a.RequiresPairing != b.RequiresPairing {
-			return !a.RequiresPairing
-		}
 		if a.Label != b.Label {
 			return a.Label < b.Label
 		}

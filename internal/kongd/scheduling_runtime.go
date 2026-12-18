@@ -836,7 +836,7 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 	if s.transports.hosts == nil {
 		return nil, fmt.Errorf("remote host store unavailable for %q", serverID)
 	}
-	out, err := s.transports.hosts.list(true)
+	out, err := s.transports.hosts.list()
 	if err != nil {
 		return nil, err
 	}
@@ -873,7 +873,6 @@ func (s *Server) dialRemoteAgentHost(ctx context.Context, serverID string) (remo
 		Endpoint:    endpoint,
 		Link:        link,
 		HostLabel:   found.Label,
-		BearerToken: found.Token,
 		SSHAgent:    found.SSHAgent,
 		ClientLabel: "kongd-remote-driver",
 		ClientKind:  "agent",

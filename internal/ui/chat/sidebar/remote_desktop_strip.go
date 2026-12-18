@@ -83,7 +83,7 @@ func (s *Controller) renderSidebarResidentRDRow(
 		statusCol = p.Success
 	}
 
-	label := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), it.Label)
+	label := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), it.Label)
 
 	ui.Row(c.Key("sidebar-rd-row-"+it.Key)).FillWidth().Height(rowH).Radius(8).
 		Padding(0, 4).Gap(3).AlignItems(ui.Center).Background(p.SurfaceSubtle.Alpha(0.75)).

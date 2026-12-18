@@ -193,10 +193,6 @@ func (d *Controller) CommitMainTailscaleTags(onlyOnDelimiter bool) {
 	}
 	d.host.UpdateLocalServerDraft(func(draft *kongproto.ServerSettings) {
 		draft.AdvertiseTags = nextRaw
-		if nextRaw != "" {
-			draft.RestrictAccount = false
-			draft.AllowTailnetMembers = true
-		}
 	})
 	d.host.ApplyServerSettings()
 }
@@ -211,10 +207,6 @@ func (d *Controller) RemoveMainTailscaleTag(tag string) {
 	}
 	d.host.UpdateLocalServerDraft(func(draft *kongproto.ServerSettings) {
 		draft.AdvertiseTags = nextRaw
-		if nextRaw != "" {
-			draft.RestrictAccount = false
-			draft.AllowTailnetMembers = true
-		}
 	})
 	d.host.ApplyServerSettings()
 }
@@ -241,10 +233,6 @@ func (d *Controller) commitTailscaleNodeTags(m deviceNodeView, onlyOnDelimiter b
 		}
 		next := m.draft
 		next.AdvertiseTags = nextRaw
-		if nextRaw != "" {
-			next.RestrictAccount = false
-			next.AllowTailnetMembers = true
-		}
 		m.onApplySettings(next)
 		return
 	}
@@ -262,10 +250,6 @@ func (d *Controller) removeTailscaleNodeTag(m deviceNodeView, tag string) {
 		}
 		next := m.draft
 		next.AdvertiseTags = nextRaw
-		if nextRaw != "" {
-			next.RestrictAccount = false
-			next.AllowTailnetMembers = true
-		}
 		m.onApplySettings(next)
 		return
 	}
@@ -516,13 +500,6 @@ func (d *Controller) SubmitTailnetSignIn() {
 	next.AdvertiseTags = normTags
 	next.ControlURL = normControl
 	next.AuthKey = authKey
-	if normTags != "" {
-		next.RestrictAccount = false
-		next.AllowTailnetMembers = true
-	} else if !next.AllowTailnetMembers {
-		next.RestrictAccount = true
-		next.AllowTailnetMembers = false
-	}
 	persistedDraft := next
 	persistedDraft.AuthKey = ""
 	d.host.SetLocalServerDraft(persistedDraft, false)
@@ -842,4 +819,23 @@ func (d *Controller) RenderTailnetSignInDialog(c *ui.Context, p kit.Palette) {
 			})
 		})
 	})
+}
+
+func isDefaultTailscaleControlURL(raw string) bool {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	return trimmed == "" || strings.EqualFold(trimmed, "https://controlplane.tailscale.com")
+}
+
+func parseDisplayTags(raw string) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	for _, item := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' }) {
+		if t := strings.TrimSpace(item); t != "" {
+			if _, ok := seen[t]; !ok {
+				seen[t] = struct{}{}
+				out = append(out, t)
+			}
+		}
+	}
+	return out
 }

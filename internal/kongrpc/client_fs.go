@@ -120,16 +120,12 @@ type ImagePreviewMeta struct {
 func (c *Client) attachClientHTTPHeaders(req *http.Request) {
 	req.Host = c.endpointHostHeader()
 	c.mu.Lock()
-	tok := strings.TrimSpace(c.opts.BearerToken)
 	baseHdr := c.opts.Headers
 	c.mu.Unlock()
 	for k, vals := range baseHdr {
 		for _, v := range vals {
 			req.Header.Add(k, v)
 		}
-	}
-	if tok != "" && req.Header.Get("Authorization") == "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
 	}
 }
 

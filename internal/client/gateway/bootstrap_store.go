@@ -23,10 +23,9 @@ const (
 	BootstrapSecretServiceName = "app.kong.bootstrap.gateway"
 )
 
-// BootstrapSecretStore abstracts OS Keychain storage for paired gateway bearer tokens.
+// BootstrapSecretStore is the OS Keychain service where older builds kept
+// a bearer token per gateway. The upgrade to version 4 deletes them.
 type BootstrapSecretStore interface {
-	Get(account string) ([]byte, error)
-	Set(account string, value []byte) error
 	Delete(account string) error
 }
 
@@ -40,20 +39,18 @@ type BootstrapGateway struct {
 	IrohRelayURLs     []string                    `json:"iroh_relay_urls,omitempty"`
 	IrohDirectAddrs   []string                    `json:"iroh_direct_addrs,omitempty"`
 	Card              *kongproto.NodeCard         `json:"card,omitempty"`
-	Source            string                      `json:"source,omitempty"` // "paired" | "icloud" | "manual"
+	Source            string                      `json:"source,omitempty"` // "icloud" | "code" | "manual"
 	Preferred         bool                        `json:"preferred,omitempty"`
-	AuthFailed        bool                        `json:"auth_failed,omitempty"`
-	AuthError         string                      `json:"auth_error,omitempty"`
 	LastConnected     int64                       `json:"last_connected_ms,omitempty"`
 	RemoteDesktopMode kongproto.RemoteDesktopMode `json:"remote_desktop_mode,omitempty"`
 	AppleShareAddr    string                      `json:"apple_share_addr,omitempty"`
 	AppleShareUser    string                      `json:"apple_share_user,omitempty"`
-	Token             string                      `json:"-"` // stored in OS Keychain
 }
 
 // bootstrapGatewaysVersion is the file format: version 3 keeps only device
-// endpoints and no relay secret.
-const bootstrapGatewaysVersion = 3
+// endpoints and no relay secret; version 4 keeps no bearer token, since a
+// computer lets the phone in by its device key (docs/specs/devices.md 2.5).
+const bootstrapGatewaysVersion = 4
 
 // bootstrapGatewayCard is the card to reach a gateway by: its own, or one
 // made from its device endpoint and roads.
@@ -89,11 +86,12 @@ type bootstrapGatewaysFile struct {
 }
 
 // BootstrapGatewayStore persists mobile ingress gateways to
-// bootstrap_gateways.json and their bearer tokens to the OS Keychain.
+// bootstrap_gateways.json.
 type BootstrapGatewayStore struct {
 	mu                  sync.Mutex
 	path                string
 	secrets             BootstrapSecretStore
+	deleteLegacyKey     func()
 	selectedID          string
 	onboardingDismissed bool
 	backgroundKeepAlive *bool
@@ -101,14 +99,15 @@ type BootstrapGatewayStore struct {
 }
 
 // NewBootstrapGatewayStore constructs a BootstrapGatewayStore backed by path and secrets.
+// A nil secrets uses the OS Keychain, where the upgrade also deletes the
+// older builds' pairing key.
 func NewBootstrapGatewayStore(path string, secrets BootstrapSecretStore) *BootstrapGatewayStore {
+	s := &BootstrapGatewayStore{path: strings.TrimSpace(path), secrets: secrets}
 	if secrets == nil {
-		secrets = mygo.Secrets.Service(BootstrapSecretServiceName)
+		s.secrets = mygo.Secrets.Service(BootstrapSecretServiceName)
+		s.deleteLegacyKey = deleteLegacyPairingKey
 	}
-	return &BootstrapGatewayStore{
-		path:    strings.TrimSpace(path),
-		secrets: secrets,
-	}
+	return s
 }
 
 func (s *BootstrapGatewayStore) Load() error {
@@ -149,26 +148,35 @@ func (s *BootstrapGatewayStore) Load() error {
 		}
 		if migrate {
 			// Gateways are reached by device key alone; the Kong relay
-			// secret has nothing left to serve.
+			// secret and the bearer token have nothing left to serve.
 			g.Endpoints = nil
 			if key, ok := bootstrapGatewayKey(g); ok {
 				g.Endpoints = []string{kongproto.FormatIrohP2PEndpoint(key)}
 			}
 			if s.secrets != nil {
 				_ = s.secrets.Delete(g.ID + ":relay")
-			}
-		}
-		if s.secrets != nil {
-			if tok, err := s.secrets.Get(g.ID); err == nil && len(tok) > 0 {
-				g.Token = strings.TrimSpace(string(tok))
+				_ = s.secrets.Delete(g.ID)
 			}
 		}
 		s.entries = append(s.entries, g)
 	}
 	if migrate {
+		if s.deleteLegacyKey != nil {
+			s.deleteLegacyKey()
+		}
 		return s.saveLocked()
 	}
 	return nil
+}
+
+// deleteLegacyPairingKey deletes the key older builds signed pairing
+// requests with; joining the user's devices uses the device key.
+func deleteLegacyPairingKey() {
+	account := "manual-pairing-device"
+	if path := os.Getenv("KONG_PREFERENCES_PATH"); path != "" {
+		account += "-" + kongproto.Sha256Hex(path)
+	}
+	_ = mygo.Secrets.Delete(account)
 }
 
 func (s *BootstrapGatewayStore) List() []BootstrapGateway {
@@ -254,23 +262,6 @@ func (s *BootstrapGatewayStore) SetBackgroundKeepAlive(enabled bool) error {
 	return err
 }
 
-func (s *BootstrapGatewayStore) SetAuthFailure(id string, authFailed bool, authErr string) {
-	if s == nil {
-		return
-	}
-	id = strings.TrimSpace(id)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.entries {
-		if s.entries[i].ID == id || (s.entries[i].HostID != "" && strings.EqualFold(s.entries[i].HostID, id)) {
-			s.entries[i].AuthFailed = authFailed
-			s.entries[i].AuthError = authErr
-			_ = s.saveLocked()
-			return
-		}
-	}
-}
-
 func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 	if s == nil {
 		return nil
@@ -282,15 +273,9 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if gw.Token != "" && s.secrets != nil {
-		_ = s.secrets.Set(gw.ID, []byte(strings.TrimSpace(gw.Token)))
-	}
 	replaced := false
 	for i := range s.entries {
 		if s.entries[i].ID == gw.ID || (gw.HostID != "" && strings.EqualFold(s.entries[i].HostID, gw.HostID)) {
-			if gw.Token == "" {
-				gw.Token = s.entries[i].Token
-			}
 			if gw.HostID == "" {
 				gw.HostID = s.entries[i].HostID
 			}
@@ -336,21 +321,6 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 				cp := *s.entries[i].Card
 				gw.Card = &cp
 			}
-			if oldID := s.entries[i].ID; oldID != gw.ID && s.secrets != nil {
-				// The host ID changed: move the bearer token to the new
-				// account and drop the old one so it does not linger in the
-				// Keychain.
-				if gw.Token == "" {
-					if raw, err := s.secrets.Get(oldID); err == nil && len(raw) > 0 {
-						gw.Token = string(raw)
-					}
-				}
-				if gw.Token != "" {
-					if err := s.secrets.Set(gw.ID, []byte(strings.TrimSpace(gw.Token))); err == nil {
-						_ = s.secrets.Delete(oldID)
-					}
-				}
-			}
 			if strings.EqualFold(s.selectedID, s.entries[i].ID) || (gw.HostID != "" && strings.EqualFold(s.selectedID, gw.HostID)) {
 				s.selectedID = gw.ID
 			}
@@ -388,9 +358,6 @@ func (s *BootstrapGatewayStore) Remove(id string) error {
 			s.selectedID = s.entries[0].ID
 		}
 	}
-	if s.secrets != nil {
-		_ = s.secrets.Delete(id)
-	}
 	return s.saveLocked()
 }
 
@@ -404,9 +371,6 @@ func (s *BootstrapGatewayStore) RemoveBySource(source string) {
 	next := s.entries[:0]
 	for _, g := range s.entries {
 		if strings.ToLower(strings.TrimSpace(g.Source)) == want {
-			if s.secrets != nil {
-				_ = s.secrets.Delete(g.ID)
-			}
 			if s.selectedID == g.ID {
 				s.selectedID = ""
 			}
@@ -422,7 +386,7 @@ func (s *BootstrapGatewayStore) RemoveBySource(source string) {
 }
 
 // PruneStaleICloud removes cached source=="icloud" entries whose HostID is no
-// longer present in a live, non-empty CloudKit snapshot. Paired and manual
+// longer present in a live, non-empty CloudKit snapshot. Code-joined and manual
 // gateways are never removed.
 func (s *BootstrapGatewayStore) PruneStaleICloud(liveHostIDs map[string]bool) int {
 	if s == nil || len(liveHostIDs) == 0 {
@@ -439,9 +403,6 @@ func (s *BootstrapGatewayStore) PruneStaleICloud(liveHostIDs map[string]bool) in
 				hid = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(g.ID), "icloud:"))
 			}
 			if !liveHostIDs[hid] {
-				if s.secrets != nil {
-					_ = s.secrets.Delete(g.ID)
-				}
 				if strings.EqualFold(s.selectedID, g.ID) || (g.HostID != "" && strings.EqualFold(s.selectedID, g.HostID)) {
 					s.selectedID = ""
 				}
@@ -481,10 +442,7 @@ func (s *BootstrapGatewayStore) saveLocked() error {
 		BackgroundKeepAlive: keepAlivePtr,
 		Gateways:            make([]BootstrapGateway, len(s.entries)),
 	}
-	for i, g := range s.entries {
-		g.Token = ""
-		doc.Gateways[i] = g
-	}
+	copy(doc.Gateways, s.entries)
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
@@ -505,7 +463,7 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// MigrateLegacyMobileFiles migrates pre-refactor mobile files into bootstrap_gateways.json + Keychain.
+// MigrateLegacyMobileFiles migrates pre-refactor mobile files into bootstrap_gateways.json.
 func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) (int, error) {
 	dir := strings.TrimSpace(userDataDir)
 	if dir == "" {
@@ -538,8 +496,7 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 					Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
 					IrohRelayURLs:   kongproto.UniqueTrimmedStrings(h.IrohRelayURLs),
 					IrohDirectAddrs: slices.Clone(h.IrohDirectAddrs),
-					Source:          "paired",
-					Token:           strings.TrimSpace(h.Token),
+					Source:          "code",
 				}); err == nil {
 					migrated++
 				}
@@ -573,9 +530,10 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 	return migrated, nil
 }
 
-// ResolveSelectedBootstrapGateway merges stored gateways with optional iCloud NodeCards
-// and returns ONLY the single user-selected gateway (or pins the initial default if unset).
-// It NEVER fails over or switches to a different machine on disconnect.
+// ResolveSelectedBootstrapGateway merges stored gateways with the computers
+// of the account's iCloud zone and returns ONLY the single user-selected
+// gateway (or pins the initial default if unset). It NEVER fails over or
+// switches to a different machine on disconnect.
 func ResolveSelectedBootstrapGateway(
 	ctx context.Context,
 	store *BootstrapGatewayStore,
@@ -584,35 +542,11 @@ func ResolveSelectedBootstrapGateway(
 	if icloudPeers != nil {
 		liveHostIDs := make(map[string]bool)
 		for _, entry := range icloudPeers(ctx) {
-			tok := strings.TrimSpace(entry.AccessToken)
-			if tok == "" {
+			gw, ok := ICloudBootstrapGateway(entry)
+			if !ok {
 				continue
 			}
-			var card kongproto.NodeCard
-			if json.Unmarshal([]byte(entry.NodeCardJSON), &card) != nil {
-				continue
-			}
-			if card.HostID == "" {
-				card.HostID = strings.TrimSpace(entry.HostID)
-			}
-			card = card.Normalized()
-			key := card.DeviceKey()
-			if card.HostID == "" || key == "" {
-				continue
-			}
-			liveHostIDs[strings.ToLower(card.HostID)] = true
-			cardCopy := card
-			gw := BootstrapGateway{
-				ID:              "icloud:" + card.HostID,
-				HostID:          card.HostID,
-				Label:           card.Label,
-				Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
-				IrohRelayURLs:   slices.Clone(card.Channels.P2P.RelayURLs),
-				IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
-				Card:            &cardCopy,
-				Source:          "icloud",
-				Token:           tok,
-			}
+			liveHostIDs[strings.ToLower(gw.HostID)] = true
 			if store != nil {
 				_ = store.Put(gw)
 			}
@@ -628,9 +562,6 @@ func ResolveSelectedBootstrapGateway(
 	var valid []BootstrapGateway
 	for _, g := range all {
 		if _, ok := bootstrapGatewayKey(g); !ok {
-			continue
-		}
-		if g.Source == "icloud" && strings.TrimSpace(g.Token) == "" {
 			continue
 		}
 		valid = append(valid, g)
@@ -656,6 +587,34 @@ func ResolveSelectedBootstrapGateway(
 	}
 	_ = store.SetSelectedGatewayID(chosen.ID)
 	return chosen, true
+}
+
+// ICloudBootstrapGateway is the gateway an entry of the account's iCloud
+// zone names: a computer of the account, reached by its device key. Phones
+// and tablets in the zone are not gateways.
+func ICloudBootstrapGateway(entry applecloud.CloudNodeEntry) (BootstrapGateway, bool) {
+	var card kongproto.NodeCard
+	if json.Unmarshal([]byte(entry.NodeCardJSON), &card) != nil {
+		return BootstrapGateway{}, false
+	}
+	if card.HostID == "" {
+		card.HostID = strings.TrimSpace(entry.HostID)
+	}
+	card = card.Normalized()
+	key := card.DeviceKey()
+	if card.HostID == "" || key == "" || kongproto.IsPhoneDeviceKind(card.Platform) {
+		return BootstrapGateway{}, false
+	}
+	return BootstrapGateway{
+		ID:              "icloud:" + card.HostID,
+		HostID:          card.HostID,
+		Label:           pathfmt.DisplayHostLabel(card.Label),
+		Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
+		IrohRelayURLs:   slices.Clone(card.Channels.P2P.RelayURLs),
+		IrohDirectAddrs: slices.Clone(card.Channels.P2P.DirectAddrs),
+		Card:            &card,
+		Source:          "icloud",
+	}, true
 }
 
 func bootstrapGatewayDisplayLabel(gw BootstrapGateway) string {

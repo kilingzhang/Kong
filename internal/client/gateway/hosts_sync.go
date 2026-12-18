@@ -160,8 +160,7 @@ func (g *Manager) ApplyMeshNodesSnapshotWithOptions(nodes []kongrpc.MeshNodeSumm
 			}
 			st.Connected = summary.Online
 			st.Connecting = summary.Connecting
-			st.AuthFailed = summary.AuthFailed
-			st.AuthErr = summary.AuthError
+			st.Refused = summary.Refused
 			st.LinkState = summary.LinkState
 			st.LinkPath = summary.LinkPath
 			st.LinkLossPermille = summary.LinkLossPermille
@@ -354,7 +353,7 @@ func isMeshNodeConfirmedOffline(id string, st *MeshNodeState) bool {
 	if st.Presence.State == kongproto.NodePresenceRestarting {
 		return false
 	}
-	if st.Record.Disabled || st.AuthFailed || st.Record.AuthFailed {
+	if st.Record.Disabled || st.Refused {
 		return true
 	}
 	return st.Presence.Dormant || kongproto.IsDormantPresenceState(st.Presence.State)

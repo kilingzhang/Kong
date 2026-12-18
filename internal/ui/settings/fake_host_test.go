@@ -189,7 +189,7 @@ func (f *fakeHost) SendToPrimaryBot(text string) bool {
 	return true
 }
 func (f *fakeHost) MeetBot()                         { f.introOpened++ }
-func (f *fakeHost) FormatBotError(err error) string { return err.Error() }
+func (f *fakeHost) FormatBotError(err error) string  { return err.Error() }
 func (f *fakeHost) BotAlerts() (shown, refused bool) { return f.botAlerts, f.alertsRefused }
 func (f *fakeHost) OpenBotAlertSettings()            { f.alertSettingsOpened++ }
 func (f *fakeHost) SetBotAlertsOff(off bool)         { f.prefs.Notifications.BotAlertsOff = off }
@@ -217,12 +217,10 @@ func (f *fakeHost) TargetSupportsCreationMode(_ string) bool                    
 func (f *fakeHost) RenderDevicesCategory(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
 func (f *fakeHost) DiscoverRemoteHostsAsync()                                      {}
 func (f *fakeHost) EnsureRemoteHostStatus(_ bool)                                  {}
-func (f *fakeHost) NotePairedClientConnected(_, _ string)                          {}
 func (f *fakeHost) OpenDeviceConfirmModal(title, _, _ string, yes func()) {
 	f.confirmTitle, f.confirmYes = title, yes
 }
-func (f *fakeHost) ShowDevicePairingModal(_ string, _ kongproto.PairingInfo, _ *ui.Bitmap) {}
-func (f *fakeHost) ApplyServerMeshProfileLive(_ kongproto.MeshProfile)                     {}
+func (f *fakeHost) ApplyServerMeshProfileLive(_ kongproto.MeshProfile) {}
 func (f *fakeHost) ApplyRemoteWorktreeSettings(_ string, _ agentproto.WorktreeSettings) {
 }
 func (f *fakeHost) RenderCreationSettings(_ *ui.Context, _ kit.Palette, _ ui.Color)        {}

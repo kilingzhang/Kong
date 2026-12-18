@@ -39,12 +39,10 @@ func TestOpenAndRoundTripAllTables(t *testing.T) {
 
 	// Node identity.
 	wantID := NodeIdentity{
-		HostID:             "hostid:0123456789abcdef",
-		IrohSecretHex:      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		ICloudAccountScope: "acct-1",
-		ICloudTokenID:      "tok-1",
-		CreatedAtMs:        100,
-		UpdatedAtMs:        200,
+		HostID:        "hostid:0123456789abcdef",
+		IrohSecretHex: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		CreatedAtMs:   100,
+		UpdatedAtMs:   200,
 	}
 	if err := db.UpsertNodeIdentity(wantID); err != nil {
 		t.Fatalf("UpsertNodeIdentity: %v", err)

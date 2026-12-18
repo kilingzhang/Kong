@@ -45,10 +45,9 @@ func recordLinkDevice(rec kongproto.HostRecord) (meshconn.Device, bool) {
 // it. The session's events stream reopens by itself after a drop; a reopen
 // the peer refuses ends the session through sess.ended.
 func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshconn.Link) (*peerConnectedSession, error) {
-	p.mu.Lock()
+	p.mu.RLock()
 	curRec := p.record
-	p.lastDialedToken = curRec.Token
-	p.mu.Unlock()
+	p.mu.RUnlock()
 
 	endpoint := recordSSHEndpoint(curRec)
 	if key := recordDeviceKey(curRec); key != "" && link.Kind() == "quic" {
@@ -62,7 +61,6 @@ func (h *peerHub) dialPeerSession(ctx context.Context, p *peerEntry, link meshco
 		Link:            link,
 		HostLabel:       curRec.Label,
 		SSHAgent:        curRec.SSHAgent,
-		BearerToken:     curRec.Token,
 		ClientLabel:     "kongd-peer:" + h.server.hostID,
 		ClientKind:      "mesh_peer",
 		AgentIndexDelta: true,
@@ -197,76 +195,6 @@ func (h *peerHub) setPeerStreamUp(p *peerEntry, cli *kongrpc.Client) {
 	h.broadcastMeshNodesChanged()
 }
 
-// peerAuthRejected handles a refused credential: when the registry holds a
-// newer one it is used at once; otherwise the peer is marked as failing
-// authentication until its record changes or the user retries.
-func (h *peerHub) peerAuthRejected(ctx context.Context, p *peerEntry, authErr error) (retryNow bool) {
-	p.mu.RLock()
-	rec := p.record
-	wantID := p.record.ID
-	dialedTok := p.lastDialedToken
-	curTok := p.record.Token
-	p.mu.RUnlock()
-	if curTok != dialedTok {
-		return true
-	}
-	if isTailscaleAutoMeshRecord(rec) {
-		// The tailnet introduced it: ask it for a new token over the tailnet.
-		if tok, err := h.server.refreshTailnetToken(ctx, rec); err == nil && tok != dialedTok {
-			p.mu.Lock()
-			p.record.Token = tok
-			p.record.AuthFailed = false
-			p.record.AuthError = ""
-			p.mu.Unlock()
-			return true
-		}
-	}
-	if reg := h.server.meshSync.meshRegistrar; reg != nil {
-		_ = reg.syncNow(ctx)
-		if out, err := h.server.transports.hosts.list(true); err == nil {
-			for _, updated := range out.Hosts {
-				if updated.ID == wantID && updated.Token != dialedTok {
-					updated.AuthFailed = false
-					updated.AuthError = ""
-					p.mu.Lock()
-					p.record = updated
-					p.mu.Unlock()
-					return true
-				}
-			}
-		}
-	}
-	h.handlePeerAuthFailed(p, authErr.Error())
-	return false
-}
-
-func (h *peerHub) handlePeerAuthFailed(p *peerEntry, authErr string) {
-	p.mu.Lock()
-	dialedTok := p.lastDialedToken
-	if dialedTok == "" {
-		dialedTok = p.record.Token
-	}
-	if p.record.Token != dialedTok {
-		p.mu.Unlock()
-		return
-	}
-	p.authFailed = true
-	p.authError = authErr
-	p.lastError = authErr
-	p.online = false
-	p.connecting = false
-	p.record.AuthFailed = true
-	p.record.AuthError = authErr
-	recID := p.record.ID
-	p.mu.Unlock()
-	if h.server.transports.hosts != nil {
-		if listOut, changed, err := h.server.transports.hosts.setAuthFailureForToken(recID, dialedTok, true, authErr); err == nil && changed {
-			h.server.broadcastHostsChanged(listOut)
-		}
-	}
-	h.broadcastMeshNodesChanged()
-}
-
 // matchPeers returns the peers matching target (record ID, host ID, label,
 // or device key); with an empty target, every peer for which all is true.
 func (h *peerHub) matchPeers(target string, all func(*peerEntry) bool) []*peerEntry {
@@ -294,30 +222,19 @@ func (h *peerHub) matchPeers(target string, all func(*peerEntry) bool) []*peerEn
 	return out
 }
 
-// RetryPeer clears a latched authentication failure and reconnects one peer
-// (by record ID, host ID, label or device key) at once, or every peer that
-// is offline or failing authentication when target is empty.
+// RetryPeer reconnects one peer (by record ID, host ID, label or device key)
+// at once, or every offline peer when target is empty.
 func (h *peerHub) RetryPeer(target string) {
 	if h == nil {
 		return
 	}
-	matched := h.matchPeers(target, func(p *peerEntry) bool { return !p.online || p.authFailed })
+	matched := h.matchPeers(target, func(p *peerEntry) bool { return !p.online })
 	for _, p := range matched {
 		p.mu.Lock()
-		recID := p.record.ID
-		wasAuthFailed := p.authFailed || p.record.AuthFailed
-		p.authFailed = false
-		p.authError = ""
+		p.refused = false
 		p.lastError = ""
-		p.record.AuthFailed = false
-		p.record.AuthError = ""
 		key := p.linkKey
 		p.mu.Unlock()
-		if wasAuthFailed && h.server.transports.hosts != nil {
-			if listOut, changed, err := h.server.transports.hosts.setAuthFailure(recID, false, ""); err == nil && changed {
-				h.server.broadcastHostsChanged(listOut)
-			}
-		}
 		if key != "" {
 			h.server.transports.links.Kick(key)
 		}

@@ -156,7 +156,7 @@ func TestConnectionsMonitorScrollbarStaysOutsideCards(t *testing.T) {
 	tt.SetPreferences(ui.Preferences{AlwaysShowScrollbars: true, TextScale: 1})
 	tt.Frame()
 
-	doneRect, ok := tt.Find(tx.PairModalDone())
+	doneRect, ok := tt.Find(tx.DevicesDone())
 	if !ok {
 		t.Fatalf("done button missing; texts=%v", tt.Texts())
 	}

@@ -121,14 +121,18 @@ type Host interface {
 	ApplyUsageSettingsEvent(sid string, st kongproto.UsageSettings)
 	ApplyUsageRateLimitsEvent(sid string, lim kongproto.ProviderAccountLimits)
 	HandleDeviceStateChangedEvent(sid string, data json.RawMessage)
-	NotePairedClientConnected(sid, label string)
-	StopPairCountdownLocked()
+	// NoteDeviceJoined tells the app a device joined the user's devices
+	// with a code serverID showed.
+	NoteDeviceJoined(serverID string, entry kongproto.DeviceEntry)
+	// CloseAddDeviceLocked closes the Add device sheet when the server whose
+	// code it shows goes away.
+	CloseAddDeviceLocked()
 	AdoptServerIrohRelaysIfPrefsEmpty(s kongproto.ServerSettings)
 	SyncTailscaleStatus(st kongproto.ServerStatus, busy bool)
 	SyncPersonalIrohRelaysToServer()
 	IsTailscaleBusy() bool
 	SSHAskpassHandler(sid, label string) sshaskpass.PromptHandler
-	PairPendingMobileURLIfAny()
+	JoinPendingMobileLinkIfAny()
 
 	ResetLiveActivitySyncState()
 	SyncLiveActivityTokensToAllServers()

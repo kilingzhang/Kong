@@ -27,7 +27,7 @@ func (g *Manager) ServerLabel(serverID string) string {
 		}
 		return g.host.Msg().GatewayIngressTitle()
 	}
-	return g.host.Msg().DevicesPairedUnnamed()
+	return g.host.Msg().DevicesUnnamed()
 }
 
 // ServerLabelOrEmpty resolves a real human-readable device name for a server

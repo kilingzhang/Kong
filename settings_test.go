@@ -324,10 +324,10 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
 	thisMac := scrollUntilVisible(tx.ServerThisMacHeading())
-	myDevicesHead := scrollUntilVisible(tx.MyDevicesHeading())
-	moreHead := scrollUntilVisible(tx.DevicesMoreHeading())
-	if myDevicesHead.Y <= thisMac.Y || moreHead.Y <= myDevicesHead.Y {
-		t.Fatalf("unexpected Devices section order: thisMac=%.1f myDevices=%.1f more=%.1f", thisMac.Y, myDevicesHead.Y, moreHead.Y)
+	yourDevicesHead := scrollUntilVisible(tx.DevicesYourDevicesHeading())
+	advancedHint := scrollUntilVisible(tx.DevicesNetworkAdvancedHint())
+	if yourDevicesHead.Y <= thisMac.Y || advancedHint.Y <= yourDevicesHead.Y {
+		t.Fatalf("unexpected Devices section order: thisMac=%.1f yourDevices=%.1f advanced=%.1f", thisMac.Y, yourDevicesHead.Y, advancedHint.Y)
 	}
 
 	a.settings.Navigate(settingsui.CategoryIndex("tools"))

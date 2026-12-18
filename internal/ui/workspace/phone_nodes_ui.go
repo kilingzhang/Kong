@@ -238,7 +238,7 @@ func (w *Controller) renderPhoneNodesPairButton(c *ui.Context, o phoneNodesPairB
 	})
 	kit.BindTouchClick(c, btn, func() {
 		w.TouchHapticSelection(c)
-		w.host.MobileOpenPairHostEntry()
+		w.host.MobileOpenJoinEntry()
 	})
 }
 
@@ -258,7 +258,7 @@ func (w *Controller) renderPhoneNodesHostCard(
 	disableMotion bool,
 ) {
 	cardBg, cardBorder := kit.PhoneCardSurface(t.Dark, p)
-	hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), card.Label)
+	hostLabel := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), card.Label)
 	cardKey := "phone-nodes-host-" + card.ID
 
 	renderInfo := func() {
@@ -484,7 +484,7 @@ func (w *Controller) renderPhoneNodesResidentCard(
 		statusCol = p.Accent
 		badgeText = tx.MobileNodesInPiP()
 	}
-	label := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), rd.Label)
+	label := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), rd.Label)
 	cardKey := "phone-nodes-rd-" + kit.FirstNonEmptyString(rd.Key, rd.HostID)
 
 	resCard := kit.ApplyCollapseTransition(c, ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Radius(kit.PhoneCardRadius).Padding(12, 14).Gap(10).

@@ -47,10 +47,8 @@ type peerEntry struct {
 	connectedAt          time.Time
 	disconnectCount      int
 	lastDisconnectReason string
-	authFailed           bool
-	authError            string
+	refused              bool // the peer refused this device: not one of its devices
 	lastError            string
-	lastDialedToken      string
 	hostID               string
 	label                string
 	caps                 peerCapabilityFlags
@@ -257,7 +255,7 @@ func (h *peerHub) Reconcile() {
 	if h == nil || h.server == nil || h.server.transports.hosts == nil {
 		return
 	}
-	out, err := h.server.transports.hosts.list(true)
+	out, err := h.server.transports.hosts.list()
 	if err != nil {
 		return
 	}
@@ -284,6 +282,12 @@ func (h *peerHub) Reconcile() {
 		if rec.Disabled || (recordDeviceKey(rec) == "" && recordSSHEndpoint(rec) == "") {
 			continue
 		}
+		// Sessions run only to the user's devices; a record of another
+		// device only shows it under Nearby. A computer reached by SSH is
+		// let in by the SSH login.
+		if key := recordDeviceKey(rec); key != "" && recordSSHEndpoint(rec) == "" && !h.server.devicesList().listed(key) {
+			continue
+		}
 		desired[rec.ID] = rec
 	}
 	if len(staleSelfIDs) > 0 {
@@ -294,8 +298,9 @@ func (h *peerHub) Reconcile() {
 	for id, p := range h.peers {
 		rec, keep := desired[id]
 		p.mu.Lock()
-		if keep && recordDeviceKey(rec) != p.linkKey {
-			// The record now reaches another device; start over.
+		if keep && (recordDeviceKey(rec) != p.linkKey || (p.sshLink && p.record.SSHAgent != rec.SSHAgent)) {
+			// The record now reaches another device, or another SSH login;
+			// start over.
 			keep = false
 		}
 		if !keep {
@@ -305,25 +310,23 @@ func (h *peerHub) Reconcile() {
 			continue
 		}
 		cardChanged := !nodeCardEqualIgnoringHeartbeat(p.record.Card, rec.Card)
-		credChanged := p.record.Token != rec.Token ||
-			p.record.SSHAgent != rec.SSHAgent ||
-			p.record.AuthFailed != rec.AuthFailed
-		if credChanged || cardChanged || p.record.Label != rec.Label ||
+		if cardChanged || p.record.Label != rec.Label || p.record.SSHAgent != rec.SSHAgent ||
 			!slices.Equal(p.record.Endpoints, rec.Endpoints) ||
 			!slices.Equal(p.record.IrohRelayURLs, rec.IrohRelayURLs) ||
 			!slices.Equal(p.record.IrohDirectAddrs, rec.IrohDirectAddrs) ||
 			cardHeartbeatAtMs(rec.Card) > cardHeartbeatAtMs(p.record.Card) {
 			p.record = rec
-			p.authFailed = rec.AuthFailed
-			p.authError = rec.AuthError
 			nc := kongproto.NodeCardFromHostRecord(rec)
 			p.caps.card = &nc
 			if !p.online {
 				p.setOfflinePresenceLocked()
 			}
 		}
+		// The list changed or a record did: a peer that refused this
+		// device may let it in now.
+		refused := p.refused
 		p.mu.Unlock()
-		if credChanged {
+		if refused {
 			toWake = append(toWake, p)
 		}
 	}
@@ -335,14 +338,12 @@ func (h *peerHub) Reconcile() {
 		}
 		nc := kongproto.NodeCardFromHostRecord(rec)
 		p := &peerEntry{
-			record:     rec,
-			hostID:     rec.HostID,
-			label:      rec.Label,
-			authFailed: rec.AuthFailed,
-			authError:  rec.AuthError,
-			linkKey:    recordDeviceKey(rec),
-			wake:       make(chan struct{}, 1),
-			caps:       peerCapabilityFlags{card: &nc},
+			record:  rec,
+			hostID:  rec.HostID,
+			label:   rec.Label,
+			linkKey: recordDeviceKey(rec),
+			wake:    make(chan struct{}, 1),
+			caps:    peerCapabilityFlags{card: &nc},
 		}
 		p.presence = p.offlinePresenceLocked()
 		h.peers[id] = p
@@ -399,8 +400,9 @@ func (h *peerHub) startPeerSession(parent context.Context, p *peerEntry) {
 }
 
 // runPeerSession keeps the control session to one peer: it connects
-// whenever the link is up and the credential is not known to be refused,
-// and otherwise waits for the link, a record change or a retry.
+// whenever the link is up, and otherwise waits for the link, a record
+// change or a retry. A peer that refuses this device is tried again on the
+// usual schedule and whenever the list of the user's devices changes.
 func (h *peerHub) runPeerSession(ctx context.Context, p *peerEntry) {
 	attempt := 0
 	for ctx.Err() == nil {
@@ -409,10 +411,10 @@ func (h *peerHub) runPeerSession(ctx context.Context, p *peerEntry) {
 			// The link owner may have restarted; always use its current link.
 			p.link = h.server.transports.links.Link(p.linkKey)
 		}
-		link, wake, authFailed := p.link, p.wake, p.authFailed
+		link, wake := p.link, p.wake
 		p.mu.Unlock()
 
-		if link == nil || authFailed {
+		if link == nil {
 			h.setPeerIdle(p, nil)
 			select {
 			case <-ctx.Done():
@@ -441,9 +443,6 @@ func (h *peerHub) runPeerSession(ctx context.Context, p *peerEntry) {
 			if ctx.Err() != nil {
 				return
 			}
-			if kongrpc.IsAuthRejection(err) && h.peerAuthRejected(ctx, p, err) {
-				continue
-			}
 			h.setPeerDialFailed(p, err)
 			t := time.NewTimer(meshconn.SessionRetryDelay(attempt))
 			attempt++
@@ -466,10 +465,6 @@ func (h *peerHub) runPeerSession(ctx context.Context, p *peerEntry) {
 			h.setPeerStreamDown(p, sess.cli, errors.New("events stream lost"))
 		}
 		endErr := h.waitPeerSessionEnd(ctx, p, sess, link)
-		if kongrpc.IsAuthRejection(endErr) && h.peerAuthRejected(ctx, p, endErr) {
-			h.handlePeerDisconnected(p, sess.cli, endErr)
-			continue
-		}
 		h.handlePeerDisconnected(p, sess.cli, endErr)
 	}
 }
@@ -480,16 +475,12 @@ func (p *peerEntry) usesSSHLink() bool {
 	return p.sshLink
 }
 
-// errCredentialChanged ends a session whose credential was replaced, and
-// errLinkReplaced one whose link the link owner replaced.
-var (
-	errCredentialChanged = errors.New("credential changed")
-	errLinkReplaced      = errors.New("link replaced")
-)
+// errLinkReplaced ends a session whose link the link owner replaced.
+var errLinkReplaced = errors.New("link replaced")
 
 // waitPeerSessionEnd waits until the session cannot go on, the hub stops,
-// the peer's credential changes, or the link owner replaced its link. A
-// dropped events stream does not end the session; it reopens by itself.
+// or the link owner replaced its link. A dropped events stream does not end
+// the session; it reopens by itself.
 func (h *peerHub) waitPeerSessionEnd(ctx context.Context, p *peerEntry, sess *peerConnectedSession, link meshconn.Link) error {
 	for {
 		var linkChanged <-chan struct{}
@@ -511,20 +502,12 @@ func (h *peerHub) waitPeerSessionEnd(ctx context.Context, p *peerEntry, sess *pe
 				return errLinkReplaced
 			}
 			h.followPeerLink(p, sess.cli)
-		case <-p.wake:
-			p.mu.RLock()
-			redial := p.record.Token != p.lastDialedToken
-			p.mu.RUnlock()
-			if redial {
-				sess.cli.Close(context.Background())
-				return errCredentialChanged
-			}
 		}
 	}
 }
 
 // setPeerIdle records that the peer has no session because its link is not
-// up (or there is no usable link or credential).
+// up (or there is no usable link).
 func (h *peerHub) setPeerIdle(p *peerEntry, link meshconn.Link) {
 	p.mu.Lock()
 	connecting := link != nil && link.State() == meshconn.LinkConnecting
@@ -582,10 +565,13 @@ func (h *peerHub) setPeerConnecting(p *peerEntry) {
 	}
 }
 
+// setPeerDialFailed records a failed dial; a refusal means the peer does
+// not count this device among the user's devices.
 func (h *peerHub) setPeerDialFailed(p *peerEntry, err error) {
 	p.mu.Lock()
 	p.connecting = false
 	p.online = false
+	p.refused = kongrpc.IsAuthRejection(err)
 	p.lastError = err.Error()
 	p.setOfflinePresenceLocked()
 	p.mu.Unlock()
@@ -630,8 +616,7 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 	p.online = true
 	p.connecting = false
 	p.connectedAt = time.Now()
-	p.authFailed = false
-	p.authError = ""
+	p.refused = false
 	p.lastError = ""
 	p.notice = peerPresenceState{}
 	p.presence = peerPresenceState{
@@ -676,18 +661,10 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 	if peerSyncID == "" {
 		peerSyncID = recID
 	}
-	wasAuthFailed := p.record.AuthFailed
-	p.record.AuthFailed = false
-	p.record.AuthError = ""
 	p.mu.Unlock()
 
 	if prevCli != nil && prevCli != sess.cli {
 		go prevCli.Close(context.Background())
-	}
-	if wasAuthFailed && h.server.transports.hosts != nil {
-		if listOut, changed, err := h.server.transports.hosts.setAuthFailure(recID, false, ""); err == nil && changed {
-			h.server.broadcastHostsChanged(listOut)
-		}
 	}
 	go h.syncMeshProfileWithPeer(parent, peerSyncID, sess.cli)
 	go h.syncDevicesWithPeer(parent, sess.cli)
@@ -724,6 +701,7 @@ func (h *peerHub) handlePeerDisconnected(p *peerEntry, cli *kongrpc.Client, endE
 	p.connectedAt = time.Time{}
 	p.disconnectCount++
 	if endErr != nil {
+		p.refused = kongrpc.IsAuthRejection(endErr)
 		p.lastError = endErr.Error()
 		p.lastDisconnectReason = endErr.Error()
 	}

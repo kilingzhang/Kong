@@ -104,10 +104,9 @@ func TestPersistentHostID(t *testing.T) {
 }
 
 func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
-	srv, _, dir := startPhase1TestServer(t, linkedTestConfig(daemonctl.Config{
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
 		ExtraListeners: []string{"tcp://127.0.0.1:0"},
-	}))
-	waitLinkedCard(t, srv)
+	})
 	tcpEP := findTCPListenerEndpoint(t, srv)
 	tcpAddr := strings.TrimPrefix(tcpEP, "tcp://")
 
@@ -126,7 +125,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		}
 	}
 
-	// 2. Local Unix client connects as peer_credentials, creates a terminal + host secret + pairing code.
+	// 2. Local Unix client connects as peer_credentials and creates a terminal and a host.
 	localCli, localBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config: daemonctl.Config{
 			StateDir:   dir,
@@ -163,43 +162,27 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	_, err = localCli.PutHost(ctx, kongproto.HostRecord{
 		Label:     "Secret Staging",
 		Endpoints: []string{testDeviceEndpoint(0x51)},
-		Token:     "test-bearer-token",
 	})
 	if err != nil {
 		t.Fatalf("PutHost: %v", err)
 	}
 
-	pairInfo, err := localCli.CreatePairing(ctx)
-	if err != nil {
-		t.Fatalf("CreatePairing: %v", err)
+	// 3. A device that is not one of yours cannot connect; once it is one,
+	// it connects as one of your devices.
+	deviceKey := testDeviceKey(0x75)
+	link := deviceLinkServer(t, srv, deviceKey)
+	if _, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
+		Config:   daemonctl.Config{StateDir: t.TempDir()},
+		Endpoint: link.URL,
+	}); !kongrpc.IsNotInDevices(err) {
+		t.Fatalf("a device that is not one of yours: %v, want refused", err)
 	}
-	nonce := pairInfo.Bundle.Token
-
-	// Exchange pairing code via HTTP /api/pair/exchange to verify cookie + bearer token.
-	pairReqBody := strings.NewReader(`{"token":"` + nonce + `","label":"Remote Laptop"}`)
-	pairResp, err := http.Post("http://"+tcpAddr+"/api/pair/exchange", "application/json", pairReqBody)
-	if err != nil {
-		t.Fatalf("POST /api/pair/exchange: %v", err)
-	}
-	var pairPayload struct {
-		Token string `json:"token"`
-	}
-	_ = json.NewDecoder(pairResp.Body).Decode(&pairPayload)
-	_ = pairResp.Body.Close()
-	if pairPayload.Token == "" {
-		t.Fatalf("expected valid pairing token, got %+v (status %d)", pairPayload, pairResp.StatusCode)
-	}
-	setCookie := pairResp.Header.Get("Set-Cookie")
-	if !strings.Contains(setCookie, "HttpOnly") || !strings.Contains(setCookie, "SameSite=Strict") {
-		t.Fatalf("expected hardened Set-Cookie attributes, got %q", setCookie)
-	}
-
-	// 3. Connect paired_bearer remote client over tcp:// with BearerToken.
+	srv.devicesList().add(deviceKey, "Remote Laptop", "macos", kongproto.DeviceAddedCode)
 	remoteDisconnected := make(chan error, 2)
 	remoteCli, remoteBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:      daemonctl.Config{StateDir: t.TempDir()},
-		Endpoint:    tcpEP,
-		BearerToken: pairPayload.Token,
+		Config:   daemonctl.Config{StateDir: t.TempDir()},
+		Endpoint: link.URL,
+
 		ClientLabel: "remote-laptop",
 		ClientKind:  "app",
 		OnDisconnect: func(err error) {
@@ -210,12 +193,12 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("remote Connect over tcp:// with BearerToken: %v", err)
+		t.Fatalf("remote Connect as one of your devices: %v", err)
 	}
 	defer remoteCli.Close(ctx)
 
-	if remoteBoot.ServerStatus.You == nil || remoteBoot.ServerStatus.You.Admission != kongproto.AdmissionPairedBearer {
-		t.Fatalf("expected admission=%s, got %+v", kongproto.AdmissionPairedBearer, remoteBoot.ServerStatus.You)
+	if remoteBoot.ServerStatus.You == nil || remoteBoot.ServerStatus.You.Admission != kongproto.AdmissionDevice {
+		t.Fatalf("expected admission=%s, got %+v", kongproto.AdmissionDevice, remoteBoot.ServerStatus.You)
 	}
 	if remoteBoot.ServerStatus.HostID != localBoot.ServerStatus.HostID {
 		t.Fatalf("host_id mismatch: %q vs %q", remoteBoot.ServerStatus.HostID, localBoot.ServerStatus.HostID)
@@ -224,23 +207,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		t.Fatalf("expected pre-warmed data_ticket for %s in remote bootstrap, got %+v", seededTerm.ID, remoteBoot.DataTickets)
 	}
 
-	// Remote caller gets redacted token in hosts.list!
-	remoteHosts, err := remoteCli.ListHosts(ctx)
-	if err != nil {
-		t.Fatalf("remote ListHosts: %v", err)
-	}
-	if len(remoteHosts.Hosts) != 1 || remoteHosts.Hosts[0].Token != "" {
-		t.Fatalf("expected token to be redacted for remote caller, got %+v", remoteHosts.Hosts)
-	}
-	localHosts, err := localCli.ListHosts(ctx)
-	if err != nil {
-		t.Fatalf("local ListHosts: %v", err)
-	}
-	if len(localHosts.Hosts) != 1 || localHosts.Hosts[0].Token != "test-bearer-token" {
-		t.Fatalf("expected local caller to see token, got %+v", localHosts.Hosts)
-	}
-
-	// Strictly local-only RPCs must still be rejected for PrincipalExternal!
+	// Methods only the person at this computer may call stay local.
 	for _, tc := range []struct {
 		method string
 		params any
@@ -248,70 +215,59 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		{"server.stop", map[string]any{"if_idle": true}},
 		{"creation.build", map[string]any{}},
 		{"creation.status", map[string]any{"bundle_info": map[string]any{"app_path": "/tmp/evil"}}},
-		{"management.pairing.mint", map[string]any{"label": "Sneaky"}},
+		{kongproto.DevicesJoinMethod, map[string]any{"code": "123456"}},
 	} {
 		if _, err := remoteCli.CallRaw(ctx, tc.method, tc.params); err == nil {
-			t.Fatalf("expected strictly local method %s to be denied to PrincipalExternal", tc.method)
+			t.Fatalf("expected strictly local method %s to be denied to another device", tc.method)
 		}
 	}
-	// Interconnected device management RPCs (including host discovery and peer host directory management) are allowed for paired_bearer!
+	// Everything else is open to your devices, managing devices included.
 	if st, err := remoteCli.GetStatus(ctx); err != nil || !st.Running {
-		t.Fatalf("expected paired_bearer management.status to succeed, got st=%+v err=%v", st, err)
+		t.Fatalf("expected management.status to succeed, got st=%+v err=%v", st, err)
 	}
-	if list, err := remoteCli.ListPairedClients(ctx); err != nil || len(list) != 1 {
-		t.Fatalf("expected paired_bearer management.pairing.list to succeed, got list=%+v err=%v", list, err)
+	if list, err := remoteCli.Devices(ctx); err != nil || len(list.Devices) < 2 {
+		t.Fatalf("expected devices.list to succeed, got list=%+v err=%v", list, err)
 	}
 	if _, err := remoteCli.DiscoverHosts(ctx); err != nil {
-		t.Fatalf("expected paired_bearer hosts.discover to succeed, got %v", err)
+		t.Fatalf("expected hosts.discover to succeed, got %v", err)
 	}
 	putOut, err := remoteCli.PutHost(ctx, kongproto.HostRecord{
 		Label:     "Remote Added Peer",
 		Endpoints: []string{testDeviceEndpoint(0x52)},
-		Token:     "secret-peer-token",
 	})
 	if err != nil {
-		t.Fatalf("expected paired_bearer hosts.put to succeed, got %v", err)
-	}
-	if putOut.Host.Token != "" {
-		t.Fatalf("expected paired_bearer hosts.put response to redact secret token, got %q", putOut.Host.Token)
+		t.Fatalf("expected hosts.put to succeed, got %v", err)
 	}
 	if _, err := remoteCli.RemoveHost(ctx, putOut.Host.ID, ""); err != nil {
-		t.Fatalf("expected paired_bearer hosts.remove to succeed, got %v", err)
+		t.Fatalf("expected hosts.remove to succeed, got %v", err)
 	}
 	// Read-only creation.status (empty input) remains allowed so remote status panels do not crash.
 	if _, err := remoteCli.CallRaw(ctx, "creation.status", nil); err != nil {
 		t.Fatalf("expected read-only creation.status to succeed, got %v", err)
 	}
 
-	// 4. Zero-RTT data_tickets stream upgrade over remote TCP!
+	// 4. Zero-RTT data_tickets stream upgrade over the link.
 	stream, err := remoteCli.DialTerminalStream(ctx, seededTerm.ID, nil)
 	if err != nil {
 		t.Fatalf("remote DialTerminalStream: %v", err)
 	}
 	_ = stream.Close()
 
-	// 5. Revoke paired device via local management RPC -> active WS disconnects immediately!
-	pairedList, err := localCli.ListPairedClients(ctx)
-	if err != nil || len(pairedList) != 1 {
-		t.Fatalf("ListPairedClients: %v (%+v)", err, pairedList)
-	}
-	remaining, err := localCli.RevokePairedClient(ctx, pairedList[0].ID)
-	if err != nil || len(remaining) != 0 {
-		t.Fatalf("RevokePairedClient: remaining=%+v err=%v", remaining, err)
+	// 5. Removing the device closes its connection at once, and it cannot
+	// connect again.
+	if _, err := localCli.DevicesRemove(ctx, deviceKey); err != nil {
+		t.Fatalf("DevicesRemove: %v", err)
 	}
 	select {
 	case <-remoteDisconnected:
 	case <-time.After(2 * time.Second):
-		t.Fatal("expected revoked paired_bearer WebSocket to disconnect immediately")
+		t.Fatal("expected a removed device's connection to close at once")
 	}
-
-	// Subsequent connection with revoked token must fail!
 	if _, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Config:      daemonctl.Config{StateDir: t.TempDir()},
-		Endpoint:    tcpEP,
-		BearerToken: pairPayload.Token,
+		Config:   daemonctl.Config{StateDir: t.TempDir()},
+		Endpoint: link.URL,
 	}); err == nil {
-		t.Fatal("expected reconnect with revoked bearer token to fail")
+		t.Fatal("expected a removed device to be refused")
 	}
 }
 
@@ -351,12 +307,9 @@ func TestSessionRejectsCrossSiteOrigin(t *testing.T) {
 }
 
 func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
-	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
-		ExtraListeners: []string{"tcp://127.0.0.1:0"},
-	})
+	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{})
 	sock := filepath.Join(dir, "s.sock")
 	ep := "unix://" + sock
-	tcpEp := findTCPListenerEndpoint(t, srv)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
@@ -391,20 +344,13 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 		t.Fatalf("open client B: status %d", status)
 	}
 
-	// Client C: remote paired bystander/attacker connection over TCP.
-	pairInfo, err := srv.transports.pairing.create(testPairingCard("Test Host"), fullDeviceGrants())
-	if err != nil {
-		t.Fatal(err)
-	}
-	nonce := pairInfo.Bundle.Token
-	bearerTok, err := srv.transports.pairing.exchange(nonce, "remote-bystander")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Client C: a bystander on another one of your devices.
+	bystander := testDeviceKey(0x76)
+	srv.devicesList().add(bystander, "remote-bystander", "macos", kongproto.DeviceAddedCode)
 	cliC, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:      daemonctl.Config{StateDir: dir, SocketPath: sock, Endpoint: tcpEp},
-		Endpoint:    tcpEp,
-		BearerToken: bearerTok,
+		Config:   daemonctl.Config{StateDir: t.TempDir()},
+		Endpoint: deviceLinkServer(t, srv, bystander).URL,
+
 		ClientLabel: "bystander",
 		ClientKind:  "cli",
 	})

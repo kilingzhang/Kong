@@ -845,7 +845,7 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 	uid := os.Getuid()
 	local := newTestConn("local", kongproto.Principal{Kind: "peer", Transport: "unix", UID: &uid}, nil).cl
 	untrusted := newTestConn("untrusted", kongproto.Principal{Kind: "anonymous", Transport: "tcp"}, nil).cl
-	paired := newTestConn("paired", kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "paired-test-client", Transport: "tsnet"}, nil).cl
+	paired := newTestConn("paired", deviceTestPrincipal(testDeviceKey(0x41)), nil).cl
 	configure := func(cc *clientState, enabled bool) (agentproto.ExperimentalState, *kongproto.APIError) {
 		t.Helper()
 		payload, err := json.Marshal(agentproto.ExperimentalConfig{PromptSuggestions: enabled})

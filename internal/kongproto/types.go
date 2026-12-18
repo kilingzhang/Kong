@@ -61,19 +61,22 @@ func NewAPIError(code string, status int, msg string) *APIError {
 
 // Principal describes how the server authenticated a caller on a transport.
 type Principal struct {
-	Kind           string `json:"kind"` // "peer", "local", "external", "anonymous", "internal"
-	Admission      string `json:"admission,omitempty"`
-	Transport      string `json:"transport"`      // "unix", "lan", "tsnet", "tailnet", "tailnet-serve", "p2p", "relay", "tcp", "internal"
-	Path           string `json:"path,omitempty"` // "unix", "lan", "tailscale", "tailnet", "tailnet-serve", "p2p", "relay", "tcp", "internal"
-	Display        string `json:"display"`
-	RemoteAddr     string `json:"remote_addr,omitempty"`
-	UID            *int   `json:"uid,omitempty"`
-	GID            *int   `json:"gid,omitempty"`
-	PID            *int   `json:"pid,omitempty"`
-	TailnetLogin   string `json:"tailnet_login,omitempty"`
-	TailnetUserID  int64  `json:"tailnet_user_id,omitempty"`
-	TailnetNode    string `json:"tailnet_node,omitempty"`
-	PairedClientID string `json:"paired_client_id,omitempty"`
+	Kind          string `json:"kind"` // "peer", "local", "external", "anonymous", "internal"
+	Admission     string `json:"admission,omitempty"`
+	Transport     string `json:"transport"`      // "unix", "lan", "tsnet", "tailnet", "tailnet-serve", "p2p", "relay", "tcp", "internal"
+	Path          string `json:"path,omitempty"` // "unix", "lan", "tailscale", "tailnet", "tailnet-serve", "p2p", "relay", "tcp", "internal"
+	Display       string `json:"display"`
+	RemoteAddr    string `json:"remote_addr,omitempty"`
+	UID           *int   `json:"uid,omitempty"`
+	GID           *int   `json:"gid,omitempty"`
+	PID           *int   `json:"pid,omitempty"`
+	TailnetLogin  string `json:"tailnet_login,omitempty"`
+	TailnetUserID int64  `json:"tailnet_user_id,omitempty"`
+	TailnetNode   string `json:"tailnet_node,omitempty"`
+	// DeviceKey is the device key of the caller when it is another device:
+	// the key its link verified, or the key of the device that forwarded the
+	// request. See docs/specs/devices.md.
+	DeviceKey string `json:"device_key,omitempty"`
 }
 
 // ListenerInfo describes an active server endpoint and its admission rule.

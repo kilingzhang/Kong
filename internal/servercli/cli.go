@@ -67,14 +67,14 @@ func isCLIGroup(cmd string) bool {
 		return true
 	}
 	switch cmd {
-	case "server", "api", "mcp", "hosts", "devices", "mesh", "relay", "inspect", "remote", "creation", "update", "state", "__internal":
+	case "server", "api", "mcp", "devices", "mesh", "relay", "inspect", "remote", "creation", "update", "state", "__internal":
 		return true
 	default:
 		return false
 	}
 }
 
-// Run dispatches server, api, hosts, creation, inspect, state, and __internal CLI subcommands
+// Run dispatches server, api, devices, creation, inspect, state, and __internal CLI subcommands
 // and returns whether args matched.
 func Run(args []string) (bool, int) {
 	if os.Getenv(sshaskpass.EnvInternalMode) == "askpass" {
@@ -107,8 +107,6 @@ func Run(args []string) (bool, int) {
 		return true, dispatchAPIGroup(target, rest[1:])
 	case "session", "schedule", "worktree", "device", "swarm":
 		return true, dispatchCapabilityDomainGroup(target, rest[0], rest[1:])
-	case "hosts":
-		return true, dispatchHostsGroup(target, rest[1:])
 	case "devices":
 		return true, dispatchDevicesGroup(target, rest[1:])
 	case "mesh":
@@ -163,6 +161,30 @@ func buildClientOptionsForCandidate(resolvedLocal daemonctl.Config, selector str
 	if endpoint == "" {
 		endpoint = selector
 	}
+	if strings.HasPrefix(endpoint, "p2p://") {
+		if _, ok := kongproto.ParseP2PEndpoint(endpoint); !ok {
+			return kongrpc.ClientOptions{}, fmt.Errorf("%q is not a device endpoint; update Kong on the target host", endpoint)
+		}
+		// Another of your devices: this computer's server reaches it over its
+		// own link, so the request carries this computer's device key, the
+		// one in your devices (docs/specs/devices.md 3.8).
+		node := strings.TrimSpace(cand.HostID)
+		if rec, found, err := kongd.LookupHostRecord(resolvedLocal.StateDir, selector); err == nil && found {
+			node = pathfmt.FirstNonEmptyString(rec.ID, rec.HostID, node)
+		}
+		if node == "" {
+			return kongrpc.ClientOptions{}, fmt.Errorf("%q is not one of your devices on this computer; see kong devices", selector)
+		}
+		return kongrpc.ClientOptions{
+			Config:      resolvedLocal,
+			Endpoint:    resolvedLocal.Endpoint,
+			Node:        node,
+			HostLabel:   selector,
+			ClientLabel: "kong-cli",
+			ClientKind:  "cli",
+			AutoStart:   true,
+		}, nil
+	}
 	isLocalUnix := strings.HasPrefix(endpoint, "unix://")
 	cfg := daemonctl.Config{
 		StateDir: resolvedLocal.StateDir,
@@ -178,7 +200,7 @@ func buildClientOptionsForCandidate(resolvedLocal daemonctl.Config, selector str
 	if strings.HasPrefix(endpoint, "ssh://") {
 		askpass = cliTTYAskpassHandler()
 	}
-	opts := kongrpc.ClientOptions{
+	return kongrpc.ClientOptions{
 		Config:         cfg,
 		Endpoint:       endpoint,
 		HostLabel:      selector,
@@ -187,25 +209,8 @@ func buildClientOptionsForCandidate(resolvedLocal daemonctl.Config, selector str
 		AskpassHandler: askpass,
 		ClientLabel:    "kong-cli",
 		ClientKind:     "cli",
-		BearerToken:    cand.Token,
 		AutoStart:      isLocalUnix && endpoint == resolvedLocal.Endpoint,
-	}
-	if strings.HasPrefix(endpoint, "p2p://") {
-		if _, ok := kongproto.ParseP2PEndpoint(endpoint); !ok {
-			return kongrpc.ClientOptions{}, fmt.Errorf("%q is not a device endpoint; update Kong on the target host", endpoint)
-		}
-		ensureBundledIrohLib()
-		if rec, found, err := kongd.LookupHostRecord(resolvedLocal.StateDir, selector); err == nil && found {
-			if opts.BearerToken == "" {
-				opts.BearerToken = strings.TrimSpace(rec.Token)
-			}
-			if opts.Card == nil {
-				card := kongproto.NodeCardFromHostRecord(rec)
-				opts.Card = &card
-			}
-		}
-	}
-	return opts, nil
+	}, nil
 }
 
 func isLocalServerSelector(stateDir, selector string) bool {

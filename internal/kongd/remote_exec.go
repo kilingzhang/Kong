@@ -8,26 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
-	"sync"
-	"time"
 
 	"kong/internal/kongproto"
 	"kong/internal/pathfmt"
 )
 
 const (
-	remoteExecMethod          = "remote.exec"
-	remoteTrustMethod         = "remote.trust"
-	remoteExecTrustedHostsKey = "remote_exec_trusted_hosts"
-	remoteExecMeshKeyPrefix   = "ts-mesh:"
-	remoteExecLogCommandMax   = 300
-	remoteExecPairedKind      = "paired"
-	remoteExecICloudKind      = "icloud"
-	remoteExecTailscaleKind   = "tailscale"
-	remoteExecRefusedMessage  = "Remote command execution from this device is not allowed. " +
-		"Enable Run commands for it in Kong > Devices on this computer, or run: kong remote trust <device>"
+	remoteExecMethod        = "remote.exec"
+	remoteExecLogCommandMax = 300
 )
 
 // Results of a remote.exec entry in the remote access audit log.
@@ -45,174 +34,18 @@ var (
 	errRemoteExecDeviceAmbiguous = errors.New("device name matches more than one Kong device")
 )
 
-// remoteExecModule holds the list of Tailscale mesh peers allowed to run
-// commands on this device. Peers paired through iCloud or manually never need
-// an entry here.
-type remoteExecModule struct {
-	owner *Server
-
-	mu      sync.Mutex
-	loaded  bool
-	trusted map[string]bool
-}
-
-func newRemoteExecModule(owner *Server) *remoteExecModule {
-	return &remoteExecModule{owner: owner}
-}
-
-func (m *remoteExecModule) Name() string { return "remote_exec" }
-
-func (m *remoteExecModule) Register(s *Server) error {
-	s.registerRemoteExecMethods()
-	return nil
-}
-
-func (m *remoteExecModule) Close() error { return nil }
-
-// remoteExecState returns this server's trust state, creating it on first use
-// so a Server built without the full module list still works.
-func (s *Server) remoteExecState() *remoteExecModule {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, mod := range s.modules {
-		if state, ok := mod.(*remoteExecModule); ok {
-			return state
-		}
-	}
-	state := newRemoteExecModule(s)
-	s.modules = append(s.modules, state)
-	return state
-}
-
 func normalizeRemoteExecHost(id string) string {
 	return strings.ToLower(strings.TrimSpace(id))
 }
 
-func (m *remoteExecModule) ensureLoadedLocked() {
-	if m.loaded {
-		return
-	}
-	m.loaded = true
-	if m.trusted == nil {
-		m.trusted = make(map[string]bool)
-	}
-	if m.owner == nil || m.owner.db == nil {
-		return
-	}
-	var ids []string
-	if _, ok, err := m.owner.db.GetConfigJSON(remoteExecTrustedHostsKey, &ids); err == nil && ok {
-		for _, id := range ids {
-			if norm := normalizeRemoteExecHost(id); norm != "" {
-				m.trusted[norm] = true
-			}
-		}
-	}
-}
-
-func (m *remoteExecModule) persistLocked() {
-	if m.owner == nil || m.owner.db == nil {
-		return
-	}
-	if len(m.trusted) == 0 {
-		_ = m.owner.db.DeleteConfig(remoteExecTrustedHostsKey)
-		return
-	}
-	_ = m.owner.db.PutConfigJSON(remoteExecTrustedHostsKey, 1, m.owner.hostID, time.Now().UnixMilli(), m.idsLocked())
-}
-
-func (m *remoteExecModule) idsLocked() []string {
-	ids := make([]string, 0, len(m.trusted))
-	for id := range m.trusted {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
-func (m *remoteExecModule) isTrusted(hostID string) bool {
-	key := normalizeRemoteExecHost(hostID)
-	if key == "" {
-		return false
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.ensureLoadedLocked()
-	return m.trusted[key]
-}
-
-func (m *remoteExecModule) setTrusted(hostID string, trusted bool) {
-	key := normalizeRemoteExecHost(hostID)
-	if key == "" {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.ensureLoadedLocked()
-	if trusted {
-		m.trusted[key] = true
-	} else {
-		delete(m.trusted, key)
-	}
-	m.persistLocked()
-}
-
-func (m *remoteExecModule) trustedHosts() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.ensureLoadedLocked()
-	return m.idsLocked()
-}
-
-// remoteExecCallerFacts is the plain input of the remote execution access rule.
-type remoteExecCallerFacts struct {
-	Local          bool
-	HasCredential  bool
-	CredentialKind string
-	RemoteExec     bool
-	PeerTrusted    bool
-}
-
-// decideRemoteExecAccess returns nil when the caller may run commands on this
-// device. The grant is stored per credential; a Tailscale mesh credential uses
-// the host trust list that predates the per-device switch.
-func decideRemoteExecAccess(facts remoteExecCallerFacts) *kongproto.APIError {
-	if facts.Local {
-		return nil
-	}
-	if facts.HasCredential {
-		switch facts.CredentialKind {
-		case remoteExecPairedKind, remoteExecICloudKind:
-			if facts.RemoteExec {
-				return nil
-			}
-		case remoteExecTailscaleKind:
-			if facts.PeerTrusted {
-				return nil
-			}
-		}
-	}
-	return kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, remoteExecRefusedMessage)
-}
-
-// authorizeRemoteExec applies the device-side rule to an RPC caller. A
-// forwarded request without a stored credential never counts as paired.
-func (s *Server) authorizeRemoteExec(principal kongproto.Principal) *kongproto.APIError {
-	if s.allows(principal, capRemoteExec) {
-		return nil
-	}
-	return kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, remoteExecRefusedMessage)
-}
-
 func (s *Server) registerRemoteExecMethods() {
-	// Both methods stay outside the per-connection ordered queue so a long
+	// The method stays outside the per-connection ordered queue so a long
 	// command never blocks the caller's other requests on that connection.
 	s.RegisterMethod(remoteExecMethod, s.handleRemoteExec)
-	s.RegisterMethod(remoteTrustMethod, s.handleRemoteTrust)
 }
 
 func (s *Server) handleRemoteExec(ctx context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if apiErr := s.authorizeRemoteExec(principal); apiErr != nil {
-		s.auditRemoteExecDenied(principal)
+	if apiErr := yourDeviceRequired(principal); apiErr != nil {
 		return nil, apiErr
 	}
 	var in kongproto.RemoteExecInput
@@ -272,8 +105,8 @@ func (c remoteExecCaller) label() string {
 	if label := strings.TrimSpace(c.Principal.Display); label != "" {
 		return label
 	}
-	if id := strings.TrimSpace(c.Principal.PairedClientID); id != "" {
-		return id
+	if key := principalDeviceKey(c.Principal); key != "" {
+		return shortDeviceKey(key)
 	}
 	if kind := strings.TrimSpace(c.Principal.Kind); kind != "" {
 		return kind
@@ -359,32 +192,13 @@ func (s *Server) recordRemoteExec(caller remoteExecCaller, resolved kongproto.Re
 		detail = fmt.Sprintf("error=%q %s", failure, detail)
 	}
 	s.remoteHost.Audit(kongproto.RemoteHostAuditRecord{
-		Event:           remoteExecAuditEvent,
-		PrincipalKind:   caller.Principal.Kind,
-		DesktopDeviceID: caller.Principal.PairedClientID,
-		SessionID:       caller.SessionID,
-		Target:          remoteExecProgramLabel(resolved),
-		Result:          result,
-		Detail:          detail,
-	})
-}
-
-// auditRemoteExecDenied records a refused run. The request is not parsed
-// before authorization, so the record names the caller and the reason only.
-func (s *Server) auditRemoteExecDenied(principal kongproto.Principal) {
-	if s.remoteHost == nil {
-		return
-	}
-	reason := "no_pairing_credential"
-	if strings.TrimSpace(principal.PairedClientID) != "" {
-		reason = "device_not_trusted_for_remote_exec"
-	}
-	s.remoteHost.Audit(kongproto.RemoteHostAuditRecord{
-		Event:           remoteExecAuditEvent,
-		PrincipalKind:   principal.Kind,
-		DesktopDeviceID: principal.PairedClientID,
-		Result:          remoteExecAuditDenied,
-		Detail:          reason,
+		Event:         remoteExecAuditEvent,
+		PrincipalKind: caller.Principal.Kind,
+		DeviceKey:     principalDeviceKey(caller.Principal),
+		SessionID:     caller.SessionID,
+		Target:        remoteExecProgramLabel(resolved),
+		Result:        result,
+		Detail:        detail,
 	})
 }
 
@@ -472,8 +286,7 @@ func remoteExecDeviceError(err error, host string) *kongproto.APIError {
 }
 
 // remoteExecDevices lists every device this server can address: itself, the
-// configured host records, the current mesh nodes and the Tailscale mesh peers
-// that already hold a credential for this device.
+// configured host records and the current mesh nodes.
 func (s *Server) remoteExecDevices() []remoteExecDevice {
 	s.mu.Lock()
 	hostID := s.hostID
@@ -481,7 +294,7 @@ func (s *Server) remoteExecDevices() []remoteExecDevice {
 	s.mu.Unlock()
 	devices := []remoteExecDevice{{ID: hostID, HostID: hostID, Label: label, Self: true}}
 	if s.transports.hosts != nil {
-		if listed, err := s.transports.hosts.list(false); err == nil {
+		if listed, err := s.transports.hosts.list(); err == nil {
 			for _, host := range listed.Hosts {
 				if host.HostID == "" {
 					host.HostID = host.ID
@@ -498,121 +311,5 @@ func (s *Server) remoteExecDevices() []remoteExecDevice {
 			devices = append(devices, remoteExecDevice{ID: node.ID, HostID: node.HostID, Label: node.Label})
 		}
 	}
-	if s.transports.pairing != nil {
-		for _, peer := range s.transports.pairing.tailscaleMeshPeers() {
-			devices = append(devices, remoteExecDevice{ID: peer.CredentialID, HostID: peer.PeerHostID, Label: peer.Label})
-		}
-	}
 	return devices
-}
-
-// tailscaleMeshPeer is one Tailscale auto-mesh credential minted for a peer device.
-type tailscaleMeshPeer struct {
-	CredentialID string
-	Label        string
-	PeerHostID   string
-}
-
-// remoteExecCredential returns the kind of a stored credential by ID or legacy
-// desktop device ID, and for Tailscale mesh credentials the host ID of the
-// device it was minted for.
-func (p *pairingService) remoteExecCredential(id string) (kind, peerHostID string, ok bool) {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return "", "", false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, cred := range p.credentials {
-		if cred.ID != id && (cred.DesktopDeviceID == "" || cred.DesktopDeviceID != id) {
-			continue
-		}
-		if cred.Kind == remoteExecTailscaleKind {
-			peerHostID = normalizeRemoteExecHost(strings.TrimPrefix(cred.PairingDeviceKey, remoteExecMeshKeyPrefix))
-		}
-		return cred.Kind, peerHostID, true
-	}
-	return "", "", false
-}
-
-func (p *pairingService) tailscaleMeshPeers() []tailscaleMeshPeer {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	peers := make([]tailscaleMeshPeer, 0, len(p.credentials))
-	for _, cred := range p.credentials {
-		if cred.Kind != remoteExecTailscaleKind || !strings.HasPrefix(cred.PairingDeviceKey, remoteExecMeshKeyPrefix) {
-			continue
-		}
-		peerHostID := normalizeRemoteExecHost(strings.TrimPrefix(cred.PairingDeviceKey, remoteExecMeshKeyPrefix))
-		if peerHostID == "" {
-			continue
-		}
-		peers = append(peers, tailscaleMeshPeer{CredentialID: cred.ID, Label: cred.Label, PeerHostID: peerHostID})
-	}
-	sort.Slice(peers, func(i, j int) bool { return peers[i].PeerHostID < peers[j].PeerHostID })
-	return peers
-}
-
-type remoteTrustInput struct {
-	Host    string `json:"host,omitempty"`
-	Trusted *bool  `json:"trusted,omitempty"`
-	List    bool   `json:"list,omitempty"`
-}
-
-type remoteTrustOutput struct {
-	Host         string   `json:"host,omitempty"`
-	HostID       string   `json:"host_id,omitempty"`
-	Label        string   `json:"label,omitempty"`
-	Trusted      bool     `json:"trusted"`
-	TrustedHosts []string `json:"trusted_hosts"`
-}
-
-// handleRemoteTrust is local-user only: allowing a device to run commands here
-// is a decision made on the device that will run them.
-func (s *Server) handleRemoteTrust(_ context.Context, principal kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !isPrincipalLocal(principal) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Trusting a device for command execution is only allowed from the device itself.")
-	}
-	var in remoteTrustInput
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &in); err != nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, err.Error())
-		}
-	}
-	state := s.remoteExecState()
-	if in.List || strings.TrimSpace(in.Host) == "" {
-		return remoteTrustOutput{TrustedHosts: state.trustedHosts()}, nil
-	}
-	trusted := in.Trusted == nil || *in.Trusted
-	device, err := resolveRemoteExecDevice(s.remoteExecDevices(), in.Host)
-	if err != nil {
-		// Revoking must also work after the device disappeared from the mesh.
-		if trusted || !errors.Is(err, errRemoteExecDeviceNotFound) {
-			return nil, remoteExecDeviceError(err, in.Host)
-		}
-		state.setTrusted(in.Host, false)
-		s.mu.Lock()
-		s.broadcastAllLocked("pairing_changed", nil)
-		s.mu.Unlock()
-		return remoteTrustOutput{Host: in.Host, TrustedHosts: state.trustedHosts()}, nil
-	}
-	if device.Self {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "this device always allows its local user; name another device")
-	}
-	state.setTrusted(device.HostID, trusted)
-	if s.transports.pairing != nil {
-		if err := s.transports.pairing.setRemoteExecForPeerHost(device.HostID, trusted); err != nil {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 500, err.Error())
-		}
-	}
-	s.mu.Lock()
-	s.broadcastAllLocked("pairing_changed", nil)
-	s.mu.Unlock()
-	return remoteTrustOutput{
-		Host:         device.name(),
-		HostID:       device.HostID,
-		Label:        pathfmt.DisplayHostLabel(device.Label),
-		Trusted:      trusted,
-		TrustedHosts: state.trustedHosts(),
-	}, nil
 }

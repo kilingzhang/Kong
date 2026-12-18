@@ -278,16 +278,16 @@ func (ctrl *Controller) renderOnboardingMobileReadyStep(c *ui.Context, frame Ove
 			if connectedCount == 0 {
 				scanBtn = kit.SettingsPrimaryButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
 			}
-			pasteBtn := kit.SettingsButton(c, "onboard-paste-pair", p, tx.RemotePastePairing()).MinHeight(actionH)
-			addBtn := kit.SettingsButton(c, "onboard-add-host", p, tx.RemoteAddHost()).MinHeight(actionH)
+			pasteBtn := kit.SettingsButton(c, "onboard-paste-link", p, tx.DevicesJoinPasteLink()).MinHeight(actionH)
+			addBtn := kit.SettingsButton(c, "onboard-enter-code", p, tx.DevicesJoinEnterCode()).MinHeight(actionH)
 			if narrowBtn {
 				scanBtn.FillWidth()
 				pasteBtn.FillWidth()
 				addBtn.FillWidth()
 			}
 			scanBtn.OnClick(ctrl.host.OpenMobileQRScanner)
-			pasteBtn.OnClick(func() { ctrl.host.PairRemoteHostFromClipboard(services.ReadClipboard()) })
-			addBtn.OnClick(ctrl.host.OpenAddRemoteHostModal)
+			pasteBtn.OnClick(func() { ctrl.host.JoinWithLink(services.ReadClipboard()) })
+			addBtn.OnClick(ctrl.host.OpenJoinDevices)
 		})
 
 		ui.Box(c).Height(1).FillWidth().Background(p.Border)

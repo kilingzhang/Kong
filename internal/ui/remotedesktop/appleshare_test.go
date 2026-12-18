@@ -1064,14 +1064,14 @@ func TestAppleShareAutoSelectFallsBackToKongWhenScreenSharingIsOff(t *testing.T)
 	_ = deadLn.Close()
 
 	r, h := newTestController(t)
-	// On a phone the Kong path, lacking a token, stops at once at pairing,
-	// which marks the fallback.
+	// On a phone the Kong path to a computer with no device key stops at
+	// once, which marks the fallback.
 	h.desktop = false
 	rec := kongproto.HostRecord{
 		ID:                "rec-auto-unreach",
 		HostID:            "host-auto-unreach",
 		Label:             "Unreachable Mac",
-		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
+		Endpoints:         []string{"https://192.168.1.50:48800"},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
 		AppleShareUser:    "dev",
 	}
@@ -1088,7 +1088,7 @@ func TestAppleShareAutoSelectFallsBackToKongWhenScreenSharingIsOff(t *testing.T)
 	t.Cleanup(func() { st.teardownLocal() })
 
 	r.startRemoteDesktopAutoConnect(st, rec)
-	waitRDPhase(t, st, remoteDesktopNeedsPairing)
+	waitRDPhase(t, st, remoteDesktopNeedsEncryption)
 	if st.isAppleShare() {
 		t.Fatal("expected Auto mode to fall back to Kong when Screen Sharing is off")
 	}
@@ -1109,14 +1109,14 @@ func TestAppleShareAutoSelectFallsBackToKongOnAuthFailure(t *testing.T) {
 	go runFakeLoopbackAppleServer(t, ln, "dev", "right-pass", nil, "")
 
 	r, h := newTestController(t)
-	// On a phone the Kong path, lacking a token, stops at once at pairing,
-	// which marks the fallback.
+	// On a phone the Kong path to a computer with no device key stops at
+	// once, which marks the fallback.
 	h.desktop = false
 	rec := kongproto.HostRecord{
 		ID:                "rec-auto-auth",
 		HostID:            "host-auto-auth",
 		Label:             "Auth Fallback Mac",
-		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
+		Endpoints:         []string{"https://192.168.1.50:48800"},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
 		AppleShareUser:    "dev",
 	}
@@ -1133,7 +1133,7 @@ func TestAppleShareAutoSelectFallsBackToKongOnAuthFailure(t *testing.T) {
 	t.Cleanup(func() { st.teardownLocal() })
 
 	r.startRemoteDesktopAutoConnect(st, rec)
-	waitRDPhase(t, st, remoteDesktopNeedsPairing)
+	waitRDPhase(t, st, remoteDesktopNeedsEncryption)
 	if st.isAppleShare() {
 		t.Fatal("expected Auto mode to fall back to Kong after Apple auth failure")
 	}
@@ -1164,14 +1164,14 @@ func TestAppleShareAutoSelectZeroOverheadWithoutCredsAndUISwitch(t *testing.T) {
 	}()
 
 	r, h := newTestController(t)
-	// On a phone the Kong path, lacking a token, stops at once at pairing,
-	// which marks the fallback.
+	// On a phone the Kong path to a computer with no device key stops at
+	// once, which marks the fallback.
 	h.desktop = false
 	rec := kongproto.HostRecord{
 		ID:                "rec-auto-nocred",
 		HostID:            "host-auto-nocred",
 		Label:             "No Cred Mac",
-		Endpoints:         []string{kongproto.FormatIrohP2PEndpoint(strings.Repeat("4e", 32))},
+		Endpoints:         []string{"https://192.168.1.50:48800"},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
 		AppleShareUser:    "dev",
 	}
@@ -1190,7 +1190,7 @@ func TestAppleShareAutoSelectZeroOverheadWithoutCredsAndUISwitch(t *testing.T) {
 	if st.isAppleShare() || st.apple.connecting || st.apple.cancel != nil {
 		t.Fatalf("expected immediate 0ms Kong path without saved password, got mode=%q connecting=%v", st.apple.mode, st.apple.connecting)
 	}
-	waitRDPhase(t, st, remoteDesktopNeedsPairing)
+	waitRDPhase(t, st, remoteDesktopNeedsEncryption)
 	if probeHits.Load() != 0 {
 		t.Fatalf("expected no Apple Screen Sharing attempt without saved creds, got %d", probeHits.Load())
 	}
@@ -1218,7 +1218,7 @@ func TestAppleShareAutoSelectZeroOverheadWithoutCredsAndUISwitch(t *testing.T) {
 		t.Fatalf("Click Kong: %v", err)
 	}
 	tt.Frame()
-	waitRDPhase(t, st, remoteDesktopNeedsPairing)
+	waitRDPhase(t, st, remoteDesktopNeedsEncryption)
 	if got := st.applePreferredMode(); got != kongproto.RemoteDesktopModeKong || st.isAppleShare() {
 		t.Fatalf("after clicking Kong: pref=%q apple=%v", got, st.isAppleShare())
 	}
@@ -1226,7 +1226,7 @@ func TestAppleShareAutoSelectZeroOverheadWithoutCredsAndUISwitch(t *testing.T) {
 		t.Fatalf("Click Auto: %v", err)
 	}
 	tt.Frame()
-	waitRDPhase(t, st, remoteDesktopNeedsPairing)
+	waitRDPhase(t, st, remoteDesktopNeedsEncryption)
 	if got := st.applePreferredMode(); got != kongproto.RemoteDesktopModeAuto {
 		t.Fatalf("after clicking Auto: pref=%q, want auto", got)
 	}

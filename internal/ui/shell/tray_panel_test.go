@@ -155,8 +155,8 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 		reconnect string
 		srvSett   string
 	}{
-		{"en", "Open Kong", "Local Endpoint", "Remote Address", "Pair…", "Stop Server…", "Restart Server…", "Reconnect", "Devices & Network…"},
-		{"zh-Hans", "打开 Kong", "本地端点", "远程地址", "配对…", "停止服务器…", "重启服务器…", "重连", "设备与网络…"},
+		{"en", "Open Kong", "Local Endpoint", "Remote Address", "Add Device…", "Stop Server…", "Restart Server…", "Reconnect", "Devices & Network…"},
+		{"zh-Hans", "打开 Kong", "本地端点", "远程地址", "添加设备…", "停止服务器…", "重启服务器…", "重连", "设备与网络…"},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
 			ctl, fh := newTrayTestController(tc.lang, kit.MotionOff)
@@ -166,7 +166,7 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 				Connected:      true,
 				Running:        true,
 				IsLocalUnix:    true,
-				CanPairServer:  true,
+				CanAddDevice:   true,
 				Version:        kongproto.Version,
 				SocketPath:     "/tmp/kong-test/server.sock",
 				NetworkAddress: "macbook.tail1234.ts.net",
@@ -193,7 +193,7 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 				}
 			}
 
-			// 2. When stopped without endpoints, disabled items (0:Local, 1:Remote, 2:Pair, 4:Restart) are skipped by KeyDown.
+			// 2. When stopped without endpoints, disabled items (0:Local, 1:Remote, 2:Add Device, 4:Restart) are skipped by KeyDown.
 			fh.serverSnap = TrayServerSnapshot{IsLocalUnix: true}
 			ctl.TrayPanel.SubOpen = true
 			ctl.TrayPanel.SubKeyboard = true

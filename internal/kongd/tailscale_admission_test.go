@@ -3,12 +3,10 @@ package kongd
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -82,66 +80,6 @@ func startMockTailscaledUnix(t *testing.T, ownerID tailcfg.UserID, ownerLogin st
 	return sockPath
 }
 
-func TestPairingCookieFlowWithoutEmbeddedWebUI(t *testing.T) {
-	// The embedded Web Workbench is gone: the root path must not serve UI.
-	srv, _, dir := startPhase1TestServer(t, daemonctl.Config{
-		ExtraListeners: []string{"tcp://127.0.0.1:0"},
-	})
-	tcpEp := findTCPListenerEndpoint(t, srv)
-	httpBase := "http://" + strings.TrimPrefix(tcpEp, "tcp://")
-
-	respRoot, err := http.Get(httpBase + "/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	respRoot.Body.Close()
-	if respRoot.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected 404 on / after removing the embedded Web Workbench, got %d", respRoot.StatusCode)
-	}
-
-	pairInfo, err := srv.transports.pairing.create(testPairingCard("Host"), fullDeviceGrants())
-	if err != nil {
-		t.Fatal(err)
-	}
-	nonce := pairInfo.Bundle.Token
-
-	exReq, _ := http.NewRequest(http.MethodPost, httpBase+"/api/pair/exchange", strings.NewReader(`{"token":"`+nonce+`","label":"Safari iPad"}`))
-	exReq.Header.Set("Content-Type", "application/json")
-	exResp, err := http.DefaultClient.Do(exReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer exResp.Body.Close()
-	if exResp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(exResp.Body)
-		t.Fatalf("pair exchange failed (%d): %s", exResp.StatusCode, b)
-	}
-	cookies := exResp.Cookies()
-	var sessionCookie *http.Cookie
-	for _, c := range cookies {
-		if c.Name == sessionCookieHTTP || c.Name == sessionCookieHost {
-			sessionCookie = c
-			break
-		}
-	}
-	if sessionCookie == nil || !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteStrictMode {
-		t.Fatalf("expected HttpOnly SameSite=Strict session cookie, got %+v", cookies)
-	}
-
-	// Authenticate /api/status using ONLY the session cookie (same-origin GET)
-	stReq, _ := http.NewRequest(http.MethodGet, httpBase+"/api/status", nil)
-	stReq.AddCookie(sessionCookie)
-	stResp, err := http.DefaultClient.Do(stReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stResp.Body.Close()
-	if stResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 on cookie-authenticated /api/status, got %d", stResp.StatusCode)
-	}
-	_ = dir
-}
-
 func TestHostTailscaledListenersRejectHeaderSpoofAndEnforceServeUnix(t *testing.T) {
 	const ownerUID = tailcfg.UserID(101)
 	const memberUID = tailcfg.UserID(202)
@@ -208,7 +146,6 @@ func TestHostTailscaledListenersRejectHeaderSpoofAndEnforceServeUnix(t *testing.
 	srv.settings.TailscaleEnabled = true
 	srv.settings.TailscaleMode = "tailscaled"
 	srv.settings.Serve = true
-	srv.settings.RestrictAccount = true
 	for _, ln := range srv.listeners {
 		if ln.Transport == "tailnet" && len(ln.Addresses) > 0 {
 			tailnetAddr = ln.Addresses[0]
@@ -246,7 +183,7 @@ func TestHostTailscaledListenersRejectHeaderSpoofAndEnforceServeUnix(t *testing.
 		t.Fatalf("expected 200 for WhoIs-verified tailscale_owner on tailnet://, got %d", ownerResp.StatusCode)
 	}
 
-	// 3. Different tailnet member is rejected while RestrictAccount == true, then admitted once AllowTailnetMembers == true && RestrictAccount == false!
+	// 3. Another person on the tailnet is not one of your devices.
 	currentCaller.Store(2)
 	memDenyResp, err := http.Get("http://" + tailnetAddr + "/api/status")
 	if err != nil {
@@ -254,22 +191,7 @@ func TestHostTailscaledListenersRejectHeaderSpoofAndEnforceServeUnix(t *testing.
 	}
 	memDenyResp.Body.Close()
 	if memDenyResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected 403 for non-owner while RestrictAccount=true, got %d", memDenyResp.StatusCode)
-	}
-
-	srv.mu.Lock()
-	srv.settings.RestrictAccount = false
-	srv.settings.AllowTailnetMembers = true
-	srv.mu.Unlock()
-	_ = srv.transports.tailnet.Apply(context.Background(), srv.settings)
-
-	memAllowResp, err := http.Get("http://" + tailnetAddr + "/api/status")
-	if err != nil {
-		t.Fatal(err)
-	}
-	memAllowResp.Body.Close()
-	if memAllowResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 for tailscale_identified member when AllowTailnetMembers=true, got %d", memAllowResp.StatusCode)
+		t.Fatalf("expected 403 for another person on the tailnet, got %d", memDenyResp.StatusCode)
 	}
 
 	// 4. `tailnet-serve://unix/<path>` admits owner via `Tailscale-User-Login` over the 0600 same-UID Unix socket!
@@ -289,5 +211,17 @@ func TestHostTailscaledListenersRejectHeaderSpoofAndEnforceServeUnix(t *testing.
 	serveResp.Body.Close()
 	if serveResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 over 0600 tailnet-serve unix socket, got %d", serveResp.StatusCode)
+	}
+
+	// 5. Serve admits only your own login.
+	otherReq, _ := http.NewRequest(http.MethodGet, "http://localhost/api/status", nil)
+	otherReq.Header.Set("Tailscale-User-Login", "member@example.com")
+	otherResp, err := unixClient.Do(otherReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherResp.Body.Close()
+	if otherResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for another login over tailnet-serve, got %d", otherResp.StatusCode)
 	}
 }

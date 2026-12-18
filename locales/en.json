@@ -334,7 +334,6 @@
   "serverReconnect": "Reconnect",
   "serverNotStarted": "Not started",
   "serverRemoteAddress": "Remote Address",
-  "serverPair": "Pair",
   "tailscaleNotSignedIn": "Not signed in to Tailscale",
   "tailscaleSignIn": "Sign In",
   "sidebarConnecting": "Connecting…",
@@ -345,7 +344,6 @@
   "terminalCursor": "Cursor",
   "terminalCursorDesc": "Shape of the terminal cursor.",
   "remoteHostsTitle": "Devices",
-  "remoteAddHost": "Add Device",
   "remoteImportConfig": "Import Config",
   "languageLabel": "Display language",
   "languageFollowSystem": "Follow System",
@@ -3797,8 +3795,6 @@
       }
     }
   },
-  "remoteEmptyTitle": "No devices added",
-  "remoteEmptyDetail": "Connect to Tailscale nodes, SSH servers, or remote Kong instances from one workspace.",
   "remoteStatusOffline": "Offline",
   "remoteStatusNoRoute": "No registered route",
   "remoteStatusDisabled": "Paused",
@@ -3827,14 +3823,11 @@
   "remoteFieldEndpointsHint": "Tried in order. Supports ssh://user@host, https://host.ts.net, and tcp://host:port.",
   "remoteMobileEndpointsHint": "Paste a Kong pairing link, or enter HTTPS, WSS, HTTP, WS, or TCP addresses.",
   "remoteMobileInvalidEndpoint": "Enter a valid network address or a single Kong pairing link.",
-  "remoteMobilePairingRejected": "The device rejected the pairing link. Generate a fresh link in Devices & Network settings and try again.",
   "remoteAddEndpoint": "Add Endpoint",
   "remoteMoveUp": "Move Up",
   "remoteFieldSSHAgent": "SSH Agent",
   "remoteSSHAgentDefault": "System Default",
   "remoteSSHAgentCustom": "Custom Socket Path…",
-  "remoteFieldToken": "Access Token (Optional)",
-  "remoteFieldTokenPlaceholder": "Required only for direct TCP/HTTP endpoints",
   "remoteFieldAppleShareAddr": "Apple Screen Sharing Address (Optional)",
   "remoteFieldAppleShareAddrPlaceholder": "e.g. 100.64.0.3:5900",
   "remoteFieldAppleShareUser": "macOS Username (Optional)",
@@ -3943,16 +3936,6 @@
   "serverTailscaleWaitingApprovalDetail": "Approve this device in the Tailscale admin console.",
   "serverTailscaleSigningOutTitle": "Signing out of Tailscale…",
   "serverTailscaleSigningOutDetail": "Removing this Mac’s saved Tailscale login.",
-  "serverRestrictAccountDetail": "Restrict callers to your account or allow tailnet members.",
-  "serverRestrictVerifyOwner": "Kong will verify the caller is signed in to your Tailscale account.",
-  "serverRestrictVerifyLoginFmt": "Kong will verify the caller is signed in as {login}.",
-  "@serverRestrictVerifyLoginFmt": {
-    "placeholders": {
-      "login": {
-        "type": "String"
-      }
-    }
-  },
   "serverHostnameAssignedFmt": "Tailscale assigned {address} for your address. The address may differ to keep it unique.",
   "@serverHostnameAssignedFmt": {
     "placeholders": {
@@ -4012,14 +3995,6 @@
   "agentAttachPhotos": "Photo Library",
   "agentAttachTakePhoto": "Take Photo",
   "agentAttachChooseFiles": "Choose Files",
-  "serverRevokeConfirmDetail": "Revoke access for {device}? It will need to pair again to reconnect.",
-  "@serverRevokeConfirmDetail": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
   "filePreviewCopiedContext": "Copied context",
   "filePreviewFindCase": "Match case",
   "filePreviewFindWord": "Whole word",
@@ -4038,9 +4013,7 @@
     }
   },
   "remoteScanQR": "Scan QR Code",
-  "remoteScanQRHint": "Point the camera at the pairing QR code in Kong desktop Settings → Devices & Network.",
-  "remotePastePairing": "Paste Pairing Token",
-  "remoteClipboardNoPairing": "Clipboard does not contain a valid Kong pairing token.",
+  "remoteScanQRHint": "Point the camera at the QR code from Add Device on one of your computers.",
   "codeBlockRun": "Run",
   "codeBlockRunInTerminal": "Run in Terminal",
   "sidebarOpenUsage": "Open Usage",
@@ -4421,7 +4394,7 @@
     }
   },
   "onboardingMobileStatusNone": "No device connected yet",
-  "onboardingMobilePairHowTo": "On your Mac, open Settings → Devices & Network → Pair New Device…",
+  "onboardingMobilePairHowTo": "Open Kong on your Mac. If it uses the same iCloud account, you're done. Otherwise scan the code it shows.",
   "screensaverExitButton": "Exit",
   "screensaverTouchDismissHint": "Tap to feed · Swipe up or tap Exit",
   "agentComposerActionsLabel": "Quick insert",
@@ -4459,54 +4432,11 @@
   "serverICloudTemporarilyUnavailable": "iCloud is temporarily unavailable; tap Sync Now to retry",
   "serverICloudUnsupported": "iCloud sync is unavailable on this platform",
   "serverICloudSyncNow": "Sync Now",
-  "serverPairNewDevice": "Pair New Device…",
-  "pairModalTitle": "Pair a New Device",
-  "pairModalSubtitle": "Scan the QR code with Kong on iPhone or iPad, paste the pairing token on another computer, or enter the 6-digit PIN on the same local network.",
-  "pairModalPINLabel": "6-Digit LAN PIN",
-  "pairModalCopyToken": "Copy Pairing Token",
-  "pairModalCopyPIN": "Copy PIN",
-  "pairModalCountdown": "Expires in {time}",
-  "@pairModalCountdown": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "pairModalExpired": "Pairing code expired",
-  "pairModalRegenerate": "Generate New Code",
-  "pairModalSuccessTitle": "Device Paired",
-  "pairModalSuccessBody": "{device} is now authorized and connected with all available routes.",
-  "@pairModalSuccessBody": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "pairModalDone": "Done",
-  "discoverHeading": "Nearby & Same-Account Devices",
   "discoverRefresh": "Scan",
   "discoverScanning": "Scanning…",
-  "discoverEmpty": "No unadded Kong devices found on your local network or Tailscale account.",
   "discoverTimedOut": "Device scan timed out. Try scanning again.",
-  "discoverConnectDirect": "Connect",
-  "discoverPairWithPIN": "Pair with PIN…",
-  "discoverImportAction": "Import",
   "discoverBadgeTailscale": "Same Tailscale Account",
   "discoverBadgeLAN": "Local Network",
-  "pinModalTitle": "Enter 6-Digit PIN",
-  "pinModalPrompt": "Open \"Pair New Device\" on {host} and enter its 6-digit PIN:",
-  "@pinModalPrompt": {
-    "placeholders": {
-      "host": {
-        "type": "String"
-      }
-    }
-  },
-  "pinModalPlaceholder": "000000",
-  "pinModalSubmit": "Pair & Connect",
-  "myDevicesHeading": "My Devices",
   "remoteSourceICloud": "iCloud",
   "agentSubagentLabel": "Subagent",
   "agentSubagentsCount": "{count} subagents",
@@ -5253,7 +5183,6 @@
     }
   },
   "remoteRetry": "Retry",
-  "remoteStatusWaitingKeychain": "Waiting for Kong pairing credential",
   "remoteTransportLANDirect": "LAN Direct",
   "remoteTransportInternetDirect": "Internet Direct",
   "remoteTransportRelay": "Relay",
@@ -5372,7 +5301,7 @@
   "serverIrohRelaySyncLocal": "Saved locally on this device",
   "serverIrohRelayCopyAll": "Copy URLs",
   "serverIrohPrivateDiscoveryLabel": "Private Discovery Only",
-  "serverIrohPrivateDiscoveryDetail": "Disable public Iroh DNS discovery and rely on iCloud Mesh, pairing bundles, and local network only.",
+  "serverIrohPrivateDiscoveryDetail": "Turn off public Iroh DNS discovery and find devices only through iCloud, join links, and the local network.",
   "serverThisDeviceHeading": "This Device",
   "serverRelaySave": "Save",
   "gitChangesPaneTitle": "Changes",
@@ -5795,13 +5724,6 @@
   "remoteDesktopNeedsRestart": "Kong Server on that computer must restart before it can use the new permissions.",
   "remoteDesktopRemoteDisabledTitle": "Desktop sharing is off for this device",
   "remoteDesktopRemoteDisabledDetail": "In Kong Settings on that computer, turn on screen viewing for this device.",
-  "remoteDesktopPairingTitle": "Desktop sharing access",
-  "remoteDesktopPairingDetail": "Devices on the same Kong network authorize automatically, including LAN, tailnet, internet and relay connections. Only when automatic authorization does not take effect do you need the 6-digit PIN shown on that computer, or a full pairing code.",
-  "remoteDesktopPairingPIN": "6-digit PIN",
-  "remoteDesktopPairingPINPlaceholder": "6 digits",
-  "remoteDesktopPairingCode": "Full pairing code",
-  "remoteDesktopPairingCodePlaceholder": "Paste the full pairing code",
-  "remoteDesktopPairButton": "Authorize",
   "remoteDesktopReadOnly": "A window is view only. Choose a display to control it.",
   "remoteDesktopLeaseConflict": "Another device is controlling that computer. Try again when it releases control.",
   "remoteDesktopDisplays": "Displays",
@@ -6895,14 +6817,6 @@
     }
   },
   "settingsRemoteDisconnectGuardConfirm": "Apply Anyway",
-  "settingsRemoteRevokeSelfDetail": "This credential is used by your current session to manage {device}. Revoking it will disconnect you immediately.",
-  "@settingsRemoteRevokeSelfDetail": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
   "settingsRemoteServerLifecycleHint": "Starting and stopping Kong Server must be done on {device} directly.",
   "@settingsRemoteServerLifecycleHint": {
     "placeholders": {
@@ -7361,7 +7275,6 @@
       }
     }
   },
-  "remoteStatusAuthFailed": "Authentication failed — re-pair required",
   "workspaceToggleChangesHiddenTooltip": "Toggle right panel ({count, plural, one {# hidden tab} other {# hidden tabs}})",
   "@workspaceToggleChangesHiddenTooltip": {
     "placeholders": {
@@ -7700,8 +7613,6 @@
   "serverSignOutDetail": "This Mac leaves your tailnet. The next time you turn Tailscale on, you’ll need to sign in again.",
   "serverSignOutConfirm": "Sign Out",
   "serverServe": "Serve over Tailscale",
-  "serverRestrictAccount": "Limit access to your Tailscale account",
-  "serverTaggedAccount": "Unavailable for tagged devices. Tagged devices have no personal owner—your tailnet’s policy decides who can connect.",
   "serverControlServer": "Control Server",
   "serverHostname": "Preferred Hostname",
   "serverDisconnected": "Disconnected",
@@ -7710,8 +7621,6 @@
   "serverUpdateDetail": "Update the server to enable them.",
   "serverUpdate": "Update Server…",
   "serverHostID": "Host ID",
-  "serverPairedDevices": "Paired Devices",
-  "serverRevoke": "Revoke",
   "shortcutAction_client_usage_open": "Open Usage",
   "remoteHostHostHeading": "This Mac's sharing",
   "remoteHostScreenRecording": "Screen recording",
@@ -7726,8 +7635,6 @@
   "remoteHostSharingActive": "Sharing now",
   "remoteHostNeedsRestart": "Restart Kong Server to finish the change",
   "remoteHostStopSharing": "Stop sharing",
-  "remoteHostAllowView": "View",
-  "remoteHostAllowControl": "Control",
   "remoteHostKeepAwake": "Keep Mac awake",
   "remoteHostKeepAwakeDetail": "Prevent idle display sleep and auto-lock while Kong Server is running.",
   "remoteHostAutoUnlock": "Auto-unlock when locked",
@@ -7779,48 +7686,79 @@
   "toolsConfigureAction": "Configure",
   "toolsMobileDevicesSummaryOn": "Device hub on",
   "toolsMobileDevicesSummaryOff": "Device hub off",
-  "devicesMoreHeading": "Network & Sharing",
+  "devicesUnnamed": "Unnamed device",
+  "devicesYourDevicesHeading": "Your devices",
+  "devicesYourDevice": "One of your devices",
+  "devicesDone": "Done",
+  "devicesAddDevice": "Add Device…",
+  "devicesAddDeviceTitle": "Add a device",
+  "devicesAddDeviceAccountHint": "Devices on your iCloud or Tailscale account are added by themselves. Just open Kong on them.",
+  "devicesAddDeviceLoading": "Making a code…",
+  "devicesAddDeviceCodeLabel": "Code",
+  "devicesAddDeviceCopyCode": "Copy",
+  "devicesAddDeviceExpiresIn": "Expires in {time}",
+  "@devicesAddDeviceExpiresIn": {"placeholders": {"time": {"type": "String"}}},
+  "devicesAddDeviceHowTo": "Open Kong on the other device, choose Join with a Code, and enter this code.",
+  "devicesAddDeviceHowToFor": "On {device}, choose Join with a Code and enter this code.",
+  "@devicesAddDeviceHowToFor": {"placeholders": {"device": {"type": "String"}}},
+  "devicesAddDeviceQRHint": "Or scan this QR code with Kong on the other device.",
+  "devicesAddDeviceExpired": "This code has expired. Make a new one.",
+  "devicesAddDeviceSSH": "Set Up over SSH…",
+  "devicesAddDeviceCopyLink": "Copy Link",
+  "devicesAddDeviceNewCode": "New Code",
+  "devicesAddedTitle": "Added {device}",
+  "@devicesAddedTitle": {"placeholders": {"device": {"type": "String"}}},
+  "devicesAddedBody": "{device} is now one of your devices. All of your devices can reach it.",
+  "@devicesAddedBody": {"placeholders": {"device": {"type": "String"}}},
+  "devicesAddedViaICloud": "On your iCloud account",
+  "devicesAddedViaTailscale": "On your Tailscale account",
+  "devicesAddedViaSSH": "Set up over SSH",
+  "devicesAddedViaUpgrade": "Kept from an earlier version of Kong",
+  "devicesAddedViaCode": "Added with a code",
+  "devicesAddedViaCodeOn": "Added with a code on {date}",
+  "@devicesAddedViaCodeOn": {"placeholders": {"date": {"type": "String"}}},
+  "devicesEmptyTitle": "No other devices yet",
+  "devicesEmptyDetail": "Devices on your iCloud or Tailscale account appear here by themselves. Add any other device with a code.",
+  "devicesJoinTitle": "Join your devices",
+  "devicesJoinPrompt": "Pick one of your devices below and enter the code it shows.",
+  "devicesJoinCodeFor": "Enter the code shown on {device}.",
+  "@devicesJoinCodeFor": {"placeholders": {"device": {"type": "String"}}},
+  "devicesJoinNoNearby": "No devices found nearby. Paste the link from Add Device instead.",
+  "devicesJoinNoLink": "The clipboard has no Kong link. Copy the link from Add Device on one of your devices.",
+  "devicesJoinCodePlaceholder": "123 456",
+  "devicesJoinPasteLink": "Paste Link",
+  "devicesJoinSubmit": "Join",
+  "devicesJoinJoining": "Joining…",
+  "devicesJoinWithCode": "Join with a Code…",
+  "devicesJoinEnterCode": "Enter Code",
+  "devicesNearbyHeading": "Nearby",
+  "devicesNearbyAdd": "Add",
+  "devicesNearbyAddBack": "Add Back",
+  "devicesNearbyJoin": "Join",
+  "devicesRemove": "Remove",
+  "devicesRemoveFromYourDevices": "Remove from your devices",
+  "devicesRemoveConfirmTitle": "Remove {device} from your devices?",
+  "@devicesRemoveConfirmTitle": {"placeholders": {"device": {"type": "String"}}},
+  "devicesRemoveConfirmDetail": "{device} will no longer reach your devices, and they will no longer reach it. Files and sessions on it are not touched. To bring it back, add it again.",
+  "@devicesRemoveConfirmDetail": {"placeholders": {"device": {"type": "String"}}},
+  "devicesRemovedTitle": "This device was removed from your devices",
+  "devicesRemovedDetail": "It can no longer reach your other devices. To come back, join with a code from one of them.",
+  "devicesSharingTitle": "Sharing {device}",
+  "@devicesSharingTitle": {"placeholders": {"device": {"type": "String"}}},
+  "devicesStatusNotYours": "Not one of your devices yet",
+  "devicesNotYoursFmt": "{device} isn't one of your devices yet.",
+  "@devicesNotYoursFmt": {"placeholders": {"device": {"type": "String"}}},
+  "remoteDesktopNotYoursDetail": "Add one of them to the other with a code from Add Device, then try again.",
   "devicesSharedDesktopDesc": "Permissions, keep awake, and auto-unlock.",
-  "devicesPairedCountFmt": "{count} paired",
-  "@devicesPairedCountFmt": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "devicesPairedSourceICloud": "Connected via iCloud",
-  "devicesPairedSourceManual": "Paired manually",
-  "devicesPairedSourceAuto": "Authorized on the Kong network",
-  "devicesPairedAllowExec": "Run commands",
-  "devicesPairedEmpty": "No paired devices",
-  "devicesPairedUnnamed": "Unnamed device",
-  "devicesPairedUnnamedMobile": "Unnamed mobile device",
-  "devicesPairedLastUsedFmt": "Last used {time}",
-  "@devicesPairedLastUsedFmt": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "devicesPairedAddedFmt": "Added {time}",
-  "@devicesPairedAddedFmt": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
   "devicesNetworkAdvancedHint": "LAN · P2P · Relays · Tailscale",
   "systemLogsAndResetHeading": "Logs & System",
   "systemDebugRowTitle": "Developer & debug tools",
   "systemDebugRowHint": "Logging · Sandbox mode · Layout guides · Metal HUD",
-  "gatewayIngressTitle": "Active Ingress Gateway",
+  "gatewayIngressTitle": "Connected Computer",
   "gatewayIngressConnectedLocal": "Local server (Unix socket)",
-  "gatewayIngressDisconnected": "Not connected to any gateway",
+  "gatewayIngressDisconnected": "Not connected to a computer",
   "gatewayIngressSwitch": "Switch",
-  "gatewayIngressSwitchTitle": "Choose Ingress Gateway",
+  "gatewayIngressSwitchTitle": "Choose a Computer",
   "gatewayIngressSwitching": "Switching…",
   "extTransNodeBackendHeadingFmt": "{device} Translation Backend",
   "@extTransNodeBackendHeadingFmt": {

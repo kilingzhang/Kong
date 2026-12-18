@@ -62,11 +62,6 @@ func (h *screenAppHost) SendSnapshotToActiveSession(png []byte, windowTitle stri
 	return true
 }
 
-func (h *screenAppHost) PersistPairedHost(rec kongproto.HostRecord) {
-	h.remoteDesktopHost.PersistPairedHost(rec)
-	h.s.link.Send(screenapp.Event{Kind: screenapp.EventPairedHost, Host: &rec})
-}
-
 func (h *screenAppHost) SaveHostRemoteDesktopPrefs(rec kongproto.HostRecord) {
 	h.remoteDesktopHost.SaveHostRemoteDesktopPrefs(rec)
 	h.s.link.Send(screenapp.Event{Kind: screenapp.EventHostPrefs, Host: &rec})

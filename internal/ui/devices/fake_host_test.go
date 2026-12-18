@@ -29,7 +29,7 @@ type fakeHost struct {
 	target            string
 	hasControl        bool
 	hasIngress        bool
-	canPair           bool
+	canAddDevice      bool
 	localSnap         LocalServerSnapshot
 	remoteHosts       []kongproto.HostRecord
 	remoteConns       map[string]RemoteConnInfo
@@ -38,7 +38,8 @@ type fakeHost struct {
 	cloudDiscovered   []kongproto.DiscoveredHost
 	meshNodes         []kongrpc.MeshNodeSummary
 	ingressPresence   PresenceView
-	ingressClients    []kongproto.PairedClientSummary
+	devices           kongproto.DevicesListOutput
+	devicesRefreshes  int
 	ingressMenuOpen   bool
 	ingressSwitching  bool
 	ingressSwitchErr  string
@@ -85,7 +86,7 @@ func newFakeHost() *fakeHost {
 		motion:        kit.MotionOff,
 		target:        localServerID,
 		hasControl:    true,
-		canPair:       true,
+		canAddDevice:  true,
 		remoteConns:   make(map[string]RemoteConnInfo),
 		remoteDevices: make(map[string]RemoteDeviceSnapshot),
 		cloudSnap:     AppleCloudSnapshot{Status: applecloud.AccountStatus{State: "available"}},
@@ -151,7 +152,7 @@ func (f *fakeHost) TargetSupportsRemoteDesktop(string) bool { return false }
 func (f *fakeHost) TargetSupportsSSHOutbound(string) bool   { return true }
 func (f *fakeHost) TargetSupportsTailscale(string) bool     { return true }
 func (f *fakeHost) CanOpenInLocalHostShell(string) bool     { return false }
-func (f *fakeHost) CanPairServer() bool                     { return f.canPair }
+func (f *fakeHost) CanAddDevice() bool                      { return f.canAddDevice }
 func (f *fakeHost) HasControlBackendFor(string) bool        { return f.hasControl }
 func (f *fakeHost) HasIngressGatewayTarget() bool           { return f.hasIngress }
 func (f *fakeHost) ServerLabel(serverID string) string {
@@ -235,12 +236,8 @@ func (f *fakeHost) IngressGatewayDisplayLabel() string {
 	return "Local Mac"
 }
 func (f *fakeHost) IngressGatewayCandidates(locales.Messages) []IngressGatewayOption { return nil }
-func (f *fakeHost) IngressPairedClients() []kongproto.PairedClientSummary {
-	return slices.Clone(f.ingressClients)
-}
-func (f *fakeHost) SetIngressPairedClients(clients []kongproto.PairedClientSummary) {
-	f.ingressClients = slices.Clone(clients)
-}
+func (f *fakeHost) Devices() kongproto.DevicesListOutput                             { return f.devices }
+func (f *fakeHost) RefreshDevicesAsync()                                             { f.devicesRefreshes++ }
 func (f *fakeHost) IngressSwitchState() (bool, bool, string) {
 	return f.ingressMenuOpen, f.ingressSwitching, f.ingressSwitchErr
 }
@@ -315,20 +312,15 @@ func (f *fakeHost) ClearRemoteDeviceErr(string)                                 
 func (f *fakeHost) MarkRemoteDeviceSettingsDirty(string, kongproto.ServerSettings)         {}
 func (f *fakeHost) ApplyRemoteServerSettings(string, kongproto.ServerSettings, bool)       {}
 func (f *fakeHost) RefreshRemoteDeviceStatusAsync(string, bool)                            {}
-func (f *fakeHost) RefreshRemoteDevicePairedClientsAsync(string, bool)                     {}
 func (f *fakeHost) RefreshRemoteDeviceHostStatusAsync(string, bool)                        {}
-func (f *fakeHost) RefreshIngressPairedClientsAsync()                                      {}
-func (f *fakeHost) RemoteServerCreatePairing(string)                                       {}
-func (f *fakeHost) RemoteServerRevokePairedClient(string, string, bool)                    {}
 func (f *fakeHost) RemoteServerSubmitTailnetSignIn(string, string, string, string, string) {}
 func (f *fakeHost) RemoteServerCancelTailscaleLogin(string)                                {}
 func (f *fakeHost) RemoteServerLogoutTailscale(string, bool)                               {}
 func (f *fakeHost) RemoteServerProbeP2P(string)                                            {}
-func (f *fakeHost) RemoteServerSetDevicePermissions(string, string, bool, bool)            {}
 func (f *fakeHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	f.openedDesktopHosts = append(f.openedDesktopHosts, rec.ID)
 }
-func (f *fakeHost) OpenHostWorkbench(string, string) {}
+func (f *fakeHost) OpenHostWorkbench(string, string)                                                {}
 func (f *fakeHost) RenderRemoteNodeSharedDesktopSubpage(*ui.Context, kit.Palette, ui.Color, string) {}
 func (f *fakeHost) AddRemoteProjectAndOpen(serverID, remotePath string) {
 	f.openedProjects = append(f.openedProjects, [2]string{serverID, remotePath})

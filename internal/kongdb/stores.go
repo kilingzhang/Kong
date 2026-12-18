@@ -25,13 +25,9 @@ func (db *DB) GetNodeIdentity() (NodeIdentity, bool, error) {
 	}
 	var out NodeIdentity
 	err := db.core.sqlDB.QueryRow(`
-		SELECT host_id, iroh_secret_hex,
-		       icloud_account_scope, icloud_token_id, created_at_ms, updated_at_ms
+		SELECT host_id, iroh_secret_hex, created_at_ms, updated_at_ms
 		FROM node_identity WHERE singleton = 1
-	`).Scan(
-		&out.HostID, &out.IrohSecretHex,
-		&out.ICloudAccountScope, &out.ICloudTokenID, &out.CreatedAtMs, &out.UpdatedAtMs,
-	)
+	`).Scan(&out.HostID, &out.IrohSecretHex, &out.CreatedAtMs, &out.UpdatedAtMs)
 	if errors.Is(err, sql.ErrNoRows) {
 		return NodeIdentity{}, false, nil
 	}
@@ -52,33 +48,13 @@ func (db *DB) UpsertNodeIdentity(in NodeIdentity) error {
 	return db.withWriteTx(func(tx *sql.Tx) error {
 		_, err := tx.Exec(`
 			INSERT INTO node_identity (
-				singleton, host_id, iroh_secret_hex,
-				icloud_account_scope, icloud_token_id, created_at_ms, updated_at_ms
-			) VALUES (1, ?, ?, ?, ?, ?, ?)
+				singleton, host_id, iroh_secret_hex, created_at_ms, updated_at_ms
+			) VALUES (1, ?, ?, ?, ?)
 			ON CONFLICT(singleton) DO UPDATE SET
 				host_id = excluded.host_id,
 				iroh_secret_hex = excluded.iroh_secret_hex,
-				icloud_account_scope = excluded.icloud_account_scope,
-				icloud_token_id = excluded.icloud_token_id,
 				updated_at_ms = excluded.updated_at_ms
-		`,
-			in.HostID, in.IrohSecretHex,
-			in.ICloudAccountScope, in.ICloudTokenID, in.CreatedAtMs, in.UpdatedAtMs,
-		)
-		return err
-	})
-}
-
-func (db *DB) UpdateICloudBinding(accountScope, tokenID string, nowMs int64) error {
-	if nowMs <= 0 {
-		nowMs = time.Now().UnixMilli()
-	}
-	return db.withWriteTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`
-			UPDATE node_identity
-			SET icloud_account_scope = ?, icloud_token_id = ?, updated_at_ms = ?
-			WHERE singleton = 1
-		`, strings.TrimSpace(accountScope), strings.TrimSpace(tokenID), nowMs)
+		`, in.HostID, in.IrohSecretHex, in.CreatedAtMs, in.UpdatedAtMs)
 		return err
 	})
 }
@@ -87,14 +63,13 @@ func (db *DB) UpdateICloudBinding(accountScope, tokenID string, nowMs int64) err
 
 func scanPeerNode(scanner interface{ Scan(dest ...any) error }) (PeerNodeRow, error) {
 	var r PeerNodeRow
-	var disabled, authFailed int
+	var disabled int
 	err := scanner.Scan(
 		&r.ID, &r.HostID, &r.Label, &r.Source, &r.NodeCardJSON,
-		&r.SSHEndpoint, &r.SSHAgent, &r.AccessToken,
-		&disabled, &authFailed, &r.AuthError, &r.CreatedAtMs, &r.UpdatedAtMs,
+		&r.SSHEndpoint, &r.SSHAgent,
+		&disabled, &r.CreatedAtMs, &r.UpdatedAtMs,
 	)
 	r.Disabled = disabled != 0
-	r.AuthFailed = authFailed != 0
 	return r, err
 }
 
@@ -104,8 +79,8 @@ func (db *DB) ListPeerNodes() ([]PeerNodeRow, error) {
 	}
 	rows, err := db.core.sqlDB.Query(`
 		SELECT id, host_id, label, source, node_card_json,
-		       ssh_endpoint, ssh_agent, access_token,
-		       disabled, auth_failed, auth_error, created_at_ms, updated_at_ms
+		       ssh_endpoint, ssh_agent,
+		       disabled, created_at_ms, updated_at_ms
 		FROM peer_nodes
 		ORDER BY created_at_ms ASC, id ASC
 	`)
@@ -131,8 +106,8 @@ func (db *DB) GetPeerNode(id string) (PeerNodeRow, bool, error) {
 	}
 	row := db.core.sqlDB.QueryRow(`
 		SELECT id, host_id, label, source, node_card_json,
-		       ssh_endpoint, ssh_agent, access_token,
-		       disabled, auth_failed, auth_error, created_at_ms, updated_at_ms
+		       ssh_endpoint, ssh_agent,
+		       disabled, created_at_ms, updated_at_ms
 		FROM peer_nodes WHERE id = ?
 	`, strings.TrimSpace(id))
 	r, err := scanPeerNode(row)
@@ -155,8 +130,8 @@ func (db *DB) GetPeerNodeByHostID(hostID string) (PeerNodeRow, bool, error) {
 	}
 	row := db.core.sqlDB.QueryRow(`
 		SELECT id, host_id, label, source, node_card_json,
-		       ssh_endpoint, ssh_agent, access_token,
-		       disabled, auth_failed, auth_error, created_at_ms, updated_at_ms
+		       ssh_endpoint, ssh_agent,
+		       disabled, created_at_ms, updated_at_ms
 		FROM peer_nodes WHERE host_id = ?
 	`, clean)
 	r, err := scanPeerNode(row)
@@ -201,9 +176,9 @@ func upsertPeerNodeTx(tx *sql.Tx, r PeerNodeRow) error {
 	_, err := tx.Exec(`
 		INSERT INTO peer_nodes (
 			id, host_id, label, source, node_card_json,
-			ssh_endpoint, ssh_agent, access_token,
-			disabled, auth_failed, auth_error, created_at_ms, updated_at_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ssh_endpoint, ssh_agent,
+			disabled, created_at_ms, updated_at_ms
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			host_id = excluded.host_id,
 			label = excluded.label,
@@ -211,15 +186,12 @@ func upsertPeerNodeTx(tx *sql.Tx, r PeerNodeRow) error {
 			node_card_json = excluded.node_card_json,
 			ssh_endpoint = excluded.ssh_endpoint,
 			ssh_agent = excluded.ssh_agent,
-			access_token = excluded.access_token,
 			disabled = excluded.disabled,
-			auth_failed = excluded.auth_failed,
-			auth_error = excluded.auth_error,
 			updated_at_ms = excluded.updated_at_ms
 	`,
 		r.ID, strings.TrimSpace(r.HostID), r.Label, r.Source, r.NodeCardJSON,
-		r.SSHEndpoint, r.SSHAgent, r.AccessToken,
-		boolToInt(r.Disabled), boolToInt(r.AuthFailed), r.AuthError, r.CreatedAtMs, r.UpdatedAtMs,
+		r.SSHEndpoint, r.SSHAgent,
+		boolToInt(r.Disabled), r.CreatedAtMs, r.UpdatedAtMs,
 	)
 	return err
 }
@@ -270,22 +242,6 @@ func (db *DB) DeletePeerNodesBySource(source string) (int64, error) {
 	})
 	return count, err
 }
-
-func (db *DB) SetPeerNodeAuthFailure(id string, failed bool, authErr string, nowMs int64) error {
-	if nowMs <= 0 {
-		nowMs = time.Now().UnixMilli()
-	}
-	return db.withWriteTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`
-			UPDATE peer_nodes
-			SET auth_failed = ?, auth_error = ?, updated_at_ms = ?
-			WHERE id = ?
-		`, boolToInt(failed), strings.TrimSpace(authErr), nowMs, strings.TrimSpace(id))
-		return err
-	})
-}
-
-// --- 3. Paired Devices ---
 
 // --- 4. Structured Configs ---
 

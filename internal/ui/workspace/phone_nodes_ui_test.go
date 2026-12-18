@@ -14,8 +14,8 @@ type phoneNodesTestHost struct {
 	tx        locales.Messages
 	cards     []kit.MobileHostCardItem
 	residents []kit.MobileResidentRDInfo
-	opened []string
-	paired int
+	opened    []string
+	joins     int
 }
 
 func (h *phoneNodesTestHost) Tx(*ui.Context) locales.Messages { return h.tx }
@@ -33,7 +33,7 @@ func (h *phoneNodesTestHost) MobileResidentRemoteDesktops() []kit.MobileResident
 func (h *phoneNodesTestHost) MobileOpenRemoteDesktopHost(hostID, viewMode string) {
 	h.opened = append(h.opened, hostID+":"+viewMode)
 }
-func (h *phoneNodesTestHost) MobileOpenPairHostEntry() { h.paired++ }
+func (h *phoneNodesTestHost) MobileOpenJoinEntry() { h.joins++ }
 
 func newPhoneNodesTestHost(tx locales.Messages) *phoneNodesTestHost {
 	return &phoneNodesTestHost{
@@ -242,8 +242,8 @@ func TestPhoneNodesRedesign(t *testing.T) {
 	}
 
 	nodesClickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesPairScan())
-	if host.paired != 1 {
-		t.Fatalf("expected one pair action, got %d", host.paired)
+	if host.joins != 1 {
+		t.Fatalf("expected one join action, got %d", host.joins)
 	}
 
 	darkTT := renderPhoneNodesTester(t, host, ctrl, true)

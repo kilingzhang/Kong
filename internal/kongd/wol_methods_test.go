@@ -28,7 +28,6 @@ func TestRemoteHostDoctorRedactedReportAndPermissions(t *testing.T) {
 		},
 		indicator: &fakeIndicator{},
 		clock:     newFakeClock(),
-		devices:   map[string]kongproto.PairedClientSummary{},
 	}
 	pBackend := &privacyFakeBackend{fakeRemoteHostBackend: env.backend, mode: kongproto.RemoteHostPrivacyOff}
 	vb := &fakeVirtualDisplayBackend{fakeRemoteHostBackend: env.backend}
@@ -43,24 +42,10 @@ func TestRemoteHostDoctorRedactedReportAndPermissions(t *testing.T) {
 	srv.meshSync.device.hardware = &kongproto.DeviceHardware{GPU: "Apple M4"}
 	srv.remoteHost.env.Permissions = fakePermissionChecker{granted: true}
 	srv.remoteHost.env.Backend = pBackend
-	srv.remoteHost.deviceLookup = func(id string) (kongproto.PairedClientSummary, bool) {
-		c, ok := env.devices[id]
-		return c, ok
-	}
-
-	env.addDevice("dev-view", "Viewer", true, false)
-	env.addDevice("dev-off", "NoView", false, false)
-	env.addDevice("dev-ctrl", "Controller", true, true)
 
 	// Unverified caller must be refused.
-	if _, apiErr := srv.remoteHostDoctor(context.Background(), kongproto.Principal{Kind: "anonymous"}, nil); apiErr == nil || apiErr.Code != kongproto.ErrCodeDesktopIdentityRequired {
-		t.Fatalf("expected desktop_identity_required for unverified caller, got %v", apiErr)
-	}
-
-	// Paired device without view permission must be refused.
-	pOff := kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "dev-off"}
-	if _, apiErr := srv.remoteHostDoctor(context.Background(), pOff, nil); apiErr == nil || apiErr.Code != kongproto.ErrCodeRemoteDisabled {
-		t.Fatalf("expected remote_disabled for view-off paired device, got %v", apiErr)
+	if _, apiErr := srv.remoteHostDoctor(context.Background(), kongproto.Principal{Kind: "anonymous"}, nil); apiErr == nil || apiErr.Code != kongproto.ErrCodeNotInDevices {
+		t.Fatalf("expected not_in_devices for unverified caller, got %v", apiErr)
 	}
 
 	// Same-user local CLI Unix peer is allowed read-only doctor output.
@@ -88,7 +73,7 @@ func TestRemoteHostDoctorRedactedReportAndPermissions(t *testing.T) {
 	}
 
 	// Paired viewer with active session + lease + armed privacy guard reflects live counts & guard health.
-	pCtrl := kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "dev-ctrl"}
+	pCtrl := deviceTestPrincipal(testDeviceKey(0x61))
 	subjCtrl := srv.remoteHost.Subject(pCtrl)
 	sid := attachTestPrivacyViewer(t, srv.remoteHost, subjCtrl)
 	if _, _, err := srv.remoteHost.ControlAcquire(context.Background(), subjCtrl, sid); err != nil {
@@ -98,7 +83,7 @@ func TestRemoteHostDoctorRedactedReportAndPermissions(t *testing.T) {
 		t.Fatalf("SetPrivacyMode: %v", err)
 	}
 
-	pView := kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "dev-view"}
+	pView := deviceTestPrincipal(testDeviceKey(0x62))
 	rawRes2, apiErr := srv.remoteHostDoctor(context.Background(), pView, nil)
 	if apiErr != nil {
 		t.Fatalf("paired viewer remoteHostDoctor failed: %v", apiErr)
@@ -262,7 +247,7 @@ func TestWOLMagicPacketFormatAndLocalBroadcast(t *testing.T) {
 		Label:     "No WOL",
 		Endpoints: []string{testDeviceEndpoint(0x72)},
 		Disabled:  true,
-	}, false); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, apiErr := srv.meshWOLWake(context.Background(), localP, json.RawMessage(`{"node_id":"No WOL"}`)); apiErr == nil || apiErr.Code != kongproto.ErrCodeRemoteHostUnsupported {
@@ -284,7 +269,7 @@ func TestWOLMagicPacketFormatAndLocalBroadcast(t *testing.T) {
 				{MAC: "11:22:33:44:55:66", Broadcast: "255.255.255.255", Interface: "en0"},
 			},
 		},
-	}, false); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -340,7 +325,7 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 
 	// Ingress srvA is on subnet 10.10.0.0/24; peer srvB is on subnet 192.168.50.0/24.
 	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{})
-	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, _, cardB := startLinkedTestServer(t, daemonctl.Config{})
 
 	connectUnix := func(dir string) *kongrpc.Client {
 		sock := filepath.Join(dir, "s.sock")
@@ -355,12 +340,8 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 		return cli
 	}
 	unixA := connectUnix(dirA)
-	unixB := connectUnix(dirB)
 
-	tokBforA, _, err := unixB.MintPairedClient(ctx, "Server A")
-	if err != nil {
-		t.Fatal(err)
-	}
+	makeTestDevices(t, srvA, srvB)
 
 	if _, err := unixA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
@@ -368,7 +349,6 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 			Label:     "LAN Helper B",
 			Endpoints: []string{deviceEndpoint(cardB)},
 			Card:      &cardB,
-			Token:     tokBforA,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)
@@ -436,7 +416,7 @@ func TestWOLPeerHubRelayAndInfiniteHopPrevention(t *testing.T) {
 				{MAC: "cc:dd:ee:ff:00:11", Broadcast: "192.168.50.255", Interface: "en0"},
 			},
 		},
-	}, false); err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 

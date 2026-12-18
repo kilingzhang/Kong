@@ -121,12 +121,12 @@ func (m *RemoteHostManager) StartCapture(ctx context.Context, subj remoteHostSub
 	}
 	m.sessions[session.id] = session
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "capture.start", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+		Event: "capture.start", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 		SessionID: session.id, Target: req.Target.Key(), Result: "pending",
 	})
 	out := kongproto.RemoteHostStartResult{
 		SessionID: session.id,
-		Ticket:    m.tickets.issue(session.id, subj.key, subj.pairedClientID, subj.authzVersion, now, remoteHostPendingTTL),
+		Ticket:    m.tickets.issue(session.id, subj.key, subj.deviceKey, now, remoteHostPendingTTL),
 		TTLSec:    int(remoteHostPendingTTL / time.Second),
 		StreamURL: "/api/host/stream?session_id=" + session.id,
 		Codec:     req.Codec,
@@ -156,11 +156,11 @@ func (m *RemoteHostManager) StopCapture(subj remoteHostSubject, sessionID string
 		m.mu.Unlock()
 		return kongproto.RemoteHostAPIError(kongproto.ErrCodeInvalidTicket, "This session belongs to another device.")
 	}
-	wasRemote := s.owner.isPairedDevice()
+	wasRemote := s.owner.isDevice()
 	hadEmptyLease := m.sessionHasEmptyLeaseLocked(s)
 	m.closeSessionLocked(s, "stopped")
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "capture.stop", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+		Event: "capture.stop", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 		SessionID: sessionID, Result: "ok",
 	})
 	m.mu.Unlock()
@@ -234,14 +234,14 @@ func (m *RemoteHostManager) IssueTicket(subj remoteHostSubject, sessionID string
 		m.postStateChange()
 		return "", 0, kongproto.RemoteHostAPIError(kongproto.ErrCodeSessionExpired, "This session has ended.")
 	}
-	tok := m.tickets.issue(s.id, subj.key, subj.pairedClientID, subj.authzVersion, now, remoteHostPendingTTL)
+	tok := m.tickets.issue(s.id, subj.key, subj.deviceKey, now, remoteHostPendingTTL)
 	m.mu.Unlock()
 	return tok, int(remoteHostPendingTTL / time.Second), nil
 }
 
 // ConsumeTicket validates and consumes one media ticket for a session.
 func (m *RemoteHostManager) ConsumeTicket(sessionID, ticket string, subj remoteHostSubject) error {
-	if !m.tickets.consume(ticket, sessionID, subj.key, subj.pairedClientID, subj.authzVersion, m.now()) {
+	if !m.tickets.consume(ticket, sessionID, subj.key, subj.deviceKey, m.now()) {
 		return kongproto.RemoteHostAPIError(kongproto.ErrCodeInvalidTicket, "The media ticket is invalid or expired.")
 	}
 	return nil
@@ -273,7 +273,7 @@ func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
 		m.postStateChange()
 		return err
 	}
-	if sess.owner.isPairedDevice() && !m.indState.indicatorShown {
+	if sess.owner.isDevice() && !m.indState.indicatorShown {
 		ownerLabel := sess.owner.label
 		m.mu.Unlock()
 		// Menu bar indicator is best-effort; never drop a remote viewer if the
@@ -332,7 +332,7 @@ func (m *RemoteHostManager) AttachViewer(s *remoteHostViewer) error {
 		needKeyframe = true
 	}
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "stream.attach", PrincipalKind: sess.owner.kind, DesktopDeviceID: sess.owner.pairedClientID,
+		Event: "stream.attach", PrincipalKind: sess.owner.kind, DeviceKey: sess.owner.deviceKey,
 		SessionID: sess.id, Target: sess.target.Key(), Result: "ok",
 	})
 	m.mu.Unlock()
@@ -369,7 +369,7 @@ func (m *RemoteHostManager) DetachViewer(s *remoteHostViewer) {
 		sess.state = remoteHostStateReconnecting
 		sess.expiresAt = m.now().Add(remoteHostReconnectGrace)
 	}
-	wasRemote := sess.owner.isPairedDevice() && sess.mode != kongproto.RemoteHostCaptureSnapshot
+	wasRemote := sess.owner.isDevice() && sess.mode != kongproto.RemoteHostCaptureSnapshot
 	m.mu.Unlock()
 	m.postStateChange()
 	if hadEmptyLease {
@@ -795,7 +795,7 @@ func (m *RemoteHostManager) SetClipboard(ctx context.Context, subj remoteHostSub
 	lease.idleAt = m.now()
 	backend := m.env.Backend
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "clipboard.set", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+		Event: "clipboard.set", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 		SessionID: sessionID, Result: "ok",
 	})
 	m.mu.Unlock()
@@ -830,7 +830,7 @@ func (m *RemoteHostManager) SetClipboardImage(ctx context.Context, subj remoteHo
 	lease.idleAt = m.now()
 	backend := m.env.Backend
 	m.audit.Write(kongproto.RemoteHostAuditRecord{
-		Event: "clipboard.set_image", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+		Event: "clipboard.set_image", PrincipalKind: subj.kind, DeviceKey: subj.deviceKey,
 		SessionID: sessionID, Result: "ok",
 	})
 	m.mu.Unlock()

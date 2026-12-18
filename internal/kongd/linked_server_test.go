@@ -3,6 +3,7 @@
 package kongd
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -25,11 +26,21 @@ func deviceEndpoint(card kongproto.NodeCard) string {
 	return kongproto.FormatIrohP2PEndpoint(card.DeviceKey())
 }
 
-// linkHandlerServer serves srv's link handler (the one every link stream
-// reaches) over plain HTTP, for a client standing in for a device on a link.
 func linkHandlerServer(t *testing.T, srv *Server) *httptest.Server {
 	t.Helper()
-	ts := httptest.NewServer(srv.remoteServeHandler(srv.authorizeLinkRequest))
+	key := testDeviceKey(0x4c)
+	srv.devicesList().add(key, "Laptop", "macos", kongproto.DeviceAddedCode)
+	return deviceLinkServer(t, srv, key)
+}
+
+// deviceLinkServer serves srv's link handler over plain HTTP to a client
+// standing in for the device with key on a LAN link, whether or not that
+// device is one of the user's devices.
+func deviceLinkServer(t *testing.T, srv *Server, key string) *httptest.Server {
+	t.Helper()
+	ts := httptest.NewServer(srv.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
+		return srv.linkPrincipal(kongproto.Principal{Transport: "link", Path: "lan", Display: "lan", RemoteAddr: "p2p://" + key}, key), nil
+	}))
 	t.Cleanup(ts.Close)
 	return ts
 }

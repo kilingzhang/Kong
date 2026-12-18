@@ -423,28 +423,23 @@ func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Fatal("condition not met before timeout")
 }
 
-// peerTestKongdNodes pairs two linked test servers (see
-// startIsolatedTestKongdWithShell) the way paired devices hold each other:
-// each is saved in the other's registry, reached on its device key, with a
-// token the other minted. It waits until localCli's mesh.nodes.list reports
-// peerID online.
+// peerTestKongdNodes makes two linked test servers (see
+// startIsolatedTestKongdWithShell) one another's devices: each is saved in
+// the other's registry, reached on its device key, and the local one joins
+// the remote one with its code's link. It waits until localCli's
+// mesh.nodes.list reports peerID online.
 func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerID, label string) (kongproto.HostRecord, kongproto.ServerStatus) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	localSt, remoteSt := linkedTestStatus(t, ctx, localCli), linkedTestStatus(t, ctx, remoteCli)
-	save := func(on, mintOn *kongrpc.Client, id, label string, st kongproto.ServerStatus) kongproto.HostRecord {
-		tok, _, err := mintOn.MintPairedClient(ctx, "Mesh Peer "+label)
-		if err != nil {
-			t.Fatalf("MintPairedClient(%s): %v", label, err)
-		}
+	save := func(on *kongrpc.Client, id, label string, st kongproto.ServerStatus) kongproto.HostRecord {
 		card := *st.NodeCard
 		out, err := on.PutHost(ctx, kongproto.HostRecord{
 			ID:        id,
 			HostID:    st.HostID,
 			Label:     label,
 			Endpoints: []string{kongproto.FormatIrohP2PEndpoint(card.DeviceKey())},
-			Token:     tok,
 			Card:      &card,
 		})
 		if err != nil {
@@ -452,8 +447,15 @@ func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerI
 		}
 		return out.Host
 	}
-	host := save(localCli, remoteCli, peerID, label, remoteSt)
-	save(remoteCli, localCli, "host:test-local", "Test Local", localSt)
+	host := save(localCli, peerID, label, remoteSt)
+	save(remoteCli, "host:test-local", "Test Local", localSt)
+	code, err := remoteCli.DevicesCode(ctx)
+	if err != nil {
+		t.Fatalf("devices code on %s: %v", label, err)
+	}
+	if _, err := localCli.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: code.Link}); err != nil {
+		t.Fatalf("join %s: %v", label, err)
+	}
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		var list kongrpc.MeshNodesListOutput

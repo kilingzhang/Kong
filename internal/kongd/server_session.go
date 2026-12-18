@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
@@ -107,7 +108,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Method == "ai.proxy.stream" {
-		s.handleAIProxyStreamRPC(ctx, w, effectivePrincipalForRequest(p, req.Forwarded), req.Payload)
+		s.handleAIProxyStreamRPC(ctx, w, s.effectivePrincipalForRequest(p, req.Forwarded), req.Payload)
 		return
 	}
 
@@ -115,7 +116,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	ctx = context.WithValue(ctx, shutdownAfterResponseKey{}, &shutdownAfterResponse)
 	run := func() (int, []byte, bool) {
 		started := time.Now()
-		res, apiErr := s.dispatchMethod(ctx, caller, effectivePrincipalForRequest(p, req.Forwarded), req.Method, req.Payload)
+		res, apiErr := s.dispatchMethod(ctx, caller, s.effectivePrincipalForRequest(p, req.Forwarded), req.Method, req.Payload)
 		w.Header().Set(kongproto.HeaderHandlerMs, strconv.FormatInt(time.Since(started).Milliseconds(), 10))
 		if apiErr != nil {
 			apiErr = sessionErrorFor(ctx, apiErr)
@@ -234,14 +235,6 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "server shutting down", http.StatusServiceUnavailable)
 		return
 	}
-	if p.PairedClientID != "" && s.transports.pairing != nil {
-		// A pairing can be replaced while this client is opening its stream.
-		if _, ok := s.transports.pairing.pairedCredentialByID(p.PairedClientID); !ok {
-			s.mu.Unlock()
-			http.Error(w, "paired client revoked", http.StatusForbidden)
-			return
-		}
-	}
 	cl := s.clients[open.ClientID]
 	known := cl != nil && s.samePrincipalIdentity(cl.Principal, p)
 	if cl != nil && !known {
@@ -250,9 +243,6 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "client belongs to another caller", http.StatusForbidden)
 		return
 	}
-	pairedID := pairedDeviceCredentialID(p, open.Info)
-	rosterID := s.sharedICloudRosterIDLocked(pairedID)
-	rosterBefore := s.pairedDeviceConnectionsLocked(rosterID)
 	var replaced *eventsStream
 	if !known {
 		cl = newClientState(open.ClientID, p, open.Info, open.Features)
@@ -278,7 +268,6 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	cl.connectedAt = time.Now()
 	s.lifecycle.sawClient = true
 	s.lifecycle.emptySince = time.Time{}
-	s.broadcastPairedDeviceConnectionsChangeLocked(rosterID, rosterBefore)
 	if known {
 		s.broadcastAllLocked("client_changed", s.clientSummaryLocked(cl))
 	} else {
@@ -301,7 +290,6 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		<-replaced.done
 	}
 
-	s.recordPairedDeviceHello(r, p.PairedClientID, open)
 	if open.Info != nil && strings.EqualFold(strings.TrimSpace(open.Info.Kind), "mesh_peer") && s.transports.peerHub != nil {
 		if peerHostID := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(open.Info.Label), "kongd-peer:")); peerHostID != "" {
 			// It is alive: our own session to it should not wait out a retry.
@@ -374,14 +362,11 @@ func (s *Server) endEventsStream(cl *clientState, stream *eventsStream) {
 	if cl.stream != stream {
 		return
 	}
-	rosterID := s.sharedICloudRosterIDLocked(pairedDeviceCredentialID(cl.Principal, cl.Info))
-	rosterBefore := s.pairedDeviceConnectionsLocked(rosterID)
 	cl.stream = nil
 	if s.clients[cl.ID] != cl {
 		return
 	}
 	cl.DisconnectedAt = time.Now()
-	s.broadcastPairedDeviceConnectionsChangeLocked(rosterID, rosterBefore)
 	s.failClientCommandsLocked(cl.ID)
 	s.broadcastAllLocked("client_changed", s.clientSummaryLocked(cl))
 }
@@ -404,15 +389,12 @@ func (s *Server) closeClient(cl *clientState) {
 // removeClientLocked unregisters a client and returns its events stream for
 // the caller to end once s.mu is released.
 func (s *Server) removeClientLocked(cl *clientState) *eventsStream {
-	rosterID := s.sharedICloudRosterIDLocked(pairedDeviceCredentialID(cl.Principal, cl.Info))
-	rosterBefore := s.pairedDeviceConnectionsLocked(rosterID)
 	stream := cl.stream
 	cl.stream = nil
 	delete(s.clients, cl.ID)
 	if len(s.clients) == 0 {
 		s.lifecycle.emptySince = time.Now()
 	}
-	s.broadcastPairedDeviceConnectionsChangeLocked(rosterID, rosterBefore)
 	s.failClientCommandsLocked(cl.ID)
 	s.broadcastAllLocked("client_left", map[string]any{"client_id": cl.ID})
 	return stream
@@ -503,28 +485,48 @@ func (s *Server) connectedClientsLocked() []*clientState {
 	return out
 }
 
-// effectivePrincipalForRequest enforces the two-tier cross-hop privilege boundary:
-// any forwarded request executes strictly as PrincipalExternal, never inheriting
-// local same-UID peer_credentials on the target host (even over SSH unix forwarding).
-func effectivePrincipalForRequest(connPrincipal kongproto.Principal, forwarded bool) kongproto.Principal {
+// effectivePrincipalForRequest enforces the cross-hop boundary: a forwarded
+// request never runs as the person at this computer, even when it arrived on
+// the local socket over SSH. It runs as the device that forwarded it, which
+// admitted the original caller under the same rule (docs/specs/devices.md
+// 2.5); a request forwarded over the local socket runs as this device.
+func (s *Server) effectivePrincipalForRequest(connPrincipal kongproto.Principal, forwarded bool) kongproto.Principal {
 	if !forwarded {
 		return connPrincipal
 	}
-	pairedID := connPrincipal.PairedClientID
-	if pairedID == "" {
-		pairedID = "mesh:forwarded"
+	out := kongproto.Principal{
+		Kind:      kongproto.PrincipalKindExternal,
+		Admission: kongproto.AdmissionAnonymous,
+		Transport: "mesh_forward",
+		Path:      "mesh_forward",
+		Display:   connPrincipal.Display,
 	}
-	return kongproto.Principal{
-		Kind:           kongproto.PrincipalKindExternal,
-		Admission:      kongproto.AdmissionPairedBearer,
-		Transport:      "mesh_forward",
-		Path:           "mesh_forward",
-		Display:        connPrincipal.Display,
-		PairedClientID: pairedID,
+	switch {
+	case principalDeviceKey(connPrincipal) != "":
+		out.Admission = kongproto.AdmissionDevice
+		out.DeviceKey = principalDeviceKey(connPrincipal)
+	case isPrincipalLocal(connPrincipal):
+		out.Admission = kongproto.AdmissionDevice
+		out.DeviceKey = s.devicesList().snapshot().Self
+	case connPrincipal.Admission == kongproto.AdmissionTailscale:
+		out.Admission = kongproto.AdmissionTailscale
+		out.TailnetLogin = connPrincipal.TailnetLogin
+		out.TailnetUserID = connPrincipal.TailnetUserID
 	}
+	return out
 }
 
 func (s *Server) logEventsFailure(p kongproto.Principal, stage, reason string) {
 	fields := controlConnectionFields(p, stage, reason)
 	logServerDiagnostic(s.logger, "control_rpc", "events_failed", fields)
+}
+
+// boundedAppInstanceID keeps an app instance ID a client sent when it is
+// short and printable, and drops it otherwise.
+func boundedAppInstanceID(id string) string {
+	const maxAppInstanceIDBytes = 128
+	if len(id) > maxAppInstanceIDBytes || strings.ContainsFunc(id, unicode.IsControl) {
+		return ""
+	}
+	return strings.TrimSpace(id)
 }

@@ -15,7 +15,7 @@ import (
 
 func (s *Server) registerTranslationMethods() {
 	s.RegisterMethod("plugin.translation.models", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing translation models requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.TranslationModelsInput
@@ -40,7 +40,7 @@ func (s *Server) registerTranslationMethods() {
 	})
 
 	s.RegisterMethod("plugin.translation.test", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Testing translation backend requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.TranslationTestInput
@@ -84,7 +84,7 @@ func (s *Server) registerTranslationMethods() {
 	})
 
 	s.RegisterMethod("plugin.translation.cancel_item", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Canceling a translation requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.TranslationCancelInput
@@ -95,21 +95,21 @@ func (s *Server) registerTranslationMethods() {
 	})
 
 	s.RegisterMethod("plugin.translation.cache.stats", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading translation cache stats requires an authenticated owner or paired device.")
 		}
 		return kongrpc.TranslationCacheStatsOutput{Entries: s.translator.cacheCount()}, nil
 	})
 
 	s.RegisterMethod("plugin.translation.cache.clear", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Clearing translation cache requires an authenticated owner or paired device.")
 		}
 		return kongrpc.TranslationCacheClearOutput{Cleared: s.translator.clearCache()}, nil
 	})
 
 	s.RegisterMethod("plugin.translation.translate", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Translating text requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.MeshTranslateInvokeInput
@@ -154,7 +154,7 @@ func (s *Server) registerTranslationMethods() {
 	})
 
 	s.RegisterMethod("mesh.translate.invoke", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Mesh translation invoke requires an authenticated mesh peer.")
 		}
 		backend := kongproto.ResolveTranslationBackend(s.RedactedNodeConfig())
@@ -280,7 +280,7 @@ func (tp *translatePlugin) executeLocal(ctx context.Context, in kongrpc.MeshTran
 }
 
 func (s *Server) handleRetranslateItem(p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canManageDevice(p) {
+	if !isYourDevice(p) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating an item requires an authenticated owner or paired device.")
 	}
 	var in kongrpc.TranslationRetranslateInput
@@ -303,7 +303,7 @@ func (s *Server) handleRetranslateItem(p kongproto.Principal, payload json.RawMe
 }
 
 func (s *Server) handleRetranslateRequest(p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-	if !canManageDevice(p) {
+	if !isYourDevice(p) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating a request requires an authenticated owner or paired device.")
 	}
 	var in kongrpc.TranslationRetranslateRequestInput

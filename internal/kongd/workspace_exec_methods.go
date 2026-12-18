@@ -36,7 +36,7 @@ func (s *Server) registerWorkspaceExecMethods() {
 }
 
 func (s *Server) authorizeWorkspaceAction(ctx context.Context, p kongproto.Principal, auth kongproto.WSFSAuth, minWriteSeq uint64, requireWrite bool) (*wsfs.Lease, *kongproto.APIError) {
-	if !canManageDevice(p) {
+	if !isYourDevice(p) {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "workspace operation requires authenticated owner or paired device")
 	}
 	store, apiErr := s.wsfsStore()

@@ -14,10 +14,11 @@ import (
 	"kong/internal/kongrpc"
 )
 
-// The card names the device key and the link's local addresses; a pairing
-// code carries it, the exchange returns it, and a paired device on the link
-// handler is an external principal: it may change settings (and sees the
-// new card pushed with a later time) but may not stop the server or build.
+// The card names the device key and the link's local addresses; a join
+// link carries it, and one of the user's devices on the link handler is an
+// external principal: it may change settings (and sees the new card pushed
+// with a later time) but may not stop the server or rebuild Kong, which stay
+// with the person at the computer.
 func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 	srv, _, _ := startLinkedTestServer(t, daemonctl.Config{})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -39,38 +40,28 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 		t.Fatalf("unexpected NodeCard capabilities/channels: %+v", st.NodeCard)
 	}
 
-	var pairInfo kongproto.PairingInfo
-	if err := localCli.Call(ctx, "management.pairing.create", nil, &pairInfo); err != nil {
-		t.Fatalf("management.pairing.create: %v", err)
+	var code kongproto.DevicesCode
+	if err := localCli.Call(ctx, kongproto.DevicesCodeMethod, nil, &code); err != nil {
+		t.Fatalf("devices.code: %v", err)
 	}
-	if pairInfo.Bundle.Card == nil || pairInfo.Bundle.Card.DeviceKey() != st.NodeCard.DeviceKey() {
-		t.Fatalf("expected NodeCard inside PairingBundle, got %+v", pairInfo.Bundle)
-	}
-	parsedBundle, err := kongrpc.ParsePairingCode(pairInfo.Code)
-	if err != nil || parsedBundle.Card == nil {
-		t.Fatalf("ParsePairingCode failed: err=%v bundle=%+v", err, parsedBundle)
+	target, _, err := kongproto.DevicesJoinInput{Link: code.Link}.Resolve()
+	if err != nil || target.DeviceKey() != st.NodeCard.DeviceKey() || target.HostID != st.HostID {
+		t.Fatalf("join link card = %+v err=%v, want this device's card", target, err)
 	}
 
-	// The handler every link stream is served by.
-	linkSrv := httptest.NewServer(srv.remoteServeHandler(srv.authorizeLinkRequest))
+	// The handler every link stream is served by, for an iPad that joined.
+	ipadKey := testDeviceKey(0x46)
+	srv.devicesList().add(ipadKey, "iPad Pro", "ipados", kongproto.DeviceAddedCode)
+	linkSrv := httptest.NewServer(srv.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
+		return srv.linkPrincipal(kongproto.Principal{Transport: "link", Path: "lan", Display: "lan", RemoteAddr: "p2p://" + ipadKey}, ipadKey), nil
+	}))
 	defer linkSrv.Close()
-	exResp, err := http.Post(linkSrv.URL+"/api/pair/exchange", "application/json",
-		strings.NewReader(`{"token":"`+parsedBundle.Token+`","label":"iPad Pro"}`))
-	if err != nil {
-		t.Fatalf("POST /api/pair/exchange: %v", err)
-	}
-	var ex kongproto.PairExchangeResult
-	_ = json.NewDecoder(exResp.Body).Decode(&ex)
-	exResp.Body.Close()
-	if exResp.StatusCode != http.StatusOK || ex.AccessToken == "" || ex.Card.HostID != st.HostID || ex.Card.DeviceKey() != st.NodeCard.DeviceKey() {
-		t.Fatalf("exchange = %d %+v, want a token and this device's card", exResp.StatusCode, ex)
-	}
 
 	nodeCardEvents := make(chan kongproto.NodeCard, 4)
 	extCli, extBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
-		Config:      daemonctl.Config{StateDir: t.TempDir()},
-		Endpoint:    linkSrv.URL,
-		BearerToken: ex.AccessToken,
+		Config:   daemonctl.Config{StateDir: t.TempDir()},
+		Endpoint: linkSrv.URL,
+
 		ClientLabel: "iPad Pro",
 		ClientKind:  "ios",
 		OnEvent: func(ev kongrpc.SequencedEvent) {
@@ -86,7 +77,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("Connect as the paired device: %v", err)
+		t.Fatalf("Connect as the iPad: %v", err)
 	}
 	defer extCli.Close(ctx)
 	if extBoot.ServerStatus.You == nil || extBoot.ServerStatus.You.Kind != kongproto.PrincipalKindExternal {
@@ -119,7 +110,6 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 
 	hc, baseURL := extCli.HTTPClient(3 * time.Second)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/ping", nil)
-	req.Header.Set("Authorization", "Bearer "+ex.AccessToken)
 	resp, err := hc.Do(req)
 	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 /api/ping, got resp=%+v err=%v", resp, err)

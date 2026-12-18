@@ -171,3 +171,95 @@ func (m *devicesModule) entryFor(key string) (kongproto.DeviceEntry, bool) {
 	e, ok := m.entries[key]
 	return e, ok
 }
+
+// A removed device its account still vouches for comes back with Add back
+// and no code; another needs a code.
+func TestDevicesAddBackNeedsTheAccount(t *testing.T) {
+	s := openDevicesTestServer(t, "dev")
+	list := s.devicesList()
+	phone, stranger := testDeviceKey(0x81), testDeviceKey(0x82)
+	list.addByAccount(phone, "iPhone", "ios", kongproto.DeviceAddedICloud)
+	if _, err := list.remove(phone); err != nil {
+		t.Fatal(err)
+	}
+	list.addByAccount(phone, "iPhone", "ios", kongproto.DeviceAddedICloud)
+	if list.isMember(phone) {
+		t.Fatal("the account brought a removed device back by itself")
+	}
+
+	add := func(device string) (kongproto.DevicesChangeOutput, *kongproto.APIError) {
+		raw, _ := json.Marshal(kongproto.DevicesAddInput{Device: device})
+		out, apiErr := s.goMethods[kongproto.DevicesAddMethod].handler(context.Background(), localTestPrincipal(), raw)
+		if apiErr != nil {
+			return kongproto.DevicesChangeOutput{}, apiErr
+		}
+		return out.(kongproto.DevicesChangeOutput), nil
+	}
+	out, apiErr := add(phone)
+	if apiErr != nil || !list.isMember(phone) || out.Device.AddedVia != kongproto.DeviceAddedICloud || out.Device.Name != "iPhone" {
+		t.Fatalf("add back = %+v, %v", out.Device, apiErr)
+	}
+	if _, apiErr := add(stranger); apiErr == nil || list.isMember(stranger) {
+		t.Fatal("a device no account vouches for was added without a code")
+	}
+}
+
+// TestDeviceNameIsOneNameEverywhere holds that a device has one name: a
+// rename in the list relabels the computer this device keeps a record for,
+// naming that computer in the app renames it in the list, and a device that
+// joins leaves the name given to its computer here alone.
+func TestDeviceNameIsOneNameEverywhere(t *testing.T) {
+	dev := openDevicesTestServer(t, "dev")
+	game := openDevicesTestServer(t, "game")
+	dev.transports.hosts = newHostStoreWithDB(dev.cfg.StateDir, dev.db)
+	dev.RegisterMethod("hosts.put", dev.handleHostsPut)
+	gameKey := game.selfDeviceKey()
+	if _, _, _, err := dev.transports.hosts.put(kongproto.HostRecord{Label: "Studio Mac", Endpoints: []string{kongproto.FormatIrohP2PEndpoint(gameKey)}}); err != nil {
+		t.Fatal(err)
+	}
+	record := func() kongproto.HostRecord {
+		t.Helper()
+		out, err := dev.transports.hosts.list()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range out.Hosts {
+			if recordDeviceKey(r) == gameKey {
+				return r
+			}
+		}
+		t.Fatal("no record for game")
+		return kongproto.HostRecord{}
+	}
+
+	// It joins with its own name; the name given here stays.
+	dev.devicesList().add(gameKey, "game", selfDeviceKind(), kongproto.DeviceAddedCode)
+	if got := record().Label; got != "Studio Mac" {
+		t.Fatalf("a join relabeled the computer to %q", got)
+	}
+
+	// Renamed on another device: the record here follows.
+	syncLists(t, dev, game)
+	if _, err := game.devicesList().rename(gameKey, "game-room"); err != nil {
+		t.Fatal(err)
+	}
+	syncLists(t, game, dev)
+	if got := record().Label; got != "game-room" {
+		t.Fatalf("record label = %q after a rename elsewhere", got)
+	}
+
+	// Named in the app here: the list follows and carries it to the others.
+	rec := record()
+	rec.Label = "Studio"
+	raw, _ := json.Marshal(kongproto.HostsPutInput{Host: rec})
+	if _, apiErr := dev.goMethods["hosts.put"].handler(context.Background(), localTestPrincipal(), raw); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if e, _ := dev.devicesList().entryFor(gameKey); e.Name != "Studio" {
+		t.Fatalf("list name = %q after naming the computer", e.Name)
+	}
+	syncLists(t, dev, game)
+	if e, _ := game.devicesList().entryFor(gameKey); e.Name != "Studio" {
+		t.Fatalf("the name did not reach the device: %q", e.Name)
+	}
+}

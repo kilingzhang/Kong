@@ -134,8 +134,6 @@ func (s *screenAppProcess) handle(e screenapp.Event) {
 			a.shell().SyncTrayMenu()
 		}
 		a.invalidateAllWindows()
-	case e.Kind == screenapp.EventPairedHost && e.Host != nil:
-		host.PersistPairedHost(*e.Host)
 	case e.Kind == screenapp.EventHostPrefs && e.Host != nil:
 		host.SaveHostRemoteDesktopPrefs(*e.Host)
 	case e.Kind == screenapp.EventPrefs && e.Prefs != nil:

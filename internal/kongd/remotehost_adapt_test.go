@@ -72,8 +72,6 @@ func TestRemoteHostHighPresetLiftedTo4K(t *testing.T) {
 
 func TestRemoteHostManagerSetStreamLimitsMultiViewerAndDebounce(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_1", "MacBook 1", true, false)
-	env.addDevice("dd_2", "MacBook 2", true, false)
 
 	adapt := &fakeAdaptBackend{fakeRemoteHostBackend: env.backend}
 	env.mgr.env.Backend = adapt
@@ -215,7 +213,6 @@ func (b *gatedLimitBackend) SetStreamLimits(_ context.Context, encoderID string,
 
 func TestRemoteHostLimitsRecordedBeforeEncoderStartReachFirstFrame(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_1", "MacBook 1", true, false)
 	gated := &gatedLimitBackend{fakeRemoteHostBackend: env.backend, release: make(chan struct{})}
 	env.mgr.env.Backend = gated
 
@@ -344,7 +341,6 @@ func TestRemoteHostViewerTelemetryPiggybackOnlyWhenRequested(t *testing.T) {
 
 func TestRemoteHostManagerStopWithEmptyLeaseCallsReleaseInput(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_ctrl", "Controller", true, true)
 	adapt := &fakeAdaptBackend{fakeRemoteHostBackend: env.backend}
 	env.mgr.env.Backend = adapt
 
@@ -384,7 +380,6 @@ func TestRemoteHostViewerPreferenceLimitsHotSwitch(t *testing.T) {
 	sWS := kongrpc.NewWSConn(sConn, bufio.NewReader(sConn), false, kongproto.RemoteHostProtocol, false, 1<<20, kongproto.Principal{})
 
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_pref", "MacBook Pro", true, false)
 	adapt := &fakeAdaptBackend{fakeRemoteHostBackend: env.backend}
 	env.mgr.env.Backend = adapt
 
@@ -472,7 +467,6 @@ func (b *blockingInputBackend) SendInput(ctx context.Context, events []kongproto
 
 func TestRemoteHostViewerPreferenceLimitsClearUsesPresetBitrate(t *testing.T) {
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_clear_preset", "MacBook Pro", true, false)
 	adapt := &fakeAdaptBackend{fakeRemoteHostBackend: env.backend}
 	env.mgr.env.Backend = adapt
 
@@ -528,7 +522,6 @@ func TestRemoteHostReadLoopPingNotBlockedBySlowInput(t *testing.T) {
 	sWS := kongrpc.NewWSConn(sConn, bufio.NewReader(sConn), false, kongproto.RemoteHostProtocol, false, 1<<20, kongproto.Principal{})
 
 	env := newRemoteHostTestEnv(t, true)
-	env.addDevice("dd_slow_in", "MacBook Pro", true, true)
 	blocking := &blockingInputBackend{
 		fakeAdaptBackend: &fakeAdaptBackend{fakeRemoteHostBackend: env.backend},
 		entered:          make(chan struct{}),

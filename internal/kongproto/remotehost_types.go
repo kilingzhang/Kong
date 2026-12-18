@@ -25,30 +25,29 @@ const (
 
 // RemoteHost-specific error codes (spec §11).
 const (
-	ErrCodePermissionRequired      = "permission_required"
-	ErrCodePermissionDenied        = "permission_denied"
-	ErrCodePermissionNeedsRestart  = "permission_needs_restart"
-	ErrCodeLocalActionRequired     = "local_action_required"
-	ErrCodeScreenLocked            = "screen_locked"
-	ErrCodeSecureInputActive       = "secure_input_active"
-	ErrCodeSessionLimit            = "session_limit"
-	ErrCodeRemoteDisabled          = "remote_disabled"
-	ErrCodeDesktopIdentityRequired = "desktop_identity_required"
-	ErrCodeIndicatorUnavailable    = "indicator_unavailable"
-	ErrCodeInvalidTicket           = "invalid_ticket"
-	ErrCodeSessionExpired          = "session_expired"
-	ErrCodeTargetReadOnly          = "target_read_only"
-	ErrCodeControlLeaseRequired    = "control_lease_required"
-	ErrCodeControlLeaseConflict    = "control_lease_conflict"
-	ErrCodeTargetNotFound          = "target_not_found"
-	ErrCodeRemoteHostUnsupported   = "unsupported"
+	ErrCodePermissionRequired     = "permission_required"
+	ErrCodePermissionDenied       = "permission_denied"
+	ErrCodePermissionNeedsRestart = "permission_needs_restart"
+	ErrCodeLocalActionRequired    = "local_action_required"
+	ErrCodeScreenLocked           = "screen_locked"
+	ErrCodeSecureInputActive      = "secure_input_active"
+	ErrCodeSessionLimit           = "session_limit"
+	ErrCodeRemoteDisabled         = "remote_disabled"
+	ErrCodeIndicatorUnavailable   = "indicator_unavailable"
+	ErrCodeInvalidTicket          = "invalid_ticket"
+	ErrCodeSessionExpired         = "session_expired"
+	ErrCodeTargetReadOnly         = "target_read_only"
+	ErrCodeControlLeaseRequired   = "control_lease_required"
+	ErrCodeControlLeaseConflict   = "control_lease_conflict"
+	ErrCodeTargetNotFound         = "target_not_found"
+	ErrCodeRemoteHostUnsupported  = "unsupported"
 )
 
 // remoteHostErrorStatus maps a remoteHost error code to its HTTP/RPC status.
 func RemoteHostErrorStatus(code string) int {
 	switch code {
 	case ErrCodePermissionRequired, ErrCodePermissionDenied, ErrCodeLocalActionRequired,
-		ErrCodeRemoteDisabled, ErrCodeDesktopIdentityRequired, ErrCodeInvalidTicket,
+		ErrCodeRemoteDisabled, ErrCodeNotInDevices, ErrCodeInvalidTicket,
 		ErrCodeControlLeaseRequired:
 		return 403
 	case ErrCodePermissionNeedsRestart, ErrCodeScreenLocked, ErrCodeSecureInputActive,
@@ -425,14 +424,14 @@ type RemoteHostPromptInfo struct {
 // RemoteHostAuditRecord is one line of remotehost-audit.jsonl. It never carries pixel
 // data, input text, clipboard content, credentials, tickets or stream URLs.
 type RemoteHostAuditRecord struct {
-	TS              string `json:"ts"`
-	Event           string `json:"event"`
-	PrincipalKind   string `json:"principal_kind"`
-	DesktopDeviceID string `json:"desktop_device_id,omitempty"`
-	SessionID       string `json:"session_id,omitempty"`
-	Target          string `json:"target,omitempty"`
-	Result          string `json:"result"`
-	Detail          string `json:"detail,omitempty"`
+	TS            string `json:"ts"`
+	Event         string `json:"event"`
+	PrincipalKind string `json:"principal_kind"`
+	DeviceKey     string `json:"device_key,omitempty"`
+	SessionID     string `json:"session_id,omitempty"`
+	Target        string `json:"target,omitempty"`
+	Result        string `json:"result"`
+	Detail        string `json:"detail,omitempty"`
 }
 
 // RemoteHostFrameHeader is the JSON header of one binary media frame.
@@ -479,9 +478,9 @@ type RemoteHostStatus struct {
 	ScreenSharingEnabled  bool                      `json:"screen_sharing_enabled"`
 	PreLoginInstalled     bool                      `json:"prelogin_installed"`
 	ActiveSessions        int                       `json:"active_sessions"`
-	DesktopDeviceID       string                    `json:"desktop_device_id,omitempty"`
-	RemoteScreenView      bool                      `json:"remote_screen_view"`
-	RemoteDesktopControl  bool                      `json:"remote_desktop_control"`
+	// RemoteDesktopControl reports whether the caller may view and control
+	// this screen: the local app and every one of the user's devices.
+	RemoteDesktopControl bool `json:"remote_desktop_control"`
 }
 
 // RemoteHostStartResult is the capture.start response.

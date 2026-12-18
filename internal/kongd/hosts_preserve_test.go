@@ -18,16 +18,12 @@ func TestResolveHostSelectorUsesDeviceKey(t *testing.T) {
 	dir := t.TempDir()
 	hs := newHostStore(dir)
 	key, ep := testKeyEndpoint("a1")
-	const (
-		token = "host-scoped-token"
-		label = "p2p-peer"
-	)
+	const label = "p2p-peer"
 	saved, _, _, err := hs.put(kongproto.HostRecord{
 		HostID:    "hostid:0123456789abcdef0123456789abcdef",
 		Label:     label,
 		Endpoints: []string{ep},
-		Token:     token,
-	}, true)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,12 +32,12 @@ func TestResolveHostSelectorUsesDeviceKey(t *testing.T) {
 	}
 
 	for _, selector := range []string{label, saved.ID, saved.HostID} {
-		endpoint, gotToken, _, err := ResolveHostSelector(dir, selector)
+		endpoint, _, err := ResolveHostSelector(dir, selector)
 		if err != nil {
 			t.Fatalf("resolve %q: %v", selector, err)
 		}
-		if endpoint != ep || gotToken != token {
-			t.Fatalf("resolve %q = %q token_present=%v", selector, endpoint, gotToken != "")
+		if endpoint != ep {
+			t.Fatalf("resolve %q = %q", selector, endpoint)
 		}
 	}
 }
@@ -49,7 +45,7 @@ func TestResolveHostSelectorUsesDeviceKey(t *testing.T) {
 func TestHostStoreRejectsEndpointsOtherThanDeviceAndSSH(t *testing.T) {
 	hs := newHostStore(t.TempDir())
 	for _, ep := range []string{"https://10.0.0.8:8421", "tcp://10.0.0.8:9000", "relay://peer", "p2p://hostid:abc"} {
-		if _, _, _, err := hs.put(kongproto.HostRecord{Label: "peer", Endpoints: []string{ep}}, true); err == nil {
+		if _, _, _, err := hs.put(kongproto.HostRecord{Label: "peer", Endpoints: []string{ep}}); err == nil {
 			t.Fatalf("host store accepted the endpoint %q", ep)
 		}
 	}
@@ -63,9 +59,8 @@ func TestHostStorePreservesUserEditsAgainstAutoSync(t *testing.T) {
 		HostID:    "peer-game",
 		Label:     "kong-game",
 		Endpoints: []string{ep},
-		Token:     "tok",
 		Source:    "icloud",
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("seed put: %v", err)
 	}
@@ -76,12 +71,12 @@ func TestHostStorePreservesUserEditsAgainstAutoSync(t *testing.T) {
 		Label:     "game",
 		Endpoints: []string{ep},
 		Disabled:  true,
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("edit put: %v", err)
 	}
-	if edited.Label != "game" || edited.Source != "icloud" || edited.Token != "tok" {
-		t.Fatalf("edit lost the label, source or token: %+v", edited)
+	if edited.Label != "game" || edited.Source != "icloud" {
+		t.Fatalf("edit lost the label or source: %+v", edited)
 	}
 
 	// A background iCloud upsert only knows HostID and the remote label.
@@ -89,9 +84,8 @@ func TestHostStorePreservesUserEditsAgainstAutoSync(t *testing.T) {
 		HostID:    "peer-game",
 		Label:     "kong-game",
 		Endpoints: []string{ep, "ssh://dev@game"},
-		Token:     "tok",
 		Source:    "icloud",
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("auto sync put: %v", err)
 	}
@@ -108,19 +102,12 @@ func TestHostStorePreservesUserEditsAgainstAutoSync(t *testing.T) {
 		t.Fatalf("unexpected endpoints after sync: %+v", synced.Endpoints)
 	}
 
-	out, err := hs.list(true)
+	out, err := hs.list()
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
 	if len(out.Hosts) != 1 {
 		t.Fatalf("expected automatic sync to update in place, got %+v", out.Hosts)
-	}
-	public, err := hs.list(false)
-	if err != nil {
-		t.Fatalf("public list: %v", err)
-	}
-	if public.Hosts[0].Token != "" {
-		t.Fatalf("public host list leaked the token: %+v", public.Hosts[0])
 	}
 }
 
@@ -132,7 +119,7 @@ func TestHostStoreManualPutPreservesUserSource(t *testing.T) {
 	seeded, _, _, err := hs.put(kongproto.HostRecord{
 		Label:     "GPU Rig",
 		Endpoints: []string{ep},
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("seed put: %v", err)
 	}
@@ -140,7 +127,7 @@ func TestHostStoreManualPutPreservesUserSource(t *testing.T) {
 		ID:        seeded.ID,
 		Label:     "Renamed GPU",
 		Endpoints: []string{ep},
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("override put: %v", err)
 	}
@@ -170,7 +157,7 @@ func TestHostStorePreservesRemoteDesktopModeAndAllowsAppleShareOnly(t *testing.T
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAppleShare,
 		AppleShareAddr:    "10.0.0.42:5900",
 		AppleShareUser:    "dev",
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("apple-only put failed: %v", err)
 	}
@@ -183,7 +170,7 @@ func TestHostStorePreservesRemoteDesktopModeAndAllowsAppleShareOnly(t *testing.T
 		ID:        saved.ID,
 		Label:     "Mac mini",
 		Endpoints: []string{ep},
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("partial put failed: %v", err)
 	}
@@ -197,7 +184,7 @@ func TestHostStorePreservesRemoteDesktopModeAndAllowsAppleShareOnly(t *testing.T
 		Label:             "Mac mini",
 		Endpoints:         []string{ep},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeKong,
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("explicit kong mode put failed: %v", err)
 	}
@@ -210,7 +197,7 @@ func TestHostStorePreservesRemoteDesktopModeAndAllowsAppleShareOnly(t *testing.T
 		Label:             "Mac mini",
 		Endpoints:         []string{ep},
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAuto,
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("explicit auto mode put failed: %v", err)
 	}
@@ -254,9 +241,9 @@ func TestReconcileICloudPeersPreservesUserSettings(t *testing.T) {
 	}
 
 	changed, list1 := hs.reconcileICloudPeers([]applecloud.CloudNodeEntry{
-		{HostID: card1.HostID, NodeCardJSON: marshalCard(card1), AccessToken: "tok-1"},
-		{HostID: card2.HostID, NodeCardJSON: marshalCard(card2), AccessToken: "tok-2"},
-	}, "hostid:self", nil)
+		{HostID: card1.HostID, NodeCardJSON: marshalCard(card1)},
+		{HostID: card2.HostID, NodeCardJSON: marshalCard(card2)},
+	}, "hostid:self")
 	if !changed || len(list1.Hosts) != 2 {
 		t.Fatalf("initial reconcile failed: changed=%v hosts=%+v", changed, list1.Hosts)
 	}
@@ -285,7 +272,7 @@ func TestReconcileICloudPeersPreservesUserSettings(t *testing.T) {
 		RemoteDesktopMode: kongproto.RemoteDesktopModeAppleShare,
 		AppleShareAddr:    "10.0.0.42:5900",
 		AppleShareUser:    "dev",
-	}, true)
+	})
 	if err != nil {
 		t.Fatalf("user edit put failed: %v", err)
 	}
@@ -295,9 +282,9 @@ func TestReconcileICloudPeersPreservesUserSettings(t *testing.T) {
 
 	// Re-running reconcile with unchanged cards must report changed=false and keep every edit.
 	changedAgain, _ := hs.reconcileICloudPeers([]applecloud.CloudNodeEntry{
-		{HostID: card1.HostID, NodeCardJSON: marshalCard(card1), AccessToken: "tok-1"},
-		{HostID: card2.HostID, NodeCardJSON: marshalCard(card2), AccessToken: "tok-2"},
-	}, "hostid:self", nil)
+		{HostID: card1.HostID, NodeCardJSON: marshalCard(card1)},
+		{HostID: card2.HostID, NodeCardJSON: marshalCard(card2)},
+	}, "hostid:self")
 	if changedAgain {
 		t.Fatal("expected reconcile with unchanged cards to report changed=false")
 	}
@@ -311,14 +298,14 @@ func TestReconcileICloudPeersPreservesUserSettings(t *testing.T) {
 	card2Renamed = card2Renamed.Normalized()
 
 	changedUpdate, _ := hs.reconcileICloudPeers([]applecloud.CloudNodeEntry{
-		{HostID: card1Updated.HostID, NodeCardJSON: marshalCard(card1Updated), AccessToken: "tok-1"},
-		{HostID: card2Renamed.HostID, NodeCardJSON: marshalCard(card2Renamed), AccessToken: "tok-2"},
-	}, "hostid:self", nil)
+		{HostID: card1Updated.HostID, NodeCardJSON: marshalCard(card1Updated)},
+		{HostID: card2Renamed.HostID, NodeCardJSON: marshalCard(card2Renamed)},
+	}, "hostid:self")
 	if !changedUpdate {
 		t.Fatal("expected reconcile after road/label change to report changed=true")
 	}
 
-	listed, err := hs.list(true)
+	listed, err := hs.list()
 	if err != nil {
 		t.Fatalf("hs.list: %v", err)
 	}

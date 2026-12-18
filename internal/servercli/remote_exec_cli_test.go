@@ -222,33 +222,6 @@ func TestRemoteExecUsageErrorsDoNotConnect(t *testing.T) {
 	}
 }
 
-func TestRemoteTrustUsageErrorsDoNotConnect(t *testing.T) {
-	stateDir := filepath.Join(t.TempDir(), "no-server-here")
-	for _, args := range [][]string{
-		{"trust", "--help"},
-		{"trust", "-h"},
-		{"untrust", "--help"},
-	} {
-		var out, errOut bytes.Buffer
-		code := dispatchRemoteGroupWithIO(cliTarget{stateDir: stateDir}, args, &out, &errOut)
-		if code != remoteExitOK || !strings.Contains(out.String(), "remote trust [--list]") || errOut.Len() != 0 {
-			t.Errorf("%v: help must print the trust usage to stdout and exit 0, got code=%d err=%q", args, code, errOut.String())
-		}
-	}
-	for _, args := range [][]string{
-		{"trust", "--bogus"},
-		{"untrust"},
-		{"untrust", "a", "b"},
-		{"untrust", "--list"},
-	} {
-		var out, errOut bytes.Buffer
-		code := dispatchRemoteGroupWithIO(cliTarget{stateDir: stateDir}, args, &out, &errOut)
-		if code != remoteExitUsage || !strings.Contains(errOut.String(), "remote trust [--list]") || out.Len() != 0 {
-			t.Errorf("%v: a usage error must print the trust usage to stderr and exit 2, got code=%d out=%q", args, code, out.String())
-		}
-	}
-}
-
 // remoteExecTestKongd boots an isolated in-process kongd with its device
 // link running on local addresses only, the way another Kong device is
 // reached, and returns its state dir and card.
@@ -349,21 +322,16 @@ func TestRemoteExecCLIRunsOnAnotherKongdDevice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status B: %v", err)
 	}
-	// Pair the two devices the way the Kong mesh does: each holds a host
-	// record and a token minted by the other device.
-	pairDevices := func(local *kongrpc.Client, peerID, label, peerHostID string, peerCard kongproto.NodeCard, mintOn *kongrpc.Client) {
+	// Each device keeps a record of the other under a name, then B joins
+	// A's devices with the link A shows.
+	saveRecord := func(local *kongrpc.Client, peerID, label, peerHostID string, peerCard kongproto.NodeCard) {
 		t.Helper()
-		token, _, err := mintOn.MintPairedClient(ctx, "Mesh Peer "+peerID)
-		if err != nil {
-			t.Fatalf("mint token on %s: %v", peerID, err)
-		}
 		put, err := local.PutHost(ctx, kongproto.HostRecord{
 			ID:        peerID,
 			HostID:    peerHostID,
 			Label:     label,
 			Endpoints: []string{kongproto.FormatIrohP2PEndpoint(peerCard.DeviceKey())},
 			Card:      &peerCard,
-			Token:     token,
 		})
 		if err != nil {
 			t.Fatalf("put host %s: %v", peerID, err)
@@ -372,8 +340,15 @@ func TestRemoteExecCLIRunsOnAnotherKongdDevice(t *testing.T) {
 			t.Fatalf("host record %s was not stored as sent: %+v", peerID, put.Host)
 		}
 	}
-	pairDevices(cliA, "host:peer-b", "kong-b", statusB.HostID, cardB, cliB)
-	pairDevices(cliB, "host:peer-a", "kong-a", statusA.HostID, cardA, cliA)
+	saveRecord(cliA, "host:peer-b", "kong-b", statusB.HostID, cardB)
+	saveRecord(cliB, "host:peer-a", "kong-a", statusA.HostID, cardA)
+	joinCode, err := cliA.DevicesCode(ctx)
+	if err != nil {
+		t.Fatalf("devices code on A: %v", err)
+	}
+	if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: joinCode.Link}); err != nil {
+		t.Fatalf("B joins A: %v", err)
+	}
 	for _, probe := range []struct {
 		cli    *kongrpc.Client
 		peerID string
@@ -447,39 +422,5 @@ func TestRemoteExecCLIRunsOnAnotherKongdDevice(t *testing.T) {
 	code, out, errOut = remoteExecRunCLI(t, dirA, nil, "exec", "--server", "no-such-device", "--", "true")
 	if code != remoteExitUsage || !strings.Contains(errOut, "is not a known Kong device") {
 		t.Fatalf("unknown device: code=%d out=%q err=%q", code, out, errOut)
-	}
-
-	// Trust is managed on the device that will run the commands.
-	code, out, errOut = remoteExecRunCLI(t, dirB, nil, "trust", "--list")
-	if code != 0 || !strings.Contains(out, "No device is trusted") {
-		t.Fatalf("trust --list: code=%d out=%q err=%q", code, out, errOut)
-	}
-	code, out, errOut = remoteExecRunCLI(t, dirB, nil, "trust", "no-such-device")
-	if code != remoteExitUsage || !strings.Contains(errOut, "is not a known Kong device") {
-		t.Fatalf("trust unknown device: code=%d out=%q err=%q", code, out, errOut)
-	}
-	code, out, errOut = remoteExecRunCLI(t, dirB, nil, "trust", "kong-a")
-	if code != 0 || !strings.Contains(out, "is now allowed to run commands on this device") {
-		t.Fatalf("trust: code=%d out=%q err=%q", code, out, errOut)
-	}
-	code, out, errOut = remoteExecRunCLI(t, dirB, nil, "trust", "--json")
-	var trusted remoteTrustCLIOutput
-	if err := json.Unmarshal([]byte(out), &trusted); err != nil || code != 0 {
-		t.Fatalf("trust --json: code=%d out=%q err=%q (%v)", code, out, errOut, err)
-	}
-	if len(trusted.TrustedHosts) != 1 || trusted.TrustedHosts[0] != statusA.HostID {
-		t.Fatalf("expected device A to be trusted by its host ID, got %+v", trusted)
-	}
-	code, out, errOut = remoteExecRunCLI(t, dirB, nil, "untrust", "kong-a")
-	if code != 0 || !strings.Contains(out, "is no longer allowed to run commands on this device") {
-		t.Fatalf("untrust: code=%d out=%q err=%q", code, out, errOut)
-	}
-	code, out, errOut = remoteExecRunCLI(t, dirB, nil, "trust", "--list")
-	if code != 0 || !strings.Contains(out, "No device is trusted") {
-		t.Fatalf("trust --list after untrust: code=%d out=%q err=%q", code, out, errOut)
-	}
-	code, _, errOut = remoteExecRunCLI(t, dirB, nil, "untrust")
-	if code != remoteExitUsage {
-		t.Fatalf("untrust without a device: code=%d err=%q", code, errOut)
 	}
 }

@@ -51,7 +51,6 @@ func defaultServerSettingsForHostname(rawHost string) kongproto.ServerSettings {
 		TailscaleEnabled: true,
 		TailscaleMode:    "auto",
 		Serve:            true,
-		RestrictAccount:  true,
 		Hostname:         hostname,
 		ControlURL:       "https://controlplane.tailscale.com",
 	}
@@ -235,15 +234,6 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"error": "Sign out before changing the control server."})
 		return
 	}
-	if len(network.Tags) > 0 || v.AdvertiseTags != "" {
-		if v.RestrictAccount && !v.AllowTailnetMembers {
-			v.AllowTailnetMembers = true
-		}
-		v.RestrictAccount = false
-	}
-	if v.RestrictAccount {
-		v.AllowTailnetMembers = false
-	}
 	savedNC, ncChanged, err := s.saveNetworkSettings(v)
 	if err != nil {
 		writeJSON(w, 500, map[string]string{"error": err.Error()})
@@ -263,9 +253,6 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s.reconcileLinksAndAddresses()
 	probe := s.probeStatus()
 	s.mu.Lock()
-	if s.network.IrohEndpointID == "" {
-		s.transports.pairing.cancel()
-	}
 	if ncChanged {
 		s.broadcastAllLocked("node_config_changed", savedNC)
 	}
@@ -604,30 +591,9 @@ func isPrincipalLocal(p kongproto.Principal) bool {
 	return sameUserManagement(p) || p.Transport == "internal"
 }
 
-func isPrincipalExternal(p kongproto.Principal) bool {
-	switch accessSourceOf(p) {
-	case accessPaired, accessTailscale:
-		return true
-	default:
-		return false
-	}
-}
-
-// canManageDevice reports whether p is an authenticated local, paired or
-// Tailscale-identified caller. The trust source table lives in
-// access_policy.go so every caller uses the same classification.
-func canManageDevice(p kongproto.Principal) bool {
-	switch accessSourceOf(p) {
-	case accessLocal, accessPaired, accessTailscale:
-		return true
-	default:
-		return false
-	}
-}
-
 func (s *Server) networkForCallerLocked(p *kongproto.Principal) kongproto.NetworkStatus {
 	n := s.network
-	if p == nil || !canManageDevice(*p) {
+	if p == nil || !isYourDevice(*p) {
 		n.AuthURL = ""
 	}
 	return n
@@ -672,16 +638,14 @@ func (s *Server) dispatchManagement(ctx context.Context, caller *clientState, p 
 	if caller == nil {
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Management requires an active control session.")
 	}
-	localOnly := method == "management.pairing.mint" ||
-		method == "management.pairing.update" ||
-		method == "management.client.preferences" ||
+	localOnly := method == "management.client.preferences" ||
 		method == "management.command.ack"
 	if localOnly {
 		if !sameUserManagement(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Management requires a same-user Unix peer.")
 		}
-	} else if !canManageDevice(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Device management requires a local owner or paired device.")
+	} else if !isYourDevice(p) {
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Only your devices can manage this device.")
 	}
 	var handler http.HandlerFunc
 	verb := "POST"
@@ -697,22 +661,6 @@ func (s *Server) dispatchManagement(ctx context.Context, caller *clientState, p 
 		handler = s.handleNetworkLogout
 	case "management.network.rename":
 		handler = s.handleNetworkRename
-	case "management.pairing.create":
-		handler = s.handlePairing
-	case "management.pairing.cancel":
-		handler = s.handlePairing
-		verb = "DELETE"
-	case "management.pairing.list":
-		handler = s.handlePairedClients
-		verb = "GET"
-	case "management.pairing.update":
-		handler = s.handlePairedClients
-		verb = http.MethodPatch
-	case "management.pairing.mint":
-		handler = s.handlePairedClients
-	case "management.pairing.revoke":
-		handler = s.handlePairedClients
-		verb = "DELETE"
 	case "management.client.preferences":
 		handler = s.handleClientPreferences
 		verb = "PUT"

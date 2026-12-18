@@ -25,7 +25,7 @@ func TestForwardedReplyPassesThroughCompressed(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	_, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	turns := make([]string, 4000)
 	for i := range turns {
@@ -42,10 +42,7 @@ func TestForwardedReplyPassesThroughCompressed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cliB.Close(context.Background()) })
-	tok, _, err := cliB.MintPairedClient(ctx, "Server A")
-	if err != nil {
-		t.Fatal(err)
-	}
+	makeTestDevices(t, srvA, srvB)
 	sockA := filepath.Join(dirA, "s.sock")
 	cliA, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{StateDir: dirA, SocketPath: sockA, Endpoint: "unix://" + sockA}})
 	if err != nil {
@@ -54,7 +51,7 @@ func TestForwardedReplyPassesThroughCompressed(t *testing.T) {
 	t.Cleanup(func() { cliA.Close(context.Background()) })
 	const peerID = "host:node-b"
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: kongproto.HostRecord{
-		ID: peerID, Label: "Peer B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB, Token: tok,
+		ID: peerID, Label: "Peer B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB,
 	}}); err != nil {
 		t.Fatal(err)
 	}

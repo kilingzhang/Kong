@@ -14,7 +14,7 @@ import (
 
 func (s *Server) registerSSHMethods() {
 	s.RegisterMethod("ssh.agents.list", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting SSH agents requires an authenticated device.")
 		}
 		var in kongrpc.SSHAgentsListInput
@@ -29,7 +29,7 @@ func (s *Server) registerSSHMethods() {
 	})
 
 	s.RegisterMethod("ssh.config.hosts", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting ~/.ssh/config requires an authenticated device.")
 		}
 		var in kongrpc.SSHConfigHostsInput
@@ -47,7 +47,7 @@ func (s *Server) registerSSHMethods() {
 	})
 
 	s.RegisterMethod("ssh.config.capabilities", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting OpenSSH capabilities requires an authenticated device.")
 		}
 		var in kongrpc.SSHConfigCapabilitiesInput
@@ -59,7 +59,7 @@ func (s *Server) registerSSHMethods() {
 	})
 
 	s.RegisterMethod("ssh.config.set_term_guard", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Modifying ~/.ssh/config requires an authenticated device.")
 		}
 		var in kongrpc.SSHSetTermGuardInput

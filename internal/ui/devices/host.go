@@ -24,12 +24,11 @@ import (
 
 const localServerID = kit.LocalServerID
 
-// RemoteHostStore abstracts put/list/remove/pair/discover RPCs on a connected node.
+// RemoteHostStore abstracts put/list/remove/discover RPCs on a connected node.
 type RemoteHostStore interface {
 	PutHost(context.Context, kongproto.HostRecord) (kongproto.HostsPutOutput, error)
 	ListHosts(context.Context) (kongproto.HostsListOutput, error)
 	RemoveHost(context.Context, string, string) (kongproto.HostsRemoveOutput, error)
-	PairHost(context.Context, kongproto.HostsPairInput) (kongproto.HostsPutOutput, error)
 	DiscoverHosts(context.Context) (kongproto.HostsDiscoverOutput, error)
 }
 
@@ -60,7 +59,6 @@ type RemoteDeviceSnapshot struct {
 	ServerID       string
 	Status         kongproto.ServerStatus
 	Draft          kongproto.ServerSettings
-	PairedClients  []kongproto.PairedClientSummary
 	LastErr        string
 	LastErrScope   string
 	Busy           bool
@@ -86,9 +84,10 @@ type RemoteConnInfo struct {
 	Connecting  bool
 	Connected   bool
 	Installing  bool
-	AuthFailed  bool
-	Pinging     bool
-	AuthErr     string
+	// Refused is set while the computer does not count this device among
+	// the user's devices.
+	Refused bool
+	Pinging bool
 	// LinkState is the state of the link to the computer ("up",
 	// "connecting", "restarting", "update_required", "down"); LinkPath is
 	// the path its traffic takes ("lan", "direct", "tailnet", "relay", "ssh", or
@@ -139,7 +138,6 @@ type CloudRegistryHost struct {
 	Endpoints       []string
 	IrohRelayURLs   []string
 	IrohDirectAddrs []string
-	Token           string
 	Card            kongproto.NodeCard
 }
 
@@ -188,7 +186,7 @@ type Host interface {
 	TargetSupportsSSHOutbound(serverID string) bool
 	TargetSupportsTailscale(serverID string) bool
 	CanOpenInLocalHostShell(serverID string) bool
-	CanPairServer() bool
+	CanAddDevice() bool
 	HasControlBackendFor(serverID string) bool
 	HasIngressGatewayTarget() bool
 	ServerLabel(serverID string) string
@@ -225,8 +223,9 @@ type Host interface {
 	IngressPresence() PresenceView
 	IngressGatewayDisplayLabel() string
 	IngressGatewayCandidates(tx locales.Messages) []IngressGatewayOption
-	IngressPairedClients() []kongproto.PairedClientSummary
-	SetIngressPairedClients(clients []kongproto.PairedClientSummary)
+	// Devices is the connected server's copy of the user's devices list.
+	Devices() kongproto.DevicesListOutput
+	RefreshDevicesAsync()
 	IngressSwitchState() (menuOpen, switching bool, switchErr string)
 	IngressSwitchMenuOpenPtr() *bool
 	ToggleIngressSwitchMenuOpen()
@@ -268,16 +267,11 @@ type Host interface {
 	MarkRemoteDeviceSettingsDirty(serverID string, draft kongproto.ServerSettings)
 	ApplyRemoteServerSettings(serverID string, next kongproto.ServerSettings, confirmed bool)
 	RefreshRemoteDeviceStatusAsync(serverID string, force bool)
-	RefreshRemoteDevicePairedClientsAsync(serverID string, force bool)
 	RefreshRemoteDeviceHostStatusAsync(serverID string, force bool)
-	RefreshIngressPairedClientsAsync()
-	RemoteServerCreatePairing(serverID string)
-	RemoteServerRevokePairedClient(serverID, pairedID string, confirmed bool)
 	RemoteServerSubmitTailnetSignIn(serverID, normHost, normTags, normControl, authKey string)
 	RemoteServerCancelTailscaleLogin(serverID string)
 	RemoteServerLogoutTailscale(serverID string, confirmed bool)
 	RemoteServerProbeP2P(serverID string)
-	RemoteServerSetDevicePermissions(serverID, clientID string, view, control bool)
 	OpenRemoteDesktopForHost(rec kongproto.HostRecord)
 	OpenHostWorkbench(serverID, initialKind string)
 	RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string)
@@ -296,21 +290,6 @@ type ConfirmDialogState struct {
 	ConfirmLabel  string
 	ConfirmAction func()
 	ConfirmCancel ui.Handle
-}
-
-// PairingModalState holds QR/PIN device pairing modal and local info popover state.
-type PairingModalState struct {
-	InfoOpen            bool
-	PairOpen            bool
-	PairTargetServerID  string
-	Pairing             kongproto.PairingInfo
-	QR                  *ui.Bitmap
-	PairedConfirmClient string
-	PairCopyTokenUntil  time.Time
-	PairCopyPINUntil    time.Time
-	PairTickStop        chan struct{}
-	CopiedUntil         time.Time
-	RelayCopiedUntil    time.Time
 }
 
 // P2PDiagState holds Iroh P2P diagnostics and personal relay editor state.
@@ -388,7 +367,6 @@ type RemoteHostsUIState struct {
 	EditingID        string
 	DraftLabel       string
 	DraftEndpoints   []string
-	DraftToken       string
 	DraftAgentChoice string
 	DraftCustomSock  string
 	DraftDisabled    bool
@@ -397,7 +375,6 @@ type RemoteHostsUIState struct {
 	AppleShare       RemoteHostAppleShareDraft
 	SSHImport        RemoteSSHImportModalState
 	Disc             RemoteDiscoveryScanState
-	PinCloud         RemotePinCloudModalState
 }
 
 // RemoteHostAppleShareDraft holds editable Apple Screen Sharing preferences in the host modal.
@@ -428,15 +405,6 @@ type RemoteDiscoveryScanState struct {
 	Discovered       []kongproto.DiscoveredHost
 	DiscoverErr      string
 	DiscoverTimedOut bool
-}
-
-// RemotePinCloudModalState holds PIN pairing and iCloud transport import dialog state.
-type RemotePinCloudModalState struct {
-	PinModalOpen   bool
-	PinModalTarget kongproto.DiscoveredHost
-	PinModalInput  string
-	PinModalSaving bool
-	PinModalErr    string
 }
 
 // RemoteFolderPickerState holds remote directory browser state.
@@ -507,18 +475,21 @@ type MediaLinkInfo struct {
 	LossPct       float64
 }
 
-// Controller owns all Devices, Mesh, P2P, Pairing, Tailscale, Remote Host, Folder Picker, and SSH Prompt UI state.
+// Controller owns all Devices, Mesh, P2P, Tailscale, Remote Host, Folder Picker, and SSH Prompt UI state.
 type Controller struct {
 	host         Host
 	ConfirmModal ConfirmDialogState
-	PairModal    PairingModalState
-	P2PDiag      P2PDiagState
-	ConnMonitor  ConnMonitorState
-	Tailscale    TailscaleSignInState
-	RemoteHost   RemoteHostUIState
-	RemoteHosts  RemoteHostsUIState
-	FolderPicker RemoteFolderPickerState
-	SSHPrompts   SSHPromptCenter
+	AddDevice    AddDeviceState
+	Join         JoinState
+	// ServerInfoOpen shows this device's version and host ID.
+	ServerInfoOpen bool
+	P2PDiag        P2PDiagState
+	ConnMonitor    ConnMonitorState
+	Tailscale      TailscaleSignInState
+	RemoteHost     RemoteHostUIState
+	RemoteHosts    RemoteHostsUIState
+	FolderPicker   RemoteFolderPickerState
+	SSHPrompts     SSHPromptCenter
 }
 
 // New constructs a Devices UI controller bound to host.

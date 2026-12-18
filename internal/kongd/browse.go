@@ -33,7 +33,7 @@ import (
 
 func (s *Server) registerBrowseMethods() {
 	s.RegisterMethod("portfwd.listening_ports", func(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing ports requires an authenticated owner or paired device.")
 		}
 		ports := []int{}
@@ -49,7 +49,7 @@ func (s *Server) registerBrowseMethods() {
 // handleBrowseTunnelHTTP upgrades to a raw stream to ?host=&port=.
 func (s *Server) handleBrowseTunnelHTTP(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !s.checkAdmission(p) || !canManageDevice(p) {
+	if !isYourDevice(p) {
 		http.Error(w, "forbidden browse caller", http.StatusForbidden)
 		return
 	}

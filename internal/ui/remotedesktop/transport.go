@@ -15,7 +15,6 @@ import (
 
 var (
 	errRemoteDesktopNoEncryptedRoute = errors.New("remotehost: the computer has no device key")
-	errRemoteDesktopNeedsPairing     = errors.New("remotehost: bearer token required")
 )
 
 type remoteDesktopDialOptions struct {
@@ -25,9 +24,8 @@ type remoteDesktopDialOptions struct {
 	// ViaServer reaches the computer through this computer's own server,
 	// which owns the link to it (the desktop app). Otherwise the session
 	// uses the app's own link (the phone app).
-	ViaServer     bool
-	ClientLabel   string
-	PairingDevice *kongproto.PairingDeviceProof
+	ViaServer   bool
+	ClientLabel string
 }
 
 // remoteDesktopEndpoints lists how a phone session reaches rec: preferred
@@ -76,7 +74,7 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 	}
 	hostID := strings.TrimSpace(snap.ServerHostID)
 	selectedID := strings.TrimSpace(snap.Store.SelectedGatewayID())
-	var matchedID, matchedHostID, matchedLabel, matchedToken, matchedSource string
+	var matchedID, matchedHostID, matchedLabel, matchedSource string
 	var matchedEndpoints, matchedRelays, matchedDirectAddrs []string
 	var matchedCard *kongproto.NodeCard
 	var matchedMode kongproto.RemoteDesktopMode
@@ -84,7 +82,7 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 	found := false
 	setMatched := func(g gateway.BootstrapGateway) {
 		matchedID, matchedHostID, matchedLabel = g.ID, g.HostID, g.Label
-		matchedRelays, matchedToken, matchedSource = g.IrohRelayURLs, g.Token, g.Source
+		matchedRelays, matchedSource = g.IrohRelayURLs, g.Source
 		matchedEndpoints, matchedDirectAddrs, matchedCard = g.Endpoints, g.IrohDirectAddrs, g.Card
 		matchedMode, matchedAppleAddr, matchedAppleUser = g.RemoteDesktopMode, g.AppleShareAddr, g.AppleShareUser
 		found = true
@@ -131,7 +129,6 @@ func (r *Controller) mobileIngressRemoteDesktopHost() (kongproto.HostRecord, boo
 		Endpoints:         eps,
 		IrohRelayURLs:     firstNonEmptyList(matchedRelays, snap.ServerRelays),
 		IrohDirectAddrs:   slices.Clone(matchedDirectAddrs),
-		Token:             matchedToken,
 		Source:            matchedSource,
 		Card:              card,
 		RemoteDesktopMode: matchedMode,
@@ -169,13 +166,10 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 		}
 		return wantKey != "" && key != "" && wantKey == key
 	}
-	mergeFields := func(hostID, token string, relays, directAddrs, endpoints []string, card *kongproto.NodeCard) {
+	mergeFields := func(hostID string, relays, directAddrs, endpoints []string, card *kongproto.NodeCard) {
 		if strings.TrimSpace(rec.HostID) == "" && strings.TrimSpace(hostID) != "" {
 			rec.HostID = strings.TrimSpace(hostID)
 			wantHostID = rec.HostID
-		}
-		if strings.TrimSpace(rec.Token) == "" && strings.TrimSpace(token) != "" {
-			rec.Token = strings.TrimSpace(token)
 		}
 		if len(rec.IrohRelayURLs) == 0 && len(relays) > 0 {
 			rec.IrohRelayURLs = slices.Clone(relays)
@@ -212,8 +206,7 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 
 	snap := r.host.HostEnrichmentSnapshot()
 
-	// 1. Check BootstrapGatewayStore (Keychain-backed tokens on mobile). Prefer
-	// entries carrying a bearer token when multiple records match the same host.
+	// 1. Check the phone's saved computers.
 	if snap.Store != nil {
 		entries := snap.Store.List()
 		for _, g := range entries {
@@ -222,17 +215,8 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 			}
 		}
 		for _, g := range entries {
-			if strings.TrimSpace(g.Token) == "" {
-				continue
-			}
 			if matchesIdentity(g.ID, g.HostID, gatewayKey(g)) {
-				mergeFields(g.HostID, g.Token, g.IrohRelayURLs, g.IrohDirectAddrs, g.Endpoints, g.Card)
-				break
-			}
-		}
-		for _, g := range entries {
-			if matchesIdentity(g.ID, g.HostID, gatewayKey(g)) {
-				mergeFields(g.HostID, g.Token, g.IrohRelayURLs, g.IrohDirectAddrs, g.Endpoints, g.Card)
+				mergeFields(g.HostID, g.IrohRelayURLs, g.IrohDirectAddrs, g.Endpoints, g.Card)
 			}
 		}
 	}
@@ -245,7 +229,7 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 			if cardCopy.HostID != "" || cardCopy.DeviceKey() != "" {
 				cardPtr = &cardCopy
 			}
-			mergeFields(entry.HostID, entry.Token, entry.IrohRelayURLs, entry.IrohDirectAddrs, entry.Endpoints, cardPtr)
+			mergeFields(entry.HostID, entry.IrohRelayURLs, entry.IrohDirectAddrs, entry.Endpoints, cardPtr)
 		}
 	}
 
@@ -253,19 +237,26 @@ func (r *Controller) enrichRemoteDesktopHostRecord(rec kongproto.HostRecord) kon
 	for _, h := range snap.GatewayHosts {
 		if matchesIdentity(h.ID, h.HostID, recordKey(h)) {
 			mergePrefs(h.RemoteDesktopMode, h.AppleShareAddr, h.AppleShareUser)
-			mergeFields(h.HostID, h.Token, h.IrohRelayURLs, h.IrohDirectAddrs, h.Endpoints, h.Card)
+			mergeFields(h.HostID, h.IrohRelayURLs, h.IrohDirectAddrs, h.Endpoints, h.Card)
 		}
 	}
 	return rec
 }
 
-// persistRemoteDesktopPairedHost stores a newly paired Remote Desktop bearer
-// token through Host so subsequent Remote Desktop sessions connect without re-pairing.
-func (r *Controller) persistRemoteDesktopPairedHost(rec kongproto.HostRecord) {
-	if r == nil || strings.TrimSpace(rec.Token) == "" {
-		return
+func (r *Controller) remoteHostRecord(hostID string) kongproto.HostRecord {
+	want := strings.TrimSpace(hostID)
+	if ingress, ok := r.mobileIngressRemoteDesktopHost(); ok {
+		if (want != "" && strings.EqualFold(strings.TrimSpace(ingress.HostID), want)) ||
+			(want != "" && strings.EqualFold(strings.TrimSpace(ingress.ID), want)) {
+			return ingress
+		}
 	}
-	r.host.PersistPairedHost(rec)
+	for _, rec := range r.host.RemoteHostsSnapshot() {
+		if strings.EqualFold(strings.TrimSpace(rec.HostID), want) || strings.EqualFold(strings.TrimSpace(rec.ID), want) {
+			return r.enrichRemoteDesktopHostRecord(rec)
+		}
+	}
+	return r.enrichRemoteDesktopHostRecord(kongproto.HostRecord{HostID: hostID, ID: hostID})
 }
 
 // dialRemoteDesktopControl opens the control session remote desktop streams
@@ -291,10 +282,6 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 	if len(candidates) == 0 {
 		return nil, errRemoteDesktopNoEncryptedRoute
 	}
-	bearerToken := strings.TrimSpace(opts.Record.Token)
-	if bearerToken == "" {
-		return nil, errRemoteDesktopNeedsPairing
-	}
 	card := kongproto.NodeCardFromHostRecord(opts.Record)
 	var lastErr error
 	for _, ep := range candidates {
@@ -302,17 +289,15 @@ func dialRemoteDesktopControl(ctx context.Context, opts remoteDesktopDialOptions
 			Config:        daemonctl.Config{StateDir: opts.StateDir},
 			Endpoint:      ep,
 			HostLabel:     opts.Record.Label,
-			Card:          &card,
-			BearerToken:   bearerToken,
-			ClientLabel:   opts.ClientLabel,
-			PairingDevice: opts.PairingDevice,
-			ClientKind:    "app",
+			Card:        &card,
+			ClientLabel: opts.ClientLabel,
+			ClientKind:  "app",
 		})
 		if err == nil {
 			return client, nil
 		}
 		lastErr = err
-		if remoteDesktopLooksUnauthorized(err) || ctx.Err() != nil {
+		if remoteDesktopIsNotYours(err) || ctx.Err() != nil {
 			return nil, err
 		}
 	}

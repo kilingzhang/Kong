@@ -258,8 +258,8 @@ func (s *Server) registerCoreModulesAndDevices(db *kongdb.DB, resolved daemonctl
 			srv.registerSessionCapabilityHandlers()
 			return nil
 		}, nil),
-		newRemoteExecModule(s),
-		newDevicesModule(s),
+		newFuncServerModule("remote_exec", func(srv *Server) error { srv.registerRemoteExecMethods(); return nil }, nil),
+		s.devicesList(),
 	} {
 		_ = s.RegisterModule(mod)
 	}
@@ -380,7 +380,6 @@ func (s *Server) initNetworkServices(resolved daemonctl.Config, logger *log.Logg
 	s.network.State = "disabled"
 	s.transports.links = newLinkService(s)
 	s.transports.tailnet = newTailnetService(s)
-	s.transports.pairing = newPairingService(s.cfg.StateDir)
 	remoteHostEnv := kongproto.RemoteHostEnvironment{}
 	if s.deps.RemoteHostEnv != nil {
 		remoteHostEnv = *s.deps.RemoteHostEnv
@@ -405,7 +404,6 @@ func (s *Server) initNetworkServices(resolved daemonctl.Config, logger *log.Logg
 		Env:             remoteHostEnv,
 		Logger:          logger,
 		LocalUIVerifier: localUIVerifier,
-		DeviceLookup:    s.transports.pairing.pairedCredentialByID,
 	})
 	if err != nil {
 		return err

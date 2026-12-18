@@ -42,7 +42,7 @@ func TestMountSetupResultText(t *testing.T) {
 	if !strings.Contains(got, "Mac mini") || !strings.Contains(got, unreachable.Error()) {
 		t.Fatalf("an unreachable device must be named with its reason: %q", got)
 	}
-	if got := MountSetupResultText(tx, "", unreachable, kongproto.WSFSOpenSettingsOutput{}); !strings.Contains(got, tx.DevicesPairedUnnamed()) {
+	if got := MountSetupResultText(tx, "", unreachable, kongproto.WSFSOpenSettingsOutput{}); !strings.Contains(got, tx.DevicesUnnamed()) {
 		t.Fatalf("a device without a name needs the placeholder name: %q", got)
 	}
 }

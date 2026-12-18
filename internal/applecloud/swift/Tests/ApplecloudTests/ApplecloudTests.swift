@@ -7,7 +7,6 @@ final class ApplecloudTests: XCTestCase {
         CachedMeshNodeRecord(
             hostID: hostID,
             nodeCardJSON: #"{"version":1,"host_id":"\#(hostID)","label":"\#(label)"}"#,
-            accessToken: "tok-\(hostID)",
             updatedAtMs: updatedAtMs
         )
     }
@@ -160,7 +159,6 @@ final class ApplecloudTests: XCTestCase {
         let item = CachedMeshNodeRecord(
             hostID: "hostid:mac-studio",
             nodeCardJSON: #"{"version":1,"host_id":"hostid:mac-studio","label":"Mac Studio"}"#,
-            accessToken: "secret-bearer-token",
             updatedAtMs: 1700000000123
         )
         rec["payload"] = try JSONEncoder().encode(item) as CKRecordValue
@@ -168,8 +166,23 @@ final class ApplecloudTests: XCTestCase {
         let decoded = decodeMeshNodeRecord(rec)
         XCTAssertNotNil(decoded)
         XCTAssertEqual(decoded?.hostID, "hostid:mac-studio")
-        XCTAssertEqual(decoded?.accessToken, "secret-bearer-token")
         XCTAssertEqual(decoded?.updatedAtMs, 1700000000123)
+    }
+
+    // A record an older build wrote still carries its access token; the card
+    // is read and the token is not kept.
+    func testDecodeMeshNodeRecordReadsOlderPayloadWithAccessToken() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "KongMesh", ownerName: CKCurrentUserDefaultName)
+        let recID = CKRecord.ID(recordName: "hostid:mac-studio", zoneID: zoneID)
+        let rec = CKRecord(recordType: "KongMeshItem", recordID: recID)
+        rec["kind"] = "node_card" as CKRecordValue
+        let older = #"{"hostID":"hostid:mac-studio","nodeCardJSON":"{\"version\":1}","accessToken":"secret-bearer-token","updatedAtMs":1700000000123}"#
+        rec["payload"] = Data(older.utf8) as CKRecordValue
+
+        let decoded = try XCTUnwrap(decodeMeshNodeRecord(rec))
+        XCTAssertEqual(decoded.hostID, "hostid:mac-studio")
+        let reencoded = String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self)
+        XCTAssertFalse(reencoded.contains("secret-bearer-token"))
     }
 
     func testAccountScopeCacheKeepsCloudKitScopeAcrossTransientOutage() async {

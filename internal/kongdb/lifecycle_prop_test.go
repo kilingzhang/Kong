@@ -63,14 +63,29 @@ func dumpSchema(t propTB, db *DB) []string {
 	return out
 }
 
-// seedLegacyDatabase writes a schema-version-1 kong.db holding paired devices,
+// seedLegacyDatabase writes a schema-version-1 kong.db holding pairings,
 // the shape that existed before the pairing_device_key column was added.
 func seedLegacyDatabase(t propTB, path string, ids []string) {
 	t.Helper()
 	legacy, err := sql.Open("sqlite", buildSQLiteDSN(path))
 	expectOK(t, err, "open legacy database")
 	defer legacy.Close()
-	_, err = legacy.Exec(schemaV1DDL + `INSERT INTO schema_migrations VALUES (1, 1);`)
+	// Schema v1 as it was released, with the pairing table v9 dropped.
+	_, err = legacy.Exec(schemaV1DDL + `
+		CREATE TABLE paired_devices (
+			id              TEXT PRIMARY KEY,
+			token_sha256    TEXT NOT NULL UNIQUE,
+			token_plaintext TEXT NOT NULL DEFAULT '',
+			kind            TEXT NOT NULL CHECK (kind IN ('icloud', 'paired')),
+			device_id       TEXT NOT NULL DEFAULT '',
+			label           TEXT NOT NULL,
+			screen_view     INTEGER NOT NULL DEFAULT 0,
+			desktop_control INTEGER NOT NULL DEFAULT 0,
+			authz_version   INTEGER NOT NULL DEFAULT 1,
+			created_at_ms   INTEGER NOT NULL,
+			last_seen_at_ms INTEGER NOT NULL DEFAULT 0
+		);
+		INSERT INTO schema_migrations VALUES (1, 1);`)
 	expectOK(t, err, "create legacy schema")
 	for i, id := range ids {
 		_, err = legacy.Exec(`INSERT INTO paired_devices (id, token_sha256, kind, label, screen_view, desktop_control, created_at_ms)
@@ -86,9 +101,7 @@ func scatterWrites(rt *rapid.T, db *DB) {
 	for _, d := range rapid.SliceOfN(genPeerDraw(), 0, 3).Draw(rt, "peers") {
 		_ = db.UpsertPeerNode(d.row)
 	}
-	for _, d := range rapid.SliceOfN(genPairedDraw(), 0, 3).Draw(rt, "devices") {
-		_ = db.UpsertPairedDevice(d.row)
-	}
+	_ = db.SaveDevices(rapid.SliceOfN(genDeviceRow(), 0, 3).Draw(rt, "devices"))
 	_ = db.SaveAgentStore(genAgentState().Draw(rt, "agent_state"))
 	for _, d := range rapid.SliceOfN(genDraft(), 0, 3).Draw(rt, "drafts") {
 		_ = db.PutDraft(d)
@@ -105,9 +118,9 @@ func scatterWrites(rt *rapid.T, db *DB) {
 // TestProp_ReopenPreservesSchemaAndData: closing every handle and opening the
 // database again changes neither the schema, nor the recorded migrations, nor a
 // single stored row, however often it is repeated. Half the runs start from a
-// schema-version-1 file: the upgrade keeps every existing pairing (with an
-// empty device key rather than a guessed one), lands on CurrentSchemaVersion,
-// and is not applied a second time.
+// schema-version-1 file: the upgrade drops its pairings without guessing a
+// device for them, lands on CurrentSchemaVersion, and is not applied a second
+// time.
 func TestProp_ReopenPreservesSchemaAndData(t *testing.T) {
 	root := t.TempDir()
 	run := 0
@@ -124,9 +137,14 @@ func TestProp_ReopenPreservesSchemaAndData(t *testing.T) {
 		db, err := Open(path)
 		expectOK(rt, err, "Open")
 		if legacy {
-			got := countRows(rt, db, `SELECT COUNT(*) FROM paired_devices WHERE pairing_device_key = '' AND screen_view = 1`)
-			if got != len(legacyIDs) {
-				rt.Fatalf("upgrade kept %d of %d legacy pairings", got, len(legacyIDs))
+			// The upgrade carries a pairing into the devices list only by its
+			// device key, which a schema-version-1 pairing never held, and
+			// drops the pairing table.
+			if n := countRows(rt, db, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'paired_devices'`); n != 0 {
+				rt.Fatalf("paired_devices survived the upgrade")
+			}
+			if n := countRows(rt, db, `SELECT COUNT(*) FROM devices`); n != 0 {
+				rt.Fatalf("upgrade guessed %d devices from pairings without a device key", n)
 			}
 		}
 		if v := countRows(rt, db, `SELECT MAX(version) FROM schema_migrations`); v != CurrentSchemaVersion {
@@ -494,4 +512,22 @@ func TestProof_MobileStubMirrorsDesktopAPI(t *testing.T) {
 			}
 		}
 	}
+}
+
+// genDeviceRow draws an entry of the devices list over two keys, so saves
+// collide.
+func genDeviceRow() *rapid.Generator[DeviceRow] {
+	return rapid.Custom(func(t *rapid.T) DeviceRow {
+		key := rapid.SampledFrom([]string{strings.Repeat("a", 64), strings.Repeat("b", 64)}).Draw(t, "key")
+		return DeviceRow{
+			Key:       key,
+			Name:      genEdgeText().Draw(t, "name"),
+			Kind:      rapid.SampledFrom([]string{"", "macos", "ios"}).Draw(t, "kind"),
+			InfoAtMs:  genStampMs().Draw(t, "info_at"),
+			Removed:   rapid.Bool().Draw(t, "removed"),
+			AddedVia:  rapid.SampledFrom([]string{"", "self", "code", "icloud"}).Draw(t, "via"),
+			StateAtMs: genStampMs().Draw(t, "state_at"),
+			ChangedBy: key,
+		}
+	})
 }

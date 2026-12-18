@@ -175,12 +175,12 @@ func TestDevicePlacementIgnoresLocalizedPlaceholderLabels(t *testing.T) {
 	tester := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
 			RenderDevicePlacement(c, "placement", Colors(false), tx, &state, DevicePlacementOptions{
-				HostLabel:       tx.DevicesPairedUnnamed(),
+				HostLabel:       tx.DevicesUnnamed(),
 				HideLocalDevice: true,
 			})
 		})
 	}, 360, 556)
-	if tester.HasText(tx.DevicesPairedUnnamed()) {
+	if tester.HasText(tx.DevicesUnnamed()) {
 		t.Fatalf("placeholder label must not render as a device name; texts=%v", tester.Texts())
 	}
 	if !tester.HasText(tx.DevicePlacementAutomatic()) {

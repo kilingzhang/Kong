@@ -183,7 +183,7 @@ func (g *Manager) DisconnectServerClient() {
 	g.srv.ConnLife.StopRequested = true
 	g.StopLocalServerSupervisor()
 	g.srv.Connecting = false
-	g.host.StopPairCountdownLocked()
+	g.host.CloseAddDeviceLocked()
 	g.FinishLocalConnectWait(nil)
 	client := g.ActiveKongdClient()
 	g.srv.Client = nil

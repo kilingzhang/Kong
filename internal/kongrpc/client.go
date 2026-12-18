@@ -47,7 +47,6 @@ type ClientOptions struct {
 	SSHAgent       string
 	AskpassHandler sshaskpass.PromptHandler
 	SSHOptions     *clientSSHOptions
-	BearerToken    string
 	// Card gives the roads a p2p:// device is first dialed on when the client
 	// resolves its link itself.
 	Card      *kongproto.NodeCard
@@ -59,15 +58,14 @@ type ClientOptions struct {
 	Link meshconn.Link
 	// Node makes a node client: every request goes to this device through
 	// the server the client connects to, which must be this computer's own.
-	Node          string
-	CustomDial    func(ctx context.Context) (net.Conn, error)
-	ClientLabel   string
-	PairingDevice *kongproto.PairingDeviceProof
-	ClientKind    string // "app", "cli", "agent", "mesh_peer"
-	Actions       []string
-	AutoStart     bool
-	OnEvent       func(SequencedEvent)
-	OnPerform     func(ctx context.Context, action string, args json.RawMessage) (any, error)
+	Node        string
+	CustomDial  func(ctx context.Context) (net.Conn, error)
+	ClientLabel string
+	ClientKind  string // "app", "cli", "agent", "mesh_peer"
+	Actions     []string
+	AutoStart   bool
+	OnEvent     func(SequencedEvent)
+	OnPerform   func(ctx context.Context, action string, args json.RawMessage) (any, error)
 	// OnDisconnect reports that the events stream ended. The client reopens
 	// it by itself; OnReconnect follows when it is back.
 	OnDisconnect func(error)
@@ -247,21 +245,18 @@ func (c *Client) endpointHostHeader() string {
 	return "localhost"
 }
 
-// authHeaders returns the configured headers plus the bearer token.
+// authHeaders returns a copy of the configured headers. Devices carry no
+// credential: the link names the caller (docs/specs/devices.md 2.5).
 func (c *Client) authHeaders() http.Header {
 	c.mu.Lock()
-	tok := strings.TrimSpace(c.opts.BearerToken)
 	baseHdr := c.opts.Headers
 	c.mu.Unlock()
-	if len(baseHdr) == 0 && tok == "" {
+	if len(baseHdr) == 0 {
 		return nil
 	}
-	hdr := make(http.Header, len(baseHdr)+1)
+	hdr := make(http.Header, len(baseHdr))
 	for k, v := range baseHdr {
 		hdr[k] = append([]string(nil), v...)
-	}
-	if tok != "" && hdr.Get("Authorization") == "" {
-		hdr.Set("Authorization", "Bearer "+tok)
 	}
 	return hdr
 }

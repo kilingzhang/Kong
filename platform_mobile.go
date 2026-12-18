@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/kongrpc"
+	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 )
 
@@ -88,11 +88,11 @@ func (a *app) openMobileQRScanner() {
 			a.subsystems.qrScanner.cam = cam
 			a.subsystems.qrScanner.open = true
 			a.subsystems.qrScanner.offCode = cam.OnCode(func(code string) {
-				if _, err := kongrpc.ParsePairingCode(code); err != nil {
+				if _, err := kongproto.ParseJoinLink(code); err != nil {
 					return
 				}
 				a.closeMobileQRScanner()
-				a.subsystems.devices.PairRemoteHostFromInput(code)
+				a.subsystems.devices.JoinWithLink(code)
 			})
 			a.invalidateAllWindows()
 		})
@@ -152,10 +152,10 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p kit.Palette) {
 			})
 			ui.Text(c, tx.RemoteScanQRHint()).FontSize(12).TextColor(p.Muted)
 			services := c.Services()
-			kit.SettingsButton(c, "qr-scan-paste", p, tx.RemotePastePairing()).FillWidth().MinHeight(44).OnClick(func() {
+			kit.SettingsButton(c, "qr-scan-paste", p, tx.DevicesJoinPasteLink()).FillWidth().MinHeight(44).OnClick(func() {
 				clip := services.ReadClipboard()
 				a.closeMobileQRScanner()
-				a.subsystems.devices.PairRemoteHostFromInput(clip)
+				a.subsystems.devices.JoinWithLink(clip)
 			})
 		})
 	})

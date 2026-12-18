@@ -141,17 +141,13 @@ func TestServerTranslationPipelineOfflineClientAndMeshBorrow(t *testing.T) {
 		t.Fatalf("plugin.translation.test failed: out=%+v err=%v", testOut, err)
 	}
 
-	tokAforB, _, err := cliA.MintPairedClient(ctx, "Linux B")
-	if err != nil {
-		t.Fatalf("mint token on A: %v", err)
-	}
+	makeTestDevices(t, srvA, srvB)
 	if _, err := cliB.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
 			ID:        "host:mac-a",
 			Label:     "Mac A",
 			Endpoints: []string{deviceEndpoint(cardA)},
 			Card:      &cardA,
-			Token:     tokAforB,
 		},
 	}); err != nil {
 		t.Fatalf("B hosts.put A: %v", err)
@@ -551,20 +547,16 @@ func TestTranslationCacheReuseAcrossPathsRestartAndMeshBorrow(t *testing.T) {
 		t.Fatalf("expected retry after failure to succeed cleanly, ok=%v out=%q err=%v", okRetry, outRetry, rErr)
 	}
 
-	_, dirB, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, dirB, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	cliB := connectDir(dirB)
 	t.Cleanup(func() { cliB.Close(context.Background()) })
-	tokAforB, _, err := cliA.MintPairedClient(ctx, "Node B")
-	if err != nil {
-		t.Fatalf("mint token on A: %v", err)
-	}
+	makeTestDevices(t, srvA, srvB)
 	if _, err := cliB.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
 			ID:        "host:mac-cache-a",
 			Label:     "Mac A",
 			Endpoints: []string{deviceEndpoint(cardA)},
 			Card:      &cardA,
-			Token:     tokAforB,
 		},
 	}); err != nil {
 		t.Fatalf("B hosts.put A: %v", err)

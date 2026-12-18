@@ -8,8 +8,9 @@ import (
 	"testing"
 )
 
-// openAtSchemaV8 returns a database path whose schema stops before the
-// devices list, holding the credential rows the upgrade reads.
+// openAtSchemaV8 returns a database path in the shape schema v8 left it,
+// before the devices list replaced the credential model, holding the
+// credential rows the upgrade reads.
 func openAtSchemaV8(t *testing.T, seed string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), FileName)
@@ -20,6 +21,27 @@ func openAtSchemaV8(t *testing.T, seed string) string {
 	if _, err := db.core.sqlDB.Exec(`
 		DROP TABLE devices;
 		DELETE FROM schema_migrations WHERE version >= 9;
+		CREATE TABLE paired_devices (
+			id                 TEXT PRIMARY KEY,
+			token_sha256       TEXT NOT NULL UNIQUE,
+			token_plaintext    TEXT NOT NULL DEFAULT '',
+			kind               TEXT NOT NULL CHECK (kind IN ('icloud', 'paired')),
+			device_id          TEXT NOT NULL DEFAULT '',
+			label              TEXT NOT NULL,
+			screen_view        INTEGER NOT NULL DEFAULT 0,
+			desktop_control    INTEGER NOT NULL DEFAULT 0,
+			authz_version      INTEGER NOT NULL DEFAULT 1,
+			created_at_ms      INTEGER NOT NULL,
+			last_seen_at_ms    INTEGER NOT NULL DEFAULT 0,
+			pairing_device_key TEXT NOT NULL DEFAULT '',
+			remote_exec        INTEGER NOT NULL DEFAULT 1,
+			link_endpoint      TEXT NOT NULL DEFAULT ''
+		);
+		ALTER TABLE peer_nodes ADD COLUMN access_token TEXT NOT NULL DEFAULT '';
+		ALTER TABLE peer_nodes ADD COLUMN auth_failed INTEGER NOT NULL DEFAULT 0;
+		ALTER TABLE peer_nodes ADD COLUMN auth_error TEXT NOT NULL DEFAULT '';
+		ALTER TABLE node_identity ADD COLUMN icloud_token_id TEXT NOT NULL DEFAULT '';
+		ALTER TABLE node_identity ADD COLUMN icloud_account_scope TEXT NOT NULL DEFAULT '';
 	` + seed); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +77,15 @@ func TestDevicesListUpgradeKeepsDevicesThatHadAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var tables int
+	if err := db.core.sqlDB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'paired_devices'`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("paired_devices survived the upgrade: count %d, err %v", tables, err)
+	}
+	for _, q := range []string{`SELECT access_token FROM peer_nodes`, `SELECT icloud_token_id FROM node_identity`, `SELECT icloud_account_scope FROM node_identity`} {
+		if _, err := db.core.sqlDB.Exec(q); err == nil {
+			t.Fatalf("%s still works after the upgrade", q)
+		}
+	}
 	got := map[string]DeviceRow{}
 	for _, r := range rows {
 		got[r.Key] = r
@@ -73,7 +104,7 @@ func TestDevicesListUpgradeKeepsDevicesThatHadAccess(t *testing.T) {
 		if !ok {
 			t.Fatalf("device %s missing after upgrade", k[:4])
 		}
-		if r.Name != w.name || r.Kind != w.kind || r.Removed || r.AddedVia != "upgrade" || r.StateAtMs <= 0 {
+		if r.Name != w.name || r.Kind != w.kind || r.Removed || r.AddedVia != "upgrade" || r.StateAtMs != upgradeAddedAtMs {
 			t.Fatalf("device %s = %+v, want name %q kind %q", k[:4], r, w.name, w.kind)
 		}
 	}

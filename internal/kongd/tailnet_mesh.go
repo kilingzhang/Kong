@@ -5,15 +5,13 @@ package kongd
 import (
 	"context"
 	"errors"
-	"fmt"
-	"kong/internal/kongproto"
-	"sort"
 	"strings"
 	"time"
+
+	"kong/internal/kongproto"
 )
 
 const (
-	tailscaleAutoMeshConfigKey = "tailscale_mesh_opt_out"
 	tailscaleAutoMeshOpTimeout = 10 * time.Second
 	tailscaleAutoMeshDebounce  = 200 * time.Millisecond
 	tailscaleAutoMeshMaxRetry  = 3
@@ -224,54 +222,28 @@ func (m *tailscaleMeshSync) syncOnce(ctx context.Context) (error, bool) {
 	if len(discovered) == 0 {
 		return nil, false
 	}
-	optedOut := s.tailscaleOptOutSet()
-	changed, listOut := s.transports.hosts.reconcileTailscalePeers(discovered, s.hostID, optedOut)
-	if changed {
-		s.broadcastHostsChanged(listOut)
-	}
-	if err := s.ensureTailnetTokens(ctx); err != nil {
-		return err, true
-	}
+	s.addTailnetDevices(discovered)
 	return nil, false
 }
 
-// ensureTailnetTokens asks every tailnet-introduced device this server has
-// no working token for to issue one.
-func (s *Server) ensureTailnetTokens(ctx context.Context) error {
-	out, err := s.transports.hosts.list(true)
-	if err != nil {
-		return err
-	}
-	var firstErr error
-	for _, rec := range out.Hosts {
-		if !isTailscaleAutoMeshRecord(rec) || (strings.TrimSpace(rec.Token) != "" && !rec.AuthFailed) {
+// addTailnetDevices adds the tailnet devices Tailscale shows to be the
+// user's to the user's devices, and keeps a record of how to reach each. A
+// device removed from the list stays removed: the account adds a device
+// only once.
+func (s *Server) addTailnetDevices(hosts []kongproto.DiscoveredHost) {
+	list := s.devicesList()
+	for _, h := range hosts {
+		if h.Card == nil {
 			continue
 		}
-		if _, err := s.refreshTailnetToken(ctx, rec); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		list.addByAccount(h.IrohEndpointID, h.Label, h.Card.Platform, kongproto.DeviceAddedTailscale)
 	}
-	return firstErr
-}
-
-// refreshTailnetToken asks a tailnet-introduced device for a new token over
-// its tailnet road and stores it.
-func (s *Server) refreshTailnetToken(ctx context.Context, rec kongproto.HostRecord) (string, error) {
-	if s.transports.tailnet == nil || rec.Card == nil {
-		return "", errors.New("the device has no tailnet road")
+	if s.transports.hosts == nil {
+		return
 	}
-	addrs := rec.Card.Channels.Tailscale.LinkAddrs()
-	if len(addrs) == 0 {
-		return "", errors.New("the device has no tailnet road")
-	}
-	tok, err := s.transports.tailnet.RequestToken(ctx, addrs)
-	if err != nil {
-		return "", fmt.Errorf("token from %s: %w", rec.Label, err)
-	}
-	if changed, listOut := s.transports.hosts.applyTailnetToken(rec.HostID, tok); changed {
+	if changed, listOut := s.transports.hosts.reconcileTailscalePeers(hosts, s.hostID); changed {
 		s.broadcastHostsChanged(listOut)
 	}
-	return tok, nil
 }
 
 func (s *Server) startTailscaleAutoMesh(ctx context.Context) {
@@ -326,105 +298,4 @@ func (s *Server) syncTailscaleAutoMeshNow(ctx context.Context) error {
 		return nil
 	}
 	return sync.syncNow(ctx)
-}
-
-func (s *Server) loadTailscaleOptOutsLocked() {
-	if s.meshOptOut.tsOptOutLoaded {
-		return
-	}
-	s.meshOptOut.tsOptOutLoaded = true
-	if s.meshOptOut.tsOptOut == nil {
-		s.meshOptOut.tsOptOut = make(map[string]bool)
-	}
-	if s.db == nil {
-		return
-	}
-	var ids []string
-	if _, ok, err := s.db.GetConfigJSON(tailscaleAutoMeshConfigKey, &ids); err == nil && ok {
-		for _, id := range ids {
-			if norm := strings.ToLower(strings.TrimSpace(id)); norm != "" {
-				s.meshOptOut.tsOptOut[norm] = true
-			}
-		}
-	}
-}
-
-func (s *Server) persistTailscaleOptOutsLocked() {
-	if s.db == nil {
-		return
-	}
-	if len(s.meshOptOut.tsOptOut) == 0 {
-		_ = s.db.DeleteConfig(tailscaleAutoMeshConfigKey)
-		return
-	}
-	ids := make([]string, 0, len(s.meshOptOut.tsOptOut))
-	for id := range s.meshOptOut.tsOptOut {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	_ = s.db.PutConfigJSON(tailscaleAutoMeshConfigKey, 1, s.hostID, time.Now().UnixMilli(), ids)
-}
-
-func (s *Server) tailscaleOptOutSet() map[string]bool {
-	if s == nil {
-		return nil
-	}
-	s.meshOptOut.tsOptOutMu.Lock()
-	defer s.meshOptOut.tsOptOutMu.Unlock()
-	s.loadTailscaleOptOutsLocked()
-	if len(s.meshOptOut.tsOptOut) == 0 {
-		return nil
-	}
-	cp := make(map[string]bool, len(s.meshOptOut.tsOptOut))
-	for k, v := range s.meshOptOut.tsOptOut {
-		cp[k] = v
-	}
-	return cp
-}
-
-func (s *Server) addTailscaleOptOut(hostID string) {
-	if s == nil {
-		return
-	}
-	norm := strings.ToLower(strings.TrimSpace(hostID))
-	if norm == "" {
-		return
-	}
-	s.meshOptOut.tsOptOutMu.Lock()
-	defer s.meshOptOut.tsOptOutMu.Unlock()
-	s.loadTailscaleOptOutsLocked()
-	if s.meshOptOut.tsOptOut[norm] {
-		return
-	}
-	s.meshOptOut.tsOptOut[norm] = true
-	s.persistTailscaleOptOutsLocked()
-}
-
-func (s *Server) clearTailscaleOptOut(hostID string) {
-	if s == nil {
-		return
-	}
-	norm := strings.ToLower(strings.TrimSpace(hostID))
-	if norm == "" {
-		return
-	}
-	s.meshOptOut.tsOptOutMu.Lock()
-	defer s.meshOptOut.tsOptOutMu.Unlock()
-	s.loadTailscaleOptOutsLocked()
-	if !s.meshOptOut.tsOptOut[norm] {
-		return
-	}
-	delete(s.meshOptOut.tsOptOut, norm)
-	s.persistTailscaleOptOutsLocked()
-}
-
-func (s *Server) resetTailscaleOptOuts() {
-	if s == nil {
-		return
-	}
-	s.meshOptOut.tsOptOutMu.Lock()
-	defer s.meshOptOut.tsOptOutMu.Unlock()
-	s.meshOptOut.tsOptOutLoaded = true
-	s.meshOptOut.tsOptOut = make(map[string]bool)
-	s.persistTailscaleOptOutsLocked()
 }

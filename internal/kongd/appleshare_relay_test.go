@@ -23,7 +23,7 @@ func TestAppleShareRelayReachesTheOtherMacThroughTheServer(t *testing.T) {
 	defer cancel()
 
 	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{})
-	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, _, cardB := startLinkedTestServer(t, daemonctl.Config{})
 
 	// Stands in for Screen Sharing on Mac B.
 	screen, err := net.Listen("tcp", "127.0.0.1:0")
@@ -55,17 +55,13 @@ func TestAppleShareRelayReachesTheOtherMacThroughTheServer(t *testing.T) {
 		t.Cleanup(func() { cli.Close(context.Background()) })
 		return cli
 	}
-	tokBforA, _, err := unixClient(dirB, "").MintPairedClient(ctx, "Server A")
-	if err != nil {
-		t.Fatal(err)
-	}
+	makeTestDevices(t, srvA, srvB)
 	if _, err := unixClient(dirA, "").CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
 			ID:        "host:node-b",
 			Label:     "Node B",
 			Endpoints: []string{deviceEndpoint(cardB)},
 			Card:      &cardB,
-			Token:     tokBforA,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)

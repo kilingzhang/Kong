@@ -491,7 +491,7 @@ func (ctrl *Controller) renderPickerWarnings(c *ui.Context, args panelArgs, host
 		hostID := h.ID
 		hostLbl := hostLabelByID[h.ID]
 		if hostLbl == "" {
-			hostLbl = tx.DevicesPairedUnnamed()
+			hostLbl = tx.DevicesUnnamed()
 		}
 		detail := hs.Detail
 		var names []string
@@ -612,7 +612,7 @@ func (ctrl *Controller) renderPickerGroup(
 			pending := st.pendingDeviceID == devKey
 			hostLbl := hostLabelByID[dev.HostID]
 			if hostLbl == "" {
-				hostLbl = tx.DevicesPairedUnnamed()
+				hostLbl = tx.DevicesUnnamed()
 			}
 			stateLbl := tx.DevStateStopped()
 			if dev.Booted {

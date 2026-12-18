@@ -105,7 +105,7 @@ func (s *Server) isOwnListeningPort(port int) bool {
 
 func (s *Server) registerNodeProxyMethods() {
 	s.RegisterMethod("workspace.loopback_ticket", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Issuing a loopback preview ticket requires an authenticated owner or paired device.")
 		}
 		var in kongrpc.LoopbackTicketInput
@@ -228,7 +228,7 @@ func (s *Server) handleNodeLoopbackHTTP(w http.ResponseWriter, r *http.Request) 
 // app's datagram channel).
 func (s *Server) handleMeshNodeProxyHTTP(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !s.checkAdmission(p) || !canManageDevice(p) {
+	if !isYourDevice(p) {
 		http.Error(w, "forbidden mesh proxy caller", http.StatusForbidden)
 		return
 	}

@@ -23,8 +23,6 @@ type RemoteHostManagerOptions struct {
 	Logger    *log.Logger
 	// LocalUIVerifier authenticates the signed Kong.app UI on a Unix peer.
 	LocalUIVerifier kongproto.RemoteHostLocalUIVerifier
-	// DeviceLookup resolves the current desktop credential for a device ID.
-	DeviceLookup func(string) (kongproto.PairedClientSummary, bool)
 }
 
 // remoteHostPreset is a named quality tier from spec §13.4.
@@ -205,7 +203,6 @@ type RemoteHostManager struct {
 	authz     *remoteHostAuthorizer
 	// leaseFile is the cross-endpoint exclusive control lock.
 	leaseFile               *osFileLock
-	deviceLookup            func(string) (kongproto.PairedClientSummary, bool)
 	closed                  bool
 	securityWatchCancel     context.CancelFunc
 	pendingInputReleases    []remoteHostPendingInputRelease

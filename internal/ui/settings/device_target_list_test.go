@@ -84,10 +84,10 @@ func TestNodeTargetLabelFallsBackOnlyWhenAllNamesMissing(t *testing.T) {
 
 	missingNode := kongrpc.MeshNodeSummary{ID: "host:missing", HostID: "hostid:missing", Label: "Kong"}
 	missingRec := kongproto.HostRecord{ID: "host:missing", HostID: "hostid:missing", Label: ""}
-	if got := list.nodeTargetLabel(missingNode, missingRec, true); got != tx.DevicesPairedUnnamed() {
-		t.Fatalf("nodeTargetLabel(missing) = %q, want %q", got, tx.DevicesPairedUnnamed())
+	if got := list.nodeTargetLabel(missingNode, missingRec, true); got != tx.DevicesUnnamed() {
+		t.Fatalf("nodeTargetLabel(missing) = %q, want %q", got, tx.DevicesUnnamed())
 	}
-	if got := list.hostTargetLabel(missingRec); got != tx.DevicesPairedUnnamed() {
-		t.Fatalf("hostTargetLabel(missing) = %q, want %q", got, tx.DevicesPairedUnnamed())
+	if got := list.hostTargetLabel(missingRec); got != tx.DevicesUnnamed() {
+		t.Fatalf("hostTargetLabel(missing) = %q, want %q", got, tx.DevicesUnnamed())
 	}
 }

@@ -22,10 +22,10 @@ func TestResolveHostCandidatesNamesDeviceThenSSH(t *testing.T) {
 		Channels: kongproto.NodeChannelManifest{P2P: kongproto.P2PChannelInfo{EndpointID: key}},
 	}
 	if _, err := PutHostRecordInStateDir(stateDir, kongproto.HostRecord{
-		ID:        "host:peer",
-		Label:     "peer",
-		HostID:    card.HostID,
-		Token:     "tok",
+		ID:     "host:peer",
+		Label:  "peer",
+		HostID: card.HostID,
+
 		Endpoints: []string{"ssh://dev@peer", ep},
 		Card:      &card,
 	}); err != nil {
@@ -38,8 +38,8 @@ func TestResolveHostCandidatesNamesDeviceThenSSH(t *testing.T) {
 	var eps []string
 	for _, c := range cands {
 		eps = append(eps, c.Endpoint)
-		if c.Token != "tok" || c.Card == nil || c.Card.DeviceKey() != key {
-			t.Fatalf("candidate %q lost the token or card: %+v", c.Endpoint, c)
+		if c.Card == nil || c.Card.DeviceKey() != key {
+			t.Fatalf("candidate %q lost the card: %+v", c.Endpoint, c)
 		}
 	}
 	if !slices.Equal(eps, []string{ep, "ssh://dev@peer"}) {

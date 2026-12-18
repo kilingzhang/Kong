@@ -22,7 +22,7 @@ func (s *Server) handleAppleShareRelayHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	p := principalFromContext(r.Context())
-	if !s.allows(p, capConnect) || !s.allows(p, capAppleScreenRelay) {
+	if !isYourDevice(p) {
 		http.Error(w, "forbidden screen sharing relay caller", http.StatusForbidden)
 		return
 	}
@@ -37,11 +37,11 @@ func (s *Server) handleAppleShareRelayHTTP(w http.ResponseWriter, r *http.Reques
 	}
 	if s.remoteHost != nil {
 		s.remoteHost.Audit(kongproto.RemoteHostAuditRecord{
-			Event:           "appleshare.relay",
-			PrincipalKind:   p.Kind,
-			DesktopDeviceID: p.PairedClientID,
-			Result:          result,
-			Detail:          detail,
+			Event:         "appleshare.relay",
+			PrincipalKind: p.Kind,
+			DeviceKey:     principalDeviceKey(p),
+			Result:        result,
+			Detail:        detail,
 		})
 	}
 }

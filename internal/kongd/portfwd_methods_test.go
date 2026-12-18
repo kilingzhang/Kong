@@ -72,8 +72,8 @@ func TestPortfwdTicketPolicyOwnPortSingleUseAndExpiry(t *testing.T) {
 
 	uid := os.Getuid()
 	localP := kongproto.Principal{Kind: kongproto.PrincipalKindLocal, Transport: "unix", UID: &uid}
-	pairedA := kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "dev-a"}
-	pairedB := kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: "dev-b"}
+	pairedA := deviceTestPrincipal(testDeviceKey(0x4d))
+	pairedB := deviceTestPrincipal(testDeviceKey(0x4e))
 	unverified := kongproto.Principal{Kind: "stranger"}
 
 	// 1. Unauthenticated caller cannot mint a ticket.
@@ -152,21 +152,9 @@ func TestPortfwdHTTPTunnelUpgradeHalfCloseCapTimeoutAndAudit(t *testing.T) {
 	srv, _ := newPortfwdTestServer(t, daemonctl.Config{})
 	targetPort, _ := startEchoTCPServer(t)
 
-	sumA, err := srv.transports.pairing.create(testPairingCard("Host"), fullDeviceGrants())
-	if err != nil {
-		t.Fatalf("create pairing: %v", err)
-	}
-	tokA, _, _, err := srv.transports.pairing.exchangeSummary(sumA.Bundle.Token, "Client A", nil, "")
-	if err != nil {
-		t.Fatalf("exchangeSummary A: %v", err)
-	}
-	credA, ok := srv.transports.pairing.markAuthenticated(tokA)
-	if !ok {
-		t.Fatal("markAuthenticated A failed")
-	}
-	pA := kongproto.Principal{Kind: kongproto.PrincipalKindExternal, Admission: kongproto.AdmissionPairedBearer, PairedClientID: credA.ID}
+	pA := deviceTestPrincipal(testDeviceKey(0x4f))
 
-	// Serve via pairing_remote_serve.go's remoteServeHandler.
+	// Serve through the link handler.
 	httpSrv := httptest.NewServer(srv.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
 		return pA, nil
 	}))
@@ -184,7 +172,7 @@ func TestPortfwdHTTPTunnelUpgradeHalfCloseCapTimeoutAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hdr := http.Header{"Authorization": []string{"Bearer " + tokA}}
+	hdr := http.Header{}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	tunnelPath := "/api/portfwd/tunnel?ticket=" + tkt.Ticket + "&target_host=127.0.0.1&target_port=" + strconv.Itoa(targetPort)
@@ -299,7 +287,7 @@ func TestPortfwdMeshProxyAllowlistAndSingleHopForwarding(t *testing.T) {
 
 	// Two servers: ingress A reaches target B over the device link.
 	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{})
-	_, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, _, cardB := startLinkedTestServer(t, daemonctl.Config{})
 
 	connectUnix := func(dir string) *kongrpc.Client {
 		sock := filepath.Join(dir, "s.sock")
@@ -314,16 +302,8 @@ func TestPortfwdMeshProxyAllowlistAndSingleHopForwarding(t *testing.T) {
 		return cli
 	}
 	unixA := connectUnix(dirA)
-	unixB := connectUnix(dirB)
 
-	tokBforA, _, err := unixB.MintPairedClient(ctx, "Server A")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tokClientA, _, err := unixA.MintPairedClient(ctx, "Client")
-	if err != nil {
-		t.Fatal(err)
-	}
+	makeTestDevices(t, srvA, srvB)
 
 	if _, err := unixA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{
 		Host: kongproto.HostRecord{
@@ -331,7 +311,6 @@ func TestPortfwdMeshProxyAllowlistAndSingleHopForwarding(t *testing.T) {
 			Label:     "Node B",
 			Endpoints: []string{deviceEndpoint(cardB)},
 			Card:      &cardB,
-			Token:     tokBforA,
 		},
 	}); err != nil {
 		t.Fatalf("hosts.put B on A: %v", err)
@@ -354,8 +333,7 @@ func TestPortfwdMeshProxyAllowlistAndSingleHopForwarding(t *testing.T) {
 	// A paired device on Server A's link handler forwards through PeerHub
 	// single-hop (/api/mesh/node/host:node-b/api/portfwd/tunnel) to Node B.
 	remoteCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
-		Endpoint:    linkHandlerServer(t, srvA).URL,
-		BearerToken: tokClientA,
+		Endpoint: linkHandlerServer(t, srvA).URL,
 	})
 	if err != nil {
 		t.Fatalf("connect client to A LAN: %v", err)

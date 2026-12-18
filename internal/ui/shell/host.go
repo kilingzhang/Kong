@@ -126,7 +126,7 @@ type MarkdownToneColors struct {
 type TrayServerSnapshot struct {
 	Connected      bool
 	Running        bool
-	CanPairServer  bool
+	CanAddDevice   bool
 	UpdatePending  bool
 	Transition     string // "", "connecting", "busy", "stopping"
 	IsLocalUnix    bool
@@ -345,8 +345,8 @@ type Host interface {
 	MobileReadyStatus() MobileReadySnapshot
 
 	OpenMobileQRScanner()
-	PairRemoteHostFromClipboard(text string)
-	OpenAddRemoteHostModal()
+	JoinWithLink(text string)
+	OpenJoinDevices()
 	OpenProjectPicker(targetBlockID string)
 	AddProjectFromDir(dirPath string)
 	OpenProjectPickerWithDone(onDone func())
@@ -399,7 +399,7 @@ type Host interface {
 	ServerStateDir() string
 	RecoverAfterUIUpdateDrop(dropped uint64)
 	ShowDevicesSettings()
-	CreateServerPairing()
+	OpenAddDevice()
 	ConnectServerAsync()
 	ConfirmStopServer()
 	ConfirmRestartServer()

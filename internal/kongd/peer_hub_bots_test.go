@@ -24,7 +24,7 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
-	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
+	srvB, _, cardB := startLinkedTestServer(t, daemonctl.Config{ExtraListeners: []string{"tcp://127.0.0.1:0"}})
 	connect := func(dir string) *kongrpc.Client {
 		cli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{Config: daemonctl.Config{
 			StateDir: dir, SocketPath: filepath.Join(dir, "s.sock"), Endpoint: "unix://" + filepath.Join(dir, "s.sock"),
@@ -35,11 +35,8 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 		t.Cleanup(func() { cli.Close(context.Background()) })
 		return cli
 	}
-	cliA, cliB := connect(dirA), connect(dirB)
-	tokBforA, _, err := cliB.MintPairedClient(ctx, "Server A")
-	if err != nil {
-		t.Fatalf("mint token on B: %v", err)
-	}
+	cliA := connect(dirA)
+	makeTestDevices(t, srvA, srvB)
 	projB, _, err := srvB.agent.AddProject("ProjB", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +46,7 @@ func TestBotSeesAndReadsSessionsOnOtherComputers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := cliA.CallRaw(ctx, "hosts.put", kongproto.HostsPutInput{Host: kongproto.HostRecord{
-		ID: "host:node-b", Label: "Mac B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB, Token: tokBforA,
+		ID: "host:node-b", Label: "Mac B", Endpoints: []string{deviceEndpoint(cardB)}, Card: &cardB,
 	}}); err != nil {
 		t.Fatalf("A hosts.put B: %v", err)
 	}

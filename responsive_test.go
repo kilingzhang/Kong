@@ -19,7 +19,6 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/kongproto"
-	"kong/internal/kongrpc"
 	"kong/internal/ui/kit"
 )
 
@@ -732,32 +731,31 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	}
 	a.settings.Window.InWindowOpen = false
 
-	// 4. Deep link kong://pair?b=... queuing & clipboard pairing validation.
-	deepLink, err := kongrpc.EncodePairingCode(kongproto.PairingBundle{
-		Version: 2,
-		Label:   "Mac Studio",
+	// 4. Deep link kong://join?b=... queuing & clipboard link validation.
+	deepLink, err := kongproto.EncodeJoinLink(kongproto.JoinLink{
+		Version: kongproto.JoinLinkVersion,
 		Card: &kongproto.NodeCard{Label: "Mac Studio", Channels: kongproto.NodeChannelManifest{
 			P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("5a", 32)},
 		}},
-		Token: strings.Repeat("ab", 32),
+		Secret: strings.Repeat("ab", 32),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.subsystems.pendingOpenURL = ""
-	a.handleOpenURL("https://example.com/not-a-pairing-link")
+	a.handleOpenURL("https://example.com/not-a-join-link")
 	if a.subsystems.pendingOpenURL != "" {
-		t.Fatalf("unexpected pendingOpenURL for non-pairing URL: %q", a.subsystems.pendingOpenURL)
+		t.Fatalf("unexpected pendingOpenURL for a URL that is not a join link: %q", a.subsystems.pendingOpenURL)
 	}
 	a.handleOpenURL(deepLink)
 	if a.subsystems.pendingOpenURL != deepLink {
-		t.Fatalf("expected cold-start kong://pair URL queued in pendingOpenURL, got %q", a.subsystems.pendingOpenURL)
+		t.Fatalf("expected cold-start kong://join URL queued in pendingOpenURL, got %q", a.subsystems.pendingOpenURL)
 	}
-	a.subsystems.devices.RemoteHosts.EditorOpen = true
-	a.subsystems.devices.RemoteHosts.EditorErr = ""
-	a.subsystems.devices.PairRemoteHostFromInput("plain text without pairing")
-	if a.subsystems.devices.RemoteHosts.EditorErr != tx.RemoteClipboardNoPairing() {
-		t.Fatalf("expected invalid clipboard pairing message %q, got %q", tx.RemoteClipboardNoPairing(), a.subsystems.devices.RemoteHosts.EditorErr)
+	a.subsystems.devices.Join.Open = true
+	a.subsystems.devices.Join.Err = ""
+	a.subsystems.devices.JoinWithLink("plain text without a link")
+	if a.subsystems.devices.Join.Err != tx.DevicesJoinNoLink() {
+		t.Fatalf("expected invalid clipboard link message %q, got %q", tx.DevicesJoinNoLink(), a.subsystems.devices.Join.Err)
 	}
 }
 

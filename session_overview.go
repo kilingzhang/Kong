@@ -151,7 +151,7 @@ func (a *app) sessionOverviewCard(tx locales.Messages, sess agentproto.Session, 
 		project = kit.ProjectDisplayName(tx, proj)
 	}
 	serverID, _ := kit.SplitServerEntityID(sess.ID)
-	host := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), a.gwMgr().ServerLabel(serverID))
+	host := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), a.gwMgr().ServerLabel(serverID))
 	devices := a.chatCtrl().SessionDevices(tx, sess)
 	if devices.Sent() {
 		host = ""

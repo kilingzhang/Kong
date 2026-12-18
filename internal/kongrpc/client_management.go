@@ -58,40 +58,51 @@ func (c *Client) Logout(ctx context.Context) error {
 	return c.management(ctx, "network.logout", nil, nil)
 }
 
-func (c *Client) CreatePairing(ctx context.Context) (kongproto.PairingInfo, error) {
-	var out kongproto.PairingInfo
-	err := c.management(ctx, "pairing.create", nil, &out)
+// Devices returns the user's devices list as this device holds it.
+func (c *Client) Devices(ctx context.Context) (kongproto.DevicesListOutput, error) {
+	var out kongproto.DevicesListOutput
+	err := c.Call(ctx, kongproto.DevicesListMethod, nil, &out)
 	return out, err
 }
 
-func (c *Client) CancelPairing(ctx context.Context) error {
-	return c.management(ctx, "pairing.cancel", nil, nil)
+// DevicesCode opens a code for another device to join with.
+func (c *Client) DevicesCode(ctx context.Context) (kongproto.DevicesCode, error) {
+	var out kongproto.DevicesCode
+	err := c.Call(ctx, kongproto.DevicesCodeMethod, nil, &out)
+	return out, err
 }
 
-func (c *Client) ListPairedClients(ctx context.Context) ([]kongproto.PairedClientSummary, error) {
-	var out struct {
-		Clients []kongproto.PairedClientSummary `json:"clients"`
-	}
-	err := c.management(ctx, "pairing.list", nil, &out)
-	return out.Clients, err
+// DevicesCodeCancel closes the open code.
+func (c *Client) DevicesCodeCancel(ctx context.Context) error {
+	return c.Call(ctx, kongproto.DevicesCodeCancelMethod, nil, nil)
 }
 
-func (c *Client) RevokePairedClient(ctx context.Context, id string) ([]kongproto.PairedClientSummary, error) {
-	var out struct {
-		Revoked bool                            `json:"revoked"`
-		Clients []kongproto.PairedClientSummary `json:"clients"`
-	}
-	err := c.management(ctx, "pairing.revoke", map[string]string{"id": id}, &out)
-	return out.Clients, err
+// DevicesJoin makes the server join the user's devices of another device.
+func (c *Client) DevicesJoin(ctx context.Context, in kongproto.DevicesJoinInput) (kongproto.DevicesListOutput, error) {
+	var out kongproto.DevicesListOutput
+	err := c.Call(ctx, kongproto.DevicesJoinMethod, in, &out)
+	return out, err
 }
 
-func (c *Client) MintPairedClient(ctx context.Context, label string) (string, kongproto.PairedClientSummary, error) {
-	var out struct {
-		Token  string                        `json:"token"`
-		Client kongproto.PairedClientSummary `json:"client"`
-	}
-	err := c.management(ctx, "pairing.mint", map[string]string{"label": label}, &out)
-	return out.Token, out.Client, err
+// DevicesRemove removes a device from the user's devices.
+func (c *Client) DevicesRemove(ctx context.Context, device string) (kongproto.DevicesChangeOutput, error) {
+	var out kongproto.DevicesChangeOutput
+	err := c.Call(ctx, kongproto.DevicesRemoveMethod, kongproto.DevicesRemoveInput{Device: device}, &out)
+	return out, err
+}
+
+// DevicesAdd adds back a device the user's account vouches for.
+func (c *Client) DevicesAdd(ctx context.Context, device string) (kongproto.DevicesChangeOutput, error) {
+	var out kongproto.DevicesChangeOutput
+	err := c.Call(ctx, kongproto.DevicesAddMethod, kongproto.DevicesAddInput{Device: device}, &out)
+	return out, err
+}
+
+// DevicesRename renames a device of the user's devices.
+func (c *Client) DevicesRename(ctx context.Context, device, name string) (kongproto.DevicesChangeOutput, error) {
+	var out kongproto.DevicesChangeOutput
+	err := c.Call(ctx, kongproto.DevicesRenameMethod, kongproto.DevicesRenameInput{Device: device, Name: name}, &out)
+	return out, err
 }
 
 func (c *Client) UpdateClientPreferences(ctx context.Context, label string, remoteControl bool) (kongproto.ServerStatus, error) {
@@ -135,12 +146,6 @@ func (c *Client) RemoveHost(ctx context.Context, id, label string) (kongproto.Ho
 	return out, err
 }
 
-func (c *Client) PairHost(ctx context.Context, in kongproto.HostsPairInput) (kongproto.HostsPutOutput, error) {
-	var out kongproto.HostsPutOutput
-	err := c.Call(ctx, "hosts.pair", in, &out)
-	return out, err
-}
-
 func (c *Client) DiscoverHosts(ctx context.Context) (kongproto.HostsDiscoverOutput, error) {
 	var out kongproto.HostsDiscoverOutput
 	err := c.Call(ctx, "hosts.discover", nil, &out)
@@ -150,8 +155,8 @@ func (c *Client) DiscoverHosts(ctx context.Context) (kongproto.HostsDiscoverOutp
 	return out, err
 }
 
-// SyncICloudMesh asks kongd to immediately republish this host's iCloud mesh
-// card and re-evaluate pending peer credential grants.
+// SyncICloudMesh asks kongd to republish this host's iCloud card now and
+// read the account's devices.
 func (c *Client) SyncICloudMesh(ctx context.Context) error {
 	return c.management(ctx, "icloud.sync", nil, nil)
 }

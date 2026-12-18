@@ -13,7 +13,6 @@ import (
 
 	"kong/internal/agentproto"
 	"kong/internal/agentsvc/ctrlmcp"
-	"kong/internal/kongdb"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 )
@@ -192,41 +191,6 @@ func TestRemoteExecShellFlag(t *testing.T) {
 	}
 }
 
-func TestDecideRemoteExecAccess(t *testing.T) {
-	cases := []struct {
-		name    string
-		facts   remoteExecCallerFacts
-		allowed bool
-	}{
-		{name: "local user", facts: remoteExecCallerFacts{Local: true}, allowed: true},
-		{name: "manual pairing", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "paired", RemoteExec: true}, allowed: true},
-		{name: "manual pairing without grant", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "paired"}},
-		{name: "same iCloud", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "icloud", RemoteExec: true}, allowed: true},
-		{name: "same iCloud without grant", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "icloud"}},
-		{name: "tailscale mesh untrusted", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "tailscale"}},
-		{name: "tailscale mesh trusted", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "tailscale", PeerTrusted: true}, allowed: true},
-		{name: "forwarded request without credential", facts: remoteExecCallerFacts{}},
-		{name: "unknown credential kind", facts: remoteExecCallerFacts{HasCredential: true, CredentialKind: "other", PeerTrusted: true}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			apiErr := decideRemoteExecAccess(tc.facts)
-			if tc.allowed {
-				if apiErr != nil {
-					t.Fatalf("expected access, got %+v", apiErr)
-				}
-				return
-			}
-			if apiErr == nil || apiErr.Status != 403 || apiErr.Code != kongproto.ErrCodeRefused {
-				t.Fatalf("expected a 403 refusal, got %+v", apiErr)
-			}
-			if !strings.Contains(apiErr.Message, "kong remote trust <device>") {
-				t.Fatalf("refusal must tell the user how to allow the device: %q", apiErr.Message)
-			}
-		})
-	}
-}
-
 func TestResolveRemoteExecDevice(t *testing.T) {
 	devices := []remoteExecDevice{
 		{ID: "hostid:self", HostID: "hostid:self", Label: "This Mac", Self: true},
@@ -354,39 +318,5 @@ func TestIsRemoteExecInvoke(t *testing.T) {
 		if got := isRemoteExecInvoke(tc.req); got != tc.want {
 			t.Errorf("isRemoteExecInvoke(%+v) = %t, want %t", tc.req, got, tc.want)
 		}
-	}
-}
-
-func TestRemoteExecTrustPersistsInStateDir(t *testing.T) {
-	dir := t.TempDir()
-	db, err := kongdb.OpenStateDir(dir)
-	if err != nil {
-		t.Fatalf("open state dir: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-
-	first := (&Server{db: db, hostID: "hostid:test"}).remoteExecState()
-	if first.trustedHosts() != nil && len(first.trustedHosts()) != 0 {
-		t.Fatalf("a fresh device must trust nobody, got %v", first.trustedHosts())
-	}
-	if first.isTrusted("hostid:peer-a") {
-		t.Fatal("a fresh device must not trust an arbitrary peer")
-	}
-	first.setTrusted(" HostID:Peer-A ", true)
-	if got := first.trustedHosts(); len(got) != 1 || got[0] != "hostid:peer-a" {
-		t.Fatalf("trust must be stored as a normalized host id, got %v", got)
-	}
-
-	reloaded := (&Server{db: db, hostID: "hostid:test"}).remoteExecState()
-	if !reloaded.isTrusted("HOSTID:PEER-A") {
-		t.Fatal("trust must survive a restart and ignore case")
-	}
-	reloaded.setTrusted("hostid:peer-a", false)
-	if reloaded.isTrusted("hostid:peer-a") {
-		t.Fatal("untrust must take effect immediately")
-	}
-	final := (&Server{db: db, hostID: "hostid:test"}).remoteExecState()
-	if got := final.trustedHosts(); len(got) != 0 {
-		t.Fatalf("an empty trust list must not come back after a restart, got %v", got)
 	}
 }

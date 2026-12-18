@@ -11,13 +11,13 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 - [resource-protection.md](resource-protection.md): per-session CPU and memory budgets, stall detection
 - [creation-and-observability.md](creation-and-observability.md): Creation Mode and `kong inspect`
 - [mesh-network.md](mesh-network.md): device links, request lanes, and network evidence
+- [devices.md](devices.md): your devices as one list with one rule (full access or removed), added by iCloud or Tailscale account or one code, and the Devices settings around it
 - [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md): remote desktop, Apple Screen Sharing, host permissions
 - [mobile-experience.md](mobile-experience.md): iPhone and iPad experience
 - [generative-ui.md](generative-ui.md): HTML cards an agent writes, shown inline in a sandboxed page
 
 ## Proposals
 
-- [devices.md](devices.md): your devices as one list with one rule (full access or removed), added by iCloud or Tailscale account or one code, and the Devices settings rebuilt around it
 - [bots.md](bots.md): Grok Bot on the user's own devices: durable bots with memory, routines and triggers, check-ins, Auto Review, apps, a bot browser, and phone notifications
 - [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls, on the generative UI card host
 - [remote-attached-workspaces.md](remote-attached-workspaces.md): keep project code on the host machine while running agents on paired devices over an in-memory virtual mount and host-side execution

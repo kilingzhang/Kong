@@ -111,7 +111,7 @@ func (h *workspaceHost) MobilePendingApprovalItems(tx locales.Messages) []kit.Mo
 			continue
 		}
 		sid := kit.AgentSessionServerID(sess)
-		hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), h.a.gwMgr().ServerLabelOrEmpty(sid))
+		hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), h.a.gwMgr().ServerLabelOrEmpty(sid))
 		engLbl := h.a.settingsCtrl().EngineDisplayLabel(tx, sess.EffectiveEngine())
 		req := sv.PendingRequests[0]
 		tp := h.a.translation().PrefsForSession(sess.ID)
@@ -323,7 +323,7 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 			cardLabel = card.Label
 			cardHostname = card.Capabilities.Hostname
 		}
-		lbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), rec.Label, cardLabel, cardHostname, h.a.gwMgr().ServerLabelOrEmpty(rec.ID))
+		lbl := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), rec.Label, cardLabel, cardHostname, h.a.gwMgr().ServerLabelOrEmpty(rec.ID))
 		hostID := kit.FirstNonEmptyString(rec.HostID, rec.ID)
 		rdActive := rdActiveByHost[rec.ID] || rdActiveByHost[hostID]
 		item := buildMobileHostCard(mobileHostCardInput{
@@ -414,9 +414,9 @@ func (h *workspaceHost) mobileBootstrapHostCards(tx locales.Messages, runningByS
 			cardLabel = gw.Card.Label
 			cardHostname = gw.Card.Capabilities.Hostname
 		}
-		lbl := kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), gw.Label, cardLabel, cardHostname)
+		lbl := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), gw.Label, cardLabel, cardHostname)
 		if isSelected && strings.TrimSpace(gwLabel) != "" {
-			lbl = kit.FirstDisplayHostLabelOr(tx.DevicesPairedUnnamed(), gw.Label, cardLabel, cardHostname, gwLabel)
+			lbl = kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), gw.Label, cardLabel, cardHostname, gwLabel)
 		}
 		running := max(runningByServer[gw.ID], runningByServer[hostID])
 		if isSelected {
@@ -453,7 +453,6 @@ func hostRecordFromBootstrapGateway(gw gateway.BootstrapGateway) kongproto.HostR
 		HostID:          kit.FirstNonEmptyString(gw.HostID, gw.ID),
 		Label:           kit.FirstDisplayHostLabel(gw.Label, cardLabel, cardHostname),
 		Endpoints:       slices.Clone(gw.Endpoints),
-		Token:           gw.Token,
 		IrohRelayURLs:   slices.Clone(gw.IrohRelayURLs),
 		IrohDirectAddrs: slices.Clone(gw.IrohDirectAddrs),
 		Source:          gw.Source,
@@ -573,7 +572,7 @@ func (h *workspaceHost) MobileOpenRemoteDesktopHost(hostID string, viewMode stri
 			return
 		}
 	}
-	h.MobileOpenPairHostEntry()
+	h.MobileOpenJoinEntry()
 }
 
 func (h *workspaceHost) MobileToggleRemoteDesktopPiP(sessionKey string) {
@@ -590,7 +589,7 @@ func (h *workspaceHost) MobileDisconnectRemoteDesktop(sessionKey string) {
 	h.a.remoteDesktop().DisconnectSession(sessionKey, true)
 }
 
-func (h *workspaceHost) MobileOpenPairHostEntry() {
+func (h *workspaceHost) MobileOpenJoinEntry() {
 	if h == nil || h.a == nil {
 		return
 	}

@@ -13,12 +13,10 @@ var ErrUnsupported = errors.New("kongdb is unsupported on mobile client builds")
 
 // NodeIdentity mirrors the singleton row (singleton = 1) in node_identity.
 type NodeIdentity struct {
-	HostID             string
-	IrohSecretHex      string
-	ICloudAccountScope string
-	ICloudTokenID      string
-	CreatedAtMs        int64
-	UpdatedAtMs        int64
+	HostID        string
+	IrohSecretHex string
+	CreatedAtMs   int64
+	UpdatedAtMs   int64
 }
 
 // PeerNodeRow mirrors one row in peer_nodes.
@@ -30,10 +28,7 @@ type PeerNodeRow struct {
 	NodeCardJSON string
 	SSHEndpoint  string
 	SSHAgent     string
-	AccessToken  string
 	Disabled     bool
-	AuthFailed   bool
-	AuthError    string
 	CreatedAtMs  int64
 	UpdatedAtMs  int64
 }
@@ -49,24 +44,6 @@ type DeviceRow struct {
 	AddedVia  string
 	StateAtMs int64
 	ChangedBy string
-}
-
-// PairedDeviceRow mirrors one row in paired_devices.
-type PairedDeviceRow struct {
-	ID               string
-	TokenSHA256      string
-	TokenPlaintext   string
-	Kind             string // "icloud" | "paired"
-	DeviceID         string
-	PairingDeviceKey string
-	LinkEndpoint     string
-	Label            string
-	ScreenView       bool
-	DesktopControl   bool
-	RemoteExec       bool
-	AuthzVersion     int
-	CreatedAtMs      int64
-	LastSeenAtMs     int64
 }
 
 // ConfigRow mirrors one row in configs.

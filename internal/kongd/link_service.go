@@ -381,8 +381,8 @@ func (l *linkService) Hold(dev meshconn.Device) (release func()) {
 	}
 }
 
-// pairingLink resolves the link for a pairing exchange the server runs.
-func (s *Server) pairingLink(_ context.Context, dev meshconn.Device) (meshconn.Link, func(), error) {
+// joinLink resolves the link for a join request this server sends.
+func (s *Server) joinLink(_ context.Context, dev meshconn.Device) (meshconn.Link, func(), error) {
 	release := s.transports.links.Hold(dev)
 	return s.transports.links.Link(dev.Key), release, nil
 }
@@ -688,10 +688,10 @@ func (s *Server) sshPeerLink(rec kongproto.HostRecord) meshconn.Link {
 	return meshconn.SSHLink(sshtunnel.Options{Endpoint: ep, HostLabel: rec.Label, SSHAgent: rec.SSHAgent})
 }
 
-// authorizeLinkRequest admits a request that arrived on a link. The bearer
-// token decides what the caller may do; the path decides only whether a
-// short pairing PIN is accepted, as before: on the local network or the
-// tailnet, never across the internet or through a relay.
+// authorizeLinkRequest classifies a request that arrived on a link by the
+// device key the link verified: one of the user's devices, or a device that
+// may only ask to join (devices_access.go). The path is recorded for the
+// 6-digit code, which works only on the local network or the tailnet.
 func (s *Server) authorizeLinkRequest(r *http.Request) (kongproto.Principal, error) {
 	p := kongproto.Principal{
 		Kind:       "anonymous",
@@ -710,7 +710,7 @@ func (s *Server) authorizeLinkRequest(r *http.Request) (kongproto.Principal, err
 		p.Path = info.PathKind
 		p.Display = p.Path
 	}
-	return p, nil
+	return s.linkPrincipal(p, deviceLinkEndpointID(p)), nil
 }
 
 // relaysChanged reports whether the relays held, or their connections,

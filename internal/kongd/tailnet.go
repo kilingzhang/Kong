@@ -18,6 +18,7 @@ import (
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"time"
 )
@@ -100,30 +101,12 @@ func (t *tailnetService) publish(v kongproto.NetworkStatus) {
 	v.IrohFakeIPTUN = t.owner.network.IrohFakeIPTUN
 	v.Address = primaryRemoteAddress(v)
 	prevConnected := t.owner.network.State == "connected"
-	settingsNormalized := false
-	var normalizedSettings kongproto.ServerSettings
-	if len(v.Tags) > 0 && t.owner.settings.RestrictAccount && !t.owner.settings.AllowTailnetMembers {
-		// Tagged nodes have no personal owner account; Tailnet ACL policy governs access.
-		t.owner.settings.RestrictAccount = false
-		t.owner.settings.AllowTailnetMembers = true
-		normalizedSettings = t.owner.settings
-		settingsNormalized = true
-	}
 	changed := !reflect.DeepEqual(t.owner.network, v)
 	if changed {
 		t.owner.network = v
 		t.owner.broadcastAllLocked("network_changed", nil)
 	}
 	t.owner.mu.Unlock()
-	if settingsNormalized {
-		st := t.owner.status(nil)
-		t.owner.mu.Lock()
-		t.owner.broadcastAllLocked("server_settings_changed", st)
-		t.owner.mu.Unlock()
-		go func(next kongproto.ServerSettings) {
-			_, _, _ = t.owner.saveNetworkSettings(next)
-		}(normalizedSettings)
-	}
 	if prevConnected != (v.State == "connected") {
 		go t.owner.transports.links.NetworkChanged()
 	}
@@ -162,43 +145,65 @@ func watchTailnetBusEvents(ctx context.Context, lc *local.Client) (<-chan struct
 	return events, true
 }
 
-func (t *tailnetService) effectiveAccessSettings() (restrict, allowMembers bool) {
-	if t == nil {
-		return false, false
+// tailnetPersonIDs returns the people whose devices this node sees: the
+// owners of every node that is not tagged and not shared in from another
+// tailnet, this node included.
+func tailnetPersonIDs(st *ipnstate.Status) map[tailcfg.UserID]struct{} {
+	out := make(map[tailcfg.UserID]struct{})
+	if st == nil || st.Self == nil {
+		return out
 	}
-	if t.owner != nil {
-		t.owner.mu.Lock()
-		restrict = t.owner.settings.RestrictAccount
-		allowMembers = t.owner.settings.AllowTailnetMembers
-		t.owner.mu.Unlock()
-		return restrict, allowMembers
+	add := func(p *ipnstate.PeerStatus) {
+		if p == nil || p.ShareeNode || (p.Tags != nil && p.Tags.Len() > 0) || p.UserID == 0 {
+			return
+		}
+		out[p.UserID] = struct{}{}
 	}
-	t.mu.Lock()
-	restrict = t.settings.RestrictAccount
-	allowMembers = t.settings.AllowTailnetMembers
-	t.mu.Unlock()
-	return restrict, allowMembers
+	add(st.Self)
+	for _, p := range st.Peer {
+		add(p)
+	}
+	return out
 }
 
-func peerEligibleForTailnetDiscovery(self, peer *ipnstate.PeerStatus, restrict, allowMembers bool) bool {
-	if self == nil || peer == nil || !peer.Online || peer.ID == self.ID || peer.ShareeNode {
+// tailnetIsYours reports whether a tailnet node is one of the user's
+// devices by its account (docs/specs/devices.md 2.3): it belongs to the same
+// person as this node, or it is on a tailnet where every device that
+// belongs to a person belongs to one person, which makes joining the tailnet
+// the check, tagged nodes included. A node shared in from another tailnet
+// never is. callerUser is 0 for a tagged node.
+func tailnetIsYours(st *ipnstate.Status, callerUser tailcfg.UserID, callerTagged, sharee bool) bool {
+	if st == nil || st.Self == nil || sharee {
 		return false
 	}
-	selfTagged := self.Tags != nil && self.Tags.Len() > 0
-	peerTagged := peer.Tags != nil && peer.Tags.Len() > 0
-	if selfTagged || allowMembers || !restrict || peerTagged {
+	selfTagged := st.Self.Tags != nil && st.Self.Tags.Len() > 0
+	if !selfTagged && !callerTagged && st.Self.UserID != 0 && callerUser == st.Self.UserID {
 		return true
 	}
-	return self.UserID != 0 && peer.UserID == self.UserID
+	people := tailnetPersonIDs(st)
+	if !callerTagged && callerUser != 0 {
+		people[callerUser] = struct{}{}
+	}
+	return len(people) <= 1
 }
 
-func tailscalePeerSnapshotKey(st *ipnstate.Status, restrict, allowMembers bool) (string, bool) {
+// tailnetPeerIsYours reports whether a node this node sees online is one of
+// the user's devices by its account.
+func tailnetPeerIsYours(st *ipnstate.Status, peer *ipnstate.PeerStatus) bool {
+	if st == nil || st.Self == nil || peer == nil || !peer.Online || peer.ID == st.Self.ID {
+		return false
+	}
+	tagged := peer.Tags != nil && peer.Tags.Len() > 0
+	return tailnetIsYours(st, peer.UserID, tagged, peer.ShareeNode)
+}
+
+func tailscalePeerSnapshotKey(st *ipnstate.Status) (string, bool) {
 	if st == nil || st.Self == nil || st.BackendState != "Running" || len(st.Peer) == 0 {
 		return "", false
 	}
 	parts := make([]string, 0, len(st.Peer))
 	for _, peer := range st.Peer {
-		if !peerEligibleForTailnetDiscovery(st.Self, peer, restrict, allowMembers) {
+		if !tailnetPeerIsYours(st, peer) {
 			continue
 		}
 		var b strings.Builder
@@ -221,8 +226,7 @@ func tailscalePeerSnapshotKey(st *ipnstate.Status, restrict, allowMembers bool) 
 }
 
 func (t *tailnetService) updatePeerSnapshotLocked(st *ipnstate.Status) bool {
-	restrict, allowMembers := t.effectiveAccessSettings()
-	key, _ := tailscalePeerSnapshotKey(st, restrict, allowMembers)
+	key, _ := tailscalePeerSnapshotKey(st)
 	changed := key != "" && key != t.peerSnapKey
 	t.peerSnapKey = key
 

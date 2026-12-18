@@ -97,8 +97,8 @@ func (s *Server) pruneObsoletePreSQLiteFiles() {
 		}
 		_ = os.Remove(filepath.Join(serverDir, "mesh-tls.crt"))
 		_ = os.Remove(filepath.Join(serverDir, "mesh-tls.key"))
-		if paired, pErr := s.db.ListPairedDevices(); pErr == nil && len(paired) > 0 {
-			_ = os.Remove(filepath.Join(serverDir, "paired-clients.json"))
-		}
+		// Pairing credentials are gone with the devices list
+		// (docs/specs/devices.md 7).
+		_ = os.Remove(filepath.Join(serverDir, "paired-clients.json"))
 	}
 }

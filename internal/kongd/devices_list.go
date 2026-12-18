@@ -4,8 +4,6 @@ package kongd
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"runtime"
@@ -30,6 +28,13 @@ type devicesModule struct {
 	entries map[string]kongproto.DeviceEntry
 	// now is the clock changes are stamped with; tests replace it.
 	now func() time.Time
+	// vouched holds the devices the user's iCloud or Tailscale account
+	// showed since this server started, so one that was removed can be
+	// added back without a code.
+	vouched map[string]kongproto.DeviceEntry
+
+	codeMu sync.Mutex
+	code   *joinCode
 }
 
 func newDevicesModule(owner *Server) *devicesModule {
@@ -40,35 +45,24 @@ func (m *devicesModule) Name() string { return "devices" }
 
 func (m *devicesModule) Register(s *Server) error {
 	s.registerDevicesMethods()
+	s.registerDevicesJoinMethods()
 	return nil
 }
 
 func (m *devicesModule) Close() error { return nil }
 
 // devicesList returns this server's devices list, creating it on first use
-// so a Server built without the full module list still works.
+// so a Server built without the full module list still works. Every request
+// over a link reads it, so it takes no server lock.
 func (s *Server) devicesList() *devicesModule {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, mod := range s.modules {
-		if list, ok := mod.(*devicesModule); ok {
-			return list
-		}
-	}
-	list := newDevicesModule(s)
-	s.modules = append(s.modules, list)
-	return list
+	s.yourDevices.once.Do(func() { s.yourDevices.list = newDevicesModule(s) })
+	return s.yourDevices.list
 }
 
-// deviceKeyFromSecretHex returns the device key of an Iroh secret key: the
-// Ed25519 public key of its seed, lower-case hex.
-func deviceKeyFromSecretHex(secretHex string) string {
-	seed, err := hex.DecodeString(strings.TrimSpace(secretHex))
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return ""
-	}
-	pub := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
-	return hex.EncodeToString(pub)
+// yourDevicesSlot holds the devices list a server creates on first use.
+type yourDevicesSlot struct {
+	once sync.Once
+	list *devicesModule
 }
 
 // selfDeviceKey returns this device's key from its node identity.
@@ -80,7 +74,7 @@ func (s *Server) selfDeviceKey() string {
 	if err != nil || !ok {
 		return ""
 	}
-	return deviceKeyFromSecretHex(row.IrohSecretHex)
+	return kongproto.DeviceKeyFromSecretHex(row.IrohSecretHex)
 }
 
 func deviceEntryFromRow(r kongdb.DeviceRow) kongproto.DeviceEntry {
@@ -199,7 +193,14 @@ func (m *devicesModule) merge(incoming []kongproto.DeviceEntry) []kongproto.Devi
 	m.ensureLoadedLocked()
 	wasRemoved := m.removedLocked()
 	_, changed := kongproto.MergeDeviceLists(m.listLocked(), incoming)
+	// A rename is a name that replaces another one. A device that joins or
+	// comes back brings its own name and leaves the name the user gave its
+	// saved computer alone.
+	var renamed []kongproto.DeviceEntry
 	for _, e := range changed {
+		if prev, ok := m.entries[e.Key]; ok && prev.Name != "" && e.Name != "" && prev.Name != e.Name && !e.Removed && e.Key != m.self {
+			renamed = append(renamed, e)
+		}
 		m.entries[e.Key] = e
 	}
 	m.persistLocked(changed)
@@ -207,6 +208,7 @@ func (m *devicesModule) merge(incoming []kongproto.DeviceEntry) []kongproto.Devi
 	m.mu.Unlock()
 	if len(changed) > 0 {
 		m.owner.devicesChanged(changed, wasRemoved != nowRemoved)
+		m.owner.relabelDevices(renamed)
 	}
 	return changed
 }
@@ -270,6 +272,96 @@ func (m *devicesModule) resolve(device string) (kongproto.DeviceEntry, error) {
 	}
 }
 
+// member returns the entry of key when it is one of the user's devices and
+// this device has not been removed from them.
+func (m *devicesModule) member(key string) (kongproto.DeviceEntry, bool) {
+	key = strings.ToLower(strings.TrimSpace(key))
+	if key == "" {
+		return kongproto.DeviceEntry{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureLoadedLocked()
+	if m.removedLocked() {
+		return kongproto.DeviceEntry{}, false
+	}
+	e, ok := m.entries[key]
+	if !ok || e.Removed {
+		return kongproto.DeviceEntry{}, false
+	}
+	return e, true
+}
+
+// listed reports whether key is in the list and not removed, whether or
+// not this device itself was removed. A removed device keeps trying the
+// devices it knew, so it learns when one of them adds it back.
+func (m *devicesModule) listed(key string) bool {
+	key = strings.ToLower(strings.TrimSpace(key))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureLoadedLocked()
+	e, ok := m.entries[key]
+	return ok && !e.Removed
+}
+
+// accountAddedAtMs is the change time of a device added because its account
+// proves it is the user's (iCloud, Tailscale) or carried over by the
+// upgrade. It is older than any change a person makes, so such an add never
+// overrides a removal and is repeated harmlessly on every sync.
+const accountAddedAtMs = 1
+
+// addByAccount adds a device its account vouches for, unless it is in the
+// list already, removed included.
+func (m *devicesModule) addByAccount(key, name, kind, via string) {
+	key = strings.ToLower(strings.TrimSpace(key))
+	if !kongproto.IsIrohEndpointID(key) {
+		return
+	}
+	m.mu.Lock()
+	m.ensureLoadedLocked()
+	_, known := m.entries[key]
+	self := m.self
+	if key != self {
+		if m.vouched == nil {
+			m.vouched = make(map[string]kongproto.DeviceEntry)
+		}
+		m.vouched[key] = kongproto.DeviceEntry{Key: key, Name: name, Kind: kind, AddedVia: via}
+	}
+	m.mu.Unlock()
+	if known || key == self {
+		return
+	}
+	m.merge([]kongproto.DeviceEntry{{
+		Key: key, Name: kongproto.TruncateDeviceName(name), Kind: kind, InfoAtMs: accountAddedAtMs,
+		AddedVia: via, StateAtMs: accountAddedAtMs, ChangedBy: self,
+	}})
+}
+
+// errNotVouched is returned when a device asked to be added back is not one
+// the user's account shows.
+var errNotVouched = errors.New("This device needs a code: open Add device on one of your devices and enter its code on this one.")
+
+// addBack adds a device the user's account vouches for, removed or not.
+func (m *devicesModule) addBack(device string) (kongproto.DeviceEntry, error) {
+	key := strings.ToLower(strings.TrimSpace(device))
+	m.mu.Lock()
+	v, ok := m.vouched[key]
+	m.mu.Unlock()
+	if !ok {
+		return kongproto.DeviceEntry{}, errNotVouched
+	}
+	return m.add(v.Key, v.Name, v.Kind, v.AddedVia), nil
+}
+
+// isVouched reports whether the user's account showed the device.
+func (m *devicesModule) isVouched(key string) bool {
+	key = strings.ToLower(strings.TrimSpace(key))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.vouched[key]
+	return ok
+}
+
 // remove removes a device from the user's devices.
 func (m *devicesModule) remove(device string) (kongproto.DeviceEntry, error) {
 	target, err := m.resolve(device)
@@ -310,18 +402,89 @@ func (s *Server) devicesChanged(changed []kongproto.DeviceEntry, selfMembershipC
 	s.mu.Lock()
 	s.broadcastAllLocked(kongproto.DevicesChangedEvent, list)
 	s.mu.Unlock()
+	removed := 0
 	for _, e := range changed {
 		if e.Removed && e.Key != list.Self {
+			removed++
 			s.onDeviceRemoved(e.Key)
 		}
 	}
-	if selfMembershipChanged && s.logger != nil {
-		s.logger.Printf("devices: this device was removed from the user's devices or added back")
+	if selfMembershipChanged {
+		if _, member := s.devicesList().member(list.Self); !member {
+			// This device was removed: it refuses every other device now.
+			if s.logger != nil {
+				s.logger.Printf("devices: this device was removed from the user's devices")
+			}
+			s.disconnectDevice("")
+		} else {
+			if s.logger != nil {
+				s.logger.Printf("devices: this device was added back to the user's devices")
+			}
+		}
 	}
-	if s.transports.peerHub != nil {
-		s.transports.peerHub.broadcastDevices(list.Devices, "")
+	hub := s.transports.peerHub
+	if hub == nil {
+		return
+	}
+	// Sessions run to the devices in the list: start the new ones, end the
+	// removed ones, and retry the ones that refused this device. A removed
+	// device hears of its removal before its session ends.
+	sent := hub.broadcastDevices(list.Devices)
+	if removed == 0 {
+		hub.Reconcile()
+		return
+	}
+	go func() {
+		select {
+		case <-sent:
+		case <-time.After(removedNoticeWait):
+		}
+		hub.Reconcile()
+	}()
+}
+
+// relabelDevices carries renamed devices' names onto the computers this
+// device keeps records for.
+func (s *Server) relabelDevices(renamed []kongproto.DeviceEntry) {
+	if s == nil || len(renamed) == 0 || s.transports.hosts == nil {
+		return
+	}
+	var last kongproto.HostsListOutput
+	relabeled := false
+	for _, e := range renamed {
+		if ok, out := s.transports.hosts.relabelDevice(e.Key, e.Name); ok {
+			last, relabeled = out, true
+		}
+	}
+	if relabeled {
+		s.broadcastHostsChanged(last)
 	}
 }
+
+// renameFromHostRecord renames a device of the user's devices when the user
+// gives its saved computer a new name, so the list and every device agree.
+func (s *Server) renameFromHostRecord(rec kongproto.HostRecord) {
+	key := recordDeviceKey(rec)
+	label := strings.TrimSpace(rec.Label)
+	if key == "" || label == "" || peerSourceForHostRecord(rec) == "ssh" {
+		return
+	}
+	list := s.devicesList()
+	if key == list.snapshot().Self {
+		return
+	}
+	e, err := list.resolve(key)
+	if err != nil || e.Name == kongproto.TruncateDeviceName(label) {
+		return
+	}
+	if _, err := list.rename(key, label); err != nil && s.logger != nil {
+		s.logger.Printf("devices: rename %s: %v", shortDeviceKey(key), err)
+	}
+}
+
+// removedNoticeWait bounds how long a removed device's session stays up so
+// it can hear of its removal; within 5 s every device refuses it.
+const removedNoticeWait = 3 * time.Second
 
 // onDeviceRemoved ends what a removed device has open here.
 func (s *Server) onDeviceRemoved(key string) {
@@ -329,14 +492,15 @@ func (s *Server) onDeviceRemoved(key string) {
 		s.logger.Printf("devices: removed %s", shortDeviceKey(key))
 	}
 	s.disconnectDevice(key)
+	if s.remoteHost != nil {
+		s.remoteHost.RevokeDevice(key)
+	}
 }
 
-// disconnectDevice drops every client the device has open here.
+// disconnectDevice drops every client the device has open here, or every
+// client of any other device when key is empty.
 func (s *Server) disconnectDevice(key string) {
 	key = strings.ToLower(strings.TrimSpace(key))
-	if key == "" {
-		return
-	}
 	type removed struct {
 		cl     *clientState
 		stream *eventsStream
@@ -344,7 +508,7 @@ func (s *Server) disconnectDevice(key string) {
 	var gone []removed
 	s.mu.Lock()
 	for _, cl := range s.clients {
-		if principalDeviceKey(cl.Principal) == key {
+		if k := principalDeviceKey(cl.Principal); k != "" && (key == "" || k == key) {
 			gone = append(gone, removed{cl: cl, stream: s.removeClientLocked(cl)})
 		}
 	}
@@ -352,12 +516,6 @@ func (s *Server) disconnectDevice(key string) {
 	for _, r := range gone {
 		s.releaseClient(r.cl, r.stream)
 	}
-}
-
-// principalDeviceKey returns the device key behind a caller that arrived
-// over a device link, or "".
-func principalDeviceKey(p kongproto.Principal) string {
-	return strings.ToLower(deviceLinkEndpointID(p))
 }
 
 func shortDeviceKey(key string) string {
@@ -392,6 +550,18 @@ func (s *Server) registerDevicesMethods() {
 		list := s.devicesList()
 		list.merge(in.Devices)
 		return list.snapshot(), nil
+	})
+	s.RegisterMethod(kongproto.DevicesAddMethod, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
+		var in kongproto.DevicesAddInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeBadRequest, 400, "invalid devices.add input: "+err.Error())
+		}
+		list := s.devicesList()
+		e, err := list.addBack(in.Device)
+		if err != nil {
+			return nil, devicesAPIError(err)
+		}
+		return kongproto.DevicesChangeOutput{Device: e, List: list.snapshot()}, nil
 	})
 	s.RegisterMethod(kongproto.DevicesRemoveMethod, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.DevicesRemoveInput
@@ -435,15 +605,26 @@ func (h *peerHub) syncDevicesWithPeer(ctx context.Context, cli *kongrpc.Client) 
 	list.merge(out.Devices)
 }
 
-// broadcastDevices sends the list to every device with a session up, except
-// the one named by excludeKey. A device that merges something new sends it
-// on in turn; merges converge, so the flood ends.
-func (h *peerHub) broadcastDevices(devices []kongproto.DeviceEntry, excludeKey string) {
+// broadcastDevices sends the list to every device with a session up. A
+// device that merges something new sends it on in turn; merges converge, so
+// the flood ends. The returned channel closes when every send has finished.
+func (h *peerHub) broadcastDevices(devices []kongproto.DeviceEntry) <-chan struct{} {
+	done := make(chan struct{})
 	if h == nil || h.server == nil {
-		return
+		close(done)
+		return done
 	}
-	for _, tgt := range h.meshProfileSyncTargets(excludeKey) {
+	var wg sync.WaitGroup
+	defer func() {
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+	}()
+	for _, tgt := range h.meshProfileSyncTargets("") {
+		wg.Add(1)
 		go func(cli *kongrpc.Client) {
+			defer wg.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			var out kongproto.DevicesListOutput
@@ -453,4 +634,5 @@ func (h *peerHub) broadcastDevices(devices []kongproto.DeviceEntry, excludeKey s
 			h.server.devicesList().merge(out.Devices)
 		}(tgt.cli)
 	}
+	return done
 }

@@ -13,7 +13,7 @@ import (
 func (s *Server) registerP2PMethods() {
 	s.RegisterMethod("p2p.probe", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		isLocal := isPrincipalLocal(p)
-		if !canManageDevice(p) {
+		if !isYourDevice(p) {
 			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "p2p.probe requires a local or paired peer.")
 		}
 		var in kongproto.P2PProbeInput
