@@ -255,9 +255,11 @@ func TestReviewYesLater(t *testing.T) {
 	end := e.begin(t, "Free some space")
 	answerOf(t, e.ask(e.command("rm -rf build")))
 	end()
-	if sess := e.chat(t); sess.AwaitingInput || sess.HasActiveWork() {
-		t.Fatalf("an open card keeps the chat busy: %+v", sess)
-	}
+	// The turn's slot is free a moment before the chat's status settles.
+	botWait(t, "an open card not to keep the chat busy", func() bool {
+		sess := e.chat(t)
+		return !sess.AwaitingInput && !sess.HasActiveWork()
+	})
 	card := e.card(t)
 	end = e.turn(t, func() { e.answer(t, card, agentproto.RequestDecision{Action: "accept"}) })
 	mustContain(t, "the prompt", e.driver.lastPrompt(), "I allowed this once: Delete 14 files")
