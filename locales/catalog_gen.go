@@ -21028,58 +21028,6 @@ func (msgs Messages) UsageLimitsOutcomeRedeemed() string {
 	return Catalog.Format(msgs.locale, "usageLimitsOutcomeRedeemed", nil)
 }
 
-// OnboardingMobileReadyTitle says "Connect to Kong"
-// in the language the app shows.
-func OnboardingMobileReadyTitle() string { return In(i18n.Locale()).OnboardingMobileReadyTitle() }
-
-// OnboardingMobileReadyTitle says "Connect to Kong"
-// in the language of msgs.
-func (msgs Messages) OnboardingMobileReadyTitle() string {
-	return Catalog.Format(msgs.locale, "onboardingMobileReadyTitle", nil)
-}
-
-// OnboardingMobileReadySubtitle says "Scan the pairing QR code from Kong on your Mac, or enter your workstation address."
-// in the language the app shows.
-func OnboardingMobileReadySubtitle() string { return In(i18n.Locale()).OnboardingMobileReadySubtitle() }
-
-// OnboardingMobileReadySubtitle says "Scan the pairing QR code from Kong on your Mac, or enter your workstation address."
-// in the language of msgs.
-func (msgs Messages) OnboardingMobileReadySubtitle() string {
-	return Catalog.Format(msgs.locale, "onboardingMobileReadySubtitle", nil)
-}
-
-// OnboardingMobileStatusSaved says "{count, plural, one {# device saved} other {# devices saved}}"
-// in the language the app shows.
-func OnboardingMobileStatusSaved(count int) string {
-	return In(i18n.Locale()).OnboardingMobileStatusSaved(count)
-}
-
-// OnboardingMobileStatusSaved says "{count, plural, one {# device saved} other {# devices saved}}"
-// in the language of msgs.
-func (msgs Messages) OnboardingMobileStatusSaved(count int) string {
-	return Catalog.Format(msgs.locale, "onboardingMobileStatusSaved", map[string]any{"count": count})
-}
-
-// OnboardingMobileStatusNone says "No device connected yet"
-// in the language the app shows.
-func OnboardingMobileStatusNone() string { return In(i18n.Locale()).OnboardingMobileStatusNone() }
-
-// OnboardingMobileStatusNone says "No device connected yet"
-// in the language of msgs.
-func (msgs Messages) OnboardingMobileStatusNone() string {
-	return Catalog.Format(msgs.locale, "onboardingMobileStatusNone", nil)
-}
-
-// OnboardingMobilePairHowTo says "Open Kong on your Mac. If it uses the same iCloud account, you're done. Otherwise scan the code it shows."
-// in the language the app shows.
-func OnboardingMobilePairHowTo() string { return In(i18n.Locale()).OnboardingMobilePairHowTo() }
-
-// OnboardingMobilePairHowTo says "Open Kong on your Mac. If it uses the same iCloud account, you're done. Otherwise scan the code it shows."
-// in the language of msgs.
-func (msgs Messages) OnboardingMobilePairHowTo() string {
-	return Catalog.Format(msgs.locale, "onboardingMobilePairHowTo", nil)
-}
-
 // ScreensaverExitButton says "Exit"
 // in the language the app shows.
 func ScreensaverExitButton() string { return In(i18n.Locale()).ScreensaverExitButton() }
@@ -40882,98 +40830,24 @@ func (msgs Messages) DevicesAddDeviceTitle() string {
 	return Catalog.Format(msgs.locale, "devicesAddDeviceTitle", nil)
 }
 
-// DevicesAddDeviceAccountHint says "Devices on your iCloud or Tailscale account are added by themselves. Just open Kong on them."
-// in the language the app shows.
-func DevicesAddDeviceAccountHint() string { return In(i18n.Locale()).DevicesAddDeviceAccountHint() }
-
-// DevicesAddDeviceAccountHint says "Devices on your iCloud or Tailscale account are added by themselves. Just open Kong on them."
-// in the language of msgs.
-func (msgs Messages) DevicesAddDeviceAccountHint() string {
-	return Catalog.Format(msgs.locale, "devicesAddDeviceAccountHint", nil)
-}
-
-// DevicesAddDeviceLoading says "Making a code…"
+// DevicesAddDeviceLoading says "Making a link…"
 // in the language the app shows.
 func DevicesAddDeviceLoading() string { return In(i18n.Locale()).DevicesAddDeviceLoading() }
 
-// DevicesAddDeviceLoading says "Making a code…"
+// DevicesAddDeviceLoading says "Making a link…"
 // in the language of msgs.
 func (msgs Messages) DevicesAddDeviceLoading() string {
 	return Catalog.Format(msgs.locale, "devicesAddDeviceLoading", nil)
 }
 
-// DevicesAddDeviceCodeLabel says "Code"
-// in the language the app shows.
-func DevicesAddDeviceCodeLabel() string { return In(i18n.Locale()).DevicesAddDeviceCodeLabel() }
-
-// DevicesAddDeviceCodeLabel says "Code"
-// in the language of msgs.
-func (msgs Messages) DevicesAddDeviceCodeLabel() string {
-	return Catalog.Format(msgs.locale, "devicesAddDeviceCodeLabel", nil)
-}
-
-// DevicesAddDeviceCopyCode says "Copy"
-// in the language the app shows.
-func DevicesAddDeviceCopyCode() string { return In(i18n.Locale()).DevicesAddDeviceCopyCode() }
-
-// DevicesAddDeviceCopyCode says "Copy"
-// in the language of msgs.
-func (msgs Messages) DevicesAddDeviceCopyCode() string {
-	return Catalog.Format(msgs.locale, "devicesAddDeviceCopyCode", nil)
-}
-
-// DevicesAddDeviceExpiresIn says "Expires in {time}"
-// in the language the app shows.
-func DevicesAddDeviceExpiresIn(time_ string) string {
-	return In(i18n.Locale()).DevicesAddDeviceExpiresIn(time_)
-}
-
-// DevicesAddDeviceExpiresIn says "Expires in {time}"
-// in the language of msgs.
-func (msgs Messages) DevicesAddDeviceExpiresIn(time_ string) string {
-	return Catalog.Format(msgs.locale, "devicesAddDeviceExpiresIn", map[string]any{"time": time_})
-}
-
-// DevicesAddDeviceHowTo says "Open Kong on the other device, choose Join with a Code, and enter this code."
-// in the language the app shows.
-func DevicesAddDeviceHowTo() string { return In(i18n.Locale()).DevicesAddDeviceHowTo() }
-
-// DevicesAddDeviceHowTo says "Open Kong on the other device, choose Join with a Code, and enter this code."
-// in the language of msgs.
-func (msgs Messages) DevicesAddDeviceHowTo() string {
-	return Catalog.Format(msgs.locale, "devicesAddDeviceHowTo", nil)
-}
-
-// DevicesAddDeviceHowToFor says "On {device}, choose Join with a Code and enter this code."
-// in the language the app shows.
-func DevicesAddDeviceHowToFor(device string) string {
-	return In(i18n.Locale()).DevicesAddDeviceHowToFor(device)
-}
-
-// DevicesAddDeviceHowToFor says "On {device}, choose Join with a Code and enter this code."
-// in the language of msgs.
-func (msgs Messages) DevicesAddDeviceHowToFor(device string) string {
-	return Catalog.Format(msgs.locale, "devicesAddDeviceHowToFor", map[string]any{"device": device})
-}
-
-// DevicesAddDeviceQRHint says "Or scan this QR code with Kong on the other device."
+// DevicesAddDeviceQRHint says "Open the link or scan the code on the other device. It works once, for 10 minutes."
 // in the language the app shows.
 func DevicesAddDeviceQRHint() string { return In(i18n.Locale()).DevicesAddDeviceQRHint() }
 
-// DevicesAddDeviceQRHint says "Or scan this QR code with Kong on the other device."
+// DevicesAddDeviceQRHint says "Open the link or scan the code on the other device. It works once, for 10 minutes."
 // in the language of msgs.
 func (msgs Messages) DevicesAddDeviceQRHint() string {
 	return Catalog.Format(msgs.locale, "devicesAddDeviceQRHint", nil)
-}
-
-// DevicesAddDeviceExpired says "This code has expired. Make a new one."
-// in the language the app shows.
-func DevicesAddDeviceExpired() string { return In(i18n.Locale()).DevicesAddDeviceExpired() }
-
-// DevicesAddDeviceExpired says "This code has expired. Make a new one."
-// in the language of msgs.
-func (msgs Messages) DevicesAddDeviceExpired() string {
-	return Catalog.Format(msgs.locale, "devicesAddDeviceExpired", nil)
 }
 
 // DevicesAddDeviceSSH says "Set Up over SSH…"
@@ -40994,16 +40868,6 @@ func DevicesAddDeviceCopyLink() string { return In(i18n.Locale()).DevicesAddDevi
 // in the language of msgs.
 func (msgs Messages) DevicesAddDeviceCopyLink() string {
 	return Catalog.Format(msgs.locale, "devicesAddDeviceCopyLink", nil)
-}
-
-// DevicesAddDeviceNewCode says "New Code"
-// in the language the app shows.
-func DevicesAddDeviceNewCode() string { return In(i18n.Locale()).DevicesAddDeviceNewCode() }
-
-// DevicesAddDeviceNewCode says "New Code"
-// in the language of msgs.
-func (msgs Messages) DevicesAddDeviceNewCode() string {
-	return Catalog.Format(msgs.locale, "devicesAddDeviceNewCode", nil)
 }
 
 // DevicesAddedTitle says "Added {device}"
@@ -41066,46 +40930,6 @@ func (msgs Messages) DevicesAddedViaUpgrade() string {
 	return Catalog.Format(msgs.locale, "devicesAddedViaUpgrade", nil)
 }
 
-// DevicesAddedViaCode says "Added with a code"
-// in the language the app shows.
-func DevicesAddedViaCode() string { return In(i18n.Locale()).DevicesAddedViaCode() }
-
-// DevicesAddedViaCode says "Added with a code"
-// in the language of msgs.
-func (msgs Messages) DevicesAddedViaCode() string {
-	return Catalog.Format(msgs.locale, "devicesAddedViaCode", nil)
-}
-
-// DevicesAddedViaCodeOn says "Added with a code on {date}"
-// in the language the app shows.
-func DevicesAddedViaCodeOn(date string) string { return In(i18n.Locale()).DevicesAddedViaCodeOn(date) }
-
-// DevicesAddedViaCodeOn says "Added with a code on {date}"
-// in the language of msgs.
-func (msgs Messages) DevicesAddedViaCodeOn(date string) string {
-	return Catalog.Format(msgs.locale, "devicesAddedViaCodeOn", map[string]any{"date": date})
-}
-
-// DevicesEmptyTitle says "No other devices yet"
-// in the language the app shows.
-func DevicesEmptyTitle() string { return In(i18n.Locale()).DevicesEmptyTitle() }
-
-// DevicesEmptyTitle says "No other devices yet"
-// in the language of msgs.
-func (msgs Messages) DevicesEmptyTitle() string {
-	return Catalog.Format(msgs.locale, "devicesEmptyTitle", nil)
-}
-
-// DevicesEmptyDetail says "Devices on your iCloud or Tailscale account appear here by themselves. Add any other device with a code."
-// in the language the app shows.
-func DevicesEmptyDetail() string { return In(i18n.Locale()).DevicesEmptyDetail() }
-
-// DevicesEmptyDetail says "Devices on your iCloud or Tailscale account appear here by themselves. Add any other device with a code."
-// in the language of msgs.
-func (msgs Messages) DevicesEmptyDetail() string {
-	return Catalog.Format(msgs.locale, "devicesEmptyDetail", nil)
-}
-
 // DevicesJoinTitle says "Join your devices"
 // in the language the app shows.
 func DevicesJoinTitle() string { return In(i18n.Locale()).DevicesJoinTitle() }
@@ -41114,36 +40938,6 @@ func DevicesJoinTitle() string { return In(i18n.Locale()).DevicesJoinTitle() }
 // in the language of msgs.
 func (msgs Messages) DevicesJoinTitle() string {
 	return Catalog.Format(msgs.locale, "devicesJoinTitle", nil)
-}
-
-// DevicesJoinPrompt says "Pick one of your devices below and enter the code it shows."
-// in the language the app shows.
-func DevicesJoinPrompt() string { return In(i18n.Locale()).DevicesJoinPrompt() }
-
-// DevicesJoinPrompt says "Pick one of your devices below and enter the code it shows."
-// in the language of msgs.
-func (msgs Messages) DevicesJoinPrompt() string {
-	return Catalog.Format(msgs.locale, "devicesJoinPrompt", nil)
-}
-
-// DevicesJoinCodeFor says "Enter the code shown on {device}."
-// in the language the app shows.
-func DevicesJoinCodeFor(device string) string { return In(i18n.Locale()).DevicesJoinCodeFor(device) }
-
-// DevicesJoinCodeFor says "Enter the code shown on {device}."
-// in the language of msgs.
-func (msgs Messages) DevicesJoinCodeFor(device string) string {
-	return Catalog.Format(msgs.locale, "devicesJoinCodeFor", map[string]any{"device": device})
-}
-
-// DevicesJoinNoNearby says "No devices found nearby. Paste the link from Add Device instead."
-// in the language the app shows.
-func DevicesJoinNoNearby() string { return In(i18n.Locale()).DevicesJoinNoNearby() }
-
-// DevicesJoinNoNearby says "No devices found nearby. Paste the link from Add Device instead."
-// in the language of msgs.
-func (msgs Messages) DevicesJoinNoNearby() string {
-	return Catalog.Format(msgs.locale, "devicesJoinNoNearby", nil)
 }
 
 // DevicesJoinNoLink says "The clipboard has no Kong link. Copy the link from Add Device on one of your devices."
@@ -41156,21 +40950,11 @@ func (msgs Messages) DevicesJoinNoLink() string {
 	return Catalog.Format(msgs.locale, "devicesJoinNoLink", nil)
 }
 
-// DevicesJoinCodePlaceholder says "123 456"
-// in the language the app shows.
-func DevicesJoinCodePlaceholder() string { return In(i18n.Locale()).DevicesJoinCodePlaceholder() }
-
-// DevicesJoinCodePlaceholder says "123 456"
-// in the language of msgs.
-func (msgs Messages) DevicesJoinCodePlaceholder() string {
-	return Catalog.Format(msgs.locale, "devicesJoinCodePlaceholder", nil)
-}
-
-// DevicesJoinPasteLink says "Paste Link"
+// DevicesJoinPasteLink says "Paste a Link"
 // in the language the app shows.
 func DevicesJoinPasteLink() string { return In(i18n.Locale()).DevicesJoinPasteLink() }
 
-// DevicesJoinPasteLink says "Paste Link"
+// DevicesJoinPasteLink says "Paste a Link"
 // in the language of msgs.
 func (msgs Messages) DevicesJoinPasteLink() string {
 	return Catalog.Format(msgs.locale, "devicesJoinPasteLink", nil)
@@ -41194,26 +40978,6 @@ func DevicesJoinJoining() string { return In(i18n.Locale()).DevicesJoinJoining()
 // in the language of msgs.
 func (msgs Messages) DevicesJoinJoining() string {
 	return Catalog.Format(msgs.locale, "devicesJoinJoining", nil)
-}
-
-// DevicesJoinWithCode says "Join with a Code…"
-// in the language the app shows.
-func DevicesJoinWithCode() string { return In(i18n.Locale()).DevicesJoinWithCode() }
-
-// DevicesJoinWithCode says "Join with a Code…"
-// in the language of msgs.
-func (msgs Messages) DevicesJoinWithCode() string {
-	return Catalog.Format(msgs.locale, "devicesJoinWithCode", nil)
-}
-
-// DevicesJoinEnterCode says "Enter Code"
-// in the language the app shows.
-func DevicesJoinEnterCode() string { return In(i18n.Locale()).DevicesJoinEnterCode() }
-
-// DevicesJoinEnterCode says "Enter Code"
-// in the language of msgs.
-func (msgs Messages) DevicesJoinEnterCode() string {
-	return Catalog.Format(msgs.locale, "devicesJoinEnterCode", nil)
 }
 
 // DevicesNearbyHeading says "Nearby"
@@ -41246,14 +41010,462 @@ func (msgs Messages) DevicesNearbyAddBack() string {
 	return Catalog.Format(msgs.locale, "devicesNearbyAddBack", nil)
 }
 
-// DevicesNearbyJoin says "Join"
+// DevicesAccountLineICloud says "Same iCloud account? Nothing to do. They show up here by themselves."
 // in the language the app shows.
-func DevicesNearbyJoin() string { return In(i18n.Locale()).DevicesNearbyJoin() }
+func DevicesAccountLineICloud() string { return In(i18n.Locale()).DevicesAccountLineICloud() }
 
-// DevicesNearbyJoin says "Join"
+// DevicesAccountLineICloud says "Same iCloud account? Nothing to do. They show up here by themselves."
 // in the language of msgs.
-func (msgs Messages) DevicesNearbyJoin() string {
-	return Catalog.Format(msgs.locale, "devicesNearbyJoin", nil)
+func (msgs Messages) DevicesAccountLineICloud() string {
+	return Catalog.Format(msgs.locale, "devicesAccountLineICloud", nil)
+}
+
+// DevicesAccountLineTailscale says "Same Tailscale account? Nothing to do. They show up here by themselves."
+// in the language the app shows.
+func DevicesAccountLineTailscale() string { return In(i18n.Locale()).DevicesAccountLineTailscale() }
+
+// DevicesAccountLineTailscale says "Same Tailscale account? Nothing to do. They show up here by themselves."
+// in the language of msgs.
+func (msgs Messages) DevicesAccountLineTailscale() string {
+	return Catalog.Format(msgs.locale, "devicesAccountLineTailscale", nil)
+}
+
+// DevicesOnThisNetwork says "On this network"
+// in the language the app shows.
+func DevicesOnThisNetwork() string { return In(i18n.Locale()).DevicesOnThisNetwork() }
+
+// DevicesOnThisNetwork says "On this network"
+// in the language of msgs.
+func (msgs Messages) DevicesOnThisNetwork() string {
+	return Catalog.Format(msgs.locale, "devicesOnThisNetwork", nil)
+}
+
+// DevicesSomewhereElse says "Somewhere else"
+// in the language the app shows.
+func DevicesSomewhereElse() string { return In(i18n.Locale()).DevicesSomewhereElse() }
+
+// DevicesSomewhereElse says "Somewhere else"
+// in the language of msgs.
+func (msgs Messages) DevicesSomewhereElse() string {
+	return Catalog.Format(msgs.locale, "devicesSomewhereElse", nil)
+}
+
+// DevicesNearbyLooking says "Looking…"
+// in the language the app shows.
+func DevicesNearbyLooking() string { return In(i18n.Locale()).DevicesNearbyLooking() }
+
+// DevicesNearbyLooking says "Looking…"
+// in the language of msgs.
+func (msgs Messages) DevicesNearbyLooking() string {
+	return Catalog.Format(msgs.locale, "devicesNearbyLooking", nil)
+}
+
+// DevicesNearbyHint says "Don't see it? Open Kong on it, and it shows up here."
+// in the language the app shows.
+func DevicesNearbyHint() string { return In(i18n.Locale()).DevicesNearbyHint() }
+
+// DevicesNearbyHint says "Don't see it? Open Kong on it, and it shows up here."
+// in the language of msgs.
+func (msgs Messages) DevicesNearbyHint() string {
+	return Catalog.Format(msgs.locale, "devicesNearbyHint", nil)
+}
+
+// DevicesShowQRCode says "Show QR Code"
+// in the language the app shows.
+func DevicesShowQRCode() string { return In(i18n.Locale()).DevicesShowQRCode() }
+
+// DevicesShowQRCode says "Show QR Code"
+// in the language of msgs.
+func (msgs Messages) DevicesShowQRCode() string {
+	return Catalog.Format(msgs.locale, "devicesShowQRCode", nil)
+}
+
+// DevicesHideQRCode says "Hide QR Code"
+// in the language the app shows.
+func DevicesHideQRCode() string { return In(i18n.Locale()).DevicesHideQRCode() }
+
+// DevicesHideQRCode says "Hide QR Code"
+// in the language of msgs.
+func (msgs Messages) DevicesHideQRCode() string {
+	return Catalog.Format(msgs.locale, "devicesHideQRCode", nil)
+}
+
+// DevicesAskClickAdd says "Click Add on {device}. It shows"
+// in the language the app shows.
+func DevicesAskClickAdd(device string) string { return In(i18n.Locale()).DevicesAskClickAdd(device) }
+
+// DevicesAskClickAdd says "Click Add on {device}. It shows"
+// in the language of msgs.
+func (msgs Messages) DevicesAskClickAdd(device string) string {
+	return Catalog.Format(msgs.locale, "devicesAskClickAdd", map[string]any{"device": device})
+}
+
+// DevicesAskClickJoin says "Click Join on {device}. It shows"
+// in the language the app shows.
+func DevicesAskClickJoin(device string) string { return In(i18n.Locale()).DevicesAskClickJoin(device) }
+
+// DevicesAskClickJoin says "Click Join on {device}. It shows"
+// in the language of msgs.
+func (msgs Messages) DevicesAskClickJoin(device string) string {
+	return Catalog.Format(msgs.locale, "devicesAskClickJoin", map[string]any{"device": device})
+}
+
+// DevicesAskAsking says "Asking {device}…"
+// in the language the app shows.
+func DevicesAskAsking(device string) string { return In(i18n.Locale()).DevicesAskAsking(device) }
+
+// DevicesAskAsking says "Asking {device}…"
+// in the language of msgs.
+func (msgs Messages) DevicesAskAsking(device string) string {
+	return Catalog.Format(msgs.locale, "devicesAskAsking", map[string]any{"device": device})
+}
+
+// DevicesAskAdded says "Added"
+// in the language the app shows.
+func DevicesAskAdded() string { return In(i18n.Locale()).DevicesAskAdded() }
+
+// DevicesAskAdded says "Added"
+// in the language of msgs.
+func (msgs Messages) DevicesAskAdded() string {
+	return Catalog.Format(msgs.locale, "devicesAskAdded", nil)
+}
+
+// DevicesAskDeclined says "{device} didn't add this device."
+// in the language the app shows.
+func DevicesAskDeclined(device string) string { return In(i18n.Locale()).DevicesAskDeclined(device) }
+
+// DevicesAskDeclined says "{device} didn't add this device."
+// in the language of msgs.
+func (msgs Messages) DevicesAskDeclined(device string) string {
+	return Catalog.Format(msgs.locale, "devicesAskDeclined", map[string]any{"device": device})
+}
+
+// DevicesAskExpired says "{device} didn't answer in time."
+// in the language the app shows.
+func DevicesAskExpired(device string) string { return In(i18n.Locale()).DevicesAskExpired(device) }
+
+// DevicesAskExpired says "{device} didn't answer in time."
+// in the language of msgs.
+func (msgs Messages) DevicesAskExpired(device string) string {
+	return Catalog.Format(msgs.locale, "devicesAskExpired", map[string]any{"device": device})
+}
+
+// DevicesAskUnreachable says "{device} didn't answer. Is Kong open on it?"
+// in the language the app shows.
+func DevicesAskUnreachable(device string) string {
+	return In(i18n.Locale()).DevicesAskUnreachable(device)
+}
+
+// DevicesAskUnreachable says "{device} didn't answer. Is Kong open on it?"
+// in the language of msgs.
+func (msgs Messages) DevicesAskUnreachable(device string) string {
+	return Catalog.Format(msgs.locale, "devicesAskUnreachable", map[string]any{"device": device})
+}
+
+// DevicesAskNotNearby says "{device} isn't on the same network. Use a link instead."
+// in the language the app shows.
+func DevicesAskNotNearby(device string) string { return In(i18n.Locale()).DevicesAskNotNearby(device) }
+
+// DevicesAskNotNearby says "{device} isn't on the same network. Use a link instead."
+// in the language of msgs.
+func (msgs Messages) DevicesAskNotNearby(device string) string {
+	return Catalog.Format(msgs.locale, "devicesAskNotNearby", map[string]any{"device": device})
+}
+
+// DevicesAskBusy says "{device} is busy. Try again in a moment."
+// in the language the app shows.
+func DevicesAskBusy(device string) string { return In(i18n.Locale()).DevicesAskBusy(device) }
+
+// DevicesAskBusy says "{device} is busy. Try again in a moment."
+// in the language of msgs.
+func (msgs Messages) DevicesAskBusy(device string) string {
+	return Catalog.Format(msgs.locale, "devicesAskBusy", map[string]any{"device": device})
+}
+
+// DevicesAskRefused says "{device} couldn't add this device."
+// in the language the app shows.
+func DevicesAskRefused(device string) string { return In(i18n.Locale()).DevicesAskRefused(device) }
+
+// DevicesAskRefused says "{device} couldn't add this device."
+// in the language of msgs.
+func (msgs Messages) DevicesAskRefused(device string) string {
+	return Catalog.Format(msgs.locale, "devicesAskRefused", map[string]any{"device": device})
+}
+
+// DevicesAskTryAgain says "Try Again"
+// in the language the app shows.
+func DevicesAskTryAgain() string { return In(i18n.Locale()).DevicesAskTryAgain() }
+
+// DevicesAskTryAgain says "Try Again"
+// in the language of msgs.
+func (msgs Messages) DevicesAskTryAgain() string {
+	return Catalog.Format(msgs.locale, "devicesAskTryAgain", nil)
+}
+
+// DevicesConnect says "Connect"
+// in the language the app shows.
+func DevicesConnect() string { return In(i18n.Locale()).DevicesConnect() }
+
+// DevicesConnect says "Connect"
+// in the language of msgs.
+func (msgs Messages) DevicesConnect() string {
+	return Catalog.Format(msgs.locale, "devicesConnect", nil)
+}
+
+// DevicesConnectTitle says "Connect to your devices"
+// in the language the app shows.
+func DevicesConnectTitle() string { return In(i18n.Locale()).DevicesConnectTitle() }
+
+// DevicesConnectTitle says "Connect to your devices"
+// in the language of msgs.
+func (msgs Messages) DevicesConnectTitle() string {
+	return Catalog.Format(msgs.locale, "devicesConnectTitle", nil)
+}
+
+// DevicesClose says "Close"
+// in the language the app shows.
+func DevicesClose() string { return In(i18n.Locale()).DevicesClose() }
+
+// DevicesClose says "Close"
+// in the language of msgs.
+func (msgs Messages) DevicesClose() string {
+	return Catalog.Format(msgs.locale, "devicesClose", nil)
+}
+
+// DevicesConnectSkip says "Skip for Now"
+// in the language the app shows.
+func DevicesConnectSkip() string { return In(i18n.Locale()).DevicesConnectSkip() }
+
+// DevicesConnectSkip says "Skip for Now"
+// in the language of msgs.
+func (msgs Messages) DevicesConnectSkip() string {
+	return Catalog.Format(msgs.locale, "devicesConnectSkip", nil)
+}
+
+// DevicesConnectedTitle says "You're connected"
+// in the language the app shows.
+func DevicesConnectedTitle() string { return In(i18n.Locale()).DevicesConnectedTitle() }
+
+// DevicesConnectedTitle says "You're connected"
+// in the language of msgs.
+func (msgs Messages) DevicesConnectedTitle() string {
+	return Catalog.Format(msgs.locale, "devicesConnectedTitle", nil)
+}
+
+// DevicesConnectedBody says "This device reaches your devices now:"
+// in the language the app shows.
+func DevicesConnectedBody() string { return In(i18n.Locale()).DevicesConnectedBody() }
+
+// DevicesConnectedBody says "This device reaches your devices now:"
+// in the language of msgs.
+func (msgs Messages) DevicesConnectedBody() string {
+	return Catalog.Format(msgs.locale, "devicesConnectedBody", nil)
+}
+
+// DevicesQuestionAddTitle says "Add {device} to your devices?"
+// in the language the app shows.
+func DevicesQuestionAddTitle(device string) string {
+	return In(i18n.Locale()).DevicesQuestionAddTitle(device)
+}
+
+// DevicesQuestionAddTitle says "Add {device} to your devices?"
+// in the language of msgs.
+func (msgs Messages) DevicesQuestionAddTitle(device string) string {
+	return Catalog.Format(msgs.locale, "devicesQuestionAddTitle", map[string]any{"device": device})
+}
+
+// DevicesQuestionJoinTitle says "Join {device}'s devices?"
+// in the language the app shows.
+func DevicesQuestionJoinTitle(device string) string {
+	return In(i18n.Locale()).DevicesQuestionJoinTitle(device)
+}
+
+// DevicesQuestionJoinTitle says "Join {device}'s devices?"
+// in the language of msgs.
+func (msgs Messages) DevicesQuestionJoinTitle(device string) string {
+	return Catalog.Format(msgs.locale, "devicesQuestionJoinTitle", map[string]any{"device": device})
+}
+
+// DevicesQuestionCheck says "Check that {device} shows the same number."
+// in the language the app shows.
+func DevicesQuestionCheck(device string) string {
+	return In(i18n.Locale()).DevicesQuestionCheck(device)
+}
+
+// DevicesQuestionCheck says "Check that {device} shows the same number."
+// in the language of msgs.
+func (msgs Messages) DevicesQuestionCheck(device string) string {
+	return Catalog.Format(msgs.locale, "devicesQuestionCheck", map[string]any{"device": device})
+}
+
+// DevicesQuestionAddDetail says "It will reach all of your devices, and they will reach it."
+// in the language the app shows.
+func DevicesQuestionAddDetail() string { return In(i18n.Locale()).DevicesQuestionAddDetail() }
+
+// DevicesQuestionAddDetail says "It will reach all of your devices, and they will reach it."
+// in the language of msgs.
+func (msgs Messages) DevicesQuestionAddDetail() string {
+	return Catalog.Format(msgs.locale, "devicesQuestionAddDetail", nil)
+}
+
+// DevicesQuestionJoinDetail says "This device will reach all of {device}'s devices, and they will reach this one."
+// in the language the app shows.
+func DevicesQuestionJoinDetail(device string) string {
+	return In(i18n.Locale()).DevicesQuestionJoinDetail(device)
+}
+
+// DevicesQuestionJoinDetail says "This device will reach all of {device}'s devices, and they will reach this one."
+// in the language of msgs.
+func (msgs Messages) DevicesQuestionJoinDetail(device string) string {
+	return Catalog.Format(msgs.locale, "devicesQuestionJoinDetail", map[string]any{"device": device})
+}
+
+// DevicesQuestionAdd says "Add"
+// in the language the app shows.
+func DevicesQuestionAdd() string { return In(i18n.Locale()).DevicesQuestionAdd() }
+
+// DevicesQuestionAdd says "Add"
+// in the language of msgs.
+func (msgs Messages) DevicesQuestionAdd() string {
+	return Catalog.Format(msgs.locale, "devicesQuestionAdd", nil)
+}
+
+// DevicesQuestionJoin says "Join"
+// in the language the app shows.
+func DevicesQuestionJoin() string { return In(i18n.Locale()).DevicesQuestionJoin() }
+
+// DevicesQuestionJoin says "Join"
+// in the language of msgs.
+func (msgs Messages) DevicesQuestionJoin() string {
+	return Catalog.Format(msgs.locale, "devicesQuestionJoin", nil)
+}
+
+// DevicesQuestionNotNow says "Not Now"
+// in the language the app shows.
+func DevicesQuestionNotNow() string { return In(i18n.Locale()).DevicesQuestionNotNow() }
+
+// DevicesQuestionNotNow says "Not Now"
+// in the language of msgs.
+func (msgs Messages) DevicesQuestionNotNow() string {
+	return Catalog.Format(msgs.locale, "devicesQuestionNotNow", nil)
+}
+
+// DevicesQuestionNotice says "Number {number}"
+// in the language the app shows.
+func DevicesQuestionNotice(number string) string {
+	return In(i18n.Locale()).DevicesQuestionNotice(number)
+}
+
+// DevicesQuestionNotice says "Number {number}"
+// in the language of msgs.
+func (msgs Messages) DevicesQuestionNotice(number string) string {
+	return Catalog.Format(msgs.locale, "devicesQuestionNotice", map[string]any{"number": number})
+}
+
+// DevicesLinkJoinTitle says "Join {device}'s devices?"
+// in the language the app shows.
+func DevicesLinkJoinTitle(device string) string {
+	return In(i18n.Locale()).DevicesLinkJoinTitle(device)
+}
+
+// DevicesLinkJoinTitle says "Join {device}'s devices?"
+// in the language of msgs.
+func (msgs Messages) DevicesLinkJoinTitle(device string) string {
+	return Catalog.Format(msgs.locale, "devicesLinkJoinTitle", map[string]any{"device": device})
+}
+
+// DevicesLinkJoinDetail says "This device will reach all of them, and they will reach this one."
+// in the language the app shows.
+func DevicesLinkJoinDetail() string { return In(i18n.Locale()).DevicesLinkJoinDetail() }
+
+// DevicesLinkJoinDetail says "This device will reach all of them, and they will reach this one."
+// in the language of msgs.
+func (msgs Messages) DevicesLinkJoinDetail() string {
+	return Catalog.Format(msgs.locale, "devicesLinkJoinDetail", nil)
+}
+
+// DevicesJoinedNow says "{device} is one of your devices now"
+// in the language the app shows.
+func DevicesJoinedNow(device string) string { return In(i18n.Locale()).DevicesJoinedNow(device) }
+
+// DevicesJoinedNow says "{device} is one of your devices now"
+// in the language of msgs.
+func (msgs Messages) DevicesJoinedNow(device string) string {
+	return Catalog.Format(msgs.locale, "devicesJoinedNow", map[string]any{"device": device})
+}
+
+// DevicesJoinedICloud says "{device} joined through your iCloud account"
+// in the language the app shows.
+func DevicesJoinedICloud(device string) string { return In(i18n.Locale()).DevicesJoinedICloud(device) }
+
+// DevicesJoinedICloud says "{device} joined through your iCloud account"
+// in the language of msgs.
+func (msgs Messages) DevicesJoinedICloud(device string) string {
+	return Catalog.Format(msgs.locale, "devicesJoinedICloud", map[string]any{"device": device})
+}
+
+// DevicesJoinedTailscale says "{device} joined through your Tailscale account"
+// in the language the app shows.
+func DevicesJoinedTailscale(device string) string {
+	return In(i18n.Locale()).DevicesJoinedTailscale(device)
+}
+
+// DevicesJoinedTailscale says "{device} joined through your Tailscale account"
+// in the language of msgs.
+func (msgs Messages) DevicesJoinedTailscale(device string) string {
+	return Catalog.Format(msgs.locale, "devicesJoinedTailscale", map[string]any{"device": device})
+}
+
+// DevicesJoinedShow says "Show"
+// in the language the app shows.
+func DevicesJoinedShow() string { return In(i18n.Locale()).DevicesJoinedShow() }
+
+// DevicesJoinedShow says "Show"
+// in the language of msgs.
+func (msgs Messages) DevicesJoinedShow() string {
+	return Catalog.Format(msgs.locale, "devicesJoinedShow", nil)
+}
+
+// DevicesAddedViaNearby says "Added on the same network"
+// in the language the app shows.
+func DevicesAddedViaNearby() string { return In(i18n.Locale()).DevicesAddedViaNearby() }
+
+// DevicesAddedViaNearby says "Added on the same network"
+// in the language of msgs.
+func (msgs Messages) DevicesAddedViaNearby() string {
+	return Catalog.Format(msgs.locale, "devicesAddedViaNearby", nil)
+}
+
+// DevicesAddedViaNearbyOn says "Added on the same network on {date}"
+// in the language the app shows.
+func DevicesAddedViaNearbyOn(date string) string {
+	return In(i18n.Locale()).DevicesAddedViaNearbyOn(date)
+}
+
+// DevicesAddedViaNearbyOn says "Added on the same network on {date}"
+// in the language of msgs.
+func (msgs Messages) DevicesAddedViaNearbyOn(date string) string {
+	return Catalog.Format(msgs.locale, "devicesAddedViaNearbyOn", map[string]any{"date": date})
+}
+
+// DevicesAddedViaLink says "Added with a link"
+// in the language the app shows.
+func DevicesAddedViaLink() string { return In(i18n.Locale()).DevicesAddedViaLink() }
+
+// DevicesAddedViaLink says "Added with a link"
+// in the language of msgs.
+func (msgs Messages) DevicesAddedViaLink() string {
+	return Catalog.Format(msgs.locale, "devicesAddedViaLink", nil)
+}
+
+// DevicesAddedViaLinkOn says "Added with a link on {date}"
+// in the language the app shows.
+func DevicesAddedViaLinkOn(date string) string { return In(i18n.Locale()).DevicesAddedViaLinkOn(date) }
+
+// DevicesAddedViaLinkOn says "Added with a link on {date}"
+// in the language of msgs.
+func (msgs Messages) DevicesAddedViaLinkOn(date string) string {
+	return Catalog.Format(msgs.locale, "devicesAddedViaLinkOn", map[string]any{"date": date})
 }
 
 // DevicesRemove says "Remove"
@@ -41310,11 +41522,11 @@ func (msgs Messages) DevicesRemovedTitle() string {
 	return Catalog.Format(msgs.locale, "devicesRemovedTitle", nil)
 }
 
-// DevicesRemovedDetail says "It can no longer reach your other devices. To come back, join with a code from one of them."
+// DevicesRemovedDetail says "It can no longer reach your other devices. To come back, connect again."
 // in the language the app shows.
 func DevicesRemovedDetail() string { return In(i18n.Locale()).DevicesRemovedDetail() }
 
-// DevicesRemovedDetail says "It can no longer reach your other devices. To come back, join with a code from one of them."
+// DevicesRemovedDetail says "It can no longer reach your other devices. To come back, connect again."
 // in the language of msgs.
 func (msgs Messages) DevicesRemovedDetail() string {
 	return Catalog.Format(msgs.locale, "devicesRemovedDetail", nil)
@@ -41350,11 +41562,11 @@ func (msgs Messages) DevicesNotYoursFmt(device string) string {
 	return Catalog.Format(msgs.locale, "devicesNotYoursFmt", map[string]any{"device": device})
 }
 
-// RemoteDesktopNotYoursDetail says "Add one of them to the other with a code from Add Device, then try again."
+// RemoteDesktopNotYoursDetail says "Add one of them to the other with Add Device, then try again."
 // in the language the app shows.
 func RemoteDesktopNotYoursDetail() string { return In(i18n.Locale()).RemoteDesktopNotYoursDetail() }
 
-// RemoteDesktopNotYoursDetail says "Add one of them to the other with a code from Add Device, then try again."
+// RemoteDesktopNotYoursDetail says "Add one of them to the other with Add Device, then try again."
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopNotYoursDetail() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopNotYoursDetail", nil)

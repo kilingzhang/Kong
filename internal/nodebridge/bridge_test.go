@@ -140,9 +140,9 @@ func TestNodeBridgeEndToEndLoopbackWSAndMediaCleanup(t *testing.T) {
 	}
 	// A and B become one another's devices: B shows a code, A joins with
 	// its link.
-	codeB, err := cliB.DevicesCode(ctx)
+	codeB, err := cliB.DevicesLink(ctx)
 	if err != nil {
-		t.Fatalf("devices code on B: %v", err)
+		t.Fatalf("devices link on B: %v", err)
 	}
 	if _, err := cliA.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: codeB.Link}); err != nil {
 		t.Fatalf("A joins B: %v", err)

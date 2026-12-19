@@ -206,7 +206,7 @@ func TestRemoteRoutesRefuseOtherDevicesAndKeepLocalOnlyPaths(t *testing.T) {
 	}
 
 	yours := testDeviceKey(0x72)
-	s.devicesList().add(yours, "Studio", "macos", kongproto.DeviceAddedCode)
+	s.devicesList().add(yours, "Studio", "macos", kongproto.DeviceAddedNearby)
 	for _, path := range []string{"/api/control", "/api/bootstrap", "/api/call", "/api/settings", "/api/pairing", "/api/network/login", "/api/client/preferences"} {
 		if code := call("POST", path, yours); code != http.StatusNotFound {
 			t.Fatal(path, code)
@@ -314,11 +314,11 @@ func TestClientManagementAPIsOverControlRPC(t *testing.T) {
 	s.network.IrohEndpointID = testDeviceKey(0x31)
 	s.network.AuthURL = "https://secret.example"
 	s.mu.Unlock()
-	code, err := c.DevicesCode(ctx)
-	if err != nil || !strings.HasPrefix(code.Link, "kong://join?b=") || !kongproto.ValidJoinCode(code.Code) {
-		t.Fatal(code, err)
+	link, err := c.DevicesLink(ctx)
+	if err != nil || !strings.HasPrefix(link.Link, "kong://join?b=") || link.ExpiresAt.IsZero() {
+		t.Fatal(link, err)
 	}
-	if err = c.DevicesCodeCancel(ctx); err != nil {
+	if err = c.DevicesLinkCancel(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = c.UpdateClientPreferences(ctx, "Desktop", true); err != nil {

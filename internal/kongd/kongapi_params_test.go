@@ -227,6 +227,12 @@ func (g *apiDocGen) handlerSites(p *docPkg, known map[string]bool) map[string][]
 					if id, isIdent := n.Args[0].(*ast.Ident); !ok && isIdent {
 						name, ok = p.strs[id.Name]
 					}
+					// A method named by a constant of the protocol package.
+					if sel, isSel := n.Args[0].(*ast.SelectorExpr); !ok && isSel {
+						if x, isIdent := sel.X.(*ast.Ident); isIdent && x.Name == "kongproto" {
+							name, ok = g.pkg(g.module + "/internal/kongproto").strs[sel.Sel.Name]
+						}
+					}
 					if !ok || !known[name] {
 						return true
 					}

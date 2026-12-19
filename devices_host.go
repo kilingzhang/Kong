@@ -20,6 +20,7 @@ import (
 	devicesui "kong/internal/ui/devices"
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
+	shellui "kong/internal/ui/shell"
 	"kong/locales"
 )
 
@@ -71,6 +72,26 @@ func (h *devicesHost) ActionBlockedToast(title, body string) {
 	h.a.shell().ActionBlockedToast(title, body)
 }
 func (h *devicesHost) SetPendingOpenURL(raw string) { h.a.subsystems.pendingOpenURL = raw }
+
+// NotifyDevicesQuestion tells the person a device asks to be added. Kong in
+// front shows the question itself; in the background a system notification
+// says it, and clicking it brings Kong and the question forward.
+func (h *devicesHost) NotifyDevicesQuestion(id, title, body string) {
+	if h.a.win != nil && !h.a.win.IsDestroyed() && h.a.win.IsFocused() {
+		return
+	}
+	h.a.shell().ClearActivityIfPresent(id)
+	h.a.shell().HandleActivity(shellui.ActivityEvent{
+		ID: id, Title: title, Body: body, Status: "blocked",
+		ActionLabel: h.a.msg().DevicesJoinedShow(), OnAction: (&settingsHost{a: h.a}).ShowMainWindow,
+	})
+}
+
+func (h *devicesHost) ShowDevicesNotice(id, title, body, actionLabel string, onAction func()) {
+	h.a.shell().HandleActivity(shellui.ActivityEvent{ID: id, Title: title, Body: body, Status: "info", ActionLabel: actionLabel, OnAction: onAction})
+}
+
+func (h *devicesHost) ClearDevicesNotice(id string) { h.a.shell().ClearActivityIfPresent(id) }
 
 func (h *devicesHost) SettingsSubpage() string            { return h.a.settings.Nav.Subpage }
 func (h *devicesHost) NavigateSettingsSubpage(sub string) { h.a.settings.NavigateSubpage(sub) }
@@ -462,6 +483,11 @@ func toDevicesConnInfo(c serverConnState) devicesui.RemoteConnInfo {
 func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsWindow bool) {
 	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
 	a.remoteDesktop().RenderGlobalOverlays(c, p, bothOpen, inSettingsWindow)
+	if !bothOpen || !inSettingsWindow {
+		// The question and the link confirmation show over the main
+		// window, or the settings window when it is the only one.
+		a.subsystems.devices.RenderAskDialogs(c, p)
+	}
 	if !bothOpen || inSettingsWindow == (a.subsystems.devices.ConnMonitor.OpenedInSettings == 1) {
 		a.subsystems.devices.RenderConnectionsMonitorDialog(c, p)
 	}

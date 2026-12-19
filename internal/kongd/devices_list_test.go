@@ -128,8 +128,8 @@ func TestDevicesResolve(t *testing.T) {
 	a := "aaaaaaaa" + "11111111111111111111111111111111111111111111111111111111"
 	b := "aaaaaaaa" + "22222222222222222222222222222222222222222222222222222222"
 	s.devicesList().merge([]kongproto.DeviceEntry{
-		{Key: a, Name: "Twin", AddedVia: kongproto.DeviceAddedCode, StateAtMs: 1},
-		{Key: b, Name: "twin", AddedVia: kongproto.DeviceAddedCode, StateAtMs: 1},
+		{Key: a, Name: "Twin", AddedVia: kongproto.DeviceAddedNearby, StateAtMs: 1},
+		{Key: b, Name: "twin", AddedVia: kongproto.DeviceAddedNearby, StateAtMs: 1},
 	})
 	if _, err := s.devicesList().resolve("TWIN"); !errors.Is(err, errDeviceAmbiguous) {
 		t.Fatalf("two devices with one name: err = %v", err)
@@ -233,7 +233,7 @@ func TestDeviceNameIsOneNameEverywhere(t *testing.T) {
 	}
 
 	// It joins with its own name; the name given here stays.
-	dev.devicesList().add(gameKey, "game", selfDeviceKind(), kongproto.DeviceAddedCode)
+	dev.devicesList().add(gameKey, "game", selfDeviceKind(), kongproto.DeviceAddedNearby)
 	if got := record().Label; got != "Studio Mac" {
 		t.Fatalf("a join relabeled the computer to %q", got)
 	}

@@ -513,9 +513,11 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 	cli := peer.client
 	online := peer.online
 	targetCanonicalID := peer.record.ID
+	refused := peer.refused
+	name := firstNonEmptyTrimmed(peer.record.Label, peer.label, req.NodeID)
 	peer.mu.RUnlock()
 	if !online || cli == nil {
-		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, fmt.Sprintf("mesh node %q is offline", req.NodeID)))
+		writeAPIError(w, peerUnreachableError(h.server.devicesList().selfRemoved(), refused, name))
 		return
 	}
 
@@ -944,4 +946,17 @@ func (s *Server) tailnetReady() bool {
 	ready := strings.EqualFold(strings.TrimSpace(s.network.State), "connected")
 	s.mu.Unlock()
 	return ready
+}
+
+// peerUnreachableError says why a device of the list cannot be reached: this
+// device was removed, the device turned it away, or it is offline.
+func peerUnreachableError(selfRemoved, refused bool, name string) *kongproto.APIError {
+	switch {
+	case selfRemoved:
+		return kongproto.NewAPIError(kongproto.ErrCodeNotInDevices, 403,
+			"This device was removed from your devices. Add it again on one of them, or join one: kong devices join <device or link>.")
+	case refused:
+		return kongproto.NewAPIError(kongproto.ErrCodeNotInDevices, 403, fmt.Sprintf("%s doesn't let this device in: it isn't one of its devices.", name))
+	}
+	return kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, fmt.Sprintf("%s is offline.", name))
 }

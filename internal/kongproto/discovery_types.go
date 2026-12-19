@@ -20,7 +20,7 @@ type DiscoveredHost struct {
 	Card *NodeCard `json:"card,omitempty"`
 	// Vouched is set when the user's iCloud or Tailscale account shows the
 	// device: it was removed from the user's devices and comes back with
-	// devices.add, without a code.
+	// devices.add, without asking.
 	Vouched bool `json:"vouched,omitempty"`
 }
 

@@ -57,6 +57,10 @@ var kongAPIWiring = map[string]bool{
 	"provider.auth.callback":  true, "provider.mcp.oauth_callback": true,
 	"mesh.journal.upload": true, "mesh.links.journal": true, "mesh.peers.reconcile": true,
 	"mesh.profile.sync": true, "devices.sync": true, "devices.remove": true, "mesh.translate.invoke": true, "p2p.probe": true,
+	// Adding a device takes a person: a bot never answers the question,
+	// makes a link, or joins or asks for this device (devices.md 2.3).
+	"devices.ask.answer": true, "devices.ask.start": true, "devices.join": true,
+	"devices.link": true, "devices.link.cancel": true,
 	"liveactivity.register": true, "liveactivity.unregister": true,
 	"terminal.ticket": true, "portfwd.ticket": true, "remotehost.ticket": true,
 	"workspace.loopback_ticket": true, "device.hub_ticket": true,

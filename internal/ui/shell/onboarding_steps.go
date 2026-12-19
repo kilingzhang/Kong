@@ -250,44 +250,15 @@ func (ctrl *Controller) renderOnboardingAppearanceStep(c *ui.Context, frame Over
 
 func (ctrl *Controller) renderOnboardingMobileReadyStep(c *ui.Context, frame OverlayFrame, tones kit.AgentTones, tx locales.Messages, usableW float32, disableMotion, compact bool) {
 	t, p := frame.Theme, frame.Palette
-	status := ctrl.host.MobileReadyStatus()
-	connectedCount := status.ConnectedCount
-	services := c.Services()
+	connectedCount := ctrl.host.MobileReadyStatus().ConnectedCount
 	ctrl.renderOnboardingCard(c, "onboard-card-ready", t, p, compact, func() {
 		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, tx.OnboardingMobileReadyTitle()).Role(ui.RoleHeading).Level(1).
+			ui.Text(c, tx.DevicesConnectTitle()).Role(ui.RoleHeading).Level(1).
 				FontSize(22).FontWeight(600).TextColor(p.Text)
-			ui.Text(c, tx.OnboardingMobileReadySubtitle()).FontSize(12.5).TextColor(tones.Secondary)
 		})
-
-		ui.Column(c).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
-			Padding(12).Gap(8).Children(func() {
-			statusLabel, statusCol := tx.OnboardingMobileStatusNone(), p.Info
-			if connectedCount > 0 {
-				statusLabel = tx.OnboardingMobileStatusSaved(connectedCount)
-				statusCol = p.Success
-			}
-			renderOnboardingStatusRow(c, p, statusCol, statusLabel, false, disableMotion)
-			ui.Text(c, tx.OnboardingMobilePairHowTo()).FontSize(12).TextColor(tones.Secondary)
-		})
-
-		actionH := ctrl.host.TouchControlSize(c, 40)
-		narrowBtn := usableW < 520
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-			scanBtn := kit.SettingsButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
-			if connectedCount == 0 {
-				scanBtn = kit.SettingsPrimaryButton(c, "onboard-scan-qr", p, tx.RemoteScanQR()).MinHeight(actionH)
-			}
-			pasteBtn := kit.SettingsButton(c, "onboard-paste-link", p, tx.DevicesJoinPasteLink()).MinHeight(actionH)
-			addBtn := kit.SettingsButton(c, "onboard-enter-code", p, tx.DevicesJoinEnterCode()).MinHeight(actionH)
-			if narrowBtn {
-				scanBtn.FillWidth()
-				pasteBtn.FillWidth()
-				addBtn.FillWidth()
-			}
-			scanBtn.OnClick(ctrl.host.OpenMobileQRScanner)
-			pasteBtn.OnClick(func() { ctrl.host.JoinWithLink(services.ReadClipboard()) })
-			addBtn.OnClick(ctrl.host.OpenJoinDevices)
+		// The Connect panel: nearby computers, Scan QR Code, Paste a Link.
+		ui.Column(c.Key("onboard-connect")).FillWidth().Gap(14).Children(func() {
+			ctrl.host.RenderDevicesConnect(c, p)
 		})
 
 		ui.Box(c).Height(1).FillWidth().Background(p.Border)
@@ -297,7 +268,7 @@ func (ctrl *Controller) renderOnboardingMobileReadyStep(c *ui.Context, frame Ove
 				ctrl.SetOnboardingStep(OnboardStepAppearance, c.Now())
 			})
 			if connectedCount == 0 {
-				ctrl.renderOnboardingSecondaryBtn(c, p, "onboard-enter-kong", tx.OnboardingEnterKong(), ctrl.CompleteOnboarding)
+				ctrl.renderOnboardingSecondaryBtn(c, p, "onboard-enter-kong", tx.DevicesConnectSkip(), ctrl.CompleteOnboarding)
 			} else {
 				ctrl.renderOnboardingPrimaryCTA(c, p, "onboard-enter-kong", tx.OnboardingEnterKong(), disableMotion, ctrl.CompleteOnboarding)
 			}
@@ -384,6 +355,14 @@ func (ctrl *Controller) renderOnboardingReadyStep(c *ui.Context, frame OverlayFr
 			ctrl.renderOnboardingSecondaryBtn(c, p, "onboard-choose-project", btnLabel, func() {
 				ctrl.host.OpenProjectPicker("")
 			})
+		})
+
+		// Your devices: the Connect panel, or the devices this Mac already
+		// reaches through its account.
+		ui.Column(c.Key("onboard-devices")).FillWidth().Radius(10).Background(p.SurfaceSubtle).Border(0.5, p.Border).
+			Padding(12).Gap(12).Children(func() {
+			ui.Text(c, tx.DevicesConnectTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
+			ctrl.host.RenderDevicesConnect(c, p)
 		})
 
 		ui.Column(c).FillWidth().Gap(6).Children(func() {

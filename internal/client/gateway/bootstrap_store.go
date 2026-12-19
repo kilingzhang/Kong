@@ -39,7 +39,7 @@ type BootstrapGateway struct {
 	IrohRelayURLs     []string                    `json:"iroh_relay_urls,omitempty"`
 	IrohDirectAddrs   []string                    `json:"iroh_direct_addrs,omitempty"`
 	Card              *kongproto.NodeCard         `json:"card,omitempty"`
-	Source            string                      `json:"source,omitempty"` // "icloud" | "code" | "manual"
+	Source            string                      `json:"source,omitempty"` // "icloud" | "join" | "manual"
 	Preferred         bool                        `json:"preferred,omitempty"`
 	LastConnected     int64                       `json:"last_connected_ms,omitempty"`
 	RemoteDesktopMode kongproto.RemoteDesktopMode `json:"remote_desktop_mode,omitempty"`
@@ -496,7 +496,7 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 					Endpoints:       []string{kongproto.FormatIrohP2PEndpoint(key)},
 					IrohRelayURLs:   kongproto.UniqueTrimmedStrings(h.IrohRelayURLs),
 					IrohDirectAddrs: slices.Clone(h.IrohDirectAddrs),
-					Source:          "code",
+					Source:          "join",
 				}); err == nil {
 					migrated++
 				}

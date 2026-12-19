@@ -20,7 +20,7 @@ func propDeviceEntryGen() *rapid.Generator[DeviceEntry] {
 			Kind:      rapid.SampledFrom([]string{"", "macos", "windows"}).Draw(t, "kind"),
 			InfoAtMs:  rapid.Int64Range(0, 5).Draw(t, "info_at"),
 			Removed:   rapid.Bool().Draw(t, "removed"),
-			AddedVia:  rapid.SampledFrom([]string{DeviceAddedCode, DeviceAddedICloud, DeviceAddedUpgrade}).Draw(t, "via"),
+			AddedVia:  rapid.SampledFrom([]string{DeviceAddedNearby, DeviceAddedICloud, DeviceAddedUpgrade}).Draw(t, "via"),
 			StateAtMs: rapid.Int64Range(0, 5).Draw(t, "state_at"),
 			ChangedBy: rapid.SampledFrom(propDeviceKeys).Draw(t, "by"),
 		}
@@ -61,10 +61,10 @@ func TestMergeDeviceListsConvergesInAnyOrder(t *testing.T) {
 
 func TestMergeDeviceEntryRemovalAndRename(t *testing.T) {
 	key := propDeviceKeys[0]
-	added := DeviceEntry{Key: key, Name: "game", AddedVia: DeviceAddedCode, StateAtMs: 10}
+	added := DeviceEntry{Key: key, Name: "game", AddedVia: DeviceAddedNearby, StateAtMs: 10}
 	removed := DeviceEntry{Key: key, Removed: true, StateAtMs: 20}
 	// A device that missed the removal renames the device afterwards.
-	staleRename := DeviceEntry{Key: key, Name: "game 2", InfoAtMs: 30, AddedVia: DeviceAddedCode, StateAtMs: 10}
+	staleRename := DeviceEntry{Key: key, Name: "game 2", InfoAtMs: 30, AddedVia: DeviceAddedNearby, StateAtMs: 10}
 
 	got := MergeDeviceEntry(MergeDeviceEntry(added, removed), staleRename)
 	if !got.Removed {
@@ -76,11 +76,11 @@ func TestMergeDeviceEntryRemovalAndRename(t *testing.T) {
 	if got := MergeDeviceEntry(removed, added); !got.Removed {
 		t.Fatal("an older add overwrote a removal")
 	}
-	readded := DeviceEntry{Key: key, AddedVia: DeviceAddedCode, StateAtMs: 40}
-	if got := MergeDeviceEntry(removed, readded); got.Removed || got.AddedVia != DeviceAddedCode {
+	readded := DeviceEntry{Key: key, AddedVia: DeviceAddedNearby, StateAtMs: 40}
+	if got := MergeDeviceEntry(removed, readded); got.Removed || got.AddedVia != DeviceAddedNearby {
 		t.Fatalf("a newer add did not bring the device back: %+v", got)
 	}
-	tie := DeviceEntry{Key: key, AddedVia: DeviceAddedCode, StateAtMs: 20}
+	tie := DeviceEntry{Key: key, AddedVia: DeviceAddedNearby, StateAtMs: 20}
 	if got := MergeDeviceEntry(tie, removed); !got.Removed {
 		t.Fatal("on equal times a removal must win")
 	}

@@ -124,6 +124,12 @@ type Host interface {
 	// NoteDeviceJoined tells the app a device joined the user's devices
 	// with a code serverID showed.
 	NoteDeviceJoined(serverID string, entry kongproto.DeviceEntry)
+	// NoteDevicesList tells the app the connected server's devices list
+	// changed, so it shows one notice for a device that joined.
+	NoteDevicesList(out kongproto.DevicesListOutput)
+	// ApplyDevicesAsks shows the questions on this device and the asks it
+	// sent (docs/specs/devices.md 2.3).
+	ApplyDevicesAsks(serverID string, asks kongproto.DevicesAsks)
 	// CloseAddDeviceLocked closes the Add device sheet when the server whose
 	// code it shows goes away.
 	CloseAddDeviceLocked()

@@ -180,7 +180,7 @@ func TestHostDiscoveryShowsNearbyDevicesNotInTheList(t *testing.T) {
 		return []kongproto.DiscoveredHost{member, stranger}, nil
 	}
 	list := s.devicesList()
-	list.add(member.IrohEndpointID, "game", "macos", kongproto.DeviceAddedCode)
+	list.add(member.IrohEndpointID, "game", "macos", kongproto.DeviceAddedNearby)
 
 	removedKey := strings.Repeat("a3", 32)
 	removedCard := kongproto.NodeCard{Version: kongproto.NodeCardVersion, HostID: "hostid:removed", Label: "studio",

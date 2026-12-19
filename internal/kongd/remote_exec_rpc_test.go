@@ -83,7 +83,7 @@ func TestRemoteExecRPCIsForYourDevices(t *testing.T) {
 
 	// 2. Once it is one of your devices it runs commands, through the RPC
 	// and through the tool, and may open or close this computer to bots.
-	srv.devicesList().add(key, "caller-dev", "macos", kongproto.DeviceAddedCode)
+	srv.devicesList().add(key, "caller-dev", "macos", kongproto.DeviceAddedNearby)
 	deviceCli, err := connect()
 	if err != nil {
 		t.Fatalf("connect as one of your devices: %v", err)
@@ -186,7 +186,7 @@ func TestRemoteExecAuditRecords(t *testing.T) {
 	defer owner.Close(context.Background())
 
 	deviceKey := testDeviceKey(0x74)
-	srv.devicesList().add(deviceKey, "caller-dev", "macos", kongproto.DeviceAddedCode)
+	srv.devicesList().add(deviceKey, "caller-dev", "macos", kongproto.DeviceAddedNearby)
 	meshCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:      daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint:    deviceLinkServer(t, srv, deviceKey).URL,

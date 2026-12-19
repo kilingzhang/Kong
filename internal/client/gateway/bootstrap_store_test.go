@@ -86,7 +86,7 @@ func TestBootstrapStoreLegacyMigrationKeepsNoToken(t *testing.T) {
 		t.Fatalf("expected sole gateway pinned as selected_gateway_id, got %q", store2.SelectedGatewayID())
 	}
 	list := store2.List()
-	if len(list) != 1 || list[0].Source != "code" ||
+	if len(list) != 1 || list[0].Source != "join" ||
 		len(list[0].Endpoints) != 1 || list[0].Endpoints[0] != "p2p://"+strings.Repeat("9a", 32) {
 		t.Fatalf("unexpected reloaded gateways (a host without a device key cannot be reached): %+v", list)
 	}
@@ -332,7 +332,7 @@ func TestResolveSelectedBootstrapGatewayPrunesStaleICloudOnLiveSnapshotOnly(t *t
 		HostID:    "hostid:manual",
 		Label:     "Paired Mac",
 		Endpoints: []string{testDeviceEP("c3")},
-		Source:    "code",
+		Source:    "join",
 	})
 	_ = store.SetSelectedGatewayID("icloud:hostid:stale")
 

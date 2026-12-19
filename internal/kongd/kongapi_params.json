@@ -4909,6 +4909,49 @@
   "properties": {},
   "type": "object"
  },
+ "devices.add": {
+  "properties": {
+   "device": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "devices.ask.cancel": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "devices.ask.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "devices.ask.wait": {
+  "properties": {
+   "id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "devices.list": {
+  "properties": {},
+  "type": "object"
+ },
+ "devices.rename": {
+  "properties": {
+   "device": {
+    "type": "string"
+   },
+   "name": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
  "draft.delete": {
   "properties": {
    "key": {

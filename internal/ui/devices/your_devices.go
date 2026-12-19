@@ -85,11 +85,16 @@ func addedViaText(tx locales.Messages, e kongproto.DeviceEntry) string {
 		return tx.DevicesAddedViaSSH()
 	case kongproto.DeviceAddedUpgrade:
 		return tx.DevicesAddedViaUpgrade()
-	case kongproto.DeviceAddedCode:
+	case kongproto.DeviceAddedNearby:
 		if e.StateAtMs > 1 {
-			return tx.DevicesAddedViaCodeOn(time.UnixMilli(e.StateAtMs).Local().Format("2006-01-02"))
+			return tx.DevicesAddedViaNearbyOn(time.UnixMilli(e.StateAtMs).Local().Format("2006-01-02"))
 		}
-		return tx.DevicesAddedViaCode()
+		return tx.DevicesAddedViaNearby()
+	case kongproto.DeviceAddedLink:
+		if e.StateAtMs > 1 {
+			return tx.DevicesAddedViaLinkOn(time.UnixMilli(e.StateAtMs).Local().Format("2006-01-02"))
+		}
+		return tx.DevicesAddedViaLink()
 	}
 	return ""
 }
@@ -184,8 +189,8 @@ func (d *Controller) renderRemovedBanner(c *ui.Context, p kit.Palette, card ui.C
 				ui.Text(c, tx.DevicesRemovedTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, tx.DevicesRemovedDetail()).FontSize(11.5).TextColor(p.Muted)
 			})
-			kit.SettingsPrimaryButton(c, "devices-removed-join", p, tx.DevicesJoinWithCode()).
-				OnClick(func() { d.OpenJoin(kongproto.DiscoveredHost{}) })
+			kit.SettingsPrimaryButton(c, "devices-removed-connect", p, tx.DevicesConnect()).
+				OnClick(func() { d.OpenAddDevice("") })
 		})
 	})
 	kit.SettingsCardGap(c)

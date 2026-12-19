@@ -211,7 +211,6 @@ func (h *settingsHost) RenderSettingsOverlaysExtra(c *ui.Context, p kit.Palette,
 	a.subsystems.devices.RenderConfirmation(c, p)
 	a.shell().RenderServerUpdateOverlay(c, p)
 	a.subsystems.devices.RenderAddDeviceSheet(c, p)
-	a.subsystems.devices.RenderJoinSheet(c, p)
 	if a.gwMgr().TargetSupportsSSHOutbound(target) {
 		a.subsystems.devices.RenderRemoteSSHImportDialog(c, p)
 	}

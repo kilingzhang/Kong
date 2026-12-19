@@ -35,7 +35,7 @@ func routeThroughB(t *testing.T) *nodebridge.Route {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	codeB, err := cliB.DevicesCode(ctx)
+	codeB, err := cliB.DevicesLink(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

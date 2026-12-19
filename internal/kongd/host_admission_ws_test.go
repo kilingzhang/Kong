@@ -177,7 +177,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 	}); !kongrpc.IsNotInDevices(err) {
 		t.Fatalf("a device that is not one of yours: %v, want refused", err)
 	}
-	srv.devicesList().add(deviceKey, "Remote Laptop", "macos", kongproto.DeviceAddedCode)
+	srv.devicesList().add(deviceKey, "Remote Laptop", "macos", kongproto.DeviceAddedNearby)
 	remoteDisconnected := make(chan error, 2)
 	remoteCli, remoteBoot, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:   daemonctl.Config{StateDir: t.TempDir()},
@@ -346,7 +346,7 @@ func TestReverseRPCAuthorizationAndPendingPerformIsolation(t *testing.T) {
 
 	// Client C: a bystander on another one of your devices.
 	bystander := testDeviceKey(0x76)
-	srv.devicesList().add(bystander, "remote-bystander", "macos", kongproto.DeviceAddedCode)
+	srv.devicesList().add(bystander, "remote-bystander", "macos", kongproto.DeviceAddedNearby)
 	cliC, _, err := kongrpc.Connect(ctx, kongrpc.ClientOptions{
 		Config:   daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint: deviceLinkServer(t, srv, bystander).URL,

@@ -68,6 +68,7 @@ type fakeHost struct {
 	openedSettingsHosts []string
 	openedProjects      [][2]string
 	lastToastTitle      string
+	notices             []string
 	lastToastBody       string
 	lastErrToast        error
 	nodeConfigs         map[string]kongproto.NodeConfig
@@ -135,6 +136,13 @@ func (f *fakeHost) RuntimeReady() bool                 { return false }
 func (f *fakeHost) FormatAppError(err error) string    { return err.Error() }
 func (f *fakeHost) QueueErrorToast(err error)          { f.lastErrToast = err }
 func (f *fakeHost) ActionBlockedToast(t, b string)     { f.lastToastTitle, f.lastToastBody = t, b }
+func (f *fakeHost) NotifyDevicesQuestion(id, title, body string) {
+	f.notices = append(f.notices, "question:"+title+"|"+body)
+}
+func (f *fakeHost) ShowDevicesNotice(id, title, body, _ string, _ func()) {
+	f.notices = append(f.notices, "notice:"+title)
+}
+func (f *fakeHost) ClearDevicesNotice(id string) { f.notices = append(f.notices, "clear:"+id) }
 func (f *fakeHost) SetPendingOpenURL(raw string)       { f.pendingOpenURL = raw }
 func (f *fakeHost) SettingsSubpage() string            { return f.subpage }
 func (f *fakeHost) NavigateSettingsSubpage(sub string) { f.subpage = sub }

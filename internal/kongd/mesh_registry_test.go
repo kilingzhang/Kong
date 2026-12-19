@@ -589,7 +589,7 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRemovalSticks(t *testing.T) {
 		t.Fatalf("expected removing %s to keep its live CloudKit record", srvB.hostID)
 	}
 	// Adding it on purpose brings it back.
-	srvA.devicesList().add(srvB.selfDeviceKey(), recB.Label, "macos", kongproto.DeviceAddedCode)
+	srvA.devicesList().add(srvB.selfDeviceKey(), recB.Label, "macos", kongproto.DeviceAddedNearby)
 	if _, member := srvA.devicesList().member(srvB.selfDeviceKey()); !member {
 		t.Fatal("adding a removed device on purpose did not bring it back")
 	}

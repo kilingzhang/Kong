@@ -317,7 +317,7 @@ func TestNonICloudPeerStaleHeartbeatProbesOnColdStart(t *testing.T) {
 	// An explicitly stopped non-iCloud peer shows as stopped and dormant; its
 	// link keeps retrying on the registry schedule.
 	stoppedKey := testDeviceKey(0x5c)
-	srvA.devicesList().add(stoppedKey, "Stopped Mac C", "macos", kongproto.DeviceAddedCode)
+	srvA.devicesList().add(stoppedKey, "Stopped Mac C", "macos", kongproto.DeviceAddedNearby)
 	stoppedTS := time.Now().UnixMilli()
 	stoppedEP := kongproto.FormatIrohP2PEndpoint(stoppedKey)
 	stoppedCard := kongproto.NodeCard{

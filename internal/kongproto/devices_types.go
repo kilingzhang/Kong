@@ -17,7 +17,8 @@ const (
 	DeviceAddedSelf      = "self"
 	DeviceAddedICloud    = "icloud"
 	DeviceAddedTailscale = "tailscale"
-	DeviceAddedCode      = "code"
+	DeviceAddedNearby    = "nearby"
+	DeviceAddedLink      = "link"
 	DeviceAddedSSH       = "ssh"
 	DeviceAddedUpgrade   = "upgrade"
 )
@@ -204,43 +205,68 @@ type DevicesChangeOutput struct {
 	List   DevicesListOutput `json:"list"`
 }
 
-// Joining the user's devices (docs/specs/devices.md 2.3).
+// Joining the user's devices with a link (docs/specs/devices.md 2.3).
 const (
-	DevicesCodeMethod       = "devices.code"
-	DevicesCodeCancelMethod = "devices.code.cancel"
+	DevicesLinkMethod       = "devices.link"
+	DevicesLinkCancelMethod = "devices.link.cancel"
 	DevicesJoinMethod       = "devices.join"
 	// DevicesJoinPath is where a device that is not yet one of the user's
-	// devices presents a code or a link secret, over its link.
+	// devices presents a link secret, over its link.
 	DevicesJoinPath = "/api/devices/join"
 	// JoinLinkVersion is the format of a kong://join link.
-	JoinLinkVersion = 1
+	JoinLinkVersion = 2
 )
 
 // JoinLink is what a kong://join?b=... link and its QR code carry: the card
 // of the device that made it (its key and roads) and a one-time secret.
 type JoinLink struct {
-	Version int       `json:"v"`
-	Card    *NodeCard `json:"card"`
-	Secret  string    `json:"sec"`
+	Card   *NodeCard
+	Secret string
+	// Via is set on a link a device made for a computer it reached over
+	// SSH (DeviceAddedSSH); the device that joins records it so.
+	Via string
 }
 
-// DevicesCode is an open invitation to join the user's devices: a 6-digit
-// code for nearby devices and a link for any other.
-type DevicesCode struct {
-	Code      string    `json:"code"`
+// joinLinkWire is the payload of a kong://join link: only what reaching
+// the device and joining need, so the QR code stays easy to scan.
+type joinLinkWire struct {
+	Version  int                   `json:"v"`
+	Key      string                `json:"k"`
+	HostID   string                `json:"h,omitempty"`
+	Label    string                `json:"n,omitempty"`
+	Platform string                `json:"p,omitempty"`
+	Relays   []string              `json:"r,omitempty"`
+	Addrs    []string              `json:"a,omitempty"`
+	Tailnet  *TailscaleChannelInfo `json:"t,omitempty"`
+	Secret   string                `json:"s"`
+	Via      string                `json:"via,omitempty"`
+}
+
+// AddedVia is how the device that made the link came into the user's
+// devices, as the device that joins with it records it.
+func (l JoinLink) AddedVia() string {
+	if l.Via == DeviceAddedSSH {
+		return DeviceAddedSSH
+	}
+	return DeviceAddedLink
+}
+
+// DevicesLink is an open invitation to join the user's devices: a one-time
+// link, also shown as a QR code.
+type DevicesLink struct {
 	Link      string    `json:"link"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // DevicesJoinRequest is the body a joining device posts to DevicesJoinPath.
-// Exactly one of Code and Secret is set. Card names the joining device's
-// roads so the user's devices can reach it; a phone sends its key only.
+// Cards holds the joining device's own card and the cards of the computers
+// in its list, so the device it joins reaches them; a phone sends its own
+// card only.
 type DevicesJoinRequest struct {
-	Code   string    `json:"code,omitempty"`
-	Secret string    `json:"secret,omitempty"`
-	Name   string    `json:"name,omitempty"`
-	Kind   string    `json:"kind,omitempty"`
-	Card   *NodeCard `json:"card,omitempty"`
+	Secret string     `json:"secret"`
+	Name   string     `json:"name,omitempty"`
+	Kind   string     `json:"kind,omitempty"`
+	Cards  []NodeCard `json:"cards,omitempty"`
 }
 
 // DevicesJoinResult is the answer to a join: the list with the new device in
@@ -252,11 +278,9 @@ type DevicesJoinResult struct {
 }
 
 // DevicesJoinInput asks this device to join the user's devices of another
-// one: with a link, or with the card of a nearby device and its code.
+// one with a link that device made.
 type DevicesJoinInput struct {
-	Link string    `json:"link,omitempty"`
-	Card *NodeCard `json:"card,omitempty"`
-	Code string    `json:"code,omitempty"`
+	Link string `json:"link"`
 }
 
 // IsPhoneDeviceKind reports whether a device kind is a phone or tablet: such
@@ -268,19 +292,6 @@ func IsPhoneDeviceKind(kind string) bool {
 	default:
 		return false
 	}
-}
-
-// ValidJoinCode reports whether s is a 6-digit code.
-func ValidJoinCode(s string) bool {
-	if len(s) != 6 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 // ValidJoinSecret reports whether s is a link secret: 64 lower-case hex
@@ -316,9 +327,14 @@ func EncodeJoinLink(l JoinLink) (string, error) {
 	if !ok {
 		return "", ErrInvalidJoinLink
 	}
-	l.Version = JoinLinkVersion
-	l.Card = &card
-	raw, err := json.Marshal(l)
+	w := joinLinkWire{
+		Version: JoinLinkVersion, Key: card.DeviceKey(), HostID: card.HostID, Label: card.Label, Platform: card.Platform,
+		Relays: card.Channels.P2P.RelayURLs, Addrs: card.Channels.P2P.DirectAddrs, Secret: l.Secret, Via: l.Via,
+	}
+	if t := card.Channels.Tailscale; t.DNSName != "" || len(t.Addrs) > 0 {
+		w.Tailnet = &t
+	}
+	raw, err := json.Marshal(w)
 	if err != nil {
 		return "", err
 	}
@@ -346,40 +362,33 @@ func ParseJoinLink(raw string) (JoinLink, error) {
 	if err != nil {
 		return JoinLink{}, ErrInvalidJoinLink
 	}
-	var l JoinLink
-	if err := json.Unmarshal(data, &l); err != nil || l.Version != JoinLinkVersion || l.Card == nil || !ValidJoinSecret(l.Secret) {
+	var w joinLinkWire
+	if err := json.Unmarshal(data, &w); err != nil || w.Version != JoinLinkVersion || !ValidJoinSecret(w.Secret) {
 		return JoinLink{}, ErrInvalidJoinLink
 	}
-	card, ok := joinLinkCard(*l.Card)
+	in := NodeCard{Version: NodeCardVersion, HostID: w.HostID, Label: w.Label, Platform: w.Platform}
+	in.Channels.P2P = P2PChannelInfo{EndpointID: w.Key, RelayURLs: w.Relays, DirectAddrs: w.Addrs}
+	if w.Tailnet != nil {
+		in.Channels.Tailscale = *w.Tailnet
+	}
+	card, ok := joinLinkCard(in)
 	if !ok {
 		return JoinLink{}, ErrInvalidJoinLink
 	}
-	l.Card = &card
-	return l, nil
+	return JoinLink{Card: &card, Secret: w.Secret, Via: w.Via}, nil
 }
 
-// DevicesJoinedEvent tells the app that a device joined with this device's
-// code; its payload is the new device's DeviceEntry.
+// DevicesJoinedEvent tells the app that a device joined by asking this
+// device or with its link; its payload is the new device's DeviceEntry.
 const DevicesJoinedEvent = "devices_joined"
 
-// Resolve returns the device to ask and the request to send it: from a link,
-// or from a nearby device's card and its 6-digit code.
+// Resolve returns the device to join and the request to send it.
 func (in DevicesJoinInput) Resolve() (NodeCard, DevicesJoinRequest, error) {
-	if link := strings.TrimSpace(in.Link); link != "" {
-		l, err := ParseJoinLink(link)
-		if err != nil {
-			return NodeCard{}, DevicesJoinRequest{}, err
-		}
-		return *l.Card, DevicesJoinRequest{Secret: l.Secret}, nil
+	l, err := ParseJoinLink(in.Link)
+	if err != nil {
+		return NodeCard{}, DevicesJoinRequest{}, err
 	}
-	code := strings.TrimSpace(in.Code)
-	if in.Card == nil || in.Card.Normalized().DeviceKey() == "" {
-		return NodeCard{}, DevicesJoinRequest{}, errors.New("choose the device to join")
-	}
-	if !ValidJoinCode(code) {
-		return NodeCard{}, DevicesJoinRequest{}, errors.New("enter the 6-digit code shown on the other device")
-	}
-	return in.Card.Normalized(), DevicesJoinRequest{Code: code}, nil
+	return *l.Card, DevicesJoinRequest{Secret: l.Secret}, nil
 }
 
 // IsGenericDeviceName reports whether name is a placeholder rather than a

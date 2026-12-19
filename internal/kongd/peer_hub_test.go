@@ -88,7 +88,7 @@ func TestPeerHubSingleHopMeshRoutingSyncSecurityAndOfflineCache(t *testing.T) {
 
 	// 1. Single-client full mesh visibility: mobile client connects ONLY to A and sees A, B, and C.
 	phoneKey := testDeviceKey(0x63)
-	srvA.devicesList().add(phoneKey, "iPhone", "ios", kongproto.DeviceAddedCode)
+	srvA.devicesList().add(phoneKey, "iPhone", "ios", kongproto.DeviceAddedNearby)
 	mobileCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:   daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint: deviceLinkServer(t, srvA, phoneKey).URL,
@@ -961,7 +961,7 @@ func TestPeerHubRateLimitsSyncOnConnectAndLateBootstrap(t *testing.T) {
 
 	// Late-connecting UI client should receive both A's AccountLimits and B's updated AccountLimits on bootstrap.
 	lateKey := testDeviceKey(0x64)
-	srvA.devicesList().add(lateKey, "Late Desktop", "macos", kongproto.DeviceAddedCode)
+	srvA.devicesList().add(lateKey, "Late Desktop", "macos", kongproto.DeviceAddedNearby)
 	lateCli, err := kongrpc.ConnectControl(ctx, kongrpc.ClientOptions{
 		Config:   daemonctl.Config{StateDir: t.TempDir()},
 		Endpoint: deviceLinkServer(t, srvA, lateKey).URL,

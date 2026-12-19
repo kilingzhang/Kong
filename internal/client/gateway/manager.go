@@ -427,6 +427,7 @@ func (g *Manager) applyDevicesList(gen, seq uint64, out kongproto.DevicesListOut
 	}
 	g.rt.Mu.Unlock()
 	if changed {
+		g.host.NoteDevicesList(out)
 		g.host.InvalidateAllWindows()
 	}
 }

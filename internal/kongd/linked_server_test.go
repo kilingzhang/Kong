@@ -29,7 +29,7 @@ func deviceEndpoint(card kongproto.NodeCard) string {
 func linkHandlerServer(t *testing.T, srv *Server) *httptest.Server {
 	t.Helper()
 	key := testDeviceKey(0x4c)
-	srv.devicesList().add(key, "Laptop", "macos", kongproto.DeviceAddedCode)
+	srv.devicesList().add(key, "Laptop", "macos", kongproto.DeviceAddedNearby)
 	return deviceLinkServer(t, srv, key)
 }
 

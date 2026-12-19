@@ -176,8 +176,12 @@ func (s *Server) handleHostsDiscover(ctx context.Context, p kongproto.Principal,
 
 	// Nearby is every Kong device found that is not one of the user's
 	// devices, the ones the user removed included (docs/specs/devices.md
-	// 3.1). A removed device the account still shows is offered back.
+	// 3.1). A removed device the account still shows is offered back. A
+	// device that was itself removed has no devices until it is added
+	// again, so every device it finds is nearby (2.4).
 	list := s.devicesList()
+	selfRemoved := list.selfRemoved()
+	mine := func(key string) bool { return !selfRemoved && list.listed(key) }
 	var saved []kongproto.HostRecord
 	var removed []kongproto.DiscoveredHost
 	if listed, err := s.transports.hosts.list(); err == nil {
@@ -185,7 +189,7 @@ func (s *Server) handleHostsDiscover(ctx context.Context, p kongproto.Principal,
 			card := kongproto.NodeCardFromHostRecord(rec)
 			key := card.DeviceKey()
 			switch {
-			case key == "" || list.listed(key):
+			case key == "" || mine(key):
 				saved = append(saved, rec)
 			case list.isVouched(key):
 				source := "icloud"
@@ -209,7 +213,7 @@ func (s *Server) handleHostsDiscover(ctx context.Context, p kongproto.Principal,
 	hosts := make([]kongproto.DiscoveredHost, 0, len(merged))
 	for _, h := range merged {
 		key := h.LinkCard().DeviceKey()
-		if key != "" && list.listed(key) {
+		if key != "" && mine(key) {
 			continue
 		}
 		h.Vouched = key != "" && list.isVouched(key)

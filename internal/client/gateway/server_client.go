@@ -455,6 +455,11 @@ func (g *Manager) handleGatewaySequencedEventOnMain(ev kongrpc.SequencedEvent) {
 			g.host.NoteDeviceJoined(LocalServerID, entry)
 		}
 		g.RefreshDevicesAsync()
+	case kongproto.DevicesAsksEvent:
+		var asks kongproto.DevicesAsks
+		if json.Unmarshal(ev.Data, &asks) == nil {
+			g.host.ApplyDevicesAsks(LocalServerID, asks)
+		}
 	case "usage_settings_changed":
 		var st kongproto.UsageSettings
 		if json.Unmarshal(ev.Data, &st) == nil {

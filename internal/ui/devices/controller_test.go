@@ -179,10 +179,14 @@ func TestControllerConfirmationAndAddDeviceSheet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.devices = kongproto.DevicesListOutput{Self: "self", Devices: []kongproto.DeviceEntry{
+		{Key: "self", Name: "This Mac", StateAtMs: 1}, {Key: "other", Name: "game", StateAtMs: 1},
+	}}
 	d.AddDevice = AddDeviceState{
-		Open: true,
-		Code: kongproto.DevicesCode{Code: "654321", Link: "kong://join?b=unit", ExpiresAt: time.Now().Add(3 * time.Minute)},
-		QR:   ui.NewBitmap(code.Image(256)),
+		Open:   true,
+		Link:   kongproto.DevicesLink{Link: "kong://join?b=unit", ExpiresAt: time.Now().Add(3 * time.Minute)},
+		QR:     ui.NewBitmap(code.Image(256)),
+		ShowQR: true,
 	}
 	ttAdd := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
@@ -190,13 +194,16 @@ func TestControllerConfirmationAndAddDeviceSheet(t *testing.T) {
 		d.RenderAddDeviceSheet(c, p)
 	}, 640, 720)
 	tx := h.Msg()
-	if !ttAdd.HasText("654 321") || !ttAdd.HasText(tx.DevicesAddDeviceAccountHint()) {
-		t.Fatalf("expected the code and the account line in the Add device sheet, got %v", ttAdd.Texts())
+	for _, want := range []string{tx.DevicesAddDeviceTitle(), accountLine(tx), tx.DevicesOnThisNetwork(), tx.DevicesNearbyHint(),
+		tx.DevicesSomewhereElse(), tx.DevicesAddDeviceCopyLink(), tx.DevicesHideQRCode(), tx.DevicesAddDeviceQRHint()} {
+		if !ttAdd.HasText(want) {
+			t.Fatalf("the Add Device sheet lacks %q: %v", want, ttAdd.Texts())
+		}
 	}
-	d.NoteDeviceJoined(localServerID, kongproto.DeviceEntry{Name: "iPad Pro"})
+	d.NoteDeviceJoined(localServerID, kongproto.DeviceEntry{Name: "iPad Pro", AddedVia: kongproto.DeviceAddedLink})
 	ttAdd.Frame()
-	if !ttAdd.HasText(tx.DevicesAddedTitle("iPad Pro")) {
-		t.Fatalf("expected the sheet to say the iPad Pro was added, got %v", ttAdd.Texts())
+	if d.AddDevice.Link.Link != "" || ttAdd.HasText(tx.DevicesHideQRCode()) {
+		t.Fatalf("a used link still shows: %+v %v", d.AddDevice.Link, ttAdd.Texts())
 	}
 	if err := ttAdd.Click(tx.DevicesDone()); err != nil {
 		t.Fatal(err)
@@ -223,6 +230,10 @@ func TestPhoneJoinLinkWaitsForGatewayStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.JoinWithLink(link)
+	if !d.Ask.Link.Open || d.Ask.Link.Name != "Mac Studio" {
+		t.Fatalf("a link opened without asking to join: %+v", d.Ask.Link)
+	}
+	d.confirmLinkJoin()
 	if h.pendingOpenURL != link {
 		t.Fatalf("pendingOpenURL = %q, want the join link", h.pendingOpenURL)
 	}
@@ -252,8 +263,8 @@ func TestRefusingComputerRowSaysItIsNotYoursYet(t *testing.T) {
 	if err := tt.Click(tx.DevicesAddDevice()); err != nil {
 		t.Fatal(err)
 	}
-	if !d.AddDevice.Open || d.AddDevice.ForDevice != "game" {
-		t.Fatalf("expected Add device to open for game, got %+v", d.AddDevice)
+	if !d.AddDevice.Open {
+		t.Fatalf("expected Add device to open, got %+v", d.AddDevice)
 	}
 }
 
@@ -446,8 +457,8 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 	if !tt.HasText("Mac Studio") || !tt.HasText("Mac Mini") {
 		t.Fatalf("expected saved bootstrap gateways in UI, got %v", tt.Texts())
 	}
-	if tt.HasText(tx.DevicesEmptyTitle()) {
-		t.Fatalf("expected saved bootstrap gateways instead of empty title %q, got %v", tx.DevicesEmptyTitle(), tt.Texts())
+	if tt.HasText(tx.DevicesNearbyHint()) {
+		t.Fatalf("expected saved bootstrap gateways instead of the Connect panel, got %v", tt.Texts())
 	}
 	if !tt.HasText(tx.RemoteRetry()) {
 		t.Fatalf("expected Retry button when dormant/offline, got %v", tt.Texts())
@@ -493,8 +504,8 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 	if ttEmpty.HasText("Local") {
 		t.Fatalf("empty mobile devices settings unexpectedly displayed Local: %v", ttEmpty.Texts())
 	}
-	if !ttEmpty.HasText(tx.DevicesEmptyTitle()) {
-		t.Fatalf("expected empty title %q when BootstrapStore is empty, got %v", tx.DevicesEmptyTitle(), ttEmpty.Texts())
+	if !ttEmpty.HasText(tx.DevicesNearbyHint()) || !ttEmpty.HasText(tx.RemoteScanQR()) {
+		t.Fatalf("expected the Connect panel when BootstrapStore is empty, got %v", ttEmpty.Texts())
 	}
 }
 
@@ -631,5 +642,27 @@ func TestMobileDevicesSettingsCompactLayoutAndActionSheets(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(tx.ProxyStatusUsingFmt("http://127.0.0.1:7890")) {
 		t.Fatalf("missing proxy status under Advanced; texts=%v", tt.Texts())
+	}
+}
+
+// A device that was removed has no devices until it is added again: the
+// devices in its list show under Nearby so it can ask one of them.
+func TestRemovedDeviceSeesItsOldDevicesNearby(t *testing.T) {
+	h := newFakeHost()
+	d := New(h)
+	self, other := strings.Repeat("1a", 32), strings.Repeat("2b", 32)
+	d.RemoteHosts.Disc.Discovered = []kongproto.DiscoveredHost{{Label: "Mac mini", IrohEndpointID: other}}
+	h.devices = kongproto.DevicesListOutput{Self: self, Devices: []kongproto.DeviceEntry{
+		{Key: self, Name: "This Mac", StateAtMs: 2}, {Key: other, Name: "Mac mini", StateAtMs: 1},
+	}}
+	if got := d.nearbyDevices(); len(got) != 0 {
+		t.Fatalf("one of the user's devices shows as nearby: %+v", got)
+	}
+	h.devices.Devices[0].Removed = true
+	if got := d.nearbyDevices(); len(got) != 1 || got[0].Label != "Mac mini" {
+		t.Fatalf("a removed device sees nearby %+v, want Mac mini", got)
+	}
+	if d.connected() {
+		t.Fatal("a removed device counts as connected")
 	}
 }

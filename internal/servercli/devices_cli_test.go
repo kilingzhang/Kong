@@ -15,27 +15,25 @@ func nearbyHost(label, key string) kongproto.DiscoveredHost {
 	return kongproto.DiscoveredHost{Label: label, IrohEndpointID: key, Source: "lan"}
 }
 
-func TestPickNearbyForJoin(t *testing.T) {
+func TestPickNearbyDevice(t *testing.T) {
 	studio := nearbyHost("Studio", strings.Repeat("a", 64))
 	office := nearbyHost("office-mac", strings.Repeat("b", 64))
 	cases := []struct {
 		name    string
 		hosts   []kongproto.DiscoveredHost
-		via     string
+		want    string
 		wantKey string
 		wantErr string
 	}{
-		{name: "only one nearby", hosts: []kongproto.DiscoveredHost{studio}, wantKey: studio.IrohEndpointID},
-		{name: "none nearby", wantErr: "No device nearby"},
-		{name: "several need via", hosts: []kongproto.DiscoveredHost{studio, office}, wantErr: "Studio, office-mac"},
-		{name: "via name", hosts: []kongproto.DiscoveredHost{studio, office}, via: "OFFICE-MAC", wantKey: office.IrohEndpointID},
-		{name: "via key prefix", hosts: []kongproto.DiscoveredHost{studio, office}, via: "aaaaaaaa", wantKey: studio.IrohEndpointID},
-		{name: "short prefix is not a match", hosts: []kongproto.DiscoveredHost{studio}, via: "aaaa", wantErr: "isn't nearby"},
-		{name: "unknown via", hosts: []kongproto.DiscoveredHost{studio}, via: "game", wantErr: "Nearby: Studio"},
+		{name: "by name", hosts: []kongproto.DiscoveredHost{studio, office}, want: "OFFICE-MAC", wantKey: office.IrohEndpointID},
+		{name: "by key prefix", hosts: []kongproto.DiscoveredHost{studio, office}, want: "aaaaaaaa", wantKey: studio.IrohEndpointID},
+		{name: "short prefix is not a match", hosts: []kongproto.DiscoveredHost{studio}, want: "aaaa", wantErr: "isn't nearby"},
+		{name: "none nearby", want: "game", wantErr: "Open Kong on it"},
+		{name: "unknown name lists the nearby ones", hosts: []kongproto.DiscoveredHost{studio, office}, want: "game", wantErr: "Nearby: Studio, office-mac"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			card, err := pickNearbyForJoin(tc.hosts, tc.via)
+			card, err := pickNearbyDevice(tc.hosts, tc.want)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want it to mention %q", err, tc.wantErr)
@@ -52,29 +50,48 @@ func TestPickNearbyForJoin(t *testing.T) {
 	}
 }
 
-func TestNormalizeJoinCodeAcceptsTypedSpacing(t *testing.T) {
-	for _, in := range []string{"654321", "654 321", "654-321"} {
-		if got := normalizeJoinCode(in); got != "654321" || !kongproto.ValidJoinCode(got) {
-			t.Fatalf("normalizeJoinCode(%q) = %q", in, got)
-		}
-	}
-}
-
-func TestWriteDevicesCodeMatchesTheSheet(t *testing.T) {
+func TestWriteDevicesLinkPrintsTheQRCodeAndTheLink(t *testing.T) {
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	var out bytes.Buffer
-	writeDevicesCode(&out, kongproto.DevicesCode{Code: "654321", Link: "kong://join/x", ExpiresAt: now.Add(10 * time.Minute)}, now)
+	writeDevicesLink(&out, kongproto.DevicesLink{Link: "kong://join?b=x", ExpiresAt: now.Add(10 * time.Minute)}, now)
 	text := out.String()
-	for _, want := range []string{"Code: 654 321", "Link: kong://join/x", "Valid for 10 minutes.", "Join with a Code"} {
+	for _, want := range []string{"█", "Link: kong://join?b=x", "Works once, for 10 minutes.", "then click Join"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("output lacks %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "Code:") {
+		t.Fatalf("output still offers a code:\n%s", text)
+	}
+}
+
+func TestWriteDevicesQuestionsAsksTheWayTheAppDoes(t *testing.T) {
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	var out bytes.Buffer
+	writeDevicesQuestions(&out, []kongproto.DevicesAskQuestion{
+		{Name: "MacBook Air", Number: "482913", ExpiresAt: now.Add(90 * time.Second)},
+	}, now)
+	text := out.String()
+	for _, want := range []string{"Add MacBook Air to your devices?", "Number 482 913", "1m30s left", "kong devices accept <number>"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("output lacks %q:\n%s", want, text)
+		}
+	}
+	out.Reset()
+	writeDevicesQuestions(&out, []kongproto.DevicesAskQuestion{{Name: "Studio", Number: "000042", Joining: true, ExpiresAt: now}}, now)
+	if !strings.Contains(out.String(), "Join Studio's devices?") || !strings.Contains(out.String(), "000 042") {
+		t.Fatalf("joining question:\n%s", out.String())
+	}
+	out.Reset()
+	writeDevicesQuestions(&out, nil, now)
+	if out.String() != "No device is asking.\n" {
+		t.Fatalf("no questions: %q", out.String())
 	}
 }
 
 func TestDevicesJoinRefusesAnotherDevice(t *testing.T) {
 	var out, errOut bytes.Buffer
-	code := dispatchDevicesGroupWithIO(cliTarget{serverSelector: "game"}, []string{"join", "654321"}, &out, &errOut)
+	code := dispatchDevicesGroupWithIO(cliTarget{serverSelector: "game"}, []string{"join", "studio"}, &out, &errOut)
 	if code != remoteExitUsage || !strings.Contains(errOut.String(), "without -S") {
 		t.Fatalf("code %d, stderr %q", code, errOut.String())
 	}

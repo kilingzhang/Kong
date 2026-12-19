@@ -115,9 +115,6 @@ func (d *Controller) renderRemoteHostsHeaderAndActions(
 				Disabled(!hasTargetBackend).
 				OnClick(d.OpenSSHConfigImportModal)
 		}
-		kit.SettingsButton(c, "devices-join-hdr", p, tx.DevicesJoinWithCode()).
-			MinHeight(kit.WorkspaceControlSize(c, 30)).
-			OnClick(func() { d.OpenJoin(kongproto.DiscoveredHost{}) })
 		kit.SettingsButton(c, "remote-connections-monitor-btn", p, tx.ConnMonitorButton()).
 			MinHeight(kit.WorkspaceControlSize(c, 30)).
 			Tooltip(tx.ConnMonitorOpenTooltip()).
@@ -195,13 +192,6 @@ func (d *Controller) renderMobileRemoteHostsHeaderAndActions(
 						onClick: func() {
 							*addMenuOpen = false
 							d.host.OpenMobileQRScanner()
-						},
-					})
-					renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
-						key: "remote-sheet-enter-code", p: p, icon: kit.WSEditIcon, label: tx.DevicesJoinEnterCode(),
-						onClick: func() {
-							*addMenuOpen = false
-							d.OpenJoin(kongproto.DiscoveredHost{})
 						},
 					})
 					renderMobileSheetActionRow(c, mobileSheetActionRowOpts{
@@ -361,40 +351,11 @@ func renderMobileSheetActionRow(c *ui.Context, o mobileSheetActionRowOpts) {
 	}
 }
 
-// renderRemoteHostsEmptyCard is Your devices before there are others: how
-// devices come in, and the two ways to add one with a code.
-func (d *Controller) renderRemoteHostsEmptyCard(c *ui.Context, p kit.Palette, tx locales.Messages) {
-	ui.Column(c).FillWidth().Padding(16, 4).Gap(10).AlignItems(ui.Start).Children(func() {
-		ui.Text(c, tx.DevicesEmptyTitle()).FontSize(13).FontWeight(500).TextColor(p.Text)
-		ui.Text(c, tx.DevicesEmptyDetail()).FontSize(12).TextColor(p.Muted)
-		services := c.Services()
-		joinNoTarget := func() { d.OpenJoin(kongproto.DiscoveredHost{}) }
-		if !d.host.IsDesktopPlatform() {
-			btnH := d.host.TouchControlSize(c, 40)
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				kit.SettingsPrimaryButton(c, "remote-empty-scan", p, tx.RemoteScanQR()).
-					FillWidth().MinHeight(btnH).OnClick(d.host.OpenMobileQRScanner)
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					kit.SettingsButton(c, "remote-empty-code", p, tx.DevicesJoinEnterCode()).
-						Grow(1).MinWidth(0).MinHeight(btnH).OnClick(joinNoTarget)
-					kit.SettingsButton(c, "remote-empty-paste", p, tx.DevicesJoinPasteLink()).
-						Grow(1).MinWidth(0).MinHeight(btnH).OnClick(func() {
-						d.JoinWithLink(services.ReadClipboard())
-					})
-				})
-			})
-			return
-		}
-		ui.Row(c).Wrap().Gap(8).Children(func() {
-			if d.host.CanAddDevice() {
-				kit.SettingsPrimaryButton(c, "remote-empty-add", p, tx.DevicesAddDevice()).
-					MinHeight(kit.WorkspaceControlSize(c, 30)).
-					OnClick(func() { d.OpenAddDevice("") })
-			}
-			kit.SettingsButton(c, "remote-empty-join", p, tx.DevicesJoinWithCode()).
-				MinHeight(kit.WorkspaceControlSize(c, 30)).
-				OnClick(joinNoTarget)
-		})
+// renderRemoteHostsEmptyCard is Your devices before there are others: the
+// Connect panel (docs/specs/devices.md 3.4).
+func (d *Controller) renderRemoteHostsEmptyCard(c *ui.Context, p kit.Palette, _ locales.Messages) {
+	ui.Column(c.Key("devices-connect-panel")).FillWidth().Padding(14, 2).Gap(14).Children(func() {
+		d.renderConnectBody(c, p, connectOpts{inline: true})
 	})
 }
 

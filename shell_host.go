@@ -270,7 +270,9 @@ func (h *shellHost) OpenMobileQRScanner() { h.a.openMobileQRScanner() }
 func (h *shellHost) JoinWithLink(text string) {
 	h.a.subsystems.devices.JoinWithLink(text)
 }
-func (h *shellHost) OpenJoinDevices() { h.a.subsystems.devices.OpenJoin(kongproto.DiscoveredHost{}) }
+func (h *shellHost) RenderDevicesConnect(c *ui.Context, p kit.Palette) {
+	h.a.subsystems.devices.RenderConnectPanel(c, p)
+}
 func (h *shellHost) OpenProjectPicker(targetBlockID string) {
 	h.a.chatCtrl().AgentOpenProjectPicker(targetBlockID)
 }

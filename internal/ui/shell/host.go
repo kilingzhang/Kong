@@ -346,7 +346,9 @@ type Host interface {
 
 	OpenMobileQRScanner()
 	JoinWithLink(text string)
-	OpenJoinDevices()
+	// RenderDevicesConnect renders the Connect panel (docs/specs/devices.md
+	// 3.4) inline.
+	RenderDevicesConnect(c *ui.Context, p kit.Palette)
 	OpenProjectPicker(targetBlockID string)
 	AddProjectFromDir(dirPath string)
 	OpenProjectPickerWithDone(onDone func())

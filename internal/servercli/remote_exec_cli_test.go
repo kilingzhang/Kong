@@ -342,9 +342,9 @@ func TestRemoteExecCLIRunsOnAnotherKongdDevice(t *testing.T) {
 	}
 	saveRecord(cliA, "host:peer-b", "kong-b", statusB.HostID, cardB)
 	saveRecord(cliB, "host:peer-a", "kong-a", statusA.HostID, cardA)
-	joinCode, err := cliA.DevicesCode(ctx)
+	joinCode, err := cliA.DevicesLink(ctx)
 	if err != nil {
-		t.Fatalf("devices code on A: %v", err)
+		t.Fatalf("devices link on A: %v", err)
 	}
 	if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: joinCode.Link}); err != nil {
 		t.Fatalf("B joins A: %v", err)

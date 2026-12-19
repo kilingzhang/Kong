@@ -449,9 +449,9 @@ func peerTestKongdNodes(t *testing.T, localCli, remoteCli *kongrpc.Client, peerI
 	}
 	host := save(localCli, peerID, label, remoteSt)
 	save(remoteCli, "host:test-local", "Test Local", localSt)
-	code, err := remoteCli.DevicesCode(ctx)
+	code, err := remoteCli.DevicesLink(ctx)
 	if err != nil {
-		t.Fatalf("devices code on %s: %v", label, err)
+		t.Fatalf("devices link on %s: %v", label, err)
 	}
 	if _, err := localCli.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: code.Link}); err != nil {
 		t.Fatalf("join %s: %v", label, err)

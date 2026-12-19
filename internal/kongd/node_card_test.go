@@ -40,9 +40,9 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 		t.Fatalf("unexpected NodeCard capabilities/channels: %+v", st.NodeCard)
 	}
 
-	var code kongproto.DevicesCode
-	if err := localCli.Call(ctx, kongproto.DevicesCodeMethod, nil, &code); err != nil {
-		t.Fatalf("devices.code: %v", err)
+	var code kongproto.DevicesLink
+	if err := localCli.Call(ctx, kongproto.DevicesLinkMethod, nil, &code); err != nil {
+		t.Fatalf("devices.link: %v", err)
 	}
 	target, _, err := kongproto.DevicesJoinInput{Link: code.Link}.Resolve()
 	if err != nil || target.DeviceKey() != st.NodeCard.DeviceKey() || target.HostID != st.HostID {
@@ -51,7 +51,7 @@ func TestNodeCardExchangeBroadcastAndTwoTierPermissions(t *testing.T) {
 
 	// The handler every link stream is served by, for an iPad that joined.
 	ipadKey := testDeviceKey(0x46)
-	srv.devicesList().add(ipadKey, "iPad Pro", "ipados", kongproto.DeviceAddedCode)
+	srv.devicesList().add(ipadKey, "iPad Pro", "ipados", kongproto.DeviceAddedNearby)
 	linkSrv := httptest.NewServer(srv.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
 		return srv.linkPrincipal(kongproto.Principal{Transport: "link", Path: "lan", Display: "lan", RemoteAddr: "p2p://" + ipadKey}, ipadKey), nil
 	}))

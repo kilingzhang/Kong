@@ -259,6 +259,14 @@ func (h *gatewayHost) ApplyUsageRateLimitsEvent(sid string, lim kongproto.Provid
 func (h *gatewayHost) HandleDeviceStateChangedEvent(sid string, data json.RawMessage) {
 	h.a.subsystems.simDevices.HandleStateChangedEvent(sid, data)
 }
+func (h *gatewayHost) NoteDevicesList(out kongproto.DevicesListOutput) {
+	h.a.subsystems.devices.NoteDevicesList(out)
+}
+
+func (h *gatewayHost) ApplyDevicesAsks(sid string, asks kongproto.DevicesAsks) {
+	h.a.subsystems.devices.ApplyDevicesAsks(sid, asks)
+}
+
 func (h *gatewayHost) NoteDeviceJoined(sid string, entry kongproto.DeviceEntry) {
 	h.a.subsystems.devices.NoteDeviceJoined(sid, entry)
 }

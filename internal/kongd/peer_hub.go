@@ -657,6 +657,9 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 		p.caps.allowBorrow = res.AllowMeshBorrow
 	}
 	recID := p.record.ID
+	// A computer reached over SSH joins the user's devices when it first
+	// connects (devices.md 2.3).
+	sshCard := bootCard != nil && recordSSHEndpoint(p.record) != ""
 	peerSyncID := strings.TrimSpace(p.hostID)
 	if peerSyncID == "" {
 		peerSyncID = recID
@@ -667,7 +670,12 @@ func (h *peerHub) handlePeerConnected(parent context.Context, p *peerEntry, sess
 		go prevCli.Close(context.Background())
 	}
 	go h.syncMeshProfileWithPeer(parent, peerSyncID, sess.cli)
-	go h.syncDevicesWithPeer(parent, sess.cli)
+	go func(cli *kongrpc.Client) {
+		if sshCard {
+			h.server.joinOverSSH(parent, cli, *bootCard, boot.ServerStatus.HostLabel)
+		}
+		h.syncDevicesWithPeer(parent, cli)
+	}(sess.cli)
 	if bootCard != nil && h.server.transports.hosts != nil {
 		cardCopy := *bootCard
 		go func() {

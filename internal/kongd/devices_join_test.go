@@ -3,11 +3,7 @@
 package kongd
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -44,10 +40,10 @@ func hostRecordFor(srv *Server, hostID string) string {
 	return ""
 }
 
-// A device joins with the 6-digit code another one shows: a wrong code fails,
-// the right one puts each device in the other's list and lets either run
-// commands on the other at once, and the code works only once.
-func TestJoinWithACodeMakesBothYourDevices(t *testing.T) {
+// A device joins with the link another one made: it puts each device in the
+// other's list and lets either run commands on the other at once. A link
+// works once, and a cancelled link is dead.
+func TestJoinWithALinkMakesBothYourDevices(t *testing.T) {
 	srvA, dirA, cardA := startLinkedTestServer(t, daemonctl.Config{})
 	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -57,42 +53,31 @@ func TestJoinWithACodeMakesBothYourDevices(t *testing.T) {
 	cliB, _ := waitConnectLocal(t, ctx, dirB, srvB.cfg.Endpoint)
 	defer cliB.Close(ctx)
 
-	if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Card: &cardA, Code: "123456"}); err == nil {
-		t.Fatal("joined a device that shows no code")
-	}
-	code, err := cliA.DevicesCode(ctx)
-	if err != nil || !kongproto.ValidJoinCode(code.Code) {
-		t.Fatalf("DevicesCode = %+v, %v", code, err)
-	}
-	wrong := "000000"
-	if code.Code == wrong {
-		wrong = "111111"
-	}
-	for i := 0; i < 4; i++ {
-		if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Card: &cardA, Code: wrong}); err == nil {
-			t.Fatalf("miss %d joined", i+1)
-		}
-	}
-	if _, member := srvA.devicesList().member(cardB.DeviceKey()); member {
-		t.Fatal("a wrong code added the device")
-	}
-
-	out, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Card: &cardA, Code: code.Code})
+	link, err := cliA.DevicesLink(ctx)
 	if err != nil {
-		t.Fatalf("join with the right code after four misses: %v", err)
+		t.Fatalf("DevicesLink = %+v, %v", link, err)
+	}
+	out, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: link.Link})
+	if err != nil {
+		t.Fatalf("join with the link: %v", err)
 	}
 	if len(out.Devices) != 2 {
 		t.Fatalf("B's list after joining = %+v, want A and B", out.Devices)
 	}
 	entry, member := srvA.devicesList().member(cardB.DeviceKey())
-	if !member || entry.AddedVia != kongproto.DeviceAddedCode {
-		t.Fatalf("A's entry for B = %+v member=%v, want added with a code", entry, member)
+	if !member || entry.AddedVia != kongproto.DeviceAddedLink {
+		t.Fatalf("A's entry for B = %+v member=%v, want added with a link", entry, member)
 	}
-	if _, member := srvB.devicesList().member(cardA.DeviceKey()); !member {
-		t.Fatal("B's list does not hold A")
+	// Each records the other as the person chose it, everywhere.
+	if e, member := srvB.devicesList().member(cardA.DeviceKey()); !member || e.AddedVia != kongproto.DeviceAddedLink {
+		t.Fatalf("B's entry for A = %+v member=%v, want added with a link", e, member)
 	}
-	if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Card: &cardA, Code: code.Code}); err == nil {
-		t.Fatal("a code worked twice")
+	waitFor(t, 10*time.Second, "A learns how B recorded it", func() bool {
+		e, _ := srvA.devicesList().member(cardA.DeviceKey())
+		return e.AddedVia == kongproto.DeviceAddedLink
+	})
+	if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: link.Link}); err == nil {
+		t.Fatal("a link worked twice")
 	}
 
 	// The case the whole change is for: one of your devices runs a command
@@ -112,37 +97,20 @@ func TestJoinWithACodeMakesBothYourDevices(t *testing.T) {
 		t.Fatalf("B runs a command on A: %+v, %v", run, err)
 	}
 
-	// Five misses close a code, and a link of a cancelled code is dead.
-	code2, err := cliA.DevicesCode(ctx)
+	link2, err := cliA.DevicesLink(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrong = "000000"
-	if code2.Code == wrong {
-		wrong = "111111"
-	}
-	for i := 0; i < 5; i++ {
-		if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Card: &cardA, Code: wrong}); err == nil {
-			t.Fatalf("miss %d joined", i+1)
-		}
-	}
-	if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Card: &cardA, Code: code2.Code}); err == nil {
-		t.Fatal("the right code still worked after five misses")
-	}
-	code3, err := cliA.DevicesCode(ctx)
-	if err != nil {
+	if err := cliA.DevicesLinkCancel(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := cliA.DevicesCodeCancel(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: code3.Link}); err == nil {
-		t.Fatal("the link of a cancelled code worked")
+	if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: link2.Link}); err == nil {
+		t.Fatal("a cancelled link worked")
 	}
 }
 
 // Removing a device reaches the device itself: it learns it was removed and
-// refuses every device, and joining again with a new code brings it back.
+// refuses every device, and joining again with a new link brings it back.
 func TestRemovedDeviceLearnsItAndCanJoinAgain(t *testing.T) {
 	srvA, dirA, cardA := startLinkedTestServer(t, daemonctl.Config{})
 	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
@@ -155,11 +123,11 @@ func TestRemovedDeviceLearnsItAndCanJoinAgain(t *testing.T) {
 
 	join := func() {
 		t.Helper()
-		code, err := cliA.DevicesCode(ctx)
+		link, err := cliA.DevicesLink(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: code.Link}); err != nil {
+		if _, err := cliB.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: link.Link}); err != nil {
 			t.Fatalf("join: %v", err)
 		}
 	}
@@ -196,34 +164,82 @@ func TestRemovedDeviceLearnsItAndCanJoinAgain(t *testing.T) {
 	})
 }
 
-// The 6-digit code works only on the same network: six digits could be
-// guessed across the internet. The link secret works on any road.
-func TestJoinCodeOnlyOnTheSameNetwork(t *testing.T) {
-	s := managementServer(t)
-	stranger := testDeviceKey(0x77)
-	for _, tc := range []struct {
-		path string
-		want int
-	}{
-		{"relay", http.StatusForbidden},
-		{"direct", http.StatusForbidden},
-		{"lan", http.StatusForbidden}, // allowed road, but no open code
-		{"tailnet", http.StatusForbidden},
-	} {
-		h := s.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
-			return s.linkPrincipal(kongproto.Principal{Transport: "link", Path: tc.path, RemoteAddr: "p2p://" + stranger}, stranger), nil
-		})
-		body, _ := json.Marshal(kongproto.DevicesJoinRequest{Code: "123456"})
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, kongproto.DevicesJoinPath, bytes.NewReader(body)))
-		if w.Code != tc.want {
-			t.Fatalf("code over %s: %d, want %d", tc.path, w.Code, tc.want)
-		}
-		var apiErr kongproto.APIError
-		_ = json.Unmarshal(w.Body.Bytes(), &apiErr)
-		sameNetworkOnly := apiErr.Message == "The 6-digit code works only on the same network. Scan the QR code or use the link instead."
-		if sameNetworkOnly != (tc.path == "relay" || tc.path == "direct") {
-			t.Fatalf("code over %s answered %q", tc.path, apiErr.Message)
-		}
+// A link made for a computer reached over SSH works once, for that
+// computer's key alone, and leaves the link the user shows open.
+func TestSSHLinkWorksOnlyForItsComputer(t *testing.T) {
+	m := newDevicesModule(nil)
+	keyA, keyB := testDeviceKey(1), testDeviceKey(2)
+	userSecret, _, err := m.openLink()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshSecret, err := m.openSSHLink(keyA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.redeem(sshSecret, keyB); err == nil {
+		t.Fatal("another device used the SSH link")
+	}
+	if via, err := m.redeem(sshSecret, keyA); err != nil || via != kongproto.DeviceAddedSSH {
+		t.Fatalf("SSH link: %q, %v", via, err)
+	}
+	if _, err := m.redeem(sshSecret, keyA); err == nil {
+		t.Fatal("the SSH link worked twice")
+	}
+	if via, err := m.redeem(userSecret, keyB); err != nil || via != kongproto.DeviceAddedLink {
+		t.Fatalf("user link after the SSH join: %q, %v", via, err)
+	}
+	clock := time.Now()
+	m.now = func() time.Time { return clock }
+	late, _ := m.openSSHLink(keyA)
+	clock = clock.Add(sshJoinTTL + time.Second)
+	if _, err := m.redeem(late, keyA); err == nil {
+		t.Fatal("an SSH link worked after it ran out")
+	}
+}
+
+// A computer reached over SSH joins the user's devices when it first
+// connects: the cards travel both ways, it is added "over SSH", and one
+// that cannot dial back is added all the same. A removed one stays removed.
+func TestSSHComputerJoinsWhenItFirstConnects(t *testing.T) {
+	srvA, dirA, cardA := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, dirB, cardB := startLinkedTestServer(t, daemonctl.Config{})
+	srvC, dirC, cardC := startLinkedTestServer(t, daemonctl.Config{})
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	// A reaches B and C over SSH as their local user, which is what a
+	// session over the SSH road is on their side.
+	cliB, _ := waitConnectLocal(t, ctx, dirB, srvB.cfg.Endpoint)
+	defer cliB.Close(ctx)
+	cliC, _ := waitConnectLocal(t, ctx, dirC, srvC.cfg.Endpoint)
+	defer cliC.Close(ctx)
+	_ = dirA
+
+	srvA.joinOverSSH(ctx, cliB, cardB, "B")
+	if e, ok := srvA.devicesList().member(cardB.DeviceKey()); !ok || e.AddedVia != kongproto.DeviceAddedSSH {
+		t.Fatalf("A's entry for B: %+v %v", e, ok)
+	}
+	if e, ok := srvB.devicesList().member(cardA.DeviceKey()); !ok || e.AddedVia != kongproto.DeviceAddedSSH {
+		t.Fatalf("B's entry for A: %+v %v", e, ok)
+	}
+	if hostRecordFor(srvB, cardA.HostID) == "" {
+		t.Fatal("B kept no card of A")
+	}
+
+	// C cannot dial A back (the call fails at once); A adds it anyway.
+	gone, stop := context.WithCancel(ctx)
+	stop()
+	srvA.joinOverSSH(gone, cliC, cardC, "C")
+	if e, ok := srvA.devicesList().member(cardC.DeviceKey()); !ok || e.AddedVia != kongproto.DeviceAddedSSH {
+		t.Fatalf("A's entry for C after a failed join: %+v %v", e, ok)
+	}
+
+	// Removing B on A is not undone when B connects over SSH again.
+	if _, err := srvA.devicesList().remove(cardB.DeviceKey()); err != nil {
+		t.Fatal(err)
+	}
+	srvA.joinOverSSH(ctx, cliB, cardB, "B")
+	if srvA.devicesList().listed(cardB.DeviceKey()) {
+		t.Fatal("B came back after it was removed")
 	}
 }

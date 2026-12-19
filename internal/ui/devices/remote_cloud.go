@@ -20,87 +20,79 @@ func (d *Controller) HasVisibleDiscoveredHostsSection() bool {
 }
 
 // discoveredHostsSection lists the Kong devices found nearby that are not
-// yet the user's devices (docs/specs/devices.md 3.1). A device whose
-// account vouches for it comes back with Add Back; any other is added with a
-// code: this device shows one when it has devices of its own, or joins the
-// other's when it has none.
+// yet the user's devices (docs/specs/devices.md 3.4): Add on a device with
+// devices, Connect on one with none, and Add Back for a device its account
+// still shows.
 func (d *Controller) discoveredHostsSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	if !d.HasVisibleDiscoveredHostsSection() {
+	if !d.HasVisibleDiscoveredHostsSection() || d.showsConnectPanel() {
 		return
 	}
 	tx := d.host.Tx(c)
-	t := c.Theme()
-	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	st := &d.RemoteHosts
-	nearby := d.nearbyDevices()
-	if len(nearby) == 0 && !st.Disc.DiscoverLoading && st.Disc.DiscoverErr == "" && !st.Disc.DiscoverTimedOut {
+	nearby := d.nearbyAskItems()
+	if len(nearby) == 0 && st.Disc.DiscoverErr == "" && !st.Disc.DiscoverTimedOut {
 		return
 	}
-	adds := d.hasOtherDevices()
+	connect := !d.connected()
 
 	kit.SettingsHeadingRow(c, p, tx.DevicesNearbyHeading(), func() {
 		ui.Box(c).Grow(1)
-		scanLabel := tx.DiscoverRefresh()
 		if st.Disc.DiscoverLoading {
-			scanLabel = tx.DiscoverScanning()
+			ui.Text(c, tx.DevicesNearbyLooking()).FontSize(11.5).TextColor(p.Muted)
 		}
-		kit.SettingsButton(c, "discover-scan-btn", p, scanLabel).
-			MinHeight(kit.WorkspaceControlSize(c, 28)).
-			Disabled(st.Disc.DiscoverLoading || d.host.RemoteHostStore() == nil).
-			OnClick(d.DiscoverRemoteHostsAsync)
 	}, false)
 
 	kit.SettingsCard(c, card, func() {
-		if len(nearby) == 0 {
-			ui.Row(c).FillWidth().Padding(10, 0).Children(func() {
-				ui.Text(c, tx.DiscoverScanning()).FontSize(12).TextColor(p.Muted)
-			})
-		}
 		for i, item := range nearby {
-			cur := item
 			if i > 0 {
 				kit.SettingsRule(c, p)
 			}
-			key := cur.LinkCard().DeviceKey()
-			name := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), cur.Label)
-			ui.Row(c.Key("discovered-row-"+key)).FillWidth().Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
-					if badge := discoverySourceBadgeText(tx, cur.Source); badge != "" {
-						ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Shrink(0).Children(func() {
-							ui.Text(c, badge).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
-						})
-					}
-				})
-				switch {
-				case cur.Vouched && d.host.IsDesktopPlatform():
-					kit.SettingsPrimaryButton(c, "discover-add-back-"+key, p, tx.DevicesNearbyAddBack()).
-						MinHeight(kit.WorkspaceControlSize(c, 28)).
-						OnClick(func() { d.AddBack(cur) })
-				case adds && d.host.IsDesktopPlatform():
-					kit.SettingsPrimaryButton(c, "discover-add-"+key, p, tx.DevicesNearbyAdd()).
-						MinHeight(kit.WorkspaceControlSize(c, 28)).
-						OnClick(func() { d.OpenAddDevice(name) })
-				default:
-					kit.SettingsPrimaryButton(c, "discover-join-"+key, p, tx.DevicesNearbyJoin()).
-						MinHeight(kit.WorkspaceControlSize(c, 28)).
-						OnClick(func() { d.OpenJoin(cur) })
-				}
-			})
+			d.renderNearbyAskRow(c, p, tx, item, connect)
 		}
-		if errMsg := func() string {
-			if st.Disc.DiscoverTimedOut {
-				return tx.DiscoverTimedOut()
-			}
-			return st.Disc.DiscoverErr
-		}(); errMsg != "" {
-			kit.ServerErrorRow(c, "discover-err-row", p, tx, errMsg, func() {
-				st.Disc.DiscoverErr = ""
-				st.Disc.DiscoverTimedOut = false
-				d.host.InvalidateAllWindows()
-			})
-		}
+		d.renderDiscoverError(c, p, tx)
 	})
+}
+
+// renderDiscoverError says why looking for nearby devices failed, until the
+// user dismisses it.
+func (d *Controller) renderDiscoverError(c *ui.Context, p kit.Palette, tx locales.Messages) {
+	st := &d.RemoteHosts
+	msg := st.Disc.DiscoverErr
+	if st.Disc.DiscoverTimedOut {
+		msg = tx.DiscoverTimedOut()
+	}
+	if msg == "" {
+		return
+	}
+	kit.ServerErrorRow(c, "discover-err-row", p, tx, msg, func() {
+		st.Disc.DiscoverErr = ""
+		st.Disc.DiscoverTimedOut = false
+		d.host.InvalidateAllWindows()
+	})
+}
+
+// yourDevicesRows returns what Your devices lists: the user's devices with
+// a saved computer, the ones only in the list, and on a phone without a
+// server the computers it reaches.
+func (d *Controller) yourDevicesRows() ([]kongproto.HostRecord, []kongproto.DeviceEntry, *gateway.BootstrapGatewayStore, []gateway.BootstrapGateway) {
+	hosts := d.memberHostRecords()
+	listOnly := d.listOnlyDevices(d.host.RemoteHostsSnapshot())
+	var bootGateways []gateway.BootstrapGateway
+	var bootStore *gateway.BootstrapGatewayStore
+	if !d.host.IsDesktopPlatform() && len(hosts) == 0 && d.host.RemoteHostStore() == nil {
+		bootStore = d.host.BootstrapStore()
+		if bootStore != nil {
+			bootGateways = bootStore.List()
+		}
+	}
+	return hosts, listOnly, bootStore, bootGateways
+}
+
+// showsConnectPanel reports whether Your devices shows the Connect panel,
+// which lists the nearby devices itself.
+func (d *Controller) showsConnectPanel() bool {
+	hosts, listOnly, _, bootGateways := d.yourDevicesRows()
+	return len(hosts)+len(listOnly)+len(bootGateways) == 0
 }
 
 // RenderRemoteHostsSettings renders Your devices: every one of the user's
@@ -111,18 +103,8 @@ func (d *Controller) RenderRemoteHostsSettings(c *ui.Context, p kit.Palette, car
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	st := &d.RemoteHosts
 
-	hosts := d.memberHostRecords()
-	listOnly := d.listOnlyDevices(d.host.RemoteHostsSnapshot())
+	hosts, listOnly, bootStore, bootGateways := d.yourDevicesRows()
 	diags := d.host.RemoteHostDiags()
-
-	var bootGateways []gateway.BootstrapGateway
-	var bootStore *gateway.BootstrapGatewayStore
-	if !d.host.IsDesktopPlatform() && len(hosts) == 0 && d.host.RemoteHostStore() == nil {
-		bootStore = d.host.BootstrapStore()
-		if bootStore != nil {
-			bootGateways = bootStore.List()
-		}
-	}
 	hostCount := len(hosts) + len(listOnly)
 	if len(bootGateways) > 0 {
 		hostCount = len(bootGateways)

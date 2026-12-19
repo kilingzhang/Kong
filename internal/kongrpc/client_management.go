@@ -65,16 +65,50 @@ func (c *Client) Devices(ctx context.Context) (kongproto.DevicesListOutput, erro
 	return out, err
 }
 
-// DevicesCode opens a code for another device to join with.
-func (c *Client) DevicesCode(ctx context.Context) (kongproto.DevicesCode, error) {
-	var out kongproto.DevicesCode
-	err := c.Call(ctx, kongproto.DevicesCodeMethod, nil, &out)
+// DevicesLink makes a one-time link for another device to join with.
+func (c *Client) DevicesLink(ctx context.Context) (kongproto.DevicesLink, error) {
+	var out kongproto.DevicesLink
+	err := c.Call(ctx, kongproto.DevicesLinkMethod, nil, &out)
 	return out, err
 }
 
-// DevicesCodeCancel closes the open code.
-func (c *Client) DevicesCodeCancel(ctx context.Context) error {
-	return c.Call(ctx, kongproto.DevicesCodeCancelMethod, nil, nil)
+// DevicesLinkCancel closes the open link.
+func (c *Client) DevicesLinkCancel(ctx context.Context) error {
+	return c.Call(ctx, kongproto.DevicesLinkCancelMethod, nil, nil)
+}
+
+// DevicesAskStart asks a nearby device to add this one; it returns once the
+// number is known.
+func (c *Client) DevicesAskStart(ctx context.Context, card kongproto.NodeCard) (kongproto.DevicesAskOutgoing, error) {
+	var out kongproto.DevicesAskOutgoing
+	err := c.Call(ctx, kongproto.DevicesAskStartMethod, kongproto.DevicesAskStartInput{Card: card}, &out)
+	return out, err
+}
+
+// DevicesAskWait waits a while for the answer to an ask.
+func (c *Client) DevicesAskWait(ctx context.Context, id string) (kongproto.DevicesAskOutgoing, error) {
+	var out kongproto.DevicesAskOutgoing
+	err := c.Call(ctx, kongproto.DevicesAskWaitMethod, kongproto.DevicesAskIDInput{ID: id}, &out)
+	return out, err
+}
+
+// DevicesAskCancel stops asking.
+func (c *Client) DevicesAskCancel(ctx context.Context, id string) error {
+	return c.Call(ctx, kongproto.DevicesAskCancelMethod, kongproto.DevicesAskIDInput{ID: id}, nil)
+}
+
+// DevicesAsks returns the questions on this device and the asks it sent.
+func (c *Client) DevicesAsks(ctx context.Context) (kongproto.DevicesAsks, error) {
+	var out kongproto.DevicesAsks
+	err := c.Call(ctx, kongproto.DevicesAskListMethod, nil, &out)
+	return out, err
+}
+
+// DevicesAskAnswer adds the device that asks, or turns it away.
+func (c *Client) DevicesAskAnswer(ctx context.Context, in kongproto.DevicesAskAnswerInput) (kongproto.DevicesAsks, error) {
+	var out kongproto.DevicesAsks
+	err := c.Call(ctx, kongproto.DevicesAskAnswerMethod, in, &out)
+	return out, err
 }
 
 // DevicesJoin makes the server join the user's devices of another device.

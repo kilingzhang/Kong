@@ -347,7 +347,7 @@ func (l *linkService) registryLocked() []meshconn.Device {
 }
 
 // Hold links a device outside the registry until release is called, for a
-// pairing with a device first seen in a code or on discovery.
+// joining a device first seen in a link or on discovery.
 func (l *linkService) Hold(dev meshconn.Device) (release func()) {
 	key := strings.ToLower(strings.TrimSpace(dev.Key))
 	l.mu.Lock()
@@ -691,7 +691,7 @@ func (s *Server) sshPeerLink(rec kongproto.HostRecord) meshconn.Link {
 // authorizeLinkRequest classifies a request that arrived on a link by the
 // device key the link verified: one of the user's devices, or a device that
 // may only ask to join (devices_access.go). The path is recorded for the
-// 6-digit code, which works only on the local network or the tailnet.
+// ask, which works only on the local network or the tailnet.
 func (s *Server) authorizeLinkRequest(r *http.Request) (kongproto.Principal, error) {
 	p := kongproto.Principal{
 		Kind:       "anonymous",

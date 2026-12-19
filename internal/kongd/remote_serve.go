@@ -131,13 +131,17 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 
 		p, authErr := authFn(r)
 		// A device that is not one of the user's devices may only ask to
-		// join, with a code shown on one of them.
-		if r.URL.Path == kongproto.DevicesJoinPath && r.Method == http.MethodPost {
+		// be added, or present a link one of them made.
+		if (r.URL.Path == kongproto.DevicesJoinPath || r.URL.Path == kongproto.DevicesAskPath) && r.Method == http.MethodPost {
 			if authErr != nil {
 				http.Error(w, authErr.Error(), http.StatusForbidden)
 				return
 			}
-			s.handleDevicesJoin(w, r, p)
+			if r.URL.Path == kongproto.DevicesAskPath {
+				s.handleDevicesAsk(w, r, p)
+			} else {
+				s.handleDevicesJoin(w, r, p)
+			}
 			return
 		}
 		if authErr != nil {

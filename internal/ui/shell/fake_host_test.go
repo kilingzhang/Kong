@@ -134,7 +134,7 @@ func (f *fakeHost) ReadyProject(locales.Messages) ReadyProjectSnapshot { return 
 func (f *fakeHost) MobileReadyStatus() MobileReadySnapshot        { return f.mobileReady }
 func (f *fakeHost) OpenMobileQRScanner()                          {}
 func (f *fakeHost) JoinWithLink(string)                           {}
-func (f *fakeHost) OpenJoinDevices()                              {}
+func (f *fakeHost) RenderDevicesConnect(*ui.Context, kit.Palette) {}
 func (f *fakeHost) OpenProjectPicker(string)                      {}
 func (f *fakeHost) AddProjectFromDir(string)                      {}
 func (f *fakeHost) OpenProjectPickerWithDone(func())              {}

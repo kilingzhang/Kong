@@ -16,7 +16,7 @@ import (
 
 // The one access rule (docs/specs/devices.md, Group 2 invariant): no access
 // decision reads a credential kind, a grant, a road, or a Tailscale identity,
-// except the 6-digit code's local-network-or-tailnet rule and the Tailscale
+// except the ask's local-network-or-tailnet rule and the Tailscale
 // Serve login check. This test reads the package's source to hold that.
 
 type kongdSourceFile struct {
@@ -200,9 +200,9 @@ func TestAccessRuleChecksTheListAndTheServeLogin(t *testing.T) {
 	}
 }
 
-// TestAccessRuleReadsNoRoadExceptTheCode holds that only the 6-digit code
-// looks at the road a request took.
-func TestAccessRuleReadsNoRoadExceptTheCode(t *testing.T) {
+// TestAccessRuleReadsNoRoadExceptTheAsk holds that only the ask's
+// same-network rule looks at the road a request took.
+func TestAccessRuleReadsNoRoadExceptTheAsk(t *testing.T) {
 	_, files := parseKongdSources(t)
 	roads := map[string]bool{"lan": true, "tailnet": true, "relay": true, "direct": true, "wan": true}
 	var stray []string
@@ -220,13 +220,13 @@ func TestAccessRuleReadsNoRoadExceptTheCode(t *testing.T) {
 			if !ok || lit.Kind != token.STRING {
 				continue
 			}
-			if v, err := strconv.Unquote(lit.Value); err == nil && roads[v] && fn != "joinCodeRoadAllowed" {
+			if v, err := strconv.Unquote(lit.Value); err == nil && roads[v] && fn != "askRoadAllowed" {
 				stray = append(stray, file+": "+fn+" compares a road")
 			}
 		}
 	})
 	for _, s := range stray {
-		t.Errorf("access by road outside the code rule: %s", s)
+		t.Errorf("access by road outside the ask rule: %s", s)
 	}
 }
 

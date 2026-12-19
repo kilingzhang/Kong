@@ -134,6 +134,8 @@ func (h *stubGatewayHost) ApplyUsageRateLimitsEvent(sid string, lim kongproto.Pr
 }
 func (h *stubGatewayHost) HandleDeviceStateChangedEvent(string, json.RawMessage)      {}
 func (h *stubGatewayHost) NoteDeviceJoined(string, kongproto.DeviceEntry)             {}
+func (h *stubGatewayHost) ApplyDevicesAsks(string, kongproto.DevicesAsks)             {}
+func (h *stubGatewayHost) NoteDevicesList(kongproto.DevicesListOutput)                {}
 func (h *stubGatewayHost) CloseAddDeviceLocked()                                      {}
 func (h *stubGatewayHost) AdoptServerIrohRelaysIfPrefsEmpty(kongproto.ServerSettings) {}
 func (h *stubGatewayHost) SyncTailscaleStatus(kongproto.ServerStatus, bool)           {}

@@ -30,11 +30,16 @@ type devicesModule struct {
 	now func() time.Time
 	// vouched holds the devices the user's iCloud or Tailscale account
 	// showed since this server started, so one that was removed can be
-	// added back without a code.
+	// added back without asking.
 	vouched map[string]kongproto.DeviceEntry
 
-	codeMu sync.Mutex
-	code   *joinCode
+	linkMu sync.Mutex
+	link   *openJoinLink
+	// sshLinks are the links made for computers reached over SSH, each
+	// for the one device key its SSH session reported.
+	sshLinks []*openJoinLink
+
+	asks askBook
 }
 
 func newDevicesModule(owner *Server) *devicesModule {
@@ -46,6 +51,7 @@ func (m *devicesModule) Name() string { return "devices" }
 func (m *devicesModule) Register(s *Server) error {
 	s.registerDevicesMethods()
 	s.registerDevicesJoinMethods()
+	s.registerDevicesAskMethods()
 	return nil
 }
 
@@ -131,14 +137,16 @@ func (m *devicesModule) ensureLoadedLocked() {
 		return
 	}
 	// This device is always in its own list, unless another one of the
-	// user's devices removed it.
+	// user's devices removed it. Its own entry carries no change time, so
+	// the entry of the device that added it, by account, by asking, or by
+	// a link, wins everywhere and tells how it came in.
 	if _, ok := m.entries[m.self]; !ok {
 		m.owner.mu.Lock()
 		label := m.owner.currentHostLabelLocked()
 		m.owner.mu.Unlock()
 		e := kongproto.DeviceEntry{
 			Key: m.self, Name: label, Kind: selfDeviceKind(), InfoAtMs: m.stampMs(0),
-			AddedVia: kongproto.DeviceAddedSelf, StateAtMs: m.stampMs(0), ChangedBy: m.self,
+			AddedVia: kongproto.DeviceAddedSelf, ChangedBy: m.self,
 		}.Normalized()
 		m.entries[m.self] = e
 		m.persistLocked([]kongproto.DeviceEntry{e})
@@ -167,6 +175,15 @@ func (m *devicesModule) removedLocked() bool {
 	}
 	e, ok := m.entries[m.self]
 	return ok && e.Removed
+}
+
+// selfRemoved reports whether another one of the user's devices removed
+// this device.
+func (m *devicesModule) selfRemoved() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureLoadedLocked()
+	return m.removedLocked()
 }
 
 func (m *devicesModule) listLocked() []kongproto.DeviceEntry {
@@ -292,6 +309,16 @@ func (m *devicesModule) member(key string) (kongproto.DeviceEntry, bool) {
 	return e, true
 }
 
+// known reports whether key has an entry in the list, removed or not.
+func (m *devicesModule) known(key string) bool {
+	key = strings.ToLower(strings.TrimSpace(key))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureLoadedLocked()
+	_, ok := m.entries[key]
+	return ok
+}
+
 // listed reports whether key is in the list and not removed, whether or
 // not this device itself was removed. A removed device keeps trying the
 // devices it knew, so it learns when one of them adds it back.
@@ -339,7 +366,7 @@ func (m *devicesModule) addByAccount(key, name, kind, via string) {
 
 // errNotVouched is returned when a device asked to be added back is not one
 // the user's account shows.
-var errNotVouched = errors.New("This device needs a code: open Add device on one of your devices and enter its code on this one.")
+var errNotVouched = errors.New("Your iCloud or Tailscale account doesn't show this device. Add it under Nearby, or open a link from Add Device on it.")
 
 // addBack adds a device the user's account vouches for, removed or not.
 func (m *devicesModule) addBack(device string) (kongproto.DeviceEntry, error) {

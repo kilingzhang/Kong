@@ -202,7 +202,7 @@ func TestFileAPIKeepsKongsOwnFilesOnThisComputer(t *testing.T) {
 	}
 
 	// The same rule holds on a real device link.
-	srv.devicesList().add(deviceKey2, "Phone", "ios", kongproto.DeviceAddedCode)
+	srv.devicesList().add(deviceKey2, "Phone", "ios", kongproto.DeviceAddedNearby)
 	download := func(key, path string) *httptest.ResponseRecorder {
 		linkHandler := srv.remoteServeHandler(func(*http.Request) (kongproto.Principal, error) {
 			return srv.linkPrincipal(kongproto.Principal{Transport: "link", Path: "lan", RemoteAddr: "p2p://" + key}, key), nil

@@ -174,6 +174,12 @@ type Host interface {
 	QueueErrorToast(err error)
 	ActionBlockedToast(title, body string)
 	SetPendingOpenURL(raw string)
+	// NotifyDevicesQuestion tells the person a device asks to be added,
+	// with a system notification when Kong is not in front.
+	NotifyDevicesQuestion(id, title, body string)
+	// ShowDevicesNotice shows a notice in the app.
+	ShowDevicesNotice(id, title, body, actionLabel string, onAction func())
+	ClearDevicesNotice(id string)
 
 	SettingsSubpage() string
 	NavigateSettingsSubpage(sub string)
@@ -480,7 +486,7 @@ type Controller struct {
 	host         Host
 	ConfirmModal ConfirmDialogState
 	AddDevice    AddDeviceState
-	Join         JoinState
+	Ask          AskUIState
 	// ServerInfoOpen shows this device's version and host ID.
 	ServerInfoOpen bool
 	P2PDiag        P2PDiagState

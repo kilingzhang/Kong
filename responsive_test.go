@@ -733,7 +733,6 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 
 	// 4. Deep link kong://join?b=... queuing & clipboard link validation.
 	deepLink, err := kongproto.EncodeJoinLink(kongproto.JoinLink{
-		Version: kongproto.JoinLinkVersion,
 		Card: &kongproto.NodeCard{Label: "Mac Studio", Channels: kongproto.NodeChannelManifest{
 			P2P: kongproto.P2PChannelInfo{EndpointID: strings.Repeat("5a", 32)},
 		}},
@@ -751,11 +750,13 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	if a.subsystems.pendingOpenURL != deepLink {
 		t.Fatalf("expected cold-start kong://join URL queued in pendingOpenURL, got %q", a.subsystems.pendingOpenURL)
 	}
-	a.subsystems.devices.Join.Open = true
-	a.subsystems.devices.Join.Err = ""
 	a.subsystems.devices.JoinWithLink("plain text without a link")
-	if a.subsystems.devices.Join.Err != tx.DevicesJoinNoLink() {
-		t.Fatalf("expected invalid clipboard link message %q, got %q", tx.DevicesJoinNoLink(), a.subsystems.devices.Join.Err)
+	if a.subsystems.devices.Ask.Link.Open {
+		t.Fatal("text that is not a link asked to join")
+	}
+	a.subsystems.devices.JoinWithLink(deepLink)
+	if !a.subsystems.devices.Ask.Link.Open || a.subsystems.devices.Ask.Link.Name != "Mac Studio" {
+		t.Fatalf("a join link did not ask to join Mac Studio's devices: %+v", a.subsystems.devices.Ask.Link)
 	}
 }
 

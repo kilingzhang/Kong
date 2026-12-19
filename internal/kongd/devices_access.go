@@ -89,12 +89,11 @@ func (s *Server) linkPrincipal(p kongproto.Principal, key string) kongproto.Prin
 	return p
 }
 
-// joinCodeRoadAllowed reports whether a 6-digit code may be redeemed over the
-// link a request arrived on. Six digits alone cannot find a device across the
-// internet and could be guessed there, so the short code works only on the
-// local network or the tailnet. The link secret of a QR code or link works on
-// any road.
-func joinCodeRoadAllowed(p kongproto.Principal) bool {
+// askRoadAllowed reports whether a device may ask to be added over the link
+// a request arrived on: only on the local network or the tailnet. Across the
+// internet a device cannot tell who is next to the user. A link's secret
+// works on any road.
+func askRoadAllowed(p kongproto.Principal) bool {
 	return p.Transport == "link" && (p.Path == "lan" || p.Path == "tailnet")
 }
 

@@ -41,7 +41,7 @@ func makeTestDevices(t *testing.T, servers ...*Server) {
 			if key == "" {
 				t.Fatal("test server has no device key")
 			}
-			s.devicesList().add(key, other.hostID, selfDeviceKind(), kongproto.DeviceAddedCode)
+			s.devicesList().add(key, other.hostID, selfDeviceKind(), kongproto.DeviceAddedNearby)
 		}
 	}
 }
