@@ -3,11 +3,14 @@
 package room
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +25,8 @@ type MemberSpec struct {
 	Model     string
 	Computer  string
 	Work      string
+	// Retitle names the session after the member, for a session Kong started for the room.
+	Retitle bool
 }
 
 // OpenOptions describes a room to open (docs/specs/hive.md 4.1).
@@ -40,6 +45,9 @@ type OpenOptions struct {
 	Opening string
 	// By is who opens the room: the person by default, or Kong.
 	By string
+	// Caller is a member whose turn is opening the room; it is told about
+	// the room in that turn instead of being woken.
+	Caller string
 }
 
 // Open opens a room with its members and wakes its starters.
@@ -131,9 +139,17 @@ func (m *Module) Open(ctx context.Context, opts OpenOptions) (agentproto.Room, e
 	m.indexLocked(lr)
 	var fx effects
 	for i, mid := range memberIDs {
-		fx.bind = append(fx.bind, bindCall{sessionID: opts.Members[i].SessionID, binding: &agentproto.RoomBinding{RoomID: id, MemberID: mid}})
+		b := bindCall{sessionID: opts.Members[i].SessionID, binding: &agentproto.RoomBinding{RoomID: id, MemberID: mid}}
+		if opts.Members[i].Retitle {
+			mem, _ := lr.state.member(mid)
+			b.title = mem.Name + " · " + opts.Title
+		}
+		fx.bind = append(fx.bind, b)
 	}
 	for _, mid := range starters {
+		if mem, _ := lr.state.member(mid); mem.SessionID == opts.Caller && opts.Caller != "" {
+			continue
+		}
 		why := "The room opened: read up, and take a part as soon as there is one for you"
 		if mid == lr.state.opener() {
 			why = "The room opened and you split the job"
@@ -211,7 +227,11 @@ func (m *Module) Invite(ctx context.Context, roomID, author string, specs []Memb
 		recs = append(recs, agentproto.RoomRecord{Author: author, Kind: agentproto.RoomRecordMember, Member: &agentproto.RoomMember{
 			ID: mid, Name: name, SessionID: spec.SessionID, Agent: spec.Agent, Model: spec.Model, Computer: spec.Computer, Work: spec.Work,
 		}})
-		fx.bind = append(fx.bind, bindCall{sessionID: spec.SessionID, binding: &agentproto.RoomBinding{RoomID: roomID, MemberID: mid}})
+		b := bindCall{sessionID: spec.SessionID, binding: &agentproto.RoomBinding{RoomID: roomID, MemberID: mid}}
+		if spec.Retitle {
+			b.title = name + " · " + lr.state.open.Title
+		}
+		fx.bind = append(fx.bind, b)
 	}
 	if err := m.commitLocked(lr, recs...); err != nil {
 		m.mu.Unlock()
@@ -260,7 +280,7 @@ func (m *Module) Say(ctx context.Context, roomID, author string, say agentproto.
 			}
 		}
 		for _, id := range wake {
-			lr.heard[id] = true
+			lr.toHear[id] = true
 		}
 	case author != agentproto.RoomAuthorKong:
 		if say.To != "" && say.To != agentproto.RoomAuthorPerson {
@@ -450,3 +470,110 @@ func firstLine(s string) string {
 	}
 	return s
 }
+
+// Rooms lists a project's rooms, or every room when projectID is empty,
+// most recently changed first. Rooms still going come in full; ended ones
+// with their title and state only.
+func (m *Module) Rooms(projectID string) ([]agentproto.Room, error) {
+	if m.db == nil {
+		return nil, errors.New("room: not started")
+	}
+	rows, err := m.db.ListRooms()
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	var out []agentproto.Room
+	for _, row := range rows {
+		if projectID != "" && row.ProjectID != projectID {
+			continue
+		}
+		if lr := m.rooms[row.ID]; lr != nil {
+			out = append(out, lr.state.View())
+			continue
+		}
+		out = append(out, agentproto.Room{
+			ID: row.ID, ProjectID: row.ProjectID, Title: row.Title, State: row.State,
+			LastSeq: row.LastSeq, OpenedAtMs: row.CreatedAtMs, ChangedMs: row.UpdatedAtMs,
+		})
+	}
+	m.mu.Unlock()
+	slices.SortStableFunc(out, func(a, b agentproto.Room) int { return cmp.Compare(b.ChangedMs, a.ChangedMs) })
+	return out, nil
+}
+
+// Remove takes a member out of a room, giving its tasks back first. Its
+// session stays as an ordinary session.
+func (m *Module) Remove(ctx context.Context, roomID, member, why string) error {
+	m.mu.Lock()
+	lr := m.rooms[roomID]
+	if lr == nil {
+		m.mu.Unlock()
+		return ErrNoRoom
+	}
+	mem, ok := lr.state.member(member)
+	if !ok || mem.Left {
+		m.mu.Unlock()
+		return fmt.Errorf("room: %s is not in the room", member)
+	}
+	sessionID, name := mem.SessionID, mem.Name
+	recs := m.freeRecords(lr, member, "the person removed "+name)
+	recs = append(recs, agentproto.RoomRecord{Author: agentproto.RoomAuthorPerson, Kind: agentproto.RoomRecordMemberLeft, MemberLeft: &agentproto.RoomMemberLeft{Member: member, Why: why}})
+	if err := m.commitLocked(lr, recs...); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	delete(m.bySession, sessionID)
+	m.mu.Unlock()
+	m.apply(ctx, effects{bind: []bindCall{{sessionID: sessionID}}})
+	m.organize(ctx, roomID, "")
+	return nil
+}
+
+// Delta returns a room's records after afterSeq, at most maxBytes of them
+// (at least one). The last frame carries the room as it is now.
+func (m *Module) Delta(roomID string, afterSeq int64, maxBytes int) (agentproto.RoomDelta, error) {
+	if m.db == nil {
+		return agentproto.RoomDelta{}, errors.New("room: not started")
+	}
+	if maxBytes <= 0 || maxBytes > MaxDeltaBytes {
+		maxBytes = MaxDeltaBytes
+	}
+	room, live := m.Room(roomID)
+	if !live {
+		st, err := Load(m.db, roomID)
+		if err != nil {
+			return agentproto.RoomDelta{}, err
+		}
+		room = st.View()
+	}
+	rows, err := m.db.LoadRoomRecords(roomID, afterSeq, 0)
+	if err != nil {
+		return agentproto.RoomDelta{}, err
+	}
+	out := agentproto.RoomDelta{RoomID: roomID, AfterSeq: afterSeq}
+	size := 0
+	for _, row := range rows {
+		if row.Seq > room.LastSeq {
+			break
+		}
+		rec, err := DecodeRecord(row)
+		if err != nil {
+			return agentproto.RoomDelta{}, err
+		}
+		b, _ := json.Marshal(rec)
+		if len(out.Records) > 0 && size+len(b) > maxBytes {
+			out.More = true
+			break
+		}
+		size += len(b)
+		out.Records = append(out.Records, rec)
+	}
+	if !out.More {
+		out.Room = &room
+	}
+	return out, nil
+}
+
+// MaxDeltaBytes bounds one frame of a room's records (docs/specs/hive.md 8.3).
+const MaxDeltaBytes = 32 * 1024

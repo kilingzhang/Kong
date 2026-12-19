@@ -113,7 +113,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	goalMod := goal.New(svc)
 	orcMod := orchestrator.New(svc)
 	swarmMod := swarm.New(svc)
-	roomMod := room.New(svc, room.Options{DB: opts.DB})
+	roomMod := room.New(svc, room.Options{DB: opts.DB, StartMember: roomMemberStarter(svc)})
 
 	// Link Goal Guard [32] to Swarm pending work inspector (DeferredToSwarmWake).
 	// The hook chain asks every module, so a Goal also sleeps while its room has work.
@@ -138,6 +138,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 
 	// Register all built-in control tool handlers on ctrlmcp Gateway (preserving built-in policy defaults).
 	registerBuiltInControlTools(gw, svc, goalMod, orcMod, swarmMod, kongExe)
+	registerRoomTools(gw, roomMod)
 
 	// 4. Register concrete ProviderDrivers (codex, claude, acp, pi, remote, fake) plus any caller overrides.
 	var fakeAssetsDir string

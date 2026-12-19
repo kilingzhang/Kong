@@ -44,6 +44,33 @@ func brief(lr *liveRoom, member string, unread []agentproto.RoomRecord) (string,
 	if s.open.Files == agentproto.RoomFilesShared {
 		b.WriteString("Everybody works in the one project folder: a task lists what it changes, and Kong never runs two tasks that change the same files at once.\n")
 	}
+	writeSituation(&b, lr, member, unread)
+	b.WriteString("</kong_room>")
+	return b.String(), s.lastSeq
+}
+
+// situation is where a member stands in its room: what a room tool's reply
+// tells it, without the room's rules.
+func situation(lr *liveRoom, member string, unread []agentproto.RoomRecord) (string, int64) {
+	if _, ok := lr.state.member(member); !ok {
+		return "", 0
+	}
+	var b strings.Builder
+	switch {
+	case lr.state.phase == phaseFinished:
+		fmt.Fprintf(&b, "The room has finished: %s\n", lr.state.conclusion)
+	case lr.state.paused:
+		b.WriteString("The room is paused until the person speaks.\n")
+	}
+	writeSituation(&b, lr, member, unread)
+	if b.Len() == 0 {
+		b.WriteString("Nothing is free for you and nothing is new. End your turn; you are woken when there is something for you.\n")
+	}
+	return strings.TrimSpace(b.String()), lr.state.lastSeq
+}
+
+func writeSituation(b *strings.Builder, lr *liveRoom, member string, unread []agentproto.RoomRecord) {
+	s := lr.state
 
 	var mine, free, asking []agentproto.RoomTask
 	for _, t := range s.tasks {
@@ -63,15 +90,15 @@ func brief(lr *liveRoom, member string, unread []agentproto.RoomRecord) (string,
 		b.WriteString("\nThe opener is splitting the job. Read up meanwhile, take a part as soon as there is one for you, and change no files before you have taken one.\n")
 	}
 	for _, t := range mine {
-		fmt.Fprintf(&b, "\nYour task %s %q (%s):\n%s\n", t.ID, t.Title, t.State, indent(t.Details))
+		fmt.Fprintf(b, "\nYour task %s %q (%s):\n%s\n", t.ID, t.Title, t.State, indent(t.Details))
 		for _, st := range t.Steps {
-			fmt.Fprintf(&b, "  [%s] %s\n", st.State, st.Text)
+			fmt.Fprintf(b, "  [%s] %s\n", st.State, st.Text)
 		}
 		if len(t.Conflicts) > 0 {
-			fmt.Fprintf(&b, "  Your work did not merge with the room's. Bring the room's work into your copy and resolve: %s\n", strings.Join(t.Conflicts, ", "))
+			fmt.Fprintf(b, "  Your work did not merge with the room's. Bring the room's work into your copy and resolve: %s\n", strings.Join(t.Conflicts, ", "))
 		}
 		if t.Answer != "" {
-			fmt.Fprintf(&b, "  The person answered: %s\n", t.Answer)
+			fmt.Fprintf(b, "  The person answered: %s\n", t.Answer)
 		}
 		if lr.reminded[member] && t.State == agentproto.RoomTaskDoing {
 			b.WriteString("  You stopped while holding it. Finish it with room_task done, or give it back with room_task drop and why. If you stop again without either, it goes back to the list.\n")
@@ -82,26 +109,26 @@ func brief(lr *liveRoom, member string, unread []agentproto.RoomRecord) (string,
 			continue
 		}
 		if t, ok := s.task(task); ok {
-			fmt.Fprintf(&b, "\nKong offers you task %s %q:\n%s\nTake it with room_task take, or end your turn to let it pass to somebody else.\n", t.ID, t.Title, indent(t.Details))
+			fmt.Fprintf(b, "\nKong offers you task %s %q:\n%s\nTake it with room_task take, or end your turn to let it pass to somebody else.\n", t.ID, t.Title, indent(t.Details))
 		}
 	}
 	if len(free) > 0 && len(mine) == 0 {
 		b.WriteString("\nFree tasks you may take:\n")
 		for _, t := range free {
-			fmt.Fprintf(&b, "- %s %q: %s\n", t.ID, t.Title, firstLine(t.Details))
+			fmt.Fprintf(b, "- %s %q: %s\n", t.ID, t.Title, firstLine(t.Details))
 		}
 	}
 	if len(asking) > 0 {
 		b.WriteString("\nWaiting on the person:\n")
 		for _, t := range asking {
-			fmt.Fprintf(&b, "- %s %q: %s\n", t.ID, t.Title, t.Question)
+			fmt.Fprintf(b, "- %s %q: %s\n", t.ID, t.Title, t.Question)
 		}
 	}
 
 	news, more := newsFor(s, member, unread)
 	if len(news) > 0 {
 		if more > 0 {
-			fmt.Fprintf(&b, "\nNew since you last looked (the last %d; %d earlier ones are in room_read):\n", len(news), more)
+			fmt.Fprintf(b, "\nNew since you last looked (the last %d; %d earlier ones are in room_read):\n", len(news), more)
 		} else {
 			b.WriteString("\nNew since you last looked:\n")
 		}
@@ -110,8 +137,6 @@ func brief(lr *liveRoom, member string, unread []agentproto.RoomRecord) (string,
 			b.WriteString("\n")
 		}
 	}
-	b.WriteString("</kong_room>")
-	return b.String(), s.lastSeq
 }
 
 func othersLine(s *State, member string) string {

@@ -425,6 +425,7 @@ func allBuiltInToolDecls() []ToolDecl {
 	base := builtInCoreToolDecls()
 	base = append(base, builtInBotToolDecls()...)
 	base = append(base, browserToolDecls()...)
+	base = append(base, roomToolDecls()...)
 	base = append(base, builtInSessionToolDecls()...)
 	base = append(base, builtInServiceToolDecls()...)
 	base = append(base, builtInUIToolDecls()...)

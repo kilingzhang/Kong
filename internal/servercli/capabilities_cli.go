@@ -19,7 +19,7 @@ import (
 
 func isCapabilityCLIDomain(cmd string) bool {
 	switch cmd {
-	case "session", "schedule", "worktree", "device", "swarm":
+	case "session", "schedule", "worktree", "device", "swarm", "room":
 		return true
 	default:
 		return false

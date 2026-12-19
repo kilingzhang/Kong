@@ -41,7 +41,8 @@ const kongAPIResultLimit = 48 << 10
 // opens it again. Answering an offer, changing Auto Review, and saying how bots
 // may use a computer are the user's alone, and so are sending a draft, taking
 // over a bot's browser, saving a key, and removing one of the user's devices.
-// kong_api never calls them.
+// So is speaking, answering, or handing out work in a room as the person: a
+// bot takes part in rooms as itself (hive.md 6). kong_api never calls them.
 func kongAPIPlumbing(method string) bool {
 	// Apps have a tool of their own, which never takes a key.
 	return kongAPIWiring[method] || strings.HasPrefix(method, "wsfs.") || strings.HasPrefix(method, "agent.apps.")
@@ -70,6 +71,7 @@ var kongAPIWiring = map[string]bool{
 	"agent.bots.device.answer": true, "agent.bots.computer.access": true,
 	"agent.bots.secrets.save": true, "agent.bots.secrets.remove": true, "agent.bots.screens.frame": true,
 	"agent.bots.screens.input": true, "agent.bots.screens.take": true,
+	"agent.room.say": true, "agent.room.task": true, "agent.room.resume": true,
 }
 
 // kongAPIForUser names the methods that answer or write as the user. Aimed

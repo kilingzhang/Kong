@@ -49,6 +49,8 @@ func newFakeHost(t testing.TB, sessions ...string) *fakeHost {
 
 func (h *fakeHost) StateDir() string { return h.dir }
 
+func (h *fakeHost) Gateway() agentsvc.MCPGateway { return nil }
+
 func (h *fakeHost) FindSession(id string) (agentproto.Session, agentproto.Project, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

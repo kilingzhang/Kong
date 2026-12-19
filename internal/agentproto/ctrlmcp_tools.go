@@ -26,6 +26,11 @@ const (
 	CtrlMCPToolWorkspaceExec   = "workspace_exec"
 	CtrlMCPToolWorkspaceSearch = "workspace_search"
 	CtrlMCPToolWorkspaceGit    = "workspace_git"
+	CtrlMCPToolRoomOpen        = "room_open"
+	CtrlMCPToolRoomInvite      = "room_invite"
+	CtrlMCPToolRoomSay         = "room_say"
+	CtrlMCPToolRoomTask        = "room_task"
+	CtrlMCPToolRoomRead        = "room_read"
 )
 
 // CtrlMCPDirectToolNames returns the sorted slice of long-blocking / delegation tools,
@@ -44,6 +49,11 @@ func CtrlMCPDirectToolNames() []string {
 		CtrlMCPToolPersonalApps,
 		CtrlMCPToolPlanEnter,
 		CtrlMCPToolPlanExit,
+		CtrlMCPToolRoomInvite,
+		CtrlMCPToolRoomOpen,
+		CtrlMCPToolRoomRead,
+		CtrlMCPToolRoomSay,
+		CtrlMCPToolRoomTask,
 		CtrlMCPToolSecretRequest,
 		CtrlMCPToolSecretRun,
 		CtrlMCPToolBotRoutine,

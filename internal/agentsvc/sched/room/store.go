@@ -46,7 +46,7 @@ func Load(db *kongdb.DB, id string) (*State, error) {
 		return nil, err
 	}
 	if len(rows) == 0 {
-		return nil, fmt.Errorf("room %s has no records", id)
+		return nil, fmt.Errorf("%w: %s", ErrNoRoom, id)
 	}
 	records := make([]agentproto.RoomRecord, len(rows))
 	for i, row := range rows {

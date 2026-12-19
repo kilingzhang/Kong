@@ -137,7 +137,9 @@ const (
 	LineageKindSideChatFleeting = "sidechat_fleeting"
 	LineageKindSwarmChild       = "swarm_child"
 	LineageKindSubagent         = "subagent"
-	LineageKindBot              = "bot"
+	// LineageKindRoomMember is a session Kong started to be a member of a room.
+	LineageKindRoomMember = "room_member"
+	LineageKindBot        = "bot"
 	// LineageKindBotCheckIn is where the primary bot wakes on its own, apart from its chat.
 	LineageKindBotCheckIn = "bot_check_in"
 )

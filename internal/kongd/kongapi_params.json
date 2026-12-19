@@ -1160,6 +1160,141 @@
   },
   "type": "object"
  },
+ "agent.room.delta": {
+  "properties": {
+   "after_seq": {
+    "type": "integer"
+   },
+   "max_bytes": {
+    "type": "integer"
+   },
+   "room_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.room.end": {
+  "properties": {
+   "room_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.room.list": {
+  "properties": {
+   "project_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
+ "agent.room.members": {
+  "properties": {
+   "action": {
+    "description": "invite or remove",
+    "type": "string"
+   },
+   "member": {
+    "type": "string"
+   },
+   "room_id": {
+    "type": "string"
+   },
+   "why": {
+    "type": "string"
+   },
+   "with": {
+    "items": {
+     "properties": {
+      "agent": {
+       "type": "string"
+      },
+      "computer": {
+       "type": "string"
+      },
+      "model": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "work": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "agent.room.open": {
+  "properties": {
+   "goal": {
+    "type": "string"
+   },
+   "mode": {
+    "type": "string"
+   },
+   "project_id": {
+    "type": "string"
+   },
+   "runtime_mode": {
+    "type": "string"
+   },
+   "session_id": {
+    "description": "SessionID is the chat the room opens from; it becomes the opener. Empty means Kong starts every member, the first one the opener.",
+    "type": "string"
+   },
+   "starters": {
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "title": {
+    "type": "string"
+   },
+   "with": {
+    "items": {
+     "properties": {
+      "agent": {
+       "type": "string"
+      },
+      "computer": {
+       "type": "string"
+      },
+      "model": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "work": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "type": "array"
+   }
+  },
+  "type": "object"
+ },
+ "agent.room.pause": {
+  "properties": {
+   "room_id": {
+    "type": "string"
+   },
+   "why": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
  "agent.scheduled_tasks.delete": {
   "properties": {
    "id": {

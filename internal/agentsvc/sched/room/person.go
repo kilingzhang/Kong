@@ -1,0 +1,144 @@
+//go:build !ios && !android
+
+package room
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"kong/internal/agentproto"
+)
+
+// PersonOpen is a room the person opens from the app (docs/specs/hive.md 7.1).
+type PersonOpen struct {
+	ProjectID string `json:"project_id"`
+	// SessionID is the chat the room opens from; it becomes the opener.
+	// Empty means Kong starts every member, the first one the opener.
+	SessionID   string   `json:"session_id,omitempty"`
+	Title       string   `json:"title"`
+	Goal        string   `json:"goal"`
+	Mode        string   `json:"mode,omitempty"`
+	With        []With   `json:"with"`
+	Starters    []string `json:"starters,omitempty"`
+	RuntimeMode string   `json:"runtime_mode,omitempty"`
+}
+
+// OpenByPerson opens a room for the person, starting the members it names.
+func (m *Module) OpenByPerson(ctx context.Context, in PersonOpen) (agentproto.Room, error) {
+	if m.host == nil || m.startMember == nil {
+		return agentproto.Room{}, errors.New("room: rooms are not available here")
+	}
+	if strings.TrimSpace(in.Goal) == "" {
+		return agentproto.Room{}, errors.New("room: say what the job is")
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		in.Title = agentproto.TruncateRunes(firstLine(in.Goal), 40)
+	}
+	var specs []MemberSpec
+	caller := agentproto.Session{ProjectID: in.ProjectID, RuntimeMode: in.RuntimeMode}
+	if sid := strings.TrimSpace(in.SessionID); sid != "" {
+		sess, _, ok := m.host.FindSession(sid)
+		if !ok {
+			return agentproto.Room{}, fmt.Errorf("room: no session %s", sid)
+		}
+		if sess.Schedulers.Room != nil {
+			return agentproto.Room{}, fmt.Errorf("%w: this chat is in a room already", ErrDenied)
+		}
+		if sess.IsHiddenChild() || sess.ActsAsBot() || sess.BotID != "" {
+			return agentproto.Room{}, fmt.Errorf("%w: a room opens from one of the person's chats", ErrDenied)
+		}
+		caller = sess
+		sel := sess.EffectiveUserSelection()
+		specs = append(specs, MemberSpec{SessionID: sess.ID, Agent: agentproto.EngineForProfile(sel), Model: sel.Model})
+	}
+	if len(in.With) == 0 && len(specs) == 0 {
+		return agentproto.Room{}, errors.New("room: name at least one member")
+	}
+	started, err := m.startMembers(ctx, caller, in.With, in.Title)
+	if err != nil {
+		return agentproto.Room{}, err
+	}
+	specs = append(specs, started...)
+	return m.Open(ctx, OpenOptions{
+		ProjectID: caller.ProjectID,
+		Title:     in.Title,
+		Goal:      in.Goal,
+		Mode:      in.Mode,
+		Members:   specs,
+		Starters:  in.Starters,
+		By:        agentproto.RoomAuthorPerson,
+	})
+}
+
+// PersonSay is the person saying something in a room, to everybody or to one
+// member by name or id.
+func (m *Module) PersonSay(ctx context.Context, roomID, to string, say agentproto.RoomSay) error {
+	if to = strings.TrimSpace(to); to != "" {
+		if say.To = m.memberID(roomID, to); say.To == "" {
+			return fmt.Errorf("room: nobody called %s is in the room", to)
+		}
+	}
+	if strings.TrimSpace(say.Text) == "" && len(say.Files) == 0 {
+		return errors.New("room: say something")
+	}
+	return m.Say(ctx, roomID, agentproto.RoomAuthorPerson, say)
+}
+
+// PersonAssign gives a task to a member, by name or id.
+func (m *Module) PersonAssign(ctx context.Context, roomID, task, member string) error {
+	id := m.memberID(roomID, member)
+	if id == "" {
+		return fmt.Errorf("room: nobody called %s is in the room", member)
+	}
+	return m.ChangeTask(ctx, roomID, agentproto.RoomAuthorPerson, agentproto.RoomTaskChange{Task: task, Action: agentproto.RoomTaskGive, Member: id})
+}
+
+// PersonAnswer answers a member's question about a task.
+func (m *Module) PersonAnswer(ctx context.Context, roomID, task, answer string) error {
+	if strings.TrimSpace(answer) == "" {
+		return errors.New("room: the answer is empty")
+	}
+	return m.ChangeTask(ctx, roomID, agentproto.RoomAuthorPerson, agentproto.RoomTaskChange{Task: task, Action: agentproto.RoomTaskAnswer, Answer: answer})
+}
+
+// PersonInvite starts the members the person adds, in the room's project
+// and with its opener's permission mode.
+func (m *Module) PersonInvite(ctx context.Context, roomID string, with []With) ([]agentproto.RoomMember, error) {
+	if m.host == nil || m.startMember == nil {
+		return nil, errors.New("room: rooms are not available here")
+	}
+	room, ok := m.Room(roomID)
+	if !ok {
+		return nil, ErrNoRoom
+	}
+	if len(with) == 0 {
+		return nil, errors.New("room: name at least one member")
+	}
+	caller := agentproto.Session{ProjectID: room.ProjectID}
+	for _, mem := range room.Members {
+		if mem.ID == room.Opener {
+			if sess, _, ok := m.host.FindSession(mem.SessionID); ok {
+				caller = sess
+			}
+		}
+	}
+	specs, err := m.startMembers(ctx, caller, with, room.Title)
+	if err != nil {
+		return nil, err
+	}
+	return m.Invite(ctx, roomID, agentproto.RoomAuthorPerson, specs)
+}
+
+// PersonRemove takes a member, by name or id, out of the room.
+func (m *Module) PersonRemove(ctx context.Context, roomID, member, why string) error {
+	id := m.memberID(roomID, member)
+	if id == "" {
+		return fmt.Errorf("room: nobody called %s is in the room", member)
+	}
+	if strings.TrimSpace(why) == "" {
+		why = "the person removed it"
+	}
+	return m.Remove(ctx, roomID, id, why)
+}

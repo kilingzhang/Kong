@@ -36,6 +36,7 @@ type wakeCall struct {
 type bindCall struct {
 	sessionID string
 	binding   *agentproto.RoomBinding // nil clears it
+	title     string                  // a new title for the session, when set
 }
 
 func (fx *effects) add(o effects) {
@@ -48,10 +49,18 @@ func (m *Module) apply(ctx context.Context, fx effects) {
 		return
 	}
 	for _, b := range fx.bind {
-		binding := b.binding
-		_, _ = m.host.UpdateSession(b.sessionID, func(s *agentproto.Session) {
+		binding, title := b.binding, b.title
+		if _, err := m.host.UpdateSession(b.sessionID, func(s *agentproto.Session) {
 			s.Schedulers.Room = binding.Clone()
-		})
+			if title != "" {
+				s.Title = title
+			}
+		}); err == nil {
+			// Joining or leaving a room changes the session's tools.
+			if gw := m.host.Gateway(); gw != nil {
+				gw.NotifyToolsChanged(b.sessionID)
+			}
+		}
 	}
 	for _, w := range fx.wakes {
 		if err := m.host.WakeSession(ctx, w.sessionID, w.prompt, nil, nil); err != nil {
@@ -338,7 +347,12 @@ func (m *Module) restLocked(lr *liveRoom, member string, outcome agentsvc.TurnOu
 		return fx
 	}
 	name := mem.Name
-	lr.queued[member] = false
+	// A wake sent while the turn ran is still on its way, unless the person
+	// stopped the member, which drops it.
+	if !lr.inTurn[member] || outcome.Status == "interrupted" {
+		lr.queued[member] = false
+	}
+	lr.inTurn[member] = false
 	if lr.heard[member] {
 		lr.heard[member] = false
 		reply := strings.TrimSpace(firstNonEmpty(outcome.AssistantItemText, outcome.AssistantText))

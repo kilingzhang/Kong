@@ -30,6 +30,7 @@ func toolNames(tools []agentproto.ToolDescriptor) []string {
 func rootSessionTools() []string {
 	return []string{
 		ToolRemoteExec,
+		ToolRoomOpen,
 		ToolSessionList,
 		ToolSessionRead,
 		ToolSessionSearch,

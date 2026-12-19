@@ -28,14 +28,18 @@ type Options struct {
 	// DB is kong.db; Start opens the host's when it is nil.
 	DB  *kongdb.DB
 	Now func() time.Time
+	// StartMember starts the sessions of members Kong adds; without it,
+	// room_open and room_invite are not available.
+	StartMember MemberStarter
 }
 
 // Module is the organizer: it keeps every room on this computer moving,
 // wakes members, and never calls a model (docs/specs/hive.md 4.4).
 type Module struct {
-	host agentsvc.SchedulerHost
-	db   *kongdb.DB
-	now  func() time.Time
+	host        agentsvc.SchedulerHost
+	db          *kongdb.DB
+	now         func() time.Time
+	startMember MemberStarter
 
 	mu        sync.Mutex
 	rooms     map[string]*liveRoom
@@ -49,17 +53,22 @@ type memberRef struct{ room, member string }
 type liveRoom struct {
 	state *State
 	reads map[string]int64 // how far each member has read
-	// queued marks members a room wake is on its way to.
+	// queued marks members a room wake is on its way to; inTurn, members
+	// whose turn has started and not settled.
 	queued map[string]bool
-	// heard marks members the person woke: their next reply goes back to the person.
-	heard map[string]bool
+	inTurn map[string]bool
+	// toHear marks members the person spoke to whose turns have not seen it
+	// yet; heard, members whose turn now has: its reply goes to the person.
+	toHear map[string]bool
+	heard  map[string]bool
 	// offer is the member each free task is offered to now; passed lists the
 	// members that let it go by; given marks tasks Kong gave out once.
 	offer    map[string]string
 	passed   map[string]map[string]bool
 	given    map[string]bool
-	reminded map[string]bool // members reminded once about the task they hold
-	rounds   int             // wakes since the person last spoke
+	reminded map[string]bool        // members reminded once about the task they hold
+	rounds   int                    // wakes since the person last spoke
+	said     map[string][]time.Time // when each member last said things, for its rate
 }
 
 func newLiveRoom(s *State, reads map[string]int64) *liveRoom {
@@ -70,11 +79,14 @@ func newLiveRoom(s *State, reads map[string]int64) *liveRoom {
 		state:    s,
 		reads:    reads,
 		queued:   map[string]bool{},
+		inTurn:   map[string]bool{},
+		toHear:   map[string]bool{},
 		heard:    map[string]bool{},
 		offer:    map[string]string{},
 		passed:   map[string]map[string]bool{},
 		given:    map[string]bool{},
 		reminded: map[string]bool{},
+		said:     map[string][]time.Time{},
 	}
 }
 
@@ -87,6 +99,9 @@ func New(host agentsvc.SchedulerHost, opts ...Options) *Module {
 		}
 		if o.Now != nil {
 			m.now = o.Now
+		}
+		if o.StartMember != nil {
+			m.startMember = o.StartMember
 		}
 	}
 	return m
@@ -192,28 +207,27 @@ func (m *Module) memberForLocked(s *agentproto.Session) (*liveRoom, string, bool
 // tasks it may take, and what is new since it last looked. Built here, when
 // the turn starts, it is never stale (docs/specs/hive.md 4.3).
 func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, plan *agentsvc.TurnPlan) error {
+	// All under the lock, as every commit is: a record stored while the turn
+	// starts is either in this brief or wakes the member again.
 	m.mu.Lock()
 	lr, member, ok := m.memberForLocked(s)
 	if !ok {
 		m.mu.Unlock()
 		return nil
 	}
-	roomID, after := lr.state.id, lr.reads[member]
-	m.mu.Unlock()
+	roomID := lr.state.id
+	lr.queued[member] = false
+	lr.inTurn[member] = true
+	lr.heard[member] = lr.toHear[member]
+	lr.toHear[member] = false
 	var unread []agentproto.RoomRecord
-	if rows, err := m.db.LoadRoomRecords(roomID, after, 0); err == nil {
+	if rows, err := m.db.LoadRoomRecords(roomID, lr.reads[member], 0); err == nil {
 		for _, row := range rows {
 			if rec, err := DecodeRecord(row); err == nil {
 				unread = append(unread, rec)
 			}
 		}
 	}
-	m.mu.Lock()
-	if lr = m.rooms[roomID]; lr == nil {
-		m.mu.Unlock()
-		return nil
-	}
-	lr.queued[member] = false
 	text, readTo := brief(lr, member, unread)
 	var save map[string]int64
 	if readTo > lr.reads[member] {

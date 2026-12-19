@@ -325,7 +325,7 @@ type RoomDelta struct {
 	RoomID   string       `json:"room_id"`
 	AfterSeq int64        `json:"after_seq"`
 	Records  []RoomRecord `json:"records,omitempty"`
-	// Room is the room after the last record in this frame.
+	// Room is the room as it is now, on the last frame only (More false).
 	Room *Room `json:"room,omitempty"`
 	More bool  `json:"more,omitempty"`
 }
