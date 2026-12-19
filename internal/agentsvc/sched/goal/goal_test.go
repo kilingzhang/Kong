@@ -550,6 +550,32 @@ func TestOnTurnSettledSwarmDeferOrchestratorReviewAndWatermark(t *testing.T) {
 		}
 	})
 
+	t.Run("sleeps while the room it is in has work", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithClock(func() time.Time { return now }))
+
+		sess := newRootSession("s-room")
+		sess.Schedulers.Goal = &agentproto.GoalState{Status: StatusActive, Objective: "Ship uploads"}
+		sess.Schedulers.Room = &agentproto.RoomBinding{RoomID: "room-1", MemberID: "m1"}
+		host.putSession(sess)
+
+		// The hook chain sets SwarmHasPending from every module that has pending work, the room module included.
+		act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", SwarmHasPending: true})
+		if err != nil {
+			t.Fatalf("OnTurnSettled: %v", err)
+		}
+		if act.Kind != agentsvc.SettledDeferredToSwarm {
+			t.Fatalf("a Goal in a room with work sleeps, got %+v", act)
+		}
+		act, err = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t2", Status: "completed"})
+		if err != nil {
+			t.Fatalf("OnTurnSettled after the room: %v", err)
+		}
+		if act.Kind != agentsvc.SettledContinueTurn {
+			t.Fatalf("once the room has no work the Goal goes on, got %+v", act)
+		}
+	})
+
 	t.Run("routes active Orchestrator into plan_review with planner profile and handoff", func(t *testing.T) {
 		host := newMockHost()
 		mod := New(host, WithClock(func() time.Time { return now }))

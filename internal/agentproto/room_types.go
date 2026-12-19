@@ -1,0 +1,331 @@
+package agentproto
+
+// Rooms: agents doing one job together from a shared task list
+// (docs/specs/hive.md). A room is its records, in order; everything else is
+// worked out from them.
+
+// RoomBinding marks a session as a member of a room.
+type RoomBinding struct {
+	RoomID   string `json:"room_id"`
+	MemberID string `json:"member_id"`
+}
+
+// Clone returns a copy of b.
+func (b *RoomBinding) Clone() *RoomBinding {
+	if b == nil {
+		return nil
+	}
+	cp := *b
+	return &cp
+}
+
+// Room record kinds (docs/specs/hive.md 8.1).
+const (
+	RoomRecordOpen       = "open"
+	RoomRecordMember     = "member"
+	RoomRecordMemberLeft = "member_left"
+	RoomRecordSay        = "say"
+	RoomRecordTaskAdd    = "task_add"
+	RoomRecordTask       = "task"
+	RoomRecordMerged     = "merged"
+	RoomRecordConflict   = "conflict"
+	RoomRecordCheck      = "check"
+	RoomRecordPause      = "pause"
+	RoomRecordTrouble    = "trouble"
+	RoomRecordReview     = "review"
+	RoomRecordFinished   = "finished"
+)
+
+// Authors that are not members.
+const (
+	// RoomAuthorPerson is the user, a member of every room under this name.
+	RoomAuthorPerson = "you"
+	// RoomAuthorKong is the organizer.
+	RoomAuthorKong = "kong"
+)
+
+// How a room does its job.
+const (
+	RoomModeSplit = "split"
+	RoomModeEach  = "each"
+)
+
+// How a room's members share files (docs/specs/hive.md 4.5).
+const (
+	RoomFilesOwn    = "own"
+	RoomFilesShared = "shared"
+)
+
+// Room states.
+const (
+	RoomStateWorking   = "working"
+	RoomStatePaused    = "paused"
+	RoomStateReviewing = "reviewing"
+	RoomStateFinished  = "finished"
+	RoomStateEnded     = "ended"
+)
+
+// Task states.
+const (
+	RoomTaskOpen   = "open"
+	RoomTaskDoing  = "doing"
+	RoomTaskAsking = "asking"
+	RoomTaskDone   = "done"
+)
+
+// What a task record does to its task.
+const (
+	RoomTaskTake   = "take"   // a member takes a free task
+	RoomTaskGive   = "give"   // the person or Kong gives a free task to a member
+	RoomTaskStep   = "step"   // the holder reports a step or its steps
+	RoomTaskFinish = "done"   // the holder finishes the task with a result
+	RoomTaskDrop   = "drop"   // the task goes back to the list, with why
+	RoomTaskAsk    = "ask"    // the holder asks the person
+	RoomTaskAnswer = "answer" // the person answers; the holder goes on
+	RoomTaskWait   = "wait"   // nobody can take it: it waits for the person
+	RoomTaskNote   = "note"   // a note, such as a late result from a former holder
+)
+
+// Step states.
+const (
+	RoomStepPending = "pending"
+	RoomStepDoing   = "doing"
+	RoomStepDone    = "done"
+)
+
+// RoomRecord is one record of a room. Kind says which body is set; exactly one is.
+// Seq is the record's position in its room, from 1, with no gaps.
+type RoomRecord struct {
+	Seq    int64  `json:"seq"`
+	AtMs   int64  `json:"at_ms"`
+	Author string `json:"author"`
+	Kind   string `json:"kind"`
+
+	Open       *RoomOpen       `json:"open,omitempty"`
+	Member     *RoomMember     `json:"member,omitempty"`
+	MemberLeft *RoomMemberLeft `json:"member_left,omitempty"`
+	Say        *RoomSay        `json:"say,omitempty"`
+	TaskAdd    *RoomTaskAdd    `json:"task_add,omitempty"`
+	Task       *RoomTaskChange `json:"task,omitempty"`
+	Merged     *RoomMerged     `json:"merged,omitempty"`
+	Conflict   *RoomConflict   `json:"conflict,omitempty"`
+	Check      *RoomCheck      `json:"check,omitempty"`
+	Pause      *RoomPause      `json:"pause,omitempty"`
+	Trouble    *RoomTrouble    `json:"trouble,omitempty"`
+	Review     *RoomReview     `json:"review,omitempty"`
+	Finished   *RoomFinished   `json:"finished,omitempty"`
+}
+
+// RoomOpen is a room's first record.
+type RoomOpen struct {
+	ProjectID string `json:"project_id"`
+	Title     string `json:"title"`
+	Goal      string `json:"goal"`
+	Mode      string `json:"mode"`
+	Files     string `json:"files"`
+	// BaseBranch is where the room branch starts; Branch is the room branch.
+	// Both are empty when members share one folder.
+	BaseBranch string   `json:"base_branch,omitempty"`
+	Branch     string   `json:"branch,omitempty"`
+	Starters   []string `json:"starters,omitempty"`
+}
+
+// RoomMember is one agent session in a room. The record adds it; the room view
+// lists it with what has happened to it since.
+type RoomMember struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	SessionID string `json:"session_id"`
+	Agent     string `json:"agent"`
+	Model     string `json:"model,omitempty"`
+	// Computer is the device the session runs on; empty for the project's computer.
+	Computer string `json:"computer,omitempty"`
+	// Work is the kind of work Kong filled the place for, when Kong picked it.
+	Work string `json:"work,omitempty"`
+
+	// Worked out from later records.
+	Left    bool   `json:"left,omitempty"`
+	LeftWhy string `json:"left_why,omitempty"`
+	Trouble string `json:"trouble,omitempty"`
+	Done    int    `json:"done,omitempty"`
+}
+
+// RoomMemberLeft records that a member left the room.
+type RoomMemberLeft struct {
+	Member string `json:"member"`
+	Why    string `json:"why,omitempty"`
+}
+
+// RoomFile describes a file shared in the room. Its bytes are never in a record.
+type RoomFile struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Kind string `json:"kind,omitempty"`
+	Size int64  `json:"size,omitempty"`
+}
+
+// RoomSay is something said in the room, to everybody or to one member.
+type RoomSay struct {
+	Text  string     `json:"text"`
+	To    string     `json:"to,omitempty"`
+	Files []RoomFile `json:"files,omitempty"`
+	// Task is the task the message is about.
+	Task string `json:"task,omitempty"`
+	// Opening marks the person's message the room was opened with.
+	Opening bool `json:"opening,omitempty"`
+}
+
+// RoomTaskAdd puts a task on the list.
+type RoomTaskAdd struct {
+	ID      string   `json:"id"`
+	Title   string   `json:"title"`
+	Details string   `json:"details,omitempty"`
+	Steps   []string `json:"steps,omitempty"`
+	Needs   []string `json:"needs,omitempty"`
+	For     string   `json:"for,omitempty"`
+	// Changes lists the files and folders the task changes, in a shared
+	// folder only. Empty means it may change anything, unless ChangesNothing.
+	Changes        []string `json:"changes,omitempty"`
+	ChangesNothing bool     `json:"changes_nothing,omitempty"`
+}
+
+// RoomStep is one stage of a task.
+type RoomStep struct {
+	Text  string `json:"text"`
+	State string `json:"state"`
+}
+
+// RoomTaskChange is something that happens to a task.
+type RoomTaskChange struct {
+	Task   string `json:"task"`
+	Action string `json:"action"`
+	// Member is who takes or is given the task.
+	Member string `json:"member,omitempty"`
+	// Steps, when set, replace the task's steps; Step is the step under way.
+	Steps    []RoomStep `json:"steps,omitempty"`
+	Step     string     `json:"step,omitempty"`
+	Result   string     `json:"result,omitempty"`
+	Question string     `json:"question,omitempty"`
+	Options  []string   `json:"options,omitempty"`
+	Answer   string     `json:"answer,omitempty"`
+	Reason   string     `json:"reason,omitempty"`
+	Note     string     `json:"note,omitempty"`
+}
+
+// RoomMerged records that Kong merged a finished task into the room branch.
+type RoomMerged struct {
+	Task   string `json:"task"`
+	Commit string `json:"commit"`
+}
+
+// RoomConflict records that a finished task did not merge; it goes back to its holder.
+type RoomConflict struct {
+	Task  string   `json:"task"`
+	Files []string `json:"files"`
+}
+
+// RoomCheck is a check command Kong saw a member run on a task.
+type RoomCheck struct {
+	Task    string `json:"task"`
+	Member  string `json:"member"`
+	Command string `json:"command"`
+	Passed  bool   `json:"passed"`
+	// Output is the end of a failing check's output.
+	Output string `json:"output,omitempty"`
+	AtMs   int64  `json:"at_ms,omitempty"`
+}
+
+// RoomPause pauses the room or lets it go on.
+type RoomPause struct {
+	On  bool   `json:"on"`
+	By  string `json:"by"`
+	Why string `json:"why,omitempty"`
+}
+
+// RoomTrouble records that a member cannot go on, or (Clear) that it can again.
+type RoomTrouble struct {
+	Member string `json:"member"`
+	Why    string `json:"why,omitempty"`
+	Clear  bool   `json:"clear,omitempty"`
+}
+
+// RoomReview hands the final review to one member.
+type RoomReview struct {
+	Reviewer string   `json:"reviewer"`
+	Tasks    []string `json:"tasks"`
+}
+
+// RoomFinished closes the room: with the review's conclusion, or Ended when
+// the person ended it.
+type RoomFinished struct {
+	Conclusion string `json:"conclusion,omitempty"`
+	Ended      bool   `json:"ended,omitempty"`
+}
+
+// RoomTask is one task as the room view shows it.
+type RoomTask struct {
+	ID             string      `json:"id"`
+	Title          string      `json:"title"`
+	Details        string      `json:"details,omitempty"`
+	Steps          []RoomStep  `json:"steps,omitempty"`
+	Step           string      `json:"step,omitempty"`
+	Needs          []string    `json:"needs,omitempty"`
+	For            string      `json:"for,omitempty"`
+	Changes        []string    `json:"changes,omitempty"`
+	ChangesNothing bool        `json:"changes_nothing,omitempty"`
+	State          string      `json:"state"`
+	Holder         string      `json:"holder,omitempty"`
+	Result         string      `json:"result,omitempty"`
+	Question       string      `json:"question,omitempty"`
+	Options        []string    `json:"options,omitempty"`
+	Answer         string      `json:"answer,omitempty"`
+	Reason         string      `json:"reason,omitempty"`
+	Notes          []string    `json:"notes,omitempty"`
+	Checks         []RoomCheck `json:"checks,omitempty"`
+	// Merged says Kong merged the task's work into the room branch; Commit is
+	// empty when it changed nothing.
+	Merged    bool     `json:"merged,omitempty"`
+	Commit    string   `json:"commit,omitempty"`
+	Conflicts []string `json:"conflicts,omitempty"`
+	// Waiting marks a free task nobody could take: the room stopped at it.
+	Waiting bool   `json:"waiting,omitempty"`
+	AddedBy string `json:"added_by"`
+	// AddedSeq and ChangedSeq are the records that added and last changed it.
+	AddedSeq   int64 `json:"added_seq"`
+	ChangedSeq int64 `json:"changed_seq"`
+}
+
+// Room is a room as worked out from its records.
+type Room struct {
+	ID         string       `json:"id"`
+	ProjectID  string       `json:"project_id"`
+	Title      string       `json:"title"`
+	Goal       string       `json:"goal"`
+	Mode       string       `json:"mode"`
+	Files      string       `json:"files"`
+	BaseBranch string       `json:"base_branch,omitempty"`
+	Branch     string       `json:"branch,omitempty"`
+	Starters   []string     `json:"starters,omitempty"`
+	Opener     string       `json:"opener,omitempty"`
+	State      string       `json:"state"`
+	PausedBy   string       `json:"paused_by,omitempty"`
+	PausedWhy  string       `json:"paused_why,omitempty"`
+	Members    []RoomMember `json:"members,omitempty"`
+	Tasks      []RoomTask   `json:"tasks,omitempty"`
+	Reviewer   string       `json:"reviewer,omitempty"`
+	Conclusion string       `json:"conclusion,omitempty"`
+	Said       int          `json:"said,omitempty"`
+	LastSeq    int64        `json:"last_seq"`
+	OpenedAtMs int64        `json:"opened_at_ms"`
+	ChangedMs  int64        `json:"changed_ms"`
+}
+
+// RoomDelta carries a room's records after a position, at most 32 KiB per frame.
+type RoomDelta struct {
+	RoomID   string       `json:"room_id"`
+	AfterSeq int64        `json:"after_seq"`
+	Records  []RoomRecord `json:"records,omitempty"`
+	// Room is the room after the last record in this frame.
+	Room *Room `json:"room,omitempty"`
+	More bool  `json:"more,omitempty"`
+}

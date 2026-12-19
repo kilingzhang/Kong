@@ -22,6 +22,7 @@ const (
 const (
 	OrderGoal         = 10
 	OrderSwarm        = 20
+	OrderRoom         = 20
 	OrderOrchestrator = 30
 
 	GuardPrioritySwarmPark = 31

@@ -113,6 +113,11 @@ func scatterWrites(rt *rapid.T, db *DB) {
 	_ = db.PutConfig(ConfigRow{Key: "cfg", Revision: 2, UpdatedAtMs: 5, ValueJSON: text.Draw(rt, "config")})
 	_ = db.PutTurnOverlay("scope", "item", text.Draw(rt, "overlay"), 6)
 	_ = db.PutEngineSessionState("codex", "s1", text.Draw(rt, "engine_state"), 7)
+	if rapid.Bool().Draw(rt, "room") {
+		_ = db.AppendRoomRecords(RoomRow{ID: "r1", Title: text.Draw(rt, "room_title"), LastSeq: 1, CreatedAtMs: 8, UpdatedAtMs: 8},
+			[]RoomRecordRow{{Seq: 1, AtMs: 8, Author: "you", Kind: "open", BodyJSON: text.Draw(rt, "room_body")}})
+		_ = db.SaveRoomReads("r1", map[string]int64{"m1": 1})
+	}
 }
 
 // TestProp_ReopenPreservesSchemaAndData: closing every handle and opening the

@@ -26,8 +26,10 @@ import (
 	"kong/internal/agentsvc/remote"
 	"kong/internal/agentsvc/sched/goal"
 	"kong/internal/agentsvc/sched/orchestrator"
+	"kong/internal/agentsvc/sched/room"
 	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/agentsvc/worktree"
+	"kong/internal/kongdb"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
 	"kong/internal/transport/meshconn"
@@ -44,6 +46,8 @@ type SchedulingRuntimeOptions struct {
 	RemoteDialer           remote.ClientDialer
 	ClaudeProbe            agentproto.ClaudeProbeFunc
 	AntigravityConnFactory agentproto.AntigravityConnFactory
+	// DB is kong.db, where rooms keep their records.
+	DB *kongdb.DB
 }
 
 // SchedulingRuntime holds the concrete multi-engine scheduling modules wired onto an *agentsvc.Service.
@@ -55,6 +59,7 @@ type SchedulingRuntime struct {
 	Goal         *goal.Module
 	Orchestrator *orchestrator.Module
 	Swarm        *swarm.Module
+	Room         *room.Module
 }
 
 // AttachSchedulingRuntime wires concrete drivers (codex, claude, acp, remote), worktree pool
@@ -108,12 +113,15 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	goalMod := goal.New(svc)
 	orcMod := orchestrator.New(svc)
 	swarmMod := swarm.New(svc)
+	roomMod := room.New(svc, room.Options{DB: opts.DB})
 
 	// Link Goal Guard [32] to Swarm pending work inspector (DeferredToSwarmWake).
+	// The hook chain asks every module, so a Goal also sleeps while its room has work.
 	goalMod.SetSwarmPendingInspector(swarmMod)
 
 	hc.Register(goalMod)
 	hc.Register(swarmMod)
+	hc.Register(roomMod)
 	hc.Register(orcMod)
 	svc.SetHookChain(hc)
 
@@ -200,6 +208,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		Goal:         goalMod,
 		Orchestrator: orcMod,
 		Swarm:        swarmMod,
+		Room:         roomMod,
 	}, nil
 }
 

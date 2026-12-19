@@ -24,7 +24,7 @@
    - A side chat is a full session (tools, approvals, media, composer) shown in its parent's right panel while attached (`Lineage.Kind = "sidechat_fleeting"`).
    - Promoting it (`PromoteSideChat`) turns it into a top-level session on the same ID (`Lineage.Kind = "root"`, `ParentSessionID = ""`, `ForkedFromID = parent`), keeping its history. Nothing is recreated or copied.
 3. **Built-in schedulers (`SchedulerModule`)**:
-   - `Goal` (autonomous completion bounded by turns, tokens, or time), `Orchestrator` (planner and executor relay), and `Swarm` (workers coordinating on a message board, with optional worktree isolation) plug into turn hooks (`BeforeTurnStart`, `OnApprovalRequest`, `OnStepObserved`, `OnTurnSettled`) in a fixed priority order.
+   - `Goal` (autonomous completion bounded by turns, tokens, or time), `Orchestrator` (planner and executor relay), and `Swarm` (workers coordinating on a message board, with optional worktree isolation) plug into turn hooks (`BeforeTurnStart`, `OnApprovalRequest`, `OnStepObserved`, `OnTurnSettled`) in a fixed priority order. Rooms ([hive.md](hive.md)), which replace Swarm, plug in at Swarm's place: a member's turn starts with its room brief, and the organizer acts once the turn rests.
 4. **Scheduled tasks**:
    - Schedules are `fixed_time`, `once`, `interval` (at least 60 s), or `webhook` (authenticated, under `/api/hooks`). Each run either starts a new thread or continues a bound session.
    - One timer is armed for the next due task, in steps of at most 1 minute so wall-clock time is caught up after system sleep. There is no polling loop.

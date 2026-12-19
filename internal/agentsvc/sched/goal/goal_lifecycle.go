@@ -182,9 +182,12 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentproto.Session, outco
 		}, nil
 	}
 
-	// If Swarm or a delegated wake watcher still has pending work, yield at zero token cost
-	// and mark ResumeOnWake so the Goal automatically resumes if interrupted (#43504).
-	if outcome.DelegatedWakePending || (s.Schedulers.Swarm != nil && strings.TrimSpace(s.Schedulers.Swarm.SwarmID) != "" && (outcome.SwarmHasPending || (m.inspector() != nil && m.inspector().HasPendingWork(s)))) {
+	// If Swarm, a room the session is in, or a delegated wake watcher still has
+	// pending work, yield at zero token cost and mark ResumeOnWake so the Goal
+	// automatically resumes if interrupted (#43504).
+	inSwarm := s.Schedulers.Swarm != nil && strings.TrimSpace(s.Schedulers.Swarm.SwarmID) != ""
+	inRoom := s.Schedulers.Room != nil && strings.TrimSpace(s.Schedulers.Room.RoomID) != ""
+	if outcome.DelegatedWakePending || ((inSwarm || inRoom) && (outcome.SwarmHasPending || (m.inspector() != nil && m.inspector().HasPendingWork(s)))) {
 		if m.host != nil && s.Schedulers.Goal != nil && !s.Schedulers.Goal.ResumeOnWake {
 			s.Schedulers.Goal.ResumeOnWake = true
 			_, _ = m.host.UpdateSession(s.ID, func(cur *agentproto.Session) {

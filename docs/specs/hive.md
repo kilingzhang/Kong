@@ -1,6 +1,6 @@
 # Hive (agents working together)
 
-- **Status**: Proposal (2026-12-19). Nothing is built. Once built, it replaces Swarm (`internal/agentsvc/sched/swarm`) completely; section 11 lists what is deleted.
+- **Status**: Being built (2026-12-19). Groups 1 (records and the task list) and 2 (the organizer) are on `main`; Groups 3 to 11 are not built yet, so no room can be opened from the app or by an agent yet. Once built, it replaces Swarm (`internal/agentsvc/sched/swarm`) completely; section 11 lists what is deleted.
 - **Domain**: How agent sessions of any engine, on any of the user's computers, ask each other for help and do one job together from a shared task list, with Kong's own code keeping the work moving and the user in charge.
 - **Product link**: [PRODUCT.md](../../PRODUCT.md) section 1 ("Kong breaks it down, delegates the work to the best-suited machines and models on hand, and drives it forward autonomously"), core scenarios 1 and 4, and core problems 1, 2, and 4.
 - **Related Specs**: [scheduling-and-sessions.md](scheduling-and-sessions.md), [worktrees.md](worktrees.md), [remote-attached-workspaces.md](remote-attached-workspaces.md), [mesh-network.md](mesh-network.md), [devices.md](devices.md), [bots.md](bots.md), [mobile-experience.md](mobile-experience.md)
@@ -95,7 +95,7 @@ Every wake is a Kong system event (`<kong_system_event>`): it renders as a notif
 
 ### 4.4 The organizer's rules
 
-- A free task is offered to one idle member at a time, each member once, and kept for it until its turn ends. A member that ends its turn without taking it lets it go to the next.
+- A free task is offered to one idle member at a time, each member once, and kept for it until its turn ends. A member that ends its turn without taking it lets it go to the next. A member working on a task is not offered another; one waiting on the person's answer is, and can work on it meanwhile.
 - When everybody has let a task go by and nobody is busy, it is given to one member, once. If that member cannot do it either, it waits for the person, and the room shows "stopped at" that task.
 - When a member stops while holding a task, it is reminded once. If it stops again, the task is freed.
 - A member that cannot go on (an error it cannot get past, its computer out of reach, its session gone) says why in the room, and its tasks are freed for the others. If the opener cannot go on before the job is split, the next member splits it.
@@ -154,7 +154,7 @@ Every member gets the same question and works it out alone: no asking the others
 
 ### 4.10 Restarts
 
-Rooms and their member sessions survive a Kong restart. The organizer rebuilds every room from its records. Wakes still waiting are delivered after the restart (`PendingSystemEvents`). A member whose turn the restart interrupted is reminded of its task once, like any member that stopped. Otherwise a room stays still until somebody speaks or something changes. Each member's last-read position is stored, so a restart does not deliver old news again.
+Rooms and their member sessions survive a Kong restart. The organizer rebuilds every room from its records; the count of rounds without the person (4.8) starts over. Wakes still waiting are delivered after the restart (`PendingSystemEvents`). A member whose turn the restart interrupted is reminded of its task once, like any member that stopped. Otherwise a room stays still until somebody speaks or something changes. Each member's last-read position is stored, so a restart does not deliver old news again.
 
 ### 4.11 Rooms and other features
 
@@ -228,7 +228,7 @@ The existing session overview shows rooms beside sessions: title, progress, each
 
 ### 8.1 Records
 
-A room is its records, in order. Its state is worked out from them by fixed rules, so the same records always give the same room. The organizer on the project's computer is the only writer, so a record is numbered by its position and no logical clocks are needed.
+A room is its records, in order. Its state is worked out from them by fixed rules, so the same records always give the same room. The rules refuse any record they do not allow, such as taking a task that is not free or a member leaving while it holds one, and a refused record is never stored, so every stored room is well formed. The organizer on the project's computer is the only writer, so a record is numbered by its position and no logical clocks are needed.
 
 | Record | Holds |
 | --- | --- |
@@ -236,21 +236,21 @@ A room is its records, in order. Its state is worked out from them by fixed rule
 | `member` / `member_left` | id, name, session, agent, model, computer, kind of work / who left and why |
 | `say` | text, to whom, files (described, never their bytes), the task it answers, whether the person opened the room with it |
 | `task_add` | id, title, details, steps, needs, for, changes |
-| `task` | the change it builds on, new state, holder, step, result, question and options, answer, reason |
+| `task` | what happens (`take`, `give`, `step`, `done`, `drop`, `ask`, `answer`, `wait`, or `note`), the member, step or steps, result, question and options, answer, reason, note |
 | `merged` / `conflict` | task, commit / task, conflicting files |
 | `check` | task, member, command, passed |
-| `pause` / `trouble` | on or off, by whom / member, why |
-| `review` / `finished` | reviewer and the task list it reviews / the conclusion line |
+| `pause` / `trouble` | on or off, by whom, why / member, why, or that it can go on again |
+| `review` / `finished` | reviewer and the task list it reviews / the conclusion line, or that the person ended the room |
 
 ### 8.2 Storage
 
 - `kong.db` tables `rooms` (one row per room: project, title, state, times) and `room_records` (room, sequence, time, author, kind, body as JSON). A batch of records is one transaction.
 - Files the person attaches are stored under `<StateDir>/rooms/<id>/files/` on the project's computer and travel to a member's computer with the wake that mentions them. Images go as image input to engines that take images.
-- Each member's last-read position is stored with the room.
+- Each member's last-read position is stored with the room (`room_reads`) and only moves forward.
 
 ### 8.3 Wire
 
-- `agentproto`: `Room`, `RoomRecord`, `RoomTask`, `RoomMember`, `RoomDelta`, and the lineage kind `room_member` in place of `swarm_child`.
+- `agentproto`: `Room`, `RoomRecord` (with one body per kind), `RoomTask`, `RoomMember`, `RoomDelta`, and the lineage kind `room_member` in place of `swarm_child`.
 - `kongd`: `agent.room.list`, `agent.room.open`, `agent.room.say`, `agent.room.task` (add, assign, answer), `agent.room.members` (invite, remove), `agent.room.pause`, `agent.room.resume`, `agent.room.end`, and `agent.room.delta` (records after a position, at most 32 KiB per frame).
 
 ## 9. Code ownership (planned)
@@ -268,12 +268,12 @@ Built in this order on `main`. Each group lands with its checks. Nothing is rele
 
 | Group | What | Checks |
 | --- | --- | --- |
-| 1. Records and task list | 8.1 to 8.3; the rules that work out a room's state | The same records always give the same room; a failed batch leaves none of its records |
-| 2. Organizer | 4.1 to 4.4, 4.8, 4.10, 4.11 | Every task ends `done`, `asking`, or `open`; the organizer makes no model call; one settled turn never wakes anybody twice; the 60-round pause holds |
-| 3. Tools and commands | 6 | The tools and `kong room` give the same results; a member sees `details` only for tasks it holds or may take |
+| 1. Records and task list | 8.1, 8.2, and the `agentproto` types of 8.3; the rules that work out a room's state | The same records always give the same room; a failed batch leaves none of its records |
+| 2. Organizer | 4.1 to 4.4, 4.8, 4.10, 4.11, for members whose sessions exist | Every task ends `done`, `asking`, or `open`; the organizer makes no model call; one settled turn never wakes anybody twice; the 60-round pause holds |
+| 3. Tools and commands | 6, and the `kongd` calls of 8.3; sessions Kong starts for the members it picks, with the lineage kind `room_member` | The tools and `kong room` give the same results; a member sees `details` only for tasks it holds or may take |
 | 4. Asking | 5 | Every ask ends with a result; asks sent together wake once; the 20-ask limit holds across several hops |
 | 5. Own copies and merging | 4.5 | A finished task's commit lands on the room branch or goes back with its conflicts; Kong never changes the person's branch; in a shared folder two tasks never change the same file at once |
-| 6. Checks and finishing | 4.6, 4.7 | The checks shown are the commands that ran; two failures bring in another member once; the review goes to the member with the fewest tasks; Each on their own keeps answers hidden until all are in |
+| 6. Checks and finishing | 4.6, 4.7, and the steps a member's own plan gives its task (4.2), all from what Kong observes in member turns | The checks shown are the commands that ran; two failures bring in another member once; the review goes to the member with the fewest tasks; Each on their own keeps answers hidden until all are in |
 | 7. Other computers | 4.9 | A member out of reach gets no offers; after 30 minutes its tasks are free; a late result never replaces the new holder's |
 | 8. Desktop interface | 7.1 to 7.5 | Checked in the running app, in light and dark, in every state a room can be in |
 | 9. Phone and iPad | 7.6 | Checked on a device: the room, its cards, and Waiting on you |
@@ -285,7 +285,7 @@ Tests never start live agents ([scheduling-and-sessions.md](scheduling-and-sessi
 ## 11. Deleted with Swarm
 
 - `internal/agentsvc/sched/swarm` and its tests; `internal/agentsvc/ctrlmcp/swarm_auth.go`; the `swarm_manage`, `swarm_post`, `swarm_board`, and `swarm_wait` tools.
-- `agent.swarm.start`, `agent.swarm.stop`, `agent.swarm.post`, `agent.swarm.mode`, `agent.swarm.member.kill`, `agent.swarm.member.model`, and `agent.swarm.board.delta`; the Swarm types in `agentproto`; `LineageKindSwarmChild`; `SwarmPendingInspector` (Goal reads rooms instead).
+- `agent.swarm.start`, `agent.swarm.stop`, `agent.swarm.post`, `agent.swarm.mode`, `agent.swarm.member.kill`, `agent.swarm.member.model`, and `agent.swarm.board.delta`; the Swarm types in `agentproto`; `LineageKindSwarmChild`; Swarm's names in the hook chain (`SwarmPendingInspector`, `TurnOutcome.SwarmHasPending`, `SettledDeferredToSwarm`, `OrderSwarm`), which rooms already answer through and which take neutral names.
 - `/swarm` and its composer entries; `internal/ui/orchestrator/swarm_board.go` and `swarm_panels.go`; Swarm's strings in `locales/en.json` and `locales/zh-Hans.json`.
 - Swarm's mentions in [scheduling-and-sessions.md](scheduling-and-sessions.md), [worktrees.md](worktrees.md), [remote-attached-workspaces.md](remote-attached-workspaces.md), and [bots.md](bots.md), which then describe rooms.
 - Existing Swarm boards are not converted. Their sessions remain ordinary sessions, and their board files stay on disk for the planned storage cleanup.

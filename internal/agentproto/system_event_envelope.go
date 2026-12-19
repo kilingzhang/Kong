@@ -22,6 +22,9 @@ const (
 	TurnItemSourceBotRoutine = "bot_routine"
 	// TurnItemSourceBotCheckIn identifies the primary bot's own look for work worth offering.
 	TurnItemSourceBotCheckIn = "bot_check_in"
+	// TurnItemSourceRoomWake identifies a turn a room woke: the person or another
+	// member spoke to the member, or the room has work for it (docs/specs/hive.md 4.3).
+	TurnItemSourceRoomWake = "room_wake"
 	// TurnItemSourceBotHello identifies the hidden first turn in which a new primary bot introduces itself.
 	TurnItemSourceBotHello = "bot_hello"
 )

@@ -192,3 +192,33 @@ CREATE TABLE IF NOT EXISTS devices (
     changed_by  TEXT NOT NULL DEFAULT ''
 );
 `
+
+// schemaV10RoomsDDL adds rooms: their records, in order, and how far each
+// member has read. See docs/specs/hive.md 8.2.
+const schemaV10RoomsDDL = `
+CREATE TABLE IF NOT EXISTS rooms (
+    id            TEXT PRIMARY KEY,
+    project_id    TEXT NOT NULL DEFAULT '',
+    title         TEXT NOT NULL DEFAULT '',
+    state         TEXT NOT NULL DEFAULT '',
+    last_seq      INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rooms_project ON rooms(project_id, updated_at_ms);
+CREATE TABLE IF NOT EXISTS room_records (
+    room_id   TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    seq       INTEGER NOT NULL,
+    at_ms     INTEGER NOT NULL,
+    author    TEXT NOT NULL,
+    kind      TEXT NOT NULL,
+    body_json TEXT NOT NULL,
+    PRIMARY KEY (room_id, seq)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS room_reads (
+    room_id   TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    member_id TEXT NOT NULL,
+    seq       INTEGER NOT NULL,
+    PRIMARY KEY (room_id, member_id)
+) WITHOUT ROWID;
+`
