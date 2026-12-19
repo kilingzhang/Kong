@@ -62,7 +62,7 @@ func TestSessionsSayWhichComputerRunsTheAgentAndWhichHasTheFiles(t *testing.T) {
 		here = tx.DevicePlacementThisDevice()
 	}
 	sent := func(agent, files string) kit.SessionDevices {
-		return kit.SessionDevices{Files: files, Agent: agent, Engine: agentproto.EngineCodex, EngineLabel: "Codex"}
+		return kit.SessionDevices{Files: files, Agent: agent, Engine: agentproto.EngineCodex, EngineLabel: "Codex", FilesHere: files == here}
 	}
 	want := map[string]struct {
 		devices kit.SessionDevices
@@ -93,6 +93,10 @@ func TestSessionsSayWhichComputerRunsTheAgentAndWhichHasTheFiles(t *testing.T) {
 	}
 }
 
+// An open chat names its devices only in the chip under the message box
+// (docs/specs/devices.md 3.8): {device} › {project}, the device left out when
+// it is this one, and "· on {device}" when another device runs the agent. The
+// title bar names no device.
 func TestOpenSessionNamesItsComputers(t *testing.T) {
 	d := newDeviceTrio(t)
 	tx := d.a.msg()
@@ -103,10 +107,10 @@ func TestOpenSessionNamesItsComputers(t *testing.T) {
 			return el.Name == name && el.Bounds.X > 288 && el.Bounds.Y >= top && el.Bounds.Y < bottom
 		})
 	}
-	for _, view := range []struct{ name, session, titleBar, messageBox string }{
-		{"devices-sent", "@" + devicesLaptopNodeID + "/sess-both", both, both},
-		{"devices-remote", "@" + devicesLaptopNodeID + "/sess-laptop", laptop, ""},
-		{"devices-local", "sess-here", "", ""},
+	for _, view := range []struct{ name, session, chip string }{
+		{"devices-sent", "@" + devicesLaptopNodeID + "/sess-both", "laptop › Site · " + tx.ChatChipOn("build-box")},
+		{"devices-remote", "@" + devicesLaptopNodeID + "/sess-laptop", "laptop › Site"},
+		{"devices-local", "sess-here", "Kong"},
 	} {
 		d.a.chatCtrl().SwitchBlockSession(d.blk, view.session)
 		for _, dark := range []bool{false, true} {
@@ -117,12 +121,12 @@ func TestOpenSessionNamesItsComputers(t *testing.T) {
 			}
 			d.snapshot(name)
 		}
-		for _, devices := range []string{both, laptop} {
-			if got := shows(devices, 0, 60); got != (devices == view.titleBar) {
-				t.Errorf("%s: the title bar says %q: %v", view.name, devices, got)
-			}
-			if got := shows(devices, 400, 800); got != (devices == view.messageBox) {
-				t.Errorf("%s: the message box says %q: %v", view.name, devices, got)
+		if !shows(view.chip, 400, 800) {
+			t.Errorf("%s: no chip %q under the message box, texts=%v", view.name, view.chip, d.tt.Texts())
+		}
+		for _, named := range []string{both, laptop, view.chip} {
+			if shows(named, 0, 60) {
+				t.Errorf("%s: the title bar says %q", view.name, named)
 			}
 		}
 	}

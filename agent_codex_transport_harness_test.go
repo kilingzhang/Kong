@@ -538,8 +538,10 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 			t.Fatalf("720x480 element %q out of bounds or missing: found=%v rect=%+v", bounded, found, r)
 		}
 	}
-	if pInfo, ok := tt.AccessByRole(ui.RolePopUpButton, "Plain-Docs"); !ok || pInfo.Bounds.W <= 0 || pInfo.Bounds.X < 0 || pInfo.Bounds.X+pInfo.Bounds.W > 720 || pInfo.Bounds.Y < 0 || pInfo.Bounds.Y+pInfo.Bounds.H > 480 {
-		t.Fatalf("720x480 bottom project selector out of bounds or missing: ok=%v bounds=%+v", ok, pInfo.Bounds)
+	// The chat exists, so its chip under the message box shows where it works
+	// and picks nothing (docs/specs/devices.md 3.8).
+	if pInfo, ok := tt.AccessByRole(ui.RoleButton, "Plain-Docs"); !ok || pInfo.Bounds.W <= 0 || pInfo.Bounds.X < 0 || pInfo.Bounds.X+pInfo.Bounds.W > 720 || pInfo.Bounds.Y < 0 || pInfo.Bounds.Y+pInfo.Bounds.H > 480 {
+		t.Fatalf("720x480 project chip out of bounds or missing: ok=%v bounds=%+v", ok, pInfo.Bounds)
 	}
 
 	click(t, tt, fullAccess)
