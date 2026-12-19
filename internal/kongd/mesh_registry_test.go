@@ -594,7 +594,13 @@ func TestMeshRegistryPrunesSupersededSelfRecordAndRemovalSticks(t *testing.T) {
 		t.Fatal("adding a removed device on purpose did not bring it back")
 	}
 
-	// 2. Removing the OFFLINE/stale iCloud peer opts it out locally AND deletes its CloudKit record.
+	// 2. Removing the OFFLINE/stale iCloud peer from the devices and then its
+	// record keeps it out and deletes its CloudKit record. The list decides
+	// who is a device (docs/specs/devices.md 2.4): removing only the record of
+	// a device still in the list lets the next list sync bring its card back.
+	if _, err := cliA.DevicesRemove(ctx, kongproto.NodeCardFromHostRecord(*recOffline).DeviceKey()); err != nil {
+		t.Fatalf("DevicesRemove offline peer: %v", err)
+	}
 	if _, err := cliA.RemoveHost(ctx, recOffline.ID, ""); err != nil {
 		t.Fatalf("RemoveHost offline peer: %v", err)
 	}
