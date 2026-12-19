@@ -65,8 +65,6 @@ type RemoteDeviceSnapshot struct {
 	SigningIn      bool
 	SigningOut     bool
 	PendingAuthURL string
-	P2PProbing     bool
-	P2PProbe       p2p.ProbeResult
 }
 
 // PresenceView mirrors node presence summary fields.
@@ -211,7 +209,6 @@ type Host interface {
 	AcceptServerStatus(st kongproto.ServerStatus)
 	AcceptDeviceNodeCard(serverID string, card kongproto.NodeCard)
 	ConnectServerAsync()
-	ConfirmStopServer()
 	ConfirmRestartServer()
 	RefreshServerStatus()
 	ApplyServerSettings()
@@ -275,7 +272,6 @@ type Host interface {
 	RemoteServerSubmitTailnetSignIn(serverID, normHost, normTags, normControl, authKey string)
 	RemoteServerCancelTailscaleLogin(serverID string)
 	RemoteServerLogoutTailscale(serverID string, confirmed bool)
-	RemoteServerProbeP2P(serverID string)
 	OpenRemoteDesktopForHost(rec kongproto.HostRecord)
 	RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string)
 	// NewChatOnDevice asks for a folder on the device and opens a new chat
@@ -309,27 +305,27 @@ type ConfirmDialogState struct {
 	ConfirmCancel ui.Handle
 }
 
-// P2PDiagState holds Iroh P2P diagnostics and personal relay editor state.
+// P2PDiagState holds Check Network and the relay editor.
 type P2PDiagState struct {
-	P2PProbing           bool
-	P2PProbe             p2p.ProbeResult
-	P2PDiagOpen          bool
-	OpenedInSettings     uint8
-	P2PDiagCopiedUntil   time.Time
-	P2PBypassCopiedUntil time.Time
-	P2PDiagScroll        ui.ScrollState
-	P2PDiagManageRelays  bool
-	P2PRelayEditorOpen   bool
-	P2PRelayEditID       string
-	P2PRelayDraftName    string
-	P2PRelayDraftURL     string
-	P2PRelayDraftToken   string
-	P2PRelayDraftErr     string
-	P2PRelayTesting      bool
-	P2PRelayTestResult   *p2p.RelayProbeResult
-	P2PRelaysCopiedUntil time.Time
-	RemoteP2PProbes      map[string]p2p.ProbeResult
-	RemoteP2PProbing     map[string]bool
+	P2PProbing bool
+	P2PProbe   p2p.ProbeResult
+	// CheckShown is set once Check Network ran, to show its checklist.
+	CheckShown bool
+	// Looking is set while the internet check and the proxy app lookup
+	// run.
+	Looking            bool
+	Internet           netInternet
+	ProxyApp           string
+	ReportCopiedUntil  time.Time
+	RulesCopiedUntil   time.Time
+	P2PRelayEditorOpen bool
+	P2PRelayEditID     string
+	P2PRelayDraftName  string
+	P2PRelayDraftURL   string
+	P2PRelayDraftToken string
+	P2PRelayDraftErr   string
+	P2PRelayTesting    bool
+	P2PRelayTestResult *p2p.RelayProbeResult
 }
 
 // TailscaleSignInState holds interactive Tailscale login sheet and tag draft state.

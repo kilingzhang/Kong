@@ -675,7 +675,7 @@ func (s *Controller) RenderSettingsTargetBanner(c *ui.Context, p kit.Palette, ca
 	}
 }
 
-// --- Remote Device View for Devices & Network ---
+// --- Remote Device View for Devices ---
 
 // RenderRemoteNodeSharedDesktopSubpage renders remote host screen-sharing permissions
 // and unlock controls for a non-ingress peer node.

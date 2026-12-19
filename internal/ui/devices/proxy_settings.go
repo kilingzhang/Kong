@@ -18,7 +18,9 @@ type deviceProxyDraft struct {
 	Err     string
 }
 
-func (d *Controller) renderDeviceProxyCard(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, m deviceNodeView) {
+// renderDeviceProxyRows are the proxy's rows in This Mac on the Network
+// page: its mode, and in manual mode its address and what bypasses it.
+func (d *Controller) renderDeviceProxyRows(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView) {
 	nc, _ := d.host.NodeConfigFor(m.serverID)
 	cfg := nc.Proxy
 	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
@@ -77,8 +79,7 @@ func (d *Controller) renderDeviceProxyCard(c *ui.Context, p kit.Palette, card ui
 		})
 	}
 
-	kit.SettingsCardGap(c)
-	kit.SettingsCard(c, card, func() {
+	{
 		isPhone := kit.IsPhoneWorkspace(c)
 		selMode := mode
 		renderModeSelect := func(minW float32) {
@@ -185,7 +186,7 @@ func (d *Controller) renderDeviceProxyCard(c *ui.Context, p kit.Palette, card ui
 				})
 			}
 		}
-	})
+	}
 }
 
 func renderDeviceProxyStatusBadge(c *ui.Context, p kit.Palette, tx locales.Messages, active bool) {

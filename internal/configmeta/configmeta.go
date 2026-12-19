@@ -72,7 +72,7 @@ var categoryOrder = []string{
 }
 
 var categoryTitles = map[string]string{
-	"devices":       "Devices & Network",
+	"devices":       "Devices",
 	"interface":     "Interface",
 	"themes":        "Themes",
 	"terminal":      "Terminal",

@@ -5,6 +5,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,6 +165,22 @@ func continueToDevicesPage(t *testing.T, a *app, tt *testpreview.Tester, pump fu
 		t.Fatalf("%s's page: subpage %q, texts %v", name, a.settings.Nav.Subpage, tt.Texts())
 	}
 	saveAppRender(t, tt, "app-device-page")
+
+	// Network says how they connect.
+	a.showDevicesSettings()
+	waitUntil(t, 10*time.Second, func() bool {
+		pump()
+		return tt.HasText(tx.DevicesNetworkTitle())
+	})
+	click(t, tt, tx.DevicesNetworkTitle())
+	waitUntil(t, 10*time.Second, func() bool {
+		pump()
+		return tt.HasText(tx.DevicesCheckNetwork()) && tt.HasText(tx.NetworkRelays())
+	})
+	if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.HasPrefix(s, tx.NetworkStatusAll()) }) {
+		t.Fatalf("the Network page does not say both devices are connected: %v", tt.Texts())
+	}
+	saveAppRender(t, tt, "app-network-page")
 }
 
 func saveAppRender(t *testing.T, tt *testpreview.Tester, name string) {

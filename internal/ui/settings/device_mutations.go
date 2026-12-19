@@ -9,7 +9,6 @@ import (
 	"kong/internal/agentproto"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
-	"kong/internal/transport/p2p"
 	"kong/internal/ui/kit"
 )
 
@@ -417,36 +416,6 @@ func (s *Controller) RemoteServerStopAllSharing(serverID string) {
 				st.SrvConn.RemoteHostErr = err.Error()
 			}
 			s.RefreshRemoteDeviceHostStatusAsync(serverID, true)
-			s.host.InvalidateAllWindows()
-		})
-	}()
-}
-
-func (s *Controller) RemoteServerProbeP2P(serverID string) {
-	gw := s.host.GWMgr()
-	st := s.RemoteDeviceSettings(serverID)
-	if gw == nil || st == nil || !gw.HasControlBackendFor(serverID) || st.P2PProbing {
-		return
-	}
-	st.P2PProbing = true
-	gen := gw.ServerGenFor(serverID)
-	s.host.InvalidateAllWindows()
-	go func() {
-		ctx := context.Background()
-		var res p2p.ProbeResult
-		err := gw.CallServerNode(ctx, serverID, "p2p.probe", kongproto.P2PProbeInput{Force: true}, &res)
-		gw.RunServerMain(func() {
-			if gw.ServerGenFor(serverID) != gen {
-				st.P2PProbing = false
-				return
-			}
-			st.P2PProbing = false
-			if err == nil {
-				st.P2PProbe = res
-			} else {
-				st.LastErr = err.Error()
-				s.host.QueueToast("error", err.Error(), "")
-			}
 			s.host.InvalidateAllWindows()
 		})
 	}()

@@ -85,10 +85,10 @@ func (d *Controller) renderConnMonitorHeader(c *ui.Context, p kit.Palette, tx lo
 		// overlapping calls.
 		kit.SettingsButton(c, "conn-monitor-refresh", p, tx.ConnMonitorRefresh()).
 			OnClick(d.RefreshConnectionsMonitorOnce)
-		kit.SettingsButton(c, "conn-monitor-p2p-diag", p, tx.ConnMonitorOpenP2PDiag()).
+		kit.SettingsButton(c, "conn-monitor-check-network", p, tx.DevicesCheckNetwork()).
 			OnClick(func() {
 				d.CloseConnectionsMonitor()
-				d.OpenP2PDiagnostics()
+				d.OpenNetworkCheck()
 			})
 		kit.SettingsPrimaryButton(c, "conn-monitor-done", p, tx.DevicesDone()).
 			OnClick(dismiss)

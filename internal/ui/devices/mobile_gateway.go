@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
-	"kong/internal/transport/meshconn"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -244,67 +243,5 @@ func (d *Controller) mobileKeepAliveCard(c *ui.Context, p kit.Palette, card ui.C
 				Label(tx.ServerBackgroundKeepAlive()).
 				OnChange(d.host.PreferencesChanged)
 		})
-	})
-}
-
-func (d *Controller) mobileDeviceStatusSection(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := d.host.Tx(c)
-	kit.SettingsHeading(c, p, tx.ServerThisDeviceHeading(), true)
-	kit.SettingsCard(c, card, func() {
-		snap := d.host.AppleCloudStatusSnapshot()
-		cloudDetail := tx.ServerICloudUnsupported()
-		switch snap.Status.State {
-		case "available":
-			cloudDetail = tx.ServerICloudSynced()
-		case "signed_out":
-			cloudDetail = tx.ServerICloudSignedOut()
-		case "restricted":
-			cloudDetail = tx.ServerICloudRestricted()
-		case "not_provisioned":
-			cloudDetail = tx.ServerICloudNotProvisioned()
-		case "temporarily_unavailable":
-			cloudDetail = tx.ServerICloudTemporarilyUnavailable()
-		}
-		if snap.LastErr != "" {
-			cloudDetail = snap.LastErr
-		}
-		kit.SettingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
-			if snap.Status.State == "available" || snap.Status.State == "temporarily_unavailable" {
-				kit.SettingsButton(c, "mobile-icloud-sync", p, tx.ServerICloudSyncNow()).
-					Disabled(snap.Syncing).
-					OnClick(d.host.TriggerCloudMeshSync)
-			}
-		})
-
-		kit.SettingsRule(c, p)
-		p2pDetail := tx.ServerP2PDeviceReady()
-		if info, active := meshconn.ClientLinkStatus(); active {
-			if relays, _ := d.connectedRelayLabels(meshconn.RelayStatuses(info)); relays != "" {
-				p2pDetail = tx.ServerP2PRelayFmt(relays)
-			}
-		}
-		kit.SettingsRow(c, p, tx.ServerDeviceLink(), p2pDetail, func() {
-			kit.SettingsButton(c, "mobile-p2p-diagnose", p, tx.ServerP2PDiagnose()).
-				OnClick(d.OpenP2PDiagnosticsInSettings)
-		})
-	})
-}
-
-func (d *Controller) mobileNetworkAdvancedSubpage(c *ui.Context, p kit.Palette, card ui.Color) {
-	tx := d.host.Tx(c)
-	prefs := d.host.Prefs()
-	kit.SettingsHeading(c, p, tx.DevicesNetworkAdvancedHeading(), true)
-	kit.SettingsCard(c, card, func() {
-		keepAliveDetail := tx.ServerBackgroundKeepAliveDetail()
-		if st := d.host.MobileKeepAliveSnapshot(); st.LastError != "" && prefs.Network.BackgroundKeepAlive {
-			keepAliveDetail = st.LastError
-		}
-		kit.SettingsRow(c, p, tx.ServerBackgroundKeepAlive(), keepAliveDetail, func() {
-			kit.SettingsSwitchKeyed(c.Key("mobile-background-keepalive"), &prefs.Network.BackgroundKeepAlive).
-				Label(tx.ServerBackgroundKeepAlive()).
-				OnChange(d.host.PreferencesChanged)
-		})
-		kit.SettingsRule(c, p)
-		d.renderPersonalIrohRelaysSection(c, p, "mobile-iroh", false)
 	})
 }

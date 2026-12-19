@@ -21,6 +21,10 @@ import (
 func devicePageFixture(t *testing.T) (*fakeHost, *Controller) {
 	t.Helper()
 	h := newFakeHost()
+	// Check Network asks this device's server, which the fake has none of,
+	// so no test reaches the internet.
+	h.gw = stubDevicesGatewayClient{}
+	h.localSnap.Ops.Connected = true
 	self, mini, build, phone := strings.Repeat("1a", 32), strings.Repeat("2b", 32), strings.Repeat("3c", 32), strings.Repeat("4d", 32)
 	h.devices = kongproto.DevicesListOutput{Self: self, Devices: []kongproto.DeviceEntry{
 		{Key: self, Name: "MacBook Pro", Kind: "darwin"},
@@ -152,8 +156,8 @@ func TestDevicesPageListsEveryDeviceAndOpensItsPage(t *testing.T) {
 	if err := tt.Click(tx.DevicesCheckNetwork()); err != nil {
 		t.Fatalf("click Check Network: %v", err)
 	}
-	if h.subpage != "network_advanced" {
-		t.Fatalf("Check Network opened %q", h.subpage)
+	if h.subpage != networkPage || !d.P2PDiag.CheckShown {
+		t.Fatalf("Check Network opened %q, check shown %v", h.subpage, d.P2PDiag.CheckShown)
 	}
 
 	// An offline device says what that means, and its actions wait for it.

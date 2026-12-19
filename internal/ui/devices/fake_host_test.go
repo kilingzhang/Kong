@@ -76,6 +76,7 @@ type fakeHost struct {
 	ingressLinkStats    *kongrpc.MeshLinkStats
 	mediaLinks          []MediaLinkInfo
 	gw                  gateway.Client
+	localShell          bool
 	chats               map[string][]DeviceChat
 	openedChats         []string
 	shownDeviceChats    []string
@@ -157,7 +158,7 @@ func (f *fakeHost) EffectiveSettingsTarget() string         { return f.target }
 func (f *fakeHost) TargetSupportsRemoteDesktop(string) bool { return false }
 func (f *fakeHost) TargetSupportsSSHOutbound(string) bool   { return true }
 func (f *fakeHost) TargetSupportsTailscale(string) bool     { return true }
-func (f *fakeHost) CanOpenInLocalHostShell(string) bool     { return false }
+func (f *fakeHost) CanOpenInLocalHostShell(string) bool     { return f.localShell }
 func (f *fakeHost) CanAddDevice() bool                      { return f.canAddDevice }
 func (f *fakeHost) HasControlBackendFor(string) bool        { return f.hasControl }
 func (f *fakeHost) HasIngressGatewayTarget() bool           { return f.hasIngress }
@@ -198,7 +199,6 @@ func (f *fakeHost) AcceptServerStatus(st kongproto.ServerStatus) {
 	f.localSnap.Status = st
 }
 func (f *fakeHost) ConnectServerAsync()                                             { f.connectCount++ }
-func (f *fakeHost) ConfirmStopServer()                                              {}
 func (f *fakeHost) ConfirmRestartServer()                                           {}
 func (f *fakeHost) RefreshServerStatus()                                            { f.refreshCount++ }
 func (f *fakeHost) ApplyServerSettings()                                            { f.applySettingsCount++ }
@@ -322,7 +322,6 @@ func (f *fakeHost) RefreshRemoteDeviceHostStatusAsync(string, bool)             
 func (f *fakeHost) RemoteServerSubmitTailnetSignIn(string, string, string, string, string) {}
 func (f *fakeHost) RemoteServerCancelTailscaleLogin(string)                                {}
 func (f *fakeHost) RemoteServerLogoutTailscale(string, bool)                               {}
-func (f *fakeHost) RemoteServerProbeP2P(string)                                            {}
 func (f *fakeHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	f.openedDesktopHosts = append(f.openedDesktopHosts, rec.ID)
 }

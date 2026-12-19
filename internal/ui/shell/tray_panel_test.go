@@ -155,8 +155,8 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 		reconnect string
 		srvSett   string
 	}{
-		{"en", "Open Kong", "Local Endpoint", "Remote Address", "Add Device…", "Stop Server…", "Restart Server…", "Reconnect", "Devices & Network…"},
-		{"zh-Hans", "打开 Kong", "本地端点", "远程地址", "添加设备…", "停止服务器…", "重启服务器…", "重连", "设备与网络…"},
+		{"en", "Open Kong", "Local Endpoint", "Remote Address", "Add Device…", "Stop Server…", "Restart Server…", "Reconnect", "Devices…"},
+		{"zh-Hans", "打开 Kong", "本地端点", "远程地址", "添加设备…", "停止服务器…", "重启服务器…", "重连", "设备…"},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
 			ctl, fh := newTrayTestController(tc.lang, kit.MotionOff)

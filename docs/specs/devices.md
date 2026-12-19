@@ -1,6 +1,6 @@
 # Devices: One List, One Rule
 
-- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7, 8, and 9 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
+- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 10 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
 - **Domain**: Which devices are the user's, how a device is added and removed, what a device may do on another, and how the Devices settings present it on macOS, Windows, and iOS.
 - **Product link**: "another device you own" in [PRODUCT.md](../../PRODUCT.md): tasks run on any of the user's devices, and coordinating several Macs and phones must not feel disjointed.
 - **Related Specs**: [mesh-network.md](mesh-network.md) (identity, links, roads), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) (section 5 is replaced by this spec), [mobile-experience.md](mobile-experience.md), [bots.md](bots.md)
@@ -157,6 +157,11 @@ A device that is not in the list is refused with the typed error `not_in_devices
 - **Privacy**: **Stay off public lookup** (was private discovery).
 - **This Mac**: Kong's server (status, Restart; Start when it's down), **Proxy**, **Import SSH Hosts…**, this device's address (copy), and on a phone the background keep-alive and the computer it goes through (3.10).
 - **Check Network** is a short checklist: Internet, This network, Relays, Direct links. Each line says what works and, when something doesn't, the cause and the fix (for a proxy app's fake addresses: its name and **Copy Rules**). **Copy Report** keeps the technical details for support.
+  - Internet is checked on its own (Apple's captive-portal page, which answers everywhere), so a network that blocks only the relays says "Kong can't reach any relay", not that the internet is down. A probe that found nothing says the check didn't work this time.
+  - The proxy app is named from the running processes it knows (ClashX, Clash Verge, Mihomo, Surge, Stash, sing-box, and others); Copy Rules gives Clash-format rules.
+  - Public relays are named by where they are ("Kong's relay in Asia Pacific"), the user's own by the name they gave it.
+  - The device page's **Check Network** and the Connection Details window's open this page and run the check.
+- Public relays can be turned off only once the user has a relay of their own.
 
 ### 3.7 Status button (sidebar)
 

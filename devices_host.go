@@ -200,7 +200,6 @@ func (h *devicesHost) AcceptDeviceNodeCard(serverID string, card kongproto.NodeC
 	}
 }
 func (h *devicesHost) ConnectServerAsync()     { h.a.gwMgr().ConnectServerAsync() }
-func (h *devicesHost) ConfirmStopServer()      { h.a.gwMgr().ConfirmStopServer() }
 func (h *devicesHost) ConfirmRestartServer()   { h.a.gwMgr().ConfirmRestartServer() }
 func (h *devicesHost) RefreshServerStatus()    { h.a.gwMgr().RefreshServerStatus() }
 func (h *devicesHost) ApplyServerSettings()    { h.a.gwMgr().ApplyServerSettings() }
@@ -400,8 +399,6 @@ func (h *devicesHost) RemoteDeviceSnapshot(serverID string) (devicesui.RemoteDev
 		SigningIn:      st.FormState.SigningIn,
 		SigningOut:     st.FormState.SigningOut,
 		PendingAuthURL: st.FormState.PendingAuthURL,
-		P2PProbing:     st.P2PProbing,
-		P2PProbe:       st.P2PProbe,
 	}, true
 }
 func (h *devicesHost) ClearRemoteDeviceErr(serverID string) {
@@ -432,9 +429,6 @@ func (h *devicesHost) RemoteServerCancelTailscaleLogin(serverID string) {
 }
 func (h *devicesHost) RemoteServerLogoutTailscale(serverID string, confirmed bool) {
 	h.a.settingsCtrl().RemoteServerLogoutTailscale(serverID, confirmed)
-}
-func (h *devicesHost) RemoteServerProbeP2P(serverID string) {
-	h.a.settingsCtrl().RemoteServerProbeP2P(serverID)
 }
 func (h *devicesHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	h.a.remoteDesktop().OpenHost(rec)
@@ -565,9 +559,6 @@ func (a *app) renderGlobalRemoteModals(c *ui.Context, p kit.Palette, inSettingsW
 	}
 	if !bothOpen || inSettingsWindow == (a.subsystems.devices.ConnMonitor.OpenedInSettings == 1) {
 		a.subsystems.devices.RenderConnectionsMonitorDialog(c, p)
-	}
-	if !bothOpen || inSettingsWindow == (a.subsystems.devices.P2PDiag.OpenedInSettings == 1) {
-		a.subsystems.devices.RenderP2PDiagnosticsDialog(c, p)
 	}
 	if bothOpen {
 		onRemoteSettings := a.settings.Nav.Selected >= 0 &&

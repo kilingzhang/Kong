@@ -17,7 +17,6 @@ import (
 
 	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
-	"kong/internal/transport/p2p"
 	"kong/internal/ui/kit"
 )
 
@@ -268,7 +267,7 @@ func TestRefusingComputerRowSaysItIsNotYoursYet(t *testing.T) {
 	}
 }
 
-func TestControllerTailscaleValidationAndP2PDiagnosticsReport(t *testing.T) {
+func TestControllerTailscaleSignInValidatesTheName(t *testing.T) {
 	h := newFakeHost()
 	d := New(h)
 
@@ -277,63 +276,6 @@ func TestControllerTailscaleValidationAndP2PDiagnosticsReport(t *testing.T) {
 	d.SubmitTailnetSignIn()
 	if d.Tailscale.SignInErrKind != "hostname" {
 		t.Fatalf("expected hostname error kind, got %q", d.Tailscale.SignInErrKind)
-	}
-	d.Tailscale.SignInOpen = false
-
-	h.localSnap.Status = kongproto.ServerStatus{
-		HostID:    "hostid:local",
-		HostLabel: "Studio Mac",
-		Network: kongproto.NetworkStatus{
-			IrohEndpointID: strings.Repeat("ab", 32),
-			IrohRelays:     []kongproto.IrohRelayStatus{{URL: "https://relay.example.com/", Connected: true}},
-		},
-	}
-	d.P2PDiag.P2PProbe = p2p.ProbeResult{
-		IrohEndpointID:    strings.Repeat("ab", 32),
-		Relays:            []kongproto.IrohRelayStatus{{URL: "https://relay.example.com/", Connected: true}},
-		FakeIPTUNDetected: true,
-		RelayProbes: []p2p.RelayProbeResult{{
-			URL:       "https://relay.example.com/",
-			Reachable: true,
-			RTTMs:     32,
-			FakeIP:    true,
-		}},
-	}
-	d.P2PDiag.P2PDiagOpen = true
-	report := d.formatP2PDiagnosticsReport(d.effectiveP2PProbeSnapshot())
-	if !strings.Contains(report, "[FAKE-IP]") {
-		t.Fatalf("expected [FAKE-IP] in P2P diagnostics report, got:\n%s", report)
-	}
-
-	tt := ui.NewTester(func(c *ui.Context) {
-		p := kit.Colors(false)
-		ui.Column(c).Fill()
-		d.RenderP2PDiagnosticsDialog(c, p)
-	}, 720, 680)
-	if !tt.HasText("Copy Report") {
-		t.Fatalf("expected Copy Report button in P2P diagnostics dialog, got %v", tt.Texts())
-	}
-	if err := tt.Click("Copy Report"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(tt.Clipboard(), "[FAKE-IP]") {
-		t.Fatalf("expected clipboard report to contain [FAKE-IP], got %q", tt.Clipboard())
-	}
-}
-
-func TestP2PDiagnosticsTracksOpeningWindow(t *testing.T) {
-	fh := newFakeHost()
-	d := New(fh)
-
-	d.OpenP2PDiagnostics()
-	if !d.P2PDiag.P2PDiagOpen || d.P2PDiag.OpenedInSettings != 0 {
-		t.Fatalf("expected main-window origin, open=%v origin=%d", d.P2PDiag.P2PDiagOpen, d.P2PDiag.OpenedInSettings)
-	}
-
-	d.P2PDiag.P2PDiagOpen = false
-	d.OpenP2PDiagnosticsInSettings()
-	if !d.P2PDiag.P2PDiagOpen || d.P2PDiag.OpenedInSettings != 1 {
-		t.Fatalf("expected settings-window origin, open=%v origin=%d", d.P2PDiag.P2PDiagOpen, d.P2PDiag.OpenedInSettings)
 	}
 }
 
@@ -642,7 +584,7 @@ func TestMobileDevicesSettingsCompactLayoutAndActionSheets(t *testing.T) {
 	saveSnapshot("mobile-device-page-dark")
 
 	// The proxy is under Network.
-	h.subpage = "network_advanced"
+	h.subpage = networkPage
 	tt.Frame()
 	if !tt.HasText(tx.ProxyStatusUsingFmt("http://127.0.0.1:7890")) {
 		t.Fatalf("missing proxy status under Network; texts=%v", tt.Texts())

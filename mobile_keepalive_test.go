@@ -192,7 +192,7 @@ func TestMobileKeepAliveSettingsToggleUI(t *testing.T) {
 	defer a.mobileRuntime().StopKeepAliveRuntime()
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
-	a.settings.NavigateSubpage("network_advanced")
+	a.settings.NavigateSubpage("network")
 	tt := testpreview.NewTester(t, func(c *ui.Context) {
 		_, p, _ := a.applyTheme(c)
 		_, _, card, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())

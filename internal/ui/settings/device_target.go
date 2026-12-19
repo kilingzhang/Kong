@@ -11,7 +11,6 @@ import (
 	"kong/internal/client/gateway"
 	"kong/internal/client/prefs"
 	"kong/internal/kongproto"
-	"kong/internal/transport/p2p"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -26,8 +25,6 @@ type RemoteDeviceSettingsState struct {
 	RemoteHostBusy  bool
 	ProfilesLoaded  bool
 	ProfilesLoading bool
-	P2PProbing      bool
-	P2PProbe        p2p.ProbeResult
 	CodexAgyBins    RemoteDevCodexAgyBinsState
 	ExtKongBins     RemoteDevExtKongBinsState
 	Profiles        []agentproto.ExecutionProfile

@@ -416,7 +416,9 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 		return tx.CatShortcuts()
 	case "updates":
 		return tx.UpdatesHeading()
-	case "general_advanced", "appearance_advanced", "agents_advanced", "sessions_advanced", "network_advanced", "system_advanced":
+	case "network":
+		return tx.DevicesNetworkTitle()
+	case "general_advanced", "appearance_advanced", "agents_advanced", "sessions_advanced", "system_advanced":
 		return tx.SettingsAdvancedOptions()
 	case "agent_codex":
 		return tx.CodexBinTitle()

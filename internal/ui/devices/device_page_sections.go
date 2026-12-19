@@ -41,7 +41,7 @@ func (d *Controller) renderDeviceProblemButton(c *ui.Context, p kit.Palette, tx 
 	switch st.problem {
 	case "slow":
 		kit.SettingsButton(c, "device-check-network-"+item.id, p, tx.DevicesCheckNetwork()).
-			OnClick(func() { d.host.NavigateSettingsSubpage("network_advanced") })
+			OnClick(d.OpenNetworkCheck)
 	case "stopped":
 		snap := d.host.LocalServerSnapshot()
 		kit.SettingsPrimaryButton(c, "device-start-"+item.id, p, tx.ServerStart()).

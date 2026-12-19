@@ -1,15 +1,12 @@
 package devices
 
 import (
-	"fmt"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongproto"
-	"kong/internal/transport/p2p"
 	"kong/internal/ui/kit"
 	"kong/locales"
 )
@@ -49,9 +46,6 @@ type deviceNodeTailscaleView struct {
 	onTSSignOut    func()
 	onTSReopen     func()
 	onTSCancel     func()
-	p2pProbing     bool
-	p2pProbe       p2p.ProbeResult
-	onProbeP2P     func()
 }
 
 func (d *Controller) buildDeviceNodeView(tx locales.Messages, target string) deviceNodeView {
@@ -119,9 +113,6 @@ func (d *Controller) buildIngressDeviceNodeView(tx locales.Messages) deviceNodeV
 			},
 			onTSReopen: d.ReopenTailscaleSignIn,
 			onTSCancel: d.CancelTailscaleSignIn,
-			p2pProbing: d.P2PDiag.P2PProbing,
-			p2pProbe:   d.P2PDiag.P2PProbe,
-			onProbeP2P: d.ProbeP2PAsync,
 		},
 	}
 }
@@ -186,14 +177,13 @@ func (d *Controller) buildRemoteDeviceNodeView(tx locales.Messages, sid string) 
 				}
 			},
 			onTSCancel: func() { d.host.RemoteServerCancelTailscaleLogin(sid) },
-			p2pProbing: st.P2PProbing,
-			p2pProbe:   st.P2PProbe,
-			onProbeP2P: func() { d.host.RemoteServerProbeP2P(sid) },
 		},
 	}
 }
 
-func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, trackColor ui.Color, text func(string) string) {
+// renderDevicesNodeTailscaleRows are Tailscale's rows: on or off, and its
+// sign-in. leadingRule separates them from a row above.
+func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, trackColor ui.Color, text func(string) string, leadingRule bool) {
 	if !d.host.TargetSupportsTailscale(m.serverID) {
 		return
 	}
@@ -202,7 +192,9 @@ func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette
 	if !m.draft.TailscaleEnabled || m.draft.TailscaleMode == "off" {
 		modeIdx = 1
 	}
-	kit.SettingsRule(c, p)
+	if leadingRule {
+		kit.SettingsRule(c, p)
+	}
 	renderTSModeSeg := func(minW float32) {
 		kit.SettingsSegmented(c, "node-ts-mode-"+m.serverID, d.host.MotionMode(), &modeIdx, tx.ServerTailscaleModeAuto(), tx.ServerTailscaleModeOff()).
 			Label(tx.ServerTailscaleModeLabel()).
@@ -311,59 +303,6 @@ func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette
 	})
 }
 
-// renderDevicesServerCard is Advanced's Kong Server card: what runs on the
-// device and its Stop, Start, and Restart.
-func (d *Controller) renderDevicesServerCard(c *ui.Context, p kit.Palette, card ui.Color, first *bool, m deviceNodeView, text func(string) string) {
-	if !m.isLocalUnix {
-		return
-	}
-	kit.SettingsHeading(c, p, "Kong Server", takeFirstHeading(first))
-	kit.SettingsCard(c, card, func() {
-		detail := text("Stopped")
-		switch {
-		case m.stopping:
-			detail = text("Stopping")
-		case m.connected && !m.status.StartedAt.IsZero():
-			detail = fmt.Sprintf("%s %s", text("RunningFor"), kit.FormatUptime(m.status.StartedAt))
-		case m.connected:
-			detail = text("Running")
-		case m.connecting:
-			detail = text("Starting")
-		}
-		if v := m.status.Version; v != "" {
-			detail += " · v" + v
-		}
-		kit.SettingsRow(c, p, "Kong Server", detail, func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if !m.connected {
-					kit.SettingsPrimaryButton(c, "server-start", p, text("Start")).Disabled(m.connecting || m.stopping).OnClick(d.host.ConnectServerAsync)
-					return
-				}
-				kit.SettingsButton(c, "server-restart", p, text("Restart")).Disabled(m.disabled).OnClick(d.host.ConfirmRestartServer)
-				kit.SettingsDangerButton(c, "server-stop", p, text("Stop")).Disabled(m.disabled).OnClick(d.host.ConfirmStopServer)
-			})
-		})
-	})
-}
-
-// renderDevicesICloudCard is Advanced's iCloud card on Apple devices.
-func (d *Controller) renderDevicesICloudCard(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, first *bool, m deviceNodeView) {
-	if !m.isIngress || (runtime.GOOS != "darwin" && runtime.GOOS != "ios") {
-		return
-	}
-	kit.SettingsHeading(c, p, "iCloud", takeFirstHeading(first))
-	kit.SettingsCard(c, card, func() {
-		snap := d.host.AppleCloudStatusSnapshot()
-		kit.SettingsRow(c, p, tx.ServerICloudMesh(), iCloudStatusDetail(tx, snap), func() {
-			if snap.Status.State == "available" || snap.Status.State == "temporarily_unavailable" {
-				kit.SettingsButton(c, "server-icloud-sync", p, tx.ServerICloudSyncNow()).
-					Disabled(snap.Syncing).
-					OnClick(d.host.TriggerCloudMeshSyncAndPublish)
-			}
-		})
-	})
-}
-
 func iCloudStatusDetail(tx locales.Messages, snap AppleCloudSnapshot) string {
 	if snap.LastErr != "" {
 		return snap.LastErr
@@ -383,51 +322,6 @@ func iCloudStatusDetail(tx locales.Messages, snap AppleCloudSnapshot) string {
 	return tx.ServerICloudUnsupported()
 }
 
-// renderDevicesTailscaleCard is Advanced's Tailscale card: on or off, sign
-// in and out, and what the network check found.
-func (d *Controller) renderDevicesTailscaleCard(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, first *bool, m deviceNodeView, text func(string) string) {
-	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(c.Theme())
-	n := m.status.Network
-	netErr := n.Error
-	if netErr == m.lastErr {
-		netErr = ""
-	}
-	tsErr := m.lastErr != "" && m.lastErrScope == kit.ServerErrScopeTailscale
-	if !d.host.TargetSupportsTailscale(m.serverID) && !n.SmallMTUWarning && !tsErr && netErr == "" {
-		return
-	}
-	kit.SettingsHeading(c, p, "Tailscale", takeFirstHeading(first))
-	kit.SettingsCard(c, card, func() {
-		d.renderDevicesNodeTailscaleRows(c, p, tx, m, trackColor, text)
-		if n.SmallMTUWarning {
-			mtuParts := make([]string, 0, len(n.SmallMTUInterfaces))
-			for _, iface := range n.SmallMTUInterfaces {
-				mtuParts = append(mtuParts, fmt.Sprintf("%s (MTU %s)", iface.Name, strconv.Itoa(iface.MTU)))
-			}
-			smallMTUText := tx.ServerSmallMTUWarning(strings.Join(mtuParts, ", "), strconv.Itoa(n.SmallMTURequired), strconv.Itoa(n.SmallMTURecommended))
-			ui.Row(c.Key("server-mtu-warning-"+m.serverID)).FillWidth().Padding(8, 0, 4, 0).Gap(6).AlignItems(ui.Center).Children(func() {
-				kit.StatusErrorIcon.StandardView(c, p.Warning)
-				ui.Text(c, smallMTUText).FontSize(11.5).TextColor(p.Warning).Grow(1).MinWidth(0).Selectable()
-			})
-		}
-		if tsErr {
-			kit.SettingsRule(c, p)
-			kit.ServerErrorRow(c, "server-error-tailscale-"+m.serverID, p, d.host.Msg(), m.lastErr, m.clearErr)
-		}
-		if netErr != "" {
-			kit.ServerErrorRow(c, "server-error-network-"+m.serverID, p, d.host.Msg(), netErr, nil)
-		}
-	})
-}
-
-// takeFirstHeading reports whether the next heading is the first on the
-// page, and marks that one taken.
-func takeFirstHeading(first *bool) bool {
-	f := *first
-	*first = false
-	return f
-}
-
 // RenderDevicesSettings renders Settings › Devices (docs/specs/devices.md
 // 3.2): your devices, the nearby ones, and Network; or a device's page.
 func (d *Controller) RenderDevicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
@@ -438,13 +332,8 @@ func (d *Controller) RenderDevicesSettings(c *ui.Context, p kit.Palette, card ui
 		ui.Box(c).Height(8)
 		return
 	}
-	phoneOnly := !d.host.IsDesktopPlatform() && !d.host.HasControlBackendFor(localServerID)
-	if sub == "network_advanced" {
-		if phoneOnly {
-			d.mobileNetworkAdvancedSubpage(c, p, card)
-		} else {
-			d.renderNetworkAdvanced(c, p, card, tx)
-		}
+	if sub == networkPage {
+		d.renderNetworkPage(c, p, card, tx)
 		ui.Box(c).Height(8)
 		return
 	}
@@ -452,42 +341,14 @@ func (d *Controller) RenderDevicesSettings(c *ui.Context, p kit.Palette, card ui
 	d.renderRemovedBanner(c, p, card)
 	if !d.host.IsDesktopPlatform() {
 		d.renderActiveIngressGatewaySection(c, p, card, true)
-		if phoneOnly {
-			d.mobileDeviceStatusSection(c, p, card)
-		}
 	}
 	d.RenderRemoteHostsSettings(c, p, card)
 	d.discoveredHostsSection(c, p, card)
 	kit.SettingsCardGap(c)
 	kit.SettingsCard(c, card, func() {
 		kit.SettingsDrillRow(c, "devices-open-network", p, tx.DevicesNetworkTitle(), tx.DevicesNetworkDetail(), "", func() {
-			d.host.NavigateSettingsSubpage("network_advanced")
+			d.host.NavigateSettingsSubpage(networkPage)
 		})
 	})
 	ui.Box(c).Height(8)
-}
-
-// renderNetworkAdvanced is the Network page of this device.
-func (d *Controller) renderNetworkAdvanced(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {
-	m := d.buildDeviceNodeView(tx, localServerID)
-	text := func(key string) string { return locales.Catalog.Format(d.host.EffectiveLocale(c), "server"+key, nil) }
-	// Only the first card's heading sits at the top of the page.
-	first := true
-	d.renderDevicesServerCard(c, p, card, &first, m, text)
-	d.renderDevicesICloudCard(c, p, card, tx, &first, m)
-	d.renderDevicesTailscaleCard(c, p, card, tx, &first, m, text)
-	d.nodeNetworkAdvancedSubpage(c, p, card, &first, m)
-	d.renderDeviceProxyCard(c, p, card, tx, m)
-	if d.host.TargetSupportsSSHOutbound(localServerID) && d.host.HasControlBackendFor(localServerID) {
-		kit.SettingsCardGap(c)
-		kit.SettingsCard(c, card, func() {
-			ui.Row(c).FillWidth().Padding(10, 0).AlignItems(ui.Center).Children(func() {
-				kit.SettingsButton(c, "devices-import-ssh", p, tx.RemoteImportConfig()).OnClick(d.OpenSSHConfigImportModal)
-			})
-		})
-	}
-	if !d.host.IsDesktopPlatform() {
-		kit.SettingsCardGap(c)
-		d.mobileKeepAliveCard(c, p, card)
-	}
 }

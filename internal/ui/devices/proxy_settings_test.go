@@ -37,8 +37,8 @@ func TestDeviceProxySettingsCardModesAndManualSave(t *testing.T) {
 		Source:   "system",
 		ProxyURL: "http://127.0.0.1:7890",
 	}
-	// The proxy lives under Devices > Advanced.
-	host.subpage = "network_advanced"
+	// The proxy lives under Devices › Network.
+	host.subpage = networkPage
 	ctrl := New(host)
 	tx := host.Msg()
 

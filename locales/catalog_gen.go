@@ -1682,11 +1682,11 @@ func (msgs Messages) SettingsForward() string {
 	return Catalog.Format(msgs.locale, "settingsForward", nil)
 }
 
-// CatDevices says "Devices & Network"
+// CatDevices says "Devices"
 // in the language the app shows.
 func CatDevices() string { return In(i18n.Locale()).CatDevices() }
 
-// CatDevices says "Devices & Network"
+// CatDevices says "Devices"
 // in the language of msgs.
 func (msgs Messages) CatDevices() string {
 	return Catalog.Format(msgs.locale, "catDevices", nil)
@@ -21170,11 +21170,11 @@ func (msgs Messages) ServerTailscaleAutoAdopted() string {
 	return Catalog.Format(msgs.locale, "serverTailscaleAutoAdopted", nil)
 }
 
-// ServerICloudMesh says "iCloud Auto-Mesh"
+// ServerICloudMesh says "iCloud"
 // in the language the app shows.
 func ServerICloudMesh() string { return In(i18n.Locale()).ServerICloudMesh() }
 
-// ServerICloudMesh says "iCloud Auto-Mesh"
+// ServerICloudMesh says "iCloud"
 // in the language of msgs.
 func (msgs Messages) ServerICloudMesh() string {
 	return Catalog.Format(msgs.locale, "serverICloudMesh", nil)
@@ -21210,11 +21210,11 @@ func (msgs Messages) ServerICloudRestricted() string {
 	return Catalog.Format(msgs.locale, "serverICloudRestricted", nil)
 }
 
-// ServerICloudNotProvisioned says "Unavailable in unprovisioned build (LAN & Tailscale pairing active)"
+// ServerICloudNotProvisioned says "Not available in this build. Devices on this network and on Tailscale still connect."
 // in the language the app shows.
 func ServerICloudNotProvisioned() string { return In(i18n.Locale()).ServerICloudNotProvisioned() }
 
-// ServerICloudNotProvisioned says "Unavailable in unprovisioned build (LAN & Tailscale pairing active)"
+// ServerICloudNotProvisioned says "Not available in this build. Devices on this network and on Tailscale still connect."
 // in the language of msgs.
 func (msgs Messages) ServerICloudNotProvisioned() string {
 	return Catalog.Format(msgs.locale, "serverICloudNotProvisioned", nil)
@@ -24462,216 +24462,6 @@ func (msgs Messages) RemoteTransportRelay() string {
 	return Catalog.Format(msgs.locale, "remoteTransportRelay", nil)
 }
 
-// ServerDeviceLink says "Device Link"
-// in the language the app shows.
-func ServerDeviceLink() string { return In(i18n.Locale()).ServerDeviceLink() }
-
-// ServerDeviceLink says "Device Link"
-// in the language of msgs.
-func (msgs Messages) ServerDeviceLink() string {
-	return Catalog.Format(msgs.locale, "serverDeviceLink", nil)
-}
-
-// ServerDeviceLinkDetail says "One encrypted connection to each device that picks the fastest road: direct, Tailscale, or relay"
-// in the language the app shows.
-func ServerDeviceLinkDetail() string { return In(i18n.Locale()).ServerDeviceLinkDetail() }
-
-// ServerDeviceLinkDetail says "One encrypted connection to each device that picks the fastest road: direct, Tailscale, or relay"
-// in the language of msgs.
-func (msgs Messages) ServerDeviceLinkDetail() string {
-	return Catalog.Format(msgs.locale, "serverDeviceLinkDetail", nil)
-}
-
-// ServerP2PReady says "Iroh ready"
-// in the language the app shows.
-func ServerP2PReady() string { return In(i18n.Locale()).ServerP2PReady() }
-
-// ServerP2PReady says "Iroh ready"
-// in the language of msgs.
-func (msgs Messages) ServerP2PReady() string {
-	return Catalog.Format(msgs.locale, "serverP2PReady", nil)
-}
-
-// ServerP2PRelayFmt says "Iroh ready · {relay}"
-// in the language the app shows.
-func ServerP2PRelayFmt(relay string) string { return In(i18n.Locale()).ServerP2PRelayFmt(relay) }
-
-// ServerP2PRelayFmt says "Iroh ready · {relay}"
-// in the language of msgs.
-func (msgs Messages) ServerP2PRelayFmt(relay string) string {
-	return Catalog.Format(msgs.locale, "serverP2PRelayFmt", map[string]any{"relay": relay})
-}
-
-// ServerP2PStarting says "Starting Iroh endpoint…"
-// in the language the app shows.
-func ServerP2PStarting() string { return In(i18n.Locale()).ServerP2PStarting() }
-
-// ServerP2PStarting says "Starting Iroh endpoint…"
-// in the language of msgs.
-func (msgs Messages) ServerP2PStarting() string {
-	return Catalog.Format(msgs.locale, "serverP2PStarting", nil)
-}
-
-// ServerP2PErrorFmt says "Iroh relay issue: {reason}"
-// in the language the app shows.
-func ServerP2PErrorFmt(reason string) string { return In(i18n.Locale()).ServerP2PErrorFmt(reason) }
-
-// ServerP2PErrorFmt says "Iroh relay issue: {reason}"
-// in the language of msgs.
-func (msgs Messages) ServerP2PErrorFmt(reason string) string {
-	return Catalog.Format(msgs.locale, "serverP2PErrorFmt", map[string]any{"reason": reason})
-}
-
-// ServerP2PRefresh says "Refresh"
-// in the language the app shows.
-func ServerP2PRefresh() string { return In(i18n.Locale()).ServerP2PRefresh() }
-
-// ServerP2PRefresh says "Refresh"
-// in the language of msgs.
-func (msgs Messages) ServerP2PRefresh() string {
-	return Catalog.Format(msgs.locale, "serverP2PRefresh", nil)
-}
-
-// ServerP2PRefreshing says "Refreshing…"
-// in the language the app shows.
-func ServerP2PRefreshing() string { return In(i18n.Locale()).ServerP2PRefreshing() }
-
-// ServerP2PRefreshing says "Refreshing…"
-// in the language of msgs.
-func (msgs Messages) ServerP2PRefreshing() string {
-	return Catalog.Format(msgs.locale, "serverP2PRefreshing", nil)
-}
-
-// ServerP2PDiagnose says "Diagnose"
-// in the language the app shows.
-func ServerP2PDiagnose() string { return In(i18n.Locale()).ServerP2PDiagnose() }
-
-// ServerP2PDiagnose says "Diagnose"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagnose() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagnose", nil)
-}
-
-// ServerP2PDiagTitle says "P2P Connection Diagnostics"
-// in the language the app shows.
-func ServerP2PDiagTitle() string { return In(i18n.Locale()).ServerP2PDiagTitle() }
-
-// ServerP2PDiagTitle says "P2P Connection Diagnostics"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagTitle() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagTitle", nil)
-}
-
-// ServerP2PDiagSubtitle says "Inspect UDP hole-punch readiness, relay latency, DNS Fake-IP, and remote P2P links."
-// in the language the app shows.
-func ServerP2PDiagSubtitle() string { return In(i18n.Locale()).ServerP2PDiagSubtitle() }
-
-// ServerP2PDiagSubtitle says "Inspect UDP hole-punch readiness, relay latency, DNS Fake-IP, and remote P2P links."
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagSubtitle() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagSubtitle", nil)
-}
-
-// ServerP2PDiagLocalSection says "This Device"
-// in the language the app shows.
-func ServerP2PDiagLocalSection() string { return In(i18n.Locale()).ServerP2PDiagLocalSection() }
-
-// ServerP2PDiagLocalSection says "This Device"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagLocalSection() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagLocalSection", nil)
-}
-
-// ServerP2PDiagRelaysSection says "Relay Latency & DNS"
-// in the language the app shows.
-func ServerP2PDiagRelaysSection() string { return In(i18n.Locale()).ServerP2PDiagRelaysSection() }
-
-// ServerP2PDiagRelaysSection says "Relay Latency & DNS"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagRelaysSection() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagRelaysSection", nil)
-}
-
-// ServerP2PDiagPeersSection says "Remote P2P Hosts"
-// in the language the app shows.
-func ServerP2PDiagPeersSection() string { return In(i18n.Locale()).ServerP2PDiagPeersSection() }
-
-// ServerP2PDiagPeersSection says "Remote P2P Hosts"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagPeersSection() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagPeersSection", nil)
-}
-
-// ServerP2PDiagRelays says "Relays"
-// in the language the app shows.
-func ServerP2PDiagRelays() string { return In(i18n.Locale()).ServerP2PDiagRelays() }
-
-// ServerP2PDiagRelays says "Relays"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagRelays() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagRelays", nil)
-}
-
-// ServerP2PDiagProxyRoute says "Relay Route"
-// in the language the app shows.
-func ServerP2PDiagProxyRoute() string { return In(i18n.Locale()).ServerP2PDiagProxyRoute() }
-
-// ServerP2PDiagProxyRoute says "Relay Route"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagProxyRoute() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagProxyRoute", nil)
-}
-
-// ServerP2PDiagPublicUDP says "Public UDP"
-// in the language the app shows.
-func ServerP2PDiagPublicUDP() string { return In(i18n.Locale()).ServerP2PDiagPublicUDP() }
-
-// ServerP2PDiagPublicUDP says "Public UDP"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagPublicUDP() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagPublicUDP", nil)
-}
-
-// ServerP2PDiagDirectAddrs says "Observed Addrs"
-// in the language the app shows.
-func ServerP2PDiagDirectAddrs() string { return In(i18n.Locale()).ServerP2PDiagDirectAddrs() }
-
-// ServerP2PDiagDirectAddrs says "Observed Addrs"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagDirectAddrs() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagDirectAddrs", nil)
-}
-
-// ServerP2PDiagRouteDirect says "Direct (OS route)"
-// in the language the app shows.
-func ServerP2PDiagRouteDirect() string { return In(i18n.Locale()).ServerP2PDiagRouteDirect() }
-
-// ServerP2PDiagRouteDirect says "Direct (OS route)"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagRouteDirect() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagRouteDirect", nil)
-}
-
-// ServerP2PDiagPublicMissing says "Not discovered (relay only)"
-// in the language the app shows.
-func ServerP2PDiagPublicMissing() string { return In(i18n.Locale()).ServerP2PDiagPublicMissing() }
-
-// ServerP2PDiagPublicMissing says "Not discovered (relay only)"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagPublicMissing() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagPublicMissing", nil)
-}
-
-// ServerP2PDiagNone says "None"
-// in the language the app shows.
-func ServerP2PDiagNone() string { return In(i18n.Locale()).ServerP2PDiagNone() }
-
-// ServerP2PDiagNone says "None"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagNone() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagNone", nil)
-}
-
 // ServerP2PDiagConnectedTag says "Connected"
 // in the language the app shows.
 func ServerP2PDiagConnectedTag() string { return In(i18n.Locale()).ServerP2PDiagConnectedTag() }
@@ -24680,260 +24470,6 @@ func ServerP2PDiagConnectedTag() string { return In(i18n.Locale()).ServerP2PDiag
 // in the language of msgs.
 func (msgs Messages) ServerP2PDiagConnectedTag() string {
 	return Catalog.Format(msgs.locale, "serverP2PDiagConnectedTag", nil)
-}
-
-// ServerP2PDiagProbing says "Probing relays and DNS…"
-// in the language the app shows.
-func ServerP2PDiagProbing() string { return In(i18n.Locale()).ServerP2PDiagProbing() }
-
-// ServerP2PDiagProbing says "Probing relays and DNS…"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagProbing() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagProbing", nil)
-}
-
-// ServerP2PDiagNoProbes says "Click Run Again to measure relay latency and DNS resolution."
-// in the language the app shows.
-func ServerP2PDiagNoProbes() string { return In(i18n.Locale()).ServerP2PDiagNoProbes() }
-
-// ServerP2PDiagNoProbes says "Click Run Again to measure relay latency and DNS resolution."
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagNoProbes() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagNoProbes", nil)
-}
-
-// ServerP2PDiagRunAgain says "Run Again"
-// in the language the app shows.
-func ServerP2PDiagRunAgain() string { return In(i18n.Locale()).ServerP2PDiagRunAgain() }
-
-// ServerP2PDiagRunAgain says "Run Again"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagRunAgain() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagRunAgain", nil)
-}
-
-// ServerP2PDiagCopyReport says "Copy Report"
-// in the language the app shows.
-func ServerP2PDiagCopyReport() string { return In(i18n.Locale()).ServerP2PDiagCopyReport() }
-
-// ServerP2PDiagCopyReport says "Copy Report"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagCopyReport() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagCopyReport", nil)
-}
-
-// ServerP2PDiagCopyBypass says "Copy Proxy Bypass Rules"
-// in the language the app shows.
-func ServerP2PDiagCopyBypass() string { return In(i18n.Locale()).ServerP2PDiagCopyBypass() }
-
-// ServerP2PDiagCopyBypass says "Copy Proxy Bypass Rules"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagCopyBypass() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagCopyBypass", nil)
-}
-
-// ServerP2PDiagPeerFakeIP says "Peer also has Fake-IP TUN (no public UDP)"
-// in the language the app shows.
-func ServerP2PDiagPeerFakeIP() string { return In(i18n.Locale()).ServerP2PDiagPeerFakeIP() }
-
-// ServerP2PDiagPeerFakeIP says "Peer also has Fake-IP TUN (no public UDP)"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagPeerFakeIP() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagPeerFakeIP", nil)
-}
-
-// ServerP2PDiagPeerNoPublic says "Peer has no public UDP address"
-// in the language the app shows.
-func ServerP2PDiagPeerNoPublic() string { return In(i18n.Locale()).ServerP2PDiagPeerNoPublic() }
-
-// ServerP2PDiagPeerNoPublic says "Peer has no public UDP address"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagPeerNoPublic() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagPeerNoPublic", nil)
-}
-
-// ServerP2PDiagPeerDisconnectsFmt says "{count} disconnects · last: {reason}"
-// in the language the app shows.
-func ServerP2PDiagPeerDisconnectsFmt(count string, reason string) string {
-	return In(i18n.Locale()).ServerP2PDiagPeerDisconnectsFmt(count, reason)
-}
-
-// ServerP2PDiagPeerDisconnectsFmt says "{count} disconnects · last: {reason}"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagPeerDisconnectsFmt(count string, reason string) string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagPeerDisconnectsFmt", map[string]any{"count": count, "reason": reason})
-}
-
-// ServerP2PDiagVerdictHealthyTitle says "P2P healthy and ready for direct hole punching"
-// in the language the app shows.
-func ServerP2PDiagVerdictHealthyTitle() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictHealthyTitle()
-}
-
-// ServerP2PDiagVerdictHealthyTitle says "P2P healthy and ready for direct hole punching"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictHealthyTitle() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictHealthyTitle", nil)
-}
-
-// ServerP2PDiagVerdictHealthyDetail says "Relay is connected with a discovered public UDP address. Peers can upgrade from relay to direct UDP automatically."
-// in the language the app shows.
-func ServerP2PDiagVerdictHealthyDetail() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictHealthyDetail()
-}
-
-// ServerP2PDiagVerdictHealthyDetail says "Relay is connected with a discovered public UDP address. Peers can upgrade from relay to direct UDP automatically."
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictHealthyDetail() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictHealthyDetail", nil)
-}
-
-// ServerP2PDiagVerdictFakeIPTitle says "Fake-IP TUN (198.18.x.x) is blocking direct UDP hole punching"
-// in the language the app shows.
-func ServerP2PDiagVerdictFakeIPTitle() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictFakeIPTitle()
-}
-
-// ServerP2PDiagVerdictFakeIPTitle says "Fake-IP TUN (198.18.x.x) is blocking direct UDP hole punching"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictFakeIPTitle() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictFakeIPTitle", nil)
-}
-
-// ServerP2PDiagVerdictFakeIPDetail says "Proxy TUN intercepted relay DNS/UDP, so no public UDP address was discovered and all P2P traffic stays on relay. Bypa…"
-// in the language the app shows.
-func ServerP2PDiagVerdictFakeIPDetail() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictFakeIPDetail()
-}
-
-// ServerP2PDiagVerdictFakeIPDetail says "Proxy TUN intercepted relay DNS/UDP, so no public UDP address was discovered and all P2P traffic stays on relay. Bypa…"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictFakeIPDetail() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictFakeIPDetail", nil)
-}
-
-// ServerP2PDiagVerdictNoPublicTitle says "No public UDP address discovered (relay only)"
-// in the language the app shows.
-func ServerP2PDiagVerdictNoPublicTitle() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictNoPublicTitle()
-}
-
-// ServerP2PDiagVerdictNoPublicTitle says "No public UDP address discovered (relay only)"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictNoPublicTitle() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictNoPublicTitle", nil)
-}
-
-// ServerP2PDiagVerdictNoPublicDetail says "UDP address discovery (QAD) did not return a public address. Enable IPv6, allow outbound UDP 7842, or configure a nea…"
-// in the language the app shows.
-func ServerP2PDiagVerdictNoPublicDetail() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictNoPublicDetail()
-}
-
-// ServerP2PDiagVerdictNoPublicDetail says "UDP address discovery (QAD) did not return a public address. Enable IPv6, allow outbound UDP 7842, or configure a nea…"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictNoPublicDetail() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictNoPublicDetail", nil)
-}
-
-// ServerP2PDiagVerdictHighRTTTitle says "Active relay has high latency"
-// in the language the app shows.
-func ServerP2PDiagVerdictHighRTTTitle() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictHighRTTTitle()
-}
-
-// ServerP2PDiagVerdictHighRTTTitle says "Active relay has high latency"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictHighRTTTitle() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictHighRTTTitle", nil)
-}
-
-// ServerP2PDiagVerdictHighRTTDetail says "Your current home relay RTT is high. Add a nearby or domestic iroh-relay URL in Advanced settings so Kong automatical…"
-// in the language the app shows.
-func ServerP2PDiagVerdictHighRTTDetail() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictHighRTTDetail()
-}
-
-// ServerP2PDiagVerdictHighRTTDetail says "Your current home relay RTT is high. Add a nearby or domestic iroh-relay URL in Advanced settings so Kong automatical…"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictHighRTTDetail() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictHighRTTDetail", nil)
-}
-
-// ServerP2PDiagVerdictDisconnectedTitle says "Iroh relay is disconnected"
-// in the language the app shows.
-func ServerP2PDiagVerdictDisconnectedTitle() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictDisconnectedTitle()
-}
-
-// ServerP2PDiagVerdictDisconnectedTitle says "Iroh relay is disconnected"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictDisconnectedTitle() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictDisconnectedTitle", nil)
-}
-
-// ServerP2PDiagVerdictDisconnectedDetail says "Unable to reach any Iroh relay. Check network connectivity, proxy settings, or custom relay URLs."
-// in the language the app shows.
-func ServerP2PDiagVerdictDisconnectedDetail() string {
-	return In(i18n.Locale()).ServerP2PDiagVerdictDisconnectedDetail()
-}
-
-// ServerP2PDiagVerdictDisconnectedDetail says "Unable to reach any Iroh relay. Check network connectivity, proxy settings, or custom relay URLs."
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagVerdictDisconnectedDetail() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictDisconnectedDetail", nil)
-}
-
-// ServerP2PDeviceReady says "Ready (Iroh automatic relay + direct UDP)"
-// in the language the app shows.
-func ServerP2PDeviceReady() string { return In(i18n.Locale()).ServerP2PDeviceReady() }
-
-// ServerP2PDeviceReady says "Ready (Iroh automatic relay + direct UDP)"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDeviceReady() string {
-	return Catalog.Format(msgs.locale, "serverP2PDeviceReady", nil)
-}
-
-// ServerP2PWarningFakeIPTUN says "Fake-IP TUN (198.18.x.x) detected with no public UDP address — direct hole punching is blocked. Bypass relay domain…"
-// in the language the app shows.
-func ServerP2PWarningFakeIPTUN() string { return In(i18n.Locale()).ServerP2PWarningFakeIPTUN() }
-
-// ServerP2PWarningFakeIPTUN says "Fake-IP TUN (198.18.x.x) detected with no public UDP address — direct hole punching is blocked. Bypass relay domain…"
-// in the language of msgs.
-func (msgs Messages) ServerP2PWarningFakeIPTUN() string {
-	return Catalog.Format(msgs.locale, "serverP2PWarningFakeIPTUN", nil)
-}
-
-// ServerP2PWarningNoPublicUDP says "No public UDP address discovered — connections stay on relay (UDP/QAD may be blocked by firewall or NAT)."
-// in the language the app shows.
-func ServerP2PWarningNoPublicUDP() string { return In(i18n.Locale()).ServerP2PWarningNoPublicUDP() }
-
-// ServerP2PWarningNoPublicUDP says "No public UDP address discovered — connections stay on relay (UDP/QAD may be blocked by firewall or NAT)."
-// in the language of msgs.
-func (msgs Messages) ServerP2PWarningNoPublicUDP() string {
-	return Catalog.Format(msgs.locale, "serverP2PWarningNoPublicUDP", nil)
-}
-
-// ServerP2PProbeSummaryDirect says "UDP hole-punch ready"
-// in the language the app shows.
-func ServerP2PProbeSummaryDirect() string { return In(i18n.Locale()).ServerP2PProbeSummaryDirect() }
-
-// ServerP2PProbeSummaryDirect says "UDP hole-punch ready"
-// in the language of msgs.
-func (msgs Messages) ServerP2PProbeSummaryDirect() string {
-	return Catalog.Format(msgs.locale, "serverP2PProbeSummaryDirect", nil)
-}
-
-// ServerP2PProbeSummaryRelayOnly says "Relay only"
-// in the language the app shows.
-func ServerP2PProbeSummaryRelayOnly() string {
-	return In(i18n.Locale()).ServerP2PProbeSummaryRelayOnly()
-}
-
-// ServerP2PProbeSummaryRelayOnly says "Relay only"
-// in the language of msgs.
-func (msgs Messages) ServerP2PProbeSummaryRelayOnly() string {
-	return Catalog.Format(msgs.locale, "serverP2PProbeSummaryRelayOnly", nil)
 }
 
 // ServerP2PProbeRelayUnreachable says "unreachable"
@@ -24946,16 +24482,6 @@ func ServerP2PProbeRelayUnreachable() string {
 // in the language of msgs.
 func (msgs Messages) ServerP2PProbeRelayUnreachable() string {
 	return Catalog.Format(msgs.locale, "serverP2PProbeRelayUnreachable", nil)
-}
-
-// ServerP2PProbeFakeIPTag says "Fake-IP"
-// in the language the app shows.
-func ServerP2PProbeFakeIPTag() string { return In(i18n.Locale()).ServerP2PProbeFakeIPTag() }
-
-// ServerP2PProbeFakeIPTag says "Fake-IP"
-// in the language of msgs.
-func (msgs Messages) ServerP2PProbeFakeIPTag() string {
-	return Catalog.Format(msgs.locale, "serverP2PProbeFakeIPTag", nil)
 }
 
 // ServerBackgroundKeepAlive says "Background Keep-Alive"
@@ -24978,46 +24504,6 @@ func ServerBackgroundKeepAliveDetail() string {
 // in the language of msgs.
 func (msgs Messages) ServerBackgroundKeepAliveDetail() string {
 	return Catalog.Format(msgs.locale, "serverBackgroundKeepAliveDetail", nil)
-}
-
-// ServerIrohRelayLabel says "Custom Iroh Relay (Optional)"
-// in the language the app shows.
-func ServerIrohRelayLabel() string { return In(i18n.Locale()).ServerIrohRelayLabel() }
-
-// ServerIrohRelayLabel says "Custom Iroh Relay (Optional)"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayLabel() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayLabel", nil)
-}
-
-// ServerIrohRelayDetail says "Your own iroh-relay servers (not an official service). Every computer stays connected to all of them, and each pair o…"
-// in the language the app shows.
-func ServerIrohRelayDetail() string { return In(i18n.Locale()).ServerIrohRelayDetail() }
-
-// ServerIrohRelayDetail says "Your own iroh-relay servers (not an official service). Every computer stays connected to all of them, and each pair o…"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayDetail() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayDetail", nil)
-}
-
-// ServerIrohRelayManage says "Manage Relays"
-// in the language the app shows.
-func ServerIrohRelayManage() string { return In(i18n.Locale()).ServerIrohRelayManage() }
-
-// ServerIrohRelayManage says "Manage Relays"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayManage() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayManage", nil)
-}
-
-// ServerIrohRelayAdd says "Add Relay"
-// in the language the app shows.
-func ServerIrohRelayAdd() string { return In(i18n.Locale()).ServerIrohRelayAdd() }
-
-// ServerIrohRelayAdd says "Add Relay"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayAdd() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayAdd", nil)
 }
 
 // ServerIrohRelayEdit says "Edit"
@@ -25092,46 +24578,36 @@ func (msgs Messages) ServerIrohRelayURLPlaceholder() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayURLPlaceholder", nil)
 }
 
-// ServerIrohRelayTokenLabel says "Token"
+// ServerIrohRelayTokenLabel says "Password"
 // in the language the app shows.
 func ServerIrohRelayTokenLabel() string { return In(i18n.Locale()).ServerIrohRelayTokenLabel() }
 
-// ServerIrohRelayTokenLabel says "Token"
+// ServerIrohRelayTokenLabel says "Password"
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayTokenLabel() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayTokenLabel", nil)
 }
 
-// ServerIrohRelayTokenPlaceholder says "Optional shared_token (leave empty if open)"
+// ServerIrohRelayTokenPlaceholder says "Optional. Leave empty if the relay is open."
 // in the language the app shows.
 func ServerIrohRelayTokenPlaceholder() string {
 	return In(i18n.Locale()).ServerIrohRelayTokenPlaceholder()
 }
 
-// ServerIrohRelayTokenPlaceholder says "Optional shared_token (leave empty if open)"
+// ServerIrohRelayTokenPlaceholder says "Optional. Leave empty if the relay is open."
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayTokenPlaceholder() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayTokenPlaceholder", nil)
 }
 
-// ServerIrohRelayTokenTag says "Token"
+// ServerIrohRelayTokenTag says "Password"
 // in the language the app shows.
 func ServerIrohRelayTokenTag() string { return In(i18n.Locale()).ServerIrohRelayTokenTag() }
 
-// ServerIrohRelayTokenTag says "Token"
+// ServerIrohRelayTokenTag says "Password"
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayTokenTag() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayTokenTag", nil)
-}
-
-// ServerP2PDiagProbePeer says "Probe"
-// in the language the app shows.
-func ServerP2PDiagProbePeer() string { return In(i18n.Locale()).ServerP2PDiagProbePeer() }
-
-// ServerP2PDiagProbePeer says "Probe"
-// in the language of msgs.
-func (msgs Messages) ServerP2PDiagProbePeer() string {
-	return Catalog.Format(msgs.locale, "serverP2PDiagProbePeer", nil)
 }
 
 // ServerIrohRelayTest says "Test"
@@ -25178,26 +24654,6 @@ func (msgs Messages) ServerIrohRelayTestFailFmt(reason string) string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayTestFailFmt", map[string]any{"reason": reason})
 }
 
-// ServerIrohRelayEmpty says "No personal relays added yet. Kong uses public global relays by default."
-// in the language the app shows.
-func ServerIrohRelayEmpty() string { return In(i18n.Locale()).ServerIrohRelayEmpty() }
-
-// ServerIrohRelayEmpty says "No personal relays added yet. Kong uses public global relays by default."
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayEmpty() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayEmpty", nil)
-}
-
-// ServerIrohRelayCustomTag says "Personal"
-// in the language the app shows.
-func ServerIrohRelayCustomTag() string { return In(i18n.Locale()).ServerIrohRelayCustomTag() }
-
-// ServerIrohRelayCustomTag says "Personal"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayCustomTag() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayCustomTag", nil)
-}
-
 // ServerIrohRelayDisabledTag says "Off"
 // in the language the app shows.
 func ServerIrohRelayDisabledTag() string { return In(i18n.Locale()).ServerIrohRelayDisabledTag() }
@@ -25206,30 +24662,6 @@ func ServerIrohRelayDisabledTag() string { return In(i18n.Locale()).ServerIrohRe
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayDisabledTag() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayDisabledTag", nil)
-}
-
-// ServerIrohRelayMergeGlobalLabel says "Merge with Default Global Relays"
-// in the language the app shows.
-func ServerIrohRelayMergeGlobalLabel() string {
-	return In(i18n.Locale()).ServerIrohRelayMergeGlobalLabel()
-}
-
-// ServerIrohRelayMergeGlobalLabel says "Merge with Default Global Relays"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayMergeGlobalLabel() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayMergeGlobalLabel", nil)
-}
-
-// ServerIrohRelayMergeGlobalDetail says "Automatically pick your fastest domestic relay in China and global relays overseas. Turn off to use only your persona…"
-// in the language the app shows.
-func ServerIrohRelayMergeGlobalDetail() string {
-	return In(i18n.Locale()).ServerIrohRelayMergeGlobalDetail()
-}
-
-// ServerIrohRelayMergeGlobalDetail says "Automatically pick your fastest domestic relay in China and global relays overseas. Turn off to use only your persona…"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayMergeGlobalDetail() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayMergeGlobalDetail", nil)
 }
 
 // ServerIrohRelaySyncICloud says "Synced privately across your devices via iCloud"
@@ -25242,48 +24674,14 @@ func (msgs Messages) ServerIrohRelaySyncICloud() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelaySyncICloud", nil)
 }
 
-// ServerIrohRelaySyncLocal says "Saved locally on this device"
+// ServerIrohRelaySyncLocal says "Saved on this device only"
 // in the language the app shows.
 func ServerIrohRelaySyncLocal() string { return In(i18n.Locale()).ServerIrohRelaySyncLocal() }
 
-// ServerIrohRelaySyncLocal says "Saved locally on this device"
+// ServerIrohRelaySyncLocal says "Saved on this device only"
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelaySyncLocal() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelaySyncLocal", nil)
-}
-
-// ServerIrohRelayCopyAll says "Copy URLs"
-// in the language the app shows.
-func ServerIrohRelayCopyAll() string { return In(i18n.Locale()).ServerIrohRelayCopyAll() }
-
-// ServerIrohRelayCopyAll says "Copy URLs"
-// in the language of msgs.
-func (msgs Messages) ServerIrohRelayCopyAll() string {
-	return Catalog.Format(msgs.locale, "serverIrohRelayCopyAll", nil)
-}
-
-// ServerIrohPrivateDiscoveryLabel says "Private Discovery Only"
-// in the language the app shows.
-func ServerIrohPrivateDiscoveryLabel() string {
-	return In(i18n.Locale()).ServerIrohPrivateDiscoveryLabel()
-}
-
-// ServerIrohPrivateDiscoveryLabel says "Private Discovery Only"
-// in the language of msgs.
-func (msgs Messages) ServerIrohPrivateDiscoveryLabel() string {
-	return Catalog.Format(msgs.locale, "serverIrohPrivateDiscoveryLabel", nil)
-}
-
-// ServerIrohPrivateDiscoveryDetail says "Turn off public Iroh DNS discovery and find devices only through iCloud, join links, and the local network."
-// in the language the app shows.
-func ServerIrohPrivateDiscoveryDetail() string {
-	return In(i18n.Locale()).ServerIrohPrivateDiscoveryDetail()
-}
-
-// ServerIrohPrivateDiscoveryDetail says "Turn off public Iroh DNS discovery and find devices only through iCloud, join links, and the local network."
-// in the language of msgs.
-func (msgs Messages) ServerIrohPrivateDiscoveryDetail() string {
-	return Catalog.Format(msgs.locale, "serverIrohPrivateDiscoveryDetail", nil)
 }
 
 // ServerThisDeviceHeading says "This Device"
@@ -39186,28 +38584,6 @@ func (msgs Messages) ToolsTerminalAdvancedHeading() string {
 	return Catalog.Format(msgs.locale, "toolsTerminalAdvancedHeading", nil)
 }
 
-// DevicesNetworkAdvancedHeading says "Network transport & relays"
-// in the language the app shows.
-func DevicesNetworkAdvancedHeading() string { return In(i18n.Locale()).DevicesNetworkAdvancedHeading() }
-
-// DevicesNetworkAdvancedHeading says "Network transport & relays"
-// in the language of msgs.
-func (msgs Messages) DevicesNetworkAdvancedHeading() string {
-	return Catalog.Format(msgs.locale, "devicesNetworkAdvancedHeading", nil)
-}
-
-// DevicesTailscaleAdvancedHeading says "Tailscale advanced"
-// in the language the app shows.
-func DevicesTailscaleAdvancedHeading() string {
-	return In(i18n.Locale()).DevicesTailscaleAdvancedHeading()
-}
-
-// DevicesTailscaleAdvancedHeading says "Tailscale advanced"
-// in the language of msgs.
-func (msgs Messages) DevicesTailscaleAdvancedHeading() string {
-	return Catalog.Format(msgs.locale, "devicesTailscaleAdvancedHeading", nil)
-}
-
 // SystemDebugAdvancedHeading says "Diagnostics & developer tools"
 // in the language the app shows.
 func SystemDebugAdvancedHeading() string { return In(i18n.Locale()).SystemDebugAdvancedHeading() }
@@ -40998,6 +40374,594 @@ func DevicesNetworkDetail() string { return In(i18n.Locale()).DevicesNetworkDeta
 // in the language of msgs.
 func (msgs Messages) DevicesNetworkDetail() string {
 	return Catalog.Format(msgs.locale, "devicesNetworkDetail", nil)
+}
+
+// NetworkStatusNone says "No other devices yet"
+// in the language the app shows.
+func NetworkStatusNone() string { return In(i18n.Locale()).NetworkStatusNone() }
+
+// NetworkStatusNone says "No other devices yet"
+// in the language of msgs.
+func (msgs Messages) NetworkStatusNone() string {
+	return Catalog.Format(msgs.locale, "networkStatusNone", nil)
+}
+
+// NetworkStatusNoneOnline says "None of your devices is connected"
+// in the language the app shows.
+func NetworkStatusNoneOnline() string { return In(i18n.Locale()).NetworkStatusNoneOnline() }
+
+// NetworkStatusNoneOnline says "None of your devices is connected"
+// in the language of msgs.
+func (msgs Messages) NetworkStatusNoneOnline() string {
+	return Catalog.Format(msgs.locale, "networkStatusNoneOnline", nil)
+}
+
+// NetworkStatusAll says "All your devices are connected"
+// in the language the app shows.
+func NetworkStatusAll() string { return In(i18n.Locale()).NetworkStatusAll() }
+
+// NetworkStatusAll says "All your devices are connected"
+// in the language of msgs.
+func (msgs Messages) NetworkStatusAll() string {
+	return Catalog.Format(msgs.locale, "networkStatusAll", nil)
+}
+
+// NetworkStatusSome says "{online} of {total} devices are connected"
+// in the language the app shows.
+func NetworkStatusSome(online int, total int) string {
+	return In(i18n.Locale()).NetworkStatusSome(online, total)
+}
+
+// NetworkStatusSome says "{online} of {total} devices are connected"
+// in the language of msgs.
+func (msgs Messages) NetworkStatusSome(online int, total int) string {
+	return Catalog.Format(msgs.locale, "networkStatusSome", map[string]any{"online": online, "total": total})
+}
+
+// NetworkStatusDirect says "{count} directly"
+// in the language the app shows.
+func NetworkStatusDirect(count int) string { return In(i18n.Locale()).NetworkStatusDirect(count) }
+
+// NetworkStatusDirect says "{count} directly"
+// in the language of msgs.
+func (msgs Messages) NetworkStatusDirect(count int) string {
+	return Catalog.Format(msgs.locale, "networkStatusDirect", map[string]any{"count": count})
+}
+
+// NetworkStatusRelayed says "{count} through a relay"
+// in the language the app shows.
+func NetworkStatusRelayed(count int) string { return In(i18n.Locale()).NetworkStatusRelayed(count) }
+
+// NetworkStatusRelayed says "{count} through a relay"
+// in the language of msgs.
+func (msgs Messages) NetworkStatusRelayed(count int) string {
+	return Catalog.Format(msgs.locale, "networkStatusRelayed", map[string]any{"count": count})
+}
+
+// NetworkStatusOffline says "{count} offline"
+// in the language the app shows.
+func NetworkStatusOffline(count int) string { return In(i18n.Locale()).NetworkStatusOffline(count) }
+
+// NetworkStatusOffline says "{count} offline"
+// in the language of msgs.
+func (msgs Messages) NetworkStatusOffline(count int) string {
+	return Catalog.Format(msgs.locale, "networkStatusOffline", map[string]any{"count": count})
+}
+
+// NetworkListSeparator says ", "
+// in the language the app shows.
+func NetworkListSeparator() string { return In(i18n.Locale()).NetworkListSeparator() }
+
+// NetworkListSeparator says ", "
+// in the language of msgs.
+func (msgs Messages) NetworkListSeparator() string {
+	return Catalog.Format(msgs.locale, "networkListSeparator", nil)
+}
+
+// NetworkChecking says "Checking…"
+// in the language the app shows.
+func NetworkChecking() string { return In(i18n.Locale()).NetworkChecking() }
+
+// NetworkChecking says "Checking…"
+// in the language of msgs.
+func (msgs Messages) NetworkChecking() string {
+	return Catalog.Format(msgs.locale, "networkChecking", nil)
+}
+
+// NetworkCheckAgain says "Check Again"
+// in the language the app shows.
+func NetworkCheckAgain() string { return In(i18n.Locale()).NetworkCheckAgain() }
+
+// NetworkCheckAgain says "Check Again"
+// in the language of msgs.
+func (msgs Messages) NetworkCheckAgain() string {
+	return Catalog.Format(msgs.locale, "networkCheckAgain", nil)
+}
+
+// NetworkCopyReport says "Copy Report"
+// in the language the app shows.
+func NetworkCopyReport() string { return In(i18n.Locale()).NetworkCopyReport() }
+
+// NetworkCopyReport says "Copy Report"
+// in the language of msgs.
+func (msgs Messages) NetworkCopyReport() string {
+	return Catalog.Format(msgs.locale, "networkCopyReport", nil)
+}
+
+// NetworkCopyRules says "Copy Rules"
+// in the language the app shows.
+func NetworkCopyRules() string { return In(i18n.Locale()).NetworkCopyRules() }
+
+// NetworkCopyRules says "Copy Rules"
+// in the language of msgs.
+func (msgs Messages) NetworkCopyRules() string {
+	return Catalog.Format(msgs.locale, "networkCopyRules", nil)
+}
+
+// NetworkCheckInternet says "Internet"
+// in the language the app shows.
+func NetworkCheckInternet() string { return In(i18n.Locale()).NetworkCheckInternet() }
+
+// NetworkCheckInternet says "Internet"
+// in the language of msgs.
+func (msgs Messages) NetworkCheckInternet() string {
+	return Catalog.Format(msgs.locale, "networkCheckInternet", nil)
+}
+
+// NetworkCheckThisNetwork says "This network"
+// in the language the app shows.
+func NetworkCheckThisNetwork() string { return In(i18n.Locale()).NetworkCheckThisNetwork() }
+
+// NetworkCheckThisNetwork says "This network"
+// in the language of msgs.
+func (msgs Messages) NetworkCheckThisNetwork() string {
+	return Catalog.Format(msgs.locale, "networkCheckThisNetwork", nil)
+}
+
+// NetworkRelays says "Relays"
+// in the language the app shows.
+func NetworkRelays() string { return In(i18n.Locale()).NetworkRelays() }
+
+// NetworkRelays says "Relays"
+// in the language of msgs.
+func (msgs Messages) NetworkRelays() string {
+	return Catalog.Format(msgs.locale, "networkRelays", nil)
+}
+
+// NetworkCheckDirect says "Direct links"
+// in the language the app shows.
+func NetworkCheckDirect() string { return In(i18n.Locale()).NetworkCheckDirect() }
+
+// NetworkCheckDirect says "Direct links"
+// in the language of msgs.
+func (msgs Messages) NetworkCheckDirect() string {
+	return Catalog.Format(msgs.locale, "networkCheckDirect", nil)
+}
+
+// NetworkInternetOK says "Kong can reach the internet."
+// in the language the app shows.
+func NetworkInternetOK() string { return In(i18n.Locale()).NetworkInternetOK() }
+
+// NetworkInternetOK says "Kong can reach the internet."
+// in the language of msgs.
+func (msgs Messages) NetworkInternetOK() string {
+	return Catalog.Format(msgs.locale, "networkInternetOK", nil)
+}
+
+// NetworkInternetFail says "Kong can't reach the internet."
+// in the language the app shows.
+func NetworkInternetFail() string { return In(i18n.Locale()).NetworkInternetFail() }
+
+// NetworkInternetFail says "Kong can't reach the internet."
+// in the language of msgs.
+func (msgs Messages) NetworkInternetFail() string {
+	return Catalog.Format(msgs.locale, "networkInternetFail", nil)
+}
+
+// NetworkInternetFix says "Check Wi-Fi or the network cable. If you use a proxy app, make sure it's running."
+// in the language the app shows.
+func NetworkInternetFix() string { return In(i18n.Locale()).NetworkInternetFix() }
+
+// NetworkInternetFix says "Check Wi-Fi or the network cable. If you use a proxy app, make sure it's running."
+// in the language of msgs.
+func (msgs Messages) NetworkInternetFix() string {
+	return Catalog.Format(msgs.locale, "networkInternetFix", nil)
+}
+
+// NetworkThisOK says "It lets your devices link directly."
+// in the language the app shows.
+func NetworkThisOK() string { return In(i18n.Locale()).NetworkThisOK() }
+
+// NetworkThisOK says "It lets your devices link directly."
+// in the language of msgs.
+func (msgs Messages) NetworkThisOK() string {
+	return Catalog.Format(msgs.locale, "networkThisOK", nil)
+}
+
+// NetworkThisBlocked says "It blocks direct links, so Kong goes through a relay."
+// in the language the app shows.
+func NetworkThisBlocked() string { return In(i18n.Locale()).NetworkThisBlocked() }
+
+// NetworkThisBlocked says "It blocks direct links, so Kong goes through a relay."
+// in the language of msgs.
+func (msgs Messages) NetworkThisBlocked() string {
+	return Catalog.Format(msgs.locale, "networkThisBlocked", nil)
+}
+
+// NetworkThisBlockedFix says "Everything still works, just slower. Letting Kong through the firewall, or turning on IPv6 on the router, usually fix…"
+// in the language the app shows.
+func NetworkThisBlockedFix() string { return In(i18n.Locale()).NetworkThisBlockedFix() }
+
+// NetworkThisBlockedFix says "Everything still works, just slower. Letting Kong through the firewall, or turning on IPv6 on the router, usually fix…"
+// in the language of msgs.
+func (msgs Messages) NetworkThisBlockedFix() string {
+	return Catalog.Format(msgs.locale, "networkThisBlockedFix", nil)
+}
+
+// NetworkThisFakeApp says "{app} gives out fake addresses (198.18.x.x), so your devices can't link directly."
+// in the language the app shows.
+func NetworkThisFakeApp(app string) string { return In(i18n.Locale()).NetworkThisFakeApp(app) }
+
+// NetworkThisFakeApp says "{app} gives out fake addresses (198.18.x.x), so your devices can't link directly."
+// in the language of msgs.
+func (msgs Messages) NetworkThisFakeApp(app string) string {
+	return Catalog.Format(msgs.locale, "networkThisFakeApp", map[string]any{"app": app})
+}
+
+// NetworkThisFakeUnknown says "A proxy app gives out fake addresses (198.18.x.x), so your devices can't link directly."
+// in the language the app shows.
+func NetworkThisFakeUnknown() string { return In(i18n.Locale()).NetworkThisFakeUnknown() }
+
+// NetworkThisFakeUnknown says "A proxy app gives out fake addresses (198.18.x.x), so your devices can't link directly."
+// in the language of msgs.
+func (msgs Messages) NetworkThisFakeUnknown() string {
+	return Catalog.Format(msgs.locale, "networkThisFakeUnknown", nil)
+}
+
+// NetworkThisFakeFix says "Add Kong's rules to the proxy app's configuration, then check again."
+// in the language the app shows.
+func NetworkThisFakeFix() string { return In(i18n.Locale()).NetworkThisFakeFix() }
+
+// NetworkThisFakeFix says "Add Kong's rules to the proxy app's configuration, then check again."
+// in the language of msgs.
+func (msgs Messages) NetworkThisFakeFix() string {
+	return Catalog.Format(msgs.locale, "networkThisFakeFix", nil)
+}
+
+// NetworkNeedsInternet says "Needs the internet first."
+// in the language the app shows.
+func NetworkNeedsInternet() string { return In(i18n.Locale()).NetworkNeedsInternet() }
+
+// NetworkNeedsInternet says "Needs the internet first."
+// in the language of msgs.
+func (msgs Messages) NetworkNeedsInternet() string {
+	return Catalog.Format(msgs.locale, "networkNeedsInternet", nil)
+}
+
+// NetworkCouldNotCheck says "Kong couldn't check this time. Try again in a moment."
+// in the language the app shows.
+func NetworkCouldNotCheck() string { return In(i18n.Locale()).NetworkCouldNotCheck() }
+
+// NetworkCouldNotCheck says "Kong couldn't check this time. Try again in a moment."
+// in the language of msgs.
+func (msgs Messages) NetworkCouldNotCheck() string {
+	return Catalog.Format(msgs.locale, "networkCouldNotCheck", nil)
+}
+
+// NetworkRelaysOK says "Connected to {relay} · {ms} ms"
+// in the language the app shows.
+func NetworkRelaysOK(relay string, ms string) string {
+	return In(i18n.Locale()).NetworkRelaysOK(relay, ms)
+}
+
+// NetworkRelaysOK says "Connected to {relay} · {ms} ms"
+// in the language of msgs.
+func (msgs Messages) NetworkRelaysOK(relay string, ms string) string {
+	return Catalog.Format(msgs.locale, "networkRelaysOK", map[string]any{"relay": relay, "ms": ms})
+}
+
+// NetworkRelaysOKPlain says "Connected to {relay}"
+// in the language the app shows.
+func NetworkRelaysOKPlain(relay string) string { return In(i18n.Locale()).NetworkRelaysOKPlain(relay) }
+
+// NetworkRelaysOKPlain says "Connected to {relay}"
+// in the language of msgs.
+func (msgs Messages) NetworkRelaysOKPlain(relay string) string {
+	return Catalog.Format(msgs.locale, "networkRelaysOKPlain", map[string]any{"relay": relay})
+}
+
+// NetworkRelaysSlow says "{relay} is slow to answer ({ms} ms)."
+// in the language the app shows.
+func NetworkRelaysSlow(relay string, ms string) string {
+	return In(i18n.Locale()).NetworkRelaysSlow(relay, ms)
+}
+
+// NetworkRelaysSlow says "{relay} is slow to answer ({ms} ms)."
+// in the language of msgs.
+func (msgs Messages) NetworkRelaysSlow(relay string, ms string) string {
+	return Catalog.Format(msgs.locale, "networkRelaysSlow", map[string]any{"relay": relay, "ms": ms})
+}
+
+// NetworkRelaysSlowFix says "Add a relay closer to you under Relays."
+// in the language the app shows.
+func NetworkRelaysSlowFix() string { return In(i18n.Locale()).NetworkRelaysSlowFix() }
+
+// NetworkRelaysSlowFix says "Add a relay closer to you under Relays."
+// in the language of msgs.
+func (msgs Messages) NetworkRelaysSlowFix() string {
+	return Catalog.Format(msgs.locale, "networkRelaysSlowFix", nil)
+}
+
+// NetworkRelaysFail says "Kong can't reach any relay."
+// in the language the app shows.
+func NetworkRelaysFail() string { return In(i18n.Locale()).NetworkRelaysFail() }
+
+// NetworkRelaysFail says "Kong can't reach any relay."
+// in the language of msgs.
+func (msgs Messages) NetworkRelaysFail() string {
+	return Catalog.Format(msgs.locale, "networkRelaysFail", nil)
+}
+
+// NetworkRelaysFailFix says "Check the proxy setting below, or add a relay of your own."
+// in the language the app shows.
+func NetworkRelaysFailFix() string { return In(i18n.Locale()).NetworkRelaysFailFix() }
+
+// NetworkRelaysFailFix says "Check the proxy setting below, or add a relay of your own."
+// in the language of msgs.
+func (msgs Messages) NetworkRelaysFailFix() string {
+	return Catalog.Format(msgs.locale, "networkRelaysFailFix", nil)
+}
+
+// NetworkRelayPublicIn says "Kong's relay in {region}"
+// in the language the app shows.
+func NetworkRelayPublicIn(region string) string {
+	return In(i18n.Locale()).NetworkRelayPublicIn(region)
+}
+
+// NetworkRelayPublicIn says "Kong's relay in {region}"
+// in the language of msgs.
+func (msgs Messages) NetworkRelayPublicIn(region string) string {
+	return Catalog.Format(msgs.locale, "networkRelayPublicIn", map[string]any{"region": region})
+}
+
+// NetworkRelayPublic says "Kong's public relay"
+// in the language the app shows.
+func NetworkRelayPublic() string { return In(i18n.Locale()).NetworkRelayPublic() }
+
+// NetworkRelayPublic says "Kong's public relay"
+// in the language of msgs.
+func (msgs Messages) NetworkRelayPublic() string {
+	return Catalog.Format(msgs.locale, "networkRelayPublic", nil)
+}
+
+// NetworkRegionAsia says "Asia Pacific"
+// in the language the app shows.
+func NetworkRegionAsia() string { return In(i18n.Locale()).NetworkRegionAsia() }
+
+// NetworkRegionAsia says "Asia Pacific"
+// in the language of msgs.
+func (msgs Messages) NetworkRegionAsia() string {
+	return Catalog.Format(msgs.locale, "networkRegionAsia", nil)
+}
+
+// NetworkRegionUSWest says "US West"
+// in the language the app shows.
+func NetworkRegionUSWest() string { return In(i18n.Locale()).NetworkRegionUSWest() }
+
+// NetworkRegionUSWest says "US West"
+// in the language of msgs.
+func (msgs Messages) NetworkRegionUSWest() string {
+	return Catalog.Format(msgs.locale, "networkRegionUSWest", nil)
+}
+
+// NetworkRegionUSEast says "US East"
+// in the language the app shows.
+func NetworkRegionUSEast() string { return In(i18n.Locale()).NetworkRegionUSEast() }
+
+// NetworkRegionUSEast says "US East"
+// in the language of msgs.
+func (msgs Messages) NetworkRegionUSEast() string {
+	return Catalog.Format(msgs.locale, "networkRegionUSEast", nil)
+}
+
+// NetworkRegionEurope says "Europe"
+// in the language the app shows.
+func NetworkRegionEurope() string { return In(i18n.Locale()).NetworkRegionEurope() }
+
+// NetworkRegionEurope says "Europe"
+// in the language of msgs.
+func (msgs Messages) NetworkRegionEurope() string {
+	return Catalog.Format(msgs.locale, "networkRegionEurope", nil)
+}
+
+// NetworkDirectNone says "None of your other devices is online."
+// in the language the app shows.
+func NetworkDirectNone() string { return In(i18n.Locale()).NetworkDirectNone() }
+
+// NetworkDirectNone says "None of your other devices is online."
+// in the language of msgs.
+func (msgs Messages) NetworkDirectNone() string {
+	return Catalog.Format(msgs.locale, "networkDirectNone", nil)
+}
+
+// NetworkDirectAll says "{count, plural, one {Your online device links directly.} other {All # online devices link directly.}}"
+// in the language the app shows.
+func NetworkDirectAll(count int) string { return In(i18n.Locale()).NetworkDirectAll(count) }
+
+// NetworkDirectAll says "{count, plural, one {Your online device links directly.} other {All # online devices link directly.}}"
+// in the language of msgs.
+func (msgs Messages) NetworkDirectAll(count int) string {
+	return Catalog.Format(msgs.locale, "networkDirectAll", map[string]any{"count": count})
+}
+
+// NetworkDirectSome says "Through a relay: {names}."
+// in the language the app shows.
+func NetworkDirectSome(names string) string { return In(i18n.Locale()).NetworkDirectSome(names) }
+
+// NetworkDirectSome says "Through a relay: {names}."
+// in the language of msgs.
+func (msgs Messages) NetworkDirectSome(names string) string {
+	return Catalog.Format(msgs.locale, "networkDirectSome", map[string]any{"names": names})
+}
+
+// NetworkDirectSomeFix says "The network where they are may block direct links. Check the network on them."
+// in the language the app shows.
+func NetworkDirectSomeFix() string { return In(i18n.Locale()).NetworkDirectSomeFix() }
+
+// NetworkDirectSomeFix says "The network where they are may block direct links. Check the network on them."
+// in the language of msgs.
+func (msgs Messages) NetworkDirectSomeFix() string {
+	return Catalog.Format(msgs.locale, "networkDirectSomeFix", nil)
+}
+
+// NetworkAccountsHeading says "Add devices by account"
+// in the language the app shows.
+func NetworkAccountsHeading() string { return In(i18n.Locale()).NetworkAccountsHeading() }
+
+// NetworkAccountsHeading says "Add devices by account"
+// in the language of msgs.
+func (msgs Messages) NetworkAccountsHeading() string {
+	return Catalog.Format(msgs.locale, "networkAccountsHeading", nil)
+}
+
+// NetworkPublicRelays says "Public relays"
+// in the language the app shows.
+func NetworkPublicRelays() string { return In(i18n.Locale()).NetworkPublicRelays() }
+
+// NetworkPublicRelays says "Public relays"
+// in the language of msgs.
+func (msgs Messages) NetworkPublicRelays() string {
+	return Catalog.Format(msgs.locale, "networkPublicRelays", nil)
+}
+
+// NetworkPublicRelaysDetail says "Run by Kong around the world. Turn off to use only your own."
+// in the language the app shows.
+func NetworkPublicRelaysDetail() string { return In(i18n.Locale()).NetworkPublicRelaysDetail() }
+
+// NetworkPublicRelaysDetail says "Run by Kong around the world. Turn off to use only your own."
+// in the language of msgs.
+func (msgs Messages) NetworkPublicRelaysDetail() string {
+	return Catalog.Format(msgs.locale, "networkPublicRelaysDetail", nil)
+}
+
+// NetworkPublicRelaysNeedOwn says "Run by Kong around the world. Add one of your own to turn these off."
+// in the language the app shows.
+func NetworkPublicRelaysNeedOwn() string { return In(i18n.Locale()).NetworkPublicRelaysNeedOwn() }
+
+// NetworkPublicRelaysNeedOwn says "Run by Kong around the world. Add one of your own to turn these off."
+// in the language of msgs.
+func (msgs Messages) NetworkPublicRelaysNeedOwn() string {
+	return Catalog.Format(msgs.locale, "networkPublicRelaysNeedOwn", nil)
+}
+
+// NetworkOwnRelays says "Your own relays"
+// in the language the app shows.
+func NetworkOwnRelays() string { return In(i18n.Locale()).NetworkOwnRelays() }
+
+// NetworkOwnRelays says "Your own relays"
+// in the language of msgs.
+func (msgs Messages) NetworkOwnRelays() string {
+	return Catalog.Format(msgs.locale, "networkOwnRelays", nil)
+}
+
+// NetworkAddRelay says "Add Relay…"
+// in the language the app shows.
+func NetworkAddRelay() string { return In(i18n.Locale()).NetworkAddRelay() }
+
+// NetworkAddRelay says "Add Relay…"
+// in the language of msgs.
+func (msgs Messages) NetworkAddRelay() string {
+	return Catalog.Format(msgs.locale, "networkAddRelay", nil)
+}
+
+// NetworkRelaysFootnote says "Used only when two devices can't link directly. They pass encrypted traffic and can't read it."
+// in the language the app shows.
+func NetworkRelaysFootnote() string { return In(i18n.Locale()).NetworkRelaysFootnote() }
+
+// NetworkRelaysFootnote says "Used only when two devices can't link directly. They pass encrypted traffic and can't read it."
+// in the language of msgs.
+func (msgs Messages) NetworkRelaysFootnote() string {
+	return Catalog.Format(msgs.locale, "networkRelaysFootnote", nil)
+}
+
+// NetworkPrivacyHeading says "Privacy"
+// in the language the app shows.
+func NetworkPrivacyHeading() string { return In(i18n.Locale()).NetworkPrivacyHeading() }
+
+// NetworkPrivacyHeading says "Privacy"
+// in the language of msgs.
+func (msgs Messages) NetworkPrivacyHeading() string {
+	return Catalog.Format(msgs.locale, "networkPrivacyHeading", nil)
+}
+
+// NetworkStayOffLookup says "Stay off public lookup"
+// in the language the app shows.
+func NetworkStayOffLookup() string { return In(i18n.Locale()).NetworkStayOffLookup() }
+
+// NetworkStayOffLookup says "Stay off public lookup"
+// in the language of msgs.
+func (msgs Messages) NetworkStayOffLookup() string {
+	return Catalog.Format(msgs.locale, "networkStayOffLookup", nil)
+}
+
+// NetworkStayOffLookupDetail says "Your devices find each other only through iCloud, links, and this network, never a public directory."
+// in the language the app shows.
+func NetworkStayOffLookupDetail() string { return In(i18n.Locale()).NetworkStayOffLookupDetail() }
+
+// NetworkStayOffLookupDetail says "Your devices find each other only through iCloud, links, and this network, never a public directory."
+// in the language of msgs.
+func (msgs Messages) NetworkStayOffLookupDetail() string {
+	return Catalog.Format(msgs.locale, "networkStayOffLookupDetail", nil)
+}
+
+// NetworkServer says "Kong's server"
+// in the language the app shows.
+func NetworkServer() string { return In(i18n.Locale()).NetworkServer() }
+
+// NetworkServer says "Kong's server"
+// in the language of msgs.
+func (msgs Messages) NetworkServer() string {
+	return Catalog.Format(msgs.locale, "networkServer", nil)
+}
+
+// NetworkSSHTitle says "Computers over SSH"
+// in the language the app shows.
+func NetworkSSHTitle() string { return In(i18n.Locale()).NetworkSSHTitle() }
+
+// NetworkSSHTitle says "Computers over SSH"
+// in the language of msgs.
+func (msgs Messages) NetworkSSHTitle() string {
+	return Catalog.Format(msgs.locale, "networkSSHTitle", nil)
+}
+
+// NetworkSSHDetail says "Add the computers in your SSH config."
+// in the language the app shows.
+func NetworkSSHDetail() string { return In(i18n.Locale()).NetworkSSHDetail() }
+
+// NetworkSSHDetail says "Add the computers in your SSH config."
+// in the language of msgs.
+func (msgs Messages) NetworkSSHDetail() string {
+	return Catalog.Format(msgs.locale, "networkSSHDetail", nil)
+}
+
+// NetworkAddress says "Device address"
+// in the language the app shows.
+func NetworkAddress() string { return In(i18n.Locale()).NetworkAddress() }
+
+// NetworkAddress says "Device address"
+// in the language of msgs.
+func (msgs Messages) NetworkAddress() string {
+	return Catalog.Format(msgs.locale, "networkAddress", nil)
+}
+
+// NetworkAddressDetail says "Your other devices can reach this one at this address."
+// in the language the app shows.
+func NetworkAddressDetail() string { return In(i18n.Locale()).NetworkAddressDetail() }
+
+// NetworkAddressDetail says "Your other devices can reach this one at this address."
+// in the language of msgs.
+func (msgs Messages) NetworkAddressDetail() string {
+	return Catalog.Format(msgs.locale, "networkAddressDetail", nil)
 }
 
 // DevicesOfflineSentence says "It's turned off, asleep, or not on the internet."
@@ -44262,16 +44226,6 @@ func ConnMonitorRefresh() string { return In(i18n.Locale()).ConnMonitorRefresh()
 // in the language of msgs.
 func (msgs Messages) ConnMonitorRefresh() string {
 	return Catalog.Format(msgs.locale, "connMonitorRefresh", nil)
-}
-
-// ConnMonitorOpenP2PDiag says "P2P Diagnostics"
-// in the language the app shows.
-func ConnMonitorOpenP2PDiag() string { return In(i18n.Locale()).ConnMonitorOpenP2PDiag() }
-
-// ConnMonitorOpenP2PDiag says "P2P Diagnostics"
-// in the language of msgs.
-func (msgs Messages) ConnMonitorOpenP2PDiag() string {
-	return Catalog.Format(msgs.locale, "connMonitorOpenP2PDiag", nil)
 }
 
 // ConnMonitorSummaryTopology says "Topology"
