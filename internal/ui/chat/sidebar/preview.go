@@ -296,10 +296,7 @@ func (s *Controller) hoverCardSessionMeta(tx locales.Messages, sess agentproto.S
 	proj, hasProj := s.h.FindProject(sess.ProjectID)
 	devices := s.h.SessionDevices(tx, sess)
 	if devices.Files == "" && s.h.HasRemoteHosts() {
-		devices.Files = tx.HostLocalLabel()
-		if !s.h.IsDesktopPlatform() {
-			devices.Files = kit.DisplayHostLabel(s.h.ServerLabel(kit.LocalServerID))
-		}
+		devices.Files = kit.DisplayHostLabel(s.h.ServerLabel(kit.LocalServerID))
 	}
 	projBranch := ""
 	if strings.TrimSpace(sess.WorktreePath) == "" && strings.TrimSpace(sess.Branch) == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {

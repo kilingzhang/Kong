@@ -924,11 +924,11 @@ func (msgs Messages) PermScreenRecTitle() string {
 	return Catalog.Format(msgs.locale, "permScreenRecTitle", nil)
 }
 
-// PermScreenRecDesc says "Lets Kong Server show this Mac's screen to your paired devices in Remote Desktop"
+// PermScreenRecDesc says "Lets Kong Server show this Mac's screen to your other devices in Remote Desktop"
 // in the language the app shows.
 func PermScreenRecDesc() string { return In(i18n.Locale()).PermScreenRecDesc() }
 
-// PermScreenRecDesc says "Lets Kong Server show this Mac's screen to your paired devices in Remote Desktop"
+// PermScreenRecDesc says "Lets Kong Server show this Mac's screen to your other devices in Remote Desktop"
 // in the language of msgs.
 func (msgs Messages) PermScreenRecDesc() string {
 	return Catalog.Format(msgs.locale, "permScreenRecDesc", nil)
@@ -1014,11 +1014,11 @@ func (msgs Messages) PermCamTitle() string {
 	return Catalog.Format(msgs.locale, "permCamTitle", nil)
 }
 
-// PermCamDesc says "Scans pairing QR codes and captures photo attachments"
+// PermCamDesc says "Scans QR codes to add devices and captures photo attachments"
 // in the language the app shows.
 func PermCamDesc() string { return In(i18n.Locale()).PermCamDesc() }
 
-// PermCamDesc says "Scans pairing QR codes and captures photo attachments"
+// PermCamDesc says "Scans QR codes to add devices and captures photo attachments"
 // in the language of msgs.
 func (msgs Messages) PermCamDesc() string {
 	return Catalog.Format(msgs.locale, "permCamDesc", nil)
@@ -1136,11 +1136,11 @@ func (msgs Messages) ExtraRootsDesc() string {
 	return Catalog.Format(msgs.locale, "extraRootsDesc", nil)
 }
 
-// ExtraRootsAllowAll says "Allow reading any folder on this host (*)"
+// ExtraRootsAllowAll says "Allow reading any folder on this device (*)"
 // in the language the app shows.
 func ExtraRootsAllowAll() string { return In(i18n.Locale()).ExtraRootsAllowAll() }
 
-// ExtraRootsAllowAll says "Allow reading any folder on this host (*)"
+// ExtraRootsAllowAll says "Allow reading any folder on this device (*)"
 // in the language of msgs.
 func (msgs Messages) ExtraRootsAllowAll() string {
 	return Catalog.Format(msgs.locale, "extraRootsAllowAll", nil)
@@ -1658,11 +1658,11 @@ func (msgs Messages) TrayServerRunning() string {
 	return Catalog.Format(msgs.locale, "trayServerRunning", nil)
 }
 
-// TrayResourceTitle says "Local usage"
+// TrayResourceTitle says "Resource use"
 // in the language the app shows.
 func TrayResourceTitle() string { return In(i18n.Locale()).TrayResourceTitle() }
 
-// TrayResourceTitle says "Local usage"
+// TrayResourceTitle says "Resource use"
 // in the language of msgs.
 func (msgs Messages) TrayResourceTitle() string {
 	return Catalog.Format(msgs.locale, "trayResourceTitle", nil)
@@ -2000,11 +2000,11 @@ func (msgs Messages) HistoryImportServiceUnavailable() string {
 	return Catalog.Format(msgs.locale, "historyImportServiceUnavailable", nil)
 }
 
-// HistoryImportHostOffline says "The project's host is not connected."
+// HistoryImportHostOffline says "The project's device is not connected."
 // in the language the app shows.
 func HistoryImportHostOffline() string { return In(i18n.Locale()).HistoryImportHostOffline() }
 
-// HistoryImportHostOffline says "The project's host is not connected."
+// HistoryImportHostOffline says "The project's device is not connected."
 // in the language of msgs.
 func (msgs Messages) HistoryImportHostOffline() string {
 	return Catalog.Format(msgs.locale, "historyImportHostOffline", nil)
@@ -2332,11 +2332,11 @@ func (msgs Messages) ServerStart() string {
 	return Catalog.Format(msgs.locale, "serverStart", nil)
 }
 
-// ServerLocalEndpoint says "Local Endpoint"
+// ServerLocalEndpoint says "Server Address"
 // in the language the app shows.
 func ServerLocalEndpoint() string { return In(i18n.Locale()).ServerLocalEndpoint() }
 
-// ServerLocalEndpoint says "Local Endpoint"
+// ServerLocalEndpoint says "Server Address"
 // in the language of msgs.
 func (msgs Messages) ServerLocalEndpoint() string {
 	return Catalog.Format(msgs.locale, "serverLocalEndpoint", nil)
@@ -9258,16 +9258,6 @@ func (msgs Messages) PaletteSectionProjects() string {
 	return Catalog.Format(msgs.locale, "paletteSectionProjects", nil)
 }
 
-// PaletteTagLocal says "Local"
-// in the language the app shows.
-func PaletteTagLocal() string { return In(i18n.Locale()).PaletteTagLocal() }
-
-// PaletteTagLocal says "Local"
-// in the language of msgs.
-func (msgs Messages) PaletteTagLocal() string {
-	return Catalog.Format(msgs.locale, "paletteTagLocal", nil)
-}
-
 // PaletteCmdNewChat says "New Chat"
 // in the language the app shows.
 func PaletteCmdNewChat() string { return In(i18n.Locale()).PaletteCmdNewChat() }
@@ -9612,11 +9602,11 @@ func (msgs Messages) OnboardingPillSplits() string {
 	return Catalog.Format(msgs.locale, "onboardingPillSplits", nil)
 }
 
-// OnboardingPillRemote says "Local & Tailscale Server"
+// OnboardingPillRemote says "Across Your Devices"
 // in the language the app shows.
 func OnboardingPillRemote() string { return In(i18n.Locale()).OnboardingPillRemote() }
 
-// OnboardingPillRemote says "Local & Tailscale Server"
+// OnboardingPillRemote says "Across Your Devices"
 // in the language of msgs.
 func (msgs Messages) OnboardingPillRemote() string {
 	return Catalog.Format(msgs.locale, "onboardingPillRemote", nil)
@@ -9722,11 +9712,11 @@ func (msgs Messages) OnboardingServerConnected() string {
 	return Catalog.Format(msgs.locale, "onboardingServerConnected", nil)
 }
 
-// OnboardingServerLocal says "Local workspace mode"
+// OnboardingServerLocal says "Working on this device only"
 // in the language the app shows.
 func OnboardingServerLocal() string { return In(i18n.Locale()).OnboardingServerLocal() }
 
-// OnboardingServerLocal says "Local workspace mode"
+// OnboardingServerLocal says "Working on this device only"
 // in the language of msgs.
 func (msgs Messages) OnboardingServerLocal() string {
 	return Catalog.Format(msgs.locale, "onboardingServerLocal", nil)
@@ -15020,11 +15010,11 @@ func (msgs Messages) AgentAddedToChat() string {
 	return Catalog.Format(msgs.locale, "agentAddedToChat", nil)
 }
 
-// AgentAddToChatOtherMachine says "This file is on a different machine from the chat"
+// AgentAddToChatOtherMachine says "This file is on a different device from the chat"
 // in the language the app shows.
 func AgentAddToChatOtherMachine() string { return In(i18n.Locale()).AgentAddToChatOtherMachine() }
 
-// AgentAddToChatOtherMachine says "This file is on a different machine from the chat"
+// AgentAddToChatOtherMachine says "This file is on a different device from the chat"
 // in the language of msgs.
 func (msgs Messages) AgentAddToChatOtherMachine() string {
 	return Catalog.Format(msgs.locale, "agentAddToChatOtherMachine", nil)
@@ -16956,11 +16946,11 @@ func (msgs Messages) DeveloperModeTitle() string {
 	return Catalog.Format(msgs.locale, "developerModeTitle", nil)
 }
 
-// DeveloperModeDesc says "Record local client, rendering, and server diagnostics on this Mac."
+// DeveloperModeDesc says "Record app, rendering, and server diagnostics on this Mac."
 // in the language the app shows.
 func DeveloperModeDesc() string { return In(i18n.Locale()).DeveloperModeDesc() }
 
-// DeveloperModeDesc says "Record local client, rendering, and server diagnostics on this Mac."
+// DeveloperModeDesc says "Record app, rendering, and server diagnostics on this Mac."
 // in the language of msgs.
 func (msgs Messages) DeveloperModeDesc() string {
 	return Catalog.Format(msgs.locale, "developerModeDesc", nil)
@@ -18078,16 +18068,6 @@ func (msgs Messages) AgentToolSectionSubagents() string {
 	return Catalog.Format(msgs.locale, "agentToolSectionSubagents", nil)
 }
 
-// HostLocalLabel says "Local"
-// in the language the app shows.
-func HostLocalLabel() string { return In(i18n.Locale()).HostLocalLabel() }
-
-// HostLocalLabel says "Local"
-// in the language of msgs.
-func (msgs Messages) HostLocalLabel() string {
-	return Catalog.Format(msgs.locale, "hostLocalLabel", nil)
-}
-
 // RemoteManageHosts says "Manage Devices…"
 // in the language the app shows.
 func RemoteManageHosts() string { return In(i18n.Locale()).RemoteManageHosts() }
@@ -18174,11 +18154,11 @@ func (msgs Messages) RemoteRemoveConfirmTitle(host string) string {
 	return Catalog.Format(msgs.locale, "remoteRemoveConfirmTitle", map[string]any{"host": host})
 }
 
-// RemoteRemoveConfirmDetail says "This removes the device from your device list. Files and sessions on the remote machine are not affected."
+// RemoteRemoveConfirmDetail says "This removes the device from your device list. Files and chats on that device are not affected."
 // in the language the app shows.
 func RemoteRemoveConfirmDetail() string { return In(i18n.Locale()).RemoteRemoveConfirmDetail() }
 
-// RemoteRemoveConfirmDetail says "This removes the device from your device list. Files and sessions on the remote machine are not affected."
+// RemoteRemoveConfirmDetail says "This removes the device from your device list. Files and chats on that device are not affected."
 // in the language of msgs.
 func (msgs Messages) RemoteRemoveConfirmDetail() string {
 	return Catalog.Format(msgs.locale, "remoteRemoveConfirmDetail", nil)
@@ -18234,21 +18214,21 @@ func (msgs Messages) RemoteFieldEndpointsHint() string {
 	return Catalog.Format(msgs.locale, "remoteFieldEndpointsHint", nil)
 }
 
-// RemoteMobileEndpointsHint says "Paste a Kong pairing link, or enter HTTPS, WSS, HTTP, WS, or TCP addresses."
+// RemoteMobileEndpointsHint says "Paste a Kong link, or enter HTTPS, WSS, HTTP, WS, or TCP addresses."
 // in the language the app shows.
 func RemoteMobileEndpointsHint() string { return In(i18n.Locale()).RemoteMobileEndpointsHint() }
 
-// RemoteMobileEndpointsHint says "Paste a Kong pairing link, or enter HTTPS, WSS, HTTP, WS, or TCP addresses."
+// RemoteMobileEndpointsHint says "Paste a Kong link, or enter HTTPS, WSS, HTTP, WS, or TCP addresses."
 // in the language of msgs.
 func (msgs Messages) RemoteMobileEndpointsHint() string {
 	return Catalog.Format(msgs.locale, "remoteMobileEndpointsHint", nil)
 }
 
-// RemoteMobileInvalidEndpoint says "Enter a valid network address or a single Kong pairing link."
+// RemoteMobileInvalidEndpoint says "Enter a valid network address or a single Kong link."
 // in the language the app shows.
 func RemoteMobileInvalidEndpoint() string { return In(i18n.Locale()).RemoteMobileInvalidEndpoint() }
 
-// RemoteMobileInvalidEndpoint says "Enter a valid network address or a single Kong pairing link."
+// RemoteMobileInvalidEndpoint says "Enter a valid network address or a single Kong link."
 // in the language of msgs.
 func (msgs Messages) RemoteMobileInvalidEndpoint() string {
 	return Catalog.Format(msgs.locale, "remoteMobileInvalidEndpoint", nil)
@@ -19400,21 +19380,21 @@ func (msgs Messages) UsagePeriod90d() string {
 	return Catalog.Format(msgs.locale, "usagePeriod90d", nil)
 }
 
-// UsageAllHosts says "All hosts"
+// UsageAllHosts says "All devices"
 // in the language the app shows.
 func UsageAllHosts() string { return In(i18n.Locale()).UsageAllHosts() }
 
-// UsageAllHosts says "All hosts"
+// UsageAllHosts says "All devices"
 // in the language of msgs.
 func (msgs Messages) UsageAllHosts() string {
 	return Catalog.Format(msgs.locale, "usageAllHosts", nil)
 }
 
-// UsageHostsCount says "{count, plural, one {# host} other {# hosts}}"
+// UsageHostsCount says "{count, plural, one {# device} other {# devices}}"
 // in the language the app shows.
 func UsageHostsCount(count int) string { return In(i18n.Locale()).UsageHostsCount(count) }
 
-// UsageHostsCount says "{count, plural, one {# host} other {# hosts}}"
+// UsageHostsCount says "{count, plural, one {# device} other {# devices}}"
 // in the language of msgs.
 func (msgs Messages) UsageHostsCount(count int) string {
 	return Catalog.Format(msgs.locale, "usageHostsCount", map[string]any{"count": count})
@@ -19936,11 +19916,11 @@ func (msgs Messages) UsageEmptyActivity() string {
 	return Catalog.Format(msgs.locale, "usageEmptyActivity", nil)
 }
 
-// UsageEmptyHosts says "Select at least one host to see usage."
+// UsageEmptyHosts says "Select at least one device to see usage."
 // in the language the app shows.
 func UsageEmptyHosts() string { return In(i18n.Locale()).UsageEmptyHosts() }
 
-// UsageEmptyHosts says "Select at least one host to see usage."
+// UsageEmptyHosts says "Select at least one device to see usage."
 // in the language of msgs.
 func (msgs Messages) UsageEmptyHosts() string {
 	return Catalog.Format(msgs.locale, "usageEmptyHosts", nil)
@@ -19958,11 +19938,11 @@ func (msgs Messages) UsageDuplicateNotice(sources string) string {
 	return Catalog.Format(msgs.locale, "usageDuplicateNotice", map[string]any{"sources": sources})
 }
 
-// UsageMismatchNotice says "Host contract version mismatch: {hosts}"
+// UsageMismatchNotice says "Kong versions don't match on: {hosts}"
 // in the language the app shows.
 func UsageMismatchNotice(hosts string) string { return In(i18n.Locale()).UsageMismatchNotice(hosts) }
 
-// UsageMismatchNotice says "Host contract version mismatch: {hosts}"
+// UsageMismatchNotice says "Kong versions don't match on: {hosts}"
 // in the language of msgs.
 func (msgs Messages) UsageMismatchNotice(hosts string) string {
 	return Catalog.Format(msgs.locale, "usageMismatchNotice", map[string]any{"hosts": hosts})
@@ -20272,25 +20252,25 @@ func (msgs Messages) UsageLimitsAntigravityAuthUnavailable() string {
 	return Catalog.Format(msgs.locale, "usageLimitsAntigravityAuthUnavailable", nil)
 }
 
-// UsageLimitsAuthExpiredOne says "{provider} sign-in expired on {host}. Sign in again on that host, then refresh."
+// UsageLimitsAuthExpiredOne says "{provider} sign-in expired on {host}. Sign in again on that device, then refresh."
 // in the language the app shows.
 func UsageLimitsAuthExpiredOne(provider string, host string) string {
 	return In(i18n.Locale()).UsageLimitsAuthExpiredOne(provider, host)
 }
 
-// UsageLimitsAuthExpiredOne says "{provider} sign-in expired on {host}. Sign in again on that host, then refresh."
+// UsageLimitsAuthExpiredOne says "{provider} sign-in expired on {host}. Sign in again on that device, then refresh."
 // in the language of msgs.
 func (msgs Messages) UsageLimitsAuthExpiredOne(provider string, host string) string {
 	return Catalog.Format(msgs.locale, "usageLimitsAuthExpiredOne", map[string]any{"provider": provider, "host": host})
 }
 
-// UsageLimitsAuthExpiredMany says "{provider} sign-in expired on {hosts}. Sign in again on those hosts, then refresh."
+// UsageLimitsAuthExpiredMany says "{provider} sign-in expired on {hosts}. Sign in again on those devices, then refresh."
 // in the language the app shows.
 func UsageLimitsAuthExpiredMany(provider string, hosts string) string {
 	return In(i18n.Locale()).UsageLimitsAuthExpiredMany(provider, hosts)
 }
 
-// UsageLimitsAuthExpiredMany says "{provider} sign-in expired on {hosts}. Sign in again on those hosts, then refresh."
+// UsageLimitsAuthExpiredMany says "{provider} sign-in expired on {hosts}. Sign in again on those devices, then refresh."
 // in the language of msgs.
 func (msgs Messages) UsageLimitsAuthExpiredMany(provider string, hosts string) string {
 	return Catalog.Format(msgs.locale, "usageLimitsAuthExpiredMany", map[string]any{"provider": provider, "hosts": hosts})
@@ -20508,11 +20488,11 @@ func (msgs Messages) UsageLimitsResetsLabel() string {
 	return Catalog.Format(msgs.locale, "usageLimitsResetsLabel", nil)
 }
 
-// UsageHostNeedsUpdate says "Update Kong Server on this host to view its usage."
+// UsageHostNeedsUpdate says "Update Kong on this device to view its usage."
 // in the language the app shows.
 func UsageHostNeedsUpdate() string { return In(i18n.Locale()).UsageHostNeedsUpdate() }
 
-// UsageHostNeedsUpdate says "Update Kong Server on this host to view its usage."
+// UsageHostNeedsUpdate says "Update Kong on this device to view its usage."
 // in the language of msgs.
 func (msgs Messages) UsageHostNeedsUpdate() string {
 	return Catalog.Format(msgs.locale, "usageHostNeedsUpdate", nil)
@@ -20538,11 +20518,11 @@ func (msgs Messages) UsageLimitsPlanLabel() string {
 	return Catalog.Format(msgs.locale, "usageLimitsPlanLabel", nil)
 }
 
-// UsageLimitsHostLabel says "Host"
+// UsageLimitsHostLabel says "Device"
 // in the language the app shows.
 func UsageLimitsHostLabel() string { return In(i18n.Locale()).UsageLimitsHostLabel() }
 
-// UsageLimitsHostLabel says "Host"
+// UsageLimitsHostLabel says "Device"
 // in the language of msgs.
 func (msgs Messages) UsageLimitsHostLabel() string {
 	return Catalog.Format(msgs.locale, "usageLimitsHostLabel", nil)
@@ -20788,11 +20768,11 @@ func (msgs Messages) UsageHubsRemoveConfirm(label string) string {
 	return Catalog.Format(msgs.locale, "usageHubsRemoveConfirm", map[string]any{"label": label})
 }
 
-// UsageHubsRemoveDesc says "The hub's management key is deleted from this server. Its accounts leave the Limits view; the hub itself is untouched."
+// UsageHubsRemoveDesc says "The hub's management key is deleted from this device. Its accounts leave the Limits view; the hub itself is untouched."
 // in the language the app shows.
 func UsageHubsRemoveDesc() string { return In(i18n.Locale()).UsageHubsRemoveDesc() }
 
-// UsageHubsRemoveDesc says "The hub's management key is deleted from this server. Its accounts leave the Limits view; the hub itself is untouched."
+// UsageHubsRemoveDesc says "The hub's management key is deleted from this device. Its accounts leave the Limits view; the hub itself is untouched."
 // in the language of msgs.
 func (msgs Messages) UsageHubsRemoveDesc() string {
 	return Catalog.Format(msgs.locale, "usageHubsRemoveDesc", nil)
@@ -21358,11 +21338,11 @@ func (msgs Messages) DiscoverBadgeTailscale() string {
 	return Catalog.Format(msgs.locale, "discoverBadgeTailscale", nil)
 }
 
-// DiscoverBadgeLAN says "Local Network"
+// DiscoverBadgeLAN says "Nearby"
 // in the language the app shows.
 func DiscoverBadgeLAN() string { return In(i18n.Locale()).DiscoverBadgeLAN() }
 
-// DiscoverBadgeLAN says "Local Network"
+// DiscoverBadgeLAN says "Nearby"
 // in the language of msgs.
 func (msgs Messages) DiscoverBadgeLAN() string {
 	return Catalog.Format(msgs.locale, "discoverBadgeLAN", nil)
@@ -22758,11 +22738,11 @@ func (msgs Messages) AgyAccountApiKeyTitle() string {
 	return Catalog.Format(msgs.locale, "agyAccountApiKeyTitle", nil)
 }
 
-// AgyAccountApiKeyDesc says "Stored locally with restricted file permissions for Antigravity ACP."
+// AgyAccountApiKeyDesc says "Stored on this device with restricted file permissions for Antigravity ACP."
 // in the language the app shows.
 func AgyAccountApiKeyDesc() string { return In(i18n.Locale()).AgyAccountApiKeyDesc() }
 
-// AgyAccountApiKeyDesc says "Stored locally with restricted file permissions for Antigravity ACP."
+// AgyAccountApiKeyDesc says "Stored on this device with restricted file permissions for Antigravity ACP."
 // in the language of msgs.
 func (msgs Messages) AgyAccountApiKeyDesc() string {
 	return Catalog.Format(msgs.locale, "agyAccountApiKeyDesc", nil)
@@ -22956,11 +22936,11 @@ func (msgs Messages) AgyAccountCallbackTitle() string {
 	return Catalog.Format(msgs.locale, "agyAccountCallbackTitle", nil)
 }
 
-// AgyAccountCallbackDesc says "If your browser cannot reach this host directly, paste the final http://127.0.0.1 redirect URL."
+// AgyAccountCallbackDesc says "If your browser cannot reach this device directly, paste the final http://127.0.0.1 redirect URL."
 // in the language the app shows.
 func AgyAccountCallbackDesc() string { return In(i18n.Locale()).AgyAccountCallbackDesc() }
 
-// AgyAccountCallbackDesc says "If your browser cannot reach this host directly, paste the final http://127.0.0.1 redirect URL."
+// AgyAccountCallbackDesc says "If your browser cannot reach this device directly, paste the final http://127.0.0.1 redirect URL."
 // in the language of msgs.
 func (msgs Messages) AgyAccountCallbackDesc() string {
 	return Catalog.Format(msgs.locale, "agyAccountCallbackDesc", nil)
@@ -26540,11 +26520,11 @@ func (msgs Messages) RpDisabledNoLinkedPRs() string {
 	return Catalog.Format(msgs.locale, "rpDisabledNoLinkedPRs", nil)
 }
 
-// RpDisabledNoRemoteHosts says "Pair a remote Mac in Devices to open Remote desktop."
+// RpDisabledNoRemoteHosts says "Add another Mac in Devices to open Remote Desktop."
 // in the language the app shows.
 func RpDisabledNoRemoteHosts() string { return In(i18n.Locale()).RpDisabledNoRemoteHosts() }
 
-// RpDisabledNoRemoteHosts says "Pair a remote Mac in Devices to open Remote desktop."
+// RpDisabledNoRemoteHosts says "Add another Mac in Devices to open Remote Desktop."
 // in the language of msgs.
 func (msgs Messages) RpDisabledNoRemoteHosts() string {
 	return Catalog.Format(msgs.locale, "rpDisabledNoRemoteHosts", nil)
@@ -27060,13 +27040,13 @@ func (msgs Messages) RemoteDesktopNeedsEncryptionTitle() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopNeedsEncryptionTitle", nil)
 }
 
-// RemoteDesktopNeedsEncryptionDetail says "The desktop credential only travels over TLS, QUIC, P2P or SSH. Add one of those routes for this computer, then open …"
+// RemoteDesktopNeedsEncryptionDetail says "Remote Desktop needs an encrypted connection to this computer. Add it with Add Device, or use an https address, then …"
 // in the language the app shows.
 func RemoteDesktopNeedsEncryptionDetail() string {
 	return In(i18n.Locale()).RemoteDesktopNeedsEncryptionDetail()
 }
 
-// RemoteDesktopNeedsEncryptionDetail says "The desktop credential only travels over TLS, QUIC, P2P or SSH. Add one of those routes for this computer, then open …"
+// RemoteDesktopNeedsEncryptionDetail says "Remote Desktop needs an encrypted connection to this computer. Add it with Add Device, or use an https address, then …"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopNeedsEncryptionDetail() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopNeedsEncryptionDetail", nil)
@@ -28566,11 +28546,11 @@ func (msgs Messages) RemoteDesktopResolutionReset() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopResolutionReset", nil)
 }
 
-// RemoteDesktopLocalIME says "Local input method (IME)"
+// RemoteDesktopLocalIME says "Use this device's input method (IME)"
 // in the language the app shows.
 func RemoteDesktopLocalIME() string { return In(i18n.Locale()).RemoteDesktopLocalIME() }
 
-// RemoteDesktopLocalIME says "Local input method (IME)"
+// RemoteDesktopLocalIME says "Use this device's input method (IME)"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopLocalIME() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopLocalIME", nil)
@@ -29560,11 +29540,11 @@ func (msgs Messages) RemoteDesktopWindowSpotOther() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopWindowSpotOther", nil)
 }
 
-// RemoteDesktopPrivacyTitle says "Host privacy"
+// RemoteDesktopPrivacyTitle says "Remote privacy"
 // in the language the app shows.
 func RemoteDesktopPrivacyTitle() string { return In(i18n.Locale()).RemoteDesktopPrivacyTitle() }
 
-// RemoteDesktopPrivacyTitle says "Host privacy"
+// RemoteDesktopPrivacyTitle says "Remote privacy"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopPrivacyTitle() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopPrivacyTitle", nil)
@@ -29590,31 +29570,31 @@ func (msgs Messages) RemoteDesktopPrivacyCurtain() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopPrivacyCurtain", nil)
 }
 
-// RemoteDesktopPrivacyScreenOff says "Turn off host screen"
+// RemoteDesktopPrivacyScreenOff says "Turn off remote screen"
 // in the language the app shows.
 func RemoteDesktopPrivacyScreenOff() string { return In(i18n.Locale()).RemoteDesktopPrivacyScreenOff() }
 
-// RemoteDesktopPrivacyScreenOff says "Turn off host screen"
+// RemoteDesktopPrivacyScreenOff says "Turn off remote screen"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopPrivacyScreenOff() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopPrivacyScreenOff", nil)
 }
 
-// RemoteDesktopHostAudioMute says "Mute host speakers"
+// RemoteDesktopHostAudioMute says "Mute remote speakers"
 // in the language the app shows.
 func RemoteDesktopHostAudioMute() string { return In(i18n.Locale()).RemoteDesktopHostAudioMute() }
 
-// RemoteDesktopHostAudioMute says "Mute host speakers"
+// RemoteDesktopHostAudioMute says "Mute remote speakers"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopHostAudioMute() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopHostAudioMute", nil)
 }
 
-// RemoteDesktopHostAudioUnmute says "Unmute host speakers"
+// RemoteDesktopHostAudioUnmute says "Unmute remote speakers"
 // in the language the app shows.
 func RemoteDesktopHostAudioUnmute() string { return In(i18n.Locale()).RemoteDesktopHostAudioUnmute() }
 
-// RemoteDesktopHostAudioUnmute says "Unmute host speakers"
+// RemoteDesktopHostAudioUnmute says "Unmute remote speakers"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopHostAudioUnmute() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopHostAudioUnmute", nil)
@@ -34582,13 +34562,13 @@ func (msgs Messages) SettingsTargetOnlineBadge() string {
 	return Catalog.Format(msgs.locale, "settingsTargetOnlineBadge", nil)
 }
 
-// SettingsTargetNoRemoteConnected says "Connect a Mac under Devices & Network to configure it here."
+// SettingsTargetNoRemoteConnected says "Add a Mac in Settings › Devices to set it up here."
 // in the language the app shows.
 func SettingsTargetNoRemoteConnected() string {
 	return In(i18n.Locale()).SettingsTargetNoRemoteConnected()
 }
 
-// SettingsTargetNoRemoteConnected says "Connect a Mac under Devices & Network to configure it here."
+// SettingsTargetNoRemoteConnected says "Add a Mac in Settings › Devices to set it up here."
 // in the language of msgs.
 func (msgs Messages) SettingsTargetNoRemoteConnected() string {
 	return Catalog.Format(msgs.locale, "settingsTargetNoRemoteConnected", nil)
@@ -35124,11 +35104,11 @@ func (msgs Messages) ExtTransAPIKeyLabel() string {
 	return Catalog.Format(msgs.locale, "extTransAPIKeyLabel", nil)
 }
 
-// ExtTransAPIKeyDesc says "Saved only on this server node. Never replicated to other nodes or clients."
+// ExtTransAPIKeyDesc says "Saved only on this device. Never copied to your other devices."
 // in the language the app shows.
 func ExtTransAPIKeyDesc() string { return In(i18n.Locale()).ExtTransAPIKeyDesc() }
 
-// ExtTransAPIKeyDesc says "Saved only on this server node. Never replicated to other nodes or clients."
+// ExtTransAPIKeyDesc says "Saved only on this device. Never copied to your other devices."
 // in the language of msgs.
 func (msgs Messages) ExtTransAPIKeyDesc() string {
 	return Catalog.Format(msgs.locale, "extTransAPIKeyDesc", nil)
@@ -37056,11 +37036,11 @@ func (msgs Messages) DevSetupSimulatorsTitle() string {
 	return Catalog.Format(msgs.locale, "devSetupSimulatorsTitle", nil)
 }
 
-// DevSetupSimulatorsDesc says "Verify that Xcode (iOS) or Android SDK (Android) is available on this host or a connected SSH device source."
+// DevSetupSimulatorsDesc says "Verify that Xcode (iOS) or Android SDK (Android) is available on this computer or on a computer you reach over SSH."
 // in the language the app shows.
 func DevSetupSimulatorsDesc() string { return In(i18n.Locale()).DevSetupSimulatorsDesc() }
 
-// DevSetupSimulatorsDesc says "Verify that Xcode (iOS) or Android SDK (Android) is available on this host or a connected SSH device source."
+// DevSetupSimulatorsDesc says "Verify that Xcode (iOS) or Android SDK (Android) is available on this computer or on a computer you reach over SSH."
 // in the language of msgs.
 func (msgs Messages) DevSetupSimulatorsDesc() string {
 	return Catalog.Format(msgs.locale, "devSetupSimulatorsDesc", nil)
@@ -37086,11 +37066,11 @@ func (msgs Messages) DevGroupAndroid() string {
 	return Catalog.Format(msgs.locale, "devGroupAndroid", nil)
 }
 
-// DevNoLocalPlatformHint says "No local simulator runtime detected yet. You can finish setup now and connect a remote host in Settings → Devices &…"
+// DevNoLocalPlatformHint says "No simulator runtime found on this computer yet. You can finish setup now and add another computer in Settings › De…"
 // in the language the app shows.
 func DevNoLocalPlatformHint() string { return In(i18n.Locale()).DevNoLocalPlatformHint() }
 
-// DevNoLocalPlatformHint says "No local simulator runtime detected yet. You can finish setup now and connect a remote host in Settings → Devices &…"
+// DevNoLocalPlatformHint says "No simulator runtime found on this computer yet. You can finish setup now and add another computer in Settings › De…"
 // in the language of msgs.
 func (msgs Messages) DevNoLocalPlatformHint() string {
 	return Catalog.Format(msgs.locale, "devNoLocalPlatformHint", nil)
@@ -37276,21 +37256,21 @@ func (msgs Messages) DevRefreshDevices() string {
 	return Catalog.Format(msgs.locale, "devRefreshDevices", nil)
 }
 
-// DevHostLocal says "This machine"
+// DevHostLocal says "This computer"
 // in the language the app shows.
 func DevHostLocal() string { return In(i18n.Locale()).DevHostLocal() }
 
-// DevHostLocal says "This machine"
+// DevHostLocal says "This computer"
 // in the language of msgs.
 func (msgs Messages) DevHostLocal() string {
 	return Catalog.Format(msgs.locale, "devHostLocal", nil)
 }
 
-// DevHostLocalDesc says "Local iOS simulators and Android emulators"
+// DevHostLocalDesc says "iOS simulators and Android emulators on this computer"
 // in the language the app shows.
 func DevHostLocalDesc() string { return In(i18n.Locale()).DevHostLocalDesc() }
 
-// DevHostLocalDesc says "Local iOS simulators and Android emulators"
+// DevHostLocalDesc says "iOS simulators and Android emulators on this computer"
 // in the language of msgs.
 func (msgs Messages) DevHostLocalDesc() string {
 	return Catalog.Format(msgs.locale, "devHostLocalDesc", nil)
@@ -37398,11 +37378,11 @@ func (msgs Messages) DevNoDevicesFound() string {
 	return Catalog.Format(msgs.locale, "devNoDevicesFound", nil)
 }
 
-// DevNoDevicesDesc says "Install an Xcode simulator runtime, create an Android AVD, or add an SSH device host in Settings."
+// DevNoDevicesDesc says "Install an Xcode simulator runtime, create an Android AVD, or add a computer in Settings › Devices."
 // in the language the app shows.
 func DevNoDevicesDesc() string { return In(i18n.Locale()).DevNoDevicesDesc() }
 
-// DevNoDevicesDesc says "Install an Xcode simulator runtime, create an Android AVD, or add an SSH device host in Settings."
+// DevNoDevicesDesc says "Install an Xcode simulator runtime, create an Android AVD, or add a computer in Settings › Devices."
 // in the language of msgs.
 func (msgs Messages) DevNoDevicesDesc() string {
 	return Catalog.Format(msgs.locale, "devNoDevicesDesc", nil)
@@ -38108,11 +38088,11 @@ func (msgs Messages) DevCheckVersions() string {
 	return Catalog.Format(msgs.locale, "devCheckVersions", nil)
 }
 
-// DevManageRemoteHosts says "Manage remote hosts"
+// DevManageRemoteHosts says "Manage computers"
 // in the language the app shows.
 func DevManageRemoteHosts() string { return In(i18n.Locale()).DevManageRemoteHosts() }
 
-// DevManageRemoteHosts says "Manage remote hosts"
+// DevManageRemoteHosts says "Manage computers"
 // in the language of msgs.
 func (msgs Messages) DevManageRemoteHosts() string {
 	return Catalog.Format(msgs.locale, "devManageRemoteHosts", nil)
@@ -38188,11 +38168,11 @@ func (msgs Messages) Dev3DDisabledMJPEG() string {
 	return Catalog.Format(msgs.locale, "dev3DDisabledMJPEG", nil)
 }
 
-// DevHostRetryHint says "Check the host connection and network access, then retry. Your device settings are saved."
+// DevHostRetryHint says "Check the computer's connection and network access, then retry. Your device settings are saved."
 // in the language the app shows.
 func DevHostRetryHint() string { return In(i18n.Locale()).DevHostRetryHint() }
 
-// DevHostRetryHint says "Check the host connection and network access, then retry. Your device settings are saved."
+// DevHostRetryHint says "Check the computer's connection and network access, then retry. Your device settings are saved."
 // in the language of msgs.
 func (msgs Messages) DevHostRetryHint() string {
 	return Catalog.Format(msgs.locale, "devHostRetryHint", nil)
@@ -38238,11 +38218,11 @@ func (msgs Messages) DevRetrying() string {
 	return Catalog.Format(msgs.locale, "devRetrying", nil)
 }
 
-// DevSectionHostDiagnostics says "Host diagnostics"
+// DevSectionHostDiagnostics says "Computer diagnostics"
 // in the language the app shows.
 func DevSectionHostDiagnostics() string { return In(i18n.Locale()).DevSectionHostDiagnostics() }
 
-// DevSectionHostDiagnostics says "Host diagnostics"
+// DevSectionHostDiagnostics says "Computer diagnostics"
 // in the language of msgs.
 func (msgs Messages) DevSectionHostDiagnostics() string {
 	return Catalog.Format(msgs.locale, "devSectionHostDiagnostics", nil)
@@ -39400,11 +39380,11 @@ func (msgs Messages) ServerDisconnected() string {
 	return Catalog.Format(msgs.locale, "serverDisconnected", nil)
 }
 
-// ServerServeDetail says "Connect to your local Kong server over your Tailnet."
+// ServerServeDetail says "Reach Kong on this device over your Tailnet."
 // in the language the app shows.
 func ServerServeDetail() string { return In(i18n.Locale()).ServerServeDetail() }
 
-// ServerServeDetail says "Connect to your local Kong server over your Tailnet."
+// ServerServeDetail says "Reach Kong on this device over your Tailnet."
 // in the language of msgs.
 func (msgs Messages) ServerServeDetail() string {
 	return Catalog.Format(msgs.locale, "serverServeDetail", nil)
@@ -39438,16 +39418,6 @@ func ServerUpdate() string { return In(i18n.Locale()).ServerUpdate() }
 // in the language of msgs.
 func (msgs Messages) ServerUpdate() string {
 	return Catalog.Format(msgs.locale, "serverUpdate", nil)
-}
-
-// ServerHostID says "Host ID"
-// in the language the app shows.
-func ServerHostID() string { return In(i18n.Locale()).ServerHostID() }
-
-// ServerHostID says "Host ID"
-// in the language of msgs.
-func (msgs Messages) ServerHostID() string {
-	return Catalog.Format(msgs.locale, "serverHostID", nil)
 }
 
 // ShortcutActionClientUsageOpen says "Open Usage"
@@ -39620,11 +39590,11 @@ func (msgs Messages) RemoteHostAutoUnlock() string {
 	return Catalog.Format(msgs.locale, "remoteHostAutoUnlock", nil)
 }
 
-// RemoteHostAutoUnlockDetail says "Automatically unlock this Mac when a paired device opens Shared Desktop."
+// RemoteHostAutoUnlockDetail says "Automatically unlock this Mac when one of your devices opens Shared Desktop."
 // in the language the app shows.
 func RemoteHostAutoUnlockDetail() string { return In(i18n.Locale()).RemoteHostAutoUnlockDetail() }
 
-// RemoteHostAutoUnlockDetail says "Automatically unlock this Mac when a paired device opens Shared Desktop."
+// RemoteHostAutoUnlockDetail says "Automatically unlock this Mac when one of your devices opens Shared Desktop."
 // in the language of msgs.
 func (msgs Messages) RemoteHostAutoUnlockDetail() string {
 	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockDetail", nil)
@@ -41904,21 +41874,21 @@ func (msgs Messages) ExtTransNodeBackendHeadingFmt(device string) string {
 	return Catalog.Format(msgs.locale, "extTransNodeBackendHeadingFmt", map[string]any{"device": device})
 }
 
-// ExtTransAllowMeshBorrowLabel says "Allow Mesh Borrowing"
+// ExtTransAllowMeshBorrowLabel says "Let your other devices use it"
 // in the language the app shows.
 func ExtTransAllowMeshBorrowLabel() string { return In(i18n.Locale()).ExtTransAllowMeshBorrowLabel() }
 
-// ExtTransAllowMeshBorrowLabel says "Allow Mesh Borrowing"
+// ExtTransAllowMeshBorrowLabel says "Let your other devices use it"
 // in the language of msgs.
 func (msgs Messages) ExtTransAllowMeshBorrowLabel() string {
 	return Catalog.Format(msgs.locale, "extTransAllowMeshBorrowLabel", nil)
 }
 
-// ExtTransAllowMeshBorrowDesc says "When another node in your mesh has no local translation service, let it route translation requests through this node."
+// ExtTransAllowMeshBorrowDesc says "When another of your devices has no translation service of its own, it can translate through this device."
 // in the language the app shows.
 func ExtTransAllowMeshBorrowDesc() string { return In(i18n.Locale()).ExtTransAllowMeshBorrowDesc() }
 
-// ExtTransAllowMeshBorrowDesc says "When another node in your mesh has no local translation service, let it route translation requests through this node."
+// ExtTransAllowMeshBorrowDesc says "When another of your devices has no translation service of its own, it can translate through this device."
 // in the language of msgs.
 func (msgs Messages) ExtTransAllowMeshBorrowDesc() string {
 	return Catalog.Format(msgs.locale, "extTransAllowMeshBorrowDesc", nil)
@@ -42150,16 +42120,6 @@ func RemoteLastSeenHoursFmt(count int) string { return In(i18n.Locale()).RemoteL
 // in the language of msgs.
 func (msgs Messages) RemoteLastSeenHoursFmt(count int) string {
 	return Catalog.Format(msgs.locale, "remoteLastSeenHoursFmt", map[string]any{"count": count})
-}
-
-// RemoteCheckOnline says "Check online"
-// in the language the app shows.
-func RemoteCheckOnline() string { return In(i18n.Locale()).RemoteCheckOnline() }
-
-// RemoteCheckOnline says "Check online"
-// in the language of msgs.
-func (msgs Messages) RemoteCheckOnline() string {
-	return Catalog.Format(msgs.locale, "remoteCheckOnline", nil)
 }
 
 // ChatHostConnectingBannerFmt says "Connecting to {host}…"
@@ -42762,33 +42722,33 @@ func (msgs Messages) CtrlMcpSessionSearchHitsFmt(count int) string {
 	return Catalog.Format(msgs.locale, "ctrlMcpSessionSearchHitsFmt", map[string]any{"count": count})
 }
 
-// CtrlMcpSessionTargetsRunning says "Checking execution devices"
+// CtrlMcpSessionTargetsRunning says "Checking devices"
 // in the language the app shows.
 func CtrlMcpSessionTargetsRunning() string { return In(i18n.Locale()).CtrlMcpSessionTargetsRunning() }
 
-// CtrlMcpSessionTargetsRunning says "Checking execution devices"
+// CtrlMcpSessionTargetsRunning says "Checking devices"
 // in the language of msgs.
 func (msgs Messages) CtrlMcpSessionTargetsRunning() string {
 	return Catalog.Format(msgs.locale, "ctrlMcpSessionTargetsRunning", nil)
 }
 
-// CtrlMcpSessionTargetsDone says "Checked execution devices"
+// CtrlMcpSessionTargetsDone says "Checked devices"
 // in the language the app shows.
 func CtrlMcpSessionTargetsDone() string { return In(i18n.Locale()).CtrlMcpSessionTargetsDone() }
 
-// CtrlMcpSessionTargetsDone says "Checked execution devices"
+// CtrlMcpSessionTargetsDone says "Checked devices"
 // in the language of msgs.
 func (msgs Messages) CtrlMcpSessionTargetsDone() string {
 	return Catalog.Format(msgs.locale, "ctrlMcpSessionTargetsDone", nil)
 }
 
-// CtrlMcpSessionTargetsCountFmt says "Checked {count} execution devices"
+// CtrlMcpSessionTargetsCountFmt says "Checked {count} devices"
 // in the language the app shows.
 func CtrlMcpSessionTargetsCountFmt(count int) string {
 	return In(i18n.Locale()).CtrlMcpSessionTargetsCountFmt(count)
 }
 
-// CtrlMcpSessionTargetsCountFmt says "Checked {count} execution devices"
+// CtrlMcpSessionTargetsCountFmt says "Checked {count} devices"
 // in the language of msgs.
 func (msgs Messages) CtrlMcpSessionTargetsCountFmt(count int) string {
 	return Catalog.Format(msgs.locale, "ctrlMcpSessionTargetsCountFmt", map[string]any{"count": count})
@@ -43636,11 +43596,11 @@ func (msgs Messages) MobileTabSessions() string {
 	return Catalog.Format(msgs.locale, "mobileTabSessions", nil)
 }
 
-// MobileTabNodes says "Nodes"
+// MobileTabNodes says "Devices"
 // in the language the app shows.
 func MobileTabNodes() string { return In(i18n.Locale()).MobileTabNodes() }
 
-// MobileTabNodes says "Nodes"
+// MobileTabNodes says "Devices"
 // in the language of msgs.
 func (msgs Messages) MobileTabNodes() string {
 	return Catalog.Format(msgs.locale, "mobileTabNodes", nil)
@@ -43900,11 +43860,11 @@ func (msgs Messages) MobileFilterSettledEmptyDesc() string {
 	return Catalog.Format(msgs.locale, "mobileFilterSettledEmptyDesc", nil)
 }
 
-// MobileNodesPairScan says "Scan to Pair"
+// MobileNodesPairScan says "Scan QR Code"
 // in the language the app shows.
 func MobileNodesPairScan() string { return In(i18n.Locale()).MobileNodesPairScan() }
 
-// MobileNodesPairScan says "Scan to Pair"
+// MobileNodesPairScan says "Scan QR Code"
 // in the language of msgs.
 func (msgs Messages) MobileNodesPairScan() string {
 	return Catalog.Format(msgs.locale, "mobileNodesPairScan", nil)
@@ -43950,11 +43910,11 @@ func (msgs Messages) MobileNodesEmptyTitle() string {
 	return Catalog.Format(msgs.locale, "mobileNodesEmptyTitle", nil)
 }
 
-// MobileNodesEmptyHint says "Pair a Mac or Linux host to run tasks and control apps remotely."
+// MobileNodesEmptyHint says "Add a Mac, Windows, or Linux computer to run tasks and control its apps from here."
 // in the language the app shows.
 func MobileNodesEmptyHint() string { return In(i18n.Locale()).MobileNodesEmptyHint() }
 
-// MobileNodesEmptyHint says "Pair a Mac or Linux host to run tasks and control apps remotely."
+// MobileNodesEmptyHint says "Add a Mac, Windows, or Linux computer to run tasks and control its apps from here."
 // in the language of msgs.
 func (msgs Messages) MobileNodesEmptyHint() string {
 	return Catalog.Format(msgs.locale, "mobileNodesEmptyHint", nil)
@@ -44014,11 +43974,11 @@ func (msgs Messages) MobileNewTaskTitle() string {
 	return Catalog.Format(msgs.locale, "mobileNewTaskTitle", nil)
 }
 
-// MobileNewTaskProject says "Project & Host"
+// MobileNewTaskProject says "Project & Device"
 // in the language the app shows.
 func MobileNewTaskProject() string { return In(i18n.Locale()).MobileNewTaskProject() }
 
-// MobileNewTaskProject says "Project & Host"
+// MobileNewTaskProject says "Project & Device"
 // in the language of msgs.
 func (msgs Messages) MobileNewTaskProject() string {
 	return Catalog.Format(msgs.locale, "mobileNewTaskProject", nil)
@@ -44450,11 +44410,11 @@ func (msgs Messages) ConnMonitorEmptyTitle() string {
 	return Catalog.Format(msgs.locale, "connMonitorEmptyTitle", nil)
 }
 
-// ConnMonitorEmptyDetail says "Pair or add another device in Settings → Devices to inspect its link, speed, and traffic."
+// ConnMonitorEmptyDetail says "Add another device in Settings › Devices to see its link, speed, and traffic."
 // in the language the app shows.
 func ConnMonitorEmptyDetail() string { return In(i18n.Locale()).ConnMonitorEmptyDetail() }
 
-// ConnMonitorEmptyDetail says "Pair or add another device in Settings → Devices to inspect its link, speed, and traffic."
+// ConnMonitorEmptyDetail says "Add another device in Settings › Devices to see its link, speed, and traffic."
 // in the language of msgs.
 func (msgs Messages) ConnMonitorEmptyDetail() string {
 	return Catalog.Format(msgs.locale, "connMonitorEmptyDetail", nil)
@@ -45682,13 +45642,13 @@ func (msgs Messages) AiProvidersAPIKeyClear() string {
 	return Catalog.Format(msgs.locale, "aiProvidersAPIKeyClear", nil)
 }
 
-// AiProvidersAllowMeshBorrowLabel says "Allow mesh nodes to borrow"
+// AiProvidersAllowMeshBorrowLabel says "Let your other devices use it"
 // in the language the app shows.
 func AiProvidersAllowMeshBorrowLabel() string {
 	return In(i18n.Locale()).AiProvidersAllowMeshBorrowLabel()
 }
 
-// AiProvidersAllowMeshBorrowLabel says "Allow mesh nodes to borrow"
+// AiProvidersAllowMeshBorrowLabel says "Let your other devices use it"
 // in the language of msgs.
 func (msgs Messages) AiProvidersAllowMeshBorrowLabel() string {
 	return Catalog.Format(msgs.locale, "aiProvidersAllowMeshBorrowLabel", nil)
@@ -45820,11 +45780,11 @@ func (msgs Messages) SystemOneEnabledLabel() string {
 	return Catalog.Format(msgs.locale, "systemOneEnabledLabel", nil)
 }
 
-// SystemOneEnabledDesc says "Allow extensions and future tools to query this node's SystemOne endpoint."
+// SystemOneEnabledDesc says "Allow extensions and future tools to query this device's SystemOne endpoint."
 // in the language the app shows.
 func SystemOneEnabledDesc() string { return In(i18n.Locale()).SystemOneEnabledDesc() }
 
-// SystemOneEnabledDesc says "Allow extensions and future tools to query this node's SystemOne endpoint."
+// SystemOneEnabledDesc says "Allow extensions and future tools to query this device's SystemOne endpoint."
 // in the language of msgs.
 func (msgs Messages) SystemOneEnabledDesc() string {
 	return Catalog.Format(msgs.locale, "systemOneEnabledDesc", nil)
@@ -46946,11 +46906,11 @@ func (msgs Messages) WorkbenchOpenFolder() string {
 	return Catalog.Format(msgs.locale, "workbenchOpenFolder", nil)
 }
 
-// WorkbenchOpenFolderTooltip says "Open any local or remote folder without starting a chat"
+// WorkbenchOpenFolderTooltip says "Open a folder on any of your devices without starting a chat"
 // in the language the app shows.
 func WorkbenchOpenFolderTooltip() string { return In(i18n.Locale()).WorkbenchOpenFolderTooltip() }
 
-// WorkbenchOpenFolderTooltip says "Open any local or remote folder without starting a chat"
+// WorkbenchOpenFolderTooltip says "Open a folder on any of your devices without starting a chat"
 // in the language of msgs.
 func (msgs Messages) WorkbenchOpenFolderTooltip() string {
 	return Catalog.Format(msgs.locale, "workbenchOpenFolderTooltip", nil)

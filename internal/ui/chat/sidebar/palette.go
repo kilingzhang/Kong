@@ -604,6 +604,12 @@ func (s *Controller) collectQuickPaletteProjects(pc paletteBuildCtx) []PaletteEn
 			sub = kit.RemotePathBase(proj.RootPath)
 		}
 		projTitle := kit.ProjectDisplayName(tx, proj)
+		// A project on another device is tagged with that device's name;
+		// one on this device needs no tag.
+		tag := ""
+		if projSID, _ := kit.SplitServerEntityID(proj.ID); projSID != kit.LocalServerID {
+			tag = kit.DisplayHostLabel(s.h.ServerLabel(projSID))
+		}
 		shownSub := ""
 		if ql != "" && !strings.Contains(strings.ToLower(projTitle), ql) {
 			shownSub = sub
@@ -615,7 +621,7 @@ func (s *Controller) collectQuickPaletteProjects(pc paletteBuildCtx) []PaletteEn
 			Kind:     PaletteEntryProject,
 			Title:    projTitle,
 			subtitle: shownSub,
-			tag:      tx.PaletteTagLocal(),
+			tag:      tag,
 			tooltip:  sub,
 			active:   proj.ID == s.search.SelectedProjectID,
 			Run: func() {

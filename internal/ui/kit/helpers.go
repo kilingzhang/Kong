@@ -46,8 +46,6 @@ func TransportBadgeText(tx locales.Messages, kind string) string {
 		return tx.RemoteTransportRelay()
 	case "ssh":
 		return "SSH"
-	case "local":
-		return tx.HostLocalLabel()
 	default:
 		return ""
 	}

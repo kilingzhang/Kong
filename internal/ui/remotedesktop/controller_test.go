@@ -35,7 +35,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 		{
 			name:   "needs encrypted route",
 			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopNeedsEncryption },
-			expect: []string{"An encrypted route is required", "TLS, QUIC, P2P or SSH"},
+			expect: []string{"An encrypted route is required", "Remote Desktop needs an encrypted connection to this computer."},
 		},
 		{
 			name:   "host permission missing",
@@ -55,7 +55,7 @@ func TestRemoteDesktopPanelStates(t *testing.T) {
 		{
 			name:   "not one of your devices",
 			setup:  func(st *remoteDesktopState) { st.phase = remoteDesktopNotYours },
-			expect: []string{"Studio Mac isn't one of your devices yet.", "Add one of them to the other with a code from Add Device"},
+			expect: []string{"Studio Mac isn't one of your devices yet.", "Add one of them to the other with Add Device"},
 		},
 		{
 			name: "display can take control",

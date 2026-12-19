@@ -53,7 +53,7 @@ func TestTrayPanelResourceReadout(t *testing.T) {
 		server: trayProcessReadout{cpu: "125.7%", memory: "83.1 MB"},
 	}}
 	tt := testpreview.NewTester(t, ctl.TrayPanelView, TrayPanelWidth, TrayPanelRootHeight)
-	for _, value := range []string{"Local usage", "CPU", "Memory", "0.8%", "122.6 MB", "125.7%", "83.1 MB"} {
+	for _, value := range []string{"Resource use", "CPU", "Memory", "0.8%", "122.6 MB", "125.7%", "83.1 MB"} {
 		if !tt.HasText(value) {
 			t.Errorf("missing %q in %v", value, tt.Texts())
 		}
@@ -61,7 +61,7 @@ func TestTrayPanelResourceReadout(t *testing.T) {
 	ctl.TrayPanel.resources.readout.server = trayProcessReadout{}
 	host.language = "zh-Hans"
 	tt.Frame()
-	if tt.HasText("125.7%") || tt.HasText("83.1 MB") || !tt.HasText("–") || !tt.HasText("本机资源占用") || !tt.HasText("内存") {
+	if tt.HasText("125.7%") || tt.HasText("83.1 MB") || !tt.HasText("–") || !tt.HasText("资源占用") || !tt.HasText("内存") {
 		t.Fatalf("missing localized unavailable state in %v", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)

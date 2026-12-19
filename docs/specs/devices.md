@@ -1,6 +1,6 @@
 # Devices: One List, One Rule
 
-- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 13 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
+- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 14 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
 - **Domain**: Which devices are the user's, how a device is added and removed, what a device may do on another, and how the Devices settings present it on macOS, Windows, and iOS.
 - **Product link**: "another device you own" in [PRODUCT.md](../../PRODUCT.md): tasks run on any of the user's devices, and coordinating several Macs and phones must not feel disjointed.
 - **Related Specs**: [mesh-network.md](mesh-network.md) (identity, links, roads), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) (section 5 is replaced by this spec), [mobile-experience.md](mobile-experience.md), [bots.md](bots.md)
@@ -290,7 +290,7 @@ All groups land on `main` as separate commits and ship in one release. No releas
     - **Invariant**: A phone with one reachable computer never asks which one to use.
 14. **[Words]**
     - **Scope**: every remaining user-facing text in both locales says device and names it (3.1).
-    - **Invariant**: A test scans both locales for the words of 3.1 outside the allowed keys.
+    - **Invariant**: A test scans both locales for the words of 3.1 outside the allowed keys (`locales/device_words_test.go`; each allowance names the other sense, such as model tokens, SSH hosts, or local files).
 15. **[Acceptance on several devices]**
     - **Scope**: section 8 on real devices and isolated instances: joining by asking both ways, links, a removed device, Remote Desktop, and every edge case of 2.3.
 

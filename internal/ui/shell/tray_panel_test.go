@@ -155,8 +155,8 @@ func TestTrayPanelSubmenuZoningAndLocalization(t *testing.T) {
 		reconnect string
 		srvSett   string
 	}{
-		{"en", "Open Kong", "Local Endpoint", "Remote Address", "Add Device…", "Stop Server…", "Restart Server…", "Reconnect", "Devices…"},
-		{"zh-Hans", "打开 Kong", "本地端点", "远程地址", "添加设备…", "停止服务器…", "重启服务器…", "重连", "设备…"},
+		{"en", "Open Kong", "Server Address", "Remote Address", "Add Device…", "Stop Server…", "Restart Server…", "Reconnect", "Devices…"},
+		{"zh-Hans", "打开 Kong", "服务地址", "远程地址", "添加设备…", "停止服务器…", "重启服务器…", "重连", "设备…"},
 	} {
 		t.Run(tc.lang, func(t *testing.T) {
 			ctl, fh := newTrayTestController(tc.lang, kit.MotionOff)
@@ -394,7 +394,7 @@ func TestTrayPanelCopyFeedbackAndTimers(t *testing.T) {
 	ctl.TrayPanel.SubOpen = true
 	subTT := testpreview.NewTester(t, ctl.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
 
-	if err := subTT.Click("Local Endpoint"); err != nil {
+	if err := subTT.Click("Server Address"); err != nil {
 		t.Fatal(err)
 	}
 	if got := subTT.Clipboard(); got != "/tmp/kong-test/server.sock" {
@@ -454,7 +454,7 @@ func TestTrayPanelMotionOffAndReduceMotion(t *testing.T) {
 	subTT := ui.NewTesterWith(ctlB.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight, ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
-	localText, ok := subTT.Find("Local Endpoint")
+	localText, ok := subTT.Find("Server Address")
 	if !ok {
 		t.Fatal("missing Local Endpoint under ReduceMotion")
 	}
@@ -531,7 +531,7 @@ func TestTrayPanelRenderArtifacts(t *testing.T) {
 	}
 	subTT := ui.NewTester(ctlB.trayServerSubmenuView, traySubmenuWidth, traySubmenuHeight)
 	subTT.Advance(220 * time.Millisecond)
-	localRow, _ := subTT.AccessByRole(ui.RoleButton, "本地端点")
+	localRow, _ := subTT.AccessByRole(ui.RoleButton, "服务地址")
 	subTT.Move(24, localRow.Bounds.Y+localRow.Bounds.H/2)
 	subTT.Advance(150 * time.Millisecond)
 	save("tray-submenu-zh-light-running", subTT)
@@ -539,7 +539,7 @@ func TestTrayPanelRenderArtifacts(t *testing.T) {
 	fhB.language = "en"
 	fhB.prefs.Interface.Language = "en"
 	subTT.Frame()
-	_ = subTT.Click("Local Endpoint")
+	_ = subTT.Click("Server Address")
 	subTT.Advance(50 * time.Millisecond)
 	save("tray-submenu-en-light-copied", subTT)
 

@@ -14,7 +14,7 @@ func TestTransportBadgeTextNamesLinkPaths(t *testing.T) {
 		"tailnet": "Tailscale",
 		"relay":   tx.RemoteTransportRelay(),
 		"ssh":     "SSH",
-		"local":   tx.HostLocalLabel(),
+		"local":   "",
 		"":        "",
 	} {
 		if got := TransportBadgeText(tx, kind); got != want {

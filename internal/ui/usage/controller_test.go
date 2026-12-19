@@ -67,7 +67,7 @@ func TestUsageAuthRequiredTextListsHosts(t *testing.T) {
 		}
 	}
 	many := usageAuthRequiredText(tx, kongproto.ProviderCodex, []string{"dev", "game"})
-	for _, part := range []string{"dev", "game", "这些主机"} {
+	for _, part := range []string{"dev", "game", "这些设备"} {
 		if !strings.Contains(many, part) {
 			t.Fatalf("multi-host auth message %q missing %q", many, part)
 		}
