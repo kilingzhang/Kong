@@ -1,6 +1,6 @@
 # Devices: One List, One Rule
 
-- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 14 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
+- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 14 built 2026-12-19; Group 15 run on isolated instances 2026-12-19, real devices wait for the release. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
 - **Domain**: Which devices are the user's, how a device is added and removed, what a device may do on another, and how the Devices settings present it on macOS, Windows, and iOS.
 - **Product link**: "another device you own" in [PRODUCT.md](../../PRODUCT.md): tasks run on any of the user's devices, and coordinating several Macs and phones must not feel disjointed.
 - **Related Specs**: [mesh-network.md](mesh-network.md) (identity, links, roads), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) (section 5 is replaced by this spec), [mobile-experience.md](mobile-experience.md), [bots.md](bots.md)
@@ -43,6 +43,7 @@ The confusion is structural. Who a device is, which road it took, and what it ma
 ### 2.2 One list on every device
 
 - When a device in the list adds or removes a device, it sends the change to every device in the list it can reach. Whenever a link between two of your devices comes up, they exchange their lists, so a device that was off catches up.
+- The list travels with the cards of the computers in it that the sender keeps, and a device keeps the card of any computer in its list it has none for. So a computer that joined through one device is reachable from all of them, not only from the one it joined. A device that adds a newcomer sends the list again once it keeps the newcomer's card.
 - Each entry carries its device key, name, kind, how it was added, and its latest change: added or removed, the time, and the key of the device that made it. Two copies merge entry by entry, and the newest change wins; equal times are broken by the larger device key. The merge gives the same list in any order, any number of times.
 - A removal stays in the list as a removed entry, so a device that missed the removal does not bring the device back when it next syncs.
 - A device added by its account (2.3) or carried over by the upgrade (section 5) gets the oldest change time there is (1 ms). A change a person makes is always newer, so an account never brings back a device someone removed, and every device can repeat the same account add on every sync without changing anything.
@@ -72,7 +73,7 @@ When a device joins anywhere, every one of your devices shows one notice: "{devi
 ### 2.4 Removing a device
 
 - Remove is on the device's page and in `kong devices remove`. Within 5 s every one of your devices it can reach closes that device's link, ends its Remote Desktop streams, and refuses it.
-- The removed device learns of its removal from the list it syncs, refuses every other device, and shows "Removed from your devices" with **Connect** (the Connect panel of 3.4), where the devices of its old list show under Nearby again. It keeps its copy of the list and keeps trying the devices in it, so it learns at once when one of them adds it back. A request it sends through its own server says "This device was removed from your devices", and one a device turns away names that device.
+- The removed device learns of its removal from the list it syncs, or, when it was off at the time, from the first device that turns it away: that refusal carries its removed entry, and a device takes only its own entry from it. It then refuses every other device, and shows "Removed from your devices" with **Connect** (the Connect panel of 3.4), where the devices of its old list show under Nearby again. It keeps its copy of the list and keeps trying the devices in it, so it learns at once when one of them adds it back. A request it sends through its own server says "This device was removed from your devices", and one a device turns away names that device.
 - A removed iCloud or Tailscale-account device is not added back automatically: its removed entry is newer than any account add (2.2), so the zone needs no removed records. It appears under **Nearby** with **Add Back**, which asks nothing because the account still shows it. A device accepts Add back (`devices.add`) only for a device its own iCloud or Tailscale view shows.
 - A device that is reinstalled has a new device key and is a new device. The old entry shows Offline until it is removed.
 
@@ -361,7 +362,7 @@ As in mesh-network.md section 8: the release is pushed to every device over the 
 - Round 2 (the user, 2026-12-19, after reviewing mockups): a nearby device may ask; the person confirms one number and clicks Add. This replaces round 1's rule that nothing reaches a device that is not in the list, and the typed 6-digit code. The ask is limited to the LAN or tailnet, one at a time, and needs a click.
 - Round 2: the interface says device and the device's name only; each device has one page; Settings has no device switcher; a chat has one chip; the phone picks its computer by itself.
 - Account adds and the upgrade use the oldest change time instead of removed records in the CloudKit zone (2.2, 2.4).
-- A device has one name, shared by the list and the saved computer (3.2).
+- A device has one name, shared by the list and the saved computer (3.2). Names need not be unique: two computers both called "MacBook Pro" are two devices, told apart by their keys.
 
 ### 11.2 Needs the owner
 

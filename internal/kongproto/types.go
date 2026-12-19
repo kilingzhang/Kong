@@ -22,6 +22,10 @@ type APIError struct {
 	Device string `json:"device,omitempty"`
 	Road   string `json:"road,omitempty"`
 	RoadMs int64  `json:"road_ms,omitempty"`
+	// Removed is the caller's own removed entry when a device turns away
+	// one it removed, so a device that was off when it was removed learns
+	// of it the next time it dials (docs/specs/devices.md 2.4).
+	Removed *DeviceEntry `json:"removed,omitempty"`
 }
 
 // Error is a transport error's sentence, else the code, status and message.

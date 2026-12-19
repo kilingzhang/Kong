@@ -506,7 +506,7 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 	}
 	peer := h.resolveDirectPeer(req.NodeID)
 	if peer == nil {
-		writeAPIError(w, kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("mesh node %q not found", req.NodeID)))
+		writeAPIError(w, h.server.unknownPeerError(req.NodeID))
 		return
 	}
 	peer.mu.RLock()
@@ -515,9 +515,10 @@ func (h *peerHub) ForwardRequest(ctx context.Context, w http.ResponseWriter, cal
 	targetCanonicalID := peer.record.ID
 	refused := peer.refused
 	name := firstNonEmptyTrimmed(peer.record.Label, peer.label, req.NodeID)
+	targetRemoved := h.server.removedFromDevices(peer.record)
 	peer.mu.RUnlock()
 	if !online || cli == nil {
-		writeAPIError(w, peerUnreachableError(h.server.devicesList().selfRemoved(), refused, name))
+		writeAPIError(w, peerUnreachableError(h.server.devicesList().selfRemoved(), targetRemoved, refused, name))
 		return
 	}
 
@@ -948,15 +949,50 @@ func (s *Server) tailnetReady() bool {
 	return ready
 }
 
-// peerUnreachableError says why a device of the list cannot be reached: this
-// device was removed, the device turned it away, or it is offline.
-func peerUnreachableError(selfRemoved, refused bool, name string) *kongproto.APIError {
+// peerUnreachableError says why a device cannot be reached: this device was
+// removed, that device was removed, it turned this device away, or it is
+// offline.
+func peerUnreachableError(selfRemoved, targetRemoved, refused bool, name string) *kongproto.APIError {
 	switch {
 	case selfRemoved:
 		return kongproto.NewAPIError(kongproto.ErrCodeNotInDevices, 403,
 			"This device was removed from your devices. Add it again on one of them, or join one: kong devices join <device or link>.")
+	case targetRemoved:
+		return removedDeviceError(name)
 	case refused:
 		return kongproto.NewAPIError(kongproto.ErrCodeNotInDevices, 403, fmt.Sprintf("%s doesn't let this device in: it isn't one of its devices.", name))
 	}
 	return kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, fmt.Sprintf("%s is offline.", name))
+}
+
+// removedDeviceError says a device this one still keeps a record for was
+// removed from the user's devices, so nothing is sent to it.
+func removedDeviceError(name string) *kongproto.APIError {
+	return kongproto.NewAPIError(kongproto.ErrCodeNotInDevices, 403, fmt.Sprintf("%s was removed from your devices. Add it again with Add Device.", name))
+}
+
+// unknownPeerError says why a request names no device this one reaches:
+// the device was removed from the user's devices, or none goes by id.
+func (s *Server) unknownPeerError(id string) *kongproto.APIError {
+	if s.transports.hosts != nil {
+		if listed, err := s.transports.hosts.list(); err == nil {
+			for _, rec := range listed.Hosts {
+				if (rec.ID == id || strings.EqualFold(rec.HostID, id)) && s.removedFromDevices(rec) {
+					return removedDeviceError(firstNonEmptyTrimmed(pathfmt.DisplayHostLabel(rec.Label), id))
+				}
+			}
+		}
+	}
+	return kongproto.NewAPIError(kongproto.ErrCodeNotFound, 404, fmt.Sprintf("No device %q among your devices.", id))
+}
+
+// removedFromDevices reports whether the device a host record reaches was
+// removed from the user's devices.
+func (s *Server) removedFromDevices(rec kongproto.HostRecord) bool {
+	key := kongproto.NodeCardFromHostRecord(rec).DeviceKey()
+	if key == "" {
+		return false
+	}
+	list := s.devicesList()
+	return list.known(key) && !list.listed(key)
 }

@@ -14,6 +14,7 @@ import (
 	"kong/internal/agentsvc/ctrlmcp"
 	"kong/internal/kongproto"
 	"kong/internal/kongrpc"
+	"kong/internal/pathfmt"
 )
 
 // remoteExecPeerGrace is added to the command timeout before the calling side
@@ -150,8 +151,15 @@ func (s *Server) remoteExecSessionCheck(sessionID string, args json.RawMessage) 
 }
 
 func (s *Server) runRemoteExecOnPeer(ctx context.Context, plan remoteExecPlanner, device remoteExecDevice, in kongproto.RemoteExecInput, resolved kongproto.ResolvedRemoteExec) (json.RawMessage, error) {
+	name := firstNonEmptyTrimmed(pathfmt.DisplayHostLabel(device.Label), device.ID)
+	if device.Removed {
+		return nil, removedDeviceError(name)
+	}
 	cli, ok := plan.peer(device)
 	if !ok {
+		if s.devicesList().selfRemoved() {
+			return nil, peerUnreachableError(true, false, false, name)
+		}
 		return nil, kongproto.NewAPIError(kongproto.ErrCodeClientUnavailable, 503, fmt.Sprintf("device %q is not connected right now", device.name()))
 	}
 	// Send the resolved limits so the peer applies this caller's output cap

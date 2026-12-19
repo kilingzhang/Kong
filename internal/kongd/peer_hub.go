@@ -576,6 +576,9 @@ func (h *peerHub) setPeerDialFailed(p *peerEntry, err error) {
 	p.setOfflinePresenceLocked()
 	p.mu.Unlock()
 	h.scheduleMeshNodesChanged()
+	if h.server != nil {
+		h.server.learnRemoval(err)
+	}
 }
 
 // handlePeerConnected installs a new session. It returns false when the

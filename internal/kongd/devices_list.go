@@ -309,6 +309,19 @@ func (m *devicesModule) member(key string) (kongproto.DeviceEntry, bool) {
 	return e, true
 }
 
+// removedEntry returns key's entry when the list holds it as removed.
+func (m *devicesModule) removedEntry(key string) (kongproto.DeviceEntry, bool) {
+	key = strings.ToLower(strings.TrimSpace(key))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ensureLoadedLocked()
+	e, ok := m.entries[key]
+	if !ok || !e.Removed {
+		return kongproto.DeviceEntry{}, false
+	}
+	return e, true
+}
+
 // known reports whether key has an entry in the list, removed or not.
 func (m *devicesModule) known(key string) bool {
 	key = strings.ToLower(strings.TrimSpace(key))
@@ -567,8 +580,8 @@ func (s *Server) registerDevicesMethods() {
 	s.RegisterMethod(kongproto.DevicesListMethod, func(_ context.Context, _ kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		return s.devicesList().snapshot(), nil
 	})
-	// The reply is the merged list, so the sender learns in the same round
-	// trip what this device knew and it did not.
+	// The reply is the merged list and this device's cards, so the sender
+	// learns in the same round trip what this device knew and it did not.
 	s.RegisterMethod(kongproto.DevicesSyncMethod, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.DevicesSyncInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -576,7 +589,8 @@ func (s *Server) registerDevicesMethods() {
 		}
 		list := s.devicesList()
 		list.merge(in.Devices)
-		return list.snapshot(), nil
+		s.keepListedCards(in.Cards)
+		return kongproto.DevicesSyncOutput{DevicesListOutput: list.snapshot(), Cards: s.deviceCards()}, nil
 	})
 	s.RegisterMethod(kongproto.DevicesAddMethod, func(_ context.Context, _ kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		var in kongproto.DevicesAddInput
@@ -623,24 +637,28 @@ func (h *peerHub) syncDevicesWithPeer(ctx context.Context, cli *kongrpc.Client) 
 		return
 	}
 	list := h.server.devicesList()
-	var out kongproto.DevicesListOutput
+	var out kongproto.DevicesSyncOutput
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := cli.Call(callCtx, kongproto.DevicesSyncMethod, kongproto.DevicesSyncInput{Devices: list.snapshot().Devices}, &out); err != nil {
+	in := kongproto.DevicesSyncInput{Devices: list.snapshot().Devices, Cards: h.server.deviceCards()}
+	if err := cli.Call(callCtx, kongproto.DevicesSyncMethod, in, &out); err != nil {
 		return
 	}
 	list.merge(out.Devices)
+	h.server.keepListedCards(out.Cards)
 }
 
-// broadcastDevices sends the list to every device with a session up. A
-// device that merges something new sends it on in turn; merges converge, so
-// the flood ends. The returned channel closes when every send has finished.
+// broadcastDevices sends the list, with this device's cards, to every
+// device with a session up. A device that merges something new sends it on
+// in turn; merges converge, so the flood ends. The returned channel closes
+// when every send has finished.
 func (h *peerHub) broadcastDevices(devices []kongproto.DeviceEntry) <-chan struct{} {
 	done := make(chan struct{})
 	if h == nil || h.server == nil {
 		close(done)
 		return done
 	}
+	in := kongproto.DevicesSyncInput{Devices: devices, Cards: h.server.deviceCards()}
 	var wg sync.WaitGroup
 	defer func() {
 		go func() {
@@ -654,11 +672,12 @@ func (h *peerHub) broadcastDevices(devices []kongproto.DeviceEntry) <-chan struc
 			defer wg.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			var out kongproto.DevicesListOutput
-			if err := cli.Call(ctx, kongproto.DevicesSyncMethod, kongproto.DevicesSyncInput{Devices: devices}, &out); err != nil {
+			var out kongproto.DevicesSyncOutput
+			if err := cli.Call(ctx, kongproto.DevicesSyncMethod, in, &out); err != nil {
 				return
 			}
 			h.server.devicesList().merge(out.Devices)
+			h.server.keepListedCards(out.Cards)
 		}(tgt.cli)
 	}
 	return done

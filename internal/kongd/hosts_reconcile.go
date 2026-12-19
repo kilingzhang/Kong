@@ -595,7 +595,7 @@ func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 		return nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("unknown host %q (use a configured host label or a unix:///p2p:///ssh:// endpoint)", selector)
+		return nil, fmt.Errorf("no device %q among your devices (or use a unix://, p2p://, or ssh:// endpoint)", selector)
 	}
 	var endpoints []string
 	if key := recordDeviceKey(h); key != "" {

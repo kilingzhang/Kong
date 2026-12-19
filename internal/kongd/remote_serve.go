@@ -152,7 +152,7 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (kongproto.Prin
 		hasDataTicket := r.URL.Path == "/api/data" && strings.TrimSpace(r.URL.Query().Get("ticket")) != ""
 		if !s.checkAdmission(p) && !hasDataTicket {
 			if p.DeviceKey != "" {
-				s.writeNotInDevices(w)
+				s.writeNotInDevices(w, p.DeviceKey)
 				return
 			}
 			http.Error(w, "Only your devices can connect.", http.StatusForbidden)

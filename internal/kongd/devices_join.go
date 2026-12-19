@@ -189,6 +189,39 @@ func (s *Server) saveDeviceCards(cards []kongproto.NodeCard) {
 	}
 }
 
+// keepListedCards keeps a host record for every computer in the list that
+// this device has none for, from the cards another of the user's devices
+// sent with its list, so a device that joined elsewhere is reachable here
+// too (docs/specs/devices.md 2.2). A record this device already holds is
+// left alone: it dials that device itself, so its copy is as fresh as any.
+func (s *Server) keepListedCards(cards []kongproto.NodeCard) {
+	if len(cards) == 0 || s.transports.hosts == nil {
+		return
+	}
+	held := make(map[string]bool)
+	if hosts, err := s.transports.hosts.list(); err == nil {
+		for _, rec := range hosts.Hosts {
+			if key := kongproto.NodeCardFromHostRecord(rec).DeviceKey(); key != "" {
+				held[key] = true
+			}
+		}
+	}
+	list := s.devicesList()
+	var keep []kongproto.NodeCard
+	for _, card := range cards {
+		key := card.Normalized().DeviceKey()
+		if key == "" || held[key] {
+			continue
+		}
+		if _, member := list.member(key); !member {
+			continue
+		}
+		held[key] = true
+		keep = append(keep, card)
+	}
+	s.saveDeviceCards(keep)
+}
+
 // deviceCards returns this device's card and the cards of the user's devices
 // it has host records for.
 func (s *Server) deviceCards() []kongproto.NodeCard {
@@ -268,6 +301,9 @@ func (s *Server) addJoinedDevice(key, name, kind string, cards []kongproto.NodeC
 	}
 	entry := s.devicesList().add(key, name, kind, via)
 	s.saveDeviceCards(cards)
+	// Adding it sent the list on before its card was kept here; send it
+	// again with the card, so the user's other devices reach it at once.
+	s.transports.peerHub.broadcastDevices(s.devicesList().snapshot().Devices)
 	s.mu.Lock()
 	s.broadcastAllLocked(kongproto.DevicesJoinedEvent, entry)
 	s.mu.Unlock()

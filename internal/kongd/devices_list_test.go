@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +46,7 @@ func syncLists(t *testing.T, a, b *Server) {
 	if apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	a.devicesList().merge(out.(kongproto.DevicesListOutput).Devices)
+	a.devicesList().merge(out.(kongproto.DevicesSyncOutput).Devices)
 }
 
 func TestDevicesListHoldsThisDevice(t *testing.T) {
@@ -261,5 +264,74 @@ func TestDeviceNameIsOneNameEverywhere(t *testing.T) {
 	syncLists(t, dev, game)
 	if e, _ := game.devicesList().entryFor(gameKey); e.Name != "Studio" {
 		t.Fatalf("the name did not reach the device: %q", e.Name)
+	}
+}
+
+// A device removed from the list is named as removed, not as offline, when
+// this device still keeps a record for it.
+func TestRemovedDeviceIsNamedRemovedNotOffline(t *testing.T) {
+	a := openDevicesTestServer(t, "a")
+	b := openDevicesTestServer(t, "b")
+	keyB := b.selfDeviceKey()
+	a.devicesList().add(keyB, "b", "macos", kongproto.DeviceAddedLink)
+	rec := kongproto.HostRecord{Label: "b", Endpoints: []string{kongproto.FormatIrohP2PEndpoint(keyB)}}
+	if a.removedFromDevices(rec) {
+		t.Fatal("a device in the list counts as removed")
+	}
+	if a.removedFromDevices(kongproto.HostRecord{Label: "ssh-only", Endpoints: []string{"ssh://dev@ssh-only"}}) {
+		t.Fatal("a record without a device key counts as removed")
+	}
+	if _, err := a.devicesList().remove(keyB); err != nil {
+		t.Fatal(err)
+	}
+	if !a.removedFromDevices(rec) {
+		t.Fatal("a removed device does not count as removed")
+	}
+	if e := peerUnreachableError(false, true, false, "b"); e.Code != kongproto.ErrCodeNotInDevices || !strings.HasPrefix(e.Message, "b was removed from your devices.") {
+		t.Fatalf("refusal for a removed device = %+v", e)
+	}
+	if e := peerUnreachableError(false, false, false, "b"); e.Code != kongproto.ErrCodeClientUnavailable {
+		t.Fatalf("refusal for an offline device = %+v", e)
+	}
+}
+
+// A device that was off when it was removed learns of it from the first
+// refusal: the refusing device sends its removed entry, and only a device's
+// own removed entry is taken.
+func TestRemovedDeviceLearnsItFromARefusal(t *testing.T) {
+	a := openDevicesTestServer(t, "a")
+	b := openDevicesTestServer(t, "b")
+	keyB := b.selfDeviceKey()
+	a.devicesList().add(keyB, "b", "macos", kongproto.DeviceAddedLink)
+	refusal := func() *kongproto.APIError {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		a.writeNotInDevices(rec, keyB)
+		var apiErr kongproto.APIError
+		if err := json.Unmarshal(rec.Body.Bytes(), &apiErr); err != nil || rec.Code != http.StatusForbidden || apiErr.Code != kongproto.ErrCodeNotInDevices {
+			t.Fatalf("refusal = %d %s, %v", rec.Code, rec.Body.String(), err)
+		}
+		return &apiErr
+	}
+	if e := refusal(); e.Removed != nil {
+		t.Fatalf("a device never removed got a removed entry: %+v", e.Removed)
+	}
+	if _, err := a.devicesList().remove(keyB); err != nil {
+		t.Fatal(err)
+	}
+	e := refusal()
+	if e.Removed == nil || !e.Removed.Removed || e.Removed.Key != keyB || !strings.Contains(e.Message, "removed this device") {
+		t.Fatalf("refusal of a removed device = %+v", e)
+	}
+	// Another device's removed entry is not taken from a refusal.
+	other := *e.Removed
+	other.Key = a.selfDeviceKey()
+	b.learnRemoval(&kongproto.APIError{Code: kongproto.ErrCodeNotInDevices, Status: 403, Removed: &other})
+	if b.devicesList().known(a.selfDeviceKey()) {
+		t.Fatal("b took another device's entry from a refusal")
+	}
+	b.learnRemoval(fmt.Errorf("dial: %w", e))
+	if !b.devicesList().selfRemoved() {
+		t.Fatal("b did not learn its removal from the refusal")
 	}
 }

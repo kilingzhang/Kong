@@ -230,6 +230,9 @@ type remoteExecDevice struct {
 	HostID string
 	Label  string
 	Self   bool
+	// Removed is set for a device this server keeps a record for that was
+	// removed from the user's devices.
+	Removed bool
 }
 
 func (d remoteExecDevice) name() string {
@@ -299,7 +302,7 @@ func (s *Server) remoteExecDevices() []remoteExecDevice {
 				if host.HostID == "" {
 					host.HostID = host.ID
 				}
-				devices = append(devices, remoteExecDevice{ID: host.ID, HostID: host.HostID, Label: host.Label})
+				devices = append(devices, remoteExecDevice{ID: host.ID, HostID: host.HostID, Label: host.Label, Removed: s.removedFromDevices(host)})
 			}
 		}
 	}

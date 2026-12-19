@@ -174,10 +174,19 @@ type DevicesListOutput struct {
 	Devices []DeviceEntry `json:"devices"`
 }
 
-// DevicesSyncInput carries a device's copy of the list to another device.
-// The reply is the receiver's list after the merge.
+// DevicesSyncInput carries a device's copy of the list to another device,
+// with the cards of the computers in it that the sender holds, so a device
+// can reach one it learns of from the list (docs/specs/devices.md 2.2).
 type DevicesSyncInput struct {
 	Devices []DeviceEntry `json:"devices"`
+	Cards   []NodeCard    `json:"cards,omitempty"`
+}
+
+// DevicesSyncOutput is the receiver's list after the merge and the cards it
+// holds, so the sender learns in the same round trip what it did not know.
+type DevicesSyncOutput struct {
+	DevicesListOutput
+	Cards []NodeCard `json:"cards,omitempty"`
 }
 
 // DevicesAddInput adds back a device the user's iCloud or Tailscale account

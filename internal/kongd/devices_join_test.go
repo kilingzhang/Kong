@@ -243,3 +243,53 @@ func TestSSHComputerJoinsWhenItFirstConnects(t *testing.T) {
 		t.Fatal("B came back after it was removed")
 	}
 }
+
+// A device that joined one of your devices is reachable from the others
+// too: the list sync carries the cards of the computers in the list, so B,
+// which never talked to C, keeps a record for it and runs a command on it
+// (docs/specs/devices.md 2.2 and section 8).
+func TestDeviceThatJoinedElsewhereIsReachableFromEveryDevice(t *testing.T) {
+	srvA, dirA, _ := startLinkedTestServer(t, daemonctl.Config{})
+	srvB, dirB, _ := startLinkedTestServer(t, daemonctl.Config{})
+	srvC, dirC, cardC := startLinkedTestServer(t, daemonctl.Config{})
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cliA, _ := waitConnectLocal(t, ctx, dirA, srvA.cfg.Endpoint)
+	defer cliA.Close(ctx)
+	cliB, _ := waitConnectLocal(t, ctx, dirB, srvB.cfg.Endpoint)
+	defer cliB.Close(ctx)
+	cliC, _ := waitConnectLocal(t, ctx, dirC, srvC.cfg.Endpoint)
+	defer cliC.Close(ctx)
+
+	joinA := func(cli *kongrpc.Client) {
+		t.Helper()
+		link, err := cliA.DevicesLink(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cli.DevicesJoin(ctx, kongproto.DevicesJoinInput{Link: link.Link}); err != nil {
+			t.Fatalf("join A: %v", err)
+		}
+	}
+	joinA(cliB)
+	joinA(cliC)
+
+	var recC string
+	waitFor(t, 5*time.Second, "B keeps a record for C", func() bool {
+		if _, member := srvB.devicesList().member(cardC.DeviceKey()); !member {
+			return false
+		}
+		recC = hostRecordFor(srvB, cardC.HostID)
+		return recC != ""
+	})
+	var peer *kongrpc.Client
+	waitFor(t, 15*time.Second, "B reaches C", func() bool {
+		var ok bool
+		peer, ok = srvB.transports.peerHub.PeerClient(recC)
+		return ok
+	})
+	var run kongproto.RemoteExecOutput
+	if err := peer.Call(ctx, remoteExecMethod, remoteExecCommandArgs("echo reached"), &run); err != nil || run.Stdout != "reached\n" {
+		t.Fatalf("B runs a command on C: %+v, %v", run, err)
+	}
+}

@@ -339,3 +339,44 @@ func TestReconcileICloudPeersPreservesUserSettings(t *testing.T) {
 		t.Fatalf("expected unrenamed iCloud peer to follow remote rename to Studio-New, got %+v", gotStudio)
 	}
 }
+
+// Two of the user's devices may share a name: saving the second keeps the
+// first, and each keeps its own key.
+func TestHostStoreKeepsTwoDevicesWithOneName(t *testing.T) {
+	hs := newHostStore(t.TempDir())
+	keyA, epA := testKeyEndpoint("a3")
+	keyB, epB := testKeyEndpoint("b4")
+	first, _, _, err := hs.put(kongproto.HostRecord{HostID: "mac-one", Label: "MacBook Pro", Endpoints: []string{epA}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, _, err := hs.put(kongproto.HostRecord{HostID: "mac-two", Label: "MacBook Pro", Endpoints: []string{epB}})
+	if err != nil {
+		t.Fatalf("a second device with the same name was refused: %v", err)
+	}
+	if first.ID == second.ID {
+		t.Fatalf("the second device replaced the first: %s", first.ID)
+	}
+	listed, err := hs.list()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := map[string]bool{}
+	for _, rec := range listed.Hosts {
+		keys[recordDeviceKey(rec)] = true
+	}
+	if !keys[keyA] || !keys[keyB] || len(listed.Hosts) != 2 {
+		t.Fatalf("records = %+v, want one for each key", listed.Hosts)
+	}
+	// A record without a key, such as one typed by its name, is still the
+	// same computer as the record of that name.
+	if _, _, _, err := hs.put(kongproto.HostRecord{Label: "build box", Endpoints: []string{"ssh://dev@build"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := hs.put(kongproto.HostRecord{Label: "Build Box", Endpoints: []string{"ssh://dev@build2"}}); err != nil {
+		t.Fatalf("an edit by name was refused: %v", err)
+	}
+	if listed, _ := hs.list(); len(listed.Hosts) != 3 {
+		t.Fatalf("an edit by name added a record: %+v", listed.Hosts)
+	}
+}

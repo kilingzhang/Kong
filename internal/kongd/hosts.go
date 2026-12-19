@@ -15,6 +15,14 @@ import (
 	"time"
 )
 
+// distinctDevices reports whether two records reach different devices by
+// their keys. Two of the user's devices may share a name, such as two
+// computers both called "MacBook Pro"; a name alone never makes them one.
+func distinctDevices(a, b kongproto.HostRecord) bool {
+	ka, kb := recordDeviceKey(a), recordDeviceKey(b)
+	return ka != "" && kb != "" && ka != kb
+}
+
 // recordDeviceKey returns the device key a record reaches its server by, or
 // "" for a server reached only by SSH.
 func recordDeviceKey(rec kongproto.HostRecord) string {
@@ -511,7 +519,7 @@ func (hs *hostStore) put(in kongproto.HostRecord) (kongproto.HostRecord, kongpro
 	}
 	if strings.TrimSpace(in.ID) == "" && trimmedLabel != "" {
 		for _, ex := range existingRecords {
-			if strings.ToLower(ex.Label) == trimmedLabel {
+			if strings.ToLower(ex.Label) == trimmedLabel && !distinctDevices(in, ex) {
 				in = mergeMatchedHostRecord(in, ex, false)
 				break
 			}
@@ -529,7 +537,7 @@ func (hs *hostStore) put(in kongproto.HostRecord) (kongproto.HostRecord, kongpro
 	}
 
 	for _, ex := range existingRecords {
-		if strings.EqualFold(ex.Label, norm.Label) && ex.ID != norm.ID {
+		if strings.EqualFold(ex.Label, norm.Label) && ex.ID != norm.ID && !distinctDevices(norm, ex) {
 			return kongproto.HostRecord{}, kongproto.HostsListOutput{}, false, fmt.Errorf("a host with label %q already exists", norm.Label)
 		}
 	}

@@ -3,6 +3,7 @@
 package kongd
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -98,13 +99,34 @@ func askRoadAllowed(p kongproto.Principal) bool {
 }
 
 // writeNotInDevices refuses a device that is not one of the user's devices,
-// naming this device so the app can say which one refused.
-func (s *Server) writeNotInDevices(w http.ResponseWriter) {
+// naming this device so the app can say which one refused. A device that
+// was removed gets its removed entry, so it learns of its removal.
+func (s *Server) writeNotInDevices(w http.ResponseWriter, key string) {
 	s.mu.Lock()
 	name := s.currentHostLabelLocked()
 	s.mu.Unlock()
-	writeJSON(w, http.StatusForbidden, kongproto.NewAPIError(kongproto.ErrCodeNotInDevices, http.StatusForbidden,
-		fmt.Sprintf("%s isn't one of your devices yet.", name)))
+	apiErr := kongproto.NewAPIError(kongproto.ErrCodeNotInDevices, http.StatusForbidden,
+		fmt.Sprintf("%s isn't one of your devices yet.", name))
+	if e, ok := s.devicesList().removedEntry(key); ok {
+		apiErr.Message = fmt.Sprintf("%s removed this device from your devices.", name)
+		apiErr.Removed = &e
+	}
+	writeJSON(w, http.StatusForbidden, apiErr)
+}
+
+// learnRemoval keeps this device's own removed entry from a refusal by a
+// device it dialed, one of the devices in its list.
+func (s *Server) learnRemoval(err error) {
+	var apiErr *kongproto.APIError
+	if s == nil || !errors.As(err, &apiErr) || apiErr.Code != kongproto.ErrCodeNotInDevices || apiErr.Removed == nil {
+		return
+	}
+	list := s.devicesList()
+	e := apiErr.Removed.Normalized()
+	if !e.Removed || e.Key != list.snapshot().Self {
+		return
+	}
+	list.merge([]kongproto.DeviceEntry{e})
 }
 
 // requestPrincipal names the caller of a management request for command
