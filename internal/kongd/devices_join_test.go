@@ -152,6 +152,10 @@ func TestRemovedDeviceLearnsItAndCanJoinAgain(t *testing.T) {
 		t.Fatal("A still holds the device it removed")
 	}
 
+	// A closes B's link once B has had time to hear of its removal
+	// (removedNoticeWait). A join sent before then can lose its connection
+	// when that link closes; a person sends it again.
+	time.Sleep(removedNoticeWait + time.Second)
 	join()
 	waitFor(t, 15*time.Second, "B is back in the devices", func() bool {
 		_, self := srvB.devicesList().member(cardB.DeviceKey())
