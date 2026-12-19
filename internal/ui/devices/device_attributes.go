@@ -55,7 +55,7 @@ func (d *Controller) renderDeviceAttributes(c *ui.Context, p kit.Palette, cardCo
 		kit.SettingsExpandCustomRow(c, "device-attributes-toggle-"+view.serverID, p, tx.DeviceAttributesTitle(), *open, func() { *open = !*open }, func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				ui.Text(c, tx.DeviceAttributesTitle()).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…")
-				if summary := deviceAttributeSummary(card); summary != "" {
+				if summary := kit.DeviceHardwareSummary(card); summary != "" {
 					ui.Text(c, summary).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
 				}
 			})
@@ -74,7 +74,7 @@ func deviceAttributeRows(tx locales.Messages, card *kongproto.NodeCard) [][2]str
 		hardware = *card.Hardware
 	}
 	rows := [][2]string{
-		{tx.DeviceAttributeOS(), formatDeviceAttributeOS(kit.FirstNonEmptyString(card.Capabilities.OS, card.Platform))},
+		{tx.DeviceAttributeOS(), kit.DeviceOSName(kit.FirstNonEmptyString(card.Capabilities.OS, card.Platform))},
 		{tx.DeviceAttributeArch(), card.Capabilities.Arch},
 		{tx.DeviceAttributeModel(), hardware.Model},
 		{tx.DeviceAttributeChip(), hardware.Chip},
@@ -87,41 +87,6 @@ func deviceAttributeRows(tx locales.Messages, card *kongproto.NodeCard) [][2]str
 		rows = append(rows, [2]string{tx.DeviceAttributeMemory(), kit.FormatDeviceMemory(hardware.MemoryBytes)})
 	}
 	return rows
-}
-
-func deviceAttributeSummary(card *kongproto.NodeCard) string {
-	identity := card.Capabilities.Arch
-	if card.Hardware != nil {
-		identity = kit.FirstNonEmptyString(card.Hardware.Chip, card.Hardware.Model, identity)
-	}
-	parts := []string{identity}
-	if card.Hardware != nil && card.Hardware.MemoryBytes > 0 {
-		parts = append(parts, kit.FormatDeviceMemory(card.Hardware.MemoryBytes))
-	}
-	parts = append(parts, formatDeviceAttributeOS(kit.FirstNonEmptyString(card.Capabilities.OS, card.Platform)))
-	summary := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part != "" {
-			summary = append(summary, part)
-		}
-	}
-	return strings.Join(summary, " · ")
-}
-
-func formatDeviceAttributeOS(raw string) string {
-	s := strings.TrimSpace(raw)
-	switch strings.ToLower(s) {
-	case "darwin", "macos":
-		return "macOS"
-	case "windows":
-		return "Windows"
-	case "linux":
-		return "Linux"
-	case "ios":
-		return "iOS"
-	default:
-		return s
-	}
 }
 
 func (d *Controller) renderDeviceAttributeGrid(c *ui.Context, p kit.Palette, tx locales.Messages, card *kongproto.NodeCard) {

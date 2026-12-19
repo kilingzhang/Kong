@@ -8,20 +8,24 @@ import (
 	"kong/locales"
 )
 
+// deviceName is a device's name in the filter and the picker: this device
+// by its own name, never "Local".
+func (s *Controller) deviceName(tx locales.Messages, serverID string) string {
+	if sum, ok := s.h.DeviceSummary(tx, kit.Palette{}, serverID); ok && sum.Name != "" {
+		return sum.Name
+	}
+	return kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), s.h.ServerLabel(serverID))
+}
 
 func (s *Controller) sidebarMachineScopeSummary(tx locales.Messages) (string, bool) {
 	count := len(s.search.MachineFilterIDs)
 	if count == 0 {
-		return tx.SidebarAllMachines(), false
+		return tx.SidebarAllDevices(), false
 	}
 	if count == 1 {
-		sid := s.h.SingleMachineFilterID()
-		if sid == kit.LocalServerID && s.h.IsDesktopPlatform() {
-			return tx.HostLocalLabel(), true
-		}
-		return s.h.ServerLabel(sid), true
+		return s.deviceName(tx, s.h.SingleMachineFilterID()), true
 	}
-	return tx.SidebarFilterMachineCount(count), true
+	return tx.SidebarFilterDeviceCount(count), true
 }
 
 func (s *Controller) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, m kit.UIMetrics, tx locales.Messages) {
@@ -33,7 +37,7 @@ func (s *Controller) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit
 	}
 	btn := ui.ButtonBase(c.Key("sidebar-machine-scope")).FillWidth().Height(kit.WorkspaceControlSize(c, 30)).
 		Shrink(0).Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
-		Label(tx.SidebarMachineScope(value))
+		Label(tx.SidebarShowChatsFromFmt(value))
 	switch {
 	case btn.Pressed():
 		btn.Background(p.Pressed)
@@ -44,7 +48,7 @@ func (s *Controller) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p kit
 	}
 	btn.Children(func() {
 		kit.SidebarMachineIcon.StandardView(c, tone).Shrink(0)
-		ui.Text(c, tx.SidebarMachine()).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(c, tx.SidebarShowChatsFrom()).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).SingleLine().Shrink(0)
 		ui.Text(c, value).FontSize(max(12, m.FontSize-0.5)).TextColor(tone).
 			Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
 		kit.RenderDisclosureChevron(c, 10, 0.75, 0, tones.Tertiary)
@@ -70,7 +74,7 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 	}
 	back.Children(func() {
 		kit.NavBackIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, tx.SidebarMachines()).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(c, tx.SidebarDevices()).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(0)
 		if filtered {
 			ui.Text(c, summary).FontSize(max(11.5, m.FontSize-1)).TextColor(p.Accent).
 				Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
@@ -133,9 +137,9 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 					s.h.ToggleMachineFilter(id)
 				})
 			}
-			option("", tx.SidebarAllMachines(), "")
+			option("", tx.SidebarAllDevices(), "")
 			if s.h.IsDesktopPlatform() {
-				option(kit.LocalServerID, tx.HostLocalLabel(), "")
+				option(kit.LocalServerID, s.deviceName(tx, kit.LocalServerID), "")
 			} else if s.h.HasIngressGatewayTarget() {
 				status := ""
 				ingressState := s.h.IngressPresenceState()
@@ -146,7 +150,7 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 				} else if !s.h.LocalServerConnected() {
 					status = kit.RemotePresenceShortStatusLabel(tx, ingressState)
 				}
-				option(kit.LocalServerID, s.h.ServerLabel(kit.LocalServerID), status)
+				option(kit.LocalServerID, s.deviceName(tx, kit.LocalServerID), status)
 			}
 			for _, rec := range s.h.RemoteHosts() {
 				status := ""
@@ -160,7 +164,7 @@ func (s *Controller) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p k
 				case !rec.Connected:
 					status = kit.RemotePresenceShortStatusLabel(tx, rec.PresenceState)
 				}
-				option(rec.ID, s.h.ServerLabel(rec.ID), status)
+				option(rec.ID, s.deviceName(tx, rec.ID), status)
 			}
 		})
 	})

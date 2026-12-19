@@ -1,6 +1,6 @@
 # Devices: One List, One Rule
 
-- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 11 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
+- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 12 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
 - **Domain**: Which devices are the user's, how a device is added and removed, what a device may do on another, and how the Devices settings present it on macOS, Windows, and iOS.
 - **Product link**: "another device you own" in [PRODUCT.md](../../PRODUCT.md): tasks run on any of the user's devices, and coordinating several Macs and phones must not feel disjointed.
 - **Related Specs**: [mesh-network.md](mesh-network.md) (identity, links, roads), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) (section 5 is replaced by this spec), [mobile-experience.md](mobile-experience.md), [bots.md](bots.md)
@@ -174,6 +174,11 @@ The arrows button keeps its dot: green when your devices are online, amber when 
 - An existing chat shows the same chip without the arrow; hovering it shows the device's status and hardware and **Open Device Page**.
 - When the chat's device is offline, a banner above the message box says "{device} is offline. Your message sends when it's back." with **Device Page**.
 - The sidebar labels a chat with its device's name only when that is not this device, in the quiet metadata color. Its filter reads **Show chats from**: All devices, then each device. Chats of every device appear in Recents.
+- On a phone, an open chat names its device in the title bar instead, where its chip would be hidden; a new chat names it only in the chip.
+- Run on Another Device is offered when one more of your devices is known (two on a phone, whose projects live on the computer it goes through). A device that cannot open the files at all is listed but cannot be picked; one that needs file access shows **Set Up** beside it, and the warning under the list waits for its answer.
+- A scheduled task picks the same way, from its **Runs on** field.
+- The banner says "sends when it's back" only for a chat that exists: its messages wait in the outbox. A new chat for an offline device shows the connection notice instead, since nothing would send it.
+- The hover card opens after the pointer rests on the chip for 350 ms and closes once it leaves both; a click keeps it open, and on touch a click opens it.
 
 ### 3.9 Another device's settings
 

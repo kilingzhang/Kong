@@ -71,7 +71,7 @@ func TestSessionsSayWhichComputerRunsTheAgentAndWhichHasTheFiles(t *testing.T) {
 		"sess-here":     {},
 		"sess-out":      {sent("build-box", here), tx.SessionDevicesTooltip("Codex", "build-box", here)},
 		"sess-own-copy": {sent("build-box", "build-box"), tx.SessionDevicesOwnCopy("Codex", "build-box")},
-		"@" + devicesLaptopNodeID + "/sess-laptop": {kit.SessionDevices{Files: "laptop"}, tx.SidebarMachineScope("laptop")},
+		"@" + devicesLaptopNodeID + "/sess-laptop": {kit.SessionDevices{Files: "laptop"}, tx.SessionDevicesOn("laptop")},
 		"@" + devicesLaptopNodeID + "/sess-both":   {sent("build-box", "laptop"), tx.SessionDevicesTooltip("Codex", "build-box", "laptop")},
 		"@" + devicesLaptopNodeID + "/sess-in":     {sent(here, "laptop"), tx.SessionDevicesTooltip("Codex", here, "laptop")},
 	}
@@ -96,7 +96,7 @@ func TestSessionsSayWhichComputerRunsTheAgentAndWhichHasTheFiles(t *testing.T) {
 func TestOpenSessionNamesItsComputers(t *testing.T) {
 	d := newDeviceTrio(t)
 	tx := d.a.msg()
-	both, laptop := tx.SessionDevicesTooltip("Codex", "build-box", "laptop"), tx.SidebarMachineScope("laptop")
+	both, laptop := tx.SessionDevicesTooltip("Codex", "build-box", "laptop"), tx.SessionDevicesOn("laptop")
 	// The sidebar with the other sessions takes the first 288 points.
 	shows := func(name string, top, bottom float32) bool {
 		return slices.ContainsFunc(d.tt.AccessAll(), func(el ui.AccessInfo) bool {

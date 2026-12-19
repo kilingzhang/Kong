@@ -187,6 +187,9 @@ func (w *Controller) resolvePhoneThreadNavMeta(c *ui.Context, tx locales.Message
 		}
 	}
 	hostLbl := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), w.host.MobileServerLabel(sid))
+	if meta.chatBlk != nil && meta.chatBlk.Kind == kit.BlockKindAgentChat && meta.chatBlk.SessionID == "" {
+		hostLbl = "" // a new chat's chip under the message box names its device
+	}
 	if hasSess {
 		if devices := w.host.SessionDevices(tx, sess); devices.Sent() {
 			meta.devices, hostLbl = devices, ""

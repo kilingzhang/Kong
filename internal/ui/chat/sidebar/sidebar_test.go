@@ -31,16 +31,17 @@ func (r testSessionDragRef) SidebarDragIdentity() (string, string) {
 
 type testHost struct {
 	Host
-	bots        *agentchat.BotsController
-	botCalls    []string
-	botPlaces   agentchat.BotPlaces
-	sessions    []agentproto.Session
-	projects    []agentproto.Project
-	offline     map[string]bool
-	pending     map[string]int
-	groups      map[string]string
-	unpinnedIDs []string
-	unreadCalls []struct {
+	bots            *agentchat.BotsController
+	botCalls        []string
+	botPlaces       agentchat.BotPlaces
+	sessions        []agentproto.Session
+	projects        []agentproto.Project
+	offline         map[string]bool
+	deviceSummaries map[string]kit.DeviceSummary
+	pending         map[string]int
+	groups          map[string]string
+	unpinnedIDs     []string
+	unreadCalls     []struct {
 		id     string
 		unread bool
 	}
@@ -304,6 +305,14 @@ func (h *testHost) SessionMatchesQuery(sess agentproto.Session, _ agentproto.Pro
 	q := strings.ToLower(strings.TrimSpace(query))
 	return q == "" || strings.Contains(strings.ToLower(sess.Title), q)
 }
+func (h *testHost) DeviceSummary(_ locales.Messages, p kit.Palette, serverID string) (kit.DeviceSummary, bool) {
+	if h.deviceSummaries == nil {
+		return kit.DeviceSummary{}, false
+	}
+	sum, ok := h.deviceSummaries[serverID]
+	return sum, ok
+}
+
 func (h *testHost) IsRemoteHostConfirmedOffline(serverID string) bool {
 	return h.offline[serverID]
 }

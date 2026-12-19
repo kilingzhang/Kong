@@ -237,6 +237,9 @@ type Host interface {
 	SessionDevices(tx locales.Messages, sess agentproto.Session) kit.SessionDevices
 	RemoteHosts() []RemoteHostInfo
 	IsRemoteHostConfirmedOffline(serverID string) bool
+	// DeviceSummary is one of the user's devices by the server ID requests
+	// go to; false when it is not one of them.
+	DeviceSummary(tx locales.Messages, p kit.Palette, serverID string) (kit.DeviceSummary, bool)
 
 	ActiveSidebarSessionID() string
 	PaletteCacheKey() (windowCount, blockCount int, activeWinID, activeBlkID, activeSessID string)

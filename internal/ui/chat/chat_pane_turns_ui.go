@@ -4,8 +4,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
-	"kong/internal/client/gateway"
-	"kong/internal/pathfmt"
 	approvalsui "kong/internal/ui/chat/approvals"
 	companionui "kong/internal/ui/chat/companion"
 	worktreeui "kong/internal/ui/chat/worktree"
@@ -235,22 +233,6 @@ func (a *Controller) renderChatPaneTopStrips(c *ui.Context, rc *chatPaneRenderCt
 	p, tones, tx := rc.P, rc.Tones, rc.Tx
 	blk, sv, sess, lane := rc.Blk, rc.Sv, rc.Sess, rc.lane
 	sidePad, colMaxW := rc.sidePad, rc.ColMaxW
-	ownerSID, _ := kit.SplitServerEntityID(sess.ID)
-	if (ownerSID == "" || ownerSID == gateway.LocalServerID) && strings.TrimSpace(blk.ServerID) != "" {
-		ownerSID = pathfmt.NormalizeServerID(blk.ServerID)
-	}
-	rc.Pv.hostStripVisible = a.Host.RenderChatHostOfflineStrip(c, ChatHostOfflineStripOpts{
-		Palette:       p,
-		Tx:            tx,
-		CardBorder:    tones.CardBorder,
-		TextSecondary: tones.Secondary,
-		BlockID:       blk.ID,
-		ServerID:      ownerSID,
-		SidePad:       sidePad,
-		InsetStart:    lane.InsetStart,
-		InsetEnd:      lane.InsetEnd,
-		ColMaxW:       colMaxW,
-	})
 	if sess.Lineage.ForkedFromID != "" {
 		ui.Row(c.Key("chat-fork-context-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
 			Padding(8, sidePad+lane.InsetEnd, 2, sidePad+lane.InsetStart).Children(func() {

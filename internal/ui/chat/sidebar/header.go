@@ -327,17 +327,17 @@ func (s *Controller) renderSidebarHeaderActionButtons(c *ui.Context, headerRow u
 			machineFiltered := machineCount > 0
 			if machineFiltered {
 				if machineCount == 1 {
-					machine := s.h.ServerLabel(s.h.SingleMachineFilterID())
+					machine := s.deviceName(tx, s.h.SingleMachineFilterID())
 					if len(s.search.ProjectFilterIDs) == 0 {
-						filterLabel = tx.SidebarMachineFilterActive(machine)
+						filterLabel = tx.SidebarShowingChatsFrom(machine)
 					} else {
 						filterLabel += " · " + machine
 					}
 				} else {
 					if len(s.search.ProjectFilterIDs) == 0 {
-						filterLabel = tx.SidebarMachineFilterMulti(strconv.Itoa(machineCount))
+						filterLabel = tx.SidebarShowingChatsFromCount(machineCount)
 					} else {
-						filterLabel += " · " + tx.SidebarFilterMachineCount(machineCount)
+						filterLabel += " · " + tx.SidebarFilterDeviceCount(machineCount)
 					}
 				}
 			}
@@ -440,9 +440,9 @@ func (s *Controller) renderSidebarFilterScopeChip(c *ui.Context, p kit.Palette, 
 	var scope []string
 	switch count := len(s.search.MachineFilterIDs); {
 	case count == 1:
-		scope = append(scope, s.h.ServerLabel(s.h.SingleMachineFilterID()))
+		scope = append(scope, s.deviceName(tx, s.h.SingleMachineFilterID()))
 	case count > 1:
-		scope = append(scope, tx.SidebarFilterMachineCount(count))
+		scope = append(scope, tx.SidebarFilterDeviceCount(count))
 	}
 	switch count := len(s.search.ProjectFilterIDs); {
 	case count == 1 && len(projects) == 1:

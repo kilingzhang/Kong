@@ -411,7 +411,6 @@ func (w *Controller) renderLeafHeaderTitleRow(c *ui.Context, hc *leafHeaderCtx, 
 				w.host.OpenQuickPalette(false)
 				c.Services().Invalidate()
 			})
-			w.renderHeaderSessionDevices(c, hc)
 		} else if blk.Kind == kit.BlockKindGitChanges || blk.SessionID != "" {
 			hdrIcon := w.BlockIcon(blk)
 			hdrIcon.StandardView(c, hdrIconColor).Shrink(0)

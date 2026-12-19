@@ -67,16 +67,93 @@ func DevicePlacementLabels(cards []kongproto.NodeCard, selected []string) []stri
 }
 
 type DevicePlacementOptions struct {
-	HostLabel           string
-	Cards               func() []kongproto.NodeCard
-	Disabled            bool
-	HideLocalDevice     bool
-	LocalHostID         string // Real host ID of the machine running this UI; never offered as a remote target.
-	OnOpenFSKitSettings func(serverID string)
-	OnRefreshDevices    func()
+	// HostLabel is the name of the device with the project's files.
+	HostLabel string
+	Cards     func() []kongproto.NodeCard
+	// Online reports whether a device, by its host ID, can take the chat
+	// now; nil lists every device with a card.
+	Online          func(hostID string) bool
+	Disabled        bool
+	HideLocalDevice bool
+	LocalHostID     string // Real host ID of the machine running this UI; never offered as a remote target.
+	// OnSetUp asks a device for the file access it lacks.
+	OnSetUp          func(serverID string)
+	OnRefreshDevices func()
 }
 
-func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState, options DevicePlacementOptions) {
+// DevicePlacementRunner is where the chat runs when that is not the
+// project's device, for the chip: "on {device}", or Kong's pick; "" while
+// the project's device runs it.
+func DevicePlacementRunner(tx locales.Messages, state *DevicePlacementState, cards []kongproto.NodeCard) string {
+	if state.Requirements != nil {
+		return tx.ChatChipOnKongPicks()
+	}
+	target := strings.TrimSpace(state.TargetServerID)
+	if target == "" {
+		return ""
+	}
+	return tx.ChatChipOn(FirstNonEmptyString(devicePlacementCardLabel(cards, target, ""), target))
+}
+
+// RenderDevicePlacementNoMatch says that no online device has the labels
+// the chat asked for.
+func RenderDevicePlacementNoMatch(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState) {
+	if state.NoMatch {
+		ui.Text(c.Key(key+"-no-match"), tx.DevicePlacementNoMatch()).FillWidth().FontSize(12).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
+	}
+}
+
+// RenderDevicePlacementField is Run on Another Device as a form field, for
+// a scheduled task: a pop-up button that names the device that runs it and
+// opens the panel.
+func RenderDevicePlacementField(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState, options DevicePlacementOptions) {
+	label := FirstDisplayHostLabelOr(tx.DevicePlacementThisDevice(), options.HostLabel)
+	switch {
+	case state.Requirements != nil:
+		label = tx.RunElsewhereKongPicks()
+	case state.Target() != "":
+		var cards []kongproto.NodeCard
+		if options.Cards != nil {
+			cards = options.Cards()
+		}
+		label = FirstNonEmptyString(devicePlacementCardLabel(cards, state.Target(), ""), state.Target())
+	}
+	t := c.Theme()
+	_, _, _, _, _, _, segmentColor, _ := SettingsSurfacesFor(t)
+	fill := segmentColor
+	if t.Dark {
+		fill = t.Background.Mix(ui.Hex("#ffffff"), .08)
+	}
+	b := ui.ButtonBase(c.Key(key+"-field")).Role(ui.RolePopUpButton).Label(tx.RunElsewhereRunsOn()+": "+label).
+		Disabled(options.Disabled).Expanded(state.Open).
+		Height(WorkspaceControlSize(c, 26)).Padding(0, 9, 0, 11).Gap(6).Radius(7).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(180).Border(1, t.Text.Alpha(.12))
+	switch {
+	case b.Pressed():
+		fill = fill.Mix(t.Text, .07)
+	case TouchHover(c, b):
+		fill = fill.Mix(t.Text, .035)
+	}
+	b.Background(fill)
+	ApplyHoverColorTransition(c, b)
+	b.Children(func() {
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1)
+		ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
+			ChevronUpDown.StandardView(c, t.TextMuted)
+		})
+	})
+	b.OnClick(func() {
+		PlayTouchHapticSelection(c)
+		state.Open = !state.Open
+	})
+	RenderDevicePlacementPanel(c, key, p, tx, state, b, options)
+}
+
+// RenderDevicePlacementPanel is Run on Another Device, anchored to the
+// chat's chip while state.Open: the project's device, every other online
+// device with its hardware, and Let Kong Pick by labels
+// (docs/specs/devices.md 3.8).
+func RenderDevicePlacementPanel(c *ui.Context, key string, p Palette, tx locales.Messages, state *DevicePlacementState, anchor ui.Element, options DevicePlacementOptions) {
 	disabled := options.Disabled
 	localHostID := strings.TrimSpace(options.LocalHostID)
 	// A target saved before local cards were filtered must fall back to this device.
@@ -84,90 +161,33 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 		state.TargetServerID = ""
 		state.WorkspaceAttachMode = ""
 	}
-	label := tx.DevicePlacementThisDevice()
-	resolved := ""
-	if options.Cards != nil {
-		lookupHost := state.hostID
-		if strings.TrimSpace(state.TargetServerID) != "" {
-			lookupHost = state.TargetServerID
-		}
-		resolved = devicePlacementCardLabel(options.Cards(), lookupHost, options.HostLabel)
-		if resolved == "" && strings.TrimSpace(state.TargetServerID) != "" {
-			resolved = state.TargetServerID
-		}
-	}
-	if resolved == "" {
-		resolved = DisplayHostLabel(options.HostLabel)
-	}
-	if strings.EqualFold(resolved, tx.DevicesUnnamed()) || strings.EqualFold(resolved, tx.GatewayIngressTitle()) {
-		resolved = ""
-	}
-	if resolved != "" {
-		label = resolved
-	} else if options.HideLocalDevice {
-		label = tx.DevicePlacementAutomatic()
-	}
-	if state.Requirements != nil {
-		label = tx.DevicePlacementAutomatic()
-	}
-	pillH := max(float32(30), WorkspaceControlSize(c, 28))
-	anchor := ui.ButtonBase(c.Key(key+"-open")).Height(pillH).Padding(0, 12).Radius(pillH/2).Gap(6).
-		AlignItems(ui.Center).Justify(ui.Center).KeepFocus().
-		Background(p.SurfaceSubtle).Border(0.5, p.Border).
-		Label(tx.DevicePlacementTitle() + ": " + label).Disabled(disabled)
-	if anchor.Pressed() {
-		anchor.Background(p.Pressed)
-	} else if TouchHover(c, anchor) {
-		anchor.Background(p.Hover)
-	}
-	anchor.Children(func() {
-		SidebarMachineIcon.DrawView(c, 13, p.Muted, 0, true).Shrink(0)
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(220)
-		WSChevronDownIcon.DrawView(c, 10, p.Muted, 0, true).Shrink(0)
-	})
-	anchor.OnClick(func() {
-		PlayTouchHapticSelection(c)
-		state.Open = !state.Open
-		state.NoMatch = false
-	})
-	if state.NoMatch && !disabled {
-		ui.Text(c.Key(key+"-no-match"), tx.DevicePlacementNoMatch()).FillWidth().FontSize(12).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
-	}
 	PhonePopoverOrSheet(c, anchor, PhonePopoverSheetOpts{
-		Key: key, Open: &state.Open, Title: tx.DevicePlacementTitle(), SheetBg: p.SurfaceRaised, BorderCol: p.Border,
+		Key: key, Open: &state.Open, Title: tx.RunElsewhereTitle(), SheetBg: p.SurfaceRaised, BorderCol: p.Border,
 		DragHeaderHeight: 56,
 	}, func(panel ui.Element, sheet bool) {
 		if !sheet {
-			panel.Width(400).Padding(16, 16).Radius(14).Background(p.SurfaceRaised).Border(1, p.Border).
-				AttachTo(anchor, ui.AnchorBottom, ui.AnchorTop).Margin(6, 0, 0, 0)
+			panel.Width(380).Padding(14, 14).Radius(14).Background(p.SurfaceRaised).Border(1, p.Border).
+				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.18)).
+				AttachTo(anchor, ui.AnchorBottomStart, ui.AnchorTopStart).AttachEdgeMargin(6)
 		}
-		ui.Column(c).FillWidth().Gap(0).Children(func() {
-			ui.Text(c, tx.DevicePlacementTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-			ui.Text(c, tx.DevicePlacementSubtitle()).FontSize(11.5).TextColor(p.Muted).Margin(3, 0, 0, 0)
-
-			automatic := state.Requirements != nil
-			ui.Row(c).FillWidth().Margin(14, 0, 0, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tx.DevicePlacementAutomatic()).FontSize(13).FontWeight(500).TextColor(p.Text)
-					ui.Text(c, tx.DevicePlacementAutomaticHint()).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
-				})
-				SettingsSwitchKeyed(c.Key(key+"-automatic"), &automatic).Label(tx.DevicePlacementAutomatic()).Disabled(disabled).OnChange(func() {
-					if automatic {
-						state.Requirements = &kongproto.DeviceRequirements{}
-					} else {
-						state.Requirements = nil
-					}
-				})
-			})
-			SettingsRule(c, p)
-
-			var cards []kongproto.NodeCard
-			if options.Cards != nil {
-				cards = options.Cards()
-			}
-			if state.Requirements != nil {
-				placementScroll(c, key+"-scroll").MaxHeight(240).Margin(12, 0, 0, 0).Children(func() {
-					ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Text(c, tx.RunElsewhereTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).Margin(0, 0, 8, 2).Role(ui.RoleHeading)
+		var cards []kongproto.NodeCard
+		if options.Cards != nil {
+			cards = options.Cards()
+		}
+		choices := devicePlacementChoices(tx, state, cards, options)
+		placementScroll(c, key+"-scroll").MaxHeight(360).Children(func() {
+			ui.Column(c.Key(key + "-choices")).FillWidth().Gap(2).Children(func() {
+				for index := range choices {
+					renderDevicePlacementChoice(c, key, p, tx, choices[index], state, options)
+				}
+				if len(choices) < 2 {
+					ui.Text(c, tx.RunElsewhereNoOthers()).FontSize(11.5).TextColor(p.Muted).Margin(2, 8, 4, 8)
+				}
+				pick := devicePlacementChoice{pick: true, label: tx.RunElsewhereLetKongPick(), detail: tx.RunElsewhereLetKongPickHint(), selected: state.Requirements != nil}
+				renderDevicePlacementChoice(c, key, p, tx, pick, state, options)
+				if state.Requirements != nil {
+					ui.Column(c.Key(key+"-requirements")).FillWidth().Gap(10).Padding(6, 8, 4, 36).Children(func() {
 						renderDeviceRequirements(c, key, p, tx, state.Requirements, cards, disabled)
 						ui.Button(c.Key(key+"-hardware"), tx.DevicePlacementHardware()).Expanded(state.hardwareOpen).Disabled(disabled).OnClick(func() {
 							state.hardwareOpen = !state.hardwareOpen
@@ -176,51 +196,23 @@ func RenderDevicePlacement(c *ui.Context, key string, p Palette, tx locales.Mess
 							renderDeviceHardwareFilters(c, key, p, tx, state.Requirements, cards, disabled)
 						}
 					})
-				})
-			} else {
-				choices := devicePlacementChoices(tx, p, state, cards, options)
-				ui.Text(c, tx.DevicePlacementChooseDevice()).FontSize(11).FontWeight(600).TextColor(p.Muted).Margin(12, 2, 6, 0)
-				if len(choices) == 0 {
-					ui.Text(c, tx.DevicePlacementNoRemoteDevices()).FontSize(12).TextColor(p.Muted)
-				} else {
-					placementScroll(c, key+"-scroll").MaxHeight(160).Children(func() {
-						ui.Column(c.Key(key + "-choices")).FillWidth().Gap(6).Children(func() {
-							for index := range choices {
-								choice := choices[index]
-								choiceKey := key + "-choice-" + choice.serverID
-								if choice.serverID == "" {
-									choiceKey = key + "-choice-default"
-								}
-								renderDevicePlacementChoice(c, choiceKey, p, choice, disabled, func() {
-									state.TargetServerID = choice.serverID
-									state.MountSetupErr = ""
-									if choice.serverID == "" {
-										state.WorkspaceAttachMode = ""
-									} else {
-										state.WorkspaceAttachMode = kongproto.WorkspaceAttachModeAttach
-									}
-								})
-							}
-						})
-					})
-					if card := selectedRemotePlacementCard(choices); card != nil {
-						renderDevicePlacementWarning(c, key, p, tx, card, options, placementWarningState{
-							disabled:  disabled,
-							setupBusy: state.MountSetupBusy,
-							setupErr:  state.MountSetupErr,
-						})
-					}
 				}
+			})
+		})
+		if card := selectedRemotePlacementCard(choices); card != nil {
+			renderDevicePlacementWarning(c, key, p, tx, card, options, placementWarningState{
+				disabled:  disabled,
+				setupBusy: state.MountSetupBusy,
+				setupErr:  state.MountSetupErr,
+			})
+		}
+		ui.Row(c.Key(key+"-footer")).FillWidth().Margin(10, 0, 0, 0).Children(func() {
+			if sheet {
+				SettingsPrimaryButton(c, key+"-done", p, tx.DevicePlacementDone()).FillWidth().Height(32).OnClick(func() { state.Open = false })
+				return
 			}
-
-			ui.Row(c.Key(key+"-footer")).FillWidth().Margin(12, 0, 0, 0).Children(func() {
-				if sheet {
-					SettingsPrimaryButton(c, key+"-done", p, tx.DevicePlacementDone()).FillWidth().Height(32).OnClick(func() { state.Open = false })
-					return
-				}
-				ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-					SettingsButton(c, key+"-done", p, tx.DevicePlacementDone()).MinWidth(64).OnClick(func() { state.Open = false })
-				})
+			ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+				SettingsButton(c, key+"-done", p, tx.DevicePlacementDone()).MinWidth(64).OnClick(func() { state.Open = false })
 			})
 		})
 	})
@@ -239,38 +231,37 @@ func placementScroll(c *ui.Context, key string) ui.Element {
 }
 
 type devicePlacementChoice struct {
-	serverID    string
-	label       string
-	detail      string
-	detailColor ui.Color
-	local       bool
-	selected    bool
-	card        *kongproto.NodeCard
+	serverID string
+	label    string
+	detail   string
+	local    bool
+	selected bool
+	// pick is Let Kong Pick.
+	pick bool
+	// needsAccess marks a device that needs file access first, which Set Up
+	// asks it for; blocked one that cannot open the project's files at all.
+	needsAccess, blocked bool
+	card                 *kongproto.NodeCard
 }
 
-func devicePlacementChoices(tx locales.Messages, p Palette, state *DevicePlacementState, cards []kongproto.NodeCard, options DevicePlacementOptions) []devicePlacementChoice {
+func devicePlacementChoices(tx locales.Messages, state *DevicePlacementState, cards []kongproto.NodeCard, options DevicePlacementOptions) []devicePlacementChoice {
 	localHostID := strings.TrimSpace(options.LocalHostID)
 	hostID := strings.TrimSpace(state.hostID)
 	baseCard := devicePlacementCardByHostID(cards, hostID)
 	baseLocal := hostID == "" || strings.EqualFold(hostID, LocalServerID) || (localHostID != "" && strings.EqualFold(hostID, localHostID))
+	// A phone has no projects of its own: its "local" device is the
+	// computer it goes through, named by HostLabel.
+	thisDevice := baseLocal && !options.HideLocalDevice
 	baseLabel := tx.DevicePlacementThisDevice()
-	baseDetail := tx.DevicePlacementLocalHint()
-	baseColor := p.Muted
-	if !baseLocal {
-		baseLabel = FirstDisplayHostLabelOr(options.HostLabel, devicePlacementCardLabel(cards, hostID, options.HostLabel), hostID)
-		baseDetail = tx.DevicePlacementProjectHostHint()
-	}
-	if baseLabel == "" {
-		baseLabel = tx.DevicePlacementThisDevice()
+	if !thisDevice {
+		baseLabel = FirstDisplayHostLabelOr(tx.DevicesUnnamed(), placementHostLabel(tx, options.HostLabel), devicePlacementCardLabel(cards, hostID, options.HostLabel))
 	}
 
 	choices := make([]devicePlacementChoice, 0, len(cards)+1)
-	if !options.HideLocalDevice || !baseLocal {
-		choices = append(choices, devicePlacementChoice{
-			label: baseLabel, detail: baseDetail, detailColor: baseColor, local: baseLocal,
-			selected: strings.TrimSpace(state.TargetServerID) == "", card: baseCard,
-		})
-	}
+	choices = append(choices, devicePlacementChoice{
+		label: baseLabel, detail: tx.RunElsewhereFilesHere(), local: thisDevice,
+		selected: state.Requirements == nil && strings.TrimSpace(state.TargetServerID) == "", card: baseCard,
+	})
 	for index := range cards {
 		card := &cards[index]
 		hid := strings.TrimSpace(card.HostID)
@@ -278,18 +269,40 @@ func devicePlacementChoices(tx locales.Messages, p Palette, state *DevicePlaceme
 			(localHostID != "" && strings.EqualFold(hid, localHostID)) {
 			continue
 		}
-		label := FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname, hid)
-		if baseLocal && options.HostLabel != "" && strings.EqualFold(label, DisplayHostLabel(options.HostLabel)) {
+		if options.Online != nil && !options.Online(hid) {
 			continue
 		}
-		detail, detailColor := devicePlacementCardStatus(tx, p, card)
-		choices = append(choices, devicePlacementChoice{
-			serverID: hid, label: label, detail: detail, detailColor: detailColor,
-			selected: strings.EqualFold(hid, strings.TrimSpace(state.TargetServerID)), card: card,
-		})
+		label := FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname, hid)
+		// Without a card of its own, the project's device is known by name only.
+		if baseCard == nil && options.HostLabel != "" && strings.EqualFold(label, DisplayHostLabel(options.HostLabel)) {
+			continue
+		}
+		choice := devicePlacementChoice{
+			serverID: hid, label: label, detail: DeviceHardwareSummary(card),
+			selected: state.Requirements == nil && strings.EqualFold(hid, strings.TrimSpace(state.TargetServerID)), card: card,
+		}
+		switch status := strings.TrimSpace(card.Capabilities.AttachedWorkspaceStatus); {
+		case card.Capabilities.SupportsAttachedWorkspace, status == "", status == kongproto.AttachedWorkspaceStatusReady:
+		case status == kongproto.AttachedWorkspaceStatusFSKitDisabled,
+			status == kongproto.AttachedWorkspaceStatusWinFspMissing && strings.EqualFold(card.Capabilities.OS, "windows"):
+			choice.needsAccess = true
+		default:
+			choice.blocked = true
+			choice.detail = attachedWorkspaceStatusLabel(tx, status)
+		}
+		choices = append(choices, choice)
 	}
-
 	return choices
+}
+
+// placementHostLabel is a device name worth showing: not a placeholder
+// such as "Unnamed device".
+func placementHostLabel(tx locales.Messages, label string) string {
+	shown := DisplayHostLabel(label)
+	if strings.EqualFold(shown, tx.DevicesUnnamed()) || strings.EqualFold(shown, tx.GatewayIngressTitle()) {
+		return ""
+	}
+	return label
 }
 
 func selectedRemotePlacementCard(choices []devicePlacementChoice) *kongproto.NodeCard {
@@ -301,44 +314,84 @@ func selectedRemotePlacementCard(choices []devicePlacementChoice) *kongproto.Nod
 	return nil
 }
 
-func renderDevicePlacementChoice(c *ui.Context, key string, p Palette, choice devicePlacementChoice, disabled bool, onSelect func()) {
+func renderDevicePlacementChoice(c *ui.Context, key string, p Palette, tx locales.Messages, choice devicePlacementChoice, state *DevicePlacementState, options DevicePlacementOptions) {
 	dark := c.Theme().Dark
-	row := ui.ButtonBase(c.Key(key)).FillWidth().MinHeight(44).Padding(6, 8).Radius(9).
-		Gap(10).AlignItems(ui.Center).KeepFocus().Disabled(disabled).Label(choice.label)
-	if choice.selected {
-		row.Background(p.Accent.Alpha(MapBoolFloat(dark, 0.16, 0.08)))
-	} else {
-		row.Background(ui.RGBA(0, 0, 0, 0))
-	}
+	disabled := options.Disabled
+	rowKey := key + "-choice-" + choice.serverID
 	switch {
-	case row.Pressed() && choice.selected:
-		row.Background(p.Accent.Alpha(MapBoolFloat(dark, 0.22, 0.13)))
-	case row.Pressed():
-		row.Background(p.Pressed)
-	case TouchHover(c, row) && choice.selected:
-		row.Background(p.Accent.Alpha(MapBoolFloat(dark, 0.19, 0.11)))
-	case TouchHover(c, row):
-		row.Background(p.Hover)
+	case choice.pick:
+		rowKey = key + "-choice-pick"
+	case choice.serverID == "":
+		rowKey = key + "-choice-default"
 	}
-	ApplyHoverColorTransition(c, row)
-	ApplyTouchPressScale(c, row, 0.985, c.Preferences().ReduceMotion)
-	row.Children(func() {
-		iconColor := p.Muted
-		if choice.selected {
-			iconColor = p.Accent
+	// The row is a pick button with Set Up beside it, never inside it: a
+	// button in a button is neither reachable nor clickable on its own.
+	wrap := ui.Row(c.Key(rowKey+"-wrap")).FillWidth().Radius(9).AlignItems(ui.Center).Padding(0, 8, 0, 0)
+	if choice.blocked {
+		wrap.Opacity(0.55)
+	}
+	ApplyHoverColorTransition(c, wrap)
+	var row ui.Element
+	wrap.Children(func() {
+		row = ui.ButtonBase(c.Key(rowKey)).Grow(1).MinWidth(0).MinHeight(44).Padding(6, 0, 6, 8).
+			Gap(10).AlignItems(ui.Center).KeepFocus().Disabled(disabled || choice.blocked).
+			Label(choice.label).AccessSelected(choice.selected)
+		switch {
+		case row.Pressed() && choice.selected:
+			wrap.Background(p.Accent.Alpha(MapBoolFloat(dark, 0.22, 0.13)))
+		case row.Pressed():
+			wrap.Background(p.Pressed)
+		case TouchHover(c, row) && choice.selected:
+			wrap.Background(p.Accent.Alpha(MapBoolFloat(dark, 0.19, 0.11)))
+		case choice.selected:
+			wrap.Background(p.Accent.Alpha(MapBoolFloat(dark, 0.16, 0.08)))
+		case TouchHover(c, row) && !choice.blocked:
+			wrap.Background(p.Hover)
 		}
-		ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
-			icon := SidebarMachineIcon
-			if choice.local {
-				icon = WSDeviceIcon
+		ApplyTouchPressScale(c, row, 0.985, c.Preferences().ReduceMotion)
+		row.Children(func() {
+			iconColor := p.Muted
+			if choice.selected {
+				iconColor = p.Accent
 			}
-			icon.DrawView(c, 15, iconColor, 0, true).Shrink(0)
+			ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
+				icon := SidebarMachineIcon
+				switch {
+				case choice.pick:
+					icon = AgentBoltOutlineIcon
+				case choice.local:
+					icon = WSDeviceIcon
+				}
+				icon.DrawView(c, 15, iconColor, 0, true).Shrink(0)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, choice.label).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+				detail, detailColor := choice.detail, p.Muted
+				switch {
+				case choice.needsAccess:
+					detail, detailColor = tx.RunElsewhereNeedsAccess(), p.Warning
+				case choice.blocked:
+					detailColor = p.Warning
+				}
+				if detail != "" {
+					ui.Text(c, detail).FontSize(11.5).TextColor(detailColor).SingleLine().Ellipsis("…")
+				}
+			})
 		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, choice.label).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-			ui.Text(c, choice.detail).FontSize(11.5).TextColor(choice.detailColor).SingleLine().Ellipsis("…")
-		})
-		ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
+		if choice.needsAccess && options.OnSetUp != nil {
+			sid := choice.serverID
+			SettingsButton(c, rowKey+"-set-up", p, tx.RunElsewhereSetUp()).Shrink(0).Margin(0, 0, 0, 8).
+				Disabled(disabled || state.MountSetupBusy).OnClick(func() {
+				PlayTouchHapticSelection(c)
+				state.MountSetupErr = ""
+				state.NoMatch = false
+				state.Requirements = nil
+				state.TargetServerID = sid
+				state.WorkspaceAttachMode = kongproto.WorkspaceAttachModeAttach
+				options.OnSetUp(sid)
+			})
+		}
+		ui.Box(c).Size(16, 16).Center().Shrink(0).Margin(0, 0, 0, 8).Children(func() {
 			if choice.selected {
 				CheckIcon.StandardView(c, p.Accent)
 			}
@@ -346,7 +399,22 @@ func renderDevicePlacementChoice(c *ui.Context, key string, p Palette, choice de
 	})
 	row.OnClick(func() {
 		PlayTouchHapticSelection(c)
-		onSelect()
+		state.MountSetupErr = ""
+		state.NoMatch = false
+		switch {
+		case choice.pick:
+			if state.Requirements == nil {
+				state.Requirements = &kongproto.DeviceRequirements{}
+			}
+			state.TargetServerID, state.WorkspaceAttachMode = "", ""
+		case choice.serverID == "":
+			state.Requirements = nil
+			state.TargetServerID, state.WorkspaceAttachMode = "", ""
+		default:
+			state.Requirements = nil
+			state.TargetServerID = choice.serverID
+			state.WorkspaceAttachMode = kongproto.WorkspaceAttachModeAttach
+		}
 	})
 }
 
@@ -359,6 +427,8 @@ type placementWarningState struct {
 	setupErr  string
 }
 
+// renderDevicePlacementWarning explains why the picked device cannot open
+// the project's files yet, and checks again after Set Up.
 func renderDevicePlacementWarning(c *ui.Context, key string, p Palette, tx locales.Messages, card *kongproto.NodeCard, options DevicePlacementOptions, state placementWarningState) {
 	disabled, setupErr := state.disabled, state.setupErr
 	status := strings.TrimSpace(card.Capabilities.AttachedWorkspaceStatus)
@@ -377,27 +447,11 @@ func renderDevicePlacementWarning(c *ui.Context, key string, p Palette, tx local
 	default:
 		refresh = false
 	}
-	ui.Column(c.Key(key+"-warning")).FillWidth().Padding(8, 9).Radius(9).Gap(7).Margin(10, 0, 0, 0).
+	ui.Column(c.Key(key+"-warning")).FillWidth().Padding(8, 9).Radius(9).Gap(7).Margin(8, 0, 0, 0).
 		Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.22)).Children(func() {
 		ui.Text(c, detail).FontSize(11.5).TextColor(p.Warning)
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Wrap().Children(func() {
-			installWinFsp := status == kongproto.AttachedWorkspaceStatusWinFspMissing && strings.EqualFold(card.Capabilities.OS, "windows")
 			devName := FirstDisplayHostLabel(card.Label, card.Capabilities.Hostname)
-			if (status == kongproto.AttachedWorkspaceStatusFSKitDisabled || installWinFsp) && options.OnOpenFSKitSettings != nil {
-				openLabel := tx.DevicePlacementOpenFSKitSettings()
-				switch {
-				case installWinFsp && devName != "":
-					openLabel = tx.DevicePlacementInstallRemoteWinFspFmt(devName)
-				case installWinFsp:
-					openLabel = tx.PermActionInstallWinFsp()
-				case devName != "":
-					openLabel = tx.DevicePlacementOpenRemoteFSKitFmt(devName)
-				}
-				sid := strings.TrimSpace(card.HostID)
-				SettingsPrimaryButton(c, key+"-open-fskit", p, openLabel).Disabled(disabled || state.setupBusy).OnClick(func() {
-					options.OnOpenFSKitSettings(sid)
-				})
-			}
 			if refresh && options.OnRefreshDevices != nil {
 				SettingsButton(c, key+"-refresh-fskit", p, tx.DevicePlacementRefreshStatus()).Disabled(disabled).
 					OnClick(options.OnRefreshDevices)
@@ -443,20 +497,6 @@ func devicePlacementCardByHostID(cards []kongproto.NodeCard, hostID string) *kon
 		}
 	}
 	return nil
-}
-
-func devicePlacementCardStatus(tx locales.Messages, p Palette, card *kongproto.NodeCard) (string, ui.Color) {
-	if card == nil {
-		return tx.DevicePlacementStatusUnknown(), p.Muted
-	}
-	status := strings.TrimSpace(card.Capabilities.AttachedWorkspaceStatus)
-	if card.Capabilities.SupportsAttachedWorkspace || status == kongproto.AttachedWorkspaceStatusReady {
-		return tx.DevicePlacementReady(), p.Success
-	}
-	if status == "" {
-		return tx.DevicePlacementStatusUnknown(), p.Muted
-	}
-	return attachedWorkspaceStatusLabel(tx, status), p.Warning
 }
 
 func attachedWorkspaceStatusLabel(tx locales.Messages, raw string) string {

@@ -57,6 +57,8 @@ type agentProjectPickerState struct {
 type projectPickerAction struct {
 	key   string
 	value string
+	// offline marks a project on a device that cannot open it now.
+	offline bool
 }
 
 type projectPickerRenderCtx struct {
@@ -80,7 +82,7 @@ type projectPickerRenderCtx struct {
 	listGap           float32
 }
 
-func (s *Controller) collectProjectPickerHostsCached(st *agentProjectPickerState) ([]agentProjectPickerHost, int) {
+func (s *Controller) collectProjectPickerHostsCached(tx locales.Messages, st *agentProjectPickerState) ([]agentProjectPickerHost, int) {
 	idxRev := s.h.IndexRevision()
 	idxMut := s.h.IndexMutationSeq()
 	gwRev := s.h.GatewayStateRev()
@@ -92,7 +94,7 @@ func (s *Controller) collectProjectPickerHostsCached(st *agentProjectPickerState
 		pc.localConn == localConn && pc.isDesktop == isDesktop {
 		return pc.hosts, pc.total
 	}
-	hosts, total := s.collectProjectPickerHosts()
+	hosts, total := s.collectProjectPickerHosts(tx)
 	pc.hostsValid = true
 	pc.idxRev = idxRev
 	pc.idxMut = idxMut
@@ -105,7 +107,7 @@ func (s *Controller) collectProjectPickerHostsCached(st *agentProjectPickerState
 	return hosts, total
 }
 
-func (s *Controller) collectProjectPickerHosts() ([]agentProjectPickerHost, int) {
+func (s *Controller) collectProjectPickerHosts(tx locales.Messages) ([]agentProjectPickerHost, int) {
 	allProjs := s.h.FilteredProjects("")
 
 	buckets := make(map[string]*agentProjectPickerHost)
@@ -120,13 +122,11 @@ func (s *Controller) collectProjectPickerHosts() ([]agentProjectPickerHost, int)
 			return b
 		}
 		label := ""
-		if sid != kit.LocalServerID {
-			if rec, ok := remoteByID[sid]; ok {
-				label = kit.FirstDisplayHostLabel(rec.Label)
-			}
+		if rec, ok := remoteByID[sid]; ok && sid != kit.LocalServerID {
+			label = kit.FirstDisplayHostLabel(rec.Label)
 		}
 		if label == "" {
-			label = s.h.ServerLabel(sid)
+			label = s.deviceName(tx, sid)
 		}
 		b := &agentProjectPickerHost{
 			id:    sid,
@@ -213,12 +213,12 @@ func (s *Controller) filterProjectPickerHosts(tx locales.Messages, hosts []agent
 func projectPickerFooterAction(tx locales.Messages, hosts []agentProjectPickerHost, scopeSID string, isDesktop bool) (label, value string, connected bool, hostLabel string) {
 	if scopeSID == "" || scopeSID == kit.LocalServerID {
 		if isDesktop {
-			return tx.AgentAddProject(), "__add_project__", true, ""
+			return tx.ChatOpenFolder(), "__add_project__", true, ""
 		}
 		for _, h := range hosts {
 			if h.canOpenFolder {
 				if h.id == kit.LocalServerID {
-					return tx.AgentAddProject(), "__add_project__", true, h.label
+					return tx.ChatOpenFolder(), "__add_project__", true, h.label
 				}
 				return tx.RemoteOpenFolderOnHost(h.label), "__add_remote_project__:" + h.id, true, h.label
 			}
@@ -265,7 +265,7 @@ func (s *Controller) RenderProjectPickerPopover(
 	surf := s.h.AgentSurfaces(t, p)
 	kit.PhonePopoverOrSheet(c, anchor, kit.PhonePopoverSheetOpts{Key: props.KeyID, Open: props.Open, Title: props.SheetTitle, SheetBg: surf.PopoverBg, BorderCol: surf.PopoverBorder, OnOpenSheet: props.OnOpenSheet}, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() { *props.Open = false })
-		hosts, total := s.collectProjectPickerHostsCached(st)
+		hosts, total := s.collectProjectPickerHostsCached(tx, st)
 		if st.scopeServerID != "" {
 			validScope := false
 			for _, h := range hosts {
@@ -308,8 +308,9 @@ func (s *Controller) RenderProjectPickerPopover(
 		for _, h := range visibleHosts {
 			for _, proj := range h.projects {
 				fc.flatProjectKeys = append(fc.flatProjectKeys, projectPickerAction{
-					key:   "proj-" + proj.ID,
-					value: proj.ID,
+					key:     "proj-" + proj.ID,
+					value:   proj.ID,
+					offline: !h.connected,
 				})
 			}
 		}
@@ -436,7 +437,7 @@ func (s *Controller) renderProjectPickerDesktopSplit(c *ui.Context, fc *projectP
 		Grow(1).MinWidth(0).MinHeight(0).Gap(0)
 	rightCol.Children(func() {
 		s.renderProjectPickerSearchBar(c, fc, false)
-		scrollMaxH := max(float32(96), panelMaxH-84)
+		scrollMaxH := max(float32(96), panelMaxH-84-projectPickerFooterRowsH(c, fc))
 		s.renderProjectPickerScrollList(c, fc, scrollMaxH, true)
 		s.renderProjectPickerFooter(c, fc)
 	})
@@ -459,7 +460,7 @@ func (s *Controller) renderProjectPickerDesktopSingle(c *ui.Context, fc *project
 			s.renderProjectPickerMachinePills(c, fc, false)
 		})
 	}
-	reservedH := float32(44)
+	reservedH := 44 + projectPickerFooterRowsH(c, fc)
 	if showSearch {
 		reservedH += 36
 	}
@@ -498,29 +499,43 @@ func (s *Controller) renderProjectPickerMobileSheet(c *ui.Context, fc *projectPi
 			s.renderProjectPickerListBody(c, fc, fc.multiHost)
 		})
 	})
-	if lbl, val, ok, hostLbl := projectPickerFooterAction(fc.tx, fc.hosts, fc.st.scopeServerID, s.h.IsDesktopPlatform()); ok || hostLbl != "" {
-		ui.Box(c).Height(0.5).FillWidth().Margin(4, 0, 6, 0).Background(surf.PopoverBorder).Shrink(0)
-		if ok {
-			btn := ui.ButtonBase(c.Key("proj-picker-sheet-add-"+fc.props.KeyID)).
-				FillWidth().Height(46).Padding(0, 12).Radius(10).Gap(10).Shrink(0).
-				AlignItems(ui.Center).Justify(ui.Start).Label(lbl)
-			if btn.Pressed() {
-				btn.Background(fc.p.Pressed)
-			} else {
-				btn.Background(fc.p.SurfaceSubtle)
-			}
-			kit.ApplyTouchPressScale(c, btn, 0.98, fc.disableMotion)
-			btn.Children(func() {
-				kit.AgentFolderPlusIcon.StandardView(c, fc.p.Accent).Shrink(0)
-				ui.Text(c, lbl).FontSize(13.5).FontWeight(500).TextColor(fc.p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-			})
-			btn.OnClick(func() { s.selectProjectPickerValue(c, fc, val) })
-		} else {
-			ui.Row(c).FillWidth().Padding(8, 12).Shrink(0).Children(func() {
-				ui.Text(c, fc.tx.RemoteHostNotConnected(hostLbl)).FontSize(12.5).TextColor(fc.tones.Tertiary).SingleLine().Ellipsis("…")
-			})
-		}
+	lbl, val, ok, hostLbl := projectPickerFooterAction(fc.tx, fc.hosts, fc.st.scopeServerID, s.h.IsDesktopPlatform())
+	if !ok && hostLbl == "" && fc.props.OnRunElsewhere == nil {
+		return
 	}
+	ui.Box(c).Height(0.5).FillWidth().Margin(4, 0, 6, 0).Background(surf.PopoverBorder).Shrink(0)
+	switch {
+	case ok:
+		s.renderProjectPickerSheetAction(c, fc, "proj-picker-sheet-add-"+fc.props.KeyID, lbl, kit.AgentFolderPlusIcon, func() {
+			s.selectProjectPickerValue(c, fc, val)
+		})
+	case hostLbl != "":
+		ui.Row(c).FillWidth().Padding(8, 12).Shrink(0).Children(func() {
+			ui.Text(c, fc.tx.RemoteHostNotConnected(hostLbl)).FontSize(12.5).TextColor(fc.tones.Tertiary).SingleLine().Ellipsis("…")
+		})
+	}
+	if fc.props.OnRunElsewhere != nil {
+		s.renderProjectPickerSheetAction(c, fc, "proj-picker-sheet-run-elsewhere-"+fc.props.KeyID, fc.tx.RunElsewhereMenu(), kit.SidebarMachineIcon, func() {
+			s.runElsewhereFromPicker(c, fc)
+		})
+	}
+}
+
+func (s *Controller) renderProjectPickerSheetAction(c *ui.Context, fc *projectPickerRenderCtx, key, label string, icon kit.IconRef, onClick func()) {
+	btn := ui.ButtonBase(c.Key(key)).
+		FillWidth().Height(46).Padding(0, 12).Radius(10).Gap(10).Shrink(0).Margin(0, 0, 4, 0).
+		AlignItems(ui.Center).Justify(ui.Start).Label(label)
+	if btn.Pressed() {
+		btn.Background(fc.p.Pressed)
+	} else {
+		btn.Background(fc.p.SurfaceSubtle)
+	}
+	kit.ApplyTouchPressScale(c, btn, 0.98, fc.disableMotion)
+	btn.Children(func() {
+		icon.StandardView(c, fc.p.Accent).Shrink(0)
+		ui.Text(c, label).FontSize(13.5).FontWeight(500).TextColor(fc.p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+	})
+	btn.OnClick(onClick)
 }
 
 func (s *Controller) renderProjectPickerMachineRail(c *ui.Context, fc *projectPickerRenderCtx, railW, panelMaxH float32) {
@@ -564,7 +579,7 @@ func (s *Controller) renderProjectPickerMachineRail(c *ui.Context, fc *projectPi
 
 		ui.Box(c).Height(1).FillWidth().Margin(2, 2).Background(surf.PopoverBorder).Shrink(0)
 		ui.Row(c).FillWidth().Padding(3, 8, 1, 8).Shrink(0).Children(func() {
-			ui.Text(c, tx.SidebarMachines()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+			ui.Text(c, tx.SidebarDevices()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
 		})
 
 		railScrollMaxH := max(float32(72), panelMaxH-78)
@@ -786,7 +801,7 @@ func (s *Controller) handleProjectPickerSearchKey(c *ui.Context, fc *projectPick
 			actions = actions[:0]
 			for _, h := range hostsMatched {
 				for _, proj := range h.projects {
-					actions = append(actions, projectPickerAction{key: "proj-" + proj.ID, value: proj.ID})
+					actions = append(actions, projectPickerAction{key: "proj-" + proj.ID, value: proj.ID, offline: !h.connected})
 				}
 			}
 			idx = -1
@@ -795,7 +810,9 @@ func (s *Controller) handleProjectPickerSearchKey(c *ui.Context, fc *projectPick
 			idx = 0
 		}
 		if idx >= 0 && idx < len(actions) {
-			s.selectProjectPickerValue(c, fc, actions[idx].value)
+			if !actions[idx].offline {
+				s.selectProjectPickerValue(c, fc, actions[idx].value)
+			}
 			return true
 		}
 		return false

@@ -47,9 +47,10 @@ func remoteOfflineStatusLabel(tx locales.Messages, now time.Time, pres PresenceV
 	return base
 }
 
-// RenderChatHostOfflineStrip renders the non-blocking offline/restarting strip
-// above a chat timeline. Connecting states render in the composer connection
-// banner instead so the same state never appears twice.
+// RenderChatHostOfflineStrip says above the message box that the chat's
+// device is offline and that a message sends once it is back, with its
+// Device Page (docs/specs/devices.md 3.8). Connecting states render in the
+// composer connection banner instead so the same state never appears twice.
 func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStripOpts) bool {
 	if d == nil || opts.BlockID == "" {
 		return false
@@ -106,15 +107,11 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 	default:
 		bannerText = tx.ChatHostOfflineBannerFmt(hostLabel)
 	}
-	if seen := formatPresenceLastSeen(tx, time.Now(), pres.LastSeenMs); seen != "" && pres.State != kongproto.NodePresenceRestarting && !connecting {
-		bannerText += " · " + seen
-	}
 
 	altGW, hasAlt := d.host.FindAlternativeOnlineMobileGateway()
 	if !isIngress {
 		hasAlt = false
 	}
-	canCheck := pres.State != kongproto.NodePresenceRestarting
 	var switchLabel string
 	if hasAlt {
 		var cardLabel, cardHostname string
@@ -136,13 +133,11 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 			d.host.SwitchIngressGatewayAsync(altGW.ID)
 		}
 	}
-	onCheck := func() {
-		if isIngress {
-			d.host.StartMobileIngress(true)
-		} else {
-			d.host.RetryRemoteHostAsync(ownerSID)
-		}
+	pageID := ownerSID
+	if isIngress {
+		pageID = localServerID
 	}
+	onPage := func() { d.OpenDevicePage(pageID) }
 
 	compactStrip := !d.host.IsDesktopPlatform() || kit.NoticeCompactStack(c, opts.ColMaxW)
 	ui.Row(c.Key(key)).FillWidth().Justify(ui.Center).
@@ -156,12 +151,11 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 				refused:       refused,
 				noticeTone:    noticeTone,
 				hasAlt:        hasAlt,
-				canCheck:      canCheck,
 				switchLabel:   switchLabel,
-				checkLabel:    tx.RemoteCheckOnline(),
+				pageLabel:     tx.ChatDevicePage(),
 				disableMotion: disableMotion,
 				onSwitch:      onSwitch,
-				onCheck:       onCheck,
+				onPage:        onPage,
 			})
 			return
 		}
@@ -193,17 +187,15 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 					OnClick:       onSwitch,
 				})
 			}
-			if canCheck {
-				kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
-					Palette:       p,
-					CardBorder:    opts.CardBorder,
-					Key:           key + "-check",
-					Label:         tx.RemoteCheckOnline(),
-					Variant:       kit.NoticeActionNeutral,
-					DisableMotion: disableMotion,
-					OnClick:       onCheck,
-				})
-			}
+			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
+				Palette:       p,
+				CardBorder:    opts.CardBorder,
+				Key:           key + "-device-page",
+				Label:         tx.ChatDevicePage(),
+				Variant:       kit.NoticeActionNeutral,
+				DisableMotion: disableMotion,
+				OnClick:       onPage,
+			})
 		})
 	})
 	return true
@@ -217,20 +209,18 @@ type compactOfflineStripArgs struct {
 	refused       bool
 	noticeTone    kit.NoticeTone
 	hasAlt        bool
-	canCheck      bool
 	switchLabel   string
-	checkLabel    string
+	pageLabel     string
 	disableMotion bool
 	onSwitch      func()
-	onCheck       func()
+	onPage        func()
 }
 
 func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineStripArgs) {
 	p := a.opts.Palette
 	dark := c.Theme().Dark
 	glyphTone := kit.ResolvePillTone(a.glyphKind, p)
-	twoActions := a.hasAlt && a.canCheck
-	oneAction := (a.hasAlt != a.canCheck)
+	twoActions := a.hasAlt
 	radius := float32(18)
 	if !twoActions {
 		radius = 19
@@ -259,25 +249,16 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 	}
 
 	if !twoActions {
-		padRight := float32(12)
-		if oneAction {
-			padRight = 5
-		}
+		padRight := float32(5)
 		box := ui.Row(c.Key(a.key+"-box")).Grow(1).MaxWidth(a.opts.ColMaxW).MinWidth(0).
 			MinHeight(38).Padding(5, padRight, 5, 8).Gap(3).AlignItems(ui.Center)
 		textCol := applySurface(box)
 		box.Children(func() {
 			kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
 			renderOfflineBannerText(c, p, a.bannerText, textCol, a.refused, true)
-			if a.hasAlt {
-				renderCompactOfflineAction(c, p, compactOfflineActionOpts{
-					key: a.key + "-switch", label: a.switchLabel, accent: true, disableMotion: a.disableMotion, onClick: a.onSwitch,
-				})
-			} else if a.canCheck {
-				renderCompactOfflineAction(c, p, compactOfflineActionOpts{
-					key: a.key + "-check", label: a.checkLabel, disableMotion: a.disableMotion, onClick: a.onCheck,
-				})
-			}
+			renderCompactOfflineAction(c, p, compactOfflineActionOpts{
+				key: a.key + "-device-page", label: a.pageLabel, disableMotion: a.disableMotion, onClick: a.onPage,
+			})
 		})
 		return
 	}
@@ -295,7 +276,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 				key: a.key + "-switch", label: a.switchLabel, accent: true, fill: true, disableMotion: a.disableMotion, onClick: a.onSwitch,
 			})
 			renderCompactOfflineAction(c, p, compactOfflineActionOpts{
-				key: a.key + "-check", label: a.checkLabel, fill: true, disableMotion: a.disableMotion, onClick: a.onCheck,
+				key: a.key + "-device-page", label: a.pageLabel, fill: true, disableMotion: a.disableMotion, onClick: a.onPage,
 			})
 		})
 	})

@@ -58,7 +58,7 @@ func TestDesktopComposerFooterKeepsControlsAligned(t *testing.T) {
 		role ui.Role
 		name string
 	}{
-		{ui.RolePopUpButton, project},
+		{ui.RoleButton, project}, // an existing chat's chip shows its device, it picks nothing
 		{ui.RoleButton, branch},
 		{ui.RoleButton, model + " · " + kit.AgentEffortLabel(tx, "xhigh")},
 		{ui.RolePopUpButton, tx.AgentSandboxFullAccess()},

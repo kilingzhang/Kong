@@ -108,6 +108,11 @@ type DevicesPort interface {
 	JoinWithLink(raw string)
 	AddRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	OpenRemoteProjectPicker(serverID, bindBlockID string)
+	// DeviceSummary is one of the user's devices by the server ID requests
+	// go to: its name, status, and hardware.
+	DeviceSummary(tx locales.Messages, p kit.Palette, serverID string) (kit.DeviceSummary, bool)
+	// OpenDevicePage opens Settings › Devices › {device}.
+	OpenDevicePage(serverID string)
 }
 
 // ShellAlertsPort bridges chat to root shell diagnostics, toasts, update triggers, and creation mode.

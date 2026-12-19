@@ -144,10 +144,22 @@ func (d *devicePair) snapshot(name string) {
 	saveSchedulingRenderSnapshot(d.T, d.tt, name)
 }
 
+// runOn moves a new chat from current to device the way a person does:
+// the chip under the message box, Run on Another Device…, the device, Done.
 func (d *devicePair) runOn(current, device string) {
 	d.Helper()
 	tx := d.a.msg()
-	click(d.T, d.tt, tx.DevicePlacementTitle()+": "+current)
+	chip := "Kong"
+	if current != tx.DevicePlacementThisDevice() {
+		chip += " · " + tx.ChatChipOn(current)
+	}
+	trigger, ok := d.tt.AccessByRole(ui.RolePopUpButton, chip)
+	if !ok {
+		d.Fatalf("no chip %q under the message box, texts=%v", chip, d.tt.Texts())
+	}
+	d.tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	d.tt.Frame()
+	click(d.T, d.tt, tx.RunElsewhereMenu())
 	click(d.T, d.tt, device)
 	click(d.T, d.tt, tx.DevicePlacementDone())
 	d.tt.Frame()

@@ -293,6 +293,12 @@ func (h *chatHost) OpenRemoteFolderPicker(serverID string, onPick func(chosenSID
 func (h *chatHost) JoinWithLink(raw string) {
 	h.a.subsystems.devices.JoinWithLink(raw)
 }
+func (h *chatHost) DeviceSummary(tx locales.Messages, p kit.Palette, serverID string) (kit.DeviceSummary, bool) {
+	return h.a.subsystems.devices.Summary(tx, p, serverID)
+}
+func (h *chatHost) OpenDevicePage(serverID string) {
+	h.a.subsystems.devices.OpenDevicePage(normalizeServerID(serverID))
+}
 func (h *chatHost) AddRemoteProjectForBlock(serverID, remotePath, bindBlockID string) {
 	h.a.addRemoteProjectForBlock(serverID, remotePath, bindBlockID)
 }

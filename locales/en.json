@@ -19,17 +19,27 @@
   "deviceLabelsSave": "Save labels",
   "deviceLabelsCancel": "Discard changes",
   "deviceLabelsSaving": "Saving labels…",
-  "devicePlacementTitle": "Execution device",
   "devicePlacementThisDevice": "This device",
-  "devicePlacementSubtitle": "Choose where the Agent runs. Project files stay on the device they are on now.",
-  "devicePlacementAutomatic": "Choose automatically",
-  "devicePlacementAutomaticHint": "Match online devices by labels and hardware",
-  "devicePlacementChooseDevice": "Choose a device",
-  "devicePlacementNoRemoteDevices": "No other devices are online",
-  "devicePlacementLocalHint": "Run on this device",
-  "devicePlacementProjectHostHint": "Project host · files stay local",
+  "runElsewhereTitle": "Run on Another Device",
+  "runElsewhereMenu": "Run on Another Device…",
+  "runElsewhereFilesHere": "Where the files are. Fastest.",
+  "runElsewhereNeedsAccess": "Needs file access first",
+  "runElsewhereSetUp": "Set Up",
+  "runElsewhereLetKongPick": "Let Kong Pick",
+  "runElsewhereLetKongPickHint": "An online device with the labels you choose.",
+  "runElsewhereNoOthers": "No other device is online.",
+  "runElsewhereKongPicked": "Kong picked a device",
+  "chatChipOn": "on {device}",
+  "@chatChipOn": {"placeholders": {"device": {"type": "String"}}},
+  "chatChipOnKongPicks": "on a device Kong picks",
+  "chatOpenFolder": "Open a Folder…",
+  "chatWhereFiles": "Has the files",
+  "chatWhereAgent": "Runs the agent",
+  "chatOpenDevicePage": "Open Device Page",
+  "chatDevicePage": "Device Page",
+  "runElsewhereKongPicks": "A device Kong picks",
+  "runElsewhereRunsOn": "Runs on",
   "devicePlacementReady": "Ready to mount",
-  "devicePlacementStatusUnknown": "Status unavailable",
   "devicePlacementDone": "Done",
   "devicePlacementHint": "Only devices that meet all your requirements and can open the project are eligible.",
   "devicePlacementNoMatch": "No online device meets these requirements and can open the project. Adjust the requirements or connect a matching device, then try again.",
@@ -3779,7 +3789,7 @@
   "agentToolSectionSubagents": "Subagents",
   "hostLocalLabel": "Local",
   "remoteManageHosts": "Manage Devices…",
-  "remoteOpenFolderOnHost": "Open Folder on {host}…",
+  "remoteOpenFolderOnHost": "Open a Folder on {host}…",
   "@remoteOpenFolderOnHost": {
     "placeholders": {
       "host": {
@@ -5039,17 +5049,6 @@
   "swarmBoardLoadMore": "Load more messages",
   "schedProfilesHeteroBadge": "Cross-vendor",
   "schedProfilesInheritFollows": "Follows session",
-  "sidebarMachine": "Machine",
-  "sidebarMachines": "Machines",
-  "sidebarAllMachines": "All Machines",
-  "sidebarMachineScope": "Machine: {machine}",
-  "@sidebarMachineScope": {
-    "placeholders": {
-      "machine": {
-        "type": "String"
-      }
-    }
-  },
   "sessionDevicesTooltip": "{engine} runs on {agent} and works on the files on {files}.",
   "@sessionDevicesTooltip": {
     "placeholders": {
@@ -5075,30 +5074,19 @@
       }
     }
   },
-  "sidebarMachineFilterActive": "Filtered by machine: {machine}",
-  "@sidebarMachineFilterActive": {
-    "placeholders": {
-      "machine": {
-        "type": "String"
-      }
-    }
-  },
-  "sidebarMachineFilterMulti": "Filtered by {count} machines",
-  "@sidebarMachineFilterMulti": {
-    "placeholders": {
-      "count": {
-        "type": "String"
-      }
-    }
-  },
-  "sidebarFilterMachineCount": "{count, plural, one {# machine} other {# machines}}",
-  "@sidebarFilterMachineCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
+  "sidebarShowChatsFrom": "Show chats from",
+  "sidebarShowChatsFromFmt": "Show chats from: {device}",
+  "@sidebarShowChatsFromFmt": {"placeholders": {"device": {"type": "String"}}},
+  "sidebarDevices": "Devices",
+  "sidebarAllDevices": "All devices",
+  "sidebarShowingChatsFrom": "Showing chats from {device}",
+  "@sidebarShowingChatsFrom": {"placeholders": {"device": {"type": "String"}}},
+  "sidebarShowingChatsFromCount": "{count, plural, one {Showing chats from # device} other {Showing chats from # devices}}",
+  "@sidebarShowingChatsFromCount": {"placeholders": {"count": {"type": "int"}}},
+  "sidebarFilterDeviceCount": "{count, plural, one {# device} other {# devices}}",
+  "@sidebarFilterDeviceCount": {"placeholders": {"count": {"type": "int"}}},
+  "sessionDevicesOn": "On {device}",
+  "@sessionDevicesOn": {"placeholders": {"device": {"type": "String"}}},
   "sidebarFilterProjectCount": "{count, plural, one {# project} other {# projects}}",
   "@sidebarFilterProjectCount": {
     "placeholders": {
@@ -7874,7 +7862,7 @@
       }
     }
   },
-  "chatHostStoppedBannerFmt": "{host} is stopped · Viewing cached history",
+  "chatHostStoppedBannerFmt": "Kong isn't running on {host}. Your message sends when it starts.",
   "@chatHostStoppedBannerFmt": {
     "placeholders": {
       "host": {
@@ -7882,7 +7870,7 @@
       }
     }
   },
-  "chatHostSleepingBannerFmt": "{host} is sleeping · Viewing cached history",
+  "chatHostSleepingBannerFmt": "{host} is asleep. Your message sends when it wakes.",
   "@chatHostSleepingBannerFmt": {
     "placeholders": {
       "host": {
@@ -7890,7 +7878,7 @@
       }
     }
   },
-  "chatHostOfflineBannerFmt": "{host} is offline · Viewing cached history",
+  "chatHostOfflineBannerFmt": "{host} is offline. Your message sends when it's back.",
   "@chatHostOfflineBannerFmt": {
     "placeholders": {
       "host": {

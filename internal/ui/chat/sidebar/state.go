@@ -293,4 +293,7 @@ type ProjectPickerProps struct {
 	AttachFrom    ui.Anchor
 	AttachTo      ui.Anchor
 	OnOpenSheet   func()
+	// OnRunElsewhere, when set, adds Run on Another Device… under the
+	// projects; the picker closes before it runs.
+	OnRunElsewhere func()
 }

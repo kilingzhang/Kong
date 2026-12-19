@@ -95,7 +95,6 @@ type PaneView struct {
 	Scroll                   ui.ScrollState
 	ComposerH                float32
 	ComposerCardBounds       ui.Rect
-	hostStripVisible         bool
 	ScrollAnchor             paneScrollAnchorState
 	Creating                 paneCreatingSessionState
 	PickerUI                 PaneModelPickerState

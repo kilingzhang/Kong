@@ -478,7 +478,12 @@ func (a *Controller) RenderAgentComposer(c *ui.Context, args AgentComposerPaneAr
 					BlockID: blk.ID, SessionID: blk.SessionID, Draft: pv.Draft, Pane: &pv.TransUI,
 				})
 			}
-			a.renderAgentConnectionNotice(c, p, tx, a.paneProjectServerID(blk), sv, pv.hostStripVisible)
+			// Only a sent chat's messages wait in the outbox for its device.
+			offline := sess.ID != "" && a.Host.RenderChatHostOfflineStrip(c, ChatHostOfflineStripOpts{
+				Palette: p, Tx: tx, CardBorder: tones.CardBorder, TextSecondary: tones.Secondary,
+				BlockID: blk.ID, ServerID: chatOwnerServerID(blk, sess), ColMaxW: colMaxW,
+			})
+			a.renderAgentConnectionNotice(c, p, tx, a.paneProjectServerID(blk), sv, offline)
 			if sess.ID != "" {
 				bCtx := agentComposerBannerCtx{T: t, P: p, Tones: tones, Tx: tx, BlockID: blk.ID, Sess: sess, AvailW: lane.Width, Pv: pv, Sv: sv}
 				if sess.BackgroundTaskCount > 0 && (sv == nil || sv.ActiveTurnID == "") {

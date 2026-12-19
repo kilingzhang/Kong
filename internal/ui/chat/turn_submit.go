@@ -577,7 +577,7 @@ func (a *Controller) runCreateSessionAndTurnRPC(plan createSessionTurnPlan) {
 		})
 		if plan.deviceRequirements != nil {
 			executionSID := kit.ExecutionDeviceServerID(out.Session)
-			a.Host.QueueToast("success", a.Host.Msg().DevicePlacementTitle(), a.gwMgr.ServerLabel(executionSID))
+			a.Host.QueueToast("success", a.Host.Msg().RunElsewhereKongPicked(), a.gwMgr.ServerLabel(executionSID))
 		}
 		if pane := a.State.Panes[req.BlockID]; pane != nil {
 			pane.DevicePlacement = kit.DevicePlacementState{}

@@ -224,16 +224,6 @@ func (msgs Messages) DeviceLabelsSaving() string {
 	return Catalog.Format(msgs.locale, "deviceLabelsSaving", nil)
 }
 
-// DevicePlacementTitle says "Execution device"
-// in the language the app shows.
-func DevicePlacementTitle() string { return In(i18n.Locale()).DevicePlacementTitle() }
-
-// DevicePlacementTitle says "Execution device"
-// in the language of msgs.
-func (msgs Messages) DevicePlacementTitle() string {
-	return Catalog.Format(msgs.locale, "devicePlacementTitle", nil)
-}
-
 // DevicePlacementThisDevice says "This device"
 // in the language the app shows.
 func DevicePlacementThisDevice() string { return In(i18n.Locale()).DevicePlacementThisDevice() }
@@ -244,78 +234,184 @@ func (msgs Messages) DevicePlacementThisDevice() string {
 	return Catalog.Format(msgs.locale, "devicePlacementThisDevice", nil)
 }
 
-// DevicePlacementSubtitle says "Choose where the Agent runs. Project files stay on the device they are on now."
+// RunElsewhereTitle says "Run on Another Device"
 // in the language the app shows.
-func DevicePlacementSubtitle() string { return In(i18n.Locale()).DevicePlacementSubtitle() }
+func RunElsewhereTitle() string { return In(i18n.Locale()).RunElsewhereTitle() }
 
-// DevicePlacementSubtitle says "Choose where the Agent runs. Project files stay on the device they are on now."
+// RunElsewhereTitle says "Run on Another Device"
 // in the language of msgs.
-func (msgs Messages) DevicePlacementSubtitle() string {
-	return Catalog.Format(msgs.locale, "devicePlacementSubtitle", nil)
+func (msgs Messages) RunElsewhereTitle() string {
+	return Catalog.Format(msgs.locale, "runElsewhereTitle", nil)
 }
 
-// DevicePlacementAutomatic says "Choose automatically"
+// RunElsewhereMenu says "Run on Another Device…"
 // in the language the app shows.
-func DevicePlacementAutomatic() string { return In(i18n.Locale()).DevicePlacementAutomatic() }
+func RunElsewhereMenu() string { return In(i18n.Locale()).RunElsewhereMenu() }
 
-// DevicePlacementAutomatic says "Choose automatically"
+// RunElsewhereMenu says "Run on Another Device…"
 // in the language of msgs.
-func (msgs Messages) DevicePlacementAutomatic() string {
-	return Catalog.Format(msgs.locale, "devicePlacementAutomatic", nil)
+func (msgs Messages) RunElsewhereMenu() string {
+	return Catalog.Format(msgs.locale, "runElsewhereMenu", nil)
 }
 
-// DevicePlacementAutomaticHint says "Match online devices by labels and hardware"
+// RunElsewhereFilesHere says "Where the files are. Fastest."
 // in the language the app shows.
-func DevicePlacementAutomaticHint() string { return In(i18n.Locale()).DevicePlacementAutomaticHint() }
+func RunElsewhereFilesHere() string { return In(i18n.Locale()).RunElsewhereFilesHere() }
 
-// DevicePlacementAutomaticHint says "Match online devices by labels and hardware"
+// RunElsewhereFilesHere says "Where the files are. Fastest."
 // in the language of msgs.
-func (msgs Messages) DevicePlacementAutomaticHint() string {
-	return Catalog.Format(msgs.locale, "devicePlacementAutomaticHint", nil)
+func (msgs Messages) RunElsewhereFilesHere() string {
+	return Catalog.Format(msgs.locale, "runElsewhereFilesHere", nil)
 }
 
-// DevicePlacementChooseDevice says "Choose a device"
+// RunElsewhereNeedsAccess says "Needs file access first"
 // in the language the app shows.
-func DevicePlacementChooseDevice() string { return In(i18n.Locale()).DevicePlacementChooseDevice() }
+func RunElsewhereNeedsAccess() string { return In(i18n.Locale()).RunElsewhereNeedsAccess() }
 
-// DevicePlacementChooseDevice says "Choose a device"
+// RunElsewhereNeedsAccess says "Needs file access first"
 // in the language of msgs.
-func (msgs Messages) DevicePlacementChooseDevice() string {
-	return Catalog.Format(msgs.locale, "devicePlacementChooseDevice", nil)
+func (msgs Messages) RunElsewhereNeedsAccess() string {
+	return Catalog.Format(msgs.locale, "runElsewhereNeedsAccess", nil)
 }
 
-// DevicePlacementNoRemoteDevices says "No other devices are online"
+// RunElsewhereSetUp says "Set Up"
 // in the language the app shows.
-func DevicePlacementNoRemoteDevices() string {
-	return In(i18n.Locale()).DevicePlacementNoRemoteDevices()
-}
+func RunElsewhereSetUp() string { return In(i18n.Locale()).RunElsewhereSetUp() }
 
-// DevicePlacementNoRemoteDevices says "No other devices are online"
+// RunElsewhereSetUp says "Set Up"
 // in the language of msgs.
-func (msgs Messages) DevicePlacementNoRemoteDevices() string {
-	return Catalog.Format(msgs.locale, "devicePlacementNoRemoteDevices", nil)
+func (msgs Messages) RunElsewhereSetUp() string {
+	return Catalog.Format(msgs.locale, "runElsewhereSetUp", nil)
 }
 
-// DevicePlacementLocalHint says "Run on this device"
+// RunElsewhereLetKongPick says "Let Kong Pick"
 // in the language the app shows.
-func DevicePlacementLocalHint() string { return In(i18n.Locale()).DevicePlacementLocalHint() }
+func RunElsewhereLetKongPick() string { return In(i18n.Locale()).RunElsewhereLetKongPick() }
 
-// DevicePlacementLocalHint says "Run on this device"
+// RunElsewhereLetKongPick says "Let Kong Pick"
 // in the language of msgs.
-func (msgs Messages) DevicePlacementLocalHint() string {
-	return Catalog.Format(msgs.locale, "devicePlacementLocalHint", nil)
+func (msgs Messages) RunElsewhereLetKongPick() string {
+	return Catalog.Format(msgs.locale, "runElsewhereLetKongPick", nil)
 }
 
-// DevicePlacementProjectHostHint says "Project host · files stay local"
+// RunElsewhereLetKongPickHint says "An online device with the labels you choose."
 // in the language the app shows.
-func DevicePlacementProjectHostHint() string {
-	return In(i18n.Locale()).DevicePlacementProjectHostHint()
+func RunElsewhereLetKongPickHint() string { return In(i18n.Locale()).RunElsewhereLetKongPickHint() }
+
+// RunElsewhereLetKongPickHint says "An online device with the labels you choose."
+// in the language of msgs.
+func (msgs Messages) RunElsewhereLetKongPickHint() string {
+	return Catalog.Format(msgs.locale, "runElsewhereLetKongPickHint", nil)
 }
 
-// DevicePlacementProjectHostHint says "Project host · files stay local"
+// RunElsewhereNoOthers says "No other device is online."
+// in the language the app shows.
+func RunElsewhereNoOthers() string { return In(i18n.Locale()).RunElsewhereNoOthers() }
+
+// RunElsewhereNoOthers says "No other device is online."
 // in the language of msgs.
-func (msgs Messages) DevicePlacementProjectHostHint() string {
-	return Catalog.Format(msgs.locale, "devicePlacementProjectHostHint", nil)
+func (msgs Messages) RunElsewhereNoOthers() string {
+	return Catalog.Format(msgs.locale, "runElsewhereNoOthers", nil)
+}
+
+// RunElsewhereKongPicked says "Kong picked a device"
+// in the language the app shows.
+func RunElsewhereKongPicked() string { return In(i18n.Locale()).RunElsewhereKongPicked() }
+
+// RunElsewhereKongPicked says "Kong picked a device"
+// in the language of msgs.
+func (msgs Messages) RunElsewhereKongPicked() string {
+	return Catalog.Format(msgs.locale, "runElsewhereKongPicked", nil)
+}
+
+// ChatChipOn says "on {device}"
+// in the language the app shows.
+func ChatChipOn(device string) string { return In(i18n.Locale()).ChatChipOn(device) }
+
+// ChatChipOn says "on {device}"
+// in the language of msgs.
+func (msgs Messages) ChatChipOn(device string) string {
+	return Catalog.Format(msgs.locale, "chatChipOn", map[string]any{"device": device})
+}
+
+// ChatChipOnKongPicks says "on a device Kong picks"
+// in the language the app shows.
+func ChatChipOnKongPicks() string { return In(i18n.Locale()).ChatChipOnKongPicks() }
+
+// ChatChipOnKongPicks says "on a device Kong picks"
+// in the language of msgs.
+func (msgs Messages) ChatChipOnKongPicks() string {
+	return Catalog.Format(msgs.locale, "chatChipOnKongPicks", nil)
+}
+
+// ChatOpenFolder says "Open a Folder…"
+// in the language the app shows.
+func ChatOpenFolder() string { return In(i18n.Locale()).ChatOpenFolder() }
+
+// ChatOpenFolder says "Open a Folder…"
+// in the language of msgs.
+func (msgs Messages) ChatOpenFolder() string {
+	return Catalog.Format(msgs.locale, "chatOpenFolder", nil)
+}
+
+// ChatWhereFiles says "Has the files"
+// in the language the app shows.
+func ChatWhereFiles() string { return In(i18n.Locale()).ChatWhereFiles() }
+
+// ChatWhereFiles says "Has the files"
+// in the language of msgs.
+func (msgs Messages) ChatWhereFiles() string {
+	return Catalog.Format(msgs.locale, "chatWhereFiles", nil)
+}
+
+// ChatWhereAgent says "Runs the agent"
+// in the language the app shows.
+func ChatWhereAgent() string { return In(i18n.Locale()).ChatWhereAgent() }
+
+// ChatWhereAgent says "Runs the agent"
+// in the language of msgs.
+func (msgs Messages) ChatWhereAgent() string {
+	return Catalog.Format(msgs.locale, "chatWhereAgent", nil)
+}
+
+// ChatOpenDevicePage says "Open Device Page"
+// in the language the app shows.
+func ChatOpenDevicePage() string { return In(i18n.Locale()).ChatOpenDevicePage() }
+
+// ChatOpenDevicePage says "Open Device Page"
+// in the language of msgs.
+func (msgs Messages) ChatOpenDevicePage() string {
+	return Catalog.Format(msgs.locale, "chatOpenDevicePage", nil)
+}
+
+// ChatDevicePage says "Device Page"
+// in the language the app shows.
+func ChatDevicePage() string { return In(i18n.Locale()).ChatDevicePage() }
+
+// ChatDevicePage says "Device Page"
+// in the language of msgs.
+func (msgs Messages) ChatDevicePage() string {
+	return Catalog.Format(msgs.locale, "chatDevicePage", nil)
+}
+
+// RunElsewhereKongPicks says "A device Kong picks"
+// in the language the app shows.
+func RunElsewhereKongPicks() string { return In(i18n.Locale()).RunElsewhereKongPicks() }
+
+// RunElsewhereKongPicks says "A device Kong picks"
+// in the language of msgs.
+func (msgs Messages) RunElsewhereKongPicks() string {
+	return Catalog.Format(msgs.locale, "runElsewhereKongPicks", nil)
+}
+
+// RunElsewhereRunsOn says "Runs on"
+// in the language the app shows.
+func RunElsewhereRunsOn() string { return In(i18n.Locale()).RunElsewhereRunsOn() }
+
+// RunElsewhereRunsOn says "Runs on"
+// in the language of msgs.
+func (msgs Messages) RunElsewhereRunsOn() string {
+	return Catalog.Format(msgs.locale, "runElsewhereRunsOn", nil)
 }
 
 // DevicePlacementReady says "Ready to mount"
@@ -326,16 +422,6 @@ func DevicePlacementReady() string { return In(i18n.Locale()).DevicePlacementRea
 // in the language of msgs.
 func (msgs Messages) DevicePlacementReady() string {
 	return Catalog.Format(msgs.locale, "devicePlacementReady", nil)
-}
-
-// DevicePlacementStatusUnknown says "Status unavailable"
-// in the language the app shows.
-func DevicePlacementStatusUnknown() string { return In(i18n.Locale()).DevicePlacementStatusUnknown() }
-
-// DevicePlacementStatusUnknown says "Status unavailable"
-// in the language of msgs.
-func (msgs Messages) DevicePlacementStatusUnknown() string {
-	return Catalog.Format(msgs.locale, "devicePlacementStatusUnknown", nil)
 }
 
 // DevicePlacementDone says "Done"
@@ -18012,13 +18098,13 @@ func (msgs Messages) RemoteManageHosts() string {
 	return Catalog.Format(msgs.locale, "remoteManageHosts", nil)
 }
 
-// RemoteOpenFolderOnHost says "Open Folder on {host}…"
+// RemoteOpenFolderOnHost says "Open a Folder on {host}…"
 // in the language the app shows.
 func RemoteOpenFolderOnHost(host string) string {
 	return In(i18n.Locale()).RemoteOpenFolderOnHost(host)
 }
 
-// RemoteOpenFolderOnHost says "Open Folder on {host}…"
+// RemoteOpenFolderOnHost says "Open a Folder on {host}…"
 // in the language of msgs.
 func (msgs Messages) RemoteOpenFolderOnHost(host string) string {
 	return Catalog.Format(msgs.locale, "remoteOpenFolderOnHost", map[string]any{"host": host})
@@ -24186,48 +24272,6 @@ func (msgs Messages) SchedProfilesInheritFollows() string {
 	return Catalog.Format(msgs.locale, "schedProfilesInheritFollows", nil)
 }
 
-// SidebarMachine says "Machine"
-// in the language the app shows.
-func SidebarMachine() string { return In(i18n.Locale()).SidebarMachine() }
-
-// SidebarMachine says "Machine"
-// in the language of msgs.
-func (msgs Messages) SidebarMachine() string {
-	return Catalog.Format(msgs.locale, "sidebarMachine", nil)
-}
-
-// SidebarMachines says "Machines"
-// in the language the app shows.
-func SidebarMachines() string { return In(i18n.Locale()).SidebarMachines() }
-
-// SidebarMachines says "Machines"
-// in the language of msgs.
-func (msgs Messages) SidebarMachines() string {
-	return Catalog.Format(msgs.locale, "sidebarMachines", nil)
-}
-
-// SidebarAllMachines says "All Machines"
-// in the language the app shows.
-func SidebarAllMachines() string { return In(i18n.Locale()).SidebarAllMachines() }
-
-// SidebarAllMachines says "All Machines"
-// in the language of msgs.
-func (msgs Messages) SidebarAllMachines() string {
-	return Catalog.Format(msgs.locale, "sidebarAllMachines", nil)
-}
-
-// SidebarMachineScope says "Machine: {machine}"
-// in the language the app shows.
-func SidebarMachineScope(machine string) string {
-	return In(i18n.Locale()).SidebarMachineScope(machine)
-}
-
-// SidebarMachineScope says "Machine: {machine}"
-// in the language of msgs.
-func (msgs Messages) SidebarMachineScope(machine string) string {
-	return Catalog.Format(msgs.locale, "sidebarMachineScope", map[string]any{"machine": machine})
-}
-
 // SessionDevicesTooltip says "{engine} runs on {agent} and works on the files on {files}."
 // in the language the app shows.
 func SessionDevicesTooltip(engine string, agent string, files string) string {
@@ -24252,40 +24296,92 @@ func (msgs Messages) SessionDevicesOwnCopy(engine string, agent string) string {
 	return Catalog.Format(msgs.locale, "sessionDevicesOwnCopy", map[string]any{"engine": engine, "agent": agent})
 }
 
-// SidebarMachineFilterActive says "Filtered by machine: {machine}"
+// SidebarShowChatsFrom says "Show chats from"
 // in the language the app shows.
-func SidebarMachineFilterActive(machine string) string {
-	return In(i18n.Locale()).SidebarMachineFilterActive(machine)
-}
+func SidebarShowChatsFrom() string { return In(i18n.Locale()).SidebarShowChatsFrom() }
 
-// SidebarMachineFilterActive says "Filtered by machine: {machine}"
+// SidebarShowChatsFrom says "Show chats from"
 // in the language of msgs.
-func (msgs Messages) SidebarMachineFilterActive(machine string) string {
-	return Catalog.Format(msgs.locale, "sidebarMachineFilterActive", map[string]any{"machine": machine})
+func (msgs Messages) SidebarShowChatsFrom() string {
+	return Catalog.Format(msgs.locale, "sidebarShowChatsFrom", nil)
 }
 
-// SidebarMachineFilterMulti says "Filtered by {count} machines"
+// SidebarShowChatsFromFmt says "Show chats from: {device}"
 // in the language the app shows.
-func SidebarMachineFilterMulti(count string) string {
-	return In(i18n.Locale()).SidebarMachineFilterMulti(count)
+func SidebarShowChatsFromFmt(device string) string {
+	return In(i18n.Locale()).SidebarShowChatsFromFmt(device)
 }
 
-// SidebarMachineFilterMulti says "Filtered by {count} machines"
+// SidebarShowChatsFromFmt says "Show chats from: {device}"
 // in the language of msgs.
-func (msgs Messages) SidebarMachineFilterMulti(count string) string {
-	return Catalog.Format(msgs.locale, "sidebarMachineFilterMulti", map[string]any{"count": count})
+func (msgs Messages) SidebarShowChatsFromFmt(device string) string {
+	return Catalog.Format(msgs.locale, "sidebarShowChatsFromFmt", map[string]any{"device": device})
 }
 
-// SidebarFilterMachineCount says "{count, plural, one {# machine} other {# machines}}"
+// SidebarDevices says "Devices"
 // in the language the app shows.
-func SidebarFilterMachineCount(count int) string {
-	return In(i18n.Locale()).SidebarFilterMachineCount(count)
+func SidebarDevices() string { return In(i18n.Locale()).SidebarDevices() }
+
+// SidebarDevices says "Devices"
+// in the language of msgs.
+func (msgs Messages) SidebarDevices() string {
+	return Catalog.Format(msgs.locale, "sidebarDevices", nil)
 }
 
-// SidebarFilterMachineCount says "{count, plural, one {# machine} other {# machines}}"
+// SidebarAllDevices says "All devices"
+// in the language the app shows.
+func SidebarAllDevices() string { return In(i18n.Locale()).SidebarAllDevices() }
+
+// SidebarAllDevices says "All devices"
 // in the language of msgs.
-func (msgs Messages) SidebarFilterMachineCount(count int) string {
-	return Catalog.Format(msgs.locale, "sidebarFilterMachineCount", map[string]any{"count": count})
+func (msgs Messages) SidebarAllDevices() string {
+	return Catalog.Format(msgs.locale, "sidebarAllDevices", nil)
+}
+
+// SidebarShowingChatsFrom says "Showing chats from {device}"
+// in the language the app shows.
+func SidebarShowingChatsFrom(device string) string {
+	return In(i18n.Locale()).SidebarShowingChatsFrom(device)
+}
+
+// SidebarShowingChatsFrom says "Showing chats from {device}"
+// in the language of msgs.
+func (msgs Messages) SidebarShowingChatsFrom(device string) string {
+	return Catalog.Format(msgs.locale, "sidebarShowingChatsFrom", map[string]any{"device": device})
+}
+
+// SidebarShowingChatsFromCount says "{count, plural, one {Showing chats from # device} other {Showing chats from # devices}}"
+// in the language the app shows.
+func SidebarShowingChatsFromCount(count int) string {
+	return In(i18n.Locale()).SidebarShowingChatsFromCount(count)
+}
+
+// SidebarShowingChatsFromCount says "{count, plural, one {Showing chats from # device} other {Showing chats from # devices}}"
+// in the language of msgs.
+func (msgs Messages) SidebarShowingChatsFromCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarShowingChatsFromCount", map[string]any{"count": count})
+}
+
+// SidebarFilterDeviceCount says "{count, plural, one {# device} other {# devices}}"
+// in the language the app shows.
+func SidebarFilterDeviceCount(count int) string {
+	return In(i18n.Locale()).SidebarFilterDeviceCount(count)
+}
+
+// SidebarFilterDeviceCount says "{count, plural, one {# device} other {# devices}}"
+// in the language of msgs.
+func (msgs Messages) SidebarFilterDeviceCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarFilterDeviceCount", map[string]any{"count": count})
+}
+
+// SessionDevicesOn says "On {device}"
+// in the language the app shows.
+func SessionDevicesOn(device string) string { return In(i18n.Locale()).SessionDevicesOn(device) }
+
+// SessionDevicesOn says "On {device}"
+// in the language of msgs.
+func (msgs Messages) SessionDevicesOn(device string) string {
+	return Catalog.Format(msgs.locale, "sessionDevicesOn", map[string]any{"device": device})
 }
 
 // SidebarFilterProjectCount says "{count, plural, one {# project} other {# projects}}"
@@ -42088,37 +42184,37 @@ func (msgs Messages) ChatHostConnectingBannerFmt(host string) string {
 	return Catalog.Format(msgs.locale, "chatHostConnectingBannerFmt", map[string]any{"host": host})
 }
 
-// ChatHostStoppedBannerFmt says "{host} is stopped · Viewing cached history"
+// ChatHostStoppedBannerFmt says "Kong isn't running on {host}. Your message sends when it starts."
 // in the language the app shows.
 func ChatHostStoppedBannerFmt(host string) string {
 	return In(i18n.Locale()).ChatHostStoppedBannerFmt(host)
 }
 
-// ChatHostStoppedBannerFmt says "{host} is stopped · Viewing cached history"
+// ChatHostStoppedBannerFmt says "Kong isn't running on {host}. Your message sends when it starts."
 // in the language of msgs.
 func (msgs Messages) ChatHostStoppedBannerFmt(host string) string {
 	return Catalog.Format(msgs.locale, "chatHostStoppedBannerFmt", map[string]any{"host": host})
 }
 
-// ChatHostSleepingBannerFmt says "{host} is sleeping · Viewing cached history"
+// ChatHostSleepingBannerFmt says "{host} is asleep. Your message sends when it wakes."
 // in the language the app shows.
 func ChatHostSleepingBannerFmt(host string) string {
 	return In(i18n.Locale()).ChatHostSleepingBannerFmt(host)
 }
 
-// ChatHostSleepingBannerFmt says "{host} is sleeping · Viewing cached history"
+// ChatHostSleepingBannerFmt says "{host} is asleep. Your message sends when it wakes."
 // in the language of msgs.
 func (msgs Messages) ChatHostSleepingBannerFmt(host string) string {
 	return Catalog.Format(msgs.locale, "chatHostSleepingBannerFmt", map[string]any{"host": host})
 }
 
-// ChatHostOfflineBannerFmt says "{host} is offline · Viewing cached history"
+// ChatHostOfflineBannerFmt says "{host} is offline. Your message sends when it's back."
 // in the language the app shows.
 func ChatHostOfflineBannerFmt(host string) string {
 	return In(i18n.Locale()).ChatHostOfflineBannerFmt(host)
 }
 
-// ChatHostOfflineBannerFmt says "{host} is offline · Viewing cached history"
+// ChatHostOfflineBannerFmt says "{host} is offline. Your message sends when it's back."
 // in the language of msgs.
 func (msgs Messages) ChatHostOfflineBannerFmt(host string) string {
 	return Catalog.Format(msgs.locale, "chatHostOfflineBannerFmt", map[string]any{"host": host})

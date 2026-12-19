@@ -237,6 +237,10 @@ func (h *sidebarHost) IngressPresenceState() kongproto.NodePresenceState {
 func (h *sidebarHost) LocalServerConnected() bool         { return h.a.server.Connected }
 func (h *sidebarHost) LocalServerConnecting() bool        { return h.a.server.Connecting }
 func (h *sidebarHost) ServerLabel(serverID string) string { return h.a.gwMgr().ServerLabel(serverID) }
+func (h *sidebarHost) DeviceSummary(tx locales.Messages, p kit.Palette, serverID string) (kit.DeviceSummary, bool) {
+	return h.a.subsystems.devices.Summary(tx, p, serverID)
+}
+
 func (h *sidebarHost) IsRemoteHostConfirmedOffline(sid string) bool {
 	return h.a.gwMgr().IsRemoteHostConfirmedOffline(sid)
 }

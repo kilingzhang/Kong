@@ -142,6 +142,28 @@ func (d *Controller) deviceItemByID(tx locales.Messages, id string) (deviceItem,
 	return deviceItem{}, false
 }
 
+// Summary is a device as a chat or a picker says it, by the server ID
+// requests go to; false when it is not one of the user's devices.
+func (d *Controller) Summary(tx locales.Messages, p kit.Palette, serverID string) (kit.DeviceSummary, bool) {
+	sid := kit.NormalizeServerID(serverID)
+	for _, item := range d.yourDeviceItems(tx) {
+		if item.server == "" || item.server != sid {
+			continue
+		}
+		st := d.deviceItemStatus(tx, p, item)
+		out := kit.DeviceSummary{Name: item.name, Status: st.word, Dot: st.dot, Online: st.online}
+		view := deviceNodeView{serverID: sid, isIngress: sid == localServerID}
+		if view.isIngress {
+			view.status = d.host.LocalServerSnapshot().Status
+		}
+		if card := d.deviceNodeCard(view); card != nil {
+			out.Hardware = kit.DeviceHardwareSummary(card)
+		}
+		return out, true
+	}
+	return kit.DeviceSummary{}, false
+}
+
 // thisDeviceBadge is the small badge after this device's own name.
 func thisDeviceBadge(tx locales.Messages) string {
 	if runtime.GOOS == "darwin" {

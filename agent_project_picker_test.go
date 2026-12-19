@@ -196,7 +196,7 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	tt.Frame()
 
 	tx := a.msg()
-	trigger, ok := tt.AccessByRole(ui.RolePopUpButton, "build-pc · DeepFace")
+	trigger, ok := tt.AccessByRole(ui.RolePopUpButton, "build-pc › DeepFace")
 	if !ok {
 		t.Fatalf("missing composer project trigger, texts=%v", tt.Texts())
 	}
@@ -206,9 +206,9 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 
 	pb := assertPopupContainsAllChildren(t, a, tt, 1360, 840, trigger, background)
 	// Footer stays pinned inside the card without stacking N remote open-folder rows.
-	footerBounds, ok := findInPopup(tt, ui.RoleButton, tx.AgentAddProject())
+	footerBounds, ok := findInPopup(tt, ui.RoleButton, tx.ChatOpenFolder())
 	if !ok {
-		t.Fatalf("missing pinned %q footer inside popup %+v, texts=%v", tx.AgentAddProject(), pb, tt.Texts())
+		t.Fatalf("missing pinned %q footer inside popup %+v, texts=%v", tx.ChatOpenFolder(), pb, tt.Texts())
 	}
 	if footerBounds.Y+footerBounds.H > pb.Y+pb.H+0.5 {
 		t.Fatalf("footer %+v overflowed popup %+v", footerBounds, pb)
@@ -271,7 +271,7 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	a.setLanguage("en")
 	tt.SetSize(980, 560)
 	tt.Frame()
-	trigger, ok = tt.AccessByRole(ui.RolePopUpButton, "build-pc · ComfyUI-aki")
+	trigger, ok = tt.AccessByRole(ui.RolePopUpButton, "build-pc › ComfyUI-aki")
 	if !ok {
 		t.Fatalf("missing updated project trigger, texts=%v", tt.Texts())
 	}
@@ -308,7 +308,7 @@ func TestComposerProjectPickerMultiHostLayoutAndNoOverflow(t *testing.T) {
 	}
 
 	// Escape closes the desktop popup cleanly and reopening starts with an empty query.
-	trigger, _ = tt.AccessByRole(ui.RolePopUpButton, "game · dune")
+	trigger, _ = tt.AccessByRole(ui.RolePopUpButton, "game › dune")
 	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
 	tt.Frame()
 	tt.Type("keel")
@@ -362,11 +362,11 @@ func TestComposerProjectPickerSingleHostAndPhoneSheet(t *testing.T) {
 	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
 	tt.Frame()
 	assertPopupContainsAllChildren(t, a, tt, 1100, 760, trigger, background)
-	if tt.HasText(tx.SidebarMachines()) {
+	if tt.HasText(tx.SidebarDevices()) {
 		t.Fatal("single-host desktop picker should not show multi-host machine rail")
 	}
-	if _, ok := findInPopup(tt, ui.RoleButton, tx.AgentAddProject()); !ok {
-		t.Fatalf("missing %q footer in single-host picker", tx.AgentAddProject())
+	if _, ok := findInPopup(tt, ui.RoleButton, tx.ChatOpenFolder()); !ok {
+		t.Fatalf("missing %q footer in single-host picker", tx.ChatOpenFolder())
 	}
 	saveProjectPickerTestPNG(t, tt, "project-picker-singlehost-en-light.png")
 

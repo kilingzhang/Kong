@@ -19,8 +19,10 @@ func (s *Controller) renderSchedEditorTargetAndWorkspaceFields(c *ui.Context, t 
 	if kit.NormalizeServerID(d.ServerID) != kit.LocalServerID {
 		hostLabel = s.SettingsTargetLabel(tx, d.ServerID)
 	}
-	kit.RenderDevicePlacement(c, "sched-ed-placement", p, tx, &d.DevicePlacement, kit.DevicePlacementOptions{
-		HostLabel: hostLabel, Cards: s.host.GWMgr().DeviceNodeCards, Disabled: st.EditorUI.EditorSaving,
+	s.schedEditorField(c, p, tx.RunElsewhereRunsOn(), func() {
+		kit.RenderDevicePlacementField(c, "sched-ed-placement", p, tx, &d.DevicePlacement, kit.DevicePlacementOptions{
+			HostLabel: hostLabel, Cards: s.host.GWMgr().DeviceNodeCards, Disabled: st.EditorUI.EditorSaving,
+		})
 	})
 	s.syncScheduledTaskModelDevice(d)
 	serverIDs := s.host.ScheduledTasksServerIDs()

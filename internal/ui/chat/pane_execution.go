@@ -89,8 +89,9 @@ func (a *Controller) SessionDevices(tx locales.Messages, sess agentproto.Session
 		devices.Agent = name(agentID)
 		devices.Engine = a.AgentSessionEffectiveEngine(sess)
 		devices.EngineLabel = a.Host.EngineDisplayLabel(tx, devices.Engine)
+		devices.FilesHere = filesID == gateway.LocalServerID && a.Host.IsDesktopPlatform()
 		if sess.UsesRunnersOwnCopy() {
-			devices.Files = devices.Agent
+			devices.Files, devices.FilesHere = devices.Agent, false
 		}
 	}
 	return devices

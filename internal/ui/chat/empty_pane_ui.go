@@ -1,13 +1,8 @@
 package chat
 
 import (
-	"fmt"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentproto"
-	"kong/internal/pathfmt"
-	sidebarui "kong/internal/ui/chat/sidebar"
-	"kong/locales"
 	"strings"
 
 	translationui "kong/internal/ui/chat/translation"
@@ -122,27 +117,7 @@ func (a *Controller) renderAgentNewSessionPane(c *ui.Context, args agentNewSessi
 
 			a.renderAgentConnectionNotice(c, p, tx, projSID, nil, false)
 			if pv != nil && !hasSession {
-				hostLabel := ""
-				if projSID != kit.LocalServerID {
-					hostLabel = kit.FirstDisplayHostLabel(a.gwMgr.ServerLabelOrEmpty(projSID))
-				}
-				if hostLabel == "" && !a.Host.IsDesktopPlatform() && projSID == kit.LocalServerID {
-					hostLabel = kit.FirstDisplayHostLabel(a.gwMgr.ServerLabelOrEmpty(kit.LocalServerID))
-				}
-				localHostID := ""
-				if a.Host.IsDesktopPlatform() {
-					localHostID = strings.TrimSpace(a.Host.ServerHostID())
-				}
-				kit.RenderDevicePlacement(c, "new-session-placement-"+blk.ID, p, tx, &pv.DevicePlacement, kit.DevicePlacementOptions{
-					HostLabel: hostLabel, Cards: a.gwMgr.DeviceNodeCards, Disabled: pv.Creating.CreatingSession,
-					HideLocalDevice: !a.Host.IsDesktopPlatform(), LocalHostID: localHostID,
-					OnOpenFSKitSettings: func(serverID string) {
-						a.requestMountSetup(tx, &pv.DevicePlacement, serverID)
-					},
-					OnRefreshDevices: func() {
-						a.gwMgr.RefreshServerStatus()
-					},
-				})
+				kit.RenderDevicePlacementNoMatch(c, "new-session-placement-"+blk.ID, p, tx, &pv.DevicePlacement)
 			}
 
 			// Composer Card + Bottom Context Metadata Strip (unified with active chat)
@@ -188,110 +163,6 @@ func (a *Controller) composerMetaControlHeight(c *ui.Context) float32 {
 type agentBottomSheetOpenKey struct {
 	tag string
 	ptr *string
-}
-
-func (a *Controller) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p kit.Palette, tones kit.AgentTones, tx locales.Messages, selected *string, proj agentproto.Project) ui.Element {
-	if proj.ID == "" {
-		dirName := strings.TrimSpace(proj.Name)
-		if dirName == "" {
-			dirName = strings.TrimSpace(proj.RootPath)
-		}
-		tip := pathfmt.ShortenHome(proj.RootPath)
-		if tip != "" {
-			tip = tx.WorkbenchModeTempDirTag() + " · " + tip
-		} else {
-			tip = tx.WorkbenchModeTempDirTag()
-		}
-		b := ui.ButtonBase(c).
-			Height(a.composerMetaControlHeight(c)).Padding(0, 4).Radius(6).Gap(3).AlignItems(ui.Center).
-			Shrink(1).MinWidth(kit.WorkspaceControlSize(c, 0)).Label(dirName).Tooltip(tip)
-		b.Children(func() {
-			kit.AgentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
-			ui.Text(c, dirName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(210).MinWidth(0)
-		})
-		return b
-	}
-	projSID, _ := kit.SplitServerEntityID(proj.ID)
-	canRevealProj := proj.ID != "" && !proj.IsCreation() && a.gwMgr.CanOpenInLocalHostShell(projSID)
-	projDisplay := kit.ProjectDisplayName(tx, proj)
-	projLabel := projDisplay
-	if a.gwMgr.HasRemoteHosts() && proj.ID != "" && !proj.IsCreation() {
-		projLabel = a.gwMgr.ServerLabel(projSID) + " · " + projDisplay
-	}
-	shownText := projLabel
-	maxLabelW := float32(210)
-	metaPadX := float32(4)
-	metaGap := float32(3)
-	if a.Host.Viewport().DockedComposer && a.Host.Viewport().IsCompact() {
-		shownText = projDisplay
-		maxLabelW = 92
-		metaPadX = 4
-		metaGap = 3
-	}
-
-	surf := a.Host.AgentSurfaces(t, p)
-	disableMotion := a.Host.AgentMotionDisabled(c)
-	open := ui.Local(c.Root(), agentBottomSheetOpenKey{"bottom-project-sheet", selected}, func() bool { return false })
-	b := ui.ButtonBase(c).
-		Height(a.composerMetaControlHeight(c)).Padding(0, metaPadX).Radius(6).Gap(metaGap).AlignItems(ui.Center).
-		Shrink(1).MinWidth(kit.WorkspaceControlSize(c, 0)).Role(ui.RolePopUpButton).
-		Label(projLabel).Tooltip(pathfmt.ShortenHome(proj.RootPath))
-	if b.Pressed() {
-		b.Background(p.Pressed)
-	} else if *open {
-		b.Background(surf.RowSelected)
-	} else if kit.TouchHover(c, b) {
-		b.Background(p.Hover)
-	}
-	kit.ApplyTouchPressScale(c, b, 0.96, disableMotion)
-	b.Children(func() {
-		kit.AgentFolderIcon.StandardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, shownText).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(maxLabelW).MinWidth(0)
-	})
-	b.OnClick(func() {
-		a.Host.TouchHapticSelection(c)
-		*open = !*open
-	})
-
-	folderServices := c.Services()
-	revealIc := kit.FolderIcon
-	copyPathIc := kit.CopyIcon
-	var hdrProjItems []kit.ActionSheetItem
-	if canRevealProj {
-		rootPath := proj.RootPath
-		hdrProjItems = append(hdrProjItems, kit.ActionSheetItem{
-			Label: tx.FilePreviewRevealInFinder(),
-			Icon:  &revealIc,
-			Run: func() {
-				if a.Host.RuntimeReady() && rootPath != "" {
-					go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(rootPath)
-				}
-			},
-		})
-	}
-	if proj.RootPath != "" {
-		rootPath := proj.RootPath
-		hdrProjItems = append(hdrProjItems, kit.ActionSheetItem{
-			Label: tx.AgentCopyPath(),
-			Icon:  &copyPathIc,
-			Run: func() {
-				folderServices.WriteClipboard(rootPath)
-			},
-		})
-	}
-	a.Host.AttachAdaptiveContextMenu(c, p, b, "hdr-proj-actions-"+proj.ID, shownText, hdrProjItems)
-
-	a.Host.SidebarUI().RenderProjectPickerPopover(c, t, p, tones, tx, b, sidebarui.ProjectPickerProps{
-		KeyID:         fmt.Sprintf("bottom-proj-sheet-%p", selected),
-		SheetTitle:    projLabel,
-		Selected:      selected,
-		Open:          open,
-		CurrentProjID: proj.ID,
-		AttachFrom:    ui.AnchorTopStart,
-		AttachTo:      ui.AnchorBottomStart,
-		OnOpenSheet:   func() { a.Host.BlurFocusedInputs(c) },
-	})
-	return b
 }
 
 func (a *Controller) RenderAgentEmptyPane(c *ui.Context, args AgentEmptyPaneArgs) {

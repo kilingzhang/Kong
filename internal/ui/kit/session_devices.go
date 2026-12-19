@@ -19,6 +19,9 @@ type SessionDevices struct {
 	Engine string
 	// EngineLabel is the name of the agent.
 	EngineLabel string
+	// FilesHere is set when the files are on the device the app runs on,
+	// which a label never names (docs/specs/devices.md 3.8).
+	FilesHere bool
 }
 
 // Sent reports whether the agent runs on another computer than the one that
@@ -29,7 +32,7 @@ func (d SessionDevices) Sent() bool { return d.Agent != "" }
 func (d SessionDevices) Tooltip(tx locales.Messages) string {
 	switch d.Agent {
 	case "":
-		return tx.SidebarMachineScope(d.Files)
+		return tx.SessionDevicesOn(d.Files)
 	case d.Files:
 		return tx.SessionDevicesOwnCopy(d.EngineLabel, d.Agent)
 	}
@@ -87,7 +90,7 @@ func RenderSessionDevices(c *ui.Context, tx locales.Messages, opts SessionDevice
 				).Shrink(0)
 				name(d.Agent, 500)
 			})
-			if opts.AgentOnly || d.Agent == d.Files {
+			if opts.AgentOnly || d.Agent == d.Files || d.FilesHere {
 				return
 			}
 			part().Children(func() {

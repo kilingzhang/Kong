@@ -578,7 +578,7 @@ func (s *Controller) renderScheduledTaskRow(
 		s.renderScheduledTaskPromptPreview(c, p, citation.PromptDisplayText(task.Prompt))
 		placement := scheduledTaskPlacement(task)
 		if picked := placement.Target(); picked != "" || task.DeviceRequirements != nil {
-			deviceLabel := tx.DevicePlacementAutomatic()
+			deviceLabel := tx.RunElsewhereKongPicks()
 			if picked != "" {
 				deviceLabel = s.SettingsTargetLabel(tx, s.host.GWMgr().ServerIDForDevice(picked))
 			} else if task.SessionID != "" {
@@ -586,7 +586,7 @@ func (s *Controller) renderScheduledTaskRow(
 					deviceLabel = s.SettingsTargetLabel(tx, kit.ExecutionDeviceServerID(session))
 				}
 			}
-			ui.Text(c, tx.DevicePlacementTitle()+": "+deviceLabel).FontSize(11.5).TextColor(p.Muted)
+			ui.Text(c, tx.RunElsewhereRunsOn()+": "+deviceLabel).FontSize(11.5).TextColor(p.Muted)
 		}
 
 		ui.Row(c).FillWidth().Wrap().GapX(8).GapY(4).AlignItems(ui.Center).Children(func() {

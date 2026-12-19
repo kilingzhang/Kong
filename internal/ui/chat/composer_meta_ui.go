@@ -243,7 +243,7 @@ func (a *Controller) renderAgentBottomContextStrip(c *ui.Context, args agentBott
 			}
 			leftMeta.Children(func() {
 				if showFolderSelect {
-					a.agentBottomProjectSelect(c.Key("composer-folder-"+blk.ID), t, p, tones, tx, &pv.ProjectPickerVal, proj)
+					a.renderWhereChip(c.Key("composer-folder-"+blk.ID), whereChipArgs{T: t, P: p, Tones: tones, Tx: tx, Blk: blk, Pv: pv, Proj: proj})
 				}
 				if showBranch {
 					if showFolderSelect && !compactDocked {
@@ -362,10 +362,6 @@ type composerMetaRightArgs struct {
 func (a *Controller) renderComposerMetaRightCluster(c *ui.Context, args composerMetaRightArgs) {
 	t, p, tones, surf, tx := args.T, args.P, args.Tones, args.Surf, args.Tx
 	blk, pv, sv := args.Blk, args.Pv, args.Sv
-	if !args.CompactDocked {
-		// A phone names the computers in the title bar of the session.
-		a.renderComposerAgentDevice(c, args)
-	}
 	a.renderComposerModelEffortControl(c, composerModelEffortControlArgs{
 		T: t, P: p, Tones: tones, Surf: surf, Tx: tx,
 		Blk: blk, Pv: pv, Sv: sv, metaSID: args.MetaSID,
