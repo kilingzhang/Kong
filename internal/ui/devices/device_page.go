@@ -164,12 +164,21 @@ func (d *Controller) Summary(tx locales.Messages, p kit.Palette, serverID string
 	return kit.DeviceSummary{}, false
 }
 
-// thisDeviceBadge is the small badge after this device's own name.
-func thisDeviceBadge(tx locales.Messages) string {
-	if runtime.GOOS == "darwin" {
+// thisDeviceBadge is the small badge after this device's own name. No
+// iPhone is as wide as an iPad, either way up.
+func (d *Controller) thisDeviceBadge(c *ui.Context, tx locales.Messages) string {
+	switch {
+	case d.host.IsDesktopPlatform() && runtime.GOOS == "darwin":
 		return tx.DevicesThisBadgeMac()
+	case d.host.IsDesktopPlatform():
+		return tx.DevicesThisBadgePC()
+	case runtime.GOOS == "android":
+		return tx.DevicesThisBadgePhone()
 	}
-	return tx.DevicesThisBadgePC()
+	if w, h := c.Size(); min(w, h) >= 700 {
+		return tx.DeviceThisIpad()
+	}
+	return tx.DeviceThisIphone()
 }
 
 // deviceStatus is a device's plain status (docs/specs/devices.md 3.1).
@@ -347,7 +356,7 @@ func (d *Controller) renderDeviceListRow(c *ui.Context, p kit.Palette, tx locale
 		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, item.name).FontSize(nameSize).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 			if item.self {
-				deviceBadge(c, p, thisDeviceBadge(tx))
+				deviceBadge(c, p, d.thisDeviceBadge(c, tx))
 			}
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {

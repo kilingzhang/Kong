@@ -16,6 +16,7 @@ type phoneNodesTestHost struct {
 	residents []kit.MobileResidentRDInfo
 	opened    []string
 	joins     int
+	pages     []string
 }
 
 func (h *phoneNodesTestHost) Tx(*ui.Context) locales.Messages { return h.tx }
@@ -34,6 +35,9 @@ func (h *phoneNodesTestHost) MobileOpenRemoteDesktopHost(hostID, viewMode string
 	h.opened = append(h.opened, hostID+":"+viewMode)
 }
 func (h *phoneNodesTestHost) MobileOpenJoinEntry() { h.joins++ }
+func (h *phoneNodesTestHost) MobileOpenDevicePage(id string) {
+	h.pages = append(h.pages, id)
+}
 
 func newPhoneNodesTestHost(tx locales.Messages) *phoneNodesTestHost {
 	return &phoneNodesTestHost{
@@ -113,7 +117,7 @@ func TestPhoneNodesEmptyAndSingleDeviceStates(t *testing.T) {
 	singleTT := renderPhoneNodesTester(t, singleHost, singleCtrl, false)
 	for _, want := range []string{
 		"此设备",
-		tx.HostLocalLabel(),
+		tx.DevicesThisBadgeMac(),
 		tx.MobileNodesEmptyHint(),
 		tx.MobileNodesOnlineFmt(1, 1),
 	} {
@@ -218,7 +222,7 @@ func TestPhoneNodesRedesign(t *testing.T) {
 	saveWorkspaceTestSnapshot(t, tt, "phone-nodes-redesign-light")
 
 	// The card opens App Mode; the trailing more button exposes the explicit
-	// desktop mode and connection details in the action sheet.
+	// desktop mode and the computer's Device Page in the action sheet.
 	specR, ok := tt.Find("macOS · Apple M4 · 16 GB")
 	if !ok {
 		t.Fatalf("missing dev card spec; texts=%v", tt.Texts())
@@ -232,13 +236,18 @@ func TestPhoneNodesRedesign(t *testing.T) {
 	if _, ok := tt.Find(tx.MobileNodesDesktopControl()); !ok {
 		t.Fatalf("missing desktop mode in device action sheet; texts=%v", tt.Texts())
 	}
-	if !tt.HasText(tx.ConnMonitorTitle()) {
-		t.Fatalf("missing connection details in device action sheet; texts=%v", tt.Texts())
+	if !tt.HasText(tx.ChatDevicePage()) || tt.HasText(tx.ConnMonitorTitle()) {
+		t.Fatalf("the device action sheet should offer Device Page, not the connection monitor; texts=%v", tt.Texts())
 	}
 	saveWorkspaceTestSnapshot(t, tt, "phone-nodes-redesign-actions")
 	nodesClickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesDesktopControl())
 	if len(host.opened) != 2 || host.opened[1] != "dev:desktop" {
 		t.Fatalf("expected dev desktop mode, got %v", host.opened)
+	}
+	nodesClickAccessCoveringY(t, tt, ui.RoleButton, tx.FilePreviewMoreActions(), rowY)
+	nodesClickAccessCenter(t, tt, ui.RoleButton, tx.ChatDevicePage())
+	if len(host.pages) != 1 || host.pages[0] != "dev" {
+		t.Fatalf("Device Page opened %v, want dev's page", host.pages)
 	}
 
 	nodesClickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesPairScan())

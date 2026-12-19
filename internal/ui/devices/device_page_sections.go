@@ -112,7 +112,7 @@ func (d *Controller) renderDeviceName(c *ui.Context, p kit.Palette, tx locales.M
 	ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		ui.Text(c, item.name).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if item.self {
-			deviceBadge(c, p, thisDeviceBadge(tx))
+			deviceBadge(c, p, d.thisDeviceBadge(c, tx))
 		}
 		if item.key == "" {
 			return
@@ -408,7 +408,7 @@ func (d *Controller) renderStatusPopoverRow(c *ui.Context, p kit.Palette, tx loc
 		}
 		ui.Text(c, item.name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 		if item.self {
-			deviceBadge(c, p, thisDeviceBadge(tx))
+			deviceBadge(c, p, d.thisDeviceBadge(c, tx))
 		}
 		ui.Box(c).Grow(1)
 		ui.Text(c, word).FontSize(12).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)

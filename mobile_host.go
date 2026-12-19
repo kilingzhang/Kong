@@ -264,7 +264,9 @@ func (h *workspaceHost) MobileHostCards(tx locales.Messages) []kit.MobileHostCar
 	if h.a.gwMgr().HasControlBackendFor(localServerID) || isDesktop {
 		conn, _ := h.a.gwMgr().RemoteConnSnapshot(localServerID)
 		lbl := kit.DisplayHostLabel(h.a.gwMgr().LocalDeviceName())
-		route := "local"
+		// The computer a phone goes through is not local to it: its card
+		// names the road only once the link reports one.
+		route := ""
 		var ingressHostID string
 		if conn.Status.NodeCard != nil {
 			ingressHostID = strings.TrimSpace(conn.Status.NodeCard.HostID)
@@ -601,11 +603,18 @@ func (h *workspaceHost) MobileOpenJoinEntry() {
 	h.a.openSettings()
 }
 
-func (h *workspaceHost) MobileOpenConnectionsMonitor() {
+func (h *workspaceHost) MobileOpenNetworkPage() {
 	if h == nil || h.a == nil {
 		return
 	}
-	h.a.subsystems.devices.OpenConnectionsMonitor("")
+	h.a.subsystems.devices.OpenNetworkPage()
+}
+
+func (h *workspaceHost) MobileOpenDevicePage(serverID string) {
+	if h == nil || h.a == nil {
+		return
+	}
+	h.a.subsystems.devices.OpenDevicePage(normalizeServerID(serverID))
 }
 
 func (h *workspaceHost) MobileUserProjects() []agentproto.Project {

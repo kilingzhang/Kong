@@ -40,7 +40,6 @@ type BootstrapGateway struct {
 	IrohDirectAddrs   []string                    `json:"iroh_direct_addrs,omitempty"`
 	Card              *kongproto.NodeCard         `json:"card,omitempty"`
 	Source            string                      `json:"source,omitempty"` // "icloud" | "join" | "manual"
-	Preferred         bool                        `json:"preferred,omitempty"`
 	LastConnected     int64                       `json:"last_connected_ms,omitempty"`
 	RemoteDesktopMode kongproto.RemoteDesktopMode `json:"remote_desktop_mode,omitempty"`
 	AppleShareAddr    string                      `json:"apple_share_addr,omitempty"`
@@ -79,6 +78,7 @@ func bootstrapGatewayDevice(gw BootstrapGateway) (meshconn.Device, bool) {
 type bootstrapGatewaysFile struct {
 	Version             int                `json:"version"`
 	SelectedGatewayID   string             `json:"selected_gateway_id,omitempty"`
+	PinnedGatewayID     string             `json:"pinned_gateway_id,omitempty"`
 	ActiveID            string             `json:"active_id,omitempty"` // read fallback for pre-refactor files
 	OnboardingDismissed bool               `json:"onboarding_dismissed,omitempty"`
 	BackgroundKeepAlive *bool              `json:"background_keep_alive,omitempty"`
@@ -93,6 +93,7 @@ type BootstrapGatewayStore struct {
 	secrets             BootstrapSecretStore
 	deleteLegacyKey     func()
 	selectedID          string
+	pinnedID            string
 	onboardingDismissed bool
 	backgroundKeepAlive *bool
 	entries             []BootstrapGateway
@@ -132,6 +133,7 @@ func (s *BootstrapGatewayStore) Load() error {
 		sel = strings.TrimSpace(doc.ActiveID)
 	}
 	s.selectedID = sel
+	s.pinnedID = strings.TrimSpace(doc.PinnedGatewayID)
 	s.onboardingDismissed = doc.OnboardingDismissed
 	if doc.BackgroundKeepAlive != nil {
 		v := *doc.BackgroundKeepAlive
@@ -208,6 +210,36 @@ func (s *BootstrapGatewayStore) SetSelectedGatewayID(id string) error {
 	err := s.saveLocked()
 	s.mu.Unlock()
 	return err
+}
+
+// PinnedGatewayID is the computer the user pinned the phone to, or "" when
+// the phone goes through whichever computer is online (docs/specs/devices.md
+// 3.10).
+func (s *BootstrapGatewayStore) PinnedGatewayID() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pinnedID
+}
+
+// SetPinnedGatewayID pins the phone to a computer; "" lets it pick.
+func (s *BootstrapGatewayStore) SetPinnedGatewayID(id string) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	s.pinnedID = strings.TrimSpace(id)
+	err := s.saveLocked()
+	s.mu.Unlock()
+	return err
+}
+
+// gatewayIs reports whether id names gw, by its id or its host id.
+func gatewayIs(gw BootstrapGateway, id string) bool {
+	id = strings.TrimSpace(id)
+	return id != "" && (strings.EqualFold(gw.ID, id) || (gw.HostID != "" && strings.EqualFold(gw.HostID, id)))
 }
 
 func (s *BootstrapGatewayStore) OnboardingDismissed() bool {
@@ -293,9 +325,6 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 					gw.Label = s.entries[i].Label
 				}
 			}
-			if !gw.Preferred {
-				gw.Preferred = s.entries[i].Preferred
-			}
 			if gw.LastConnected == 0 {
 				gw.LastConnected = s.entries[i].LastConnected
 			}
@@ -323,6 +352,9 @@ func (s *BootstrapGatewayStore) Put(gw BootstrapGateway) error {
 			}
 			if strings.EqualFold(s.selectedID, s.entries[i].ID) || (gw.HostID != "" && strings.EqualFold(s.selectedID, gw.HostID)) {
 				s.selectedID = gw.ID
+			}
+			if strings.EqualFold(s.pinnedID, s.entries[i].ID) || (gw.HostID != "" && strings.EqualFold(s.pinnedID, gw.HostID)) {
+				s.pinnedID = gw.ID
 			}
 			s.entries[i] = gw
 			replaced = true
@@ -352,6 +384,9 @@ func (s *BootstrapGatewayStore) Remove(id string) error {
 		}
 	}
 	s.entries = next
+	if s.pinnedID == id {
+		s.pinnedID = ""
+	}
 	if s.selectedID == id {
 		s.selectedID = ""
 		if len(s.entries) > 0 {
@@ -373,6 +408,9 @@ func (s *BootstrapGatewayStore) RemoveBySource(source string) {
 		if strings.ToLower(strings.TrimSpace(g.Source)) == want {
 			if s.selectedID == g.ID {
 				s.selectedID = ""
+			}
+			if gatewayIs(g, s.pinnedID) {
+				s.pinnedID = ""
 			}
 			continue
 		}
@@ -406,6 +444,9 @@ func (s *BootstrapGatewayStore) PruneStaleICloud(liveHostIDs map[string]bool) in
 				if strings.EqualFold(s.selectedID, g.ID) || (g.HostID != "" && strings.EqualFold(s.selectedID, g.HostID)) {
 					s.selectedID = ""
 				}
+				if gatewayIs(g, s.pinnedID) {
+					s.pinnedID = ""
+				}
 				removed++
 				continue
 			}
@@ -438,6 +479,7 @@ func (s *BootstrapGatewayStore) saveLocked() error {
 	doc := bootstrapGatewaysFile{
 		Version:             bootstrapGatewaysVersion,
 		SelectedGatewayID:   s.selectedID,
+		PinnedGatewayID:     s.pinnedID,
 		OnboardingDismissed: s.onboardingDismissed,
 		BackgroundKeepAlive: keepAlivePtr,
 		Gateways:            make([]BootstrapGateway, len(s.entries)),
@@ -531,9 +573,11 @@ func MigrateLegacyMobileFiles(userDataDir string, store *BootstrapGatewayStore) 
 }
 
 // ResolveSelectedBootstrapGateway merges stored gateways with the computers
-// of the account's iCloud zone and returns ONLY the single user-selected
-// gateway (or pins the initial default if unset). It NEVER fails over or
-// switches to a different machine on disconnect.
+// of the account's iCloud zone and returns the one the phone goes through:
+// the pinned computer, else the selected one (the one it went through
+// last, or was just sent to), else the one it last had a session with. It
+// makes the pick the selected one. Moving to another computer when this one
+// cannot be reached is the ingress's (ingress_move.go).
 func ResolveSelectedBootstrapGateway(
 	ctx context.Context,
 	store *BootstrapGatewayStore,
@@ -569,19 +613,19 @@ func ResolveSelectedBootstrapGateway(
 	if len(valid) == 0 {
 		return BootstrapGateway{}, false
 	}
-	wantID := strings.TrimSpace(store.SelectedGatewayID())
-	if wantID != "" {
+	for _, wantID := range []string{store.PinnedGatewayID(), store.SelectedGatewayID()} {
 		for _, g := range valid {
-			if strings.EqualFold(g.ID, wantID) || (g.HostID != "" && strings.EqualFold(g.HostID, wantID)) {
+			if gatewayIs(g, wantID) {
+				if !strings.EqualFold(store.SelectedGatewayID(), g.ID) {
+					_ = store.SetSelectedGatewayID(g.ID)
+				}
 				return g, true
 			}
 		}
 	}
 	chosen := valid[0]
 	for _, g := range valid[1:] {
-		if g.Preferred && !chosen.Preferred {
-			chosen = g
-		} else if g.Preferred == chosen.Preferred && g.LastConnected > chosen.LastConnected {
+		if g.LastConnected > chosen.LastConnected {
 			chosen = g
 		}
 	}

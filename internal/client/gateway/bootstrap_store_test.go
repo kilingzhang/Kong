@@ -95,22 +95,53 @@ func TestBootstrapStoreLegacyMigrationKeepsNoToken(t *testing.T) {
 	}
 }
 
-func TestMobileIngressFixedSelectionNeverAutoJumpsToAnotherHost(t *testing.T) {
+// The phone goes through the pinned computer, else the one it went
+// through last (or was just sent to), else the one it last had a session
+// with (docs/specs/devices.md 3.10). Resolving never moves it on its own.
+func TestResolveBootstrapGatewayPinnedThenSelectedThenLastUsed(t *testing.T) {
 	ctx := context.Background()
-	store := gateway.NewBootstrapGatewayStore(filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName), &memBootstrapSecrets{})
-	_ = store.Put(gateway.BootstrapGateway{ID: "gw-a", Label: "Selected Mac A", Endpoints: []string{testDeviceEP("a1")}})
-	_ = store.Put(gateway.BootstrapGateway{ID: "gw-b", Label: "Other Mac B", Endpoints: []string{testDeviceEP("b2")}})
-	_ = store.SetSelectedGatewayID("gw-a")
+	path := filepath.Join(t.TempDir(), gateway.BootstrapGatewaysFileName)
+	store := gateway.NewBootstrapGatewayStore(path, &memBootstrapSecrets{})
+	_ = store.Put(gateway.BootstrapGateway{ID: "gw-a", Label: "Mac A", Endpoints: []string{testDeviceEP("a1")}, LastConnected: 100})
+	_ = store.Put(gateway.BootstrapGateway{ID: "gw-b", Label: "Mac B", Endpoints: []string{testDeviceEP("b2")}, LastConnected: 300})
+	_ = store.Put(gateway.BootstrapGateway{ID: "gw-c", Label: "Mac C", Endpoints: []string{testDeviceEP("c3")}, LastConnected: 200})
+	_ = store.SetSelectedGatewayID("")
 
+	if sel, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, nil); !ok || sel.ID != "gw-b" {
+		t.Fatalf("with nothing selected, want the last used gw-b, got %+v", sel)
+	}
+	if got := store.SelectedGatewayID(); got != "gw-b" {
+		t.Fatalf("the pick was not kept: selected %q", got)
+	}
+	_ = store.SetSelectedGatewayID("gw-a")
 	for i := 0; i < 3; i++ {
-		sel, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, nil)
-		if !ok || sel.ID != "gw-a" {
+		if sel, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, nil); !ok || sel.ID != "gw-a" {
 			t.Fatalf("selection moved off gw-a: %+v", sel)
 		}
 	}
-	_ = store.SetSelectedGatewayID("gw-b")
-	if sel, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, nil); !ok || sel.ID != "gw-b" {
-		t.Fatalf("expected user-selected gw-b, got %+v", sel)
+
+	_ = store.SetPinnedGatewayID("gw-c")
+	if sel, ok := gateway.ResolveSelectedBootstrapGateway(ctx, store, nil); !ok || sel.ID != "gw-c" {
+		t.Fatalf("want the pinned gw-c, got %+v", sel)
+	}
+	if got := store.SelectedGatewayID(); got != "gw-c" {
+		t.Fatalf("the pinned computer is not the selected one: %q", got)
+	}
+
+	reloaded := gateway.NewBootstrapGatewayStore(path, &memBootstrapSecrets{})
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.PinnedGatewayID(); got != "gw-c" {
+		t.Fatalf("pin did not survive a restart: %q", got)
+	}
+
+	_ = reloaded.Remove("gw-c")
+	if got := reloaded.PinnedGatewayID(); got != "" {
+		t.Fatalf("a removed computer stayed pinned: %q", got)
+	}
+	if sel, ok := gateway.ResolveSelectedBootstrapGateway(ctx, reloaded, nil); !ok || sel.ID == "gw-c" {
+		t.Fatalf("resolved a removed computer: %+v", sel)
 	}
 }
 
@@ -168,12 +199,14 @@ func TestBootstrapStorePutPreservesMetadataAndCanonicalizesHostIDSelection(t *te
 		HostID:        "hostid:studio",
 		Label:         "Mac Studio",
 		Endpoints:     []string{testDeviceEP("d4")},
-		Preferred:     true,
 		LastConnected: 1_700_000_123_000,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetSelectedGatewayID("hostid:studio"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetPinnedGatewayID("paired:studio"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -189,12 +222,15 @@ func TestBootstrapStorePutPreservesMetadataAndCanonicalizesHostIDSelection(t *te
 	if got := store.SelectedGatewayID(); got != "icloud:hostid:studio" {
 		t.Fatalf("SelectedGatewayID = %q, want canonical icloud:hostid:studio", got)
 	}
+	if got := store.PinnedGatewayID(); got != "icloud:hostid:studio" {
+		t.Fatalf("PinnedGatewayID = %q, want it to follow the computer to icloud:hostid:studio", got)
+	}
 	list := store.List()
 	if len(list) != 1 {
 		t.Fatalf("expected 1 merged entry, got %d", len(list))
 	}
 	got := list[0]
-	if got.Label != "Mac Studio" || !got.Preferred || got.LastConnected != 1_700_000_123_000 {
+	if got.Label != "Mac Studio" || got.LastConnected != 1_700_000_123_000 {
 		t.Fatalf("Put clobbered existing metadata: %+v", got)
 	}
 }

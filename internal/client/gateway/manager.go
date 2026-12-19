@@ -41,7 +41,6 @@ type Runtime struct {
 	// gateway, kept current with its route and RTT while the session lasts.
 	ActiveGatewayLossPermille int64
 	IngressPresence           HostPresenceView
-	SwitchMenuOpen            bool
 	Switching                 bool
 	SwitchErr                 string
 	ProfileSync               *ProfileSync
@@ -576,7 +575,9 @@ func (g *Manager) ActiveGatewaySummary() (id, label, route string, rttMs int64, 
 			label = g.LocalDeviceName()
 		}
 	}
-	if route == "" && g.srv.Connected {
+	// A computer's own server is local; the computer a phone goes through
+	// is not, and has a road only once its link reports one.
+	if route == "" && g.srv.Connected && g.host.IsDesktopPlatform() {
 		route = "local"
 	}
 	return id, label, route, rttMs, connected

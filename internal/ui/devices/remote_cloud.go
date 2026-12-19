@@ -197,7 +197,7 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 
 	now := time.Now()
 	localSnap := d.host.LocalServerSnapshot()
-	_, switching, _ := d.host.IngressSwitchState()
+	switching, _ := d.host.IngressSwitchState()
 	dotColor := remotePresenceMutedDotColor(p)
 	pulsing := false
 	var statusLabel string
@@ -240,11 +240,6 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 		ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, hostDisplay).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
-				if isSelected {
-					ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(p.Accent.Alpha(.16)).Center().Shrink(0).Children(func() {
-						ui.Text(c, tx.RemoteHostCurrentNodeBadge()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
-					})
-				}
 				if srcLabel := hostSourceBadgeText(tx, kongproto.HostRecord{Source: gw.Source}); srcLabel != "" {
 					ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
 						ui.Text(c, srcLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
@@ -261,14 +256,7 @@ func (d *Controller) renderMobileBootstrapGatewayRow(c *ui.Context, o mobileBoot
 			})
 		})
 		ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if !isSelected {
-				kit.SettingsButton(c, "bootstrap-switch-"+gw.ID, p, tx.GatewayIngressSwitch()).
-					Disabled(switching).
-					OnClick(func() {
-						d.host.TouchHapticSelection(c)
-						d.host.SwitchIngressGatewayAsync(gw.ID)
-					})
-			} else if !localSnap.Ops.Connecting && !switching {
+			if isSelected && !localSnap.Ops.Connecting && !switching {
 				kit.SettingsButton(c, "bootstrap-retry-"+gw.ID, p, tx.RemoteRetry()).
 					OnClick(func() {
 						d.host.TouchHapticSelection(c)

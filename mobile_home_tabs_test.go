@@ -1018,8 +1018,8 @@ func TestMobileHomeTabsNodesCardsAndRemoteDesktopCallbacks(t *testing.T) {
 	if _, ok := tt.Find(tx.MobileNodesDesktopControl()); !ok {
 		t.Fatalf("expected device action sheet with desktop mode; texts=%v", tt.Texts())
 	}
-	if !tt.HasText(tx.ConnMonitorTitle()) {
-		t.Fatalf("expected device action sheet with connection details; texts=%v", tt.Texts())
+	if !tt.HasText(tx.ChatDevicePage()) || tt.HasText(tx.ConnMonitorTitle()) {
+		t.Fatalf("expected device action sheet with Device Page, not the connection monitor; texts=%v", tt.Texts())
 	}
 	savePhoneSnapshotPNG(t, os.Getenv("KONG_RENDER_DIR"), "wt1-phone-nodes-actions", tt)
 	clickAccessCenter(t, tt, ui.RoleButton, tx.MobileNodesDesktopControl())

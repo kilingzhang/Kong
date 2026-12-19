@@ -318,10 +318,15 @@ func (d *Controller) checking() bool {
 	return d.P2PDiag.P2PProbing || d.P2PDiag.Looking
 }
 
-// OpenNetworkCheck opens Devices › Network and runs Check Network.
-func (d *Controller) OpenNetworkCheck() {
+// OpenNetworkPage opens Devices › Network.
+func (d *Controller) OpenNetworkPage() {
 	d.host.ShowDevicesSettings()
 	d.host.NavigateSettingsSubpage(networkPage)
+}
+
+// OpenNetworkCheck opens Devices › Network and runs Check Network.
+func (d *Controller) OpenNetworkCheck() {
+	d.OpenNetworkPage()
 	d.CheckNetwork()
 }
 

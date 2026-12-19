@@ -227,12 +227,13 @@ type Host interface {
 	// Devices is the connected server's copy of the user's devices list.
 	Devices() kongproto.DevicesListOutput
 	RefreshDevicesAsync()
-	IngressSwitchState() (menuOpen, switching bool, switchErr string)
-	IngressSwitchMenuOpenPtr() *bool
-	ToggleIngressSwitchMenuOpen()
+	IngressSwitchState() (switching bool, switchErr string)
 	ClearIngressSwitchErr()
 	SwitchIngressGatewayAsync(id string)
-	FindAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool)
+	// IngressPinnedID is the computer the user pinned the phone to, or ""
+	// when the phone picks one by itself; PinIngressGateway sets it.
+	IngressPinnedID() string
+	PinIngressGateway(id string)
 	SyncTrayMenu()
 
 	MeshNodesSnapshot() []kongrpc.MeshNodeSummary

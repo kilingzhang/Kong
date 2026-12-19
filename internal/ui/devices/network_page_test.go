@@ -293,3 +293,85 @@ func TestNetworkPageOnAPhone(t *testing.T) {
 	assertNoNetworkJargon(t, tt.Texts())
 	saveDeviceRender(t, tt, "network-page-phone")
 }
+
+// Network › This iPhone names the computer the phone goes through and lets
+// the user pin one; Automatic is the default (docs/specs/devices.md 3.10).
+func TestNetworkThisPhonePinsAComputer(t *testing.T) {
+	for _, tc := range []struct {
+		loc  string
+		dark bool
+	}{{"en", false}, {"zh-Hans", true}} {
+		h := newFakeHost()
+		h.locale = tc.loc
+		h.desktop = false
+		h.hasControl = false
+		h.hasIngress = true
+		h.gw = stubDevicesGatewayClient{}
+		h.localSnap.Ops.Connected = true
+		h.gatewayID = "icloud:studio"
+		h.gatewayLabel = "Mac Studio"
+		h.gatewayRoute = "direct"
+		h.ingressCandidates = []IngressGatewayOption{
+			{ID: "studio", Label: "Mac Studio", Active: true},
+			{ID: "mini", Label: "Mac mini"},
+		}
+		h.subpage = networkPage
+		d := New(h)
+		tx := h.Msg()
+		tt := ui.NewTester(func(c *ui.Context) {
+			p := kit.Colors(c.Theme().Dark)
+			bg, card, _, _, _, _, _, _ := kit.SettingsSurfacesFor(c.Theme())
+			ui.Scroll(c.Key("network-phone-scroll")).Fill().Background(bg).Children(func() {
+				ui.Column(c).FillWidth().Padding(16).Children(func() {
+					d.RenderDevicesSettings(c, p, card)
+				})
+			})
+		}, 390, 1100)
+		tt.SetDark(tc.dark)
+		tt.Frame()
+
+		for _, want := range []string{tx.DeviceThisIphone(), tx.NetworkGoesThrough(), tx.NetworkGoesThroughNote()} {
+			if !tt.HasText(want) {
+				t.Fatalf("%s: the phone's Network page lacks %q; texts=%v", tc.loc, want, tt.Texts())
+			}
+		}
+		pick, ok := tt.AccessByRole(ui.RolePopUpButton, tx.NetworkGoesThrough())
+		if !ok || !slices.Contains(tt.Texts(), tx.NetworkGoesThroughAutomatic()) {
+			t.Fatalf("%s: Goes Through should read Automatic; texts=%v", tc.loc, tt.Texts())
+		}
+		if !slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.HasPrefix(s, "Mac Studio · ") }) {
+			t.Fatalf("%s: the row does not name the computer it goes through: %v", tc.loc, tt.Texts())
+		}
+		assertNoNetworkJargon(t, tt.Texts())
+		saveDeviceRender(t, tt, "network-this-iphone-"+tc.loc)
+
+		tt.ClickAt(pick.Bounds.X+pick.Bounds.W/2, pick.Bounds.Y+pick.Bounds.H/2)
+		tt.Advance(time.Second)
+		saveDeviceRender(t, tt, "network-this-iphone-pick-"+tc.loc)
+		if err := tt.Click("Mac mini"); err != nil {
+			t.Fatalf("%s: pick Mac mini: %v; texts=%v", tc.loc, err, tt.Texts())
+		}
+		tt.Advance(time.Second)
+		if h.pinnedGatewayID != "mini" {
+			t.Fatalf("%s: pinned %q, want mini", tc.loc, h.pinnedGatewayID)
+		}
+
+		// Pinned to the computer it goes through, the pop-up names it.
+		h.pinnedGatewayID = "icloud:studio"
+		tt.Frame()
+		tt.Advance(time.Second)
+		if !slices.Contains(tt.Texts(), "Mac Studio") {
+			t.Fatalf("%s: pinned, the pop-up should read Mac Studio; texts=%v", tc.loc, tt.Texts())
+		}
+
+		// Out of reach, it offers Retry and still no other choice.
+		h.localSnap.Ops.Connected = false
+		h.ingressPresence = PresenceView{State: kongproto.NodePresenceSleeping}
+		tt.Frame()
+		tt.Advance(time.Second)
+		if !slices.Contains(buttonNames(tt), tx.RemoteRetry()) {
+			t.Fatalf("%s: no Retry while the computer sleeps: %v", tc.loc, buttonNames(tt))
+		}
+		saveDeviceRender(t, tt, "network-this-iphone-asleep-"+tc.loc)
+	}
+}

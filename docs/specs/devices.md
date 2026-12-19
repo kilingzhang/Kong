@@ -1,6 +1,6 @@
 # Devices: One List, One Rule
 
-- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 12 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
+- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 13 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
 - **Domain**: Which devices are the user's, how a device is added and removed, what a device may do on another, and how the Devices settings present it on macOS, Windows, and iOS.
 - **Product link**: "another device you own" in [PRODUCT.md](../../PRODUCT.md): tasks run on any of the user's devices, and coordinating several Macs and phones must not feel disjointed.
 - **Related Specs**: [mesh-network.md](mesh-network.md) (identity, links, roads), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) (section 5 is replaced by this spec), [mobile-experience.md](mobile-experience.md), [bots.md](bots.md)
@@ -195,6 +195,11 @@ There is no device switcher in Settings. Settings opened from the sidebar are th
 ### 3.10 Phone
 
 The same structure: the Connect panel in onboarding and when the phone has no devices yet, This iPhone badge, the same list and statuses, the device page, the same chip as a sheet. The phone goes through whichever of your computers is online (the one it used last first); it is not a choice on the main screens. Network › This iPhone names the computer it goes through and lets the user pin one.
+
+- **Which computer**: the pinned one; else the one it went through last, or was just added to; else the one it last had a session with.
+- **Moving on**: once the computer has been out of reach for 10 s (its link down, not a session error), the phone dials the user's other computers in turn, those whose card says online first, then the ones it used most recently, and moves to the first that answers within 8 s. A computer that said it stopped, sleeps, or went offline, and other phones, are not dialed. It moves only to a computer it reached, so a phone with no network keeps the one it has and what it shows. While none answers it looks again on a wait that doubles up to 5 minutes; the app coming to the front or the network changing starts the wait afresh. It does not move back when the first computer returns.
+- **Pinning**: **Goes Through** on Network › This iPhone reads Automatic or the pinned computer, with the computer it goes through and its status under it, and Retry while that one is out of reach. A pinned computer is used even while it is offline, and the chat banner then offers only its Device Page. Picking Automatic again looks for another computer at once when the pinned one is out of reach. Removing a computer from the phone's list unpins it.
+- **Main screens**: the Devices page has no Connected Computer section, the list a phone shows before it reaches any computer has no Switch, and the offline banner no "Switch to {computer}". The Devices tab's top button opens Network and a computer's menu offers its Device Page, in place of the connection monitor.
 
 ### 3.11 Command line
 

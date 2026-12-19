@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"kong/internal/client/gateway"
 	"kong/internal/kongproto"
 	"kong/internal/ui/kit"
 	"kong/locales"
@@ -26,22 +25,15 @@ func TestRenderChatHostOfflineStripCompactStatesAndClicks(t *testing.T) {
 
 	renderDir := os.Getenv("KONG_RENDER_DIR")
 	cases := []struct {
-		name   string
-		dark   bool
-		hasAlt bool
+		name string
+		dark bool
 	}{
-		{name: "offline-strip-light-two-actions.png", dark: false, hasAlt: true},
-		{name: "offline-strip-light-one-action.png", dark: false, hasAlt: false},
-		{name: "offline-strip-dark-two-actions.png", dark: true, hasAlt: true},
+		{name: "offline-strip-light.png", dark: false},
+		{name: "offline-strip-dark.png", dark: true},
 	}
 
 	tx := locales.In("zh-Hans")
 	for _, tc := range cases {
-		if tc.hasAlt {
-			h.altGateway = &gateway.BootstrapGateway{ID: "icloud:hostid:game", Label: "game"}
-		} else {
-			h.altGateway = nil
-		}
 		p := kit.Colors(tc.dark)
 		canvas := kit.PhonePageCanvas(tc.dark, p)
 
@@ -82,15 +74,14 @@ func TestRenderChatHostOfflineStripCompactStatesAndClicks(t *testing.T) {
 			_ = f.Close()
 		}
 
-		if tc.name == "offline-strip-light-two-actions.png" {
-			if err := tt.Click("切换到 game"); err != nil {
-				t.Fatalf("click switch: %v", err)
-			}
+		// The phone moves to another computer by itself; the strip
+		// offers none (docs/specs/devices.md 3.10).
+		if got := buttonNames(tt); !slices.Equal(got, []string{tx.ChatDevicePage()}) {
+			t.Fatalf("%s: want Device Page as the only button, got %v", tc.name, got)
+		}
+		if tc.name == "offline-strip-light.png" {
 			if err := tt.Click(tx.ChatDevicePage()); err != nil {
 				t.Fatalf("click device page: %v", err)
-			}
-			if len(h.switchGatewayIDs) != 1 || h.switchGatewayIDs[0] != "icloud:hostid:game" {
-				t.Fatalf("switchGatewayIDs = %v, want [icloud:hostid:game]", h.switchGatewayIDs)
 			}
 			if h.subpage != DevicePageSubpage(localServerID) {
 				t.Fatalf("Device Page opened %q, want the computer's page", h.subpage)
@@ -175,4 +166,15 @@ func TestOfflineBannerNamesTheDeviceAndOpensItsPage(t *testing.T) {
 			}
 		}
 	}
+}
+
+// buttonNames are the names of the buttons on screen.
+func buttonNames(tt *ui.Tester) []string {
+	var out []string
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleButton {
+			out = append(out, a.Name)
+		}
+	}
+	return out
 }

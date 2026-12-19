@@ -339,9 +339,6 @@ func (d *Controller) RenderDevicesSettings(c *ui.Context, p kit.Palette, card ui
 	}
 
 	d.renderRemovedBanner(c, p, card)
-	if !d.host.IsDesktopPlatform() {
-		d.renderActiveIngressGatewaySection(c, p, card, true)
-	}
 	d.RenderRemoteHostsSettings(c, p, card)
 	d.discoveredHostsSection(c, p, card)
 	kit.SettingsCardGap(c)

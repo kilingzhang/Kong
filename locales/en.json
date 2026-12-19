@@ -5589,7 +5589,6 @@
   "rpPRStateDraft": "Draft",
   "remoteHostGuide": "Open Settings",
   "remoteHostOpenSettings": "Open Settings",
-  "remoteHostCurrentNodeBadge": "Current node",
   "remoteHostUnlockNow": "Unlock",
   "remoteHostUnlockFailed": "Couldn't unlock this Mac.",
   "remoteHostUnlockFailedReason": "Couldn't unlock this Mac: {reason}",
@@ -7579,6 +7578,7 @@
   "@devicesRunningShort": {"placeholders": {"count": {"type": "int"}}},
   "devicesThisBadgeMac": "This Mac",
   "devicesThisBadgePC": "This PC",
+  "devicesThisBadgePhone": "This Phone",
   "devicesSharing": "Sharing",
   "devicesStatusOnline": "Online",
   "devicesStatusSlowLink": "Slow link",
@@ -7590,6 +7590,9 @@
   "devicesIdle": "Idle",
   "devicesListFootnote": "Every device here can do everything. Remove one and it loses access right away.",
   "devicesNetworkTitle": "Network",
+  "networkGoesThrough": "Goes Through",
+  "networkGoesThroughAutomatic": "Automatic",
+  "networkGoesThroughNote": "Automatic uses whichever of your computers is online, the one used last first. A computer you pick is used even while it's offline.",
   "devicesNetworkDetail": "Connection details, accounts, relays",
   "networkStatusNone": "No other devices yet",
   "networkStatusNoneOnline": "None of your devices is connected",
@@ -7767,11 +7770,7 @@
   "systemDebugRowTitle": "Developer & debug tools",
   "systemDebugRowHint": "Logging · Sandbox mode · Layout guides · Metal HUD",
   "gatewayIngressTitle": "Connected Computer",
-  "gatewayIngressConnectedLocal": "Local server (Unix socket)",
   "gatewayIngressDisconnected": "Not connected to a computer",
-  "gatewayIngressSwitch": "Switch",
-  "gatewayIngressSwitchTitle": "Choose a Computer",
-  "gatewayIngressSwitching": "Switching…",
   "extTransNodeBackendHeadingFmt": "{device} Translation Backend",
   "@extTransNodeBackendHeadingFmt": {
     "placeholders": {
@@ -7888,14 +7887,6 @@
   },
   "chatHostRestartingBannerFmt": "{host} is restarting…",
   "@chatHostRestartingBannerFmt": {
-    "placeholders": {
-      "host": {
-        "type": "String"
-      }
-    }
-  },
-  "mobileSwitchOnlineGatewayFmt": "Switch to {host}",
-  "@mobileSwitchOnlineGatewayFmt": {
     "placeholders": {
       "host": {
         "type": "String"

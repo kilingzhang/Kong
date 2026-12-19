@@ -28,11 +28,12 @@ func (d *Controller) renderNetworkPage(c *ui.Context, p kit.Palette, card ui.Col
 	d.renderNetworkRelays(c, p, card, tx, !phoneOnly && m.disabled)
 	if !phoneOnly {
 		d.renderNetworkPrivacy(c, p, card, tx, m)
-		d.renderNetworkThisDevice(c, p, card, tx, m)
 	}
 	if !d.host.IsDesktopPlatform() {
-		kit.SettingsHeading(c, p, tx.ServerThisDeviceHeading())
-		d.mobileKeepAliveCard(c, p, card)
+		d.renderNetworkThisPhone(c, p, card, tx)
+	}
+	if !phoneOnly {
+		d.renderNetworkThisDevice(c, p, card, tx, m)
 	}
 }
 
@@ -378,7 +379,7 @@ func (d *Controller) renderNetworkThisDevice(c *ui.Context, p kit.Palette, card 
 	text := func(key string) string { return locales.Catalog.Format(d.host.EffectiveLocale(c), "server"+key, nil) }
 	heading := m.heading
 	if d.host.IsDesktopPlatform() {
-		heading = thisDeviceBadge(tx)
+		heading = d.thisDeviceBadge(c, tx)
 	}
 	n := m.status.Network
 	kit.SettingsHeading(c, p, heading)

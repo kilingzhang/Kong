@@ -26934,16 +26934,6 @@ func (msgs Messages) RemoteHostOpenSettings() string {
 	return Catalog.Format(msgs.locale, "remoteHostOpenSettings", nil)
 }
 
-// RemoteHostCurrentNodeBadge says "Current node"
-// in the language the app shows.
-func RemoteHostCurrentNodeBadge() string { return In(i18n.Locale()).RemoteHostCurrentNodeBadge() }
-
-// RemoteHostCurrentNodeBadge says "Current node"
-// in the language of msgs.
-func (msgs Messages) RemoteHostCurrentNodeBadge() string {
-	return Catalog.Format(msgs.locale, "remoteHostCurrentNodeBadge", nil)
-}
-
 // RemoteHostUnlockNow says "Unlock"
 // in the language the app shows.
 func RemoteHostUnlockNow() string { return In(i18n.Locale()).RemoteHostUnlockNow() }
@@ -40338,6 +40328,16 @@ func (msgs Messages) DevicesThisBadgePC() string {
 	return Catalog.Format(msgs.locale, "devicesThisBadgePC", nil)
 }
 
+// DevicesThisBadgePhone says "This Phone"
+// in the language the app shows.
+func DevicesThisBadgePhone() string { return In(i18n.Locale()).DevicesThisBadgePhone() }
+
+// DevicesThisBadgePhone says "This Phone"
+// in the language of msgs.
+func (msgs Messages) DevicesThisBadgePhone() string {
+	return Catalog.Format(msgs.locale, "devicesThisBadgePhone", nil)
+}
+
 // DevicesSharing says "Sharing"
 // in the language the app shows.
 func DevicesSharing() string { return In(i18n.Locale()).DevicesSharing() }
@@ -40438,6 +40438,36 @@ func DevicesNetworkTitle() string { return In(i18n.Locale()).DevicesNetworkTitle
 // in the language of msgs.
 func (msgs Messages) DevicesNetworkTitle() string {
 	return Catalog.Format(msgs.locale, "devicesNetworkTitle", nil)
+}
+
+// NetworkGoesThrough says "Goes Through"
+// in the language the app shows.
+func NetworkGoesThrough() string { return In(i18n.Locale()).NetworkGoesThrough() }
+
+// NetworkGoesThrough says "Goes Through"
+// in the language of msgs.
+func (msgs Messages) NetworkGoesThrough() string {
+	return Catalog.Format(msgs.locale, "networkGoesThrough", nil)
+}
+
+// NetworkGoesThroughAutomatic says "Automatic"
+// in the language the app shows.
+func NetworkGoesThroughAutomatic() string { return In(i18n.Locale()).NetworkGoesThroughAutomatic() }
+
+// NetworkGoesThroughAutomatic says "Automatic"
+// in the language of msgs.
+func (msgs Messages) NetworkGoesThroughAutomatic() string {
+	return Catalog.Format(msgs.locale, "networkGoesThroughAutomatic", nil)
+}
+
+// NetworkGoesThroughNote says "Automatic uses whichever of your computers is online, the one used last first. A computer you pick is used even while…"
+// in the language the app shows.
+func NetworkGoesThroughNote() string { return In(i18n.Locale()).NetworkGoesThroughNote() }
+
+// NetworkGoesThroughNote says "Automatic uses whichever of your computers is online, the one used last first. A computer you pick is used even while…"
+// in the language of msgs.
+func (msgs Messages) NetworkGoesThroughNote() string {
+	return Catalog.Format(msgs.locale, "networkGoesThroughNote", nil)
 }
 
 // DevicesNetworkDetail says "Connection details, accounts, relays"
@@ -41852,16 +41882,6 @@ func (msgs Messages) GatewayIngressTitle() string {
 	return Catalog.Format(msgs.locale, "gatewayIngressTitle", nil)
 }
 
-// GatewayIngressConnectedLocal says "Local server (Unix socket)"
-// in the language the app shows.
-func GatewayIngressConnectedLocal() string { return In(i18n.Locale()).GatewayIngressConnectedLocal() }
-
-// GatewayIngressConnectedLocal says "Local server (Unix socket)"
-// in the language of msgs.
-func (msgs Messages) GatewayIngressConnectedLocal() string {
-	return Catalog.Format(msgs.locale, "gatewayIngressConnectedLocal", nil)
-}
-
 // GatewayIngressDisconnected says "Not connected to a computer"
 // in the language the app shows.
 func GatewayIngressDisconnected() string { return In(i18n.Locale()).GatewayIngressDisconnected() }
@@ -41870,36 +41890,6 @@ func GatewayIngressDisconnected() string { return In(i18n.Locale()).GatewayIngre
 // in the language of msgs.
 func (msgs Messages) GatewayIngressDisconnected() string {
 	return Catalog.Format(msgs.locale, "gatewayIngressDisconnected", nil)
-}
-
-// GatewayIngressSwitch says "Switch"
-// in the language the app shows.
-func GatewayIngressSwitch() string { return In(i18n.Locale()).GatewayIngressSwitch() }
-
-// GatewayIngressSwitch says "Switch"
-// in the language of msgs.
-func (msgs Messages) GatewayIngressSwitch() string {
-	return Catalog.Format(msgs.locale, "gatewayIngressSwitch", nil)
-}
-
-// GatewayIngressSwitchTitle says "Choose a Computer"
-// in the language the app shows.
-func GatewayIngressSwitchTitle() string { return In(i18n.Locale()).GatewayIngressSwitchTitle() }
-
-// GatewayIngressSwitchTitle says "Choose a Computer"
-// in the language of msgs.
-func (msgs Messages) GatewayIngressSwitchTitle() string {
-	return Catalog.Format(msgs.locale, "gatewayIngressSwitchTitle", nil)
-}
-
-// GatewayIngressSwitching says "Switching…"
-// in the language the app shows.
-func GatewayIngressSwitching() string { return In(i18n.Locale()).GatewayIngressSwitching() }
-
-// GatewayIngressSwitching says "Switching…"
-// in the language of msgs.
-func (msgs Messages) GatewayIngressSwitching() string {
-	return Catalog.Format(msgs.locale, "gatewayIngressSwitching", nil)
 }
 
 // ExtTransNodeBackendHeadingFmt says "{device} Translation Backend"
@@ -42230,18 +42220,6 @@ func ChatHostRestartingBannerFmt(host string) string {
 // in the language of msgs.
 func (msgs Messages) ChatHostRestartingBannerFmt(host string) string {
 	return Catalog.Format(msgs.locale, "chatHostRestartingBannerFmt", map[string]any{"host": host})
-}
-
-// MobileSwitchOnlineGatewayFmt says "Switch to {host}"
-// in the language the app shows.
-func MobileSwitchOnlineGatewayFmt(host string) string {
-	return In(i18n.Locale()).MobileSwitchOnlineGatewayFmt(host)
-}
-
-// MobileSwitchOnlineGatewayFmt says "Switch to {host}"
-// in the language of msgs.
-func (msgs Messages) MobileSwitchOnlineGatewayFmt(host string) string {
-	return Catalog.Format(msgs.locale, "mobileSwitchOnlineGatewayFmt", map[string]any{"host": host})
 }
 
 // SessionProposalBadge says "Suggested session"

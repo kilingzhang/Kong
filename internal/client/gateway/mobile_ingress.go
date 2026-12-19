@@ -15,14 +15,15 @@ import (
 	"kong/locales"
 )
 
-// mobileIngress keeps the phone's session with the computer the user
-// selected. The phone's link owner keeps the one link to that computer up;
+// mobileIngress keeps the phone's session with the computer it goes
+// through. The phone's link owner keeps the one link to that computer up;
 // the ingress waits for the link and opens the session on it. The session's
 // events stream reopens by itself after a drop; the ingress opens a new
 // session only when the computer refuses it or loses its state and cannot be
 // fetched again. A computer that does not count the phone among the user's
 // devices refuses it until it does: the ingress asks again on the session
-// schedule. It never moves to another computer on its own.
+// schedule. A computer out of reach is left for another that answers,
+// unless the user pinned it (ingress_move.go).
 type mobileIngress struct {
 	g     *Manager
 	store *BootstrapGatewayStore
@@ -36,6 +37,15 @@ type mobileIngress struct {
 	gw        BootstrapGateway
 	connected bool
 	shown     ingressState
+
+	// down wakes watchMove when the computer goes out of reach; downSince
+	// is when it did (zero while its link is up), and moveWait how long it
+	// may stay so before the phone looks for another: moveAfter at first,
+	// doubling while none answers.
+	down      chan struct{}
+	downSince time.Time
+	moveAfter time.Duration
+	moveWait  time.Duration
 }
 
 // ingressState is what the ingress last showed.
@@ -59,17 +69,23 @@ const (
 func newMobileIngress(g *Manager, store *BootstrapGatewayStore, gw BootstrapGateway, label func(context.Context) string) *mobileIngress {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &mobileIngress{
-		g:      g,
-		store:  store,
-		label:  label,
-		ctx:    ctx,
-		cancel: cancel,
-		wake:   make(chan struct{}, 1),
-		gw:     gw,
+		g:         g,
+		store:     store,
+		label:     label,
+		ctx:       ctx,
+		cancel:    cancel,
+		wake:      make(chan struct{}, 1),
+		gw:        gw,
+		down:      make(chan struct{}, 1),
+		moveAfter: ingressMoveAfter,
+		moveWait:  ingressMoveAfter,
 	}
 }
 
-func (m *mobileIngress) start() { go m.run() }
+func (m *mobileIngress) start() {
+	go m.run()
+	go m.watchMove(func() bool { return m.g.moveIngressOff(m) })
+}
 
 // stop ends the ingress and closes its session.
 func (m *mobileIngress) stop() { m.cancel() }
@@ -86,10 +102,16 @@ func (m *mobileIngress) isConnected() bool {
 	return m.connected
 }
 
-// kick redials the link and retries the session at once.
+// kick redials the link and retries the session at once. The computer gets
+// a fresh wait before the phone looks for another: the network may just
+// have come back.
 func (m *mobileIngress) kick() {
 	m.mu.Lock()
 	key, _ := bootstrapGatewayKey(m.gw)
+	if !m.downSince.IsZero() {
+		m.downSince = time.Now()
+	}
+	m.moveWait = m.moveAfter
 	m.mu.Unlock()
 	if key != "" {
 		meshconn.KickClientLink(key)
@@ -233,7 +255,9 @@ func (m *mobileIngress) waitWake(ctx context.Context, d time.Duration) bool {
 func (m *mobileIngress) waitLinkUp(ctx context.Context, link meshconn.Link) bool {
 	for {
 		changed := meshconn.LinkStateChanged(link)
-		switch link.State() {
+		state := link.State()
+		m.markReachable(state == meshconn.LinkUp)
+		switch state {
 		case meshconn.LinkUp:
 			return true
 		case meshconn.LinkConnecting:
@@ -352,6 +376,7 @@ func (m *mobileIngress) onConnected(sess Client, boot kongrpc.BootstrapOutput, g
 	m.mu.Lock()
 	m.connected = true
 	m.shown = ingressNone
+	m.moveWait = m.moveAfter
 	m.mu.Unlock()
 	updated := gw
 	updated.LastConnected = time.Now().UnixMilli()

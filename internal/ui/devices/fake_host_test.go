@@ -40,7 +40,6 @@ type fakeHost struct {
 	ingressPresence   PresenceView
 	devices           kongproto.DevicesListOutput
 	devicesRefreshes  int
-	ingressMenuOpen   bool
 	ingressSwitching  bool
 	ingressSwitchErr  string
 	keepAliveStatus   mobilekeepalive.Status
@@ -51,8 +50,9 @@ type fakeHost struct {
 	gatewayLabel      string
 	gatewayRoute      string
 	switchGatewayIDs  []string
+	pinnedGatewayID   string
+	ingressCandidates []IngressGatewayOption
 	mobileRetryCount  int
-	altGateway        *gateway.BootstrapGateway
 
 	fetchICloudFn       func(context.Context)
 	callNodeRawFn       func(context.Context, string, string, any) (json.RawMessage, error)
@@ -241,24 +241,20 @@ func (f *fakeHost) IngressGatewayDisplayLabel() string {
 	}
 	return "Local Mac"
 }
-func (f *fakeHost) IngressGatewayCandidates(locales.Messages) []IngressGatewayOption { return nil }
-func (f *fakeHost) Devices() kongproto.DevicesListOutput                             { return f.devices }
-func (f *fakeHost) RefreshDevicesAsync()                                             { f.devicesRefreshes++ }
-func (f *fakeHost) IngressSwitchState() (bool, bool, string) {
-	return f.ingressMenuOpen, f.ingressSwitching, f.ingressSwitchErr
+func (f *fakeHost) IngressGatewayCandidates(locales.Messages) []IngressGatewayOption {
+	return slices.Clone(f.ingressCandidates)
 }
-func (f *fakeHost) IngressSwitchMenuOpenPtr() *bool { return &f.ingressMenuOpen }
-func (f *fakeHost) ToggleIngressSwitchMenuOpen()    { f.ingressMenuOpen = !f.ingressMenuOpen }
-func (f *fakeHost) ClearIngressSwitchErr()          { f.ingressSwitchErr = "" }
+func (f *fakeHost) Devices() kongproto.DevicesListOutput { return f.devices }
+func (f *fakeHost) RefreshDevicesAsync()                 { f.devicesRefreshes++ }
+func (f *fakeHost) IngressSwitchState() (bool, string) {
+	return f.ingressSwitching, f.ingressSwitchErr
+}
+func (f *fakeHost) ClearIngressSwitchErr() { f.ingressSwitchErr = "" }
 func (f *fakeHost) SwitchIngressGatewayAsync(id string) {
 	f.switchGatewayIDs = append(f.switchGatewayIDs, id)
 }
-func (f *fakeHost) FindAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool) {
-	if f.altGateway != nil {
-		return *f.altGateway, true
-	}
-	return gateway.BootstrapGateway{}, false
-}
+func (f *fakeHost) IngressPinnedID() string                      { return f.pinnedGatewayID }
+func (f *fakeHost) PinIngressGateway(id string)                  { f.pinnedGatewayID = id }
 func (f *fakeHost) SyncTrayMenu()                                {}
 func (f *fakeHost) MeshNodesSnapshot() []kongrpc.MeshNodeSummary { return slices.Clone(f.meshNodes) }
 func (f *fakeHost) RemoteHostsSnapshot() []kongproto.HostRecord  { return slices.Clone(f.remoteHosts) }

@@ -253,16 +253,10 @@ func (h *devicesHost) IngressGatewayCandidates(tx locales.Messages) []devicesui.
 }
 func (h *devicesHost) Devices() kongproto.DevicesListOutput { return h.a.gwMgr().DevicesSnapshot() }
 func (h *devicesHost) RefreshDevicesAsync()                 { h.a.gwMgr().RefreshDevicesAsync() }
-func (h *devicesHost) IngressSwitchState() (bool, bool, string) {
+func (h *devicesHost) IngressSwitchState() (bool, string) {
 	h.a.gw.Mu.RLock()
 	defer h.a.gw.Mu.RUnlock()
-	return h.a.gw.SwitchMenuOpen, h.a.gw.Switching, h.a.gw.SwitchErr
-}
-func (h *devicesHost) IngressSwitchMenuOpenPtr() *bool { return &h.a.gw.SwitchMenuOpen }
-func (h *devicesHost) ToggleIngressSwitchMenuOpen() {
-	h.a.gw.Mu.Lock()
-	h.a.gw.SwitchMenuOpen = !h.a.gw.SwitchMenuOpen
-	h.a.gw.Mu.Unlock()
+	return h.a.gw.Switching, h.a.gw.SwitchErr
 }
 func (h *devicesHost) ClearIngressSwitchErr() {
 	h.a.gw.Mu.Lock()
@@ -270,10 +264,9 @@ func (h *devicesHost) ClearIngressSwitchErr() {
 	h.a.gw.Mu.Unlock()
 }
 func (h *devicesHost) SwitchIngressGatewayAsync(id string) { h.a.gwMgr().SwitchIngressGatewayAsync(id) }
-func (h *devicesHost) FindAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool) {
-	return h.a.findAlternativeOnlineMobileGateway()
-}
-func (h *devicesHost) SyncTrayMenu() { h.a.shell().SyncTrayMenu() }
+func (h *devicesHost) IngressPinnedID() string             { return h.a.gwMgr().IngressPinnedID() }
+func (h *devicesHost) PinIngressGateway(id string)         { h.a.gwMgr().PinIngressGateway(id) }
+func (h *devicesHost) SyncTrayMenu()                       { h.a.shell().SyncTrayMenu() }
 
 func (h *devicesHost) MeshNodesSnapshot() []kongrpc.MeshNodeSummary {
 	return h.a.gwMgr().MeshNodesSnapshot()
@@ -594,71 +587,6 @@ func (a *app) handleOpenURL(rawURL string) {
 		return
 	}
 	a.subsystems.devices.JoinWithLink(rawURL)
-}
-
-func (a *app) findAlternativeOnlineMobileGateway() (gateway.BootstrapGateway, bool) {
-	if a == nil || a.wsCtrl().IsDesktopPlatform() {
-		return gateway.BootstrapGateway{}, false
-	}
-	now := time.Now()
-	a.gw.Mu.RLock()
-	activeID := strings.TrimSpace(a.gw.ActiveGatewayID)
-	connID := strings.TrimSpace(a.gw.IngressGatewayID)
-	store := a.gw.BootstrapStore
-	a.gw.Mu.RUnlock()
-
-	isCurrent := func(id, hostID string) bool {
-		if activeID != "" && (strings.EqualFold(id, activeID) || (hostID != "" && strings.EqualFold(hostID, activeID))) {
-			return true
-		}
-		if connID != "" && (strings.EqualFold(id, connID) || (hostID != "" && strings.EqualFold(hostID, connID))) {
-			return true
-		}
-		if store != nil {
-			sel := strings.TrimSpace(store.SelectedGatewayID())
-			if sel != "" && (strings.EqualFold(id, sel) || (hostID != "" && strings.EqualFold(hostID, sel))) {
-				return true
-			}
-		}
-		return false
-	}
-
-	var candidates []gateway.BootstrapGateway
-	for _, h := range a.cloudMesh().RegistrySnapshot() {
-		if h.Card.DeviceKey() == "" || kongproto.IsPhoneDeviceKind(h.Card.Platform) || isCurrent("icloud:"+h.HostID, h.HostID) {
-			continue
-		}
-		effState, _, _ := h.Card.EffectivePresence(now)
-		if effState != kongproto.NodePresenceOnline {
-			continue
-		}
-		cardCopy := h.Card
-		candidates = append(candidates, gateway.BootstrapGateway{
-			ID:              "icloud:" + h.HostID,
-			HostID:          h.HostID,
-			Label:           kit.FirstDisplayHostLabel(h.Label),
-			Endpoints:       append([]string(nil), h.Endpoints...),
-			IrohRelayURLs:   append([]string(nil), h.IrohRelayURLs...),
-			IrohDirectAddrs: append([]string(nil), h.IrohDirectAddrs...),
-			Card:            &cardCopy,
-			Source:          "icloud",
-		})
-	}
-	if len(candidates) == 0 && store != nil {
-		for _, g := range store.List() {
-			if len(g.Endpoints) == 0 || g.Card == nil || isCurrent(g.ID, g.HostID) {
-				continue
-			}
-			effState, _, _ := g.Card.EffectivePresence(now)
-			if effState == kongproto.NodePresenceOnline {
-				candidates = append(candidates, g)
-			}
-		}
-	}
-	if len(candidates) == 0 {
-		return gateway.BootstrapGateway{}, false
-	}
-	return candidates[0], true
 }
 
 func (a *app) toggleRemoteHostDisabled(rec kongproto.HostRecord, disable bool) {

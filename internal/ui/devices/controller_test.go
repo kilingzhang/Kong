@@ -406,7 +406,8 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 		t.Fatalf("expected Retry button when dormant/offline, got %v", tt.Texts())
 	}
 
-	// Verify Switch and Retry buttons inside the My Devices bootstrap list card trigger the expected actions.
+	// The list offers no computer to switch to: the phone picks one by
+	// itself (docs/specs/devices.md 3.10). Retry redials the one it has.
 	ttList := ui.NewTester(func(c *ui.Context) {
 		p := kit.Colors(false)
 		ui.Column(c).Fill().Children(func() {
@@ -414,11 +415,8 @@ func TestDisconnectedMobileDevicesSettingsUsesSelectedGatewayAndBootstrapList(t 
 		})
 	}, 420, 640)
 	ttList.Frame()
-	if err := ttList.Click(tx.GatewayIngressSwitch()); err != nil {
-		t.Fatalf("click Switch on Mac Mini row: %v", err)
-	}
-	if len(h.switchGatewayIDs) != 1 || h.switchGatewayIDs[0] != "code:mini" {
-		t.Fatalf("switchGatewayIDs = %v, want [code:mini]", h.switchGatewayIDs)
+	if got, want := buttonNames(ttList), []string{tx.RemoteRetry(), tx.RemoteRemove()}; !slices.Equal(got, want) {
+		t.Fatalf("buttons = %v, want %v: Retry on the computer the phone goes through, Remove on the joined one", got, want)
 	}
 	if err := ttList.Click(tx.RemoteRetry()); err != nil {
 		t.Fatalf("click Retry on Mac Studio row: %v", err)

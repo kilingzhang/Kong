@@ -292,8 +292,9 @@ func linkedBootstrapGateway(rec kongproto.HostRecord) (BootstrapGateway, bool) {
 	}, true
 }
 
-// SwitchIngressGatewayAsync pins the phone's selected ingress computer to
-// targetID and connects only to it. Desktop never switches ingress.
+// SwitchIngressGatewayAsync sends the phone through targetID, a computer it
+// was just added to or the one the user pinned. The phone stays there while
+// it can reach it (ingress_move.go). Desktop never switches ingress.
 func (g *Manager) SwitchIngressGatewayAsync(targetID string) {
 	if g == nil || g.host.IsDesktopPlatform() {
 		return
@@ -303,7 +304,6 @@ func (g *Manager) SwitchIngressGatewayAsync(targetID string) {
 		return
 	}
 	g.rt.Mu.Lock()
-	g.rt.SwitchMenuOpen = false
 	g.rt.SwitchErr = ""
 	if g.rt.Switching {
 		g.rt.Mu.Unlock()

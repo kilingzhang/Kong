@@ -513,7 +513,8 @@ type Host interface {
 	MobileToggleRemoteDesktopPiP(sessionKey string)
 	MobileDisconnectRemoteDesktop(sessionKey string)
 	MobileOpenJoinEntry()
-	MobileOpenConnectionsMonitor()
+	MobileOpenNetworkPage()
+	MobileOpenDevicePage(serverID string)
 	MobileUserProjects() []agentproto.Project
 	MobileVisibleSessions() []agentproto.Session
 	MobileRefreshControl() *ui.RefreshState

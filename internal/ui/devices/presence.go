@@ -61,14 +61,12 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 		pres       PresenceView
 		connecting bool
 		refused    bool
-		isIngress  bool
 	)
 	if ownerSID == "" || ownerSID == localServerID {
 		snap := d.host.LocalServerSnapshot()
 		if d.host.IsDesktopPlatform() || !d.host.HasIngressGatewayTarget() || snap.Ops.Connected {
 			return false
 		}
-		isIngress = true
 		hostLabel = kit.DisplayHostLabel(d.host.ServerLabel(localServerID))
 		connecting = snap.Ops.Connecting
 		pres = d.host.IngressPresence()
@@ -108,33 +106,14 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 		bannerText = tx.ChatHostOfflineBannerFmt(hostLabel)
 	}
 
-	altGW, hasAlt := d.host.FindAlternativeOnlineMobileGateway()
-	if !isIngress {
-		hasAlt = false
-	}
-	var switchLabel string
-	if hasAlt {
-		var cardLabel, cardHostname string
-		if altGW.Card != nil {
-			cardLabel = altGW.Card.Label
-			cardHostname = altGW.Card.Capabilities.Hostname
-		}
-		switchLabel = tx.MobileSwitchOnlineGatewayFmt(kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), altGW.Label, cardLabel, cardHostname))
-	}
-
 	key := "chat-host-offline-strip-" + opts.BlockID
 	disableMotion := d.host.MotionDisabled(c)
 	noticeTone := kit.NoticeToneWarning
 	if refused {
 		noticeTone = kit.NoticeToneDanger
 	}
-	onSwitch := func() {
-		if hasAlt {
-			d.host.SwitchIngressGatewayAsync(altGW.ID)
-		}
-	}
 	pageID := ownerSID
-	if isIngress {
+	if ownerSID == "" {
 		pageID = localServerID
 	}
 	onPage := func() { d.OpenDevicePage(pageID) }
@@ -150,11 +129,8 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 				glyphKind:     glyphKind,
 				refused:       refused,
 				noticeTone:    noticeTone,
-				hasAlt:        hasAlt,
-				switchLabel:   switchLabel,
 				pageLabel:     tx.ChatDevicePage(),
 				disableMotion: disableMotion,
-				onSwitch:      onSwitch,
 				onPage:        onPage,
 			})
 			return
@@ -176,17 +152,6 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 			}
 			kit.RenderPillStatusGlyph(c, key+"-glyph", glyphKind, glyphTone.IndicatorColor, c.Theme().Dark, p, disableMotion)
 			renderOfflineBannerText(c, p, bannerText, style.Text, refused, true)
-			if hasAlt {
-				kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
-					Palette:       p,
-					CardBorder:    opts.CardBorder,
-					Key:           key + "-switch",
-					Label:         switchLabel,
-					Variant:       kit.NoticeActionAccentTint,
-					DisableMotion: disableMotion,
-					OnClick:       onSwitch,
-				})
-			}
 			kit.NoticeActionButton(c, kit.NoticeActionButtonOpts{
 				Palette:       p,
 				CardBorder:    opts.CardBorder,
@@ -208,11 +173,8 @@ type compactOfflineStripArgs struct {
 	glyphKind     string
 	refused       bool
 	noticeTone    kit.NoticeTone
-	hasAlt        bool
-	switchLabel   string
 	pageLabel     string
 	disableMotion bool
-	onSwitch      func()
 	onPage        func()
 }
 
@@ -220,11 +182,7 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 	p := a.opts.Palette
 	dark := c.Theme().Dark
 	glyphTone := kit.ResolvePillTone(a.glyphKind, p)
-	twoActions := a.hasAlt
-	radius := float32(18)
-	if !twoActions {
-		radius = 19
-	}
+	radius := float32(19)
 
 	applySurface := func(box ui.Element) ui.Color {
 		if !a.refused && kit.ApplyMobileControlGlass(c, box, p, kit.MobileControlGlassOpts{Radius: radius, Interactive: false, Pressed: false, IsDesktop: d.host.IsDesktopPlatform(), GlassMaterial: kit.MobileGlassContextActive(c)}) {
@@ -248,36 +206,14 @@ func (d *Controller) renderCompactOfflineStrip(c *ui.Context, a compactOfflineSt
 		return style.Text
 	}
 
-	if !twoActions {
-		padRight := float32(5)
-		box := ui.Row(c.Key(a.key+"-box")).Grow(1).MaxWidth(a.opts.ColMaxW).MinWidth(0).
-			MinHeight(38).Padding(5, padRight, 5, 8).Gap(3).AlignItems(ui.Center)
-		textCol := applySurface(box)
-		box.Children(func() {
-			kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
-			renderOfflineBannerText(c, p, a.bannerText, textCol, a.refused, true)
-			renderCompactOfflineAction(c, p, compactOfflineActionOpts{
-				key: a.key + "-device-page", label: a.pageLabel, disableMotion: a.disableMotion, onClick: a.onPage,
-			})
-		})
-		return
-	}
-
-	box := ui.Column(c.Key(a.key+"-box")).Grow(1).MaxWidth(a.opts.ColMaxW).MinWidth(0).
-		Padding(9, 10, 10, 10).Gap(8)
+	box := ui.Row(c.Key(a.key+"-box")).Grow(1).MaxWidth(a.opts.ColMaxW).MinWidth(0).
+		MinHeight(38).Padding(5, 5, 5, 8).Gap(3).AlignItems(ui.Center)
 	textCol := applySurface(box)
 	box.Children(func() {
-		ui.Row(c.Key(a.key+"-top")).FillWidth().Padding(0, 2, 0, 0).Gap(3).AlignItems(ui.Center).Children(func() {
-			kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
-			renderOfflineBannerText(c, p, a.bannerText, textCol, a.refused, true)
-		})
-		ui.Row(c.Key(a.key + "-actions")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			renderCompactOfflineAction(c, p, compactOfflineActionOpts{
-				key: a.key + "-switch", label: a.switchLabel, accent: true, fill: true, disableMotion: a.disableMotion, onClick: a.onSwitch,
-			})
-			renderCompactOfflineAction(c, p, compactOfflineActionOpts{
-				key: a.key + "-device-page", label: a.pageLabel, fill: true, disableMotion: a.disableMotion, onClick: a.onPage,
-			})
+		kit.RenderPillStatusGlyph(c, a.key+"-glyph", a.glyphKind, glyphTone.IndicatorColor, dark, p, a.disableMotion)
+		renderOfflineBannerText(c, p, a.bannerText, textCol, a.refused, true)
+		renderCompactOfflineAction(c, p, compactOfflineActionOpts{
+			key: a.key + "-device-page", label: a.pageLabel, disableMotion: a.disableMotion, onClick: a.onPage,
 		})
 	})
 }
@@ -315,48 +251,24 @@ func cutOfflineBannerParts(text string) (string, string, bool) {
 type compactOfflineActionOpts struct {
 	key           string
 	label         string
-	accent        bool
-	fill          bool
 	disableMotion bool
 	onClick       func()
 }
 
+// renderCompactOfflineAction is the offline strip's one button.
 func renderCompactOfflineAction(c *ui.Context, p kit.Palette, o compactOfflineActionOpts) {
 	dark := c.Theme().Dark
-	btnH := float32(30)
-	btnR := float32(10)
-	if !o.fill {
-		btnH = 28
-		btnR = btnH / 2
-	}
-	btn := ui.ButtonBase(c.Key(o.key)).Height(btnH).Padding(0, 12).Radius(btnR).
-		Center().KeepFocus().Label(o.label)
-	if o.fill {
-		btn.Grow(1).MinWidth(0)
-	} else {
-		btn.Shrink(0)
-	}
-	var bg, border, fg ui.Color
+	btnH := float32(28)
+	btn := ui.ButtonBase(c.Key(o.key)).Height(btnH).Padding(0, 12).Radius(btnH / 2).
+		Center().KeepFocus().Label(o.label).Shrink(0)
+	bg := p.Text.Alpha(kit.MapBoolFloat(dark, 0.08, 0.045))
+	border := p.Border.Alpha(kit.MapBoolFloat(dark, 0.65, 0.55))
+	fg := p.Text.Alpha(0.84)
 	weight := 500
-	if o.accent {
-		bg = p.Accent.Alpha(kit.MapBoolFloat(dark, 0.17, 0.10))
-		border = p.Accent.Alpha(kit.MapBoolFloat(dark, 0.30, 0.22))
-		fg = p.AccentOnContainer
-		weight = 600
-		if btn.Pressed() {
-			bg = p.Accent.Alpha(kit.MapBoolFloat(dark, 0.28, 0.20))
-		} else if kit.TouchHover(c, btn) {
-			bg = p.Accent.Alpha(kit.MapBoolFloat(dark, 0.22, 0.14))
-		}
-	} else {
-		bg = p.Text.Alpha(kit.MapBoolFloat(dark, 0.08, 0.045))
-		border = p.Border.Alpha(kit.MapBoolFloat(dark, 0.65, 0.55))
-		fg = p.Text.Alpha(0.84)
-		if btn.Pressed() {
-			bg = p.Pressed
-		} else if kit.TouchHover(c, btn) {
-			bg = p.Hover
-		}
+	if btn.Pressed() {
+		bg = p.Pressed
+	} else if kit.TouchHover(c, btn) {
+		bg = p.Hover
 	}
 	btn.Background(bg).Border(0.5, border)
 	kit.ApplyTouchPressScale(c, btn, 0.96, o.disableMotion)

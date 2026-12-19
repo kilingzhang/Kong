@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -143,12 +144,12 @@ func (w *Controller) renderPhoneNodesTopBar(c *ui.Context, args phoneTabTopBarAr
 		ui.Row(c.Key("phone-nodes-top-actions")).Gap(kit.PhoneTopBarActionGap).
 			Margin(0, kit.PhoneTopBarActionRightBleed, 0, 0).AlignItems(ui.Center).Children(func() {
 			w.renderPhoneHomeTopBarUtilities(c, t, p, tx, "phone-nodes", disableMotion, kit.PhoneTopBarUtilityItem{
-				Key:   "phone-nodes-connections-btn",
-				Label: tx.ConnMonitorTitle(),
+				Key:   "phone-nodes-network-btn",
+				Label: tx.DevicesNetworkTitle(),
 				Icon:  kit.NetworkLinksIcon,
 				OnClick: func() {
 					w.TouchHapticSelection(c)
-					w.host.MobileOpenConnectionsMonitor()
+					w.host.MobileOpenNetworkPage()
 				},
 			})
 		})
@@ -271,7 +272,7 @@ func (w *Controller) renderPhoneNodesHostCard(
 					if card.IsLocal {
 						ui.Box(c).Height(18).Padding(0, 6).Radius(9).Center().
 							Background(p.Text.Alpha(0.06)).Shrink(0).Children(func() {
-							ui.Text(c, tx.HostLocalLabel()).FontSize(10.5).FontWeight(600).
+							ui.Text(c, thisComputerBadge(tx)).FontSize(10.5).FontWeight(600).
 								TextColor(p.Muted).SingleLine()
 						})
 					}
@@ -416,7 +417,7 @@ func (w *Controller) renderPhoneNodesMoreButton(c *ui.Context, o phoneNodesMoreB
 		})
 	})
 
-	appIcon, deskIcon, connIcon := kit.WSDeviceIcon, kit.RDTargetIcon, kit.NetworkLinksIcon
+	appIcon, deskIcon, pageIcon := kit.WSDeviceIcon, kit.RDTargetIcon, kit.InfoIcon
 	w.AttachAdaptiveMenuButton(c, p, btn, "phone-nodes-host-sheet-"+card.ID, hostLabel, []kit.ActionSheetItem{
 		{
 			Label:    tx.MobileNodesSnugControl(),
@@ -436,13 +437,22 @@ func (w *Controller) renderPhoneNodesMoreButton(c *ui.Context, o phoneNodesMoreB
 		},
 		{Separator: true},
 		{
-			Label: tx.ConnMonitorTitle(),
-			Icon:  &connIcon,
+			Label: tx.ChatDevicePage(),
+			Icon:  &pageIcon,
 			Run: func() {
-				w.host.MobileOpenConnectionsMonitor()
+				w.host.MobileOpenDevicePage(card.ID)
 			},
 		},
 	})
+}
+
+// thisComputerBadge marks this computer's own card, shown when the phone
+// layout runs on a computer.
+func thisComputerBadge(tx locales.Messages) string {
+	if runtime.GOOS == "darwin" {
+		return tx.DevicesThisBadgeMac()
+	}
+	return tx.DevicesThisBadgePC()
 }
 
 func (w *Controller) renderPhoneNodesSectionTitle(c *ui.Context, p kit.Palette, key, title string, count int, accentCount bool) {
