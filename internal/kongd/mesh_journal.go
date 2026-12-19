@@ -61,13 +61,13 @@ func peerDeviceID(rec kongproto.HostRecord) string {
 func (s *Server) registerMeshJournalMethods() {
 	s.RegisterMethod("mesh.links.journal", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading the link journal requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading the link journal is only for your devices.")
 		}
 		return s.meshLinksJournal(), nil
 	})
 	s.RegisterMethod("mesh.journal.upload", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Uploading a link journal requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Uploading a link journal is only for your devices.")
 		}
 		key, ok := kongproto.ParseP2PEndpoint(p.RemoteAddr)
 		if !ok {

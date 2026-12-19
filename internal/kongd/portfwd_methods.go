@@ -322,7 +322,7 @@ func (s *Server) auditPortfwd(event string, p kongproto.Principal, streamID, tar
 
 func (s *Server) portfwdTicket(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	if !isYourDevice(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Issuing a port forward ticket requires an authenticated owner or paired device.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Issuing a port forward ticket is only for your devices.")
 	}
 	var in struct {
 		TargetHost string `json:"target_host"`
@@ -360,14 +360,14 @@ func (s *Server) portfwdTicket(_ context.Context, p kongproto.Principal, payload
 
 func (s *Server) portfwdList(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 	if !isYourDevice(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing port forwards requires an authenticated owner or paired device.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing port forwards is only for your devices.")
 	}
 	return s.portfwdState().listeners.List(), nil
 }
 
 func (s *Server) portfwdOpen(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	if !isYourDevice(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Opening a port forward requires an authenticated owner or paired device.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Opening a port forward is only for your devices.")
 	}
 	var spec kongproto.PortForwardSpec
 	if err := json.Unmarshal(payload, &spec); err != nil {
@@ -406,7 +406,7 @@ func (s *Server) portfwdOpen(_ context.Context, p kongproto.Principal, payload j
 
 func (s *Server) portfwdClose(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	if !isYourDevice(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Closing a port forward requires an authenticated owner or paired device.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Closing a port forward is only for your devices.")
 	}
 	var in struct {
 		RuleID string `json:"rule_id"`

@@ -106,7 +106,7 @@ func (s *Server) isOwnListeningPort(port int) bool {
 func (s *Server) registerNodeProxyMethods() {
 	s.RegisterMethod("workspace.loopback_ticket", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Issuing a loopback preview ticket requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Issuing a loopback preview ticket is only for your devices.")
 		}
 		var in kongrpc.LoopbackTicketInput
 		if err := json.Unmarshal(payload, &in); err != nil || in.Port < 1 || in.Port > 65535 {

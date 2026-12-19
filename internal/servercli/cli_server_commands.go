@@ -89,7 +89,7 @@ func dispatchAPIGroup(target cliTarget, args []string) int {
 		serverFlag := fs.String("server", target.serverSelector, "target host label or endpoint")
 		input := fs.String("input", "", "JSON payload")
 		if err := fs.Parse(args[1:]); err != nil || fs.NArg() < 1 {
-			fmt.Fprintln(os.Stderr, "Usage: Kong [-S <host>] api call [--input JSON] <method>")
+			fmt.Fprintln(os.Stderr, "Usage: Kong [-S <device>] api call [--input JSON] <method>")
 			return 2
 		}
 		method := fs.Arg(0)

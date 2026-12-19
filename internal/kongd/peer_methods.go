@@ -17,7 +17,7 @@ func (s *Server) registerPeerMethods() {
 	s.registerMeshJournalMethods()
 	s.RegisterMethod("mesh.nodes.list", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing mesh nodes requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing mesh nodes is only for your devices.")
 		}
 		var in kongrpc.MeshNodesListInput
 		if len(payload) > 0 && string(payload) != "null" {
@@ -31,7 +31,7 @@ func (s *Server) registerPeerMethods() {
 
 	s.RegisterMethod("mesh.link.status", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting a mesh link requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting a mesh link is only for your devices.")
 		}
 		var in kongproto.MeshLinkStatusInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.NodeID) == "" {
@@ -46,14 +46,14 @@ func (s *Server) registerPeerMethods() {
 
 	s.RegisterMethod("mesh.links.stats", func(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting mesh link stats requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Inspecting mesh link stats is only for your devices.")
 		}
 		return s.collectMeshLinksStats(ctx), nil
 	})
 
 	s.RegisterMethod("mesh.profile.sync", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Synchronizing mesh profile requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Synchronizing mesh profile is only for your devices.")
 		}
 		var in kongrpc.MeshProfileSyncInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -71,7 +71,7 @@ func (s *Server) registerPeerMethods() {
 
 	s.RegisterMethod("mesh.peers.reconcile", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reconciling mesh peers requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reconciling mesh peers is only for your devices.")
 		}
 		var in kongrpc.MeshPeersReconcileInput
 		if len(payload) > 0 && string(payload) != "null" {

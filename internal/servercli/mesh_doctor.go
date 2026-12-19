@@ -41,7 +41,7 @@ func printMeshUsage(w io.Writer) {
 	fmt.Fprintln(w, "Inspect the links between your devices")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] mesh doctor [--since 1h] [--json]")
+	fmt.Fprintln(w, "  Kong [-S <device>] mesh doctor [--since 1h] [--json]")
 }
 
 // meshComputerReport is what one computer reported: its live links and its

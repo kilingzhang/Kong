@@ -89,7 +89,7 @@ func Run(args []string) (bool, int) {
 	}
 	target, rest, ok := parseLeadingGlobalFlags(args[1:])
 	if !ok {
-		fmt.Fprintln(os.Stderr, "kong: -S/--server requires a host label or endpoint")
+		fmt.Fprintln(os.Stderr, "kong: -S/--server requires a device name or endpoint")
 		return true, 2
 	}
 	if len(rest) == 0 || !isCLIGroup(rest[0]) {
@@ -163,7 +163,7 @@ func buildClientOptionsForCandidate(resolvedLocal daemonctl.Config, selector str
 	}
 	if strings.HasPrefix(endpoint, "p2p://") {
 		if _, ok := kongproto.ParseP2PEndpoint(endpoint); !ok {
-			return kongrpc.ClientOptions{}, fmt.Errorf("%q is not a device endpoint; update Kong on the target host", endpoint)
+			return kongrpc.ClientOptions{}, fmt.Errorf("%q is not a device endpoint; update Kong on that device", endpoint)
 		}
 		// Another of your devices: this computer's server reaches it over its
 		// own link, so the request carries this computer's device key, the
@@ -336,13 +336,12 @@ func dispatchServerGroup(target cliTarget, args []string) int {
 }
 
 func printServerUsage(w io.Writer) {
-	fmt.Fprintln(w, "Manage the persistent Kong server, remote hosts, and API")
+	fmt.Fprintln(w, "Manage the persistent Kong server, your devices, and API")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] server  <run|start|status|p2p|stop|reload|install> [flags]")
-	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] hosts   <list|add|remove|check> [flags]")
-	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] mesh    doctor [flags]")
-	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] api     <list|call|llms> [flags]")
+	fmt.Fprintln(w, "  Kong [-S <device>] server  <run|start|status|p2p|stop|reload|install> [flags]")
+	fmt.Fprintln(w, "  Kong [-S <device>] mesh    doctor [flags]")
+	fmt.Fprintln(w, "  Kong [-S <device>] api     <list|call|llms> [flags]")
 	fmt.Fprintln(w, "  Kong creation <pack-source|bootstrap|toolchain-setup|verify-and-build|status> [flags]")
 	fmt.Fprintln(w, "  Kong inspect  <status|config|store|logs> [flags]")
 }

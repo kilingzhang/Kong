@@ -46,7 +46,7 @@ type DraftDeleteOutput struct {
 func (s *Server) registerDraftMethods() {
 	s.RegisterMethod("draft.list", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts is only for your devices.")
 		}
 		if s.agent == nil {
 			return DraftListOutput{}, nil
@@ -56,7 +56,7 @@ func (s *Server) registerDraftMethods() {
 
 	s.RegisterMethod("draft.get", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading drafts is only for your devices.")
 		}
 		var in DraftGetInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -78,7 +78,7 @@ func (s *Server) registerDraftMethods() {
 
 	s.RegisterMethod("draft.put", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating drafts requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating drafts is only for your devices.")
 		}
 		var in DraftPutInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -96,7 +96,7 @@ func (s *Server) registerDraftMethods() {
 
 	s.RegisterMethod("draft.delete", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Deleting drafts requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Deleting drafts is only for your devices.")
 		}
 		var in DraftDeleteInput
 		if err := json.Unmarshal(payload, &in); err != nil {

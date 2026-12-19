@@ -55,11 +55,11 @@ func dispatchUpdateGroup(target cliTarget, args []string) int {
 }
 
 func printUpdateUsage(w io.Writer) {
-	fmt.Fprintln(w, "Install a new Kong.app locally or push it across mesh hosts")
+	fmt.Fprintln(w, "Install a new Kong.app locally or push it to your devices")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  Kong update install --bundle <Kong.app> [--target /Applications/Kong.app] [--state-dir DIR] [--no-relaunch] [--json]")
-	fmt.Fprintln(w, "  Kong [-S <host>] update push [--bundle /Applications/Kong.app] [--ios-app <Kong.app|kong.ipa>] [--ios-only] [--ios-device <udid|name>]... [--host <label>]... [--force] [--no-relaunch] [--state-dir DIR] [--json]")
+	fmt.Fprintln(w, "  Kong [-S <device>] update push [--bundle /Applications/Kong.app] [--ios-app <Kong.app|kong.ipa>] [--ios-only] [--ios-device <udid|name>]... [--host <label>]... [--force] [--no-relaunch] [--state-dir DIR] [--json]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "The running server is never stopped here. After the app relaunches, it")
 	fmt.Fprintln(w, "compares its server build with the running one: an unchanged server keeps")

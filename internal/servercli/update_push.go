@@ -227,7 +227,7 @@ func pushMacBundleAcrossMesh(stateDir string, selectors []string, spec macMeshPu
 func printUpdatePushReport(report meshPushReport, iosOnly bool) {
 	if !iosOnly {
 		if len(report.Results) == 0 {
-			fmt.Println("No enabled remote mesh hosts configured.")
+			fmt.Println("No other devices to push to.")
 		} else {
 			fmt.Printf("Mesh push complete for Kong %s (archive %.1f MiB, source %s):\n",
 				report.Version, float64(report.ArchiveBytes)/(1024*1024), shortSHA(report.SourceSHA256))

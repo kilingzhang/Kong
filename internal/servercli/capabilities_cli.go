@@ -291,7 +291,7 @@ func formatActionHelp(w io.Writer, capDesc agentproto.CapabilityDescriptor) {
 			fmt.Fprintf(w, "  %-24s %-16s %s\n", flagName+reqMark, typeLabel, prop.Description)
 		}
 	}
-	fmt.Fprintln(w, "\nCommon Flags:\n  --input JSON             Raw JSON arguments (merged with flags)\n  --session-id ID          Optional caller session ID\n  --yes, -y                Confirm destructive/confirm-risk actions\n  --server HOST            Target host label or endpoint\n  --state-dir DIR          Persistent state directory")
+	fmt.Fprintln(w, "\nCommon Flags:\n  --input JSON             Raw JSON arguments (merged with flags)\n  --session-id ID          Optional caller session ID\n  --yes, -y                Confirm destructive/confirm-risk actions\n  --server DEVICE          Target device name or endpoint\n  --state-dir DIR          Persistent state directory")
 }
 
 func parseCapabilityCLIArgs(rawSchema json.RawMessage, argv []string) (parsedCapCLI, error) {

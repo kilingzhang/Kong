@@ -18,7 +18,7 @@ import (
 func (s *Server) registerWorkspacePortMethods() {
 	s.RegisterMethod("workspace.ports.list", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing workspace ports requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing workspace ports is only for your devices.")
 		}
 		var in kongrpc.WorkspacePortsListInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.RootPath) == "" {
@@ -33,7 +33,7 @@ func (s *Server) registerWorkspacePortMethods() {
 
 	s.RegisterMethod("workspace.ports.stop", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Stopping workspace processes requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Stopping workspace processes is only for your devices.")
 		}
 		var in kongrpc.WorkspacePortStopInput
 		if err := json.Unmarshal(payload, &in); err != nil || in.PID <= 1 || strings.TrimSpace(in.RootPath) == "" {

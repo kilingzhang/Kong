@@ -95,7 +95,7 @@ type resolvedWOLNode struct {
 
 func (s *Server) meshWOLWake(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	if !isYourDevice(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Wake-on-LAN requires an authenticated owner or paired device.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Wake-on-LAN is only for your devices.")
 	}
 	var in meshWOLWakeInput
 	if len(payload) > 0 && strings.TrimSpace(string(payload)) != "null" {

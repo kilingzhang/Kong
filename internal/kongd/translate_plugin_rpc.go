@@ -16,7 +16,7 @@ import (
 func (s *Server) registerTranslationMethods() {
 	s.RegisterMethod("plugin.translation.models", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing translation models requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing translation models is only for your devices.")
 		}
 		var in kongrpc.TranslationModelsInput
 		if len(payload) > 0 {
@@ -41,7 +41,7 @@ func (s *Server) registerTranslationMethods() {
 
 	s.RegisterMethod("plugin.translation.test", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Testing translation backend requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Testing translation backend is only for your devices.")
 		}
 		var in kongrpc.TranslationTestInput
 		if len(payload) > 0 {
@@ -85,7 +85,7 @@ func (s *Server) registerTranslationMethods() {
 
 	s.RegisterMethod("plugin.translation.cancel_item", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Canceling a translation requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Canceling a translation is only for your devices.")
 		}
 		var in kongrpc.TranslationCancelInput
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
@@ -96,21 +96,21 @@ func (s *Server) registerTranslationMethods() {
 
 	s.RegisterMethod("plugin.translation.cache.stats", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading translation cache stats requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading translation cache stats is only for your devices.")
 		}
 		return kongrpc.TranslationCacheStatsOutput{Entries: s.translator.cacheCount()}, nil
 	})
 
 	s.RegisterMethod("plugin.translation.cache.clear", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Clearing translation cache requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Clearing translation cache is only for your devices.")
 		}
 		return kongrpc.TranslationCacheClearOutput{Cleared: s.translator.clearCache()}, nil
 	})
 
 	s.RegisterMethod("plugin.translation.translate", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Translating text requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Translating text is only for your devices.")
 		}
 		var in kongrpc.MeshTranslateInvokeInput
 		if err := json.Unmarshal(payload, &in); err != nil || (strings.TrimSpace(in.Text) == "" && len(in.Batch) == 0) {
@@ -281,7 +281,7 @@ func (tp *translatePlugin) executeLocal(ctx context.Context, in kongrpc.MeshTran
 
 func (s *Server) handleRetranslateItem(p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	if !isYourDevice(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating an item requires an authenticated owner or paired device.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating an item is only for your devices.")
 	}
 	var in kongrpc.TranslationRetranslateInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
@@ -304,7 +304,7 @@ func (s *Server) handleRetranslateItem(p kongproto.Principal, payload json.RawMe
 
 func (s *Server) handleRetranslateRequest(p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 	if !isYourDevice(p) {
-		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating a request requires an authenticated owner or paired device.")
+		return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Retranslating a request is only for your devices.")
 	}
 	var in kongrpc.TranslationRetranslateRequestInput
 	if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {

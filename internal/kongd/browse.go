@@ -34,7 +34,7 @@ import (
 func (s *Server) registerBrowseMethods() {
 	s.RegisterMethod("portfwd.listening_ports", func(ctx context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing ports requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Listing ports is only for your devices.")
 		}
 		ports := []int{}
 		for _, port := range listeningLocalPorts(ctx) {

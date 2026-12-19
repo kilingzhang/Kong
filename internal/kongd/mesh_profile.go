@@ -373,14 +373,14 @@ func (s *Server) WorkspaceLayoutSnapshot() kongproto.WorkspaceLayoutDocument {
 func (s *Server) registerConfigMethods() {
 	s.RegisterMethod("config.mesh.get", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading mesh profile requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading mesh profile is only for your devices.")
 		}
 		return s.MeshProfileSnapshot(), nil
 	})
 
 	s.RegisterMethod("config.mesh.set", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating mesh profile requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating mesh profile is only for your devices.")
 		}
 		var in kongproto.MeshProfileSetInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -420,14 +420,14 @@ func (s *Server) registerConfigMethods() {
 
 	s.RegisterMethod("config.node.get", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading node config requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading node config is only for your devices.")
 		}
 		return s.RedactedNodeConfig(), nil
 	})
 
 	s.RegisterMethod("config.node.set", func(ctx context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating node config requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating node config is only for your devices.")
 		}
 		var in kongproto.NodeConfigSetInput
 		if err := json.Unmarshal(payload, &in); err != nil {
@@ -442,14 +442,14 @@ func (s *Server) registerConfigMethods() {
 
 	s.RegisterMethod("workspace.layout.get", func(_ context.Context, p kongproto.Principal, _ json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading workspace layout requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Reading workspace layout is only for your devices.")
 		}
 		return s.WorkspaceLayoutSnapshot(), nil
 	})
 
 	s.RegisterMethod("workspace.layout.put", func(_ context.Context, p kongproto.Principal, payload json.RawMessage) (any, *kongproto.APIError) {
 		if !isYourDevice(p) {
-			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating workspace layout requires an authenticated owner or paired device.")
+			return nil, kongproto.NewAPIError(kongproto.ErrCodeRefused, 403, "Updating workspace layout is only for your devices.")
 		}
 		var in kongproto.WorkspaceLayoutPutInput
 		if err := json.Unmarshal(payload, &in); err != nil {

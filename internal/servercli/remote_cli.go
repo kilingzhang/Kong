@@ -81,10 +81,10 @@ func dispatchRemoteGroupWithIO(target cliTarget, args []string, out, errOut io.W
 
 func printRemoteUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  kong [-S <host>] remote status [--json]")
-	fmt.Fprintln(w, "  kong [-S <host>] remote port-forward <[localHost:]localPort:[targetHost:]targetPort> [--node ID] [--idle-timeout 10m] [--json]")
-	fmt.Fprintln(w, "  kong [-S <host>] remote wake <node_id_or_label> [--json]")
-	fmt.Fprintln(w, "  kong [-S <host>] remote exec [--server <device>] [options] [--] <command...>")
+	fmt.Fprintln(w, "  kong [-S <device>] remote status [--json]")
+	fmt.Fprintln(w, "  kong [-S <device>] remote port-forward <[localHost:]localPort:[targetHost:]targetPort> [--node ID] [--idle-timeout 10m] [--json]")
+	fmt.Fprintln(w, "  kong [-S <device>] remote wake <node_id_or_label> [--json]")
+	fmt.Fprintln(w, "  kong [-S <device>] remote exec [--server <device>] [options] [--] <command...>")
 }
 
 func remoteStatusCommand(target cliTarget, args []string, out, errOut io.Writer) int {
@@ -246,7 +246,7 @@ func remoteWakeCommand(target cliTarget, args []string, out, errOut io.Writer) i
 
 	pos := fs.Args()
 	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
-		fmt.Fprintln(errOut, "Usage: kong [-S <host>] remote wake <node_id_or_label> [--json]")
+		fmt.Fprintln(errOut, "Usage: kong [-S <device>] remote wake <node_id_or_label> [--json]")
 		return remoteExitUsage
 	}
 	targetNode := strings.TrimSpace(pos[0])

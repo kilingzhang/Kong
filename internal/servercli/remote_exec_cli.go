@@ -300,7 +300,7 @@ func remoteExecFormatByteSize(n int) string {
 
 func printRemoteExecUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  kong [-S <host>] remote exec [options] [--] <command...>")
+	fmt.Fprintln(w, "  kong [-S <device>] remote exec [options] [--] <command...>")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Options:")
 	fmt.Fprintln(w, "  --server <device>   target device ID, host ID or label (default: this device)")
