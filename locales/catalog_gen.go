@@ -44,11 +44,11 @@ func (msgs Messages) AppName() string {
 	return Catalog.Format(msgs.locale, "appName", nil)
 }
 
-// DeviceAttributesTitle says "Device attributes"
+// DeviceAttributesTitle says "Hardware and labels"
 // in the language the app shows.
 func DeviceAttributesTitle() string { return In(i18n.Locale()).DeviceAttributesTitle() }
 
-// DeviceAttributesTitle says "Device attributes"
+// DeviceAttributesTitle says "Hardware and labels"
 // in the language of msgs.
 func (msgs Messages) DeviceAttributesTitle() string {
 	return Catalog.Format(msgs.locale, "deviceAttributesTitle", nil)
@@ -2386,11 +2386,11 @@ func (msgs Messages) RemoteHostsTitle() string {
 	return Catalog.Format(msgs.locale, "remoteHostsTitle", nil)
 }
 
-// RemoteImportConfig says "Import Config"
+// RemoteImportConfig says "Import SSH Hosts…"
 // in the language the app shows.
 func RemoteImportConfig() string { return In(i18n.Locale()).RemoteImportConfig() }
 
-// RemoteImportConfig says "Import Config"
+// RemoteImportConfig says "Import SSH Hosts…"
 // in the language of msgs.
 func (msgs Messages) RemoteImportConfig() string {
 	return Catalog.Format(msgs.locale, "remoteImportConfig", nil)
@@ -18046,16 +18046,6 @@ func (msgs Messages) RemoteStatusOffline() string {
 	return Catalog.Format(msgs.locale, "remoteStatusOffline", nil)
 }
 
-// RemoteStatusNoRoute says "No registered route"
-// in the language the app shows.
-func RemoteStatusNoRoute() string { return In(i18n.Locale()).RemoteStatusNoRoute() }
-
-// RemoteStatusNoRoute says "No registered route"
-// in the language of msgs.
-func (msgs Messages) RemoteStatusNoRoute() string {
-	return Catalog.Format(msgs.locale, "remoteStatusNoRoute", nil)
-}
-
 // RemoteStatusDisabled says "Paused"
 // in the language the app shows.
 func RemoteStatusDisabled() string { return In(i18n.Locale()).RemoteStatusDisabled() }
@@ -18074,76 +18064,6 @@ func RemoteStatusInstalling() string { return In(i18n.Locale()).RemoteStatusInst
 // in the language of msgs.
 func (msgs Messages) RemoteStatusInstalling() string {
 	return Catalog.Format(msgs.locale, "remoteStatusInstalling", nil)
-}
-
-// RemotePingLatency says "Ping and refresh latency"
-// in the language the app shows.
-func RemotePingLatency() string { return In(i18n.Locale()).RemotePingLatency() }
-
-// RemotePingLatency says "Ping and refresh latency"
-// in the language of msgs.
-func (msgs Messages) RemotePingLatency() string {
-	return Catalog.Format(msgs.locale, "remotePingLatency", nil)
-}
-
-// RemotePingFailed says "Ping failed"
-// in the language the app shows.
-func RemotePingFailed() string { return In(i18n.Locale()).RemotePingFailed() }
-
-// RemotePingFailed says "Ping failed"
-// in the language of msgs.
-func (msgs Messages) RemotePingFailed() string {
-	return Catalog.Format(msgs.locale, "remotePingFailed", nil)
-}
-
-// RemoteInstallServer says "Install Server"
-// in the language the app shows.
-func RemoteInstallServer() string { return In(i18n.Locale()).RemoteInstallServer() }
-
-// RemoteInstallServer says "Install Server"
-// in the language of msgs.
-func (msgs Messages) RemoteInstallServer() string {
-	return Catalog.Format(msgs.locale, "remoteInstallServer", nil)
-}
-
-// RemoteOpenFolder says "Open Folder"
-// in the language the app shows.
-func RemoteOpenFolder() string { return In(i18n.Locale()).RemoteOpenFolder() }
-
-// RemoteOpenFolder says "Open Folder"
-// in the language of msgs.
-func (msgs Messages) RemoteOpenFolder() string {
-	return Catalog.Format(msgs.locale, "remoteOpenFolder", nil)
-}
-
-// RemoteConnect says "Connect"
-// in the language the app shows.
-func RemoteConnect() string { return In(i18n.Locale()).RemoteConnect() }
-
-// RemoteConnect says "Connect"
-// in the language of msgs.
-func (msgs Messages) RemoteConnect() string {
-	return Catalog.Format(msgs.locale, "remoteConnect", nil)
-}
-
-// RemoteDisconnect says "Disconnect"
-// in the language the app shows.
-func RemoteDisconnect() string { return In(i18n.Locale()).RemoteDisconnect() }
-
-// RemoteDisconnect says "Disconnect"
-// in the language of msgs.
-func (msgs Messages) RemoteDisconnect() string {
-	return Catalog.Format(msgs.locale, "remoteDisconnect", nil)
-}
-
-// RemoteEdit says "Edit"
-// in the language the app shows.
-func RemoteEdit() string { return In(i18n.Locale()).RemoteEdit() }
-
-// RemoteEdit says "Edit"
-// in the language of msgs.
-func (msgs Messages) RemoteEdit() string {
-	return Catalog.Format(msgs.locale, "remoteEdit", nil)
 }
 
 // RemoteRemove says "Remove"
@@ -21330,26 +21250,6 @@ func ServerICloudSyncNow() string { return In(i18n.Locale()).ServerICloudSyncNow
 // in the language of msgs.
 func (msgs Messages) ServerICloudSyncNow() string {
 	return Catalog.Format(msgs.locale, "serverICloudSyncNow", nil)
-}
-
-// DiscoverRefresh says "Scan"
-// in the language the app shows.
-func DiscoverRefresh() string { return In(i18n.Locale()).DiscoverRefresh() }
-
-// DiscoverRefresh says "Scan"
-// in the language of msgs.
-func (msgs Messages) DiscoverRefresh() string {
-	return Catalog.Format(msgs.locale, "discoverRefresh", nil)
-}
-
-// DiscoverScanning says "Scanning…"
-// in the language the app shows.
-func DiscoverScanning() string { return In(i18n.Locale()).DiscoverScanning() }
-
-// DiscoverScanning says "Scanning…"
-// in the language of msgs.
-func (msgs Messages) DiscoverScanning() string {
-	return Catalog.Format(msgs.locale, "discoverScanning", nil)
 }
 
 // DiscoverTimedOut says "Device scan timed out. Try scanning again."
@@ -27622,16 +27522,6 @@ func RemoteHostUnlockScreenSharingOff() string {
 // in the language of msgs.
 func (msgs Messages) RemoteHostUnlockScreenSharingOff() string {
 	return Catalog.Format(msgs.locale, "remoteHostUnlockScreenSharingOff", nil)
-}
-
-// RemoteDesktopOpen says "Desktop"
-// in the language the app shows.
-func RemoteDesktopOpen() string { return In(i18n.Locale()).RemoteDesktopOpen() }
-
-// RemoteDesktopOpen says "Desktop"
-// in the language of msgs.
-func (msgs Messages) RemoteDesktopOpen() string {
-	return Catalog.Format(msgs.locale, "remoteDesktopOpen", nil)
 }
 
 // RemoteDesktopTitle says "Shared desktop"
@@ -35266,16 +35156,6 @@ func (msgs Messages) SettingsTargetLocalMacOnlyHint() string {
 	return Catalog.Format(msgs.locale, "settingsTargetLocalMacOnlyHint", nil)
 }
 
-// SettingsRemoteConfigureAction says "Configure"
-// in the language the app shows.
-func SettingsRemoteConfigureAction() string { return In(i18n.Locale()).SettingsRemoteConfigureAction() }
-
-// SettingsRemoteConfigureAction says "Configure"
-// in the language of msgs.
-func (msgs Messages) SettingsRemoteConfigureAction() string {
-	return Catalog.Format(msgs.locale, "settingsRemoteConfigureAction", nil)
-}
-
 // SettingsRemoteThisDeviceBadge says "This device"
 // in the language the app shows.
 func SettingsRemoteThisDeviceBadge() string { return In(i18n.Locale()).SettingsRemoteThisDeviceBadge() }
@@ -35320,18 +35200,6 @@ func SettingsRemoteDisconnectGuardConfirm() string {
 // in the language of msgs.
 func (msgs Messages) SettingsRemoteDisconnectGuardConfirm() string {
 	return Catalog.Format(msgs.locale, "settingsRemoteDisconnectGuardConfirm", nil)
-}
-
-// SettingsRemoteServerLifecycleHint says "Starting and stopping Kong Server must be done on {device} directly."
-// in the language the app shows.
-func SettingsRemoteServerLifecycleHint(device string) string {
-	return In(i18n.Locale()).SettingsRemoteServerLifecycleHint(device)
-}
-
-// SettingsRemoteServerLifecycleHint says "Starting and stopping Kong Server must be done on {device} directly."
-// in the language of msgs.
-func (msgs Messages) SettingsRemoteServerLifecycleHint(device string) string {
-	return Catalog.Format(msgs.locale, "settingsRemoteServerLifecycleHint", map[string]any{"device": device})
 }
 
 // SettingsRemoteSharingHeading says "{device} Remote Sharing"
@@ -39992,16 +39860,6 @@ func (msgs Messages) ServerRunningFor() string {
 	return Catalog.Format(msgs.locale, "serverRunningFor", nil)
 }
 
-// ServerInformation says "Server Information"
-// in the language the app shows.
-func ServerInformation() string { return In(i18n.Locale()).ServerInformation() }
-
-// ServerInformation says "Server Information"
-// in the language of msgs.
-func (msgs Messages) ServerInformation() string {
-	return Catalog.Format(msgs.locale, "serverInformation", nil)
-}
-
 // ServerUpdateAvailable says "New API features are available"
 // in the language the app shows.
 func ServerUpdateAvailable() string { return In(i18n.Locale()).ServerUpdateAvailable() }
@@ -40010,26 +39868,6 @@ func ServerUpdateAvailable() string { return In(i18n.Locale()).ServerUpdateAvail
 // in the language of msgs.
 func (msgs Messages) ServerUpdateAvailable() string {
 	return Catalog.Format(msgs.locale, "serverUpdateAvailable", nil)
-}
-
-// ServerRunningVersion says "Running Server"
-// in the language the app shows.
-func ServerRunningVersion() string { return In(i18n.Locale()).ServerRunningVersion() }
-
-// ServerRunningVersion says "Running Server"
-// in the language of msgs.
-func (msgs Messages) ServerRunningVersion() string {
-	return Catalog.Format(msgs.locale, "serverRunningVersion", nil)
-}
-
-// ServerAfterRestart says "After restart"
-// in the language the app shows.
-func ServerAfterRestart() string { return In(i18n.Locale()).ServerAfterRestart() }
-
-// ServerAfterRestart says "After restart"
-// in the language of msgs.
-func (msgs Messages) ServerAfterRestart() string {
-	return Catalog.Format(msgs.locale, "serverAfterRestart", nil)
 }
 
 // ServerUpdatePendingDetail says "The new build changed Kong Server. Restart it to apply."
@@ -41010,6 +40848,358 @@ func (msgs Messages) DevicesNearbyAddBack() string {
 	return Catalog.Format(msgs.locale, "devicesNearbyAddBack", nil)
 }
 
+// DevicesChatsRunning says "{count, plural, one {# chat running} other {# chats running}}"
+// in the language the app shows.
+func DevicesChatsRunning(count int) string { return In(i18n.Locale()).DevicesChatsRunning(count) }
+
+// DevicesChatsRunning says "{count, plural, one {# chat running} other {# chats running}}"
+// in the language of msgs.
+func (msgs Messages) DevicesChatsRunning(count int) string {
+	return Catalog.Format(msgs.locale, "devicesChatsRunning", map[string]any{"count": count})
+}
+
+// DevicesRunningShort says "{count} running"
+// in the language the app shows.
+func DevicesRunningShort(count int) string { return In(i18n.Locale()).DevicesRunningShort(count) }
+
+// DevicesRunningShort says "{count} running"
+// in the language of msgs.
+func (msgs Messages) DevicesRunningShort(count int) string {
+	return Catalog.Format(msgs.locale, "devicesRunningShort", map[string]any{"count": count})
+}
+
+// DevicesThisBadgeMac says "This Mac"
+// in the language the app shows.
+func DevicesThisBadgeMac() string { return In(i18n.Locale()).DevicesThisBadgeMac() }
+
+// DevicesThisBadgeMac says "This Mac"
+// in the language of msgs.
+func (msgs Messages) DevicesThisBadgeMac() string {
+	return Catalog.Format(msgs.locale, "devicesThisBadgeMac", nil)
+}
+
+// DevicesThisBadgePC says "This PC"
+// in the language the app shows.
+func DevicesThisBadgePC() string { return In(i18n.Locale()).DevicesThisBadgePC() }
+
+// DevicesThisBadgePC says "This PC"
+// in the language of msgs.
+func (msgs Messages) DevicesThisBadgePC() string {
+	return Catalog.Format(msgs.locale, "devicesThisBadgePC", nil)
+}
+
+// DevicesSharing says "Sharing"
+// in the language the app shows.
+func DevicesSharing() string { return In(i18n.Locale()).DevicesSharing() }
+
+// DevicesSharing says "Sharing"
+// in the language of msgs.
+func (msgs Messages) DevicesSharing() string {
+	return Catalog.Format(msgs.locale, "devicesSharing", nil)
+}
+
+// DevicesStatusOnline says "Online"
+// in the language the app shows.
+func DevicesStatusOnline() string { return In(i18n.Locale()).DevicesStatusOnline() }
+
+// DevicesStatusOnline says "Online"
+// in the language of msgs.
+func (msgs Messages) DevicesStatusOnline() string {
+	return Catalog.Format(msgs.locale, "devicesStatusOnline", nil)
+}
+
+// DevicesStatusSlowLink says "Slow link"
+// in the language the app shows.
+func DevicesStatusSlowLink() string { return In(i18n.Locale()).DevicesStatusSlowLink() }
+
+// DevicesStatusSlowLink says "Slow link"
+// in the language of msgs.
+func (msgs Messages) DevicesStatusSlowLink() string {
+	return Catalog.Format(msgs.locale, "devicesStatusSlowLink", nil)
+}
+
+// DevicesStatusOffline says "Offline"
+// in the language the app shows.
+func DevicesStatusOffline() string { return In(i18n.Locale()).DevicesStatusOffline() }
+
+// DevicesStatusOffline says "Offline"
+// in the language of msgs.
+func (msgs Messages) DevicesStatusOffline() string {
+	return Catalog.Format(msgs.locale, "devicesStatusOffline", nil)
+}
+
+// DevicesStatusOfflineSeen says "Offline · last seen {time}"
+// in the language the app shows.
+func DevicesStatusOfflineSeen(time_ string) string {
+	return In(i18n.Locale()).DevicesStatusOfflineSeen(time_)
+}
+
+// DevicesStatusOfflineSeen says "Offline · last seen {time}"
+// in the language of msgs.
+func (msgs Messages) DevicesStatusOfflineSeen(time_ string) string {
+	return Catalog.Format(msgs.locale, "devicesStatusOfflineSeen", map[string]any{"time": time_})
+}
+
+// DevicesStatusNotRunning says "Kong isn't running"
+// in the language the app shows.
+func DevicesStatusNotRunning() string { return In(i18n.Locale()).DevicesStatusNotRunning() }
+
+// DevicesStatusNotRunning says "Kong isn't running"
+// in the language of msgs.
+func (msgs Messages) DevicesStatusNotRunning() string {
+	return Catalog.Format(msgs.locale, "devicesStatusNotRunning", nil)
+}
+
+// DevicesStatusStarting says "Starting…"
+// in the language the app shows.
+func DevicesStatusStarting() string { return In(i18n.Locale()).DevicesStatusStarting() }
+
+// DevicesStatusStarting says "Starting…"
+// in the language of msgs.
+func (msgs Messages) DevicesStatusStarting() string {
+	return Catalog.Format(msgs.locale, "devicesStatusStarting", nil)
+}
+
+// DevicesIdle says "Idle"
+// in the language the app shows.
+func DevicesIdle() string { return In(i18n.Locale()).DevicesIdle() }
+
+// DevicesIdle says "Idle"
+// in the language of msgs.
+func (msgs Messages) DevicesIdle() string {
+	return Catalog.Format(msgs.locale, "devicesIdle", nil)
+}
+
+// DevicesListFootnote says "Every device here can do everything. Remove one and it loses access right away."
+// in the language the app shows.
+func DevicesListFootnote() string { return In(i18n.Locale()).DevicesListFootnote() }
+
+// DevicesListFootnote says "Every device here can do everything. Remove one and it loses access right away."
+// in the language of msgs.
+func (msgs Messages) DevicesListFootnote() string {
+	return Catalog.Format(msgs.locale, "devicesListFootnote", nil)
+}
+
+// DevicesNetworkTitle says "Network"
+// in the language the app shows.
+func DevicesNetworkTitle() string { return In(i18n.Locale()).DevicesNetworkTitle() }
+
+// DevicesNetworkTitle says "Network"
+// in the language of msgs.
+func (msgs Messages) DevicesNetworkTitle() string {
+	return Catalog.Format(msgs.locale, "devicesNetworkTitle", nil)
+}
+
+// DevicesNetworkDetail says "Connection details, accounts, relays"
+// in the language the app shows.
+func DevicesNetworkDetail() string { return In(i18n.Locale()).DevicesNetworkDetail() }
+
+// DevicesNetworkDetail says "Connection details, accounts, relays"
+// in the language of msgs.
+func (msgs Messages) DevicesNetworkDetail() string {
+	return Catalog.Format(msgs.locale, "devicesNetworkDetail", nil)
+}
+
+// DevicesOfflineSentence says "It's turned off, asleep, or not on the internet."
+// in the language the app shows.
+func DevicesOfflineSentence() string { return In(i18n.Locale()).DevicesOfflineSentence() }
+
+// DevicesOfflineSentence says "It's turned off, asleep, or not on the internet."
+// in the language of msgs.
+func (msgs Messages) DevicesOfflineSentence() string {
+	return Catalog.Format(msgs.locale, "devicesOfflineSentence", nil)
+}
+
+// DevicesSlowSentence says "A direct link is blocked, so Kong goes through a relay. Everything works, just slower."
+// in the language the app shows.
+func DevicesSlowSentence() string { return In(i18n.Locale()).DevicesSlowSentence() }
+
+// DevicesSlowSentence says "A direct link is blocked, so Kong goes through a relay. Everything works, just slower."
+// in the language of msgs.
+func (msgs Messages) DevicesSlowSentence() string {
+	return Catalog.Format(msgs.locale, "devicesSlowSentence", nil)
+}
+
+// DevicesUpdateSentence says "It has an older Kong that can't work with this one. Update Kong on it."
+// in the language the app shows.
+func DevicesUpdateSentence() string { return In(i18n.Locale()).DevicesUpdateSentence() }
+
+// DevicesUpdateSentence says "It has an older Kong that can't work with this one. Update Kong on it."
+// in the language of msgs.
+func (msgs Messages) DevicesUpdateSentence() string {
+	return Catalog.Format(msgs.locale, "devicesUpdateSentence", nil)
+}
+
+// DevicesNotRunningSentence says "Kong isn't running on this device, so your other devices can't reach it."
+// in the language the app shows.
+func DevicesNotRunningSentence() string { return In(i18n.Locale()).DevicesNotRunningSentence() }
+
+// DevicesNotRunningSentence says "Kong isn't running on this device, so your other devices can't reach it."
+// in the language of msgs.
+func (msgs Messages) DevicesNotRunningSentence() string {
+	return Catalog.Format(msgs.locale, "devicesNotRunningSentence", nil)
+}
+
+// DevicesRefusedSentence says "It doesn't have this device in its list yet."
+// in the language the app shows.
+func DevicesRefusedSentence() string { return In(i18n.Locale()).DevicesRefusedSentence() }
+
+// DevicesRefusedSentence says "It doesn't have this device in its list yet."
+// in the language of msgs.
+func (msgs Messages) DevicesRefusedSentence() string {
+	return Catalog.Format(msgs.locale, "devicesRefusedSentence", nil)
+}
+
+// DevicesPausedSentence says "Kong doesn't connect to it right now."
+// in the language the app shows.
+func DevicesPausedSentence() string { return In(i18n.Locale()).DevicesPausedSentence() }
+
+// DevicesPausedSentence says "Kong doesn't connect to it right now."
+// in the language of msgs.
+func (msgs Messages) DevicesPausedSentence() string {
+	return Catalog.Format(msgs.locale, "devicesPausedSentence", nil)
+}
+
+// DevicesCheckNetwork says "Check Network"
+// in the language the app shows.
+func DevicesCheckNetwork() string { return In(i18n.Locale()).DevicesCheckNetwork() }
+
+// DevicesCheckNetwork says "Check Network"
+// in the language of msgs.
+func (msgs Messages) DevicesCheckNetwork() string {
+	return Catalog.Format(msgs.locale, "devicesCheckNetwork", nil)
+}
+
+// DevicesNewChatHere says "New Chat Here"
+// in the language the app shows.
+func DevicesNewChatHere() string { return In(i18n.Locale()).DevicesNewChatHere() }
+
+// DevicesNewChatHere says "New Chat Here"
+// in the language of msgs.
+func (msgs Messages) DevicesNewChatHere() string {
+	return Catalog.Format(msgs.locale, "devicesNewChatHere", nil)
+}
+
+// DevicesOpenDesktop says "Open Desktop"
+// in the language the app shows.
+func DevicesOpenDesktop() string { return In(i18n.Locale()).DevicesOpenDesktop() }
+
+// DevicesOpenDesktop says "Open Desktop"
+// in the language of msgs.
+func (msgs Messages) DevicesOpenDesktop() string {
+	return Catalog.Format(msgs.locale, "devicesOpenDesktop", nil)
+}
+
+// DevicesBrowseFiles says "Browse Files"
+// in the language the app shows.
+func DevicesBrowseFiles() string { return In(i18n.Locale()).DevicesBrowseFiles() }
+
+// DevicesBrowseFiles says "Browse Files"
+// in the language of msgs.
+func (msgs Messages) DevicesBrowseFiles() string {
+	return Catalog.Format(msgs.locale, "devicesBrowseFiles", nil)
+}
+
+// DevicesChatsOn says "Chats on {device}"
+// in the language the app shows.
+func DevicesChatsOn(device string) string { return In(i18n.Locale()).DevicesChatsOn(device) }
+
+// DevicesChatsOn says "Chats on {device}"
+// in the language of msgs.
+func (msgs Messages) DevicesChatsOn(device string) string {
+	return Catalog.Format(msgs.locale, "devicesChatsOn", map[string]any{"device": device})
+}
+
+// DevicesShowAll says "Show All"
+// in the language the app shows.
+func DevicesShowAll() string { return In(i18n.Locale()).DevicesShowAll() }
+
+// DevicesShowAll says "Show All"
+// in the language of msgs.
+func (msgs Messages) DevicesShowAll() string {
+	return Catalog.Format(msgs.locale, "devicesShowAll", nil)
+}
+
+// DevicesNoChats says "No chats yet."
+// in the language the app shows.
+func DevicesNoChats() string { return In(i18n.Locale()).DevicesNoChats() }
+
+// DevicesNoChats says "No chats yet."
+// in the language of msgs.
+func (msgs Messages) DevicesNoChats() string {
+	return Catalog.Format(msgs.locale, "devicesNoChats", nil)
+}
+
+// DevicesSettingsOf says "{device}'s settings"
+// in the language the app shows.
+func DevicesSettingsOf(device string) string { return In(i18n.Locale()).DevicesSettingsOf(device) }
+
+// DevicesSettingsOf says "{device}'s settings"
+// in the language of msgs.
+func (msgs Messages) DevicesSettingsOf(device string) string {
+	return Catalog.Format(msgs.locale, "devicesSettingsOf", map[string]any{"device": device})
+}
+
+// DevicesConnectionDetails says "Connection Details"
+// in the language the app shows.
+func DevicesConnectionDetails() string { return In(i18n.Locale()).DevicesConnectionDetails() }
+
+// DevicesConnectionDetails says "Connection Details"
+// in the language of msgs.
+func (msgs Messages) DevicesConnectionDetails() string {
+	return Catalog.Format(msgs.locale, "devicesConnectionDetails", nil)
+}
+
+// DevicesRemoveNamed says "Remove {device}…"
+// in the language the app shows.
+func DevicesRemoveNamed(device string) string { return In(i18n.Locale()).DevicesRemoveNamed(device) }
+
+// DevicesRemoveNamed says "Remove {device}…"
+// in the language of msgs.
+func (msgs Messages) DevicesRemoveNamed(device string) string {
+	return Catalog.Format(msgs.locale, "devicesRemoveNamed", map[string]any{"device": device})
+}
+
+// DevicesRename says "Rename"
+// in the language the app shows.
+func DevicesRename() string { return In(i18n.Locale()).DevicesRename() }
+
+// DevicesRename says "Rename"
+// in the language of msgs.
+func (msgs Messages) DevicesRename() string {
+	return Catalog.Format(msgs.locale, "devicesRename", nil)
+}
+
+// DevicesDetails says "Details"
+// in the language the app shows.
+func DevicesDetails() string { return In(i18n.Locale()).DevicesDetails() }
+
+// DevicesDetails says "Details"
+// in the language of msgs.
+func (msgs Messages) DevicesDetails() string {
+	return Catalog.Format(msgs.locale, "devicesDetails", nil)
+}
+
+// DevicesEditAddress says "SSH Address"
+// in the language the app shows.
+func DevicesEditAddress() string { return In(i18n.Locale()).DevicesEditAddress() }
+
+// DevicesEditAddress says "SSH Address"
+// in the language of msgs.
+func (msgs Messages) DevicesEditAddress() string {
+	return Catalog.Format(msgs.locale, "devicesEditAddress", nil)
+}
+
+// DevicesEditAddressEdit says "Edit…"
+// in the language the app shows.
+func DevicesEditAddressEdit() string { return In(i18n.Locale()).DevicesEditAddressEdit() }
+
+// DevicesEditAddressEdit says "Edit…"
+// in the language of msgs.
+func (msgs Messages) DevicesEditAddressEdit() string {
+	return Catalog.Format(msgs.locale, "devicesEditAddressEdit", nil)
+}
+
 // DevicesAccountLineICloud says "Same iCloud account? Nothing to do. They show up here by themselves."
 // in the language the app shows.
 func DevicesAccountLineICloud() string { return In(i18n.Locale()).DevicesAccountLineICloud() }
@@ -41478,16 +41668,6 @@ func (msgs Messages) DevicesRemove() string {
 	return Catalog.Format(msgs.locale, "devicesRemove", nil)
 }
 
-// DevicesRemoveFromYourDevices says "Remove from your devices"
-// in the language the app shows.
-func DevicesRemoveFromYourDevices() string { return In(i18n.Locale()).DevicesRemoveFromYourDevices() }
-
-// DevicesRemoveFromYourDevices says "Remove from your devices"
-// in the language of msgs.
-func (msgs Messages) DevicesRemoveFromYourDevices() string {
-	return Catalog.Format(msgs.locale, "devicesRemoveFromYourDevices", nil)
-}
-
 // DevicesRemoveConfirmTitle says "Remove {device} from your devices?"
 // in the language the app shows.
 func DevicesRemoveConfirmTitle(device string) string {
@@ -41580,16 +41760,6 @@ func DevicesSharedDesktopDesc() string { return In(i18n.Locale()).DevicesSharedD
 // in the language of msgs.
 func (msgs Messages) DevicesSharedDesktopDesc() string {
 	return Catalog.Format(msgs.locale, "devicesSharedDesktopDesc", nil)
-}
-
-// DevicesNetworkAdvancedHint says "LAN · P2P · Relays · Tailscale"
-// in the language the app shows.
-func DevicesNetworkAdvancedHint() string { return In(i18n.Locale()).DevicesNetworkAdvancedHint() }
-
-// DevicesNetworkAdvancedHint says "LAN · P2P · Relays · Tailscale"
-// in the language of msgs.
-func (msgs Messages) DevicesNetworkAdvancedHint() string {
-	return Catalog.Format(msgs.locale, "devicesNetworkAdvancedHint", nil)
 }
 
 // SystemLogsAndResetHeading says "Logs & System"
@@ -44064,11 +44234,11 @@ func (msgs Messages) RemoteDesktopDebugTraffic() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopDebugTraffic", nil)
 }
 
-// SidebarOpenConnections says "Connections"
+// SidebarOpenConnections says "Your Devices"
 // in the language the app shows.
 func SidebarOpenConnections() string { return In(i18n.Locale()).SidebarOpenConnections() }
 
-// SidebarOpenConnections says "Connections"
+// SidebarOpenConnections says "Your Devices"
 // in the language of msgs.
 func (msgs Messages) SidebarOpenConnections() string {
 	return Catalog.Format(msgs.locale, "sidebarOpenConnections", nil)
@@ -44082,26 +44252,6 @@ func ConnMonitorTitle() string { return In(i18n.Locale()).ConnMonitorTitle() }
 // in the language of msgs.
 func (msgs Messages) ConnMonitorTitle() string {
 	return Catalog.Format(msgs.locale, "connMonitorTitle", nil)
-}
-
-// ConnMonitorButton says "Connections"
-// in the language the app shows.
-func ConnMonitorButton() string { return In(i18n.Locale()).ConnMonitorButton() }
-
-// ConnMonitorButton says "Connections"
-// in the language of msgs.
-func (msgs Messages) ConnMonitorButton() string {
-	return Catalog.Format(msgs.locale, "connMonitorButton", nil)
-}
-
-// ConnMonitorOpenTooltip says "Inspect each device link, its path, speed, and traffic"
-// in the language the app shows.
-func ConnMonitorOpenTooltip() string { return In(i18n.Locale()).ConnMonitorOpenTooltip() }
-
-// ConnMonitorOpenTooltip says "Inspect each device link, its path, speed, and traffic"
-// in the language of msgs.
-func (msgs Messages) ConnMonitorOpenTooltip() string {
-	return Catalog.Format(msgs.locale, "connMonitorOpenTooltip", nil)
 }
 
 // ConnMonitorRefresh says "Refresh"

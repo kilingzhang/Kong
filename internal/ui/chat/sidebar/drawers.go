@@ -516,16 +516,19 @@ func (s *Controller) RenderFooter(c *ui.Context, t *ui.Theme, p kit.Palette, lef
 		})
 
 		if connInd := s.h.ConnectionsMonitorIndicator(); connInd.Visible {
+			// The status button opens a compact list of the user's devices
+			// (docs/specs/devices.md 3.7).
+			devicesOpen := ui.Local(c.Root(), "sidebar-devices-popover-open", func() bool { return false })
 			connBtn := ui.ButtonBase(c.Key("sidebar-connections-btn")).Size(buttonSize, buttonSize).MinWidth(0).Shrink(1).Radius(btnRadius).Center().
 				Label(tx.SidebarOpenConnections()).Tooltip(tx.SidebarOpenConnections())
-			if connBtn.Pressed() || connInd.Open {
+			if connBtn.Pressed() || *devicesOpen {
 				connBtn.Background(p.Pressed)
 			} else if kit.TouchHover(c, connBtn) {
 				connBtn.Background(p.Hover)
 			}
 			kit.ApplyTouchPressScale(c, connBtn, 0.92, disableMotion)
 			connBtn.Children(func() {
-				kit.NetworkLinksIcon.StandardView(c, footerIconTone(kit.TouchHover(c, connBtn) || connBtn.Pressed() || connInd.Open))
+				kit.NetworkLinksIcon.StandardView(c, footerIconTone(kit.TouchHover(c, connBtn) || connBtn.Pressed() || *devicesOpen))
 				if connInd.AnyRelay || connInd.AnyOnline {
 					dotColor := p.Success
 					if connInd.AnyRelay {
@@ -537,8 +540,9 @@ func (s *Controller) RenderFooter(c *ui.Context, t *ui.Theme, p kit.Palette, lef
 			})
 			kit.BindTouchClick(c, connBtn, func() {
 				s.h.TouchHapticSelection(c)
-				s.h.OpenConnectionsMonitor()
+				*devicesOpen = !*devicesOpen
 			})
+			s.h.RenderDevicesStatusPopover(c, p, connBtn, devicesOpen)
 		}
 
 		usageBtn := ui.ButtonBase(c.Key("sidebar-usage-btn")).Size(buttonSize, buttonSize).MinWidth(0).Shrink(1).Radius(btnRadius).Center().

@@ -59,7 +59,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 		hostLabel  string
 		pres       PresenceView
 		connecting bool
-		refused bool
+		refused    bool
 		isIngress  bool
 	)
 	if ownerSID == "" || ownerSID == localServerID {
@@ -153,7 +153,7 @@ func (d *Controller) RenderChatHostOfflineStrip(c *ui.Context, opts OfflineStrip
 				opts:          opts,
 				bannerText:    bannerText,
 				glyphKind:     glyphKind,
-				refused:    refused,
+				refused:       refused,
 				noticeTone:    noticeTone,
 				hasAlt:        hasAlt,
 				canCheck:      canCheck,
@@ -214,7 +214,7 @@ type compactOfflineStripArgs struct {
 	opts          OfflineStripOpts
 	bannerText    string
 	glyphKind     string
-	refused    bool
+	refused       bool
 	noticeTone    kit.NoticeTone
 	hasAlt        bool
 	canCheck      bool

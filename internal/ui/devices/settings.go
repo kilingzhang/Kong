@@ -193,137 +193,6 @@ func (d *Controller) buildRemoteDeviceNodeView(tx locales.Messages, sid string) 
 	}
 }
 
-func (d *Controller) renderDevicesNodeHeaderRow(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, text func(string) string) {
-	t := c.Theme()
-	isMobile := !d.host.IsDesktopPlatform()
-	iconSz := float32(34)
-	if isMobile {
-		iconSz = 28
-	}
-	ui.Row(c).Padding(11, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Image(c, kit.KubaiIcon("devices")).Size(iconSz, iconSz).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, m.serverTitle).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				dotColor := p.Muted.Alpha(.6)
-				subtitle := tx.RemoteStatusOffline()
-				if m.isIngress {
-					subtitle = text("Stopped")
-					if m.status.Running && !m.connected {
-						subtitle = text("Disconnected")
-						dotColor = p.Warning
-					}
-				}
-				if m.stopping {
-					subtitle = text("Stopping")
-					dotColor = p.Warning
-				} else if m.linkState != "" {
-					subtitle = m.linkState
-					dotColor = p.Warning
-				} else if m.connected {
-					dotColor = p.Success
-					if !m.status.StartedAt.IsZero() {
-						subtitle = fmt.Sprintf("%s %s", text("RunningFor"), kit.FormatUptime(m.status.StartedAt))
-					} else if m.isIngress {
-						subtitle = text("Running")
-					} else {
-						subtitle = tx.SettingsTargetOnlineBadge()
-					}
-				} else if m.connecting {
-					if m.isLocalUnix {
-						subtitle = text("Starting")
-					} else {
-						subtitle = tx.SidebarConnecting()
-					}
-					dotColor = p.Warning
-				}
-				if m.connected && m.linkText != "" {
-					subtitle += " · " + m.linkText
-				}
-				if !m.isIngress && m.status.Version != "" {
-					subtitle += " · v" + m.status.Version
-				}
-				kit.RenderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), m.stopping || m.connecting, d.host.MotionDisabled(c))
-				ui.Text(c, subtitle).FontSize(11.5).TextColor(p.Muted)
-				if m.isIngress {
-					s := d.host.LocalServerSnapshot()
-					_, _, _, _, _, _, _, popupColor := kit.SettingsSurfacesFor(t)
-					infoSz := d.host.TouchControlSize(c, 22)
-					b := ui.ButtonBase(c.Key("server-info")).Size(infoSz, infoSz).Radius(infoSz / 2).Center().Label(text("Information")).Tooltip(text("Information")).OnClick(func() { d.ServerInfoOpen = !d.ServerInfoOpen })
-					if b.Hovered() || d.ServerInfoOpen {
-						b.Background(t.Text.Alpha(.08))
-					}
-					b.Children(func() { kit.InfoIcon.StandardView(c, p.Muted) })
-					infoRows := [][2]string{
-						{text("RunningVersion"), s.Status.Version},
-						{text("AfterRestart"), kongproto.Version},
-					}
-					if s.Status.HostID != "" {
-						infoRows = append(infoRows, [2]string{text("HostID"), s.Status.HostID})
-					}
-					// 15 pt rows, 8 pt apart, inside 10 pt padding.
-					popoverH := float32(20 + 15*len(infoRows) + 8*(len(infoRows)-1))
-					kit.PhonePopoverOrSheet(c, b, kit.PhonePopoverSheetOpts{
-						Key:              "server-info-sheet-" + m.serverID,
-						Open:             &d.ServerInfoOpen,
-						Title:            text("Information"),
-						SheetBg:          popupColor,
-						BorderCol:        p.Border,
-						DragHeaderHeight: 56,
-					}, func(panel ui.Element, sheet bool) {
-						if !sheet {
-							panel.Label(text("Information")).Width(318).Height(popoverH).Padding(10, 15).Gap(8).
-								Radius(10).Background(popupColor).Border(1, t.Text.Alpha(.12)).
-								Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.22)).
-								AttachTo(b, ui.AnchorTop, ui.AnchorBottom).AttachEdgeMargin(0).Margin(0, 0, 8, 0)
-							for _, row := range infoRows {
-								ui.Row(c).Height(15).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, row[0]).Width(90).Shrink(0).SingleLine().TextAlign(ui.End).FontSize(12).TextColor(p.Text)
-									ui.Text(c, row[1]).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.Text)
-								})
-							}
-							return
-						}
-						ui.Text(c, text("Information")).FontSize(15).FontWeight(600).TextColor(p.Text).Padding(2, 4, 6, 4).SingleLine()
-						ui.Column(c).FillWidth().Gap(8).Padding(2, 4, 8, 4).Children(func() {
-							for _, row := range infoRows {
-								ui.Row(c).FillWidth().MinHeight(28).Gap(10).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, row[0]).Width(104).Shrink(0).SingleLine().FontSize(13).TextColor(p.Muted)
-									ui.Text(c, row[1]).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(13).FontWeight(500).TextColor(p.Text).Selectable()
-								})
-							}
-						})
-					})
-				}
-			})
-		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if m.isLocalUnix && !m.connected {
-				kit.SettingsPrimaryButton(c, "server-start", p, text("Start")).Disabled(m.connecting || m.stopping).OnClick(d.host.ConnectServerAsync)
-				return
-			}
-			if !m.isIngress || !d.host.CanAddDevice() {
-				return
-			}
-			if isMobile {
-				renderMobileCompactGhostAction(c, mobileCompactActionOpts{
-					key:      "devices-add-device",
-					p:        p,
-					label:    tx.DevicesAddDevice(),
-					accent:   true,
-					softFill: true,
-					disabled: m.disabled,
-					onClick:  func() { d.OpenAddDevice("") },
-				})
-				return
-			}
-			kit.SettingsPrimaryButton(c, "devices-add-device", p, tx.DevicesAddDevice()).
-				Disabled(m.disabled).
-				OnClick(func() { d.OpenAddDevice("") })
-		})
-	})
-}
-
 func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette, tx locales.Messages, m deviceNodeView, trackColor ui.Color, text func(string) string) {
 	if !d.host.TargetSupportsTailscale(m.serverID) {
 		return
@@ -438,32 +307,6 @@ func (d *Controller) renderDevicesNodeTailscaleRows(c *ui.Context, p kit.Palette
 			kit.SettingsPrimaryButton(c, "server-signin-"+m.serverID, p, tx.ServerTailscaleSignInAction()).
 				Disabled(m.disabled || m.tsView.tsSigningIn).
 				OnClick(m.tsView.onTSSignIn)
-		}
-	})
-}
-
-func (d *Controller) renderDevicesPrimaryNodeCard(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, m deviceNodeView, text func(string) string) {
-	kit.SettingsHeading(c, p, m.heading, true)
-	kit.SettingsCard(c, card, func() {
-		d.renderDevicesNodeHeaderRow(c, p, tx, m, text)
-		if m.lastErr != "" && m.lastErrScope == kit.ServerErrScopeServer {
-			kit.SettingsRule(c, p)
-			kit.ServerErrorRow(c, "server-error-server-"+m.serverID, p, d.host.Msg(), m.lastErr, m.clearErr)
-		}
-		if m.isLocalUnix {
-			s := d.host.LocalServerSnapshot()
-			available := m.connected && s.Status.Version != "" && s.Status.Version != kongproto.Version
-			if s.Ops.UpdatePending {
-				kit.SettingsRule(c, p)
-				kit.SettingsRow(c, p, text("UpdatePending"), text("UpdatePendingDetail"), func() {
-					kit.SettingsPrimaryButton(c, "server-update-pending", p, text("Update")).Disabled(m.disabled).OnClick(d.host.OpenServerUpdatePrompt)
-				})
-			} else if available {
-				kit.SettingsRule(c, p)
-				kit.SettingsRow(c, p, text("UpdateAvailable"), text("UpdateDetail"), func() {
-					kit.SettingsPrimaryButton(c, "server-update", p, text("Update")).Disabled(m.disabled).OnClick(d.host.ConfirmRestartServer)
-				})
-			}
 		}
 	})
 }
@@ -585,92 +428,66 @@ func takeFirstHeading(first *bool) bool {
 	return f
 }
 
-// RenderDevicesSettings renders Settings > Devices (docs/specs/devices.md
-// 3.1 and 3.2): this device, your devices, nearby ones, and drill rows to
-// Sharing and Advanced.
+// RenderDevicesSettings renders Settings › Devices (docs/specs/devices.md
+// 3.2): your devices, the nearby ones, and Network; or a device's page.
 func (d *Controller) RenderDevicesSettings(c *ui.Context, p kit.Palette, card ui.Color) {
-	target := d.host.EffectiveSettingsTarget()
-	if target == localServerID && !d.host.IsDesktopPlatform() && !d.host.HasControlBackendFor(localServerID) {
-		if d.host.SettingsSubpage() == "network_advanced" {
-			d.mobileNetworkAdvancedSubpage(c, p, card)
-			ui.Box(c).Height(8)
-			return
-		}
-		tx := d.host.Tx(c)
-		d.renderRemovedBanner(c, p, card)
-		d.renderActiveIngressGatewaySection(c, p, card, true)
-		d.mobileDeviceStatusSection(c, p, card)
-		d.RenderRemoteHostsSettings(c, p, card)
-		d.discoveredHostsSection(c, p, card)
-		d.host.RenderAdvancedSubpageRow(c, p, card, "devices", "network_advanced", tx.ServerBackgroundKeepAlive())
-		ui.Box(c).Height(8)
-		return
-	}
-
 	tx := d.host.Tx(c)
-	m := d.buildDeviceNodeView(tx, target)
-	text := func(key string) string { return locales.Catalog.Format(d.host.EffectiveLocale(c), "server"+key, nil) }
-
-	switch d.host.SettingsSubpage() {
-	case "shared_desktop":
-		if m.isIngress {
-			d.RenderRemoteHostSettingsSection(c, p, card, true)
+	sub := d.host.SettingsSubpage()
+	if id, rest, ok := parseDeviceSubpage(sub); ok {
+		d.renderDeviceSubpage(c, p, card, id, rest)
+		ui.Box(c).Height(8)
+		return
+	}
+	phoneOnly := !d.host.IsDesktopPlatform() && !d.host.HasControlBackendFor(localServerID)
+	if sub == "network_advanced" {
+		if phoneOnly {
+			d.mobileNetworkAdvancedSubpage(c, p, card)
 		} else {
-			d.host.RenderRemoteNodeSharedDesktopSubpage(c, p, card, m.serverID)
-		}
-		ui.Box(c).Height(8)
-		return
-	case "network_advanced":
-		// Only the first card's heading sits at the top of the page.
-		first := true
-		d.renderDevicesServerCard(c, p, card, &first, m, text)
-		d.renderDevicesICloudCard(c, p, card, tx, &first, m)
-		d.renderDevicesTailscaleCard(c, p, card, tx, &first, m, text)
-		d.nodeNetworkAdvancedSubpage(c, p, card, &first, m)
-		d.renderDeviceProxyCard(c, p, card, tx, m)
-		if !d.host.IsDesktopPlatform() {
-			kit.SettingsCardGap(c)
-			d.mobileKeepAliveCard(c, p, card)
+			d.renderNetworkAdvanced(c, p, card, tx)
 		}
 		ui.Box(c).Height(8)
 		return
 	}
 
-	if m.isIngress {
-		d.renderRemovedBanner(c, p, card)
+	d.renderRemovedBanner(c, p, card)
+	if !d.host.IsDesktopPlatform() {
+		d.renderActiveIngressGatewaySection(c, p, card, true)
+		if phoneOnly {
+			d.mobileDeviceStatusSection(c, p, card)
+		}
 	}
-	d.renderDevicesPrimaryNodeCard(c, p, card, tx, m, text)
-	if !m.isIngress {
-		d.renderDeviceMembershipCard(c, p, card, tx, m)
-	}
-	d.renderDeviceAttributes(c, p, card, tx, m)
-	if !m.isLocalUnix {
-		kit.SettingsFootnote(c, p, tx.SettingsRemoteServerLifecycleHint(m.heading))
-	}
-
-	if m.isIngress || !d.host.IsDesktopPlatform() {
-		d.RenderRemoteHostsSettings(c, p, card)
-		d.discoveredHostsSection(c, p, card)
-	}
-
+	d.RenderRemoteHostsSettings(c, p, card)
+	d.discoveredHostsSection(c, p, card)
 	kit.SettingsCardGap(c)
 	kit.SettingsCard(c, card, func() {
-		if d.host.TargetSupportsRemoteDesktop(m.serverID) {
-			kit.SettingsDrillRow(c, "devices-open-shared-desktop-"+m.serverID, p, tx.DevicesSharingTitle(m.heading), tx.DevicesSharedDesktopDesc(), "", func() {
-				d.host.NavigateSettingsSubpage("shared_desktop")
-			})
-			kit.SettingsRule(c, p)
-		}
-		advHint := tx.DevicesNetworkAdvancedHint()
-		if !d.host.TargetSupportsTailscale(m.serverID) {
-			advHint = strings.TrimSuffix(advHint, " · Tailscale")
-		}
-		kit.SettingsDrillRow(c, "devices-open-network-advanced-"+m.serverID, p, tx.SettingsAdvancedOptions(), advHint, "", func() {
+		kit.SettingsDrillRow(c, "devices-open-network", p, tx.DevicesNetworkTitle(), tx.DevicesNetworkDetail(), "", func() {
 			d.host.NavigateSettingsSubpage("network_advanced")
 		})
 	})
-	if !d.host.IsDesktopPlatform() {
-		d.renderActiveIngressGatewaySection(c, p, card, false)
-	}
 	ui.Box(c).Height(8)
+}
+
+// renderNetworkAdvanced is the Network page of this device.
+func (d *Controller) renderNetworkAdvanced(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages) {
+	m := d.buildDeviceNodeView(tx, localServerID)
+	text := func(key string) string { return locales.Catalog.Format(d.host.EffectiveLocale(c), "server"+key, nil) }
+	// Only the first card's heading sits at the top of the page.
+	first := true
+	d.renderDevicesServerCard(c, p, card, &first, m, text)
+	d.renderDevicesICloudCard(c, p, card, tx, &first, m)
+	d.renderDevicesTailscaleCard(c, p, card, tx, &first, m, text)
+	d.nodeNetworkAdvancedSubpage(c, p, card, &first, m)
+	d.renderDeviceProxyCard(c, p, card, tx, m)
+	if d.host.TargetSupportsSSHOutbound(localServerID) && d.host.HasControlBackendFor(localServerID) {
+		kit.SettingsCardGap(c)
+		kit.SettingsCard(c, card, func() {
+			ui.Row(c).FillWidth().Padding(10, 0).AlignItems(ui.Center).Children(func() {
+				kit.SettingsButton(c, "devices-import-ssh", p, tx.RemoteImportConfig()).OnClick(d.OpenSSHConfigImportModal)
+			})
+		})
+	}
+	if !d.host.IsDesktopPlatform() {
+		kit.SettingsCardGap(c)
+		d.mobileKeepAliveCard(c, p, card)
+	}
 }

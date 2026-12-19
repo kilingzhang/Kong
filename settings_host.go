@@ -265,6 +265,9 @@ func (h *settingsHost) TargetSupportsCreationMode(serverID string) bool {
 func (h *settingsHost) RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color) {
 	h.a.subsystems.devices.RenderDevicesSettings(c, p, card)
 }
+func (h *settingsHost) DevicesPageTitle(tx locales.Messages, subpage string) string {
+	return h.a.subsystems.devices.DevicePageTitle(tx, subpage)
+}
 func (h *settingsHost) DiscoverRemoteHostsAsync() {
 	h.a.subsystems.devices.DiscoverRemoteHostsAsync()
 }

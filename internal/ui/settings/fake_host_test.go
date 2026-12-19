@@ -215,8 +215,11 @@ func (f *fakeHost) CategoryScrollState(_ string) *ui.ScrollState                
 func (f *fakeHost) TargetSupportsResourceProtection(_ string) bool                 { return f.resourceProt }
 func (f *fakeHost) TargetSupportsCreationMode(_ string) bool                       { return f.creationOK }
 func (f *fakeHost) RenderDevicesCategory(_ *ui.Context, _ kit.Palette, _ ui.Color) {}
-func (f *fakeHost) DiscoverRemoteHostsAsync()                                      {}
-func (f *fakeHost) EnsureRemoteHostStatus(_ bool)                                  {}
+func (f *fakeHost) DevicesPageTitle(_ locales.Messages, subpage string) string {
+	return "title of " + subpage
+}
+func (f *fakeHost) DiscoverRemoteHostsAsync()     {}
+func (f *fakeHost) EnsureRemoteHostStatus(_ bool) {}
 func (f *fakeHost) OpenDeviceConfirmModal(title, _, _ string, yes func()) {
 	f.confirmTitle, f.confirmYes = title, yes
 }

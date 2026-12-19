@@ -333,7 +333,7 @@ func (h *testHost) UsageOpen() bool { return false }
 func (h *testHost) ConnectionsMonitorIndicator() ConnectionsIndicator {
 	return ConnectionsIndicator{}
 }
-func (h *testHost) OpenConnectionsMonitor()                                                         {}
+func (h *testHost) RenderDevicesStatusPopover(*ui.Context, kit.Palette, ui.Element, *bool)          {}
 func (h *testHost) FeedbackState() (bool, bool)                                                     { return false, false }
 func (h *testHost) DrainCreationMain()                                                              {}
 func (h *testHost) RenderSidebarUpdateButton(*ui.Context, *ui.Theme, kit.Palette, locales.Messages) {}

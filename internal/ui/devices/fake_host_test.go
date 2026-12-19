@@ -76,6 +76,9 @@ type fakeHost struct {
 	ingressLinkStats    *kongrpc.MeshLinkStats
 	mediaLinks          []MediaLinkInfo
 	gw                  gateway.Client
+	chats               map[string][]DeviceChat
+	openedChats         []string
+	shownDeviceChats    []string
 }
 
 func newFakeHost() *fakeHost {
@@ -129,20 +132,20 @@ func (f *fakeHost) StyleAdaptiveDialogPanel(_ *ui.Context, panel ui.Element, opt
 func (f *fakeHost) BindAdaptiveSheetGesture(*ui.Context, ui.Element, ui.Element, kit.AdaptiveSheetGestureOpts) bool {
 	return false
 }
-func (f *fakeHost) InvalidateAllWindows()              { f.invalidateCount++ }
-func (f *fakeHost) RunHubUIUpdate(fn func())           { fn() }
-func (f *fakeHost) RunServerMain(fn func())            { fn() }
-func (f *fakeHost) RuntimeReady() bool                 { return false }
-func (f *fakeHost) FormatAppError(err error) string    { return err.Error() }
-func (f *fakeHost) QueueErrorToast(err error)          { f.lastErrToast = err }
-func (f *fakeHost) ActionBlockedToast(t, b string)     { f.lastToastTitle, f.lastToastBody = t, b }
+func (f *fakeHost) InvalidateAllWindows()           { f.invalidateCount++ }
+func (f *fakeHost) RunHubUIUpdate(fn func())        { fn() }
+func (f *fakeHost) RunServerMain(fn func())         { fn() }
+func (f *fakeHost) RuntimeReady() bool              { return false }
+func (f *fakeHost) FormatAppError(err error) string { return err.Error() }
+func (f *fakeHost) QueueErrorToast(err error)       { f.lastErrToast = err }
+func (f *fakeHost) ActionBlockedToast(t, b string)  { f.lastToastTitle, f.lastToastBody = t, b }
 func (f *fakeHost) NotifyDevicesQuestion(id, title, body string) {
 	f.notices = append(f.notices, "question:"+title+"|"+body)
 }
 func (f *fakeHost) ShowDevicesNotice(id, title, body, _ string, _ func()) {
 	f.notices = append(f.notices, "notice:"+title)
 }
-func (f *fakeHost) ClearDevicesNotice(id string) { f.notices = append(f.notices, "clear:"+id) }
+func (f *fakeHost) ClearDevicesNotice(id string)       { f.notices = append(f.notices, "clear:"+id) }
 func (f *fakeHost) SetPendingOpenURL(raw string)       { f.pendingOpenURL = raw }
 func (f *fakeHost) SettingsSubpage() string            { return f.subpage }
 func (f *fakeHost) NavigateSettingsSubpage(sub string) { f.subpage = sub }
@@ -150,12 +153,7 @@ func (f *fakeHost) ShowDevicesSettings()               {}
 func (f *fakeHost) OpenDeviceSettingsForHost(id, _ string) {
 	f.openedSettingsHosts = append(f.openedSettingsHosts, id)
 }
-func (f *fakeHost) RenderAdvancedSubpageRow(*ui.Context, kit.Palette, ui.Color, string, string, string) {
-}
-func (f *fakeHost) EffectiveSettingsTarget() string { return f.target }
-func (f *fakeHost) IsCurrentSettingsDevice(rec kongproto.HostRecord) bool {
-	return rec.ID == f.target
-}
+func (f *fakeHost) EffectiveSettingsTarget() string         { return f.target }
 func (f *fakeHost) TargetSupportsRemoteDesktop(string) bool { return false }
 func (f *fakeHost) TargetSupportsSSHOutbound(string) bool   { return true }
 func (f *fakeHost) TargetSupportsTailscale(string) bool     { return true }
@@ -328,10 +326,30 @@ func (f *fakeHost) RemoteServerProbeP2P(string)                                 
 func (f *fakeHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	f.openedDesktopHosts = append(f.openedDesktopHosts, rec.ID)
 }
-func (f *fakeHost) OpenHostWorkbench(string, string)                                                {}
 func (f *fakeHost) RenderRemoteNodeSharedDesktopSubpage(*ui.Context, kit.Palette, ui.Color, string) {}
-func (f *fakeHost) AddRemoteProjectAndOpen(serverID, remotePath string) {
-	f.openedProjects = append(f.openedProjects, [2]string{serverID, remotePath})
+func (f *fakeHost) NewChatOnDevice(string)                                                          {}
+func (f *fakeHost) OpenDeviceFiles(string)                                                          {}
+func (f *fakeHost) DeviceChats(serverID string, limit int) ([]DeviceChat, int) {
+	all := f.chats[serverID]
+	if len(all) > limit {
+		return all[:limit], len(all)
+	}
+	return all, len(all)
+}
+func (f *fakeHost) RunningChatsByDevice() map[string]int {
+	out := map[string]int{}
+	for sid, chats := range f.chats {
+		for _, chat := range chats {
+			if chat.Running {
+				out[sid]++
+			}
+		}
+	}
+	return out
+}
+func (f *fakeHost) OpenChat(id string) { f.openedChats = append(f.openedChats, id) }
+func (f *fakeHost) ShowDeviceChats(server string) {
+	f.shownDeviceChats = append(f.shownDeviceChats, server)
 }
 func (f *fakeHost) NodeConfigFor(serverID string) (kongproto.NodeConfig, bool) {
 	if f.nodeConfigs != nil {

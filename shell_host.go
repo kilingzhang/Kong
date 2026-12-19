@@ -437,7 +437,7 @@ func (a *app) canAddDevice() bool {
 }
 
 func (a *app) showDevicesSettings() {
-	a.settings.Navigate(0)
+	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	a.auxScrolls.serverScroll.ScrollTo(0, 0, ui.Animation{})
 	a.backgrounded = false
 	a.shell().UpdateDockVisibility()
@@ -973,4 +973,18 @@ func (h *mobileRuntimeHost) OpenSessionDeepLink(resolved string) {
 	h.a.wsCtrl().EnterPhoneThreadView()
 	h.a.chatCtrl().BindActivePaneToSession(resolved)
 	h.a.invalidateAllWindows()
+}
+
+// leaveSettingsForMain brings the main window forward for what a Settings
+// page started there: it closes Settings shown inside the window, and on a
+// computer raises the main window over the Settings window.
+func (a *app) leaveSettingsForMain() {
+	if a.settings.Window.InWindowOpen {
+		a.settings.Window.InWindowOpen = false
+	}
+	if a.win != nil && !a.win.IsDestroyed() {
+		a.win.Show()
+		a.win.Focus()
+	}
+	a.invalidateAllWindows()
 }

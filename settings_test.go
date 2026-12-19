@@ -323,11 +323,11 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 
 	a.settings.Navigate(settingsui.CategoryIndex("devices"))
 	tt.Frame()
-	thisMac := scrollUntilVisible(tx.ServerThisMacHeading())
-	yourDevicesHead := scrollUntilVisible(tx.DevicesYourDevicesHeading())
-	advancedHint := scrollUntilVisible(tx.DevicesNetworkAdvancedHint())
-	if yourDevicesHead.Y <= thisMac.Y || advancedHint.Y <= yourDevicesHead.Y {
-		t.Fatalf("unexpected Devices section order: thisMac=%.1f yourDevices=%.1f advanced=%.1f", thisMac.Y, yourDevicesHead.Y, advancedHint.Y)
+	// A Mac with no other devices yet shows the Connect panel, then Network.
+	nearbyHead := scrollUntilVisible(tx.DevicesNearbyHeading())
+	networkDetail := scrollUntilVisible(tx.DevicesNetworkDetail())
+	if networkDetail.Y <= nearbyHead.Y {
+		t.Fatalf("unexpected Devices section order: nearby=%.1f network=%.1f", nearbyHead.Y, networkDetail.Y)
 	}
 
 	a.settings.Navigate(settingsui.CategoryIndex("tools"))

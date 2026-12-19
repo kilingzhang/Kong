@@ -577,19 +577,16 @@ func TestMobileDevicesSettingsCompactLayoutAndActionSheets(t *testing.T) {
 	}, 390, 1140)
 	tt.Frame()
 
-	for _, want := range []string{
-		"Apple M4 · 16 GiB · macOS",
-		"dev-remote",
-		"build-pc",
-		"game",
-	} {
+	for _, want := range []string{"dev", "dev-remote", "build-pc", "game", tx.DevicesListFootnote()} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing mobile devices text %q; texts=%v", want, tt.Texts())
 		}
 	}
-	// Mobile host rows keep secondary actions inside the bottom action sheet instead of cluttering each row.
-	if tt.HasText(tx.RemoteRemove()) {
-		t.Fatalf("expected Remove action to live in host action sheet on mobile, not inline; texts=%v", tt.Texts())
+	// A row is the device and its status; everything else is on its page.
+	for _, gone := range []string{tx.RemoteRemove(), tx.DevicesRemove(), "Edit", "编辑", "Apple M4 · 16 GiB · macOS"} {
+		if slices.Contains(tt.Texts(), gone) {
+			t.Fatalf("the Devices page shows %q on a row; texts=%v", gone, tt.Texts())
+		}
 	}
 
 	saveSnapshot := func(name string) {
@@ -611,37 +608,44 @@ func TestMobileDevicesSettingsCompactLayoutAndActionSheets(t *testing.T) {
 	}
 	saveSnapshot("mobile-devices-settings-light")
 
-	// Tapping a connected remote host row opens its settings directly.
-	if err := tt.Click("dev-remote"); err != nil {
-		t.Fatalf("click dev-remote row: %v", err)
+	// Tapping a device opens its page: what it is, what to do with it, its
+	// settings, and Remove.
+	if err := tt.Click("build-pc"); err != nil {
+		t.Fatalf("click build-pc row: %v", err)
 	}
-	if len(h.openedSettingsHosts) != 1 || h.openedSettingsHosts[0] != "dev-remote" {
-		t.Fatalf("openedSettingsHosts = %v, want [dev-remote]", h.openedSettingsHosts)
+	if h.subpage != DevicePageSubpage("build-pc") {
+		t.Fatalf("subpage = %q, want build-pc's page", h.subpage)
 	}
-
-	// Tapping trailing more button opens the native host action sheet.
-	moreNode, ok := tt.AccessByRole(ui.RoleButton, "build-pc · "+tx.FilePreviewMoreActions())
-	if !ok {
-		t.Fatalf("missing more actions button for build-pc; texts=%v", tt.Texts())
-	}
-	tt.ClickAt(moreNode.Bounds.X+moreNode.Bounds.W/2, moreNode.Bounds.Y+moreNode.Bounds.H/2)
 	tt.Frame()
-	if !tt.HasText(tx.RemoteRemove()) || !tt.HasText(tx.RemoteEdit()) {
-		t.Fatalf("expected Edit and Remove inside host action sheet; texts=%v", tt.Texts())
+	for _, want := range []string{tx.DevicesNewChatHere(), tx.DevicesBrowseFiles(), tx.DevicesSettingsOf("build-pc"), tx.DevicesConnectionDetails(), tx.DevicesRemoveNamed("build-pc")} {
+		if !tt.HasText(want) {
+			t.Fatalf("build-pc's page misses %q; texts=%v", want, tt.Texts())
+		}
 	}
-	saveSnapshot("mobile-devices-settings-sheet")
+	saveSnapshot("mobile-device-page-light")
+	if err := tt.Click(tx.CatAgents()); err != nil {
+		t.Fatalf("click Agents on build-pc's page: %v", err)
+	}
+	if len(h.openedSettingsHosts) != 1 || h.openedSettingsHosts[0] != "build-pc" {
+		t.Fatalf("Agents opened the settings of %v, want build-pc", h.openedSettingsHosts)
+	}
 
-	// Close sheet and render dark-mode snapshot.
-	tt.ClickAt(moreNode.Bounds.X+moreNode.Bounds.W/2, moreNode.Bounds.Y+moreNode.Bounds.H/2)
+	// The computer the phone goes through shows its hardware, and is not
+	// removed from the phone.
+	h.subpage = DevicePageSubpage(localServerID)
+	tt.Frame()
+	if !tt.HasText("Apple M4 · 16 GiB · macOS") || tt.HasText(tx.DevicesRemoveNamed("dev")) {
+		t.Fatalf("the phone's computer page is wrong; texts=%v", tt.Texts())
+	}
 	renderTheme = ui.DarkTheme()
 	tt.Frame()
-	saveSnapshot("mobile-devices-settings-dark")
+	saveSnapshot("mobile-device-page-dark")
 
-	// The proxy is under Advanced.
+	// The proxy is under Network.
 	h.subpage = "network_advanced"
 	tt.Frame()
 	if !tt.HasText(tx.ProxyStatusUsingFmt("http://127.0.0.1:7890")) {
-		t.Fatalf("missing proxy status under Advanced; texts=%v", tt.Texts())
+		t.Fatalf("missing proxy status under Network; texts=%v", tt.Texts())
 	}
 }
 

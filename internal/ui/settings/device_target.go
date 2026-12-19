@@ -220,6 +220,11 @@ func (s *Controller) RefreshActiveSettingsTargetData(force bool) {
 		catID = Categories[s.Nav.Selected].ID
 	}
 	sid := s.EffectiveSettingsTarget()
+	if catID == "devices" {
+		// Devices always opens on this device's list; a device's page
+		// refreshes what it shows itself.
+		sid = kit.LocalServerID
+	}
 	if sid == kit.LocalServerID {
 		if s.host.PlatformDesktop() || gw.HasControlBackendFor(kit.LocalServerID) {
 			switch catID {
@@ -248,9 +253,6 @@ func (s *Controller) RefreshActiveSettingsTargetData(force bool) {
 		return
 	}
 	switch catID {
-	case "devices":
-		s.RefreshRemoteDeviceStatusAsync(sid, force)
-		s.RefreshRemoteDeviceHostStatusAsync(sid, force)
 	case "agents":
 		s.RefreshRemoteDeviceIntegrationsAsync(sid, force)
 		s.host.EnsureNodeConfigLoadedAsync(sid, force)

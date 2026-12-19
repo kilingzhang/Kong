@@ -115,7 +115,7 @@ func categoryIcon(c *ui.Context, category Category, size float32) {
 // node-scoped backend/device state rather than purely local client preferences.
 func (s *Controller) isNodeScopedPage(catID, subpage string) bool {
 	switch catID {
-	case "devices", "agents", "scheduled_tasks", "tools", "advanced":
+	case "agents", "scheduled_tasks", "tools", "advanced":
 		return true
 	case "general":
 		// A phone lists its own permissions, so it offers no computer to pick:
@@ -134,10 +134,19 @@ func subpageParent(subpage string) string {
 	switch subpage {
 	case "working", "blocked", "error", "done":
 		return "notifications"
-	default:
-		return ""
 	}
+	// A device's own pages sit under its page: device:{id}/sharing.
+	if strings.HasPrefix(subpage, devicePagePrefix) {
+		if i := strings.Index(subpage, "/"); i > 0 {
+			return subpage[:i]
+		}
+	}
+	return ""
 }
+
+// devicePagePrefix starts the Devices subpages of one device
+// (internal/ui/devices DevicePageSubpage).
+const devicePagePrefix = "device:"
 
 func subpageDepth(subpage string) int {
 	if subpage == "" {
@@ -444,6 +453,9 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 	case ResourceProtectionPage:
 		return tx.ResourceProtectionSettingsTitle()
 	default:
+		if strings.HasPrefix(subpage, devicePagePrefix) {
+			return s.host.DevicesPageTitle(tx, subpage)
+		}
 		return strings.ToUpper(subpage[:1]) + subpage[1:]
 	}
 }

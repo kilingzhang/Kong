@@ -185,9 +185,7 @@ type Host interface {
 	NavigateSettingsSubpage(sub string)
 	ShowDevicesSettings()
 	OpenDeviceSettingsForHost(serverID, categoryID string)
-	RenderAdvancedSubpageRow(c *ui.Context, p kit.Palette, card ui.Color, categoryID, subpageID, summary string)
 	EffectiveSettingsTarget() string
-	IsCurrentSettingsDevice(rec kongproto.HostRecord) bool
 	TargetSupportsRemoteDesktop(serverID string) bool
 	TargetSupportsSSHOutbound(serverID string) bool
 	TargetSupportsTailscale(serverID string) bool
@@ -279,9 +277,22 @@ type Host interface {
 	RemoteServerLogoutTailscale(serverID string, confirmed bool)
 	RemoteServerProbeP2P(serverID string)
 	OpenRemoteDesktopForHost(rec kongproto.HostRecord)
-	OpenHostWorkbench(serverID, initialKind string)
 	RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string)
-	AddRemoteProjectAndOpen(serverID, remotePath string)
+	// NewChatOnDevice asks for a folder on the device and opens a new chat
+	// there.
+	NewChatOnDevice(serverID string)
+	// OpenDeviceFiles browses the device's files in the main window.
+	OpenDeviceFiles(serverID string)
+	// DeviceChats returns the latest chats whose project is on the device,
+	// at most limit of them, and how many there are.
+	DeviceChats(serverID string, limit int) (latest []DeviceChat, total int)
+	// RunningChatsByDevice counts the running chats of every device by
+	// server ID.
+	RunningChatsByDevice() map[string]int
+	// OpenChat shows a chat in the main window.
+	OpenChat(sessionID string)
+	// ShowDeviceChats filters the sidebar to the device's chats.
+	ShowDeviceChats(serverID string)
 	NodeConfigFor(serverID string) (kongproto.NodeConfig, bool)
 	SaveNodeProxyConfig(serverID string, cfg kongproto.NodeProxyConfig, onError func(error))
 	ActiveMediaLinks() []MediaLinkInfo
@@ -487,15 +498,14 @@ type Controller struct {
 	ConfirmModal ConfirmDialogState
 	AddDevice    AddDeviceState
 	Ask          AskUIState
-	// ServerInfoOpen shows this device's version and host ID.
-	ServerInfoOpen bool
-	P2PDiag        P2PDiagState
-	ConnMonitor    ConnMonitorState
-	Tailscale      TailscaleSignInState
-	RemoteHost     RemoteHostUIState
-	RemoteHosts    RemoteHostsUIState
-	FolderPicker   RemoteFolderPickerState
-	SSHPrompts     SSHPromptCenter
+	DevicePage   DevicePageState
+	P2PDiag      P2PDiagState
+	ConnMonitor  ConnMonitorState
+	Tailscale    TailscaleSignInState
+	RemoteHost   RemoteHostUIState
+	RemoteHosts  RemoteHostsUIState
+	FolderPicker RemoteFolderPickerState
+	SSHPrompts   SSHPromptCenter
 }
 
 // New constructs a Devices UI controller bound to host.

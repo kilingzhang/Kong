@@ -1,6 +1,6 @@
 # Devices: One List, One Rule
 
-- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
+- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7, 8, and 9 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
 - **Domain**: Which devices are the user's, how a device is added and removed, what a device may do on another, and how the Devices settings present it on macOS, Windows, and iOS.
 - **Product link**: "another device you own" in [PRODUCT.md](../../PRODUCT.md): tasks run on any of the user's devices, and coordinating several Macs and phones must not feel disjointed.
 - **Related Specs**: [mesh-network.md](mesh-network.md) (identity, links, roads), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) (section 5 is replaced by this spec), [mobile-experience.md](mobile-experience.md), [bots.md](bots.md)
@@ -124,15 +124,20 @@ Reached from its row, from the chat chip's hover card, from the status popover, 
 
 | Status | Sentence | Button |
 | --- | --- | --- |
-| Offline | It's turned off, asleep, or not on the internet. | **Wake** when another of your devices can wake it, else none |
+| Offline | It's turned off, asleep, or not on the internet. | **Wake** when another of your devices can wake it, else none (none can yet) |
 | Slow link | A direct link is blocked, so Kong goes through a relay. Everything works, just slower. | **Check Network** |
-| Needs update | It has an older Kong that can't work with this one. | **Update {device}** |
+| Needs update | It has an older Kong that can't work with this one. Update Kong on it. | None: a device that cannot talk to this one updates through its own updater (section 9) |
+| Not one of its devices | It doesn't have this device in its list yet. | **Add Device…** |
+| Kong isn't running (this device) | Kong isn't running on this device, so your other devices can't reach it. | **Start Server** |
+| Paused (a saved computer paused before round 2) | Kong doesn't connect to it right now. | **Connect** |
 
 - Hardware and labels (today's device attributes; labels are what tasks ask for).
 - **New Chat Here**, **Open Desktop** (where Remote Desktop works), **Browse Files**.
 - **Chats on {device}**: the latest three, and **Show All**, which filters the sidebar to that device.
 - **{device}'s settings**: Agents, Tools, Scheduled tasks, and Sharing (on a Mac). Each opens the same settings page for that device, with the path `Devices / {device} / Agents` in the header. The main Settings sidebar is always this device's.
-- **Connection Details** for this pair (the connection monitor), **Remove {device}…**. This device's own page shows **Sharing This Mac** instead of Remove.
+- **Connection Details** for this pair (the connection monitor), **Remove {device}…**. This device's own page shows **Sharing This Mac** instead of Remove. A computer reached over SSH before Kong runs there shows its SSH address with **Edit…**.
+- A device nothing here dials, such as a phone, has no status (this device cannot tell whether it is online): its page is what it is, how it came in, and Remove.
+- This device's page also offers the update its own server waits for.
 
 ### 3.4 Adding: the Connect panel and the Add Device sheet
 

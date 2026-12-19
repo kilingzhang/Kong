@@ -292,8 +292,8 @@ func TestPhoneListsItsOwnPermissionsOnly(t *testing.T) {
 	if got := ctrl.permissionsTarget(); got != kit.LocalServerID || ctrl.isNodeScopedPage("general", "permissions") {
 		t.Fatalf("a phone shows its own permissions and no device to pick, got %q", got)
 	}
-	if !ctrl.isNodeScopedPage("devices", "") {
-		t.Fatal("a phone still picks a device on the Devices page")
+	if ctrl.isNodeScopedPage("devices", "") {
+		t.Fatal("the Devices page offers a device to pick; it lists every device, each with its own page")
 	}
 }
 
@@ -344,5 +344,23 @@ func TestWindowsSharedDesktopPageShowsNoMacOnlySettings(t *testing.T) {
 	pc := render("windows")
 	if pc.HasText(autoUnlock) || pc.HasText(tx.SettingsTargetLocalMacOnlyHint()) {
 		t.Fatalf("a Windows PC shows settings only a Mac has; texts=%v", pc.Texts())
+	}
+}
+
+// A device's pages sit under Devices: Devices › {device} › Sharing.
+func TestDevicePagesSitUnderDevices(t *testing.T) {
+	ctrl := New(newFakeHost())
+	tx := ctrl.host.Msg()
+	if got := subpageParent("device:mini/sharing"); got != "device:mini" {
+		t.Fatalf("parent of a device's Sharing page = %q", got)
+	}
+	if got := subpageParent("device:mini"); got != "" {
+		t.Fatalf("a device's page has parent %q, want Devices itself", got)
+	}
+	if subpageDepth("device:mini/sharing") != 2 || subpageDepth("device:mini") != 1 {
+		t.Fatal("device pages have the wrong depth")
+	}
+	if got := ctrl.subpageTitle(tx, "device:mini"); got != "title of device:mini" {
+		t.Fatalf("a device's page is titled %q", got)
 	}
 }

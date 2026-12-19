@@ -254,6 +254,8 @@ type Host interface {
 
 	// Remaining external domain section & integration hooks
 	RenderDevicesCategory(c *ui.Context, p kit.Palette, card ui.Color)
+	// DevicesPageTitle names a device's page or one of its pages.
+	DevicesPageTitle(tx locales.Messages, subpage string) string
 	DiscoverRemoteHostsAsync()
 	EnsureRemoteHostStatus(force bool)
 	OpenDeviceConfirmModal(title, detail, confirm string, onConfirm func())

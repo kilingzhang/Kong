@@ -21,6 +21,7 @@ import (
 	"kong/internal/ui/kit"
 	settingsui "kong/internal/ui/settings"
 	shellui "kong/internal/ui/shell"
+	"kong/internal/ui/workspace"
 	"kong/locales"
 )
 
@@ -99,14 +100,8 @@ func (h *devicesHost) ShowDevicesSettings()               { h.a.showDevicesSetti
 func (h *devicesHost) OpenDeviceSettingsForHost(serverID, categoryID string) {
 	h.a.settingsCtrl().OpenDeviceSettingsForHost(serverID, categoryID)
 }
-func (h *devicesHost) RenderAdvancedSubpageRow(c *ui.Context, p kit.Palette, card ui.Color, categoryID, subpageID, summary string) {
-	h.a.settings.RenderAdvancedSubpageRow(c, p, card, categoryID, subpageID, summary)
-}
 func (h *devicesHost) EffectiveSettingsTarget() string {
 	return h.a.settingsCtrl().EffectiveSettingsTarget()
-}
-func (h *devicesHost) IsCurrentSettingsDevice(rec kongproto.HostRecord) bool {
-	return h.a.settingsCtrl().IsCurrentSettingsDevice(rec)
 }
 func (h *devicesHost) TargetSupportsRemoteDesktop(serverID string) bool {
 	return h.a.gwMgr().TargetSupportsRemoteDesktop(serverID)
@@ -444,14 +439,94 @@ func (h *devicesHost) RemoteServerProbeP2P(serverID string) {
 func (h *devicesHost) OpenRemoteDesktopForHost(rec kongproto.HostRecord) {
 	h.a.remoteDesktop().OpenHost(rec)
 }
-func (h *devicesHost) OpenHostWorkbench(serverID, initialKind string) {
-	h.a.wsCtrl().OpenHostWorkbench(serverID, initialKind)
-}
 func (h *devicesHost) RenderRemoteNodeSharedDesktopSubpage(c *ui.Context, p kit.Palette, card ui.Color, serverID string) {
 	h.a.settingsCtrl().RenderRemoteNodeSharedDesktopSubpage(c, p, card, serverID)
 }
-func (h *devicesHost) AddRemoteProjectAndOpen(serverID, remotePath string) {
-	h.a.addRemoteProjectAndOpen(serverID, remotePath)
+
+// NewChatOnDevice asks for a folder on the device and opens a new chat in
+// it: the system's folder dialog for this computer, Kong's folder picker
+// for another device.
+func (h *devicesHost) NewChatOnDevice(serverID string) {
+	a := h.a
+	sid := normalizeServerID(serverID)
+	if sid != localServerID || !a.wsCtrl().IsDesktopPlatform() {
+		a.subsystems.devices.OpenRemoteFolderPicker(sid, func(chosenSID, chosenPath string) {
+			a.leaveSettingsForMain()
+			a.addRemoteProjectAndOpen(chosenSID, chosenPath)
+		})
+		return
+	}
+	tx := a.msg()
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:            a.winLifecycle.settingsWin,
+			Title:             tx.DevicesNewChatHere(),
+			Directory:         true,
+			CreateDirectories: true,
+		})
+		if err != nil || len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+			return
+		}
+		chosen := paths[0]
+		mygo.RunOnMain(func() {
+			a.leaveSettingsForMain()
+			a.addRemoteProjectAndOpen(localServerID, chosen)
+		})
+	}()
+}
+
+// OpenDeviceFiles browses the device's files in the main window.
+func (h *devicesHost) OpenDeviceFiles(serverID string) {
+	h.a.leaveSettingsForMain()
+	h.a.wsCtrl().OpenHostWorkbench(serverID, workspace.RPKindFiles)
+}
+
+// DeviceChats returns the latest chats whose project is on the device.
+func (h *devicesHost) DeviceChats(serverID string, limit int) ([]devicesui.DeviceChat, int) {
+	sid := normalizeServerID(serverID)
+	var out []devicesui.DeviceChat
+	for _, sess := range h.a.chatCtrl().AgentVisibleSessions() {
+		if normalizeServerID(kit.AgentSessionServerID(sess)) != sid {
+			continue
+		}
+		out = append(out, devicesui.DeviceChat{
+			ID: sess.ID, Title: sess.Title, Running: kit.SessionHasActiveWork(sess), UpdatedAtMs: sess.UpdatedAt,
+		})
+	}
+	devicesui.SortDeviceChats(out)
+	total := len(out)
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, total
+}
+
+// RunningChatsByDevice counts the running chats of every device.
+func (h *devicesHost) RunningChatsByDevice() map[string]int {
+	out := make(map[string]int)
+	for _, sess := range h.a.chatCtrl().AgentVisibleSessions() {
+		if kit.SessionHasActiveWork(sess) {
+			out[normalizeServerID(kit.AgentSessionServerID(sess))]++
+		}
+	}
+	return out
+}
+
+// OpenChat shows a chat in the main window.
+func (h *devicesHost) OpenChat(sessionID string) {
+	h.a.leaveSettingsForMain()
+	h.a.chatCtrl().AgentOpenSessionFromSearch(sessionID)
+}
+
+// ShowDeviceChats filters the sidebar to the device's chats.
+func (h *devicesHost) ShowDeviceChats(serverID string) {
+	h.a.leaveSettingsForMain()
+	sid := normalizeServerID(serverID)
+	if h.a.chatCtrl().AgentSingleMachineFilterID() != sid {
+		h.a.chatCtrl().AgentClearMachineFilter()
+		h.a.chatCtrl().AgentToggleMachineFilter(sid)
+	}
+	h.a.invalidateAllWindows()
 }
 
 func toDevicesConnInfo(c serverConnState) devicesui.RemoteConnInfo {

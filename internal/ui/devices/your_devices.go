@@ -40,17 +40,6 @@ func (d *Controller) selfRemoved() bool {
 	return false
 }
 
-// hostRecordForServer returns the saved computer a settings target names.
-func (d *Controller) hostRecordForServer(serverID string) (kongproto.HostRecord, bool) {
-	sid := strings.TrimSpace(serverID)
-	for _, rec := range d.host.RemoteHostsSnapshot() {
-		if strings.EqualFold(rec.ID, sid) || (rec.HostID != "" && strings.EqualFold(rec.HostID, sid)) {
-			return rec, true
-		}
-	}
-	return kongproto.HostRecord{}, false
-}
-
 // listOnlyDevices returns the user's devices that have no saved computer
 // here, such as phones, which other devices reach but do not dial.
 func (d *Controller) listOnlyDevices(records []kongproto.HostRecord) []kongproto.DeviceEntry {
@@ -139,9 +128,10 @@ func (d *Controller) removeDevice(key string) {
 				d.host.QueueErrorToast(err)
 				return
 			}
-			if rec, ok := d.recordForDeviceKey(key); ok && kit.NormalizeServerID(d.host.EffectiveSettingsTarget()) == kit.NormalizeServerID(rec.ID) {
-				d.host.OpenDeviceSettingsForHost(localServerID, "devices")
+			if rec, ok := d.recordForDeviceKey(key); ok {
+				d.leaveRemovedDevicePage(rec.ID)
 			}
+			d.leaveRemovedDevicePage(deviceKeyPagePrefx + key)
 			d.host.RefreshDevicesAsync()
 			d.host.InvalidateAllWindows()
 		})
@@ -170,7 +160,10 @@ func (d *Controller) confirmRemoveRecord(rec kongproto.HostRecord, name string) 
 	d.ConfirmModal.ConfirmTitle = tx.RemoteRemoveConfirmTitle(name)
 	d.ConfirmModal.ConfirmDetail = tx.RemoteRemoveConfirmDetail()
 	d.ConfirmModal.ConfirmLabel = tx.RemoteRemove()
-	d.ConfirmModal.ConfirmAction = func() { d.host.RemoveRemoteHostAsync(rec) }
+	d.ConfirmModal.ConfirmAction = func() {
+		d.leaveRemovedDevicePage(rec.ID)
+		d.host.RemoveRemoteHostAsync(rec)
+	}
 	d.ConfirmModal.ConfirmOpen = true
 	d.host.InvalidateAllWindows()
 }
@@ -196,74 +189,10 @@ func (d *Controller) renderRemovedBanner(c *ui.Context, p kit.Palette, card ui.C
 	kit.SettingsCardGap(c)
 }
 
-// renderDeviceMembershipCard is the part of a device's page about it being
-// one of the user's devices: how it was added, its connection, and Remove.
-func (d *Controller) renderDeviceMembershipCard(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, m deviceNodeView) {
-	rec, ok := d.hostRecordForServer(m.serverID)
-	if !ok {
-		return
+// leaveRemovedDevicePage goes back to Your devices when the page shown is
+// of a device that was just removed.
+func (d *Controller) leaveRemovedDevicePage(id string) {
+	if cur, _, ok := parseDeviceSubpage(d.host.SettingsSubpage()); ok && cur == id {
+		d.host.NavigateSettingsSubpage("")
 	}
-	key := kongproto.NodeCardFromHostRecord(rec).DeviceKey()
-	entry, listed := d.deviceEntries()[key]
-	name := kit.FirstDisplayHostLabelOr(tx.DevicesUnnamed(), kit.HostRecordDisplayLabel(rec), m.heading)
-	kit.SettingsCardGap(c)
-	kit.SettingsCard(c, card, func() {
-		if listed && !entry.Removed {
-			if how := addedViaText(tx, entry); how != "" {
-				kit.SettingsRow(c, p, tx.DevicesYourDevice(), how, nil)
-				kit.SettingsRule(c, p)
-			}
-		}
-		kit.SettingsDrillRow(c, "device-connection-"+rec.ID, p, tx.ConnMonitorButton(), tx.ConnMonitorOpenTooltip(), "", func() {
-			d.OpenConnectionsMonitorInSettings(rec.ID)
-		})
-		kit.SettingsRule(c, p)
-		removeLabel := tx.DevicesRemoveFromYourDevices()
-		if key == "" {
-			removeLabel = tx.RemoteRemove()
-		}
-		kit.SettingsRow(c, p, removeLabel, "", func() {
-			kit.SettingsDangerButton(c, "device-remove-"+rec.ID, p, tx.DevicesRemove()).
-				OnClick(func() { d.confirmRemoveRecord(rec, name) })
-		})
-	})
-}
-
-// renderListOnlyDeviceRow is a device of the user's devices that this one
-// has no saved computer for, such as a phone: its kind, how it was added,
-// and Remove.
-func (d *Controller) renderListOnlyDeviceRow(c *ui.Context, p kit.Palette, e kongproto.DeviceEntry) {
-	tx := d.host.Tx(c)
-	name := kit.FirstDisplayHostLabelOr(deviceKindText(tx, e.Kind), e.Name)
-	parts := []string{deviceKindText(tx, e.Kind)}
-	if how := addedViaText(tx, e); how != "" {
-		parts = append(parts, how)
-	}
-	detail := strings.Join(parts, " · ")
-	remove := func() { d.ConfirmRemoveDevice(name, e.Key) }
-	if !d.host.IsDesktopPlatform() {
-		// The same shape as the phone's computer rows: a dot's width of
-		// indent (nothing dials this device, so it has no link state), the
-		// name, and what it is on the right.
-		ui.Row(c.Key("device-row-"+e.Key)).FillWidth().MinWidth(0).MinHeight(58).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Padding(9, 4, 9, 0).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(7, 7).Shrink(0)
-				ui.Text(c, name).FontSize(14.5).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
-				ui.Spacer(c)
-				// The name already says what it is on a narrow screen.
-				ui.Text(c, addedViaText(tx, e)).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			})
-			kit.SettingsButton(c, "device-remove-"+e.Key, p, tx.DevicesRemove()).OnClick(remove)
-		})
-		return
-	}
-	ui.Row(c.Key("device-row-"+e.Key)).FillWidth().Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
-			ui.Text(c, detail).FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
-		})
-		kit.SettingsButton(c, "device-remove-"+e.Key, p, tx.DevicesRemove()).
-			Tooltip(tx.DevicesRemoveFromYourDevices()).
-			OnClick(remove)
-	})
 }

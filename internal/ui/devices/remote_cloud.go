@@ -96,42 +96,16 @@ func (d *Controller) showsConnectPanel() bool {
 }
 
 // RenderRemoteHostsSettings renders Your devices: every one of the user's
-// devices with its status, and the saved computers reached over SSH.
+// devices with its status, or the Connect panel while there is no other.
 func (d *Controller) RenderRemoteHostsSettings(c *ui.Context, p kit.Palette, card ui.Color) {
 	tx := d.host.Tx(c)
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, _ := kit.SettingsSurfacesFor(t)
 	st := &d.RemoteHosts
 
-	hosts, listOnly, bootStore, bootGateways := d.yourDevicesRows()
-	diags := d.host.RemoteHostDiags()
-	hostCount := len(hosts) + len(listOnly)
-	if len(bootGateways) > 0 {
-		hostCount = len(bootGateways)
-	}
-
-	d.renderRemoteHostsHeaderAndActions(c, p, tx, hostCount)
-	kit.SettingsCard(c, card, func() {
-		switch {
-		case len(bootGateways) > 0:
-			d.renderMobileBootstrapGatewaysCard(c, p, trackColor, tx, bootStore, bootGateways)
-		case hostCount == 0:
-			d.renderRemoteHostsEmptyCard(c, p, tx)
-		default:
-			for i, rec := range hosts {
-				if i > 0 {
-					kit.SettingsRule(c, p)
-				}
-				d.renderRemoteHostRow(c, p, card, trackColor, rec)
-			}
-			for i, e := range listOnly {
-				if i > 0 || len(hosts) > 0 {
-					kit.SettingsRule(c, p)
-				}
-				d.renderListOnlyDeviceRow(c, p, e)
-			}
-		}
-		for idx, diag := range diags {
+	_, _, bootStore, bootGateways := d.yourDevicesRows()
+	errorRows := func() {
+		for idx, diag := range d.host.RemoteHostDiags() {
 			kit.ServerErrorRow(c, fmt.Sprintf("remote-toml-diag-%d", idx), p, tx, diag, nil)
 		}
 		if st.PageErr != "" {
@@ -140,7 +114,28 @@ func (d *Controller) RenderRemoteHostsSettings(c *ui.Context, p kit.Palette, car
 				d.host.InvalidateAllWindows()
 			})
 		}
-	})
+	}
+	switch {
+	case len(bootGateways) > 0:
+		kit.SettingsHeading(c, p, tx.DevicesYourDevicesHeading(), true)
+		kit.SettingsCard(c, card, func() {
+			d.renderMobileBootstrapGatewaysCard(c, p, trackColor, tx, bootStore, bootGateways)
+			errorRows()
+		})
+	case d.showsConnectPanel():
+		kit.SettingsCard(c, card, func() {
+			ui.Column(c.Key("devices-connect-panel")).FillWidth().Padding(14, 2).Gap(14).Children(func() {
+				d.renderConnectBody(c, p, connectOpts{inline: true})
+			})
+			errorRows()
+		})
+	default:
+		d.renderDeviceList(c, p, card, tx, d.yourDeviceItems(tx))
+		if len(d.host.RemoteHostDiags()) > 0 || st.PageErr != "" {
+			kit.SettingsCardGap(c)
+			kit.SettingsCard(c, card, errorRows)
+		}
+	}
 }
 
 func (d *Controller) renderMobileBootstrapGatewaysCard(

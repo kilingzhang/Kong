@@ -450,7 +450,7 @@ func (d *Controller) renderNearbyAskRow(c *ui.Context, p kit.Palette, tx locales
 		}
 		switch {
 		case o.State == kongproto.AskWaiting && o.Number != "":
-			ui.Column(c.Key("nearby-ask-number-"+key)).FillWidth().Gap(2).Children(func() {
+			ui.Column(c.Key("nearby-ask-number-" + key)).FillWidth().Gap(2).Children(func() {
 				hint := tx.DevicesAskClickAdd(name)
 				if o.Joining {
 					hint = tx.DevicesAskClickJoin(name)

@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -118,5 +121,62 @@ func TestAskQuestionShowsInTheAppAndJoinAddsTheDevices(t *testing.T) {
 	})
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.DevicesQuestionJoin()); ok {
 		t.Fatal("the question stays open after Join")
+	}
+	// Both test servers run on this Mac and carry its name; give B its own
+	// name from A, which every device and the saved computer pick up.
+	if _, err := cliA.DevicesRename(ctx, keyB, "studio-mac"); err != nil {
+		t.Fatal(err)
+	}
+	continueToDevicesPage(t, a, tt, pump, "studio-mac")
+}
+
+// After the join, Settings › Devices lists the other device with its
+// status, and its page shows what to do with it; Remove takes it out of
+// the list and goes back to Your devices (docs/specs/devices.md 3.2, 3.3).
+func continueToDevicesPage(t *testing.T, a *app, tt *testpreview.Tester, pump func(), name string) {
+	// name is the other device's.
+	t.Helper()
+	tx := a.msg()
+	a.settings.Window.InWindowOpen = true
+	a.showDevicesSettings()
+	online := func() int {
+		n := 0
+		for _, text := range tt.Texts() {
+			if text == tx.DevicesStatusOnline() {
+				n++
+			}
+		}
+		return n
+	}
+	// This Mac and the other device, both online.
+	waitUntil(t, 30*time.Second, func() bool {
+		pump()
+		return tt.HasText(name) && tt.HasText(tx.DevicesListFootnote()) && online() >= 2
+	})
+	saveAppRender(t, tt, "app-devices-page")
+	click(t, tt, name)
+	waitUntil(t, 10*time.Second, func() bool {
+		pump()
+		return tt.HasText(tx.DevicesNewChatHere()) && tt.HasText(tx.DevicesChatsOn(name))
+	})
+	if a.settings.Nav.Subpage == "" || !tt.HasText(tx.DevicesRemoveNamed(name)) {
+		t.Fatalf("%s's page: subpage %q, texts %v", name, a.settings.Nav.Subpage, tt.Texts())
+	}
+	saveAppRender(t, tt, "app-device-page")
+}
+
+func saveAppRender(t *testing.T, tt *testpreview.Tester, name string) {
+	t.Helper()
+	dir := os.Getenv("KONG_RENDER_DIR")
+	if dir == "" {
+		return
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
 	}
 }

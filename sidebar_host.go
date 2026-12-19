@@ -594,10 +594,7 @@ func (h *sidebarHost) ConnectionsMonitorIndicator() sidebarui.ConnectionsIndicat
 	if len(hosts) == 0 && !ingOK {
 		return sidebarui.ConnectionsIndicator{}
 	}
-	ind := sidebarui.ConnectionsIndicator{
-		Visible: true,
-		Open:    h.a.subsystems.devices.ConnMonitor.Open,
-	}
+	ind := sidebarui.ConnectionsIndicator{Visible: true}
 	if ingOK {
 		ind.AnyOnline = true
 		ind.AnyRelay = kit.IsRelayPath(ingStats.PathKind)
@@ -612,7 +609,9 @@ func (h *sidebarHost) ConnectionsMonitorIndicator() sidebarui.ConnectionsIndicat
 	}
 	return ind
 }
-func (h *sidebarHost) OpenConnectionsMonitor()           { h.a.subsystems.devices.OpenConnectionsMonitor("") }
+func (h *sidebarHost) RenderDevicesStatusPopover(c *ui.Context, p kit.Palette, anchor ui.Element, open *bool) {
+	h.a.subsystems.devices.RenderStatusPopover(c, p, anchor, open)
+}
 func (h *sidebarHost) OpenScheduledTasks()               { h.a.scheduledTasks().OpenSettings(localServerID, "") }
 func (h *sidebarHost) OpenCreationSession(forceNew bool) { h.a.creation.OpenSession(forceNew) }
 func (h *sidebarHost) OpenCreationWorkshop()             { h.a.creation.OpenWorkshop() }

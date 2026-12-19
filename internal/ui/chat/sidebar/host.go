@@ -77,7 +77,6 @@ type ConnectionsIndicator struct {
 	Visible   bool
 	AnyRelay  bool
 	AnyOnline bool
-	Open      bool
 }
 
 // RetryModelOption represents an alternate engine/model option offered in Decision Deck.
@@ -293,7 +292,9 @@ type Host interface {
 	OpenUsageModal()
 	UsageOpen() bool
 	ConnectionsMonitorIndicator() ConnectionsIndicator
-	OpenConnectionsMonitor()
+	// RenderDevicesStatusPopover is the status button's list of the
+	// user's devices.
+	RenderDevicesStatusPopover(c *ui.Context, p kit.Palette, anchor ui.Element, open *bool)
 	OpenScheduledTasks()
 	OpenCreationSession(forceNew bool)
 	OpenCreationWorkshop()

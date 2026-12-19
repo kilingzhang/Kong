@@ -146,7 +146,8 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 			label.FontWeight(500)
 		}
 		if category.ID == "devices" {
-			targetID := s.EffectiveSettingsTarget()
+			// Devices always opens on this device's list.
+			targetID := kit.LocalServerID
 			dotColor := p.Muted.Alpha(.45)
 			switch {
 			case targetID == kit.LocalServerID && (s.host.PlatformDesktop() || s.host.HasIngressGatewayTarget()):
