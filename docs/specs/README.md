@@ -11,7 +11,7 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 - [resource-protection.md](resource-protection.md): per-session CPU and memory budgets, stall detection
 - [creation-and-observability.md](creation-and-observability.md): Creation Mode and `kong inspect`
 - [mesh-network.md](mesh-network.md): device links, request lanes, and network evidence
-- [devices.md](devices.md): your devices as one list with one rule (full access or removed), added by iCloud or Tailscale account or one code, and the Devices settings around it
+- [devices.md](devices.md): your devices as one list with one rule (full access or removed), added by account, by asking a nearby device and confirming one number, or by a link; the Devices, device, and Network pages, and how chats show their device
 - [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md): remote desktop, Apple Screen Sharing, host permissions
 - [mobile-experience.md](mobile-experience.md): iPhone and iPad experience
 - [generative-ui.md](generative-ui.md): HTML cards an agent writes, shown inline in a sandboxed page
