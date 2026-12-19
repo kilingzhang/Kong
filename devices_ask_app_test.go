@@ -17,6 +17,7 @@ import (
 	"kong/internal/kongrpc"
 	"kong/internal/testpreview"
 	"kong/internal/ui/kit"
+	settingsui "kong/internal/ui/settings"
 )
 
 // A nearby device asks to join: the question reaches the app from this
@@ -165,6 +166,32 @@ func continueToDevicesPage(t *testing.T, a *app, tt *testpreview.Tester, pump fu
 		t.Fatalf("%s's page: subpage %q, texts %v", name, a.settings.Nav.Subpage, tt.Texts())
 	}
 	saveAppRender(t, tt, "app-device-page")
+
+	// The device's own settings open under the path Devices › {device} ›
+	// {category}; Settings opened again are this device's, back on the
+	// device's page (docs/specs/devices.md 3.9).
+	devicePage := a.settings.Nav.Subpage
+	link, ok := tt.AccessByRole(ui.RoleButton, tx.CatAgents())
+	if !ok || link.Bounds.W == 0 {
+		t.Fatalf("%s's page has no Agents link: %+v", name, link)
+	}
+	tt.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
+	waitUntil(t, 10*time.Second, func() bool {
+		pump()
+		return a.settings.Nav.Selected == settingsui.CategoryIndex("agents") && tt.HasText(name)
+	})
+	if target := a.settingsCtrl().EffectiveSettingsTarget(); "device:"+target != devicePage {
+		t.Fatalf("Agents opened the settings of %q from %q", target, devicePage)
+	}
+	if !slices.Contains(tt.Texts(), tx.CatDevices()) {
+		t.Fatalf("the header lacks the path: %v", tt.Texts())
+	}
+	saveAppRender(t, tt, "app-device-agents")
+	a.settings.Window.InWindowOpen = false
+	a.settingsCtrl().OpenInWindow()
+	if a.settings.Nav.Subpage != devicePage || a.settings.Scope.TargetServerID != "" {
+		t.Fatalf("reopened Settings on %q for %q", a.settings.Nav.Subpage, a.settings.Scope.TargetServerID)
+	}
 
 	// Network says how they connect.
 	a.showDevicesSettings()

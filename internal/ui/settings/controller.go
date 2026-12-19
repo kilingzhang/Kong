@@ -166,11 +166,15 @@ type NavState struct {
 	Hostname        string
 	History         []int
 	HistorySubpages []string
-	SearchHandle    ui.Handle
-	DetailScroll    ui.ScrollState
-	ShowCategories  bool
-	WasStacked      bool
-	Unavailable     bool
+	// HistoryTargets is the device each history page belongs to: empty for
+	// this device's, a server ID for a page opened from another device's
+	// page.
+	HistoryTargets []string
+	SearchHandle   ui.Handle
+	DetailScroll   ui.ScrollState
+	ShowCategories bool
+	WasStacked     bool
+	Unavailable    bool
 }
 
 type WindowState struct {
@@ -179,10 +183,10 @@ type WindowState struct {
 	ThemeStripMode    string // "", "light", or "dark"
 }
 
+// ScopeState is whose settings the current page shows: empty for this
+// device's, or the server ID of the device whose page opened it.
 type ScopeState struct {
-	TargetServerID       string
-	TargetRevision       uint64
-	HeaderTargetMenuOpen bool
+	TargetServerID string
 }
 
 type ResetConfirmState struct {
@@ -254,6 +258,7 @@ func New(host Host) *Controller {
 			Selected:        0,
 			History:         []int{0},
 			HistorySubpages: []string{""},
+			HistoryTargets:  []string{""},
 			Hostname:        "kong",
 		},
 		ArchiveFilter: ArchiveFilterState{
@@ -315,16 +320,42 @@ func (s *Controller) SyncHydratedWorktreeDraft(target string, cp agentproto.Work
 	}
 }
 
+// Navigate opens one of this device's categories.
 func (s *Controller) Navigate(index int) {
-	if index < 0 || index >= len(Categories) || !categoryAvailable(Categories[index]) ||
-		(index == s.Nav.Selected && s.Nav.Subpage == "") {
+	s.navigateTo(index, "", "")
+}
+
+// navigateTo pushes a page onto the history. target is the device whose
+// settings it shows, empty for this device's.
+func (s *Controller) navigateTo(index int, subpage, target string) {
+	if index < 0 || index >= len(Categories) || !categoryAvailable(Categories[index]) {
 		return
 	}
-	s.Nav.History = append(s.Nav.History[:s.Nav.Position+1], index)
-	s.Nav.HistorySubpages = append(s.Nav.HistorySubpages[:s.Nav.Position+1], "")
-	s.Nav.Subpage = ""
-	s.Nav.Position++
+	target = settingsTargetKey(target)
+	if index == s.Nav.Selected && subpage == s.Nav.Subpage && target == s.Scope.TargetServerID {
+		return
+	}
+	next := s.Nav.Position + 1
+	s.Nav.History = append(s.Nav.History[:next], index)
+	s.Nav.HistorySubpages = append(s.Nav.HistorySubpages[:next], subpage)
+	s.Nav.HistoryTargets = append(s.historyTargets(next), target)
+	s.Nav.Position = next
 	s.Nav.Selected = index
+	s.Nav.Subpage = subpage
+	s.setSettingsTarget(target)
+}
+
+// historyTargets is the history's targets up to n, padded for histories
+// built without them.
+func (s *Controller) historyTargets(n int) []string {
+	t := s.Nav.HistoryTargets
+	if len(t) > n {
+		return t[:n]
+	}
+	for len(t) < n {
+		t = append(t, "")
+	}
+	return t
 }
 
 func (s *Controller) moveHistory(delta int) {
@@ -336,10 +367,16 @@ func (s *Controller) moveHistory(delta int) {
 	s.Nav.Selected = s.Nav.History[next]
 	s.Nav.Subpage = s.Nav.HistorySubpages[next]
 	s.Nav.Query = ""
+	s.setSettingsTarget(s.historyTargets(next + 1)[next])
 }
 
 func (s *Controller) navigateUp() {
 	if s.Nav.Subpage == "" {
+		if target, ok := s.otherDeviceTarget(); ok {
+			// Up from another device's category is that device's page.
+			s.openDevicePage(target)
+			return
+		}
 		s.Nav.ShowCategories = true
 		return
 	}
@@ -347,17 +384,16 @@ func (s *Controller) navigateUp() {
 		s.NavigateSubpage(parent)
 		return
 	}
-	s.Navigate(s.Nav.Selected)
+	s.navigateTo(s.Nav.Selected, "", s.Scope.TargetServerID)
 }
 
+// NavigateSubpage opens a page of the current category, for the same
+// device.
 func (s *Controller) NavigateSubpage(page string) {
 	if s.Nav.Subpage == page {
 		return
 	}
-	s.Nav.History = append(s.Nav.History[:s.Nav.Position+1], s.Nav.Selected)
-	s.Nav.HistorySubpages = append(s.Nav.HistorySubpages[:s.Nav.Position+1], page)
-	s.Nav.Position++
-	s.Nav.Subpage = page
+	s.navigateTo(s.Nav.Selected, page, s.Scope.TargetServerID)
 }
 
 func (s *Controller) indexedCategorySearchText(catID string) string {
@@ -435,7 +471,8 @@ func (s *Controller) subpageTitle(tx locales.Messages, subpage string) string {
 	case "agent_systemone":
 		return tx.SystemOneTitle()
 	case botsComputerPage:
-		return tx.BotsComputer()
+		// The page is one computer's: its name says whose.
+		return s.SettingsTargetLabel(tx, s.EffectiveSettingsTarget())
 	case "archive":
 		return tx.CatArchive()
 	case "import_history":
@@ -570,7 +607,6 @@ func (s *Controller) categoryScrollState(catID string) *ui.ScrollState {
 
 func (s *Controller) RenderBody(c *ui.Context, p kit.Palette, card ui.Color) {
 	catID := Categories[s.Nav.Selected].ID
-	s.RenderSettingsTargetBanner(c, p, card, s.host.Tx(c))
 	resourceProtection := catID == "sessions" && s.host.TargetSupportsResourceProtection(s.EffectiveSettingsTarget())
 	if resourceProtection && s.Nav.Subpage == ResourceProtectionPage {
 		s.renderResourceProtectionSettings(c, p, card)

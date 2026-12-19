@@ -310,8 +310,8 @@ func (h *simDeviceHost) SettingsDeviceTargets(tx locales.Messages) []simdevices.
 	return out
 }
 
-func (h *simDeviceHost) SelectSettingsTargetDevice(targetID string) {
-	h.a.settingsCtrl().SelectSettingsTargetDevice(targetID)
+func (h *simDeviceHost) OpenMobileDevicesOn(serverID string) {
+	h.a.settingsCtrl().OpenDeviceSettingsSubpage(serverID, "tools", "mobile_devices")
 }
 
 // Theme & typography surface delegation to internal/ui/settings and internal/ui/kit.

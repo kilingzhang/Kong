@@ -520,10 +520,7 @@ func (h *scheduledTasksHost) CallServerNode(ctx context.Context, sid, method str
 func (h *scheduledTasksHost) PostUIUpdate(fn func()) { h.a.postHubUIUpdate(fn) }
 func (h *scheduledTasksHost) InvalidateAllWindows()  { h.a.invalidateAllWindows() }
 func (h *scheduledTasksHost) OpenScheduledTasksSettingsUI(sid string, editTask *agentproto.ScheduledTask) {
-	h.a.settingsCtrl().SelectSettingsTargetDevice(sid)
-	h.a.settings.Navigate(settingsui.CategoryIndex("scheduled_tasks"))
-	h.a.settings.Nav.ShowCategories = false
-	h.a.openSettings()
+	h.a.settingsCtrl().OpenDeviceSettingsForHost(sid, "scheduled_tasks")
 	if editTask != nil {
 		h.a.settings.OpenEditScheduledTaskEditor(sid, *editTask)
 	}

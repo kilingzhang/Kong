@@ -11,15 +11,12 @@ import (
 	"kong/locales"
 )
 
+// SettingsDeviceTarget is a device Tools › Mobile Devices can open.
 type SettingsDeviceTarget struct {
-	ID            string
-	HostID        string
-	Label         string
-	Subtitle      string
-	IsLocal       bool
-	Connected     bool
-	Connecting    bool
-	TransportKind string
+	ID       string
+	HostID   string
+	Label    string
+	Subtitle string
 }
 
 type settingsTargetList struct {
@@ -41,13 +38,9 @@ func (s *Controller) SettingsDeviceTargets(tx locales.Messages) []SettingsDevice
 	srvConnected, srvConnecting := s.host.LocalServerConnStatus()
 	if gw == nil {
 		return []SettingsDeviceTarget{{
-			ID:            kit.LocalServerID,
-			Label:         s.LocalSettingsTargetLabel(tx),
-			Subtitle:      tx.SettingsTargetOnlineBadge(),
-			IsLocal:       s.host.PlatformDesktop(),
-			Connected:     srvConnected,
-			Connecting:    srvConnecting,
-			TransportKind: "local",
+			ID:       kit.LocalServerID,
+			Label:    s.LocalSettingsTargetLabel(tx),
+			Subtitle: tx.SettingsTargetOnlineBadge(),
 		}}
 	}
 	_, _, ingressRoute, ingressRTT, _ := gw.ActiveGatewaySummary()
@@ -126,19 +119,11 @@ func (l *settingsTargetList) ingressTarget(n kongrpc.MeshNodeSummary) SettingsDe
 	if isLocal {
 		lbl = l.s.LocalSettingsTargetLabelFor(l.tx, lbl)
 	}
-	tk := l.ingressRoute
-	if isLocal {
-		tk = "local"
-	}
 	return SettingsDeviceTarget{
-		ID:            kit.LocalServerID,
-		HostID:        n.HostID,
-		Label:         lbl,
-		Subtitle:      sub,
-		IsLocal:       isLocal,
-		Connected:     l.srvConnected,
-		Connecting:    l.srvConnecting,
-		TransportKind: tk,
+		ID:       kit.LocalServerID,
+		HostID:   n.HostID,
+		Label:    lbl,
+		Subtitle: sub,
 	}
 }
 
@@ -167,13 +152,10 @@ func (l *settingsTargetList) peerTarget(n kongrpc.MeshNodeSummary, rec kongproto
 		targetID = strings.TrimSpace(rec.ID)
 	}
 	return SettingsDeviceTarget{
-		ID:            targetID,
-		HostID:        n.HostID,
-		Label:         l.nodeTargetLabel(n, rec, hasRec),
-		Subtitle:      sub,
-		Connected:     n.Online,
-		Connecting:    n.Connecting,
-		TransportKind: tk,
+		ID:       targetID,
+		HostID:   n.HostID,
+		Label:    l.nodeTargetLabel(n, rec, hasRec),
+		Subtitle: sub,
 	}
 }
 
@@ -187,13 +169,9 @@ func (l *settingsTargetList) appendLocal() {
 			sub = l.tx.ServerStarting()
 		}
 		l.targets = append(l.targets, SettingsDeviceTarget{
-			ID:            kit.LocalServerID,
-			Label:         l.s.LocalSettingsTargetLabel(l.tx),
-			Subtitle:      l.tx.SettingsRemoteThisDeviceBadge() + " · " + sub,
-			IsLocal:       true,
-			Connected:     l.srvConnected,
-			Connecting:    l.srvConnecting,
-			TransportKind: "local",
+			ID:       kit.LocalServerID,
+			Label:    l.s.LocalSettingsTargetLabel(l.tx),
+			Subtitle: l.tx.SettingsRemoteThisDeviceBadge() + " · " + sub,
 		})
 		l.markSeen(kit.LocalServerID)
 		return
@@ -217,12 +195,9 @@ func (l *settingsTargetList) appendLocal() {
 		lbl = l.tx.GatewayIngressTitle()
 	}
 	l.targets = append(l.targets, SettingsDeviceTarget{
-		ID:            kit.LocalServerID,
-		Label:         lbl,
-		Subtitle:      sub,
-		Connected:     l.srvConnected,
-		Connecting:    l.srvConnecting,
-		TransportKind: l.ingressRoute,
+		ID:       kit.LocalServerID,
+		Label:    lbl,
+		Subtitle: sub,
 	})
 	l.markSeen(kit.LocalServerID)
 }
@@ -247,13 +222,10 @@ func (l *settingsTargetList) appendRemote(hosts []kongproto.HostRecord) {
 			sub = kit.FirstNonEmptyString(kit.LinkSummaryText(l.tx, tk, conn.RttMs, conn.LinkLossPermille), l.tx.SettingsTargetOnlineBadge())
 		}
 		l.targets = append(l.targets, SettingsDeviceTarget{
-			ID:            h.ID,
-			HostID:        h.HostID,
-			Label:         l.hostTargetLabel(h),
-			Subtitle:      sub,
-			Connected:     conn.Connected,
-			Connecting:    conn.Connecting,
-			TransportKind: tk,
+			ID:       h.ID,
+			HostID:   h.HostID,
+			Label:    l.hostTargetLabel(h),
+			Subtitle: sub,
 		})
 		l.markSeen(h.ID, h.HostID)
 	}

@@ -159,12 +159,28 @@ func TestDevicesPageListsEveryDeviceAndOpensItsPage(t *testing.T) {
 	if h.subpage != networkPage || !d.P2PDiag.CheckShown {
 		t.Fatalf("Check Network opened %q, check shown %v", h.subpage, d.P2PDiag.CheckShown)
 	}
+	h.subpage = DevicePageSubpage("mini")
+	tt.Frame()
+	if err := tt.Click(tx.CatAgents()); err != nil {
+		t.Fatalf("click Agents: %v", err)
+	}
+	if !slices.Equal(h.openedSettingsHosts, []string{"mini"}) {
+		t.Fatalf("Agents opened the settings of %v, want mini", h.openedSettingsHosts)
+	}
 
 	// An offline device says what that means, and its actions wait for it.
 	h.subpage = DevicePageSubpage("build")
 	tt.Frame()
 	if !tt.HasText(tx.DevicesOfflineSentence()) {
 		t.Fatalf("build-box's page does not explain offline; texts=%v", tt.Texts())
+	}
+	// Its settings are read from it, so they wait for it too.
+	if !slices.Contains(tt.Texts(), tx.DevicesSettingsWhenOnline("build-box")) {
+		t.Fatalf("build-box's settings do not say they wait; texts=%v", tt.Texts())
+	}
+	_ = tt.Click(tx.CatAgents())
+	if len(h.openedSettingsHosts) != 1 {
+		t.Fatalf("an offline device's Agents opened %v", h.openedSettingsHosts)
 	}
 	saveDeviceRender(t, tt, "desktop-device-page-offline")
 

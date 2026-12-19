@@ -502,7 +502,7 @@ func (a *Controller) renderAgentModelEffortPopover(c *ui.Context, anchor ui.Elem
 		orchestrations:        a.availableComposerOrchestrations(tx),
 		activeOrchestrationID: activeOrchID,
 		onConfigureOrchestration: func() {
-			a.Host.OpenDeviceSettingsForHost(popSID, "integrations")
+			a.Host.OpenDeviceSettingsForHost(popSID, "agents")
 		},
 		State: ModelEffortPickerState{
 			Open:           &pv.PickerUI.ModelPickerOpen,

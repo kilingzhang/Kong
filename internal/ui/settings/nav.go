@@ -117,9 +117,10 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 	rowMinH, rowPadX, rowRadius, iconSz := args.rowMinH, args.rowPadX, args.rowRadius, args.iconSz
 	p, m, tx, selected, stacked := sc.p, sc.m, sc.tx, sc.selected, sc.stacked
 	title := categoryTitle(tx, category.ID)
-	isSelected := s.Nav.Selected == index && (!stacked || !s.Nav.ShowCategories)
+	highlighted := s.highlightedCategory() == index
+	isSelected := highlighted && (!stacked || !s.Nav.ShowCategories)
 	useSharedGlide := isSelected && !stacked && interactive
-	row := ui.ButtonBase(c.Key(category.ID+keySuffix)).Label(title).Role(ui.RoleTab).AccessSelected(s.Nav.Selected == index && !stacked).
+	row := ui.ButtonBase(c.Key(category.ID+keySuffix)).Label(title).Role(ui.RoleTab).AccessSelected(highlighted && !stacked).
 		FillWidth().MinHeight(rowMinH).Padding(6, rowPadX).Radius(rowRadius).Gap(12).AlignItems(ui.Center).Justify(ui.Start)
 	if isSelected && !useSharedGlide {
 		row.Background(selected)
@@ -140,30 +141,16 @@ func (s *Controller) renderCategoryRow(c *ui.Context, args categoryRowArgs) {
 		}
 		categoryIcon(c, category, iconSz)
 		label := ui.Text(c, title).FontSize(m.FontSize).TextColor(p.Text).SingleLine().Grow(1)
-		if s.Nav.Selected == index && (!stacked || !s.Nav.ShowCategories) {
+		if isSelected {
 			label.FontWeight(600)
 		} else if stacked {
 			label.FontWeight(500)
 		}
 		if category.ID == "devices" {
 			// Devices always opens on this device's list.
-			targetID := kit.LocalServerID
 			dotColor := p.Muted.Alpha(.45)
-			switch {
-			case targetID == kit.LocalServerID && (s.host.PlatformDesktop() || s.host.HasIngressGatewayTarget()):
-				connected, connecting := s.host.LocalServerConnStatus()
-				switch {
-				case connected:
-					dotColor = p.Success
-				case connecting:
-					dotColor = p.Warning
-				}
-			case targetID != kit.LocalServerID:
-				if ok, connected, connecting := s.host.RemoteConnStatus(targetID); ok && connected {
-					dotColor = p.Success
-				} else if ok && connecting {
-					dotColor = p.Warning
-				}
+			if s.host.PlatformDesktop() || s.host.HasIngressGatewayTarget() {
+				dotColor = s.deviceDotColor(p, kit.LocalServerID)
 			}
 			ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
 		}
@@ -387,11 +374,10 @@ func (s *Controller) renderDetailColumn(c *ui.Context, sc *navRenderCtx, underla
 		if fromGesture {
 			nav.skipNextAnim = true
 		}
-		if s.Nav.Subpage != "" {
-			s.Navigate(s.Nav.Selected)
+		s.navigateUp()
+		if !s.Nav.ShowCategories {
 			s.host.ShortcutSettingsDidNavigate()
-		} else {
-			s.Nav.ShowCategories = true
+			s.RefreshActiveSettingsTargetData(false)
 		}
 		s.host.TouchHapticLight(c)
 		c.Invalidate()
@@ -537,34 +523,10 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 				}, Palette: p, DisableMotion: disableMotion})
 			})
 		}
-		if s.Nav.Subpage != "" {
-			catID := Categories[s.Nav.Selected].ID
-			parentTitle := categoryTitle(tx, catID)
-			parentSub := subpageParent(s.Nav.Subpage)
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				crumb := ui.ButtonBase(c.Key("settings-breadcrumb-parent-"+catID)).Label(parentTitle).
-					Height(26).Padding(0, 6).Radius(6).Center().Shrink(0)
-				if kit.TouchHover(c, crumb) {
-					crumb.Background(p.Hover)
-				}
-				kit.ApplyHoverColorTransition(c, crumb)
-				crumb.Children(func() {
-					ui.Text(c, parentTitle).FontSize(14).TextColor(p.Muted).SingleLine().Shrink(0)
-				})
-				crumb.OnClick(func() { s.Navigate(s.Nav.Selected); s.host.ShortcutSettingsDidNavigate() })
-				kit.ForwardIcon.StandardView(c, p.Muted.Alpha(.55))
-				if parentSub != "" {
-					midTitle := s.subpageTitle(tx, parentSub)
-					mid := ui.ButtonBase(c.Key("settings-breadcrumb-sub-"+parentSub)).Label(midTitle).
-						Height(26).Padding(0, 6).Radius(6).Center().Shrink(0)
-					if kit.TouchHover(c, mid) {
-						mid.Background(p.Hover)
-					}
-					kit.ApplyHoverColorTransition(c, mid)
-					mid.Children(func() {
-						ui.Text(c, midTitle).FontSize(14).TextColor(p.Muted).SingleLine().Shrink(0)
-					})
-					mid.OnClick(func() { s.NavigateSubpage(parentSub); s.host.ShortcutSettingsDidNavigate() })
+		if crumbs := s.headerPath(tx, p); len(crumbs) > 0 {
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+				for _, cr := range crumbs {
+					s.renderHeaderCrumb(c, p, cr)
 					kit.ForwardIcon.StandardView(c, p.Muted.Alpha(.55))
 				}
 				ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(0)
@@ -573,9 +535,6 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 			ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 		}
 		ui.Box(c).Grow(1)
-		if s.isNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && len(s.SettingsDeviceTargets(tx)) > 1 {
-			s.RenderSettingsTargetHeaderPill(c, p, tx)
-		}
 		if Categories[s.Nav.Selected].ID == "general" && s.Nav.Subpage == "shortcuts" {
 			s.host.ShortcutConfigurationMenu(c)
 		}
@@ -585,6 +544,68 @@ func (s *Controller) renderDetailHeader(c *ui.Context, sc *navRenderCtx) {
 		headerRule = p.Border
 	}
 	ui.Box(c).Height(1).FillWidth().Shrink(0).Background(headerRule)
+}
+
+// headerCrumb is one step of the path before the page title.
+type headerCrumb struct {
+	key   string
+	title string
+	// dot is the device's status, on a device's crumb.
+	dot  *ui.Color
+	open func()
+}
+
+// headerPath is the path before the page title: Devices › {device} first
+// when the page is another device's, then the category and the page above
+// for a subpage.
+func (s *Controller) headerPath(tx locales.Messages, p kit.Palette) []headerCrumb {
+	var out []headerCrumb
+	if sid, ok := s.shownOtherDevice(); ok {
+		dot := s.deviceDotColor(p, sid)
+		out = append(out,
+			headerCrumb{key: "devices", title: categoryTitle(tx, "devices"), open: func() { s.Navigate(CategoryIndex("devices")) }},
+			headerCrumb{key: "device", title: s.deviceName(tx, sid), dot: &dot, open: func() { s.openDevicePage(sid) }},
+		)
+	}
+	if s.Nav.Subpage == "" {
+		return out
+	}
+	sel, target := s.Nav.Selected, s.Scope.TargetServerID
+	catID := Categories[sel].ID
+	out = append(out, headerCrumb{key: "parent-" + catID, title: categoryTitle(tx, catID), open: func() { s.navigateTo(sel, "", target) }})
+	if parent := subpageParent(s.Nav.Subpage); parent != "" {
+		out = append(out, headerCrumb{key: "sub-" + parent, title: s.subpageTitle(tx, parent), open: func() { s.navigateTo(sel, parent, target) }})
+	}
+	return out
+}
+
+func (s *Controller) renderHeaderCrumb(c *ui.Context, p kit.Palette, cr headerCrumb) {
+	btn := ui.ButtonBase(c.Key("settings-breadcrumb-"+cr.key)).Label(cr.title).
+		Height(26).Padding(0, 6).Radius(6).Gap(6).AlignItems(ui.Center).Shrink(0)
+	if cr.dot != nil {
+		btn.Shrink(1).MinWidth(0)
+	}
+	if kit.TouchHover(c, btn) {
+		btn.Background(p.Hover)
+	}
+	kit.ApplyHoverColorTransition(c, btn)
+	btn.Children(func() {
+		if cr.dot != nil {
+			ui.Box(c).Size(6, 6).Radius(3).Background(*cr.dot).Shrink(0)
+		}
+		t := ui.Text(c, cr.title).FontSize(14).TextColor(p.Muted).SingleLine()
+		if cr.dot != nil {
+			t.MaxWidth(180).Ellipsis("…").Shrink(1).MinWidth(0)
+		} else {
+			t.Shrink(0)
+		}
+	})
+	open := cr.open
+	btn.OnClick(func() {
+		open()
+		s.host.ShortcutSettingsDidNavigate()
+		s.RefreshActiveSettingsTargetData(false)
+	})
 }
 
 func (s *Controller) renderFloatingErrorBanner(c *ui.Context, sc *navRenderCtx, bodyPadX float32) {
@@ -735,6 +756,8 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 				backLabel = s.subpageTitle(tx, parentSub)
 			} else if s.Nav.Subpage != "" {
 				backLabel = categoryTitle(tx, Categories[s.Nav.Selected].ID)
+			} else if target, ok := s.otherDeviceTarget(); ok {
+				backLabel = s.deviceName(tx, target)
 			}
 			backBtn := ui.ButtonBase(c.Key("settings-stack-back")).
 				MinHeight(s.host.TouchControlSize(c, 36)).AlignItems(ui.Center).Shrink(0).Label(tx.NavBack())
@@ -758,16 +781,30 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 			})
 		}
 		titleText := tx.SettingsTitle()
+		// deviceLine names whose settings these are, unless the back button
+		// already does.
+		deviceLine := ""
 		if opts.stacked && !s.Nav.ShowCategories {
 			titleText = s.pageTitle(tx)
+			if target, ok := s.shownOtherDevice(); ok {
+				if _, fromPage := s.otherDeviceTarget(); !fromPage || s.Nav.Subpage != "" {
+					deviceLine = s.deviceName(tx, target)
+				}
+			}
 		}
 		if opts.stacked && !s.Nav.ShowCategories {
 			titleBtn := ui.ButtonBase(c.Key("settings-stack-title-top")).Grow(1).MinWidth(0).Height(headerH).
 				Center().TabStop(false).FocusRing(false).Label(titleText)
 			kit.ApplyTouchPressScale(c, titleBtn, 0.97, s.host.MotionDisabled(c))
 			titleBtn.Children(func() {
-				ui.Text(c, titleText).FontSize(17).FontWeight(600).
-					TextColor(p.Text).SingleLine().Ellipsis("…").TextAlign(ui.Center)
+				ui.Column(c).MinWidth(0).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, titleText).FontSize(17).FontWeight(600).
+						TextColor(p.Text).SingleLine().Ellipsis("…").TextAlign(ui.Center)
+					if deviceLine != "" {
+						ui.Text(c, deviceLine).FontSize(11.5).TextColor(p.Muted).
+							SingleLine().Ellipsis("…").TextAlign(ui.Center)
+					}
+				})
 			})
 			kit.BindTouchClick(c, titleBtn, func() {
 				catID := Categories[s.Nav.Selected].ID
@@ -789,15 +826,11 @@ func (s *Controller) renderInWindowHeader(c *ui.Context, col ui.Element, opts in
 			ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(17).FontWeight(600).
 				TextColor(p.Text).SingleLine().Ellipsis("…")
 		}
-		if opts.stacked && !s.Nav.ShowCategories && s.isNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) && len(s.SettingsDeviceTargets(tx)) > 1 {
-			s.RenderSettingsTargetHeaderPill(c, p, tx)
-		} else {
-			kit.SettingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
-				s.Window.InWindowOpen = false
-				s.host.CancelShortcutRecording()
-				s.host.MarkVisibleActiveSessionRead()
-			})
-		}
+		kit.SettingsHeaderActionButton(c, "settings-done", p, tx.SettingsDone()).OnClick(func() {
+			s.Window.InWindowOpen = false
+			s.host.CancelShortcutRecording()
+			s.host.MarkVisibleActiveSessionRead()
+		})
 	})
 }
 

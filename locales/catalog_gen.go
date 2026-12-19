@@ -34466,16 +34466,6 @@ func (msgs Messages) SchedTaskMcpRunDone() string {
 	return Catalog.Format(msgs.locale, "schedTaskMcpRunDone", nil)
 }
 
-// SettingsTargetDeviceLabel says "Target Device"
-// in the language the app shows.
-func SettingsTargetDeviceLabel() string { return In(i18n.Locale()).SettingsTargetDeviceLabel() }
-
-// SettingsTargetDeviceLabel says "Target Device"
-// in the language of msgs.
-func (msgs Messages) SettingsTargetDeviceLabel() string {
-	return Catalog.Format(msgs.locale, "settingsTargetDeviceLabel", nil)
-}
-
 // SettingsTargetThisMac says "This Mac"
 // in the language the app shows.
 func SettingsTargetThisMac() string { return In(i18n.Locale()).SettingsTargetThisMac() }
@@ -34516,18 +34506,6 @@ func SettingsTargetNoRemoteConnected() string {
 // in the language of msgs.
 func (msgs Messages) SettingsTargetNoRemoteConnected() string {
 	return Catalog.Format(msgs.locale, "settingsTargetNoRemoteConnected", nil)
-}
-
-// SettingsTargetOfflineBanner says "{device} is offline. Reconnect to view or change its settings."
-// in the language the app shows.
-func SettingsTargetOfflineBanner(device string) string {
-	return In(i18n.Locale()).SettingsTargetOfflineBanner(device)
-}
-
-// SettingsTargetOfflineBanner says "{device} is offline. Reconnect to view or change its settings."
-// in the language of msgs.
-func (msgs Messages) SettingsTargetOfflineBanner(device string) string {
-	return Catalog.Format(msgs.locale, "settingsTargetOfflineBanner", map[string]any{"device": device})
 }
 
 // SettingsTargetLocalMacOnly says "Requires operating on {device} directly"
@@ -41102,6 +41080,18 @@ func DevicesSettingsOf(device string) string { return In(i18n.Locale()).DevicesS
 // in the language of msgs.
 func (msgs Messages) DevicesSettingsOf(device string) string {
 	return Catalog.Format(msgs.locale, "devicesSettingsOf", map[string]any{"device": device})
+}
+
+// DevicesSettingsWhenOnline says "These open when {device} is online."
+// in the language the app shows.
+func DevicesSettingsWhenOnline(device string) string {
+	return In(i18n.Locale()).DevicesSettingsWhenOnline(device)
+}
+
+// DevicesSettingsWhenOnline says "These open when {device} is online."
+// in the language of msgs.
+func (msgs Messages) DevicesSettingsWhenOnline(device string) string {
+	return Catalog.Format(msgs.locale, "devicesSettingsWhenOnline", map[string]any{"device": device})
 }
 
 // DevicesConnectionDetails says "Connection Details"

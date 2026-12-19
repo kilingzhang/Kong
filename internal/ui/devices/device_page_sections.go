@@ -202,10 +202,20 @@ func (d *Controller) renderDeviceChats(c *ui.Context, p kit.Palette, card ui.Col
 	})
 }
 
-// renderDeviceSettingsLinks opens the device's own settings pages.
-func (d *Controller) renderDeviceSettingsLinks(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, item deviceItem) {
+// renderDeviceSettingsLinks opens the device's own settings pages; they
+// open only while the device is online, since they are read from it.
+func (d *Controller) renderDeviceSettingsLinks(c *ui.Context, p kit.Palette, card ui.Color, tx locales.Messages, item deviceItem, online bool) {
 	kit.SettingsHeading(c, p, tx.DevicesSettingsOf(item.name))
 	kit.SettingsCard(c, card, func() {
+		link := func(key, title, detail string, open func()) {
+			if online {
+				kit.SettingsDrillRow(c, key, p, title, detail, "", open)
+				return
+			}
+			muted := p
+			muted.Text = p.Muted
+			kit.SettingsRow(c, muted, title, detail, nil)
+		}
 		links := []struct{ cat, title string }{
 			{"agents", tx.CatAgents()},
 			{"tools", tx.CatTools()},
@@ -216,17 +226,20 @@ func (d *Controller) renderDeviceSettingsLinks(c *ui.Context, p kit.Palette, car
 				kit.SettingsRule(c, p)
 			}
 			cat := l.cat
-			kit.SettingsDrillRow(c, "device-settings-"+cat+"-"+item.id, p, l.title, "", "", func() {
+			link("device-settings-"+cat+"-"+item.id, l.title, "", func() {
 				d.host.OpenDeviceSettingsForHost(item.server, cat)
 			})
 		}
 		if !item.self && d.host.TargetSupportsRemoteDesktop(item.server) {
 			kit.SettingsRule(c, p)
-			kit.SettingsDrillRow(c, "device-settings-sharing-"+item.id, p, tx.DevicesSharing(), tx.DevicesSharedDesktopDesc(), "", func() {
+			link("device-settings-sharing-"+item.id, tx.DevicesSharing(), tx.DevicesSharedDesktopDesc(), func() {
 				d.host.NavigateSettingsSubpage(DevicePageSubpage(item.id) + deviceSharingPage)
 			})
 		}
 	})
+	if !online {
+		kit.SettingsFootnote(c, p, tx.DevicesSettingsWhenOnline(item.name))
+	}
 }
 
 // renderDevicePageFooter is how the device came in, its Connection

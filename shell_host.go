@@ -752,7 +752,6 @@ func (h *shellHost) IsGeneralUpdateSettingsVisible() bool {
 }
 
 func (h *shellHost) NavigateToUpdateSettings() {
-	h.a.settingsCtrl().SelectSettingsTargetDevice(localServerID)
 	h.a.settings.Navigate(settingsui.CategoryIndex("general"))
 	h.a.settings.NavigateSubpage("updates")
 	h.a.shortcutSettingsDidNavigate()

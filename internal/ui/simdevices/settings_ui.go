@@ -161,7 +161,7 @@ func (ctrl *Controller) RenderSourcesSection(c *ui.Context, p kit.Palette, card 
 			item := tgt
 			kit.SettingsRule(c, p)
 			kit.SettingsDrillRow(c, "dev-src-node-"+item.ID, p, item.Label, item.Subtitle, "", func() {
-				ctrl.host.SelectSettingsTargetDevice(item.ID)
+				ctrl.host.OpenMobileDevicesOn(item.ID)
 			})
 		}
 	})

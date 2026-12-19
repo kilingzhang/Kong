@@ -31,7 +31,8 @@ func (a *app) openSettings() {
 		a.invalidateAllWindows()
 		return
 	}
-	if a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed() {
+	wasOpen := a.winLifecycle.settingsWin != nil && !a.winLifecycle.settingsWin.IsDestroyed()
+	if wasOpen {
 		if a.mainWindowFullScreen() && !a.settings.Window.OnFullScreenSpace {
 			// Recreate the window on the active Space.
 			a.winLifecycle.settingsWin.Close()
@@ -43,6 +44,9 @@ func (a *app) openSettings() {
 			}
 			return
 		}
+	}
+	if !wasOpen {
+		a.settingsCtrl().LeaveDevicePath()
 	}
 	w := mygo.NewWindow(a.settingsWindowOptions())
 	a.winLifecycle.settingsWin = w

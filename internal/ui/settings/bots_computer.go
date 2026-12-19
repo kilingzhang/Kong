@@ -28,8 +28,7 @@ type botComputerState struct {
 
 func (s *Controller) openBotComputer() {
 	s.Bots.Computer, s.Bots.Keys = botComputerState{}, botKeysState{}
-	s.targetBotComputer()
-	s.NavigateSubpage(botsComputerPage)
+	s.navigateTo(s.Nav.Selected, botsComputerPage, s.botComputerTarget())
 }
 
 // BotComputerChanged reads a computer again when the page shows it.
@@ -105,17 +104,18 @@ func (s *Controller) botComputerSettings(c *ui.Context, p kit.Palette, card ui.C
 	s.renderBotKeys(c, p, card, tx, target)
 }
 
-// targetBotComputer turns to the primary bot's computer, unless bots live on
-// the one Settings already shows.
-func (s *Controller) targetBotComputer() {
+// botComputerTarget is the primary bot's computer, unless bots live on the
+// one Settings already shows.
+func (s *Controller) botComputerTarget() string {
 	b := s.host.Bots()
 	here := s.EffectiveSettingsTarget()
 	if slices.ContainsFunc(b.All(), func(e agentchat.BotEntry) bool { return e.ServerID == here }) {
-		return
+		return s.Scope.TargetServerID
 	}
 	if e, ok := b.Primary(); ok {
-		s.setSettingsTarget(e.ServerID)
+		return e.ServerID
 	}
+	return s.Scope.TargetServerID
 }
 
 // botAccessRow is how bots may use this computer.

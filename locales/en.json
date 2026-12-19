@@ -6669,19 +6669,10 @@
   "schedTaskMcpDeleteDone": "Deleted scheduled task",
   "schedTaskMcpRunRunning": "Running scheduled task",
   "schedTaskMcpRunDone": "Triggered scheduled task",
-  "settingsTargetDeviceLabel": "Target Device",
   "settingsTargetThisMac": "This Mac",
   "settingsTargetOfflineBadge": "Offline",
   "settingsTargetOnlineBadge": "Online",
   "settingsTargetNoRemoteConnected": "Connect a Mac under Devices & Network to configure it here.",
-  "settingsTargetOfflineBanner": "{device} is offline. Reconnect to view or change its settings.",
-  "@settingsTargetOfflineBanner": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
   "settingsTargetLocalMacOnly": "Requires operating on {device} directly",
   "@settingsTargetLocalMacOnly": {
     "placeholders": {
@@ -7697,6 +7688,8 @@
   "devicesNoChats": "No chats yet.",
   "devicesSettingsOf": "{device}'s settings",
   "@devicesSettingsOf": {"placeholders": {"device": {"type": "String"}}},
+  "devicesSettingsWhenOnline": "These open when {device} is online.",
+  "@devicesSettingsWhenOnline": {"placeholders": {"device": {"type": "String"}}},
   "devicesConnectionDetails": "Connection Details",
   "devicesRemoveNamed": "Remove {device}…",
   "@devicesRemoveNamed": {"placeholders": {"device": {"type": "String"}}},

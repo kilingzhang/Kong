@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"kong/internal/agentproto"
 	"kong/internal/client/agentchat"
 	"kong/internal/client/gateway"
@@ -168,43 +170,122 @@ func (s *Controller) MirrorRemoteExternalCLIBinary(serverID string, bin agentpro
 	rt.ExtBin.ExtBinariesServerLoaded[sid] = true
 }
 
-func (s *Controller) SelectSettingsTargetDevice(targetID string) {
-	if targetID == "" {
-		targetID = kit.LocalServerID
+// settingsTargetKey is how the scope keeps a target: empty for this
+// device's settings.
+func settingsTargetKey(target string) string {
+	target = strings.TrimSpace(target)
+	if strings.EqualFold(target, kit.LocalServerID) {
+		return ""
 	}
-	if s.Scope.TargetServerID == targetID {
-		s.Scope.HeaderTargetMenuOpen = false
+	return target
+}
+
+func (s *Controller) setSettingsTarget(target string) {
+	target = settingsTargetKey(target)
+	if s.Scope.TargetServerID == target {
 		return
 	}
-	s.setSettingsTarget(targetID)
-	s.Scope.HeaderTargetMenuOpen = false
+	s.Scope.TargetServerID = target
 	s.ClearTransientDialogs()
 	s.host.CancelShortcutRecording()
-	if targetID != kit.LocalServerID && s.Nav.Subpage == "creative_workshop" {
-		s.Nav.Subpage = ""
+}
+
+// otherDeviceTarget is the device whose page opened the current page, when
+// it is not this device.
+func (s *Controller) otherDeviceTarget() (string, bool) {
+	if s.Scope.TargetServerID == "" || s.Nav.Subpage == botsComputerPage {
+		return "", false
 	}
+	target := s.EffectiveSettingsTarget()
+	return target, target != kit.LocalServerID
+}
+
+// shownOtherDevice is the device whose settings the page shows when it is
+// not this device: one whose page opened it, or on a phone the computer
+// the phone goes through, whose agents and tools these are.
+func (s *Controller) shownOtherDevice() (string, bool) {
+	if target, ok := s.otherDeviceTarget(); ok {
+		return target, true
+	}
+	if s.host.PlatformDesktop() || s.Nav.Subpage == botsComputerPage ||
+		!s.isNodeScopedPage(Categories[s.Nav.Selected].ID, s.Nav.Subpage) {
+		return "", false
+	}
+	target := s.EffectiveSettingsTarget()
+	if target == kit.LocalServerID && !s.host.HasIngressGatewayTarget() {
+		return "", false
+	}
+	return target, true
+}
+
+// highlightedCategory is the sidebar's selected row: Devices for another
+// device's page, since that is where the path starts.
+func (s *Controller) highlightedCategory() int {
+	if _, ok := s.otherDeviceTarget(); ok {
+		return CategoryIndex("devices")
+	}
+	return s.Nav.Selected
+}
+
+// deviceName is a device's name as its page shows it.
+func (s *Controller) deviceName(tx locales.Messages, serverID string) string {
+	if name := s.host.DevicesPageTitle(tx, devicePagePrefix+kit.NormalizeServerID(serverID)); name != "" && name != tx.DevicesUnnamed() {
+		return name
+	}
+	return s.SettingsTargetLabel(tx, serverID)
+}
+
+// deviceDotColor is a device's status dot: green online, amber connecting,
+// grey otherwise.
+func (s *Controller) deviceDotColor(p kit.Palette, serverID string) ui.Color {
+	var connected, connecting bool
+	if kit.NormalizeServerID(serverID) == kit.LocalServerID {
+		connected, connecting = s.host.LocalServerConnStatus()
+	} else {
+		_, connected, connecting = s.host.RemoteConnStatus(serverID)
+	}
+	switch {
+	case connected:
+		return p.Success
+	case connecting:
+		return p.Warning
+	}
+	return p.Muted.Alpha(.45)
+}
+
+// openDevicePage goes to a device's page under this device's Devices.
+func (s *Controller) openDevicePage(serverID string) {
+	s.navigateTo(CategoryIndex("devices"), devicePagePrefix+kit.NormalizeServerID(serverID), "")
+	s.Nav.ShowCategories = false
 	s.RefreshActiveSettingsTargetData(false)
-	s.host.InvalidateAllWindows()
 }
 
-func (s *Controller) setSettingsTarget(serverID string) {
-	if s.Scope.TargetServerID != serverID {
-		s.Scope.TargetServerID = serverID
-		s.Scope.TargetRevision++
-	}
+// OpenDeviceSettingsForHost opens Settings on a category of a device: this
+// device's for an empty or local serverID, otherwise that device's, with
+// the path Devices › {device} › {category} in the header.
+func (s *Controller) OpenDeviceSettingsForHost(serverID, categoryID string) {
+	s.OpenDeviceSettingsSubpage(serverID, categoryID, "")
 }
 
-func (s *Controller) OpenDeviceSettingsForHost(serverID string, categoryID string) {
-	if serverID != "" {
-		s.setSettingsTarget(serverID)
-	}
+// OpenDeviceSettingsSubpage is OpenDeviceSettingsForHost for a page of the
+// category.
+func (s *Controller) OpenDeviceSettingsSubpage(serverID, categoryID, subpage string) {
+	s.host.OpenSettings()
 	if categoryID != "" {
-		s.Navigate(CategoryIndex(categoryID))
+		s.navigateTo(CategoryIndex(categoryID), subpage, serverID)
 		s.Nav.ShowCategories = false
 	}
-	s.Scope.HeaderTargetMenuOpen = false
 	s.RefreshActiveSettingsTargetData(true)
 	s.host.InvalidateAllWindows()
+}
+
+// LeaveDevicePath is Settings being opened again: a page of another device
+// gives way to that device's page, so Settings opened from the sidebar or
+// the menu are this device's.
+func (s *Controller) LeaveDevicePath() {
+	if target, ok := s.otherDeviceTarget(); ok {
+		s.openDevicePage(target)
+	}
 }
 
 func (s *Controller) RefreshActiveSettingsTargetData(force bool) {

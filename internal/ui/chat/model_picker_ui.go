@@ -97,7 +97,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 					a.Host.TouchHapticSelection(c)
 					*st.Open = false
 					*st.ListOpen = false
-					a.Host.OpenDeviceSettingsForHost(popSID, "integrations")
+					a.Host.OpenDeviceSettingsForHost(popSID, "agents")
 				})
 			})
 		})
@@ -139,7 +139,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 					a.Host.TouchHapticSelection(c)
 					*st.Open = false
 					*st.ListOpen = false
-					a.Host.OpenDeviceSettingsForHost(popSID, "integrations")
+					a.Host.OpenDeviceSettingsForHost(popSID, "agents")
 				})
 			})
 		})
@@ -162,7 +162,7 @@ func (a *Controller) renderModelPickerEmptyState(c *ui.Context, fc *modelEffortF
 					a.Host.TouchHapticSelection(c)
 					*st.Open = false
 					*st.ListOpen = false
-					a.Host.OpenDeviceSettingsForHost(popSID, "integrations")
+					a.Host.OpenDeviceSettingsForHost(popSID, "agents")
 				})
 			})
 			return

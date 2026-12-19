@@ -129,5 +129,6 @@ type Host interface {
 	NavigateSettingsSubpage(subpage string)
 	OpenSettingsCategory(catID string)
 	SettingsDeviceTargets(tx locales.Messages) []SettingsDeviceTarget
-	SelectSettingsTargetDevice(targetID string)
+	// OpenMobileDevicesOn opens Tools › Mobile Devices of a device.
+	OpenMobileDevicesOn(serverID string)
 }

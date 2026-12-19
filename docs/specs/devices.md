@@ -1,6 +1,6 @@
 # Devices: One List, One Rule
 
-- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 10 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
+- **Status**: Round 1 (one list, one rule) built on `main` 2026-12-19, not released. Round 2 (asking to join, device pages, one chat chip, the Network page, Groups 7 to 15) in progress: Groups 7 to 11 built 2026-12-19. Replaces the trust part of device introduction: pairing credentials and their kinds, per-device grants, the Tailscale command trust list, Remote Desktop's own pairing stage, and the Devices & Network settings layout.
 - **Domain**: Which devices are the user's, how a device is added and removed, what a device may do on another, and how the Devices settings present it on macOS, Windows, and iOS.
 - **Product link**: "another device you own" in [PRODUCT.md](../../PRODUCT.md): tasks run on any of the user's devices, and coordinating several Macs and phones must not feel disjointed.
 - **Related Specs**: [mesh-network.md](mesh-network.md) (identity, links, roads), [remote-desktop-and-permissions.md](remote-desktop-and-permissions.md) (section 5 is replaced by this spec), [mobile-experience.md](mobile-experience.md), [bots.md](bots.md)
@@ -178,6 +178,14 @@ The arrows button keeps its dot: green when your devices are online, amber when 
 ### 3.9 Another device's settings
 
 There is no device switcher in Settings. Settings opened from the sidebar are this device's; a device page opens a category for that device with the path `Devices / {device} / {category}`, and leaving that path returns to this device. The pages themselves are unchanged.
+
+- The device's step of the path carries its status dot and opens its page; the sidebar marks Devices while the path is shown.
+- Back and forward remember whose page each step was. Up from the category, on the phone's back button too, is the device's page; a category picked in the sidebar is this device's.
+- Settings opened again, from the sidebar, the menu, or the shortcut, show the device's page instead of its category.
+- A device page's settings open only while the device is online, since they are read from it; offline, they are dimmed with "These open when {device} is online."
+- A phone has no agents or tools of its own: those pages are the computer it goes through, under the same path. The phone's header names the device under the page title, or on the back button at the category.
+- Bots › Computer is one computer's page; its title is that computer's name.
+- Opening another device's settings from a chat (the model picker, a scheduled task) uses the same path.
 
 ### 3.10 Phone
 

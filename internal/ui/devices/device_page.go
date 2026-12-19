@@ -381,7 +381,7 @@ func (d *Controller) renderDeviceSubpage(c *ui.Context, p kit.Palette, card ui.C
 		view := d.buildDeviceNodeView(tx, item.server)
 		d.renderDeviceAttributes(c, p, card, tx, view)
 		d.renderDeviceChats(c, p, card, tx, item)
-		d.renderDeviceSettingsLinks(c, p, card, tx, item)
+		d.renderDeviceSettingsLinks(c, p, card, tx, item, item.self || st.online)
 	}
 	d.renderDevicePageFooter(c, p, card, tx, item)
 }
