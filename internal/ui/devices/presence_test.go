@@ -143,7 +143,7 @@ func TestOfflineBannerNamesTheDeviceAndOpensItsPage(t *testing.T) {
 			tx := locales.In(lang)
 			p := kit.Colors(dark)
 			for state, want := range map[kongproto.NodePresenceState]string{
-				"":                              tx.ChatHostOfflineBannerFmt("studio-mac"),
+				"":                             tx.ChatHostOfflineBannerFmt("studio-mac"),
 				kongproto.NodePresenceSleeping: tx.ChatHostSleepingBannerFmt("studio-mac"),
 				kongproto.NodePresenceStopped:  tx.ChatHostStoppedBannerFmt("studio-mac"),
 			} {
