@@ -204,6 +204,7 @@ func (s *Service) beginTurnTracking(
 	}
 	s.sched.schedMu.Unlock()
 	s.noteBotTurnBegins(sessionID, prompt, direction.origin)
+	s.noteAskTurnStarted(sessionID, direction.origin, direction.refs)
 }
 
 // setTurnTrackingSelection keeps the active turn's profile aligned with a
@@ -315,7 +316,7 @@ func (s *Service) sessionHasDelegatedWake(sessionID string) bool {
 			}
 		}
 	}
-	return s.hasPendingWakeChildren(sessionID)
+	return s.hasPendingWakeChildren(sessionID) || s.hasPendingAsks(sessionID)
 }
 
 // evaluateSchedulerApproval runs HookChain.RunOnApprovalRequest synchronously before enqueueing pendingReqs.

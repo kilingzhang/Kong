@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -358,10 +359,22 @@ func TestThePersonSpeakingDuringATurnReachesTheMember(t *testing.T) {
 	if _, ok := h.next(); ok {
 		t.Fatal("more than one wake for one message")
 	}
+	h.mu.Lock()
+	renewed := slices.Clone(h.renewed)
+	h.mu.Unlock()
+	if len(renewed) != 0 {
+		t.Fatalf("asks renewed before the member heard the person: %q", renewed)
+	}
 	var brief string
 	turn(t, h, m, "s1", func(b string) { brief = b }, "completed", "Hurrying")
 	if !strings.Contains(brief, "Please hurry") {
 		t.Fatalf("the next turn does not show the message:\n%s", brief)
+	}
+	h.mu.Lock()
+	renewed = slices.Clone(h.renewed)
+	h.mu.Unlock()
+	if !slices.Equal(renewed, []string{"s1"}) {
+		t.Fatalf("hearing the person should renew the member's asks once, got %q", renewed)
 	}
 	var replies []string
 	d, _ := m.Delta(room.ID, 0, 0)

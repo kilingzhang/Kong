@@ -759,6 +759,7 @@ func (s *Service) archiveSession(ctx context.Context, sessionID string, notify b
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	s.clearActiveTurn(sessionID)
 	s.clearTurnCycleStartedAt(sessionID)
+	s.asksSessionGone(sessionID, "its session was archived")
 	s.StopSessionServicesForSession(ctx, sessionID)
 	s.closeLiveProviderSession(sessionID)
 	s.takeTurnTracking(sessionID)

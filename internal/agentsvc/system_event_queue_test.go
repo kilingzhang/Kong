@@ -301,17 +301,25 @@ func TestSystemEventBatchDrainAndRestore(t *testing.T) {
 			return drv.activeSessions[parent.ID] != nil
 		}, "parent turn did not start")
 
+		// Wake watchers (a bot's sessions report back this way); asks are
+		// grouped by the asking turn instead (TestAsksSentTogetherWakeOnce).
 		var childIDs []string
 		for _, title := range []string{"Child 1", "Child 2", "Child 3"} {
-			raw, err := svc.HandleSessionStartMCP(context.Background(), parent.ID, json.RawMessage(`{"title":"`+title+`","prompt":"Work","wake_when_done":true}`))
+			child, _, err := svc.CreateSessionWithOptions(agentproto.CreateSessionOptions{
+				ProjectID: proj.ID,
+				Title:     title,
+				Engine:    agentproto.EngineClaude,
+				Model:     "claude-sonnet-4-5",
+				Lineage:   &agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: parent.ID, WakeParentSessionID: parent.ID},
+			})
 			if err != nil {
-				t.Fatalf("HandleSessionStartMCP %s: %v", title, err)
+				t.Fatalf("CreateSession %s: %v", title, err)
 			}
-			var started struct {
-				SessionID string `json:"session_id"`
+			svc.registerSessionWakeOnDone(child.ID, parent.ID, title)
+			if _, _, err := svc.StartTurnWithOptions(context.Background(), child.ID, "Work", agentproto.TurnOptions{SkipTranslation: true}); err != nil {
+				t.Fatalf("StartTurn %s: %v", title, err)
 			}
-			_ = json.Unmarshal(raw, &started)
-			childIDs = append(childIDs, started.SessionID)
+			childIDs = append(childIDs, child.ID)
 		}
 
 		waitUntilWake(t, 2*time.Second, func() bool {

@@ -1,6 +1,6 @@
 # Hive (agents working together)
 
-- **Status**: Being built (2026-12-19). Groups 1 (records and the task list), 2 (the organizer), and 3 (tools, `kong room`, and the `agent.room.*` calls) are on `main`: an agent can open a room with members on its own computer, sharing one folder. Groups 4 to 11 are not built yet: no own copies, no members on other computers, and nothing in the app's interface yet. Once built, it replaces Swarm (`internal/agentsvc/sched/swarm`) completely; section 11 lists what is deleted.
+- **Status**: Being built (2026-12-19). Groups 1 (records and the task list), 2 (the organizer), 3 (tools, `kong room`, and the `agent.room.*` calls), and 4 (asking) are on `main`: an agent can open a room with members on its own computer, sharing one folder, and any root session or member can ask another session and be woken with the answer. Have another agent check exists as the `agent.session.check` call, without its menu yet. Groups 5 to 11 are not built yet: no own copies, no members on other computers, and nothing in the app's interface yet. Once built, it replaces Swarm (`internal/agentsvc/sched/swarm`) completely; section 11 lists what is deleted.
 - **Domain**: How agent sessions of any engine, on any of the user's computers, ask each other for help and do one job together from a shared task list, with Kong's own code keeping the work moving and the user in charge.
 - **Product link**: [PRODUCT.md](../../PRODUCT.md) section 1 ("Kong breaks it down, delegates the work to the best-suited machines and models on hand, and drives it forward autonomously"), core scenarios 1 and 4, and core problems 1, 2, and 4.
 - **Related Specs**: [scheduling-and-sessions.md](scheduling-and-sessions.md), [worktrees.md](worktrees.md), [remote-attached-workspaces.md](remote-attached-workspaces.md), [mesh-network.md](mesh-network.md), [devices.md](devices.md), [bots.md](bots.md), [mobile-experience.md](mobile-experience.md)
@@ -173,7 +173,9 @@ Rooms and their member sessions survive a Kong restart. The organizer rebuilds e
 - **Every ask gets a result**: an answer, a failure with its reason, a withdrawal, or "out of reach" (4.9). None is lost silently. An answer longer than 4,000 characters is cut with a note on how to read the rest (`session_read`).
 - **Messages lead with the point**: every ask, answer, and room message puts its conclusion in the first line, and Kong shows that line as its summary.
 - **Have another agent check**: the menu of an agent's last reply offers **Have another agent check**. The person picks an agent, by default one on a different engine. The session asks that agent to check its reply, and when the answer comes back it tells the person what the other agent found and what it makes of it.
-- **Who can ask**: root sessions and room members. Side chats keep their read-only session tools.
+- **An answer is final**: an answerer that is still waiting for answers of its own does not answer yet; the turn that brings them back answers instead. Once it has answered, it asks nothing more for that request until the person speaks to it.
+- **Who can ask**: root sessions and room members. Side chats keep their read-only session tools. A Bot's sessions report back to the Bot as before ([bots.md](bots.md)).
+- **A new request**: the person's message in a session's chat, or in a room the session is a member of, starts a new request with its own 20 asks.
 
 ## 6. Tools and commands
 
@@ -247,16 +249,17 @@ A room is its records, in order. Its state is worked out from them by fixed rule
 - `kong.db` tables `rooms` (one row per room: project, title, state, times) and `room_records` (room, sequence, time, author, kind, body as JSON). A batch of records is one transaction.
 - Files the person attaches are stored under `<StateDir>/rooms/<id>/files/` on the project's computer and travel to a member's computer with the wake that mentions them. Images go as image input to engines that take images.
 - Each member's last-read position is stored with the room (`room_reads`) and only moves forward.
+- Open asks, answers not yet brought back, and each session's remaining asks are kept in this computer's `configs` table (`agent.asks`), so a restart loses none of them. After a restart, an ask whose message was never read fails, and an answerer the restart stopped gets the same 15 seconds as any interrupted session to start again before its ask fails.
 
 ### 8.3 Wire
 
 - `agentproto`: `Room`, `RoomRecord` (with one body per kind), `RoomTask`, `RoomMember`, `RoomDelta`, and the lineage kind `room_member` in place of `swarm_child`.
-- `kongd`: `agent.room.list`, `agent.room.open`, `agent.room.say`, `agent.room.task` (add, assign, answer), `agent.room.members` (invite, remove), `agent.room.pause`, `agent.room.resume`, `agent.room.end`, and `agent.room.delta` (records after a position, at most 32 KiB per frame).
+- `kongd`: `agent.room.list`, `agent.room.open`, `agent.room.say`, `agent.room.task` (add, assign, answer), `agent.room.members` (invite, remove), `agent.room.pause`, `agent.room.resume`, `agent.room.end`, and `agent.room.delta` (records after a position, at most 32 KiB per frame); `agent.session.check` (Have another agent check: the session, and optionally the agent and model to check with).
 
 ## 9. Code ownership (planned)
 
 - **Records, rules, organizer**: `internal/agentsvc/sched/room`, a scheduler module at Swarm's place in the hook order (Goal 10, Room 20, Orchestrator 30), with the turn hooks and idle observer Swarm uses now.
-- **Asks**: `internal/agentsvc/session_capabilities.go` and `internal/agentsvc/ctrlmcp/session_policy.go` (`wake_when_done` on `session_send`, the ask tree and its limits).
+- **Asks**: `internal/agentsvc/asks.go` (the ask tree, its limits, answers, and Have another agent check), called from `session_capabilities.go`; the tool text in `internal/agentsvc/ctrlmcp/session_policy.go`.
 - **Copies and merging**: `internal/agentsvc/worktree` (room branch, member copies, commit and merge on done).
 - **Tools**: `internal/agentsvc/ctrlmcp`; the CLI in `internal/servercli`.
 - **RPC**: `internal/kongd`.

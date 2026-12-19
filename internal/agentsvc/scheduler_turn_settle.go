@@ -551,7 +551,13 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		go s.restoreCompactedDeveloperContext(sessionID, sess.ActiveNativeThreadID(), restoreItems)
 	}
 	s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
-	s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.AssistantText)
+	s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.lastMessage())
+}
+
+// lastMessage is what a turn said last: its final reply, or all it said
+// when it ended without one.
+func (o TurnOutcome) lastMessage() string {
+	return firstNonEmptyString(strings.TrimSpace(o.AssistantItemText), o.AssistantText)
 }
 
 func (o TurnOutcome) completed() bool {
@@ -570,7 +576,7 @@ func (s *Service) releaseSettledTurn(sessionID, threadID string, epoch uint64, o
 		s.drainNextQueuedTurn(sessionID)
 		return true
 	}
-	s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.AssistantText)
+	s.triggerSessionWakeOnDone(sessionID, outcome.Status, outcome.lastMessage())
 	if len(restore) > 0 {
 		go s.restoreCompactedDeveloperContext(sessionID, threadID, restore)
 	}

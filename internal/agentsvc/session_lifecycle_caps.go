@@ -431,9 +431,11 @@ func (s *Service) triggerSessionWakeOnDone(childSessionID, status, summaryText s
 		return
 	}
 	normStatus := normalizeWakeStatus(status)
+	s.deliverAskAnswers(cid) // the turn that asked has ended
 	if normStatus == "completed" && (s.hasActiveOrStartingTurn(cid) || s.hasHeldTurnCompletion(cid) || s.hasBackgroundWorkForSession(cid, time.Now()) || s.botWorkWaits(cid)) {
 		return
 	}
+	s.noteAskSessionIdle(cid, normStatus, summaryText)
 	target, claimed := s.claimSessionWakeTarget(cid)
 	if !claimed {
 		return
@@ -553,6 +555,7 @@ func (s *Service) ReconcilePendingSessionWakes() {
 			s.scheduleRestartInterruptedWake(sess.ID, pid)
 		}
 	}
+	s.reconcileAsks()
 }
 
 func (s *Service) scheduleRestartInterruptedWake(childID, parentID string) {

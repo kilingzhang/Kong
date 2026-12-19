@@ -104,6 +104,7 @@ var methodTable = []MethodSpec{
 	{Name: "agent.services.stop", Lane: LaneNormal, Deadline: 30 * time.Second, Ordered: true, Description: "Stop one detached session service by id or name."},
 	{Name: "agent.session.archive", Lane: LaneNormal, Description: "Archive a Codex session and clear active subscriptions."},
 	{Name: "agent.session.attach", Lane: LaneNormal, Deadline: 20 * time.Second, Idempotent: true, Description: "Subscribe this connection to live events for a session and optionally hydrate turn history."},
+	{Name: "agent.session.check", Lane: LaneNormal, Deadline: 30 * time.Second, Description: "Have another agent check a session's last reply; the session tells the person what it found."},
 	{Name: "agent.session.compact", Lane: LaneBulk},
 	{Name: "agent.session.create", Lane: LaneInteractive, Deadline: 30 * time.Second, Description: "Create a new Codex session inside a registered project."},
 	{Name: "agent.session.delete", Lane: LaneNormal, Deadline: 30 * time.Second},

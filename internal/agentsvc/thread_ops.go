@@ -307,6 +307,7 @@ func (s *Service) DeleteSessionWithOptions(ctx context.Context, sessionID string
 	s.clearSessionWarnings(sessionID)
 	s.clearSessionStreamState(sessionID)
 	s.clearSessionWakeWatcher(sessionID)
+	s.asksSessionGone(sessionID, "its session was deleted")
 	s.deletePersistedSchedulerEvents(sessionID)
 	s.cleanupSessionMediaDir(sessionID)
 	s.ClearMcpAppModelContext(sessionID)

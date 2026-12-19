@@ -220,6 +220,7 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, pla
 	lr.inTurn[member] = true
 	lr.heard[member] = lr.toHear[member]
 	lr.toHear[member] = false
+	heard := lr.heard[member]
 	var unread []agentproto.RoomRecord
 	if rows, err := m.db.LoadRoomRecords(roomID, lr.reads[member], 0); err == nil {
 		for _, row := range rows {
@@ -237,6 +238,10 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentproto.Session, pla
 	m.mu.Unlock()
 	if save != nil {
 		_ = m.db.SaveRoomReads(roomID, save)
+	}
+	// The person spoke: what the member asks now belongs to a new request.
+	if r, ok := m.host.(interface{ RenewAsks(string) }); ok && heard {
+		r.RenewAsks(s.ID)
 	}
 	if plan != nil && text != "" {
 		plan.UserTurnContext = append(plan.UserTurnContext, text)

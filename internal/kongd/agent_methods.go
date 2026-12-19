@@ -98,6 +98,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, caller *clientState, m
 			return s.dispatchAgentRoomMethod(ctx, method, payload)
 		},
 		func() (json.RawMessage, *kongproto.APIError) {
+			return s.dispatchAgentAskMethod(ctx, method, payload)
+		},
+		func() (json.RawMessage, *kongproto.APIError) {
 			return s.dispatchAgentMcpAppMethod(ctx, method, payload)
 		},
 	}

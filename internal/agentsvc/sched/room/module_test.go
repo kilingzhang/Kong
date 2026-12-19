@@ -28,6 +28,13 @@ type fakeHost struct {
 	mu       sync.Mutex
 	sessions map[string]*agentproto.Session
 	pending  []fakeWake
+	renewed  []string // sessions whose asks the person's words renewed
+}
+
+func (h *fakeHost) RenewAsks(sessionID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.renewed = append(h.renewed, sessionID)
 }
 
 type fakeWake struct{ sessionID, prompt string }

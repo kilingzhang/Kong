@@ -482,6 +482,7 @@ type crossEngineSteerMockDriver struct {
 	hasBgTasks      bool
 	interruptCalls  int
 	startedPrompts  []string
+	startedSessions []string // the session of each started prompt
 	startedHandoffs []*agentproto.HandoffBundle
 	startedModels   []string
 	activeSessions  map[string]*crossEngineSteerMockSession
@@ -575,6 +576,7 @@ func (s *crossEngineSteerMockSession) StartTurn(_ context.Context, req ProviderT
 
 	s.drv.mu.Lock()
 	s.drv.startedPrompts = append(s.drv.startedPrompts, req.Prompt)
+	s.drv.startedSessions = append(s.drv.startedSessions, s.cfg.SessionID)
 	s.drv.startedHandoffs = append(s.drv.startedHandoffs, req.Handoff)
 	s.drv.startedModels = append(s.drv.startedModels, req.Model)
 	partText := s.drv.onStartEmitPart

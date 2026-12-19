@@ -351,7 +351,7 @@ func (s *Service) drainPendingSystemEvents(sessionID string, sess agentproto.Ses
 	return false, nil
 }
 
-func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentproto.Session, targetID, prompt string, priority bool) (json.RawMessage, error) {
+func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentproto.Session, targetID, prompt string, priority bool, askID string) (json.RawMessage, error) {
 	sentPrompt := strings.TrimSpace(prompt)
 	if sentPrompt == "" {
 		return nil, errors.New("prompt is required when action is \"message\"")
@@ -363,6 +363,7 @@ func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentpr
 			Title:           firstNonEmptyString(strings.TrimSpace(caller.Title), caller.ID),
 			SourceSessionID: caller.ID,
 			Detail:          strings.TrimSpace(caller.Title),
+			Ref:             askID,
 			Body:            sentPrompt,
 		})
 	}
@@ -373,13 +374,17 @@ func (s *Service) deliverSessionSendMessage(ctx context.Context, caller *agentpr
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(map[string]any{
+		out := map[string]any{
 			"session_id": targetID,
 			"action":     "message",
 			"dispatched": dispatched,
 			"turn_id":    turnID,
 			"queue_len":  pendingCount,
-		})
+		}
+		if askID != "" {
+			out["wake_when_done"] = true
+		}
+		return json.Marshal(out)
 	}
 	res, err := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
 		SessionID:       targetID,

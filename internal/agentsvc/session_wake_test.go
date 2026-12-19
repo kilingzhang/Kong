@@ -129,9 +129,8 @@ func TestSessionWakeNormalSettlementSkipsTranslationAndWaitsForChildQueue(t *tes
 			ps := drv.activeSessions[parent.ID]
 			prompts := slices.Clone(drv.startedPrompts)
 			drv.mu.Unlock()
-			c, _, ok := svc.FindSession(child.ID)
-			return ps != nil && len(prompts) >= 2 && ok && c.Lineage.WakeParentSessionID == ""
-		}, "parent did not receive session_wake or WakeParentSessionID was not cleared")
+			return ps != nil && len(prompts) >= 2 && askFor(svc, child.ID) == nil
+		}, "parent did not receive the answer")
 
 		if translatedCalls.Load() != 0 {
 			t.Fatalf("expected SkipTranslation=true on session_wake, transform called %d times", translatedCalls.Load())
@@ -187,8 +186,8 @@ func TestSessionWakeNormalSettlementSkipsTranslationAndWaitsForChildQueue(t *tes
 			return len(drv.startedPrompts) >= 2 && drv.activeSessions[parent.ID] == nil
 		}, "expected child turn 2 to drain without waking parent yet")
 
-		if cur, _, ok := svc.FindSession(child.ID); !ok || cur.Lineage.WakeParentSessionID != parent.ID {
-			t.Fatalf("expected WakeParentSessionID preserved while child drains queued turn, got %+v", cur.Lineage)
+		if a := askFor(svc, child.ID); a == nil || a.State != askPending {
+			t.Fatalf("expected the ask to stay open while the child drains its queued turn, got %+v", a)
 		}
 
 		childPS.finishTurn("completed")
@@ -196,14 +195,13 @@ func TestSessionWakeNormalSettlementSkipsTranslationAndWaitsForChildQueue(t *tes
 			drv.mu.Lock()
 			ps := drv.activeSessions[parent.ID]
 			drv.mu.Unlock()
-			c, _, ok := svc.FindSession(child.ID)
-			return ps != nil && ok && c.Lineage.WakeParentSessionID == ""
+			return ps != nil && askFor(svc, child.ID) == nil
 		}, "parent did not wake after child turn 2 settled")
 	})
 }
 
 func TestSessionWakeBusyParentQueueAndCrashRecovery(t *testing.T) {
-	t.Run("persists_watcher_while_queued_on_busy_parent_and_clears_on_drain", func(t *testing.T) {
+	t.Run("holds_the_answer_until_the_asking_turn_ends", func(t *testing.T) {
 		svc, err := New(Options{StateDir: t.TempDir()})
 		if err != nil {
 			t.Fatalf("New: %v", err)
@@ -257,15 +255,14 @@ func TestSessionWakeBusyParentQueueAndCrashRecovery(t *testing.T) {
 		childPS.finishTurn("completed")
 
 		waitUntilWake(t, 2*time.Second, func() bool {
-			return len(svc.PendingSystemEvents(parent.ID)) == 1 && len(svc.QueuedTurns(parent.ID)) == 0
-		}, "expected wake notification in PendingSystemEvents on busy parent")
-
-		childMid, _, ok := svc.FindSession(started.SessionID)
-		if !ok || childMid.Lineage.WakeParentSessionID != parent.ID {
-			t.Fatalf("expected WakeParentSessionID preserved while wake is queued in memory, got %+v", childMid.Lineage)
+			a := askFor(svc, started.SessionID)
+			return a != nil && a.State == askAnswered && !a.Delivered
+		}, "expected the answer to wait for the asking turn")
+		if n := len(svc.PendingSystemEvents(parent.ID)) + len(svc.QueuedTurns(parent.ID)); n != 0 {
+			t.Fatalf("expected nothing queued on the busy asker, got %d", n)
 		}
 		if !svc.sessionHasDelegatedWake(parent.ID) {
-			t.Fatal("expected sessionHasDelegatedWake(parent) == true while wake watcher is pending")
+			t.Fatal("expected sessionHasDelegatedWake(parent) while its answer is on its way")
 		}
 
 		parentPS.finishTurn("completed")
@@ -273,9 +270,8 @@ func TestSessionWakeBusyParentQueueAndCrashRecovery(t *testing.T) {
 			drv.mu.Lock()
 			n := len(drv.startedPrompts)
 			drv.mu.Unlock()
-			c, _, ok := svc.FindSession(started.SessionID)
-			return n >= 3 && ok && c.Lineage.WakeParentSessionID == "" && len(svc.PendingSystemEvents(parent.ID)) == 0 && len(svc.QueuedTurns(parent.ID)) == 0
-		}, "expected queued wake turn to drain and clear WakeParentSessionID")
+			return n >= 3 && askFor(svc, started.SessionID) == nil && len(svc.PendingSystemEvents(parent.ID)) == 0 && len(svc.QueuedTurns(parent.ID)) == 0
+		}, "expected the answer to wake the asker once its turn ended")
 	})
 
 	t.Run("reconciles_settled_child_after_crash_with_persisted_summary", func(t *testing.T) {
@@ -332,8 +328,9 @@ func TestSessionWakeBusyParentQueueAndCrashRecovery(t *testing.T) {
 		childPS.finishTurn("completed")
 
 		waitUntilWake(t, 2*time.Second, func() bool {
-			return len(svc.PendingSystemEvents(parent.ID)) == 1 && len(svc.QueuedTurns(parent.ID)) == 0
-		}, "expected wake notification in PendingSystemEvents before simulated crash")
+			a := askFor(svc, started.SessionID)
+			return a != nil && a.State == askAnswered && !a.Delivered
+		}, "expected the answer held for the busy asker before the simulated crash")
 		_ = svc.Close()
 
 		svc2, err := New(Options{StateDir: stateDir})
@@ -349,9 +346,8 @@ func TestSessionWakeBusyParentQueueAndCrashRecovery(t *testing.T) {
 			drv2.mu.Lock()
 			prompts := slices.Clone(drv2.startedPrompts)
 			drv2.mu.Unlock()
-			c, _, ok := svc2.FindSession(started.SessionID)
-			return len(prompts) == 1 && ok && c.Lineage.WakeParentSessionID == ""
-		}, "expected ReconcilePendingSessionWakes to deliver wake after restart")
+			return len(prompts) == 1 && askFor(svc2, started.SessionID) == nil
+		}, "expected ReconcilePendingSessionWakes to deliver the answer after restart")
 
 		drv2.mu.Lock()
 		gotPrompt := drv2.startedPrompts[0]
@@ -537,7 +533,7 @@ func TestSessionWakeRestartGraceRetriesAndWorktreeFailure(t *testing.T) {
 		}
 	})
 
-	t.Run("fresh_worktree_launch_sets_lineage_and_wakes_parent_on_checkout_failure", func(t *testing.T) {
+	t.Run("fresh_worktree_launch_answers_the_ask_with_the_checkout_failure", func(t *testing.T) {
 		svc := newCheckoutTestService(t)
 		drv := &crossEngineSteerMockDriver{name: agentproto.EngineCodex}
 		svc.RegisterDriver(drv)
@@ -567,16 +563,15 @@ func TestSessionWakeRestartGraceRetriesAndWorktreeFailure(t *testing.T) {
 		}
 		_ = json.Unmarshal(raw, &started)
 
-		if child, _, ok := svc.FindSession(started.SessionID); !ok || child.Lineage.WakeParentSessionID != parent.ID || child.Lineage.SpawnedBySessionID != parent.ID {
-			t.Fatalf("expected WakeParentSessionID and SpawnedBySessionID set immediately at worktree session creation, got %+v", child.Lineage)
+		if child, _, ok := svc.FindSession(started.SessionID); !ok || child.Lineage.WakeParentSessionID != "" || child.Lineage.SpawnedBySessionID != parent.ID {
+			t.Fatalf("expected SpawnedBySessionID set at worktree session creation and no wake watcher, got %+v", child.Lineage)
 		}
 
 		waitUntilWake(t, 3*time.Second, func() bool {
 			drv.mu.Lock()
 			prompts := slices.Clone(drv.startedPrompts)
 			drv.mu.Unlock()
-			c, _, ok := svc.FindSession(started.SessionID)
-			return len(prompts) == 1 && ok && c.Lineage.WakeParentSessionID == ""
+			return len(prompts) == 1 && askFor(svc, started.SessionID) == nil
 		}, "expected parent wake on worktree checkout failure")
 
 		if childAfter, _, ok := svc.FindSession(started.SessionID); !ok || childAfter.Lineage.SpawnedBySessionID != parent.ID {

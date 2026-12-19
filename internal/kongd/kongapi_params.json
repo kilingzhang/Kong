@@ -1752,6 +1752,21 @@
   },
   "type": "object"
  },
+ "agent.session.check": {
+  "properties": {
+   "agent": {
+    "description": "empty: the verifier, on another engine when there is one",
+    "type": "string"
+   },
+   "model": {
+    "type": "string"
+   },
+   "session_id": {
+    "type": "string"
+   }
+  },
+  "type": "object"
+ },
  "agent.session.compact": {
   "properties": {
    "sessionId": {

@@ -398,36 +398,23 @@ func TestSessionCapabilitiesAlignedFeatures(t *testing.T) {
 		t.Fatalf("expected cleared provider thread bindings, got %+v", reloaded)
 	}
 
-	// 7. wake_when_done triggers one-shot parent wakeup when child settles
+	// 7. wake_when_done asks: an ask whose message cannot go out still ends
+	// with one wake that says why.
 	wakeDrv := &crossEngineSteerMockDriver{name: agentproto.EngineCodex}
 	svc.RegisterDriver(wakeDrv)
-	svc.triggerSessionWakeOnDone(gpuStarted.SessionID, "completed", "GPU eval finished with 99.2% accuracy.")
-	wakeDeadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(wakeDeadline) {
+	waitUntilWake(t, 2*time.Second, func() bool {
 		wakeDrv.mu.Lock()
-		n := len(wakeDrv.startedPrompts)
-		wakeDrv.mu.Unlock()
-		childNow, _, ok := svc.FindSession(gpuStarted.SessionID)
-		if n > 0 && ok && childNow.Lineage.WakeParentSessionID == "" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		defer wakeDrv.mu.Unlock()
+		return len(wakeDrv.startedPrompts) == 1 && askFor(svc, gpuStarted.SessionID) == nil
+	}, "expected one wake for the GPU ask")
 	wakeDrv.mu.Lock()
 	wakePrompts := slices.Clone(wakeDrv.startedPrompts)
 	wakeDrv.mu.Unlock()
-	if len(wakePrompts) != 1 || !strings.Contains(wakePrompts[0], "GPU eval finished with 99.2% accuracy.") {
-		t.Fatalf("expected parent wake prompt with child summary, got %v", wakePrompts)
+	if !strings.Contains(wakePrompts[0], "status: failed") || !strings.Contains(wakePrompts[0], "GPU Eval did not answer: its first message did not go out") {
+		t.Fatalf("expected a failed answer from GPU Eval, got %v", wakePrompts)
 	}
-	ps := svc.proposalStore()
-	ps.mu.RLock()
-	_, stillWatched := ps.wakeByChild[gpuStarted.SessionID]
-	ps.mu.RUnlock()
-	if stillWatched {
-		t.Fatal("expected one-shot wake_when_done watcher to be consumed after trigger")
-	}
-	if childNow, _, ok := svc.FindSession(gpuStarted.SessionID); !ok || childNow.Lineage.WakeParentSessionID != "" {
-		t.Fatalf("expected WakeParentSessionID cleared after delivery, got %+v", childNow.Lineage)
+	if childNow, _, ok := svc.FindSession(gpuStarted.SessionID); !ok || childNow.Lineage.WakeParentSessionID != "" || childNow.Lineage.SpawnedBySessionID != rootSess.ID {
+		t.Fatalf("expected an ask, not a wake watcher, got %+v", childNow.Lineage)
 	}
 }
 
@@ -589,7 +576,9 @@ func TestSessionCapabilitiesReadOnlyAndPersistence(t *testing.T) {
 		t.Fatalf("read-only elevation failed: %v", err)
 	}
 
-	// Persist wake_when_done on a child session across service restart.
+	// An ask still open when Kong stops is still open after it starts again.
+	childDrv := &crossEngineSteerMockDriver{name: agentproto.EngineCodex}
+	svc.RegisterDriver(childDrv)
 	childRes, err := svc.HandleSessionStartMCP(context.Background(), roSess.ID, json.RawMessage(`{"title":"Persisted Child","prompt":"Do work","wake_when_done":true}`))
 	if err != nil {
 		t.Fatalf("start child: %v", err)
@@ -598,6 +587,10 @@ func TestSessionCapabilitiesReadOnlyAndPersistence(t *testing.T) {
 		SessionID string `json:"session_id"`
 	}
 	_ = json.Unmarshal(childRes, &startedChild)
+	waitUntilWake(t, 2*time.Second, func() bool {
+		a := askFor(svc, startedChild.SessionID)
+		return a != nil && a.Started
+	}, "the child never read its ask")
 	_ = svc.Close()
 
 	svc2, err := New(Options{StateDir: stateDir})
@@ -615,34 +608,30 @@ func TestSessionCapabilitiesReadOnlyAndPersistence(t *testing.T) {
 		t.Fatalf("expected TLDR fallback prompt preserved on offer launch, got %q", meta.Prompt)
 	}
 
-	// wake_when_done triggers one-shot parent wake after restart and clears WakeParentSessionID,
-	// while preserving SpawnedBySessionID and root capabilities.
+	// The ask outlives the restart: the answer the child gives afterwards
+	// wakes the asker once, and the child keeps its root lineage.
 	wakeDrv2 := &crossEngineSteerMockDriver{name: agentproto.EngineCodex}
 	svc2.RegisterDriver(wakeDrv2)
-	svc2.triggerSessionWakeOnDone(startedChild.SessionID, "completed", "Done after restart")
-	deadline2 := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline2) {
-		wakeDrv2.mu.Lock()
-		n := len(wakeDrv2.startedPrompts)
-		wakeDrv2.mu.Unlock()
-		childAfter, _, ok := svc2.FindSession(startedChild.SessionID)
-		if n > 0 && ok && childAfter.Lineage.WakeParentSessionID == "" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	childAsk := askFor(svc2, startedChild.SessionID)
+	if childAsk == nil || childAsk.Asker != roSess.ID {
+		t.Fatalf("expected the ask to %q to survive the restart, got %+v", startedChild.SessionID, childAsk)
 	}
+	svc2.noteAskTurnStarted(startedChild.SessionID, TurnOriginSystem, []string{childAsk.ID})
+	svc2.triggerSessionWakeOnDone(startedChild.SessionID, "completed", "Done after restart")
+	waitUntilWake(t, 2*time.Second, func() bool {
+		wakeDrv2.mu.Lock()
+		defer wakeDrv2.mu.Unlock()
+		return len(wakeDrv2.startedPrompts) > 0 && askFor(svc2, startedChild.SessionID) == nil
+	}, "expected the asker to be woken with the answer")
 	wakeDrv2.mu.Lock()
 	wakePrompts2 := slices.Clone(wakeDrv2.startedPrompts)
 	wakeDrv2.mu.Unlock()
-	if len(wakePrompts2) != 1 || !strings.Contains(wakePrompts2[0], "Done after restart") {
-		t.Fatalf("expected parent wake after restart, got %v", wakePrompts2)
+	if len(wakePrompts2) != 1 || !strings.Contains(wakePrompts2[0], "Persisted Child answered:\nDone after restart") {
+		t.Fatalf("expected one wake with the answer, got %v", wakePrompts2)
 	}
 	childAfter, _, ok := svc2.FindSession(startedChild.SessionID)
-	if !ok || childAfter.Lineage.WakeParentSessionID != "" {
-		t.Fatalf("expected WakeParentSessionID cleared after trigger, got %+v", childAfter.Lineage)
-	}
-	if childAfter.Lineage.SpawnedBySessionID != roSess.ID || childAfter.Lineage.ParentSessionID != "" || childAfter.Lineage.Kind != agentproto.LineageKindRoot {
-		t.Fatalf("expected SpawnedBySessionID=%q and root lineage preserved, got %+v", roSess.ID, childAfter.Lineage)
+	if !ok || childAfter.Lineage.WakeParentSessionID != "" || childAfter.Lineage.SpawnedBySessionID != roSess.ID || childAfter.Lineage.ParentSessionID != "" || childAfter.Lineage.Kind != agentproto.LineageKindRoot {
+		t.Fatalf("expected SpawnedBySessionID=%q and root lineage, got %+v", roSess.ID, childAfter.Lineage)
 	}
 
 	// session_read summary reports spawned_by_session_id and session_list(linked_to="self") includes fresh-spawned children.

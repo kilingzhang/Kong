@@ -108,6 +108,7 @@ type schedCoordinatorState struct {
 	schedEventsMu               sync.Mutex
 	schedEventsBySess           map[string][]persistedSchedulerEvent
 	proposals                   *sessionProposalStore
+	asks                        askRegistry // docs/specs/hive.md 5
 	triage                      *turnTriageService
 	usageLimitRecovery          *usageLimitRecoveryWorker
 }

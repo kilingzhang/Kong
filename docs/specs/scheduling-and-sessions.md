@@ -37,7 +37,7 @@
 7. **Automated turns and system events**:
    - Turns Kong starts on its own (wakeups, cross-session messages and handoffs, worktree handoffs, scheduler relays, new-thread scheduled runs) carry a `<kong_system_event>` envelope and render as notification rows, never as user bubbles. They skip translation.
    - While the target is busy they wait in `PendingSystemEvents`, separate from the user's `QueuedTurns`, and drain together as one wakeup turn.
-   - `session_start` with `wake_when_done` keeps the watcher in `Lineage.WakeParentSessionID` until the parent's wakeup turn dispatches, including across server restarts (`ReconcilePendingSessionWakes`).
+   - `session_start`, `session_send`, and `session_handoff` with `wake_when_done` from a root session or room member are asks ([hive.md](hive.md) 5): the answer waits until the asking turn ends, asks sent in one turn come back as one wake, and open asks outlive a restart. A bot's sessions report back through the watcher in `Lineage.WakeParentSessionID`, kept until the bot's wakeup turn dispatches, including across server restarts (`ReconcilePendingSessionWakes`).
 8. **Session families**:
    - Root sessions linked by `SpawnedBySessionID`, `ForkedFromID`, or `WakeParentSessionID` group under their top visible ancestor in the sidebar. Manual grouping is stored as ID overrides (`SidebarSessionGroups`) without changing lineage. Settling a parent settles its grouped active children together, with an undo toast.
 9. **Bot chats and bot work** ([bots.md](bots.md)):

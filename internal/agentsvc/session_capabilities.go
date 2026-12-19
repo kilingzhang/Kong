@@ -388,7 +388,7 @@ func enforceWriteModeForStart(caller agentproto.Session, requestedMode string) e
 	return nil
 }
 
-func (s *Service) executeSessionStart(ctx context.Context, callerSessionID string, in sessionStartMCPInput) (agentproto.Session, error) {
+func (s *Service) executeSessionStart(ctx context.Context, callerSessionID string, in sessionStartMCPInput) (_ agentproto.Session, err error) {
 	var caller *agentproto.Session
 	spawnedByID := strings.TrimSpace(callerSessionID)
 	if spawnedByID != "" {
@@ -397,6 +397,18 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			spawnedByID = s.wakeHome(c)
 		}
 	}
+	ask, err := s.sessionStartAsk(caller, in)
+	if err != nil {
+		return agentproto.Session{}, err
+	}
+	if ask != nil {
+		defer func() {
+			if err != nil {
+				s.cancelAsk(ask.ID)
+			}
+		}()
+	}
+	wakeParent := in.WakeWhenDone && spawnedByID != "" && ask == nil
 	projectID := strings.TrimSpace(in.ProjectID)
 	if projectID == "" && caller != nil {
 		projectID = caller.ProjectID
@@ -424,23 +436,9 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		}
 	}
 
-	promptText := strings.TrimSpace(in.Prompt)
-	if bg := strings.TrimSpace(in.Background); bg != "" {
-		promptText = fmt.Sprintf("Background:\n%s\n\nTask:\n%s", bg, promptText)
-	}
-	if promptText != "" && caller != nil && !agentproto.IsSystemEventPrompt(promptText) {
-		promptText = agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
-			Kind:            agentproto.TurnItemSourceSessionHandoff,
-			Status:          agentproto.SubagentStatusCompleted,
-			Title:           firstNonEmptyString(strings.TrimSpace(in.Title), caller.Title),
-			SourceSessionID: caller.ID,
-			Detail:          strings.TrimSpace(caller.Title),
-			Body:            promptText,
-		})
-	}
+	promptText := sessionStartPrompt(in, caller, ask)
 
 	var sess agentproto.Session
-	var err error
 	if strings.EqualFold(strings.TrimSpace(in.Context), "fork") {
 		srcID := strings.TrimSpace(in.SourceSessionID)
 		if srcID == "" || strings.EqualFold(srcID, "self") {
@@ -467,17 +465,24 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			callerBotID = caller.BotID
 		}
 		sess = s.adoptForkedSession(sess, spawnedByID, callerBotID)
+		if ask != nil {
+			s.askTo(ask.ID, sess.ID, sess.Title)
+		}
 		if in.UseWorktree {
-			if in.WakeWhenDone && spawnedByID != "" {
+			if wakeParent {
 				s.registerSessionWakeOnDone(sess.ID, spawnedByID, sess.Title)
 			}
-			return s.launchForkedSessionInWorktree(ctx, sess, in.BranchName, in.SourceBranch, promptText, agentproto.TurnOptions{
+			launched, lErr := s.launchForkedSessionInWorktree(ctx, sess, in.BranchName, in.SourceBranch, promptText, agentproto.TurnOptions{
 				Engine:          engine,
 				Model:           model,
 				ReasoningEffort: effort,
 				RuntimeMode:     runtimeMode,
 				SkipTranslation: true,
 			})
+			if lErr == nil && ask != nil {
+				s.askSent(ask.ID)
+			}
+			return launched, lErr
 		}
 	} else {
 		createOpts := agentproto.CreateSessionOptions{
@@ -495,7 +500,7 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		}
 		if spawnedByID != "" {
 			lin := agentproto.SessionLineage{Kind: agentproto.LineageKindRoot, SpawnedBySessionID: spawnedByID}
-			if in.WakeWhenDone {
+			if wakeParent {
 				lin.WakeParentSessionID = spawnedByID
 			}
 			createOpts.Lineage = &lin
@@ -523,8 +528,13 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 			if lErr != nil {
 				return agentproto.Session{}, lErr
 			}
-			if in.WakeWhenDone && spawnedByID != "" {
+			if wakeParent {
 				s.registerSessionWakeOnDone(launched.ID, spawnedByID, launched.Title)
+			}
+			if ask != nil {
+				s.askTo(ask.ID, launched.ID, launched.Title)
+				s.askSent(ask.ID)
+				s.noteAskSetupEnded(launched.ID)
 			}
 			return launched, nil
 		}
@@ -532,37 +542,87 @@ func (s *Service) executeSessionStart(ctx context.Context, callerSessionID strin
 		if err != nil {
 			return agentproto.Session{}, err
 		}
-	}
-
-	if in.WakeWhenDone && spawnedByID != "" {
-		s.registerSessionWakeOnDone(sess.ID, spawnedByID, sess.Title)
-	}
-	if promptText != "" {
-		if _, enqErr := s.EnqueueTurn(ctx, agentproto.StartTurnOptions{
-			SessionID:       sess.ID,
-			Prompt:          promptText,
-			Engine:          engine,
-			Model:           model,
-			ReasoningEffort: effort,
-			RuntimeMode:     runtimeMode,
-			SkipTranslation: true,
-		}); enqErr != nil {
-			s.diagEvent("agent", "session_start.enqueue_failed", map[string]any{"session_id": sess.ID, "error": enqErr.Error()})
+		if ask != nil {
+			s.askTo(ask.ID, sess.ID, sess.Title)
 		}
 	}
+
+	if wakeParent {
+		s.registerSessionWakeOnDone(sess.ID, spawnedByID, sess.Title)
+	}
+	s.sendFirstPrompt(ctx, agentproto.StartTurnOptions{
+		SessionID:       sess.ID,
+		Prompt:          promptText,
+		Engine:          engine,
+		Model:           model,
+		ReasoningEffort: effort,
+		RuntimeMode:     runtimeMode,
+		SkipTranslation: true,
+	}, ask)
 	if latest, _, ok := s.store.FindSessionAny(sess.ID); ok {
 		return latest, nil
 	}
 	return sess, nil
 }
 
+// sessionStartAsk begins the ask a session_start with wake_when_done makes
+// for a root session or room member; a bot's sessions report back to the bot.
+func (s *Service) sessionStartAsk(caller *agentproto.Session, in sessionStartMCPInput) (*askRecord, error) {
+	if !in.WakeWhenDone || caller == nil || !mayAsk(*caller) {
+		return nil, nil
+	}
+	if strings.TrimSpace(in.Prompt) == "" {
+		return nil, errors.New("wake_when_done needs a prompt: it is what the new session answers")
+	}
+	return s.beginAsk(*caller, false)
+}
+
+// sessionStartPrompt is the first message of a started session: from
+// another session, it says who sent it and which ask it is.
+func sessionStartPrompt(in sessionStartMCPInput, caller *agentproto.Session, ask *askRecord) string {
+	promptText := strings.TrimSpace(in.Prompt)
+	if bg := strings.TrimSpace(in.Background); bg != "" {
+		promptText = fmt.Sprintf("Background:\n%s\n\nTask:\n%s", bg, promptText)
+	}
+	if promptText == "" || caller == nil || agentproto.IsSystemEventPrompt(promptText) {
+		return promptText
+	}
+	return agentproto.FormatSystemEventPrompt(agentproto.SystemEventEnvelope{
+		Kind:            agentproto.TurnItemSourceSessionHandoff,
+		Status:          agentproto.SubagentStatusCompleted,
+		Title:           firstNonEmptyString(strings.TrimSpace(in.Title), caller.Title),
+		SourceSessionID: caller.ID,
+		Detail:          strings.TrimSpace(caller.Title),
+		Ref:             askRef(ask),
+		Body:            promptText,
+	})
+}
+
+// sendFirstPrompt queues a started session's first message. An ask whose
+// message cannot go out fails with the reason.
+func (s *Service) sendFirstPrompt(ctx context.Context, opts agentproto.StartTurnOptions, ask *askRecord) {
+	if opts.Prompt != "" {
+		if _, err := s.EnqueueTurn(ctx, opts); err != nil {
+			s.diagEvent("agent", "session_start.enqueue_failed", map[string]any{"session_id": opts.SessionID, "error": err.Error()})
+			if ask != nil {
+				s.failAsk(ask.ID, "its first message did not go out: "+err.Error())
+			}
+			return
+		}
+	}
+	if ask != nil {
+		s.askSent(ask.ID)
+	}
+}
+
 // HandleSessionSendMCP implements `session_send` / `kong session send`.
 func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
 	var in struct {
-		SessionID string `json:"session_id"`
-		Action    string `json:"action"` // "message" | "stop"
-		Prompt    string `json:"prompt"`
-		Priority  bool   `json:"priority"`
+		SessionID    string `json:"session_id"`
+		Action       string `json:"action"` // "message" | "stop"
+		Prompt       string `json:"prompt"`
+		Priority     bool   `json:"priority"`
+		WakeWhenDone bool   `json:"wake_when_done"`
 	}
 	if err := json.Unmarshal(rawArgs, &in); err != nil {
 		return nil, fmt.Errorf("invalid session_send arguments: %w", err)
@@ -584,6 +644,9 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 		if ownWork {
 			s.consumeSessionWakeWatcher(targetID, s.wakeHome(*caller)) // it knows
 		}
+		if caller != nil {
+			s.withdrawAsks(caller.ID, targetID) // it knows too
+		}
 		if err := s.InterruptTurn(ctx, targetID); err != nil {
 			return nil, err
 		}
@@ -593,7 +656,25 @@ func (s *Service) HandleSessionSendMCP(ctx context.Context, callerSessionID stri
 			s.registerSessionWakeOnDone(targetID, s.wakeHome(*caller), "")
 			s.dropWorkQuestions(targetID)
 		}
-		return s.deliverSessionSendMessage(ctx, caller, targetID, in.Prompt, in.Priority)
+		if !in.WakeWhenDone || ownWork || caller == nil || !mayAsk(*caller) {
+			return s.deliverSessionSendMessage(ctx, caller, targetID, in.Prompt, in.Priority, "")
+		}
+		if caller.ID == targetID {
+			return nil, errors.New("wake_when_done asks another session, not this one")
+		}
+		ask, err := s.beginAsk(*caller, false)
+		if err != nil {
+			return nil, err
+		}
+		target, _, _ := s.store.FindSession(targetID)
+		s.askTo(ask.ID, targetID, target.Title)
+		res, err := s.deliverSessionSendMessage(ctx, caller, targetID, in.Prompt, in.Priority, ask.ID)
+		if err != nil {
+			s.cancelAsk(ask.ID)
+			return nil, err
+		}
+		s.askSent(ask.ID)
+		return res, nil
 	default:
 		return nil, fmt.Errorf("unsupported session_send action %q (expected message or stop)", action)
 	}
