@@ -387,14 +387,15 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 		if m.IsCostUnknown() {
 			costTxt = tx.UsageUnpriced()
 		}
-		costW = max(costW, usageTextW(c, costTxt, 12, 400))
-		tokW = max(tokW, usageTextW(c, kongproto.FormatTokens(m.Totals.Total()), 12, 400))
+		costW = max(costW, usageNumW(c, costTxt, 12))
+		tokW = max(tokW, usageNumW(c, kongproto.FormatTokens(m.Totals.Total()), 12))
 	}
 	costW, tokW = max(costW+4, 48), max(tokW+4, 44)
 	rankW := float32(24)
 	if compact {
 		rankW = 16
 	}
+	rankW = max(rankW, usageNumW(c, strconv.Itoa(len(models)), 11.5)+1)
 	ui.Row(c).FillWidth().Padding(0, 8, 4, 8).BorderWidth(0, 0, 0.5, 0).BorderColor(p.Border).Gap(8).Children(func() {
 		ui.Text(c, tx.UsageColRank()).FontSize(11).FontWeight(600).TextColor(p.Muted).Width(rankW)
 		ui.Text(c, tx.UsageColModel()).FontSize(11).FontWeight(600).TextColor(p.Muted).Grow(1).MinWidth(0)
@@ -437,7 +438,7 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 			}
 			btn.Children(func() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, strconv.Itoa(idx+1)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).Width(rankW)
+					ui.Text(c, strconv.Itoa(idx+1)).FontSize(11.5).FontFeatures("tnum").TextColor(p.Muted).Width(rankW).NoWrap()
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 							usageProviderIcon(m.Provider).StandardView(c, col).Shrink(0)
@@ -470,6 +471,13 @@ func (u *Controller) renderUsageModelBreakdownTable(c *ui.Context, uv usageViewC
 // usageTextW measures one line of table text.
 func usageTextW(c *ui.Context, text string, size float32, weight int) float32 {
 	w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight})
+	return w
+}
+
+// usageNumW measures a table number with the tabular figures it shows
+// with, which run wider than plain digits: "$111.11" by about a fifth.
+func usageNumW(c *ui.Context, text string, size float32) float32 {
+	w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Features: "tnum"})
 	return w
 }
 

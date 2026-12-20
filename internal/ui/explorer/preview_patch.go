@@ -106,6 +106,7 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 			col.Children(func() {
 				monoFont := ex.host.MonoFontFamily()
 				monoSz := ex.host.ScaledCardMonoFont(12)
+				numW := max(35, kit.DiffLineNumberWidth(c, monoFont, kit.PatchMaxLine(f)))
 				measured := false
 				renderPatchRow := func(idx int) {
 					row := f.Rows[idx]
@@ -137,7 +138,7 @@ func (ex *Controller) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p kit.P
 								if n > 0 {
 									s = strconv.Itoa(n)
 								}
-								ui.Text(c, s).Width(35).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End)
+								ui.Text(c, s).Width(numW).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End).NoWrap()
 							}
 						}
 						text := ui.Text(c, row.Raw).Font(monoFont).FontSize(monoSz).TextColor(fg)

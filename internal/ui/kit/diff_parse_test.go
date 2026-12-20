@@ -100,3 +100,13 @@ func TestPatchParseQuotedControlCharsAndAddedPatchFile(t *testing.T) {
 		t.Fatalf("added .patch FileChangeDiffRows = hasHunks=%v adds=%d dels=%d rows=%+v", hasHunks, adds, dels, rows)
 	}
 }
+
+func TestPatchMaxLine(t *testing.T) {
+	f := ParsePatchPreview("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -9998,3 +10010,2 @@\n ctx\n-gone\n-gone too\n").Files[0]
+	if got := PatchMaxLine(f); got != 10010 {
+		t.Errorf("PatchMaxLine = %d, want 10010", got)
+	}
+	if got := PatchMaxLine(PatchFilePreview{}); got != 0 {
+		t.Errorf("empty PatchMaxLine = %d", got)
+	}
+}

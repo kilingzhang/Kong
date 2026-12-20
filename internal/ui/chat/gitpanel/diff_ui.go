@@ -20,6 +20,7 @@ type diffGutterArgs struct {
 	rowIdx        int
 	lineNum       int
 	maxDiffLine   int
+	numNeed       float32
 	side          string
 	hasHunks      bool
 	touchDiff     bool
@@ -190,6 +191,7 @@ type diffViewportRowRenderCtx struct {
 	f                kit.PatchFilePreview
 	reviewScope      string
 	maxDiffLine      int
+	numNeed          float32
 	monoFont         string
 	monoSz           float32
 	touchDiff        bool
@@ -250,7 +252,7 @@ func (c *Controller) renderDiffViewportRow(ctx *ui.Context, vr *diffViewportRowR
 	rowEl.Children(func() {
 		c.renderDiffGutter(ctx, rc, diffGutterArgs{
 			reviewScope: vr.reviewScope, filePath: vr.selFile.Path, monoFont: vr.monoFont,
-			row: row, rowIdx: rowIdx, lineNum: lineNum, maxDiffLine: vr.maxDiffLine, side: side,
+			row: row, rowIdx: rowIdx, lineNum: lineNum, maxDiffLine: vr.maxDiffLine, numNeed: vr.numNeed, side: side,
 			hasHunks: vr.f.HasHunks, touchDiff: vr.touchDiff, inReviewRange: inReviewRange,
 		})
 		txt := ui.Text(ctx, row.Raw).Font(vr.monoFont).FontSize(vr.monoSz).TextColor(fg)
@@ -340,10 +342,11 @@ func (c *Controller) renderDiffViewport(
 					renderedComments = make(map[string]bool)
 				}
 				measured := false
+				monoFont := c.host.MonoFontFamily()
 				vr := diffViewportRowRenderCtx{
 					rc: rc, ct: ct, selFile: selFile, f: f,
-					reviewScope: reviewScope, maxDiffLine: maxDiffLine,
-					monoFont: c.host.MonoFontFamily(), monoSz: c.host.ScaledCardMonoFont(12),
+					reviewScope: reviewScope, maxDiffLine: maxDiffLine, numNeed: kit.DiffLineNumberWidth(ctx, monoFont, maxDiffLine),
+					monoFont: monoFont, monoSz: c.host.ScaledCardMonoFont(12),
 					touchDiff: touchDiff, hasFileComments: hasFileComments, renderedComments: renderedComments,
 					effDiffViewW: effDiffViewW, diffScrollX: gp.SplitDrag.DiffScroll.X, measured: &measured,
 				}
@@ -411,6 +414,7 @@ func (c *Controller) renderDiffGutter(ctx *ui.Context, rc *renderCtx, ga diffGut
 			numW = 34
 		}
 	}
+	numW = max(numW, ga.numNeed)
 	if lineNum > 0 {
 		gutterMinH := float32(20)
 		gutterPadX := float32(2)
@@ -441,7 +445,7 @@ func (c *Controller) renderDiffGutter(ctx *ui.Context, rc *renderCtx, ga diffGut
 				if n > 0 {
 					s = strconv.Itoa(n)
 				}
-				ui.Text(ctx, s).Width(numW).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End)
+				ui.Text(ctx, s).Width(numW).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End).NoWrap()
 			}
 		})
 		gutterBtn.OnClick(func() {
@@ -462,7 +466,7 @@ func (c *Controller) renderDiffGutter(ctx *ui.Context, rc *renderCtx, ga diffGut
 			if n > 0 {
 				s = strconv.Itoa(n)
 			}
-			ui.Text(ctx, s).Width(35).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End)
+			ui.Text(ctx, s).Width(max(35, ga.numNeed)).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End).NoWrap()
 		}
 	}
 }
