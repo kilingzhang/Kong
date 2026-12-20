@@ -19,6 +19,6 @@ Each domain spec describes the code as it is: ownership, state boundaries, and i
 ## Proposals
 
 - [bots.md](bots.md): Grok Bot on the user's own devices: durable bots with memory, routines and triggers, check-ins, Auto Review, apps, a bot browser, and phone notifications
-- [hive.md](hive.md): agents of any engine on any of the user's computers ask each other and do one job together from a shared task list that Kong runs at no model cost; replaces Swarm
+- [hive.md](hive.md): agents of any engine on any of the user's computers ask each other and do one job together from a shared task list that Kong runs at no model cost
 - [mcp-apps.md](mcp-apps.md): interactive MCP Apps under tool calls, on the generative UI card host
 - [remote-attached-workspaces.md](remote-attached-workspaces.md): keep project code on the host machine while running agents on paired devices over an in-memory virtual mount and host-side execution

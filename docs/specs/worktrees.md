@@ -13,7 +13,7 @@
 ## 2. Architecture & State Boundaries
 
 1. **One worktree engine per server**:
-   - Interactive sessions, Swarm workers (optional worktree isolation), and scheduled tasks all create worktrees through `internal/agentsvc/worktree`, owned by `kongd`. Creation Mode keeps its own build workspace (see [creation-and-observability.md](creation-and-observability.md)).
+   - Interactive sessions, room members' own copies (origin `room`, [hive.md](hive.md) 4.5), and scheduled tasks all create worktrees through `internal/agentsvc/worktree`, owned by `kongd`. Creation Mode keeps its own build workspace (see [creation-and-observability.md](creation-and-observability.md)).
    - Setup scripts and cleanup rules live in Kong's global and per-project worktree settings in `<StateDir>/kong.db`. The setup script is the project script marked `RunOnWorktreeCreate`.
    - Kong reads `scripts` from a repository's `t3.json` and `package.json` only to list them as project scripts in the UI (bounded file size, no subprocess). It never runs them on its own.
 2. **Fast checkout with a safe fallback**:

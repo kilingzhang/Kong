@@ -32,7 +32,7 @@ Not every "borrow another device" need requires running an agent there. The desi
 | Tier | Real need | Where it runs | Engines | Notes |
 | --- | --- | --- | --- | --- |
 | **Tier 1: remote model bridge** | The agent runner has a local GPU (Ollama / MLX / vLLM) or an API / network exit | **The agent stays on the workspace host**; only the model HTTP request is forwarded over Kong Mesh | Claude, Codex, Pi, OpenCode and other engines that accept a custom base URL | No file system cost; disk and builds stay local |
-| **Tier 2: remote attached workspace (this document)** | Borrow the subscription of a closed-source agent that is signed in on the agent runner, or form a swarm from several devices | **File access through the runner's in-memory VFS mount; search / build / test / Git run natively on the workspace host** | **All engines** (Claude / Codex / Antigravity / ACP / Pi) | Near local speed on a LAN; over a WAN repeated reads hit the memory cache and heavy work runs on the workspace host |
+| **Tier 2: remote attached workspace (this document)** | Borrow the subscription of a closed-source agent that is signed in on the agent runner, or bring agents of several devices into one room | **File access through the runner's in-memory VFS mount; search / build / test / Git run natively on the workspace host** | **All engines** (Claude / Codex / Antigravity / ACP / Pi) | Near local speed on a LAN; over a WAN repeated reads hit the memory cache and heavy work runs on the workspace host |
 | **Tier 3: remote code and build environment of its own** | The agent runner is a dedicated build machine (a separate `ios-build` Mac for example) that already has the repository | **The whole session runs on the agent runner** | All engines | Reuses [remote/driver.go](../../internal/agentsvc/remote/driver.go) unchanged |
 
 ## 3. Architecture and code ownership
@@ -43,7 +43,7 @@ Not every "borrow another device" need requires running an agent there. The desi
 flowchart LR
   subgraph Host["Workspace host (kongd)"]
     direction TB
-    Session["Session / History / Approval / Swarm"]
+    Session["Session / History / Approval / Room"]
     WT["Worktree Manager (APFS / Git)"]
     WSFS["wsfs file service + fsnotify change stream"]
     Exec["Host execution (workspace_exec / search / git)"]
@@ -82,7 +82,7 @@ flowchart LR
 - **Existing modules reused and extended**:
   - Protocol registry: [methods_table.go](../../internal/kongproto/methods_table.go) (declares the `wsfs.*`, `workspace.*` and `ai.proxy.*` methods with their lane and budget).
   - Host control and execution: [remote_exec.go](../../internal/kongd/remote_exec.go), [fs_methods.go](../../internal/kongd/fs_methods.go), [worktree_methods.go](../../internal/kongd/worktree_methods.go), [agent_methods.go](../../internal/kongd/agent_methods.go), [ai_providers.go](../../internal/kongd/ai_providers.go), [workspace_ports.go](../../internal/kongd/workspace_ports.go), [node_proxy.go](../../internal/kongd/node_proxy.go).
-  - Session, scheduling and capability layer: [remote/driver.go](../../internal/agentsvc/remote/driver.go), [ctrlmcp/policy.go](../../internal/agentsvc/ctrlmcp/policy.go), [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go), [worktree/manager.go](../../internal/agentsvc/worktree/manager.go), [swarm/tools_add.go](../../internal/agentsvc/sched/swarm/tools_add.go).
+  - Session, scheduling and capability layer: [remote/driver.go](../../internal/agentsvc/remote/driver.go), [ctrlmcp/policy.go](../../internal/agentsvc/ctrlmcp/policy.go), [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go), [worktree/manager.go](../../internal/agentsvc/worktree/manager.go), [room/tools.go](../../internal/agentsvc/sched/room/tools.go), [room_tools.go](../../internal/kongd/room_tools.go).
   - Packaging scripts: [build-creation-bundle.sh](../../script/build-creation-bundle.sh) (builds, signs and embeds `KongFSKitExtension`), [build-windows.sh](../../script/build-windows.sh) (puts WinFsp into the Windows package).
 
 ## 4. Protocol and RPC design
@@ -91,7 +91,7 @@ Every new RPC follows section 4 of [mesh-network.md](mesh-network.md): it is dec
 
 ### 4.1 Workspace attachment lease (`WorkspaceAttachment`)
 
-When the workspace host hands a session (or a swarm member) to an agent runner, it creates a lease record and sends it with `agent.session.create`:
+When the workspace host hands a session (or a room member) to an agent runner, it creates a lease record and sends it with `agent.session.create`:
 
 ```go
 type ExtraRoot struct {
@@ -165,8 +165,9 @@ When an agent runner opens an attached-workspace session, it adds these three wo
 | `workspace_search` | `workspace.search` | `LaneNormal` (budget 30 s) | Runs `rg` (content regex) or `fd` (file name / glob) on the workspace host. It searches the project root by default and takes a `root_alias` (or a host path once `*` is on) to search outside directories such as engine sources. It follows `.gitignore`, skips `.git`, and returns structured matches in one round trip with paths mapped back to the runner's mount. |
 | `workspace_git` | `workspace.git` | `LaneNormal` (budget 30 s) | Reuses the `fs.git_*` operations and the worktree support of [fs_methods.go](../../internal/kongd/fs_methods.go) for `status` / `diff` / `log` / `branch` / `stage` / `commit` and similar structured operations. The agent runner never scans `.git/objects` through the virtual disk. |
 
-In an attached-workspace session these three kinds of capability are routed to the **workspace host**, so that they cannot land on the agent runner:
+In an attached-workspace session these capabilities are routed to the **workspace host**, so that they cannot land on the agent runner. Only the runner's copy of the session forwards: the workspace host's own session holds the same lease and runs a forwarded call itself.
 - **Background services (`service_start` / `service_stop` / `service_list` / `service_logs`)**: the runner's `ctrlmcp` creates no local service record. It forwards the call with the `SessionID` and `CapabilityToken` of the workspace host over the same Mesh `Link`, so the dev server or test service runs on the workspace host and can be previewed there (following the independent lifetime and restart adoption rules of [scheduling-and-sessions.md](scheduling-and-sessions.md#L42-L52)).
+- **A room member's tools (`room_say`, `room_task`, `room_read`, `room_invite`)**: the lease names the room the host session is a member of (`room`). The runner offers that session the room's member tools and forwards each call like a service call; the room lives on the workspace host ([hive.md](hive.md) 4.9).
 - **Preview ports and device screenshots (`workspace.ports.*`, `workspace.loopback_ticket`, `portfwd.*`, `device_*`)**: also forwarded by the runner's `ctrlmcp`. In an attached-workspace session a `device_*` call without a target device means the **workspace host**, so the agent can look at the web page or UE window that runs there.
 - **Chat images and document attachments (`pasted-images/`)**: a screenshot pasted on the workspace host is outside the project directory. The `remote.Driver` sends its content with the turn's input and not through the project VFS. The agent runner writes it to `attached-media/<session>/` in its state directory, which other devices cannot read, so that every engine gets an ordinary local file. The folder goes away with the session, and what a crash left goes away at the next start. The files of one message may hold 11 MB together; a larger one fails the turn with a clear error. A file inside the workspace is not sent: the runner opens it through the mount.
 - **Skills and mentioned files**: paths of the workspace host mean nothing on the agent runner. A turn names its skills without a path, and the runner finds them in the mounted project or among its own. A mentioned file inside the workspace travels relative to it and is completed with the mount path; one outside stays a name in the prompt.
@@ -420,9 +421,9 @@ Without the delay, `TestRealFSKitEverydayTools` runs everyday tools in the mount
 - **Plain-text rules and documents**: `AGENTS.md`, `CLAUDE.md`, `.claude/skills/` and the project documents are read through the VFS and apply natively in every engine.
 - **Executable configuration**: a `.mcp.json`, git hooks, Claude repository hooks and project scripts of the repository **never start on the agent runner** (dependencies are missing and the environment does not match). Project-level MCP tools that the remote session needs start on the workspace host and are bridged through `ctrlmcp`.
 
-## 8. Entry points, session ownership, swarms and cleanup without leftovers
+## 8. Entry points, session ownership, rooms and cleanup without leftovers
 
-### 8.1 One entry point (UI / MCP inside a session / CLI / swarm / scheduled task)
+### 8.1 One entry point (UI / MCP inside a session / CLI / room / scheduled task)
 
 A remote attached workspace is not only a UI interaction. It lives in the session creation and device placement layer of `agentsvc.Service`. Through Kong's shared `ctrlmcp.Gateway` (see [scheduling-and-sessions.md](scheduling-and-sessions.md#L31-L34)) these entry points share one decision and one execution path:
 
@@ -431,14 +432,14 @@ A remote attached workspace is not only a UI interaction. It lives in the sessio
 | **UI (desktop / phone)** | When a session is created under a local project (or the engine of an existing session is changed), the agent of another paired device is selected | The local machine issues the lease and the agent runner mounts the virtual disk; the timeline and the diff stay local |
 | **Agent scheduling inside a session (MCP)** | Reuses `session_targets` and `session_start` ([session_capabilities.go](../../internal/agentsvc/session_capabilities.go#L337-L361)) with a `workspace_attach` parameter | The main session's agent finds the agent runners that support mounting and their engines through `session_targets`, then calls `session_start` (with `server_id` / `device_requirements`, `use_worktree`, `wake_when_done`) to hand work to a remote agent, and the main session is woken when it is done |
 | **CLI (terminal / script / command inside a session)** | Exposed as `kong session targets` and `kong session start` (with `--server-id`, `--attach-workspace`, `--use-worktree`, `--wake-when-done`) | No UI needed: the command line, an automation script or the shell inside a session can bring a remote agent into the local project |
-| **Swarm and scheduled tasks** | `swarm_manage` ([tools_add.go](../../internal/agentsvc/sched/swarm/tools_add.go#L34)) and `schedule_save` name a target device or `device_requirements` | A swarm of one local project can schedule the local machine and several agent runners at once; a scheduled task picks an agent runner by device conditions |
+| **Rooms and scheduled tasks** | `room_open` and `room_invite` ([room/tools.go](../../internal/agentsvc/sched/room/tools.go)) name a member's `computer`; `schedule_save` names a target device or `device_requirements` | A room of one local project can hold members on the local machine and on several agent runners at once; a scheduled task picks an agent runner by device conditions |
 
 Shared decision rules and workspace policy:
 - **Capability discovery**: an agent runner reports `supports_attached_workspace: bool` (decided live by its `Mounter.CheckAvailable()`) and the list of its engines in its device capabilities and in `session_targets`.
 - **Attach mode**: when the `project_id` belongs to the **workspace host** and the target `server_id` is **another paired device**, `workspace_attach` decides:
   - `attach` (the default when work of a local project is handed to a remote device): issues a `WorkspaceAttachment` and takes Tier 2, the in-memory virtual mount with execution on the workspace host;
   - `remote_native` (only when named explicitly): takes Tier 3 (the existing behavior of [remote/driver.go](../../internal/agentsvc/remote/driver.go)) and uses the repository that is already on the agent runner.
-- **Project root against worktree (for large projects)**: one remote session can **attach the project root directly (`direct` mode)** and needs no worktree. That matters for a UE project of 50 GB (Windows NTFS has no APFS `clonefile`, and much of `Content` / `Intermediate` is not in Git). A separate worktree is created on the workspace host only when several remote sessions work on one project at the same time, when several swarm workers work in parallel, or when the user selects `use_worktree`.
+- **Project root against worktree (for large projects)**: one remote session can **attach the project root directly (`direct` mode)** and needs no worktree. That matters for a UE project of 50 GB (Windows NTFS has no APFS `clonefile`, and much of `Content` / `Intermediate` is not in Git). A separate worktree is created on the workspace host only when several remote sessions work on one project at the same time, when several room members work in parallel, or when the user selects `use_worktree`.
 
 #### What the composer offers for a picked device
 
@@ -455,17 +456,17 @@ Shared decision rules and workspace policy:
 
 ### 8.2 Session ownership and the `remote.Driver` extension
 
-- **The workspace host holds the whole truth of the session**: `Project`, `Session`, the worktree lease, the `engine_session_state` history, the approval queue and the swarm message board all stay on the workspace host.
+- **The workspace host holds the whole truth of the session**: `Project`, `Session`, the worktree lease, the `engine_session_state` history, the approval queue and the room's messages and tasks all stay on the workspace host.
 - **Extending [remote/driver.go](../../internal/agentsvc/remote/driver.go)**:
   - **Skip the remote `agent.project.add`**: `remote.Driver.OpenSession` first calls `agent.project.add(root_path: cwd)` on the remote side by default. With `cfg.AttachedWorkspace != nil` that call is **skipped** (the `cwd` of the workspace host does not exist on the agent runner, and the project list of its `kong.db` must not be polluted), and `agent.session.create(attached_workspace, ephemeral: true)` is called directly.
   - An agent runner that receives `attached_workspace` mounts the virtual directory through `Mounter.Mount`, configures `ctrlmcp` to add `workspace_*` and to route `service_*` / `device_*` to the workspace host, starts the engine session with the mount path as `cwd`, and sends progress and approvals back through the existing `SessionEvent` / `PendingRequest` streams.
   - **Recovery after a restart of either computer**: an ephemeral session on the agent runner is not persisted, and a workspace host that restarts loses its leases. Before every turn the workspace host asks whether the remote session still exists and works on the session's current lease (`AttachedSessionReady`). If not, it forgets that remote session and opens a new mounted one, which gets the earlier conversation through `BuildPortableHistoryHandoff` of [cross_agent_handoff.go](../../internal/agentsvc/cross_agent_handoff.go).
   - `TurnDiff`: in attached-workspace mode the workspace host computes the diff from its local project or worktree, and no `git diff` runs across the network on the agent runner.
 
-### 8.3 Swarms across machines
+### 8.3 Rooms across machines
 
-- [swarm/tools_add.go](../../internal/agentsvc/sched/swarm/tools_add.go) and the scheduler configuration take a `device` (an agent runner) and `workspace: "share"` for a swarm member.
-- The workspace host gives every remote worker its own local APFS / Git worktree and its own `WorkspaceAttachment`. The agents on the agent runners change their own mounted worktree without getting in each other's way, and the diff is reviewed and merged on the workspace host.
+- `room_open` and `room_invite` ([room/tools.go](../../internal/agentsvc/sched/room/tools.go)) take a `computer` for a member. [room_tools.go](../../internal/kongd/room_tools.go) creates that member's session with the computer as its `server_id` and `workspace_attach: attach`.
+- The workspace host gives every remote member its own copy, a local APFS / Git worktree on a branch of the room ([hive.md](hive.md) 4.5), and its own `WorkspaceAttachment`. The agents on the agent runners change their own mounted worktree without getting in each other's way, and the diff is reviewed and merged on the workspace host.
 
 ### 8.4 Disconnects and switching devices
 
@@ -495,7 +496,7 @@ Shared decision rules and workspace policy:
 - **Causal consistency**: every `workspace_exec` / `workspace_search` / `workspace_git` waits until every write `<= min_write_seq` is on disk. The agent runner invalidates its local VFS cache by the `changed_paths` of the answer before the tool output reaches the model.
 - **The VFS never blocks forever**: on a network timeout or a `Down` Mesh link the VFS answers the kernel with `EIO` / `ETIMEDOUT` within its deadline. An unmount that times out is forced, so an agent runner is never left hanging.
 - **The workspace host holds approvals and background services**: command approval, `service_*` background services and the default target of `device_*` belong to the workspace host. Large files (over 4 MiB) bypass the VFS memory cache and take `LaneBulk`.
-- **One registry, one capability layer, one entry point**: new RPCs are declared in [methods_table.go](../../internal/kongproto/methods_table.go); workspace tools are declared in `ctrlmcp.Gateway`; UI, MCP inside a session, CLI, swarms and scheduled tasks all go through the attached-workspace decision of `agentsvc.Service`. The life cycle of a local worktree keeps following the single busy rule and the protection of unsaved changes of [worktrees.md](worktrees.md).
+- **One registry, one capability layer, one entry point**: new RPCs are declared in [methods_table.go](../../internal/kongproto/methods_table.go); workspace tools are declared in `ctrlmcp.Gateway`; UI, MCP inside a session, CLI, rooms and scheduled tasks all go through the attached-workspace decision of `agentsvc.Service`. The life cycle of a local worktree keeps following the single busy rule and the protection of unsaved changes of [worktrees.md](worktrees.md).
 
 ### 9.2 Non-goals
 
@@ -512,7 +513,7 @@ Shared decision rules and workspace policy:
 | **Phase 2: `wsfs`, `workspace_*` and the attach protocol of `remote.Driver` on the workspace host** | The `internal/wsfs` server (leases, `os.Root` confinement, `extra_roots` and `*` authorization, file operations and `read_bulk`, permission bits kept, the `fsnotify` change stream with origin marks, the `.git` view, the sleep lock), `workspace_exec` / `search` / `git` (with cross-OS path mapping and local approval), forwarding of `service_*` / `device_*` / attachments over the two-way Mesh `Link`, session creation without `project.add` and handoff rebuild after a restart in `remote.Driver`, and ephemeral integration without leftovers in each engine | The declarations in `methods_table.go`, `internal/wsfs`, the workspace and scheduling capabilities of `ctrlmcp`, `remote.Driver` and the ephemeral support of each engine | Unit tests for refusing a symbolic link escape, the boundary of `extra_roots` and `*`, refusing writes in `read-only`, cross-OS paths and permission bits, the `write_seq` barrier, self-echo filtering, the no-leftover policy of Claude / Codex / AGY, and the CLI `kong session start --attach-workspace`; fake and replay tests, following the rule not to start real external CLIs |
 | **Phase 3: Shared Go VFS core, Linux FUSE3 and Windows WinFsp** | `internal/wsfsclient` (in-memory LRU, bypass for files over 4 MiB, a write buffer per handle with synchronous write-through in `Flush` / `Fsync`, invalidation, scan-storm protection, no hang on a dropped link, forced unmount) + `mount_linux.go` (pure Go `go-fuse/v2`) + `mount_windows.go` (pure Go `NewLazyDLL` into `winfsp-*.dll`, `CGO_ENABLED=0` kept) + WinFsp in the Windows package | Remote workspaces mount on Linux and Windows and `workspace_*` keeps its causal consistency, without breaking the macOS cross builds | `./script/check-build-matrix.sh` passes + a real `/dev/fuse` integration test on Linux + a mount of an empty directory with WinFsp on a Windows machine or VM, no drive letter clutter, `Flush` write-through, no hang when the network drops, and `go test` for causal consistency |
 | **Phase 4: the macOS FSKit extension (macOS 26.0+)** | `KongFSKitExtension` (`FSUnaryFileSystem` + `FSGenericURLResource`; `FSVolume.DataCacheHandler` from 27.0 on) + the loopback TCP bridge + the marker refresh of section 6.2 on macOS 26 + `MNT_DONTBROWSE` / `.metadata_never_index` + the embedded Developer ID FSKit provisioning profile in [build-creation-bundle.sh](../../script/build-creation-bundle.sh) + the first-enable path through System Settings | A native signed mount on macOS 26.0 and later, with no kext | Acceptance on an isolated macOS 26+ VM through `cua-pool`: the signed extension loads, mounting works, Spotlight does not scan, a dropped network does not hang, unmount and cleanup after a disconnect work; the end-to-end behavior of Claude / Codex / Antigravity / Pi |
-| **Phase 5: Product entry points and swarms across machines** | The session creator of the desktop and mobile apps selects "an agent on another device (attaching the current project)" for a local project; the project settings configure `extra_roots` and `*` (an outside engine found through `.uproject` and similar files is offered for a one-tap confirmation); swarms and scheduled tasks schedule across devices (with `direct` and `worktree`); the copy of both languages stays in sync (`locales/en.json`, `locales/zh-Hans.json`) | UI entry points, configuration and detection of outside directories, the guidance for turning on FSKit, cross-machine swarm scheduling, the copy and `mygo i18n check` | `go tool mygo vet .`, headless `ui.Tester` tests on the diff, and interactive acceptance through `cua-pool` |
+| **Phase 5: Product entry points and rooms across machines** | The session creator of the desktop and mobile apps selects "an agent on another device (attaching the current project)" for a local project; the project settings configure `extra_roots` and `*` (an outside engine found through `.uproject` and similar files is offered for a one-tap confirmation); rooms and scheduled tasks schedule across devices (with `direct` and `worktree`); the copy of both languages stays in sync (`locales/en.json`, `locales/zh-Hans.json`) | UI entry points, configuration and detection of outside directories, the guidance for turning on FSKit, rooms across machines, the copy and `mygo i18n check` | `go tool mygo vet .`, headless `ui.Tester` tests on the diff, and interactive acceptance through `cua-pool` |
 
 ## 11. What was measured, and what is still open
 
